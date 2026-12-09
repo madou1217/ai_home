@@ -10,8 +10,9 @@ const (
 	OperationMountRelease  = "workspace.remotefs.mount.release"
 	CodeStaleHandle        = "stale_handle"
 	CodeMountLimit         = "mount_resource_limit"
-	RemoteFSPageSize       = 512
-	RemoteFSMaxEntries     = 100000
+	RemoteFSPageSize        = 512
+	RemoteFSMaxEntries      = 100000
+	MountInlineReadMaxBytes = 64 * 1024
 )
 
 func IsMountReadOperation(op string) bool {
@@ -24,9 +25,10 @@ func IsMountReadOperation(op string) bool {
 }
 
 type MountPathRequest struct {
-	Path           string `json:"path"`
-	Identity       string `json:"identity,omitempty"`
-	ParentIdentity string `json:"parentIdentity,omitempty"`
+	Path            string `json:"path"`
+	Identity        string `json:"identity,omitempty"`
+	ParentIdentity  string `json:"parentIdentity,omitempty"`
+	InlineReadBytes int    `json:"inlineReadBytes,omitempty"`
 }
 type MountMetadata struct {
 	// NativeACLVersion is an opaque owner/group/DACL version, not a POSIX
@@ -58,8 +60,10 @@ type MountListResult struct {
 	Revision string          `json:"revision"`
 }
 type MountOpenResult struct {
-	Handle   string        `json:"handle"`
-	Metadata MountMetadata `json:"metadata"`
+	Handle     string        `json:"handle"`
+	Metadata   MountMetadata `json:"metadata"`
+	InlineData []byte        `json:"inlineData,omitempty"`
+	InlineEOF  bool          `json:"inlineEof,omitempty"`
 }
 type MountHandleRequest struct {
 	Handle string `json:"handle"`

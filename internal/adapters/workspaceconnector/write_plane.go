@@ -55,11 +55,15 @@ func dispatchWritePlane(ctx context.Context, w writePlane, r p.Message) (any, er
 		}
 		out, err = w.OpenWritable(ctx, in)
 	case p.OperationMountWriteHandle:
-		var in p.MountWriteHandleRequest
-		if err = decodePayload(r.Payload, &in); err != nil {
-			return nil, err
+		if r.BinaryWrite != nil {
+			out, err = w.WriteHandle(ctx, r.BinaryWrite.MountWriteHandleRequest)
+		} else {
+			var in p.MountWriteHandleRequest
+			if err = decodePayload(r.Payload, &in); err != nil {
+				return nil, err
+			}
+			out, err = w.WriteHandle(ctx, in)
 		}
-		out, err = w.WriteHandle(ctx, in)
 	case p.OperationMountWriteRead:
 		var in p.MountReadRequest
 		if err = decodePayload(r.Payload, &in); err != nil {

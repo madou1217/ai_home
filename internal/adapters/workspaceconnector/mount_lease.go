@@ -434,7 +434,10 @@ func (m *mountLeasePlane) dispatch(ctx context.Context, r p.Message, next func(c
 		p.MountLeaseRef
 		Handle string `json:"handle"`
 	}
-	if err = decodePayload(r.Payload, &h); err != nil {
+	if r.BinaryWrite != nil {
+		h.Lease = r.BinaryWrite.Lease
+		h.Handle = r.BinaryWrite.Handle
+	} else if err = decodePayload(r.Payload, &h); err != nil {
 		return nil, err
 	}
 	handle, write, opening, releasing := leaseHandleOperation(r.Operation)

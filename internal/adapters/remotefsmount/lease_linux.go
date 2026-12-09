@@ -173,13 +173,24 @@ func (l *leasedClient) call(ctx context.Context, workspace, op string, in, out a
 	if workspace != l.workspace {
 		return errors.New("mount lease workspace mismatch")
 	}
-	raw, err := json.Marshal(in)
-	if err != nil {
-		return err
-	}
+	var binaryWriteReq *p.MountWriteHandleRequest
+	var raw []byte
 	var payload map[string]json.RawMessage
-	if err = json.Unmarshal(raw, &payload); err != nil || payload == nil {
-		return errors.New("mount payload must be object")
+	if write && op == p.OperationMountWriteHandle {
+		if req, ok := in.(p.MountWriteHandleRequest); ok && len(req.Data) > 0 &&
+			(req.Operation == p.MutationWrite || req.Operation == p.MutationAppend) {
+			binaryWriteReq = &req
+		}
+	}
+	if binaryWriteReq == nil {
+		var err error
+		raw, err = json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		if err = json.Unmarshal(raw, &payload); err != nil || payload == nil {
+			return errors.New("mount payload must be object")
+		}
 	}
 	// Bound recovery waiting. After an ambiguous transport failure, only
 	// operations with an explicit read-only/idempotent contract are replayed.
@@ -217,23 +228,31 @@ func (l *leasedClient) call(ctx context.Context, workspace, op string, in, out a
 		if op == p.OperationMountLookupBatch && !l.batchSupported(id) {
 			return p.NewProtocolError(p.CodeUnsupportedOperation, "lookup batching not negotiated")
 		}
-		payload["mountLease"], _ = json.Marshal(id)
-		if op == p.OperationMountLookup {
-			var lookup p.MountPathRequest
-			if json.Unmarshal(raw, &lookup) == nil && lookup.Path == "." {
-				if lookup.Identity != "" && lookup.Identity != l.root {
-					return p.NewProtocolError(p.CodeStaleHandle, "mount root identity differs")
-				}
-				payload["identity"], _ = json.Marshal(l.root)
-			}
-		}
-		if !write && l.batcher != nil && (op == p.OperationMountLookup || op == p.OperationMountLookupBatch) {
-			l.batcher.status.LookupRPCs.Add(1)
-		}
-		if write {
-			err = l.client.MountWrite(ctx, workspace, op, payload, out)
+		var err error
+		if binaryWriteReq != nil {
+			err = l.client.MountWrite(ctx, workspace, op, p.BinaryWriteRequest{
+				MountLeaseRef:           p.MountLeaseRef{Lease: id},
+				MountWriteHandleRequest: *binaryWriteReq,
+			}, out)
 		} else {
-			err = l.client.MountRead(ctx, workspace, op, payload, out)
+			payload["mountLease"], _ = json.Marshal(id)
+			if op == p.OperationMountLookup {
+				var lookup p.MountPathRequest
+				if json.Unmarshal(raw, &lookup) == nil && lookup.Path == "." {
+					if lookup.Identity != "" && lookup.Identity != l.root {
+						return p.NewProtocolError(p.CodeStaleHandle, "mount root identity differs")
+					}
+					payload["identity"], _ = json.Marshal(l.root)
+				}
+			}
+			if !write && l.batcher != nil && (op == p.OperationMountLookup || op == p.OperationMountLookupBatch) {
+				l.batcher.status.LookupRPCs.Add(1)
+			}
+			if write {
+				err = l.client.MountWrite(ctx, workspace, op, payload, out)
+			} else {
+				err = l.client.MountRead(ctx, workspace, op, payload, out)
+			}
 		}
 		retry := false
 		switch p.ErrorCode(err) {
@@ -306,7 +325,7 @@ func (l *leasedClient) renew(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			budget, cancel := context.WithTimeout(ctx, 5*time.Second)
+			budget, cancel := context.WithTimeout(ctx, 15*time.Second)
 			id, err := l.acquireRecovering(budget)
 			if err == nil {
 				var result p.MountLeaseResult
@@ -524,7 +543,7 @@ func mountManagedWithWatch(ctx context.Context, client WriteClient, workspace, m
 	scoped.batcher = newLookupBatcher(lifetime, scoped, status)
 	renewDone := make(chan struct{})
 	go func() { defer close(renewDone); scoped.renew(lifetime) }()
-	server, err := mount(lifetime, scoped, scoped, workspace, mountpoint, status, true, allowExec)
+	server, vol, err := mountVolume(lifetime, scoped, scoped, workspace, mountpoint, status, true, allowExec)
 	if err != nil {
 		cancel()
 		<-renewDone
@@ -532,7 +551,11 @@ func mountManagedWithWatch(ctx context.Context, client WriteClient, workspace, m
 		scoped.close()
 		return nil, ManagedWatch{}, err
 	}
-	go func() { server.Wait(); cancel() }()
+	go func() {
+		server.Wait()
+		vol.drainReleases()
+		cancel()
+	}()
 	closed := make(chan struct{})
 	var closeErr error
 	go func() {

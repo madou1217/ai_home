@@ -12,8 +12,8 @@ import (
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
 )
 
-const lookupCollectWindow = 2 * time.Millisecond
-const lookupWorkers = 2
+const lookupCollectWindow = 500 * time.Microsecond
+const lookupWorkers = 8
 const lookupQueueLimit = 256
 
 type lookupWaiter struct {
@@ -36,7 +36,7 @@ type lookupBatcher struct {
 }
 
 func newLookupBatcher(ctx context.Context, c *leasedClient, status *WatchStatus) *lookupBatcher {
-	b := &lookupBatcher{ctx: ctx, client: c, status: status, incoming: make(chan *lookupWaiter, lookupQueueLimit), batches: make(chan []*lookupWaiter, 2), done: make(chan struct{})}
+	b := &lookupBatcher{ctx: ctx, client: c, status: status, incoming: make(chan *lookupWaiter, lookupQueueLimit), batches: make(chan []*lookupWaiter, 8), done: make(chan struct{})}
 	b.workers.Add(lookupWorkers)
 	for i := 0; i < lookupWorkers; i++ {
 		go b.worker()

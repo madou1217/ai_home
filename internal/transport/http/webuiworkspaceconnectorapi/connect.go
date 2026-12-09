@@ -19,10 +19,10 @@ const (
 	connectReadyTimeout = 45 * time.Second
 	connectIdleTimeout  = 60 * time.Second
 	connectHeartbeat    = 15 * time.Second
-	connectPingTimeout  = 5 * time.Second
+	connectPingTimeout  = 20 * time.Second
 	connectFirstFrame   = 16 * 1024
 	connectReadLimit    = 8 * 1024 * 1024
-	connectWriteTimeout = 10 * time.Second
+	connectWriteTimeout = 30 * time.Second
 )
 
 func (handler *Handler) serveConnect(response http.ResponseWriter, request *http.Request) {
@@ -58,6 +58,7 @@ func (handler *Handler) serveConnect(response http.ResponseWriter, request *http
 	}
 	capabilities := remoteconnector.IntersectCapabilities(workspace.Capabilities, hello.Capabilities)
 	rangeBinaryRead := hello.RangeBinaryRead && remoteconnector.SupportsOperation(capabilities, remoteconnector.OperationRemoteFSRead)
+	mountBinaryWrite := hello.MountBinaryWrite && capabilities.MountWrite && remoteconnector.SupportsOperation(capabilities, remoteconnector.OperationMountWriteHandle)
 	if workspace.Capabilities.MountLeaseRequired && !capabilities.MountLeaseRequired {
 		closeWithProtocolError(ws, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "connector does not satisfy the required managed mount lease v2 grant"))
 		return
@@ -74,18 +75,20 @@ func (handler *Handler) serveConnect(response http.ResponseWriter, request *http
 		return
 	}
 	connection := workspaceconnector.NewConnection(ws, workspaceconnector.ConnectionInfo{
-		RangeBinaryRead: rangeBinaryRead,
-		WorkspaceID:     workspace.ID,
-		ConnectorID:     workspace.ConnectorID,
-		SessionID:       sessionID,
-		RootLabel:       rootLabel,
-		Platform:        platform,
-		Capabilities:    capabilities,
+		RangeBinaryRead:  rangeBinaryRead,
+		MountBinaryWrite: mountBinaryWrite,
+		WorkspaceID:      workspace.ID,
+		ConnectorID:      workspace.ConnectorID,
+		SessionID:        sessionID,
+		RootLabel:        rootLabel,
+		Platform:         platform,
+		Capabilities:     capabilities,
 	})
 	defer connection.Close("handler_exit")
 
 	accepted := remoteconnector.HelloAccepted{
 		RangeBinaryRead:    rangeBinaryRead,
+		MountBinaryWrite:   mountBinaryWrite,
 		Type:               remoteconnector.MessageHelloAccepted,
 		ReadyHandshake:     hello.ReadyHandshake,
 		EnrollmentRecovery: hello.EnrollmentToken != "",
@@ -137,6 +140,11 @@ func (handler *Handler) serveConnect(response http.ResponseWriter, request *http
 			case <-connection.Closed():
 				return
 			case <-ticker.C:
+				// Avoid triggering a false heartbeat disconnect when active
+				// bulk/control frames were just observed on this live session.
+				if time.Since(connection.LastSeen()) < connectHeartbeat {
+					continue
+				}
 				pingCtx, pingCancel := context.WithTimeout(connCtx, connectPingTimeout)
 				err := ws.Ping(pingCtx)
 				pingCancel()

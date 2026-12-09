@@ -141,7 +141,8 @@ func (capabilities Capabilities) NamesOrDerived() []string {
 // Hello is the only message that may carry an enrollment or session token.
 // Tokens must never be placed in URLs, command arguments or ordinary events.
 type Hello struct {
-	RangeBinaryRead  bool         `json:"rangeBinaryRead,omitempty"` // Offer RFS1 for positional reads on this connection.
+	RangeBinaryRead  bool         `json:"rangeBinaryRead,omitempty"`  // Offer RFS1 for positional reads on this connection.
+	MountBinaryWrite bool         `json:"mountBinaryWrite,omitempty"` // Offer RFS2 for binary mount handle writes on this connection.
 	EnrollmentToken  string       `json:"enrollmentToken,omitempty"`
 	ResumeEnrollment bool         `json:"resumeEnrollment,omitempty"`
 	ReadyHandshake   bool         `json:"readyHandshake,omitempty"`
@@ -158,6 +159,7 @@ type Hello struct {
 // Message is the framed WebSocket envelope. Payload is operation-specific JSON.
 type Message struct {
 	BinaryRead  *RemoteFSReadResult `json:"-"`
+	BinaryWrite *BinaryWriteRequest `json:"-"`
 	Type        string              `json:"type"`
 	ID          string              `json:"id,omitempty"`
 	Operation   string              `json:"operation,omitempty"`
@@ -183,7 +185,8 @@ type ResponsePayload struct {
 
 // HelloAccepted never returns a local absolute root path.
 type HelloAccepted struct {
-	RangeBinaryRead    bool         `json:"rangeBinaryRead,omitempty"` // Echo the offer only for an authorized read operation.
+	RangeBinaryRead    bool         `json:"rangeBinaryRead,omitempty"`  // Echo the offer only for an authorized read operation.
+	MountBinaryWrite   bool         `json:"mountBinaryWrite,omitempty"` // Echo the offer only for an authorized mount write capability.
 	EnrollmentRecovery bool         `json:"enrollmentRecovery,omitempty"`
 	ReadyHandshake     bool         `json:"readyHandshake,omitempty"`
 	Type               string       `json:"type"`

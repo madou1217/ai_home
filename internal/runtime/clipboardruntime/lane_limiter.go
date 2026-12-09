@@ -3,7 +3,6 @@ package clipboardruntime
 import (
 	"context"
 	"sync"
-	"time"
 )
 
 // LaneLimiter bounds the total number of chunk requests across every active
@@ -13,13 +12,21 @@ type LaneLimiter struct {
 	mu       sync.Mutex
 	capacity int
 	active   int
+	wake     chan struct{}
 }
 
 func NewLaneLimiter(capacity int) *LaneLimiter {
 	if capacity < 1 {
 		capacity = 1
 	}
-	return &LaneLimiter{capacity: capacity}
+	return &LaneLimiter{capacity: capacity, wake: make(chan struct{})}
+}
+
+func (l *LaneLimiter) broadcastLocked() {
+	if l.wake != nil {
+		close(l.wake)
+	}
+	l.wake = make(chan struct{})
 }
 
 func (l *LaneLimiter) SetCapacity(capacity int) {
@@ -28,6 +35,7 @@ func (l *LaneLimiter) SetCapacity(capacity int) {
 	}
 	l.mu.Lock()
 	l.capacity = capacity
+	l.broadcastLocked()
 	l.mu.Unlock()
 }
 
@@ -35,8 +43,6 @@ func (l *LaneLimiter) Acquire(ctx context.Context) error {
 	if l == nil {
 		return nil
 	}
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
 	for {
 		l.mu.Lock()
 		if l.active < l.capacity {
@@ -44,11 +50,16 @@ func (l *LaneLimiter) Acquire(ctx context.Context) error {
 			l.mu.Unlock()
 			return nil
 		}
+		waitCh := l.wake
+		if waitCh == nil {
+			waitCh = make(chan struct{})
+			l.wake = waitCh
+		}
 		l.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-ticker.C:
+		case <-waitCh:
 		}
 	}
 }
@@ -60,6 +71,7 @@ func (l *LaneLimiter) Release() {
 	l.mu.Lock()
 	if l.active > 0 {
 		l.active--
+		l.broadcastLocked()
 	}
 	l.mu.Unlock()
 }

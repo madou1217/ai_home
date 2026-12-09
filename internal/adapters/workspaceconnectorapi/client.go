@@ -109,9 +109,29 @@ func New(httpClient HTTPClient, config Config) (*Client, error) {
 		}
 		isolated := *standard
 		isolated.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		if isolated.Transport == nil {
+			if base, ok := http.DefaultTransport.(*http.Transport); ok {
+				tr := base.Clone()
+				tr.MaxIdleConns = 64
+				tr.MaxIdleConnsPerHost = 64
+				tr.IdleConnTimeout = 90 * time.Second
+				tr.DisableCompression = true
+				isolated.Transport = tr
+			}
+		}
 		httpClient = &isolated
 	}
 	return &Client{httpClient: httpClient, baseURL: baseURL, managementKey: key}, nil
+}
+
+// SetTimeout overrides the HTTP client timeout on this isolated Client instance.
+func (client *Client) SetTimeout(timeout time.Duration) {
+	if client == nil || timeout <= 0 {
+		return
+	}
+	if standard, ok := client.httpClient.(*http.Client); ok && standard != nil {
+		standard.Timeout = timeout
+	}
 }
 
 // NewWithHTTPClient constructs a workspace connector API client backed by a

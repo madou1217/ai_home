@@ -238,6 +238,9 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 	if err != nil {
 		return err
 	}
+	// Long-lived FUSE mounts issue 1 MiB WAN reads/writes and 15s mutation
+	// outcome recovery queries that exceed the 10s short CLI HTTP budget.
+	client.SetTimeout(45 * time.Second)
 	endpoint, err := url.Parse(textValueFromMap(profile, "endpoint"))
 	if err != nil {
 		return err

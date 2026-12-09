@@ -308,9 +308,26 @@ func (a *Authority) Execute(ctx context.Context, op string, raw json.RawMessage)
 			f.Close()
 			return nil, e
 		}
+		var inlineData []byte
+		var inlineEOF bool
+		if req.InlineReadBytes > 0 && md.Size >= 0 && md.Size <= int64(min(req.InlineReadBytes, p.MountInlineReadMaxBytes)) {
+			if md.Size == 0 {
+				inlineEOF = true
+			} else {
+				buf := make([]byte, md.Size)
+				n, rErr := f.ReadAt(buf, 0)
+				if rErr == nil || errors.Is(rErr, io.EOF) {
+					after, _, sErr := winMeta(f)
+					if sErr == nil && after.Version() == md.Version() && int64(n) == after.Size {
+						inlineData = buf[:n]
+						inlineEOF = true
+					}
+				}
+			}
+		}
 		id := uuid.NewString()
 		a.handles[id] = f
-		return p.MountOpenResult{Handle: id, Metadata: md}, nil
+		return p.MountOpenResult{Handle: id, Metadata: md, InlineData: inlineData, InlineEOF: inlineEOF}, nil
 	case p.OperationMountFstat, p.OperationMountRelease:
 		var req p.MountHandleRequest
 		if err := decode(raw, &req); err != nil {

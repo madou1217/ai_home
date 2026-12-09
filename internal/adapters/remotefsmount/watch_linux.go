@@ -122,6 +122,9 @@ func isWatchRemovalEvent(event p.MountWatchEvent) bool {
 func (root *node) watchLoop(ctx context.Context, cursor p.MountWatchResult, status *WatchStatus) {
 	reset := func() {
 		status.Resets.Add(1)
+		if root.v != nil && root.v.metaCache != nil {
+			root.v.metaCache.InvalidateAll()
+		}
 		if cache := root.readCache(); cache != nil {
 			cache.InvalidateAll()
 		}
@@ -143,6 +146,9 @@ func (root *node) watchLoop(ctx context.Context, cursor p.MountWatchResult, stat
 			// acknowledged cursor. The surviving authority watch can replay
 			// events when this same connector reconnects.
 			if !offline {
+				if root.v != nil && root.v.metaCache != nil {
+					root.v.metaCache.SetOnline(false)
+				}
 				reset()
 				offline = true
 			}
@@ -164,6 +170,9 @@ func (root *node) watchLoop(ctx context.Context, cursor p.MountWatchResult, stat
 		}
 		if response.Source != "" {
 			caseInsensitive = isCaseInsensitiveWatchSource(response.Source)
+			if root.v != nil && root.v.metaCache != nil {
+				root.v.metaCache.SetCaseInsensitive(caseInsensitive)
+			}
 		}
 		if response.Reset {
 			consecutiveResets++
@@ -195,6 +204,9 @@ func (root *node) watchLoop(ctx context.Context, cursor p.MountWatchResult, stat
 			}
 		}
 		cursor = response
+		if root.v != nil && root.v.metaCache != nil {
+			root.v.metaCache.SetOnline(true)
+		}
 		if response.Reset && len(response.Events) == 0 {
 			if !waitWatchDelay(ctx, nextWatchResetBackoff(consecutiveResets)) {
 				return
@@ -227,6 +239,9 @@ func (root *node) invalidateEventWithOptions(ctx context.Context, event p.MountW
 	eventPath := strings.TrimPrefix(strings.ReplaceAll(event.Path, "\\", "/"), "./")
 	if eventPath == "" || eventPath == "." {
 		return false
+	}
+	if root.v != nil && root.v.metaCache != nil {
+		root.v.metaCache.InvalidatePath(eventPath, caseInsensitive)
 	}
 	if cache := root.readCache(); cache != nil {
 		cache.InvalidatePath(eventPath)
@@ -321,6 +336,9 @@ func (root *node) invalidateEventWithOptions(ctx context.Context, event p.MountW
 func invalidateTree(root *fs.Inode, status *WatchStatus) {
 	if root != nil {
 		if n, ok := root.Operations().(*node); ok {
+			if n.v != nil && n.v.metaCache != nil {
+				n.v.metaCache.InvalidateAll()
+			}
 			if cache := n.readCache(); cache != nil {
 				cache.InvalidateAll()
 			}

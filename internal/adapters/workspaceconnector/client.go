@@ -24,9 +24,10 @@ import (
 const (
 	defaultHeartbeat      = 15 * time.Second
 	defaultRequestTimeout = 30 * time.Second
-	defaultMaxConcurrent  = 4
+	defaultMaxConcurrent  = 32
 	clientReadLimit       = 8 * 1024 * 1024
-	clientWriteWait       = 10 * time.Second
+	clientWriteWait       = 30 * time.Second
+	clientPingTimeout     = 20 * time.Second
 	clientHandshakeWait   = 10 * time.Second
 	clientReadIdle        = 90 * time.Second
 )
@@ -82,20 +83,22 @@ type Config struct {
 }
 
 type Session struct {
-	RangeBinaryRead bool
-	SessionID       string
-	WorkspaceID     string
-	ConnectorID     string
-	SessionToken    string
-	Endpoint        string
-	Root            string
-	Label           string
-	Platform        string
-	Capabilities    remoteconnector.Capabilities
+	RangeBinaryRead  bool
+	MountBinaryWrite bool
+	SessionID        string
+	WorkspaceID      string
+	ConnectorID      string
+	SessionToken     string
+	Endpoint         string
+	Root             string
+	Label            string
+	Platform         string
+	Capabilities     remoteconnector.Capabilities
 }
 
 type Connector struct {
 	ws          *websocket.Conn
+	writer      *remoteconnector.PriorityFrameWriter
 	fs          *filesystem
 	mount       *remotefs.Authority
 	mountLeases *mountLeasePlane
@@ -261,8 +264,9 @@ func Dial(ctx context.Context, config Config) (_ *Connector, dialErr error) {
 		StartJob: commands, WatchJob: commands || remoteExecEnabled, InterruptJob: commands || remoteExecEnabled,
 	})
 	hello := remoteconnector.Hello{
-		RangeBinaryRead: true,
-		Type:            remoteconnector.MessageHello,
+		RangeBinaryRead:  true,
+		MountBinaryWrite: experimental && mountSupported,
+		Type:             remoteconnector.MessageHello,
 		ReadyHandshake:  true,
 		EnrollmentToken: config.EnrollmentToken, ResumeEnrollment: config.ResumeEnrollment,
 		Token:        strings.TrimSpace(config.Token),
@@ -330,8 +334,9 @@ func Dial(ctx context.Context, config Config) (_ *Connector, dialErr error) {
 		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "no locally authorized connector capability")
 	}
 	session := Session{
-		RangeBinaryRead: accepted.RangeBinaryRead && remoteconnector.SupportsOperation(granted, remoteconnector.OperationRemoteFSRead),
-		SessionID:       accepted.SessionID, WorkspaceID: accepted.WorkspaceID,
+		RangeBinaryRead:  accepted.RangeBinaryRead && remoteconnector.SupportsOperation(granted, remoteconnector.OperationRemoteFSRead),
+		MountBinaryWrite: accepted.MountBinaryWrite && granted.MountWrite && remoteconnector.SupportsOperation(granted, remoteconnector.OperationMountWriteHandle),
+		SessionID:        accepted.SessionID, WorkspaceID: accepted.WorkspaceID,
 		ConnectorID: connectorID, SessionToken: token,
 		Endpoint: config.Endpoint, Root: files.sandbox.root,
 		Label: config.Label, Platform: runtime.GOOS,
@@ -496,7 +501,8 @@ func Dial(ctx context.Context, config Config) (_ *Connector, dialErr error) {
 		writer = wrapTrackedWritePlane(writer, conflicts, session.WorkspaceID, files.sandbox.root)
 	}
 	connector := &Connector{
-		ws: ws, fs: files, mount: mount,
+		ws: ws, writer: remoteconnector.NewPriorityFrameWriter(ws, clientWriteWait, func(error) { _ = ws.CloseNow() }),
+		fs: files, mount: mount,
 		mountLeases: newMountLeasePlane(mount, writer, session.ConnectorID, session.Capabilities.MountLeaseRequired),
 		writePlane:  writer, watch: watch, conflicts: conflicts, jobs: jobs, approvals: approvals,
 		config: config, session: session,
@@ -655,7 +661,7 @@ func (connector *Connector) Serve(ctx context.Context) (serveErr error) {
 					_ = connector.ws.CloseNow()
 					return
 				}
-				pingCtx, pingCancel := context.WithTimeout(connCtx, 5*time.Second)
+				pingCtx, pingCancel := context.WithTimeout(connCtx, clientPingTimeout)
 				err := connector.ws.Ping(pingCtx)
 				pingCancel()
 				if err != nil {
@@ -667,7 +673,11 @@ func (connector *Connector) Serve(ctx context.Context) (serveErr error) {
 		}
 	}()
 
-	semaphore := make(chan struct{}, maxConcurrent)
+	totalCap := max(128, maxConcurrent*4)
+	totalSem := make(chan struct{}, totalCap)
+	controlSem := make(chan struct{}, 16)
+	interactiveSem := make(chan struct{}, max(16, maxConcurrent))
+	bulkSem := make(chan struct{}, max(1, min(8, maxConcurrent)))
 	leaseDone := make(chan struct{})
 	if connector.mountLeases != nil {
 		go func() { defer close(leaseDone); connector.mountLeases.reapLoop(connCtx) }()
@@ -681,6 +691,9 @@ func (connector *Connector) Serve(ctx context.Context) (serveErr error) {
 		<-leaseDone
 		<-heartbeatDone
 		cleanupErr := connector.cleanup()
+		if connector.writer != nil {
+			connector.writer.Close()
+		}
 		_ = connector.ws.CloseNow()
 		if cleanupErr != nil {
 			serveErr = errors.Join(serveErr, fmt.Errorf("workspace connector cleanup: %w", cleanupErr))
@@ -694,7 +707,7 @@ func (connector *Connector) Serve(ctx context.Context) (serveErr error) {
 	}()
 
 	for {
-		frame, err := readMessage(connCtx, connector.ws, clientReadIdle)
+		frame, err := readServeMessage(connCtx, connector.ws, clientReadIdle, connector.session.MountBinaryWrite)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -710,7 +723,7 @@ func (connector *Connector) Serve(ctx context.Context) (serveErr error) {
 				continue
 			}
 			select {
-			case semaphore <- struct{}{}:
+			case totalSem <- struct{}{}:
 			case <-connCtx.Done():
 				if ctx.Err() != nil {
 					return ctx.Err()
@@ -720,10 +733,23 @@ func (connector *Connector) Serve(ctx context.Context) (serveErr error) {
 				}
 				return errors.New("workspace connector session disconnected")
 			}
+			priority := remoteconnector.FramePriority(frame)
+			laneSem := interactiveSem
+			if priority == remoteconnector.PriorityControl {
+				laneSem = controlSem
+			} else if priority == remoteconnector.PriorityBulk {
+				laneSem = bulkSem
+			}
 			workers.Add(1)
-			go func(message remoteconnector.Message) {
+			go func(message remoteconnector.Message, lane chan struct{}) {
 				defer workers.Done()
-				defer func() { <-semaphore }()
+				defer func() { <-totalSem }()
+				select {
+				case lane <- struct{}{}:
+				case <-connCtx.Done():
+					return
+				}
+				defer func() { <-lane }()
 				requestCtx, requestCancel := context.WithTimeout(connCtx, connector.requestBudget(message, requestTimeout))
 				defer requestCancel()
 				if requestCtx.Err() != nil {
@@ -734,12 +760,11 @@ func (connector *Connector) Serve(ctx context.Context) (serveErr error) {
 					if err == nil {
 						if read, ok := out.(remoteconnector.RemoteFSReadResult); ok {
 							if raw, encodeErr := remoteconnector.EncodeBinaryRead(message.ID, read); encodeErr == nil {
-								connector.writeMu.Lock()
-								writeCtx, cancel := context.WithTimeout(connCtx, clientWriteWait)
-								err = connector.ws.Write(writeCtx, websocket.MessageBinary, raw)
-								cancel()
-								connector.writeMu.Unlock()
-								if err != nil {
+								respPriority := remoteconnector.PriorityInteractive
+								if len(read.Data) > 64*1024 {
+									respPriority = remoteconnector.PriorityBulk
+								}
+								if err = connector.sendBinary(connCtx, respPriority, raw); err != nil {
 									cancel()
 									_ = connector.ws.CloseNow()
 								}
@@ -766,7 +791,7 @@ func (connector *Connector) Serve(ctx context.Context) (serveErr error) {
 					cancel()
 					_ = connector.ws.CloseNow()
 				}
-			}(frame)
+			}(frame, laneSem)
 		case remoteconnector.MessageError:
 			// A Server-side error frame is only terminal when it invalidates the
 			// token or the protocol. Other errors are per-request and are delivered
@@ -1052,7 +1077,25 @@ func (connector *Connector) dispatchCore(ctx context.Context, request remoteconn
 }
 
 func (connector *Connector) send(ctx context.Context, message remoteconnector.Message) error {
+	if connector != nil && connector.writer != nil {
+		encoded, err := json.Marshal(message)
+		if err != nil {
+			return err
+		}
+		return connector.writer.Enqueue(ctx, remoteconnector.FramePriority(message), websocket.MessageText, encoded)
+	}
 	return writeMessage(ctx, connector.ws, message, &connector.writeMu)
+}
+
+func (connector *Connector) sendBinary(ctx context.Context, priority int, raw []byte) error {
+	if connector != nil && connector.writer != nil {
+		return connector.writer.Enqueue(ctx, priority, websocket.MessageBinary, raw)
+	}
+	connector.writeMu.Lock()
+	defer connector.writeMu.Unlock()
+	writeCtx, cancel := context.WithTimeout(ctx, clientWriteWait)
+	defer cancel()
+	return connector.ws.Write(writeCtx, websocket.MessageBinary, raw)
 }
 
 func (connector *Connector) isClosed() bool {
@@ -1111,6 +1154,9 @@ func (connector *Connector) cleanup() error {
 	if connector.mount != nil {
 		connector.mount.Close()
 	}
+	if connector.writer != nil {
+		connector.writer.Close()
+	}
 	if connector.approvals != nil {
 		connector.cleanupErr = errors.Join(connector.cleanupErr, connector.approvals.Close())
 	}
@@ -1146,8 +1192,11 @@ func (connector *Connector) Close() error {
 	}
 	if connector.ws != nil {
 		writeCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-		_ = writeMessage(writeCtx, connector.ws, remoteconnector.Message{Type: remoteconnector.MessageGoodbye}, &connector.writeMu)
+		_ = connector.send(writeCtx, remoteconnector.Message{Type: remoteconnector.MessageGoodbye})
 		cancel()
+		if connector.writer != nil {
+			connector.writer.Close()
+		}
 		_ = connector.ws.Close(websocket.StatusNormalClosure, "client_stop")
 	}
 	if serving && done != nil {
@@ -1175,11 +1224,22 @@ func writeMessage(ctx context.Context, ws *websocket.Conn, message remoteconnect
 }
 
 func readMessage(ctx context.Context, ws *websocket.Conn, timeout time.Duration) (remoteconnector.Message, error) {
+	return readServeMessage(ctx, ws, timeout, false)
+}
+
+func readServeMessage(ctx context.Context, ws *websocket.Conn, timeout time.Duration, allowBinaryWrite bool) (remoteconnector.Message, error) {
 	readCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	frameType, raw, err := ws.Read(readCtx)
 	if err != nil {
 		return remoteconnector.Message{}, err
+	}
+	if frameType == websocket.MessageBinary && allowBinaryWrite {
+		msg, decErr := remoteconnector.DecodeBinaryWrite(raw, true)
+		if decErr != nil {
+			return remoteconnector.Message{}, remoteconnector.NewProtocolError(remoteconnector.CodeProtocolError, "server binary frame is invalid")
+		}
+		return msg, nil
 	}
 	if frameType != websocket.MessageText {
 		return remoteconnector.Message{}, remoteconnector.NewProtocolError(remoteconnector.CodeProtocolError, "server frame must be text")

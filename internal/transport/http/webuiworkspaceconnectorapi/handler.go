@@ -536,6 +536,22 @@ func (handler *Handler) serveRPC(response http.ResponseWriter, request *http.Req
 		writeError(response, http.StatusRequestEntityTooLarge, remoteconnector.CodeInvalidPayload, "rpc body is too large")
 		return
 	}
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(request.Header.Get("Content-Type"))), remoteconnector.BinaryWriteMediaType) {
+		msg, decodeErr := remoteconnector.DecodeBinaryWrite(body, false)
+		if decodeErr != nil || msg.BinaryWrite == nil {
+			writeError(response, http.StatusBadRequest, remoteconnector.CodeInvalidPayload, "invalid binary write rpc body")
+			return
+		}
+		result, callErr := handler.hub.CallBinaryWrite(request.Context(), workspaceID, *msg.BinaryWrite)
+		if callErr != nil {
+			writeProtocolError(response, callErr)
+			return
+		}
+		writeJSON(response, http.StatusOK, rpcResponse{
+			OK: true, WorkspaceID: workspaceID, Operation: msg.Operation, Result: result,
+		})
+		return
+	}
 	var input rpcRequest
 	if err := json.Unmarshal(body, &input); err != nil {
 		writeError(response, http.StatusBadRequest, remoteconnector.CodeInvalidPayload, "rpc body must be JSON")
@@ -544,6 +560,29 @@ func (handler *Handler) serveRPC(response http.ResponseWriter, request *http.Req
 	input.Operation = strings.TrimSpace(input.Operation)
 	if input.Operation == "" {
 		writeError(response, http.StatusBadRequest, remoteconnector.CodeInvalidPayload, "rpc operation is required")
+		return
+	}
+	if strings.Contains(request.Header.Get("Accept"), remoteconnector.BinaryReadMediaType) &&
+		(input.Operation == remoteconnector.OperationMountRead || input.Operation == remoteconnector.OperationMountWriteRead) {
+		binRead, rawJSON, callErr := handler.hub.CallMountReadResult(request.Context(), workspaceID, input.Operation, json.RawMessage(input.Payload))
+		if callErr != nil {
+			writeProtocolError(response, callErr)
+			return
+		}
+		if binRead != nil {
+			if frame, encErr := remoteconnector.EncodeBinaryRead("http", *binRead); encErr == nil {
+				response.Header().Set("Content-Type", remoteconnector.BinaryReadMediaType)
+				response.Header().Set("Cache-Control", "no-store")
+				response.WriteHeader(http.StatusOK)
+				_, _ = response.Write(frame)
+				return
+			}
+			encoded, _ := json.Marshal(binRead)
+			rawJSON = encoded
+		}
+		writeJSON(response, http.StatusOK, rpcResponse{
+			OK: true, WorkspaceID: workspaceID, Operation: input.Operation, Result: rawJSON,
+		})
 		return
 	}
 	result, err := handler.hub.Call(request.Context(), workspaceID, input.Operation, json.RawMessage(input.Payload))

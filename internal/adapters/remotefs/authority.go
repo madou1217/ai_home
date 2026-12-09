@@ -136,9 +136,26 @@ func (a *Authority) open(req p.MountPathRequest) (p.MountOpenResult, error) {
 		}
 		return result, stale()
 	}
+	var inlineData []byte
+	var inlineEOF bool
+	if req.InlineReadBytes > 0 && actual.Size() >= 0 && actual.Size() <= int64(min(req.InlineReadBytes, p.MountInlineReadMaxBytes)) {
+		if actual.Size() == 0 {
+			inlineEOF = true
+		} else {
+			buf := make([]byte, actual.Size())
+			n, rErr := f.ReadAt(buf, 0)
+			if rErr == nil || errors.Is(rErr, io.EOF) {
+				after, sErr := f.Stat()
+				if sErr == nil && os.SameFile(actual, after) && mountMetadata(actual) == mountMetadata(after) && int64(n) == after.Size() {
+					inlineData = buf[:n]
+					inlineEOF = true
+				}
+			}
+		}
+	}
 	id := uuid.NewString()
 	a.handles[id] = f
-	return p.MountOpenResult{Handle: id, Metadata: mountAttributes(actual)}, nil
+	return p.MountOpenResult{Handle: id, Metadata: mountAttributes(actual), InlineData: inlineData, InlineEOF: inlineEOF}, nil
 }
 
 func (a *Authority) list(ctx context.Context, req p.MountListRequest) (p.MountListResult, error) {

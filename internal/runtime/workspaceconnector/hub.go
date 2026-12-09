@@ -14,8 +14,8 @@ import (
 
 const (
 	DefaultCallTimeout = 30 * time.Second
-	connectorWriteWait = 10 * time.Second
-	maxPendingCalls    = 64
+	connectorWriteWait = 30 * time.Second
+	maxPendingCalls    = 128
 	// maxCallTimeout bounds any single RPC wait. run_command is the only
 	// operation that needs more than the default file-operation budget.
 	maxCallTimeout = remoteconnector.MaxCommandTimeout + 30*time.Second
@@ -26,13 +26,14 @@ var ErrHubClosed = errors.New("workspace connector hub is closed")
 // ConnectionInfo is the identity a Server handler attaches after a successful
 // hello. RootLabel is display-only and never used for path resolution.
 type ConnectionInfo struct {
-	RangeBinaryRead bool
-	WorkspaceID     string
-	ConnectorID     string
-	SessionID       string
-	RootLabel       string
-	Platform        string
-	Capabilities    remoteconnector.Capabilities
+	RangeBinaryRead  bool
+	MountBinaryWrite bool
+	WorkspaceID      string
+	ConnectorID      string
+	SessionID        string
+	RootLabel        string
+	Platform         string
+	Capabilities     remoteconnector.Capabilities
 }
 
 type callResult struct {
@@ -44,12 +45,12 @@ type callResult struct {
 // heartbeat acknowledgements and RPC responses share the same socket.
 type Connection struct {
 	ws           *websocket.Conn
+	writer       *remoteconnector.PriorityFrameWriter
 	info         ConnectionInfo
 	connectedAt  time.Time
 	generation   uint64
 	lastSeenUnix atomic.Int64
 
-	writeMu   sync.Mutex
 	pendingMu sync.Mutex
 	pending   map[string]chan callResult
 	closed    atomic.Bool
@@ -64,6 +65,11 @@ func NewConnection(ws *websocket.Conn, info ConnectionInfo) *Connection {
 		connectedAt: time.Now(),
 		pending:     make(map[string]chan callResult),
 		closedCh:    make(chan struct{}),
+	}
+	if ws != nil {
+		connection.writer = remoteconnector.NewPriorityFrameWriter(ws, connectorWriteWait, func(error) {
+			connection.Close("write_failed")
+		})
 	}
 	connection.Touch()
 	return connection
@@ -90,40 +96,33 @@ func (connection *Connection) Active() bool { return connection != nil && !conne
 // timeouts. Individual caller cancellation before dispatch never tears down the
 // shared multiplexed WebSocket session.
 func (connection *Connection) Send(ctx context.Context, message remoteconnector.Message) error {
-	if connection == nil || connection.closed.Load() {
+	encoded, err := json.Marshal(message)
+	if err != nil {
+		return remoteconnector.NewProtocolError(remoteconnector.CodeInternal, "cannot encode connector message")
+	}
+	return connection.sendFrame(ctx, message.Operation, remoteconnector.FramePriority(message), websocket.MessageText, encoded)
+}
+
+func (connection *Connection) sendFrame(ctx context.Context, operation string, priority int, frameType websocket.MessageType, encoded []byte) error {
+	if connection == nil || connection.closed.Load() || connection.writer == nil {
 		return remoteconnector.NewProtocolError(remoteconnector.CodeConnectorDisconnected, "connector is disconnected")
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if ctx.Err() != nil {
-		if remoteconnector.IsMountOperation(message.Operation) {
-			return preDispatchUnavailable(message.Operation, "mount request cancelled before dispatch")
+		if remoteconnector.IsMountOperation(operation) {
+			return preDispatchUnavailable(operation, "mount request cancelled before dispatch")
 		}
 		return remoteconnector.NewProtocolError(remoteconnector.CodeRequestTimeout, "workspace request was cancelled")
 	}
-	encoded, err := json.Marshal(message)
-	if err != nil {
-		return remoteconnector.NewProtocolError(remoteconnector.CodeInternal, "cannot encode connector message")
-	}
-	connection.writeMu.Lock()
-	defer connection.writeMu.Unlock()
-	if connection.closed.Load() {
-		return remoteconnector.NewProtocolError(remoteconnector.CodeConnectorDisconnected, "connector is disconnected")
-	}
-	if ctx.Err() != nil {
-		if remoteconnector.IsMountOperation(message.Operation) {
-			return preDispatchUnavailable(message.Operation, "mount request cancelled before dispatch")
+	if err := connection.writer.Enqueue(ctx, priority, frameType, encoded); err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			if remoteconnector.IsMountOperation(operation) {
+				return preDispatchUnavailable(operation, "mount request cancelled before dispatch")
+			}
+			return remoteconnector.NewProtocolError(remoteconnector.CodeRequestTimeout, "workspace request was cancelled")
 		}
-		return remoteconnector.NewProtocolError(remoteconnector.CodeRequestTimeout, "workspace request was cancelled")
-	}
-	// Decouple the shared WebSocket frame write from the caller's request
-	// context: coder/websocket closes the underlying connection whenever a
-	// Write context expires or is cancelled, which would drop unrelated
-	// concurrent RPCs (such as mount lease retirement) on a healthy session.
-	writeCtx, cancel := context.WithTimeout(context.Background(), connectorWriteWait)
-	defer cancel()
-	if err := connection.ws.Write(writeCtx, websocket.MessageText, encoded); err != nil {
 		connection.Close("write_failed")
 		return remoteconnector.NewProtocolError(remoteconnector.CodeConnectorDisconnected, "connector write failed")
 	}
@@ -157,6 +156,9 @@ func (connection *Connection) Close(reason string) {
 	connection.closeOnce.Do(func() {
 		connection.closed.Store(true)
 		close(connection.closedCh)
+		if connection.writer != nil {
+			connection.writer.Close()
+		}
 		connection.pendingMu.Lock()
 		pending := connection.pending
 		connection.pending = make(map[string]chan callResult)
@@ -164,7 +166,9 @@ func (connection *Connection) Close(reason string) {
 		for _, waiter := range pending {
 			waiter <- callResult{err: remoteconnector.NewProtocolError(remoteconnector.CodeConnectorDisconnected, "connector session closed: "+reason)}
 		}
-		_ = connection.ws.CloseNow()
+		if connection.ws != nil {
+			_ = connection.ws.CloseNow()
+		}
 	})
 }
 
@@ -381,6 +385,111 @@ func decodeCallPayload(payload any, target any) {
 	if encoded, err := json.Marshal(payload); err == nil {
 		_ = json.Unmarshal(encoded, target)
 	}
+}
+
+// CallBinaryWrite dispatches a mount write handle RPC using RFS2 binary
+// framing whenever the live connector negotiated MountBinaryWrite, falling
+// back seamlessly to standard JSON for older connectors.
+func (hub *Hub) CallBinaryWrite(ctx context.Context, workspaceID string, req remoteconnector.BinaryWriteRequest) (json.RawMessage, error) {
+	connection := hub.connection(workspaceID)
+	if connection == nil || !connection.Active() {
+		return nil, preDispatchUnavailable(remoteconnector.OperationMountWriteHandle, "workspace connector is offline")
+	}
+	if !remoteconnector.BinaryWriteAllowed(remoteconnector.OperationMountWriteHandle, connection.info.MountBinaryWrite) || !remoteconnector.CanEncodeBinaryWrite(req) {
+		return connection.CallWithTimeout(ctx, remoteconnector.OperationMountWriteHandle, req, DefaultCallTimeout)
+	}
+	message, err := connection.callBinaryWrite(ctx, req, DefaultCallTimeout)
+	if err != nil {
+		return nil, err
+	}
+	return message.Payload, nil
+}
+
+func (connection *Connection) callBinaryWrite(ctx context.Context, req remoteconnector.BinaryWriteRequest, timeout time.Duration) (*remoteconnector.Message, error) {
+	operation := remoteconnector.OperationMountWriteHandle
+	if connection == nil || !connection.Active() {
+		return nil, preDispatchUnavailable(operation, "workspace connector is offline")
+	}
+	if !remoteconnector.SupportsOperation(connection.info.Capabilities, operation) {
+		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "workspace connector does not grant "+operation)
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return nil, preDispatchUnavailable(operation, "mount request cancelled before dispatch")
+	}
+	if connection.info.Capabilities.MountLeaseRequired && req.Lease == "" {
+		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeMountLeaseExpired, "server policy requires a managed mount lease")
+	}
+	requestID := newID("rq-")
+	raw, err := remoteconnector.EncodeBinaryWrite(requestID, operation, req)
+	if err != nil {
+		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeInvalidPayload, "cannot encode binary write payload")
+	}
+	waiter := make(chan callResult, 1)
+	connection.pendingMu.Lock()
+	if len(connection.pending) >= maxPendingCalls {
+		connection.pendingMu.Unlock()
+		return nil, preDispatchUnavailable(operation, "too many pending workspace requests")
+	}
+	connection.pending[requestID] = waiter
+	connection.pendingMu.Unlock()
+
+	removeWaiter := func() {
+		connection.pendingMu.Lock()
+		delete(connection.pending, requestID)
+		connection.pendingMu.Unlock()
+	}
+	priority := remoteconnector.OperationPriority(operation, nil, len(req.Data))
+	if err := connection.sendFrame(ctx, operation, priority, websocket.MessageBinary, raw); err != nil {
+		removeWaiter()
+		return nil, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if timeout <= 0 {
+		timeout = DefaultCallTimeout
+	}
+	if timeout > maxCallTimeout {
+		timeout = maxCallTimeout
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case result := <-waiter:
+		if result.err != nil {
+			return nil, result.err
+		}
+		if result.message.Error != nil {
+			return nil, remoteconnector.NewProtocolError(result.message.Error.Code, result.message.Error.Message)
+		}
+		return &result.message, nil
+	case <-ctx.Done():
+		removeWaiter()
+		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeRequestTimeout, "workspace request was cancelled")
+	case <-timer.C:
+		removeWaiter()
+		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeRequestTimeout, "workspace request timed out")
+	case <-connection.closedCh:
+		removeWaiter()
+		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeWorkspaceOffline, "workspace connector is offline")
+	}
+}
+
+// CallMountReadResult returns either a decoded binary read result or raw JSON
+// payload so loopback HTTP handlers can forward RFS1 without base64 churn.
+func (hub *Hub) CallMountReadResult(ctx context.Context, workspaceID, operation string, payload any) (*remoteconnector.RemoteFSReadResult, json.RawMessage, error) {
+	connection := hub.connection(workspaceID)
+	if connection == nil || !connection.Active() {
+		return nil, nil, preDispatchUnavailable(operation, "workspace connector is offline")
+	}
+	message, err := connection.callMessage(ctx, operation, payload, CallTimeoutFor(operation, payload))
+	if err != nil {
+		return nil, nil, err
+	}
+	if message.BinaryRead != nil {
+		return message.BinaryRead, nil, nil
+	}
+	return nil, message.Payload, nil
 }
 
 // CallWithTimeout routes one RPC with an explicit wait budget.

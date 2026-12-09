@@ -32,13 +32,12 @@ const NAV_CODES: Record<string, HudNavCode> = {
   '/models': { no: '06', code: 'MODELS', order: 6 },
   '/scheduled-tasks': { no: '07', code: 'SCHEDULE', order: 7 },
   '/toolkit': { no: '08', code: 'TOOLKIT', order: 8 },
-  '/clipboard': { no: '09', code: 'CLIPBOARD', order: 9 },
-  '/studio': { no: '10', code: 'STUDIO', order: 10 },
-  '/studio/image': { no: '10.01', code: 'IMAGE', parentPath: '/studio', order: 10.01 },
-  '/studio/translation': { no: '10.02', code: 'TRANSLATE', parentPath: '/studio', order: 10.02 },
-  '/servers': { no: '11', code: 'SERVER', order: 11 },
-  '/ssh-hosts': { no: '12', code: 'SSH', order: 12 },
-  '/settings': { no: '13', code: 'CONFIG', order: 13 },
+  '/studio': { no: '09', code: 'STUDIO', order: 9 },
+  '/studio/image': { no: '09.01', code: 'IMAGE', parentPath: '/studio', order: 9.01 },
+  '/studio/translation': { no: '09.02', code: 'TRANSLATE', parentPath: '/studio', order: 9.02 },
+  '/servers': { no: '10', code: 'SERVER', order: 10 },
+  '/ssh-hosts': { no: '11', code: 'SSH', order: 11 },
+  '/settings': { no: '12', code: 'CONFIG', order: 12 },
 };
 
 const studio = NAV_CODES['/studio'];
@@ -64,7 +63,7 @@ function normalizeNavPath(path: string | undefined): string {
 }
 
 // 父菜单若没有自己的路径（如 AI 会话），从子项路径反查一级编号，避免子项顶掉 03 后
-// 一级序号出现空洞，也让菜单编号与 04.01 / 10.02 的既有层级约定保持一致。
+// 一级序号出现空洞，也让菜单编号与 04.01 / 09.02 的既有层级约定保持一致。
 // 取首个子项（/chat）即可代表整组：Work 已拆到 /work，但业务分组仍是 03 AI 会话。
 const SUBMENU_PARENT_CODES: Record<string, HudNavCode> = {
   '/chat': { no: '03', code: 'SESSIONS', order: 3 },
@@ -104,6 +103,6 @@ export function resolveHudRouteOrder(pathname: string | undefined): number | nul
   if (/^\/accounts\/[^/]+\/[^/]+\/models$/.test(normalized)) return 2.01;
   if (/^\/accounts\/[^/]+\/[^/]+\/quota$/.test(normalized)) return 2.02;
   if (normalized === '/toolkit/install-guide') return 8.01;
-  if (normalized === '/server-setup') return 11.01;
+  if (normalized === '/server-setup') return 10.01;
   return null;
 }

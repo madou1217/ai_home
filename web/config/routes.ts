@@ -109,10 +109,9 @@ const nodeRoutes = [
     icon: "tool",
   },
   {
-    name: "剪贴板",
     path: "/clipboard",
     component: "./Clipboard",
-    icon: "copy",
+    hideInMenu: true,
   },
   {
     name: "灵感工坊",

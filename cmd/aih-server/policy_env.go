@@ -39,11 +39,17 @@ func init() {
 		panic(err)
 	}
 	cooldown := time.Duration(0)
-	if ok && cooldownMS > 0 {
+	if ok {
+		if cooldownMS < 0 || (cooldownMS > 0 && (cooldownMS < 1000 || cooldownMS > 24*60*60*1000)) {
+			panic(fmt.Sprintf("AIH_SERVER_COOLDOWN_MS 必须为 0 或 1000 到 86400000 之间的整数，得到 %d", cooldownMS))
+		}
 		cooldown = time.Duration(cooldownMS) * time.Millisecond
 	}
 	var thresholdValue uint8
-	if okThreshold && threshold > 0 {
+	if okThreshold {
+		if threshold < 0 || threshold > 10 {
+			panic(fmt.Sprintf("AIH_SERVER_FAILURE_THRESHOLD 必须在 0 到 10 之间，得到 %d", threshold))
+		}
 		thresholdValue = uint8(threshold)
 	}
 	if err := runtimecore.ConfigurePolicyDefaults(cooldown, thresholdValue); err != nil {

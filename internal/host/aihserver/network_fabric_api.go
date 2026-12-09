@@ -539,10 +539,15 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			break
 		}
 		a, e := netip.ParseAddrPort(in.Endpoint)
-		if e == nil {
-			a = netip.AddrPortFrom(a.Addr().Unmap(), a.Port())
+		if e != nil || a.Port() == 0 || a.Addr().Is4In6() || a.Addr().Zone() != "" || a.Addr().IsLinkLocalUnicast() {
+			err = n.ErrPath
+			break
 		}
-		if e != nil || a.Port() == 0 || a.Addr().Zone() != "" || n.IsFakeIP(a.Addr()) || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
+		if n.IsFakeIP(a.Addr()) {
+			err = n.ErrFakeIP
+			break
+		}
+		if !a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback() {
 			err = n.ErrPath
 			break
 		}
@@ -557,10 +562,15 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			break
 		}
 		a, e := netip.ParseAddrPort(in.Endpoint)
-		if e == nil {
-			a = netip.AddrPortFrom(a.Addr().Unmap(), a.Port())
+		if e != nil || a.Port() == 0 || a.Addr().Is4In6() || a.Addr().Zone() != "" || a.Addr().IsLinkLocalUnicast() {
+			err = n.ErrPath
+			break
 		}
-		if e != nil || a.Port() == 0 || a.Addr().Zone() != "" || n.IsFakeIP(a.Addr()) || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
+		if n.IsFakeIP(a.Addr()) {
+			err = n.ErrFakeIP
+			break
+		}
+		if !a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback() {
 			err = n.ErrPath
 			break
 		}
@@ -579,7 +589,15 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			break
 		}
 		a, e := netip.ParseAddrPort(in.Endpoint)
-		if e != nil || a.Port() == 0 || !a.Addr().IsLoopback() {
+		if e != nil || a.Port() == 0 || a.Addr().Is4In6() || a.Addr().Zone() != "" {
+			err = n.ErrPath
+			break
+		}
+		if n.IsFakeIP(a.Addr()) {
+			err = n.ErrFakeIP
+			break
+		}
+		if !a.Addr().IsLoopback() {
 			err = n.ErrPath
 			break
 		}

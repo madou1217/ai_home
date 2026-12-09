@@ -186,7 +186,7 @@ func (b *OSBridge) StepOnce(ctx context.Context) {
 }
 
 func (b *OSBridge) seedLocalClipboard(ctx context.Context) {
-	readCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	text, ok, err := b.cfg.IO.ReadText(readCtx, b.cfg.MaxTextBytes)
 	if err != nil || !ok || len(text) == 0 || !utf8.ValidString(text) {
@@ -220,7 +220,7 @@ func (b *OSBridge) seedInboundInbox(ctx context.Context) {
 }
 
 func (b *OSBridge) pollOutbound(ctx context.Context) {
-	readCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	text, ok, err := b.cfg.IO.ReadText(readCtx, b.cfg.MaxTextBytes)
 	cancel()
 	if err != nil {
@@ -385,16 +385,26 @@ func (b *OSBridge) pollInbound(ctx context.Context) {
 		return
 	}
 	// Record hash before OS write so concurrent/next capture poll never loops it back.
+	prevLastPasted, prevHasLastPasted := b.lastPasted, b.hasLastPasted
+	prevLastCaptured, prevHasLastCaptured := b.lastCaptured, b.hasLastCaptured
 	b.lastPasted = sum
 	b.hasLastPasted = true
 	b.lastCaptured = sum
 	b.hasLastCaptured = true
 	b.mu.Unlock()
 
-	writeCtx, writeCancel := context.WithTimeout(ctx, 3*time.Second)
+	writeCtx, writeCancel := context.WithTimeout(ctx, 5*time.Second)
 	err = b.cfg.IO.WriteText(writeCtx, string(plaintext))
 	writeCancel()
 	if err != nil {
+		b.mu.Lock()
+		if b.hasLastPasted && b.lastPasted == sum {
+			b.lastPasted, b.hasLastPasted = prevLastPasted, prevHasLastPasted
+		}
+		if b.hasLastCaptured && b.lastCaptured == sum {
+			b.lastCaptured, b.hasLastCaptured = prevLastCaptured, prevHasLastCaptured
+		}
+		b.mu.Unlock()
 		b.emit(BridgeEvent{
 			Event:     "paste_error",
 			Direction: "inbound",

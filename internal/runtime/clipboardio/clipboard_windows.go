@@ -18,7 +18,7 @@ import (
 	"github.com/madou1217/ai_home/application/clipboard"
 )
 
-const windowsCommandTimeout = 3 * time.Second
+const windowsCommandTimeout = 5 * time.Second
 
 var windowsPowerShellCandidates = []string{"powershell.exe", "powershell", "pwsh.exe", "pwsh"}
 

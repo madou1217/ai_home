@@ -386,15 +386,6 @@ func (provisioner *Provisioner) applyProjection(
 				return err
 			}
 		}
-		if err := ensureProjectionLocalDirectories(
-			provisioner.linker,
-			policy,
-			sourceRoot,
-			hostRoot,
-			mapping,
-		); err != nil {
-			return err
-		}
 	}
 	if err := provisioner.applyDefaultHostSharing(request, policy, root); err != nil {
 		return err

@@ -218,17 +218,6 @@ func projectionTargetsMissing(policy appprojection.Policy, root string, hostHome
 				return true
 			}
 		}
-		if len(policy.NativeRoot) == 0 || !segmentsEqual(policy.NativeRoot, mapping.From) {
-			continue
-		}
-		for _, name := range policy.LocalDirectories {
-			parts := append([]string{root}, mapping.From...)
-			parts = append(parts, name)
-			info, err := os.Lstat(filepath.Join(parts...))
-			if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-				return true
-			}
-		}
 	}
 	return false
 }
@@ -236,19 +225,6 @@ func projectionTargetsMissing(policy appprojection.Policy, root string, hostHome
 func missingPath(path string) bool {
 	_, err := os.Stat(path)
 	return errors.Is(err, fs.ErrNotExist)
-}
-
-// segmentsEqual 比较两段相对路径是否完全一致。
-func segmentsEqual(left []string, right []string) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for index := range left {
-		if left[index] != right[index] {
-			return false
-		}
-	}
-	return true
 }
 
 // withinDir 保证策略给出的映射目标不会逃出宿主家目录。

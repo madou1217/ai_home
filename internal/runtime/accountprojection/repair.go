@@ -43,15 +43,6 @@ func EnsureProjectionTargets(policy appprojection.Policy, root string, hostHome 
 				return err
 			}
 		}
-		if err := ensureProjectionLocalDirectories(
-			NewLinker(),
-			policy,
-			sourceRoot,
-			hostRoot,
-			mapping,
-		); err != nil {
-			return err
-		}
 	}
 	return nil
 }

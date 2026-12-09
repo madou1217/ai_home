@@ -943,6 +943,9 @@ func (m *JobManager) executeSinglePlanAttempt(ctx context.Context, target *Insta
 		return attempt, nil, false
 	}
 	result := &JobResultView{Installed: target.Action != "uninstall"}
+	if target.Provider == "codex" && target.Kind == "cli" && target.Action == "update" && opts.InstallMethod == "scoop" {
+		result.Message = retireScoopCodexVersions(path, opts)
+	}
 	if target.Kind == "desktop" {
 		result.ExecutablePath = path
 	} else {
@@ -1090,6 +1093,9 @@ func (m *JobManager) finalizeJob(jobID string, target *InstallTarget, succeeded 
 		entry.job.Progress = JobProgress{
 			Percent: 100,
 			Label:   lifecycleActionLabel(target.Action) + "完成",
+		}
+		if result != nil && result.Message != "" {
+			entry.job.Progress.Label = result.Message
 		}
 	} else {
 		entry.job.Status = "failed"

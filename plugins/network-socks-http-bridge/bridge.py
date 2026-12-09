@@ -21,7 +21,7 @@ import threading
 import time
 import urllib.parse
 
-VERSION = "1.1.1"
+VERSION = "1.0.0"
 DEFAULTS = {
     "socksUrl": "",
     "socksUrlFile": "",

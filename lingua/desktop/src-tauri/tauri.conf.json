@@ -1,6 +1,6 @@
 {
   "productName": "Lingua",
-  "version": "0.16.0",
+  "version": "1.0.0",
   "identifier": "com.aihome.lingua",
   "build": {
     "frontendDist": "../../dist/desktop"

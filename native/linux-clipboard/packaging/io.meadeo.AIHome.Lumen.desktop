@@ -2,10 +2,10 @@
 Type=Application
 Name=Paste Lumen
 GenericName=Clipboard Manager
-Comment=AI Home Paste Lumen 15.2.0 — Native GTK4/Adwaita Clipboard Manager
+Comment=AI Home Paste Lumen 1.0.0 — Native GTK4/Adwaita Clipboard Manager
 Exec=aih-lumen --app
 Icon=io.meadeo.AIHome.Lumen
-X-AIH-Version=15.2.0
+X-AIH-Version=1.0.0
 Terminal=false
 Categories=Utility;Office;
 Keywords=clipboard;paste;lumen;history;orbit;

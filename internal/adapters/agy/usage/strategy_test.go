@@ -3,6 +3,7 @@ package usage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,31 @@ import (
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/core/accounts/agy"
 )
+
+// TestShouldFallbackEndpointIncludesForbidden 是 sandbox 403 的回归守卫：
+// 403 必须尝试下一个端点，否则 production 的额度/周窗口永远取不到。
+func TestShouldFallbackEndpointIncludesForbidden(t *testing.T) {
+	if !shouldFallbackEndpoint(httpStatusError{status: http.StatusForbidden}) {
+		t.Fatal("403 must fall back to the next agy endpoint")
+	}
+	if shouldFallbackEndpoint(errors.New("network")) {
+		t.Fatal("non-status errors must not be treated as endpoint fallback")
+	}
+}
+
+// TestDefaultEndpointsPreferProduction 保证死掉的 sandbox 不会挡在第一位：
+// 它的 403/慢响应会让 15s 的额度作业超时。
+func TestDefaultEndpointsPreferProduction(t *testing.T) {
+	if len(defaultBaseURLs) == 0 {
+		t.Fatal("no default endpoints")
+	}
+	if defaultBaseURLs[0] != "https://daily-cloudcode-pa.googleapis.com/v1internal" {
+		t.Fatalf("first endpoint = %q, want production", defaultBaseURLs[0])
+	}
+	if defaultBaseURLs[len(defaultBaseURLs)-1] != "https://daily-cloudcode-pa.sandbox.googleapis.com/v1internal" {
+		t.Fatalf("last endpoint = %q, want sandbox fallback", defaultBaseURLs[len(defaultBaseURLs)-1])
+	}
+}
 
 func testAccountRef(t *testing.T) accountcore.AccountRef {
 	t.Helper()

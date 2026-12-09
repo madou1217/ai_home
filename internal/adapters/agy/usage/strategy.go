@@ -57,12 +57,14 @@ var (
 	ErrInvalidDependencies = errors.New("agy 额度 Strategy 依赖无效")
 	// ErrInvalidResponse 表示上游状态、大小或 JSON 结构不满足额度合同。
 	ErrInvalidResponse = errors.New("agy 额度响应无效")
-	// defaultBaseURLs 与 Node code-assist-quota.js 的 DEFAULT_AGY_QUOTA_BASE_URLS 同序：
-	// sandbox → daily → 正式。Node 在 404/429/5xx 时按这个顺序换端点重试。
+	// defaultBaseURLs 把 production 放在最前：sandbox 主机已多次对
+	// fetchAvailableModels 与 quota summary 返回 403 HTML 且响应很慢，
+	// 放在首位会让每次额度刷新先卡住再回退，甚至超过 15s 作业上限。
+	// sandbox 仍保留为最后一个兜底；404/429/5xx/403 都会继续换端点。
 	defaultBaseURLs = []string{
-		"https://daily-cloudcode-pa.sandbox.googleapis.com/v1internal",
 		"https://daily-cloudcode-pa.googleapis.com/v1internal",
 		"https://cloudcode-pa.googleapis.com/v1internal",
+		"https://daily-cloudcode-pa.sandbox.googleapis.com/v1internal",
 	}
 )
 
@@ -557,7 +559,11 @@ func shouldFallbackEndpoint(err error) bool {
 	if !errors.As(err, &statusErr) {
 		return false
 	}
-	return statusErr.status == http.StatusNotFound ||
+	// 403 也要换端点：sandbox 主机对 fetchAvailableModels 与 quota summary
+	// 直接返回 403 HTML，而 production 端点仍能正常返回；把 403 当成终态会
+	// 让额度刷新永久失败、并让摘要静默退化成只有 5h。
+	return statusErr.status == http.StatusForbidden ||
+		statusErr.status == http.StatusNotFound ||
 		statusErr.status == http.StatusTooManyRequests ||
 		(statusErr.status >= 500 && statusErr.status < 600)
 }

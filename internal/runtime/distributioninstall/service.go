@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/autostart"
+	"github.com/madou1217/ai_home/internal/runtime/desktopbuild"
 )
 
 const defaultServiceLabel = "com.meadeo.ai_home"
@@ -121,6 +122,10 @@ func (h platformHooks) Install(ctx context.Context, o Options) error {
 	}
 	if err := installStableLauncher(o); err != nil {
 		return err
+	}
+	if runtime.GOOS == "darwin" {
+		packagedApp := filepath.Join(o.PackageRoot, "bin", "native", Target(), "mac-desktop", "AIH Translation.app")
+		_, _ = desktopbuild.EnsureMacLumenLauncherApp(ctx, o.HostHome, o.Home, packagedApp)
 	}
 	_, err := autostart.Install(ctx, autostart.Options{
 		Label:        serviceName(o),

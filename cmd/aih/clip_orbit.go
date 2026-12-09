@@ -141,7 +141,10 @@ func clipOrbitNativeCommand(options clipOrbitOptions) (string, []string, bool) {
 	candidates := func() []string {
 		switch runtime.GOOS {
 		case "darwin":
-			return []string{filepath.Join(home, ".ai_home", "apps", "AI Home.app", "Contents", "MacOS", "ai-home")}
+			return []string{
+				filepath.Join(home, ".ai_home", "apps", "AI Home.app", "Contents", "MacOS", "ai-home"),
+				filepath.Join(home, ".ai_home", "run", "desktop-translation", "AIH Translation.app", "Contents", "MacOS", "aih-translation"),
+			}
 		case "windows":
 			local := os.Getenv("LOCALAPPDATA")
 			return []string{

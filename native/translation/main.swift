@@ -1292,8 +1292,88 @@ final class DesktopHelperLease {
   }
 }
 
+private func installStandaloneLumenMenu() {
+  let menu = NSMenu()
+  let appItem = NSMenuItem()
+  let appMenu = NSMenu(title: "Lumen")
+  appMenu.addItem(DesktopRelease.shared.menuItem("Lumen"))
+  DesktopRelease.shared.start("Lumen")
+  appMenu.addItem(withTitle: "退出 Lumen", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+  appItem.submenu = appMenu
+  menu.addItem(appItem)
+
+  let editItem = NSMenuItem()
+  let edit = NSMenu(title: "Edit")
+  for (title, action, key) in [
+    ("Undo", "undo:", "z"), ("Redo", "redo:", "Z"),
+    ("Cut", "cut:", "x"), ("Copy", "copy:", "c"),
+    ("Paste", "pasteAsPlainText:", "v"), ("Select All", "selectAll:", "a")
+  ] {
+    edit.addItem(withTitle: title, action: NSSelectorFromString(action), keyEquivalent: key)
+  }
+  editItem.submenu = edit
+  menu.addItem(editItem)
+  NSApp.mainMenu = menu
+}
+
+private final class StandaloneLumenHelperDelegate: NSObject, NSApplicationDelegate {
+  private let openOrbitFirst: Bool
+  private let workspace = V15LibraryWindow()
+  private let orbit = V15OrbitController()
+
+  init(openOrbitFirst: Bool) {
+    self.openOrbitFirst = openOrbitFirst
+    super.init()
+  }
+
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    installStandaloneLumenMenu()
+    LumenInstance.shared.bind(workspace: { [weak self] in self?.workspace }, orbit: { [weak self] in self?.orbit })
+    let config = LumenLocalConfigLoader.resolve()
+    let pos = LumenClipboardStore.shared.settings.quickOrbitPosition
+    workspace.configure(origin: config.origin, managementKey: config.managementKey, enabled: true)
+    orbit.configure(origin: config.origin, managementKey: config.managementKey, enabled: true, position: pos)
+    workspace.onOpenOrbit = { [weak self] in self?.orbit.show() }
+    orbit.onOpenWorkspace = { [weak self] in self?.workspace.show() }
+    orbit.onOpenWorkspaceWithSelection = { [weak self] itemID in
+      self?.workspace.show(selectingItemID: itemID)
+    }
+
+    LumenInstance.shared.openExplicitly {
+      if openOrbitFirst { orbit.show() } else { workspace.show() }
+    }
+  }
+
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    workspace.show()
+    return true
+  }
+
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+    false
+  }
+}
+
+private func runStandaloneLumenFromHelper(openOrbitFirst: Bool) -> Never {
+  let app = NSApplication.shared
+  app.setActivationPolicy(.regular)
+  let delegate = StandaloneLumenHelperDelegate(openOrbitFirst: openOrbitFirst)
+  app.delegate = delegate
+  app.run()
+  exit(0)
+}
+
 if CommandLine.arguments.contains("--protocol-only") {
   runTranslationProtocolOnly()
+} else if CommandLine.arguments.contains("--lumen") || CommandLine.arguments.contains("--clipboard") || CommandLine.arguments.contains("--orbit") || CommandLine.arguments.contains("--toggle-orbit") {
+  let kind: LumenOpenIntent.Kind = CommandLine.arguments.contains("--toggle-orbit") ? .toggle : CommandLine.arguments.contains("--orbit") ? .orbit : .workspace
+  switch LumenInstance.shared.resolve(LumenOpenIntent(kind: kind)) {
+  case .local: runStandaloneLumenFromHelper(openOrbitFirst: kind != .workspace)
+  case .forwarded: exit(0)
+  case .unavailable:
+    FileHandle.standardError.write(Data("无法联系现有 Paste Lumen 实例。\n".utf8))
+    exit(1)
+  }
 } else {
   guard let lease = DesktopHelperLease.acquire() else {
     if interactiveTranslationLaunch && DesktopHelperLease.activateTranslation() { exit(0) }

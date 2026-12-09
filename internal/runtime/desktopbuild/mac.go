@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -282,7 +283,7 @@ func buildMacInherit(ctx context.Context, opts Options, root string) (string, er
 	return filepath.Join(dir, "aih-inherit"), nil
 }
 
-func registerMac(ctx context.Context, app string) error {
+func registerMac(ctx context.Context, app, aiHomeDir string) error {
 	const lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -294,6 +295,11 @@ func registerMac(ctx context.Context, app string) error {
 	}
 	if _, err := runTool(ctx, 10*time.Second, "", nil, lsregister, "-f", app); err != nil {
 		return err
+	}
+	if _, err := EnsureMacLumenLauncherApp(ctx, home, aiHomeDir, app); err != nil && !errors.Is(err, errMacLumenAppNotOwned) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 	}
 	_, err = runTool(ctx, 10*time.Second, "", nil, "/System/Library/CoreServices/pbs", "-update")
 	return err

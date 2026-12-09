@@ -118,7 +118,7 @@ func Build(ctx context.Context, options Options) (LaunchSpec, error) {
 			binary = spec.Args[0]
 		}
 		app := filepath.Dir(filepath.Dir(filepath.Dir(binary)))
-		if err := registerMac(ctx, app); err != nil {
+		if err := registerMac(ctx, app, opts.AIHomeDir); err != nil {
 			return LaunchSpec{}, err
 		}
 	}

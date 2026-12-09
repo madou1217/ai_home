@@ -111,6 +111,42 @@ func TestEnsureProjectionTargetsRepairsDanglingSharedLinks(t *testing.T) {
 	}
 }
 
+// TestEnsureProjectionTargetsQuarantinesLocalFile 覆盖本地目录位置被普通文件
+// 占用的形态：CLI 的 MkdirAll 同样会拿到 EEXIST，必须保留现场并恢复成目录。
+func TestEnsureProjectionTargetsQuarantinesLocalFile(t *testing.T) {
+	host := t.TempDir()
+	root := t.TempDir()
+	policy := appprojection.Policy{
+		Provider:         "fixture",
+		Mode:             appprojection.ModeFakeHome,
+		NativeRoot:       []string{".fixture"},
+		ProjectionRoots:  []appprojection.Mapping{{From: []string{".fixture"}, To: []string{".fixture"}}},
+		LocalDirectories: []string{"bin"},
+	}
+	sourceRoot := filepath.Join(root, ".fixture")
+	if err := os.MkdirAll(sourceRoot, 0o700); err != nil {
+		t.Fatalf("mkdir source root: %v", err)
+	}
+	conflict := filepath.Join(sourceRoot, "bin")
+	if err := os.WriteFile(conflict, []byte("keep-me"), 0o600); err != nil {
+		t.Fatalf("write conflicting file: %v", err)
+	}
+	if err := EnsureProjectionTargets(policy, root, host); err != nil {
+		t.Fatalf("EnsureProjectionTargets() error = %v", err)
+	}
+	info, err := os.Lstat(conflict)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("bin must become a real directory: %v (err=%v)", info, err)
+	}
+	matches, err := filepath.Glob(filepath.Join(sourceRoot, "bin.conflict-*"))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("conflicting file must be preserved once: %v (err=%v)", matches, err)
+	}
+	if data, err := os.ReadFile(matches[0]); err != nil || string(data) != "keep-me" {
+		t.Fatalf("conflicting content lost: %q (err=%v)", string(data), err)
+	}
+}
+
 func TestEnsureProjectionTargetsSkipsNonFakeHome(t *testing.T) {
 	host := t.TempDir()
 	root := t.TempDir()

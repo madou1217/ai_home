@@ -262,9 +262,14 @@ function assertTaggedRelease(repositoryRoot, version) {
   };
   const status = git(['status', '--porcelain']);
   if (status) throw new Error('--require-tag needs a clean working tree');
-  const described = spawnSync('git', ['-C', repositoryRoot, 'describe', '--tags', '--exact-match', 'HEAD'], { encoding: 'utf8' });
-  const tag = described.status === 0 ? String(described.stdout || '').trim() : '';
-  if (tag !== `v${version}`) throw new Error(`--require-tag: HEAD is ${tag || 'untagged'}, expected v${version}`);
+  const expectedTag = `v${version}`;
+  const tags = git(['tag', '--points-at', 'HEAD'])
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (!tags.includes(expectedTag)) {
+    throw new Error(`--require-tag: HEAD is ${tags.join(', ') || 'untagged'}, expected ${expectedTag}`);
+  }
 }
 
 async function main(argv = process.argv.slice(2)) {

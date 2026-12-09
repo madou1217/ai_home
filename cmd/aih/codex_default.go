@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/host/codexdefault"
+	"github.com/madou1217/ai_home/internal/runtime/codexhooks"
 )
 
 // codexDefaultResult separates state selection from optional host UI effects.
@@ -57,11 +58,6 @@ func runCodexDefaultCommand(ctx context.Context, arguments []string, runtime com
 			selector = arg
 		}
 	}
-	// Direct Go CLI has no UI process adapter; do not apply half of an explicit
-	// restart command. The public aih entry uses the JSON effect contract.
-	if restart && !jsonOutput {
-		return fmt.Errorf("%w: Desktop restart uses the public aih command", errInvalidCommand)
-	}
 	aiHome, err := resolveAIHomeDir(runtime)
 	if err != nil {
 		return err
@@ -85,6 +81,7 @@ func runCodexDefaultCommand(ctx context.Context, arguments []string, runtime com
 	if err != nil {
 		return err
 	}
+	effects := applyCodexDefaultClientEffects(ctx, aiHome, host, executable, restart, force)
 	if jsonOutput {
 		return json.NewEncoder(runtime.stdout).Encode(codexDefaultResult{OK: true, Gateway: out.Gateway, AccountRef: out.AccountRef, CLIAccountID: out.CLIAccountID, ConfigPath: out.ConfigPath, RestartClient: restart, ForceQuit: force})
 	}
@@ -93,6 +90,36 @@ func runCodexDefaultCommand(ctx context.Context, arguments []string, runtime com
 	} else {
 		fmt.Fprintf(runtime.stdout, "[Success] Set Account ID %s as default for codex in ai-home and synced host config.\n", out.CLIAccountID)
 	}
-	fmt.Fprintln(runtime.stdout, "[aih] Codex host configuration saved; restart an already-running Desktop client to load it.")
+	if !restart {
+		fmt.Fprintln(runtime.stdout, "[aih] Codex host configuration saved; restart an already-running Desktop client to load it.")
+	}
+	for _, msg := range effects {
+		fmt.Fprintf(runtime.stdout, "[aih] %s\n", msg)
+	}
 	return nil
+}
+
+func applyCodexDefaultClientEffects(ctx context.Context, aiHome, hostHome, goBinary string, restart, force bool) []string {
+	var effects []string
+	// 刷新桌面端 / VSCode 扩展已运行的 codex app-server，使默认账号切换无需重装扩展即可生效。
+	desktopHooks := codexhooks.NewDesktopHookService(codexhooks.DesktopHookOptions{
+		AIHomeDir:    aiHome,
+		HostHomeDir:  hostHome,
+		GoBinaryPath: goBinary,
+	})
+	_ = desktopHooks.RestartRunningAppServers()
+	vscodeHooks := codexhooks.NewVscodeHookService(codexhooks.VscodeHookOptions{
+		AIHomeDir:    aiHome,
+		HostHomeDir:  hostHome,
+		GoBinaryPath: goBinary,
+	})
+	_ = vscodeHooks.RestartRunningAppServers()
+	if !restart {
+		return effects
+	}
+	res := restartCodexDesktopClient(ctx, aiHome, hostHome, force)
+	if res.Message != "" {
+		effects = append(effects, res.Message)
+	}
+	return effects
 }

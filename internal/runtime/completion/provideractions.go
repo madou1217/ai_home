@@ -113,6 +113,7 @@ var providerActionFlags = map[string][]string{
 	"ss":            {"--history", "--limit", "--all-projects"},
 	"import":        {"--dry-run"},
 	"set-default":   {"--restart-client", "--force-quit-client"},
+	"unset-default": {"--restart-client", "--force-quit-client"},
 	"set-mobile":    {},
 	"resume":        {},
 	"fork":          {},

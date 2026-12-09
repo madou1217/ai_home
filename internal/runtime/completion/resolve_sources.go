@@ -263,6 +263,24 @@ func resolveProviderCompletion(target *collector, context *resolverContext, prio
 		}
 		return target.items
 	}
+	// 选定账号位之后（例如 `aih codex set-default 44 <TAB>`）继续补该动作自己的旗标，
+	// 不跌落到 Provider 启动会话旗标（-S/--model/--mcp）；relay 除外（relay 会启动会话）。
+	if accountPositionActions[action] && len(prior) >= 3 && action != "relay" {
+		for _, flag := range listProviderActionFlags(action) {
+			if !containsString(prior[2:], flag) {
+				target.add(flag, describeFlag(flag), groupFlag, "")
+			}
+		}
+		return target.items
+	}
+	if action == "unset-default" && len(prior) >= 2 {
+		for _, flag := range listProviderActionFlags(action) {
+			if !containsString(prior[2:], flag) {
+				target.add(flag, describeFlag(flag), groupFlag, "")
+			}
+		}
+		return target.items
+	}
 	if sessionPositionActions[action] && len(prior) == 2 {
 		addSessionIds(target, context, head, "", current)
 		for _, flag := range listProviderActionFlags(action) {

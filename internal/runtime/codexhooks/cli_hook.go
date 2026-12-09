@@ -14,6 +14,7 @@ import (
 
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"github.com/madou1217/ai_home/internal/runtime/codexruntime"
+	"github.com/madou1217/ai_home/internal/runtime/installpath"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/installsource"
 )
 
@@ -373,7 +374,7 @@ func resolveRealPathSafe(filePath string) string {
 	if !fileExists(trimmed) {
 		return trimmed
 	}
-	resolved, err := filepath.EvalSymlinks(trimmed)
+	resolved, err := installpath.Resolve(trimmed)
 	if err != nil || strings.TrimSpace(resolved) == "" {
 		return trimmed
 	}
@@ -475,6 +476,9 @@ func (svc *CLIHookService) isCleanExecutableSnapshot(filePath string, visited ma
 	normalized := strings.TrimSpace(filePath)
 	if normalized == "" || !fileExists(normalized) || svc.IsWrapperInstalled(normalized) || svc.isAliasWrapperInstalled(normalized) {
 		return false
+	}
+	if svc.platform == "windows" && windowsNativeEntry(normalized) {
+		return codexruntime.NativeExecutable(normalized)
 	}
 	realPath := resolveRealPathSafe(normalized)
 	if _, seen := visited[realPath]; seen {
@@ -668,6 +672,14 @@ func (svc *CLIHookService) ResolvePaths(opts CLIHookEnsureOptions) CLIHookPaths 
 		targetBinaryPath = standalone
 	}
 
+	// A Windows executable must remain a native payload even if an old
+	// installation wrote a shell alias under the same name.
+	if svc.platform == "windows" && windowsNativeEntry(targetBinaryPath) {
+		if !codexruntime.NativeExecutable(targetBinaryPath) {
+			return CLIHookPaths{Reason: "distribution_entry_repair_required"}
+		}
+		return svc.externalCLIPaths(targetBinaryPath)
+	}
 	visited := make(map[string]struct{})
 	for targetBinaryPath != "" && svc.isAliasWrapperInstalled(targetBinaryPath) {
 		if _, seen := visited[targetBinaryPath]; seen {
@@ -701,7 +713,7 @@ func (svc *CLIHookService) ResolvePaths(opts CLIHookEnsureOptions) CLIHookPaths 
 			}
 		}
 	}
-	if distributionCLIPath(targetBinaryPath) {
+	if distributionCLIPath(targetBinaryPath) || windowsNativeEntry(targetBinaryPath) {
 		if !svc.isCleanExecutableSnapshot(targetBinaryPath, make(map[string]struct{})) {
 			return CLIHookPaths{Reason: "distribution_entry_repair_required"}
 		}
@@ -757,7 +769,22 @@ func RebindExternalLauncher(home, aiHome, selected string) error {
 		prefix = "set \"" + WrapperUpstreamVar + "="
 		replacement = prefix + CmdSetValue(paths.UpstreamBinaryPath) + "\""
 	}
-	lines := strings.Split(string(content), "\n")
+	body := string(content)
+	// Legacy Windows launchers delegate to Node inside a retired distribution.
+	// Restore only the AIH-owned launcher. The current Go CLI handles version,
+	// resume and app-server dispatch while following the selected native path.
+	if svc.platform == "windows" && ReadCmdSetVariable(body, "NODE_BIN") != "" && ReadCmdSetVariable(body, "AIH_GO_CLI") == "" {
+		goCLI := filepath.Join(aiHome, "bin", "aih-go.exe")
+		if !filepath.IsAbs(goCLI) || !codexruntime.NativeExecutable(goCLI) {
+			return fmt.Errorf("旧 Codex 启动器缺少已安装的 AIH CLI：%s", goCLI)
+		}
+		svc.goBinaryPath = goCLI
+		body = svc.BuildWrapperScriptForTarget(paths.TargetBinaryPath, paths.UpstreamBinaryPath)
+		if err := atomicWriteFile(paths.TargetBinaryPath, []byte(body), info.Mode().Perm()); err != nil {
+			return err
+		}
+	}
+	lines := strings.Split(body, "\n")
 	for index, line := range lines {
 		if !strings.HasPrefix(line, prefix) {
 			continue
@@ -801,7 +828,7 @@ func (svc *CLIHookService) collectManagedAliasCandidates(canonicalTargetPath str
 	for _, dir := range svc.effectivePathEntries() {
 		for _, name := range names {
 			cand := filepath.Join(dir, name)
-			if cand == "" || isSameResolvedFile(cand, canonicalTargetPath) || distributionCLIPath(cand) {
+			if windowsNativeEntry(cand) || isSameResolvedFile(cand, canonicalTargetPath) || distributionCLIPath(cand) {
 				continue
 			}
 			if svc.isTemporaryPath(canonicalTargetPath) && !svc.isTemporaryPath(cand) {

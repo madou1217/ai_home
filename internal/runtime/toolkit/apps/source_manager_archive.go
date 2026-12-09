@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 type sourceManagerArtifact struct {
@@ -69,20 +70,50 @@ func sourceManagerPackage(method string, opts Options) (sourceManagerArtifact, b
 	return sourceManagerArtifact{}, false
 }
 
+// Reset the stall timeout only when the network supplies new bytes. The
+// request still inherits cancellation and the total plan preparation budget.
+type managerDownloadReader struct {
+	body  io.Reader
+	timer *time.Timer
+}
+
+const managerDownloadIdleTimeout = 2 * time.Minute
+
+func (r managerDownloadReader) Read(p []byte) (int, error) {
+	n, err := r.body.Read(p)
+	if n > 0 {
+		r.timer.Reset(managerDownloadIdleTimeout)
+	}
+	return n, err
+}
+
 func downloadSourceManager(ctx context.Context, client *http.Client, spec sourceManagerArtifact, packed *os.File, url string) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	timer := time.AfterFunc(managerDownloadIdleTimeout, func() {
+		cancel(fmt.Errorf("%s 下载连续 %s 未收到数据", spec.name, managerDownloadIdleTimeout))
+	})
+	defer timer.Stop()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
 	res, err := client.Do(req)
 	if err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			return cause
+		}
 		return err
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("registry returned HTTP %d", res.StatusCode)
 	}
-	return copyVerifiedManager(packed, res.Body, spec)
+	err = copyVerifiedManager(packed, managerDownloadReader{body: res.Body, timer: timer}, spec)
+	if err != nil && context.Cause(ctx) != nil {
+		return context.Cause(ctx)
+	}
+	return err
 }
 
 func openVerifiedToolArchive(ctx context.Context, client *http.Client, spec sourceManagerArtifact, dir, cache, url string) (*os.File, error) {

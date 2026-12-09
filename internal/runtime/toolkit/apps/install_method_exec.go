@@ -3,6 +3,7 @@ package apps
 import (
 	"context"
 	"fmt"
+	"github.com/madou1217/ai_home/internal/runtime/installpath"
 	"os"
 	"path/filepath"
 	"strings"
@@ -116,6 +117,18 @@ func windowsNodeManager(method string, args []string, opts Options) (string, []s
 func scopeSourceManager(ctx context.Context, target *InstallTarget, plan *LifecyclePlan, opts Options) error {
 	method, path := opts.InstallMethod, opts.InstallSourcePath
 	if path == "" {
+		return nil
+	}
+	if method == "choco" && target.Provider == "codex" && target.Kind == "cli" {
+		root := chocolateyRoot(resolveEnvMap(opts))
+		if installpath.ChocolateyCodexPackage(root, path) == "" {
+			return fmt.Errorf("所选安装实例不属于当前 Chocolatey 安装目录：%s", path)
+		}
+		manager := filepath.Join(root, "choco.exe")
+		if !isExecutableFile(resolvePlatform(opts), manager) {
+			return fmt.Errorf("选定安装归属的 Chocolatey 不可用：%s", manager)
+		}
+		plan.Command = manager
 		return nil
 	}
 	if method == "brew" {

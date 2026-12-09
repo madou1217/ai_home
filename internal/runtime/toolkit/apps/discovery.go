@@ -38,7 +38,7 @@ func resolveProviderDefinition(cat *providers.Catalog, provider string) (provide
 
 // ResolveProviderCLIPath 解析原生 CLI 可执行文件绝对路径；保持各安装器优先目录顺序。
 func ResolveProviderCLIPath(provider string, opts Options) string {
-	if path, pinned := chosenAppPath(provider, "cli", opts); pinned {
+	if path, pinned := SelectedAppPath(provider, "cli", opts); pinned {
 		return path
 	}
 	path := resolveLegacyProviderCLIPath(provider, opts)
@@ -97,7 +97,7 @@ func resolveLegacyProviderCLIPath(provider string, opts Options) string {
 func ResolveBinaryPath(provider, binary string, opts Options) string {
 	norm := strings.ToLower(strings.TrimSpace(provider))
 	name := strings.TrimSpace(binary)
-	if path, pinned := chosenAppPath(norm, "cli", opts); pinned {
+	if path, pinned := SelectedAppPath(norm, "cli", opts); pinned {
 		return path
 	}
 	if norm == "" || name == "" {
@@ -294,6 +294,14 @@ func desktopCandidateMatchesRecord(ctx context.Context, provider string, candida
 		}
 	}
 	if !info.IsDir() {
+		if provider == "codex" && p == platformWindows {
+			if !validWindowsCodexDesktopEntry(candidate) {
+				return nil
+			}
+			if rec := codexStoreDesktop(ctx, opts); rec != nil && sameInstallationPath(candidate, rec.ExecutablePath) {
+				return rec
+			}
+		}
 		return &DesktopRecord{
 			Provider:       provider,
 			ClientName:     clientName,
@@ -307,7 +315,7 @@ func desktopCandidateMatchesRecord(ctx context.Context, provider string, candida
 
 // FindDesktopClientRecord 定位桌面应用（或 IDE）安装记录。
 func FindDesktopClientRecord(ctx context.Context, provider string, opts Options) *DesktopRecord {
-	if path, pinned := chosenAppPath(provider, "desktop", opts); pinned {
+	if path, pinned := SelectedAppPath(provider, "desktop", opts); pinned {
 		if path == "" {
 			return nil
 		}
@@ -376,6 +384,11 @@ func findLegacyDesktopClientRecord(ctx context.Context, provider string, opts Op
 			resolver = "where.exe"
 		}
 		for _, execName := range cfg.ExecNames {
+			// On Windows the standalone CLI publishes codex.exe on PATH. A desktop
+			// app using that name requires its own installation evidence.
+			if p == platformWindows && norm == "codex" && strings.EqualFold(execName, "codex.exe") {
+				continue
+			}
 			res := opts.exec().Run(ctx, resolver, []string{execName}, environment.ExecOptions{Timeout: 3 * timeSecond})
 			if !res.OK {
 				continue
@@ -383,6 +396,9 @@ func findLegacyDesktopClientRecord(ctx context.Context, provider string, opts Op
 			for _, line := range strings.Split(res.Stdout, "\n") {
 				cand := strings.TrimSpace(line)
 				if cand != "" && fileExists(cand) {
+					if p == platformWindows && norm == "codex" && !validWindowsCodexDesktopEntry(cand) {
+						continue
+					}
 					return &DesktopRecord{
 						Provider:       norm,
 						ClientName:     nonEmpty(cfg.ClientName, execName),
@@ -433,6 +449,11 @@ func findMacDesktopBundle(cfg *providers.DesktopPlatform, opts Options) string {
 }
 
 func findWindowsRegisteredDesktopClient(ctx context.Context, provider string, cfg *providers.DesktopPlatform, opts Options) *DesktopRecord {
+	if provider == "codex" {
+		if rec := codexStoreDesktop(ctx, opts); rec != nil {
+			return rec
+		}
+	}
 	if rec := findWindowsRegisteredDesktopClientNative(ctx, provider, cfg, opts); rec != nil {
 		return rec
 	}

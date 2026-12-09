@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/hostexec"
 )
@@ -139,7 +138,15 @@ func prepareSourceManager(ctx context.Context, plan LifecyclePlan, opts Options)
 		return opts, done, err
 	}
 	cleanup := func() { _ = os.RemoveAll(staging) }
-	client, err := sourceRegistryClient(opts, 2*time.Minute)
+	// Preparation shares a bounded budget across both verified archives.
+	// A healthy slow transfer should last as long as its install plan allows.
+	timeout := plan.Timeout
+	if timeout <= 0 {
+		timeout = defaultPlanExecTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	client, err := sourceRegistryClient(opts, timeout)
 	if err != nil {
 		cleanup()
 		return opts, done, err

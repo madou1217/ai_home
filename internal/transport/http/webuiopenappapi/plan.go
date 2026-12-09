@@ -1,6 +1,7 @@
 package webuiopenappapi
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"net"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/madou1217/ai_home/core/harnesses"
 	"github.com/madou1217/ai_home/core/providers"
+	"github.com/madou1217/ai_home/internal/runtime/toolkit/apps"
 )
 
 const (
@@ -274,9 +276,17 @@ func defaultWebTerminalSessionKey(accountRef, harness, model, workdir string) st
 //
 // 只覆盖 PATH 与少数固定落点；Node 的完整原生 CLI 解析链（运行时工具目录、
 // npm 全局前缀、按 Provider 的安装器声明）仍归 Launcher，解析不到时留空。
-func (handler *Handler) resolveExecutable(definition providers.Definition, plan Request) string {
+func (handler *Handler) resolveExecutable(ctx context.Context, definition providers.Definition, plan Request) string {
 	if plan.Kind == kindDesktop {
 		return handler.resolveDesktopApp(definition)
+	}
+	if native, ok := handler.launcher.(*NativeLauncher); ok {
+		home := resolveAppHomeDir(firstNonEmptyString(plan.HostHomeDir, native.deps.HostHomeDir))
+		path, _ := resolveLaunchCLI(ctx, native.deps, plan, plan.Harness, home)
+		return path
+	}
+	if path, selected := apps.SelectedAppPath(plan.Harness, "cli", apps.Options{HostHomeDir: handler.hostHomeDir}); selected {
+		return path
 	}
 	return handler.resolveCLI(plan.BinaryName)
 }

@@ -116,6 +116,38 @@ func Read(home, provider, kind string) (*Choice, error) {
 			}
 			choice.Method, choice.Path, choice.Resolved = "npm", current, current
 		}
+		if runtime.GOOS == "windows" && choice.Method == "manual" && strings.EqualFold(filepath.Base(choice.Path), "codex.exe") && strings.EqualFold(filepath.Base(filepath.Dir(choice.Path)), "bin") {
+			if target, shim := installpath.ChocolateyShimTarget(choice.Path); shim {
+				root := os.Getenv("ChocolateyInstall")
+				if root == "" {
+					root = filepath.Join(os.Getenv("ProgramData"), "chocolatey")
+				}
+				// A changed manager root or orphan shim cannot authorize launch or update.
+				alias := choice.Path
+				active, activeErr := choice.ExistingPath()
+				choice.Path, choice.Resolved = "", ""
+				if activeErr == nil && strings.EqualFold(filepath.Dir(active), filepath.Join(root, "bin")) {
+					if entry := installpath.ChocolateyCodexPackage(root, target); entry != "" {
+						if real, err := installpath.Resolve(entry); err == nil {
+							choice.Method, choice.Path, choice.Resolved = "choco", entry, real
+						}
+					}
+				}
+				kept := choice.Instances[:0]
+				for _, item := range choice.Instances {
+					if !strings.EqualFold(item.Path, alias) && !(choice.Method == "choco" && item.Method == "choco") {
+						kept = append(kept, item)
+					}
+				}
+				choice.Instances = kept
+				if choice.Path != "" {
+					choice.Instances = append(kept, Instance{Method: "choco", Path: choice.Path, Resolved: choice.Resolved})
+				}
+			}
+		}
+		if choice.Method == "winget" {
+			choice.Path = canonicalWinGetCodexPath(choice.Path, choice.Resolved)
+		}
 		if CodexBackupPath(choice.Path) || CodexBackupPath(choice.Resolved) {
 			choice.Path, choice.Resolved = "", ""
 		}
@@ -123,6 +155,9 @@ func Read(home, provider, kind string) (*Choice, error) {
 		for _, item := range choice.Instances {
 			if item.Method == "aih-npm" {
 				item.Method = "npm"
+			}
+			if item.Method == "winget" {
+				item.Path = canonicalWinGetCodexPath(item.Path, item.Resolved)
 			}
 			if !CodexBackupPath(item.Path) && !CodexBackupPath(item.Resolved) {
 				kept = append(kept, item)

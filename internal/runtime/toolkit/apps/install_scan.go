@@ -24,7 +24,7 @@ type AppInstallation struct {
 }
 
 type appInstallScan struct {
-	nodeAliases                    map[string]string
+	entryAliases                   map[string]string
 	winFacts                       *windowsInstallFacts
 	record                         *installsource.Choice
 	ctx                            context.Context
@@ -44,10 +44,11 @@ func ScanAppInstallations(ctx context.Context, provider, kind string, opts Optio
 	kind = strings.ToLower(strings.TrimSpace(kind))
 	s := appInstallScan{ctx: ctx, opts: opts, provider: provider, kind: kind, platform: resolvePlatform(opts),
 		home: ResolveHostHome(opts), env: resolveEnvMap(opts), items: []AppInstallation{}}
-	s.nodeAliases = map[string]string{}
+	s.entryAliases = map[string]string{}
 	s.winFacts = opts.winInstallFacts
 	if s.winFacts == nil {
 		s.winFacts = &windowsInstallFacts{}
+		s.opts.winInstallFacts = s.winFacts
 	}
 	if kind == "ide" {
 		s.kind = "desktop"
@@ -84,7 +85,7 @@ func ScanAppInstallations(ctx context.Context, provider, kind string, opts Optio
 			}
 		}
 	}
-	if alias := s.nodeAliases[filepath.Clean(legacy)]; alias != "" {
+	if alias := s.entryAliases[filepath.Clean(legacy)]; alias != "" {
 		legacy = alias
 	}
 	if legacy != "" {
@@ -127,6 +128,9 @@ func (s *appInstallScan) add(method, location, version string) *AppInstallation 
 	if !isBundle && !isExecutableFile(s.platform, location) {
 		return nil
 	}
+	if s.provider == "codex" && s.kind == "desktop" && s.platform == platformWindows && !validWindowsCodexDesktopEntry(location) {
+		return nil
+	}
 	if s.provider == "codex" && s.kind == "cli" {
 		// Wrappers and the backup they kept are AIH implementation files. A
 		// package manager must have its own public, working entry to count.
@@ -148,7 +152,7 @@ func (s *appInstallScan) add(method, location, version string) *AppInstallation 
 			if s.platform == platformWindows || !providercli.IsNodeScriptEntry(location) {
 				location = verified
 			} else {
-				s.nodeAliases[filepath.Clean(verified)] = location
+				s.entryAliases[filepath.Clean(verified)] = location
 			}
 		}
 	}
@@ -250,7 +254,7 @@ func insideAppRoot(root, path string) bool {
 }
 
 func (s *appInstallScan) addPathCandidate(path string, vendorRoots []string) {
-	if s.nodeAliases[filepath.Clean(path)] != "" {
+	if s.entryAliases[filepath.Clean(path)] != "" {
 		return
 	}
 	if !filepath.IsAbs(path) {
@@ -271,6 +275,30 @@ func (s *appInstallScan) addPathCandidate(path string, vendorRoots []string) {
 			return
 		}
 		if s.platform == platformWindows {
+			// WinGet's shared CLI alias is backed by the package registration.
+			// Its scan already handled the registered owner and a stale alias
+			// must not reappear as a manual installation.
+			for _, root := range []string{filepath.Join(s.localAppData(), "Microsoft", "WinGet"), filepath.Join(envLookup(s.env, "ProgramFiles"), "WinGet")} {
+				if insideAppRoot(filepath.Join(root, "Packages", "OpenAI.Codex_Microsoft.Winget.Source_8wekyb3d8bbwe"), path) {
+					return
+				}
+				if equalSourceEntry(path, filepath.Join(root, "Links", "codex.exe"), s.opts) {
+					if _, err := os.Readlink(path); err == nil {
+						return
+					}
+				}
+			}
+			if equalSourceEntry(filepath.Dir(path), filepath.Join(chocolateyRoot(s.env), "bin"), s.opts) {
+				if target, shim := installpath.ChocolateyShimTarget(path); shim {
+					for _, item := range s.items {
+						if item.Method == "choco" && sameInstallationPath(target, item.Path) {
+							s.entryAliases[filepath.Clean(path)] = item.Path
+							break
+						}
+					}
+					return
+				}
+			}
 			for _, root := range s.scoopRoots() {
 				if !filepath.IsAbs(root) {
 					continue

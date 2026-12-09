@@ -30,7 +30,7 @@ func readWindowsRegistryFacts() []windowsRegistryFact {
 				}
 				msi, _, _ := child.GetIntegerValue("WindowsInstaller")
 				f := windowsRegistryFact{keyPath: filepath.Join(hive.name, rel, name), msi: msi == 1,
-					owner: readRegistryStringValue(child, "WinGetPackageIdentifier", false), name: readRegistryStringValue(child, "DisplayName", false),
+					owner: readRegistryStringValue(child, "WinGetPackageIdentifier", false), source: readRegistryStringValue(child, "WinGetSourceIdentifier", false), name: readRegistryStringValue(child, "DisplayName", false),
 					directory: readRegistryStringValue(child, "InstallLocation", true), icon: readRegistryStringValue(child, "DisplayIcon", true), version: readRegistryStringValue(child, "DisplayVersion", false), scope: "machine"}
 				if hive.key == registry.CURRENT_USER {
 					f.scope = "user"

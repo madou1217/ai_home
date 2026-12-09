@@ -53,6 +53,10 @@ func runCodexDefaultCLI(ctx context.Context, args []string, runtime commandRunti
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// Older Windows wrappers forward version flags through this default entry.
+	if isCodexRawVersionFlag(forwardArgs) {
+		return runCodexRawVersion(ctx, forwardArgs, runtime)
+	}
 	// Codex's upstream `update` command only knows how to update installations
 	// created by its own bootstrap installer. An AIH-managed CLI is installed
 	// side-by-side under the managed runtime root, so forwarding this subcommand

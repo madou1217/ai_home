@@ -375,6 +375,9 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 	if len(arguments) >= 2 && arguments[1] == "auto-switch" {
 		return runProviderAutoSwitch(ctx, providerID, arguments[2:], runtime)
 	}
+	if providerID == "codex" && isCodexRawVersionFlag(arguments[1:]) {
+		return runCodexRawVersion(ctx, arguments[1:], runtime)
+	}
 	if len(arguments) >= 2 && arguments[1] == "version" && providerBinaryName(providerID) != "" {
 		return runProviderVersion(ctx, providerID, arguments[2:], runtime)
 	}

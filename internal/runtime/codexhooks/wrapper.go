@@ -730,8 +730,16 @@ func copyExecutableSnapshot(sourcePath string, destinationPath string) (os.FileI
 	return stat, nil
 }
 
+func windowsNativeEntry(path string) bool {
+	ext := filepath.Ext(path)
+	return strings.EqualFold(ext, ".exe") || strings.EqualFold(ext, ".com")
+}
+
 // writeWrapperFile 先断开潜在符号链接，再以 0o755 权限原子写入包装脚本，防止覆写链接目标。
 func writeWrapperFile(targetBinaryPath string, wrapper string) error {
+	if windowsNativeEntry(targetBinaryPath) {
+		return errors.New("cannot install a script over a native Windows executable")
+	}
 	if info, err := os.Lstat(targetBinaryPath); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		if rmErr := os.Remove(targetBinaryPath); rmErr != nil {
 			return rmErr

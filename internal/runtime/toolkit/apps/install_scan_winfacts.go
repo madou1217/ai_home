@@ -7,17 +7,18 @@ import (
 )
 
 type windowsRegistryFact struct {
-	keyPath, name, owner, directory, icon, version, scope string
-	msi                                                   bool
+	keyPath, name, owner, source, directory, icon, version, scope string
+	msi                                                           bool
 }
 type windowsAppxFact struct{ display, executable, version string }
 
 // The snapshot belongs to one host inventory build. A later install's
 // verification starts a fresh scan, reflecting current registry state.
 type windowsInstallFacts struct {
-	arpOnce, appxOnce sync.Once
-	registry          []windowsRegistryFact
-	packages          []windowsAppxFact
+	arpOnce, appxOnce, codexStoreOnce sync.Once
+	codexStore                        *DesktopRecord
+	registry                          []windowsRegistryFact
+	packages                          []windowsAppxFact
 }
 
 func registryDisplayMatches(display string, wanted []string) bool {

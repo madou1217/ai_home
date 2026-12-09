@@ -1,0 +1,126 @@
+name: Codex Windows installer acceptance
+on:
+  push:
+    branches: [qa/codex-native-lifecycle-20261205]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Compile native application
+        shell: pwsh
+        run: |
+          go build -o aih.exe ./cmd/aih
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          go build -o aih-server.exe ./cmd/aih-server
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          Get-FileHash aih.exe,aih-server.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-codex-toolkit
+          path: |
+            aih.exe
+            aih-server.exe
+          retention-days: 1
+  lifecycle:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        method: [npm, pnpm, yarn, bun, winget, official, scoop, choco]
+    env:
+      METHOD: ${{ matrix.method }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-codex-toolkit
+      - name: Prepare Windows manager on disposable runner
+        shell: pwsh
+        run: |
+          if ($env:METHOD -eq 'winget' -and !(Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+            Install-Module Microsoft.WinGet.Client -Force -Repository PSGallery -Scope CurrentUser
+            Repair-WinGetPackageManager -Force -Latest
+          }
+          if ($env:METHOD -eq 'scoop' -and !(Get-Command scoop -ErrorAction SilentlyContinue)) {
+            $setup=Join-Path $env:RUNNER_TEMP scoop-install.ps1
+            Invoke-WebRequest 'https://get.scoop.sh' -OutFile $setup
+            & $setup -RunAsAdmin
+            (Join-Path $HOME 'scoop/shims') | Out-File $env:GITHUB_PATH -Append -Encoding utf8
+          }
+      - name: Verify selection, install, update, launch, switch and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $env:AIH_HOME_DIR=Join-Path $env:RUNNER_TEMP 'aih-settings'
+          $env:AIH_HOST_HOME=$env:USERPROFILE
+          $env:AIH_SERVER_MANAGEMENT_KEY=[Guid]::NewGuid().ToString('N')
+          $env:AIH_SERVER_API_KEY=[Guid]::NewGuid().ToString('N')
+          $headers=@{Authorization=('Bearer '+$env:AIH_SERVER_MANAGEMENT_KEY)}
+          $base='http://127.0.0.1:18527/v1/management/webui'
+          $srv=Start-Process .\aih-server.exe -ArgumentList '--host','127.0.0.1','--port','18527' -PassThru
+          function RunCLI([string[]]$argv) {
+            $output = & .\aih.exe @argv
+            if ($LASTEXITCODE) { throw "aih $($argv -join ' ') exited $LASTEXITCODE" }
+            return ($output -join [Environment]::NewLine)
+          }
+          function SelectSource($method) {
+            $view=(RunCLI @('toolkit','source','codex','--method',$method,'--json')) | ConvertFrom-Json
+            if ($view.selectedMethod -ne $method) { throw "did not select $method" }
+            return $view
+          }
+          function Installed($method) {
+            $view=(RunCLI @('toolkit','source','codex','--json')) | ConvertFrom-Json
+            $row=$view.methods | Where-Object id -eq $method
+            if ($row.instances.Count -ne 1 -or $view.selectedMethod -ne $method -or $row.instances[0].path -ne $view.selectedPath) { throw "wrong selected receipt: $($view | ConvertTo-Json -Depth 4 -Compress)" }
+            $actual=RunCLI @('codex','version','--raw','--version')
+            if ($actual.Trim() -ne ('codex-cli '+$row.instances[0].version)) { throw "receipt/runtime mismatch $actual / $($row.instances[0].version)" }
+            Write-Host "$method $actual $($view.selectedPath)"
+            return $view.selectedPath
+          }
+          try {
+            for ($i=0;$i -lt 40;$i++) {try {if ((Invoke-RestMethod 'http://127.0.0.1:18527/readyz' -TimeoutSec 2).ready) {break}} catch {}; Start-Sleep -Seconds 1}
+            $method=$env:METHOD
+            $control=if ($method -eq 'npm') {'bun'} else {'npm'}
+            SelectSource $control | Out-Null
+            RunCLI @('codex','install')
+            $controlPath=Installed $control
+            $hash=(Get-FileHash -LiteralPath $controlPath).Hash
+            $mtime=(Get-Item -LiteralPath $controlPath).LastWriteTimeUtc.Ticks
+            SelectSource $method | Out-Null
+            RunCLI @('codex','install')
+            $selected=Installed $method
+            RunCLI @('codex','update')
+            if ((Installed $method) -ne $selected) {throw 'update changed the selected path'}
+            SelectSource $control | Out-Null
+            if ((Installed $control) -ne $controlPath) {throw 'failed to switch back to control'}
+            SelectSource $method | Out-Null
+            if ((Installed $method) -ne $selected) {throw 'failed to switch back to the source'}
+            $payload=@{appId='codex';kind='cli';action='uninstall'}
+            $plan=Invoke-RestMethod "$base/toolkit/apps/plan" -Method Post -Headers $headers -ContentType application/json -Body ($payload | ConvertTo-Json)
+            if (!$plan.ok -or $plan.installMethod -ne $method -or $plan.installPath -ne $selected) {throw 'uninstall plan selected the wrong source'}
+            $payload.expectedInstallMethod=$method
+            $payload.expectedInstallPath=$selected
+            $job=Invoke-RestMethod "$base/toolkit/apps/install" -Method Post -Headers $headers -ContentType application/json -Body ($payload|ConvertTo-Json)
+            if (!$job.accepted) {throw 'uninstall job refused'}
+            for ($i=0;$i -lt 240;$i++) {
+              $status=(Invoke-RestMethod "$base/app-install/jobs/$($job.job.id)" -Headers $headers).job
+              if ($status.status -in 'succeeded','cancelled','failed') { break }
+              Start-Sleep -Seconds 2
+            }
+            if ($status.status -ne 'succeeded') { throw ($status|ConvertTo-Json -Depth 5 -Compress) }
+            $view=(RunCLI @('toolkit','source','codex','--json'))|ConvertFrom-Json
+            if (($view.methods|Where-Object id -eq $method).instances.Count -ne 0) { throw 'uninstalled copy still selectable' }
+            SelectSource $control | Out-Null
+            if ((Installed $control) -ne $controlPath -or (Get-FileHash -LiteralPath $controlPath).Hash -ne $hash -or (Get-Item -LiteralPath $controlPath).LastWriteTimeUtc.Ticks -ne $mtime) {throw 'inactive installation changed'}
+            Write-Host "PASS $method uninstall and control identity $hash $mtime"
+          } finally {
+            if (!$srv.HasExited) { Stop-Process -Id $srv.Id }
+          }

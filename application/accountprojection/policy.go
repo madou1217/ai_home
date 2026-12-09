@@ -130,8 +130,12 @@ type Policy struct {
 	ProjectionRoots  []Mapping
 
 	// SharedEntries 是链接到宿主的条目；SessionEntries 只链接、绝不迁移。
-	SharedEntries         []string
-	SessionEntries        []string
+	SharedEntries  []string
+	SessionEntries []string
+	// LocalDirectories 是 Provider 原生根投影内必须保持为真实目录的条目。
+	// 它们不链接宿主，也不会因宿主目标被删除而悬空：CLI 对这类路径做
+	// MkdirAll 时不会拿到 EEXIST。典型例子是 agy 的 bin。
+	LocalDirectories      []string
 	PrecreatedDirectories []string
 
 	SharedHostCaches    []SharedLink
@@ -211,6 +215,23 @@ func (policy Policy) Validate() error {
 		if err := validateEntryName(entry); err != nil {
 			return fmt.Errorf("precreated directory[%d]: %w", index, err)
 		}
+	}
+	sharedNames := make(map[string]struct{}, len(policy.SharedEntries))
+	for _, entry := range policy.SharedEntries {
+		sharedNames[entry] = struct{}{}
+	}
+	localNames := make(map[string]struct{}, len(policy.LocalDirectories))
+	for index, entry := range policy.LocalDirectories {
+		if err := validateEntryName(entry); err != nil {
+			return fmt.Errorf("local directory[%d]: %w", index, err)
+		}
+		if _, shared := sharedNames[entry]; shared {
+			return fmt.Errorf("local directory[%d] %q must not also be a shared entry", index, entry)
+		}
+		if _, exists := localNames[entry]; exists {
+			return fmt.Errorf("local directory[%d] duplicated: %s", index, entry)
+		}
+		localNames[entry] = struct{}{}
 	}
 	if err := validateSharedLinks("shared host cache", policy.SharedHostCaches); err != nil {
 		return err

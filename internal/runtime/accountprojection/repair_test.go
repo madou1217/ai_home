@@ -47,6 +47,14 @@ func TestEnsureProjectionTargetsRepairsDanglingSharedLinks(t *testing.T) {
 					t.Fatalf("%s should start dangling", name)
 				}
 			}
+			// 历史共享链接形态的本地目录（agy 的 bin）必须迁移成真实目录：
+			// 宿主目标被删除后，CLI 自己的 MkdirAll 不能再撞上悬空链接 EEXIST。
+			for _, name := range policy.LocalDirectories {
+				link := filepath.Join(sourceRoot, name)
+				if err := os.Symlink(filepath.Join(hostRoot, name), link); err != nil {
+					t.Fatalf("create local directory link %s: %v", name, err)
+				}
+			}
 			// 非预创建的共享文件不能因为自愈被误建成目录。
 			fileLink := ""
 			for _, name := range policy.SharedEntries {
@@ -80,6 +88,12 @@ func TestEnsureProjectionTargetsRepairsDanglingSharedLinks(t *testing.T) {
 				info, err := os.Stat(filepath.Join(hostRoot, name))
 				if err != nil || !info.IsDir() {
 					t.Fatalf("host target %s is not a directory after repair: %v", name, err)
+				}
+			}
+			for _, name := range policy.LocalDirectories {
+				info, err := os.Lstat(filepath.Join(sourceRoot, name))
+				if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+					t.Fatalf("local directory %s must be a real directory after repair: %v (err=%v)", name, info, err)
 				}
 			}
 			if data, err := os.ReadFile(marker); err != nil || string(data) != "keep" {

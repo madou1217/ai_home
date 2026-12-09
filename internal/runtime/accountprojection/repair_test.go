@@ -28,6 +28,7 @@ func TestEnsureProjectionTargetsRepairsDanglingSharedLinks(t *testing.T) {
 		t.Run(definition.ID, func(t *testing.T) {
 			host := t.TempDir()
 			root := t.TempDir()
+			aiHome := t.TempDir()
 			mapping := policy.ProjectionRoots[0]
 			sourceRoot := pathUnder(root, mapping.From)
 			hostRoot := pathUnder(host, mapping.To)
@@ -68,7 +69,7 @@ func TestEnsureProjectionTargetsRepairsDanglingSharedLinks(t *testing.T) {
 				t.Fatalf("seed host marker: %v", err)
 			}
 
-			if err := EnsureProjectionTargets(policy, root, host); err != nil {
+			if err := EnsureProjectionTargets(policy, root, host, aiHome); err != nil {
 				t.Fatalf("EnsureProjectionTargets() error = %v", err)
 			}
 
@@ -80,6 +81,27 @@ func TestEnsureProjectionTargetsRepairsDanglingSharedLinks(t *testing.T) {
 				info, err := os.Stat(filepath.Join(hostRoot, name))
 				if err != nil || !info.IsDir() {
 					t.Fatalf("host target %s is not a directory after repair: %v", name, err)
+				}
+			}
+			for _, anchor := range policy.SharedAnchors {
+				stable := pathUnder(aiHome, anchor.Path)
+				if info, err := os.Stat(stable); err != nil || !info.IsDir() {
+					t.Fatalf("stable anchor %s is not a directory: %v", anchor.Entry, err)
+				}
+				projectionPath := filepath.Join(sourceRoot, anchor.Entry)
+				hostPath := filepath.Join(hostRoot, anchor.Entry)
+				if !linkPointsTo(projectionPath, stable) {
+					t.Fatalf("projection %s must point directly at stable anchor %s", anchor.Entry, stable)
+				}
+				if !linkPointsTo(hostPath, stable) {
+					t.Fatalf("host alias %s must point directly at stable anchor %s", anchor.Entry, stable)
+				}
+				// 宿主安装根被外部删除时，投影链接必须继续解析。
+				if err := os.Remove(hostPath); err != nil {
+					t.Fatalf("remove host alias %s: %v", anchor.Entry, err)
+				}
+				if _, err := os.Stat(projectionPath); err != nil {
+					t.Fatalf("projection %s must survive host alias deletion: %v", anchor.Entry, err)
 				}
 			}
 			if data, err := os.ReadFile(marker); err != nil || string(data) != "keep" {
@@ -97,11 +119,27 @@ func TestEnsureProjectionTargetsRepairsDanglingSharedLinks(t *testing.T) {
 	}
 }
 
+// linkPointsTo 判断 path 本身是否直接指向 target（不跟随整条链接链）。
+func linkPointsTo(path string, target string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return false
+	}
+	destination, err := os.Readlink(path)
+	if err != nil {
+		return false
+	}
+	if !filepath.IsAbs(destination) {
+		destination = filepath.Join(filepath.Dir(path), destination)
+	}
+	return filepath.Clean(destination) == filepath.Clean(target)
+}
+
 func TestEnsureProjectionTargetsSkipsNonFakeHome(t *testing.T) {
 	host := t.TempDir()
 	root := t.TempDir()
 	policy := appprojection.Policy{Mode: appprojection.ModeNone, Provider: "none"}
-	if err := EnsureProjectionTargets(policy, root, host); err != nil {
+	if err := EnsureProjectionTargets(policy, root, host, t.TempDir()); err != nil {
 		t.Fatalf("EnsureProjectionTargets() error = %v", err)
 	}
 	entries, err := os.ReadDir(host)

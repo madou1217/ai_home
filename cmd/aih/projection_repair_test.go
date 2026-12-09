@@ -9,9 +9,9 @@ import (
 )
 
 // TestRepairProviderProjectionTargetsFindingAccounts 保证进入会话前的自愈
-// 会扫描该 Provider 的所有账号投影，而不是只认当前账号；悬空共享链接
-// 指向的宿主目录必须被补回来。agy 的 run_command 就是被这种悬空
-// antigravity-cli/bin 卡死的。
+// 会扫描该 Provider 的所有账号投影，而不是只认当前账号。agy 的 bin 必须
+// 继续与宿主共享，但物理副本锚定在 AIH 数据根下：宿主安装根删除后投影
+// 仍可解析，run_command 的 MkdirAll 不会再 EEXIST。
 func TestRepairProviderProjectionTargetsFindingAccounts(t *testing.T) {
 	aiHome := t.TempDir()
 	host := t.TempDir()
@@ -50,15 +50,47 @@ func TestRepairProviderProjectionTargetsFindingAccounts(t *testing.T) {
 	}
 	repairProviderProjectionTargets("agy", runtime)
 
-	if _, err := os.Stat(filepath.Join(host, ".gemini", "antigravity-cli", "bin")); err != nil {
-		t.Fatalf("host bin target was not restored: %v", err)
+	stable := filepath.Join(aiHome, "run", "provider-shared", "agy", "bin")
+	if info, err := os.Stat(stable); err != nil || !info.IsDir() {
+		t.Fatalf("shared anchor was not created: %v", err)
+	}
+	hostBin := filepath.Join(host, ".gemini", "antigravity-cli", "bin")
+	if !linkPointsTo(hostBin, stable) {
+		t.Fatalf("host bin must share the stable anchor, got %s", readLink(hostBin))
+	}
+	if !linkPointsTo(binLink, stable) {
+		t.Fatalf("projection bin must share the stable anchor, got %s", readLink(binLink))
+	}
+	// 宿主安装根被删除后，投影链接必须继续解析；这是 run_command 不再 EEXIST 的关键。
+	if err := os.Remove(hostBin); err != nil {
+		t.Fatalf("remove host alias: %v", err)
 	}
 	if _, err := os.Stat(binLink); err != nil {
-		t.Fatalf("projection bin link still dangling: %v", err)
+		t.Fatalf("projection bin must survive host alias deletion: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(host, ".codex")); err == nil {
 		t.Fatal("agy repair must not create another provider's host root")
 	}
+}
+
+func linkPointsTo(path string, target string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return false
+	}
+	destination, err := os.Readlink(path)
+	if err != nil {
+		return false
+	}
+	if !filepath.IsAbs(destination) {
+		destination = filepath.Join(filepath.Dir(path), destination)
+	}
+	return filepath.Clean(destination) == filepath.Clean(target)
+}
+
+func readLink(path string) string {
+	destination, _ := os.Readlink(path)
+	return destination
 }
 
 func TestRepairProviderProjectionTargetsToleratesMissingRoot(t *testing.T) {

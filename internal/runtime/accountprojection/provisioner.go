@@ -377,6 +377,9 @@ func (provisioner *Provisioner) applyProjection(
 			}
 		}
 		for _, name := range policy.SharedEntries {
+			if _, anchored := anchorFor(policy, name); anchored {
+				continue
+			}
 			if err := provisioner.ensureSharedEntry(
 				sourceRoot,
 				hostRoot,
@@ -385,6 +388,16 @@ func (provisioner *Provisioner) applyProjection(
 			); err != nil {
 				return err
 			}
+		}
+		if err := ensureSharedAnchors(
+			provisioner.linker,
+			provisioner.aiHomeDir,
+			policy,
+			mapping,
+			sourceRoot,
+			hostRoot,
+		); err != nil {
+			return err
 		}
 	}
 	if err := provisioner.applyDefaultHostSharing(request, policy, root); err != nil {
@@ -589,6 +602,11 @@ const (
 
 // ensureHostLink 让 source 成为指向 target 的托管链接。
 func (provisioner *Provisioner) ensureHostLink(source string, target string, linkPolicy hostLinkPolicy) error {
+	return ensureHostLinkWith(provisioner.linker, source, target, linkPolicy)
+}
+
+// ensureHostLinkWith 是 ensureHostLink 的链接器无关实现，供结构自愈与共享锚点复用。
+func ensureHostLinkWith(linker appprojection.Linker, source string, target string, linkPolicy hostLinkPolicy) error {
 	targetInfo, targetErr := os.Stat(target)
 	if errors.Is(targetErr, fs.ErrNotExist) {
 		if linkPolicy == hostLinkExisting {
@@ -606,12 +624,12 @@ func (provisioner *Provisioner) ensureHostLink(source string, target string, lin
 		if err := os.MkdirAll(filepath.Dir(source), 0o700); err != nil {
 			return err
 		}
-		return provisioner.linkShared(source, target, isDir)
+		return linkSharedWith(linker, source, target, isDir)
 	}
 	if err != nil {
 		return err
 	}
-	if provisioner.linker.IsManaged(source, target) {
+	if linker.IsManaged(source, target) {
 		return nil
 	}
 	switch {
@@ -651,7 +669,7 @@ func (provisioner *Provisioner) ensureHostLink(source string, target string, lin
 	if err := os.MkdirAll(filepath.Dir(source), 0o700); err != nil {
 		return err
 	}
-	return provisioner.linkShared(source, target, isDir)
+	return linkSharedWith(linker, source, target, isDir)
 }
 
 // sharedParentTarget 返回 source 父目录解析到投影外时（宿主侧共享链接）的真实路径。
@@ -1137,11 +1155,16 @@ func prepareMappingRoot(sourceRoot string, hostRoot string) error {
 // linkShared 建立投影到宿主的共享链接。源与目标解析到同一物理位置时直接视为
 // 已共享，绝不建自指链接；并发建链拿到 EEXIST 且最终指向同一目标时幂等成功。
 func (provisioner *Provisioner) linkShared(source string, target string, isDir bool) error {
+	return linkSharedWith(provisioner.linker, source, target, isDir)
+}
+
+// linkSharedWith 是 linkShared 的链接器无关实现，供结构自愈复用。
+func linkSharedWith(linker appprojection.Linker, source string, target string, isDir bool) error {
 	if samePhysicalLocation(source, target) {
 		return nil
 	}
-	if err := provisioner.linker.Link(source, target, isDir); err != nil {
-		if errors.Is(err, fs.ErrExist) && provisioner.linker.IsManaged(source, target) {
+	if err := linker.Link(source, target, isDir); err != nil {
+		if errors.Is(err, fs.ErrExist) && linker.IsManaged(source, target) {
 			return nil
 		}
 		return err

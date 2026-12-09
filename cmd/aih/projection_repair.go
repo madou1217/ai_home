@@ -42,6 +42,6 @@ func repairProviderProjectionTargets(providerID string, runtime commandRuntime) 
 		}
 		root := providerruntime.ResolveCLIAuthProjectionDir(filepath.Join(base, entry.Name()), providerID)
 		// 自愈失败不能挡住进入会话：下次启动仍会走完整 Prepare。
-		_ = accountprojection.EnsureProjectionTargets(policy, root, hostHome)
+		_ = accountprojection.EnsureProjectionTargets(policy, root, hostHome, aiHomeDir)
 	}
 }

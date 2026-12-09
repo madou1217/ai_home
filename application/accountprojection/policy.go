@@ -81,6 +81,18 @@ type Mapping struct {
 	To   []string
 }
 
+// SharedAnchor 把原生根投影里的共享条目锚定到 AIH 数据根下的稳定目录。
+//
+// 条目仍然是共享的：所有账号和宿主原生位置都指向同一份物理数据。但数据不再
+// 存放在第三方 CLI 的安装根里——升级/清理删除安装根时，投影链接不会悬空，
+// CLI 自己的 MkdirAll 也就不会拿到 EEXIST。
+type SharedAnchor struct {
+	// Entry 是原生根投影内的条目名（例如 agy 的 bin）。
+	Entry string
+	// Path 是 AIH 数据根下的稳定目录段；禁止绝对路径与 ..。
+	Path []string
+}
+
 // SharedLink 是需要链接到宿主的目录/文件。
 type SharedLink struct {
 	Projection []string
@@ -130,8 +142,12 @@ type Policy struct {
 	ProjectionRoots  []Mapping
 
 	// SharedEntries 是链接到宿主的条目；SessionEntries 只链接、绝不迁移。
-	SharedEntries         []string
-	SessionEntries        []string
+	SharedEntries  []string
+	SessionEntries []string
+	// SharedAnchors 把部分共享条目锚定到 AIH 数据根下的稳定目录；
+	// 条目本身仍在 SharedEntries 中声明为共享，只是物理副本不再放在
+	// 第三方 CLI 的安装根里。
+	SharedAnchors         []SharedAnchor
 	PrecreatedDirectories []string
 
 	SharedHostCaches    []SharedLink
@@ -210,6 +226,26 @@ func (policy Policy) Validate() error {
 	for index, entry := range policy.PrecreatedDirectories {
 		if err := validateEntryName(entry); err != nil {
 			return fmt.Errorf("precreated directory[%d]: %w", index, err)
+		}
+	}
+	sharedEntryNames := make(map[string]struct{}, len(policy.SharedEntries))
+	for _, entry := range policy.SharedEntries {
+		sharedEntryNames[entry] = struct{}{}
+	}
+	seenAnchors := make(map[string]struct{}, len(policy.SharedAnchors))
+	for index, anchor := range policy.SharedAnchors {
+		if err := validateEntryName(anchor.Entry); err != nil {
+			return fmt.Errorf("shared anchor[%d] entry: %w", index, err)
+		}
+		if _, shared := sharedEntryNames[anchor.Entry]; !shared {
+			return fmt.Errorf("shared anchor[%d] %q must also be a shared entry", index, anchor.Entry)
+		}
+		if _, exists := seenAnchors[anchor.Entry]; exists {
+			return fmt.Errorf("shared anchor[%d] duplicated: %s", index, anchor.Entry)
+		}
+		seenAnchors[anchor.Entry] = struct{}{}
+		if err := ValidateRelativePath(anchor.Path); err != nil {
+			return fmt.Errorf("shared anchor[%d] path: %w", index, err)
 		}
 	}
 	if err := validateSharedLinks("shared host cache", policy.SharedHostCaches); err != nil {

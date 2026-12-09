@@ -17,8 +17,11 @@ import (
 // 直到重启 CLI 重新 Prepare。进入已有会话不会走 Prepare，所以这里补一层
 // 幂等自愈。
 //
+// aiHomeDir 用于定位 SharedAnchors 的稳定共享目录：锚点仍跨账号/宿主共享同一份
+// 数据，但物理副本不放在第三方 CLI 的安装根里，安装根被删除也不会让投影链接悬空。
+//
 // 不写凭据、不迁移或删除账号数据，也不碰非托管链接。
-func EnsureProjectionTargets(policy appprojection.Policy, root string, hostHome string) error {
+func EnsureProjectionTargets(policy appprojection.Policy, root string, hostHome string, aiHomeDir string) error {
 	if policy.Mode != appprojection.ModeFakeHome ||
 		strings.TrimSpace(root) == "" || strings.TrimSpace(hostHome) == "" {
 		return nil
@@ -42,6 +45,16 @@ func EnsureProjectionTargets(policy appprojection.Policy, root string, hostHome 
 			if err := ensurePrecreatedDirectory(filepath.Join(hostRoot, name)); err != nil {
 				return err
 			}
+		}
+		if err := ensureSharedAnchors(
+			NewLinker(),
+			aiHomeDir,
+			policy,
+			mapping,
+			sourceRoot,
+			hostRoot,
+		); err != nil {
+			return err
 		}
 	}
 	return nil

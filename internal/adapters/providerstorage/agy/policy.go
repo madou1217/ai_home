@@ -59,8 +59,14 @@ func Policy() accountprojection.Policy {
 			{From: append([]string{}, root...), To: append([]string{}, root...)},
 			{From: []string{}, To: runtimeHomeTarget("home")},
 		},
-		SharedEntries:         append([]string{}, sharedNames...),
-		SessionEntries:        []string{"brain", "conversations"},
+		SharedEntries:  append([]string{}, sharedNames...),
+		SessionEntries: []string{"brain", "conversations"},
+		// bin 仍共享：宿主与所有账号指向同一份数据。但物理副本锚定在 AIH
+		// 数据根下，不再放在 ~/.gemini/antigravity-cli 里；agy 升级/清理
+		// 删除安装根时，投影链接不会悬空，run_command 的 MkdirAll 不会 EEXIST。
+		SharedAnchors: []accountprojection.SharedAnchor{
+			{Entry: "bin", Path: []string{"run", "provider-shared", "agy", "bin"}},
+		},
 		PrecreatedDirectories: append([]string{}, sharedNames...),
 		// XDG/设置指针落在宿主上的 Provider 运行 home；EnvBaseHostHome + 完整路径
 		// 才能带上 .aih-runtime-home（HostNativeRoot 只到 ~/.gemini/antigravity-cli）。

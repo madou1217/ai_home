@@ -182,10 +182,10 @@ func (guard *ProjectionTargetGuard) RunNow(ctx context.Context) ProjectionTarget
 				continue
 			}
 			summary.Scanned++
-			if !projectionTargetsMissing(policy, root, hostHome) {
+			if !projectionTargetsMissing(policy, root, hostHome, guard.aiHomeDir) {
 				continue
 			}
-			if err := runtimeprojection.EnsureProjectionTargets(policy, root, hostHome); err != nil {
+			if err := runtimeprojection.EnsureProjectionTargets(policy, root, hostHome, guard.aiHomeDir); err != nil {
 				summary.Failed++
 				if guard.logger != nil {
 					guard.logger.Warn("投影目标自愈失败: provider=" + providerEntry.Name() + " account=" + accountEntry.Name() + ": " + err.Error())
@@ -203,7 +203,7 @@ func (guard *ProjectionTargetGuard) RunNow(ctx context.Context) ProjectionTarget
 
 // projectionTargetsMissing 判断投影的宿主映射根或预创建目录是否有缺失；
 // 只在确有缺失时触发完整修复，避免对健康投影反复执行结构操作。
-func projectionTargetsMissing(policy appprojection.Policy, root string, hostHome string) bool {
+func projectionTargetsMissing(policy appprojection.Policy, root string, hostHome string, aiHomeDir string) bool {
 	for _, mapping := range policy.ProjectionRoots {
 		parts := append([]string{hostHome}, mapping.To...)
 		hostRoot := filepath.Join(parts...)
@@ -218,8 +218,57 @@ func projectionTargetsMissing(policy appprojection.Policy, root string, hostHome
 				return true
 			}
 		}
+		if len(policy.SharedAnchors) == 0 || aiHomeDir == "" ||
+			len(policy.NativeRoot) == 0 || !segmentsEqual(policy.NativeRoot, mapping.From) {
+			continue
+		}
+		for _, anchor := range policy.SharedAnchors {
+			stable := filepath.Join(append([]string{aiHomeDir}, anchor.Path...)...)
+			if missingPath(stable) {
+				return true
+			}
+			if !isDirectSymlinkTo(filepath.Join(hostRoot, anchor.Entry), stable) {
+				return true
+			}
+			projectionParts := append([]string{root}, mapping.From...)
+			projectionParts = append(projectionParts, anchor.Entry)
+			if !isDirectSymlinkTo(filepath.Join(projectionParts...), stable) {
+				return true
+			}
+		}
 	}
 	return false
+}
+
+// isDirectSymlinkTo 判断 path 本身是否直接指向 target。不能跟随整条链接链：
+// 投影 -> 宿主安装目录 -> 稳定目录虽然最终解析一致，但宿主安装目录被删除时
+// 投影仍会悬空，必须改写成直接指向稳定目录。
+func isDirectSymlinkTo(path string, target string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return false
+	}
+	destination, err := os.Readlink(path)
+	if err != nil {
+		return false
+	}
+	if !filepath.IsAbs(destination) {
+		destination = filepath.Join(filepath.Dir(path), destination)
+	}
+	return filepath.Clean(destination) == filepath.Clean(target)
+}
+
+// segmentsEqual 比较两段相对路径是否完全一致。
+func segmentsEqual(left []string, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
 }
 
 func missingPath(path string) bool {

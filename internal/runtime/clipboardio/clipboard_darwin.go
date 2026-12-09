@@ -10,13 +10,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/madou1217/ai_home/application/clipboard"
 )
 
-const darwinCommandTimeout = 2 * time.Second
+const (
+	darwinCommandTimeout   = 2 * time.Second
+	darwinImageReadTimeout = 4 * time.Second
+)
 
 type darwinIO struct{}
 
@@ -133,7 +137,104 @@ func (d *darwinIO) ReadImage(ctx context.Context, maxBytes int) ([]byte, string,
 			return data, mime, ok, imgErr
 		}
 	}
+	if data, mime, ok, imgErr := d.readImageViaAppKit(ctx, maxBytes); ok || imgErr != nil {
+		return data, mime, ok, imgErr
+	}
 	return d.readImageViaOSAScript(ctx, maxBytes)
+}
+
+// readImageViaAppKit reads PNG, TIFF/JPEG/HEIC/bitmap representations, or a single copied
+// local image file URL from NSPasteboard and writes validated bytes directly to tmpPath.
+// This matches capture_darwin.js so screenshot tools (such as iShot Pro, Preview, Finder)
+// that publish TIFF or file URLs instead of «class PNGf» work without requiring pngpaste.
+func (d *darwinIO) readImageViaAppKit(ctx context.Context, maxBytes int) ([]byte, string, bool, error) {
+	tmpPath, cleanup, err := tempClipboardFile("img")
+	if err != nil {
+		return nil, "", false, err
+	}
+	defer cleanup()
+
+	script := `ObjC.import('AppKit');
+ObjC.import('stdlib');
+function run(argv) {
+  const outPath = argv[0];
+  const maxBytes = Number(argv[1]);
+  const maxPixels = Number(argv[2]);
+  const board = $.NSPasteboard.generalPasteboard;
+  const png = board.dataForType($.NSPasteboardTypePNG);
+  if (png && png.length > 0) {
+    if (png.length > maxBytes) { $.exit(2); }
+    if (png.writeToFileAtomically(outPath, true)) { $.exit(0); }
+    $.exit(4);
+  }
+  const imageType = board.availableTypeFromArray($.NSBitmapImageRep.imageTypes);
+  if (ObjC.unwrap(imageType)) {
+    const data = board.dataForType(imageType);
+    const rep = data && data.length > 0 ? $.NSBitmapImageRep.imageRepWithData(data) : null;
+    if (rep && rep.pixelsWide > 0 && rep.pixelsHigh > 0) {
+      if (rep.pixelsWide * rep.pixelsHigh > maxPixels) { $.exit(2); }
+      const encoded = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $.NSDictionary.dictionary);
+      if (encoded && encoded.length > 0) {
+        if (encoded.length > maxBytes) { $.exit(2); }
+        if (encoded.writeToFileAtomically(outPath, true)) { $.exit(0); }
+        $.exit(4);
+      }
+    }
+    $.exit(3);
+  }
+  const fileOptions = $.NSDictionary.dictionaryWithObjectForKey(
+    $.NSNumber.numberWithBool(true), $.NSPasteboardURLReadingFileURLsOnlyKey);
+  const urlClasses = $.NSArray.arrayWithObject($.NSURL);
+  const urls = board.readObjectsForClassesOptions(urlClasses, fileOptions);
+  if (urls && urls.count === 1) {
+    const rawPath = ObjC.unwrap(urls.objectAtIndex(0).path || '');
+    const lower = rawPath.toLowerCase();
+    const direct = /\.(png|jpe?g|gif|webp)$/.test(lower);
+    const convertible = /\.(tiff?|heic|heif|bmp)$/.test(lower);
+    if (direct || convertible) {
+      const attrs = $.NSFileManager.defaultManager.attributesOfItemAtPathError(rawPath, null);
+      if (attrs && ObjC.unwrap(attrs.objectForKey($.NSFileType)) === ObjC.unwrap($.NSFileTypeRegular)) {
+        const size = Number(attrs.objectForKey($.NSFileSize));
+        if (size <= 0) { $.exit(3); }
+        if (direct && size > maxBytes) { $.exit(2); }
+        const data = $.NSData.dataWithContentsOfFile(rawPath);
+        if (data && data.length > 0) {
+          if (direct) {
+            if (data.length > maxBytes) { $.exit(2); }
+            if (data.writeToFileAtomically(outPath, true)) { $.exit(0); }
+            $.exit(4);
+          }
+          const rep = $.NSBitmapImageRep.imageRepWithData(data);
+          if (rep && rep.pixelsWide > 0 && rep.pixelsHigh > 0) {
+            if (rep.pixelsWide * rep.pixelsHigh > maxPixels) { $.exit(2); }
+            const encoded = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $.NSDictionary.dictionary);
+            if (encoded && encoded.length > 0) {
+              if (encoded.length > maxBytes) { $.exit(2); }
+              if (encoded.writeToFileAtomically(outPath, true)) { $.exit(0); }
+              $.exit(4);
+            }
+          }
+        }
+      }
+    }
+  }
+  $.exit(3);
+}`
+
+	cmdCtx, cancel := context.WithTimeout(ctx, darwinImageReadTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(cmdCtx, "osascript", "-l", "JavaScript", "-e", script, "--",
+		tmpPath, strconv.Itoa(maxBytes), strconv.Itoa(clipboard.MaxImagePixels))
+	cmd.Stdout = nil
+	cmd.Stderr = nil
+	if err := cmd.Run(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 2 {
+			return nil, "", false, clipboard.ErrItemTooLarge
+		}
+		return nil, "", false, nil
+	}
+	return readValidatedImageFile(tmpPath, maxBytes)
 }
 
 func (d *darwinIO) readImageViaPngpaste(ctx context.Context, bin string, maxBytes int) ([]byte, string, bool, error) {

@@ -1,6 +1,7 @@
 package attachmentruntime
 
 import (
+	"bytes"
 	"context"
 	"io"
 
@@ -50,14 +51,22 @@ func (b *InputBridge) Close() error {
 }
 
 func (b *InputBridge) Write(p []byte) (int, error) {
-	gesture := b.gestures.Observe(p, false)
-	if gesture {
+	gesture := b.gestures.ObserveGesture(p, false)
+	if gesture != PasteGestureNone {
 		if payload := b.capture(); len(payload) != 0 {
-			n, err := b.target.Write(payload)
+			out := payload
+			if gesture == PasteGestureSplitEmptyPasteEnd {
+				if trimmed, ok := bytes.CutPrefix(payload, []byte(bracketedPasteStart)); ok {
+					out = trimmed
+				} else {
+					out = append([]byte(bracketedPasteEnd), payload...)
+				}
+			}
+			n, err := b.target.Write(out)
 			if err != nil {
 				return 0, err
 			}
-			if n != len(payload) {
+			if n != len(out) {
 				return 0, io.ErrShortWrite
 			}
 			return len(p), nil

@@ -4,10 +4,10 @@ import "regexp"
 
 var (
 	altVPattern          = regexp.MustCompile(`^\x1b[vV]$`)
-	altVCsiUPattern      = regexp.MustCompile(`^\x1b\[(?:86|118);3(?:[:;]\d+)*u$`)
+	altVCsiUPattern      = regexp.MustCompile(`^\x1b\[(?:86|118)(?::\d*)*;3(?:[:;]\d+)*u$`)
 	altVModifyOtherKeys  = regexp.MustCompile(`^\x1b\[27;3;(?:86|118)(?:;\d+)*~$`)
 	ctrlVPattern         = regexp.MustCompile(`^\x16$`)
-	ctrlVCsiUPattern     = regexp.MustCompile(`^\x1b\[(?:86|118);(?:4|5)(?:[:;]\d+)*u$`)
+	ctrlVCsiUPattern     = regexp.MustCompile(`^\x1b\[(?:86|118)(?::\d*)*;(?:4|5)(?:[:;]\d+)*u$`)
 	ctrlVModifyOtherKeys = regexp.MustCompile(`^\x1b\[27;(?:4|5);(?:86|118)(?:;\d+)*~$`)
 )
 

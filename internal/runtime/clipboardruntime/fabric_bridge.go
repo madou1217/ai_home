@@ -24,8 +24,13 @@ type PeerFabricInfo struct {
 	WireGuardIface  string            `json:"wireguardIface,omitempty"`
 	HTTPPort        int               `json:"httpPort,omitempty"`
 	HTTPOpen        bool              `json:"httpOpen,omitempty"`
-	RendezvousAddr  string            `json:"rendezvousAddr,omitempty"`
-	RelayAddr       string            `json:"relayAddr,omitempty"`
+	RendezvousAddr       string `json:"rendezvousAddr,omitempty"`
+	RelayAddr            string `json:"relayAddr,omitempty"`
+	PublicIPv4           string `json:"publicIpv4,omitempty"`
+	NATPortPreserving    bool   `json:"natPortPreserving,omitempty"`
+	ExternalQUICAddr     string `json:"externalQuicAddr,omitempty"`
+	ExternalBulkQUICAddr string `json:"externalBulkQuicAddr,omitempty"`
+	ExternalTextQUICAddr string `json:"externalTextQuicAddr,omitempty"`
 }
 
 // PeerTransportInfo is exchanged between paired AIH servers over authenticated

@@ -29,9 +29,9 @@ const (
 	// TransferMaxChunkBytes bounds a single client chunk.
 	TransferMaxChunkBytes = 8 << 20
 	// TransferMaxChunks bounds one package so corrupt manifests cannot exhaust disk.
-	TransferMaxChunks = 4096
-	// TransferMaxPackageBytes bounds the assembled archive.
-	TransferMaxPackageBytes = 4 << 30
+	TransferMaxChunks = 16384
+	// TransferMaxPackageBytes bounds the assembled archive (16 GiB for large archives/DMGs).
+	TransferMaxPackageBytes = 16 << 30
 	// TransferThresholdBytes switches file packages to chunked transfer.
 	TransferThresholdBytes = 24 << 20
 	transferMaxDuration    = 2 * time.Hour

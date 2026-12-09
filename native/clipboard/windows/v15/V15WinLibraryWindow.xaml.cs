@@ -1117,7 +1117,8 @@ public partial class V15WinLibraryWindow : Window
                 var existing = items.SelectMany(x => x.SafeFiles).Where(File.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                 if (existing.Count == 0)
                 {
-                    ShowToast("所选文件已不存在，无法批量复制", showUndo: false);
+                    var hasRemote = items.Any(x => !x.Materialized);
+                    ShowToast(hasRemote ? "所选记录包含尚未拉取的远端文件，请单项复制以通过 Lumen 拉取" : "所选本地文件已不存在，无法批量复制", showUndo: false);
                     return;
                 }
                 var dropList = new StringCollection();

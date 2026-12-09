@@ -1059,10 +1059,13 @@ public sealed class V15WinLibraryInspectorView : Border
             });
         }
 
+        var isRemoteStub = !item.Materialized;
         var shown = item.SafeFiles.Take(6).ToList();
         foreach (var path in shown)
         {
-            var name = System.IO.Path.GetFileName(path);
+            var trimmed = path.Trim().TrimEnd('/', '\\');
+            var sepIdx = trimmed.LastIndexOfAny(new[] { '/', '\\' });
+            var name = sepIdx >= 0 && sepIdx + 1 < trimmed.Length ? trimmed[(sepIdx + 1)..] : trimmed;
             if (string.IsNullOrEmpty(name)) name = path;
             var row = new Border
             {
@@ -1074,18 +1077,24 @@ public sealed class V15WinLibraryInspectorView : Border
                 Margin = new Thickness(0, 0, 0, 6)
             };
             var inner = new StackPanel { Orientation = Orientation.Vertical };
+            var titleText = isRemoteStub
+                ? $"{name}（远端文件 · 待拉取）"
+                : (System.IO.File.Exists(path) || System.IO.Directory.Exists(path) ? name : $"{name}（本地文件已移动或缺失）");
+            var titleColor = isRemoteStub
+                ? V15WinColor.Brush(p.Accent)
+                : (System.IO.File.Exists(path) || System.IO.Directory.Exists(path) ? V15WinColor.Brush(p.Ink) : V15WinColor.Brush(p.Danger));
             inner.Children.Add(new TextBlock
             {
-                Text = name,
+                Text = titleText,
                 FontFamily = V15WinTokens.Typography.UiFont,
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = V15WinColor.Brush(p.Ink),
+                Foreground = titleColor,
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
             inner.Children.Add(new TextBlock
             {
-                Text = path,
+                Text = isRemoteStub ? $"来源路径：{path}" : path,
                 FontFamily = V15WinTokens.Typography.MonoFont,
                 FontSize = 10.5,
                 Foreground = V15WinColor.Brush(p.Muted),

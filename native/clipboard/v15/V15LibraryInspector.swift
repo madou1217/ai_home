@@ -467,6 +467,7 @@ final class V15LibraryInspectorView: NSView {
   var onTogglePin: (([LumenClipboardItem]) -> Void)?
   var onDelete: (([LumenClipboardItem]) -> Void)?
   var onCopyItem: ((LumenClipboardItem) -> Void)?
+  var onMaterializeItem: ((LumenClipboardItem) -> Void)?
   var onCopyRawString: ((String) -> Void)?
   var onSaveEditedText: ((String, String) -> Void)?
   var onToast: ((String) -> Void)?
@@ -1165,6 +1166,7 @@ final class V15LibraryInspectorView: NSView {
       listWell.layer?.borderColor = p.line.cgColor
 
       var rowY: CGFloat = 10
+      let isRemoteStub = !item.materialized
       let shownFiles = Array(item.files.prefix(8))
       for path in shownFiles {
         let memberId = LumenContentIdentityRegistry.shared.identity(forFilePath: path)
@@ -1172,15 +1174,44 @@ final class V15LibraryInspectorView: NSView {
         iv.image = V15Glyphs.identityImage(for: memberId, size: 16, isDark: isDark)
         listWell.addSubview(iv)
 
-        let exists = FileManager.default.fileExists(atPath: path)
-        let nameStr = URL(fileURLWithPath: path).lastPathComponent
-        let lbl = NSTextField(labelWithString: exists ? nameStr : "\(nameStr)（文件已移动或缺失）")
-        lbl.font = .systemFont(ofSize: 12, weight: .regular)
-        lbl.textColor = exists ? p.ink : p.danger
-        lbl.lineBreakMode = .byTruncatingMiddle
-        lbl.frame = NSRect(x: 34, y: rowY + 2, width: max(60, stageW - 46), height: 17)
-        listWell.addSubview(lbl)
-        rowY += 24
+        let nameStr = LumenFormatters.crossPlatformFileName(path)
+        if isRemoteStub {
+          let lbl = NSTextField(labelWithString: "\(nameStr)（远端文件 · 待拉取）")
+          lbl.font = .systemFont(ofSize: 12, weight: .medium)
+          lbl.textColor = p.accent
+          lbl.lineBreakMode = .byTruncatingMiddle
+          lbl.toolTip = path
+          lbl.frame = NSRect(x: 34, y: rowY + 1, width: max(60, stageW - 46), height: 17)
+          listWell.addSubview(lbl)
+          rowY += 20
+
+          let pathLbl = NSTextField(labelWithString: "来源路径：\(path)")
+          pathLbl.font = .monospacedSystemFont(ofSize: 10.5, weight: .regular)
+          pathLbl.textColor = p.muted
+          pathLbl.lineBreakMode = .byTruncatingMiddle
+          pathLbl.toolTip = path
+          pathLbl.frame = NSRect(x: 34, y: rowY, width: max(60, stageW - 46), height: 15)
+          listWell.addSubview(pathLbl)
+          rowY += 20
+        } else {
+          let exists = FileManager.default.fileExists(atPath: path)
+          let lbl = NSTextField(labelWithString: exists ? nameStr : "\(nameStr)（本地文件已移动或缺失）")
+          lbl.font = .systemFont(ofSize: 12, weight: .regular)
+          lbl.textColor = exists ? p.ink : p.danger
+          lbl.lineBreakMode = .byTruncatingMiddle
+          lbl.toolTip = path
+          lbl.frame = NSRect(x: 34, y: rowY + 2, width: max(60, stageW - 46), height: 17)
+          listWell.addSubview(lbl)
+          rowY += 24
+        }
+      }
+      if isRemoteStub {
+        let pullBtn = NSButton(title: "通过 Lumen 拉取到本地", target: self, action: #selector(handleMaterializeCurrentItem))
+        pullBtn.bezelStyle = .rounded
+        pullBtn.controlSize = .small
+        pullBtn.frame = NSRect(x: 34, y: rowY + 2, width: 156, height: 24)
+        listWell.addSubview(pullBtn)
+        rowY += 30
       }
       if item.files.count > shownFiles.count {
         let more = NSTextField(labelWithString: "其余 \(item.files.count - shownFiles.count) 项，按 Space 在 Quick Look 查看全部")
@@ -1406,6 +1437,11 @@ final class V15LibraryInspectorView: NSView {
 
   @objc private func handleCancelEdit() {
     cancelInlineEditIfNeeded()
+  }
+
+  @objc private func handleMaterializeCurrentItem() {
+    guard let item = currentItem else { return }
+    onMaterializeItem?(item)
   }
 
   @objc private func handleOpenExternalURL() {

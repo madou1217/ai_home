@@ -38,7 +38,10 @@ var (
 // filtered through network.IsFakeIP before sending any packet; when local DNS
 // returns Fake-IPs, physical-interface DNS and numeric fallbacks still succeed.
 var DefaultSTUNServers = []string{
+	"111.206.174.3:3478",
 	"stun.miwifi.com:3478",
+	"stun.qq.com:3478",
+	"203.205.239.242:3478",
 	"stun.cloudflare.com:3478",
 	"stun.l.google.com:19302",
 	"stun1.l.google.com:19302",

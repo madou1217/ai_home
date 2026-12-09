@@ -653,6 +653,32 @@ export default function ClipboardWorkspace() {
     }
   }, []);
 
+  const handleMaterializeItem = useCallback(
+    async (item: ClipboardEntry) => {
+      setActing(true);
+      setFeedback(null);
+      try {
+        const res = await clipboardAPI.materialize(item.id);
+        await clipboardAPI.triggerSync().catch(() => undefined);
+        await refreshItemsAndStatus();
+        setFeedback({
+          tone: 'secondary',
+          text: res.state === 'ready'
+            ? '远端文件已拉取到本地'
+            : '已通过 Lumen 多路通道发起拉取，可在上方传输面板查看实时速率'
+        });
+      } catch (error) {
+        setFeedback({
+          tone: 'danger',
+          text: extractClipboardErrorMessage(error, '发起拉取失败')
+        });
+      } finally {
+        setActing(false);
+      }
+    },
+    [refreshItemsAndStatus]
+  );
+
   const handleCopyKeyFingerprint = useCallback(async () => {
     const fp = status?.keyFingerprint?.trim();
     if (!fp) return;
@@ -1177,6 +1203,22 @@ export default function ClipboardWorkspace() {
                     </div>
                   ) : selectedItem.kind === 'file' ? (
                     <div className={styles.fileList}>
+                      {selectedItem.materialized === false && (
+                        <div className={styles.fileRow}>
+                          <span className={styles.filePath}>
+                            远端文件（来源设备路径，尚未拉取到本地）
+                          </span>
+                          <Button
+                            size="small"
+                            type="primary"
+                            icon={<DownloadOutlined />}
+                            loading={acting}
+                            onClick={() => void handleMaterializeItem(selectedItem)}
+                          >
+                            通过 Lumen 拉取到本地
+                          </Button>
+                        </div>
+                      )}
                       {selectedItem.files && selectedItem.files.length > 0 ? (
                         selectedItem.files.map((filePath) => (
                           <div key={filePath} className={styles.fileRow}>

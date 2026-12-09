@@ -1207,6 +1207,9 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
     inspectorView.onCopyItem = { [weak self] item in
       self?.copyItem(item)
     }
+    inspectorView.onMaterializeItem = { [weak self] item in
+      self?.materializeRemoteItem(item)
+    }
     inspectorView.onCopyRawString = { [weak self] raw in
       self?.copyRawTextToClipboard(raw)
     }
@@ -1827,15 +1830,37 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
     return visibleItems.first(where: { selectedIDs.contains($0.id) })
   }
 
+  private func materializeRemoteItem(_ item: LumenClipboardItem) {
+    showToast("正在通过 Lumen 多路通道拉取远端文件…", showUndo: false)
+    store.materializeItem(id: item.id) { [weak self] result in
+      guard let self else { return }
+      switch result {
+      case .success(let ready):
+        if ready {
+          self.showToast("远端文件已拉取到本地", showUndo: false)
+        } else {
+          self.showToast("已发起 Lumen 多路拉取，可在「同步与网络」查看实时通道与速率", showUndo: false)
+        }
+      case .failure(let err):
+        self.showToast("发起拉取失败：\(err.localizedDescription)", showUndo: false)
+      }
+    }
+  }
+
   private func copyItem(_ item: LumenClipboardItem) {
-    store.copyToOSClipboard(id: item.id) { [weak self] result in
+    store.copyToOSClipboard(
+      id: item.id,
+      onMaterializing: { [weak self] in
+        self?.showToast("正在通过 Lumen 多路通道拉取远端文件，完成后自动写入剪贴板…", showUndo: false)
+      }
+    ) { [weak self] result in
       guard let self else { return }
       switch result {
       case .success:
         if self.primarySelectedID == item.id {
           self.inspectorView.copyButton.showSuccess()
         }
-        self.showToast("已复制到剪贴板", showUndo: false)
+        self.showToast(item.materialized ? "已复制到剪贴板" : "已拉取并复制到剪贴板，可直接 ⌘V 粘贴", showUndo: false)
       case .failure(let err):
         if self.primarySelectedID == item.id {
           self.inspectorView.copyButton.showFailure()
@@ -1871,7 +1896,8 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
         .filter { FileManager.default.fileExists(atPath: $0) }
         .map { URL(fileURLWithPath: $0) as NSURL }
       guard !urls.isEmpty else {
-        showToast("所选文件已不存在，无法批量复制", showUndo: false)
+        let hasRemote = items.contains { !$0.materialized }
+        showToast(hasRemote ? "所选记录包含尚未拉取的远端文件，请单项复制以通过 Lumen 拉取" : "所选本地文件已不存在，无法批量复制", showUndo: false)
         return
       }
       store.markSelfClipboardWrite()

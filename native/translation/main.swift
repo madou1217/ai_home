@@ -361,8 +361,17 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
 
     menu.addItem(.separator())
     menu.addItem(DesktopRelease.shared.menuItem("Lumen"))
+    menu.addItem(.separator())
+    let quitItem = NSMenuItem(title: "退出 Lumen / 桌面助手", action: #selector(quitDesktopHelperFromMenu), keyEquivalent: "q")
+    quitItem.target = self
+    menu.addItem(quitItem)
     item.menu = menu
     statusItem = item
+  }
+
+  @objc private func quitDesktopHelperFromMenu() {
+    emit(["version": 1, "type": "error", "code": "desktop_helper_user_exit", "message": "用户从顶部菜单栏退出桌面助手", "retryable": false])
+    NSApp.terminate(nil)
   }
 
   private func updatePositionMenuChecks() {
@@ -1320,14 +1329,57 @@ private final class StandaloneLumenHelperDelegate: NSObject, NSApplicationDelega
   private let openOrbitFirst: Bool
   private let workspace = V15LibraryWindow()
   private let orbit = V15OrbitController()
+  private var statusItem: NSStatusItem?
 
   init(openOrbitFirst: Bool) {
     self.openOrbitFirst = openOrbitFirst
     super.init()
   }
 
+  private func installStandaloneStatusItem() {
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    if let button = item.button {
+      let image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: "Lumen 剪贴板")
+      image?.isTemplate = true
+      button.image = image
+      button.toolTip = "Lumen 剪贴板"
+    }
+    let menu = NSMenu(title: "Lumen 剪贴板")
+    let openItem = NSMenuItem(title: "打开剪贴板工作区", action: #selector(openStandaloneWorkspaceFromMenu), keyEquivalent: "")
+    openItem.target = self
+    menu.addItem(openItem)
+
+    let orbitItem = NSMenuItem(title: "Quick Orbit \(V15LibraryPrefs.orbitHotkey)", action: #selector(toggleStandaloneOrbitFromMenu), keyEquivalent: "")
+    orbitItem.target = self
+    menu.addItem(orbitItem)
+
+    menu.addItem(.separator())
+    menu.addItem(DesktopRelease.shared.menuItem("Lumen"))
+    menu.addItem(.separator())
+
+    let quitItem = NSMenuItem(title: "退出 Lumen", action: #selector(quitStandaloneLumenFromMenu), keyEquivalent: "q")
+    quitItem.target = self
+    menu.addItem(quitItem)
+
+    item.menu = menu
+    statusItem = item
+  }
+
+  @objc private func openStandaloneWorkspaceFromMenu() {
+    workspace.show()
+  }
+
+  @objc private func toggleStandaloneOrbitFromMenu() {
+    orbit.toggle()
+  }
+
+  @objc private func quitStandaloneLumenFromMenu() {
+    NSApp.terminate(nil)
+  }
+
   func applicationDidFinishLaunching(_ notification: Notification) {
     installStandaloneLumenMenu()
+    installStandaloneStatusItem()
     LumenInstance.shared.bind(workspace: { [weak self] in self?.workspace }, orbit: { [weak self] in self?.orbit })
     let config = LumenLocalConfigLoader.resolve()
     let pos = LumenClipboardStore.shared.settings.quickOrbitPosition

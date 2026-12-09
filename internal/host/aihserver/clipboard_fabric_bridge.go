@@ -43,11 +43,15 @@ type clipboardFabricBridge struct {
 	tsCacheIP      string
 	tsCacheDetail  string
 	tsRefreshing   bool
-	wgCacheAt      time.Time
-	wgCacheBin     string
-	wgCacheIface   string
-	wgCacheIP      string
-	wgRefreshing   bool
+	wgCacheAt        time.Time
+	wgCacheBin       string
+	wgCacheIface     string
+	wgCacheIP        string
+	wgRefreshing     bool
+	stunCacheAt      time.Time
+	stunPublicIPv4   string
+	stunPortPreserve bool
+	stunRefreshing   bool
 }
 
 type bulkProbeHit struct {
@@ -79,6 +83,7 @@ func newClipboardFabricBridge(aiHomeDir string, fabric *fabricRuntime, service *
 		defer cancel()
 		b.detectTailscale(warmCtx)
 		b.detectWireGuard(warmCtx)
+		b.detectSTUN(warmCtx)
 	}()
 	return b
 }
@@ -143,6 +148,21 @@ func (b *clipboardFabricBridge) LocalPeerInfo(ctx context.Context) cr.PeerTransp
 		}
 		if v, ok := listeners["relay"]; ok {
 			info.Fabric.RelayAddr = v
+		}
+		if pubIP, portPreserving := b.detectSTUN(ctx); pubIP != "" {
+			info.Fabric.PublicIPv4 = pubIP
+			info.Fabric.NATPortPreserving = portPreserving
+			if portPreserving {
+				if ap, err := netip.ParseAddrPort(listeners["quic"]); err == nil && ap.Port() != 0 {
+					info.Fabric.ExternalQUICAddr = net.JoinHostPort(pubIP, strconv.Itoa(int(ap.Port())))
+				}
+				if ap, err := netip.ParseAddrPort(listeners["clipboard-bulk-quic"]); err == nil && ap.Port() != 0 {
+					info.Fabric.ExternalBulkQUICAddr = net.JoinHostPort(pubIP, strconv.Itoa(int(ap.Port())))
+				}
+				if ap, err := netip.ParseAddrPort(listeners["clipboard-quic"]); err == nil && ap.Port() != 0 {
+					info.Fabric.ExternalTextQUICAddr = net.JoinHostPort(pubIP, strconv.Itoa(int(ap.Port())))
+				}
+			}
 		}
 	}
 	if len(listeners) > 0 {
@@ -295,6 +315,31 @@ func (b *clipboardFabricBridge) registerPeerCandidates(ctx context.Context, prof
 			register(c)
 		}
 	}
+	// Register STUN-discovered public IPv4 P2P candidates (Cone NAT / metro direct hole-punching).
+	if addr := strings.TrimSpace(f.ExternalQUICAddr); addr != "" {
+		if c, err := b.fabric.p2pCandidate(ctx, n.PathID(prefix+"-quic-stun-probe"), peerID, "quic", addr, nf.ProbeService); err == nil {
+			register(c)
+		}
+		b.sendUDPPunchHint(addr)
+	}
+	if addr := strings.TrimSpace(f.ExternalBulkQUICAddr); addr != "" {
+		if c, err := b.fabric.bulkCandidate(ctx, n.PathID(prefix+"-bulk-stun-quic"), peerID, "quic-mux-shared", addr, ""); err == nil {
+			register(c)
+		}
+	}
+	if addr := strings.TrimSpace(f.ExternalTextQUICAddr); addr != "" {
+		if ap, err := netip.ParseAddrPort(addr); err == nil && ap.Port() != 0 {
+			register(n.Candidate{
+				ID:        n.PathID(prefix + "-text-stun-quic"),
+				Source:    src,
+				Target:    peerID,
+				Service:   cr.FabricTextService,
+				Transport: "quic",
+				Endpoint:  ap.String(),
+				Mode:      n.QUICEndpoint,
+			})
+		}
+	}
 }
 
 func (b *clipboardFabricBridge) ProbeTransports(ctx context.Context, binding *cr.FabricPeerBinding, primaryEndpoint string, primaryRTTMs int64, primaryHealthy bool) []clipboard.TransportStatus {
@@ -434,29 +479,58 @@ func (b *clipboardFabricBridge) ProbeTransports(ctx context.Context, binding *cr
 		}
 		prefix := "auto-" + sanitizePathSegment(binding.ProfileID)
 		quicAddr := strings.TrimSpace(peerFabric.Listeners["quic"])
-		if quicAddr == "" {
+		extQuicAddr := strings.TrimSpace(peerFabric.ExternalQUICAddr)
+		if quicAddr == "" && extQuicAddr == "" {
 			quicStatus.Detail = "对端未开启 Fabric QUIC P2P"
 			return
 		}
-		quicStatus.Endpoint = quicAddr
-		pathID := n.PathID(prefix + "-quic-probe")
-		_, _, elapsed, err := b.fabric.p2pProbe(probeCtx, pathID, "", peerID, "")
-		if err == nil {
-			rtt := maxInt64(1, elapsed.Milliseconds())
-			quicStatus.Available = true
-			quicStatus.State = "ready"
-			quicStatus.RTTMs = rtt
-			quicStatus.Detail = "QUIC P2P 端到端加密直连已验证"
-			if v, ok := b.lookupPathVersion(n.PathID(prefix + "-bulk-quic")); ok {
-				hitMu.Lock()
-				bulkHits = append(bulkHits, bulkProbeHit{kind: "quic-p2p", version: v, rttMs: rtt, checkedAt: time.Now()})
-				hitMu.Unlock()
+		if quicAddr != "" {
+			quicStatus.Endpoint = quicAddr
+			pathID := n.PathID(prefix + "-quic-probe")
+			_, _, elapsed, err := b.fabric.p2pProbe(probeCtx, pathID, "", peerID, "")
+			if err == nil {
+				rtt := maxInt64(1, elapsed.Milliseconds())
+				quicStatus.Available = true
+				quicStatus.State = "ready"
+				quicStatus.RTTMs = rtt
+				quicStatus.Detail = "QUIC P2P 端到端加密直连已验证"
+				if v, ok := b.lookupPathVersion(n.PathID(prefix + "-bulk-quic")); ok {
+					hitMu.Lock()
+					bulkHits = append(bulkHits, bulkProbeHit{kind: "quic-p2p", version: v, rttMs: rtt, checkedAt: time.Now()})
+					hitMu.Unlock()
+				}
+				if v, ok := b.lookupPathVersion(n.PathID(prefix + "-text-quic")); ok {
+					hitMu.Lock()
+					textHit = &textProbeHit{kind: "quic-p2p", version: v, endpoint: peerFabric.Listeners["clipboard-quic"], rttMs: rtt, checkedAt: time.Now()}
+					hitMu.Unlock()
+				}
+				return
 			}
-			if v, ok := b.lookupPathVersion(n.PathID(prefix + "-text-quic")); ok {
-				hitMu.Lock()
-				textHit = &textProbeHit{kind: "quic-p2p", version: v, endpoint: peerFabric.Listeners["clipboard-quic"], rttMs: rtt, checkedAt: time.Now()}
-				hitMu.Unlock()
+		}
+		if extQuicAddr != "" {
+			b.sendUDPPunchHint(extQuicAddr)
+			quicStatus.Endpoint = extQuicAddr
+			stunPathID := n.PathID(prefix + "-quic-stun-probe")
+			_, _, elapsed, err := b.fabric.p2pProbe(probeCtx, stunPathID, "", peerID, "")
+			if err == nil {
+				rtt := maxInt64(1, elapsed.Milliseconds())
+				quicStatus.Available = true
+				quicStatus.State = "ready"
+				quicStatus.RTTMs = rtt
+				quicStatus.Detail = fmt.Sprintf("城域/公网 STUN QUIC P2P 打洞直连已验证（%s）", extQuicAddr)
+				if v, ok := b.lookupPathVersion(n.PathID(prefix + "-bulk-stun-quic")); ok {
+					hitMu.Lock()
+					bulkHits = append(bulkHits, bulkProbeHit{kind: "quic-p2p", version: v, rttMs: rtt, checkedAt: time.Now()})
+					hitMu.Unlock()
+				}
+				if v, ok := b.lookupPathVersion(n.PathID(prefix + "-text-stun-quic")); ok {
+					hitMu.Lock()
+					textHit = &textProbeHit{kind: "quic-p2p", version: v, endpoint: peerFabric.ExternalTextQUICAddr, rttMs: rtt, checkedAt: time.Now()}
+					hitMu.Unlock()
+				}
+				return
 			}
+			quicStatus.Detail = fmt.Sprintf("公网 NAT 打洞探测未就绪（对端 %s）", extQuicAddr)
 			return
 		}
 		quicStatus.Detail = fmt.Sprintf("直连受 NAT 阻隔（对端 %s）", quicAddr)
@@ -575,6 +649,21 @@ func (b *clipboardFabricBridge) ProbeTransports(ctx context.Context, binding *cr
 			rdvStatus.State = "standby"
 			rdvStatus.Endpoint = rdvAddr
 			rdvStatus.Detail = "UDP 打洞协调器已监听"
+		} else if localPub, localPreserve := b.detectSTUN(probeCtx); localPub != "" {
+			peerPub := strings.TrimSpace(peerFabric.PublicIPv4)
+			rdvStatus.Available = localPreserve && peerPub != "" && peerFabric.NATPortPreserving
+			rdvStatus.State = "standby"
+			if peerPub != "" {
+				rdvStatus.Endpoint = peerPub
+				if localPreserve && peerFabric.NATPortPreserving {
+					rdvStatus.Detail = fmt.Sprintf("STUN 锥形 NAT 已探测（%s ↔ %s）", localPub, peerPub)
+				} else {
+					rdvStatus.Detail = fmt.Sprintf("已探测公网 IP %s（对端 %s，对称 NAT 需协调节点）", localPub, peerPub)
+				}
+			} else {
+				rdvStatus.Endpoint = localPub
+				rdvStatus.Detail = fmt.Sprintf("本机 STUN 公网映射就绪（%s），等待对端上报", localPub)
+			}
 		} else {
 			rdvStatus.Detail = "待配置公网 Rendezvous 协调节点"
 		}
@@ -1069,6 +1158,118 @@ func (b *clipboardFabricBridge) probeWireGuardNow(ctx context.Context) (bin, ifa
 	b.wgCacheIP = activeIP
 	b.mu.Unlock()
 	return foundBin, activeIface, activeIP
+}
+
+func (b *clipboardFabricBridge) detectSTUN(ctx context.Context) (publicIPv4 string, portPreserving bool) {
+	b.mu.Lock()
+	if !b.stunCacheAt.IsZero() {
+		ip, preserve := b.stunPublicIPv4, b.stunPortPreserve
+		ttl := 60 * time.Second
+		if ip == "" {
+			ttl = 10 * time.Second
+		}
+		stale := time.Since(b.stunCacheAt) >= ttl
+		if stale && !b.stunRefreshing {
+			b.stunRefreshing = true
+			go func() {
+				bgCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+				defer cancel()
+				b.probeSTUNNow(bgCtx)
+			}()
+		}
+		b.mu.Unlock()
+		return ip, preserve
+	}
+	b.mu.Unlock()
+	return b.probeSTUNNow(ctx)
+}
+
+func (b *clipboardFabricBridge) probeSTUNNow(ctx context.Context) (publicIPv4 string, portPreserving bool) {
+	defer func() {
+		b.mu.Lock()
+		b.stunRefreshing = false
+		b.mu.Unlock()
+	}()
+	localIP := netip.Addr{}
+	if b.fabric != nil && b.fabric.p2p != nil && b.fabric.p2p.local.Is4() && !b.fabric.p2p.local.IsLoopback() {
+		localIP = b.fabric.p2p.local
+	}
+	if !localIP.IsValid() {
+		if out, err := nf.SelectPhysicalOutbound(); err == nil && out.IPv4 != nil {
+			localIP = out.IPv4.IP
+		}
+	}
+	if !localIP.IsValid() {
+		return b.keepOrCacheSTUNFailure()
+	}
+	conn, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.AddrPortFrom(localIP, 0)))
+	if err != nil {
+		return b.keepOrCacheSTUNFailure()
+	}
+	defer func() { _ = conn.Close() }()
+	localPort := 0
+	if ua, ok := conn.LocalAddr().(*net.UDPAddr); ok {
+		localPort = ua.Port
+	}
+	// Fast numeric/domestic STUN endpoints first so Fake-IP TUN DNS never breaks STUN.
+	candidates := []netip.AddrPort{
+		netip.MustParseAddrPort("111.206.174.3:3478"),
+		netip.MustParseAddrPort("203.205.239.242:3478"),
+		netip.MustParseAddrPort("74.125.250.129:19302"),
+	}
+	for _, srv := range candidates {
+		probeCtx, cancel := context.WithTimeout(ctx, 1800*time.Millisecond)
+		res, stunErr := nf.STUNBindOnConn(probeCtx, conn, srv)
+		cancel()
+		if stunErr == nil && res.MappedAddr.IsValid() && res.MappedAddr.Addr().Is4() {
+			pub := res.MappedAddr.Addr().String()
+			preserve := localPort > 0 && int(res.MappedAddr.Port()) == localPort
+			b.cacheSTUN(pub, preserve)
+			return pub, preserve
+		}
+	}
+	return b.keepOrCacheSTUNFailure()
+}
+
+func (b *clipboardFabricBridge) keepOrCacheSTUNFailure() (string, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.stunPublicIPv4 != "" && time.Since(b.stunCacheAt) < 10*time.Minute {
+		// Preserve last-known-good STUN mapping during transient link congestion; retry on next TTL.
+		b.stunCacheAt = time.Now()
+		return b.stunPublicIPv4, b.stunPortPreserve
+	}
+	b.stunCacheAt = time.Now()
+	b.stunPublicIPv4 = ""
+	b.stunPortPreserve = false
+	return "", false
+}
+
+func (b *clipboardFabricBridge) cacheSTUN(publicIPv4 string, portPreserving bool) {
+	b.mu.Lock()
+	b.stunCacheAt = time.Now()
+	b.stunPublicIPv4 = publicIPv4
+	b.stunPortPreserve = portPreserving
+	b.mu.Unlock()
+}
+
+func (b *clipboardFabricBridge) sendUDPPunchHint(externalAddr string) {
+	if b.fabric == nil || b.fabric.p2p == nil || b.fabric.p2p.quicSocket == nil {
+		return
+	}
+	ap, err := netip.ParseAddrPort(strings.TrimSpace(externalAddr))
+	if err != nil || !ap.IsValid() || ap.Port() == 0 || n.IsFakeIP(ap.Addr()) {
+		return
+	}
+	target := net.UDPAddrFromAddrPort(ap)
+	// Send 3 tiny NAT-pinhole keepalive datagrams asynchronously without blocking.
+	go func() {
+		pkt := []byte("AIHPUNCH")
+		for i := 0; i < 3; i++ {
+			_, _ = b.fabric.p2p.quicSocket.WriteToUDP(pkt, target)
+			time.Sleep(35 * time.Millisecond)
+		}
+	}()
 }
 
 func quickTCPProbe(ctx context.Context, addr string) (int64, bool) {

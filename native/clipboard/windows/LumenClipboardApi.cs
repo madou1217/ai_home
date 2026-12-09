@@ -199,7 +199,7 @@ public sealed class LumenClipboardApiClient : IDisposable
     /// Authoritative OS clipboard write via POST /items/{id}/copy.
     /// Automatically requests /materialize and retries on 409 clipboard_content_pending.
     /// </summary>
-    public async Task CopyItemToOsClipboardAsync(string id, int retriesRemaining = 3, CancellationToken ct = default)
+    public async Task CopyItemToOsClipboardAsync(string id, int retriesRemaining = 200, bool didRequestMaterialize = false, CancellationToken ct = default)
     {
         using var req = CreateAuthorizedRequest(HttpMethod.Post, $"/items/{Uri.EscapeDataString(id)}/copy");
         using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
@@ -208,15 +208,22 @@ public sealed class LumenClipboardApiClient : IDisposable
 
         if (status == 409 && retriesRemaining > 0)
         {
-            var ready = await MaterializeItemAsync(id, ct).ConfigureAwait(false);
-            await Task.Delay(ready ? 50 : 800, ct).ConfigureAwait(false);
-            await CopyItemToOsClipboardAsync(id, retriesRemaining - 1, ct).ConfigureAwait(false);
+            if (!didRequestMaterialize)
+            {
+                var ready = await MaterializeItemAsync(id, ct).ConfigureAwait(false);
+                await Task.Delay(ready ? 50 : 1500, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await Task.Delay(1500, ct).ConfigureAwait(false);
+            }
+            await CopyItemToOsClipboardAsync(id, retriesRemaining - 1, true, ct).ConfigureAwait(false);
             return;
         }
         var raw = await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
         if (status == 409)
         {
-            throw new LumenApiException("正在从源设备获取内容，请稍候", 409, isPendingMaterialization: true);
+            throw new LumenApiException("正在通过 Lumen 多路通道拉取远端内容，请稍候", 409, isPendingMaterialization: true);
         }
         throw new LumenApiException(ParseErrorMessage(raw, status), status);
     }

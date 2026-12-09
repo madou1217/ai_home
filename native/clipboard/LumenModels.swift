@@ -131,11 +131,11 @@ struct LumenClipboardItem: Codable, Equatable {
     switch kind {
     case "file":
       if files.count > 1 {
-        let first = URL(fileURLWithPath: files[0]).lastPathComponent
+        let first = LumenFormatters.crossPlatformFileName(files[0])
         return "\(files.count) 个文件 · \(first)"
       }
       if let path = primaryFilePath {
-        return URL(fileURLWithPath: path).lastPathComponent
+        return LumenFormatters.crossPlatformFileName(path)
       }
       return preview.isEmpty ? "文件引用" : preview
     case "image":
@@ -209,7 +209,7 @@ struct LumenClipboardItem: Codable, Equatable {
     if kind == "file" && files.count > 1 {
       return "\(files.count) 项文件"
     }
-    if kind == "file", let path = primaryFilePath {
+    if kind == "file", materialized, let path = primaryFilePath {
       var isDir: ObjCBool = false
       let exists = FileManager.default.fileExists(atPath: path, isDirectory: &isDir)
       if path.hasSuffix("/") || (exists && isDir.boolValue) {
@@ -217,12 +217,15 @@ struct LumenClipboardItem: Codable, Equatable {
       }
     }
     if byteSize <= 0 {
-      if kind == "file" {
+      if kind == "file", materialized {
         if let path = primaryFilePath,
            let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64),
            size > 0 {
           return LumenFormatters.byteCount(size)
         }
+        return "未知"
+      }
+      if kind == "file" {
         return "未知"
       }
       if kind == "image", width > 0, height > 0 {
@@ -563,6 +566,19 @@ enum LumenClassifier {
 }
 
 enum LumenFormatters {
+  static func crossPlatformFileName(_ rawPath: String) -> String {
+    let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+      .trimmingCharacters(in: CharacterSet(charactersIn: "/\\"))
+    guard !trimmed.isEmpty else { return rawPath }
+    if let lastSep = trimmed.lastIndex(where: { $0 == "/" || $0 == "\\" }) {
+      let next = trimmed.index(after: lastSep)
+      if next < trimmed.endIndex {
+        return String(trimmed[next...])
+      }
+    }
+    return trimmed
+  }
+
   static func byteCount(_ bytes: Int64) -> String {
     if bytes < 1024 { return "\(bytes) B" }
     let kb = Double(bytes) / 1024.0

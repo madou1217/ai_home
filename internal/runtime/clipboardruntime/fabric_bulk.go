@@ -29,7 +29,7 @@ import (
 
 const FabricBulkService = nf.ClipboardBulkService
 const DefaultBulkMaxBytes = 32 << 20
-const MaxBulkBytes = 1024 << 20
+const MaxBulkBytes = 16 << 30
 const MaxSynchronousBulkBytes = 128 << 20
 const bulkReceiptTimeout = 90 * time.Second
 const DefaultBulkMinFreeBytes int64 = 64 << 20

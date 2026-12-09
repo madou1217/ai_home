@@ -192,8 +192,15 @@ final class LumenClipboardAPIClient {
   }
 
   /// Writes an item to the OS clipboard via the existing server HTTP API.
-  /// Automatically requests materialization and retries if the item is a synced stub.
-  func copyItemToOSClipboard(id: String, retriesRemaining: Int = 3, completion: @escaping (Result<Void, Error>) -> Void) {
+  /// Automatically requests materialization via Lumen's multi-path transfer channel
+  /// and polls until ready when the item is a remote un-materialized stub.
+  func copyItemToOSClipboard(
+    id: String,
+    retriesRemaining: Int = 200,
+    didRequestMaterialize: Bool = false,
+    onMaterializing: (() -> Void)? = nil,
+    completion: @escaping (Result<Void, Error>) -> Void
+  ) {
     guard let req = authorizedRequest(path: "/items/\(encodeSegment(id))/copy", method: "POST") else {
       DispatchQueue.main.async { completion(.failure(APIError.unconfigured)) }
       return
@@ -209,15 +216,34 @@ final class LumenClipboardAPIClient {
         return
       }
       if status == 409, retriesRemaining > 0, let self {
-        self.materializeItem(id: id) { matResult in
-          switch matResult {
-          case .success(let ready):
-            let delay: TimeInterval = ready ? 0.05 : 0.8
-            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + delay) {
-              self.copyItemToOSClipboard(id: id, retriesRemaining: retriesRemaining - 1, completion: completion)
+        if !didRequestMaterialize {
+          DispatchQueue.main.async { onMaterializing?() }
+          self.materializeItem(id: id) { matResult in
+            switch matResult {
+            case .success(let ready):
+              let delay: TimeInterval = ready ? 0.05 : 1.5
+              DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + delay) {
+                self.copyItemToOSClipboard(
+                  id: id,
+                  retriesRemaining: retriesRemaining - 1,
+                  didRequestMaterialize: true,
+                  onMaterializing: nil,
+                  completion: completion
+                )
+              }
+            case .failure(let err):
+              DispatchQueue.main.async { completion(.failure(err)) }
             }
-          case .failure(let err):
-            DispatchQueue.main.async { completion(.failure(err)) }
+          }
+        } else {
+          DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 1.5) {
+            self.copyItemToOSClipboard(
+              id: id,
+              retriesRemaining: retriesRemaining - 1,
+              didRequestMaterialize: true,
+              onMaterializing: nil,
+              completion: completion
+            )
           }
         }
         return
@@ -1055,13 +1081,28 @@ final class LumenClipboardStore {
     }
   }
 
-  func copyToOSClipboard(id: String, completion: @escaping (Result<Void, Error>) -> Void) {
+  func copyToOSClipboard(
+    id: String,
+    onMaterializing: (() -> Void)? = nil,
+    completion: @escaping (Result<Void, Error>) -> Void
+  ) {
     markSelfClipboardWrite()
-    api.copyItemToOSClipboard(id: id) { [weak self] result in
+    api.copyItemToOSClipboard(id: id, onMaterializing: onMaterializing) { [weak self] result in
       if case .success = result {
         self?.markSelfClipboardWrite()
+        self?.refreshAll()
       }
       completion(result)
+    }
+  }
+
+  func materializeItem(id: String, completion: ((Result<Bool, Error>) -> Void)? = nil) {
+    api.materializeItem(id: id) { [weak self] result in
+      if case .success = result {
+        self?.api.triggerSync { _ in }
+        self?.refreshAll()
+      }
+      completion?(result)
     }
   }
 

@@ -134,6 +134,9 @@ func resolveNetworkFabricEnv(runtime commandRuntime) resolvedFabricEnv {
 		if res.bulkQUICListen == "" {
 			res.bulkQUICListen = net.JoinHostPort(listenIP, "0")
 		}
+		if res.bulkMaxMiB == "" {
+			res.bulkMaxMiB = "8192"
+		}
 		if _, hasRelay := lookup("AIH_NETWORK_FABRIC_BULK_RELAY_ENABLED"); !hasRelay {
 			res.bulkRelayEnabled = true
 		}

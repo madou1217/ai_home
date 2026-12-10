@@ -149,85 +149,10 @@
 }
 .code { margin: 1em 0; }
 .code summary { width: fit-content; padding: 3px 0; cursor: pointer; color: var(--md-muted, #5c695f); font: 12px/1.5 var(--md-font-ui, sans-serif); }
-/* HTML 块预览：与代码块同构的卡片，内容在 shadow root 中隔离渲染。 */
-.htmlBlock {
-  margin: 1.15em 0;
-  overflow: hidden;
-  border: 1px solid var(--md-line, #d8ddd6);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--md-paper, #fffefa) 94%, var(--md-ink, #263b34));
-  box-shadow: 0 1px 1px rgb(0 0 0 / 3%), 0 12px 28px -22px rgb(0 0 0 / 45%);
-}
-.code .htmlBlock { margin: 0; }
-.htmlHeader {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 30px;
-  padding: 3px 8px 3px 13px;
-  border-bottom: 1px solid var(--md-line, #d8ddd6);
-  background: color-mix(in srgb, var(--md-ink, #263b34) 3.5%, var(--md-paper, #fffefa));
-  font-family: var(--md-font-mono, ui-monospace, monospace);
-}
-.htmlLabel {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  flex: none;
-  color: var(--md-muted, #5c695f);
-  font: 650 10.5px/1.5 var(--md-font-mono, ui-monospace, monospace);
-  letter-spacing: .08em;
-  text-transform: uppercase;
-}
-.htmlLabel::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--md-accent, #29644f);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--md-accent, #29644f) 14%, transparent);
-}
-.htmlHint {
-  min-width: 0;
-  overflow: hidden;
-  color: light-dark(#8a5a00, #d8b26a);
-  font: 10.5px/1.5 var(--md-font-mono, ui-monospace, monospace);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.htmlTabs {
-  display: inline-flex;
-  flex: none;
-  margin-left: auto;
-  padding: 2px;
-  gap: 2px;
-  border: 1px solid var(--md-line, #d8ddd6);
-  border-radius: 6px;
-  background: var(--md-paper, #fffefa);
-}
-.htmlTab {
-  padding: 2px 8px;
-  border: 0;
-  border-radius: 4px;
-  color: var(--md-muted, #5c695f);
-  background: transparent;
-  font: 10.5px/1.5 var(--md-font-mono, ui-monospace, monospace);
-  cursor: pointer;
-}
-.htmlTab[aria-pressed='true'] { color: var(--md-accent, #29644f); background: var(--md-accent-soft, #e4eee6); }
-.htmlTab:focus-visible { outline: 2px solid var(--md-accent, #29644f); outline-offset: 1px; }
-.htmlShadow { display: block; }
-.htmlShadow[hidden] { display: none; }
-.htmlSource {
-  margin: 0;
-  padding: 14px 16px;
-  overflow-x: auto;
-  color: var(--md-ink, #263b34);
-  background: transparent;
-  font: 12.5px/1.72 var(--md-font-mono, ui-monospace, monospace);
-  tab-size: 2;
-}
-.htmlSource code { font: inherit; }
+/* HTML 片段直接融入正文，不套卡片或工具条。 */
+.htmlEmbed { display: block; margin: 1.05em 0; }
+.code .htmlEmbed { margin: 0; }
+
 
 .image img { max-width: 100%; max-height: 60vh; height: auto; border-radius: 7px; object-fit: contain; }
 .link { color: var(--md-accent, #356552); }

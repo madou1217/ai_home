@@ -165,13 +165,8 @@ function ImageView({ src, alt = '', node }: ExtraProps & { src?: string; alt?: s
     edit={!embedded && <EditSource range={range} label="编辑图片说明和地址" />}>{image}</MarkdownImageFrame>;
 }
 
-function HtmlSourceView({ html }: { html: string }) {
-  return <pre className={styles.htmlSource}><code><Suspense fallback={html}><HighlightedCode body={html} language="html" /></Suspense></code></pre>;
-}
-
 function RawHtmlBlock({ html, range }: { html: string; range?: SourceRange }) {
-  return <MarkdownHtmlBlock html={html} start={range?.start} end={range?.end} source={<HtmlSourceView html={html} />}
-    editor={range && <details className={styles.code}><summary>编辑 HTML 源码</summary><SourceEditor range={range} label="HTML 源码" /></details>} />;
+  return <MarkdownHtmlBlock html={html} start={range?.start} end={range?.end} />;
 }
 
 function CodeView({ node }: ExtraProps) {
@@ -207,9 +202,9 @@ function CodeView({ node }: ExtraProps) {
   };
   return <div className={styles.code} contentEditable={false} data-md-atom="" data-source-start={range.start} data-source-end={range.end} data-md-block-start={range.start} data-md-block-end={range.end}>
     <div onClick={editRenderedText}>{language === 'mermaid' ? <MermaidBlock code={body} /> : <Suspense fallback={<pre><code>{body}</code></pre>}>{isMath ? <Formula formula={body} block /> : language === 'html'
-      ? <MarkdownHtmlBlock html={body} source={<HtmlSourceView html={body} />} />
+      ? <MarkdownHtmlBlock html={body} />
       : <CodeBlock code={body} language={language} variant="document"><HighlightedCode body={body} language={language} /></CodeBlock>}</Suspense>}</div>
-    <details ref={details}><summary>{language === 'mermaid' ? '编辑流程图源码' : isMath ? '编辑公式' : language === 'html' ? '编辑 HTML 源码' : '编辑代码'}</summary><SourceEditor range={range} label={language === 'mermaid' ? '流程图源码' : isMath ? '公式源码' : '代码块源码'} /></details>
+    {language !== 'html' && <details ref={details}><summary>{language === 'mermaid' ? '编辑流程图源码' : isMath ? '编辑公式' : '编辑代码'}</summary><SourceEditor range={range} label={language === 'mermaid' ? '流程图源码' : isMath ? '公式源码' : '代码块源码'} /></details>}
   </div>;
 }
 

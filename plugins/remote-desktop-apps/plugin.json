@@ -1,0 +1,39 @@
+{
+  "manifestVersion": 1,
+  "kind": "capability",
+  "protocolVersion": 1,
+  "pluginId": "remote-desktop.apps",
+  "version": "0.2.0",
+  "engines": {
+    "aih": ">=1.0.0"
+  },
+  "runtime": "node",
+  "entry": "index.js",
+  "permissions": {
+    "network": [
+      "https://api.github.com",
+      "https://github.com",
+      "https://release-assets.githubusercontent.com",
+      "https://objects.githubusercontent.com"
+    ],
+    "filesystem": {
+      "read": [
+        "state"
+      ],
+      "write": [
+        "state"
+      ]
+    },
+    "secrets": [],
+    "environment": [],
+    "installers": true
+  },
+  "contributes": [
+    {
+      "id": "remote-desktop.apps.install",
+      "capability": "app.install",
+      "version": 1,
+      "failurePolicy": "delegate"
+    }
+  ]
+}

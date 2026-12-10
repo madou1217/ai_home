@@ -1,0 +1,385 @@
+package aihserver
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+
+	rd "github.com/madou1217/ai_home/internal/runtime/remotedesktop"
+)
+
+const remoteDesktopAPIPath = "/v1/management/webui/remote-desktop"
+
+type remoteDesktopRuntime struct {
+	home     string
+	profiles clipboardServerProfiles
+	host     *rd.HostManager
+	bridge   *rd.ClientBridge
+}
+
+func (r *remoteDesktopRuntime) Close() error {
+	if r == nil {
+		return nil
+	}
+	if r.bridge != nil {
+		r.bridge.Disconnect()
+	}
+	if r.host != nil {
+		r.host.Close()
+	}
+	return nil
+}
+
+func newRemoteDesktopRuntime(deps webuiRouteDependencies) (*remoteDesktopRuntime, []webuiRoute) {
+	rt := &remoteDesktopRuntime{
+		home:     deps.AIHomeDir,
+		profiles: clipboardServerProfiles{home: deps.AIHomeDir},
+		host:     rd.NewHostManager(deps.AIHomeDir),
+		bridge:   rd.NewClientBridge(),
+	}
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if deps.Authorizer != nil && !deps.Authorizer.Authorized(r) {
+			writeRDJSON(w, http.StatusUnauthorized, map[string]any{
+				"error": map[string]any{"code": "unauthorized", "message": "需要管理密钥"},
+			})
+			return
+		}
+		sub := strings.TrimPrefix(r.URL.Path, remoteDesktopAPIPath)
+		sub = strings.TrimPrefix(sub, "/v0/webui/remote-desktop")
+		switch sub {
+		case "/status":
+			rt.handleStatus(w, r)
+		case "/connect":
+			rt.handleConnect(w, r)
+		case "/disconnect":
+			rt.handleDisconnect(w, r)
+		case "/launch":
+			rt.handleLaunch(w, r)
+		case "/pair-pin":
+			rt.handlePairPin(w, r)
+		case "/preset":
+			rt.handleRemotePreset(w, r)
+		case "/host/info":
+			rt.handleHostInfo(w, r)
+		case "/host/session/prepare":
+			rt.handleHostPrepare(w, r)
+		case "/host/pin":
+			rt.handleHostPin(w, r)
+		case "/host/preset":
+			rt.handleHostPreset(w, r)
+		default:
+			writeRDJSON(w, http.StatusNotFound, map[string]any{
+				"error": map[string]any{"code": "route_not_found", "message": "请求的资源不存在"},
+			})
+		}
+	})
+
+	routes := []webuiRoute{
+		{Pattern: remoteDesktopAPIPath + "/status", Handler: handler},
+		{Pattern: remoteDesktopAPIPath + "/connect", Handler: handler},
+		{Pattern: remoteDesktopAPIPath + "/disconnect", Handler: handler},
+		{Pattern: remoteDesktopAPIPath + "/launch", Handler: handler},
+		{Pattern: remoteDesktopAPIPath + "/pair-pin", Handler: handler},
+		{Pattern: remoteDesktopAPIPath + "/preset", Handler: handler},
+		{Pattern: remoteDesktopAPIPath + "/host/", Handler: handler, SkipPublicAlias: true},
+	}
+	return rt, routes
+}
+
+func (r *remoteDesktopRuntime) handleStatus(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodGet {
+		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
+		return
+	}
+	servers, _ := r.profiles.List(req.Context())
+	bridge := r.bridge.Status()
+	bridgeHealthy := false
+	bridgeHostName := ""
+	if bridge.State == "connected" {
+		if si, ok := rd.ProbeServerInfo(req.Context(), "http://127.0.0.1:47989/serverinfo"); ok {
+			bridgeHealthy = true
+			bridgeHostName = si.Hostname
+		}
+	}
+	writeRDJSON(w, http.StatusOK, map[string]any{
+		"local":          rd.InspectLocalWithBridge(req.Context(), bridge.State == "connected"),
+		"bridge":         bridge,
+		"bridgeHealthy":  bridgeHealthy,
+		"bridgeHostName": bridgeHostName,
+		"hostSessions":   r.host.Summaries(),
+		"servers":        servers,
+	})
+}
+
+func (r *remoteDesktopRuntime) handleConnect(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
+		return
+	}
+	var body struct {
+		ProfileID string `json:"profileId"`
+	}
+	_ = decodeRDJSON(req, &body)
+	profileID := strings.TrimSpace(body.ProfileID)
+	if profileID == "" {
+		if list, err := r.profiles.List(req.Context()); err == nil && len(list) > 0 {
+			for _, item := range list {
+				if item.ID != "" && item.ID != "local-default" {
+					profileID = item.ID
+					break
+				}
+			}
+			if profileID == "" {
+				profileID = list[0].ID
+			}
+		}
+	}
+	endpoint, key, err := r.profiles.Resolve(req.Context(), profileID)
+	if err != nil {
+		writeRDJSON(w, http.StatusBadRequest, map[string]any{
+			"error": map[string]any{"code": "invalid_profile", "message": err.Error()},
+		})
+		return
+	}
+	label := r.profiles.ResolveLabel(req.Context(), profileID)
+	status, err := r.bridge.Connect(req.Context(), rd.ConnectRequest{
+		ProfileID:     profileID,
+		ProfileName:   label,
+		Endpoint:      endpoint,
+		ManagementKey: key,
+	})
+	if err != nil {
+		writeRDJSON(w, http.StatusBadGateway, map[string]any{
+			"ok":     false,
+			"bridge": status,
+			"error":  map[string]any{"code": "remote_desktop_connect_failed", "message": err.Error()},
+		})
+		return
+	}
+	si, healthy := rd.ProbeServerInfo(req.Context(), "http://127.0.0.1:47989/serverinfo")
+	writeRDJSON(w, http.StatusOK, map[string]any{
+		"ok":             true,
+		"bridge":         status,
+		"bridgeHealthy":  healthy,
+		"bridgeHostName": si.Hostname,
+	})
+}
+
+func (r *remoteDesktopRuntime) handleDisconnect(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
+		return
+	}
+	r.bridge.Disconnect()
+	writeRDJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"bridge": r.bridge.Status(),
+	})
+}
+
+func (r *remoteDesktopRuntime) handleLaunch(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
+		return
+	}
+	var body struct {
+		ProfileID   string `json:"profileId"`
+		AppName     string `json:"appName"`
+		AutoConnect *bool  `json:"autoConnect"`
+	}
+	_ = decodeRDJSON(req, &body)
+
+	bridge := r.bridge.Status()
+	wantConnect := body.AutoConnect == nil || *body.AutoConnect
+	if wantConnect && bridge.State != "connected" && strings.TrimSpace(body.ProfileID) != "" {
+		endpoint, key, err := r.profiles.Resolve(req.Context(), body.ProfileID)
+		if err != nil {
+			writeRDJSON(w, http.StatusBadRequest, map[string]any{
+				"error": map[string]any{"code": "invalid_profile", "message": err.Error()},
+			})
+			return
+		}
+		label := r.profiles.ResolveLabel(req.Context(), body.ProfileID)
+		next, err := r.bridge.Connect(req.Context(), rd.ConnectRequest{
+			ProfileID:     body.ProfileID,
+			ProfileName:   label,
+			Endpoint:      endpoint,
+			ManagementKey: key,
+		})
+		if err != nil {
+			writeRDJSON(w, http.StatusBadGateway, map[string]any{
+				"ok":     false,
+				"bridge": next,
+				"error":  map[string]any{"code": "remote_desktop_connect_failed", "message": err.Error()},
+			})
+			return
+		}
+		bridge = next
+	}
+
+	if err := rd.LaunchLocalMoonlight(bridge.LocalEndpoint, body.AppName); err != nil {
+		writeRDJSON(w, http.StatusBadRequest, map[string]any{
+			"ok":     false,
+			"bridge": bridge,
+			"error":  map[string]any{"code": "launch_moonlight_failed", "message": err.Error()},
+		})
+		return
+	}
+	writeRDJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"bridge": bridge,
+	})
+}
+
+func (r *remoteDesktopRuntime) handlePairPin(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
+		return
+	}
+	var body struct {
+		ProfileID string `json:"profileId"`
+		Pin       string `json:"pin"`
+		Name      string `json:"name"`
+	}
+	if err := decodeRDJSON(req, &body); err != nil {
+		writeRDJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_json", "message": err.Error()}})
+		return
+	}
+	profileID := strings.TrimSpace(body.ProfileID)
+	if profileID == "" {
+		profileID = r.bridge.Status().ProfileID
+	}
+	endpoint, key, err := r.profiles.Resolve(req.Context(), profileID)
+	if err != nil {
+		writeRDJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_profile", "message": err.Error()}})
+		return
+	}
+	if err := rd.SubmitRemotePin(req.Context(), endpoint, key, body.Pin, body.Name); err != nil {
+		writeRDJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"code": "pair_pin_failed", "message": err.Error()}})
+		return
+	}
+	writeRDJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (r *remoteDesktopRuntime) handleRemotePreset(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
+		return
+	}
+	var body struct {
+		ProfileID string         `json:"profileId"`
+		Config    map[string]any `json:"config"`
+	}
+	if err := decodeRDJSON(req, &body); err != nil {
+		writeRDJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_json", "message": err.Error()}})
+		return
+	}
+	profileID := strings.TrimSpace(body.ProfileID)
+	if profileID == "" {
+		profileID = r.bridge.Status().ProfileID
+	}
+	endpoint, key, err := r.profiles.Resolve(req.Context(), profileID)
+	if err != nil {
+		writeRDJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_profile", "message": err.Error()}})
+		return
+	}
+	if err := rd.ApplyRemoteHostPreset(req.Context(), endpoint, key, body.Config); err != nil {
+		writeRDJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"code": "preset_failed", "message": err.Error()}})
+		return
+	}
+	writeRDJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (r *remoteDesktopRuntime) handleHostInfo(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodGet {
+		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
+		return
+	}
+	writeRDJSON(w, http.StatusOK, map[string]any{
+		"local":    rd.InspectLocal(req.Context()),
+		"sessions": r.host.Summaries(),
+	})
+}
+
+func (r *remoteDesktopRuntime) handleHostPrepare(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
+		return
+	}
+	var body rd.PrepareRequest
+	if err := decodeRDJSON(req, &body); err != nil {
+		writeRDJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_json", "message": err.Error()}})
+		return
+	}
+	resp, err := r.host.PrepareSession(req.Context(), body)
+	if err != nil {
+		writeRDJSON(w, http.StatusInternalServerError, map[string]any{"error": map[string]any{"code": "host_prepare_failed", "message": err.Error()}})
+		return
+	}
+	writeRDJSON(w, http.StatusOK, resp)
+}
+
+func (r *remoteDesktopRuntime) handleHostPin(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
+		return
+	}
+	var body struct {
+		Pin  string `json:"pin"`
+		Name string `json:"name"`
+	}
+	if err := decodeRDJSON(req, &body); err != nil {
+		writeRDJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_json", "message": err.Error()}})
+		return
+	}
+	if err := rd.SubmitLocalPin(req.Context(), r.home, body.Pin, body.Name); err != nil {
+		writeRDJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"code": "local_pin_failed", "message": err.Error()}})
+		return
+	}
+	writeRDJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (r *remoteDesktopRuntime) handleHostPreset(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
+		return
+	}
+	var body struct {
+		Config map[string]any `json:"config"`
+	}
+	if err := decodeRDJSON(req, &body); err != nil {
+		writeRDJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_json", "message": err.Error()}})
+		return
+	}
+	if err := rd.ApplyLocalHostPreset(req.Context(), r.home, body.Config); err != nil {
+		writeRDJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"code": "local_preset_failed", "message": err.Error()}})
+		return
+	}
+	writeRDJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func decodeRDJSON(req *http.Request, dst any) error {
+	if req.Body == nil {
+		return nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(req.Body, 64<<10))
+	if err != nil {
+		return err
+	}
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return nil
+	}
+	return json.Unmarshal(raw, dst)
+}
+
+func writeRDJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+// Keep context import used cleanly across handlers.
+var _ = context.Background

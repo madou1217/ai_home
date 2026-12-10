@@ -16,6 +16,7 @@ import NetworkConnectorPanel from '@/components/toolkit/NetworkConnectorPanel';
 import EgressUpstreamPanel from '@/features/egress-upstream/EgressUpstreamPanel';
 import ProxyServePanel from '@/features/proxy-serve/ProxyServePanel';
 import AppDeskPanel from '@/features/app-desk/AppDeskPanel';
+import RemoteDesktopPanel from '@/features/remote-desktop/RemoteDesktopPanel';
 import ToolkitNavigationShell from '@/features/toolkit/ToolkitNavigationShell';
 import {
   DEFAULT_TOOLKIT_SECONDARY,
@@ -31,6 +32,8 @@ function renderPanel(panelId: string) {
   switch (panelId) {
     case 'apps':
       return <AppManagerPanel />;
+    case 'remote-desktop':
+      return <RemoteDesktopPanel />;
     case 'app-desk':
       return <AppDeskPanel />;
     case 'session-runtimes':

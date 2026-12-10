@@ -343,6 +343,10 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
     orbitToggleMenuItem = toggleOrbit
     menu.addItem(toggleOrbit)
 
+    let openRemoteDesktop = NSMenuItem(title: "远程桌面 (Apollo / Moonlight)", action: #selector(openRemoteDesktopFromMenu), keyEquivalent: "")
+    openRemoteDesktop.target = self
+    menu.addItem(openRemoteDesktop)
+
     menu.addItem(NSMenuItem.separator())
 
     let positionRoot = NSMenuItem(title: "位置", action: nil, keyEquivalent: "")
@@ -367,6 +371,13 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
     menu.addItem(quitItem)
     item.menu = menu
     statusItem = item
+  }
+
+  @objc private func openRemoteDesktopFromMenu() {
+    let base = clipboardServerOrigin.isEmpty ? "http://127.0.0.1:9527" : clipboardServerOrigin.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    if let url = URL(string: "\(base)/ui/toolkit?panel=remote-desktop") {
+      NSWorkspace.shared.open(url)
+    }
   }
 
   @objc private func quitDesktopHelperFromMenu() {

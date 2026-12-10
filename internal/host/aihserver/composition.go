@@ -1647,6 +1647,8 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		return serverHandlers{}, nil, fmt.Errorf("装配剪贴板服务失败: %w", clipboardErr)
 	}
 	webuiRoutes = append(webuiRoutes, clipboardRoutes...)
+	remoteDesktopRuntimeService, remoteDesktopRoutes := newRemoteDesktopRuntime(webuiDeps)
+	webuiRoutes = append(webuiRoutes, remoteDesktopRoutes...)
 	launcherRuntimeService, launcherRoutes, launcherErr := newLauncherRuntime(ctx, webuiDeps)
 	if launcherErr != nil {
 		return serverHandlers{}, nil, fmt.Errorf("装配应用启动器服务失败: %w", launcherErr)
@@ -2004,6 +2006,9 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		}
 		if clipboardRuntimeService != nil {
 			closers = append(closers, clipboardRuntimeService)
+		}
+		if remoteDesktopRuntimeService != nil {
+			closers = append(closers, remoteDesktopRuntimeService)
 		}
 		if launcherRuntimeService != nil {
 			closers = append(closers, launcherRuntimeService)

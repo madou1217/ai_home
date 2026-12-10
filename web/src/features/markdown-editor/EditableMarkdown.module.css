@@ -253,7 +253,7 @@
 @media (hover: none) { .imageActions { opacity: 1; pointer-events: auto; } }
 @media (prefers-reduced-motion: reduce) { .imageActions { transition: none; } }
 .blockDelete {
-  position: fixed; z-index: 2; display: grid; place-items: center; width: 25px; height: 25px;
+  position: fixed; z-index: 899; display: grid; place-items: center; width: 25px; height: 25px;
   border: 0; border-radius: 6px; background: var(--md-paper); color: var(--md-muted); cursor: pointer;
   animation: blockDeleteIn .14s ease;
 }
@@ -261,7 +261,7 @@
 @keyframes blockDeleteIn { from { opacity: 0; transform: scale(.9); } to { opacity: 1; transform: none; } }
 
 .blockPanel {
-  position: fixed; z-index: 4; display: flex; align-items: center; gap: 2px; padding: 4px;
+  position: fixed; z-index: 900; display: flex; align-items: center; gap: 2px; padding: 4px;
   border: 1px solid color-mix(in srgb, var(--md-line) 75%, transparent);
   border-radius: 10px;
   background: color-mix(in srgb, var(--md-raised) 80%, transparent);

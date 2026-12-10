@@ -1300,6 +1300,10 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
         self.settingsView.syncFromStore(animated: true)
       case .connectionUpdated:
         break
+      case .idleMemoryReclaimed:
+        guard !self.hostWindow.isVisible else { return }
+        self.visibleItems.removeAll(keepingCapacity: false)
+        self.inspectorView.reclaimIdleMemory()
       case .error(let msg):
         if self.hostWindow.isVisible {
           self.showToast(msg, showUndo: false)

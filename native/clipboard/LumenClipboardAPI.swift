@@ -621,6 +621,7 @@ final class LumenClipboardStore {
     case statusUpdated
     case preferencesUpdated
     case connectionUpdated
+    case idleMemoryReclaimed
     case error(String)
   }
 
@@ -751,6 +752,8 @@ final class LumenClipboardStore {
     recentlyRestoredIDs.removeAll(keepingCapacity: false)
     hasLoadedInitialItems = false
     LumenSourceAppIconCache.shared.clearMemoryCache()
+    LumenPreviewCache.shared.clearAll()
+    notify(.idleMemoryReclaimed)
     notify(.connectionUpdated)
   }
 

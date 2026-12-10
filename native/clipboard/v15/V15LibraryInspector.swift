@@ -807,6 +807,19 @@ final class V15LibraryInspectorView: NSView {
     renderSingleItem(item, hydrateIfNeeded: itemChanged)
   }
 
+  func reclaimIdleMemory() {
+    guard window?.isVisible != true else { return }
+    hydrationToken += 1
+    updateSelection([], isDark: isDark, showSource: showSource)
+    editorTextView.string = ""
+    editorTextView.undoManager?.removeAllActions()
+    captionTitleLabel.stringValue = ""
+    sourceMetaLabel.stringValue = ""
+    sourceIconView.image = nil
+    for view in previewStage.subviews { view.removeFromSuperview() }
+    for view in metaGridView.subviews { view.removeFromSuperview() }
+  }
+
   private func renderNonSingleState(items: [LumenClipboardItem]) {
     let p = V15LibTokens.palette(isDark: isDark)
     scrollView.isHidden = true
@@ -1070,9 +1083,9 @@ final class V15LibraryInspectorView: NSView {
             defer { try? handle.close() }
             let chunk = handle.readData(ofLength: 65_536)
             guard let loaded = String(data: chunk, encoding: .utf8), !loaded.isEmpty else { return }
-            LumenPreviewCache.shared.storeText(loaded, for: cacheKey)
             DispatchQueue.main.async {
               guard let self, self.hydrationToken == token, self.currentItem?.id == targetID else { return }
+              LumenPreviewCache.shared.storeText(loaded, for: cacheKey)
               tv.textStorage?.setAttributedString(V15LibraryCodeHighlighter.attributedCode(
                 raw: loaded,
                 language: langID,

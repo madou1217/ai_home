@@ -2,8 +2,8 @@ let connection: Promise<IDBDatabase> | undefined;
 export function database() {
   if (connection) return connection;
   connection = new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('aih.markdown-library', 2);
-    request.onupgradeneeded = () => {
+    const request = indexedDB.open('aih.markdown-library', 3);
+    request.onupgradeneeded = (event) => {
       const db = request.result;
       if (!db.objectStoreNames.contains('items')) {
         const items = db.createObjectStore('items', { keyPath: 'key' });
@@ -15,6 +15,19 @@ export function database() {
       if (!db.objectStoreNames.contains('history')) {
         const history = db.createObjectStore('history', { keyPath: 'path' });
         history.createIndex('opened', 'openedAt');
+      }
+      // v3：旧版本把任意路径打开的文件都写进了文档库。一次性标记为外部文档，
+      // 让它们只出现在「打开历史」里，文档库只保留应用内创建的文档。
+      if (event.oldVersion < 3 && db.objectStoreNames.contains('items')) {
+        const items = request.transaction!.objectStore('items');
+        const cursor = items.openCursor();
+        cursor.onsuccess = () => {
+          const current = cursor.result;
+          if (!current) return;
+          const item = current.value as { path?: string; external?: boolean };
+          if (item.path && item.external === undefined) current.update({ ...item, external: true });
+          current.continue();
+        };
       }
     };
     request.onsuccess = () => {

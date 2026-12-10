@@ -57,10 +57,13 @@ type BridgeStatus struct {
 // ClientBridge manages local loopback Moonlight & Apollo listeners (`127.0.0.1` + `[::1]`)
 // bonded over multiple parallel QUIC P2P, Direct TCP-MUX, and BGP Cloud Relay lanes.
 type ClientBridge struct {
-	homeDir string
-	mu      sync.Mutex
-	session *clientSession
-	lastErr string
+	homeDir       string
+	mu            sync.Mutex
+	session       *clientSession
+	lastReq       ConnectRequest
+	autoReconnect bool
+	lastErr       string
+	reconnecting  atomic.Bool
 }
 
 // NewClientBridge initializes an idle multi-path client bridge.
@@ -114,11 +117,41 @@ func (b *ClientBridge) Disconnect() {
 	b.mu.Lock()
 	sess := b.session
 	b.session = nil
+	b.autoReconnect = false
 	b.lastErr = ""
 	b.mu.Unlock()
 	if sess != nil {
 		sess.close()
 	}
+}
+
+func (b *ClientBridge) closeExistingForReconnect() {
+	b.mu.Lock()
+	sess := b.session
+	b.session = nil
+	b.mu.Unlock()
+	if sess != nil {
+		sess.close()
+	}
+}
+
+func (b *ClientBridge) triggerAutoReconnect(failedSess *clientSession) {
+	if !b.reconnecting.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer b.reconnecting.Store(false)
+		b.mu.Lock()
+		shouldReconnect := b.autoReconnect && (b.session == nil || b.session == failedSess) && b.lastReq.Endpoint != ""
+		req := b.lastReq
+		b.mu.Unlock()
+		if !shouldReconnect {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		_, _ = b.Connect(ctx, req)
+	}()
 }
 
 // Connect establishes a multi-path bonded bridge to the target server:
@@ -129,7 +162,7 @@ func (b *ClientBridge) Connect(ctx context.Context, req ConnectRequest) (BridgeS
 	if strings.TrimSpace(req.Endpoint) == "" || strings.TrimSpace(req.ManagementKey) == "" {
 		return b.Status(), errors.New("target_server_profile_incomplete")
 	}
-	b.Disconnect()
+	b.closeExistingForReconnect()
 
 	mpCfg := LoadMultipathConfig(b.homeDir)
 	mode := mpCfg.Mode
@@ -339,9 +372,14 @@ func (b *ClientBridge) Connect(ctx context.Context, req ConnectRequest) (BridgeS
 
 	b.mu.Lock()
 	b.session = sess
+	b.lastReq = req
+	b.autoReconnect = true
 	b.lastErr = ""
 	b.mu.Unlock()
 
+	sess.onNeedReconnect = func() {
+		b.triggerAutoReconnect(sess)
+	}
 	sess.startLoops()
 	// Run an immediate RTT probe across all currently attached lanes.
 	sess.sched.probeAllOnce(ctx)
@@ -378,6 +416,7 @@ type clientSession struct {
 	closeOnce        sync.Once
 	healMu           sync.Mutex
 	healing          map[string]bool
+	onNeedReconnect  func()
 }
 
 func (s *clientSession) attachLane(lane transportLane) {
@@ -697,6 +736,64 @@ func (s *clientSession) startLoops() {
 		go s.readUDPLoop(port, uc)
 	}
 	go s.sched.RunHealthLoop(s.ctx)
+	go s.maintainLanesLoop()
+}
+
+// maintainLanesLoop continuously restores any dropped QUIC P2P, BGP Relay, or
+// TCP-MUX lanes every 10s, and triggers a full automatic session rebind if all
+// lanes ever go zombie/down (preventing Moonlight RTSP handshake -1 failures).
+func (s *clientSession) maintainLanesLoop() {
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	zeroHealthyTicks := 0
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-ticker.C:
+			if s.closed.Load() {
+				return
+			}
+			if s.sched.HealthyCount() == 0 {
+				zeroHealthyTicks++
+				if zeroHealthyTicks >= 2 && s.onNeedReconnect != nil {
+					s.onNeedReconnect()
+					return
+				}
+				continue
+			}
+			zeroHealthyTicks = 0
+			cfg := LoadMultipathConfig(s.homeDir)
+			quicCount := cfg.QUICP2PLanes
+			if quicCount < 1 {
+				quicCount = 3
+			}
+			for i := 1; i <= quicCount; i++ {
+				id := fmt.Sprintf("quic-p2p-%d", i)
+				if !s.sched.HasLaneID(id) {
+					go s.autoHealQUICLane(id, fmt.Sprintf("直连 QUIC #%d", i))
+				}
+			}
+			if cfg.EnableDirectTCPMux && !s.sched.HasLaneID("tcp-mux-direct") {
+				go s.autoHealDirectTCPMux("tcp-mux-direct", "直连 TCP-MUX")
+			}
+			for _, rel := range cfg.Relays {
+				if !rel.Enabled || strings.TrimSpace(rel.URL) == "" {
+					continue
+				}
+				nLanes := rel.Lanes
+				if nLanes < 1 {
+					nLanes = 1
+				}
+				for li := 1; li <= nLanes; li++ {
+					id := fmt.Sprintf("relay-%s-%d", rel.ID, li)
+					if !s.sched.HasLaneID(id) {
+						go s.autoHealRelayLane(id, fmt.Sprintf("%s #%d", rel.Name, li), rel.ID)
+					}
+				}
+			}
+		}
+	}
 }
 
 func (s *clientSession) acceptTCPLoop(port uint16, ln net.Listener) {
@@ -716,6 +813,9 @@ func (s *clientSession) forwardTCPConn(port uint16, localConn net.Conn) {
 	}
 	stream, lane, err := s.sched.OpenTCPStream(s.ctx, port)
 	if err != nil {
+		if s.sched.HealthyCount() == 0 && s.onNeedReconnect != nil {
+			s.onNeedReconnect()
+		}
 		return
 	}
 	defer stream.Close()

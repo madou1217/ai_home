@@ -86,6 +86,29 @@ func (m *multipathScheduler) RemoveLane(target transportLane) {
 	m.mu.Unlock()
 }
 
+func (m *multipathScheduler) HasLaneID(id string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, l := range m.lanes {
+		if l.ID() == id && l.Context().Err() == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *multipathScheduler) HealthyCount() int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	n := 0
+	for _, l := range m.lanes {
+		if l.Context().Err() == nil && l.Metrics().stateStr() != "down" {
+			n++
+		}
+	}
+	return n
+}
+
 func (m *multipathScheduler) ActiveCount() int {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -220,13 +243,17 @@ func (m *multipathScheduler) SendUDP(targetPort, clientPort uint16, payload []by
 		bestRTT = 1
 	}
 
+	isHeartbeat := len(payload) <= 64
 	isControlOrAudio := targetPort != 47998 || len(payload) <= 256
 
-	// 1. Redundant mode (or auto mode for latency-critical control/audio when jitter rises):
-	//    duplicate packet across top two independent transport families for zero-stutter delivery.
-	if mode == MultipathModeRedundant || (mode == MultipathModeAuto && isControlOrAudio && len(lanes) >= 2) {
-		secondary := pickDistinctFamilyLane(lanes, primary, bestRTT+160)
-		if secondary != nil && (mode == MultipathModeRedundant || primary.Metrics().jitterMs.Load() >= 15 || secondary.Metrics().ewmaRTTMs.Load() <= bestRTT+35) {
+	// 1. Redundant delivery:
+	//    - Always duplicate tiny <=64B Moonlight/Apollo heartbeat & ENet handshake packets
+	//      across 2 lanes so Apollo never trips false "Ping Timeout" during video bursts.
+	//    - In redundant mode (or auto mode for control/audio when jitter rises), duplicate
+	//      across top two independent transport families with receiver-side O(1) dedup.
+	if len(lanes) >= 2 && (mode == MultipathModeRedundant || isHeartbeat || (mode == MultipathModeAuto && isControlOrAudio)) {
+		secondary := pickDistinctFamilyLane(lanes, primary, bestRTT+200)
+		if secondary != nil && (mode == MultipathModeRedundant || isHeartbeat || primary.Metrics().jitterMs.Load() >= 15 || secondary.Metrics().ewmaRTTMs.Load() <= bestRTT+35) {
 			sentA, errA := primary.SendUDP(targetPort, clientPort, seq, payload)
 			sentB, errB := secondary.SendUDP(targetPort, clientPort, seq, payload)
 			if errA == nil {

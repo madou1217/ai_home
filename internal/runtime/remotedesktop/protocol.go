@@ -40,8 +40,8 @@ const (
 	// DatagramHeaderLen is [targetPort:2][clientPort:2][msgSeq:4][fragIdx:1][fragTotal:1].
 	DatagramHeaderLen = 10
 	// SafeDatagramPayload fits well inside QUIC v1 minimum path MTU (1200 bytes)
-	// while still carrying audio, control/ENet, ping, and WAN video frames in 1 datagram.
-	SafeDatagramPayload = 1110
+	// even with max-length Connection IDs and piggybacked ACK frames.
+	SafeDatagramPayload = 1000
 	maxFragCount        = 4
 	reassemblyTTL       = 45 * time.Millisecond
 	reassemblySlots     = 256
@@ -79,7 +79,7 @@ func bridgeQUICConfig() *quic.Config {
 		DisablePathMTUDiscovery:        true,
 		HandshakeIdleTimeout:           8 * time.Second,
 		KeepAlivePeriod:                3 * time.Second,
-		MaxIdleTimeout:                 18 * time.Second,
+		MaxIdleTimeout:                 30 * time.Second,
 		MaxIncomingStreams:             256,
 		MaxIncomingUniStreams:          -1,
 		InitialStreamReceiveWindow:     512 << 10,

@@ -420,13 +420,13 @@ func (s *hostSession) checkAllDown() {
 	if s.sched.ActiveCount() > 0 {
 		return
 	}
-	// Give a 12-second grace period for client auto-heal lanes to reconnect before reaping session.
+	// Give a 30-second grace period for client auto-heal lanes to reconnect before reaping session.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.everBound || s.emptyTimer != nil {
 		return
 	}
-	s.emptyTimer = time.AfterFunc(12*time.Second, func() {
+	s.emptyTimer = time.AfterFunc(30*time.Second, func() {
 		if s.sched.ActiveCount() == 0 {
 			s.close()
 		}

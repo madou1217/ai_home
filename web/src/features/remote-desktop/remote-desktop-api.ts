@@ -82,9 +82,12 @@ export const remoteDesktopAPI = {
     const res = await api.get<RemoteDesktopStatusResponse>(`${BASE}/status`);
     return res.data;
   },
-  getCredentials: async (profileId?: string): Promise<RemoteDesktopHostCredentials> => {
+  getCredentials: async (profileId?: string, refresh = false): Promise<RemoteDesktopHostCredentials> => {
+    const params: Record<string, string> = {};
+    if (profileId) params.profileId = profileId;
+    if (refresh) params.refresh = '1';
     const res = await api.get<RemoteDesktopHostCredentials>(`${BASE}/credentials`, {
-      params: profileId ? { profileId } : undefined
+      params: Object.keys(params).length > 0 ? params : undefined
     });
     return res.data;
   },

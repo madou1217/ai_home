@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Button,
+  Card,
   Input,
   InputNumber,
   Modal,
@@ -9,6 +9,7 @@ import {
   Select,
   Space,
   Tag,
+  Typography,
   message
 } from 'antd';
 import {
@@ -23,12 +24,15 @@ import {
   RocketOutlined,
   SafetyCertificateOutlined
 } from '@ant-design/icons';
+import Button from '@/components/ui/AppButton';
+import InlineNote from '@/components/ui/InlineNote';
 import {
   certManagerAPI,
   type CertManagerStatusResponse,
   type ExportedCertPayload,
   type ManagedCertItem
 } from './cert-manager-api';
+import './CertManagerPanel.css';
 
 function extractErr(err: unknown, fallback: string): string {
   if (err && typeof err === 'object') {
@@ -43,13 +47,13 @@ function extractErr(err: unknown, fallback: string): string {
 function sourceBadge(source: string) {
   switch (source) {
     case 'ca_signed':
-      return <Tag color="cyan">本地 CA 签发</Tag>;
+      return <Tag bordered={false} color="processing">本地 CA 签发</Tag>;
     case 'self_signed':
-      return <Tag color="blue">独立自签</Tag>;
+      return <Tag bordered={false} color="blue">独立自签</Tag>;
     case 'imported':
-      return <Tag color="purple">外部导入</Tag>;
+      return <Tag bordered={false} color="purple">外部导入</Tag>;
     default:
-      return <Tag>{source}</Tag>;
+      return <Tag bordered={false}>{source}</Tag>;
   }
 }
 
@@ -59,7 +63,6 @@ export default function CertManagerPanel() {
   const [busyAction, setBusyAction] = useState('');
   const [manualTrustCmd, setManualTrustCmd] = useState('');
 
-  // Issue form state
   const [issueMode, setIssueMode] = useState<'ca_signed' | 'self_signed'>('ca_signed');
   const [certName, setCertName] = useState('Apollo Remote Desktop');
   const [commonName, setCommonName] = useState('localhost');
@@ -67,17 +70,14 @@ export default function CertManagerPanel() {
   const [ipInput, setIpInput] = useState('127.0.0.1, ::1');
   const [days, setDays] = useState<number>(365);
 
-  // Deploy target profile
   const [deployProfileId, setDeployProfileId] = useState<string>('');
 
-  // Import modal
   const [importOpen, setImportOpen] = useState(false);
   const [importName, setImportName] = useState('');
   const [importCertPem, setImportCertPem] = useState('');
   const [importKeyPem, setImportKeyPem] = useState('');
   const [importChainPem, setImportChainPem] = useState('');
 
-  // Export modal
   const [exportData, setExportData] = useState<ExportedCertPayload | null>(null);
 
   const loadStatus = useCallback(async (silent = false) => {
@@ -105,7 +105,9 @@ export default function CertManagerPanel() {
 
   const remoteServers = useMemo(() => {
     const list = data?.servers || [];
-    const filtered = list.filter((s) => s.id !== 'local-default');
+    const filtered = list.filter(
+      (s) => s.id !== 'local-default' && !/127\.0\.0\.1:9527|localhost:9527/i.test(s.endpoint)
+    );
     return filtered.length > 0 ? filtered : list;
   }, [data?.servers]);
 
@@ -214,7 +216,7 @@ export default function CertManagerPanel() {
     setBusyAction(`deploy:${cert.id}`);
     try {
       const res = await certManagerAPI.deployRemoteDesktop(cert.id, deployProfileId || undefined);
-      message.success(`已部署证书到 ${res.target} 的 Apollo（47990/47984 已生效）`);
+      message.success(`已部署证书到 ${res.target} 的 Apollo（47990 / 47984 已生效）`);
       await loadStatus(true);
     } catch (err) {
       message.error(extractErr(err, '部署证书到 Apollo 失败'));
@@ -251,301 +253,268 @@ export default function CertManagerPanel() {
   const ca = data?.ca;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {/* Local Root CA Card */}
-      <div
-        style={{
-          border: '1px solid var(--aih-border-subtle, rgba(120, 210, 255, 0.18))',
-          borderRadius: 12,
-          padding: '16px 20px',
-          background: 'var(--aih-surface-card, rgba(11, 20, 34, 0.65))'
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          <Space size={10} wrap>
-            <SafetyCertificateOutlined style={{ fontSize: 18, color: 'var(--aih-accent, #38bdf8)' }} />
-            <span style={{ fontSize: 16, fontWeight: 600 }}>证书管理 · Local Root CA & 外部证书</span>
-            {data?.pluginAvailable ? (
-              <Tag color="cyan">插件 {data.pluginId} 运行中</Tag>
-            ) : (
-              <Tag color="warning">插件 aih.cert-manager 未启用</Tag>
-            )}
-            {ca?.initialized && (
-              <Tag color={ca.trusted ? 'success' : 'orange'} icon={ca.trusted ? <CheckCircleOutlined /> : undefined}>
-                {ca.trusted ? '系统已信任 Root CA' : 'Root CA 未加入系统信任'}
-              </Tag>
-            )}
-          </Space>
-          <Space size={8}>
-            <Button size="small" icon={<CloudUploadOutlined />} onClick={() => setImportOpen(true)} disabled={!data?.pluginAvailable}>
-              导入外部证书
-            </Button>
-            <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void loadStatus(false)}>
-              刷新
-            </Button>
-          </Space>
+    <section className="toolkit-page toolkit-domain-panel cert-manager-panel" aria-labelledby="toolkit-cert-manager">
+      <header className="toolkit-panel-header">
+        <div>
+          <div className="toolkit-panel-kicker">CERTIFICATE MANAGER · LOCAL CA &amp; EXTERNAL PEM</div>
+          <h2 id="toolkit-cert-manager">证书管理</h2>
+          <Typography.Text type="secondary">
+            由插件 <code>aih.cert-manager</code> 提供本地 Root CA、RFC 5280 SAN 自签 / CA 签发、外部 PEM 证书导入与一键部署到远端 Apollo。
+          </Typography.Text>
         </div>
-
-        {!data?.pluginAvailable && data && (
-          <div style={{ marginTop: 10, fontSize: 12, color: '#fbbf24' }}>
-            插件未启用（{data.error || '请在「插件与资源」启用 aih.cert-manager'}）。
-          </div>
-        )}
-
-        {data?.pluginAvailable && (
-          <div style={{ marginTop: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            <div style={{ fontSize: 12, opacity: 0.85, display: 'flex', flexDirection: 'column', gap: 4 }}>
-              {ca?.initialized ? (
-                <>
-                  <span>
-                    <strong>{ca.commonName || 'AI Home Local Root CA'}</strong> · 剩余 {ca.daysRemaining ?? '-'} 天 · {ca.trustDetail}
-                  </span>
-                  <span style={{ fontFamily: 'monospace', opacity: 0.72 }}>
-                    SHA-256: {ca.fingerprint256 || '-'}
-                  </span>
-                </>
-              ) : (
-                <span>尚未初始化本地 Root CA；初始化并信任后，签发的本地 HTTPS 证书（含 Apollo 47990）浏览器将不再报“不安全”。</span>
-              )}
-            </div>
-            <Space size={8} wrap>
-              {!ca?.initialized ? (
-                <Button type="primary" loading={busyAction === 'init_ca'} onClick={() => void handleInitCA(false)}>
-                  初始化本地 Root CA
-                </Button>
-              ) : (
-                <>
-                  <Button
-                    type={ca.trusted ? 'default' : 'primary'}
-                    loading={busyAction === 'trust_ca'}
-                    onClick={() => void handleTrustCA()}
-                  >
-                    {ca.trusted ? '重新同步系统信任' : '一键信任到本机系统'}
-                  </Button>
-                  <Button
-                    icon={<DownloadOutlined />}
-                    onClick={() => window.open(certManagerAPI.downloadCAUrl(), '_blank', 'noopener,noreferrer')}
-                  >
-                    下载 CA (.crt)
-                  </Button>
-                  <Popconfirm
-                    title="重建 Root CA 会使旧 CA 签发的叶子证书不再被新 CA 信任，确定重建？"
-                    onConfirm={() => void handleInitCA(true)}
-                  >
-                    <Button size="small" danger loading={busyAction === 'init_ca'}>
-                      重建 CA
-                    </Button>
-                  </Popconfirm>
-                </>
-              )}
-            </Space>
-          </div>
-        )}
-
-        {manualTrustCmd && (
-          <div
-            style={{
-              marginTop: 10,
-              padding: '8px 12px',
-              borderRadius: 8,
-              border: '1px solid var(--aih-border-subtle, rgba(120, 210, 255, 0.22))',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              flexWrap: 'wrap',
-              fontSize: 12
-            }}
-          >
-            <code style={{ wordBreak: 'break-all' }}>{manualTrustCmd}</code>
-            <Button size="small" icon={<CopyOutlined />} onClick={() => void copyText(manualTrustCmd, '系统信任命令')}>
-              复制命令在终端执行
-            </Button>
-          </div>
-        )}
-      </div>
-
-      {/* Issue Certificate Card */}
-      {data?.pluginAvailable && (
-        <div
-          style={{
-            border: '1px solid var(--aih-border-subtle, rgba(120, 210, 255, 0.16))',
-            borderRadius: 12,
-            padding: '14px 18px',
-            background: 'var(--aih-surface-card, rgba(11, 20, 34, 0.55))',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 12
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <Space size={8}>
-              <PlusOutlined style={{ color: 'var(--aih-accent, #38bdf8)' }} />
-              <span style={{ fontWeight: 600, fontSize: 13 }}>签发新证书（支持 CA 签发 / 独立自签 · RFC 5280 SAN）</span>
-            </Space>
-            <Space size={8} wrap>
-              <Segmented
-                size="small"
-                value={issueMode}
-                onChange={(v) => setIssueMode(v as 'ca_signed' | 'self_signed')}
-                options={[
-                  { label: '本地 CA 签发（推荐）', value: 'ca_signed' },
-                  { label: '独立自签', value: 'self_signed' }
-                ]}
-              />
-              <Button
-                size="small"
-                onClick={() => {
-                  setIssueMode('ca_signed');
-                  setCertName('Apollo Remote Desktop (127.0.0.1)');
-                  setCommonName('localhost');
-                  setDnsInput('localhost');
-                  setIpInput('127.0.0.1, ::1');
-                  setDays(365);
-                }}
-              >
-                填入 Apollo 模板
-              </Button>
-            </Space>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
-            <div>
-              <div style={{ fontSize: 11, opacity: 0.72, marginBottom: 4 }}>证书名称</div>
-              <Input size="small" value={certName} onChange={(e) => setCertName(e.target.value)} placeholder="如 Apollo Remote Desktop" />
-            </div>
-            <div>
-              <div style={{ fontSize: 11, opacity: 0.72, marginBottom: 4 }}>主域名 (CN)</div>
-              <Input size="small" value={commonName} onChange={(e) => setCommonName(e.target.value)} placeholder="localhost" />
-            </div>
-            <div>
-              <div style={{ fontSize: 11, opacity: 0.72, marginBottom: 4 }}>DNS SAN（逗号分隔）</div>
-              <Input size="small" value={dnsInput} onChange={(e) => setDnsInput(e.target.value)} placeholder="localhost, dev.local" />
-            </div>
-            <div>
-              <div style={{ fontSize: 11, opacity: 0.72, marginBottom: 4 }}>IP SAN（逗号分隔）</div>
-              <Input size="small" value={ipInput} onChange={(e) => setIpInput(e.target.value)} placeholder="127.0.0.1, ::1" />
-            </div>
-            <div>
-              <div style={{ fontSize: 11, opacity: 0.72, marginBottom: 4 }}>有效天数（CA 签发 ≤ 397）</div>
-              <Space.Compact style={{ width: '100%' }}>
-                <InputNumber
-                  size="small"
-                  min={1}
-                  max={issueMode === 'ca_signed' ? 397 : 3650}
-                  value={days}
-                  onChange={(v) => setDays(Number(v) || 365)}
-                  style={{ width: '100%' }}
-                />
-                <Button size="small" type="primary" loading={busyAction === 'issue'} onClick={() => void handleIssue()}>
-                  签发
-                </Button>
-              </Space.Compact>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Managed Certificates List */}
-      {data?.pluginAvailable && (
-        <div
-          style={{
-            border: '1px solid var(--aih-border-subtle, rgba(120, 210, 255, 0.16))',
-            borderRadius: 12,
-            padding: '14px 18px',
-            background: 'var(--aih-surface-card, rgba(11, 20, 34, 0.55))',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 12
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <Space size={8}>
-              <FileProtectOutlined style={{ color: 'var(--aih-accent, #38bdf8)' }} />
-              <span style={{ fontWeight: 600, fontSize: 13 }}>已托管证书 ({data.certs.length})</span>
-            </Space>
-            <Space size={8} wrap>
-              <span style={{ fontSize: 12, opacity: 0.72 }}>一键部署目标：</span>
-              <Select
-                size="small"
-                style={{ minWidth: 230 }}
-                value={deployProfileId || undefined}
-                onChange={setDeployProfileId}
-                options={remoteServers.map((s) => ({ value: s.id, label: s.label }))}
-              />
-            </Space>
-          </div>
-
-          {data.certs.length === 0 ? (
-            <div style={{ fontSize: 12, opacity: 0.65, padding: '8px 0' }}>
-              暂无托管证书。点击上方「签发」即可生成浏览器受信任的本地证书，或点击右上角「导入外部证书」。
-            </div>
+        <Space size={6} className="cert-manager-header-actions">
+          {data?.pluginAvailable ? (
+            <Tag bordered={false} color="processing">插件运行中</Tag>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {data.certs.map((cert) => (
-                <div
-                  key={cert.id}
-                  style={{
-                    border: '1px solid var(--aih-border-subtle, rgba(120, 210, 255, 0.14))',
-                    borderRadius: 10,
-                    padding: '10px 14px',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 12,
-                    flexWrap: 'wrap'
+            <Tag bordered={false} color="warning">插件未启用</Tag>
+          )}
+          <Button icon={<CloudUploadOutlined />} onClick={() => setImportOpen(true)} disabled={!data?.pluginAvailable}>
+            导入外部证书
+          </Button>
+          <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void loadStatus(false)}>
+            刷新
+          </Button>
+        </Space>
+      </header>
+
+      {!data?.pluginAvailable && data ? (
+        <InlineNote tone="warning">
+          插件未启用（{data.error || '请在「插件与资源」启用 aih.cert-manager'}）。
+        </InlineNote>
+      ) : null}
+
+      {data?.pluginAvailable ? (
+        <>
+          <Card
+            size="small"
+            title={
+              <Space>
+                <SafetyCertificateOutlined />
+                <strong>本地 Root CA</strong>
+              </Space>
+            }
+            extra={
+              ca?.initialized ? (
+                <Tag
+                  bordered={false}
+                  color={ca.trusted ? 'success' : 'warning'}
+                  icon={ca.trusted ? <CheckCircleOutlined /> : undefined}
+                >
+                  {ca.trusted ? '系统已信任 Root CA' : '未加入系统信任'}
+                </Tag>
+              ) : (
+                <Tag bordered={false}>未初始化</Tag>
+              )
+            }
+          >
+            <Space direction="vertical" size={10} style={{ width: '100%' }}>
+              <div className="cert-manager-ca-row">
+                <div className="cert-manager-meta">
+                  {ca?.initialized ? (
+                    <>
+                      <span>
+                        <strong>{ca.commonName || 'AI Home Local Root CA'}</strong> · 剩余 {ca.daysRemaining ?? '-'} 天 · {ca.trustDetail}
+                      </span>
+                      <span className="cert-manager-mono">SHA-256: {ca.fingerprint256 || '-'}</span>
+                    </>
+                  ) : (
+                    <Typography.Text type="secondary">
+                      尚未初始化本地 Root CA；初始化并信任后，签发的本地 HTTPS 证书（含 Apollo 47990）浏览器将绿锁受信任。
+                    </Typography.Text>
+                  )}
+                </div>
+
+                <Space size={8} wrap>
+                  {!ca?.initialized ? (
+                    <Button type="primary" loading={busyAction === 'init_ca'} onClick={() => void handleInitCA(false)}>
+                      初始化本地 Root CA
+                    </Button>
+                  ) : (
+                    <>
+                      <Button
+                        type={ca.trusted ? 'default' : 'primary'}
+                        loading={busyAction === 'trust_ca'}
+                        onClick={() => void handleTrustCA()}
+                      >
+                        {ca.trusted ? '重新同步系统信任' : '一键信任到本机系统'}
+                      </Button>
+                      <Button
+                        icon={<DownloadOutlined />}
+                        onClick={() => window.open(certManagerAPI.downloadCAUrl(), '_blank', 'noopener,noreferrer')}
+                      >
+                        下载 CA (.crt)
+                      </Button>
+                      <Popconfirm
+                        title="重建 Root CA 会使旧 CA 签发的叶子证书不再被新 CA 信任，确定重建？"
+                        onConfirm={() => void handleInitCA(true)}
+                      >
+                        <Button size="small" danger loading={busyAction === 'init_ca'}>
+                          重建 CA
+                        </Button>
+                      </Popconfirm>
+                    </>
+                  )}
+                </Space>
+              </div>
+
+              {manualTrustCmd ? (
+                <div className="cert-manager-command">
+                  <code>{manualTrustCmd}</code>
+                  <Button size="small" icon={<CopyOutlined />} onClick={() => void copyText(manualTrustCmd, '系统信任命令')}>
+                    复制命令
+                  </Button>
+                </div>
+              ) : null}
+            </Space>
+          </Card>
+
+          <Card
+            size="small"
+            title={
+              <Space>
+                <PlusOutlined />
+                <strong>签发新证书</strong>
+              </Space>
+            }
+            extra={
+              <Space size={8} wrap>
+                <Segmented
+                  size="small"
+                  value={issueMode}
+                  onChange={(v) => setIssueMode(v as 'ca_signed' | 'self_signed')}
+                  options={[
+                    { label: '本地 CA 签发（推荐）', value: 'ca_signed' },
+                    { label: '独立自签', value: 'self_signed' }
+                  ]}
+                />
+                <Button
+                  size="small"
+                  onClick={() => {
+                    setIssueMode('ca_signed');
+                    setCertName('Apollo Remote Desktop (127.0.0.1)');
+                    setCommonName('localhost');
+                    setDnsInput('localhost');
+                    setIpInput('127.0.0.1, ::1');
+                    setDays(365);
                   }}
                 >
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 260 }}>
-                    <Space size={6} wrap>
-                      <span style={{ fontWeight: 600, fontSize: 13 }}>{cert.name}</span>
-                      {sourceBadge(cert.source)}
-                      <Tag color={cert.daysRemaining > 30 ? 'green' : cert.daysRemaining > 0 ? 'orange' : 'red'}>
-                        剩余 {cert.daysRemaining} 天
-                      </Tag>
-                      {cert.deployedTargets?.map((t) => (
-                        <Tag key={t} color="geekblue">已部署: {t}</Tag>
-                      ))}
-                    </Space>
-                    <div style={{ fontSize: 12, opacity: 0.78 }}>
-                      SAN: {cert.subjectAltName || cert.commonName || '-'} · 签发者: {cert.issuerCN || '-'}
-                    </div>
-                    <div style={{ fontSize: 11, fontFamily: 'monospace', opacity: 0.62 }}>
-                      SHA-256: {cert.fingerprint256}
-                    </div>
-                  </div>
-                  <Space size={6} wrap>
-                    <Button
-                      size="small"
-                      type="primary"
-                      ghost
-                      icon={<RocketOutlined />}
-                      disabled={!cert.hasPrivateKey}
-                      loading={busyAction === `deploy:${cert.id}`}
-                      onClick={() => void handleDeployApollo(cert)}
-                    >
-                      部署到 Apollo
-                    </Button>
-                    <Button
-                      size="small"
-                      icon={<DownloadOutlined />}
-                      loading={busyAction === `export:${cert.id}`}
-                      onClick={() => void handleExport(cert, true)}
-                    >
-                      查看 PEM
-                    </Button>
-                    <Popconfirm title={`确认删除证书「${cert.name}」？`} onConfirm={() => void handleDelete(cert)}>
-                      <Button size="small" danger icon={<DeleteOutlined />} loading={busyAction === `del:${cert.id}`} />
-                    </Popconfirm>
-                  </Space>
-                </div>
-              ))}
+                  填入 Apollo 模板
+                </Button>
+              </Space>
+            }
+          >
+            <div className="cert-manager-form-grid">
+              <label className="cert-manager-field">
+                <span>证书名称</span>
+                <Input size="small" value={certName} onChange={(e) => setCertName(e.target.value)} placeholder="如 Apollo Remote Desktop" />
+              </label>
+              <label className="cert-manager-field">
+                <span>主域名 (CN)</span>
+                <Input size="small" value={commonName} onChange={(e) => setCommonName(e.target.value)} placeholder="localhost" />
+              </label>
+              <label className="cert-manager-field">
+                <span>DNS SAN（逗号分隔）</span>
+                <Input size="small" value={dnsInput} onChange={(e) => setDnsInput(e.target.value)} placeholder="localhost, dev.local" />
+              </label>
+              <label className="cert-manager-field">
+                <span>IP SAN（逗号分隔）</span>
+                <Input size="small" value={ipInput} onChange={(e) => setIpInput(e.target.value)} placeholder="127.0.0.1, ::1" />
+              </label>
+              <label className="cert-manager-field">
+                <span>有效天数（CA 签发 ≤ 397）</span>
+                <Space.Compact style={{ width: '100%' }}>
+                  <InputNumber
+                    size="small"
+                    min={1}
+                    max={issueMode === 'ca_signed' ? 397 : 3650}
+                    value={days}
+                    onChange={(v) => setDays(Number(v) || 365)}
+                    style={{ width: '100%' }}
+                  />
+                  <Button size="small" type="primary" loading={busyAction === 'issue'} onClick={() => void handleIssue()}>
+                    签发
+                  </Button>
+                </Space.Compact>
+              </label>
             </div>
-          )}
-        </div>
-      )}
+          </Card>
 
-      {/* Import External Cert Modal */}
+          <Card
+            size="small"
+            title={
+              <Space>
+                <FileProtectOutlined />
+                <strong>已托管证书 ({data.certs.length})</strong>
+              </Space>
+            }
+            extra={
+              <Space size={6} wrap>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>部署目标</Typography.Text>
+                <Select
+                  size="small"
+                  style={{ minWidth: 220 }}
+                  value={deployProfileId || undefined}
+                  onChange={setDeployProfileId}
+                  options={remoteServers.map((s) => ({ value: s.id, label: s.label }))}
+                />
+              </Space>
+            }
+          >
+            {data.certs.length === 0 ? (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                暂无托管证书。点击上方「签发」生成浏览器受信任的本地证书，或点击右上角「导入外部证书」。
+              </Typography.Text>
+            ) : (
+              <Space direction="vertical" size={10} style={{ width: '100%' }}>
+                {data.certs.map((cert) => (
+                  <div key={cert.id} className="cert-manager-item">
+                    <div className="cert-manager-item-info">
+                      <Space size={6} wrap>
+                        <span className="cert-manager-item-name">{cert.name}</span>
+                        {sourceBadge(cert.source)}
+                        <Tag bordered={false} color={cert.daysRemaining > 30 ? 'success' : cert.daysRemaining > 0 ? 'warning' : 'error'}>
+                          剩余 {cert.daysRemaining} 天
+                        </Tag>
+                        {cert.deployedTargets?.map((t) => (
+                          <Tag key={t} bordered={false} color="geekblue">已部署: {t}</Tag>
+                        ))}
+                      </Space>
+                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                        SAN: {cert.subjectAltName || cert.commonName || '-'} · 签发者: {cert.issuerCN || '-'}
+                      </Typography.Text>
+                      <span className="cert-manager-mono">SHA-256: {cert.fingerprint256}</span>
+                    </div>
+                    <Space size={6} wrap>
+                      <Button
+                        size="small"
+                        type="primary"
+                        icon={<RocketOutlined />}
+                        disabled={!cert.hasPrivateKey}
+                        loading={busyAction === `deploy:${cert.id}`}
+                        onClick={() => void handleDeployApollo(cert)}
+                      >
+                        部署到 Apollo
+                      </Button>
+                      <Button
+                        size="small"
+                        icon={<DownloadOutlined />}
+                        loading={busyAction === `export:${cert.id}`}
+                        onClick={() => void handleExport(cert, true)}
+                      >
+                        查看 PEM
+                      </Button>
+                      <Popconfirm title={`确认删除证书「${cert.name}」？`} onConfirm={() => void handleDelete(cert)}>
+                        <Button size="small" danger icon={<DeleteOutlined />} loading={busyAction === `del:${cert.id}`} />
+                      </Popconfirm>
+                    </Space>
+                  </div>
+                ))}
+              </Space>
+            )}
+          </Card>
+        </>
+      ) : null}
+
       <Modal
         title="导入外部证书 (PEM)"
         open={importOpen}
@@ -555,7 +524,7 @@ export default function CertManagerPanel() {
         okText="校验并导入"
         width={640}
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <Space direction="vertical" size={10} style={{ width: '100%' }}>
           <Input placeholder="证书名称（如 *.example.com 阿里云证书）" value={importName} onChange={(e) => setImportName(e.target.value)} />
           <Input.TextArea
             rows={5}
@@ -578,10 +547,9 @@ export default function CertManagerPanel() {
             onChange={(e) => setImportChainPem(e.target.value)}
             style={{ fontFamily: 'monospace', fontSize: 12 }}
           />
-        </div>
+        </Space>
       </Modal>
 
-      {/* Export / Inspect PEM Modal */}
       <Modal
         title={`证书 PEM · ${exportData?.id || ''}`}
         open={!!exportData}
@@ -589,35 +557,35 @@ export default function CertManagerPanel() {
         footer={null}
         width={680}
       >
-        {exportData && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ fontSize: 12, opacity: 0.78 }}>
+        {exportData ? (
+          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
               本地文件路径：<code>{exportData.certPath}</code>
               {exportData.keyPath ? <> · 私钥：<code>{exportData.keyPath}</code></> : null}
-            </div>
+            </Typography.Text>
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-                <span style={{ fontSize: 12, fontWeight: 600 }}>Fullchain PEM</span>
+                <Typography.Text strong style={{ fontSize: 12 }}>Fullchain PEM</Typography.Text>
                 <Button size="small" icon={<CopyOutlined />} onClick={() => void copyText(exportData.fullchainPem, '证书 PEM')}>
                   复制证书
                 </Button>
               </div>
               <Input.TextArea readOnly rows={6} value={exportData.fullchainPem} style={{ fontFamily: 'monospace', fontSize: 11 }} />
             </div>
-            {exportData.keyPem && (
+            {exportData.keyPem ? (
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-                  <span style={{ fontSize: 12, fontWeight: 600 }}>Private Key PEM</span>
+                  <Typography.Text strong style={{ fontSize: 12 }}>Private Key PEM</Typography.Text>
                   <Button size="small" icon={<CopyOutlined />} onClick={() => void copyText(exportData.keyPem || '', '私钥 PEM')}>
                     复制私钥
                   </Button>
                 </div>
                 <Input.TextArea readOnly rows={5} value={exportData.keyPem} style={{ fontFamily: 'monospace', fontSize: 11 }} />
               </div>
-            )}
-          </div>
-        )}
+            ) : null}
+          </Space>
+        ) : null}
       </Modal>
-    </div>
+    </section>
   );
 }

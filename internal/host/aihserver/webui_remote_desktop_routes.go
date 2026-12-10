@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	rd "github.com/madou1217/ai_home/internal/runtime/remotedesktop"
 )
@@ -13,10 +15,12 @@ import (
 const remoteDesktopAPIPath = "/v1/management/webui/remote-desktop"
 
 type remoteDesktopRuntime struct {
-	home     string
-	profiles clipboardServerProfiles
-	host     *rd.HostManager
-	bridge   *rd.ClientBridge
+	home       string
+	profiles   clipboardServerProfiles
+	host       *rd.HostManager
+	bridge     *rd.ClientBridge
+	credsMu    sync.Mutex
+	credsCache map[string]rd.HostCredentials
 }
 
 func (r *remoteDesktopRuntime) Close() error {
@@ -34,10 +38,11 @@ func (r *remoteDesktopRuntime) Close() error {
 
 func newRemoteDesktopRuntime(deps webuiRouteDependencies) (*remoteDesktopRuntime, []webuiRoute) {
 	rt := &remoteDesktopRuntime{
-		home:     deps.AIHomeDir,
-		profiles: clipboardServerProfiles{home: deps.AIHomeDir},
-		host:     rd.NewHostManager(deps.AIHomeDir),
-		bridge:   rd.NewClientBridge(),
+		home:       deps.AIHomeDir,
+		profiles:   clipboardServerProfiles{home: deps.AIHomeDir},
+		host:       rd.NewHostManager(deps.AIHomeDir),
+		bridge:     rd.NewClientBridge(),
+		credsCache: make(map[string]rd.HostCredentials),
 	}
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -167,12 +172,26 @@ func (r *remoteDesktopRuntime) handleConnect(w http.ResponseWriter, req *http.Re
 		return
 	}
 	si, healthy := rd.ProbeServerInfo(req.Context(), "http://127.0.0.1:47989/serverinfo")
+	go r.warmRemoteCredentials(profileID, endpoint, key)
 	writeRDJSON(w, http.StatusOK, map[string]any{
 		"ok":             true,
 		"bridge":         status,
 		"bridgeHealthy":  healthy,
 		"bridgeHostName": si.Hostname,
 	})
+}
+
+func (r *remoteDesktopRuntime) warmRemoteCredentials(profileID, endpoint, key string) {
+	if profileID == "" || endpoint == "" || key == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if creds, err := rd.FetchRemoteHostCredentials(ctx, endpoint, key); err == nil && creds.Username != "" {
+		r.credsMu.Lock()
+		r.credsCache[profileID] = creds
+		r.credsMu.Unlock()
+	}
 }
 
 func (r *remoteDesktopRuntime) handleDisconnect(w http.ResponseWriter, req *http.Request) {
@@ -306,6 +325,7 @@ func (r *remoteDesktopRuntime) handleCredentials(w http.ResponseWriter, req *htt
 		return
 	}
 	profileID := strings.TrimSpace(req.URL.Query().Get("profileId"))
+	forceRefresh := req.URL.Query().Get("refresh") == "1"
 	if profileID == "" {
 		profileID = r.bridge.Status().ProfileID
 	}
@@ -318,16 +338,34 @@ func (r *remoteDesktopRuntime) handleCredentials(w http.ResponseWriter, req *htt
 		writeRDJSON(w, http.StatusOK, creds)
 		return
 	}
+	r.credsMu.Lock()
+	cached, hasCached := r.credsCache[profileID]
+	r.credsMu.Unlock()
+	if hasCached && !forceRefresh {
+		writeRDJSON(w, http.StatusOK, cached)
+		return
+	}
 	endpoint, key, err := r.profiles.Resolve(req.Context(), profileID)
 	if err != nil {
+		if hasCached {
+			writeRDJSON(w, http.StatusOK, cached)
+			return
+		}
 		writeRDJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_profile", "message": err.Error()}})
 		return
 	}
 	creds, err := rd.FetchRemoteHostCredentials(req.Context(), endpoint, key)
 	if err != nil {
+		if hasCached {
+			writeRDJSON(w, http.StatusOK, cached)
+			return
+		}
 		writeRDJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"code": "credentials_fetch_failed", "message": err.Error()}})
 		return
 	}
+	r.credsMu.Lock()
+	r.credsCache[profileID] = creds
+	r.credsMu.Unlock()
 	writeRDJSON(w, http.StatusOK, creds)
 }
 

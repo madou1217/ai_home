@@ -26,7 +26,7 @@ from datetime import datetime
 
 PLUGIN_ID = "aih.process-manager"
 CONTRIBUTION_ID = "aih.process-manager.command"
-VERSION = "0.1.5"
+VERSION = "0.2.2"
 
 DEFAULT_SAMPLE_MS = 300
 DEFAULT_MAX_DEPTH = 24
@@ -715,25 +715,40 @@ def paint(text: str, role: str, color: bool) -> str:
     return code + text + "\033[0m" if code else text
 
 
-def render_tree(result: dict, color: bool = False, include_orphans: bool = True) -> str:
+def render_tree(result: dict, color: bool = False, include_orphans: bool = True, root_pid: int | None = None) -> str:
     if not result.get("ok"):
         return result.get("text") or result.get("message") or "进程扫描失败"
     summary = result["summary"]
-    lines = [
-        f"aih 进程树 · {result['generatedAt']} · {result['platform']}",
-        (
-            f"aih 树 {summary['aihProcesses']} 个进程 · node/codex {summary['nodeProcesses']} 个 · "
-            f"CPU {summary['cpu']:.1f}% · RSS {summary['rss']} · 系统内存 {summary['systemMemory']}"
-        ),
-        (
-            f"非 aih {summary['nonAihProcesses']} 个进程 · node/codex 类 {summary['nonAihNodeProcesses']} 个 · "
-            f"RSS {summary['nonAihNodeRss']}"
-        ),
-    ]
-    if summary["orphanCount"]:
-        lines.append(f"未归属候选 {summary['orphanCount']} 个（ppid=1，父进程已退出）")
-    if summary["truncated"]:
-        lines.append(f"树已截断：省略 {summary['truncated']} 个后代")
+    roots = result.get("roots") or []
+    if root_pid is not None:
+        roots = [root for root in roots if root["pid"] == root_pid]
+        if not roots:
+            return f"根进程 {root_pid} 已不存在或已不在 aih 树内。\n"
+    if root_pid is not None:
+        root = roots[0]
+        lines = [
+            f"aih 根进程 · {result['generatedAt']} · {result['platform']}",
+            (
+                f"根进程 {root['role']} · pid {root['pid']} · CPU {root['cpu']:.1f}% · "
+                f"RSS {root['rss']} · UP {root['etime']}"
+            ),
+        ]
+    else:
+        lines = [
+            f"aih 进程树 · {result['generatedAt']} · {result['platform']}",
+            (
+                f"aih 树 {summary['aihProcesses']} 个进程 · node/codex {summary['nodeProcesses']} 个 · "
+                f"CPU {summary['cpu']:.1f}% · RSS {summary['rss']} · 系统内存 {summary['systemMemory']}"
+            ),
+            (
+                f"非 aih {summary['nonAihProcesses']} 个进程 · node/codex 类 {summary['nonAihNodeProcesses']} 个 · "
+                f"RSS {summary['nonAihNodeRss']}"
+            ),
+        ]
+        if summary["orphanCount"]:
+            lines.append(f"未归属候选 {summary['orphanCount']} 个（ppid=1，父进程已退出）")
+        if summary["truncated"]:
+            lines.append(f"树已截断：省略 {summary['truncated']} 个后代")
     lines.append("")
 
     rows = result.get("rows") or []
@@ -768,9 +783,12 @@ def render_tree(result: dict, color: bool = False, include_orphans: bool = True)
             last = index == len(children) - 1
             walk(child, child_prefix, "└─ " if last else "├─ ", False)
 
-    for root in result.get("roots") or []:
+    for root in roots:
         walk(root, "", "● ", True)
         lines.append("")
+
+    if root_pid is not None:
+        return "\n".join(lines).rstrip() + "\n"
 
     if summary.get("largest"):
         largest = summary["largest"]
@@ -869,6 +887,136 @@ def render_inspect(result: dict, color: bool = False) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def instances_list(options: dict | None = None) -> dict:
+    """app.instances list: one summary row plus one row per aih root."""
+    options = options or {}
+    sample_ms = clamp_int(options.get("sampleMs", 300), 0, 2000, 300)
+    result = execute("tree", {"sampleMs": sample_ms, "includeOrphans": True})
+    if not result.get("ok"):
+        return {
+            "instances": [],
+            "actions": [],
+            "warnings": [result.get("message", "进程扫描失败")],
+        }
+    summary = result["summary"]
+    instances = [
+        {
+            "instanceId": "aih-tree",
+            "label": f"aih 进程树 · {summary['aihProcesses']} 个进程 · node/codex {summary['nodeProcesses']} 个",
+            "state": "online",
+            "online": True,
+            "identity": {
+                "email": f"CPU {summary['cpu']:.1f}% · RSS {summary['rss']} · 系统 {summary['systemMemory']}",
+                "deviceId": f"{summary['roots']} 个根 · 非 aih node/codex {summary['nonAihNodeProcesses']} 个",
+            },
+            "actions": [
+                {"id": "logs", "label": "完整树", "kind": "primary"},
+                {"id": "inspect", "label": "概览"},
+            ],
+            "updatedAt": result["generatedAt"],
+        }
+    ]
+    for root in result.get("roots") or []:
+        if len(instances) >= 63:
+            break
+        instances.append(
+            {
+                "instanceId": f"root-{root['pid']}",
+                "label": f"{root['role']} · pid {root['pid']}",
+                "state": "online",
+                "online": True,
+                "identity": {
+                    "email": f"CPU {root['cpu']:.1f}% · RSS {root['rss']} · UP {root['etime']}",
+                    "deviceId": (root.get("command") or "")[:150],
+                },
+                "actions": [
+                    {"id": "logs", "label": "查看树", "kind": "primary"},
+                    {"id": "inspect", "label": "详情"},
+                ],
+                "updatedAt": result["generatedAt"],
+            }
+        )
+    return {"instances": instances, "actions": []}
+
+
+def instances_logs(instance_id: str, lines: int = 200) -> dict:
+    """app.instances logs: render the full tree or one root subtree as lines."""
+    instance_id = str(instance_id or "aih-tree").strip()
+    result = execute("tree", {"sampleMs": 0, "includeOrphans": True})
+    if not result.get("ok"):
+        return {
+            "instanceId": instance_id,
+            "logPath": "",
+            "lines": [result.get("message", "进程扫描失败")],
+        }
+    if instance_id in ("summary", "aih-tree"):
+        text = render_tree(result, include_orphans=True)
+    elif instance_id.startswith("root-"):
+        try:
+            pid = int(instance_id[5:])
+        except ValueError:
+            pid = 0
+        text = render_tree(result, include_orphans=False, root_pid=pid)
+    else:
+        text = render_tree(result, include_orphans=False)
+    limit = clamp_int(lines, 1, 500, 200)
+    # The host trims every log line with strings.TrimSpace. Prefix a zero-width
+    # space so the tree's leading spaces survive that trim in the WebUI drawer.
+    selected = text.splitlines()[:limit]
+    protected = [("\u200b" + line) if line else "\u200b" for line in selected]
+    return {
+        "instanceId": instance_id,
+        "logPath": "aih process tree",
+        "lines": protected,
+    }
+
+
+def instances_operate(
+    instance_id: str,
+    action: str,
+    confirmed: bool = False,
+    values: dict | None = None,
+) -> dict:
+    """app.instances operate: refresh/inspect only; no signals are sent."""
+    action = str(action or "").strip().lower()
+    instance_id = str(instance_id or "aih-tree").strip()
+    if action == "refresh":
+        return {"ok": True, "changed": False, "message": "已刷新"}
+    if action != "inspect":
+        return {"ok": False, "changed": False, "message": f"不支持的动作：{action}"}
+    result = execute("tree", {"sampleMs": 0, "includeOrphans": False})
+    if not result.get("ok"):
+        return {"ok": False, "changed": False, "message": result.get("message", "进程扫描失败")}
+    if instance_id in ("summary", "aih-tree"):
+        summary = result["summary"]
+        largest = summary.get("largest") or {}
+        message = (
+            f"aih 树 {summary['aihProcesses']} 个进程 · node/codex {summary['nodeProcesses']} · "
+            f"CPU {summary['cpu']:.1f}% · RSS {summary['rss']} · 根 {summary['roots']} 个"
+        )
+        if largest:
+            message += f"；最大 {largest['role']} pid {largest['pid']} {largest['rss']}"
+        return {"ok": True, "changed": False, "message": message}
+    if instance_id.startswith("root-"):
+        try:
+            pid = int(instance_id[5:])
+        except ValueError:
+            pid = 0
+        root = next((item for item in result.get("roots") or [] if item["pid"] == pid), None)
+        if root is None:
+            return {"ok": False, "changed": False, "message": f"根进程 {pid} 已不存在"}
+        return {
+            "ok": True,
+            "changed": False,
+            "message": (
+                f"{root['role']} pid {root['pid']} · CPU {root['cpu']:.1f}% · "
+                f"RSS {root['rss']} · UP {root['etime']}"
+            ),
+            "output": [root.get("command", "")],
+        }
+    return {"ok": False, "changed": False, "message": "未知实例"}
+
+
 def respond(request_id, result=None, error=None) -> None:
     message = {"id": request_id}
     if error is not None:
@@ -903,13 +1051,47 @@ def rpc_loop() -> None:
             elif method == "activate":
                 respond(request_id, {"state": "active"})
             elif method == "invoke":
+                contribution_id = str(params.get("contributionId") or "")
                 value = params.get("value") or {}
                 if not isinstance(value, dict):
                     value = {}
-                options = dict(CONFIG.get("configuration") or {})
-                options.update(value)
-                result = execute(options.get("action", "tree"), options)
-                respond(request_id, result)
+                if contribution_id.endswith(".instances") or (
+                    contribution_id == "" and value.get("kind") in ("list", "logs", "operate")
+                ):
+                    kind = str(value.get("kind") or "").strip().lower()
+                    if kind == "list":
+                        respond(request_id, instances_list(value))
+                    elif kind == "logs":
+                        respond(
+                            request_id,
+                            instances_logs(
+                                value.get("instanceId", "summary"),
+                                value.get("lines", 200),
+                            ),
+                        )
+                    elif kind == "operate":
+                        respond(
+                            request_id,
+                            instances_operate(
+                                value.get("instanceId", "summary"),
+                                value.get("action", ""),
+                                bool(value.get("confirmed")),
+                                value,
+                            ),
+                        )
+                    else:
+                        respond(
+                            request_id,
+                            error={
+                                "code": "app_instance_operation_invalid",
+                                "message": "未知 app.instances 动作",
+                            },
+                        )
+                else:
+                    options = dict(CONFIG.get("configuration") or {})
+                    options.update(value)
+                    result = execute(options.get("action", "tree"), options)
+                    respond(request_id, result)
             elif method == "status":
                 respond(request_id, {"state": "ready"})
             elif method == "ping":

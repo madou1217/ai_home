@@ -3,7 +3,7 @@
   "kind": "capability",
   "protocolVersion": 1,
   "pluginId": "aih.process-manager",
-  "version": "0.1.5",
+  "version": "0.2.2",
   "engines": {
     "aih": ">=1.0.0"
   },
@@ -28,6 +28,12 @@
     {
       "id": "aih.process-manager.command",
       "capability": "command",
+      "version": 1,
+      "failurePolicy": "delegate"
+    },
+    {
+      "id": "aih.process-manager.instances",
+      "capability": "app.instances",
       "version": 1,
       "failurePolicy": "delegate"
     }

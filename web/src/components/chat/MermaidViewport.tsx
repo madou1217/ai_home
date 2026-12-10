@@ -53,6 +53,13 @@ const MermaidViewport = forwardRef<MermaidViewportHandle, Props>(function Mermai
   }, [center]);
 
   useLayoutEffect(() => { measure(); }, [svg, measure]);
+  // 直接改 SVG 的像素尺寸而不是 CSS scale：让浏览器按目标大小重新栅格化，缩放后仍然清晰。
+  useLayoutEffect(() => {
+    const element = host.current?.querySelector('svg') as SVGSVGElement | null;
+    if (!element || !natural.current.width) return;
+    element.style.width = `${natural.current.width * view.scale}px`;
+    element.style.height = `${natural.current.height * view.scale}px`;
+  }, [view.scale, svg]);
   useEffect(() => {
     const container = host.current;
     if (!container) return;
@@ -133,7 +140,7 @@ const MermaidViewport = forwardRef<MermaidViewportHandle, Props>(function Mermai
   return <div ref={host} className={modal ? `${styles.mermaidViewport} ${styles.mermaidViewportModal}` : styles.mermaidViewport}
     data-zoomed={view.scale > fit + 0.001 ? 'true' : undefined}
     onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
-    <div className={styles.mermaidPan} style={{ transform: `translate3d(${view.x}px, ${view.y}px, 0) scale(${view.scale})` }}
+    <div className={styles.mermaidPan} style={{ transform: `translate(${view.x}px, ${view.y}px)` }}
       dangerouslySetInnerHTML={{ __html: svg }} />
   </div>;
 });

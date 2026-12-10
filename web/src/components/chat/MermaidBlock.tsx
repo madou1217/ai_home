@@ -137,6 +137,7 @@ export const MermaidBlock = memo(function MermaidBlock({ code, variant = 'chat' 
             <button type="button" onClick={() => viewport.current?.zoomOut()} aria-label="缩小" title="缩小"><ZoomOutOutlined /></button>
             <button type="button" onClick={() => viewport.current?.zoomIn()} aria-label="放大" title="放大"><ZoomInOutlined /></button>
             <button type="button" onClick={() => viewport.current?.reset()} aria-label="适应窗口" title="适应窗口"><CompressOutlined /></button>
+            <span className={styles.mermaidDocumentDivider} aria-hidden />
             <button type="button" onClick={onCopy} aria-label="复制图源码" title="复制源码"><CopyOutlined /></button>
             <button type="button" onClick={() => setZoomed(true)} aria-label="全屏查看" title="全屏查看"><ExpandOutlined /></button>
           </span>

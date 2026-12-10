@@ -181,6 +181,10 @@ function BlockEditor({ range, label }: { range: SourceRange; label: string }) {
   }, [range.start, range.end]);
   if (!open) return null;
   return <div className={styles.blockEditor} onKeyDown={(event) => { if (event.key === 'Escape') setOpen(false); }}>
+    <div className={styles.blockEditorBar}>
+      <span>编辑源码</span>
+      <button type="button" onClick={() => setOpen(false)}>完成</button>
+    </div>
     <SourceEditor autoFocus range={range} label={label} />
   </div>;
 }

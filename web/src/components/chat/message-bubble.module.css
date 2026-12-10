@@ -1780,7 +1780,8 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--md-accent, #29644f) 14%, transparent);
 }
 
-.mermaidDocumentActions { display: inline-flex; gap: 2px; }
+.mermaidDocumentActions { display: inline-flex; align-items: center; gap: 2px; }
+.mermaidDocumentDivider { width: 1px; height: 14px; margin: 0 3px; background: var(--md-line, #d8ddd6); }
 
 .mermaidDocumentActions button {
   display: grid;
@@ -1793,6 +1794,8 @@
   color: var(--md-muted, #5c695f);
   background: transparent;
   cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
   transition: background .12s ease, color .12s ease;
 }
 
@@ -1812,8 +1815,8 @@
 
 .mermaidViewport[data-zoomed='true'] { cursor: grabbing; }
 .mermaidViewportModal { height: 70vh; }
-.mermaidPan { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; }
-.mermaidPan svg { display: block; max-width: none; height: auto; }
+.mermaidPan { position: absolute; top: 0; left: 0; }
+.mermaidPan svg { display: block; max-width: none; height: auto; text-rendering: geometricPrecision; shape-rendering: geometricPrecision; }
 
 .mermaidCanvasZoomed {
   max-height: 78vh;

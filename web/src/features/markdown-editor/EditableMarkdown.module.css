@@ -281,6 +281,9 @@
 .blockAction[data-danger]:hover, .blockAction[data-danger]:focus-visible { color: #b83d34; background: color-mix(in srgb, #b83d34 12%, transparent); }
 .blockAction[data-close] { color: var(--md-muted); }
 .blockEditor { margin-top: 6px; animation: blockEditorIn .2s cubic-bezier(.22,.78,.22,1); }
+.blockEditorBar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; color: var(--md-muted); font: 11px/1.5 var(--md-font-ui, sans-serif); }
+.blockEditorBar button { padding: 2px 9px; border: 1px solid var(--md-line); border-radius: 6px; background: var(--md-raised); color: var(--md-accent); font: 11px/1.4 var(--md-font-ui, sans-serif); cursor: pointer; transition: background .12s ease, border-color .12s ease; }
+.blockEditorBar button:hover { background: var(--md-accent-soft); border-color: var(--md-accent); }
 @keyframes blockEditorIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 .linkPopover { max-width: min(330px, calc(100vw - 24px)); }
 .linkPopover :global(.ant-popover-inner) {

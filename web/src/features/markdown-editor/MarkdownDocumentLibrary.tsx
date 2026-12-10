@@ -114,13 +114,13 @@ export default function MarkdownDocumentLibrary({ workspace, active, create, ope
         <button type="button" className={styles.groupHeader} aria-expanded={!collapsed.has(group.folder)}
           onClick={() => toggle(group.folder)} title={group.folder || '文档库'}>
           <span className={styles.chevron} data-open={!collapsed.has(group.folder)} aria-hidden="true">
-            <svg viewBox="0 0 12 12" width="10" height="10" fill="none">
-              <path d="M4.5 2.5 8 6l-3.5 3.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            <svg viewBox="0 0 12 12" width="11" height="11" fill="none">
+              <path d="M4.5 2.5 8 6l-3.5 3.5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </span>
           <FolderOutlined />
-          <span>{group.label}</span>
-          <small className={styles.groupCount}>{group.rows.length}</small>
+          <span className={styles.groupLabel}>{group.label}</span>
+          <b className={styles.groupCount}>{group.rows.length}</b>
         </button>
         <div className={styles.groupBody} data-open={!collapsed.has(group.folder)}>
           <div className={styles.groupBodyInner}>

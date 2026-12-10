@@ -142,7 +142,7 @@ func OpenSyncPayload(key []byte, item SealedSyncItem) (SyncPayload, error) {
 	}
 	nonce := raw[:syncNonceBytes]
 	ciphertext := raw[syncNonceBytes:]
-	plaintext, err := gcm.Open(nil, nonce, ciphertext, []byte(shaHex))
+	plaintext, err := gcm.Open(ciphertext[:0], nonce, ciphertext, []byte(shaHex))
 	if err != nil {
 		return SyncPayload{}, ErrSyncDecryptFailed
 	}
@@ -323,7 +323,10 @@ func VerifyAndDecodePayload(expectedSHA string, payload SyncPayload, syncedAtMs 
 			return clipboard.IngestInput{}, clipboard.ErrItemTooLarge
 		}
 		if sha256HexBytes(data) != want {
-			return clipboard.IngestInput{}, ErrSyncSHAMismatch
+			canonicalSHA, err := clipboard.CanonicalImageSHA(data)
+			if err != nil || canonicalSHA != want {
+				return clipboard.IngestInput{}, ErrSyncSHAMismatch
+			}
 		}
 		input.Data = data
 	default:
@@ -403,7 +406,7 @@ func VerifyMetadata(expectedSHA string, payload SyncPayload, syncedAtMs int64, r
 func buildFileArchive(files []string) ([]byte, error) {
 	var buffer bytes.Buffer
 	writer := zip.NewWriter(&buffer)
-	var total int64
+	var total, copiedTotal int64
 	for _, raw := range files {
 		path := strings.TrimSpace(raw)
 		if path == "" || clipboard.IsIgnoredClipboardFile(path) {
@@ -425,14 +428,22 @@ func buildFileArchive(files []string) ([]byte, error) {
 			_ = writer.Close()
 			return nil, err
 		}
-		data, err := os.ReadFile(path)
+		file, err := os.Open(path)
 		if err != nil {
 			continue
 		}
-		if _, err := entry.Write(data); err != nil {
+		limit := min(int64(16*1024*1024), 32*1024*1024-copiedTotal)
+		copied, copyErr := io.Copy(entry, io.LimitReader(file, limit+1))
+		_ = file.Close()
+		if copyErr != nil {
 			_ = writer.Close()
-			return nil, err
+			return nil, copyErr
 		}
+		if copied > limit {
+			_ = writer.Close()
+			return nil, clipboard.ErrItemTooLarge
+		}
+		copiedTotal += copied
 	}
 	if err := writer.Close(); err != nil {
 		return nil, err

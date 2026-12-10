@@ -126,7 +126,8 @@ func OpenTransferChunk(key []byte, meta TransferChunk, sealed string) ([]byte, e
 	if len(raw) < 12+gcm.Overhead() {
 		return nil, ErrSyncDecryptFailed
 	}
-	data, err := gcm.Open(nil, raw[:12], raw[12:], meta.aad())
+	ciphertext := raw[12:]
+	data, err := gcm.Open(ciphertext[:0], raw[:12], ciphertext, meta.aad())
 	if err != nil {
 		return nil, ErrSyncDecryptFailed
 	}

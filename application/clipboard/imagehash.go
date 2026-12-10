@@ -9,6 +9,18 @@ import (
 	"image/color"
 )
 
+// CanonicalImageSHA returns the pixel identity used by persisted clipboard images.
+func CanonicalImageSHA(data []byte) (string, error) {
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return "", err
+	}
+	if config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > MaxImagePixels {
+		return "", ErrItemTooLarge
+	}
+	return canonicalImageSHA(data)
+}
+
 // canonicalImageSHA hashes the visible RGB pixels plus dimensions instead of
 // the encoded file bytes. Windows clipboard providers can alternate PNG alpha
 // representations for the same screenshot; hashing raw bytes then creates a

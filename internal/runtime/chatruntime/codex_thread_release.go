@@ -11,10 +11,8 @@ import (
 const codexThreadReleaseTimeout = 12 * time.Second
 
 type codexThreadRelease struct {
-	done     chan struct{}
-	closed   chan struct{}
-	observed bool
-	err      error
+	done chan struct{}
+	err  error
 }
 
 // ReleaseThread 仅释放空闲线程；活跃绑定必须先明确结束，不能静默中止进行中的 turn。
@@ -66,11 +64,11 @@ func (c *CodexAppServerClient) releaseThread(ctx context.Context, threadID strin
 			c.mu.Unlock()
 			return NewError("codex_thread_releases_full", http.StatusTooManyRequests, nil)
 		}
-		release = &codexThreadRelease{done: make(chan struct{}), closed: make(chan struct{})}
+		release = &codexThreadRelease{done: make(chan struct{})}
 		c.releases[id] = release
-		cmd, disconnected := c.cmd, c.connectionDone
+		cmd := c.cmd
 		// 一个活动线程最多一个有限时释放任务；调用方取消不取消其他释放等待者。
-		go c.completeThreadRelease(cmd, disconnected, id, release)
+		go c.completeThreadRelease(cmd, id, release)
 	}
 	c.mu.Unlock()
 	select {
@@ -81,21 +79,16 @@ func (c *CodexAppServerClient) releaseThread(ctx context.Context, threadID strin
 	}
 }
 
-func (c *CodexAppServerClient) completeThreadRelease(cmd *exec.Cmd, disconnected <-chan struct{}, id string, release *codexThreadRelease) {
+func (c *CodexAppServerClient) completeThreadRelease(cmd *exec.Cmd, id string, release *codexThreadRelease) {
 	ctx, cancel := context.WithTimeout(context.Background(), codexThreadReleaseTimeout)
 	defer cancel()
 	response, err := c.requestConnected(ctx, cmd, "thread/unsubscribe", map[string]any{"threadId": id})
 	if err == nil {
 		switch asString(response["status"]) {
-		case "notLoaded", "notSubscribed":
-		case "unsubscribed":
-			select {
-			case <-release.closed:
-			case <-disconnected:
-				err = NewError("codex_app_server_disconnected", http.StatusBadGateway, nil)
-			case <-ctx.Done():
-				err = ctx.Err()
-			}
+		case "notLoaded", "notSubscribed", "unsubscribed":
+			// The ACK releases this connection's subscription. The server unloads
+			// the thread after its idle delay and may serve other subscribers first.
+			// Older servers may emit thread/closed immediately after the same ACK.
 		default:
 			err = NewError("codex_thread_release_invalid_response", http.StatusBadGateway, nil)
 		}
@@ -119,13 +112,6 @@ func (c *CodexAppServerClient) completeThreadRelease(cmd *exec.Cmd, disconnected
 	}
 	if idle != nil {
 		idle()
-	}
-}
-
-func (c *CodexAppServerClient) observeThreadClosedLocked(threadID string) {
-	if release := c.releases[threadID]; release != nil && !release.observed {
-		release.observed = true
-		close(release.closed)
 	}
 }
 

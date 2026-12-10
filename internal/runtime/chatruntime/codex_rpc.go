@@ -123,7 +123,6 @@ type CodexAppServerClient struct {
 	recovery       *codexReconnectFlight
 	dispatch       *codexRPCDispatch
 	dispatchers    int
-	connectionDone chan struct{}
 	releases       map[string]*codexThreadRelease
 	onIdle         func()
 	closed         bool

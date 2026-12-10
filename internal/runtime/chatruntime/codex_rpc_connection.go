@@ -145,7 +145,6 @@ func (c *CodexAppServerClient) connect(ctx context.Context) error {
 	c.stdout, c.stderr = stdout, stderr
 	c.dispatch = dispatcher
 	c.dispatchers++
-	c.connectionDone = make(chan struct{})
 	c.connected, c.ready = true, false
 	for _, binding := range c.bindings {
 		binding.cmd = cmd
@@ -197,10 +196,6 @@ func (c *CodexAppServerClient) disconnectConnection(expected *exec.Cmd, reason e
 	c.cmd, c.stdin, c.waitDone, c.dispatch = nil, nil, nil, nil
 	c.stdout, c.stderr = nil, nil
 	c.connected, c.ready = false, false
-	if c.connectionDone != nil {
-		close(c.connectionDone)
-		c.connectionDone = nil
-	}
 	pending := c.pending
 	c.pending = make(map[string]chan codexRPCResult)
 	bindings := make(map[string]*codexTurnRegistration, len(c.bindings))

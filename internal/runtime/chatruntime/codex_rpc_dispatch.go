@@ -253,9 +253,6 @@ func (c *CodexAppServerClient) dispatchLine(cmd *exec.Cmd, dispatcher *codexRPCD
 		c.mu.Unlock()
 		return nil
 	}
-	if method == "thread/closed" {
-		c.observeThreadClosedLocked(threadID)
-	}
 	registration := c.bindings[threadID]
 	if threadID == "" && len(c.bindings) == 1 {
 		for _, binding := range c.bindings {

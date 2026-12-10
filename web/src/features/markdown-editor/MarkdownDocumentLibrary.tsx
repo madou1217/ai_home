@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Dropdown, message } from 'antd';
 import {
-  DownOutlined, FileAddOutlined, FileMarkdownOutlined, FolderOpenOutlined, FolderOutlined,
-  HistoryOutlined, LinkOutlined, RightOutlined, SearchOutlined,
+  CopyOutlined, FileAddOutlined, FileMarkdownOutlined, FolderOpenOutlined, FolderOutlined,
+  HistoryOutlined, LinkOutlined, SearchOutlined,
 } from '@ant-design/icons';
 import { writeClipboardText } from '@/utils/clipboard';
 import { listHistory, listLibrary, subscribeLibrary, type HistoryEntry, type LibraryItem } from './markdown-library';
@@ -17,10 +17,15 @@ function folderOf(path: string) {
   return parts.join('/') || '/';
 }
 
-function folderLabel(folder: string) {
+function folderName(folder: string) {
   if (!folder) return '文档库';
+  if (folder === '/') return '根目录';
   const parts = folder.split('/').filter(Boolean);
-  return parts.length <= 2 ? parts.join(' / ') : '… / ' + parts.slice(-2).join(' / ');
+  return parts[parts.length - 1] || '文档库';
+}
+
+function folderHint(folder: string) {
+  return folder.split('/').filter(Boolean).slice(-2).join(' · ');
 }
 
 export default function MarkdownDocumentLibrary({ workspace, active, create, open, select, openPath, busy }: {
@@ -62,9 +67,17 @@ export default function MarkdownDocumentLibrary({ workspace, active, create, ope
       const rows = map.get(folder);
       if (rows) rows.push(row); else map.set(folder, [row]);
     }
-    return [...map.entries()]
-      .map(([folder, rows]) => ({ folder, label: folderLabel(folder), rows, updated: Math.max(...rows.map((row) => row.updatedAt)) }))
-      .sort((a, b) => b.updated - a.updated);
+    const raw = [...map.entries()]
+      .map(([folder, rows]) => ({ folder, rows, updated: Math.max(...rows.map((row) => row.updatedAt)) }));
+    const names = new Map<string, number>();
+    for (const group of raw) {
+      const name = folderName(group.folder);
+      names.set(name, (names.get(name) || 0) + 1);
+    }
+    return raw.map((group) => {
+      const name = folderName(group.folder);
+      return { ...group, label: (names.get(name) || 0) > 1 ? folderHint(group.folder) : name };
+    }).sort((a, b) => b.updated - a.updated);
   }, [result.rows]);
 
   const toggle = (folder: string) => setCollapsed((current) => {
@@ -80,7 +93,7 @@ export default function MarkdownDocumentLibrary({ workspace, active, create, ope
   };
 
   const menu = (path: string) => ({
-    items: [{ key: 'copy', label: '复制路径', disabled: !path }],
+    items: [{ key: 'copy', label: '复制路径', icon: <CopyOutlined />, disabled: !path }],
     onClick: ({ key }: { key: string }) => { if (key === 'copy') void copyPath(path); }
   });
 
@@ -100,25 +113,33 @@ export default function MarkdownDocumentLibrary({ workspace, active, create, ope
       {view === 'library' ? groups.map((group) => <div key={group.folder || 'library'} className={styles.group}>
         <button type="button" className={styles.groupHeader} aria-expanded={!collapsed.has(group.folder)}
           onClick={() => toggle(group.folder)} title={group.folder || '文档库'}>
-          {collapsed.has(group.folder) ? <RightOutlined /> : <DownOutlined />}
+          <span className={styles.chevron} data-open={!collapsed.has(group.folder)} aria-hidden="true">
+            <svg viewBox="0 0 12 12" width="10" height="10" fill="none">
+              <path d="M4.5 2.5 8 6l-3.5 3.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </span>
           <FolderOutlined />
           <span>{group.label}</span>
-          <small>{group.rows.length}</small>
+          <small className={styles.groupCount}>{group.rows.length}</small>
         </button>
-        {!collapsed.has(group.folder) && <div className={styles.groupRows}>
-          {group.rows.map((row) => <Dropdown key={row.key} trigger={['contextMenu']} menu={menu(row.path)}>
-            <button type="button" aria-current={row.key === active ? 'page' : undefined}
-              title={row.path || row.name} aria-label={row.name} disabled={busy} onClick={() => select(row.key)}>
-              {row.aliasOf ? <LinkOutlined /> : <FileMarkdownOutlined />}
-              <span>{row.name}</span>
-            </button>
-          </Dropdown>)}
-        </div>}
-      </div>) : history.map((entry) => <Dropdown key={entry.path} trigger={['contextMenu']} menu={menu(entry.path)}>
+        <div className={styles.groupBody} data-open={!collapsed.has(group.folder)}>
+          <div className={styles.groupBodyInner}>
+            <div className={styles.groupRows}>
+              {group.rows.map((row) => <Dropdown key={row.key} trigger={['contextMenu']} menu={menu(row.path)} overlayClassName={styles.contextMenu}>
+                <button type="button" aria-current={row.key === active ? 'page' : undefined}
+                  title={row.path || row.name} aria-label={row.name} disabled={busy} onClick={() => select(row.key)}>
+                  {row.aliasOf ? <LinkOutlined /> : <FileMarkdownOutlined />}
+                  <span>{row.name}</span>
+                </button>
+              </Dropdown>)}
+            </div>
+          </div>
+        </div>
+      </div>) : history.map((entry) => <Dropdown key={entry.path} trigger={['contextMenu']} menu={menu(entry.path)} overlayClassName={styles.contextMenu}>
         <div className={styles.historyRow}>
           <button type="button" className={styles.historyOpen} title={entry.path} disabled={busy} onClick={() => openPath(entry.path)}>
             <FileMarkdownOutlined />
-            <span className={styles.historyText}><span>{entry.name}</span><small>{folderLabel(folderOf(entry.path))}</small></span>
+            <span className={styles.historyText}><span>{entry.name}</span><small>{folderName(folderOf(entry.path))}</small></span>
           </button>
           <SmartTime className={styles.historyTime} value={entry.openedAt} />
         </div>

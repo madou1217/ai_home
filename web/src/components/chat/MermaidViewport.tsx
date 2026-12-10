@@ -61,6 +61,35 @@ const MermaidViewport = forwardRef<MermaidViewportHandle, Props>(function Mermai
     return () => observer.disconnect();
   }, [measure]);
 
+  // 滚轮以指针为中心缩放；阻止页面在图上滚动，图外仍可正常滚动文档。
+  useEffect(() => {
+    const container = host.current;
+    if (!container) return;
+    const wheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const rect = container.getBoundingClientRect();
+      const px = event.clientX - rect.left;
+      const py = event.clientY - rect.top;
+      const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1;
+      setView(current => {
+        const next = Math.min(Math.max(current.scale * factor, fit), fit * MAX_ZOOM);
+        if (Math.abs(next - current.scale) < 0.0005) return current;
+        const ratio = next / current.scale;
+        const contentWidth = natural.current.width * next;
+        const contentHeight = natural.current.height * next;
+        const x = px - (px - current.x) * ratio;
+        const y = py - (py - current.y) * ratio;
+        return {
+          scale: next,
+          x: Math.min(Math.max(x, 40 - contentWidth), rect.width - 40),
+          y: Math.min(Math.max(y, 40 - contentHeight), rect.height - 40)
+        };
+      });
+    };
+    container.addEventListener('wheel', wheel, { passive: false });
+    return () => container.removeEventListener('wheel', wheel);
+  }, [fit]);
+
   const applyZoom = useCallback((factor: number) => {
     const rect = host.current?.getBoundingClientRect();
     if (!rect) return;

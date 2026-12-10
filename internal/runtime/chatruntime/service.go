@@ -133,9 +133,11 @@ type Service struct {
 	cliInteractions      *CLIInteractionCoordinator
 	eventRetentionLimit  int
 
-	composerMu    sync.Mutex
-	composerCache map[string]composerCacheEntry
-	composerTasks map[string]*composerFlight
+	composerMu     sync.Mutex
+	composerCache  map[string]composerCacheEntry
+	composerTasks  map[string]*composerFlight
+	composerTimer  *time.Timer
+	composerClosed bool
 
 	prewarmCtx    context.Context
 	prewarmCancel context.CancelFunc
@@ -952,8 +954,11 @@ func (s *Service) ReadComposerCatalog(ctx context.Context, sessionID string) (ma
 	}()
 
 	s.composerMu.Lock()
-	if err == nil {
+	if err == nil && !s.composerClosed && s.composerTasks[sessionID] == flight {
 		s.composerCache[sessionID] = composerCacheEntry{updatedAt: time.Now(), value: val}
+		if s.composerTimer == nil {
+			s.composerTimer = time.AfterFunc(composerCatalogCacheTTL, s.expireComposerCatalogs)
+		}
 	}
 	if s.composerTasks[sessionID] == flight {
 		delete(s.composerTasks, sessionID)
@@ -1066,6 +1071,11 @@ func (s *Service) Close() error {
 	}
 	s.closeRunsControl()
 	s.composerMu.Lock()
+	s.composerClosed = true
+	if s.composerTimer != nil {
+		s.composerTimer.Stop()
+		s.composerTimer = nil
+	}
 	s.composerCache = map[string]composerCacheEntry{}
 	s.composerTasks = map[string]*composerFlight{}
 	s.composerMu.Unlock()

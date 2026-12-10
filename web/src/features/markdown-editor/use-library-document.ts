@@ -18,12 +18,12 @@ export function useLibraryDocument(scope: string, fork: (row: LibraryDocument) =
     localStorage.setItem(recentDocumentKey(session.workspace), session.key);
     remembered.current = identity;
   }, []);
-  const begin = useCallback((existing?: LibraryDocument, workspace = existing ? existing.workspace || defaultWorkspace : scopeRef.current) => {
+  const begin = useCallback((existing?: LibraryDocument, workspace = existing ? existing.workspace || defaultWorkspace : scopeRef.current, external = existing?.external ?? false) => {
     const session = new LibrarySession(existing, (row) => {
       if (active.current !== session) return;
       setKey(row.key);
       forkRef.current(row);
-    }, workspace);
+    }, workspace, external);
     active.current = session;
     revision.current++;
     setKey(session.key);

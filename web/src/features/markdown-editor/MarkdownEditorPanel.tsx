@@ -4,7 +4,7 @@ import {
   FileMarkdownOutlined, FolderOpenOutlined, FolderOutlined, FullscreenExitOutlined, FullscreenOutlined,
   LoadingOutlined, MenuOutlined, SaveOutlined,
 } from '@ant-design/icons';
-import { message } from 'antd';
+import { message, Modal } from 'antd';
 import type { MarkdownLayout } from './markdown-layout';
 import { commandKey, FormattingBar, IconButton, ModeSwitch, PathDialog, SidebarToggle, SplitHandle } from './MarkdownWorkbenchControls';
 import { fsAPI, parseFileRequestError, type FileRequestError, type FileTrustScope } from '@/services/api';
@@ -28,7 +28,7 @@ import { useTaskRequirementSync } from './use-task-requirement-sync';
 import type { TaskRequirementIntent } from './MarkdownTaskDetail';
 import MarkdownDocumentLibrary from './MarkdownDocumentLibrary';
 import MarkdownSaveAsDialog from './MarkdownSaveAsDialog';
-import { createLibraryDraft, findLibraryPath, listLibrary, migrateLibrary, moveLibraryDocument, readLibrary, recordHistory, storeLibraryAlias, type LibraryDocument, type LibraryDraft } from './markdown-library';
+import { createLibraryDraft, deleteLibrary, findLibraryPath, forgetHistory, listLibrary, migrateLibrary, moveLibraryDocument, readLibrary, recordHistory, storeLibraryAlias, type LibraryDocument, type LibraryDraft } from './markdown-library';
 import SmartTime from './SmartTime';
 import MarkdownWorkspacePicker from './MarkdownWorkspacePicker';
 import { activeWorkspace, defaultWorkspace, recentDocumentKey, rememberWorkspace } from './markdown-workspaces';
@@ -124,8 +124,9 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
   const dirty = baseline.inherited || content !== baseline.text || meta.name !== baseline.name;
   const accept = useCallback((draft: LibraryDraft, id = '', row?: LibraryDocument, issue = '') => {
     const target = row ? row.workspace || defaultWorkspace : scope.current;
+    const external = row ? !!row.external : Boolean(draft.documentPath);
     activate(target);
-    library.begin(row, target);
+    library.begin(row, target, external);
     reset(draft.content);
     const savedAt = draft.savedAt ? Date.parse(draft.savedAt) : undefined;
     setMeta({
@@ -156,7 +157,10 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
       createdAt: doc.createdAt ?? current.createdAt,
       modifiedAt: doc.modifiedAt ?? current.modifiedAt
     }));
-    if (doc.path) void recordHistory(doc.path, doc.name).catch(() => {});
+    if (doc.path) {
+      if (row ? row.external : true) void recordHistory(doc.path, doc.name).catch(() => {});
+      else void forgetHistory(doc.path).catch(() => {});
+    }
   }, [accept]);
   const acceptNative = useCallback(async (doc: DesktopMarkdownDocument) => {
     const match = doc.libraryKey || (doc.path && (await findLibraryPath(doc.path))?.key);
@@ -303,7 +307,10 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
         if (as && meta.path && doc.path !== meta.path && !doc.linkedPath) library.begin();
         next = { name: doc.name, path: doc.path, id: doc.id, savedAt, createdAt: doc.createdAt ?? meta.createdAt, modifiedAt: doc.modifiedAt ?? meta.modifiedAt };
         setPathInput(next.path);
-        if (doc.path) void recordHistory(doc.path, doc.name).catch(() => {});
+        if (doc.path) {
+          if (library.active.current?.external) void recordHistory(doc.path, doc.name).catch(() => {});
+          else void forgetHistory(doc.path).catch(() => {});
+        }
         if (doc.linkedPath) {
           if (library.active.current) await storeLibraryAlias(doc.linkedPath, library.active.current.key);
           message.success('已创建共享文件链接：' + doc.linkedPath);
@@ -358,7 +365,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
           if (ticket === loading.current) {
             accept(row?.draft.dirty ? row.draft : draft, '', row);
             selectSurface('document');
-            if (draft.documentPath) void recordHistory(draft.documentPath, draft.fileName).catch(() => {});
+            if (draft.documentPath && !row) void recordHistory(draft.documentPath, draft.fileName).catch(() => {});
           }
         }
       }
@@ -408,6 +415,23 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
     selectSurface('document');
     await library.write(draft);
   });
+  const removeDocument = (key: string) => {
+    void (async () => {
+      const row = await readLibrary(key);
+      if (!row) return;
+      Modal.confirm({
+        title: '从文档库移除',
+        content: `「${row.name}」将从文档库移除，磁盘文件不会被删除。`,
+        okText: '移除',
+        okButtonProps: { danger: true },
+        cancelText: '取消',
+        onOk: async () => {
+          if (key === library.active.current?.key) await newDoc();
+          await deleteLibrary(key);
+        }
+      });
+    })();
+  };
   const selectDocument = (key: string) => {
     if (key === library.active.current?.key) { selectSurface('document'); return; }
     void switchDocument(async () => {
@@ -606,8 +630,8 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
         select={switchWorkspace} move={id => switchWorkspace(id, true)} />}
       surfaces={<MarkdownSurfaceSwitch value={surface} select={selectSurface} />}
       library={<>
-        <MarkdownDocumentLibrary key={workspace} workspace={workspace} active={library.key} create={() => void newDoc()} open={browse}
-          select={selectDocument} openPath={(path) => void openHistoryPath(path)} busy={switching || saving} />
+        <MarkdownDocumentLibrary key={workspace} workspace={workspace} active={library.key} activePath={meta.path} create={() => void newDoc()} open={browse}
+          select={selectDocument} openPath={(path) => void openHistoryPath(path)} remove={removeDocument} busy={switching || saving} />
         {surface === 'document' && <MarkdownExamples create={newDoc} />}
         {releaseControl && <div className={styles.about}>{releaseControl}</div>}
       </>}>

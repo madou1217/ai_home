@@ -35,6 +35,7 @@ type LocalHostInfo struct {
 	SupportsVirtualVDD bool   `json:"supportsVirtualDisplay"`
 	ClientApp          string `json:"clientApp,omitempty"` // "moonlight" | ""
 	ClientInstalled    bool   `json:"clientInstalled"`
+	ClientRunning      bool   `json:"clientRunning"`
 	ClientExecutable   string `json:"clientExecutable,omitempty"`
 }
 
@@ -75,6 +76,7 @@ func InspectLocalWithBridge(ctx context.Context, bridgeActive bool) LocalHostInf
 		info.ClientApp = "moonlight"
 		info.ClientInstalled = true
 		info.ClientExecutable = exe
+		info.ClientRunning = isLocalMoonlightRunning()
 	}
 
 	if !bridgeActive {
@@ -541,4 +543,53 @@ func LaunchLocalMoonlight(hostAddr, appName string) error {
 	}
 	cmd := exec.Command(exe, args...)
 	return cmd.Start()
+}
+
+func isLocalMoonlightRunning() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
+	defer cancel()
+	switch runtime.GOOS {
+	case "darwin":
+		return exec.CommandContext(ctx, "/usr/bin/pgrep", "-x", "Moonlight").Run() == nil
+	case "windows":
+		out, err := exec.CommandContext(ctx, "tasklist", "/FI", "IMAGENAME eq Moonlight.exe", "/NH").Output()
+		return err == nil && strings.Contains(strings.ToLower(string(out)), "moonlight.exe")
+	default:
+		if exec.CommandContext(ctx, "pgrep", "-x", "moonlight").Run() == nil {
+			return true
+		}
+		return exec.CommandContext(ctx, "pgrep", "-x", "moonlight-qt").Run() == nil
+	}
+}
+
+// StopLocalMoonlight cleanly closes any running local Moonlight client instance.
+func StopLocalMoonlight(ctx context.Context) error {
+	if !isLocalMoonlightRunning() {
+		return nil
+	}
+	stopCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	switch runtime.GOOS {
+	case "darwin":
+		_ = exec.CommandContext(stopCtx, "/usr/bin/osascript", "-e", `tell application "Moonlight" to quit`).Run()
+		for i := 0; i < 10; i++ {
+			if !isLocalMoonlightRunning() {
+				return nil
+			}
+			time.Sleep(120 * time.Millisecond)
+		}
+		_ = exec.CommandContext(stopCtx, "/usr/bin/pkill", "-x", "Moonlight").Run()
+		time.Sleep(150 * time.Millisecond)
+		if isLocalMoonlightRunning() {
+			_ = exec.CommandContext(stopCtx, "/usr/bin/pkill", "-9", "-x", "Moonlight").Run()
+		}
+		return nil
+	case "windows":
+		_ = exec.CommandContext(stopCtx, "taskkill", "/IM", "Moonlight.exe", "/T", "/F").Run()
+		return nil
+	default:
+		_ = exec.CommandContext(stopCtx, "pkill", "-x", "moonlight").Run()
+		_ = exec.CommandContext(stopCtx, "pkill", "-x", "moonlight-qt").Run()
+		return nil
+	}
 }

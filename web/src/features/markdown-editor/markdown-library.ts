@@ -8,6 +8,7 @@ export interface LibraryItem {
   key: string;
   name: string;
   path: string;
+  external?: boolean;
   createdAt?: number;
   updatedAt: number;
   revision: number;
@@ -97,7 +98,7 @@ export async function listLibrary(limit: number, query = '', workspace = default
       const cursor = request.result;
       if (!cursor) { resolve({ rows, more: false }); return; }
       const row: LibraryItem = cursor.value;
-      if ((row.workspace || defaultWorkspace) === workspace && (!needle || (row.name + '\n' + row.path).toLocaleLowerCase().includes(needle))) {
+      if (!row.external && (row.workspace || defaultWorkspace) === workspace && (!needle || (row.name + '\n' + row.path).toLocaleLowerCase().includes(needle))) {
         if (rows.length === limit) { resolve({ rows, more: true }); return; }
         rows.push(row);
       }
@@ -122,7 +123,7 @@ export async function moveLibraryDocument(key: string, workspace: string) {
   channel()?.postMessage(key);
   subscribers.forEach((notify) => notify());
 }
-export async function storeLibrary(key: string, revision: number, draft: LibraryDraft, workspace = defaultWorkspace): Promise<LibraryDocument> {
+export async function storeLibrary(key: string, revision: number, draft: LibraryDraft, workspace = defaultWorkspace, external = false): Promise<LibraryDocument> {
   const db = await database();
   const tx = db.transaction(['items', 'bodies'], 'readwrite');
   const done = committed(tx);
@@ -141,7 +142,7 @@ export async function storeLibrary(key: string, revision: number, draft: Library
     draft = { ...draft, fileName: draft.fileName.replace(/\.md$/i, '') + '（冲突副本）.md', documentPath: '', savedAt: '', dirty: true, baseText: '', baseName: '' };
     revision = 0;
   }
-  const row: LibraryItem = { key, workspace: previous?.workspace || workspace, revision: revision + 1, name: draft.fileName, path: draft.documentPath || '', createdAt: previous?.createdAt || Date.now(), updatedAt: Date.now() };
+  const row: LibraryItem = { key, workspace: previous?.workspace || workspace, revision: revision + 1, name: draft.fileName, path: draft.documentPath || '', createdAt: previous?.createdAt || Date.now(), updatedAt: Date.now(), ...(external || previous?.external ? { external: true } : {}) };
   const ids = inlineTaskIds(draft.content);
   if (ids.length || previous?.inlineTaskIds) row.inlineTaskIds = ids;
   items.put(row);
@@ -161,7 +162,7 @@ export class LibrarySession {
   private running?: Promise<void>;
   private flushDelay?: () => void;
   private forkName?: string;
-  constructor(row?: LibraryDocument, private readonly fork?: (row: LibraryDocument) => void, readonly workspace = row?.workspace || defaultWorkspace) {
+  constructor(row?: LibraryDocument, private readonly fork?: (row: LibraryDocument) => void, readonly workspace = row?.workspace || defaultWorkspace, readonly external = row?.external ?? false) {
     this.key = row?.key ?? crypto.randomUUID();
     this.revision = row?.revision ?? 0;
     this.last = row?.draft;
@@ -195,7 +196,7 @@ export class LibrarySession {
       this.pending = undefined;
       this.last = draft;
       let row: LibraryDocument;
-      try { row = await storeLibrary(this.key, this.revision, draft, this.workspace); }
+      try { row = await storeLibrary(this.key, this.revision, draft, this.workspace, this.external); }
       catch (error) { this.last = undefined; throw error; }
       if (row.key !== this.key) {
         this.forkName = row.name;
@@ -212,6 +213,28 @@ export class LibrarySession {
   private queued(): LibraryDraft | undefined { return this.pending; }
 }
 
+export async function deleteLibrary(key: string) {
+  const db = await database();
+  const tx = db.transaction(['items', 'bodies', 'history'], 'readwrite');
+  const done = committed(tx);
+  const items = tx.objectStore('items');
+  const meta = await result<LibraryItem | undefined>(items.get(key));
+  items.delete(key);
+  tx.objectStore('bodies').delete(key);
+  if (meta?.path) tx.objectStore('history').delete(meta.path);
+  const aliases = items.openCursor();
+  aliases.onsuccess = () => {
+    const cursor = aliases.result;
+    if (!cursor) return;
+    const item: LibraryItem = cursor.value;
+    if (item.aliasOf === key) cursor.delete();
+    cursor.continue();
+  };
+  await done;
+  channel()?.postMessage(key);
+  subscribers.forEach((notify) => notify());
+}
+
 // 打开历史独立于文档库：任何带磁盘路径的文档（包括 aih md /Downloads/xxx.md）都会记录。
 export async function recordHistory(path: string, name: string) {
   if (!path) return;
@@ -219,6 +242,17 @@ export async function recordHistory(path: string, name: string) {
   const tx = db.transaction('history', 'readwrite');
   const done = committed(tx);
   tx.objectStore('history').put({ path, name, openedAt: Date.now() } satisfies HistoryEntry);
+  await done;
+  channel()?.postMessage('history');
+  subscribers.forEach((notify) => notify());
+}
+
+export async function forgetHistory(path: string) {
+  if (!path) return;
+  const db = await database();
+  const tx = db.transaction('history', 'readwrite');
+  const done = committed(tx);
+  tx.objectStore('history').delete(path);
   await done;
   channel()?.postMessage('history');
   subscribers.forEach((notify) => notify());
@@ -238,7 +272,7 @@ export async function listHistory(limit = 40, query = ''): Promise<HistoryEntry[
       const row: HistoryEntry = cursor.value;
       if (!needle || (row.name + '\n' + row.path).toLocaleLowerCase().includes(needle)) {
         if (rows.length === limit) { resolve(rows); return; }
-        rows.push(row);
+        rows.push({ ...row, name: row.name || row.path.split(/[\\/]/).pop() || row.path });
       }
       cursor.continue();
     };

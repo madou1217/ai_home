@@ -178,6 +178,14 @@ func (s *Syncer) sendChunkedTransfer(ctx context.Context, profileID, endpoint, m
 	if lanes > chunkCount {
 		lanes = chunkCount
 	}
+	// Protect residential routers & interactive Remote Desktop traffic from SSH
+	// TCP-over-TCP bufferbloat: when HTTP fallback rides an SSH loopback tunnel,
+	// cap concurrency to 2 and engage adaptive delay-based pacing.
+	sshBacked := allEndpointsLoopbackTunnel(endpoints)
+	if sshBacked && lanes > 2 {
+		lanes = 2
+	}
+	pacer := newAdaptiveTransferPacer(sshBacked)
 	activeKind, _, _ := s.meter.ActiveTransport()
 	if activeKind == "" {
 		activeKind = "server-relay"
@@ -252,7 +260,13 @@ func (s *Syncer) sendChunkedTransfer(ctx context.Context, profileID, endpoint, m
 				if err := s.laneLimiter.Acquire(ctx); err != nil {
 					return
 				}
+				if err := pacer.Wait(ctx); err != nil {
+					s.laneLimiter.Release()
+					return
+				}
+				chunkStarted := time.Now()
 				postErr := s.postTransferChunk(ctx, endpoints[index%len(endpoints)], endpoints, managementKey, meta)
+				pacer.Observe(time.Since(chunkStarted), postErr == nil)
 				s.laneLimiter.Release()
 				if postErr != nil {
 					select {

@@ -1,0 +1,109 @@
+# AIH 进程管理插件
+
+只列出 **aih 自己** 和 **aih 拉起的进程**，再把它们拉起的进程继续展开，用树状图显示层级、PID、CPU、RSS 和运行时长。非 aih 进程只给出计数和少量 `ppid=1` 的疑似遗留候选，不混进 aih 树。
+
+这是一个同时贡献 `command@1` 与 `app.instances` 的 `process` 插件（Python 3），不需要改 AIH 核心，也不新增 Node 实现。
+
+## 安装与启用
+
+```bash
+aih plugin install plugins/process-manager --accept-permissions
+aih plugin enable aih.process-manager --accept-permissions
+```
+
+调用：
+
+```bash
+aih plugin call aih.process-manager.command --value-json '{"action":"tree"}'
+```
+
+`aih plugin call` 输出的是 JSON 信封（`value.text` 里是已经排好版的树）。要直接看树，用下面的独立渲染入口。
+
+## WebUI 入口
+
+插件同时贡献 `app.instances`。安装并启用后，在 WebUI：
+
+**插件与资源 → AIH 能力插件 → `aih · process-manager`（分类：应用管理）→ 功能 → 管理实例**
+
+- 第一行 `aih 进程树 · N 个进程`：点「完整树」，抽屉里显示完整树状图；
+- 每个 aih 根进程一行：CPU/RSS/UP 在「身份」列，点「查看树」只看该根及其后代；
+- 点「详情」显示根进程摘要；
+- 「刷新」重新扫描。
+
+目前是只读视图，不提供 kill/stop，避免误杀当前会话或正在用的 tmux。命令行入口仍可用 `python3 ... tree`。
+
+## 直接渲染（推荐）
+
+插件文件本身同时是可执行 CLI，不经过 `plugin call` 的 JSON 信封：
+
+```bash
+python3 plugins/process-manager/process_manager.py tree
+python3 plugins/process-manager/process_manager.py list
+python3 plugins/process-manager/process_manager.py orphans
+python3 plugins/process-manager/process_manager.py inspect 58659
+```
+
+常用参数：
+
+| 参数 | 说明 |
+|---|---|
+| `--json` | 输出完整结构化结果 |
+| `--no-color` | 关闭 ANSI 颜色（管道输出默认无色） |
+| `--no-orphans` | 树末尾不显示未归属候选 |
+| `--sample-ms 300` | CPU 采样窗口；`0` 表示只用 `ps` 的进程生命周期均值 |
+| `--max-depth 24` | 最大展开深度 |
+| `--max-nodes 400` | 最多渲染节点数 |
+| `--orphan-limit 8` | 未归属候选条数 |
+
+也可以做 git 工作区别名：
+
+```bash
+alias aih-ps='python3 /Users/model/projects/feature/ai_home/plugins/process-manager/process_manager.py'
+aih-ps tree
+```
+
+## 读法
+
+```
+● aih-server            28341    3.2%   160.4 MB     04:04
+  ↑ 由 AI Home 拉起 (pid 28338)
+│  ├─ plugin-host        28345    0.0%    14.0 MB     04:04
+│  └─ sing-box           29766    0.0%    34.1 MB     00:04
+```
+
+- 缩进就是拉起关系：父行是拉起者，子行是它拉起的进程。
+- `CPU` 默认是两次 `ps` 采样之间的瞬时占用；`--sample-ms 0` 时退回 `ps pcpu`（进程生命周期均值）。
+- `RSS` 是常驻内存，单位自动换算；超过 512 MB 会标红。
+- 根节点下面一行 `↑ ...` 是根进程的父进程；`launchd 收养` 表示原父进程已经退出。
+- 树按 RSS 从大到小排子节点，方便先看最重的。
+
+## 未归属候选
+
+树只包含 aih 根及其后代。下面这些进程 `ppid=1`，已经不在任何 aih 父链里，所以单独列出来：
+
+```
+未归属候选（不在 aih 树内，ppid=1）
+  ○ opencode   46955    0.0%    63.3 MB  04-07:24:48
+      /opt/homebrew/lib/node_modules/@opencode/cli/bin/opencode.exe serve --service
+  说明：ppid=1 表示原父进程已退出，当前由 launchd 收养；仅凭进程表无法证明最初是谁启动的。
+```
+
+这条信息只能证明「现在没有 aih 父进程」，不能证明「从来没有被 aih 拉起过」。要追启动者，需要 launchd 日志、终端历史或对应程序的日志。
+
+## 动作
+
+| 动作 | 作用 |
+|---|---|
+| `tree` | aih 树（默认） |
+| `list` | 同一批进程的扁平表 |
+| `orphans` | 只看 `ppid=1` 的疑似遗留 |
+| `inspect <pid>` | 单进程详情、父链、直接子进程 |
+| `describe` | 动作与边界说明 |
+
+## 边界
+
+- **只读**：不发送任何信号，不停止、不重启进程。
+- 不读取环境变量、命令行中的凭据按常见 flag 规则脱敏。
+- 只按进程表（`ps` / Windows CIM）观察；不读 `/proc` 细节，也不做采样持久化。
+- `ppid` 会被 `launchd`/init 收养；父进程退出后就无法再从进程表恢复原始父子关系。
+- 根进程判定基于 aih 的二进制路径、`~/.ai_home` 运行时路径、`aih-tmux-` 和 AI Home 应用路径；不把普通 `.../projects/.../ai_home` 仓库路径误判成 aih 进程。

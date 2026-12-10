@@ -3,7 +3,6 @@ package remotedesktop
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,15 +25,19 @@ type ConnectRequest struct {
 	ProfileName   string
 	Endpoint      string
 	ManagementKey string
+	Mode          MultipathMode
 }
 
-// BridgeStatus summarizes the live client-side remote-desktop tunnel state.
+// BridgeStatus summarizes the live client-side multi-path remote-desktop tunnel state.
 type BridgeStatus struct {
 	State            string         `json:"state"` // disconnected | connecting | connected | error
 	ProfileID        string         `json:"profileId,omitempty"`
 	ProfileName      string         `json:"profileName,omitempty"`
 	SessionID        string         `json:"sessionId,omitempty"`
-	TransportPath    string         `json:"transportPath,omitempty"` // lan-direct | quic-p2p-stun | tailscale-quic
+	TransportPath    string         `json:"transportPath,omitempty"` // quic-p2p-stun | lan-direct | tcp-mux-direct | relay-ws
+	MultipathMode    MultipathMode  `json:"multipathMode"`
+	ActiveLanes      int            `json:"activeLanes"`
+	Lanes            []LaneSnapshot `json:"lanes,omitempty"`
 	RemotePeerAddr   string         `json:"remotePeerAddr,omitempty"`
 	LocalEndpoint    string         `json:"localEndpoint"`
 	TCPPorts         []uint16       `json:"tcpPorts"`
@@ -50,32 +54,35 @@ type BridgeStatus struct {
 	RemoteHostInfo   *LocalHostInfo `json:"remoteHostInfo,omitempty"`
 }
 
-// ClientBridge manages a local loopback Moonlight bridge (`127.0.0.1:47984..48010`)
-// connected to a remote host over a pinned QUIC Stream + RFC 9221 Datagram channel.
+// ClientBridge manages local loopback Moonlight & Apollo listeners (`127.0.0.1` + `[::1]`)
+// bonded over multiple parallel QUIC P2P, Direct TCP-MUX, and BGP Cloud Relay lanes.
 type ClientBridge struct {
+	homeDir string
 	mu      sync.Mutex
 	session *clientSession
 	lastErr string
 }
 
-// NewClientBridge initializes an idle client bridge.
-func NewClientBridge() *ClientBridge {
-	return &ClientBridge{}
+// NewClientBridge initializes an idle multi-path client bridge.
+func NewClientBridge(homeDir string) *ClientBridge {
+	return &ClientBridge{homeDir: homeDir}
 }
 
-// Status returns the current client bridge snapshot.
+// Status returns the current client bridge snapshot including live per-lane metrics.
 func (b *ClientBridge) Status() BridgeStatus {
 	b.mu.Lock()
 	sess := b.session
 	lastErr := b.lastErr
 	b.mu.Unlock()
 	if sess == nil {
+		cfg := LoadMultipathConfig(b.homeDir)
 		state := "disconnected"
 		if lastErr != "" {
 			state = "error"
 		}
 		return BridgeStatus{
 			State:         state,
+			MultipathMode: cfg.Mode,
 			LocalEndpoint: "127.0.0.1",
 			TCPPorts:      DefaultTCPPorts,
 			UDPPorts:      DefaultUDPPorts,
@@ -83,6 +90,23 @@ func (b *ClientBridge) Status() BridgeStatus {
 		}
 	}
 	return sess.status()
+}
+
+// SetMultipathMode switches the active bonding policy live (and persists it).
+func (b *ClientBridge) SetMultipathMode(ctx context.Context, mode MultipathMode) MultipathMode {
+	norm := NormalizeMultipathMode(string(mode))
+	cfg := LoadMultipathConfig(b.homeDir)
+	cfg.Mode = norm
+	_ = SaveMultipathConfig(b.homeDir, cfg)
+
+	b.mu.Lock()
+	sess := b.session
+	b.mu.Unlock()
+	if sess != nil {
+		sess.sched.SetMode(norm)
+		go sess.sched.BroadcastMode(ctx, norm)
+	}
+	return norm
 }
 
 // Disconnect closes any active remote-desktop bridge cleanly.
@@ -97,97 +121,218 @@ func (b *ClientBridge) Disconnect() {
 	}
 }
 
-// Connect establishes a STUN-punched QUIC Stream + Datagram bridge to the target
-// server and binds local 127.0.0.1 Moonlight ports.
+// Connect establishes a multi-path bonded bridge to the target server:
+//   - N parallel STUN-punched QUIC P2P UDP sockets (bypasses single-flow ISP shaping)
+//   - Direct Management TCP-MUX WebSocket lane (immune to UDP throttling / NAT expiry)
+//   - Enabled BGP Cloud Relay lanes (e.g. Aliyun 39.104.59.31 TLS-443 x N)
 func (b *ClientBridge) Connect(ctx context.Context, req ConnectRequest) (BridgeStatus, error) {
 	if strings.TrimSpace(req.Endpoint) == "" || strings.TrimSpace(req.ManagementKey) == "" {
 		return b.Status(), errors.New("target_server_profile_incomplete")
 	}
 	b.Disconnect()
 
-	ps, err := openPunchSocket(ctx)
-	if err != nil {
-		b.setLastError(err.Error())
-		return b.Status(), err
+	mpCfg := LoadMultipathConfig(b.homeDir)
+	mode := mpCfg.Mode
+	if req.Mode != "" {
+		mode = NormalizeMultipathMode(string(req.Mode))
+	}
+	quicCount := mpCfg.QUICP2PLanes
+	if quicCount < 1 {
+		quicCount = 2
+	}
+
+	// Open N independent STUN-punched UDP sockets concurrently (~1 RTT total).
+	punchSockets := make([]*punchSocket, quicCount)
+	var psWG sync.WaitGroup
+	for i := 0; i < quicCount; i++ {
+		psWG.Add(1)
+		go func(idx int) {
+			defer psWG.Done()
+			if ps, err := openPunchSocket(ctx); err == nil {
+				punchSockets[idx] = ps
+			}
+		}(i)
+	}
+	psWG.Wait()
+
+	var activePS []*punchSocket
+	var clientCandidateSets [][]string
+	for _, ps := range punchSockets {
+		if ps != nil {
+			activePS = append(activePS, ps)
+			clientCandidateSets = append(clientCandidateSets, ps.candidates)
+		}
 	}
 
 	sessionID := randomHex(12)
 	sessionToken := randomHex(24)
 
+	// Build paired signed host+client relay join specs for every enabled BGP relay server.
+	type relayPairPlan struct {
+		laneID             string
+		relayID            string
+		relayName          string
+		clientWSURL        string
+		clientFallbackURL  string
+		insecureSkipVerify bool
+	}
+	var hostRelays []RelayJoinSpec
+	var clientRelays []relayPairPlan
+	for _, r := range mpCfg.Relays {
+		if !r.Enabled || strings.TrimSpace(r.URL) == "" {
+			continue
+		}
+		nLanes := r.Lanes
+		if nLanes < 1 {
+			nLanes = 1
+		}
+		for li := 1; li <= nLanes; li++ {
+			laneID := fmt.Sprintf("relay-%s-%d", r.ID, li)
+			hostWS, errH := SignRelayWSURL(r.URL, r.Secret, sessionID, laneID, "host")
+			clientWS, errC := SignRelayWSURL(r.URL, r.Secret, sessionID, laneID, "client")
+			if errH != nil || errC != nil {
+				continue
+			}
+			var hostFB, clientFB string
+			if strings.TrimSpace(r.FallbackURL) != "" {
+				hostFB, _ = SignRelayWSURL(r.FallbackURL, r.Secret, sessionID, laneID, "host")
+				clientFB, _ = SignRelayWSURL(r.FallbackURL, r.Secret, sessionID, laneID, "client")
+			}
+			hostRelays = append(hostRelays, RelayJoinSpec{
+				RelayID:            r.ID,
+				RelayName:          r.Name,
+				LaneID:             laneID,
+				WSURL:              hostWS,
+				FallbackWSURL:      hostFB,
+				InsecureSkipVerify: r.InsecureSkipVerify,
+			})
+			clientRelays = append(clientRelays, relayPairPlan{
+				laneID:             laneID,
+				relayID:            r.ID,
+				relayName:          fmt.Sprintf("%s #%d", r.Name, li),
+				clientWSURL:        clientWS,
+				clientFallbackURL:  clientFB,
+				insecureSkipVerify: r.InsecureSkipVerify,
+			})
+		}
+	}
+
+	var primaryClientCands []string
+	if len(clientCandidateSets) > 0 {
+		primaryClientCands = clientCandidateSets[0]
+	}
+
 	prepResp, err := callHostPrepare(ctx, req.Endpoint, req.ManagementKey, PrepareRequest{
-		SessionID:        sessionID,
-		SessionToken:     sessionToken,
-		ClientCandidates: ps.candidates,
+		SessionID:           sessionID,
+		SessionToken:        sessionToken,
+		Mode:                mode,
+		ClientCandidates:    primaryClientCands,
+		ClientCandidateSets: clientCandidateSets,
+		Relays:              hostRelays,
 	})
 	if err != nil {
-		ps.close()
+		for _, ps := range activePS {
+			ps.close()
+		}
 		b.setLastError(err.Error())
 		return b.Status(), err
-	}
-	if len(prepResp.HostCandidates) == 0 || prepResp.HostCertSHA256 == "" {
-		ps.close()
-		err := errors.New("host_returned_no_quic_candidates")
-		b.setLastError(err.Error())
-		return b.Status(), err
-	}
-
-	tr := &quic.Transport{Conn: ps.demux}
-	dialCtx, cancelDial := context.WithTimeout(ctx, 18*time.Second)
-	defer cancelDial()
-
-	punchCtx, stopPunch := context.WithCancel(dialCtx)
-	go firePunchBursts(punchCtx, ps.demux, prepResp.HostCandidates, sessionToken, 10*time.Second)
-
-	// Give the host's concurrent punch burst a tiny head start so NAT pinholes exist.
-	select {
-	case <-time.After(140 * time.Millisecond):
-	case <-dialCtx.Done():
-		stopPunch()
-		_ = tr.Close()
-		ps.close()
-		b.setLastError(dialCtx.Err().Error())
-		return b.Status(), dialCtx.Err()
-	}
-
-	conn, chosenAddr, err := raceQUICDial(dialCtx, tr, prepResp.HostCandidates, prepResp.HostCertSHA256)
-	stopPunch()
-	if err != nil {
-		_ = tr.Close()
-		ps.close()
-		b.setLastError(err.Error())
-		return b.Status(), fmt.Errorf("quic_p2p_dial_failed: %w", err)
-	}
-
-	if err := authenticateClientConn(dialCtx, conn, sessionToken); err != nil {
-		_ = conn.CloseWithError(1, "auth_failed")
-		_ = tr.Close()
-		ps.close()
-		b.setLastError(err.Error())
-		return b.Status(), fmt.Errorf("quic_session_auth_failed: %w", err)
 	}
 
 	lifeCtx, cancelLife := context.WithCancel(context.Background())
 	hostInfoCopy := prepResp.HostInfo
 	sess := &clientSession{
+		homeDir:       b.homeDir,
 		profileID:     req.ProfileID,
 		profileName:   req.ProfileName,
+		endpoint:      req.Endpoint,
+		managementKey: req.ManagementKey,
 		sessionID:     sessionID,
-		transportPath: classifyCandidatePath(chosenAddr),
-		remoteAddr:    chosenAddr.String(),
-		ps:            ps,
-		tr:            tr,
-		conn:          conn,
+		sessionToken:  sessionToken,
 		ctx:           lifeCtx,
 		cancel:        cancelLife,
 		connectedAtMs: time.Now().UnixMilli(),
 		remoteHost:    &hostInfoCopy,
-		tcpListeners:  make(map[uint16]net.Listener, len(DefaultTCPPorts)),
+		tcpListeners:  make(map[uint16][]net.Listener, len(DefaultTCPPorts)),
 		udpListeners:  make(map[uint16]*net.UDPConn, len(DefaultUDPPorts)),
-		reassembler:   newDatagramReassembler(),
+		firstLaneCh:   make(chan struct{}, 1),
 	}
+	sess.sched = newMultipathScheduler(mode, func(dead transportLane) {
+		sess.handleLaneDown(dead, func(reason string) {
+			b.mu.Lock()
+			if b.session == sess {
+				b.session = nil
+				if reason != "" {
+					b.lastErr = reason
+				}
+			}
+			b.mu.Unlock()
+		})
+	})
 
 	if err := sess.bindLoopbackListeners(); err != nil {
+		for _, ps := range activePS {
+			ps.close()
+		}
 		sess.close()
+		b.setLastError(err.Error())
+		return b.Status(), err
+	}
+
+	// Build host candidate sets matching our active punch sockets.
+	hostSets := prepResp.HostCandidateSets
+	if len(hostSets) == 0 && len(prepResp.HostCandidates) > 0 {
+		hostSets = [][]string{prepResp.HostCandidates}
+	}
+
+	// 1. Dial all QUIC P2P lanes concurrently (STUN punch + pinned TLS 1.3).
+	for idx, ps := range activePS {
+		if idx >= len(hostSets) || len(hostSets[idx]) == 0 || prepResp.HostCertSHA256 == "" {
+			ps.close()
+			continue
+		}
+		go sess.dialQUICLane(fmt.Sprintf("quic-p2p-%d", idx+1), fmt.Sprintf("直连 QUIC #%d", idx+1), ps, hostSets[idx], prepResp.HostCertSHA256)
+	}
+
+	// 2. Dial direct management TCP-MUX lane concurrently (9-10ms metro TCP fallback/bonding).
+	if mpCfg.EnableDirectTCPMux && prepResp.SupportsTCPMux {
+		go sess.dialDirectTCPMuxLane("tcp-mux-direct", "直连 TCP-MUX")
+	}
+
+	// 3. Dial all BGP cloud relay lanes concurrently (Aliyun 39.104.59.31 TLS-443 x N).
+	for _, rp := range clientRelays {
+		go func(plan relayPairPlan) {
+			lane, err := dialRelayWS(
+				sess.ctx,
+				plan.laneID,
+				plan.relayName,
+				plan.relayID,
+				plan.clientWSURL,
+				plan.clientFallbackURL,
+				plan.insecureSkipVerify,
+				sess.handleIncomingUDP,
+				nil,
+				nil,
+			)
+			if err != nil {
+				return
+			}
+			sess.attachLane(lane)
+		}(rp)
+	}
+
+	// Wait for the first healthy lane (plus a short 700ms grace so sibling direct lanes join
+	// before Connect returns, giving instant multi-path visibility).
+	waitCtx, cancelWait := context.WithTimeout(ctx, 14*time.Second)
+	defer cancelWait()
+	select {
+	case <-sess.firstLaneCh:
+		select {
+		case <-time.After(700 * time.Millisecond):
+		case <-waitCtx.Done():
+		}
+	case <-waitCtx.Done():
+		sess.close()
+		err := errors.New("all_multipath_lanes_failed_to_connect")
 		b.setLastError(err.Error())
 		return b.Status(), err
 	}
@@ -197,21 +342,9 @@ func (b *ClientBridge) Connect(ctx context.Context, req ConnectRequest) (BridgeS
 	b.lastErr = ""
 	b.mu.Unlock()
 
-	sess.startLoops(func(reason string) {
-		b.mu.Lock()
-		if b.session == sess {
-			b.session = nil
-			if reason != "" {
-				b.lastErr = reason
-			}
-		}
-		b.mu.Unlock()
-	})
-
-	// Measure initial RTT immediately so UI shows real latency on first load.
-	if rtt, err := sess.measureRTT(ctx); err == nil {
-		sess.rttMs.Store(rtt)
-	}
+	sess.startLoops()
+	// Run an immediate RTT probe across all currently attached lanes.
+	sess.sched.probeAllOnce(ctx)
 	return sess.status(), nil
 }
 
@@ -222,38 +355,286 @@ func (b *ClientBridge) setLastError(msg string) {
 }
 
 type clientSession struct {
+	homeDir       string
 	profileID     string
 	profileName   string
+	endpoint      string
+	managementKey string
 	sessionID     string
-	transportPath string
-	remoteAddr    string
-	ps            *punchSocket
-	tr            *quic.Transport
-	conn          *quic.Conn
+	sessionToken  string
 	ctx           context.Context
 	cancel        context.CancelFunc
 	connectedAtMs int64
 	remoteHost    *LocalHostInfo
 
-	tcpListeners map[uint16]net.Listener
-	udpListeners map[uint16]*net.UDPConn
-	reassembler  *datagramReassembler
+	sched *multipathScheduler
 
-	msgSeq           atomic.Uint32
-	rttMs            atomic.Int64
-	txBytes          atomic.Int64
-	rxBytes          atomic.Int64
-	datagramsSent    atomic.Int64
-	datagramsRecv    atomic.Int64
-	datagramsDropped atomic.Int64
+	tcpListeners map[uint16][]net.Listener
+	udpListeners map[uint16]*net.UDPConn
+	firstLaneCh  chan struct{}
+
 	activeTCPStreams atomic.Int64
 	closed           atomic.Bool
 	closeOnce        sync.Once
+	healMu           sync.Mutex
+	healing          map[string]bool
+}
+
+func (s *clientSession) attachLane(lane transportLane) {
+	if s.closed.Load() || s.ctx.Err() != nil {
+		lane.Close()
+		return
+	}
+	s.sched.AddLane(lane)
+	select {
+	case s.firstLaneCh <- struct{}{}:
+	default:
+	}
+}
+
+func (s *clientSession) dialQUICLane(laneID, label string, ps *punchSocket, hostCandidates []string, certSHA256 string) {
+	tr := &quic.Transport{Conn: ps.demux}
+	dialCtx, cancelDial := context.WithTimeout(s.ctx, 14*time.Second)
+	defer cancelDial()
+
+	punchCtx, stopPunch := context.WithCancel(dialCtx)
+	go firePunchBursts(punchCtx, ps.demux, hostCandidates, s.sessionToken, 10*time.Second)
+
+	select {
+	case <-time.After(120 * time.Millisecond):
+	case <-dialCtx.Done():
+		stopPunch()
+		_ = tr.Close()
+		ps.close()
+		return
+	}
+
+	conn, chosenAddr, err := raceQUICDial(dialCtx, tr, hostCandidates, certSHA256)
+	stopPunch()
+	if err != nil {
+		_ = tr.Close()
+		ps.close()
+		return
+	}
+	if err := authenticateClientConn(dialCtx, conn, s.sessionToken); err != nil {
+		_ = conn.CloseWithError(1, "auth_failed")
+		_ = tr.Close()
+		ps.close()
+		return
+	}
+	lane := newQUICLane(
+		laneID,
+		classifyCandidatePath(chosenAddr),
+		label,
+		chosenAddr.String(),
+		ps,
+		tr,
+		nil,
+		conn,
+		s.handleIncomingUDP,
+		nil,
+		nil,
+	)
+	s.attachLane(lane)
+}
+
+func (s *clientSession) dialDirectTCPMuxLane(laneID, label string) {
+	u, err := url.Parse(strings.TrimRight(s.endpoint, "/"))
+	if err != nil {
+		return
+	}
+	host := strings.ToLower(u.Hostname())
+	family := "direct-tcp"
+	if host == "127.0.0.1" || host == "localhost" || host == "::1" {
+		family = "ssh-standby"
+		label = "管理隧道热备 (SSH)"
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https", "wss":
+		u.Scheme = "wss"
+	default:
+		u.Scheme = "ws"
+	}
+	u.Path = strings.TrimRight(u.Path, "/") + "/v1/management/webui/remote-desktop/host/session/mux"
+	q := u.Query()
+	q.Set("sessionId", s.sessionID)
+	q.Set("token", s.sessionToken)
+	q.Set("lane", laneID)
+	q.Set("family", family)
+	u.RawQuery = q.Encode()
+
+	lane, err := dialDirectTCPMuxWS(
+		s.ctx,
+		laneID,
+		family,
+		label,
+		u.Host,
+		u.String(),
+		s.managementKey,
+		s.handleIncomingUDP,
+		nil,
+		nil,
+	)
+	if err != nil {
+		return
+	}
+	s.attachLane(lane)
+}
+
+func (s *clientSession) handleLaneDown(dead transportLane, onAllDown func(reason string)) {
+	if s.closed.Load() || s.ctx.Err() != nil {
+		return
+	}
+	// Automatically self-heal dropped lanes in the background without interrupting active streams.
+	switch dead.Family() {
+	case "direct-udp":
+		go s.autoHealQUICLane(dead.ID(), dead.Label())
+	case "cloud-relay":
+		go s.autoHealRelayLane(dead.ID(), dead.Label(), dead.RemoteAddr())
+	case "direct-tcp", "ssh-standby":
+		go s.autoHealDirectTCPMux(dead.ID(), dead.Label())
+	}
+	if s.sched.ActiveCount() == 0 {
+		// Give auto-heal 8 seconds before declaring session closed.
+		time.AfterFunc(8*time.Second, func() {
+			if !s.closed.Load() && s.sched.ActiveCount() == 0 {
+				s.close()
+				if onAllDown != nil {
+					onAllDown("all_multipath_lanes_disconnected")
+				}
+			}
+		})
+	}
+}
+
+func (s *clientSession) autoHealQUICLane(laneID, label string) {
+	if !s.beginHeal(laneID) {
+		return
+	}
+	defer s.endHeal(laneID)
+	for _, delay := range []time.Duration{2 * time.Second, 5 * time.Second} {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		ps, err := openPunchSocket(s.ctx)
+		if err != nil {
+			continue
+		}
+		resp, err := callHostAddLane(s.ctx, s.endpoint, s.managementKey, AddLaneRequest{
+			SessionID:        s.sessionID,
+			SessionToken:     s.sessionToken,
+			LaneID:           laneID,
+			ClientCandidates: ps.candidates,
+		})
+		if err != nil || !resp.OK || len(resp.HostCandidates) == 0 {
+			ps.close()
+			continue
+		}
+		s.dialQUICLane(laneID, label, ps, resp.HostCandidates, resp.HostCertSHA256)
+		return
+	}
+}
+
+func (s *clientSession) autoHealRelayLane(laneID, label, relayID string) {
+	if !s.beginHeal(laneID) {
+		return
+	}
+	defer s.endHeal(laneID)
+	cfg := LoadMultipathConfig(s.homeDir)
+	var node *RelayNodeConfig
+	for i := range cfg.Relays {
+		if cfg.Relays[i].ID == relayID && cfg.Relays[i].Enabled {
+			node = &cfg.Relays[i]
+			break
+		}
+	}
+	if node == nil {
+		return
+	}
+	for _, delay := range []time.Duration{2 * time.Second, 5 * time.Second} {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		hostWS, errH := SignRelayWSURL(node.URL, node.Secret, s.sessionID, laneID, "host")
+		clientWS, errC := SignRelayWSURL(node.URL, node.Secret, s.sessionID, laneID, "client")
+		if errH != nil || errC != nil {
+			return
+		}
+		var hostFB, clientFB string
+		if strings.TrimSpace(node.FallbackURL) != "" {
+			hostFB, _ = SignRelayWSURL(node.FallbackURL, node.Secret, s.sessionID, laneID, "host")
+			clientFB, _ = SignRelayWSURL(node.FallbackURL, node.Secret, s.sessionID, laneID, "client")
+		}
+		resp, err := callHostAddLane(s.ctx, s.endpoint, s.managementKey, AddLaneRequest{
+			SessionID:    s.sessionID,
+			SessionToken: s.sessionToken,
+			LaneID:       laneID,
+			Relay: &RelayJoinSpec{
+				RelayID:            node.ID,
+				RelayName:          node.Name,
+				LaneID:             laneID,
+				WSURL:              hostWS,
+				FallbackWSURL:      hostFB,
+				InsecureSkipVerify: node.InsecureSkipVerify,
+			},
+		})
+		if err != nil || !resp.OK {
+			continue
+		}
+		lane, err := dialRelayWS(s.ctx, laneID, label, node.ID, clientWS, clientFB, node.InsecureSkipVerify, s.handleIncomingUDP, nil, nil)
+		if err == nil {
+			s.attachLane(lane)
+			return
+		}
+	}
+}
+
+func (s *clientSession) beginHeal(laneID string) bool {
+	s.healMu.Lock()
+	defer s.healMu.Unlock()
+	if s.healing == nil {
+		s.healing = make(map[string]bool)
+	}
+	if s.healing[laneID] {
+		return false
+	}
+	s.healing[laneID] = true
+	return true
+}
+
+func (s *clientSession) endHeal(laneID string) {
+	s.healMu.Lock()
+	delete(s.healing, laneID)
+	s.healMu.Unlock()
+}
+
+func (s *clientSession) autoHealDirectTCPMux(laneID, label string) {
+	if !s.beginHeal(laneID) {
+		return
+	}
+	defer s.endHeal(laneID)
+
+	for _, delay := range []time.Duration{2 * time.Second, 5 * time.Second} {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		s.dialDirectTCPMuxLane(laneID, label)
+		if s.sched.ActiveCount() > 0 {
+			return
+		}
+	}
 }
 
 func (s *clientSession) status() BridgeStatus {
+	lanes, primaryPath, primaryAddr, bestRTT, txBytes, rxBytes, dSent, dRecv, dDrop := s.sched.Snapshots()
 	state := "connected"
-	if s.closed.Load() || s.conn.Context().Err() != nil {
+	if s.closed.Load() || len(lanes) == 0 {
 		state = "disconnected"
 	}
 	return BridgeStatus{
@@ -261,17 +642,20 @@ func (s *clientSession) status() BridgeStatus {
 		ProfileID:        s.profileID,
 		ProfileName:      s.profileName,
 		SessionID:        s.sessionID,
-		TransportPath:    s.transportPath,
-		RemotePeerAddr:   s.remoteAddr,
+		TransportPath:    primaryPath,
+		MultipathMode:    s.sched.Mode(),
+		ActiveLanes:      len(lanes),
+		Lanes:            lanes,
+		RemotePeerAddr:   primaryAddr,
 		LocalEndpoint:    "127.0.0.1",
 		TCPPorts:         DefaultTCPPorts,
 		UDPPorts:         DefaultUDPPorts,
-		RTTMs:            s.rttMs.Load(),
-		TxBytes:          s.txBytes.Load(),
-		RxBytes:          s.rxBytes.Load(),
-		DatagramsSent:    s.datagramsSent.Load(),
-		DatagramsRecv:    s.datagramsRecv.Load(),
-		DatagramsDropped: s.datagramsDropped.Load(),
+		RTTMs:            bestRTT,
+		TxBytes:          txBytes,
+		RxBytes:          rxBytes,
+		DatagramsSent:    dSent,
+		DatagramsRecv:    dRecv,
+		DatagramsDropped: dDrop,
 		ActiveTCPStreams: s.activeTCPStreams.Load(),
 		ConnectedAtMs:    s.connectedAtMs,
 		RemoteHostInfo:   s.remoteHost,
@@ -280,11 +664,16 @@ func (s *clientSession) status() BridgeStatus {
 
 func (s *clientSession) bindLoopbackListeners() error {
 	for _, port := range DefaultTCPPorts {
-		ln, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+		ln4, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
 		if err != nil {
 			return fmt.Errorf("bind_local_tcp_%d_failed: %w", port, err)
 		}
-		s.tcpListeners[port] = ln
+		list := []net.Listener{ln4}
+		// Best-effort IPv6 loopback listener so https://localhost:47990 also resolves cleanly.
+		if ln6, err6 := net.Listen("tcp6", fmt.Sprintf("[::1]:%d", port)); err6 == nil {
+			list = append(list, ln6)
+		}
+		s.tcpListeners[port] = list
 	}
 	for _, port := range DefaultUDPPorts {
 		uc, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: int(port)})
@@ -298,29 +687,16 @@ func (s *clientSession) bindLoopbackListeners() error {
 	return nil
 }
 
-func (s *clientSession) startLoops(onDone func(reason string)) {
-	for port, ln := range s.tcpListeners {
-		go s.acceptTCPLoop(port, ln)
+func (s *clientSession) startLoops() {
+	for port, listeners := range s.tcpListeners {
+		for _, ln := range listeners {
+			go s.acceptTCPLoop(port, ln)
+		}
 	}
 	for port, uc := range s.udpListeners {
 		go s.readUDPLoop(port, uc)
 	}
-	go s.receiveDatagramLoop()
-	go s.rttLoop()
-	go func() {
-		select {
-		case <-s.conn.Context().Done():
-			reason := ""
-			if !s.closed.Load() {
-				reason = "quic_connection_closed"
-			}
-			s.close()
-			if onDone != nil {
-				onDone(reason)
-			}
-		case <-s.ctx.Done():
-		}
-	}()
+	go s.sched.RunHealthLoop(s.ctx)
 }
 
 func (s *clientSession) acceptTCPLoop(port uint16, ln net.Listener) {
@@ -338,23 +714,20 @@ func (s *clientSession) forwardTCPConn(port uint16, localConn net.Conn) {
 	if tc, ok := localConn.(*net.TCPConn); ok {
 		_ = tc.SetNoDelay(true)
 	}
-	openCtx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
-	stream, err := s.conn.OpenStreamSync(openCtx)
-	cancel()
+	stream, lane, err := s.sched.OpenTCPStream(s.ctx, port)
 	if err != nil {
 		return
 	}
 	defer stream.Close()
-
-	var hdr [3]byte
-	hdr[0] = StreamKindTCP
-	binary.BigEndian.PutUint16(hdr[1:3], port)
-	if _, err := stream.Write(hdr[:]); err != nil {
-		return
-	}
 	s.activeTCPStreams.Add(1)
 	defer s.activeTCPStreams.Add(-1)
-	spliceBidirectional(localConn, stream, &s.rxBytes, &s.txBytes)
+	var txPtr, rxPtr *atomic.Int64
+	if lane != nil && lane.Kind() != "tcp-mux-direct" && lane.Kind() != "relay-ws" {
+		// wsMuxLane already tracks stream tx/rx bytes internally; quicLane tracks datagrams only.
+		txPtr = &lane.Metrics().txBytes
+		rxPtr = &lane.Metrics().rxBytes
+	}
+	spliceBidirectional(localConn, stream, rxPtr, txPtr)
 }
 
 func (s *clientSession) readUDPLoop(targetPort uint16, uc *net.UDPConn) {
@@ -367,101 +740,39 @@ func (s *clientSession) readUDPLoop(targetPort uint16, uc *net.UDPConn) {
 		if nRead <= 0 || srcAddr.Port() == 0 {
 			continue
 		}
-		msgID := uint16(s.msgSeq.Add(1))
-		sent, err := sendFramedUDP(s.conn, targetPort, srcAddr.Port(), msgID, buf[:nRead])
-		if err != nil {
-			s.datagramsDropped.Add(1)
-			continue
-		}
-		s.datagramsSent.Add(int64(sent))
-		s.txBytes.Add(int64(nRead))
+		_, _ = s.sched.SendUDP(targetPort, srcAddr.Port(), buf[:nRead])
 	}
 }
 
-func (s *clientSession) receiveDatagramLoop() {
-	for {
-		frame, err := s.conn.ReceiveDatagram(s.ctx)
-		if err != nil {
-			return
-		}
-		targetPort, clientPort, payload, complete := s.reassembler.push(frame)
-		if !complete || clientPort == 0 {
-			continue
-		}
-		uc, ok := s.udpListeners[targetPort]
-		if !ok {
-			continue
-		}
-		dst := netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), clientPort)
-		if _, err := uc.WriteToUDPAddrPort(payload, dst); err != nil {
-			s.datagramsDropped.Add(1)
-			continue
-		}
-		s.datagramsRecv.Add(1)
-		s.rxBytes.Add(int64(len(payload)))
+func (s *clientSession) handleIncomingUDP(_ string, targetPort, clientPort uint16, msgSeq uint32, payload []byte) {
+	if clientPort == 0 || len(payload) == 0 {
+		return
 	}
-}
-
-func (s *clientSession) rttLoop() {
-	ticker := time.NewTicker(3 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-s.ctx.Done():
-			return
-		case <-ticker.C:
-			if rtt, err := s.measureRTT(s.ctx); err == nil {
-				s.rttMs.Store(rtt)
-			}
-		}
+	if s.sched.dedup.seenBefore(targetPort, clientPort, msgSeq) {
+		return
 	}
-}
-
-func (s *clientSession) measureRTT(ctx context.Context) (int64, error) {
-	probeCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
-	defer cancel()
-	started := time.Now()
-	stream, err := s.conn.OpenStreamSync(probeCtx)
-	if err != nil {
-		return 0, err
+	uc, ok := s.udpListeners[targetPort]
+	if !ok {
+		return
 	}
-	defer stream.Close()
-	_ = stream.SetDeadline(time.Now().Add(2500 * time.Millisecond))
-	var req [9]byte
-	req[0] = StreamKindPing
-	binary.BigEndian.PutUint64(req[1:9], uint64(started.UnixNano()))
-	if _, err := stream.Write(req[:]); err != nil {
-		return 0, err
-	}
-	var resp [8]byte
-	if _, err := io.ReadFull(stream, resp[:]); err != nil {
-		return 0, err
-	}
-	ms := time.Since(started).Milliseconds()
-	if ms < 1 {
-		ms = 1
-	}
-	return ms, nil
+	dst := netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), clientPort)
+	_, _ = uc.WriteToUDPAddrPort(payload, dst)
 }
 
 func (s *clientSession) close() {
 	s.closeOnce.Do(func() {
 		s.closed.Store(true)
 		s.cancel()
-		for _, ln := range s.tcpListeners {
-			_ = ln.Close()
+		for _, list := range s.tcpListeners {
+			for _, ln := range list {
+				_ = ln.Close()
+			}
 		}
 		for _, uc := range s.udpListeners {
 			_ = uc.Close()
 		}
-		if s.conn != nil {
-			_ = s.conn.CloseWithError(0, "client_disconnect")
-		}
-		if s.tr != nil {
-			_ = s.tr.Close()
-		}
-		if s.ps != nil {
-			s.ps.close()
+		if s.sched != nil {
+			s.sched.CloseAll()
 		}
 	})
 }
@@ -482,7 +793,6 @@ func raceQUICDial(ctx context.Context, tr *quic.Transport, rawCandidates []strin
 
 	for idx, ap := range targets {
 		go func(i int, target netip.AddrPort) {
-			// Give LAN candidate a tiny 120ms priority over STUN public candidate.
 			if i > 0 {
 				select {
 				case <-time.After(120 * time.Millisecond):
@@ -491,15 +801,13 @@ func raceQUICDial(ctx context.Context, tr *quic.Transport, rawCandidates []strin
 					return
 				}
 			}
-			// Retry up to 3 times inside the punch window so simultaneous Cone NAT
-			// openings succeed reliably even if the first Initial packet collided before pinhole open.
 			var lastErr error
 			for attempt := 0; attempt < 3; attempt++ {
 				if raceCtx.Err() != nil {
 					ch <- dialOutcome{err: raceCtx.Err()}
 					return
 				}
-				attemptCtx, cancelAttempt := context.WithTimeout(raceCtx, 4500*time.Millisecond)
+				attemptCtx, cancelAttempt := context.WithTimeout(raceCtx, 4200*time.Millisecond)
 				conn, err := tr.Dial(attemptCtx, net.UDPAddrFromAddrPort(target), clientPinnedTLSConfig(certSHA256), bridgeQUICConfig())
 				cancelAttempt()
 				if err == nil {
@@ -508,7 +816,7 @@ func raceQUICDial(ctx context.Context, tr *quic.Transport, rawCandidates []strin
 				}
 				lastErr = err
 				select {
-				case <-time.After(250 * time.Millisecond):
+				case <-time.After(220 * time.Millisecond):
 				case <-raceCtx.Done():
 					ch <- dialOutcome{err: raceCtx.Err()}
 					return
@@ -523,7 +831,6 @@ func raceQUICDial(ctx context.Context, tr *quic.Transport, rawCandidates []strin
 		res := <-ch
 		if res.err == nil && res.conn != nil {
 			cancelRace()
-			// Close any late winner asynchronously.
 			go func(remaining int) {
 				for j := 0; j < remaining; j++ {
 					late := <-ch
@@ -573,14 +880,14 @@ func callHostPrepare(ctx context.Context, endpoint, managementKey string, payloa
 	if err != nil {
 		return out, err
 	}
-	url := strings.TrimRight(endpoint, "/") + "/v1/management/webui/remote-desktop/host/session/prepare"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	targetURL := strings.TrimRight(endpoint, "/") + "/v1/management/webui/remote-desktop/host/session/prepare"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
 	if err != nil {
 		return out, err
 	}
 	req.Header.Set("Authorization", "Bearer "+managementKey)
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := &http.Client{Timeout: 18 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return out, fmt.Errorf("prepare_remote_session_failed: %w", err)
@@ -596,14 +903,41 @@ func callHostPrepare(ctx context.Context, endpoint, managementKey string, payloa
 	return out, nil
 }
 
+func callHostAddLane(ctx context.Context, endpoint, managementKey string, payload AddLaneRequest) (AddLaneResponse, error) {
+	var out AddLaneResponse
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return out, err
+	}
+	targetURL := strings.TrimRight(endpoint, "/") + "/v1/management/webui/remote-desktop/host/session/add-lane"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
+	if err != nil {
+		return out, err
+	}
+	req.Header.Set("Authorization", "Bearer "+managementKey)
+	req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{Timeout: 12 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return out, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 32<<10))
+	if resp.StatusCode != http.StatusOK {
+		return out, fmt.Errorf("add_lane_rejected (%d)", resp.StatusCode)
+	}
+	_ = json.Unmarshal(raw, &out)
+	return out, nil
+}
+
 // SubmitRemotePin forwards a 4-digit Moonlight pairing PIN to a remote paired AIH server.
 func SubmitRemotePin(ctx context.Context, endpoint, managementKey, pin, clientName string) error {
 	body, _ := json.Marshal(map[string]string{
 		"pin":  strings.TrimSpace(pin),
 		"name": strings.TrimSpace(clientName),
 	})
-	url := strings.TrimRight(endpoint, "/") + "/v1/management/webui/remote-desktop/host/pin"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	targetURL := strings.TrimRight(endpoint, "/") + "/v1/management/webui/remote-desktop/host/pin"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -628,8 +962,8 @@ func ApplyRemoteHostPreset(ctx context.Context, endpoint, managementKey string, 
 	if err != nil {
 		return err
 	}
-	url := strings.TrimRight(endpoint, "/") + "/v1/management/webui/remote-desktop/host/preset"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	targetURL := strings.TrimRight(endpoint, "/") + "/v1/management/webui/remote-desktop/host/preset"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -652,8 +986,8 @@ func ApplyRemoteHostPreset(ctx context.Context, endpoint, managementKey string, 
 // credentials from a paired remote server over the authenticated management link.
 func FetchRemoteHostCredentials(ctx context.Context, endpoint, managementKey string) (HostCredentials, error) {
 	var out HostCredentials
-	url := strings.TrimRight(endpoint, "/") + "/v1/management/webui/remote-desktop/host/credentials"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	targetURL := strings.TrimRight(endpoint, "/") + "/v1/management/webui/remote-desktop/host/credentials"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return out, err
 	}
@@ -684,8 +1018,8 @@ func DeployRemoteHostTLSCert(ctx context.Context, endpoint, managementKey, certP
 	if err != nil {
 		return "", err
 	}
-	url := strings.TrimRight(endpoint, "/") + "/v1/management/webui/remote-desktop/host/tls-cert"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	targetURL := strings.TrimRight(endpoint, "/") + "/v1/management/webui/remote-desktop/host/tls-cert"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
 	if err != nil {
 		return "", err
 	}

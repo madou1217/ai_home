@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Card, Input, Select, Space, Tag, Typography, message } from 'antd';
+import { Card, Input, InputNumber, Modal, Segmented, Select, Space, Switch, Tag, Typography, message } from 'antd';
 import {
+  ApiOutlined,
   CheckCircleOutlined,
   CopyOutlined,
   DesktopOutlined,
@@ -10,6 +11,9 @@ import {
   KeyOutlined,
   LinkOutlined,
   PlayCircleOutlined,
+  PlusOutlined,
+  PoweroffOutlined,
+  RadarChartOutlined,
   ReloadOutlined,
   SafetyCertificateOutlined,
   SettingOutlined,
@@ -20,7 +24,10 @@ import InlineNote from '@/components/ui/InlineNote';
 import { writeToolkitPanel } from '@/pages/toolkit-url-state';
 import {
   remoteDesktopAPI,
+  type MultipathMode,
   type RemoteDesktopHostCredentials,
+  type RemoteDesktopLaneSnapshot,
+  type RemoteDesktopRelayView,
   type RemoteDesktopStatusResponse
 } from './remote-desktop-api';
 import './RemoteDesktopPanel.css';
@@ -44,9 +51,27 @@ function transportLabel(path?: string): string {
     case 'tailscale-quic':
       return 'Tailscale QUIC';
     case 'quic-p2p-stun':
-      return '城域网 QUIC P2P (STUN)';
+      return '城域网 QUIC P2P';
+    case 'tcp-mux-direct':
+      return '直连 TCP-MUX';
+    case 'relay-ws':
+      return '云端 BGP 多路中继';
     default:
       return path || '未连接';
+  }
+}
+
+function laneRoleTag(lane: RemoteDesktopLaneSnapshot) {
+  if (lane.state !== 'healthy') {
+    return <Tag bordered={false} color="warning">降级</Tag>;
+  }
+  switch (lane.role) {
+    case 'primary':
+      return <Tag bordered={false} color="success">主路</Tag>;
+    case 'bonding':
+      return <Tag bordered={false} color="processing">聚合中</Tag>;
+    default:
+      return <Tag bordered={false}>热备</Tag>;
   }
 }
 
@@ -65,7 +90,7 @@ export default function RemoteDesktopPanel() {
   const [loading, setLoading] = useState(false);
   const [selectedProfileId, setSelectedProfileId] = useState<string>('');
   const [connecting, setConnecting] = useState(false);
-  const [launching, setLaunching] = useState(false);
+  const [clientBusy, setClientBusy] = useState(false);
   const [pin, setPin] = useState('');
   const [pinName, setPinName] = useState('AI Home Mac');
   const [submittingPin, setSubmittingPin] = useState(false);
@@ -74,6 +99,15 @@ export default function RemoteDesktopPanel() {
   const [credsLoading, setCredsLoading] = useState(false);
   const [credsError, setCredsError] = useState('');
   const [maskPassword, setMaskPassword] = useState(false);
+
+  const [mpSaving, setMpSaving] = useState(false);
+  const [probingRelays, setProbingRelays] = useState(false);
+  const [probedRelays, setProbedRelays] = useState<Record<string, RemoteDesktopRelayView>>({});
+  const [relayModalOpen, setRelayModalOpen] = useState(false);
+  const [newRelayName, setNewRelayName] = useState('');
+  const [newRelayUrl, setNewRelayUrl] = useState('');
+  const [newRelaySecret, setNewRelaySecret] = useState('');
+  const [newRelayLanes, setNewRelayLanes] = useState<number>(2);
 
   const loadStatus = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -101,7 +135,7 @@ export default function RemoteDesktopPanel() {
     void loadStatus(false);
     const timer = window.setInterval(() => {
       void loadStatus(true);
-    }, 4000);
+    }, 3500);
     return () => window.clearInterval(timer);
   }, [loadStatus]);
 
@@ -136,6 +170,10 @@ export default function RemoteDesktopPanel() {
   const bridge = data?.bridge;
   const connected = bridge?.state === 'connected';
   const local = data?.local;
+  const clientRunning = !!local?.clientRunning;
+  const multipath = data?.multipath;
+  const activeMode: MultipathMode = bridge?.multipathMode || multipath?.mode || 'auto';
+  const lanes = bridge?.lanes || [];
 
   const copyText = async (val: string, label: string) => {
     try {
@@ -155,14 +193,15 @@ export default function RemoteDesktopPanel() {
     try {
       const res = await remoteDesktopAPI.connect(selectedProfileId);
       if (res.ok) {
+        const laneCount = res.bridge.activeLanes || res.bridge.lanes?.length || 1;
         message.success(
-          `直连通道已就绪（${transportLabel(res.bridge.transportPath)}${res.bridge.rttMs > 0 ? ` · ${res.bridge.rttMs} ms` : ''}）`
+          `多路聚合通道已就绪（${laneCount} 条活跃链路 · 主路 ${transportLabel(res.bridge.transportPath)}${res.bridge.rttMs > 0 ? ` · ${res.bridge.rttMs} ms` : ''}）`
         );
       }
       await loadStatus(true);
       void loadCredentials(selectedProfileId, false);
     } catch (err) {
-      message.error(extractApiError(err, '建立 QUIC P2P 通道失败'));
+      message.error(extractApiError(err, '建立多路聚合通道失败'));
       await loadStatus(true);
     } finally {
       setConnecting(false);
@@ -183,19 +222,131 @@ export default function RemoteDesktopPanel() {
   };
 
   const handleLaunch = async (appName?: string) => {
-    setLaunching(true);
+    setClientBusy(true);
     try {
       await remoteDesktopAPI.launchMoonlight({
         profileId: selectedProfileId || undefined,
         appName,
         autoConnect: true
       });
-      message.success(appName ? `已通过直连通道拉起 Moonlight (${appName})` : '已启动 Moonlight 客户端（请连接 127.0.0.1）');
-      await loadStatus(true);
+      message.success(appName ? `已通过多路通道拉起 Moonlight (${appName})` : '已启动 Moonlight 客户端（请连接 127.0.0.1）');
+      window.setTimeout(() => void loadStatus(true), 600);
     } catch (err) {
       message.error(extractApiError(err, '启动 Moonlight 失败'));
     } finally {
-      setLaunching(false);
+      setClientBusy(false);
+    }
+  };
+
+  const handleStopMoonlight = async () => {
+    setClientBusy(true);
+    try {
+      await remoteDesktopAPI.stopMoonlight();
+      message.success('已关闭 Moonlight 客户端');
+      await loadStatus(true);
+    } catch (err) {
+      message.error(extractApiError(err, '关闭 Moonlight 失败'));
+    } finally {
+      setClientBusy(false);
+    }
+  };
+
+  const handleModeChange = async (nextMode: MultipathMode) => {
+    setMpSaving(true);
+    try {
+      await remoteDesktopAPI.updateMultipath({ mode: nextMode });
+      message.success(
+        nextMode === 'aggregate'
+          ? '已切换为全路聚合模式（直连 + 云端中继并行分片）'
+          : nextMode === 'redundant'
+            ? '已切换为多路冗余模式（跨网双发零抖动）'
+            : '已切换为智能聚合模式（低延迟直连聚合 + 瞬时热备）'
+      );
+      await loadStatus(true);
+    } catch (err) {
+      message.error(extractApiError(err, '切换聚合策略失败'));
+    } finally {
+      setMpSaving(false);
+    }
+  };
+
+  const handleProbeRelays = async () => {
+    setProbingRelays(true);
+    try {
+      const res = await remoteDesktopAPI.probeRelays();
+      const map: Record<string, RemoteDesktopRelayView> = {};
+      for (const item of res.relays || []) {
+        map[item.id] = item;
+      }
+      setProbedRelays(map);
+      message.success('中继节点探测完成');
+    } catch (err) {
+      message.error(extractApiError(err, '探测中继节点失败'));
+    } finally {
+      setProbingRelays(false);
+    }
+  };
+
+  const handleToggleRelay = async (relayId: string, enabled: boolean) => {
+    const list = (multipath?.relays || []).map((r) => ({
+      id: r.id,
+      name: r.name,
+      url: r.url,
+      fallbackUrl: r.fallbackUrl,
+      enabled: r.id === relayId ? enabled : r.enabled,
+      lanes: r.lanes,
+      insecureSkipVerify: r.insecureSkipVerify
+    }));
+    setMpSaving(true);
+    try {
+      await remoteDesktopAPI.updateMultipath({ relays: list });
+      message.success(enabled ? '已启用该中继节点（重连通道后生效）' : '已停用该中继节点');
+      await loadStatus(true);
+    } catch (err) {
+      message.error(extractApiError(err, '更新中继节点失败'));
+    } finally {
+      setMpSaving(false);
+    }
+  };
+
+  const handleAddRelay = async () => {
+    if (!newRelayUrl.trim()) {
+      message.warning('请填写中继服务地址（如 https://39.104.59.31/_aih_mp_relay）');
+      return;
+    }
+    const existing = (multipath?.relays || []).map((r) => ({
+      id: r.id,
+      name: r.name,
+      url: r.url,
+      fallbackUrl: r.fallbackUrl,
+      enabled: r.enabled,
+      lanes: r.lanes,
+      insecureSkipVerify: r.insecureSkipVerify
+    }));
+    existing.push({
+      id: `relay-${Date.now().toString(36)}`,
+      name: newRelayName.trim() || newRelayUrl.trim(),
+      url: newRelayUrl.trim(),
+      fallbackUrl: '',
+      secret: newRelaySecret.trim(),
+      enabled: true,
+      lanes: newRelayLanes || 2,
+      insecureSkipVerify: true
+    } as typeof existing[number] & { secret?: string });
+
+    setMpSaving(true);
+    try {
+      await remoteDesktopAPI.updateMultipath({ relays: existing });
+      message.success('已保存中继节点（重连通道即可加入聚合）');
+      setRelayModalOpen(false);
+      setNewRelayName('');
+      setNewRelayUrl('');
+      setNewRelaySecret('');
+      await loadStatus(true);
+    } catch (err) {
+      message.error(extractApiError(err, '保存中继节点失败'));
+    } finally {
+      setMpSaving(false);
     }
   };
 
@@ -247,15 +398,19 @@ export default function RemoteDesktopPanel() {
     <section className="toolkit-page toolkit-domain-panel remote-desktop-panel" aria-labelledby="toolkit-remote-desktop">
       <header className="toolkit-panel-header">
         <div>
-          <div className="toolkit-panel-kicker">REMOTE DESKTOP · APOLLO + MOONLIGHT</div>
+          <div className="toolkit-panel-kicker">REMOTE DESKTOP · MULTIPATH BONDING + APOLLO / MOONLIGHT</div>
           <h2 id="toolkit-remote-desktop">远程桌面</h2>
           <Typography.Text type="secondary">
-            经 Network Fabric 零权限 QUIC P2P 通道（TCP 控制流 + RFC 9221 不可靠 UDP 数据报）直连远端 Apollo / Sunshine，双向剪贴板与大文件由 Lumen 自动承接。
+            多路网络聚合（多流 QUIC P2P + 直连 TCP-MUX + 云端 BGP 中继并行复用与毫秒级故障切换），保障 Moonlight 串流与 Apollo 后台持续稳定。
           </Typography.Text>
         </div>
         <Space size={6} className="remote-desktop-header-actions">
           {local?.clientInstalled ? (
-            <Tag bordered={false} color="processing">本机 Moonlight 已就绪</Tag>
+            clientRunning ? (
+              <Tag bordered={false} color="success">Moonlight 运行中</Tag>
+            ) : (
+              <Tag bordered={false} color="processing">本机 Moonlight 已就绪</Tag>
+            )
           ) : (
             <Tag bordered={false} color="warning">本机未装 Moonlight</Tag>
           )}
@@ -274,7 +429,7 @@ export default function RemoteDesktopPanel() {
         title={
           <Space>
             <DesktopOutlined />
-            <strong>直连通道与启动</strong>
+            <strong>多路聚合通道与启动</strong>
           </Space>
         }
         extra={
@@ -283,7 +438,9 @@ export default function RemoteDesktopPanel() {
             color={connected ? 'success' : 'default'}
             icon={connected ? <CheckCircleOutlined /> : <DisconnectOutlined />}
           >
-            {connected ? `已连通 · ${transportLabel(bridge?.transportPath)}` : '通道待命'}
+            {connected
+              ? `已连通 · ${bridge?.activeLanes || lanes.length || 1} 路聚合 · ${transportLabel(bridge?.transportPath)}`
+              : '通道待命'}
           </Tag>
         }
       >
@@ -310,7 +467,7 @@ export default function RemoteDesktopPanel() {
                   loading={connecting}
                   onClick={() => void handleConnect()}
                 >
-                  建立 QUIC P2P 通道
+                  建立多路聚合通道
                 </Button>
               ) : (
                 <Button
@@ -322,17 +479,30 @@ export default function RemoteDesktopPanel() {
                   断开通道
                 </Button>
               )}
-              <Button
-                icon={<PlayCircleOutlined />}
-                loading={launching}
-                disabled={!local?.clientInstalled}
-                onClick={() => void handleLaunch()}
-              >
-                启动 Moonlight
-              </Button>
+
+              {clientRunning ? (
+                <Button
+                  danger
+                  icon={<PoweroffOutlined />}
+                  loading={clientBusy}
+                  onClick={() => void handleStopMoonlight()}
+                >
+                  关闭 Moonlight
+                </Button>
+              ) : (
+                <Button
+                  icon={<PlayCircleOutlined />}
+                  loading={clientBusy}
+                  disabled={!local?.clientInstalled}
+                  onClick={() => void handleLaunch()}
+                >
+                  启动 Moonlight
+                </Button>
+              )}
+
               <Button
                 icon={<ThunderboltOutlined />}
-                loading={launching}
+                loading={clientBusy}
                 disabled={!local?.clientInstalled || !connected}
                 onClick={() => void handleLaunch('Desktop')}
               >
@@ -351,34 +521,34 @@ export default function RemoteDesktopPanel() {
 
           <div className="remote-desktop-metrics">
             <div className="remote-desktop-metric">
-              <span className="remote-desktop-metric-label">传输路径 / 对端</span>
+              <span className="remote-desktop-metric-label">当前主路 / 活跃链路数</span>
               <span className="remote-desktop-metric-value">
-                {connected ? transportLabel(bridge?.transportPath) : '尚未建立'}
+                {connected ? `${transportLabel(bridge?.transportPath)} (${bridge?.activeLanes || lanes.length} 路)` : '尚未建立'}
               </span>
               <span className="remote-desktop-metric-sub">
-                {connected ? bridge?.remotePeerAddr || '-' : '自动优选 LAN / 城域网 STUN QUIC'}
+                {connected ? bridge?.remotePeerAddr || '-' : 'QUIC P2P × 2 + 直连 TCP-MUX + 云端 BGP 中继'}
               </span>
             </div>
 
             <div className="remote-desktop-metric">
-              <span className="remote-desktop-metric-label">端到端延迟 (RTT)</span>
+              <span className="remote-desktop-metric-label">最优链路延迟 (EWMA RTT)</span>
               <span className="remote-desktop-metric-value">
                 {connected && bridge?.rttMs ? `${bridge.rttMs} ms` : '--'}
               </span>
               <span className="remote-desktop-metric-sub">
                 {data?.bridgeHealthy
                   ? `远端 ${data.bridgeHostName || bridge?.remoteHostInfo?.hostName || 'Host'} 已响应 /serverinfo`
-                  : 'TCP 控制走 QUIC Stream · 音视频走 Datagram'}
+                  : '1.5s 实时探测 · 异常抖动自动毫秒切路'}
               </span>
             </div>
 
             <div className="remote-desktop-metric">
-              <span className="remote-desktop-metric-label">RFC 9221 UDP 数据报</span>
+              <span className="remote-desktop-metric-label">多路聚合 UDP 数据报</span>
               <span className="remote-desktop-metric-value">
                 收 {bridge?.datagramsRecv ?? 0} / 发 {bridge?.datagramsSent ?? 0}
               </span>
               <span className="remote-desktop-metric-sub">
-                流量 {formatBytes(bridge?.rxBytes ?? 0)} ↓ · {formatBytes(bridge?.txBytes ?? 0)} ↑ · 丢包 {bridge?.datagramsDropped ?? 0}
+                累计 {formatBytes(bridge?.rxBytes ?? 0)} ↓ · {formatBytes(bridge?.txBytes ?? 0)} ↑ · 丢包 {bridge?.datagramsDropped ?? 0}
               </span>
             </div>
 
@@ -394,10 +564,104 @@ export default function RemoteDesktopPanel() {
                 />
               </span>
               <span className="remote-desktop-metric-sub">
-                双向剪贴板与文件自动由 Lumen 同步承接
+                已同时绑定 127.0.0.1 与 [::1]，Apollo 后台与剪贴板稳定直通
               </span>
             </div>
           </div>
+        </Space>
+      </Card>
+
+      {/* Multipath Bonding & Relay Acceleration Card */}
+      <Card
+        size="small"
+        title={
+          <Space>
+            <ApiOutlined />
+            <strong>多路网络聚合与中继加速</strong>
+          </Space>
+        }
+        extra={
+          <Space size={8} wrap>
+            <Segmented
+              size="small"
+              disabled={mpSaving}
+              value={activeMode}
+              onChange={(v) => void handleModeChange(v as MultipathMode)}
+              options={[
+                { label: '智能聚合', value: 'auto' },
+                { label: '全路聚合', value: 'aggregate' },
+                { label: '多路冗余', value: 'redundant' }
+              ]}
+            />
+            <Button size="small" icon={<RadarChartOutlined />} loading={probingRelays} onClick={() => void handleProbeRelays()}>
+              探测中继
+            </Button>
+            <Button size="small" icon={<PlusOutlined />} onClick={() => setRelayModalOpen(true)}>
+              添加中继
+            </Button>
+          </Space>
+        }
+      >
+        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+          {lanes.length > 0 ? (
+            <div className="remote-desktop-lane-list">
+              {lanes.map((lane) => (
+                <div key={lane.id} className="remote-desktop-lane-item">
+                  <div className="remote-desktop-lane-main">
+                    <Space size={6} wrap>
+                      <span className="remote-desktop-row-title">{lane.label || lane.id}</span>
+                      {laneRoleTag(lane)}
+                      <Tag bordered={false}>{transportLabel(lane.kind)}</Tag>
+                    </Space>
+                    <span className="remote-desktop-mono">
+                      {lane.id} · {lane.remoteAddr || lane.family} · 权重 {lane.weight}
+                    </span>
+                  </div>
+                  <div className="remote-desktop-lane-stats">
+                    <span>RTT {lane.rttMs} ms{lane.jitterMs > 0 ? ` (±${lane.jitterMs})` : ''}</span>
+                    <span>UDP {lane.datagramsRecv}↓ / {lane.datagramsSent}↑</span>
+                    <span>{formatBytes(lane.rxBytes)}↓ / {formatBytes(lane.txBytes)}↑</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              点击上方「建立多路聚合通道」后，将自动并行握手 2 条城域网 QUIC P2P + 直连 TCP-MUX + 已启用的 BGP 中继链路并在此实时展示各路延迟与分片流量。
+            </Typography.Text>
+          )}
+
+          {(multipath?.relays?.length ?? 0) > 0 ? (
+            <div className="remote-desktop-lane-list">
+              {(multipath?.relays || []).map((relay) => {
+                const probe = probedRelays[relay.id];
+                return (
+                  <div key={relay.id} className="remote-desktop-row">
+                    <div className="remote-desktop-row-heading">
+                      <Space size={6} wrap>
+                        <span className="remote-desktop-row-title">{relay.name}</span>
+                        <Tag bordered={false} color="processing">{relay.lanes} 路并行</Tag>
+                        {probe ? (
+                          probe.online ? (
+                            <Tag bordered={false} color="success">在线 · {probe.rttMs} ms</Tag>
+                          ) : (
+                            <Tag bordered={false} color="error">离线 ({probe.error || '不可达'})</Tag>
+                          )
+                        ) : null}
+                      </Space>
+                      <span className="remote-desktop-mono">{relay.url}</span>
+                    </div>
+                    <Switch
+                      size="small"
+                      checked={relay.enabled}
+                      loading={mpSaving}
+                      onChange={(checked) => void handleToggleRelay(relay.id, checked)}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
         </Space>
       </Card>
 
@@ -552,7 +816,7 @@ export default function RemoteDesktopPanel() {
             {data?.hostSessions.map((sess) => (
               <div key={sess.sessionId} className="remote-desktop-session-row">
                 <span>
-                  {sess.remoteAddr || sess.sessionId} · {transportLabel(sess.transportPath)}
+                  {sess.remoteAddr || sess.sessionId} · {transportLabel(sess.transportPath)} ({sess.activeLanes || 1} 路)
                 </span>
                 <span>
                   UDP 收 {sess.datagramsIn} / 发 {sess.datagramsOut} · {formatBytes(sess.txBytes)} ↑
@@ -562,6 +826,26 @@ export default function RemoteDesktopPanel() {
           </Space>
         </Card>
       ) : null}
+
+      <Modal
+        title="添加多路中继加速节点 (aih-relay)"
+        open={relayModalOpen}
+        onCancel={() => setRelayModalOpen(false)}
+        onOk={() => void handleAddRelay()}
+        confirmLoading={mpSaving}
+        okText="保存节点"
+        width={520}
+      >
+        <Space direction="vertical" size={10} style={{ width: '100%' }}>
+          <Input placeholder="节点名称（如 Aliyun BGP 北京）" value={newRelayName} onChange={(e) => setNewRelayName(e.target.value)} />
+          <Input placeholder="服务地址（如 https://39.104.59.31/_aih_mp_relay）" value={newRelayUrl} onChange={(e) => setNewRelayUrl(e.target.value)} />
+          <Input.Password placeholder="HMAC 认证密钥 (AIH_RELAY_SECRET)" value={newRelaySecret} onChange={(e) => setNewRelaySecret(e.target.value)} />
+          <Space align="center">
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>并行通道数：</Typography.Text>
+            <InputNumber min={1} max={4} size="small" value={newRelayLanes} onChange={(v) => setNewRelayLanes(Number(v) || 2)} />
+          </Space>
+        </Space>
+      </Modal>
     </section>
   );
 }

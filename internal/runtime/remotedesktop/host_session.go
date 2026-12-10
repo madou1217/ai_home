@@ -4,50 +4,59 @@ import (
 	"bytes"
 	"context"
 	"crypto/subtle"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/quic-go/quic-go"
 )
 
 // PrepareRequest is sent by a paired remote client to prepare a host-side
-// QUIC Stream + Datagram bridge session.
+// multi-path remote-desktop bridge session (QUIC P2P x N + Direct TCP-MUX + Relay x N).
 type PrepareRequest struct {
-	SessionID        string   `json:"sessionId"`
-	SessionToken     string   `json:"sessionToken"`
-	ClientCandidates []string `json:"clientCandidates"`
+	SessionID           string          `json:"sessionId"`
+	SessionToken        string          `json:"sessionToken"`
+	Mode                MultipathMode   `json:"mode,omitempty"`
+	ClientCandidates    []string        `json:"clientCandidates,omitempty"`
+	ClientCandidateSets [][]string      `json:"clientCandidateSets,omitempty"`
+	Relays              []RelayJoinSpec `json:"relays,omitempty"`
 }
 
-// PrepareResponse returns the host's reflexive/LAN UDP candidates and ephemeral
+// PrepareResponse returns the host's per-lane reflexive/LAN UDP candidates and ephemeral
 // TLS certificate SHA-256 fingerprint for pinned QUIC dialing.
 type PrepareResponse struct {
-	SessionID      string        `json:"sessionId"`
-	HostCandidates []string      `json:"hostCandidates"`
-	HostCertSHA256 string        `json:"hostCertSha256"`
-	HostInfo       LocalHostInfo `json:"hostInfo"`
+	SessionID         string        `json:"sessionId"`
+	HostCandidates    []string      `json:"hostCandidates"`
+	HostCandidateSets [][]string    `json:"hostCandidateSets,omitempty"`
+	HostCertSHA256    string        `json:"hostCertSha256"`
+	HostInfo          LocalHostInfo `json:"hostInfo"`
+	SupportsTCPMux    bool          `json:"supportsTcpMux"`
 }
 
 // HostSessionSummary reports one active incoming remote-desktop session on this host.
 type HostSessionSummary struct {
-	SessionID     string `json:"sessionId"`
-	RemoteAddr    string `json:"remoteAddr,omitempty"`
-	TransportPath string `json:"transportPath,omitempty"`
-	Connected     bool   `json:"connected"`
-	StartedAtMs   int64  `json:"startedAtMs"`
-	TxBytes       int64  `json:"txBytes"`
-	RxBytes       int64  `json:"rxBytes"`
-	DatagramsIn   int64  `json:"datagramsIn"`
-	DatagramsOut  int64  `json:"datagramsOut"`
+	SessionID     string         `json:"sessionId"`
+	RemoteAddr    string         `json:"remoteAddr,omitempty"`
+	TransportPath string         `json:"transportPath,omitempty"`
+	MultipathMode MultipathMode  `json:"multipathMode,omitempty"`
+	ActiveLanes   int            `json:"activeLanes"`
+	Lanes         []LaneSnapshot `json:"lanes,omitempty"`
+	Connected     bool           `json:"connected"`
+	StartedAtMs   int64          `json:"startedAtMs"`
+	TxBytes       int64          `json:"txBytes"`
+	RxBytes       int64          `json:"rxBytes"`
+	DatagramsIn   int64          `json:"datagramsIn"`
+	DatagramsOut  int64          `json:"datagramsOut"`
 }
 
-// HostManager owns incoming QUIC remote-desktop sessions on a streaming host.
+// HostManager owns incoming multi-path remote-desktop sessions on a streaming host.
 type HostManager struct {
 	homeDir  string
 	mu       sync.Mutex
@@ -87,43 +96,206 @@ func (m *HostManager) Summaries() []HostSessionSummary {
 	return out
 }
 
-// PrepareSession opens a physical UDP socket with STUN discovery, starts an
-// ephemeral TLS-pinned QUIC listener with RFC 9221 Datagrams enabled, and fires
-// simultaneous NAT punch bursts toward the client's candidates.
-func (m *HostManager) PrepareSession(ctx context.Context, req PrepareRequest) (PrepareResponse, error) {
-	if len(req.SessionID) < 8 || len(req.SessionToken) < 16 {
-		return PrepareResponse{}, errors.New("invalid_session_credentials")
+// AddLaneRequest requests live attachment of a replacement QUIC P2P or Relay lane
+// into an existing hostSession without interrupting Moonlight or Apollo.
+type AddLaneRequest struct {
+	SessionID        string         `json:"sessionId"`
+	SessionToken     string         `json:"sessionToken"`
+	LaneID           string         `json:"laneId"`
+	ClientCandidates []string       `json:"clientCandidates,omitempty"`
+	Relay            *RelayJoinSpec `json:"relay,omitempty"`
+}
+
+// AddLaneResponse returns host candidates + cert fingerprint when healing a QUIC P2P lane.
+type AddLaneResponse struct {
+	OK             bool     `json:"ok"`
+	HostCandidates []string `json:"hostCandidates,omitempty"`
+	HostCertSHA256 string   `json:"hostCertSha256,omitempty"`
+}
+
+// AddLane dynamically attaches a fresh QUIC P2P or BGP Relay lane onto a live hostSession.
+func (m *HostManager) AddLane(ctx context.Context, req AddLaneRequest) (AddLaneResponse, error) {
+	m.mu.Lock()
+	sess, ok := m.sessions[req.SessionID]
+	m.mu.Unlock()
+	if !ok || sess == nil || sess.ctx.Err() != nil {
+		return AddLaneResponse{}, errors.New("unknown_or_closed_session")
+	}
+	if subtle.ConstantTimeCompare([]byte(req.SessionToken), []byte(sess.sessionToken)) != 1 {
+		return AddLaneResponse{}, errors.New("invalid_session_token")
+	}
+	if req.Relay != nil && req.Relay.WSURL != "" {
+		go sess.joinRelayLane(*req.Relay)
+		return AddLaneResponse{OK: true}, nil
 	}
 	ps, err := openPunchSocket(ctx)
 	if err != nil {
-		return PrepareResponse{}, fmt.Errorf("host_punch_socket_failed: %w", err)
+		return AddLaneResponse{}, err
 	}
 	cert, certFP, err := generateEphemeralCert()
 	if err != nil {
 		ps.close()
-		return PrepareResponse{}, err
+		return AddLaneResponse{}, err
 	}
 	tr := &quic.Transport{Conn: ps.demux}
-	listener, err := tr.Listen(serverTLSConfig(cert), bridgeQUICConfig())
+	ln, err := tr.Listen(serverTLSConfig(cert), bridgeQUICConfig())
 	if err != nil {
 		_ = tr.Close()
 		ps.close()
-		return PrepareResponse{}, fmt.Errorf("host_quic_listen_failed: %w", err)
+		return AddLaneResponse{}, err
+	}
+	laneID := req.LaneID
+	if laneID == "" {
+		laneID = "quic-p2p-heal"
+	}
+	go sess.acceptQUICLane(laneID, "直连 QUIC (自愈)", ps, tr, ln, req.ClientCandidates)
+	return AddLaneResponse{
+		OK:             true,
+		HostCandidates: ps.candidates,
+		HostCertSHA256: certFP,
+	}, nil
+}
+
+// HandleDirectMuxWS upgrades a direct management HTTP request into a live
+// direct TCP-MUX lane attached to the matching prepared hostSession.
+func (m *HostManager) HandleDirectMuxWS(w http.ResponseWriter, r *http.Request) {
+	sessionID := r.URL.Query().Get("sessionId")
+	token := r.URL.Query().Get("token")
+	laneID := r.URL.Query().Get("lane")
+	family := r.URL.Query().Get("family")
+	if laneID == "" {
+		laneID = "tcp-mux-direct"
+	}
+	if family == "" {
+		family = "direct-tcp"
+	}
+	label := "直连 TCP-MUX"
+	if family == "ssh-standby" {
+		label = "管理隧道热备 (SSH)"
+	}
+
+	m.mu.Lock()
+	sess, ok := m.sessions[sessionID]
+	m.mu.Unlock()
+	if !ok || sess == nil {
+		http.Error(w, "unknown_session", http.StatusNotFound)
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(token), []byte(sess.sessionToken)) != 1 {
+		http.Error(w, "invalid_token", http.StatusUnauthorized)
+		return
+	}
+
+	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		InsecureSkipVerify: true,
+		CompressionMode:    websocket.CompressionDisabled,
+	})
+	if err != nil {
+		return
+	}
+	lane := newWSMuxLane(
+		laneID,
+		"tcp-mux-direct",
+		family,
+		label,
+		r.RemoteAddr,
+		ws,
+		10,
+		sess.handleIncomingUDP,
+		sess.handleIncomingTCP,
+		sess.handleModeUpdate,
+	)
+	sess.attachLane(lane)
+	select {
+	case <-lane.Context().Done():
+	case <-r.Context().Done():
+		lane.Close()
+	}
+}
+
+// PrepareSession opens N independent STUN-punched QUIC sockets, attaches optional
+// Aliyun/BGP cloud relay lanes, and readies direct TCP-MUX attachment on one
+// unified multipath hostSession.
+func (m *HostManager) PrepareSession(ctx context.Context, req PrepareRequest) (PrepareResponse, error) {
+	if len(req.SessionID) < 8 || len(req.SessionToken) < 16 {
+		return PrepareResponse{}, errors.New("invalid_session_credentials")
+	}
+
+	candidateSets := req.ClientCandidateSets
+	if len(candidateSets) == 0 {
+		candidateSets = [][]string{req.ClientCandidates}
+	}
+	if len(candidateSets) > 4 {
+		candidateSets = candidateSets[:4]
+	}
+
+	cert, certFP, err := generateEphemeralCert()
+	if err != nil {
+		return PrepareResponse{}, err
+	}
+
+	type preparedQUIC struct {
+		laneID           string
+		ps               *punchSocket
+		tr               *quic.Transport
+		listener         *quic.Listener
+		clientCandidates []string
+	}
+
+	// Open all QUIC P2P sockets concurrently so STUN discovery takes ~1 RTT total.
+	prepared := make([]*preparedQUIC, len(candidateSets))
+	var prepWG sync.WaitGroup
+	for idx, cands := range candidateSets {
+		prepWG.Add(1)
+		go func(i int, clientCands []string) {
+			defer prepWG.Done()
+			ps, psErr := openPunchSocket(ctx)
+			if psErr != nil {
+				return
+			}
+			tr := &quic.Transport{Conn: ps.demux}
+			ln, lnErr := tr.Listen(serverTLSConfig(cert), bridgeQUICConfig())
+			if lnErr != nil {
+				_ = tr.Close()
+				ps.close()
+				return
+			}
+			prepared[i] = &preparedQUIC{
+				laneID:           fmt.Sprintf("quic-p2p-%d", i+1),
+				ps:               ps,
+				tr:               tr,
+				listener:         ln,
+				clientCandidates: clientCands,
+			}
+		}(idx, cands)
+	}
+	prepWG.Wait()
+
+	var hostCandidateSets [][]string
+	var activePrepared []*preparedQUIC
+	for _, pq := range prepared {
+		if pq != nil {
+			activePrepared = append(activePrepared, pq)
+			hostCandidateSets = append(hostCandidateSets, pq.ps.candidates)
+		}
+	}
+	if len(activePrepared) == 0 && len(req.Relays) == 0 {
+		return PrepareResponse{}, errors.New("host_punch_socket_failed")
 	}
 
 	lifeCtx, cancel := context.WithCancel(context.Background())
 	sess := &hostSession{
 		id:           req.SessionID,
 		sessionToken: req.SessionToken,
-		ps:           ps,
-		tr:           tr,
-		listener:     listener,
 		ctx:          lifeCtx,
 		cancel:       cancel,
 		startedAtMs:  time.Now().UnixMilli(),
 		udpFlows:     make(map[udpFlowKey]*hostUDPFlow),
-		reassembler:  newDatagramReassembler(),
+		attachedCh:   make(chan struct{}, 1),
 	}
+	sess.sched = newMultipathScheduler(req.Mode, func(_ transportLane) {
+		sess.checkAllDown()
+	})
 
 	// Keep at most 2 concurrent sessions; evict oldest if needed.
 	m.mu.Lock()
@@ -142,6 +314,18 @@ func (m *HostManager) PrepareSession(ctx context.Context, req PrepareRequest) (P
 	m.sessions[req.SessionID] = sess
 	m.mu.Unlock()
 
+	// Start QUIC acceptors for every prepared socket in parallel.
+	for idx, pq := range activePrepared {
+		label := fmt.Sprintf("直连 QUIC #%d", idx+1)
+		go sess.acceptQUICLane(pq.laneID, label, pq.ps, pq.tr, pq.listener, pq.clientCandidates)
+	}
+
+	// Join every requested BGP cloud relay lane asynchronously in parallel.
+	for _, rel := range req.Relays {
+		go sess.joinRelayLane(rel)
+	}
+
+	// Session lifecycle monitor: clean up if no lane connects within 30s or all lanes close.
 	go func() {
 		defer func() {
 			m.mu.Lock()
@@ -151,14 +335,35 @@ func (m *HostManager) PrepareSession(ctx context.Context, req PrepareRequest) (P
 			m.mu.Unlock()
 			sess.close()
 		}()
-		sess.run(req.ClientCandidates)
+		go sess.reapIdleUDPFlows()
+
+		initTimer := time.NewTimer(30 * time.Second)
+		select {
+		case <-sess.attachedCh:
+			initTimer.Stop()
+		case <-initTimer.C:
+			return
+		case <-sess.ctx.Done():
+			initTimer.Stop()
+			return
+		}
+
+		go sess.sched.RunHealthLoop(sess.ctx)
+		<-sess.ctx.Done()
 	}()
 
+	var primaryCandidates []string
+	if len(hostCandidateSets) > 0 {
+		primaryCandidates = hostCandidateSets[0]
+	}
+
 	return PrepareResponse{
-		SessionID:      req.SessionID,
-		HostCandidates: ps.candidates,
-		HostCertSHA256: certFP,
-		HostInfo:       InspectLocal(ctx),
+		SessionID:         req.SessionID,
+		HostCandidates:    primaryCandidates,
+		HostCandidateSets: hostCandidateSets,
+		HostCertSHA256:    certFP,
+		HostInfo:          InspectLocal(ctx),
+		SupportsTCPMux:    true,
 	}, nil
 }
 
@@ -175,91 +380,97 @@ type hostUDPFlow struct {
 type hostSession struct {
 	id           string
 	sessionToken string
-	ps           *punchSocket
-	tr           *quic.Transport
-	listener     *quic.Listener
 	ctx          context.Context
 	cancel       context.CancelFunc
 	startedAtMs  int64
 
-	mu            sync.Mutex
-	connected     bool
-	remoteAddr    string
-	transportPath string
-	udpFlows      map[udpFlowKey]*hostUDPFlow
-	reassembler   *datagramReassembler
-	msgSeq        atomic.Uint32
-	txBytes       atomic.Int64
-	rxBytes       atomic.Int64
-	datagramsIn   atomic.Int64
-	datagramsOut  atomic.Int64
-	closeOnce     sync.Once
+	sched *multipathScheduler
+
+	mu          sync.Mutex
+	everBound   bool
+	udpFlows    map[udpFlowKey]*hostUDPFlow
+	attachedCh  chan struct{}
+	closeOnce   sync.Once
+	emptyTimer  *time.Timer
 }
 
-func (s *hostSession) summary() HostSessionSummary {
+func (s *hostSession) attachLane(lane transportLane) {
+	if s.ctx.Err() != nil {
+		lane.Close()
+		return
+	}
+	s.sched.AddLane(lane)
 	s.mu.Lock()
-	connected := s.connected
-	remote := s.remoteAddr
-	pathKind := s.transportPath
+	s.everBound = true
+	if s.emptyTimer != nil {
+		s.emptyTimer.Stop()
+		s.emptyTimer = nil
+	}
 	s.mu.Unlock()
-	return HostSessionSummary{
-		SessionID:     s.id,
-		RemoteAddr:    remote,
-		TransportPath: pathKind,
-		Connected:     connected,
-		StartedAtMs:   s.startedAtMs,
-		TxBytes:       s.txBytes.Load(),
-		RxBytes:       s.rxBytes.Load(),
-		DatagramsIn:   s.datagramsIn.Load(),
-		DatagramsOut:  s.datagramsOut.Load(),
+	select {
+	case s.attachedCh <- struct{}{}:
+	default:
 	}
 }
 
-func (s *hostSession) close() {
-	s.closeOnce.Do(func() {
-		s.cancel()
-		s.mu.Lock()
-		for _, flow := range s.udpFlows {
-			_ = flow.conn.Close()
-		}
-		clear(s.udpFlows)
-		s.connected = false
-		s.mu.Unlock()
-		if s.listener != nil {
-			_ = s.listener.Close()
-		}
-		if s.tr != nil {
-			_ = s.tr.Close()
-		}
-		if s.ps != nil {
-			s.ps.close()
+func (s *hostSession) checkAllDown() {
+	if s.ctx.Err() != nil {
+		return
+	}
+	if s.sched.ActiveCount() > 0 {
+		return
+	}
+	// Give a 12-second grace period for client auto-heal lanes to reconnect before reaping session.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.everBound || s.emptyTimer != nil {
+		return
+	}
+	s.emptyTimer = time.AfterFunc(12*time.Second, func() {
+		if s.sched.ActiveCount() == 0 {
+			s.close()
 		}
 	})
 }
 
-func (s *hostSession) run(clientCandidates []string) {
+func (s *hostSession) acceptQUICLane(
+	laneID, label string,
+	ps *punchSocket,
+	tr *quic.Transport,
+	listener *quic.Listener,
+	clientCandidates []string,
+) {
 	punchCtx, stopPunch := context.WithCancel(s.ctx)
 	defer stopPunch()
-	go firePunchBursts(punchCtx, s.ps.demux, clientCandidates, s.sessionToken, 12*time.Second)
+	go firePunchBursts(punchCtx, ps.demux, clientCandidates, s.sessionToken, 12*time.Second)
 
-	acceptCtx, cancelAccept := context.WithTimeout(s.ctx, 25*time.Second)
-	conn, err := s.listener.Accept(acceptCtx)
+	acceptCtx, cancelAccept := context.WithTimeout(s.ctx, 22*time.Second)
+	conn, err := listener.Accept(acceptCtx)
 	cancelAccept()
 	if err != nil {
+		_ = listener.Close()
+		_ = tr.Close()
+		ps.close()
 		return
 	}
-	defer conn.CloseWithError(0, "session_ended")
 	stopPunch()
 
-	// Authenticate Stream 0 before forwarding any loopback traffic.
 	authCtx, cancelAuth := context.WithTimeout(s.ctx, 6*time.Second)
 	authStream, err := conn.AcceptStream(authCtx)
 	cancelAuth()
 	if err != nil {
+		_ = conn.CloseWithError(1, "auth_accept_failed")
+		_ = listener.Close()
+		_ = tr.Close()
+		ps.close()
 		return
 	}
 	if err := s.verifyAuthStream(authStream); err != nil {
 		_ = authStream.Close()
+		_ = conn.CloseWithError(1, "auth_failed")
+		_ = listener.Close()
+		_ = tr.Close()
+		ps.close()
 		return
 	}
 	_ = authStream.Close()
@@ -272,30 +483,46 @@ func (s *hostSession) run(clientCandidates []string) {
 			pathKind = classifyCandidatePath(ap)
 		}
 	}
-	s.mu.Lock()
-	s.connected = true
-	s.remoteAddr = remoteStr
-	s.transportPath = pathKind
-	s.mu.Unlock()
+	lane := newQUICLane(
+		laneID,
+		pathKind,
+		label,
+		remoteStr,
+		ps,
+		tr,
+		listener,
+		conn,
+		s.handleIncomingUDP,
+		s.handleIncomingTCP,
+		s.handleModeUpdate,
+	)
+	s.attachLane(lane)
+}
 
-	var wg sync.WaitGroup
-	wg.Add(3)
-	go func() {
-		defer wg.Done()
-		s.serveTCPStreams(conn)
-	}()
-	go func() {
-		defer wg.Done()
-		s.serveUDPDatagrams(conn)
-	}()
-	go func() {
-		defer wg.Done()
-		s.reapIdleUDPFlows(conn.Context())
-	}()
-
-	<-conn.Context().Done()
-	s.cancel()
-	wg.Wait()
+func (s *hostSession) joinRelayLane(rel RelayJoinSpec) {
+	if rel.WSURL == "" {
+		return
+	}
+	label := rel.RelayName
+	if label == "" {
+		label = "云端中继"
+	}
+	lane, err := dialRelayWS(
+		s.ctx,
+		rel.LaneID,
+		label,
+		rel.RelayName,
+		rel.WSURL,
+		rel.FallbackWSURL,
+		rel.InsecureSkipVerify,
+		s.handleIncomingUDP,
+		s.handleIncomingTCP,
+		s.handleModeUpdate,
+	)
+	if err != nil {
+		return
+	}
+	s.attachLane(lane)
 }
 
 func (s *hostSession) verifyAuthStream(stream *quic.Stream) error {
@@ -315,74 +542,40 @@ func (s *hostSession) verifyAuthStream(stream *quic.Stream) error {
 	return err
 }
 
-func (s *hostSession) serveTCPStreams(conn *quic.Conn) {
-	for {
-		stream, err := conn.AcceptStream(s.ctx)
-		if err != nil {
-			return
-		}
-		go s.handleTCPStream(stream)
-	}
+func (s *hostSession) handleModeUpdate(mode MultipathMode) {
+	s.sched.SetMode(mode)
 }
 
-func (s *hostSession) handleTCPStream(stream *quic.Stream) {
+func (s *hostSession) handleIncomingTCP(_ string, port uint16, stream io.ReadWriteCloser) {
 	defer stream.Close()
-	var hdr [1]byte
-	if _, err := io.ReadFull(stream, hdr[:]); err != nil {
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	localConn, err := dialer.DialContext(s.ctx, "tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
 		return
 	}
-	switch hdr[0] {
-	case StreamKindPing:
-		var ts [8]byte
-		if _, err := io.ReadFull(stream, ts[:]); err != nil {
-			return
-		}
-		_, _ = stream.Write(ts[:])
+	defer localConn.Close()
+	if tc, ok := localConn.(*net.TCPConn); ok {
+		_ = tc.SetNoDelay(true)
+	}
+	spliceBidirectional(stream, localConn, nil, nil)
+}
+
+func (s *hostSession) handleIncomingUDP(_ string, targetPort, clientPort uint16, msgSeq uint32, payload []byte) {
+	if !IsAllowedUDPPort(targetPort) || clientPort == 0 || len(payload) == 0 {
 		return
-	case StreamKindTCP:
-		var portBuf [2]byte
-		if _, err := io.ReadFull(stream, portBuf[:]); err != nil {
-			return
-		}
-		port := binary.BigEndian.Uint16(portBuf[:])
-		if !IsAllowedTCPPort(port) {
-			return
-		}
-		dialer := net.Dialer{Timeout: 5 * time.Second}
-		localConn, err := dialer.DialContext(s.ctx, "tcp4", fmt.Sprintf("127.0.0.1:%d", port))
-		if err != nil {
-			return
-		}
-		defer localConn.Close()
-		if tc, ok := localConn.(*net.TCPConn); ok {
-			_ = tc.SetNoDelay(true)
-		}
-		spliceBidirectional(stream, localConn, &s.txBytes, &s.rxBytes)
 	}
+	if s.sched.dedup.seenBefore(targetPort, clientPort, msgSeq) {
+		return
+	}
+	flow, err := s.getOrCreateUDPFlow(targetPort, clientPort)
+	if err != nil {
+		return
+	}
+	flow.lastSeen.Store(time.Now().UnixNano())
+	_, _ = flow.conn.Write(payload)
 }
 
-func (s *hostSession) serveUDPDatagrams(conn *quic.Conn) {
-	for {
-		frame, err := conn.ReceiveDatagram(s.ctx)
-		if err != nil {
-			return
-		}
-		targetPort, clientPort, payload, complete := s.reassembler.push(frame)
-		if !complete || !IsAllowedUDPPort(targetPort) || clientPort == 0 {
-			continue
-		}
-		s.datagramsIn.Add(1)
-		s.rxBytes.Add(int64(len(payload)))
-		flow, err := s.getOrCreateUDPFlow(conn, targetPort, clientPort)
-		if err != nil {
-			continue
-		}
-		flow.lastSeen.Store(time.Now().UnixNano())
-		_, _ = flow.conn.Write(payload)
-	}
-}
-
-func (s *hostSession) getOrCreateUDPFlow(quicConn *quic.Conn, targetPort, clientPort uint16) (*hostUDPFlow, error) {
+func (s *hostSession) getOrCreateUDPFlow(targetPort, clientPort uint16) (*hostUDPFlow, error) {
 	key := udpFlowKey{targetPort: targetPort, clientPort: clientPort}
 	s.mu.Lock()
 	if existing, ok := s.udpFlows[key]; ok {
@@ -411,11 +604,11 @@ func (s *hostSession) getOrCreateUDPFlow(quicConn *quic.Conn, targetPort, client
 	s.udpFlows[key] = flow
 	s.mu.Unlock()
 
-	go s.pumpHostUDPReplies(quicConn, key, flow)
+	go s.pumpHostUDPReplies(key, flow)
 	return flow, nil
 }
 
-func (s *hostSession) pumpHostUDPReplies(quicConn *quic.Conn, key udpFlowKey, flow *hostUDPFlow) {
+func (s *hostSession) pumpHostUDPReplies(key udpFlowKey, flow *hostUDPFlow) {
 	defer func() {
 		_ = flow.conn.Close()
 		s.mu.Lock()
@@ -434,26 +627,19 @@ func (s *hostSession) pumpHostUDPReplies(quicConn *quic.Conn, key udpFlowKey, fl
 			continue
 		}
 		flow.lastSeen.Store(time.Now().UnixNano())
-		msgID := uint16(s.msgSeq.Add(1))
-		sent, err := sendFramedUDP(quicConn, key.targetPort, key.clientPort, msgID, buf[:nRead])
-		if err != nil {
-			if quicConn.Context().Err() != nil {
+		if _, err := s.sched.SendUDP(key.targetPort, key.clientPort, buf[:nRead]); err != nil {
+			if s.ctx.Err() != nil {
 				return
 			}
-			continue
 		}
-		s.datagramsOut.Add(int64(sent))
-		s.txBytes.Add(int64(nRead))
 	}
 }
 
-func (s *hostSession) reapIdleUDPFlows(connCtx context.Context) {
+func (s *hostSession) reapIdleUDPFlows() {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {
-		case <-connCtx.Done():
-			return
 		case <-s.ctx.Done():
 			return
 		case <-ticker.C:
@@ -468,6 +654,43 @@ func (s *hostSession) reapIdleUDPFlows(connCtx context.Context) {
 			s.mu.Unlock()
 		}
 	}
+}
+
+func (s *hostSession) summary() HostSessionSummary {
+	lanes, primaryPath, primaryAddr, _, txBytes, rxBytes, dSent, dRecv, _ := s.sched.Snapshots()
+	return HostSessionSummary{
+		SessionID:     s.id,
+		RemoteAddr:    primaryAddr,
+		TransportPath: primaryPath,
+		MultipathMode: s.sched.Mode(),
+		ActiveLanes:   len(lanes),
+		Lanes:         lanes,
+		Connected:     len(lanes) > 0,
+		StartedAtMs:   s.startedAtMs,
+		TxBytes:       txBytes,
+		RxBytes:       rxBytes,
+		DatagramsIn:   dRecv,
+		DatagramsOut:  dSent,
+	}
+}
+
+func (s *hostSession) close() {
+	s.closeOnce.Do(func() {
+		s.cancel()
+		s.mu.Lock()
+		if s.emptyTimer != nil {
+			s.emptyTimer.Stop()
+			s.emptyTimer = nil
+		}
+		for _, flow := range s.udpFlows {
+			_ = flow.conn.Close()
+		}
+		clear(s.udpFlows)
+		s.mu.Unlock()
+		if s.sched != nil {
+			s.sched.CloseAll()
+		}
+	})
 }
 
 func spliceBidirectional(a, b io.ReadWriteCloser, txCount, rxCount *atomic.Int64) {

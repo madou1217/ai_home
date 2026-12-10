@@ -2,7 +2,9 @@ import api from '@/services/api';
 
 const BASE = '/webui/remote-desktop';
 
-export interface RemoteDesktopHostInfo {
+export type MultipathMode = 'auto' | 'aggregate' | 'redundant';
+
+export interface RemoteDesktopLocalInfo {
   platform: string;
   hostApp?: string;
   hostInstalled: boolean;
@@ -17,7 +19,49 @@ export interface RemoteDesktopHostInfo {
   supportsVirtualDisplay: boolean;
   clientApp?: string;
   clientInstalled: boolean;
+  clientRunning?: boolean;
   clientExecutable?: string;
+}
+
+export interface RemoteDesktopLaneSnapshot {
+  id: string;
+  kind: string;
+  family: string;
+  label: string;
+  remoteAddr?: string;
+  state: 'healthy' | 'degraded' | 'reconnecting' | 'down' | string;
+  role: 'primary' | 'bonding' | 'standby' | 'degraded' | string;
+  rttMs: number;
+  jitterMs: number;
+  txBytes: number;
+  rxBytes: number;
+  datagramsSent: number;
+  datagramsRecv: number;
+  drops: number;
+  weight: number;
+}
+
+export interface RemoteDesktopRelayView {
+  id: string;
+  name: string;
+  url: string;
+  fallbackUrl?: string;
+  secretSet?: boolean;
+  secret?: string;
+  enabled: boolean;
+  lanes: number;
+  insecureSkipVerify?: boolean;
+  online?: boolean;
+  rttMs?: number;
+  activePairs?: number;
+  error?: string;
+}
+
+export interface RemoteDesktopMultipathConfig {
+  mode: MultipathMode;
+  quicP2PLanes: number;
+  enableDirectTCPMux: boolean;
+  relays: RemoteDesktopRelayView[];
 }
 
 export interface RemoteDesktopBridgeStatus {
@@ -26,6 +70,9 @@ export interface RemoteDesktopBridgeStatus {
   profileName?: string;
   sessionId?: string;
   transportPath?: string;
+  multipathMode?: MultipathMode;
+  activeLanes?: number;
+  lanes?: RemoteDesktopLaneSnapshot[];
   remotePeerAddr?: string;
   localEndpoint: string;
   tcpPorts: number[];
@@ -39,13 +86,16 @@ export interface RemoteDesktopBridgeStatus {
   activeTcpStreams: number;
   connectedAtMs?: number;
   lastError?: string;
-  remoteHostInfo?: RemoteDesktopHostInfo;
+  remoteHostInfo?: RemoteDesktopLocalInfo;
 }
 
 export interface RemoteDesktopHostSession {
   sessionId: string;
   remoteAddr?: string;
   transportPath?: string;
+  multipathMode?: MultipathMode;
+  activeLanes?: number;
+  lanes?: RemoteDesktopLaneSnapshot[];
   connected: boolean;
   startedAtMs: number;
   txBytes: number;
@@ -54,20 +104,21 @@ export interface RemoteDesktopHostSession {
   datagramsOut: number;
 }
 
-export interface RemoteDesktopServerOption {
+export interface RemoteDesktopServerProfile {
   id: string;
   label: string;
   endpoint: string;
-  active: boolean;
+  isDefault?: boolean;
 }
 
 export interface RemoteDesktopStatusResponse {
-  local: RemoteDesktopHostInfo;
+  local: RemoteDesktopLocalInfo;
   bridge: RemoteDesktopBridgeStatus;
   bridgeHealthy: boolean;
   bridgeHostName?: string;
   hostSessions: RemoteDesktopHostSession[];
-  servers: RemoteDesktopServerOption[];
+  servers: RemoteDesktopServerProfile[];
+  multipath?: RemoteDesktopMultipathConfig;
 }
 
 export interface RemoteDesktopHostCredentials {
@@ -78,37 +129,63 @@ export interface RemoteDesktopHostCredentials {
 }
 
 export const remoteDesktopAPI = {
-  getStatus: async (): Promise<RemoteDesktopStatusResponse> => {
-    const res = await api.get<RemoteDesktopStatusResponse>(`${BASE}/status`);
+  async getStatus(): Promise<RemoteDesktopStatusResponse> {
+    const res = await api.get(`${BASE}/status`);
     return res.data;
   },
-  getCredentials: async (profileId?: string, refresh = false): Promise<RemoteDesktopHostCredentials> => {
-    const params: Record<string, string> = {};
-    if (profileId) params.profileId = profileId;
-    if (refresh) params.refresh = '1';
-    const res = await api.get<RemoteDesktopHostCredentials>(`${BASE}/credentials`, {
-      params: Object.keys(params).length > 0 ? params : undefined
-    });
+  async connect(profileId?: string): Promise<{ ok: boolean; bridge: RemoteDesktopBridgeStatus; bridgeHealthy: boolean; bridgeHostName?: string }> {
+    const res = await api.post(`${BASE}/connect`, { profileId: profileId || '' });
     return res.data;
   },
-  connect: async (profileId: string): Promise<{ ok: boolean; bridge: RemoteDesktopBridgeStatus; bridgeHealthy: boolean; bridgeHostName?: string }> => {
-    const res = await api.post(`${BASE}/connect`, { profileId });
-    return res.data;
-  },
-  disconnect: async (): Promise<{ ok: boolean; bridge: RemoteDesktopBridgeStatus }> => {
+  async disconnect(): Promise<{ ok: boolean; bridge: RemoteDesktopBridgeStatus }> {
     const res = await api.post(`${BASE}/disconnect`, {});
     return res.data;
   },
-  launchMoonlight: async (params: { profileId?: string; appName?: string; autoConnect?: boolean }): Promise<{ ok: boolean; bridge: RemoteDesktopBridgeStatus }> => {
+  async launchMoonlight(params: { profileId?: string; appName?: string; autoConnect?: boolean }): Promise<{ ok: boolean; bridge: RemoteDesktopBridgeStatus }> {
     const res = await api.post(`${BASE}/launch`, params);
     return res.data;
   },
-  submitPairPin: async (params: { profileId?: string; pin: string; name?: string }): Promise<{ ok: boolean }> => {
+  async stopMoonlight(): Promise<{ ok: boolean; local: RemoteDesktopLocalInfo }> {
+    const res = await api.post(`${BASE}/stop-client`, {});
+    return res.data;
+  },
+  async updateMultipath(payload: {
+    mode?: MultipathMode;
+    quicP2PLanes?: number;
+    enableDirectTCPMux?: boolean;
+    relays?: Array<{
+      id?: string;
+      name: string;
+      url: string;
+      fallbackUrl?: string;
+      secret?: string;
+      enabled: boolean;
+      lanes: number;
+      insecureSkipVerify?: boolean;
+    }>;
+  }): Promise<{ ok: boolean; mode: MultipathMode; bridge?: RemoteDesktopBridgeStatus }> {
+    const res = await api.post(`${BASE}/multipath`, payload);
+    return res.data;
+  },
+  async probeRelays(): Promise<{ ok: boolean; relays: RemoteDesktopRelayView[] }> {
+    const res = await api.post(`${BASE}/multipath/probe`, {});
+    return res.data;
+  },
+  async submitPairPin(params: { profileId?: string; pin: string; name?: string }): Promise<{ ok: boolean }> {
     const res = await api.post(`${BASE}/pair-pin`, params);
     return res.data;
   },
-  applyPreset: async (params: { profileId?: string; config: Record<string, unknown> }): Promise<{ ok: boolean }> => {
+  async applyPreset(params: { profileId?: string; config: Record<string, unknown> }): Promise<{ ok: boolean }> {
     const res = await api.post(`${BASE}/preset`, params);
+    return res.data;
+  },
+  async getCredentials(profileId?: string, refresh = false): Promise<RemoteDesktopHostCredentials> {
+    const res = await api.get(`${BASE}/credentials`, {
+      params: {
+        ...(profileId ? { profileId } : {}),
+        ...(refresh ? { refresh: '1' } : {})
+      }
+    });
     return res.data;
   }
 };

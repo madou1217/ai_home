@@ -41,7 +41,7 @@ func newRemoteDesktopRuntime(deps webuiRouteDependencies) (*remoteDesktopRuntime
 		home:       deps.AIHomeDir,
 		profiles:   clipboardServerProfiles{home: deps.AIHomeDir},
 		host:       rd.NewHostManager(deps.AIHomeDir),
-		bridge:     rd.NewClientBridge(),
+		bridge:     rd.NewClientBridge(deps.AIHomeDir),
 		credsCache: make(map[string]rd.HostCredentials),
 	}
 
@@ -63,6 +63,12 @@ func newRemoteDesktopRuntime(deps webuiRouteDependencies) (*remoteDesktopRuntime
 			rt.handleDisconnect(w, r)
 		case "/launch":
 			rt.handleLaunch(w, r)
+		case "/stop-client":
+			rt.handleStopClient(w, r)
+		case "/multipath":
+			rt.handleMultipath(w, r)
+		case "/multipath/probe":
+			rt.handleMultipathProbe(w, r)
 		case "/pair-pin":
 			rt.handlePairPin(w, r)
 		case "/preset":
@@ -73,6 +79,10 @@ func newRemoteDesktopRuntime(deps webuiRouteDependencies) (*remoteDesktopRuntime
 			rt.handleHostInfo(w, r)
 		case "/host/session/prepare":
 			rt.handleHostPrepare(w, r)
+		case "/host/session/add-lane":
+			rt.handleHostAddLane(w, r)
+		case "/host/session/mux":
+			rt.host.HandleDirectMuxWS(w, r)
 		case "/host/pin":
 			rt.handleHostPin(w, r)
 		case "/host/preset":
@@ -93,6 +103,9 @@ func newRemoteDesktopRuntime(deps webuiRouteDependencies) (*remoteDesktopRuntime
 		{Pattern: remoteDesktopAPIPath + "/connect", Handler: handler},
 		{Pattern: remoteDesktopAPIPath + "/disconnect", Handler: handler},
 		{Pattern: remoteDesktopAPIPath + "/launch", Handler: handler},
+		{Pattern: remoteDesktopAPIPath + "/stop-client", Handler: handler},
+		{Pattern: remoteDesktopAPIPath + "/multipath", Handler: handler},
+		{Pattern: remoteDesktopAPIPath + "/multipath/probe", Handler: handler},
 		{Pattern: remoteDesktopAPIPath + "/pair-pin", Handler: handler},
 		{Pattern: remoteDesktopAPIPath + "/preset", Handler: handler},
 		{Pattern: remoteDesktopAPIPath + "/credentials", Handler: handler},
@@ -116,6 +129,20 @@ func (r *remoteDesktopRuntime) handleStatus(w http.ResponseWriter, req *http.Req
 			bridgeHostName = si.Hostname
 		}
 	}
+	mpCfg := rd.LoadMultipathConfig(r.home)
+	relayViews := make([]rd.RelayNodeView, 0, len(mpCfg.Relays))
+	for _, node := range mpCfg.Relays {
+		relayViews = append(relayViews, rd.RelayNodeView{
+			ID:                 node.ID,
+			Name:               node.Name,
+			URL:                node.URL,
+			FallbackURL:        node.FallbackURL,
+			SecretSet:          strings.TrimSpace(node.Secret) != "",
+			Enabled:            node.Enabled,
+			Lanes:              node.Lanes,
+			InsecureSkipVerify: node.InsecureSkipVerify,
+		})
+	}
 	writeRDJSON(w, http.StatusOK, map[string]any{
 		"local":          rd.InspectLocalWithBridge(req.Context(), bridge.State == "connected"),
 		"bridge":         bridge,
@@ -123,6 +150,12 @@ func (r *remoteDesktopRuntime) handleStatus(w http.ResponseWriter, req *http.Req
 		"bridgeHostName": bridgeHostName,
 		"hostSessions":   r.host.Summaries(),
 		"servers":        servers,
+		"multipath": map[string]any{
+			"mode":               mpCfg.Mode,
+			"quicP2PLanes":       mpCfg.QUICP2PLanes,
+			"enableDirectTCPMux": mpCfg.EnableDirectTCPMux,
+			"relays":             relayViews,
+		},
 	})
 }
 
@@ -290,6 +323,122 @@ func (r *remoteDesktopRuntime) handlePairPin(w http.ResponseWriter, req *http.Re
 	writeRDJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+func (r *remoteDesktopRuntime) handleStopClient(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
+		return
+	}
+	if err := rd.StopLocalMoonlight(req.Context()); err != nil {
+		writeRDJSON(w, http.StatusBadRequest, map[string]any{
+			"ok":    false,
+			"error": map[string]any{"code": "stop_moonlight_failed", "message": err.Error()},
+		})
+		return
+	}
+	bridge := r.bridge.Status()
+	writeRDJSON(w, http.StatusOK, map[string]any{
+		"ok":    true,
+		"local": rd.InspectLocalWithBridge(req.Context(), bridge.State == "connected"),
+	})
+}
+
+func (r *remoteDesktopRuntime) handleMultipath(w http.ResponseWriter, req *http.Request) {
+	switch req.Method {
+	case http.MethodGet:
+		cfg := rd.LoadMultipathConfig(r.home)
+		views := make([]rd.RelayNodeView, 0, len(cfg.Relays))
+		for _, node := range cfg.Relays {
+			views = append(views, rd.RelayNodeView{
+				ID:                 node.ID,
+				Name:               node.Name,
+				URL:                node.URL,
+				FallbackURL:        node.FallbackURL,
+				SecretSet:          strings.TrimSpace(node.Secret) != "",
+				Enabled:            node.Enabled,
+				Lanes:              node.Lanes,
+				InsecureSkipVerify: node.InsecureSkipVerify,
+			})
+		}
+		writeRDJSON(w, http.StatusOK, map[string]any{
+			"ok":                 true,
+			"mode":               cfg.Mode,
+			"quicP2PLanes":       cfg.QUICP2PLanes,
+			"enableDirectTCPMux": cfg.EnableDirectTCPMux,
+			"relays":             views,
+		})
+	case http.MethodPost:
+		var body struct {
+			Mode               *string              `json:"mode"`
+			QUICP2PLanes       *int                 `json:"quicP2PLanes"`
+			EnableDirectTCPMux *bool                `json:"enableDirectTCPMux"`
+			Relays             []rd.RelayNodeConfig `json:"relays"`
+		}
+		if err := decodeRDJSON(req, &body); err != nil {
+			writeRDJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_json", "message": err.Error()}})
+			return
+		}
+		cfg := rd.LoadMultipathConfig(r.home)
+		existingSecrets := make(map[string]string, len(cfg.Relays))
+		for _, rel := range cfg.Relays {
+			existingSecrets[rel.ID] = rel.Secret
+		}
+		if body.Mode != nil {
+			cfg.Mode = r.bridge.SetMultipathMode(req.Context(), rd.NormalizeMultipathMode(*body.Mode))
+		}
+		if body.QUICP2PLanes != nil {
+			cfg.QUICP2PLanes = *body.QUICP2PLanes
+		}
+		if body.EnableDirectTCPMux != nil {
+			cfg.EnableDirectTCPMux = *body.EnableDirectTCPMux
+		}
+		if body.Relays != nil {
+			for i := range body.Relays {
+				if strings.TrimSpace(body.Relays[i].Secret) == "" {
+					if prev, ok := existingSecrets[body.Relays[i].ID]; ok {
+						body.Relays[i].Secret = prev
+					}
+				}
+			}
+			cfg.Relays = body.Relays
+		}
+		if err := rd.SaveMultipathConfig(r.home, cfg); err != nil {
+			writeRDJSON(w, http.StatusInternalServerError, map[string]any{"error": map[string]any{"code": "save_multipath_failed", "message": err.Error()}})
+			return
+		}
+		writeRDJSON(w, http.StatusOK, map[string]any{
+			"ok":                 true,
+			"mode":               cfg.Mode,
+			"quicP2PLanes":       cfg.QUICP2PLanes,
+			"enableDirectTCPMux": cfg.EnableDirectTCPMux,
+			"bridge":             r.bridge.Status(),
+		})
+	default:
+		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
+	}
+}
+
+func (r *remoteDesktopRuntime) handleMultipathProbe(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
+		return
+	}
+	cfg := rd.LoadMultipathConfig(r.home)
+	results := make([]rd.RelayNodeView, len(cfg.Relays))
+	var wg sync.WaitGroup
+	for i, node := range cfg.Relays {
+		wg.Add(1)
+		go func(idx int, n rd.RelayNodeConfig) {
+			defer wg.Done()
+			results[idx] = rd.ProbeRelayNode(req.Context(), n)
+		}(i, node)
+	}
+	wg.Wait()
+	writeRDJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"relays": results,
+	})
+}
+
 func (r *remoteDesktopRuntime) handleRemotePreset(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodPost {
 		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
@@ -427,6 +576,24 @@ func (r *remoteDesktopRuntime) handleHostPrepare(w http.ResponseWriter, req *htt
 	resp, err := r.host.PrepareSession(req.Context(), body)
 	if err != nil {
 		writeRDJSON(w, http.StatusInternalServerError, map[string]any{"error": map[string]any{"code": "host_prepare_failed", "message": err.Error()}})
+		return
+	}
+	writeRDJSON(w, http.StatusOK, resp)
+}
+
+func (r *remoteDesktopRuntime) handleHostAddLane(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
+		return
+	}
+	var body rd.AddLaneRequest
+	if err := decodeRDJSON(req, &body); err != nil {
+		writeRDJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_json", "message": err.Error()}})
+		return
+	}
+	resp, err := r.host.AddLane(req.Context(), body)
+	if err != nil {
+		writeRDJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "host_add_lane_failed", "message": err.Error()}})
 		return
 	}
 	writeRDJSON(w, http.StatusOK, resp)

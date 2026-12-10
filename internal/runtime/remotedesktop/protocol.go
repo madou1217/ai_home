@@ -34,15 +34,17 @@ const (
 	StreamKindTCP byte = 0x01
 	// StreamKindPing signals a lightweight RTT heartbeat exchange.
 	StreamKindPing byte = 0x02
+	// StreamKindMode updates the remote host's multipath scheduling mode live.
+	StreamKindMode byte = 0x03
 
-	// DatagramHeaderLen is [targetPort:2][clientPort:2][msgID:2][fragIdx:1][fragTotal:1].
-	DatagramHeaderLen = 8
+	// DatagramHeaderLen is [targetPort:2][clientPort:2][msgSeq:4][fragIdx:1][fragTotal:1].
+	DatagramHeaderLen = 10
 	// SafeDatagramPayload fits well inside QUIC v1 minimum path MTU (1200 bytes)
 	// while still carrying audio, control/ENet, ping, and WAN video frames in 1 datagram.
-	SafeDatagramPayload = 1120
+	SafeDatagramPayload = 1110
 	maxFragCount        = 4
 	reassemblyTTL       = 45 * time.Millisecond
-	reassemblySlots     = 128
+	reassemblySlots     = 256
 )
 
 // DefaultTCPPorts are the fixed Apollo/Sunshine TCP ports (base 47989).
@@ -74,16 +76,17 @@ func IsAllowedUDPPort(port uint16) bool {
 func bridgeQUICConfig() *quic.Config {
 	return &quic.Config{
 		EnableDatagrams:                true,
-		HandshakeIdleTimeout:           10 * time.Second,
-		KeepAlivePeriod:                5 * time.Second,
-		MaxIdleTimeout:                 45 * time.Second,
+		DisablePathMTUDiscovery:        true,
+		HandshakeIdleTimeout:           8 * time.Second,
+		KeepAlivePeriod:                3 * time.Second,
+		MaxIdleTimeout:                 18 * time.Second,
 		MaxIncomingStreams:             256,
 		MaxIncomingUniStreams:          -1,
 		InitialStreamReceiveWindow:     512 << 10,
 		MaxStreamReceiveWindow:         4 << 20,
 		InitialConnectionReceiveWindow: 1 << 20,
 		MaxConnectionReceiveWindow:     16 << 20,
-		InitialPacketSize:              1280,
+		InitialPacketSize:              1200,
 	}
 }
 
@@ -159,7 +162,7 @@ func clientPinnedTLSConfig(expectedCertSHA256 string) *tls.Config {
 
 // sendFramedUDP splits large UDP payloads (e.g. 1392B Moonlight video packets)
 // into 1-2 QUIC Unreliable Datagrams without ever causing HOL blocking.
-func sendFramedUDP(conn *quic.Conn, targetPort, clientPort uint16, msgID uint16, payload []byte) (int, error) {
+func sendFramedUDP(conn *quic.Conn, targetPort, clientPort uint16, msgSeq uint32, payload []byte) (int, error) {
 	if len(payload) == 0 {
 		return 0, nil
 	}
@@ -179,9 +182,9 @@ func sendFramedUDP(conn *quic.Conn, targetPort, clientPort uint16, msgID uint16,
 		frame := make([]byte, DatagramHeaderLen+len(seg))
 		binary.BigEndian.PutUint16(frame[0:2], targetPort)
 		binary.BigEndian.PutUint16(frame[2:4], clientPort)
-		binary.BigEndian.PutUint16(frame[4:6], msgID)
-		frame[6] = byte(i)
-		frame[7] = byte(total)
+		binary.BigEndian.PutUint32(frame[4:8], msgSeq)
+		frame[8] = byte(i)
+		frame[9] = byte(total)
 		copy(frame[DatagramHeaderLen:], seg)
 		if err := conn.SendDatagram(frame); err != nil {
 			return sent, err
@@ -194,7 +197,7 @@ func sendFramedUDP(conn *quic.Conn, targetPort, clientPort uint16, msgID uint16,
 type reassemblyKey struct {
 	targetPort uint16
 	clientPort uint16
-	msgID      uint16
+	msgSeq     uint32
 }
 
 type reassemblyEntry struct {
@@ -217,26 +220,26 @@ func newDatagramReassembler() *datagramReassembler {
 	}
 }
 
-func (r *datagramReassembler) push(frame []byte) (targetPort, clientPort uint16, payload []byte, complete bool) {
+func (r *datagramReassembler) push(frame []byte) (targetPort, clientPort uint16, msgSeq uint32, payload []byte, complete bool) {
 	if len(frame) <= DatagramHeaderLen {
-		return 0, 0, nil, false
+		return 0, 0, 0, nil, false
 	}
 	targetPort = binary.BigEndian.Uint16(frame[0:2])
 	clientPort = binary.BigEndian.Uint16(frame[2:4])
-	msgID := binary.BigEndian.Uint16(frame[4:6])
-	fragIdx := frame[6]
-	fragTotal := frame[7]
+	msgSeq = binary.BigEndian.Uint32(frame[4:8])
+	fragIdx := frame[8]
+	fragTotal := frame[9]
 	data := frame[DatagramHeaderLen:]
 
 	if fragTotal == 1 && fragIdx == 0 {
-		return targetPort, clientPort, data, true
+		return targetPort, clientPort, msgSeq, data, true
 	}
 	if fragTotal == 0 || fragTotal > maxFragCount || fragIdx >= fragTotal {
-		return 0, 0, nil, false
+		return 0, 0, 0, nil, false
 	}
 
 	now := time.Now()
-	key := reassemblyKey{targetPort: targetPort, clientPort: clientPort, msgID: msgID}
+	key := reassemblyKey{targetPort: targetPort, clientPort: clientPort, msgSeq: msgSeq}
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -265,7 +268,7 @@ func (r *datagramReassembler) push(frame []byte) (targetPort, clientPort uint16,
 		ent.got++
 	}
 	if ent.got < ent.total {
-		return 0, 0, nil, false
+		return 0, 0, 0, nil, false
 	}
 	totalLen := 0
 	for i := byte(0); i < ent.total; i++ {
@@ -276,7 +279,7 @@ func (r *datagramReassembler) push(frame []byte) (targetPort, clientPort uint16,
 		out = append(out, ent.frags[i]...)
 	}
 	delete(r.entries, key)
-	return targetPort, clientPort, out, true
+	return targetPort, clientPort, msgSeq, out, true
 }
 
 func randomHex(nBytes int) string {

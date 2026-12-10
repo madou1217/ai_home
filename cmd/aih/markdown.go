@@ -25,6 +25,12 @@ var markdownExtensions = map[string]struct{}{
 	".md": {}, ".markdown": {}, ".mdown": {}, ".mkd": {},
 }
 
+// isMarkdownDocumentArgument 识别 `aih 文档.md` 这种把路径当命令的简写。
+func isMarkdownDocumentArgument(token string) bool {
+	_, allowed := markdownExtensions[strings.ToLower(filepath.Ext(strings.TrimSpace(token)))]
+	return allowed
+}
+
 // runMarkdown 解析参数并把文档交给 AIH Markdown；没有参数时打开空白窗口。
 func runMarkdown(ctx context.Context, args []string, runtime commandRuntime) error {
 	files := make([]string, 0, len(args))
@@ -63,9 +69,11 @@ func writeMarkdownUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output, "用法：")
 	_, _ = fmt.Fprintln(output, "  aih md [<文档.md> ...]")
 	_, _ = fmt.Fprintln(output, "  aih markdown [<文档.md> ...]")
+	_, _ = fmt.Fprintln(output, "  aih <文档.md> [<文档.md> ...]")
 	_, _ = fmt.Fprintln(output)
 	_, _ = fmt.Fprintln(output, "说明：")
 	_, _ = fmt.Fprintln(output, "  用 AIH Markdown 打开文档，默认进入预览模式；不带参数时打开空白窗口。")
+	_, _ = fmt.Fprintln(output, "  文档路径可以直接当命令使用（aih 文档.md），也可以加 md / markdown 前缀。")
 	_, _ = fmt.Fprintln(output, "  支持 .md、.markdown、.mdown、.mkd；可一次传入多个文件。")
 	_, _ = fmt.Fprintln(output, "  应用路径可用 AIH_MARKDOWN_APP 显式指定。")
 }

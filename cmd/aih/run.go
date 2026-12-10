@@ -141,6 +141,10 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 	if providerID == "md" || providerID == "markdown" {
 		return runMarkdown(ctx, arguments[1:], runtime)
 	}
+	// `aih 文档.md`：Markdown 路径本身就是命令，省掉 md 前缀。
+	if isMarkdownDocumentArgument(providerID) {
+		return runMarkdown(ctx, arguments, runtime)
+	}
 	if providerID == "network" {
 		return runNetwork(ctx, arguments[1:], runtime)
 	}

@@ -26,7 +26,7 @@ from datetime import datetime
 
 PLUGIN_ID = "aih.process-manager"
 CONTRIBUTION_ID = "aih.process-manager.command"
-VERSION = "0.1.4"
+VERSION = "0.1.5"
 
 DEFAULT_SAMPLE_MS = 300
 DEFAULT_MAX_DEPTH = 24
@@ -39,6 +39,7 @@ SECRET_FLAG = re.compile(
     r"(?i)((?:--?|/)(?:api[-_]?key|token|secret|password|passwd|authorization|management[-_]?key)(?:=|\s+))([^\s\"']+)"
 )
 BEARER_TOKEN = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+")
+TOKEN_SHAPE = re.compile(r"\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abp]-[A-Za-z0-9-]{10,})\b")
 QUERY_TOKEN = re.compile(r"(?i)\b(access_token|refresh_token|id_token)=([^&\s]+)")
 
 CONFIG = {}
@@ -343,6 +344,7 @@ def redact(command: str) -> str:
     text = SECRET_FLAG.sub(flag_replacement, command)
     text = BEARER_TOKEN.sub("Bearer ***", text)
     text = QUERY_TOKEN.sub(lambda m: m.group(1) + "=***", text)
+    text = TOKEN_SHAPE.sub("***", text)
     return text
 
 

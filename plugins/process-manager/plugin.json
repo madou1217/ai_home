@@ -3,7 +3,7 @@
   "kind": "capability",
   "protocolVersion": 1,
   "pluginId": "aih.process-manager",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "engines": {
     "aih": ">=1.0.0"
   },

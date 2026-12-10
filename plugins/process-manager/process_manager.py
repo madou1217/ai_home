@@ -1,0 +1,983 @@
+#!/usr/bin/env python3
+"""AIH process manager plugin.
+
+This file has two run modes:
+
+* No CLI arguments and stdin is a pipe: line-delimited JSON-RPC for the AIH
+  process plugin host (prepare / activate / invoke / status / ping / dispose).
+* CLI arguments, or an interactive terminal: render a process tree directly.
+
+The plugin only observes. It does not stop or signal any process.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from datetime import datetime
+
+PLUGIN_ID = "aih.process-manager"
+CONTRIBUTION_ID = "aih.process-manager.command"
+VERSION = "0.1.3"
+
+DEFAULT_SAMPLE_MS = 300
+DEFAULT_MAX_DEPTH = 24
+DEFAULT_MAX_NODES = 400
+DEFAULT_ORPHAN_LIMIT = 8
+
+PROCESS_LINE = re.compile(r"^\s*(\d+)\s+(\d+)\s+([0-9.]+)\s+(\d+)\s+(\S+)\s+(.*)$")
+CPU_TIME_LINE = re.compile(r"^\s*(\d+)\s+(.+)$")
+SECRET_FLAG = re.compile(
+    r"(?i)((?:--?|/)(?:api[-_]?key|token|secret|password|passwd|authorization|management[-_]?key)(?:=|\s+))([^\s\"']+)"
+)
+BEARER_TOKEN = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+")
+QUERY_TOKEN = re.compile(r"(?i)\b(access_token|refresh_token|id_token)=([^&\s]+)")
+
+CONFIG = {}
+
+ACTIONS = ("tree", "list", "orphans", "inspect", "describe")
+
+AIH_ORPHAN_MARKERS = (
+    "opencode",
+    "codex",
+    "desktop-commander",
+    "aih-go",
+    "aih-server",
+    "AI Home.app",
+    "aih-tmux-",
+    "xcodebuildmcp",
+)
+
+
+def log(message: str) -> None:
+    try:
+        sys.stderr.write(f"[{PLUGIN_ID}] {message}\n")
+        sys.stderr.flush()
+    except Exception:
+        pass
+
+
+def clamp_int(value, low: int, high: int, fallback: int) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return fallback
+    return max(low, min(high, number))
+
+
+def truthy(value, default: bool = True) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() not in ("0", "false", "no", "off", "")
+
+
+def human_bytes(value) -> str:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        number = 0.0
+    units = ["B", "KB", "MB", "GB", "TB"]
+    for unit in units:
+        if number < 1024 or unit == units[-1]:
+            if unit == "B":
+                return f"{int(number)} B"
+            return f"{number:.1f} {unit}"
+        number /= 1024.0
+    return f"{number:.1f} TB"
+
+
+def physical_memory_bytes() -> int:
+    try:
+        return int(os.sysconf("SC_PAGE_SIZE")) * int(os.sysconf("SC_PHYS_PAGES"))
+    except (AttributeError, OSError, ValueError):
+        return 0
+
+
+def ps_binary() -> str:
+    if platform.system() == "Darwin":
+        return "/bin/ps"
+    return shutil.which("ps") or "ps"
+
+
+def parse_elapsed(value: str) -> int:
+    """Parse ps etime: MM:SS, HH:MM:SS, or DD-HH:MM:SS."""
+    match = re.match(r"^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$", value.strip())
+    if not match:
+        return 0
+    days = int(match.group(1) or 0)
+    hours = int(match.group(2) or 0)
+    minutes = int(match.group(3))
+    seconds = int(match.group(4))
+    return days * 86400 + hours * 3600 + minutes * 60 + seconds
+
+
+def parse_cpu_time(value: str) -> float:
+    """Parse ps time: [[dd-]hh:]mm:ss.cc."""
+    text = value.strip()
+    days = 0
+    if "-" in text:
+        day_part, text = text.split("-", 1)
+        try:
+            days = int(day_part)
+        except ValueError:
+            days = 0
+    parts = text.split(":")
+    try:
+        if len(parts) == 3:
+            hours, minutes, seconds = int(parts[0]), int(parts[1]), float(parts[2])
+        elif len(parts) == 2:
+            hours, minutes, seconds = 0, int(parts[0]), float(parts[1])
+        else:
+            return 0.0
+    except ValueError:
+        return 0.0
+    return days * 86400.0 + hours * 3600.0 + minutes * 60.0 + seconds
+
+
+def _is_collector(command: str) -> bool:
+    return "pid=,ppid=,pcpu=,rss=,etime=,args=" in command
+
+
+def collect_windows() -> list[dict]:
+    script = (
+        "Get-CimInstance Win32_Process | "
+        "Select-Object ProcessId,ParentProcessId,WorkingSetSize,CommandLine | "
+        "ConvertTo-Json -Compress"
+    )
+    output = subprocess.check_output(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+        text=True,
+        errors="replace",
+        timeout=20,
+    )
+    data = json.loads(output or "[]")
+    if isinstance(data, dict):
+        data = [data]
+    processes = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        pid = int(item.get("ProcessId") or 0)
+        ppid = int(item.get("ParentProcessId") or 0)
+        if pid <= 0:
+            continue
+        command = (item.get("CommandLine") or "").replace("\ufffd", "?")
+        if not command:
+            continue
+        processes.append(
+            {
+                "pid": pid,
+                "ppid": ppid,
+                "pcpu": 0.0,
+                "rssKb": int(int(item.get("WorkingSetSize") or 0) / 1024),
+                "etime": "?",
+                "args": command,
+            }
+        )
+    return processes
+
+
+def collect_processes() -> list[dict]:
+    if platform.system() == "Windows":
+        return collect_windows()
+    argv = [ps_binary(), "-axo", "pid=,ppid=,pcpu=,rss=,etime=,args="]
+    if platform.system() == "Darwin":
+        argv.append("-ww")
+    output = subprocess.check_output(argv, text=True, errors="replace", timeout=15)
+    processes = []
+    for line in output.splitlines():
+        match = PROCESS_LINE.match(line)
+        if not match:
+            continue
+        command = match.group(6).replace("\ufffd", "?")
+        if not command or _is_collector(command):
+            continue
+        processes.append(
+            {
+                "pid": int(match.group(1)),
+                "ppid": int(match.group(2)),
+                "pcpu": float(match.group(3) or 0),
+                "rssKb": int(match.group(4) or 0),
+                "etime": match.group(5),
+                "args": command,
+            }
+        )
+    return processes
+
+
+def read_cpu_times() -> dict[int, float]:
+    if platform.system() == "Windows":
+        return {}
+    argv = [ps_binary(), "-axo", "pid=,time="]
+    try:
+        output = subprocess.check_output(argv, text=True, errors="replace", timeout=10)
+    except Exception as exc:
+        log("read cpu times failed: " + type(exc).__name__)
+        return {}
+    times = {}
+    for line in output.splitlines():
+        match = CPU_TIME_LINE.match(line)
+        if not match:
+            continue
+        try:
+            times[int(match.group(1))] = parse_cpu_time(match.group(2))
+        except ValueError:
+            continue
+    return times
+
+
+def sample_cpu(processes: list[dict], interval_ms: int) -> None:
+    """Compute instantaneous CPU by sampling cumulative CPU time twice."""
+    if interval_ms <= 0 or platform.system() == "Windows":
+        return
+    before = read_cpu_times()
+    time.sleep(interval_ms / 1000.0)
+    after = read_cpu_times()
+    second = max(interval_ms, 1) / 1000.0
+    for process in processes:
+        start = before.get(process["pid"])
+        end = after.get(process["pid"])
+        if start is None or end is None:
+            continue
+        delta = end - start
+        if delta < 0:
+            delta = 0.0
+        process["cpuNow"] = round(delta / second * 100.0, 1)
+
+
+def executable_name(command: str) -> str:
+    text = (command or "").strip()
+    if not text:
+        return "?"
+    if text.startswith('"'):
+        end = text.find('"', 1)
+        if end > 0:
+            return os.path.basename(text[1:end])
+    app_path = re.search(r"(.+?\.app/Contents/MacOS/[^\s]+)", text)
+    if app_path:
+        return os.path.basename(app_path.group(1))
+    token = text.split()[0]
+    return os.path.basename(token)
+
+
+def is_aih_process(process: dict) -> bool:
+    command = process["args"]
+    if "AI Home.app" in command or "/ai-home" in command:
+        return True
+    if "aih-server" in command and re.search(r"(^|[\s/])aih-server(\s|$)", command):
+        return True
+    if "aih-go" in command and re.search(r"(^|[\s/])aih-go(\s|$)", command):
+        return True
+    if re.search(r"(^|[\s/])aih(\s|$)", command):
+        return True
+    if "aih-tmux-" in command:
+        return True
+    if "/.ai_home/plugins/" in command or "/.ai_home/apps/" in command or "/.ai_home/run/" in command:
+        return True
+    if "/ai_home/lib/plugins/host/" in command:
+        return True
+    if "desktop-commander" in command and "/.ai_home/" in command:
+        return True
+    return False
+
+
+def role_of(process: dict) -> str:
+    command = process["args"]
+    executable = executable_name(command)
+    if "AI Home.app" in command or executable == "ai-home":
+        return "AI Home"
+    if executable == "tmux" and "aih-tmux-" in command:
+        return "tmux · aih"
+    if "aih-server" in command or executable == "aih-server":
+        return "aih-server"
+    if "aih-go" in command or executable == "aih-go":
+        return "aih-go · tmux-pane" if "__tmux-pane" in command else "aih-go"
+    if executable == "aih" or re.search(r"(^|[\s/])aih(\s|$)", command):
+        return "aih CLI"
+    if "host-entry.mjs" in command:
+        return "plugin-host"
+    if "process_manager.py" in command:
+        return "process-manager"
+    if "connector.py" in command:
+        return "plugin · connector.py"
+    if "desktop-commander" in command:
+        if "supervisor.mjs" in command or "supervisor" in command:
+            return "desktop-commander · supervisor"
+        return "desktop-commander"
+    if "opencode" in command:
+        return "opencode"
+    if "codex" in command:
+        return "codex"
+    if "vite" in command:
+        return "node · vite"
+    if "esbuild" in command:
+        return "node · esbuild"
+    if "pnpm" in command:
+        return "node · pnpm"
+    if "xcodebuildmcp" in command:
+        return "node · xcodebuildmcp"
+    if executable == "node" or "/node " in command:
+        return "node"
+    if "codebuddy" in command:
+        return "codebuddy"
+    return executable or "?"
+
+
+def redact(command: str) -> str:
+    def flag_replacement(match: re.Match) -> str:
+        prefix, value = match.group(1), match.group(2)
+        if re.fullmatch(r"[A-Z][A-Z0-9_]*", value or ""):
+            return match.group(0)
+        return prefix + "***"
+
+    text = SECRET_FLAG.sub(flag_replacement, command)
+    text = BEARER_TOKEN.sub("Bearer ***", text)
+    text = QUERY_TOKEN.sub(lambda m: m.group(1) + "=***", text)
+    return text
+
+
+def short_command(command: str, limit: int = 240) -> str:
+    text = re.sub(r"\s+", " ", command or "").strip()
+    text = redact(text).replace("\ufffd", "?")
+    if len(text) > limit:
+        text = text[: limit - 1] + "…"
+    return text
+
+
+def has_aih_ancestor(process: dict, by_pid: dict[int, dict]) -> bool:
+    seen = set()
+    parent = by_pid.get(process["ppid"])
+    while parent and parent["pid"] not in seen:
+        if parent["aih"]:
+            return True
+        seen.add(parent["pid"])
+        parent = by_pid.get(parent["ppid"])
+    return False
+
+
+def build_model(processes: list[dict], exclude_pids=None) -> tuple[dict, list[dict]]:
+    exclude = set(exclude_pids or ())
+    by_pid = {}
+    for process in processes:
+        if process["pid"] in exclude:
+            continue
+        process["cpu"] = float(process.get("cpuNow", process["pcpu"]))
+        process["cpuAvg"] = float(process["pcpu"])
+        process["rssBytes"] = int(process["rssKb"]) * 1024
+        process["elapsedSeconds"] = parse_elapsed(process["etime"])
+        process["role"] = role_of(process)
+        process["aih"] = is_aih_process(process)
+        process["command"] = short_command(process["args"])
+        process["children"] = []
+        by_pid[process["pid"]] = process
+    for process in by_pid.values():
+        parent = by_pid.get(process["ppid"])
+        process["parentPid"] = process["ppid"]
+        process["parentRole"] = parent["role"] if parent else ("launchd" if process["ppid"] == 1 else "?")
+        if parent:
+            parent["children"].append(process)
+    for process in by_pid.values():
+        process["children"].sort(key=lambda child: (-child["rssBytes"], child["pid"]))
+    roots = []
+    for process in by_pid.values():
+        if not process["aih"]:
+            continue
+        if has_aih_ancestor(process, by_pid):
+            continue
+        roots.append(process)
+    roots.sort(key=lambda root: (-root["rssBytes"], root["pid"]))
+    return by_pid, roots
+
+
+def flatten_tree(roots: list[dict], max_depth: int, max_nodes: int) -> tuple[list[dict], list[dict], int]:
+    rows: list[dict] = []
+    dropped = [0]
+
+    def walk(node: dict, depth: int, root_pid: int):
+        if len(rows) >= max_nodes:
+            dropped[0] += 1
+            return None
+        row = {
+            "pid": node["pid"],
+            "ppid": node["ppid"],
+            "parentPid": node.get("parentPid", node["ppid"]),
+            "parentRole": node.get("parentRole", "?"),
+            "depth": depth,
+            "rootPid": root_pid,
+            "role": node["role"],
+            "cpu": round(node["cpu"], 1),
+            "cpuAvg": round(node["cpuAvg"], 1),
+            "rssBytes": node["rssBytes"],
+            "rss": human_bytes(node["rssBytes"]),
+            "etime": node["etime"],
+            "elapsedSeconds": node["elapsedSeconds"],
+            "command": node["command"],
+            "aih": node["aih"],
+            "children": [],
+        }
+        rows.append(row)
+        if depth >= max_depth:
+            dropped[0] += len(node["children"])
+            return row
+        for child in node["children"]:
+            child_row = walk(child, depth + 1, root_pid)
+            if child_row is not None:
+                row["children"].append(child_row)
+        return row
+
+    root_rows = []
+    for root in roots:
+        root_rows.append(walk(root, 0, root["pid"]))
+    return [row for row in root_rows if row is not None], rows, dropped[0]
+
+
+def is_orphan_candidate(process: dict) -> bool:
+    if process["ppid"] != 1:
+        return False
+    command = process["args"]
+    if any(marker in command for marker in AIH_ORPHAN_MARKERS):
+        return True
+    if "/.ai_home/" in command:
+        return True
+    if re.search(r"(^|[\s/])node(\s|$)", command):
+        return True
+    return False
+
+
+def collect_orphans(processes: list[dict], reachable: set[int], limit: int) -> list[dict]:
+    items = []
+    for process in processes:
+        if process["pid"] in reachable:
+            continue
+        if not is_orphan_candidate(process):
+            continue
+        items.append(
+            {
+                "pid": process["pid"],
+                "ppid": process["ppid"],
+                "role": role_of(process),
+                "cpu": round(float(process.get("cpuNow", process["pcpu"])), 1),
+                "rssBytes": int(process["rssKb"]) * 1024,
+                "rss": human_bytes(int(process["rssKb"]) * 1024),
+                "etime": process["etime"],
+                "command": short_command(process["args"], 160),
+            }
+        )
+    items.sort(key=lambda item: (-item["rssBytes"], item["pid"]))
+    return items[:limit] if limit > 0 else []
+
+
+def is_node_like(process: dict) -> bool:
+    command = process["args"]
+    role = role_of(process)
+    if role in ("codex", "opencode"):
+        return True
+    if "node" in role:
+        return True
+    return bool(re.search(r"(^|[\s/])node(\s|$)", command))
+
+
+def build_summary(processes: list[dict], rows: list[dict], roots: list[dict], orphans: list[dict], dropped: int) -> dict:
+    reachable = {row["pid"] for row in rows}
+    non_aih = [process for process in processes if process["pid"] not in reachable]
+    non_aih_nodes = [process for process in non_aih if is_node_like(process)]
+    aih_nodes = [row for row in rows if row["role"] in ("codex", "opencode") or "node" in row["role"]]
+    largest = max(rows, key=lambda row: row["rssBytes"], default=None)
+    largest_non_aih_node = max(non_aih_nodes, key=lambda process: process["rssKb"], default=None)
+    return {
+        "totalProcesses": len(processes),
+        "aihProcesses": len(rows),
+        "roots": len(roots),
+        "nodeProcesses": len(aih_nodes),
+        "cpu": round(sum(row["cpu"] for row in rows), 1),
+        "cpuAvg": round(sum(row["cpuAvg"] for row in rows), 1),
+        "rssBytes": sum(row["rssBytes"] for row in rows),
+        "rss": human_bytes(sum(row["rssBytes"] for row in rows)),
+        "systemMemoryBytes": physical_memory_bytes(),
+        "systemMemory": human_bytes(physical_memory_bytes()),
+        "orphanCount": len(orphans),
+        "nonAihProcesses": len(non_aih),
+        "nonAihNodeProcesses": len(non_aih_nodes),
+        "nonAihNodeRssBytes": sum(int(process["rssKb"]) * 1024 for process in non_aih_nodes),
+        "nonAihNodeRss": human_bytes(sum(int(process["rssKb"]) * 1024 for process in non_aih_nodes)),
+        "truncated": dropped,
+        "largest": None if largest is None else {
+            "pid": largest["pid"],
+            "role": largest["role"],
+            "rss": largest["rss"],
+            "etime": largest["etime"],
+            "command": largest["command"],
+        },
+        "largestNonAihNode": None if largest_non_aih_node is None else {
+            "pid": largest_non_aih_node["pid"],
+            "role": role_of(largest_non_aih_node),
+            "rss": human_bytes(int(largest_non_aih_node["rssKb"]) * 1024),
+            "etime": largest_non_aih_node["etime"],
+            "command": short_command(largest_non_aih_node["args"], 140),
+        },
+    }
+
+
+def ancestry_of(process: dict, by_pid: dict[int, dict]) -> list[dict]:
+    chain = []
+    seen = set()
+    current = process
+    while current and current["pid"] not in seen and len(chain) < 32:
+        chain.append(
+            {
+                "pid": current["pid"],
+                "ppid": current["ppid"],
+                "role": current["role"],
+                "rss": human_bytes(current["rssBytes"]),
+            }
+        )
+        seen.add(current["pid"])
+        current = by_pid.get(current["ppid"])
+    return chain
+
+
+def describe() -> dict:
+    text = "\n".join(
+        [
+            "aih.process-manager · 只读进程树",
+            "",
+            "动作：",
+            "  tree       aih 进程及其全部后代，按树渲染（默认）",
+            "  list       同一批进程的扁平表",
+            "  orphans    不在 aih 树内、ppid=1 的疑似遗留进程",
+            "  inspect    查看单进程与其父链（需要 pid）",
+            "  describe   本说明",
+            "",
+            "边界：只读，不发送任何信号；不读取环境变量和凭据。",
+        ]
+    )
+    return {
+        "schemaVersion": 1,
+        "ok": True,
+        "action": "describe",
+        "pluginId": PLUGIN_ID,
+        "version": VERSION,
+        "actions": [
+            {"id": "tree", "label": "进程树", "params": ["includeOrphans", "sampleMs", "maxDepth", "maxNodes"]},
+            {"id": "list", "label": "扁平列表", "params": ["includeOrphans", "sampleMs"]},
+            {"id": "orphans", "label": "未归属候选", "params": ["orphanLimit"]},
+            {"id": "inspect", "label": "单进程详情", "params": ["pid"]},
+            {"id": "describe", "label": "说明"},
+        ],
+        "scope": "只列出 aih 进程及其后代；非 aih 进程只给出计数和少量 ppid=1 候选。",
+        "text": text,
+    }
+
+
+def execute(action: str, options: dict | None = None) -> dict:
+    options = options or {}
+    action = str(action or "tree").strip().lower()
+    if action not in ACTIONS:
+        return {
+            "schemaVersion": 1,
+            "ok": False,
+            "action": action,
+            "error": "unknown_action",
+            "message": "未知动作：" + action,
+            "text": "未知动作：" + action + "\n可用动作：" + ", ".join(ACTIONS),
+        }
+    if action == "describe":
+        return describe()
+
+    started = time.time()
+    try:
+        processes = collect_processes()
+        sample_ms = clamp_int(options.get("sampleMs", DEFAULT_SAMPLE_MS), 0, 2000, DEFAULT_SAMPLE_MS)
+        if sample_ms > 0:
+            sample_cpu(processes, sample_ms)
+        by_pid, roots = build_model(processes, exclude_pids={os.getpid()})
+        max_depth = clamp_int(options.get("maxDepth", DEFAULT_MAX_DEPTH), 1, 64, DEFAULT_MAX_DEPTH)
+        max_nodes = clamp_int(options.get("maxNodes", DEFAULT_MAX_NODES), 20, 5000, DEFAULT_MAX_NODES)
+        root_rows, rows, dropped = flatten_tree(roots, max_depth, max_nodes)
+        reachable = {row["pid"] for row in rows}
+        orphan_limit = clamp_int(options.get("orphanLimit", DEFAULT_ORPHAN_LIMIT), 0, 100, DEFAULT_ORPHAN_LIMIT)
+        orphans = collect_orphans(processes, reachable, orphan_limit)
+        summary = build_summary(processes, rows, roots, orphans, dropped)
+        result = {
+            "schemaVersion": 1,
+            "ok": True,
+            "action": action,
+            "pluginId": PLUGIN_ID,
+            "version": VERSION,
+            "generatedAt": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "platform": platform.system(),
+            "host": socket.gethostname(),
+            "durationMs": int((time.time() - started) * 1000),
+            "summary": summary,
+            "roots": root_rows,
+            "rows": rows,
+            "orphans": orphans,
+            "warnings": [],
+        }
+        if dropped:
+            result["warnings"].append(f"进程树已截断，省略 {dropped} 个后代")
+        include_orphans = truthy(options.get("includeOrphans"), True)
+        if action == "list":
+            result["text"] = render_list(result)
+        elif action == "orphans":
+            result["text"] = render_orphans(result)
+        else:
+            result["text"] = render_tree(result, include_orphans=include_orphans)
+        if action == "inspect":
+            pid = clamp_int(options.get("pid"), 1, 2**31 - 1, 0)
+            process = by_pid.get(pid)
+            if process is None:
+                result.update(
+                    {
+                        "ok": False,
+                        "error": "process_not_found",
+                        "message": f"没有找到 pid {pid}（或它是采集器自身）",
+                        "text": f"没有找到 pid {pid}（或它是采集器自身）",
+                    }
+                )
+                return result
+            result["process"] = {
+                "pid": process["pid"],
+                "inTree": process["pid"] in reachable,
+                "ppid": process["ppid"],
+                "parentRole": process.get("parentRole", "?"),
+                "role": process["role"],
+                "cpu": round(process["cpu"], 1),
+                "cpuAvg": round(process["cpuAvg"], 1),
+                "rssBytes": process["rssBytes"],
+                "rss": human_bytes(process["rssBytes"]),
+                "etime": process["etime"],
+                "elapsedSeconds": process["elapsedSeconds"],
+                "aih": process["aih"],
+                "command": process["command"],
+            }
+            result["ancestry"] = ancestry_of(process, by_pid)
+            result["children"] = [
+                {"pid": child["pid"], "role": child["role"], "rss": human_bytes(child["rssBytes"])}
+                for child in process["children"]
+            ]
+            result["text"] = render_inspect(result)
+        return result
+    except Exception as exc:
+        log("scan failed: " + type(exc).__name__ + ": " + str(exc))
+        return {
+            "schemaVersion": 1,
+            "ok": False,
+            "action": action,
+            "error": "process_scan_failed",
+            "message": str(exc),
+            "text": "进程扫描失败：" + str(exc),
+        }
+
+
+def color_code(role: str) -> str:
+    if role.startswith("aih-server"):
+        return "\033[1;36m"
+    if role.startswith("aih-go"):
+        return "\033[36m"
+    if role == "AI Home":
+        return "\033[35m"
+    if role == "process-manager":
+        return "\033[1;35m"
+    if "desktop-commander" in role:
+        return "\033[33m"
+    if role == "opencode":
+        return "\033[33m"
+    if role == "codex":
+        return "\033[34m"
+    if "node" in role:
+        return "\033[32m"
+    return ""
+
+
+def paint(text: str, role: str, color: bool) -> str:
+    if not color:
+        return text
+    code = color_code(role)
+    return code + text + "\033[0m" if code else text
+
+
+def render_tree(result: dict, color: bool = False, include_orphans: bool = True) -> str:
+    if not result.get("ok"):
+        return result.get("text") or result.get("message") or "进程扫描失败"
+    summary = result["summary"]
+    lines = [
+        f"aih 进程树 · {result['generatedAt']} · {result['platform']}",
+        (
+            f"aih 树 {summary['aihProcesses']} 个进程 · node/codex {summary['nodeProcesses']} 个 · "
+            f"CPU {summary['cpu']:.1f}% · RSS {summary['rss']} · 系统内存 {summary['systemMemory']}"
+        ),
+        (
+            f"非 aih {summary['nonAihProcesses']} 个进程 · node/codex 类 {summary['nonAihNodeProcesses']} 个 · "
+            f"RSS {summary['nonAihNodeRss']}"
+        ),
+    ]
+    if summary["orphanCount"]:
+        lines.append(f"未归属候选 {summary['orphanCount']} 个（ppid=1，父进程已退出）")
+    if summary["truncated"]:
+        lines.append(f"树已截断：省略 {summary['truncated']} 个后代")
+    lines.append("")
+
+    rows = result.get("rows") or []
+    role_width = max([18] + [len(row["role"]) for row in rows])
+    role_width = min(role_width, 32)
+
+    def node_line(row: dict, prefix: str, connector: str) -> str:
+        role = row["role"]
+        role_padded = f"{role:<{role_width}}"
+        role_text = paint(role_padded, role, color)
+        memory = f"{row['rss']:>9}"
+        if color and row["rssBytes"] >= 512 * 1024 * 1024:
+            memory = "\033[31m" + memory + "\033[0m"
+        cpu = f"{row['cpu']:>5.1f}%"
+        return (
+            f"{prefix}{connector}{role_text}  {row['pid']:>7}  {cpu}  "
+            f"{memory}  {row['etime']:>10}"
+        )
+
+    def walk(row: dict, prefix: str, connector: str, is_root: bool) -> None:
+        lines.append(node_line(row, prefix, connector))
+        if is_root:
+            if row["ppid"] == 1:
+                lines.append(prefix + "  ↑ 父进程已退出，由 launchd 收养")
+            elif row.get("parentRole") and row.get("parentRole") != "?":
+                lines.append(prefix + f"  ↑ 由 {row['parentRole']} 拉起 (pid {row['ppid']})")
+        children = row.get("children") or []
+        if not children:
+            return
+        child_prefix = prefix + ("   " if connector.startswith("└") else "│  ") if connector else prefix + "  "
+        for index, child in enumerate(children):
+            last = index == len(children) - 1
+            walk(child, child_prefix, "└─ " if last else "├─ ", False)
+
+    for root in result.get("roots") or []:
+        walk(root, "", "● ", True)
+        lines.append("")
+
+    if summary.get("largest"):
+        largest = summary["largest"]
+        lines.append(
+            f"最大 aih 进程: {largest['role']} pid {largest['pid']} · {largest['rss']} · {largest['etime']}"
+        )
+    if summary.get("largestNonAihNode"):
+        largest = summary["largestNonAihNode"]
+        lines.append(
+            f"最大非 aih node/codex: {largest['role']} pid {largest['pid']} · {largest['rss']} · {largest['etime']}"
+        )
+        lines.append("  " + largest["command"])
+
+    if include_orphans and result.get("orphans"):
+        lines.append("")
+        lines.append("未归属候选（不在 aih 树内，ppid=1）")
+        for item in result["orphans"]:
+            role = item["role"]
+            role_padded = f"{role:<{role_width}}"
+            lines.append(
+                f"  ○ {paint(role_padded, role, color)}  {item['pid']:>7}  "
+                f"{item['cpu']:>5.1f}%  {item['rss']:>9}  {item['etime']:>10}"
+            )
+            lines.append("      " + item["command"])
+        lines.append("  说明：ppid=1 表示原父进程已退出，当前由 launchd 收养；仅凭进程表无法证明最初是谁启动的。")
+
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def render_list(result: dict, color: bool = False) -> str:
+    if not result.get("ok"):
+        return result.get("text") or result.get("message") or "进程扫描失败"
+    summary = result["summary"]
+    lines = [
+        f"aih 进程列表 · {result['generatedAt']} · {result['platform']}",
+        f"aih 树 {summary['aihProcesses']} 个进程 · CPU {summary['cpu']:.1f}% · RSS {summary['rss']}",
+        "",
+        f"{'PID':>7}  {'PPID':>7}  {'DEPTH':>5}  {'CPU':>5}  {'RSS':>9}  {'UP':>10}  ROLE / COMMAND",
+    ]
+    for row in result.get("rows") or []:
+        role = row["role"]
+        lines.append(
+            f"{row['pid']:>7}  {row['ppid']:>7}  {row['depth']:>5}  {row['cpu']:>5.1f}%  "
+            f"{row['rss']:>9}  {row['etime']:>10}  {paint(role, role, color)} · {row['command']}"
+        )
+    if result.get("warnings"):
+        lines.append("")
+        lines.extend("! " + warning for warning in result["warnings"])
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def render_orphans(result: dict, color: bool = False) -> str:
+    if not result.get("ok"):
+        return result.get("text") or result.get("message") or "进程扫描失败"
+    lines = [
+        f"未归属候选 · {result['generatedAt']} · {result['platform']}",
+        "这些进程 ppid=1，不在 aih 树内；父进程已经退出，仅凭进程表无法证明最初是谁启动的。",
+        "",
+        f"{'PID':>7}  {'CPU':>5}  {'RSS':>9}  {'UP':>10}  ROLE",
+    ]
+    for item in result.get("orphans") or []:
+        role = item["role"]
+        lines.append(
+            f"{item['pid']:>7}  {item['cpu']:>5.1f}%  {item['rss']:>9}  {item['etime']:>10}  "
+            f"{paint(role, role, color)}"
+        )
+        lines.append("        " + item["command"])
+    if not result.get("orphans"):
+        lines.append("（没有发现 ppid=1 的疑似遗留进程）")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def render_inspect(result: dict, color: bool = False) -> str:
+    if not result.get("ok"):
+        return result.get("text") or result.get("message") or "进程扫描失败"
+    process = result.get("process") or {}
+    lines = [
+        f"{process.get('role', '?')} · pid {process.get('pid', '?')}",
+        f"ppid {process.get('ppid', '?')} · 父进程 {process.get('parentRole', '?')}",
+        f"CPU {process.get('cpu', 0):.1f}% · RSS {process.get('rss', '?')} · 运行 {process.get('etime', '?')}",
+        f"属于 aih 树: {'是' if process.get('inTree') else '否'}",
+        f"命令: {process.get('command', '?')}",
+    ]
+    ancestry = result.get("ancestry") or []
+    if ancestry:
+        lines.append("")
+        lines.append("父链:")
+        for item in ancestry:
+            lines.append(f"  {item['role']} (pid {item['pid']}, ppid {item['ppid']})")
+    children = result.get("children") or []
+    if children:
+        lines.append("")
+        lines.append(f"直接子进程 {len(children)} 个:")
+        for child in children:
+            lines.append(f"  {child['role']} (pid {child['pid']}, {child['rss']})")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def respond(request_id, result=None, error=None) -> None:
+    message = {"id": request_id}
+    if error is not None:
+        message["error"] = error
+    else:
+        message["result"] = result if result is not None else {}
+    sys.stdout.write(json.dumps(message, ensure_ascii=False, default=str) + "\n")
+    sys.stdout.flush()
+
+
+def rpc_loop() -> None:
+    log("process runtime started")
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        request_id = ""
+        try:
+            request = json.loads(line)
+            request_id = request.get("id", "")
+            method = request.get("method", "")
+            params = request.get("params") or {}
+            if method == "prepare":
+                plugins = params.get("plugins") or []
+                if plugins and isinstance(plugins[0], dict):
+                    plugin = plugins[0]
+                    CONFIG["instanceId"] = plugin.get("instanceId") or "default"
+                    configuration = plugin.get("configuration")
+                    if isinstance(configuration, dict):
+                        CONFIG["configuration"] = configuration
+                respond(request_id, {"state": "prepared"})
+            elif method == "activate":
+                respond(request_id, {"state": "active"})
+            elif method == "invoke":
+                value = params.get("value") or {}
+                if not isinstance(value, dict):
+                    value = {}
+                options = dict(CONFIG.get("configuration") or {})
+                options.update(value)
+                result = execute(options.get("action", "tree"), options)
+                respond(request_id, result)
+            elif method == "status":
+                respond(request_id, {"state": "ready"})
+            elif method == "ping":
+                respond(request_id, {"state": "pong"})
+            elif method == "dispose":
+                respond(request_id, {"state": "disposed"})
+            elif method == "shutdown":
+                respond(request_id, {"state": "shutdown"})
+                return
+            else:
+                respond(request_id, error={"code": "plugin_rpc_method_unknown", "message": "unknown method"})
+        except Exception as exc:
+            log("request failed: " + type(exc).__name__ + ": " + str(exc))
+            respond(request_id, error={"code": "process_manager_error", "message": str(exc)})
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="aih-process-manager",
+        description="列出 aih 进程及其全部后代（只读）。",
+    )
+    parser.add_argument("action", nargs="?", default="tree", choices=ACTIONS, help="tree / list / orphans / inspect / describe")
+    parser.add_argument("pid", nargs="?", type=int, help="inspect 需要 pid")
+    parser.add_argument("--json", action="store_true", help="输出完整 JSON")
+    parser.add_argument("--color", action="store_true", help="强制彩色输出")
+    parser.add_argument("--no-color", action="store_true", help="禁用彩色输出")
+    parser.add_argument("--no-orphans", action="store_true", help="树末尾不显示未归属候选")
+    parser.add_argument("--sample-ms", type=int, default=DEFAULT_SAMPLE_MS, help="CPU 采样窗口，0 表示只用 ps 均值")
+    parser.add_argument("--max-depth", type=int, default=DEFAULT_MAX_DEPTH, help="最大展开深度")
+    parser.add_argument("--max-nodes", type=int, default=DEFAULT_MAX_NODES, help="最多渲染节点数")
+    parser.add_argument("--orphan-limit", type=int, default=DEFAULT_ORPHAN_LIMIT, help="未归属候选条数")
+    return parser
+
+
+def run_cli(argv=None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.action == "inspect" and not args.pid:
+        parser.error("inspect 需要 pid，例如：process_manager.py inspect 12345")
+    options = {
+        "action": args.action,
+        "pid": args.pid or 0,
+        "includeOrphans": not args.no_orphans,
+        "sampleMs": args.sample_ms,
+        "maxDepth": args.max_depth,
+        "maxNodes": args.max_nodes,
+        "orphanLimit": args.orphan_limit,
+    }
+    result = execute(args.action, options)
+    if args.json:
+        sys.stdout.write(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+        return 0 if result.get("ok") else 1
+    use_color = (args.color or sys.stdout.isatty()) and not args.no_color
+    if result.get("ok"):
+        if args.action == "list":
+            text = render_list(result, use_color)
+        elif args.action == "orphans":
+            text = render_orphans(result, use_color)
+        elif args.action == "inspect":
+            text = render_inspect(result, use_color)
+        elif args.action == "describe":
+            text = result.get("text", "")
+        else:
+            text = render_tree(result, use_color, include_orphans=not args.no_orphans)
+    else:
+        text = result.get("text") or result.get("message") or "进程扫描失败"
+    sys.stdout.write(text.rstrip() + "\n")
+    return 0 if result.get("ok") else 1
+
+
+def main() -> int:
+    if len(sys.argv) > 1 or sys.stdin.isatty():
+        return run_cli()
+    rpc_loop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

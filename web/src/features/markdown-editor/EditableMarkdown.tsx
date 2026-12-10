@@ -169,9 +169,24 @@ function RawHtmlBlock({ html, range }: { html: string; range?: SourceRange }) {
   return <MarkdownHtmlBlock html={html} start={range?.start} end={range?.end} />;
 }
 
+function BlockEditor({ range, label }: { range: SourceRange; label: string }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const receive = (event: Event) => {
+      const detail = (event as CustomEvent<{ start: number; end: number }>).detail;
+      if (detail && detail.start === range.start && detail.end === range.end) setOpen(true);
+    };
+    window.addEventListener('aih-markdown-edit-block', receive);
+    return () => window.removeEventListener('aih-markdown-edit-block', receive);
+  }, [range.start, range.end]);
+  if (!open) return null;
+  return <div className={styles.blockEditor} onKeyDown={(event) => { if (event.key === 'Escape') setOpen(false); }}>
+    <SourceEditor autoFocus range={range} label={label} />
+  </div>;
+}
+
 function CodeView({ node }: ExtraProps) {
   const editor = useEditor();
-  const details = useRef<HTMLDetailsElement>(null);
   const range = nodeRange(node);
   if (!node || !range) return null;
   const child = node.children[0];
@@ -185,26 +200,12 @@ function CodeView({ node }: ExtraProps) {
   const body = value === editor.source.slice(range.start, range.end) || !marker ? parsed :
     lines.slice(1, new RegExp(`^\\s*${marker[0]}{${marker.length},}\\s*$`).test(lines[lines.length - 1]) ? -1 : undefined).join('\n');
   const isMath = language === 'math';
-  const editRenderedText = (event: React.MouseEvent<HTMLDivElement>) => {
-    const target = event.target;
-    if (!(target instanceof Element) || !details.current) return;
-    const graphLabel = target.closest('svg g.node');
-    if (!graphLabel && !target.closest('pre code, .md-formula')) return;
-    const label = graphLabel?.querySelector('.label')?.textContent?.trim() || window.getSelection()?.toString().trim();
-    details.current.open = true;
-    const input = details.current.querySelector('textarea');
-    if (!input) return;
-    input.focus();
-    // Select only an unambiguous label. Repeated names can refer to different
-    // nodes, so leave the complete source available for those diagrams.
-    const index = label ? input.value.indexOf(label) : -1;
-    if (label && index >= 0 && index === input.value.lastIndexOf(label)) input.setSelectionRange(index, index + label.length);
-  };
-  return <div className={styles.code} contentEditable={false} data-md-atom="" data-source-start={range.start} data-source-end={range.end} data-md-block-start={range.start} data-md-block-end={range.end}>
-    <div onClick={editRenderedText}>{language === 'mermaid' ? <MermaidBlock code={body} /> : <Suspense fallback={<pre><code>{body}</code></pre>}>{isMath ? <Formula formula={body} block /> : language === 'html'
+  return <div className={styles.code} contentEditable={false} data-md-atom="" data-md-kind={language || 'code'}
+    data-source-start={range.start} data-source-end={range.end} data-md-block-start={range.start} data-md-block-end={range.end}>
+    {language === 'mermaid' ? <MermaidBlock code={body} variant="document" /> : <Suspense fallback={<pre><code>{body}</code></pre>}>{isMath ? <Formula formula={body} block /> : language === 'html'
       ? <MarkdownHtmlBlock html={body} />
-      : <CodeBlock code={body} language={language} variant="document"><HighlightedCode body={body} language={language} /></CodeBlock>}</Suspense>}</div>
-    {language !== 'html' && <details ref={details}><summary>{language === 'mermaid' ? '编辑流程图源码' : isMath ? '编辑公式' : '编辑代码'}</summary><SourceEditor range={range} label={language === 'mermaid' ? '流程图源码' : isMath ? '公式源码' : '代码块源码'} /></details>}
+      : <CodeBlock code={body} language={language} variant="document"><HighlightedCode body={body} language={language} /></CodeBlock>}</Suspense>}
+    {language !== 'html' && <BlockEditor range={range} label={language === 'mermaid' ? '流程图源码' : isMath ? '公式源码' : '代码块源码'} />}
   </div>;
 }
 

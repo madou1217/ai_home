@@ -1739,6 +1739,29 @@
   overflow: hidden;
 }
 
+/* 文档里的流程图与代码块使用同一套纸张卡片：10px 圆角、纸色底、无工具条。 */
+.mermaidBlock[data-variant='document'] {
+  margin: 1.05em 0;
+  border-color: var(--md-line, #d8ddd6);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--md-paper, #fffefa) 94%, var(--md-ink, #263b34));
+  box-shadow: 0 1px 1px rgb(0 0 0 / 3%), 0 12px 28px -22px rgb(0 0 0 / 45%);
+}
+
+.mermaidBlock[data-variant='document'] .mermaidCanvas {
+  justify-content: flex-start;
+  padding: 18px 20px;
+}
+
+.mermaidBlock[data-variant='document'] .mermaidCanvas svg {
+  margin-inline: auto;
+}
+
+.mermaidBlock[data-variant='document'] .mermaidCanvas svg {
+  flex: none;
+  max-width: none;
+}
+
 .mermaidHeader {
   display: flex;
   align-items: center;

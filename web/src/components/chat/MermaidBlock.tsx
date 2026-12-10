@@ -27,19 +27,36 @@ function isDarkTheme(): boolean {
   return readThemeMode() === 'dark' || document.body.classList.contains('dark');
 }
 
-export async function renderMermaid(code: string, dark: boolean): Promise<string> {
+export async function renderMermaid(code: string, dark: boolean, fit = true): Promise<string> {
   const mermaid = await loadMermaid();
   mermaid.initialize({
     startOnLoad: false,
     // strict：禁用 click/href 回调与 HTML 标签，模型输出的图不能执行脚本。
     securityLevel: 'strict',
-    theme: dark ? 'dark' : 'neutral',
+    theme: 'base',
     themeVariables: {
-      lineColor: dark ? '#9aa7b8' : '#5b6675',
-      edgeLabelBackground: dark ? '#1f2630' : '#ffffff',
+      background: 'transparent',
+      mainBkg: dark ? '#243028' : '#f4f7f2',
+      nodeBorder: dark ? '#4a5c50' : '#cfd9cf',
+      primaryColor: dark ? '#243028' : '#f4f7f2',
+      primaryTextColor: dark ? '#e1e7df' : '#263b34',
+      primaryBorderColor: dark ? '#4a5c50' : '#cfd9cf',
+      secondaryColor: dark ? '#2b3a31' : '#e8efe7',
+      tertiaryColor: dark ? '#223029' : '#f7f9f5',
+      lineColor: dark ? '#9fb3a5' : '#6b7a70',
+      textColor: dark ? '#e1e7df' : '#263b34',
+      nodeTextColor: dark ? '#e1e7df' : '#263b34',
+      edgeLabelBackground: dark ? '#1b241f' : '#fffefa',
+      clusterBkg: dark ? '#202b24' : '#f5f8f3',
+      clusterBorder: dark ? '#3d4d42' : '#d5ded4',
+      titleColor: dark ? '#e1e7df' : '#263b34',
+      fontFamily: '-apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", sans-serif',
+      fontSize: '14px',
+      noteBkgColor: dark ? '#2b3a31' : '#f6f0d9',
+      noteTextColor: dark ? '#e1e7df' : '#263b34',
+      noteBorderColor: dark ? '#4a5c50' : '#d8cfa8',
     },
-    fontFamily: 'inherit',
-    flowchart: { htmlLabels: false, curve: 'basis', useMaxWidth: true },
+    flowchart: { htmlLabels: false, curve: 'linear', useMaxWidth: fit, nodeSpacing: 36, rankSpacing: 48, padding: 14, diagramPadding: 12 },
     sequence: { useMaxWidth: true },
   });
   await mermaid.parse(code);
@@ -61,10 +78,12 @@ function useThemeVersion(): boolean {
 
 interface Props {
   readonly code: string;
+  readonly variant?: 'chat' | 'document';
 }
 
-export const MermaidBlock = memo(function MermaidBlock({ code }: Props) {
+export const MermaidBlock = memo(function MermaidBlock({ code, variant = 'chat' }: Props) {
   const source = code.trim();
+  const documentVariant = variant === 'document';
   const dark = useThemeVersion();
   const [svg, setSvg] = useState('');
   const [error, setError] = useState('');
@@ -78,7 +97,7 @@ export const MermaidBlock = memo(function MermaidBlock({ code }: Props) {
     const ticket = ++latest.current;
     // 流式期间源码逐字增长，稍等再渲染，避免每个 token 都重排一次。
     const timer = window.setTimeout(() => {
-      renderMermaid(source, dark).then((next) => {
+      renderMermaid(source, dark, !documentVariant).then((next) => {
         if (ticket !== latest.current) return;
         setSvg(next);
         setError('');
@@ -88,7 +107,7 @@ export const MermaidBlock = memo(function MermaidBlock({ code }: Props) {
       });
     }, 240);
     return () => window.clearTimeout(timer);
-  }, [source, dark]);
+  }, [source, dark, documentVariant]);
 
   const onCopy = useCallback(() => {
     writeClipboardText(source).then(() => message.success('图源码已复制', 1))
@@ -99,11 +118,21 @@ export const MermaidBlock = memo(function MermaidBlock({ code }: Props) {
   if (!svg) {
     return (
       <div className={styles.mermaidPending} data-error={error ? 'true' : undefined}>
-        <CodeBlock code={source} language="mermaid" />
+        <CodeBlock code={source} language="mermaid" variant={documentVariant ? 'document' : 'hud'} />
         {error
           ? <div className={styles.mermaidStale} role="status">流程图解析失败，已显示源码。{summarizeError(error)}</div>
           : <span className={styles.mermaidPendingHint}>正在生成流程图…</span>}
       </div>
+    );
+  }
+
+  if (documentVariant) {
+    return (
+      <figure className={styles.mermaidBlock} data-variant="document" aria-label="流程图">
+        <div className={styles.mermaidCanvas} role="img" aria-label="流程图"
+          dangerouslySetInnerHTML={{ __html: svg }} />
+        {error ? <div className={styles.mermaidStale} role="status">源码有误，显示的是上一次成功的图。{summarizeError(error)}</div> : null}
+      </figure>
     );
   }
 

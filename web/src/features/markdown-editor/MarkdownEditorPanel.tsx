@@ -4,7 +4,7 @@ import {
   FileMarkdownOutlined, FolderOpenOutlined, FolderOutlined, FullscreenExitOutlined, FullscreenOutlined,
   LoadingOutlined, MenuOutlined, SaveOutlined,
 } from '@ant-design/icons';
-import { message } from 'antd';
+import { message, Modal } from 'antd';
 import type { MarkdownLayout } from './markdown-layout';
 import { commandKey, FormattingBar, IconButton, ModeSwitch, PathDialog, SidebarToggle, SplitHandle } from './MarkdownWorkbenchControls';
 import { fsAPI, parseFileRequestError, type FileRequestError, type FileTrustScope } from '@/services/api';
@@ -28,7 +28,7 @@ import { useTaskRequirementSync } from './use-task-requirement-sync';
 import type { TaskRequirementIntent } from './MarkdownTaskDetail';
 import MarkdownDocumentLibrary from './MarkdownDocumentLibrary';
 import MarkdownSaveAsDialog from './MarkdownSaveAsDialog';
-import { createLibraryDraft, findLibraryPath, listLibrary, migrateLibrary, moveLibraryDocument, readLibrary, recordHistory, storeLibraryAlias, type LibraryDocument, type LibraryDraft } from './markdown-library';
+import { createLibraryDraft, deleteLibrary, findLibraryPath, listLibrary, migrateLibrary, moveLibraryDocument, readLibrary, recordHistory, storeLibraryAlias, type LibraryDocument, type LibraryDraft } from './markdown-library';
 import SmartTime from './SmartTime';
 import MarkdownWorkspacePicker from './MarkdownWorkspacePicker';
 import { activeWorkspace, defaultWorkspace, recentDocumentKey, rememberWorkspace } from './markdown-workspaces';
@@ -408,6 +408,23 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
     selectSurface('document');
     await library.write(draft);
   });
+  const removeDocument = (key: string) => {
+    void (async () => {
+      const row = await readLibrary(key);
+      if (!row) return;
+      Modal.confirm({
+        title: '从文档库移除',
+        content: `「${row.name}」将从文档库移除，磁盘文件不会被删除。`,
+        okText: '移除',
+        okButtonProps: { danger: true },
+        cancelText: '取消',
+        onOk: async () => {
+          if (key === library.active.current?.key) await newDoc();
+          await deleteLibrary(key);
+        }
+      });
+    })();
+  };
   const selectDocument = (key: string) => {
     if (key === library.active.current?.key) { selectSurface('document'); return; }
     void switchDocument(async () => {
@@ -607,7 +624,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
       surfaces={<MarkdownSurfaceSwitch value={surface} select={selectSurface} />}
       library={<>
         <MarkdownDocumentLibrary key={workspace} workspace={workspace} active={library.key} create={() => void newDoc()} open={browse}
-          select={selectDocument} openPath={(path) => void openHistoryPath(path)} busy={switching || saving} />
+          select={selectDocument} openPath={(path) => void openHistoryPath(path)} remove={removeDocument} busy={switching || saving} />
         {surface === 'document' && <MarkdownExamples create={newDoc} />}
         {releaseControl && <div className={styles.about}>{releaseControl}</div>}
       </>}>

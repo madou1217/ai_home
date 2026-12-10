@@ -40,12 +40,16 @@
 .historyText small { overflow: hidden; color: var(--md-rail-muted); font-size: 9.5px; text-overflow: ellipsis; white-space: nowrap; }
 .historyTime { flex: none; margin-top: 5px; color: var(--md-rail-muted); font-size: 9.5px; border-bottom: 0; }
 .historyTime:hover { color: var(--md-rail-text); border-bottom: 0; }
-.contextMenu :global(.ant-dropdown-menu) { min-width: 150px; padding: 5px; border: 1px solid rgb(197 219 203 / 14%); border-radius: 10px; background: #1b3029; box-shadow: 0 16px 40px rgb(0 0 0 / 38%), 0 2px 8px rgb(0 0 0 / 22%); }
-.contextMenu :global(.ant-dropdown-menu-item) { padding: 7px 9px !important; border-radius: 7px; color: #e5efe6 !important; font: 12px/1.45 var(--md-font-ui); }
-.contextMenu :global(.ant-dropdown-menu-item .anticon) { color: #a5b8ac; font-size: 13px; }
+.contextMenu :global(.ant-dropdown-menu) { min-width: 112px; padding: 3px; border: 1px solid rgb(197 219 203 / 14%); border-radius: 8px; background: #1b3029; box-shadow: 0 10px 26px rgb(0 0 0 / 34%), 0 1px 4px rgb(0 0 0 / 18%); }
+.contextMenu :global(.ant-dropdown-menu-item) { padding: 5px 7px !important; border-radius: 6px; color: #e5efe6 !important; font: 11px/1.4 var(--md-font-ui); }
+.contextMenu :global(.ant-dropdown-menu-item .anticon) { margin-inline-end: 6px; color: #a5b8ac; font-size: 12px; }
 .contextMenu :global(.ant-dropdown-menu-item:hover) { background: rgb(181 213 187 / 16%) !important; color: #fff !important; }
 .contextMenu :global(.ant-dropdown-menu-item:hover .anticon) { color: #c9e3cf; }
 .contextMenu :global(.ant-dropdown-menu-item-disabled) { color: #7d9286 !important; }
+.contextMenu :global(.ant-dropdown-menu-item-divider) { margin: 3px 2px; background: rgb(197 219 203 / 12%); }
+.contextMenu :global(.ant-dropdown-menu-item-danger) { color: #e6a49c !important; }
+.contextMenu :global(.ant-dropdown-menu-item-danger .anticon) { color: #d98c83; }
+.contextMenu :global(.ant-dropdown-menu-item-danger:hover) { background: rgb(184 61 52 / 18%) !important; color: #ffd8d2 !important; }
 .list::-webkit-scrollbar { width: 6px; height: 6px; }
 .list::-webkit-scrollbar-track { background: transparent; }
 .list::-webkit-scrollbar-thumb { border-radius: 999px; background: rgb(197 219 203 / 24%); }

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Dropdown, message } from 'antd';
 import {
-  CopyOutlined, FileAddOutlined, FileMarkdownOutlined, FolderOpenOutlined, FolderOutlined,
+  CopyOutlined, DeleteOutlined, FileAddOutlined, FileMarkdownOutlined, FolderOpenOutlined, FolderOutlined,
   HistoryOutlined, LinkOutlined, SearchOutlined,
 } from '@ant-design/icons';
 import { writeClipboardText } from '@/utils/clipboard';
@@ -28,9 +28,9 @@ function folderHint(folder: string) {
   return folder.split('/').filter(Boolean).slice(-2).join(' · ');
 }
 
-export default function MarkdownDocumentLibrary({ workspace, active, create, open, select, openPath, busy }: {
+export default function MarkdownDocumentLibrary({ workspace, active, create, open, select, openPath, remove, busy }: {
   workspace: string; active: string; create: () => void; open: () => void;
-  select: (key: string) => void; openPath: (path: string) => void; busy: boolean;
+  select: (key: string) => void; openPath: (path: string) => void; remove: (key: string) => void; busy: boolean;
 }) {
   const [view, setView] = useState<View>('library');
   const [query, setQuery] = useState('');
@@ -92,9 +92,15 @@ export default function MarkdownDocumentLibrary({ workspace, active, create, ope
     catch { message.error('复制路径失败'); }
   };
 
-  const menu = (path: string) => ({
-    items: [{ key: 'copy', label: '复制路径', icon: <CopyOutlined />, disabled: !path }],
-    onClick: ({ key }: { key: string }) => { if (key === 'copy') void copyPath(path); }
+  const menu = (path: string, key?: string) => ({
+    items: [
+      { key: 'copy', label: '复制路径', icon: <CopyOutlined />, disabled: !path },
+      ...(key ? [{ type: 'divider' as const }, { key: 'remove', label: '从文档库移除', icon: <DeleteOutlined />, danger: true }] : [])
+    ],
+    onClick: ({ key: action }: { key: string }) => {
+      if (action === 'copy') void copyPath(path);
+      if (action === 'remove' && key) remove(key);
+    }
   });
 
   return <nav className={styles.library} aria-label={view === 'history' ? '打开历史' : '文档库'}>
@@ -125,7 +131,7 @@ export default function MarkdownDocumentLibrary({ workspace, active, create, ope
         <div className={styles.groupBody} data-open={!collapsed.has(group.folder)}>
           <div className={styles.groupBodyInner}>
             <div className={styles.groupRows}>
-              {group.rows.map((row) => <Dropdown key={row.key} trigger={['contextMenu']} menu={menu(row.path)} overlayClassName={styles.contextMenu}>
+              {group.rows.map((row) => <Dropdown key={row.key} trigger={['contextMenu']} menu={menu(row.path, row.key)} overlayClassName={styles.contextMenu}>
                 <button type="button" aria-current={row.key === active ? 'page' : undefined}
                   title={row.path || row.name} aria-label={row.name} disabled={busy} onClick={() => select(row.key)}>
                   {row.aliasOf ? <LinkOutlined /> : <FileMarkdownOutlined />}

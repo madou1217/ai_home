@@ -212,6 +212,28 @@ export class LibrarySession {
   private queued(): LibraryDraft | undefined { return this.pending; }
 }
 
+export async function deleteLibrary(key: string) {
+  const db = await database();
+  const tx = db.transaction(['items', 'bodies', 'history'], 'readwrite');
+  const done = committed(tx);
+  const items = tx.objectStore('items');
+  const meta = await result<LibraryItem | undefined>(items.get(key));
+  items.delete(key);
+  tx.objectStore('bodies').delete(key);
+  if (meta?.path) tx.objectStore('history').delete(meta.path);
+  const aliases = items.openCursor();
+  aliases.onsuccess = () => {
+    const cursor = aliases.result;
+    if (!cursor) return;
+    const item: LibraryItem = cursor.value;
+    if (item.aliasOf === key) cursor.delete();
+    cursor.continue();
+  };
+  await done;
+  channel()?.postMessage(key);
+  subscribers.forEach((notify) => notify());
+}
+
 // 打开历史独立于文档库：任何带磁盘路径的文档（包括 aih md /Downloads/xxx.md）都会记录。
 export async function recordHistory(path: string, name: string) {
   if (!path) return;

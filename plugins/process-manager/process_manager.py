@@ -26,7 +26,7 @@ from datetime import datetime
 
 PLUGIN_ID = "aih.process-manager"
 CONTRIBUTION_ID = "aih.process-manager.command"
-VERSION = "0.1.3"
+VERSION = "0.1.4"
 
 DEFAULT_SAMPLE_MS = 300
 DEFAULT_MAX_DEPTH = 24
@@ -487,11 +487,17 @@ def is_node_like(process: dict) -> bool:
     return bool(re.search(r"(^|[\s/])node(\s|$)", command))
 
 
+def is_node_like_row(row: dict) -> bool:
+    if row["role"] in ("codex", "opencode") or "node" in row["role"]:
+        return True
+    return bool(re.search(r"(^|[\s/])node(\s|$)", row["command"]))
+
+
 def build_summary(processes: list[dict], rows: list[dict], roots: list[dict], orphans: list[dict], dropped: int) -> dict:
     reachable = {row["pid"] for row in rows}
     non_aih = [process for process in processes if process["pid"] not in reachable]
     non_aih_nodes = [process for process in non_aih if is_node_like(process)]
-    aih_nodes = [row for row in rows if row["role"] in ("codex", "opencode") or "node" in row["role"]]
+    aih_nodes = [row for row in rows if is_node_like_row(row)]
     largest = max(rows, key=lambda row: row["rssBytes"], default=None)
     largest_non_aih_node = max(non_aih_nodes, key=lambda process: process["rssKb"], default=None)
     return {

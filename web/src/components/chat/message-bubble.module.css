@@ -1748,91 +1748,72 @@
   box-shadow: 0 1px 1px rgb(0 0 0 / 3%), 0 12px 28px -22px rgb(0 0 0 / 45%);
 }
 
-.mermaidBlock[data-variant='document'] .mermaidCanvas {
-  justify-content: flex-start;
-  padding: 18px 20px;
-}
-
-.mermaidBlock[data-variant='document'] .mermaidCanvas svg {
-  margin-inline: auto;
-}
-
-.mermaidBlock[data-variant='document'] .mermaidCanvas svg {
-  flex: none;
-  max-width: none;
-}
-
-.mermaidHeader {
+/* 文档里的流程图：固定高度视口，等比缩放到完整可见，支持放大和拖拽。 */
+.mermaidDocumentHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-4);
-  padding: var(--space-2) var(--space-4);
-  border-bottom: 1px solid var(--color-border);
-  background: var(--color-surface-muted);
-  color: var(--color-muted-strong);
-  font-size: 12px;
+  gap: 8px;
+  min-height: 32px;
+  padding: 3px 8px 3px 13px;
+  border-bottom: 1px solid var(--md-line, #d8ddd6);
+  background: color-mix(in srgb, var(--md-ink, #263b34) 3.5%, var(--md-paper, #fffefa));
+  font-family: var(--md-font-mono, ui-monospace, monospace);
 }
 
-.mermaidTitle {
+.mermaidDocumentTitle {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: 7px;
+  color: var(--md-muted, #5c695f);
+  font: 650 10.5px/1.5 var(--md-font-mono, ui-monospace, monospace);
+  letter-spacing: .08em;
+  text-transform: uppercase;
 }
 
-.mermaidActions {
-  display: inline-flex;
-  gap: var(--space-2);
+.mermaidDocumentTitle::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--md-accent, #29644f);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--md-accent, #29644f) 14%, transparent);
 }
 
-.mermaidActions button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.mermaidDocumentActions { display: inline-flex; gap: 2px; }
+
+.mermaidDocumentActions button {
+  display: grid;
+  place-items: center;
   width: 26px;
   height: 26px;
   padding: 0;
-  border: 1px solid transparent;
-  border-radius: 2px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--md-muted, #5c695f);
   background: transparent;
-  color: var(--color-muted-strong);
   cursor: pointer;
+  transition: background .12s ease, color .12s ease;
 }
 
-.mermaidActions button:hover,
-.mermaidActions button[aria-pressed='true'] {
-  border-color: var(--color-border);
-  color: var(--color-accent);
-  background: var(--color-surface);
+.mermaidDocumentActions button:hover,
+.mermaidDocumentActions button:focus-visible {
+  color: var(--md-accent, #29644f);
+  background: var(--md-accent-soft, #e4eee6);
 }
 
-.mermaidActions button:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 1px;
+.mermaidViewport {
+  position: relative;
+  height: clamp(260px, 46vh, 540px);
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
 }
 
-.mermaidCanvas {
-  display: flex;
-  justify-content: center;
-  padding: var(--space-6) var(--space-5);
-  overflow-x: auto;
-  white-space: normal;
-}
-
-.mermaidCanvas svg {
-  max-width: 100%;
-  height: auto;
-}
-
-.mermaidCanvas svg :global(.flowchart-link) {
-  stroke-width: 1.6px;
-}
-
-.mermaidCanvas svg :global(.edgeLabel rect),
-.mermaidCanvas svg :global(.labelBkg) {
-  opacity: 1 !important;
-  fill: var(--color-surface) !important;
-}
+.mermaidViewport[data-zoomed='true'] { cursor: grabbing; }
+.mermaidViewportModal { height: 70vh; }
+.mermaidPan { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; }
+.mermaidPan svg { display: block; max-width: none; height: auto; }
 
 .mermaidCanvasZoomed {
   max-height: 78vh;

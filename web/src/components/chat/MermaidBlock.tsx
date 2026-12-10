@@ -1,9 +1,10 @@
 import { memo, useCallback, useEffect, useId, useRef, useState } from 'react';
-import { CodeOutlined, CopyOutlined, ExpandOutlined, NodeIndexOutlined } from '@ant-design/icons';
+import { CodeOutlined, CompressOutlined, CopyOutlined, ExpandOutlined, NodeIndexOutlined, ZoomInOutlined, ZoomOutOutlined } from '@ant-design/icons';
 import { Modal, message } from 'antd';
 import { readThemeMode } from '@/services/theme-mode';
 import { writeClipboardText } from '@/utils/clipboard';
 import CodeBlock from './CodeBlock';
+import MermaidViewport, { type MermaidViewportHandle } from './MermaidViewport';
 import styles from './message-bubble.module.css';
 
 // ```mermaid 代码块渲染成流程图。mermaid 体积大，只在消息里真的出现图时才按需加载；
@@ -90,6 +91,7 @@ export const MermaidBlock = memo(function MermaidBlock({ code, variant = 'chat' 
   const [showSource, setShowSource] = useState(false);
   const [zoomed, setZoomed] = useState(false);
   const titleId = useId();
+  const viewport = useRef<MermaidViewportHandle>(null);
   const latest = useRef(0);
 
   useEffect(() => {
@@ -129,9 +131,21 @@ export const MermaidBlock = memo(function MermaidBlock({ code, variant = 'chat' 
   if (documentVariant) {
     return (
       <figure className={styles.mermaidBlock} data-variant="document" aria-label="流程图">
-        <div className={styles.mermaidCanvas} role="img" aria-label="流程图"
-          dangerouslySetInnerHTML={{ __html: svg }} />
+        <figcaption className={styles.mermaidDocumentHeader}>
+          <span className={styles.mermaidDocumentTitle}>流程图</span>
+          <span className={styles.mermaidDocumentActions}>
+            <button type="button" onClick={() => viewport.current?.zoomOut()} aria-label="缩小" title="缩小"><ZoomOutOutlined /></button>
+            <button type="button" onClick={() => viewport.current?.zoomIn()} aria-label="放大" title="放大"><ZoomInOutlined /></button>
+            <button type="button" onClick={() => viewport.current?.reset()} aria-label="适应窗口" title="适应窗口"><CompressOutlined /></button>
+            <button type="button" onClick={onCopy} aria-label="复制图源码" title="复制源码"><CopyOutlined /></button>
+            <button type="button" onClick={() => setZoomed(true)} aria-label="全屏查看" title="全屏查看"><ExpandOutlined /></button>
+          </span>
+        </figcaption>
+        <MermaidViewport ref={viewport} svg={svg} />
         {error ? <div className={styles.mermaidStale} role="status">源码有误，显示的是上一次成功的图。{summarizeError(error)}</div> : null}
+        <Modal open={zoomed} onCancel={() => setZoomed(false)} footer={null} width="min(1200px, 96vw)" title="流程图" destroyOnClose>
+          <MermaidViewport svg={svg} modal />
+        </Modal>
       </figure>
     );
   }

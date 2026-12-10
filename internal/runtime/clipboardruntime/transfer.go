@@ -168,6 +168,10 @@ func ShouldChunkFilePackage(files []string) bool {
 // BuildFileArchiveFile writes a package zip to a temporary file and returns its
 // SHA-256. It streams every file so the archive can be much larger than memory.
 func BuildFileArchiveFile(files []string) (archivePath string, total int64, archiveSHA string, err error) {
+	return buildFileArchiveFile(context.Background(), files)
+}
+
+func buildFileArchiveFile(ctx context.Context, files []string) (archivePath string, total int64, archiveSHA string, err error) {
 	file, err := os.CreateTemp("", "aih-clip-archive-*.zip")
 	if err != nil {
 		return "", 0, "", err
@@ -216,7 +220,7 @@ func BuildFileArchiveFile(files []string) (archivePath string, total int64, arch
 		if openErr != nil {
 			continue
 		}
-		_, copyErr := io.Copy(entry, source)
+		_, copyErr := io.Copy(entry, contextReader{ctx: ctx, r: source})
 		_ = source.Close()
 		if copyErr != nil {
 			_ = writer.Close()
@@ -290,9 +294,17 @@ func (g *BulkGate) Wait(ctx context.Context) error {
 }
 
 type transferJob struct {
-	dir      string
-	meta     TransferChunk
-	received map[int]bool
+	dir       string
+	meta      TransferChunk
+	received  map[int]bool
+	bytes     int64
+	updatedAt time.Time
+}
+
+type TransferProgress struct {
+	BytesDone  int64
+	ChunksDone int
+	AddedBytes int64
 }
 
 // TransferReceiver assembles parallel chunks and atomically upgrades a file
@@ -314,18 +326,24 @@ func NewTransferReceiver(service *clipboard.Service) *TransferReceiver {
 
 // Accept stores one chunk and returns true when the package is complete.
 func (r *TransferReceiver) Accept(ctx context.Context, meta TransferChunk, sealed string, key []byte) (bool, error) {
+	_, complete, err := r.AcceptProgress(ctx, meta, sealed, key)
+	return complete, err
+}
+
+// AcceptProgress reports unique, authenticated bytes, never duplicate wire traffic.
+func (r *TransferReceiver) AcceptProgress(ctx context.Context, meta TransferChunk, sealed string, key []byte) (progress TransferProgress, complete bool, err error) {
 	if r == nil || r.service == nil {
-		return false, clipboard.ErrInvalidInput
+		return progress, false, clipboard.ErrInvalidInput
 	}
 	if err := meta.validate(); err != nil {
-		return false, err
+		return progress, false, err
 	}
 	data, err := OpenTransferChunk(key, meta, sealed)
 	if err != nil {
-		return false, err
+		return progress, false, err
 	}
 	if len(data) == 0 || len(data) > TransferMaxChunkBytes {
-		return false, clipboard.ErrItemTooLarge
+		return progress, false, clipboard.ErrItemTooLarge
 	}
 	transferID := strings.ToLower(strings.TrimSpace(meta.TransferID))
 
@@ -337,34 +355,75 @@ func (r *TransferReceiver) Accept(ctx context.Context, meta TransferChunk, seale
 			delete(r.completed, id)
 		}
 	}
+	for id, pending := range r.jobs {
+		if now.Sub(pending.updatedAt) > clipboard.ContentRequestTTL {
+			_ = os.RemoveAll(pending.dir)
+			delete(r.jobs, id)
+		}
+	}
 	if _, done := r.completed[transferID]; done {
-		return true, nil
+		return progress, true, nil
+	}
+	stub, found, lookupErr := r.service.GetBySHA(ctx, meta.ItemSHA)
+	if lookupErr != nil {
+		return progress, false, lookupErr
+	}
+	if found && stub.Materialized {
+		if pending := r.jobs[transferID]; pending != nil {
+			_ = os.RemoveAll(pending.dir)
+			delete(r.jobs, transferID)
+		}
+		return progress, true, nil
+	}
+	active, lookupErr := r.service.HasContentRequest(ctx, meta.ItemSHA)
+	if lookupErr != nil {
+		return progress, false, lookupErr
+	}
+	if !found || !active {
+		if pending := r.jobs[transferID]; pending != nil {
+			_ = os.RemoveAll(pending.dir)
+			delete(r.jobs, transferID)
+		}
+		return progress, false, clipboard.ErrContentRequestInactive
 	}
 	job := r.jobs[transferID]
 	if job == nil {
 		dir, mkErr := os.MkdirTemp("", "aih-clip-transfer-")
 		if mkErr != nil {
-			return false, mkErr
+			return progress, false, mkErr
 		}
 		job = &transferJob{dir: dir, meta: meta, received: make(map[int]bool)}
 		r.jobs[transferID] = job
 	} else if job.meta.ItemSHA != meta.ItemSHA || job.meta.ArchiveSHA != meta.ArchiveSHA ||
 		job.meta.ChunkCount != meta.ChunkCount || job.meta.TotalBytes != meta.TotalBytes {
-		return false, fmt.Errorf("%w: transfer metadata changed", clipboard.ErrInvalidInput)
+		return progress, false, fmt.Errorf("%w: transfer metadata changed", clipboard.ErrInvalidInput)
+	}
+	job.updatedAt = now
+	progress = TransferProgress{BytesDone: job.bytes, ChunksDone: len(job.received)}
+	if job.received[meta.ChunkIndex] {
+		return progress, false, nil
 	}
 	chunkPath := filepath.Join(job.dir, fmt.Sprintf("chunk-%06d", meta.ChunkIndex))
 	if err := os.WriteFile(chunkPath, data, 0o600); err != nil {
-		return false, err
+		return progress, false, err
 	}
 	job.received[meta.ChunkIndex] = true
+	job.bytes += int64(len(data))
+	progress = TransferProgress{BytesDone: job.bytes, ChunksDone: len(job.received), AddedBytes: int64(len(data))}
 	if len(job.received) < job.meta.ChunkCount {
-		return false, nil
+		return progress, false, nil
 	}
 
+	defer func() {
+		if err != nil {
+			_ = os.RemoveAll(job.dir)
+			delete(r.jobs, transferID)
+		}
+	}()
 	archivePath := filepath.Join(job.dir, "archive.zip")
 	archive, err := os.OpenFile(archivePath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
-		return false, err
+		return progress, false, err
 	}
 	hasher := sha256.New()
 	var written int64
@@ -373,39 +432,46 @@ func (r *TransferReceiver) Accept(ctx context.Context, meta TransferChunk, seale
 		source, openErr := os.Open(part)
 		if openErr != nil {
 			_ = archive.Close()
-			return false, openErr
+			return progress, false, openErr
 		}
-		copied, copyErr := io.Copy(io.MultiWriter(archive, hasher), source)
+		copied, copyErr := io.Copy(io.MultiWriter(archive, hasher), contextReader{ctx: ctx, r: source})
 		_ = source.Close()
 		if copyErr != nil {
 			_ = archive.Close()
-			return false, copyErr
+			return progress, false, copyErr
 		}
 		written += copied
 	}
 	if err := archive.Close(); err != nil {
-		return false, err
+		return progress, false, err
 	}
 	if written != job.meta.TotalBytes {
-		return false, fmt.Errorf("%w: transfer size mismatch", clipboard.ErrInvalidInput)
+		return progress, false, fmt.Errorf("%w: transfer size mismatch", clipboard.ErrInvalidInput)
 	}
 	if !strings.EqualFold(hex.EncodeToString(hasher.Sum(nil)), job.meta.ArchiveSHA) {
-		return false, fmt.Errorf("%w: transfer archive sha mismatch", clipboard.ErrInvalidInput)
+		return progress, false, fmt.Errorf("%w: transfer archive sha mismatch", clipboard.ErrInvalidInput)
 	}
-	stub, found, err := r.service.GetBySHA(ctx, job.meta.ItemSHA)
+	stub, found, err = r.service.GetBySHA(ctx, job.meta.ItemSHA)
 	if err != nil {
-		return false, err
+		return progress, false, err
 	}
 	if !found {
-		return false, clipboard.ErrNotFound
+		return progress, false, clipboard.ErrNotFound
+	}
+	active, err = r.service.HasContentRequest(ctx, job.meta.ItemSHA)
+	if err != nil {
+		return progress, false, err
+	}
+	if !active {
+		return progress, false, clipboard.ErrContentRequestInactive
 	}
 	if _, err := r.service.IngestArchive(ctx, stub, archivePath); err != nil {
-		return false, err
+		return progress, false, err
 	}
 	_ = os.RemoveAll(job.dir)
 	delete(r.jobs, transferID)
 	r.completed[transferID] = now
-	return true, nil
+	return progress, true, nil
 }
 
 // transferLanesFromEnv keeps transfer concurrency controllable without a UI:

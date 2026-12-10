@@ -962,10 +962,15 @@ func (s *Syncer) serveContentRequests(ctx context.Context, profileID, endpoint, 
 		return nil
 	}
 	var body struct {
-		SHAs []string `json:"shas"`
+		SHAs     []string                   `json:"shas"`
+		Requests []clipboard.ContentRequest `json:"requests"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil {
 		return err
+	}
+	requestTimes := make(map[string]int64, len(body.Requests))
+	for _, request := range body.Requests {
+		requestTimes[request.SHA256] = request.RequestedAtMs
 	}
 	itemsURL := endpoint + syncPathPrefix + "/sync/items"
 	for _, sha := range body.SHAs {
@@ -974,7 +979,7 @@ func (s *Syncer) serveContentRequests(ctx context.Context, profileID, endpoint, 
 			continue
 		}
 		if item.Kind == clipboard.KindFile && ShouldChunkFilePackage(item.Files) {
-			s.startChunkedTransfer(profileID, endpoint, mgmtKey, key, item)
+			s.startChunkedTransfer(profileID, endpoint, mgmtKey, key, item, requestTimes[sha])
 			continue
 		}
 		// Fast-path small text items over Network Fabric QUIC/LAN P2P when paired & reachable.

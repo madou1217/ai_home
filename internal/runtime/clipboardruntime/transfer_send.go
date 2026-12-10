@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -53,16 +54,17 @@ func (s *Syncer) applyTransferSettings(settings clipboard.Settings) {
 // packages do not block metadata. When Network Fabric P2P bulk paths are paired
 // and healthy, it dispatches over Fabric multi-path first before falling back
 // to multi-lane encrypted HTTP chunked transfer.
-func (s *Syncer) startChunkedTransfer(profileID, endpoint, managementKey string, key []byte, item clipboard.Item) {
+func (s *Syncer) startChunkedTransfer(profileID, endpoint, managementKey string, key []byte, item clipboard.Item, requestedAtMs int64) {
 	if s == nil || s.Service == nil || len(key) != clipboard.SyncKeyBytes || !isSHA256(item.SHA256) {
 		return
 	}
 	itemSHA := item.SHA256
+	transferKey := profileID + "." + itemSHA
 	s.transferMu.Lock()
 	if s.activeTransfers == nil {
 		s.activeTransfers = make(map[string]struct{})
 	}
-	if _, running := s.activeTransfers[itemSHA]; running {
+	if _, running := s.activeTransfers[transferKey]; running {
 		s.transferMu.Unlock()
 		return
 	}
@@ -70,7 +72,7 @@ func (s *Syncer) startChunkedTransfer(profileID, endpoint, managementKey string,
 	chunkBytes := s.transferChunkBytes
 	configuredEndpoints := append([]string(nil), s.transferEndpoints...)
 	preferred := s.preferredTransport
-	s.activeTransfers[itemSHA] = struct{}{}
+	s.activeTransfers[transferKey] = struct{}{}
 	s.transferMu.Unlock()
 
 	keyCopy := append([]byte(nil), key...)
@@ -81,15 +83,32 @@ func (s *Syncer) startChunkedTransfer(profileID, endpoint, managementKey string,
 	go func() {
 		defer func() {
 			s.transferMu.Lock()
-			delete(s.activeTransfers, itemSHA)
+			delete(s.activeTransfers, transferKey)
 			s.transferMu.Unlock()
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), transferMaxDuration)
 		defer cancel()
+		allowed, err := s.beginContentTransfer(ctx, profileID, itemSHA, requestedAtMs)
+		if err != nil || !allowed {
+			if err != nil {
+				log.Printf("[clipboard-transfer] request budget: %v", err)
+			}
+			return
+		}
+		active, err := s.peerContentRequestActive(ctx, endpoint, managementKey, itemSHA, requestedAtMs)
+		if err != nil || !active {
+			return
+		}
+		go s.watchContentRequest(ctx, cancel, endpoint, managementKey, itemSHA, requestedAtMs)
 
 		// 1. Try Network Fabric multi-path P2P/QUIC/LAN bulk delivery first when paired & reachable.
 		if s.tryFabricBulkTransfer(ctx, profileID, itemID, itemSHA, preview, itemSize, preferred) {
+			s.finishContentTransfer(profileID, itemSHA, requestedAtMs)
 			log.Printf("[clipboard-transfer] sha=%s complete via network-fabric", itemSHA[:12])
+			return
+		}
+
+		if ctx.Err() != nil {
 			return
 		}
 
@@ -98,6 +117,7 @@ func (s *Syncer) startChunkedTransfer(profileID, endpoint, managementKey string,
 			log.Printf("[clipboard-transfer] sha=%s failed: %v", itemSHA[:12], err)
 			return
 		}
+		s.finishContentTransfer(profileID, itemSHA, requestedAtMs)
 		log.Printf("[clipboard-transfer] sha=%s complete", itemSHA[:12])
 	}()
 }
@@ -141,7 +161,7 @@ func (s *Syncer) tryFabricBulkTransfer(ctx context.Context, profileID, itemID, i
 }
 
 func (s *Syncer) sendChunkedTransfer(ctx context.Context, profileID, endpoint, managementKey string, key []byte, itemSHA, preview string, files []string, lanes, chunkBytes int, configuredEndpoints []string) error {
-	archivePath, payloadBytes, archiveSHA, err := BuildFileArchiveFile(files)
+	archivePath, payloadBytes, archiveSHA, err := buildFileArchiveFile(ctx, files)
 	if err != nil {
 		return err
 	}
@@ -196,6 +216,7 @@ func (s *Syncer) sendChunkedTransfer(ctx context.Context, profileID, endpoint, m
 	}
 	var sentBytes atomic.Int64
 	var doneChunks atomic.Int32
+	var completionAck atomic.Bool
 	log.Printf("[clipboard-transfer] sha=%s start payload=%d archive=%d chunks=%d lanes=%d endpoints=%d transport=%s", itemSHA[:12], payloadBytes, archiveBytes, chunkCount, lanes, len(endpoints), activeKind)
 
 	ctx, cancel := context.WithCancel(ctx)
@@ -268,6 +289,11 @@ func (s *Syncer) sendChunkedTransfer(ctx context.Context, profileID, endpoint, m
 				postErr := s.postTransferChunk(ctx, endpoints[index%len(endpoints)], endpoints, managementKey, meta)
 				pacer.Observe(time.Since(chunkStarted), postErr == nil)
 				s.laneLimiter.Release()
+				if errors.Is(postErr, errTransferComplete) {
+					completionAck.Store(true)
+					cancel()
+					return
+				}
 				if postErr != nil {
 					select {
 					case errCh <- postErr:
@@ -289,6 +315,12 @@ func (s *Syncer) sendChunkedTransfer(ctx context.Context, profileID, endpoint, m
 		case <-ctx.Done():
 			close(indexes)
 			workers.Wait()
+			if completionAck.Load() {
+				if s.meter != nil {
+					s.meter.FinishTransfer(activeKind, archiveBytes, s.Clock().Sub(started), true, s.Clock())
+				}
+				return nil
+			}
 			var finalErr error
 			select {
 			case err := <-errCh:
@@ -305,6 +337,12 @@ func (s *Syncer) sendChunkedTransfer(ctx context.Context, profileID, endpoint, m
 	}
 	close(indexes)
 	workers.Wait()
+	if completionAck.Load() {
+		if s.meter != nil {
+			s.meter.FinishTransfer(activeKind, archiveBytes, s.Clock().Sub(started), true, s.Clock())
+		}
+		return nil
+	}
 	select {
 	case err := <-errCh:
 		if s.meter != nil {
@@ -313,11 +351,16 @@ func (s *Syncer) sendChunkedTransfer(ctx context.Context, profileID, endpoint, m
 		return err
 	default:
 		if s.meter != nil {
-			s.meter.FinishTransfer(activeKind, archiveBytes, s.Clock().Sub(started), true, s.Clock())
+			s.meter.FinishTransfer(activeKind, sentBytes.Load(), s.Clock().Sub(started), false, s.Clock())
 		}
-		return nil
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("transfer final verification acknowledgement missing")
 	}
 }
+
+var errTransferComplete = errors.New("clipboard_transfer_complete")
 
 func (s *Syncer) postTransferChunk(ctx context.Context, preferred string, endpoints []string, managementKey string, chunk TransferChunk) error {
 	raw, err := json.Marshal(chunk)
@@ -342,15 +385,30 @@ func (s *Syncer) postTransferChunk(ctx context.Context, preferred string, endpoi
 		}
 		req.Header.Set("Authorization", "Bearer "+managementKey)
 		req.Header.Set("Content-Type", "application/json")
-		resp, doErr := s.HTTPClient.Do(req)
+		// Final chunk includes whole-archive verification and publication.
+		client := *s.HTTPClient
+		client.Timeout = 10 * time.Minute
+		resp, doErr := client.Do(req)
 		if doErr != nil {
 			lastErr = doErr
 			continue
 		}
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
-		if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusAccepted {
+		if resp.StatusCode == http.StatusOK {
+			var ack struct {
+				Complete bool `json:"complete"`
+			}
+			if json.Unmarshal(body, &ack) == nil && ack.Complete {
+				return errTransferComplete
+			}
+			return fmt.Errorf("transfer completion acknowledgement invalid")
+		}
+		if resp.StatusCode == http.StatusAccepted {
 			return nil
+		}
+		if resp.StatusCode == http.StatusGone || resp.StatusCode == http.StatusConflict {
+			return clipboard.ErrContentRequestInactive
 		}
 		lastErr = fmt.Errorf("transfer chunk %d/%d failed: HTTP %d %s", chunk.ChunkIndex, chunk.ChunkCount, resp.StatusCode, strings.TrimSpace(string(body)))
 	}

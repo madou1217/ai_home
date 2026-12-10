@@ -33,7 +33,9 @@ type TransferMeter struct {
 	lastTransferTransport  string
 	lastTransferAtMs       int64
 
-	inFlight *clipboard.ActiveTransfer
+	inFlight           *clipboard.ActiveTransfer
+	receivingID        string
+	completedDownloads map[string]time.Time
 
 	preferredTransport string
 	targetProfileName  string
@@ -47,12 +49,12 @@ type TransferMeter struct {
 	fabricListeners  map[string]string
 	lastProbeAtMs    int64
 
-	paths         []clipboard.TransportStatus
-	pathBps       map[string]int64
-	activeKind    string
-	activeLabel   string
-	activeEnd     string
-	activeRTTMs   int64
+	paths       []clipboard.TransportStatus
+	pathBps     map[string]int64
+	activeKind  string
+	activeLabel string
+	activeEnd   string
+	activeRTTMs int64
 }
 
 // NewTransferMeter initializes an empty TransferMeter.
@@ -369,6 +371,10 @@ func (m *TransferMeter) RecordBytes(transport string, deltaBytes int64, totalDon
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.recordBytesLocked(transport, deltaBytes, totalDone, chunksDone, now)
+}
+
+func (m *TransferMeter) recordBytesLocked(transport string, deltaBytes int64, totalDone int64, chunksDone int, now time.Time) {
 	m.samples = append(m.samples, rateSample{at: now, bytes: deltaBytes})
 	m.pruneSamplesLocked(now)
 	bps := m.currentBpsLocked(now)
@@ -383,19 +389,69 @@ func (m *TransferMeter) RecordBytes(transport string, deltaBytes int64, totalDon
 			}
 		}
 	}
-	if m.inFlight != nil {
+	if m.inFlight != nil && (totalDone > 0 || chunksDone > 0) {
 		if totalDone > 0 {
-			m.inFlight.BytesTransferred = totalDone
+			if totalDone > m.inFlight.BytesTransferred {
+				m.inFlight.BytesTransferred = totalDone
+			}
 		} else {
 			m.inFlight.BytesTransferred += deltaBytes
 		}
+		if m.inFlight.TotalBytes > 0 && m.inFlight.BytesTransferred > m.inFlight.TotalBytes {
+			m.inFlight.BytesTransferred = m.inFlight.TotalBytes
+		}
 		if chunksDone > 0 {
-			m.inFlight.ChunksDone = chunksDone
+			if chunksDone > m.inFlight.ChunksDone {
+				m.inFlight.ChunksDone = chunksDone
+			}
 		}
 		if transport != "" {
 			m.inFlight.Transport = transport
 		}
 		m.inFlight.CurrentBps = bps
+	}
+}
+
+// RecordReceivedProgress updates one authenticated download atomically. It
+// tolerates duplicate chunks and out-of-order HTTP handler completion.
+func (m *TransferMeter) RecordReceivedProgress(transferID, itemSHA, preview, transport string, totalBytes int64, chunksTotal int, progress TransferProgress, complete bool, now time.Time) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.completedDownloads == nil {
+		m.completedDownloads = make(map[string]time.Time)
+	}
+	for id, at := range m.completedDownloads {
+		if now.Sub(at) > 10*time.Minute {
+			delete(m.completedDownloads, id)
+		}
+	}
+	if _, done := m.completedDownloads[transferID]; done {
+		return
+	}
+	if progress.AddedBytes <= 0 && (m.inFlight == nil || m.receivingID != transferID) {
+		return
+	}
+	if m.inFlight == nil || m.receivingID != transferID || m.inFlight.ItemSHA != itemSHA {
+		m.receivingID = transferID
+		m.inFlight = &clipboard.ActiveTransfer{ItemSHA: itemSHA, Preview: preview, Direction: "download", Transport: transport, TotalBytes: totalBytes, ChunksTotal: chunksTotal, StartedAtMs: now.UnixMilli()}
+	}
+	if progress.AddedBytes > 0 {
+		m.recordBytesLocked(transport, progress.AddedBytes, progress.BytesDone, progress.ChunksDone, now)
+	}
+	if complete {
+		if len(m.completedDownloads) >= 256 {
+			for id := range m.completedDownloads {
+				delete(m.completedDownloads, id)
+				break
+			}
+		}
+		m.completedDownloads[transferID] = now
+		started := time.UnixMilli(m.inFlight.StartedAtMs)
+		m.inFlight = nil
+		m.recordCompletedTransferLocked(transport, totalBytes, now.Sub(started), now)
 	}
 }
 

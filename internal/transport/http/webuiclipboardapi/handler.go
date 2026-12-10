@@ -407,8 +407,8 @@ func (h *Handler) handleItemSubroute(w http.ResponseWriter, r *http.Request, tai
 			writeError(w, http.StatusNotFound, "not_found", "没有这个剪贴板路由")
 			return
 		}
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", "POST")
+		if r.Method != http.MethodPost && r.Method != http.MethodDelete {
+			w.Header().Set("Allow", "POST, DELETE")
 			writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "不支持的请求方法")
 			return
 		}
@@ -582,7 +582,7 @@ func (h *Handler) handleItemContent(w http.ResponseWriter, r *http.Request, id s
 		return
 	}
 	if !item.Materialized {
-		_, ready, requestErr := h.Service.RequestMaterialization(r.Context(), id)
+		_, ready, requestErr := h.Service.EnsureMaterialization(r.Context(), id)
 		if requestErr != nil {
 			h.writeDomainError(w, requestErr)
 			return
@@ -620,6 +620,20 @@ func (h *Handler) handleItemContent(w http.ResponseWriter, r *http.Request, id s
 }
 
 func (h *Handler) handleMaterializeItem(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method == http.MethodDelete {
+		if err := h.Service.CancelMaterialization(r.Context(), id); err != nil {
+			h.writeDomainError(w, err)
+			return
+		}
+		if h.Meter != nil {
+			if item, lookupErr := h.Service.Get(r.Context(), id); lookupErr == nil {
+				transport, _, _ := h.Meter.ActiveTransport()
+				h.Meter.FinishTransferForItem(item.SHA256, transport, 0, false, time.Now())
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"state": "cancelled"})
+		return
+	}
 	item, ready, err := h.Service.RequestMaterialization(r.Context(), id)
 	if err != nil {
 		h.writeDomainError(w, err)
@@ -926,16 +940,8 @@ func (h *Handler) handleSyncTransfer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "clipboard_transfer_unavailable", "剪贴板传输未就绪")
 		return
 	}
-	if h.Meter != nil {
-		now := time.Now()
-		preview := ""
-		if stub, ok, _ := h.Service.GetBySHA(r.Context(), chunk.ItemSHA); ok {
-			preview = stub.Preview
-		}
-		transport, _, _ := h.Meter.ActiveTransport()
-		h.Meter.EnsureTransfer(chunk.ItemSHA, preview, "download", transport, 0, chunk.TotalBytes, chunk.ChunkCount, now)
-	}
-	complete, err := h.Transfers.Accept(r.Context(), chunk, chunk.Sealed, key)
+
+	progress, complete, err := h.Transfers.AcceptProgress(r.Context(), chunk, chunk.Sealed, key)
 	if err != nil {
 		if h.Meter != nil {
 			transport, _, _ := h.Meter.ActiveTransport()
@@ -949,13 +955,12 @@ func (h *Handler) handleSyncTransfer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.Meter != nil {
-		approxPlain := int64(len(chunk.Sealed) * 3 / 4)
-		transport, _, _ := h.Meter.ActiveTransport()
-		now := time.Now()
-		h.Meter.RecordBytes(transport, approxPlain, 0, chunk.ChunkIndex+1, now)
-		if complete {
-			h.Meter.FinishTransferForItem(chunk.ItemSHA, transport, chunk.TotalBytes, true, now)
+		preview := ""
+		if stub, ok, _ := h.Service.GetBySHA(r.Context(), chunk.ItemSHA); ok {
+			preview = stub.Preview
 		}
+		transport, _, _ := h.Meter.ActiveTransport()
+		h.Meter.RecordReceivedProgress(chunk.TransferID, chunk.ItemSHA, preview, transport, chunk.TotalBytes, chunk.ChunkCount, progress, complete, time.Now())
 	}
 	status := http.StatusAccepted
 	if complete {
@@ -1132,12 +1137,25 @@ func (h *Handler) handleSyncRequests(w http.ResponseWriter, r *http.Request) {
 			limit = parsed
 		}
 	}
-	shas, err := h.Service.ContentRequests(r.Context(), limit)
+	requests, err := h.Service.ContentRequestDetails(r.Context(), strings.TrimSpace(r.URL.Query().Get("sha")), limit)
 	if err != nil {
 		h.writeDomainError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"shas": shas})
+	shas := make([]string, 0, len(requests))
+	for _, request := range requests {
+		shas = append(shas, request.SHA256)
+	}
+	ready := false
+	if sha := strings.TrimSpace(r.URL.Query().Get("sha")); sha != "" {
+		item, found, lookupErr := h.Service.GetBySHA(r.Context(), sha)
+		if lookupErr != nil {
+			h.writeDomainError(w, lookupErr)
+			return
+		}
+		ready = found && item.Materialized
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"shas": shas, "requests": requests, "ready": ready})
 }
 
 func (h *Handler) handleSyncRun(w http.ResponseWriter, r *http.Request) {
@@ -1245,6 +1263,8 @@ func (h *Handler) writeDecodeError(w http.ResponseWriter, err error) {
 
 func (h *Handler) writeDomainError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, clipboard.ErrContentRequestInactive):
+		writeError(w, http.StatusGone, "clipboard_content_request_inactive", "文件获取已停止或过期，请主动重新获取")
 	case errors.Is(err, clipboard.ErrNotFound):
 		writeError(w, http.StatusNotFound, "clipboard_item_not_found", "剪贴板条目不存在")
 	case errors.Is(err, clipboard.ErrEmptyContent):

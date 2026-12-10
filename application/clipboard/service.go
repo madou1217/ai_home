@@ -746,6 +746,9 @@ func (s *Service) RequestMaterialization(ctx context.Context, id string) (Item, 
 		return Item{}, false, ErrNotFound
 	}
 	if item.Materialized {
+		if err := s.store.ClearContentRequest(ctx, item.SHA256); err != nil {
+			return Item{}, false, err
+		}
 		return item, true, nil
 	}
 	if err := s.store.RequestContent(ctx, item.SHA256, s.clock().UnixMilli()); err != nil {

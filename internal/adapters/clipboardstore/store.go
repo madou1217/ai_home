@@ -425,23 +425,12 @@ func (s *Store) RequestContent(ctx context.Context, sha string, nowMs int64) err
 
 // ListContentRequests returns pending content hashes in request order.
 func (s *Store) ListContentRequests(ctx context.Context, limit int) ([]string, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 50
+	requests, err := s.ContentRequestDetails(ctx, "", limit)
+	out := make([]string, 0, len(requests))
+	for _, request := range requests {
+		out = append(out, request.SHA256)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT sha256 FROM clipboard_requests ORDER BY requested_at_ms ASC LIMIT ?`, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	out := make([]string, 0, limit)
-	for rows.Next() {
-		var sha string
-		if err := rows.Scan(&sha); err != nil {
-			return nil, err
-		}
-		out = append(out, sha)
-	}
-	return out, rows.Err()
+	return out, err
 }
 
 // ClearContentRequest removes a fulfilled request.

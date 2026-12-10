@@ -196,7 +196,7 @@ function CodeView({ node }: ExtraProps) {
     if (label && index >= 0 && index === input.value.lastIndexOf(label)) input.setSelectionRange(index, index + label.length);
   };
   return <div className={styles.code} contentEditable={false} data-md-atom="" data-source-start={range.start} data-source-end={range.end} data-md-block-start={range.start} data-md-block-end={range.end}>
-    <div onClick={editRenderedText}>{language === 'mermaid' ? <MermaidBlock code={body} /> : <Suspense fallback={<pre><code>{body}</code></pre>}>{isMath ? <Formula formula={body} block /> : <CodeBlock code={body} language={language}><HighlightedCode body={body} language={language} /></CodeBlock>}</Suspense>}</div>
+    <div onClick={editRenderedText}>{language === 'mermaid' ? <MermaidBlock code={body} /> : <Suspense fallback={<pre><code>{body}</code></pre>}>{isMath ? <Formula formula={body} block /> : <CodeBlock code={body} language={language} variant="document"><HighlightedCode body={body} language={language} /></CodeBlock>}</Suspense>}</div>
     <details ref={details}><summary>{language === 'mermaid' ? '编辑流程图源码' : isMath ? '编辑公式' : '编辑代码'}</summary><SourceEditor range={range} label={language === 'mermaid' ? '流程图源码' : isMath ? '公式源码' : '代码块源码'} /></details>
   </div>;
 }

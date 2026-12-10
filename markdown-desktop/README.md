@@ -24,6 +24,15 @@ cd markdown-desktop
 
 复制一份 Markdown 文件的绝对路径，然后打开或切回 AIH Markdown。点击编辑区出现的「打开剪贴板中的 文件名」并确认打开。也可以按 ⌘K 输入路径，或按 ⌘O 从文件选择器打开。Windows 和 Linux 使用 Ctrl 替代 ⌘。
 
+装好 AIH 后也可以在终端直接打开文档，默认进入预览模式：
+
+```sh
+aih md 文档.md
+aih md ~/notes/周报.md README.md   # 一次打开多个文件
+```
+
+应用不在默认安装位置时，用 `AIH_MARKDOWN_APP` 指定 `AIH Markdown.app`（macOS）或 `aih-markdown` 可执行文件的路径。
+
 macOS 也可以在终端直接打开刚复制的文件路径。
 
 ```sh

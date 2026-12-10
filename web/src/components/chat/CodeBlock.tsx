@@ -8,13 +8,27 @@ interface Props {
   code: string;
   language?: string;
   className?: string;
+  variant?: 'hud' | 'document';
   children?: ReactNode;
 }
+
+// 围栏语言标签用可读名称；未收录的保持原样（CSS 统一大写显示）。
+const languageLabels: Record<string, string> = {
+  ts: 'TypeScript', tsx: 'TypeScript', js: 'JavaScript', jsx: 'JavaScript',
+  py: 'Python', rb: 'Ruby', rs: 'Rust', go: 'Go', sh: 'Shell', bash: 'Bash',
+  zsh: 'Zsh', yml: 'YAML', yaml: 'YAML', json: 'JSON', jsonc: 'JSONC',
+  md: 'Markdown', html: 'HTML', css: 'CSS', scss: 'SCSS', sql: 'SQL',
+  cpp: 'C++', c: 'C', cs: 'C#', java: 'Java', kt: 'Kotlin', swift: 'Swift',
+  php: 'PHP', ps1: 'PowerShell', dockerfile: 'Dockerfile', makefile: 'Makefile',
+  toml: 'TOML', ini: 'INI', diff: 'Diff', http: 'HTTP', graphql: 'GraphQL',
+  vue: 'Vue', svelte: 'Svelte', tex: 'LaTeX', proto: 'Protobuf', text: 'Text'
+};
 
 export const CodeBlock = memo(function CodeBlock({
   code,
   language = '',
   className = '',
+  variant = 'hud',
   children,
 }: Props) {
   const [copied, setCopied] = useState(false);
@@ -34,11 +48,11 @@ export const CodeBlock = memo(function CodeBlock({
   const displayLang = useMemo(() => {
     const raw = String(language || '').toLowerCase().trim();
     if (!raw) return 'text';
-    return raw;
+    return languageLabels[raw] || raw;
   }, [language]);
 
   return (
-    <div className={`${styles.codeBlockWrapper} ${className}`}>
+    <div className={`${styles.codeBlockWrapper} ${className}`} data-variant={variant}>
       <div className={styles.codeBlockHeader}>
         <span className={styles.codeBlockLanguage}>{displayLang}</span>
         <button

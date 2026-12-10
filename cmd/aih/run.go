@@ -138,6 +138,9 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 		}
 		return nil
 	}
+	if providerID == "md" || providerID == "markdown" {
+		return runMarkdown(ctx, arguments[1:], runtime)
+	}
 	if providerID == "network" {
 		return runNetwork(ctx, arguments[1:], runtime)
 	}

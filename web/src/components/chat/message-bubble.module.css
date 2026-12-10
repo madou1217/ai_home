@@ -1246,6 +1246,68 @@
   background: transparent !important;
 }
 
+/* 文档阅读视图：代码块改用纸张色系，弱化 HUD 的直角与发光点。 */
+.codeBlockWrapper[data-variant='document'] {
+  margin: 1.15em 0;
+  border-radius: 10px;
+  border: 1px solid var(--md-line, #d8ddd6);
+  background: color-mix(in srgb, var(--md-paper, #fffefa) 94%, var(--md-ink, #263b34));
+  box-shadow: 0 1px 1px rgb(0 0 0 / 3%), 0 12px 28px -22px rgb(0 0 0 / 45%);
+}
+
+.codeBlockWrapper[data-variant='document'] .codeBlockHeader {
+  min-height: 30px;
+  padding: 3px 8px 3px 13px;
+  border-bottom: 1px solid var(--md-line, #d8ddd6);
+  background: color-mix(in srgb, var(--md-ink, #263b34) 3.5%, var(--md-paper, #fffefa));
+  font-family: var(--md-font-mono, ui-monospace, monospace);
+}
+
+.codeBlockWrapper[data-variant='document'] .codeBlockLanguage {
+  gap: 7px;
+  color: var(--md-muted, #5c695f);
+  font-family: var(--md-font-mono, ui-monospace, monospace);
+  font-size: 10.5px;
+  letter-spacing: .08em;
+}
+
+.codeBlockWrapper[data-variant='document'] .codeBlockLanguage::before {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--md-accent, #29644f);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--md-accent, #29644f) 14%, transparent);
+}
+
+.codeBlockWrapper[data-variant='document'] .codeBlockCopyBtn {
+  padding: 3px 8px;
+  border-radius: 5px;
+  color: var(--md-muted, #5c695f);
+  font-family: var(--md-font-mono, ui-monospace, monospace);
+  font-size: 11px;
+}
+
+.codeBlockWrapper[data-variant='document'] .codeBlockCopyBtn:hover {
+  background: var(--md-accent-soft, #e4eee6);
+  color: var(--md-accent, #29644f);
+}
+
+.codeBlockWrapper[data-variant='document'] .codeBlockContent {
+  padding: 14px 16px !important;
+  color: var(--md-ink, #263b34);
+  font-family: var(--md-font-mono, ui-monospace, monospace);
+  font-size: 12.5px !important;
+  line-height: 1.72 !important;
+  tab-size: 2;
+  scrollbar-width: thin;
+  scrollbar-color: var(--md-line, #d8ddd6) transparent;
+}
+
+.codeBlockWrapper[data-variant='document'] .codeBlockContent code {
+  font: inherit;
+}
+
+
 /* =============================================================================
  * AudioWaveformPlayer 音频卡片
  * ========================================================================== */

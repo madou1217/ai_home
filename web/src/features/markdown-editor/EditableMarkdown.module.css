@@ -184,9 +184,52 @@
 .document [data-md-callout-label] { color: var(--md-accent); }
 .document :global(.md-formula) { font-family: math, 'Cambria Math', serif; }
 .document :global(.md-formula) math[display='block'] { margin: .8em auto; overflow-x: auto; }
-.document :global(.md-highlight .hljs-keyword), .document :global(.md-highlight .hljs-selector-tag) { color: var(--md-accent); font-weight: 650; }
-.document :global(.md-highlight .hljs-string), .document :global(.md-highlight .hljs-number) { color: light-dark(#904c32, #edb397); }
-.document :global(.md-highlight .hljs-comment) { color: var(--md-muted); font-style: italic; }
+/* 代码高亮：完整 token 调色板，深浅两套跟随 color-scheme。 */
+.document :global(.md-highlight) { color: var(--md-ink, #263b34); }
+.document :global(.md-highlight .hljs-comment),
+.document :global(.md-highlight .hljs-quote) { color: var(--md-muted, #5c695f); font-style: italic; }
+.document :global(.md-highlight .hljs-keyword),
+.document :global(.md-highlight .hljs-selector-tag),
+.document :global(.md-highlight .hljs-doctag),
+.document :global(.md-highlight .hljs-section) { color: light-dark(#2b6a4f, #93d8b6); font-weight: 650; }
+.document :global(.md-highlight .hljs-string),
+.document :global(.md-highlight .hljs-attr),
+.document :global(.md-highlight .hljs-attribute),
+.document :global(.md-highlight .hljs-template-tag),
+.document :global(.md-highlight .hljs-addition) { color: light-dark(#99572f, #eeb78d); }
+.document :global(.md-highlight .hljs-number),
+.document :global(.md-highlight .hljs-literal),
+.document :global(.md-highlight .hljs-selector-attr),
+.document :global(.md-highlight .hljs-selector-pseudo),
+.document :global(.md-highlight .hljs-char.escape_) { color: light-dark(#7a55a3, #c9a9ef); }
+.document :global(.md-highlight .hljs-title),
+.document :global(.md-highlight .hljs-property),
+.document :global(.md-highlight .hljs-title.function_),
+.document :global(.md-highlight .hljs-title.class_) { color: light-dark(#2c5f8c, #93c5f0); }
+.document :global(.md-highlight .hljs-type),
+.document :global(.md-highlight .hljs-built_in),
+.document :global(.md-highlight .hljs-class .hljs-title) { color: light-dark(#1d6b74, #82d3da); }
+.document :global(.md-highlight .hljs-variable),
+.document :global(.md-highlight .hljs-template-variable),
+.document :global(.md-highlight .hljs-params),
+.document :global(.md-highlight .hljs-subst) { color: var(--md-ink, #263b34); }
+.document :global(.md-highlight .hljs-meta),
+.document :global(.md-highlight .hljs-meta-keyword),
+.document :global(.md-highlight .hljs-meta-string) { color: light-dark(#7a6a3c, #cfc08e); }
+.document :global(.md-highlight .hljs-symbol),
+.document :global(.md-highlight .hljs-bullet),
+.document :global(.md-highlight .hljs-link),
+.document :global(.md-highlight .hljs-selector-id),
+.document :global(.md-highlight .hljs-selector-class) { color: light-dark(#a86a1e, #e7b46a); }
+.document :global(.md-highlight .hljs-regexp) { color: light-dark(#a8455a, #ef9aab); }
+.document :global(.md-highlight .hljs-deletion) { color: light-dark(#b03a34, #f09a94); }
+.document :global(.md-highlight .hljs-addition) { background: light-dark(rgb(47 122 79 / 10%), rgb(134 214 166 / 12%)); }
+.document :global(.md-highlight .hljs-tag) { color: var(--md-muted, #5c695f); }
+.document :global(.md-highlight .hljs-name) { color: light-dark(#2b6a4f, #93d8b6); }
+.document :global(.md-highlight .hljs-operator),
+.document :global(.md-highlight .hljs-punctuation) { color: var(--md-muted, #5c695f); }
+.document :global(.md-highlight .hljs-emphasis) { font-style: italic; }
+.document :global(.md-highlight .hljs-strong) { font-weight: 650; }
 
 .image { position: relative; display: inline-block; max-width: 100%; vertical-align: middle; }
 .picture { display: block; max-width: 100%; padding: 0; border: 0; border-radius: 7px; background: transparent; color: inherit; }

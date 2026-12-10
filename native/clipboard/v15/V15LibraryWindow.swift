@@ -873,6 +873,8 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
   private var sortMode: V15LibrarySortMode = V15LibraryPrefs.sortMode
   private var viewMode: V15LibraryViewMode = V15LibraryPrefs.viewMode
   private var visibleItems: [LumenClipboardItem] = []
+  private var isRestoringIdleContent = false
+  private var pendingScrollItemID: String?
   private var selectedIDs: Set<String> = []
   private var primarySelectedID: String?
   private var selectionAnchorID: String?
@@ -1025,6 +1027,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
     store.refreshStatus()
 
     if let targetID, !targetID.isEmpty {
+      if isRestoringIdleContent { pendingScrollItemID = targetID }
       if activeSection == .settings {
         selectSection(lastLibrarySection)
       }
@@ -1275,7 +1278,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
       switch event {
       case .itemsUpdated, .itemsCaptured, .itemRestored:
         guard self.hostWindow.isVisible else { return }
-        self.rebuildDataAndUI(animateGalleryFLIP: false)
+        self.rebuildDataAndUI(animateGalleryFLIP: false, itemsRefreshed: true)
       case .settingsUpdated:
         guard self.hostWindow.isVisible else {
           let pos = self.store.settings.quickOrbitPosition
@@ -1302,7 +1305,9 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
         break
       case .idleMemoryReclaimed:
         guard !self.hostWindow.isVisible else { return }
+        self.isRestoringIdleContent = true
         self.visibleItems.removeAll(keepingCapacity: false)
+        self.historyView.reclaimIdleMemory()
         self.inspectorView.reclaimIdleMemory()
       case .error(let msg):
         if self.hostWindow.isVisible {
@@ -1626,8 +1631,11 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
     }
   }
 
-  private func rebuildDataAndUI(animateGalleryFLIP: Bool) {
+  private func rebuildDataAndUI(animateGalleryFLIP: Bool, itemsRefreshed: Bool = false) {
     let allItems = store.items
+    // Keep navigation and selection until the first asynchronous refresh settles.
+    if isRestoringIdleContent && allItems.isEmpty && !itemsRefreshed { return }
+    isRestoringIdleContent = false
     updateSidebarCounts(from: allItems)
 
     // Filter by active section
@@ -1685,6 +1693,11 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
     appTopView.setSection(activeSection)
     historyView.sectionHead.configure(heading: activeSection.sectionHeading, count: visibleItems.count)
     syncSelectionToViews(animateGalleryFLIP: animateGalleryFLIP)
+    if let id = pendingScrollItemID {
+      historyView.layoutSubtreeIfNeeded()
+      historyView.scrollToItem(id: id)
+      pendingScrollItemID = nil
+    }
   }
 
   private func updateSidebarCounts(from allItems: [LumenClipboardItem]) {
@@ -1729,7 +1742,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
       appTopView.setSection(.all)
       rebuildDataAndUI(animateGalleryFLIP: false)
     }
-    guard visibleItems.contains(where: { $0.id == id }) else { return }
+    guard visibleItems.contains(where: { $0.id == id }) || isRestoringIdleContent else { return }
     selectedIDs = [id]
     primarySelectedID = id
     selectionAnchorID = id

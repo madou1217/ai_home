@@ -1142,6 +1142,7 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
     onToastCallback = nil
 
     guard panel.isVisible else {
+      clearClosedQueue()
       restoreCallback?()
       return
     }
@@ -1156,6 +1157,7 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
       self.panel.orderOut(nil)
       self.panel.alphaValue = 1
       self.resetCardLayerTransform()
+      self.clearClosedQueue()
       restoreCallback?()
     }
 
@@ -1643,6 +1645,11 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
 
   // MARK: Renderer Mounting, Queue Navigation & Teardown
 
+  private func clearClosedQueue() {
+    queue.removeAll(keepingCapacity: false)
+    activeIndex = 0
+  }
+
   private func teardownActiveRenderer(clearSessionCache: Bool) {
     renderEpoch += 1
     activeRendererView?.teardown()
@@ -2060,7 +2067,10 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
 
   func windowWillClose(_ notification: Notification) {
     V15LibraryTooltipController.shared.hideImmediate()
+    transitionToken += 1
+    isClosing = false
     cancelTransientTimers()
     teardownActiveRenderer(clearSessionCache: true)
+    clearClosedQueue()
   }
 }

@@ -1311,6 +1311,7 @@ final class V15LibraryListView: NSView {
   private var rowViewsByID: [String: V15LibraryRowView] = [:]
   private var groupHeaders: [NSTextField] = []
   private var orderedIDs: [String] = []
+  private var pendingScrollOffsetY: CGFloat?
   private var currentItems: [LumenClipboardItem] = []
   private var selectedIDs: Set<String> = []
   private var groupByTime = true
@@ -1351,7 +1352,7 @@ final class V15LibraryListView: NSView {
       scrollView.frame = bounds
       scrollView.tile()
     }
-    let savedY = scrollView.contentView.bounds.origin.y
+    let savedY = pendingScrollOffsetY ?? scrollView.contentView.bounds.origin.y
     self.currentItems = items
     self.selectedIDs = selectedIDs
     self.groupByTime = groupByTime
@@ -1389,6 +1390,20 @@ final class V15LibraryListView: NSView {
     let clampedY = max(0, min(maxScroll, savedY))
     scrollView.contentView.scroll(to: NSPoint(x: 0, y: clampedY))
     scrollView.reflectScrolledClipView(scrollView.contentView)
+    pendingScrollOffsetY = nil
+  }
+
+  func reclaimIdleMemory() {
+    if pendingScrollOffsetY == nil {
+      pendingScrollOffsetY = scrollView.contentView.bounds.origin.y
+    }
+    for view in docView.subviews { view.removeFromSuperview() }
+    rowViewsByID.removeAll(keepingCapacity: false)
+    groupHeaders.removeAll(keepingCapacity: false)
+    orderedIDs.removeAll(keepingCapacity: false)
+    currentItems.removeAll(keepingCapacity: false)
+    selectedIDs.removeAll(keepingCapacity: false)
+    relayoutRows()
   }
 
   func scrollToItem(id: String) {
@@ -1819,6 +1834,7 @@ final class V15LibraryGalleryView: NSView {
   private let docView = V15FlippedContainerView()
 
   private var cardViewsByID: [String: V15LibraryGalleryCardView] = [:]
+  private var pendingScrollOffsetY: CGFloat?
   private var currentItems: [LumenClipboardItem] = []
   private var selectedIDs: Set<String> = []
   private var isDark = false
@@ -1866,7 +1882,7 @@ final class V15LibraryGalleryView: NSView {
     if bounds.width > 1 {
       lastLayoutWidth = bounds.width
     }
-    let savedY = scrollView.contentView.bounds.origin.y
+    let savedY = pendingScrollOffsetY ?? scrollView.contentView.bounds.origin.y
     self.currentItems = items
     self.selectedIDs = selectedIDs
     self.isDark = isDark
@@ -1902,6 +1918,18 @@ final class V15LibraryGalleryView: NSView {
     let clampedY = max(0, min(maxScroll, savedY))
     scrollView.contentView.scroll(to: NSPoint(x: 0, y: clampedY))
     scrollView.reflectScrolledClipView(scrollView.contentView)
+    pendingScrollOffsetY = nil
+  }
+
+  func reclaimIdleMemory() {
+    if pendingScrollOffsetY == nil {
+      pendingScrollOffsetY = scrollView.contentView.bounds.origin.y
+    }
+    for view in docView.subviews { view.removeFromSuperview() }
+    cardViewsByID.removeAll(keepingCapacity: false)
+    currentItems.removeAll(keepingCapacity: false)
+    selectedIDs.removeAll(keepingCapacity: false)
+    relayoutCards(animateFLIP: false)
   }
 
   func scrollToItem(id: String) {
@@ -2145,6 +2173,12 @@ final class V15LibraryHistoryContainerView: NSView {
     }
 
     needsLayout = true
+  }
+
+  func reclaimIdleMemory() {
+    guard window?.isVisible != true else { return }
+    listView.reclaimIdleMemory()
+    galleryView.reclaimIdleMemory()
   }
 
   func scrollToItem(id: String) {

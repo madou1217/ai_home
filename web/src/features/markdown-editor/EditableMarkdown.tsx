@@ -18,6 +18,7 @@ import MarkdownLinkPopover from './MarkdownLinkPopover';
 import { DownloadOutlined, ExportOutlined } from '@ant-design/icons';
 import { compactPreviewImages } from './markdown-preview-images';
 import PreviewBlockAction from './PreviewBlockAction';
+import MarkdownHtmlBlock from './MarkdownHtmlBlock';
 import { usePreviewEditing } from './use-preview-editing';
 import InlineTaskReference from './InlineTaskReference';
 import { taskFromHref } from './markdown-task-links';
@@ -164,6 +165,15 @@ function ImageView({ src, alt = '', node }: ExtraProps & { src?: string; alt?: s
     edit={!embedded && <EditSource range={range} label="编辑图片说明和地址" />}>{image}</MarkdownImageFrame>;
 }
 
+function HtmlSourceView({ html }: { html: string }) {
+  return <pre className={styles.htmlSource}><code><Suspense fallback={html}><HighlightedCode body={html} language="html" /></Suspense></code></pre>;
+}
+
+function RawHtmlBlock({ html, range }: { html: string; range?: SourceRange }) {
+  return <MarkdownHtmlBlock html={html} start={range?.start} end={range?.end} source={<HtmlSourceView html={html} />}
+    editor={range && <details className={styles.code}><summary>编辑 HTML 源码</summary><SourceEditor range={range} label="HTML 源码" /></details>} />;
+}
+
 function CodeView({ node }: ExtraProps) {
   const editor = useEditor();
   const details = useRef<HTMLDetailsElement>(null);
@@ -196,8 +206,10 @@ function CodeView({ node }: ExtraProps) {
     if (label && index >= 0 && index === input.value.lastIndexOf(label)) input.setSelectionRange(index, index + label.length);
   };
   return <div className={styles.code} contentEditable={false} data-md-atom="" data-source-start={range.start} data-source-end={range.end} data-md-block-start={range.start} data-md-block-end={range.end}>
-    <div onClick={editRenderedText}>{language === 'mermaid' ? <MermaidBlock code={body} /> : <Suspense fallback={<pre><code>{body}</code></pre>}>{isMath ? <Formula formula={body} block /> : <CodeBlock code={body} language={language} variant="document"><HighlightedCode body={body} language={language} /></CodeBlock>}</Suspense>}</div>
-    <details ref={details}><summary>{language === 'mermaid' ? '编辑流程图源码' : isMath ? '编辑公式' : '编辑代码'}</summary><SourceEditor range={range} label={language === 'mermaid' ? '流程图源码' : isMath ? '公式源码' : '代码块源码'} /></details>
+    <div onClick={editRenderedText}>{language === 'mermaid' ? <MermaidBlock code={body} /> : <Suspense fallback={<pre><code>{body}</code></pre>}>{isMath ? <Formula formula={body} block /> : language === 'html'
+      ? <MarkdownHtmlBlock html={body} source={<HtmlSourceView html={body} />} />
+      : <CodeBlock code={body} language={language} variant="document"><HighlightedCode body={body} language={language} /></CodeBlock>}</Suspense>}</div>
+    <details ref={details}><summary>{language === 'mermaid' ? '编辑流程图源码' : isMath ? '编辑公式' : language === 'html' ? '编辑 HTML 源码' : '编辑代码'}</summary><SourceEditor range={range} label={language === 'mermaid' ? '流程图源码' : isMath ? '公式源码' : '代码块源码'} /></details>
   </div>;
 }
 
@@ -264,6 +276,11 @@ const components: Components = {
       return <span contentEditable={false} data-md-atom="" data-source-start={range.start} data-source-end={range.end}><Suspense fallback={formula}><Formula formula={formula} /></Suspense><EditSource range={range} label="编辑公式" /></span>;
     }
     return <code {...rest}>{children}</code>;
+  },
+  div({ node, children, ...rest }) {
+    const html = node?.properties?.['data-html-source'];
+    if (typeof html === 'string') return <RawHtmlBlock html={html} range={nodeRange(node)} />;
+    return <div {...rest}>{children}</div>;
   },
   pre: CodeView,
   img: ImageView,

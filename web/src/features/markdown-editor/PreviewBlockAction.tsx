@@ -43,7 +43,7 @@ export default function PreviewBlockAction({ host, source, apply }: {
     return () => events.abort();
   }, [host, source]);
   if (!item?.node.isConnected || item.source !== source) return null;
-  const label = '删除此' + (names[item.node.tagName] || '标题');
+  const label = '删除此' + (item.node.hasAttribute('data-md-html') ? 'HTML 块' : names[item.node.tagName] || '标题');
   return <button type="button" ref={button} className={styles.blockDelete} style={{ top: item.top, left: item.left }}
     aria-label={label} title={label} onMouseDown={event => event.preventDefault()} onClick={() => {
       const node = item.node;

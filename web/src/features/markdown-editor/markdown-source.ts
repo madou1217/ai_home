@@ -1,8 +1,10 @@
 import type { ExtraProps } from 'react-markdown';
 
 type Element = NonNullable<ExtraProps['node']>;
-type Child = Element['children'][number];
-type Parent = Pick<Element, 'children'>;
+// rehype 在 allowDangerousHtml 下会保留 raw 节点；hast 的 ElementContent 类型不含它。
+type RawNode = { type: 'raw'; value: string; position?: Element['position'] };
+type Child = Element['children'][number] | RawNode;
+type Parent = { children: Child[]; tagName?: string };
 export interface SourceRange { start: number; end: number }
 
 export function nodeRange(node?: Element): SourceRange | undefined {
@@ -72,12 +74,82 @@ function textFields(node: Extract<Child, { type: 'text' }>, source: string, wind
   return output;
 }
 
+// CommonMark 会在 </style>、</script> 等结束标签处切断 HTML 块，紧跟的标记会变成
+// 第二个 raw 节点。没有空行分隔时把它们并回一段，样式才能和标记进入同一个预览。
+function mergeAdjacentRaw(children: Child[], source: string): Child[] {
+  const output: Child[] = [];
+  let pendingRaw: RawNode | null = null;
+  let pendingGap = '';
+  const flush = () => {
+    if (pendingRaw) {
+      output.push(pendingRaw);
+      pendingRaw = null;
+    }
+    if (pendingGap) {
+      output.push({ type: 'text', value: pendingGap });
+      pendingGap = '';
+    }
+  };
+  for (const child of children) {
+    // hast 在 HTML 块之间插入只含换行的 text 节点；先挂起，确认下一块仍是 HTML 再合并。
+    if (child.type === 'text' && !child.value.trim()) {
+      if (pendingRaw) {
+        pendingGap += child.value;
+        continue;
+      }
+      output.push(child);
+      continue;
+    }
+    if (child.type === 'raw') {
+      if (pendingRaw && pendingRaw.position && child.position) {
+        const start = pendingRaw.position.end.offset;
+        const end = child.position.start.offset;
+        const gap = start !== undefined && end !== undefined ? source.slice(start, end) : '';
+        const lines = gap.split(String.fromCharCode(13)).join('').split(String.fromCharCode(10));
+        if (lines.length <= 2) {
+          const previous: RawNode = pendingRaw;
+          const position = previous.position!;
+          pendingRaw = {
+            type: 'raw',
+            value: previous.value + pendingGap + child.value,
+            position: { start: position.start, end: child.position.end }
+          };
+          pendingGap = '';
+          continue;
+        }
+      }
+      flush();
+      pendingRaw = child;
+      continue;
+    }
+    flush();
+    output.push(child);
+  }
+  flush();
+  return output;
+}
+
 function project(parent: Parent, source: string, window?: LineWindow, taskStart?: number): void {
-  parent.children = parent.children.flatMap((child): Child[] => {
+  const parentTag = parent.tagName?.toLowerCase() || '';
+  parent.children = mergeAdjacentRaw(parent.children, source).flatMap((child): Child[] => {
     const pos = child.position;
     if (window && pos && (pos.start.line > window.last || pos.end.line < window.first)) return [];
     if (child.type === 'text') return textFields(child, source, window);
     if (child.type === 'raw' && pos?.start.offset !== undefined && pos.end.offset !== undefined) {
+      // 顶层 / 引用 / 列表项里的 HTML 块交给预览渲染；段落内的行内 HTML 仍按源码显示。
+      const onlyComments = !child.value.replace(/<!--[\s\S]*?-->/g, '').trim();
+      if (!onlyComments && (!parentTag || parentTag === 'blockquote' || parentTag === 'li')) {
+        return [{
+          type: 'element', tagName: 'div',
+          properties: {
+            'data-html-source': child.value,
+            'data-md-atom': '', 'data-source-start': pos.start.offset, 'data-source-end': pos.end.offset,
+            'data-md-block-start': pos.start.offset, 'data-md-block-end': pos.end.offset,
+            contentEditable: 'false'
+          },
+          children: [], position: child.position
+        }];
+      }
       return [field(pos.start.offset, pos.end.offset, child.value)];
     }
     if (child.type !== 'element') return [child];

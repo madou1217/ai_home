@@ -28,6 +28,7 @@
     "antd": "^5.23.6",
     "axios": "^1.7.9",
     "dayjs": "^1.11.20",
+    "dompurify": "3.4.8",
     "echarts": "^6.1.0",
     "fflate": "0.8.3",
     "highlight.js": "11.11.2",

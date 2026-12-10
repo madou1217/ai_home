@@ -19,7 +19,7 @@ mod windows;
 #[cfg(windows)]
 mod windows_shortcut;
 
-use tauri::RunEvent;
+use tauri::{Manager, RunEvent};
 
 fn main() {
     let cwd = std::env::current_dir().expect("无法定位启动目录");
@@ -108,6 +108,20 @@ fn main() {
         RunEvent::ExitRequested {
             code: None, api, ..
         } => windows::confirm_quit(app, &api),
+        // 所有文档窗口关掉后，点 Dock 图标要能重新打开；否则进程还在但永远没有窗口。
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { has_visible_windows, .. } => {
+            if has_visible_windows {
+                return;
+            }
+            if let Some(window) = app.webview_windows().values().next() {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            } else {
+                windows::open_another(app, None);
+            }
+        }
         _ => {}
     });
 }

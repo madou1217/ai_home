@@ -8,11 +8,18 @@ export interface LibraryItem {
   key: string;
   name: string;
   path: string;
+  createdAt?: number;
   updatedAt: number;
   revision: number;
   aliasOf?: string;
   inlineTaskIds?: string[];
   workspace?: string;
+}
+
+export interface HistoryEntry {
+  path: string;
+  name: string;
+  openedAt: number;
 }
 export interface LibraryDraft extends Draft {
   baseText?: string;
@@ -73,7 +80,7 @@ export async function storeLibraryAlias(path: string, source: string) {
   const done = committed(tx);
   const items = tx.objectStore('items');
   const original = await result<LibraryItem | undefined>(items.get(source));
-  items.put({ workspace: original?.workspace || defaultWorkspace, key: 'alias-' + path, aliasOf: source, name: path.split(/[\\/]/).pop() || path, path, updatedAt: Date.now(), revision: 1 } satisfies LibraryItem);
+  items.put({ workspace: original?.workspace || defaultWorkspace, key: 'alias-' + path, aliasOf: source, name: path.split(/[\\/]/).pop() || path, path, createdAt: original?.createdAt || Date.now(), updatedAt: Date.now(), revision: 1 } satisfies LibraryItem);
   await done;
   channel()?.postMessage(source);
   subscribers.forEach((notify) => notify());
@@ -134,7 +141,7 @@ export async function storeLibrary(key: string, revision: number, draft: Library
     draft = { ...draft, fileName: draft.fileName.replace(/\.md$/i, '') + '（冲突副本）.md', documentPath: '', savedAt: '', dirty: true, baseText: '', baseName: '' };
     revision = 0;
   }
-  const row: LibraryItem = { key, workspace: previous?.workspace || workspace, revision: revision + 1, name: draft.fileName, path: draft.documentPath || '', updatedAt: Date.now() };
+  const row: LibraryItem = { key, workspace: previous?.workspace || workspace, revision: revision + 1, name: draft.fileName, path: draft.documentPath || '', createdAt: previous?.createdAt || Date.now(), updatedAt: Date.now() };
   const ids = inlineTaskIds(draft.content);
   if (ids.length || previous?.inlineTaskIds) row.inlineTaskIds = ids;
   items.put(row);
@@ -203,6 +210,39 @@ export class LibrarySession {
     }
   }
   private queued(): LibraryDraft | undefined { return this.pending; }
+}
+
+// 打开历史独立于文档库：任何带磁盘路径的文档（包括 aih md /Downloads/xxx.md）都会记录。
+export async function recordHistory(path: string, name: string) {
+  if (!path) return;
+  const db = await database();
+  const tx = db.transaction('history', 'readwrite');
+  const done = committed(tx);
+  tx.objectStore('history').put({ path, name, openedAt: Date.now() } satisfies HistoryEntry);
+  await done;
+  channel()?.postMessage('history');
+  subscribers.forEach((notify) => notify());
+}
+
+export async function listHistory(limit = 40, query = ''): Promise<HistoryEntry[]> {
+  const db = await database();
+  const tx = db.transaction('history');
+  const needle = query.trim().toLocaleLowerCase();
+  return new Promise<HistoryEntry[]>((resolve, reject) => {
+    const rows: HistoryEntry[] = [];
+    const request = tx.objectStore('history').index('opened').openCursor(null, 'prev');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) { resolve(rows); return; }
+      const row: HistoryEntry = cursor.value;
+      if (!needle || (row.name + '\n' + row.path).toLocaleLowerCase().includes(needle)) {
+        if (rows.length === limit) { resolve(rows); return; }
+        rows.push(row);
+      }
+      cursor.continue();
+    };
+  });
 }
 
 let migration: Promise<void> | undefined;

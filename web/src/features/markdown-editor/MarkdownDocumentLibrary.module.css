@@ -11,3 +11,15 @@
 .list button { display: flex; width: 100%; align-items: center; gap: 8px; text-align: start; }
 .list button > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list small { display: block; padding: 8px; color: var(--md-rail-muted); }
+.group { margin: 1px 0 3px; }
+.groupHeader { display: flex; width: 100%; align-items: center; gap: 6px; padding: 4px 6px; color: var(--md-rail-muted); font: 570 10px/1.4 var(--md-font-ui); letter-spacing: .05em; text-transform: uppercase; }
+.groupHeader > span { flex: 1; min-width: 0; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
+.groupHeader small { font-weight: 400; opacity: .7; }
+.groupRows { padding-inline-start: 10px; }
+.historyRow { display: flex; align-items: flex-start; gap: 4px; padding: 2px 4px; border-radius: 6px; }
+.historyRow:hover { background: rgb(181 213 187 / 15%); }
+.historyOpen { flex: 1; min-width: 0; align-items: flex-start !important; }
+.historyText { display: flex; flex: 1; min-width: 0; flex-direction: column; }
+.historyText > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.historyText small { overflow: hidden; color: var(--md-rail-muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.historyTime { flex: none; margin-top: 2px; color: var(--md-rail-muted); font-size: 10px; }

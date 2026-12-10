@@ -2,6 +2,8 @@ export interface DesktopMarkdownDocument {
   id: string;
   name: string;
   path: string;
+  createdAt?: number;
+  modifiedAt?: number;
   dirty?: boolean;
   linkedPath?: string;
   libraryKey?: string;

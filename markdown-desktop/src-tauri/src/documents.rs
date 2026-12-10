@@ -31,8 +31,25 @@ pub struct Document {
     linked_path: Option<String>,
     #[serde(rename = "libraryKey", skip_serializing_if = "Option::is_none")]
     library_key: Option<String>,
+    #[serde(rename = "createdAt", skip_serializing_if = "Option::is_none")]
+    created_at: Option<u64>,
+    #[serde(rename = "modifiedAt", skip_serializing_if = "Option::is_none")]
+    modified_at: Option<u64>,
     content: String,
     dirty: bool,
+}
+
+fn millis(time: std::io::Result<std::time::SystemTime>) -> Option<u64> {
+    time.ok()
+        .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|value| value.as_millis() as u64)
+}
+
+fn file_times(path: &Path) -> (Option<u64>, Option<u64>) {
+    match fs::metadata(path) {
+        Ok(metadata) => (millis(metadata.created()), millis(metadata.modified())),
+        Err(_) => (None, None),
+    }
 }
 
 impl Document {
@@ -119,6 +136,7 @@ fn markdown_path(path: &Path) -> Result<PathBuf, String> {
 
 impl Grant {
     fn document(&self, content: String) -> Document {
+        let (created_at, modified_at) = file_times(&self.path);
         Document {
             id: self.id.clone(),
             name: self
@@ -130,6 +148,8 @@ impl Grant {
             path: self.path.to_string_lossy().into_owned(),
             linked_path: None,
             library_key: None,
+            created_at,
+            modified_at,
             content,
             dirty: false,
         }
@@ -237,6 +257,8 @@ impl Documents {
             path: String::new(),
             linked_path: None,
             library_key: draft.library_key,
+            created_at: None,
+            modified_at: None,
             content: draft.content,
             dirty: draft.dirty,
         })

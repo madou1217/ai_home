@@ -126,8 +126,12 @@
   text-overflow: ellipsis;
 }
 .fileTitle input:focus-visible { outline: 1px solid var(--md-accent); outline-offset: 2px; }
-.location { display: block; margin-top: 1px; overflow: hidden; color: var(--md-muted); font: 11px/1.4 var(--md-font-ui); text-overflow: ellipsis; white-space: nowrap; }
+.location { display: flex; align-items: center; gap: 6px; margin-top: 1px; overflow: hidden; color: var(--md-muted); font: 11px/1.4 var(--md-font-ui); white-space: nowrap; }
+.locationPath { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .location :global(.anticon) { margin-inline-end: 5px; }
+.location .smartTime { flex: none; }
+.smartTime { padding: 0; border: 0; border-bottom: 1px dashed color-mix(in srgb, var(--md-muted) 40%, transparent); background: transparent; color: inherit; font: inherit; line-height: inherit; cursor: pointer; white-space: nowrap; }
+.smartTime:hover { color: var(--md-accent); border-bottom-color: var(--md-accent); }
 .fileActions, .formatting, .formatGroup { display: flex; flex: none; align-items: center; }
 .fileActions { gap: 3px; }
 .iconButton, .sidebarToggle, .formatMenu, .modes button {

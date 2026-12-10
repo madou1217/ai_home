@@ -28,7 +28,8 @@ import { useTaskRequirementSync } from './use-task-requirement-sync';
 import type { TaskRequirementIntent } from './MarkdownTaskDetail';
 import MarkdownDocumentLibrary from './MarkdownDocumentLibrary';
 import MarkdownSaveAsDialog from './MarkdownSaveAsDialog';
-import { createLibraryDraft, findLibraryPath, listLibrary, migrateLibrary, moveLibraryDocument, readLibrary, storeLibraryAlias, type LibraryDocument, type LibraryDraft } from './markdown-library';
+import { createLibraryDraft, findLibraryPath, listLibrary, migrateLibrary, moveLibraryDocument, readLibrary, recordHistory, storeLibraryAlias, type LibraryDocument, type LibraryDraft } from './markdown-library';
+import SmartTime from './SmartTime';
 import MarkdownWorkspacePicker from './MarkdownWorkspacePicker';
 import { activeWorkspace, defaultWorkspace, recentDocumentKey, rememberWorkspace } from './markdown-workspaces';
 import { useLibraryDocument } from './use-library-document';
@@ -60,7 +61,7 @@ function download(content: string, name: string) {
 function explain(error: unknown) { message.error(error instanceof Error ? error.message : String(error)); }
 export default function MarkdownEditorPanel({ desktop, services, launcher, releaseControl, layout }: Props) {
   const { state, content, selection, select, change, reset, step } = useMarkdownBuffer();
-  const [meta, setMeta] = useState({ name: emptyDraft.fileName, path: '', id: '', savedAt: '' });
+  const [meta, setMeta] = useState({ name: emptyDraft.fileName, path: '', id: '', savedAt: '', createdAt: undefined as number | undefined, modifiedAt: undefined as number | undefined });
   const [baseline, setBaseline] = useState({ text: '', name: emptyDraft.fileName, inherited: false });
   const [mode, setMode] = useState<EditorMode>('preview');
   const [cursorLine, setCursorLine] = useState(1);
@@ -98,7 +99,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
     scope.current = id; setWorkspace(id); rememberWorkspace(id);
   }, []);
   const library = useLibraryDocument(workspace, (row) => {
-    setMeta({ name: row.name, path: '', id: '', savedAt: '' });
+    setMeta({ name: row.name, path: '', id: '', savedAt: '', createdAt: row.createdAt, modifiedAt: row.updatedAt });
     setBaseline({ text: '', name: '', inherited: true });
     setDiskIssue('');
     message.info('另一窗口已编辑同一文档，当前内容已保留为冲突副本');
@@ -126,7 +127,11 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
     activate(target);
     library.begin(row, target);
     reset(draft.content);
-    setMeta({ name: draft.fileName, path: draft.documentPath || '', id, savedAt: draft.savedAt });
+    const savedAt = draft.savedAt ? Date.parse(draft.savedAt) : undefined;
+    setMeta({
+      name: draft.fileName, path: draft.documentPath || '', id, savedAt: draft.savedAt,
+      createdAt: row?.createdAt ?? savedAt ?? Date.now(), modifiedAt: row?.updatedAt ?? savedAt ?? Date.now()
+    });
     setBaseline({ text: draft.baseText ?? draft.content, name: draft.baseName ?? draft.fileName, inherited: !!draft.dirty && draft.baseText === undefined });
     setDiskIssue(issue);
     if (draft.mode) setMode(draft.mode);
@@ -146,6 +151,12 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
       accept({ fileName: doc.name, documentPath: doc.path, content: doc.content, savedAt: row?.draft.savedAt || '',
         mode: row?.draft.mode, dirty: doc.dirty, baseText: doc.dirty ? row?.draft.baseText : doc.content }, doc.id, row);
     }
+    setMeta(current => ({
+      ...current,
+      createdAt: doc.createdAt ?? current.createdAt,
+      modifiedAt: doc.modifiedAt ?? current.modifiedAt
+    }));
+    if (doc.path) void recordHistory(doc.path, doc.name).catch(() => {});
   }, [accept]);
   const acceptNative = useCallback(async (doc: DesktopMarkdownDocument) => {
     const match = doc.libraryKey || (doc.path && (await findLibraryPath(doc.path))?.key);
@@ -290,8 +301,9 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
         const doc = !as && meta.id ? await desktop.save(meta.id, draft.content) : await desktop.saveAs(meta.name, draft.content, choice || 'copy', meta.id || undefined);
         if (!doc || state.current.id !== identity) return;
         if (as && meta.path && doc.path !== meta.path && !doc.linkedPath) library.begin();
-        next = { name: doc.name, path: doc.path, id: doc.id, savedAt };
+        next = { name: doc.name, path: doc.path, id: doc.id, savedAt, createdAt: doc.createdAt ?? meta.createdAt, modifiedAt: doc.modifiedAt ?? meta.modifiedAt };
         setPathInput(next.path);
+        if (doc.path) void recordHistory(doc.path, doc.name).catch(() => {});
         if (doc.linkedPath) {
           if (library.active.current) await storeLibraryAlias(doc.linkedPath, library.active.current.key);
           message.success('已创建共享文件链接：' + doc.linkedPath);
@@ -343,7 +355,11 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
         if (ticket === loading.current) {
           const match = draft.documentPath && await findLibraryPath(draft.documentPath);
           const row = match ? await readLibrary(match.key) : undefined;
-          if (ticket === loading.current) { accept(row?.draft.dirty ? row.draft : draft, '', row); selectSurface('document'); }
+          if (ticket === loading.current) {
+            accept(row?.draft.dirty ? row.draft : draft, '', row);
+            selectSurface('document');
+            if (draft.documentPath) void recordHistory(draft.documentPath, draft.fileName).catch(() => {});
+          }
         }
       }
     } catch (error) {
@@ -356,6 +372,17 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
         if (panel.current) panel.current.inert = false;
       }
       if (ticket === loading.current) setPathLoading(false);
+    }
+  };
+  const openHistoryPath = async (path: string) => {
+    if (!desktop) { void open(path); return; }
+    try {
+      const doc = await desktop.reopenSaved(path);
+      const match = await findLibraryPath(path);
+      applyDisk(doc, match ? await readLibrary(match.key) : undefined);
+      selectSurface('document');
+    } catch {
+      void open(path);
     }
   };
   const openRef = useRef(open);
@@ -579,7 +606,8 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
         select={switchWorkspace} move={id => switchWorkspace(id, true)} />}
       surfaces={<MarkdownSurfaceSwitch value={surface} select={selectSurface} />}
       library={<>
-        <MarkdownDocumentLibrary key={workspace} workspace={workspace} active={library.key} create={() => void newDoc()} open={browse} select={selectDocument} busy={switching || saving} />
+        <MarkdownDocumentLibrary key={workspace} workspace={workspace} active={library.key} create={() => void newDoc()} open={browse}
+          select={selectDocument} openPath={(path) => void openHistoryPath(path)} busy={switching || saving} />
         {surface === 'document' && <MarkdownExamples create={newDoc} />}
         {releaseControl && <div className={styles.about}>{releaseControl}</div>}
       </>}>
@@ -605,7 +633,10 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
               <input aria-label="文件名" title={meta.path || name} readOnly={switching || pathLoading || !!(desktop && meta.id)} value={meta.name}
                 onChange={(event) => setMeta({ ...meta, name: event.target.value })} />
             </label>
-            <span className={styles.location} title={meta.path || undefined}><FolderOutlined />{parent || (desktop ? '本机文档' : '浏览器草稿')}</span>
+            <span className={styles.location} title={meta.path || undefined}>
+              <span className={styles.locationPath}><FolderOutlined />{parent || (desktop ? '本机文档' : '浏览器草稿')}</span>
+              <SmartTime value={meta.createdAt} label="创建" />
+            </span>
           </div>
           <div className={styles.fileActions}>
             {!railOpen && <IconButton label="打开 Markdown 文件" onClick={browse}><FolderOpenOutlined /></IconButton>}
@@ -672,6 +703,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
         <footer className={styles.statusBar}>
           <span className={styles.status} data-dirty={dirty && (!!meta.id || !library.durable) || undefined} title={diskIssue || (meta.savedAt ? new Date(meta.savedAt).toLocaleString() : undefined)}>
             {dirty ? <i /> : <CheckCircleOutlined />}{status}</span>
+          <SmartTime value={meta.modifiedAt ?? (meta.savedAt ? Date.parse(meta.savedAt) : undefined)} label="修改" />
           {diskIssue && <small role="status">{diskIssue}</small>}
           {taskSync.notice && <span role="status" className={styles.syncNotice} title={taskSync.notice}>{taskSync.notice}</span>}
           <span className={styles.statusType}><FileMarkdownOutlined />Markdown</span>

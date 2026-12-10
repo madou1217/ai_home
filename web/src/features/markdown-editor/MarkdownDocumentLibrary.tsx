@@ -1,21 +1,51 @@
-import { useEffect, useState } from 'react';
-import { FileAddOutlined, FileMarkdownOutlined, FolderOpenOutlined, LinkOutlined, SearchOutlined } from '@ant-design/icons';
-import { listLibrary, subscribeLibrary, type LibraryItem } from './markdown-library';
+import { useEffect, useMemo, useState } from 'react';
+import { Dropdown, message } from 'antd';
+import {
+  DownOutlined, FileAddOutlined, FileMarkdownOutlined, FolderOpenOutlined, FolderOutlined,
+  HistoryOutlined, LinkOutlined, RightOutlined, SearchOutlined,
+} from '@ant-design/icons';
+import { writeClipboardText } from '@/utils/clipboard';
+import { listHistory, listLibrary, subscribeLibrary, type HistoryEntry, type LibraryItem } from './markdown-library';
+import SmartTime from './SmartTime';
 import styles from './MarkdownDocumentLibrary.module.css';
 
-export default function MarkdownDocumentLibrary({ workspace, active, create, open, select, busy }: {
-  workspace: string; active: string; create: () => void; open: () => void; select: (key: string) => void; busy: boolean;
+type View = 'library' | 'history';
+
+function folderOf(path: string) {
+  const parts = path.split(/[\\/]/);
+  parts.pop();
+  return parts.join('/') || '/';
+}
+
+function folderLabel(folder: string) {
+  if (!folder) return '文档库';
+  const parts = folder.split('/').filter(Boolean);
+  return parts.length <= 2 ? parts.join(' / ') : '… / ' + parts.slice(-2).join(' / ');
+}
+
+export default function MarkdownDocumentLibrary({ workspace, active, create, open, select, openPath, busy }: {
+  workspace: string; active: string; create: () => void; open: () => void;
+  select: (key: string) => void; openPath: (path: string) => void; busy: boolean;
 }) {
+  const [view, setView] = useState<View>('library');
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(40);
   const [result, setResult] = useState<{ rows: LibraryItem[]; more: boolean }>({ rows: [], more: false });
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [error, setError] = useState('');
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+
   useEffect(() => {
     let ticket = 0;
     const load = () => {
       const id = ++ticket;
-      void listLibrary(limit, query, workspace).then((page) => { if (ticket === id) { setResult(page); setError(''); } })
-        .catch((e) => { if (ticket === id) setError(String(e)); });
+      if (view === 'history') {
+        void listHistory(limit, query).then((rows) => { if (ticket === id) { setHistory(rows); setError(''); } })
+          .catch((e) => { if (ticket === id) setError(String(e)); });
+      } else {
+        void listLibrary(limit, query, workspace).then((page) => { if (ticket === id) { setResult(page); setError(''); } })
+          .catch((e) => { if (ticket === id) setError(String(e)); });
+      }
     };
     load();
     let timer: number | undefined;
@@ -23,18 +53,79 @@ export default function MarkdownDocumentLibrary({ workspace, active, create, ope
       if (timer === undefined) timer = window.setTimeout(() => { timer = undefined; load(); }, 100);
     });
     return () => { ticket++; stop(); window.clearTimeout(timer); };
-  }, [limit, query, workspace]);
-  return <nav className={styles.library} aria-label="文档库">
-    <header><h2>文档库</h2><button type="button" onClick={open} disabled={busy} title="打开文件" aria-label="打开文件"><FolderOpenOutlined /></button>
-      <button type="button" onClick={create} disabled={busy} title="新建文档" aria-label="新建文档"><FileAddOutlined /></button></header>
-    <label className={styles.search}><SearchOutlined /><input aria-label="搜索文档库" placeholder="搜索文档" value={query}
+  }, [limit, query, workspace, view]);
+
+  const groups = useMemo(() => {
+    const map = new Map<string, LibraryItem[]>();
+    for (const row of result.rows) {
+      const folder = row.path ? folderOf(row.path) : '';
+      const rows = map.get(folder);
+      if (rows) rows.push(row); else map.set(folder, [row]);
+    }
+    return [...map.entries()]
+      .map(([folder, rows]) => ({ folder, label: folderLabel(folder), rows, updated: Math.max(...rows.map((row) => row.updatedAt)) }))
+      .sort((a, b) => b.updated - a.updated);
+  }, [result.rows]);
+
+  const toggle = (folder: string) => setCollapsed((current) => {
+    const next = new Set(current);
+    if (next.has(folder)) next.delete(folder); else next.add(folder);
+    return next;
+  });
+
+  const copyPath = async (path: string) => {
+    if (!path) return;
+    try { await writeClipboardText(path); message.success('路径已复制', 1); }
+    catch { message.error('复制路径失败'); }
+  };
+
+  const menu = (path: string) => ({
+    items: [{ key: 'copy', label: '复制路径', disabled: !path }],
+    onClick: ({ key }: { key: string }) => { if (key === 'copy') void copyPath(path); }
+  });
+
+  return <nav className={styles.library} aria-label={view === 'history' ? '打开历史' : '文档库'}>
+    <header>
+      <h2>{view === 'history' ? '打开历史' : '文档库'}</h2>
+      <button type="button" onClick={() => { setView(view === 'history' ? 'library' : 'history'); setQuery(''); setLimit(40); }}
+        disabled={busy} aria-pressed={view === 'history'} title={view === 'history' ? '返回文档库' : '查看打开历史'}
+        aria-label={view === 'history' ? '返回文档库' : '查看打开历史'}><HistoryOutlined /></button>
+      <button type="button" onClick={open} disabled={busy} title="打开文件" aria-label="打开文件"><FolderOpenOutlined /></button>
+      {view === 'library' && <button type="button" onClick={create} disabled={busy} title="新建文档" aria-label="新建文档"><FileAddOutlined /></button>}
+    </header>
+    <label className={styles.search}><SearchOutlined /><input aria-label={view === 'history' ? '搜索历史' : '搜索文档库'}
+      placeholder={view === 'history' ? '搜索历史' : '搜索文档'} value={query}
       onChange={(e) => { setQuery(e.target.value); setLimit(40); }} /></label>
     <div className={styles.list}>
-      {result.rows.map((row) => <button key={row.key} type="button" aria-current={row.key === active ? 'page' : undefined}
-        title={row.path || row.name} aria-label={row.name} disabled={busy} onClick={() => select(row.key)}>{row.aliasOf ? <LinkOutlined /> : <FileMarkdownOutlined />}
-        <span>{row.name}</span></button>)}
-      {result.more && <button type="button" onClick={() => setLimit((n) => n + 40)}>显示更多文档</button>}
-      {query && !result.rows.length && <small>没有匹配的文档</small>}
+      {view === 'library' ? groups.map((group) => <div key={group.folder || 'library'} className={styles.group}>
+        <button type="button" className={styles.groupHeader} aria-expanded={!collapsed.has(group.folder)}
+          onClick={() => toggle(group.folder)} title={group.folder || '文档库'}>
+          {collapsed.has(group.folder) ? <RightOutlined /> : <DownOutlined />}
+          <FolderOutlined />
+          <span>{group.label}</span>
+          <small>{group.rows.length}</small>
+        </button>
+        {!collapsed.has(group.folder) && <div className={styles.groupRows}>
+          {group.rows.map((row) => <Dropdown key={row.key} trigger={['contextMenu']} menu={menu(row.path)}>
+            <button type="button" aria-current={row.key === active ? 'page' : undefined}
+              title={row.path || row.name} aria-label={row.name} disabled={busy} onClick={() => select(row.key)}>
+              {row.aliasOf ? <LinkOutlined /> : <FileMarkdownOutlined />}
+              <span>{row.name}</span>
+            </button>
+          </Dropdown>)}
+        </div>}
+      </div>) : history.map((entry) => <Dropdown key={entry.path} trigger={['contextMenu']} menu={menu(entry.path)}>
+        <div className={styles.historyRow}>
+          <button type="button" className={styles.historyOpen} title={entry.path} disabled={busy} onClick={() => openPath(entry.path)}>
+            <FileMarkdownOutlined />
+            <span className={styles.historyText}><span>{entry.name}</span><small>{folderLabel(folderOf(entry.path))}</small></span>
+          </button>
+          <SmartTime className={styles.historyTime} value={entry.openedAt} />
+        </div>
+      </Dropdown>)}
+      {view === 'library' && result.more && <button type="button" onClick={() => setLimit((n) => n + 40)}>显示更多文档</button>}
+      {view === 'library' && query && !result.rows.length && <small>没有匹配的文档</small>}
+      {view === 'history' && !history.length && <small>{query ? '没有匹配的历史' : '还没有打开记录'}</small>}
       {error && <small role="alert">{error}</small>}
     </div>
   </nav>;

@@ -2,13 +2,20 @@ let connection: Promise<IDBDatabase> | undefined;
 export function database() {
   if (connection) return connection;
   connection = new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('aih.markdown-library', 1);
+    const request = indexedDB.open('aih.markdown-library', 2);
     request.onupgradeneeded = () => {
-      const items = request.result.createObjectStore('items', { keyPath: 'key' });
-      items.createIndex('updated', 'updatedAt');
-      items.createIndex('path', 'path');
-      request.result.createObjectStore('bodies');
-      request.result.createObjectStore('settings');
+      const db = request.result;
+      if (!db.objectStoreNames.contains('items')) {
+        const items = db.createObjectStore('items', { keyPath: 'key' });
+        items.createIndex('updated', 'updatedAt');
+        items.createIndex('path', 'path');
+      }
+      if (!db.objectStoreNames.contains('bodies')) db.createObjectStore('bodies');
+      if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings');
+      if (!db.objectStoreNames.contains('history')) {
+        const history = db.createObjectStore('history', { keyPath: 'path' });
+        history.createIndex('opened', 'openedAt');
+      }
     };
     request.onsuccess = () => {
       const db = request.result;

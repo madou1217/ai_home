@@ -4,6 +4,8 @@ import {
   CopyOutlined,
   DesktopOutlined,
   DisconnectOutlined,
+  EyeInvisibleOutlined,
+  EyeOutlined,
   KeyOutlined,
   LinkOutlined,
   PlayCircleOutlined,
@@ -13,6 +15,7 @@ import {
 } from '@ant-design/icons';
 import {
   remoteDesktopAPI,
+  type RemoteDesktopHostCredentials,
   type RemoteDesktopStatusResponse
 } from './remote-desktop-api';
 
@@ -61,6 +64,10 @@ export default function RemoteDesktopPanel() {
   const [pinName, setPinName] = useState('AI Home Mac');
   const [submittingPin, setSubmittingPin] = useState(false);
   const [applyingPreset, setApplyingPreset] = useState(false);
+  const [creds, setCreds] = useState<RemoteDesktopHostCredentials | null>(null);
+  const [credsLoading, setCredsLoading] = useState(false);
+  const [credsError, setCredsError] = useState('');
+  const [maskPassword, setMaskPassword] = useState(false);
 
   const loadStatus = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -70,7 +77,9 @@ export default function RemoteDesktopPanel() {
       setSelectedProfileId((prev) => {
         if (prev) return prev;
         if (next.bridge.profileId) return next.bridge.profileId;
-        const remote = next.servers.find((s) => s.id !== 'local-default');
+        const remote = next.servers.find(
+          (s) => s.id !== 'local-default' && !/127\.0\.0\.1:9527|localhost:9527/i.test(s.endpoint)
+        );
         return remote?.id || next.servers[0]?.id || '';
       });
     } catch (err) {
@@ -89,6 +98,27 @@ export default function RemoteDesktopPanel() {
     }, 4000);
     return () => window.clearInterval(timer);
   }, [loadStatus]);
+
+  const loadCredentials = useCallback(async (profileId: string) => {
+    if (!profileId) return;
+    setCredsLoading(true);
+    setCredsError('');
+    try {
+      const next = await remoteDesktopAPI.getCredentials(profileId);
+      setCreds(next);
+    } catch (err) {
+      setCreds(null);
+      setCredsError(extractApiError(err, '未能读取远端 Apollo 后台账号密码'));
+    } finally {
+      setCredsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (selectedProfileId) {
+      void loadCredentials(selectedProfileId);
+    }
+  }, [selectedProfileId, loadCredentials]);
 
   const remoteServers = useMemo(() => {
     const list = data?.servers || [];
@@ -191,13 +221,17 @@ export default function RemoteDesktopPanel() {
     }
   };
 
-  const copyAddress = async () => {
+  const copyText = async (val: string, label: string) => {
     try {
-      await navigator.clipboard.writeText(bridge?.localEndpoint || '127.0.0.1');
-      message.success('已复制 127.0.0.1，可在 Moonlight 中添加主机');
+      await navigator.clipboard.writeText(val);
+      message.success(`已复制${label}`);
     } catch {
-      message.info('Moonlight 主机地址：127.0.0.1');
+      message.info(`${label}：${val}`);
     }
+  };
+
+  const copyAddress = async () => {
+    await copyText(bridge?.localEndpoint || '127.0.0.1', '主机地址 127.0.0.1');
   };
 
   return (
@@ -427,6 +461,79 @@ export default function RemoteDesktopPanel() {
             >
               提交配对
             </Button>
+          </Space>
+        </div>
+
+        <div
+          style={{
+            borderTop: '1px solid var(--aih-border-subtle, rgba(120, 210, 255, 0.12))',
+            paddingTop: 10,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            flexWrap: 'wrap'
+          }}
+        >
+          <Space size={8} wrap>
+            <SettingOutlined style={{ color: 'var(--aih-accent, #38bdf8)' }} />
+            <span style={{ fontWeight: 600, fontSize: 13 }}>远端 Apollo 后台账号密码</span>
+            {creds ? (
+              <>
+                <Tag color="geekblue" style={{ margin: 0, fontFamily: 'monospace' }}>
+                  账号: {creds.username}
+                </Tag>
+                <Button
+                  size="small"
+                  type="text"
+                  icon={<CopyOutlined />}
+                  onClick={() => void copyText(creds.username, 'Apollo 账号')}
+                />
+                <Tag color="cyan" style={{ margin: 0, fontFamily: 'monospace' }}>
+                  密码: {maskPassword ? '••••••••••••••••' : creds.password}
+                </Tag>
+                <Button
+                  size="small"
+                  type="text"
+                  icon={maskPassword ? <EyeOutlined /> : <EyeInvisibleOutlined />}
+                  onClick={() => setMaskPassword((v) => !v)}
+                />
+                <Button
+                  size="small"
+                  type="text"
+                  icon={<CopyOutlined />}
+                  onClick={() => void copyText(creds.password, 'Apollo 密码')}
+                />
+              </>
+            ) : credsLoading ? (
+              <span style={{ fontSize: 12, opacity: 0.7 }}>正在读取远端 Apollo 凭据…</span>
+            ) : (
+              <span style={{ fontSize: 12, color: '#f87171' }}>{credsError || '尚未获取到远端凭据'}</span>
+            )}
+          </Space>
+          <Space size={6} wrap>
+            <Button
+              size="small"
+              icon={<ReloadOutlined />}
+              loading={credsLoading}
+              onClick={() => selectedProfileId && void loadCredentials(selectedProfileId)}
+            >
+              刷新凭据
+            </Button>
+            <Button
+              size="small"
+              onClick={() => { window.location.href = '/ui/toolkit?panel=cert-manager'; }}
+            >
+              证书管理
+            </Button>
+            {connected && (
+              <Button
+                size="small"
+                onClick={() => window.open(creds?.webUrl || 'https://127.0.0.1:47990', '_blank', 'noopener,noreferrer')}
+              >
+                打开后台 ({creds?.webUrl || 'https://127.0.0.1:47990'})
+              </Button>
+            )}
           </Space>
         </div>
 

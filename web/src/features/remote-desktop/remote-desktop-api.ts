@@ -70,9 +70,22 @@ export interface RemoteDesktopStatusResponse {
   servers: RemoteDesktopServerOption[];
 }
 
+export interface RemoteDesktopHostCredentials {
+  username: string;
+  password: string;
+  webUrl: string;
+  sourcePath?: string;
+}
+
 export const remoteDesktopAPI = {
   getStatus: async (): Promise<RemoteDesktopStatusResponse> => {
     const res = await api.get<RemoteDesktopStatusResponse>(`${BASE}/status`);
+    return res.data;
+  },
+  getCredentials: async (profileId?: string): Promise<RemoteDesktopHostCredentials> => {
+    const res = await api.get<RemoteDesktopHostCredentials>(`${BASE}/credentials`, {
+      params: profileId ? { profileId } : undefined
+    });
     return res.data;
   },
   connect: async (profileId: string): Promise<{ ok: boolean; bridge: RemoteDesktopBridgeStatus; bridgeHealthy: boolean; bridgeHostName?: string }> => {

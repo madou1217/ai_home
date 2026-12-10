@@ -62,6 +62,8 @@ func newRemoteDesktopRuntime(deps webuiRouteDependencies) (*remoteDesktopRuntime
 			rt.handlePairPin(w, r)
 		case "/preset":
 			rt.handleRemotePreset(w, r)
+		case "/credentials":
+			rt.handleCredentials(w, r)
 		case "/host/info":
 			rt.handleHostInfo(w, r)
 		case "/host/session/prepare":
@@ -70,6 +72,10 @@ func newRemoteDesktopRuntime(deps webuiRouteDependencies) (*remoteDesktopRuntime
 			rt.handleHostPin(w, r)
 		case "/host/preset":
 			rt.handleHostPreset(w, r)
+		case "/host/credentials":
+			rt.handleHostCredentials(w, r)
+		case "/host/tls-cert":
+			rt.handleHostTLSCert(w, r)
 		default:
 			writeRDJSON(w, http.StatusNotFound, map[string]any{
 				"error": map[string]any{"code": "route_not_found", "message": "请求的资源不存在"},
@@ -84,6 +90,7 @@ func newRemoteDesktopRuntime(deps webuiRouteDependencies) (*remoteDesktopRuntime
 		{Pattern: remoteDesktopAPIPath + "/launch", Handler: handler},
 		{Pattern: remoteDesktopAPIPath + "/pair-pin", Handler: handler},
 		{Pattern: remoteDesktopAPIPath + "/preset", Handler: handler},
+		{Pattern: remoteDesktopAPIPath + "/credentials", Handler: handler},
 		{Pattern: remoteDesktopAPIPath + "/host/", Handler: handler, SkipPublicAlias: true},
 	}
 	return rt, routes
@@ -291,6 +298,71 @@ func (r *remoteDesktopRuntime) handleRemotePreset(w http.ResponseWriter, req *ht
 		return
 	}
 	writeRDJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (r *remoteDesktopRuntime) handleCredentials(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodGet {
+		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
+		return
+	}
+	profileID := strings.TrimSpace(req.URL.Query().Get("profileId"))
+	if profileID == "" {
+		profileID = r.bridge.Status().ProfileID
+	}
+	if profileID == "" || profileID == "local-default" {
+		creds, err := rd.GetLocalHostCredentials(req.Context(), r.home)
+		if err != nil {
+			writeRDJSON(w, http.StatusNotFound, map[string]any{"error": map[string]any{"code": "credentials_unavailable", "message": err.Error()}})
+			return
+		}
+		writeRDJSON(w, http.StatusOK, creds)
+		return
+	}
+	endpoint, key, err := r.profiles.Resolve(req.Context(), profileID)
+	if err != nil {
+		writeRDJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_profile", "message": err.Error()}})
+		return
+	}
+	creds, err := rd.FetchRemoteHostCredentials(req.Context(), endpoint, key)
+	if err != nil {
+		writeRDJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"code": "credentials_fetch_failed", "message": err.Error()}})
+		return
+	}
+	writeRDJSON(w, http.StatusOK, creds)
+}
+
+func (r *remoteDesktopRuntime) handleHostCredentials(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodGet {
+		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
+		return
+	}
+	creds, err := rd.GetLocalHostCredentials(req.Context(), r.home)
+	if err != nil {
+		writeRDJSON(w, http.StatusNotFound, map[string]any{"error": map[string]any{"code": "local_credentials_unavailable", "message": err.Error()}})
+		return
+	}
+	writeRDJSON(w, http.StatusOK, creds)
+}
+
+func (r *remoteDesktopRuntime) handleHostTLSCert(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
+		return
+	}
+	var body struct {
+		CertPem string `json:"certPem"`
+		KeyPem  string `json:"keyPem"`
+	}
+	if err := decodeRDJSON(req, &body); err != nil {
+		writeRDJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_json", "message": err.Error()}})
+		return
+	}
+	certPath, err := rd.InstallLocalHostTLSCert(req.Context(), r.home, body.CertPem, body.KeyPem)
+	if err != nil {
+		writeRDJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"code": "host_tls_cert_failed", "message": err.Error()}})
+		return
+	}
+	writeRDJSON(w, http.StatusOK, map[string]any{"ok": true, "certPath": certPath})
 }
 
 func (r *remoteDesktopRuntime) handleHostInfo(w http.ResponseWriter, req *http.Request) {

@@ -17,6 +17,7 @@ import EgressUpstreamPanel from '@/features/egress-upstream/EgressUpstreamPanel'
 import ProxyServePanel from '@/features/proxy-serve/ProxyServePanel';
 import AppDeskPanel from '@/features/app-desk/AppDeskPanel';
 import RemoteDesktopPanel from '@/features/remote-desktop/RemoteDesktopPanel';
+import CertManagerPanel from '@/features/cert-manager/CertManagerPanel';
 import ToolkitNavigationShell from '@/features/toolkit/ToolkitNavigationShell';
 import {
   DEFAULT_TOOLKIT_SECONDARY,
@@ -55,6 +56,8 @@ function renderPanel(panelId: string) {
           <NetworkConnectorPanel />
         </>
       );
+    case 'cert-manager':
+      return <CertManagerPanel />;
     case 'subscription-aggregator':
       return <SubscriptionAggregatorPanel />;
     case 'proxy-serve':

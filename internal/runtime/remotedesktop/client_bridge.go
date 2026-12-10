@@ -647,3 +647,63 @@ func ApplyRemoteHostPreset(ctx context.Context, endpoint, managementKey string, 
 	}
 	return nil
 }
+
+// FetchRemoteHostCredentials reads the AI Home managed Apollo/Sunshine WebUI
+// credentials from a paired remote server over the authenticated management link.
+func FetchRemoteHostCredentials(ctx context.Context, endpoint, managementKey string) (HostCredentials, error) {
+	var out HostCredentials
+	url := strings.TrimRight(endpoint, "/") + "/v1/management/webui/remote-desktop/host/credentials"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return out, err
+	}
+	req.Header.Set("Authorization", "Bearer "+managementKey)
+	client := &http.Client{Timeout: 12 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return out, fmt.Errorf("remote_credentials_request_failed: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+	if resp.StatusCode != http.StatusOK {
+		return out, fmt.Errorf("remote_credentials_rejected (%d): %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+// DeployRemoteHostTLSCert pushes a PEM certificate + private key over the
+// authenticated management channel to a paired remote Apollo/Sunshine host.
+func DeployRemoteHostTLSCert(ctx context.Context, endpoint, managementKey, certPem, keyPem string) (string, error) {
+	body, err := json.Marshal(map[string]string{
+		"certPem": certPem,
+		"keyPem":  keyPem,
+	})
+	if err != nil {
+		return "", err
+	}
+	url := strings.TrimRight(endpoint, "/") + "/v1/management/webui/remote-desktop/host/tls-cert"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+managementKey)
+	req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{Timeout: 30 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("remote_tls_cert_deploy_failed: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("remote_tls_cert_deploy_rejected (%d): %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	var out struct {
+		CertPath string `json:"certPath"`
+	}
+	_ = json.Unmarshal(raw, &out)
+	return out.CertPath, nil
+}

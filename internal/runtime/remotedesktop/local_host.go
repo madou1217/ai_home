@@ -206,6 +206,14 @@ func fileExists(path string) bool {
 	return err == nil && !st.IsDir()
 }
 
+// HostCredentials holds the AI Home managed local Apollo/Sunshine WebUI login.
+type HostCredentials struct {
+	Username   string `json:"username"`
+	Password   string `json:"password"`
+	WebURL     string `json:"webUrl"`
+	SourcePath string `json:"sourcePath,omitempty"`
+}
+
 type hostCreds struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
@@ -213,6 +221,21 @@ type hostCreds struct {
 
 func hostCredsPath(homeDir string) string {
 	return filepath.Join(homeDir, "run", "remote-desktop", "host-creds.json")
+}
+
+// GetLocalHostCredentials returns (and lazily initializes if needed) the local
+// Apollo/Sunshine WebUI username and password managed by AI Home.
+func GetLocalHostCredentials(ctx context.Context, homeDir string) (HostCredentials, error) {
+	creds, err := ensureHostCredentials(ctx, homeDir)
+	if err != nil {
+		return HostCredentials{}, err
+	}
+	return HostCredentials{
+		Username:   creds.Username,
+		Password:   creds.Password,
+		WebURL:     "https://127.0.0.1:47990",
+		SourcePath: hostCredsPath(homeDir),
+	}, nil
 }
 
 // ensureHostCredentials loads or initializes Apollo/Sunshine WebUI credentials
@@ -384,8 +407,9 @@ func SubmitLocalPin(ctx context.Context, homeDir, pin, clientName string) error 
 	return nil
 }
 
-// ApplyLocalHostPreset updates safe Apollo/Sunshine office streaming config keys
-// (e.g. headless virtual display, HEVC/AV1 support, privacy/display behavior).
+// ApplyLocalHostPreset merges safe Apollo/Sunshine config keys into the host's
+// existing /api/config document (so updating encoder/virtual-display presets never
+// wipes TLS cert/pkey or other user settings).
 func ApplyLocalHostPreset(ctx context.Context, homeDir string, updates map[string]any) error {
 	if len(updates) == 0 {
 		return nil
@@ -394,11 +418,36 @@ func ApplyLocalHostPreset(ctx context.Context, homeDir string, updates map[strin
 	if err != nil {
 		return err
 	}
-	payload, err := json.Marshal(updates)
+	client, loggedIn := authenticatedApolloClient(ctx, creds)
+	merged := make(map[string]any, len(updates)+8)
+	if getReq, getErr := http.NewRequestWithContext(ctx, http.MethodGet, "https://127.0.0.1:47990/api/config", nil); getErr == nil {
+		if !loggedIn {
+			getReq.SetBasicAuth(creds.Username, creds.Password)
+		}
+		if getResp, doErr := client.Do(getReq); doErr == nil {
+			raw, _ := io.ReadAll(io.LimitReader(getResp.Body, 256<<10))
+			_ = getResp.Body.Close()
+			if getResp.StatusCode == http.StatusOK {
+				var existing map[string]any
+				if json.Unmarshal(raw, &existing) == nil {
+					for k, v := range existing {
+						switch k {
+						case "status", "version", "platform", "vdisplayStatus", "status_code":
+							continue
+						}
+						merged[k] = v
+					}
+				}
+			}
+		}
+	}
+	for k, v := range updates {
+		merged[k] = v
+	}
+	payload, err := json.Marshal(merged)
 	if err != nil {
 		return err
 	}
-	client, loggedIn := authenticatedApolloClient(ctx, creds)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://127.0.0.1:47990/api/config", bytes.NewReader(payload))
 	if err != nil {
 		return err
@@ -417,6 +466,58 @@ func ApplyLocalHostPreset(ctx context.Context, homeDir string, updates map[strin
 		return fmt.Errorf("apollo_config_rejected (%d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	return nil
+}
+
+// InstallLocalHostTLSCert writes a managed PEM certificate + private key for
+// Apollo/Sunshine under <AIH_HOME>/run/remote-desktop/tls (writable without
+// admin and readable by LocalSystem ApolloService), updates `cert` and `pkey`,
+// and triggers an Apollo live reload via POST /api/restart.
+func InstallLocalHostTLSCert(ctx context.Context, homeDir, certPem, keyPem string) (string, error) {
+	cleanCert := strings.TrimSpace(certPem)
+	cleanKey := strings.TrimSpace(keyPem)
+	if !strings.Contains(cleanCert, "BEGIN CERTIFICATE") || !strings.Contains(cleanKey, "PRIVATE KEY") {
+		return "", errors.New("invalid_tls_cert_or_key_pem")
+	}
+	targetDir := filepath.Join(homeDir, "run", "remote-desktop", "tls")
+	if err := os.MkdirAll(targetDir, 0o700); err != nil {
+		return "", err
+	}
+	certPath := filepath.Join(targetDir, "aih-managed.crt")
+	keyPath := filepath.Join(targetDir, "aih-managed.key")
+	if err := os.WriteFile(certPath, []byte(cleanCert+"\n"), 0o644); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(keyPath, []byte(cleanKey+"\n"), 0o600); err != nil {
+		return "", err
+	}
+	if err := ApplyLocalHostPreset(ctx, homeDir, map[string]any{
+		"cert": certPath,
+		"pkey": keyPath,
+	}); err != nil {
+		return "", err
+	}
+	// Ask running Apollo/Sunshine instance to reload TLS cert via its own API (no UAC needed).
+	if creds, err := ensureHostCredentials(ctx, homeDir); err == nil {
+		client, loggedIn := authenticatedApolloClient(ctx, creds)
+		if req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, "https://127.0.0.1:47990/api/restart", nil); reqErr == nil {
+			if !loggedIn {
+				req.SetBasicAuth(creds.Username, creds.Password)
+			}
+			if resp, doErr := client.Do(req); doErr == nil {
+				_, _ = io.Copy(io.Discard, resp.Body)
+				_ = resp.Body.Close()
+			}
+		}
+	}
+	// Wait briefly for Apollo/Sunshine to come back up with the new certificate.
+	time.Sleep(1500 * time.Millisecond)
+	for i := 0; i < 12; i++ {
+		if _, ok := ProbeServerInfo(ctx, "http://127.0.0.1:47989/serverinfo"); ok {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return certPath, nil
 }
 
 // LaunchLocalMoonlight starts the local Moonlight app, optionally streaming an app directly.

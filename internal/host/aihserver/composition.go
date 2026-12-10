@@ -1649,6 +1649,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	webuiRoutes = append(webuiRoutes, clipboardRoutes...)
 	remoteDesktopRuntimeService, remoteDesktopRoutes := newRemoteDesktopRuntime(webuiDeps)
 	webuiRoutes = append(webuiRoutes, remoteDesktopRoutes...)
+	webuiRoutes = append(webuiRoutes, newCertManagerRoutes(webuiDeps)...)
 	launcherRuntimeService, launcherRoutes, launcherErr := newLauncherRuntime(ctx, webuiDeps)
 	if launcherErr != nil {
 		return serverHandlers{}, nil, fmt.Errorf("装配应用启动器服务失败: %w", launcherErr)

@@ -10,6 +10,7 @@ import {
   ForkOutlined,
   GatewayOutlined,
   GlobalOutlined,
+  SafetyCertificateOutlined,
   ToolOutlined
 } from '@ant-design/icons';
 import { resolveToolkitPanelAlias } from '@/pages/toolkit-url-state';
@@ -56,6 +57,7 @@ export const TOOLKIT_SECTION_ITEMS: Record<ToolkitSection, ToolkitSecondaryItem[
   ],
   network: [
     { id: 'network-access', label: '接入与隧道', icon: <ApiOutlined /> },
+    { id: 'cert-manager', label: '证书管理', icon: <SafetyCertificateOutlined /> },
     { id: 'subscription-aggregator', label: '订阅与分流', icon: <ForkOutlined /> },
     { id: 'proxy-serve', label: '本机代理', icon: <DeploymentUnitOutlined /> },
     { id: 'egress-pool', label: '出口池', icon: <ApiOutlined /> },

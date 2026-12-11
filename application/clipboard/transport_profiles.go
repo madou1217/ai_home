@@ -10,14 +10,14 @@ import (
 // profiles. Management keys never enter clipboard settings or WebUI responses.
 func normalizeTransportProfiles(profiles map[string]string) (map[string]string, error) {
 	result := make(map[string]string)
-	if len(profiles) > 3 {
+	if len(profiles) > 5 {
 		return nil, fmt.Errorf("%w: too many transport profiles", ErrInvalidInput)
 	}
 	for kind, raw := range profiles {
 		switch kind {
-		case "tailscale", "ssh-tunnel", "server-relay":
+		case "tailscale", "ssh-tunnel", "server-relay", "fabric-relay", "rendezvous":
 		default:
-			return nil, fmt.Errorf("%w: transport profile kind %q is not an HTTP route", ErrInvalidInput, kind)
+			return nil, fmt.Errorf("%w: transport profile kind %q is not supported", ErrInvalidInput, kind)
 		}
 		id := strings.TrimSpace(raw)
 		if len(id) > 160 || strings.ContainsAny(id, "\r\n\x00") {

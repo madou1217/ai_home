@@ -19,37 +19,39 @@ import (
 )
 
 type fabricP2P struct {
-	local            netip.Addr
-	local6           netip.Addr
-	quic6            *nf.QUICProbeListener
-	clipboardQUIC6   *nf.QUICProbeListener
-	bulkQUIC6        *nf.QUICProbeListener
-	quicSocket       *net.UDPConn
-	clipboardQUIC    *nf.QUICProbeListener
-	bulkTCP          net.Listener
-	bulkTCPSession   net.Listener
-	bulkQUIC         *nf.QUICProbeListener
-	bulk             *cr.BulkReceiver
-	bulkSend         chan struct{}
-	bulkCache        *nf.QUICBulkCache
-	bulkJobs         map[string]*fabricBulkJob
-	bulkGate         cr.BulkGate
-	bulkRoot         string
-	bulkMaxBytes     int
-	bulkMinFree      int64
-	bulkRelayEnabled bool
-	relay            net.Listener
-	rendezvous       []*nf.RendezvousListener
-	wg               sync.WaitGroup
-	mu               sync.Mutex
-	active           map[string]string
-	slots            chan struct{}
-	receivers        map[string]*fabricReceiver
+	local               netip.Addr
+	local6              netip.Addr
+	quic6               *nf.QUICProbeListener
+	clipboardQUIC6      *nf.QUICProbeListener
+	bulkQUIC6           *nf.QUICProbeListener
+	quicSocket          *net.UDPConn
+	clipboardQUIC       *nf.QUICProbeListener
+	bulkTCP             net.Listener
+	bulkTCPSession      net.Listener
+	bulkQUIC            *nf.QUICProbeListener
+	bulk                *cr.BulkReceiver
+	bulkSend            chan struct{}
+	bulkCache           *nf.QUICBulkCache
+	bulkJobs            map[string]*fabricBulkJob
+	bulkGate            cr.BulkGate
+	bulkRoot            string
+	bulkMaxBytes        int
+	bulkMinFree         int64
+	bulkRelayEnabled    bool
+	relayAdvertise      string
+	rendezvousAdvertise string
+	relay               net.Listener
+	rendezvous          []*nf.RendezvousListener
+	wg                  sync.WaitGroup
+	mu                  sync.Mutex
+	active              map[string]string
+	slots               chan struct{}
+	receivers           map[string]*fabricReceiver
 }
 
 func openFabricP2P(ctx context.Context, m *nf.Manager, o Options, trust func(context.Context, n.NodeID) (n.TrustRecord, error)) (result *fabricP2P, err error) {
 	if !o.NetworkFabricP2PEnabled {
-		if o.NetworkFabricP2PBindIP != "" || o.NetworkFabricP2PBindIPv6 != "" || o.NetworkFabricQUICListen != "" || o.NetworkFabricClipboardQUICListen != "" || o.NetworkFabricBulkTCPListen != "" || o.NetworkFabricBulkTCPSessionListen != "" || o.NetworkFabricBulkQUICListen != "" || o.NetworkFabricBulkMaxMiB != "" || o.NetworkFabricBulkMinFreeMiB != "" || o.NetworkFabricBulkRelayEnabled || o.NetworkFabricRelayListen != "" || o.NetworkFabricRendezvousListen != "" || o.NetworkFabricRendezvousListenIPv6 != "" {
+		if o.NetworkFabricRelayAdvertise != "" || o.NetworkFabricRendezvousAdvertise != "" || o.NetworkFabricP2PBindIP != "" || o.NetworkFabricP2PBindIPv6 != "" || o.NetworkFabricQUICListen != "" || o.NetworkFabricClipboardQUICListen != "" || o.NetworkFabricBulkTCPListen != "" || o.NetworkFabricBulkTCPSessionListen != "" || o.NetworkFabricBulkQUICListen != "" || o.NetworkFabricBulkMaxMiB != "" || o.NetworkFabricBulkMinFreeMiB != "" || o.NetworkFabricBulkRelayEnabled || o.NetworkFabricRelayListen != "" || o.NetworkFabricRendezvousListen != "" || o.NetworkFabricRendezvousListenIPv6 != "" {
 			return nil, n.ErrPath
 		}
 		return nil, nil
@@ -273,6 +275,22 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options, trust func(con
 		}
 		p.rendezvous = append(p.rendezvous, l)
 	}
+	p.relayAdvertise, err = fabricAdvertisedEndpoint(o.NetworkFabricRelayAdvertise, p.relay != nil)
+	if err != nil {
+		return nil, err
+	}
+	hasAdvertisedFamily := false
+	if advertised, parseErr := netip.ParseAddrPort(strings.TrimSpace(o.NetworkFabricRendezvousAdvertise)); parseErr == nil {
+		for _, listener := range p.rendezvous {
+			if local, parseErr := netip.ParseAddrPort(listener.Addr().String()); parseErr == nil && local.Addr().Is4() == advertised.Addr().Is4() {
+				hasAdvertisedFamily = true
+			}
+		}
+	}
+	p.rendezvousAdvertise, err = fabricAdvertisedEndpoint(o.NetworkFabricRendezvousAdvertise, hasAdvertisedFamily)
+	if err != nil {
+		return nil, err
+	}
 	return p, nil
 }
 func (p *fabricP2P) start(ctx context.Context, m *nf.Manager, s *clipboard.Service, proxyBorrow proxytransport.ProxyBorrowBackend) {
@@ -417,6 +435,21 @@ func (f *fabricRuntime) p2pSnapshot() map[string]any {
 	listeners := make(map[string]string, len(p.active))
 	for k, v := range p.active {
 		listeners[k] = v
+	}
+	// Listening addresses stay local; advertised addresses describe the operator's
+	// explicit public NAT mapping. Reachability still requires a peer probe.
+	if _, ready := listeners["relay"]; ready && p.relayAdvertise != "" {
+		listeners["relay"] = p.relayAdvertise
+	}
+	if p.rendezvousAdvertise != "" {
+		address, _ := netip.ParseAddrPort(p.rendezvousAdvertise)
+		name := "rendezvous-ipv4"
+		if address.Addr().Is6() {
+			name = "rendezvous-ipv6"
+		}
+		if _, ready := listeners[name]; ready {
+			listeners[name] = p.rendezvousAdvertise
+		}
 	}
 	localIPv6 := ""
 	if p.local6.IsValid() {

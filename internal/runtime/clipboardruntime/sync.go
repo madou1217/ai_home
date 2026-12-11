@@ -977,7 +977,7 @@ func (s *Syncer) serveContentRequests(ctx context.Context, profileID, endpoint, 
 		if err != nil || !found || !item.Materialized {
 			continue
 		}
-		if item.Kind == clipboard.KindFile && ShouldChunkFilePackage(item.Files) {
+		if item.Kind == clipboard.KindFile && (ShouldChunkFilePackage(item.Files) || isExplicitFabricTransport(s.currentPreferredTransport())) {
 			s.startChunkedTransfer(profileID, endpoint, mgmtKey, key, item, requestTimes[sha])
 			continue
 		}

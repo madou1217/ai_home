@@ -70,6 +70,7 @@ type Handler struct {
 	Service           *clipboard.Service
 	Servers           func(context.Context) ([]ServerProfileView, error)
 	SyncRun           func(context.Context) error
+	TransportPrepare  func(context.Context, clipboardruntime.FabricTransportPrepare) error
 	PeerInfo          func(context.Context) clipboardruntime.PeerTransportInfo
 	PeerPair          func(context.Context, clipboardruntime.PeerTransportInfo) (clipboardruntime.PeerTransportInfo, error)
 	ProbeTransports   func(context.Context) ([]clipboard.TransportStatus, *clipboard.TransferTelemetry)
@@ -129,6 +130,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handleTransportsProbe(w, r)
 	case rest == "sync/peer-info":
 		h.handleSyncPeerInfo(w, r)
+	case rest == "sync/transport-prepare":
+		h.handleTransportPrepare(w, r)
 	case rest == "sync/peer-pair":
 		h.handleSyncPeerPair(w, r)
 	case rest == "sync/key":

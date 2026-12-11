@@ -96,6 +96,7 @@ public sealed class V15WinLibrarySettingsView : ScrollViewer
         {
             if (IsVisible)
             {
+                _ = LumenClipboardStore.Shared.RefreshSettingsAsync();
                 _ = LumenClipboardStore.Shared.RefreshStatusAsync();
             }
         };
@@ -104,6 +105,7 @@ public sealed class V15WinLibrarySettingsView : ScrollViewer
             if (IsVisible)
             {
                 _ = LumenClipboardStore.Shared.RefreshServersAsync();
+                _ = LumenClipboardStore.Shared.RefreshSettingsAsync();
                 _ = LumenClipboardStore.Shared.RefreshStatusAsync();
                 _liveTimer.Start();
             }
@@ -317,7 +319,7 @@ public sealed class V15WinLibrarySettingsView : ScrollViewer
             BuildRow("跨设备剪贴板同步", "通过受信任的 AIH 服务端或直连通道同步剪贴板历史与大文件", syncRight, _syncStatusText),
             BuildRow("目标 Server", "选择已配置的远端或本地隧道 AIH 服务端作为同步目标", serverRight),
             BuildRow("传输优选策略", "自动优选会在 LAN / QUIC P2P / Tailscale / WireGuard / 打洞 / SSH 隧道 / 中继间择优切换", _preferredTransportCombo),
-            BuildRow("大文件并行分片通道", "文件包超过 24 MB 时切分并行加密传输，提升大压缩包传输速率", _transferLanesCombo),
+            BuildRow("HTTP 文件分片并发", "并发连接共享当前出口带宽，不代表独立网络聚合；低带宽建议 1 路", _transferLanesCombo),
             BuildRow("端到端加密密钥 (KEY FP)", "同步双方需共享同一 AES-256-GCM 密钥指纹；Fabric P2P 会自动完成节点配对", keyFpRight, _fabricStatusText),
             BuildRow("传输路径与实时速率", "实时展示全部候选网络通道的探测延迟、命中状态与传输速率", _probeTransportsBtn, _transportPanel)
         });
@@ -513,9 +515,9 @@ public sealed class V15WinLibrarySettingsView : ScrollViewer
                 o => string.Equals(o.Value, settings.PreferredTransport ?? "auto", StringComparison.OrdinalIgnoreCase));
             _preferredTransportCombo.SelectedIndex = prefIdx >= 0 ? prefIdx : 0;
 
-            var lanes = settings.TransferLanes > 0 ? settings.TransferLanes : (status?.Transfer?.ActiveLanes ?? 4);
+            var lanes = settings.TransferLanes > 0 ? settings.TransferLanes : (status?.Transfer?.ActiveLanes ?? 1);
             var laneIdx = Array.IndexOf(_laneOptions, lanes);
-            _transferLanesCombo.SelectedIndex = laneIdx >= 0 ? laneIdx : 2;
+            _transferLanesCombo.SelectedIndex = laneIdx >= 0 ? laneIdx : 0;
         }
         finally
         {

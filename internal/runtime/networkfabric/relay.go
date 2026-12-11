@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -350,13 +351,13 @@ func (m *Manager) openRelay(ctx context.Context, coordinator, peer network.NodeI
 	if _, e = m.authorize(ctx, coordinator, RelayService); e != nil {
 		return nil, e
 	}
-	raw, e := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", a.String())
+	raw, e := dialCoordinatorTCP(ctx, a)
 	if e != nil {
 		return nil, e
 	}
 	ch, e := m.Dial(ctx, raw, coordinator, RelayService)
 	if e != nil {
-		return nil, e
+		return nil, fmt.Errorf("relay-control-handshake: %w", e)
 	}
 	keep := false
 	defer func() {
@@ -378,7 +379,7 @@ func (m *Manager) openRelay(ctx context.Context, coordinator, peer network.NodeI
 	}
 	var ack [1]byte
 	if _, e = io.ReadFull(ch, ack[:]); e != nil {
-		return nil, e
+		return nil, fmt.Errorf("relay-pair-ack: %w", e)
 	}
 	if ack[0] == 2 && role == "accept" {
 		return nil, ErrRelayIdle
@@ -460,5 +461,9 @@ func (m *Manager) ReceiveRelayService(ctx context.Context, coordinator, source n
 	}
 	stop := context.AfterFunc(ctx, func() { ch.Close() })
 	defer stop()
-	return handle(ctx, ch)
+	if e := handle(ctx, ch); e != nil {
+		return e
+	}
+	ch.FinishResponse()
+	return nil
 }

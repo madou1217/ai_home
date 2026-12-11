@@ -122,6 +122,20 @@ func (c *Channel) CloseWrite() error {
 	return err
 }
 
+// FinishResponse lets the peer consume a final service receipt before the
+// owning transport is torn down. Closing a QUIC connection immediately after
+// Write can discard its still queued receipt; relay TLS needs the same bounded
+// half-close so the coordinator drains the final records before closing both sides.
+func (c *Channel) FinishResponse() {
+	if c.CloseWrite() != nil {
+		return
+	}
+	if c.SetReadDeadline(time.Now().Add(2*time.Second)) == nil {
+		var unused [1]byte
+		_, _ = c.Read(unused[:])
+	}
+}
+
 func (c *Channel) Close() error {
 	c.manager.mu.Lock()
 	closeRaw := c.manager.detachLocked(c)

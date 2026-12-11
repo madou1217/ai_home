@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
@@ -30,10 +31,15 @@ import (
 var errNoReachableFabricPath = errors.New("no_reachable_fabric_path")
 
 type clipboardFabricBridge struct {
-	aiHomeDir      string
-	fabric         *fabricRuntime
-	clipboard      *clipboard.Service
-	reverseTunnels *sshtunnel.Supervisor
+	coordinatorRefresh sync.Mutex
+	coordinatorMu      sync.Mutex
+	coordinators       map[string]clipboardCoordinator
+	coordinatedPending map[string]bool
+	httpClient         *http.Client
+	aiHomeDir          string
+	fabric             *fabricRuntime
+	clipboard          *clipboard.Service
+	reverseTunnels     *sshtunnel.Supervisor
 
 	candidateMu      sync.Mutex
 	mu               sync.RWMutex
@@ -72,12 +78,15 @@ type textProbeHit struct {
 
 func newClipboardFabricBridge(aiHomeDir string, fabric *fabricRuntime, service *clipboard.Service, tunnels *sshtunnel.Supervisor) *clipboardFabricBridge {
 	b := &clipboardFabricBridge{
-		aiHomeDir:      aiHomeDir,
-		fabric:         fabric,
-		clipboard:      service,
-		reverseTunnels: tunnels,
-		reachableBulk:  make(map[n.NodeID][]bulkProbeHit),
-		reachableText:  make(map[n.NodeID][]textProbeHit),
+		coordinators:       make(map[string]clipboardCoordinator),
+		coordinatedPending: make(map[string]bool),
+		httpClient:         networktransport.NewTailscaleHTTPClient(aiHomeDir, 30*time.Second),
+		aiHomeDir:          aiHomeDir,
+		fabric:             fabric,
+		clipboard:          service,
+		reverseTunnels:     tunnels,
+		reachableBulk:      make(map[n.NodeID][]bulkProbeHit),
+		reachableText:      make(map[n.NodeID][]textProbeHit),
 	}
 	go func() {
 		warmCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -135,6 +144,9 @@ func (b *clipboardFabricBridge) LocalPeerInfo(ctx context.Context) cr.PeerTransp
 	}
 	if b.fabric.clipboardListener != nil {
 		listeners["clipboard-tcp"] = b.fabric.clipboardListener.Addr().String()
+	}
+	if b.fabric.listener != nil && b.clipboard != nil {
+		listeners["clipboard-text-tcp"] = b.fabric.listener.Addr().String()
 	}
 	if b.fabric.p2p != nil {
 		info.Fabric.P2PEnabled = true
@@ -199,7 +211,11 @@ func (b *clipboardFabricBridge) AutoPairPeer(ctx context.Context, profileID stri
 	}
 
 	binding.PeerNodeID = string(derivedID)
-	if err := b.ensurePeerTrust(ctx, derivedID, pubKey); err != nil {
+	ensure := b.ensurePeerTrust
+	if remote.CoordinatorOnly {
+		ensure = b.ensureCoordinatorTrust
+	}
+	if err := ensure(ctx, derivedID, pubKey); err != nil {
 		return binding, err
 	}
 	binding.Paired = true
@@ -297,6 +313,11 @@ func (b *clipboardFabricBridge) registerPeerCandidates(ctx context.Context, prof
 				Endpoint:  ap.String(),
 				Mode:      n.TCP,
 			})
+		}
+	}
+	if addr := strings.TrimSpace(f.Listeners["clipboard-text-tcp"]); addr != "" {
+		if ap, err := netip.ParseAddrPort(addr); err == nil && ap.Port() != 0 && ap.Addr().IsPrivate() {
+			register(n.Candidate{ID: n.PathID(prefix + "-text-tcp"), Source: src, Target: peerID, Service: cr.FabricTextService, Transport: "tcp", Endpoint: ap.String(), Mode: n.TCP})
 		}
 	}
 	if addr := strings.TrimSpace(f.Listeners["quic"]); addr != "" {
@@ -455,47 +476,46 @@ func (b *clipboardFabricBridge) ProbeTransports(ctx context.Context, binding *cr
 			return
 		}
 		lanStatus.Endpoint = targetAddr
-		// Real Fabric TCP probe against peer's probe listener if registered, else quick TCP dial.
-		if probeAddr != "" && b.fabric.dialer != nil {
-			pathID := n.PathID(prefix + "-lan-probe")
-			elapsed, err := b.fabric.dialer.ProbePath(probeCtx, n.Request{
-				Source:       b.fabric.manager.NodeID(),
-				Target:       peerID,
-				Path:         pathID,
-				Service:      nf.ProbeService,
-				AllowedModes: map[n.Mode]bool{n.TCP: true},
-			})
-			if err == nil {
-				rtt := maxInt64(1, elapsed.Milliseconds())
-				lanStatus.Available = true
-				lanStatus.State = "ready"
-				lanStatus.RTTMs = rtt
-				lanStatus.Detail = "局域网 Fabric TCP 直连已验证"
-				if v, ok := b.lookupPathVersion(n.PathID(prefix + "-bulk-tcp-session")); ok {
-					hitMu.Lock()
-					bulkHits = append(bulkHits, bulkProbeHit{kind: "lan-direct", version: v, rttMs: rtt, checkedAt: time.Now()})
-					hitMu.Unlock()
-				} else if v, ok := b.lookupPathVersion(n.PathID(prefix + "-bulk-tcp")); ok {
-					hitMu.Lock()
-					bulkHits = append(bulkHits, bulkProbeHit{kind: "lan-direct", version: v, rttMs: rtt, checkedAt: time.Now()})
-					hitMu.Unlock()
-				}
-				return
-			}
-		}
-		if rtt, ok := quickTCPProbe(probeCtx, targetAddr); ok {
-			lanStatus.Available = true
-			lanStatus.State = "ready"
-			lanStatus.RTTMs = rtt
-			lanStatus.Detail = "局域网 TCP 可达"
-			if v, ok := b.lookupPathVersion(n.PathID(prefix + "-bulk-tcp-session")); ok {
-				hitMu.Lock()
-				bulkHits = append(bulkHits, bulkProbeHit{kind: "lan-direct", version: v, rttMs: rtt, checkedAt: time.Now()})
-				hitMu.Unlock()
-			}
+		// A listening TCP port is not proof of the intended peer or business service.
+		if probeAddr == "" || b.fabric.dialer == nil {
+			lanStatus.Detail = "等待对端局域网身份服务"
 			return
 		}
-		lanStatus.Detail = fmt.Sprintf("跨网段不可达（对端 %s）", peerFabric.LocalIPv4)
+		elapsed, err := b.fabric.dialer.ProbePath(probeCtx, n.Request{
+			Source: b.fabric.manager.NodeID(), Target: peerID,
+			Path: n.PathID(prefix + "-lan-probe"), Service: nf.ProbeService,
+			AllowedModes: map[n.Mode]bool{n.TCP: true},
+		})
+		if err != nil {
+			lanStatus.Detail = fmt.Sprintf("当前双方不在可达的局域网（对端 %s）", peerFabric.LocalIPv4)
+			return
+		}
+		bulk, bulkOK := b.lookupPathVersion(n.PathID(prefix + "-bulk-tcp-session"))
+		if !bulkOK {
+			bulk, bulkOK = b.lookupPathVersion(n.PathID(prefix + "-bulk-tcp"))
+		}
+		text, textOK := b.lookupPathVersion(n.PathID(prefix + "-text-tcp"))
+		if !bulkOK || !textOK {
+			lanStatus.Detail = "等待对端局域网文本和文件服务"
+			return
+		}
+		for _, version := range []n.PathVersion{bulk, text} {
+			channel, err := b.fabric.dialer.DialPathVersion(probeCtx, n.Request{
+				Source: b.fabric.manager.NodeID(), Target: peerID, Path: version.Candidate.ID,
+				Service: version.Candidate.Service, AllowedModes: map[n.Mode]bool{n.TCP: true},
+			}, version)
+			if err != nil {
+				lanStatus.Detail = "局域网文本或文件身份验证失败"
+				return
+			}
+			_ = channel.Close()
+		}
+		lanStatus.Available, lanStatus.State, lanStatus.RTTMs = true, "ready", maxInt64(1, elapsed.Milliseconds())
+		lanStatus.Detail = "局域网对端身份、文本和文件监听已验证"
+		hitMu.Lock()
+		defer hitMu.Unlock()
+		bulkHits = append(bulkHits, bulkProbeHit{kind: "lan-direct", version: bulk, rttMs: lanStatus.RTTMs, checkedAt: time.Now()})
+		overlayText = append(overlayText, textProbeHit{kind: "lan-direct", version: text, endpoint: text.Candidate.Endpoint, rttMs: lanStatus.RTTMs, checkedAt: time.Now()})
 	}()
 
 	// 2. QUIC P2P (Fabric QUIC)
@@ -669,10 +689,13 @@ func (b *clipboardFabricBridge) ProbeTransports(ctx context.Context, binding *cr
 		}
 	}()
 
-	// WireGuard reaches the paired Fabric services through the plugin-owned interface.
+	// WireGuard performs three authenticated service handshakes. A shared 2.5s
+	// LAN probe deadline can expire while the tunnel is healthy under load.
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		probeCtx, stop := context.WithTimeout(ctx, 10*time.Second)
+		defer stop()
 		wgStatus = clipboard.TransportStatus{Name: "wireguard", Kind: "wireguard", Label: cr.TransportLabel("wireguard"), Priority: cr.TransportBasePriority("wireguard"), State: "unavailable"}
 		if !hasPeer || b.fabric == nil {
 			wgStatus.Detail = "等待对端配对"
@@ -715,46 +738,11 @@ func (b *clipboardFabricBridge) ProbeTransports(ctx context.Context, binding *cr
 		overlayText = append(overlayText, textProbeHit{kind: "wireguard", version: text, endpoint: text.Candidate.Endpoint, rttMs: wgStatus.RTTMs, checkedAt: time.Now()})
 	}()
 
-	// 5. Rendezvous UDP Hole-Punching
+	// 5. A coordinator declaration is not business reachability evidence.
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		rdvStatus = clipboard.TransportStatus{
-			Name:     "rendezvous",
-			Kind:     "rendezvous",
-			Label:    cr.TransportLabel("rendezvous"),
-			Priority: cr.TransportBasePriority("rendezvous"),
-			State:    "unavailable",
-		}
-		rdvAddr := strings.TrimSpace(peerFabric.RendezvousAddr)
-		if rdvAddr == "" && b.fabric != nil && b.fabric.p2p != nil {
-			if listeners, ok := b.fabric.p2pSnapshot()["listeners"].(map[string]string); ok {
-				rdvAddr = strings.TrimSpace(listeners["rendezvous-ipv4"])
-			}
-		}
-		if rdvAddr != "" {
-			rdvStatus.Available = true
-			rdvStatus.State = "standby"
-			rdvStatus.Endpoint = rdvAddr
-			rdvStatus.Detail = "UDP 打洞协调器已监听"
-		} else if localPub, localPreserve := b.detectSTUN(probeCtx); localPub != "" {
-			peerPub := strings.TrimSpace(peerFabric.PublicIPv4)
-			rdvStatus.Available = localPreserve && peerPub != "" && peerFabric.NATPortPreserving
-			rdvStatus.State = "standby"
-			if peerPub != "" {
-				rdvStatus.Endpoint = peerPub
-				if localPreserve && peerFabric.NATPortPreserving {
-					rdvStatus.Detail = fmt.Sprintf("STUN 锥形 NAT 已探测（%s ↔ %s）", localPub, peerPub)
-				} else {
-					rdvStatus.Detail = fmt.Sprintf("已探测公网 IP %s（对端 %s，对称 NAT 需协调节点）", localPub, peerPub)
-				}
-			} else {
-				rdvStatus.Endpoint = localPub
-				rdvStatus.Detail = fmt.Sprintf("本机 STUN 公网映射就绪（%s），等待对端上报", localPub)
-			}
-		} else {
-			rdvStatus.Detail = "待配置公网 Rendezvous 协调节点"
-		}
+		rdvStatus = b.probeCoordinatedTransport(ctx, binding, "rendezvous", &hitMu, &bulkHits, &overlayText)
 	}()
 
 	// 6. SSH Tunnel (local forwarded tunnel or managed reverse tunnels)
@@ -798,31 +786,11 @@ func (b *clipboardFabricBridge) ProbeTransports(ctx context.Context, binding *cr
 		sshStatus.Detail = "未配置 SSH 隧道目标"
 	}()
 
-	// 7. Fabric Relay
+	// 7. An authenticated opaque relay must prove the destination services.
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		relStatus = clipboard.TransportStatus{
-			Name:     "fabric-relay",
-			Kind:     "fabric-relay",
-			Label:    cr.TransportLabel("fabric-relay"),
-			Priority: cr.TransportBasePriority("fabric-relay"),
-			State:    "unavailable",
-		}
-		relayAddr := strings.TrimSpace(peerFabric.RelayAddr)
-		if relayAddr == "" && b.fabric != nil && b.fabric.p2p != nil {
-			if listeners, ok := b.fabric.p2pSnapshot()["listeners"].(map[string]string); ok {
-				relayAddr = strings.TrimSpace(listeners["relay"])
-			}
-		}
-		if relayAddr != "" {
-			relStatus.Available = true
-			relStatus.State = "standby"
-			relStatus.Endpoint = relayAddr
-			relStatus.Detail = "Fabric 加密中继可用"
-		} else {
-			relStatus.Detail = "未配置独立 Fabric 中继节点"
-		}
+		relStatus = b.probeCoordinatedTransport(ctx, binding, "fabric-relay", &hitMu, &bulkHits, &overlayText)
 	}()
 
 	// 8. Server Relay (HTTP / HTTPS control-plane endpoint)
@@ -895,7 +863,7 @@ func (b *clipboardFabricBridge) SendBulkViaFabric(ctx context.Context, binding c
 		return cr.BulkDeliveryResult{}, errNoReachableFabricPath
 	}
 	// Respect explicit non-Fabric preference when operator pins ssh-tunnel or server-relay.
-	if preferred != "" && preferred != "auto" && preferred != "lan-direct" && preferred != "quic-p2p" && preferred != "wireguard" {
+	if preferred != "" && preferred != "auto" && preferred != "lan-direct" && preferred != "quic-p2p" && preferred != "wireguard" && preferred != "rendezvous" && preferred != "fabric-relay" {
 		return cr.BulkDeliveryResult{}, errNoReachableFabricPath
 	}
 	peerID := n.NodeID(binding.PeerNodeID)
@@ -934,7 +902,7 @@ func (b *clipboardFabricBridge) SendBulkViaFabric(ctx context.Context, binding c
 	for i, v := range selectedVersions {
 		candidates[i] = v.Candidate
 	}
-	dialer, pool, err := b.fabric.bulkDialer(ctx, candidates, "")
+	dialer, pool, err := b.coordinatedBulkDialer(ctx, binding, candidates, primaryTransportKind(selectedKinds))
 	if err != nil {
 		return cr.BulkDeliveryResult{}, err
 	}
@@ -1003,7 +971,7 @@ func (b *clipboardFabricBridge) SendTextViaFabric(ctx context.Context, binding c
 	if b.fabric == nil || b.fabric.p2p == nil || !binding.Paired || binding.PeerNodeID == "" {
 		return "", "", 0, errNoReachableFabricPath
 	}
-	if preferred != "" && preferred != "auto" && preferred != "lan-direct" && preferred != "quic-p2p" && preferred != "wireguard" {
+	if preferred != "" && preferred != "auto" && preferred != "lan-direct" && preferred != "quic-p2p" && preferred != "wireguard" && preferred != "rendezvous" && preferred != "fabric-relay" {
 		return "", "", 0, errNoReachableFabricPath
 	}
 	peerID := n.NodeID(binding.PeerNodeID)
@@ -1024,6 +992,8 @@ func (b *clipboardFabricBridge) SendTextViaFabric(ctx context.Context, binding c
 		"quic":          nf.QUICTransport{Manager: b.fabric.manager},
 		"tcp":           networktransport.TCP{},
 		"tcp-wireguard": clipboardOverlayTCP{fabric: b.fabric},
+		"relay":         clipboardCoordinatedTransport{bridge: b, binding: binding, kind: "fabric-relay"},
+		"rendezvous":    clipboardCoordinatedTransport{bridge: b, binding: binding, kind: "rendezvous"},
 	})
 	if err != nil {
 		return "", "", 0, err

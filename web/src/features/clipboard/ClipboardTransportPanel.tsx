@@ -262,11 +262,11 @@ export default function ClipboardTransportPanel({
                     ) : null}
                     <span className={styles.pathDetail}>{t.detail || t.endpoint || '-'}</span>
                   </div>
-                  {['tailscale', 'ssh-tunnel', 'server-relay'].includes(kind) ? (
+                  {['tailscale', 'ssh-tunnel', 'server-relay', 'fabric-relay', 'rendezvous'].includes(kind) ? (
                     <Select
                       size="small"
                       aria-label={`${t.label || t.name} Server 配置`}
-                      placeholder="绑定 Server 配置"
+                      placeholder={['fabric-relay','rendezvous'].includes(kind) ? '绑定协调 Server' : '绑定 Server 配置'}
                       allowClear
                       style={{ width: '100%', marginTop: 8 }}
                       disabled={savingSettings || !settings}

@@ -42,6 +42,7 @@ type fabricRuntime struct {
 	overlays           map[string]*clipboardOverlay
 	overlayWG          sync.WaitGroup
 	overlayChecked     time.Time
+	overlayRefreshing  bool
 	p2p                *fabricP2P
 	bulkHistory        fabricBulkHistory
 	healthMu           sync.Mutex
@@ -319,6 +320,11 @@ func (f *fabricRuntime) start(ctx context.Context) error {
 				_, err := ch.Write(challenge[:])
 				return err
 			})
+			if f.clipboard != nil {
+				_ = svc.HandleService(clipboardruntime.FabricTextService, func(ctx context.Context, ch *networkfabric.Channel) error {
+					return clipboardruntime.ReceiveFabricText(ctx, f.clipboard, ch)
+				})
+			}
 			if proxyBorrow != nil {
 				_ = svc.HandleService(network.ServiceProxyBorrow, func(ctx context.Context, ch *networkfabric.Channel) error {
 					return proxytransport.ServeProxyBorrow(ctx, ch, proxyBorrow)

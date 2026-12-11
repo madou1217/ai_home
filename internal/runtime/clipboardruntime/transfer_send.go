@@ -22,6 +22,18 @@ import (
 	"github.com/madou1217/ai_home/core/network"
 )
 
+// A pinned Fabric path must carry small file content too. The HTTP envelope
+// sender cannot honor Fabric-only routes; use the same request-scoped bulk
+// worker as large files instead of failing or silently changing carriers.
+func isExplicitFabricTransport(preferred string) bool {
+	switch preferred {
+	case "lan-direct", "quic-p2p", "wireguard", "rendezvous", "fabric-relay":
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Syncer) applyTransferSettings(settings clipboard.Settings) {
 	if s == nil {
 		return
@@ -157,6 +169,8 @@ func (s *Syncer) tryFabricBulkTransfer(ctx context.Context, profileID, itemID, i
 		}
 	})
 	if err != nil {
+		phase, reason := BulkFailureDetails(err)
+		log.Printf("[clipboard-transfer] sha=%s fabric transport=%s phase=%s reason=%s", itemSHA[:12], preferred, phase, reason)
 		if s.meter != nil {
 			s.meter.FinishTransfer("", 0, time.Since(started), false, s.Clock())
 		}

@@ -65,6 +65,7 @@ func (l *RendezvousListener) Close() error {
 	l.once.Do(func() { l.tcp.Close(); l.udp.Close() })
 	return nil
 }
+
 // ValidateRendezvousIP rejects addresses that cannot be used as a physical
 // rendezvous endpoint. In particular, known synthetic Fake-IPv4/IPv6 ranges
 // (198.18.0.0/15, fc00::/18, fdfe:dcba:9876::/48, 2001:db8::/32) are rejected
@@ -269,7 +270,7 @@ func (h *rendezvousHub) handle(ctx context.Context, m *Manager, raw net.Conn) {
 		return
 	}
 	req, e := readRelayFrame(ch)
-	if e != nil || req.Service != ProbeService || req.Peer == ch.Peer() || req.Peer == m.NodeID() {
+	if e != nil || !rendezvousBusinessService(req.Service) || req.Peer == ch.Peer() || req.Peer == m.NodeID() {
 		return
 	}
 	if _, e = m.authorize(ctx, req.Peer, RendezvousService); e != nil {
@@ -371,8 +372,11 @@ func (m *Manager) ServeRendezvous(ctx context.Context, l *RendezvousListener) er
 
 type RendezvousObservation struct{ Local, Observed, Peer netip.AddrPort }
 
-func (m *Manager) rendezvous(ctx context.Context, coordinator, peer network.NodeID, endpoint string, local netip.Addr, role string) (*net.UDPConn, RendezvousObservation, error) {
+func (m *Manager) rendezvous(ctx context.Context, coordinator, peer network.NodeID, endpoint string, local netip.Addr, role string, service network.ServiceID) (*net.UDPConn, RendezvousObservation, error) {
 	var none RendezvousObservation
+	if !rendezvousBusinessService(service) {
+		return nil, none, network.ErrService
+	}
 	addr, e := netip.ParseAddrPort(endpoint)
 	if e != nil {
 		return nil, none, network.ErrPath
@@ -391,17 +395,13 @@ func (m *Manager) rendezvous(ctx context.Context, coordinator, peer network.Node
 	if addr.Addr().Is4() != local.Is4() {
 		return nil, none, network.ErrPath
 	}
-	if _, e = m.authorize(ctx, peer, ProbeService); e != nil {
+	if _, e = m.authorize(ctx, peer, service); e != nil {
 		return nil, none, e
 	}
 	if _, e = m.authorize(ctx, coordinator, RendezvousService); e != nil {
 		return nil, none, e
 	}
-	udpNetwork, tcpNetwork := "udp4", "tcp4"
-	if local.Is6() {
-		udpNetwork, tcpNetwork = "udp6", "tcp6"
-	}
-	udp, e := net.ListenUDP(udpNetwork, net.UDPAddrFromAddrPort(netip.AddrPortFrom(local, 0)))
+	udp, e := listenQUICSocket(ctx, netip.AddrPortFrom(local, 0))
 	if e != nil {
 		return nil, none, e
 	}
@@ -411,7 +411,7 @@ func (m *Manager) rendezvous(ctx context.Context, coordinator, peer network.Node
 			udp.Close()
 		}
 	}()
-	raw, e := (&net.Dialer{Timeout: 5 * time.Second, LocalAddr: &net.TCPAddr{IP: net.IP(local.AsSlice())}}).DialContext(ctx, tcpNetwork, addr.String())
+	raw, e := dialCoordinatorTCP(ctx, addr)
 	if e != nil {
 		return nil, none, e
 	}
@@ -425,7 +425,7 @@ func (m *Manager) rendezvous(ctx context.Context, coordinator, peer network.Node
 	if e = ch.SetDeadline(time.Now().Add(27 * time.Second)); e != nil {
 		return nil, none, e
 	}
-	if e = relayFrame(ch, relayRequest{Role: role, Peer: peer, Service: ProbeService}); e != nil {
+	if e = relayFrame(ch, relayRequest{Role: role, Peer: peer, Service: service}); e != nil {
 		return nil, none, e
 	}
 	var token [32]byte
@@ -455,7 +455,7 @@ func (m *Manager) rendezvous(ctx context.Context, coordinator, peer network.Node
 	if local.IsLoopback() != remote.Addr().IsLoopback() {
 		return nil, none, network.ErrEvidence
 	}
-	if _, e = m.authorize(ctx, peer, ProbeService); e != nil {
+	if _, e = m.authorize(ctx, peer, service); e != nil {
 		return nil, none, e
 	}
 	if e = udp.SetWriteDeadline(time.Time{}); e != nil {
@@ -508,7 +508,7 @@ func (r RendezvousTransport) localFor(endpoint netip.Addr) netip.Addr {
 
 func (r RendezvousTransport) Dial(ctx context.Context, c network.Candidate) (net.Conn, network.Observation, error) {
 	var none network.Observation
-	if r.Manager == nil || c.Source != r.Manager.NodeID() || c.Service != ProbeService || c.Transport != "rendezvous" || c.Mode != network.QUICRendezvous {
+	if r.Manager == nil || c.Source != r.Manager.NodeID() || !rendezvousBusinessService(c.Service) || c.Transport != "rendezvous" || c.Mode != network.QUICRendezvous {
 		return nil, none, network.ErrPathMode
 	}
 	endpoint, e := netip.ParseAddrPort(c.Endpoint)
@@ -519,12 +519,13 @@ func (r RendezvousTransport) Dial(ctx context.Context, c network.Candidate) (net
 	if !local.IsValid() {
 		return nil, none, network.ErrPath
 	}
-	udp, obs, e := r.Manager.rendezvous(ctx, r.Coordinator, c.Target, c.Endpoint, local, "dial")
+	udp, obs, e := r.Manager.rendezvous(ctx, r.Coordinator, c.Target, c.Endpoint, local, "dial", c.Service)
 	if e != nil {
 		return nil, none, e
 	}
-	tr := &quic.Transport{Conn: udp}
-	release := func() { tr.Close(); udp.Close() }
+	demux := NewUDPDemuxConn(udp)
+	tr := &quic.Transport{Conn: demux}
+	release := func() { tr.Close(); demux.Close() }
 	keep := false
 	defer func() {
 		if !keep {
@@ -536,7 +537,7 @@ func (r RendezvousTransport) Dial(ctx context.Context, c network.Candidate) (net
 	}
 	attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	conn, e := tr.Dial(attempt, net.UDPAddrFromAddrPort(obs.Peer), r.Manager.quicTLS(attempt, c.Target, false), quicConfig())
+	conn, e := tr.Dial(attempt, net.UDPAddrFromAddrPort(obs.Peer), r.Manager.quicTLSService(ctx, c.Target, false, c.Service), quicServiceConfig(c.Service))
 	if e != nil {
 		return nil, none, classifyQUICDial(ctx, e)
 	}
@@ -553,8 +554,39 @@ func (r RendezvousTransport) Dial(ctx context.Context, c network.Candidate) (net
 	now := time.Now()
 	return &quicStreamConn{Stream: stream, conn: conn, release: release}, network.Observation{Source: c.Source, Target: c.Target, Service: c.Service, Path: c.ID, Mode: c.Mode, Observed: true, ObservedAt: now, ExpiresAt: now.Add(30 * time.Second), EvidenceSource: "coordinator-observed UDP endpoints, same socket peer QUIC"}, nil
 }
+
+// Coordination only exchanges observed UDP endpoints. Business bytes travel
+// directly between peers and retain both QUIC and inner Fabric authentication.
+func rendezvousBusinessService(service network.ServiceID) bool {
+	return service == ProbeService || service == ClipboardTextService || service == ClipboardBulkService
+}
+
 func (m *Manager) ReceiveRendezvousProbe(ctx context.Context, coordinator, source network.NodeID, endpoint string, local netip.Addr) error {
-	udp, obs, e := m.rendezvous(ctx, coordinator, source, endpoint, local, "accept")
+	return m.ReceiveRendezvousService(ctx, coordinator, source, endpoint, local, ProbeService, func(ctx context.Context, ch *Channel) error {
+		if e := ch.SetDeadline(time.Now().Add(5 * time.Second)); e != nil {
+			return e
+		}
+		var challenge [32]byte
+		if _, e := io.ReadFull(ch, challenge[:]); e != nil {
+			return e
+		}
+		if _, e := ch.Write(challenge[:]); e != nil {
+			return e
+		}
+		if e := ch.SetReadDeadline(time.Now().Add(2 * time.Second)); e != nil {
+			return e
+		}
+		var unused [1]byte
+		_, _ = ch.Read(unused[:])
+		return nil
+	})
+}
+
+func (m *Manager) ReceiveRendezvousService(ctx context.Context, coordinator, source network.NodeID, endpoint string, local netip.Addr, service network.ServiceID, serve func(context.Context, *Channel) error) error {
+	if !rendezvousBusinessService(service) || serve == nil {
+		return network.ErrService
+	}
+	udp, obs, e := m.rendezvous(ctx, coordinator, source, endpoint, local, "accept", service)
 	if e != nil {
 		return e
 	}
@@ -562,11 +594,13 @@ func (m *Manager) ReceiveRendezvousProbe(ctx context.Context, coordinator, sourc
 	if e = punch(ctx, udp, obs.Peer); e != nil {
 		return e
 	}
-	tr := &quic.Transport{Conn: udp, VerifySourceAddress: func(net.Addr) bool { return true }}
+	demux := NewUDPDemuxConn(udp)
+	defer demux.Close()
+	tr := &quic.Transport{Conn: demux, VerifySourceAddress: func(net.Addr) bool { return true }}
 	defer tr.Close()
 	attempt, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	listener, e := tr.Listen(m.quicTLS(attempt, source, true), quicConfig())
+	listener, e := tr.Listen(m.quicTLSService(ctx, source, true, service), quicServiceConfig(service))
 	if e != nil {
 		return e
 	}
@@ -585,7 +619,7 @@ func (m *Manager) ReceiveRendezvousProbe(ctx context.Context, coordinator, sourc
 	}
 	raw := &quicStreamConn{Stream: stream, conn: conn}
 	defer raw.Close()
-	ch, e := m.Accept(attempt, raw, ProbeService)
+	ch, e := m.Accept(ctx, raw, service)
 	if e != nil {
 		return e
 	}
@@ -593,20 +627,9 @@ func (m *Manager) ReceiveRendezvousProbe(ctx context.Context, coordinator, sourc
 	if ch.Peer() != source {
 		return network.ErrIdentity
 	}
-	if e = ch.SetDeadline(time.Now().Add(5 * time.Second)); e != nil {
+	if e := serve(ctx, ch); e != nil {
 		return e
 	}
-	var challenge [32]byte
-	if _, e = io.ReadFull(ch, challenge[:]); e != nil {
-		return e
-	}
-	if _, e = ch.Write(challenge[:]); e != nil {
-		return e
-	}
-	if e = ch.SetReadDeadline(time.Now().Add(2 * time.Second)); e != nil {
-		return e
-	}
-	var unused [1]byte
-	_, _ = ch.Read(unused[:])
+	ch.FinishResponse()
 	return nil
 }

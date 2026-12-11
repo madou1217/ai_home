@@ -129,8 +129,14 @@ func (m *TransferMeter) SetPreferences(profileName, endpoint, preferred string, 
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	endpoint = strings.TrimSpace(endpoint)
+	if m.targetEndpoint != endpoint || m.preferredTransport != preferred {
+		// Previous receipts remain in LastTransfer*, but are not the current route
+		// after an operator selects another target or transport.
+		m.activeKind, m.activeLabel, m.activeEnd, m.activeRTTMs = "", "", "", 0
+	}
 	m.targetProfileName = strings.TrimSpace(profileName)
-	m.targetEndpoint = strings.TrimSpace(endpoint)
+	m.targetEndpoint = endpoint
 	m.preferredTransport = preferred
 
 	m.reselectLocked()

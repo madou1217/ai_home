@@ -354,7 +354,7 @@ public sealed class LumenClipboardSettings
     [JsonPropertyName("maxItems")] public int MaxItems { get; set; } = 500;
     [JsonPropertyName("maxItemBytes")] public long MaxItemBytes { get; set; } = 8 * 1024 * 1024;
     [JsonPropertyName("quickOrbitPosition")] public string QuickOrbitPosition { get; set; } = "bottom";
-    [JsonPropertyName("transferLanes")] public int TransferLanes { get; set; } = 4;
+    [JsonPropertyName("transferLanes")] public int TransferLanes { get; set; } = 1;
     [JsonPropertyName("preferredTransport")] public string PreferredTransport { get; set; } = "auto";
 
     public static LumenClipboardSettings Defaults() => new()
@@ -366,7 +366,7 @@ public sealed class LumenClipboardSettings
         MaxItems = 500,
         MaxItemBytes = 8 * 1024 * 1024,
         QuickOrbitPosition = "bottom",
-        TransferLanes = 4,
+        TransferLanes = 1,
         PreferredTransport = "auto"
     };
 }

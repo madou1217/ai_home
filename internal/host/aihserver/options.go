@@ -68,6 +68,8 @@ type Options struct {
 	NetworkFabricBulkMaxMiB           string
 	NetworkFabricBulkMinFreeMiB       string
 	NetworkFabricBulkRelayEnabled     bool
+	NetworkFabricRelayAdvertise       string
+	NetworkFabricRendezvousAdvertise  string
 	NetworkFabricRelayListen          string
 	NetworkFabricRendezvousListen     string
 	NetworkFabricRendezvousListenIPv6 string

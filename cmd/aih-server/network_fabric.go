@@ -10,26 +10,28 @@ import (
 )
 
 type resolvedFabricEnv struct {
-	enabled               bool
-	autoEnabled           bool
-	p2pEnabled            bool
-	p2pBindIP             string
-	p2pBindIPv6           string
-	quicListen            string
-	clipboardQUICListen   string
-	bulkTCPListen         string
-	bulkTCPSessionListen  string
-	bulkQUICListen        string
-	bulkMaxMiB            string
-	bulkMinFreeMiB        string
-	bulkRelayEnabled      bool
-	relayListen           string
-	rendezvousListen      string
-	rendezvousListenIPv6  string
-	probeListen           string
-	clipboardListen       string
-	discoveryInterface    string
-	discoveryIP           string
+	enabled              bool
+	autoEnabled          bool
+	p2pEnabled           bool
+	p2pBindIP            string
+	p2pBindIPv6          string
+	quicListen           string
+	clipboardQUICListen  string
+	bulkTCPListen        string
+	bulkTCPSessionListen string
+	bulkQUICListen       string
+	bulkMaxMiB           string
+	bulkMinFreeMiB       string
+	bulkRelayEnabled     bool
+	relayAdvertise       string
+	rendezvousAdvertise  string
+	relayListen          string
+	rendezvousListen     string
+	rendezvousListenIPv6 string
+	probeListen          string
+	clipboardListen      string
+	discoveryInterface   string
+	discoveryIP          string
 }
 
 // resolveNetworkFabricEnv resolves Fabric + P2P startup options.
@@ -58,6 +60,8 @@ func resolveNetworkFabricEnv(runtime commandRuntime) resolvedFabricEnv {
 		bulkMaxMiB:           firstEnv(lookup, "AIH_NETWORK_FABRIC_BULK_MAX_MIB"),
 		bulkMinFreeMiB:       firstEnv(lookup, "AIH_NETWORK_FABRIC_BULK_MIN_FREE_MIB"),
 		bulkRelayEnabled:     firstEnv(lookup, "AIH_NETWORK_FABRIC_BULK_RELAY_ENABLED") == "1",
+		relayAdvertise:       firstEnv(lookup, "AIH_NETWORK_FABRIC_RELAY_ADVERTISE"),
+		rendezvousAdvertise:  firstEnv(lookup, "AIH_NETWORK_FABRIC_RENDEZVOUS_ADVERTISE"),
 		relayListen:          firstEnv(lookup, "AIH_NETWORK_FABRIC_RELAY_LISTEN"),
 		rendezvousListen:     firstEnv(lookup, "AIH_NETWORK_FABRIC_RENDEZVOUS_LISTEN"),
 		rendezvousListenIPv6: firstEnv(lookup, "AIH_NETWORK_FABRIC_RENDEZVOUS_LISTEN_IPV6"),
@@ -161,6 +165,8 @@ func (f resolvedFabricEnv) applyToOptions(opts *aihserver.Options) {
 	opts.NetworkFabricBulkMaxMiB = f.bulkMaxMiB
 	opts.NetworkFabricBulkMinFreeMiB = f.bulkMinFreeMiB
 	opts.NetworkFabricBulkRelayEnabled = f.bulkRelayEnabled
+	opts.NetworkFabricRelayAdvertise = f.relayAdvertise
+	opts.NetworkFabricRendezvousAdvertise = f.rendezvousAdvertise
 	opts.NetworkFabricRelayListen = f.relayListen
 	opts.NetworkFabricRendezvousListen = f.rendezvousListen
 	opts.NetworkFabricRendezvousListenIPv6 = f.rendezvousListenIPv6

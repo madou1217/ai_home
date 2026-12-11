@@ -290,6 +290,7 @@ func (r *clipboardRuntime) AttachFabric(aiHomeDir string, fabric *fabricRuntime)
 	bridge := newClipboardFabricBridge(aiHomeDir, fabric, r.service, r.tunnels)
 	r.syncer.SetFabricBridge(bridge)
 	if r.handler != nil {
+		r.handler.TransportPrepare = bridge.prepareCoordinatedTransport
 		r.handler.PeerInfo = bridge.LocalPeerInfo
 		r.handler.PeerPair = func(ctx context.Context, remote clipboardruntime.PeerTransportInfo) (clipboardruntime.PeerTransportInfo, error) {
 			if _, err := bridge.AutoPairPeer(ctx, "incoming-"+remote.DeviceID, remote); err != nil {

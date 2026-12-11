@@ -43,92 +43,17 @@ func (f *fabricRuntime) clipboardOverlayListeners(ctx context.Context) map[strin
 	if f.overlays == nil {
 		f.overlays = make(map[string]*clipboardOverlay)
 	}
-	if time.Since(f.overlayChecked) >= 5*time.Second {
-		f.overlayChecked = time.Now()
-		probe, cancel := context.WithTimeout(ctx, 2*time.Second)
-		views, err := f.plugins.ListNetworkConnectors(probe)
-		cancel()
-		if err == nil {
-			desired := make(map[string]netip.Addr)
-			names := make(map[string]string)
-			for _, view := range views {
-				if view.Connector.Transport != "wireguard" || view.Status == nil || !view.Status.Running || view.Status.Interface == nil {
-					continue
-				}
-				declaration := view.Status.Interface
-				iface, err := net.InterfaceByName(declaration.Name)
-				if err != nil || iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
-					continue
-				}
-				address, err := netip.ParseAddr(strings.Split(declaration.Address, "/")[0])
-				if err != nil || !address.Is4() || !address.IsPrivate() {
-					continue
-				}
-				addrs, err := iface.Addrs()
-				if err != nil {
-					continue
-				}
-				matched := false
-				for _, raw := range addrs {
-					if p, e := netip.ParsePrefix(raw.String()); e == nil && p.Addr() == address {
-						matched = true
-					}
-				}
-				if matched {
-					desired[view.Connector.ID] = address
-					names[view.Connector.ID] = iface.Name
-				}
-			}
-			for kind, overlay := range f.overlays {
-				if desired[kind] != overlay.address || names[kind] != overlay.interfaceName {
-					overlay.close()
-					delete(f.overlays, kind)
-				}
-			}
-			for kind, address := range desired {
-				if f.overlays[kind] != nil {
-					continue
-				}
-				life, cancel := context.WithCancel(f.ctx)
-				overlay := &clipboardOverlay{cancel: cancel, interfaceName: names[kind], address: address, listeners: make(map[string]net.Listener)}
-				complete := true
-				for _, service := range []string{"probe", "text", "bulk"} {
-					listener, err := net.Listen("tcp4", net.JoinHostPort(address.String(), "0"))
-					if err != nil {
-						complete = false
-						break
-					}
-					overlay.listeners[service] = listener
-				}
-				if !complete {
-					overlay.close()
-					continue
-				}
-				f.mu.Lock()
-				if f.stopping {
-					f.mu.Unlock()
-					overlay.close()
-					continue
-				}
-				f.overlays[kind] = overlay
-				for service, listener := range overlay.listeners {
-					service, listener := service, listener
-					f.overlayWG.Add(1)
-					go func() {
-						defer f.overlayWG.Done()
-						switch service {
-						case "probe":
-							_ = f.manager.ServeProbe(life, listener)
-						case "text":
-							_ = cr.ServeFabricText(life, listener, f.manager, f.clipboard)
-						case "bulk":
-							_ = cr.ServeBulkTCP(life, listener, f.manager, f.clipboard, f.p2p.bulk)
-						}
-					}()
-				}
-				f.mu.Unlock()
-			}
+	if !f.overlayRefreshing && time.Since(f.overlayChecked) >= 5*time.Second {
+		f.mu.Lock()
+		if !f.stopping {
+			f.overlayRefreshing = true
+			f.overlayWG.Add(1)
+			go func() {
+				defer f.overlayWG.Done()
+				f.refreshClipboardOverlays()
+			}()
 		}
+		f.mu.Unlock()
 	}
 	for kind, overlay := range f.overlays {
 		iface, err := net.InterfaceByName(overlay.interfaceName)
@@ -147,6 +72,103 @@ func (f *fabricRuntime) clipboardOverlayListeners(ctx context.Context) map[strin
 		}
 	}
 	return result
+}
+
+// Connector status can invoke several platform tools. Refresh asynchronously
+// with a runtime-owned budget so one slow sibling or cancelled peer-info HTTP
+// request cannot prevent a healthy plugin from publishing business listeners.
+func (f *fabricRuntime) refreshClipboardOverlays() {
+	probe, cancel := context.WithTimeout(f.ctx, 20*time.Second)
+	defer cancel()
+	views, err := f.plugins.ListNetworkConnectors(probe)
+	f.overlayMu.Lock()
+	defer f.overlayMu.Unlock()
+	defer func() {
+		f.overlayRefreshing = false
+		f.overlayChecked = time.Now()
+	}()
+	if err != nil || probe.Err() != nil {
+		return
+	}
+	desired := make(map[string]netip.Addr)
+	names := make(map[string]string)
+	for _, view := range views {
+		if view.Connector.Transport != "wireguard" || view.Status == nil || !view.Status.Running || view.Status.Interface == nil {
+			continue
+		}
+		declaration := view.Status.Interface
+		iface, err := net.InterfaceByName(declaration.Name)
+		if err != nil || iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		address, err := netip.ParseAddr(strings.Split(declaration.Address, "/")[0])
+		if err != nil || !address.Is4() || !address.IsPrivate() {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		matched := false
+		for _, raw := range addrs {
+			if p, e := netip.ParsePrefix(raw.String()); e == nil && p.Addr() == address {
+				matched = true
+			}
+		}
+		if matched {
+			desired[view.Connector.ID] = address
+			names[view.Connector.ID] = iface.Name
+		}
+	}
+	for kind, overlay := range f.overlays {
+		if desired[kind] != overlay.address || names[kind] != overlay.interfaceName {
+			overlay.close()
+			delete(f.overlays, kind)
+		}
+	}
+	for kind, address := range desired {
+		if f.overlays[kind] != nil {
+			continue
+		}
+		life, cancel := context.WithCancel(f.ctx)
+		overlay := &clipboardOverlay{cancel: cancel, interfaceName: names[kind], address: address, listeners: make(map[string]net.Listener)}
+		complete := true
+		for _, service := range []string{"probe", "text", "bulk"} {
+			listener, err := net.Listen("tcp4", net.JoinHostPort(address.String(), "0"))
+			if err != nil {
+				complete = false
+				break
+			}
+			overlay.listeners[service] = listener
+		}
+		if !complete {
+			overlay.close()
+			continue
+		}
+		f.mu.Lock()
+		if f.stopping {
+			f.mu.Unlock()
+			overlay.close()
+			continue
+		}
+		f.overlays[kind] = overlay
+		for service, listener := range overlay.listeners {
+			service, listener := service, listener
+			f.overlayWG.Add(1)
+			go func() {
+				defer f.overlayWG.Done()
+				switch service {
+				case "probe":
+					_ = f.manager.ServeProbe(life, listener)
+				case "text":
+					_ = cr.ServeFabricText(life, listener, f.manager, f.clipboard)
+				case "bulk":
+					_ = cr.ServeBulkTCP(life, listener, f.manager, f.clipboard, f.p2p.bulk)
+				}
+			}()
+		}
+		f.mu.Unlock()
+	}
 }
 
 func (f *fabricRuntime) closeClipboardOverlays() {

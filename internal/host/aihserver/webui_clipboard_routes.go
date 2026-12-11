@@ -4,7 +4,6 @@ import (
 	"context"
 	"io"
 	"log/slog"
-	"net/http"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -13,6 +12,7 @@ import (
 	"github.com/madou1217/ai_home/application/clipboard"
 	"github.com/madou1217/ai_home/core/filehash"
 	"github.com/madou1217/ai_home/internal/adapters/clipboardstore"
+	"github.com/madou1217/ai_home/internal/adapters/networktransport"
 	"github.com/madou1217/ai_home/internal/runtime/clipboardio"
 	"github.com/madou1217/ai_home/internal/runtime/clipboardruntime"
 	"github.com/madou1217/ai_home/internal/runtime/clipboardsource"
@@ -146,7 +146,7 @@ func newClipboardRuntime(ctx context.Context, dependencies webuiRouteDependencie
 	syncer := clipboardruntime.NewSyncer(
 		service,
 		serverProfiles.Resolve,
-		&http.Client{Timeout: 30 * time.Second, CheckRedirect: rejectOAuthRedirect},
+		networktransport.NewTailscaleHTTPClient(dependencies.AIHomeDir, 30*time.Second),
 		time.Now,
 	)
 	syncer.SetProfileLabelResolver(serverProfiles.ResolveLabel)

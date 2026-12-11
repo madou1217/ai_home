@@ -172,6 +172,8 @@ func (m *HostManager) HandleDirectMuxWS(w http.ResponseWriter, r *http.Request) 
 	label := "直连 TCP-MUX"
 	if family == "ssh-standby" {
 		label = "管理隧道热备 (SSH)"
+	} else if family == "tailscale-stream" {
+		label = "Tailscale TCP-MUX"
 	}
 
 	m.mu.Lock()
@@ -386,12 +388,12 @@ type hostSession struct {
 
 	sched *multipathScheduler
 
-	mu          sync.Mutex
-	everBound   bool
-	udpFlows    map[udpFlowKey]*hostUDPFlow
-	attachedCh  chan struct{}
-	closeOnce   sync.Once
-	emptyTimer  *time.Timer
+	mu         sync.Mutex
+	everBound  bool
+	udpFlows   map[udpFlowKey]*hostUDPFlow
+	attachedCh chan struct{}
+	closeOnce  sync.Once
+	emptyTimer *time.Timer
 }
 
 func (s *hostSession) attachLane(lane transportLane) {

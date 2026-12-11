@@ -35,14 +35,14 @@ type clipboardFabricBridge struct {
 	clipboard      *clipboard.Service
 	reverseTunnels *sshtunnel.Supervisor
 
-	mu             sync.RWMutex
-	reachableBulk  map[n.NodeID][]bulkProbeHit
-	reachableText  map[n.NodeID]textProbeHit
-	tsCacheAt      time.Time
-	tsCacheState   string
-	tsCacheIP      string
-	tsCacheDetail  string
-	tsRefreshing   bool
+	mu               sync.RWMutex
+	reachableBulk    map[n.NodeID][]bulkProbeHit
+	reachableText    map[n.NodeID]textProbeHit
+	tsCacheAt        time.Time
+	tsCacheState     string
+	tsCacheIP        string
+	tsCacheDetail    string
+	tsRefreshing     bool
 	wgCacheAt        time.Time
 	wgCacheBin       string
 	wgCacheIface     string
@@ -550,6 +550,14 @@ func (b *clipboardFabricBridge) ProbeTransports(ctx context.Context, binding *cr
 		peerTS := strings.TrimSpace(peerFabric.TailscaleIP)
 		switch tsState {
 		case "running":
+			if u, e := url.Parse(primaryEndpoint); e == nil && primaryHealthy && networktransport.IsTailscaleHost(u.Hostname()) {
+				tsStatus.Available = true
+				tsStatus.State = "ready"
+				tsStatus.Endpoint = primaryEndpoint
+				tsStatus.RTTMs = maxInt64(1, primaryRTTMs)
+				tsStatus.Detail = "已选 Tailnet 端点的认证 HTTP 同步已连通；direct/DERP 以 Tailscale 实测为准"
+				return
+			}
 			tsStatus.Endpoint = tsIP
 			if peerTS != "" {
 				tsStatus.Endpoint = peerTS

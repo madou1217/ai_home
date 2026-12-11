@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/madou1217/ai_home/internal/adapters/networktransport"
 )
 
 const (
@@ -146,7 +147,7 @@ func dialRelayWS(
 // dialDirectTCPMuxWS opens a direct WebSocket mux lane to the paired remote aih-server.
 func dialDirectTCPMuxWS(
 	ctx context.Context,
-	id, family, label, remoteAddr, wsURL, managementKey string,
+	homeDir, id, family, label, remoteAddr, wsURL, managementKey string,
 	onUDP udpDeliverFn,
 	onTCP tcpAcceptFn,
 	onMode modeUpdateFn,
@@ -158,6 +159,7 @@ func dialDirectTCPMuxWS(
 		hdr.Set("Authorization", "Bearer "+managementKey)
 	}
 	ws, _, err := websocket.Dial(dialCtx, wsURL, &websocket.DialOptions{
+		HTTPClient:      networktransport.NewTailscaleHTTPClient(homeDir, 0),
 		HTTPHeader:      hdr,
 		CompressionMode: websocket.CompressionDisabled,
 	})

@@ -196,7 +196,7 @@ func laneFamilyOrder(family string) int {
 	switch family {
 	case "direct-udp":
 		return 0
-	case "direct-tcp":
+	case "direct-tcp", "tailscale-stream":
 		return 1
 	case "cloud-relay":
 		return 2

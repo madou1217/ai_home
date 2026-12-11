@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/madou1217/ai_home/internal/adapters/networktransport"
 	"github.com/quic-go/quic-go"
 )
 
@@ -255,7 +256,7 @@ func (b *ClientBridge) Connect(ctx context.Context, req ConnectRequest) (BridgeS
 		primaryClientCands = clientCandidateSets[0]
 	}
 
-	prepResp, err := callHostPrepare(ctx, req.Endpoint, req.ManagementKey, PrepareRequest{
+	prepResp, err := callHostPrepare(ctx, b.homeDir, req.Endpoint, req.ManagementKey, PrepareRequest{
 		SessionID:           sessionID,
 		SessionToken:        sessionToken,
 		Mode:                mode,
@@ -487,6 +488,9 @@ func (s *clientSession) dialDirectTCPMuxLane(laneID, label string) {
 	if host == "127.0.0.1" || host == "localhost" || host == "::1" {
 		family = "ssh-standby"
 		label = "管理隧道热备 (SSH)"
+	} else if networktransport.IsTailscaleHost(host) {
+		family = "tailscale-stream"
+		label = "Tailscale TCP-MUX"
 	}
 	switch strings.ToLower(u.Scheme) {
 	case "https", "wss":
@@ -504,6 +508,7 @@ func (s *clientSession) dialDirectTCPMuxLane(laneID, label string) {
 
 	lane, err := dialDirectTCPMuxWS(
 		s.ctx,
+		s.homeDir,
 		laneID,
 		family,
 		label,
@@ -530,7 +535,7 @@ func (s *clientSession) handleLaneDown(dead transportLane, onAllDown func(reason
 		go s.autoHealQUICLane(dead.ID(), dead.Label())
 	case "cloud-relay":
 		go s.autoHealRelayLane(dead.ID(), dead.Label(), dead.RemoteAddr())
-	case "direct-tcp", "ssh-standby":
+	case "direct-tcp", "ssh-standby", "tailscale-stream":
 		go s.autoHealDirectTCPMux(dead.ID(), dead.Label())
 	}
 	if s.sched.ActiveCount() == 0 {
@@ -561,7 +566,7 @@ func (s *clientSession) autoHealQUICLane(laneID, label string) {
 		if err != nil {
 			continue
 		}
-		resp, err := callHostAddLane(s.ctx, s.endpoint, s.managementKey, AddLaneRequest{
+		resp, err := callHostAddLane(s.ctx, s.homeDir, s.endpoint, s.managementKey, AddLaneRequest{
 			SessionID:        s.sessionID,
 			SessionToken:     s.sessionToken,
 			LaneID:           laneID,
@@ -608,7 +613,7 @@ func (s *clientSession) autoHealRelayLane(laneID, label, relayID string) {
 			hostFB, _ = SignRelayWSURL(node.FallbackURL, node.Secret, s.sessionID, laneID, "host")
 			clientFB, _ = SignRelayWSURL(node.FallbackURL, node.Secret, s.sessionID, laneID, "client")
 		}
-		resp, err := callHostAddLane(s.ctx, s.endpoint, s.managementKey, AddLaneRequest{
+		resp, err := callHostAddLane(s.ctx, s.homeDir, s.endpoint, s.managementKey, AddLaneRequest{
 			SessionID:    s.sessionID,
 			SessionToken: s.sessionToken,
 			LaneID:       laneID,
@@ -974,7 +979,7 @@ func authenticateClientConn(ctx context.Context, conn *quic.Conn, sessionToken s
 	return nil
 }
 
-func callHostPrepare(ctx context.Context, endpoint, managementKey string, payload PrepareRequest) (PrepareResponse, error) {
+func callHostPrepare(ctx context.Context, homeDir, endpoint, managementKey string, payload PrepareRequest) (PrepareResponse, error) {
 	var out PrepareResponse
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -987,7 +992,8 @@ func callHostPrepare(ctx context.Context, endpoint, managementKey string, payloa
 	}
 	req.Header.Set("Authorization", "Bearer "+managementKey)
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 18 * time.Second}
+	client := networktransport.NewTailscaleHTTPClient(homeDir, 18*time.Second)
+	defer client.CloseIdleConnections()
 	resp, err := client.Do(req)
 	if err != nil {
 		return out, fmt.Errorf("prepare_remote_session_failed: %w", err)
@@ -1003,7 +1009,7 @@ func callHostPrepare(ctx context.Context, endpoint, managementKey string, payloa
 	return out, nil
 }
 
-func callHostAddLane(ctx context.Context, endpoint, managementKey string, payload AddLaneRequest) (AddLaneResponse, error) {
+func callHostAddLane(ctx context.Context, homeDir, endpoint, managementKey string, payload AddLaneRequest) (AddLaneResponse, error) {
 	var out AddLaneResponse
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -1016,7 +1022,8 @@ func callHostAddLane(ctx context.Context, endpoint, managementKey string, payloa
 	}
 	req.Header.Set("Authorization", "Bearer "+managementKey)
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 12 * time.Second}
+	client := networktransport.NewTailscaleHTTPClient(homeDir, 12*time.Second)
+	defer client.CloseIdleConnections()
 	resp, err := client.Do(req)
 	if err != nil {
 		return out, err
@@ -1043,7 +1050,8 @@ func SubmitRemotePin(ctx context.Context, endpoint, managementKey, pin, clientNa
 	}
 	req.Header.Set("Authorization", "Bearer "+managementKey)
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := networktransport.NewTailscaleHTTPClient("", 15*time.Second)
+	defer client.CloseIdleConnections()
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("remote_pin_request_failed: %w", err)
@@ -1069,7 +1077,8 @@ func ApplyRemoteHostPreset(ctx context.Context, endpoint, managementKey string, 
 	}
 	req.Header.Set("Authorization", "Bearer "+managementKey)
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := networktransport.NewTailscaleHTTPClient("", 15*time.Second)
+	defer client.CloseIdleConnections()
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("remote_preset_request_failed: %w", err)
@@ -1092,7 +1101,8 @@ func FetchRemoteHostCredentials(ctx context.Context, endpoint, managementKey str
 		return out, err
 	}
 	req.Header.Set("Authorization", "Bearer "+managementKey)
-	client := &http.Client{Timeout: 12 * time.Second}
+	client := networktransport.NewTailscaleHTTPClient("", 12*time.Second)
+	defer client.CloseIdleConnections()
 	resp, err := client.Do(req)
 	if err != nil {
 		return out, fmt.Errorf("remote_credentials_request_failed: %w", err)
@@ -1125,7 +1135,8 @@ func DeployRemoteHostTLSCert(ctx context.Context, endpoint, managementKey, certP
 	}
 	req.Header.Set("Authorization", "Bearer "+managementKey)
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := networktransport.NewTailscaleHTTPClient("", 30*time.Second)
+	defer client.CloseIdleConnections()
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("remote_tls_cert_deploy_failed: %w", err)

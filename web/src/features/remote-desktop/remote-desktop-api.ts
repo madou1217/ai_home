@@ -146,7 +146,7 @@ export const remoteDesktopAPI = {
     const res = await api.get(`${BASE}/status`);
     return res.data;
   },
-  async connect(profileId?: string): Promise<{ ok: boolean; bridge: RemoteDesktopBridgeStatus; bridgeHealthy: boolean; bridgeHostName?: string }> {
+  async connect(profileId?: string): Promise<{ ok: boolean; canceled?: boolean; bridge: RemoteDesktopBridgeStatus; bridgeHealthy: boolean; bridgeHostName?: string }> {
     const res = await api.post(`${BASE}/connect`, { profileId: profileId || '' }, { timeout: 65000 });
     return res.data;
   },
@@ -154,7 +154,7 @@ export const remoteDesktopAPI = {
     const res = await api.post(`${BASE}/disconnect`, {});
     return res.data;
   },
-  async launchMoonlight(params: { profileId?: string; appName?: string; bitrateKbps?: number; autoConnect?: boolean }): Promise<{ ok: boolean; bridge: RemoteDesktopBridgeStatus }> {
+  async launchMoonlight(params: { profileId?: string; appName?: string; bitrateKbps?: number; autoConnect?: boolean }): Promise<{ ok: boolean; canceled?: boolean; bridge: RemoteDesktopBridgeStatus }> {
     const res = await api.post(`${BASE}/launch`, params, { timeout: 135000 });
     return res.data;
   },

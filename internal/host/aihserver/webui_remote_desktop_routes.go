@@ -193,6 +193,10 @@ func (r *remoteDesktopRuntime) handleConnect(w http.ResponseWriter, req *http.Re
 		Endpoint:      endpoint,
 		ManagementKey: key,
 	})
+	if errors.Is(err, rd.ErrConnectCanceled) {
+		writeRDJSON(w, http.StatusOK, map[string]any{"ok": true, "canceled": true, "bridge": status})
+		return
+	}
 	if err != nil {
 		writeRDJSON(w, http.StatusBadGateway, map[string]any{
 			"ok":     false,
@@ -269,6 +273,10 @@ func (r *remoteDesktopRuntime) handleLaunch(w http.ResponseWriter, req *http.Req
 			Endpoint:      endpoint,
 			ManagementKey: key,
 		})
+		if errors.Is(err, rd.ErrConnectCanceled) {
+			writeRDJSON(w, http.StatusOK, map[string]any{"ok": true, "canceled": true, "bridge": next})
+			return
+		}
 		if err != nil {
 			writeRDJSON(w, http.StatusBadGateway, map[string]any{
 				"ok":     false,

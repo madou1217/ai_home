@@ -21,6 +21,9 @@ import (
 	"github.com/quic-go/quic-go"
 )
 
+// ErrConnectCanceled distinguishes an explicit Disconnect from a failed route.
+var ErrConnectCanceled = errors.New("remote_desktop_connect_canceled")
+
 // ConnectRequest specifies the target paired server profile to bridge.
 type ConnectRequest struct {
 	ProfileID     string
@@ -64,7 +67,7 @@ type ClientBridge struct {
 	homeDir       string
 	mu            sync.Mutex
 	connectMu     sync.Mutex
-	connectCancel context.CancelFunc
+	connectCancel context.CancelCauseFunc
 	connecting    bool
 	session       *clientSession
 	lastReq       ConnectRequest
@@ -130,8 +133,9 @@ func (b *ClientBridge) Disconnect() {
 	b.session = nil
 	b.autoReconnect = false
 	if b.connectCancel != nil {
-		b.connectCancel()
+		b.connectCancel(ErrConnectCanceled)
 	}
+	b.connecting = false
 	b.lastErr = ""
 	b.mu.Unlock()
 	if sess != nil {
@@ -172,7 +176,7 @@ func (b *ClientBridge) triggerAutoReconnect(failedSess *clientSession) {
 //   - One STUN-punched QUIC socket per physical interface and address family
 //   - Direct Management TCP-MUX WebSocket lane (immune to UDP throttling / NAT expiry)
 //   - One standby connection per enabled cloud relay
-func (b *ClientBridge) Connect(ctx context.Context, req ConnectRequest) (BridgeStatus, error) {
+func (b *ClientBridge) Connect(ctx context.Context, req ConnectRequest) (status BridgeStatus, err error) {
 	if strings.TrimSpace(req.Endpoint) == "" || strings.TrimSpace(req.ManagementKey) == "" {
 		return b.Status(), errors.New("target_server_profile_incomplete")
 	}
@@ -182,15 +186,27 @@ func (b *ClientBridge) Connect(ctx context.Context, req ConnectRequest) (BridgeS
 	defer b.connectMu.Unlock()
 	// A page navigation or a browser's shorter timeout must not abort a host
 	// prepare halfway through. The explicit Disconnect command owns cancellation.
-	ctx, cancelConnect := context.WithTimeout(context.WithoutCancel(ctx), 50*time.Second)
+	deadlineCtx, cancelDeadline := context.WithTimeout(context.WithoutCancel(ctx), 50*time.Second)
+	ctx, cancelConnect := context.WithCancelCause(deadlineCtx)
 	b.mu.Lock()
 	b.connectCancel, b.connecting, b.lastErr = cancelConnect, true, ""
 	b.mu.Unlock()
 	defer func() {
-		cancelConnect()
+		canceled := errors.Is(context.Cause(ctx), ErrConnectCanceled)
+		cancelConnect(nil)
+		cancelDeadline()
 		b.mu.Lock()
 		b.connectCancel, b.connecting = nil, false
+		if canceled {
+			b.lastErr = ""
+			err = ErrConnectCanceled
+		}
 		b.mu.Unlock()
+		// Snapshot after clearing the in-flight flag; neither cancellation nor
+		// a real route error may leave the response stuck at connecting.
+		if err != nil {
+			status = b.Status()
+		}
 	}()
 	b.closeExistingForReconnect()
 

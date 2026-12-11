@@ -166,6 +166,7 @@ export default function RemoteDesktopPanel() {
 
   const bridge = data?.bridge;
   const connected = bridge?.state === 'connected';
+  const connectionPending = connecting || bridge?.state === 'connecting';
   const local = data?.local;
   const clientRunning = !!local?.clientRunning;
   const captureSession = (connected ? bridge?.remoteHostInfo : local)?.captureSession;
@@ -190,7 +191,9 @@ export default function RemoteDesktopPanel() {
     setConnecting(true);
     try {
       const res = await remoteDesktopAPI.connect(selectedProfileId);
-      if (res.ok) {
+      if (res.canceled) {
+        message.info('已取消建立远程桌面连接');
+      } else if (res.ok && res.bridge.state === 'connected') {
         const laneCount = res.bridge.activeLanes || res.bridge.lanes?.length || 1;
         message.success(
           `远程桌面连接已就绪（${laneCount} 个传输连接 · 主路 ${transportLabel(res.bridge.transportPath)}${res.bridge.rttMs > 0 ? ` · ${res.bridge.rttMs} ms` : ''}）`
@@ -210,7 +213,7 @@ export default function RemoteDesktopPanel() {
     setConnecting(true);
     try {
       await remoteDesktopAPI.disconnect();
-      message.success('远程桌面通道已断开');
+      message.success(connectionPending ? '已取消建立远程桌面连接' : '远程桌面通道已断开');
       await loadStatus(true);
     } catch (err) {
       message.error(extractApiError(err, '断开通道失败'));
@@ -222,13 +225,17 @@ export default function RemoteDesktopPanel() {
   const handleLaunch = async (appName?: string) => {
     setClientBusy(true);
     try {
-      await remoteDesktopAPI.launchMoonlight({
+      const res = await remoteDesktopAPI.launchMoonlight({
         profileId: selectedProfileId || undefined,
         appName,
         bitrateKbps,
         autoConnect: true
       });
-      message.success(appName ? `已通过远程桌面插件启动 Moonlight (${appName})` : '已通过远程桌面插件打开 Moonlight（请连接 127.0.0.1）');
+      if (res.canceled) {
+        message.info('已取消建立远程桌面连接');
+      } else {
+        message.success(appName ? `已通过远程桌面插件启动 Moonlight (${appName})` : '已通过远程桌面插件打开 Moonlight（请连接 127.0.0.1）');
+      }
       window.setTimeout(() => void loadStatus(true), 600);
     } catch (err) {
       message.error(extractApiError(err, '启动 Moonlight 失败'));
@@ -459,7 +466,15 @@ export default function RemoteDesktopPanel() {
             </label>
 
             <Space size={8} wrap>
-              {!connected ? (
+              {connectionPending ? (
+                <Button
+                  danger
+                  icon={<DisconnectOutlined />}
+                  onClick={() => void handleDisconnect()}
+                >
+                  取消连接
+                </Button>
+              ) : !connected ? (
                 <Button
                   type="primary"
                   icon={<LinkOutlined />}
@@ -492,7 +507,7 @@ export default function RemoteDesktopPanel() {
                 <Button
                   icon={<PlayCircleOutlined />}
                   loading={clientBusy}
-                  disabled={!local?.clientInstalled}
+                  disabled={!local?.clientInstalled || connectionPending}
                   onClick={() => void handleLaunch()}
                 >
                   启动 Moonlight

@@ -41,7 +41,7 @@ const (
 	DatagramHeaderLen = 10
 	// SafeDatagramPayload fits well inside QUIC v1 minimum path MTU (1200 bytes)
 	// even with max-length Connection IDs and piggybacked ACK frames.
-	SafeDatagramPayload = 1000
+	SafeDatagramPayload = 1100
 	maxFragCount        = 4
 	reassemblyTTL       = 45 * time.Millisecond
 	reassemblySlots     = 256

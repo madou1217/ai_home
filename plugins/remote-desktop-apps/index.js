@@ -541,6 +541,26 @@ function currentStatus(id) {
   return { appId: id, installed: false, state: 'missing', executable: '', version: '', running: false };
 }
 
+async function waitForMoonlight(running) {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    if (currentStatus('moonlight').running === running) return;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error(running ? 'Moonlight exited before its window was ready; check its client log' : 'Moonlight did not close');
+}
+
+async function closeMoonlight() {
+  if (!currentStatus('moonlight').running) return false;
+  if (IS_MAC) {
+    try { run('/usr/bin/osascript', ['-e', 'tell application "Moonlight" to quit'], 5000); } catch {}
+    if (currentStatus('moonlight').running) run('/usr/bin/pkill', ['-x', 'Moonlight']);
+  } else {
+    run('taskkill.exe', ['/IM', 'Moonlight.exe', '/T', '/F']);
+  }
+  await waitForMoonlight(false);
+  return true;
+}
+
 async function openMoonlight(target) {
   const host = String(target?.host || '').trim();
   const appName = String(target?.appName || '').trim();
@@ -550,7 +570,9 @@ async function openMoonlight(target) {
   if (!Number.isInteger(bitrateKbps) || bitrateKbps < 500 || bitrateKbps > 100000) throw new Error('Stream bitrate must be 500-100000 Kbps');
   const args = host && appName ? ['stream', host, appName,
     bitrateKbps <= 2500 ? '--720' : '--1080', '--fps', bitrateKbps <= 2500 ? '30' : '60',
-    '--bitrate', String(bitrateKbps), '--display-mode', 'windowed', '--video-codec', 'HEVC',
+    // Keep each video packet inside one encrypted bridge datagram.
+    // 1024 is Moonlight's minimum; the bridge fits it into one QUIC datagram.
+    '--packet-size', '1024', '--bitrate', String(bitrateKbps), '--display-mode', 'windowed', '--video-codec', 'HEVC',
     '--no-hdr', '--no-vsync', '--no-frame-pacing', '--absolute-mouse', '--keep-awake'] : [];
   let executable;
   let launchArgs = args;
@@ -559,10 +581,17 @@ async function openMoonlight(target) {
     if (!appPath) throw new Error('Moonlight is not installed');
     if (!args.length) {
       run('/usr/bin/open', ['-a', appPath]);
+      await waitForMoonlight(true);
       return;
     }
-    executable = path.join(appPath, 'Contents', 'MacOS', 'Moonlight');
-    launchArgs = ['-qwindowgeometry', '1280x720+80+80', ...args];
+    // LaunchServices gives GUI apps the logged-in user's Aqua session even
+    // when the server was restarted from SSH or another background service.
+    // Spawning the Mach-O child can exit before a window is created.
+    run('/usr/bin/open', ['-a', appPath, '--args', '-qwindowgeometry', '1280x720+80+80', ...args]);
+    await waitForMoonlight(true);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    if (!currentStatus('moonlight').running) throw new Error('Moonlight exited during startup; check its client log');
+    return;
   } else {
     executable = winStatus('moonlight').executable;
     if (!executable) throw new Error('Moonlight is not installed');
@@ -570,6 +599,9 @@ async function openMoonlight(target) {
   const child = spawn(executable, launchArgs, { detached: true, stdio: 'ignore', windowsHide: false });
   await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
   child.unref();
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  if (child.exitCode !== null) throw new Error('Moonlight exited during startup: ' + child.exitCode);
+  await waitForMoonlight(true);
   if (IS_MAC) {
     await new Promise((resolve) => setTimeout(resolve, 250));
     try {
@@ -633,6 +665,8 @@ async function handle(v) {
     if (IS_MAC) {
       if (action === 'install' || action === 'update') {
         changed = macInstall(id, v.proxyUrl || '', action, steps);
+      } else if (action === 'close' && id === 'moonlight') {
+        changed = await closeMoonlight();
       } else if (action === 'open' && id === 'moonlight') {
         await openMoonlight(v.openTarget);
       } else if (action === 'open') {
@@ -656,6 +690,8 @@ async function handle(v) {
     } else if (IS_WIN) {
       if (action === 'install' || action === 'update') {
         changed = winInstall(id, v.proxyUrl || '', action, steps);
+      } else if (action === 'close' && id === 'moonlight') {
+        changed = await closeMoonlight();
       } else if (action === 'open' && id === 'moonlight') {
         await openMoonlight(v.openTarget);
       } else if (action === 'open') {

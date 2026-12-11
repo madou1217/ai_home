@@ -372,10 +372,19 @@ func (r *remoteDesktopRuntime) handleStopClient(w http.ResponseWriter, req *http
 		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
 		return
 	}
-	if err := rd.StopLocalMoonlight(req.Context()); err != nil {
+	if r.apps == nil {
+		writeRDJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": map[string]any{"code": "remote_desktop_plugin_unavailable", "message": "remote-desktop.apps 插件运行时不可用"}})
+		return
+	}
+	result, err := r.apps.Operate(req.Context(), appinstall.OperateRequest{AppID: "moonlight", Action: "close"})
+	if err != nil || !result.OK {
+		message := result.Message
+		if err != nil {
+			message = err.Error()
+		}
 		writeRDJSON(w, http.StatusBadRequest, map[string]any{
 			"ok":    false,
-			"error": map[string]any{"code": "stop_moonlight_failed", "message": err.Error()},
+			"error": map[string]any{"code": "stop_moonlight_failed", "message": message},
 		})
 		return
 	}

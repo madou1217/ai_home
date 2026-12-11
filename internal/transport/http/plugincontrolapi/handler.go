@@ -218,12 +218,13 @@ func (handler *Handler) respondInstall(response http.ResponseWriter, result plug
 			_ = json.Unmarshal(result.Permissions, &permissions)
 		}
 		handler.onAudit("install", map[string]any{
-			"pluginId":    result.PluginID,
-			"version":     result.Version,
-			"digest":      result.Digest,
-			"signature":   sigStatus,
-			"keyId":       result.Signature.KeyID,
-			"permissions": permissions,
+			"pluginId":       result.PluginID,
+			"version":        result.Version,
+			"digest":         result.Digest,
+			"signature":      sigStatus,
+			"keyId":          result.Signature.KeyID,
+			"permissions":    permissions,
+			"cleanupPending": result.CleanupPending,
 		})
 	}
 	writeJSON(response, http.StatusOK, struct {
@@ -300,8 +301,9 @@ func (handler *Handler) uninstall(response http.ResponseWriter, request *http.Re
 	}
 	if handler.onAudit != nil {
 		handler.onAudit("uninstall", map[string]any{
-			"pluginId": result.PluginID,
-			"version":  result.Version,
+			"pluginId":       result.PluginID,
+			"version":        result.Version,
+			"cleanupPending": result.CleanupPending,
 		})
 	}
 	writeJSON(response, http.StatusOK, struct {
@@ -423,6 +425,14 @@ func (handler *Handler) instanceOperation(
 	if err != nil {
 		writeControlError(response, err)
 		return
+	}
+	if cleaner, ok := handler.installer.(interface {
+		Cleanup(context.Context) (plugincontrol.ArtifactCleanupResult, error)
+	}); ok {
+		cleanup, cleanupErr := cleaner.Cleanup(request.Context())
+		if cleanupErr == nil {
+			result.Revision = cleanup.Revision
+		}
 	}
 	writeJSON(response, http.StatusOK, struct {
 		OK bool `json:"ok"`

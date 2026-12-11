@@ -42,8 +42,13 @@ export default function AihPluginInstallModal({ open, onClose, onInstalled }: Pr
       const result = mode === 'url'
         ? await toolkitAPI.installAihPluginUrl(url.trim(), requireSigned)
         : await toolkitAPI.uploadAihPlugin(file as File, requireSigned);
-      const installed = result as { pluginId?: string; version?: string };
-      message.success(`AIH 插件 ${installed.pluginId || ''}${installed.version ? `@${installed.version}` : ''} 已安装`);
+      const installed = result as { pluginId?: string; version?: string; cleanupPending?: number };
+      const label = `AIH 插件 ${installed.pluginId || ''}${installed.version ? `@${installed.version}` : ''} 已安装`;
+      if (installed.cleanupPending) {
+        message.warning(`${label}；${installed.cleanupPending} 个旧版本文件仍在使用或暂时无法清理，后续插件操作将重试，无需重复上传。`);
+      } else {
+        message.success(label);
+      }
       onInstalled();
       onClose();
     } catch (error) {

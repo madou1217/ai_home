@@ -67,10 +67,11 @@ type RuntimeTicket struct {
 
 // GenerationSnapshot 保存单个存活代次的不可变贡献投影与已收集目录元数据。
 type GenerationSnapshot struct {
-	Generation     int64
-	Projection     appplugins.Projection
-	CatalogAliases []CatalogAlias
-	Descriptors    DescriptorCollectResult
+	ArtifactDigests map[string]bool
+	Generation      int64
+	Projection      appplugins.Projection
+	CatalogAliases  []CatalogAlias
+	Descriptors     DescriptorCollectResult
 	// ProcessContributions 是交给 Go process 后端承载的贡献项集合。
 	ProcessContributions    map[string]bool
 	TranslationOwners       map[string]translationPluginOwner
@@ -480,6 +481,7 @@ func (r *Runtime) prepareLocked(ctx context.Context, plugins []PluginSpec) (Runt
 		processContributions[contributionID] = true
 	}
 	snap := GenerationSnapshot{
+		ArtifactDigests:         generationArtifactDigests(plugins),
 		Generation:              candidateGen,
 		Projection:              draft,
 		CatalogAliases:          aliases,

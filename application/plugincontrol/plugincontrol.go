@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/madou1217/ai_home/internal/pluginerr"
 	"github.com/madou1217/ai_home/internal/semver"
@@ -158,12 +159,13 @@ func cloneRawMessages(values []json.RawMessage) []json.RawMessage {
 
 // InstallResult 与 Node control.install 的返回字段逐字一致。
 type InstallResult struct {
-	PluginID    string          `json:"pluginId"`
-	Version     string          `json:"version"`
-	Digest      string          `json:"digest"`
-	Revision    int64           `json:"revision"`
-	Signature   Signature       `json:"signature"`
-	Permissions json.RawMessage `json:"permissions"`
+	PluginID       string          `json:"pluginId"`
+	Version        string          `json:"version"`
+	Digest         string          `json:"digest"`
+	Revision       int64           `json:"revision"`
+	Signature      Signature       `json:"signature"`
+	Permissions    json.RawMessage `json:"permissions"`
+	CleanupPending int             `json:"cleanupPending,omitempty"`
 }
 
 // UninstallInput 与 Node control.uninstall 的入参一致。
@@ -175,16 +177,19 @@ type UninstallInput struct {
 
 // UninstallResult 与 Node control.uninstall 的返回字段逐字一致。
 type UninstallResult struct {
-	PluginID string `json:"pluginId"`
-	Version  string `json:"version"`
-	Revision int64  `json:"revision"`
+	PluginID       string `json:"pluginId"`
+	Version        string `json:"version"`
+	Revision       int64  `json:"revision"`
+	CleanupPending int    `json:"cleanupPending,omitempty"`
 }
 
 // Installer 编排「接受制品 → CAS 写控制状态」。
 type Installer struct {
-	aiHomeDir string
-	artifacts ArtifactAcceptor
-	store     StateStore
+	mu            sync.Mutex
+	aiHomeDir     string
+	artifacts     ArtifactAcceptor
+	store         StateStore
+	artifactInUse func(string) bool
 }
 
 // NewInstaller 创建安装器；任一依赖缺失都拒绝装配。
@@ -231,6 +236,8 @@ func decodeInstalled(raw json.RawMessage) installedRecord {
 // 与 Node 一样，制品先落盘再写状态：CAS 或策略失败时留下的是按 digest 去重的
 // 孤儿制品，不会产生半条安装记录。
 func (installer *Installer) Install(ctx context.Context, file string, options AcceptOptions) (InstallResult, error) {
+	installer.mu.Lock()
+	defer installer.mu.Unlock()
 	accepted, err := installer.artifacts.Accept(file, options)
 	if err != nil {
 		return InstallResult{}, err
@@ -325,19 +332,12 @@ func (installer *Installer) Install(ctx context.Context, file string, options Ac
 			nextInstances = append(nextInstances, migrated)
 		}
 		state.Instances = nextInstances
-		return nil
+		return queueArtifactCleanup(state, replaced)
 	}, nil)
 	if err != nil {
 		return InstallResult{}, err
 	}
-	for _, old := range replaced {
-		if old.Digest == accepted.Digest || digestReferenced(updated.Installed, old.Digest) {
-			continue
-		}
-		if err := installer.removeArtifact(old); err != nil {
-			return InstallResult{}, err
-		}
-	}
+	cleanup := installer.cleanupCommitted(ctx, updated)
 	var permissions json.RawMessage
 	if value, present := accepted.ManifestValue["permissions"]; present && value != nil {
 		encoded, err := json.Marshal(value)
@@ -347,17 +347,20 @@ func (installer *Installer) Install(ctx context.Context, file string, options Ac
 		permissions = encoded
 	}
 	return InstallResult{
-		PluginID:    pluginID,
-		Version:     version,
-		Digest:      accepted.Digest,
-		Revision:    updated.Revision,
-		Signature:   accepted.Signature,
-		Permissions: permissions,
+		PluginID:       pluginID,
+		Version:        version,
+		Digest:         accepted.Digest,
+		Revision:       cleanup.Revision,
+		Signature:      accepted.Signature,
+		Permissions:    permissions,
+		CleanupPending: cleanup.Pending,
 	}, nil
 }
 
 // Uninstall 从控制状态移除记录，并清理不再被任何记录引用的制品文件。
 func (installer *Installer) Uninstall(ctx context.Context, input UninstallInput) (UninstallResult, error) {
+	installer.mu.Lock()
+	defer installer.mu.Unlock()
 	pluginID := strings.TrimSpace(input.PluginID)
 	version := strings.TrimSpace(input.Version)
 	var removed installedRecord
@@ -380,24 +383,13 @@ func (installer *Installer) Uninstall(ctx context.Context, input UninstallInput)
 		}
 		removed = target
 		state.Installed = append(state.Installed[:index], state.Installed[index+1:]...)
-		return nil
+		return queueArtifactCleanup(state, []installedRecord{removed})
 	}, input.ExpectedRevision)
 	if err != nil {
 		return UninstallResult{}, err
 	}
-	stillReferenced := false
-	for _, raw := range updated.Installed {
-		if decodeInstalled(raw).Digest == removed.Digest {
-			stillReferenced = true
-			break
-		}
-	}
-	if !stillReferenced {
-		if err := installer.removeArtifact(removed); err != nil {
-			return UninstallResult{}, err
-		}
-	}
-	return UninstallResult{PluginID: removed.PluginID, Version: removed.Version, Revision: updated.Revision}, nil
+	cleanup := installer.cleanupCommitted(ctx, updated)
+	return UninstallResult{PluginID: removed.PluginID, Version: removed.Version, Revision: cleanup.Revision, CleanupPending: cleanup.Pending}, nil
 }
 
 func textField(record map[string]any, key string) string {

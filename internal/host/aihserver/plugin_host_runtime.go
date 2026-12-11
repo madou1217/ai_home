@@ -133,6 +133,7 @@ func newLocalPluginControlHandler(
 	if err != nil {
 		return nil
 	}
+	installer.SetArtifactInUse(hostService.Runtime().ArtifactInUse)
 	operator, err := hostService.Operator(store, store)
 	if err != nil {
 		return nil

@@ -1,21 +1,23 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation } from '@umijs/max';
-import type { ReactNode } from 'react';
-import {
-  ApiOutlined,
-  AppstoreOutlined,
-  CloudSyncOutlined,
-  CodeOutlined,
-  DesktopOutlined,
-  ForkOutlined,
-  GatewayOutlined,
-  GlobalOutlined,
-  ToolOutlined
-} from '@ant-design/icons';
 import type { MobilePageProps } from '../mobile-routes';
 import { HudChips, MobilePage } from '@/mobile/ui';
 import { subscribeToolkitPanel, writeToolkitPanel } from '@/pages/toolkit-url-state';
 import AppDeskPanel from '@/features/app-desk/AppDeskPanel';
+import NativeResourcesPanel from '@/components/toolkit/NativeResourcesPanel';
+import NetworkConnectorPanel from '@/components/toolkit/NetworkConnectorPanel';
+import CertManagerPanel from '@/features/cert-manager/CertManagerPanel';
+import EgressPoolPanel from '@/features/egress-pool/EgressPoolPanel';
+import EgressUpstreamPanel from '@/features/egress-upstream/EgressUpstreamPanel';
+import GeoResourcePanel from '@/features/geo-resource/GeoResourcePanel';
+import ProxyServePanel from '@/features/proxy-serve/ProxyServePanel';
+import {
+  DEFAULT_TOOLKIT_SECONDARY as DEFAULT_SECONDARY,
+  TOOLKIT_SECTIONS as SECTIONS,
+  TOOLKIT_SECTION_ITEMS as SECTION_ITEMS,
+  resolveToolkitDeepLink,
+  type ToolkitSection
+} from '@/features/toolkit/toolkit-navigation-config';
 import AppsPanel from './toolkit/AppsPanel';
 import DiagnosticsPanel from './toolkit/DiagnosticsPanel';
 import EnvironmentPanel from './toolkit/EnvironmentPanel';
@@ -26,55 +28,10 @@ import TerminalsPanel from './toolkit/TerminalsPanel';
 import ToolsPanel from './toolkit/ToolsPanel';
 import styles from './MobileToolkit.module.css';
 
-type ToolkitSection = 'integration' | 'runtime' | 'network';
-
-interface SecondaryItem {
-  id: string;
-  label: string;
-  icon: ReactNode;
-}
-
-/** 与桌面 Toolkit 相同的三个一级分区与二级面板（同名、同顺序、同默认项）。 */
-const SECTIONS: Array<{ key: ToolkitSection; label: string; icon: ReactNode }> = [
-  { key: 'integration', label: '应用与集成', icon: <AppstoreOutlined /> },
-  { key: 'runtime', label: '运行环境', icon: <CodeOutlined /> },
-  { key: 'network', label: '网络', icon: <GlobalOutlined /> }
-];
-
-const SECTION_ITEMS: Record<ToolkitSection, SecondaryItem[]> = {
-  integration: [
-    { id: 'apps', label: '应用管理', icon: <AppstoreOutlined /> },
-    { id: 'app-desk', label: '应用看台', icon: <DesktopOutlined /> },
-    { id: 'terminals', label: '终端管理', icon: <ToolOutlined /> },
-    { id: 'edge-forwarding', label: '入口与转发', icon: <GatewayOutlined /> },
-    { id: 'session-runtimes', label: '持久化工具', icon: <ToolOutlined /> },
-  ],
-  runtime: [
-    { id: 'environment', label: '语言运行时', icon: <CodeOutlined /> },
-    { id: 'mirrors', label: '软件源与镜像', icon: <CloudSyncOutlined /> }
-  ],
-  network: [
-    { id: 'network-access', label: '接入与隧道', icon: <ApiOutlined /> },
-    { id: 'subscription-aggregator', label: '订阅聚合与分流', icon: <ForkOutlined /> },
-    { id: 'proxy-diagnostics', label: '网络诊断', icon: <GlobalOutlined /> }
-  ]
-};
-
-const DEFAULT_SECONDARY: Record<ToolkitSection, string> = {
-  integration: 'apps',
-  runtime: 'environment',
-  network: 'network-access'
-};
-
-/** 深链 ?panel=app-desk 在移动端也应落到对应分区；与新开标签/分享链接一致。 */
+/** Narrow windows preserve the same plugin and legacy panel links as desktop. */
 function resolveInitialPanel(): { section: ToolkitSection; panel: string } {
-  const requested = new URLSearchParams(window.location.search).get('panel') || '';
-  for (const section of Object.keys(SECTION_ITEMS) as ToolkitSection[]) {
-    if (SECTION_ITEMS[section].some((item) => item.id === requested)) {
-      return { section, panel: requested };
-    }
-  }
-  return { section: 'integration', panel: DEFAULT_SECONDARY.integration };
+  return resolveToolkitDeepLink(window.location.search)
+    || { section: 'integration', panel: DEFAULT_SECONDARY.integration };
 }
 
 function renderPanel(panelId: string) {
@@ -89,16 +46,28 @@ function renderPanel(panelId: string) {
       return <EdgeForwardingPanel />;
     case 'session-runtimes':
       return <ToolsPanel category="session-runtimes" />;
+    case 'native-resources':
+      return <NativeResourcesPanel />;
     case 'environment':
       return <EnvironmentPanel />;
     case 'mirrors':
       return <MirrorsPanel />;
     case 'network-access':
-      return <ToolsPanel category="network-access" />;
+      return <><ToolsPanel category="network-access" /><NetworkConnectorPanel /></>;
+    case 'cert-manager':
+      return <CertManagerPanel />;
     case 'subscription-aggregator':
       return <SubscriptionAggregatorPanel />;
     case 'proxy-diagnostics':
       return <DiagnosticsPanel />;
+    case 'proxy-serve':
+      return <ProxyServePanel />;
+    case 'egress-pool':
+      return <EgressPoolPanel />;
+    case 'egress-upstreams':
+      return <EgressUpstreamPanel />;
+    case 'geo-resources':
+      return <GeoResourcePanel />;
     default:
       return null;
   }

@@ -1,0 +1,102 @@
+# 需求管理执行与 Review 证据核对
+
+本手册提炼自 2026-12-11 退役工作区的需求规格、Review 门禁、事件顺序和 checkpoint 校验方法，供后续真实验收复用。历史样本中手写的状态、逻辑回放和预期结果只作为设计参考。下列“已有实现”表示能在主线找到对应行为，完整业务验收仍需现场证据。
+
+## 执行、验收、发布分别取证
+
+| 记录 | 能证明的范围 | 还需要的证据 |
+| --- | --- | --- |
+| 文件存在、JSON 可解析、UTF-8 回读一致 | 交付物可读、字节未变 | 调度、实际执行、Review、提交 |
+| 会话结束或完成标记 | 一轮执行结束 | 每个步骤的实际产出与完成时间 |
+| Review 固定快照与批准记录 | 某一修订的确定版本得到审核 | 提交回执；源码主分支与远端包含该成果 |
+| checkpoint SHA、tree 与提交事件 | 审核快照已保存，能定位对应字节 | 主线合入、远端提交和部署证据 |
+| 重复提交返回同一 SHA、时间且事件数未增加 | 对同一需求、修订的提交幂等性 | 需要两次真实响应及前后事件，单次导出不足 |
+
+不得用自行生成的 event ID、UUID、时间戳或固定结果补齐服务证据。账号显示名与 accountRef 分开记录；Provider 不支持独立 effort/tier 时按真实能力记录，不能强行填入固定模型或账号。
+
+## 已有实现与可复用门禁
+
+| 核对内容 | 主线落点 | 现场核对方式 |
+| --- | --- | --- |
+| 执行会话、轮次和步骤产出 | application/requirements/progress.go：executionEvidence | sessionId、turnId 非空，每步 done、outputSummary 非空、completedAt 有值 |
+| 前置依赖和容量 | application/requirements/dependencies.go | 上游已审核提交；统计跨工作区 queued/running/waiting；手动、自动与继续都受容量约束 |
+| 暂停、继续和取消 | application/requirements/execution_controls.go | 暂停停止进展；继续核对会话和实际分配；取消保留审计，并回到 idea 等待确认 |
+| 陈旧轮次与重复进度 | application/requirements/progress.go；internal/runtime/requirementruntime/scheduler.go | 旧 session/turn 不得覆盖当前轮次，迟到完成不得把终态改回 running |
+| 固定快照与批准 | application/requirements/review_snapshot.go；review.go | 先准备快照，再携带相同 commitSha 和 executionRevision 审核；步骤或待送达纠偏不完整时阻塞 |
+| 提交与幂等 | application/requirements/review.go：Submit | 提交引用已批准快照；done 重复提交复用原记录，不再创建 submitted 事件 |
+| 工作区基线 | application/requirements/workspace_baseline.go | 下一项执行前核对最近已验收 tree，发现漂移时阻塞，保留差异 |
+| 持久事件顺序 | internal/adapters/requirementstore/event_order.go；event_page.go | 以全局 sequence 排序，按需求筛选后序号允许有间隔；不能以事件时间或状态等级推断严格线性顺序 |
+| 实时快照与断线恢复 | web/src/features/requirements/requirement-snapshot-stream.ts | 核对真实 SSE 快照与恢复后的状态；当前鉴权传输会将 SSE data 暴露为 message，因此 message 与 snapshot 两种入口都需保留 |
+| 阶段工作流 | application/requirements/stage_*.go；internal/runtime/requirementruntime/stage_evidence.go | 单独核对阶段运行及证据；不能用下述普通需求审计替代阶段审核 |
+
+历史样本中“取消后自动回 ready”与当前取消语义不同，应以当前实现为准。跨工作区公平轮询、指定退避参数、意图去重、业务 SLA 评分和设备通知模型属于设计参考：必须核对实际调度与业务实现后才能宣称实现或验收完成。当前调度器按工作区路径排序扫描，旧样本的公平轮询回放不足以证明它具备抗饥饿保证。
+
+## 真实验收需要保留的记录
+
+1. 执行输入：业务目标、绑定工作区、修订、前置依赖和期望执行约束；缺字段保留未知状态，阻塞事项列明责任人及补齐条件。
+2. 实际分配：Provider、accountRef、模型、能力支持的 effort/tier、sessionId、turnId，资源回退时分别保留默认配置、实际配置与原因。
+3. 工作过程：服务返回的步骤事件、真实命令输出、退出码、输入/输出摘要及失败原因；暂停和重试必须保留前后身份。
+4. Review 候选：commitSha、treeSha、基线和完整文件列表；差异范围只包含本需求及其必要依赖。截断清单要补全后审核。
+5. 审核与提交：同一 executionRevision 的 review.snapshot → review.approved → submitted，批准和提交引用同一 SHA。
+6. 幂等复核：仅对授权的验收需求重复同一提交，比较两次 commitSha、submittedAt 和 submitted 事件数量；不为复核历史记录重开已归档任务。
+7. 正向交付：记录主线提交、远端 HEAD、变更来源与验证结果，确认没有剩余独有成果后清理临时 worktree。
+
+## 只读审计工具
+
+scripts/requirements-evidence-audit.js 接收从现有服务导出的普通需求快照和原始事件页。它不连接服务、不读取凭据、不修改卡片、不生成事件。
+
+快照是 GET /v0/webui/requirements 的原始 JSON 响应，也可直接提供其中的 snapshot。事件通过 GET /v0/webui/requirements/{id}/events?view=raw&scope=all&stage=all&limit=500 导出，按需求组织为：
+
+~~~json
+{
+  "pages": [
+    {
+      "requirementId": "<真实需求 ID>",
+      "events": ["<保留服务返回的事件对象，此处仅表示结构>"],
+      "page": {
+        "view": "raw",
+        "scope": "all",
+        "stage": "all",
+        "direction": "before",
+        "order": "desc",
+        "hasMore": false
+      }
+    }
+  ]
+}
+~~~
+
+保留原始 page 对象，不要手工将 hasMore 改为 false。工具要求完整 raw/all/all 倒序首页及其 afterCursor；超过 500 条或其它筛选结果会报告 events_not_complete_raw_head。分页审计尚未覆盖，需另外完整取证。
+
+所有导出与报告保存在 .test-artifacts/ 下。示例命令中的 ID、路径须替换为实际导出对象：
+
+~~~sh
+node scripts/requirements-evidence-audit.js \
+  --snapshot .test-artifacts/<任务>/requirements-live.json \
+  --events .test-artifacts/<任务>/events-live.json \
+  --id <真实需求ID> \
+  --verify-checkpoints \
+  --output .test-artifacts/<任务>/evidence-audit.json
+~~~
+
+--id 可重复；--workspace-prefix 按路径字符串前缀筛选历史批次。--verify-checkpoints 只读核对工作区是 Git 根目录，且候选提交能解析为记录的 tree；禁用 Git 的按需远端对象下载。没有本地对象或路径已退役时明确报缺口，不访问网络恢复对象。
+
+退出码 0 表示所选记录的一致性核对通过；1 表示存在证据缺口；2 表示输入或执行错误。空筛选、需求/事件页 ID 重复均为输入错误。报告保存输入文件 SHA-256，输出字段只列需求 ID、状态和缺口，不转存账号与交付物正文。
+
+工具校验执行身份、步骤、候选文件列表、修订、批准/提交 SHA 和真实事件顺序。阶段工作流返回未覆盖缺口。它不验证业务结果或 UI，不把单次导出当作重复提交实测；repeatedSubmission 始终为 not_observed。缺少 --verify-checkpoints 时 checkpointObject 为 not_checked。
+
+## 设计参考的保留与后续采用条件
+
+| 历史成果 | 保留的有效方法 | 后续落地条件 |
+| --- | --- | --- |
+| business-01、03 | 缺少设备唯一标识、渠道、影响范围、截止时间时阻塞澄清；评分记录来源 | 明确产品业务范围，补齐输入，实测业务链路 |
+| business-02、05 | 去重保留来源与责任人；依赖图保留上游阻塞原因 | 核对当前实体模型与依赖提交门禁 |
+| business-04、18；local-09 | 工作区隔离、路径检查、固定 tree 与文件范围核对 | 使用真实绑定及 Git 对象；路径样例不能替代服务安全验收 |
+| business-06、07、09、14、15 | 全局容量、健康工作区进展、有限重试、陈旧会话围栏和并发领取单赢家 | 在实际调度器上取得过程及失败恢复证据 |
+| business-08、13；local-01、02 | 执行身份完整、暂停继续保留身份、回退可追溯 | 从真实运行上下文取值，移除旧脚本的私人账号硬编码 |
+| business-11、12；local-03、04 | 事件持久排序、断线补快照、优先级顺序可解释 | 使用服务事件，允许暂停/重试回环及全局 sequence 间隔 |
+| business-16、17、19、20；local-07、08 | 缺差异或验证时退回 Review；未完成 Todo 不放行；单独核对幂等 | 以上手册与只读审计已提炼；幂等行为仍需两次真实响应 |
+| local-05、06；batch-01..20；closure-demo | 类型与 null 区分、UTF-8 回读、哈希和文件格式检查 | 应用到实际交付物，不将演示文件和自造事件并入运行时 |
+| WSL 恢复源码 | 已合入提交 5a157bb8381f9351e9adc97fc3c45881591ce21f | 保留后续主线演进，无需再覆盖旧文件 |
+
+来源与逐目录处理结论见 docs/reports/2026-12-11-archive-forward-integration.md。历史原始文件和独立 Git 数据保存在恢复包中供追溯。

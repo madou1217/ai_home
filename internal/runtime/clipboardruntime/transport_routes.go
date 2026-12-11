@@ -20,6 +20,7 @@ import (
 type syncHTTPRoute struct {
 	kind, endpoint, managementKey string
 	checkedAt                     time.Time
+	profileID, peerNodeID         string
 }
 
 // HTTPTransportKind describes the actual endpoint carrier, independently of a
@@ -48,6 +49,9 @@ func HTTPTransportKind(endpoint string) string {
 // any clipboard content, compare its device and Fabric identity with the paired
 // peer. A configured URL or an installed daemon is not reachability evidence.
 func (s *Syncer) probeHTTPRoutes(ctx context.Context, settings clipboard.Settings, binding *FabricPeerBinding, primary, key string, paths []clipboard.TransportStatus) []clipboard.TransportStatus {
+	s.fabricMu.RLock()
+	revision := s.probeRevision
+	s.fabricMu.RUnlock()
 	routes := make(map[string]syncHTTPRoute)
 	statuses := make(map[string]clipboard.TransportStatus)
 	var mu sync.Mutex
@@ -96,7 +100,7 @@ func (s *Syncer) probeHTTPRoutes(ctx context.Context, settings clipboard.Setting
 							status.Available, status.State, status.RTTMs = true, "ready", maxInt64Sync(1, s.Clock().Sub(started).Milliseconds())
 							status.Detail = "已认证并验证为当前同步目标"
 							mu.Lock()
-							routes[kind] = syncHTTPRoute{kind, endpoint, managementKey, s.Clock()}
+							routes[kind] = syncHTTPRoute{kind: kind, endpoint: endpoint, managementKey: managementKey, checkedAt: s.Clock(), profileID: binding.ProfileID, peerNodeID: binding.PeerNodeID}
 							mu.Unlock()
 						} else {
 							status.Detail = "端点认证或目标身份校验失败"
@@ -118,7 +122,9 @@ func (s *Syncer) probeHTTPRoutes(ctx context.Context, settings clipboard.Setting
 		}
 	}
 	s.fabricMu.Lock()
-	s.httpRoutes = routes
+	if s.probeRevision == revision {
+		s.httpRoutes = routes
+	}
 	s.fabricMu.Unlock()
 	return paths
 }
@@ -128,14 +134,16 @@ func (s *Syncer) probeHTTPRoutes(ctx context.Context, settings clipboard.Setting
 // alternate route; an explicit strategy cannot silently send through another one.
 func (s *Syncer) selectHTTPRoute(primary, key, preferred string) (syncHTTPRoute, error) {
 	if preferred == "" || preferred == "auto" {
-		return syncHTTPRoute{HTTPTransportKind(primary), primary, key, s.Clock()}, nil
+		return syncHTTPRoute{kind: HTTPTransportKind(primary), endpoint: primary, managementKey: key, checkedAt: s.Clock()}, nil
 	}
 	switch preferred {
 	case "tailscale", "ssh-tunnel", "server-relay":
 		s.fabricMu.RLock()
 		route, ok := s.httpRoutes[preferred]
+		binding := s.peerBinding
+		matchesPeer := binding != nil && binding.ProfileID == route.profileID && binding.PeerNodeID == route.peerNodeID
 		s.fabricMu.RUnlock()
-		if ok && s.Clock().Sub(route.checkedAt) <= 90*time.Second {
+		if ok && matchesPeer && s.Clock().Sub(route.checkedAt) <= 90*time.Second {
 			return route, nil
 		}
 		return syncHTTPRoute{}, fmt.Errorf("clipboard_transport_unavailable: %s", preferred)
@@ -150,6 +158,7 @@ func (s *Syncer) InvalidateTransportRoutes() {
 		return
 	}
 	s.fabricMu.Lock()
+	s.probeRevision++
 	s.lastProbeAt = time.Time{}
 	s.httpRoutes = nil
 	s.fabricMu.Unlock()

@@ -515,14 +515,15 @@ type Syncer struct {
 	preferredTransport string
 	laneLimiter        *LaneLimiter
 
-	meter        *TransferMeter
-	probeMu      sync.Mutex
-	fabricMu     sync.RWMutex
-	fabric       FabricBridge
-	resolveLabel func(context.Context, string) string
-	peerBinding  *FabricPeerBinding
-	lastProbeAt  time.Time
-	httpRoutes   map[string]syncHTTPRoute
+	meter         *TransferMeter
+	probeRevision uint64
+	probeMu       sync.Mutex
+	fabricMu      sync.RWMutex
+	fabric        FabricBridge
+	resolveLabel  func(context.Context, string) string
+	peerBinding   *FabricPeerBinding
+	lastProbeAt   time.Time
+	httpRoutes    map[string]syncHTTPRoute
 }
 
 // NewSyncer constructs a Syncer with sensible defaults.

@@ -8,7 +8,7 @@
  *   1. aih-<version>-<target>.run / .exe  单文件自解压启动器（Go + 内嵌 tar.xz）
  *   2. aih-<version>-<target>.tar.gz/.zip  便携目录归档（解压即用）
  *
- * 分发包自带 Node 22 运行时（含 npm）、构建好的 WebUI 和生产依赖，
+ * 分发包自带选定的 Node 运行时（含 npm）、构建好的 WebUI 和生产依赖，
  * 目标机器不需要预装 Node。
  *
  * 用法：
@@ -31,9 +31,6 @@ const { computeWebFingerprint, readWebStamp, writeWebStamp } = require('./web-fi
 
 const REPOSITORY_ROOT = path.resolve(__dirname, '..', '..');
 const DEFAULT_OUT = path.join(REPOSITORY_ROOT, 'dist', 'release');
-// The application contract is Node 22 (see package.json engines). Do not silently
-// embed an unrelated host Node major such as Homebrew's current Node 26.
-const DEFAULT_NODE_RUNTIME_VERSION = '22.21.0';
 
 function usage() {
   console.log(`AI Home release builder
@@ -44,7 +41,7 @@ function usage() {
 选项:
   --targets <list>        host（默认）| all | darwin-arm64,darwin-x64,linux-x64,linux-arm64,win32-x64,win32-arm64
   --version <version>     包版本，默认 package.json
-  --node-version <v>      内置 Node 版本，默认项目锁定的 Node 22.21.0
+  --node-version <v>      内置 Node 版本，默认当前 Node 或 AIH_PKG_NODE_VERSION
   --node-runtime-dir <d>  直接使用指定的 Node 运行时目录（仅单目标）
   --out <dir>             输出目录，默认 dist/release
   --build-web             强制构建 WebUI（默认按源码指纹决定是否复用 web/dist）
@@ -63,7 +60,7 @@ function parseArgs(argv) {
   const options = {
     targets: 'host',
     version: '',
-    nodeVersion: normalizeVersion(process.env.AIH_PKG_NODE_VERSION || DEFAULT_NODE_RUNTIME_VERSION),
+    nodeVersion: normalizeVersion(process.env.AIH_PKG_NODE_VERSION || process.versions.node),
     out: DEFAULT_OUT,
     buildWeb: false,
     skipWebBuild: false,
@@ -115,9 +112,8 @@ function npmCommand() {
 }
 
 function runtimeNpmCommand(runtime, target) {
-  // npm must run under the same supported Node major used in the bundle. For
-  // cross-target builds the target runtime cannot execute on this host, so CI's
-  // Node 22 npm remains the correct build tool.
+  // Use the bundled runtime's npm when it can execute on this host. Cross-target
+  // builds use the host npm because the target binary cannot run here.
   if (target.platform !== process.platform || target.arch !== process.arch) return npmCommand();
   const candidate = isWindows(target)
     ? path.join(runtime.root, 'npm.cmd')

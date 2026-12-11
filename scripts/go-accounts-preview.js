@@ -44,24 +44,25 @@ function probeLoopbackPort(port, netImpl = net) {
   });
 }
 
-function assertNode22(version) {
+function assertNodeVersion(version) {
   const normalized = String(version || '').trim();
-  if (!/^v22\./.test(normalized)) {
-    throw new Error(`Go 账号 preview Web 需要 Node 22，当前为 ${normalized || '未知版本'}`);
+  const major = /^v?(\d+)\./.exec(normalized);
+  if (!major || Number(major[1]) < 22) {
+    throw new Error(`Go 账号 preview Web 需要 Node 22 或更新版本，当前为 ${normalized || '未知版本'}`);
   }
   return normalized;
 }
 
-function probeNode22(spawnSyncImpl = spawnSync) {
+function probeNodeVersion(spawnSyncImpl = spawnSync) {
   const result = spawnSyncImpl('node', ['--version'], {
     encoding: 'utf8',
     shell: false,
     windowsHide: true,
   });
   if (result?.error || result?.status !== 0) {
-    throw new Error('Go 账号 preview Web 无法探测 Node 22');
+    throw new Error('Go 账号 preview Web 无法探测 Node 版本');
   }
-  return assertNode22(result.stdout);
+  return assertNodeVersion(result.stdout);
 }
 
 function formatPreviewHelp(previewHome = path.join(os.tmpdir(), PREVIEW_HOME_NAME)) {
@@ -73,7 +74,7 @@ function formatPreviewHelp(previewHome = path.join(os.tmpdir(), PREVIEW_HOME_NAM
     '  2. npm run go-preview:web     # Preview UI: http://127.0.0.1:19528/ui/accounts',
     '  3. npm run go-cli:preview -- account list',
     '',
-    'Preview Web 强制使用 PATH 中的 Node 22，避免 Homebrew npm 误带 Node 24/26。',
+    'Preview Web 使用 PATH 中的 Node，支持 Node 22 或更新版本。',
     `隔离 AIH_HOME_DIR: ${previewHome}`,
     '验收不得直接运行 `go run ./cmd/aih-server`，该入口仍保留正式默认端口。',
   ].join('\n');
@@ -150,12 +151,12 @@ function createPreviewInvocation(mode, argumentsList = [], dependencies = {}) {
 async function runPreview(mode, argumentsList = [], dependencies = {}) {
   const invocation = createPreviewInvocation(mode, argumentsList, dependencies);
   const fsImpl = dependencies.fs || fs;
-  const nodeVersionProbe = dependencies.nodeVersionProbe || probeNode22;
+  const nodeVersionProbe = dependencies.nodeVersionProbe || probeNodeVersion;
   const portProbe = dependencies.portProbe || probeLoopbackPort;
   const spawnSyncImpl = dependencies.spawnSync || spawnSync;
   if (mode === 'server') await portProbe(PREVIEW_SERVER_PORT);
   if (mode === 'web') {
-    assertNode22(nodeVersionProbe());
+    assertNodeVersion(nodeVersionProbe());
     await portProbe(PREVIEW_WEB_PORT);
   }
   fsImpl.mkdirSync(invocation.previewHome, { recursive: true, mode: 0o700 });
@@ -190,11 +191,13 @@ if (require.main === module) void main();
 module.exports = {
   PREVIEW_SERVER_PORT,
   PREVIEW_WEB_PORT,
-  assertNode22,
+  assertNodeVersion,
+  assertNode22: assertNodeVersion,
   assertPreviewHome,
   createPreviewInvocation,
   formatPreviewHelp,
   probeLoopbackPort,
-  probeNode22,
+  probeNodeVersion,
+  probeNode22: probeNodeVersion,
   runPreview,
 };

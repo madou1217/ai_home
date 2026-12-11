@@ -174,7 +174,7 @@ aih proxy regions --all                             # 2 字国家码 / 3 字城�
 
 ### 安装包（推荐，无需预装 Node）
 
-每个平台一个文件，内置 Node 22、npm、生产依赖和构建好的 WebUI：
+每个平台一个文件，内置构建时选定的 Node 运行时、npm、生产依赖和构建好的 WebUI：
 
 | 平台 | 单文件 |
 |---|---|
@@ -199,7 +199,7 @@ macOS / Linux 建议安装 `tmux`；Windows 会自动使用 `psmux` 或 MSYS2 / 
 
 ### 从源码
 
-需要 Node.js 22。
+需要 Node.js 22 或更新版本，并提供内置 `node:sqlite`。
 
 ```bash
 cd ai_home
@@ -692,7 +692,7 @@ bash / zsh 的验证使用隔离 HOME；PowerShell 与 cmd 为真机 profile 实
 
 ## 开发
 
-环境：Go 1.26+、Node 22（`package.json` 约束 `>=22 <23`）。
+环境：Go 1.26+、Node.js 22 或更新版本，并提供内置 `node:sqlite`。
 
 测试：
 

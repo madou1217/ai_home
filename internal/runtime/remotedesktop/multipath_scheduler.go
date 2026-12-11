@@ -141,9 +141,10 @@ func (m *multipathScheduler) BroadcastMode(ctx context.Context, mode MultipathMo
 	}
 }
 
-// rankedLanes returns all non-closed lanes sorted by (health tier, EWMA RTT).
+// rankedLanes orders live lanes by health, automatic UDP preference, then RTT.
 func (m *multipathScheduler) rankedLanes() []transportLane {
 	m.mu.RLock()
+	mode := m.mode
 	out := make([]transportLane, 0, len(m.lanes))
 	for _, l := range m.lanes {
 		if l.Context().Err() == nil {
@@ -157,6 +158,15 @@ func (m *multipathScheduler) rankedLanes() []transportLane {
 		sj := laneHealthRank(out[j].Metrics().stateStr())
 		if si != sj {
 			return si < sj
+		}
+		// Automatic mode keeps healthy physical UDP ahead of stream transports.
+		// A slightly faster TCP probe must not move video into a reliable queue.
+		if mode == MultipathModeAuto && si == 0 {
+			directI := out[i].Family() == "direct-udp"
+			directJ := out[j].Family() == "direct-udp"
+			if directI != directJ {
+				return directI
+			}
 		}
 		// Keep SSH-tunnel standby strictly behind true Zero-SSH lanes (QUIC P2P & BGP Relay)
 		// whenever any Zero-SSH lane is healthy, avoiding TCP-over-TCP SSH congestion.
@@ -237,6 +247,20 @@ func (m *multipathScheduler) SendUDP(targetPort, clientPort uint16, payload []by
 	}
 	seq := m.msgSeq.Add(1)
 	mode := m.Mode()
+	if mode == MultipathModeAuto {
+		// Keep media on one healthy path. Mixing UDP video with TCP/relay
+		// queues creates reordering and duplicates on the same uplink.
+		// Standby paths remain connected and take over on send failure.
+		var lastErr error
+		for _, lane := range lanes {
+			if sent, err := lane.SendUDP(targetPort, clientPort, seq, payload); err == nil {
+				return sent, nil
+			} else {
+				lastErr = err
+			}
+		}
+		return 0, lastErr
+	}
 	primary := lanes[0]
 	bestRTT := primary.Metrics().ewmaRTTMs.Load()
 	if bestRTT < 1 {
@@ -460,7 +484,6 @@ func (m *multipathScheduler) Snapshots() (lanes []LaneSnapshot, primaryPath, pri
 	for idx, l := range ranked {
 		met := l.Metrics()
 		st := met.stateStr()
-		rtt := met.ewmaRTTMs.Load()
 		role := "standby"
 		if st != "healthy" {
 			role = "degraded"
@@ -468,7 +491,7 @@ func (m *multipathScheduler) Snapshots() (lanes []LaneSnapshot, primaryPath, pri
 			role = "standby"
 		} else if idx == 0 {
 			role = "primary"
-		} else if mode == MultipathModeAggregate || mode == MultipathModeRedundant || (bestRTT > 0 && rtt <= max64(bestRTT*2+25, bestRTT+40)) {
+		} else if mode == MultipathModeAggregate || mode == MultipathModeRedundant {
 			role = "bonding"
 		}
 		snap := LaneSnapshot{
@@ -479,7 +502,7 @@ func (m *multipathScheduler) Snapshots() (lanes []LaneSnapshot, primaryPath, pri
 			RemoteAddr:    l.RemoteAddr(),
 			State:         st,
 			Role:          role,
-			RTTMs:         rtt,
+			RTTMs:         met.ewmaRTTMs.Load(),
 			JitterMs:      met.jitterMs.Load(),
 			TxBytes:       met.txBytes.Load(),
 			RxBytes:       met.rxBytes.Load(),

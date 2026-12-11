@@ -18,6 +18,7 @@ type tailscalePeer struct {
 	ID           string
 	Online       bool
 	TailscaleIPs []string
+	DNSName      string
 	CurAddr      string
 	Relay        string
 	Active       bool

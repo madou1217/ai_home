@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,11 +18,11 @@ import (
 	"github.com/madou1217/ai_home/core/network"
 )
 
-// IsTailscaleHost recognizes literal overlay addresses only. DNS names must
-// keep using the normal resolver; they cannot select a local daemon stream.
+// IsTailscaleHost recognizes overlay literals and MagicDNS names. A name is
+// accepted for dialing only when it exactly matches an online local peer.
 func IsTailscaleHost(host string) bool {
 	ip, err := netip.ParseAddr(host)
-	return err == nil && IsTailscaleIP(ip.Unmap())
+	return err == nil && IsTailscaleIP(ip.Unmap()) || strings.HasSuffix(strings.ToLower(strings.TrimSuffix(host, ".")), ".ts.net")
 }
 
 type tailscaleTCPDialer struct {
@@ -91,30 +92,51 @@ func (d *tailscaleTCPDialer) dial(ctx context.Context, netName, address string) 
 	if netName != "tcp" && netName != "tcp4" && netName != "tcp6" {
 		return nil, network.ErrPath
 	}
-	endpoint, err := netip.ParseAddrPort(address)
-	if err != nil || endpoint.Port() == 0 || !IsTailscaleIP(endpoint.Addr().Unmap()) {
+	host, port := "", ""
+	host, port, err := net.SplitHostPort(address)
+	if err != nil || !IsTailscaleHost(host) {
 		return nil, network.ErrPath
 	}
+	portNumber, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || portNumber == 0 {
+		return nil, network.ErrPath
+	}
+	ip, literalErr := netip.ParseAddr(host)
+	if literalErr == nil {
+		ip = ip.Unmap()
+	}
+	canonicalHost := strings.ToLower(strings.TrimSuffix(host, "."))
 	binary, socket, status, err := d.localStatus(ctx)
 	if err != nil {
 		return nil, err
 	}
 	matches := 0
+	var selected netip.Addr
 	for _, peer := range status.Peer {
 		if !peer.Online {
 			continue
 		}
+		if literalErr != nil && canonicalHost != strings.ToLower(strings.TrimSuffix(peer.DNSName, ".")) {
+			continue
+		}
 		for _, raw := range peer.TailscaleIPs {
-			ip, e := netip.ParseAddr(raw)
-			if e == nil && ip.Unmap() == endpoint.Addr().Unmap() {
-				matches++
+			candidate, e := netip.ParseAddr(raw)
+			if e != nil || !IsTailscaleIP(candidate.Unmap()) {
+				continue
 			}
+			if literalErr == nil && candidate.Unmap() != ip {
+				continue
+			}
+			selected = candidate.Unmap()
+			matches++
+			break
 		}
 	}
 	if matches != 1 {
 		return nil, network.ErrIdentity
 	}
-	host, port := endpointParts(endpoint)
+	endpoint := netip.AddrPortFrom(selected, uint16(portNumber))
+	host, port = endpointParts(endpoint)
 	// Keep the process stream for the connection lifetime. The caller owns
 	// deadlines and Close; the HTTP dial context expires before response reads.
 	return startStream(ctx, binary, endpoint.String(), "--socket", socket, "nc", host, port)
@@ -139,7 +161,7 @@ func (t *tailscaleHTTPTransport) CloseIdleConnections() {
 }
 
 // NewTailscaleHTTPClient supports the AIH-managed userspace daemon and the
-// official system daemon. Literal Tailnet targets use only that daemon and
+// official system daemon. Tailnet targets use only that daemon and
 // an online peer from its current map. No proxy or ordinary TCP fallback can
 // receive their management credentials. Other targets retain normal HTTP.
 func NewTailscaleHTTPClient(home string, timeout time.Duration) *http.Client {

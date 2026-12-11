@@ -19,10 +19,10 @@ const AppInstallCapability = "app.install"
 
 const (
 	appInstallDescribeTimeout  = 10 * time.Second
-	appInstallStatusTimeout    = 5 * time.Second
+	appInstallStatusTimeout    = 12 * time.Second
 	appInstallInstallTimeout   = 30 * time.Minute
 	appInstallUninstallTimeout = 5 * time.Minute
-	appInstallOpenTimeout      = 30 * time.Second
+	appInstallOpenTimeout      = 60 * time.Second
 	appInstallDefaultTimeout   = 10 * time.Second
 	appInstallStatusTTL        = 30 * time.Second
 

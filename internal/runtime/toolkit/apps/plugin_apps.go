@@ -53,7 +53,7 @@ func (m *Manager) pluginAppViews(opts Options, existing []AppView) []AppView {
 			continue
 		}
 		seen[app.AppID] = true
-		status := statuses[app.AppID]
+		status, statusKnown := statuses[app.AppID]
 		displayPath := pluginAppDisplayPath(status.Executable)
 		binaryName := strings.TrimSpace(app.Name)
 		if displayPath != "" {
@@ -66,6 +66,15 @@ func (m *Manager) pluginAppViews(opts Options, existing []AppView) []AppView {
 				version = "未探测到"
 			}
 		}
+		hostLaunchLabel := ""
+		if app.Capabilities.Open && !app.Capabilities.AccountScope {
+			hostLaunchLabel = "通过插件打开"
+		}
+		availabilityError := ""
+		if !statusKnown {
+			version = "待确认"
+			availabilityError = "插件尚未返回应用状态，请重新探测；当前不能认定为未安装"
+		}
 		views = append(views, AppView{
 			ID:                 app.AppID,
 			Name:               app.Name,
@@ -77,6 +86,7 @@ func (m *Manager) pluginAppViews(opts Options, existing []AppView) []AppView {
 			BinaryName:         binaryName,
 			CLIPath:            displayPath,
 			Installed:          status.Installed,
+			AvailabilityError:  availabilityError,
 			Version:            version,
 			DefaultModel:       "-",
 			SupportedModels:    []string{},
@@ -89,6 +99,7 @@ func (m *Manager) pluginAppViews(opts Options, existing []AppView) []AppView {
 			InstallMethodLabel: methodLabel("plugin"),
 			Source:             "plugin",
 			PluginID:           app.PluginID,
+			HostLaunchLabel:    hostLaunchLabel,
 		})
 	}
 	return views

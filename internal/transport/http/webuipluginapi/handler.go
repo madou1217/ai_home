@@ -219,7 +219,7 @@ func (h *Handler) handleNetworkConnectors(response http.ResponseWriter, request 
 		writePluginErrorJSON(response, http.StatusServiceUnavailable, "plugin_runtime_unavailable", "Go 插件宿主未装配")
 		return
 	}
-	connectors, err := h.hostService.ListNetworkConnectors(request.Context())
+	connectors, err := h.hostService.ListNetworkConnectorsFor(request.Context(), request.URL.Query()["contributionId"])
 	if err != nil {
 		writeNetworkConnectorDomainError(response, err)
 		return

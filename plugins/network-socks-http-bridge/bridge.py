@@ -20,8 +20,11 @@ import sys
 import threading
 import time
 import urllib.parse
+from pathlib import Path
 
-VERSION = "1.0.0"
+STATE_DIR = Path(os.environ.get("AIH_PLUGIN_STATE_DIR", Path.home() / ".ai_home" / "plugin-state" / "network.socks-http-bridge"))
+
+VERSION = "1.1.2"
 DEFAULTS = {
     "socksUrl": "",
     "socksUrlFile": "",
@@ -303,12 +306,12 @@ class Bridge:
         self.upstream_source = ""
 
     def state_path(self):
-        os.makedirs("state", exist_ok=True)
-        return os.path.join("state", "config-" + sanitize_instance(self.instance_id) + ".json")
+        STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+        return str(STATE_DIR / ("config-" + sanitize_instance(self.instance_id) + ".json"))
 
     def host_config_path(self):
-        os.makedirs("state", exist_ok=True)
-        return os.path.join("state", "host-" + sanitize_instance(self.instance_id) + ".json")
+        STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+        return str(STATE_DIR / ("host-" + sanitize_instance(self.instance_id) + ".json"))
 
     def load_json(self, path):
         if not os.path.exists(path):

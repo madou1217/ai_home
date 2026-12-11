@@ -18,7 +18,7 @@ import {
 } from './managed-app-presentation';
 import './ManagedAppAccountActions.css';
 
-export type ManagedAppLaunchTarget = Pick<ManagedAppItem, 'id' | 'name' | 'provider' | 'type' | 'hostLaunchLabel'>;
+export type ManagedAppLaunchTarget = Pick<ManagedAppItem, 'id' | 'name' | 'provider' | 'type' | 'hostLaunchLabel' | 'source'>;
 
 interface Props {
   app: ManagedAppLaunchTarget;
@@ -52,7 +52,8 @@ export default function ManagedAppAccountActions({
   const providerAccounts = sortManagedAppAccounts(accounts, app.provider);
   const defaultAccount = providerAccounts.find((account) => account.isDefault && account.configured);
   const hasRunningAccount = providerAccounts.some((account) => accountIsRunning(account, runningPids));
-  const hostLaunchLabel = kind === 'desktop' ? app.hostLaunchLabel : '';
+  const hostLaunchLabel = app.hostLaunchLabel || '';
+  const pluginLaunch = app.source === 'plugin' && Boolean(hostLaunchLabel);
 
   const runAction = (
     event: MouseEvent<HTMLElement>,
@@ -152,7 +153,7 @@ export default function ManagedAppAccountActions({
     }
   };
 
-  if (hostLaunchLabel && providerAccounts.length === 0) return (
+  if (hostLaunchLabel && (pluginLaunch || providerAccounts.length === 0)) return (
     <Tooltip title={hostLaunchLabel}>
       <Button
         size="small"

@@ -3463,15 +3463,17 @@ export const toolkitAPI = {
     return requestAihPluginMutation('/v1/management/plugins/install-upload', await file.arrayBuffer(), 'application/octet-stream',
       requireSigned ? { 'X-Aih-Require-Signed': 'true' } : {});
   },
-  getNetworkConnectors: async (): Promise<import('@/types').NetworkConnectorView[]> => {
-    const response = await api.get<{ ok: boolean; connectors: import('@/types').NetworkConnectorView[] }>('/webui/plugins/network-connectors');
+  getNetworkConnectors: async (contributionIds?: string[]): Promise<import('@/types').NetworkConnectorView[]> => {
+    const params = new URLSearchParams();
+    contributionIds?.forEach(id => params.append('contributionId', id));
+    const response = await api.get<{ ok: boolean; connectors: import('@/types').NetworkConnectorView[] }>('/webui/plugins/network-connectors', { params });
     return Array.isArray(response.data?.connectors) ? response.data.connectors : [];
   },
   operateNetworkConnector: async (connectorId: string, action: string, input: unknown = {}, confirmed = false): Promise<import('@/types').NetworkConnectorOperationResult> => {
     const response = await api.post<import('@/types').NetworkConnectorOperationResult>(
       `/webui/plugins/network-connectors/${encodeURIComponent(connectorId)}`,
       { action, input, confirmed },
-      { timeout: ['install', 'uninstall'].includes(action) ? 610000 : ['enable', 'disable', 'autostart-enable', 'autostart-disable', 'daemon-start', 'daemon-stop'].includes(action) ? 250000 : 15000 }
+      { timeout: ['install', 'uninstall'].includes(action) ? 610000 : ['enable', 'disable', 'restart', 'autostart-enable', 'autostart-disable', 'daemon-start', 'daemon-stop', 'verify-handshake'].includes(action) ? 250000 : 15000 }
     );
     return response.data;
   },

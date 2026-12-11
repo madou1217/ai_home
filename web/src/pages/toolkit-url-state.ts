@@ -16,6 +16,7 @@ const RETIRED_PANEL_ALIASES: Readonly<Record<string, string>> = Object.freeze({
   'cli-upgrade': 'apps',
   // AIH 能力插件已并入「插件与资源」的同类资源页。
   'aih-plugins': 'native-resources',
+  'plugins': 'native-resources',
   'remote-desktop': 'native-resources'
 });
 

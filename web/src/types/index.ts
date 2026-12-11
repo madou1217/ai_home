@@ -2221,6 +2221,8 @@ export interface ManagedAppInstallSource {
 
 export interface ManagedAppItem {
   id: string;
+  source?: string;
+  pluginId?: string;
   name: string;
   provider: string;
   /** 宿主客户端身份；IDE 场景与 Provider 身份分开，便于一个宿主承载多个 Provider。 */

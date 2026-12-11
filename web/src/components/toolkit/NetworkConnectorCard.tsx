@@ -1,4 +1,4 @@
-import { Input, Popconfirm, Space, Tag, Typography } from 'antd';
+import { Input, InputNumber, Popconfirm, Select, Space, Tag, Typography } from 'antd';
 import {
   ApiOutlined,
   DeleteOutlined,
@@ -29,7 +29,7 @@ export const CONNECTIVITY_LABELS: Record<NetworkConnectorConnectivityMode, strin
   'outbound-tunnel': '出站隧道',
   'wireguard-tunnel': 'WireGuard 隧道',
   unavailable: '不可用',
-  unknown: '已连接 · 路径未知'
+  unknown: '连通性待验证'
 };
 
 const INPUT_OPERATIONS = new Set(['configure', 'connect', 'login', 'authenticate', 'auth']);
@@ -37,10 +37,29 @@ const CONFIRM_OPERATIONS = new Set(['install', 'uninstall', 'enable', 'disable',
 
 export interface ConnectorConfigField {
   key: string;
+  label: string;
+  type: string;
+  options?: string[];
+  minimum?: number;
+  maximum?: number;
   description?: string;
   secret: boolean;
   proxy: boolean;
 }
+
+const CONNECTOR_FIELD_LABELS: Record<string, string> = {
+  interfaceName: '接口名称', address: '隧道地址', privateKey: '本机私钥', peerPublicKey: '对端公钥',
+  presharedKey: '预共享密钥', endpoint: '对端地址与端口', allowedIPs: '允许的对端网段',
+  listenPort: '本机监听端口', persistentKeepalive: '保活间隔（秒）', dns: 'DNS', transport: '底层传输方式',
+  proxyUrl: '下载与连接代理', authKey: '认证密钥', token: '隧道令牌', tunnelToken: '隧道令牌',
+  tunnelName: '隧道名称', tunnelId: '隧道标识', hostname: '访问域名', url: '本地服务地址',
+  sshHost: 'SSH 主机', sshPort: 'SSH 端口', sshUser: 'SSH 用户', sshIdentityFile: 'SSH 私钥路径',
+  sshPeerUdp: 'SSH 对端 UDP 地址', sshRemoteCommand: 'SSH 远端执行入口',
+  localUdpPort: '本机 UDP 中继端口', remoteUdpPort: '远端 UDP 中继端口',
+  credentialsFile: '凭据文件路径', dnsResolverAddrs: 'DNS 解析地址', edgeAddresses: '边缘节点地址',
+  edgeIPVersion: '边缘 IP 版本', protocol: '边缘连接协议', quickTunnel: '免账号临时隧道',
+  serviceUrl: '本地回源地址', socketPath: '守护进程套接字路径'
+};
 
 export function connectorActionLabel(operation: NetworkConnectorOperation) {
   return operation.label || operation.id;
@@ -79,6 +98,11 @@ export function connectorConfigFields(view: NetworkConnectorView): ConnectorConf
       const proxy = (value as { 'x-aih-proxy'?: unknown })['x-aih-proxy'];
       return {
         key,
+        label: typeof (value as { title?: unknown }).title === 'string' ? String((value as { title: string }).title) : CONNECTOR_FIELD_LABELS[key] || key,
+        type: String((value as { type?: unknown }).type || 'string'),
+        options: Array.isArray((value as { enum?: unknown }).enum) ? (value as { enum: unknown[] }).enum.map(String) : undefined,
+        minimum: typeof (value as { minimum?: unknown }).minimum === 'number' ? (value as { minimum: number }).minimum : undefined,
+        maximum: typeof (value as { maximum?: unknown }).maximum === 'number' ? (value as { maximum: number }).maximum : undefined,
         description: typeof description === 'string' ? description : undefined,
         secret: secretFields.has(key),
         proxy: proxy === true
@@ -99,9 +123,11 @@ function operationDisabled(
     case 'uninstall':
       return !status.installed;
     case 'enable':
-      return !status.installed || status.enabled;
+      return !status.installed || (status.enabled && status.running);
+    case 'restart':
+      return !status.installed || !status.running;
     case 'disable':
-      return !status.installed || !status.enabled;
+      return !status.installed || (!status.enabled && !status.running);
     case 'configure':
       return false;
     case 'connect':
@@ -145,13 +171,14 @@ function resolveConnectionBadge(
   result: NetworkConnectorOperationResult | undefined
 ) {
   if (activeOperation) {
-    return <SettingStatusTag status="saving" label="连接中" detail={`正在${connectorActionLabel(activeOperation)}`} compact />;
+    return <SettingStatusTag status="saving" label="操作中" detail={`正在${connectorActionLabel(activeOperation)}`} compact />;
   }
-  if (view.error || (result && !result.ok) || view.status?.connectivity?.mode === 'unavailable') {
+  if (view.error || (result && !result.ok)) {
     return <SettingStatusTag status="error" label="连接失败" detail={view.error || result?.message} compact />;
   }
   if (view.status?.running) {
-    return <SettingStatusTag status="saved" label="已连接" detail={view.status.state} compact />;
+    const verified = view.status.connectivity?.confidence === 'verified' && !['unknown', 'unavailable'].includes(view.status.connectivity.mode);
+    return <SettingStatusTag status={verified ? 'saved' : 'unset'} label={verified ? '连接已验证' : '运行中 · 待验证'} detail={view.status.state} compact />;
   }
   if (!view.status) {
     return <SettingStatusTag status="unset" label="未设定" compact />;
@@ -266,7 +293,7 @@ export default function NetworkConnectorCard({
 
               {activeOperation ? (
                 <InlineNote tone="info">
-                  正在{connectorActionLabel(activeOperation)}（安装/卸载可能耗时数分钟），已用 {busyElapsedSeconds}s
+                  正在{connectorActionLabel(activeOperation)}{['install', 'uninstall'].includes(activeOperation.id) ? '（可能耗时数分钟）' : ''}，已用 {busyElapsedSeconds}s
                 </InlineNote>
               ) : null}
 
@@ -338,14 +365,14 @@ export default function NetworkConnectorCard({
         {fields.length ? (
           <SettingRow
             title="连接器参数"
-            description="敏感字段仅提交给插件，不在状态列表回显。"
+            description="填写要修改的参数后点击配置；留空保留插件已保存的值。敏感值提交成功后会清空输入框。"
             layout="stacked"
             control={(
               <div className="toolkit-connector-field-grid">
                 {fields.map((field) => (
                   <div className="toolkit-connector-field" key={field.key}>
                     <div className="toolkit-connector-field-label">
-                      <span className="toolkit-connector-field-name">{field.key}</span>
+                      <span className="toolkit-connector-field-name">{field.label}</span>
                       {field.proxy ? (
                         <Button
                           size="small"
@@ -360,14 +387,39 @@ export default function NetworkConnectorCard({
                     {field.description ? (
                       <span className="toolkit-connector-field-desc">{field.description}</span>
                     ) : null}
-                    {field.secret ? (
+                    {field.options?.length || field.type === 'boolean' ? (
+                      <Select
+                        aria-label={field.label}
+                        placeholder="留空保留已保存的值"
+                        allowClear
+                        style={{ width: '100%' }}
+                        value={configValues[field.key] || undefined}
+                        options={(field.options || ['true', 'false']).map(value => ({ value, label: field.type === 'boolean' ? (value === 'true' ? '启用' : '停用') : value }))}
+                        onChange={value => onConfigValueChange(connector.id, field.key, value || '')}
+                      />
+                    ) : field.type === 'integer' || field.type === 'number' ? (
+                      <InputNumber
+                        aria-label={field.label}
+                        placeholder="留空保留已保存的值"
+                        style={{ width: '100%' }}
+                        value={configValues[field.key] ? Number(configValues[field.key]) : undefined}
+                        min={field.minimum}
+                        max={field.maximum}
+                        precision={field.type === 'integer' ? 0 : undefined}
+                        onChange={value => onConfigValueChange(connector.id, field.key, value === null ? '' : String(value))}
+                      />
+                    ) : field.secret ? (
                       <Input.Password
-                        placeholder="输入敏感值"
+                        placeholder="留空保留已保存的值"
+                        aria-label={field.label}
+                        autoComplete="new-password"
                         value={configValues[field.key] || ''}
                         onChange={(event) => onConfigValueChange(connector.id, field.key, event.target.value)}
                       />
                     ) : (
                       <Input
+                        aria-label={field.label}
+                        placeholder="留空保留已保存的值"
                         value={configValues[field.key] || ''}
                         onChange={(event) => onConfigValueChange(connector.id, field.key, event.target.value)}
                       />

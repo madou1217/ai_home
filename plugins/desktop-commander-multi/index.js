@@ -11,6 +11,7 @@
 // 链回宿主 HOME；包与 caches 全局共享。所有调度入口只有 plugin 本身。
 
 const fsp = require('node:fs/promises');
+const { createRuntimeHandler } = require('./lib/runtime-instances');
 const path = require('node:path');
 const {
   CONTRIBUTION_ID,
@@ -490,9 +491,18 @@ async function handle(value, config) {
   return failure(action, 'unknown_action', `未知 action: ${action}`);
 }
 
+const handleRuntime = createRuntimeHandler(handle);
+
 module.exports = {
   apply(ctx, config) {
     const settings = config && typeof config === 'object' ? config : {};
+    ctx.aih.register('aih.desktop-commander.remote.instances', async (value) => {
+      try {
+        return await handleRuntime(value && typeof value === 'object' ? value : {}, settings);
+      } catch (error) {
+        return { ok: false, changed: false, message: error && error.message ? error.message : '实例操作失败' };
+      }
+    });
     ctx.aih.register(CONTRIBUTION_ID, async (value) => {
       const input = value && typeof value === 'object' ? value : {};
       try {

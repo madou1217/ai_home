@@ -36,7 +36,7 @@ func networkConnectorTimeoutForAction(action string) time.Duration {
 	switch strings.ToLower(strings.TrimSpace(action)) {
 	case "install", "uninstall":
 		return installNetworkConnectorTimeout
-	case "enable", "disable", "autostart-enable", "autostart-disable", "daemon-start", "daemon-stop":
+	case "enable", "disable", "restart", "autostart-enable", "autostart-disable", "daemon-start", "daemon-stop", "verify-handshake":
 		return lifecycleConnectorTimeout
 	default:
 		return defaultNetworkConnectorTimeout
@@ -152,6 +152,12 @@ type NetworkConnectorOperationResult struct {
 // ListNetworkConnectors 返回当前激活代次中所有 network.connector 贡献项。
 // 连接器描述/状态来自插件；核心不包含厂商枚举。
 func (s *Service) ListNetworkConnectors(ctx context.Context) ([]NetworkConnectorView, error) {
+	return s.ListNetworkConnectorsFor(ctx, nil)
+}
+
+// ListNetworkConnectorsFor probes only the selected contributions. A slow or
+// unavailable sibling plugin must not block the selected plugin's workspace.
+func (s *Service) ListNetworkConnectorsFor(ctx context.Context, contributions []string) ([]NetworkConnectorView, error) {
 	if s == nil || s.runtime == nil {
 		return nil, pluginerr.New(CodeRuntimeUnavailable, "插件运行时不可用")
 	}
@@ -165,9 +171,16 @@ func (s *Service) ListNetworkConnectors(ctx context.Context) ([]NetworkConnector
 	if len(chain) > maxNetworkConnectorItems {
 		chain = chain[:maxNetworkConnectorItems]
 	}
+	allowed := make(map[string]bool, len(contributions))
+	for _, id := range contributions {
+		allowed[strings.TrimSpace(id)] = true
+	}
 	views := make([]NetworkConnectorView, 0, len(chain))
 	seen := make(map[string]struct{}, len(chain))
 	for _, item := range chain {
+		if len(allowed) > 0 && !allowed[item.ID] {
+			continue
+		}
 		connector, status, err := s.describeNetworkConnector(ctx, lease.Generation, item)
 		if err != nil {
 			views = append(views, NetworkConnectorView{
@@ -219,20 +232,27 @@ func (s *Service) operateNetworkConnector(ctx context.Context, connectorID, acti
 		owner      *appplugins.Contribution
 		descriptor NetworkConnector
 	)
-	for _, item := range lease.Snapshot.Projection.ByCapability(NetworkConnectorCapability) {
+	chain := lease.Snapshot.Projection.ByCapability(NetworkConnectorCapability)
+	for _, item := range chain {
 		if id == item.ID || id == item.InstanceID {
 			itemCopy := item
 			owner = &itemCopy
 			break
 		}
-		candidate, _, err := s.describeNetworkConnector(ctx, lease.Generation, item)
-		if err != nil || candidate.ID != id {
-			continue
+	}
+	// Human-facing connector IDs are resolved only for legacy callers. The
+	// plugin workspace supplies a contribution ID, so no sibling RPC is needed.
+	if owner == nil {
+		for _, item := range chain {
+			candidate, _, err := s.describeNetworkConnector(ctx, lease.Generation, item)
+			if err != nil || candidate.ID != id {
+				continue
+			}
+			itemCopy := item
+			owner = &itemCopy
+			descriptor = candidate
+			break
 		}
-		itemCopy := item
-		owner = &itemCopy
-		descriptor = candidate
-		break
 	}
 	if owner == nil {
 		return NetworkConnectorOperationResult{}, pluginerr.New("network_connector_unknown", "未知网络连接器："+id)

@@ -45,6 +45,10 @@ func (s *Service) RuntimeInstanceConfig(ctx context.Context, pluginID, instanceI
 	}
 	version := ""
 	if instance != nil {
+		if stringField(instance, "pluginId") != pluginID {
+			return RuntimeInstanceConfig{}, pluginerr.New("app_instance_contribution_unknown", "配置实例不属于当前插件")
+		}
+		instanceID = stringField(instance, "instanceId")
 		version = stringField(instance, "version")
 	}
 	target, err := selectInstalledMap(doc.installedMaps, pluginID, version)

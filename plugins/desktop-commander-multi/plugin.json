@@ -3,7 +3,7 @@
   "kind": "capability",
   "protocolVersion": 1,
   "pluginId": "aih.desktop-commander.remote",
-  "version": "1.0.4",
+  "version": "1.0.6",
   "engines": {
     "aih": ">=1.0.0",
     "node": ">=22"
@@ -117,6 +117,12 @@
     {
       "id": "aih.desktop-commander.remote.command",
       "capability": "command",
+      "version": 1,
+      "failurePolicy": "deny"
+    },
+    {
+      "id": "aih.desktop-commander.remote.instances",
+      "capability": "app.instances",
       "version": 1,
       "failurePolicy": "deny"
     }

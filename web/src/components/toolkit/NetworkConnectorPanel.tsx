@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { message } from 'antd';
 import { ApiOutlined, ReloadOutlined } from '@ant-design/icons';
 import HudStateView from '@/components/hud/HudStateView';
@@ -20,12 +20,16 @@ import NetworkConnectorCard, {
 import ToolkitEmptyState from './ToolkitEmptyState';
 import ToolkitPanelHeader from './ToolkitPanelHeader';
 import FabricTopologyPanel from './FabricTopologyPanel';
+import { toolkitRequestError } from './request-error';
 
 function resultText(result: NetworkConnectorOperationResult) {
   return result.ok ? (result.message || '操作已完成') : (result.message || '操作失败');
 }
 
-export default function NetworkConnectorPanel() {
+export default function NetworkConnectorPanel({ embedded = false, contributionIds }: { embedded?: boolean; contributionIds?: string[] }) {
+  const scope = contributionIds ? [...new Set(contributionIds)].sort().join('|') : null;
+  const requestRevision = useRef(0);
+  const operationLock = useRef(false);
   const [connectors, setConnectors] = useState<NetworkConnectorView[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -38,20 +42,25 @@ export default function NetworkConnectorPanel() {
   const [proxyBusy, setProxyBusy] = useState('');
 
   const load = useCallback(async () => {
+    const revision = ++requestRevision.current;
     setLoading(true);
     setLoadError('');
     try {
-      setConnectors(await toolkitAPI.getNetworkConnectors());
+      const views = await toolkitAPI.getNetworkConnectors(scope === null ? undefined : scope.split('|').filter(Boolean));
+      if (revision !== requestRevision.current) return;
+      const allowed = scope === null ? null : new Set(scope.split('|'));
+      setConnectors(allowed ? views.filter(view => allowed.has(view.connector.contributionId)) : views);
     } catch (error) {
-      const detail = error instanceof Error ? error.message : '网络连接器状态读取失败';
+      if (revision !== requestRevision.current) return;
+      const detail = toolkitRequestError(error, '网络连接器状态读取失败');
       setLoadError(detail);
       message.error(detail);
     } finally {
-      setLoading(false);
+      if (revision === requestRevision.current) setLoading(false);
     }
-  }, []);
+  }, [scope]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); return () => { requestRevision.current++; }; }, [load]);
 
   const focusConnector = (connectorId: string) => {
     const target = document.getElementById(`connector-${connectorId}`);
@@ -80,6 +89,8 @@ export default function NetworkConnectorPanel() {
   }, [busy]);
 
   const operate = async (view: NetworkConnectorView, operation: NetworkConnectorOperation, confirmed = false) => {
+    if (operationLock.current) return;
+    operationLock.current = true;
     const key = `${view.connector.contributionId}:${operation.id}`;
     const connectorId = view.connector.id;
     setBusy(key);
@@ -89,10 +100,12 @@ export default function NetworkConnectorPanel() {
       let input: unknown = {};
       if (operation.id === 'configure' && fields.length) {
         const values = configValues[connectorId] || {};
-        const next: Record<string, string> = {};
+        const next: Record<string, unknown> = {};
         for (const field of fields) {
           const value = (values[field.key] || '').trim();
-          if (value) next[field.key] = value;
+          if (value) {
+            next[field.key] = field.type === 'boolean' ? value === 'true' : ['integer', 'number'].includes(field.type) ? Number(value) : value;
+          }
         }
         input = next;
       } else {
@@ -108,18 +121,24 @@ export default function NetworkConnectorPanel() {
           }
         }
       }
-      const result = await toolkitAPI.operateNetworkConnector(connectorId, operation.id, input, confirmed);
+      const result = await toolkitAPI.operateNetworkConnector(view.connector.contributionId, operation.id, input, confirmed);
       setResults((current) => ({ ...current, [connectorId]: result }));
       message[result.ok ? 'success' : 'error'](resultText(result));
+      if (result.ok && ['configure', 'connect', 'login', 'authenticate', 'auth'].includes(operation.id)) {
+        const secretKeys = new Set(view.connector.config?.secretFields || []);
+        setConfigValues(current => ({ ...current, [connectorId]: Object.fromEntries(Object.entries(current[connectorId] || {}).filter(([field]) => !secretKeys.has(field))) }));
+        setInputs(current => { const next = { ...current }; delete next[connectorInputKey(view, operation)]; return next; });
+      }
       await load();
     } catch (error) {
-      const detail = error instanceof Error ? error.message : '网络连接器操作失败';
+      const detail = toolkitRequestError(error, '网络连接器操作失败');
       setResults((current) => ({
         ...current,
         [connectorId]: { connectorId, action: operation.id, ok: false, message: detail }
       }));
       message.error(detail);
     } finally {
+      operationLock.current = false;
       setBusy('');
       setBusySince(0);
     }
@@ -162,7 +181,7 @@ export default function NetworkConnectorPanel() {
       <ToolkitPanelHeader
         titleId="toolkit-network-connectors"
         title="网络连接器"
-        subtitle="管理外置网络插件提供的 Tailscale、WireGuard、Cloudflare Tunnel 等接入状态。"
+        subtitle={embedded ? "配置、启停并验证当前插件提供的网络连接。" : "管理外置网络插件提供的 Tailscale、WireGuard、Cloudflare Tunnel 等接入状态。"}
         extra={(
           <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
             重新探测
@@ -170,7 +189,7 @@ export default function NetworkConnectorPanel() {
         )}
       />
 
-      <FabricTopologyPanel />
+      {!embedded ? <FabricTopologyPanel /> : null}
 
       {loadError ? (
         <InlineNote
@@ -227,8 +246,8 @@ export default function NetworkConnectorPanel() {
         </div>
       ) : (
         <ToolkitEmptyState
-          title="当前没有启用的网络连接器插件"
-          description="安装并启用网络连接器插件后，重新探测即可在此管理连接状态。"
+          title={embedded ? "该插件的连接器尚未加载" : "当前没有启用的网络连接器插件"}
+          description={embedded ? "请重新探测；若仍未出现，检查此插件的运行诊断。" : "安装并启用网络连接器插件后，重新探测即可在此管理连接状态。"}
           action={(
             <Button type="primary" size="small" icon={<ReloadOutlined />} onClick={() => void load()}>
               重新探测

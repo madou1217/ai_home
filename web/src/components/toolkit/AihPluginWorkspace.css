@@ -87,3 +87,24 @@
 @media(max-width:480px){.apw-detail-header,.apw-content{padding:16px}.apw-detail-tabs>.ant-tabs-nav{padding:0 12px}.apw-summary>div,.apw-summary>button{padding:13px}.apw-definition{grid-template-columns:84px minmax(0,1fr)}}
 
 .apw-permission-list{display:flex;flex-direction:column;gap:6px;padding:12px;border:1px solid var(--apw-line);border-radius:7px;margin:10px 0;font-size:13px}.apw-permission-details{margin-top:12px;font-size:13px}.apw-permission-details summary{cursor:pointer;color:var(--color-accent)}
+
+.apw-business-panels{display:flex;flex-direction:column;gap:24px;min-width:0}.apw-business-panels>.toolkit-page{padding:0;min-width:0}.apw-business-panels>.toolkit-page+.toolkit-page{border-top:1px solid var(--apw-line);padding-top:24px}.apw-text-action{border:0;background:transparent;color:var(--color-accent);padding:0;font:inherit;cursor:pointer}
+
+/* Embedded business pages follow their available width inside the plugin shell. */
+.aih-plugin-workspace{container-type:inline-size}
+.apw-business-panels{container-type:inline-size}
+@container(max-width:1000px){
+  .apw-layout{grid-template-columns:minmax(0,1fr)}
+  .apw-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));max-height:240px;overflow:auto}
+}
+@container(max-width:720px){
+  .apw-business-panels .toolkit-panel-header{flex-direction:column;align-items:stretch;gap:12px}
+  .apw-business-panels .toolkit-panel-header>div{min-width:0}
+  .apw-business-panels .remote-desktop-header-actions{align-self:flex-start;flex-wrap:wrap}
+  .apw-business-panels .remote-desktop-field{min-width:0!important;width:100%}
+  .apw-business-panels .remote-desktop-field .ant-select{width:100%}
+  .apw-business-panels .remote-desktop-metrics{grid-template-columns:minmax(0,1fr)}
+  .apw-business-panels .remote-desktop-panel .ant-card-head-wrapper{flex-wrap:wrap;gap:10px}
+  .apw-business-panels .remote-desktop-panel .ant-card-extra{margin-inline-start:0}
+  .apw-business-panels .remote-desktop-lane-main{min-width:0;overflow-wrap:anywhere}
+}

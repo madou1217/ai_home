@@ -98,6 +98,13 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
 
   useEffect(() => { void load(); }, [load]);
 
+  // Device authorization and managed startup complete outside this request.
+  useEffect(() => {
+    if (!instances.some(item => ['waiting_auth', 'starting'].includes(item.state))) return;
+    const timer = window.setInterval(() => { if (!busy) void load(); }, 4000);
+    return () => window.clearInterval(timer);
+  }, [instances, busy, load]);
+
   const openLogs = useCallback(async (instance: PluginRuntimeInstance) => {
     setBusy(`${instance.instanceId}:logs`);
     try {
@@ -234,7 +241,7 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
   const openSettings = useCallback(async (instance: PluginRuntimeInstance) => {
     setBusy(`${instance.instanceId}:settings`);
     try {
-      const result = await toolkitAPI.getPluginRuntimeConfig(instance.pluginId, instance.instanceId);
+      const result = await toolkitAPI.getPluginRuntimeConfig(instance.pluginId, instance.pluginId);
       setSettings(result.config);
     } catch (reason) {
       message.error(reason instanceof Error ? reason.message : '配置读取失败');
@@ -328,6 +335,7 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
               icon={action.id === 'logs' ? <FileTextOutlined /> : undefined}
               disableDebounce={action.id === 'logs'}
               loading={busy === `${instance.instanceId}:${action.id}`}
+              disabled={Boolean(busy)}
               onClick={() => void runAction(instance, action)}
             >
               {action.label}
@@ -353,6 +361,7 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
     <section className="toolkit-page toolkit-domain-panel" aria-labelledby="toolkit-plugin-runtime">
       {embedded ? (
         <Space style={{ width: '100%', justifyContent: 'flex-end' }}>
+          {pluginId ? <Button size="small" icon={<SettingOutlined />} disabled={Boolean(busy)} onClick={() => void openSettings({ pluginId } as PluginRuntimeInstance)}>插件设置</Button> : null}
           {actions.map((action) => (
             <Button
               key={action.id}
@@ -361,6 +370,7 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
               danger={actionDanger(action)}
               icon={action.id === 'create' ? <PlusOutlined /> : undefined}
               loading={busy === `global:${action.id}`}
+              disabled={Boolean(busy)}
               onClick={() => runGlobalAction(action)}
             >
               {action.label}
@@ -384,6 +394,7 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
                   danger={actionDanger(action)}
                   icon={action.id === 'create' ? <PlusOutlined /> : undefined}
                   loading={busy === `global:${action.id}`}
+              disabled={Boolean(busy)}
                   onClick={() => runGlobalAction(action)}
                 >
                   {action.label}

@@ -40,7 +40,8 @@ const (
 // EnvAllowlist 与 Node supervisor.js 完全一致，不暴露网关凭据或管理密钥给插件宿主子进程。
 var EnvAllowlist = []string{
 	"PATH", "Path", "PATHEXT",
-	"SystemRoot", "SYSTEMROOT", "windir",
+	"SystemRoot", "SYSTEMROOT", "SystemDrive", "SYSTEMDRIVE", "windir",
+	"ProgramData", "PROGRAMDATA", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432",
 	"ComSpec", "COMSPEC",
 	"TEMP", "TMP", "TMPDIR",
 	"HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA",

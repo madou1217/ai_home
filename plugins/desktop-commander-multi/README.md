@@ -1,7 +1,8 @@
 # Desktop Commander Remote 多账号插件
 
 Plugin ID：`aih.desktop-commander.remote`（唯一身份）；Contribution ID：
-`aih.desktop-commander.remote.command`（`command@1`）。
+`aih.desktop-commander.remote.command`（`command@1`）和
+`aih.desktop-commander.remote.instances`（`app.instances@1`）。
 
 插件名可以重复，但 AIH 以 `pluginId` 识别插件、以 `contributionId` 调用入口。
 
@@ -58,7 +59,11 @@ aih plugin enable aih.desktop-commander.remote \
 
 ## 3. 管理命令
 
-所有动作都走同一个 `command` 贡献项；`aih plugin call` 是唯一调度入口。
+WebUI「开发工具 → 插件与资源 → Desktop Commander Remote → 功能」可直接添加账号、
+打开设备授权页、查看授权进度、启停、重启和读取脱敏日志；安装或更新运行环境也在此页。
+界面的 `app.instances` 入口复用下列命令动作和账号存储。
+
+命令行通过 `command` 贡献项调用相同的业务操作。
 `call` 默认等待 120 秒；首次共享安装（约 1-2 分钟）建议加 `--timeout 900`。
 登录 URL 通常 2 秒内返回，之后的授权由 `poll` 查看。
 

@@ -20,7 +20,7 @@ import { useAdoptLaunchedTerminal } from '@/features/web-terminal/use-adopt-laun
 import { resolveOrderedDirection, useSurfaceSwitch } from '@/hooks/use-surface-switch';
 import { toolkitRequestError as requestError } from './request-error';
 
-export default function AppManagerPanel() {
+export default function AppManagerPanel({ appIds, embedded = false }: { appIds?: string[]; embedded?: boolean }) {
   const adoptLaunchedTerminal = useAdoptLaunchedTerminal();
   const {
     data,
@@ -56,17 +56,16 @@ export default function AppManagerPanel() {
 
   const filteredApps = useMemo(() => {
     if (!data) return [];
-    return category === 'ALL'
-      ? data.apps
-      : data.apps.filter((app) => app.categories.includes(category));
-  }, [category, data]);
+    const scoped = appIds ? data.apps.filter(app => appIds.includes(app.id)) : data.apps;
+    return category === 'ALL' ? scoped : scoped.filter(app => app.categories.includes(category));
+  }, [category, data, appIds]);
 
   const refreshAll = () => {
     void fetchApps({ refresh: true });
   };
 
   const openManagedApp = async (app: ManagedAppLaunchTarget, accountRef?: string, unscoped = false) => {
-    const kind = app.type === 'desktop' ? 'desktop' : 'cli';
+    const kind = app.type === 'desktop' || app.hostLaunchLabel ? 'desktop' : 'cli';
     try {
       const response = await toolkitAPI.openManagedApp(app.id, {
         kind,
@@ -94,7 +93,7 @@ export default function AppManagerPanel() {
   };
 
   const closeManagedApp = async (app: ManagedAppLaunchTarget, accountRef: string) => {
-    const kind = app.type === 'desktop' ? 'desktop' : 'cli';
+    const kind = app.type === 'desktop' || app.hostLaunchLabel ? 'desktop' : 'cli';
     try {
       const response = await toolkitAPI.openManagedApp(app.id, {
         kind,
@@ -113,8 +112,8 @@ export default function AppManagerPanel() {
     <section className="toolkit-page toolkit-domain-panel" aria-labelledby="toolkit-apps-title">
       <ToolkitPanelHeader
         titleId="toolkit-apps-title"
-        title="应用管理"
-        subtitle="管理本机 CLI 与桌面应用安装、启停及配置。"
+        title={embedded ? "插件应用安装与管理" : "应用管理"}
+        subtitle={embedded ? "管理此插件声明的应用；安装、更新与卸载进度显示在后台任务队列。" : "管理本机 CLI 与桌面应用安装、启停及配置。"}
         extra={(
           <Button
             icon={<ReloadOutlined />}
@@ -139,7 +138,7 @@ export default function AppManagerPanel() {
         <HudStateView variant="loading" code="APPS // INVENTORY" title="正在探测主机应用清单..." compact />
       ) : data ? (
         <div className="toolkit-panel-stack">
-          <ToolkitStatusTrack
+          {!embedded ? <ToolkitStatusTrack
             ariaLabel="应用集成状态轨道"
             items={[
               { label: '已发现', value: `${data.total} 个应用`, detail: '本机受管清单', tone: 'info' },
@@ -151,7 +150,7 @@ export default function AppManagerPanel() {
                 tone: hookSupportedCount === 0 ? 'neutral' : hookReadyCount === hookSupportedCount ? 'success' : 'warning'
               },
             ]}
-          />
+          /> : null}
 
           <SettingSection
             title="应用清单"
@@ -159,7 +158,7 @@ export default function AppManagerPanel() {
             status={(
               <SettingStatusTag
                 status={filteredApps.length ? 'saved' : 'unset'}
-                label={`显示 ${filteredApps.length} / ${data.total}`}
+                label={`显示 ${filteredApps.length} / ${appIds ? data.apps.filter(app => appIds.includes(app.id)).length : data.total}`}
                 compact
               />
             )}
@@ -207,7 +206,7 @@ export default function AppManagerPanel() {
                 </div>
               ) : (
                 <ToolkitEmptyState
-                  title="当前分类下没有应用"
+                  title={appIds ? "当前插件没有匹配此分类的应用" : "当前分类下没有应用"}
                   description="切换回全部分类可查看所有已探测到的本机应用。"
                   action={category !== 'ALL' ? (
                     <Button type="primary" size="small" onClick={() => setCategory('ALL')}>

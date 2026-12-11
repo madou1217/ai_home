@@ -36,6 +36,7 @@ function resolveAppStatusBadge(
   if (busyAction === 'install') return { status: 'saving', label: '安装中' };
   if (busyAction === 'update') return { status: 'saving', label: '更新中' };
   if (busyAction === 'uninstall') return { status: 'saving', label: '卸载中' };
+  if (app.source === 'plugin' && app.availabilityError) return { status: 'unset', label: '状态待确认' };
   if (app.installed) {
     return { status: 'saved', label: '已安装' };
   }
@@ -56,7 +57,7 @@ export default function ManagedAppCard({
   onCloseApp,
   onEditConfig
 }: ManagedAppCardProps) {
-  const canInstall = Boolean(app.installAvailable);
+  const canInstall = Boolean(app.installAvailable) && !(app.source === 'plugin' && app.availabilityError);
   const existingConfig = hasExistingConfig(app);
   const configFileCount = Math.max(0, Number(app.configFileCount) || 0);
   const canOpenAdvanced = app.permissionSupported === true || configFileCount > 0;
@@ -111,7 +112,7 @@ export default function ManagedAppCard({
       details={details}
       actions={(
         <Space size={6} wrap>
-          {app.installed && (app.type === 'cli' || app.type === 'desktop') ? (
+          {app.installed && (app.hostLaunchLabel || app.type === 'cli' || app.type === 'desktop') ? (
             <ManagedAppAccountActions
               app={app}
               accounts={accounts}

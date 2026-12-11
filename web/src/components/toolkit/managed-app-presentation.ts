@@ -34,6 +34,7 @@ export function getManagedAppWarning(app: ManagedAppItem) {
 
 /** 应用卡上的「当前版本」读数：未安装 / 未探测到 / 实测版本。 */
 export function getAppCurrentVersion(app: ManagedAppItem) {
+  if (app.source === 'plugin' && app.availabilityError) return '状态待确认';
   return app.installed
     ? (app.version && app.version !== '-' ? app.version : '未探测到')
     : '未安装';

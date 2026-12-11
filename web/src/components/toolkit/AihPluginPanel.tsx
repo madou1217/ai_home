@@ -7,7 +7,6 @@ import {
   SearchOutlined,
   InfoCircleOutlined,
   ThunderboltOutlined,
-  SettingOutlined,
   PauseCircleOutlined,
   PlayCircleOutlined,
   PlusOutlined,
@@ -17,8 +16,7 @@ import Button from '@/components/ui/AppButton';
 import { accountsAPI, listScheduledTasks, toolkitAPI } from '@/services/api';
 import PluginAccountActions, { collectPluginActions } from './PluginAccountActions';
 import AihPluginInstallModal from './AihPluginInstallModal';
-import PluginRuntimePanel from './PluginRuntimePanel';
-import RemoteDesktopPanel from '@/features/remote-desktop/RemoteDesktopPanel';
+import PluginBusinessFeatures from './PluginBusinessFeatures';
 import './AihPluginWorkspace.css';
 import type {
   AihPluginDoctorContribution,
@@ -47,14 +45,13 @@ export default function AihPluginPanel() {
   const [loadError,setLoadError] = useState('');
   const [selectedId,setSelectedId] = useState(() => {
     const params = new URLSearchParams(window.location.search);
-    return params.get('plugin') || (params.get('panel') === 'remote-desktop' ? 'remote-desktop.apps' : '');
+    return params.get('panel') === 'remote-desktop' ? 'remote-desktop.apps' : (params.get('plugin') || '');
   });
   const [search,setSearch] = useState('');
   const [filter,setFilter] = useState<'all'|'running'|'inactive'>('all');
   const [detailTab,setDetailTab] = useState('features');
   const [diagnosticsOpen,setDiagnosticsOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
-  const [managePluginId, setManagePluginId] = useState('');
   const [invokePluginId, setInvokePluginId] = useState('');
   const [invokeContributionId, setInvokeContributionId] = useState('');
   const [invokeValue, setInvokeValue] = useState('{}');
@@ -186,7 +183,6 @@ export default function AihPluginPanel() {
     });
   }, [doctor]);
   const contributionsFor = (pluginId: string) => (doctor?.contributions || []).filter((item) => item.pluginId === pluginId);
-  const hasInstanceManager = (pluginId: string) => contributionsFor(pluginId).some((item) => item.capability === 'app.instances' && item.active);
   const directContributions = (pluginId: string) => contributionsFor(pluginId).filter(item => item.active && item.capability !== 'account.activity');
   const openInvoke = (pluginId: string) => {
     const list = directContributions(pluginId);
@@ -229,6 +225,12 @@ export default function AihPluginPanel() {
       'aih.codebuddycn.checkin':'CodeBuddyCN 签到',
       'network.socks-http-bridge':'SOCKS / HTTP 代理桥接',
       'network.tailscale':'Tailscale 网络连接',
+      'network.wireguard':'WireGuard 隧道',
+      'network.cloudflared':'Cloudflare Tunnel',
+      'aih.cert-manager':'证书管理',
+      'aih.desktop-commander.remote':'Desktop Commander Remote',
+      'desktop-commander.multi':'Desktop Commander 多账号',
+      'antigravity.apps':'Antigravity 应用',
       'aih.process-manager':'进程管理',
       'remote-desktop.apps':'远程桌面'
     };
@@ -244,9 +246,9 @@ export default function AihPluginPanel() {
   const plugin = selected?.active;
   const instance = selected?.instance;
   const selectedContributions = selected ? contributionsFor(selected.pluginId) : [];
+  const hasActivity = selectedContributions.some(item=>item.capability==='account.activity' && item.active);
   const selectedPermissions = plugin?.permissions ?? doctor?.installed?.find(item=>item.pluginId===selected?.pluginId && item.version===plugin?.version)?.permissions ?? null;
   const activeActions = selected ? collectPluginActions(selected.pluginId,activityAccounts,activityEvents,activityTasks) : [];
-  const hasActivity = selectedContributions.some(item=>item.capability==='account.activity' && item.active);
   const enabled = Boolean(instance?.enabled);
   const issueCount = (doctor?.issues?.length||0)+(doctor?.warnings?.length||0);
   const selectedIssues = (doctor?.issues||[]).filter(item=>item.pluginId===selected?.pluginId);
@@ -281,7 +283,7 @@ export default function AihPluginPanel() {
             {([['all','全部'],['running','运行中'],['inactive','未运行']] as const).map(([key,label])=><button key={key} type="button" className={filter===key?'is-active':''} aria-pressed={filter===key} onClick={()=>setFilter(key)}>{label}</button>)}
           </div>
           <div className="apw-list">
-            {visibleGroups.map(group=><button key={group.pluginId} type="button" aria-pressed={selected?.pluginId===group.pluginId} className={'apw-plugin-row'+(selected?.pluginId===group.pluginId?' is-selected':'')} onClick={()=>{setSelectedId(group.pluginId);setDetailTab('features');}}>
+            {visibleGroups.map(group=><button key={group.pluginId} type="button" aria-pressed={selected?.pluginId===group.pluginId} className={'apw-plugin-row'+(selected?.pluginId===group.pluginId?' is-selected':'')} onClick={()=>{setSelectedId(group.pluginId);setDetailTab('features');const url=new URL(window.location.href);url.searchParams.set('plugin',group.pluginId);window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash);}}>
               <span className="apw-plugin-icon">{category(group.pluginId)==='账号工具'?<ThunderboltOutlined/>:<AppstoreOutlined/>}</span>
               <span className="apw-plugin-row-copy"><strong>{displayName(group.pluginId)}</strong><small>{category(group.pluginId)} · v{group.active?.version||group.instance?.version||'—'}</small></span>
               <span title={stateText(group)} aria-label={stateText(group)} className={'apw-state-dot '+stateOf(group)}/>
@@ -301,7 +303,13 @@ export default function AihPluginPanel() {
             </div>
             <Tabs activeKey={detailTab} onChange={setDetailTab} className="apw-detail-tabs" items={[
               {key:'features',label:'功能',children:<div className="apw-content">
-                {!enabled?<div className="apw-empty"><AppstoreOutlined/><h4>启用后使用插件功能</h4><p>启用时会显示插件的权限声明，确认后才会加载。</p></div>:selected.pluginId==='remote-desktop.apps' && stateOf(selected)==='running'?<RemoteDesktopPanel />:hasActivity?<>{activityError?<div className="apw-error">{activityError}</div>:null}<PluginAccountActions pluginId={selected.pluginId} actions={activeActions} loading={activityLoading} onRefresh={()=>void loadActivities()}/></>:hasInstanceManager(selected.pluginId)?<div className="apw-feature-entry"><h4>应用实例</h4><p>查看并管理此插件提供的应用实例。</p><Button type="primary" icon={<SettingOutlined/>} onClick={()=>setManagePluginId(selected.pluginId)}>管理实例</Button></div>:<div className="apw-empty"><AppstoreOutlined/><h4>{stateOf(selected)==='running'?'此插件在后台运行':'等待宿主加载'}</h4><p>{stateOf(selected)==='running'?'该插件没有独立的业务操作界面。可在运行诊断中查看它的能力与调用情况。':'插件已启用但尚未发现活跃能力，请检查运行诊断。'}</p><Button onClick={()=>setDetailTab('diagnostics')}>查看运行诊断</Button></div>}
+                {!enabled?<div className="apw-empty"><AppstoreOutlined/><h4>启用后使用插件功能</h4><p>启用时会显示插件的权限声明，确认后才会加载。</p></div>:<PluginBusinessFeatures
+                  key={selected.pluginId}
+                  pluginId={selected.pluginId}
+                  contributions={selectedContributions}
+                  activity={<>{activityError?<div className="apw-error">{activityError}</div>:null}<PluginAccountActions pluginId={selected.pluginId} actions={activeActions} loading={activityLoading} onRefresh={()=>void loadActivities()}/></>}
+                  onDiagnostics={()=>setDetailTab('diagnostics')}
+                />}
               </div>},
               {key:'settings',label:'管理与权限',children:<div className="apw-content">
                 <h4>基本信息</h4>
@@ -331,7 +339,6 @@ export default function AihPluginPanel() {
         {[...(doctor?.issues||[]),...(doctor?.warnings||[])].map((item,i)=><div className="apw-diagnostic-row" key={i}><InfoCircleOutlined/><div><strong>{item.pluginId?displayName(item.pluginId):'宿主'}</strong><small>{item.code}</small><small>{item.detail}</small></div></div>)}
         {!issueCount?<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无诊断问题"/>:null}
       </Drawer>
-      <Drawer title="应用实例管理" width="min(1120px, 100vw)" open={Boolean(managePluginId)} onClose={()=>setManagePluginId('')} destroyOnClose>{managePluginId?<PluginRuntimePanel pluginId={managePluginId} embedded/>:null}</Drawer>
       <Modal title="开发者调试" open={Boolean(invokePluginId)} width={760} onCancel={()=>setInvokePluginId('')} footer={[<Button key="close" onClick={()=>setInvokePluginId('')}>关闭</Button>,<Button key="run" type="primary" loading={invokeBusy} disabled={!invokeContributionId} onClick={()=>void runInvoke()}>调用</Button>]}>
         <Space direction="vertical" style={{width:'100%'}}><Select style={{width:'100%'}} value={invokeContributionId||undefined} options={directContributions(invokePluginId).map(item=>({value:item.contributionId,label:item.contributionId}))} onChange={setInvokeContributionId}/><Input.TextArea rows={7} value={invokeValue} onChange={event=>setInvokeValue(event.target.value)} spellCheck={false}/>{invokeResult?<pre className="apw-codeblock">{invokeResult}</pre>:null}</Space>
       </Modal>

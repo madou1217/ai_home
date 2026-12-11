@@ -68,6 +68,7 @@ export function useManagedApps() {
   const [checkingUpdates, setCheckingUpdates] = useState<Record<string, boolean>>({});
   const runningRefreshRef = useRef<Promise<void> | null>(null);
   const inventoryRequest = useRef(0);
+  const pluginStatusRetries = useRef(0);
 
   const refreshRunningApps = useCallback(() => {
     if (runningRefreshRef.current) return runningRefreshRef.current;
@@ -117,8 +118,13 @@ export function useManagedApps() {
   }, [fetchApps]);
 
   useEffect(() => {
-    if (!data || !data.apps.some((app) => app.version === '探测中')) return undefined;
-    const timer = window.setTimeout(() => { void fetchApps({ showLoading: false }); }, 500);
+    if (!data) return undefined;
+    const versionPending = data.apps.some(app => app.version === '探测中');
+    const pluginPending = data.apps.some(app => app.source === 'plugin' && app.version === '待确认');
+    if (!pluginPending) pluginStatusRetries.current = 0;
+    if (!versionPending && (!pluginPending || pluginStatusRetries.current >= 5)) return undefined;
+    if (pluginPending) pluginStatusRetries.current++;
+    const timer = window.setTimeout(() => { void fetchApps({ showLoading: false }); }, versionPending ? 500 : 1500);
     return () => window.clearTimeout(timer);
   }, [data, fetchApps]);
 

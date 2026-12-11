@@ -106,6 +106,8 @@ export interface RemoteDesktopHostSession {
   transportPath?: string;
   multipathMode?: MultipathMode;
   activeLanes?: number;
+  physicalInterfaces?: number;
+  aggregationActive?: boolean;
   lanes?: RemoteDesktopLaneSnapshot[];
   connected: boolean;
   startedAtMs: number;
@@ -153,7 +155,7 @@ export const remoteDesktopAPI = {
     return res.data;
   },
   async launchMoonlight(params: { profileId?: string; appName?: string; bitrateKbps?: number; autoConnect?: boolean }): Promise<{ ok: boolean; bridge: RemoteDesktopBridgeStatus }> {
-    const res = await api.post(`${BASE}/launch`, params, { timeout: 95000 });
+    const res = await api.post(`${BASE}/launch`, params, { timeout: 135000 });
     return res.data;
   },
   async stopMoonlight(): Promise<{ ok: boolean; local: RemoteDesktopLocalInfo }> {

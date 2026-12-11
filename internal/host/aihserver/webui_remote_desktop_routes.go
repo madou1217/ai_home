@@ -174,17 +174,10 @@ func (r *remoteDesktopRuntime) handleConnect(w http.ResponseWriter, req *http.Re
 	_ = decodeRDJSON(req, &body)
 	profileID := strings.TrimSpace(body.ProfileID)
 	if profileID == "" {
-		if list, err := r.profiles.List(req.Context()); err == nil && len(list) > 0 {
-			for _, item := range list {
-				if item.ID != "" && item.ID != "local-default" {
-					profileID = item.ID
-					break
-				}
-			}
-			if profileID == "" {
-				profileID = list[0].ID
-			}
-		}
+		writeRDJSON(w, http.StatusBadRequest, map[string]any{
+			"error": map[string]any{"code": "target_server_required", "message": "请选择安装了 Apollo 或 Sunshine 的远端主机"},
+		})
+		return
 	}
 	endpoint, key, err := r.profiles.Resolve(req.Context(), profileID)
 	if err != nil {

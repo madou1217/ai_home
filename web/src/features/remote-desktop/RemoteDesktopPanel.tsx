@@ -91,7 +91,7 @@ export default function RemoteDesktopPanel() {
   const [selectedProfileId, setSelectedProfileId] = useState<string>('');
   const [connecting, setConnecting] = useState(false);
   const [clientBusy, setClientBusy] = useState(false);
-  const [bitrateKbps, setBitrateKbps] = useState(2000);
+  const [bitrateKbps, setBitrateKbps] = useState(1500);
   const [pin, setPin] = useState('');
   const [pinName, setPinName] = useState('AI Home Mac');
   const [submittingPin, setSubmittingPin] = useState(false);
@@ -117,10 +117,7 @@ export default function RemoteDesktopPanel() {
       setSelectedProfileId((prev) => {
         if (prev) return prev;
         if (next.bridge.profileId) return next.bridge.profileId;
-        const remote = next.servers.find(
-          (s) => s.id !== 'local-default' && !/127\.0\.0\.1:9527|localhost:9527/i.test(s.endpoint)
-        );
-        return remote?.id || next.servers[0]?.id || '';
+        return ''; // Server profiles also contain coordinator-only nodes; require an explicit host choice.
       });
     } catch (err) {
       if (!silent) {
@@ -508,6 +505,7 @@ export default function RemoteDesktopPanel() {
                 onChange={setBitrateKbps}
                 style={{ width: 180 }}
                 options={[
+                  { value: 1500, label: '1.5 Mbps · 720p / 30 fps' },
                   { value: 2000, label: '2 Mbps · 720p / 30 fps' },
                   { value: 5000, label: '5 Mbps · 1080p / 60 fps' },
                   { value: 10000, label: '10 Mbps · 1080p / 60 fps' }
@@ -838,7 +836,7 @@ export default function RemoteDesktopPanel() {
             {data?.hostSessions.map((sess) => (
               <div key={sess.sessionId} className="remote-desktop-session-row">
                 <span>
-                  {sess.remoteAddr || sess.sessionId} · {transportLabel(sess.transportPath)} ({sess.activeLanes || 1} 路)
+                  {sess.remoteAddr || sess.sessionId} · {transportLabel(sess.transportPath)} ({sess.activeLanes || 1} 个传输连接，{sess.physicalInterfaces ?? 0} 个物理网卡，{sess.aggregationActive ? '独立出口聚合中' : '未叠加带宽'})
                 </span>
                 <span>
                   UDP 收 {sess.datagramsIn} / 发 {sess.datagramsOut} · {formatBytes(sess.txBytes)} ↑

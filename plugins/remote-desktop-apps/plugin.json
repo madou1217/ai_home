@@ -3,7 +3,7 @@
   "kind": "capability",
   "protocolVersion": 1,
   "pluginId": "remote-desktop.apps",
-  "version": "0.3.8",
+  "version": "0.3.12",
   "engines": {
     "aih": ">=1.0.0"
   },

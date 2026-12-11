@@ -16,6 +16,8 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/quic-go/quic-go"
+
+	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
 )
 
 // PrepareRequest is sent by a paired remote client to prepare a host-side
@@ -42,18 +44,20 @@ type PrepareResponse struct {
 
 // HostSessionSummary reports one active incoming remote-desktop session on this host.
 type HostSessionSummary struct {
-	SessionID     string         `json:"sessionId"`
-	RemoteAddr    string         `json:"remoteAddr,omitempty"`
-	TransportPath string         `json:"transportPath,omitempty"`
-	MultipathMode MultipathMode  `json:"multipathMode,omitempty"`
-	ActiveLanes   int            `json:"activeLanes"`
-	Lanes         []LaneSnapshot `json:"lanes,omitempty"`
-	Connected     bool           `json:"connected"`
-	StartedAtMs   int64          `json:"startedAtMs"`
-	TxBytes       int64          `json:"txBytes"`
-	RxBytes       int64          `json:"rxBytes"`
-	DatagramsIn   int64          `json:"datagramsIn"`
-	DatagramsOut  int64          `json:"datagramsOut"`
+	SessionID          string         `json:"sessionId"`
+	RemoteAddr         string         `json:"remoteAddr,omitempty"`
+	TransportPath      string         `json:"transportPath,omitempty"`
+	MultipathMode      MultipathMode  `json:"multipathMode,omitempty"`
+	ActiveLanes        int            `json:"activeLanes"`
+	PhysicalInterfaces int            `json:"physicalInterfaces"`
+	AggregationActive  bool           `json:"aggregationActive"`
+	Lanes              []LaneSnapshot `json:"lanes,omitempty"`
+	Connected          bool           `json:"connected"`
+	StartedAtMs        int64          `json:"startedAtMs"`
+	TxBytes            int64          `json:"txBytes"`
+	RxBytes            int64          `json:"rxBytes"`
+	DatagramsIn        int64          `json:"datagramsIn"`
+	DatagramsOut       int64          `json:"datagramsOut"`
 }
 
 // HostManager owns incoming multi-path remote-desktop sessions on a streaming host.
@@ -222,6 +226,11 @@ func (m *HostManager) PrepareSession(ctx context.Context, req PrepareRequest) (P
 		return PrepareResponse{}, errors.New("invalid_session_credentials")
 	}
 
+	hostInfo := InspectLocal(ctx)
+	if !hostInfo.HostInstalled || !hostInfo.HostOnline {
+		return PrepareResponse{}, errors.New("remote_desktop_host_unavailable: 目标 Server 未运行 Apollo 或 Sunshine，请选择桌面宿主而非协调节点")
+	}
+
 	candidateSets := req.ClientCandidateSets
 	if len(candidateSets) == 0 {
 		candidateSets = [][]string{req.ClientCandidates}
@@ -243,14 +252,33 @@ func (m *HostManager) PrepareSession(ctx context.Context, req PrepareRequest) (P
 		clientCandidates []string
 	}
 
-	// Open all QUIC P2P sockets concurrently so STUN discovery takes ~1 RTT total.
+	// Match candidate families to distinct pinned interface/family sockets.
+	// Repeated client ports must not manufacture extra host uplinks.
+	endpoints := physicalPunchEndpoints(8)
+	usedEndpoints := make(map[int]bool)
+	selectedEndpoints := make([]*nf.PhysicalEndpoint, len(candidateSets))
+	for idx, candidates := range candidateSets {
+		wantIPv6 := punchNetwork(candidates) == "udp6"
+		for epIdx, endpoint := range endpoints {
+			if !usedEndpoints[epIdx] && endpoint.IP.Is6() == wantIPv6 {
+				copy := endpoint
+				selectedEndpoints[idx] = &copy
+				usedEndpoints[epIdx] = true
+				break
+			}
+		}
+	}
+	// Discover STUN mappings concurrently on the selected physical sockets.
 	prepared := make([]*preparedQUIC, len(candidateSets))
 	var prepWG sync.WaitGroup
 	for idx, cands := range candidateSets {
+		if selectedEndpoints[idx] == nil {
+			continue
+		}
 		prepWG.Add(1)
 		go func(i int, clientCands []string) {
 			defer prepWG.Done()
-			ps, psErr := openPunchSocket(ctx, punchNetwork(clientCands))
+			ps, psErr := openPunchSocketAt(ctx, *selectedEndpoints[i])
 			if psErr != nil {
 				return
 			}
@@ -361,7 +389,7 @@ func (m *HostManager) PrepareSession(ctx context.Context, req PrepareRequest) (P
 		HostCandidates:    primaryCandidates,
 		HostCandidateSets: hostCandidateSets,
 		HostCertSHA256:    certFP,
-		HostInfo:          InspectLocal(ctx),
+		HostInfo:          hostInfo,
 		SupportsTCPMux:    true,
 	}, nil
 }
@@ -659,18 +687,20 @@ func (s *hostSession) reapIdleUDPFlows() {
 func (s *hostSession) summary() HostSessionSummary {
 	lanes, primaryPath, primaryAddr, _, txBytes, rxBytes, dSent, dRecv, _ := s.sched.Snapshots()
 	return HostSessionSummary{
-		SessionID:     s.id,
-		RemoteAddr:    primaryAddr,
-		TransportPath: primaryPath,
-		MultipathMode: s.sched.Mode(),
-		ActiveLanes:   len(lanes),
-		Lanes:         lanes,
-		Connected:     len(lanes) > 0,
-		StartedAtMs:   s.startedAtMs,
-		TxBytes:       txBytes,
-		RxBytes:       rxBytes,
-		DatagramsIn:   dRecv,
-		DatagramsOut:  dSent,
+		SessionID:          s.id,
+		RemoteAddr:         primaryAddr,
+		TransportPath:      primaryPath,
+		MultipathMode:      s.sched.Mode(),
+		ActiveLanes:        len(lanes),
+		PhysicalInterfaces: verifiedEgressCount(lanes),
+		AggregationActive:  s.sched.Mode() == MultipathModeAggregate && hasBondingLane(lanes),
+		Lanes:              lanes,
+		Connected:          len(lanes) > 0,
+		StartedAtMs:        s.startedAtMs,
+		TxBytes:            txBytes,
+		RxBytes:            rxBytes,
+		DatagramsIn:        dRecv,
+		DatagramsOut:       dSent,
 	}
 }
 

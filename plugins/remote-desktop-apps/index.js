@@ -561,13 +561,43 @@ async function closeMoonlight() {
   return true;
 }
 
+// A live process alone can be an error dialog or a host-search spinner.
+// Inspect only Moonlight's own current log and require the first media packet.
+async function waitForMacStream(launcherLog) {
+  for (let attempt = 0; attempt < 80; attempt++) {
+    const redirect = fs.readFileSync(launcherLog, 'utf8').match(/Redirecting log output to (\/tmp\/Moonlight-[0-9]+\.log)/);
+    if (redirect && fs.existsSync(redirect[1])) {
+      const log = fs.readFileSync(redirect[1], 'utf8');
+      if (/Received first video packet/.test(log)) return;
+      if (/Failed to (?:connect|find application)|Connection terminated|No video received|Starting video stream.*failed/i.test(log)) {
+        throw new Error('Moonlight stream failed before its first video packet; inspect the client window');
+      }
+    }
+    if (!currentStatus('moonlight').running) throw new Error('Moonlight exited before receiving video');
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error('Moonlight did not receive video within 20 seconds; inspect the client window and bridge status');
+}
+
 async function openMoonlight(target) {
   const host = String(target?.host || '').trim();
   const appName = String(target?.appName || '').trim();
   if (host && !['127.0.0.1', '::1', 'localhost'].includes(host)) throw new Error('Moonlight bridge target must be loopback');
   if (appName.length > 256 || /[\x00-\x1f]/.test(appName)) throw new Error('Invalid stream application name');
-  const bitrateKbps = target?.bitrateKbps == null || target.bitrateKbps === 0 ? 2000 : Number(target.bitrateKbps);
+  const bitrateKbps = target?.bitrateKbps == null || target.bitrateKbps === 0 ? 1500 : Number(target.bitrateKbps);
   if (!Number.isInteger(bitrateKbps) || bitrateKbps < 500 || bitrateKbps > 100000) throw new Error('Stream bitrate must be 500-100000 Kbps');
+  if (host && appName) {
+    // LaunchServices ignores new CLI args for an already-running GUI app.
+    // Close the old client and authenticate the paired application list first;
+    // otherwise a missing host can leave a spinner while the plugin reports success.
+    await closeMoonlight();
+    const executable = IS_MAC ? path.join(macInstalled('moonlight'), 'Contents', 'MacOS', 'Moonlight') : winStatus('moonlight').executable;
+    if (!executable || !fs.existsSync(executable)) throw new Error('Moonlight is not installed');
+    const apps = run(executable, ['list', host], 15000).split(/\r?\n/).map((line) => line.trim());
+    if (!apps.some((name) => name.toLowerCase() === appName.toLowerCase())) {
+      throw new Error('Requested application is unavailable; pair Moonlight with the bridge host first');
+    }
+  }
   const args = host && appName ? ['stream', host, appName,
     bitrateKbps <= 2500 ? '--720' : '--1080', '--fps', bitrateKbps <= 2500 ? '30' : '60',
     // Keep each video packet inside one encrypted bridge datagram.
@@ -587,10 +617,16 @@ async function openMoonlight(target) {
     // LaunchServices gives GUI apps the logged-in user's Aqua session even
     // when the server was restarted from SSH or another background service.
     // Spawning the Mach-O child can exit before a window is created.
-    run('/usr/bin/open', ['-a', appPath, '--args', '-qwindowgeometry', '1280x720+80+80', ...args]);
+    const clientLogs = path.join(os.homedir(), '.ai_home', 'plugin-state', 'remote-desktop.apps');
+    fs.mkdirSync(clientLogs, { recursive: true, mode: 0o700 });
+    const clientLog = path.join(clientLogs, 'moonlight.log');
+    fs.writeFileSync(clientLog, '', { mode: 0o600 });
+    run('/usr/bin/open', ['-a', appPath, '--stdout', clientLog, '--stderr', clientLog,
+      '--args', '-qwindowgeometry', '1280x720+80+80', ...args]);
     await waitForMoonlight(true);
     await new Promise((resolve) => setTimeout(resolve, 500));
     if (!currentStatus('moonlight').running) throw new Error('Moonlight exited during startup; check its client log');
+    await waitForMacStream(clientLog);
     return;
   } else {
     executable = winStatus('moonlight').executable;

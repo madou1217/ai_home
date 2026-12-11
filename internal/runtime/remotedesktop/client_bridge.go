@@ -204,27 +204,9 @@ func (b *ClientBridge) Connect(ctx context.Context, req ConnectRequest) (BridgeS
 		quicCount = 4
 	}
 
-	// Gather at most one IPv6 and one IPv4 socket per physical interface.
-	// The two families are alternatives on one access link, never extra bandwidth.
-	var endpoints []nf.PhysicalEndpoint
-	if out, err := nf.SelectPhysicalOutbound(); err == nil {
-		seen := make(map[string]bool)
-		for _, ep := range append(out.AllV6, out.AllV4...) {
-			family := "4"
-			if ep.IP.Is6() {
-				family = "6"
-			}
-			key := ep.Interface + ":" + family
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			endpoints = append(endpoints, ep)
-			if len(endpoints) >= quicCount {
-				break
-			}
-		}
-	}
+	// One socket per physical interface and address family; ports are alternatives.
+	endpoints := physicalPunchEndpoints(quicCount)
+
 	punchSockets := make([]*punchSocket, len(endpoints))
 	var psWG sync.WaitGroup
 	for i, ep := range endpoints {

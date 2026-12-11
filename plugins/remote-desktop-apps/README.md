@@ -13,4 +13,6 @@ aih plugin install ./plugins/remote-desktop-apps --require-signed=false
 aih plugin enable remote-desktop.apps --accept-permissions
 ```
 
-After enabling, apps appear under **Toolkit → 应用管理** and pair with **Toolkit → 远程桌面** (`networkfabric` QUIC Stream + Datagram bridge).
+After enabling, open **开发工具 → 插件与资源 → AIH 能力插件 → 远程桌面 → 功能**. This plugin owns the desktop connection controls and Apollo / Moonlight / Sunshine installation, opening, and closing. The host API delegates Moonlight lifecycle actions to the enabled `remote-desktop.apps` contribution.
+
+For a named stream, the plugin closes an earlier Moonlight client and verifies the paired host application list before launching. macOS uses LaunchServices in the logged-in GUI session and writes a launcher log under `~/.ai_home/plugin-state/remote-desktop.apps/`. IPv4, IPv6, relay, and overlay connections on the same uplink provide alternatives, not additional bandwidth. Aggregation requires distinct pinned physical interfaces and independently observed public egress addresses.

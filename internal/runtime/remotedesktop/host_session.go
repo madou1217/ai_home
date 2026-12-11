@@ -128,7 +128,7 @@ func (m *HostManager) AddLane(ctx context.Context, req AddLaneRequest) (AddLaneR
 		go sess.joinRelayLane(*req.Relay)
 		return AddLaneResponse{OK: true}, nil
 	}
-	ps, err := openPunchSocket(ctx)
+	ps, err := openPunchSocket(ctx, punchNetwork(req.ClientCandidates))
 	if err != nil {
 		return AddLaneResponse{}, err
 	}
@@ -251,7 +251,7 @@ func (m *HostManager) PrepareSession(ctx context.Context, req PrepareRequest) (P
 		prepWG.Add(1)
 		go func(i int, clientCands []string) {
 			defer prepWG.Done()
-			ps, psErr := openPunchSocket(ctx)
+			ps, psErr := openPunchSocket(ctx, punchNetwork(clientCands))
 			if psErr != nil {
 				return
 			}
@@ -528,6 +528,7 @@ func (s *hostSession) joinRelayLane(rel RelayJoinSpec) {
 }
 
 func (s *hostSession) verifyAuthStream(stream *quic.Stream) error {
+	defer stream.CancelRead(0)
 	_ = stream.SetDeadline(time.Now().Add(5 * time.Second))
 	expectedLen := len(HandshakeMagic) + len(s.sessionToken)
 	buf := make([]byte, expectedLen)

@@ -34,12 +34,24 @@ type punchSocket struct {
 	interfaceIndex int
 }
 
-func openPunchSocket(ctx context.Context) (*punchSocket, error) {
+func openPunchSocket(ctx context.Context, preferredNetwork ...string) (*punchSocket, error) {
 	out, err := nf.SelectPhysicalOutbound()
-	if err != nil || out.IPv4 == nil {
+	if err != nil {
 		return nil, nf.ErrNoPhysicalOutbound
 	}
 	ep := out.IPv4
+	networkName := "udp4"
+	if len(preferredNetwork) > 0 && preferredNetwork[0] == "udp6" && out.IPv6 != nil {
+		ep = out.IPv6
+		networkName = "udp6"
+	}
+	if ep == nil {
+		ep = out.IPv6
+		networkName = "udp6"
+	}
+	if ep == nil {
+		return nil, nf.ErrNoPhysicalOutbound
+	}
 	iface, err := net.InterfaceByName(ep.Interface)
 	if err != nil || iface.Index != ep.IfIndex || iface.Flags&net.FlagUp == 0 {
 		return nil, nf.ErrNoPhysicalOutbound
@@ -48,7 +60,7 @@ func openPunchSocket(ctx context.Context) (*punchSocket, error) {
 	// Windows. Pin the actual socket to the verified physical interface.
 	// Fail closed if that pin is refused; do not silently advertise direct P2P.
 	lc := net.ListenConfig{Control: networktransport.BindInterfaceControl(iface)}
-	pc, err := lc.ListenPacket(ctx, "udp4", netip.AddrPortFrom(ep.IP, 0).String())
+	pc, err := lc.ListenPacket(ctx, networkName, netip.AddrPortFrom(ep.IP, 0).String())
 	if err != nil {
 		return nil, err
 	}
@@ -72,14 +84,16 @@ func openPunchSocket(ctx context.Context) (*punchSocket, error) {
 
 	// Probe STUN directly on the exact same OS UDP socket so the reflexive
 	// port mapping remains valid for subsequent punching and QUIC handshakes.
-	stunConn := demux.STUNConn()
-	for _, srv := range numericSTUNServers {
-		probeCtx, cancel := context.WithTimeout(ctx, 1800*time.Millisecond)
-		res, err := nf.STUNBindOnConn(probeCtx, stunConn, srv)
-		cancel()
-		if err == nil && res.MappedAddr.IsValid() && res.MappedAddr.Addr().Is4() && res.MappedAddr.Port() != 0 {
-			ps.publicAddr = res.MappedAddr
-			break
+	if networkName == "udp4" {
+		stunConn := demux.STUNConn()
+		for _, srv := range numericSTUNServers {
+			probeCtx, cancel := context.WithTimeout(ctx, 1800*time.Millisecond)
+			res, err := nf.STUNBindOnConn(probeCtx, stunConn, srv)
+			cancel()
+			if err == nil && res.MappedAddr.IsValid() && res.MappedAddr.Addr().Is4() && res.MappedAddr.Port() != 0 {
+				ps.publicAddr = res.MappedAddr
+				break
+			}
 		}
 	}
 
@@ -94,7 +108,7 @@ func openPunchSocket(ctx context.Context) (*punchSocket, error) {
 			ps.candidates = append(ps.candidates, s)
 		}
 	}
-	// Order candidates: local LAN first (fastest if same subnet), then STUN public IPv4.
+	// Advertise only addresses on this pinned socket. Global IPv6 needs no STUN mapping.
 	if localAP.IsValid() && !localAP.Addr().IsUnspecified() {
 		addCandidate(localAP)
 	}
@@ -108,6 +122,17 @@ func openPunchSocket(ctx context.Context) (*punchSocket, error) {
 		return nil, errors.New("no_usable_udp_candidates")
 	}
 	return ps, nil
+}
+
+// punchNetwork keeps each peer socket in the address family actually advertised.
+func punchNetwork(candidates []string) string {
+	for _, candidate := range parseCandidates(candidates) {
+		if candidate.Addr().Is6() {
+			return "udp6"
+		}
+		return "udp4"
+	}
+	return "udp4"
 }
 
 func (p *punchSocket) close() {
@@ -191,6 +216,9 @@ func classifyCandidatePath(ap netip.AddrPort) string {
 		if b[0] == 100 && b[1] >= 64 && b[1] <= 127 {
 			return "tailscale-quic"
 		}
+	}
+	if addr.Is6() {
+		return "quic-p2p-ipv6"
 	}
 	return "quic-p2p-stun"
 }

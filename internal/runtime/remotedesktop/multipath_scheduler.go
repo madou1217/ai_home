@@ -18,6 +18,7 @@ type multipathScheduler struct {
 	mu           sync.RWMutex
 	lanes        []transportLane
 	mode         MultipathMode
+	autoLane     transportLane
 	rrCounter    atomic.Uint64
 	msgSeq       atomic.Uint32
 	dedup        *udpDedupRing
@@ -191,6 +192,42 @@ func (m *multipathScheduler) rankedLanes() []transportLane {
 	return out
 }
 
+// automaticLanes holds a healthy path across small probe fluctuations. Switch
+// only for a failed path or a meaningful improvement within the same family.
+func (m *multipathScheduler) automaticLanes(lanes []transportLane) []transportLane {
+	if len(lanes) == 0 {
+		return lanes
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	best := lanes[0]
+	currentIndex := -1
+	for i, lane := range lanes {
+		if lane == m.autoLane {
+			currentIndex = i
+			break
+		}
+	}
+	if currentIndex >= 0 {
+		current := lanes[currentIndex]
+		if current.Context().Err() == nil && current.Metrics().stateStr() == "healthy" {
+			hold := current == best
+			if !hold && current.Family() == best.Family() {
+				currentRTT := current.Metrics().ewmaRTTMs.Load()
+				bestRTT := best.Metrics().ewmaRTTMs.Load()
+				hold = currentRTT <= bestRTT+20 || currentRTT*4 <= bestRTT*5
+			}
+			if hold {
+				copy(lanes[1:currentIndex+1], lanes[:currentIndex])
+				lanes[0] = current
+				return lanes
+			}
+		}
+	}
+	m.autoLane = best
+	return lanes
+}
+
 func laneHealthRank(state string) int {
 	switch state {
 	case "healthy":
@@ -248,6 +285,7 @@ func (m *multipathScheduler) SendUDP(targetPort, clientPort uint16, payload []by
 	seq := m.msgSeq.Add(1)
 	mode := m.Mode()
 	if mode == MultipathModeAuto {
+		lanes = m.automaticLanes(lanes)
 		// Keep media on one healthy path. Mixing UDP video with TCP/relay
 		// queues creates reordering and duplicates on the same uplink.
 		// Standby paths remain connected and take over on send failure.
@@ -268,14 +306,13 @@ func (m *multipathScheduler) SendUDP(targetPort, clientPort uint16, payload []by
 	}
 
 	isHeartbeat := len(payload) <= 64
-	isControlOrAudio := targetPort != 47998 || len(payload) <= 256
 
 	// 1. Redundant delivery:
 	//    - Always duplicate tiny <=64B Moonlight/Apollo heartbeat & ENet handshake packets
 	//      across 2 lanes so Apollo never trips false "Ping Timeout" during video bursts.
-	//    - In redundant mode (or auto mode for control/audio when jitter rises), duplicate
+	//    - In redundant mode, duplicate
 	//      across top two independent transport families with receiver-side O(1) dedup.
-	if len(lanes) >= 2 && (mode == MultipathModeRedundant || isHeartbeat || (mode == MultipathModeAuto && isControlOrAudio)) {
+	if len(lanes) >= 2 && (mode == MultipathModeRedundant || isHeartbeat) {
 		secondary := pickDistinctFamilyLane(lanes, primary, bestRTT+200)
 		if secondary != nil && (mode == MultipathModeRedundant || isHeartbeat || primary.Metrics().jitterMs.Load() >= 15 || secondary.Metrics().ewmaRTTMs.Load() <= bestRTT+35) {
 			sentA, errA := primary.SendUDP(targetPort, clientPort, seq, payload)
@@ -289,8 +326,6 @@ func (m *multipathScheduler) SendUDP(targetPort, clientPort uint16, payload []by
 
 	// 2. Build weighted striping pool:
 	//    - aggregate mode: ALL healthy Zero-SSH lanes (Direct QUIC P2P x N + Aliyun BGP Relay x N)
-	//    - auto mode: all healthy Zero-SSH lanes within (bestRTT + 40ms) so fast direct QUIC lanes
-	//      stripe together without cross-path reordering jitter, failing over to BGP Relay if needed.
 	//    - ssh-standby is NEVER mixed into active striping when Zero-SSH lanes are healthy.
 	var pool []transportLane
 	for _, l := range lanes {
@@ -475,6 +510,9 @@ func max64(a, b int64) int64 {
 func (m *multipathScheduler) Snapshots() (lanes []LaneSnapshot, primaryPath, primaryAddr string, bestRTT, txBytes, rxBytes, dSent, dRecv, dDrop int64) {
 	ranked := m.rankedLanes()
 	mode := m.Mode()
+	if mode == MultipathModeAuto {
+		ranked = m.automaticLanes(ranked)
+	}
 	lanes = make([]LaneSnapshot, 0, len(ranked))
 	if len(ranked) > 0 {
 		bestRTT = ranked[0].Metrics().ewmaRTTMs.Load()

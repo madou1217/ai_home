@@ -23,9 +23,8 @@ import (
 type MultipathMode string
 
 const (
-	// MultipathModeAuto stripes video across low-latency direct lanes, duplicates
-	// critical small control/input packets across distinct families when jitter rises,
-	// and fails over instantaneously to BGP cloud relays if direct paths degrade.
+	// MultipathModeAuto keeps media on one healthy direct path, avoids small
+	// probe-driven switches, and tries connected standby lanes on send failure.
 	MultipathModeAuto MultipathMode = "auto"
 
 	// MultipathModeAggregate stripes traffic across ALL healthy lanes (direct QUIC P2P,

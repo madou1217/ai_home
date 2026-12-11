@@ -175,14 +175,19 @@ func (b *ClientBridge) Connect(ctx context.Context, req ConnectRequest) (BridgeS
 		quicCount = 2
 	}
 
-	// Open N independent STUN-punched UDP sockets concurrently (~1 RTT total).
+	// Open concurrent physical UDP sockets; reserve one IPv6 candidate when
+	// multiple lanes are requested, retaining IPv4 fallback and single-lane use.
 	punchSockets := make([]*punchSocket, quicCount)
 	var psWG sync.WaitGroup
 	for i := 0; i < quicCount; i++ {
 		psWG.Add(1)
 		go func(idx int) {
 			defer psWG.Done()
-			if ps, err := openPunchSocket(ctx); err == nil {
+			networkName := "udp4"
+			if idx == 0 && quicCount > 1 {
+				networkName = "udp6"
+			}
+			if ps, err := openPunchSocket(ctx, networkName); err == nil {
 				punchSockets[idx] = ps
 			}
 		}(i)
@@ -562,7 +567,11 @@ func (s *clientSession) autoHealQUICLane(laneID, label string) {
 			return
 		case <-time.After(delay):
 		}
-		ps, err := openPunchSocket(s.ctx)
+		networkName := "udp4"
+		if laneID == "quic-p2p-1" && LoadMultipathConfig(s.homeDir).QUICP2PLanes > 1 {
+			networkName = "udp6"
+		}
+		ps, err := openPunchSocket(s.ctx, networkName)
 		if err != nil {
 			continue
 		}
@@ -962,6 +971,7 @@ func authenticateClientConn(ctx context.Context, conn *quic.Conn, sessionToken s
 		return err
 	}
 	defer stream.Close()
+	defer stream.CancelRead(0)
 	_ = stream.SetDeadline(time.Now().Add(5 * time.Second))
 	buf := make([]byte, 0, len(HandshakeMagic)+len(sessionToken))
 	buf = append(buf, HandshakeMagic...)

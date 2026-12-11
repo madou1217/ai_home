@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -173,22 +174,24 @@ func (r *udpDedupRing) seenBefore(targetPort, clientPort uint16, msgSeq uint32) 
 
 // quicLane wraps a single physical UDP socket + QUIC connection (Stream + RFC 9221 Datagram).
 type quicLane struct {
-	id          string
-	kind        string
-	label       string
-	remoteAddr  string
-	ps          *punchSocket
-	tr          *quic.Transport
-	listener    *quic.Listener
-	conn        *quic.Conn
-	ctx         context.Context
-	cancel      context.CancelFunc
-	metrics     *laneMetrics
-	reassembler *datagramReassembler
-	onUDP       udpDeliverFn
-	onTCP       tcpAcceptFn
-	onMode      modeUpdateFn
-	closeOnce   sync.Once
+	id              string
+	kind            string
+	label           string
+	remoteAddr      string
+	ps              *punchSocket
+	tr              *quic.Transport
+	listener        *quic.Listener
+	conn            *quic.Conn
+	ctx             context.Context
+	cancel          context.CancelFunc
+	metrics         *laneMetrics
+	reassembler     *datagramReassembler
+	onUDP           udpDeliverFn
+	onTCP           tcpAcceptFn
+	onMode          modeUpdateFn
+	closeOnce       sync.Once
+	udpSendCh       chan quicUDPSend
+	udpSendingSince atomic.Int64
 }
 
 func newQUICLane(
@@ -213,13 +216,15 @@ func newQUICLane(
 		conn:        conn,
 		ctx:         ctx,
 		cancel:      cancel,
-		metrics:     newLaneMetrics(10),
+		metrics:     newLaneMetrics(0),
 		reassembler: newDatagramReassembler(),
 		onUDP:       onUDP,
 		onTCP:       onTCP,
 		onMode:      onMode,
+		udpSendCh:   make(chan quicUDPSend, quicMediaQueueSize),
 	}
 	go l.watchConn()
+	go l.sendUDPLoop()
 	go l.recvDatagramLoop()
 	// Always accept incoming QUIC streams on both Client and Host so
 	// bidirectional StreamKindPing heartbeats never time out on either side.
@@ -238,6 +243,7 @@ func (l *quicLane) Context() context.Context { return l.ctx }
 func (l *quicLane) watchConn() {
 	select {
 	case <-l.conn.Context().Done():
+		slog.Info("remote desktop QUIC lane closed", "lane", l.id, "kind", l.kind, "cause", context.Cause(l.conn.Context()))
 		l.metrics.state.Store("down")
 		l.cancel()
 	case <-l.ctx.Done():
@@ -264,13 +270,11 @@ func (l *quicLane) OpenTCPStream(ctx context.Context, port uint16) (io.ReadWrite
 }
 
 func (l *quicLane) SendUDP(targetPort, clientPort uint16, msgSeq uint32, payload []byte) (int, error) {
-	sent, err := sendFramedUDP(l.conn, targetPort, clientPort, msgSeq, payload)
+	sent, err := l.enqueueUDP(targetPort, clientPort, msgSeq, payload)
 	if err != nil {
 		l.metrics.drops.Add(1)
 		return sent, err
 	}
-	l.metrics.datagramsSent.Add(int64(sent))
-	l.metrics.txBytes.Add(int64(len(payload)))
 	return sent, nil
 }
 
@@ -282,6 +286,7 @@ func (l *quicLane) SendMode(ctx context.Context, mode MultipathMode) error {
 		return err
 	}
 	defer stream.Close()
+	defer stream.CancelRead(0)
 	_ = stream.SetDeadline(time.Now().Add(2 * time.Second))
 	raw := []byte(string(mode))
 	if len(raw) > 32 {
@@ -304,6 +309,7 @@ func (l *quicLane) Ping(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	defer stream.Close()
+	defer stream.CancelRead(0)
 	_ = stream.SetDeadline(time.Now().Add(2500 * time.Millisecond))
 	var req [9]byte
 	req[0] = StreamKindPing
@@ -351,6 +357,8 @@ func (l *quicLane) acceptStreamLoop() {
 }
 
 func (l *quicLane) handleIncomingStream(stream *quic.Stream) {
+	defer stream.CancelRead(0)
+	_ = stream.SetReadDeadline(time.Now().Add(5 * time.Second))
 	var hdr [1]byte
 	if _, err := io.ReadFull(stream, hdr[:]); err != nil {
 		_ = stream.Close()
@@ -383,6 +391,7 @@ func (l *quicLane) handleIncomingStream(stream *quic.Stream) {
 			_ = stream.Close()
 			return
 		}
+		_ = stream.SetReadDeadline(time.Time{})
 		l.onTCP(l.id, port, stream)
 	default:
 		_ = stream.Close()

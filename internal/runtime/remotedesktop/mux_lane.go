@@ -47,8 +47,8 @@ type wsMuxLane struct {
 	onTCP  tcpAcceptFn
 	onMode modeUpdateFn
 
-	highCh chan []byte // Priority lane: ping/pong, control/audio UDP, stream open/fin/rst
-	dataCh chan []byte // Bulk lane: TCP stream data + video UDP
+	highCh chan muxQueuedFrame // Priority lane: ping/pong, control/audio UDP, stream open/fin/rst
+	dataCh chan muxQueuedFrame // Bulk lane: TCP stream data + video UDP
 
 	nextStreamID atomic.Uint32
 	streamsMu    sync.Mutex
@@ -83,8 +83,8 @@ func newWSMuxLane(
 		onUDP:       onUDP,
 		onTCP:       onTCP,
 		onMode:      onMode,
-		highCh:      make(chan []byte, 256),
-		dataCh:      make(chan []byte, 512),
+		highCh:      make(chan muxQueuedFrame, 256),
+		dataCh:      make(chan muxQueuedFrame, 512),
 		streams:     make(map[uint32]*muxStream, 16),
 		pendingPing: make(map[uint64]chan struct{}, 8),
 	}
@@ -184,14 +184,14 @@ func (l *wsMuxLane) enqueueHigh(frame []byte) error {
 	select {
 	case <-l.ctx.Done():
 		return errLaneClosed
-	case l.highCh <- frame:
+	case l.highCh <- muxQueuedFrame{data: frame}:
 		return nil
 	default:
 		// Block briefly for control frames so TCP FIN/OPEN never get dropped.
 		select {
 		case <-l.ctx.Done():
 			return errLaneClosed
-		case l.highCh <- frame:
+		case l.highCh <- muxQueuedFrame{data: frame}:
 			return nil
 		case <-time.After(150 * time.Millisecond):
 			l.metrics.drops.Add(1)
@@ -206,22 +206,47 @@ func (l *wsMuxLane) enqueueDataReliable(ctx context.Context, frame []byte) error
 		return errLaneClosed
 	case <-ctx.Done():
 		return ctx.Err()
-	case l.dataCh <- frame:
+	case l.dataCh <- muxQueuedFrame{data: frame}:
 		return nil
 	}
 }
 
-func (l *wsMuxLane) enqueueDataBestEffort(frame []byte) error {
+// Media frames have a short lifetime; reliable stream frames do not expire.
+type muxQueuedFrame struct {
+	data    []byte
+	expires time.Time
+}
+
+func (l *wsMuxLane) enqueueUDP(frame []byte, high bool) error {
+	ch := l.dataCh
+	if high {
+		ch = l.highCh
+	}
 	select {
 	case <-l.ctx.Done():
 		return errLaneClosed
-	case l.dataCh <- frame:
+	case ch <- muxQueuedFrame{data: frame, expires: time.Now().Add(mediaSendBudget)}:
 		return nil
 	default:
-		// Drop stale video datagram instead of building latency bufferbloat.
 		l.metrics.drops.Add(1)
-		return errors.New("mux_udp_congested")
+		return errMediaCongested
 	}
+}
+
+func (l *wsMuxLane) writeFrame(frame muxQueuedFrame) error {
+	if !frame.expires.IsZero() && time.Now().After(frame.expires) {
+		l.metrics.drops.Add(1)
+		return nil
+	}
+	// Bound writes for reliable frames too: a blocked WebSocket otherwise holds
+	// every later ping and input packet, even after the media queue expires.
+	deadline := time.Now().Add(250 * time.Millisecond)
+	if !frame.expires.IsZero() {
+		deadline = frame.expires
+	}
+	ctx, cancel := context.WithDeadline(l.ctx, deadline)
+	defer cancel()
+	return l.ws.Write(ctx, websocket.MessageBinary, frame.data)
 }
 
 func (l *wsMuxLane) writeLoop() {
@@ -232,7 +257,7 @@ func (l *wsMuxLane) writeLoop() {
 		case <-l.ctx.Done():
 			return
 		case frame := <-l.highCh:
-			if err := l.ws.Write(l.ctx, websocket.MessageBinary, frame); err != nil {
+			if err := l.writeFrame(frame); err != nil {
 				return
 			}
 			continue
@@ -242,11 +267,11 @@ func (l *wsMuxLane) writeLoop() {
 		case <-l.ctx.Done():
 			return
 		case frame := <-l.highCh:
-			if err := l.ws.Write(l.ctx, websocket.MessageBinary, frame); err != nil {
+			if err := l.writeFrame(frame); err != nil {
 				return
 			}
 		case frame := <-l.dataCh:
-			if err := l.ws.Write(l.ctx, websocket.MessageBinary, frame); err != nil {
+			if err := l.writeFrame(frame); err != nil {
 				return
 			}
 		}
@@ -389,9 +414,9 @@ func (l *wsMuxLane) SendUDP(targetPort, clientPort uint16, msgSeq uint32, payloa
 	var err error
 	// Control / input / audio / RTSP ping ports ride the priority queue so video bursts never delay input.
 	if targetPort != 47998 || len(payload) <= 256 {
-		err = l.enqueueHigh(frame)
+		err = l.enqueueUDP(frame, true)
 	} else {
-		err = l.enqueueDataBestEffort(frame)
+		err = l.enqueueUDP(frame, false)
 	}
 	if err != nil {
 		return 0, err

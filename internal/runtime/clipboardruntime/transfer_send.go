@@ -112,8 +112,16 @@ func (s *Syncer) startChunkedTransfer(profileID, endpoint, managementKey string,
 			return
 		}
 
-		// 2. Fallback to parallel multi-lane encrypted HTTP chunked transfer over the active tunnel/relay.
-		if err := s.sendChunkedTransfer(ctx, profileID, endpoint, managementKey, keyCopy, itemSHA, preview, files, lanes, chunkBytes, configuredEndpoints); err != nil {
+		// Explicit transport choices must never silently use another route.
+		route, routeErr := s.selectHTTPRoute(endpoint, managementKey, preferred)
+		if routeErr != nil {
+			log.Printf("[clipboard-transfer] sha=%s failed: %v", itemSHA[:12], routeErr)
+			return
+		}
+		if preferred != "auto" && preferred != "" {
+			configuredEndpoints = nil
+		}
+		if err := s.sendChunkedTransfer(ctx, profileID, route.endpoint, route.managementKey, keyCopy, itemSHA, preview, files, lanes, chunkBytes, configuredEndpoints); err != nil {
 			log.Printf("[clipboard-transfer] sha=%s failed: %v", itemSHA[:12], err)
 			return
 		}
@@ -188,8 +196,10 @@ func (s *Syncer) sendChunkedTransfer(ctx context.Context, profileID, endpoint, m
 		lanes = TransferDefaultLanes
 	}
 	var peerDirect []string
-	if binding, ok := s.currentPeerBinding(profileID); ok {
-		peerDirect = binding.DirectHTTPEnds
+	if s.currentPreferredTransport() == "auto" {
+		if binding, ok := s.currentPeerBinding(profileID); ok {
+			peerDirect = binding.DirectHTTPEnds
+		}
 	}
 	endpoints := transferEndpoints(endpoint, configuredEndpoints, peerDirect)
 	if len(endpoints) == 0 {
@@ -206,10 +216,7 @@ func (s *Syncer) sendChunkedTransfer(ctx context.Context, profileID, endpoint, m
 		lanes = 2
 	}
 	pacer := newAdaptiveTransferPacer(sshBacked)
-	activeKind, _, _ := s.meter.ActiveTransport()
-	if activeKind == "" {
-		activeKind = "server-relay"
-	}
+	activeKind := HTTPTransportKind(endpoint)
 	started := s.Clock()
 	if s.meter != nil {
 		s.meter.BeginTransfer(itemSHA, preview, "upload", activeKind, lanes, archiveBytes, chunkCount, started)

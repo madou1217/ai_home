@@ -521,6 +521,7 @@ type Syncer struct {
 	resolveLabel func(context.Context, string) string
 	peerBinding  *FabricPeerBinding
 	lastProbeAt  time.Time
+	httpRoutes   map[string]syncHTTPRoute
 }
 
 // NewSyncer constructs a Syncer with sensible defaults.
@@ -917,7 +918,6 @@ func (s *Syncer) postSyncBatch(ctx context.Context, itemsURL, mgmtKey string, ba
 	req.Header.Set("Authorization", "Bearer "+mgmtKey)
 	req.Header.Set("Content-Type", "application/json")
 
-	started := s.Clock()
 	resp, err := s.HTTPClient.Do(req)
 	if err != nil {
 		return err
@@ -927,12 +927,10 @@ func (s *Syncer) postSyncBatch(ctx context.Context, itemsURL, mgmtKey string, ba
 		return syncResponseError("push sync items failed", resp)
 	}
 	if s.meter != nil && len(raw) > 0 {
-		kind, _, _ := s.meter.ActiveTransport()
+		kind := HTTPTransportKind(itemsURL)
 		now := s.Clock()
-		s.meter.RecordBytes(kind, int64(len(raw)), 0, 0, now)
-		if len(raw) >= 4096 {
-			s.meter.FinishTransfer(kind, int64(len(raw)), now.Sub(started), true, now)
-		}
+		s.meter.RecordHTTPBytes(kind, int64(len(raw)), now)
+
 	}
 	var out struct {
 		IDs map[string]string `json:"ids"`
@@ -972,7 +970,6 @@ func (s *Syncer) serveContentRequests(ctx context.Context, profileID, endpoint, 
 	for _, request := range body.Requests {
 		requestTimes[request.SHA256] = request.RequestedAtMs
 	}
-	itemsURL := endpoint + syncPathPrefix + "/sync/items"
 	for _, sha := range body.SHAs {
 		item, found, err := s.Service.GetBySHA(ctx, sha)
 		if err != nil || !found || !item.Materialized {
@@ -994,8 +991,16 @@ func (s *Syncer) serveContentRequests(ctx context.Context, profileID, endpoint, 
 		if err != nil {
 			continue
 		}
-		if err := s.postSyncBatch(ctx, itemsURL, mgmtKey, []SealedSyncItem{sealed}); err != nil {
+		route, routeErr := s.selectHTTPRoute(endpoint, mgmtKey, s.currentPreferredTransport())
+		if routeErr != nil {
+			log.Printf("[clipboard-sync] selected content route: %v", routeErr)
+			continue
+		}
+		started := s.Clock()
+		if err := s.postSyncBatch(ctx, route.endpoint+syncPathPrefix+"/sync/items", route.managementKey, []SealedSyncItem{sealed}); err != nil {
 			log.Printf("[clipboard-sync] push requested content sha=%s: %v", sha, err)
+		} else if s.meter != nil {
+			s.meter.RecordContentReceipt(route.kind, item.ByteSize, s.Clock().Sub(started), s.Clock())
 		}
 	}
 	return nil
@@ -1020,7 +1025,7 @@ func (s *Syncer) trySendTextViaFabric(ctx context.Context, profileID string, ite
 	if s.meter != nil && item.ByteSize > 0 {
 		now := s.Clock()
 		s.meter.RecordBytes(transport, item.ByteSize, 0, 0, now)
-		s.meter.FinishTransfer(transport, item.ByteSize, now.Sub(started), true, now)
+		s.meter.RecordContentReceipt(transport, item.ByteSize, now.Sub(started), now)
 	}
 	return true
 }

@@ -178,6 +178,7 @@ func newClipboardRuntime(ctx context.Context, dependencies webuiRouteDependencie
 	}
 
 	applySettings := func(settings clipboard.Settings) {
+		syncer.InvalidateTransportRoutes()
 		capture.SetEnabled(settings.CaptureEnabled)
 		if settings.SyncEnabled && settings.SyncTargetProfileID != "" {
 			syncer.Trigger()

@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -971,6 +972,9 @@ func (s *Service) GetSettings(ctx context.Context) (Settings, error) {
 			settings.PreferredTransport = normalized
 		}
 	}
+	if rawProfiles, ok := raw[SettingTransportProfiles]; ok {
+		settings.TransportProfiles = decodeTransportProfiles(rawProfiles)
+	}
 	return settings, nil
 }
 
@@ -1048,6 +1052,14 @@ func (s *Service) UpdateSettings(ctx context.Context, patch SettingsPatch) (Sett
 		}
 		transferEndpoints = normalized
 	}
+	var transportProfiles map[string]string
+	if patch.TransportProfiles != nil {
+		var err error
+		transportProfiles, err = normalizeTransportProfiles(*patch.TransportProfiles)
+		if err != nil {
+			return Settings{}, err
+		}
+	}
 	var preferredTransport string
 	if patch.PreferredTransport != nil {
 		normalized, valid := NormalizePreferredTransport(*patch.PreferredTransport)
@@ -1108,6 +1120,15 @@ func (s *Service) UpdateSettings(ctx context.Context, patch SettingsPatch) (Sett
 	}
 	if patch.PreferredTransport != nil {
 		if err := s.store.SetSetting(ctx, SettingPreferredTransport, preferredTransport, nowMs); err != nil {
+			return Settings{}, err
+		}
+	}
+	if patch.TransportProfiles != nil {
+		rawProfiles, err := json.Marshal(transportProfiles)
+		if err != nil {
+			return Settings{}, err
+		}
+		if err := s.store.SetSetting(ctx, SettingTransportProfiles, string(rawProfiles), nowMs); err != nil {
 			return Settings{}, err
 		}
 	}
@@ -1191,9 +1212,6 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	}
 	if telemetry != nil {
 		telemetry.PreferredTransport = settings.PreferredTransport
-		if telemetry.InFlight == nil && settings.TransferLanes > 0 {
-			telemetry.ActiveLanes = settings.TransferLanes
-		}
 	}
 
 	return Status{

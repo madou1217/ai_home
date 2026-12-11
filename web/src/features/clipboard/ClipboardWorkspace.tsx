@@ -959,6 +959,7 @@ export default function ClipboardWorkspace() {
         <ClipboardTransportPanel
           status={status}
           settings={settings}
+          servers={servers}
           savingSettings={savingSettings}
           probing={probing}
           onPatchSettings={applySettingsPatch}

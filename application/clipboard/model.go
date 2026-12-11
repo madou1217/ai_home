@@ -62,6 +62,7 @@ const (
 	SettingTransferChunkBytes  = "transferChunkBytes"
 	SettingTransferEndpoints   = "transferEndpoints"
 	SettingPreferredTransport  = "preferredTransport"
+	SettingTransportProfiles   = "transportProfiles"
 	SettingDeviceID            = "deviceId"
 	SettingSyncKey             = "syncKey"
 )
@@ -165,17 +166,18 @@ func NormalizePreferredTransport(raw string) (string, bool) {
 
 // Settings holds persisted user configuration for the clipboard subsystem.
 type Settings struct {
-	CaptureEnabled      bool     `json:"captureEnabled"`
-	SyncEnabled         bool     `json:"syncEnabled"`
-	SyncTargetProfileID string   `json:"syncTargetProfileId"`
-	RetentionDays       int      `json:"retentionDays"`
-	MaxItems            int      `json:"maxItems"`
-	MaxItemBytes        int64    `json:"maxItemBytes"`
-	QuickOrbitPosition  string   `json:"quickOrbitPosition"`
-	TransferLanes       int      `json:"transferLanes"`
-	TransferChunkBytes  int64    `json:"transferChunkBytes"`
-	TransferEndpoints   []string `json:"transferEndpoints"`
-	PreferredTransport  string   `json:"preferredTransport"`
+	CaptureEnabled      bool              `json:"captureEnabled"`
+	SyncEnabled         bool              `json:"syncEnabled"`
+	SyncTargetProfileID string            `json:"syncTargetProfileId"`
+	RetentionDays       int               `json:"retentionDays"`
+	MaxItems            int               `json:"maxItems"`
+	MaxItemBytes        int64             `json:"maxItemBytes"`
+	QuickOrbitPosition  string            `json:"quickOrbitPosition"`
+	TransferLanes       int               `json:"transferLanes"`
+	TransferChunkBytes  int64             `json:"transferChunkBytes"`
+	TransferEndpoints   []string          `json:"transferEndpoints"`
+	PreferredTransport  string            `json:"preferredTransport"`
+	TransportProfiles   map[string]string `json:"transportProfiles,omitempty"`
 }
 
 // DefaultSettings returns the canonical opt-in defaults.
@@ -194,17 +196,18 @@ func DefaultSettings() Settings {
 
 // SettingsPatch applies partial updates to Settings.
 type SettingsPatch struct {
-	CaptureEnabled      *bool     `json:"captureEnabled,omitempty"`
-	SyncEnabled         *bool     `json:"syncEnabled,omitempty"`
-	SyncTargetProfileID *string   `json:"syncTargetProfileId,omitempty"`
-	RetentionDays       *int      `json:"retentionDays,omitempty"`
-	MaxItems            *int      `json:"maxItems,omitempty"`
-	MaxItemBytes        *int64    `json:"maxItemBytes,omitempty"`
-	QuickOrbitPosition  *string   `json:"quickOrbitPosition,omitempty"`
-	TransferLanes       *int      `json:"transferLanes,omitempty"`
-	TransferChunkBytes  *int64    `json:"transferChunkBytes,omitempty"`
-	TransferEndpoints   *[]string `json:"transferEndpoints,omitempty"`
-	PreferredTransport  *string   `json:"preferredTransport,omitempty"`
+	CaptureEnabled      *bool              `json:"captureEnabled,omitempty"`
+	SyncEnabled         *bool              `json:"syncEnabled,omitempty"`
+	SyncTargetProfileID *string            `json:"syncTargetProfileId,omitempty"`
+	RetentionDays       *int               `json:"retentionDays,omitempty"`
+	MaxItems            *int               `json:"maxItems,omitempty"`
+	MaxItemBytes        *int64             `json:"maxItemBytes,omitempty"`
+	QuickOrbitPosition  *string            `json:"quickOrbitPosition,omitempty"`
+	TransferLanes       *int               `json:"transferLanes,omitempty"`
+	TransferChunkBytes  *int64             `json:"transferChunkBytes,omitempty"`
+	TransferEndpoints   *[]string          `json:"transferEndpoints,omitempty"`
+	PreferredTransport  *string            `json:"preferredTransport,omitempty"`
+	TransportProfiles   *map[string]string `json:"transportProfiles,omitempty"`
 }
 
 // CaptureStatus reports local OS clipboard capture readiness.

@@ -1,7 +1,6 @@
 package clipboardruntime
 
 import (
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -40,7 +39,6 @@ type TransferMeter struct {
 	preferredTransport string
 	targetProfileName  string
 	targetEndpoint     string
-	activeLanes        int
 
 	fabricNodeID     string
 	fabricPeerNodeID string
@@ -61,7 +59,6 @@ type TransferMeter struct {
 func NewTransferMeter() *TransferMeter {
 	return &TransferMeter{
 		preferredTransport: clipboard.DefaultPreferredTransport,
-		activeLanes:        TransferDefaultLanes,
 		pathBps:            make(map[string]int64),
 	}
 }
@@ -135,7 +132,7 @@ func (m *TransferMeter) SetPreferences(profileName, endpoint, preferred string, 
 	m.targetProfileName = strings.TrimSpace(profileName)
 	m.targetEndpoint = strings.TrimSpace(endpoint)
 	m.preferredTransport = preferred
-	m.activeLanes = lanes
+
 	m.reselectLocked()
 }
 
@@ -203,78 +200,28 @@ func (m *TransferMeter) UpdatePaths(paths []clipboard.TransportStatus, now time.
 }
 
 func (m *TransferMeter) reselectLocked() {
-	if len(m.paths) == 0 {
-		m.activeKind = ""
-		m.activeLabel = ""
-		m.activeEnd = ""
-		m.activeRTTMs = 0
+	for i := range m.paths {
+		p := &m.paths[i]
+		p.Active = p.Kind == m.activeKind && p.Available && (p.State == "ready" || p.State == "active")
+		if p.State == "active" {
+			p.State = "ready"
+		}
+		if p.Active {
+			p.State = "active"
+			m.activeLabel = p.Label
+			m.activeEnd = p.Endpoint
+			m.activeRTTMs = p.RTTMs
+		}
+	}
+}
+
+func (m *TransferMeter) observeTransportLocked(kind string) {
+	if kind == "" || kind == "auto" {
 		return
 	}
-	for i := range m.paths {
-		m.paths[i].Active = false
-		if m.paths[i].State == "active" {
-			m.paths[i].State = "ready"
-		}
-	}
-
-	bestIdx := -1
-	if m.preferredTransport != "" && m.preferredTransport != clipboard.DefaultPreferredTransport {
-		for i, p := range m.paths {
-			if p.Kind == m.preferredTransport && p.Available && (p.State == "ready" || p.State == "active" || p.State == "standby") {
-				bestIdx = i
-				break
-			}
-		}
-	}
-	if bestIdx < 0 {
-		// Rank reachable ready paths by priority, then RTT (lower wins), then measured throughput.
-		type candidate struct {
-			idx      int
-			priority int
-			rtt      int64
-			ready    bool
-		}
-		var list []candidate
-		for i, p := range m.paths {
-			if !p.Available {
-				continue
-			}
-			ready := p.State == "ready" || p.State == "active"
-			if !ready && p.State != "standby" {
-				continue
-			}
-			rtt := p.RTTMs
-			if rtt <= 0 {
-				rtt = 9999
-			}
-			list = append(list, candidate{idx: i, priority: p.Priority, rtt: rtt, ready: ready})
-		}
-		sort.SliceStable(list, func(i, j int) bool {
-			if list[i].ready != list[j].ready {
-				return list[i].ready
-			}
-			if list[i].priority != list[j].priority {
-				return list[i].priority < list[j].priority
-			}
-			return list[i].rtt < list[j].rtt
-		})
-		if len(list) > 0 {
-			bestIdx = list[0].idx
-		}
-	}
-	if bestIdx >= 0 {
-		m.paths[bestIdx].Active = true
-		m.paths[bestIdx].State = "active"
-		m.activeKind = m.paths[bestIdx].Kind
-		m.activeLabel = m.paths[bestIdx].Label
-		m.activeEnd = m.paths[bestIdx].Endpoint
-		m.activeRTTMs = m.paths[bestIdx].RTTMs
-	} else {
-		m.activeKind = ""
-		m.activeLabel = ""
-		m.activeEnd = ""
-		m.activeRTTMs = 0
-	}
+	m.activeKind, m.activeLabel = kind, TransportLabel(kind)
+	m.activeEnd, m.activeRTTMs = "", 0
+	m.reselectLocked()
 }
 
 // ActiveTransport returns the currently selected winning transport kind and endpoint.
@@ -364,6 +311,29 @@ func (m *TransferMeter) FinishTransferForItem(itemSHA, transport string, totalBy
 	}
 }
 
+// RecordContentReceipt records a small content receipt without clearing a
+// concurrently tracked bulk file transfer.
+func (m *TransferMeter) RecordContentReceipt(kind string, bytes int64, duration time.Duration, now time.Time) {
+	if m == nil || bytes <= 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.recordCompletedTransferLocked(kind, bytes, duration, now)
+}
+
+// RecordHTTPBytes accounts for control-plane traffic without overwriting an
+// in-flight content route. A successful content receipt owns that observation.
+func (m *TransferMeter) RecordHTTPBytes(kind string, bytes int64, now time.Time) {
+	if m == nil || bytes <= 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.samples = append(m.samples, rateSample{at: now, bytes: bytes})
+	m.pruneSamplesLocked(now)
+}
+
 // RecordBytes records transferred bytes (sync batch or bulk chunk) and updates sliding-window rate.
 func (m *TransferMeter) RecordBytes(transport string, deltaBytes int64, totalDone int64, chunksDone int, now time.Time) {
 	if m == nil || deltaBytes <= 0 {
@@ -371,6 +341,7 @@ func (m *TransferMeter) RecordBytes(transport string, deltaBytes int64, totalDon
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.observeTransportLocked(transport)
 	m.recordBytesLocked(transport, deltaBytes, totalDone, chunksDone, now)
 }
 
@@ -479,6 +450,7 @@ func (m *TransferMeter) FinishTransfer(transport string, totalBytes int64, durat
 }
 
 func (m *TransferMeter) recordCompletedTransferLocked(transport string, totalBytes int64, duration time.Duration, now time.Time) {
+	m.observeTransportLocked(transport)
 	durMs := duration.Milliseconds()
 	if durMs < 1 {
 		durMs = 1

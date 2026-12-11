@@ -133,6 +133,7 @@ func (s *Syncer) ProbeTransports(ctx context.Context) ([]clipboard.TransportStat
 		}
 		s.meter.SetFabricInfo(local.Fabric, peerNodeID, paired)
 		paths := bridge.ProbeTransports(ctx, binding, endpoint, primaryRTTMs, primaryHealth)
+		paths = s.probeHTTPRoutes(ctx, settings, binding, endpoint, mgmtKey, paths)
 		s.meter.UpdatePaths(paths, s.Clock())
 		s.fabricMu.Lock()
 		s.lastProbeAt = s.Clock()
@@ -183,6 +184,9 @@ func (s *Syncer) syncPeerAndProbe(ctx context.Context, profileID, endpoint, mgmt
 	}
 	s.meter.SetFabricInfo(local.Fabric, peerNodeID, paired)
 	paths := bridge.ProbeTransports(probeCtx, binding, endpoint, primaryRTTMs, true)
+	if settings, err := s.Service.GetSettings(probeCtx); err == nil {
+		paths = s.probeHTTPRoutes(probeCtx, settings, binding, endpoint, mgmtKey, paths)
+	}
 	s.meter.UpdatePaths(paths, s.Clock())
 	s.fabricMu.Lock()
 	s.lastProbeAt = s.Clock()

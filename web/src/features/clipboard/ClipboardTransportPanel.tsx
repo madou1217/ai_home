@@ -10,6 +10,7 @@ import {
   ThunderboltOutlined
 } from '@ant-design/icons';
 import type {
+  ClipboardServerProfile,
   ClipboardSettings,
   ClipboardSettingsPatch,
   ClipboardStatus,
@@ -73,7 +74,7 @@ function transportIcon(kind: string) {
 }
 
 function stateBadgeText(transport: ClipboardTransportStatus): string {
-  if (transport.active || transport.state === 'active') return '命中';
+  if (transport.active || transport.state === 'active') return '最近使用';
   switch (transport.state) {
     case 'ready':
       return '就绪';
@@ -89,6 +90,7 @@ function stateBadgeText(transport: ClipboardTransportStatus): string {
 interface ClipboardTransportPanelProps {
   status: ClipboardStatus | null;
   settings: ClipboardSettings | null;
+  servers: ClipboardServerProfile[];
   savingSettings: boolean;
   probing: boolean;
   onPatchSettings: (patch: ClipboardSettingsPatch, message: string) => Promise<void>;
@@ -98,6 +100,7 @@ interface ClipboardTransportPanelProps {
 export default function ClipboardTransportPanel({
   status,
   settings,
+  servers,
   savingSettings,
   probing,
   onPatchSettings,
@@ -119,7 +122,7 @@ export default function ClipboardTransportPanel({
     transfer?.activeTransportLabel ||
     transports.find((t) => t.active)?.label ||
     transfer?.activeTransport ||
-    '未命中';
+    '暂无业务传输';
 
   const activeRtt = transfer?.activeRttMs ?? transports.find((t) => t.active)?.rttMs;
   const inFlightPct =
@@ -138,7 +141,7 @@ export default function ClipboardTransportPanel({
             }`}
           >
             <span className={styles.transportDot} />
-            <span>命中通道：{activeLabel}</span>
+            <span>最近传输：{activeLabel}</span>
             {activeRtt ? <span className={styles.transportMetric}>{activeRtt} ms</span> : null}
           </span>
           <span className={styles.transportRatePill}>{displayRate}</span>
@@ -171,7 +174,11 @@ export default function ClipboardTransportPanel({
               className={styles.transportSelect}
               value={settings?.preferredTransport || 'auto'}
               disabled={savingSettings || !settings}
-              options={PREFERRED_TRANSPORT_OPTIONS}
+              options={PREFERRED_TRANSPORT_OPTIONS.map((option) => {
+                const path = transports.find((t) => (t.kind || t.name) === option.value);
+                const ready = path?.available && (path.state === 'ready' || path.state === 'active');
+                return { ...option, disabled: option.value !== 'auto' && !ready };
+              })}
               onChange={(value: string) =>
                 void onPatchSettings({ preferredTransport: value }, '已更新传输优选策略')
               }
@@ -214,7 +221,7 @@ export default function ClipboardTransportPanel({
             {formatTransferBytes(inFlight.bytesTransferred)} / {formatTransferBytes(inFlight.totalBytes)}
             {' · '}
             {formatThroughput(inFlight.currentBps)}
-            {inFlight.lanes ? ` · ${inFlight.lanes} 路` : ''}
+            {inFlight.lanes ? ` · ${inFlight.lanes} 个并发分片` : ''}
           </span>
         </div>
       ) : null}
@@ -255,6 +262,21 @@ export default function ClipboardTransportPanel({
                     ) : null}
                     <span className={styles.pathDetail}>{t.detail || t.endpoint || '-'}</span>
                   </div>
+                  {['tailscale', 'ssh-tunnel', 'server-relay'].includes(kind) ? (
+                    <Select
+                      size="small"
+                      aria-label={`${t.label || t.name} Server 配置`}
+                      placeholder="绑定 Server 配置"
+                      allowClear
+                      style={{ width: '100%', marginTop: 8 }}
+                      disabled={savingSettings || !settings}
+                      value={settings?.transportProfiles?.[kind] || undefined}
+                      options={servers.map((server) => ({ label: server.label, value: server.id }))}
+                      onChange={(value: string | undefined) => void onPatchSettings({
+                        transportProfiles: { ...settings?.transportProfiles, [kind]: value || '' }
+                      }, `已更新 ${t.label || t.name} 的 Server 配置`)}
+                    />
+                  ) : null}
                 </div>
               </Tooltip>
             );

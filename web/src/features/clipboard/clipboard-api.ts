@@ -41,6 +41,7 @@ export interface ClipboardSettings {
   transferLanes?: number;
   transferChunkBytes?: number;
   preferredTransport?: string;
+  transportProfiles?: Record<string, string>;
 }
 
 export type ClipboardSettingsPatch = Partial<ClipboardSettings>;

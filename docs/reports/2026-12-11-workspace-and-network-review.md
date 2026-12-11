@@ -1,5 +1,11 @@
 # AI Home 工作区整理与当前网络能力复核
 
+## 09:47 归档退役更新（后续用户请求）
+
+用户随后要求安全清理所有刚建立的 `.archive`。2026-12-11 09:47 已删除 `/Users/model/projects/.archive/` 和 61 个兼容链接；49 个独立 Git 仓库的 233 个提交、42 个仓库的未提交内容，以及 WSL 资料，完整收敛为 930600 字节恢复包，Mac 证据目录与 Windows 报告目录各一份，SHA-256 均为 `0981b6f100c2cbc7613773b07c3cc58e2596b87623633c5e6f9c422c43c7c0e8`。逐文件内容/权限核验通过，Git fsck 全部通过。61 条需求和 163 个空闲聊天记录保留，历史工作目录路径已退役。活动 perf worktree 按用户要求保留。详情见 `.test-artifacts/archive-retirement-20261211/review.md`。
+
+以下为本轮清理之前的审查快照，归档位置与兼容路径状态以上述更新为准。
+
 时间：2026-12-11 09:36–09:38（Asia/Shanghai）。目标主机：`model@39.104.59.31:22007`，主仓库：`/Users/model/projects/feature/ai_home`。
 
 ## 结论

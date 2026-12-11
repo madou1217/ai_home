@@ -371,7 +371,11 @@ func (proc *processPlugin) callWith(ctx context.Context, method string, params a
 	}
 	select {
 	case <-ctx.Done():
-		proc.stop(context.Background())
+		// A caller owns one RPC, not the lifetime of this shared plugin.
+		// Its cancelled status request must not kill concurrent lifecycle work
+		// or leave every contribution routed to a permanently closed process.
+		// The deferred pending removal discards a late response safely; only
+		// generation disposal and host shutdown own process termination.
 		return nil, pluginerr.New("plugin_rpc_timeout", "process 插件调用超时")
 	case reply := <-pending.replies:
 		return reply.value, reply.err

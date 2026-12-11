@@ -599,6 +599,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
     return () => window.removeEventListener('keydown', listener, true);
   }, []);
   const nativeImage = useCallback((src: string) => desktop!.image(meta.id, src), [desktop, meta.id]);
+  const nativeAsset = useCallback((src: string) => desktop!.asset(meta.id, src), [desktop, meta.id]);
   const project = useMemo(sourceProjector, []);
   const sourceView = useMemo(() => project(content), [project, content]);
   const lineCount = useMemo(() => content.split(/\r\n?|\n/).length, [content]);
@@ -718,7 +719,9 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
                   }
                 }}>
                 <OpenTaskContext.Provider value={followTask}><InlineTasksContext.Provider value={taskSync.tasksById}><EditableMarkdown key={state.current.id} source={content} onChange={change} onHistory={step} cursorLine={mode === 'editor' ? cursorLine : undefined}
-                  onSelectRange={selectPreview} onOutline={setHeadings} documentPath={meta.path} resolveImage={desktop && meta.id ? nativeImage : undefined} /></InlineTasksContext.Provider></OpenTaskContext.Provider>
+                  onSelectRange={selectPreview} onOutline={setHeadings} documentPath={meta.path}
+                  resolveImage={desktop && meta.id ? nativeImage : undefined}
+                  resolveAsset={desktop && meta.id ? nativeAsset : undefined} /></InlineTasksContext.Provider></OpenTaskContext.Provider>
               </div>
             </div>
           </div>

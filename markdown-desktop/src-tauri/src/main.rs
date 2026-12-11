@@ -70,6 +70,7 @@ fn main() {
             documents::save_markdown,
             documents::save_markdown_as,
             documents::markdown_image,
+            documents::markdown_asset,
             windows::take_markdown,
             windows::new_markdown_window,
             windows::toggle_markdown_fullscreen,

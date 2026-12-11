@@ -18,7 +18,7 @@ import MarkdownLinkPopover from './MarkdownLinkPopover';
 import { DownloadOutlined, ExportOutlined } from '@ant-design/icons';
 import { compactPreviewImages } from './markdown-preview-images';
 import PreviewBlockAction from './PreviewBlockAction';
-import MarkdownHtmlBlock from './MarkdownHtmlBlock';
+import MarkdownHtmlBlock, { type MarkdownAssetResolver } from './MarkdownHtmlBlock';
 import { usePreviewEditing } from './use-preview-editing';
 import InlineTaskReference from './InlineTaskReference';
 import { taskFromHref } from './markdown-task-links';
@@ -37,6 +37,7 @@ interface Props {
   onSelectRange?: (start: number, end: number, focus?: number) => void;
   documentPath?: string;
   resolveImage?: (src: string) => Promise<string>;
+  resolveAsset?: MarkdownAssetResolver;
 }
 
 interface Editing {
@@ -57,6 +58,7 @@ interface EditorContext {
   select?: Props['onSelectRange'];
   documentPath?: string;
   resolveImage?: Props['resolveImage'];
+  resolveAsset?: Props['resolveAsset'];
 }
 
 const Context = createContext<EditorContext | null>(null);
@@ -166,7 +168,9 @@ function ImageView({ src, alt = '', node }: ExtraProps & { src?: string; alt?: s
 }
 
 function RawHtmlBlock({ html, range }: { html: string; range?: SourceRange }) {
-  return <MarkdownHtmlBlock html={html} start={range?.start} end={range?.end} />;
+  const editor = useEditor();
+  return <MarkdownHtmlBlock html={html} start={range?.start} end={range?.end}
+    resolveAsset={editor.resolveAsset} resolveImage={editor.resolveImage} />;
 }
 
 function BlockEditor({ range, label }: { range: SourceRange; label: string }) {
@@ -207,7 +211,7 @@ function CodeView({ node }: ExtraProps) {
   return <div className={styles.code} contentEditable={false} data-md-atom="" data-md-kind={language || 'code'}
     data-source-start={range.start} data-source-end={range.end} data-md-block-start={range.start} data-md-block-end={range.end}>
     {language === 'mermaid' ? <MermaidBlock code={body} variant="document" /> : <Suspense fallback={<pre><code>{body}</code></pre>}>{isMath ? <Formula formula={body} block /> : language === 'html'
-      ? <MarkdownHtmlBlock html={body} />
+      ? <MarkdownHtmlBlock html={body} resolveAsset={editor.resolveAsset} resolveImage={editor.resolveImage} />
       : <CodeBlock code={body} language={language} variant="document"><HighlightedCode body={body} language={language} /></CodeBlock>}</Suspense>}
     {language !== 'html' && <BlockEditor range={range} label={language === 'mermaid' ? '流程图源码' : isMath ? '公式源码' : '代码块源码'} />}
   </div>;
@@ -303,7 +307,7 @@ const components: Components = {
   }
 };
 
-function EditableMarkdown({ source, onChange, onHistory, cursorLine, onOutline, onSelectRange, documentPath, resolveImage }: Props) {
+function EditableMarkdown({ source, onChange, onHistory, cursorLine, onOutline, onSelectRange, documentPath, resolveImage, resolveAsset }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const active = useRef<Editing | null>(null);
   const [, refresh] = useState(0);
@@ -331,7 +335,7 @@ function EditableMarkdown({ source, onChange, onHistory, cursorLine, onOutline, 
   latestSource.current = source;
   const newline = useMemo(() => renderSource.includes('\r\n') ? '\r\n' : '\n', [renderSource]);
   const context = useMemo<EditorContext>(() => ({
-    source: renderSource, newline, select: onSelectRange, documentPath, resolveImage,
+    source: renderSource, newline, select: onSelectRange, documentPath, resolveImage, resolveAsset,
     begin(range) { active.current = { source: renderSource, last: latestSource.current, range, cursorLine: renderLine }; },
     remove(range) { apply({ ...range, insert: '', caret: range.start }); },
     end() { if (active.current) { active.current = null; refresh(n => n + 1); } },
@@ -345,7 +349,7 @@ function EditableMarkdown({ source, onChange, onHistory, cursorLine, onOutline, 
       if (active.current) active.current.last = next;
       if (next !== latestSource.current) onChange(next);
     }
-  }), [renderSource, source, renderLine, newline, onSelectRange, documentPath, resolveImage, onChange, apply]);
+  }), [renderSource, source, renderLine, newline, onSelectRange, documentPath, resolveImage, resolveAsset, onChange, apply]);
   return <Context.Provider value={context}><div ref={host} contentEditable suppressContentEditableWarning role="textbox" aria-multiline="true" data-md-prose="" data-empty={!source || undefined} className={`${prose.messageMarkdown} ${styles.document}`} aria-label={cursorLine === undefined ? '可编辑 Markdown 预览' : '可编辑 Markdown 局部预览'}>{view}</div>
     {cursorLine === undefined && <PreviewBlockAction host={host} source={source} apply={apply} />}
   </Context.Provider>;

@@ -473,6 +473,72 @@ pub async fn save_markdown_as(
     Ok(Some(document))
 }
 
+#[derive(Serialize)]
+pub struct MarkdownAsset {
+    mime: String,
+    base64: String,
+}
+
+// 相对路径统一在这里解析：先 canonicalize，再确认仍然位于当前文档目录内。
+// 这样 CSS 里的 ../ 可以正常工作，同时无法通过符号链接或 .. 读到目录外。
+fn document_asset_path(
+    window: &WebviewWindow,
+    docs: &Documents,
+    id: &str,
+    relative_path: &str,
+) -> Result<(PathBuf, String), String> {
+    let grants = docs.0.lock().unwrap();
+    let parent = grants
+        .get(window.label())
+        .filter(|g| g.id == id)
+        .and_then(|g| g.path.parent())
+        .ok_or("请先打开资源所在的 Markdown 文档")?
+        .to_owned();
+    drop(grants);
+    let relative = Path::new(relative_path);
+    if relative.as_os_str().is_empty() {
+        return Err("资源路径为空".into());
+    }
+    if relative
+        .components()
+        .any(|part| matches!(part, Component::Prefix(_) | Component::RootDir))
+    {
+        return Err("资源必须使用相对路径".into());
+    }
+    let target = parent.join(relative).canonicalize().map_err(io)?;
+    let within = target
+        .strip_prefix(&parent)
+        .map_err(|_| "资源位于文档目录外")?;
+    if within
+        .components()
+        .any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
+    {
+        return Err("不能读取隐藏文件".into());
+    }
+    let ext = target
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    Ok((target, ext))
+}
+
+fn image_mime(ext: &str, bytes: &[u8]) -> Result<&'static str, String> {
+    match ext {
+        "png" if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => Ok("image/png"),
+        "jpg" | "jpeg" if bytes.starts_with(&[0xff, 0xd8, 0xff]) => Ok("image/jpeg"),
+        "gif" if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") => Ok("image/gif"),
+        "webp" if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") => Ok("image/webp"),
+        "avif" if bytes.get(4..12) == Some(b"ftypavif") => Ok("image/avif"),
+        "bmp" if bytes.starts_with(b"BM") => Ok("image/bmp"),
+        "ico" if bytes.starts_with(&[0x00, 0x00, 0x01, 0x00]) => Ok("image/x-icon"),
+        "svg" if String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]).contains("<svg") => {
+            Ok("image/svg+xml")
+        }
+        _ => Err("仅支持 PNG、JPEG、GIF、WebP、AVIF、BMP、ICO、SVG 图片".into()),
+    }
+}
+
 #[tauri::command]
 pub async fn markdown_image(
     window: WebviewWindow,
@@ -480,46 +546,38 @@ pub async fn markdown_image(
     id: String,
     relative_path: String,
 ) -> Result<String, String> {
-    let grants = docs.0.lock().unwrap();
-    let parent = grants
-        .get(window.label())
-        .filter(|g| g.id == id)
-        .and_then(|g| g.path.parent())
-        .ok_or("请先打开图片所在的 Markdown 文档")?
-        .to_owned();
-    drop(grants);
-    let relative = Path::new(&relative_path);
-    if relative.as_os_str().is_empty()
-        || relative.components().any(|part| match part {
-            Component::Normal(s) => s.to_string_lossy().starts_with('.'),
-            Component::CurDir => false,
-            _ => true,
-        })
-    {
-        return Err("图片必须位于文档目录内".into());
-    }
-    let target = parent.join(relative).canonicalize().map_err(io)?;
-    let within = target
-        .strip_prefix(parent)
-        .map_err(|_| "图片位于文档目录外")?;
-    if within
-        .components()
-        .any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
-    {
-        return Err("不能预览隐藏文件".into());
-    }
-    let ext = target
-        .extension()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_ascii_lowercase();
+    let (target, ext) = document_asset_path(&window, &docs, &id, &relative_path)?;
     let bytes = read_regular(&target, MAX_IMAGE)?;
-    let mime = match ext.as_str() {
-        "png" if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => "image/png",
-        "jpg" | "jpeg" if bytes.starts_with(&[0xff, 0xd8, 0xff]) => "image/jpeg",
-        "gif" if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") => "image/gif",
-        "webp" if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") => "image/webp",
-        _ => return Err("仅支持 PNG、JPEG、GIF、WebP 图片".into()),
-    };
+    let mime = image_mime(&ext, &bytes)?;
     Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+}
+
+// HTML 预览里的 <img>、<link rel=stylesheet>、CSS url() 和 @font-face 都走这里。
+// 脚本不在此列：预览不执行文档里的 JS。
+#[tauri::command]
+pub async fn markdown_asset(
+    window: WebviewWindow,
+    docs: State<'_, Documents>,
+    id: String,
+    relative_path: String,
+) -> Result<MarkdownAsset, String> {
+    let (target, ext) = document_asset_path(&window, &docs, &id, &relative_path)?;
+    let limit = match ext.as_str() {
+        "css" => 8 * 1024 * 1024,
+        "woff" | "woff2" | "ttf" | "otf" => 16 * 1024 * 1024,
+        _ => MAX_IMAGE,
+    };
+    let bytes = read_regular(&target, limit)?;
+    let mime = match ext.as_str() {
+        "css" => "text/css",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        _ => image_mime(&ext, &bytes)?,
+    };
+    Ok(MarkdownAsset {
+        mime: mime.into(),
+        base64: STANDARD.encode(bytes),
+    })
 }

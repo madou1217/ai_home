@@ -50,6 +50,7 @@ function createBridge(runtime: NativeRuntime) {
     saveAs: (name: string, content: string, mode: 'copy' | 'link' = 'copy', id?: string) =>
       invoke<DesktopMarkdownDocument | null>('save_markdown_as', { name, content, mode, id }),
     image: (id: string, relativePath: string) => invoke<string>('markdown_image', { id, relativePath: imagePath(relativePath) }),
+    asset: (id: string, relativePath: string) => invoke<{ mime: string; base64: string }>('markdown_asset', { id, relativePath: imagePath(relativePath) }),
     newTaskWindow: (id: string, workspace: string) => invoke<void>('new_markdown_window', { task: { task: id, workspace } }),
     newWindow: (draft?: { name: string; content: string; id?: string; dirty?: boolean; libraryKey?: string }) => invoke<void>('new_markdown_window', { draft }),
     toggleFullscreen: () => invoke<boolean>('toggle_markdown_fullscreen'),

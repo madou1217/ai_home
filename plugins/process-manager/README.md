@@ -1,6 +1,6 @@
 # AIH 进程管理插件
 
-只列出 **aih 自己** 和 **aih 拉起的进程**，再把它们拉起的进程继续展开，用树状图显示层级、PID、CPU、RSS 和运行时长。非 aih 进程只给出计数和少量 `ppid=1` 的疑似遗留候选，不混进 aih 树。
+展示 **aih 自己** 和 **aih 拉起的进程**，再把它们拉起的进程继续展开成可折叠的树；每行显示层级、PID、CPU、RSS 和运行时长。非 aih 进程只给出计数和少量 `ppid=1` 的疑似遗留候选，不混进 aih 树。非保护进程可以在确认后结束（连同后代）。
 
 这是一个同时贡献 `command@1` 与 `app.instances` 的 `process` 插件（Python 3），不需要改 AIH 核心，也不新增 Node 实现。
 
@@ -23,14 +23,18 @@ aih plugin call aih.process-manager.command --value-json '{"action":"tree"}'
 
 插件同时贡献 `app.instances`。安装并启用后，在 WebUI：
 
-**插件与资源 → AIH 能力插件 → `aih · process-manager`（分类：应用管理）→ 功能 → 管理实例**
+**插件与资源 → AIH 能力插件 → 进程管理（分类：应用管理）→ 功能 → 管理实例**
 
-- 第一行 `aih 进程树 · N 个进程`：点「完整树」，抽屉里显示完整树状图；
-- 每个 aih 根进程一行：CPU/RSS/UP 在「身份」列，点「查看树」只看该根及其后代；
-- 点「详情」显示根进程摘要；
-- 「刷新」重新扫描。
+抽屉里是一棵可交互的进程树：
 
-目前是只读视图，不提供 kill/stop，避免误杀当前会话或正在用的 tmux。命令行入口仍可用 `python3 ... tree`。
+- 箭头折叠/展开；「展开全部」「折叠全部」一次控制整棵树；
+- 列：进程 / 命令、PID、CPU、内存、运行、操作；
+- 行尾「结束」：结束该进程及其全部后代，带二次确认；
+- 受保护标签：`当前会话`、`核心进程`、`终端附着`，这些行不显示结束按钮；
+- 底部的「未归属候选」单独列出 `ppid=1` 的进程，也可以结束；
+- 「刷新」重新扫描，不轮询。
+
+保护规则：当前插件/aih-server/AI Home 父链、当前有终端附着的 tmux 会话、以及它们的后代都不能从 UI 结束；旧的、未附着的 tmux 根和遗留进程可以结束。
 
 ## 直接渲染（推荐）
 
@@ -41,6 +45,7 @@ python3 plugins/process-manager/process_manager.py tree
 python3 plugins/process-manager/process_manager.py list
 python3 plugins/process-manager/process_manager.py orphans
 python3 plugins/process-manager/process_manager.py inspect 58659
+python3 plugins/process-manager/process_manager.py stop 58659 --yes
 ```
 
 常用参数：
@@ -98,12 +103,14 @@ aih-ps tree
 | `list` | 同一批进程的扁平表 |
 | `orphans` | 只看 `ppid=1` 的疑似遗留 |
 | `inspect <pid>` | 单进程详情、父链、直接子进程 |
+| `stop <pid> --yes` | 结束进程及其后代（保护进程拒绝） |
 | `describe` | 动作与边界说明 |
 
 ## 边界
 
-- **只读**：不发送任何信号，不停止、不重启进程。
-- 不读取环境变量、命令行中的凭据按常见 flag 规则脱敏。
+- `tree` / `list` / `orphans` / `inspect` 只读；`stop` 只结束目标进程及其后代，不会做全机清理。
+- 受保护目标会拒绝：当前会话父链、aih-server/AI Home/插件宿主、当前有终端附着的 tmux 会话，以及这些进程的后代。
+- 不读取环境变量；命令行中的凭据按常见 flag 规则脱敏。
 - 只按进程表（`ps` / Windows CIM）观察；不读 `/proc` 细节，也不做采样持久化。
 - `ppid` 会被 `launchd`/init 收养；父进程退出后就无法再从进程表恢复原始父子关系。
 - 根进程判定基于 aih 的二进制路径、`~/.ai_home` 运行时路径、`aih-tmux-` 和 AI Home 应用路径；不把普通 `.../projects/.../ai_home` 仓库路径误判成 aih 进程。

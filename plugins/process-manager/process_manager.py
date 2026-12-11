@@ -18,6 +18,7 @@ import os
 import platform
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -26,7 +27,7 @@ from datetime import datetime
 
 PLUGIN_ID = "aih.process-manager"
 CONTRIBUTION_ID = "aih.process-manager.command"
-VERSION = "0.2.2"
+VERSION = "0.3.1"
 
 DEFAULT_SAMPLE_MS = 300
 DEFAULT_MAX_DEPTH = 24
@@ -44,7 +45,7 @@ QUERY_TOKEN = re.compile(r"(?i)\b(access_token|refresh_token|id_token)=([^&\s]+)
 
 CONFIG = {}
 
-ACTIONS = ("tree", "list", "orphans", "inspect", "describe")
+ACTIONS = ("tree", "list", "orphans", "inspect", "describe", "stop")
 
 AIH_ORPHAN_MARKERS = (
     "opencode",
@@ -557,16 +558,17 @@ def ancestry_of(process: dict, by_pid: dict[int, dict]) -> list[dict]:
 def describe() -> dict:
     text = "\n".join(
         [
-            "aih.process-manager · 只读进程树",
+            "aih.process-manager · 进程树",
             "",
             "动作：",
             "  tree       aih 进程及其全部后代，按树渲染（默认）",
             "  list       同一批进程的扁平表",
             "  orphans    不在 aih 树内、ppid=1 的疑似遗留进程",
             "  inspect    查看单进程与其父链（需要 pid）",
+            "  stop       结束一个进程及其后代（需要 confirmed；保护进程拒绝）",
             "  describe   本说明",
             "",
-            "边界：只读，不发送任何信号；不读取环境变量和凭据。",
+            "边界：tree/list/orphans/inspect 只读；stop 只允许非保护进程。",
         ]
     )
     return {
@@ -580,10 +582,53 @@ def describe() -> dict:
             {"id": "list", "label": "扁平列表", "params": ["includeOrphans", "sampleMs"]},
             {"id": "orphans", "label": "未归属候选", "params": ["orphanLimit"]},
             {"id": "inspect", "label": "单进程详情", "params": ["pid"]},
+            {"id": "stop", "label": "结束进程及其后代", "params": ["pid", "confirmed"]},
             {"id": "describe", "label": "说明"},
         ],
         "scope": "只列出 aih 进程及其后代；非 aih 进程只给出计数和少量 ppid=1 候选。",
         "text": text,
+    }
+
+
+def execute_stop(options: dict) -> dict:
+    pid = clamp_int(options.get("pid"), 1, 2**31 - 1, 0)
+    if pid <= 1:
+        return {
+            "schemaVersion": 1,
+            "ok": False,
+            "action": "stop",
+            "changed": False,
+            "message": "pid 无效",
+            "text": "pid 无效",
+        }
+    if not truthy(options.get("confirmed"), False):
+        return {
+            "schemaVersion": 1,
+            "ok": False,
+            "action": "stop",
+            "changed": False,
+            "message": "结束进程需要确认",
+            "text": "结束进程需要确认",
+        }
+    result = execute("tree", {"sampleMs": 0, "includeOrphans": True, "maxNodes": 512, "maxDepth": 64})
+    if not result.get("ok"):
+        message = result.get("message", "进程扫描失败")
+        return {
+            "schemaVersion": 1,
+            "ok": False,
+            "action": "stop",
+            "changed": False,
+            "message": message,
+            "text": message,
+        }
+    ok, message = stop_process_tree(pid, result, collect_processes())
+    return {
+        "schemaVersion": 1,
+        "ok": ok,
+        "action": "stop",
+        "changed": ok,
+        "message": message,
+        "text": message,
     }
 
 
@@ -601,6 +646,8 @@ def execute(action: str, options: dict | None = None) -> dict:
         }
     if action == "describe":
         return describe()
+    if action == "stop":
+        return execute_stop(options)
 
     started = time.time()
     try:
@@ -634,6 +681,20 @@ def execute(action: str, options: dict | None = None) -> dict:
         }
         if dropped:
             result["warnings"].append(f"进程树已截断，省略 {dropped} 个后代")
+        protected = compute_protected(result, processes)
+
+        def annotate_nodes(nodes: list[dict]) -> None:
+            for node in nodes:
+                reason = protected.get(node["pid"], "")
+                node["protected"] = reason
+                node["canStop"] = bool(node["pid"] > 1 and not reason)
+                annotate_nodes(node.get("children") or [])
+
+        annotate_nodes(result["roots"])
+        for row in result["rows"]:
+            reason = protected.get(row["pid"], "")
+            row["protected"] = reason
+            row["canStop"] = bool(row["pid"] > 1 and not reason)
         include_orphans = truthy(options.get("includeOrphans"), True)
         if action == "list":
             result["text"] = render_list(result)
@@ -887,87 +948,168 @@ def render_inspect(result: dict, color: bool = False) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def tmux_socket_from_command(command: str) -> str:
+    match = re.search(r"(?:^|\s)-L\s+(\S+)", command or "")
+    return match.group(1) if match else ""
+
+
+def tmux_client_attached(socket: str) -> bool:
+    if not socket:
+        return True
+    binary = shutil.which("tmux")
+    if not binary:
+        return True
+    try:
+        output = subprocess.check_output(
+            [binary, "-L", socket, "list-clients", "-F", "#{client_pid}"],
+            text=True,
+            errors="replace",
+            timeout=2,
+        )
+    except Exception:
+        return True
+    return bool(output.strip())
+
+
+def mark_protected(node: dict, reason: str, protected: dict[int, str]) -> None:
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        protected.setdefault(current["pid"], reason)
+        stack.extend(current.get("children") or [])
+
+
+def compute_protected(result: dict, processes: list[dict]) -> dict[int, str]:
+    protected: dict[int, str] = {}
+    by_pid = {process["pid"]: process for process in processes}
+    for row in result.get("rows") or []:
+        by_pid.setdefault(row["pid"], {
+            "pid": row["pid"],
+            "ppid": row["ppid"],
+            "args": row.get("command") or "",
+        })
+    current = by_pid.get(os.getpid())
+    seen = set()
+    while current and current["pid"] > 1 and current["pid"] not in seen:
+        protected[current["pid"]] = "self"
+        seen.add(current["pid"])
+        current = by_pid.get(current["ppid"])
+    for process in by_pid.values():
+        command = process.get("args") or ""
+        if any(marker in command for marker in ("aih-server", "AI Home.app", "host-entry.mjs", "process_manager.py")):
+            protected.setdefault(process["pid"], "core")
+    for root in result.get("roots") or []:
+        if root.get("role") != "tmux · aih":
+            continue
+        socket = tmux_socket_from_command(root.get("command", ""))
+        if not tmux_client_attached(socket):
+            continue
+        mark_protected(root, "attached-tmux", protected)
+    children: dict[int, list[int]] = {}
+    for process in by_pid.values():
+        children.setdefault(process["ppid"], []).append(process["pid"])
+    queue = [pid for pid, reason in protected.items() if reason in ("self", "core")]
+    seen = set()
+    while queue:
+        pid = queue.pop()
+        if pid in seen or pid <= 1:
+            continue
+        seen.add(pid)
+        for child in children.get(pid, []):
+            protected.setdefault(child, "protected-ancestor")
+            queue.append(child)
+    for pid in list(protected.keys()):
+        current = by_pid.get(pid)
+        parent = by_pid.get(current["ppid"]) if current else None
+        while parent and parent["pid"] > 1:
+            protected.setdefault(parent["pid"], "protected-descendant")
+            parent = by_pid.get(parent["ppid"])
+    return protected
+
+
+def parse_instance_pid(instance_id: str) -> int:
+    match = re.search(r"pid-(\d+)$", str(instance_id or ""))
+    try:
+        return int(match.group(1)) if match else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def stop_process_tree(pid: int, result: dict, processes: list[dict]) -> tuple[bool, str]:
+    if pid <= 1:
+        return False, "不能结束 pid 1"
+    by_pid = {process["pid"]: process for process in processes}
+    if pid not in by_pid:
+        return False, f"pid {pid} 已不存在"
+    protected = compute_protected(result, processes)
+    children: dict[int, list[int]] = {}
+    for process in processes:
+        children.setdefault(process["ppid"], []).append(process["pid"])
+    order = []
+    stack = [pid]
+    while stack:
+        current = stack.pop()
+        order.append(current)
+        stack.extend(children.get(current, []))
+    blocked = [(current, protected[current]) for current in order if current in protected]
+    if blocked:
+        blocked_pid, reason = blocked[0]
+        return False, f"受保护，不能结束 pid {blocked_pid}（{reason}）"
+    killed = []
+    for current in reversed(order):
+        try:
+            os.kill(current, signal.SIGTERM)
+            killed.append(current)
+        except ProcessLookupError:
+            continue
+        except PermissionError:
+            return False, f"没有权限结束 pid {current}"
+    time.sleep(0.35)
+    for current in killed:
+        try:
+            os.kill(current, 0)
+        except ProcessLookupError:
+            continue
+        except PermissionError:
+            continue
+        try:
+            os.kill(current, signal.SIGKILL)
+        except Exception:
+            pass
+    return True, f"已结束 {len(killed)} 个进程（pid {pid} 及其后代）"
+
+
 def instances_list(options: dict | None = None) -> dict:
-    """app.instances list: one summary row plus one row per aih root."""
+    """app.instances list: one summary row that points at the command tree."""
     options = options or {}
     sample_ms = clamp_int(options.get("sampleMs", 300), 0, 2000, 300)
-    result = execute("tree", {"sampleMs": sample_ms, "includeOrphans": True})
+    result = execute("tree", {"sampleMs": sample_ms, "includeOrphans": True, "maxNodes": 512, "maxDepth": 64})
     if not result.get("ok"):
-        return {
-            "instances": [],
-            "actions": [],
-            "warnings": [result.get("message", "进程扫描失败")],
-        }
+        return {"instances": [], "actions": [], "warnings": [result.get("message", "进程扫描失败")]}
     summary = result["summary"]
-    instances = [
-        {
-            "instanceId": "aih-tree",
-            "label": f"aih 进程树 · {summary['aihProcesses']} 个进程 · node/codex {summary['nodeProcesses']} 个",
-            "state": "online",
-            "online": True,
-            "identity": {
-                "email": f"CPU {summary['cpu']:.1f}% · RSS {summary['rss']} · 系统 {summary['systemMemory']}",
-                "deviceId": f"{summary['roots']} 个根 · 非 aih node/codex {summary['nonAihNodeProcesses']} 个",
-            },
-            "actions": [
-                {"id": "logs", "label": "完整树", "kind": "primary"},
-                {"id": "inspect", "label": "概览"},
-            ],
-            "updatedAt": result["generatedAt"],
-        }
-    ]
-    for root in result.get("roots") or []:
-        if len(instances) >= 63:
-            break
-        instances.append(
+    return {
+        "instances": [
             {
-                "instanceId": f"root-{root['pid']}",
-                "label": f"{root['role']} · pid {root['pid']}",
+                "instanceId": "aih-tree",
+                "label": f"aih 进程树 · {summary['aihProcesses']} 个进程",
                 "state": "online",
                 "online": True,
                 "identity": {
-                    "email": f"CPU {root['cpu']:.1f}% · RSS {root['rss']} · UP {root['etime']}",
-                    "deviceId": (root.get("command") or "")[:150],
+                    "kind": "summary",
+                    "view": "process-tree",
+                    "contributionId": "aih.process-manager.command",
+                    "total": str(summary["aihProcesses"]),
+                    "node": str(summary["nodeProcesses"]),
+                    "cpu": f"{summary['cpu']:.1f}%",
+                    "rss": summary["rss"],
+                    "roots": str(summary["roots"]),
+                    "orphans": str(summary["orphanCount"]),
                 },
-                "actions": [
-                    {"id": "logs", "label": "查看树", "kind": "primary"},
-                    {"id": "inspect", "label": "详情"},
-                ],
+                "actions": [],
                 "updatedAt": result["generatedAt"],
             }
-        )
-    return {"instances": instances, "actions": []}
-
-
-def instances_logs(instance_id: str, lines: int = 200) -> dict:
-    """app.instances logs: render the full tree or one root subtree as lines."""
-    instance_id = str(instance_id or "aih-tree").strip()
-    result = execute("tree", {"sampleMs": 0, "includeOrphans": True})
-    if not result.get("ok"):
-        return {
-            "instanceId": instance_id,
-            "logPath": "",
-            "lines": [result.get("message", "进程扫描失败")],
-        }
-    if instance_id in ("summary", "aih-tree"):
-        text = render_tree(result, include_orphans=True)
-    elif instance_id.startswith("root-"):
-        try:
-            pid = int(instance_id[5:])
-        except ValueError:
-            pid = 0
-        text = render_tree(result, include_orphans=False, root_pid=pid)
-    else:
-        text = render_tree(result, include_orphans=False)
-    limit = clamp_int(lines, 1, 500, 200)
-    # The host trims every log line with strings.TrimSpace. Prefix a zero-width
-    # space so the tree's leading spaces survive that trim in the WebUI drawer.
-    selected = text.splitlines()[:limit]
-    protected = [("\u200b" + line) if line else "\u200b" for line in selected]
-    return {
-        "instanceId": instance_id,
-        "logPath": "aih process tree",
-        "lines": protected,
+        ],
+        "actions": [],
     }
 
 
@@ -977,14 +1119,25 @@ def instances_operate(
     confirmed: bool = False,
     values: dict | None = None,
 ) -> dict:
-    """app.instances operate: refresh/inspect only; no signals are sent."""
     action = str(action or "").strip().lower()
     instance_id = str(instance_id or "aih-tree").strip()
     if action == "refresh":
         return {"ok": True, "changed": False, "message": "已刷新"}
+    if action == "stop":
+        if not confirmed:
+            return {"ok": False, "changed": False, "message": "结束进程需要确认"}
+        pid = parse_instance_pid(instance_id)
+        if not pid:
+            return {"ok": False, "changed": False, "message": "只能结束具体进程"}
+        result = execute("tree", {"sampleMs": 0, "includeOrphans": True, "maxNodes": 512, "maxDepth": 64})
+        if not result.get("ok"):
+            return {"ok": False, "changed": False, "message": result.get("message", "进程扫描失败")}
+        processes = collect_processes()
+        ok, message = stop_process_tree(pid, result, processes)
+        return {"ok": ok, "changed": ok, "message": message}
     if action != "inspect":
         return {"ok": False, "changed": False, "message": f"不支持的动作：{action}"}
-    result = execute("tree", {"sampleMs": 0, "includeOrphans": False})
+    result = execute("tree", {"sampleMs": 0, "includeOrphans": False, "maxNodes": 512, "maxDepth": 64})
     if not result.get("ok"):
         return {"ok": False, "changed": False, "message": result.get("message", "进程扫描失败")}
     if instance_id in ("summary", "aih-tree"):
@@ -997,25 +1150,30 @@ def instances_operate(
         if largest:
             message += f"；最大 {largest['role']} pid {largest['pid']} {largest['rss']}"
         return {"ok": True, "changed": False, "message": message}
-    if instance_id.startswith("root-"):
-        try:
-            pid = int(instance_id[5:])
-        except ValueError:
-            pid = 0
-        root = next((item for item in result.get("roots") or [] if item["pid"] == pid), None)
-        if root is None:
-            return {"ok": False, "changed": False, "message": f"根进程 {pid} 已不存在"}
-        return {
-            "ok": True,
-            "changed": False,
-            "message": (
-                f"{root['role']} pid {root['pid']} · CPU {root['cpu']:.1f}% · "
-                f"RSS {root['rss']} · UP {root['etime']}"
-            ),
-            "output": [root.get("command", "")],
-        }
     return {"ok": False, "changed": False, "message": "未知实例"}
 
+
+def instances_logs(instance_id: str, lines: int = 200) -> dict:
+    instance_id = str(instance_id or "aih-tree").strip()
+    result = execute("tree", {"sampleMs": 0, "includeOrphans": True})
+    if not result.get("ok"):
+        return {
+            "instanceId": instance_id,
+            "logPath": "",
+            "lines": [result.get("message", "进程扫描失败")],
+        }
+    if instance_id in ("summary", "aih-tree"):
+        text = render_tree(result, include_orphans=True)
+    else:
+        text = render_tree(result, include_orphans=False)
+    limit = clamp_int(lines, 1, 500, 200)
+    selected = text.splitlines()[:limit]
+    protected = [("\u200b" + line) if line else "\u200b" for line in selected]
+    return {
+        "instanceId": instance_id,
+        "logPath": "aih process tree",
+        "lines": protected,
+    }
 
 def respond(request_id, result=None, error=None) -> None:
     message = {"id": request_id}
@@ -1123,6 +1281,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-depth", type=int, default=DEFAULT_MAX_DEPTH, help="最大展开深度")
     parser.add_argument("--max-nodes", type=int, default=DEFAULT_MAX_NODES, help="最多渲染节点数")
     parser.add_argument("--orphan-limit", type=int, default=DEFAULT_ORPHAN_LIMIT, help="未归属候选条数")
+    parser.add_argument("--yes", action="store_true", help="stop 动作必须显式确认")
     return parser
 
 
@@ -1139,6 +1298,7 @@ def run_cli(argv=None) -> int:
         "maxDepth": args.max_depth,
         "maxNodes": args.max_nodes,
         "orphanLimit": args.orphan_limit,
+        "confirmed": args.yes,
     }
     result = execute(args.action, options)
     if args.json:

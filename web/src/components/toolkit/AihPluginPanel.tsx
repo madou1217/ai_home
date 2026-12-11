@@ -18,6 +18,7 @@ import { accountsAPI, listScheduledTasks, toolkitAPI } from '@/services/api';
 import PluginAccountActions, { collectPluginActions } from './PluginAccountActions';
 import AihPluginInstallModal from './AihPluginInstallModal';
 import PluginRuntimePanel from './PluginRuntimePanel';
+import RemoteDesktopPanel from '@/features/remote-desktop/RemoteDesktopPanel';
 import './AihPluginWorkspace.css';
 import type {
   AihPluginDoctorContribution,
@@ -44,7 +45,10 @@ export default function AihPluginPanel() {
   const [doctor, setDoctor] = useState<AihPluginDoctorReport | null>(null);
   const [busy, setBusy] = useState('');
   const [loadError,setLoadError] = useState('');
-  const [selectedId,setSelectedId] = useState('');
+  const [selectedId,setSelectedId] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('plugin') || (params.get('panel') === 'remote-desktop' ? 'remote-desktop.apps' : '');
+  });
   const [search,setSearch] = useState('');
   const [filter,setFilter] = useState<'all'|'running'|'inactive'>('all');
   const [detailTab,setDetailTab] = useState('features');
@@ -224,7 +228,9 @@ export default function AihPluginPanel() {
     const names:Record<string,string> = {
       'aih.codebuddycn.checkin':'CodeBuddyCN 签到',
       'network.socks-http-bridge':'SOCKS / HTTP 代理桥接',
-      'network.tailscale':'Tailscale 网络连接'
+      'network.tailscale':'Tailscale 网络连接',
+      'aih.process-manager':'进程管理',
+      'remote-desktop.apps':'远程桌面'
     };
     return names[id] || id.split('.').filter(Boolean).slice(-2).join(' · ');
   };
@@ -295,7 +301,7 @@ export default function AihPluginPanel() {
             </div>
             <Tabs activeKey={detailTab} onChange={setDetailTab} className="apw-detail-tabs" items={[
               {key:'features',label:'功能',children:<div className="apw-content">
-                {!enabled?<div className="apw-empty"><AppstoreOutlined/><h4>启用后使用插件功能</h4><p>启用时会显示插件的权限声明，确认后才会加载。</p></div>:hasActivity?<>{activityError?<div className="apw-error">{activityError}</div>:null}<PluginAccountActions pluginId={selected.pluginId} actions={activeActions} loading={activityLoading} onRefresh={()=>void loadActivities()}/></>:hasInstanceManager(selected.pluginId)?<div className="apw-feature-entry"><h4>应用实例</h4><p>查看并管理此插件提供的应用实例。</p><Button type="primary" icon={<SettingOutlined/>} onClick={()=>setManagePluginId(selected.pluginId)}>管理实例</Button></div>:<div className="apw-empty"><AppstoreOutlined/><h4>{stateOf(selected)==='running'?'此插件在后台运行':'等待宿主加载'}</h4><p>{stateOf(selected)==='running'?'该插件没有独立的业务操作界面。可在运行诊断中查看它的能力与调用情况。':'插件已启用但尚未发现活跃能力，请检查运行诊断。'}</p><Button onClick={()=>setDetailTab('diagnostics')}>查看运行诊断</Button></div>}
+                {!enabled?<div className="apw-empty"><AppstoreOutlined/><h4>启用后使用插件功能</h4><p>启用时会显示插件的权限声明，确认后才会加载。</p></div>:selected.pluginId==='remote-desktop.apps' && stateOf(selected)==='running'?<RemoteDesktopPanel />:hasActivity?<>{activityError?<div className="apw-error">{activityError}</div>:null}<PluginAccountActions pluginId={selected.pluginId} actions={activeActions} loading={activityLoading} onRefresh={()=>void loadActivities()}/></>:hasInstanceManager(selected.pluginId)?<div className="apw-feature-entry"><h4>应用实例</h4><p>查看并管理此插件提供的应用实例。</p><Button type="primary" icon={<SettingOutlined/>} onClick={()=>setManagePluginId(selected.pluginId)}>管理实例</Button></div>:<div className="apw-empty"><AppstoreOutlined/><h4>{stateOf(selected)==='running'?'此插件在后台运行':'等待宿主加载'}</h4><p>{stateOf(selected)==='running'?'该插件没有独立的业务操作界面。可在运行诊断中查看它的能力与调用情况。':'插件已启用但尚未发现活跃能力，请检查运行诊断。'}</p><Button onClick={()=>setDetailTab('diagnostics')}>查看运行诊断</Button></div>}
               </div>},
               {key:'settings',label:'管理与权限',children:<div className="apw-content">
                 <h4>基本信息</h4>

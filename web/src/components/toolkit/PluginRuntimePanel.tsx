@@ -23,6 +23,7 @@ import {
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import ToolkitPanelHeader from './ToolkitPanelHeader';
+import PluginProcessTree from './PluginProcessTree';
 import { toolkitAPI } from '@/services/api';
 import type {
   PluginRuntimeAction,
@@ -160,7 +161,9 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
         title: `${action.label} ${instance.label}`,
         content: action.id === 'remove'
           ? '将删除该账号的 device.json、MQTT 证书与本地运行目录，不可恢复。'
-          : '该操作会断开当前账号的 remote 连接。',
+          : action.id === 'stop'
+            ? '将结束 ' + instance.label + '（pid ' + (instance.identity?.pid || '—') + '）及其子进程。确认继续？'
+            : '将执行「' + action.label + '」，可能影响正在运行的实例。确认继续？',
         okText: action.label,
         okButtonProps: { danger: true },
         cancelText: '取消',
@@ -344,6 +347,7 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
   ], [busy, openSettings, runAction]);
 
   const fields = useMemo(() => buildDefinition(settings?.configSchema), [settings]);
+  const processTree = useMemo(() => instances.find((item) => item.identity?.view === 'process-tree'), [instances]);
 
   return (
     <section className="toolkit-page toolkit-domain-panel" aria-labelledby="toolkit-plugin-runtime">
@@ -401,6 +405,11 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
 
       {!loading && !instances.length ? (
         <Empty description="当前没有可管理的插件实例" />
+      ) : processTree ? (
+        <PluginProcessTree
+          contributionId={processTree.identity?.contributionId || ''}
+          summary={processTree.identity}
+        />
       ) : (
         <Table<PluginRuntimeInstance>
           rowKey={(instance) => `${instance.pluginId}:${instance.instanceId}`}

@@ -1,0 +1,374 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Empty, Input, Modal, Space, Spin, Tag, Tooltip, message } from 'antd';
+import { DownOutlined, ReloadOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons';
+import Button from '@/components/ui/AppButton';
+import InlineNote from '@/components/ui/InlineNote';
+import { toolkitAPI } from '@/services/api';
+
+const PROTECTED_LABEL: Record<string, string> = {
+  self: '当前会话',
+  core: '核心进程',
+  'attached-tmux': '终端附着',
+  'protected-ancestor': '含受保护进程',
+  'protected-descendant': '受保护子进程'
+};
+
+type ProcessNode = {
+  pid: number;
+  ppid: number;
+  role: string;
+  cpu: number;
+  cpuAvg?: number;
+  rssBytes: number;
+  rss: string;
+  etime: string;
+  command: string;
+  protected?: string;
+  canStop?: boolean;
+  children?: ProcessNode[];
+};
+
+type ProcessOrphan = {
+  pid: number;
+  ppid: number;
+  role: string;
+  cpu: number;
+  rss: string;
+  etime: string;
+  command: string;
+};
+
+type ProcessSummary = {
+  aihProcesses: number;
+  nodeProcesses: number;
+  cpu: number;
+  rss: string;
+  roots: number;
+  orphanCount: number;
+  nonAihNodeProcesses: number;
+  systemMemory: string;
+};
+
+type ProcessTreeValue = {
+  ok: boolean;
+  generatedAt: string;
+  summary: ProcessSummary;
+  roots: ProcessNode[];
+  orphans: ProcessOrphan[];
+  message?: string;
+};
+
+type FlatRow = {
+  node: ProcessNode;
+  depth: number;
+  childCount: number;
+  expanded: boolean;
+  orphan?: boolean;
+};
+
+type Props = {
+  contributionId: string;
+  summary?: Record<string, string>;
+};
+
+function collectExpandable(nodes: ProcessNode[], target: Set<number>) {
+  for (const node of nodes) {
+    const children = node.children || [];
+    if (children.length) {
+      target.add(node.pid);
+      collectExpandable(children, target);
+    }
+  }
+}
+
+function ProcessRow({
+  row,
+  busyPid,
+  onToggle,
+  onStop
+}: {
+  row: FlatRow;
+  busyPid: number | null;
+  onToggle: (pid: number) => void;
+  onStop: (node: ProcessNode) => void;
+}) {
+  const { node, depth, childCount, expanded, orphan } = row;
+  const hasChildren = childCount > 0;
+  const protectedReason = node.protected || '';
+  const canStop = !orphan && node.canStop !== false && node.pid > 1 && !protectedReason;
+  const cpuClass = node.cpu >= 50 ? 'plugin-tree-metric is-warn' : 'plugin-tree-metric';
+  const rssClass = node.rssBytes >= 512 * 1024 * 1024 ? 'plugin-tree-metric is-danger' : 'plugin-tree-metric';
+
+  return (
+    <div
+      className={'plugin-tree-grid plugin-tree-row' + (orphan ? ' is-orphan' : '')}
+      role="treeitem"
+      aria-level={depth + 1}
+      aria-expanded={hasChildren ? expanded : undefined}
+    >
+      <div className="plugin-tree-label" style={{ paddingLeft: depth * 18 }}>
+        {Array.from({ length: depth }).map((_, index) => (
+          <span key={index} className="plugin-tree-guide" style={{ left: index * 18 + 8 }} />
+        ))}
+        {hasChildren ? (
+          <button
+            type="button"
+            className="plugin-tree-toggle"
+            aria-label={expanded ? '折叠' : '展开'}
+            onClick={() => onToggle(node.pid)}
+          >
+            {expanded ? <DownOutlined /> : <RightOutlined />}
+          </button>
+        ) : (
+          <span className="plugin-tree-toggle-spacer" />
+        )}
+        <div className="plugin-tree-copy">
+          <span className="plugin-tree-role">{node.role}</span>
+          {protectedReason ? (
+            <Tooltip title="当前会话、核心进程或终端附着的进程不能从这里结束">
+              <Tag className="plugin-tree-protected">{PROTECTED_LABEL[protectedReason] || '受保护'}</Tag>
+            </Tooltip>
+          ) : null}
+          {hasChildren ? <span className="plugin-tree-count">{childCount} 子</span> : null}
+          {orphan ? <Tag color="orange">未归属</Tag> : null}
+          {node.command ? <span className="plugin-tree-command" title={node.command}>{node.command}</span> : null}
+        </div>
+      </div>
+      <span className="plugin-tree-metric">{node.pid || '—'}</span>
+      <span className={cpuClass}>{node.cpu.toFixed(1)}%</span>
+      <span className={rssClass}>{node.rss || '—'}</span>
+      <span className="plugin-tree-metric">{node.etime || '—'}</span>
+      <div className="plugin-tree-actions">
+        {canStop ? (
+          <Button
+            size="small"
+            danger
+            loading={busyPid === node.pid}
+            onClick={() => onStop(node)}
+          >
+            结束
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+export default function PluginProcessTree({ contributionId, summary }: Props) {
+  const effectiveContributionId = contributionId || summary?.contributionId || 'aih.process-manager.command';
+  const [tree, setTree] = useState<ProcessTreeValue | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [busyPid, setBusyPid] = useState<number | null>(null);
+  const [expanded, setExpanded] = useState<Set<number>>(new Set());
+  const [query, setQuery] = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const result = await toolkitAPI.invokeAihPlugin({
+        contributionId: effectiveContributionId,
+        value: { action: 'tree', sampleMs: 0 },
+        timeoutMs: 120000
+      });
+      const value = result.value as ProcessTreeValue | undefined;
+      if (!result.ok || !value || value.ok === false) {
+        throw new Error(value?.message || result.message || '进程树读取失败');
+      }
+      setTree(value);
+      setExpanded((previous) => {
+        const next = new Set(previous);
+        for (const root of value.roots || []) next.add(root.pid);
+        return next;
+      });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '进程树读取失败');
+    } finally {
+      setLoading(false);
+    }
+  }, [effectiveContributionId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const expandable = useMemo(() => {
+    const target = new Set<number>();
+    collectExpandable(tree?.roots || [], target);
+    return target;
+  }, [tree]);
+
+  const filteredRoots = useMemo(() => {
+    const text = query.trim().toLowerCase();
+    if (!text || !tree) return tree?.roots || [];
+    const filter = (node: ProcessNode): ProcessNode | null => {
+      const children = (node.children || []).map(filter).filter(Boolean) as ProcessNode[];
+      const hit = (node.role + ' ' + node.pid + ' ' + node.command).toLowerCase().includes(text);
+      if (hit) return { ...node, children: node.children || [] };
+      if (children.length) return { ...node, children };
+      return null;
+    };
+    return (tree.roots || []).map(filter).filter(Boolean) as ProcessNode[];
+  }, [tree, query]);
+
+  const effectiveExpanded = useMemo(() => {
+    if (!query.trim()) return expanded;
+    return new Set([...expanded, ...expandable]);
+  }, [expanded, expandable, query]);
+
+  const rows = useMemo(() => {
+    const output: FlatRow[] = [];
+    const walk = (nodes: ProcessNode[], depth: number) => {
+      for (const node of nodes) {
+        const children = node.children || [];
+        const open = effectiveExpanded.has(node.pid);
+        output.push({ node, depth, childCount: children.length, expanded: open });
+        if (open) walk(children, depth + 1);
+      }
+    };
+    walk(filteredRoots, 0);
+    return output;
+  }, [filteredRoots, effectiveExpanded]);
+
+  const orphans = tree?.orphans || [];
+  const total = tree ? tree.summary.aihProcesses : Number(summary?.total || 0);
+  const nodeCount = tree ? tree.summary.nodeProcesses : Number(summary?.node || 0);
+  const cpu = tree ? tree.summary.cpu.toFixed(1) + '%' : summary?.cpu || '—';
+  const rss = tree ? tree.summary.rss : summary?.rss || '—';
+  const rootCount = tree ? tree.summary.roots : Number(summary?.roots || 0);
+  const orphanCount = tree ? tree.summary.orphanCount : Number(summary?.orphans || 0);
+
+  const toggle = (pid: number) => {
+    setExpanded((previous) => {
+      const next = new Set(previous);
+      if (next.has(pid)) next.delete(pid);
+      else next.add(pid);
+      return next;
+    });
+  };
+
+  const stopNode = (node: ProcessNode) => {
+    Modal.confirm({
+      title: '结束 ' + node.role + ' (pid ' + node.pid + ')？',
+      content: '将结束该进程及其全部后代。' + (node.command ? ' 命令：' + node.command.slice(0, 160) : ''),
+      okText: '结束',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: async () => {
+        setBusyPid(node.pid);
+        try {
+          const result = await toolkitAPI.invokeAihPlugin({
+            contributionId: effectiveContributionId,
+            value: { action: 'stop', pid: node.pid, confirmed: true },
+            timeoutMs: 120000
+          });
+          const value = result.value as { ok?: boolean; message?: string } | undefined;
+          if (!result.ok || value?.ok === false) {
+            message.error(value?.message || '结束进程失败');
+            return;
+          }
+          message.success(value?.message || '已结束进程');
+          await load();
+        } catch (reason) {
+          message.error(reason instanceof Error ? reason.message : '结束进程失败');
+        } finally {
+          setBusyPid(null);
+        }
+      }
+    });
+  };
+
+  return (
+    <section className="plugin-tree-panel">
+      <header className="plugin-tree-head">
+        <div className="plugin-tree-heading">
+          <strong>进程树</strong>
+          <span>{rootCount} 个根 · {orphanCount} 个未归属</span>
+        </div>
+        <div className="plugin-tree-summary">
+          <span><b>{total}</b> 进程</span>
+          <span><b>{nodeCount}</b> node/codex</span>
+          <span>CPU <b>{cpu}</b></span>
+          <span>RSS <b>{rss}</b></span>
+        </div>
+        <Space size={6} wrap>
+          <Input
+            size="small"
+            allowClear
+            prefix={<SearchOutlined />}
+            placeholder="筛选进程 / 命令 / PID"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            style={{ width: 190 }}
+          />
+          <Button size="small" onClick={() => setExpanded(new Set(expandable))}>展开全部</Button>
+          <Button size="small" onClick={() => setExpanded(new Set())}>折叠全部</Button>
+          <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>刷新</Button>
+        </Space>
+      </header>
+
+      {error ? (
+        <div className="plugin-tree-error">
+          <InlineNote tone="error" description={error} action={<Button size="small" onClick={() => void load()}>重试</Button>}>
+            进程树读取失败
+          </InlineNote>
+        </div>
+      ) : null}
+
+      <div className="plugin-tree-scroll">
+        <div className="plugin-tree-grid plugin-tree-header-row" aria-hidden>
+          <span>进程 / 命令</span>
+          <span>PID</span>
+          <span>CPU</span>
+          <span>内存</span>
+          <span>运行</span>
+          <span>操作</span>
+        </div>
+        <div role="tree" aria-label="aih 进程树">
+          {loading && !tree ? (
+            <div className="plugin-tree-loading"><Spin size="small" /> 正在读取进程树…</div>
+          ) : rows.length ? (
+            rows.map((row) => (
+              <ProcessRow
+                key={row.node.pid}
+                row={row}
+                busyPid={busyPid}
+                onToggle={toggle}
+                onStop={stopNode}
+              />
+            ))
+          ) : (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={query ? '没有匹配的进程' : '当前没有 aih 进程'} />
+          )}
+        </div>
+
+        {orphans.length ? (
+          <div className="plugin-tree-orphans">
+            <div className="plugin-tree-orphan-head">未归属候选 · {orphans.length} 个（ppid=1，父进程已退出）</div>
+            {orphans.map((orphan) => (
+              <ProcessRow
+                key={orphan.pid}
+                row={{
+                  node: { ...orphan, rssBytes: 0, canStop: true, protected: '', children: [] },
+                  depth: 0,
+                  childCount: 0,
+                  expanded: false,
+                  orphan: true
+                }}
+                busyPid={busyPid}
+                onToggle={toggle}
+                onStop={stopNode}
+              />
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      <footer className="plugin-tree-foot">
+        <span>缩进和竖线表示拉起关系；点箭头折叠或展开。</span>
+        <span>「当前会话」「核心进程」「终端附着」受保护，不能从这里结束。</span>
+      </footer>
+    </section>
+  );
+}

@@ -14,6 +14,13 @@ export interface RemoteDesktopLocalInfo {
   hostName?: string;
   hostState?: string;
   hostCodecMask?: string;
+  captureSession?: {
+    serverSessionId: number;
+    consoleSessionId: number;
+    hostSessionId: number;
+    state: 'same-session' | 'different-session' | 'login-screen' | 'unknown';
+    detail?: string;
+  };
   hostWebPort: number;
   hostControlPort: number;
   supportsVirtualDisplay: boolean;

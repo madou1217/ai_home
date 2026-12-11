@@ -20,36 +20,45 @@ import (
 )
 
 // LocalHostInfo describes the local Apollo/Sunshine host and Moonlight client installation.
+type CaptureSessionInfo struct {
+	ServerSessionID  uint32 `json:"serverSessionId"`
+	ConsoleSessionID uint32 `json:"consoleSessionId"`
+	HostSessionID    uint32 `json:"hostSessionId"`
+	State            string `json:"state"`
+	Detail           string `json:"detail,omitempty"`
+}
+
 type LocalHostInfo struct {
-	Platform           string `json:"platform"`
-	HostApp            string `json:"hostApp,omitempty"` // "apollo" | "sunshine" | ""
-	HostInstalled      bool   `json:"hostInstalled"`
-	HostExecutable     string `json:"hostExecutable,omitempty"`
-	HostRunning        bool   `json:"hostRunning"`
-	HostOnline         bool   `json:"hostOnline"`
-	HostName           string `json:"hostName,omitempty"`
-	HostState          string `json:"hostState,omitempty"`
-	HostCodecMask      string `json:"hostCodecMask,omitempty"`
-	HostWebPort        int    `json:"hostWebPort"`
-	HostControlPort    int    `json:"hostControlPort"`
-	SupportsVirtualVDD bool   `json:"supportsVirtualDisplay"`
-	ClientApp          string `json:"clientApp,omitempty"` // "moonlight" | ""
-	ClientInstalled    bool   `json:"clientInstalled"`
-	ClientRunning      bool   `json:"clientRunning"`
-	ClientExecutable   string `json:"clientExecutable,omitempty"`
+	CaptureSession     *CaptureSessionInfo `json:"captureSession,omitempty"`
+	Platform           string              `json:"platform"`
+	HostApp            string              `json:"hostApp,omitempty"` // "apollo" | "sunshine" | ""
+	HostInstalled      bool                `json:"hostInstalled"`
+	HostExecutable     string              `json:"hostExecutable,omitempty"`
+	HostRunning        bool                `json:"hostRunning"`
+	HostOnline         bool                `json:"hostOnline"`
+	HostName           string              `json:"hostName,omitempty"`
+	HostState          string              `json:"hostState,omitempty"`
+	HostCodecMask      string              `json:"hostCodecMask,omitempty"`
+	HostWebPort        int                 `json:"hostWebPort"`
+	HostControlPort    int                 `json:"hostControlPort"`
+	SupportsVirtualVDD bool                `json:"supportsVirtualDisplay"`
+	ClientApp          string              `json:"clientApp,omitempty"` // "moonlight" | ""
+	ClientInstalled    bool                `json:"clientInstalled"`
+	ClientRunning      bool                `json:"clientRunning"`
+	ClientExecutable   string              `json:"clientExecutable,omitempty"`
 }
 
 type serverInfoXML struct {
-	XMLName               xml.Name `xml:"root"`
-	StatusCode            string   `xml:"status_code,attr"`
-	Hostname              string   `xml:"hostname"`
-	AppVersion            string   `xml:"appversion"`
-	UniqueID              string   `xml:"uniqueid"`
-	HttpsPort             int      `xml:"HttpsPort"`
-	ExternalPort          int      `xml:"ExternalPort"`
-	ServerCodecModeSupport string  `xml:"ServerCodecModeSupport"`
-	PairStatus            string   `xml:"PairStatus"`
-	State                 string   `xml:"state"`
+	XMLName                xml.Name `xml:"root"`
+	StatusCode             string   `xml:"status_code,attr"`
+	Hostname               string   `xml:"hostname"`
+	AppVersion             string   `xml:"appversion"`
+	UniqueID               string   `xml:"uniqueid"`
+	HttpsPort              int      `xml:"HttpsPort"`
+	ExternalPort           int      `xml:"ExternalPort"`
+	ServerCodecModeSupport string   `xml:"ServerCodecModeSupport"`
+	PairStatus             string   `xml:"PairStatus"`
+	State                  string   `xml:"state"`
 }
 
 // InspectLocal probes local Apollo/Sunshine host status and Moonlight client presence.
@@ -90,6 +99,9 @@ func InspectLocalWithBridge(ctx context.Context, bridgeActive bool) LocalHostInf
 				info.HostApp = "sunshine"
 			}
 		}
+	}
+	if info.HostRunning {
+		info.CaptureSession = inspectCaptureSession()
 	}
 	return info
 }

@@ -171,6 +171,7 @@ export default function RemoteDesktopPanel() {
   const connected = bridge?.state === 'connected';
   const local = data?.local;
   const clientRunning = !!local?.clientRunning;
+  const captureSession = (connected ? bridge?.remoteHostInfo : local)?.captureSession;
   const multipath = data?.multipath;
   const activeMode: MultipathMode = bridge?.multipathMode || multipath?.mode || 'auto';
   const lanes = bridge?.lanes || [];
@@ -582,6 +583,12 @@ export default function RemoteDesktopPanel() {
           </div>
         </Space>
       </Card>
+
+      {captureSession && captureSession.state !== 'same-session' ? (
+        <Typography.Text type="warning" role="status">
+          {captureSession.detail || '采集会话待核对'}（采集会话 {captureSession.hostSessionId}，AIH 会话 {captureSession.serverSessionId}）
+        </Typography.Text>
+      ) : null}
 
       {/* Multipath Bonding & Relay Acceleration Card */}
       <Card

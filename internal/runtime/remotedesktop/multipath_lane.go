@@ -14,21 +14,26 @@ import (
 
 // LaneSnapshot describes live telemetry for one transport lane in a multipath bridge.
 type LaneSnapshot struct {
-	ID            string `json:"id"`
-	Kind          string `json:"kind"`     // quic-p2p-stun | lan-direct | tailscale-quic | tcp-mux-direct | relay-ws
-	Family        string `json:"family"`   // direct-udp | direct-tcp | cloud-relay
-	Label         string `json:"label"`
-	RemoteAddr    string `json:"remoteAddr,omitempty"`
-	State         string `json:"state"`    // healthy | degraded | reconnecting | down
-	Role          string `json:"role"`     // primary | bonding | standby | degraded
-	RTTMs         int64  `json:"rttMs"`
-	JitterMs      int64  `json:"jitterMs"`
-	TxBytes       int64  `json:"txBytes"`
-	RxBytes       int64  `json:"rxBytes"`
-	DatagramsSent int64  `json:"datagramsSent"`
-	DatagramsRecv int64  `json:"datagramsRecv"`
-	Drops         int64  `json:"drops"`
-	Weight        int    `json:"weight"`
+	ID                  string `json:"id"`
+	Kind                string `json:"kind"`   // quic-p2p-stun | lan-direct | tailscale-quic | tcp-mux-direct | relay-ws
+	Family              string `json:"family"` // direct-udp | direct-tcp | cloud-relay
+	Label               string `json:"label"`
+	RemoteAddr          string `json:"remoteAddr,omitempty"`
+	LocalAddr           string `json:"localAddr,omitempty"`
+	LocalInterface      string `json:"localInterface,omitempty"`
+	LocalInterfaceIndex int    `json:"localInterfaceIndex,omitempty"`
+	InterfacePinned     bool   `json:"interfacePinned,omitempty"`
+	ReflexiveAddr       string `json:"reflexiveAddr,omitempty"`
+	State               string `json:"state"` // healthy | degraded | reconnecting | down
+	Role                string `json:"role"`  // primary | bonding | standby | degraded
+	RTTMs               int64  `json:"rttMs"`
+	JitterMs            int64  `json:"jitterMs"`
+	TxBytes             int64  `json:"txBytes"`
+	RxBytes             int64  `json:"rxBytes"`
+	DatagramsSent       int64  `json:"datagramsSent"`
+	DatagramsRecv       int64  `json:"datagramsRecv"`
+	Drops               int64  `json:"drops"`
+	Weight              int    `json:"weight"`
 }
 
 // udpDeliverFn handles an incoming reassembled UDP datagram from any transport lane.
@@ -58,17 +63,17 @@ type transportLane interface {
 }
 
 type laneMetrics struct {
-	ewmaRTTMs        atomic.Int64
-	lastRTTMs        atomic.Int64
-	jitterMs         atomic.Int64
-	consecutiveMiss  atomic.Int32
-	state            atomic.Value // string: healthy | degraded | down
-	txBytes          atomic.Int64
-	rxBytes          atomic.Int64
-	datagramsSent    atomic.Int64
-	datagramsRecv    atomic.Int64
-	drops            atomic.Int64
-	lastSuccessUnix  atomic.Int64
+	ewmaRTTMs       atomic.Int64
+	lastRTTMs       atomic.Int64
+	jitterMs        atomic.Int64
+	consecutiveMiss atomic.Int32
+	state           atomic.Value // string: healthy | degraded | down
+	txBytes         atomic.Int64
+	rxBytes         atomic.Int64
+	datagramsSent   atomic.Int64
+	datagramsRecv   atomic.Int64
+	drops           atomic.Int64
+	lastSuccessUnix atomic.Int64
 }
 
 func newLaneMetrics(initialRTT int64) *laneMetrics {

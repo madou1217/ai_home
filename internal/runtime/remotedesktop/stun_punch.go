@@ -12,6 +12,7 @@ import (
 	"time"
 
 	n "github.com/madou1217/ai_home/core/network"
+	"github.com/madou1217/ai_home/internal/adapters/networktransport"
 	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
 )
 
@@ -25,23 +26,36 @@ var numericSTUNServers = []netip.AddrPort{
 }
 
 type punchSocket struct {
-	demux      *nf.UDPDemuxConn
-	localAddr  netip.AddrPort
-	publicAddr netip.AddrPort
-	candidates []string
+	demux          *nf.UDPDemuxConn
+	localAddr      netip.AddrPort
+	publicAddr     netip.AddrPort
+	candidates     []string
+	interfaceName  string
+	interfaceIndex int
 }
 
 func openPunchSocket(ctx context.Context) (*punchSocket, error) {
-	bindIP := netip.Addr{}
-	if out, err := nf.SelectPhysicalOutbound(); err == nil && out.IPv4 != nil && out.IPv4.IP.IsValid() && !n.IsFakeIP(out.IPv4.IP) {
-		bindIP = out.IPv4.IP
+	out, err := nf.SelectPhysicalOutbound()
+	if err != nil || out.IPv4 == nil {
+		return nil, nf.ErrNoPhysicalOutbound
 	}
-	if !bindIP.IsValid() {
-		bindIP = netip.MustParseAddr("0.0.0.0")
+	ep := out.IPv4
+	iface, err := net.InterfaceByName(ep.Interface)
+	if err != nil || iface.Index != ep.IfIndex || iface.Flags&net.FlagUp == 0 {
+		return nil, nf.ErrNoPhysicalOutbound
 	}
-	udp, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.AddrPortFrom(bindIP, 0)))
+	// A local IP bind alone still follows a proxy TUN's routes on macOS and
+	// Windows. Pin the actual socket to the verified physical interface.
+	// Fail closed if that pin is refused; do not silently advertise direct P2P.
+	lc := net.ListenConfig{Control: networktransport.BindInterfaceControl(iface)}
+	pc, err := lc.ListenPacket(ctx, "udp4", netip.AddrPortFrom(ep.IP, 0).String())
 	if err != nil {
 		return nil, err
+	}
+	udp, ok := pc.(*net.UDPConn)
+	if !ok {
+		_ = pc.Close()
+		return nil, errors.New("physical_udp_socket_required")
 	}
 	// Enlarge OS UDP buffers so 4K/60-120fps video bursts never drop in kernel queues.
 	_ = udp.SetReadBuffer(4 << 20)
@@ -50,8 +64,10 @@ func openPunchSocket(ctx context.Context) (*punchSocket, error) {
 	demux := nf.NewUDPDemuxConn(udp)
 	localAP := demux.LocalAddrPort()
 	ps := &punchSocket{
-		demux:     demux,
-		localAddr: localAP,
+		demux:          demux,
+		localAddr:      localAP,
+		interfaceName:  ep.Interface,
+		interfaceIndex: ep.IfIndex,
 	}
 
 	// Probe STUN directly on the exact same OS UDP socket so the reflexive
@@ -85,13 +101,8 @@ func openPunchSocket(ctx context.Context) (*punchSocket, error) {
 	if ps.publicAddr.IsValid() {
 		addCandidate(ps.publicAddr)
 	}
-	// Include any additional non-loopback IPv4 interfaces (e.g. Tailscale 100.64.x.x / WireGuard)
-	// bound to the same local port if socket is wildcard or reachable.
-	if localAP.Port() != 0 {
-		for _, ip := range collectSecondaryIPv4s(localAP.Addr()) {
-			addCandidate(netip.AddrPortFrom(ip, localAP.Port()))
-		}
-	}
+	// The socket is pinned to exactly ep.IP / ep.Interface. Advertising other
+	// interfaces at this port creates candidates on which nothing is listening.
 	if len(ps.candidates) == 0 {
 		_ = demux.Close()
 		return nil, errors.New("no_usable_udp_candidates")
@@ -103,39 +114,6 @@ func (p *punchSocket) close() {
 	if p != nil && p.demux != nil {
 		_ = p.demux.Close()
 	}
-}
-
-func collectSecondaryIPv4s(primary netip.Addr) []netip.Addr {
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		return nil
-	}
-	var out []netip.Addr
-	for _, iface := range ifaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		addrs, err := iface.Addrs()
-		if err != nil {
-			continue
-		}
-		for _, raw := range addrs {
-			ipNet, ok := raw.(*net.IPNet)
-			if !ok {
-				continue
-			}
-			addr, ok := netip.AddrFromSlice(ipNet.IP)
-			if !ok {
-				continue
-			}
-			addr = addr.Unmap()
-			if !addr.Is4() || addr == primary || addr.IsLoopback() || addr.IsLinkLocalUnicast() || n.IsFakeIP(addr) {
-				continue
-			}
-			out = append(out, addr)
-		}
-	}
-	return out
 }
 
 func buildPunchFrame(sessionToken string, seq uint32) []byte {

@@ -488,6 +488,15 @@ func (m *multipathScheduler) Snapshots() (lanes []LaneSnapshot, primaryPath, pri
 			Drops:         met.drops.Load(),
 			Weight:        computeLaneWeight(l),
 		}
+		if q, ok := l.(*quicLane); ok && q.ps != nil {
+			snap.LocalAddr = q.ps.localAddr.String()
+			snap.LocalInterface = q.ps.interfaceName
+			snap.LocalInterfaceIndex = q.ps.interfaceIndex
+			snap.InterfacePinned = q.ps.interfaceIndex > 0
+			if q.ps.publicAddr.IsValid() {
+				snap.ReflexiveAddr = q.ps.publicAddr.String()
+			}
+		}
 		lanes = append(lanes, snap)
 		txBytes += snap.TxBytes
 		rxBytes += snap.RxBytes

@@ -120,7 +120,10 @@ func (d *tailscaleTCPDialer) dial(ctx context.Context, netName, address string) 
 	return startStream(ctx, binary, endpoint.String(), "--socket", socket, "nc", host, port)
 }
 
-type tailscaleHTTPTransport struct{ normal, overlay *http.Transport }
+type tailscaleHTTPTransport struct {
+	normal  http.RoundTripper
+	overlay *http.Transport
+}
 
 func (t *tailscaleHTTPTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if IsTailscaleHost(req.URL.Hostname()) {
@@ -129,7 +132,9 @@ func (t *tailscaleHTTPTransport) RoundTrip(req *http.Request) (*http.Response, e
 	return t.normal.RoundTrip(req)
 }
 func (t *tailscaleHTTPTransport) CloseIdleConnections() {
-	t.normal.CloseIdleConnections()
+	if closer, ok := t.normal.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
 	t.overlay.CloseIdleConnections()
 }
 
@@ -138,10 +143,17 @@ func (t *tailscaleHTTPTransport) CloseIdleConnections() {
 // an online peer from its current map. No proxy or ordinary TCP fallback can
 // receive their management credentials. Other targets retain normal HTTP.
 func NewTailscaleHTTPClient(home string, timeout time.Duration) *http.Client {
-	normal := http.DefaultTransport.(*http.Transport).Clone()
-	overlay := normal.Clone()
-	overlay.Proxy = nil
-	overlay.DialContext = (&tailscaleTCPDialer{home: home}).dial
+	normal := http.DefaultTransport
+	// The application installs its outbound proxy manager as DefaultTransport.
+	// Preserve that RoundTripper for ordinary targets without a concrete cast.
+	overlay := &http.Transport{
+		DialContext:           (&tailscaleTCPDialer{home: home}).dial,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: time.Second,
+	}
 	return &http.Client{
 		Transport:     &tailscaleHTTPTransport{normal: normal, overlay: overlay},
 		Timeout:       timeout,

@@ -16,6 +16,7 @@ import (
 // LaneSnapshot describes live telemetry for one transport lane in a multipath bridge.
 type LaneSnapshot struct {
 	ID                  string `json:"id"`
+	NetworkGroup        string `json:"networkGroup,omitempty"`
 	Kind                string `json:"kind"`   // quic-p2p-stun | lan-direct | tailscale-quic | tcp-mux-direct | relay-ws
 	Family              string `json:"family"` // direct-udp | direct-tcp | cloud-relay
 	Label               string `json:"label"`

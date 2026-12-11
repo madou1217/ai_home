@@ -215,9 +215,8 @@ func (m *HostManager) HandleDirectMuxWS(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
-// PrepareSession opens N independent STUN-punched QUIC sockets, attaches optional
-// Aliyun/BGP cloud relay lanes, and readies direct TCP-MUX attachment on one
-// unified multipath hostSession.
+// PrepareSession opens matched QUIC candidates and standby stream transports.
+// Multiple sockets on one interface share the same network capacity.
 func (m *HostManager) PrepareSession(ctx context.Context, req PrepareRequest) (PrepareResponse, error) {
 	if len(req.SessionID) < 8 || len(req.SessionToken) < 16 {
 		return PrepareResponse{}, errors.New("invalid_session_credentials")
@@ -273,17 +272,15 @@ func (m *HostManager) PrepareSession(ctx context.Context, req PrepareRequest) (P
 	}
 	prepWG.Wait()
 
-	var hostCandidateSets [][]string
+	hostCandidateSets := make([][]string, len(candidateSets))
 	var activePrepared []*preparedQUIC
-	for _, pq := range prepared {
+	for idx, pq := range prepared {
 		if pq != nil {
 			activePrepared = append(activePrepared, pq)
-			hostCandidateSets = append(hostCandidateSets, pq.ps.candidates)
+			hostCandidateSets[idx] = pq.ps.candidates
 		}
 	}
-	if len(activePrepared) == 0 && len(req.Relays) == 0 {
-		return PrepareResponse{}, errors.New("host_punch_socket_failed")
-	}
+	// TCP-MUX remains usable even when no physical UDP socket is available.
 
 	lifeCtx, cancel := context.WithCancel(context.Background())
 	sess := &hostSession{

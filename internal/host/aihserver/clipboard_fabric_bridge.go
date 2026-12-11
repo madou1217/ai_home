@@ -35,6 +35,7 @@ type clipboardFabricBridge struct {
 	clipboard      *clipboard.Service
 	reverseTunnels *sshtunnel.Supervisor
 
+	candidateMu      sync.Mutex
 	mu               sync.RWMutex
 	reachableBulk    map[n.NodeID][]bulkProbeHit
 	reachableText    map[n.NodeID]textProbeHit
@@ -203,6 +204,9 @@ func (b *clipboardFabricBridge) AutoPairPeer(ctx context.Context, profileID stri
 	}
 	binding.Paired = true
 	b.registerPeerCandidates(ctx, profileID, derivedID, remote.Fabric)
+	for name, service := range map[string]n.ServiceID{"quic-ipv6": nf.ProbeService, "clipboard-quic-ipv6": cr.FabricTextService, "clipboard-bulk-quic-ipv6": cr.FabricBulkService} {
+		b.fabric.manager.PunchQUICPeer(service, remote.Fabric.Listeners[name])
+	}
 	return binding, nil
 }
 
@@ -263,10 +267,23 @@ func (b *clipboardFabricBridge) registerPeerCandidates(ctx context.Context, prof
 	}
 	prefix := "auto-" + sanitizePathSegment(profileID)
 	src := b.fabric.manager.NodeID()
+	b.candidateMu.Lock()
+	defer b.candidateMu.Unlock()
 	register := func(c n.Candidate) {
-		if c.Validate() == nil {
-			_ = b.fabric.registry.RegisterContext(ctx, c)
+		if c.Validate() != nil {
+			return
 		}
+		// Auto-advertised listener ports change on restart. Remove the prior
+		// incarnation first so version-pinned transfers fail closed on stale routes.
+		if old, err := b.fabric.registry.Version(ctx, c.ID); err == nil && old.Candidate != c {
+			if old.Candidate.Source != c.Source || old.Candidate.Target != c.Target || old.Candidate.Service != c.Service {
+				return
+			}
+			if b.fabric.registry.RemoveContext(ctx, c.ID) != nil {
+				return
+			}
+		}
+		_ = b.fabric.registry.RegisterContext(ctx, c)
 	}
 
 	if addr := strings.TrimSpace(f.Listeners["probe"]); addr != "" {
@@ -313,6 +330,22 @@ func (b *clipboardFabricBridge) registerPeerCandidates(ctx context.Context, prof
 	if addr := strings.TrimSpace(f.Listeners["clipboard-bulk-tcp"]); addr != "" {
 		if c, err := b.fabric.bulkCandidate(ctx, n.PathID(prefix+"-bulk-tcp"), peerID, "tcp", addr, ""); err == nil {
 			register(c)
+		}
+	}
+	// Register the actual IPv6 listeners, not an IPv4 port attached to an IPv6 address.
+	if addr := strings.TrimSpace(f.Listeners["quic-ipv6"]); addr != "" {
+		if c, err := b.fabric.p2pCandidate(ctx, n.PathID(prefix+"-quic-ipv6-probe"), peerID, "quic", addr, nf.ProbeService); err == nil {
+			register(c)
+		}
+	}
+	if addr := strings.TrimSpace(f.Listeners["clipboard-bulk-quic-ipv6"]); addr != "" {
+		if c, err := b.fabric.bulkCandidate(ctx, n.PathID(prefix+"-bulk-quic-ipv6"), peerID, "quic-mux-shared", addr, ""); err == nil {
+			register(c)
+		}
+	}
+	if addr := strings.TrimSpace(f.Listeners["clipboard-quic-ipv6"]); addr != "" {
+		if ap, err := netip.ParseAddrPort(addr); err == nil && ap.Port() != 0 {
+			register(n.Candidate{ID: n.PathID(prefix + "-text-quic-ipv6"), Source: src, Target: peerID, Service: cr.FabricTextService, Transport: "quic", Endpoint: ap.String(), Mode: n.QUICEndpoint})
 		}
 	}
 	// Register STUN-discovered public IPv4 P2P candidates (Cone NAT / metro direct hole-punching).
@@ -478,6 +511,28 @@ func (b *clipboardFabricBridge) ProbeTransports(ctx context.Context, binding *cr
 			return
 		}
 		prefix := "auto-" + sanitizePathSegment(binding.ProfileID)
+		if addr := strings.TrimSpace(peerFabric.Listeners["quic-ipv6"]); addr != "" {
+			// Probe IPv6 concurrently with private IPv4; an unreachable private IP
+			// must not consume the entire shared probe deadline before IPv6 is tried.
+			pathID := n.PathID(prefix + "-quic-ipv6-probe")
+			_, _, elapsed, err := b.fabric.p2pProbe(probeCtx, pathID, "", peerID, "")
+			if err == nil {
+				rtt := maxInt64(1, elapsed.Milliseconds())
+				quicStatus.Available, quicStatus.State, quicStatus.Endpoint, quicStatus.RTTMs = true, "ready", addr, rtt
+				quicStatus.Detail = "原生 IPv6 QUIC P2P 端到端加密直连已验证"
+				if v, ok := b.lookupPathVersion(n.PathID(prefix + "-bulk-quic-ipv6")); ok {
+					hitMu.Lock()
+					bulkHits = append(bulkHits, bulkProbeHit{kind: "quic-p2p", version: v, rttMs: rtt, checkedAt: time.Now()})
+					hitMu.Unlock()
+				}
+				if v, ok := b.lookupPathVersion(n.PathID(prefix + "-text-quic-ipv6")); ok {
+					hitMu.Lock()
+					textHit = &textProbeHit{kind: "quic-p2p", version: v, endpoint: peerFabric.Listeners["clipboard-quic-ipv6"], rttMs: rtt, checkedAt: time.Now()}
+					hitMu.Unlock()
+				}
+				return
+			}
+		}
 		quicAddr := strings.TrimSpace(peerFabric.Listeners["quic"])
 		extQuicAddr := strings.TrimSpace(peerFabric.ExternalQUICAddr)
 		if quicAddr == "" && extQuicAddr == "" {
@@ -815,7 +870,7 @@ func (b *clipboardFabricBridge) SendBulkViaFabric(ctx context.Context, binding c
 		return cr.BulkDeliveryResult{}, errNoReachableFabricPath
 	}
 	// Respect explicit non-Fabric preference when operator pins ssh-tunnel or server-relay.
-	if preferred == "ssh-tunnel" || preferred == "server-relay" {
+	if preferred != "" && preferred != "auto" && preferred != "lan-direct" && preferred != "quic-p2p" {
 		return cr.BulkDeliveryResult{}, errNoReachableFabricPath
 	}
 	peerID := n.NodeID(binding.PeerNodeID)
@@ -836,25 +891,15 @@ func (b *clipboardFabricBridge) SendBulkViaFabric(ctx context.Context, binding c
 
 	selectedVersions := make([]n.PathVersion, 0, 2)
 	selectedKinds := make([]string, 0, 2)
-	seenModes := make(map[n.Mode]bool)
 
-	// Prioritize preferred kind first, then distinct transport modes for weighted multi-path aggregation.
+	// Pick one verified path. Distinct protocols alone do not prove independent capacity.
 	for _, h := range fresh {
 		if preferred != "" && preferred != clipboard.DefaultPreferredTransport && h.kind != preferred {
 			continue
 		}
-		if !seenModes[h.version.Candidate.Mode] && len(selectedVersions) < 2 {
-			seenModes[h.version.Candidate.Mode] = true
-			selectedVersions = append(selectedVersions, h.version)
-			selectedKinds = append(selectedKinds, h.kind)
-		}
-	}
-	for _, h := range fresh {
-		if !seenModes[h.version.Candidate.Mode] && len(selectedVersions) < 2 {
-			seenModes[h.version.Candidate.Mode] = true
-			selectedVersions = append(selectedVersions, h.version)
-			selectedKinds = append(selectedKinds, h.kind)
-		}
+		selectedVersions = append(selectedVersions, h.version)
+		selectedKinds = append(selectedKinds, h.kind)
+		break
 	}
 	if len(selectedVersions) == 0 {
 		return cr.BulkDeliveryResult{}, errNoReachableFabricPath
@@ -933,14 +978,14 @@ func (b *clipboardFabricBridge) SendTextViaFabric(ctx context.Context, binding c
 	if b.fabric == nil || b.fabric.p2p == nil || !binding.Paired || binding.PeerNodeID == "" {
 		return "", "", 0, errNoReachableFabricPath
 	}
-	if preferred == "ssh-tunnel" || preferred == "server-relay" {
+	if preferred != "" && preferred != "auto" && preferred != "lan-direct" && preferred != "quic-p2p" {
 		return "", "", 0, errNoReachableFabricPath
 	}
 	peerID := n.NodeID(binding.PeerNodeID)
 	b.mu.RLock()
 	hit, ok := b.reachableText[peerID]
 	b.mu.RUnlock()
-	if !ok || time.Since(hit.checkedAt) > 90*time.Second {
+	if !ok || time.Since(hit.checkedAt) > 90*time.Second || (preferred != "" && preferred != "auto" && hit.kind != preferred) {
 		return "", "", 0, errNoReachableFabricPath
 	}
 	dialer, err := nf.NewDialer(b.fabric.manager, b.fabric.registry, map[string]nf.Transport{
@@ -968,11 +1013,10 @@ func (b *clipboardFabricBridge) lookupPathVersion(id n.PathID) (n.PathVersion, b
 	if b.fabric == nil || b.fabric.registry == nil {
 		return n.PathVersion{}, false
 	}
-	c, err := b.fabric.registry.Get(id)
-	if err != nil {
-		return n.PathVersion{}, false
-	}
-	return n.PathVersion{Candidate: c}, true
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	version, err := b.fabric.registry.Version(ctx, id)
+	return version, err == nil
 }
 
 func (b *clipboardFabricBridge) detectTailscale(ctx context.Context) (state, ip, detail string) {

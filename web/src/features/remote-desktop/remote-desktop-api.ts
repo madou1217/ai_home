@@ -29,6 +29,8 @@ export interface RemoteDesktopLaneSnapshot {
   family: string;
   label: string;
   remoteAddr?: string;
+  localInterface?: string;
+  networkGroup?: string;
   state: 'healthy' | 'degraded' | 'reconnecting' | 'down' | string;
   role: 'primary' | 'bonding' | 'standby' | 'degraded' | string;
   rttMs: number;
@@ -72,6 +74,8 @@ export interface RemoteDesktopBridgeStatus {
   transportPath?: string;
   multipathMode?: MultipathMode;
   activeLanes?: number;
+  physicalInterfaces?: number;
+  aggregationActive?: boolean;
   lanes?: RemoteDesktopLaneSnapshot[];
   remotePeerAddr?: string;
   localEndpoint: string;
@@ -134,15 +138,15 @@ export const remoteDesktopAPI = {
     return res.data;
   },
   async connect(profileId?: string): Promise<{ ok: boolean; bridge: RemoteDesktopBridgeStatus; bridgeHealthy: boolean; bridgeHostName?: string }> {
-    const res = await api.post(`${BASE}/connect`, { profileId: profileId || '' });
+    const res = await api.post(`${BASE}/connect`, { profileId: profileId || '' }, { timeout: 65000 });
     return res.data;
   },
   async disconnect(): Promise<{ ok: boolean; bridge: RemoteDesktopBridgeStatus }> {
     const res = await api.post(`${BASE}/disconnect`, {});
     return res.data;
   },
-  async launchMoonlight(params: { profileId?: string; appName?: string; autoConnect?: boolean }): Promise<{ ok: boolean; bridge: RemoteDesktopBridgeStatus }> {
-    const res = await api.post(`${BASE}/launch`, params);
+  async launchMoonlight(params: { profileId?: string; appName?: string; bitrateKbps?: number; autoConnect?: boolean }): Promise<{ ok: boolean; bridge: RemoteDesktopBridgeStatus }> {
+    const res = await api.post(`${BASE}/launch`, params, { timeout: 95000 });
     return res.data;
   },
   async stopMoonlight(): Promise<{ ok: boolean; local: RemoteDesktopLocalInfo }> {

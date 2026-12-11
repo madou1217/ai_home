@@ -21,6 +21,9 @@ import (
 type fabricP2P struct {
 	local            netip.Addr
 	local6           netip.Addr
+	quic6            *nf.QUICProbeListener
+	clipboardQUIC6   *nf.QUICProbeListener
+	bulkQUIC6        *nf.QUICProbeListener
 	quicSocket       *net.UDPConn
 	clipboardQUIC    *nf.QUICProbeListener
 	bulkTCP          net.Listener
@@ -214,6 +217,27 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options, trust func(con
 			return nil, e
 		}
 	}
+	if local6.IsValid() && !local6.IsPrivate() {
+		addr6 := netip.AddrPortFrom(local6, 0)
+		if p.quicSocket != nil {
+			p.quic6, err = m.ListenQUICProbe(ctx, addr6)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if p.clipboardQUIC != nil {
+			p.clipboardQUIC6, err = m.ListenQUICService(ctx, addr6, cr.FabricTextService)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if p.bulkQUIC != nil {
+			p.bulkQUIC6, err = m.ListenQUICService(ctx, addr6, cr.FabricBulkService)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	if o.NetworkFabricRelayListen != "" {
 		a, e := parse(o.NetworkFabricRelayListen)
 		if e != nil {
@@ -297,6 +321,19 @@ func (p *fabricP2P) start(ctx context.Context, m *nf.Manager, s *clipboard.Servi
 			return svc.ServeQUIC(ctx, p.quicSocket)
 		})
 	}
+	if p.quic6 != nil {
+		launch("quic-ipv6", p.quic6.Addr().String(), func() error { return m.ServeQUICProbe(ctx, p.quic6) })
+	}
+	if p.clipboardQUIC6 != nil {
+		launch("clipboard-quic-ipv6", p.clipboardQUIC6.Addr().String(), func() error {
+			return m.ServeQUICService(ctx, p.clipboardQUIC6, func(ctx context.Context, ch *nf.Channel) error { return cr.ReceiveFabricText(ctx, s, ch) })
+		})
+	}
+	if p.bulkQUIC6 != nil {
+		launch("clipboard-bulk-quic-ipv6", p.bulkQUIC6.Addr().String(), func() error {
+			return m.ServeQUICService(ctx, p.bulkQUIC6, func(ctx context.Context, ch *nf.Channel) error { return p.bulk.Receive(ctx, s, ch) })
+		})
+	}
 	if p.clipboardQUIC != nil {
 		launch("clipboard-quic", p.clipboardQUIC.Addr().String(), func() error {
 			return m.ServeQUICService(ctx, p.clipboardQUIC, func(ctx context.Context, ch *nf.Channel) error { return cr.ReceiveFabricText(ctx, s, ch) })
@@ -326,6 +363,15 @@ func (p *fabricP2P) start(ctx context.Context, m *nf.Manager, s *clipboard.Servi
 	}
 }
 func (p *fabricP2P) close() {
+	if p.quic6 != nil {
+		p.quic6.Close()
+	}
+	if p.clipboardQUIC6 != nil {
+		p.clipboardQUIC6.Close()
+	}
+	if p.bulkQUIC6 != nil {
+		p.bulkQUIC6.Close()
+	}
 	if p.bulkCache != nil {
 		p.bulkCache.Close()
 	}

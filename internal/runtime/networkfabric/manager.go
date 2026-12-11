@@ -32,6 +32,7 @@ type Manager struct {
 	trustRevision     uint64
 	trustMutations    sync.WaitGroup
 	closed            bool
+	quicListeners     map[*QUICProbeListener]bool
 	sessions          map[*Channel]struct{}
 	sessionSequence   uint64
 	bulkHealth        bulkHealthCounters
@@ -165,6 +166,10 @@ func (m *Manager) Close() error {
 		return nil
 	}
 	m.closed = true
+	listeners := make([]*QUICProbeListener, 0, len(m.quicListeners))
+	for listener := range m.quicListeners {
+		listeners = append(listeners, listener)
+	}
 	closing := make([]*Channel, 0, len(m.sessions))
 	for c := range m.sessions {
 		if m.detachLocked(c) {
@@ -176,6 +181,9 @@ func (m *Manager) Close() error {
 		pending = append(pending, p.raw)
 	}
 	m.mu.Unlock()
+	for _, listener := range listeners {
+		listener.Close()
+	}
 	for _, c := range closing {
 		m.closeTransport(c)
 	}

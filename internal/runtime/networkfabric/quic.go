@@ -213,7 +213,7 @@ func (q QUICTransport) Dial(ctx context.Context, c network.Candidate) (net.Conn,
 	}
 	deadline, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	conn, e := quic.DialAddr(deadline, a.String(), q.Manager.quicTLSService(deadline, c.Target, false, c.Service), quicServiceConfig(c.Service))
+	conn, e := q.Manager.dialQUICService(deadline, a, c.Service, q.Manager.quicTLSService(deadline, c.Target, false, c.Service), quicServiceConfig(c.Service))
 	if e != nil {
 		return nil, none, classifyQUICDial(ctx, e)
 	}
@@ -236,10 +236,12 @@ func (q QUICTransport) Dial(ctx context.Context, c network.Candidate) (net.Conn,
 }
 
 type QUICProbeListener struct {
+	manager   *Manager
 	service   network.ServiceID
 	listener  *quic.Listener
 	transport *quic.Transport
 	socket    *net.UDPConn
+	demux     *UDPDemuxConn
 	once      sync.Once
 }
 
@@ -254,26 +256,44 @@ func (m *Manager) ListenQUICService(ctx context.Context, addr netip.AddrPort, se
 	if !addr.IsValid() || addr.Addr().Is4In6() || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() || addr.Addr().IsLinkLocalUnicast() || addr.Addr().Zone() != "" || network.IsFakeIP(addr.Addr()) {
 		return nil, network.ErrPath
 	}
-	udpNet := "udp4"
-	if addr.Addr().Is6() {
-		udpNet = "udp6"
-	}
-	socket, e := net.ListenUDP(udpNet, net.UDPAddrFromAddrPort(addr))
+	socket, e := listenQUICSocket(ctx, addr)
 	if e != nil {
 		return nil, e
 	}
-	tr := &quic.Transport{Conn: socket, VerifySourceAddress: func(net.Addr) bool { return true }}
+	demux := NewUDPDemuxConn(socket)
+	tr := &quic.Transport{Conn: demux, VerifySourceAddress: func(net.Addr) bool { return true }}
 	l, e := tr.Listen(m.quicTLSService(ctx, "", true, service), quicServiceConfig(service))
 	if e != nil {
 		tr.Close()
-		socket.Close()
+		demux.Close()
 		return nil, e
 	}
-	return &QUICProbeListener{service: service, listener: l, transport: tr, socket: socket}, nil
+	result := &QUICProbeListener{manager: m, service: service, listener: l, transport: tr, socket: socket, demux: demux}
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		l.Close()
+		tr.Close()
+		demux.Close()
+		return nil, net.ErrClosed
+	}
+	if m.quicListeners == nil {
+		m.quicListeners = make(map[*QUICProbeListener]bool)
+	}
+	m.quicListeners[result] = true
+	m.mu.Unlock()
+	return result, nil
 }
 func (l *QUICProbeListener) Addr() net.Addr { return l.listener.Addr() }
 func (l *QUICProbeListener) Close() error {
-	l.once.Do(func() { l.listener.Close(); l.transport.Close(); l.socket.Close() })
+	l.once.Do(func() {
+		l.manager.mu.Lock()
+		delete(l.manager.quicListeners, l)
+		l.manager.mu.Unlock()
+		l.listener.Close()
+		l.transport.Close()
+		l.demux.Close()
+	})
 	return nil
 }
 func (m *Manager) ServeQUICProbe(ctx context.Context, l *QUICProbeListener) error {

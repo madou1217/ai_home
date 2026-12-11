@@ -44,7 +44,6 @@ export const TOOLKIT_SECTION_LABELS: Record<ToolkitSection, string> = {
 export const TOOLKIT_SECTION_ITEMS: Record<ToolkitSection, ToolkitSecondaryItem[]> = {
   integration: [
     { id: 'apps', label: '应用管理', icon: <AppstoreOutlined /> },
-    { id: 'remote-desktop', label: '远程桌面', icon: <DesktopOutlined /> },
     { id: 'app-desk', label: '应用看台', icon: <DesktopOutlined /> },
     { id: 'terminals', label: '终端管理', icon: <ToolOutlined /> },
     { id: 'edge-forwarding', label: '入口与转发', icon: <GatewayOutlined /> },

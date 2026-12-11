@@ -573,12 +573,16 @@ func (m *TransferMeter) Snapshot(now time.Time) *clipboard.TransferTelemetry {
 		}
 		inFlight = &copyVal
 	}
+	activeLanes := 0
+	if inFlight != nil {
+		activeLanes = inFlight.Lanes
+	}
 	return &clipboard.TransferTelemetry{
 		ActiveTransport:        m.activeKind,
 		ActiveTransportLabel:   m.activeLabel,
 		ActiveEndpoint:         m.activeEnd,
 		ActiveRTTMs:            m.activeRTTMs,
-		ActiveLanes:            m.activeLanes,
+		ActiveLanes:            activeLanes,
 		PreferredTransport:     m.preferredTransport,
 		CurrentBps:             currentBps,
 		PeakBps:                m.peakBps,

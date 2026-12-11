@@ -27,12 +27,10 @@ const (
 	// probe-driven switches, and tries connected standby lanes on send failure.
 	MultipathModeAuto MultipathMode = "auto"
 
-	// MultipathModeAggregate stripes traffic across ALL healthy lanes (direct QUIC P2P,
-	// direct TCP-MUX, and cloud BGP relays) weighted by inverse RTT to maximize aggregate bandwidth.
+	// MultipathModeAggregate stripes only across verified independent physical exits.
 	MultipathModeAggregate MultipathMode = "aggregate"
 
-	// MultipathModeRedundant duplicates latency-critical UDP frames across the top two
-	// independent transport families with receiver-side sequence deduplication for zero jitter.
+	// MultipathModeRedundant duplicates UDP frames across verified independent exits.
 	MultipathModeRedundant MultipathMode = "redundant"
 )
 
@@ -97,7 +95,7 @@ type RelayJoinSpec struct {
 func defaultMultipathConfig() MultipathConfig {
 	return MultipathConfig{
 		Mode:               MultipathModeAuto,
-		QUICP2PLanes:       3,
+		QUICP2PLanes:       4,
 		EnableDirectTCPMux: true,
 		Relays:             []RelayNodeConfig{},
 	}
@@ -137,11 +135,9 @@ func LoadMultipathConfig(homeDir string) MultipathConfig {
 			r.Name = r.URL
 		}
 		if r.Lanes <= 0 {
-			r.Lanes = 2
+			r.Lanes = 1
 		}
-		if r.Lanes > 4 {
-			r.Lanes = 4
-		}
+		r.Lanes = 1
 		cfg.Relays = append(cfg.Relays, r)
 	}
 	return cfg
@@ -166,9 +162,7 @@ func SaveMultipathConfig(homeDir string, cfg MultipathConfig) error {
 		if cfg.Relays[i].Lanes < 1 {
 			cfg.Relays[i].Lanes = 1
 		}
-		if cfg.Relays[i].Lanes > 4 {
-			cfg.Relays[i].Lanes = 4
-		}
+		cfg.Relays[i].Lanes = 1
 	}
 	p := multipathConfigPath(homeDir)
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {

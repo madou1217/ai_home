@@ -40,17 +40,22 @@ func openPunchSocket(ctx context.Context, preferredNetwork ...string) (*punchSoc
 		return nil, nf.ErrNoPhysicalOutbound
 	}
 	ep := out.IPv4
-	networkName := "udp4"
 	if len(preferredNetwork) > 0 && preferredNetwork[0] == "udp6" && out.IPv6 != nil {
 		ep = out.IPv6
-		networkName = "udp6"
 	}
 	if ep == nil {
 		ep = out.IPv6
-		networkName = "udp6"
 	}
 	if ep == nil {
 		return nil, nf.ErrNoPhysicalOutbound
+	}
+	return openPunchSocketAt(ctx, *ep)
+}
+
+func openPunchSocketAt(ctx context.Context, ep nf.PhysicalEndpoint) (*punchSocket, error) {
+	networkName := "udp4"
+	if ep.IP.Is6() {
+		networkName = "udp6"
 	}
 	iface, err := net.InterfaceByName(ep.Interface)
 	if err != nil || iface.Index != ep.IfIndex || iface.Flags&net.FlagUp == 0 {

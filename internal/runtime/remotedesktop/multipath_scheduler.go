@@ -299,6 +299,9 @@ func (m *multipathScheduler) SendUDP(targetPort, clientPort uint16, payload []by
 		}
 		return 0, lastErr
 	}
+	// Aggregate only independently evidenced physical access links.
+	// All original lanes remain available for immediate send-error fallback.
+	schedulingLanes := independentLanePool(lanes)
 	primary := lanes[0]
 	bestRTT := primary.Metrics().ewmaRTTMs.Load()
 	if bestRTT < 1 {
@@ -310,10 +313,9 @@ func (m *multipathScheduler) SendUDP(targetPort, clientPort uint16, payload []by
 	// 1. Redundant delivery:
 	//    - Always duplicate tiny <=64B Moonlight/Apollo heartbeat & ENet handshake packets
 	//      across 2 lanes so Apollo never trips false "Ping Timeout" during video bursts.
-	//    - In redundant mode, duplicate
-	//      across top two independent transport families with receiver-side O(1) dedup.
+	//    - In redundant mode, duplicate across two verified independent egresses.
 	if len(lanes) >= 2 && (mode == MultipathModeRedundant || isHeartbeat) {
-		secondary := pickDistinctFamilyLane(lanes, primary, bestRTT+200)
+		secondary := pickIndependentLane(schedulingLanes, primary, bestRTT+200)
 		if secondary != nil && (mode == MultipathModeRedundant || isHeartbeat || primary.Metrics().jitterMs.Load() >= 15 || secondary.Metrics().ewmaRTTMs.Load() <= bestRTT+35) {
 			sentA, errA := primary.SendUDP(targetPort, clientPort, seq, payload)
 			sentB, errB := secondary.SendUDP(targetPort, clientPort, seq, payload)
@@ -325,10 +327,10 @@ func (m *multipathScheduler) SendUDP(targetPort, clientPort uint16, payload []by
 	}
 
 	// 2. Build weighted striping pool:
-	//    - aggregate mode: ALL healthy Zero-SSH lanes (Direct QUIC P2P x N + Aliyun BGP Relay x N)
+	//    - aggregate mode: healthy lanes with independently verified egresses.
 	//    - ssh-standby is NEVER mixed into active striping when Zero-SSH lanes are healthy.
 	var pool []transportLane
-	for _, l := range lanes {
+	for _, l := range schedulingLanes {
 		st := l.Metrics().stateStr()
 		if st == "down" {
 			continue
@@ -417,17 +419,8 @@ func computeLaneWeight(l transportLane) int {
 	return w
 }
 
-func pickDistinctFamilyLane(lanes []transportLane, primary transportLane, maxRTT int64) transportLane {
-	// Prefer a healthy Zero-SSH lane from a completely different transport family (e.g. direct-udp + cloud-relay).
-	for _, l := range lanes {
-		if l == primary || l.Metrics().stateStr() == "down" || l.Family() == "ssh-standby" {
-			continue
-		}
-		if l.Family() != primary.Family() && l.Metrics().ewmaRTTMs.Load() <= maxRTT {
-			return l
-		}
-	}
-	// Otherwise pick the next best independent Zero-SSH socket (e.g. quic-p2p-2).
+func pickIndependentLane(lanes []transportLane, primary transportLane, maxRTT int64) transportLane {
+	// The caller already restricted this pool to independent physical egresses.
 	for _, l := range lanes {
 		if l == primary || l.Metrics().stateStr() == "down" || l.Family() == "ssh-standby" {
 			continue
@@ -436,6 +429,7 @@ func pickDistinctFamilyLane(lanes []transportLane, primary transportLane, maxRTT
 			return l
 		}
 	}
+
 	return nil
 }
 
@@ -513,6 +507,10 @@ func (m *multipathScheduler) Snapshots() (lanes []LaneSnapshot, primaryPath, pri
 	if mode == MultipathModeAuto {
 		ranked = m.automaticLanes(ranked)
 	}
+	eligible := make(map[string]bool)
+	for _, lane := range independentLanePool(ranked) {
+		eligible[lane.ID()] = true
+	}
 	lanes = make([]LaneSnapshot, 0, len(ranked))
 	if len(ranked) > 0 {
 		bestRTT = ranked[0].Metrics().ewmaRTTMs.Load()
@@ -529,11 +527,12 @@ func (m *multipathScheduler) Snapshots() (lanes []LaneSnapshot, primaryPath, pri
 			role = "standby"
 		} else if idx == 0 {
 			role = "primary"
-		} else if mode == MultipathModeAggregate || mode == MultipathModeRedundant {
+		} else if eligible[l.ID()] && (mode == MultipathModeAggregate || mode == MultipathModeRedundant) {
 			role = "bonding"
 		}
 		snap := LaneSnapshot{
 			ID:            l.ID(),
+			NetworkGroup:  verifiedNetworkGroup(l),
 			Kind:          l.Kind(),
 			Family:        l.Family(),
 			Label:         l.Label(),

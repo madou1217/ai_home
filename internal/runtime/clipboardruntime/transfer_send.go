@@ -136,7 +136,7 @@ func (s *Syncer) tryFabricBulkTransfer(ctx context.Context, profileID, itemID, i
 	started := s.Clock()
 	var lastBytes int64
 	if s.meter != nil {
-		s.meter.BeginTransfer(itemSHA, preview, "upload", "quic-p2p", 2, totalBytes, 0, started)
+		s.meter.BeginTransfer(itemSHA, preview, "upload", preferred, 1, totalBytes, 0, started)
 	}
 	res, err := bridge.SendBulkViaFabric(ctx, binding, itemID, preferred, func(bytesDone, total int64, chunksDone, chunksTotal int, transport string) {
 		if s.meter == nil {

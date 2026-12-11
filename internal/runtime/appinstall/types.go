@@ -84,6 +84,13 @@ type Progress struct {
 	Label   string `json:"label,omitempty"`
 }
 
+// OpenTarget carries structured launch parameters; plugins validate supported targets.
+type OpenTarget struct {
+	Host        string `json:"host"`
+	AppName     string `json:"appName,omitempty"`
+	BitrateKbps int    `json:"bitrateKbps,omitempty"`
+}
+
 // OperateRequest 是宿主发给插件的生命周期请求。
 type OperateRequest struct {
 	AppID    string
@@ -95,7 +102,8 @@ type OperateRequest struct {
 	// JobID 仅用于插件日志关联，不参与鉴权。
 	JobID string
 	// Confirmed 是宿主的授权事实；install/update/uninstall 必须为 true。
-	Confirmed bool
+	Confirmed  bool
+	OpenTarget *OpenTarget
 }
 
 // OperateResult 是插件返回的生命周期结果。

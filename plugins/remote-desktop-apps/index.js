@@ -541,6 +541,43 @@ function currentStatus(id) {
   return { appId: id, installed: false, state: 'missing', executable: '', version: '', running: false };
 }
 
+async function openMoonlight(target) {
+  const host = String(target?.host || '').trim();
+  const appName = String(target?.appName || '').trim();
+  if (host && !['127.0.0.1', '::1', 'localhost'].includes(host)) throw new Error('Moonlight bridge target must be loopback');
+  if (appName.length > 256 || /[\x00-\x1f]/.test(appName)) throw new Error('Invalid stream application name');
+  const bitrateKbps = target?.bitrateKbps == null || target.bitrateKbps === 0 ? 2000 : Number(target.bitrateKbps);
+  if (!Number.isInteger(bitrateKbps) || bitrateKbps < 500 || bitrateKbps > 100000) throw new Error('Stream bitrate must be 500-100000 Kbps');
+  const args = host && appName ? ['stream', host, appName,
+    bitrateKbps <= 2500 ? '--720' : '--1080', '--fps', bitrateKbps <= 2500 ? '30' : '60',
+    '--bitrate', String(bitrateKbps), '--display-mode', 'windowed', '--video-codec', 'HEVC',
+    '--no-hdr', '--no-vsync', '--no-frame-pacing', '--absolute-mouse', '--keep-awake'] : [];
+  let executable;
+  let launchArgs = args;
+  if (IS_MAC) {
+    const appPath = macInstalled('moonlight');
+    if (!appPath) throw new Error('Moonlight is not installed');
+    if (!args.length) {
+      run('/usr/bin/open', ['-a', appPath]);
+      return;
+    }
+    executable = path.join(appPath, 'Contents', 'MacOS', 'Moonlight');
+    launchArgs = ['-qwindowgeometry', '1280x720+80+80', ...args];
+  } else {
+    executable = winStatus('moonlight').executable;
+    if (!executable) throw new Error('Moonlight is not installed');
+  }
+  const child = spawn(executable, launchArgs, { detached: true, stdio: 'ignore', windowsHide: false });
+  await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
+  child.unref();
+  if (IS_MAC) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    try {
+      run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', 'ObjC.import("AppKit"); $.NSRunningApplication.runningApplicationWithProcessIdentifier(' + child.pid + ').activateWithOptions(3);']);
+    } catch { /* Focus activation may be denied while the stream remains active. */ }
+  }
+}
+
 async function handle(v) {
   if (v.kind === 'describe') {
     return {
@@ -596,6 +633,8 @@ async function handle(v) {
     if (IS_MAC) {
       if (action === 'install' || action === 'update') {
         changed = macInstall(id, v.proxyUrl || '', action, steps);
+      } else if (action === 'open' && id === 'moonlight') {
+        await openMoonlight(v.openTarget);
       } else if (action === 'open') {
         const p = macInstalled(id);
         if (!p) throw new Error('Not installed');
@@ -617,6 +656,8 @@ async function handle(v) {
     } else if (IS_WIN) {
       if (action === 'install' || action === 'update') {
         changed = winInstall(id, v.proxyUrl || '', action, steps);
+      } else if (action === 'open' && id === 'moonlight') {
+        await openMoonlight(v.openTarget);
       } else if (action === 'open') {
         winOpen(id);
       } else if (action === 'uninstall') {

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/networktransport"
+	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
 	"github.com/quic-go/quic-go"
 )
 
@@ -31,28 +32,30 @@ type ConnectRequest struct {
 
 // BridgeStatus summarizes the live client-side multi-path remote-desktop tunnel state.
 type BridgeStatus struct {
-	State            string         `json:"state"` // disconnected | connecting | connected | error
-	ProfileID        string         `json:"profileId,omitempty"`
-	ProfileName      string         `json:"profileName,omitempty"`
-	SessionID        string         `json:"sessionId,omitempty"`
-	TransportPath    string         `json:"transportPath,omitempty"` // quic-p2p-stun | lan-direct | tcp-mux-direct | relay-ws
-	MultipathMode    MultipathMode  `json:"multipathMode"`
-	ActiveLanes      int            `json:"activeLanes"`
-	Lanes            []LaneSnapshot `json:"lanes,omitempty"`
-	RemotePeerAddr   string         `json:"remotePeerAddr,omitempty"`
-	LocalEndpoint    string         `json:"localEndpoint"`
-	TCPPorts         []uint16       `json:"tcpPorts"`
-	UDPPorts         []uint16       `json:"udpPorts"`
-	RTTMs            int64          `json:"rttMs"`
-	TxBytes          int64          `json:"txBytes"`
-	RxBytes          int64          `json:"rxBytes"`
-	DatagramsSent    int64          `json:"datagramsSent"`
-	DatagramsRecv    int64          `json:"datagramsRecv"`
-	DatagramsDropped int64          `json:"datagramsDropped"`
-	ActiveTCPStreams int64          `json:"activeTcpStreams"`
-	ConnectedAtMs    int64          `json:"connectedAtMs,omitempty"`
-	LastError        string         `json:"lastError,omitempty"`
-	RemoteHostInfo   *LocalHostInfo `json:"remoteHostInfo,omitempty"`
+	State              string         `json:"state"` // disconnected | connecting | connected | error
+	ProfileID          string         `json:"profileId,omitempty"`
+	ProfileName        string         `json:"profileName,omitempty"`
+	SessionID          string         `json:"sessionId,omitempty"`
+	TransportPath      string         `json:"transportPath,omitempty"` // quic-p2p-stun | lan-direct | tcp-mux-direct | relay-ws
+	MultipathMode      MultipathMode  `json:"multipathMode"`
+	ActiveLanes        int            `json:"activeLanes"`
+	PhysicalInterfaces int            `json:"physicalInterfaces"`
+	AggregationActive  bool           `json:"aggregationActive"`
+	Lanes              []LaneSnapshot `json:"lanes,omitempty"`
+	RemotePeerAddr     string         `json:"remotePeerAddr,omitempty"`
+	LocalEndpoint      string         `json:"localEndpoint"`
+	TCPPorts           []uint16       `json:"tcpPorts"`
+	UDPPorts           []uint16       `json:"udpPorts"`
+	RTTMs              int64          `json:"rttMs"`
+	TxBytes            int64          `json:"txBytes"`
+	RxBytes            int64          `json:"rxBytes"`
+	DatagramsSent      int64          `json:"datagramsSent"`
+	DatagramsRecv      int64          `json:"datagramsRecv"`
+	DatagramsDropped   int64          `json:"datagramsDropped"`
+	ActiveTCPStreams   int64          `json:"activeTcpStreams"`
+	ConnectedAtMs      int64          `json:"connectedAtMs,omitempty"`
+	LastError          string         `json:"lastError,omitempty"`
+	RemoteHostInfo     *LocalHostInfo `json:"remoteHostInfo,omitempty"`
 }
 
 // ClientBridge manages local loopback Moonlight & Apollo listeners (`127.0.0.1` + `[::1]`)
@@ -60,6 +63,9 @@ type BridgeStatus struct {
 type ClientBridge struct {
 	homeDir       string
 	mu            sync.Mutex
+	connectMu     sync.Mutex
+	connectCancel context.CancelFunc
+	connecting    bool
 	session       *clientSession
 	lastReq       ConnectRequest
 	autoReconnect bool
@@ -77,12 +83,16 @@ func (b *ClientBridge) Status() BridgeStatus {
 	b.mu.Lock()
 	sess := b.session
 	lastErr := b.lastErr
+	connecting := b.connecting
 	b.mu.Unlock()
 	if sess == nil {
 		cfg := LoadMultipathConfig(b.homeDir)
 		state := "disconnected"
 		if lastErr != "" {
 			state = "error"
+		}
+		if connecting {
+			state = "connecting"
 		}
 		return BridgeStatus{
 			State:         state,
@@ -119,6 +129,9 @@ func (b *ClientBridge) Disconnect() {
 	sess := b.session
 	b.session = nil
 	b.autoReconnect = false
+	if b.connectCancel != nil {
+		b.connectCancel()
+	}
 	b.lastErr = ""
 	b.mu.Unlock()
 	if sess != nil {
@@ -156,13 +169,29 @@ func (b *ClientBridge) triggerAutoReconnect(failedSess *clientSession) {
 }
 
 // Connect establishes a multi-path bonded bridge to the target server:
-//   - N parallel STUN-punched QUIC P2P UDP sockets (bypasses single-flow ISP shaping)
+//   - One STUN-punched QUIC socket per physical interface and address family
 //   - Direct Management TCP-MUX WebSocket lane (immune to UDP throttling / NAT expiry)
-//   - Enabled BGP Cloud Relay lanes (e.g. Aliyun 39.104.59.31 TLS-443 x N)
+//   - One standby connection per enabled cloud relay
 func (b *ClientBridge) Connect(ctx context.Context, req ConnectRequest) (BridgeStatus, error) {
 	if strings.TrimSpace(req.Endpoint) == "" || strings.TrimSpace(req.ManagementKey) == "" {
 		return b.Status(), errors.New("target_server_profile_incomplete")
 	}
+	if !b.connectMu.TryLock() {
+		return b.Status(), errors.New("remote_desktop_connect_in_progress")
+	}
+	defer b.connectMu.Unlock()
+	// A page navigation or a browser's shorter timeout must not abort a host
+	// prepare halfway through. The explicit Disconnect command owns cancellation.
+	ctx, cancelConnect := context.WithTimeout(context.WithoutCancel(ctx), 50*time.Second)
+	b.mu.Lock()
+	b.connectCancel, b.connecting, b.lastErr = cancelConnect, true, ""
+	b.mu.Unlock()
+	defer func() {
+		cancelConnect()
+		b.mu.Lock()
+		b.connectCancel, b.connecting = nil, false
+		b.mu.Unlock()
+	}()
 	b.closeExistingForReconnect()
 
 	mpCfg := LoadMultipathConfig(b.homeDir)
@@ -172,25 +201,40 @@ func (b *ClientBridge) Connect(ctx context.Context, req ConnectRequest) (BridgeS
 	}
 	quicCount := mpCfg.QUICP2PLanes
 	if quicCount < 1 {
-		quicCount = 2
+		quicCount = 4
 	}
 
-	// Open concurrent physical UDP sockets; reserve one IPv6 candidate when
-	// multiple lanes are requested, retaining IPv4 fallback and single-lane use.
-	punchSockets := make([]*punchSocket, quicCount)
-	var psWG sync.WaitGroup
-	for i := 0; i < quicCount; i++ {
-		psWG.Add(1)
-		go func(idx int) {
-			defer psWG.Done()
-			networkName := "udp4"
-			if idx == 0 && quicCount > 1 {
-				networkName = "udp6"
+	// Gather at most one IPv6 and one IPv4 socket per physical interface.
+	// The two families are alternatives on one access link, never extra bandwidth.
+	var endpoints []nf.PhysicalEndpoint
+	if out, err := nf.SelectPhysicalOutbound(); err == nil {
+		seen := make(map[string]bool)
+		for _, ep := range append(out.AllV6, out.AllV4...) {
+			family := "4"
+			if ep.IP.Is6() {
+				family = "6"
 			}
-			if ps, err := openPunchSocket(ctx, networkName); err == nil {
+			key := ep.Interface + ":" + family
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			endpoints = append(endpoints, ep)
+			if len(endpoints) >= quicCount {
+				break
+			}
+		}
+	}
+	punchSockets := make([]*punchSocket, len(endpoints))
+	var psWG sync.WaitGroup
+	for i, ep := range endpoints {
+		psWG.Add(1)
+		go func(idx int, ep nf.PhysicalEndpoint) {
+			defer psWG.Done()
+			if ps, err := openPunchSocketAt(ctx, ep); err == nil {
 				punchSockets[idx] = ps
 			}
-		}(i)
+		}(i, ep)
 	}
 	psWG.Wait()
 
@@ -221,10 +265,8 @@ func (b *ClientBridge) Connect(ctx context.Context, req ConnectRequest) (BridgeS
 		if !r.Enabled || strings.TrimSpace(r.URL) == "" {
 			continue
 		}
-		nLanes := r.Lanes
-		if nLanes < 1 {
-			nLanes = 1
-		}
+		// Parallel sockets to the same relay share the same access link.
+		nLanes := 1
 		for li := 1; li <= nLanes; li++ {
 			laneID := fmt.Sprintf("relay-%s-%d", r.ID, li)
 			hostWS, errH := SignRelayWSURL(r.URL, r.Secret, sessionID, laneID, "host")
@@ -248,7 +290,7 @@ func (b *ClientBridge) Connect(ctx context.Context, req ConnectRequest) (BridgeS
 			clientRelays = append(clientRelays, relayPairPlan{
 				laneID:             laneID,
 				relayID:            r.ID,
-				relayName:          fmt.Sprintf("%s #%d", r.Name, li),
+				relayName:          r.Name,
 				clientWSURL:        clientWS,
 				clientFallbackURL:  clientFB,
 				insecureSkipVerify: r.InsecureSkipVerify,
@@ -294,6 +336,7 @@ func (b *ClientBridge) Connect(ctx context.Context, req ConnectRequest) (BridgeS
 		tcpListeners:  make(map[uint16][]net.Listener, len(DefaultTCPPorts)),
 		udpListeners:  make(map[uint16]*net.UDPConn, len(DefaultUDPPorts)),
 		firstLaneCh:   make(chan struct{}, 1),
+		quicEndpoints: make(map[string]nf.PhysicalEndpoint, len(activePS)),
 	}
 	sess.sched = newMultipathScheduler(mode, func(dead transportLane) {
 		sess.handleLaneDown(dead, func(reason string) {
@@ -329,7 +372,14 @@ func (b *ClientBridge) Connect(ctx context.Context, req ConnectRequest) (BridgeS
 			ps.close()
 			continue
 		}
-		go sess.dialQUICLane(fmt.Sprintf("quic-p2p-%d", idx+1), fmt.Sprintf("直连 QUIC #%d", idx+1), ps, hostSets[idx], prepResp.HostCertSHA256)
+		laneID := fmt.Sprintf("quic-p2p-%d", idx+1)
+		sess.quicEndpoints[laneID] = nf.PhysicalEndpoint{IP: ps.localAddr.Addr(), Interface: ps.interfaceName, IfIndex: ps.interfaceIndex}
+	}
+	for idx, ps := range activePS {
+		laneID := fmt.Sprintf("quic-p2p-%d", idx+1)
+		if _, planned := sess.quicEndpoints[laneID]; planned {
+			go sess.dialQUICLane(laneID, fmt.Sprintf("直连 QUIC #%d", idx+1), ps, hostSets[idx], prepResp.HostCertSHA256)
+		}
 	}
 
 	// 2. Dial direct management TCP-MUX lane concurrently (9-10ms metro TCP fallback/bonding).
@@ -377,6 +427,11 @@ func (b *ClientBridge) Connect(ctx context.Context, req ConnectRequest) (BridgeS
 	}
 
 	b.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		b.mu.Unlock()
+		sess.close()
+		return b.Status(), err
+	}
 	b.session = sess
 	b.lastReq = req
 	b.autoReconnect = true
@@ -413,9 +468,10 @@ type clientSession struct {
 
 	sched *multipathScheduler
 
-	tcpListeners map[uint16][]net.Listener
-	udpListeners map[uint16]*net.UDPConn
-	firstLaneCh  chan struct{}
+	tcpListeners  map[uint16][]net.Listener
+	udpListeners  map[uint16]*net.UDPConn
+	firstLaneCh   chan struct{}
+	quicEndpoints map[string]nf.PhysicalEndpoint // immutable lane plan; retries never invent sockets
 
 	activeTCPStreams atomic.Int64
 	closed           atomic.Bool
@@ -557,6 +613,10 @@ func (s *clientSession) handleLaneDown(dead transportLane, onAllDown func(reason
 }
 
 func (s *clientSession) autoHealQUICLane(laneID, label string) {
+	ep, planned := s.quicEndpoints[laneID]
+	if !planned {
+		return
+	}
 	if !s.beginHeal(laneID) {
 		return
 	}
@@ -567,11 +627,7 @@ func (s *clientSession) autoHealQUICLane(laneID, label string) {
 			return
 		case <-time.After(delay):
 		}
-		networkName := "udp4"
-		if laneID == "quic-p2p-1" && LoadMultipathConfig(s.homeDir).QUICP2PLanes > 1 {
-			networkName = "udp6"
-		}
-		ps, err := openPunchSocket(s.ctx, networkName)
+		ps, err := openPunchSocketAt(s.ctx, ep)
 		if err != nil {
 			continue
 		}
@@ -691,27 +747,29 @@ func (s *clientSession) status() BridgeStatus {
 		state = "disconnected"
 	}
 	return BridgeStatus{
-		State:            state,
-		ProfileID:        s.profileID,
-		ProfileName:      s.profileName,
-		SessionID:        s.sessionID,
-		TransportPath:    primaryPath,
-		MultipathMode:    s.sched.Mode(),
-		ActiveLanes:      len(lanes),
-		Lanes:            lanes,
-		RemotePeerAddr:   primaryAddr,
-		LocalEndpoint:    "127.0.0.1",
-		TCPPorts:         DefaultTCPPorts,
-		UDPPorts:         DefaultUDPPorts,
-		RTTMs:            bestRTT,
-		TxBytes:          txBytes,
-		RxBytes:          rxBytes,
-		DatagramsSent:    dSent,
-		DatagramsRecv:    dRecv,
-		DatagramsDropped: dDrop,
-		ActiveTCPStreams: s.activeTCPStreams.Load(),
-		ConnectedAtMs:    s.connectedAtMs,
-		RemoteHostInfo:   s.remoteHost,
+		State:              state,
+		ProfileID:          s.profileID,
+		ProfileName:        s.profileName,
+		SessionID:          s.sessionID,
+		TransportPath:      primaryPath,
+		MultipathMode:      s.sched.Mode(),
+		ActiveLanes:        len(lanes),
+		PhysicalInterfaces: verifiedEgressCount(lanes),
+		AggregationActive:  s.sched.Mode() == MultipathModeAggregate && hasBondingLane(lanes),
+		Lanes:              lanes,
+		RemotePeerAddr:     primaryAddr,
+		LocalEndpoint:      "127.0.0.1",
+		TCPPorts:           DefaultTCPPorts,
+		UDPPorts:           DefaultUDPPorts,
+		RTTMs:              bestRTT,
+		TxBytes:            txBytes,
+		RxBytes:            rxBytes,
+		DatagramsSent:      dSent,
+		DatagramsRecv:      dRecv,
+		DatagramsDropped:   dDrop,
+		ActiveTCPStreams:   s.activeTCPStreams.Load(),
+		ConnectedAtMs:      s.connectedAtMs,
+		RemoteHostInfo:     s.remoteHost,
 	}
 }
 
@@ -778,14 +836,9 @@ func (s *clientSession) maintainLanesLoop() {
 			}
 			zeroHealthyTicks = 0
 			cfg := LoadMultipathConfig(s.homeDir)
-			quicCount := cfg.QUICP2PLanes
-			if quicCount < 1 {
-				quicCount = 3
-			}
-			for i := 1; i <= quicCount; i++ {
-				id := fmt.Sprintf("quic-p2p-%d", i)
+			for id := range s.quicEndpoints {
 				if !s.sched.HasLaneID(id) {
-					go s.autoHealQUICLane(id, fmt.Sprintf("直连 QUIC #%d", i))
+					go s.autoHealQUICLane(id, "直连 QUIC (恢复)")
 				}
 			}
 			if cfg.EnableDirectTCPMux && !s.sched.HasLaneID("tcp-mux-direct") {
@@ -795,10 +848,7 @@ func (s *clientSession) maintainLanesLoop() {
 				if !rel.Enabled || strings.TrimSpace(rel.URL) == "" {
 					continue
 				}
-				nLanes := rel.Lanes
-				if nLanes < 1 {
-					nLanes = 1
-				}
+				nLanes := 1
 				for li := 1; li <= nLanes; li++ {
 					id := fmt.Sprintf("relay-%s-%d", rel.ID, li)
 					if !s.sched.HasLaneID(id) {
@@ -1002,7 +1052,7 @@ func callHostPrepare(ctx context.Context, homeDir, endpoint, managementKey strin
 	}
 	req.Header.Set("Authorization", "Bearer "+managementKey)
 	req.Header.Set("Content-Type", "application/json")
-	client := networktransport.NewTailscaleHTTPClient(homeDir, 18*time.Second)
+	client := networktransport.NewTailscaleHTTPClient(homeDir, 22*time.Second)
 	defer client.CloseIdleConnections()
 	resp, err := client.Do(req)
 	if err != nil {

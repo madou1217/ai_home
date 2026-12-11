@@ -493,6 +493,9 @@ func (s *Service) Operate(ctx context.Context, request appinstall.OperateRequest
 	if proxyURL != "" {
 		payload["proxyUrl"] = proxyURL
 	}
+	if request.OpenTarget != nil && action == "open" {
+		payload["openTarget"] = request.OpenTarget
+	}
 	if jobID := strings.TrimSpace(request.JobID); jobID != "" {
 		payload["jobId"] = jobID
 	}

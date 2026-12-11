@@ -3,18 +3,21 @@ package aihserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/madou1217/ai_home/internal/runtime/appinstall"
 	rd "github.com/madou1217/ai_home/internal/runtime/remotedesktop"
 )
 
 const remoteDesktopAPIPath = "/v1/management/webui/remote-desktop"
 
 type remoteDesktopRuntime struct {
+	apps       appinstall.Source
 	home       string
 	profiles   clipboardServerProfiles
 	host       *rd.HostManager
@@ -38,6 +41,7 @@ func (r *remoteDesktopRuntime) Close() error {
 
 func newRemoteDesktopRuntime(deps webuiRouteDependencies) (*remoteDesktopRuntime, []webuiRoute) {
 	rt := &remoteDesktopRuntime{
+		apps:       deps.PluginHostService,
 		home:       deps.AIHomeDir,
 		profiles:   clipboardServerProfiles{home: deps.AIHomeDir},
 		host:       rd.NewHostManager(deps.AIHomeDir),
@@ -248,12 +252,16 @@ func (r *remoteDesktopRuntime) handleLaunch(w http.ResponseWriter, req *http.Req
 		ProfileID   string `json:"profileId"`
 		AppName     string `json:"appName"`
 		AutoConnect *bool  `json:"autoConnect"`
+		BitrateKbps int    `json:"bitrateKbps,omitempty"`
 	}
-	_ = decodeRDJSON(req, &body)
+	if err := decodeRDJSON(req, &body); err != nil {
+		writeRDJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_json", "message": err.Error()}})
+		return
+	}
 
 	bridge := r.bridge.Status()
 	wantConnect := body.AutoConnect == nil || *body.AutoConnect
-	if wantConnect && bridge.State != "connected" && strings.TrimSpace(body.ProfileID) != "" {
+	if wantConnect && (bridge.State != "connected" || bridge.ProfileID != strings.TrimSpace(body.ProfileID)) && strings.TrimSpace(body.ProfileID) != "" {
 		endpoint, key, err := r.profiles.Resolve(req.Context(), body.ProfileID)
 		if err != nil {
 			writeRDJSON(w, http.StatusBadRequest, map[string]any{
@@ -279,7 +287,11 @@ func (r *remoteDesktopRuntime) handleLaunch(w http.ResponseWriter, req *http.Req
 		bridge = next
 	}
 
-	if err := rd.LaunchLocalMoonlight(bridge.LocalEndpoint, body.AppName); err != nil {
+	if wantConnect && bridge.State != "connected" {
+		writeRDJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{"code": "remote_desktop_not_connected", "message": "请先建立远程桌面连接"}})
+		return
+	}
+	if err := r.launchMoonlightPlugin(req.Context(), bridge.LocalEndpoint, body.AppName, body.BitrateKbps); err != nil {
 		writeRDJSON(w, http.StatusBadRequest, map[string]any{
 			"ok":     false,
 			"bridge": bridge,
@@ -288,9 +300,41 @@ func (r *remoteDesktopRuntime) handleLaunch(w http.ResponseWriter, req *http.Req
 		return
 	}
 	writeRDJSON(w, http.StatusOK, map[string]any{
-		"ok":     true,
-		"bridge": bridge,
+		"ok":             true,
+		"bridge":         bridge,
+		"launcherPlugin": "remote-desktop.apps",
 	})
+}
+
+// launchMoonlightPlugin keeps lifecycle operations under the enabled app.install provider.
+func (r *remoteDesktopRuntime) launchMoonlightPlugin(ctx context.Context, host, appName string, bitrateKbps int) error {
+	if r.apps == nil {
+		return errors.New("remote-desktop.apps 插件运行时不可用")
+	}
+	if err := r.apps.Refresh(ctx); err != nil && len(r.apps.Apps()) == 0 {
+		return err
+	}
+	found := false
+	for _, app := range r.apps.Apps() {
+		if app.AppID == "moonlight" && app.PluginID == "remote-desktop.apps" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return errors.New("请先启用 remote-desktop.apps 插件")
+	}
+	result, err := r.apps.Operate(ctx, appinstall.OperateRequest{AppID: "moonlight", Action: "open", OpenTarget: &appinstall.OpenTarget{Host: host, AppName: appName, BitrateKbps: bitrateKbps}})
+	if err != nil {
+		return err
+	}
+	if !result.OK {
+		if result.Message != "" {
+			return errors.New(result.Message)
+		}
+		return errors.New("Moonlight 插件启动失败")
+	}
+	return nil
 }
 
 func (r *remoteDesktopRuntime) handlePairPin(w http.ResponseWriter, req *http.Request) {

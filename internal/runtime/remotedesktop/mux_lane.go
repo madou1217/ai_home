@@ -516,6 +516,7 @@ type muxStream struct {
 	lane      *wsMuxLane
 	id        uint32
 	recvCh    chan []byte
+	remoteFin chan struct{}
 	pending   []byte
 	done      chan struct{}
 	finOnce   sync.Once
@@ -525,10 +526,11 @@ type muxStream struct {
 
 func newMuxStream(lane *wsMuxLane, id uint32) *muxStream {
 	return &muxStream{
-		lane:   lane,
-		id:     id,
-		recvCh: make(chan []byte, 128),
-		done:   make(chan struct{}),
+		lane:      lane,
+		id:        id,
+		recvCh:    make(chan []byte, 128),
+		remoteFin: make(chan struct{}),
+		done:      make(chan struct{}),
 	}
 }
 
@@ -541,7 +543,7 @@ func (s *muxStream) pushData(b []byte) {
 
 func (s *muxStream) markRemoteFin() {
 	s.finOnce.Do(func() {
-		close(s.recvCh)
+		close(s.remoteFin)
 	})
 }
 
@@ -568,6 +570,18 @@ func (s *muxStream) Read(p []byte) (int, error) {
 			s.pending = chunk[n:]
 		}
 		return n, nil
+	case <-s.remoteFin:
+		// Stream frames are ordered. Drain queued bytes before reporting EOF.
+		select {
+		case chunk := <-s.recvCh:
+			n := copy(p, chunk)
+			if n < len(chunk) {
+				s.pending = chunk[n:]
+			}
+			return n, nil
+		default:
+			return 0, io.EOF
+		}
 	case <-s.done:
 		return 0, io.EOF
 	}

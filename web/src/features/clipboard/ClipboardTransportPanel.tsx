@@ -178,15 +178,15 @@ export default function ClipboardTransportPanel({
             />
           </span>
           <span className={styles.controlCluster}>
-            <span className={styles.controlLabel}>分片通道</span>
+            <Tooltip title="同一出口的并行请求共享宽带容量；此配置不会增加独立网络出口。"><span className={styles.controlLabel}>分片并发</span></Tooltip>
             <Select
               size="small"
               className={styles.laneSelect}
-              value={settings?.transferLanes || transfer?.activeLanes || 4}
+              value={settings?.transferLanes || 4}
               disabled={savingSettings || !settings}
               options={LANE_OPTIONS}
               onChange={(value: number) =>
-                void onPatchSettings({ transferLanes: value }, `已设置并行分片通道为 ${value} 路`)
+                void onPatchSettings({ transferLanes: value }, `已设置分片并发上限为 ${value}`)
               }
             />
           </span>

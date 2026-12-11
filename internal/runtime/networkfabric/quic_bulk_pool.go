@@ -193,7 +193,7 @@ func (p *QUICBulkPool) dialVersion(ctx context.Context, v network.PathVersion) (
 			} else if c.Transport == "quic-mux-idle" {
 				cfg.NextProtos = []string{bulkMuxIdleALPN}
 			}
-			conn, e := quic.DialAddr(deadline, a.String(), cfg, quicServiceConfig(c.Service))
+			conn, e := p.manager.dialQUICService(deadline, a, c.Service, cfg, quicServiceConfig(c.Service))
 			if e != nil {
 				return nil, none, classifyQUICDial(ctx, e)
 			}

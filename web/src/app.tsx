@@ -43,10 +43,10 @@ installCatalogCacheInvalidation((targetKey) => {
   return resolveCatalogStorageKey(serverId, targetKey);
 });
 // Cyber HUD 字体随包分发（不依赖外网 CDN）：统一使用 JetBrains Mono 等宽字体。
-import "@fontsource/jetbrains-mono/400.css";
-import "@fontsource/jetbrains-mono/500.css";
-import "@fontsource/jetbrains-mono/600.css";
-import "@fontsource/jetbrains-mono/700.css";
+import "@fontsource/jetbrains-mono/400";
+import "@fontsource/jetbrains-mono/500";
+import "@fontsource/jetbrains-mono/600";
+import "@fontsource/jetbrains-mono/700";
 import {
   SERVER_SETUP_HREF,
   SERVER_SETUP_TARGET,
@@ -150,7 +150,9 @@ export async function getInitialState(): Promise<{
 }> {
   // 本机页面在 localStorage 被清空后自动取回 profile + Management Key（仅 loopback 生效）。
   // 必须在首次渲染前完成：Server 门禁读的是 localStorage，晚一步就会先闪「未连接」。
-  await bootstrapLocalControlPlaneProfile().catch(() => null);
+  if (!isGoAccountsPreview) {
+    await bootstrapLocalControlPlaneProfile().catch(() => null);
+  }
   if (typeof window !== 'undefined' && 'serviceWorker' in navigator && process.env.NODE_ENV === 'production') {
     const register = () => {
       navigator.serviceWorker.register('/ui/sw.js', { updateViaCache: 'none' }).catch(() => {});

@@ -9,6 +9,7 @@ const { spawnSync } = require('node:child_process');
 
 const PREVIEW_SERVER_PORT = 19527;
 const PREVIEW_WEB_PORT = 19528;
+const PREVIEW_GRPC_PORT = 19529;
 const PREVIEW_HOME_NAME = 'aih-go-accounts-preview';
 const PREVIEW_MANAGEMENT_KEY = 'aih-go-preview-management-key-2026';
 const PREVIEW_CLIENT_KEY = 'aih-go-preview-client-key-2026-only';
@@ -110,6 +111,8 @@ function createPreviewInvocation(mode, argumentsList = [], dependencies = {}) {
         '127.0.0.1',
         '--port',
         String(PREVIEW_SERVER_PORT),
+        '--grpc-port',
+        String(PREVIEW_GRPC_PORT),
       ],
       cwd: repositoryRoot,
       env: environment,
@@ -154,7 +157,10 @@ async function runPreview(mode, argumentsList = [], dependencies = {}) {
   const nodeVersionProbe = dependencies.nodeVersionProbe || probeNodeVersion;
   const portProbe = dependencies.portProbe || probeLoopbackPort;
   const spawnSyncImpl = dependencies.spawnSync || spawnSync;
-  if (mode === 'server') await portProbe(PREVIEW_SERVER_PORT);
+  if (mode === 'server') {
+    await portProbe(PREVIEW_SERVER_PORT);
+    await portProbe(PREVIEW_GRPC_PORT);
+  }
   if (mode === 'web') {
     assertNodeVersion(nodeVersionProbe());
     await portProbe(PREVIEW_WEB_PORT);

@@ -19,7 +19,7 @@ if (isGoAccountsPreview && !goAccountsPreviewManagementKey) {
 export default defineConfig({
   // 将 Preview 标志显式注入应用代码；正式构建注入空值，不改变 Node WebUI。
   define: {
-    "process.env.AIH_GO_ACCOUNTS_PREVIEW": JSON.stringify(process.env.AIH_GO_ACCOUNTS_PREVIEW || ""),
+    "process.env.AIH_GO_ACCOUNTS_PREVIEW": process.env.AIH_GO_ACCOUNTS_PREVIEW || "",
   },
   // Cyber HUD（见 web/DESIGN.md）：这里只放与主题无关的结构型 token（圆角、字体、控件高度）；
   // 会随深浅翻转的颜色在 src/theme/antd-theme.ts，由 AntdThemeProvider 运行时注入。
@@ -90,6 +90,10 @@ export default defineConfig({
         },
       },
     },
+  },
+  // Keep the dev client's transpiled strip-ansi default export in webpack's native interop.
+  mfsu: {
+    exclude: [/[/\\]@umijs[/\\]utils[/\\]compiled[/\\]strip-ansi(?:[/\\]index\.js)?$/],
   },
   access: {},
   model: {},

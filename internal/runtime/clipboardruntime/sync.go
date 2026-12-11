@@ -516,6 +516,7 @@ type Syncer struct {
 	laneLimiter        *LaneLimiter
 
 	meter        *TransferMeter
+	probeMu      sync.Mutex
 	fabricMu     sync.RWMutex
 	fabric       FabricBridge
 	resolveLabel func(context.Context, string) string

@@ -269,7 +269,7 @@ export const clipboardAPI = {
     const response = await api.post<{
       transports?: ClipboardTransportStatus[];
       transfer?: ClipboardTransferTelemetry;
-    }>(`${BASE}/transports/probe`, {});
+    }>(`${BASE}/transports/probe`, {}, { timeout: 45000 });
     return {
       transports: Array.isArray(response.data?.transports) ? response.data.transports : [],
       transfer: response.data?.transfer

@@ -3470,7 +3470,8 @@ export const toolkitAPI = {
   operateNetworkConnector: async (connectorId: string, action: string, input: unknown = {}, confirmed = false): Promise<import('@/types').NetworkConnectorOperationResult> => {
     const response = await api.post<import('@/types').NetworkConnectorOperationResult>(
       `/webui/plugins/network-connectors/${encodeURIComponent(connectorId)}`,
-      { action, input, confirmed }
+      { action, input, confirmed },
+      { timeout: ['install', 'uninstall'].includes(action) ? 610000 : ['enable', 'disable', 'autostart-enable', 'autostart-disable', 'daemon-start', 'daemon-stop'].includes(action) ? 250000 : 15000 }
     );
     return response.data;
   },

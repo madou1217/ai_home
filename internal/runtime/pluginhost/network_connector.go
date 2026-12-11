@@ -23,7 +23,7 @@ const NetworkConnectorCapability = "network.connector"
 const (
 	defaultNetworkConnectorTimeout = 10 * time.Second
 	installNetworkConnectorTimeout = 10 * time.Minute
-	lifecycleConnectorTimeout      = 2 * time.Minute
+	lifecycleConnectorTimeout      = 4 * time.Minute
 	maxNetworkConnectorPayload     = 256 * 1024
 	maxNetworkConnectorItems       = 64
 	maxNetworkConnectorText        = 512

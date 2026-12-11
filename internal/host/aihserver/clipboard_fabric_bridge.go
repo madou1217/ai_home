@@ -38,7 +38,7 @@ type clipboardFabricBridge struct {
 	candidateMu      sync.Mutex
 	mu               sync.RWMutex
 	reachableBulk    map[n.NodeID][]bulkProbeHit
-	reachableText    map[n.NodeID]textProbeHit
+	reachableText    map[n.NodeID][]textProbeHit
 	tsCacheAt        time.Time
 	tsCacheState     string
 	tsCacheIP        string
@@ -77,7 +77,7 @@ func newClipboardFabricBridge(aiHomeDir string, fabric *fabricRuntime, service *
 		clipboard:      service,
 		reverseTunnels: tunnels,
 		reachableBulk:  make(map[n.NodeID][]bulkProbeHit),
-		reachableText:  make(map[n.NodeID]textProbeHit),
+		reachableText:  make(map[n.NodeID][]textProbeHit),
 	}
 	go func() {
 		warmCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -129,7 +129,7 @@ func (b *clipboardFabricBridge) LocalPeerInfo(ctx context.Context) cr.PeerTransp
 	info.Fabric.NodeID = string(b.fabric.manager.NodeID())
 	info.Fabric.PublicKeyBase64 = base64.StdEncoding.EncodeToString(b.fabric.manager.PublicKey())
 
-	listeners := make(map[string]string)
+	listeners := b.fabric.clipboardOverlayListeners(ctx)
 	if b.fabric.listener != nil {
 		listeners["probe"] = b.fabric.listener.Addr().String()
 	}
@@ -332,6 +332,21 @@ func (b *clipboardFabricBridge) registerPeerCandidates(ctx context.Context, prof
 			register(c)
 		}
 	}
+
+	localOverlays := b.fabric.clipboardOverlayListeners(ctx)
+	for _, entry := range []struct {
+		key, suffix string
+		service     n.ServiceID
+	}{{"wireguard-probe", "probe", nf.ProbeService}, {"wireguard-text", "text", cr.FabricTextService}, {"wireguard-bulk", "bulk", cr.FabricBulkService}} {
+		if localOverlays[entry.key] == "" {
+			continue
+		}
+		ap, err := netip.ParseAddrPort(f.Listeners[entry.key])
+		if err != nil || !ap.Addr().IsPrivate() || !ap.Addr().Is4() || ap.Port() == 0 {
+			continue
+		}
+		register(n.Candidate{ID: n.PathID(prefix + "-wireguard-" + entry.suffix), Source: src, Target: peerID, Service: entry.service, Transport: "tcp-wireguard", Endpoint: ap.String(), Mode: n.TCP})
+	}
 	// Register the actual IPv6 listeners, not an IPv4 port attached to an IPv6 address.
 	if addr := strings.TrimSpace(f.Listeners["quic-ipv6"]); addr != "" {
 		if c, err := b.fabric.p2pCandidate(ctx, n.PathID(prefix+"-quic-ipv6-probe"), peerID, "quic", addr, nf.ProbeService); err == nil {
@@ -377,7 +392,6 @@ func (b *clipboardFabricBridge) registerPeerCandidates(ctx context.Context, prof
 
 func (b *clipboardFabricBridge) ProbeTransports(ctx context.Context, binding *cr.FabricPeerBinding, primaryEndpoint string, primaryRTTMs int64, primaryHealthy bool) []clipboard.TransportStatus {
 	tsState, tsIP, tsDetail := b.detectTailscale(ctx)
-	wgBin, wgIface, wgIP := b.detectWireGuard(ctx)
 
 	var (
 		peerID     n.NodeID
@@ -405,9 +419,10 @@ func (b *clipboardFabricBridge) ProbeTransports(ctx context.Context, binding *cr
 		relStatus  clipboard.TransportStatus
 		srvStatus  clipboard.TransportStatus
 
-		bulkHits []bulkProbeHit
-		textHit  *textProbeHit
-		hitMu    sync.Mutex
+		bulkHits    []bulkProbeHit
+		textHit     *textProbeHit
+		overlayText []textProbeHit
+		hitMu       sync.Mutex
 	)
 
 	// 1. LAN Direct (Fabric TCP / Bulk TCP)
@@ -654,40 +669,50 @@ func (b *clipboardFabricBridge) ProbeTransports(ctx context.Context, binding *cr
 		}
 	}()
 
-	// 4. WireGuard Overlay
+	// WireGuard reaches the paired Fabric services through the plugin-owned interface.
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		wgStatus = clipboard.TransportStatus{
-			Name:     "wireguard",
-			Kind:     "wireguard",
-			Label:    cr.TransportLabel("wireguard"),
-			Priority: cr.TransportBasePriority("wireguard"),
-			State:    "unavailable",
+		wgStatus = clipboard.TransportStatus{Name: "wireguard", Kind: "wireguard", Label: cr.TransportLabel("wireguard"), Priority: cr.TransportBasePriority("wireguard"), State: "unavailable"}
+		if !hasPeer || b.fabric == nil {
+			wgStatus.Detail = "等待对端配对"
+			return
 		}
-		peerWG := strings.TrimSpace(peerFabric.WireGuardIP)
-		if wgIP != "" {
-			wgStatus.Available = true
-			wgStatus.Endpoint = wgIP
-			if peerWG != "" && peerFabric.HTTPPort > 0 && peerFabric.HTTPOpen {
-				if rtt, ok := quickTCPProbe(probeCtx, net.JoinHostPort(peerWG, strconv.Itoa(peerFabric.HTTPPort))); ok {
-					wgStatus.State = "ready"
-					wgStatus.RTTMs = rtt
-					wgStatus.Endpoint = fmt.Sprintf("http://%s:%d", peerWG, peerFabric.HTTPPort)
-					wgStatus.Detail = fmt.Sprintf("接口 %s (%s ↔ %s)", wgIface, wgIP, peerWG)
-					return
-				}
+		prefix := "auto-" + sanitizePathSegment(binding.ProfileID)
+		v, ok := b.lookupPathVersion(n.PathID(prefix + "-wireguard-probe"))
+		if !ok {
+			wgStatus.Detail = "等待插件启用隧道并广播业务监听"
+			return
+		}
+		dialer, err := nf.NewDialer(b.fabric.manager, b.fabric.registry, map[string]nf.Transport{"tcp-wireguard": clipboardOverlayTCP{fabric: b.fabric}})
+		if err != nil {
+			return
+		}
+		elapsed, err := dialer.ProbePath(probeCtx, n.Request{Source: b.fabric.manager.NodeID(), Target: peerID, Path: v.Candidate.ID, Service: nf.ProbeService, AllowedModes: map[n.Mode]bool{n.TCP: true}})
+		if err != nil {
+			wgStatus.Detail = "WireGuard 对端 Fabric 身份或业务路径验证失败"
+			return
+		}
+		bulk, bulkOK := b.lookupPathVersion(n.PathID(prefix + "-wireguard-bulk"))
+		text, textOK := b.lookupPathVersion(n.PathID(prefix + "-wireguard-text"))
+		if !bulkOK || !textOK {
+			wgStatus.Detail = "等待 WireGuard 文本和文件服务"
+			return
+		}
+		for _, servicePath := range []n.PathVersion{bulk, text} {
+			channel, serviceErr := dialer.DialPathVersion(probeCtx, n.Request{Source: b.fabric.manager.NodeID(), Target: peerID, Path: servicePath.Candidate.ID, Service: servicePath.Candidate.Service, AllowedModes: map[n.Mode]bool{n.TCP: true}}, servicePath)
+			if serviceErr != nil {
+				wgStatus.Detail = "WireGuard 业务监听或身份校验失败"
+				return
 			}
-			wgStatus.State = "standby"
-			wgStatus.Detail = fmt.Sprintf("接口 %s 已激活 (%s)", wgIface, wgIP)
-			return
+			_ = channel.Close()
 		}
-		if wgBin != "" {
-			wgStatus.State = "standby"
-			wgStatus.Detail = "已安装 wg 工具（未配置活跃隧道）"
-			return
-		}
-		wgStatus.Detail = "未安装 WireGuard"
+		wgStatus.Available, wgStatus.State, wgStatus.Endpoint, wgStatus.RTTMs = true, "ready", v.Candidate.Endpoint, maxInt64(1, elapsed.Milliseconds())
+		wgStatus.Detail = "插件隧道内的对端身份、文本和文件监听已验证"
+		hitMu.Lock()
+		defer hitMu.Unlock()
+		bulkHits = append(bulkHits, bulkProbeHit{kind: "wireguard", version: bulk, rttMs: wgStatus.RTTMs, checkedAt: time.Now()})
+		overlayText = append(overlayText, textProbeHit{kind: "wireguard", version: text, endpoint: text.Candidate.Endpoint, rttMs: wgStatus.RTTMs, checkedAt: time.Now()})
 	}()
 
 	// 5. Rendezvous UDP Hole-Punching
@@ -846,9 +871,9 @@ func (b *clipboardFabricBridge) ProbeTransports(ctx context.Context, binding *cr
 		b.mu.Lock()
 		b.reachableBulk[peerID] = bulkHits
 		if textHit != nil {
-			b.reachableText[peerID] = *textHit
+			b.reachableText[peerID] = append([]textProbeHit{*textHit}, overlayText...)
 		} else {
-			delete(b.reachableText, peerID)
+			b.reachableText[peerID] = overlayText
 		}
 		b.mu.Unlock()
 	}
@@ -870,7 +895,7 @@ func (b *clipboardFabricBridge) SendBulkViaFabric(ctx context.Context, binding c
 		return cr.BulkDeliveryResult{}, errNoReachableFabricPath
 	}
 	// Respect explicit non-Fabric preference when operator pins ssh-tunnel or server-relay.
-	if preferred != "" && preferred != "auto" && preferred != "lan-direct" && preferred != "quic-p2p" {
+	if preferred != "" && preferred != "auto" && preferred != "lan-direct" && preferred != "quic-p2p" && preferred != "wireguard" {
 		return cr.BulkDeliveryResult{}, errNoReachableFabricPath
 	}
 	peerID := n.NodeID(binding.PeerNodeID)
@@ -978,19 +1003,27 @@ func (b *clipboardFabricBridge) SendTextViaFabric(ctx context.Context, binding c
 	if b.fabric == nil || b.fabric.p2p == nil || !binding.Paired || binding.PeerNodeID == "" {
 		return "", "", 0, errNoReachableFabricPath
 	}
-	if preferred != "" && preferred != "auto" && preferred != "lan-direct" && preferred != "quic-p2p" {
+	if preferred != "" && preferred != "auto" && preferred != "lan-direct" && preferred != "quic-p2p" && preferred != "wireguard" {
 		return "", "", 0, errNoReachableFabricPath
 	}
 	peerID := n.NodeID(binding.PeerNodeID)
 	b.mu.RLock()
-	hit, ok := b.reachableText[peerID]
+	hits := append([]textProbeHit(nil), b.reachableText[peerID]...)
 	b.mu.RUnlock()
-	if !ok || time.Since(hit.checkedAt) > 90*time.Second || (preferred != "" && preferred != "auto" && hit.kind != preferred) {
+	var hit textProbeHit
+	for _, candidate := range hits {
+		if time.Since(candidate.checkedAt) <= 90*time.Second && (preferred == "" || preferred == "auto" || candidate.kind == preferred) {
+			hit = candidate
+			break
+		}
+	}
+	if hit.kind == "" {
 		return "", "", 0, errNoReachableFabricPath
 	}
 	dialer, err := nf.NewDialer(b.fabric.manager, b.fabric.registry, map[string]nf.Transport{
-		"quic": nf.QUICTransport{Manager: b.fabric.manager},
-		"tcp":  networktransport.TCP{},
+		"quic":          nf.QUICTransport{Manager: b.fabric.manager},
+		"tcp":           networktransport.TCP{},
+		"tcp-wireguard": clipboardOverlayTCP{fabric: b.fabric},
 	})
 	if err != nil {
 		return "", "", 0, err

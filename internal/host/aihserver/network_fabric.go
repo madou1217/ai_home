@@ -38,6 +38,10 @@ const (
 )
 
 type fabricRuntime struct {
+	overlayMu          sync.Mutex
+	overlays           map[string]*clipboardOverlay
+	overlayWG          sync.WaitGroup
+	overlayChecked     time.Time
 	p2p                *fabricP2P
 	bulkHistory        fabricBulkHistory
 	healthMu           sync.Mutex
@@ -410,6 +414,7 @@ func (f *fabricRuntime) Close() error {
 		if f.clipboardListener != nil {
 			f.clipboardListener.Close()
 		}
+		f.closeClipboardOverlays()
 		if f.p2p != nil {
 			f.p2p.close()
 		}

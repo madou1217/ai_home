@@ -509,6 +509,9 @@ func processEnvironment(extra []string) []string {
 			env = append(env, item)
 		}
 	}
+	// Signed plugin directories are immutable. Python imports must not create
+	// __pycache__ files that would invalidate artifact verification on restart.
+	env = append(env, "PYTHONDONTWRITEBYTECODE=1")
 	return env
 }
 

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -94,13 +95,19 @@ type NetworkConnectorConfig struct {
 }
 
 // NetworkConnectorStatus 是插件返回的脱敏状态。
+type NetworkConnectorInterface struct {
+	Name    string `json:"name"`
+	Address string `json:"address"`
+}
+
 type NetworkConnectorStatus struct {
-	Installed bool   `json:"installed"`
-	Enabled   bool   `json:"enabled"`
-	Running   bool   `json:"running"`
-	State     string `json:"state,omitempty"`
-	Version   string `json:"version,omitempty"`
-	Message   string `json:"message,omitempty"`
+	Interface *NetworkConnectorInterface `json:"interface,omitempty"`
+	Installed bool                       `json:"installed"`
+	Enabled   bool                       `json:"enabled"`
+	Running   bool                       `json:"running"`
+	State     string                     `json:"state,omitempty"`
+	Version   string                     `json:"version,omitempty"`
+	Message   string                     `json:"message,omitempty"`
 	// Autostart 表示连接器声明了随登录/开机启动的托管守护进程。
 	Autostart    bool                 `json:"autostart,omitempty"`
 	Connectivity *NetworkConnectivity `json:"connectivity,omitempty"`
@@ -464,6 +471,18 @@ func networkConnectorLoopbackHost(host string) bool {
 }
 
 func sanitizeNetworkConnectorStatus(status NetworkConnectorStatus) NetworkConnectorStatus {
+	if status.Interface != nil {
+		v := *status.Interface
+		v.Name = sanitizeNetworkConnectorText(v.Name, 64)
+		if prefix, err := netip.ParsePrefix(v.Address); err == nil && prefix.Addr().IsPrivate() {
+			v.Address = prefix.String()
+		} else if address, err := netip.ParseAddr(v.Address); err == nil && address.IsPrivate() {
+			v.Address = address.String()
+		} else {
+			v.Address = ""
+		}
+		status.Interface = &v
+	}
 	status.State = sanitizeNetworkConnectorText(status.State, 96)
 	status.Version = sanitizeNetworkConnectorText(status.Version, 96)
 	status.Message = sanitizeNetworkConnectorText(status.Message, maxNetworkConnectorText)

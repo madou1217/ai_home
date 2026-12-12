@@ -481,7 +481,19 @@ func (b *clipboardFabricBridge) ProbeTransports(ctx context.Context, binding *cr
 			lanStatus.Detail = "等待对端局域网身份服务"
 			return
 		}
-		elapsed, err := b.fabric.dialer.ProbePath(probeCtx, n.Request{
+		// Probe and business services must use the same registered adapters.
+		// The shared probe dialer knows only plain TCP, while bulk advertises
+		// tcp-session; using it for both made every bulk session fail locally.
+		lanCtx, stop := context.WithTimeout(ctx, 10*time.Second)
+		defer stop()
+		lanDialer, err := nf.NewDialer(b.fabric.manager, b.fabric.registry, map[string]nf.Transport{
+			"tcp": networktransport.TCP{}, "tcp-session": networktransport.TCP{},
+		})
+		if err != nil {
+			lanStatus.Detail = "局域网业务适配器不可用"
+			return
+		}
+		elapsed, err := lanDialer.ProbePath(lanCtx, n.Request{
 			Source: b.fabric.manager.NodeID(), Target: peerID,
 			Path: n.PathID(prefix + "-lan-probe"), Service: nf.ProbeService,
 			AllowedModes: map[n.Mode]bool{n.TCP: true},
@@ -499,8 +511,10 @@ func (b *clipboardFabricBridge) ProbeTransports(ctx context.Context, binding *cr
 			lanStatus.Detail = "等待对端局域网文本和文件服务"
 			return
 		}
+		viaWireGuard := false
+		_, _, localWireGuardIP := b.detectWireGuard(lanCtx)
 		for _, version := range []n.PathVersion{bulk, text} {
-			channel, err := b.fabric.dialer.DialPathVersion(probeCtx, n.Request{
+			channel, err := lanDialer.DialPathVersion(lanCtx, n.Request{
 				Source: b.fabric.manager.NodeID(), Target: peerID, Path: version.Candidate.ID,
 				Service: version.Candidate.Service, AllowedModes: map[n.Mode]bool{n.TCP: true},
 			}, version)
@@ -508,10 +522,17 @@ func (b *clipboardFabricBridge) ProbeTransports(ctx context.Context, binding *cr
 				lanStatus.Detail = "局域网文本或文件身份验证失败"
 				return
 			}
+			if local, ok := channel.LocalAddr().(*net.TCPAddr); ok && localWireGuardIP != "" && local.IP.String() == localWireGuardIP {
+				viaWireGuard = true
+			}
 			_ = channel.Close()
 		}
 		lanStatus.Available, lanStatus.State, lanStatus.RTTMs = true, "ready", maxInt64(1, elapsed.Milliseconds())
 		lanStatus.Detail = "局域网对端身份、文本和文件监听已验证"
+		if viaWireGuard {
+			lanStatus.Label = "LAN 地址（WireGuard 路由）"
+			lanStatus.Detail = "私网地址经 WireGuard 路由；对端身份、文本和文件已验证，共享隧道出口"
+		}
 		hitMu.Lock()
 		defer hitMu.Unlock()
 		bulkHits = append(bulkHits, bulkProbeHit{kind: "lan-direct", version: bulk, rttMs: lanStatus.RTTMs, checkedAt: time.Now()})

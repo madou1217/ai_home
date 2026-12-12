@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,14 +22,6 @@ import (
 	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
 )
 
-type clipboardCoordinator struct {
-	node      n.NodeID
-	endpoint  string
-	epoch     uint64
-	profile   string
-	checkedAt time.Time
-}
-
 func primaryTransportKind(kinds []string) string {
 	if len(kinds) == 1 {
 		return kinds[0]
@@ -38,98 +29,9 @@ func primaryTransportKind(kinds []string) string {
 	return ""
 }
 
-func (b *clipboardFabricBridge) coordinator(ctx context.Context, kind string) (clipboardCoordinator, error) {
-	var zero clipboardCoordinator
-	b.coordinatorRefresh.Lock()
-	defer b.coordinatorRefresh.Unlock()
-	if b.fabric == nil || b.fabric.p2p == nil || (kind != "rendezvous" && kind != "fabric-relay") {
-		return zero, n.ErrService
-	}
-	settings, err := b.clipboard.GetSettings(ctx)
-	if err != nil {
-		return zero, err
-	}
-	profile := settings.TransportProfiles[kind]
-	if profile == "" {
-		return zero, errors.New("请绑定独立协调 Server")
-	}
-	b.coordinatorMu.Lock()
-	cached, ok := b.coordinators[kind]
-	b.coordinatorMu.Unlock()
-	if ok && cached.profile == profile && time.Since(cached.checkedAt) < 30*time.Second {
-		trust, e := b.fabric.store.Get(ctx, cached.node)
-		if e == nil && trust.State == n.Trusted && trust.Epoch == cached.epoch {
-			return cached, nil
-		}
-	}
-	endpoint, key, err := (clipboardServerProfiles{home: b.aiHomeDir}).Resolve(ctx, profile)
-	if err != nil {
-		return zero, err
-	}
-	if n.ValidateEndpoint(endpoint) != nil {
-		return zero, n.ErrPath
-	}
-	call, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	info := b.LocalPeerInfo(call)
-	info.CoordinatorOnly = true
-	raw, err := json.Marshal(info)
-	if err != nil {
-		return zero, err
-	}
-	req, err := http.NewRequestWithContext(call, http.MethodPost, strings.TrimRight(endpoint, "/")+"/v1/management/webui/clipboard/sync/peer-pair", bytes.NewReader(raw))
-	if err != nil {
-		return zero, err
-	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("Content-Type", "application/json")
-	response, err := b.httpClient.Do(req)
-	if err != nil {
-		return zero, errors.New("协调 Server 连接失败")
-	}
-	defer response.Body.Close()
-	var remote cr.PeerTransportInfo
-	if response.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(response.Body, 256<<10)).Decode(&remote) != nil {
-		return zero, n.ErrIdentity
-	}
-	pub, err := base64.StdEncoding.DecodeString(remote.Fabric.PublicKeyBase64)
-	if err != nil {
-		return zero, n.ErrIdentity
-	}
-	node, err := n.DeriveNodeID(pub)
-	if err != nil || node == b.fabric.manager.NodeID() || string(node) != remote.Fabric.NodeID {
-		return zero, n.ErrIdentity
-	}
-	if err = b.ensureCoordinatorTrust(ctx, node, pub); err != nil {
-		return zero, err
-	}
-	listener := ""
-	if kind == "fabric-relay" {
-		listener = remote.Fabric.Listeners["relay"]
-	} else {
-		if b.fabric.p2p.local6.IsValid() {
-			listener = remote.Fabric.Listeners["rendezvous-ipv6"]
-		}
-		if listener == "" {
-			listener = remote.Fabric.Listeners["rendezvous-ipv4"]
-		}
-	}
-	addr, err := netip.ParseAddrPort(listener)
-	if err != nil || addr.Port() == 0 || nf.ValidateRendezvousIP(addr.Addr()) != nil || addr.Addr().IsLoopback() {
-		return zero, errors.New("协调 Server 未广播可达监听")
-	}
-	trust, err := b.fabric.store.Get(ctx, node)
-	if err != nil {
-		return zero, err
-	}
-	result := clipboardCoordinator{node: node, endpoint: addr.String(), epoch: trust.Epoch, profile: profile, checkedAt: time.Now()}
-	b.coordinatorMu.Lock()
-	b.coordinators[kind] = result
-	b.coordinatorMu.Unlock()
-	return result, nil
-}
-
 func (b *clipboardFabricBridge) ensureCoordinatorTrust(ctx context.Context, node n.NodeID, pub ed25519.PublicKey) error {
+	b.coordinatorTrustMu.Lock()
+	defer b.coordinatorTrustMu.Unlock()
 	trust, err := b.fabric.store.Get(ctx, node)
 	if err != nil {
 		if _, err = b.fabric.manager.BeginPair(ctx, pub); err != nil {
@@ -177,6 +79,10 @@ func (b *clipboardFabricBridge) prepareCoordinatedTransport(ctx context.Context,
 	}
 	if source == coord.node || source == b.fabric.manager.NodeID() || in.CoordinatorNodeID != string(coord.node) || in.Endpoint != coord.endpoint {
 		return n.ErrIdentity
+	}
+	// Discovery may have taken seconds. Do not start a receiver on stale source trust.
+	if err := b.fabric.p2pTrust(ctx, source, service); err != nil {
+		return err
 	}
 	key := in.Transport + ":" + string(source) + ":" + string(service)
 	b.coordinatorMu.Lock()
@@ -269,6 +175,7 @@ func (t clipboardCoordinatedTransport) Dial(ctx context.Context, c n.Candidate) 
 	if err != nil {
 		return nil, none, err
 	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
 	_ = response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		return nil, none, errors.New("clipboard_coordinator_destination_not_ready")

@@ -30,9 +30,9 @@ import (
 var errNoReachableFabricPath = cr.ErrNoReachableFabricPath
 
 type clipboardFabricBridge struct {
-	coordinatorRefresh sync.Mutex
+	coordinatorTrustMu sync.Mutex
 	coordinatorMu      sync.Mutex
-	coordinators       map[string]clipboardCoordinator
+	coordinators       map[string]*coordinatorDiscovery
 	coordinatedPending map[string]bool
 	httpClient         *http.Client
 	aiHomeDir          string
@@ -77,7 +77,7 @@ type textProbeHit struct {
 
 func newClipboardFabricBridge(aiHomeDir string, fabric *fabricRuntime, service *clipboard.Service, tunnels *sshtunnel.Supervisor) *clipboardFabricBridge {
 	b := &clipboardFabricBridge{
-		coordinators:       make(map[string]clipboardCoordinator),
+		coordinators:       make(map[string]*coordinatorDiscovery),
 		coordinatedPending: make(map[string]bool),
 		httpClient:         networktransport.NewTailscaleHTTPClient(aiHomeDir, 30*time.Second),
 		aiHomeDir:          aiHomeDir,
@@ -209,6 +209,11 @@ func (b *clipboardFabricBridge) AutoPairPeer(ctx context.Context, profileID stri
 		return binding, err
 	}
 	binding.Paired = true
+	// A coordinator only matches peers. It must not install clipboard business
+	// paths or initiate direct QUIC probes on their behalf.
+	if remote.CoordinatorOnly {
+		return binding, nil
+	}
 	b.registerPeerCandidates(ctx, profileID, derivedID, remote.Fabric)
 	for name, service := range map[string]n.ServiceID{"quic-ipv6": nf.ProbeService, "clipboard-quic-ipv6": cr.FabricTextService, "clipboard-bulk-quic-ipv6": cr.FabricBulkService} {
 		b.fabric.manager.PunchQUICPeer(service, remote.Fabric.Listeners[name])

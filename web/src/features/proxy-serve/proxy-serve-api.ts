@@ -1,3 +1,4 @@
+import { appDeskAPI } from '@/features/app-desk/app-desk-api';
 import api from '@/services/api';
 import { requestPluginControlJson } from '@/services/plugin-control-client';
 import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
@@ -210,50 +211,6 @@ export function describeProxyServeError(error: unknown): string {
   return response?.data?.message || response?.data?.error || (error instanceof Error ? error.message : '请求失败');
 }
 
-/** 本机应用列表项（与 alt+space 工作台同一目录）。 */
-export interface LocalApp {
-  id: string;
-  name: string;
-  subtitle?: string;
-  path: string;
-  kind: string;
-  icon?: string;
-  terminal?: boolean;
-  /** chromium = 浏览器参数；environment = 环境变量（应用可能忽略）。 */
-  proxyMode: 'chromium' | 'environment';
-  proxyLabel: string;
-}
-
-export interface LocalAppsResponse {
-  ok: boolean;
-  platform?: string;
-  generatedAt?: number;
-  apps: LocalApp[];
-}
-
-export interface LocalAppLaunchInput {
-  /** 应用目录中的稳定 ID；未传时回退到名称查询。 */
-  id?: string;
-  query?: string;
-  proxy: boolean;
-  proxyUrl?: string;
-}
-
-/** 本机应用：列表 + 只给本次实例挂代理启动。 */
-export const appsAPI = {
-  async list(): Promise<LocalApp[]> {
-    const response = await api.get<LocalAppsResponse>('/webui/apps');
-    return response.data.apps || [];
-  },
-  async launch(input: LocalAppLaunchInput): Promise<{ app: LocalApp; proxyUrl: string; proxyLabel: string }> {
-    const response = await api.post<{ ok: boolean; app: LocalApp; proxyUrl: string; proxyLabel: string }>(
-      '/webui/apps/launch',
-      input
-    );
-    return {
-      app: response.data.app,
-      proxyUrl: response.data.proxyUrl,
-      proxyLabel: response.data.proxyLabel || response.data.app.proxyLabel
-    };
-  }
-};
+// Use the same local management path and one-shot submission as the desk.
+export type { LocalApp, LocalAppLaunchInput } from '@/features/app-desk/app-desk-api';
+export const appsAPI = { list: appDeskAPI.listApps, launch: appDeskAPI.launchApp };

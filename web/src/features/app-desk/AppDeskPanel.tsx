@@ -256,6 +256,8 @@ function AppDeskWorkspace() {
   const [historyError, setHistoryError] = useState('');
   const [historyLoading, setHistoryLoading] = useState(false);
   const [clearingHistory, setClearingHistory] = useState(false);
+  const [restarting, setRestarting] = useState('');
+  const [cleaning, setCleaning] = useState(false);
 
   // 「启动应用」：把 CLI 的 aih app [--proxy|--proxy-url] 可视化成同一组参数。
   const [launchOpen, setLaunchOpen] = useState(false);
@@ -534,7 +536,7 @@ function AppDeskWorkspace() {
   ].filter(Boolean).join(' · ');
   const allSelected = liveInstances.length > 0 && selectedIds.length === liveInstances.length;
   const someSelected = selectedIds.length > 0 && selectedIds.length < liveInstances.length;
-  const busyAny = renewing || Boolean(killingMode) || Boolean(loadError);
+  const busyAny = renewing || launching || cleaning || clearingHistory || Boolean(restarting || killingMode || loadError);
   const canRenew = selectedProxiedCount > 0 && !busyAny;
 
   const toggleSelectAll = (checked: boolean) => {
@@ -552,37 +554,28 @@ function AppDeskWorkspace() {
   };
 
   const handleRenew = async (ids?: string[]) => {
-    const targets = ids ?? selectedIds;
-    if (!isCurrent() || stale.current || renewing || targets.length === 0) return;
+    const targets = ids ?? selectedInstances.filter(item => item.live && item.proxied).map(item => item.id);
+    if (!isCurrent() || stale.current || busyAny || targets.length === 0) return;
     if (!ids && !canRenew) return;
     setRenewing(true);
     mutationEpochRef.current += 1;
     const startedAt = Date.now();
-    const prevReconnects = proxy?.reconnects ?? 0;
     try {
       const result = await appDeskAPI.renew(targets);
       if (!mountedRef.current) return;
       mutationEpochRef.current += 1;
       const elapsedMs = Math.max(1, Date.now() - startedAt);
-      if (result.desk) {
-        applyDeskSnapshot(result.desk);
+      if (result.desk) applyDeskSnapshot(result.desk);
+      // The resident status may describe a failed renewal or a different
+      // gateway than the selected temporary entries. Refresh it separately.
+      const summary = `已确认 ${result.renewed} 项代理重连`;
+      if (result.errors?.length) {
+        const reason = result.errors.join('；');
+        showFeedback('error', `部分成功：${summary}`, reason);
+        message.warning(`部分成功：${summary}，${reason}`);
       } else {
-        observeProxyTransition(result.proxy);
-        setDesk((current) => (current ? { ...current, proxy: result.proxy, proxyError: undefined } : current));
-      }
-      const leaseTarget = result.proxy.leaseName || '当前出口';
-      const reconnected = (result.proxy.reconnects ?? 0) > prevReconnects;
-      const summary = result.renewed && result.renewed > 1
-        ? `已重连 ${result.renewed} 个代理入口`
-        : result.renewed === 1 && !result.proxy.leaseName
-          ? '已重连代理入口'
-          : reconnected
-            ? `已重连上游 · ${leaseTarget}`
-            : `已续约代理 · ${leaseTarget}`;
-      showFeedback('success', summary, `${elapsedMs}ms`);
-      message.success(`${summary}（${elapsedMs}ms）`);
-      if (result.errors && result.errors.length > 0) {
-        message.warning(result.errors.join('；'));
+        showFeedback('success', summary, `${elapsedMs}ms`);
+        message.success(`${summary}（${elapsedMs}ms）`);
       }
       void fetchDesk();
     } catch (error: unknown) {
@@ -601,69 +594,35 @@ function AppDeskWorkspace() {
     }
   };
 
-  const handleKillSelected = async () => {
-    if (selectedLiveIds.length === 0 || busyAny) return;
-    setKillingMode('selected');
-    mutationEpochRef.current += 1;
-    try {
-      const result = await appDeskAPI.kill(selectedLiveIds);
-      if (!mountedRef.current) return;
-      mutationEpochRef.current += 1;
-      if (result.desk) {
-        applyDeskSnapshot(result.desk);
-      } else {
-        void fetchDesk();
-      }
-      const killedCount = result.results.filter((item) => item.killed).length;
-      const failedItems = result.results.filter((item) => !item.killed && item.message && item.message !== '进程已退出');
-      setSelectedIds((current) => current.filter((id) => !selectedLiveIds.includes(id)));
-      if (failedItems.length > 0) {
-        const reason = failedItems.map((item) => `${item.name}: ${item.message}`).join('；');
-        showFeedback('error', `已结束 ${killedCount} 个实例，${failedItems.length} 个失败`, reason);
-        message.warning(`已结束 ${killedCount} 个实例，部分失败：${reason}`);
-      } else {
-        showFeedback('success', `已结束 ${killedCount} 个选中实例`);
-        message.success(`已结束 ${killedCount} 个选中实例`);
-      }
-    } catch (error: unknown) {
-      if (!mountedRef.current) return;
-      const text = describeAppDeskError(error, '结束选中实例失败');
-      showFeedback('error', `结束失败：${text}`);
-      message.error(text);
-    } finally {
-      if (mountedRef.current) setKillingMode('');
-    }
-  };
-
-  const handleKillAllConfirm = async (ids: string[]) => {
+  const handleKill = async (ids: string[], mode: 'selected' | 'all') => {
     if (!isCurrent() || stale.current || busyAny || !ids.length) return;
-    setKillingMode('all');
+    setKillingMode(mode);
     mutationEpochRef.current += 1;
     try {
       const result = await appDeskAPI.kill(ids);
-      if (!mountedRef.current) return;
+      if (!isCurrent()) return;
       mutationEpochRef.current += 1;
-      setSelectedIds([]);
-      if (result.desk) {
-        applyDeskSnapshot(result.desk);
+      if (result.desk) applyDeskSnapshot(result.desk);
+      else void fetchDesk();
+      setSelectedIds(current => current.filter(id => !ids.includes(id)));
+      const killed = result.results.filter(item => item.killed).length;
+      const unconfirmed = result.results.filter(item => !item.killed && item.message !== '进程已退出');
+      if (unconfirmed.length) {
+        const reason = unconfirmed.map(item => `${item.name}: ${item.message || '未确认结果'}`).join('；');
+        const summary = `已结束 ${killed} 个实例，${unconfirmed.length} 个未确认结束`;
+        showFeedback('error', summary, reason);
+        message.warning(`${summary}：${reason}`);
       } else {
-        void fetchDesk();
-      }
-      const killedCount = result.results.filter((item) => item.killed).length;
-      const failedItems = result.results.filter((item) => !item.killed && item.message && item.message !== '进程已退出');
-      if (failedItems.length > 0) {
-        const reason = failedItems.map((item) => `${item.name}: ${item.message}`).join('；');
-        showFeedback('error', `已结束 ${killedCount} 个实例，${failedItems.length} 个失败`, reason);
-        message.warning(`已结束 ${killedCount} 个实例，部分失败：${reason}`);
-      } else {
-        showFeedback('success', killedCount > 0 ? `已结束全部 ${killedCount} 个运行实例` : '当前没有可结束的运行实例');
-        message.success(killedCount > 0 ? `已结束全部 ${killedCount} 个运行实例` : '当前没有可结束的运行实例');
+        const summary = killed === ids.length ? `已结束 ${killed} 个实例` : `已结束 ${killed} 个实例，另有 ${ids.length - killed} 个已退出`;
+        showFeedback('success', summary);
+        message.success(summary);
       }
     } catch (error: unknown) {
-      if (!mountedRef.current) return;
-      const text = describeAppDeskError(error, '结束全部实例失败');
-      showFeedback('error', `结束全部失败：${text}`);
+      if (!isCurrent()) return;
+      const text = describeAppDeskError(error, '结束实例失败');
+      showFeedback('error', `结束失败：${text}`);
       message.error(text);
+      void fetchDesk();
     } finally {
       if (mountedRef.current) setKillingMode('');
     }
@@ -704,7 +663,7 @@ function AppDeskWorkspace() {
           ) : null}
         </div>
       ),
-      onOk: () => handleKillAllConfirm(targets.map((item) => item.id))
+      onOk: () => handleKill(targets.map((item) => item.id), 'all')
     });
   };
 
@@ -776,7 +735,7 @@ function AppDeskWorkspace() {
     } catch (error: unknown) {
       if (!mountedRef.current) return;
       const info = extractAppDeskError(error, '启动应用失败');
-      if (info.code === 'guard_unverified') {
+      if (info.code === 'guard_unverified' || info.code === 'record_failed') {
         setLaunchOpen(false);
         setView('active');
         void fetchDesk();
@@ -806,10 +765,11 @@ function AppDeskWorkspace() {
   };
 
   const handleClearHistory = () => {
-    if (clearingHistory) return;
+    if (busyAny || historyError || !historyRows.length) return;
+    const ids = historyRows.map(item => item.id);
     confirm({
       title: '清空已结束的历史记录',
-      content: '只会删除看台历史记录，不会结束任何运行中的实例。',
+      content: `仅移除当前列出的 ${ids.length} 条已结束记录，不会结束任何运行中的实例。`,
       okText: '清空历史',
       cancelText: '取消',
       okType: 'danger',
@@ -817,9 +777,9 @@ function AppDeskWorkspace() {
         if (!isCurrent() || stale.current) return;
         setClearingHistory(true);
         try {
-          const removed = await appDeskAPI.clearHistory();
+          const removed = await appDeskAPI.clearHistory(ids);
           if (!mountedRef.current) return;
-          setHistory([]);
+          void fetchHistory();
           showFeedback('success', `已清理 ${removed} 条历史记录`);
           void fetchDesk();
         } catch (error: unknown) {
@@ -833,14 +793,19 @@ function AppDeskWorkspace() {
   };
 
   const handleRemoveHistoryRow = async (id: string) => {
+    if (!isCurrent() || stale.current || busyAny || historyError) return;
+    setClearingHistory(true);
     try {
-      await appDeskAPI.clearHistory([id]);
+      const removed = await appDeskAPI.clearHistory([id]);
       if (!mountedRef.current) return;
-      setHistory((current) => current.filter((item) => item.id !== id));
+      if (removed) setHistory((current) => current.filter((item) => item.id !== id));
+      else void fetchHistory();
       void fetchDesk();
     } catch (error: unknown) {
       if (!mountedRef.current) return;
       showFeedback('error', `移除历史记录失败：${describeAppDeskError(error, '移除历史记录失败')}`);
+    } finally {
+      if (mountedRef.current) setClearingHistory(false);
     }
   };
 
@@ -858,6 +823,7 @@ function AppDeskWorkspace() {
 
   const renderInstanceRow = (instance: AppDeskInstance, historyMode: boolean) => {
     const checked = !historyMode && selectedSet.has(instance.id);
+    const guarded = Boolean(instance.guardActive || instance.guardBackend || instance.guardPid || instance.guardError);
     const state = historyMode ? { tone: 'exited', label: '已结束' }
       : loadError ? { tone: 'unknown', label: '待核实' } : statusMeta(instance);
     const pids = formatPids(instance.pids);
@@ -1048,20 +1014,26 @@ function AppDeskWorkspace() {
           ) : (
             <span className="app-desk-muted">直连</span>
           )}
-          {!historyMode && !instance.manual ? (
+          {!historyMode && !instance.manual && !guarded ? (
             <Tooltip title="重启（非严格模式；严格模式请从启动表单重开）">
               <Button
                 size="small"
                 type="text"
                 disabled={busyAny || !instance.live}
+                loading={restarting === instance.id}
                 aria-label={`重启 ${instance.name}`}
                 icon={<SyncOutlined />}
                 onClick={(event) => {
                   event.stopPropagation();
+                  if (!isCurrent() || stale.current || busyAny) return;
+                  setRestarting(instance.id);
                   void appDeskAPI.restart(instance.id).then((next) => {
+                    if (!isCurrent()) return;
                     message.success(`已重启 ${instance.name}（新实例 ${next.id.slice(0, 8)}）`);
                     void fetchDesk({ manual: true });
-                  }).catch((error: unknown) => message.error(describeAppDeskError(error, '重启失败')));
+                  }).catch((error: unknown) => {
+                    if (isCurrent()) message.error(describeAppDeskError(error, '重启失败'));
+                  }).finally(() => { if (mountedRef.current) setRestarting(''); });
                 }}
               />
             </Tooltip>
@@ -1122,11 +1094,18 @@ function AppDeskWorkspace() {
           </Button>
           <Button
             icon={<DeleteOutlined />}
+            disabled={busyAny}
+            loading={cleaning}
             onClick={() => {
+              if (!isCurrent() || stale.current || busyAny) return;
+              setCleaning(true);
               void appDeskAPI.cleanup().then((result) => {
+                if (!isCurrent()) return;
                 message.success(`已清理：活跃 ${result.activeInstances} · 历史 ${result.historyInstances}`);
                 void fetchDesk({ manual: true });
-              }).catch((error: unknown) => message.error(describeAppDeskError(error, '清理失败')));
+              }).catch((error: unknown) => {
+                if (isCurrent()) message.error(describeAppDeskError(error, '清理失败'));
+              }).finally(() => { if (mountedRef.current) setCleaning(false); });
             }}
           >
             清理已退出
@@ -1353,7 +1332,7 @@ function AppDeskWorkspace() {
                 icon={<StopOutlined />}
                 loading={killingMode === 'selected'}
                 disabled={selectedLiveIds.length === 0 || busyAny}
-                onClick={() => void handleKillSelected()}
+                onClick={() => void handleKill(selectedLiveIds, 'selected')}
               >
                 {selectedLiveIds.length > 0 ? `结束选中 (${selectedLiveIds.length})` : '结束选中'}
               </Button>

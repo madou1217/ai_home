@@ -1,4 +1,5 @@
 import api, { resolveActiveServer } from '@/services/api';
+import { runDeskCommand } from './desk-command';
 import { withDeskNetwork } from './desk-network';
 
 export type AppDeskInstanceStatus = 'starting' | 'running' | 'exited' | 'unknown' | (string & {});
@@ -226,6 +227,7 @@ async function requestLocal<T>(
 ): Promise<T> {
   const remote = resolveActiveServer().isRemote;
   const url = `${remote ? publicBase : managementBase}${suffix}`;
+  if (method === 'POST') return runDeskCommand<T>(remote ? `/v0${url}` : url, payload);
   if (method === 'GET' && !remote) {
     return withDeskNetwork(async config => {
       const response = await api.get<T>(url, { ...config, baseURL: '', timeout: 3000 });
@@ -347,11 +349,12 @@ export const appDeskAPI = {
     return normalizeDeskView(data.desk);
   },
 
-  async renew(ids?: string[]): Promise<AppDeskRenewResponse> {
+  async renew(ids: string[]): Promise<AppDeskRenewResponse> {
     const cleaned = Array.isArray(ids)
       ? ids.map((id) => id.trim()).filter(Boolean)
       : [];
-    const payload = cleaned.length > 0 ? { ids: cleaned } : {};
+    if (!cleaned.length) throw new Error('请明确选择要重连的实例');
+    const payload = { ids: cleaned };
     const data = await requestDesk<{
       ok: boolean;
       proxy?: Partial<AppDeskProxyStatus>;
@@ -359,6 +362,9 @@ export const appDeskAPI = {
       renewed?: number;
       errors?: string[];
     }>('POST', '/renew', payload);
+    if (!Number.isInteger(data.renewed) || !data.renewed || data.renewed < 1) {
+      throw new Error('未确认重连结果，请刷新看台核实');
+    }
     return {
       ok: Boolean(data.ok),
       proxy: normalizeProxyStatus(data.proxy),
@@ -376,9 +382,16 @@ export const appDeskAPI = {
       results?: AppDeskKillResult[];
       desk?: Partial<AppDeskView>;
     }>('POST', '/kill', { ids: cleaned });
+    // A missing or conflicting result is not evidence that the process exited.
+    const replies = Array.isArray(data.results) ? data.results : [];
+    const results = [...new Set(cleaned)].map(id => {
+      const matches = replies.filter(item => item?.id === id);
+      if (matches.length === 1 && typeof matches[0].killed === 'boolean') return matches[0];
+      return { id, name: id, killed: false, message: '未收到唯一的进程结果，请刷新看台核实' };
+    });
     return {
       ok: Boolean(data.ok),
-      results: Array.isArray(data.results) ? data.results : [],
+      results,
       desk: data.desk ? normalizeDeskView(data.desk) : undefined
     };
   },
@@ -403,9 +416,9 @@ export const appDeskAPI = {
   },
 
   /** 非严格实例：结束后按记住的策略重新启动。 */
-  async restart(id: string): Promise<AppDeskInstance> {
-    const data = await requestDesk<{ ok: boolean; instance?: AppDeskInstance }>('POST', '/restart', { id });
-    if (!data.instance) throw new Error('restart_failed');
+  async restart(id: string): Promise<Pick<AppDeskInstance, 'id'>> {
+    const data = await requestDesk<{ ok: boolean; instance?: Pick<AppDeskInstance, 'id'> }>('POST', '/restart', { id });
+    if (!data.instance?.id) throw new Error('restart_failed');
     return data.instance;
   },
 
@@ -416,22 +429,24 @@ export const appDeskAPI = {
       '/cleanup',
       {}
     );
-    return {
-      activeInstances: typeof data.activeInstances === 'number' ? data.activeInstances : 0,
-      historyInstances: typeof data.historyInstances === 'number' ? data.historyInstances : 0,
-      guardsActive: typeof data.guardsActive === 'number' ? data.guardsActive : 0
-    };
+    const { activeInstances, historyInstances, guardsActive } = data;
+    if (typeof activeInstances !== 'number' || typeof historyInstances !== 'number' || typeof guardsActive !== 'number') {
+      throw new Error('缺少清理结果，请刷新看台核实');
+    }
+    return { activeInstances, historyInstances, guardsActive };
   },
 
-  /** 清理历史；ids 为空时清空全部已结束记录。 */
-  async clearHistory(ids?: string[]): Promise<number> {
-    const cleaned = Array.isArray(ids) ? ids.map((id) => id.trim()).filter(Boolean) : [];
+  /** 只移除确认时列出的记录，不能扩大到等待期间刚退出的实例。 */
+  async clearHistory(ids: string[]): Promise<number> {
+    const cleaned = ids.map((id) => id.trim()).filter(Boolean);
+    if (!cleaned.length) throw new Error('请明确选择要移除的历史记录');
     const data = await requestDesk<{ ok: boolean; removed?: number }>(
       'POST',
       '/history/clear',
-      cleaned.length > 0 ? { ids: cleaned } : {}
+      { ids: cleaned }
     );
-    return typeof data.removed === 'number' ? data.removed : 0;
+    if (typeof data.removed !== 'number') throw new Error('缺少历史清理结果，请刷新看台核实');
+    return data.removed;
   },
 
   /** 平台严格能力。 */
@@ -484,12 +499,13 @@ export const appDeskAPI = {
       proxyPid?: number;
       preflight?: AppDeskPreflightWarning;
     }>('POST', '/launch', input);
+    if (!data.app?.id) throw new Error('缺少应用启动结果，请刷新看台核实');
     return {
       app: data.app,
       proxyUrl: typeof data.proxyUrl === 'string' ? data.proxyUrl : '',
       proxyMode: data.proxyMode,
       proxyLabel: data.proxyLabel || data.app?.proxyLabel || '',
-      proxySelector: typeof data.proxySelector === 'string' ? data.proxySelector : undefined,
+      proxySelector: typeof data.proxySelector === 'string' ? data.proxySelector : input.proxySelector,
       proxyRegion: typeof data.proxyRegion === 'string' ? data.proxyRegion : undefined,
       preflight: data.preflight,
       proxyPid: typeof data.proxyPid === 'number' ? data.proxyPid : undefined

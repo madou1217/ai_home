@@ -327,16 +327,18 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+export function checkWebUiAuthFailure(status: number, data: unknown, serverId: string) {
+  if ([401, 403, 503].includes(status) && WEBUI_AUTH_ERROR_CODES.has(webUiAuthErrorCode(data))) {
+    handleWebUiAuthFailure(serverId);
+  }
+}
+
 api.interceptors.response.use(
   (response) => response,
   (error: AxiosError) => {
     // R2 鉴权门：缺少或无效 Management Key → 引导去 Server 设置页。
     const response = error.response;
-    const status = Number(response?.status);
-    if ([401, 403, 503].includes(status)
-      && WEBUI_AUTH_ERROR_CODES.has(webUiAuthErrorCode(response?.data))) {
-      handleWebUiAuthFailure(requestTargetServerId(error.config));
-    }
+    if (response) checkWebUiAuthFailure(response.status, response.data, requestTargetServerId(error.config));
     return Promise.reject(error);
   }
 );
@@ -401,12 +403,7 @@ async function requestBoundWebUiJson<T>(
   }
   assertStillCurrent();
   if (!response.ok) {
-    if (
-      [401, 403, 503].includes(response.status)
-      && WEBUI_AUTH_ERROR_CODES.has(webUiAuthErrorCode(data))
-    ) {
-      handleWebUiAuthFailure(boundTarget?.isRemote ? boundTarget.serverId : '');
-    }
+    checkWebUiAuthFailure(response.status, data, boundTarget?.isRemote ? boundTarget.serverId : '');
     const err = new Error(
       String((data as { message?: unknown; error?: unknown } | null)?.message || `HTTP ${response.status}`)
     ) as Error & { response?: { status: number; data: unknown } };

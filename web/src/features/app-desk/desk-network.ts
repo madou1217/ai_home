@@ -1,7 +1,7 @@
 // An installed /ui/ worker can be unable to start (including to update
-// itself). In that state even same-origin API reads can stall before reaching
+// itself). In that state even same-origin API requests can stall before reaching
 // the server. /healthz is a scriptless JSON document outside its scope.
-// Axios still owns request construction, auth, cancellation and error handling.
+// Only the local desk may use this context; never retry a failed mutation.
 import type { AxiosRequestConfig } from 'axios';
 
 const HEALTH = '/healthz';
@@ -47,9 +47,11 @@ function openNetworkContext() {
 async function deskFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const request = new Request(input, { ...init, mode: 'same-origin', redirect: 'error', cache: 'no-store' });
   const url = new URL(request.url);
-  if (request.method !== 'GET' || url.origin !== location.origin
-      || !(url.pathname === LOCAL_APPS || url.pathname.startsWith(LOCAL_APPS + '/'))) {
-    throw new Error('无效的看台读取请求');
+  const read = request.method === 'GET' && (url.pathname === LOCAL_APPS || url.pathname.startsWith(LOCAL_APPS + '/'));
+  const command = request.method === 'POST' && url.search === '?async=1'
+    && /^\/v1\/management\/webui\/apps\/(?:launch|desk\/(?:cleanup|history\/clear|kill|renew|restart))$/.test(url.pathname);
+  if (url.origin !== location.origin || !(read || command)) {
+    throw new Error('无效的看台请求');
   }
   let direct: typeof fetch | undefined;
   try {
@@ -66,11 +68,15 @@ async function deskFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
 }
 
 export async function withDeskNetwork<T>(read: (config: AxiosRequestConfig) => Promise<T>): Promise<T> {
-  if (!needsNetworkContext()) return read({});
+  return withDeskFetch(send => read(send === deskFetch ? { adapter: 'fetch', env: { fetch: deskFetch } } : {}));
+}
+
+export async function withDeskFetch<T>(run: (send: typeof fetch) => Promise<T>): Promise<T> {
+  if (!needsNetworkContext()) return run(fetch);
   readers++;
   window.clearTimeout(idle);
   try {
-    return await read({ adapter: 'fetch', env: { fetch: deskFetch } });
+    return await run(deskFetch);
   } finally {
     if (--readers === 0) {
       // Keep the context for the next tick, never remove it mid-body.

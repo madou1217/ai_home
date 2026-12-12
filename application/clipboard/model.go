@@ -334,6 +334,8 @@ type IngestInput struct {
 	RemoteSource   string
 	// FilePayload carries materialized file bytes for on-demand transfers.
 	FilePayload []MaterializedFile
+	// Never populated from a peer's metadata. Bound to Data, not its slice address.
+	verifiedImage *imageMetadata
 }
 
 // IngestResult reports the upserted item and whether it matched an existing SHA-256.

@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -174,8 +173,12 @@ type nearDuplicateImageStore interface {
 
 // findNearDuplicateImage coalesces live screenshot frames. The same window can
 // produce a slightly different image every 900ms (cursor, hover, alpha), and
-// exact content hashes alone would fill history with lookalikes.
+// exact content hashes alone would fill history with lookalikes. A synced
+// payload must materialize the requested SHA, not touch a similar local row.
 func (s *Service) findNearDuplicateImage(ctx context.Context, item Item, nowMs int64) (Item, bool) {
+	if item.SyncedAtMs > 0 {
+		return Item{}, false
+	}
 	store, ok := s.store.(nearDuplicateImageStore)
 	if !ok || len(item.PerceptualHash) != 16 || item.Width <= 0 || item.Height <= 0 {
 		return Item{}, false
@@ -304,33 +307,8 @@ func (s *Service) Ingest(ctx context.Context, input IngestInput) (result IngestR
 			mime = detectImageMIME(input.Data)
 		}
 		item.MIME = mime
-		if canonicalSHA, perceptual, hashErr := canonicalImageIdentity(input.Data); hashErr == nil {
-			item.SHA256 = canonicalSHA
-			item.PerceptualHash = perceptual
-		} else {
-			item.SHA256 = sha256Hex(input.Data)
-		}
-		item.ByteSize = int64(len(input.Data))
-		item.Width = input.Width
-		item.Height = input.Height
-		item.Thumbnail = input.Thumbnail
-		if len(item.Thumbnail) == 0 || item.Width == 0 || item.Height == 0 {
-			thumb, w, h, thumbErr := GenerateThumbnail(input.Data)
-			if thumbErr != nil && errors.Is(thumbErr, ErrItemTooLarge) {
-				// Reject decompression bombs instead of silently storing them.
-				return IngestResult{}, thumbErr
-			}
-			if thumbErr == nil {
-				if item.Width == 0 {
-					item.Width = w
-				}
-				if item.Height == 0 {
-					item.Height = h
-				}
-				if len(item.Thumbnail) == 0 {
-					item.Thumbnail = thumb
-				}
-			}
+		if err := input.populateImage(&item); err != nil {
+			return IngestResult{}, err
 		}
 		item.Preview = buildImagePreview(mime, item.Width, item.Height, item.ByteSize)
 		if existing, ok := s.findNearDuplicateImage(ctx, item, nowMs); ok {

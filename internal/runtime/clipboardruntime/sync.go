@@ -322,13 +322,10 @@ func VerifyAndDecodePayload(expectedSHA string, payload SyncPayload, syncedAtMs 
 		if len(data) > clipboard.MaxImageBytes {
 			return clipboard.IngestInput{}, clipboard.ErrItemTooLarge
 		}
-		if sha256HexBytes(data) != want {
-			canonicalSHA, err := clipboard.CanonicalImageSHA(data)
-			if err != nil || canonicalSHA != want {
-				return clipboard.IngestInput{}, ErrSyncSHAMismatch
-			}
-		}
 		input.Data = data
+		if !input.VerifyImageSHA(want) {
+			return clipboard.IngestInput{}, ErrSyncSHAMismatch
+		}
 	default:
 		raw := []byte(payload.Text)
 		if len(raw) == 0 {

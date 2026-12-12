@@ -29,13 +29,17 @@ func GenerateThumbnail(data []byte) (thumb []byte, width int, height int, err er
 	if err != nil {
 		return nil, 0, 0, err
 	}
-	if config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > MaxImagePixels {
+	if config.Width <= 0 || config.Height <= 0 || config.Width > MaxImagePixels/config.Height {
 		return nil, config.Width, config.Height, ErrItemTooLarge
 	}
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, 0, 0, err
 	}
+	return thumbnailFromImage(src)
+}
+
+func thumbnailFromImage(src image.Image) (thumb []byte, width int, height int, err error) {
 	bounds := src.Bounds()
 	width = bounds.Dx()
 	height = bounds.Dy()

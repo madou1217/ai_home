@@ -11,30 +11,30 @@ import (
 
 // CanonicalImageSHA returns the pixel identity used by persisted clipboard images.
 func CanonicalImageSHA(data []byte) (string, error) {
-	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	img, err := decodeBoundedImage(data)
 	if err != nil {
 		return "", err
 	}
-	if config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > MaxImagePixels {
-		return "", ErrItemTooLarge
+	return canonicalImageSHA(img), nil
+}
+
+func decodeBoundedImage(data []byte) (image.Image, error) {
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
 	}
-	return canonicalImageSHA(data)
+	if config.Width <= 0 || config.Height <= 0 || config.Width > MaxImagePixels/config.Height {
+		return nil, ErrItemTooLarge
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	return img, err
 }
 
 // canonicalImageSHA hashes the visible RGB pixels plus dimensions instead of
 // the encoded file bytes. Windows clipboard providers can alternate PNG alpha
 // representations for the same screenshot; hashing raw bytes then creates a
 // new history row every poll. Alpha values are intentionally ignored.
-func canonicalImageSHA(data []byte) (string, error) {
-	sha, _, err := canonicalImageIdentity(data)
-	return sha, err
-}
-
-func canonicalImageIdentity(data []byte) (string, string, error) {
-	img, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return "", "", err
-	}
+func canonicalImageSHA(img image.Image) string {
 	bounds := img.Bounds()
 	hasher := sha256.New()
 	_, _ = hasher.Write([]byte("aih-image-rgb-v1\x00"))
@@ -42,13 +42,50 @@ func canonicalImageIdentity(data []byte) (string, string, error) {
 	binary.BigEndian.PutUint32(header[0:4], uint32(bounds.Dx()))
 	binary.BigEndian.PutUint32(header[4:8], uint32(bounds.Dy()))
 	_, _ = hasher.Write(header[:])
+	// Feed the same byte stream in bounded spans instead of allocating a
+	// color interface and calling hash.Write for each individual pixel.
+	row := make([]byte, 3*min(bounds.Dx(), 4096))
 	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
-		for x := bounds.Min.X; x < bounds.Max.X; x++ {
-			nrgba := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
-			_, _ = hasher.Write([]byte{nrgba.R, nrgba.G, nrgba.B})
+		for x := bounds.Min.X; x < bounds.Max.X; x += len(row) / 3 {
+			span := row[:3*min(bounds.Max.X-x, len(row)/3)]
+			imageRGB(span, img, x, y)
+			_, _ = hasher.Write(span)
 		}
 	}
-	return hex.EncodeToString(hasher.Sum(nil)), perceptualHash(img), nil
+	return hex.EncodeToString(hasher.Sum(nil))
+}
+
+func imageRGB(dst []byte, img image.Image, x, y int) {
+	switch src := img.(type) {
+	case *image.NRGBA:
+		copyRGB(dst, src.Pix[src.PixOffset(x, y):], false)
+	case *image.RGBA:
+		copyRGB(dst, src.Pix[src.PixOffset(x, y):], true)
+	case *image.YCbCr:
+		for i := 0; i < len(dst); i += 3 {
+			c := src.YCbCrAt(x, y)
+			dst[i], dst[i+1], dst[i+2] = color.YCbCrToRGB(c.Y, c.Cb, c.Cr)
+			x++
+		}
+	default:
+		for i := 0; i < len(dst); i += 3 {
+			c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
+			dst[i], dst[i+1], dst[i+2] = c.R, c.G, c.B
+			x++
+		}
+	}
+}
+
+func copyRGB(dst, src []byte, premultiplied bool) {
+	for i := 0; i < len(dst); i += 3 {
+		r, g, b, a := src[0], src[1], src[2], src[3]
+		if premultiplied && a != 255 {
+			c := color.NRGBAModel.Convert(color.RGBA{R: r, G: g, B: b, A: a}).(color.NRGBA)
+			r, g, b = c.R, c.G, c.B
+		}
+		dst[i], dst[i+1], dst[i+2] = r, g, b
+		src = src[4:]
+	}
 }
 
 // perceptualHash is a 64-bit dHash over a 9x8 grayscale thumbnail. Equal-size

@@ -77,6 +77,14 @@ func (service *Service) ensureExecutionCapacity(ctx context.Context, item Requir
 	return service.checkExecutionCapacity(ctx, item, settings, all)
 }
 
+func (other *Requirement) reservesWorkspace() bool {
+	return other.IsActive() || other.Status == StatusCompleted || other.Status == StatusReview
+}
+
+func (other *Requirement) excludes(item *Requirement) bool {
+	return other.ID != item.ID && other.WorkspacePath == item.WorkspacePath && (!item.Parallel || !other.Parallel)
+}
+
 func (service *Service) checkExecutionCapacity(ctx context.Context, item Requirement, settings SchedulerSettings, all []Requirement) error {
 	blockers, err := service.DependencyBlockers(ctx, item)
 	if err != nil {
@@ -94,8 +102,7 @@ func (service *Service) checkExecutionCapacity(ctx context.Context, item Require
 		if running {
 			active++
 		}
-		reservesWorkspace := other.IsActive() || other.Status == StatusCompleted || other.Status == StatusReview
-		if reservesWorkspace && other.WorkspacePath == item.WorkspacePath && (!item.Parallel || !other.Parallel) {
+		if other.reservesWorkspace() && other.excludes(&item) {
 			return fmt.Errorf("%w: 工作区正在处理「%s」，需先验收或归档", ErrConflict, other.Title)
 		}
 	}

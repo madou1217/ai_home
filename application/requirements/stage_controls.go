@@ -96,8 +96,11 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 				return fail("保留的步骤缺少完成产出")
 			}
 		}
-		if r.Stage == "review" && item.ReviewSnapshot != nil {
-			r.BoundarySHA = item.ReviewSnapshot.CommitSHA
+		if r.Stage == "review" {
+			if item.ReviewSnapshot == nil || r.CandidateSHA == "" || item.ReviewSnapshot.CommitSHA != r.CandidateSHA || item.ReviewSnapshot.Revision != r.Revision {
+				return fail("待审候选已变化，请等待新候选的独立 Review")
+			}
+			r.BoundarySHA = r.CandidateSHA
 		}
 		old := *r
 		s.submitMu.Unlock()

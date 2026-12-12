@@ -195,7 +195,7 @@ func (scheduler *Scheduler) RunOnce(ctx context.Context) (summary requirements.D
 				summary.Skipped++
 				continue
 			}
-			if globalActive >= capacity {
+			if item.WorkspaceBlockedBy != "" || globalActive >= capacity {
 				summary.Skipped++
 				continue
 			}

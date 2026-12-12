@@ -38,6 +38,12 @@ export default function RequirementStageRuns({ requirement, onChanged }: Props) 
   useEffect(() => { setSelectedId(requirement.activeStageRunId || ''); }, [requirement.id, requirement.activeStageRunId]);
   const ordered = newestFirst(runs);
   const selected = ordered.find((run) => run.id === selectedId) || ordered.find((run) => run.id === requirement.activeStageRunId) || ordered[0];
+  const matchesCandidate = (run: RequirementStageRun) => Boolean(run.candidateSha && run.candidateSha === requirement.reviewSnapshot?.commitSha
+    && run.revision === requirement.reviewSnapshot.revision);
+  const current = (run: RequirementStageRun) => run.id === requirement.activeStageRunId && run.revision === (requirement.executionRevision || 1)
+    && (run.stage !== 'review' || matchesCandidate(run));
+  const currentReview = selected && current(selected) && requirement.status === 'review';
+  const live = selected && current(selected) && ['queued', 'running', 'paused'].includes(selected.status);
   const observed = selected?.observed?.evidenceSource ? selected.observed : undefined;
   const instructionCharacters = Array.from(selected?.instruction || '');
 
@@ -50,7 +56,7 @@ export default function RequirementStageRuns({ requirement, onChanged }: Props) 
     <div className={styles.heading}><h3>阶段执行与模型证据</h3><Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void refresh()}>刷新记录</Button></div>
     <p className={styles.muted}>Plan、Do、Review 分别运行；配置、解析与原生观测独立记录。阶段变化随服务端事件更新。</p>
     <div className={styles.phaseRail}>{REQUIREMENT_STAGES.map((phase) => {
-      const latest = ordered.find((run) => run.stage === phase && run.revision === (requirement.executionRevision || 1));
+      const latest = ordered.find((run) => run.stage === phase && run.revision === (requirement.executionRevision || 1) && (phase !== 'review' || matchesCandidate(run)));
       const spec = requirement.workflow![phase];
       return <button type="button" key={phase} disabled={!latest} className={styles.phase} data-selected={selected?.id === latest?.id && Boolean(latest)} onClick={() => latest && setSelectedId(latest.id)}>
         <span className={styles.phaseIdentity}><strong>{STAGE_NAME[phase]}</strong><span>{latest ? STAGE_STATUS[latest.status] || latest.status : '尚未运行'}</span></span>
@@ -64,9 +70,9 @@ export default function RequirementStageRuns({ requirement, onChanged }: Props) 
       })}</ul>
     </details>
     {failure ? <div role="alert" className={styles.error}>阶段记录读取失败：{failure}。已有记录保留，尚未确认最新状态。</div> : null}
-    {ordered.length > 1 ? <label className={styles.field}><span>当前与历史运行</span><Select aria-label="选择阶段运行记录" value={selected?.id} options={ordered.map((run) => ({ value: run.id, label: `修订 ${run.revision} · ${STAGE_NAME[run.stage]} · 第 ${run.attempt} 次 · ${STAGE_STATUS[run.status] || run.status}${run.id === requirement.activeStageRunId ? ' · 当前' : ''}` }))} onChange={setSelectedId} /></label> : null}
+    {ordered.length > 1 ? <label className={styles.field}><span>当前与历史运行</span><Select aria-label="选择阶段运行记录" value={selected?.id} options={ordered.map((run) => ({ value: run.id, label: `修订 ${run.revision} · ${STAGE_NAME[run.stage]} · 第 ${run.attempt} 次 · ${STAGE_STATUS[run.status] || run.status}${current(run) ? ' · 当前' : ''}` }))} onChange={setSelectedId} /></label> : null}
     {selected ? <article className={styles.run}>
-      <div className={styles.heading}><h4>{STAGE_NAME[selected.stage]}</h4><Space size={6} wrap><Tag color={STAGE_COLOR[selected.status]}>{STAGE_STATUS[selected.status] || selected.status}</Tag><Tag>修订 {selected.revision} · 第 {selected.attempt} 次</Tag>{selected.id !== requirement.activeStageRunId ? <Tag>历史运行</Tag> : null}</Space></div>
+      <div className={styles.heading}><h4>{STAGE_NAME[selected.stage]}</h4><Space size={6} wrap><Tag color={STAGE_COLOR[selected.status]}>{STAGE_STATUS[selected.status] || selected.status}</Tag><Tag>修订 {selected.revision} · 第 {selected.attempt} 次</Tag>{!current(selected) ? <Tag>历史运行</Tag> : null}</Space></div>
       {selected.revision !== (requirement.executionRevision || 1) ? <p className={styles.validation}>这是历史修订的记录，不作为当前修订的阶段完成或验收凭证。</p> : null}
       <section className={styles.observedSummary} aria-label="本轮实际模型">
         <span>本轮实际</span><strong>{observed?.model || '待确认'}</strong>
@@ -75,13 +81,13 @@ export default function RequirementStageRuns({ requirement, onChanged }: Props) 
       </section>
       {selected.blockedReason ? <div role="status" className={styles.error}>{selected.blockedReason}</div> : null}
       {selected.stage === 'review' ? <dl className={styles.metadata}><div><dt>本次审查 SHA</dt><dd>{selected.candidateSha || '尚未绑定固定候选'}</dd></div></dl> : null}
-      {selected.stage === 'review' && selected.verdict ? <div className={styles.verdict}><Tag color={selected.verdict === 'approve' ? 'green' : 'orange'}>{selected.verdict === 'approve' ? 'AI Review 通过' : 'AI Review 要求修改'}</Tag><span>{selected.verdict === 'approve' ? '最终验收仍需人工核对并批准同一个候选 SHA。' : '保存纠偏指导并重新规划后，再执行和审查新的候选。'}</span></div> : null}
+      {selected.stage === 'review' && selected.verdict ? <div className={styles.verdict}><Tag color={selected.verdict === 'approve' ? 'green' : 'orange'}>{selected.verdict === 'approve' ? 'AI Review 通过' : 'AI Review 要求修改'}</Tag>{currentReview ? <span>{selected.verdict === 'approve' ? '最终验收仍需人工核对并批准同一个候选 SHA。' : '保存纠偏指导并重新规划后，再执行和审查新的候选。'}</span> : null}</div> : null}
       {selected.sessionId ? <Button type="link" size="small" icon={<LinkOutlined />} href={`/ui/work?sessionId=${encodeURIComponent(selected.sessionId)}`}>打开此阶段的 Work 会话</Button> : null}
-      <RequirementStageControls requirement={requirement} run={selected} onChanged={onChanged} onRefresh={refresh} />
+      {current(selected) ? <RequirementStageControls requirement={requirement} run={selected} onChanged={onChanged} onRefresh={refresh} /> : null}
       <section className={styles.result} aria-label="阶段实时进度">
-        <h5>{selected.id === requirement.activeStageRunId ? '当前动作' : '该次运行最后记录的动作'}</h5><p>{selected.currentAction || '尚未收到此阶段的当前动作'}</p>
+        <h5>{live ? '当前动作' : '该次运行最后记录的动作'}</h5><p>{selected.currentAction || '尚未收到此阶段的当前动作'}</p>
         <p className={styles.muted}>最近活动：{selected.lastActivityAt ? stageTime(selected.lastActivityAt) : '尚无原生活动时间'} · 记录更新：{stageTime(selected.updatedAt)}</p>
-        <h5>下一步</h5><p>{selected.nextAction || '尚未收到此阶段的下一步安排'}</p>
+        {live ? <><h5>下一步</h5><p>{selected.nextAction || '尚未收到此阶段的下一步安排'}</p></> : null}
       </section>
       {selected.instruction ? <section className={styles.result} aria-label="本轮用户补充"><h5>本轮用户补充</h5>
         {instructionCharacters.length > 300 ? <>

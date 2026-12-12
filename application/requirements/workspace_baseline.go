@@ -9,6 +9,8 @@ import (
 	"time"
 )
 
+const workspaceDriftAction = "工作区与最近验收版本不一致"
+
 type workspaceStartCheck struct {
 	item          Requirement
 	path          string
@@ -189,7 +191,7 @@ func (service *Service) verifyWorkspaceBeforeStart(ctx context.Context, id, path
 		return workspaceStartCheck{}, checkErr
 	}
 	current.Status, current.LastError = StatusBlocked, err.Error()
-	current.CurrentAction = "工作区与最近验收版本不一致"
+	current.CurrentAction = workspaceDriftAction
 	current.NextAction = "检查差异；创建无前置依赖的补充需求验收差异，或明确恢复后重新排期"
 	current.ProgressNote, current.UpdatedAt = current.CurrentAction, service.Now()
 	event := Event{ID: service.newID("evt"), RequirementID: id, Kind: "workspace.drift",

@@ -3,6 +3,7 @@ import { DeleteOutlined, InboxOutlined, MoreOutlined } from '@ant-design/icons';
 import type { Requirement } from './requirements-api';
 
 export function canArchiveRequirement(requirement: Requirement): boolean {
+  if (requirement.activeStageRunId) return ['blocked', 'done'].includes(requirement.status);
   if (requirement.workflow && ['queued', 'running', 'paused'].includes(requirement.activeStageStatus || '')) return false;
   return ['idea', 'ready', 'completed', 'review', 'blocked', 'done'].includes(requirement.status);
 }

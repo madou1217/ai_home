@@ -181,13 +181,16 @@ type Requirement struct {
 	ActiveStageRunID  string          `json:"activeStageRunId,omitempty"`
 	ActiveStage       string          `json:"activeStage,omitempty"`
 	ActiveStageStatus string          `json:"activeStageStatus,omitempty"`
-	StageRuns         []StageRun      `json:"-"`
-	ID                string          `json:"id"`
-	Title             string          `json:"title"`
-	Description       string          `json:"description"`
-	Status            string          `json:"status"`
-	Priority          int             `json:"priority"`
-	Position          int             `json:"position"`
+	// Read-only projections; never accept a verdict or a lock from a client.
+	ReviewVerdict      string     `json:"reviewVerdict,omitempty"`
+	WorkspaceBlockedBy string     `json:"workspaceBlockedBy,omitempty"`
+	StageRuns          []StageRun `json:"-"`
+	ID                 string     `json:"id"`
+	Title              string     `json:"title"`
+	Description        string     `json:"description"`
+	Status             string     `json:"status"`
+	Priority           int        `json:"priority"`
+	Position           int        `json:"position"`
 	// WorkspacePath 直接引用 /ui/chat（Work）里的项目/远程工作区路径。
 	WorkspacePath  string `json:"workspacePath"`
 	WorkspaceLabel string `json:"workspaceLabel"`

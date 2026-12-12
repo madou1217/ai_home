@@ -23,6 +23,51 @@ func stageContentChanged(before, after StageRun) bool {
 
 func syncStageProjection(item *Requirement, run *StageRun) {
 	item.ActiveStageRunID, item.ActiveStage, item.ActiveStageStatus = run.ID, run.Stage, run.Status
+	item.ReviewVerdict = ""
+	if run.Revision != item.ExecutionRevision {
+		// Replanning retains the old run for the next boundary, not its verdict.
+		item.ActiveStage, item.ActiveStageStatus = "", ""
+		if item.Status == StatusReady {
+			item.CurrentAction, item.NextAction = "等待重新规划", "基于已保存的纠偏指导启动 Plan"
+		}
+		return
+	}
+	switch item.Status {
+	case StatusReady:
+		if run.Stage == "plan" && run.Status == "completed" {
+			item.CurrentAction, item.NextAction = "规划已完成", "待调度执行 Do"
+		}
+	case StatusReview:
+		item.CurrentAction, item.NextAction = "等待独立 Review", "核对当前候选的审查结果"
+		candidate := item.ReviewSnapshot
+		if run.Stage != "review" || run.Status != "completed" {
+			return
+		}
+		if candidate == nil || candidate.Revision != run.Revision || candidate.CommitSHA == "" || run.CandidateSHA != candidate.CommitSHA {
+			item.ActiveStage, item.ActiveStageStatus = "", ""
+			item.ProgressNote = "候选已变化，等待重新审查"
+			return
+		}
+		switch run.Verdict {
+		case "approve":
+			item.ReviewVerdict = run.Verdict
+			item.CurrentAction, item.NextAction = "独立 Review 已通过，等待人工验收", "核对固定候选、验证结果和风险后保存验收快照"
+			if item.ReviewedAt > 0 && item.ReviewedRevision == run.Revision && item.ReviewedCommitSHA == run.CandidateSHA {
+				item.CurrentAction, item.NextAction = "人工验收已记录", "保存已批准的验收快照"
+			}
+		case "changes_requested":
+			item.ReviewVerdict = run.Verdict
+			item.CurrentAction, item.NextAction = "独立 Review 要求修改", "根据审查结果纠偏并重新规划"
+		}
+	case StatusQueued, StatusRunning, StatusWaiting:
+		if run.Stage == "plan" || run.Stage == "review" || run.Status == "queued" {
+			item.CurrentAction, item.NextAction = run.CurrentAction, run.NextAction
+		}
+	case StatusBlocked:
+		if run.BlockedReason != "" {
+			item.CurrentAction, item.NextAction = run.BlockedReason, "查看阶段记录并处理阻塞"
+		}
+	}
 }
 
 func stageObservationActivity(before, after StageRun, includeAction bool) (string, string) {

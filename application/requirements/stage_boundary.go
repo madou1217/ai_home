@@ -42,28 +42,8 @@ func (s *Service) freezeStageBoundary(ctx context.Context, item Requirement, par
 // new workspace version. Before any implementation has started, plan again
 // from exactly the independently reviewed tree. Never adopt live drift.
 func (s *Service) planBoundaryAfterSibling(ctx context.Context, item Requirement, plan StageRun, sibling Requirement) (string, error) {
-	conflict := fmt.Errorf("%w: 工作区验收基线已变化，不能使用原规划启动执行", ErrConflict)
-	local := func(kind string) bool { return kind == "" || kind == WorkspaceKindLocal }
-	if item.Status != StatusReady || item.ActiveStageRunID != plan.ID || plan.Revision != item.ExecutionRevision ||
-		plan.Stage != "plan" || plan.Status != "completed" || plan.ControlIntent != "" ||
-		plan.CreatedAt <= 0 || plan.SessionID == "" || plan.TurnID == "" || plan.NativeThreadID == "" || plan.OutputSummary == "" ||
-		!local(item.WorkspaceKind) || !local(sibling.WorkspaceKind) || item.WorkspacePath == "" || sibling.WorkspacePath != item.WorkspacePath ||
-		sibling.ID == item.ID || sibling.SubmittedAt <= plan.CreatedAt || sibling.Workflow == nil ||
-		item.SessionID != "" || item.TurnID != "" || item.ReviewSnapshot != nil || len(item.Steps) == 0 {
-		return "", conflict
-	}
-	for _, run := range item.StageRuns {
-		if run.Revision == item.ExecutionRevision && run.Stage != "plan" {
-			return "", conflict
-		}
-	}
-	for _, step := range item.Steps {
-		if step.Status != "pending" || step.StartedAt != 0 || step.CompletedAt != 0 || step.OutputSummary != "" {
-			return "", conflict
-		}
-	}
-	if err := stageApproval(&sibling, sibling.CommitSHA); err != nil {
-		return "", err
+	if !canRebasePlan(&item, &plan, &sibling) {
+		return "", fmt.Errorf("%w: 工作区验收基线已变化，不能使用原规划启动执行", ErrConflict)
 	}
 	// Use the same durable revision, snapshot and execution evidence required
 	// for source delivery, without creating a publication.
@@ -85,6 +65,31 @@ func (s *Service) planBoundaryAfterSibling(ctx context.Context, item Requirement
 		return "", fmt.Errorf("%w: 重新规划时工作区发生变化，未采用该快照", ErrConflict)
 	}
 	return checkpoint.CommitSHA, nil
+}
+
+// Structural eligibility only. Dispatch must also verify the receipt, stopped
+// session and actual disk tree before rebasing the read-only Plan.
+func canRebasePlan(item *Requirement, plan *StageRun, sibling *Requirement) bool {
+	local := func(kind string) bool { return kind == "" || kind == WorkspaceKindLocal }
+	if item.Status != StatusReady || item.ActiveStageRunID != plan.ID || plan.Revision != item.ExecutionRevision ||
+		plan.Stage != "plan" || plan.Status != "completed" || plan.ControlIntent != "" ||
+		plan.CreatedAt <= 0 || plan.SessionID == "" || plan.TurnID == "" || plan.NativeThreadID == "" || plan.OutputSummary == "" ||
+		!local(item.WorkspaceKind) || !local(sibling.WorkspaceKind) || item.WorkspacePath == "" || sibling.WorkspacePath != item.WorkspacePath ||
+		sibling.ID == item.ID || sibling.SubmittedAt <= plan.CreatedAt || sibling.Workflow == nil ||
+		item.SessionID != "" || item.TurnID != "" || item.ReviewSnapshot != nil || len(item.Steps) == 0 {
+		return false
+	}
+	for _, run := range item.StageRuns {
+		if run.Revision == item.ExecutionRevision && run.Stage != "plan" {
+			return false
+		}
+	}
+	for _, step := range item.Steps {
+		if step.Status != "pending" || step.StartedAt != 0 || step.CompletedAt != 0 || step.OutputSummary != "" {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Service) verifyStageBoundary(ctx context.Context, item Requirement, sha, parent string) error {

@@ -29,6 +29,9 @@ func (service *Service) publicationPlan(ctx context.Context, item Requirement) (
 		snapshot.CommitSHA != item.CommitSHA || !publicationSHA.MatchString(item.CommitSHA) || !publicationSHA.MatchString(snapshot.TreeSHA) {
 		return SourcePublication{}, fmt.Errorf("%w: 当前修订缺少完整审核快照", ErrConflict)
 	}
+	if err := stageApproval(&item, snapshot.CommitSHA); err != nil {
+		return SourcePublication{}, err
+	}
 	if err := executionEvidence(item); err != nil {
 		return SourcePublication{}, err
 	}

@@ -139,6 +139,8 @@ export interface Requirement {
   activeStageRunId?: string;
   activeStage?: RequirementStage;
   activeStageStatus?: RequirementStageStatus;
+  reviewVerdict?: 'approve' | 'changes_requested';
+  workspaceBlockedBy?: string;
 }
 
 export interface RequirementSchedulerSettings {

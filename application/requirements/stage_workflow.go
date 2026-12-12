@@ -183,7 +183,7 @@ func (s *Service) stageEvent(item *Requirement, run *StageRun, kind, note string
 		now = item.UpdatedAt + 1
 	}
 	run.UpdatedAt = now
-	item.ActiveStageRunID, item.ActiveStage, item.ActiveStageStatus = run.ID, run.Stage, run.Status
+	syncStageProjection(item, run)
 	item.UpdatedAt, item.ProgressNote = now, note
 	return Event{ID: s.newID("evt"), RequirementID: item.ID, Kind: "stage." + kind, Message: run.Stage + " · " + note, At: now, Actor: "runtime", StepIndex: -1, StageRunID: run.ID, TurnID: run.TurnID, Revision: run.Revision, Progress: item.Progress}
 }

@@ -23,7 +23,7 @@ func (s *Service) startNextStage(ctx context.Context, item Requirement, path, ki
 	previous := item.activeRun()
 	switch {
 	case previous == nil && item.Status == StatusReady:
-	case previous != nil && previous.Status == "completed" && previous.Stage == "plan" && item.Status == StatusReady:
+	case previous != nil && previous.Revision == item.ExecutionRevision && previous.Status == "completed" && previous.Stage == "plan" && item.Status == StatusReady:
 		stage = "do"
 	case previous != nil && previous.Status == "completed" && previous.Stage == "do" && item.Status == StatusReview && item.ReviewSnapshot != nil:
 		stage = "review"
@@ -52,14 +52,12 @@ func (s *Service) startNextStage(ctx context.Context, item Requirement, path, ki
 			}
 			// Busy workspaces are ordinary scheduler skips. Check them before
 			// a Git scan or a native quiescence call, then recheck on claim.
-			if stage == "do" {
-				settings, e := s.store.GetSchedulerSettings(ctx)
-				if e != nil {
-					return Requirement{}, e
-				}
-				if e = s.checkExecutionCapacity(ctx, item, settings, all); e != nil {
-					return Requirement{}, e
-				}
+			settings, e := s.store.GetSchedulerSettings(ctx)
+			if e != nil {
+				return Requirement{}, e
+			}
+			if e = s.checkExecutionCapacity(ctx, item, settings, all); e != nil {
+				return Requirement{}, e
 			}
 			latest := latestReviewedWorkspaceVersion(all, item.WorkspacePath)
 			baseline = workspaceStartCheck{item: item, path: item.WorkspacePath, checkBaseline: true}

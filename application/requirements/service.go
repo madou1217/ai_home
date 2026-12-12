@@ -76,6 +76,7 @@ func (service *Service) List(ctx context.Context) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	SortRequirements(items)
+	projectBoardActions(items)
 	return Snapshot{
 		Requirements: items,
 		Settings:     settings.Normalized(),
@@ -345,6 +346,9 @@ func (service *Service) UpdateRequirement(ctx context.Context, id string, patch 
 			}
 			next.Progress = executionProgress(next.Steps)
 			next.LastError = ""
+			if current.Status != StatusReady && next.ActiveStageRunID == "" {
+				resetPendingActions(&next)
+			}
 		}
 	}
 	if next.Workflow != nil && next.Status == StatusReady && len(next.Steps) == 0 {

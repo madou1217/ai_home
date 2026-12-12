@@ -2,8 +2,10 @@ package pluginhost
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -16,18 +18,88 @@ const nodeVersionProbeTimeout = 3 * time.Second
 // 不必为探测再起进程），其次执行 `node --version`。两者都拿不到时返回空串，
 // 由调用方按「未知版本」处理——manifest 的 engines.node 约束不能被无根据地放行。
 func ResolveNodeVersion(lookupEnv func(string) (string, bool)) string {
+	if version := configuredNodeVersion(lookupEnv); version != "" {
+		return version
+	}
+	return probeNodeVersion("node")
+}
+
+func configuredNodeVersion(lookupEnv func(string) (string, bool)) string {
 	if lookupEnv != nil {
 		if value, ok := lookupEnv("AIH_NODE_VERSION"); ok {
-			if trimmed := strings.TrimPrefix(strings.TrimSpace(value), "v"); trimmed != "" {
-				return trimmed
-			}
+			return strings.TrimPrefix(strings.TrimSpace(value), "v")
 		}
 	}
+	return ""
+}
+
+func probeNodeVersion(binary string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), nodeVersionProbeTimeout)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, "node", "--version").Output()
+	cmd := exec.CommandContext(ctx, binary, "--version")
+	cmd.WaitDelay = 100 * time.Millisecond
+	output, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
 	return strings.TrimPrefix(strings.TrimSpace(string(output)), "v")
+}
+
+// Only doctor shares this observation. Never cache reports, signature checks,
+// or the version used when admitting a plugin. Recheck PATH and the executable
+// on every report and bound reuse in case node is a runtime manager shim.
+type nodeVersionCache struct {
+	mu      sync.Mutex
+	current *nodeVersionProbe
+}
+
+type nodeVersionProbe struct {
+	path    string
+	file    os.FileInfo
+	ready   chan struct{}
+	version string
+	at      time.Time
+}
+
+func (c *nodeVersionCache) resolve(ctx context.Context) string {
+	if version := configuredNodeVersion(os.LookupEnv); version != "" {
+		return version
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return ""
+	}
+	path, err := exec.LookPath("node")
+	if err != nil {
+		return ""
+	}
+	file, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	c.mu.Lock()
+	p := c.current
+	if p == nil || p.path != path || !os.SameFile(p.file, file) || p.file.Size() != file.Size() ||
+		!p.file.ModTime().Equal(file.ModTime()) || time.Since(p.at) >= time.Minute {
+		p = &nodeVersionProbe{path: path, file: file, ready: make(chan struct{}), at: time.Now()}
+		c.current = p
+		go func() {
+			p.version = probeNodeVersion(path)
+			c.mu.Lock()
+			if p.version == "" && c.current == p {
+				c.current = nil // share a failure with waiters, not future reports
+			}
+			close(p.ready)
+			c.mu.Unlock()
+		}()
+	}
+	c.mu.Unlock()
+	select {
+	case <-p.ready:
+		return p.version
+	case <-ctx.Done():
+		return ""
+	}
 }

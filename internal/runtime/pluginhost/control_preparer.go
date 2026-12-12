@@ -42,6 +42,7 @@ type ControlPreparer struct {
 	aiHomeDir   string
 	hostVersion string
 	nodeVersion string
+	doctorNode  nodeVersionCache
 	reader      ControlStateReader
 	runtime     *Runtime
 	onAudit     func(operation string, details map[string]any)
@@ -203,10 +204,12 @@ func (p *ControlPreparer) Discard(ctx context.Context, ticket string, reason str
 
 // Doctor 执行控制面与运行时的健康诊断（清单、制品、入口文件、权限、依赖图、运行时状态）。
 func (p *ControlPreparer) Doctor(ctx context.Context) DoctorReport {
-	// 宿主事实只在真正需要时探测：服务启动路径不为诊断去拉起 node。
-	nodeVersion := strings.TrimSpace(p.nodeVersion)
-	if nodeVersion == "" {
-		nodeVersion = ResolveNodeVersion(os.LookupEnv)
+	// One observation per report, including a failed probe. Process-only
+	// inventories and Node manifests without engines.node never spawn Node.
+	validation := pluginartifact.ManifestOptions{
+		HostVersion:      p.hostVersion,
+		NodeVersion:      p.nodeVersion,
+		ProbeNodeVersion: sync.OnceValue(func() string { return p.doctorNode.resolve(ctx) }),
 	}
 	report := DoctorReport{
 		OK:            true,
@@ -278,10 +281,7 @@ func (p *ControlPreparer) Doctor(ctx context.Context) DoctorReport {
 				summary.Kind = kind
 			}
 			summary.Permissions = manifest["permissions"]
-			if _, vErr := pluginartifact.ValidateManifest(manifest, pluginartifact.ManifestOptions{
-				HostVersion: p.hostVersion,
-				NodeVersion: nodeVersion,
-			}); vErr != nil {
+			if _, vErr := pluginartifact.ValidateManifest(manifest, validation); vErr != nil {
 				report.Issues = append(report.Issues, DoctorIssue{
 					Code:     firstNonEmpty(errorCode(vErr), CodeManifestInvalid),
 					PluginID: pluginID,

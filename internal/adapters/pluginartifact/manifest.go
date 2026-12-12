@@ -23,6 +23,9 @@ import (
 type ManifestOptions struct {
 	HostVersion string
 	NodeVersion string
+	// ProbeNodeVersion is only needed when a Node manifest actually constrains
+	// its runtime and the caller did not supply the version explicitly.
+	ProbeNodeVersion func() string
 	// Target 是 platform-arch，缺省按 Go 运行平台映射成 Node 的命名。
 	Target string
 }
@@ -172,6 +175,9 @@ func ValidateManifest(input any, options ManifestOptions) (map[string]any, error
 			return nil, pluginerr.New(codeNodeIncompatible, "")
 		}
 		nodeVersion := strings.TrimSpace(options.NodeVersion)
+		if nodeVersion == "" && options.ProbeNodeVersion != nil {
+			nodeVersion = strings.TrimSpace(options.ProbeNodeVersion())
+		}
 		if nodeVersion == "" || !satisfiesSemverRange(nodeVersion, nodeRange) {
 			// 没有宿主 Node 版本时 fail closed：插件最终在 Node 里执行，
 			// 不能在不知道宿主版本的情况下放行 engines.node 约束。

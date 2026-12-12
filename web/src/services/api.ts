@@ -3362,7 +3362,7 @@ export const toolkitAPI = {
     return requestPluginControlJson('/v0/plugins', {}, target);
   },
   getAihPluginDoctor: async (target?: WebUiTransportTarget): Promise<import('@/types').AihPluginDoctorReport> => {
-    return requestPluginControlJson('/v1/management/webui/plugins/doctor?pricing=0', {}, target);
+    return requestPluginControlJson('/v1/management/webui/plugins/doctor?pricing=0', {}, target, true);
   },
   invokeAihPlugin: async (input: { contributionId: string; value?: unknown; timeoutMs?: number }, target?: WebUiTransportTarget): Promise<{ ok: boolean; value?: unknown; error?: string; message?: string }> => {
     return requestPluginControlJson('/v1/management/webui/plugins/invoke', {

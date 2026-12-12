@@ -2,8 +2,8 @@
   "manifestVersion": 1,
   "kind": "capability",
   "protocolVersion": 1,
-  "pluginId": "aih.desktop-commander.remote",
-  "version": "1.0.6",
+  "pluginId": "desktop-commander.multi",
+  "version": "1.2.2",
   "engines": {
     "aih": ">=1.0.0",
     "node": ">=22"
@@ -63,6 +63,18 @@
         "type": "string",
         "description": "HTTP 代理（例如 http://127.0.0.1:6152）；remote 子进程与登录授权都使用它"
       },
+      "proxyFallback": {
+        "type": "boolean",
+        "default": true,
+        "description": "启动/登出前探测代理；CONNECT 失败时本次直连并给出警告"
+      },
+      "proxyProbeTimeoutMs": {
+        "type": "integer",
+        "minimum": 1000,
+        "maximum": 60000,
+        "default": 4000,
+        "description": "代理 CONNECT 探测超时（毫秒）"
+      },
       "proxyBypass": {
         "type": "string",
         "default": "127.0.0.1,localhost,::1",
@@ -99,29 +111,21 @@
       "https://xnalhwxchxhthlmzkhal.supabase.co"
     ],
     "filesystem": {
-      "read": [
-        "state"
-      ],
-      "write": [
-        "state"
-      ]
+      "read": ["state"],
+      "write": ["state"]
     },
     "secrets": [],
-    "environment": [
-      "HOME",
-      "PATH",
-      "AIH_HOME_DIR"
-    ]
+    "environment": ["HOME", "PATH", "AIH_HOME_DIR"]
   },
   "contributes": [
     {
-      "id": "aih.desktop-commander.remote.command",
+      "id": "desktop-commander.multi.command",
       "capability": "command",
       "version": 1,
       "failurePolicy": "deny"
     },
     {
-      "id": "aih.desktop-commander.remote.instances",
+      "id": "desktop-commander.multi.instances",
       "capability": "app.instances",
       "version": 1,
       "failurePolicy": "deny"

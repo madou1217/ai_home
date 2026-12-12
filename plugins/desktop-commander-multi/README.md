@@ -1,8 +1,8 @@
 # Desktop Commander Remote 多账号插件
 
-Plugin ID：`aih.desktop-commander.remote`（唯一身份）；Contribution ID：
-`aih.desktop-commander.remote.command`（`command@1`）和
-`aih.desktop-commander.remote.instances`（`app.instances@1`）。
+Plugin ID：`desktop-commander.multi`（唯一身份）；Contribution ID：
+`desktop-commander.multi.command`（`command@1`）和
+`desktop-commander.multi.instances`（`app.instances@1`，WebUI 账号卡片）。
 
 插件名可以重复，但 AIH 以 `pluginId` 识别插件、以 `contributionId` 调用入口。
 
@@ -35,7 +35,7 @@ Desktop Commander 账号上线：身份被写死在同一份
 ```bash
 aih plugin install plugins/desktop-commander-multi
 aih plugin list
-aih plugin enable aih.desktop-commander.remote --config-json '{"desktopCommanderVersion":"0.3.4"}'
+aih plugin enable desktop-commander.multi --config-json '{"desktopCommanderVersion":"0.3.4"}' --accept-permissions
 ```
 
 插件第一次执行 `install`/`login`/`start` 时会把
@@ -46,61 +46,65 @@ aih plugin enable aih.desktop-commander.remote --config-json '{"desktopCommander
 `stateRoot`，因为插件宿主不继承 `AIH_HOME_DIR`：
 
 ```bash
-aih plugin enable aih.desktop-commander.remote \
+aih plugin enable desktop-commander.multi \
   --config-json '{"stateRoot":"/data/aih-home/run/desktop-commander"}' --accept-permissions
 ```
 
 如果本机已有 npx 缓存，可复用而不重新下载：
 
 ```bash
-aih plugin enable aih.desktop-commander.remote \
+aih plugin enable desktop-commander.multi \
   --config-json '{"packageDir":"/Users/me/.npm/_npx/4b4c857f6efdfb61/node_modules/@wonderwhy-er/desktop-commander"}'
 ```
 
 ## 3. 管理命令
 
-WebUI「开发工具 → 插件与资源 → Desktop Commander Remote → 功能」可直接添加账号、
-打开设备授权页、查看授权进度、启停、重启和读取脱敏日志；安装或更新运行环境也在此页。
-界面的 `app.instances` 入口复用下列命令动作和账号存储。
+WebUI「开发工具 → 插件与资源 → Desktop Commander 多账号 → 功能」通过
+`app.instances` 直接添加账号、查看设备码、启停/重启、读取脱敏日志；界面的实例
+动作与命令行复用同一账号存储。停止、登出、删除由插件侧强制要求确认。
 
-命令行通过 `command` 贡献项调用相同的业务操作。
+运行环境不需要单独安装：首次 `start`/`login` 会自动确保共享包就位。没有把
+`install` 暴露成界面按钮，因为宿主对 `app.instances` 的调用上限是 2 分钟，而首次
+npm 安装允许 15 分钟，界面无法如实反馈长任务的进度。预装/更新仍走下面的 CLI。
+
+所有业务动作都走同一个 `command` 贡献项；`aih plugin call` 是脚本入口。
 `call` 默认等待 120 秒；首次共享安装（约 1-2 分钟）建议加 `--timeout 900`。
 登录 URL 通常 2 秒内返回，之后的授权由 `poll` 查看。
 
 ```bash
 # 查看插件事实：身份路径、共享路径、共享安装版本
-aih plugin call aih.desktop-commander.remote.command --value-json '{"action":"describe"}'
+aih plugin call desktop-commander.multi.command --value-json '{"action":"describe"}'
 
 # 预装共享包（可选）
-aih plugin call aih.desktop-commander.remote.command --value-json '{"action":"install"}' --timeout 900
+aih plugin call desktop-commander.multi.command --value-json '{"action":"install"}' --timeout 900
 
 # 收纳宿主上已经在用的账号（会先停掉手工 npx remote 进程）
-aih plugin call aih.desktop-commander.remote.command \
+aih plugin call desktop-commander.multi.command \
   --value-json '{"action":"adopt","accountId":"primary","confirmed":true}'
 
 # 新增第二个账号：启动设备码登录，返回 verificationUri / userCode
-aih plugin call aih.desktop-commander.remote.command \
+aih plugin call desktop-commander.multi.command \
   --value-json '{"action":"login","accountId":"gmail-main"}'
 
 # 轮询登录结果
-aih plugin call aih.desktop-commander.remote.command \
+aih plugin call desktop-commander.multi.command \
   --value-json '{"action":"poll","accountId":"gmail-main"}'
 
 # 启动 / 停止 / 重启
-aih plugin call aih.desktop-commander.remote.command --value-json '{"action":"start","accountId":"gmail-main"}'
-aih plugin call aih.desktop-commander.remote.command --value-json '{"action":"stop","accountId":"gmail-main"}'
-aih plugin call aih.desktop-commander.remote.command --value-json '{"action":"restart","accountId":"gmail-main"}'
+aih plugin call desktop-commander.multi.command --value-json '{"action":"start","accountId":"gmail-main"}'
+aih plugin call desktop-commander.multi.command --value-json '{"action":"stop","accountId":"gmail-main"}'
+aih plugin call desktop-commander.multi.command --value-json '{"action":"restart","accountId":"gmail-main"}'
 
 # 列表 / 详情 / 日志
-aih plugin call aih.desktop-commander.remote.command --value-json '{"action":"list"}'
-aih plugin call aih.desktop-commander.remote.command --value-json '{"action":"status","accountId":"gmail-main"}'
-aih plugin call aih.desktop-commander.remote.command --value-json '{"action":"logs","accountId":"gmail-main","lines":120}'
+aih plugin call desktop-commander.multi.command --value-json '{"action":"list"}'
+aih plugin call desktop-commander.multi.command --value-json '{"action":"status","accountId":"gmail-main"}'
+aih plugin call desktop-commander.multi.command --value-json '{"action":"logs","accountId":"gmail-main","lines":120}'
 
 # 退出登录（保留账号目录）
-aih plugin call aih.desktop-commander.remote.command --value-json '{"action":"logout","accountId":"gmail-main"}'
+aih plugin call desktop-commander.multi.command --value-json '{"action":"logout","accountId":"gmail-main"}'
 
 # 删除账号（含 device.json / .mqtt，必须明确确认）
-aih plugin call aih.desktop-commander.remote.command \
+aih plugin call desktop-commander.multi.command \
   --value-json '{"action":"remove","accountId":"gmail-main","confirmed":true}'
 ```
 
@@ -121,7 +125,7 @@ aih plugin call aih.desktop-commander.remote.command \
    监督进程退出或超时后自动恢复原设置。
 
 ```bash
-aih plugin enable aih.desktop-commander.remote \
+aih plugin enable desktop-commander.multi \
   --config-json '{
     "desktopCommanderVersion":"0.3.4",
     "proxyUrl":"http://127.0.0.1:6152",
@@ -133,6 +137,8 @@ aih plugin enable aih.desktop-commander.remote \
 | 配置 | 默认 | 说明 |
 |---|---|---|
 | `proxyUrl` | 空 | HTTP 代理；为空则完全不使用代理 |
+| `proxyFallback` | `true` | 启动/登出前探测代理；CONNECT 失败时本次直连并给出警告 |
+| `proxyProbeTimeoutMs` | `4000` | 代理 CONNECT 探测超时（毫秒） |
 | `proxyBypass` | `127.0.0.1,localhost,::1` | `NO_PROXY` 与系统代理绕过列表 |
 | `loginSystemProxy` | `true` | 登录时临时接管系统代理 |
 | `systemProxyService` | `Wi-Fi` | `networksetup -listallnetworkservices` 中的名称 |
@@ -141,6 +147,17 @@ aih plugin enable aih.desktop-commander.remote \
 
 系统代理的写入/恢复由 detached `proxy-watch.mjs` 负责：即使插件宿主重启，
 授权成功或 15 分钟超时后也会恢复，不会长期占用系统代理。
+
+代理入口失效时（例如上游租约断开导致 `CONNECT` 直接返回 403），启动、登录和
+登出都会先做一次隧道探测；探测失败则本次直连并在结果里带回原因，避免只看到
+`fetch failed`。需要严格固定出口时把 `proxyFallback` 设为 `false`。
+
+## 3.2 WebUI 添加账号
+
+「开发工具 → 应用与集成 → 插件与资源 → AIH 能力插件」选择
+`Desktop Commander 多账号`，账号卡片上的「添加账号」会新建独立账号并启动设备码
+登录；弹窗给出授权地址与用户码，页面在授权中每 4 秒刷新一次，完成后即可看到
+online。账号卡片还提供登录、启动、重启、停止、日志、登出和删除。
 
 ## 4. 状态含义
 

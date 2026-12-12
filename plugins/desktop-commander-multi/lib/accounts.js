@@ -9,6 +9,7 @@ const {
 const {
   ensureDir,
   looksLikeSupervisor,
+  pathExists,
   readJSON,
   redact,
   stripAnsi,
@@ -123,10 +124,17 @@ async function listAccountIds() {
 
 function analyzeLog(text) {
   const clean = stripAnsi(text);
-  const marker = clean.lastIndexOf('[supervisor] child started');
+  // supervisor 的行是 `[supervisor] <ts> child started ...`，时间戳夹在中间，
+  // 不能用 `[supervisor] child started` 整串匹配，否则永远找不到本轮起点，
+  // 会把历史上的一次失败一直当成当前状态。
+  const marker = clean.lastIndexOf('child started');
   const segment = marker >= 0 ? clean.slice(marker) : clean;
-  const ready = /Device ready|Desktop Commander Remote is connected/.test(segment);
+  const readyIndex = segment.search(/Device ready|Desktop Commander Remote is connected/);
   const failedMatch = segment.match(/Device startup failed:[^\n]*|Authorization timeout[^\n]*|Authorization failed[^\n]*/);
+  // 同一轮里失败后恢复（监督进程退避重启）应以最后一次事件为准。
+  const failedIndex = failedMatch ? failedMatch.index : -1;
+  const ready = readyIndex >= 0;
+  const failed = failedIndex >= 0 && failedIndex > readyIndex;
   // 只认设备码/验证地址。日志里还有 "Connecting to Remote MCP" 之类的普通 URL，
   // 不能把服务地址误当成登录入口。
   const urls = Array.from(segment.matchAll(/https?:\/\/[^\s"'`]+/g), (match) => match[0].replace(/[.,)]+$/, ''));
@@ -135,15 +143,23 @@ function analyzeLog(text) {
     const inline = segment.match(/Verify this device in your browser:\s*\n\s*(https?:\/\/[^\s]+)/i);
     if (inline) verificationUri = inline[1].replace(/[.,)]+$/, '');
   }
-  const codeMatch = segment.match(/\b[A-Z0-9]{4,8}-[A-Z0-9]{4,8}\b/);
+  // 设备码优先从授权 URL 的 user_code 取；日志里的 "UNDICI-EHPA" 之类的
+  // 警告 token 也符合 WORD-WORD 形状，不能当成用户码。
+  let userCode = '';
+  const fromUrl = verificationUri.match(/[?&]user_code=([A-Za-z0-9-]+)/i);
+  if (fromUrl) userCode = fromUrl[1].toUpperCase();
+  if (!userCode) {
+    const codeMatch = segment.match(/(?:user\s*code|enter\s+code)[:\s]+([A-Z0-9]{4,8}-[A-Z0-9]{4,8})\b/i);
+    if (codeMatch) userCode = codeMatch[1].toUpperCase();
+  }
   const waitingAuth = /Waiting for authorization/i.test(segment) || Boolean(verificationUri);
   return {
     ready,
-    failed: Boolean(failedMatch),
-    failure: failedMatch ? redact(failedMatch[0]).trim() : '',
+    failed,
+    failure: failed ? redact(failedMatch[0]).trim() : '',
     waitingAuth,
     verificationUri,
-    userCode: codeMatch ? codeMatch[0] : ''
+    userCode
   };
 }
 
@@ -157,12 +173,20 @@ async function accountStatus(accountId) {
   ]);
   const log = analyzeLog(logText);
   const supervisor = status && typeof status === 'object' ? status : {};
+  let ready = log.ready;
+  if (ready) {
+    await fsp.writeFile(paths.readyMarker, `${new Date().toISOString()}\n`, { mode: 0o600 }).catch(() => {});
+  } else if (await pathExists(paths.readyMarker)) {
+    const marker = await fsp.stat(paths.readyMarker).catch(() => null);
+    const since = Date.parse(supervisor.restartedAt || supervisor.startedAt || '') || 0;
+    ready = Boolean(marker && marker.mtimeMs >= since);
+  }
   const supervisorPid = Number(supervisor.supervisorPid || 0);
   const running = supervisorPid > 0 && await looksLikeSupervisor(supervisorPid, accountId);
   let state = 'not_logged_in';
   if (running && log.failed) {
     state = 'failed';
-  } else if (running && log.ready) {
+  } else if (running && ready) {
     state = 'online';
   } else if (running) {
     state = identity.authenticated ? 'starting' : (log.waitingAuth ? 'waiting_auth' : 'starting');
@@ -179,7 +203,7 @@ async function accountStatus(accountId) {
     authenticated: identity.authenticated,
     state,
     running,
-    online: running && log.ready && !log.failed,
+    online: running && ready && !log.failed,
     supervisorPid: running ? supervisorPid : 0,
     childPid: running ? Number(supervisor.childPid || 0) || 0 : 0,
     restarts: Number(supervisor.restarts || 0),

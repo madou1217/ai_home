@@ -235,7 +235,6 @@ export default function AihPluginPanel({ target }: { target: WebUiTransportTarge
       'network.wireguard':'WireGuard 隧道',
       'network.cloudflared':'Cloudflare Tunnel',
       'aih.cert-manager':'证书管理',
-      'aih.desktop-commander.remote':'Desktop Commander Remote',
       'desktop-commander.multi':'Desktop Commander 多账号',
       'antigravity.apps':'Antigravity 应用',
       'aih.process-manager':'进程管理',

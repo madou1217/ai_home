@@ -16,6 +16,7 @@ const path = require('node:path');
 const {
   CONTRIBUTION_ID,
   PLUGIN_ID,
+  RUNTIME_CONTRIBUTION_ID,
   accountPaths,
   accountsRoot,
   hostHome,
@@ -30,11 +31,13 @@ const {
   generateAccountId,
   listAccountIds,
   normalizeAccountId,
-  readIdentity
+  readAccountMeta,
+  readIdentity,
+  writeAccountMeta
 } = require('./lib/accounts');
 const { prepareIsolatedHome } = require('./lib/isolation');
 const { stopHostRemoteProcesses } = require('./lib/host-processes');
-const { applyLoginSystemProxy, proxyEnv, restoreSnapshot, spawnLoginProxyWatcher } = require('./lib/proxy');
+const { applyLoginSystemProxy, resolveConnectionEnv, restoreSnapshot, spawnLoginProxyWatcher } = require('./lib/proxy');
 const { acquireAccountLock } = require('./lib/lock');
 const {
   ensureRuntime,
@@ -80,6 +83,15 @@ function runtimeSummary(info) {
   };
 }
 
+// Node 的 env 代理实验告警是噪音，管理面只保留真正的失败原因。
+function cleanCommandOutput(text) {
+  return String(text || '')
+    .split(/\r?\n/)
+    .filter((line) => !/UNDICI-EHPA|trace-warnings/.test(line))
+    .join('\n')
+    .trim();
+}
+
 async function describe(config = {}) {
   const runtime = await resolveRuntime(config);
   return {
@@ -118,11 +130,22 @@ async function install(config) {
   return { ok: true, action: 'install', changed: true, runtime: runtimeSummary(info) };
 }
 
+// 没有显式 name 时，用登录后的邮箱回填显示名；已有 name 不覆盖。
+async function fillDisplayName(accountId, account) {
+  if (!account) return account
+  const meta = await readAccountMeta(accountId)
+  if (String(meta.displayName || '').trim()) return account
+  const email = String(account.email || '').trim()
+  if (!email) return account
+  await writeAccountMeta(accountId, { displayName: email })
+  return { ...account, displayName: email }
+}
+
 async function listAccounts() {
   const ids = await listAccountIds();
   const accounts = [];
   for (const accountId of ids) {
-    accounts.push(await accountStatus(accountId));
+    accounts.push(await fillDisplayName(accountId, await accountStatus(accountId)));
   }
   return { ok: true, action: 'list', accounts };
 }
@@ -143,6 +166,9 @@ async function startAccount(accountId, config, value = {}) {
   const info = await ensureRuntime(config);
   const paths = accountPaths(accountId);
   const isolation = await prepareIsolatedHome(paths.home, hostHome());
+  const connection = await resolveConnectionEnv(config, config.remoteServerUrl);
+  const warnings = isolation.warnings.slice();
+  if (connection.warning) warnings.push(connection.warning);
   const result = await startSupervisor(accountId, {
     home: isolation.home,
     hostHome: isolation.hostHome,
@@ -150,7 +176,7 @@ async function startAccount(accountId, config, value = {}) {
     nodePath: String(config.nodePath || '').trim() || process.execPath,
     serverUrl: String(config.remoteServerUrl || '').trim(),
     maxRestarts: config.maxRestarts,
-    env: { ...isolation.env, ...proxyEnv(config), npm_config_cache: isolation.env.npm_config_cache }
+    env: { ...isolation.env, ...connection.env, npm_config_cache: isolation.env.npm_config_cache }
   });
   const waitMs = Number(value.waitMs) > 0 ? Number(value.waitMs) : Number(config.startWaitMs) || 20000;
   const settled = await waitFor(async () => {
@@ -159,14 +185,14 @@ async function startAccount(accountId, config, value = {}) {
     if (!current.running && current.state !== 'starting') return current;
     return null;
   }, waitMs, 500);
-  const account = settled || (await accountStatus(accountId));
+  const account = await fillDisplayName(accountId, settled || (await accountStatus(accountId)));
   return {
     ok: account.state !== 'failed',
     action: value.force && !identity.authenticated ? 'login' : 'start',
     started: result.started,
     changed: result.started,
     account,
-    warnings: isolation.warnings
+    warnings
   };
 }
 
@@ -245,6 +271,8 @@ async function adoptAccount(value, config) {
 
     let started = null;
     if (value.start !== false) {
+      const connection = await resolveConnectionEnv(config, config.remoteServerUrl);
+      if (connection.warning) warnings.push(connection.warning);
       const startResult = await startSupervisor(accountId, {
         home: isolation.home,
         hostHome: isolation.hostHome,
@@ -252,7 +280,7 @@ async function adoptAccount(value, config) {
         nodePath: String(config.nodePath || '').trim() || process.execPath,
         serverUrl: String(config.remoteServerUrl || '').trim(),
         maxRestarts: config.maxRestarts,
-        env: { ...isolation.env, ...proxyEnv(config) }
+        env: { ...isolation.env, ...connection.env }
       });
       const waitMs = Number(value.waitMs) > 0 ? Number(value.waitMs) : Number(config.startWaitMs) || 20000;
       started = await waitFor(async () => {
@@ -262,7 +290,7 @@ async function adoptAccount(value, config) {
         return null;
       }, waitMs, 500);
     }
-    const account = started || (await accountStatus(accountId));
+    const account = await fillDisplayName(accountId, started || (await accountStatus(accountId)));
     return {
       ok: !account.failure,
       action: 'adopt',
@@ -303,9 +331,12 @@ async function login(value, config) {
     await fsp.rm(path.join(paths.home, '.desktop-commander-device', '.mqtt'), { recursive: true, force: true }).catch(() => {});
     const info = await ensureRuntime(config);
     const isolation = await prepareIsolatedHome(paths.home, hostHome());
+    const connection = await resolveConnectionEnv(config, config.remoteServerUrl);
+    if (connection.warning) warnings.push(connection.warning);
     // 浏览器授权页走系统代理；remote 自己的 fetch 走环境代理。
+    // 代理探测失败时不再改系统代理，否则授权页也会打不开。
     let loginProxy = { applied: false };
-    if (config.proxyUrl && config.loginSystemProxy !== false) {
+    if (config.proxyUrl && config.loginSystemProxy !== false && !connection.bypassed) {
       loginProxy = await applyLoginSystemProxy(config, stateRoot());
       if (loginProxy.warning) warnings.push(loginProxy.warning);
     }
@@ -317,7 +348,7 @@ async function login(value, config) {
         nodePath: String(config.nodePath || '').trim() || process.execPath,
         serverUrl: String(config.remoteServerUrl || '').trim(),
         maxRestarts: config.maxRestarts,
-        env: { ...isolation.env, ...proxyEnv(config) }
+        env: { ...isolation.env, ...connection.env }
       });
     } catch (error) {
       if (loginProxy.applied && loginProxy.snapshotPath) {
@@ -340,7 +371,7 @@ async function login(value, config) {
       if (current.online || current.verificationUri || current.failure) return current;
       return null;
     }, waitMs, 500);
-    const account = settled || (await accountStatus(accountId));
+    const account = await fillDisplayName(accountId, settled || (await accountStatus(accountId)));
     return {
       ok: !account.failure,
       action: 'login',
@@ -359,7 +390,7 @@ async function login(value, config) {
 
 async function poll(value) {
   const accountId = requireAccount(value);
-  const account = await accountStatus(accountId);
+  const account = await fillDisplayName(accountId, await accountStatus(accountId));
   let status = 'pending';
   if (account.online) status = 'completed';
   else if (account.failure || account.state === 'failed') status = 'failed';
@@ -402,17 +433,19 @@ async function logoutAccount(accountId, config) {
   const paths = accountPaths(accountId);
   const isolation = await prepareIsolatedHome(paths.home, hostHome());
   const nodePath = String(config.nodePath || '').trim() || process.execPath;
+  const connection = await resolveConnectionEnv(config, config.remoteServerUrl);
   const result = await runCommand([nodePath, info.entry, 'remote', '--logout'], {
-    env: { ...process.env, ...isolation.env, ...proxyEnv(config), AIH_DC_ACCOUNT: accountId },
+    env: { ...process.env, ...isolation.env, ...connection.env, AIH_DC_ACCOUNT: accountId },
     timeoutMs: 120000
   });
-  const output = redact(stripAnsi(`${result.stdout}\n${result.stderr}`)).trim().slice(-4000);
+  const output = cleanCommandOutput(redact(stripAnsi(`${result.stdout}\n${result.stderr}`))).slice(-4000);
+  const detail = [output, connection.warning].filter(Boolean).join('\n');
   return {
     ok: result.ok,
     action: 'logout',
     changed: result.ok,
     output,
-    error: result.ok ? undefined : { code: 'logout_failed', message: output || `exit ${result.code}${result.timedOut ? '（超时）' : ''}` },
+    error: result.ok ? undefined : { code: 'logout_failed', message: detail || `exit ${result.code}${result.timedOut ? '（超时）' : ''}` },
     account: await accountStatus(accountId)
   };
 }
@@ -449,17 +482,20 @@ async function readLogs(value) {
   const paths = accountPaths(accountId);
   const limit = Math.max(1, Math.min(500, Number(value.lines) || 100));
   const text = await tailFile(paths.logFile, 256 * 1024);
-  const lines = stripAnsi(text).split(/\r?\n/);
-  if (lines.length > limit) lines.splice(0, lines.length - limit);
+  let lines = stripAnsi(text).split(/\r?\n/).map((line) => redact(line).slice(0, 2000));
+  if (lines.length > limit) lines = lines.slice(-limit);
+  // 单行可能是整段工具调用；RPC metadata 有大小上限，按总字节再裁一次。
+  while (lines.length > 1 && lines.join('\n').length > 30000) lines.shift();
   return {
     ok: true,
     action: 'logs',
     accountId,
     logPath: paths.logFile,
-    lines: lines.map((line) => redact(line)),
-    tail: redact(lines.join('\n'))
+    lines,
+    tail: lines.join('\n')
   };
 }
+
 
 async function handle(value, config) {
   setStateRoot(config && config.stateRoot);
@@ -496,11 +532,14 @@ const handleRuntime = createRuntimeHandler(handle);
 module.exports = {
   apply(ctx, config) {
     const settings = config && typeof config === 'object' ? config : {};
-    ctx.aih.register('aih.desktop-commander.remote.instances', async (value) => {
+    ctx.aih.register(RUNTIME_CONTRIBUTION_ID, async (value) => {
+      const input = value && typeof value === 'object' ? value : {};
       try {
-        return await handleRuntime(value && typeof value === 'object' ? value : {}, settings);
+        return await handleRuntime(input, settings);
       } catch (error) {
-        return { ok: false, changed: false, message: error && error.message ? error.message : '实例操作失败' };
+        const message = error && error.message ? error.message : String(error);
+        process.stderr.write(`[${PLUGIN_ID}] runtime ${input.kind || 'list'} failed: ${message}\n`);
+        return { ok: false, changed: false, message };
       }
     });
     ctx.aih.register(CONTRIBUTION_ID, async (value) => {
@@ -515,5 +554,5 @@ module.exports = {
     });
   },
   // 导出给真实进程级测试使用；插件宿主只调用 apply。
-  _internal: { handle, describe, ACTIONS }
+  _internal: { handle, handleRuntime, describe, ACTIONS }
 };

@@ -1,8 +1,9 @@
 # Desktop Commander Remote 多账号：身份存储与插件实现
 
-日期：2026-11-29
-插件 ID：`aih.desktop-commander.remote`
-贡献项：`aih.desktop-commander.remote.command`（`command@1`）
+日期：2026-11-29（2026-12-12 更新：唯一插件身份为 `desktop-commander.multi`）
+插件 ID：`desktop-commander.multi`
+贡献项：`desktop-commander.multi.command`（`command@1`）、
+`desktop-commander.multi.instances`（`app.instances@1`）
 
 ## 1. 上游身份存储（@wonderwhy-er/desktop-commander 0.3.4 实测）
 
@@ -68,7 +69,7 @@ meta.json                          # displayName / createdAt
 
 ## 3. 插件动作
 
-`aih plugin call aih.desktop-commander.remote.command --value-json '{...}'`
+`aih plugin call desktop-commander.multi.command --value-json '{...}'`
 
 | action | 作用 |
 |---|---|

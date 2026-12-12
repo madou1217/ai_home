@@ -3,8 +3,9 @@
 const os = require('node:os');
 const path = require('node:path');
 
-const PLUGIN_ID = 'aih.desktop-commander.remote';
-const CONTRIBUTION_ID = 'aih.desktop-commander.remote.command';
+const PLUGIN_ID = 'desktop-commander.multi';
+const CONTRIBUTION_ID = 'desktop-commander.multi.command';
+const RUNTIME_CONTRIBUTION_ID = 'desktop-commander.multi.instances';
 const STATE_DIR_NAME = 'desktop-commander';
 
 // 插件宿主不继承 AIH_HOME_DIR（宿主只放行 POSIX 基础环境变量），生产环境用
@@ -58,6 +59,7 @@ function accountPaths(accountId) {
     pidFile: path.join(root, 'supervisor.pid'),
     supervisorConfig: path.join(root, 'supervisor.json'),
     logFile: path.join(root, 'remote.log'),
+    readyMarker: path.join(root, 'ready.marker'),
     lockFile: path.join(root, 'ops.lock')
   };
 }
@@ -65,6 +67,7 @@ function accountPaths(accountId) {
 module.exports = {
   CONTRIBUTION_ID,
   PLUGIN_ID,
+  RUNTIME_CONTRIBUTION_ID,
   accountDir,
   accountPaths,
   accountsRoot,

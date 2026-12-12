@@ -8,7 +8,27 @@ const PRECACHE_URLS = [
   '/ui/ai-home-logo.png'
 ];
 
+// Returning from a fetch handler still requires the browser to start and
+// dispatch to the worker. Route API traffic straight to the network even
+// while the offline UI worker is asleep in a background tab.
+const NETWORK_PATHS = ['/v0/*', '/v1/*', '/api/*', '/healthz', '/readyz'];
+
+async function installNetworkRoutes(event) {
+  if (typeof event.addRoutes !== 'function' || typeof URLPattern !== 'function') return;
+  try {
+    await event.addRoutes(NETWORK_PATHS.map((pathname) => ({
+      condition: { urlPattern: new URLPattern({ baseURL: self.location.origin, pathname }) },
+      source: 'network'
+    })));
+  } catch (error) {
+    // Older implementations must still install the offline UI and fall
+    // through to the browser's normal network stack in the fetch handler.
+    console.warn('AIH: static API routing unavailable', error);
+  }
+}
+
 self.addEventListener('install', (event) => {
+  event.waitUntil(installNetworkRoutes(event));
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
       return cache.addAll(PRECACHE_URLS);
@@ -43,7 +63,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin || url.searchParams.has('_aih_version_check')) return;
 
   // API 请求与 SSE 流式请求直连，不走缓存
-  if (url.pathname.startsWith('/v0/') || url.pathname.startsWith('/v1/') || event.request.headers.get('accept')?.includes('text/event-stream')) {
+  if (!url.pathname.startsWith('/ui/') || event.request.headers.get('accept')?.includes('text/event-stream')) {
     return;
   }
 

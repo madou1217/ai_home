@@ -35,6 +35,7 @@ import (
 	"github.com/madou1217/ai_home/application/clipboard"
 	"github.com/madou1217/ai_home/internal/runtime/clipboardpreview"
 	"github.com/madou1217/ai_home/internal/runtime/clipboardruntime"
+	"github.com/madou1217/ai_home/internal/transport/http/asyncop"
 )
 
 const (
@@ -73,7 +74,9 @@ type Handler struct {
 	TransportPrepare  func(context.Context, clipboardruntime.FabricTransportPrepare) error
 	PeerInfo          func(context.Context) clipboardruntime.PeerTransportInfo
 	PeerPair          func(context.Context, clipboardruntime.PeerTransportInfo) (clipboardruntime.PeerTransportInfo, error)
-	ProbeTransports   func(context.Context) ([]clipboard.TransportStatus, *clipboard.TransferTelemetry)
+	ProbeTarget       func(context.Context) (clipboardruntime.ProbeTarget, error)
+	ProbeTransports   func(context.Context, clipboardruntime.ProbeTarget) ([]clipboard.TransportStatus, error)
+	probes            asyncop.Group[probeResult]
 	Meter             *clipboardruntime.TransferMeter
 	Transfers         *clipboardruntime.TransferReceiver
 	ClipboardWriter   ClipboardWriter
@@ -1176,33 +1179,6 @@ func (h *Handler) handleSyncRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-}
-
-func (h *Handler) handleTransportsProbe(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", "POST")
-		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "不支持的请求方法")
-		return
-	}
-	if h.ProbeTransports == nil {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":         true,
-			"transports": clipboardruntime.DetectTransports(),
-		})
-		return
-	}
-	probeCtx, cancel := context.WithTimeout(r.Context(), 24*time.Second)
-	defer cancel()
-	transports, telemetry := h.ProbeTransports(probeCtx)
-	if err := probeCtx.Err(); err != nil {
-		writeError(w, http.StatusGatewayTimeout, "clipboard_probe_incomplete", "业务路径验证未在期限内完成，请稍后重试")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":         true,
-		"transports": transports,
-		"transfer":   telemetry,
-	})
 }
 
 func (h *Handler) handleSyncPeerInfo(w http.ResponseWriter, r *http.Request) {

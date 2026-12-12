@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -23,16 +24,24 @@ func (s *Syncer) SetFabricBridge(bridge FabricBridge) {
 	}
 	s.fabricMu.Lock()
 	s.fabric = bridge
+	target := s.probeTarget
 	s.fabricMu.Unlock()
 	if bridge != nil {
+		ctx, done, ok := s.probeLife.begin(context.Background(), 5*time.Second)
+		if !ok {
+			return
+		}
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
+			defer done()
 			local := bridge.LocalPeerInfo(ctx)
-			s.meter.SetFabricInfo(local.Fabric, "", false)
 			// Initial local transport visibility even before first sync completes.
 			paths := bridge.ProbeTransports(ctx, nil, "", 0, false)
-			s.meter.UpdatePaths(paths, s.Clock())
+			s.fabricMu.Lock()
+			defer s.fabricMu.Unlock()
+			if s.probeTarget.SameRevision(target) && s.lastProbeAt.IsZero() && ctx.Err() == nil {
+				s.meter.SetFabricInfo(local.Fabric, "", false)
+				s.meter.UpdatePaths(paths, s.Clock())
+			}
 		}()
 	}
 }
@@ -76,10 +85,15 @@ func (s *Syncer) Telemetry() *clipboard.TransferTelemetry {
 
 // ProbeTransports executes an immediate live probe across all available transports
 // (LAN direct, QUIC P2P, Tailscale, WireGuard, Rendezvous, SSH tunnel, Fabric relay, Server relay).
-func (s *Syncer) ProbeTransports(ctx context.Context) ([]clipboard.TransportStatus, *clipboard.TransferTelemetry) {
+func (s *Syncer) ProbeTransports(parent context.Context, target ProbeTarget) ([]clipboard.TransportStatus, error) {
 	if s == nil {
-		return DetectTransports(), nil
+		return nil, ErrProbeChanged
 	}
+	ctx, done, ok := s.probeLife.begin(parent, 24*time.Second)
+	if !ok {
+		return nil, ErrProbeChanged
+	}
+	defer done()
 	// A manual request may arrive during a background probe. Respect the
 	// caller's deadline while waiting, and share the completed observation
 	// instead of serializing another full network sweep behind it.
@@ -90,7 +104,7 @@ func (s *Syncer) ProbeTransports(ctx context.Context) ([]clipboard.TransportStat
 		for {
 			select {
 			case <-ctx.Done():
-				return s.Transports(), s.Telemetry()
+				return nil, ctx.Err()
 			case <-ticker.C:
 				if !s.probeMu.TryLock() {
 					continue
@@ -99,27 +113,33 @@ func (s *Syncer) ProbeTransports(ctx context.Context) ([]clipboard.TransportStat
 			break
 		}
 		s.fabricMu.RLock()
-		completed := s.lastProbeAt
+		completed, changed := s.lastProbeAt, !s.probeTarget.SameRevision(target)
 		s.fabricMu.RUnlock()
-		if !completed.Before(waiting) {
-			s.probeMu.Unlock()
-			return s.Transports(), s.Telemetry()
+		if changed || !completed.Before(waiting) {
+			defer s.probeMu.Unlock()
+			if changed {
+				return nil, ErrProbeChanged
+			}
+			return s.meter.Transports(), nil
 		}
 	}
 	defer s.probeMu.Unlock()
 	settings, err := s.Service.GetSettings(ctx)
 	if err != nil {
-		return s.Transports(), s.Telemetry()
+		return nil, err
 	}
-	targetID := strings.TrimSpace(settings.SyncTargetProfileID)
-	s.applyTransferSettings(settings)
+	s.fabricMu.RLock()
+	bridge, current := s.fabric, s.probeTarget
+	s.fabricMu.RUnlock()
+	if bridge == nil || !target.SameRevision(current) || !target.matches(settings) {
+		return nil, ErrProbeChanged
+	}
+	targetID := target.profileID
 
 	var (
-		endpoint      string
-		mgmtKey       string
-		profileLabel  string
-		primaryRTTMs  int64
-		primaryHealth bool
+		endpoint     string
+		mgmtKey      string
+		profileLabel string
 	)
 	if targetID != "" && s.ResolveProfile != nil {
 		if ep, mk, resErr := s.ResolveProfile(ctx, targetID); resErr == nil {
@@ -133,121 +153,89 @@ func (s *Syncer) ProbeTransports(ctx context.Context) ([]clipboard.TransportStat
 			profileLabel = labelFn(ctx, targetID)
 		}
 	}
-	s.meter.SetPreferences(profileLabel, endpoint, settings.PreferredTransport, s.currentLanes())
+	return s.runPathProbe(ctx, target, bridge, settings, profileLabel, endpoint, mgmtKey, 0)
+}
 
-	if endpoint != "" && mgmtKey != "" {
-		peerCtx, peerCancel := context.WithTimeout(ctx, 4*time.Second)
-		remoteInfo, rttMs, peerErr := s.exchangePeerCapabilities(peerCtx, targetID, endpoint, mgmtKey)
-		peerCancel()
-		if peerErr == nil {
-			primaryHealth = true
-			primaryRTTMs = rttMs
-			_ = remoteInfo
-		}
-	}
+var ErrProbeChanged = errors.New("clipboard probe superseded")
 
-	s.fabricMu.RLock()
-	bridge := s.fabric
-	binding := s.peerBinding
-	s.fabricMu.RUnlock()
-	if binding != nil && binding.ProfileID != targetID {
-		binding = nil
-	}
-	if bridge != nil {
-		local := bridge.LocalPeerInfo(ctx)
-		peerNodeID := ""
-		paired := false
-		if binding != nil {
-			peerNodeID = binding.PeerNodeID
-			paired = binding.Paired
-		}
-		s.meter.SetFabricInfo(local.Fabric, peerNodeID, paired)
-		paths := s.probeTransportFamilies(ctx, bridge, settings, binding, endpoint, mgmtKey, primaryRTTMs, primaryHealth)
-		// A cancelled or superseded request must not publish partial results
-		// over a newer device/route configuration.
-		current, currentErr := s.Service.GetSettings(ctx)
-		if currentErr == nil && ctx.Err() == nil && current.SyncTargetProfileID == targetID && sameTransportProfiles(current.TransportProfiles, settings.TransportProfiles) {
-			s.meter.UpdatePaths(paths, s.Clock())
-			s.fabricMu.Lock()
-			s.lastProbeAt = s.Clock()
-			s.fabricMu.Unlock()
+// Only a complete observation of the still-selected routes may update
+// telemetry, routing credentials and the completion marker together.
+func (s *Syncer) runPathProbe(ctx context.Context, target ProbeTarget, bridge FabricBridge, settings clipboard.Settings, label, endpoint, key string, rtt int64) ([]clipboard.TransportStatus, error) {
+	var binding *FabricPeerBinding
+	healthy := rtt > 0
+	if endpoint != "" && key != "" {
+		peerCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		peer, elapsed, err := s.exchangePeerCapabilities(peerCtx, bridge, target.profileID, endpoint, key)
+		cancel()
+		if err == nil {
+			binding, rtt, healthy = peer, elapsed, true
 		}
 	}
-	return s.Transports(), s.Telemetry()
+	local := bridge.LocalPeerInfo(ctx)
+	paths, routes := s.probeTransportFamilies(ctx, bridge, settings, binding, endpoint, key, rtt, healthy)
+	current, err := s.Service.GetSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.fabricMu.Lock()
+	defer s.fabricMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !s.probeTarget.SameRevision(target) || !target.matches(current) || len(paths) == 0 {
+		return nil, ErrProbeChanged
+	}
+	peerNodeID, paired := "", false
+	if binding != nil {
+		peerNodeID, paired = binding.PeerNodeID, binding.Paired
+	}
+	s.meter.SetPreferences(label, endpoint, target.preferred, current.TransferLanes)
+	s.meter.SetFabricInfo(local.Fabric, peerNodeID, paired)
+	s.peerBinding = binding
+	s.httpRoutes = routes
+	s.lastProbeAt = s.Clock()
+	s.meter.UpdatePaths(paths, s.lastProbeAt)
+	return s.meter.Transports(), nil
 }
 
 // syncPeerAndProbe periodically exchanges Fabric capabilities with the target peer,
 // auto-pairs mutual Fabric trust, and refreshes live transport path probes.
-func (s *Syncer) syncPeerAndProbe(ctx context.Context, profileID, endpoint, mgmtKey string, primaryRTTMs int64) {
+func (s *Syncer) syncPeerAndProbe(target ProbeTarget, profileName, endpoint, mgmtKey string, primaryRTTMs int64) {
 	if s == nil {
 		return
 	}
 	s.fabricMu.RLock()
-	bridge, lastProbe, existing := s.fabric, s.lastProbeAt, s.peerBinding
+	bridge, lastProbe, existing, current := s.fabric, s.lastProbeAt, s.peerBinding, s.probeTarget
 	s.fabricMu.RUnlock()
-	if bridge == nil {
+	if bridge == nil || !current.SameRevision(target) {
 		return
 	}
-	needsRefresh := existing == nil || existing.ProfileID != profileID || !existing.Paired || s.Clock().Sub(lastProbe) >= peerProbeRefreshInterval
+	needsRefresh := existing == nil || existing.ProfileID != target.profileID || !existing.Paired || s.Clock().Sub(lastProbe) >= peerProbeRefreshInterval
 	if !needsRefresh || !s.probeMu.TryLock() {
 		return
 	}
 	// A slow coordinator is diagnostic work. It must not hold up metadata or
 	// content-request acknowledgements, and cannot consume the HTTP routes' budget.
+	probeCtx, done, ok := s.probeLife.begin(context.Background(), 20*time.Second)
+	if !ok {
+		s.probeMu.Unlock()
+		return
+	}
 	go func() {
+		defer done()
 		defer s.probeMu.Unlock()
-		probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
-		defer cancel()
-		peerCtx, peerCancel := context.WithTimeout(probeCtx, 4*time.Second)
-		_, rttMs, _ := s.exchangePeerCapabilities(peerCtx, profileID, endpoint, mgmtKey)
-		peerCancel()
-		if rttMs > 0 {
-			primaryRTTMs = rttMs
-		}
-		s.fabricMu.RLock()
-		binding := s.peerBinding
-		s.fabricMu.RUnlock()
-		if binding != nil && binding.ProfileID != profileID {
-			binding = nil
-		}
 		settings, err := s.Service.GetSettings(probeCtx)
-		if err != nil || settings.SyncTargetProfileID != profileID {
+		if err != nil || !target.matches(settings) {
 			return
 		}
-		local := bridge.LocalPeerInfo(probeCtx)
-		peerNodeID, paired := "", false
-		if binding != nil {
-			peerNodeID, paired = binding.PeerNodeID, binding.Paired
-		}
-		s.meter.SetFabricInfo(local.Fabric, peerNodeID, paired)
-		paths := s.probeTransportFamilies(probeCtx, bridge, settings, binding, endpoint, mgmtKey, primaryRTTMs, true)
-		// A settings change while probing invalidates these observations.
-		current, err := s.Service.GetSettings(probeCtx)
-		if err != nil || current.SyncTargetProfileID != profileID || !sameTransportProfiles(current.TransportProfiles, settings.TransportProfiles) {
-			return
-		}
-		s.meter.UpdatePaths(paths, s.Clock())
-		s.fabricMu.Lock()
-		s.lastProbeAt = s.Clock()
-		s.fabricMu.Unlock()
+		_, _ = s.runPathProbe(probeCtx, target, bridge, settings, profileName, endpoint, mgmtKey, primaryRTTMs)
 	}()
-}
-
-func sameTransportProfiles(a, b map[string]string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for key, value := range a {
-		if b[key] != value {
-			return false
-		}
-	}
-	return true
 }
 
 // Probe protocol families concurrently, so unavailable coordination cannot
 // cancel an otherwise healthy HTTP route before its identity check even starts.
-func (s *Syncer) probeTransportFamilies(ctx context.Context, bridge FabricBridge, settings clipboard.Settings, binding *FabricPeerBinding, endpoint, key string, rtt int64, healthy bool) []clipboard.TransportStatus {
+func (s *Syncer) probeTransportFamilies(ctx context.Context, bridge FabricBridge, settings clipboard.Settings, binding *FabricPeerBinding, endpoint, key string, rtt int64, healthy bool) ([]clipboard.TransportStatus, map[string]syncHTTPRoute) {
+	var routes map[string]syncHTTPRoute
 	var fabricPaths, httpPaths []clipboard.TransportStatus
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -255,7 +243,7 @@ func (s *Syncer) probeTransportFamilies(ctx context.Context, bridge FabricBridge
 	go func() {
 		defer wg.Done()
 		paths := []clipboard.TransportStatus{{Kind: "tailscale"}, {Kind: "ssh-tunnel"}, {Kind: "server-relay"}}
-		httpPaths = s.probeHTTPRoutes(ctx, settings, binding, endpoint, key, paths)
+		httpPaths, routes = s.probeHTTPRoutes(ctx, settings, binding, endpoint, key, paths)
 	}()
 	wg.Wait()
 	overrides := make(map[string]clipboard.TransportStatus, len(httpPaths))
@@ -267,27 +255,21 @@ func (s *Syncer) probeTransportFamilies(ctx context.Context, bridge FabricBridge
 			fabricPaths[index] = replacement
 		}
 	}
-	return fabricPaths
+	return fabricPaths, routes
 }
 
-func (s *Syncer) exchangePeerCapabilities(ctx context.Context, profileID, endpoint, mgmtKey string) (PeerTransportInfo, int64, error) {
-	s.fabricMu.RLock()
-	bridge := s.fabric
-	s.fabricMu.RUnlock()
-	if bridge == nil {
-		return PeerTransportInfo{}, 0, nil
-	}
+func (s *Syncer) exchangePeerCapabilities(ctx context.Context, bridge FabricBridge, profileID, endpoint, mgmtKey string) (*FabricPeerBinding, int64, error) {
 	localInfo := bridge.LocalPeerInfo(ctx)
 
 	// POST local peer info to /sync/peer-pair so the remote server auto-pairs us AND returns its own PeerTransportInfo.
 	bodyBytes, err := json.Marshal(localInfo)
 	if err != nil {
-		return PeerTransportInfo{}, 0, err
+		return nil, 0, err
 	}
 	pairURL := endpoint + syncPathPrefix + "/sync/peer-pair"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, pairURL, bytes.NewReader(bodyBytes))
 	if err != nil {
-		return PeerTransportInfo{}, 0, err
+		return nil, 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+mgmtKey)
 	req.Header.Set("Content-Type", "application/json")
@@ -295,31 +277,29 @@ func (s *Syncer) exchangePeerCapabilities(ctx context.Context, profileID, endpoi
 	resp, err := s.HTTPClient.Do(req)
 	rttMs := maxInt64Sync(1, s.Clock().Sub(started).Milliseconds())
 	if err != nil {
-		return PeerTransportInfo{}, 0, err
+		return nil, 0, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
 		// Remote is an older aih-server without /sync/peer-pair; fall back to /sync/peer-info or empty.
-		info, fbErr := s.fetchPeerInfoFallback(ctx, endpoint, mgmtKey)
-		return info, rttMs, fbErr
+		_, fbErr := s.fetchPeerInfoFallback(ctx, endpoint, mgmtKey)
+		return nil, rttMs, fbErr
 	}
 	if resp.StatusCode != http.StatusOK {
-		return PeerTransportInfo{}, rttMs, syncResponseError("peer pair failed", resp)
+		return nil, rttMs, syncResponseError("peer pair failed", resp)
 	}
 	var remote PeerTransportInfo
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 256*1024)).Decode(&remote); err != nil {
-		return PeerTransportInfo{}, rttMs, err
+		return nil, rttMs, err
 	}
 	binding, pairErr := bridge.AutoPairPeer(ctx, profileID, remote)
 	if pairErr != nil {
 		log.Printf("[clipboard-fabric] auto-pair peer %s: %v", profileID, pairErr)
+		return nil, rttMs, pairErr
 	}
 	binding.ProfileID = profileID
-	s.fabricMu.Lock()
-	s.peerBinding = &binding
-	s.fabricMu.Unlock()
-	return remote, rttMs, nil
+	return &binding, rttMs, nil
 }
 
 func (s *Syncer) fetchPeerInfoFallback(ctx context.Context, endpoint, mgmtKey string) (PeerTransportInfo, error) {
@@ -335,7 +315,7 @@ func (s *Syncer) fetchPeerInfoFallback(ctx context.Context, endpoint, mgmtKey st
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return PeerTransportInfo{}, nil
+		return PeerTransportInfo{}, syncResponseError("peer info failed", resp)
 	}
 	var remote PeerTransportInfo
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 256*1024)).Decode(&remote); err != nil {
@@ -344,28 +324,10 @@ func (s *Syncer) fetchPeerInfoFallback(ctx context.Context, endpoint, mgmtKey st
 	return remote, nil
 }
 
-func (s *Syncer) currentLanes() int {
-	s.transferMu.Lock()
-	defer s.transferMu.Unlock()
-	if s.transferLanes < 1 {
-		return TransferDefaultLanes
-	}
-	return s.transferLanes
-}
-
-func (s *Syncer) currentPreferredTransport() string {
-	s.transferMu.Lock()
-	defer s.transferMu.Unlock()
-	if s.preferredTransport == "" {
-		return clipboard.DefaultPreferredTransport
-	}
-	return s.preferredTransport
-}
-
-func (s *Syncer) currentPeerBinding(profileID string) (FabricPeerBinding, bool) {
+func (s *Syncer) currentPeerBinding(target ProbeTarget) (FabricPeerBinding, bool) {
 	s.fabricMu.RLock()
 	defer s.fabricMu.RUnlock()
-	if s.peerBinding == nil || (profileID != "" && s.peerBinding.ProfileID != profileID) {
+	if !target.SameRevision(s.probeTarget) || s.peerBinding == nil || s.peerBinding.ProfileID != target.profileID {
 		return FabricPeerBinding{}, false
 	}
 	return *s.peerBinding, true

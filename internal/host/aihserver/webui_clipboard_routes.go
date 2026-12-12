@@ -31,6 +31,8 @@ type clipboardRuntime struct {
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
 
+	probeTargetMu      sync.Mutex
+	probesClosed       bool
 	desktopEnabled     atomic.Bool
 	quickOrbitPosition atomic.Value
 	hooksMu            sync.Mutex
@@ -108,6 +110,25 @@ func (r *clipboardRuntime) notifySettings(settings clipboard.Settings) {
 	}
 }
 
+// Serialize the read as well as the comparison: a watcher that read an old
+// snapshot before a PATCH must not cancel work started after the PATCH.
+func (r *clipboardRuntime) observeProbeTarget(ctx context.Context) (clipboard.Settings, clipboardruntime.ProbeTarget, error) {
+	r.probeTargetMu.Lock()
+	defer r.probeTargetMu.Unlock()
+	if r.probesClosed {
+		return clipboard.Settings{}, clipboardruntime.ProbeTarget{}, clipboardruntime.ErrProbeChanged
+	}
+	settings, err := r.service.GetSettings(ctx)
+	if err != nil {
+		return clipboard.Settings{}, clipboardruntime.ProbeTarget{}, err
+	}
+	target, changed := r.syncer.ObserveProbeTarget(settings)
+	if changed && r.handler != nil {
+		r.handler.InvalidateProbes()
+	}
+	return settings, target, nil
+}
+
 // Close stops background loops before closing the SQLite database pool.
 func (r *clipboardRuntime) Close() error {
 	if r == nil {
@@ -115,6 +136,15 @@ func (r *clipboardRuntime) Close() error {
 	}
 	if r.cancel != nil {
 		r.cancel()
+	}
+	r.probeTargetMu.Lock()
+	r.probesClosed = true
+	r.probeTargetMu.Unlock()
+	if r.syncer != nil {
+		r.syncer.CloseProbes()
+	}
+	if r.handler != nil {
+		r.handler.CloseProbes()
 	}
 	r.wg.Wait()
 	if r.store == nil {
@@ -163,7 +193,7 @@ func newClipboardRuntime(ctx context.Context, dependencies webuiRouteDependencie
 		cancel:  runCancel,
 	}
 	runtime.quickOrbitPosition.Store(clipboard.DefaultQuickOrbitPosition)
-	if settings, err := service.GetSettings(ctx); err == nil {
+	if settings, _, err := runtime.observeProbeTarget(ctx); err == nil {
 		capture.SetEnabled(settings.CaptureEnabled)
 		runtime.desktopEnabled.Store(settings.CaptureEnabled || settings.SyncEnabled)
 		if pos, valid := clipboard.NormalizeQuickOrbitPosition(settings.QuickOrbitPosition); valid {
@@ -178,7 +208,9 @@ func newClipboardRuntime(ctx context.Context, dependencies webuiRouteDependencie
 	}
 
 	applySettings := func(settings clipboard.Settings) {
-		syncer.InvalidateTransportRoutes()
+		if current, _, err := runtime.observeProbeTarget(runCtx); err == nil {
+			settings = current
+		}
 		capture.SetEnabled(settings.CaptureEnabled)
 		if settings.SyncEnabled && settings.SyncTargetProfileID != "" {
 			syncer.Trigger()
@@ -197,9 +229,11 @@ func newClipboardRuntime(ctx context.Context, dependencies webuiRouteDependencie
 	handler.SyncRun = func(runCtx context.Context) error {
 		return syncer.SyncOnce(runCtx)
 	}
-	handler.ProbeTransports = func(probeCtx context.Context) ([]clipboard.TransportStatus, *clipboard.TransferTelemetry) {
-		return syncer.ProbeTransports(probeCtx)
+	handler.ProbeTarget = func(probeCtx context.Context) (clipboardruntime.ProbeTarget, error) {
+		_, target, err := runtime.observeProbeTarget(probeCtx)
+		return target, err
 	}
+	handler.ProbeTransports = syncer.ProbeTransports
 	handler.Meter = syncer.Meter()
 	handler.OnSettingsChanged = applySettings
 	runtime.handler = handler
@@ -240,7 +274,7 @@ func newClipboardRuntime(ctx context.Context, dependencies webuiRouteDependencie
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
 		var last clipboard.Settings
-		if settings, err := service.GetSettings(runCtx); err == nil {
+		if settings, _, err := runtime.observeProbeTarget(runCtx); err == nil {
 			last = settings
 		}
 		for {
@@ -248,7 +282,7 @@ func newClipboardRuntime(ctx context.Context, dependencies webuiRouteDependencie
 			case <-runCtx.Done():
 				return
 			case <-ticker.C:
-				settings, err := service.GetSettings(runCtx)
+				settings, _, err := runtime.observeProbeTarget(runCtx)
 				if err != nil {
 					continue
 				}

@@ -160,14 +160,12 @@ func (m *TransferMeter) SetFabricInfo(local PeerFabricInfo, peerNodeID string, p
 	} else {
 		m.fabricListeners = nil
 	}
-	if peerNodeID != "" {
-		m.fabricPeerNodeID = peerNodeID
-		m.fabricPaired = paired
-	}
+	m.fabricPeerNodeID = peerNodeID
+	m.fabricPaired = peerNodeID != "" && paired
 }
 
 // ClearPeerBinding resets peer pairing state when target profile changes or is cleared.
-func (m *TransferMeter) ClearPeerBinding() {
+func (m *TransferMeter) ClearPeerBinding(preferred string) {
 	if m == nil {
 		return
 	}
@@ -175,6 +173,12 @@ func (m *TransferMeter) ClearPeerBinding() {
 	defer m.mu.Unlock()
 	m.fabricPeerNodeID = ""
 	m.fabricPaired = false
+	m.preferredTransport = preferred
+	m.targetProfileName, m.targetEndpoint = "", ""
+	m.activeKind, m.activeLabel, m.activeEnd, m.activeRTTMs = "", "", "", 0
+	m.lastProbeAtMs = 0
+	m.paths = nil
+	clear(m.pathBps)
 }
 
 // UpdatePaths stores freshly probed transport candidates and recomputes the winning active path.

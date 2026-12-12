@@ -48,10 +48,7 @@ func HTTPTransportKind(endpoint string) string {
 // Each route is authenticated with its own local Server profile. Before sending
 // any clipboard content, compare its device and Fabric identity with the paired
 // peer. A configured URL or an installed daemon is not reachability evidence.
-func (s *Syncer) probeHTTPRoutes(ctx context.Context, settings clipboard.Settings, binding *FabricPeerBinding, primary, key string, paths []clipboard.TransportStatus) []clipboard.TransportStatus {
-	s.fabricMu.RLock()
-	revision := s.probeRevision
-	s.fabricMu.RUnlock()
+func (s *Syncer) probeHTTPRoutes(ctx context.Context, settings clipboard.Settings, binding *FabricPeerBinding, primary, key string, paths []clipboard.TransportStatus) ([]clipboard.TransportStatus, map[string]syncHTTPRoute) {
 	routes := make(map[string]syncHTTPRoute)
 	statuses := make(map[string]clipboard.TransportStatus)
 	var mu sync.Mutex
@@ -121,28 +118,27 @@ func (s *Syncer) probeHTTPRoutes(ctx context.Context, settings clipboard.Setting
 			paths[i] = status
 		}
 	}
-	s.fabricMu.Lock()
-	if s.probeRevision == revision {
-		s.httpRoutes = routes
-	}
-	s.fabricMu.Unlock()
-	return paths
+	return paths, routes
 }
 
 // selectHTTPRoute returns a route that has actually passed peer identity checks.
 // Only auto may fall back to the configured management endpoint without an
 // alternate route; an explicit strategy cannot silently send through another one.
-func (s *Syncer) selectHTTPRoute(primary, key, preferred string) (syncHTTPRoute, error) {
+func (s *Syncer) selectHTTPRoute(target ProbeTarget, primary, key string) (syncHTTPRoute, error) {
+	s.fabricMu.RLock()
+	defer s.fabricMu.RUnlock()
+	if !target.SameRevision(s.probeTarget) {
+		return syncHTTPRoute{}, ErrProbeChanged
+	}
+	preferred := target.preferred
 	if preferred == "" || preferred == "auto" {
 		return syncHTTPRoute{kind: HTTPTransportKind(primary), endpoint: primary, managementKey: key, checkedAt: s.Clock()}, nil
 	}
 	switch preferred {
 	case "tailscale", "ssh-tunnel", "server-relay":
-		s.fabricMu.RLock()
 		route, ok := s.httpRoutes[preferred]
 		binding := s.peerBinding
-		matchesPeer := binding != nil && binding.ProfileID == route.profileID && binding.PeerNodeID == route.peerNodeID
-		s.fabricMu.RUnlock()
+		matchesPeer := binding != nil && target.profileID == route.profileID && binding.ProfileID == route.profileID && binding.PeerNodeID == route.peerNodeID
 		if ok && matchesPeer && s.Clock().Sub(route.checkedAt) <= 90*time.Second {
 			return route, nil
 		}
@@ -150,16 +146,4 @@ func (s *Syncer) selectHTTPRoute(primary, key, preferred string) (syncHTTPRoute,
 	default:
 		return syncHTTPRoute{}, errors.New("clipboard_selected_fabric_transport_failed")
 	}
-}
-
-// InvalidateTransportRoutes expires local route evidence after a settings change.
-func (s *Syncer) InvalidateTransportRoutes() {
-	if s == nil {
-		return
-	}
-	s.fabricMu.Lock()
-	s.probeRevision++
-	s.lastProbeAt = time.Time{}
-	s.httpRoutes = nil
-	s.fabricMu.Unlock()
 }

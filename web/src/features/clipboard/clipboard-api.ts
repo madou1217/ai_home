@@ -1,4 +1,5 @@
 import api from '@/services/api';
+import { runControlOperation } from '@/services/plugin-control-client';
 
 export type ClipboardKind = 'text' | 'link' | 'image' | 'file';
 
@@ -266,13 +267,13 @@ export const clipboardAPI = {
     transports: ClipboardTransportStatus[];
     transfer?: ClipboardTransferTelemetry;
   }> => {
-    const response = await api.post<{
-      transports?: ClipboardTransportStatus[];
+    const result = await runControlOperation<{
+      transports: ClipboardTransportStatus[];
       transfer?: ClipboardTransferTelemetry;
-    }>(`${BASE}/transports/probe`, {}, { timeout: 45000 });
-    return {
-      transports: Array.isArray(response.data?.transports) ? response.data.transports : [],
-      transfer: response.data?.transfer
-    };
+    }>(`/v0${BASE}/transports/probe`, 'clipboard_probe', {}, 45000);
+    if (!Array.isArray(result.transports) || !result.transports.length) {
+      throw new Error('未收到路径探测结果');
+    }
+    return { transports: result.transports, transfer: result.transfer };
   }
 };

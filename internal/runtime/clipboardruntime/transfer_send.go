@@ -47,17 +47,10 @@ func (s *Syncer) applyTransferSettings(settings clipboard.Settings) {
 		chunkBytes = int64(transferChunkBytesFromEnv())
 	}
 	endpoints := append([]string(nil), settings.TransferEndpoints...)
-	preferred := settings.PreferredTransport
-	if normalized, ok := clipboard.NormalizePreferredTransport(preferred); ok {
-		preferred = normalized
-	} else {
-		preferred = clipboard.DefaultPreferredTransport
-	}
 	s.transferMu.Lock()
 	s.transferLanes = lanes
 	s.transferChunkBytes = int(chunkBytes)
 	s.transferEndpoints = endpoints
-	s.preferredTransport = preferred
 	s.transferMu.Unlock()
 	s.laneLimiter.SetCapacity(lanes)
 }
@@ -66,11 +59,12 @@ func (s *Syncer) applyTransferSettings(settings clipboard.Settings) {
 // packages do not block metadata. When Network Fabric P2P bulk paths are paired
 // and healthy, it dispatches over Fabric multi-path first before falling back
 // to multi-lane encrypted HTTP chunked transfer.
-func (s *Syncer) startChunkedTransfer(profileID, endpoint, managementKey string, key []byte, item clipboard.Item, requestedAtMs int64) {
+func (s *Syncer) startChunkedTransfer(target ProbeTarget, endpoint, managementKey string, key []byte, item clipboard.Item, requestedAtMs int64) {
 	if s == nil || s.Service == nil || len(key) != clipboard.SyncKeyBytes || !isSHA256(item.SHA256) {
 		return
 	}
 	itemSHA := item.SHA256
+	profileID := target.profileID
 	transferKey := profileID + "." + itemSHA
 	s.transferMu.Lock()
 	if s.activeTransfers == nil {
@@ -83,7 +77,7 @@ func (s *Syncer) startChunkedTransfer(profileID, endpoint, managementKey string,
 	lanes := s.transferLanes
 	chunkBytes := s.transferChunkBytes
 	configuredEndpoints := append([]string(nil), s.transferEndpoints...)
-	preferred := s.preferredTransport
+	preferred := target.preferred
 	s.activeTransfers[transferKey] = struct{}{}
 	s.transferMu.Unlock()
 
@@ -114,7 +108,7 @@ func (s *Syncer) startChunkedTransfer(profileID, endpoint, managementKey string,
 		go s.watchContentRequest(ctx, cancel, endpoint, managementKey, itemSHA, requestedAtMs)
 
 		// 1. Try Network Fabric multi-path P2P/QUIC/LAN bulk delivery first when paired & reachable.
-		if s.tryFabricBulkTransfer(ctx, profileID, itemID, itemSHA, preview, itemSize, preferred) {
+		if s.tryFabricBulkTransfer(ctx, target, itemID, itemSHA, preview, itemSize) {
 			s.finishContentTransfer(profileID, itemSHA, requestedAtMs)
 			log.Printf("[clipboard-transfer] sha=%s complete via network-fabric", itemSHA[:12])
 			return
@@ -125,7 +119,7 @@ func (s *Syncer) startChunkedTransfer(profileID, endpoint, managementKey string,
 		}
 
 		// Explicit transport choices must never silently use another route.
-		route, routeErr := s.selectHTTPRoute(endpoint, managementKey, preferred)
+		route, routeErr := s.selectHTTPRoute(target, endpoint, managementKey)
 		if routeErr != nil {
 			log.Printf("[clipboard-transfer] sha=%s failed: %v", itemSHA[:12], routeErr)
 			return
@@ -133,7 +127,7 @@ func (s *Syncer) startChunkedTransfer(profileID, endpoint, managementKey string,
 		if preferred != "auto" && preferred != "" {
 			configuredEndpoints = nil
 		}
-		if err := s.sendChunkedTransfer(ctx, profileID, route.endpoint, route.managementKey, keyCopy, itemSHA, preview, files, lanes, chunkBytes, configuredEndpoints); err != nil {
+		if err := s.sendChunkedTransfer(ctx, target, route.endpoint, route.managementKey, keyCopy, itemSHA, preview, files, lanes, chunkBytes, configuredEndpoints); err != nil {
 			log.Printf("[clipboard-transfer] sha=%s failed: %v", itemSHA[:12], err)
 			return
 		}
@@ -142,14 +136,15 @@ func (s *Syncer) startChunkedTransfer(profileID, endpoint, managementKey string,
 	}()
 }
 
-func (s *Syncer) tryFabricBulkTransfer(ctx context.Context, profileID, itemID, itemSHA, preview string, totalBytes int64, preferred string) bool {
+func (s *Syncer) tryFabricBulkTransfer(ctx context.Context, target ProbeTarget, itemID, itemSHA, preview string, totalBytes int64) bool {
+	preferred := target.preferred
 	s.fabricMu.RLock()
 	bridge := s.fabric
 	s.fabricMu.RUnlock()
 	if bridge == nil {
 		return false
 	}
-	binding, ok := s.currentPeerBinding(profileID)
+	binding, ok := s.currentPeerBinding(target)
 	if !ok || !binding.Paired {
 		return false
 	}
@@ -182,7 +177,7 @@ func (s *Syncer) tryFabricBulkTransfer(ctx context.Context, profileID, itemID, i
 	return true
 }
 
-func (s *Syncer) sendChunkedTransfer(ctx context.Context, profileID, endpoint, managementKey string, key []byte, itemSHA, preview string, files []string, lanes, chunkBytes int, configuredEndpoints []string) error {
+func (s *Syncer) sendChunkedTransfer(ctx context.Context, target ProbeTarget, endpoint, managementKey string, key []byte, itemSHA, preview string, files []string, lanes, chunkBytes int, configuredEndpoints []string) error {
 	archivePath, payloadBytes, archiveSHA, err := buildFileArchiveFile(ctx, files)
 	if err != nil {
 		return err
@@ -210,8 +205,8 @@ func (s *Syncer) sendChunkedTransfer(ctx context.Context, profileID, endpoint, m
 		lanes = TransferDefaultLanes
 	}
 	var peerDirect []string
-	if s.currentPreferredTransport() == "auto" {
-		if binding, ok := s.currentPeerBinding(profileID); ok {
+	if target.preferred == "auto" {
+		if binding, ok := s.currentPeerBinding(target); ok {
 			peerDirect = binding.DirectHTTPEnds
 		}
 	}

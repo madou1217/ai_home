@@ -75,3 +75,45 @@ export async function readHostInventory<T = any>(
     await new Promise(resolve => setTimeout(resolve, delay));
   }
 }
+
+// Submit exactly once. A pending command has an opaque ID; never infer
+// success from a 202 or retry the POST after a timeout or a target change.
+export async function runControlOperation<T = any>(
+  path: string,
+  kind: string,
+  body: unknown,
+  timeoutMs: number,
+  target: WebUiTransportTarget = resolveActiveTransportTarget()
+): Promise<T> {
+  const deadline = AbortSignal.timeout(timeoutMs);
+  const url = new URL(path, window.location.origin);
+  url.searchParams.set('async', '1');
+  let next = await fetchControlJson(url.pathname + url.search, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body), signal: deadline, redirect: 'error'
+  }, target);
+  let operationId: string | undefined;
+  let attempt = 0;
+  while (next.status === 202) {
+    const pending = next.payload;
+    if (pending.kind !== kind || pending.pending !== true
+        || typeof pending.operationId !== 'string' || !/^[0-9a-f]{32}$/.test(pending.operationId)
+        || (operationId && operationId !== pending.operationId)) {
+      throw new Error('操作进度响应无效');
+    }
+    operationId = pending.operationId;
+    url.searchParams.delete('async');
+    url.searchParams.set('operationId', pending.operationId);
+    const delay = Math.min(500, Math.max(35, Number(pending.retryAfterMs) || 35, 35 * 2 ** Math.min(attempt++, 3)));
+    await new Promise(resolve => setTimeout(resolve, delay));
+    deadline.throwIfAborted();
+    next = await fetchControlJson(url.pathname + url.search, {
+      signal: AbortSignal.any([deadline, AbortSignal.timeout(5000)]), redirect: 'error'
+    }, target);
+  }
+  if (next.status !== 200 || next.payload.pending === true || next.payload.ok !== true
+      || (operationId && next.payload.operationId !== operationId)) {
+    throw new Error('没有收到操作完成结果');
+  }
+  return next.payload as T;
+}

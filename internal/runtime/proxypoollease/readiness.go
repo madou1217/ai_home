@@ -28,8 +28,10 @@ func waitReady(ctx context.Context, runtime *Runtime, ports *reservedPorts, secr
 			return http.ErrUseLastResponse
 		},
 	}
-	ticker := time.NewTicker(egress.DefaultStartupPollInterval)
-	defer ticker.Stop()
+	// A task starts its own small core. The first dial normally races exec;
+	// don't spend a full pool polling interval waiting for loopback to bind.
+	// Back off to the normal cadence for slow starts and keep both auth checks.
+	delay := 10 * time.Millisecond
 	for {
 		select {
 		case <-ctx.Done():
@@ -74,7 +76,8 @@ func waitReady(ctx context.Context, runtime *Runtime, ports *reservedPorts, secr
 			return errPortCollision
 		case <-runtime.exited:
 			// Re-enter the top check so drained output can classify bind failure.
-		case <-ticker.C:
+		case <-time.After(delay):
+			delay = min(2*delay, egress.DefaultStartupPollInterval)
 		}
 	}
 }

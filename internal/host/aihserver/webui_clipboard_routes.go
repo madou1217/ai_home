@@ -278,6 +278,11 @@ func newClipboardRuntime(ctx context.Context, dependencies webuiRouteDependencie
 		{Pattern: webuiclipboardapi.Path + "/sync-run", Handler: handler},
 		{Pattern: webuiclipboardapi.Path + "/sync/", Handler: handler, SkipPublicAlias: true},
 	}
+	// Give each fixed peer operation its own latency budget and failure count.
+	// Keep the authenticated catch-all for unknown/legacy paths, never a /v0 alias.
+	for _, operation := range []string{"peer-info", "transport-prepare", "peer-pair", "key", "transfers", "items", "requests", "run"} {
+		routes = append(routes, webuiRoute{Pattern: webuiclipboardapi.Path + "/sync/" + operation, Handler: handler, SkipPublicAlias: true})
+	}
 	return runtime, routes, nil
 }
 
@@ -291,12 +296,12 @@ func (r *clipboardRuntime) AttachFabric(aiHomeDir string, fabric *fabricRuntime)
 	r.syncer.SetFabricBridge(bridge)
 	if r.handler != nil {
 		r.handler.TransportPrepare = bridge.prepareCoordinatedTransport
-		r.handler.PeerInfo = bridge.LocalPeerInfo
+		r.handler.PeerInfo = bridge.peerAdvertisement
 		r.handler.PeerPair = func(ctx context.Context, remote clipboardruntime.PeerTransportInfo) (clipboardruntime.PeerTransportInfo, error) {
 			if _, err := bridge.AutoPairPeer(ctx, "incoming-"+remote.DeviceID, remote); err != nil {
 				return clipboardruntime.PeerTransportInfo{}, err
 			}
-			return bridge.LocalPeerInfo(ctx), nil
+			return bridge.peerAdvertisement(ctx), nil
 		}
 	}
 }

@@ -48,16 +48,16 @@ type clipboardFabricBridge struct {
 	tsCacheState     string
 	tsCacheIP        string
 	tsCacheDetail    string
-	tsRefreshing     bool
+	tsRefresh        chan struct{}
 	wgCacheAt        time.Time
 	wgCacheBin       string
 	wgCacheIface     string
 	wgCacheIP        string
-	wgRefreshing     bool
+	wgRefresh        chan struct{}
 	stunCacheAt      time.Time
 	stunPublicIPv4   string
 	stunPortPreserve bool
-	stunRefreshing   bool
+	stunRefresh      chan struct{}
 }
 
 type bulkProbeHit struct {
@@ -87,36 +87,27 @@ func newClipboardFabricBridge(aiHomeDir string, fabric *fabricRuntime, service *
 		reachableBulk:      make(map[n.NodeID][]bulkProbeHit),
 		reachableText:      make(map[n.NodeID][]textProbeHit),
 	}
-	go func() {
-		warmCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		b.detectTailscale(warmCtx)
-		b.detectWireGuard(warmCtx)
-		b.detectSTUN(warmCtx)
-	}()
+	// Start each optional discovery once. Cold peer requests share these probes.
+	b.refreshPeerHints()
 	return b
 }
 
 func (b *clipboardFabricBridge) LocalPeerInfo(ctx context.Context) cr.PeerTransportInfo {
+	return b.peerInfo(ctx, ctx)
+}
+
+func (b *clipboardFabricBridge) peerInfo(ctx, hints context.Context) cr.PeerTransportInfo {
 	info := cr.PeerTransportInfo{
 		Platform: runtime.GOOS,
 	}
 	if b.clipboard != nil {
-		if dev, err := b.clipboard.EnsureDevice(ctx); err == nil {
+		if dev, err := b.clipboard.LocalDevice(ctx); err == nil {
 			info.DeviceID = dev.ID
 			info.DeviceName = dev.Name
 		}
 	}
-	tsState, tsIP, tsDetail := b.detectTailscale(ctx)
-	wgBin, wgIface, wgIP := b.detectWireGuard(ctx)
-	info.Fabric.TailscaleState = tsState
-	info.Fabric.TailscaleIP = tsIP
-	info.Fabric.TailscaleDetail = tsDetail
-	info.Fabric.WireGuardIface = wgIface
-	info.Fabric.WireGuardIP = wgIP
-	if wgBin != "" && info.Fabric.WireGuardIface == "" {
-		info.Fabric.WireGuardIface = ""
-	}
+	info.Fabric.TailscaleState, info.Fabric.TailscaleIP, info.Fabric.TailscaleDetail = b.detectTailscale(hints)
+	_, info.Fabric.WireGuardIface, info.Fabric.WireGuardIP = b.detectWireGuard(hints)
 
 	if out, err := nf.SelectPhysicalOutbound(); err == nil {
 		if out.IPv4 != nil {
@@ -161,7 +152,7 @@ func (b *clipboardFabricBridge) LocalPeerInfo(ctx context.Context) cr.PeerTransp
 		if v, ok := listeners["relay"]; ok {
 			info.Fabric.RelayAddr = v
 		}
-		if pubIP, portPreserving := b.detectSTUN(ctx); pubIP != "" {
+		if pubIP, portPreserving := b.detectSTUN(hints); pubIP != "" {
 			info.Fabric.PublicIPv4 = pubIP
 			info.Fabric.NATPortPreserving = portPreserving
 			if portPreserving {
@@ -1042,32 +1033,7 @@ func (b *clipboardFabricBridge) lookupPathVersion(id n.PathID) (n.PathVersion, b
 	return version, err == nil
 }
 
-func (b *clipboardFabricBridge) detectTailscale(ctx context.Context) (state, ip, detail string) {
-	b.mu.Lock()
-	if b.tsCacheState != "" {
-		s, i, d := b.tsCacheState, b.tsCacheIP, b.tsCacheDetail
-		stale := time.Since(b.tsCacheAt) >= 60*time.Second
-		if stale && !b.tsRefreshing {
-			b.tsRefreshing = true
-			go func() {
-				bgCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-				defer cancel()
-				b.probeTailscaleNow(bgCtx)
-			}()
-		}
-		b.mu.Unlock()
-		return s, i, d
-	}
-	b.mu.Unlock()
-	return b.probeTailscaleNow(ctx)
-}
-
 func (b *clipboardFabricBridge) probeTailscaleNow(ctx context.Context) (state, ip, detail string) {
-	defer func() {
-		b.mu.Lock()
-		b.tsRefreshing = false
-		b.mu.Unlock()
-	}()
 
 	bin, err := exec.LookPath("tailscale")
 	if err != nil && runtime.GOOS == "darwin" {
@@ -1152,32 +1118,7 @@ func (b *clipboardFabricBridge) cacheTailscale(state, ip, detail string) (string
 	return state, ip, detail
 }
 
-func (b *clipboardFabricBridge) detectWireGuard(ctx context.Context) (bin, iface, ip string) {
-	b.mu.Lock()
-	if !b.wgCacheAt.IsZero() {
-		bn, ifc, i := b.wgCacheBin, b.wgCacheIface, b.wgCacheIP
-		stale := time.Since(b.wgCacheAt) >= 60*time.Second
-		if stale && !b.wgRefreshing {
-			b.wgRefreshing = true
-			go func() {
-				bgCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				defer cancel()
-				b.probeWireGuardNow(bgCtx)
-			}()
-		}
-		b.mu.Unlock()
-		return bn, ifc, i
-	}
-	b.mu.Unlock()
-	return b.probeWireGuardNow(ctx)
-}
-
 func (b *clipboardFabricBridge) probeWireGuardNow(ctx context.Context) (bin, iface, ip string) {
-	defer func() {
-		b.mu.Lock()
-		b.wgRefreshing = false
-		b.mu.Unlock()
-	}()
 
 	foundBin := ""
 	for _, name := range []string{"wg", "wireguard-go"} {
@@ -1235,36 +1176,7 @@ func (b *clipboardFabricBridge) probeWireGuardNow(ctx context.Context) (bin, ifa
 	return foundBin, activeIface, activeIP
 }
 
-func (b *clipboardFabricBridge) detectSTUN(ctx context.Context) (publicIPv4 string, portPreserving bool) {
-	b.mu.Lock()
-	if !b.stunCacheAt.IsZero() {
-		ip, preserve := b.stunPublicIPv4, b.stunPortPreserve
-		ttl := 60 * time.Second
-		if ip == "" {
-			ttl = 10 * time.Second
-		}
-		stale := time.Since(b.stunCacheAt) >= ttl
-		if stale && !b.stunRefreshing {
-			b.stunRefreshing = true
-			go func() {
-				bgCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-				defer cancel()
-				b.probeSTUNNow(bgCtx)
-			}()
-		}
-		b.mu.Unlock()
-		return ip, preserve
-	}
-	b.mu.Unlock()
-	return b.probeSTUNNow(ctx)
-}
-
 func (b *clipboardFabricBridge) probeSTUNNow(ctx context.Context) (publicIPv4 string, portPreserving bool) {
-	defer func() {
-		b.mu.Lock()
-		b.stunRefreshing = false
-		b.mu.Unlock()
-	}()
 	localIP := netip.Addr{}
 	if b.fabric != nil && b.fabric.p2p != nil && b.fabric.p2p.local.Is4() && !b.fabric.p2p.local.IsLoopback() {
 		localIP = b.fabric.p2p.local

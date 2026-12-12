@@ -132,22 +132,39 @@ func (s *Service) EnsureDevice(ctx context.Context) (Device, error) {
 		}
 		deviceID = strings.TrimSpace(persisted)
 	}
+	device := s.localDevice(deviceID, nowMs)
+	if err := s.store.UpsertDevice(ctx, device); err != nil {
+		return Device{}, err
+	}
+	return device, nil
+}
+
+// LocalDevice reads the current identity without turning every metadata probe
+// into a SQLite writer. Startup and ingestion still persist the heartbeat.
+func (s *Service) LocalDevice(ctx context.Context) (Device, error) {
+	id, _, err := s.store.GetSetting(ctx, SettingDeviceID)
+	if err != nil {
+		return Device{}, err
+	}
+	if id = strings.TrimSpace(id); id == "" {
+		return s.EnsureDevice(ctx)
+	}
+	return s.localDevice(id, s.clock().UnixMilli()), nil
+}
+
+func (s *Service) localDevice(deviceID string, nowMs int64) Device {
 	name := "unknown"
 	if s.hostname != nil {
 		if h, hErr := s.hostname(); hErr == nil && strings.TrimSpace(h) != "" {
 			name = strings.TrimSpace(h)
 		}
 	}
-	device := Device{
+	return Device{
 		ID:           deviceID,
 		Name:         name,
 		Platform:     s.platform,
 		LastSeenAtMs: nowMs,
 	}
-	if err := s.store.UpsertDevice(ctx, device); err != nil {
-		return Device{}, err
-	}
-	return device, nil
 }
 
 type nearDuplicateImageStore interface {
@@ -920,6 +937,10 @@ func (s *Service) GetSettings(ctx context.Context) (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
+	return settingsFromValues(raw), nil
+}
+
+func settingsFromValues(raw map[string]string) Settings {
 	settings := DefaultSettings()
 	if v, ok := raw[SettingCaptureEnabled]; ok {
 		if parsed, parseErr := strconv.ParseBool(strings.TrimSpace(v)); parseErr == nil {
@@ -975,7 +996,7 @@ func (s *Service) GetSettings(ctx context.Context) (Settings, error) {
 	if rawProfiles, ok := raw[SettingTransportProfiles]; ok {
 		settings.TransportProfiles = decodeTransportProfiles(rawProfiles)
 	}
-	return settings, nil
+	return settings
 }
 
 func splitTransferEndpoints(raw string) []string {
@@ -1137,14 +1158,11 @@ func (s *Service) UpdateSettings(ctx context.Context, patch SettingsPatch) (Sett
 
 // Status returns the consolidated clipboard status view.
 func (s *Service) Status(ctx context.Context) (Status, error) {
-	device, err := s.EnsureDevice(ctx)
+	raw, err := s.store.GetAllSettings(ctx)
 	if err != nil {
 		return Status{}, err
 	}
-	settings, err := s.GetSettings(ctx)
-	if err != nil {
-		return Status{}, err
-	}
+	settings := settingsFromValues(raw)
 	total, pinned, err := s.store.CountItems(ctx)
 	if err != nil {
 		return Status{}, err
@@ -1153,13 +1171,14 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
+	device, devices, err := s.statusDevices(ctx, strings.TrimSpace(raw[SettingDeviceID]), devices)
+	if err != nil {
+		return Status{}, err
+	}
 
 	fingerprint := ""
-	if keyRaw, found, keyErr := s.store.GetSetting(ctx, SettingSyncKey); keyErr == nil && found && strings.TrimSpace(keyRaw) != "" {
-		if decoded, decErr := base64.StdEncoding.DecodeString(strings.TrimSpace(keyRaw)); decErr == nil && len(decoded) > 0 {
-			sum := sha256.Sum256(decoded)
-			fingerprint = hex.EncodeToString(sum[:8])
-		}
+	if decoded, decErr := base64.StdEncoding.DecodeString(strings.TrimSpace(raw[SettingSyncKey])); decErr == nil {
+		fingerprint = SyncKeyFingerprint(decoded)
 	}
 
 	captureStatus := CaptureStatus{

@@ -168,6 +168,10 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 		old := *r
 		previousUpdate := item.UpdatedAt
 		s.submitMu.Unlock()
+		sources, err := s.inspectDependencySources(ctx, item)
+		if err != nil {
+			return item, old, err
+		}
 		if in.autoLoopID != "" {
 			if err = s.verifyDeferredLoop(ctx, item, r, in.autoLoopID); err != nil {
 				return item, old, err
@@ -221,6 +225,9 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 		}
 		if e == nil {
 			e = s.ensureExecutionCapacity(ctx, item, settings)
+		}
+		if e == nil {
+			e = sources.verify(ctx, s, item)
 		}
 		if e != nil {
 			s.submitMu.Unlock()

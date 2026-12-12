@@ -43,6 +43,10 @@ func (service *Service) startExecution(ctx context.Context, dispatcher Dispatche
 	if err != nil {
 		return Requirement{}, err
 	}
+	sources, err := service.inspectDependencySources(ctx, checked.item)
+	if err != nil {
+		return Requirement{}, err
+	}
 	service.submitMu.Lock()
 	requirement, err := service.store.GetRequirement(ctx, id)
 	if err != nil {
@@ -96,6 +100,10 @@ func (service *Service) startExecution(ctx context.Context, dispatcher Dispatche
 		return Requirement{}, fmt.Errorf("%w: 请配置执行账号和模型", ErrInvalid)
 	}
 	if err := service.ensureExecutionCapacity(ctx, requirement, settings); err != nil {
+		service.submitMu.Unlock()
+		return Requirement{}, err
+	}
+	if err := sources.verify(ctx, service, requirement); err != nil {
 		service.submitMu.Unlock()
 		return Requirement{}, err
 	}

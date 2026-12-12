@@ -82,6 +82,7 @@ func (service *Service) AddIntervention(ctx context.Context, dispatcher Dispatch
 		CreatedAt: service.Now(), FromRevision: oldRevision, ToRevision: oldRevision, Author: "user",
 	}
 	current.ExecutionRevision = oldRevision + 1
+	current.PendingSourceLoop = ""
 	intervention.ToRevision = current.ExecutionRevision
 	if kind == "correct" || kind == "rework" {
 		intervention.PreviousSteps = append([]Step(nil), current.Steps...)

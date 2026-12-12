@@ -109,7 +109,8 @@ function reviewActionLabel(requirement: Requirement) {
 function dispatchBlock(requirement: Requirement, requirements: Requirement[]) {
   if (requirement.workspaceBlockedBy) return '等待工作区';
   if (requirement.stageAccountIssue) return '等待账号';
-  return unmetDependencies(requirement, requirements).length ? '等待前置需求' : '';
+  if (!unmetDependencies(requirement, requirements).length) return '';
+  return requirement.requirePublishedDependencies ? '等待前置源码' : '等待前置需求';
 }
 function hasRequirementSteps(requirement: Requirement): boolean {
   return (requirement.steps || []).some((step) => Boolean(step.text?.trim()));
@@ -149,6 +150,7 @@ function stepsDone(requirement: Requirement): number {
 }
 
 interface RequirementFormValues {
+  requirePublishedDependencies?: boolean;
   title: string; description?: string; status?: RequirementStatus; priority?: number;
   workspacePath?: string; mode?: RequirementMode; parallel?: boolean; steps?: Array<{ text?: string }>; dependsOn?: string[];
   workflow?: RequirementWorkflow | null;
@@ -199,6 +201,7 @@ export default function RequirementsBoard() {
   const linkedId = useRef(typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('requirement'));
   const detailRef = useRef<string>('');
   const editorWorkspacePath = Form.useWatch('workspacePath', form);
+  const editorDependencies = Form.useWatch('dependsOn', form);
   const editorWorkflow = Form.useWatch('workflow', form);
   const schedulerProvider = Form.useWatch('provider', schedulerForm);
   const schedulerModel = Form.useWatch('model', schedulerForm);
@@ -580,6 +583,7 @@ export default function RequirementsBoard() {
       title: requirement.title, description: requirement.description, status: requirement.status,
       priority: requirement.priority, workspacePath: requirement.workspacePath || undefined,
       mode: requirement.mode, parallel: requirement.parallel, dependsOn: requirement.dependsOn || [], workflow: requirement.workflow || null,
+      requirePublishedDependencies: Boolean(requirement.requirePublishedDependencies),
       steps: requirement.steps?.map((step) => ({ text: step.text })) || []
     });
     setEditorOpen(true);
@@ -596,12 +600,15 @@ export default function RequirementsBoard() {
         message.warning('进入排期前必须在 Work 中选择工作区'); return;
       }
       const workspace = selectedWorkWorkspace(values.workspacePath);
+      const sourceGate = values.requirePublishedDependencies || editing?.requirePublishedDependencies
+        ? { requirePublishedDependencies: Boolean(values.requirePublishedDependencies) } : {};
       const steps: RequirementStep[] = (values.steps || []).map((step) => String(step?.text || '').trim()).filter(Boolean).map((text, index) => {
         const existing = editing?.steps?.[index];
         return existing?.text === text ? { ...existing } : { text, status: 'pending' as const };
       });
       if (editing) {
         const updated = await requirementsAPI.update(editing.id, {
+          ...sourceGate,
           title: values.title, description: values.description || '', priority: values.priority ?? 1,
           workspacePath: workspace?.path || '', workspaceLabel: workspace?.label || '', workspaceKind: workspace?.kind || '',
           mode: values.mode || 'plan', parallel: Boolean(values.parallel), steps, dependsOn: values.dependsOn || [], workflow: values.workflow || null
@@ -609,6 +616,7 @@ export default function RequirementsBoard() {
         setDetail(updated); message.success('需求已更新');
       } else {
         await requirementsAPI.create({
+          ...sourceGate,
           title: values.title, description: values.description || '', status: values.status || 'idea', priority: values.priority ?? 1,
           workspacePath: workspace?.path || '', workspaceLabel: workspace?.label || '', workspaceKind: workspace?.kind || '',
           mode: values.mode || 'plan', parallel: Boolean(values.parallel), steps, dependsOn: values.dependsOn || [], workflow: values.workflow || null
@@ -1172,6 +1180,12 @@ export default function RequirementsBoard() {
           <Form.Item name="dependsOn" label="前置需求" extra="只列出当前工作区的需求；前置需求必须经过 Review 并保存验收快照，后续任务才会执行。">
             <Select mode="multiple" allowClear showSearch optionFilterProp="label" options={dependencyOptions} disabled={!editorWorkspacePath} placeholder={editorWorkspacePath ? '选择必须先完成的需求' : '先选择工作区'} />
           </Form.Item>
+          {snapshot?.supportsPublishedDependencies ? <Form.Item name="requirePublishedDependencies" label="要求前置源码分支" valuePropName="checked"
+            dependencies={['dependsOn']} rules={[{ validator: async (_, enabled) => {
+              if (enabled && !form.getFieldValue('dependsOn')?.length) throw new Error('请先选择前置需求，或关闭源码分支要求');
+            } }]} extra="用于构建和发行。所有直接前置需求还须提交源码分支，启动前将核对 Git 回执。">
+            <Switch disabled={!editorDependencies?.length && !form.getFieldValue('requirePublishedDependencies')} />
+          </Form.Item> : null}
           <Form.Item label={editorWorkflow ? '验收步骤（排期前至少一条）' : '步骤（可留空，由 AI 拆解）'} extra={editorWorkflow ? '想法阶段可暂留空。进入排期或执行前须填写明确验收步骤；Plan 为既定验收要求制定实施方案，步骤完成状态由实际执行证据更新。' : undefined}>
             <Form.List name="steps" rules={[{ validator: async (_rule, values) => {
               if (form.getFieldValue('workflow') && form.getFieldValue('status') === 'ready'

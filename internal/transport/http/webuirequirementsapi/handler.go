@@ -469,6 +469,8 @@ func (handler *Handler) readSnapshot(ctx context.Context) (map[string]any, error
 		status = handler.Scheduler.Status()
 	}
 	return map[string]any{
+		"supportsPublishedDependencies": true,
+
 		"requirements": snapshot.Requirements,
 		"settings":     snapshot.Settings,
 		"scheduler":    status,

@@ -13,7 +13,7 @@ interface Props {
 
 function publicationError(error: unknown): string {
   const apiError = error as { response?: { data?: { error?: string; message?: string } } };
-  return apiError?.response?.data?.error || apiError?.response?.data?.message || (error instanceof Error ? error.message : '无法确认源码分支交付结果');
+  return apiError?.response?.data?.message || apiError?.response?.data?.error || (error instanceof Error ? error.message : '无法确认源码分支交付结果');
 }
 
 export default function RequirementSourcePublication({ requirement, onCancel, onPublished }: Props) {

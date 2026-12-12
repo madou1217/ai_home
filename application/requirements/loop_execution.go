@@ -147,9 +147,15 @@ func (service *Service) SettleLoopTurn(ctx context.Context, id, sessionID, turnI
 		}
 		if shouldContinue {
 			eventID = continuationID
-			item.LoopCount++
-			if item.Workflow == nil {
-				item.ExecutionRevision++
+			if item.Workflow == nil && item.RequirePublishedDeps {
+				// Keep the current revision while the subscription closes and the
+				// Git gate is checked. A failed check can be retried manually.
+				item.PendingSourceLoop = loopCompletionID(item)
+			} else {
+				item.LoopCount++
+				if item.Workflow == nil {
+					item.ExecutionRevision++
+				}
 			}
 			item.CurrentAction = "正在准备原会话的下一轮"
 		}
@@ -163,10 +169,14 @@ func (service *Service) SettleLoopTurn(ctx context.Context, id, sessionID, turnI
 		stageID = run.ID
 		switch {
 		case shouldContinue:
-			if issue := service.checkStageAccount(ctx, run.Requested); issue != nil {
+			if issue := service.checkStageAccount(ctx, run.Requested); issue != nil || item.RequirePublishedDeps {
 				// Keep the original decision and repetition fence. No new command,
 				// session or stage attempt exists until the guarded resume succeeds.
-				note = "已确认续跑，等待固定账号恢复：" + issue.Error()
+				// Source inspection requires Git outside this settlement transaction.
+				note = "已确认续跑，等待调度器重新核对前置源码分支"
+				if issue != nil {
+					note = "已确认续跑，等待固定账号恢复：" + issue.Error()
+				}
 				run.Status, run.DeferredLoopID, run.UpdatedAt = "paused", continuationID, now
 				item.ActiveStageStatus, item.ProgressNote = run.Status, note
 				item.CurrentAction = "等待调度器核对自动续跑条件"
@@ -201,7 +211,10 @@ func (service *Service) ResumeSettledLoop(ctx context.Context, dispatcher Dispat
 	unlock := service.lockExecution(id)
 	defer unlock()
 	item, err := service.store.GetRequirement(ctx, id)
-	if err != nil || item.Status != StatusPaused || item.ExecutionRevision != revision || item.SessionID != sessionID || item.TurnID != turnID {
+	if err != nil || item.Workflow != nil || item.Status != StatusPaused || item.ExecutionRevision != revision || item.SessionID != sessionID || item.TurnID != turnID {
+		return
+	}
+	if item.RequirePublishedDeps && item.PendingSourceLoop != loopCompletionID(item) {
 		return
 	}
 	if _, err := service.resumeExecution(ctx, dispatcher, id); err != nil {

@@ -1,17 +1,22 @@
 import { Tag } from 'antd';
 import type { Requirement, SourcePublication } from './requirements-api';
-import { hasReviewedSubmission } from './requirement-dependencies';
+import { hasReviewedSubmission } from './requirement-review-status';
 import styles from './requirement-execution.module.css';
 
 export const SOURCE_PUBLICATION_SCOPE = '为此已审版本新建独立源码分支，当前分支与工作区保持原样。远程推送与部署由后续发布步骤完成。';
 
 export function canPublishSource(requirement?: Requirement | null): boolean {
-  return Boolean(requirement?.status === 'done' && hasReviewedSubmission(requirement));
+  return Boolean(requirement && hasReviewedSubmission(requirement));
 }
 
 export function publicationMatches(requirement: Requirement, publication?: SourcePublication | null): boolean {
-  return Boolean(publication && publication.sourceRef && publication.sourceCommit && publication.sourceTree
-    && publication.candidateSha === requirement.commitSha && publication.revision === (requirement.executionRevision || 1));
+  const snapshot = requirement.reviewSnapshot;
+  return Boolean(publication && publication.sourceRef?.startsWith('refs/heads/') && publication.sourceTree
+    && publication.receiptRef?.startsWith('refs/aih/publications/') && publication.operationId
+    && requirement.submittedAt > 0 && snapshot && snapshot.treeSha === publication.sourceTree
+    && snapshot.commitSha === requirement.commitSha && snapshot.revision === publication.revision
+    && publication.sourceCommit === requirement.commitSha && publication.candidateSha === requirement.commitSha
+    && publication.revision === requirement.executionRevision);
 }
 
 export function hasPublishedSource(requirement: Requirement): boolean {

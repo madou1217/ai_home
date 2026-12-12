@@ -151,7 +151,7 @@ export default function RequirementStageControls({ requirement, run, onChanged, 
       {canReplan ? <Button size="small" icon={<ReloadOutlined />} disabled={Boolean(busy)} onClick={() => openDialog('replan')}>纠偏并重新规划</Button> : null}
       {canCancel ? <Button size="small" danger icon={<StopOutlined />} loading={busy === 'cancel'} disabled={Boolean(busy)} onClick={() => void control('cancel')}>取消此阶段</Button> : null}
     </Space>
-    {canPause ? <p className={styles.muted}>{deferred ? '此轮已确认继续。账号恢复后，调度器将复核原会话和工作区，再自动续跑。可改为手动暂停。' : '先暂停，可补充约束后继续原阶段；需要改变实施方向时，可选择保留正确步骤的范围再纠偏。'}</p> : null}
+    {canPause ? <p className={styles.muted}>{deferred ? `此轮已确认继续。调度器将复核账号、原会话、工作区${requirement.requirePublishedDependencies ? '和前置源码分支' : ''}，再自动续跑。可改为手动暂停。` : '先暂停，可补充约束后继续原阶段；需要改变实施方向时，可选择保留正确步骤的范围再纠偏。'}</p> : null}
     {run.status === 'cancelled' ? <p className={styles.muted}>已取消的运行不会继续；重新规划会创建新的修订与运行记录。</p> : null}
     {failure && !dialogTarget ? <div role="alert" className={styles.error}>{failure}<Button type="link" size="small" onClick={() => void onRefresh()}>刷新阶段记录</Button></div> : null}
     <Modal open={Boolean(dialogTarget)} title={(isReplan ? '保留正确结果并纠偏 · ' : isRetry ? '重试此审查 · ' : '继续原阶段 · ') + STAGE_NAME[dialogTarget?.stage || run.stage]}

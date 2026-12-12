@@ -146,8 +146,7 @@ func (service *Service) CreateRequirement(ctx context.Context, requirement Requi
 			return Requirement{}, fmt.Errorf("%w: 需求 ID 已存在", ErrConflict)
 		}
 	}
-	requirement.DependsOn = normalizeDependencies(requirement.DependsOn)
-	if err := service.validateDependencies(ctx, requirement); err != nil {
+	if err := service.prepareDependencies(ctx, &requirement); err != nil {
 		return Requirement{}, err
 	}
 	if err := validateWorkflow(requirement.Workflow, requirement.WorkspaceKind); err != nil {
@@ -158,7 +157,7 @@ func (service *Service) CreateRequirement(ctx context.Context, requirement Requi
 		ID:       requirement.ID, Title: requirement.Title, Description: requirement.Description, Status: requirement.Status,
 		Priority: requirement.Priority, Mode: requirement.Mode, Parallel: requirement.Parallel, Source: requirement.Source,
 		WorkspacePath: requirement.WorkspacePath, WorkspaceLabel: requirement.WorkspaceLabel, WorkspaceKind: requirement.WorkspaceKind,
-		DependsOn: requirement.DependsOn, Steps: requirement.Steps,
+		DependsOn: requirement.DependsOn, RequirePublishedDeps: requirement.RequirePublishedDeps, Steps: requirement.Steps,
 	}
 	requirement.Position = maxPosition + 1
 	requirement.Steps = normalizeSteps(requirement.Steps)
@@ -228,9 +227,17 @@ func (service *Service) UpdateRequirement(ctx context.Context, id string, patch 
 	if current.IsActive() && patch.Status != nil && *patch.Status != current.Status {
 		return Requirement{}, fmt.Errorf("%w: 执行状态请使用暂停、继续或取消操作", ErrConflict)
 	}
-	if patch.DependsOn != nil {
-		next.DependsOn = normalizeDependencies(*patch.DependsOn)
-		if err := service.validateDependencies(ctx, next); err != nil {
+	if patch.DependsOn != nil || patch.RequirePublishedDeps != nil {
+		if current.ActiveStageRunID != "" || current.SessionID != "" || current.StartedAt != 0 || current.AssignedAt != 0 || current.IsActive() || current.Status == StatusArchived || current.Status == StatusDone {
+			return Requirement{}, fmt.Errorf("%w: 执行后不能更换前置依赖或源码交付要求", ErrConflict)
+		}
+		if patch.DependsOn != nil {
+			next.DependsOn = *patch.DependsOn
+		}
+		if patch.RequirePublishedDeps != nil {
+			next.RequirePublishedDeps = *patch.RequirePublishedDeps
+		}
+		if err := service.prepareDependencies(ctx, &next); err != nil {
 			return Requirement{}, err
 		}
 	}
@@ -368,8 +375,12 @@ func (service *Service) UpdateRequirement(ctx context.Context, id string, patch 
 	if patch.Steps != nil {
 		eventMessage = fmt.Sprintf("执行计划更新，共 %d 个待执行步骤", len(next.Steps))
 	}
-	if patch.DependsOn != nil {
-		eventMessage = fmt.Sprintf("前置依赖更新，共 %d 项；提交通过后才能执行", len(next.DependsOn))
+	if patch.DependsOn != nil || patch.RequirePublishedDeps != nil {
+		gate := "验收并保存快照"
+		if next.RequirePublishedDeps {
+			gate = "验收并提交源码分支"
+		}
+		eventMessage = fmt.Sprintf("前置依赖更新，共 %d 项；%s后才能执行", len(next.DependsOn), gate)
 	}
 	if current.Status != next.Status {
 		switch next.Status {

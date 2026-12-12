@@ -24,6 +24,10 @@ func (s *Service) startNextStage(ctx context.Context, item Requirement, path, ki
 	if stage == "" {
 		return Requirement{}, fmt.Errorf("%w: 当前阶段不能重新领取", ErrConflict)
 	}
+	sources, err := s.inspectDependencySources(ctx, item)
+	if err != nil {
+		return Requirement{}, err
+	}
 	if stage != "do" {
 		if err := s.checkStageAccount(ctx, item.Workflow.spec(stage)); err != nil {
 			return Requirement{}, err
@@ -38,7 +42,6 @@ func (s *Service) startNextStage(ctx context.Context, item Requirement, path, ki
 		}
 	}
 	var baseline workspaceStartCheck
-	var err error
 	claimNote := "已领取，准备建立本地原生会话"
 	if stage != "review" {
 		if previous != nil && parentSHA != "" {
@@ -111,6 +114,9 @@ func (s *Service) startNextStage(ctx context.Context, item Requirement, path, ki
 		settings, err = s.store.GetSchedulerSettings(ctx)
 		if err == nil {
 			err = s.ensureExecutionCapacity(ctx, current, settings)
+		}
+		if err == nil {
+			err = sources.verify(ctx, s, current)
 		}
 	}
 	if err != nil {
@@ -225,6 +231,15 @@ func (s *Service) stagePrompt(ctx context.Context, item Requirement, run StageRu
 			}
 		}
 	case "review":
+		if item.RequirePublishedDeps {
+			for _, id := range item.DependsOn {
+				dependency, err := s.store.GetRequirement(ctx, id)
+				if err != nil {
+					return "", err
+				}
+				b.WriteString(sourceHandoff(dependency))
+			}
+		}
 		c := item.ReviewSnapshot
 		fmt.Fprintf(&b, "独立只读审核。候选 %s，比较基线 %s。用 git show / git diff 检查固定提交和验证证据，以实际代码变更判定是否满足每项验收。最终只输出 JSON 对象 {\"candidateSha\":\"%s\",\"verdict\":\"approve 或 changes_requested\",\"summary\":\"逐项证据、问题和风险\"}。\n", c.CommitSHA, c.BaseSHA, c.CommitSHA)
 		for _, st := range item.Steps {

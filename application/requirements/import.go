@@ -22,6 +22,8 @@ type ImportInput struct {
 
 // ImportItem 是解析后的中间条目。
 type ImportItem struct {
+	RequirePublishedDeps bool
+
 	Title          string
 	Description    string
 	Priority       int
@@ -98,6 +100,8 @@ func (service *Service) Import(ctx context.Context, input ImportInput) ([]Requir
 			Parallel:       item.Parallel,
 			DependsOn:      item.DependsOn,
 			Source:         format,
+
+			RequirePublishedDeps: item.RequirePublishedDeps,
 		})
 		if createErr != nil {
 			return created, fmt.Errorf("导入 %q 失败: %w", item.Title, createErr)
@@ -114,8 +118,17 @@ func ParseImport(format, content string) ([]ImportItem, string, error) {
 	if content == "" {
 		return nil, "", fmt.Errorf("%w: 导入内容为空", ErrInvalid)
 	}
-	if format == "" || format == "auto" {
+	auto := format == "" || format == "auto"
+	if auto {
 		format = detectImportFormat(content)
+	}
+	// Vendor parsers discard fields they don't recognize. Never lose a
+	// source gate to automatic detection (notably Todoist child_order).
+	if (format == "todoist" || format == "trello") && containsSourceGate(content) {
+		if !auto || format == "trello" {
+			return nil, "", fmt.Errorf("%w: 源码分支依赖须使用通用 JSON 需求格式", ErrInvalid)
+		}
+		format = "json"
 	}
 	switch format {
 	case "todoist":
@@ -134,6 +147,19 @@ func ParseImport(format, content string) ([]ImportItem, string, error) {
 		return items, format, err
 	default:
 		return nil, "", fmt.Errorf("%w: 不支持的导入格式 %q", ErrInvalid, format)
+	}
+}
+
+func containsSourceGate(content string) bool {
+	decoder := json.NewDecoder(strings.NewReader(content))
+	for {
+		token, err := decoder.Token()
+		if err != nil {
+			return false
+		}
+		if token == "requirePublishedDependencies" {
+			return true
+		}
 	}
 }
 
@@ -338,6 +364,9 @@ func parseGenericJSON(content string) ([]ImportItem, error) {
 			nested, hasNested = single["requirements"].([]any)
 		}
 		if hasNested {
+			if _, exists := single["requirePublishedDependencies"]; exists {
+				return nil, fmt.Errorf("%w: 源码分支要求必须逐条设置", ErrInvalid)
+			}
 			for _, entry := range nested {
 				if object, ok := entry.(map[string]any); ok {
 					raw = append(raw, object)
@@ -364,11 +393,21 @@ func parseGenericJSON(content string) ([]ImportItem, error) {
 		}
 		item.Mode = firstString(object, "mode")
 		item.Parallel, _ = object["parallel"].(bool)
-		if dependencies, ok := object["dependsOn"].([]any); ok {
-			for _, dependency := range dependencies {
-				if id, ok := dependency.(string); ok && strings.TrimSpace(id) != "" {
-					item.DependsOn = append(item.DependsOn, strings.TrimSpace(id))
-				}
+		if value, present := object["requirePublishedDependencies"]; present {
+			var ok bool
+			if item.RequirePublishedDeps, ok = value.(bool); !ok {
+				return nil, fmt.Errorf("%w: requirePublishedDependencies 必须为布尔值", ErrInvalid)
+			}
+		}
+		dependencies, _ := object["dependsOn"].([]any)
+		if item.RequirePublishedDeps && len(dependencies) == 0 {
+			return nil, fmt.Errorf("%w: 要求源码分支时必须提供非空 dependsOn 数组", ErrInvalid)
+		}
+		for _, dependency := range dependencies {
+			if id, ok := dependency.(string); ok && strings.TrimSpace(id) != "" {
+				item.DependsOn = append(item.DependsOn, strings.TrimSpace(id))
+			} else if item.RequirePublishedDeps {
+				return nil, fmt.Errorf("%w: 前置源码需求 ID 必须为非空字符串", ErrInvalid)
 			}
 		}
 		if value, ok := object["priority"]; ok {

@@ -123,11 +123,16 @@ func (scheduler *Scheduler) RunOnce(ctx context.Context) (summary requirements.D
 	defer func() {
 		scheduler.mu.Lock()
 		scheduler.lastRun = requirements.NowMillis(scheduler.clock)
-		scheduler.lastError = ""
+		previous := scheduler.lastError
+		scheduler.lastError = summary.LastError
 		if err != nil {
 			scheduler.lastError = err.Error()
 		}
+		changed := previous != scheduler.lastError
 		scheduler.mu.Unlock()
+		if changed {
+			scheduler.service.Notify()
+		}
 	}()
 
 	settings, settingsErr := scheduler.service.Settings(ctx)
@@ -226,7 +231,7 @@ func (scheduler *Scheduler) RunOnce(ctx context.Context) (summary requirements.D
 			}
 			dispatched, dispatchErr := scheduler.service.Dispatch(ctx, scheduler.dispatcher, item.ID, item.WorkspacePath, item.WorkspaceLabel, item.WorkspaceKind)
 			if dispatchErr != nil {
-				if errors.Is(dispatchErr, requirements.ErrConflict) {
+				if errors.Is(dispatchErr, requirements.ErrConflict) && !errors.Is(dispatchErr, requirements.ErrDependencySource) {
 					summary.Skipped++
 					continue
 				}

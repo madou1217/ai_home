@@ -30,6 +30,9 @@ type requirementWorkflow struct {
 	ReviewedCommitMode  string                          `json:"reviewedCommitMode,omitempty"`
 	ReviewSnapshot      *requirements.ReviewSnapshot    `json:"reviewSnapshot,omitempty"`
 	Publication         *requirements.SourcePublication `json:"publication,omitempty"`
+
+	RequirePublishedDeps bool   `json:"requirePublishedDependencies,omitempty"`
+	PendingSourceLoop    string `json:"pendingSourceLoop,omitempty"`
 }
 
 func encodeRequirementWorkflow(requirement requirements.Requirement) ([]byte, error) {
@@ -49,6 +52,9 @@ func encodeRequirementWorkflow(requirement requirements.Requirement) ([]byte, er
 		ReviewedCommitMode:  requirement.ReviewedCommitMode,
 		ReviewSnapshot:      requirement.ReviewSnapshot,
 		Publication:         requirement.Publication,
+
+		RequirePublishedDeps: requirement.RequirePublishedDeps,
+		PendingSourceLoop:    requirement.PendingSourceLoop,
 	})
 }
 
@@ -72,6 +78,8 @@ func decodeRequirementWorkflow(raw string, requirement *requirements.Requirement
 	requirement.ExecutionRevision = workflow.ExecutionRevision
 	requirement.Interventions = workflow.Interventions
 	requirement.DependsOn = workflow.DependsOn
+	requirement.RequirePublishedDeps = workflow.RequirePublishedDeps
+	requirement.PendingSourceLoop = workflow.PendingSourceLoop
 	requirement.AssignedServiceTier = workflow.AssignedServiceTier
 	requirement.ReviewSummary = workflow.ReviewSummary
 	requirement.ReviewedAt = workflow.ReviewedAt

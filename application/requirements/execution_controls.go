@@ -41,6 +41,7 @@ func (service *Service) pauseExecution(ctx context.Context, dispatcher Dispatche
 		return Requirement{}, fmt.Errorf("%w: 当前没有可暂停的执行会话", ErrConflict)
 	}
 	previous := current
+	current.PendingSourceLoop = ""
 	current.Status, current.ProgressNote = StatusPaused, "正在中断本轮执行，保留已完成步骤"
 	current.CurrentAction, current.UpdatedAt = "正在暂停", service.Now()
 	if err := service.store.SaveRequirement(ctx, current); err != nil {
@@ -115,19 +116,40 @@ func (service *Service) resumeExecution(ctx context.Context, dispatcher Dispatch
 	if !ok {
 		return Requirement{}, fmt.Errorf("%w: 当前执行器不支持继续", ErrUnavailable)
 	}
+	sources, err := service.inspectDependencySources(ctx, current)
+	if err != nil {
+		return Requirement{}, err
+	}
+	before := current
 	service.submitMu.Lock()
 	current, err = service.store.GetRequirement(ctx, id)
 	if err != nil {
 		service.submitMu.Unlock()
 		return Requirement{}, err
 	}
+	if current.Status != StatusPaused || current.SessionID != before.SessionID || current.TurnID != before.TurnID || current.ExecutionRevision != before.ExecutionRevision || current.PendingSourceLoop != before.PendingSourceLoop {
+		service.submitMu.Unlock()
+		return Requirement{}, fmt.Errorf("%w: 待继续的会话或修订已变化", ErrConflict)
+	}
 	settings, err := service.store.GetSchedulerSettings(ctx)
 	if err == nil {
 		err = service.ensureExecutionCapacity(ctx, current, settings)
 	}
+	if err == nil {
+		err = sources.verify(ctx, service, current)
+	}
 	if err != nil {
 		service.submitMu.Unlock()
 		return Requirement{}, err
+	}
+	if current.PendingSourceLoop != "" {
+		if !current.RequirePublishedDeps || current.Mode != ModeLoop || current.PendingSourceLoop != loopCompletionID(current) {
+			service.submitMu.Unlock()
+			return Requirement{}, fmt.Errorf("%w: 待续跑的原循环已变化", ErrConflict)
+		}
+		current.PendingSourceLoop = ""
+		current.LoopCount++
+		current.ExecutionRevision++
 	}
 	prompt, err := service.buildExecutionPrompt(ctx, current)
 	if err != nil {

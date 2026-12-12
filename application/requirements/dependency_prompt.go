@@ -40,8 +40,8 @@ func (service *Service) buildExecutionPrompt(ctx context.Context, item Requireme
 // notes would otherwise consume the whole handoff.
 func dependencyHandoff(dependency Requirement) string {
 	const limit = 6000
-	header := fmt.Sprintf("\n前置需求 ID：%s\n已验收提交：%s\n标题：%s\n工作区：%s\n",
-		dependency.ID, dependency.ReviewedCommitSHA, dependency.Title, dependency.WorkspacePath)
+	header := fmt.Sprintf("\n前置需求 ID：%s\n已验收提交：%s\n%s标题：%s\n工作区：%s\n",
+		dependency.ID, dependency.ReviewedCommitSHA, sourceHandoff(dependency), dependency.Title, dependency.WorkspacePath)
 	lines := []string{"审核结论：" + dependency.ReviewSummary}
 	for index, step := range dependency.Steps {
 		lines = append(lines, fmt.Sprintf("步骤 %d 产出：%s", index+1, step.OutputSummary))

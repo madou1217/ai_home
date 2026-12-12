@@ -135,6 +135,7 @@ export interface Requirement {
   executionRevision?: number;
   interventions?: RequirementIntervention[];
   dependsOn?: string[];
+  requirePublishedDependencies?: boolean;
   workflow?: RequirementWorkflow | null;
   activeStageRunId?: string;
   activeStage?: RequirementStage;
@@ -182,6 +183,7 @@ export interface ServerProfileView {
 }
 
 export interface RequirementSnapshot {
+  supportsPublishedDependencies?: boolean;
   requirements: Requirement[];
   settings: RequirementSchedulerSettings;
   scheduler: RequirementSchedulerStatus;
@@ -206,6 +208,7 @@ export interface RequirementEvent {
 }
 
 export interface RequirementInput {
+  requirePublishedDependencies?: boolean;
   title: string;
   description?: string;
   status?: RequirementStatus;
@@ -221,6 +224,7 @@ export interface RequirementInput {
 }
 
 export interface RequirementPatch {
+  requirePublishedDependencies?: boolean;
   title?: string;
   description?: string;
   status?: RequirementStatus;
@@ -264,6 +268,7 @@ const BASE = '/webui/requirements';
 function snapshotFrom(payload: any): RequirementSnapshot {
   const data = payload?.snapshot || payload || {};
   return {
+    supportsPublishedDependencies: data.supportsPublishedDependencies === true,
     requirements: Array.isArray(data.requirements) ? data.requirements : [],
 		settings: data.settings || { enabled: true, serverProfileId: '', serverLabel: '', provider: '', model: '', accountRef: '', reasoningEffort: '', maxParallel: 2, updatedAt: 0 },
 		scheduler: data.scheduler || { enabled: true, serverProfileId: '', serverLabel: '', provider: '', model: '', accountRef: '', reasoningEffort: '', maxParallel: 2, running: 0, queued: 0, ready: 0, lastRun: 0, lastError: '' },

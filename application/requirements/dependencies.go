@@ -18,12 +18,25 @@ func (service *Service) DependencyBlockers(ctx context.Context, item Requirement
 		}
 		if (dependency.Status != StatusDone && dependency.Status != StatusArchived) || dependency.CommitSHA == "" || dependency.ReviewedCommitSHA != dependency.CommitSHA || dependency.ReviewedAt == 0 || dependency.ReviewedRevision != dependency.ExecutionRevision {
 			blockers = append(blockers, dependency.Title+"（"+dependency.Status+"，尚未验收提交）")
+		} else if item.RequirePublishedDeps && !hasSourceReceipt(dependency) {
+			blockers = append(blockers, dependency.Title+"（等待当前验收版本的源码分支回执）")
 		}
 	}
 	return blockers, nil
 }
 
-func (service *Service) validateDependencies(ctx context.Context, item Requirement) error {
+func (service *Service) prepareDependencies(ctx context.Context, item *Requirement) error {
+	if item.RequirePublishedDeps {
+		if len(item.DependsOn) == 0 {
+			return fmt.Errorf("%w: 要求源码分支时至少选择一项前置需求", ErrInvalid)
+		}
+		for _, id := range item.DependsOn {
+			if strings.TrimSpace(id) == "" {
+				return fmt.Errorf("%w: 前置源码需求 ID 不能为空", ErrInvalid)
+			}
+		}
+	}
+	item.DependsOn = normalizeDependencies(item.DependsOn)
 	seen := map[string]bool{item.ID: true}
 	var visit func(string, map[string]bool) error
 	visit = func(id string, stack map[string]bool) error {
@@ -44,9 +57,6 @@ func (service *Service) validateDependencies(ctx context.Context, item Requireme
 		return nil
 	}
 	for _, id := range item.DependsOn {
-		if strings.TrimSpace(id) == "" {
-			return fmt.Errorf("%w: 依赖 ID 不能为空", ErrInvalid)
-		}
 		if err := visit(id, seen); err != nil {
 			return err
 		}

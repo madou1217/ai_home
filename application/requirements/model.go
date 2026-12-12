@@ -216,6 +216,8 @@ type Requirement struct {
 	ExecutionRevision       int                `json:"executionRevision"`
 	Interventions           []Intervention     `json:"interventions,omitempty"`
 	DependsOn               []string           `json:"dependsOn,omitempty"`
+	RequirePublishedDeps    bool               `json:"requirePublishedDependencies,omitempty"`
+	PendingSourceLoop       string             `json:"-"`
 	RefinedAt               int64              `json:"refinedAt"`
 	Progress                int                `json:"progress"`
 	ProgressNote            string             `json:"progressNote"`
@@ -316,6 +318,8 @@ type Event struct {
 
 // RequirementPatch 是局部更新；nil 表示不修改。
 type RequirementPatch struct {
+	RequirePublishedDeps *bool `json:"requirePublishedDependencies,omitempty"`
+
 	Workflow       json.RawMessage `json:"workflow,omitempty"`
 	Title          *string         `json:"title,omitempty"`
 	Description    *string         `json:"description,omitempty"`

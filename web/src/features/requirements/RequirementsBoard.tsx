@@ -777,7 +777,8 @@ export default function RequirementsBoard() {
       const values = await importForm.validateFields();
       const workspace = selectedWorkWorkspace(values.workspacePath);
       const result = await requirementsAPI.import({ format: values.format, content: values.content, workspacePath: workspace?.path, workspaceLabel: workspace?.label, workspaceKind: workspace?.kind });
-      message.success(`已导入 ${result.count} 条需求；来源完成标记需重新验收`);
+      const staged = result.requirements.filter((item) => item.workflow && item.status === 'idea').length;
+      message.success(`已导入 ${result.count} 条需求；${staged ? `${staged} 条阶段需求待确认，请核对账号、指令和工作区后排期` : '来源完成标记需重新验收'}`);
       setImportOpen(false); importForm.resetFields(); await refresh({ silent: true });
     } catch (submitError) { if (submitError instanceof Error) message.error(submitError.message); }
   }

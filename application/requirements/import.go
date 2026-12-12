@@ -23,6 +23,7 @@ type ImportInput struct {
 // ImportItem 是解析后的中间条目。
 type ImportItem struct {
 	RequirePublishedDeps bool
+	Workflow             *WorkflowConfig
 
 	Title          string
 	Description    string
@@ -77,6 +78,10 @@ func (service *Service) Import(ctx context.Context, input ImportInput) ([]Requir
 		switch {
 		case item.Done:
 			description = strings.TrimSpace(description + "\n\n来源完成标记：此条目在导入来源中标记为完成；尚未经本系统执行、Review 与提交验收。")
+		case item.Workflow != nil:
+			// Imported developer instructions and account choices are not a
+			// scheduling authorization, even for a previously ready task.
+			status = StatusIdea
 		case item.Status == StatusIdea:
 			status = StatusIdea
 		case item.Status == StatusReady:
@@ -102,6 +107,7 @@ func (service *Service) Import(ctx context.Context, input ImportInput) ([]Requir
 			Source:         format,
 
 			RequirePublishedDeps: item.RequirePublishedDeps,
+			Workflow:             item.Workflow,
 		})
 		if createErr != nil {
 			return created, fmt.Errorf("导入 %q 失败: %w", item.Title, createErr)
@@ -122,11 +128,11 @@ func ParseImport(format, content string) ([]ImportItem, string, error) {
 	if auto {
 		format = detectImportFormat(content)
 	}
-	// Vendor parsers discard fields they don't recognize. Never lose a
-	// source gate to automatic detection (notably Todoist child_order).
-	if (format == "todoist" || format == "trello") && containsSourceGate(content) {
+	// Vendor parsers discard fields they don't recognize. Never silently
+	// downgrade workflow instructions or publication gates to plain tasks.
+	if (format == "todoist" || format == "trello") && containsExecutionConfig(content) {
 		if !auto || format == "trello" {
-			return nil, "", fmt.Errorf("%w: 源码分支依赖须使用通用 JSON 需求格式", ErrInvalid)
+			return nil, "", fmt.Errorf("%w: 阶段配置或源码分支依赖须使用通用 JSON 需求格式", ErrInvalid)
 		}
 		format = "json"
 	}
@@ -147,19 +153,6 @@ func ParseImport(format, content string) ([]ImportItem, string, error) {
 		return items, format, err
 	default:
 		return nil, "", fmt.Errorf("%w: 不支持的导入格式 %q", ErrInvalid, format)
-	}
-}
-
-func containsSourceGate(content string) bool {
-	decoder := json.NewDecoder(strings.NewReader(content))
-	for {
-		token, err := decoder.Token()
-		if err != nil {
-			return false
-		}
-		if token == "requirePublishedDependencies" {
-			return true
-		}
 	}
 }
 
@@ -364,8 +357,8 @@ func parseGenericJSON(content string) ([]ImportItem, error) {
 			nested, hasNested = single["requirements"].([]any)
 		}
 		if hasNested {
-			if _, exists := single["requirePublishedDependencies"]; exists {
-				return nil, fmt.Errorf("%w: 源码分支要求必须逐条设置", ErrInvalid)
+			if hasExecutionConfig(single) {
+				return nil, fmt.Errorf("%w: 阶段配置或源码分支要求必须逐条设置", ErrInvalid)
 			}
 			for _, entry := range nested {
 				if object, ok := entry.(map[string]any); ok {
@@ -378,11 +371,21 @@ func parseGenericJSON(content string) ([]ImportItem, error) {
 	}
 	items := make([]ImportItem, 0, len(raw))
 	for _, object := range raw {
+		if err := checkImportKeys(object); err != nil {
+			return nil, err
+		}
 		title := firstString(object, "title", "name", "content", "task", "summary")
 		if title == "" {
 			continue
 		}
 		item := ImportItem{Title: title, Priority: PriorityNormal}
+		if config := object["workflow"]; config != nil {
+			workflow, err := importedWorkflow(config)
+			if err != nil {
+				return nil, err
+			}
+			item.Workflow = workflow
+		}
 		item.Description = firstString(object, "description", "notes", "desc", "detail")
 		item.Status = strings.ToLower(firstString(object, "status"))
 		if isDone(item.Status) || item.Status == StatusCompleted || item.Status == StatusReview {

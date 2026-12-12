@@ -432,20 +432,16 @@ func (m *Manager) rendezvous(ctx context.Context, coordinator, peer network.Node
 	if _, e = io.ReadFull(ch, token[:]); e != nil {
 		return nil, none, e
 	}
-	if e = udp.SetWriteDeadline(time.Now().Add(time.Second)); e != nil {
+	// The authenticated reply proves observation. Keep retransmitting only
+	// while it is outstanding instead of imposing three sleeps on every path.
+	stopToken, e := repeatRendezvousDatagram(ctx, udp, addr, token[:], 3, 60*time.Millisecond, time.Second)
+	if e != nil {
 		return nil, none, e
 	}
-	for i := 0; i < 3; i++ {
-		if _, e = udp.WriteToUDPAddrPort(token[:], addr); e != nil {
-			return nil, none, e
-		}
-		select {
-		case <-ctx.Done():
-			return nil, none, ctx.Err()
-		case <-time.After(60 * time.Millisecond):
-		}
-	}
 	own, remote, e := readRendezvousEndpoints(ch, local)
+	if err := stopToken(); err != nil {
+		return nil, none, err
+	}
 	if e != nil {
 		return nil, none, e
 	}
@@ -458,9 +454,6 @@ func (m *Manager) rendezvous(ctx context.Context, coordinator, peer network.Node
 	if _, e = m.authorize(ctx, peer, service); e != nil {
 		return nil, none, e
 	}
-	if e = udp.SetWriteDeadline(time.Time{}); e != nil {
-		return nil, none, e
-	}
 	if ctx.Err() != nil {
 		return nil, none, ctx.Err()
 	}
@@ -469,24 +462,47 @@ func (m *Manager) rendezvous(ctx context.Context, coordinator, peer network.Node
 	return udp, RendezvousObservation{Local: localAddr, Observed: own, Peer: remote}, nil
 }
 
-// Open NAT mapping toward the peer, using the exact same socket that reported
-// its observed endpoint. These packets are not identity or reachability proof.
-func punch(ctx context.Context, udp *net.UDPConn, peer netip.AddrPort) error {
-	if e := udp.SetWriteDeadline(time.Now().Add(2 * time.Second)); e != nil {
-		return e
+// Send from the exact socket that will carry QUIC. The initial write is
+// required; retries cover packet loss but never establish identity. Join the
+// retry loop before handing the socket to the next stage. Keep retry writes bounded by the handshake
+// budget, then unconditionally clear that deadline before using the channel.
+func repeatRendezvousDatagram(ctx context.Context, udp *net.UDPConn, peer netip.AddrPort, payload []byte, count int, interval, budget time.Duration) (func() error, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	defer udp.SetWriteDeadline(time.Time{})
-	for i := 0; i < 5; i++ {
-		if _, e := udp.WriteToUDPAddrPort([]byte("AIH-PUNCH/1"), peer); e != nil {
-			return e
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(100 * time.Millisecond):
-		}
+	deadline := time.Now().Add(budget)
+	if until, ok := ctx.Deadline(); ok && until.Before(deadline) {
+		deadline = until
 	}
-	return nil
+	if err := udp.SetWriteDeadline(deadline); err != nil {
+		return nil, err
+	}
+	if _, err := udp.WriteToUDPAddrPort(payload, peer); err != nil {
+		return nil, err
+	}
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(interval)
+		defer tick.Stop()
+		for i := 1; i < count; i++ {
+			select {
+			case <-ctx.Done():
+				return
+			case <-stop:
+				return
+			case <-tick.C:
+				if _, err := udp.WriteToUDPAddrPort(payload, peer); err != nil {
+					return
+				}
+			}
+		}
+	}()
+	return func() error {
+		close(stop)
+		<-done
+		return udp.SetWriteDeadline(time.Time{})
+	}, nil
 }
 
 type RendezvousTransport struct {
@@ -532,14 +548,20 @@ func (r RendezvousTransport) Dial(ctx context.Context, c network.Candidate) (net
 			release()
 		}
 	}()
-	if e = punch(ctx, udp, obs.Peer); e != nil {
+	stopPunch, e := repeatRendezvousDatagram(ctx, udp, obs.Peer, []byte("AIH-PUNCH/1"), 5, 100*time.Millisecond, 11*time.Second)
+	if e != nil {
 		return nil, none, e
 	}
 	attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	conn, e := tr.Dial(attempt, net.UDPAddrFromAddrPort(obs.Peer), r.Manager.quicTLSService(ctx, c.Target, false, c.Service), quicServiceConfig(c.Service))
+	stopErr := stopPunch()
 	if e != nil {
 		return nil, none, classifyQUICDial(ctx, e)
+	}
+	if stopErr != nil {
+		conn.CloseWithError(0, "")
+		return nil, none, stopErr
 	}
 	stream, e := conn.OpenStreamSync(attempt)
 	if e != nil {
@@ -591,7 +613,8 @@ func (m *Manager) ReceiveRendezvousService(ctx context.Context, coordinator, sou
 		return e
 	}
 	defer udp.Close()
-	if e = punch(ctx, udp, obs.Peer); e != nil {
+	stopPunch, e := repeatRendezvousDatagram(ctx, udp, obs.Peer, []byte("AIH-PUNCH/1"), 5, 100*time.Millisecond, 16*time.Second)
+	if e != nil {
 		return e
 	}
 	demux := NewUDPDemuxConn(udp)
@@ -602,14 +625,19 @@ func (m *Manager) ReceiveRendezvousService(ctx context.Context, coordinator, sou
 	defer cancel()
 	listener, e := tr.Listen(m.quicTLSService(ctx, source, true, service), quicServiceConfig(service))
 	if e != nil {
+		_ = stopPunch()
 		return e
 	}
 	defer listener.Close()
 	conn, e := listener.Accept(attempt)
+	stopErr := stopPunch()
 	if e != nil {
 		return e
 	}
 	defer conn.CloseWithError(0, "")
+	if stopErr != nil {
+		return stopErr
+	}
 	if addr, ok := conn.RemoteAddr().(*net.UDPAddr); !ok || addr.AddrPort() != obs.Peer {
 		return network.ErrEvidence
 	}

@@ -91,8 +91,14 @@ type Manager struct {
 	mu       sync.Mutex
 	cached   *StatusResponse
 	cachedAt time.Time
-	inFlight *sync.Cond
-	loading  bool
+	inFlight *statusRead
+}
+
+type statusRead struct {
+	done        chan struct{}
+	cancel      context.CancelFunc
+	value       StatusResponse
+	invalidated bool
 }
 
 // NewManager 创建软件源管理器。
@@ -127,7 +133,6 @@ func NewManager(options Options) *Manager {
 	} else {
 		manager.requestAdapter = manager.defaultRequestAdapter
 	}
-	manager.inFlight = sync.NewCond(&manager.mu)
 	return manager
 }
 
@@ -152,59 +157,72 @@ func (manager *Manager) ClearCache() {
 	defer manager.mu.Unlock()
 	manager.cached = nil
 	manager.cachedAt = time.Time{}
+	if read := manager.inFlight; read != nil {
+		manager.inFlight = nil
+		read.invalidated = true
+		read.cancel()
+		close(read.done)
+	}
 }
 
-// GetStatus 获取所有软件源配置状态，支持 15 秒 SWR 缓存。
+// GetStatus shares a bounded read across HTTP waiters and installation plans.
+// A timed-out reader must not cancel the underlying npm/pip probes.
 func (manager *Manager) GetStatus(ctx context.Context, forceRefresh bool) StatusResponse {
-	if forceRefresh {
-		return manager.refreshStatus(ctx)
-	}
-	manager.mu.Lock()
-	if manager.cached != nil {
-		copyValue := *manager.cached
-		stale := manager.now().Sub(manager.cachedAt) >= mirrorsStatusTTL
-		shouldRefresh := stale && !manager.loading
-		manager.mu.Unlock()
-		if shouldRefresh {
-			go func() {
-				bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				defer cancel()
-				_ = manager.refreshStatus(bgCtx)
-			}()
-		}
-		if stale {
-			copyValue.Stale = true
-		}
-		return copyValue
-	}
-	manager.mu.Unlock()
-	return manager.refreshStatus(ctx)
-}
-
-func (manager *Manager) refreshStatus(ctx context.Context) StatusResponse {
-	manager.mu.Lock()
-	if manager.loading {
-		for manager.loading {
-			manager.inFlight.Wait()
+	for ctx.Err() == nil {
+		manager.mu.Lock()
+		if forceRefresh {
+			// Follow-up polls omit refresh. They must wait for the new value,
+			// not take a pre-refresh snapshot for a completed probe.
+			manager.cached = nil
 		}
 		if manager.cached != nil {
-			res := *manager.cached
+			value := *manager.cached
+			value.Stale = manager.now().Sub(manager.cachedAt) >= mirrorsStatusTTL
+			if value.Stale {
+				manager.startReadLocked()
+			}
 			manager.mu.Unlock()
-			return res
+			return value
+		}
+		read := manager.startReadLocked()
+		manager.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return StatusResponse{}
+		case <-read.done:
+			if !read.invalidated {
+				return read.value
+			}
+			forceRefresh = false
 		}
 	}
-	manager.loading = true
-	manager.mu.Unlock()
+	return StatusResponse{}
+}
 
-	value := manager.buildStatus(ctx)
-
-	manager.mu.Lock()
-	manager.cached = &value
-	manager.cachedAt = manager.now()
-	manager.loading = false
-	manager.inFlight.Broadcast()
-	manager.mu.Unlock()
-	return value
+func (manager *Manager) startReadLocked() *statusRead {
+	if manager.inFlight != nil {
+		return manager.inFlight
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	read := &statusRead{done: make(chan struct{}), cancel: cancel}
+	manager.inFlight = read
+	go func() {
+		defer cancel()
+		value := manager.buildStatus(ctx)
+		manager.mu.Lock()
+		defer manager.mu.Unlock()
+		if manager.inFlight != read {
+			return // A settings write invalidated this generation.
+		}
+		manager.inFlight = nil
+		if ctx.Err() == nil {
+			read.value = value
+			manager.cached = &read.value
+			manager.cachedAt = manager.now()
+		}
+		close(read.done)
+	}()
+	return read
 }
 
 func (manager *Manager) buildStatus(ctx context.Context) StatusResponse {

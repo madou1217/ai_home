@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/network"
+	"github.com/madou1217/ai_home/internal/transport/http/readview"
 )
 
 func (h *Handler) handleMirrors(w http.ResponseWriter, r *http.Request) {
@@ -13,7 +14,18 @@ func (h *Handler) handleMirrors(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	forceRefresh := r.URL.Query().Get("refresh") == "1"
-	writeJSON(w, http.StatusOK, h.mirrorsMgr.GetStatus(r.Context(), forceRefresh))
+	ctx, cancel := readview.WaitBudget(r)
+	defer cancel()
+	data := h.mirrorsMgr.GetStatus(ctx, forceRefresh)
+	if ctx.Err() != nil {
+		readview.Pending(w)
+		return
+	}
+	if !data.OK {
+		writeError(w, http.StatusServiceUnavailable, "mirrors_probe_failed", "软件源探测未完成")
+		return
+	}
+	writeJSON(w, http.StatusOK, data)
 }
 
 func (h *Handler) handleMirrorsSet(w http.ResponseWriter, r *http.Request) {

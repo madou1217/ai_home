@@ -102,5 +102,5 @@ func Pending(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusAccepted)
-	_, _ = w.Write([]byte(`{"pending":true,"kind":"host_discovery","retryAfterMs":200,"message":"正在探测运行状态"}`))
+	_, _ = w.Write([]byte(`{"pending":true,"kind":"host_discovery","retryAfterMs":35,"message":"正在探测运行状态"}`))
 }

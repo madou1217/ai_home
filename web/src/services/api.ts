@@ -3759,8 +3759,7 @@ export const toolkitAPI = {
     return response.data;
   },
   getMirrors: async (): Promise<MirrorsResponse> => {
-    const response = await api.get<MirrorsResponse>('/webui/toolkit/mirrors');
-    return response.data;
+    return readHostInventory<MirrorsResponse>('/v1/management/webui/toolkit/mirrors');
   },
   setMirror: async (type: string, url: string): Promise<{ ok: boolean; registry?: string; indexUrl?: string; error?: string }> => {
     const response = await api.post<{ ok: boolean; registry?: string; indexUrl?: string; error?: string }>('/webui/toolkit/mirrors/set', { type, url });

@@ -137,7 +137,8 @@ func dispatchWarmupGET(
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("X-AIH-Warmup", "1")
 	switch path {
-	case webuitoolkitcoreapi.ToolsPath, webuitoolkitcoreapi.AppsPath, webuitoolkitextapi.NativeResourcesPath, webuitoolkitenvapi.Path:
+	case webuitoolkitcoreapi.ToolsPath, webuitoolkitcoreapi.AppsPath, webuitoolkitcoreapi.MirrorsPath,
+		webuitoolkitextapi.NativeResourcesPath, webuitoolkitenvapi.Path:
 		req.URL.RawQuery = "async=1"
 	}
 	rec := httptest.NewRecorder()

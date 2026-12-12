@@ -54,16 +54,24 @@ export async function readHostInventory<T = any>(
   const deadline = AbortSignal.timeout(timeoutMs);
   const url = new URL(path, window.location.origin);
   url.searchParams.set('async', '1');
+  let attempt = 0;
   for (;;) {
     deadline.throwIfAborted();
     const { payload, status } = await fetchControlJson(url.pathname + url.search, {
-      signal: AbortSignal.any([deadline, AbortSignal.timeout(5000)])
+      // An older server may not implement async reads. Only apply the
+      // shorter per-poll timeout once the server acknowledges discovery.
+      signal: attempt ? AbortSignal.any([deadline, AbortSignal.timeout(5000)]) : deadline
     }, target);
     if (status === 200 && payload.pending !== true) return payload as T;
     if (status !== 202 || payload.kind !== 'host_discovery' || payload.pending !== true) {
       throw new Error('主机探测响应状态无效');
     }
     url.searchParams.delete('refresh');
-    await new Promise(resolve => setTimeout(resolve, 200));
+    // Each GET has already waited for discovery. A first follow-up can
+    // finish in the same 300 ms window. Back off for long-running probes.
+    const hint = Number(payload.retryAfterMs) || 200;
+    const delay = Math.min(1000, Math.max(35, hint, Math.min(200, 35 * 2 ** Math.min(attempt, 3))));
+    attempt++;
+    await new Promise(resolve => setTimeout(resolve, delay));
   }
 }

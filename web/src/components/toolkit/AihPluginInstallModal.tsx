@@ -3,8 +3,11 @@ import { Checkbox, Input, Modal, Segmented, Space, Typography, message } from 'a
 import { FolderOpenOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import { toolkitAPI } from '@/services/api';
+import { isPluginTargetCurrent } from '@/services/plugin-control-client';
+import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
 
 interface Props {
+  target: WebUiTransportTarget;
   open: boolean;
   onClose: () => void;
   onInstalled: () => void;
@@ -12,7 +15,7 @@ interface Props {
 
 type InstallMode = 'url' | 'file';
 
-export default function AihPluginInstallModal({ open, onClose, onInstalled }: Props) {
+export default function AihPluginInstallModal({ target, open, onClose, onInstalled }: Props) {
   const [mode, setMode] = useState<InstallMode>('url');
   const [url, setUrl] = useState('');
   const [file, setFile] = useState<File | null>(null);
@@ -40,8 +43,8 @@ export default function AihPluginInstallModal({ open, onClose, onInstalled }: Pr
     setSubmitting(true);
     try {
       const result = mode === 'url'
-        ? await toolkitAPI.installAihPluginUrl(url.trim(), requireSigned)
-        : await toolkitAPI.uploadAihPlugin(file as File, requireSigned);
+        ? await toolkitAPI.installAihPluginUrl(url.trim(), requireSigned, target)
+        : await toolkitAPI.uploadAihPlugin(file as File, requireSigned, target);
       const installed = result as { pluginId?: string; version?: string; cleanupPending?: number };
       const label = `AIH 插件 ${installed.pluginId || ''}${installed.version ? `@${installed.version}` : ''} 已安装`;
       if (installed.cleanupPending) {
@@ -52,6 +55,7 @@ export default function AihPluginInstallModal({ open, onClose, onInstalled }: Pr
       onInstalled();
       onClose();
     } catch (error) {
+      if (!isPluginTargetCurrent(target)) return;
       message.error(error instanceof Error ? error.message : 'AIH 插件安装失败');
     } finally {
       setSubmitting(false);

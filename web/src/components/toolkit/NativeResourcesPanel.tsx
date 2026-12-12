@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Space, Tabs, Tag, message } from 'antd';
 import {
   ApiOutlined,
@@ -14,6 +14,7 @@ import InlineNote from '@/components/ui/InlineNote';
 import { SettingSection } from '@/components/ui/SettingSection';
 import SettingStatusTag from '@/components/ui/SettingStatusTag';
 import { toolkitAPI } from '@/services/api';
+import { resolveActiveTransportTarget, subscribeTransportTargetChange, type WebUiTransportTarget } from '@/services/webui-auth-transport';
 import type {
   NativeResourceKind,
   NativeResourceManagedRecord,
@@ -47,7 +48,16 @@ const KIND_ICONS: Record<NativeResourceKind, React.ReactNode> = {
   mcp: <ApiOutlined />
 };
 
+function activeServerScope() {
+  return resolveActiveTransportTarget().scopeKey;
+}
+
 export default function NativeResourcesPanel() {
+  const scope = useSyncExternalStore(subscribeTransportTargetChange, activeServerScope, activeServerScope);
+  return <NativeResourcesWorkspace key={scope} target={resolveActiveTransportTarget()} />;
+}
+
+function NativeResourcesWorkspace({ target }: { target: WebUiTransportTarget }) {
   const [report, setReport] = useState<NativeResourceReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -194,7 +204,7 @@ export default function NativeResourcesPanel() {
             window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
           }}
           items={[
-            {key:'aih',label:<span><ExperimentOutlined /> AIH 能力插件</span>,children:<AihPluginPanel/>},
+            {key:'aih',label:<span><ExperimentOutlined /> AIH 能力插件</span>,children:<AihPluginPanel target={target}/>},
             ...RESOURCE_KINDS.map((kind) => ({
               key: kind,
               label: (

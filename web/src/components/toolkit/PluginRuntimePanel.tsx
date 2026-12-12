@@ -25,6 +25,7 @@ import InlineNote from '@/components/ui/InlineNote';
 import ToolkitPanelHeader from './ToolkitPanelHeader';
 import PluginProcessTree from './PluginProcessTree';
 import { toolkitAPI } from '@/services/api';
+import { useActiveDeviceScope, useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import type {
   PluginRuntimeAction,
   PluginRuntimeConfig,
@@ -68,7 +69,14 @@ function buildDefinition(schema: Record<string, unknown> | undefined) {
   return Object.entries(properties).filter(([, value]) => value && typeof value === 'object');
 }
 
-export default function PluginRuntimePanel({ pluginId, embedded = false }: { pluginId?: string; embedded?: boolean }) {
+type RuntimePanelProps = { pluginId?: string; embedded?: boolean };
+export default function PluginRuntimePanel(props: RuntimePanelProps) {
+  const scope = useActiveDeviceScope();
+  return <PluginRuntimeWorkspace key={scope} {...props} />;
+}
+
+function PluginRuntimeWorkspace({ pluginId, embedded = false }: RuntimePanelProps) {
+  const { target, isCurrent, confirm } = useDeviceOperationScope();
   const [instances, setInstances] = useState<PluginRuntimeInstance[]>([]);
   const [actions, setActions] = useState<PluginRuntimeAction[]>([]);
   const [loading, setLoading] = useState(true);
@@ -85,11 +93,12 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
     setLoading(true);
     setError('');
     try {
-      const report = await toolkitAPI.getPluginRuntimeInstances(pluginId);
+      const report = await toolkitAPI.getPluginRuntimeInstances(pluginId, target);
       setInstances(Array.isArray(report.instances) ? report.instances : []);
       setActions(Array.isArray(report.actions) ? report.actions : []);
       if (report.warnings?.length) setError(report.warnings.join('；'));
     } catch (reason) {
+      if (!isCurrent()) return;
       setError(reason instanceof Error ? reason.message : '插件实例读取失败');
     } finally {
       setLoading(false);
@@ -112,13 +121,14 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
         contributionId: instance.contributionId,
         instanceId: instance.instanceId,
         lines: 200
-      });
+      }, target);
       setLogs({
         instance,
         text: (result.logs?.lines || []).join('\n'),
         path: result.logs?.logPath
       });
     } catch (reason) {
+      if (!isCurrent()) return;
       message.error(reason instanceof Error ? reason.message : '日志读取失败');
     } finally {
       setBusy('');
@@ -154,17 +164,18 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
           instanceId: instance.instanceId,
           action: action.id,
           confirmed: Boolean(action.confirm)
-        });
+        }, target);
         handleResult(instance.label, action.label, result);
         await load();
       } catch (reason) {
+        if (!isCurrent()) return;
         message.error(reason instanceof Error ? reason.message : `${action.label}失败`);
       } finally {
         setBusy('');
       }
     };
     if (action.confirm) {
-      Modal.confirm({
+      confirm({
         title: `${action.label} ${instance.label}`,
         content: action.id === 'remove'
           ? '将删除该账号的 device.json、MQTT 证书与本地运行目录，不可恢复。'
@@ -187,7 +198,7 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
       setCreateAction(action);
       return;
     }
-    Modal.confirm({
+    confirm({
       title: action.label,
       content: '确认执行该插件动作？',
       okText: action.label,
@@ -200,10 +211,11 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
             instanceId: '',
             action: action.id,
             confirmed: Boolean(action.confirm)
-          });
+          }, target);
           handleResult(pluginId || '实例', action.label, result);
           await load();
         } catch (reason) {
+          if (!isCurrent()) return;
           message.error(reason instanceof Error ? reason.message : `${action.label}失败`);
         } finally {
           setBusy('');
@@ -222,7 +234,7 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
         instanceId: '',
         action: 'create',
         values: createName.trim() ? { label: createName.trim() } : {}
-      });
+      }, target);
       if (!result.ok || result.result?.ok === false) {
         message.error(result.result?.message || '添加账号失败');
         return;
@@ -232,6 +244,7 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
       handleResult(created?.label || createName.trim() || '新账号', '添加账号', result);
       await load();
     } catch (reason) {
+      if (!isCurrent()) return;
       message.error(reason instanceof Error ? reason.message : '添加账号失败');
     } finally {
       setBusy('');
@@ -241,9 +254,10 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
   const openSettings = useCallback(async (instance: PluginRuntimeInstance) => {
     setBusy(`${instance.instanceId}:settings`);
     try {
-      const result = await toolkitAPI.getPluginRuntimeConfig(instance.pluginId, instance.pluginId);
+      const result = await toolkitAPI.getPluginRuntimeConfig(instance.pluginId, instance.pluginId, target);
       setSettings(result.config);
     } catch (reason) {
+      if (!isCurrent()) return;
       message.error(reason instanceof Error ? reason.message : '配置读取失败');
     } finally {
       setBusy('');
@@ -259,11 +273,12 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
         instanceId: settings.instanceId,
         version: settings.version,
         configuration: settings.configuration
-      });
+      }, target);
       message.success('配置已保存');
       setSettings(null);
       await load();
     } catch (reason) {
+      if (!isCurrent()) return;
       message.error(reason instanceof Error ? reason.message : '配置保存失败');
     } finally {
       setSettingsBusy(false);

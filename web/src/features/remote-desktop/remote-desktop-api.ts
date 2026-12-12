@@ -1,6 +1,7 @@
-import api from '@/services/api';
+import { requestPluginControlJson } from '@/services/plugin-control-client';
+import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
 
-const BASE = '/webui/remote-desktop';
+const BASE = '/v1/management/webui/remote-desktop';
 
 export type MultipathMode = 'auto' | 'aggregate' | 'redundant';
 
@@ -141,64 +142,74 @@ export interface RemoteDesktopHostCredentials {
   sourcePath?: string;
 }
 
-export const remoteDesktopAPI = {
-  async getStatus(): Promise<RemoteDesktopStatusResponse> {
-    const res = await api.get(`${BASE}/status`);
-    return res.data;
-  },
-  async connect(profileId?: string): Promise<{ ok: boolean; canceled?: boolean; bridge: RemoteDesktopBridgeStatus; bridgeHealthy: boolean; bridgeHostName?: string }> {
-    const res = await api.post(`${BASE}/connect`, { profileId: profileId || '' }, { timeout: 65000 });
-    return res.data;
-  },
-  async disconnect(): Promise<{ ok: boolean; bridge: RemoteDesktopBridgeStatus }> {
-    const res = await api.post(`${BASE}/disconnect`, {});
-    return res.data;
-  },
-  async launchMoonlight(params: { profileId?: string; appName?: string; bitrateKbps?: number; autoConnect?: boolean }): Promise<{ ok: boolean; canceled?: boolean; bridge: RemoteDesktopBridgeStatus }> {
-    const res = await api.post(`${BASE}/launch`, params, { timeout: 135000 });
-    return res.data;
-  },
-  async stopMoonlight(): Promise<{ ok: boolean; local: RemoteDesktopLocalInfo }> {
-    const res = await api.post(`${BASE}/stop-client`, {});
-    return res.data;
-  },
-  async updateMultipath(payload: {
-    mode?: MultipathMode;
-    quicP2PLanes?: number;
-    enableDirectTCPMux?: boolean;
-    relays?: Array<{
-      id?: string;
-      name: string;
-      url: string;
-      fallbackUrl?: string;
-      secret?: string;
-      enabled: boolean;
-      lanes: number;
-      insecureSkipVerify?: boolean;
-    }>;
-  }): Promise<{ ok: boolean; mode: MultipathMode; bridge?: RemoteDesktopBridgeStatus }> {
-    const res = await api.post(`${BASE}/multipath`, payload);
-    return res.data;
-  },
-  async probeRelays(): Promise<{ ok: boolean; relays: RemoteDesktopRelayView[] }> {
-    const res = await api.post(`${BASE}/multipath/probe`, {});
-    return res.data;
-  },
-  async submitPairPin(params: { profileId?: string; pin: string; name?: string }): Promise<{ ok: boolean }> {
-    const res = await api.post(`${BASE}/pair-pin`, params);
-    return res.data;
-  },
-  async applyPreset(params: { profileId?: string; config: Record<string, unknown> }): Promise<{ ok: boolean }> {
-    const res = await api.post(`${BASE}/preset`, params);
-    return res.data;
-  },
-  async getCredentials(profileId?: string, refresh = false): Promise<RemoteDesktopHostCredentials> {
-    const res = await api.get(`${BASE}/credentials`, {
-      params: {
-        ...(profileId ? { profileId } : {}),
-        ...(refresh ? { refresh: '1' } : {})
-      }
-    });
-    return res.data;
-  }
-};
+export function createRemoteDesktopAPI(target: WebUiTransportTarget) {
+  const get = (path: string, options?: { params?: Record<string, string> }) => {
+    const query = options?.params ? '?' + new URLSearchParams(options.params) : '';
+    return requestPluginControlJson(path + query, { signal: AbortSignal.timeout(15000) }, target);
+  };
+  const post = (path: string, body: unknown, options?: { timeout?: number }) => requestPluginControlJson(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    signal: AbortSignal.timeout(options?.timeout || 15000)
+  }, target, true);
+  return {
+    async getStatus(): Promise<RemoteDesktopStatusResponse> {
+      const res = await get(`${BASE}/status`);
+      return res;
+    },
+    async connect(profileId?: string): Promise<{ ok: boolean; canceled?: boolean; bridge: RemoteDesktopBridgeStatus; bridgeHealthy: boolean; bridgeHostName?: string }> {
+      const res = await post(`${BASE}/connect`, { profileId: profileId || '' }, { timeout: 65000 });
+      return res;
+    },
+    async disconnect(): Promise<{ ok: boolean; bridge: RemoteDesktopBridgeStatus }> {
+      const res = await post(`${BASE}/disconnect`, {});
+      return res;
+    },
+    async launchMoonlight(params: { profileId?: string; appName?: string; bitrateKbps?: number; autoConnect?: boolean }): Promise<{ ok: boolean; canceled?: boolean; bridge: RemoteDesktopBridgeStatus }> {
+      const res = await post(`${BASE}/launch`, params, { timeout: 135000 });
+      return res;
+    },
+    async stopMoonlight(): Promise<{ ok: boolean; local: RemoteDesktopLocalInfo }> {
+      const res = await post(`${BASE}/stop-client`, {});
+      return res;
+    },
+    async updateMultipath(payload: {
+      mode?: MultipathMode;
+      quicP2PLanes?: number;
+      enableDirectTCPMux?: boolean;
+      relays?: Array<{
+        id?: string;
+        name: string;
+        url: string;
+        fallbackUrl?: string;
+        secret?: string;
+        enabled: boolean;
+        lanes: number;
+        insecureSkipVerify?: boolean;
+      }>;
+    }): Promise<{ ok: boolean; mode: MultipathMode; bridge?: RemoteDesktopBridgeStatus }> {
+      const res = await post(`${BASE}/multipath`, payload);
+      return res;
+    },
+    async probeRelays(): Promise<{ ok: boolean; relays: RemoteDesktopRelayView[] }> {
+      const res = await post(`${BASE}/multipath/probe`, {});
+      return res;
+    },
+    async submitPairPin(params: { profileId?: string; pin: string; name?: string }): Promise<{ ok: boolean }> {
+      const res = await post(`${BASE}/pair-pin`, params);
+      return res;
+    },
+    async applyPreset(params: { profileId?: string; config: Record<string, unknown> }): Promise<{ ok: boolean }> {
+      const res = await post(`${BASE}/preset`, params);
+      return res;
+    },
+    async getCredentials(profileId?: string, refresh = false): Promise<RemoteDesktopHostCredentials> {
+      const res = await get(`${BASE}/credentials`, {
+        params: {
+          ...(profileId ? { profileId } : {}),
+          ...(refresh ? { refresh: '1' } : {})
+        }
+      });
+      return res;
+    }
+  };
+}

@@ -18,12 +18,7 @@ export default function CurrentServerBadge() {
       <Tag icon={<DesktopOutlined />} color="default" className={styles.badge}>本机</Tag>
     );
   }
-  // 远端名压缩：取主机名首段（如 ec2-43-207-102-163），避免超长域名撑破布局。
-  let shortName = ctx.displayName;
-  try {
-    const host = new URL(ctx.endpoint).hostname || ctx.displayName;
-    shortName = host.split('.')[0] || host;
-  } catch (_error) { /* 非 URL，用原名 */ }
+  const shortName = ctx.displayName;
   return (
     <Tooltip title={`数据来自远端 server：${ctx.endpoint}`}>
       <Tag

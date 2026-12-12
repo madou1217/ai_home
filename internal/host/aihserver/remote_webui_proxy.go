@@ -55,9 +55,13 @@ func isRemoteWebUIRequest(request *http.Request) bool {
 	path := request.URL.Path
 	// /v0/node-rpc 是浏览器控制面（device-status/accounts/sessions）的实际入口；
 	// 远程 profile 必须和 /v0/webui 一样走同源代理，否则浏览器直连会撞 CORS。
+	// 插件清单、诊断、调用和生命周期写入也必须服从同一设备选择；不能落回入口本机。
 	if path != "/v0/webui" && !strings.HasPrefix(path, "/v0/webui/") &&
 		path != "/v0/node-rpc" && !strings.HasPrefix(path, "/v0/node-rpc/") &&
-		path != "/v0/management" && !strings.HasPrefix(path, "/v0/management/") {
+		path != "/v0/management" && !strings.HasPrefix(path, "/v0/management/") &&
+		path != "/v0/plugins" && !strings.HasPrefix(path, "/v0/plugins/") &&
+		path != "/v1/management/plugins" && !strings.HasPrefix(path, "/v1/management/plugins/") &&
+		path != "/v1/management/webui" && !strings.HasPrefix(path, "/v1/management/webui/") {
 		return false
 	}
 	if strings.TrimSpace(request.Header.Get(remoteWebUIHeader)) != "" {

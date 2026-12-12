@@ -1,0 +1,50 @@
+# 插件设备路由与业务页面验收补充（2026-12-12）
+
+本补充对应主仓库 `main` 上继 `c689c058a` 之后的设备路由修复。源码在 Mac `/Users/model/projects/feature/ai_home`；Windows 当前目录只保存本会话证据与安装产物。既有七路径传输、启动与取消修复沿用，并在本轮完成新的双向文件传输和页面验收。
+
+## 已完成的修改
+
+- 插件清单、诊断、贡献调用及生命周期管理经过已认证的同源代理，按所选 Server 路由；远端回环隧道使用协议、主机和端口判断，显示配置设备名。
+- `plugin-control-client.ts` 在异步操作前后核对绑定设备。安装文件读取、应用计划、实际执行、运行实例、日志和远程桌面 API 均保留发起时设备。
+- `use-device-operation-scope.ts` 在组件退出/设备切换时销毁静态确认框，拒绝迟到响应重新创建旧设备确认。
+- 桌面与移动应用页面、插件工作区、网络连接器、实例面板及后台任务队列随设备切换重建/清空；应用缓存按设备隔离。
+- 应用清单不再等待辅助账号和进程探测；先到的账号缓存也不会丢失。客户端状态尚未返回时显示正在读取，而非误报未安装。
+- 插件内使用 AIH 代理入口、读取插件应用描述的嵌套请求也绑定同一设备。
+- Apollo 凭据默认遮蔽；没有将密钥写进 URL、日志或验收文档。
+
+## 真实页面验收
+
+通过现有本机页面 `/ui/toolkit?panel=native-resources&plugin=remote-desktop.apps` 操作，使用浏览器 DOM 与截图核对，未新增测试用例：
+
+1. Windows 本机为 4 个插件，Mac (tunnel) 为 10 个插件，设备标题随选择变化。
+2. WireGuard 的查看授权回执按钮在 Windows 返回请求 `82145376…`，在 Mac 返回 `6535a88a…`，两者均为系统命令完成、退出码 0。切换后上一设备的操作结果清除，无需为旧请求重新弹授权。
+3. 插件内可见网络安装、卸载、配置、启停、重启、探测、握手验证、回执入口，以及远程桌面连接、插件启动、码率、配对和应用管理。
+4. Windows 应用清单包含 Apollo / Moonlight / Sunshine 三项与 Windows 路径；Mac 包含 Moonlight / Sunshine 两项与 `~/Applications/Moonlight.app`。
+5. 在 Windows 页面点击安装 Sunshine，仅打开计划确认；从第二个同源页面切换到 Mac，原确认在动画结束后数量为 0，原页面显示 Mac 清单。未点击确认执行。切回 Windows 恢复其清单，临时页面已关闭。
+6. Mac 桌面当时为 connected，主路 `quic-p2p-ipv6`，4 个传输连接、1 个物理网卡、`aggregationActive=false`，桥 RTT 约 19–25 ms；页面明确告知多个端口不增加宽带总容量。此 RTT 不是输入到显示的端到端延迟。
+7. 截图核对功能页使用行内状态，没有大面积警告卡或粗左侧状态竖条。
+
+## 内容与实际路径复测
+
+原始记录 `route-acceptance-20261212-090740.json`，14/14 通过。对 QUIC P2P、Tailscale、WireGuard、Rendezvous、SSH 隧道、Fabric 中继、Server Relay 七条分别强制选路，Windows → Mac / Mac → Windows 各传随机 256 KiB 文件，逐次验证落地大小、SHA-256 和发送端最新实际传输路径。
+
+结束后两端恢复 `preferredTransport=auto`、`transferLanes=1`、同步开启。没有重新传输用户已删除的原 ZIP。
+
+## 构建与审查
+
+- 前端 TypeScript `--noEmit`：exit 0，日志 `final-device-typecheck.log`。
+- 正式前端 `node scripts/build-locked.cjs`：exit 0，日志 `final-device-web-build.log`。
+- Windows amd64 / Darwin arm64 `CGO_ENABLED=0 go vet ./internal/host/aihserver`：均 exit 0。
+- Go 代理改动此前双端 build 已成功，`plugin-routing-build-results.json` 包含命令结果与产物摘要；本轮未再修改 Go 代理逻辑。
+- 最终 Web 包 SHA-256：`cf136f6a993b2670a97d997a92087df0fef1d5140129035c300d727726575712`。Mac 正式进程直接服务仓库 `web/dist`；Windows 校验摘要后部署至 `~/.ai_home/web/dist` 并保留原目录以便恢复。
+- `final-device-routing-probe.json` 保存认证清单/诊断/调用及匿名拒绝证据。
+- 采用 self_review：核对完整 diff、路由代理认证、异步操作设备绑定、弹窗生命周期、逐设备缓存、任务队列与凭据遮蔽。按显式路径提交，提交前后复核范围；不改写历史。
+
+## 仍未满足的真实网络条件
+
+- LAN：Windows `192.168.3.76`、Mac `192.168.31.8`，无两网段双向路由，LAN 路径不可达。不能将公网 QUIC / Tailscale 冒充 LAN；需同局域网或配置实际双向路由后验收。
+- 独立多网络：Windows 当前只有以太网上线，Wi-Fi 断开；没有第二条不同出口。多个连接、IPv4/IPv6 或隧道不能证明带宽叠加。用户已选择先完成 P2P 与桌面。
+- WireGuard 界面正常读取成功授权回执；公开握手快照有效期 180 秒，过期后显示待验证。成功的文件业务实传不等于新刷新了公开握手快照。
+- 低延迟桌面已有实流、RTT 和先前网络/解码统计；本轮没有重新执行人工按键或输入到显示的精确延迟测量。
+
+保留用户明确要求保留的 `perf/memory-20261210` 活跃 worktree；本轮没有新建分支或删除其他会话内容。

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Empty, Input, Modal, Space, Spin, Tag, Tooltip, message } from 'antd';
+import { Empty, Input, Space, Spin, Tag, Tooltip, message } from 'antd';
 import { DownOutlined, ReloadOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import { toolkitAPI } from '@/services/api';
+import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 
 const PROTECTED_LABEL: Record<string, string> = {
   self: '当前会话',
@@ -155,6 +156,7 @@ function ProcessRow({
 }
 
 export default function PluginProcessTree({ contributionId, summary }: Props) {
+  const { target, isCurrent, confirm } = useDeviceOperationScope();
   const effectiveContributionId = contributionId || summary?.contributionId || 'aih.process-manager.command';
   const [tree, setTree] = useState<ProcessTreeValue | null>(null);
   const [loading, setLoading] = useState(true);
@@ -171,7 +173,7 @@ export default function PluginProcessTree({ contributionId, summary }: Props) {
         contributionId: effectiveContributionId,
         value: { action: 'tree', sampleMs: 0 },
         timeoutMs: 120000
-      });
+      }, target);
       const value = result.value as ProcessTreeValue | undefined;
       if (!result.ok || !value || value.ok === false) {
         throw new Error(value?.message || result.message || '进程树读取失败');
@@ -183,6 +185,7 @@ export default function PluginProcessTree({ contributionId, summary }: Props) {
         return next;
       });
     } catch (reason) {
+      if (!isCurrent()) return;
       setError(reason instanceof Error ? reason.message : '进程树读取失败');
     } finally {
       setLoading(false);
@@ -249,7 +252,7 @@ export default function PluginProcessTree({ contributionId, summary }: Props) {
   };
 
   const stopNode = (node: ProcessNode) => {
-    Modal.confirm({
+    confirm({
       title: '结束 ' + node.role + ' (pid ' + node.pid + ')？',
       content: '将结束该进程及其全部后代。' + (node.command ? ' 命令：' + node.command.slice(0, 160) : ''),
       okText: '结束',
@@ -262,7 +265,7 @@ export default function PluginProcessTree({ contributionId, summary }: Props) {
             contributionId: effectiveContributionId,
             value: { action: 'stop', pid: node.pid, confirmed: true },
             timeoutMs: 120000
-          });
+          }, target);
           const value = result.value as { ok?: boolean; message?: string } | undefined;
           if (!result.ok || value?.ok === false) {
             message.error(value?.message || '结束进程失败');
@@ -271,6 +274,7 @@ export default function PluginProcessTree({ contributionId, summary }: Props) {
           message.success(value?.message || '已结束进程');
           await load();
         } catch (reason) {
+          if (!isCurrent()) return;
           message.error(reason instanceof Error ? reason.message : '结束进程失败');
         } finally {
           setBusyPid(null);

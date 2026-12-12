@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useActiveDeviceScope, useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import { Card, Input, Modal, Segmented, Select, Space, Switch, Tag, Typography, message } from 'antd';
 import {
   ApiOutlined,
@@ -23,7 +24,7 @@ import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import { writeToolkitPanel } from '@/pages/toolkit-url-state';
 import {
-  remoteDesktopAPI,
+  createRemoteDesktopAPI,
   type MultipathMode,
   type RemoteDesktopHostCredentials,
   type RemoteDesktopLaneSnapshot,
@@ -86,6 +87,13 @@ function extractApiError(err: unknown, fallback: string): string {
 }
 
 export default function RemoteDesktopPanel() {
+  const scope = useActiveDeviceScope();
+  return <RemoteDesktopWorkspace key={scope} />;
+}
+
+function RemoteDesktopWorkspace() {
+  const { target, isCurrent } = useDeviceOperationScope();
+  const remoteDesktopAPI = useMemo(() => createRemoteDesktopAPI(target), [target]);
   const [data, setData] = useState<RemoteDesktopStatusResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [selectedProfileId, setSelectedProfileId] = useState<string>('');
@@ -99,7 +107,7 @@ export default function RemoteDesktopPanel() {
   const [creds, setCreds] = useState<RemoteDesktopHostCredentials | null>(null);
   const [credsLoading, setCredsLoading] = useState(false);
   const [credsError, setCredsError] = useState('');
-  const [maskPassword, setMaskPassword] = useState(false);
+  const [maskPassword, setMaskPassword] = useState(true);
 
   const [mpSaving, setMpSaving] = useState(false);
   const [probingRelays, setProbingRelays] = useState(false);
@@ -120,6 +128,7 @@ export default function RemoteDesktopPanel() {
         return ''; // Server profiles also contain coordinator-only nodes; require an explicit host choice.
       });
     } catch (err) {
+      if (!isCurrent()) return;
       if (!silent) {
         message.error(extractApiError(err, '读取远程桌面状态失败'));
       }
@@ -144,6 +153,7 @@ export default function RemoteDesktopPanel() {
       const next = await remoteDesktopAPI.getCredentials(profileId, forceRefresh);
       setCreds(next);
     } catch (err) {
+      if (!isCurrent()) return;
       setCredsError(extractApiError(err, '暂未能读取远端 Apollo 凭据（串流高负载期可稍后重试）'));
     } finally {
       setCredsLoading(false);
@@ -202,6 +212,7 @@ export default function RemoteDesktopPanel() {
       await loadStatus(true);
       void loadCredentials(selectedProfileId, false);
     } catch (err) {
+      if (!isCurrent()) return;
       message.error(extractApiError(err, '建立远程桌面连接失败'));
       await loadStatus(true);
     } finally {
@@ -216,6 +227,7 @@ export default function RemoteDesktopPanel() {
       message.success(connectionPending ? '已取消建立远程桌面连接' : '远程桌面通道已断开');
       await loadStatus(true);
     } catch (err) {
+      if (!isCurrent()) return;
       message.error(extractApiError(err, '断开通道失败'));
     } finally {
       setConnecting(false);
@@ -238,6 +250,7 @@ export default function RemoteDesktopPanel() {
       }
       window.setTimeout(() => void loadStatus(true), 600);
     } catch (err) {
+      if (!isCurrent()) return;
       message.error(extractApiError(err, '启动 Moonlight 失败'));
     } finally {
       setClientBusy(false);
@@ -251,6 +264,7 @@ export default function RemoteDesktopPanel() {
       message.success('已关闭 Moonlight 客户端');
       await loadStatus(true);
     } catch (err) {
+      if (!isCurrent()) return;
       message.error(extractApiError(err, '关闭 Moonlight 失败'));
     } finally {
       setClientBusy(false);
@@ -270,6 +284,7 @@ export default function RemoteDesktopPanel() {
       );
       await loadStatus(true);
     } catch (err) {
+      if (!isCurrent()) return;
       message.error(extractApiError(err, '切换聚合策略失败'));
     } finally {
       setMpSaving(false);
@@ -287,6 +302,7 @@ export default function RemoteDesktopPanel() {
       setProbedRelays(map);
       message.success('中继节点探测完成');
     } catch (err) {
+      if (!isCurrent()) return;
       message.error(extractApiError(err, '探测中继节点失败'));
     } finally {
       setProbingRelays(false);
@@ -309,6 +325,7 @@ export default function RemoteDesktopPanel() {
       message.success(enabled ? '已启用该中继节点（重连通道后生效）' : '已停用该中继节点');
       await loadStatus(true);
     } catch (err) {
+      if (!isCurrent()) return;
       message.error(extractApiError(err, '更新中继节点失败'));
     } finally {
       setMpSaving(false);
@@ -350,6 +367,7 @@ export default function RemoteDesktopPanel() {
       setNewRelaySecret('');
       await loadStatus(true);
     } catch (err) {
+      if (!isCurrent()) return;
       message.error(extractApiError(err, '保存中继节点失败'));
     } finally {
       setMpSaving(false);
@@ -373,6 +391,7 @@ export default function RemoteDesktopPanel() {
       setPin('');
       await loadStatus(true);
     } catch (err) {
+      if (!isCurrent()) return;
       message.error(extractApiError(err, '提交配对 PIN 失败'));
     } finally {
       setSubmittingPin(false);
@@ -389,6 +408,7 @@ export default function RemoteDesktopPanel() {
       await remoteDesktopAPI.applyPreset({ profileId: selectedProfileId, config });
       message.success(`已向远端宿主应用：${label}`);
     } catch (err) {
+      if (!isCurrent()) return;
       message.error(extractApiError(err, '应用远端宿主预设失败'));
     } finally {
       setApplyingPreset(false);
@@ -411,7 +431,9 @@ export default function RemoteDesktopPanel() {
           </Typography.Text>
         </div>
         <Space size={6} className="remote-desktop-header-actions">
-          {local?.clientInstalled ? (
+          {!local ? (
+            <Tag bordered={false}>正在读取客户端状态</Tag>
+          ) : local.clientInstalled ? (
             clientRunning ? (
               <Tag bordered={false} color="success">Moonlight 运行中</Tag>
             ) : (

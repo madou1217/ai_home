@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { message } from 'antd';
 import { ApiOutlined, ReloadOutlined } from '@ant-design/icons';
 import HudStateView from '@/components/hud/HudStateView';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import { toolkitAPI } from '@/services/api';
+import { isPluginTargetCurrent } from '@/services/plugin-control-client';
+import { resolveActiveTransportTarget, subscribeTransportTargetChange, type WebUiTransportTarget } from '@/services/webui-auth-transport';
 import { proxyServeAPI } from '@/features/proxy-serve/proxy-serve-api';
 import { openExternalUrl } from '@/services/open-external-url';
 import type {
@@ -26,7 +28,15 @@ function resultText(result: NetworkConnectorOperationResult) {
   return result.ok ? (result.message || '操作已完成') : (result.message || '操作失败');
 }
 
-export default function NetworkConnectorPanel({ embedded = false, contributionIds }: { embedded?: boolean; contributionIds?: string[] }) {
+type ConnectorPanelProps = { embedded?: boolean; contributionIds?: string[] };
+function activeServerScope() { return resolveActiveTransportTarget().scopeKey; }
+
+export default function NetworkConnectorPanel(props: ConnectorPanelProps) {
+  const scope = useSyncExternalStore(subscribeTransportTargetChange, activeServerScope, activeServerScope);
+  return <NetworkConnectorWorkspace key={scope} {...props} target={resolveActiveTransportTarget()} />;
+}
+
+function NetworkConnectorWorkspace({ embedded = false, contributionIds, target }: ConnectorPanelProps & { target: WebUiTransportTarget }) {
   const scope = contributionIds ? [...new Set(contributionIds)].sort().join('|') : null;
   const requestRevision = useRef(0);
   const operationLock = useRef(false);
@@ -46,7 +56,7 @@ export default function NetworkConnectorPanel({ embedded = false, contributionId
     setLoading(true);
     setLoadError('');
     try {
-      const views = await toolkitAPI.getNetworkConnectors(scope === null ? undefined : scope.split('|').filter(Boolean));
+      const views = await toolkitAPI.getNetworkConnectors(scope === null ? undefined : scope.split('|').filter(Boolean), target);
       if (revision !== requestRevision.current) return;
       const allowed = scope === null ? null : new Set(scope.split('|'));
       setConnectors(allowed ? views.filter(view => allowed.has(view.connector.contributionId)) : views);
@@ -58,7 +68,7 @@ export default function NetworkConnectorPanel({ embedded = false, contributionId
     } finally {
       if (revision === requestRevision.current) setLoading(false);
     }
-  }, [scope]);
+  }, [scope, target.scopeKey]);
 
   useEffect(() => { void load(); return () => { requestRevision.current++; }; }, [load]);
 
@@ -121,7 +131,7 @@ export default function NetworkConnectorPanel({ embedded = false, contributionId
           }
         }
       }
-      const result = await toolkitAPI.operateNetworkConnector(view.connector.contributionId, operation.id, input, confirmed);
+      const result = await toolkitAPI.operateNetworkConnector(view.connector.contributionId, operation.id, input, confirmed, target);
       setResults((current) => ({ ...current, [connectorId]: result }));
       message[result.ok ? 'success' : 'error'](resultText(result));
       if (result.ok && ['configure', 'connect', 'login', 'authenticate', 'auth'].includes(operation.id)) {
@@ -131,6 +141,7 @@ export default function NetworkConnectorPanel({ embedded = false, contributionId
       }
       await load();
     } catch (error) {
+      if (!isPluginTargetCurrent(target)) return;
       const detail = toolkitRequestError(error, '网络连接器操作失败');
       setResults((current) => ({
         ...current,
@@ -156,9 +167,9 @@ export default function NetworkConnectorPanel({ embedded = false, contributionId
     const key = `${connectorId}:${fieldKey}`;
     setProxyBusy(key);
     try {
-      let session = (await proxyServeAPI.view()).session;
+      let session = (await proxyServeAPI.view(target)).session;
       if (!session.running || !session.httpUrl) {
-        const started = await proxyServeAPI.start({ selector: 'auto' });
+        const started = await proxyServeAPI.start({ selector: 'auto' }, target);
         session = started.session;
       }
       if (!session.httpUrl) throw new Error('本机代理入口未返回 URL');
@@ -168,6 +179,7 @@ export default function NetworkConnectorPanel({ embedded = false, contributionId
       }));
       message.success(`已填入 AIH 本机代理入口（出口：${session.name || '自动选择'}）`);
     } catch (error) {
+      if (!isPluginTargetCurrent(target)) return;
       message.error(error instanceof Error ? error.message : '启动本机代理入口失败');
     } finally {
       setProxyBusy('');

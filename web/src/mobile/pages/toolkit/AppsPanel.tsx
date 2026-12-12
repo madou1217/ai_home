@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react';
+import { useActiveDeviceScope } from '@/hooks/use-device-operation-scope';
+import { isPluginTargetCurrent } from '@/services/plugin-control-client';
 import type { ReactNode } from 'react';
 import { message } from 'antd';
 import {
@@ -64,8 +66,14 @@ function canOpenAdvanced(app: ManagedAppItem) {
 
 /** 应用管理：清单 + 左滑生命周期操作 + 详情抽屉 + 选择账号打开。 */
 export default function AppsPanel() {
+  const scope = useActiveDeviceScope();
+  return <AppsWorkspace key={scope} />;
+}
+
+function AppsWorkspace() {
   const adoptLaunchedTerminal = useAdoptLaunchedTerminal();
   const {
+    target,
     data,
     accounts,
     runningAccountPids,
@@ -112,7 +120,7 @@ export default function AppsPanel() {
         kind,
         ...(accountRef ? { accountRef } : {}),
         ...(unscoped ? { unscoped: true } : {})
-      });
+      }, target);
       if (!response.ok) throw new Error(response.message || response.error || '桌面应用启动失败');
       const inWebTerminal = adoptLaunchedTerminal(response, app.name);
       message.success(inWebTerminal
@@ -123,6 +131,7 @@ export default function AppsPanel() {
       }
       await refreshRunningApps();
     } catch (requestFailure: unknown) {
+      if (!isPluginTargetCurrent(target)) return;
       const loginAction = kind === 'desktop' ? desktopLoginRequiredAction(requestFailure) : null;
       if (loginAction && accountRef) {
         setKimiDesktopLoginTarget({ app, accountRef });
@@ -140,11 +149,12 @@ export default function AppsPanel() {
         kind,
         accountRef,
         action: 'close'
-      });
+      }, target);
       if (!response.ok) throw new Error(response.message || response.error || '结束应用失败');
       message.success(kind === 'desktop' ? 'Desktop 实例已结束' : '该账号的 CLI 会话已结束');
       await refreshRunningApps();
     } catch (requestFailure: unknown) {
+      if (!isPluginTargetCurrent(target)) return;
       message.error(requestError(requestFailure, kind === 'desktop' ? '结束 Desktop 失败' : '结束 CLI 会话失败'));
     }
   };

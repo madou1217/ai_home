@@ -1,4 +1,6 @@
 import api from '@/services/api';
+import { requestPluginControlJson } from '@/services/plugin-control-client';
+import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
 import { fetchAuthorizedWebUiResource, resolveActiveTransportTarget } from '@/services/webui-auth-transport';
 
 /** 本机代理入口会话状态；URL 含租约凭据，只在管理面展示。 */
@@ -104,20 +106,16 @@ export interface ProxyServeService {
 const BASE = '/webui/proxy-serve';
 
 export const proxyServeAPI = {
-  async view(): Promise<ProxyServeView> {
-    const response = await api.get<ProxyServeView>(BASE);
-    return response.data;
+  async view(target?: WebUiTransportTarget): Promise<ProxyServeView> {
+    return requestPluginControlJson('/v1/management' + BASE, {}, target);
   },
-  async start(input: ProxyServeStartInput): Promise<ProxyServeView> {
-    const response = await api.post<{
-      ok: boolean;
-      session: ProxyServeSession;
-    }>(`${BASE}/start`, input);
-    return {
-      ok: response.data.ok,
-      session: response.data.session,
-      cliAvailable: true
-    };
+  async start(input: ProxyServeStartInput, target?: WebUiTransportTarget): Promise<ProxyServeView> {
+    const response = await requestPluginControlJson<{ ok: boolean; session: ProxyServeSession }>(
+      '/v1/management' + BASE + '/start', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input)
+      }, target
+    );
+    return { ...response, cliAvailable: true };
   },
   async stop(): Promise<ProxyServeView> {
     const response = await api.post<{

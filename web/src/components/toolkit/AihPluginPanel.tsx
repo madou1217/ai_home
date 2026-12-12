@@ -14,6 +14,10 @@ import {
 } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import { accountsAPI, listScheduledTasks, toolkitAPI } from '@/services/api';
+import { isPluginTargetCurrent } from '@/services/plugin-control-client';
+import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
+import { useActiveServerContext } from '@/services/server-context';
+import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
 import PluginAccountActions, { collectPluginActions } from './PluginAccountActions';
 import AihPluginInstallModal from './AihPluginInstallModal';
 import PluginBusinessFeatures from './PluginBusinessFeatures';
@@ -38,7 +42,9 @@ function compareVersion(left: string, right: string): number {
   return right.localeCompare(left, undefined, { numeric: true, sensitivity: 'base' });
 }
 
-export default function AihPluginPanel() {
+export default function AihPluginPanel({ target }: { target: WebUiTransportTarget }) {
+  const server = useActiveServerContext();
+  const { confirm } = useDeviceOperationScope(target);
   const [report, setReport] = useState<AihPluginReport | null>(null);
   const [doctor, setDoctor] = useState<AihPluginDoctorReport | null>(null);
   const [busy, setBusy] = useState('');
@@ -81,8 +87,8 @@ export default function AihPluginPanel() {
     setLoadError('');
     try {
       const [nextReport, nextDoctor] = await Promise.all([
-        toolkitAPI.getAihPlugins(),
-        toolkitAPI.getAihPluginDoctor()
+        toolkitAPI.getAihPlugins(target),
+        toolkitAPI.getAihPluginDoctor(target)
       ]);
       setReport(nextReport);
       setDoctor(nextDoctor);
@@ -91,7 +97,7 @@ export default function AihPluginPanel() {
     } finally {
       setBusy('');
     }
-  }, []);
+  }, [target.scopeKey]);
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { if(doctor?.contributions?.some(item=>item.capability==='account.activity' && item.active)) void loadActivities(); }, [doctor?.revision, loadActivities]);
@@ -99,10 +105,11 @@ export default function AihPluginPanel() {
   const operate = async (action: 'enable' | 'disable' | 'uninstall', input: Record<string, unknown>) => {
     setBusy(action);
     try {
-      await toolkitAPI.operateAihPlugin(action, input);
+      await toolkitAPI.operateAihPlugin(action, input, target);
       message.success(`AIH 插件${action === 'enable' ? '已启用' : action === 'disable' ? '已停用' : '已卸载'}`);
       await load();
     } catch (error) {
+      if (!isPluginTargetCurrent(target)) return;
       message.error(error instanceof Error ? error.message : 'AIH 插件操作失败');
       await load();
     } finally {
@@ -118,7 +125,7 @@ export default function AihPluginPanel() {
       message.warning('无法核对插件权限，请重新探测后再启用。');
       return;
     }
-    Modal.confirm({
+    confirm({
       title: upgrade ? '确认切换插件版本' : '确认启用插件',
       content: (
         <Space direction="vertical" size={8} style={{ width: '100%' }}>
@@ -207,7 +214,7 @@ export default function AihPluginPanel() {
         contributionId: invokeContributionId,
         value: parsed,
         timeoutMs: 120000
-      });
+      }, target);
       setInvokeResult(JSON.stringify(result.value ?? result, null, 2));
     } catch (error) {
       setInvokeResult(error instanceof Error ? error.message : '调用失败');
@@ -253,14 +260,14 @@ export default function AihPluginPanel() {
   const issueCount = (doctor?.issues?.length||0)+(doctor?.warnings?.length||0);
   const selectedIssues = (doctor?.issues||[]).filter(item=>item.pluginId===selected?.pluginId);
   const selectedWarnings = (doctor?.warnings||[]).filter(item=>item.pluginId===selected?.pluginId);
-  const confirmRemove = (item:AihPluginInstalled) => Modal.confirm({
+  const confirmRemove = (item:AihPluginInstalled) => confirm({
     title:'卸载 '+displayName(item.pluginId)+'？', content:'仅移除此插件的 '+item.version+' 版本。', okText:'卸载',okButtonProps:{danger:true},cancelText:'取消',
     onOk:()=>operate('uninstall',{pluginId:item.pluginId,version:item.version,expectedRevision:report?.revision})
   });
   return (
-    <section className="aih-plugin-workspace" aria-labelledby="toolkit-aih-plugins">
+    <section className="aih-plugin-workspace" aria-labelledby="toolkit-aih-plugins" data-server-scope={target.scopeKey}>
       <header className="apw-header">
-        <div><h2 id="toolkit-aih-plugins">AIH 能力插件</h2><p>管理扩展功能、运行状态和授权。选中插件即可使用它提供的功能。</p></div>
+        <div><h2 id="toolkit-aih-plugins">AIH 能力插件</h2><p>管理扩展功能、运行状态和授权。选中插件即可使用它提供的功能。</p><Typography.Text type="secondary">操作设备：{server.displayName} · {server.endpoint || target.targetOrigin}</Typography.Text></div>
         <Space wrap size={8}>
           <Button icon={<ReloadOutlined />} loading={busy==='load'} onClick={()=>{void load();if(hasActivity)void loadActivities();}}>刷新</Button>
           <Button icon={<PlusOutlined/>} type="primary" onClick={()=>setInstallOpen(true)}>安装插件</Button>
@@ -342,7 +349,7 @@ export default function AihPluginPanel() {
       <Modal title="开发者调试" open={Boolean(invokePluginId)} width={760} onCancel={()=>setInvokePluginId('')} footer={[<Button key="close" onClick={()=>setInvokePluginId('')}>关闭</Button>,<Button key="run" type="primary" loading={invokeBusy} disabled={!invokeContributionId} onClick={()=>void runInvoke()}>调用</Button>]}>
         <Space direction="vertical" style={{width:'100%'}}><Select style={{width:'100%'}} value={invokeContributionId||undefined} options={directContributions(invokePluginId).map(item=>({value:item.contributionId,label:item.contributionId}))} onChange={setInvokeContributionId}/><Input.TextArea rows={7} value={invokeValue} onChange={event=>setInvokeValue(event.target.value)} spellCheck={false}/>{invokeResult?<pre className="apw-codeblock">{invokeResult}</pre>:null}</Space>
       </Modal>
-      <AihPluginInstallModal open={installOpen} onClose={()=>setInstallOpen(false)} onInstalled={()=>void load()}/>
+      <AihPluginInstallModal target={target} open={installOpen} onClose={()=>setInstallOpen(false)} onInstalled={()=>void load()}/>
     </section>
   );
 }

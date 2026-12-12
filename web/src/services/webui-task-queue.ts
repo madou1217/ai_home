@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { listActiveWebUiTasks, watchWebUiTasks } from './api';
+import { resolveActiveTransportTarget, subscribeTransportTargetChange } from './webui-auth-transport';
 import type { WebUiTask } from '@/types';
 
 const ACTIVE_STATUSES = new Set(['queued', 'running']);
@@ -22,6 +23,8 @@ const recentTasks = new Map<string, { task: WebUiTask; seenAt: number }>();
 let eventSource: EventSource | null = null;
 let started = false;
 let generation = 0;
+let deviceScope = '';
+let unsubscribeTarget: (() => void) | null = null;
 let snapshot: WebUiTaskQueueSnapshot = {
   tasks: [],
   recentTasks: [],
@@ -111,19 +114,34 @@ function handleMessage(event: MessageEvent) {
 function start() {
   if (started || typeof window === 'undefined') return;
   started = true;
+  const currentScope = resolveActiveTransportTarget().scopeKey;
+  if (deviceScope !== currentScope) {
+    deviceScope = currentScope;
+    activeTasks.clear();
+    recentTasks.clear();
+    snapshot = { tasks: [], recentTasks: [], streamStatus: 'connecting', lastEventAt: 0 };
+    listeners.forEach(listener => listener());
+  }
+  unsubscribeTarget = subscribeTransportTargetChange(() => {
+    if (resolveActiveTransportTarget().scopeKey === deviceScope) return;
+    stop();
+    if (listeners.size) start();
+  });
   generation += 1;
   const localGeneration = generation;
   setStreamStatus('connecting');
   void hydrate(localGeneration);
   eventSource = watchWebUiTasks();
-  eventSource.onopen = () => setStreamStatus('connected');
-  eventSource.onerror = () => setStreamStatus('reconnecting');
-  eventSource.onmessage = handleMessage;
+  eventSource.onopen = () => { if (started && localGeneration === generation) setStreamStatus('connected'); };
+  eventSource.onerror = () => { if (started && localGeneration === generation) setStreamStatus('reconnecting'); };
+  eventSource.onmessage = event => { if (started && localGeneration === generation) handleMessage(event); };
 }
 
 function stop() {
   if (!started) return;
   started = false;
+  unsubscribeTarget?.();
+  unsubscribeTarget = null;
   generation += 1;
   eventSource?.close();
   eventSource = null;

@@ -1,3 +1,4 @@
+import { isSameServerOrigin } from '@/services/webui-auth-transport';
 import { message } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -24,28 +25,14 @@ export const SERVER_SWITCH_AVAILABLE = process.env.AIH_GO_ACCOUNTS_PREVIEW !== '
 /** 端点与当前页面同源（localhost / ::1 归一为 127.0.0.1）即视为本机。 */
 export function isLocalProfileEndpoint(endpoint?: string) {
   if (typeof window === 'undefined') return false;
-  try {
-    const target = new URL(String(endpoint || ''));
-    const origin = new URL(window.location.origin);
-    const norm = (host: string) => (host === 'localhost' || host === '::1' || host === '[::1]' ? '127.0.0.1' : host);
-    return norm(target.hostname) === norm(origin.hostname);
-  } catch {
-    return false;
-  }
+  return isSameServerOrigin(String(endpoint || ''), window.location.origin);
 }
 
-/** 极简名：本机 / 远端 · <hostname 首段>（与桌面 footer 切换器、CurrentServerBadge 一致）。 */
+/** 远端使用已配置的设备名，与桌面切换器及 CurrentServerBadge 一致。 */
 export function getProfileShortName(profile: ControlPlaneProfile | null) {
   if (!profile) return '未连接';
   if (isLocalProfileEndpoint(profile.endpoint)) return '本机';
-  let host = String(profile.name || profile.endpoint || profile.id);
-  try {
-    const parsed = new URL(String(profile.endpoint || ''));
-    if (parsed.hostname) host = parsed.hostname.split('.')[0] || parsed.hostname;
-  } catch {
-    /* 保留 fallback 名 */
-  }
-  return `远端 · ${host}`;
+  return `远端 · ${String(profile.name || profile.endpoint || profile.id)}`;
 }
 
 /** Server 状态短文案：ready 之外只区分异常 / 离线（与桌面切换器菜单一致）。 */

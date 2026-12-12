@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import { SwapOutlined } from '@ant-design/icons';
 import { Button, Modal, Spin, message } from 'antd';
 import { toolkitAPI } from '@/services/api';
@@ -29,6 +30,7 @@ function sameChoice(left: SourceChoice, right: SourceChoice) {
 function SourceDialog({ app, busy, onClose, onSaved }: {
   app: ManagedAppItem; busy?: boolean; onClose: () => void; onSaved: () => Promise<void>;
 }) {
+  const { target, isCurrent } = useDeviceOperationScope();
   const [view, setView] = useState<ManagedAppInstallSource | null>(null);
   const [draft, setDraft] = useState<SourceChoice>({ method: '', path: '' });
   const [request, setRequest] = useState(0);
@@ -39,7 +41,7 @@ function SourceDialog({ app, busy, onClose, onSaved }: {
     let active = true;
     setView(null);
     setError('');
-    toolkitAPI.getAppInstallSource(app.id).then((data) => {
+    toolkitAPI.getAppInstallSource(app.id, target).then((data) => {
       if (!active) return;
       setView(data);
       const selectedMethod = data.methods.find((method) => method.id === data.selectedMethod);
@@ -59,11 +61,12 @@ function SourceDialog({ app, busy, onClose, onSaved }: {
     setSaving(true);
     setError('');
     try {
-      await toolkitAPI.setAppInstallSource(app.id, selected.method, selected.path);
+      await toolkitAPI.setAppInstallSource(app.id, selected.method, selected.path, target);
       await onSaved();
       message.success(selected.path ? '当前安装方式已切换为 ' + selected.source.label : '下次安装将使用 ' + selected.source.label);
       onClose();
     } catch (failure) {
+      if (!isCurrent()) return;
       setError(toolkitRequestError(failure, '切换安装方式失败'));
     } finally {
       setSaving(false);

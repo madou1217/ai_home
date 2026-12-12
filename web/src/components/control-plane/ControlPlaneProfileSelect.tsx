@@ -1,3 +1,4 @@
+import { isSameServerOrigin } from '@/services/webui-auth-transport';
 import { useEffect, useMemo, useState } from 'react';
 import { Dropdown, message } from 'antd';
 import { CloudServerOutlined, DesktopOutlined, DownOutlined, SettingOutlined } from '@ant-design/icons';
@@ -64,28 +65,14 @@ function getProfileLabel(profile: ControlPlaneProfile) {
 
 function isLocalProfileEndpoint(endpoint?: string) {
   if (typeof window === 'undefined') return false;
-  try {
-    const target = new URL(String(endpoint || ''));
-    const origin = new URL(window.location.origin);
-    const norm = (host: string) => (host === 'localhost' || host === '::1' || host === '[::1]' ? '127.0.0.1' : host);
-    return norm(target.hostname) === norm(origin.hostname);
-  } catch {
-    return false;
-  }
+  return isSameServerOrigin(String(endpoint || ''), window.location.origin);
 }
 
-// footer 切换器上只显示极简名：本机 / 远端·<hostname首段>，与右上角 CurrentServerBadge 一致。
+// 显示已配置的设备名，回环隧道不能按主机名误标为本机。
 function getProfileShortName(profile: ControlPlaneProfile | null) {
   if (!profile) return '未连接';
   if (isLocalProfileEndpoint(profile.endpoint)) return '本机';
-  let host = String(profile.name || profile.endpoint || profile.id);
-  try {
-    const parsed = new URL(String(profile.endpoint || ''));
-    if (parsed.hostname) host = parsed.hostname.split('.')[0] || parsed.hostname;
-  } catch {
-    /* 保留 fallback 名 */
-  }
-  return `远端 · ${host}`;
+  return `远端 · ${String(profile.name || profile.endpoint || profile.id)}`;
 }
 
 function resolveProfileSelection(profiles: ControlPlaneProfile[], activeProfileId?: string) {

@@ -1,6 +1,7 @@
 import { consumeTranslationSSE } from '@/features/translation/translation-sse';
 import axios, { AxiosError } from 'axios';
 import { buildAppHref } from './app-navigation';
+import { requestPluginControlJson } from './plugin-control-client';
 import { collectAllSessionHistoryMessages } from './session-history-window.js';
 import { SessionRequestCoordinator } from './session-request-coordinator.js';
 import { openSharedWebUiEventSource } from './shared-watch';
@@ -700,7 +701,8 @@ function readAccountMutationResult(
 
 export const accountsAPI = {
   // 获取所有账号
-  list: async (options: { serverProfileId?: string } = {}): Promise<AccountsListResponse> => {
+  list: async (options: { serverProfileId?: string } = {}, target?: WebUiTransportTarget): Promise<AccountsListResponse> => {
+    if (target) return requestPluginControlJson('/v1/management/webui/accounts', { signal: AbortSignal.timeout(15000) }, target);
     const response = await api.get<{ ok: boolean } & AccountsListResponse>('/webui/accounts', {
       headers: serverProfileHeaders(options.serverProfileId)
     });
@@ -1201,7 +1203,7 @@ export const accountsAPI = {
   },
 
   // 宿主机实测的各 Provider 桌面/CLI 入口可用性，附带桌面运行中的账号清单
-  listAppEntries: async (options: { refresh?: boolean } = {}): Promise<{
+  listAppEntries: async (options: { refresh?: boolean } = {}, target?: WebUiTransportTarget): Promise<{
     entries: Record<string, { desktop: boolean; cli: boolean }>;
     capabilities: Record<string, { desktop: boolean; cli: boolean; crossProviderHarness?: boolean; label?: string; externalHarness?: boolean; interactiveKind?: string; managedAppId?: string }>;
     serverRuntime?: boolean;
@@ -1210,6 +1212,10 @@ export const accountsAPI = {
     runningCliAccounts: string[];
     runningCliAccountPids: Record<string, number[]>;
   }> => {
+    if (target) {
+      const data = await requestPluginControlJson('/v1/management/webui/app-entries' + (options.refresh ? '?refresh=1' : ''), {}, target);
+      return { entries: data.entries || {}, capabilities: data.capabilities || {}, runningAccounts: data.runningAccounts || [], runningAccountPids: data.runningAccountPids || {}, runningCliAccounts: data.runningCliAccounts || [], runningCliAccountPids: data.runningCliAccountPids || {}, serverRuntime: data.serverRuntime === true };
+    }
     const response = await api.get<{
       ok: boolean;
       entries: Record<string, { desktop: boolean; cli: boolean }>;
@@ -3350,45 +3356,30 @@ export interface ToolkitProxyCandidate {
 
 // Lifecycle writes go directly to the Go management control plane, never the
 // legacy Node proxy. Authentication and selected-server routing stay centralized.
-async function requestAihPluginMutation(path: string, body: string | ArrayBuffer, contentType: string, headers: Record<string, string> = {}) {
-  const response = await fetchAuthorizedWebUiResource(path, {
+async function requestAihPluginMutation(path: string, body: string | ArrayBuffer, contentType: string, headers: Record<string, string> = {}, target?: WebUiTransportTarget) {
+  return requestPluginControlJson(path, {
     method: 'POST',
     headers: { 'Content-Type': contentType, ...headers },
     body
-  });
-  const payload = await response.json().catch(() => null);
-  if (!response.ok || payload?.ok === false) {
-    throw new Error(payload?.message || payload?.error || `插件操作失败（HTTP ${response.status}）`);
-  }
-  return payload;
+  }, target);
 }
 
 export const toolkitAPI = {
-  getAihPlugins: async (): Promise<import('@/types').AihPluginReport> => {
-    const response = await api.get<import('@/types').AihPluginReport>('/plugins');
-    return response.data;
+  getAihPlugins: async (target?: WebUiTransportTarget): Promise<import('@/types').AihPluginReport> => {
+    return requestPluginControlJson('/v0/plugins', {}, target);
   },
-  getAihPluginDoctor: async (): Promise<import('@/types').AihPluginDoctorReport> => {
-    const response = await api.get<import('@/types').AihPluginDoctorReport>('/plugins/doctor');
-    return response.data;
+  getAihPluginDoctor: async (target?: WebUiTransportTarget): Promise<import('@/types').AihPluginDoctorReport> => {
+    return requestPluginControlJson('/v1/management/webui/plugins/doctor', {}, target);
   },
-  invokeAihPlugin: async (input: { contributionId: string; value?: unknown; timeoutMs?: number }): Promise<{ ok: boolean; value?: unknown; error?: string; message?: string }> => {
-    const response = await fetchAuthorizedWebUiResource('/v1/management/webui/plugins/invoke', {
+  invokeAihPlugin: async (input: { contributionId: string; value?: unknown; timeoutMs?: number }, target?: WebUiTransportTarget): Promise<{ ok: boolean; value?: unknown; error?: string; message?: string }> => {
+    return requestPluginControlJson('/v1/management/webui/plugins/invoke', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input)
-    });
-    const text = await response.text().catch(() => '');
-    let decoded: { ok?: boolean; value?: unknown; error?: string; message?: string } = {};
-    try { decoded = text ? JSON.parse(text) : {}; } catch { decoded = { ok: false, message: text }; }
-    if (!response.ok) throw new Error(decoded.message || decoded.error || `调用失败（HTTP ${response.status}）`);
-    return { ok: decoded.ok !== false, ...decoded };
+    }, target);
   },
-  getPluginRuntimeInstances: async (pluginId?: string): Promise<import('@/types').PluginRuntimeInstanceList> => {
-    const response = await api.get<import('@/types').PluginRuntimeInstanceList>('/webui/runtime-instances', {
-      params: pluginId ? { pluginId } : undefined
-    });
-    return response.data;
+  getPluginRuntimeInstances: async (pluginId?: string, target?: WebUiTransportTarget): Promise<import('@/types').PluginRuntimeInstanceList> => {
+    return requestPluginControlJson('/v1/management/webui/runtime-instances' + (pluginId ? '?pluginId=' + encodeURIComponent(pluginId) : ''), {}, target);
   },
   operatePluginRuntimeInstance: async (input: {
     contributionId: string;
@@ -3396,41 +3387,31 @@ export const toolkitAPI = {
     action: string;
     confirmed?: boolean;
     values?: Record<string, unknown>;
-  }): Promise<{ ok: boolean; result: { ok: boolean; changed: boolean; message?: string; output?: string[]; verificationUri?: string; userCode?: string; instance?: import('@/types').PluginRuntimeInstance } }> => {
-    const response = await fetchAuthorizedWebUiResource('/v1/management/webui/runtime-instances/operate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(input)
-    });
-    if (!response.ok) throw new Error(`插件操作失败（HTTP ${response.status}）`);
-    return response.json();
+  }, target?: WebUiTransportTarget): Promise<{ ok: boolean; result: { ok: boolean; changed: boolean; message?: string; output?: string[]; verificationUri?: string; userCode?: string; instance?: import('@/types').PluginRuntimeInstance } }> => {
+    return requestPluginControlJson('/v1/management/webui/runtime-instances/operate', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input)
+    }, target, true);
   },
-  getPluginRuntimeLogs: async (input: { contributionId: string; instanceId: string; lines?: number }): Promise<{ ok: boolean; logs: { instanceId: string; logPath?: string; lines: string[] } }> => {
+  getPluginRuntimeLogs: async (input: { contributionId: string; instanceId: string; lines?: number }, target?: WebUiTransportTarget): Promise<{ ok: boolean; logs: { instanceId: string; logPath?: string; lines: string[] } }> => {
     const params = new URLSearchParams({
       contributionId: input.contributionId,
       instanceId: input.instanceId,
       lines: String(input.lines || 100)
     });
-    const response = await fetchAuthorizedWebUiResource(`/v1/management/webui/runtime-instances/logs?${params.toString()}`, {
+    return requestPluginControlJson(`/v1/management/webui/runtime-instances/logs?${params}`, {
       signal: AbortSignal.timeout(8000)
-    });
-    if (!response.ok) {
-      const detail = await response.text().catch(() => '');
-      throw new Error(`日志读取失败（HTTP ${response.status}）：${detail.slice(0, 300)}`);
-    }
-    return response.json();
+    }, target);
   },
-  getPluginRuntimeConfig: async (pluginId: string, instanceId: string): Promise<{ ok: boolean; config: import('@/types').PluginRuntimeConfig }> => {
-    const response = await api.get('/webui/runtime-instances/config', { params: { pluginId, instanceId } });
-    return response.data;
+  getPluginRuntimeConfig: async (pluginId: string, instanceId: string, target?: WebUiTransportTarget): Promise<{ ok: boolean; config: import('@/types').PluginRuntimeConfig }> => {
+    return requestPluginControlJson('/v1/management/webui/runtime-instances/config?' + new URLSearchParams({ pluginId, instanceId }), {}, target);
   },
   savePluginInstanceConfig: async (input: {
     pluginId: string;
     instanceId: string;
     version: string;
     configuration: Record<string, unknown>;
-  }): Promise<{ ok: boolean }> => {
-    const response = await fetchAuthorizedWebUiResource(
+  }, target?: WebUiTransportTarget): Promise<{ ok: boolean }> => {
+    return requestPluginControlJson(
       `/v1/management/plugins/instances/${encodeURIComponent(input.instanceId)}/enable`,
       {
         method: 'POST',
@@ -3442,40 +3423,36 @@ export const toolkitAPI = {
           configuration: input.configuration,
           acceptPermissions: true
         })
-      }
+      }, target
     );
-    if (!response.ok) {
-      const detail = await response.text().catch(() => '');
-      throw new Error(detail || `保存失败（HTTP ${response.status}）`);
-    }
-    return response.json();
   },
-  operateAihPlugin: async (action: 'enable' | 'disable' | 'uninstall', input: Record<string, unknown>) => {
+  operateAihPlugin: async (action: 'enable' | 'disable' | 'uninstall', input: Record<string, unknown>, target?: WebUiTransportTarget) => {
     const path = action === 'uninstall'
       ? '/v1/management/plugins/uninstall'
       : `/v1/management/plugins/instances/${encodeURIComponent(String(input.instanceId || input.pluginId || ''))}/${action}`;
-    return requestAihPluginMutation(path, JSON.stringify(input), 'application/json');
+    return requestAihPluginMutation(path, JSON.stringify(input), 'application/json', {}, target);
   },
-  installAihPluginUrl: async (url: string, requireSigned: boolean) => {
-    return requestAihPluginMutation('/v1/management/plugins/install', JSON.stringify({ url, requireSigned }), 'application/json');
+  installAihPluginUrl: async (url: string, requireSigned: boolean, target?: WebUiTransportTarget) => {
+    return requestAihPluginMutation('/v1/management/plugins/install', JSON.stringify({ url, requireSigned }), 'application/json', {}, target);
   },
-  uploadAihPlugin: async (file: File, requireSigned: boolean) => {
+  uploadAihPlugin: async (file: File, requireSigned: boolean, target: WebUiTransportTarget = resolveActiveTransportTarget()) => {
     return requestAihPluginMutation('/v1/management/plugins/install-upload', await file.arrayBuffer(), 'application/octet-stream',
-      requireSigned ? { 'X-Aih-Require-Signed': 'true' } : {});
+      requireSigned ? { 'X-Aih-Require-Signed': 'true' } : {}, target);
   },
-  getNetworkConnectors: async (contributionIds?: string[]): Promise<import('@/types').NetworkConnectorView[]> => {
+  getNetworkConnectors: async (contributionIds?: string[], target?: WebUiTransportTarget): Promise<import('@/types').NetworkConnectorView[]> => {
     const params = new URLSearchParams();
     contributionIds?.forEach(id => params.append('contributionId', id));
-    const response = await api.get<{ ok: boolean; connectors: import('@/types').NetworkConnectorView[] }>('/webui/plugins/network-connectors', { params });
-    return Array.isArray(response.data?.connectors) ? response.data.connectors : [];
-  },
-  operateNetworkConnector: async (connectorId: string, action: string, input: unknown = {}, confirmed = false): Promise<import('@/types').NetworkConnectorOperationResult> => {
-    const response = await api.post<import('@/types').NetworkConnectorOperationResult>(
-      `/webui/plugins/network-connectors/${encodeURIComponent(connectorId)}`,
-      { action, input, confirmed },
-      { timeout: ['install', 'uninstall'].includes(action) ? 610000 : ['enable', 'disable', 'restart', 'autostart-enable', 'autostart-disable', 'daemon-start', 'daemon-stop', 'verify-handshake'].includes(action) ? 250000 : 15000 }
+    const response = await requestPluginControlJson<{ ok: boolean; connectors: import('@/types').NetworkConnectorView[] }>(
+      `/v1/management/webui/plugins/network-connectors?${params}`, {}, target
     );
-    return response.data;
+    return Array.isArray(response.connectors) ? response.connectors : [];
+  },
+  operateNetworkConnector: async (connectorId: string, action: string, input: unknown = {}, confirmed = false, target?: WebUiTransportTarget): Promise<import('@/types').NetworkConnectorOperationResult> => {
+    const timeout = ['install', 'uninstall'].includes(action) ? 610000 : ['enable', 'disable', 'restart', 'autostart-enable', 'autostart-disable', 'daemon-start', 'daemon-stop', 'verify-handshake'].includes(action) ? 250000 : 15000;
+    return requestPluginControlJson(`/v1/management/webui/plugins/network-connectors/${encodeURIComponent(connectorId)}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, input, confirmed }), signal: AbortSignal.timeout(timeout)
+    }, target, true);
   },
   getNativeResources: async (): Promise<import('@/types').NativeResourceReport> => {
     const response = await api.get<import('@/types').NativeResourceReport>('/webui/toolkit/native-resources');
@@ -3541,22 +3518,20 @@ export const toolkitAPI = {
     );
     return response.data;
   },
-  listProxyCandidates: async (): Promise<ToolkitProxyCandidate[]> => {
-    const response = await api.get<{ ok: boolean; candidates?: ToolkitProxyCandidate[] }>('/webui/proxy-candidates');
-    return Array.isArray(response.data.candidates) ? response.data.candidates : [];
+  listProxyCandidates: async (target?: WebUiTransportTarget): Promise<ToolkitProxyCandidate[]> => {
+    const response = await requestPluginControlJson('/v1/management/webui/proxy-candidates', {}, target);
+    return Array.isArray(response.candidates) ? response.candidates : [];
   },
-  listApps: async (refresh = false): Promise<ManagedAppsResponse> => {
-    const response = await api.get<ManagedAppsResponse>('/webui/toolkit/apps', { params: refresh ? { refresh: 1 } : undefined });
-    return response.data;
+  listApps: async (refresh = false, target?: WebUiTransportTarget): Promise<ManagedAppsResponse> => {
+    return requestPluginControlJson('/v1/management/webui/toolkit/apps' + (refresh ? '?refresh=1' : ''), { signal: AbortSignal.timeout(30000) }, target);
   },
-  getAppInstallSource: async (appId: string): Promise<ManagedAppInstallSource> => {
-    const response = await api.get<ManagedAppInstallSource>('/webui/toolkit/apps/' + encodeURIComponent(appId) + '/install-source');
-    return response.data;
+  getAppInstallSource: async (appId: string, target?: WebUiTransportTarget): Promise<ManagedAppInstallSource> => {
+    return requestPluginControlJson('/v1/management/webui/toolkit/apps/' + encodeURIComponent(appId) + '/install-source', {}, target);
   },
-  setAppInstallSource: async (appId: string, method: string, path?: string): Promise<ManagedAppInstallSource> => {
-    const response = await api.put<ManagedAppInstallSource>('/webui/toolkit/apps/' + encodeURIComponent(appId) + '/install-source',
-      { method, ...(path ? { path } : {}) });
-    return response.data;
+  setAppInstallSource: async (appId: string, method: string, path?: string, target?: WebUiTransportTarget): Promise<ManagedAppInstallSource> => {
+    return requestPluginControlJson('/v1/management/webui/toolkit/apps/' + encodeURIComponent(appId) + '/install-source', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ method, ...(path ? { path } : {}) })
+    }, target);
   },
   getAppPermissionSettings: async (appId: string): Promise<ToolPermissionSettingsResponse> => {
     const response = await api.get<ToolPermissionSettingsResponse>(
@@ -3574,11 +3549,10 @@ export const toolkitAPI = {
     );
     return response.data;
   },
-  checkAppUpdate: async (appId: string): Promise<ManagedAppUpdateResponse> => {
-    const response = await api.post<ManagedAppUpdateResponse>(
-      `/webui/toolkit/apps/${encodeURIComponent(appId)}/check-update`, {}
-    );
-    return response.data;
+  checkAppUpdate: async (appId: string, target?: WebUiTransportTarget): Promise<ManagedAppUpdateResponse> => {
+    return requestPluginControlJson(`/v1/management/webui/toolkit/apps/${encodeURIComponent(appId)}/check-update`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+    }, target);
   },
   listTerminals: async (): Promise<ClientTerminalsResponse> => {
     const response = await api.get<ClientTerminalsResponse>('/webui/toolkit/terminals');
@@ -3620,24 +3594,23 @@ export const toolkitAPI = {
     );
     return response.data.job;
   },
-  planAppAction: async (appId: string, action: 'install' | 'update' | 'uninstall', kind?: 'cli' | 'desktop' | 'ide', proxy?: string): Promise<{ ok: boolean; action?: string; label?: string; installMethod?: string; installPath?: string; plans?: Array<{ id: string; label: string; command: string; args: string[] }>; proxy?: string; error?: string; message?: string }> => {
-    const response = await api.post<{ ok: boolean; action?: string; label?: string; installMethod?: string; installPath?: string; plans?: Array<{ id: string; label: string; command: string; args: string[] }>; proxy?: string; error?: string; message?: string }>(
-      '/webui/toolkit/apps/plan', { appId, action, kind, ...(proxy ? { proxy } : {}) }
-    );
-    return response.data;
+  planAppAction: async (appId: string, action: 'install' | 'update' | 'uninstall', kind?: 'cli' | 'desktop' | 'ide', proxy?: string, target?: WebUiTransportTarget): Promise<{ ok: boolean; action?: string; label?: string; installMethod?: string; installPath?: string; plans?: Array<{ id: string; label: string; command: string; args: string[] }>; proxy?: string; error?: string; message?: string }> => {
+    return requestPluginControlJson('/v1/management/webui/toolkit/apps/plan', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ appId, action, kind, ...(proxy ? { proxy } : {}) })
+    }, target);
   },
-  executeAppAction: async (appId: string, action: 'install' | 'update' | 'uninstall', kind?: 'cli' | 'desktop' | 'ide', proxy?: string, expected?: { installMethod?: string; installPath?: string }): Promise<{ ok: boolean; accepted?: boolean; alreadyRunning?: boolean; job?: AppInstallJob; error?: string; message?: string }> => {
-    const response = await api.post<{ ok: boolean; accepted?: boolean; alreadyRunning?: boolean; job?: AppInstallJob; error?: string; message?: string }>(
-      '/webui/toolkit/apps/install', { appId, action, kind, ...(proxy ? { proxy } : {}),
-        expectedInstallMethod: expected?.installMethod, expectedInstallPath: expected?.installPath }
-    );
-    return response.data;
+  executeAppAction: async (appId: string, action: 'install' | 'update' | 'uninstall', kind?: 'cli' | 'desktop' | 'ide', proxy?: string, expected?: { installMethod?: string; installPath?: string }, target?: WebUiTransportTarget): Promise<{ ok: boolean; accepted?: boolean; alreadyRunning?: boolean; job?: AppInstallJob; error?: string; message?: string }> => {
+    return requestPluginControlJson('/v1/management/webui/toolkit/apps/install', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ appId, action, kind, ...(proxy ? { proxy } : {}),
+        expectedInstallMethod: expected?.installMethod, expectedInstallPath: expected?.installPath })
+    }, target);
   },
-  openManagedApp: async (appId: string, input: { kind: 'cli' | 'desktop'; accountRef?: string; unscoped?: boolean; action?: 'open' | 'close'; terminalId?: string }): Promise<AccountAppLaunchResponse> => {
-    const response = await api.post<AccountAppLaunchResponse>(
-      `/webui/toolkit/apps/${encodeURIComponent(appId)}/open`, input
-    );
-    return response.data;
+  openManagedApp: async (appId: string, input: { kind: 'cli' | 'desktop'; accountRef?: string; unscoped?: boolean; action?: 'open' | 'close'; terminalId?: string }, target?: WebUiTransportTarget): Promise<AccountAppLaunchResponse> => {
+    return requestPluginControlJson(`/v1/management/webui/toolkit/apps/${encodeURIComponent(appId)}/open`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input)
+    }, target);
   },
   openManagedDesktopApp: async (appId: string): Promise<AccountAppLaunchResponse> => {
     return toolkitAPI.openManagedApp(appId, { kind: 'desktop' });
@@ -3646,13 +3619,15 @@ export const toolkitAPI = {
     const response = await api.post<{ ok: boolean; accepted?: boolean; alreadyRunning?: boolean; job?: AppInstallJob; result?: any }>('/webui/toolkit/apps/install', { appId: provider, action: 'install' });
     return response.data;
   },
-  installHooks: async (providers: string[]): Promise<{ ok: boolean; results: any[] }> => {
-    const response = await api.post<{ ok: boolean; results: any[] }>('/webui/toolkit/apps/hooks', { providers });
-    return response.data;
+  installHooks: async (providers: string[], target?: WebUiTransportTarget): Promise<{ ok: boolean; results: any[] }> => {
+    return requestPluginControlJson('/v1/management/webui/toolkit/apps/hooks', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ providers })
+    }, target);
   },
-  uninstallHooks: async (providers: string[]): Promise<{ ok: boolean; results: any[] }> => {
-    const response = await api.post<{ ok: boolean; results: any[] }>('/webui/toolkit/apps/hooks', { providers, action: 'uninstall' });
-    return response.data;
+  uninstallHooks: async (providers: string[], target?: WebUiTransportTarget): Promise<{ ok: boolean; results: any[] }> => {
+    return requestPluginControlJson('/v1/management/webui/toolkit/apps/hooks', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ providers, action: 'uninstall' })
+    }, target);
   },
   getAppConfig: async (appId: string): Promise<ToolkitAppConfigResponse> => {
     const response = await api.get<ToolkitAppConfigResponse>(`/webui/toolkit/apps/${encodeURIComponent(appId)}/config`);

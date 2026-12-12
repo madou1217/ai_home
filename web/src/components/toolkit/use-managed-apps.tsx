@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { message, Modal } from 'antd';
+import { message } from 'antd';
+import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import { accountsAPI, toolkitAPI } from '@/services/api';
 import { useWebUiTaskQueue } from '@/services/webui-task-queue';
 import type {
@@ -52,15 +53,16 @@ function proxyOptionLabel(candidate: { name: string; source: string; available: 
  */
 // 标签页内缓存上一份应用清单与账号：切回工具箱时先显示它，再在后台刷新，
 // 不再每次都整页「正在探测应用」转圈（探测要扫磁盘、Windows 上要几秒）。
-let lastManagedApps: ManagedAppsResponse | null = null;
-let lastManagedAppAccounts: Account[] = [];
+const managedAppsByDevice = new Map<string, { data?: ManagedAppsResponse; accounts: Account[] }>();
 
 export function useManagedApps() {
-  const [data, setData] = useState<ManagedAppsResponse | null>(() => lastManagedApps);
-  const [accounts, setAccounts] = useState<Account[]>(() => lastManagedAppAccounts);
+  const { target, isCurrent, confirm } = useDeviceOperationScope();
+  const cached = managedAppsByDevice.get(target.scopeKey);
+  const [data, setData] = useState<ManagedAppsResponse | null>(() => cached?.data || null);
+  const [accounts, setAccounts] = useState<Account[]>(() => cached?.accounts || []);
   const [runningAccountPids, setRunningAccountPids] = useState<Record<string, number[]>>({});
   const [runningCliAccountPids, setRunningCliAccountPids] = useState<Record<string, number[]>>({});
-  const [loading, setLoading] = useState(() => !lastManagedApps);
+  const [loading, setLoading] = useState(() => !cached?.data);
   const [error, setError] = useState('');
   const [installingHooks, setInstallingHooks] = useState(false);
   const [pendingActions, setPendingActions] = useState<Record<string, PendingAction>>({});
@@ -74,7 +76,8 @@ export function useManagedApps() {
     if (runningRefreshRef.current) return runningRefreshRef.current;
     const request = (async () => {
       try {
-        const response = await accountsAPI.listAppEntries();
+        const response = await accountsAPI.listAppEntries({}, target);
+        if (!isCurrent()) return;
         setRunningAccountPids(response.runningAccountPids);
         setRunningCliAccountPids(response.runningCliAccountPids);
       } catch (_error) {
@@ -93,20 +96,15 @@ export function useManagedApps() {
     if (options.showLoading !== false) setLoading(true);
     setError('');
     try {
-      const [response, accountResponse] = await Promise.all([
-        toolkitAPI.listApps(options.refresh),
-        accountsAPI.list().catch(() => null),
-        refreshRunningApps()
-      ]);
-      if (revision !== inventoryRequest.current) return;
+      const response = await toolkitAPI.listApps(options.refresh, target);
+      if (revision !== inventoryRequest.current || !isCurrent()) return;
       if (!response.ok) throw new Error('应用接口未返回可用结果');
-      lastManagedApps = response;
+      const nextAccounts = managedAppsByDevice.get(target.scopeKey)?.accounts || [];
+      managedAppsByDevice.set(target.scopeKey, { data: response, accounts: nextAccounts });
       setData(response);
-      if (accountResponse) {
-        lastManagedAppAccounts = accountResponse.accounts || [];
-        setAccounts(lastManagedAppAccounts);
-      }
+      void refreshRunningApps();
     } catch (requestFailure: unknown) {
+      if (!isCurrent()) return;
       if (revision === inventoryRequest.current) setError(requestError(requestFailure, '读取应用列表失败'));
     } finally {
       if (revision === inventoryRequest.current) setLoading(false);
@@ -115,7 +113,17 @@ export function useManagedApps() {
 
   useEffect(() => {
     void fetchApps();
-  }, [fetchApps]);
+    // Account hydration and process inspection are auxiliary. Slow providers
+    // must not hide an already available plugin application inventory.
+    void accountsAPI.list({}, target).then(response => {
+      if (!isCurrent()) return;
+      const nextAccounts = response.accounts || [];
+      const cached = managedAppsByDevice.get(target.scopeKey);
+      managedAppsByDevice.set(target.scopeKey, { ...cached, accounts: nextAccounts });
+      setAccounts(nextAccounts);
+    }).catch(() => {});
+    return () => { inventoryRequest.current++; };
+  }, [fetchApps, isCurrent, target]);
 
   useEffect(() => {
     if (!data) return undefined;
@@ -166,13 +174,14 @@ export function useManagedApps() {
 
   const submitAppAction = async (app: ManagedAppItem, action: AppAction, key: string, proxy: string, expected: { installMethod?: string; installPath?: string }) => {
     try {
-      const response = await toolkitAPI.executeAppAction(app.id, action, lifecycleKind(app), proxy, expected);
+      const response = await toolkitAPI.executeAppAction(app.id, action, lifecycleKind(app), proxy, expected, target);
       if (!response.ok || !response.job) {
         throw new Error(response.error || '应用任务未创建');
       }
       setPendingActions((current) => ({ ...current, [key]: { phase: 'submitted', jobId: response.job?.id } }));
       message.info(`${app.name}${actionLabel(action)}任务已提交`);
     } catch (requestFailure: unknown) {
+      if (!isCurrent()) return;
       setPendingActions((current) => {
         const next = { ...current };
         delete next[key];
@@ -186,7 +195,7 @@ export function useManagedApps() {
     if (checkingUpdates[app.id]) return;
     setCheckingUpdates((current) => ({ ...current, [app.id]: true }));
     try {
-      const response = await toolkitAPI.checkAppUpdate(app.id);
+      const response = await toolkitAPI.checkAppUpdate(app.id, target);
       setData((current) => current ? {
         ...current,
         apps: current.apps.map((item) => item.id === app.id
@@ -206,12 +215,12 @@ export function useManagedApps() {
       }
       const key = actionKey(app, 'update');
       const [plan, proxyOptions] = await Promise.all([
-        toolkitAPI.planAppAction(app.id, 'update', lifecycleKind(app)),
+        toolkitAPI.planAppAction(app.id, 'update', lifecycleKind(app), undefined, target),
         loadProxyOptions()
       ]);
       if (!plan.ok) throw new Error(plan.message || plan.error || '无法生成更新计划');
       const proxyChoice = { value: '' };
-      Modal.confirm({
+      confirm({
         title: presentation.title,
         content: (
           <AppActionConfirmContent
@@ -230,6 +239,7 @@ export function useManagedApps() {
         onOk: () => { void submitAppAction(app, 'update', key, proxyChoice.value, plan); }
       });
     } catch (requestFailure: unknown) {
+      if (!isCurrent()) return;
       message.error(requestError(requestFailure, `${app.name} 更新准备失败`));
     } finally {
       setCheckingUpdates((current) => {
@@ -242,7 +252,7 @@ export function useManagedApps() {
 
   const loadProxyOptions = useCallback(async (): Promise<AppActionProxyOption[]> => {
     try {
-      const candidates = await toolkitAPI.listProxyCandidates();
+      const candidates = await toolkitAPI.listProxyCandidates(target);
       return candidates.map((candidate) => ({
         value: candidate.id,
         label: proxyOptionLabel(candidate),
@@ -260,12 +270,12 @@ export function useManagedApps() {
     setPendingActions((current) => ({ ...current, [key]: { phase: 'planning' } }));
     try {
       const [plan, proxyOptions] = await Promise.all([
-        toolkitAPI.planAppAction(app.id, action, lifecycleKind(app)),
+        toolkitAPI.planAppAction(app.id, action, lifecycleKind(app), undefined, target),
         loadProxyOptions()
       ]);
       if (!plan.ok) throw new Error(plan.message || plan.error || '无法生成应用操作计划');
       const proxyChoice = { value: '' };
-      Modal.confirm({
+      confirm({
         title: `${actionLabel(action)} ${app.name}`,
         content: (
           <AppActionConfirmContent
@@ -290,6 +300,7 @@ export function useManagedApps() {
         })
       });
     } catch (requestFailure: unknown) {
+      if (!isCurrent()) return;
       setPendingActions((current) => {
         const next = { ...current };
         delete next[key];
@@ -311,7 +322,7 @@ export function useManagedApps() {
 
     setInstallingHooks(true);
     try {
-      const response = await toolkitAPI.installHooks(targets);
+      const response = await toolkitAPI.installHooks(targets, target);
       const failed = (response.results || []).filter((result) => !result.ok);
       if (!response.ok || failed.length) {
         throw new Error(failed.map((result) => `${result.provider}: ${result.error || result.reason || '验证失败'}`).join('；') || '即时刷新未通过验证');
@@ -319,6 +330,7 @@ export function useManagedApps() {
       message.success('即时刷新已启用并验证');
       await fetchApps();
     } catch (requestFailure: unknown) {
+      if (!isCurrent()) return;
       message.error(requestError(requestFailure, '即时刷新配置失败'));
     } finally {
       setInstallingHooks(false);
@@ -337,7 +349,7 @@ export function useManagedApps() {
 
     setInstallingHooks(true);
     try {
-      const response = await toolkitAPI.uninstallHooks(targets);
+      const response = await toolkitAPI.uninstallHooks(targets, target);
       const failed = (response.results || []).filter((result) => !result.ok);
       if (!response.ok || failed.length) {
         throw new Error(
@@ -348,6 +360,7 @@ export function useManagedApps() {
       message.success('即时刷新已停用');
       await fetchApps();
     } catch (requestFailure: unknown) {
+      if (!isCurrent()) return;
       message.error(requestError(requestFailure, '即时刷新停用失败'));
     } finally {
       setInstallingHooks(false);
@@ -355,6 +368,7 @@ export function useManagedApps() {
   };
 
   return {
+    target,
     data,
     accounts,
     runningAccountPids,

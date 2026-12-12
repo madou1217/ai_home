@@ -18,6 +18,26 @@ export async function requestPluginControlJson<T = any>(
   target: WebUiTransportTarget = resolveActiveTransportTarget(),
   allowOperationFailure = false
 ): Promise<T> {
+  // Only these control-plane routes support receipts. Do not opt uploads,
+  // arbitrary plugin invocations, or receipt reads into submission.
+  const method = init.method?.toUpperCase() || 'GET';
+  if (method === 'GET' && /^\/v1\/management\/webui\/plugins\/network-connectors(?:\?[^#]*)?$/.test(path)) {
+    const query = new URL(path, window.location.origin).searchParams;
+    if (Array.from(query.keys()).every(key => key === 'contributionId')) {
+      return readHostInventory<T>(path, target, 30000, init);
+    }
+  }
+  if (method === 'POST') {
+    if (/^\/v1\/management\/plugins\/instances\/[^/?#]+\/(enable|disable)$/.test(path)) {
+      return submitControlOperation<T>(path, 'plugin_instance', init, target, 130000);
+    }
+    if (/^\/v1\/management\/webui\/plugins\/network-connectors\/[^/?#]+$/.test(path)) {
+      return submitControlOperation<T>(path, 'network_connector', init, target, 670000, allowOperationFailure);
+    }
+    if (path === '/v1/management/webui/clipboard/transports/probe') {
+      return submitControlOperation<T>(path, 'clipboard_probe', init, target, 45000);
+    }
+  }
   const { payload } = await fetchControlJson(path, init, target, allowOperationFailure);
   return payload as T;
 }
@@ -49,15 +69,17 @@ async function fetchControlJson(
 export async function readHostInventory<T = any>(
   path: string,
   target: WebUiTransportTarget = resolveActiveTransportTarget(),
-  timeoutMs = 30000
+  timeoutMs = 30000,
+  init: RequestInit = {}
 ): Promise<T> {
-  const deadline = AbortSignal.timeout(timeoutMs);
+  const deadline = operationDeadline(timeoutMs, init.signal);
   const url = new URL(path, window.location.origin);
   url.searchParams.set('async', '1');
   let attempt = 0;
   for (;;) {
     deadline.throwIfAborted();
     const { payload, status } = await fetchControlJson(url.pathname + url.search, {
+      ...init, method: 'GET', redirect: 'error',
       // An older server may not implement async reads. Only apply the
       // shorter per-poll timeout once the server acknowledges discovery.
       signal: attempt ? AbortSignal.any([deadline, AbortSignal.timeout(5000)]) : deadline
@@ -85,13 +107,37 @@ export async function runControlOperation<T = any>(
   timeoutMs: number,
   target: WebUiTransportTarget = resolveActiveTransportTarget()
 ): Promise<T> {
+  return submitControlOperation<T>(path, kind, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  }, target, timeoutMs);
+}
+
+function operationDeadline(timeoutMs: number, signal?: AbortSignal | null) {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([timeout, signal]) : timeout;
+}
+
+async function submitControlOperation<T>(
+  path: string,
+  kind: string,
+  init: RequestInit,
+  target: WebUiTransportTarget,
+  timeoutMs: number,
+  allowOperationFailure = false
+): Promise<T> {
+  // The connector caller sets an RPC-specific timeout for legacy synchronous
+  // servers. After a 202 the host owns the command; its overall deadline also
+  // covers descriptor/status discovery. Never reset that clock between GETs.
   const deadline = AbortSignal.timeout(timeoutMs);
+  const submission = init.signal ? AbortSignal.any([deadline, init.signal]) : deadline;
   const url = new URL(path, window.location.origin);
   url.searchParams.set('async', '1');
   let next = await fetchControlJson(url.pathname + url.search, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body), signal: deadline, redirect: 'error'
-  }, target);
+    ...init, signal: submission, redirect: 'error'
+  }, target, allowOperationFailure);
+  const checkCancellation = () => {
+    if (kind !== 'network_connector' || init.signal?.reason?.name !== 'TimeoutError') init.signal?.throwIfAborted();
+  };
   let operationId: string | undefined;
   let attempt = 0;
   while (next.status === 202) {
@@ -104,16 +150,33 @@ export async function runControlOperation<T = any>(
     operationId = pending.operationId;
     url.searchParams.delete('async');
     url.searchParams.set('operationId', pending.operationId);
-    const delay = Math.min(500, Math.max(35, Number(pending.retryAfterMs) || 35, 35 * 2 ** Math.min(attempt++, 3)));
+    // An OS permission prompt may remain open for minutes.
+    const slow = kind === 'network_connector' || kind === 'plugin_instance';
+    const backoff = 35 * 2 ** Math.min(attempt++, slow ? 6 : 3);
+    const delay = Math.min(2000, Math.max(backoff, Number(pending.retryAfterMs) || 35));
     await new Promise(resolve => setTimeout(resolve, delay));
-    deadline.throwIfAborted();
-    next = await fetchControlJson(url.pathname + url.search, {
-      signal: AbortSignal.any([deadline, AbortSignal.timeout(5000)]), redirect: 'error'
-    }, target);
+    try {
+      const signal = kind === 'network_connector' ? deadline : submission;
+      signal.throwIfAborted();
+      checkCancellation();
+      next = await fetchControlJson(url.pathname + url.search, {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]), redirect: 'error'
+      }, target, allowOperationFailure);
+      checkCancellation();
+    } catch (error) {
+      if (error instanceof TypeError || error instanceof DOMException) {
+        throw new Error('操作已受理，暂时无法确认结果，请刷新状态核实，勿重复提交');
+      }
+      throw error;
+    }
   }
-  if (next.status !== 200 || next.payload.pending === true || next.payload.ok !== true
+  const failedOperation = allowOperationFailure && next.payload.ok === false;
+  if (next.status !== 200 || next.payload.pending === true || (!failedOperation && next.payload.ok !== true)
       || (operationId && next.payload.operationId !== operationId)) {
     throw new Error('没有收到操作完成结果');
+  }
+  if (kind === 'clipboard_probe' && (!Array.isArray(next.payload.transports) || !next.payload.transports.length)) {
+    throw new Error('未收到路径探测结果');
   }
   return next.payload as T;
 }

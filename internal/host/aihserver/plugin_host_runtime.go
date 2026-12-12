@@ -48,6 +48,9 @@ func (b *localPluginRuntimeBundle) Close() error {
 	if b == nil {
 		return nil
 	}
+	if control, ok := b.Handlers.control.(interface{ CloseInstanceOperations() }); ok {
+		control.CloseInstanceOperations()
+	}
 	if b.ConnectorOperations != nil {
 		b.ConnectorOperations.Close()
 	}

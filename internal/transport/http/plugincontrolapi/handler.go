@@ -26,6 +26,7 @@ import (
 	plugincontract "github.com/madou1217/ai_home/contracts/plugins"
 	"github.com/madou1217/ai_home/internal/adapters/pluginartifact"
 	"github.com/madou1217/ai_home/internal/pluginerr"
+	"github.com/madou1217/ai_home/internal/transport/http/asyncop"
 )
 
 const (
@@ -86,6 +87,7 @@ type Dependencies struct {
 
 // Handler 处理安装、卸载与状态提交。
 type Handler struct {
+	instances      asyncop.Group[plugincontrol.InstanceResult]
 	authorizer     Authorizer
 	installer      Installer
 	committer      StateCommitter
@@ -111,7 +113,7 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 	}, nil
 }
 
-// ServeHTTP 按路径分派；两条路径都只接受 POST。
+// ServeHTTP 按路径分派；实例启停也接受只读回执查询。
 func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 	if handler == nil || handler.authorizer == nil || handler.installer == nil {
 		writeDomainError(response, http.StatusServiceUnavailable, "plugin_control_unavailable", "插件安装服务不可用")
@@ -394,11 +396,27 @@ func (handler *Handler) instanceOperation(
 	instanceID string,
 	operation plugincontrol.Operation,
 ) {
-	if !requireMethod(response, request, http.MethodPost) {
-		return
-	}
+	response.Header().Set("Cache-Control", "no-store")
 	if handler.operator == nil {
 		writeDomainError(response, http.StatusServiceUnavailable, plugincontrol.CodeStateUnavailable, "插件状态写入不可用")
+		return
+	}
+	scope := string(operation) + "/" + instanceID
+	query := request.URL.Query()
+	switch {
+	case request.Method == http.MethodGet && query.Has("operationId"):
+		if len(query["operationId"]) != 1 || query.Get("operationId") == "" {
+			writeDomainError(response, http.StatusBadRequest, "invalid_operation", "缺少操作编号")
+			return
+		}
+		handler.pollInstance(response, request, handler.instances.LookupScoped(scope, query.Get("operationId")), 0)
+		return
+	case request.Method != http.MethodPost:
+		response.Header().Set("Allow", "GET, POST")
+		writeError(response, http.StatusMethodNotAllowed, "method_not_allowed", "")
+		return
+	case query.Has("operationId"):
+		writeDomainError(response, http.StatusBadRequest, "invalid_operation", "请使用 GET 查询操作进度")
 		return
 	}
 	input, ok := decodeInstanceInput(response, request)
@@ -421,23 +439,7 @@ func (handler *Handler) instanceOperation(
 		writeDomainError(response, http.StatusBadRequest, "plugin_request_invalid", "请求体不是合法 JSON")
 		return
 	}
-	result, err := handler.operator.Apply(request.Context(), operation, instanceID, payload, expected)
-	if err != nil {
-		writeControlError(response, err)
-		return
-	}
-	if cleaner, ok := handler.installer.(interface {
-		Cleanup(context.Context) (plugincontrol.ArtifactCleanupResult, error)
-	}); ok {
-		cleanup, cleanupErr := cleaner.Cleanup(request.Context())
-		if cleanupErr == nil {
-			result.Revision = cleanup.Revision
-		}
-	}
-	writeJSON(response, http.StatusOK, struct {
-		OK bool `json:"ok"`
-		plugincontrol.InstanceResult
-	}{OK: true, InstanceResult: result})
+	handler.submitInstance(response, request, scope, operation, instanceID, payload, expected)
 }
 
 // decodeInstanceInput 读取启停 body；空 body 视为 {}（disable 只靠路径参数）。

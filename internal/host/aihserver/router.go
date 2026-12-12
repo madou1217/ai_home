@@ -165,8 +165,11 @@ func newRouter(handlers serverHandlers) http.Handler {
 		// enable/disable 的候选 CAS 提交：Node 计算候选，Go 是唯一写者。
 		mux.Handle(plugincontrolapi.StatePath, handlers.plugins.control)
 		// 实例启停入口（P2）：Go 编排 prepare → CAS → activate，Node 只做运行时宿主。
-		mux.Handle("POST "+plugincontrolapi.InstancesPath+"/{instanceId}/enable", handlers.plugins.control)
-		mux.Handle("POST "+plugincontrolapi.InstancesPath+"/{instanceId}/disable", handlers.plugins.control)
+		for _, action := range []string{"enable", "disable"} {
+			path := plugincontrolapi.InstancesPath + "/{instanceId}/" + action
+			mux.Handle("POST "+path, handlers.plugins.control)
+			mux.Handle("GET "+path, handlers.plugins.control)
+		}
 	}
 	// 插件发布者信任根：三条都是管理密钥路径，写操作（trust/untrust）已收敛到 Go。
 	if handlers.plugins.trust != nil {

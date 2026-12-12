@@ -639,6 +639,12 @@ func buildPlist(options Options) []byte {
 		keepAliveValue = "<dict><key>" + xmlEscape(demand.path) + "</key><true/></dict>"
 		managed = [][2]string{{clipboardLaunchdLabelEnv, options.Label}, {"AIH_HOME_DIR", options.Home}}
 	}
+	// Go 1.27 on darwin verifies TLS through Security.framework even with CGO
+	// disabled, and that path fails in non-GUI audit sessions with
+	// "x509: OSStatus -26276" for every outbound HTTPS request. File-based roots
+	// work in every session, so each launchd job opts into them instead of
+	// depending on the audit session it happens to be restarted in.
+	managed = append(managed, [2]string{"GODEBUG", "x509usefallbackroots=1"})
 	lines := []string{
 		"<?xml version='1.0' encoding='UTF-8'?>",
 		"<!DOCTYPE plist PUBLIC '-//Apple//DTD PLIST 1.0//EN' 'http://www.apple.com/DTDs/PropertyList-1.0.dtd'>",

@@ -5,7 +5,8 @@ import HudStateView from '@/components/hud/HudStateView';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import { toolkitAPI } from '@/services/api';
-import { isPluginTargetCurrent } from '@/services/plugin-control-client';
+import { isPluginTargetCurrent, requestPluginControlJson } from '@/services/plugin-control-client';
+import type { ClipboardTransportStatus } from '@/features/clipboard/clipboard-api';
 import { resolveActiveTransportTarget, subscribeTransportTargetChange, type WebUiTransportTarget } from '@/services/webui-auth-transport';
 import { proxyServeAPI } from '@/features/proxy-serve/proxy-serve-api';
 import { openExternalUrl } from '@/services/open-external-url';
@@ -49,6 +50,9 @@ function NetworkConnectorWorkspace({ embedded = false, contributionIds, target }
   const [inputs, setInputs] = useState<Record<string, string>>({});
   const [configValues, setConfigValues] = useState<Record<string, Record<string, string>>>({});
   const [results, setResults] = useState<Record<string, NetworkConnectorOperationResult>>({});
+  const [businessPaths, setBusinessPaths] = useState<ClipboardTransportStatus[] | null>(null);
+  const [businessProbeBusy, setBusinessProbeBusy] = useState(false);
+  const [businessProbeError, setBusinessProbeError] = useState('');
   const [proxyBusy, setProxyBusy] = useState('');
 
   const load = useCallback(async () => {
@@ -155,6 +159,23 @@ function NetworkConnectorWorkspace({ embedded = false, contributionIds, target }
     }
   };
 
+  // A current authenticated service check is separate from privileged kernel
+  // telemetry. Reading it never reopens an expired administrator request.
+  const probeBusinessPaths = async () => {
+    setBusinessProbeBusy(true);
+    setBusinessProbeError('');
+    setBusinessPaths(null);
+    try {
+      const result = await requestPluginControlJson<{ transports: ClipboardTransportStatus[] }>(
+        '/v1/management/webui/clipboard/transports/probe',
+        { method: 'POST', signal: AbortSignal.timeout(45000) }, target
+      );
+      setBusinessPaths(result.transports || []);
+    } catch (error) {
+      if (isPluginTargetCurrent(target)) setBusinessProbeError(toolkitRequestError(error, '业务路径验证失败'));
+    } finally { setBusinessProbeBusy(false); }
+  };
+
   const openLink = async (url: string) => {
     try {
       await openExternalUrl(url);
@@ -194,14 +215,27 @@ function NetworkConnectorWorkspace({ embedded = false, contributionIds, target }
         titleId="toolkit-network-connectors"
         title="网络连接器"
         subtitle={embedded ? "配置、启停并验证当前插件提供的网络连接。" : "管理外置网络插件提供的 Tailscale、WireGuard、Cloudflare Tunnel 等接入状态。"}
-        extra={(
-          <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
-            重新探测
-          </Button>
-        )}
+        extra={<div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {connectors.some(view => ['wireguard', 'tailscale'].includes(view.connector.transport || String())) ?
+            <Button icon={<ApiOutlined />} loading={businessProbeBusy} onClick={() => void probeBusinessPaths()}>验证对端业务路径</Button> : null}
+          <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>刷新接口状态</Button>
+        </div>}
       />
 
       {!embedded ? <FabricTopologyPanel /> : null}
+
+      {businessPaths !== null || businessProbeError ? <div role="status" style={{ fontSize: 13, display: 'grid', gap: 6 }}>
+        {businessProbeError || connectors.filter(view => ['wireguard', 'tailscale'].includes(view.connector.transport || String())).map(view => {
+          const path = businessPaths?.find(item => item.kind === view.connector.transport || item.name === view.connector.transport);
+          return <div key={view.connector.contributionId}>
+            <strong>{view.connector.name} · {path?.available ? '对端业务已验证' : '对端业务未通过'}</strong>
+            {' · '}{path?.detail || '尚无对应路径；请在 Lumen 配对目标 Server 后重试'}
+            {path?.rttMs ? ` · ${path.rttMs} ms` : ''}
+          </div>;
+        })}
+        <span>此处验证已配对设备的身份、文本和文件服务；系统握手时间与收发计数仍由授权诊断读取。</span>
+      </div> : null}
+
 
       {loadError ? (
         <InlineNote

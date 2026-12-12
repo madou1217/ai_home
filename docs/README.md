@@ -1,20 +1,19 @@
-# AI Home 使用文档
+# AIH Server 使用文档
 
-从你准备做的事情进入。本文档按 2026-12-12 的 main 源码和双端验收重写；公开 v1.0.0 安装包早于本轮修复，先核对安装版本。
+AI Home 以 AIH Server 为中心提供账号、模型网关、会话、项目工作区与运行管理。CLI `aih` 和 Web 工作台使用同一套 Server 能力。
 
-| 主题 | 可以找到什么 |
+| 主题 | 操作与范围 |
 | --- | --- |
-| [开始使用](guides/quick-start.md) | 版本、安装、启动、密钥与第一个模型请求 |
-| [账号与推理](guides/accounts.md) | 账号池、固定 Relay、Native Direct、模型与 MCP |
-| [远程桌面](guides/desktop.md) | Apollo / Moonlight、配对、串流、实际路径与帧率 |
-| [Lumen 文件与剪贴板](guides/lumen.md) | 条目信息、按需内容、取消、完成回执与选路 |
-| [插件业务操作](guides/plugins.md) | 所选设备、安装计划、功能页、隧道和授权回执 |
-| [会话与工作区](guides/workspaces.md) | Chat / Work、SSH、Connector 的范围与限制 |
-| [写作与翻译](guides/writing.md) | Markdown、Lingua、普通推理 API Key |
-| [故障处理](guides/troubleshooting.md) | 没画面、重复传输、授权未出现、路径不通 |
-| [能力与支持范围](capabilities.md) | 当前入口、实测路径与未完成条件 |
-| [验收与证据](guides/verification.md) | 日期、版本、原始记录、统计口径与缺口 |
+| [开始使用](guides/quick-start.md) | 选择版本、安装、启动 Server 和第一个模型请求 |
+| [Server 与连接](guides/server.md) | 本机入口、所选 Server、管理凭据和远程连接 |
+| [账号与推理](guides/accounts.md) | 账号、模型、Gateway、固定 Relay 与 Native Direct |
+| [会话与工作区](guides/workspaces.md) | Chat / Work、CLI 恢复、SSH 与限定目录 |
+| [运行管理](guides/operations.md) | 服务状态、用量与客户端 API Key |
+| [插件管理](guides/plugins.md) | 安装计划、所选设备、贡献项与实例 |
+| [故障处理](guides/troubleshooting.md) | 启动、认证、模型请求、工作区和版本问题 |
+| [支持范围](capabilities.md) | 当前实现、使用前提与来源 |
+| [验证说明](guides/verification.md) | 核对方法、发行包差异与验收边界 |
 
-[GitHub Pages 产品与交互指南](https://madou1217.github.io/ai_home/)提供相同的业务说明和可操作的流程演示。网站是静态说明，演示中的操作不会安装软件、发起授权或更改设备。
+[GitHub Pages](https://madou1217.github.io/ai_home/)提供同一套核心能力说明与交互流程。图示有文字说明，流程可单步查看；无 JavaScript 时保留完整步骤。页面不读取设备在线状态。
 
-维护者使用[文档维护方法](remote/documentation-process.md)更新清单和网站。[历史资料](history.md)保留原始需求、设计、迁移及旧验收；[远程需求状态](remote/requirements-audit-2026-12-03.md)保留 R01–R18 的追踪，历史通过不自动代表本轮重新验收。
+维护者从[文档维护方法](remote/documentation-process.md)进入。日期命名的工程报告、原始需求表和专项记录保留其原始范围，更新正式文档时需重新核对实现与证据。

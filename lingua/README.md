@@ -55,4 +55,4 @@ lingua-desktop --build-info
 
 本轮文档重写未重新运行 Lingua 全矩阵，不承诺 PDF / DOCX 原版式解析、自动跨客户端存储同步或所有系统上的被动选区捕获。字体随资源打包，不依赖远程字体服务；具体系统渲染和 DPI 效果需要实机核对。
 
-[项目当前使用指南](../docs/guides/writing.md) · [能力范围](../docs/capabilities.md) · [旧说明的 Git 版本](https://github.com/madou1217/ai_home/blob/ca6bc747dbc33b67f1cafbdb89d4feca3f9e6429/lingua/README.md)
+[能力范围](../docs/capabilities.md) · [旧说明的 Git 版本](https://github.com/madou1217/ai_home/blob/ca6bc747dbc33b67f1cafbdb89d4feca3f9e6429/lingua/README.md)

@@ -5,16 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="AI Home：管理 AI 账号与模型，连接远程桌面，按需传输跨设备内容。使用步骤、可操作的业务流程与有证据的能力说明。"
+      content="AI Home 以 AIH Server 为中心，管理 AI 账号、模型推理、会话与工作区。CLI 与 Server 附带的 Web 工作台使用指南。"
     />
     <meta name="theme-color" content="#f8f8f2" />
-    <meta property="og:title" content="AI Home · 让工作，在设备之间继续" />
+    <meta
+      property="og:title"
+      content="AI Home · 从一个 Server，接上你的 AI 工作"
+    />
     <meta
       property="og:description"
-      content="账号、模型、远程桌面与 Lumen。基于已有实现和真机验收重新编写。"
+      content="账号、模型网关、会话、工作区与运行管理。可核对的使用说明与交互流程。"
     />
-    <title>AI Home · 让工作，在设备之间继续</title>
-    <link rel="icon" type="image/svg+xml" href="assets/symbol.svg" />
+    <title>AI Home · 从一个 Server，接上你的 AI 工作</title>
+    <link rel="icon" type="image/png" href="assets/mark.png" />
     <link rel="stylesheet" href="style.css" />
     <script src="flows.js" defer></script>
     <script src="app.js" defer></script>
@@ -24,15 +27,21 @@
     <header class="site-header">
       <div class="nav-shell">
         <a class="brand" href="./" aria-label="AI Home 首页"
-          ><img src="assets/symbol.svg" width="32" height="32" alt="" /><span>AI Home</span
-          ><span class="brand-caption">个人设备与 AI 工作台</span></a
+          ><img
+            src="assets/mark.png"
+            width="44"
+            height="44"
+            alt="AI Home 原始 Logo"
+          /><span>AI Home</span
+          ><span class="brand-caption">AIH Server · CLI · Web</span></a
         >
         <nav aria-label="主导航">
-          <a href="#capabilities">能做什么</a><a href="#flows">流程演示</a
-          ><a href="guides/quick-start.html">使用指南</a><a href="#verified">验证范围</a>
+          <a href="#capabilities">核心能力</a><a href="#flows">业务流程</a
+          ><a href="guides/quick-start.html">使用指南</a
+          ><a href="#verified">支持范围</a>
         </nav>
         <a class="repo-link" href="https://github.com/madou1217/ai_home"
-          >GitHub <span aria-hidden="true">↗</span></a
+          >GitHub ↗</a
         >
       </div>
     </header>
@@ -40,28 +49,30 @@
       <section class="hero section-shell" aria-labelledby="hero-title">
         <div class="eyebrow">
           <span class="tiny-square" aria-hidden="true"></span> AI HOME
-          <span class="eyebrow-divider">/</span> 让工具与设备回到同一张工作台
+          <span class="eyebrow-divider">/</span> 以 AIH Server 为中心
         </div>
         <div class="hero-columns">
           <div>
             <h1 id="hero-title">
-              让工作，<br />在设备之间<span class="serif-accent">继续。</span>
+              从一个 Server，<br />接上你的
+              <span class="serif-accent">AI 工作。</span>
             </h1>
             <p class="hero-lead">
-              从一个可用的模型开始。<br />把桌面、文件与项目，接回你手上的任务。
+              管理账号，选好模型，继续任务。<br />CLI 与 Web
+              工作台，共用清晰的服务入口。
             </p>
             <div class="hero-actions">
               <a class="button primary" href="guides/quick-start.html"
-                >开始使用 <span aria-hidden="true">↗</span></a
-              ><a class="text-link" href="#flows"
-                >看看真实业务怎么走 <span aria-hidden="true">↓</span></a
-              >
+                >开始使用 ↗</a
+              ><a class="text-link" href="#flows">查看业务流程 ↓</a>
             </div>
           </div>
           <aside class="hero-note">
-            <span class="note-index">01 — 04</span>
-            <p>账号与模型<br />远程桌面<br />按需内容<br />设备上的插件操作</p>
-            <span class="small-meta">CLI · Server · Web 工作台</span>
+            <span class="note-index">ONE SERVER / YOUR WORK</span>
+            <p>
+              账号与模型<br />推理网关<br />会话与工作区<br />用量与运行管理
+            </p>
+            <span class="small-meta">核心能力由 AIH Server 提供</span>
           </aside>
         </div>
         <figure class="hero-figure">
@@ -69,207 +80,224 @@
             src="assets/overview.svg"
             width="1200"
             height="710"
-            alt="业务结构示意：CLI 与网页进入 AIH Server，插件与 Lumen 将桌面和文件连接到目标设备"
+            alt="CLI 和 Web 工作台进入 AIH Server，由 Server 管理账号、模型、会话、工作区与运行信息，推理网关访问上游模型服务"
           />
           <figcaption>
-            <span>一张图，看清各自的业务路径。</span><span>结构示意 · 不表示设备实时状态</span>
+            <span>看清入口、服务与实际任务的关系。</span
+            ><span>结构示意 · 不表示实时设备状态</span>
           </figcaption>
         </figure>
         <p class="version-note">
-          内容基于 <time datetime="2026-12-12">2026-12-12</time> 的 main 与真机记录。公开 v1.0.0
-          发布于 12 月 9 日，早于本轮修复。<a href="guides/quick-start.html">核对版本与安装 →</a>
+          内容核对 <time datetime="2026-12-12">2026-12-12</time> 的
+          main 实现。公开 v1.0.0 发布于 12 月 9 日，早于部分修复。<a
+            href="guides/quick-start.html"
+            >核对版本与安装 →</a
+          >
         </p>
       </section>
-
-      <section id="capabilities" class="section-shell content-section" aria-labelledby="cap-title">
+      <section
+        id="capabilities"
+        class="section-shell content-section"
+        aria-labelledby="cap-title"
+      >
         <div class="section-heading">
           <div>
-            <span class="eyebrow">01 / WORKBENCH</span>
-            <h2 id="cap-title">从需要完成的事开始。</h2>
+            <span class="eyebrow">01 / AIH SERVER</span>
+            <h2 id="cap-title">让核心工作，都有明确入口。</h2>
           </div>
-          <p>每项能力都有入口、操作与范围。<br />先找到自己的任务，再打开对应工具。</p>
+          <p>
+            从账号到任务，从连接到管理。<br />先核对使用前提，再完成实际工作。
+          </p>
         </div>
-        <div class="capability-grid"><article class="cap-card"><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="8" r="4"/><path d="M2 24v-3a8 8 0 0 1 16 0v3M22 4a4 4 0 0 1 0 8m1 5a6 6 0 0 1 5 6"/></svg><span class="tag available">实现提供</span></div><h3>账号与模型</h3><p>在所选 Server 中管理账号、刷新模型和额度，并选择客户端的运行方式。</p><p class="card-scope">具体登录方式、模型和额度读取取决于对应 Provider；目录登记不等于所有平台均已实测。</p><div class="cap-entry">入口 · 账号管理 / 模型目录</div><a class="card-link" href="guides/accounts.html">使用步骤与条件 <span aria-hidden="true">↗</span></a></article>
-<article class="cap-card"><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 16 6-10h14l6 10-6 10H9zM9 6l7 10-7 10m14-20-7 10 7 10M3 16h26"/></svg><span class="tag available">实现提供</span></div><h3>本机推理网关</h3><p>客户端通过 AIH Server 使用已配置的模型；区分账号池、固定账号 Relay 与 Native Direct。</p><p class="card-scope">固定账号 Relay 仍经过 Server；Native Direct 直接使用原生账号。账号和模型须先可用，不承诺任意跨协议能力等价。</p><div class="cap-entry">入口 · aih codex / aih claude</div><a class="card-link" href="guides/accounts.html">使用步骤与条件 <span aria-hidden="true">↗</span></a></article>
-<article class="cap-card"><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="26" height="20" rx="3"/><path d="m10 10 4 4-4 4m8 0h5M10 29h12m-6-5v5"/></svg><span class="tag available">实现提供</span></div><h3>会话与工作区</h3><p>从 Chat、Work 或 SSH 开发机进入任务；Connector 只开放显式选择的项目目录。</p><p class="card-scope">原生客户端、受管终端与网页会话有不同生命周期。Connector 不自动启动模型，也不是操作系统沙箱。</p><div class="cap-entry">入口 · AI 会话 / SSH 开发机</div><a class="card-link" href="guides/workspaces.html">使用步骤与条件 <span aria-hidden="true">↗</span></a></article>
-<article class="cap-card"><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="28" height="20" rx="3"/><path d="M10 29h12m-6-5v5m-3-19 7 4-7 4z"/></svg><span class="tag verified">真机实测</span></div><h3>远程桌面插件</h3><p>在插件里安装应用、配对、建连和启动 Moonlight，并查看实际主路、备用连接与物理接口。</p><p class="card-scope">本轮实测 Windows Apollo → Mac Moonlight。其他主客端组合不能沿用这份验收。</p><div class="cap-entry">入口 · 开发工具 → 插件与资源 → 远程桌面 → 功能</div><a class="card-link" href="guides/desktop.html">使用步骤与条件 <span aria-hidden="true">↗</span></a></article>
-<article class="cap-card"><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5H5a3 3 0 0 0-3 3v18a3 3 0 0 0 3 3h15a3 3 0 0 0 3-3v-3M10 3h16a3 3 0 0 1 3 3v14H10zM15 9h9m-9 5h6"/></svg><span class="tag verified">真机实测</span></div><h3>Lumen 跨设备内容</h3><p>先同步条目信息，收到内容请求后传输文件；强制选路失败时拒绝换路，并校验完成回执。</p><p class="card-scope">七条跨网路径双向文件 14/14 通过，文件为随机 256 KiB。该结果不代表所有大小、网络和时长的覆盖。</p><div class="cap-entry">入口 · 剪贴板 Lumen</div><a class="card-link" href="guides/lumen.html">使用步骤与条件 <span aria-hidden="true">↗</span></a></article>
-<article class="cap-card"><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h8a4 4 0 1 1 6 0h8v8a4 4 0 1 0 0 6v8h-8a4 4 0 1 0-6 0H5v-8a4 4 0 1 1 0-6z"/></svg><span class="tag verified">真机实测</span></div><h3>按设备操作插件</h3><p>插件功能页使用当前选择的设备；切换设备会清除旧结果和旧操作确认。</p><p class="card-scope">已实测 Windows 与 Mac 的插件清单、远程桌面和 WireGuard 页面；不能据此声称每个插件的每项操作都已验收。</p><div class="cap-entry">入口 · 开发工具 → 插件与资源</div><a class="card-link" href="guides/plugins.html">使用步骤与条件 <span aria-hidden="true">↗</span></a></article>
-<article class="cap-card"><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h18v22H4zM9 12h8m-8 5h6M20 19l8-12 3 2-8 12-4 2z"/></svg><span class="tag available">实现提供</span></div><h3>写作与翻译入口</h3><p>打开 Markdown 编辑器处理文档；Lingua 使用普通推理 API Key 连接兼容服务。</p><p class="card-scope">Markdown 本地文件可离线编辑；翻译需要可用模型。桌面构建依赖系统 WebView，不将构建通过等同于各平台完整验收。</p><div class="cap-entry">入口 · 灵感工坊 / 独立桌面客户端</div><a class="card-link" href="guides/writing.html">使用步骤与条件 <span aria-hidden="true">↗</span></a></article></div>
+        <div class="capability-grid"><article class="cap-card"><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="8" r="4"/><path d="M2 24v-3a8 8 0 0 1 16 0v3M22 4a4 4 0 0 1 0 8m1 5a6 6 0 0 1 5 6"/></svg><span class="tag available">实现提供</span></div><h3>Server 与连接</h3><p>启动和检查 AIH Server，在 CLI 与 Web 工作台添加、探测和选择已配置的 Server。</p><p class="card-scope">默认监听本机回环；远程管理需要可达入口、管理凭据与正确设备身份。</p><div class="cap-entry">入口 · aih server / Server</div><a class="card-link" href="guides/server.html">使用步骤与条件 <span aria-hidden="true">↗</span></a></article>
+<article class="cap-card"><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 16 6-10h14l6 10-6 10H9zM9 6l7 10-7 10m14-20-7 10 7 10M3 16h26"/></svg><span class="tag available">实现提供</span></div><h3>账号与模型</h3><p>在所选 Server 管理账号、登录状态、模型与额度，为实际模型请求做好准备。</p><p class="card-scope">登录方式、模型与额度依赖相应 Provider；目录登记不等于推理成功。</p><div class="cap-entry">入口 · 账号管理 / 模型目录</div><a class="card-link" href="guides/accounts.html">使用步骤与条件 <span aria-hidden="true">↗</span></a></article>
+<article class="cap-card"><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="26" height="20" rx="3"/><path d="m10 10 4 4-4 4m8 0h5M10 29h12m-6-5v5"/></svg><span class="tag available">实现提供</span></div><h3>模型推理网关</h3><p>经 Server 使用账号池或固定账号调用上游，并与本地 Native Direct 区分。</p><p class="card-scope">固定 Relay 经 Server；Native Direct 使用本地原生账号。跨协议能力需逐项确认。</p><div class="cap-entry">入口 · aih codex / aih claude</div><a class="card-link" href="guides/accounts.html">使用步骤与条件 <span aria-hidden="true">↗</span></a></article>
+<article class="cap-card"><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="28" height="20" rx="3"/><path d="M10 29h12m-6-5v5m-3-19 7 4-7 4z"/></svg><span class="tag available">实现提供</span></div><h3>会话与工作区</h3><p>从 Chat、Work 或 CLI 进入任务，连接 SSH 项目与明确授权的工作目录。</p><p class="card-scope">会话恢复受客户端和运行模式约束；Connector 只开放显式目录，不自动启动模型。</p><div class="cap-entry">入口 · AI 会话 / SSH 开发机 / CLI</div><a class="card-link" href="guides/workspaces.html">使用步骤与条件 <span aria-hidden="true">↗</span></a></article>
+<article class="cap-card"><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5H5a3 3 0 0 0-3 3v18a3 3 0 0 0 3 3h15a3 3 0 0 0 3-3v-3M10 3h16a3 3 0 0 1 3 3v14H10zM15 9h9m-9 5h6"/></svg><span class="tag available">实现提供</span></div><h3>用量与运行管理</h3><p>查看已采集用量、服务状态和客户端凭据，按实际入口诊断一次请求。</p><p class="card-scope">CLI 用量读取本机投影；客户端 key 的限流字段当前仅存储和展示，尚未强制执行。</p><div class="cap-entry">入口 · 模型用量 / 设置 / aih usage</div><a class="card-link" href="guides/operations.html">使用步骤与条件 <span aria-hidden="true">↗</span></a></article>
+<article class="cap-card"><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h8a4 4 0 1 1 6 0h8v8a4 4 0 1 0 0 6v8h-8a4 4 0 1 0-6 0H5v-8a4 4 0 1 1 0-6z"/></svg><span class="tag available">实现提供</span></div><h3>Server 插件管理</h3><p>按所选设备查看插件、安装计划、贡献入口、运行实例与操作结果。</p><p class="card-scope">以已声明且宿主已接入的能力为准；安装完成不代表每项业务已经验收。</p><div class="cap-entry">入口 · 开发工具 → 插件与资源</div><a class="card-link" href="guides/plugins.html">使用步骤与条件 <span aria-hidden="true">↗</span></a></article></div>
       </section>
-
       <section class="workflow-section" id="flows" aria-labelledby="flow-title">
         <div class="section-shell content-section">
           <div class="section-heading">
             <div>
-              <span class="eyebrow">02 / WALK THROUGH</span>
-              <h2 id="flow-title">一步一步，看见业务如何完成。</h2>
+              <span class="eyebrow">02 / FOLLOW THE WORK</span>
+              <h2 id="flow-title">每一步，都对应实际处理。</h2>
             </div>
-            <p>选择一个场景，运行或逐步查看。<br />流程演示不会连接设备或更改配置。</p>
+            <p>
+              选择场景，播放或单步查看。<br />流程说明不连接你的 Server
+              或更改配置。
+            </p>
           </div>
           <div class="flow-workbench" data-flow-player>
             <div class="flow-tabs" role="group" aria-label="选择流程">
-              <button type="button" data-flow="desktop" aria-pressed="true">远程桌面</button
-              ><button type="button" data-flow="lumen" aria-pressed="false">Lumen 内容</button
-              ><button type="button" data-flow="gateway" aria-pressed="false">模型请求</button>
+              <button type="button" data-flow="gateway" aria-pressed="true">
+                模型请求</button
+              ><button type="button" data-flow="server" aria-pressed="false">
+                Server 连接</button
+              ><button type="button" data-flow="work" aria-pressed="false">
+                任务与工作区
+              </button>
             </div>
             <div class="flow-toolbar">
               <div>
-                <span class="demo-label">可操作的流程示意</span>
-                <h3 data-flow-title>远程桌面：从设备到画面</h3>
+                <span class="demo-label">可操作的处理顺序</span>
+                <h3 data-flow-title>模型请求：先确认运行方式</h3>
               </div>
               <label class="scenario-label"
-                >场景
-                <select data-flow-scenario aria-label="选择流程场景">
+                >场景<select data-flow-scenario aria-label="选择流程场景">
                   <option>正在准备交互</option>
                 </select></label
               >
             </div>
             <p class="flow-intro" data-flow-intro>
-              先选择设备，再安装和配对，最后在客户端核对实际画面。
+              账号池、固定 Relay 与 Native Direct 使用不同的账号来源与请求路径。
             </p>
             <ol class="flow-track" data-flow-track aria-label="业务步骤">
-              <li>选择设备</li>
-              <li>安装并配对</li>
-              <li>准备会话</li>
-              <li>插件启动</li>
-              <li>核对画面</li>
+              <li>选择运行方式</li>
+              <li>核对账号</li>
+              <li>发起请求</li>
+              <li>检查响应</li>
             </ol>
             <div class="flow-detail">
-              <div class="step-number" data-flow-number aria-hidden="true">01</div>
+              <div class="step-number" data-flow-number aria-hidden="true">
+                01
+              </div>
               <div>
                 <span class="small-meta" data-flow-phase>准备</span>
-                <h4 data-step-title>选择并核对设备</h4>
+                <h4 data-step-title>核对 Server 与账号来源</h4>
                 <p data-step-body>
-                  操作使用当前所选 Server。Windows 是主机，Mac 是本轮已验证的客户端。
+                  从实际任务选择合适的运行方式，检查目标账号与模型。
                 </p>
                 <div class="outcome-line" data-step-check>
-                  检查：页面设备名称、应用清单与目标一致。
+                  检查：本地账号与远端 Server 账号分别解析。
                 </div>
               </div>
             </div>
             <div class="flow-controls">
               <div>
-                <button class="button primary" type="button" data-flow-play disabled>
+                <button
+                  class="button primary"
+                  type="button"
+                  data-flow-play
+                  disabled
+                >
                   播放流程</button
-                ><button class="button secondary" type="button" data-flow-next disabled>
-                  下一步 <span aria-hidden="true">→</span></button
-                ><button class="quiet-button" type="button" data-flow-reset disabled>重置</button>
+                ><button
+                  class="button secondary"
+                  type="button"
+                  data-flow-next
+                  disabled
+                >
+                  下一步 →</button
+                ><button
+                  class="quiet-button"
+                  type="button"
+                  data-flow-reset
+                  disabled
+                >
+                  重置
+                </button>
               </div>
-              <p class="flow-status" role="status" aria-live="polite" data-flow-status>
-                启用 JavaScript 后可运行交互；下方有完整静态步骤。
+              <p
+                class="flow-status"
+                role="status"
+                aria-live="polite"
+                data-flow-status
+              >
+                启用 JavaScript 后可运行交互；下方保留完整静态步骤。
               </p>
             </div>
             <p class="motion-note" data-motion-note></p>
             <noscript
               ><p class="no-script">
-                交互未启用，完整步骤可在下面展开或进入各项使用指南。
+                交互未启用，可展开下方步骤或进入使用指南。
               </p></noscript
             >
           </div>
           <details class="static-flows">
-            <summary>查看全部静态步骤与失败分支</summary>
-            <article><h3>远程桌面：从设备到画面</h3><h4>正常连接与画面验证</h4><ol><li><strong>选择并核对设备</strong>：先选择 Server 与目标设备。本轮组合为 Windows Apollo 主机、Mac Moonlight 客户端，操作绑定当前设备。 检查：页面设备名称、应用清单与目标一致。</li><li><strong>安装应用并完成配对</strong>：在对应设备的插件功能页查看安装计划，再执行安装和 PIN 配对。系统授权只在实际系统窗口处理。 检查：两端应用可用、主机配对完成；安装结果与业务结果分开判断。</li><li><strong>准备远程会话</strong>：建立桥与可用传输路径，优选健康的实际主路。多个连接仍可能共用一条宽带。 检查：建连状态、实际路径与物理接口；当前单接口不启用独立聚合。</li><li><strong>由插件启动 Moonlight</strong>：宿主调用 remote-desktop.apps 的启动贡献项，插件核对配对主机与客户端进程。 检查：启动请求完成，Moonlight 实际运行。进程存在还需继续检查画面。</li><li><strong>在客户端确认画面与输入</strong>：到运行 Moonlight 的设备查看画面、声音、输入和统计。网页中的这个流程只解释步骤。 结果：真实客户端画面是业务验收的一部分；网络 RTT 不能替代输入到显示延迟。</li></ol><p class="scenario-end">流程完成。到真正的客户端检查画面与输入；这里没有建立远程连接。</p><h4>网页请求结束，准备继续</h4><ol><li><strong>选择并核对设备</strong>：先选择 Server 与目标设备。本轮组合为 Windows Apollo 主机、Mac Moonlight 客户端，操作绑定当前设备。 检查：页面设备名称、应用清单与目标一致。</li><li><strong>安装应用并完成配对</strong>：在对应设备的插件功能页查看安装计划，再执行安装和 PIN 配对。系统授权只在实际系统窗口处理。 检查：两端应用可用、主机配对完成；安装结果与业务结果分开判断。</li><li><strong>准备远程会话</strong>：建立桥与可用传输路径，优选健康的实际主路。多个连接仍可能共用一条宽带。 检查：建连状态、实际路径与物理接口；当前单接口不启用独立聚合。</li><li><strong>网页请求结束</strong>：已开始的会话准备不使用短生命周期 HTTP 请求作为取消源。网页请求结束后，会话准备仍继续。 本轮实测：connect 发出 150 ms 后关闭 HTTP 连接，会话仍到达 connected。</li><li><strong>由插件启动 Moonlight</strong>：宿主调用 remote-desktop.apps 的启动贡献项，插件核对配对主机与客户端进程。 检查：启动请求完成，Moonlight 实际运行。进程存在还需继续检查画面。</li><li><strong>在客户端确认画面与输入</strong>：到运行 Moonlight 的设备查看画面、声音、输入和统计。网页中的这个流程只解释步骤。 结果：真实客户端画面是业务验收的一部分；网络 RTT 不能替代输入到显示延迟。</li></ol><p class="scenario-end">流程完成。网页请求结束后会话准备继续；主动停止请使用显式断开。</p><h4>建连期间显式断开</h4><ol><li><strong>选择并核对设备</strong>：先选择 Server 与目标设备。本轮组合为 Windows Apollo 主机、Mac Moonlight 客户端，操作绑定当前设备。 检查：页面设备名称、应用清单与目标一致。</li><li><strong>安装应用并完成配对</strong>：在对应设备的插件功能页查看安装计划，再执行安装和 PIN 配对。系统授权只在实际系统窗口处理。 检查：两端应用可用、主机配对完成；安装结果与业务结果分开判断。</li><li><strong>准备远程会话</strong>：建立桥与可用传输路径，优选健康的实际主路。多个连接仍可能共用一条宽带。 检查：建连状态、实际路径与物理接口；当前单接口不启用独立聚合。</li><li><strong>用户显式断开</strong>：显式断开带有独立取消原因，取消会话准备，回到 disconnected；可以重新发起连接。 本轮实测：显式取消后 disconnected，lastError 为空，再连接与启动成功。</li></ol><p class="scenario-end">流程已取消。不会继续启动客户端；实际系统中可以重新连接。</p></article>
-<article><h3>Lumen：有请求才传内容</h3><h4>内容传输与完成回执</h4><ol><li><strong>先同步条目信息</strong>：接收端先看到文件名称等信息，文件内容此时不一定完整落地。 检查：两端同步目标、身份与条目信息；看见条目不等于下载完成。</li><li><strong>接收端请求内容</strong>：需要文件时再发起内容请求。请求有独立生命周期，可以显式取消。 检查：本次请求仍有效；普通同步不会重新激活取消或过期请求。</li><li><strong>沿指定或优选路径发送</strong>：自动模式优选可用路径；强制模式只能使用指定路径。实际路径与文件内容分别留证。 检查：发送端最新传输记录与所选路径一致。</li><li><strong>校验、落地并确认完成</strong>：接收端验证并落地内容，发送端校验完成确认；验收另核对大小、SHA-256 和最新实际路径。 结果：有内容与有效回执才算完成。手动改名 .part 不能代替这一步。</li></ol><p class="scenario-end">流程完成。演示没有传输文件；实际完成应以落地内容和有效回执为准。</p><h4>强制路径不可用</h4><ol><li><strong>先同步条目信息</strong>：接收端先看到文件名称等信息，文件内容此时不一定完整落地。 检查：两端同步目标、身份与条目信息；看见条目不等于下载完成。</li><li><strong>接收端请求内容</strong>：需要文件时再发起内容请求。请求有独立生命周期，可以显式取消。 检查：本次请求仍有效；普通同步不会重新激活取消或过期请求。</li><li><strong>指定路径检查失败</strong>：例如跨私网的 LAN 没有双向路由，或 Tailscale 被误绑成 SSH profile。强制路径失败，不改走其他通路。 本轮实测：两类失败均未落地文件，没有新的发送成功回执。</li></ol><p class="scenario-end">流程失败。没有文件落地或成功回执，不用其他路径冒充指定路径。</p><h4>传输中取消内容请求</h4><ol><li><strong>先同步条目信息</strong>：接收端先看到文件名称等信息，文件内容此时不一定完整落地。 检查：两端同步目标、身份与条目信息；看见条目不等于下载完成。</li><li><strong>接收端请求内容</strong>：需要文件时再发起内容请求。请求有独立生命周期，可以显式取消。 检查：本次请求仍有效；普通同步不会重新激活取消或过期请求。</li><li><strong>沿指定或优选路径发送</strong>：自动模式优选可用路径；强制模式只能使用指定路径。实际路径与文件内容分别留证。 检查：发送端最新传输记录与所选路径一致。</li><li><strong>显式取消本次请求</strong>：取消令本次请求失效，发送端监控请求状态并停止；已经存在的文件另行核对。普通同步不重启这个请求。 结果：若仍需要内容，重新发起显式请求；改名 .part 或删除 ZIP 不能代替取消。</li></ol><p class="scenario-end">流程已取消。需要继续时，先检查文件和状态，再发起新的显式请求。</p></article>
-<article><h3>模型请求：三种运行方式</h3><h4>Gateway 账号池</h4><ol><li><strong>客户端发出模型请求</strong>：先配置真实可用的模型与凭据，再从 CLI 或网页发出请求。此演示不调用模型，也不生成假回复。 检查：选择的模型实际可用，管理凭据与普通推理凭据用途正确。</li><li><strong>AIH Server 路由</strong>：aih codex 或 aih claude 的账号池模式使用所选 Server 与已配置的普通推理凭据。 检查：Server 可达，模型与可用账号池匹配。</li><li><strong>选择可用账号与上游</strong>：Server 按路由和适配器调用上游，流式结果返回客户端；账号池策略取决于当前实现与配置。 检查：上游响应与用量，不能只凭模型目录判断推理成功。</li><li><strong>客户端收到实际结果</strong>：真实任务中核对完整回复、错误与用量。工具调用及跨协议能力需逐项验证。 结果：以实际模型回复为准，本流程没有调用推理接口。</li></ol><p class="scenario-end">流程说明完成。账号池经过 Server；请用真实短请求确认模型可用。</p><h4>固定账号 Relay</h4><ol><li><strong>客户端发出模型请求</strong>：先配置真实可用的模型与凭据，再从 CLI 或网页发出请求。此演示不调用模型，也不生成假回复。 检查：选择的模型实际可用，管理凭据与普通推理凭据用途正确。</li><li><strong>目标 Server 解析指定账号</strong>：aih codex relay 1 经目标 Server 固定账号。数字编号由目标 Server 解析，不从本地账号库读取。 检查：账号编号、Provider 和真实模型均属于目标 Server。</li><li><strong>固定账号访问上游</strong>：请求经过 Server 与对应协议适配器；固定账号失败不会换成其他账号。 检查：该账号的成功或错误返回；跨协议能力不保证完全等价。</li><li><strong>返回本次账号的结果</strong>：客户端收到指定账号对应的实际响应。失败需要处理原错误，不能假设已由账号池替换。 结果：固定 Relay 仍经过 Server。</li></ol><p class="scenario-end">流程说明完成。固定 Relay 使用指定账号并经过 Server。</p><h4>Native Direct</h4><ol><li><strong>客户端发出模型请求</strong>：先配置真实可用的模型与凭据，再从 CLI 或网页发出请求。此演示不调用模型，也不生成假回复。 检查：选择的模型实际可用，管理凭据与普通推理凭据用途正确。</li><li><strong>读取本地原生账号</strong>：aih codex 1 使用本地 AIH 账号 1。远程 Server 的同名编号不会自动成为本地账号。 检查：本地账号与原生客户端的登录态可用。</li><li><strong>原生客户端直接访问上游</strong>：该推理不经过 AIH Server Relay。原生工具参数和认证由客户端处理。 检查：原生客户端的请求与输出。</li><li><strong>核对原生响应</strong>：从原生客户端确认实际任务结果。不同运行方式的诊断和账号来源不能混淆。 结果：Native Direct 与固定 Relay 是两条不同路径。</li></ol><p class="scenario-end">流程说明完成。原生直连使用本地账号；请在客户端核对实际结果。</p></article>
+            <summary>查看全部步骤与失败场景</summary>
+            <article><h3>模型请求：三种运行方式</h3><h4>Gateway 账号池</h4><ol><li><strong>客户端发出模型请求</strong>：先配置真实可用的模型与凭据，再从 CLI 或网页发出请求。此演示不调用模型，也不生成假回复。 检查：选择的模型实际可用，管理凭据与普通推理凭据用途正确。</li><li><strong>AIH Server 路由</strong>：aih codex 或 aih claude 的账号池模式使用所选 Server 与已配置的普通推理凭据。 检查：Server 可达，模型与可用账号池匹配。</li><li><strong>选择可用账号与上游</strong>：Server 按路由和适配器调用上游，流式结果返回客户端；账号池策略取决于当前实现与配置。 检查：上游响应与用量，不能只凭模型目录判断推理成功。</li><li><strong>客户端收到实际结果</strong>：真实任务中核对完整回复、错误与用量。工具调用及跨协议能力需逐项验证。 结果：以实际模型回复为准，本流程没有调用推理接口。</li></ol><p class="scenario-end">流程说明完成。账号池经过 Server；请用真实短请求确认模型可用。</p><h4>固定账号 Relay</h4><ol><li><strong>客户端发出模型请求</strong>：先配置真实可用的模型与凭据，再从 CLI 或网页发出请求。此演示不调用模型，也不生成假回复。 检查：选择的模型实际可用，管理凭据与普通推理凭据用途正确。</li><li><strong>目标 Server 解析指定账号</strong>：aih codex relay 1 经目标 Server 固定账号。数字编号由目标 Server 解析，不从本地账号库读取。 检查：账号编号、Provider 和真实模型均属于目标 Server。</li><li><strong>固定账号访问上游</strong>：请求经过 Server 与对应协议适配器；固定账号失败不会换成其他账号。 检查：该账号的成功或错误返回；跨协议能力不保证完全等价。</li><li><strong>返回本次账号的结果</strong>：客户端收到指定账号对应的实际响应。失败需要处理原错误，不能假设已由账号池替换。 结果：固定 Relay 仍经过 Server。</li></ol><p class="scenario-end">流程说明完成。固定 Relay 使用指定账号并经过 Server。</p><h4>Native Direct</h4><ol><li><strong>客户端发出模型请求</strong>：先配置真实可用的模型与凭据，再从 CLI 或网页发出请求。此演示不调用模型，也不生成假回复。 检查：选择的模型实际可用，管理凭据与普通推理凭据用途正确。</li><li><strong>读取本地原生账号</strong>：aih codex 1 使用本地 AIH 账号 1。远程 Server 的同名编号不会自动成为本地账号。 检查：本地账号与原生客户端的登录态可用。</li><li><strong>原生客户端直接访问上游</strong>：该推理不经过 AIH Server Relay。原生工具参数和认证由客户端处理。 检查：原生客户端的请求与输出。</li><li><strong>核对原生响应</strong>：从原生客户端确认实际任务结果。不同运行方式的诊断和账号来源不能混淆。 结果：Native Direct 与固定 Relay 是两条不同路径。</li></ol><p class="scenario-end">流程说明完成。原生直连使用本地账号；请在客户端核对实际结果。</p><h4>请求失败</h4><ol><li><strong>核对 Server 与运行方式</strong>：先确定使用账号池、固定 Relay 还是本地原生账号。 检查：账号编号按正确设备解析。</li><li><strong>发起实际模型请求</strong>：使用目标账号真实可用的模型发送短请求。 检查：目录登记不能替代推理。</li><li><strong>读取原始错误</strong>：认证、额度、模型、限流或协议错误返回客户端，按实际原因处理。 结果：错误不生成成功响应或用量证明。</li></ol><p class="scenario-end">流程说明完成：保留本次错误，修正条件后再发起真实请求。</p></article>
+<article><h3>Server：从连接到正确设备</h3><h4>探测并选择</h4><ol><li><strong>准备连接信息</strong>：在 Server 页面填写名称、实际可达 URL 与管理凭据。 检查：回环地址只属于服务所在设备。</li><li><strong>探测并保存</strong>：Server 验证连接与认证，页面展示实际结果。 检查：设备身份与预期一致。</li><li><strong>选择目标 Server</strong>：选择已保存连接，再读取账号、模型或开发工具清单。 检查：标题与数据对应所选设备。</li><li><strong>核对实际业务</strong>：发起短请求并核对响应，管理面可达与推理可用分别确认。 结果：以实际响应确认业务。</li></ol><p class="scenario-end">流程说明完成：连接已选定，实际业务仍以自己的 Server 返回为准。</p><h4>认证或连接失败</h4><ol><li><strong>填写目标连接</strong>：使用目标设备的实际地址与管理凭据。 检查：不将本机回环作为远端地址。</li><li><strong>读取探测错误</strong>：地址不可达、TLS 或认证失败需分别处理。 检查：保留实际错误和时间。</li><li><strong>修正后再探测</strong>：检查服务监听、隧道、证书与凭据，修正条件后重新验证。 结果：本次失败不能视为目标可用。</li></ol><p class="scenario-end">流程说明完成：连接失败保留错误，不把旧设备状态当作新设备结果。</p></article>
+<article><h3>任务：从工作区到结果</h3><h4>进入任务</h4><ol><li><strong>选择工作入口</strong>：从 Chat、Work、CLI 或 SSH 开发机进入当前任务。 检查：使用所需的会话运行模式。</li><li><strong>核对设备与目录</strong>：选择 Server、工作区或显式授权的 Connector 目录。 检查：目录和工具链在实际运行设备上可用。</li><li><strong>选择账号与模型</strong>：使用该运行方式对应的可用账号与模型。 检查：本地与远端编号分别解析。</li><li><strong>执行并检查结果</strong>：核对回复、实际工作目录与文件变化。 结果：真实任务决定业务是否完成。</li></ol><p class="scenario-end">流程说明完成：结果、文件与执行设备都需要在实际会话中核对。</p><h4>目录或工具不可用</h4><ol><li><strong>检查运行目标</strong>：读取当前 Server、SSH 主机与授权目录。 检查：名称相同不等于工作区身份相同。</li><li><strong>保留预检失败</strong>：目录未登记、权限不足或工具缺失时先处理前提。 检查：Connector 不会自动启动模型或安装工具。</li><li><strong>修正并重新进入</strong>：完成目录授权或工具准备后重新验证当前任务。 结果：预检失败不算任务完成。</li></ol><p class="scenario-end">流程说明完成：先修正工作区条件，再开始实际执行。</p></article>
           </details>
           <div class="flow-reading">
-            <a href="guides/desktop.html">桌面使用指南 ↗</a
-            ><a href="guides/lumen.html">Lumen 使用指南 ↗</a
-            ><a href="guides/accounts.html">账号与模型指南 ↗</a>
+            <a href="guides/accounts.html">账号与推理指南 ↗</a
+            ><a href="guides/server.html">Server 连接指南 ↗</a
+            ><a href="guides/workspaces.html">会话与工作区指南 ↗</a>
           </div>
         </div>
       </section>
-
-      <section id="verified" class="section-shell content-section" aria-labelledby="verified-title">
+      <section
+        id="verified"
+        class="section-shell content-section"
+        aria-labelledby="verified-title"
+      >
         <div class="section-heading">
           <div>
-            <span class="eyebrow">03 / OBSERVED & VERIFIED</span>
-            <h2 id="verified-title">结果有证据，范围有边界。</h2>
+            <span class="eyebrow">03 / SUPPORTED SCOPE</span>
+            <h2 id="verified-title">清楚支持什么，也写明前提。</h2>
           </div>
-          <p>以下是记录时的真机结果。<br />网页不将历史快照作为当前在线状态。</p>
+          <p>
+            以当前实现和实际入口为依据。<br />具体模型与任务在自己的 Server
+            上验证。
+          </p>
         </div>
         <div class="verification-cards">
           <article>
-            <span class="small-meta">LUMEN · 2026-12-12</span>
-            <div class="big-number">14<span>/14</span></div>
-            <h3>七路径，双向文件通过</h3>
+            <span class="small-meta">INFERENCE / ACCOUNT SOURCE</span>
+            <div class="big-number">3<span>种运行方式</span></div>
+            <h3>账号来源与路径明确</h3>
             <p>
-              随机 256 KiB 文件；核对落地大小、SHA-256
-              和发送端实际路径。该样本不代表所有文件大小与网络。
+              账号池与固定 Relay 经过 Server；Native Direct
+              使用本地原生账号。编号和认证按对应设备解析。
             </p>
           </article>
           <article>
-            <span class="small-meta">DESKTOP · WINDOWS → MAC</span>
-            <div class="big-number">720<span>p / HEVC</span></div>
-            <h3>原生 P2P 桌面实流</h3>
+            <span class="small-meta">WORKSPACE / EXECUTION TARGET</span>
+            <div class="big-number word-number">目录<span>明确授权</span></div>
+            <h3>在正确设备上处理任务</h3>
             <p>
-              09 时段观察约 30 FPS，网络与抖动丢帧
-              0.00%。这是短时客户端统计，未精确测量输入到显示延迟。
+              选择 Server、运行目标与工作区，再核对实际文件和回复。Connector
+              开放显式目录，会话恢复依赖运行模式。
             </p>
           </article>
           <article>
-            <span class="small-meta">ROUTING · FAILURE CHECK</span>
-            <div class="big-number word-number">失败<span>会停下来</span></div>
-            <h3>指定路径不可用时明确失败</h3>
+            <span class="small-meta">OPERATIONS / ACTUAL RECORDS</span>
+            <div class="big-number word-number">结果<span>可以核对</span></div>
+            <h3>服务、用量与原始错误</h3>
             <p>
-              LAN 不可达与 Tailscale 错绑 SSH
-              的实测未落地文件，没有新增成功回执，也未静默改走其他路径。
+              查看服务状态与已采集用量，按实际错误处理失败。客户端 key
+              的配额字段尚未强制执行。
             </p>
           </article>
-        </div>
-        <div class="routes-heading">
-          <h3>文件实际走过的路径</h3>
-          <span class="small-meta">Windows ⇄ Mac · 双向各 256 KiB</span>
-        </div>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="路径实测表格">
-          <table class="routes-table">
-            <thead>
-              <tr>
-                <th scope="col">路径</th>
-                <th scope="col">类型</th>
-                <th scope="col">双向实传</th>
-                <th scope="col">使用条件</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr><td>QUIC P2P</td><td>原生加密直连</td><td><span class="tag verified">双向通过</span></td><td>双端 QUIC 服务和 IPv4 打洞或 IPv6 可达</td></tr>
-<tr><td>Tailscale</td><td>Tailnet 入口</td><td><span class="tag verified">双向通过</span></td><td>双端入网、入口身份验证通过；实际可能直连或经 DERP</td></tr>
-<tr><td>WireGuard</td><td>插件隧道</td><td><span class="tag verified">双向通过</span></td><td>双端隧道及对端业务监听可达；握手诊断快照独立过期</td></tr>
-<tr><td>Rendezvous 打洞</td><td>协调后 QUIC 直连</td><td><span class="tag verified">双向通过</span></td><td>独立协调节点可达且两端打洞成功；观察到过瞬时协调连接失败</td></tr>
-<tr><td>SSH 隧道</td><td>加密转发</td><td><span class="tag verified">双向通过</span></td><td>已认证隧道及对应 Server 入口可用</td></tr>
-<tr><td>Fabric 中继</td><td>独立中继节点</td><td><span class="tag verified">双向通过</span></td><td>协调、中继、信任与目标业务握手通过</td></tr>
-<tr><td>Server Relay</td><td>已认证 HTTPS 入口</td><td><span class="tag verified">双向通过</span></td><td>绑定匹配同步目标身份的独立 HTTPS Server</td></tr>
-<tr><td>LAN 直连</td><td>可路由局域网</td><td><span class="tag ">待网络条件</span></td><td>当前两端跨私网且无双向路由；等待同局域网或真实路由互通</td></tr>
-            </tbody>
-          </table>
         </div>
         <div class="limits-heading">
-          <h3>这些条件仍需分别验收</h3>
-          <p>四条连接只有一条宽带时，不会得到四倍容量。</p>
+          <h3>使用前核对这些范围</h3>
+          <p>入口可用与具体任务通过，需要分别确认。</p>
         </div>
-        <div class="limit-grid"><article class="limit-item"><span class="limit-state">等待网络条件</span><h4>LAN 直连</h4><p>当前 Windows 与 Mac 位于不同私网，未完成双向 LAN 实传。</p></article>
-<article class="limit-item"><span class="limit-state">等待第二条出口</span><h4>独立多出口带宽聚合</h4><p>当前四个连接只对应一个物理接口，aggregationActive=false；一条 2 Mbps 宽带不会变成 8 Mbps。</p></article>
-<article class="limit-item"><span class="limit-state">未精确测量</span><h4>按键到画面延迟</h4><p>已有实流与网络、解码统计；RTT 不能替代完整输入到显示的端到端延迟。</p></article>
-<article class="limit-item"><span class="limit-state">需分别验收</span><h4>其他平台与长期稳定性</h4><p>Windows 主机到 Mac 客户端的结果不自动覆盖反向、Linux、其他编码器或长期运行。</p></article></div>
+        <div class="limit-grid"><article class="limit-item"><span class="limit-state">先核对版本</span><h4>发行包版本</h4><p>公开 v1.0.0 早于部分 main 修复；各设备的 CLI、Server 和网页需要分别核对。</p></article>
+<article class="limit-item"><span class="limit-state">按需实测</span><h4>Provider 与模型</h4><p>登录方式、工具调用、上下文与跨协议适配依赖相应上游，未逐模型全覆盖。</p></article>
+<article class="limit-item"><span class="limit-state">尚未执行</span><h4>客户端 key 配额</h4><p>并发、RPM、TPM 与每日 token 字段当前用于存储和展示，不能作为强制配额保证。</p></article>
+<article class="limit-item"><span class="limit-state">按数据来源判断</span><h4>会话与用量</h4><p>恢复依赖运行模式；本机用量投影与远程 Server、上游账单分别判断。</p></article></div>
         <p class="source-line">
-          源码基线
-          <a href="https://github.com/madou1217/ai_home/tree/ca6bc747dbc33b67f1cafbdb89d4feca3f9e6429"
-            ><code>ca6bc747d</code></a
+          实现基线
+          <a href="https://github.com/madou1217/ai_home/tree/624eaab4b1c1900c20bb04e2b4eaccfa702e3648"
+            ><code>624eaab4b</code></a
           >
-          · <a href="guides/verification.html">方法、原始证据与统计口径 ↗</a> ·
-          <a href="guides/capabilities.html">完整能力清单 ↗</a>
+          · <a href="guides/verification.html">核对方法与版本边界 ↗</a> ·
+          <a href="guides/capabilities.html">完整支持清单 ↗</a>
         </p>
       </section>
-
       <section class="start-section">
         <div class="section-shell start-inner">
           <div>
-            <span class="eyebrow">04 / START SMALL</span>
-            <h2>先完成一件小事。</h2>
-            <p>连上自己的 Server，确认一个模型可用。<br />再把需要的设备与任务接进来。</p>
+            <span class="eyebrow">04 / START WITH A REQUEST</span>
+            <h2>从一个实际请求开始。</h2>
+            <p>
+              启动 Server，配置账号，刷新模型。<br />收到完整回复，再继续你的项目。
+            </p>
             <a class="button primary" href="guides/quick-start.html"
-              >打开开始使用指南 <span aria-hidden="true">↗</span></a
+              >打开开始使用指南 ↗</a
             >
           </div>
           <div class="terminal">
@@ -285,24 +313,30 @@
                 复制
               </button>
             </div>
-            <pre><code><span class="prompt">$</span> aih --help
-<span class="prompt">$</span> aih server status
-<span class="prompt">$</span> aih ls</code></pre>
-            <p>不预填假成功输出；结果以你的设备为准。</p>
+            <pre><code><span class="terminal-comment"># 检查命令、服务与账号</span>
+aih --help
+aih server status
+aih ls</code></pre>
+            <p>默认 Web 工作台：<code>http://127.0.0.1:9527/ui/</code></p>
           </div>
         </div>
       </section>
     </main>
     <footer class="section-shell site-footer">
       <a class="brand" href="./"
-        ><img src="assets/symbol.svg" width="28" height="28" alt="" /><span>AI Home</span></a
+        ><img
+          src="assets/mark.png"
+          width="44"
+          height="44"
+          alt="AI Home 原始 Logo"
+        /><span>AI Home</span></a
       >
-      <p>有入口，有步骤，有可以核对的结果。</p>
+      <p>以 AIH Server 为中心，管理账号、模型与任务。</p>
       <nav aria-label="页脚">
-        <a href="guides/index.html">全部指南</a><a href="guides/troubleshooting.html">故障处理</a
+        <a href="guides/index.html">全部指南</a
+        ><a href="guides/verification.html">验证说明</a
         ><a href="https://github.com/madou1217/ai_home">源码 ↗</a>
       </nav>
-      <span class="footer-date">内容核对 · 2026-12-12</span>
     </footer>
   </body>
 </html>

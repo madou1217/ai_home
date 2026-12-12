@@ -1,0 +1,45 @@
+# Server 与连接
+
+AIH Server 管理账号、模型和推理请求，并提供 Web 工作台。先确认本机服务状态，再选择需要操作的 Server。
+
+## 启动本机服务
+
+```sh
+aih server status
+aih server start
+```
+
+默认本机入口为 `http://127.0.0.1:9527`，Web 工作台为 `/ui/`，兼容推理入口为 `/v1`。默认监听回环地址；远程设备不能直接访问你自己的回环地址。
+
+已有服务运行时先查看状态和活跃任务。重启、停止的具体语义以当前二进制的帮助为准：
+
+```sh
+aih server --help
+aih server autostart status
+```
+
+## 添加和选择 Server
+
+1. 打开 Web 工作台的「Server」。
+2. 添加名称、实际可访问的 Server URL 和该 Server 的 Management Key。
+3. 点击「探测并保存」，核对连接到的设备与服务身份。
+4. 选择该 Server，再打开账号、模型或开发工具，确认标题与清单已更新。
+
+CLI 可查看已有配置并切换：
+
+```sh
+aih server ls
+aih server use <id-or-name>
+```
+
+`<id-or-name>` 替换为列表中实际存在的配置。所选 Server 的账号与文件所在设备可能不同于浏览器所在设备。添加配置不会自动安装目标设备的软件或启动其业务。
+
+## 两种凭据
+
+Management Key 用于管理账号、配置和服务。客户端 API Key 用于推理调用；二者应按实际入口分别配置。不要把密钥放入公开命令、截图、问题描述或 URL。
+
+已有本机配置可以用 `aih server config show` 查看，默认不显露秘密。需要修改配置时先查看 `aih server config --help`，按字段设置；不要为查看状态生成新密钥。
+
+## 远程连接
+
+使用受信任的 HTTPS 地址或既有受控隧道。连接先通过认证和身份核对，再验证一项实际请求。Server 管理连接正常仅证明管理面可达；SSH 工作目录、原生工具链和模型上游分别检查。

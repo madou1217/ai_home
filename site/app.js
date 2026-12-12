@@ -11,8 +11,8 @@
     const next = player.querySelector('[data-flow-next]');
     const reset = player.querySelector('[data-flow-reset]');
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    let flowId = 'desktop';
-    let scenarioId = 'success';
+    let flowId = 'gateway';
+    let scenarioId = 'pool';
     let index = 0;
     let timer = null;
     const scenario = () => flows[flowId].scenarios[scenarioId];

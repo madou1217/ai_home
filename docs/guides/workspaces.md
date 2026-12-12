@@ -30,4 +30,4 @@ aih remote target --help
 
 12 月 8 日的专项报告包含 Connector、RemoteFS、Watch、PTY 与多客户端的限定范围实测。本轮文档重写仅核对当前入口和实现，未重新跑全套远程开发矩阵。Linux FUSE、Windows NTFS 链接规则及不同客户端的工具接入条件，必须回到对应报告确认。
 
-[需求与状态](../remote/requirements-audit-2026-12-03.md)保留 R01–R18，详细旧报告从[历史资料](../history.md)进入。当前七路径文件传输与 Windows → Mac 桌面验收不替代整套远程开发生产验收。
+[需求与状态](../remote/requirements-audit-2026-12-03.md)保留 R01–R18，详细旧报告从[历史资料](../history.md)进入。各专项结果仅覆盖报告中明确的设备、任务与时长。

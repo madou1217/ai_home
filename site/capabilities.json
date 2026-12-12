@@ -1,16 +1,29 @@
 {
   "schemaVersion": 1,
   "verifiedAt": "2026-12-12",
-  "baseline": "ca6bc747dbc33b67f1cafbdb89d4feca3f9e6429",
-  "releaseBoundary": "本页按 2026-12-12 的 main 源码及双端验收记录编写。最新公开发行包仍为 2026-12-09 的 v1.0.0，不包含其后的全部修复。",
+  "baseline": "624eaab4b1c1900c20bb04e2b4eaccfa702e3648",
+  "releaseBoundary": "本清单按 2026-12-12 的 main 实现编写。当天核对的公开 v1.0.0 发布于 2026-12-09，早于部分 main 修复。",
   "capabilities": [
+    {
+      "id": "server",
+      "title": "Server 与连接",
+      "description": "启动和检查 AIH Server，在 CLI 与 Web 工作台添加、探测和选择已配置的 Server。",
+      "entry": "aih server / Server",
+      "status": "available",
+      "scope": "默认监听本机回环；远程管理需要可达入口、管理凭据与正确设备身份。",
+      "sources": [
+        "cmd/aih/server_lifecycle.go",
+        "cmd/aih/server_profiles.go",
+        "web/src/pages/Servers.tsx"
+      ]
+    },
     {
       "id": "accounts",
       "title": "账号与模型",
-      "description": "在所选 Server 中管理账号、刷新模型和额度，并选择客户端的运行方式。",
+      "description": "在所选 Server 管理账号、登录状态、模型与额度，为实际模型请求做好准备。",
       "entry": "账号管理 / 模型目录",
       "status": "available",
-      "scope": "具体登录方式、模型和额度读取取决于对应 Provider；目录登记不等于所有平台均已实测。",
+      "scope": "登录方式、模型与额度依赖相应 Provider；目录登记不等于推理成功。",
       "sources": [
         "cmd/aih/account.go",
         "application/accounts",
@@ -19,11 +32,11 @@
     },
     {
       "id": "gateway",
-      "title": "本机推理网关",
-      "description": "客户端通过 AIH Server 使用已配置的模型；区分账号池、固定账号 Relay 与 Native Direct。",
+      "title": "模型推理网关",
+      "description": "经 Server 使用账号池或固定账号调用上游，并与本地 Native Direct 区分。",
       "entry": "aih codex / aih claude",
       "status": "available",
-      "scope": "固定账号 Relay 仍经过 Server；Native Direct 直接使用原生账号。账号和模型须先可用，不承诺任意跨协议能力等价。",
+      "scope": "固定 Relay 经 Server；Native Direct 使用本地原生账号。跨协议能力需逐项确认。",
       "sources": [
         "cmd/aih/run.go",
         "cmd/aih/provider_command.go",
@@ -33,10 +46,10 @@
     {
       "id": "work",
       "title": "会话与工作区",
-      "description": "从 Chat、Work 或 SSH 开发机进入任务；Connector 只开放显式选择的项目目录。",
-      "entry": "AI 会话 / SSH 开发机",
+      "description": "从 Chat、Work 或 CLI 进入任务，连接 SSH 项目与明确授权的工作目录。",
+      "entry": "AI 会话 / SSH 开发机 / CLI",
       "status": "available",
-      "scope": "原生客户端、受管终端与网页会话有不同生命周期。Connector 不自动启动模型，也不是操作系统沙箱。",
+      "scope": "会话恢复受客户端和运行模式约束；Connector 只开放显式目录，不自动启动模型。",
       "sources": [
         "web/config/routes.ts",
         "cmd/aih/workspace.go",
@@ -44,162 +57,53 @@
       ]
     },
     {
-      "id": "desktop",
-      "title": "远程桌面插件",
-      "description": "在插件里安装应用、配对、建连和启动 Moonlight，并查看实际主路、备用连接与物理接口。",
-      "entry": "开发工具 → 插件与资源 → 远程桌面 → 功能",
-      "status": "verified",
-      "scope": "本轮实测 Windows Apollo → Mac Moonlight。其他主客端组合不能沿用这份验收。",
+      "id": "operations",
+      "title": "用量与运行管理",
+      "description": "查看已采集用量、服务状态和客户端凭据，按实际入口诊断一次请求。",
+      "entry": "模型用量 / 设置 / aih usage",
+      "status": "available",
+      "scope": "CLI 用量读取本机投影；客户端 key 的限流字段当前仅存储和展示，尚未强制执行。",
       "sources": [
-        "plugins/remote-desktop-apps",
-        "internal/host/aihserver/webui_remote_desktop_routes.go",
-        "internal/runtime/remotedesktop"
-      ],
-      "evidence": [
-        "docs/reports/2026-12-12-device-routing-acceptance.md",
-        "docs/reports/2026-12-12-plugin-transport-acceptance.md"
-      ]
-    },
-    {
-      "id": "lumen",
-      "title": "Lumen 跨设备内容",
-      "description": "先同步条目信息，收到内容请求后传输文件；强制选路失败时拒绝换路，并校验完成回执。",
-      "entry": "剪贴板 Lumen",
-      "status": "verified",
-      "scope": "七条跨网路径双向文件 14/14 通过，文件为随机 256 KiB。该结果不代表所有大小、网络和时长的覆盖。",
-      "sources": [
-        "application/clipboard",
-        "internal/runtime/clipboardruntime/transfer_send.go",
-        "internal/runtime/clipboardruntime/transport_routes.go"
-      ],
-      "evidence": [
-        "docs/reports/2026-12-12-device-routing-acceptance.md"
+        "cmd/aih/usage.go",
+        "cmd/aih/client_keys.go",
+        "cmd/aih/limits.go"
       ]
     },
     {
       "id": "plugins",
-      "title": "按设备操作插件",
-      "description": "插件功能页使用当前选择的设备；切换设备会清除旧结果和旧操作确认。",
+      "title": "Server 插件管理",
+      "description": "按所选设备查看插件、安装计划、贡献入口、运行实例与操作结果。",
       "entry": "开发工具 → 插件与资源",
-      "status": "verified",
-      "scope": "已实测 Windows 与 Mac 的插件清单、远程桌面和 WireGuard 页面；不能据此声称每个插件的每项操作都已验收。",
+      "status": "available",
+      "scope": "以已声明且宿主已接入的能力为准；安装完成不代表每项业务已经验收。",
       "sources": [
         "web/src/services/plugin-control-client.ts",
         "web/src/hooks/use-device-operation-scope.ts",
         "web/src/components/toolkit/AihPluginPanel.tsx"
-      ],
-      "evidence": [
-        "docs/reports/2026-12-12-device-routing-acceptance.md"
-      ]
-    },
-    {
-      "id": "writing",
-      "title": "写作与翻译入口",
-      "description": "打开 Markdown 编辑器处理文档；Lingua 使用普通推理 API Key 连接兼容服务。",
-      "entry": "灵感工坊 / 独立桌面客户端",
-      "status": "available",
-      "scope": "Markdown 本地文件可离线编辑；翻译需要可用模型。桌面构建依赖系统 WebView，不将构建通过等同于各平台完整验收。",
-      "sources": [
-        "markdown-desktop/README.md",
-        "lingua/README.md",
-        "web/src/pages/StudioMarkdown.tsx"
       ]
     }
   ],
-  "routes": [
-    {
-      "id": "quic-p2p",
-      "label": "QUIC P2P",
-      "family": "原生加密直连",
-      "windowsToMac": true,
-      "macToWindows": true,
-      "condition": "双端 QUIC 服务和 IPv4 打洞或 IPv6 可达",
-      "evidence": "docs/reports/2026-12-12-device-routing-acceptance.md"
-    },
-    {
-      "id": "tailscale",
-      "label": "Tailscale",
-      "family": "Tailnet 入口",
-      "windowsToMac": true,
-      "macToWindows": true,
-      "condition": "双端入网、入口身份验证通过；实际可能直连或经 DERP",
-      "evidence": "docs/reports/2026-12-12-device-routing-acceptance.md"
-    },
-    {
-      "id": "wireguard",
-      "label": "WireGuard",
-      "family": "插件隧道",
-      "windowsToMac": true,
-      "macToWindows": true,
-      "condition": "双端隧道及对端业务监听可达；握手诊断快照独立过期",
-      "evidence": "docs/reports/2026-12-12-device-routing-acceptance.md"
-    },
-    {
-      "id": "rendezvous",
-      "label": "Rendezvous 打洞",
-      "family": "协调后 QUIC 直连",
-      "windowsToMac": true,
-      "macToWindows": true,
-      "condition": "独立协调节点可达且两端打洞成功；观察到过瞬时协调连接失败",
-      "evidence": "docs/reports/2026-12-12-device-routing-acceptance.md"
-    },
-    {
-      "id": "ssh-tunnel",
-      "label": "SSH 隧道",
-      "family": "加密转发",
-      "windowsToMac": true,
-      "macToWindows": true,
-      "condition": "已认证隧道及对应 Server 入口可用",
-      "evidence": "docs/reports/2026-12-12-device-routing-acceptance.md"
-    },
-    {
-      "id": "fabric-relay",
-      "label": "Fabric 中继",
-      "family": "独立中继节点",
-      "windowsToMac": true,
-      "macToWindows": true,
-      "condition": "协调、中继、信任与目标业务握手通过",
-      "evidence": "docs/reports/2026-12-12-device-routing-acceptance.md"
-    },
-    {
-      "id": "server-relay",
-      "label": "Server Relay",
-      "family": "已认证 HTTPS 入口",
-      "windowsToMac": true,
-      "macToWindows": true,
-      "condition": "绑定匹配同步目标身份的独立 HTTPS Server",
-      "evidence": "docs/reports/2026-12-12-device-routing-acceptance.md"
-    },
-    {
-      "id": "lan-direct",
-      "label": "LAN 直连",
-      "family": "可路由局域网",
-      "windowsToMac": false,
-      "macToWindows": false,
-      "condition": "当前两端跨私网且无双向路由；等待同局域网或真实路由互通",
-      "evidence": "docs/reports/2026-12-12-device-routing-acceptance.md"
-    }
-  ],
+  "routes": [],
   "limitations": [
     {
-      "title": "LAN 直连",
-      "status": "等待网络条件",
-      "detail": "当前 Windows 与 Mac 位于不同私网，未完成双向 LAN 实传。"
+      "title": "发行包版本",
+      "status": "先核对版本",
+      "detail": "公开 v1.0.0 早于部分 main 修复；各设备的 CLI、Server 和网页需要分别核对。"
     },
     {
-      "title": "独立多出口带宽聚合",
-      "status": "等待第二条出口",
-      "detail": "当前四个连接只对应一个物理接口，aggregationActive=false；一条 2 Mbps 宽带不会变成 8 Mbps。"
+      "title": "Provider 与模型",
+      "status": "按需实测",
+      "detail": "登录方式、工具调用、上下文与跨协议适配依赖相应上游，未逐模型全覆盖。"
     },
     {
-      "title": "按键到画面延迟",
-      "status": "未精确测量",
-      "detail": "已有实流与网络、解码统计；RTT 不能替代完整输入到显示的端到端延迟。"
+      "title": "客户端 key 配额",
+      "status": "尚未执行",
+      "detail": "并发、RPM、TPM 与每日 token 字段当前用于存储和展示，不能作为强制配额保证。"
     },
     {
-      "title": "其他平台与长期稳定性",
-      "status": "需分别验收",
-      "detail": "Windows 主机到 Mac 客户端的结果不自动覆盖反向、Linux、其他编码器或长期运行。"
+      "title": "会话与用量",
+      "status": "按数据来源判断",
+      "detail": "恢复依赖运行模式；本机用量投影与远程 Server、上游账单分别判断。"
     }
   ]
 }

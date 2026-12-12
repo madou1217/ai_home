@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="AI Home 使用指南：Server 与连接。操作步骤、实际范围与证据。"><meta name="theme-color" content="#f8f8f2"><title>Server 与连接 · AI Home</title><link rel="icon" href="../assets/mark.png" type="image/png"><link rel="stylesheet" href="../style.css"></head><body><a class="skip-link" href="#main">跳到正文</a><header class="site-header guide-header"><div class="nav-shell"><a class="brand" href="../"><img src="../assets/mark.png" width="32" height="32" alt=""><span>AI Home</span></a><nav aria-label="主导航"><a href="../#capabilities">能做什么</a><a href="../#flows">流程演示</a><a href="index.html">使用指南</a><a href="../#verified">验证范围</a></nav><a class="repo-link" href="https://github.com/madou1217/ai_home">GitHub ↗</a></div></header><div class="section-shell guide-shell"><aside class="guide-sidebar"><span class="eyebrow">AI HOME / FIELD GUIDE</span><nav aria-label="文档导航"><a href="index.html">文档目录</a><a href="quick-start.html">开始使用</a><a href="accounts.html">账号与推理</a><a href="server.html" aria-current="page">Server 与连接</a><a href="plugins.html">插件管理</a><a href="workspaces.html">会话与工作区</a><a href="operations.html">运行管理</a><a href="troubleshooting.html">故障处理</a><a href="capabilities.html">支持范围</a><a href="verification.html">验证说明</a></nav><a class="guide-back" href="../">← 返回产品首页</a></aside><main id="main" class="guide-content"><div class="guide-meta">内容核对 2026-12-12 · 源码基线 <code>624eaab4b</code> · <a href="https://github.com/madou1217/ai_home/blob/main/docs/guides/server.md">Markdown 原文 ↗</a></div><h1 id="server-与连接">Server 与连接</h1>
+<p>AIH Server 管理账号、模型和推理请求，并提供 Web 工作台。先确认本机服务状态，再选择需要操作的 Server。</p>
+<h2 id="启动本机服务">启动本机服务</h2>
+<pre><code class="language-sh">aih server status
+aih server start</code></pre>
+<p>默认本机入口为 <code>http://127.0.0.1:9527</code>，Web 工作台为 <code>/ui/</code>，兼容推理入口为 <code>/v1</code>。默认监听回环地址；远程设备不能直接访问你自己的回环地址。</p>
+<p>已有服务运行时先查看状态和活跃任务。重启、停止的具体语义以当前二进制的帮助为准：</p>
+<pre><code class="language-sh">aih server --help
+aih server autostart status</code></pre>
+<h2 id="添加和选择-server">添加和选择 Server</h2>
+<ol><li>打开 Web 工作台的「Server」。</li><li>添加名称、实际可访问的 Server URL 和该 Server 的 Management Key。</li><li>点击「探测并保存」，核对连接到的设备与服务身份。</li><li>选择该 Server，再打开账号、模型或开发工具，确认标题与清单已更新。</li></ol>
+<p>CLI 可查看已有配置并切换：</p>
+<pre><code class="language-sh">aih server ls
+aih server use &lt;id-or-name&gt;</code></pre>
+<p><code>&lt;id-or-name&gt;</code> 替换为列表中实际存在的配置。所选 Server 的账号与文件所在设备可能不同于浏览器所在设备。添加配置不会自动安装目标设备的软件或启动其业务。</p>
+<h2 id="两种凭据">两种凭据</h2>
+<p>Management Key 用于管理账号、配置和服务。客户端 API Key 用于推理调用；二者应按实际入口分别配置。不要把密钥放入公开命令、截图、问题描述或 URL。</p>
+<p>已有本机配置可以用 <code>aih server config show</code> 查看，默认不显露秘密。需要修改配置时先查看 <code>aih server config --help</code>，按字段设置；不要为查看状态生成新密钥。</p>
+<h2 id="远程连接">远程连接</h2>
+<p>使用受信任的 HTTPS 地址或既有受控隧道。连接先通过认证和身份核对，再验证一项实际请求。Server 管理连接正常仅证明管理面可达；SSH 工作目录、原生工具链和模型上游分别检查。</p><div class="guide-finish"><a href="index.html">← 全部指南</a><a href="../#flows">交互流程与验证范围 →</a></div></main></div><footer class="section-shell site-footer"><a class="brand" href="../"><img src="../assets/mark.png" width="28" height="28" alt=""><span>AI Home</span></a><p>以 AIH Server 为中心，管理账号、模型与任务。</p><nav aria-label="页脚"><a href="index.html">全部指南</a><a href="verification.html">验证说明</a><a href="https://github.com/madou1217/ai_home">源码 ↗</a></nav></footer></body></html>

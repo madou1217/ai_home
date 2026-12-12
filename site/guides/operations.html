@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="AI Home 使用指南：运行管理。操作步骤、实际范围与证据。"><meta name="theme-color" content="#f8f8f2"><title>运行管理 · AI Home</title><link rel="icon" href="../assets/mark.png" type="image/png"><link rel="stylesheet" href="../style.css"></head><body><a class="skip-link" href="#main">跳到正文</a><header class="site-header guide-header"><div class="nav-shell"><a class="brand" href="../"><img src="../assets/mark.png" width="32" height="32" alt=""><span>AI Home</span></a><nav aria-label="主导航"><a href="../#capabilities">能做什么</a><a href="../#flows">流程演示</a><a href="index.html">使用指南</a><a href="../#verified">验证范围</a></nav><a class="repo-link" href="https://github.com/madou1217/ai_home">GitHub ↗</a></div></header><div class="section-shell guide-shell"><aside class="guide-sidebar"><span class="eyebrow">AI HOME / FIELD GUIDE</span><nav aria-label="文档导航"><a href="index.html">文档目录</a><a href="quick-start.html">开始使用</a><a href="accounts.html">账号与推理</a><a href="server.html">Server 与连接</a><a href="plugins.html">插件管理</a><a href="workspaces.html">会话与工作区</a><a href="operations.html" aria-current="page">运行管理</a><a href="troubleshooting.html">故障处理</a><a href="capabilities.html">支持范围</a><a href="verification.html">验证说明</a></nav><a class="guide-back" href="../">← 返回产品首页</a></aside><main id="main" class="guide-content"><div class="guide-meta">内容核对 2026-12-12 · 源码基线 <code>624eaab4b</code> · <a href="https://github.com/madou1217/ai_home/blob/main/docs/guides/operations.md">Markdown 原文 ↗</a></div><h1 id="运行管理">运行管理</h1>
+<p>Server 状态、模型调用用量和客户端凭据分别反映不同内容。操作前确认当前 Server；CLI 的部分命令直接读取本机数据库，需要区分数据来源。</p>
+<h2 id="查看服务与用量">查看服务与用量</h2>
+<pre><code class="language-sh">aih server status
+aih usage --help
+aih usage stats</code></pre>
+<p>Web 工作台从「模型用量」按页面支持的时间、Provider 和模型查看记录。<code>aih usage</code> 读取本机历史与用量投影；切换远程 Server 不会将远程历史自动复制成本机记录。</p>
+<p>Token 与成本取决于已采集记录、上游返回的 usage 以及价格表。缺少上游用量或价格时，不能把空值当成零费用；它不是上游账单。</p>
+<h2 id="客户端-api-key">客户端 API Key</h2>
+<pre><code class="language-sh">aih client-keys --help
+aih client-keys list</code></pre>
+<p>当前 CLI 支持创建、轮换、启停、删除、命名与统计。创建或轮换只显示一次完整 secret；列表展示前缀。先准备客户端配置，再进行会中断现有客户端的轮换或停用。</p>
+<p>当前实现的客户端 key 限流字段用于存储和展示，CLI 明确标为尚未执行。不能将 <code>max-concurrency</code>、<code>rpm</code>、<code>tpm</code> 或每日 token 字段写成已经强制生效的配额保障。Server 的全局与账号限制是另一套配置，查看 <code>aih limits --help</code> 后按实际支持的字段使用。</p>
+<h2 id="排查一次请求">排查一次请求</h2>
+<p>记录当前 Server、客户端运行方式、Provider、模型、时间与实际错误；再核对账号状态、服务状态和对应日志。对外分享时遮蔽密钥与用户内容。短请求返回完整响应后，继续用自己的真实任务确认工具调用、长上下文与恢复行为。</p><div class="guide-finish"><a href="index.html">← 全部指南</a><a href="../#flows">交互流程与验证范围 →</a></div></main></div><footer class="section-shell site-footer"><a class="brand" href="../"><img src="../assets/mark.png" width="28" height="28" alt=""><span>AI Home</span></a><p>以 AIH Server 为中心，管理账号、模型与任务。</p><nav aria-label="页脚"><a href="index.html">全部指南</a><a href="verification.html">验证说明</a><a href="https://github.com/madou1217/ai_home">源码 ↗</a></nav></footer></body></html>

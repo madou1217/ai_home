@@ -32,4 +32,4 @@
 
 `architecture/`、`plans/`、`superpowers/`、`migration/`、`reviews/`、`testing/` 与日期命名的 `remote/` 文档保留原记录。旧 SVG、截图和设计稿只作为原记录附件；当前首页与指南不再使用旧首页图和虚构 UI。
 
-图片粘贴的旧阶段资料保留在[附件指南](attachments/README.md)；它不构成本轮逐客户端、逐模型重新验收。当前翻译凭据规则以[Lingua inference-only 说明](../lingua/README.md)及[写作与翻译指南](guides/writing.md)为准。
+图片粘贴的旧阶段资料保留在[附件指南](attachments/README.md)；它不构成本轮逐客户端、逐模型重新验收。当前翻译凭据规则以[Lingua inference-only 说明](../lingua/README.md)为准。

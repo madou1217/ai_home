@@ -57,4 +57,4 @@ cd markdown-desktop
 
 macOS 使用 WKWebView，Windows 使用 WebView2，Linux 使用 WebKitGTK。构建先生成共享编辑器再嵌入应用，依赖和权限以实际目标系统为准。
 
-[写作与翻译指南](../docs/guides/writing.md) · [文档目录](../docs/README.md) · [重写前说明](https://github.com/madou1217/ai_home/blob/ca6bc747dbc33b67f1cafbdb89d4feca3f9e6429/markdown-desktop/README.md)
+[文档目录](../docs/README.md) · [重写前说明](https://github.com/madou1217/ai_home/blob/ca6bc747dbc33b67f1cafbdb89d4feca3f9e6429/markdown-desktop/README.md)

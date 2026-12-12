@@ -9,6 +9,14 @@ const root = path.resolve(__dirname, '..');
 const site = path.join(root, 'site');
 const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
 const checkOnly = process.argv.includes('--check');
+// Only these former generated pages are retired. Source reports remain in Git.
+const retiredGuides = ['desktop', 'lumen', 'writing', 'requirements', 'history'];
+for (const slug of retiredGuides) {
+  const target = path.join(site, 'guides', `${slug}.html`);
+  if (!fs.existsSync(target)) continue;
+  if (checkOnly) throw new Error(`Retired product guide is still published: ${slug}`);
+  fs.unlinkSync(target);
+}
 const outputs = new Map();
 const write = (relative, value) => {
   outputs.set(relative, value);
@@ -35,27 +43,23 @@ const guideList = [
   ['docs/README.md', 'index', '文档目录'],
   ['docs/guides/quick-start.md', 'quick-start', '开始使用'],
   ['docs/guides/accounts.md', 'accounts', '账号与推理'],
-  ['docs/guides/desktop.md', 'desktop', '远程桌面'],
-  ['docs/guides/lumen.md', 'lumen', 'Lumen 内容'],
-  ['docs/guides/plugins.md', 'plugins', '插件业务操作'],
+  ['docs/guides/server.md', 'server', 'Server 与连接'],
+  ['docs/guides/plugins.md', 'plugins', '插件管理'],
   ['docs/guides/workspaces.md', 'workspaces', '会话与工作区'],
-  ['docs/guides/writing.md', 'writing', '写作与翻译'],
+  ['docs/guides/operations.md', 'operations', '运行管理'],
   ['docs/guides/troubleshooting.md', 'troubleshooting', '故障处理'],
-  ['docs/capabilities.md', 'capabilities', '能力与范围'],
-  ['docs/guides/verification.md', 'verification', '验收与证据'],
-  ['docs/remote/requirements-audit-2026-12-03.md', 'requirements', 'R01–R18 状态'],
-  ['docs/history.md', 'history', '历史资料']
+  ['docs/capabilities.md', 'capabilities', '支持范围'],
+  ['docs/guides/verification.md', 'verification', '验证说明']
 ];
 const guideMap = new Map(guideList.map(([source, slug]) => [source, slug]));
 const guideFor = (id) =>
   ({
+    server: 'server',
     accounts: 'accounts',
     gateway: 'accounts',
     work: 'workspaces',
-    desktop: 'desktop',
-    lumen: 'lumen',
-    plugins: 'plugins',
-    writing: 'writing'
+    operations: 'operations',
+    plugins: 'plugins'
   })[id];
 const statusLabels = { available: '实现提供', verified: '真机实测' };
 const assertLocal = (relative) => {
@@ -115,7 +119,7 @@ const provenance = manifest.capabilities
   .join('\n');
 write(
   'docs/capabilities.md',
-  `# 当前能力与验收范围\n\n本文件由 \`node scripts/build-docs-site.cjs\` 从 [capabilities.json](capabilities.json) 生成。核对日期：${manifest.verifiedAt}；源码基线：\`${manifest.baseline}\`。\n\n${manifest.releaseBoundary}\n\n## 业务能力\n\n“实现提供”表示当前入口与代码存在；“真机实测”仅代表对应报告中的设备和操作通过。它们都不等于所有平台、所有上游和所有故障条件通过。\n\n| 能力 | 证据层级 | 用户入口 | 范围与限制 |\n| --- | --- | --- | --- |\n${capTable}\n\n## 双端文件路径\n\n七条跨网路径双向随机 256 KiB 文件 14/14 通过。每次核对大小、SHA-256 和发送端最新实际路径；不将探测成功代替实传。\n\n| 路径 | 类型 | Windows → Mac | Mac → Windows | 条件与范围 |\n| --- | --- | --- | --- | --- |\n${routeTable}\n\n## 尚需条件与验收\n\n${manifest.limitations.map((item) => `- **${item.title}**（${item.status}）：${item.detail}`).join('\n')}\n\n## 源码与报告\n\n${provenance}\n\n详细方法和失败记录见[验收说明](guides/verification.md)。历史设计与早期报告按日期阅读，不能单独覆盖当前结论。\n`
+  `# AIH Server 支持范围\n\n本文件由 \`node scripts/build-docs-site.cjs\` 从 [capabilities.json](capabilities.json) 生成。核对日期：${manifest.verifiedAt}；实现基线：\`${manifest.baseline}\`。\n\n${manifest.releaseBoundary}\n\n## 核心能力\n\n“实现提供”表示对应入口与实现已存在。使用前仍需完成自己的账号、模型、设备和任务验收。\n\n| 能力 | 核对层级 | 入口 | 使用前提与限制 |\n| --- | --- | --- | --- |\n${capTable}\n\n## 使用范围\n\n${manifest.limitations.map((item) => `- **${item.title}**（${item.status}）：${item.detail}`).join('\n')}\n\n## 实现来源\n\n${provenance}\n\n核对方法见[验证说明](guides/verification.md)。本清单描述 CLI、AIH Server 与 Server 附带的 Web 工作台。\n`
 );
 
 const iconPaths = [
@@ -285,7 +289,7 @@ for (const [source, slug, label] of guideList) {
     )
     .join('');
   const markdown = read(source);
-  const page = `<!doctype html>\n<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="AI Home 使用指南：${escape(label)}。操作步骤、实际范围与证据。"><meta name="theme-color" content="#f8f8f2"><title>${escape(label)} · AI Home</title><link rel="icon" href="../assets/symbol.svg" type="image/svg+xml"><link rel="stylesheet" href="../style.css"></head><body><a class="skip-link" href="#main">跳到正文</a><header class="site-header guide-header"><div class="nav-shell"><a class="brand" href="../"><img src="../assets/symbol.svg" width="32" height="32" alt=""><span>AI Home</span></a><nav aria-label="主导航"><a href="../#capabilities">能做什么</a><a href="../#flows">流程演示</a><a href="index.html">使用指南</a><a href="../#verified">验证范围</a></nav><a class="repo-link" href="${repo}">GitHub ↗</a></div></header><div class="section-shell guide-shell"><aside class="guide-sidebar"><span class="eyebrow">AI HOME / FIELD GUIDE</span><nav aria-label="文档导航">${navigation}</nav><a class="guide-back" href="../">← 返回产品首页</a></aside><main id="main" class="guide-content"><div class="guide-meta">内容核对 ${manifest.verifiedAt} · 源码基线 <code>${manifest.baseline.slice(0, 9)}</code> · <a href="${repo}/blob/main/${source}">Markdown 原文 ↗</a></div>${renderMarkdown(markdown, source)}<div class="guide-finish"><a href="index.html">← 全部指南</a><a href="../#flows">交互流程与验证范围 →</a></div></main></div><footer class="section-shell site-footer"><a class="brand" href="../"><img src="../assets/symbol.svg" width="28" height="28" alt=""><span>AI Home</span></a><p>有入口，有步骤，有可以核对的结果。</p><nav aria-label="页脚"><a href="index.html">全部指南</a><a href="verification.html">验收与证据</a><a href="${repo}">源码 ↗</a></nav></footer></body></html>\n`;
+  const page = `<!doctype html>\n<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="AI Home 使用指南：${escape(label)}。操作步骤、实际范围与证据。"><meta name="theme-color" content="#f8f8f2"><title>${escape(label)} · AI Home</title><link rel="icon" href="../assets/mark.png" type="image/png"><link rel="stylesheet" href="../style.css"></head><body><a class="skip-link" href="#main">跳到正文</a><header class="site-header guide-header"><div class="nav-shell"><a class="brand" href="../"><img src="../assets/mark.png" width="32" height="32" alt=""><span>AI Home</span></a><nav aria-label="主导航"><a href="../#capabilities">能做什么</a><a href="../#flows">流程演示</a><a href="index.html">使用指南</a><a href="../#verified">验证范围</a></nav><a class="repo-link" href="${repo}">GitHub ↗</a></div></header><div class="section-shell guide-shell"><aside class="guide-sidebar"><span class="eyebrow">AI HOME / FIELD GUIDE</span><nav aria-label="文档导航">${navigation}</nav><a class="guide-back" href="../">← 返回产品首页</a></aside><main id="main" class="guide-content"><div class="guide-meta">内容核对 ${manifest.verifiedAt} · 源码基线 <code>${manifest.baseline.slice(0, 9)}</code> · <a href="${repo}/blob/main/${source}">Markdown 原文 ↗</a></div>${renderMarkdown(markdown, source)}<div class="guide-finish"><a href="index.html">← 全部指南</a><a href="../#flows">交互流程与验证范围 →</a></div></main></div><footer class="section-shell site-footer"><a class="brand" href="../"><img src="../assets/mark.png" width="28" height="28" alt=""><span>AI Home</span></a><p>以 AIH Server 为中心，管理账号、模型与任务。</p><nav aria-label="页脚"><a href="index.html">全部指南</a><a href="verification.html">验证说明</a><a href="${repo}">源码 ↗</a></nav></footer></body></html>\n`;
   write(`site/guides/${slug}.html`, page);
 }
 write('site/capabilities.json', JSON.stringify(manifest, null, 2) + '\n');

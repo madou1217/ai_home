@@ -1191,7 +1191,13 @@ func (h *Handler) handleTransportsProbe(w http.ResponseWriter, r *http.Request) 
 		})
 		return
 	}
-	transports, telemetry := h.ProbeTransports(r.Context())
+	probeCtx, cancel := context.WithTimeout(r.Context(), 24*time.Second)
+	defer cancel()
+	transports, telemetry := h.ProbeTransports(probeCtx)
+	if err := probeCtx.Err(); err != nil {
+		writeError(w, http.StatusGatewayTimeout, "clipboard_probe_incomplete", "业务路径验证未在期限内完成，请稍后重试")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":         true,
 		"transports": transports,

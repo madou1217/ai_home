@@ -80,7 +80,32 @@ func (s *Syncer) ProbeTransports(ctx context.Context) ([]clipboard.TransportStat
 	if s == nil {
 		return DetectTransports(), nil
 	}
-	s.probeMu.Lock()
+	// A manual request may arrive during a background probe. Respect the
+	// caller's deadline while waiting, and share the completed observation
+	// instead of serializing another full network sweep behind it.
+	if !s.probeMu.TryLock() {
+		waiting := s.Clock()
+		ticker := time.NewTicker(25 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return s.Transports(), s.Telemetry()
+			case <-ticker.C:
+				if !s.probeMu.TryLock() {
+					continue
+				}
+			}
+			break
+		}
+		s.fabricMu.RLock()
+		completed := s.lastProbeAt
+		s.fabricMu.RUnlock()
+		if !completed.Before(waiting) {
+			s.probeMu.Unlock()
+			return s.Transports(), s.Telemetry()
+		}
+	}
 	defer s.probeMu.Unlock()
 	settings, err := s.Service.GetSettings(ctx)
 	if err != nil {
@@ -111,7 +136,9 @@ func (s *Syncer) ProbeTransports(ctx context.Context) ([]clipboard.TransportStat
 	s.meter.SetPreferences(profileLabel, endpoint, settings.PreferredTransport, s.currentLanes())
 
 	if endpoint != "" && mgmtKey != "" {
-		remoteInfo, rttMs, peerErr := s.exchangePeerCapabilities(ctx, targetID, endpoint, mgmtKey)
+		peerCtx, peerCancel := context.WithTimeout(ctx, 4*time.Second)
+		remoteInfo, rttMs, peerErr := s.exchangePeerCapabilities(peerCtx, targetID, endpoint, mgmtKey)
+		peerCancel()
 		if peerErr == nil {
 			primaryHealth = true
 			primaryRTTMs = rttMs
@@ -136,10 +163,15 @@ func (s *Syncer) ProbeTransports(ctx context.Context) ([]clipboard.TransportStat
 		}
 		s.meter.SetFabricInfo(local.Fabric, peerNodeID, paired)
 		paths := s.probeTransportFamilies(ctx, bridge, settings, binding, endpoint, mgmtKey, primaryRTTMs, primaryHealth)
-		s.meter.UpdatePaths(paths, s.Clock())
-		s.fabricMu.Lock()
-		s.lastProbeAt = s.Clock()
-		s.fabricMu.Unlock()
+		// A cancelled or superseded request must not publish partial results
+		// over a newer device/route configuration.
+		current, currentErr := s.Service.GetSettings(ctx)
+		if currentErr == nil && ctx.Err() == nil && current.SyncTargetProfileID == targetID && sameTransportProfiles(current.TransportProfiles, settings.TransportProfiles) {
+			s.meter.UpdatePaths(paths, s.Clock())
+			s.fabricMu.Lock()
+			s.lastProbeAt = s.Clock()
+			s.fabricMu.Unlock()
+		}
 	}
 	return s.Transports(), s.Telemetry()
 }

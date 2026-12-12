@@ -424,14 +424,15 @@ func (p *fabricP2P) close() {
 		_ = p.bulk.Close()
 	}
 }
-func (f *fabricRuntime) p2pSnapshot() map[string]any {
-	result := map[string]any{"enabled": false, "listeners": map[string]string{}}
-	if f.p2p == nil {
-		return result
-	}
-	p := f.p2p
+
+// A fresh listener snapshot without probing unrelated transfer or receiver state.
+func (p *fabricP2P) advertisedListeners() map[string]string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.advertisedListenersLocked()
+}
+
+func (p *fabricP2P) advertisedListenersLocked() map[string]string {
 	listeners := make(map[string]string, len(p.active))
 	for k, v := range p.active {
 		listeners[k] = v
@@ -451,6 +452,18 @@ func (f *fabricRuntime) p2pSnapshot() map[string]any {
 			listeners[name] = p.rendezvousAdvertise
 		}
 	}
+	return listeners
+}
+
+func (f *fabricRuntime) p2pSnapshot() map[string]any {
+	result := map[string]any{"enabled": false, "listeners": map[string]string{}}
+	if f.p2p == nil {
+		return result
+	}
+	p := f.p2p
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	listeners := p.advertisedListenersLocked()
 	localIPv6 := ""
 	if p.local6.IsValid() {
 		localIPv6 = p.local6.String()

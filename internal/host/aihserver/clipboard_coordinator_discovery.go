@@ -168,9 +168,35 @@ func coordinatorListener(raw string) string {
 	return addr.String()
 }
 
+// A coordinator only needs the authenticated node identity. Do not wait for
+// STUN or enumerate local business paths on either side of the exchange.
+func (b *clipboardFabricBridge) coordinatorAdvertisement(ctx context.Context, reply bool) cr.PeerTransportInfo {
+	info := cr.PeerTransportInfo{CoordinatorOnly: true}
+	if b.fabric == nil {
+		return info
+	}
+	if device, err := b.clipboard.LocalDevice(ctx); err == nil {
+		info.DeviceID = device.ID
+	}
+	info.Fabric = cr.PeerFabricInfo{
+		Enabled: true, P2PEnabled: b.fabric.p2p != nil,
+		NodeID:          string(b.fabric.manager.NodeID()),
+		PublicKeyBase64: base64.StdEncoding.EncodeToString(b.fabric.manager.PublicKey()),
+	}
+	if reply && b.fabric.p2p != nil {
+		active := b.fabric.p2p.advertisedListeners()
+		info.Fabric.Listeners = make(map[string]string, 3)
+		for _, name := range []string{"relay", "rendezvous-ipv4", "rendezvous-ipv6"} {
+			if address := active[name]; address != "" {
+				info.Fabric.Listeners[name] = address
+			}
+		}
+	}
+	return info
+}
+
 func (b *clipboardFabricBridge) discoverCoordinator(call context.Context, kind, key string, d *coordinatorDiscovery) error {
-	info := b.peerAdvertisement(call)
-	info.CoordinatorOnly = true
+	info := b.coordinatorAdvertisement(call, false)
 	raw, err := json.Marshal(info)
 	if err != nil {
 		return err

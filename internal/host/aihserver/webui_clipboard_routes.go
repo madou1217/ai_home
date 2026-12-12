@@ -335,6 +335,9 @@ func (r *clipboardRuntime) AttachFabric(aiHomeDir string, fabric *fabricRuntime)
 			if _, err := bridge.AutoPairPeer(ctx, "incoming-"+remote.DeviceID, remote); err != nil {
 				return clipboardruntime.PeerTransportInfo{}, err
 			}
+			if remote.CoordinatorOnly {
+				return bridge.coordinatorAdvertisement(ctx, true), nil
+			}
 			return bridge.peerAdvertisement(ctx), nil
 		}
 	}

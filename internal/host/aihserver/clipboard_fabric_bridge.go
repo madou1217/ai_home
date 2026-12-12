@@ -140,11 +140,8 @@ func (b *clipboardFabricBridge) peerInfo(ctx, hints context.Context) cr.PeerTran
 	}
 	if b.fabric.p2p != nil {
 		info.Fabric.P2PEnabled = true
-		snap := b.fabric.p2pSnapshot()
-		if rawListeners, ok := snap["listeners"].(map[string]string); ok {
-			for k, v := range rawListeners {
-				listeners[k] = v
-			}
+		for k, v := range b.fabric.p2p.advertisedListeners() {
+			listeners[k] = v
 		}
 		if v, ok := listeners["rendezvous-ipv4"]; ok {
 			info.Fabric.RendezvousAddr = v

@@ -260,7 +260,7 @@ export const clipboardAPI = {
   },
 
   triggerSync: async (): Promise<void> => {
-    await api.post(`${BASE}/sync-run`, {});
+    await runControlOperation(`/v0${BASE}/sync-run`, 'clipboard_sync', {}, 130000);
   },
 
   probeTransports: async (): Promise<{

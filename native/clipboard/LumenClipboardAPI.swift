@@ -380,14 +380,6 @@ final class LumenClipboardAPIClient {
     }
   }
 
-  func triggerSync(completion: @escaping (Result<Void, Error>) -> Void) {
-    guard let req = authorizedRequest(path: "/sync-run", method: "POST") else {
-      DispatchQueue.main.async { completion(.failure(APIError.unconfigured)) }
-      return
-    }
-    performStatusOnly(req, completion: completion)
-  }
-
   private func encodeSegment(_ raw: String) -> String {
     raw.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? raw
   }

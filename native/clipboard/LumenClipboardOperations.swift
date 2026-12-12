@@ -17,6 +17,12 @@ private final class ClipboardCommandDelegate: NSObject, URLSessionTaskDelegate {
 }
 
 extension LumenClipboardAPIClient {
+  func triggerSync(completion: @escaping (Result<Void, Error>) -> Void) {
+    submit(path: "/sync-run", kind: "clipboard_sync", timeout: 130) { result in
+      completion(result.map { _ in () })
+    }
+  }
+
   func probeTransports(completion: @escaping (Result<LumenProbeTransportsResponse, Error>) -> Void) {
     submit(path: "/transports/probe", kind: "clipboard_probe", timeout: 45) { result in
       completion(result.flatMap { data in

@@ -47,16 +47,74 @@ func (resolver binaryResolver) resolveCodexBinary(binary, hostHomeDir string) (s
 	}
 	override, hasOverride := resolver.lookupEnv("AIH_CODEX_BINARY")
 	if path, chosen, err := resolver.toolkitCLIPath("codex", hostHomeDir); chosen || err != nil {
-		path, err = resolver.checkToolkitOverride(path, err, override, hasOverride)
-		if err != nil {
-			return "", err
+		target, selectedErr := resolver.resolveSelectedCodex(path, err, override, hasOverride)
+		if selectedErr == nil {
+			return target, nil
 		}
-		target, err := resolveCodexHook(path)
-		if err == nil && installsource.CodexBackupPath(target) {
-			return "", &CodexBinaryError{Code: CodeCodexOfficialCLIMissing, Message: "所选 Codex 的发行入口已被包装，请通过该方式修复安装", Path: path, Action: "repair_install_source"}
+		var unavailable *CodexBinaryError
+		if !errors.As(selectedErr, &unavailable) || unavailable.Code != CodeCodexOfficialCLIMissing {
+			return "", selectedErr
 		}
-		return target, err
+		// The selected installation exists but its payload cannot run (for
+		// example an npm package that lost its platform package). A launcher
+		// must not dead-end every session while another verified installation
+		// is present: continue with the remaining candidates, report the
+		// broken selection, and keep its reason if nothing else works.
+		if !resolver.recoverUnavailableSelection {
+			return "", selectedErr
+		}
+		target, fallbackErr := resolver.discoverCodex(binary, hostHomeDir, override, hasOverride)
+		if target != "" {
+			resolver.reportSelectionRecovery(selectedErr, target)
+			return target, nil
+		}
+		if fallbackErr == nil {
+			fallbackErr = selectedErr
+		}
+		return "", fallbackErr
 	}
+	return resolver.discoverCodex(binary, hostHomeDir, override, hasOverride)
+}
+
+// resolveSelectedCodex resolves only the installation selected in the Toolkit.
+// An untrusted hook or a rewritten entry stays authoritative: those failures are
+// returned as-is and are never bypassed by discovery.
+func (resolver binaryResolver) resolveSelectedCodex(path string, err error, override string, hasOverride bool) (string, error) {
+	path, err = resolver.checkToolkitOverride(path, err, override, hasOverride)
+	if err != nil {
+		return "", err
+	}
+	target, err := resolveCodexHook(path)
+	if err != nil {
+		return "", err
+	}
+	if installsource.CodexBackupPath(target) {
+		return "", &CodexBinaryError{Code: CodeCodexOfficialCLIMissing, Message: "所选 Codex 的发行入口已被包装，请通过该方式修复安装", Path: path, Action: "repair_install_source"}
+	}
+	return target, nil
+}
+
+// reportSelectionRecovery names the broken selection, the executable actually
+// used and the command that repairs the selection.
+func (resolver binaryResolver) reportSelectionRecovery(selectedErr error, target string) {
+	if resolver.warn == nil {
+		return
+	}
+	// The typed message already names the repair command; keep the warning to
+	// "which entry is broken, why, and what runs instead".
+	var typed *CodexBinaryError
+	if errors.As(selectedErr, &typed) && typed.Path != "" {
+		resolver.warn("[aih] 已选择的 Codex 安装来源不可用（" + typed.Path + "）：" + typed.Message + "；本次改用 " + target + "。")
+		return
+	}
+	resolver.warn("[aih] 已选择的 Codex 安装来源不可用：" + selectedErr.Error() + "；本次改用 " + target + "。")
+}
+
+// discoverCodex resolves Codex without consulting the Toolkit selection: an
+// explicit override, an activated managed runtime, a discovery hint and finally
+// PATH plus known install locations. Candidates whose payload is unavailable are
+// skipped so one broken installation cannot hide a healthy one.
+func (resolver binaryResolver) discoverCodex(binary, hostHomeDir, override string, hasOverride bool) (string, error) {
 	if hasOverride {
 		var err error
 		if override == "" || override != strings.TrimSpace(override) {

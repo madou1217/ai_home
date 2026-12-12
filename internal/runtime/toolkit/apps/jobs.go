@@ -885,7 +885,11 @@ func (m *JobManager) executeSinglePlanAttempt(ctx context.Context, target *Insta
 				break
 			}
 		}
-		if !found {
+		// A selected installation whose payload is broken (for example an npm
+		// package that lost its platform package) is absent from the inventory
+		// because it cannot run. It is still the recorded instance and the only
+		// one a repair may touch; refusing here would make repair impossible.
+		if !found && !recordedSourceEntry(target.Provider, target.Kind, opts) {
 			return AttemptView{ID: plan.ID, Label: plan.Label, Error: "选定的安装路径已不存在或归属已改变，请重新扫描。"}, nil, false
 		}
 	}
@@ -893,6 +897,9 @@ func (m *JobManager) executeSinglePlanAttempt(ctx context.Context, target *Insta
 		return AttemptView{ID: plan.ID, Label: plan.Label, Error: err.Error()}, nil, false
 	}
 	if err := preserveSharedCodexBin(ctx, target, &plan, opts); err != nil {
+		return AttemptView{ID: plan.ID, Label: plan.Label, Error: err.Error()}, nil, false
+	}
+	if err := clearNPMRetiredPackage(ctx, target, plan, opts); err != nil {
 		return AttemptView{ID: plan.ID, Label: plan.Label, Error: err.Error()}, nil, false
 	}
 	prepareSharedCLIBinaryInstall(ctx, target, plan, opts)

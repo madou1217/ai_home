@@ -73,6 +73,25 @@ func equalSourceEntry(a, b string, opts Options) bool {
 	return filepath.Clean(a) == filepath.Clean(b)
 }
 
+// recordedSourceEntry reports whether the selected path is still the instance
+// recorded for this app. It proves ownership only: a present entry whose payload
+// cannot run stays repairable, while a vanished or retargeted entry does not.
+func recordedSourceEntry(provider, kind string, opts Options) bool {
+	path := strings.TrimSpace(opts.InstallSourcePath)
+	if path == "" || opts.InstallMethod == "" {
+		return false
+	}
+	choice, err := installsource.Read(ResolveHostHome(opts), strings.ToLower(strings.TrimSpace(provider)), kind)
+	if err != nil || choice == nil || choice.Path == "" || choice.Method != opts.InstallMethod {
+		return false
+	}
+	if !equalSourceEntry(choice.Path, path, opts) {
+		return false
+	}
+	_, err = choice.ExistingPath()
+	return err == nil
+}
+
 // SelectedAppPath reports the Toolkit binding. A missing selected binary has
 // an empty path and remains selected, so callers must not fall back to PATH.
 func SelectedAppPath(provider, kind string, opts Options) (string, bool) {

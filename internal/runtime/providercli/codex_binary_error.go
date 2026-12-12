@@ -50,3 +50,16 @@ func codexHookError(code, path, message string, cause error) error {
 		Code: code, Message: message, Path: path, Action: "repair_codex_hook", cause: cause,
 	}
 }
+
+// codexInstallSourceError marks a selected distribution that exists but whose
+// payload cannot run (for example an npm package that lost its platform
+// package). The recovery is to repair that installation, not to distrust a hook.
+func codexInstallSourceError(path, message string, cause error) error {
+	return &CodexBinaryError{
+		Code:    CodeCodexOfficialCLIMissing,
+		Message: message + "；请运行 aih codex install 修复，或在工具箱 → 应用管理 → Codex CLI 点击安装/修复",
+		Path:    path,
+		Action:  "repair_install_source",
+		cause:   cause,
+	}
+}

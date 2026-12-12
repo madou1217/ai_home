@@ -35,7 +35,7 @@ func resolveCodexNPMEntry(entry string) (string, error) {
 			if err == nil {
 				return native, nil
 			}
-			return "", codexHookError(CodeCodexOfficialCLIMissing, entry, "Codex npm 平台包缺失或与主包版本不一致", err)
+			return "", codexInstallSourceError(entry, "Codex npm 平台包缺失或与主包版本不一致", err)
 		}
 	}
 	return "", codexHookError(CodeCodexHookUntrusted, entry, "Codex CLI is neither a native executable nor a recognized official npm entry", nil)

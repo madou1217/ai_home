@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -115,6 +116,14 @@ func runProviderVersion(
 	}
 	path, err := resolveProviderCLIForInfo(providerID, binaryName, runtime)
 	if err != nil {
+		// A selected but unusable installation is not "missing": report its
+		// typed reason so the repair command is visible instead of a false
+		// "not found anywhere" message.
+		var typed *providercli.CodexBinaryError
+		if errors.As(err, &typed) {
+			_, _ = fmt.Fprintf(runtime.stderr, "[aih] %s\n", typed.Error())
+			return cliExitCode{code: 1}
+		}
 		_, _ = fmt.Fprintf(
 			runtime.stderr,
 			"[aih] 未找到 %s 官方 CLI（%s）：当前 PATH 与常见安装目录中都没有它。\n",

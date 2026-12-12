@@ -137,6 +137,12 @@ func NewRunner(options Options) (*Runner, error) {
 	resolver := defaultBinaryResolver()
 	resolver.discover = options.DiscoverBinary
 	resolver.hostHome = options.HostHomeDir
+	// A launch must survive a broken selected installation: run the next
+	// verified Codex and name the repair command instead of failing the session.
+	resolver.recoverUnavailableSelection = true
+	resolver.warn = func(message string) {
+		_, _ = fmt.Fprintln(options.Stderr, message)
+	}
 	return &Runner{
 		credentials:               options.Credentials,
 		stdin:                     options.Stdin,

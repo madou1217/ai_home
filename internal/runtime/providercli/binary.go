@@ -18,6 +18,13 @@ type binaryResolver struct {
 	lookPath          func(string) (string, error)
 	hostHome          string
 	skipInstallSource bool
+	// recoverUnavailableSelection lets a launcher continue with another
+	// verified installation when the Toolkit selection exists but its payload
+	// cannot run. Inventory/toolkit callers keep the failure so the broken
+	// selection stays visible and repairable.
+	recoverUnavailableSelection bool
+	// warn reports non-fatal recovery; nil keeps library callers silent.
+	warn func(string)
 	// discover 用安装器认可的位置补充 PATH（例如 agy 落在 ~/.local/bin）。
 	// 为空时保持纯 PATH 解析；Codex 始终使用自己的受管发现策略。
 	discover func(providerID, binary string) string

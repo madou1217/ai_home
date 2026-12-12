@@ -8,16 +8,30 @@ import (
 )
 
 const Path = "/v1/management/metrics"
+const ResponseBudgetMS = 300
+
+// RouteLatency covers completed, non-streaming requests since process start.
+// Accepted work is counted separately: 202 is not a finished operation.
+type RouteLatency struct {
+	Count        uint64 `json:"count"`
+	MaxMS        int64  `json:"max_ms"`
+	OverBudget   uint64 `json:"over_budget"`
+	LastSlowAtMS int64  `json:"last_slow_at_ms,omitempty"`
+	Accepted     uint64 `json:"accepted,omitempty"`
+	Failures     uint64 `json:"failures,omitempty"`
+	Streams      uint64 `json:"streams,omitempty"`
+}
 
 type Authorizer interface{ Authorized(*http.Request) bool }
 type Snapshot struct {
-	TotalRequests uint64            `json:"total_requests"`
-	TotalSuccess  uint64            `json:"total_success"`
-	TotalFailures uint64            `json:"total_failures"`
-	TotalTimeouts uint64            `json:"total_timeouts"`
-	SuccessRate   float64           `json:"success_rate"`
-	TimeoutRate   float64           `json:"timeout_rate"`
-	RouteCounts   map[string]uint64 `json:"route_counts"`
+	TotalRequests uint64                  `json:"total_requests"`
+	TotalSuccess  uint64                  `json:"total_success"`
+	TotalFailures uint64                  `json:"total_failures"`
+	TotalTimeouts uint64                  `json:"total_timeouts"`
+	SuccessRate   float64                 `json:"success_rate"`
+	TimeoutRate   float64                 `json:"timeout_rate"`
+	RouteCounts   map[string]uint64       `json:"route_counts"`
+	RouteLatency  map[string]RouteLatency `json:"route_latency"`
 }
 type Source interface{ Snapshot() Snapshot }
 type Handler struct {
@@ -44,6 +58,8 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	}
 	snapshot := handler.source.Snapshot()
 	body := map[string]any{"ok": true, "total_requests": snapshot.TotalRequests, "total_success": snapshot.TotalSuccess, "total_failures": snapshot.TotalFailures, "total_timeouts": snapshot.TotalTimeouts, "success_rate": snapshot.SuccessRate, "timeout_rate": snapshot.TimeoutRate, "route_counts": snapshot.RouteCounts}
+	body["response_budget_ms"] = ResponseBudgetMS
+	body["route_latency"] = snapshot.RouteLatency
 	// 并发准入队列快照：复用既有 metrics 响应，不新建仪表盘。
 	if controller := admission.Current(); controller != nil {
 		stats := controller.Stats()

@@ -389,6 +389,9 @@ func newRouter(handlers serverHandlers) http.Handler {
 			fallback.ServeHTTP(response, request)
 		})
 	}
+	if handlers.metrics != nil {
+		handlers.metrics.mux = mux
+	}
 	base := http.Handler(mux)
 	if handlers.clientIdentity != nil {
 		base = handlers.clientIdentity(base)

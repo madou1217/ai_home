@@ -5,7 +5,6 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -28,7 +27,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/sshtunnel"
 )
 
-var errNoReachableFabricPath = errors.New("no_reachable_fabric_path")
+var errNoReachableFabricPath = cr.ErrNoReachableFabricPath
 
 type clipboardFabricBridge struct {
 	coordinatorRefresh sync.Mutex

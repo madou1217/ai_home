@@ -7,11 +7,14 @@ import (
 	"net"
 	"os"
 
+	n "github.com/madou1217/ai_home/core/network"
 	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
 )
 
 // bulkPhaseError preserves the cause for policy checks and adds only a
 // locally selected, fixed protocol phase. Never serialize the underlying error.
+var ErrNoReachableFabricPath = errors.New("no_reachable_fabric_path")
+
 type bulkPhaseError struct {
 	phase string
 	cause error
@@ -39,6 +42,18 @@ func BulkFailureDetails(err error) (phase, reason string) {
 		phase = e.phase
 	}
 	switch {
+	case errors.Is(err, ErrNoReachableFabricPath):
+		return phase, "no_verified_path"
+	case errors.Is(err, n.ErrPath):
+		return phase, "path_changed"
+	case errors.Is(err, n.ErrPathMode):
+		return phase, "path_mode"
+	case errors.Is(err, n.ErrEpoch):
+		return phase, "trust_epoch_changed"
+	case errors.Is(err, nf.ErrCapacity):
+		return phase, "capacity"
+	case errors.Is(err, nf.ErrBulkReuseHealth):
+		return phase, "quic_reuse_health"
 	case errors.Is(err, context.Canceled):
 		return phase, "canceled"
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded):

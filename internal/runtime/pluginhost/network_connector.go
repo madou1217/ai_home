@@ -36,7 +36,7 @@ func networkConnectorTimeoutForAction(action string) time.Duration {
 	switch strings.ToLower(strings.TrimSpace(action)) {
 	case "install", "uninstall":
 		return installNetworkConnectorTimeout
-	case "enable", "disable", "restart", "autostart-enable", "autostart-disable", "daemon-start", "daemon-stop", "verify-handshake":
+	case "enable", "disable", "restart", "autostart-enable", "autostart-disable", "daemon-start", "daemon-stop", "verify-handshake", "enable-private-routing", "restore-private-routing":
 		return lifecycleConnectorTimeout
 	default:
 		return defaultNetworkConnectorTimeout

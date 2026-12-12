@@ -3448,7 +3448,7 @@ export const toolkitAPI = {
     return Array.isArray(response.connectors) ? response.connectors : [];
   },
   operateNetworkConnector: async (connectorId: string, action: string, input: unknown = {}, confirmed = false, target?: WebUiTransportTarget): Promise<import('@/types').NetworkConnectorOperationResult> => {
-    const timeout = ['install', 'uninstall'].includes(action) ? 610000 : ['enable', 'disable', 'restart', 'autostart-enable', 'autostart-disable', 'daemon-start', 'daemon-stop', 'verify-handshake'].includes(action) ? 250000 : 15000;
+    const timeout = ['install', 'uninstall'].includes(action) ? 610000 : ['enable', 'disable', 'restart', 'autostart-enable', 'autostart-disable', 'daemon-start', 'daemon-stop', 'verify-handshake', 'enable-private-routing', 'restore-private-routing'].includes(action) ? 250000 : 15000;
     return requestPluginControlJson(`/v1/management/webui/plugins/network-connectors/${encodeURIComponent(connectorId)}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action, input, confirmed }), signal: AbortSignal.timeout(timeout)

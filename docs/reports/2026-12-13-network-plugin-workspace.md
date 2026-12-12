@@ -25,7 +25,9 @@ WireGuard 版本为 **0.2.27**，Tailscale 为 **0.3.5**，Cloudflare 为 **0.1.
 
 采用 self_review：复核主仓库精确变更范围、公开配置投影、密钥不回显、草稿清理、目标设备隔离、重复操作限制与三个插件的应用语义。TypeScript 检查、前端正式构建、Python AST、三个插件 validate、`git diff --check` 通过。没有新增测试用例。
 
-真实浏览器检查了 Cloudflare 三方案字段切换、缺少令牌阻止保存、Tailscale 草稿离开保护与继续编辑、WireGuard 无效地址就地校验、390/768 px 布局。Mac 的 Tailscale 与 WireGuard 概览分别通过真实对端业务检查。双端业务探测均返回 8/8 available，插件 doctor 的 issues 均为空；Windows 仍有 4 个 warnings，Mac 仍有 6 个 warnings，包含既有插件签名和 installer 声明告警，未将其写成全部无告警。
+真实浏览器检查了 Cloudflare 三方案字段切换、缺少令牌阻止保存、Tailscale 草稿离开保护与继续编辑、WireGuard 无效地址就地校验、390/768 px 布局。Mac 的 Tailscale 与 WireGuard 概览分别通过真实对端业务检查，最终 Windows 与 Mac 的 WireGuard 页面均显示「对端业务可达」。双端业务探测此前均返回 8/8 available，随后最终复测为 **6/8**：Rendezvous 与 Fabric 中继暂时不可用，WireGuard、Tailscale、QUIC、私网地址、SSH、Server Relay 保持可达。8/8 仅是此前采样结果，不能当作当前保证。插件 doctor 的 issues 均为空；Windows 仍有 4 个 warnings，Mac 仍有 6 个 warnings，包含既有插件签名和 installer 声明告警，未将其写成全部无告警。
+
+四个仓库已提交并推送到各自 `main`：主仓库 `2ae68fdff`、WireGuard `c8bb2c0`、Tailscale `a4463dc`、Cloudflare `d4c8d06`，远端分支均已验证包含对应提交。本轮没有新建分支或 worktree。双端最终前端的 221 个文件逐项匹配，HTTP 入口 SHA-256 均为 `86a063dcf56d90ea5416f4ad454dc86a8a97dc8758f58094c68fb15d0e3577c1`。临时 SSH 管理转发曾断开，Mac 服务未退出；恢复转发后最终页面业务检查通过。该管理转发不属于 WireGuard 数据面。
 
 本轮探测证明当前配对业务入口可达，不代替任意大小文件实传、长期稳定性、独立双出口聚合或精确输入到显示延迟验收。Cloudflare 的进程运行也不等于公网源站验收，页面保留路径未验证状态。首次安装与未登录设备的新授权分支未在现有已登录网络上强制复现，以免打断当前业务。
 

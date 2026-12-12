@@ -168,6 +168,16 @@ func (g *Group[T]) Lookup(id string) *Job[T] {
 	return g.LookupScoped("", id)
 }
 
+// Forget releases a completed inline reply whose ID was never published.
+// Running work must retain its admission slot and remain observable.
+func (g *Group[T]) Forget(j *Job[T]) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if j != nil && !j.expires.IsZero() && g.jobs[j.id] == j {
+		delete(g.jobs, j.id)
+	}
+}
+
 func (g *Group[T]) LookupScoped(scope, id string) *Job[T] {
 	g.mu.Lock()
 	defer g.mu.Unlock()

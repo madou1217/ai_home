@@ -2,7 +2,6 @@ package webuiappsapi
 
 import (
 	"context"
-	"net/http"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/appproxyhealth"
@@ -41,8 +40,8 @@ func (handler *Handler) snapshot(ctx context.Context) ([]appsessions.Instance, e
 	return rows, nil
 }
 
-func (handler *Handler) deskView(request *http.Request) (deskView, error) {
-	ctx, cancel := context.WithTimeout(request.Context(), deskReadBudget)
+func (handler *Handler) deskView(ctx context.Context) (deskView, error) {
+	ctx, cancel := context.WithTimeout(ctx, deskReadBudget)
 	defer cancel()
 	// Probe the resident proxy in parallel with the ledger, not once per row.
 	var view deskView

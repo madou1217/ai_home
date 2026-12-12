@@ -26,6 +26,7 @@ import (
 type launcherRuntime struct {
 	service      *launcher.Service
 	handler      *webuilauncherapi.Handler
+	apps         *webuiappsapi.Handler
 	linuxDaemon  *launcherd.Daemon
 	proxyEntries *appproxyserve.Provider
 }
@@ -34,6 +35,9 @@ type launcherRuntime struct {
 func (r *launcherRuntime) Close() error {
 	if r == nil {
 		return nil
+	}
+	if r.apps != nil {
+		r.apps.Close()
 	}
 	// Temporary app entries are detached on purpose: survive a server restart
 	// and re-acquire their same selector against the new process. Stop them
@@ -111,6 +115,7 @@ func newLauncherRuntime(ctx context.Context, dependencies webuiRouteDependencies
 	rt := &launcherRuntime{
 		service:      service,
 		handler:      handler,
+		apps:         appsHandler,
 		proxyEntries: proxyEntries,
 	}
 

@@ -122,6 +122,9 @@ func (store *Store) Add(ctx context.Context, instance Instance) (Instance, error
 			existing.ProxyCountry = instance.ProxyCountry
 			existing.ProxyCity = instance.ProxyCity
 			existing.ProxyRegion = instance.ProxyRegion
+			if instance.GuardError != "" && !existing.GuardActive {
+				existing.GuardError = instance.GuardError
+			}
 			instance.ID = existing.ID
 			break
 		}

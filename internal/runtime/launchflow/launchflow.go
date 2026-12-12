@@ -31,6 +31,7 @@ type Options struct {
 	ProfileDir string
 	ExtraArgs  []string
 	Sandbox    bool
+	Strict     bool
 	HoldFor    func(pid int) error
 	EgressIP   string
 	Entry      Entry
@@ -61,6 +62,11 @@ func Record(ctx context.Context, options Options, mode applaunch.ProxyMode) (app
 		string(mode),
 	)
 	instance.EgressIP = strings.TrimSpace(options.EgressIP)
+	if options.Strict {
+		// Fail closed on restart even when remembering was disabled or the
+		// following SetGuard write fails. A confirmed attach clears this flag.
+		instance.GuardError = "严格隔离登记尚未确认"
+	}
 	if entry := options.Entry; entry.Selector != "" {
 		instance.ProxySelector = entry.Selector
 		instance.ProxyPID = entry.PID

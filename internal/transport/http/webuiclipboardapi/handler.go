@@ -71,7 +71,7 @@ type Handler struct {
 	Service           *clipboard.Service
 	Servers           func(context.Context) ([]ServerProfileView, error)
 	SyncRun           func(context.Context) error
-	TransportPrepare  func(context.Context, clipboardruntime.FabricTransportPrepare) error
+	TransportPrepare  func(context.Context, clipboardruntime.FabricPrepareRequest, bool) (string, error)
 	PeerInfo          func(context.Context) clipboardruntime.PeerTransportInfo
 	PeerPair          func(context.Context, clipboardruntime.PeerTransportInfo) (clipboardruntime.PeerTransportInfo, error)
 	ProbeTarget       func(context.Context) (clipboardruntime.ProbeTarget, error)

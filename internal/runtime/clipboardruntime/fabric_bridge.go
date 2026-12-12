@@ -86,3 +86,15 @@ type FabricTransportPrepare struct {
 	Transport         string `json:"transport"`
 	Service           string `json:"service"`
 }
+
+// A continuation replaces (never supplements) the original prepare intent.
+// Only the destination holds that intent; it has not started a receiver yet.
+type FabricPrepareRequest struct {
+	FabricTransportPrepare
+	Continuation string `json:"continuation,omitempty"`
+}
+
+type FabricPrepareReply struct {
+	OK           bool   `json:"ok"`
+	Continuation string `json:"continuation,omitempty"`
+}

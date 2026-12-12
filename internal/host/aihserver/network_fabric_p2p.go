@@ -471,14 +471,19 @@ func (f *fabricRuntime) p2pSnapshot() map[string]any {
 	return map[string]any{"enabled": true, "localIP": p.local.String(), "localIPv6": localIPv6, "listeners": listeners, "receivers": p.receiverStatesLocked(), "bulkMaxBytes": p.bulkMaxBytes, "bulkMinFreeBytes": p.bulkMinFree, "bulkRelayEnabled": p.bulkRelayEnabled, "bulkQUICCache": p.bulkCache.State()}
 }
 func (f *fabricRuntime) p2pTrust(ctx context.Context, id n.NodeID, service n.ServiceID) error {
+	_, err := f.p2pTrustEpoch(ctx, id, service)
+	return err
+}
+
+func (f *fabricRuntime) p2pTrustEpoch(ctx context.Context, id n.NodeID, service n.ServiceID) (uint64, error) {
 	peer, e := f.store.Get(ctx, id)
 	if e != nil || peer.State != n.Trusted {
-		return n.ErrTrust
+		return 0, n.ErrTrust
 	}
 	if !peer.AllowedServices[service] {
-		return n.ErrService
+		return 0, n.ErrService
 	}
-	return nil
+	return peer.Epoch, nil
 }
 func (f *fabricRuntime) p2pCandidate(ctx context.Context, id n.PathID, node n.NodeID, transport, endpoint string, service n.ServiceID) (n.Candidate, error) {
 	var c n.Candidate

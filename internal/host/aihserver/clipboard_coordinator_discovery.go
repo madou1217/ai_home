@@ -42,6 +42,9 @@ type coordinatorDiscovery struct {
 	checkedAt         time.Time
 	cancelRenewal     context.CancelFunc
 	err               error
+	// Only pending discovery can issue tickets. Replacing the slot or a
+	// failed discovery invalidates them all without any background jobs.
+	tickets map[string]prepareTicket // protected by coordinatorMu
 }
 
 func (b *clipboardFabricBridge) coordinatorTarget(ctx context.Context, kind string) (coordinatorTarget, string, error) {
@@ -66,13 +69,27 @@ func (b *clipboardFabricBridge) coordinatorTarget(ctx context.Context, kind stri
 }
 
 func (b *clipboardFabricBridge) coordinator(ctx context.Context, kind string) (clipboardCoordinator, error) {
-	var zero clipboardCoordinator
+	d, pending, err := b.startCoordinator(ctx, kind)
+	if err != nil {
+		return clipboardCoordinator{}, err
+	}
+	if pending {
+		select {
+		case <-ctx.Done():
+			return clipboardCoordinator{}, ctx.Err()
+		case <-d.done:
+		}
+	}
+	return b.verifiedCoordinator(ctx, kind, d, pending)
+}
+
+func (b *clipboardFabricBridge) startCoordinator(ctx context.Context, kind string) (*coordinatorDiscovery, bool, error) {
 	if b.fabric == nil || b.fabric.p2p == nil || (kind != "rendezvous" && kind != "fabric-relay") {
-		return zero, n.ErrService
+		return nil, false, n.ErrService
 	}
 	target, key, err := b.coordinatorTarget(ctx, kind)
 	if err != nil {
-		return zero, err
+		return nil, false, err
 	}
 	b.coordinatorMu.Lock()
 	var discovery *coordinatorDiscovery
@@ -88,12 +105,12 @@ func (b *clipboardFabricBridge) coordinator(ctx context.Context, kind string) (c
 		if d := b.coordinators[kind]; d != nil && d.checkedAt.IsZero() {
 			// A different profile is still draining in this slot.
 			b.coordinatorMu.Unlock()
-			return zero, nf.ErrCapacity
+			return nil, false, nf.ErrCapacity
 		}
 		call, finish, ok := b.fabric.begin(b.fabric.ctx, 5*time.Second)
 		if !ok {
 			b.coordinatorMu.Unlock()
-			return zero, errFabricStopping
+			return nil, false, errFabricStopping
 		}
 		// Both kinds can select the same target. Replace its old snapshot
 		// even if this lookup came through the other slot; a late renewal
@@ -119,22 +136,22 @@ func (b *clipboardFabricBridge) coordinator(ctx context.Context, kind string) (c
 	}
 	pending := discovery.checkedAt.IsZero()
 	b.coordinatorMu.Unlock()
-	if pending {
-		select {
-		case <-ctx.Done():
-			return zero, ctx.Err()
-		case <-discovery.done:
-		}
-	}
+	return discovery, pending, nil
+}
+
+// Call only after completion. Re-read the selected profile if a network wait
+// or a continuation separated the initial request from admission.
+func (b *clipboardFabricBridge) verifiedCoordinator(ctx context.Context, kind string, discovery *coordinatorDiscovery, recheck bool) (clipboardCoordinator, error) {
+	var zero clipboardCoordinator
 	if discovery.err != nil {
 		return zero, discovery.err
 	}
-	if pending {
+	if recheck {
 		current, _, err := b.coordinatorTarget(ctx, kind)
 		if err != nil {
 			return zero, err
 		}
-		if current != target {
+		if current != discovery.target {
 			return zero, n.ErrIdentity
 		}
 	}

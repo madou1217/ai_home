@@ -16,14 +16,24 @@ func (h *Handler) handleTransportPrepare(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusConflict, "clipboard_transport_unavailable", "协调传输尚未启用")
 		return
 	}
-	var in clipboardruntime.FabricTransportPrepare
+	var in clipboardruntime.FabricPrepareRequest
 	if err := h.decodeJSON(w, r, &in); err != nil {
 		h.writeDecodeError(w, err)
 		return
 	}
-	if err := h.TransportPrepare(r.Context(), in); err != nil {
+	async := r.URL.Query().Get("async") == "1"
+	if in.Continuation != "" && (!async || in.FabricTransportPrepare != (clipboardruntime.FabricTransportPrepare{})) {
+		writeError(w, http.StatusBadRequest, "invalid_continuation", "继续准入时不能重新提交传输参数")
+		return
+	}
+	next, err := h.TransportPrepare(r.Context(), in, async)
+	if err != nil {
 		writeError(w, http.StatusConflict, "clipboard_transport_prepare_failed", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	if next != "" {
+		writeJSON(w, http.StatusAccepted, clipboardruntime.FabricPrepareReply{Continuation: next})
+		return
+	}
+	writeJSON(w, http.StatusOK, clipboardruntime.FabricPrepareReply{OK: true})
 }

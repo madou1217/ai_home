@@ -4,15 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net"
-	"net/http"
 	"net/netip"
-	"strings"
 	"sync"
 	"time"
 
@@ -59,46 +55,30 @@ func (b *clipboardFabricBridge) ensureCoordinatorTrust(ctx context.Context, node
 	return b.fabric.manager.ApplyTrust(ctx, updated, trust.Epoch)
 }
 
-// The request can only select a coordinator already configured on this host.
-// It never registers a new endpoint or establishes trust on behalf of a caller.
-func (b *clipboardFabricBridge) prepareCoordinatedTransport(ctx context.Context, in cr.FabricTransportPrepare) error {
-	if b.fabric == nil || b.fabric.p2p == nil {
-		return n.ErrService
-	}
+func (b *clipboardFabricBridge) admitCoordinatedTransport(ctx context.Context, ticket prepareTicket, coord clipboardCoordinator) error {
+	in := ticket.intent
 	service := n.ServiceID(in.Service)
 	source := n.NodeID(in.SourceNodeID)
-	if service != nf.ProbeService && service != cr.FabricTextService && service != cr.FabricBulkService {
-		return n.ErrService
-	}
-	if err := b.fabric.p2pTrust(ctx, source, service); err != nil {
-		return err
-	}
-	coord, err := b.coordinator(ctx, in.Transport)
-	if err != nil {
-		return err
-	}
-	if source == coord.node || source == b.fabric.manager.NodeID() || in.CoordinatorNodeID != string(coord.node) || in.Endpoint != coord.endpoint {
-		return n.ErrIdentity
-	}
-	// Discovery may have taken seconds. Do not start a receiver on stale source trust.
-	if err := b.fabric.p2pTrust(ctx, source, service); err != nil {
-		return err
-	}
 	key := in.Transport + ":" + string(source) + ":" + string(service)
 	b.coordinatorMu.Lock()
-	if b.coordinatedPending[key] || len(b.coordinatedPending) >= 12 {
+	if b.coordinatedPending[key] || len(b.coordinatedPending) >= maxCoordinatedReceivers {
 		b.coordinatorMu.Unlock()
 		return nf.ErrCapacity
 	}
-	b.coordinatedPending[key] = true
-	b.coordinatorMu.Unlock()
 	life, finish, ok := b.fabric.begin(b.fabric.ctx, 15*time.Minute)
 	if !ok {
-		b.coordinatorMu.Lock()
-		delete(b.coordinatedPending, key)
 		b.coordinatorMu.Unlock()
 		return errFabricStopping
 	}
+	// Trust reads and lock acquisition can outlive a ticket. Validate at
+	// the actual reservation, not just when the continuation was consumed.
+	if ctx.Err() != nil || life.Err() != nil || !b.currentCoordinatorLocked(coord.discovery) || !time.Now().Before(ticket.expires) {
+		b.coordinatorMu.Unlock()
+		finish()
+		return n.ErrIdentity
+	}
+	b.coordinatedPending[key] = true
+	b.coordinatorMu.Unlock()
 	b.scheduleCoordinatorRenewal(in.Transport, coord.discovery)
 	go func() {
 		defer finish()
@@ -161,25 +141,9 @@ func (t clipboardCoordinatedTransport) Dial(ctx context.Context, c n.Candidate) 
 	if coord.node == c.Target || c.Target != n.NodeID(t.binding.PeerNodeID) || c.Source != b.fabric.manager.NodeID() || c.Endpoint != coord.endpoint {
 		return nil, none, n.ErrIdentity
 	}
-	endpoint, key, err := (clipboardServerProfiles{home: b.aiHomeDir}).Resolve(ctx, t.binding.ProfileID)
-	if err != nil {
+	in := cr.FabricTransportPrepare{SourceNodeID: string(c.Source), CoordinatorNodeID: string(coord.node), Endpoint: coord.endpoint, Transport: t.kind, Service: string(c.Service)}
+	if err := t.prepareDestination(ctx, in, coord.discovery); err != nil {
 		return nil, none, err
-	}
-	body, _ := json.Marshal(cr.FabricTransportPrepare{SourceNodeID: string(c.Source), CoordinatorNodeID: string(coord.node), Endpoint: coord.endpoint, Transport: t.kind, Service: string(c.Service)})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(endpoint, "/")+"/v1/management/webui/clipboard/sync/transport-prepare", bytes.NewReader(body))
-	if err != nil {
-		return nil, none, err
-	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("Content-Type", "application/json")
-	response, err := b.httpClient.Do(req)
-	if err != nil {
-		return nil, none, err
-	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
-	_ = response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return nil, none, errors.New("clipboard_coordinator_destination_not_ready")
 	}
 	if t.kind == "fabric-relay" {
 		conn, observation, err := (nf.RelayTransport{Manager: b.fabric.manager, Coordinator: coord.node}).Dial(ctx, c)

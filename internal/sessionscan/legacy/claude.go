@@ -4,13 +4,15 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
-	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"unicode/utf16"
+
+	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 )
 
 const (
@@ -39,14 +41,23 @@ type claudeHistoryEntry struct {
 // knownPaths 用于把 sanitized 目录名反解成真实路径（Codex/Gemini 已知 cwd）。
 func ReadClaudeProjects(hostHome string, knownPaths []string) []Project {
 	projectsRoot := filepath.Join(hostHome, providerroot.ConfigDir("claude"), "projects")
-	history := readClaudeHistory(hostHome)
+	read := ClaudeProjectReader(hostHome, knownPaths)
 	projects := make([]Project, 0)
 	for _, name := range directoryNames(projectsRoot) {
-		if project, ok := readClaudeProject(hostHome, name, knownPaths, history); ok {
+		if project, ok := read(name); ok {
 			projects = append(projects, project)
 		}
 	}
 	return projects
+}
+
+// ClaudeProjectReader shares a single history snapshot across the validated
+// directories of one scan. Do not retain it across requests or hosts.
+func ClaudeProjectReader(hostHome string, knownPaths []string) func(string) (Project, bool) {
+	history := sync.OnceValue(func() map[string]claudeHistoryEntry { return readClaudeHistory(hostHome) })
+	return func(name string) (Project, bool) {
+		return readClaudeProject(hostHome, name, knownPaths, history())
+	}
 }
 
 // ReadClaudeProject 读取单个项目目录；目录不存在或无展示会话时 ok=false。

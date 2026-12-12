@@ -44,6 +44,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/sessionhints"
+	"github.com/madou1217/ai_home/internal/transport/http/readview"
 	"github.com/madou1217/ai_home/internal/webuiremoteworkspace"
 )
 
@@ -96,6 +97,7 @@ type Handler struct {
 	aiHomeDir   string
 	maxEntries  int
 	scanTimeout time.Duration
+	inventory   readview.View[projectSnapshot]
 
 	// watchOnce/watchHub 惰性建立 SSE 事件源：没有订阅者时不创建 watcher。
 	watchOnce sync.Once
@@ -147,7 +149,7 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 func (handler *Handler) warmProjectCache() {
 	ctx, cancel := context.WithTimeout(context.Background(), handler.scanTimeout*2)
 	defer cancel()
-	handler.collect(ctx, aggregateOptions{})
+	_, _ = handler.projectInventory(ctx, false)
 }
 
 // projectView 与 Node 的项目条目同形（manual / addedAt / remote 属于其它切片）。
@@ -245,7 +247,10 @@ func (handler *Handler) ServeHTTP(responseWriter http.ResponseWriter, request *h
 
 // serveProjects 是项目列表：每项目最多 40 条会话，总量用 sessionTotal 表达。
 func (handler *Handler) serveProjects(responseWriter http.ResponseWriter, request *http.Request) {
-	// Node 的 ?refresh=1 用于跳过快照 TTL；Go 侧每次请求都重新扫描，参数被接受但无额外语义。
+	if request.URL.Query().Get("async") == "1" {
+		handler.serveInventory(responseWriter, request)
+		return
+	}
 	ctx, cancel := context.WithTimeout(request.Context(), handler.scanTimeout)
 	defer cancel()
 
@@ -293,6 +298,12 @@ func (handler *Handler) serveProjectSessions(responseWriter http.ResponseWriter,
 func (handler *Handler) collect(ctx context.Context, options aggregateOptions) ([]projectView, bool) {
 	state := readWebUIProjectState(ctx, handler.aiHomeDir)
 	workspaces, _ := webuiremoteworkspace.LoadWorkspaces(ctx, handler.aiHomeDir)
+	projects, truncated := handler.scanProjects(ctx, state, options)
+	projects = applyProjectOverlay(handler.aiHomeDir, projects, state, workspaces, options)
+	return projects, truncated
+}
+
+func (handler *Handler) scanProjects(ctx context.Context, state webuiProjectState, options aggregateOptions) ([]projectView, bool) {
 	extraKnown := make([]string, 0, len(state.OpenedProjects))
 	for _, item := range state.OpenedProjects {
 		extraKnown = append(extraKnown, item.Path)
@@ -301,7 +312,6 @@ func (handler *Handler) collect(ctx context.Context, options aggregateOptions) (
 	scan.extraKnownPaths = extraKnown
 	raw := filterChatWorkspaceProjects(scan.collectProjects(), handler.aiHomeDir)
 	projects := aggregateProjects(raw, isExistingDirectory, options)
-	projects = applyProjectOverlay(handler.aiHomeDir, projects, state, workspaces, options)
 	return projects, scan.truncated
 }
 

@@ -1989,6 +1989,12 @@ export const sessionsAPI = {
     return Boolean(response.data.deleted);
   },
   getAllProjects: async (options: { serverProfileId?: string } = {}): Promise<AggregatedProject[]> => {
+    // An explicit scheduler profile can differ from the active UI target.
+    // Preserve its one-shot routed request rather than polling another device.
+    if (!options.serverProfileId) {
+      const result = await readHostInventory<{ projects: AggregatedProject[] }>('/v0/webui/projects');
+      return result.projects;
+    }
     const response = await api.get<{ ok: boolean; projects: AggregatedProject[] }>('/webui/projects', {
       headers: serverProfileHeaders(options.serverProfileId)
     });

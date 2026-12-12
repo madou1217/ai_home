@@ -3,7 +3,6 @@ package webuiprojectsapi
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -26,26 +25,28 @@ type webuiProjectState struct {
 }
 
 func readWebUIProjectState(ctx context.Context, aiHomeDir string) webuiProjectState {
+	state, _ := loadProjectState(ctx, aiHomeDir)
+	return state
+}
+
+func loadProjectState(ctx context.Context, aiHomeDir string) (webuiProjectState, error) {
 	if strings.TrimSpace(aiHomeDir) == "" {
-		return webuiProjectState{}
+		return webuiProjectState{}, nil
 	}
 	dbPath, err := appstate.DatabasePath(aiHomeDir)
 	if err != nil {
-		return webuiProjectState{}
-	}
-	if _, statErr := os.Stat(dbPath); statErr != nil {
-		return webuiProjectState{}
+		return webuiProjectState{}, err
 	}
 	raw, found, err := appstate.ReadKV(ctx, dbPath, webuiProjectsKey)
 	if err != nil || !found || strings.TrimSpace(raw) == "" {
-		return webuiProjectState{}
+		return webuiProjectState{}, err
 	}
 	var payload struct {
 		Projects    []openedProjectRecord `json:"projects"`
 		HiddenPaths []string              `json:"hiddenPaths"`
 	}
-	if json.Unmarshal([]byte(raw), &payload) != nil {
-		return webuiProjectState{}
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		return webuiProjectState{}, err
 	}
 	opened := make([]openedProjectRecord, 0, len(payload.Projects))
 	seenOpened := make(map[string]bool, len(payload.Projects))
@@ -71,7 +72,7 @@ func readWebUIProjectState(ctx context.Context, aiHomeDir string) webuiProjectSt
 		seenHidden[normalized] = true
 		hidden = append(hidden, normalized)
 	}
-	return webuiProjectState{OpenedProjects: opened, HiddenPaths: hidden}
+	return webuiProjectState{OpenedProjects: opened, HiddenPaths: hidden}, nil
 }
 
 func applyProjectOverlay(

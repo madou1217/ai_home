@@ -175,6 +175,7 @@ func (scan *scanner) knownProjectPaths() []string {
 func (scan *scanner) claudeProjects(knownPaths []string) []rawProject {
 	root := filepath.Join(scan.hostHome, providerroot.ConfigDir("claude"), "projects")
 	names := scan.subdirectories(root)
+	read := legacy.ClaudeProjectReader(scan.hostHome, knownPaths)
 	projects := make([]rawProject, 0, len(names))
 	for _, name := range names {
 		if scan.exhausted() {
@@ -183,7 +184,7 @@ func (scan *scanner) claudeProjects(knownPaths []string) []rawProject {
 		if !safeChild(root, name) {
 			continue
 		}
-		project, ok := legacy.ReadClaudeProject(scan.hostHome, name, knownPaths)
+		project, ok := read(name)
 		if !ok {
 			continue
 		}

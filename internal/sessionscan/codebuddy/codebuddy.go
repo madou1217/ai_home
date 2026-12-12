@@ -120,7 +120,7 @@ func ReadProjects(hostHome, provider string, budget Budget) []Project {
 	projectsByDir := make(map[string]*Project)
 	order := make([]string, 0, 16)
 
-	for _, root := range projectsRoots(hostHome, provider) {
+	for _, root := range projectRoots(hostHome, provider, true) {
 		if budget.OutOfTime() {
 			break
 		}
@@ -174,6 +174,10 @@ func ReadProjects(hostHome, provider string, budget Budget) []Project {
 // 顺序：自己的配置根 → 本地区另一支 → 家族其余成员；按真实路径去重，
 // 避免家族归一后同一批会话被读两遍（Node 的 resolveCodebuddyProjectsRoots 同口径）。
 func projectsRoots(hostHome, provider string) []string {
+	return projectRoots(hostHome, provider, false)
+}
+
+func projectRoots(hostHome, provider string, physical bool) []string {
 	dirNames := make([]string, 0, 4)
 	seenDir := make(map[string]bool, 4)
 	addDir := func(dirName string) {
@@ -205,6 +209,11 @@ func projectsRoots(hostHome, provider string) []string {
 			continue
 		}
 		seenPhysical[identity] = true
+		// Share the existing file-facts cache across provider aliases. Its key
+		// is the session path, not the logical provider used in the result.
+		if physical {
+			root = identity
+		}
 		roots = append(roots, root)
 	}
 	return roots

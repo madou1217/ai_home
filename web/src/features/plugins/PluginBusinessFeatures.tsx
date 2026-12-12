@@ -2,9 +2,9 @@ import { lazy, Suspense, type ReactNode } from 'react';
 import { Spin } from 'antd';
 import type { AihPluginDoctorContribution } from '@/types';
 
-const NetworkConnectorPanel = lazy(() => import('./NetworkConnectorPanel'));
-const PluginRuntimePanel = lazy(() => import('./PluginRuntimePanel'));
-const PluginAppManager = lazy(() => import('./PluginAppManager'));
+const NetworkConnectorPanel = lazy(() => import('@/components/toolkit/NetworkConnectorPanel'));
+const PluginRuntimePanel = lazy(() => import('@/components/toolkit/PluginRuntimePanel'));
+const PluginAppManager = lazy(() => import('@/components/toolkit/PluginAppManager'));
 const CertManagerPanel = lazy(() => import('@/features/cert-manager/CertManagerPanel'));
 const RemoteDesktopPanel = lazy(() => import('@/features/remote-desktop/RemoteDesktopPanel'));
 const PluginTranslationPanel = lazy(() => import('./PluginTranslationPanel'));

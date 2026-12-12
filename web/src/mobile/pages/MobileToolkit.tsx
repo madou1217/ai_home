@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { useLocation } from '@umijs/max';
+import { history, useLocation } from '@umijs/max';
+import { legacyPluginLocation } from '@/features/plugins/plugin-navigation';
 import type { MobilePageProps } from '../mobile-routes';
 import { HudChips, MobilePage } from '@/mobile/ui';
 import { subscribeToolkitPanel, writeToolkitPanel } from '@/pages/toolkit-url-state';
@@ -79,6 +80,8 @@ function renderPanel(panelId: string) {
  */
 export default function MobileToolkit(_props: MobilePageProps) {
   const location = useLocation();
+  const pluginLocation = legacyPluginLocation(location.search);
+  useEffect(() => { if (pluginLocation) history.replace(pluginLocation + location.hash); }, [pluginLocation, location.hash]);
   const initial = resolveInitialPanel();
   const [section, setSection] = useState<ToolkitSection>(initial.section);
   const [selection, setSelection] = useState<Record<ToolkitSection, string>>({
@@ -106,6 +109,7 @@ export default function MobileToolkit(_props: MobilePageProps) {
     return subscribeToolkitPanel(sync);
   }, [location.search]);
 
+  if (pluginLocation) return null;
   return (
     <MobilePage lead="管理应用集成、运行环境与网络诊断工具。">
       <div className={styles.nav} ref={navigation}>

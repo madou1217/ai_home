@@ -15,7 +15,7 @@
 | 模型推理网关 | 实现提供 | aih codex / aih claude | 固定 Relay 经 Server；Native Direct 使用本地原生账号。跨协议能力需逐项确认。 |
 | 会话与工作区 | 实现提供 | AI 会话 / SSH 开发机 / CLI | 会话恢复受客户端和运行模式约束；Connector 只开放显式目录，不自动启动模型。 |
 | 用量与运行管理 | 实现提供 | 模型用量 / 设置 / aih usage | CLI 用量读取本机投影；客户端 key 的限流字段当前仅存储和展示，尚未强制执行。 |
-| Server 插件管理 | 实现提供 | 开发工具 → 插件与资源 | 以已声明且宿主已接入的能力为准；安装完成不代表每项业务已经验收。 |
+| Server 插件管理 | 实现提供 | 插件管理 | 以已声明且宿主已接入的能力为准；安装完成不代表每项业务已经验收。 |
 
 ## 使用范围
 
@@ -31,6 +31,6 @@
 - **模型推理网关**：[cmd/aih/run.go](../cmd/aih/run.go)、[cmd/aih/provider_command.go](../cmd/aih/provider_command.go)、[internal/transport/http/relaycore](../internal/transport/http/relaycore)。本轮核对实现，未逐平台重验。
 - **会话与工作区**：[web/config/routes.ts](../web/config/routes.ts)、[cmd/aih/workspace.go](../cmd/aih/workspace.go)、[internal/transport/http/webuiworkspaceconnectorapi](../internal/transport/http/webuiworkspaceconnectorapi)。本轮核对实现，未逐平台重验。
 - **用量与运行管理**：[cmd/aih/usage.go](../cmd/aih/usage.go)、[cmd/aih/client_keys.go](../cmd/aih/client_keys.go)、[cmd/aih/limits.go](../cmd/aih/limits.go)。本轮核对实现，未逐平台重验。
-- **Server 插件管理**：[web/src/services/plugin-control-client.ts](../web/src/services/plugin-control-client.ts)、[web/src/hooks/use-device-operation-scope.ts](../web/src/hooks/use-device-operation-scope.ts)、[web/src/components/toolkit/AihPluginPanel.tsx](../web/src/components/toolkit/AihPluginPanel.tsx)。本轮核对实现，未逐平台重验。
+- **Server 插件管理**：[web/src/services/plugin-control-client.ts](../web/src/services/plugin-control-client.ts)、[web/src/hooks/use-device-operation-scope.ts](../web/src/hooks/use-device-operation-scope.ts)、[web/src/features/plugins/PluginWorkspace.tsx](../web/src/features/plugins/PluginWorkspace.tsx)。本轮核对实现，未逐平台重验。
 
 核对方法见[验证说明](guides/verification.md)。本清单描述 CLI、AIH Server 与 Server 附带的 Web 工作台。

@@ -376,7 +376,7 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
   @objc private func openRemoteDesktopFromMenu() {
     let origin = LumenLocalConfigLoader.resolve().origin
     let base = origin.isEmpty ? "http://127.0.0.1:9527" : origin.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-    if let url = URL(string: "\(base)/ui/toolkit?panel=remote-desktop") {
+    if let url = URL(string: "\(base)/ui/plugins?plugin=remote-desktop.apps") {
       NSWorkspace.shared.open(url)
     }
   }

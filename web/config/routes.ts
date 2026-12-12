@@ -109,6 +109,12 @@ const nodeRoutes = [
     icon: "tool",
   },
   {
+    name: "插件管理",
+    path: "/plugins",
+    component: "./Plugins",
+    icon: "appstore",
+  },
+  {
     name: "剪贴板 Lumen",
     path: "/clipboard",
     component: "./Clipboard",

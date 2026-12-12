@@ -6,7 +6,7 @@ import InlineNote from '@/components/ui/InlineNote';
 import TranslationProviderSettings from '@/features/translation/TranslationProviderSettings';
 import { translationAPI } from '@/services/api';
 import type { TranslationLanguage, TranslationProviderOption } from '@/types';
-import { toolkitRequestError } from './request-error';
+import { toolkitRequestError } from '@/components/toolkit/request-error';
 
 export default function PluginTranslationPanel({ pluginId }: { pluginId: string }) {
   const [providers, setProviders] = useState<TranslationProviderOption[]>([]);

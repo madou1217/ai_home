@@ -73,13 +73,13 @@
       "id": "plugins",
       "title": "Server 插件管理",
       "description": "按所选设备查看插件、安装计划、贡献入口、运行实例与操作结果。",
-      "entry": "开发工具 → 插件与资源",
+      "entry": "插件管理",
       "status": "available",
       "scope": "以已声明且宿主已接入的能力为准；安装完成不代表每项业务已经验收。",
       "sources": [
         "web/src/services/plugin-control-client.ts",
         "web/src/hooks/use-device-operation-scope.ts",
-        "web/src/components/toolkit/AihPluginPanel.tsx"
+        "web/src/features/plugins/PluginWorkspace.tsx"
       ]
     }
   ],

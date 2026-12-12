@@ -35,6 +35,7 @@ export const MOBILE_ROUTES: MobileRouteEntry[] = [
   { pattern: '/models', code: 'MODELS', title: '模型目录', nav: 'more' },
   { pattern: '/toolkit/install-guide', code: 'GUIDE', title: '安装指南', nav: 'more' },
   { pattern: '/toolkit', code: 'TOOLS', title: '开发工具', nav: 'more' },
+  { pattern: '/plugins', code: 'PLUGINS', title: '插件管理', nav: 'more' },
   { pattern: '/studio/markdown-editor', code: 'MARKDOWN', title: 'Markdown 编辑器', nav: 'more' },
   { pattern: '/studio/image', code: 'STUDIO', title: '灵感工坊', nav: 'more' },
   { pattern: '/servers', code: 'SERVER', title: 'Server 管理', nav: 'more' },

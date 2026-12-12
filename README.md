@@ -22,7 +22,7 @@ AI Home 由命令行 `aih`、AIH Server 和 Server 附带的 Web 工作台组成
 | 进入网页任务、恢复 CLI 会话 | AI 会话 / `aih resume` / `aih ss` | [会话与工作区](docs/guides/workspaces.md) |
 | 连接远程项目或限定目录 | SSH 开发机 / Workspace Connector | [工作区范围](docs/guides/workspaces.md) |
 | 查看用量、管理客户端凭据和服务状态 | 模型用量 / 设置 / CLI | [运行管理](docs/guides/operations.md) |
-| 管理 Server 的插件和运行实例 | 开发工具 → 插件与资源 | [插件管理](docs/guides/plugins.md) |
+| 管理 Server 的插件和运行实例 | 插件管理 | [插件管理](docs/guides/plugins.md) |
 
 各项能力的前提与来源见[支持清单](docs/capabilities.md)。模型、登录方式及客户端功能依赖相应 Provider，完整目录不代表逐模型验收通过。
 

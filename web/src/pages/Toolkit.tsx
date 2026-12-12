@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useLocation } from '@umijs/max';
+import { history, useLocation } from '@umijs/max';
+import { legacyPluginLocation } from '@/features/plugins/plugin-navigation';
 import PageScaffold from '@/components/ui/PageScaffold';
 import AppManagerPanel from '@/components/toolkit/AppManagerPanel';
 import TerminalManagerPanel from '@/components/toolkit/TerminalManagerPanel';
@@ -74,6 +75,8 @@ function renderPanel(panelId: string) {
 
 export default function Toolkit() {
   const location = useLocation();
+  const pluginLocation = legacyPluginLocation(location.search);
+  useEffect(() => { if (pluginLocation) history.replace(pluginLocation + location.hash); }, [pluginLocation, location.hash]);
   const deepLink = resolveToolkitDeepLink(typeof window === 'undefined' ? location.search : window.location.search);
   const [activeSection, setActiveSection] = useState<ToolkitSection>(deepLink?.section || 'integration');
   const [secondarySelection, setSecondarySelection] = useState<Record<ToolkitSection, string>>(
@@ -135,6 +138,7 @@ export default function Toolkit() {
     </main>
   ), [activeSection, panelHostRef]);
 
+  if (pluginLocation) return null;
   return (
     <PageScaffold
       title="开发工具"

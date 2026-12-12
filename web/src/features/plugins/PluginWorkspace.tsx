@@ -15,6 +15,7 @@ import {
 import Button from '@/components/ui/AppButton';
 import { accountsAPI, listScheduledTasks, toolkitAPI } from '@/services/api';
 import { isPluginTargetCurrent } from '@/services/plugin-control-client';
+import { history, useLocation } from '@umijs/max';
 import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import { useActiveServerContext } from '@/services/server-context';
 import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
@@ -42,7 +43,8 @@ function compareVersion(left: string, right: string): number {
   return right.localeCompare(left, undefined, { numeric: true, sensitivity: 'base' });
 }
 
-export default function AihPluginPanel({ target }: { target: WebUiTransportTarget }) {
+export default function PluginWorkspace({ target }: { target: WebUiTransportTarget }) {
+  const location = useLocation();
   const server = useActiveServerContext();
   const { confirm } = useDeviceOperationScope(target);
   const [report, setReport] = useState<AihPluginReport | null>(null);
@@ -100,6 +102,11 @@ export default function AihPluginPanel({ target }: { target: WebUiTransportTarge
   }, [target.scopeKey]);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    const plugin = new URLSearchParams(location.search).get('plugin') || '';
+    setSelectedId(plugin);
+    setDetailTab('features');
+  }, [location.search]);
   useEffect(() => { if(doctor?.contributions?.some(item=>item.capability==='account.activity' && item.active)) void loadActivities(); }, [doctor?.revision, loadActivities]);
 
   const operate = async (action: 'enable' | 'disable' | 'uninstall', input: Record<string, unknown>) => {
@@ -266,7 +273,7 @@ export default function AihPluginPanel({ target }: { target: WebUiTransportTarge
   return (
     <section className="aih-plugin-workspace" aria-labelledby="toolkit-aih-plugins" data-server-scope={target.scopeKey}>
       <header className="apw-header">
-        <div><h2 id="toolkit-aih-plugins">AIH 能力插件</h2><p>管理扩展功能、运行状态和授权。选中插件即可使用它提供的功能。</p><Typography.Text type="secondary">操作设备：{server.displayName} · {server.endpoint || target.targetOrigin}</Typography.Text></div>
+        <div><h2 id="toolkit-aih-plugins">插件管理</h2><p>管理扩展功能、运行状态和授权。选中插件即可使用它提供的功能。</p><Typography.Text type="secondary">操作设备：{server.displayName} · {server.endpoint || target.targetOrigin}</Typography.Text></div>
         <Space wrap size={8}>
           <Button icon={<ReloadOutlined />} loading={busy==='load'} onClick={()=>{void load();if(hasActivity)void loadActivities();}}>刷新</Button>
           <Button icon={<PlusOutlined/>} type="primary" onClick={()=>setInstallOpen(true)}>安装插件</Button>
@@ -289,7 +296,7 @@ export default function AihPluginPanel({ target }: { target: WebUiTransportTarge
             {([['all','全部'],['running','运行中'],['inactive','未运行']] as const).map(([key,label])=><button key={key} type="button" className={filter===key?'is-active':''} aria-pressed={filter===key} onClick={()=>setFilter(key)}>{label}</button>)}
           </div>
           <div className="apw-list">
-            {visibleGroups.map(group=><button key={group.pluginId} type="button" aria-pressed={selected?.pluginId===group.pluginId} className={'apw-plugin-row'+(selected?.pluginId===group.pluginId?' is-selected':'')} onClick={()=>{setSelectedId(group.pluginId);setDetailTab('features');const url=new URL(window.location.href);url.searchParams.set('plugin',group.pluginId);window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash);}}>
+            {visibleGroups.map(group=><button key={group.pluginId} type="button" aria-pressed={selected?.pluginId===group.pluginId} className={'apw-plugin-row'+(selected?.pluginId===group.pluginId?' is-selected':'')} onClick={()=>{setSelectedId(group.pluginId);setDetailTab('features');const url=new URL(window.location.href);url.searchParams.set('plugin',group.pluginId);url.searchParams.delete('panel');url.searchParams.delete('resource');history.replace(url.pathname.replace(/^\/ui(?=\/)/,'')+url.search+url.hash);}}>
               <span className="apw-plugin-icon">{category(group.pluginId)==='账号工具'?<ThunderboltOutlined/>:<AppstoreOutlined/>}</span>
               <span className="apw-plugin-row-copy"><strong>{displayName(group.pluginId)}</strong><small>{category(group.pluginId)} · v{group.active?.version||group.instance?.version||'—'}</small></span>
               <span title={stateText(group)} aria-label={stateText(group)} className={'apw-state-dot '+stateOf(group)}/>

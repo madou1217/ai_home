@@ -4,7 +4,6 @@ import {
   ApiOutlined,
   BookOutlined,
   CodeOutlined,
-  ExperimentOutlined,
   PlusOutlined,
   ReloadOutlined
 } from '@ant-design/icons';
@@ -14,13 +13,12 @@ import InlineNote from '@/components/ui/InlineNote';
 import { SettingSection } from '@/components/ui/SettingSection';
 import SettingStatusTag from '@/components/ui/SettingStatusTag';
 import { toolkitAPI } from '@/services/api';
-import { resolveActiveTransportTarget, subscribeTransportTargetChange, type WebUiTransportTarget } from '@/services/webui-auth-transport';
+import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
 import type {
   NativeResourceKind,
   NativeResourceManagedRecord,
   NativeResourceReport
 } from '@/types';
-import AihPluginPanel from './AihPluginPanel';
 import NativeResourceDetailModal from './NativeResourceDetailModal';
 import NativeResourceGroupCard, {
   nativeActionLabel,
@@ -40,7 +38,7 @@ import {
 } from './native-resource-grouping';
 import type { NativeResourceGroup } from './native-resource-grouping';
 
-type ResourceTab = NativeResourceKind | 'aih';
+type ResourceTab = NativeResourceKind;
 
 const KIND_ICONS: Record<NativeResourceKind, React.ReactNode> = {
   plugin: <CodeOutlined />,
@@ -54,17 +52,17 @@ function activeServerScope() {
 
 export default function NativeResourcesPanel() {
   const scope = useSyncExternalStore(subscribeTransportTargetChange, activeServerScope, activeServerScope);
-  return <NativeResourcesWorkspace key={scope} target={resolveActiveTransportTarget()} />;
+  return <NativeResourcesWorkspace key={scope} />;
 }
 
-function NativeResourcesWorkspace({ target }: { target: WebUiTransportTarget }) {
+function NativeResourcesWorkspace() {
   const [report, setReport] = useState<NativeResourceReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [activeKind, setActiveKind] = useState<ResourceTab>(() => {
     const params = new URLSearchParams(window.location.search);
     const resource = params.get('resource');
-    return resource === 'aih' || resource === 'plugin' || resource === 'skill' || resource === 'mcp' ? resource : 'aih';
+    return resource === 'skill' || resource === 'mcp' ? resource : 'plugin';
   });
   const [busy, setBusy] = useState('');
   const [bulkBusy, setBulkBusy] = useState('');
@@ -106,7 +104,7 @@ function NativeResourcesWorkspace({ target }: { target: WebUiTransportTarget }) 
   }, [groups, detailGroup]);
 
   const visibleGroups = useMemo(
-    () => groups.filter((group) => activeKind !== 'aih' && group.kind === activeKind),
+    () => groups.filter((group) => group.kind === activeKind),
     [groups, activeKind]
   );
 
@@ -169,9 +167,9 @@ function NativeResourcesWorkspace({ target }: { target: WebUiTransportTarget }) 
     <section className="toolkit-page toolkit-domain-panel" aria-labelledby="toolkit-native-resources">
       <ToolkitPanelHeader
         titleId="toolkit-native-resources"
-        title="插件与资源"
-        subtitle="按类型管理原生插件、Skill、MCP 及 AIH 能力插件的安装与启停。"
-        extra={activeKind !== 'aih' ? (
+        title="原生资源"
+        subtitle="管理原生插件、Skill 与 MCP。AIH 能力插件请从独立的插件管理进入。"
+        extra={(
           <Space wrap size={8}>
             <Button icon={<PlusOutlined />} type="primary" onClick={() => setInstallOpen(true)}>
               安装资源
@@ -180,10 +178,10 @@ function NativeResourcesWorkspace({ target }: { target: WebUiTransportTarget }) 
               重新探测
             </Button>
           </Space>
-        ) : null}
+        )}
       />
 
-      {loadError && activeKind !== 'aih' ? (
+      {loadError ? (
         <InlineNote
           tone="error"
           description={loadError}
@@ -204,7 +202,6 @@ function NativeResourcesWorkspace({ target }: { target: WebUiTransportTarget }) 
             window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
           }}
           items={[
-            {key:'aih',label:<span><ExperimentOutlined /> AIH 能力插件</span>,children:<AihPluginPanel target={target}/>},
             ...RESOURCE_KINDS.map((kind) => ({
               key: kind,
               label: (
@@ -273,7 +270,7 @@ function NativeResourcesWorkspace({ target }: { target: WebUiTransportTarget }) 
       <NativeResourceInstallModal
         open={installOpen}
         report={report}
-        initialKind={activeKind === 'aih' ? 'plugin' : activeKind}
+        initialKind={activeKind}
         onClose={() => setInstallOpen(false)}
         onInstalled={(kind) => {
           setActiveKind(kind);

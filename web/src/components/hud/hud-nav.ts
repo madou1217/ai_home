@@ -32,6 +32,7 @@ const NAV_CODES: Record<string, HudNavCode> = {
   '/models': { no: '06', code: 'MODELS', order: 6 },
   '/scheduled-tasks': { no: '07', code: 'SCHEDULE', order: 7 },
   '/toolkit': { no: '08', code: 'TOOLKIT', order: 8 },
+  '/plugins': { no: '08.1', code: 'PLUGINS', order: 8.1 },
   '/clipboard': { no: '09', code: 'LUMEN', order: 9 },
   '/studio': { no: '10', code: 'STUDIO', order: 10 },
   '/studio/image': { no: '10.01', code: 'IMAGE', parentPath: '/studio', order: 10.01 },

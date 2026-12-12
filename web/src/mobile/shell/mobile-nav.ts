@@ -27,6 +27,7 @@ export const MOBILE_MORE_ITEMS: MobileMoreItem[] = [
   { path: '/translation', code: '05', label: 'AI 翻译', desc: 'TRANSLATE' },
   { path: '/models', code: '06', label: '模型目录', desc: 'MODELS' },
   { path: '/toolkit', code: '07', label: '开发工具', desc: 'TOOLKIT' },
+  { path: '/plugins', code: '07.1', label: '插件管理', desc: 'PLUGINS' },
   { path: '/studio/image', code: '08', label: '灵感工坊', desc: 'STUDIO' },
   { path: '/servers', code: '09', label: 'Server 管理', desc: 'SERVER' },
   { path: '/ssh-hosts', code: '09', label: 'SSH 开发机', desc: 'SSH' },

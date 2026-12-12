@@ -48,7 +48,7 @@ export const TOOLKIT_SECTION_ITEMS: Record<ToolkitSection, ToolkitSecondaryItem[
     { id: 'terminals', label: '终端管理', icon: <ToolOutlined /> },
     { id: 'edge-forwarding', label: '入口与转发', icon: <GatewayOutlined /> },
     { id: 'session-runtimes', label: '持久会话', icon: <ToolOutlined /> },
-    { id: 'native-resources', label: '插件与资源', icon: <CodeOutlined /> }
+    { id: 'native-resources', label: '原生资源', icon: <CodeOutlined /> }
   ],
   runtime: [
     { id: 'environment', label: '语言运行时', icon: <CodeOutlined /> },

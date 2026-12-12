@@ -230,7 +230,18 @@ func (p *ControlPreparer) Doctor(ctx context.Context) DoctorReport {
 	report.Revision = doc.revision
 	invocationStats := p.runtime.InvocationStats()
 	reservedWarned := map[string]bool{}
+	// Persisted enablement is intent. Quarantined or failed instances are not
+	// active until their artifact and contribution occur in the live generation.
 	activeArtifacts := map[string]bool{}
+	activeContributions := map[string]bool{}
+	liveDigests := map[string]bool{}
+	if lease := p.runtime.Acquire(); lease != nil {
+		defer lease.Release()
+		liveDigests = lease.Snapshot.ArtifactDigests
+		for _, contribution := range lease.Snapshot.Projection.Contributions {
+			activeContributions[contribution.ID] = true
+		}
+	}
 	for _, instance := range doc.instances {
 		enabled, _ := instance["enabled"].(bool)
 		if !enabled {
@@ -238,7 +249,8 @@ func (p *ControlPreparer) Doctor(ctx context.Context) DoctorReport {
 		}
 		pluginID := stringField(instance, "pluginId")
 		version := stringField(instance, "version")
-		if pluginID != "" && version != "" {
+		record := findInstalledRecord(doc.installedMaps, pluginID, version)
+		if pluginID != "" && version != "" && liveDigests[stringField(record, "digest")] {
 			activeArtifacts[pluginID+"@"+version] = true
 		}
 	}
@@ -317,7 +329,7 @@ func (p *ControlPreparer) Doctor(ctx context.Context) DoctorReport {
 					Capability:       capName,
 					Order:            order,
 					FailurePolicy:    policy,
-					Active:           activeArtifacts[pluginID+"@"+version],
+					Active:           activeArtifacts[pluginID+"@"+version] && activeContributions[contributionID],
 					Reserved:         reserved,
 					Calls:            stat.Calls,
 					Failures:         stat.Failures,

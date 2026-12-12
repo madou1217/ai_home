@@ -111,6 +111,12 @@ func openCodePluginFilePath(hostHome string, env map[string]string, platform str
 
 // DiagnoseProviderHooks 诊断单个 Provider 官方会话 Hook 的安装状态。
 func DiagnoseProviderHooks(ctx context.Context, provider string, cat *providers.Catalog, opts Options) HookDiagnosis {
+	return diagnoseProviderHooks(provider, cat, opts, func(opts Options) CodexFeaturesView {
+		return diagnoseCodexFeatures(ctx, opts)
+	})
+}
+
+func diagnoseProviderHooks(provider string, cat *providers.Catalog, opts Options, features func(Options) CodexFeaturesView) HookDiagnosis {
 	if cat == nil {
 		cat = resolveCatalog(opts)
 	}
@@ -225,7 +231,7 @@ func DiagnoseProviderHooks(ctx context.Context, provider string, cat *providers.
 		var codexFeat *CodexFeaturesView
 		disabled := false
 		if profile.featureFlag {
-			feat := diagnoseCodexFeatures(ctx, opts)
+			feat := features(opts)
 			if feat.Error != "" {
 				return hookReadFailure(profile, targetPath, errors.New(feat.Error))
 			}

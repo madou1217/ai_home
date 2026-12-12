@@ -70,7 +70,13 @@ func (s *appInstallScan) scanHomebrew(plan LifecyclePlan) {
 		return
 	}
 	pkg := filepath.Base(plan.Args[len(plan.Args)-1])
-	for _, prefix := range uniqueStrings([]string{envLookup(s.env, "HOMEBREW_PREFIX"), "/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew"}) {
+	// On macOS /home is an automounter: even a negative lookup under
+	// /home/linuxbrew can block on directory services for every app.
+	prefixes := []string{envLookup(s.env, "HOMEBREW_PREFIX"), "/opt/homebrew", "/usr/local"}
+	if s.platform == platformLinux {
+		prefixes = append(prefixes, "/home/linuxbrew/.linuxbrew")
+	}
+	for _, prefix := range uniqueStrings(prefixes) {
 		if !filepath.IsAbs(prefix) {
 			continue
 		}

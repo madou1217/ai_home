@@ -17,6 +17,18 @@ import (
 )
 
 func diagnoseCodexFeatures(ctx context.Context, opts Options) CodexFeaturesView {
+	view := readCodexFeatures(opts)
+	view.CodexVersion = strings.TrimSpace(opts.CodexVersion)
+	if view.CodexVersion == "" {
+		view.CodexVersion = probeCodexVersion(ctx, opts)
+	}
+	view.FlagName = resolveCodexHooksFlagName(view.CodexVersion)
+	return view
+}
+
+// The inventory only shows the actual enabled state. Choosing which flag to
+// write requires the CLI version, but reading both supported keys does not.
+func readCodexFeatures(opts Options) CodexFeaturesView {
 	home := ResolveHostHome(opts)
 	cfgPath := joinPlatformPath(resolvePlatform(opts), home, providerroot.ConfigDir("codex"), "config.toml")
 	var raw []byte
@@ -29,18 +41,7 @@ func diagnoseCodexFeatures(ctx context.Context, opts Options) CodexFeaturesView 
 			readErr = errors.New("hook_codex_config_invalid")
 		}
 	}
-	ver := strings.TrimSpace(opts.CodexVersion)
-	if ver == "" {
-		ver = probeCodexVersion(ctx, opts)
-	}
-	flagName := resolveCodexHooksFlagName(ver)
-
-	view := CodexFeaturesView{
-		Path:         cfgPath,
-		FlagName:     flagName,
-		CodexVersion: ver,
-		Enabled:      true,
-	}
+	view := CodexFeaturesView{Path: cfgPath, Enabled: true}
 	if readErr != nil {
 		view.Error = readErr.Error()
 		view.Enabled = false

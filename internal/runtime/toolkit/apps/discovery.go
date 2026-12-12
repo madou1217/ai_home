@@ -883,6 +883,9 @@ func (m *Manager) inventoryCacheKey(opts Options) string {
 }
 
 func (m *Manager) buildManagedApps(ctx context.Context, opts Options) ListResult {
+	// This read only projects package identities and available actions. Never
+	// run mirror discovery to populate flags for a plan we won't execute.
+	opts.NPMRegistry = nil
 	opts.installSourceScans = make(map[string][]AppInstallation)
 	opts.winInstallFacts = &windowsInstallFacts{}
 	opts.installManagers = make(map[string]bool)
@@ -955,7 +958,7 @@ func (m *Manager) buildManagedApps(ctx context.Context, opts Options) ListResult
 			}
 		}
 
-		cliPath := ResolveProviderCLIPath(providerID, opts)
+		var cliPath string
 		availabilityError := ""
 		installAvailable := isCLIInstallSupported(providerID)
 		if providerID == "codex" {
@@ -966,6 +969,8 @@ func (m *Manager) buildManagedApps(ctx context.Context, opts Options) ListResult
 				var typed *providercli.CodexBinaryError
 				installAvailable = errors.As(resolveErr, &typed) && (typed.Code == providercli.CodeCodexOfficialCLIMissing || typed.Code == providercli.CodeCodexManagedRuntimeInvalid)
 			}
+		} else {
+			cliPath = ResolveProviderCLIPath(providerID, opts)
 		}
 		installed := cliPath != ""
 		ver := ""
@@ -977,7 +982,7 @@ func (m *Manager) buildManagedApps(ctx context.Context, opts Options) ListResult
 			cfgPath = GetProviderConfigPath(providerID, cat, opts)
 		}
 		cfgExists := cfgPath != "" && pathExists(cfgPath)
-		hookDiag := DiagnoseProviderHooks(ctx, providerID, cat, opts)
+		hookDiag := diagnoseProviderHooks(providerID, cat, opts, readCodexFeatures)
 
 		categories := []string{"ALL", "CLI Code"}
 		if standalone != nil {

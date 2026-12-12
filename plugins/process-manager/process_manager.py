@@ -7,7 +7,7 @@ This file has two run modes:
   process plugin host (prepare / activate / invoke / status / ping / dispose).
 * CLI arguments, or an interactive terminal: render a process tree directly.
 
-The plugin only observes. It does not stop or signal any process.
+Read actions only observe. Stopping a process requires explicit confirmation.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from datetime import datetime
 
 PLUGIN_ID = "aih.process-manager"
 CONTRIBUTION_ID = "aih.process-manager.command"
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 
 DEFAULT_SAMPLE_MS = 300
 DEFAULT_MAX_DEPTH = 24
@@ -36,10 +36,13 @@ DEFAULT_ORPHAN_LIMIT = 8
 
 PROCESS_LINE = re.compile(r"^\s*(\d+)\s+(\d+)\s+([0-9.]+)\s+(\d+)\s+(\S+)\s+(.*)$")
 CPU_TIME_LINE = re.compile(r"^\s*(\d+)\s+(.+)$")
+# Process listings can contain quoted arguments, or even a truncated quote.
+SECRET_VALUE = r'''(?:"(?:[^"\\]|\\.)*(?:"|$)|'(?:[^'\\]|\\.)*(?:'|$)|\S+)'''
 SECRET_FLAG = re.compile(
-    r"(?i)((?:--?|/)(?:api[-_]?key|token|secret|password|passwd|authorization|management[-_]?key)(?:=|\s+))([^\s\"']+)"
+    r"(?i)((?:--?|/)(?:api[-_]?key|token|secret|password|passwd|authorization|management[-_]?key)(?:\s*=\s*|\s+))"
+    r"(?:(?:bearer|basic)\s+)?" + SECRET_VALUE
 )
-BEARER_TOKEN = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+")
+BEARER_TOKEN = re.compile(r"(?i)\bBearer\s+" + SECRET_VALUE)
 TOKEN_SHAPE = re.compile(r"\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abp]-[A-Za-z0-9-]{10,})\b")
 QUERY_TOKEN = re.compile(r"(?i)\b(access_token|refresh_token|id_token)=([^&\s]+)")
 
@@ -265,10 +268,12 @@ def executable_name(command: str) -> str:
         end = text.find('"', 1)
         if end > 0:
             return os.path.basename(text[1:end])
-    app_path = re.search(r"(.+?\.app/Contents/MacOS/[^\s]+)", text)
+    # Only the basename after the bundle marker matters. Searching for a
+    # variable-length prefix retries every suffix of long non-bundle argv.
+    app_path = re.search(r".\.app/Contents/MacOS/(\S+)", text)
     if app_path:
         return os.path.basename(app_path.group(1))
-    token = text.split()[0]
+    token = text.split(None, 1)[0]
     return os.path.basename(token)
 
 
@@ -336,13 +341,7 @@ def role_of(process: dict) -> str:
 
 
 def redact(command: str) -> str:
-    def flag_replacement(match: re.Match) -> str:
-        prefix, value = match.group(1), match.group(2)
-        if re.fullmatch(r"[A-Z][A-Z0-9_]*", value or ""):
-            return match.group(0)
-        return prefix + "***"
-
-    text = SECRET_FLAG.sub(flag_replacement, command)
+    text = SECRET_FLAG.sub(r"\1***", command)
     text = BEARER_TOKEN.sub("Bearer ***", text)
     text = QUERY_TOKEN.sub(lambda m: m.group(1) + "=***", text)
     text = TOKEN_SHAPE.sub("***", text)
@@ -380,7 +379,6 @@ def build_model(processes: list[dict], exclude_pids=None) -> tuple[dict, list[di
         process["elapsedSeconds"] = parse_elapsed(process["etime"])
         process["role"] = role_of(process)
         process["aih"] = is_aih_process(process)
-        process["command"] = short_command(process["args"])
         process["children"] = []
         by_pid[process["pid"]] = process
     for process in by_pid.values():
@@ -424,7 +422,7 @@ def flatten_tree(roots: list[dict], max_depth: int, max_nodes: int) -> tuple[lis
             "rss": human_bytes(node["rssBytes"]),
             "etime": node["etime"],
             "elapsedSeconds": node["elapsedSeconds"],
-            "command": node["command"],
+            "command": short_command(node["args"]),
             "aih": node["aih"],
             "children": [],
         }
@@ -468,7 +466,7 @@ def collect_orphans(processes: list[dict], reachable: set[int], limit: int) -> l
             {
                 "pid": process["pid"],
                 "ppid": process["ppid"],
-                "role": role_of(process),
+                "role": process.get("role") or role_of(process),
                 "cpu": round(float(process.get("cpuNow", process["pcpu"])), 1),
                 "rssBytes": int(process["rssKb"]) * 1024,
                 "rss": human_bytes(int(process["rssKb"]) * 1024),
@@ -482,7 +480,7 @@ def collect_orphans(processes: list[dict], reachable: set[int], limit: int) -> l
 
 def is_node_like(process: dict) -> bool:
     command = process["args"]
-    role = role_of(process)
+    role = process.get("role") or role_of(process)
     if role in ("codex", "opencode"):
         return True
     if "node" in role:
@@ -529,7 +527,7 @@ def build_summary(processes: list[dict], rows: list[dict], roots: list[dict], or
         },
         "largestNonAihNode": None if largest_non_aih_node is None else {
             "pid": largest_non_aih_node["pid"],
-            "role": role_of(largest_non_aih_node),
+            "role": largest_non_aih_node.get("role") or role_of(largest_non_aih_node),
             "rss": human_bytes(int(largest_non_aih_node["rssKb"]) * 1024),
             "etime": largest_non_aih_node["etime"],
             "command": short_command(largest_non_aih_node["args"], 140),
@@ -578,7 +576,7 @@ def describe() -> dict:
         "pluginId": PLUGIN_ID,
         "version": VERSION,
         "actions": [
-            {"id": "tree", "label": "进程树", "params": ["includeOrphans", "sampleMs", "maxDepth", "maxNodes"]},
+            {"id": "tree", "label": "进程树", "params": ["includeOrphans", "sampleMs", "maxDepth", "maxNodes", "compact"]},
             {"id": "list", "label": "扁平列表", "params": ["includeOrphans", "sampleMs"]},
             {"id": "orphans", "label": "未归属候选", "params": ["orphanLimit"]},
             {"id": "inspect", "label": "单进程详情", "params": ["pid"]},
@@ -632,7 +630,7 @@ def execute_stop(options: dict) -> dict:
     }
 
 
-def execute(action: str, options: dict | None = None) -> dict:
+def execute(action: str, options: dict | None = None, *, summary_only: bool = False) -> dict:
     options = options or {}
     action = str(action or "tree").strip().lower()
     if action not in ACTIONS:
@@ -663,16 +661,19 @@ def execute(action: str, options: dict | None = None) -> dict:
         orphan_limit = clamp_int(options.get("orphanLimit", DEFAULT_ORPHAN_LIMIT), 0, 100, DEFAULT_ORPHAN_LIMIT)
         orphans = collect_orphans(processes, reachable, orphan_limit)
         summary = build_summary(processes, rows, roots, orphans, dropped)
+        generated_at = datetime.now().astimezone().isoformat(timespec="seconds")
+        if summary_only:
+            # app.instances needs counts, never actionable nodes or tmux state.
+            return {"ok": True, "summary": summary, "generatedAt": generated_at}
         result = {
             "schemaVersion": 1,
             "ok": True,
             "action": action,
             "pluginId": PLUGIN_ID,
             "version": VERSION,
-            "generatedAt": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "generatedAt": generated_at,
             "platform": platform.system(),
             "host": socket.gethostname(),
-            "durationMs": int((time.time() - started) * 1000),
             "summary": summary,
             "roots": root_rows,
             "rows": rows,
@@ -683,18 +684,16 @@ def execute(action: str, options: dict | None = None) -> dict:
             result["warnings"].append(f"进程树已截断，省略 {dropped} 个后代")
         protected = compute_protected(result, processes)
 
-        def annotate_nodes(nodes: list[dict]) -> None:
-            for node in nodes:
-                reason = protected.get(node["pid"], "")
-                node["protected"] = reason
-                node["canStop"] = bool(node["pid"] > 1 and not reason)
-                annotate_nodes(node.get("children") or [])
-
-        annotate_nodes(result["roots"])
-        for row in result["rows"]:
+        # flatten_tree keeps the same node objects in rows and roots.
+        for row in rows:
             reason = protected.get(row["pid"], "")
             row["protected"] = reason
             row["canStop"] = bool(row["pid"] > 1 and not reason)
+        result["durationMs"] = int((time.time() - started) * 1000)
+        if action == "tree" and options.get("compact") is True:
+            # Each flat row would serialize its entire subtree again.
+            del result["rows"]
+            return result
         include_orphans = truthy(options.get("includeOrphans"), True)
         if action == "list":
             result["text"] = render_list(result)
@@ -728,7 +727,7 @@ def execute(action: str, options: dict | None = None) -> dict:
                 "etime": process["etime"],
                 "elapsedSeconds": process["elapsedSeconds"],
                 "aih": process["aih"],
-                "command": process["command"],
+                "command": short_command(process["args"]),
             }
             result["ancestry"] = ancestry_of(process, by_pid)
             result["children"] = [
@@ -1082,8 +1081,8 @@ def stop_process_tree(pid: int, result: dict, processes: list[dict]) -> tuple[bo
 def instances_list(options: dict | None = None) -> dict:
     """app.instances list: one summary row that points at the command tree."""
     options = options or {}
-    sample_ms = clamp_int(options.get("sampleMs", 300), 0, 2000, 300)
-    result = execute("tree", {"sampleMs": sample_ms, "includeOrphans": True, "maxNodes": 512, "maxDepth": 64})
+    sample_ms = clamp_int(options.get("sampleMs"), 0, 2000, 0)
+    result = execute("tree", {"sampleMs": sample_ms, "maxNodes": 512, "maxDepth": 64}, summary_only=True)
     if not result.get("ok"):
         return {"instances": [], "actions": [], "warnings": [result.get("message", "进程扫描失败")]}
     summary = result["summary"]
@@ -1248,6 +1247,9 @@ def rpc_loop() -> None:
                 else:
                     options = dict(CONFIG.get("configuration") or {})
                     options.update(value)
+                    # RPC is a snapshot by default. Keep explicit interval
+                    # sampling and the standalone CLI's existing default.
+                    options.setdefault("sampleMs", 0)
                     result = execute(options.get("action", "tree"), options)
                     respond(request_id, result)
             elif method == "status":

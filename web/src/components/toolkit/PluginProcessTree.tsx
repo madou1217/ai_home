@@ -171,9 +171,14 @@ export default function PluginProcessTree({ contributionId, summary }: Props) {
     try {
       const result = await toolkitAPI.invokeAihPlugin({
         contributionId: effectiveContributionId,
-        value: { action: 'tree', sampleMs: 0 },
+        value: {
+          action: 'tree',
+          sampleMs: 0,
+          ...(effectiveContributionId === 'aih.process-manager.command' ? { compact: true } : {})
+        },
         timeoutMs: 120000
       }, target);
+      if (!isCurrent()) return;
       const value = result.value as ProcessTreeValue | undefined;
       if (!result.ok || !value || value.ok === false) {
         throw new Error(value?.message || result.message || '进程树读取失败');
@@ -188,9 +193,9 @@ export default function PluginProcessTree({ contributionId, summary }: Props) {
       if (!isCurrent()) return;
       setError(reason instanceof Error ? reason.message : '进程树读取失败');
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  }, [effectiveContributionId]);
+  }, [effectiveContributionId, isCurrent, target]);
 
   useEffect(() => {
     void load();
@@ -291,7 +296,7 @@ export default function PluginProcessTree({ contributionId, summary }: Props) {
           <span>{rootCount} 个根 · {orphanCount} 个未归属</span>
         </div>
         <div className="plugin-tree-summary">
-          <span><b>{total}</b> 进程</span>
+          <span><b>{total}</b> 个进程（含子进程）</span>
           <span><b>{nodeCount}</b> node/codex</span>
           <span>CPU <b>{cpu}</b></span>
           <span>RSS <b>{rss}</b></span>

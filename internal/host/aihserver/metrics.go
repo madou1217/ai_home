@@ -1,10 +1,12 @@
 package aihserver
 
 import (
+	"io"
 	"maps"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/transport/http/managementmetricsapi"
@@ -62,21 +64,55 @@ func (recorder *metricsRecorder) route(request *http.Request) (string, string) {
 
 func (recorder *metricsRecorder) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		writer := &metricsResponseWriter{ResponseWriter: response, status: http.StatusOK}
-		started := time.Now()
+		writer := &metricsResponseWriter{ResponseWriter: response, status: http.StatusOK, started: time.Now()}
+		var body *timedRequestBody
+		if request.Body != nil && request.Body != http.NoBody && request.Header.Get("Upgrade") == "" {
+			body = &timedRequestBody{ReadCloser: request.Body}
+			request.Body = body
+		}
 		next.ServeHTTP(writer, request)
-		elapsed := time.Since(started)
+		elapsed := time.Since(writer.started)
 		stream := strings.HasPrefix(writer.Header().Get("Content-Type"), "text/event-stream") || writer.status == http.StatusSwitchingProtocols ||
 			(request.Header.Get("Upgrade") != "" && !writer.wrote)
 		path, route := recorder.route(request)
-		recorder.observe(path, route, writer.status, elapsed, stream)
+		var slow *managementmetricsapi.SlowResponse
+		if !stream && elapsed > managementmetricsapi.ResponseBudgetMS*time.Millisecond {
+			firstWrite := writer.firstWrite
+			if !writer.wrote {
+				firstWrite = elapsed // implicit 200 on handler return
+			}
+			slow = &managementmetricsapi.SlowResponse{ElapsedMS: ceilMS(elapsed), FirstWriteMS: ceilMS(firstWrite), Status: writer.status}
+			if body != nil {
+				slow.BodyReadMS = ceilMS(time.Duration(body.readNS.Load()))
+			}
+		}
+		recorder.observe(path, route, writer.status, elapsed, stream, slow)
 	})
+}
+
+func ceilMS(d time.Duration) int64 { return (d + time.Millisecond - 1).Milliseconds() }
+
+// A reverse proxy can still be finishing a body read after an early response.
+// Keep the counter independent from the response writer and never buffer,
+// drain, close or otherwise take ownership of the caller's body.
+type timedRequestBody struct {
+	io.ReadCloser
+	readNS atomic.Int64
+}
+
+func (b *timedRequestBody) Read(p []byte) (int, error) {
+	start := time.Now()
+	n, err := b.ReadCloser.Read(p)
+	b.readNS.Add(int64(time.Since(start)))
+	return n, err
 }
 
 type metricsResponseWriter struct {
 	http.ResponseWriter
-	status int
-	wrote  bool
+	status     int
+	wrote      bool
+	started    time.Time
+	firstWrite time.Duration
 }
 
 // Unwrap preserves the underlying writer's upgrade and deadline capabilities
@@ -85,15 +121,20 @@ func (writer *metricsResponseWriter) Unwrap() http.ResponseWriter {
 	return writer.ResponseWriter
 }
 
-func (writer *metricsResponseWriter) WriteHeader(status int) {
+func (writer *metricsResponseWriter) markWrite(status int) {
 	if !writer.wrote && (status >= 200 || status == http.StatusSwitchingProtocols) {
+		writer.firstWrite = time.Since(writer.started)
 		writer.wrote = true
 		writer.status = status
 	}
+}
+
+func (writer *metricsResponseWriter) WriteHeader(status int) {
+	writer.markWrite(status)
 	writer.ResponseWriter.WriteHeader(status)
 }
 func (writer *metricsResponseWriter) Write(payload []byte) (int, error) {
-	writer.wrote = true
+	writer.markWrite(http.StatusOK)
 	return writer.ResponseWriter.Write(payload)
 }
 
@@ -102,13 +143,13 @@ func (writer *metricsResponseWriter) Write(payload []byte) (int, error) {
 // 断言失败就返回 500 streaming_unavailable；表现为 codex chat harness 的
 // /v1/responses 全部 500，codex 再报「high demand」。
 func (writer *metricsResponseWriter) Flush() {
-	writer.wrote = true
+	writer.markWrite(http.StatusOK)
 	if flusher, ok := writer.ResponseWriter.(http.Flusher); ok {
 		flusher.Flush()
 	}
 }
 
-func (recorder *metricsRecorder) observe(path, route string, status int, elapsed time.Duration, stream bool) {
+func (recorder *metricsRecorder) observe(path, route string, status int, elapsed time.Duration, stream bool, slow *managementmetricsapi.SlowResponse) {
 	recorder.mu.Lock()
 	defer recorder.mu.Unlock()
 	recorder.totalRequests++
@@ -124,10 +165,15 @@ func (recorder *metricsRecorder) observe(path, route string, status int, elapsed
 		stats.Streams++
 	} else {
 		stats.Count++
-		stats.MaxMS = max(stats.MaxMS, (elapsed + time.Millisecond - 1).Milliseconds())
-		if elapsed > managementmetricsapi.ResponseBudgetMS*time.Millisecond {
+		stats.MaxMS = max(stats.MaxMS, ceilMS(elapsed))
+		if slow != nil {
 			stats.OverBudget++
 			stats.LastSlowAtMS = time.Now().UnixMilli()
+			// Samples are immutable after publication, including across snapshots.
+			stats.LastSlow = slow
+			if stats.Slowest == nil || slow.ElapsedMS > stats.Slowest.ElapsedMS {
+				stats.Slowest = slow
+			}
 		}
 		if status == http.StatusAccepted {
 			stats.Accepted++

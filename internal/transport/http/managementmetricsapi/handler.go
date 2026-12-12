@@ -10,16 +10,29 @@ import (
 const Path = "/v1/management/metrics"
 const ResponseBudgetMS = 300
 
+// SlowResponse describes one actual over-budget exchange. BodyReadMS is
+// cumulative time inside incoming Body.Read, not time decoding the bytes.
+// FirstWriteMS is when the handler began its response, not client TTFB.
+// Reads and writes can overlap. Do not sum these values or retain payloads.
+type SlowResponse struct {
+	ElapsedMS    int64 `json:"elapsed_ms"`
+	BodyReadMS   int64 `json:"body_read_ms"`
+	FirstWriteMS int64 `json:"first_write_ms"`
+	Status       int   `json:"status"`
+}
+
 // RouteLatency covers completed, non-streaming requests since process start.
 // Accepted work is counted separately: 202 is not a finished operation.
 type RouteLatency struct {
-	Count        uint64 `json:"count"`
-	MaxMS        int64  `json:"max_ms"`
-	OverBudget   uint64 `json:"over_budget"`
-	LastSlowAtMS int64  `json:"last_slow_at_ms,omitempty"`
-	Accepted     uint64 `json:"accepted,omitempty"`
-	Failures     uint64 `json:"failures,omitempty"`
-	Streams      uint64 `json:"streams,omitempty"`
+	Count        uint64        `json:"count"`
+	MaxMS        int64         `json:"max_ms"`
+	OverBudget   uint64        `json:"over_budget"`
+	LastSlowAtMS int64         `json:"last_slow_at_ms,omitempty"`
+	LastSlow     *SlowResponse `json:"last_slow,omitempty"`
+	Slowest      *SlowResponse `json:"slowest,omitempty"`
+	Accepted     uint64        `json:"accepted,omitempty"`
+	Failures     uint64        `json:"failures,omitempty"`
+	Streams      uint64        `json:"streams,omitempty"`
 }
 
 type Authorizer interface{ Authorized(*http.Request) bool }

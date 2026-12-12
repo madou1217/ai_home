@@ -16,10 +16,14 @@ const connectorLimit = 4
 
 // ConnectorOperations belongs to one host, and is joined before plugin shutdown.
 type ConnectorOperations struct {
-	jobs asyncop.Group[pluginhost.NetworkConnectorOperationResult]
+	jobs      asyncop.Group[pluginhost.NetworkConnectorOperationResult]
+	inventory connectorInventory
 }
 
-func (o *ConnectorOperations) Close() { o.jobs.Close() }
+func (o *ConnectorOperations) Close() {
+	o.inventory.close()
+	o.jobs.Close()
+}
 
 type networkConnectorOperationRequest struct {
 	Action    string `json:"action"`
@@ -67,6 +71,9 @@ func (h *Handler) handleNetworkConnector(response http.ResponseWriter, request *
 		return
 	}
 	run := func(ctx context.Context) (pluginhost.NetworkConnectorOperationResult, error) {
+		if ops != nil {
+			defer ops.inventory.invalidate()
+		}
 		return h.hostService.OperateNetworkConnectorWithConfirmation(ctx, connectorID, body.Action, body.Input, body.Confirmed)
 	}
 	var result pluginhost.NetworkConnectorOperationResult
@@ -108,6 +115,7 @@ func (o *ConnectorOperations) submit(w http.ResponseWriter, r *http.Request, hos
 	// The domain owns the individual RPC deadlines, including installation
 	// (10 min). Also bound total work, including descriptor discovery.
 	job, err := o.jobs.StartScoped(id, 11*time.Minute, connectorLimit, func(ctx context.Context) (pluginhost.NetworkConnectorOperationResult, error) {
+		defer o.inventory.invalidate()
 		result, err := host.OperateNetworkConnectorWithConfirmation(ctx, id, action, nil, confirmed)
 		if err != nil {
 			// Never keep raw plugin errors, diagnostics or RPC payloads.

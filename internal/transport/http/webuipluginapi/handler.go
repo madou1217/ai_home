@@ -216,22 +216,6 @@ func (h *Handler) handleInvoke(response http.ResponseWriter, request *http.Reque
 	})
 }
 
-func (h *Handler) handleNetworkConnectors(response http.ResponseWriter, request *http.Request) {
-	if !requireMethod(response, request, http.MethodGet) {
-		return
-	}
-	if h.hostService == nil {
-		writePluginErrorJSON(response, http.StatusServiceUnavailable, "plugin_runtime_unavailable", "Go 插件宿主未装配")
-		return
-	}
-	connectors, err := h.hostService.ListNetworkConnectorsFor(request.Context(), request.URL.Query()["contributionId"])
-	if err != nil {
-		writeNetworkConnectorDomainError(response, err)
-		return
-	}
-	writeJSON(response, http.StatusOK, map[string]any{"ok": true, "connectors": connectors})
-}
-
 type pricingRefreshRequest struct {
 	SourceID        string                               `json:"sourceId"`
 	TimeoutMs       int                                  `json:"timeoutMs"`
@@ -526,6 +510,8 @@ func writeNetworkConnectorDomainError(response http.ResponseWriter, err error) {
 	switch code {
 	case "plugin_runtime_unavailable", "plugin_runtime_inactive", "plugin_contribution_unavailable":
 		status = http.StatusServiceUnavailable
+	case "network_connector_busy":
+		status = http.StatusTooManyRequests
 	case "network_connector_unknown":
 		status = http.StatusNotFound
 	case "network_connector_confirmation_required":
@@ -538,6 +524,7 @@ func writeNetworkConnectorDomainError(response http.ResponseWriter, err error) {
 		"plugin_runtime_inactive":                 "当前没有已发布的插件代次",
 		"plugin_contribution_unavailable":         "插件连接器不可用",
 		"network_connector_unknown":               "未知网络连接器",
+		"network_connector_busy":                  "连接器探测繁忙，请稍后刷新",
 		"network_connector_confirmation_required": "该操作需要明确确认",
 		"network_connector_operation_unsupported": "连接器未声明该操作",
 		"network_connector_operation_required":    "连接器操作参数不完整",

@@ -22,6 +22,7 @@ var (
 type Group[T any] struct {
 	mu      sync.Mutex
 	closed  bool
+	scopes  map[string]context.CancelFunc
 	running int
 	jobs    map[string]*Job[T]
 	wg      sync.WaitGroup
@@ -29,6 +30,7 @@ type Group[T any] struct {
 
 type Job[T any] struct {
 	id      string
+	scope   string
 	shared  bool
 	cancel  context.CancelFunc
 	ready   chan struct{}
@@ -42,16 +44,69 @@ func (j *Job[T]) ID() string { return j.id }
 // StartShared is for parameterless operations where concurrent callers want
 // the same observation. Never reuse a completed job to answer a new POST.
 func (g *Group[T]) StartShared(timeout time.Duration, run func(context.Context) (T, error)) (*Job[T], error) {
-	return g.start(timeout, 1, true, run)
+	return g.start("", timeout, 1, true, run)
 }
 
 // Start runs one independent operation per submission. Credential-bearing
 // probes must never join an in-flight request, even for the same endpoint.
 func (g *Group[T]) Start(timeout time.Duration, limit int, run func(context.Context) (T, error)) (*Job[T], error) {
-	return g.start(timeout, limit, false, run)
+	return g.start("", timeout, limit, false, run)
 }
 
-func (g *Group[T]) start(timeout time.Duration, limit int, shared bool, run func(context.Context) (T, error)) (*Job[T], error) {
+// StartScoped binds a command to its resource. Reject, rather than join or
+// queue, another command for that resource while the first is still running.
+func (g *Group[T]) StartScoped(scope string, timeout time.Duration, limit int, run func(context.Context) (T, error)) (*Job[T], error) {
+	if scope == "" {
+		return nil, ErrExpired
+	}
+	return g.start(scope, timeout, limit, false, run)
+}
+
+// RunScoped shares admission and shutdown with deferred commands, but the
+// caller still owns cancellation and the result is never stored for polling.
+func (g *Group[T]) RunScoped(ctx context.Context, scope string, limit int, run func(context.Context) (T, error)) (value T, err error) {
+	if scope == "" {
+		return value, ErrExpired
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	g.mu.Lock()
+	err = g.admit(scope, limit, cancel)
+	g.mu.Unlock()
+	if err != nil {
+		return value, err
+	}
+	defer g.wg.Done()
+	defer func() {
+		g.mu.Lock()
+		delete(g.scopes, scope)
+		g.running--
+		g.mu.Unlock()
+	}()
+	return run(ctx)
+}
+
+// Caller holds g.mu. An active scope is released only after the worker exits,
+// even if its receipt was invalidated in the meantime.
+func (g *Group[T]) admit(scope string, limit int, cancel context.CancelFunc) error {
+	if g.closed {
+		return ErrExpired
+	}
+	if g.running >= limit || g.scopes[scope] != nil {
+		return ErrBusy
+	}
+	if scope != "" {
+		if g.scopes == nil {
+			g.scopes = make(map[string]context.CancelFunc)
+		}
+		g.scopes[scope] = cancel
+	}
+	g.running++
+	g.wg.Add(1)
+	return nil
+}
+
+func (g *Group[T]) start(scope string, timeout time.Duration, limit int, shared bool, run func(context.Context) (T, error)) (*Job[T], error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.closed {
@@ -67,16 +122,18 @@ func (g *Group[T]) start(timeout time.Duration, limit int, shared bool, run func
 			}
 		}
 	}
-	if g.running >= limit || len(g.jobs) >= 32 {
+	if len(g.jobs) >= 32 {
 		return nil, ErrBusy
 	}
 	var token [16]byte
 	rand.Read(token[:])
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	j := &Job[T]{shared: shared, id: hex.EncodeToString(token[:]), cancel: cancel, ready: make(chan struct{})}
+	if err := g.admit(scope, limit, cancel); err != nil {
+		cancel()
+		return nil, err
+	}
+	j := &Job[T]{scope: scope, shared: shared, id: hex.EncodeToString(token[:]), cancel: cancel, ready: make(chan struct{})}
 	g.jobs[j.id] = j
-	g.running++
-	g.wg.Add(1)
 	go func() {
 		defer g.wg.Done()
 		defer cancel()
@@ -89,6 +146,7 @@ func (g *Group[T]) start(timeout time.Duration, limit int, shared bool, run func
 			}
 			g.mu.Lock()
 			defer g.mu.Unlock()
+			delete(g.scopes, scope)
 			g.running--
 			j.expires = time.Now().Add(30 * time.Second)
 			close(j.ready)
@@ -107,9 +165,17 @@ func (g *Group[T]) start(timeout time.Duration, limit int, shared bool, run func
 }
 
 func (g *Group[T]) Lookup(id string) *Job[T] {
+	return g.LookupScoped("", id)
+}
+
+func (g *Group[T]) LookupScoped(scope, id string) *Job[T] {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.jobs[id]
+	job := g.jobs[id]
+	if job == nil || job.scope != scope {
+		return nil
+	}
+	return job
 }
 
 // A canceled wait is not cancellation of an already accepted operation.
@@ -145,6 +211,9 @@ func (g *Group[T]) Clear() {
 	defer g.mu.Unlock()
 	for _, j := range g.jobs {
 		j.cancel()
+	}
+	for _, cancel := range g.scopes {
+		cancel()
 	}
 	clear(g.jobs)
 }

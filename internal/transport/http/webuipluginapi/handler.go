@@ -50,18 +50,20 @@ type Authorizer interface {
 
 // Dependencies 汇总 webuipluginapi 处理器依赖。
 type Dependencies struct {
-	Authorizer       Authorizer
-	HostService      *pluginhost.Service
-	PricingService   *pricingcatalog.Service
-	AccountRegistrar pluginhost.AccountProjectionRegistrar
+	ConnectorOperations *ConnectorOperations
+	Authorizer          Authorizer
+	HostService         *pluginhost.Service
+	PricingService      *pricingcatalog.Service
+	AccountRegistrar    pluginhost.AccountProjectionRegistrar
 }
 
 // Handler 提供插件诊断、调用、报价与账号来源等管理接口。
 type Handler struct {
-	authorizer       Authorizer
-	hostService      *pluginhost.Service
-	pricingService   *pricingcatalog.Service
-	accountRegistrar pluginhost.AccountProjectionRegistrar
+	connectorOperations *ConnectorOperations
+	authorizer          Authorizer
+	hostService         *pluginhost.Service
+	pricingService      *pricingcatalog.Service
+	accountRegistrar    pluginhost.AccountProjectionRegistrar
 }
 
 // NewHandler 创建失败关闭的插件管理处理器。
@@ -74,10 +76,11 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		pricingSvc = dependencies.HostService.PricingService()
 	}
 	return &Handler{
-		authorizer:       dependencies.Authorizer,
-		hostService:      dependencies.HostService,
-		pricingService:   pricingSvc,
-		accountRegistrar: dependencies.AccountRegistrar,
+		connectorOperations: dependencies.ConnectorOperations,
+		authorizer:          dependencies.Authorizer,
+		hostService:         dependencies.HostService,
+		pricingService:      pricingSvc,
+		accountRegistrar:    dependencies.AccountRegistrar,
 	}, nil
 }
 
@@ -227,38 +230,6 @@ func (h *Handler) handleNetworkConnectors(response http.ResponseWriter, request 
 		return
 	}
 	writeJSON(response, http.StatusOK, map[string]any{"ok": true, "connectors": connectors})
-}
-
-type networkConnectorOperationRequest struct {
-	Action    string `json:"action"`
-	Input     any    `json:"input"`
-	Confirmed bool   `json:"confirmed"`
-}
-
-func (h *Handler) handleNetworkConnector(response http.ResponseWriter, request *http.Request) {
-	if !requireMethod(response, request, http.MethodPost) {
-		return
-	}
-	if h.hostService == nil {
-		writePluginErrorJSON(response, http.StatusServiceUnavailable, "plugin_runtime_unavailable", "Go 插件宿主未装配")
-		return
-	}
-	connectorID := strings.TrimSpace(request.PathValue("connectorId"))
-	if connectorID == "" {
-		writePluginErrorJSON(response, http.StatusBadRequest, "network_connector_required", "缺少 connectorId")
-		return
-	}
-	var body networkConnectorOperationRequest
-	if err := decodeOptionalJSONBody(response, request, &body, smallBodyBytes); err != nil {
-		writeDecodeError(response, err)
-		return
-	}
-	result, err := h.hostService.OperateNetworkConnectorWithConfirmation(request.Context(), connectorID, body.Action, body.Input, body.Confirmed)
-	if err != nil {
-		writeNetworkConnectorDomainError(response, err)
-		return
-	}
-	writeJSON(response, http.StatusOK, result)
 }
 
 type pricingRefreshRequest struct {

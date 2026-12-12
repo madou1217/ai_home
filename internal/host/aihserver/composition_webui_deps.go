@@ -133,6 +133,7 @@ func newWebUIDependencies(inputs webuiDependenciesInputs) webuiRouteDependencies
 			ProxyPool:             inputs.host.ProxyPool,
 			ProxyRuntime:          inputs.proxyRuntime,
 			SSHProbes:             &webuisshprobeapi.Operations{},
+			ConnectorOperations:   inputs.pluginBundle.ConnectorOperations,
 			SSHProxies:            inputs.sshProxies,
 			ReverseTunnels:        inputs.reverseTunnels,
 		},

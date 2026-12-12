@@ -32,10 +32,11 @@ func buildWebUIPluginRoutesWithHostService(
 	}
 
 	handler, err := webuipluginapi.NewHandler(webuipluginapi.Dependencies{
-		Authorizer:       dependencies.Authorizer,
-		HostService:      hostService,
-		PricingService:   dependencies.PricingService,
-		AccountRegistrar: newPluginAccountRegistrar(dependencies),
+		Authorizer:          dependencies.Authorizer,
+		HostService:         hostService,
+		ConnectorOperations: dependencies.ConnectorOperations,
+		PricingService:      dependencies.PricingService,
+		AccountRegistrar:    newPluginAccountRegistrar(dependencies),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("创建插件管理接口失败: %w", err)
@@ -56,7 +57,7 @@ func buildWebUIPluginRoutesWithHostService(
 		return nil, fmt.Errorf("创建插件运行态接口失败: %w", err)
 	}
 
-	return []webuiRoute{
+	routes := []webuiRoute{
 		{Pattern: "GET " + webuipluginapi.DoctorPath, Handler: handler},
 		{Pattern: "POST " + webuipluginapi.InvokePath, Handler: handler},
 		{Pattern: "POST " + webuipluginapi.PricingRefreshPath, Handler: handler},
@@ -79,7 +80,11 @@ func buildWebUIPluginRoutesWithHostService(
 		// 旧 Node 公开插件入口：浏览器仍会请求 /v0/plugins/doctor，
 		// 与 /v1/management/webui/plugins/doctor 是同一处理器，只做路径重写。
 		{Pattern: "GET /v0/plugins/doctor", Handler: webuipublicalias.RewritePath(webuipluginapi.DoctorPath, handler), SkipPublicAlias: true},
-	}, nil
+	}
+	if dependencies.ConnectorOperations != nil {
+		routes = append(routes, webuiRoute{Pattern: "GET " + webuipluginapi.NetworkConnectorPath, Handler: handler})
+	}
+	return routes, nil
 }
 
 // collectProviderPluginAuthSources 查询 Go pluginhost.Service 中的 account.source 贡献并转换为

@@ -16,6 +16,7 @@ import (
 	"github.com/madou1217/ai_home/internal/transport/http/claudenativerelay"
 	"github.com/madou1217/ai_home/internal/transport/http/pluginapi"
 	"github.com/madou1217/ai_home/internal/transport/http/plugincontrolapi"
+	"github.com/madou1217/ai_home/internal/transport/http/webuipluginapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiplugintrustapi"
 )
 
@@ -37,14 +38,18 @@ type localPluginHandlerOptions struct {
 
 // localPluginRuntimeBundle 打包供组合根持有的 HTTP 接入与本地 Go 插件宿主服务。
 type localPluginRuntimeBundle struct {
-	Handlers    pluginHandlers
-	HostService *pluginhost.Service
+	Handlers            pluginHandlers
+	HostService         *pluginhost.Service
+	ConnectorOperations *webuipluginapi.ConnectorOperations
 }
 
 // Close 按顺序停止本地宿主进程、价格同步、观察投递器与连接池。
 func (b *localPluginRuntimeBundle) Close() error {
 	if b == nil {
 		return nil
+	}
+	if b.ConnectorOperations != nil {
+		b.ConnectorOperations.Close()
 	}
 	if b.HostService != nil {
 		return b.HostService.Close()
@@ -108,8 +113,9 @@ func newLocalPluginHandlers(options localPluginHandlerOptions) localPluginRuntim
 	handlers.control = newLocalPluginControlHandler(options.ManagementAuthorizer, options.AIHomeDir, service)
 
 	return localPluginRuntimeBundle{
-		Handlers:    handlers,
-		HostService: service,
+		Handlers:            handlers,
+		HostService:         service,
+		ConnectorOperations: &webuipluginapi.ConnectorOperations{},
 	}
 }
 

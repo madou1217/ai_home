@@ -78,6 +78,9 @@ func Start(ctx context.Context, options Options) error {
 			_, err := startClipboardLaunchd(ctx, options, false)
 			return err
 		}
+		if options.Role == RoleServer || (options.Role == "" && options.Label == DefaultLabel) {
+			return startServerLaunchd(ctx, launchdDomain()+"/"+options.Label)
+		}
 		_, err := run(ctx, "launchctl", "kickstart", launchdDomain()+"/"+options.Label)
 		return err
 	case "linux":
@@ -91,6 +94,34 @@ func Start(ctx context.Context, options Options) error {
 		return err
 	default:
 		return ErrUnsupportedPlatform
+	}
+}
+
+// The managed process can be an app wrapper. On graceful restart its child
+// disappears first. A plain kickstart can then succeed against the outgoing
+// wrapper, which exits with code 0 and is not relaunched by KeepAlive. Recheck
+// and kick only a vacant job. Never use -k here: a successor may already run.
+func startServerLaunchd(ctx context.Context, target string) error {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	var lastErr error
+	var lastPID int
+	var since time.Time
+	for {
+		pids := launchdPIDs(ctx, target)
+		if len(pids) == 0 {
+			lastPID = 0
+			_, lastErr = run(ctx, "launchctl", "kickstart", target)
+		} else if pids[0] != lastPID {
+			lastPID, since = pids[0], time.Now()
+		} else if time.Since(since) >= 400*time.Millisecond {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Join(ctx.Err(), lastErr)
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
 }
 

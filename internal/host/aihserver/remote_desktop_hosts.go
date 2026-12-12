@@ -5,8 +5,10 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	rd "github.com/madou1217/ai_home/internal/runtime/remotedesktop"
+	"github.com/madou1217/ai_home/internal/transport/http/readview"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountbrowserapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuicontrolplaneapi"
 )
@@ -58,7 +60,21 @@ func (r *remoteDesktopRuntime) handleHosts(w http.ResponseWriter, req *http.Requ
 		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
 		return
 	}
-	hosts, err := r.desktopHosts(req.Context(), "")
+	ctx, cancel := readview.WaitBudget(req)
+	defer cancel()
+	// Display only. Do not retain route credentials, nor reuse these entries
+	// to select a connection: resolveRoutes always verifies the peer afresh.
+	hosts, err := r.hostList.Get(ctx, time.Second, 10*time.Second, func(probe context.Context) ([]rd.DesktopHost, error) {
+		found, err := r.desktopHosts(probe, "")
+		for i, h := range found {
+			found[i] = rd.DesktopHost{ID: h.ID, Platform: h.Platform, Name: h.Name, Online: h.Online}
+		}
+		return found, err
+	})
+	if ctx.Err() != nil {
+		readview.Pending(w)
+		return
+	}
 	if err != nil {
 		writeRDJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "无法读取已配对的桌面主机"})
 		return

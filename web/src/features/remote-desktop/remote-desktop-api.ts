@@ -1,4 +1,4 @@
-import { requestPluginControlJson } from '@/services/plugin-control-client';
+import { readHostInventory, requestPluginControlJson } from '@/services/plugin-control-client';
 import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
 
 const BASE = '/v1/management/webui/remote-desktop';
@@ -153,11 +153,10 @@ export function createRemoteDesktopAPI(target: WebUiTransportTarget) {
   }, target, true);
   return {
     async getStatus(): Promise<RemoteDesktopStatusResponse> {
-      const res = await get(`${BASE}/status`);
-      return res;
+      return readHostInventory(`${BASE}/status`, target, 15000);
     },
     async getHosts(): Promise<RemoteDesktopHost[]> {
-      const res = await get(`${BASE}/hosts`);
+      const res = await readHostInventory(`${BASE}/hosts`, target, 15000);
       return res.hosts;
     },
     async connect(hostId: string): Promise<{ ok: boolean; canceled?: boolean; bridge: RemoteDesktopBridgeStatus; bridgeHealthy: boolean; bridgeHostName?: string }> {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/apps"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/configedit"
+	"github.com/madou1217/ai_home/internal/transport/http/readview"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiopenappapi"
 )
 
@@ -19,7 +20,14 @@ func (h *Handler) handleAppsList(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("refresh") == "1" {
 		opts.RefreshInventory = true
 	}
-	writeJSON(w, http.StatusOK, h.appsMgr.ListManagedApps(r.Context(), opts))
+	ctx, cancel := readview.WaitBudget(r)
+	defer cancel()
+	data := h.appsMgr.ListManagedApps(ctx, opts)
+	if ctx.Err() != nil {
+		readview.Pending(w)
+		return
+	}
+	writeJSON(w, http.StatusOK, data)
 }
 
 func (h *Handler) handleAppConfig(w http.ResponseWriter, r *http.Request) {

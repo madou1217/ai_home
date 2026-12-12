@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"runtime"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -25,6 +24,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/network"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/terminals"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/tools"
+	"github.com/madou1217/ai_home/internal/transport/http/readview"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiopenappapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiserverconfigapi"
 )
@@ -135,15 +135,6 @@ type Dependencies struct {
 	RecordEgressOutcome func(name string, identity string, ok bool, reason string)
 }
 
-type toolsListCache struct {
-	mu               sync.Mutex
-	hasEntry         bool
-	at               time.Time
-	value            tools.ListResult
-	refreshScheduled bool
-	generation       uint64
-}
-
 // Handler 实现全部工具箱核心路由与后台作业生命周期管理。
 type Handler struct {
 	mux            *http.ServeMux
@@ -168,7 +159,7 @@ type Handler struct {
 	terminalsOpts terminals.Options
 	appsOpts      apps.Options
 
-	toolsCache          toolsListCache
+	toolsCache          readview.View[tools.ListResult]
 	toolJobCacheInvalid atomic.Bool
 }
 
@@ -368,8 +359,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !h.authorize(w, r) {
 		return
 	}
-	if r.Method != http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/management/webui/toolkit/") {
-		h.clearReadCaches()
+	if r.Method != http.MethodGet {
+		// Connectivity checks, mirror probes and plans never alter either inventory.
+		path := r.URL.Path
+		switch {
+		case strings.HasPrefix(path, ToolsPath+"/") && path != ToolsPlanPath:
+			defer h.toolsCache.Clear()
+		case strings.HasPrefix(path, AppsPath+"/") && path != AppsPlanPath && !strings.HasSuffix(path, "/check-update"):
+			defer h.appsMgr.InvalidateCache("")
+		}
 	}
 	h.mux.ServeHTTP(w, r)
 }
@@ -434,60 +432,6 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) bool {
 	}
 	writeError(w, http.StatusUnauthorized, "unauthorized", "Unauthorized")
 	return false
-}
-
-func (h *Handler) clearReadCaches() {
-	h.appsMgr.InvalidateCache("")
-	h.toolsCache.clear()
-}
-
-func (c *toolsListCache) get(now time.Time, load func() tools.ListResult) tools.ListResult {
-	c.mu.Lock()
-	if c.hasEntry {
-		age := now.Sub(c.at)
-		if age < toolsCacheTTL {
-			val := c.value
-			c.mu.Unlock()
-			return val
-		}
-		if age < toolsCacheMaxStale {
-			val := c.value
-			if !c.refreshScheduled {
-				c.refreshScheduled = true
-				gen := c.generation
-				go func() {
-					fresh := load()
-					c.mu.Lock()
-					c.refreshScheduled = false
-					if c.generation == gen {
-						c.value = fresh
-						c.at = time.Now()
-						c.hasEntry = true
-					}
-					c.mu.Unlock()
-				}()
-			}
-			c.mu.Unlock()
-			return val
-		}
-	}
-	c.mu.Unlock()
-
-	fresh := load()
-	c.mu.Lock()
-	c.value = fresh
-	c.at = now
-	c.hasEntry = true
-	c.generation++
-	c.mu.Unlock()
-	return fresh
-}
-
-func (c *toolsListCache) clear() {
-	c.mu.Lock()
-	c.hasEntry = false
-	c.generation++
-	c.mu.Unlock()
 }
 
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, maxBytes int64, dst any) (bool, int, string) {

@@ -42,12 +42,12 @@ type DoctorReport struct {
 
 // StatusPayload 对齐 GET /v0/plugins/pricing/status（含可选 doctor 详情）。
 type StatusPayload struct {
-	Running        bool          `json:"running"`
+	Running        bool           `json:"running"`
 	LastRun        *RefreshReport `json:"lastRun"`
-	Sources        int           `json:"sources"`
-	PendingReviews int           `json:"pendingReviews"`
-	Records        int           `json:"records"`
-	Doctor         *DoctorReport `json:"doctor,omitempty"`
+	Sources        int            `json:"sources"`
+	PendingReviews int            `json:"pendingReviews"`
+	Records        int            `json:"records"`
+	Doctor         *DoctorReport  `json:"doctor,omitempty"`
 }
 
 // PluginSnapshotInput 承载 Node pricing.catalog 插件采集的原始快照。
@@ -192,10 +192,8 @@ func (service *Service) Status(includeDoctor bool) (StatusPayload, error) {
 		return StatusPayload{}, err
 	}
 	pendingReviews := service.store.ListReviews("pending")
-	records, err := service.store.BuildPricingRecords()
-	if err != nil {
-		return StatusPayload{}, err
-	}
+	// Count exactly the snapshot already used for source summaries.
+	records := buildPricingRecords(docs, service.store.now())
 
 	service.mu.Lock()
 	lastRun := cloneRefreshReport(service.lastRun)

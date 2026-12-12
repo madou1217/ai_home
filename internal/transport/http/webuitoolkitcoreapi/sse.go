@@ -93,7 +93,7 @@ func (h *Handler) handleToolsJobWatchWithID(w http.ResponseWriter, r *http.Reque
 				return
 			}
 			if isTerminalState(ev.Job.Status) {
-				h.toolsCache.clear()
+				h.toolsCache.Clear()
 				return
 			}
 		case <-heartbeat.C:

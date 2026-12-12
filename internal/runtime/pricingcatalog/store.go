@@ -653,6 +653,10 @@ func (store *Store) BuildPricingRecords() ([]usagepricing.RawRecord, error) {
 		return nil, err
 	}
 
+	return buildPricingRecords(sources, now), nil
+}
+
+func buildPricingRecords(sources []SourceDocument, now time.Time) []usagepricing.RawRecord {
 	type quoteGroup struct {
 		provider string
 		model    string
@@ -719,7 +723,7 @@ func (store *Store) BuildPricingRecords() ([]usagepricing.RawRecord, error) {
 	sort.SliceStable(records, func(left, right int) bool {
 		return *records[left].Model < *records[right].Model
 	})
-	return records, nil
+	return records
 }
 
 func perMillionToPerToken(val *float64) *float64 {

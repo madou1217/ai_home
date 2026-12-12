@@ -18,6 +18,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/providerconfigs"
 	"github.com/madou1217/ai_home/internal/runtime/subaggregator"
 	"github.com/madou1217/ai_home/internal/transport/http/httpjson"
+	"github.com/madou1217/ai_home/internal/transport/http/readview"
 )
 
 const (
@@ -201,6 +202,7 @@ type Handler struct {
 	edge              EdgeService
 	providerConfigs   ProviderConfigsService
 	nativeResources   NativeResourcesService
+	nativeView        readview.View[nativeresources.ReportResponse]
 	subAggregator     SubAggregatorService
 	defaultAIHPort    int
 	heartbeatInterval time.Duration

@@ -5,8 +5,10 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/tools"
+	"github.com/madou1217/ai_home/internal/transport/http/readview"
 )
 
 func (h *Handler) handleToolsList(w http.ResponseWriter, r *http.Request) {
@@ -15,12 +17,23 @@ func (h *Handler) handleToolsList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.toolJobCacheInvalid.Load() && len(h.toolJobs.ListActive()) == 0 {
-		h.toolsCache.clear()
+		h.toolsCache.Clear()
 		h.toolJobCacheInvalid.Store(false)
 	}
-	data := h.toolsCache.get(h.now(), func() tools.ListResult {
-		return tools.ListManagedTools(context.Background(), h.toolsOpts, h.toolServices)
+	ctx, cancel := readview.WaitBudget(r)
+	defer cancel()
+	data, err := h.toolsCache.Read(ctx, toolsCacheTTL, toolsCacheMaxStale, 30*time.Second, func(probe context.Context) (tools.ListResult, error) {
+		value := tools.ListManagedTools(probe, h.toolsOpts, h.toolServices)
+		return value, probe.Err()
 	})
+	if ctx.Err() != nil {
+		readview.Pending(w)
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "tools_probe_failed", "工具探测未完成")
+		return
+	}
 	writeJSON(w, http.StatusOK, data)
 }
 
@@ -62,7 +75,7 @@ func (h *Handler) handleToolsExecute(w http.ResponseWriter, r *http.Request) {
 	res := h.toolJobs.Start(r.Context(), body.ToolID, body.Action, body.Confirmed, nil)
 	if res.OK {
 		h.toolJobCacheInvalid.Store(true)
-		h.toolsCache.clear()
+		h.toolsCache.Clear()
 		writeJSON(w, http.StatusAccepted, res)
 		return
 	}
@@ -105,7 +118,7 @@ func (h *Handler) handleToolsJobCancelWithID(w http.ResponseWriter, r *http.Requ
 	if !res.OK {
 		status = toolJobErrorStatus(res.Error)
 	} else {
-		h.toolsCache.clear()
+		h.toolsCache.Clear()
 	}
 	writeJSON(w, status, res)
 }

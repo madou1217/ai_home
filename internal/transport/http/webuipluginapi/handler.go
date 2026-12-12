@@ -149,7 +149,9 @@ func (h *Handler) handleDoctor(response http.ResponseWriter, request *http.Reque
 		audit = auditLog.Read(doctorAuditCap)
 	}
 	var pricingDoctor *pricingcatalog.DoctorReport
-	if h.pricingService != nil {
+	// The plugin workspace needs health and contributions, not the entire
+	// historical pricing diff. Keep the full default contract for the CLI.
+	if h.pricingService != nil && request.URL.Query().Get("pricing") != "0" {
 		if status, statusErr := h.pricingService.Status(true); statusErr == nil {
 			pricingDoctor = status.Doctor
 		}

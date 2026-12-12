@@ -13,9 +13,12 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/madou1217/ai_home/internal/pluginerr"
 	"github.com/madou1217/ai_home/internal/runtime/pluginhost"
+	"github.com/madou1217/ai_home/internal/transport/http/readview"
 )
 
 const (
@@ -44,6 +47,9 @@ type Service interface {
 type Handler struct {
 	authorizer Authorizer
 	service    Service
+	mu         sync.Mutex
+	generation int64
+	views      map[string]*readview.View[pluginhost.RuntimeInstanceList]
 }
 
 func NewHandler(authorizer Authorizer, service Service) (*Handler, error) {
@@ -78,13 +84,64 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 	}
 }
 
+type filteredInventory interface {
+	RuntimeInventoryKey(string) (int64, bool)
+	ListRuntimeInstancesFor(context.Context, string) (pluginhost.RuntimeInstanceList, error)
+}
+
+func (h *Handler) inventory(ctx context.Context, filter string) (pluginhost.RuntimeInstanceList, error) {
+	svc, ok := h.service.(filteredInventory)
+	if !ok {
+		return h.service.ListRuntimeInstances(ctx)
+	}
+	gen, known := svc.RuntimeInventoryKey(filter)
+	if gen == 0 {
+		return svc.ListRuntimeInstancesFor(ctx, filter)
+	}
+	if !known {
+		return pluginhost.RuntimeInstanceList{}, nil
+	}
+	h.mu.Lock()
+	if h.views == nil || h.generation != gen {
+		h.views = make(map[string]*readview.View[pluginhost.RuntimeInstanceList])
+		h.generation = gen
+	}
+	v := h.views[filter]
+	if v == nil {
+		v = new(readview.View[pluginhost.RuntimeInstanceList])
+		h.views[filter] = v
+	}
+	h.mu.Unlock()
+	result, err := v.Get(ctx, 2*time.Second, 30*time.Second, func(probe context.Context) (pluginhost.RuntimeInstanceList, error) {
+		return svc.ListRuntimeInstancesFor(probe, filter)
+	})
+	h.mu.Lock()
+	current := h.views[filter] == v
+	h.mu.Unlock()
+	if next, _ := svc.RuntimeInventoryKey(filter); !current || next != gen {
+		return pluginhost.RuntimeInstanceList{}, errInventoryChanged
+	}
+	return result, err
+}
+
+var errInventoryChanged = errors.New("runtime inventory changed")
+
 func (h *Handler) list(response http.ResponseWriter, request *http.Request) {
-	result, err := h.service.ListRuntimeInstances(request.Context())
+	filter := strings.TrimSpace(request.URL.Query().Get("pluginId"))
+	ctx, cancel := readview.WaitBudget(request)
+	defer cancel()
+	result, err := h.inventory(ctx, filter)
+	if errors.Is(err, errInventoryChanged) && ctx.Err() == nil {
+		result, err = h.inventory(ctx, filter)
+	}
+	if ctx.Err() != nil {
+		readview.Pending(response)
+		return
+	}
 	if err != nil {
 		writeServiceError(response, err)
 		return
 	}
-	filter := strings.TrimSpace(request.URL.Query().Get("pluginId"))
 	instances := result.Instances
 	actions := result.Actions
 	if filter != "" {
@@ -119,6 +176,7 @@ func (h *Handler) operate(response http.ResponseWriter, request *http.Request) {
 	if !decodeBody(response, request, &payload) {
 		return
 	}
+	defer func() { h.mu.Lock(); h.views = nil; h.mu.Unlock() }()
 	result, err := h.service.OperateRuntimeInstance(
 		request.Context(), payload.ContributionID, payload.InstanceID, payload.Action, payload.Confirmed, payload.Values)
 	if err != nil {

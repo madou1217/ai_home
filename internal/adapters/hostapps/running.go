@@ -2,6 +2,7 @@ package hostapps
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,28 +31,28 @@ type Running struct {
 //
 // accounts 由调用方按 Provider 合同准备（只传存在账号引用的记录）；cliAliases 的键
 // 是 provider + NUL + cliAccountId，用于补全没有写账号引用标记的历史 CLI 进程。
-// 任一扫描失败都按「该类别没有运行中的账号」降级，与 Node 的容错口径一致。
+// 需要区分读取失败和确实没有运行中账号的调用方应使用 ScanRunning。
 func (scanner *Scanner) Running(
 	ctx context.Context,
 	accounts []Account,
 	aiHomeDir string,
 	cliAliases map[string]string,
 ) Running {
-	running := Running{
-		DesktopPIDs: map[string][]int{},
-		CLIPIDs:     map[string][]int{},
-	}
-	desktopInstances, desktopErr := scanner.ListDesktopInstances(ctx)
-	if desktopErr == nil {
-		running.DesktopPIDs = matchDesktopAccounts(desktopInstances, accounts, aiHomeDir, scanner.Platform)
-	}
-	cliInstances, cliErr := scanner.ListCLIInstances(ctx)
-	if cliErr == nil {
-		running.CLIPIDs = matchCLIAccounts(cliInstances, cliAliases)
-	}
+	running, _ := scanner.ScanRunning(ctx, accounts, aiHomeDir, cliAliases)
+	return running
+}
+
+// ScanRunning reads both desktop and CLI identities. A failed scan must not
+// publish an empty set over the last verified process inventory.
+func (scanner *Scanner) ScanRunning(ctx context.Context, accounts []Account, aiHomeDir string, cliAliases map[string]string) (Running, error) {
+	var running Running
+	desktop, desktopErr := scanner.ListDesktopInstances(ctx)
+	cli, cliErr := scanner.ListCLIInstances(ctx)
+	running.DesktopPIDs = matchDesktopAccounts(desktop, accounts, aiHomeDir, scanner.Platform)
+	running.CLIPIDs = matchCLIAccounts(cli, cliAliases)
 	running.DesktopAccounts = sortedKeys(running.DesktopPIDs)
 	running.CLIAccounts = sortedKeys(running.CLIPIDs)
-	return running
+	return running, errors.Join(desktopErr, cliErr)
 }
 
 func matchDesktopAccounts(
@@ -287,6 +288,9 @@ func parseCLIInvocation(commandLine string) (string, string) {
 // an actual aih-go lifecycle process. Flags after -- belong to the provider and
 // cannot spoof identity. Existing Node title parsing remains unchanged.
 func parseNativeTerminalInvocation(commandLine string) (string, string, string) {
+	if !strings.Contains(commandLine, "__native-terminal") {
+		return "", "", ""
+	}
 	tokens := splitCommandLine(commandLine)
 	if len(tokens) < 3 {
 		return "", "", ""

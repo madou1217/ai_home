@@ -11,25 +11,34 @@ import (
 
 	"github.com/madou1217/ai_home/internal/runtime/appinstall"
 	rd "github.com/madou1217/ai_home/internal/runtime/remotedesktop"
+	"github.com/madou1217/ai_home/internal/transport/http/readview"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountbrowserapi"
 )
 
 const remoteDesktopAPIPath = "/v1/management/webui/remote-desktop"
 
 type remoteDesktopRuntime struct {
-	apps       appinstall.Source
-	home       string
-	profiles   clipboardServerProfiles
-	host       *rd.HostManager
-	bridge     *rd.ClientBridge
-	credsMu    sync.Mutex
-	credsCache map[string]rd.HostCredentials
+	apps        appinstall.Source
+	home        string
+	profiles    clipboardServerProfiles
+	host        *rd.HostManager
+	bridge      *rd.ClientBridge
+	credsMu     sync.Mutex
+	credsCache  map[string]rd.HostCredentials
+	hostList    readview.View[[]rd.DesktopHost]
+	localStatus desktopStatusView
 }
 
 func (r *remoteDesktopRuntime) Close() error {
 	if r == nil {
 		return nil
 	}
+	r.hostList.Clear()
+	r.localStatus.mu.Lock()
+	if r.localStatus.view != nil {
+		r.localStatus.view.Clear()
+	}
+	r.localStatus.mu.Unlock()
 	if r.bridge != nil {
 		r.bridge.Disconnect()
 	}
@@ -133,42 +142,29 @@ func (r *remoteDesktopRuntime) handleStatus(w http.ResponseWriter, req *http.Req
 		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
 		return
 	}
-	servers, _ := r.profiles.List(req.Context())
-	bridge := r.bridge.Status()
-	bridgeHealthy := false
-	bridgeHostName := ""
-	if bridge.State == "connected" {
-		if si, ok := rd.ProbeServerInfo(req.Context(), "http://127.0.0.1:47989/serverinfo"); ok {
-			bridgeHealthy = true
-			bridgeHostName = si.Hostname
-		}
+	ctx, cancel := readview.WaitBudget(req)
+	defer cancel()
+	sample, bridge, err := r.readDesktopStatus(ctx)
+	if ctx.Err() != nil {
+		readview.Pending(w)
+		return
 	}
-	mpCfg := rd.LoadMultipathConfig(r.home)
-	relayViews := make([]rd.RelayNodeView, 0, len(mpCfg.Relays))
-	for _, node := range mpCfg.Relays {
-		relayViews = append(relayViews, rd.RelayNodeView{
-			ID:                 node.ID,
-			Name:               node.Name,
-			URL:                node.URL,
-			FallbackURL:        node.FallbackURL,
-			SecretSet:          strings.TrimSpace(node.Secret) != "",
-			Enabled:            node.Enabled,
-			Lanes:              node.Lanes,
-			InsecureSkipVerify: node.InsecureSkipVerify,
-		})
+	if err != nil {
+		writeRDJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "无法核实桌面运行状态"})
+		return
 	}
 	writeRDJSON(w, http.StatusOK, map[string]any{
-		"local":          rd.InspectLocalWithBridge(req.Context(), bridge.State == "connected"),
+		"local":          sample.local,
 		"bridge":         bridge,
-		"bridgeHealthy":  bridgeHealthy,
-		"bridgeHostName": bridgeHostName,
+		"bridgeHealthy":  sample.healthy,
+		"bridgeHostName": sample.hostname,
 		"hostSessions":   r.host.Summaries(),
-		"servers":        servers,
+		"servers":        sample.servers,
 		"multipath": map[string]any{
-			"mode":               mpCfg.Mode,
-			"quicP2PLanes":       mpCfg.QUICP2PLanes,
-			"enableDirectTCPMux": mpCfg.EnableDirectTCPMux,
-			"relays":             relayViews,
+			"mode":               sample.mode,
+			"quicP2PLanes":       sample.lanes,
+			"enableDirectTCPMux": sample.direct,
+			"relays":             sample.relays,
 		},
 	})
 }

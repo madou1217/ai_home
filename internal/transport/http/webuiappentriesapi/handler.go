@@ -7,8 +7,7 @@
 //     bundle）。只做存在性与可执行性判断，不启动进程、不打开 App。
 //   - runningAccounts / runningAccountPids / runningCliAccounts / runningCliAccountPids
 //     由宿主进程扫描（internal/adapters/hostapps）与账号台账匹配得出：桌面实例按
-//     --user-data-dir / 改写过的应用名识别，CLI 实例按启动标记识别。扫描失败按空清单
-//     降级，与 Node 的容错口径一致。
+//     --user-data-dir / 改写过的应用名识别，CLI 实例按启动标记识别。扫描失败显式报错，不能冒充全部离线。
 //   - capabilities.crossProviderHarness 来自同一份注册表（原生 relay profile 白名单 +
 //     外部 harness 自身声明），不再依赖 Node。
 //
@@ -26,6 +25,7 @@ import (
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/adapters/hostapps"
 	"github.com/madou1217/ai_home/internal/runtime/appinstall"
+	"github.com/madou1217/ai_home/internal/transport/http/readview"
 )
 
 // Path 是入口可用性只读契约的管理面路径。
@@ -129,6 +129,13 @@ type errorResponse struct {
 type Handler struct {
 	authorizer Authorizer
 	detector   *detector
+	entries    readview.View[entrySample]
+	running    readview.View[hostapps.Running]
+}
+
+type entrySample struct {
+	current snapshot
+	cached  bool
 }
 
 // NewHandler 校验依赖并创建 Handler。
@@ -166,8 +173,31 @@ func (handler *Handler) ServeHTTP(responseWriter http.ResponseWriter, request *h
 		return
 	}
 	refresh := request.URL.Query().Get("refresh") == "1"
-	current, cached := handler.detector.detect(refresh)
-	running := handler.detector.running(request.Context())
+	ctx, cancel := readview.WaitBudget(request)
+	defer cancel()
+	// A zero TTL joins in-flight refreshes; it never detaches an active scan.
+	// detect owns the longer, independent installed-entry cache.
+	sample, err := handler.entries.Get(ctx, 0, 8*time.Second, func(context.Context) (entrySample, error) {
+		current, cached := handler.detector.detect(refresh)
+		return entrySample{current, cached}, nil
+	})
+	var running hostapps.Running
+	if err == nil {
+		ttl := time.Second
+		if refresh {
+			ttl = 0
+		}
+		running, err = handler.running.Get(ctx, ttl, 8*time.Second, handler.detector.running)
+	}
+	if ctx.Err() != nil {
+		readview.Pending(responseWriter)
+		return
+	}
+	if err != nil {
+		writeError(responseWriter, http.StatusServiceUnavailable, "app_entries_unavailable", "无法核实应用入口或运行中账号")
+		return
+	}
+	current, cached := sample.current, sample.cached
 	writeJSON(responseWriter, http.StatusOK, responseView{
 		OK:                      true,
 		Entries:                 current.entries,

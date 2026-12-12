@@ -82,13 +82,22 @@ func NewClientBridge(homeDir string) *ClientBridge {
 
 // Status returns the current client bridge snapshot including live per-lane metrics.
 func (b *ClientBridge) Status() BridgeStatus {
+	status := b.LiveStatus()
+	if status.MultipathMode == "" {
+		status.MultipathMode = LoadMultipathConfig(b.homeDir).Mode
+	}
+	return status
+}
+
+// LiveStatus reads only live state. An idle bridge has no active mode; the
+// caller can use the persisted preference from its own configuration snapshot.
+func (b *ClientBridge) LiveStatus() BridgeStatus {
 	b.mu.Lock()
 	sess := b.session
 	lastErr := b.lastErr
 	connecting := b.connecting
 	b.mu.Unlock()
 	if sess == nil {
-		cfg := LoadMultipathConfig(b.homeDir)
 		state := "disconnected"
 		if lastErr != "" {
 			state = "error"
@@ -98,7 +107,6 @@ func (b *ClientBridge) Status() BridgeStatus {
 		}
 		return BridgeStatus{
 			State:         state,
-			MultipathMode: cfg.Mode,
 			LocalEndpoint: "127.0.0.1",
 			TCPPorts:      DefaultTCPPorts,
 			UDPPorts:      DefaultUDPPorts,

@@ -1,7 +1,7 @@
 import { consumeTranslationSSE } from '@/features/translation/translation-sse';
 import axios, { AxiosError } from 'axios';
 import { buildAppHref } from './app-navigation';
-import { requestPluginControlJson } from './plugin-control-client';
+import { readHostInventory, requestPluginControlJson } from './plugin-control-client';
 import { collectAllSessionHistoryMessages } from './session-history-window.js';
 import { SessionRequestCoordinator } from './session-request-coordinator.js';
 import { openSharedWebUiEventSource } from './shared-watch';
@@ -1212,28 +1212,15 @@ export const accountsAPI = {
     runningCliAccounts: string[];
     runningCliAccountPids: Record<string, number[]>;
   }> => {
-    if (target) {
-      const data = await requestPluginControlJson('/v1/management/webui/app-entries' + (options.refresh ? '?refresh=1' : ''), {}, target);
-      return { entries: data.entries || {}, capabilities: data.capabilities || {}, runningAccounts: data.runningAccounts || [], runningAccountPids: data.runningAccountPids || {}, runningCliAccounts: data.runningCliAccounts || [], runningCliAccountPids: data.runningCliAccountPids || {}, serverRuntime: data.serverRuntime === true };
-    }
-    const response = await api.get<{
-      ok: boolean;
-      entries: Record<string, { desktop: boolean; cli: boolean }>;
-      capabilities?: Record<string, { desktop: boolean; cli: boolean; crossProviderHarness?: boolean; label?: string; externalHarness?: boolean; interactiveKind?: string; managedAppId?: string }>;
-      runningAccounts?: string[];
-      runningAccountPids?: Record<string, number[]>;
-      runningCliAccounts?: string[];
-      runningCliAccountPids?: Record<string, number[]>;
-      serverRuntime?: boolean;
-  }>('/webui/app-entries', options.refresh ? { params: { refresh: '1' } } : undefined);
+    const data = await readHostInventory('/v1/management/webui/app-entries' + (options.refresh ? '?refresh=1' : ''), target);
     return {
-      entries: response.data.entries || {},
-      capabilities: response.data.capabilities || {},
-      runningAccounts: Array.isArray(response.data.runningAccounts) ? response.data.runningAccounts : [],
-      runningAccountPids: response.data.runningAccountPids || {},
-      runningCliAccounts: Array.isArray(response.data.runningCliAccounts) ? response.data.runningCliAccounts : [],
-      runningCliAccountPids: response.data.runningCliAccountPids || {},
-      serverRuntime: response.data.serverRuntime === true
+      entries: data.entries || {},
+      capabilities: data.capabilities || {},
+      runningAccounts: Array.isArray(data.runningAccounts) ? data.runningAccounts : [],
+      runningAccountPids: data.runningAccountPids || {},
+      runningCliAccounts: Array.isArray(data.runningCliAccounts) ? data.runningCliAccounts : [],
+      runningCliAccountPids: data.runningCliAccountPids || {},
+      serverRuntime: data.serverRuntime === true
     };
   },
 
@@ -3369,7 +3356,7 @@ export const toolkitAPI = {
     return requestPluginControlJson('/v0/plugins', {}, target);
   },
   getAihPluginDoctor: async (target?: WebUiTransportTarget): Promise<import('@/types').AihPluginDoctorReport> => {
-    return requestPluginControlJson('/v1/management/webui/plugins/doctor', {}, target);
+    return requestPluginControlJson('/v1/management/webui/plugins/doctor?pricing=0', {}, target);
   },
   invokeAihPlugin: async (input: { contributionId: string; value?: unknown; timeoutMs?: number }, target?: WebUiTransportTarget): Promise<{ ok: boolean; value?: unknown; error?: string; message?: string }> => {
     return requestPluginControlJson('/v1/management/webui/plugins/invoke', {
@@ -3379,7 +3366,7 @@ export const toolkitAPI = {
     }, target);
   },
   getPluginRuntimeInstances: async (pluginId?: string, target?: WebUiTransportTarget): Promise<import('@/types').PluginRuntimeInstanceList> => {
-    return requestPluginControlJson('/v1/management/webui/runtime-instances' + (pluginId ? '?pluginId=' + encodeURIComponent(pluginId) : ''), {}, target);
+    return readHostInventory('/v1/management/webui/runtime-instances' + (pluginId ? '?pluginId=' + encodeURIComponent(pluginId) : ''), target);
   },
   operatePluginRuntimeInstance: async (input: {
     contributionId: string;
@@ -3455,8 +3442,7 @@ export const toolkitAPI = {
     }, target, true);
   },
   getNativeResources: async (): Promise<import('@/types').NativeResourceReport> => {
-    const response = await api.get<import('@/types').NativeResourceReport>('/webui/toolkit/native-resources');
-    return response.data;
+    return readHostInventory('/v1/management/webui/toolkit/native-resources');
   },
   uploadNativeResourceSource: async (
     kind: import('@/types').NativeResourceKind,
@@ -3523,7 +3509,7 @@ export const toolkitAPI = {
     return Array.isArray(response.candidates) ? response.candidates : [];
   },
   listApps: async (refresh = false, target?: WebUiTransportTarget): Promise<ManagedAppsResponse> => {
-    return requestPluginControlJson('/v1/management/webui/toolkit/apps' + (refresh ? '?refresh=1' : ''), { signal: AbortSignal.timeout(30000) }, target);
+    return readHostInventory('/v1/management/webui/toolkit/apps' + (refresh ? '?refresh=1' : ''), target);
   },
   getAppInstallSource: async (appId: string, target?: WebUiTransportTarget): Promise<ManagedAppInstallSource> => {
     return requestPluginControlJson('/v1/management/webui/toolkit/apps/' + encodeURIComponent(appId) + '/install-source', {}, target);
@@ -3641,8 +3627,7 @@ export const toolkitAPI = {
     return response.data;
   },
   listTools: async (): Promise<ManagedToolsResponse> => {
-    const response = await api.get<ManagedToolsResponse>('/webui/toolkit/tools');
-    return response.data;
+    return readHostInventory<ManagedToolsResponse>('/v1/management/webui/toolkit/tools');
   },
   getToolConfig: async (toolId: string): Promise<ToolkitToolConfigResponse> => {
     const response = await api.get<ToolkitToolConfigResponse>(`/webui/toolkit/tools/${encodeURIComponent(toolId)}/config`);
@@ -3716,8 +3701,10 @@ export const toolkitAPI = {
     return response.data.job;
   },
   getEnvironments: async (target = 'local', options: { refresh?: boolean } = {}): Promise<EnvironmentsResponse> => {
-    const params: Record<string, string> = {};
-    if (target && target !== 'local') params.target = target;
+    if (!target || target === 'local') {
+      return readHostInventory('/v1/management/webui/toolkit/environments' + (options.refresh ? '?refresh=1' : ''));
+    }
+    const params: Record<string, string> = { target };
     if (options.refresh) params.refresh = '1';
     const response = await api.get<EnvironmentsResponse>('/webui/toolkit/environments', { params });
     return response.data;

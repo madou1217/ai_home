@@ -1,11 +1,13 @@
 package webuitoolkitenvapi
 
 import (
+	"context"
 	"net/http"
 	"sync"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
+	"github.com/madou1217/ai_home/internal/transport/http/readview"
 )
 
 // remoteSummaryTTL 与 Node 远端汇总缓存一致：15s 内复用，过期同步重测。
@@ -20,7 +22,7 @@ type remoteSummaryEntry struct {
 	payload map[string]any
 }
 
-// summaryCache 是远端汇总缓存（按目标 key 分区）。本机探测很快，不缓存。
+// summaryCache 是远端汇总缓存（按目标 key 分区）。本机单独合并探测。
 type summaryCache struct {
 	mu      sync.Mutex
 	entries map[string]remoteSummaryEntry
@@ -61,34 +63,40 @@ func (handler *Handler) handleEnvironments(response http.ResponseWriter, request
 		return
 	}
 	refresh := request.URL.Query().Get("refresh") == "1"
-	if target.Kind == "local" && !refresh {
-		handler.localMu.Lock()
-		cached := handler.localSummary
-		cachedAt := handler.localAt
-		handler.localMu.Unlock()
-		if cached != nil && time.Since(cachedAt) < localSummaryTTL {
-			writeJSON(response, http.StatusOK, cached)
+	if target.Kind == "local" {
+		ctx, cancel := readview.WaitBudget(request)
+		defer cancel()
+		ttl := localSummaryTTL
+		if refresh {
+			ttl = 0
+		}
+		summary, err := handler.localSummary.Get(ctx, ttl, 30*time.Second, func(probe context.Context) (environment.Summary, error) {
+			return environment.BuildSummary(probe, host, environment.BuildOptions{
+				Platform: host.Platform, HomeDir: host.HomeDir,
+			}), nil
+		})
+		if ctx.Err() != nil {
+			readview.Pending(response)
 			return
 		}
-	}
-	summary := environment.BuildSummary(request.Context(), host, environment.BuildOptions{
-		Platform: host.Platform,
-		HomeDir:  host.HomeDir,
-	})
-	if target.Kind == "local" {
-		handler.localMu.Lock()
-		handler.localSummary = summary
-		handler.localAt = time.Now()
-		handler.localMu.Unlock()
+		if err != nil {
+			writeError(response, http.StatusServiceUnavailable, "environment_probe_failed", "无法核实本机运行环境")
+			return
+		}
 		writeJSON(response, http.StatusOK, summary)
 		return
 	}
+	// Validate the current SSH target first. On a cache hit, do not build
+	// and then discard an entire remote inventory.
 	if !refresh {
 		if cached, ok := handler.summaries.get(target.Key); ok {
 			writeJSON(response, http.StatusOK, cached)
 			return
 		}
 	}
+	summary := environment.BuildSummary(request.Context(), host, environment.BuildOptions{
+		Platform: host.Platform, HomeDir: host.HomeDir,
+	})
 	payload := map[string]any{}
 	encoded := mustJSON(summary)
 	_ = decodeJSONMap(encoded, &payload)

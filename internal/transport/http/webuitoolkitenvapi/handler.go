@@ -22,11 +22,11 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/hostexec"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
+	"github.com/madou1217/ai_home/internal/transport/http/readview"
 )
 
 const (
@@ -86,9 +86,7 @@ type Handler struct {
 	summaries   *summaryCache
 	now         func() time.Time
 
-	localMu      sync.Mutex
-	localSummary any
-	localAt      time.Time
+	localSummary readview.View[environment.Summary]
 }
 
 // NewHandler 创建默认失败关闭的 Handler。

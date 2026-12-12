@@ -108,9 +108,7 @@ func (scanner *Scanner) run(ctx context.Context, name string, args ...string) ([
 }
 
 // ListDesktopInstances 一次扫描列出所有带账号身份的桌面主进程。
-//
-// 扫描失败返回空切片与错误：调用方（入口探测）把它当作「当前没有运行中的账号」，
-// 与 Node 的降级口径一致。
+// 扫描失败与没有运行中的账号必须区分。
 func (scanner *Scanner) ListDesktopInstances(ctx context.Context) ([]DesktopInstance, error) {
 	if scanner == nil {
 		return nil, ErrScannerUnavailable
@@ -128,9 +126,15 @@ func (scanner *Scanner) ListDesktopInstances(ctx context.Context) ([]DesktopInst
 	if err != nil {
 		return nil, err
 	}
+	if len(processes) == 0 {
+		return nil, ErrScannerUnavailable
+	}
 	processes = filterDesktopMainProcesses(processes)
 	if scanner.Platform == PlatformMacOS {
-		processes = scanner.withMacUserDataDirs(ctx, processes)
+		processes, err = scanner.withMacUserDataDirsStrict(ctx, processes)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return desktopInstances(processes), nil
 }
@@ -172,6 +176,9 @@ func (scanner *Scanner) ListCLIInstances(ctx context.Context) ([]CLIInstance, er
 	}
 	if err != nil {
 		return nil, err
+	}
+	if len(processes) == 0 {
+		return nil, ErrScannerUnavailable
 	}
 	return buildCLIInstances(processes), nil
 }
@@ -363,29 +370,21 @@ func parsePosixProcesses(output string, withParent bool) []Process {
 		if line == "" {
 			continue
 		}
-		fields := strings.SplitN(line, " ", 3)
+		pidText, command, ok := cutProcessColumn(line)
+		pid, err := strconv.Atoi(pidText)
+		if !ok || err != nil || pid <= 0 {
+			continue
+		}
+		ppid := 0
 		if withParent {
-			if len(fields) < 3 {
+			var parent string
+			parent, command, ok = cutProcessColumn(command)
+			ppid, err = strconv.Atoi(parent)
+			if !ok || err != nil || ppid < 0 {
 				continue
 			}
-			pid, pidErr := strconv.Atoi(strings.TrimSpace(fields[0]))
-			ppid, ppidErr := strconv.Atoi(strings.TrimSpace(fields[1]))
-			commandLine := strings.TrimSpace(fields[2])
-			if pidErr != nil || ppidErr != nil || pid <= 0 {
-				continue
-			}
-			processes = append(processes, Process{PID: pid, PPID: ppid, CommandLine: commandLine})
-			continue
 		}
-		if len(fields) < 2 {
-			continue
-		}
-		pid, pidErr := strconv.Atoi(strings.TrimSpace(fields[0]))
-		commandLine := strings.TrimSpace(strings.Join(fields[1:], " "))
-		if pidErr != nil || pid <= 0 {
-			continue
-		}
-		processes = append(processes, Process{PID: pid, CommandLine: commandLine})
+		processes = append(processes, Process{PID: pid, PPID: ppid, CommandLine: command})
 	}
 	return processes
 }

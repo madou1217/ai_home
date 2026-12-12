@@ -265,18 +265,30 @@ func (detector *detector) mergePluginApps(entries map[string]entryView, capabili
 // running 返回本次扫描到的运行中账号。
 //
 // 不在 30 秒缓存里：运行态是用户可见的即时状态（打开/关闭后马上要变），进程扫描
-// 只有两条 ps 调用，代价远小于让界面显示过期状态。
-func (detector *detector) running(ctx context.Context) hostapps.Running {
+// HTTP 层短暂合并并发读取，显式刷新跳过已完成快照，复用在途探测。
+func (detector *detector) running(ctx context.Context) (hostapps.Running, error) {
 	empty := hostapps.Running{
 		DesktopPIDs: map[string][]int{},
 		CLIPIDs:     map[string][]int{},
 	}
 	if detector.accounts == nil || detector.scanner == nil || detector.aiHomeDir == "" {
-		return empty
+		return empty, nil
 	}
-	accounts, err := detector.accounts.ListAccounts(ctx)
+	var accounts []hostapps.Account
+	var aliases map[string]string
+	var err error
+	if source, ok := detector.accounts.(interface {
+		AccountSnapshot(context.Context) ([]hostapps.Account, map[string]string, error)
+	}); ok {
+		accounts, aliases, err = source.AccountSnapshot(ctx)
+	} else {
+		accounts, err = detector.accounts.ListAccounts(ctx)
+		if err == nil {
+			aliases, err = detector.accounts.ListCLIAliases(ctx)
+		}
+	}
 	if err != nil {
-		return empty
+		return empty, err
 	}
 	desktopProviders := make(map[string]bool, 16)
 	for _, definition := range detector.catalog.List() {
@@ -285,8 +297,7 @@ func (detector *detector) running(ctx context.Context) hostapps.Running {
 	for index := range accounts {
 		accounts[index].Desktop = desktopProviders[strings.ToLower(accounts[index].Provider)]
 	}
-	aliases, _ := detector.accounts.ListCLIAliases(ctx)
-	return detector.scanner.Running(ctx, accounts, detector.aiHomeDir, aliases)
+	return detector.scanner.ScanRunning(ctx, accounts, detector.aiHomeDir, aliases)
 }
 
 // unfilledFields 列出当前依赖下仍然没有可信来源的键；每次返回新切片。

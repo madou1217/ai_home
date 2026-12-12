@@ -14,20 +14,20 @@ import (
 )
 
 const (
-	// webuiWarmupSettleDelay 对应原 Node 启动后等待服务平稳的 3 秒缓冲期。
-	webuiWarmupSettleDelay = 3 * time.Second
+	// 热点 GET 已有独立的发现任务；不再让首屏多等 3 秒。
+	webuiWarmupSettleDelay = 100 * time.Millisecond
 	// webuiWarmupGap 避免首屏预热请求同时并发压满进程或 CLI 探测。
 	webuiWarmupGap = 250 * time.Millisecond
 	// webuiWarmupRequestTimeout 限制单条预热请求的最长耗时。
 	webuiWarmupRequestTimeout = 30 * time.Second
 )
 
-// webuiWarmupPaths 按原 WARMUP_PATHS 顺序覆盖工具箱与统计首屏路由，
+// webuiWarmupPaths 优先调度带单飞的重型冷读，
 // 使首个真实页面请求可直接命中各切片的内存 SWR 缓存。
 var webuiWarmupPaths = []string{
-	webuitoolkitextapi.NativeResourcesPath,
-	webuitoolkitcoreapi.AppsPath,
 	webuitoolkitcoreapi.ToolsPath,
+	webuitoolkitcoreapi.AppsPath,
+	webuitoolkitextapi.NativeResourcesPath,
 	webuitoolkitenvapi.Path,
 	webuitoolkitcoreapi.MirrorsPath,
 	webuitoolkitextapi.ProviderConfigsPath,
@@ -136,6 +136,10 @@ func dispatchWarmupGET(
 	req := httptest.NewRequest(http.MethodGet, path, nil).WithContext(reqCtx)
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("X-AIH-Warmup", "1")
+	switch path {
+	case webuitoolkitcoreapi.ToolsPath, webuitoolkitcoreapi.AppsPath, webuitoolkitextapi.NativeResourcesPath, webuitoolkitenvapi.Path:
+		req.URL.RawQuery = "async=1"
+	}
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 }

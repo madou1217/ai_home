@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/pluginerr"
@@ -99,12 +100,41 @@ type rawRuntimeInstance struct {
 }
 
 type rawRuntimeInstanceList struct {
+	Warnings  []string             `json:"warnings"`
 	Instances []rawRuntimeInstance `json:"instances"`
 	Actions   []rawRuntimeAction   `json:"actions"`
 }
 
 // ListRuntimeInstances 汇总所有 app.instances 插件返回的实例。
 func (s *Service) ListRuntimeInstances(ctx context.Context) (RuntimeInstanceList, error) {
+	return s.ListRuntimeInstancesFor(ctx, "")
+}
+
+// RuntimeInventoryKey validates a filter against the published generation.
+// Only real plugin IDs may allocate per-filter discovery state.
+func (s *Service) RuntimeInventoryKey(filter string) (int64, bool) {
+	if s == nil || s.runtime == nil {
+		return 0, false
+	}
+	lease := s.runtime.Acquire()
+	if lease == nil {
+		return 0, false
+	}
+	defer lease.Release()
+	if filter == "" {
+		return lease.Generation, true
+	}
+	for _, item := range lease.Snapshot.Projection.ByCapability(AppInstancesCapability) {
+		if item.InstanceID == filter {
+			return lease.Generation, true
+		}
+	}
+	return lease.Generation, false
+}
+
+// ListRuntimeInstancesFor filters before RPC. Independent plugins can probe in
+// parallel; retain projection order for warnings and global actions.
+func (s *Service) ListRuntimeInstancesFor(ctx context.Context, filter string) (RuntimeInstanceList, error) {
 	if s == nil || s.runtime == nil {
 		return RuntimeInstanceList{}, pluginerr.New(CodeRuntimeUnavailable, "插件运行时不可用")
 	}
@@ -114,31 +144,33 @@ func (s *Service) ListRuntimeInstances(ctx context.Context) (RuntimeInstanceList
 	}
 	defer lease.Release()
 	chain := lease.Snapshot.Projection.ByCapability(AppInstancesCapability)
+	parts := make([]RuntimeInstanceList, len(chain))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 4)
+	for i, item := range chain {
+		if filter != "" && item.InstanceID != filter {
+			continue
+		}
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			wg.Wait()
+			return RuntimeInstanceList{}, ctx.Err()
+		}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			parts[i] = s.readRuntimeContribution(ctx, lease.Generation, item.ID, item.InstanceID)
+		})
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return RuntimeInstanceList{}, err
+	}
 	result := RuntimeInstanceList{}
-	for _, item := range chain {
-		raw, err := s.runtime.Invoke(ctx, lease.Generation, item.ID, map[string]any{
-			"schemaVersion": 1,
-			"kind":          "list",
-		}, appInstancesListTimeout)
-		if err != nil {
-			result.Warnings = append(result.Warnings, "插件 "+item.ID+" 运行态读取失败")
-			continue
-		}
-		instances, actions, parseErr := parseRuntimeInstances(raw)
-		if parseErr != nil {
-			result.Warnings = append(result.Warnings, "插件 "+item.ID+" 返回的运行态不合法")
-			continue
-		}
-		for index := range instances {
-			instances[index].PluginID = item.InstanceID
-			instances[index].ContributionID = item.ID
-		}
-		for index := range actions {
-			actions[index].PluginID = item.InstanceID
-			actions[index].ContributionID = item.ID
-		}
-		result.Instances = append(result.Instances, instances...)
-		result.Actions = append(result.Actions, actions...)
+	for _, part := range parts {
+		result.Instances = append(result.Instances, part.Instances...)
+		result.Actions = append(result.Actions, part.Actions...)
+		result.Warnings = append(result.Warnings, part.Warnings...)
 	}
 	for index := range result.Instances {
 		for actionIndex := range result.Instances[index].Actions {
@@ -159,10 +191,35 @@ func (s *Service) ListRuntimeInstances(ctx context.Context) (RuntimeInstanceList
 	return result, nil
 }
 
-func parseRuntimeInstances(raw json.RawMessage) ([]RuntimeInstance, []RuntimeInstanceAction, error) {
+func (s *Service) readRuntimeContribution(ctx context.Context, generation int64, id, plugin string) (result RuntimeInstanceList) {
+	defer func() {
+		if recover() != nil {
+			result = RuntimeInstanceList{Warnings: []string{"插件 " + id + " 运行态读取异常"}}
+		}
+	}()
+	// A list is a point-in-time inventory, not an interval CPU measurement.
+	// Match the tree viewer's sampleMs=0 hint; detailed sampling stays opt-in.
+	raw, err := s.runtime.Invoke(ctx, generation, id, map[string]any{"schemaVersion": 1, "kind": "list", "sampleMs": 0}, appInstancesListTimeout)
+	if err != nil {
+		return RuntimeInstanceList{Warnings: []string{"插件 " + id + " 运行态读取失败"}}
+	}
+	instances, actions, warnings, err := parseRuntimeInstances(raw)
+	if err != nil {
+		return RuntimeInstanceList{Warnings: []string{"插件 " + id + " 返回的运行态不合法"}}
+	}
+	for i := range instances {
+		instances[i].PluginID, instances[i].ContributionID = plugin, id
+	}
+	for i := range actions {
+		actions[i].PluginID, actions[i].ContributionID = plugin, id
+	}
+	return RuntimeInstanceList{Instances: instances, Actions: actions, Warnings: warnings}
+}
+
+func parseRuntimeInstances(raw json.RawMessage) ([]RuntimeInstance, []RuntimeInstanceAction, []string, error) {
 	var payload rawRuntimeInstanceList
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if len(payload.Instances) > maxAppInstances {
 		payload.Instances = payload.Instances[:maxAppInstances]
@@ -212,7 +269,7 @@ func parseRuntimeInstances(raw json.RawMessage) ([]RuntimeInstance, []RuntimeIns
 		}
 		actions = append(actions, parsed)
 	}
-	return instances, actions, nil
+	return instances, actions, sanitizeRuntimeList(payload.Warnings), nil
 }
 
 func parseRuntimeAction(action rawRuntimeAction) (RuntimeInstanceAction, bool) {
@@ -288,7 +345,7 @@ func (s *Service) OperateRuntimeInstance(
 		result.Output = sanitizeRuntimeList(decoded.Output)
 	}
 	if decoded.Instance != nil {
-		instances, _, parseErr := parseRuntimeInstances(json.RawMessage(`{"instances":[` + mustJSON(decoded.Instance) + `]}`))
+		instances, _, _, parseErr := parseRuntimeInstances(json.RawMessage(`{"instances":[` + mustJSON(decoded.Instance) + `]}`))
 		if parseErr == nil && len(instances) == 1 {
 			instances[0].ContributionID = contributionID
 			result.Instance = &instances[0]

@@ -3,8 +3,10 @@ package webuitoolkitextapi
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/nativeresources"
+	"github.com/madou1217/ai_home/internal/transport/http/readview"
 )
 
 const nativeResourcesMaxBodyBytes = 128 * 1024
@@ -17,7 +19,13 @@ func (h *Handler) serveNativeResources(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case http.MethodGet:
-		report, err := h.nativeResources.Report(r.Context())
+		ctx, cancel := readview.WaitBudget(r)
+		defer cancel()
+		report, err := h.nativeView.Get(ctx, time.Second, 30*time.Second, h.nativeResources.Report)
+		if ctx.Err() != nil {
+			readview.Pending(w)
+			return
+		}
 		if err != nil {
 			writeNativeResourceError(w, err)
 			return
@@ -40,6 +48,7 @@ func (h *Handler) serveNativeResources(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
+		defer h.nativeView.Clear()
 		resp, err := h.nativeResources.Operate(r.Context(), input)
 		if err != nil {
 			writeNativeResourceError(w, err)

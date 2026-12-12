@@ -776,7 +776,6 @@ func countProviderConfigFiles(ctx context.Context, cat *providers.Catalog, hostH
 // ListManagedApps 返回工具箱内全部 CLI / Desktop / IDE 应用状态，并带短期 SWR 缓存。
 func (m *Manager) ListManagedApps(ctx context.Context, opts Options) ListResult {
 	shouldCache := (opts.CacheInventory == nil || *opts.CacheInventory) &&
-		!opts.RefreshInventory &&
 		opts.ProbeVersions != "sync"
 	if !shouldCache {
 		return m.buildManagedApps(ctx, opts)
@@ -785,13 +784,16 @@ func (m *Manager) ListManagedApps(ctx context.Context, opts Options) ListResult 
 	now := (&opts).nowTime()
 
 	m.mu.Lock()
+	if opts.RefreshInventory {
+		delete(m.inventoryCache, key)
+	}
 	cached, hasCached := m.inventoryCache[key]
-	if hasCached && now.Sub(cached.at) < inventoryCacheTTL {
+	if !opts.RefreshInventory && hasCached && now.Sub(cached.at) < inventoryCacheTTL {
 		m.mu.Unlock()
 		return cached.value
 	}
 	inFlight := m.inventoryFlight[key]
-	if hasCached && now.Sub(cached.at) < inventoryCacheMaxStale {
+	if !opts.RefreshInventory && hasCached && now.Sub(cached.at) < inventoryCacheMaxStale {
 		if inFlight == nil {
 			m.startInventoryBuildLocked(key, opts)
 		}
@@ -807,7 +809,8 @@ func (m *Manager) ListManagedApps(ctx context.Context, opts Options) ListResult 
 	case <-inFlight.done:
 		return inFlight.value
 	case <-ctx.Done():
-		return m.buildManagedApps(ctx, opts)
+		// The shared probe continues; never start a second scan on cancellation.
+		return ListResult{}
 	}
 }
 
@@ -819,8 +822,8 @@ func (m *Manager) startInventoryBuildLocked(key string, opts Options) *inventory
 		val := m.buildManagedApps(context.Background(), opts)
 		m.mu.Lock()
 		call.value = val
-		m.inventoryCache[key] = inventoryEntry{at: (&opts).nowTime(), value: val}
 		if m.inventoryFlight[key] == call {
+			m.inventoryCache[key] = inventoryEntry{at: (&opts).nowTime(), value: val}
 			delete(m.inventoryFlight, key)
 		}
 		m.mu.Unlock()
@@ -837,9 +840,11 @@ func (m *Manager) InvalidateCache(cacheKey string) {
 	defer m.mu.Unlock()
 	if strings.TrimSpace(cacheKey) == "" {
 		clear(m.inventoryCache)
+		clear(m.inventoryFlight)
 		return
 	}
 	delete(m.inventoryCache, strings.TrimSpace(cacheKey))
+	delete(m.inventoryFlight, strings.TrimSpace(cacheKey))
 }
 
 // MarkInventoryStale 将清单缓存标记为过期以触发下次请求后台重建。

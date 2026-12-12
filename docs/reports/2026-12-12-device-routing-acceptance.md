@@ -57,3 +57,19 @@
 - 两次正式状态之间 Mac 继续接收约 27.5 MB，bridgeHealthy=true、Moonlight 仍运行；主路保持原生 QUIC P2P（IPv4 打洞和 IPv6 之间自动优选）。
 - 发送端 lane drops 计数包含排队拒绝、过期及发送失败，后续可能经备用路径发送成功，不能与 Moonlight 画面丢帧率等同。对应原始计数保存在 `final-device-media-counters.json`；没有以接收桥 drops=0 覆盖发送端不同计数。
 - 最终已跟踪工作区和暂存区干净；仅保留未跟踪的 `plugins/network-socks-http-bridge/__pycache__/`。已结束本会话遗留的两条挂起只读 SSH 查询，没有停止正式隧道、插件或服务。
+
+## 强制选路失败续验（09:32–09:39）
+
+本阶段只补充真实故障验收和状态核对，没有修改产品源码、重新构建或重启服务。
+
+- 只读调用两端 WireGuard 插件的 `authorization-status`，Windows 请求 `82145376…`、Mac 请求 `6535a88a…` 均返回系统命令完成、退出码 0。读取没有发起新授权。公开握手快照已超过 180 秒，因此当前仍显示待验证；没有将历史授权成功写成当前握手证明。
+- 真实文件失败验收记录：`pinned-route-failure-20261212-093253.json`，SHA-256 `98299eb43a107c18952917f38450e490a079a4b298bd3a0552212fd43c158aa8`。
+- Windows 强制 `lan-direct`，发送新的随机 256 KiB 文件并由 Mac 请求内容。八次观察均 `materialized=false`，没有落地文件，没有新的发送成功回执。对应日志明确记录 `clipboard_selected_fabric_transport_failed`，没有改走 SSH、Tailscale 或其他路径。
+- Windows 将 `tailscale` 临时绑定到既有 SSH profile，同时强制 `tailscale`。探测明确显示“请为该路径绑定对应的 Server 配置”。另一个随机 256 KiB 文件同样八次观察未落地、没有新的成功回执，日志记录 `clipboard_transport_unavailable: tailscale`。
+- 两个失败场景的内容请求均返回 `cancelled`，在恢复自动选路前已取消。选路和 profile 映射恢复原值；两端最终为 `preferredTransport=auto`、`transferLanes=1`、`syncEnabled=true`。
+- 恢复检查有一次 Windows 的 Rendezvous 返回“协调 Server 连接失败”，随后重新探测通过。失败快照保留在 `followup-windows-final-status.json`，恢复快照为 `followup-windows-probe-repeat.json`；没有删除失败记录或宣称长期无波动。
+- 针对这次新出现的 Rendezvous 瞬时失败，补做强制该路径双向随机 256 KiB 实传，文件大小、SHA-256 和发送端最新实际路径均匹配，2/2 通过：`route-acceptance-20261212-093725.json`，SHA-256 `83724004200341642acf81149464aff3c7169b09fd8790556e9a055dcda46569`。结束后再次恢复两端自动选路。
+- 当前 Mac 正式桌面仍为 connected、bridgeHealthy=true、Moonlight 运行，4 个连接、1 个物理网卡、`aggregationActive=false`，观察主路为原生 `quic-p2p-stun`；Windows 主机侧也报告原生 QUIC P2P。最新桥 RTT 为 43 ms；没有在本阶段重新观察画面统计或测量输入到显示延迟。
+- 本阶段仍未具备 LAN 双向路由或第二条独立出口。前者需两端同局域网或两个私网之间真实双向路由；后者按用户此前选择暂缓验收。本阶段故障检查证明严格选路行为，不能代替这两项网络验收。
+
+审查采用 self_review，逐项比对失败日志、成功回执时间、接收端落地文件、配置恢复结果及上述证据摘要。文档交付只涉及本报告的增量，原始证据保留在 `.test-artifacts/plugin-business-ui-20261212/`，不提交脚本、二进制或证据 JSON。

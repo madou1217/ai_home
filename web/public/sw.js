@@ -67,11 +67,19 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 静态静态资源采用 Cache First + Network Revalidate
+  // A Range or conditional request must reach ServeContent, never a cached 200.
+  if (['range', 'if-match', 'if-none-match', 'if-modified-since', 'if-unmodified-since'].some(h => event.request.headers.has(h))) return;
+
+  // 静态资源采用 Cache First；仅非哈希文件需要后台刷新。
   if (url.pathname.startsWith('/ui/static/') || url.pathname.endsWith('.js') || url.pathname.endsWith('.css') || url.pathname.endsWith('.png')) {
+    const stampedBundle = CACHE_NAME !== 'aih-hos6-pwa-dev'
+      && /\.[a-f0-9]{8,}\.(?:async\.)?(?:m?js|css)$/i.test(url.pathname);
     event.respondWith(
-      caches.match(event.request).then((cached) => {
+      caches.match(event.request, { cacheName: CACHE_NAME }).then((cached) => {
         if (cached) {
+          // The stamp covers the source bytes of hashed JS/CSS (including
+          // same-name rebundles), not arbitrary static files or dev output.
+          if (stampedBundle && cached.headers.get('cache-control')?.split(',').some(v => v.trim().toLowerCase() === 'immutable')) return cached;
           fetch(event.request).then((networkRes) => {
             if (networkRes.ok) {
               caches.open(CACHE_NAME).then((c) => c.put(event.request, networkRes)).catch(() => {});
@@ -79,7 +87,9 @@ self.addEventListener('fetch', (event) => {
           }).catch(() => {});
           return cached;
         }
-        return fetch(event.request).then((res) => {
+        // On the first fill after a worker upgrade, revalidate even a fresh
+        // immutable HTTP cache entry. A 304 can still reuse all of its bytes.
+        return fetch(event.request, stampedBundle ? { cache: 'no-cache' } : undefined).then((res) => {
           if (res.ok) {
             const clone = res.clone();
             caches.open(CACHE_NAME).then((c) => c.put(event.request, clone)).catch(() => {});

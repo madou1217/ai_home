@@ -163,6 +163,10 @@ func (handler *Handler) serveFile(response http.ResponseWriter, request *http.Re
 		header.Set("Expires", "0")
 	}
 
+	if canPrecompress(target) && handler.servePrecompressed(response, request, target, etag) {
+		return
+	}
+
 	// Use the same precondition and range evaluation for GET and HEAD, whether
 	// the ETag was cached or freshly computed. In particular, If-Match must
 	// not be ignored merely because the request has no Range header.

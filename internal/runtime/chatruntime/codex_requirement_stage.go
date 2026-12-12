@@ -178,21 +178,3 @@ func (d *CodexSessionDriver) verifyStageThread(ctx context.Context, active *code
 	_, err := d.store.UpdateRuntimeBinding(ctx, d.session.SessionID, map[string]any{"requirementStageObserved": details}, nil)
 	return err
 }
-
-// Prepare an account-scoped driver only long enough to read its native model/list.
-// This does not create a canonical session or submit a turn.
-func (s *Service) RequirementStageCatalog(ctx context.Context, ref string) (map[string]any, error) {
-	if strings.TrimSpace(ref) == "" || ref == GatewayRuntimeScope {
-		return nil, NewError("stage_native_account_required", http.StatusUnprocessableEntity, nil)
-	}
-	draft := &Session{SessionID: BranchSessionID("requirement-catalog:" + ref), Provider: "codex", ExecutionAccountRef: ref, State: "idle", Policy: map[string]any{}}
-	p, e := s.actors.Prepare(ctx, draft)
-	if e != nil {
-		return nil, e
-	}
-	defer p.Dispose()
-	if p.Entry == nil || p.Entry.ComposerCatalog == nil {
-		return nil, NewError("stage_native_catalog_unavailable", http.StatusServiceUnavailable, nil)
-	}
-	return p.Entry.ComposerCatalog(ctx)
-}

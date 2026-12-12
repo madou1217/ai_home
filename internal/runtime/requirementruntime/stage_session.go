@@ -2,7 +2,6 @@ package requirementruntime
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"github.com/madou1217/ai_home/application/requirements"
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
@@ -24,17 +23,25 @@ func (d *WorkDispatcher) StageCatalog(ctx context.Context, provider, ref string)
 	if e != nil {
 		return requirements.StageCatalog{}, e
 	}
-	catalog, e := c.RequirementStageCatalog(ctx, ref)
+	models, e := c.RequirementStageCatalog(ctx, ref)
 	if e != nil {
-		return requirements.StageCatalog{}, fmt.Errorf("%w: 本地账号原生目录不可用：%s", requirements.ErrUnavailable, summaryText(e.Error()))
+		if issue, ok := chatruntime.AsRuntimeError(e); ok {
+			switch issue.Code {
+			case "native_account_disabled", "native_model_account_disabled":
+				return requirements.StageCatalog{}, fmt.Errorf("%w: 固定的 Codex 账号已禁用，请核对账号状态后刷新原生目录（%s）", requirements.ErrUnavailable, issue.Code)
+			case "native_account_not_found", "native_model_account_not_found":
+				return requirements.StageCatalog{}, fmt.Errorf("%w: 找不到固定的 Codex 账号，请核对账号绑定（%s）", requirements.ErrUnavailable, issue.Code)
+			}
+			return requirements.StageCatalog{}, fmt.Errorf("%w: 本地账号原生目录不可用：%s", requirements.ErrUnavailable, issue.Code)
+		}
+		return requirements.StageCatalog{}, fmt.Errorf("%w: 无法读取固定账号的原生模型目录", requirements.ErrUnavailable)
 	}
-	b, e := json.Marshal(catalog["models"])
-	if e != nil {
-		return requirements.StageCatalog{}, e
+	if len(models) == 0 {
+		return requirements.StageCatalog{}, fmt.Errorf("%w: 账号无已确认模型目录", requirements.ErrUnavailable)
 	}
 	out := requirements.StageCatalog{Provider: provider, AccountRef: ref, Source: "codex.model/list", ServiceTiers: []string{"default", "fast"}}
-	if e = json.Unmarshal(b, &out.Models); e != nil || len(out.Models) == 0 {
-		return out, fmt.Errorf("%w: 账号无已确认模型目录", requirements.ErrUnavailable)
+	for _, model := range models {
+		out.Models = append(out.Models, requirements.StageCatalogModel(model))
 	}
 	return out, nil
 }

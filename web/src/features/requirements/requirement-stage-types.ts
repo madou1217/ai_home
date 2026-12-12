@@ -102,7 +102,7 @@ export function stageError(error: unknown): { status?: number; message: string }
   const serverMessage = typeof detail?.error === 'string' ? detail.error : detail?.error?.message;
   return {
     status: value?.response?.status || value?.status,
-    message: serverMessage || detail?.message || (error instanceof Error ? error.message : '请求失败，请重试读取当前状态')
+    message: detail?.message || serverMessage || (error instanceof Error ? error.message : '请求失败，请重试读取当前状态')
   };
 }
 

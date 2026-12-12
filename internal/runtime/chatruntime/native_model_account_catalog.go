@@ -12,38 +12,9 @@ import (
 
 func (r *NativeModelCatalogResolver) readAccountModels(ctx context.Context, target NativeExecutionDescriptor) (nativeModelCatalogRead, error) {
 	read := nativeModelCatalogRead{observation: NativeModelCatalogObservation{Source: "account_models"}}
-	if r.AccountStore == nil {
-		return read, NewError("native_model_accounts_unavailable", http.StatusServiceUnavailable, nil)
-	}
-	if err := r.checkNativeAccount(ctx, target); err != nil {
-		return read, err
-	}
-	catalog, err := r.AccountStore.ListAllAccountModels(ctx)
+	set, policies, err := r.accountModelPolicies(ctx, target)
 	if err != nil {
-		return read, nativeModelSourceError("native_model_catalog_unavailable", err)
-	}
-	var set *accountapp.AccountModelSet
-	for i := range catalog.Sets {
-		if catalog.Sets[i].AccountRef.String() != target.AccountRef {
-			continue
-		}
-		if set != nil || catalog.Sets[i].ProviderID != target.Provider {
-			return read, NewError("native_model_catalog_identity_mismatch", http.StatusUnprocessableEntity, nil)
-		}
-		set = &catalog.Sets[i]
-	}
-	policies := map[string]accountapp.AccountModel{}
-	if set != nil {
-		for _, model := range set.Models {
-			id := model.ModelID().String()
-			if !model.IsValid() || model.AccountRef().String() != target.AccountRef {
-				return read, NewError("native_model_catalog_invalid", http.StatusServiceUnavailable, nil)
-			}
-			if _, duplicate := policies[id]; duplicate {
-				return read, NewError("native_model_catalog_invalid", http.StatusServiceUnavailable, nil)
-			}
-			policies[id] = model
-		}
+		return read, err
 	}
 
 	ids := []string{}
@@ -126,6 +97,43 @@ func (r *NativeModelCatalogResolver) readAccountModels(ctx context.Context, targ
 	}
 	read.models = out
 	return read, nil
+}
+
+func (r *NativeModelCatalogResolver) accountModelPolicies(ctx context.Context, target NativeExecutionDescriptor) (*accountapp.AccountModelSet, map[string]accountapp.AccountModel, error) {
+	if r.AccountStore == nil {
+		return nil, nil, NewError("native_model_accounts_unavailable", http.StatusServiceUnavailable, nil)
+	}
+	if err := r.checkNativeAccount(ctx, target); err != nil {
+		return nil, nil, err
+	}
+	catalog, err := r.AccountStore.ListAllAccountModels(ctx)
+	if err != nil {
+		return nil, nil, nativeModelSourceError("native_model_catalog_unavailable", err)
+	}
+	var set *accountapp.AccountModelSet
+	for i := range catalog.Sets {
+		if catalog.Sets[i].AccountRef.String() != target.AccountRef {
+			continue
+		}
+		if set != nil || catalog.Sets[i].ProviderID != target.Provider {
+			return nil, nil, NewError("native_model_catalog_identity_mismatch", http.StatusUnprocessableEntity, nil)
+		}
+		set = &catalog.Sets[i]
+	}
+	policies := map[string]accountapp.AccountModel{}
+	if set != nil {
+		for _, model := range set.Models {
+			id := model.ModelID().String()
+			if !model.IsValid() || model.AccountRef().String() != target.AccountRef {
+				return nil, nil, NewError("native_model_catalog_invalid", http.StatusServiceUnavailable, nil)
+			}
+			if _, duplicate := policies[id]; duplicate {
+				return nil, nil, NewError("native_model_catalog_invalid", http.StatusServiceUnavailable, nil)
+			}
+			policies[id] = model
+		}
+	}
+	return set, policies, nil
 }
 
 func (r *NativeModelCatalogResolver) checkNativeAccount(ctx context.Context, target NativeExecutionDescriptor) error {

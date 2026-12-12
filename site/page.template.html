@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="AI Home：管理 AI 账号与模型，连接远程桌面，按需传输跨设备内容。使用步骤、可操作的业务流程与有证据的能力说明。"
+    />
+    <meta name="theme-color" content="#f8f8f2" />
+    <meta property="og:title" content="AI Home · 让工作，在设备之间继续" />
+    <meta
+      property="og:description"
+      content="账号、模型、远程桌面与 Lumen。基于已有实现和真机验收重新编写。"
+    />
+    <title>AI Home · 让工作，在设备之间继续</title>
+    <link rel="icon" type="image/svg+xml" href="assets/symbol.svg" />
+    <link rel="stylesheet" href="style.css" />
+    <script src="flows.js" defer></script>
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">跳到正文</a>
+    <header class="site-header">
+      <div class="nav-shell">
+        <a class="brand" href="./" aria-label="AI Home 首页"
+          ><img src="assets/symbol.svg" width="32" height="32" alt="" /><span>AI Home</span
+          ><span class="brand-caption">个人设备与 AI 工作台</span></a
+        >
+        <nav aria-label="主导航">
+          <a href="#capabilities">能做什么</a><a href="#flows">流程演示</a
+          ><a href="guides/quick-start.html">使用指南</a><a href="#verified">验证范围</a>
+        </nav>
+        <a class="repo-link" href="https://github.com/madou1217/ai_home"
+          >GitHub <span aria-hidden="true">↗</span></a
+        >
+      </div>
+    </header>
+    <main id="main">
+      <section class="hero section-shell" aria-labelledby="hero-title">
+        <div class="eyebrow">
+          <span class="tiny-square" aria-hidden="true"></span> AI HOME
+          <span class="eyebrow-divider">/</span> 让工具与设备回到同一张工作台
+        </div>
+        <div class="hero-columns">
+          <div>
+            <h1 id="hero-title">
+              让工作，<br />在设备之间<span class="serif-accent">继续。</span>
+            </h1>
+            <p class="hero-lead">
+              从一个可用的模型开始。<br />把桌面、文件与项目，接回你手上的任务。
+            </p>
+            <div class="hero-actions">
+              <a class="button primary" href="guides/quick-start.html"
+                >开始使用 <span aria-hidden="true">↗</span></a
+              ><a class="text-link" href="#flows"
+                >看看真实业务怎么走 <span aria-hidden="true">↓</span></a
+              >
+            </div>
+          </div>
+          <aside class="hero-note">
+            <span class="note-index">01 — 04</span>
+            <p>账号与模型<br />远程桌面<br />按需内容<br />设备上的插件操作</p>
+            <span class="small-meta">CLI · Server · Web 工作台</span>
+          </aside>
+        </div>
+        <figure class="hero-figure">
+          <img
+            src="assets/overview.svg"
+            width="1200"
+            height="710"
+            alt="业务结构示意：CLI 与网页进入 AIH Server，插件与 Lumen 将桌面和文件连接到目标设备"
+          />
+          <figcaption>
+            <span>一张图，看清各自的业务路径。</span><span>结构示意 · 不表示设备实时状态</span>
+          </figcaption>
+        </figure>
+        <p class="version-note">
+          内容基于 <time datetime="2026-12-12">2026-12-12</time> 的 main 与真机记录。公开 v1.0.0
+          发布于 12 月 9 日，早于本轮修复。<a href="guides/quick-start.html">核对版本与安装 →</a>
+        </p>
+      </section>
+
+      <section id="capabilities" class="section-shell content-section" aria-labelledby="cap-title">
+        <div class="section-heading">
+          <div>
+            <span class="eyebrow">01 / WORKBENCH</span>
+            <h2 id="cap-title">从需要完成的事开始。</h2>
+          </div>
+          <p>每项能力都有入口、操作与范围。<br />先找到自己的任务，再打开对应工具。</p>
+        </div>
+        <div class="capability-grid">{{CAPABILITIES}}</div>
+      </section>
+
+      <section class="workflow-section" id="flows" aria-labelledby="flow-title">
+        <div class="section-shell content-section">
+          <div class="section-heading">
+            <div>
+              <span class="eyebrow">02 / WALK THROUGH</span>
+              <h2 id="flow-title">一步一步，看见业务如何完成。</h2>
+            </div>
+            <p>选择一个场景，运行或逐步查看。<br />流程演示不会连接设备或更改配置。</p>
+          </div>
+          <div class="flow-workbench" data-flow-player>
+            <div class="flow-tabs" role="group" aria-label="选择流程">
+              <button type="button" data-flow="desktop" aria-pressed="true">远程桌面</button
+              ><button type="button" data-flow="lumen" aria-pressed="false">Lumen 内容</button
+              ><button type="button" data-flow="gateway" aria-pressed="false">模型请求</button>
+            </div>
+            <div class="flow-toolbar">
+              <div>
+                <span class="demo-label">可操作的流程示意</span>
+                <h3 data-flow-title>远程桌面：从设备到画面</h3>
+              </div>
+              <label class="scenario-label"
+                >场景
+                <select data-flow-scenario aria-label="选择流程场景">
+                  <option>正在准备交互</option>
+                </select></label
+              >
+            </div>
+            <p class="flow-intro" data-flow-intro>
+              先选择设备，再安装和配对，最后在客户端核对实际画面。
+            </p>
+            <ol class="flow-track" data-flow-track aria-label="业务步骤">
+              <li>选择设备</li>
+              <li>安装并配对</li>
+              <li>准备会话</li>
+              <li>插件启动</li>
+              <li>核对画面</li>
+            </ol>
+            <div class="flow-detail">
+              <div class="step-number" data-flow-number aria-hidden="true">01</div>
+              <div>
+                <span class="small-meta" data-flow-phase>准备</span>
+                <h4 data-step-title>选择并核对设备</h4>
+                <p data-step-body>
+                  操作使用当前所选 Server。Windows 是主机，Mac 是本轮已验证的客户端。
+                </p>
+                <div class="outcome-line" data-step-check>
+                  检查：页面设备名称、应用清单与目标一致。
+                </div>
+              </div>
+            </div>
+            <div class="flow-controls">
+              <div>
+                <button class="button primary" type="button" data-flow-play disabled>
+                  播放流程</button
+                ><button class="button secondary" type="button" data-flow-next disabled>
+                  下一步 <span aria-hidden="true">→</span></button
+                ><button class="quiet-button" type="button" data-flow-reset disabled>重置</button>
+              </div>
+              <p class="flow-status" role="status" aria-live="polite" data-flow-status>
+                启用 JavaScript 后可运行交互；下方有完整静态步骤。
+              </p>
+            </div>
+            <p class="motion-note" data-motion-note></p>
+            <noscript
+              ><p class="no-script">
+                交互未启用，完整步骤可在下面展开或进入各项使用指南。
+              </p></noscript
+            >
+          </div>
+          <details class="static-flows">
+            <summary>查看全部静态步骤与失败分支</summary>
+            {{STATIC_FLOWS}}
+          </details>
+          <div class="flow-reading">
+            <a href="guides/desktop.html">桌面使用指南 ↗</a
+            ><a href="guides/lumen.html">Lumen 使用指南 ↗</a
+            ><a href="guides/accounts.html">账号与模型指南 ↗</a>
+          </div>
+        </div>
+      </section>
+
+      <section id="verified" class="section-shell content-section" aria-labelledby="verified-title">
+        <div class="section-heading">
+          <div>
+            <span class="eyebrow">03 / OBSERVED & VERIFIED</span>
+            <h2 id="verified-title">结果有证据，范围有边界。</h2>
+          </div>
+          <p>以下是记录时的真机结果。<br />网页不将历史快照作为当前在线状态。</p>
+        </div>
+        <div class="verification-cards">
+          <article>
+            <span class="small-meta">LUMEN · 2026-12-12</span>
+            <div class="big-number">14<span>/14</span></div>
+            <h3>七路径，双向文件通过</h3>
+            <p>
+              随机 256 KiB 文件；核对落地大小、SHA-256
+              和发送端实际路径。该样本不代表所有文件大小与网络。
+            </p>
+          </article>
+          <article>
+            <span class="small-meta">DESKTOP · WINDOWS → MAC</span>
+            <div class="big-number">720<span>p / HEVC</span></div>
+            <h3>原生 P2P 桌面实流</h3>
+            <p>
+              09 时段观察约 30 FPS，网络与抖动丢帧
+              0.00%。这是短时客户端统计，未精确测量输入到显示延迟。
+            </p>
+          </article>
+          <article>
+            <span class="small-meta">ROUTING · FAILURE CHECK</span>
+            <div class="big-number word-number">失败<span>会停下来</span></div>
+            <h3>指定路径不可用时明确失败</h3>
+            <p>
+              LAN 不可达与 Tailscale 错绑 SSH
+              的实测未落地文件，没有新增成功回执，也未静默改走其他路径。
+            </p>
+          </article>
+        </div>
+        <div class="routes-heading">
+          <h3>文件实际走过的路径</h3>
+          <span class="small-meta">Windows ⇄ Mac · 双向各 256 KiB</span>
+        </div>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="路径实测表格">
+          <table class="routes-table">
+            <thead>
+              <tr>
+                <th scope="col">路径</th>
+                <th scope="col">类型</th>
+                <th scope="col">双向实传</th>
+                <th scope="col">使用条件</th>
+              </tr>
+            </thead>
+            <tbody>
+              {{ROUTES}}
+            </tbody>
+          </table>
+        </div>
+        <div class="limits-heading">
+          <h3>这些条件仍需分别验收</h3>
+          <p>四条连接只有一条宽带时，不会得到四倍容量。</p>
+        </div>
+        <div class="limit-grid">{{LIMITATIONS}}</div>
+        <p class="source-line">
+          源码基线
+          <a href="https://github.com/madou1217/ai_home/tree/{{BASELINE}}"
+            ><code>{{BASELINE_SHORT}}</code></a
+          >
+          · <a href="guides/verification.html">方法、原始证据与统计口径 ↗</a> ·
+          <a href="guides/capabilities.html">完整能力清单 ↗</a>
+        </p>
+      </section>
+
+      <section class="start-section">
+        <div class="section-shell start-inner">
+          <div>
+            <span class="eyebrow">04 / START SMALL</span>
+            <h2>先完成一件小事。</h2>
+            <p>连上自己的 Server，确认一个模型可用。<br />再把需要的设备与任务接进来。</p>
+            <a class="button primary" href="guides/quick-start.html"
+              >打开开始使用指南 <span aria-hidden="true">↗</span></a
+            >
+          </div>
+          <div class="terminal">
+            <div class="terminal-top">
+              <span class="terminal-dots" aria-hidden="true">● ● ●</span
+              ><span>只读检查 · 已安装 AI Home</span
+              ><button
+                type="button"
+                class="copy-button"
+                data-copy="aih --help&#10;aih server status&#10;aih ls"
+                disabled
+              >
+                复制
+              </button>
+            </div>
+            <pre><code><span class="prompt">$</span> aih --help
+<span class="prompt">$</span> aih server status
+<span class="prompt">$</span> aih ls</code></pre>
+            <p>不预填假成功输出；结果以你的设备为准。</p>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer class="section-shell site-footer">
+      <a class="brand" href="./"
+        ><img src="assets/symbol.svg" width="28" height="28" alt="" /><span>AI Home</span></a
+      >
+      <p>有入口，有步骤，有可以核对的结果。</p>
+      <nav aria-label="页脚">
+        <a href="guides/index.html">全部指南</a><a href="guides/troubleshooting.html">故障处理</a
+        ><a href="https://github.com/madou1217/ai_home">源码 ↗</a>
+      </nav>
+      <span class="footer-date">内容核对 · {{VERIFIED_AT}}</span>
+    </footer>
+  </body>
+</html>

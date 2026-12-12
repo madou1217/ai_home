@@ -1,0 +1,205 @@
+{
+  "schemaVersion": 1,
+  "verifiedAt": "2026-12-12",
+  "baseline": "ca6bc747dbc33b67f1cafbdb89d4feca3f9e6429",
+  "releaseBoundary": "本页按 2026-12-12 的 main 源码及双端验收记录编写。最新公开发行包仍为 2026-12-09 的 v1.0.0，不包含其后的全部修复。",
+  "capabilities": [
+    {
+      "id": "accounts",
+      "title": "账号与模型",
+      "description": "在所选 Server 中管理账号、刷新模型和额度，并选择客户端的运行方式。",
+      "entry": "账号管理 / 模型目录",
+      "status": "available",
+      "scope": "具体登录方式、模型和额度读取取决于对应 Provider；目录登记不等于所有平台均已实测。",
+      "sources": [
+        "cmd/aih/account.go",
+        "application/accounts",
+        "web/src/pages/Accounts.tsx"
+      ]
+    },
+    {
+      "id": "gateway",
+      "title": "本机推理网关",
+      "description": "客户端通过 AIH Server 使用已配置的模型；区分账号池、固定账号 Relay 与 Native Direct。",
+      "entry": "aih codex / aih claude",
+      "status": "available",
+      "scope": "固定账号 Relay 仍经过 Server；Native Direct 直接使用原生账号。账号和模型须先可用，不承诺任意跨协议能力等价。",
+      "sources": [
+        "cmd/aih/run.go",
+        "cmd/aih/provider_command.go",
+        "internal/transport/http/relaycore"
+      ]
+    },
+    {
+      "id": "work",
+      "title": "会话与工作区",
+      "description": "从 Chat、Work 或 SSH 开发机进入任务；Connector 只开放显式选择的项目目录。",
+      "entry": "AI 会话 / SSH 开发机",
+      "status": "available",
+      "scope": "原生客户端、受管终端与网页会话有不同生命周期。Connector 不自动启动模型，也不是操作系统沙箱。",
+      "sources": [
+        "web/config/routes.ts",
+        "cmd/aih/workspace.go",
+        "internal/transport/http/webuiworkspaceconnectorapi"
+      ]
+    },
+    {
+      "id": "desktop",
+      "title": "远程桌面插件",
+      "description": "在插件里安装应用、配对、建连和启动 Moonlight，并查看实际主路、备用连接与物理接口。",
+      "entry": "开发工具 → 插件与资源 → 远程桌面 → 功能",
+      "status": "verified",
+      "scope": "本轮实测 Windows Apollo → Mac Moonlight。其他主客端组合不能沿用这份验收。",
+      "sources": [
+        "plugins/remote-desktop-apps",
+        "internal/host/aihserver/webui_remote_desktop_routes.go",
+        "internal/runtime/remotedesktop"
+      ],
+      "evidence": [
+        "docs/reports/2026-12-12-device-routing-acceptance.md",
+        "docs/reports/2026-12-12-plugin-transport-acceptance.md"
+      ]
+    },
+    {
+      "id": "lumen",
+      "title": "Lumen 跨设备内容",
+      "description": "先同步条目信息，收到内容请求后传输文件；强制选路失败时拒绝换路，并校验完成回执。",
+      "entry": "剪贴板 Lumen",
+      "status": "verified",
+      "scope": "七条跨网路径双向文件 14/14 通过，文件为随机 256 KiB。该结果不代表所有大小、网络和时长的覆盖。",
+      "sources": [
+        "application/clipboard",
+        "internal/runtime/clipboardruntime/transfer_send.go",
+        "internal/runtime/clipboardruntime/transport_routes.go"
+      ],
+      "evidence": [
+        "docs/reports/2026-12-12-device-routing-acceptance.md"
+      ]
+    },
+    {
+      "id": "plugins",
+      "title": "按设备操作插件",
+      "description": "插件功能页使用当前选择的设备；切换设备会清除旧结果和旧操作确认。",
+      "entry": "开发工具 → 插件与资源",
+      "status": "verified",
+      "scope": "已实测 Windows 与 Mac 的插件清单、远程桌面和 WireGuard 页面；不能据此声称每个插件的每项操作都已验收。",
+      "sources": [
+        "web/src/services/plugin-control-client.ts",
+        "web/src/hooks/use-device-operation-scope.ts",
+        "web/src/components/toolkit/AihPluginPanel.tsx"
+      ],
+      "evidence": [
+        "docs/reports/2026-12-12-device-routing-acceptance.md"
+      ]
+    },
+    {
+      "id": "writing",
+      "title": "写作与翻译入口",
+      "description": "打开 Markdown 编辑器处理文档；Lingua 使用普通推理 API Key 连接兼容服务。",
+      "entry": "灵感工坊 / 独立桌面客户端",
+      "status": "available",
+      "scope": "Markdown 本地文件可离线编辑；翻译需要可用模型。桌面构建依赖系统 WebView，不将构建通过等同于各平台完整验收。",
+      "sources": [
+        "markdown-desktop/README.md",
+        "lingua/README.md",
+        "web/src/pages/StudioMarkdown.tsx"
+      ]
+    }
+  ],
+  "routes": [
+    {
+      "id": "quic-p2p",
+      "label": "QUIC P2P",
+      "family": "原生加密直连",
+      "windowsToMac": true,
+      "macToWindows": true,
+      "condition": "双端 QUIC 服务和 IPv4 打洞或 IPv6 可达",
+      "evidence": "docs/reports/2026-12-12-device-routing-acceptance.md"
+    },
+    {
+      "id": "tailscale",
+      "label": "Tailscale",
+      "family": "Tailnet 入口",
+      "windowsToMac": true,
+      "macToWindows": true,
+      "condition": "双端入网、入口身份验证通过；实际可能直连或经 DERP",
+      "evidence": "docs/reports/2026-12-12-device-routing-acceptance.md"
+    },
+    {
+      "id": "wireguard",
+      "label": "WireGuard",
+      "family": "插件隧道",
+      "windowsToMac": true,
+      "macToWindows": true,
+      "condition": "双端隧道及对端业务监听可达；握手诊断快照独立过期",
+      "evidence": "docs/reports/2026-12-12-device-routing-acceptance.md"
+    },
+    {
+      "id": "rendezvous",
+      "label": "Rendezvous 打洞",
+      "family": "协调后 QUIC 直连",
+      "windowsToMac": true,
+      "macToWindows": true,
+      "condition": "独立协调节点可达且两端打洞成功；观察到过瞬时协调连接失败",
+      "evidence": "docs/reports/2026-12-12-device-routing-acceptance.md"
+    },
+    {
+      "id": "ssh-tunnel",
+      "label": "SSH 隧道",
+      "family": "加密转发",
+      "windowsToMac": true,
+      "macToWindows": true,
+      "condition": "已认证隧道及对应 Server 入口可用",
+      "evidence": "docs/reports/2026-12-12-device-routing-acceptance.md"
+    },
+    {
+      "id": "fabric-relay",
+      "label": "Fabric 中继",
+      "family": "独立中继节点",
+      "windowsToMac": true,
+      "macToWindows": true,
+      "condition": "协调、中继、信任与目标业务握手通过",
+      "evidence": "docs/reports/2026-12-12-device-routing-acceptance.md"
+    },
+    {
+      "id": "server-relay",
+      "label": "Server Relay",
+      "family": "已认证 HTTPS 入口",
+      "windowsToMac": true,
+      "macToWindows": true,
+      "condition": "绑定匹配同步目标身份的独立 HTTPS Server",
+      "evidence": "docs/reports/2026-12-12-device-routing-acceptance.md"
+    },
+    {
+      "id": "lan-direct",
+      "label": "LAN 直连",
+      "family": "可路由局域网",
+      "windowsToMac": false,
+      "macToWindows": false,
+      "condition": "当前两端跨私网且无双向路由；等待同局域网或真实路由互通",
+      "evidence": "docs/reports/2026-12-12-device-routing-acceptance.md"
+    }
+  ],
+  "limitations": [
+    {
+      "title": "LAN 直连",
+      "status": "等待网络条件",
+      "detail": "当前 Windows 与 Mac 位于不同私网，未完成双向 LAN 实传。"
+    },
+    {
+      "title": "独立多出口带宽聚合",
+      "status": "等待第二条出口",
+      "detail": "当前四个连接只对应一个物理接口，aggregationActive=false；一条 2 Mbps 宽带不会变成 8 Mbps。"
+    },
+    {
+      "title": "按键到画面延迟",
+      "status": "未精确测量",
+      "detail": "已有实流与网络、解码统计；RTT 不能替代完整输入到显示的端到端延迟。"
+    },
+    {
+      "title": "其他平台与长期稳定性",
+      "status": "需分别验收",
+      "detail": "Windows 主机到 Mac 客户端的结果不自动覆盖反向、Linux、其他编码器或长期运行。"
+    }
+  ]
+}

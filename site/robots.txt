@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://madou1217.github.io/ai_home/sitemap.xml

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="AI Home 使用指南：账号与推理。操作步骤、实际范围与证据。"><meta name="theme-color" content="#f8f8f2"><title>账号与推理 · AI Home</title><link rel="icon" href="../assets/symbol.svg" type="image/svg+xml"><link rel="stylesheet" href="../style.css"></head><body><a class="skip-link" href="#main">跳到正文</a><header class="site-header guide-header"><div class="nav-shell"><a class="brand" href="../"><img src="../assets/symbol.svg" width="32" height="32" alt=""><span>AI Home</span></a><nav aria-label="主导航"><a href="../#capabilities">能做什么</a><a href="../#flows">流程演示</a><a href="index.html">使用指南</a><a href="../#verified">验证范围</a></nav><a class="repo-link" href="https://github.com/madou1217/ai_home">GitHub ↗</a></div></header><div class="section-shell guide-shell"><aside class="guide-sidebar"><span class="eyebrow">AI HOME / FIELD GUIDE</span><nav aria-label="文档导航"><a href="index.html">文档目录</a><a href="quick-start.html">开始使用</a><a href="accounts.html" aria-current="page">账号与推理</a><a href="desktop.html">远程桌面</a><a href="lumen.html">Lumen 内容</a><a href="plugins.html">插件业务操作</a><a href="workspaces.html">会话与工作区</a><a href="writing.html">写作与翻译</a><a href="troubleshooting.html">故障处理</a><a href="capabilities.html">能力与范围</a><a href="verification.html">验收与证据</a><a href="requirements.html">R01–R18 状态</a><a href="history.html">历史资料</a></nav><a class="guide-back" href="../">← 返回产品首页</a></aside><main id="main" class="guide-content"><div class="guide-meta">内容核对 2026-12-12 · 源码基线 <code>ca6bc747d</code> · <a href="https://github.com/madou1217/ai_home/blob/main/docs/guides/accounts.md">Markdown 原文 ↗</a></div><h1 id="账号与模型推理">账号与模型推理</h1>
+<p>在「账号管理」维护所选 Server 的账号，在「模型目录」查看和刷新可用模型。登录、额度与模型读取依赖对应 Provider 的实现和上游服务。</p>
+<figure><a href="../assets/gateway-flow.svg"><img src="../assets/gateway-flow.svg" alt="三种推理方式的路径示意" loading="lazy"></a><figcaption>三种推理方式的路径示意 · 业务示意图，可打开查看</figcaption></figure>
+<h2 id="先检查账号与模型">先检查账号与模型</h2>
+<ol><li>确认当前选择的 Server。</li><li>在「账号管理」登录或添加账号，查看状态与失败原因。</li><li>在「模型目录」刷新模型，选择真实可用的模型名。</li><li>发送短请求，确认完整回复与用量记录；刷新成功不能替代这一步。</li></ol>
+<pre><code class="language-sh">aih ls
+aih codex models --json
+aih claude models --json</code></pre>
+<h2 id="选择运行方式">选择运行方式</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="方式、示例、账号从哪里来、请求经过哪里"><table><thead><tr><th scope="col">方式</th><th scope="col">示例</th><th scope="col">账号从哪里来</th><th scope="col">请求经过哪里</th></tr></thead><tbody><tr><td>Gateway 账号池</td><td><code>aih codex</code></td><td>所选 Server 的可用账号池</td><td>AIH Server → 上游</td></tr><tr><td>固定账号 Relay</td><td><code>aih codex relay 1</code></td><td>所选 Server 的账号 1</td><td>AIH Server → 指定账号上游</td></tr><tr><td>Native Direct</td><td><code>aih codex 1</code></td><td>本地 AIH 的账号 1</td><td>原生客户端 → 上游</td></tr></tbody></table></div>
+<p>编号 <code>1</code> 是语法示例，需替换为实际账号。固定 Relay 不会在失败后换成另一账号。Native Direct 的本地账号与远程 Server 的同名编号不是一回事。</p>
+<p>Codex 与 Claude 的网关方式需要目标 Server 的普通推理凭据；账号管理和固定 Relay 数字别名解析需要管理凭据。已配置的客户端通常从现有配置读取，不要把密钥写进分享的命令。</p>
+<h2 id="跨-provider-使用">跨 Provider 使用</h2>
+<p>当前 CLI 提供 <code>aih codex relay &lt;provider&gt; &lt;account_id&gt;</code> 等语法，Server 使用适配器转换协议。请使用该目标账号实际可用的模型；客户端存在的功能、工具、上下文长度和推理参数不保证在另一协议上完全等价。逐模型发送真实任务后再确认适用范围。</p>
+<p>查看当前二进制的准确语法：</p>
+<pre><code class="language-sh">aih codex --help
+aih claude --help
+aih man</code></pre>
+<h2 id="mcp-与会话">MCP 与会话</h2>
+<p><code>aih mcp --help</code> 查看原生 MCP 管理与投影操作；具体 Provider 是否提供该资源，以目录诊断为准。启用 MCP 只说明工具配置可见，仍需在实际客户端里调用并核对结果。</p>
+<p><code>aih resume</code> 选择历史会话，<code>aih ss</code> 进入活跃持久会话。恢复语义依赖原生客户端和运行模式。正在运行的进程、历史会话和网页 Chat 的生命周期不同，见<a href="workspaces.html">会话与工作区</a>。</p>
+<p>本页核对 CLI 帮助与当前实现，没有在本轮逐一重测所有 Provider、模型和登录平台。</p><div class="guide-finish"><a href="index.html">← 全部指南</a><a href="../#flows">交互流程与验证范围 →</a></div></main></div><footer class="section-shell site-footer"><a class="brand" href="../"><img src="../assets/symbol.svg" width="28" height="28" alt=""><span>AI Home</span></a><p>有入口，有步骤，有可以核对的结果。</p><nav aria-label="页脚"><a href="index.html">全部指南</a><a href="verification.html">验收与证据</a><a href="https://github.com/madou1217/ai_home">源码 ↗</a></nav></footer></body></html>

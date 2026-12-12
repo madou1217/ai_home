@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="AI Home 使用指南：开始使用。操作步骤、实际范围与证据。"><meta name="theme-color" content="#f8f8f2"><title>开始使用 · AI Home</title><link rel="icon" href="../assets/symbol.svg" type="image/svg+xml"><link rel="stylesheet" href="../style.css"></head><body><a class="skip-link" href="#main">跳到正文</a><header class="site-header guide-header"><div class="nav-shell"><a class="brand" href="../"><img src="../assets/symbol.svg" width="32" height="32" alt=""><span>AI Home</span></a><nav aria-label="主导航"><a href="../#capabilities">能做什么</a><a href="../#flows">流程演示</a><a href="index.html">使用指南</a><a href="../#verified">验证范围</a></nav><a class="repo-link" href="https://github.com/madou1217/ai_home">GitHub ↗</a></div></header><div class="section-shell guide-shell"><aside class="guide-sidebar"><span class="eyebrow">AI HOME / FIELD GUIDE</span><nav aria-label="文档导航"><a href="index.html">文档目录</a><a href="quick-start.html" aria-current="page">开始使用</a><a href="accounts.html">账号与推理</a><a href="desktop.html">远程桌面</a><a href="lumen.html">Lumen 内容</a><a href="plugins.html">插件业务操作</a><a href="workspaces.html">会话与工作区</a><a href="writing.html">写作与翻译</a><a href="troubleshooting.html">故障处理</a><a href="capabilities.html">能力与范围</a><a href="verification.html">验收与证据</a><a href="requirements.html">R01–R18 状态</a><a href="history.html">历史资料</a></nav><a class="guide-back" href="../">← 返回产品首页</a></aside><main id="main" class="guide-content"><div class="guide-meta">内容核对 2026-12-12 · 源码基线 <code>ca6bc747d</code> · <a href="https://github.com/madou1217/ai_home/blob/main/docs/guides/quick-start.md">Markdown 原文 ↗</a></div><h1 id="开始使用">开始使用</h1>
+<p>AI Home 通过 CLI、Server 与网页工作台管理账号、模型和设备。开始前先分清你正在使用的版本。</p>
+<h2 id="选择版本">选择版本</h2>
+<p>本套文档的源码基线为 <code>ca6bc747dbc33b67f1cafbdb89d4feca3f9e6429</code>（2026-12-12）。<a href="https://github.com/madou1217/ai_home/releases">公开发行页</a>最新版本在本轮核对时为 v1.0.0，发布于 2026-12-09；它不包含后续全部插件与传输修复。</p>
+<p>普通安装请在发行页选择系统与 CPU 对应的完整安装包，核对同名 <code>.sha256</code>。Windows 使用 <code>.exe</code> 安装器，macOS / Linux 使用对应的 <code>.run</code>，也有便携包。单独的 <code>aih-server-*</code> 文件仅是服务端组件，不包含完整 CLI、网页和桌面客户端。不要用旧安装包的版本号推断已包含本轮修复。</p>
+<p>macOS / Linux 下载 <code>.run</code> 后，在终端对实际文件执行：</p>
+<pre><code class="language-sh">chmod +x ./aih-1.0.0-darwin-arm64.run
+./aih-1.0.0-darwin-arm64.run</code></pre>
+<p>上面以 macOS Apple Silicon 的 v1.0.0 文件名为例；其他平台必须使用发行页上真实存在的对应文件。需要本轮改动时，从当前 main 构建或使用后续明确包含这些提交的发行包。</p>
+<h2 id="检查已有安装">检查已有安装</h2>
+<pre><code class="language-sh">aih --help
+aih server status
+aih desktop</code></pre>
+<p><code>aih desktop</code> 用于查看桌面组件信息，不是主仓库 Git 提交证明。源码使用者另以 <code>git rev-parse HEAD</code> 核对代码；服务、网页和插件需要分别核对。已有活跃任务时，先检查运行状态。</p>
+<h2 id="启动并配置第一个账号">启动并配置第一个账号</h2>
+<ol><li>运行 <code>aih server start</code>；已有服务则先查看 <code>aih server status</code>。</li><li>打开 <code>http://127.0.0.1:9527/ui/</code>，按页面要求配置本机 Server 和 Management Key。只在可信设备上查看或填写该密钥。</li><li>在「账号管理」为需要的 Provider 登录或添加账号。OAuth、API Key 和桌面登录的可用方式由相应 Provider 决定。</li><li>到「模型目录」刷新并选择该账号实际可用的模型。模型存在于目录不代表推理已经成功。</li><li>用 CLI 或「AI 会话」发送一个短请求，确认收到完整回复。遇到失败先查看账号、模型与连接状态。</li></ol>
+<pre><code class="language-sh">aih ls
+aih codex models --json
+aih codex</code></pre>
+<p>需要在可信本机终端查看已有管理配置时可执行 <code>aih server config show</code>；只有确实需要查看密钥时才使用 <code>--show-secrets</code>，输出不得贴到公开问题、截图或日志。Management Key 用于管理；普通推理 API Key 用于模型调用与 Lingua。两者不可混用。</p>
+<h2 id="从源码构建">从源码构建</h2>
+<p>在仓库根目录准备 Go 1.26+、Node.js 22+（含 <code>node:sqlite</code>）与 pnpm 10.11.0。Node 用于构建与部分工具；正式 CLI 为 Go。以下命令会安装构建依赖并生成产物：</p>
+<pre><code class="language-sh">pnpm install
+pnpm --dir web install
+npm run go:build
+npm run web:build</code></pre>
+<p>macOS / Linux 构建后先运行 <code>./bin/aih --help</code>，Windows 使用 <code>bin\native\win32-x64\aih-go.exe --help</code>（ARM64 使用相应目录）。需要全局命令时再执行 <code>npm link</code>。不要仅运行 <code>npm link</code> 就假定原生二进制已存在。</p>
+<p>此流程是构建说明；本轮文档重写没有重建或重启正式业务服务。Web 依赖首次安装和 Go 模块下载需要网络。桌面 Markdown / Lingua 有独立构建要求，见<a href="writing.html">写作与翻译</a>。</p>
+<h2 id="添加另一台设备">添加另一台设备</h2>
+<p>在「Server」页面添加其 URL 与 Management Key，点击「探测并保存」，再选择该设备。跨网使用匹配身份的 HTTPS、Tailnet 或受控隧道入口。探测通过后再进入插件功能页，确认设备名称和清单都已切换。</p>
+<p>Server 能连接不代表桌面、文件监听和协调中继都可用；继续按各业务指南验证。</p><div class="guide-finish"><a href="index.html">← 全部指南</a><a href="../#flows">交互流程与验证范围 →</a></div></main></div><footer class="section-shell site-footer"><a class="brand" href="../"><img src="../assets/symbol.svg" width="28" height="28" alt=""><span>AI Home</span></a><p>有入口，有步骤，有可以核对的结果。</p><nav aria-label="页脚"><a href="index.html">全部指南</a><a href="verification.html">验收与证据</a><a href="https://github.com/madou1217/ai_home">源码 ↗</a></nav></footer></body></html>

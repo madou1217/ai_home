@@ -1,111 +1,58 @@
-# Lingua — independent clients
+# Lingua
 
-This package is the new client implementation. The V2.0 reference is in ../docs/design/lingua-v2.html. Lingua connects to the standard inference API (/v1/models and /v1/chat/completions) with an ordinary API Key, never the management API. No historical client UI modules are imported.
+Lingua 提供网页、桌面与浏览器扩展的翻译入口。当前客户端使用普通推理 API Key，通过 OpenAI 兼容的 `/v1/models` 与流式 `/v1/chat/completions` 调用模型。**不要填写 AI Home 的 Management Key。**
 
-## 图片翻译与 OCR
+本说明按 2026-12-12 的当前实现重写，旧版本的管理凭据与功能阶段说明不再作为配置步骤。各平台实测范围需要分别确认，构建成功不能代替实际翻译与系统权限验收。
 
-在「图片翻译」中打开文件、粘贴图片或拖入截图。打开图片后可以先校对原文，再使用已配置的翻译服务。OCR 默认在本机运行。
+## 连接与翻译
 
-macOS 使用 Apple Vision，Windows 使用 Windows OCR 和系统安装的识别语言。Linux 使用 Tesseract，Debian 可安装 `tesseract-ocr-eng`、`tesseract-ocr-chi-sim`。桌面版的「多引擎核对」会列出每个可用引擎的转写、分歧和缺失组件。引擎一致只代表转写相同。
+1. 打开已安装客户端；本机 Server 提供网页资源时，也可打开 `http://127.0.0.1:9527/ui/lingua/index.html`。
+2. 填入兼容推理入口与普通 API Key。远程连接使用 HTTPS，本机回环允许 HTTP。
+3. 刷新模型目录，选择支持文本 Chat Completions 的可用模型。
+4. 输入短文本，核对流式结果、取消和重试。上游模型不可用时处理真实错误，不根据目录存在推断推理可用。
 
-自定义的 Tesseract 语言模型可以放在本地应用数据目录的 `com.aihome.lingua/ocr/tessdata` 中。设置 `TESSDATA_PREFIX` 可优先指定模型目录。
+网页与桌面手动填写的凭据仅用于当前会话；扩展使用本地 `linguaApiConnection` 存储，不随偏好配置导出。旧管理凭据不会自动迁移到普通推理连接。部分流式结果已经到达后不会自动重放请求。
 
-可选的 RapidOCR 使用 Python 3.12 环境中的 `rapidocr-onnxruntime==1.4.4`。可将虚拟环境放在系统本地应用数据目录的 `com.aihome.lingua/ocr` 下，或设置 `LINGUA_RAPIDOCR_PYTHON` 指向其解释器。命令行 `lingua-desktop --ocr-report <图片> 自动检测 verify` 输出与界面相同的候选结果，`--import-png` 从标准输入接收 PNG 并打开工作台。
+## 图片、OCR 与划词
 
-## Build and open
+图片工作区可打开、粘贴或拖入图片，先识别并校对原文，再交给已配置的模型翻译。OCR 和翻译是两个步骤，识别成功不能证明模型调用成功。
+
+macOS 使用 Apple Vision；Windows 依赖 Windows OCR 与已安装语言；Linux 依赖 Tesseract 及语言包。可选 RapidOCR 需要单独准备 Python 环境。具体引擎是否可用以当前机器检测为准，多引擎结果一致不等于文字绝对准确。
+
+原生快捷翻译的系统快捷键为 Ctrl+Alt+Y。macOS 选区读取需要用户授予辅助功能权限；Windows 使用 UI Automation，排除密码控件；X11 使用显式主选区；Wayland 使用剪贴板。系统权限与实际模型可用性需要逐机验证。快捷键失败不应阻止主工作台打开。
+
+浏览器扩展需要实际安装和授权。Chromium 解压扩展由用户在扩展管理页加载；Firefox 临时扩展在重启后失效，正式分发还需要签名。配置导入/导出转移支持的偏好，不包含凭据或历史。扩展产物存在不能代表已经安装。
+
+## 构建入口
+
+在本目录执行：
+
 ```sh
-cd lingua
+node build.mjs
 node build.mjs --publish-web
-# macOS local debug application
-CARGO_HTTP_PROXY='' npx --yes @tauri-apps/cli@2 build --debug --bundles app
 ```
 
-- Web: http://127.0.0.1:9527/ui/lingua/index.html when AI Home is running.
-- Chrome/Edge: enable developer mode on the browser extension page, then load the unpacked dist/extension directory.
-- Firefox: load dist/firefox/manifest.json as a temporary add-on via about:debugging.
-- Desktop: desktop/src-tauri/target/debug/bundle/macos/Lingua.app on macOS 13 or newer (Apple Silicon build verified).
-- Windows x64: dist/windows/lingua-desktop.exe (local debug binary, no production signing). Reproduce with tools/build-windows.ps1 and verified MSVC/SDK inputs. Linux x64: dist/linux/lingua-desktop (debug binary built on Ubuntu 26.04 with isolated GTK/WebKitGTK dependencies). tools/build-linux.sh checks Tauri 2 prerequisites without using sudo.
+第一个命令生成独立资源；第二个命令还发布到 AI Home 网页资源目录。原生构建前先生成资源，原生程序会嵌入网页和扩展产物。
 
-Connect each client to the AI Home server with its management credential. Remote connections require HTTPS; loopback may use HTTP. Manually entered Web/Desktop credentials are session-only. Browser extension credentials are held in extension-local storage, not sync storage or exported configuration.
+桌面端使用 Tauri 2 与系统 WebView，Rust 1.89+ 用于原生实例锁。安装目标平台的编译环境后：
 
-## Current verification and limitations
-- Web: HTTP 200 from the running server and real browser navigation through all nine top-level pages. Unauthenticated calls correctly prompt for configuration.
-- macOS ARM64: cargo check, cargo build, Tauri debug app bundle, local ad-hoc signature verification, process startup passed.
-- Chrome/Edge and Firefox directories have been generated; full installation and feature verification are separate from building.
-- Authenticated Web translation, cancellation, history recording and macOS native Vision OCR have been exercised against real data. Windows x64 compiled; Windows 10 guest startup and initial rendering verified; Linux x64 compilation and Ubuntu Desktop guest startup/render verified; full Windows/Linux interaction and visual regression remain open.
-- PDF/DOCX layout parsing, OS-level global shortcuts, autostart/tray, and certain advanced extension settings are not yet implemented; they must not be treated as complete. Browser text-document input supports TXT, Markdown, SRT and CSV; macOS OCR uses Apple Vision in a bounded worker process; Windows/Linux use installed Tesseract with available language packs.
-- Web/Desktop extension preferences are transferred via export/import rather than an automatic cross-client storage bridge.
+```sh
+cargo check --manifest-path desktop/src-tauri/Cargo.toml
+cargo build --release --manifest-path desktop/src-tauri/Cargo.toml
+```
 
-## Native single-instance lifecycle
+打包入口为 `npm run desktop:bundle`。macOS 使用 WKWebView；Windows 使用 WebView2，打包配置包含其 bootstrapper；Linux 使用 GTK3 / WebKitGTK 4.1，与其他应用的 GTK4 ABI 不能混用。Linux 当前构建目标要求 glibc 2.39+。平台脚本位于 `tools/`，实际执行前检查对应系统依赖。
 
-Since 0.4.x, the desktop GUI uses a per-user OS file lock and authenticated loopback IPC. Equal/lower SemVer launches activate the owner and exit. Newer versions request a graceful handoff, wait for the owner lock to be released, restore window placement and the current text draft, and show the new window after rendering. Handoff text is temporary and does not include management credentials. Unresponsive owners fail closed; OCR CLI workers are exempt. Rust 1.89+ is required for native file locking. Pre-0.4 legacy binaries do not participate in this protocol and must be retired during migration. On macOS, an explicit version upgrade must execute the new binary or use open -n; Launch Services may otherwise reopen the running bundle.
+```sh
+lingua-desktop --build-info
+```
 
-Test: `cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml instance::tests`.
+该命令输出嵌入资源的构建身份，不打开 GUI 或取得实例租约。桌面多开使用用户级锁与认证回环 IPC；相同或更低版本激活已有窗口，新版本请求交接，失败时明确结束。旧版客户端不一定参与该协议。
 
-## Selection translation and browser onboarding (0.5.0)
+## 当前验证边界
 
-The dedicated 划词翻译 page owns all selection settings: trigger, target language, placement, source visibility, font size, auto-copy, browser context menu, delay and length. The browser extension installation/connection center links to this page rather than duplicating settings. In non-extension contexts these are a local profile; apply them in the actual extension using its configuration-code import. Profiles explicitly transfer supported preferences, site rules, glossary, theme and endpoint, never credentials or translation history. Existing credentials are retained only if the endpoint matches.
+既有报告包含网页真实翻译、取消、历史，以及 macOS 原生 OCR 与启动结果；Windows / Linux 各有构建和初始窗口记录。不能将这些结果扩展成所有平台、所有输入格式、所有扩展与系统权限的完整验收。
 
-Native browser preparation detects installed Chrome, Edge and Firefox, extracts packaged resources to a stable app-owned directory, and requests opening its browser extension management page and folder. Chromium unpacked installation/reload still requires user confirmation; Firefox temporary installation expires on restart unless distributed as a signed add-on. No browser policies or profile files are modified. First extension install opens the options page. Use the clipboard profile import to apply settings in a single operation. Desktop cross-application translation currently requires explicit copying to the clipboard; system-wide automatic selection capture is not implemented.
+本轮文档重写未重新运行 Lingua 全矩阵，不承诺 PDF / DOCX 原版式解析、自动跨客户端存储同步或所有系统上的被动选区捕获。字体随资源打包，不依赖远程字体服务；具体系统渲染和 DPI 效果需要实机核对。
 
-Regression: `node tools/selection-regression.mjs` with Playwright and Chromium/Edge exercises the actual extension against a controlled local SSE fixture. Run `node build.mjs` before all native builds; the native executable embeds both dist/extension and dist/firefox.
-
-## Native quick translation (0.6.0)
-
-The native selection page registers Ctrl+Alt+Y through the OS global-hotkey service; shortcut failures never prevent the main workbench from opening. macOS reads the focused Accessibility selection only after explicit invocation and requires user-granted permission; Windows uses UI Automation TextPattern, excluding password controls; X11 reads the explicit primary selection. Wayland is intentionally clipboard-only. No synthetic copy or passive global selection monitor is used.
-
-The pre-created quick window is a separate WebView driven by an in-memory Rust request state. It waits for a rendered presentation acknowledgement, cancels on close, supports retry/stop/partial text, and uses revision checks against stale callbacks. A first-response timeout, idle timeout and configurable total timeout bound native requests. The connection catalog uses a revision-aware refresh so a stale service cannot overwrite the newly configured connection. The selected text is not persisted; the main workbench receives data via explicit IPC. Native permissions and production model access must be verified per machine.
-
-## Inference-only connection (0.8.0)
-
-All clients now use the caller's ordinary API Key with the OpenAI-compatible model
-catalog and streaming Chat Completions endpoints. Server-side settings/provider
-mutation and control-plane credential inheritance have been removed. API model
-selection is local, filtered by advertised text/Chat Completions capabilities;
-the default uses the configured model or the first eligible catalog entry.
-Translation prompts and glossary data are sent through standard inference,
-with no automatic replay after a partially received stream. Desktop and Web
-credentials are session-only; extension credentials use the new
-linguaApiConnection storage record. The obsolete Lingua connection record is
-retired without copying its credential. Re-enter an API Key after upgrading.
-The extension stores no management credential. Profile import/export never
-contains credentials. No server route, quota, or permission change is required.
-
-## Typography (0.9.0)
-
-The app uses the same variable Inter and Noto Sans SC faces as Launcher, with
-locally packaged WOFF2 resources and their SIL OFL notices. The workbench,
-native quick popup, extension settings and extension popup share typography.css.
-The browser selection overlay uses app-private FontFace aliases and does not
-change the host document's font family. No system-wide font installation or
-network font service is required. UI text uses 13px, descriptions 12px, metadata
-11px, section titles 16px and page titles 24px; the translation reading surface
-uses 16px, with the quick translation result respecting the user font setting
-(17px default). Weight and line height are defined centrally. Native caption
-fonts remain OS-owned. Uncovered scripts (notably Hangul) use system fallback;
-rasterization and native DPI scaling remain platform-specific.
-
-## Runtime and visual build identity (0.10.0)
-
-The native Tauri host uses WKWebView on macOS, WebView2 on Windows, and GTK3 /
-WebKitGTK 4.1 on Linux. Launcher has a separate GTK4 host using WebKitGTK 6.0;
-the two GTK ABIs cannot be substituted. The Windows installer configuration
-explicitly enables the WebView2 bootstrapper. Linux Debian/Ubuntu packages
-declare the WebKitGTK runtime dependencies; use apt install ./lingua-*.deb.
-tools/package-linux.sh accepts an amd64 executable and output .deb path.
-The current Linux build targets glibc 2.39+.
-Use lingua-desktop --build-info to identify the exact embedded UI revision,
-without creating a GUI or taking the instance lease.
-design-tokens.css defines common spacing, corner, scrollbar and motion values,
-including reduced/off overrides. The build injects the same tokens into the
-browser selection shadow stylesheet, and computes build-info.json across all
-source UI resources. Native caption controls are unchanged.
-
-## Native icons (0.10.1)
-
-The original Lingua artwork is unchanged. Windows embeds an ICO containing
-16/24/32/48/64/128/256px alpha-aware frames and applies native small/large
-window icons for the current DPI. Linux GTK windows register a full icon list
-(16 through 512px); the Debian package installs matching hicolor assets and
-uses the observed X11 WM_CLASS (Lingua-desktop). Native caption controls and
-macOS artwork remain unchanged.
+[项目当前使用指南](../docs/guides/writing.md) · [能力范围](../docs/capabilities.md) · [旧说明的 Git 版本](https://github.com/madou1217/ai_home/blob/ca6bc747dbc33b67f1cafbdb89d4feca3f9e6429/lingua/README.md)

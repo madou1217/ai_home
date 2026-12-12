@@ -20,6 +20,7 @@ swiftc -O -target "$TARGET" -o "$APP/Contents/MacOS/ai-home" \
   "$ROOT/native/clipboard/LumenContentIdentity.swift" \
   "$ROOT/native/clipboard/LumenLocalConfig.swift" \
   "$ROOT/native/clipboard/LumenClipboardAPI.swift" \
+  "$ROOT/native/clipboard/LumenClipboardOperations.swift" \
   "$ROOT/native/clipboard/LumenTheme.swift" \
   "$ROOT/native/clipboard/LumenPreviewRegistry.swift" \
   "$ROOT/native/clipboard/LumenPreviewRenderers.swift" \

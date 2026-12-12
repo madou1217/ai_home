@@ -24,6 +24,7 @@ final class LumenClipboardAPIClient {
   }
 
   private(set) var config = LumenEndpointConfig(origin: "", managementKey: "")
+  private(set) var endpointRevision = UUID()
   private let session: URLSession
 
   init() {
@@ -37,6 +38,7 @@ final class LumenClipboardAPIClient {
   @discardableResult
   func configure(_ next: LumenEndpointConfig) -> Bool {
     let changed = next != config
+    if changed { endpointRevision = UUID() }
     config = next
     return changed
   }
@@ -386,14 +388,6 @@ final class LumenClipboardAPIClient {
     performStatusOnly(req, completion: completion)
   }
 
-  func probeTransports(completion: @escaping (Result<LumenProbeTransportsResponse, Error>) -> Void) {
-    guard let req = authorizedRequest(path: "/transports/probe", method: "POST", jsonBody: [:]) else {
-      DispatchQueue.main.async { completion(.failure(APIError.unconfigured)) }
-      return
-    }
-    performJSON(req, as: LumenProbeTransportsResponse.self, completion: completion)
-  }
-
   private func encodeSegment(_ raw: String) -> String {
     raw.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? raw
   }
@@ -435,7 +429,7 @@ final class LumenClipboardAPIClient {
     }.resume()
   }
 
-  private static func parseErrorMessage(_ data: Data?) -> String {
+  static func parseErrorMessage(_ data: Data?) -> String {
     guard let data,
           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
       return ""

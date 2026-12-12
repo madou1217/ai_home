@@ -2,6 +2,7 @@ package clipboardruntime
 
 import (
 	"context"
+	"crypto/sha256"
 	"maps"
 	"sync"
 	"time"
@@ -13,6 +14,8 @@ import (
 // or credentials. It also distinguishes A -> B -> A while a probe is in flight.
 type ProbeTarget struct {
 	revision             uint64
+	manualRevision       uint64 // never part of probe equality
+	identity             [sha256.Size]byte
 	profileID, preferred string
 	profiles             map[string]string
 }
@@ -26,18 +29,35 @@ func (t ProbeTarget) SameRevision(other ProbeTarget) bool {
 }
 
 // ObserveProbeTarget is called with serialized reads of persisted settings.
-func (s *Syncer) ObserveProbeTarget(settings clipboard.Settings) (ProbeTarget, bool) {
+func (s *Syncer) ObserveProbeTarget(ctx context.Context, settings clipboard.Settings) (target ProbeTarget, routeChanged, syncChanged bool) {
+	// The same profile ID can be reassigned to a different server. Invalidate
+	// both previously verified paths and command receipts on that transition.
+	var identity [sha256.Size]byte
+	if id := settings.SyncTargetProfileID; id != "" && s.ResolveProfile != nil {
+		if endpoint, key, err := s.ResolveProfile(ctx, id); err == nil {
+			identity = profileIdentity(endpoint, key)
+		}
+	}
 	s.fabricMu.Lock()
 	defer s.fabricMu.Unlock()
-	if s.probeTarget.matches(settings) {
-		return s.probeTarget, false
+	if ctx.Err() != nil {
+		return ProbeTarget{}, false, false
 	}
-	s.probeTarget = ProbeTarget{revision: s.probeTarget.revision + 1, profileID: settings.SyncTargetProfileID, preferred: settings.PreferredTransport, profiles: maps.Clone(settings.TransportProfiles)}
+	routeChanged = !s.probeTarget.matches(settings) || s.probeTarget.identity != identity
+	syncChanged = s.manualTarget.observe(settings, routeChanged)
+	if !routeChanged {
+		s.probeTarget.manualRevision = s.manualTarget.revision
+		return s.probeTarget, false, syncChanged
+	}
+	s.probeTarget = ProbeTarget{
+		revision: s.probeTarget.revision + 1, manualRevision: s.manualTarget.revision, identity: identity,
+		profileID: settings.SyncTargetProfileID, preferred: settings.PreferredTransport, profiles: maps.Clone(settings.TransportProfiles),
+	}
 	s.lastProbeAt = time.Time{}
 	s.httpRoutes = nil
 	s.peerBinding = nil
 	s.meter.ClearPeerBinding(settings.PreferredTransport)
-	return s.probeTarget, true
+	return s.probeTarget, true, syncChanged
 }
 
 // Background probes outlive a single sync pass, but never the store. Register

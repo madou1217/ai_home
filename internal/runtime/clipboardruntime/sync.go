@@ -17,7 +17,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -493,7 +492,7 @@ type Syncer struct {
 	HTTPClient     *http.Client
 	Clock          func() time.Time
 
-	syncMu   sync.Mutex
+	syncSlot chan struct{}
 	stateMu  sync.Mutex
 	trigger  chan struct{}
 	failures int
@@ -513,6 +512,7 @@ type Syncer struct {
 
 	meter        *TransferMeter
 	probeTarget  ProbeTarget
+	manualTarget manualTargetState
 	probeLife    probeLifecycle
 	probeMu      sync.Mutex
 	fabricMu     sync.RWMutex
@@ -542,6 +542,7 @@ func NewSyncer(service *clipboard.Service, resolver ProfileResolver, client *htt
 	lanes := transferLanesFromEnv()
 	chunkBytes := transferChunkBytesFromEnv()
 	return &Syncer{
+		syncSlot:           make(chan struct{}, 1),
 		Service:            service,
 		ResolveProfile:     resolver,
 		HTTPClient:         client,
@@ -638,8 +639,12 @@ func (s *Syncer) SyncOnce(ctx context.Context) error {
 	return s.SyncTarget(ctx, target)
 }
 
-// SyncTarget performs one full key-pair + push + pull cycle against profileID, serialized via syncMu.
+// SyncTarget performs one full key-pair + push + pull cycle against profileID.
 func (s *Syncer) SyncTarget(ctx context.Context, profileID string) error {
+	return s.syncTarget(ctx, profileID, nil)
+}
+
+func (s *Syncer) syncTarget(ctx context.Context, profileID string, expected *ManualSyncTarget) error {
 	if s == nil || s.Service == nil || s.ResolveProfile == nil {
 		return errors.New("clipboard_syncer_unconfigured")
 	}
@@ -647,10 +652,22 @@ func (s *Syncer) SyncTarget(ctx context.Context, profileID string) error {
 	if profileID == "" {
 		return errors.New("clipboard_sync_target_required")
 	}
-	s.syncMu.Lock()
-	defer s.syncMu.Unlock()
+	// A canceled manual pass must not wait behind a slow background transfer
+	// or block shutdown until the network timeout of that other pass.
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case s.syncSlot <- struct{}{}:
+		defer func() { <-s.syncSlot }()
+	}
 
-	err := s.runSyncLocked(ctx, profileID)
+	err := s.runSyncLocked(ctx, profileID, expected)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if errors.Is(err, ErrProbeChanged) {
+		return err // a superseded pass is not a failure of the new peer
+	}
 	now := s.Clock()
 	if err != nil {
 		s.recordFailure(ctx, now, err)
@@ -660,7 +677,7 @@ func (s *Syncer) SyncTarget(ctx context.Context, profileID string) error {
 	return nil
 }
 
-func (s *Syncer) runSyncLocked(ctx context.Context, profileID string) error {
+func (s *Syncer) runSyncLocked(ctx context.Context, profileID string, expected *ManualSyncTarget) error {
 	// Pin the entire pass, including delayed content requests, to the original
 	// target. A CLI-only syncer has no probe observer or alternate routes.
 	s.fabricMu.RLock()
@@ -675,12 +692,18 @@ func (s *Syncer) runSyncLocked(ctx context.Context, profileID string) error {
 	} else if target.profileID != profileID || !target.matches(settings) {
 		return ErrProbeChanged
 	}
-	s.applyTransferSettings(settings)
 	endpoint, mgmtKey, err := s.ResolveProfile(ctx, profileID)
 	if err != nil {
 		return err
 	}
 	endpoint = strings.TrimRight(strings.TrimSpace(endpoint), "/")
+	if target.revision != 0 && target.identity != profileIdentity(endpoint, mgmtKey) {
+		return ErrProbeChanged
+	}
+	if expected != nil && !s.matchesManualTarget(*expected, target, settings) {
+		return ErrProbeChanged
+	}
+	s.applyTransferSettings(settings)
 	if endpoint == "" || strings.TrimSpace(mgmtKey) == "" {
 		return errors.New("clipboard_sync_profile_incomplete")
 	}
@@ -814,11 +837,11 @@ func (s *Syncer) pairSyncKey(ctx context.Context, endpoint, mgmtKey string, loca
 			log.Printf("[clipboard-sync] sync key conflict; adopted target fingerprint=%s (previous=%s)", adoptedFP, localFP)
 			return targetKey, nil
 		default:
-			return nil, fmt.Errorf("push sync key failed: HTTP %d", postResp.StatusCode)
+			return nil, syncResponseError("push sync key failed", postResp)
 		}
 
 	default:
-		return nil, fmt.Errorf("fetch target sync key failed: HTTP %d", resp.StatusCode)
+		return nil, syncResponseError("fetch target sync key failed", resp)
 	}
 }
 
@@ -893,29 +916,6 @@ func (s *Syncer) pushUnsynced(ctx context.Context, endpoint, mgmtKey string, key
 		}
 	}
 	return nil
-}
-
-// syncResponseError preserves the remote error code/message so sync failures stay
-// diagnosable without reading the other server's logs.
-func syncResponseError(prefix string, resp *http.Response) error {
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	detail := strings.TrimSpace(string(body))
-	var payload struct {
-		Error struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-		} `json:"error"`
-	}
-	if json.Unmarshal(body, &payload) == nil && payload.Error.Code != "" {
-		detail = payload.Error.Code
-		if payload.Error.Message != "" {
-			detail += ": " + payload.Error.Message
-		}
-	}
-	if detail == "" {
-		return fmt.Errorf("%s: HTTP %d", prefix, resp.StatusCode)
-	}
-	return fmt.Errorf("%s: HTTP %d %s", prefix, resp.StatusCode, detail)
 }
 
 func (s *Syncer) postSyncBatch(ctx context.Context, itemsURL, mgmtKey string, batch []SealedSyncItem) error {
@@ -1074,7 +1074,7 @@ func (s *Syncer) pullRemote(ctx context.Context, endpoint, mgmtKey, profileID st
 		decodeErr := func() error {
 			defer func() { _ = resp.Body.Close() }()
 			if resp.StatusCode != http.StatusOK {
-				return fmt.Errorf("pull sync items failed: HTTP %d", resp.StatusCode)
+				return syncResponseError("pull sync items failed", resp)
 			}
 			return json.NewDecoder(io.LimitReader(resp.Body, syncWireMaxBytes)).Decode(&pulled)
 		}()
@@ -1211,16 +1211,4 @@ func canonicalizeFilesForSync(files []string) ([]byte, []string, error) {
 	}
 	sort.Strings(out)
 	return []byte(strings.Join(out, "\n")), out, nil
-}
-
-// sanitizeErrorMessage avoids leaking credentials in URLs or headers into persisted sync state.
-func sanitizeErrorMessage(err error) string {
-	if err == nil {
-		return ""
-	}
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) && urlErr.Err != nil {
-		return fmt.Sprintf("%s: %v", urlErr.Op, urlErr.Err)
-	}
-	return err.Error()
 }

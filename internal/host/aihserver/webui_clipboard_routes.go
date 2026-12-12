@@ -122,11 +122,14 @@ func (r *clipboardRuntime) observeProbeTarget(ctx context.Context) (clipboard.Se
 	if err != nil {
 		return clipboard.Settings{}, clipboardruntime.ProbeTarget{}, err
 	}
-	target, changed := r.syncer.ObserveProbeTarget(settings)
+	target, changed, syncChanged := r.syncer.ObserveProbeTarget(ctx, settings)
+	if syncChanged && r.handler != nil {
+		r.handler.InvalidateSyncRuns()
+	}
 	if changed && r.handler != nil {
 		r.handler.InvalidateProbes()
 	}
-	return settings, target, nil
+	return settings, target, ctx.Err()
 }
 
 // Close stops background loops before closing the SQLite database pool.
@@ -140,6 +143,9 @@ func (r *clipboardRuntime) Close() error {
 	r.probeTargetMu.Lock()
 	r.probesClosed = true
 	r.probeTargetMu.Unlock()
+	if r.handler != nil {
+		r.handler.CloseSyncRuns()
+	}
 	if r.syncer != nil {
 		r.syncer.CloseProbes()
 	}
@@ -226,9 +232,14 @@ func newClipboardRuntime(ctx context.Context, dependencies webuiRouteDependencie
 	}
 	handler.Servers = serverProfiles.List
 	handler.ClipboardWriter = clipboardio.NewSystem()
-	handler.SyncRun = func(runCtx context.Context) error {
-		return syncer.SyncOnce(runCtx)
+	handler.PrepareSync = func(ctx context.Context) (clipboardruntime.ManualSyncTarget, error) {
+		settings, route, err := runtime.observeProbeTarget(ctx)
+		if err != nil {
+			return clipboardruntime.ManualSyncTarget{}, err
+		}
+		return route.ManualSync(settings)
 	}
+	handler.RunManualSync = syncer.RunManualSync
 	handler.ProbeTarget = func(probeCtx context.Context) (clipboardruntime.ProbeTarget, error) {
 		_, target, err := runtime.observeProbeTarget(probeCtx)
 		return target, err

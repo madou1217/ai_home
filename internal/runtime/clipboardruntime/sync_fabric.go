@@ -143,6 +143,9 @@ func (s *Syncer) ProbeTransports(parent context.Context, target ProbeTarget) ([]
 	)
 	if targetID != "" && s.ResolveProfile != nil {
 		if ep, mk, resErr := s.ResolveProfile(ctx, targetID); resErr == nil {
+			if target.identity != profileIdentity(ep, mk) {
+				return nil, ErrProbeChanged
+			}
 			endpoint = strings.TrimRight(strings.TrimSpace(ep), "/")
 			mgmtKey = strings.TrimSpace(mk)
 		}

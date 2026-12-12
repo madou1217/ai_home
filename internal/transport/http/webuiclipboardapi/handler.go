@@ -10,8 +10,8 @@
 //	PATCH  /v1/management/webui/clipboard/settings
 //	GET    /v1/management/webui/clipboard/status
 //	GET    /v1/management/webui/clipboard/servers
-//	POST   /v1/management/webui/clipboard/sync-run   (public alias /v0/webui/clipboard/sync-run)
-//	POST   /v1/management/webui/clipboard/sync/run   (management-only, SkipPublicAlias)
+//	POST/GET /v1/management/webui/clipboard/sync-run (public alias /v0/webui/clipboard/sync-run)
+//	POST/GET /v1/management/webui/clipboard/sync/run (management-only, SkipPublicAlias)
 //	GET    /v1/management/webui/clipboard/sync/key   (management-only, SkipPublicAlias)
 //	GET    /v1/management/webui/clipboard/events     (SSE change feed)
 //	POST   /v1/management/webui/clipboard/sync/key   (management-only, SkipPublicAlias)
@@ -70,7 +70,9 @@ type Handler struct {
 	Authorizer        Authorizer
 	Service           *clipboard.Service
 	Servers           func(context.Context) ([]ServerProfileView, error)
-	SyncRun           func(context.Context) error
+	PrepareSync       func(context.Context) (clipboardruntime.ManualSyncTarget, error)
+	RunManualSync     func(context.Context, clipboardruntime.ManualSyncTarget) error
+	syncRuns          asyncop.Group[clipboardruntime.ManualSyncTarget]
 	TransportPrepare  func(context.Context, clipboardruntime.FabricPrepareRequest, bool) (string, error)
 	PeerInfo          func(context.Context) clipboardruntime.PeerTransportInfo
 	PeerPair          func(context.Context, clipboardruntime.PeerTransportInfo) (clipboardruntime.PeerTransportInfo, error)
@@ -1162,23 +1164,6 @@ func (h *Handler) handleSyncRequests(w http.ResponseWriter, r *http.Request) {
 		ready = found && item.Materialized
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"shas": shas, "requests": requests, "ready": ready})
-}
-
-func (h *Handler) handleSyncRun(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", "POST")
-		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "不支持的请求方法")
-		return
-	}
-	if h.SyncRun == nil {
-		writeError(w, http.StatusServiceUnavailable, "clipboard_sync_unavailable", "剪贴板同步器未就绪")
-		return
-	}
-	if err := h.SyncRun(r.Context()); err != nil {
-		writeError(w, http.StatusBadGateway, "clipboard_sync_failed", err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (h *Handler) handleSyncPeerInfo(w http.ResponseWriter, r *http.Request) {

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -50,7 +51,7 @@ func dial(ctx context.Context, config Config, timeout time.Duration, depth int) 
 	if err != nil {
 		return nil, err
 	}
-	methods, closers, err := config.authMethods()
+	methods, closers, err := config.authMethods(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +75,12 @@ func dial(ctx context.Context, config Config, timeout time.Duration, depth int) 
 			closeAll(closers)
 			return nil, parseErr
 		} else if isWSL {
+			// WSL discovery opens its own session before the target handshake.
+			stop := closeOnCancel(ctx, func() { closeAll(closers) })
 			dialAddress, err = resolveWSLAddress(ctx, jump.Run, distribution, config.port())
+			if !stop() {
+				return nil, classifyDialError(ctx, ctx.Err())
+			}
 			if err != nil {
 				closeAll(closers)
 				return nil, err
@@ -97,14 +103,11 @@ func dial(ctx context.Context, config Config, timeout time.Duration, depth int) 
 	// 握手的截止时间独立于 TCP 拨号：对端接受连接后不发言同样要超时。
 	deadline := time.Now().Add(timeout)
 	_ = connection.SetDeadline(deadline)
-	handshakeDone := make(chan struct{})
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = connection.Close()
-		case <-handshakeDone:
-		}
-	}()
+	stop := closeOnCancel(ctx, func() {
+		// Agent signatures and jump channels may wait on a different socket.
+		closeAll(closers)
+		_ = connection.Close()
+	})
 
 	clientConfig := &ssh.ClientConfig{
 		User:            user,
@@ -116,7 +119,9 @@ func dial(ctx context.Context, config Config, timeout time.Duration, depth int) 
 		clientConfig.HostKeyAlgorithms = append([]string(nil), config.HostKeyAlgorithms...)
 	}
 	clientConnection, channels, requests, handshakeErr := ssh.NewClientConn(connection, address, clientConfig)
-	close(handshakeDone)
+	if !stop() {
+		return nil, classifyDialError(ctx, ctx.Err())
+	}
 	if handshakeErr != nil {
 		_ = connection.Close()
 		closeAll(closers)
@@ -352,6 +357,20 @@ func (writer *limitedBuffer) Write(data []byte) (int, error) {
 
 func (writer *limitedBuffer) Bytes() []byte {
 	return writer.buffer.Bytes()
+}
+
+// closeOnCancel transfers ownership back to the caller only when stop returns
+// true. Otherwise join cleanup before returning from a canceled operation.
+func closeOnCancel(ctx context.Context, cleanup func()) func() bool {
+	closeOnce := sync.OnceFunc(cleanup)
+	stop := context.AfterFunc(ctx, closeOnce)
+	return func() bool {
+		if stop() {
+			return true
+		}
+		closeOnce()
+		return false
+	}
 }
 
 func closeAll(closers []io.Closer) {

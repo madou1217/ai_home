@@ -1956,6 +1956,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		},
 	}, func() []io.Closer {
 		closers := []io.Closer{
+			webuiDeps.SSHProbes,
 			sessionEventBusCloser{bus: sessionEventBus},
 			modelSweepWorker,
 			modelProbeRetryWorker,

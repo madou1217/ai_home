@@ -87,6 +87,7 @@ func buildWebUISSHExtraRoutesWithPorts(
 	}
 
 	sshProbe, err := webuisshprobeapi.NewHandler(webuisshprobeapi.Dependencies{
+		Operations:  dependencies.SSHProbes,
 		Authorizer:  dependencies.Authorizer,
 		Connections: sshSource,
 		HostHomeDir: hostHome,

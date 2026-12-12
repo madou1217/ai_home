@@ -1,6 +1,7 @@
 package sshremote
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -12,7 +13,7 @@ import (
 )
 
 // authMethods 按认证方式构造 ssh.AuthMethod；agent 会多返回一个需要随客户端关闭的连接。
-func (config Config) authMethods() ([]ssh.AuthMethod, []io.Closer, error) {
+func (config Config) authMethods(ctx context.Context) ([]ssh.AuthMethod, []io.Closer, error) {
 	switch config.authType() {
 	case AuthPassword:
 		// 同时支持 password 与 keyboard-interactive：远端 sshd 常把口令放在后者。
@@ -43,7 +44,13 @@ func (config Config) authMethods() ([]ssh.AuthMethod, []io.Closer, error) {
 		// 已重启），这时只认 agent 会让「测试连接」（ssh CLI）成功、浏览失败。
 		var methods []ssh.AuthMethod
 		var closers []io.Closer
-		method, closer, signerCount, agentErr := agentMethod()
+		method, closer, signerCount, agentErr := agentMethod(ctx)
+		if ctx.Err() != nil {
+			if closer != nil {
+				_ = closer.Close()
+			}
+			return nil, nil, classifyDialError(ctx, ctx.Err())
+		}
 		if agentErr == nil && signerCount > 0 {
 			methods = append(methods, method)
 			closers = append(closers, closer)
@@ -162,13 +169,22 @@ func (config Config) defaultIdentityMethods() []ssh.AuthMethod {
 //
 // 返回 signerCount 供调用方跳过空 agent：x/crypto 在回调返回空身份时会直接
 // 结束 publickey 尝试，后面的默认私钥就再也试不到了。
-func agentMethod() (ssh.AuthMethod, io.Closer, int, error) {
+func agentMethod(ctx context.Context) (ssh.AuthMethod, io.Closer, int, error) {
 	conn, err := dialSSHAgent()
 	if err != nil {
 		return nil, nil, 0, err
 	}
+	// Listing identities and signing can block independently of the network
+	// handshake. Apply the caller's deadline to this per-dial socket only.
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	stop := closeOnCancel(ctx, func() { _ = conn.Close() })
 	client := agent.NewClient(conn)
 	signers, err := client.Signers()
+	if !stop() {
+		return nil, nil, 0, ctx.Err()
+	}
 	if err != nil {
 		_ = conn.Close()
 		return nil, nil, 0, newError(CodeAgentUnavailable, "ssh-agent 无法列出身份", err)

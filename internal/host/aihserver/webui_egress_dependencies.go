@@ -6,6 +6,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/sshproxy"
 	"github.com/madou1217/ai_home/internal/runtime/sshtunnel"
 	runtimeupstreamretry "github.com/madou1217/ai_home/internal/runtime/upstreamretry"
+	"github.com/madou1217/ai_home/internal/transport/http/webuisshprobeapi"
 )
 
 // webuiEgressDependencies 收拢 WebUI 的出口、代理与隧道能力。
@@ -21,6 +22,8 @@ type webuiEgressDependencies struct {
 	ProxyPool *outboundproxy.Manager
 	// ProxyRuntime 为工具箱安装/更新提供任务期代理租约；与 CLI 的命名代理选择器同源。
 	ProxyRuntime *sshproxy.LeaseManager
+	// SSHProbes 在同一宿主的探测提交、查询和配置失效之间共享。
+	SSHProbes *webuisshprobeapi.Operations
 	// SSHProxies 是 ssh_connections 的本机回环 SSH 出口代理监督器。
 	SSHProxies *sshproxy.Supervisor
 	// ReverseTunnels 维护 ssh_connections.reverseTunnel。

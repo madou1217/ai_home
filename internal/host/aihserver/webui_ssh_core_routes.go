@@ -36,6 +36,7 @@ func buildWebUISSHCoreRoutes(dependencies webuiRouteDependencies) (*webuisshapi.
 	}
 	// SSH 探测走 Go 进程内传输；第一切片只读，Node 仍承接终端与 Remote Workspace。
 	sshProbe, err := webuisshprobeapi.NewHandler(webuisshprobeapi.Dependencies{
+		Operations:  dependencies.SSHProbes,
 		Authorizer:  authorizer,
 		Connections: sshSource,
 		HostHomeDir: dependencies.HostHomeDir,

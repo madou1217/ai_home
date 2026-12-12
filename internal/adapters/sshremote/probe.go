@@ -81,7 +81,14 @@ func (prober Prober) Probe(ctx context.Context, config Config, timeout time.Dura
 		fillProbeFailure(&result, err, runCtx)
 		return result, nil
 	}
-	defer func() { _ = client.Close() }()
+	// This probe owns a dedicated client. Session creation and exec requests
+	// can block before Stream starts waiting; close the transport on cancel.
+	stop := closeOnCancel(runCtx, func() { _ = client.Close() })
+	defer func() {
+		if stop() {
+			_ = client.Close()
+		}
+	}()
 
 	run, err := client.Run(runCtx, sshhost.BuildRemoteProbeCommand(), maxProbeOutputBytes)
 	if err != nil {

@@ -728,6 +728,9 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		Store:       sshWriteSource,
 		HostHomeDir: dependencies.HostHomeDir,
 		OnConnectionsChanged: func(_ context.Context, rawConnections []byte) {
+			if dependencies.SSHProbes != nil {
+				dependencies.SSHProbes.Invalidate()
+			}
 			if dependencies.ReverseTunnels != nil {
 				_ = dependencies.ReverseTunnels.Reconcile(rawConnections)
 			}

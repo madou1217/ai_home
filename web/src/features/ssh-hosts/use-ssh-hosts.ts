@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { message } from 'antd';
 import { sshHostsAPI } from '@/services/api';
+import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
 import type { SshHostTestResult } from '@/types';
 import type { RemoteDirItem, SshConnection, SshWorkspace } from './ssh-hosts-model';
 import { sshConnectionPayload } from './ssh-hosts-model';
@@ -12,6 +13,7 @@ const asApiError = (error: unknown): ApiError => (error && typeof error === 'obj
 export interface SshTestState {
   loading: boolean;
   result?: SshHostTestResult;
+  operationError?: string;
   testedAt?: number;
 }
 
@@ -26,6 +28,22 @@ export function useSshHosts() {
   const [loadingWorkspaces, setLoadingWorkspaces] = useState(false);
   // 连通性测试状态：key 为 connection.id，value 为测试中 (loading) 或测试结果 (result)
   const [testStates, setTestStates] = useState<Record<string, SshTestState>>({});
+
+  // A probe can finish after a connection was edited, deleted or re-tested.
+  // Never attach an older observation to the new row with the same ID.
+  const probes = useRef(new Map<string, symbol>());
+  const resetProbes = useCallback(() => {
+    probes.current.clear();
+    setTestStates({});
+  }, []);
+  useEffect(() => {
+    let scope = resolveActiveTransportTarget().scopeKey;
+    return subscribeTransportTargetChange(() => {
+      const next = resolveActiveTransportTarget().scopeKey;
+      if (scope !== next) resetProbes();
+      scope = next;
+    });
+  }, [resetProbes]);
 
   const fetchConnections = useCallback(async () => {
     setLoadingConns(true);
@@ -66,6 +84,7 @@ export function useSshHosts() {
         await sshHostsAPI.createConnection(sshConnectionPayload(values));
         message.success('添加远程连接成功');
       }
+      resetProbes();
       await fetchConnections();
       return true;
     } catch (err) {
@@ -78,6 +97,7 @@ export function useSshHosts() {
   const deleteConnection = async (id: string) => {
     try {
       await sshHostsAPI.deleteConnection(id);
+      resetProbes();
       message.success('删除连接成功');
       fetchConnections();
       fetchWorkspaces(); // 级联删除，同时刷新工作空间
@@ -87,6 +107,8 @@ export function useSshHosts() {
   };
 
   const testConnection = async (conn: SshConnection) => {
+    const token = Symbol();
+    probes.current.set(conn.id, token);
     setTestStates((prev) => ({
       ...prev,
       [conn.id]: { ...prev[conn.id], loading: true }
@@ -96,22 +118,20 @@ export function useSshHosts() {
         connectionId: conn.id,
         timeoutMs: 5000
       });
+      if (probes.current.get(conn.id) !== token) return;
       setTestStates((prev) => ({
         ...prev,
         [conn.id]: { loading: false, result, testedAt: Date.now() }
       }));
     } catch (err) {
+      if (probes.current.get(conn.id) !== token) return;
       const error = asApiError(err);
       setTestStates((prev) => ({
         ...prev,
+        // A failed submission or result lookup says nothing about reachability.
         [conn.id]: {
           loading: false,
-          testedAt: Date.now(),
-          result: {
-            status: 'unreachable',
-            target: conn.host,
-            stderr: error.response?.data?.message || error.message || '连接超时，无法建立 SSH 连接。'
-          }
+          operationError: error.response?.data?.message || error.message || '未收到探测结果，请重新探测。'
         }
       }));
     }

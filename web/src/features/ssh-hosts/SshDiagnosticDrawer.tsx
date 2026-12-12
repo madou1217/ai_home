@@ -39,6 +39,9 @@ export default function SshDiagnosticDrawer({
       );
     }
 
+    if (testState.operationError) {
+      return <InlineNote tone="warning" description={testState.operationError}>探测未完成</InlineNote>;
+    }
     const result = testState.result;
     if (!result) return null;
     const targetLabel = result.target || `${connection.user ? `${connection.user}@` : ''}${connection.host}`;

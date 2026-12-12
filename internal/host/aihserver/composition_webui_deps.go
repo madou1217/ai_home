@@ -31,6 +31,7 @@ import (
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountupdateapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuisessionhookapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuisshapi"
+	"github.com/madou1217/ai_home/internal/transport/http/webuisshprobeapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiterminalapi"
 )
 
@@ -131,6 +132,7 @@ func newWebUIDependencies(inputs webuiDependenciesInputs) webuiRouteDependencies
 			Upstream429RetryStore: inputs.upstream429Store,
 			ProxyPool:             inputs.host.ProxyPool,
 			ProxyRuntime:          inputs.proxyRuntime,
+			SSHProbes:             &webuisshprobeapi.Operations{},
 			SSHProxies:            inputs.sshProxies,
 			ReverseTunnels:        inputs.reverseTunnels,
 		},

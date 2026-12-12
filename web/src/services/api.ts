@@ -1,7 +1,7 @@
 import { consumeTranslationSSE } from '@/features/translation/translation-sse';
 import axios, { AxiosError } from 'axios';
 import { buildAppHref } from './app-navigation';
-import { readHostInventory, requestPluginControlJson } from './plugin-control-client';
+import { readHostInventory, requestPluginControlJson, runControlOperation } from './plugin-control-client';
 import { collectAllSessionHistoryMessages } from './session-history-window.js';
 import { SessionRequestCoordinator } from './session-request-coordinator.js';
 import { openSharedWebUiEventSource } from './shared-watch';
@@ -3296,8 +3296,13 @@ export const sshHostsAPI = {
     await api.delete(`/webui/ssh-connections/${encodeURIComponent(id)}`);
   },
   testConnection: async (payload: any): Promise<SshHostTestResult> => {
-    const response = await api.post<{ ok: boolean; result: SshHostTestResult }>('/webui/ssh/probe', payload);
-    return response.data.result;
+    const { result } = await runControlOperation<{ result: SshHostTestResult }>(
+      '/v0/webui/ssh/probe', 'ssh_probe', payload, 70000
+    );
+    if (!result || !['reachable', 'auth-required', 'unreachable'].includes(result.status)) {
+      throw new Error('未收到 SSH 探测结果');
+    }
+    return result;
   },
   listWorkspaces: async (options: { serverProfileId?: string } = {}): Promise<any[]> => {
     const response = await api.get<{ ok: boolean; workspaces: any[] }>('/webui/ssh-workspaces', {

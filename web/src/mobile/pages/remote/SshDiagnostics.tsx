@@ -24,6 +24,9 @@ export default function SshDiagnostics({ connection, state }: { connection: SshC
       </p>
     );
   }
+  if (state.operationError) {
+    return <p className={styles.note} role="alert">探测未完成：{state.operationError}</p>;
+  }
   const result = state.result;
   if (!result) return null;
   const targetLabel = result.target || `${connection.user ? `${connection.user}@` : ''}${connection.host}`;

@@ -3,6 +3,7 @@
 //	GET  /v1/management/webui/ssh/probe?connectionId=conn_...&timeoutMs=12000
 //	POST /v1/management/webui/ssh/probe  { connectionId? | host, port?, user?, authType?, password?, privateKey?, identityFile?, egressConnectionId?, timeoutMs? }
 //
+// POST ?async=1 可返回 202；后续 GET ?operationId=... 只取结果，不再发起连接。
 // 对应 Node 的 POST /v0/webui/ssh-connections/test（lib/server/webui-ssh-host-routes.js），
 // 支持按已保存 connectionId 读取凭据，或用未保存的表单字段做临时连通性探测。
 package webuisshprobeapi
@@ -61,6 +62,8 @@ type Dependencies struct {
 	HostHomeDir string
 	// Prober 为 nil 时返回 501：宿主还没接线 SSH 传输。
 	Prober Prober
+	// Operations is shared by the separately mounted GET and POST handlers.
+	Operations *Operations
 }
 
 // Handler 处理 SSH 连通性探测。
@@ -68,6 +71,7 @@ type Handler struct {
 	authorizer  Authorizer
 	connections Connections
 	prober      Prober
+	operations  *Operations
 	hostHomeDir string
 }
 
@@ -93,7 +97,11 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 			hostHomeDir = strings.TrimSpace(prober.HomeDir)
 		}
 	}
+	if dependencies.Operations == nil {
+		dependencies.Operations = &Operations{}
+	}
 	return &Handler{
+		operations:  dependencies.Operations,
 		authorizer:  dependencies.Authorizer,
 		connections: connections,
 		prober:      dependencies.Prober,
@@ -122,110 +130,41 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		return
 	}
 
-	if request.Method == http.MethodPost {
-		handler.servePost(response, request)
-		return
-	}
-	handler.serveGet(response, request)
-}
-
-func (handler *Handler) serveGet(response http.ResponseWriter, request *http.Request) {
+	response.Header().Set("Cache-Control", "no-store")
 	query := request.URL.Query()
-	connectionID := strings.TrimSpace(query.Get("connectionId"))
-	if connectionID == "" {
-		writeError(response, http.StatusBadRequest, "missing_connection", "Connection ID is required.")
-		return
-	}
-	handler.probeSaved(response, request, connectionID, timeoutFromQuery(query.Get("timeoutMs")))
-}
-
-func (handler *Handler) servePost(response http.ResponseWriter, request *http.Request) {
-	payload, errCode, errMsg := decodeBodyObject(response, request)
-	if errCode != "" {
-		writeError(response, http.StatusBadRequest, errCode, errMsg)
-		return
-	}
-	timeout := timeoutFromValue(payload["timeoutMs"], defaultPostTimeoutMs)
-	connectionID := stringField(payload, "connectionId")
-	if connectionID != "" {
-		handler.probeSaved(response, request, connectionID, timeout)
-		return
-	}
-
-	target := connectionFromObject(payload)
-	if target.Host == "" {
-		writeError(response, http.StatusBadRequest, "missing_host", "Host is required.")
-		return
-	}
-	var config sshremote.Config
-	if target.EgressConnectionID != "" {
-		raw, found, err := handler.connections.ReadConnections(request.Context())
-		if err != nil {
-			writeError(response, http.StatusInternalServerError, "ssh_connections_read_failed", "")
+	if query.Has("operationId") {
+		if request.Method != http.MethodGet || len(query) != 1 || len(query["operationId"]) != 1 {
+			writeError(response, http.StatusBadRequest, "invalid_operation", "请仅使用 GET 和任务 ID 查询 SSH 探测进度")
 			return
 		}
-		byID, err := parseConnectionsMap(raw, found)
-		if err != nil {
-			writeError(response, http.StatusInternalServerError, "ssh_connections_invalid", "ssh_connections 不是合法 JSON")
+		handler.poll(response, request, handler.operations.jobs.Lookup(query.Get("operationId")), 0)
+		return
+	}
+	var input probeInput
+	if request.Method == http.MethodPost {
+		payload, code, message := decodeBodyObject(response, request)
+		if code != "" {
+			writeError(response, http.StatusBadRequest, code, message)
 			return
 		}
-		cfg, ok := buildSSHConfig(target, byID, handler.hostHomeDir)
-		if !ok {
-			writeError(response, http.StatusConflict, "egress_connection_invalid", "该连接依赖的出口/跳板连接不存在或形成环。")
+		input.timeout = timeoutFromValue(payload["timeoutMs"], defaultPostTimeoutMs)
+		input.savedID = stringField(payload, "connectionId")
+		if input.savedID == "" {
+			input.inline = connectionFromObject(payload)
+		}
+		if query.Get("async") == "1" {
+			handler.submit(response, request, input)
 			return
 		}
-		config = cfg
 	} else {
-		config = toSSHConfig(target, handler.hostHomeDir)
+		input.savedID = strings.TrimSpace(query.Get("connectionId"))
+		if input.savedID == "" {
+			writeError(response, http.StatusBadRequest, "missing_connection", "Connection ID is required.")
+			return
+		}
+		input.timeout = timeoutFromQuery(query.Get("timeoutMs"))
 	}
-	handler.executeProbe(response, request, config, timeout)
-}
-
-func (handler *Handler) probeSaved(response http.ResponseWriter, request *http.Request, connectionID string, timeout time.Duration) {
-	raw, found, err := handler.connections.ReadConnections(request.Context())
-	if err != nil {
-		writeError(response, http.StatusInternalServerError, "ssh_connections_read_failed", "")
-		return
-	}
-	byID, err := parseConnectionsMap(raw, found)
-	if err != nil {
-		writeError(response, http.StatusInternalServerError, "ssh_connections_invalid", "ssh_connections 不是合法 JSON")
-		return
-	}
-	targetObj, ok := byID[connectionID]
-	if !ok {
-		writeError(response, http.StatusNotFound, "not_found", "Connection not found.")
-		return
-	}
-	target := connectionFromObject(targetObj)
-	if target.Host == "" {
-		writeError(response, http.StatusBadRequest, "missing_host", "Host is required.")
-		return
-	}
-	config, ok := buildSSHConfig(target, byID, handler.hostHomeDir)
-	if !ok {
-		writeError(response, http.StatusConflict, "egress_connection_invalid", "该连接依赖的出口/跳板连接不存在或形成环。")
-		return
-	}
-	handler.executeProbe(response, request, config, timeout)
-}
-
-func (handler *Handler) executeProbe(response http.ResponseWriter, request *http.Request, config sshremote.Config, timeout time.Duration) {
-	if errReason, errMsg := validateKeyFileConfig(config, handler.hostHomeDir); errReason != "" {
-		writeJSON(response, http.StatusBadRequest, map[string]any{
-			"ok":      false,
-			"error":   "invalid_identity_file",
-			"reason":  errReason,
-			"message": errMsg,
-		})
-		return
-	}
-	result, err := handler.prober.Probe(request.Context(), config, timeout)
-	if err != nil {
-		writeError(response, http.StatusInternalServerError, "probe_failed", err.Error())
-		return
-	}
-	writeJSON(response, http.StatusOK, map[string]any{"ok": true, "result": result})
+	handler.deliver(request.Context(), response, handler.runProbe(request.Context(), input), "")
 }
 
 var identityFileMessages = map[string]string{

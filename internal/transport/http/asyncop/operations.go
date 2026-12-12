@@ -22,13 +22,14 @@ var (
 type Group[T any] struct {
 	mu      sync.Mutex
 	closed  bool
-	running bool
+	running int
 	jobs    map[string]*Job[T]
 	wg      sync.WaitGroup
 }
 
 type Job[T any] struct {
 	id      string
+	shared  bool
 	cancel  context.CancelFunc
 	ready   chan struct{}
 	result  T
@@ -41,6 +42,16 @@ func (j *Job[T]) ID() string { return j.id }
 // StartShared is for parameterless operations where concurrent callers want
 // the same observation. Never reuse a completed job to answer a new POST.
 func (g *Group[T]) StartShared(timeout time.Duration, run func(context.Context) (T, error)) (*Job[T], error) {
+	return g.start(timeout, 1, true, run)
+}
+
+// Start runs one independent operation per submission. Credential-bearing
+// probes must never join an in-flight request, even for the same endpoint.
+func (g *Group[T]) Start(timeout time.Duration, limit int, run func(context.Context) (T, error)) (*Job[T], error) {
+	return g.start(timeout, limit, false, run)
+}
+
+func (g *Group[T]) start(timeout time.Duration, limit int, shared bool, run func(context.Context) (T, error)) (*Job[T], error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.closed {
@@ -49,20 +60,22 @@ func (g *Group[T]) StartShared(timeout time.Duration, run func(context.Context) 
 	if g.jobs == nil {
 		g.jobs = make(map[string]*Job[T])
 	}
-	for _, job := range g.jobs {
-		if job.expires.IsZero() {
-			return job, nil
+	if shared {
+		for _, job := range g.jobs {
+			if job.shared && job.expires.IsZero() {
+				return job, nil
+			}
 		}
 	}
-	if g.running || len(g.jobs) >= 32 {
+	if g.running >= limit || len(g.jobs) >= 32 {
 		return nil, ErrBusy
 	}
 	var token [16]byte
 	rand.Read(token[:])
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	j := &Job[T]{id: hex.EncodeToString(token[:]), cancel: cancel, ready: make(chan struct{})}
+	j := &Job[T]{shared: shared, id: hex.EncodeToString(token[:]), cancel: cancel, ready: make(chan struct{})}
 	g.jobs[j.id] = j
-	g.running = true
+	g.running++
 	g.wg.Add(1)
 	go func() {
 		defer g.wg.Done()
@@ -76,7 +89,7 @@ func (g *Group[T]) StartShared(timeout time.Duration, run func(context.Context) 
 			}
 			g.mu.Lock()
 			defer g.mu.Unlock()
-			g.running = false
+			g.running--
 			j.expires = time.Now().Add(30 * time.Second)
 			close(j.ready)
 			if g.jobs[j.id] == j {

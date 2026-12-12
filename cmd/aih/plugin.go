@@ -867,7 +867,7 @@ func pluginEnable(ctx context.Context, args []string, runtime commandRuntime) (m
 	if expected := pluginOption(args, "--expected-revision"); expected != "" {
 		payload["expectedRevision"] = expected
 	}
-	return pluginRequest(ctx, "POST", "/v1/management/plugins/instances/"+urlPathEscape(instanceID)+"/enable", payload, runtime)
+	return pluginInstanceCommand(ctx, instanceID, "enable", payload, runtime)
 }
 
 func pluginDisable(ctx context.Context, args []string, runtime commandRuntime) (map[string]any, error) {
@@ -879,7 +879,7 @@ func pluginDisable(ctx context.Context, args []string, runtime commandRuntime) (
 	if expected := pluginOption(args, "--expected-revision"); expected != "" {
 		payload["expectedRevision"] = expected
 	}
-	return pluginRequest(ctx, "POST", "/v1/management/plugins/instances/"+urlPathEscape(instanceID)+"/disable", payload, runtime)
+	return pluginInstanceCommand(ctx, instanceID, "disable", payload, runtime)
 }
 
 func pluginUninstall(ctx context.Context, args []string, runtime commandRuntime) (map[string]any, error) {
@@ -939,10 +939,6 @@ func pluginCall(ctx context.Context, args []string, runtime commandRuntime) (map
 	return pluginRequestWithTimeout(ctx, "POST", "/v1/management/webui/plugins/invoke", payload, runtime, timeout)
 }
 
-func urlPathEscape(value string) string {
-	return strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(value), "%", "%25"), "/", "%2F")
-}
-
 func pluginRequest(ctx context.Context, method, path string, payload map[string]any, runtime commandRuntime) (map[string]any, error) {
 	return pluginRequestWithTimeout(ctx, method, path, payload, runtime, 0)
 }
@@ -956,6 +952,29 @@ func pluginRequestWithTimeout(
 	runtime commandRuntime,
 	timeout time.Duration,
 ) (map[string]any, error) {
+	request, err := newPluginRequest(ctx, method, path, payload, runtime)
+	if err != nil {
+		return nil, err
+	}
+	client := runtime.managementAPI
+	if timeout > 0 {
+		if base, ok := client.(*http.Client); ok {
+			clone := *base
+			clone.Timeout = timeout
+			client = &clone
+		} else {
+			client = &http.Client{Timeout: timeout}
+		}
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, pluginerr.New("plugin_server_unreachable", "连不上 aih server（"+request.URL.Host+"）："+err.Error()+"。请先运行 aih server start")
+	}
+	defer func() { _ = response.Body.Close() }()
+	return pluginDecodeResponse(response)
+}
+
+func newPluginRequest(ctx context.Context, method, path string, payload map[string]any, runtime commandRuntime) (*http.Request, error) {
 	home, err := resolveAIHome(runtime)
 	if err != nil {
 		return nil, pluginerr.New("plugin_home_unavailable", "无法定位 AIH_HOME_DIR")
@@ -989,22 +1008,7 @@ func pluginRequestWithTimeout(
 	if payload != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
-	client := runtime.managementAPI
-	if timeout > 0 {
-		if base, ok := client.(*http.Client); ok {
-			clone := *base
-			clone.Timeout = timeout
-			client = &clone
-		} else {
-			client = &http.Client{Timeout: timeout}
-		}
-	}
-	response, err := client.Do(request)
-	if err != nil {
-		return nil, pluginerr.New("plugin_server_unreachable", "连不上 aih server（"+baseURL+"）："+err.Error()+"。请先运行 aih server start")
-	}
-	defer func() { _ = response.Body.Close() }()
-	return pluginDecodeResponse(response)
+	return request, nil
 }
 
 // pluginDecodeResponse 统一解析管理 API 响应，JSON 安装与上传安装共用。

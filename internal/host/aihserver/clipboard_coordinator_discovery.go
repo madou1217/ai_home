@@ -17,9 +17,12 @@ import (
 	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
 )
 
+const coordinatorTTL = 30 * time.Second
+
 type clipboardCoordinator struct {
-	node     n.NodeID
-	endpoint string
+	node      n.NodeID
+	endpoint  string
+	discovery *coordinatorDiscovery
 }
 
 type coordinatorTarget struct {
@@ -33,9 +36,11 @@ type coordinatorDiscovery struct {
 	target            coordinatorTarget
 	done              chan struct{}
 	node              n.NodeID
+	publicKey         []byte
 	epoch             uint64
 	relay, rendezvous string
 	checkedAt         time.Time
+	cancelRenewal     context.CancelFunc
 	err               error
 }
 
@@ -74,7 +79,7 @@ func (b *clipboardFabricBridge) coordinator(ctx context.Context, kind string) (c
 	// At most two slots per bridge, independent of profile churn. Never hold
 	// the admission mutex over network, settings or trust store I/O.
 	for _, d := range b.coordinators {
-		if d.target == target && (d.checkedAt.IsZero() || (time.Since(d.checkedAt) < 30*time.Second && d.listener(kind) != "")) {
+		if d.target == target && (d.checkedAt.IsZero() || (time.Since(d.checkedAt) < coordinatorTTL && d.listener(kind) != "")) {
 			discovery = d
 			break
 		}
@@ -89,6 +94,14 @@ func (b *clipboardFabricBridge) coordinator(ctx context.Context, kind string) (c
 		if !ok {
 			b.coordinatorMu.Unlock()
 			return zero, errFabricStopping
+		}
+		// Both kinds can select the same target. Replace its old snapshot
+		// even if this lookup came through the other slot; a late renewal
+		// must never resurrect a parallel copy of the same identity.
+		for slot, old := range b.coordinators {
+			if slot == kind || old.target == target {
+				b.forgetCoordinatorLocked(old)
+			}
 		}
 		discovery = &coordinatorDiscovery{target: target, done: make(chan struct{})}
 		b.coordinators[kind] = discovery
@@ -140,12 +153,15 @@ func (b *clipboardFabricBridge) coordinator(ctx context.Context, kind string) (c
 		b.coordinatorMu.Unlock()
 		return zero, n.ErrTrust
 	}
-	return clipboardCoordinator{node: discovery.node, endpoint: listener}, nil
+	return clipboardCoordinator{node: discovery.node, endpoint: listener, discovery: discovery}, nil
 }
 
 func (b *clipboardFabricBridge) forgetCoordinatorLocked(d *coordinatorDiscovery) {
 	for k, entry := range b.coordinators {
 		if entry == d {
+			if d.cancelRenewal != nil {
+				d.cancelRenewal()
+			}
 			delete(b.coordinators, k)
 		}
 	}
@@ -205,8 +221,26 @@ func (b *clipboardFabricBridge) discoverCoordinator(call context.Context, kind, 
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
+	if err := b.readCoordinator(req, kind, key, d); err != nil {
+		return err
+	}
+	pub := d.publicKey
+	node := d.node
+	if err := b.ensureCoordinatorTrust(call, node, pub); err != nil {
+		return err
+	}
+	trust, err := b.fabric.store.Get(call, node)
+	if err != nil || trust.State != n.Trusted || !bytes.Equal(trust.Key, pub) {
+		return n.ErrTrust
+	}
+	d.epoch = trust.Epoch
+	return call.Err()
+}
+
+func (b *clipboardFabricBridge) readCoordinator(req *http.Request, kind, key string, d *coordinatorDiscovery) error {
+	call := req.Context()
+	req.Header.Set("Authorization", "Bearer "+key)
 	response, err := b.httpClient.Do(req)
 	if err != nil {
 		return errors.New("协调 Server 连接失败")
@@ -241,13 +275,6 @@ func (b *clipboardFabricBridge) discoverCoordinator(call context.Context, kind, 
 	if current != d.target {
 		return n.ErrIdentity
 	}
-	if err = b.ensureCoordinatorTrust(call, node, pub); err != nil {
-		return err
-	}
-	trust, err := b.fabric.store.Get(call, node)
-	if err != nil || trust.State != n.Trusted || !bytes.Equal(trust.Key, pub) {
-		return n.ErrTrust
-	}
-	d.node, d.epoch = node, trust.Epoch
+	d.node, d.publicKey = node, pub
 	return call.Err()
 }

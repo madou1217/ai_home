@@ -99,6 +99,7 @@ func (b *clipboardFabricBridge) prepareCoordinatedTransport(ctx context.Context,
 		b.coordinatorMu.Unlock()
 		return errFabricStopping
 	}
+	b.scheduleCoordinatorRenewal(in.Transport, coord.discovery)
 	go func() {
 		defer finish()
 		defer func() { b.coordinatorMu.Lock(); delete(b.coordinatedPending, key); b.coordinatorMu.Unlock() }()

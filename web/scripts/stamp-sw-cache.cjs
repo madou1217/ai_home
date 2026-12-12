@@ -13,6 +13,7 @@ const crypto = require('node:crypto');
 // 构建先输出到暂存目录（AIH_WEB_OUT_DIR，见 build-locked.cjs），戳打在暂存目录里，替换后才生效。
 const distDir = path.resolve(__dirname, '..', process.env.AIH_WEB_OUT_DIR || 'dist');
 const swPath = path.join(distDir, 'sw.js');
+const sourcePath = path.resolve(__dirname, '..', 'public', 'sw.js');
 
 function main() {
   // 用整个产物的文件清单算 hash：懒加载分片变了缓存名也要变（只盯主包会漏）。
@@ -20,9 +21,11 @@ function main() {
     .filter((entry) => typeof entry === 'string' && entry !== 'sw.js')
     .sort();
   if (!files.length) throw new Error('stamp-sw-cache: dist is empty');
-  const digest = crypto.createHash('sha256').update(files.join('\n')).digest('hex').slice(0, 8);
+  // The shared webpack cache can replay an older public/sw.js. Stamp the
+  // source worker, not the cached copy, even if no bundle names changed.
+  const sw = fs.readFileSync(sourcePath, 'utf8');
+  const digest = crypto.createHash('sha256').update(files.join('\n')).update('\0').update(sw).digest('hex').slice(0, 8);
   const cacheName = `aih-hos6-pwa-${digest}`;
-  const sw = fs.readFileSync(swPath, 'utf8');
   const next = sw.replace(/const CACHE_NAME = '[^']*';/, `const CACHE_NAME = '${cacheName}';`);
   if (next === sw && !sw.includes(`'${cacheName}'`)) {
     throw new Error('stamp-sw-cache: CACHE_NAME declaration not found in dist/sw.js');

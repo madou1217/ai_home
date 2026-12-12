@@ -60,6 +60,7 @@ export default function PluginWorkspace({ target }: { target: WebUiTransportTarg
   const [detailTab,setDetailTab] = useState('features');
   const [diagnosticsOpen,setDiagnosticsOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [invokePluginId, setInvokePluginId] = useState('');
   const [invokeContributionId, setInvokeContributionId] = useState('');
   const [invokeValue, setInvokeValue] = useState('{}');
@@ -106,6 +107,7 @@ export default function PluginWorkspace({ target }: { target: WebUiTransportTarg
     const plugin = new URLSearchParams(location.search).get('plugin') || '';
     setSelectedId(plugin);
     setDetailTab('features');
+    setLibraryOpen(false);
   }, [location.search]);
   useEffect(() => { if(doctor?.contributions?.some(item=>item.capability==='account.activity' && item.active)) void loadActivities(); }, [doctor?.revision, loadActivities]);
 
@@ -273,7 +275,7 @@ export default function PluginWorkspace({ target }: { target: WebUiTransportTarg
   return (
     <section className="aih-plugin-workspace" aria-labelledby="toolkit-aih-plugins" data-server-scope={target.scopeKey}>
       <header className="apw-header">
-        <div><h2 id="toolkit-aih-plugins">插件管理</h2><p>管理扩展功能、运行状态和授权。选中插件即可使用它提供的功能。</p><Typography.Text type="secondary">操作设备：{server.displayName} · {server.endpoint || target.targetOrigin}</Typography.Text></div>
+        <div><h2 id="toolkit-aih-plugins">插件管理</h2><p>操作设备：<strong>{server.displayName}</strong> · {server.endpoint || target.targetOrigin}</p></div>
         <Space wrap size={8}>
           <Button icon={<ReloadOutlined />} loading={busy==='load'} onClick={()=>{void load();if(hasActivity)void loadActivities();}}>刷新</Button>
           <Button icon={<PlusOutlined/>} type="primary" onClick={()=>setInstallOpen(true)}>安装插件</Button>
@@ -288,15 +290,16 @@ export default function PluginWorkspace({ target }: { target: WebUiTransportTarg
         </button>
       </div>
       {loadError?<div className="apw-error" role="alert">{loadError} <Button size="small" onClick={()=>void load()}>重试</Button></div>:null}
-      <div className="apw-layout">
-        <aside className="apw-library">
+      {!selected ? <div className="apw-mobile-selection"><Button disableDebounce onClick={()=>setLibraryOpen(current=>!current)}>选择插件</Button></div> : null}
+      <div className={'apw-layout'+(libraryOpen?' is-library-open':'')}>
+        <aside className="apw-library" id="apw-plugin-library">
           <div className="apw-library-head"><h3>已安装插件</h3><span>{visibleGroups.length} / {groups.length}</span></div>
           <Input aria-label="搜索插件" prefix={<SearchOutlined/>} placeholder="搜索名称或标识" value={search} onChange={e=>setSearch(e.target.value)} allowClear/>
           <div className="apw-filters" aria-label="插件状态筛选">
             {([['all','全部'],['running','运行中'],['inactive','未运行']] as const).map(([key,label])=><button key={key} type="button" className={filter===key?'is-active':''} aria-pressed={filter===key} onClick={()=>setFilter(key)}>{label}</button>)}
           </div>
           <div className="apw-list">
-            {visibleGroups.map(group=><button key={group.pluginId} type="button" aria-pressed={selected?.pluginId===group.pluginId} className={'apw-plugin-row'+(selected?.pluginId===group.pluginId?' is-selected':'')} onClick={()=>{setSelectedId(group.pluginId);setDetailTab('features');const url=new URL(window.location.href);url.searchParams.set('plugin',group.pluginId);url.searchParams.delete('panel');url.searchParams.delete('resource');history.replace(url.pathname.replace(/^\/ui(?=\/)/,'')+url.search+url.hash);}}>
+            {visibleGroups.map(group=><button key={group.pluginId} type="button" aria-pressed={selected?.pluginId===group.pluginId} className={'apw-plugin-row'+(selected?.pluginId===group.pluginId?' is-selected':'')} onClick={()=>{const url=new URL(window.location.href);url.searchParams.set('plugin',group.pluginId);url.searchParams.delete('panel');url.searchParams.delete('resource');history.replace(url.pathname.replace(/^\/ui(?=\/)/,'')+url.search+url.hash);}}>
               <span className="apw-plugin-icon">{category(group.pluginId)==='账号工具'?<ThunderboltOutlined/>:<AppstoreOutlined/>}</span>
               <span className="apw-plugin-row-copy"><strong>{displayName(group.pluginId)}</strong><small>{category(group.pluginId)} · v{group.active?.version||group.instance?.version||'—'}</small></span>
               <span title={stateText(group)} aria-label={stateText(group)} className={'apw-state-dot '+stateOf(group)}/>
@@ -311,7 +314,8 @@ export default function PluginWorkspace({ target }: { target: WebUiTransportTarg
                 <div><h3>{displayName(selected.pluginId)}</h3><div className="apw-meta">{category(selected.pluginId)} <span>·</span> v{plugin?.version||instance?.version||'—'} <span>·</span> <span className={'apw-status '+stateOf(selected)}>{stateText(selected)}</span></div></div>
               </div>
               <Space wrap size={8}>
-                {enabled&&instance?<Button key="disable" icon={<PauseCircleOutlined/>} disabled={Boolean(busy)} onClick={()=>operate('disable',{instanceId:instance.instanceId,expectedRevision:report?.revision})}>停用</Button>:plugin?<Button key="enable" type="primary" icon={<PlayCircleOutlined/>} disabled={Boolean(busy)} onClick={()=>confirmEnable(plugin,instance)}>启用</Button>:null}
+                <Button className="apw-switch-plugin" disableDebounce aria-expanded={libraryOpen} aria-controls="apw-plugin-library" onClick={()=>setLibraryOpen(current=>!current)}>{libraryOpen?'收起列表':'切换插件'}</Button>
+                {!enabled&&plugin?<Button key="enable" type="primary" icon={<PlayCircleOutlined/>} disabled={Boolean(busy)} onClick={()=>confirmEnable(plugin,instance)}>启用插件</Button>:null}
               </Space>
             </div>
             <Tabs activeKey={detailTab} onChange={setDetailTab} className="apw-detail-tabs" items={[
@@ -326,6 +330,7 @@ export default function PluginWorkspace({ target }: { target: WebUiTransportTarg
               </div>},
               {key:'settings',label:'管理与权限',children:<div className="apw-content">
                 <h4>基本信息</h4>
+                {enabled&&instance?<p><Button icon={<PauseCircleOutlined/>} disabled={Boolean(busy)} onClick={()=>confirm({title:'停用此插件？',content:'将停止加载该插件的业务能力。网络连接的启停请使用功能页中的连接控制。',okText:'停用插件',cancelText:'取消',onOk:()=>operate('disable',{instanceId:instance.instanceId,expectedRevision:report?.revision})})}>停用插件</Button></p>:null}
                 <dl className="apw-definition"><dt>插件标识</dt><dd className="apw-code">{selected.pluginId}</dd><dt>当前版本</dt><dd>{plugin?.version||'—'}</dd><dt>发布者签名</dt><dd>{signatureLabel(plugin)}</dd><dt>授权状态</dt><dd>{instance?.permissionsAcceptedAt?'已确认权限':'尚无授权记录'}</dd></dl>
                 <h4>权限声明</h4>
                 <p className="apw-muted">以下权限来自已安装制品；未展示任何凭据值。</p>

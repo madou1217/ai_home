@@ -101,13 +101,15 @@ type NetworkConnectorInterface struct {
 }
 
 type NetworkConnectorStatus struct {
-	Interface *NetworkConnectorInterface `json:"interface,omitempty"`
-	Installed bool                       `json:"installed"`
-	Enabled   bool                       `json:"enabled"`
-	Running   bool                       `json:"running"`
-	State     string                     `json:"state,omitempty"`
-	Version   string                     `json:"version,omitempty"`
-	Message   string                     `json:"message,omitempty"`
+	Configuration *NetworkConnectorConfiguration `json:"configuration,omitempty"`
+	Links         []NetworkConnectorLink         `json:"links,omitempty"`
+	Interface     *NetworkConnectorInterface     `json:"interface,omitempty"`
+	Installed     bool                           `json:"installed"`
+	Enabled       bool                           `json:"enabled"`
+	Running       bool                           `json:"running"`
+	State         string                         `json:"state,omitempty"`
+	Version       string                         `json:"version,omitempty"`
+	Message       string                         `json:"message,omitempty"`
 	// Autostart 表示连接器声明了随登录/开机启动的托管守护进程。
 	Autostart    bool                 `json:"autostart,omitempty"`
 	Connectivity *NetworkConnectivity `json:"connectivity,omitempty"`
@@ -297,7 +299,7 @@ func (s *Service) operateNetworkConnector(ctx context.Context, connectorID, acti
 	if err != nil {
 		return NetworkConnectorOperationResult{}, err
 	}
-	result, err := decodeNetworkConnectorOperation(raw)
+	result, err := decodeNetworkConnectorOperation(raw, descriptor.Config)
 	if err != nil {
 		return NetworkConnectorOperationResult{}, err
 	}
@@ -342,13 +344,14 @@ func (s *Service) describeNetworkConnector(ctx context.Context, generation int64
 		return NetworkConnector{}, nil, pluginerr.New("network_connector_status_invalid", "连接器 status 返回值不是合法 JSON")
 	}
 	statusResponse.Status = sanitizeNetworkConnectorStatus(statusResponse.Status)
+	statusResponse.Status.Configuration = sanitizeConnectorConfiguration(statusResponse.Status.Configuration, connector.Config)
 	if err := validateNetworkConnectorStatus(statusResponse.Status); err != nil {
 		return NetworkConnector{}, nil, err
 	}
 	return connector, &statusResponse.Status, nil
 }
 
-func decodeNetworkConnectorOperation(raw json.RawMessage) (NetworkConnectorOperationResult, error) {
+func decodeNetworkConnectorOperation(raw json.RawMessage, config ...NetworkConnectorConfig) (NetworkConnectorOperationResult, error) {
 	if len(raw) > maxNetworkConnectorPayload {
 		return NetworkConnectorOperationResult{}, pluginerr.New("network_connector_payload_too_large", "连接器操作结果超过大小限制")
 	}
@@ -364,6 +367,10 @@ func decodeNetworkConnectorOperation(raw json.RawMessage) (NetworkConnectorOpera
 	result.Links = sanitizeNetworkConnectorLinks(result.Links)
 	if result.Status != nil {
 		sanitized := sanitizeNetworkConnectorStatus(*result.Status)
+		sanitized.Configuration = nil
+		if len(config) > 0 {
+			sanitized.Configuration = sanitizeConnectorConfiguration(result.Status.Configuration, config[0])
+		}
 		result.Status = &sanitized
 
 		if err := validateNetworkConnectorStatus(*result.Status); err != nil {
@@ -491,6 +498,7 @@ func networkConnectorLoopbackHost(host string) bool {
 }
 
 func sanitizeNetworkConnectorStatus(status NetworkConnectorStatus) NetworkConnectorStatus {
+	status.Links = sanitizeNetworkConnectorLinks(status.Links)
 	if status.Interface != nil {
 		v := *status.Interface
 		v.Name = sanitizeNetworkConnectorText(v.Name, 64)

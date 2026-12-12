@@ -3644,6 +3644,14 @@ export interface NetworkConnectorDescriptor {
 }
 
 export interface NetworkConnectorStatus {
+  interface?: { name: string; address: string };
+  links?: Array<{ label: string; url: string }>;
+  configuration?: {
+    values?: Record<string, string>;
+    configuredFields?: string[];
+    complete?: boolean;
+    pendingApply?: boolean;
+  };
   installed: boolean;
   enabled: boolean;
   running: boolean;

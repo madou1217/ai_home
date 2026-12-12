@@ -1,15 +1,14 @@
 .aih-plugin-workspace{--apw-line:var(--color-border);--apw-fill:var(--color-surface-raised);--apw-muted:var(--color-muted);display:flex;flex-direction:column;gap:18px;min-width:0;padding:8px 0 20px;color:var(--color-text);font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 .apw-header{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .apw-header h2,.apw-detail-header h3,.apw-library-head h3{font-family:inherit;color:var(--color-heading);letter-spacing:0;margin:0;font-weight:650}
-.apw-header h2{font-size:22px;line-height:1.3}
+.apw-header h2{font-size:18px;line-height:1.3}
 .apw-header p{margin:6px 0 0;font-size:13px;color:var(--apw-muted);line-height:1.6}
-.apw-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--apw-line);border-radius:10px;background:var(--apw-fill);overflow:hidden}
-.apw-summary>div,.apw-summary>button{display:flex;flex-direction:column;gap:7px;align-items:flex-start;padding:17px 18px;border:0;border-right:1px solid var(--apw-line);min-width:0;background:transparent;color:inherit;text-align:left;font:inherit}
+.apw-summary{display:flex;flex-wrap:wrap;gap:12px 18px;min-width:0}
+.apw-summary>div,.apw-summary>button{display:flex;gap:7px;align-items:center;padding:0;border:0;min-width:0;background:transparent;color:inherit;text-align:left;font:inherit}
 .apw-summary>button{border-right:0;cursor:pointer}
 .apw-summary>button:hover{background:var(--color-surface-muted)}
 .apw-summary span{color:var(--apw-muted);font-size:12px}
-.apw-summary strong{font-size:23px;font-weight:650;line-height:1.15;font-variant-numeric:tabular-nums}
-.apw-summary .apw-health strong{font-size:17px}
+.apw-summary strong,.apw-summary .apw-health strong{font-size:13px;font-weight:650;line-height:1.4;font-variant-numeric:tabular-nums}
 .apw-attention{color:var(--color-warning,#b47a24)}
 .apw-layout{display:grid;grid-template-columns:minmax(224px,276px) minmax(0,1fr);gap:16px;align-items:start}
 .apw-library,.apw-detail{min-width:0;background:var(--apw-fill);border:1px solid var(--apw-line);border-radius:10px;overflow:hidden}
@@ -31,7 +30,7 @@
 .apw-state-dot{width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:var(--color-muted)}
 .apw-state-dot.running{background:var(--color-success,#29935d)}
 .apw-detail{min-height:330px}
-.apw-detail-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;padding:22px 22px 18px}
+.apw-detail-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;padding:18px 22px 14px}
 .apw-detail-identity{display:flex;gap:14px;align-items:center;min-width:0}
 .apw-detail-header h3{font-size:20px;line-height:1.35;overflow-wrap:anywhere}
 .apw-meta{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:5px}
@@ -93,8 +92,17 @@
 /* Embedded business pages follow their available width inside the plugin shell. */
 .aih-plugin-workspace{container-type:inline-size}
 .apw-business-panels{container-type:inline-size}
+.apw-mobile-selection{display:none}
+.apw-switch-plugin{display:none}
 @container(max-width:1000px){
+  .apw-switch-plugin{display:inline-flex}
   .apw-layout{grid-template-columns:minmax(0,1fr)}
+  .apw-layout:not(.is-library-open)>.apw-library{display:none}
+  .apw-mobile-selection{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:0}
+  .apw-mobile-selection>div{display:flex;flex-direction:column;gap:5px;min-width:0}.apw-mobile-selection span{font-size:11px;color:var(--apw-muted)}.apw-mobile-selection strong{font-size:13px;font-weight:600;overflow-wrap:anywhere}
+  .apw-summary{display:flex;flex-wrap:wrap;background:transparent;border:0;gap:12px 18px}
+  .apw-summary>div,.apw-summary>button{flex-direction:row;gap:7px;align-items:center;padding:0;border:0!important}
+  .apw-summary strong,.apw-summary .apw-health strong{font-size:13px}
   .apw-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));max-height:240px;overflow:auto}
 }
 @container(max-width:720px){

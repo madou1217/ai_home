@@ -147,9 +147,9 @@ func (hub *WatchHub) EmitEvent(payload any) bool {
 }
 
 func (hub *WatchHub) captureSnapshot(ctx context.Context) (bool, WatchSnapshotPayload) {
-	status := hub.service.Status(ctx)
-	metrics := hub.service.Metrics(ctx)
 	accountsResp, _ := hub.service.Accounts(ctx)
+	metrics := hub.service.Metrics(ctx)
+	status := hub.service.statusFrom(ctx, accountsResp.Accounts, metrics)
 	accounts := accountsResp.Accounts
 	if accounts == nil {
 		accounts = []ManagementAccount{}

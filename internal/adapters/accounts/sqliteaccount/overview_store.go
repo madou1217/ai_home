@@ -13,6 +13,10 @@ import (
 	usagecore "github.com/madou1217/ai_home/core/accountusage"
 )
 
+// Mirrors AccountModel.Effective for both account and global model counts.
+const effectiveModelSQL = `m.manual_policy = 'force_enable'
+	OR (m.manual_policy = 'inherit' AND m.upstream_available = 1)`
+
 // accountOverviewSelectSQL 集中定义账号管理查询允许读取的公开事实。
 //
 // 单条 SQL 使用账号主键相关子查询读取有界派生快照，禁止选择凭据或资料 JSON。
@@ -30,11 +34,7 @@ const accountOverviewSelectSQL = `
 	         SELECT json_object(
 	           'stored_count', COUNT(*),
 	           'effective_count', COALESCE(SUM(
-	             CASE
-	               WHEN m.manual_policy = 'force_enable'
-	                 OR (m.manual_policy = 'inherit' AND m.upstream_available = 1)
-	               THEN 1 ELSE 0
-	             END
+	             CASE WHEN ` + effectiveModelSQL + ` THEN 1 ELSE 0 END
 	           ), 0),
 	           'updated_at_ms', COALESCE(MAX(m.updated_at_ms), 0)
 	         )

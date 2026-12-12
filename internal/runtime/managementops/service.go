@@ -12,7 +12,6 @@ import (
 
 	runtimeapp "github.com/madou1217/ai_home/application/accountruntime"
 	accountapp "github.com/madou1217/ai_home/application/accounts"
-	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/adapters/accounts/sqliteaccount"
@@ -256,132 +255,6 @@ func (s *ManagementService) SupportsUsageScan(provider string) bool {
 	return false
 }
 
-// Status 返回 /v0/management/status 的完整状态快照。
-func (s *ManagementService) Status(ctx context.Context) StatusResponse {
-	if s == nil {
-		return StatusResponse{OK: false}
-	}
-	accountsResp, _ := s.Accounts(ctx)
-	providerIDs := s.ProviderIDs()
-	providersMap := make(map[string]ProviderStatus, len(providerIDs))
-	for _, p := range providerIDs {
-		providersMap[p] = ProviderStatus{Statuses: map[string]int{}}
-	}
-	var totals StatusTotals
-	total := 0
-	active := 0
-	for _, acct := range accountsResp.Accounts {
-		p := strings.ToLower(strings.TrimSpace(acct.Provider))
-		if p == "" {
-			p = "unknown"
-		}
-		ps, ok := providersMap[p]
-		if !ok {
-			ps = ProviderStatus{Statuses: map[string]int{}}
-		}
-		ps.Total++
-		total++
-		rs := strings.TrimSpace(acct.RuntimeStatus)
-		if rs == "" {
-			rs = "unknown"
-		}
-		ps.Statuses[rs]++
-		if rs == "healthy" {
-			ps.Active++
-			active++
-		}
-		incrementStatusTotals(&totals, rs)
-		providersMap[p] = ps
-	}
-
-	metrics := s.Metrics(ctx)
-	affinity := map[string]int{}
-	if s.metrics != nil {
-		for k, v := range s.metrics.SnapshotSessionAffinity() {
-			affinity[k] = v
-		}
-	}
-	stickyTotal := 0
-	for _, p := range providerIDs {
-		v := affinity[p]
-		affinity[p] = v
-		stickyTotal += v
-	}
-	affinity["total"] = stickyTotal
-
-	s.modelsCache.mu.RLock()
-	modelsCached := len(s.modelsCache.models)
-	modelsUpdatedAt := s.modelsCache.updatedAt
-	s.modelsCache.mu.RUnlock()
-
-	var registryUpdatedAt int64
-	if s.store != nil {
-		if stamp, err := s.store.AccountModelCatalogStamp(ctx); err == nil {
-			registryUpdatedAt = stamp.UpdatedAtMS
-			if modelsUpdatedAt == 0 {
-				modelsUpdatedAt = stamp.UpdatedAtMS
-			}
-		}
-		if modelsCached == 0 {
-			if catalog, err := s.store.ListAllAccountModels(ctx); err == nil {
-				modelsCached = countEffectiveCatalogModels(catalog)
-			}
-		}
-	}
-
-	uptime := int64(s.now().Sub(s.startedAt).Seconds())
-	if uptime < 0 {
-		uptime = 0
-	}
-
-	return StatusResponse{
-		OK:                     true,
-		Backend:                "go-core",
-		Host:                   s.host,
-		Port:                   s.port,
-		APIKeyConfigured:       s.apiKeyConfigured,
-		ProviderMode:           s.providerMode,
-		Strategy:               s.strategy,
-		TotalAccounts:          total,
-		ActiveAccounts:         active,
-		CooldownAccounts:       total - active,
-		StatusTotals:           totals,
-		Providers:              providersMap,
-		SessionAffinity:        affinity,
-		Queue:                  metrics.Queue,
-		ModelsCached:           modelsCached,
-		ModelsUpdatedAt:        modelsUpdatedAt,
-		ModelRegistryUpdatedAt: registryUpdatedAt,
-		SuccessRate:            metrics.SuccessRate,
-		TimeoutRate:            metrics.TimeoutRate,
-		TotalRequests:          metrics.TotalRequests,
-		UptimeSec:              uptime,
-	}
-}
-
-func incrementStatusTotals(totals *StatusTotals, status string) {
-	switch status {
-	case "healthy":
-		totals.Healthy++
-	case "rate_limited":
-		totals.RateLimited++
-	case "auth_invalid":
-		totals.AuthInvalid++
-	case "overloaded":
-		totals.Overloaded++
-	case "transient_network":
-		totals.TransientNetwork++
-	case "service_unavailable":
-		totals.ServiceUnavailable++
-	case "upstream_error":
-		totals.UpstreamError++
-	case "cooling_down":
-		totals.CoolingDown++
-	default:
-		totals.Unknown++
-	}
-}
-
 // Metrics 返回 /v0/management/metrics 指标快照。
 func (s *ManagementService) Metrics(ctx context.Context) MetricsResponse {
 	providerIDs := s.ProviderIDs()
@@ -612,25 +485,12 @@ func (s *ManagementService) collectDiscoveredModels(
 	return models, updatedAt, scannedAccounts, sources, source, firstError
 }
 
-func countEffectiveCatalogModels(catalog accountapp.AccountModelCatalog) int {
-	seen := make(map[string]struct{})
-	for _, set := range catalog.Sets {
-		for _, m := range set.Models {
-			if m.Effective() {
-				seen[m.ModelID().String()] = struct{}{}
-			}
-		}
-	}
-	return len(seen)
-}
-
 // Accounts 返回全池账号管理与运行态组合视图。
 func (s *ManagementService) Accounts(ctx context.Context) (AccountsResponse, error) {
 	if s == nil {
 		return AccountsResponse{}, ErrManagementUnavailable
 	}
 	now := s.now()
-	nowMS := now.UnixMilli()
 
 	var rows []ManagementAccount
 	if s.accountRows != nil {
@@ -649,53 +509,9 @@ func (s *ManagementService) Accounts(ctx context.Context) (AccountsResponse, err
 		}
 	}
 
-	// 读取 Go 持久运行态及内存调度视图，补齐冷却列表与阻塞原因。
-	persistedStates := make(map[string]runtimecore.AccountState)
-	if s.store != nil {
-		if states, err := s.store.ListAccountStates(ctx); err == nil {
-			for _, st := range states {
-				persistedStates[st.AccountRef().String()] = st
-			}
-		}
-	}
-	liveViews := make(map[string]runtimeapp.AccountView)
-	if snapshotter, ok := s.accountRuntime.(runtimeapp.Snapshotter); ok && snapshotter != nil {
-		for _, view := range snapshotter.RuntimeSnapshot() {
-			liveViews[view.AccountRef.String()] = view
-		}
-	}
-
+	s.applyRuntimeFacts(ctx, rows, now, true)
 	thresholdPct := s.UsageConfigThresholdPct(ctx)
 	for i := range rows {
-		ref := strings.TrimSpace(rows[i].AccountRef)
-		if rows[i].ModelCooldowns == nil {
-			rows[i].ModelCooldowns = map[string]int64{}
-		}
-		if rows[i].Status == "" {
-			rows[i].Status = "up"
-		}
-		if rows[i].RuntimeStatus == "" {
-			rows[i].RuntimeStatus = "healthy"
-		}
-		if st, ok := persistedStates[ref]; ok {
-			derived := st.DeriveStatus(now)
-			if derived.Status() != "" && derived.Status() != "healthy" {
-				rows[i].RuntimeStatus = derived.Status()
-				if !derived.Until().IsZero() {
-					rows[i].RuntimeUntil = derived.Until().UnixMilli()
-					if rows[i].RuntimeUntil > rows[i].CooldownUntil {
-						rows[i].CooldownUntil = rows[i].RuntimeUntil
-					}
-				}
-				if derived.Reason() != "" {
-					rows[i].RuntimeReason = derived.Reason()
-				}
-			}
-			applyRuntimeDocumentCounters(&rows[i], st.Document(), nowMS)
-		}
-		if view, ok := liveViews[ref]; ok {
-			applyRuntimeView(&rows[i], view, nowMS)
-		}
 		rows[i].ModelCooldownCount = len(rows[i].ModelCooldowns)
 		if isBlockingRuntimeStatus(rows[i].RuntimeStatus) {
 			rows[i].RemainingPct = nil
@@ -869,24 +685,6 @@ func applyRuntimeDocumentCounters(target *ManagementAccount, raw []byte, nowMS i
 	for model, until := range doc.ModelCooldowns {
 		if until > float64(nowMS) {
 			target.ModelCooldowns[model] = int64(until)
-		}
-	}
-}
-
-func applyRuntimeView(target *ManagementAccount, view runtimeapp.AccountView, nowMS int64) {
-	for _, m := range view.Models {
-		if !m.CooldownUntil.IsZero() && m.CooldownUntil.UnixMilli() > nowMS {
-			until := m.CooldownUntil.UnixMilli()
-			target.ModelCooldowns[m.Model.String()] = until
-			if until > target.CooldownUntil {
-				target.CooldownUntil = until
-			}
-		}
-	}
-	if len(view.Blocks) > 0 && target.RuntimeStatus == "healthy" {
-		target.RuntimeStatus = runtimeStatusFromKind(view.LastFailureKind)
-		if target.RuntimeReason == "" {
-			target.RuntimeReason = string(view.Blocks[0])
 		}
 	}
 }

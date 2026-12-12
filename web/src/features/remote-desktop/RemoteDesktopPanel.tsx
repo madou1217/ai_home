@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useActiveDeviceScope, useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import { Card, Input, Modal, Segmented, Select, Space, Switch, Tag, Typography, message } from 'antd';
 import {
@@ -31,6 +31,7 @@ import {
   type RemoteDesktopRelayView,
   type RemoteDesktopStatusResponse
 } from './remote-desktop-api';
+import { useDesktopHosts } from './use-desktop-hosts';
 import './RemoteDesktopPanel.css';
 
 function formatBytes(bytes: number): string {
@@ -51,8 +52,10 @@ function transportLabel(path?: string): string {
       return 'LAN 直连 QUIC';
     case 'tailscale-quic':
       return 'Tailscale QUIC';
+    case 'quic-p2p-ipv6':
+      return 'IPv6 直连 QUIC';
     case 'quic-p2p-stun':
-      return '城域网 QUIC P2P';
+      return 'IPv4 直连 QUIC';
     case 'tcp-mux-direct':
       return '直连 TCP-MUX';
     case 'relay-ws':
@@ -96,7 +99,8 @@ function RemoteDesktopWorkspace() {
   const remoteDesktopAPI = useMemo(() => createRemoteDesktopAPI(target), [target]);
   const [data, setData] = useState<RemoteDesktopStatusResponse | null>(null);
   const [loading, setLoading] = useState(false);
-  const [selectedProfileId, setSelectedProfileId] = useState<string>('');
+  const hosts = useDesktopHosts(remoteDesktopAPI, data?.bridge);
+  const { hostId } = hosts;
   const [connecting, setConnecting] = useState(false);
   const [clientBusy, setClientBusy] = useState(false);
   const [bitrateKbps, setBitrateKbps] = useState(1500);
@@ -104,7 +108,8 @@ function RemoteDesktopWorkspace() {
   const [pinName, setPinName] = useState('AI Home Mac');
   const [submittingPin, setSubmittingPin] = useState(false);
   const [applyingPreset, setApplyingPreset] = useState(false);
-  const [creds, setCreds] = useState<RemoteDesktopHostCredentials | null>(null);
+  const [credentials, setCredentials] = useState<{ hostId: string; value: RemoteDesktopHostCredentials } | null>(null);
+  const creds = credentials?.hostId === hostId ? credentials.value : null;
   const [credsLoading, setCredsLoading] = useState(false);
   const [credsError, setCredsError] = useState('');
   const [maskPassword, setMaskPassword] = useState(true);
@@ -122,11 +127,6 @@ function RemoteDesktopWorkspace() {
     try {
       const next = await remoteDesktopAPI.getStatus();
       setData(next);
-      setSelectedProfileId((prev) => {
-        if (prev) return prev;
-        if (next.bridge.profileId) return next.bridge.profileId;
-        return ''; // Server profiles also contain coordinator-only nodes; require an explicit host choice.
-      });
     } catch (err) {
       if (!isCurrent()) return;
       if (!silent) {
@@ -135,7 +135,7 @@ function RemoteDesktopWorkspace() {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, []);
+  }, [remoteDesktopAPI, isCurrent]);
 
   useEffect(() => {
     void loadStatus(false);
@@ -145,34 +145,32 @@ function RemoteDesktopWorkspace() {
     return () => window.clearInterval(timer);
   }, [loadStatus]);
 
-  const loadCredentials = useCallback(async (profileId: string, forceRefresh = false) => {
-    if (!profileId) return;
+  const credentialsRevision = useRef(0);
+  const loadCredentials = useCallback(async (refresh = false) => {
+    if (!hostId) return;
+    const revision = ++credentialsRevision.current;
     setCredsLoading(true);
     setCredsError('');
     try {
-      const next = await remoteDesktopAPI.getCredentials(profileId, forceRefresh);
-      setCreds(next);
+      const next = await remoteDesktopAPI.getCredentials(hostId, refresh);
+      if (revision === credentialsRevision.current) setCredentials({ hostId, value: next });
     } catch (err) {
-      if (!isCurrent()) return;
+      if (revision !== credentialsRevision.current || !isCurrent()) return;
       setCredsError(extractApiError(err, '暂未能读取远端 Apollo 凭据（串流高负载期可稍后重试）'));
     } finally {
-      setCredsLoading(false);
+      if (revision === credentialsRevision.current) setCredsLoading(false);
     }
-  }, []);
+  }, [hostId, isCurrent, remoteDesktopAPI]);
 
   useEffect(() => {
-    if (selectedProfileId) {
-      void loadCredentials(selectedProfileId, false);
-    }
-  }, [selectedProfileId, loadCredentials]);
-
-  const remoteServers = useMemo(() => {
-    const list = data?.servers || [];
-    const filtered = list.filter(
-      (s) => s.id !== 'local-default' && !/127\.0\.0\.1:9527|localhost:9527/i.test(s.endpoint)
-    );
-    return filtered.length > 0 ? filtered : list;
-  }, [data?.servers]);
+    setCredentials(null);
+    setCredsLoading(false);
+    setCredsError('');
+    setMaskPassword(true);
+    setPin('');
+    void loadCredentials();
+    return () => { credentialsRevision.current += 1; };
+  }, [loadCredentials]);
 
   const bridge = data?.bridge;
   const connected = bridge?.state === 'connected';
@@ -194,23 +192,19 @@ function RemoteDesktopWorkspace() {
   };
 
   const handleConnect = async () => {
-    if (!selectedProfileId) {
-      message.warning('请先选择目标远端 Server');
+    if (!hostId) {
+      message.warning('请先选择目标远端主机');
       return;
     }
     setConnecting(true);
     try {
-      const res = await remoteDesktopAPI.connect(selectedProfileId);
+      const res = await remoteDesktopAPI.connect(hostId);
       if (res.canceled) {
         message.info('已取消建立远程桌面连接');
       } else if (res.ok && res.bridge.state === 'connected') {
-        const laneCount = res.bridge.activeLanes || res.bridge.lanes?.length || 1;
-        message.success(
-          `远程桌面连接已就绪（${laneCount} 个传输连接 · 主路 ${transportLabel(res.bridge.transportPath)}${res.bridge.rttMs > 0 ? ` · ${res.bridge.rttMs} ms` : ''}）`
-        );
+        message.success('远程桌面已连接');
       }
       await loadStatus(true);
-      void loadCredentials(selectedProfileId, false);
     } catch (err) {
       if (!isCurrent()) return;
       message.error(extractApiError(err, '建立远程桌面连接失败'));
@@ -235,10 +229,11 @@ function RemoteDesktopWorkspace() {
   };
 
   const handleLaunch = async (appName?: string) => {
+    if (!hostId) return;
     setClientBusy(true);
     try {
       const res = await remoteDesktopAPI.launchMoonlight({
-        profileId: selectedProfileId || undefined,
+        hostId,
         appName,
         bitrateKbps,
         autoConnect: true
@@ -375,6 +370,7 @@ function RemoteDesktopWorkspace() {
   };
 
   const handleSubmitPin = async () => {
+    if (!hostId) return;
     const cleaned = pin.trim();
     if (!/^\d{4}$/.test(cleaned)) {
       message.warning('请输入 Moonlight 弹窗显示的 4 位数字 PIN');
@@ -383,7 +379,7 @@ function RemoteDesktopWorkspace() {
     setSubmittingPin(true);
     try {
       await remoteDesktopAPI.submitPairPin({
-        profileId: selectedProfileId || undefined,
+        hostId,
         pin: cleaned,
         name: pinName.trim() || 'AI Home Mac'
       });
@@ -399,13 +395,13 @@ function RemoteDesktopWorkspace() {
   };
 
   const handleApplyPreset = async (label: string, config: Record<string, unknown>) => {
-    if (!selectedProfileId) {
-      message.warning('请先选择目标远端 Server');
+    if (!hostId) {
+      message.warning('请先选择目标远端主机');
       return;
     }
     setApplyingPreset(true);
     try {
-      await remoteDesktopAPI.applyPreset({ profileId: selectedProfileId, config });
+      await remoteDesktopAPI.applyPreset({ hostId, config });
       message.success(`已向远端宿主应用：${label}`);
     } catch (err) {
       if (!isCurrent()) return;
@@ -427,7 +423,7 @@ function RemoteDesktopWorkspace() {
           <div className="toolkit-panel-kicker">REMOTE DESKTOP · APOLLO / MOONLIGHT</div>
           <h2 id="toolkit-remote-desktop">远程桌面</h2>
           <Typography.Text type="secondary">
-            通过 remote-desktop.apps 插件启动 Moonlight。自动优选直连 QUIC，保留 Tailscale 和中继作为备用连接。
+            选择要连接的电脑，系统会自动选择可用的连接方式。
           </Typography.Text>
         </div>
         <Space size={6} className="remote-desktop-header-actions">
@@ -442,7 +438,7 @@ function RemoteDesktopWorkspace() {
           ) : (
             <Tag bordered={false} color="warning">本机未装 Moonlight</Tag>
           )}
-          <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void loadStatus(false)}>
+          <Button icon={<ReloadOutlined />} loading={loading || hosts.loading} onClick={() => { void hosts.refresh(); void loadStatus(false); }}>
             刷新
           </Button>
         </Space>
@@ -466,9 +462,7 @@ function RemoteDesktopWorkspace() {
             color={connected ? 'success' : 'default'}
             icon={connected ? <CheckCircleOutlined /> : <DisconnectOutlined />}
           >
-            {connected
-              ? `已连通 · ${bridge?.activeLanes || lanes.length || 1} 个连接 · ${transportLabel(bridge?.transportPath)}`
-              : bridge?.state === 'connecting' ? '连接中' : '通道待命'}
+            {connected ? '已连接' : connectionPending ? '连接中' : '未连接'}
           </Tag>
         }
       >
@@ -477,14 +471,16 @@ function RemoteDesktopWorkspace() {
             <label className="remote-desktop-field" style={{ minWidth: 280 }}>
               <span>目标远端主机</span>
               <Select
-                placeholder="选择已配对的远端 Server"
-                value={selectedProfileId || undefined}
-                onChange={(val) => setSelectedProfileId(val)}
-                options={remoteServers.map((s) => ({
-                  value: s.id,
-                  label: `${s.label} (${s.endpoint})`
-                }))}
+                aria-label="目标远端主机"
+                placeholder={hosts.loading ? '正在查找远端主机…' : hosts.options.length ? '选择已配对的电脑' : '未找到可用主机，请刷新'}
+                loading={hosts.loading}
+                disabled={connected || connectionPending || clientBusy || applyingPreset || submittingPin}
+                value={hostId || undefined}
+                onChange={hosts.select}
+                options={hosts.options}
+                notFoundContent={hosts.loading ? '正在查找…' : '未找到安装了 Apollo 或 Sunshine 的远端主机'}
               />
+              {hosts.error ? <Typography.Text type="warning" role="status">{hosts.error}</Typography.Text> : null}
             </label>
 
             <Space size={8} wrap>
@@ -501,6 +497,7 @@ function RemoteDesktopWorkspace() {
                   type="primary"
                   icon={<LinkOutlined />}
                   loading={connecting}
+                  disabled={!hostId}
                   onClick={() => void handleConnect()}
                 >
                   建立远程桌面连接
@@ -512,7 +509,7 @@ function RemoteDesktopWorkspace() {
                   loading={connecting}
                   onClick={() => void handleDisconnect()}
                 >
-                  断开通道
+                  断开连接
                 </Button>
               )}
 
@@ -529,7 +526,7 @@ function RemoteDesktopWorkspace() {
                 <Button
                   icon={<PlayCircleOutlined />}
                   loading={clientBusy}
-                  disabled={!local?.clientInstalled || connectionPending}
+                  disabled={!hostId || !local?.clientInstalled || connectionPending}
                   onClick={() => void handleLaunch()}
                 >
                   启动 Moonlight
@@ -551,7 +548,7 @@ function RemoteDesktopWorkspace() {
               <Button
                 icon={<ThunderboltOutlined />}
                 loading={clientBusy}
-                disabled={!local?.clientInstalled || !connected}
+                disabled={!hostId || !local?.clientInstalled || !connected}
                 onClick={() => void handleLaunch('Desktop')}
               >
                 直连桌面 (Desktop)
@@ -569,9 +566,9 @@ function RemoteDesktopWorkspace() {
 
           <div className="remote-desktop-metrics">
             <div className="remote-desktop-metric">
-              <span className="remote-desktop-metric-label">当前主路 / 传输连接数</span>
+              <span className="remote-desktop-metric-label">当前主路 / 传输路径数</span>
               <span className="remote-desktop-metric-value">
-                {connected ? `${transportLabel(bridge?.transportPath)} (${bridge?.activeLanes || lanes.length} 个连接)` : '尚未建立'}
+                {connected ? `${transportLabel(bridge?.transportPath)}（${bridge?.activeLanes || lanes.length} 条路径）` : '尚未建立'}
               </span>
               <span className="remote-desktop-metric-sub">
                 {connected ? bridge?.remotePeerAddr || '-' : '优选直连，备用 Tailscale 和云中继'}
@@ -760,7 +757,7 @@ function RemoteDesktopWorkspace() {
                 value={pinName}
                 onChange={(e) => setPinName(e.target.value)}
               />
-              <Button type="primary" loading={submittingPin} onClick={() => void handleSubmitPin()}>
+              <Button type="primary" disabled={!hostId} loading={submittingPin} onClick={() => void handleSubmitPin()}>
                 提交配对
               </Button>
             </Space>
@@ -805,7 +802,7 @@ function RemoteDesktopWorkspace() {
                 </Typography.Text>
               ) : (
                 <Typography.Text type="warning" style={{ fontSize: 12 }}>
-                  {credsError || '尚未获取到远端凭据'}
+                  {hostId ? credsError || '尚未获取到远端凭据' : '选择远端主机后可查看凭据'}
                 </Typography.Text>
               )}
             </Space>
@@ -814,7 +811,8 @@ function RemoteDesktopWorkspace() {
                 size="small"
                 icon={<ReloadOutlined />}
                 loading={credsLoading}
-                onClick={() => selectedProfileId && void loadCredentials(selectedProfileId, true)}
+                disabled={!hostId}
+                onClick={() => void loadCredentials(true)}
               >
                 刷新凭据
               </Button>
@@ -840,6 +838,7 @@ function RemoteDesktopWorkspace() {
             <Space size={8} wrap>
               <Button
                 size="small"
+                disabled={!hostId}
                 loading={applyingPreset}
                 onClick={() =>
                   void handleApplyPreset('HEVC 4:4:4 办公高清晰度', {
@@ -853,6 +852,7 @@ function RemoteDesktopWorkspace() {
               </Button>
               <Button
                 size="small"
+                disabled={!hostId}
                 loading={applyingPreset}
                 onClick={() =>
                   void handleApplyPreset('无头虚拟屏优先', {

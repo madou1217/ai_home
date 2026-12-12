@@ -24,18 +24,17 @@ import (
 // ErrConnectCanceled distinguishes an explicit Disconnect from a failed route.
 var ErrConnectCanceled = errors.New("remote_desktop_connect_canceled")
 
-// ConnectRequest specifies the target paired server profile to bridge.
+// Host-based requests resolve fresh routes on every connect, including automatic reconnects.
 type ConnectRequest struct {
-	ProfileID     string
-	ProfileName   string
-	Endpoint      string
-	ManagementKey string
+	HostID        string
+	ResolveRoutes func(context.Context) ([]ManagementRoute, error)
 	Mode          MultipathMode
 }
 
 // BridgeStatus summarizes the live client-side multi-path remote-desktop tunnel state.
 type BridgeStatus struct {
 	State              string         `json:"state"` // disconnected | connecting | connected | error
+	HostID             string         `json:"hostId,omitempty"`
 	ProfileID          string         `json:"profileId,omitempty"`
 	ProfileName        string         `json:"profileName,omitempty"`
 	SessionID          string         `json:"sessionId,omitempty"`
@@ -160,7 +159,7 @@ func (b *ClientBridge) triggerAutoReconnect(failedSess *clientSession) {
 	go func() {
 		defer b.reconnecting.Store(false)
 		b.mu.Lock()
-		shouldReconnect := b.autoReconnect && (b.session == nil || b.session == failedSess) && b.lastReq.Endpoint != ""
+		shouldReconnect := b.autoReconnect && (b.session == nil || b.session == failedSess) && b.lastReq.ResolveRoutes != nil
 		req := b.lastReq
 		b.mu.Unlock()
 		if !shouldReconnect {
@@ -177,7 +176,7 @@ func (b *ClientBridge) triggerAutoReconnect(failedSess *clientSession) {
 //   - Direct Management TCP-MUX WebSocket lane (immune to UDP throttling / NAT expiry)
 //   - One standby connection per enabled cloud relay
 func (b *ClientBridge) Connect(ctx context.Context, req ConnectRequest) (status BridgeStatus, err error) {
-	if strings.TrimSpace(req.Endpoint) == "" || strings.TrimSpace(req.ManagementKey) == "" {
+	if req.ResolveRoutes == nil {
 		return b.Status(), errors.New("target_server_profile_incomplete")
 	}
 	if !b.connectMu.TryLock() {
@@ -208,6 +207,19 @@ func (b *ClientBridge) Connect(ctx context.Context, req ConnectRequest) (status 
 			status = b.Status()
 		}
 	}()
+	routes, err := req.ResolveRoutes(ctx)
+	if err != nil {
+		b.setLastError(err.Error())
+		return b.Status(), err
+	}
+	if err := ctx.Err(); err != nil {
+		return b.Status(), err
+	}
+	if len(routes) == 0 || routes[0].HostID == "" || (req.HostID != "" && req.HostID != routes[0].HostID) {
+		return b.Status(), errors.New("远端主机身份不匹配")
+	}
+	// Pin the remote identity even for an older client's profile-based request.
+	req.HostID = routes[0].HostID
 	b.closeExistingForReconnect()
 
 	mpCfg := LoadMultipathConfig(b.homeDir)
@@ -301,7 +313,7 @@ func (b *ClientBridge) Connect(ctx context.Context, req ConnectRequest) (status 
 		primaryClientCands = clientCandidateSets[0]
 	}
 
-	prepResp, err := callHostPrepare(ctx, b.homeDir, req.Endpoint, req.ManagementKey, PrepareRequest{
+	prepResp, route, err := prepareViaRoutes(ctx, b.homeDir, routes, PrepareRequest{
 		SessionID:           sessionID,
 		SessionToken:        sessionToken,
 		Mode:                mode,
@@ -321,10 +333,11 @@ func (b *ClientBridge) Connect(ctx context.Context, req ConnectRequest) (status 
 	hostInfoCopy := prepResp.HostInfo
 	sess := &clientSession{
 		homeDir:       b.homeDir,
-		profileID:     req.ProfileID,
-		profileName:   req.ProfileName,
-		endpoint:      req.Endpoint,
-		managementKey: req.ManagementKey,
+		hostID:        req.HostID,
+		profileID:     route.ProfileID,
+		profileName:   route.ProfileName,
+		route:         route,
+		muxRoutes:     routes,
 		sessionID:     sessionID,
 		sessionToken:  sessionToken,
 		ctx:           lifeCtx,
@@ -453,10 +466,11 @@ func (b *ClientBridge) setLastError(msg string) {
 
 type clientSession struct {
 	homeDir       string
+	hostID        string
 	profileID     string
 	profileName   string
-	endpoint      string
-	managementKey string
+	route         ManagementRoute
+	muxRoutes     []ManagementRoute
 	sessionID     string
 	sessionToken  string
 	ctx           context.Context
@@ -538,9 +552,19 @@ func (s *clientSession) dialQUICLane(laneID, label string, ps *punchSocket, host
 }
 
 func (s *clientSession) dialDirectTCPMuxLane(laneID, label string) {
-	u, err := url.Parse(strings.TrimRight(s.endpoint, "/"))
+	// Preparing a session over HTTP does not prove the same route can
+	// upgrade to WebSocket. Keep a single TCP lane and try verified alternates.
+	for _, route := range s.muxRoutes {
+		if s.ctx.Err() != nil || s.tryTCPMux(route, laneID, label) {
+			return
+		}
+	}
+}
+
+func (s *clientSession) tryTCPMux(route ManagementRoute, laneID, label string) bool {
+	u, err := url.Parse(strings.TrimRight(route.Endpoint, "/"))
 	if err != nil {
-		return
+		return false
 	}
 	host := strings.ToLower(u.Hostname())
 	family := "direct-tcp"
@@ -573,15 +597,16 @@ func (s *clientSession) dialDirectTCPMuxLane(laneID, label string) {
 		label,
 		u.Host,
 		u.String(),
-		s.managementKey,
+		route,
 		s.handleIncomingUDP,
 		nil,
 		nil,
 	)
 	if err != nil {
-		return
+		return false
 	}
 	s.attachLane(lane)
+	return true
 }
 
 func (s *clientSession) handleLaneDown(dead transportLane, onAllDown func(reason string)) {
@@ -629,7 +654,7 @@ func (s *clientSession) autoHealQUICLane(laneID, label string) {
 		if err != nil {
 			continue
 		}
-		resp, err := callHostAddLane(s.ctx, s.homeDir, s.endpoint, s.managementKey, AddLaneRequest{
+		resp, err := callHostAddLane(s.ctx, s.homeDir, s.route, AddLaneRequest{
 			SessionID:        s.sessionID,
 			SessionToken:     s.sessionToken,
 			LaneID:           laneID,
@@ -676,7 +701,7 @@ func (s *clientSession) autoHealRelayLane(laneID, label, relayID string) {
 			hostFB, _ = SignRelayWSURL(node.FallbackURL, node.Secret, s.sessionID, laneID, "host")
 			clientFB, _ = SignRelayWSURL(node.FallbackURL, node.Secret, s.sessionID, laneID, "client")
 		}
-		resp, err := callHostAddLane(s.ctx, s.homeDir, s.endpoint, s.managementKey, AddLaneRequest{
+		resp, err := callHostAddLane(s.ctx, s.homeDir, s.route, AddLaneRequest{
 			SessionID:    s.sessionID,
 			SessionToken: s.sessionToken,
 			LaneID:       laneID,
@@ -746,6 +771,7 @@ func (s *clientSession) status() BridgeStatus {
 	}
 	return BridgeStatus{
 		State:              state,
+		HostID:             s.hostID,
 		ProfileID:          s.profileID,
 		ProfileName:        s.profileName,
 		SessionID:          s.sessionID,
@@ -1037,22 +1063,21 @@ func authenticateClientConn(ctx context.Context, conn *quic.Conn, sessionToken s
 	return nil
 }
 
-func callHostPrepare(ctx context.Context, homeDir, endpoint, managementKey string, payload PrepareRequest) (PrepareResponse, error) {
+func callHostPrepare(ctx context.Context, homeDir string, route ManagementRoute, payload PrepareRequest) (PrepareResponse, error) {
 	var out PrepareResponse
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return out, err
 	}
-	targetURL := strings.TrimRight(endpoint, "/") + "/v1/management/webui/remote-desktop/host/session/prepare"
+	targetURL := route.Endpoint + "/v1/management/webui/remote-desktop/host/session/prepare"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
 	if err != nil {
 		return out, err
 	}
-	req.Header.Set("Authorization", "Bearer "+managementKey)
 	req.Header.Set("Content-Type", "application/json")
 	client := networktransport.NewTailscaleHTTPClient(homeDir, 22*time.Second)
 	defer client.CloseIdleConnections()
-	resp, err := client.Do(req)
+	resp, err := route.do(client, req)
 	if err != nil {
 		return out, fmt.Errorf("prepare_remote_session_failed: %w", err)
 	}
@@ -1067,22 +1092,21 @@ func callHostPrepare(ctx context.Context, homeDir, endpoint, managementKey strin
 	return out, nil
 }
 
-func callHostAddLane(ctx context.Context, homeDir, endpoint, managementKey string, payload AddLaneRequest) (AddLaneResponse, error) {
+func callHostAddLane(ctx context.Context, homeDir string, route ManagementRoute, payload AddLaneRequest) (AddLaneResponse, error) {
 	var out AddLaneResponse
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return out, err
 	}
-	targetURL := strings.TrimRight(endpoint, "/") + "/v1/management/webui/remote-desktop/host/session/add-lane"
+	targetURL := route.Endpoint + "/v1/management/webui/remote-desktop/host/session/add-lane"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
 	if err != nil {
 		return out, err
 	}
-	req.Header.Set("Authorization", "Bearer "+managementKey)
 	req.Header.Set("Content-Type", "application/json")
 	client := networktransport.NewTailscaleHTTPClient(homeDir, 12*time.Second)
 	defer client.CloseIdleConnections()
-	resp, err := client.Do(req)
+	resp, err := route.do(client, req)
 	if err != nil {
 		return out, err
 	}
@@ -1096,21 +1120,20 @@ func callHostAddLane(ctx context.Context, homeDir, endpoint, managementKey strin
 }
 
 // SubmitRemotePin forwards a 4-digit Moonlight pairing PIN to a remote paired AIH server.
-func SubmitRemotePin(ctx context.Context, endpoint, managementKey, pin, clientName string) error {
+func SubmitRemotePin(ctx context.Context, route ManagementRoute, pin, clientName string) error {
 	body, _ := json.Marshal(map[string]string{
 		"pin":  strings.TrimSpace(pin),
 		"name": strings.TrimSpace(clientName),
 	})
-	targetURL := strings.TrimRight(endpoint, "/") + "/v1/management/webui/remote-desktop/host/pin"
+	targetURL := route.Endpoint + "/v1/management/webui/remote-desktop/host/pin"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+managementKey)
 	req.Header.Set("Content-Type", "application/json")
 	client := networktransport.NewTailscaleHTTPClient("", 15*time.Second)
 	defer client.CloseIdleConnections()
-	resp, err := client.Do(req)
+	resp, err := route.do(client, req)
 	if err != nil {
 		return fmt.Errorf("remote_pin_request_failed: %w", err)
 	}
@@ -1123,21 +1146,20 @@ func SubmitRemotePin(ctx context.Context, endpoint, managementKey, pin, clientNa
 }
 
 // ApplyRemoteHostPreset pushes an office/display preset to the remote paired Apollo/Sunshine host.
-func ApplyRemoteHostPreset(ctx context.Context, endpoint, managementKey string, updates map[string]any) error {
+func ApplyRemoteHostPreset(ctx context.Context, route ManagementRoute, updates map[string]any) error {
 	body, err := json.Marshal(map[string]any{"config": updates})
 	if err != nil {
 		return err
 	}
-	targetURL := strings.TrimRight(endpoint, "/") + "/v1/management/webui/remote-desktop/host/preset"
+	targetURL := route.Endpoint + "/v1/management/webui/remote-desktop/host/preset"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+managementKey)
 	req.Header.Set("Content-Type", "application/json")
 	client := networktransport.NewTailscaleHTTPClient("", 15*time.Second)
 	defer client.CloseIdleConnections()
-	resp, err := client.Do(req)
+	resp, err := route.do(client, req)
 	if err != nil {
 		return fmt.Errorf("remote_preset_request_failed: %w", err)
 	}
@@ -1151,17 +1173,16 @@ func ApplyRemoteHostPreset(ctx context.Context, endpoint, managementKey string, 
 
 // FetchRemoteHostCredentials reads the AI Home managed Apollo/Sunshine WebUI
 // credentials from a paired remote server over the authenticated management link.
-func FetchRemoteHostCredentials(ctx context.Context, endpoint, managementKey string) (HostCredentials, error) {
+func FetchRemoteHostCredentials(ctx context.Context, route ManagementRoute) (HostCredentials, error) {
 	var out HostCredentials
-	targetURL := strings.TrimRight(endpoint, "/") + "/v1/management/webui/remote-desktop/host/credentials"
+	targetURL := route.Endpoint + "/v1/management/webui/remote-desktop/host/credentials"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return out, err
 	}
-	req.Header.Set("Authorization", "Bearer "+managementKey)
 	client := networktransport.NewTailscaleHTTPClient("", 12*time.Second)
 	defer client.CloseIdleConnections()
-	resp, err := client.Do(req)
+	resp, err := route.do(client, req)
 	if err != nil {
 		return out, fmt.Errorf("remote_credentials_request_failed: %w", err)
 	}

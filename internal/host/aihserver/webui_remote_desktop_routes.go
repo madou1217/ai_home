@@ -8,10 +8,10 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/appinstall"
 	rd "github.com/madou1217/ai_home/internal/runtime/remotedesktop"
+	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountbrowserapi"
 )
 
 const remoteDesktopAPIPath = "/v1/management/webui/remote-desktop"
@@ -58,9 +58,18 @@ func newRemoteDesktopRuntime(deps webuiRouteDependencies) (*remoteDesktopRuntime
 		}
 		sub := strings.TrimPrefix(r.URL.Path, remoteDesktopAPIPath)
 		sub = strings.TrimPrefix(sub, "/v0/webui/remote-desktop")
+		if expected := r.Header.Get(rd.ExpectedHostHeader); expected != "" && strings.HasPrefix(sub, "/host/") {
+			id, err := webuiaccountbrowserapi.ReadServerID(r.Context(), rt.home)
+			if err != nil || id != expected {
+				writeRDJSON(w, http.StatusConflict, map[string]any{"error": "远端主机身份不匹配"})
+				return
+			}
+		}
 		switch sub {
 		case "/status":
 			rt.handleStatus(w, r)
+		case "/hosts":
+			rt.handleHosts(w, r)
 		case "/connect":
 			rt.handleConnect(w, r)
 		case "/disconnect":
@@ -104,6 +113,7 @@ func newRemoteDesktopRuntime(deps webuiRouteDependencies) (*remoteDesktopRuntime
 
 	routes := []webuiRoute{
 		{Pattern: remoteDesktopAPIPath + "/status", Handler: handler},
+		{Pattern: remoteDesktopAPIPath + "/hosts", Handler: handler},
 		{Pattern: remoteDesktopAPIPath + "/connect", Handler: handler},
 		{Pattern: remoteDesktopAPIPath + "/disconnect", Handler: handler},
 		{Pattern: remoteDesktopAPIPath + "/launch", Handler: handler},
@@ -168,31 +178,14 @@ func (r *remoteDesktopRuntime) handleConnect(w http.ResponseWriter, req *http.Re
 		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
 		return
 	}
-	var body struct {
-		ProfileID string `json:"profileId"`
-	}
-	_ = decodeRDJSON(req, &body)
-	profileID := strings.TrimSpace(body.ProfileID)
-	if profileID == "" {
+	var target desktopTarget
+	if err := decodeRDJSON(req, &target); err != nil || target.empty() {
 		writeRDJSON(w, http.StatusBadRequest, map[string]any{
 			"error": map[string]any{"code": "target_server_required", "message": "请选择安装了 Apollo 或 Sunshine 的远端主机"},
 		})
 		return
 	}
-	endpoint, key, err := r.profiles.Resolve(req.Context(), profileID)
-	if err != nil {
-		writeRDJSON(w, http.StatusBadRequest, map[string]any{
-			"error": map[string]any{"code": "invalid_profile", "message": err.Error()},
-		})
-		return
-	}
-	label := r.profiles.ResolveLabel(req.Context(), profileID)
-	status, err := r.bridge.Connect(req.Context(), rd.ConnectRequest{
-		ProfileID:     profileID,
-		ProfileName:   label,
-		Endpoint:      endpoint,
-		ManagementKey: key,
-	})
+	status, err := r.connectTarget(req.Context(), target, target.HostID)
 	if errors.Is(err, rd.ErrConnectCanceled) {
 		writeRDJSON(w, http.StatusOK, map[string]any{"ok": true, "canceled": true, "bridge": status})
 		return
@@ -206,26 +199,12 @@ func (r *remoteDesktopRuntime) handleConnect(w http.ResponseWriter, req *http.Re
 		return
 	}
 	si, healthy := rd.ProbeServerInfo(req.Context(), "http://127.0.0.1:47989/serverinfo")
-	go r.warmRemoteCredentials(profileID, endpoint, key)
 	writeRDJSON(w, http.StatusOK, map[string]any{
 		"ok":             true,
 		"bridge":         status,
 		"bridgeHealthy":  healthy,
 		"bridgeHostName": si.Hostname,
 	})
-}
-
-func (r *remoteDesktopRuntime) warmRemoteCredentials(profileID, endpoint, key string) {
-	if profileID == "" || endpoint == "" || key == "" {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	if creds, err := rd.FetchRemoteHostCredentials(ctx, endpoint, key); err == nil && creds.Username != "" {
-		r.credsMu.Lock()
-		r.credsCache[profileID] = creds
-		r.credsMu.Unlock()
-	}
 }
 
 func (r *remoteDesktopRuntime) handleDisconnect(w http.ResponseWriter, req *http.Request) {
@@ -246,7 +225,7 @@ func (r *remoteDesktopRuntime) handleLaunch(w http.ResponseWriter, req *http.Req
 		return
 	}
 	var body struct {
-		ProfileID   string `json:"profileId"`
+		desktopTarget
 		AppName     string `json:"appName"`
 		AutoConnect *bool  `json:"autoConnect"`
 		BitrateKbps int    `json:"bitrateKbps,omitempty"`
@@ -256,23 +235,21 @@ func (r *remoteDesktopRuntime) handleLaunch(w http.ResponseWriter, req *http.Req
 		return
 	}
 
-	bridge := r.bridge.Status()
-	wantConnect := body.AutoConnect == nil || *body.AutoConnect
-	if wantConnect && (bridge.State != "connected" || bridge.ProfileID != strings.TrimSpace(body.ProfileID)) && strings.TrimSpace(body.ProfileID) != "" {
-		endpoint, key, err := r.profiles.Resolve(req.Context(), body.ProfileID)
+	// A saved profile may have been repointed since the bridge was opened.
+	// Never reuse a bridge based only on its old profile ID or display name.
+	expectedID := body.HostID
+	if body.ProfileID != "" {
+		routes, err := r.resolveRoutes(req.Context(), body.desktopTarget)
 		if err != nil {
-			writeRDJSON(w, http.StatusBadRequest, map[string]any{
-				"error": map[string]any{"code": "invalid_profile", "message": err.Error()},
-			})
+			writeRDJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_profile", "message": err.Error()}})
 			return
 		}
-		label := r.profiles.ResolveLabel(req.Context(), body.ProfileID)
-		next, err := r.bridge.Connect(req.Context(), rd.ConnectRequest{
-			ProfileID:     body.ProfileID,
-			ProfileName:   label,
-			Endpoint:      endpoint,
-			ManagementKey: key,
-		})
+		expectedID = routes[0].HostID
+	}
+	bridge := r.bridge.Status()
+	wantConnect := body.AutoConnect == nil || *body.AutoConnect
+	if wantConnect && expectedID != "" && (bridge.State != "connected" || bridge.HostID != expectedID) {
+		next, err := r.connectTarget(req.Context(), body.desktopTarget, expectedID)
 		if errors.Is(err, rd.ErrConnectCanceled) {
 			writeRDJSON(w, http.StatusOK, map[string]any{"ok": true, "canceled": true, "bridge": next})
 			return
@@ -288,7 +265,7 @@ func (r *remoteDesktopRuntime) handleLaunch(w http.ResponseWriter, req *http.Req
 		bridge = next
 	}
 
-	if wantConnect && bridge.State != "connected" {
+	if (expectedID != "" && bridge.HostID != expectedID) || ((wantConnect || expectedID != "") && bridge.State != "connected") {
 		writeRDJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{"code": "remote_desktop_not_connected", "message": "请先建立远程桌面连接"}})
 		return
 	}
@@ -344,24 +321,20 @@ func (r *remoteDesktopRuntime) handlePairPin(w http.ResponseWriter, req *http.Re
 		return
 	}
 	var body struct {
-		ProfileID string `json:"profileId"`
-		Pin       string `json:"pin"`
-		Name      string `json:"name"`
+		desktopTarget
+		Pin  string `json:"pin"`
+		Name string `json:"name"`
 	}
 	if err := decodeRDJSON(req, &body); err != nil {
 		writeRDJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_json", "message": err.Error()}})
 		return
 	}
-	profileID := strings.TrimSpace(body.ProfileID)
-	if profileID == "" {
-		profileID = r.bridge.Status().ProfileID
-	}
-	endpoint, key, err := r.profiles.Resolve(req.Context(), profileID)
+	routes, err := r.resolveRoutes(req.Context(), r.activeTarget(body.desktopTarget))
 	if err != nil {
 		writeRDJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_profile", "message": err.Error()}})
 		return
 	}
-	if err := rd.SubmitRemotePin(req.Context(), endpoint, key, body.Pin, body.Name); err != nil {
+	if err := rd.SubmitRemotePin(req.Context(), routes[0], body.Pin, body.Name); err != nil {
 		writeRDJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"code": "pair_pin_failed", "message": err.Error()}})
 		return
 	}
@@ -499,23 +472,19 @@ func (r *remoteDesktopRuntime) handleRemotePreset(w http.ResponseWriter, req *ht
 		return
 	}
 	var body struct {
-		ProfileID string         `json:"profileId"`
-		Config    map[string]any `json:"config"`
+		desktopTarget
+		Config map[string]any `json:"config"`
 	}
 	if err := decodeRDJSON(req, &body); err != nil {
 		writeRDJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_json", "message": err.Error()}})
 		return
 	}
-	profileID := strings.TrimSpace(body.ProfileID)
-	if profileID == "" {
-		profileID = r.bridge.Status().ProfileID
-	}
-	endpoint, key, err := r.profiles.Resolve(req.Context(), profileID)
+	routes, err := r.resolveRoutes(req.Context(), r.activeTarget(body.desktopTarget))
 	if err != nil {
 		writeRDJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_profile", "message": err.Error()}})
 		return
 	}
-	if err := rd.ApplyRemoteHostPreset(req.Context(), endpoint, key, body.Config); err != nil {
+	if err := rd.ApplyRemoteHostPreset(req.Context(), routes[0], body.Config); err != nil {
 		writeRDJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"code": "preset_failed", "message": err.Error()}})
 		return
 	}
@@ -527,12 +496,9 @@ func (r *remoteDesktopRuntime) handleCredentials(w http.ResponseWriter, req *htt
 		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
 		return
 	}
-	profileID := strings.TrimSpace(req.URL.Query().Get("profileId"))
-	forceRefresh := req.URL.Query().Get("refresh") == "1"
-	if profileID == "" {
-		profileID = r.bridge.Status().ProfileID
-	}
-	if profileID == "" || profileID == "local-default" {
+	query := req.URL.Query()
+	target := r.activeTarget(desktopTarget{HostID: query.Get("hostId"), ProfileID: strings.TrimSpace(query.Get("profileId"))})
+	if target.empty() || (target.HostID == "" && target.ProfileID == "local-default") {
 		creds, err := rd.GetLocalHostCredentials(req.Context(), r.home)
 		if err != nil {
 			writeRDJSON(w, http.StatusNotFound, map[string]any{"error": map[string]any{"code": "credentials_unavailable", "message": err.Error()}})
@@ -541,35 +507,31 @@ func (r *remoteDesktopRuntime) handleCredentials(w http.ResponseWriter, req *htt
 		writeRDJSON(w, http.StatusOK, creds)
 		return
 	}
+	routes, err := r.resolveRoutes(req.Context(), target)
+	if err != nil {
+		writeRDJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"code": "host_unavailable", "message": err.Error()}})
+		return
+	}
+	// Cache by verified server identity, never by a repointable tunnel.
+	hostID := routes[0].HostID
 	r.credsMu.Lock()
-	cached, hasCached := r.credsCache[profileID]
+	cached, hasCached := r.credsCache[hostID]
 	r.credsMu.Unlock()
-	if hasCached && !forceRefresh {
+	if hasCached && query.Get("refresh") != "1" {
 		writeRDJSON(w, http.StatusOK, cached)
 		return
 	}
-	endpoint, key, err := r.profiles.Resolve(req.Context(), profileID)
-	if err != nil {
-		if hasCached {
-			writeRDJSON(w, http.StatusOK, cached)
+	for _, route := range routes {
+		creds, err := rd.FetchRemoteHostCredentials(req.Context(), route)
+		if err == nil {
+			r.credsMu.Lock()
+			r.credsCache[hostID] = creds
+			r.credsMu.Unlock()
+			writeRDJSON(w, http.StatusOK, creds)
 			return
 		}
-		writeRDJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_profile", "message": err.Error()}})
-		return
 	}
-	creds, err := rd.FetchRemoteHostCredentials(req.Context(), endpoint, key)
-	if err != nil {
-		if hasCached {
-			writeRDJSON(w, http.StatusOK, cached)
-			return
-		}
-		writeRDJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"code": "credentials_fetch_failed", "message": err.Error()}})
-		return
-	}
-	r.credsMu.Lock()
-	r.credsCache[profileID] = creds
-	r.credsMu.Unlock()
-	writeRDJSON(w, http.StatusOK, creds)
+	writeRDJSON(w, http.StatusBadGateway, map[string]any{"error": "无法读取远端 Apollo 凭据"})
 }
 
 func (r *remoteDesktopRuntime) handleHostCredentials(w http.ResponseWriter, req *http.Request) {
@@ -611,8 +573,10 @@ func (r *remoteDesktopRuntime) handleHostInfo(w http.ResponseWriter, req *http.R
 		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
 		return
 	}
+	serverID, _ := webuiaccountbrowserapi.ReadServerID(req.Context(), r.home)
 	writeRDJSON(w, http.StatusOK, map[string]any{
-		"local":    rd.InspectLocal(req.Context()),
+		"serverId": serverID,
+		"local":    rd.InspectLocalWithBridge(req.Context(), r.bridge.Status().State == "connected"),
 		"sessions": r.host.Summaries(),
 	})
 }
@@ -711,6 +675,3 @@ func writeRDJSON(w http.ResponseWriter, status int, payload any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
 }
-
-// Keep context import used cleanly across handlers.
-var _ = context.Background

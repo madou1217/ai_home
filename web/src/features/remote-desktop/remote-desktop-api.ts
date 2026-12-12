@@ -76,6 +76,7 @@ export interface RemoteDesktopMultipathConfig {
 
 export interface RemoteDesktopBridgeStatus {
   state: 'disconnected' | 'connecting' | 'connected' | 'error';
+  hostId?: string;
   profileId?: string;
   profileName?: string;
   sessionId?: string;
@@ -118,11 +119,11 @@ export interface RemoteDesktopHostSession {
   datagramsOut: number;
 }
 
-export interface RemoteDesktopServerProfile {
+export interface RemoteDesktopHost {
   id: string;
-  label: string;
-  endpoint: string;
-  isDefault?: boolean;
+  platform: string;
+  name: string;
+  online: boolean;
 }
 
 export interface RemoteDesktopStatusResponse {
@@ -131,7 +132,6 @@ export interface RemoteDesktopStatusResponse {
   bridgeHealthy: boolean;
   bridgeHostName?: string;
   hostSessions: RemoteDesktopHostSession[];
-  servers: RemoteDesktopServerProfile[];
   multipath?: RemoteDesktopMultipathConfig;
 }
 
@@ -143,9 +143,9 @@ export interface RemoteDesktopHostCredentials {
 }
 
 export function createRemoteDesktopAPI(target: WebUiTransportTarget) {
-  const get = (path: string, options?: { params?: Record<string, string> }) => {
+  const get = (path: string, options?: { params?: Record<string, string>; timeout?: number }) => {
     const query = options?.params ? '?' + new URLSearchParams(options.params) : '';
-    return requestPluginControlJson(path + query, { signal: AbortSignal.timeout(15000) }, target);
+    return requestPluginControlJson(path + query, { signal: AbortSignal.timeout(options?.timeout || 15000) }, target);
   };
   const post = (path: string, body: unknown, options?: { timeout?: number }) => requestPluginControlJson(path, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
@@ -156,15 +156,19 @@ export function createRemoteDesktopAPI(target: WebUiTransportTarget) {
       const res = await get(`${BASE}/status`);
       return res;
     },
-    async connect(profileId?: string): Promise<{ ok: boolean; canceled?: boolean; bridge: RemoteDesktopBridgeStatus; bridgeHealthy: boolean; bridgeHostName?: string }> {
-      const res = await post(`${BASE}/connect`, { profileId: profileId || '' }, { timeout: 65000 });
+    async getHosts(): Promise<RemoteDesktopHost[]> {
+      const res = await get(`${BASE}/hosts`);
+      return res.hosts;
+    },
+    async connect(hostId: string): Promise<{ ok: boolean; canceled?: boolean; bridge: RemoteDesktopBridgeStatus; bridgeHealthy: boolean; bridgeHostName?: string }> {
+      const res = await post(`${BASE}/connect`, { hostId }, { timeout: 65000 });
       return res;
     },
     async disconnect(): Promise<{ ok: boolean; bridge: RemoteDesktopBridgeStatus }> {
       const res = await post(`${BASE}/disconnect`, {});
       return res;
     },
-    async launchMoonlight(params: { profileId?: string; appName?: string; bitrateKbps?: number; autoConnect?: boolean }): Promise<{ ok: boolean; canceled?: boolean; bridge: RemoteDesktopBridgeStatus }> {
+    async launchMoonlight(params: { hostId: string; appName?: string; bitrateKbps?: number; autoConnect?: boolean }): Promise<{ ok: boolean; canceled?: boolean; bridge: RemoteDesktopBridgeStatus }> {
       const res = await post(`${BASE}/launch`, params, { timeout: 135000 });
       return res;
     },
@@ -194,22 +198,16 @@ export function createRemoteDesktopAPI(target: WebUiTransportTarget) {
       const res = await post(`${BASE}/multipath/probe`, {});
       return res;
     },
-    async submitPairPin(params: { profileId?: string; pin: string; name?: string }): Promise<{ ok: boolean }> {
-      const res = await post(`${BASE}/pair-pin`, params);
+    async submitPairPin(params: { hostId: string; pin: string; name?: string }): Promise<{ ok: boolean }> {
+      const res = await post(`${BASE}/pair-pin`, params, { timeout: 25000 });
       return res;
     },
-    async applyPreset(params: { profileId?: string; config: Record<string, unknown> }): Promise<{ ok: boolean }> {
-      const res = await post(`${BASE}/preset`, params);
+    async applyPreset(params: { hostId: string; config: Record<string, unknown> }): Promise<{ ok: boolean }> {
+      const res = await post(`${BASE}/preset`, params, { timeout: 25000 });
       return res;
     },
-    async getCredentials(profileId?: string, refresh = false): Promise<RemoteDesktopHostCredentials> {
-      const res = await get(`${BASE}/credentials`, {
-        params: {
-          ...(profileId ? { profileId } : {}),
-          ...(refresh ? { refresh: '1' } : {})
-        }
-      });
-      return res;
+    async getCredentials(hostId: string, refresh = false): Promise<RemoteDesktopHostCredentials> {
+      return get(`${BASE}/credentials`, { params: { hostId, ...(refresh ? { refresh: '1' } : {}) }, timeout: 35000 });
     }
   };
 }

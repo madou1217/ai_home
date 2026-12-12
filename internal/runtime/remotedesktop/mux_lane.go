@@ -147,7 +147,7 @@ func dialRelayWS(
 // dialDirectTCPMuxWS opens a direct WebSocket mux lane to the paired remote aih-server.
 func dialDirectTCPMuxWS(
 	ctx context.Context,
-	homeDir, id, family, label, remoteAddr, wsURL, managementKey string,
+	homeDir, id, family, label, remoteAddr, wsURL string, route ManagementRoute,
 	onUDP udpDeliverFn,
 	onTCP tcpAcceptFn,
 	onMode modeUpdateFn,
@@ -155,11 +155,12 @@ func dialDirectTCPMuxWS(
 	dialCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	hdr := http.Header{}
-	if managementKey != "" {
-		hdr.Set("Authorization", "Bearer "+managementKey)
+	client := networktransport.NewTailscaleHTTPClient(homeDir, 0)
+	if err := route.authorize(dialCtx, client, hdr); err != nil {
+		return nil, err
 	}
 	ws, _, err := websocket.Dial(dialCtx, wsURL, &websocket.DialOptions{
-		HTTPClient:      networktransport.NewTailscaleHTTPClient(homeDir, 0),
+		HTTPClient:      client,
 		HTTPHeader:      hdr,
 		CompressionMode: websocket.CompressionDisabled,
 	})

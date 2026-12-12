@@ -1,4 +1,5 @@
 import api, { resolveActiveServer } from '@/services/api';
+import { withDeskNetwork } from './desk-network';
 
 export type AppDeskInstanceStatus = 'starting' | 'running' | 'exited' | 'unknown' | (string & {});
 
@@ -224,13 +225,14 @@ async function requestLocal<T>(
   payload?: unknown
 ): Promise<T> {
   const remote = resolveActiveServer().isRemote;
-  const response = await api.request<T>({
-    method,
-    url: `${remote ? publicBase : managementBase}${suffix}`,
-    baseURL: remote ? '/v0' : '',
-    data: payload,
-    ...(method === 'GET' && !remote ? { timeout: 3000 } : {})
-  });
+  const url = `${remote ? publicBase : managementBase}${suffix}`;
+  if (method === 'GET' && !remote) {
+    return withDeskNetwork(async config => {
+      const response = await api.get<T>(url, { ...config, baseURL: '', timeout: 3000 });
+      return response.data;
+    });
+  }
+  const response = await api.request<T>({ method, url, baseURL: remote ? '/v0' : '', data: payload });
   return response.data;
 }
 

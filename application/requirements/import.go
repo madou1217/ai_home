@@ -130,9 +130,11 @@ func ParseImport(format, content string) ([]ImportItem, string, error) {
 	}
 	// Vendor parsers discard fields they don't recognize. Never silently
 	// downgrade workflow instructions or publication gates to plain tasks.
-	if (format == "todoist" || format == "trello") && containsExecutionConfig(content) {
+	vendor := format == "todoist" || format == "trello"
+	text := format == "csv" || format == "markdown" || format == "md"
+	if (vendor || text && json.Valid([]byte(content))) && containsExecutionConfig(content) {
 		if !auto || format == "trello" {
-			return nil, "", fmt.Errorf("%w: 阶段配置或源码分支依赖须使用通用 JSON 需求格式", ErrInvalid)
+			return nil, "", fmt.Errorf("%w: 项目计划、依赖或阶段配置不能按普通清单导入，请核对通用 JSON 需求格式", ErrInvalid)
 		}
 		format = "json"
 	}
@@ -352,27 +354,18 @@ func parseGenericJSON(content string) ([]ImportItem, error) {
 		if singleErr := json.Unmarshal([]byte(content), &single); singleErr != nil {
 			return nil, fmt.Errorf("%w: JSON 无法解析", ErrInvalid)
 		}
-		nested, hasNested := single["items"].([]any)
-		if !hasNested {
-			nested, hasNested = single["requirements"].([]any)
-		}
-		if hasNested {
-			if hasExecutionConfig(single) {
-				return nil, fmt.Errorf("%w: 阶段配置或源码分支要求必须逐条设置", ErrInvalid)
-			}
-			for _, entry := range nested {
-				if object, ok := entry.(map[string]any); ok {
-					raw = append(raw, object)
-				}
-			}
-		} else {
-			raw = append(raw, single)
+		raw, err = genericImportRows(single)
+		if err != nil {
+			return nil, err
 		}
 	}
 	items := make([]ImportItem, 0, len(raw))
 	for _, object := range raw {
 		if err := checkImportKeys(object); err != nil {
 			return nil, err
+		}
+		if isImportEnvelope(object) {
+			return nil, fmt.Errorf("%w: 需求清单不能嵌套", ErrInvalid)
 		}
 		title := firstString(object, "title", "name", "content", "task", "summary")
 		if title == "" {
@@ -402,19 +395,31 @@ func parseGenericJSON(content string) ([]ImportItem, error) {
 				return nil, fmt.Errorf("%w: requirePublishedDependencies 必须为布尔值", ErrInvalid)
 			}
 		}
-		dependencies, _ := object["dependsOn"].([]any)
+		dependencyIDs, present := object["dependsOn"]
+		dependencies, isArray := dependencyIDs.([]any)
+		if present && !isArray {
+			return nil, fmt.Errorf("%w: dependsOn 必须是需求 ID 数组", ErrInvalid)
+		}
 		if item.RequirePublishedDeps && len(dependencies) == 0 {
 			return nil, fmt.Errorf("%w: 要求源码分支时必须提供非空 dependsOn 数组", ErrInvalid)
 		}
 		for _, dependency := range dependencies {
 			if id, ok := dependency.(string); ok && strings.TrimSpace(id) != "" {
 				item.DependsOn = append(item.DependsOn, strings.TrimSpace(id))
-			} else if item.RequirePublishedDeps {
-				return nil, fmt.Errorf("%w: 前置源码需求 ID 必须为非空字符串", ErrInvalid)
+			} else {
+				return nil, fmt.Errorf("%w: 前置需求 ID 必须为非空字符串", ErrInvalid)
 			}
 		}
 		if value, ok := object["priority"]; ok {
-			item.Priority = parsePriority(fmt.Sprintf("%v", value))
+			// Staged plans use the board's numeric 0/1/2, not external P1/P2/P3.
+			if n, numeric := value.(float64); numeric && item.Workflow != nil {
+				if n != PriorityHigh && n != PriorityNormal && n != PriorityLow {
+					return nil, fmt.Errorf("%w: 阶段需求的数值优先级必须为 0、1 或 2", ErrInvalid)
+				}
+				item.Priority = int(n)
+			} else {
+				item.Priority = parsePriority(fmt.Sprintf("%v", value))
+			}
 		}
 		if value, ok := object["done"]; ok {
 			item.Done = item.Done || isDone(fmt.Sprintf("%v", value))

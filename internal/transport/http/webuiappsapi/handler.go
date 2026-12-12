@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/madou1217/ai_home/application/launcher"
@@ -124,6 +125,7 @@ type Handler struct {
 	proxyEntries ProxyEntries
 	aiHomeDir    string
 	profiles     *launchprofile.Store
+	maintenance  atomic.Bool
 }
 
 // NewHandler 创建 Handler。
@@ -541,6 +543,12 @@ func (handler *Handler) launch(response http.ResponseWriter, request *http.Reque
 			instance, guardWarning = handler.startGuard(instance)
 		}
 	}
+	if strictMode && (!instance.GuardActive || guardWarning != "") {
+		// Opening the app already happened. Don't report a verified strict launch,
+		// remember this as a success or automatically retry a side effect.
+		writeJSON(response, http.StatusConflict, map[string]any{"ok": false, "error": "guard_unverified", "instanceId": instance.ID, "message": "应用已发起启动，但严格隔离未确认，请检查看台：" + guardWarning})
+		return
+	}
 	dnsName := string(dnsMode)
 	profile, profileErr := handler.rememberProfile(request, app, entry, proxyURL, selector, customURL, payload.Proxy, networkMode, dnsName, payload.Remember)
 	responsePayload := map[string]any{
@@ -723,8 +731,8 @@ func (handler *Handler) restart(response http.ResponseWriter, request *http.Requ
 		writeJSON(response, http.StatusNotFound, map[string]any{"ok": false, "error": "instance_not_found"})
 		return
 	}
-	if !current.ActiveNow() {
-		writeJSON(response, http.StatusConflict, map[string]any{"ok": false, "error": "instance_not_running", "message": "实例已退出，不能重启"})
+	if !current.Live || current.Manual {
+		writeJSON(response, http.StatusConflict, map[string]any{"ok": false, "error": "instance_not_running", "message": "只支持重启已核实的本机应用"})
 		return
 	}
 	target := netguard.Target{Provider: current.AppID, Surface: "desktop"}
@@ -766,8 +774,13 @@ func (handler *Handler) restart(response http.ResponseWriter, request *http.Requ
 		}
 		proxyURL = entry.URL
 	}
-	if _, killErr := appsessions.New(handler.aiHomeDir).Kill(request.Context(), []string{id}); killErr != nil {
+	killed, killErr := appsessions.New(handler.aiHomeDir).Kill(request.Context(), []string{id})
+	if killErr != nil {
 		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "kill_failed", "message": killErr.Error()})
+		return
+	}
+	if len(killed) != 1 || !killed[0].Killed {
+		writeJSON(response, http.StatusConflict, map[string]any{"ok": false, "error": "kill_failed", "message": "原实例未确认结束，已取消重启"})
 		return
 	}
 	mode, launchErr := handler.launcher.OpenWithProxy(request.Context(), app, applaunch.ProxyOptions{
@@ -833,7 +846,7 @@ func (handler *Handler) auditExport(response http.ResponseWriter, request *http.
 		writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "id 无效"})
 		return
 	}
-	instances, err := appsessions.New(handler.aiHomeDir).List(request.Context())
+	instances, err := handler.snapshot(request.Context())
 	if err != nil {
 		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "audit_read_failed", "message": err.Error()})
 		return
@@ -861,6 +874,7 @@ func (handler *Handler) auditExport(response http.ResponseWriter, request *http.
 			"dnsAddr":       instance.DNSAddr,
 			"startedAtMs":   instance.StartedAtMs,
 			"exitedAtMs":    instance.ExitedAtMs,
+			"exitObserved":  instance.ExitObserved,
 		})
 	}
 	writeJSON(response, http.StatusOK, map[string]any{
@@ -897,7 +911,7 @@ func (handler *Handler) guardLogs(response http.ResponseWriter, request *http.Re
 	}
 	directory := filepath.Join(handler.aiHomeDir, "logs", "app-guard")
 	candidates := []string{filepath.Join(directory, id+".log")}
-	instances, err := appsessions.New(handler.aiHomeDir).List(request.Context())
+	instances, err := handler.snapshot(request.Context())
 	if err == nil {
 		for _, instance := range instances {
 			if instance.ID == id && instance.GuardPID > 0 {
@@ -1074,35 +1088,6 @@ type deskView struct {
 	ProxyError   string              `json:"proxyError,omitempty"`
 }
 
-func (handler *Handler) deskView(request *http.Request) (deskView, error) {
-	instances, err := appsessions.New(handler.aiHomeDir).List(request.Context())
-	if err != nil {
-		return deskView{}, err
-	}
-	instances = appproxyregion.Enrich(request.Context(), instances, handler.aiHomeDir)
-	active, history := appsessions.SplitActive(instances)
-	active = appproxyhealth.Enrich(request.Context(), active)
-	view := deskView{
-		Instances:    active,
-		HistoryCount: len(history),
-	}
-	client, loadErr := proxycontrol.Load(handler.aiHomeDir)
-	if loadErr != nil {
-		view.ProxyError = loadErr.Error()
-		return view, nil
-	}
-	status, statusErr := client.Status(request.Context())
-	if statusErr != nil {
-		view.ProxyError = statusErr.Error()
-		view.Proxy = status
-		return view, nil
-	}
-	view.Proxy = status
-	view.Proxy.HTTPURL = stripURLUserinfo(status.HTTPURL)
-	view.Proxy.SOCKS5URL = stripURLUserinfo(status.SOCKS5URL)
-	return view, nil
-}
-
 func stripURLUserinfo(raw string) string {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || parsed == nil {
@@ -1134,7 +1119,7 @@ func (handler *Handler) renew(response http.ResponseWriter, request *http.Reques
 	}
 	selected := make([]appsessions.Instance, 0, len(instances))
 	for _, instance := range instances {
-		if !instance.Proxied || !instance.ActiveNow() {
+		if !instance.Proxied || !instance.Live {
 			continue
 		}
 		if len(wanted) > 0 {
@@ -1293,6 +1278,10 @@ func (handler *Handler) kill(response http.ResponseWriter, request *http.Request
 		writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload"})
 		return
 	}
+	if len(payload.IDs) == 0 || strings.TrimSpace(strings.Join(payload.IDs, "")) == "" {
+		writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "请明确选择要结束的实例"})
+		return
+	}
 	results, err := appsessions.New(handler.aiHomeDir).Kill(request.Context(), payload.IDs)
 	if err != nil {
 		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "kill_failed", "message": err.Error()})
@@ -1307,12 +1296,12 @@ func (handler *Handler) kill(response http.ResponseWriter, request *http.Request
 }
 
 func (handler *Handler) history(response http.ResponseWriter, request *http.Request) {
-	history, err := appsessions.New(handler.aiHomeDir).History(request.Context())
+	instances, err := handler.snapshot(request.Context())
 	if err != nil {
 		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "history_failed", "message": err.Error()})
 		return
 	}
-	history = appproxyregion.Enrich(request.Context(), history, handler.aiHomeDir)
+	_, history := appsessions.SplitActive(instances)
 	writeJSON(response, http.StatusOK, map[string]any{"ok": true, "instances": history})
 }
 

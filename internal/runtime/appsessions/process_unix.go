@@ -13,7 +13,7 @@ import (
 )
 
 func listProcesses(ctx context.Context) ([]Process, error) {
-	command := exec.CommandContext(ctx, "ps", "-axww", "-o", "pid=,etime=,command=")
+	command := exec.CommandContext(ctx, "ps", "-axww", "-o", "pid=,ppid=,etime=,command=")
 	command.Env = append(command.Environ(), "LC_ALL=C")
 	output, err := command.Output()
 	if err != nil {
@@ -24,20 +24,21 @@ func listProcesses(ctx context.Context) ([]Process, error) {
 	processes := make([]Process, 0, len(lines))
 	for _, line := range lines {
 		fields := strings.Fields(line)
-		if len(fields) < 3 {
+		if len(fields) < 4 {
 			continue
 		}
 		pid, err := strconv.Atoi(fields[0])
 		if err != nil || pid <= 0 {
 			continue
 		}
-		elapsed, err := parseElapsed(fields[1])
+		parent, _ := strconv.Atoi(fields[1])
+		elapsed, err := parseElapsed(fields[2])
 		if err != nil {
 			continue
 		}
 		processes = append(processes, Process{
-			PID:       pid,
-			Command:   strings.Join(fields[2:], " "),
+			PID: pid, ParentPID: parent,
+			Command:   strings.Join(fields[3:], " "),
 			StartedAt: now.Add(-elapsed),
 		})
 	}
@@ -86,38 +87,10 @@ func parseElapsed(value string) (time.Duration, error) {
 		time.Duration(seconds)*time.Second, nil
 }
 
-func terminateProcesses(ctx context.Context, pids []int) ([]int, error) {
-	var signalled []int
-	for _, pid := range pids {
-		if pid <= 0 || pid == 1 {
-			continue
-		}
-		if err := syscall.Kill(pid, syscall.SIGTERM); err == nil {
-			signalled = append(signalled, pid)
-		}
+func signalProcess(_ context.Context, pid int, force bool) error {
+	sig := syscall.SIGTERM
+	if force {
+		sig = syscall.SIGKILL
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		alive := false
-		for _, pid := range signalled {
-			if syscall.Kill(pid, 0) == nil {
-				alive = true
-				break
-			}
-		}
-		if !alive {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return signalled, ctx.Err()
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
-	for _, pid := range signalled {
-		if syscall.Kill(pid, 0) == nil {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
-		}
-	}
-	return signalled, nil
+	return syscall.Kill(pid, sig)
 }

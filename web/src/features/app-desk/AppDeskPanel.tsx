@@ -19,12 +19,14 @@ import {
   ThunderboltOutlined
 } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
+import { useActiveDeviceScope, useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import InlineNote from '@/components/ui/InlineNote';
 import {
   appDeskAPI,
   describeAppDeskError,
   extractAppDeskError,
   extractProxyPort,
+  isDeskConnectionError,
   sanitizeProxyUrl,
   type AppDeskCapabilities,
   type AppDeskInstance,
@@ -36,6 +38,42 @@ import {
 import './AppDeskPanel.css';
 
 const POLL_INTERVAL_MS = 1500;
+
+// A visibility or connectivity event supersedes any scheduled tick. Older
+// continuations must not create a second timer after the request completes.
+function useDeskPolling(
+  refresh: () => Promise<void>,
+  history: () => Promise<void>,
+  showHistory: boolean,
+  failures: { current: number },
+  stale: { current: boolean }
+) {
+  useEffect(() => {
+    let generation = 0;
+    let timer: number;
+    const poll = async () => {
+      const current = ++generation;
+      window.clearTimeout(timer);
+      if (document.visibilityState !== 'visible') return;
+      await refresh();
+      if (generation !== current) return;
+      if (showHistory && !stale.current) void history();
+      const delay = failures.current ? Math.min(8000, 500 * 2 ** Math.min(4, failures.current - 1)) : POLL_INTERVAL_MS;
+      timer = window.setTimeout(poll, delay);
+    };
+    const resume = () => { void poll(); };
+    timer = window.setTimeout(poll, POLL_INTERVAL_MS);
+    if (showHistory && !stale.current) void history();
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('online', resume);
+    return () => {
+      generation++;
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('online', resume);
+    };
+  }, [refresh, history, showHistory, failures, stale]);
+}
 const CLOCK_TICK_MS = 1000;
 const RECONNECT_ANIMATION_MS = 3400;
 const FEEDBACK_TTL_MS = 6000;
@@ -113,7 +151,7 @@ function statusMeta(instance: AppDeskInstance): { tone: 'running' | 'starting' |
       return { tone: 'exited', label: '已退出' };
     default:
       if (instance.live) return { tone: 'running', label: '运行中' };
-      return { tone: 'unknown', label: '未知' };
+      return { tone: 'unknown', label: '待核实' };
   }
 }
 
@@ -194,10 +232,18 @@ function AnimatedCheck({ size = 14 }: { size?: number }) {
  * 并提供代理续约、恢复方式展示与进程结束控制。
  */
 export default function AppDeskPanel() {
+  return <AppDeskWorkspace key={useActiveDeviceScope()} />;
+}
+
+function AppDeskWorkspace() {
+  const { confirm, isCurrent } = useDeviceOperationScope();
   const [desk, setDesk] = useState<AppDeskView | null>(null);
   const [loading, setLoading] = useState(true);
   const [manualRefreshing, setManualRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const [lastSuccess, setLastSuccess] = useState(0);
+  const failures = useRef(0);
+  const stale = useRef(false);
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [renewing, setRenewing] = useState(false);
@@ -207,6 +253,7 @@ export default function AppDeskPanel() {
   // 主列表只放运行中的实例；已结束的行进历史视图，避免列表无限增长。
   const [view, setView] = useState<DeskListView>('active');
   const [history, setHistory] = useState<AppDeskInstance[]>([]);
+  const [historyError, setHistoryError] = useState('');
   const [historyLoading, setHistoryLoading] = useState(false);
   const [clearingHistory, setClearingHistory] = useState(false);
 
@@ -299,12 +346,15 @@ export default function AppDeskPanel() {
   }, [triggerReconnectCue]);
 
   const applyDeskSnapshot = useCallback((next: AppDeskView) => {
-    observeProxyTransition(next.proxy);
+    if (!next.proxyError) observeProxyTransition(next.proxy);
+    failures.current = 0;
+    stale.current = false;
+    setLastSuccess(Date.now());
     setDesk(next);
     setLoadError('');
     setSelectedIds((current) => {
       if (current.length === 0) return current;
-      const valid = new Set(next.instances.map((item) => item.id));
+      const valid = new Set(next.instances.filter(item => item.live).map((item) => item.id));
       const filtered = current.filter((id) => valid.has(id));
       return filtered.length === current.length ? current : filtered;
     });
@@ -321,7 +371,14 @@ export default function AppDeskPanel() {
       applyDeskSnapshot(next);
     } catch (error: unknown) {
       if (!mountedRef.current || epoch !== mutationEpochRef.current) return;
-      setLoadError(describeAppDeskError(error, '读取应用看台失败'));
+      stale.current = true;
+      setSelectedIds([]);
+      if (isDeskConnectionError(error)) {
+        failures.current += 1;
+        setLoadError('暂时无法连接服务，正在自动重连');
+      } else {
+        setLoadError(describeAppDeskError(error, '读取应用看台失败'));
+      }
     } finally {
       inFlightRef.current = false;
       if (mountedRef.current) {
@@ -338,15 +395,16 @@ export default function AppDeskPanel() {
     try {
       const rows = await appDeskAPI.history();
       if (!mountedRef.current) return;
+      setHistoryError('');
       setHistory(rows);
     } catch (error: unknown) {
       if (!mountedRef.current) return;
-      showFeedback('error', `读取历史失败：${describeAppDeskError(error, '历史读取失败')}`);
+      setHistoryError(`历史记录未更新：${describeAppDeskError(error, '读取失败')}，正在重试`);
     } finally {
       historyInFlightRef.current = false;
       if (mountedRef.current) setHistoryLoading(false);
     }
-  }, [showFeedback]);
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -359,36 +417,7 @@ export default function AppDeskPanel() {
     };
   }, [fetchDesk]);
 
-  // 每 1.5s 轮询看台快照；页面隐藏时暂停，切回可见时立即拉一次。
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void fetchDesk();
-      }
-    }, POLL_INTERVAL_MS);
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        void fetchDesk();
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibility);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', handleVisibility);
-    };
-  }, [fetchDesk]);
-
-  // 历史视图激活时才拉取已结束记录；不轮询时不会给主看台增加负载。
-  useEffect(() => {
-    if (view !== 'history') return;
-    void fetchHistory();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void fetchHistory();
-      }
-    }, POLL_INTERVAL_MS);
-    return () => window.clearInterval(timer);
-  }, [view, fetchHistory]);
+  useDeskPolling(fetchDesk, fetchHistory, view === 'history', failures, stale);
 
   // 本地 1s 时钟：平滑更新运行时长与“最后续约”相对时间。
   useEffect(() => {
@@ -401,7 +430,7 @@ export default function AppDeskPanel() {
   const instances = desk?.instances ?? [];
   const historyCount = desk?.historyCount ?? 0;
   const historyRows = useMemo(() => history.filter((item) => !item.live), [history]);
-  const proxy = desk?.proxy;
+  const proxy = loadError ? undefined : desk?.proxy;
   const proxyState = resolveProxyVisualState(proxy, desk?.proxyError);
   const inPlaceRecovery = Boolean(proxy?.inPlace);
 
@@ -496,13 +525,20 @@ export default function AppDeskPanel() {
     [selectedInstances]
   );
 
-  const allSelected = instances.length > 0 && selectedIds.length === instances.length;
-  const someSelected = selectedIds.length > 0 && selectedIds.length < instances.length;
-  const busyAny = renewing || Boolean(killingMode);
+  const startingCount = instances.filter(item => !item.live && item.status === 'starting').length;
+  const pendingCount = instances.length - liveInstances.length - startingCount;
+  const activeLabel = !desk || loadError ? '等待核实' : [
+    `运行中 ${liveInstances.length}`,
+    startingCount && `启动中 ${startingCount}`,
+    pendingCount && `待核实 ${pendingCount}`
+  ].filter(Boolean).join(' · ');
+  const allSelected = liveInstances.length > 0 && selectedIds.length === liveInstances.length;
+  const someSelected = selectedIds.length > 0 && selectedIds.length < liveInstances.length;
+  const busyAny = renewing || Boolean(killingMode) || Boolean(loadError);
   const canRenew = selectedProxiedCount > 0 && !busyAny;
 
   const toggleSelectAll = (checked: boolean) => {
-    setSelectedIds(checked ? instances.map((item) => item.id) : []);
+    setSelectedIds(checked ? liveInstances.map((item) => item.id) : []);
   };
 
   const toggleSelectOne = (id: string, checked?: boolean) => {
@@ -517,7 +553,7 @@ export default function AppDeskPanel() {
 
   const handleRenew = async (ids?: string[]) => {
     const targets = ids ?? selectedIds;
-    if (renewing || targets.length === 0) return;
+    if (!isCurrent() || stale.current || renewing || targets.length === 0) return;
     if (!ids && !canRenew) return;
     setRenewing(true);
     mutationEpochRef.current += 1;
@@ -599,12 +635,12 @@ export default function AppDeskPanel() {
     }
   };
 
-  const handleKillAllConfirm = async () => {
-    if (busyAny) return;
+  const handleKillAllConfirm = async (ids: string[]) => {
+    if (!isCurrent() || stale.current || busyAny || !ids.length) return;
     setKillingMode('all');
     mutationEpochRef.current += 1;
     try {
-      const result = await appDeskAPI.kill([]);
+      const result = await appDeskAPI.kill(ids);
       if (!mountedRef.current) return;
       mutationEpochRef.current += 1;
       setSelectedIds([]);
@@ -637,7 +673,7 @@ export default function AppDeskPanel() {
     if (liveInstances.length === 0 || busyAny) return;
     const targets = liveInstances;
     const adoptedCount = targets.filter((item) => item.adopted).length;
-    Modal.confirm({
+    confirm({
       title: '确认结束全部运行实例',
       okText: '确认结束全部',
       cancelText: '取消',
@@ -668,7 +704,7 @@ export default function AppDeskPanel() {
           ) : null}
         </div>
       ),
-      onOk: () => handleKillAllConfirm()
+      onOk: () => handleKillAllConfirm(targets.map((item) => item.id))
     });
   };
 
@@ -709,7 +745,7 @@ export default function AppDeskPanel() {
   };
 
   const handleLaunch = async (force = false) => {
-    if (!launchReady || launching) return;
+    if (!isCurrent() || !launchReady || launching) return;
     setLaunching(true);
     try {
       const result = await appDeskAPI.launchApp({
@@ -727,16 +763,26 @@ export default function AppDeskPanel() {
         : result.proxyUrl
           ? `代理 ${sanitizeProxyUrl(result.proxyUrl)}（${result.proxyLabel || result.app.proxyLabel}）`
           : '直连';
-      showFeedback('success', `已启动 ${result.app.name}`, `${proxyText} · 独立实例`);
-      message.success(`已启动 ${result.app.name}（${proxyText}）`);
+      if (result.preflight?.warning) {
+        showFeedback('info', `已启动 ${result.app.name}`, result.preflight.warning);
+        message.warning(result.preflight.warning);
+      } else {
+        showFeedback('success', `已启动 ${result.app.name}`, `${proxyText} · 独立实例`);
+        message.success(`已启动 ${result.app.name}（${proxyText}）`);
+      }
       setLaunchOpen(false);
       setView('active');
       void fetchDesk();
     } catch (error: unknown) {
       if (!mountedRef.current) return;
       const info = extractAppDeskError(error, '启动应用失败');
+      if (info.code === 'guard_unverified') {
+        setLaunchOpen(false);
+        setView('active');
+        void fetchDesk();
+      }
       if (info.code === 'preflight_failed' && !force) {
-        Modal.confirm({
+        confirm({
           title: '代理入口预检未通过',
           content: (
             <div>
@@ -761,13 +807,14 @@ export default function AppDeskPanel() {
 
   const handleClearHistory = () => {
     if (clearingHistory) return;
-    Modal.confirm({
+    confirm({
       title: '清空已结束的历史记录',
       content: '只会删除看台历史记录，不会结束任何运行中的实例。',
       okText: '清空历史',
       cancelText: '取消',
       okType: 'danger',
       onOk: async () => {
+        if (!isCurrent() || stale.current) return;
         setClearingHistory(true);
         try {
           const removed = await appDeskAPI.clearHistory();
@@ -811,22 +858,25 @@ export default function AppDeskPanel() {
 
   const renderInstanceRow = (instance: AppDeskInstance, historyMode: boolean) => {
     const checked = !historyMode && selectedSet.has(instance.id);
-    const state = historyMode ? { tone: 'exited' as const, label: '已结束' } : statusMeta(instance);
+    const state = historyMode ? { tone: 'exited', label: '已结束' }
+      : loadError ? { tone: 'unknown', label: '待核实' } : statusMeta(instance);
     const pids = formatPids(instance.pids);
     const port = extractProxyPort(instance.proxyUrl) || (instance.proxied ? '6152' : '');
     const mode = proxyModeMeta(instance.proxyMode);
     const isRunningOrStarting = instance.live || instance.status === 'running' || instance.status === 'starting';
     const uptimeMs = !isRunningOrStarting && instance.exitedAtMs
       ? instance.exitedAtMs - instance.startedAtMs
-      : nowMs - instance.startedAtMs;
+      : (loadError ? lastSuccess : nowMs) - instance.startedAtMs;
     const uptimeText = historyMode
       ? instance.exitedAtMs
-        ? `结束于 ${formatClock(instance.exitedAtMs)}`
+        ? `${instance.exitObserved ? '确认退出' : '结束于'} ${formatClock(instance.exitedAtMs)}`
         : '—'
       : !isRunningOrStarting && instance.exitedAtMs
         ? `运行 ${formatDuration(uptimeMs)}`
         : formatDuration(uptimeMs);
-    const timeTooltip = instance.exitedAtMs
+    const timeTooltip = instance.exitObserved && instance.exitedAtMs
+      ? `启动：${formatDateTime(instance.startedAtMs)} · 检查时已退出：${formatDateTime(instance.exitedAtMs)}，实际退出时间未知`
+      : instance.exitedAtMs
       ? `启动：${formatDateTime(instance.startedAtMs)} · 退出：${formatDateTime(instance.exitedAtMs)} · 时长 ${formatDuration(uptimeMs)}`
       : `启动于 ${formatDateTime(instance.startedAtMs)}`;
 
@@ -840,7 +890,7 @@ export default function AppDeskPanel() {
         data-history={historyMode ? 'true' : 'false'}
         data-proxy-health={instance.proxied && !historyMode ? instance.proxyHealth || 'unknown' : undefined}
         onClick={(event) => {
-          if (historyMode) return;
+          if (historyMode || !instance.live || busyAny) return;
           const target = event.target as HTMLElement | null;
           if (target?.closest('input, button, a, label, .ant-checkbox-wrapper')) return;
           toggleSelectOne(instance.id);
@@ -853,6 +903,7 @@ export default function AppDeskPanel() {
                 size="small"
                 type="text"
                 icon={<DeleteOutlined />}
+                disabled={busyAny || !!historyError}
                 aria-label={`移除 ${instance.name} 的历史记录`}
                 onClick={(event) => {
                   event.stopPropagation();
@@ -863,6 +914,7 @@ export default function AppDeskPanel() {
           ) : (
             <Checkbox
               checked={checked}
+              disabled={busyAny || !instance.live}
               aria-label={`选择 ${instance.name}`}
               onChange={(event) => toggleSelectOne(instance.id, event.target.checked)}
             />
@@ -976,7 +1028,7 @@ export default function AppDeskPanel() {
                         type="text"
                         aria-label={`重连 ${instance.name} 的代理`}
                         loading={renewing}
-                        disabled={renewing}
+                        disabled={busyAny || !instance.live}
                         icon={<ReloadOutlined />}
                         onClick={(event) => {
                           event.stopPropagation();
@@ -996,11 +1048,12 @@ export default function AppDeskPanel() {
           ) : (
             <span className="app-desk-muted">直连</span>
           )}
-          {!historyMode ? (
+          {!historyMode && !instance.manual ? (
             <Tooltip title="重启（非严格模式；严格模式请从启动表单重开）">
               <Button
                 size="small"
                 type="text"
+                disabled={busyAny || !instance.live}
                 aria-label={`重启 ${instance.name}`}
                 icon={<SyncOutlined />}
                 onClick={(event) => {
@@ -1040,6 +1093,8 @@ export default function AppDeskPanel() {
     desk?.proxyError && !/控制文件不可用|no such file|cannot find the file/i.test(desk.proxyError)
   );
 
+  const proxyUnknown = !desk || !!loadError || hasUnexpectedProxyError;
+
   return (
     <section className="toolkit-page toolkit-domain-panel app-desk" aria-labelledby="toolkit-app-desk">
       <header className="toolkit-panel-header app-desk-header">
@@ -1047,13 +1102,13 @@ export default function AppDeskPanel() {
           <div className="toolkit-panel-kicker">APP DESK</div>
           <h2 id="toolkit-app-desk">应用看台</h2>
           <p>
-            实时跟踪通过 <code>aih app</code> 或 WebUI 启动的本机应用实例，统一管理进程状态、代理续约与上游恢复。
+            显示 AIH 启动的应用与 Provider 实例。每个实例只计一次，不单独统计子进程。
           </p>
         </div>
         <div className="app-desk-header-actions">
           <span className="app-desk-poll-pill" title="页面可见时每 1.5 秒自动轮询看台快照">
             <span className="app-desk-poll-dot" aria-hidden="true" />
-            <span>1.5s 轮询</span>
+            <span>{loadError ? '等待更新' : '1.5s 轮询'}</span>
           </span>
           <Button type="primary" icon={<RocketOutlined />} onClick={openLaunch}>
             启动应用
@@ -1088,7 +1143,7 @@ export default function AppDeskPanel() {
             </Button>
           }
         >
-          看台状态获取失败：{loadError}
+          {loadError}{lastSuccess ? ` · 上次更新 ${formatClock(lastSuccess)}，以下为上次快照` : ''}
         </InlineNote>
       ) : null}
 
@@ -1128,7 +1183,7 @@ export default function AppDeskPanel() {
               <div className="app-desk-proxy-title-row">
                 <h3>本机代理入口</h3>
                 <span className="app-desk-state-pill" data-tone={proxy?.running && !desk?.proxyError ? 'running' : 'stopped'}>
-                  {proxy?.running && !desk?.proxyError ? '运行中' : '未运行'}
+                  {proxyUnknown ? '待核实' : proxy?.running ? '运行中' : '未运行'}
                 </span>
                 {proxy?.running && !desk?.proxyError ? (
                   <span className="app-desk-state-pill" data-tone={proxy.leaseActive ? 'active' : 'reconnecting'}>
@@ -1150,7 +1205,7 @@ export default function AppDeskPanel() {
                   </span>
                 ) : null}
               </div>
-              {proxyState === 'stopped' ? (
+              {!proxyUnknown && proxyState === 'stopped' ? (
                 <p className="app-desk-proxy-sub">
                   本机代理入口尚未启动；可在「网络 → 本机代理」启动或运行 <code>aih proxy serve</code>。
                 </p>
@@ -1211,7 +1266,7 @@ export default function AppDeskPanel() {
                 {proxy?.running ? (inPlaceRecovery ? '原地热替换' : '重建入口') : '—'}
               </strong>
               <span className="app-desk-metric-sub">
-                {proxy?.running ? (inPlaceRecovery ? '不断线并重试' : '短暂断线') : '入口未运行'}
+                {proxy?.running ? (inPlaceRecovery ? '不断线并重试' : '短暂断线') : proxyUnknown ? '待核实' : '入口未运行'}
               </span>
             </dd>
           </div>
@@ -1238,8 +1293,8 @@ export default function AppDeskPanel() {
           value={view}
           onChange={(value) => setView(value as DeskListView)}
           options={[
-            { value: 'active', label: `运行中 ${instances.length}` },
-            { value: 'history', label: `历史 ${historyCount}` }
+            { value: 'active', label: activeLabel },
+            { value: 'history', label: desk && !loadError ? `历史 ${historyCount}` : '历史' }
           ]}
         />
         {view === 'history' ? (
@@ -1248,7 +1303,7 @@ export default function AppDeskPanel() {
             size="small"
             icon={<DeleteOutlined />}
             loading={clearingHistory}
-            disabled={historyRows.length === 0 || clearingHistory}
+            disabled={!historyRows.length || clearingHistory || busyAny || !!historyError}
             onClick={handleClearHistory}
           >
             清空历史
@@ -1263,13 +1318,13 @@ export default function AppDeskPanel() {
           <Checkbox
             checked={allSelected}
             indeterminate={someSelected}
-            disabled={instances.length === 0}
+            disabled={!liveInstances.length || busyAny}
             onChange={(event) => toggleSelectAll(event.target.checked)}
           >
             全选
           </Checkbox>
           <span className="app-desk-selection-summary">
-            {selectedIds.length > 0
+            {loadError ? '连接恢复后将重新核实进程' : selectedIds.length > 0
               ? `已选 ${selectedIds.length} / ${instances.length}（含代理 ${selectedProxiedCount}）`
               : `共 ${instances.length} 个实例 · ${liveInstances.length} 运行中`}
           </span>
@@ -1319,7 +1374,7 @@ export default function AppDeskPanel() {
       ) : (
         <div className="app-desk-history-bar">
           <span>
-            共 {historyRows.length} 条已结束记录 · 自动保留最近 24 小时
+            {historyError || `共 ${historyRows.length} 条已结束记录 · 自动保留最近 24 小时`}
           </span>
           <Button
             size="small"
@@ -1360,7 +1415,7 @@ export default function AppDeskPanel() {
 
       {/* 实例列表 / 历史列表：已结束的行只在历史视图出现 */}
       {view === 'history' ? (
-        historyLoading && historyRows.length === 0 ? (
+        historyError && !historyRows.length ? null : historyLoading && historyRows.length === 0 ? (
           <div className="app-desk-loading" role="status">
             <Spin />
             <span className="app-desk-loading-text">正在读取历史…</span>
@@ -1395,12 +1450,12 @@ export default function AppDeskPanel() {
           <Spin />
           <span className="app-desk-loading-text">正在读取应用看台…</span>
         </div>
-      ) : instances.length === 0 ? (
+      ) : !desk && loadError ? null : instances.length === 0 ? (
         <div className="app-desk-empty" role="status">
           <span className="app-desk-empty-icon" aria-hidden="true">
             <DesktopOutlined />
           </span>
-          <p className="app-desk-empty-title">还没有通过 aih app 启动的实例</p>
+          <p className="app-desk-empty-title">暂无正在运行的应用或 Provider 实例</p>
           <p className="app-desk-empty-desc">
             点右上角「启动应用」选择应用与代理参数，或在终端执行下面的命令。
           </p>

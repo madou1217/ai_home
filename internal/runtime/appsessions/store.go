@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -67,39 +67,6 @@ func (store *Store) Path() string {
 }
 
 // Add appends one launch record and resolves its process immediately.
-func (store *Store) lockDocument() (func(), error) {
-	if store == nil || store.path == "" {
-		return func() {}, nil
-	}
-	lockPath := store.path + ".lock"
-	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
-		return nil, err
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err == nil {
-			_, _ = fmt.Fprintf(file, "%d\n", os.Getpid())
-			_ = file.Close()
-			return func() { _ = os.Remove(lockPath) }, nil
-		}
-		if !errors.Is(err, os.ErrExist) {
-			return nil, err
-		}
-		if info, statErr := os.Stat(lockPath); statErr == nil &&
-			time.Since(info.ModTime()) > 10*time.Second {
-			_ = os.Remove(lockPath)
-			continue
-		}
-		if time.Now().After(deadline) {
-			// A stuck writer must not block launches forever; the atomic rename
-			// still prevents corrupt JSON, so proceed without the lock.
-			return func() {}, nil
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
 func (store *Store) Add(ctx context.Context, instance Instance) (Instance, error) {
 	if store == nil {
 		return Instance{}, errors.New("app_sessions_store_unavailable")
@@ -107,6 +74,17 @@ func (store *Store) Add(ctx context.Context, instance Instance) (Instance, error
 	if instance.ID == "" {
 		instance.ID = randomID()
 	}
+	// Pin a launcher-owned PID before waiting behind another writer.
+	if instance.Manual {
+		instance.PIDStarts = pinProcesses(instance.PIDs)
+		for pid, stamp := range instance.PIDStarts {
+			if time.UnixMicro(stamp).UnixMilli() > instance.StartedAtMs {
+				delete(instance.PIDStarts, pid)
+			}
+		}
+	}
+	instance.ProxyStart = processStamp(instance.ProxyPID)
+	instance.GuardStart = processStamp(instance.GuardPID)
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	release, err := store.lockDocument()
@@ -122,10 +100,20 @@ func (store *Store) Add(ctx context.Context, instance Instance) (Instance, error
 	// proxy URL reuses one profile, and Chrome hands the new window to that
 	// existing process. Appending another record would make the desk show the
 	// same live PID two or three times.
-	if _, refreshErr := store.refreshLocked(document, time.Now()); refreshErr == nil && instance.ProfileDir != "" {
+	now := time.Now()
+	refreshTracked(document.Instances, now, make(map[int]struct{}))
+	if instance.ProfileDir != "" {
 		for index := range document.Instances {
 			existing := &document.Instances[index]
-			if existing.ProfileDir != instance.ProfileDir || !existing.ActiveNow() {
+			if existing.ProfileDir != instance.ProfileDir || existing.Manual != instance.Manual || !existing.ActiveNow() {
+				continue
+			}
+			if instance.Manual {
+				// A previous confirmation must not acquire authority over a new launch.
+				if existing.pending || !samePIDs(existing.PIDs, instance.PIDs) || !maps.Equal(existing.PIDStarts, instance.PIDStarts) {
+					continue
+				}
+			} else if existing.pending || (len(existing.PIDStarts) == 0 && existing.Status != StatusStarting) {
 				continue
 			}
 			existing.Proxied = instance.Proxied
@@ -134,34 +122,35 @@ func (store *Store) Add(ctx context.Context, instance Instance) (Instance, error
 			existing.ProxyCountry = instance.ProxyCountry
 			existing.ProxyCity = instance.ProxyCity
 			existing.ProxyRegion = instance.ProxyRegion
-			if existing.Manual {
-				existing.PIDs = instance.PIDs
-				existing.Executable = instance.Executable
-				existing.Live = true
-				existing.Status = StatusRunning
-				existing.ExitedAtMs = 0
-			}
-			if err := store.saveLocked(document); err != nil {
-				return Instance{}, err
-			}
-			return *existing, nil
+			instance.ID = existing.ID
+			break
 		}
 	}
-	document.Instances = append(document.Instances, instance)
-	document.Instances = prune(document.Instances, time.Now())
+	if !hasInstance(document, instance.ID) {
+		document.Instances = append(document.Instances, instance)
+	}
+	if _, err := store.refresh(ctx, document, now, !instance.Manual); err != nil {
+		return Instance{}, err
+	}
+	document.Instances = prune(document.Instances, now)
 	if err := store.saveLocked(document); err != nil {
 		return Instance{}, err
 	}
-	// The window between `open` returning and the application process spawning
-	// is short; resolve now and let the dashboard refresh later.
-	_, _ = store.refreshLocked(document, time.Now())
-	_ = store.saveLocked(document)
 	for _, current := range document.Instances {
 		if current.ID == instance.ID {
 			return current, nil
 		}
 	}
 	return instance, nil
+}
+
+func hasInstance(document *storeDocument, id string) bool {
+	for _, row := range document.Instances {
+		if row.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // List refreshes process state and returns instances newest-first.
@@ -181,22 +170,35 @@ func (store *Store) List(ctx context.Context) ([]Instance, error) {
 		return nil, err
 	}
 	now := time.Now()
-	changed, err := store.refreshLocked(document, now)
+	changed, err := store.refresh(ctx, document, now, true)
 	if err != nil {
 		return nil, err
 	}
 	if store.reapProxyEntriesLocked(document, now) {
 		changed = true
 	}
+	before := len(document.Instances)
 	document.Instances = prune(document.Instances, now)
-	if changed {
-		_ = store.saveLocked(document)
+	if changed || before != len(document.Instances) {
+		if err := store.saveLocked(document); err != nil {
+			return nil, err
+		}
 	}
+	return newestFirst(document), nil
+}
+
+func newestFirst(document *storeDocument) []Instance {
 	result := append([]Instance(nil), document.Instances...)
+	for i := range result {
+		if result[i].pending {
+			result[i].Live = false
+			result[i].Status = StatusUnknown
+		}
+	}
 	sort.SliceStable(result, func(i, j int) bool {
 		return result[i].StartedAtMs > result[j].StartedAtMs
 	})
-	return result, nil
+	return result
 }
 
 // Kill terminates the selected instances (or every live instance when ids is empty).
@@ -215,7 +217,7 @@ func (store *Store) Kill(ctx context.Context, ids []string) ([]KillResult, error
 	if err != nil {
 		return nil, err
 	}
-	if _, err := store.refreshLocked(document, time.Now()); err != nil {
+	if _, err := store.refresh(ctx, document, time.Now(), true); err != nil {
 		return nil, err
 	}
 	selected := make(map[string]struct{}, len(ids))
@@ -224,11 +226,17 @@ func (store *Store) Kill(ctx context.Context, ids []string) ([]KillResult, error
 			selected[trimmed] = struct{}{}
 		}
 	}
-	processes, _ := listProcesses(ctx)
+	var processes []Process
+	if needsProcessList(document) {
+		processes, err = listProcesses(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var results []KillResult
 	now := time.Now()
-	proxyPIDs := make(map[int]struct{})
-	guardPIDs := make(map[int]struct{})
+	proxyPIDs := make(map[int]int64)
+	guardPIDs := make(map[int]Instance)
 	for index := range document.Instances {
 		instance := &document.Instances[index]
 		if len(selected) > 0 {
@@ -238,7 +246,11 @@ func (store *Store) Kill(ctx context.Context, ids []string) ([]KillResult, error
 		} else if !instance.ActiveNow() {
 			continue
 		}
-		pids := expandKillPIDs(*instance, processes, now)
+		if instance.pending {
+			results = append(results, KillResult{ID: instance.ID, Name: instance.Name, Message: "进程身份尚未核实"})
+			continue
+		}
+		pids := killTargets(*instance, processes)
 		if len(pids) == 0 {
 			results = append(results, KillResult{ID: instance.ID, Name: instance.Name, Message: "进程已退出"})
 			continue
@@ -248,34 +260,39 @@ func (store *Store) Kill(ctx context.Context, ids []string) ([]KillResult, error
 			results = append(results, KillResult{ID: instance.ID, Name: instance.Name, PIDs: signalled, Message: killErr.Error()})
 			continue
 		}
+		if len(signalled) == 0 {
+			results = append(results, KillResult{ID: instance.ID, Name: instance.Name, Message: "进程已退出或身份已变更"})
+			continue
+		}
+		instance.PIDStarts, instance.ExitObserved = nil, false
 		instance.Live = false
 		instance.Status = StatusExited
 		instance.ExitedAtMs = now.UnixMilli()
 		instance.PIDs = nil
 		if instance.ProxyPID > 0 {
-			proxyPIDs[instance.ProxyPID] = struct{}{}
-			instance.ProxyPID = 0
+			proxyPIDs[instance.ProxyPID] = instance.ProxyStart
+			instance.ProxyPID, instance.ProxyStart = 0, 0
 		}
 		if instance.GuardPID > 0 {
-			guardPIDs[instance.GuardPID] = struct{}{}
-			instance.GuardPID = 0
+			guardPIDs[instance.GuardPID] = *instance
+			instance.GuardPID, instance.GuardStart = 0, 0
 			instance.GuardActive = false
 		}
 		results = append(results, KillResult{ID: instance.ID, Name: instance.Name, PIDs: signalled, Killed: true})
 	}
 	// Temporary proxy entries belong to the app instance; do not leave the
 	// serve child running after its last consumer was killed.
-	for pid := range proxyPIDs {
+	for pid, start := range proxyPIDs {
 		if proxyPIDReferenced(document.Instances, pid) {
 			continue
 		}
-		_, _ = terminateProcesses(ctx, []int{pid})
+		_, _ = terminateProcesses(ctx, map[int]int64{pid: start})
 	}
-	for pid := range guardPIDs {
-		if guardPIDReferenced(document.Instances, pid) {
+	for pid, row := range guardPIDs {
+		if guardPIDReferenced(document.Instances, pid) || !sameGeneration(pid, row.GuardStart) {
 			continue
 		}
-		appguard.StopInstance(store.homeDir(), "", pid)
+		appguard.StopInstance(store.homeDir(), row.ID, pid)
 	}
 	if err := store.saveLocked(document); err != nil {
 		return results, err
@@ -340,6 +357,7 @@ func (store *Store) SetProxyEntry(ctx context.Context, id string, entry ProxyEnt
 		instance.ProxyCity = strings.ToUpper(strings.TrimSpace(entry.City))
 		instance.ProxyRegion = strings.TrimSpace(entry.Region)
 		instance.ProxyPID = entry.PID
+		instance.ProxyStart = processStamp(entry.PID)
 		instance.ProxyHealth = ""
 		instance.ProxyHealthDetail = ""
 		return store.saveLocked(document)
@@ -372,6 +390,7 @@ func (store *Store) MarkExited(id string) error {
 		if instance.ID != id {
 			continue
 		}
+		instance.PIDStarts, instance.ExitObserved = nil, false
 		instance.Live = false
 		instance.Status = StatusExited
 		instance.ExitedAtMs = time.Now().UnixMilli()
@@ -404,6 +423,7 @@ func (store *Store) MarkExitedByProfile(profileDir string) error {
 		if instance.ProfileDir != profileDir || !instance.ActiveNow() {
 			continue
 		}
+		instance.PIDStarts, instance.ExitObserved = nil, false
 		instance.Live = false
 		instance.Status = StatusExited
 		instance.ExitedAtMs = now
@@ -441,6 +461,7 @@ func (store *Store) SetGuard(id string, pid int, backend, errorText string) erro
 			continue
 		}
 		instance.GuardPID = pid
+		instance.GuardStart = processStamp(pid)
 		instance.GuardBackend = strings.TrimSpace(backend)
 		instance.GuardActive = pid > 0
 		instance.GuardError = strings.TrimSpace(errorText)
@@ -479,7 +500,7 @@ func (store *Store) RemoveHistory(ctx context.Context, ids []string) (int, error
 	if err != nil {
 		return 0, err
 	}
-	if _, refreshErr := store.refreshLocked(document, time.Now()); refreshErr != nil {
+	if _, refreshErr := store.refresh(ctx, document, time.Now(), true); refreshErr != nil {
 		return 0, refreshErr
 	}
 	selected := make(map[string]struct{}, len(ids))
@@ -491,7 +512,7 @@ func (store *Store) RemoveHistory(ctx context.Context, ids []string) (int, error
 	kept := document.Instances[:0]
 	removed := 0
 	for _, instance := range document.Instances {
-		if instance.ActiveNow() {
+		if !instance.removable() {
 			kept = append(kept, instance)
 			continue
 		}
@@ -542,8 +563,8 @@ func (store *Store) reapProxyEntriesLocked(document *storeDocument, now time.Tim
 		if instance.ExitedAtMs > 0 && now.Sub(time.UnixMilli(instance.ExitedAtMs)) < 3*time.Second {
 			continue
 		}
-		_, _ = terminateProcesses(context.Background(), []int{instance.ProxyPID})
-		instance.ProxyPID = 0
+		_, _ = terminateProcesses(context.Background(), map[int]int64{instance.ProxyPID: instance.ProxyStart})
+		instance.ProxyPID, instance.ProxyStart = 0, 0
 		changed = true
 	}
 	for index := range document.Instances {
@@ -557,94 +578,14 @@ func (store *Store) reapProxyEntriesLocked(document *storeDocument, now time.Tim
 		if instance.ExitedAtMs > 0 && now.Sub(time.UnixMilli(instance.ExitedAtMs)) < 3*time.Second {
 			continue
 		}
-		appguard.StopInstance(store.homeDir(), instance.ID, instance.GuardPID)
-		instance.GuardPID = 0
+		if sameGeneration(instance.GuardPID, instance.GuardStart) {
+			appguard.StopInstance(store.homeDir(), instance.ID, instance.GuardPID)
+		}
+		instance.GuardPID, instance.GuardStart = 0, 0
 		instance.GuardActive = false
 		changed = true
 	}
 	return changed
-}
-
-func (store *Store) refreshLocked(document *storeDocument, now time.Time) (bool, error) {
-	processes, err := listProcesses(context.Background())
-	if err != nil {
-		// Process enumeration is best-effort; keep previous state when it fails
-		// rather than marking every app as exited.
-		return false, nil
-	}
-	changed := false
-	claimed := make(map[int]struct{})
-	apply := func(instance *Instance) bool {
-		if instance.Manual {
-			// The launching surface owns the process identity for these rows;
-			// matching by executable/profile would immediately mark them exited.
-			return false
-		}
-		resolved, adopted, _ := matchPIDs(*instance, processes, now, claimed)
-		for _, pid := range resolved {
-			claimed[pid] = struct{}{}
-		}
-		if resolved == nil {
-			resolved = []int{}
-		}
-		instanceChanged := false
-		if adopted != instance.Adopted {
-			instance.Adopted = adopted
-			instanceChanged = true
-		}
-		if !samePIDs(instance.PIDs, resolved) {
-			instance.PIDs = resolved
-			instanceChanged = true
-		}
-		live := len(resolved) > 0
-		if live != instance.Live {
-			instance.Live = live
-			instanceChanged = true
-		}
-		switch {
-		case live:
-			if instance.Status != StatusRunning {
-				instance.Status = StatusRunning
-				instance.ExitedAtMs = 0
-				instanceChanged = true
-			}
-		case instance.Status == StatusExited:
-			// keep exited
-		case now.Sub(time.UnixMilli(instance.StartedAtMs)) < 3*time.Second:
-			if instance.Status != StatusStarting {
-				instance.Status = StatusStarting
-				instanceChanged = true
-			}
-		case instance.Live || instance.Status == StatusRunning:
-			instance.Status = StatusExited
-			instance.ExitedAtMs = now.UnixMilli()
-			instanceChanged = true
-		default:
-			instance.Status = StatusUnknown
-		}
-		return instanceChanged
-	}
-	// Claim profiled browsers first: their --user-data-dir is an exact identity,
-	// and a direct Chrome row must never absorb them by executable matching.
-	for index := range document.Instances {
-		instance := &document.Instances[index]
-		if instance.ProfileDir == "" {
-			continue
-		}
-		if apply(instance) {
-			changed = true
-		}
-	}
-	for index := range document.Instances {
-		instance := &document.Instances[index]
-		if instance.ProfileDir != "" {
-			continue
-		}
-		if apply(instance) {
-			changed = true
-		}
-	}
-	return changed, nil
 }
 
 func (store *Store) loadLocked() (*storeDocument, error) {
@@ -694,17 +635,31 @@ func (store *Store) saveLocked(document *storeDocument) error {
 	return nil
 }
 
+func (row Instance) removable() bool {
+	return !row.ActiveNow() && row.GuardPID <= 0 && row.ProxyPID <= 0
+}
+
 func prune(instances []Instance, now time.Time) []Instance {
 	cutoff := now.Add(-exitedRetention).UnixMilli()
 	kept := make([]Instance, 0, len(instances))
 	for _, instance := range instances {
-		if !instance.Live && instance.ExitedAtMs > 0 && instance.ExitedAtMs < cutoff {
+		if instance.removable() && instance.ExitedAtMs > 0 && instance.ExitedAtMs < cutoff {
 			continue
 		}
 		kept = append(kept, instance)
 	}
-	if len(kept) > maxEntries {
-		kept = kept[len(kept)-maxEntries:]
+	// Bound history, never discard an older running application to keep a
+	// more recent exit record.
+	if excess := len(kept) - maxEntries; excess > 0 {
+		trimmed := kept[:0]
+		for _, row := range kept {
+			if excess > 0 && row.removable() {
+				excess--
+				continue
+			}
+			trimmed = append(trimmed, row)
+		}
+		kept = trimmed
 	}
 	return kept
 }

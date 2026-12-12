@@ -37,6 +37,8 @@ export interface AppDeskInstance {
   adopted?: boolean;
   status: AppDeskInstanceStatus;
   exitedAtMs?: number;
+  exitObserved?: boolean;
+  manual?: boolean;
 }
 
 /** 本机代理入口实时状态（来自 proxycontrol.Status）。 */
@@ -212,15 +214,8 @@ const ERROR_CODE_LABELS: Record<string, string> = {
   route_not_found: '当前服务端未启用应用看台接口（需要桌面会话）'
 };
 
-// 当前端直连本机 Server 且 /v0 别名未挂载（SkipPublicAlias）时，
-// 自动切到 /v1/management 路径并缓存，避免每 1.5s 轮询产生重复 404。
-let preferManagementPrefix = false;
-
-function isHttpStatus(error: unknown, targetStatus: number): boolean {
-  const status = (error as { response?: { status?: number } })?.response?.status;
-  return status === targetStatus;
-}
-
+// The local launcher deliberately skips /v0 aliases. The remote control-plane
+// proxy still uses the public path. Never replay a mutation on a 404.
 async function requestLocal<T>(
   method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   publicBase: string,
@@ -229,48 +224,19 @@ async function requestLocal<T>(
   payload?: unknown
 ): Promise<T> {
   const remote = resolveActiveServer().isRemote;
-  const invoke = async (useManagement: boolean): Promise<T> => {
-    const url = `${useManagement ? managementBase : publicBase}${suffix}`;
-    const config = useManagement ? { baseURL: '' } : undefined;
-    if (method === 'GET') {
-      const response = await api.get<T>(url, config);
-      return response.data;
-    }
-    if (method === 'PUT') {
-      const response = await api.put<T>(url, payload ?? {}, config);
-      return response.data;
-    }
-    if (method === 'DELETE') {
-      const response = await api.delete<T>(url, config);
-      return response.data;
-    }
-    const response = await api.post<T>(url, payload ?? {}, config);
-    return response.data;
-  };
+  const response = await api.request<T>({
+    method,
+    url: `${remote ? publicBase : managementBase}${suffix}`,
+    baseURL: remote ? '/v0' : '',
+    data: payload,
+    ...(method === 'GET' && !remote ? { timeout: 3000 } : {})
+  });
+  return response.data;
+}
 
-  if (remote) {
-    return invoke(false);
-  }
-  if (preferManagementPrefix) {
-    return invoke(true);
-  }
-  try {
-    return await invoke(false);
-  } catch (error: unknown) {
-    if (!isHttpStatus(error, 404)) {
-      throw error;
-    }
-    try {
-      const data = await invoke(true);
-      preferManagementPrefix = true;
-      return data;
-    } catch (fallbackError: unknown) {
-      if (!isHttpStatus(fallbackError, 404)) {
-        preferManagementPrefix = true;
-      }
-      throw fallbackError;
-    }
-  }
+export function isDeskConnectionError(error: unknown) {
+  const code = (error as { code?: string })?.code;
+  return code === 'ERR_NETWORK' || code === 'ECONNABORTED' || code === 'ETIMEDOUT';
 }
 
 function requestDesk<T>(method: 'GET' | 'POST', suffix: string, payload?: unknown): Promise<T> {
@@ -326,7 +292,9 @@ export function extractAppDeskError(error: unknown, fallback = '请求失败'): 
   const code = typeof response?.data?.error === 'string' ? response.data.error.trim() : undefined;
   const rawMessage = typeof response?.data?.message === 'string' ? response.data.message.trim() : '';
   const mappedCode = code ? ERROR_CODE_LABELS[code] : undefined;
-  const fallbackMessage = error instanceof Error && error.message ? error.message : fallback;
+  const fallbackMessage = isDeskConnectionError(error)
+    ? '暂时无法连接服务'
+    : error instanceof Error && error.message ? error.message : fallback;
   const message = rawMessage || mappedCode || code || fallbackMessage;
   const proxy = response?.data?.proxy ? normalizeProxyStatus(response.data.proxy) : undefined;
   return {
@@ -373,6 +341,7 @@ export function sanitizeProxyUrl(rawUrl?: string): string {
 export const appDeskAPI = {
   async getDesk(): Promise<AppDeskView> {
     const data = await requestDesk<{ ok: boolean; desk?: Partial<AppDeskView> }>('GET', '');
+    if (!data.ok || !data.desk) throw new Error('看台未返回有效的进程状态');
     return normalizeDeskView(data.desk);
   },
 
@@ -399,6 +368,7 @@ export const appDeskAPI = {
 
   async kill(ids: string[]): Promise<AppDeskKillResponse> {
     const cleaned = ids.map((id) => id.trim()).filter(Boolean);
+    if (!cleaned.length) throw new Error('请明确选择要结束的实例');
     const data = await requestDesk<{
       ok: boolean;
       results?: AppDeskKillResult[];
@@ -510,6 +480,7 @@ export const appDeskAPI = {
       proxySelector?: string;
       proxyRegion?: string;
       proxyPid?: number;
+      preflight?: AppDeskPreflightWarning;
     }>('POST', '/launch', input);
     return {
       app: data.app,
@@ -518,6 +489,7 @@ export const appDeskAPI = {
       proxyLabel: data.proxyLabel || data.app?.proxyLabel || '',
       proxySelector: typeof data.proxySelector === 'string' ? data.proxySelector : undefined,
       proxyRegion: typeof data.proxyRegion === 'string' ? data.proxyRegion : undefined,
+      preflight: data.preflight,
       proxyPid: typeof data.proxyPid === 'number' ? data.proxyPid : undefined
     };
   }

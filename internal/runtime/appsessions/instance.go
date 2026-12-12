@@ -46,6 +46,7 @@ type Instance struct {
 	// selection and stop the entry when the app is explicitly killed.
 	ProxySelector string `json:"proxySelector,omitempty"`
 	ProxyPID      int    `json:"proxyPid,omitempty"`
+	ProxyStart    int64  `json:"proxyStart,omitempty"`
 	// EgressIP is the exit address observed through ProxyURL at launch. Empty
 	// when the audit probe failed; it never blocks a launch.
 	EgressIP string `json:"egressIp,omitempty"`
@@ -53,6 +54,7 @@ type Instance struct {
 	// GuardPID/GuardBackend identify the NetGuard process enforcing strict
 	// networking for this instance. GuardError is runtime-only.
 	GuardPID     int    `json:"guardPid,omitempty"`
+	GuardStart   int64  `json:"guardStart,omitempty"`
 	GuardBackend string `json:"guardBackend,omitempty"`
 	GuardActive  bool   `json:"guardActive,omitempty"`
 	GuardError   string `json:"guardError,omitempty"`
@@ -69,10 +71,16 @@ type Instance struct {
 	// by this launch.
 	Adopted bool `json:"adopted,omitempty"`
 	// Manual rows are registered by a launcher that already knows the PIDs
-	// (Provider open-app); refresh keeps them live until MarkExited.
-	Manual     bool   `json:"manual,omitempty"`
-	Status     string `json:"status"`
-	ExitedAtMs int64  `json:"exitedAtMs,omitempty"`
+	// (Provider open-app / CLI).
+	Manual bool `json:"manual,omitempty"`
+	// PIDStarts pins kernel creation times in µs. pending applies only to a read,
+	// never to the persisted lifecycle state.
+	pending   bool
+	PIDStarts map[int]int64 `json:"pidStarts,omitempty"`
+	// ExitObserved marks a reconciliation timestamp, not the exact exit time.
+	ExitObserved bool   `json:"exitObserved,omitempty"`
+	Status       string `json:"status"`
+	ExitedAtMs   int64  `json:"exitedAtMs,omitempty"`
 }
 
 // Status values exposed to CLI/WebUI.
@@ -87,7 +95,7 @@ const (
 // has a matched process or is inside the launch window. Exited rows belong in
 // history so a long-lived desk cannot grow into a process graveyard.
 func (instance Instance) ActiveNow() bool {
-	return instance.Live || instance.Status == StatusStarting
+	return instance.Status != StatusExited && (instance.Live || instance.Status == StatusStarting || instance.Status == StatusUnknown)
 }
 
 // SplitActive separates live rows from exited history, preserving order.

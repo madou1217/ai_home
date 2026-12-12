@@ -100,6 +100,9 @@ func Check(ctx context.Context, proxyURL string) (health, detail string) {
 	dialer := net.Dialer{Timeout: dialTimeout}
 	connection, err := dialer.DialContext(ctx, "tcp", host)
 	if err != nil {
+		if ctx.Err() != nil {
+			return "unknown", "本次未完成探测"
+		}
 		return "down", describe(err)
 	}
 	_ = connection.Close()

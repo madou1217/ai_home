@@ -11,8 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"golang.org/x/sys/windows"
 )
 
 const processQueryTimeout = 15 * time.Second
@@ -142,51 +140,10 @@ func parseWindowsDate(value string) time.Time {
 	return time.Time{}
 }
 
-func terminateProcesses(ctx context.Context, pids []int) ([]int, error) {
-	var signalled []int
-	for _, pid := range pids {
-		if pid <= 0 {
-			continue
-		}
-		if err := exec.CommandContext(ctx, "taskkill", "/PID", strconv.Itoa(pid), "/T").Run(); err == nil {
-			signalled = append(signalled, pid)
-		}
+func signalProcess(ctx context.Context, pid int, force bool) error {
+	args := []string{"/PID", strconv.Itoa(pid), "/T"}
+	if force {
+		args = append(args, "/F")
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		alive := false
-		for _, pid := range signalled {
-			if processAlive(pid) {
-				alive = true
-				break
-			}
-		}
-		if !alive {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return signalled, ctx.Err()
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
-	for _, pid := range signalled {
-		if processAlive(pid) {
-			_ = exec.CommandContext(ctx, "taskkill", "/PID", strconv.Itoa(pid), "/T", "/F").Run()
-		}
-	}
-	return signalled, nil
-}
-
-func processAlive(pid int) bool {
-	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
-	if err != nil {
-		return false
-	}
-	defer windows.CloseHandle(handle)
-	var code uint32
-	if err := windows.GetExitCodeProcess(handle, &code); err != nil {
-		return false
-	}
-	return code == 259 // STILL_ACTIVE
+	return exec.CommandContext(ctx, "taskkill", args...).Run()
 }

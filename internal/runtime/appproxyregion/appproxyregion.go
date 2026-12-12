@@ -44,6 +44,27 @@ func Resolve(ctx context.Context, aiHomeDir, proxyURL string) (country, cityCode
 // Enrich fills missing geo fields on proxied instances without mutating the
 // caller's slice or persisting anything.
 func Enrich(ctx context.Context, instances []appsessions.Instance, aiHomeDir string) []appsessions.Instance {
+	return enrich(instances, aiHomeDir, func(key string) (string, string, string) {
+		return Resolve(ctx, aiHomeDir, key)
+	})
+}
+
+// EnrichWithStatus reuses the one control probe made for the whole desk. Never
+// request a fresh control status per URL (or probe old proxies for history).
+func EnrichWithStatus(instances []appsessions.Instance, home string, status proxycontrol.Status) []appsessions.Instance {
+	return enrich(instances, home, func(key string) (string, string, string) {
+		if info, ok := proxyendpoints.Lookup(home, key); ok {
+			return info.Country, info.CityCode, info.Region
+		}
+		if status.HTTPURL == "" || !proxyendpoints.MatchesEndpoint(status.HTTPURL, key) {
+			return "", "", ""
+		}
+		country, city := proxyregion.ParseNodeLabel(status.LeaseName)
+		return country, city, proxyregion.RegionLabel(country, city)
+	})
+}
+
+func enrich(instances []appsessions.Instance, aiHomeDir string, lookup func(string) (string, string, string)) []appsessions.Instance {
 	if len(instances) == 0 {
 		return instances
 	}
@@ -59,7 +80,7 @@ func Enrich(ctx context.Context, instances []appsessions.Instance, aiHomeDir str
 		key := strings.TrimSpace(instance.ProxyURL)
 		resolved, ok := cache[key]
 		if !ok {
-			resolved.country, resolved.city, resolved.region = Resolve(ctx, aiHomeDir, key)
+			resolved.country, resolved.city, resolved.region = lookup(key)
 			cache[key] = resolved
 		}
 		if instance.ProxySelector == "" {

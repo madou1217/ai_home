@@ -2,8 +2,10 @@ package appsessions
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -11,6 +13,7 @@ import (
 // Process is one OS process visible to the launcher.
 type Process struct {
 	PID       int
+	ParentPID int
 	Command   string
 	StartedAt time.Time
 }
@@ -29,7 +32,7 @@ type Process struct {
 // If no process matches, a single-instance app may have handed off to an
 // existing process; adoption is still restricted to a starting, non-exited row.
 func matchPIDs(instance Instance, processes []Process, now time.Time, claimed map[int]struct{}) ([]int, bool, int64) {
-	if instance.ExitedAtMs > 0 && !instance.Live {
+	if instance.ExitedAtMs > 0 || (instance.Status == StatusStarting && now.Sub(time.UnixMilli(instance.StartedAtMs)) > 2*time.Minute) {
 		return nil, false, 0
 	}
 	started := time.UnixMilli(instance.StartedAtMs)
@@ -42,7 +45,7 @@ func matchPIDs(instance Instance, processes []Process, now time.Time, claimed ma
 			if _, used := claimed[process.PID]; used {
 				continue
 			}
-			if strings.Contains(process.Command, "--user-data-dir="+instance.ProfileDir) {
+			if matchesExecutable(instance, process.Command) && matchesProfile(process.Command, instance.ProfileDir) {
 				matched = append(matched, process.PID)
 			}
 		}
@@ -109,66 +112,80 @@ func matchPIDs(instance Instance, processes []Process, now time.Time, claimed ma
 	return nil, false, 0
 }
 
-// expandKillPIDs returns every process that must die with the instance.
-//
-// A Chromium instance owns all processes carrying its exact profile, including
-// helpers (--type=...) that the live-desk matcher filters out. For apps without
-// a profile we never widen to every process of that executable: only the
-// recorded main PIDs (or the closest process in the launch window) are killed.
-func expandKillPIDs(instance Instance, processes []Process, now time.Time) []int {
-	pids := append([]int(nil), instance.PIDs...)
-	if instance.ProfileDir != "" {
-		seen := make(map[int]struct{}, len(pids))
-		for _, pid := range pids {
-			seen[pid] = struct{}{}
+// Only expand to helpers on the exact profile. Never widen a manual provider
+// key or a stale ID to another process with the same executable.
+func killTargets(instance Instance, processes []Process) map[int]int64 {
+	if !instance.Live || !instance.ActiveNow() || instance.pending {
+		return nil
+	}
+	targets := make(map[int]int64)
+	for pid, stamp := range instance.PIDStarts {
+		if sameGeneration(pid, stamp) {
+			targets[pid] = stamp
 		}
-		for _, process := range processes {
-			if process.PID <= 0 || process.Command == "" {
+	}
+	if len(targets) == 0 || instance.Manual || instance.ProfileDir == "" {
+		return targets
+	}
+	for _, proc := range processes {
+		if _, child := instance.PIDStarts[proc.ParentPID]; !child || !sameGeneration(proc.ParentPID, instance.PIDStarts[proc.ParentPID]) {
+			continue
+		}
+		if _, main := targets[proc.PID]; !main && isHelperProcess(proc.Command) && matchesProfile(proc.Command, instance.ProfileDir) {
+			if stamp := processStamp(proc.PID); stamp != 0 {
+				targets[proc.PID] = stamp
+			}
+		}
+	}
+	return targets
+}
+
+func matchesProfile(command, profile string) bool {
+	before, tail, found := strings.Cut(command, "--user-data-dir="+profile)
+	return found && (before == "" || strings.ContainsAny(before[len(before)-1:], " \t\"'")) && (tail == "" || strings.ContainsAny(tail[:1], " \t\"'"))
+}
+
+// Recheck the original generation both before TERM and after the grace period.
+func terminateProcesses(ctx context.Context, targets map[int]int64) ([]int, error) {
+	var signalled []int
+	var errs []error
+	for pid, stamp := range targets {
+		if !sameGeneration(pid, stamp) {
+			continue
+		}
+		if err := signalProcess(ctx, pid, false); err != nil {
+			errs = append(errs, err)
+		} else {
+			signalled = append(signalled, pid)
+		}
+	}
+	if len(signalled) == 0 {
+		return nil, errors.Join(errs...)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		alive := false
+		force := time.Now().After(deadline)
+		for _, pid := range signalled {
+			if !sameGeneration(pid, targets[pid]) {
 				continue
 			}
-			if _, exists := seen[process.PID]; exists {
-				continue
+			alive = true
+			if force {
+				if err := signalProcess(ctx, pid, true); err != nil {
+					errs = append(errs, err)
+				}
 			}
-			if strings.Contains(process.Command, "--user-data-dir="+instance.ProfileDir) {
-				pids = append(pids, process.PID)
-				seen[process.PID] = struct{}{}
-			}
 		}
-		return pids
-	}
-	if len(pids) > 0 {
-		return pids
-	}
-	started := time.UnixMilli(instance.StartedAtMs)
-	var best int
-	bestDelta := time.Duration(1<<63 - 1)
-	for _, process := range processes {
-		if process.PID <= 0 || process.Command == "" || isHelperProcess(process.Command) {
-			continue
+		if !alive || force {
+			return signalled, errors.Join(errs...)
 		}
-		if !matchesExecutable(instance, process.Command) {
-			continue
-		}
-		if !instance.Proxied && strings.Contains(process.Command, "app-proxy") {
-			continue
-		}
-		delta := process.StartedAt.Sub(started)
-		if delta < 0 {
-			delta = -delta
-		}
-		if delta > 30*time.Second {
-			continue
-		}
-		if delta < bestDelta {
-			best = process.PID
-			bestDelta = delta
+		select {
+		case <-ctx.Done():
+			return signalled, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	_ = now
-	if best > 0 {
-		return []int{best}
-	}
-	return pids
 }
 
 func matchesInstance(instance Instance, command string) bool {
@@ -176,7 +193,7 @@ func matchesInstance(instance Instance, command string) bool {
 	// to executable matching would absorb a concurrently running direct Chrome
 	// (and every other browser window) into the proxied instance's PID list.
 	if instance.ProfileDir != "" {
-		return strings.Contains(command, "--user-data-dir="+instance.ProfileDir)
+		return matchesProfile(command, instance.ProfileDir)
 	}
 	return matchesExecutable(instance, command)
 }
@@ -219,29 +236,69 @@ func PIDsForExecutable(executable string, exclude []int) []int {
 		if _, used := skip[process.PID]; used {
 			continue
 		}
-		if strings.Contains(strings.ToLower(process.Command), strings.ToLower(executable)) {
+		if matchesExecutable(Instance{Executable: executable}, process.Command) {
 			out = append(out, process.PID)
 		}
 	}
 	return out
 }
 
+// A path in arguments (e.g. an editor or a shell inspecting that app) is not
+// evidence of ownership. Match only the image at the beginning of argv.
 func matchesExecutable(instance Instance, command string) bool {
-	if executable := strings.TrimSpace(instance.Executable); executable != "" {
+	command = strings.TrimSpace(command)
+	quoted := strings.HasPrefix(command, `"`)
+	command = strings.TrimPrefix(command, `"`)
+	path := strings.TrimSpace(instance.Path)
+	if runtime.GOOS == "darwin" && strings.HasSuffix(strings.ToLower(path), ".app") {
+		return strings.HasPrefix(command, filepath.Join(path, "Contents", "MacOS")+string(filepath.Separator))
+	}
+	for _, candidate := range []string{instance.Executable, path} {
+		if candidate == "" {
+			continue
+		}
 		if runtime.GOOS == "windows" {
-			if strings.Contains(strings.ToLower(command), strings.ToLower(executable)) {
+			command = strings.ToLower(command)
+			candidate = strings.ToLower(candidate)
+		}
+		image := command
+		if filepath.Base(candidate) == candidate {
+			if runtime.GOOS == "windows" && !strings.HasSuffix(candidate, ".exe") {
+				candidate += ".exe"
+			}
+			if quoted {
+				image, _, _ = strings.Cut(command, `"`)
+			} else if fields := strings.Fields(command); len(fields) > 0 {
+				image = fields[0]
+			}
+			if filepath.Base(image) == candidate {
 				return true
 			}
-		} else if strings.Contains(command, executable) {
+			continue
+		}
+		if tail, ok := strings.CutPrefix(image, candidate); ok && (tail == "" || strings.ContainsAny(tail[:1], " \t\"")) {
 			return true
 		}
 	}
-	path := strings.TrimSpace(instance.Path)
-	if path == "" {
-		return false
+	return false
+}
+
+// An unpinned pre-upgrade row must not be allowed to claim a fresh launch
+// through a reused profile or executable. Narrow it to the recorded PIDs.
+func discoveryCandidates(row Instance, processes []Process) []Process {
+	if row.Status == StatusStarting && len(row.PIDs) == 0 {
+		return processes
 	}
-	if runtime.GOOS == "darwin" && strings.HasSuffix(strings.ToLower(path), ".app") {
-		return strings.Contains(command, filepath.Join(path, "Contents", "MacOS")+string(filepath.Separator))
+	var candidates []Process
+	for _, proc := range processes {
+		if !slices.Contains(row.PIDs, proc.PID) {
+			continue
+		}
+		p, err := inspectProcess(proc.PID)
+		if err != nil || p.start.IsZero() || p.start.UnixMilli() > row.StartedAtMs {
+			continue
+		}
+		candidates = append(candidates, proc)
 	}
-	return strings.Contains(command, path)
+	return candidates
 }

@@ -48,3 +48,12 @@
 - 低延迟桌面已有实流、RTT 和先前网络/解码统计；本轮没有重新执行人工按键或输入到显示的精确延迟测量。
 
 保留用户明确要求保留的 `perf/memory-20261210` 活跃 worktree；本轮没有新建分支或删除其他会话内容。
+
+## 提交、CI 与最后实流观察
+
+- 代码及本报告已显式路径提交为 `0a35e3f8f93166fd09e8bb1aaeb66589e07f3e28`，23 个文件、526 行增加、313 行删除；推送后 `git ls-remote origin refs/heads/main` 与之相同。
+- 该代码提交的 GitHub CI 全部 completed / success：[web-build](https://github.com/madou1217/ai_home/actions/runs/48911588605)、[go-tests](https://github.com/madou1217/ai_home/actions/runs/48911588550)、[provider-contract](https://github.com/madou1217/ai_home/actions/runs/48911588601)。
+- 本轮再经 Windows「model的Mac mini」远程窗口实际看到 Moonlight 统计叠层：1280×720、HEVC，30.10–30.13 FPS；网络丢帧、抖动丢帧均 0.00%；平均网络延迟连续观察为 15 / 20 / 11 ms，解码约 1.54 / 1.65 / 1.51 ms。主机处理平均约 4.5–6.6 ms。此为观察时刻统计，不代表长时保证或输入到显示延迟；没有持久保存含其他个人窗口的截图。
+- 两次正式状态之间 Mac 继续接收约 27.5 MB，bridgeHealthy=true、Moonlight 仍运行；主路保持原生 QUIC P2P（IPv4 打洞和 IPv6 之间自动优选）。
+- 发送端 lane drops 计数包含排队拒绝、过期及发送失败，后续可能经备用路径发送成功，不能与 Moonlight 画面丢帧率等同。对应原始计数保存在 `final-device-media-counters.json`；没有以接收桥 drops=0 覆盖发送端不同计数。
+- 最终已跟踪工作区和暂存区干净；仅保留未跟踪的 `plugins/network-socks-http-bridge/__pycache__/`。已结束本会话遗留的两条挂起只读 SSH 查询，没有停止正式隧道、插件或服务。

@@ -19,19 +19,15 @@ func (s *Service) startNextStage(ctx context.Context, item Requirement, path, ki
 	if path != "" && path != item.WorkspacePath || kind != "" && kind != item.WorkspaceKind {
 		return Requirement{}, fmt.Errorf("%w: 请先保存阶段工作区", ErrConflict)
 	}
-	stage := "plan"
 	previous := item.activeRun()
-	switch {
-	case previous == nil && item.Status == StatusReady:
-	case previous != nil && previous.Revision == item.ExecutionRevision && previous.Status == "completed" && previous.Stage == "plan" && item.Status == StatusReady:
-		stage = "do"
-	case previous != nil && previous.Status == "completed" && previous.Stage == "do" && item.Status == StatusReview && item.ReviewSnapshot != nil:
-		stage = "review"
-	case previous != nil && previous.Status == "completed" && previous.Stage == "review" && item.Status == StatusReview && item.ReviewSnapshot != nil && previous.CandidateSHA != item.ReviewSnapshot.CommitSHA:
-		stage = "review"
-	case previous != nil && previous.Revision < item.ExecutionRevision && item.Status == StatusReady:
-	default:
+	stage := item.nextStage()
+	if stage == "" {
 		return Requirement{}, fmt.Errorf("%w: 当前阶段不能重新领取", ErrConflict)
+	}
+	if stage != "do" {
+		if err := s.checkStageAccount(ctx, item.Workflow.spec(stage)); err != nil {
+			return Requirement{}, err
+		}
 	}
 	var parentSHA, parentVersion string
 	if previous != nil {
@@ -103,6 +99,9 @@ func (s *Service) startNextStage(ctx context.Context, item Requirement, path, ki
 	}
 	if err == nil {
 		err = validateWorkflow(current.Workflow, current.WorkspaceKind)
+	}
+	if err == nil {
+		err = s.checkStageAccount(ctx, current.Workflow.spec(stage))
 	}
 	if err == nil && (current.WorkspacePath == "" || len(current.Steps) == 0) {
 		err = fmt.Errorf("%w: 先绑定本地工作区及验收步骤", ErrInvalid)
@@ -247,6 +246,9 @@ func (s *Service) ReconcileStage(ctx context.Context, id string, allowNext bool)
 	r := item.activeRun()
 	if r == nil {
 		return nil
+	}
+	if allowNext && item.pendingLoop(r) {
+		return s.resumeDeferredLoop(ctx, item, *r)
 	}
 	if r.Status == "completed" && allowNext && item.Status == StatusReview {
 		if r.Stage == "do" && item.ReviewSnapshot == nil {

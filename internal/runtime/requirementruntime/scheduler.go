@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	accountapp "github.com/madou1217/ai_home/application/accounts"
 	"github.com/madou1217/ai_home/application/requirements"
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
+	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
 	"github.com/madou1217/ai_home/internal/runtime/workspaceconnector"
 )
@@ -33,6 +35,7 @@ type Scheduler struct {
 	Inspector       SessionInspector
 	RemoteInspector func(ctx context.Context, profileID string) (SessionInspector, error)
 	lastReconcile   int64
+	accountWaits    map[string]string // only accessed under runMu
 
 	mu        sync.Mutex
 	runMu     sync.Mutex
@@ -138,11 +141,23 @@ func (scheduler *Scheduler) RunOnce(ctx context.Context) (summary requirements.D
 	if err != nil {
 		return summary, err
 	}
+	// Account changes have no requirement event. Wake the board only on a
+	// transition; the scheduler must also observe recovery while paused.
+	waits := make(map[string]string)
+	for _, item := range snapshot.Requirements {
+		if item.StageAccountIssue != "" {
+			waits[item.ID] = item.StageAccountIssue
+		}
+	}
+	if !maps.Equal(waits, scheduler.accountWaits) {
+		scheduler.accountWaits = waits
+		scheduler.service.Notify()
+	}
 	reconciledStages := false
 	for _, item := range snapshot.Requirements {
 		if item.Workflow != nil {
 			reconciledStages = true
-			if e := scheduler.service.ReconcileStage(ctx, item.ID, settings.Enabled); e != nil {
+			if e := scheduler.service.ReconcileStage(ctx, item.ID, settings.Enabled && item.StageAccountIssue == ""); e != nil {
 				summary.LastError = e.Error()
 			}
 		}
@@ -195,7 +210,7 @@ func (scheduler *Scheduler) RunOnce(ctx context.Context) (summary requirements.D
 				summary.Skipped++
 				continue
 			}
-			if item.WorkspaceBlockedBy != "" || globalActive >= capacity {
+			if item.WorkspaceBlockedBy != "" || item.StageAccountIssue != "" || globalActive >= capacity {
 				summary.Skipped++
 				continue
 			}
@@ -495,6 +510,7 @@ type ChatSessionPort interface {
 
 // AccountCandidates 是账号路由候选读取端口。
 type AccountCandidates interface {
+	GetAccountOverview(context.Context, accountcore.AccountRef) (accountapp.AccountOverview, error)
 	LoadRoutingCandidates(ctx context.Context, providerID string, modelID runtimecore.ModelID) (*accountapp.RoutingCandidates, error)
 }
 

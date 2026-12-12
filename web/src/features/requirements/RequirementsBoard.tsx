@@ -108,6 +108,7 @@ function reviewActionLabel(requirement: Requirement) {
 }
 function dispatchBlock(requirement: Requirement, requirements: Requirement[]) {
   if (requirement.workspaceBlockedBy) return '等待工作区';
+  if (requirement.stageAccountIssue) return '等待账号';
   return unmetDependencies(requirement, requirements).length ? '等待前置需求' : '';
 }
 function hasRequirementSteps(requirement: Requirement): boolean {
@@ -129,6 +130,7 @@ function pathLabel(path: string): string {
 }
 function statusTag(requirement: Requirement) {
   const { status, reviewVerdict, workspaceBlockedBy } = requirement;
+  if (requirement.stageAccountIssue) return <Tooltip title={requirement.stageAccountIssue}><Tag color="orange">{workspaceBlockedBy ? '等待工作区和账号' : '等待账号'}</Tag></Tooltip>;
   if (workspaceBlockedBy) return <Tag color="default">等待工作区</Tag>;
   if (reviewVerdict === 'changes_requested') return <Tag color="orange">待纠偏</Tag>;
   if (reviewVerdict === 'approve') return <Tag color="purple">{requirement.reviewedAt ? '待存快照' : '待人工验收'}</Tag>;
@@ -827,7 +829,8 @@ export default function RequirementsBoard() {
     if (requirement.status !== 'ready' || requirement.sessionId || requirement.activeStageRunId) return null;
     const blocked = dispatchBlock(requirement, requirements);
     const label = blocked || (requirement.workflow ? '启动 Plan' : '立即执行');
-    return <Tooltip title={requirement.workspaceBlockedBy ? requirement.currentAction : label}>
+    const reason = [requirement.workspaceBlockedBy && requirement.currentAction, requirement.stageAccountIssue].filter(Boolean).join('；');
+    return <Tooltip title={reason || label}>
       <Button size="small" type="primary" icon={<PlayCircleOutlined />} aria-label={label} loading={busyId === requirement.id}
         disabled={Boolean(blocked)} onClick={() => void mutate(requirement, 'dispatch')}>{compact ? null : label}</Button>
     </Tooltip>;
@@ -1080,6 +1083,7 @@ export default function RequirementsBoard() {
             {detail.workspacePath ? <code className={styles.pathCode}>{detail.workspaceKind === 'connector' ? `本地工作区 · ${workspaceDetail(detail)}（执行时镜像，完成后写回）` : detail.workspacePath}</code> : <div className={styles.inlineNote}><FolderOpenOutlined /> 还没有绑定 Work 工作区。请编辑并选择 AI 会话 → Work 里的项目或远程工作区。</div>}
             <div className={styles.detailProgress}><Progress percent={progressOf(detail)} status={detail.status === 'blocked' ? 'exception' : undefined} /><span>{needsHistoricalReview(detail) ? '历史完成标记；尚无本轮复核结果' : detail.currentAction || detail.progressNote || '等待调度'}</span></div>
             {detail.status === 'ready' && detail.nextAction && (detail.activeStageRunId || detail.workspaceBlockedBy) ? <div className={styles.inlineNote}>下一步：{detail.nextAction}</div> : null}
+            {detail.stageAccountIssue ? <div className={styles.inlineNote} role="status"><ExclamationCircleOutlined /> {detail.stageAccountIssue}。请核对账号状态后刷新，未领取下一阶段。</div> : null}
             {detail.lastError ? <div className={styles.inlineError}><ExclamationCircleOutlined /> {detail.lastError}</div> : null}
             {detail.commitError ? <div className={styles.inlineError}><ExclamationCircleOutlined /> 快照保存失败：{detail.commitError}</div> : null}
             {detail.status === 'review' ? <div className={styles.inlineNote}><CheckCircleOutlined /> {detail.workflow ? '独立 AI Review 绑定固定候选 SHA。请核对阶段结果与真实差异；需要修改时使用阶段纠偏，最终人工验收必须批准同一候选。' : '请在 Work 中检查实际改动与验证结果。执行步骤由会话证据更新；如有偏差，请从对应步骤退回返工。'}{hasExecutionEvidence(detail) ? '确认 Review 通过后保存验收快照。' : '当前执行证据不完整，暂不能验收。'}</div> : null}

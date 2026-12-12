@@ -9,6 +9,8 @@ import (
 )
 
 type StageControlInput struct {
+	// Never accepted from HTTP. Only the scheduler can consume this exact decision.
+	autoLoopID          string
 	Workflow            *WorkflowConfig `json:"workflow,omitempty"`
 	TargetStepIndex     *int            `json:"targetStepIndex,omitempty"`
 	ExpectedRevision    int             `json:"expectedRevision"`
@@ -134,6 +136,7 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 			return item, old, fmt.Errorf("%w: 阶段已变化", ErrConflict)
 		}
 		record(r, r.ID)
+		r.DeferredLoopID = ""
 		r.BoundarySHA, r.BoundaryParent = old.BoundarySHA, old.BoundaryParent
 		item.Interventions = append(item.Interventions, Intervention{ID: s.newID("guidance"), RequestID: in.RequestID, Type: "rework", Message: instruction, TargetStepIndex: target, Status: "pending", PreviousSteps: append([]Step(nil), item.Steps...), CreatedAt: s.Now(), FromRevision: item.ExecutionRevision, ToRevision: item.ExecutionRevision + 1, Author: "user"})
 		if in.Workflow != nil {
@@ -165,6 +168,11 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 		old := *r
 		previousUpdate := item.UpdatedAt
 		s.submitMu.Unlock()
+		if in.autoLoopID != "" {
+			if err = s.verifyDeferredLoop(ctx, item, r, in.autoLoopID); err != nil {
+				return item, old, err
+			}
+		}
 		if action == "retry-review" {
 			verifier, ok := s.stageRuntime.(interface {
 				VerifyReviewRetry(context.Context, string, StageRun) error
@@ -203,7 +211,14 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 			s.submitMu.Unlock()
 			return item, old, err
 		}
+		if err = s.checkStageAccount(ctx, r.Requested); err != nil {
+			s.submitMu.Unlock()
+			return item, old, err
+		}
 		settings, e := s.store.GetSchedulerSettings(ctx)
+		if e == nil && in.autoLoopID != "" && (!settings.Enabled || !item.pendingLoop(r) || r.DeferredLoopID != in.autoLoopID || item.UpdatedAt != previousUpdate) {
+			return fail("自动续跑条件已变化")
+		}
 		if e == nil {
 			e = s.ensureExecutionCapacity(ctx, item, settings)
 		}
@@ -226,7 +241,11 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 			s.submitMu.Unlock()
 			return item, *r, e
 		}
+		if in.autoLoopID != "" {
+			note = "已重新核对固定账号、原会话与工作区，继续已确认的循环"
+		}
 		record(r, next.ID)
+		r.DeferredLoopID = ""
 		item.StageRuns = append(item.StageRuns, next)
 		item.Status = StatusQueued
 		e = s.saveStage(ctx, &item, &item.StageRuns[len(item.StageRuns)-1], action, note)
@@ -240,13 +259,21 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 		}
 		return updated, next, e
 	case "pause", "cancel":
+		if action == "pause" && item.pendingLoop(r) {
+			record(r, r.ID)
+			r.DeferredLoopID = ""
+			item.CurrentAction = "已人工暂停自动续跑"
+			err = s.saveStage(ctx, &item, r, "paused", item.CurrentAction)
+			s.submitMu.Unlock()
+			return item, *r, err
+		}
 		if (action == "pause" && r.Status == "paused") || (action == "cancel" && r.Status == "cancelled") {
 			s.submitMu.Unlock()
 			return item, *r, nil
 		}
 		if action == "cancel" && r.Status == "paused" {
 			record(r, r.ID)
-			r.Status = "cancelled"
+			r.Status, r.DeferredLoopID = "cancelled", ""
 			item.Status = StatusBlocked
 			err = s.saveStage(ctx, &item, r, "cancelled", "已取消已确认停止的阶段")
 			s.submitMu.Unlock()

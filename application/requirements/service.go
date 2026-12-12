@@ -76,7 +76,7 @@ func (service *Service) List(ctx context.Context) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	SortRequirements(items)
-	projectBoardActions(items)
+	service.projectBoardActions(ctx, items)
 	return Snapshot{
 		Requirements: items,
 		Settings:     settings.Normalized(),

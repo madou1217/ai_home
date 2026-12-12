@@ -184,6 +184,7 @@ type Requirement struct {
 	// Read-only projections; never accept a verdict or a lock from a client.
 	ReviewVerdict      string     `json:"reviewVerdict,omitempty"`
 	WorkspaceBlockedBy string     `json:"workspaceBlockedBy,omitempty"`
+	StageAccountIssue  string     `json:"stageAccountIssue,omitempty"`
 	StageRuns          []StageRun `json:"-"`
 	ID                 string     `json:"id"`
 	Title              string     `json:"title"`

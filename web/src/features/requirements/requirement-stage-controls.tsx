@@ -39,7 +39,8 @@ export default function RequirementStageControls({ requirement, run, onChanged, 
   const requestRef = useRef<{ key: string; id: string } | null>(null);
   const active = requirement.activeStageRunId === run.id && (requirement.executionRevision || 1) === run.revision;
   const editable = active && !['done', 'archived'].includes(requirement.status);
-  const canPause = editable && ['queued', 'running'].includes(run.status);
+  const deferred = Boolean(run.deferredLoopId && run.status === 'paused');
+  const canPause = editable && (deferred || ['queued', 'running'].includes(run.status));
   const canResume = editable && run.status === 'paused';
   const canCancel = editable && ['queued', 'running', 'paused'].includes(run.status);
   const candidate = requirement.reviewSnapshot;
@@ -144,13 +145,13 @@ export default function RequirementStageControls({ requirement, run, onChanged, 
   const steps = dialogTarget?.steps || [];
   return <div className={styles.controls}>
     <Space wrap>
-      {canPause ? <Button size="small" icon={<PauseCircleOutlined />} loading={busy === 'pause'} disabled={Boolean(busy)} onClick={() => void control('pause')}>暂停此阶段</Button> : null}
+      {canPause ? <Button size="small" icon={<PauseCircleOutlined />} loading={busy === 'pause'} disabled={Boolean(busy)} onClick={() => void control('pause')}>{deferred ? '暂停自动续跑' : '暂停此阶段'}</Button> : null}
       {canResume ? <Button size="small" type="primary" icon={<PlayCircleOutlined />} disabled={Boolean(busy)} onClick={() => openDialog('resume')}>继续并补充约束</Button> : null}
       {canRetryReview ? <Button size="small" type="primary" icon={<ReloadOutlined />} disabled={Boolean(busy)} onClick={() => openDialog('retry-review')}>重试此审查</Button> : null}
       {canReplan ? <Button size="small" icon={<ReloadOutlined />} disabled={Boolean(busy)} onClick={() => openDialog('replan')}>纠偏并重新规划</Button> : null}
       {canCancel ? <Button size="small" danger icon={<StopOutlined />} loading={busy === 'cancel'} disabled={Boolean(busy)} onClick={() => void control('cancel')}>取消此阶段</Button> : null}
     </Space>
-    {canPause ? <p className={styles.muted}>先暂停，可补充约束后继续原阶段；需要改变实施方向时，可选择保留正确步骤的范围再纠偏。</p> : null}
+    {canPause ? <p className={styles.muted}>{deferred ? '此轮已确认继续。账号恢复后，调度器将复核原会话和工作区，再自动续跑。可改为手动暂停。' : '先暂停，可补充约束后继续原阶段；需要改变实施方向时，可选择保留正确步骤的范围再纠偏。'}</p> : null}
     {run.status === 'cancelled' ? <p className={styles.muted}>已取消的运行不会继续；重新规划会创建新的修订与运行记录。</p> : null}
     {failure && !dialogTarget ? <div role="alert" className={styles.error}>{failure}<Button type="link" size="small" onClick={() => void onRefresh()}>刷新阶段记录</Button></div> : null}
     <Modal open={Boolean(dialogTarget)} title={(isReplan ? '保留正确结果并纠偏 · ' : isRetry ? '重试此审查 · ' : '继续原阶段 · ') + STAGE_NAME[dialogTarget?.stage || run.stage]}

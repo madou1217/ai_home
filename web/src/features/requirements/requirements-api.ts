@@ -141,6 +141,7 @@ export interface Requirement {
   activeStageStatus?: RequirementStageStatus;
   reviewVerdict?: 'approve' | 'changes_requested';
   workspaceBlockedBy?: string;
+  stageAccountIssue?: string;
 }
 
 export interface RequirementSchedulerSettings {

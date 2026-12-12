@@ -45,6 +45,9 @@ func (s *Service) planBoundaryAfterSibling(ctx context.Context, item Requirement
 	if !canRebasePlan(&item, &plan, &sibling) {
 		return "", fmt.Errorf("%w: 工作区验收基线已变化，不能使用原规划启动执行", ErrConflict)
 	}
+	if err := s.checkStageAccount(ctx, item.Workflow.Plan); err != nil {
+		return "", err
+	}
 	// Use the same durable revision, snapshot and execution evidence required
 	// for source delivery, without creating a publication.
 	accepted, err := s.publicationPlan(ctx, sibling)

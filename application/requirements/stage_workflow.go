@@ -47,6 +47,8 @@ type StageControlReceipt struct {
 	ResultRunID string `json:"resultRunId"`
 }
 type StageRun struct {
+	// A verified, live loop.continue decision persisted before any new claim.
+	DeferredLoopID      string                `json:"deferredLoopId,omitempty"`
 	ControlReceipts     []StageControlReceipt `json:"controlReceipts,omitempty"`
 	ID                  string                `json:"id"`
 	Revision            int                   `json:"revision"`
@@ -108,6 +110,8 @@ type StageObservation struct {
 	Updates                                []ProgressUpdate
 }
 type StageRuntime interface {
+	// Read-only, point lookup. Return only operator-safe reasons.
+	CheckStageAccount(context.Context, string, string) error
 	StageCatalog(context.Context, string, string) (StageCatalog, error)
 	StartStage(context.Context, Requirement, StageRun, string) (StageObservation, error)
 	ObserveStage(context.Context, Requirement, StageRun) (StageObservation, error)

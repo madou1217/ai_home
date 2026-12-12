@@ -163,6 +163,16 @@ func (service *Service) SettleLoopTurn(ctx context.Context, id, sessionID, turnI
 		stageID = run.ID
 		switch {
 		case shouldContinue:
+			if issue := service.checkStageAccount(ctx, run.Requested); issue != nil {
+				// Keep the original decision and repetition fence. No new command,
+				// session or stage attempt exists until the guarded resume succeeds.
+				note = "已确认续跑，等待固定账号恢复：" + issue.Error()
+				run.Status, run.DeferredLoopID, run.UpdatedAt = "paused", continuationID, now
+				item.ActiveStageStatus, item.ProgressNote = run.Status, note
+				item.CurrentAction = "等待调度器核对自动续跑条件"
+				shouldContinue = false
+				break
+			}
 			run.Status, run.OutputSummary, run.UpdatedAt = "completed", note, now
 			next := StageRun{ID: service.newID("stage"), ParentRunID: run.ID, Stage: "do", Revision: item.ExecutionRevision, Attempt: run.Attempt + 1, Generation: run.Generation + 1, Requested: run.Requested, Status: "queued", SessionID: sessionID, InputBoundarySHA: run.BoundarySHA, InputBoundaryParent: run.BoundaryParent, Cursor: run.Cursor, CreatedAt: now, UpdatedAt: now}
 			item.StageRuns = append(item.StageRuns, next)

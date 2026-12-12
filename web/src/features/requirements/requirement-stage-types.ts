@@ -61,6 +61,7 @@ export interface RequirementStageRun {
   verdict?: 'approve' | 'changes_requested';
   blockedReason?: string;
   controlIntent?: unknown;
+  deferredLoopId?: string;
   createdAt: number;
   updatedAt: number;
   subagents?: StageSubagent[];

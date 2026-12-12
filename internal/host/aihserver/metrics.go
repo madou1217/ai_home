@@ -81,13 +81,54 @@ func (recorder *metricsRecorder) Middleware(next http.Handler) http.Handler {
 			if !writer.wrote {
 				firstWrite = elapsed // implicit 200 on handler return
 			}
-			slow = &managementmetricsapi.SlowResponse{ElapsedMS: ceilMS(elapsed), FirstWriteMS: ceilMS(firstWrite), Status: writer.status}
+			slow = &managementmetricsapi.SlowResponse{
+				ElapsedMS: ceilMS(elapsed), FirstWriteMS: ceilMS(firstWrite), Status: writer.status,
+				WriteMS: ceilMS(writer.writeTime), BytesWritten: writer.bytesWritten,
+				WriteFailed: writer.writeFailed, Canceled: request.Context().Err() != nil,
+			}
+			if path == "/ui/" {
+				slow.AssetType = assetClass(writer.Header().Get("Content-Type"))
+				slow.Gzip = writer.Header().Get("Content-Encoding") == "gzip"
+			} else if strings.HasPrefix(path, "/v1/management/") || strings.HasPrefix(path, "/v0/webui/") {
+				slow.RequestMode = requestMode(request)
+			}
 			if body != nil {
 				slow.BodyReadMS = ceilMS(time.Duration(body.readNS.Load()))
 			}
 		}
 		recorder.observe(path, route, writer.status, elapsed, stream, slow)
 	})
+}
+
+// Emit only fixed labels. Never retain an asset path, operation ID, arbitrary
+// header, or a substring backed by the original request or response.
+func assetClass(contentType string) string {
+	typ, _, _ := strings.Cut(contentType, ";")
+	switch typ {
+	case "application/javascript", "text/javascript":
+		return "script"
+	case "text/css":
+		return "style"
+	case "text/html":
+		return "html"
+	case "application/wasm":
+		return "wasm"
+	}
+	return "other"
+}
+
+func requestMode(r *http.Request) string {
+	if len(r.URL.RawQuery) > 4096 {
+		return "unknown"
+	}
+	q := r.URL.Query()
+	if q.Has("operationId") {
+		return "receipt"
+	}
+	if q.Get("async") == "1" {
+		return "async"
+	}
+	return "plain"
 }
 
 func ceilMS(d time.Duration) int64 { return (d + time.Millisecond - 1).Milliseconds() }
@@ -109,10 +150,13 @@ func (b *timedRequestBody) Read(p []byte) (int, error) {
 
 type metricsResponseWriter struct {
 	http.ResponseWriter
-	status     int
-	wrote      bool
-	started    time.Time
-	firstWrite time.Duration
+	status       int
+	wrote        bool
+	started      time.Time
+	firstWrite   time.Duration
+	writeTime    time.Duration
+	bytesWritten int64
+	writeFailed  bool
 }
 
 // Unwrap preserves the underlying writer's upgrade and deadline capabilities
@@ -131,11 +175,19 @@ func (writer *metricsResponseWriter) markWrite(status int) {
 
 func (writer *metricsResponseWriter) WriteHeader(status int) {
 	writer.markWrite(status)
+	start := time.Now()
 	writer.ResponseWriter.WriteHeader(status)
+	writer.writeTime += time.Since(start)
 }
+
 func (writer *metricsResponseWriter) Write(payload []byte) (int, error) {
 	writer.markWrite(http.StatusOK)
-	return writer.ResponseWriter.Write(payload)
+	start := time.Now()
+	n, err := writer.ResponseWriter.Write(payload)
+	writer.writeTime += time.Since(start)
+	writer.bytesWritten += int64(n)
+	writer.writeFailed = writer.writeFailed || err != nil || n != len(payload)
+	return n, err
 }
 
 // Flush 必须显式转发，否则包装后的 writer 不再满足 http.Flusher。
@@ -145,7 +197,9 @@ func (writer *metricsResponseWriter) Write(payload []byte) (int, error) {
 func (writer *metricsResponseWriter) Flush() {
 	writer.markWrite(http.StatusOK)
 	if flusher, ok := writer.ResponseWriter.(http.Flusher); ok {
+		start := time.Now()
 		flusher.Flush()
+		writer.writeTime += time.Since(start)
 	}
 }
 

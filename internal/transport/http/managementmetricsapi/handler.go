@@ -13,12 +13,22 @@ const ResponseBudgetMS = 300
 // SlowResponse describes one actual over-budget exchange. BodyReadMS is
 // cumulative time inside incoming Body.Read, not time decoding the bytes.
 // FirstWriteMS is when the handler began its response, not client TTFB.
+// WriteMS measures time inside WriteHeader, Write and Flush. BytesWritten
+// counts bytes accepted by Write, not an acknowledgement from the client.
+// RequestMode describes the request, not whether a job was actually deferred.
 // Reads and writes can overlap. Do not sum these values or retain payloads.
 type SlowResponse struct {
-	ElapsedMS    int64 `json:"elapsed_ms"`
-	BodyReadMS   int64 `json:"body_read_ms"`
-	FirstWriteMS int64 `json:"first_write_ms"`
-	Status       int   `json:"status"`
+	ElapsedMS    int64  `json:"elapsed_ms"`
+	BodyReadMS   int64  `json:"body_read_ms"`
+	FirstWriteMS int64  `json:"first_write_ms"`
+	WriteMS      int64  `json:"write_ms"`
+	BytesWritten int64  `json:"bytes_written"`
+	WriteFailed  bool   `json:"write_failed"`
+	Canceled     bool   `json:"canceled"`
+	Status       int    `json:"status"`
+	RequestMode  string `json:"request_mode,omitempty"`
+	AssetType    string `json:"asset_type,omitempty"`
+	Gzip         bool   `json:"gzip,omitempty"`
 }
 
 // RouteLatency covers completed, non-streaming requests since process start.

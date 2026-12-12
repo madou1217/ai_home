@@ -57,8 +57,6 @@ func (executor Executor) Run(ctx context.Context, command string, args []string,
 	commandObj := exec.CommandContext(runCtx, command, args...)
 	commandObj.Dir = options.Dir
 	commandObj.Env = mergedEnv(options.Env, options.UnsetEnv)
-	commandObj.Stdout = nil
-	commandObj.Stderr = nil
 	commandObj.Cancel = func() error {
 		if commandObj.Process == nil {
 			return nil
@@ -69,39 +67,51 @@ func (executor Executor) Run(ctx context.Context, command string, args []string,
 	if executor.ProcessGroup {
 		configureCommandProcessGroup(commandObj)
 		commandObj.Cancel = func() error { return killCommandProcessGroup(commandObj) }
-		defer func() {
-			if runCtx.Err() != nil {
-				_ = killCommandProcessGroup(commandObj)
-			}
-		}()
 	}
 
-	stdout, err := commandObj.StdoutPipe()
+	// StdoutPipe and StderrPipe are closed by Wait on exit even if the
+	// reader hasn't drained the last bytes of a short-lived probe yet.
+	stdout, out, err := os.Pipe()
 	if err != nil {
 		return environment.RunResult{SpawnFailed: true, Message: err.Error()}
 	}
-	stderr, err := commandObj.StderrPipe()
+	defer stdout.Close()
+	stderr, errOut, err := os.Pipe()
+	if err != nil {
+		out.Close()
+		return environment.RunResult{SpawnFailed: true, Message: err.Error()}
+	}
+	defer stderr.Close()
+	commandObj.Stdout, commandObj.Stderr = out, errOut
+	err = commandObj.Start()
+	out.Close()
+	errOut.Close()
 	if err != nil {
 		return environment.RunResult{SpawnFailed: true, Message: err.Error()}
 	}
-	if err := commandObj.Start(); err != nil {
-		return environment.RunResult{SpawnFailed: true, Message: err.Error()}
+	drained := make(chan error, 2)
+	drain := func(stream string, pipe *os.File) {
+		_, err := io.Copy(collector.writer(stream), pipe)
+		drained <- err
 	}
-	var group sync.WaitGroup
-	group.Add(2)
-	go func() {
-		defer group.Done()
-		_, _ = io.Copy(collector.writer("stdout"), stdout)
-	}()
-	go func() {
-		defer group.Done()
-		_, _ = io.Copy(collector.writer("stderr"), stderr)
-	}()
+	go drain("stdout", stdout)
+	go drain("stderr", stderr)
 	waitErr := commandObj.Wait()
-	group.Wait()
-	timedOut := errors.Is(runCtx.Err(), context.DeadlineExceeded)
+	runErr := runCtx.Err()
+	if executor.ProcessGroup && runErr != nil {
+		_ = killCommandProcessGroup(commandObj)
+	}
+	timedOut := errors.Is(runErr, context.DeadlineExceeded)
+	// A descendant may inherit the descriptors. Limit draining independently
+	// of the process deadline and never signal a process for drain time alone.
+	timer := time.AfterFunc(80*time.Millisecond, func() {
+		stdout.Close()
+		stderr.Close()
+	})
+	firstErr, secondErr := <-drained, <-drained
+	timer.Stop()
 	result := environment.RunResult{
-		Truncated: collector.truncated(),
+		Truncated: firstErr != nil || secondErr != nil || collector.truncated(),
 		TimedOut:  timedOut,
 		Stdout:    collector.text("stdout"),
 		Stderr:    collector.text("stderr"),

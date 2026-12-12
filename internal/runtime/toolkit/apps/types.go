@@ -128,6 +128,7 @@ type Manager struct {
 	inventoryFlight map[string]*inventoryCall
 	versionCache    map[string]versionEntry
 	versionFlight   map[string]struct{}
+	versionSlots    chan struct{}
 	latestCache     map[string]latestEntry
 	latestFlight    map[string]*latestCall
 }
@@ -139,6 +140,7 @@ func NewManager() *Manager {
 		inventoryFlight: make(map[string]*inventoryCall),
 		versionCache:    make(map[string]versionEntry),
 		versionFlight:   make(map[string]struct{}),
+		versionSlots:    make(chan struct{}, 3),
 		latestCache:     make(map[string]latestEntry),
 		latestFlight:    make(map[string]*latestCall),
 	}

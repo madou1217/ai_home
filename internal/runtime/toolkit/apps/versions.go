@@ -179,6 +179,10 @@ func (m *Manager) scheduleVersionProbe(kind, target string, opts Options, probe 
 			delete(m.versionFlight, key)
 			m.mu.Unlock()
 		}()
+		// A cold list can discover dozens of launchers. Queue them before
+		// starting their timeout, without tying up the inventory lock.
+		m.versionSlots <- struct{}{}
+		defer func() { <-m.versionSlots }()
 		probeCtx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
 		val := strings.TrimSpace(probe(probeCtx))

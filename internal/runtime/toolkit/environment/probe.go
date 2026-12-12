@@ -498,28 +498,46 @@ func detectCommandRuntime(ctx context.Context, host Host, spec runtimeSpec) Runt
 	return view
 }
 
-// DetectRuntimes 探测五个运行时本体（顺序与 Node 插件注册顺序一致）。
-func DetectRuntimes(ctx context.Context, host Host) map[string]RuntimeView {
-	result := map[string]RuntimeView{}
-	result["node"] = DetectNodeRuntime(ctx, host)
-	result["python"] = DetectPythonRuntime(ctx, host)
-	result["rust"] = detectCommandRuntime(ctx, host, runtimeSpec{
+// Keep these jobs independent so slow package managers do not serialize
+// unrelated runtimes, and so they share the resource probe worker limit.
+var runtimeCommands = []runtimeSpec{
+	{
 		ID: "rust", Name: "Rust", Command: "rustc", Args: []string{"--version"},
 		KnownPaths:     []string{".cargo/bin/rustc"},
 		ParseVersion:   parseSemver,
 		PackageCommand: "cargo", PackageArgs: []string{"--version"},
 		PackagePaths: []string{".cargo/bin/cargo"},
 		PackageParse: parseSemver,
-	})
-	result["go"] = detectCommandRuntime(ctx, host, runtimeSpec{
+	},
+	{
 		ID: "go", Name: "Go", Command: "go", Args: []string{"version"},
 		KnownPaths:   []string{".local/go/bin/go", "/usr/local/go/bin/go", "C:\\Program Files\\Go\\bin\\go.exe"},
 		ParseVersion: parseGoVersion,
-	})
-	result["git"] = detectCommandRuntime(ctx, host, runtimeSpec{
+	},
+	{
 		ID: "git", Name: "Git", Command: "git", Args: []string{"--version"},
 		KnownPaths:   []string{"/usr/bin/git", "/usr/local/bin/git", "/opt/homebrew/bin/git", "C:\\Program Files\\Git\\cmd\\git.exe"},
 		ParseVersion: parseGitVersion,
-	})
+	},
+}
+
+func runtimeProbes(ctx context.Context, host Host) []func() RuntimeView {
+	jobs := []func() RuntimeView{
+		func() RuntimeView { return DetectNodeRuntime(ctx, host) },
+		func() RuntimeView { return DetectPythonRuntime(ctx, host) },
+	}
+	for _, spec := range runtimeCommands {
+		jobs = append(jobs, func() RuntimeView { return detectCommandRuntime(ctx, host, spec) })
+	}
+	return jobs
+}
+
+// DetectRuntimes 探测五个运行时本体（顺序与 Node 插件注册顺序一致）。
+func DetectRuntimes(ctx context.Context, host Host) map[string]RuntimeView {
+	result := map[string]RuntimeView{}
+	for _, probe := range runtimeProbes(ctx, host) {
+		view := probe()
+		result[view.ID] = view
+	}
 	return result
 }

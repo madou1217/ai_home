@@ -1,6 +1,9 @@
 package environment
 
-import "context"
+import (
+	"context"
+	"sync"
+)
 
 // LifecycleView 是工具三个生命周期动作的可用性。
 type LifecycleView struct {
@@ -99,21 +102,30 @@ func BuildSummary(ctx context.Context, host Host, options BuildOptions) Summary 
 	options.Platform = platform
 	specs := ToolsForPlatform(platform)
 	resources := make([]ResourceView, len(specs))
-	type resourceResult struct {
-		index    int
-		resource ResourceView
+	host.probes = &sync.Map{}
+	probes := runtimeProbes(ctx, host)
+	views := make([]RuntimeView, len(probes))
+	// Bound the total number of simultaneous child processes / SSH sessions,
+	// including directory checks. Start the slower runtime jobs first.
+	var group sync.WaitGroup
+	slots := make(chan struct{}, 8)
+	for i := range len(probes) + len(specs) {
+		slots <- struct{}{}
+		group.Go(func() {
+			defer func() { <-slots }()
+			if i < len(probes) {
+				views[i] = probes[i]()
+				return
+			}
+			index := i - len(probes)
+			resources[index] = BuildResource(ctx, specs[index], host, options)
+		})
 	}
-	results := make(chan resourceResult, len(specs))
-	for index, spec := range specs {
-		go func(index int, spec ToolSpec) {
-			results <- resourceResult{index: index, resource: BuildResource(ctx, spec, host, options)}
-		}(index, spec)
+	group.Wait()
+	runtimes := make(map[string]RuntimeView, len(views))
+	for _, view := range views {
+		runtimes[view.ID] = view
 	}
-	for range specs {
-		result := <-results
-		resources[result.index] = result.resource
-	}
-	runtimes := DetectRuntimes(ctx, host)
 	installed := 0
 	for _, resource := range resources {
 		if resource.Installed {

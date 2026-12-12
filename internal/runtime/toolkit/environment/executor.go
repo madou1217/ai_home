@@ -3,6 +3,7 @@ package environment
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -14,8 +15,8 @@ const DefaultProbeTimeout = 3 * time.Second
 // Env 只包含计划或探测额外声明的变量；实现负责把它叠加到宿主环境之上
 // （Node 是 { ...process.env, ...plan.env }）。Dir 为空表示宿主默认工作目录。
 type ExecOptions struct {
-	Dir     string
-	Env     map[string]string
+	Dir string
+	Env map[string]string
 	// UnsetEnv 列出必须从宿主环境中移除的变量名（大小写不敏感地匹配）。
 	// 与「把值设为空串」不同：Windows 上 curl 对 ALL_PROXY 的存在极敏感，
 	// 空串也会被当成非法代理语法，所以那里必须真正删除变量。
@@ -60,6 +61,8 @@ type Host struct {
 	ReadDir   func(path string) ([]string, error)
 	Exec      Executor
 	LookupEnv func(string) string
+	// Only BuildSummary populates this, and only for read-only probes in that snapshot.
+	probes *sync.Map
 }
 
 // probeTimeout 归一单条探测命令的超时；0 用默认 3s。
@@ -75,7 +78,17 @@ func execProbe(ctx context.Context, host Host, command string, args []string) Ru
 	if host.Exec == nil {
 		return RunResult{SpawnFailed: true, Message: "executor_unavailable"}
 	}
-	return host.Exec.Run(ctx, command, args, ExecOptions{Timeout: DefaultProbeTimeout})
+	run := func() RunResult {
+		return host.Exec.Run(ctx, command, args, ExecOptions{Timeout: DefaultProbeTimeout})
+	}
+	if host.probes == nil {
+		return run()
+	}
+	// The Go/Git runtime and tool views use the same argv. Share the raw
+	// result (including exit code); each view retains its own fallback logic.
+	key := command + "\x00" + strings.Join(args, "\x00")
+	probe, _ := host.probes.LoadOrStore(key, sync.OnceValue(run))
+	return probe.(func() RunResult)()
 }
 
 // probeValue 对齐 Node execCommand 的 value 字段：成功时取 stdout，为空取 stderr。

@@ -29,10 +29,11 @@ const serverUsageText = `
 
 \x1b[33mNotes:\x1b[0m
   - Default listen: {{default-base-url}}
+  - The Go binary aih-server handles HTTP. JavaScript plugins and some external tools may run separate Node.js processes.
   - OpenAI-compatible endpoint: {{default-base-url}}/v1
   - Server runs provider-specific adapters (codex/gemini/claude/agy/opencode) with dedicated base URLs.
   - Default provider mode is auto (routes by model hint: gpt/o* -> codex, gemini* -> gemini, claude* -> claude, agy*/antigravity* -> agy, opencode-go/* -> opencode).
-  - Default strategy is random (Node: remaining usage weighted by active requests and recent starts; Go: remaining usage).
+  - Default strategy is random, weighted by remaining quota when available.
   - Session affinity is a preference: quota, model cooldown and request pressure can select another account.
   - No extra key setup is required in default mode.
   - aih serve is equivalent to aih server start (daemon mode).

@@ -61,14 +61,11 @@ type commandConfig struct {
 	// 环境变量或既有配置提供的密钥不会落库，提示必须按实际新建的那一个说明。
 	generatedManagementKey bool
 	generatedClientKey     bool
-	// nodeBaseURL 是 Node 宿主的回环管理地址（监督器注入）。
-	// 为空时没有可回退的宿主。
+	// nodeBaseURL 是兼容旧宿主回调的可选地址，不负责启动宿主。
 	nodeBaseURL string
-	// frontDoor 表示本进程拥有公开端口：未注册的路径转交给 nodeBaseURL。
-	// 关闭时（缺省）Go 仍只跑私有端口，未注册路径保持 404。
+	// frontDoor 为旧启动参数保留地址校验，生产路由不再转发未注册路径。
 	frontDoor bool
-	// nodeExecPath 与 entryFilePath 通过 AIH_SERVER_NODE_EXEC / AIH_SERVER_ENTRY_FILE 注入，
-	// 供原生重启接口拉起独立后台重启进程；允许缺省，但显式设置损坏值时在启动期拦截。
+	// 校验可选的工具运行时与安装入口路径。服务重启由系统服务管理器负责。
 	nodeExecPath  string
 	entryFilePath string
 	// codexHooks 配置由 Go Server 承载的 Codex CLI/Desktop/VSCode Hook 守护参数。
@@ -151,9 +148,9 @@ func loadCommandConfig(
 	var webDir string
 	flags.StringVar(&webDir, "web-dir", "", "Web UI 构建产物目录（web/dist）；为空时不托管 /ui")
 	var nodeBaseURL string
-	flags.StringVar(&nodeBaseURL, "node-base-url", "", "Node 宿主回环地址；由 Go Core 监督器注入，不面向用户")
+	flags.StringVar(&nodeBaseURL, "node-base-url", "", "旧宿主回调的回环地址（可选，不启动 Node 服务）")
 	var frontDoor bool
-	flags.BoolVar(&frontDoor, "front-door", false, "本进程拥有公开端口：未注册的路由转交给 --node-base-url")
+	flags.BoolVar(&frontDoor, "front-door", false, "兼容旧启动参数；未注册的路由不再转发给 Node")
 	hooksCfg := codexHooksConfig{
 		cliSelfHealIntervalMs:     defaultCodexHookSelfHealIntervalMs,
 		desktopSelfHealIntervalMs: defaultCodexHookSelfHealIntervalMs,
@@ -204,10 +201,7 @@ func loadCommandConfig(
 	if nodeBaseURL != "" && !isLoopbackBaseURL(nodeBaseURL) {
 		return commandConfig{}, errInvalidCommandConfig
 	}
-	// 回退目标是可选的：Node 宿主缺席时 Go 仍能独立持有公开端口，
-	// 未注册路径按 404 失败关闭（不把「没有 Node」当成启动错误）。
-	// 提供目标时只拒绝自环：指向自身会让未注册路径无限转发，
-	// 表现为 CPU 打满而不是一个可定位的错误。
+	// 兼容旧前置门配置的校验规则：允许不设目标，但拒绝自环。
 	if frontDoor && nodeBaseURL != "" {
 		nodePort, portErr := loopbackURLPort(nodeBaseURL)
 		if portErr != nil || nodePort == port {
@@ -556,6 +550,7 @@ func envValue(
 // writeUsage 输出不包含 Management Key 值的启动帮助。
 func writeUsage(output io.Writer, flags *flag.FlagSet) {
 	_, _ = fmt.Fprintln(output, "用法: aih-server [--host HOST] [--port PORT]")
+	_, _ = fmt.Fprintln(output, "Go 服务独立监听 HTTP 端口。JavaScript 插件和部分外部工具可按需使用 Node.js。")
 	_, _ = fmt.Fprintln(output)
 	flags.PrintDefaults()
 	_, _ = fmt.Fprintln(output)
@@ -566,6 +561,6 @@ func writeUsage(output io.Writer, flags *flag.FlagSet) {
 	_, _ = fmt.Fprintln(output, "  AIH_SERVER_API_KEY（必填，不接受命令行传入）")
 	_, _ = fmt.Fprintln(output, "  AIH_SERVER_MANAGEMENT_KEY（必填，不接受命令行传入）")
 	_, _ = fmt.Fprintln(output, "  AIH_SERVER_CREDENTIAL_REFRESH（self|delegated，默认 self）")
-	_, _ = fmt.Fprintln(output, "  AIH_SERVER_NODE_EXEC（可选，Server 重启拉起 Node 进程的可执行路径）")
-	_, _ = fmt.Fprintln(output, "  AIH_SERVER_ENTRY_FILE（可选，Server 重启调用的入口脚本路径）")
+	_, _ = fmt.Fprintln(output, "  AIH_SERVER_NODE_EXEC（可选，DSH 等工具使用的 Node.js 可执行文件路径）")
+	_, _ = fmt.Fprintln(output, "  AIH_SERVER_ENTRY_FILE（可选，定位插件宿主和 Codex Hook 工具的安装入口路径）")
 }

@@ -575,6 +575,7 @@ func (d *CodexSessionDriver) RecoverTurn(ctx context.Context, in RecoverTurnInpu
 		nativeTurnId:        nativeTurnID,
 		clientUserMessageId: clientUserMsgID,
 		submissionStarted:   true,
+		cancelRequested:     interruptRequested && d.stageClient() != nil,
 		toolOrder:           NewCodexToolOrder(),
 		done:                make(chan ProviderRunResult, 1),
 		settledCh:           make(chan struct{}),
@@ -602,6 +603,12 @@ func (d *CodexSessionDriver) RecoverTurn(ctx context.Context, in RecoverTurnInpu
 		return nil, err
 	}
 
+	ctx, delivery, err := d.holdStageDelivery(ctx, active, threadID)
+	if err != nil {
+		d.finishCleanup(active)
+		return nil, err
+	}
+	defer delivery.release(false)
 	resumeParams := map[string]any{"excludeTurns": false}
 	if built, berr := BuildCodexThreadResumeParams(active.approvalMode, active.nativeThreadId, false); berr == nil {
 		resumeParams = d.remoteThreadParams(ApplyCodexNativeHistoryPolicy(built), true)
@@ -627,9 +634,18 @@ func (d *CodexSessionDriver) RecoverTurn(ctx context.Context, in RecoverTurnInpu
 		}
 	}
 
-	if interruptRequested && snapshot.status == "inProgress" {
+	// Let the real terminal notification win a race with a replayed stop.
+	// Tool requests are already fenced by cancelRequested on this recovery.
+	if delivery != nil && snapshot.status != "inProgress" {
+		d.settleFromRecoveredSnapshot(active, snapshot)
+	}
+	if err := delivery.release(snapshot.status == "inProgress"); err != nil {
+		d.finishCleanup(active)
+		return nil, err
+	}
+	if interruptRequested && snapshot.status == "inProgress" && !active.isSettled() {
 		if stageOwnedSession(d.session) {
-			if err := d.recoverStageInterrupt(ctx, active.tc); err != nil {
+			if err := d.recoverStageInterrupt(ctx, active.tc); err != nil && !delivery.stoppedDuringRecovery(active) {
 				d.bridge.CancelExpectedReplays()
 				d.finishCleanup(active)
 				return nil, err
@@ -653,7 +669,9 @@ func (d *CodexSessionDriver) RecoverTurn(ctx context.Context, in RecoverTurnInpu
 			return
 		}
 		d.bridge.CancelExpectedReplays()
-		d.settleFromRecoveredSnapshot(active, snapshot)
+		if !active.isSettled() {
+			d.settleFromRecoveredSnapshot(active, snapshot)
+		}
 	}()
 
 	return d.providerRunHandle(active), nil
@@ -1123,6 +1141,9 @@ func (d *CodexSessionDriver) requestThread(ctx context.Context, active *codexAct
 	var err error
 	if stage != nil && method == "thread/resume" {
 		result, err = resumeStageThread(ctx, d.client, stage, params)
+		if err == nil && d.stageClient() != nil && active.tc.Command != nil {
+			err = checkStageIdleThread(result)
+		}
 	} else {
 		result, err = d.client.Request(ctx, method, params)
 	}
@@ -1149,8 +1170,22 @@ func (d *CodexSessionDriver) requestThread(ctx context.Context, active *codexAct
 }
 
 func (d *CodexSessionDriver) submitCodexTurn(ctx context.Context, active *codexActiveTurn, params map[string]any) error {
-	res, err := d.client.Request(ctx, "turn/start", active.withServiceTier(stageTurnParams(params, d.currentSession(ctx))))
+	_, inCallback := ctx.Value(codexRPCConnectionKey{}).(*exec.Cmd)
+	params = active.withServiceTier(stageTurnParams(params, d.currentSession(ctx)))
+	ctx, delivery, err := d.holdStageDelivery(ctx, active, asString(params["threadId"]))
 	if err != nil {
+		return err
+	}
+	if delivery != nil {
+		active.mu.Lock()
+		active.submissionUncertain = true
+		active.mu.Unlock()
+	}
+	res, err := d.client.Request(ctx, "turn/start", params)
+	if err != nil {
+		if failure := delivery.release(false); failure != nil {
+			return failure
+		}
 		var chatErr *Error
 		if stageOwnedSession(d.session) && errors.As(err, &chatErr) && chatErr.Code == "codex_app_server_rpc_error" {
 			// Invalid request/parameters explicitly reject turn/start. Timeout,
@@ -1163,6 +1198,11 @@ func (d *CodexSessionDriver) submitCodexTurn(ctx context.Context, active *codexA
 			active.mu.Lock()
 			active.submissionUncertain = true
 			active.mu.Unlock()
+			// During overflow retry the old dispatch worker owns this call.
+			// Reconnect waits for it to exit; do not wait on it in return.
+			if delivery != nil && inCallback {
+				return stageStartUnknown(err)
+			}
 			if recovery, ok := d.client.(interface{ WaitForRecovery(context.Context) error }); ok {
 				if recoveryErr := recovery.WaitForRecovery(ctx); recoveryErr == nil {
 					active.mu.Lock()
@@ -1179,6 +1219,9 @@ func (d *CodexSessionDriver) submitCodexTurn(ctx context.Context, active *codexA
 				select {
 				case <-timer.C:
 				case <-ctx.Done():
+					if delivery != nil {
+						return stageStartUnknown(err)
+					}
 					return err
 				}
 			}
@@ -1196,14 +1239,30 @@ func (d *CodexSessionDriver) submitCodexTurn(ctx context.Context, active *codexA
 				"message":        "启动回执丢失，尚未确认原回合的执行结果；请先核对实际结果。",
 			})
 		}
+		if delivery != nil {
+			return stageStartUnknown(err)
+		}
 		return err
 	}
 	turnObj, _ := res["turn"].(map[string]any)
 	nativeTurnID := strings.TrimSpace(asString(turnObj["id"]))
-	if nativeTurnID == "" {
-		return NewError("codex_native_turn_missing", http.StatusBadGateway, nil)
+	if nativeTurnID == "" || delivery != nil && turnObj["id"] != nativeTurnID {
+		err = NewError("codex_native_turn_missing", http.StatusBadGateway, nil)
+	} else {
+		err = d.anchorNativeTurn(ctx, active, nativeTurnID)
 	}
-	return d.anchorNativeTurn(ctx, active, nativeTurnID)
+	if delivery != nil && err == nil {
+		active.mu.Lock()
+		active.submissionUncertain = false
+		active.mu.Unlock()
+	}
+	if failure := delivery.release(err == nil); failure != nil {
+		return failure
+	}
+	if delivery != nil && err != nil {
+		return stageStartUnknown(err)
+	}
+	return err
 }
 
 func (d *CodexSessionDriver) anchorNativeTurn(ctx context.Context, active *codexActiveTurn, nativeTurnID string) error {
@@ -1323,7 +1382,10 @@ func (d *CodexSessionDriver) observe(active *codexActiveTurn, msg CodexJSONRPCMe
 	d.mu.Lock()
 	isCurrent := d.active == active
 	d.mu.Unlock()
-	if !isCurrent || active.isSettled() {
+	if !isCurrent || active.isSettled() || !d.acceptsStageFrame(active, msg, serverRequest) {
+		if serverRequest && d.stageClient() != nil && msg.Context != nil && msg.Context.Value(codexRPCConnectionKey{}) != nil {
+			_ = d.client.RespondError(msg.Context, msg.ID, -32600, "stage request is not bound to the current turn")
+		}
 		return
 	}
 	if serverRequest && msg.Method == "item/tool/call" {
@@ -1534,29 +1596,27 @@ type codexRecoveredTurn struct {
 }
 
 func (d *CodexSessionDriver) restoreRecoveredSnapshot(ctx context.Context, active *codexActiveTurn, resp map[string]any, historyClient CodexHistoryClient) (codexRecoveredTurn, error) {
-	if active.nativeTurnId != "" {
-		_ = d.bridge.MarkHistoryCoverage(ctx, active.nativeThreadId, active.nativeTurnId, "gap")
+	threadID, nativeTurnID := active.nativeAnchor()
+	if nativeTurnID != "" {
+		_ = d.bridge.MarkHistoryCoverage(ctx, threadID, nativeTurnID, "gap")
 	}
 	if historyClient == nil {
 		historyClient = d.client
 	}
-	hydrated, err := HydrateCodexHistoryResponse(ctx, historyClient, resp, active.nativeThreadId)
+	hydrated, err := HydrateCodexHistoryResponse(ctx, historyClient, resp, threadID)
 	if err != nil {
 		return codexRecoveredTurn{}, err
 	}
-	snap, err := extractRecoveredTurnSnapshot(hydrated, active.nativeTurnId, firstNonEmptyStr(active.clientUserMessageId, active.tc.RunID))
+	snap, err := extractRecoveredTurnSnapshot(hydrated, nativeTurnID, firstNonEmptyStr(active.clientUserMessageId, active.tc.RunID))
 	if err != nil {
 		return codexRecoveredTurn{}, err
 	}
-	if snap.id != active.nativeTurnId {
-		_ = d.bridge.MarkHistoryCoverage(ctx, active.nativeThreadId, snap.id, "gap")
+	if snap.id != nativeTurnID {
+		_ = d.bridge.MarkHistoryCoverage(ctx, threadID, snap.id, "gap")
 	}
-	if err := d.history.ImportRecovered(ctx, hydrated, active.nativeThreadId); err != nil {
+	if err := d.history.ImportRecovered(ctx, hydrated, threadID); err != nil {
 		return codexRecoveredTurn{}, err
 	}
-	active.anchorMu.Lock()
-	active.nativeTurnId = snap.id
-	active.anchorMu.Unlock()
 	return snap, nil
 }
 
@@ -1566,9 +1626,11 @@ func extractRecoveredTurnSnapshot(resp map[string]any, nativeTurnID, clientUserM
 	var chosen map[string]any
 	if nativeTurnID != "" {
 		for _, rt := range rawTurns {
-			if tm := asMap(rt); tm != nil && asString(tm["id"]) == nativeTurnID {
+			if tm := asMap(rt); tm != nil && tm["id"] == nativeTurnID {
+				if chosen != nil {
+					return codexRecoveredTurn{}, NewError("codex_native_turn_recovery_anchor_ambiguous", http.StatusConflict, nil)
+				}
 				chosen = tm
-				break
 			}
 		}
 	} else if clientUserMsgID != "" {
@@ -1581,7 +1643,7 @@ func extractRecoveredTurnSnapshot(resp map[string]any, nativeTurnID, clientUserM
 			items, _ := tm["items"].([]any)
 			for _, ri := range items {
 				im := asMap(ri)
-				if im != nil && asString(im["type"]) == "userMessage" && asString(im["clientId"]) == clientUserMsgID {
+				if im != nil && im["type"] == "userMessage" && im["clientId"] == clientUserMsgID {
 					matches = append(matches, tm)
 					break
 				}
@@ -1598,6 +1660,9 @@ func extractRecoveredTurnSnapshot(resp map[string]any, nativeTurnID, clientUserM
 		return codexRecoveredTurn{}, NewError("codex_native_turn_recovery_anchor_missing", http.StatusConflict, nil)
 	}
 	id := strings.TrimSpace(asString(chosen["id"]))
+	if id == "" || chosen["id"] != id {
+		return codexRecoveredTurn{}, NewError("codex_native_turn_recovery_anchor_missing", http.StatusConflict, nil)
+	}
 	status := strings.TrimSpace(asString(chosen["status"]))
 	switch status {
 	case "inProgress", "completed", "interrupted", "failed":

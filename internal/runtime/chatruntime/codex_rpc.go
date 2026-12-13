@@ -67,6 +67,8 @@ type CodexJSONRPCMessage struct {
 	Params  map[string]any  `json:"params,omitempty"`
 	Result  map[string]any  `json:"result,omitempty"`
 	Error   *CodexRPCError  `json:"error,omitempty"`
+
+	registration *codexTurnRegistration
 }
 
 // CodexTurnBinding 描述单线程的实时事件与断开回调。

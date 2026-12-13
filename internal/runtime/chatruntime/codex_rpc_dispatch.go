@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 const (
@@ -44,6 +45,7 @@ type codexRPCDispatch struct {
 	ready                      *sync.Cond
 	entries                    [codexDispatchCapacity]codexQueuedNotification
 	head, count, bytes, active int
+	awaitingAnchor             map[*codexTurnRegistration]*codexStageDelivery
 	stopped                    bool
 	terminal                   map[string]*codexTurnRegistration
 	reason                     error
@@ -73,6 +75,16 @@ func (d *codexRPCDispatch) enqueue(event codexQueuedNotification) error {
 	}
 	if d.stopped {
 		return overflow("stopped")
+	}
+	gate := d.awaitingAnchor[event.registration]
+	if gate != nil && !gate.reserveLocked(event.bytes) {
+		if !event.serverRequest {
+			return nil
+		}
+		// Retain only the ID needed for a rejection on this pipe.
+		event.registration = nil
+		event.bytes -= len(event.params)
+		event.params = nil
 	}
 	// Charge every wire byte even when several notifications use one slot.
 	if event.bytes > codexDispatchByteLimit-d.bytes {
@@ -105,6 +117,11 @@ func (d *codexRPCDispatch) finish(bindings map[string]*codexTurnRegistration, re
 		return
 	}
 	d.stopped, d.terminal, d.reason, d.recovering = true, bindings, reason, recovering
+	if len(d.awaitingAnchor) != 0 {
+		// EOF fails pending requests first. An already received ACK may still
+		// be committing its anchor; let that owner release its own frames.
+		time.AfterFunc(defaultCodexRecoveryCleanupTimeout, d.expireStageDeliveries)
+	}
 	// Candidate notifications are not committed until history restore succeeds.
 	if d.gated {
 		clear(d.entries[:])
@@ -115,14 +132,42 @@ func (d *codexRPCDispatch) finish(bindings map[string]*codexTurnRegistration, re
 	d.ready.Signal()
 }
 
+// Keep early stage frames in the original bounded queue. Only skip the
+// registrations awaiting an ACK, preserving FIFO within each registration.
+// Neither the reader nor unrelated conversations wait for anchor persistence.
+func (d *codexRPCDispatch) nextLocked() (codexQueuedNotification, bool) {
+	if d.gated {
+		return codexQueuedNotification{}, false
+	}
+	for offset := 0; offset < d.count; offset++ {
+		i := (d.head + offset) % codexDispatchCapacity
+		event := d.entries[i]
+		if g := d.awaitingAnchor[event.registration]; g != nil && g.err == nil {
+			continue
+		}
+		for i != d.head {
+			prev := (i + codexDispatchCapacity - 1) % codexDispatchCapacity
+			d.entries[i] = d.entries[prev]
+			i = prev
+		}
+		d.entries[d.head] = codexQueuedNotification{}
+		d.head = (d.head + 1) % codexDispatchCapacity
+		d.count--
+		return event, true
+	}
+	return codexQueuedNotification{}, false
+}
+
 func (d *codexRPCDispatch) run() {
 	defer func() { d.client.mu.Lock(); d.client.dispatchers--; d.client.mu.Unlock(); close(d.done) }()
 	for {
 		d.mu.Lock()
-		for (d.count == 0 || d.gated) && !d.stopped {
+		event, ok := d.nextLocked()
+		for !ok && (!d.stopped || len(d.awaitingAnchor) != 0) {
 			d.ready.Wait()
+			event, ok = d.nextLocked()
 		}
-		if d.count == 0 && d.stopped {
+		if !ok {
 			terminal, reason, recovering := d.terminal, d.reason, d.recovering
 			d.terminal = nil
 			d.mu.Unlock()
@@ -137,10 +182,6 @@ func (d *codexRPCDispatch) run() {
 			}
 			return
 		}
-		event := d.entries[d.head]
-		d.entries[d.head] = codexQueuedNotification{}
-		d.head = (d.head + 1) % codexDispatchCapacity
-		d.count--
 		d.active = 1
 		d.mu.Unlock()
 		d.deliver(event)
@@ -173,7 +214,7 @@ func (d *codexRPCDispatch) deliver(event codexQueuedNotification) {
 		}
 	}
 	ctx := context.WithValue(context.Background(), codexRPCConnectionKey{}, d.cmd)
-	message := CodexJSONRPCMessage{Context: ctx, ID: event.id, Method: event.method, Params: params}
+	message := CodexJSONRPCMessage{Context: ctx, registration: registration, ID: event.id, Method: event.method, Params: params}
 	if event.serverRequest {
 		if registration.binding.OnServerRequest != nil {
 			registration.binding.OnServerRequest(message)

@@ -138,7 +138,10 @@ func (s *Service) ListRuntimeInstancesFor(ctx context.Context, filter string) (R
 	if s == nil || s.runtime == nil {
 		return RuntimeInstanceList{}, pluginerr.New(CodeRuntimeUnavailable, "插件运行时不可用")
 	}
-	lease := s.runtime.Acquire()
+	lease, empty := s.runtime.acquireCurrent()
+	if empty {
+		return RuntimeInstanceList{Instances: []RuntimeInstance{}, Actions: []RuntimeInstanceAction{}, Warnings: []string{}}, nil
+	}
 	if lease == nil {
 		return RuntimeInstanceList{}, pluginerr.New("plugin_runtime_inactive", "当前没有已发布的插件代次")
 	}

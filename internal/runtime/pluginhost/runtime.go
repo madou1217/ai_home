@@ -68,6 +68,7 @@ type RuntimeTicket struct {
 // GenerationSnapshot 保存单个存活代次的不可变贡献投影与已收集目录元数据。
 type GenerationSnapshot struct {
 	host            HostClient // pinned together with this generation, including across recycling
+	emptyPublished  bool       // an activated empty inventory, not a missing or failed generation
 	ArtifactDigests map[string]bool
 	Generation      int64
 	Projection      appplugins.Projection
@@ -532,7 +533,7 @@ func (r *Runtime) activateLocked(ctx context.Context, ticketID string) (RuntimeS
 	if ticket.empty {
 		r.mu.Lock()
 		prevGen := r.activeSnapshot.Generation
-		r.activeSnapshot = GenerationSnapshot{}
+		r.activeSnapshot = GenerationSnapshot{emptyPublished: true}
 		r.diagnostics = nil
 		r.consecutiveFailures = 0
 		r.lastRecovery = time.Time{}
@@ -653,21 +654,28 @@ func (r *Runtime) publishLocked(ctx context.Context, plugins []PluginSpec, commi
 
 // Acquire 为请求固定当前活跃代次；若当前没有活跃插件代次返回 nil。
 func (r *Runtime) Acquire() *Lease {
+	lease, _ := r.acquireCurrent()
+	return lease
+}
+
+// Only inventory reads can succeed without a lease. Observe the publication
+// and its state together: a newly constructed runtime is also initially idle.
+func (r *Runtime) acquireCurrent() (lease *Lease, empty bool) {
 	if r == nil {
-		return nil
+		return nil, false
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	gen := r.activeSnapshot.Generation
 	if gen <= 0 || r.stopped {
-		return nil
+		return nil, !r.stopped && r.state == StateIdle && r.activeSnapshot.emptyPublished
 	}
 	r.leases[gen]++
 	return &Lease{
 		Generation: gen,
 		Snapshot:   r.activeSnapshot,
 		runtime:    r,
-	}
+	}, false
 }
 
 func (r *Runtime) tryBeginBG() bool {

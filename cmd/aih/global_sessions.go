@@ -15,9 +15,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
-	"github.com/madou1217/ai_home/internal/runtime/sessionownership"
 	"github.com/madou1217/ai_home/internal/runtime/sessionproject"
-	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
 )
 
 // globalSessionDetailTokens 与 Node GLOBAL_SESSION_DETAIL_TOKENS 一致：
@@ -114,20 +112,13 @@ func collectGlobalRowsMode(
 		// 与 Node 共用标题缓存：先用未过期缓存补标题/原生会话 id，再把本次结果写回。
 		persistent.ApplySessionCache(rows, persistent.ReadSessionCache(store.AIHomeDir, now))
 	}
-	// tmux 承载的 Provider/harness 会话先把 hook state 的原生 id 绑回 tmux 行，
-	// 后面的原生进程/最近会话投影就能按 id 去重，不会一行变两行。
-	bindTmuxNativeStates(store.AIHomeDir, rows)
-	applyBoundNativeTitles(ctx, runtime, rows)
-	// 原生进程行必须先于 Codex 写锁投影生成：前者能给出真实的运行/等待
-	// 状态，后者只补没有进程的 thread，避免同一个会话出现两行。
-	appendNativeProviderRows(ctx, runtime, &rows)
-	appendNativeCodexRows(ctx, runtime, &rows)
+	inv := projectNativeSessions(ctx, runtime, store.AIHomeDir, &rows)
 	// 范围规则：显式 --all-projects 或当前位于 $HOME 时显示全部；当前目录
 	// 有会话时只显示当前项目；当前目录没有会话时回退到全部，避免用户
 	// 站在空目录里以为所有会话都丢了。
 	visibleAll, _ := resolveSessionScope(rows, runtime, allProjectsRequested(allProjects...))
-	appendRecentNativeSessionRows(ctx, runtime, &rows, visibleAll)
-	applyNativeTurnStates(store.AIHomeDir, rows)
+	inv.appendRecentNativeSessionRows(ctx, &rows, visibleAll)
+	inv.applyNativeTurnStates(rows)
 	rows = filterExternalSessionRows(rows)
 	annotateLatestMessages(ctx, runtime, store.AIHomeDir, rows)
 	rows = filterDismissedSessionRows(rows, readSSDismissed(store.AIHomeDir, now))
@@ -141,20 +132,12 @@ func collectGlobalRowsMode(
 // 原生 Go 启动不创建 tmux pane；如果这里只看 TmuxSessionStore，aih ss 会错误地
 // 显示为空，即使 Codex thread 和写锁都还活着。该投影只保存标题/路径/原生 id，
 // 不复制消息正文；NativeOnly 让进入动作走 `aih codex resume <thread>`。
-func appendNativeCodexRows(ctx context.Context, runtime commandRuntime, rows *[]persistent.SessionRow) {
-	if rows == nil {
+func (inv *nativeInventory) appendNativeCodexRows(runtime commandRuntime, rows *[]persistent.SessionRow) {
+	if len(inv.codex) == 0 {
 		return
 	}
-	hostHome := strings.TrimSpace(readEnv(runtime.lookupEnv, "AIH_HOST_HOME"))
-	if hostHome == "" {
-		hostHome, _ = runtime.userHomeDir()
-	}
-	if hostHome == "" {
-		return
-	}
-	aiHomeDir, _ := resolveAIHomeDir(runtime)
-	managed := managedNativeIDs(aiHomeDir, *rows)
-	owners := sessionownership.LoadNative(aiHomeDir, "codex")
+	managed := inv.managedIDs(*rows)
+	owners := inv.owners["codex"]
 	lockRoots := codexHomeRoots(runtime)
 	known := make(map[string]bool)
 	for _, row := range *rows {
@@ -162,7 +145,7 @@ func appendNativeCodexRows(ctx context.Context, runtime commandRuntime, rows *[]
 			known[strings.TrimSpace(row.NativeID)] = true
 		}
 	}
-	for _, session := range sessionread.ListCodexStateSessionsAcrossAccounts(ctx, aiHomeDir, hostHome) {
+	for _, session := range inv.codex {
 		id := strings.TrimSpace(session.ID)
 		// ss is a live/persistent-session view, not a second Codex history
 		// command. State rows without a held writer lock are historical rows.

@@ -19,7 +19,6 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
 	"github.com/madou1217/ai_home/internal/runtime/sessionownership"
 	"github.com/madou1217/ai_home/internal/runtime/sessionproject"
-	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
 )
 
 // 原生 Go 启动不创建 tmux pane：claude/codebuddy 等会话只在
@@ -70,8 +69,7 @@ type nativeSelectedSession struct {
 // bindTmuxNativeStates 把 tmux 行和 hook state 的原生 session id 绑定。
 // 包装在 tmux 里的 provider 进程父链是 tmux server，不会出现在原生进程
 // 探测里；不绑定的话 hook/最近会话投影会再补一行同项目同 provider 的记录。
-func bindTmuxNativeStates(aiHomeDir string, rows []persistent.SessionRow) {
-	states := readNativeStateSessions(aiHomeDir)
+func bindTmuxNativeStates(aiHomeDir string, states []nativeStateSession, rows []persistent.SessionRow) {
 	if len(rows) == 0 {
 		return
 	}
@@ -163,18 +161,7 @@ func bindTmuxNativeStates(aiHomeDir string, rows []persistent.SessionRow) {
 
 // applyBoundNativeTitles 用 Provider 会话库给已绑定原生 id 的 tmux 行补真实
 // 标题；tmux pane title 往往只是 hostname，不能当作会话名。
-func applyBoundNativeTitles(ctx context.Context, runtime commandRuntime, rows []persistent.SessionRow) {
-	if len(rows) == 0 {
-		return
-	}
-	aiHomeDir, err := resolveAIHomeDir(runtime)
-	if err != nil || aiHomeDir == "" {
-		return
-	}
-	hostHomeDir := strings.TrimSpace(readEnv(runtime.lookupEnv, "AIH_HOST_HOME"))
-	if hostHomeDir == "" {
-		hostHomeDir, _ = runtime.userHomeDir()
-	}
+func (inv *nativeInventory) applyBoundNativeTitles(ctx context.Context, rows []persistent.SessionRow) {
 	byProvider := make(map[string]bool)
 	for _, row := range rows {
 		if strings.TrimSpace(row.Socket) != "" && strings.TrimSpace(row.NativeID) != "" {
@@ -182,7 +169,7 @@ func applyBoundNativeTitles(ctx context.Context, runtime commandRuntime, rows []
 		}
 	}
 	for providerID := range byProvider {
-		index := nativeCandidatesForProvider(ctx, providerID, aiHomeDir, hostHomeDir)
+		index := inv.candidatesFor(ctx, providerID)
 		for rowIndex := range rows {
 			row := &rows[rowIndex]
 			if !strings.EqualFold(strings.TrimSpace(row.Provider), providerID) || strings.TrimSpace(row.Socket) == "" || strings.TrimSpace(row.NativeID) == "" {
@@ -210,23 +197,11 @@ func applyBoundNativeTitles(ctx context.Context, runtime commandRuntime, rows []
 
 // appendNativeProviderRows 把存活的 Provider 原生会话补进 ss 行集。只在
 // 已有行没有同一 NativeID 时追加，避免和 Codex 锁投影或 tmux 行重复。
-func appendNativeProviderRows(ctx context.Context, runtime commandRuntime, rows *[]persistent.SessionRow) {
-	if rows == nil || ctx == nil {
+func (inv *nativeInventory) appendNativeProviderRows(ctx context.Context, processes []nativeCLIProcess, rows *[]persistent.SessionRow) {
+	if ctx.Err() != nil {
 		return
 	}
-	if err := ctx.Err(); err != nil {
-		return
-	}
-	aiHomeDir, err := resolveAIHomeDir(runtime)
-	if err != nil || strings.TrimSpace(aiHomeDir) == "" {
-		return
-	}
-	hostHomeDir := strings.TrimSpace(readEnv(runtime.lookupEnv, "AIH_HOST_HOME"))
-	if hostHomeDir == "" {
-		hostHomeDir, _ = runtime.userHomeDir()
-	}
-	processes := liveNativeCLIProcesses(ctx)
-	states := readNativeStateSessions(aiHomeDir)
+	states := inv.states
 	if len(processes) == 0 && len(states) == 0 {
 		return
 	}
@@ -234,20 +209,10 @@ func appendNativeProviderRows(ctx context.Context, runtime commandRuntime, rows 
 	known := nativeRowIndex(*rows)
 	stateGroups := groupNativeStates(states)
 	processGroups := groupNativeProcesses(processes)
-	candidatesByProvider := make(map[string]map[string][]resolvedCandidate)
-	candidatesOf := func(providerID string) map[string][]resolvedCandidate {
-		if cached, ok := candidatesByProvider[providerID]; ok {
-			return cached
-		}
-		index := nativeCandidatesForProvider(ctx, providerID, aiHomeDir, hostHomeDir)
-		candidatesByProvider[providerID] = index
-		return index
-	}
-
 	appended := make([]persistent.SessionRow, 0, len(processGroups))
 	for key, group := range processGroups {
 		providerID, cwd := splitNativeGroupKey(key)
-		candidates := candidatesOf(providerID)[cwd]
+		candidates := inv.candidatesFor(ctx, providerID)[cwd]
 		selected := selectNativeSessions(providerID, cwd, len(group), stateGroups[key], candidates, known)
 		if len(selected) == 0 {
 			continue
@@ -275,7 +240,7 @@ func appendNativeProviderRows(ctx context.Context, runtime commandRuntime, rows 
 			if known[nativeRowKey(state.Provider, state.ID)] {
 				continue
 			}
-			candidates := candidatesOf(state.Provider)[state.CWD]
+			candidates := inv.candidatesFor(ctx, state.Provider)[state.CWD]
 			selected := selectNativeSessions(state.Provider, state.CWD, 1, []nativeStateSession{state}, candidates, known)
 			if len(selected) == 0 {
 				continue
@@ -540,8 +505,8 @@ func readNativeStateSessions(aiHomeDir string) []nativeStateSession {
 // applyNativeTurnStates 用 Provider hook 的最新状态覆盖 rows 的轮次状态。
 // tmux 行和 Codex 写锁行本身没有轮次信息，统一在这里补，避免每个投影
 // 各自维护一份状态映射。
-func applyNativeTurnStates(aiHomeDir string, rows []persistent.SessionRow) {
-	states := readNativeStateSessions(aiHomeDir)
+func (inv *nativeInventory) applyNativeTurnStates(rows []persistent.SessionRow) {
+	states := inv.states
 	if len(states) == 0 {
 		return
 	}
@@ -557,7 +522,6 @@ func applyNativeTurnStates(aiHomeDir string, rows []persistent.SessionRow) {
 			latestByKey[key] = state
 		}
 	}
-	owners := sessionownership.LoadAll(aiHomeDir)
 	for index := range rows {
 		id := strings.TrimSpace(rows[index].NativeID)
 		if id == "" {
@@ -567,7 +531,7 @@ func applyNativeTurnStates(aiHomeDir string, rows []persistent.SessionRow) {
 			rows[index].TurnState = state.TurnState
 		}
 		if strings.TrimSpace(rows[index].AccountRef) == "" {
-			if ref := owners[strings.ToLower(strings.TrimSpace(rows[index].Provider))][id]; ref != "" {
+			if ref := inv.owners[strings.ToLower(strings.TrimSpace(rows[index].Provider))][id]; ref != "" {
 				rows[index].AccountRef = ref
 			}
 		}
@@ -579,23 +543,21 @@ const (
 	maxRecentNativeIdleRows = 12
 )
 
-// appendRecentNativeSessionRows 把最近 24 小时出现过、但当前没有进程的
-// Provider 原生会话补成空闲行。旧 tmux 会话在进程结束后会一直留在列表里
-// 直到回收；原生启动没有 pane，如果不补这一层，关掉终端后会话就从 ss 消失。
-//
-// 只补有 hook 运行记录（或已有活跃行）的 Provider，避免为了列历史去扫描
-// 所有 Provider 的会话库；结果再按最近活动截断，防止把几百条历史灌进选择器。
-// managedNativeIDs 返回 AIH 已知管理的原生 session id；用于区分
-// 最近历史里的 aih 会话和用户直接用 Codex 开的会话。
 func isManagedRecentNativeSession(providerID, id string, managed map[string]bool) bool {
 	providerID = strings.ToLower(strings.TrimSpace(providerID))
 	id = strings.TrimSpace(id)
 	return providerID != "" && id != "" && managed[providerID+"\x00"+id]
 }
 
+// managedNativeIDs is the standalone ownership lookup outside a full inventory.
 func managedNativeIDs(aiHomeDir string, rows []persistent.SessionRow) map[string]bool {
+	inv := nativeInventory{home: aiHomeDir, states: readNativeStateSessions(aiHomeDir), owners: sessionownership.LoadAll(aiHomeDir)}
+	return inv.managedIDs(rows)
+}
+
+func (inv *nativeInventory) managedIDs(rows []persistent.SessionRow) map[string]bool {
 	managed := make(map[string]bool)
-	for _, state := range readNativeStateSessions(aiHomeDir) {
+	for _, state := range inv.states {
 		managed[strings.ToLower(strings.TrimSpace(state.Provider))+"\x00"+strings.TrimSpace(state.ID)] = true
 	}
 	for _, row := range rows {
@@ -604,7 +566,7 @@ func managedNativeIDs(aiHomeDir string, rows []persistent.SessionRow) map[string
 			managed[providerID+"\x00"+id] = true
 		}
 	}
-	for _, entry := range persistent.ReadSessionCache(aiHomeDir, time.Now()) {
+	for _, entry := range persistent.ReadSessionCache(inv.home, time.Now()) {
 		if entry.Origin == "" || strings.EqualFold(entry.Origin, persistent.SessionOriginExternalCodex) {
 			continue
 		}
@@ -613,7 +575,7 @@ func managedNativeIDs(aiHomeDir string, rows []persistent.SessionRow) map[string
 			managed[providerID+"\x00"+id] = true
 		}
 	}
-	for providerID, owners := range sessionownership.LoadAll(aiHomeDir) {
+	for providerID, owners := range inv.owners {
 		for id := range owners {
 			managed[strings.ToLower(strings.TrimSpace(providerID))+"\x00"+strings.TrimSpace(id)] = true
 		}
@@ -621,24 +583,14 @@ func managedNativeIDs(aiHomeDir string, rows []persistent.SessionRow) map[string
 	return managed
 }
 
-func appendRecentNativeSessionRows(
-	ctx context.Context,
-	runtime commandRuntime,
-	rows *[]persistent.SessionRow,
-	allProjects bool,
-) {
-	if rows == nil || ctx == nil {
-		return
-	}
-	aiHomeDir, err := resolveAIHomeDir(runtime)
-	if err != nil || strings.TrimSpace(aiHomeDir) == "" {
-		return
-	}
-	hostHomeDir := strings.TrimSpace(readEnv(runtime.lookupEnv, "AIH_HOST_HOME"))
-	if hostHomeDir == "" {
-		hostHomeDir, _ = runtime.userHomeDir()
-	}
-	states := readNativeStateSessions(aiHomeDir)
+// appendRecentNativeSessionRows 把最近 24 小时出现过、但当前没有进程的
+// Provider 原生会话补成空闲行。旧 tmux 会话在进程结束后会一直留在列表里
+// 直到回收；原生启动没有 pane，如果不补这一层，关掉终端后会话就从 ss 消失。
+//
+// 只补有 hook 运行记录（或已有活跃行）的 Provider，避免为了列历史去扫描
+// 所有 Provider 的会话库；结果再按最近活动截断，防止把几百条历史灌进选择器。
+func (inv *nativeInventory) appendRecentNativeSessionRows(ctx context.Context, rows *[]persistent.SessionRow, allProjects bool) {
+	states := inv.states
 	cutoff := time.Now().Add(-recentNativeSessionTTL).UnixMilli()
 	providers := make(map[string]bool)
 	for _, row := range *rows {
@@ -656,13 +608,13 @@ func appendRecentNativeSessionRows(
 	}
 	cwd, _ := os.Getwd()
 	known := nativeRowIndex(*rows)
-	managed := managedNativeIDs(aiHomeDir, *rows)
+	managed := inv.managedIDs(*rows)
 	candidates := make([]persistent.SessionRow, 0, maxRecentNativeIdleRows)
 	for providerID := range providers {
 		if providerID == "" {
 			continue
 		}
-		index := nativeCandidatesForProvider(ctx, providerID, aiHomeDir, hostHomeDir)
+		index := inv.candidatesFor(ctx, providerID)
 		for projectPath, sessions := range index {
 			if !allProjects && !sessionproject.MatchesCwd(projectPath, cwd) {
 				continue
@@ -740,18 +692,15 @@ func isNativeTurnActive(turnState string) bool {
 	}
 }
 
-// nativeCandidatesForProvider 只读取会话元数据，用于补标题/补最近会话。
-// Codex 走 state DB，避免 rollout 全盘扫描（aih codex sessions --history 约 2s）。
-func nativeCandidatesForProvider(
-	ctx context.Context,
-	providerID, aiHomeDir, hostHomeDir string,
-) map[string][]resolvedCandidate {
+// candidatesFor indexes a provider's metadata once for titles, running rows
+// and recent history. Codex uses the same state DB rows as the lock projection.
+func (inv *nativeInventory) candidatesFor(ctx context.Context, providerID string) map[string][]resolvedCandidate {
+	if cached, ok := inv.candidates[providerID]; ok {
+		return cached
+	}
 	byPath := make(map[string][]resolvedCandidate)
 	if strings.EqualFold(providerID, "codex") {
-		if strings.TrimSpace(hostHomeDir) == "" {
-			return byPath
-		}
-		for _, session := range sessionread.ListCodexStateSessionsAcrossAccounts(ctx, aiHomeDir, hostHomeDir) {
+		for _, session := range inv.codex {
 			if session.Exec {
 				continue
 			}
@@ -766,13 +715,14 @@ func nativeCandidatesForProvider(
 			})
 		}
 	} else {
-		byPath = sessionCandidates(ctx, providerID, aiHomeDir, hostHomeDir)
+		byPath = sessionCandidates(ctx, providerID, inv.home, inv.hostHome)
 	}
 	for key := range byPath {
 		sort.SliceStable(byPath[key], func(left, right int) bool {
 			return byPath[key][left].UpdatedAtMS > byPath[key][right].UpdatedAtMS
 		})
 	}
+	inv.candidates[providerID] = byPath
 	return byPath
 }
 

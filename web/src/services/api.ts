@@ -2817,10 +2817,10 @@ export interface GlobalSessionRow {
 }
 
 export const globalSessionsAPI = {
-  list: async (): Promise<{ ok: boolean; sessions: GlobalSessionRow[] }> => {
-    const response = await api.get('/webui/global-sessions');
-    return response.data;
-  },
+  list: (signal?: AbortSignal) => readHostInventory<{ ok: boolean; sessions: GlobalSessionRow[] }>(
+    '/v0/webui/global-sessions', resolveActiveTransportTarget(), 30000,
+    { signal, onResponseError: checkWebUiAuthFailure }
+  ),
 };
 
 export const terminalAPI = {

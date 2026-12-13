@@ -8,6 +8,7 @@ import {
   ReloadOutlined,
 } from '@ant-design/icons';
 import ProviderIcon from '@/components/chat/ProviderIcon';
+import { useActiveDeviceScope } from '@/hooks/use-device-operation-scope';
 import {
   globalSessionsAPI,
   type GlobalSessionPreviewEntry,
@@ -129,23 +130,32 @@ function entryRoleClass(entry: GlobalSessionPreviewEntry): string {
   return 'is-assistant';
 }
 
-export default function SessionOffice({ defaultRoomKey, defaultSessionKey }: SessionOfficeProps) {
+export default function SessionOffice(props: SessionOfficeProps) {
+  const scope = useActiveDeviceScope();
+  return <DeviceSessionOffice key={scope} {...props} />;
+}
+
+function DeviceSessionOffice({ defaultRoomKey, defaultSessionKey }: SessionOfficeProps) {
   const [activeTab, setActiveTab] = useState<'sessions' | 'collaboration'>(
     defaultRoomKey ? 'collaboration' : 'sessions'
   );
-  const [rows, setRows] = useState<GlobalSessionRow[]>([]);
+  const [rows, setRows] = useState<GlobalSessionRow[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [providerFilter, setProviderFilter] = useState('all');
   const [copiedKey, setCopiedKey] = useState('');
-  const mountedRef = useRef(true);
+  const inFlight = useRef<AbortController | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (manual = false) => {
+    if (manual) setLoading(true);
+    if (inFlight.current) return;
+    const controller = new AbortController();
+    inFlight.current = controller;
     try {
-      const result = await globalSessionsAPI.list();
-      if (!mountedRef.current) return;
+      const result = await globalSessionsAPI.list(controller.signal);
+      if (controller.signal.aborted) return;
       if (!result?.ok || !Array.isArray(result.sessions)) {
         setError('会话清单暂不可用');
         return;
@@ -153,24 +163,27 @@ export default function SessionOffice({ defaultRoomKey, defaultSessionKey }: Ses
       setRows(result.sessions);
       setError('');
     } catch {
-      if (mountedRef.current) setError('会话清单读取失败');
+      if (!controller.signal.aborted) setError('会话清单读取失败');
     } finally {
-      if (mountedRef.current) setLoading(false);
+      if (inFlight.current === controller) {
+        inFlight.current = null;
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    mountedRef.current = true;
     void load();
     const timer = window.setInterval(() => { void load(); }, POLL_MS);
     return () => {
-      mountedRef.current = false;
+      inFlight.current?.abort();
+      inFlight.current = null;
       window.clearInterval(timer);
       if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
     };
   }, [load]);
 
-  const items = useMemo(() => rows.map(toItem), [rows]);
+  const items = useMemo(() => rows?.map(toItem) ?? [], [rows]);
 
   const providerOptions = useMemo(() => {
     const values = new Set<string>();
@@ -240,12 +253,12 @@ export default function SessionOffice({ defaultRoomKey, defaultSessionKey }: Ses
           <p>全部 `aih ss` 会话，按卡片实时展示运行状态与最新内容：原生会话为实时对话/工具流，tmux 会话为终端画面。</p>
         </div>
 
-        <div className="session-list-metrics" aria-label="会话统计">
+        {rows !== null && <div className="session-list-metrics" aria-label="会话统计">
           <span className="session-list-metric"><i className="status-dot status-dot--working" />运行中 {counts.working}</span>
           <span className="session-list-metric"><i className="status-dot status-dot--waiting" />等待输入 {counts.waiting}</span>
           <span className="session-list-metric"><i className="status-dot status-dot--idle" />空闲 {counts.idle}</span>
           <span className="session-list-metric"><i className="status-dot status-dot--ended" />已结束 {counts.ended}</span>
-        </div>
+        </div>}
 
         <div className="session-list-controls">
           <Segmented
@@ -272,7 +285,7 @@ export default function SessionOffice({ defaultRoomKey, defaultSessionKey }: Ses
                 onChange={setProviderFilter}
                 options={providerOptions}
               />
-              <Button icon={<ReloadOutlined />} loading={loading} onClick={() => { setLoading(true); void load(); }}>
+              <Button icon={<ReloadOutlined />} loading={loading} onClick={() => { void load(true); }}>
                 刷新
               </Button>
             </>
@@ -284,11 +297,11 @@ export default function SessionOffice({ defaultRoomKey, defaultSessionKey }: Ses
         <CollaborationTopologySection defaultRoomId={defaultRoomKey} />
       ) : (
         <>
-          {error ? <div className="session-list-inline-error">{error}</div> : null}
+          {error ? <div className="session-list-inline-error" role="status">{error}{rows !== null ? '，显示上次结果' : ''}</div> : null}
 
           <section className="session-card-grid" aria-label="会话卡片">
-        {loading && items.length === 0 ? (
-          <div className="session-list-empty">正在读取 aih ss 会话…</div>
+        {rows === null ? (
+          loading ? <div className="session-list-empty">正在读取 aih ss 会话…</div> : null
         ) : filtered.length === 0 ? (
           <div className="session-list-empty">
             {focusSessionKey || query ? '没有匹配当前筛选的会话' : '当前没有 aih ss 会话'}

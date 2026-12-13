@@ -43,11 +43,14 @@ export async function requestPluginControlJson<T = any>(
   return payload as T;
 }
 
+type ResponseErrorHandler = (status: number, data: unknown, serverId: string) => void;
+
 async function fetchControlJson(
   path: string,
   init: RequestInit = {},
   target: WebUiTransportTarget = resolveActiveTransportTarget(),
-  allowOperationFailure = false
+  allowOperationFailure = false,
+  onResponseError?: ResponseErrorHandler
 ) {
   const checkTarget = () => {
     if (!isPluginTargetCurrent(target)) throw new Error('操作设备已切换，请在当前设备重新操作');
@@ -58,6 +61,7 @@ async function fetchControlJson(
   init.signal?.throwIfAborted();
   checkTarget();
   if (!response.ok || (!allowOperationFailure && payload?.ok === false)) {
+    if (!response.ok) onResponseError?.(response.status, payload, target.isRemote ? target.serverId : '');
     const detail = typeof payload?.error === 'string' ? payload.error : payload?.error?.message;
     throw new Error(payload?.message || detail || `请求失败（HTTP ${response.status}）`);
   }
@@ -71,7 +75,7 @@ export async function readHostInventory<T = any>(
   path: string,
   target: WebUiTransportTarget = resolveActiveTransportTarget(),
   timeoutMs = 30000,
-  init: RequestInit = {}
+  { onResponseError, ...init }: RequestInit & { onResponseError?: ResponseErrorHandler } = {}
 ): Promise<T> {
   const deadline = operationDeadline(timeoutMs, init.signal);
   const url = new URL(path, window.location.origin);
@@ -84,7 +88,7 @@ export async function readHostInventory<T = any>(
       // An older server may not implement async reads. Only apply the
       // shorter per-poll timeout once the server acknowledges discovery.
       signal: attempt ? AbortSignal.any([deadline, AbortSignal.timeout(5000)]) : deadline
-    }, target);
+    }, target, false, onResponseError);
     if (status === 200 && payload.pending !== true) return payload as T;
     if (status !== 202 || payload.kind !== 'host_discovery' || payload.pending !== true) {
       throw new Error('主机探测响应状态无效');

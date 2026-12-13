@@ -5,13 +5,15 @@ package webuinativeapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/transport/http/readview"
 )
 
 const (
@@ -37,10 +39,7 @@ type Handler struct {
 	aiHomeDir   string
 	hostHomeDir string
 
-	globalMu   sync.Mutex
-	globalBody []byte
-	globalAt   time.Time
-	globalErr  error
+	globalSessions readview.View[[]byte]
 }
 
 // NewHandler creates the handler. Missing authorizer fails closed.
@@ -82,24 +81,40 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 	writeJSON(response, http.StatusNotFound, map[string]any{"ok": false, "error": "not_found"})
 }
 
-// serveGlobalSessions runs the read-only `aih ss --list --all --json` CLI. The
-// result is cached briefly because collecting tmux/process rows is expensive.
+var errCLIMissing = errors.New("global_sessions_cli_missing")
+
+// Both WebUI routes join the same bounded CLI read. A polling client may leave
+// before it completes; neither the scan nor a slow response holds a reader lock.
 func (h *Handler) serveGlobalSessions(response http.ResponseWriter, request *http.Request) {
-	h.globalMu.Lock()
-	defer h.globalMu.Unlock()
-	if len(h.globalBody) > 0 && time.Since(h.globalAt) < 4*time.Second {
-		response.Header().Set("Content-Type", "application/json; charset=utf-8")
-		response.WriteHeader(http.StatusOK)
-		_, _ = response.Write(h.globalBody)
+	response.Header().Set("Cache-Control", "no-store")
+	ctx, cancel := readview.WaitBudget(request)
+	defer cancel()
+	body, err := h.globalSessions.Get(ctx, 4*time.Second, 20*time.Second, h.loadGlobalSessions)
+	if request.Context().Err() != nil {
 		return
 	}
+	if ctx.Err() != nil {
+		readview.Pending(response)
+		return
+	}
+	if err != nil {
+		code := "global_sessions_unavailable"
+		if errors.Is(err, errCLIMissing) {
+			code = errCLIMissing.Error()
+		}
+		writeJSON(response, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": code})
+		return
+	}
+	response.Header().Set("Content-Type", "application/json; charset=utf-8")
+	response.WriteHeader(http.StatusOK)
+	_, _ = response.Write(body)
+}
+
+func (h *Handler) loadGlobalSessions(ctx context.Context) ([]byte, error) {
 	cli := resolveCLIPath()
 	if cli == "" {
-		writeJSON(response, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "global_sessions_cli_missing"})
-		return
+		return nil, errCLIMissing
 	}
-	ctx, cancel := context.WithTimeout(request.Context(), 20*time.Second)
-	defer cancel()
 	cmd := exec.CommandContext(ctx, cli, "ss", "--list", "--all", "--json", "--preview")
 	cmd.Env = append(os.Environ(), "AIH_HOME_DIR="+h.aiHomeDir)
 	if h.hostHomeDir != "" {
@@ -107,16 +122,16 @@ func (h *Handler) serveGlobalSessions(response http.ResponseWriter, request *htt
 	}
 	body, err := cmd.Output()
 	if err != nil {
-		h.globalErr = err
-		writeJSON(response, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "global_sessions_unavailable"})
-		return
+		return nil, err
 	}
-	h.globalBody = body
-	h.globalAt = time.Now()
-	h.globalErr = nil
-	response.Header().Set("Content-Type", "application/json; charset=utf-8")
-	response.WriteHeader(http.StatusOK)
-	_, _ = response.Write(body)
+	var result struct {
+		OK       bool       `json:"ok"`
+		Sessions []struct{} `json:"sessions"`
+	}
+	if json.Unmarshal(body, &result) != nil || !result.OK || result.Sessions == nil {
+		return nil, errors.New("invalid session inventory")
+	}
+	return body, nil
 }
 
 // resolveCLIPath locates the Go CLI next to the running server binary.

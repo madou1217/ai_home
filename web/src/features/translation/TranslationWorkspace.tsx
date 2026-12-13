@@ -65,7 +65,7 @@ import {
 import { formatTranslationHistoryTime } from './translation-history';
 import styles from './translation.module.css';
 import SystemTranslationControl from './SystemTranslationControl';
-import TranslationProviderSettings, { type TranslationProviderFeedback } from './TranslationProviderSettings';
+import TranslationProviderSettings, { providerDraftKey, type TranslationProviderFeedback } from './TranslationProviderSettings';
 import TranslationCacheSettings from './TranslationCacheSettings';
 
 function openLingua(section = '') {
@@ -402,11 +402,12 @@ export default function TranslationWorkspace() {
     window.addEventListener(ACTIVE_CONTROL_PLANE_CHANGED_EVENT, refresh);
     return () => window.removeEventListener(ACTIVE_CONTROL_PLANE_CHANGED_EVENT, refresh);
   }, [reloadProviders]);
-  const saveProvider = useCallback((provider: string, config: Record<string, string>) => {
+  const saveProvider = useCallback((option: TranslationProviderOption, config: Record<string, string>) => {
+    const provider = providerDraftKey(option);
     const seq=++providerSequence.current;
     setSavingProvider(provider);
     setProviderError('');
-    void translationAPI.saveProvider(provider, config).then((catalog) => {
+    void translationAPI.saveProvider(option.id, config, option.metadata.pluginId).then((catalog) => {
       if(seq!==providerSequence.current)return;
       setProviders(catalog);
       setProviderDrafts((current) => ({ ...current, [provider]: {} }));

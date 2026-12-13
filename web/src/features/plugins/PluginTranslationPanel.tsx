@@ -3,7 +3,7 @@ import { Empty, Input, Select, Space, Spin, Typography } from 'antd';
 import { PlayCircleOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
-import TranslationProviderSettings from '@/features/translation/TranslationProviderSettings';
+import TranslationProviderSettings, { providerDraftKey } from '@/features/translation/TranslationProviderSettings';
 import { translationAPI } from '@/services/api';
 import type { TranslationLanguage, TranslationProviderOption } from '@/types';
 import { toolkitRequestError } from '@/components/toolkit/request-error';
@@ -42,12 +42,13 @@ export default function PluginTranslationPanel({ pluginId }: { pluginId: string 
 
   useEffect(() => { void load(); return () => { request.current++; controller.current?.abort(); }; }, [load]);
 
-  const save = async (provider: string, config: Record<string, string>) => {
+  const save = async (option: TranslationProviderOption, config: Record<string, string>) => {
+    const provider = providerDraftKey(option);
     setSaving(provider);
     setError('');
     setFeedback('');
     try {
-      setProviders(selectProviders(await translationAPI.saveProvider(provider, config)));
+      setProviders(selectProviders(await translationAPI.saveProvider(option.id, config, option.metadata.pluginId)));
       setDrafts(current => ({ ...current, [provider]: {} }));
       setFeedback('配置已保存，可在下方发送翻译验证实际结果。');
     } catch (reason) {

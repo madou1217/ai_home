@@ -17,7 +17,20 @@ import (
 
 const TranslationProviderCapability = "translation.provider"
 
-// AcquireTranslationProviders binds discovery and execution to the same live generation.
+// TranslationProviderCatalog only leases already published bindings. It never
+// calls prepare, restarts process plugins or starts a JS host during a read.
+func (s *Service) TranslationProviderCatalog() translation.PluginSnapshot {
+	if s == nil || s.runtime == nil {
+		return translation.PluginSnapshot{}
+	}
+	snapshot := s.activeTranslationProviders()
+	if s.bundledTranslation {
+		snapshot.BundlesOnDemand = s.runtime.canLoadTranslationBundles()
+	}
+	return snapshot
+}
+
+// AcquireTranslationProviders activates release plugins for actual execution.
 func (s *Service) AcquireTranslationProviders(ctx context.Context) translation.PluginSnapshot {
 	if s == nil || s.runtime == nil {
 		return translation.PluginSnapshot{}
@@ -25,13 +38,23 @@ func (s *Service) AcquireTranslationProviders(ctx context.Context) translation.P
 	if s.bundledTranslation {
 		_ = s.runtime.ensureTranslationBundles(ctx)
 	}
+	return s.activeTranslationProviders()
+}
+
+func (s *Service) activeTranslationProviders() translation.PluginSnapshot {
 	lease := s.runtime.Acquire()
 	if lease == nil {
 		return translation.PluginSnapshot{}
 	}
+	s.runtime.mu.Lock()
+	host := s.runtime.host
+	s.runtime.mu.Unlock()
 	snapshot := translation.PluginSnapshot{Providers: map[string]translation.PluginProvider{}, Revision: fmt.Sprint(lease.Generation), Release: lease.Release}
 	for _, binding := range lease.Snapshot.TranslationBindings {
 		d, id, revision := binding.Descriptor, binding.ContributionID, binding.Revision
+		if !translationBindingLive(host, lease.Generation, id, lease.Snapshot.ProcessContributions[id]) {
+			continue
+		}
 		snapshot.Providers[d.ID] = translation.PluginProvider{Descriptor: d, Revision: revision, Execute: func(ctx context.Context, in translation.ExecuteRouteInput, cfg map[string]string, emit func(translation.StreamEvent)) translation.RunResult {
 			if ctx.Err() != nil {
 				return translationPluginFailure("translation_aborted", false)

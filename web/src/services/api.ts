@@ -2651,8 +2651,8 @@ export const translationAPI = {
     const response = await api.get<{ providers: import('@/types').TranslationProviderOption[] }>('/webui/translation/providers');
     return response.data.providers;
   },
-  saveProvider: async (provider: string, config: Record<string, string>): Promise<import('@/types').TranslationProviderOption[]> => {
-    const response = await api.post<{ providers: import('@/types').TranslationProviderOption[] }>('/webui/translation/providers', { provider, config });
+  saveProvider: async (provider: string, config: Record<string, string>, pluginId?: string): Promise<import('@/types').TranslationProviderOption[]> => {
+    const response = await api.post<{ providers: import('@/types').TranslationProviderOption[] }>('/webui/translation/providers', { provider, config, pluginId });
     return response.data.providers;
   },
   getSystemStatus: async () => {

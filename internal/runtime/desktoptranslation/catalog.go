@@ -225,7 +225,7 @@ func (s *Service) GetStatus(ctx context.Context) map[string]any {
 	status["serverTargets"] = append([]translation.SystemServerTarget(nil), s.targets...)
 	targetConfigured := s.target.Origin != ""
 	s.mu.Unlock()
-	plugins := s.executor.acquirePlugins(ctx)
+	plugins := translation.ReadPluginCatalog(s.executor.Plugins)
 	defer plugins.Close()
 	providers, err := plugins.Statuses(ctx, s.options.DatabasePath)
 	if err != nil {

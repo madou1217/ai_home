@@ -57,6 +57,15 @@ uninstall. A missing host yields an unavailable provider, never an old direct
 HTTP adapter fallback. The static release catalog is used for configuration UI
 even before the host is ready, not as an executable adapter registry.
 
+Provider settings reads, saves and desktop status reads do not publish a plugin
+generation. `executable` describes a live binding (or the Go gateway). An unloaded
+release plugin can report `onDemand: true` when its runtime and host entry are
+present. This is not proof of execution or connectivity. A translation request
+still requires successful plugin admission and a lease on the validated binding.
+New clients scope drafts to the provider and `metadata.pluginId`, and send that
+owner as `pluginId` when saving. A changed owner returns HTTP 409 without saving.
+Requests without this field remain compatible with older clients.
+
 Cache entries bind effective prompt, authorization scope, ordered route chain,
 provider configuration snapshot and package content revision. Cache entries
 remain valid across a host/server restart with the same bytes/configuration. Release-owned providers share equivalent interactive operations; independently installed providers are scoped to the declared operation, since a plugin may interpret page, replace and selection differently. This intentionally invalidates old independently installed provider cache keys.

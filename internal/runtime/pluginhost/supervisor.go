@@ -161,10 +161,12 @@ type Supervisor struct {
 	dialTimeout     time.Duration
 	shutdownTimeout time.Duration
 
-	mu         sync.Mutex
-	cmd        *exec.Cmd
-	stdin      io.WriteCloser
-	client     *adapterplugins.Client
+	mu     sync.Mutex
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	client *adapterplugins.Client
+	// Published generations belong to this exact RPC connection, not the socket path.
+	published  map[int64]bool
 	exitCh     chan struct{}
 	pid        int
 	stopping   bool
@@ -575,6 +577,7 @@ func (s *Supervisor) launch(ctx context.Context) error {
 		return pluginerr.New(CodeHostExited, "宿主在握手完成前停止")
 	}
 	s.client = cli
+	s.published = make(map[int64]bool)
 	s.mu.Unlock()
 	return nil
 }
@@ -668,6 +671,14 @@ func (s *Supervisor) Activate(ctx context.Context, generation int64, retainPrevi
 	if err := json.Unmarshal(res.Value, &out); err != nil {
 		return HostActivateResult{}, fmt.Errorf("解析宿主 activate 结果失败: %w", err)
 	}
+	s.mu.Lock()
+	if s.client == cli && out.State == "active" && out.Generation == generation {
+		if !retainPrevious {
+			delete(s.published, out.Previous)
+		}
+		s.published[generation] = true
+	}
+	s.mu.Unlock()
 	return out, nil
 }
 
@@ -740,6 +751,11 @@ func (s *Supervisor) Dispose(ctx context.Context, generation int64) (HostDispose
 	if err != nil {
 		return HostDisposeResult{Generation: generation, State: "disposed"}, nil
 	}
+	s.mu.Lock()
+	if s.client == cli {
+		delete(s.published, generation)
+	}
+	s.mu.Unlock()
 	res, err := cli.Call(ctx, "dispose", map[string]any{
 		"generation": generation,
 	}, nil)
@@ -787,6 +803,17 @@ func (s *Supervisor) ensureClient(ctx context.Context) (*adapterplugins.Client, 
 		return nil, startErr
 	}
 	return s.requireClient()
+}
+
+// publishedClient never launches a new host: a replacement cannot serve a lease
+// issued by its predecessor, even if the old generation is still draining.
+func (s *Supervisor) publishedClient(generation int64) *adapterplugins.Client {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.client == nil || s.client.Closed() || !s.published[generation] {
+		return nil
+	}
+	return s.client
 }
 
 func (s *Supervisor) requireClient() (*adapterplugins.Client, error) {

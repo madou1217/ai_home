@@ -87,6 +87,7 @@ type ProviderStatusView struct {
 	ClientFreeAdapter string               `json:"clientFreeAdapter"`
 	Metadata          map[string]string    `json:"metadata"`
 	Executable        bool                 `json:"executable"`
+	OnDemand          bool                 `json:"onDemand,omitempty"`
 	Configured        bool                 `json:"configured"`
 	MissingFields     []string             `json:"missingFields"`
 	SecretConfigured  map[string]bool      `json:"secretConfigured"`
@@ -155,6 +156,11 @@ func releaseProviderDescriptors() []ProviderDescriptor {
 		if err != nil || json.Unmarshal(raw, &d) != nil || d.ID != id || !ValidatePluginDescriptor(d) {
 			panic("invalid release translation descriptor: " + id)
 		}
+		if d.Metadata == nil {
+			d.Metadata = map[string]string{}
+		}
+		d.Metadata["pluginId"] = translationbundles.OwnerPrefix + id
+		d.Metadata["bundled"] = "true"
 		descriptors = append(descriptors, d)
 	}
 	return descriptors

@@ -20,8 +20,12 @@ interface Props {
   feedbackByProvider?: Record<string, TranslationProviderFeedback>;
   onChange: (provider: string, field: string, value: string) => void;
   onReset?: (provider: string) => void;
-  onSave: (provider: string, config: Record<string, string>) => void;
+  onSave: (provider: TranslationProviderOption, config: Record<string, string>) => void;
   onReload: () => void;
+}
+
+export function providerDraftKey(provider: TranslationProviderOption) {
+  return JSON.stringify([provider.id, provider.metadata.pluginId ?? '']);
 }
 
 function resolveProviderConfigTag(provider: TranslationProviderOption): {
@@ -67,7 +71,7 @@ interface ProviderPanelProps {
   feedback?: TranslationProviderFeedback;
   onChange: (provider: string, field: string, value: string) => void;
   onReset?: (provider: string) => void;
-  onSave: (provider: string, config: Record<string, string>) => void;
+  onSave: Props['onSave'];
 }
 
 function ProviderConfigPanel({
@@ -87,7 +91,8 @@ function ProviderConfigPanel({
   );
   const patch = buildProviderPatch(provider, draft);
   const isDirty = Object.keys(patch).length > 0;
-  const isSaving = saving === provider.id;
+  const draftKey = providerDraftKey(provider);
+  const isSaving = saving === draftKey;
   const secretFieldsConfigured = fields.filter(
     ([name, field]) => field.secret && provider.secretConfigured[name],
   );
@@ -104,8 +109,8 @@ function ProviderConfigPanel({
           dirty={isDirty}
           saving={isSaving}
           disabled={Boolean(saving) && !isSaving}
-          onSave={() => onSave(provider.id, patch)}
-          onReset={onReset ? () => onReset(provider.id) : undefined}
+          onSave={() => onSave(provider, patch)}
+          onReset={onReset ? () => onReset(draftKey) : undefined}
           saveLabel="保存配置"
           cleanSaveLabel="已保存"
           resetLabel="放弃修改"
@@ -121,7 +126,7 @@ function ProviderConfigPanel({
                   key={name}
                   appVariant="quiet"
                   disabled={Boolean(saving)}
-                  onClick={() => onSave(provider.id, { [name]: '' })}
+                  onClick={() => onSave(provider, { [name]: '' })}
                 >
                   清除{field.label}
                 </AppButton>
@@ -138,7 +143,9 @@ function ProviderConfigPanel({
             未设定必填项：{missingFields.join('、')}
           </span>
         ) : null}
-        {!provider.executable ? (
+        {provider.onDemand ? (
+          <span className={styles.savedHint} role="status">首次翻译时加载插件</span>
+        ) : !provider.executable ? (
           <span className={styles.providerMissingFields} role="status">
             当前环境无法执行此引擎
           </span>
@@ -180,7 +187,7 @@ function ProviderConfigPanel({
                   autoComplete="new-password"
                   value={draft[name] || ''}
                   placeholder={provider.secretConfigured[name] ? '输入新密钥以替换' : '请输入密钥'}
-                  onChange={(event) => onChange(provider.id, name, event.target.value)}
+                  onChange={(event) => onChange(draftKey, name, event.target.value)}
                 />
               ) : (
                 <Input
@@ -188,7 +195,7 @@ function ProviderConfigPanel({
                   size="small"
                   value={draft[name] ?? provider.values[name] ?? ''}
                   placeholder={field.placeholder || field.defaultValue}
-                  onChange={(event) => onChange(provider.id, name, event.target.value)}
+                  onChange={(event) => onChange(draftKey, name, event.target.value)}
                 />
               )}
             />
@@ -243,9 +250,9 @@ export default function TranslationProviderSettings({
               children: (
                 <ProviderConfigPanel
                   provider={provider}
-                  draft={drafts[provider.id] || {}}
+                  draft={drafts[providerDraftKey(provider)] || {}}
                   saving={saving}
-                  feedback={feedbackByProvider?.[provider.id]}
+                  feedback={feedbackByProvider?.[providerDraftKey(provider)]}
                   onChange={onChange}
                   onReset={onReset}
                   onSave={onSave}
@@ -260,9 +267,9 @@ export default function TranslationProviderSettings({
             <ProviderConfigPanel
               key={provider.id}
               provider={provider}
-              draft={drafts[provider.id] || {}}
+              draft={drafts[providerDraftKey(provider)] || {}}
               saving={saving}
-              feedback={feedbackByProvider?.[provider.id]}
+              feedback={feedbackByProvider?.[providerDraftKey(provider)]}
               onChange={onChange}
               onReset={onReset}
               onSave={onSave}

@@ -7,13 +7,32 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
 	translationbundles "github.com/madou1217/ai_home/plugins"
 )
 
-const bundledTranslationPrefix = "aih.bundled.translation."
+const bundledTranslationPrefix = translationbundles.OwnerPrefix
+
+// Check the same launch inputs as Supervisor without spawning even a version
+// probe. This says only that lazy activation can be attempted, not that the
+// provider is executable or that its upstream is reachable.
+func (r *Runtime) canLoadTranslationBundles() bool {
+	r.mu.Lock()
+	ready := !r.stopped && (r.state == StateIdle || r.state == StateActive)
+	r.mu.Unlock()
+	if !ready {
+		return false
+	}
+	if _, err := exec.LookPath(firstNonEmpty(strings.TrimSpace(r.options.NodePath), "node")); err != nil {
+		return false
+	}
+	entry, _ := resolveHostScripts(r.options.RepoRoot, r.options.EntryPath, r.options.HooksPath)
+	info, err := os.Stat(entry)
+	return err == nil && info.Mode().IsRegular()
+}
 
 // The first-party source comes from the compiled release, not from an installed
 // plugin claiming a familiar name. Only these specs may use existing credentials.
@@ -150,13 +169,14 @@ func (r *Runtime) ensureTranslationBundles(ctx context.Context) (resultErr error
 
 func (r *Runtime) hasActiveTranslationBundles() bool {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.stopped || r.activeSnapshot.Generation == 0 {
+	snapshot, host, stopped := r.activeSnapshot, r.host, r.stopped
+	r.mu.Unlock()
+	if stopped || snapshot.Generation == 0 {
 		return false
 	}
-	for _, owner := range r.activeSnapshot.TranslationOwners {
+	for id, owner := range snapshot.TranslationOwners {
 		if owner.BundledProvider != "" {
-			return true
+			return translationBindingLive(host, snapshot.Generation, id, snapshot.ProcessContributions[id])
 		}
 	}
 	return false

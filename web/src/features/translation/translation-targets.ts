@@ -13,6 +13,7 @@ export interface TranslationTargetStatus {
 
 export interface TranslationProviderStatusInput {
   executable: boolean;
+  onDemand?: boolean;
   configured: boolean;
 }
 
@@ -27,7 +28,7 @@ export function getTranslationTargetStatus(target: TranslationTargetStatusInput)
 }
 
 export function getTranslationProviderStatus(provider: TranslationProviderStatusInput): TranslationProviderStatus {
-  return getTranslationTargetStatus({ available: provider.executable, configured: provider.configured });
+  return getTranslationTargetStatus({ available: provider.executable || provider.onDemand === true, configured: provider.configured });
 }
 
 /**

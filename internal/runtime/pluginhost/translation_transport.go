@@ -43,26 +43,45 @@ func (r *Runtime) invokeTranslation(ctx context.Context, generation int64, id st
 	return host.Invoke(ctx, generation, id, value, timeout)
 }
 
-func (h *HybridHost) invokeTranslation(ctx context.Context, generation int64, id string, value map[string]any, timeout time.Duration, onCall appplugins.ReverseCall, isProcess bool) (json.RawMessage, error) {
-	if isProcess {
-		// Route using the leased generation, not the most recently prepared one.
-		h.process.mu.Lock()
-		var selected *processPlugin
-		for proc := range h.process.all {
-			if proc.generation != generation {
-				continue
-			}
-			for _, c := range mapSlice(proc.spec.Manifest, "contributes") {
-				if stringField(c, "id") == id {
-					selected = proc
-					break
+func translationBindingLive(host HostClient, generation int64, id string, process bool) bool {
+	if hybrid, ok := host.(*HybridHost); ok {
+		if process {
+			return hybrid.translationProcess(generation, id) != nil
+		}
+		host = hybrid.node
+	}
+	if node, ok := host.(*Supervisor); ok {
+		return node.publishedClient(generation) != nil
+	}
+	return host != nil && host.Running()
+}
+
+// Discovery and execution must see the process belonging to the leased
+// generation, not the most recently prepared one or a closed transport.
+func (h *HybridHost) translationProcess(generation int64, id string) *processPlugin {
+	h.process.mu.Lock()
+	defer h.process.mu.Unlock()
+	for proc := range h.process.all {
+		if proc.generation != generation {
+			continue
+		}
+		for _, c := range mapSlice(proc.spec.Manifest, "contributes") {
+			if stringField(c, "id") == id {
+				proc.stateMu.Lock()
+				defer proc.stateMu.Unlock()
+				if !proc.closed {
+					return proc
 				}
-			}
-			if selected != nil {
-				break
+				return nil
 			}
 		}
-		h.process.mu.Unlock()
+	}
+	return nil
+}
+
+func (h *HybridHost) invokeTranslation(ctx context.Context, generation int64, id string, value map[string]any, timeout time.Duration, onCall appplugins.ReverseCall, isProcess bool) (json.RawMessage, error) {
+	if isProcess {
+		selected := h.translationProcess(generation, id)
 		if selected == nil {
 			return nil, pluginerr.New(CodeRuntimeUnavailable, "翻译插件代次未就绪")
 		}
@@ -75,9 +94,9 @@ func (h *HybridHost) invokeTranslation(ctx context.Context, generation int64, id
 }
 
 func (s *Supervisor) invokeTranslation(ctx context.Context, generation int64, id string, value map[string]any, timeout time.Duration, onCall appplugins.ReverseCall, _ bool) (json.RawMessage, error) {
-	cli, err := s.ensureClient(ctx)
-	if err != nil {
-		return nil, err
+	cli := s.publishedClient(generation)
+	if cli == nil {
+		return nil, pluginerr.New(CodeRuntimeUnavailable, "翻译插件代次未就绪")
 	}
 	payload, err := json.Marshal(value)
 	if err != nil {

@@ -4564,6 +4564,7 @@ export interface TranslationProviderOption {
   };
   metadata: { access?: string; accessLabel?: string; accessDescription?: string; transport?: string; pluginId?: string; bundled?: string };
   executable: boolean;
+  onDemand?: boolean;
   configured: boolean;
   missingFields: string[];
   secretConfigured: Record<string, boolean>;

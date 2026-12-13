@@ -18,10 +18,21 @@ type PluginSnapshot struct {
 	Providers map[string]PluginProvider
 	Revision  string
 	Release   func()
+	// BundlesOnDemand is a discovery hint, never an execution binding.
+	BundlesOnDemand bool
 }
 
 type PluginSource interface {
 	AcquireTranslationProviders(context.Context) PluginSnapshot
+}
+
+// ReadPluginCatalog must not activate a generation just to render settings.
+// Sources without a read-only view still expose the built-in configuration schemas.
+func ReadPluginCatalog(source PluginSource) PluginSnapshot {
+	if catalog, ok := source.(interface{ TranslationProviderCatalog() PluginSnapshot }); ok {
+		return catalog.TranslationProviderCatalog()
+	}
+	return PluginSnapshot{}
 }
 
 func (s PluginSnapshot) Find(id string) (ProviderDescriptor, bool) {
@@ -61,6 +72,7 @@ func (s PluginSnapshot) Statuses(ctx context.Context, path string) ([]ProviderSt
 	for i := range views {
 		if views[i].ID != "aih-gateway" {
 			_, views[i].Executable = s.Providers[views[i].ID]
+			views[i].OnDemand = !views[i].Executable && s.BundlesOnDemand && views[i].Metadata["bundled"] == "true"
 		}
 	}
 	return views, nil

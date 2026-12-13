@@ -10,8 +10,8 @@
 //	GET     /v1/management/webui/translation/models
 //	POST    /v1/management/webui/translation/stream
 //
-// 所有业务逻辑、SQLite 持久化、模型目录筛选、语种判定、HTTP 直连适配器与对冲网关流式执行
-// 全部由 internal/runtime/translation 承担；Node 侧仅保留薄代理。
+// Go 直接承接 HTTP 与 SSE。读取配置和状态不启动插件宿主；实际请求选择直连引擎时，
+// 由已验证的翻译插件执行，网关路由仍由 Go 执行。
 package webuitranslationapi
 
 import (
@@ -212,7 +212,7 @@ func (h *Handler) pluginSnapshot(r *http.Request) translation.PluginSnapshot {
 }
 
 func (h *Handler) handleGetProviders(w http.ResponseWriter, r *http.Request) {
-	plugins := h.pluginSnapshot(r)
+	plugins := translation.ReadPluginCatalog(h.plugins)
 	defer plugins.Close()
 	providers, err := plugins.Statuses(r.Context(), h.databasePath)
 	if err != nil {
@@ -230,13 +230,21 @@ func (h *Handler) handlePostProviders(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	plugins := h.pluginSnapshot(r)
+	plugins := translation.ReadPluginCatalog(h.plugins)
 	defer plugins.Close()
 	providerID, _ := body["provider"].(string)
 	descriptor, found := plugins.Find(providerID)
 	if !found {
 		writeTranslationError(w, r, http.StatusBadRequest, "translation_provider_unsupported", "请选择支持的翻译引擎", nil)
 		return
+	}
+	// A newer generation may bind an independent provider ID to a different
+	// plugin. Never apply an owner-bound form to its replacement.
+	if rawOwner, supplied := body["pluginId"]; supplied {
+		if owner, ok := rawOwner.(string); !ok || owner != descriptor.Metadata["pluginId"] {
+			writeTranslationError(w, r, http.StatusConflict, "translation_provider_changed", "翻译插件已变更，请重新读取配置", nil)
+			return
+		}
 	}
 	var cfgPatch map[string]any
 	if rawCfg, exists := body["config"]; exists {

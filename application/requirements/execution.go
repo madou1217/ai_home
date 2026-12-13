@@ -17,21 +17,45 @@ func (service *Service) lockExecution(id string) func() {
 }
 
 func (service *Service) Dispatch(ctx context.Context, dispatcher Dispatcher, id, workspacePath, workspaceLabel, workspaceKind string) (Requirement, error) {
+	return service.dispatch(ctx, dispatcher, id, workspacePath, workspaceLabel, workspaceKind, nil)
+}
+
+// DispatchScheduled distinguishes a scheduler scan from an explicit operator
+// action. Never turn an old scan into a claim on a different revision.
+func (service *Service) DispatchScheduled(ctx context.Context, dispatcher Dispatcher, scanned Requirement) (Requirement, error) {
+	return service.dispatch(ctx, dispatcher, scanned.ID, scanned.WorkspacePath, scanned.WorkspaceLabel, scanned.WorkspaceKind, &scanned)
+}
+
+// Compare the persisted dispatch identity, not transient board projections.
+// A workflow can be attached to a ready card without changing its revision.
+func sameDispatchSnapshot(a, b Requirement) bool {
+	return a.ID == b.ID && a.Status == b.Status && a.UpdatedAt == b.UpdatedAt &&
+		a.ExecutionRevision == b.ExecutionRevision && a.ActiveStageRunID == b.ActiveStageRunID &&
+		a.SessionID == b.SessionID && a.TurnID == b.TurnID &&
+		a.WorkspacePath == b.WorkspacePath && a.WorkspaceKind == b.WorkspaceKind &&
+		(a.Workflow == b.Workflow || a.Workflow != nil && b.Workflow != nil && *a.Workflow == *b.Workflow)
+}
+
+func (service *Service) dispatch(ctx context.Context, dispatcher Dispatcher, id, workspacePath, workspaceLabel, workspaceKind string, scanned *Requirement) (Requirement, error) {
 	unlock := service.lockExecution(id)
 	defer unlock()
 	item, err := service.store.GetRequirement(ctx, id)
 	if err != nil {
 		return Requirement{}, err
 	}
-	if item.Workflow != nil {
-		return service.startNextStage(ctx, item, workspacePath, workspaceKind)
+	if scanned != nil && (item.Status != StatusReady || !sameDispatchSnapshot(item, *scanned)) {
+		return Requirement{}, fmt.Errorf("%w: 调度扫描后需求已变化", ErrConflict)
 	}
-	return service.startExecution(ctx, dispatcher, id, workspacePath, workspaceLabel, workspaceKind, false)
+	if item.Workflow != nil {
+		return service.startNextStage(ctx, item, workspacePath, workspaceKind, scanned != nil)
+	}
+	return service.startExecution(ctx, dispatcher, item, workspacePath, workspaceLabel, workspaceKind, false, scanned != nil)
 }
 
 // startExecution claims capacity under the same lock as all progress/state writes.
 // The provider call runs outside the lock so synchronous runtime events can persist.
-func (service *Service) startExecution(ctx context.Context, dispatcher Dispatcher, id, workspacePath, workspaceLabel, workspaceKind string, resume bool) (Requirement, error) {
+func (service *Service) startExecution(ctx context.Context, dispatcher Dispatcher, expected Requirement, workspacePath, workspaceLabel, workspaceKind string, resume, scheduled bool) (Requirement, error) {
+	id := expected.ID
 	if dispatcher == nil {
 		return Requirement{}, fmt.Errorf("%w: 执行器未配置", ErrUnavailable)
 	}
@@ -39,7 +63,7 @@ func (service *Service) startExecution(ctx context.Context, dispatcher Dispatche
 	if err != nil {
 		return Requirement{}, err
 	}
-	checked, err := service.verifyWorkspaceBeforeStart(ctx, id, path, workspaceKind, resume)
+	checked, err := service.verifyWorkspaceBeforeStart(ctx, expected, path, workspaceKind, resume)
 	if err != nil {
 		return Requirement{}, err
 	}
@@ -53,7 +77,7 @@ func (service *Service) startExecution(ctx context.Context, dispatcher Dispatche
 		service.submitMu.Unlock()
 		return Requirement{}, err
 	}
-	if requirement.UpdatedAt != checked.item.UpdatedAt || requirement.Status != checked.item.Status || requirement.ExecutionRevision != checked.item.ExecutionRevision {
+	if requirement.Workflow != nil || !sameDispatchSnapshot(requirement, expected) {
 		service.submitMu.Unlock()
 		return Requirement{}, fmt.Errorf("%w: 核对工作区时需求已变化，请重试", ErrConflict)
 	}
@@ -88,6 +112,10 @@ func (service *Service) startExecution(ctx context.Context, dispatcher Dispatche
 		return Requirement{}, err
 	}
 	settings = settings.Normalized()
+	if scheduled && !settings.Enabled {
+		service.submitMu.Unlock()
+		return Requirement{}, fmt.Errorf("%w: 自动调度已关闭", ErrConflict)
+	}
 	// A resumed revision must keep its recorded identity, even if defaults changed.
 	if resume && requirement.AssignedProvider != "" {
 		settings.Provider, settings.Model = requirement.AssignedProvider, requirement.AssignedModel

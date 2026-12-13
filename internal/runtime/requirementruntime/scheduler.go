@@ -229,7 +229,7 @@ func (scheduler *Scheduler) RunOnce(ctx context.Context) (summary requirements.D
 				summary.Skipped++
 				continue
 			}
-			dispatched, dispatchErr := scheduler.service.Dispatch(ctx, scheduler.dispatcher, item.ID, item.WorkspacePath, item.WorkspaceLabel, item.WorkspaceKind)
+			dispatched, dispatchErr := scheduler.service.DispatchScheduled(ctx, scheduler.dispatcher, item)
 			if dispatchErr != nil {
 				if errors.Is(dispatchErr, requirements.ErrConflict) && !errors.Is(dispatchErr, requirements.ErrDependencySource) {
 					summary.Skipped++
@@ -488,6 +488,9 @@ func (scheduler *Scheduler) Status() requirements.SchedulerStatus {
 
 // WorkDispatcher 负责创建 chat 工作会话、派发执行任务并回收事件。
 type WorkDispatcher struct {
+	stageCredentials StageCredentials
+	renewals         *stageRenewals
+
 	Chat          ChatSessionPort
 	Accounts      AccountCandidates
 	MirrorClient  *MirrorClient

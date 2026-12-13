@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-func (s *Service) startNextStage(ctx context.Context, item Requirement, path, kind string) (Requirement, error) {
+func (s *Service) startNextStage(ctx context.Context, item Requirement, path, kind string, scheduled bool) (Requirement, error) {
 	if s.stageRuntime == nil {
 		return Requirement{}, ErrUnavailable
 	}
@@ -28,11 +28,6 @@ func (s *Service) startNextStage(ctx context.Context, item Requirement, path, ki
 	if err != nil {
 		return Requirement{}, err
 	}
-	if stage != "do" {
-		if err := s.checkStageAccount(ctx, item.Workflow.spec(stage)); err != nil {
-			return Requirement{}, err
-		}
-	}
 	var parentSHA, parentVersion string
 	if previous != nil {
 		var boundaryErr error
@@ -43,6 +38,13 @@ func (s *Service) startNextStage(ctx context.Context, item Requirement, path, ki
 	}
 	var baseline workspaceStartCheck
 	claimNote := "已领取，准备建立本地原生会话"
+	// A completed Plan may switch from Do back to Plan. Resolve only the
+	// actual next account, outside submitMu and before the filesystem check.
+	if stage == "review" || parentSHA == "" {
+		if err := s.checkStageAccount(ctx, item.Workflow.spec(stage)); err != nil {
+			return Requirement{}, err
+		}
+	}
 	if stage != "review" {
 		if previous != nil && parentSHA != "" {
 			all, readErr := s.store.ListRequirements(ctx)
@@ -71,11 +73,11 @@ func (s *Service) startNextStage(ctx context.Context, item Requirement, path, ki
 				}
 			} else if baseline.baselineSHA != parentVersion {
 				err = fmt.Errorf("%w: 工作区验收基线已变化，请核对后交接", ErrConflict)
-			} else {
+			} else if err = s.checkStageAccount(ctx, item.Workflow.spec(stage)); err == nil {
 				err = s.verifyStageWorkspace(ctx, item, parentSHA)
 			}
 		} else {
-			baseline, err = s.verifyWorkspaceBeforeStart(ctx, item.ID, item.WorkspacePath, item.WorkspaceKind, false)
+			baseline, err = s.verifyWorkspaceBeforeStart(ctx, item, item.WorkspacePath, item.WorkspaceKind, false)
 		}
 		if err != nil {
 			return Requirement{}, err
@@ -94,7 +96,7 @@ func (s *Service) startNextStage(ctx context.Context, item Requirement, path, ki
 	}
 	s.submitMu.Lock()
 	current, err := s.store.GetRequirement(ctx, item.ID)
-	if err == nil && (item.UpdatedAt != current.UpdatedAt || current.Workflow == nil || item.ExecutionRevision != current.ExecutionRevision || current.ActiveStageRunID != item.ActiveStageRunID || current.Status != item.Status) {
+	if err == nil && !sameDispatchSnapshot(current, item) {
 		err = fmt.Errorf("%w: 阶段领取前需求已变化", ErrConflict)
 	}
 	if err == nil && stage != "review" {
@@ -112,6 +114,9 @@ func (s *Service) startNextStage(ctx context.Context, item Requirement, path, ki
 	if err == nil {
 		var settings SchedulerSettings
 		settings, err = s.store.GetSchedulerSettings(ctx)
+		if err == nil && scheduled && !settings.Enabled {
+			err = fmt.Errorf("%w: 自动调度已关闭", ErrConflict)
+		}
 		if err == nil {
 			err = s.ensureExecutionCapacity(ctx, current, settings)
 		}
@@ -273,7 +278,7 @@ func (s *Service) ReconcileStage(ctx context.Context, id string, allowNext bool)
 		if item.ReviewSnapshot != nil && (r.Stage == "do" || r.Stage == "review" && r.CandidateSHA != item.ReviewSnapshot.CommitSHA) {
 			unlock := s.lockExecution(id)
 			defer unlock()
-			_, err = s.startNextStage(ctx, item, "", "")
+			_, err = s.startNextStage(ctx, item, "", "", true)
 			return err
 		}
 	}

@@ -187,6 +187,7 @@ func newWebUIDependencies(inputs webuiDependenciesInputs) webuiRouteDependencies
 		DesktopSettingsChanged: inputs.desktopChanged.changed,
 
 		CredentialRefresher:       inputs.credentialRefresher,
+		StageCredentials:          inputs.credentials,
 		DelegateCredentialRefresh: inputs.delegateCredentialRefresh,
 	}
 }

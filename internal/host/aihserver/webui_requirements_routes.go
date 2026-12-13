@@ -29,6 +29,9 @@ func (runtime *requirementsRuntime) Close() error {
 	if runtime.scheduler != nil {
 		runtime.scheduler.Stop()
 	}
+	if runtime.dispatcher != nil {
+		runtime.dispatcher.StopStageRenewals()
+	}
 	if runtime.store != nil {
 		return runtime.store.Close()
 	}
@@ -98,11 +101,12 @@ func newRequirementsRuntime(ctx context.Context, dependencies webuiRouteDependen
 		return dispatcher.RemoteChats.For(ctx, profileID)
 	}
 	handler, handlerErr := webuirequirementsapi.NewHandler(dependencies.Authorizer, service, scheduler, dispatcher)
-	handler.Servers = serverProfiles.List
 	if handlerErr != nil {
 		_ = store.Close()
 		return nil, nil, handlerErr
 	}
+	handler.Servers = serverProfiles.List
+	dispatcher.SetStageCredentials(ctx, dependencies.StageCredentials, service.Notify)
 	runtime := &requirementsRuntime{store: store, scheduler: scheduler, dispatcher: dispatcher}
 	scheduler.Start(ctx)
 	return runtime, []webuiRoute{

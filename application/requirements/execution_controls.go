@@ -106,11 +106,11 @@ func (service *Service) resumeExecution(ctx context.Context, dispatcher Dispatch
 	if err != nil {
 		return Requirement{}, err
 	}
-	if current.Status != StatusPaused {
+	if current.Workflow != nil || current.Status != StatusPaused {
 		return Requirement{}, fmt.Errorf("%w: 只有已暂停的需求才能继续", ErrConflict)
 	}
 	if current.SessionID == "" {
-		return service.startExecution(ctx, dispatcher, id, "", "", "", true)
+		return service.startExecution(ctx, dispatcher, current, "", "", "", true, false)
 	}
 	pausable, ok := dispatcher.(PausableDispatcher)
 	if !ok {
@@ -127,7 +127,7 @@ func (service *Service) resumeExecution(ctx context.Context, dispatcher Dispatch
 		service.submitMu.Unlock()
 		return Requirement{}, err
 	}
-	if current.Status != StatusPaused || current.SessionID != before.SessionID || current.TurnID != before.TurnID || current.ExecutionRevision != before.ExecutionRevision || current.PendingSourceLoop != before.PendingSourceLoop {
+	if current.Workflow != nil || !sameDispatchSnapshot(current, before) || current.PendingSourceLoop != before.PendingSourceLoop {
 		service.submitMu.Unlock()
 		return Requirement{}, fmt.Errorf("%w: 待继续的会话或修订已变化", ErrConflict)
 	}

@@ -95,12 +95,17 @@ func (checked workspaceStartCheck) verifyCurrentBaseline(all []Requirement) erro
 
 // Root/follow-up requirements without dependencies may explicitly review
 // existing workspace changes. Dependent tasks never silently adopt them.
-func (service *Service) verifyWorkspaceBeforeStart(ctx context.Context, id, path, kind string, resume bool) (workspaceStartCheck, error) {
+func (service *Service) verifyWorkspaceBeforeStart(ctx context.Context, expected Requirement, path, kind string, resume bool) (workspaceStartCheck, error) {
+	id := expected.ID
 	service.submitMu.Lock()
 	item, err := service.store.GetRequirement(ctx, id)
 	if err != nil {
 		service.submitMu.Unlock()
 		return workspaceStartCheck{}, err
+	}
+	if !sameDispatchSnapshot(item, expected) {
+		service.submitMu.Unlock()
+		return workspaceStartCheck{}, fmt.Errorf("%w: 启动前需求已变化，请重试", ErrConflict)
 	}
 	original := item
 	if item.Status != StatusReady && !(resume && item.Status == StatusPaused && item.SessionID == "") {
@@ -168,7 +173,7 @@ func (service *Service) verifyWorkspaceBeforeStart(ctx context.Context, id, path
 	if loadErr != nil {
 		return workspaceStartCheck{}, loadErr
 	}
-	if current.UpdatedAt != original.UpdatedAt || current.Status != original.Status || current.SessionID != "" {
+	if !sameDispatchSnapshot(current, original) || current.SessionID != "" {
 		return workspaceStartCheck{}, fmt.Errorf("%w: 核对工作区时需求已变化", ErrConflict)
 	}
 	// The filesystem check ran outside submitMu. A sibling may have claimed

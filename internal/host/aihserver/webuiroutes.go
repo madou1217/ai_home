@@ -40,6 +40,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/providercliupgrade"
 	"github.com/madou1217/ai_home/internal/runtime/proxyserve"
 	"github.com/madou1217/ai_home/internal/runtime/remotesessions"
+	"github.com/madou1217/ai_home/internal/runtime/requirementruntime"
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
 	"github.com/madou1217/ai_home/internal/runtime/sshproxy"
 	"github.com/madou1217/ai_home/internal/runtime/subaggregator"
@@ -226,6 +227,7 @@ type webuiRouteDependencies struct {
 
 	// CredentialRefresher shares the canonical resolver with request-time credential refresh.
 	CredentialRefresher tokenrefreshdaemon.CredentialRefresher
+	StageCredentials    requirementruntime.StageCredentials
 	// DelegateCredentialRefresh keeps refresh ownership with an embedding host when requested.
 	DelegateCredentialRefresh bool
 }

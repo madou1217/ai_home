@@ -483,6 +483,10 @@ func refreshDueAt(
 	now time.Time,
 ) bool {
 	expiresAt, refreshable := strategy.ExpiresAt(snapshot.Credential())
+	return refreshDue(expiresAt, refreshable, now)
+}
+
+func refreshDue(expiresAt time.Time, refreshable bool, now time.Time) bool {
 	if !refreshable {
 		return false
 	}

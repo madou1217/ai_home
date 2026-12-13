@@ -618,6 +618,9 @@ func (service *Service) Settings(ctx context.Context) (SchedulerSettings, error)
 
 // UpdateSettings 更新调度器设置。
 func (service *Service) UpdateSettings(ctx context.Context, settings SchedulerSettings) (SchedulerSettings, error) {
+	// Serialize the enabled flag with the last capacity check and claim.
+	service.submitMu.Lock()
+	defer service.submitMu.Unlock()
 	settings = settings.Normalized()
 	settings.UpdatedAt = service.Now()
 	if err := service.store.SaveSchedulerSettings(ctx, settings); err != nil {

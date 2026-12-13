@@ -19,6 +19,9 @@ func (d *WorkDispatcher) StageCatalog(ctx context.Context, provider, ref string)
 	if provider != "codex" || !chatruntime.IsPublicAccountRef(ref) {
 		return requirements.StageCatalog{}, fmt.Errorf("%w: 需要明确的本地原生 Codex 账号", requirements.ErrInvalid)
 	}
+	if err := d.prepareStageAccount(ctx, provider, ref); err != nil {
+		return requirements.StageCatalog{}, fmt.Errorf("%w: %s", requirements.ErrUnavailable, err)
+	}
 	c, e := d.stageChat()
 	if e != nil {
 		return requirements.StageCatalog{}, e

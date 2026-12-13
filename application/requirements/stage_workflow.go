@@ -110,8 +110,10 @@ type StageObservation struct {
 	Updates                                []ProgressUpdate
 }
 type StageRuntime interface {
-	// Read-only, point lookup. Return only operator-safe reasons.
-	CheckStageAccount(context.Context, string, string) error
+	// Local point lookup and a non-blocking request for normal renewal.
+	// Neither operation waits for provider I/O or creates a session.
+	CheckStageAccount(context.Context, string, string) (needsRefresh bool, err error)
+	RequestStageRenewal(provider, ref string)
 	StageCatalog(context.Context, string, string) (StageCatalog, error)
 	StartStage(context.Context, Requirement, StageRun, string) (StageObservation, error)
 	ObserveStage(context.Context, Requirement, StageRun) (StageObservation, error)

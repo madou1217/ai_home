@@ -15,7 +15,7 @@ func resetPendingActions(item *Requirement) {
 // Project from one snapshot. Never persist the transient owner of a workspace
 // on a waiting card: the owner may change without a write to that card.
 func (s *Service) projectBoardActions(ctx context.Context, items []Requirement) {
-	accounts := make(map[stageAccountKey]string)
+	accounts := make(map[stageAccountKey]stageAccountState)
 	owners := make(map[string][]*Requirement)
 	baselines := make(map[string]*Requirement)
 	for i := range items {
@@ -35,8 +35,13 @@ func (s *Service) projectBoardActions(ctx context.Context, items []Requirement) 
 	for i := range items {
 		item := &items[i]
 		stage := item.nextStage()
-		if item.pendingLoop(item.activeRun()) {
+		run := item.activeRun()
+		if item.pendingLoop(run) {
 			stage = "do"
+		} else if item.Workflow != nil && item.Status == StatusBlocked && run != nil && run.Revision == item.ExecutionRevision &&
+			run.Stage == "plan" && run.Status == "blocked" && run.SessionID == "" && run.TurnID == "" && run.Requested == item.Workflow.Plan {
+			// An older pre-session failure remains blocked, not auto-retryable.
+			stage = "plan"
 		}
 		if item.Status != StatusReady {
 			s.projectStageAccount(ctx, item, stage, accounts)

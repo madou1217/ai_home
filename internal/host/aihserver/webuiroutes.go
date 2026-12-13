@@ -698,9 +698,8 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		HostHomeDir: dependencies.HostHomeDir,
 		// 目录树和项目快照必须用同一份已登记根：否则 UI 能列出项目，文件面板却
 		// 因登记表为空返回 unknown_project_root。
-		ProjectPaths: func() []string {
-			paths, _ := webuiprojectsapi.ListAuthorizedProjectPaths(context.Background(), dependencies.HostHomeDir, dependencies.AIHomeDir)
-			return paths
+		ProjectRegistered: func(ctx context.Context, root string) (bool, error) {
+			return webuiprojectsapi.RegisteredProjectRoot(ctx, dependencies.HostHomeDir, dependencies.AIHomeDir, root)
 		},
 		TrustedRoots: func() []webuifile.TrustedRoot {
 			roots, _ := trustSource.ReadTrustedRoots(context.Background())

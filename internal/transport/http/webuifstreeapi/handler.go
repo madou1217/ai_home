@@ -9,11 +9,11 @@
 // 目录（TrustedRoots）。两者都作为 ProjectRoots 的登记项交给 Tree，因此每个
 // 子目录的读取都会重新做一次字面与 realpath 两层越界检查。
 //
-// 项目快照属于宿主存储职责，由 Dependencies.ProjectPaths 注入；Node 侧快照
-// 未迁移前该端口为空，此时只有已信任目录可浏览。
+// 项目登记由宿主注入，优先只查询本次请求的根目录。
 package webuifstreeapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -50,7 +50,9 @@ type Dependencies struct {
 	// HostHomeDir 是宿主 HOME：它本身（及其祖先）不允许作为可浏览的项目根，
 	// 否则一次列目录就会触发 macOS 对整个用户目录的隐私授权。
 	HostHomeDir string
-	// ProjectPaths 返回服务端当前已登记项目的绝对路径；为 nil 时没有项目根。
+	// ProjectRegistered 优先于 ProjectPaths；查询未命中时不回退到另一份登记表。
+	ProjectRegistered func(context.Context, string) (bool, error)
+	// ProjectPaths 供只有全量登记表的宿主使用。
 	ProjectPaths func() []string
 	// TrustedRoots 返回 app-state 中已信任的目录；为 nil 时视为没有信任项。
 	TrustedRoots func() []webuifile.TrustedRoot
@@ -60,11 +62,12 @@ type Dependencies struct {
 
 // Handler 处理目录树读取。
 type Handler struct {
-	authorizer   Authorizer
-	fs           webuifile.FS
-	hostHomeDir  string
-	projectPaths func() []string
-	trustedRoots func() []webuifile.TrustedRoot
+	authorizer        Authorizer
+	fs                webuifile.FS
+	hostHomeDir       string
+	projectRegistered func(context.Context, string) (bool, error)
+	projectPaths      func() []string
+	trustedRoots      func() []webuifile.TrustedRoot
 }
 
 // NewHandler 创建默认失败关闭的 Handler。
@@ -77,11 +80,12 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		fs = webuifile.OSFS{}
 	}
 	return &Handler{
-		authorizer:   dependencies.Authorizer,
-		fs:           fs,
-		hostHomeDir:  strings.TrimSpace(dependencies.HostHomeDir),
-		projectPaths: dependencies.ProjectPaths,
-		trustedRoots: dependencies.TrustedRoots,
+		authorizer:        dependencies.Authorizer,
+		fs:                fs,
+		hostHomeDir:       strings.TrimSpace(dependencies.HostHomeDir),
+		projectRegistered: dependencies.ProjectRegistered,
+		projectPaths:      dependencies.ProjectPaths,
+		trustedRoots:      dependencies.TrustedRoots,
 	}, nil
 }
 
@@ -137,15 +141,21 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		return
 	}
 
-	registry := webuifile.NewProjectRootsForHost(handler.authorizedRoots(), handler.hostHomeDir)
+	projectPath := strings.TrimSpace(query.Get("projectPath"))
+	registry, err := handler.authorizedRoots(request.Context(), projectPath)
+	if err != nil {
+		// A policy read failure is not a missing registration. The browser may
+		// offer to register an unknown root, but must never do that on errors.
+		writeError(response, http.StatusServiceUnavailable, "project_registry_unavailable", "项目登记读取失败")
+		return
+	}
 	budget := MaxTreeNodes
-	entries, truncated, failure := expandEntries(handler.fs, registry, query.Get("projectPath"), query.Get("path"), depth, &budget)
+	entries, truncated, failure := expandEntries(handler.fs, registry, projectPath, query.Get("path"), depth, &budget)
 	if failure != nil {
 		writeFileError(response, failure)
 		return
 	}
 
-	projectPath := strings.TrimSpace(query.Get("projectPath"))
 	authorized, ok := registry.Authorize(projectPath)
 	if !ok {
 		// Tree 已通过同样的登记表授权，这里只用来输出规范化的根路径。
@@ -165,18 +175,31 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	})
 }
 
-// authorizedRoots 合并项目快照与已信任目录；规范化与去重交给 NewProjectRoots。
-func (handler *Handler) authorizedRoots() []string {
-	paths := []string{}
-	if handler.projectPaths != nil {
-		paths = append(paths, handler.projectPaths()...)
+// 本次展开始终使用同一个根。只读信任项和登记项的并集，不需要全量枚举。
+func (handler *Handler) authorizedRoots(ctx context.Context, requested string) (*webuifile.ProjectRoots, error) {
+	if !filepath.IsAbs(requested) || webuifile.HostHomeRootDenied(requested, handler.hostHomeDir) {
+		return nil, nil
 	}
+	root := filepath.Clean(requested)
 	if handler.trustedRoots != nil {
 		for _, entry := range webuifile.NormalizeTrustedRoots(handler.trustedRoots()) {
-			paths = append(paths, entry.Path)
+			if entry.Path == root {
+				return webuifile.NewProjectRootsForHost([]string{entry.Path}, handler.hostHomeDir), nil
+			}
 		}
 	}
-	return paths
+	if handler.projectRegistered != nil {
+		registered, err := handler.projectRegistered(ctx, root)
+		if err != nil {
+			return nil, err
+		}
+		if registered {
+			return webuifile.NewProjectRootsForHost([]string{root}, handler.hostHomeDir), nil
+		}
+	} else if handler.projectPaths != nil {
+		return webuifile.NewProjectRootsForHost(handler.projectPaths(), handler.hostHomeDir), nil
+	}
+	return nil, nil
 }
 
 // expandEntries 递归展开目录树。子目录读取失败（权限、竞态）不拖垮整次请求：

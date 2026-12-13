@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"iter"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -119,17 +120,33 @@ func (scan *scanner) OutOfTime() bool {
 // 同口径）。账号投影型 Provider 里只有 cline 在本切片的合同内；其余
 // （qoder/grok/kiro）与 zcode 不在 /projects 的覆盖范围。
 func (scan *scanner) collectProjects() []rawProject {
-	knownPaths := scan.knownProjectPaths()
 	projects := make([]rawProject, 0, 64)
-	projects = append(projects, scan.claudeProjects(knownPaths)...)
-	projects = append(projects, scan.codexProjects()...)
-	projects = append(projects, scan.geminiProjects()...)
-	projects = append(projects, scan.opencodeProjects()...)
-	projects = append(projects, scan.clineProjects()...)
-	for _, provider := range codebuddy.Providers() {
-		projects = append(projects, scan.codebuddyProjects(provider)...)
+	for batch := range scan.projectBatches(false) {
+		projects = append(projects, batch...)
 	}
 	return projects
+}
+
+// The file browser may stop at the first registered root. A prior lookup
+// in the authoritative index consumes no directory entries; legacy rollout
+// files must still share the ordinary provider order and entry budget.
+func (scan *scanner) projectBatches(skipIndexedCodex bool) iter.Seq[[]rawProject] {
+	return func(yield func([]rawProject) bool) {
+		if !yield(scan.claudeProjects(scan.knownProjectPaths())) {
+			return
+		}
+		if !skipIndexedCodex && !yield(scan.codexProjects()) {
+			return
+		}
+		if !yield(scan.geminiProjects()) || !yield(scan.opencodeProjects()) || !yield(scan.clineProjects()) {
+			return
+		}
+		for _, provider := range codebuddy.Providers() {
+			if !yield(scan.codebuddyProjects(provider)) {
+				return
+			}
+		}
+	}
 }
 
 // knownProjectPaths 收集可以把 Claude sanitized 目录名反解回真实路径的已知路径。
@@ -214,6 +231,10 @@ func (scan *scanner) geminiProjects() []rawProject {
 	return projects
 }
 
+func (scan *scanner) codexDir() string {
+	return filepath.Join(scan.hostHome, providerroot.ConfigDir("codex"))
+}
+
 // codexProjects 扫描 <hostHome>/.codex 下的会话，按 cwd 归项目。
 //
 // 与 Node readCodexProjectsFromHost 同口径：先读 state DB（~/.codex/state*.sqlite
@@ -221,7 +242,7 @@ func (scan *scanner) geminiProjects() []rawProject {
 // 只服务于没有 state 库的旧版 Codex。库里的会话行才是完整索引，rollout 文件可能
 // 已被清理，标题也可能只写在库里。
 func (scan *scanner) codexProjects() []rawProject {
-	codexDir := filepath.Join(scan.hostHome, providerroot.ConfigDir("codex"))
+	codexDir := scan.codexDir()
 	threadNames := scan.readCodexThreadNames(filepath.Join(codexDir, "session_index.jsonl"))
 
 	sessionsByCwd := make(map[string][]rawSession, 16)

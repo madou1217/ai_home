@@ -264,17 +264,33 @@ function mergeControlPlaneProfiles(
     .sort((left, right) => right.updatedAt - left.updatedAt || left.name.localeCompare(right.name));
 }
 
+// The browser can merge additional local routes into a server profile. The Go
+// store persists the selected endpoint, not the route list or its local ID.
+function sharedProfileSnapshot(profile: ControlPlaneProfile) {
+  return JSON.stringify({ ...profile, routes: undefined, activeRouteId: undefined });
+}
+
 function normalizeSharedProfilesPayload(payload: SharedControlPlaneProfilesResponse) {
-  const profiles = (Array.isArray(payload.profiles) ? payload.profiles : [])
-    .map(normalizeProfile)
-    .filter((profile): profile is ControlPlaneProfile => Boolean(profile));
+  const profiles: ControlPlaneProfile[] = [];
+  const saved = new Map<string, string>();
+  for (const raw of Array.isArray(payload.profiles) ? payload.profiles : []) {
+    const profile = normalizeProfile(raw);
+    if (!profile) continue;
+    profiles.push(profile);
+    // Snapshot before merging. Keep writeback for legacy servers that cannot
+    // report key rotation and for migrations (e.g. /ui URLs or broker routes).
+    if (raw.managementKeyOverridden === false
+      && raw.endpoint === profile.endpoint && raw.connectionMode === profile.connectionMode) {
+      saved.set(profile.id, sharedProfileSnapshot(profile));
+    }
+  }
   const activeProfileId = normalizeText(payload.activeProfileId, 96);
-  return { profiles, activeProfileId };
+  return { profiles, activeProfileId, saved };
 }
 
 async function readSharedControlPlaneProfiles(options: { fetchImpl?: typeof fetch } = {}) {
   const fetcher = options.fetchImpl || getSharedProfileFetch();
-  if (!fetcher || !resolveWebUiManagementKey()) return { profiles: [], activeProfileId: '' };
+  if (!fetcher || !resolveWebUiManagementKey()) return normalizeSharedProfilesPayload({});
   const response = await fetcher(SHARED_PROFILE_API_PATH, {
     method: 'GET',
     headers: { accept: 'application/json', ...sharedProfileAuthHeaders() },
@@ -329,6 +345,7 @@ export async function syncSharedControlPlaneProfiles(options: { fetchImpl?: type
   // 只回写合并/去重后的列表。用 local 会把已从共享库删除的陈旧 profile 重新复活。
   merged
     .filter(isReadyProfileCandidate)
+    .filter((profile) => shared.saved.get(profile.id) !== sharedProfileSnapshot(profile))
     .forEach((profile) => persistSharedControlPlaneProfile(profile, { fetchImpl: options.fetchImpl }));
   if (merged.some(isReadyProfileCandidate)) {
     shared.profiles

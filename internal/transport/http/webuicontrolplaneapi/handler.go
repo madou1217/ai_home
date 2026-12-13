@@ -252,10 +252,13 @@ func (handler *Handler) overlayLocalManagementKey(store map[string]any, requestH
 		if profile == nil {
 			continue
 		}
-		if !isLocalProfileEndpoint(text(profile["endpoint"], 0), requestHost) {
-			continue
+		// Only mark the GET copy. A rotated local key still needs writeback;
+		// never expose the old value or persist this flag in the shared store.
+		overridden := isLocalProfileEndpoint(text(profile["endpoint"], 0), requestHost) && profile["managementKey"] != key
+		profile["managementKeyOverridden"] = overridden
+		if overridden {
+			profile["managementKey"] = key
 		}
-		profile["managementKey"] = key
 	}
 }
 

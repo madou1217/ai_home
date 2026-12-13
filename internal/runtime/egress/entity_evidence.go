@@ -673,6 +673,11 @@ func (s *AssignmentService) GetAssignment(ctx context.Context, accountRef string
 
 // ListAssignments 返回全量有效的出口池账号分配列表。
 func (s *AssignmentService) ListAssignments(ctx context.Context) []AccountEgressAssignment {
+	bindings, _ := ReadAccountEgressBindings(ctx, s.aiHomeDir)
+	return s.listAssignments(ctx, bindings)
+}
+
+func (s *AssignmentService) listAssignments(ctx context.Context, bindings []AccountBindingRecord) []AccountEgressAssignment {
 	seen := make(map[string]AccountEgressAssignment)
 	if s.entityStore != nil {
 		for _, proj := range s.entityStore.ListAssignments(ctx) {
@@ -682,15 +687,12 @@ func (s *AssignmentService) ListAssignments(ctx context.Context) []AccountEgress
 			}
 		}
 	}
-	legacyBindings, err := ReadAccountEgressBindings(ctx, s.aiHomeDir)
-	if err == nil {
-		for _, item := range legacyBindings {
-			if _, exists := seen[item.AccountRef]; exists {
-				continue
-			}
-			if a, ok := AssignmentFromLegacyBinding(item.AccountRef, item.Binding); ok {
-				seen[item.AccountRef] = a
-			}
+	for _, item := range bindings {
+		if _, exists := seen[item.AccountRef]; exists {
+			continue
+		}
+		if a, ok := AssignmentFromLegacyBinding(item.AccountRef, item.Binding); ok {
+			seen[item.AccountRef] = a
 		}
 	}
 	out := make([]AccountEgressAssignment, 0, len(seen))
@@ -844,6 +846,10 @@ func (s *EvidenceStore) ListEvidence(ctx context.Context, query ScopedEvidenceQu
 	if err != nil {
 		return []UpstreamEvidenceEntry{}
 	}
+	return filterScopedEvidence(kv, query)
+}
+
+func filterScopedEvidence(kv map[string]string, query ScopedEvidenceQuery) []UpstreamEvidenceEntry {
 	scopeFilter := strings.ToLower(strings.TrimSpace(query.Scope))
 	out := make([]UpstreamEvidenceEntry, 0)
 	for _, raw := range kv {

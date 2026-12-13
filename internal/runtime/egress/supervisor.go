@@ -703,6 +703,7 @@ func (s *PoolSupervisor) startOnce(ctx context.Context) PoolStartResult {
 
 	s.startProbeLoop()
 	s.mgr.triggerInitialMaintenance()
+	s.mgr.EmitChanged("pool-ready")
 
 	s.logger(fmt.Sprintf("egress-pool ready: %d nodes on %s", len(built.NodeNames), proxyURL))
 	return PoolStartResult{

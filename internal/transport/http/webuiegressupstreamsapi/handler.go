@@ -108,6 +108,7 @@ type Handler struct {
 
 	viewMu    sync.Mutex
 	viewCache map[string]egressViewCacheEntry
+	building  map[string]chan struct{}
 }
 
 const upstreamsViewCacheTTL = 10 * time.Second
@@ -138,19 +139,42 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 	}, nil
 }
 
-// ServeHTTP 按精确方法与 URL 转义路径分发全部上游及账号出口路由。
-// buildUpstreamsView 复用短 TTL 的上游视图；视图包含大量节点与证据，重复构建成本高。
+// buildUpstreamsView 在鉴权后按账号合并冷读。等待方可独立取消；首次构建取消或
+// 正好在内核启动中时，不向其它请求传播错误或缓存临时视图。
 func (handler *Handler) buildUpstreamsView(ctx context.Context, accountRefFilter string) (*runtimeegress.EgressUpstreamsView, error) {
-	handler.viewMu.Lock()
-	if entry, ok := handler.viewCache[accountRefFilter]; ok && time.Since(entry.at) < upstreamsViewCacheTTL {
-		view := entry.view
+	for {
+		handler.viewMu.Lock()
+		if entry, ok := handler.viewCache[accountRefFilter]; ok && time.Since(entry.at) < upstreamsViewCacheTTL {
+			handler.viewMu.Unlock()
+			return entry.view, nil
+		}
+		if done := handler.building[accountRefFilter]; done != nil {
+			handler.viewMu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-done:
+				continue
+			}
+		}
+		if handler.building == nil {
+			handler.building = make(map[string]chan struct{})
+		}
+		done := make(chan struct{})
+		handler.building[accountRefFilter] = done
 		handler.viewMu.Unlock()
-		return view, nil
+		defer func() {
+			handler.viewMu.Lock()
+			delete(handler.building, accountRefFilter)
+			close(done)
+			handler.viewMu.Unlock()
+		}()
+		break
 	}
-	handler.viewMu.Unlock()
 
 	view, err := handler.manager.BuildUpstreamsView(ctx, accountRefFilter)
-	if err != nil || view == nil {
+	// 不能让启动中的临时状态盖住内核就绪后的 watch 刷新。
+	if err != nil || view == nil || view.Pool.Starting || ctx.Err() != nil {
 		return view, err
 	}
 	handler.viewMu.Lock()
@@ -168,6 +192,7 @@ func (handler *Handler) buildUpstreamsView(ctx context.Context, accountRefFilter
 	return view, nil
 }
 
+// ServeHTTP 按精确方法与 URL 转义路径分发全部上游及账号出口路由。
 func (handler *Handler) ServeHTTP(responseWriter http.ResponseWriter, request *http.Request) {
 	if handler == nil || handler.authorizer == nil || handler.manager == nil {
 		writeError(responseWriter, http.StatusServiceUnavailable, "egress_upstreams_unavailable", "出口上游服务不可用")

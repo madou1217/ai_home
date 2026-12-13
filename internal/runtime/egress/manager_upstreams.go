@@ -130,6 +130,7 @@ type UpstreamGroupSummary struct {
 
 // UpstreamPoolSection 是上游页顶部出口池摘要。
 type UpstreamPoolSection struct {
+	Starting     bool       `json:"starting,omitempty"`
 	Ready        bool       `json:"ready"`
 	NodeCount    int        `json:"nodeCount"`
 	GeoKnown     int        `json:"geoKnown"`
@@ -214,21 +215,13 @@ func (m *Manager) BuildUpstreamsView(ctx context.Context, accountRefFilter strin
 	if err != nil {
 		return nil, err
 	}
-	nowMS := m.nowMS()
-	accountsList, _ := ListKnownAccounts(ctx, m.aiHomeDir)
-	bindingsList, _ := ReadAccountEgressBindings(ctx, m.aiHomeDir)
-	if !snap.ready && m.supervisor != nil && m.supervisor.CanAttemptStart() && hasActivePoolBinding(bindingsList) {
-		startCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		res := m.StartPool(startCtx)
-		cancel()
-		if res.OK {
-			if refreshed, refreshErr := m.loadRuntimeSnapshot(ctx); refreshErr == nil && refreshed != nil {
-				snap = refreshed
-			}
-		}
+	nowMS := snap.plannedAt
+	accountsList, bindingsList := snap.accounts, snap.bindings
+	starting := false
+	if !snap.ready && m.supervisor != nil && hasActivePoolBinding(bindingsList) {
+		// 只展示本次读取的状态。复用已有后台启动与退避，不在 GET 等待内核或重新规划。
+		starting = m.EnsurePoolStarted(ctx) || m.supervisor.IsStarting()
 	}
-	assignmentsList := m.assignments.ListAssignments(ctx)
-	overrides := ReadServerUpstreamOverrides(ctx, m.aiHomeDir)
 	srvCfg := ReadServerConfigEgress(ctx, m.aiHomeDir)
 
 	accountsByRef := make(map[string]AccountRecord, len(accountsList))
@@ -246,31 +239,10 @@ func (m *Manager) BuildUpstreamsView(ctx context.Context, accountRefFilter strin
 		}
 	}
 
-	blockedMap := make(map[string]bool)
 	nodeLabelByName := make(map[string]string, len(snap.snapshots))
 	for _, s := range snap.snapshots {
 		nodeLabelByName[s.Name] = s.Label
-		if s.Blocked {
-			blockedMap[s.Name] = true
-		}
 	}
-	laneSlots := DefaultLaneSlots
-	if snap.cfg != nil && len(snap.cfg.LanePorts) > 0 {
-		laneSlots = len(snap.cfg.LanePorts)
-	}
-	planResult := ComputeEgressPlan(ctx, PlanInput{
-		AIHomeDir:   m.aiHomeDir,
-		Accounts:    accountsList,
-		Overrides:   overrides,
-		Nodes:       snap.plannerNode,
-		Catalog:     snap.catalog,
-		Blocked:     blockedMap,
-		LaneSlots:   laneSlots,
-		Bindings:    bindingsList,
-		Assignments: assignmentsList,
-		Evidence:    m.evidence,
-		NowMS:       nowMS,
-	})
 
 	laneByAccount := make(map[string]LaneView)
 	for _, lv := range snap.lanes {
@@ -286,7 +258,7 @@ func (m *Manager) BuildUpstreamsView(ctx context.Context, accountRefFilter strin
 		}
 	}
 
-	upstreams := ListUpstreams(overrides, accountsList)
+	upstreams := ListUpstreams(snap.overrides, accountsList)
 	filterRef := strings.TrimSpace(accountRefFilter)
 	if filterRef != "" {
 		filtered := make([]*UpstreamInfo, 0, len(upstreams))
@@ -301,13 +273,13 @@ func (m *Manager) BuildUpstreamsView(ctx context.Context, accountRefFilter strin
 		upstreams = filtered
 	}
 
+	decisions, err := m.viewDecisions(ctx, upstreams, srvCfg)
+	if err != nil {
+		return nil, err
+	}
 	viewItems := make([]UpstreamViewItem, 0, len(upstreams))
 	for _, upstream := range upstreams {
-		dc := ReadUpstreamDecisionContext(ctx, m.aiHomeDir, upstream)
-		dc.ScopedEvidence = m.evidence.ListEvidence(ctx, ScopedEvidenceQuery{
-			UpstreamID:    upstream.ID,
-			IncludeLegacy: false,
-		})
+		dc := decisions[upstream.ID]
 		ttlMS := dc.TTLMS
 		if ttlMS <= 0 {
 			ttlMS = DefaultEvidenceTTLMS
@@ -389,7 +361,7 @@ func (m *Manager) BuildUpstreamsView(ctx context.Context, accountRefFilter strin
 			} else {
 				unboundCount++
 			}
-			planInfo := planResult.Accounts[ref]
+			planInfo := snap.plan.Accounts[ref]
 
 			var laneView *UpstreamAccountLaneView
 			if lv, hasLane := laneByAccount[ref]; hasLane {
@@ -578,6 +550,7 @@ func (m *Manager) BuildUpstreamsView(ctx context.Context, accountRefFilter strin
 		Upstreams: viewItems,
 		Groups:    groupSummaries,
 		Pool: UpstreamPoolSection{
+			Starting:     starting,
 			Ready:        snap.ready,
 			NodeCount:    len(snap.plannerNode),
 			GeoKnown:     geoKnown,

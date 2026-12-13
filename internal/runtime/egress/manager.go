@@ -563,6 +563,11 @@ type runtimeSnapshot struct {
 	catalog     []CatalogGroup
 	lanes       []LaneView
 	overflow    []string
+	accounts    []AccountRecord
+	bindings    []AccountBindingRecord
+	overrides   ServerUpstreamOverrides
+	plan        PlannedEgressResult
+	plannedAt   int64
 }
 
 func (m *Manager) loadRuntimeSnapshot(ctx context.Context) (*runtimeSnapshot, error) {
@@ -639,10 +644,10 @@ func (m *Manager) buildLaneViewsLocked(ctx context.Context, snap *runtimeSnapsho
 	if snap == nil {
 		return []LaneView{}, []string{}
 	}
-	accounts, _ := ListKnownAccounts(ctx, m.aiHomeDir)
-	bindings, _ := ReadAccountEgressBindings(ctx, m.aiHomeDir)
-	assignments := m.assignments.ListAssignments(ctx)
-	overrides := ReadServerUpstreamOverrides(ctx, m.aiHomeDir)
+	snap.accounts, _ = ListKnownAccounts(ctx, m.aiHomeDir)
+	snap.bindings, _ = readBindingsForAccounts(ctx, m.aiHomeDir, snap.accounts)
+	assignments := m.assignments.listAssignments(ctx, snap.bindings)
+	snap.overrides = ReadServerUpstreamOverrides(ctx, m.aiHomeDir)
 	blocked := make(map[string]bool, len(snap.snapshots))
 	for _, s := range snap.snapshots {
 		if s.Blocked {
@@ -653,18 +658,19 @@ func (m *Manager) buildLaneViewsLocked(ctx context.Context, snap *runtimeSnapsho
 	if snap.cfg != nil && len(snap.cfg.LanePorts) > 0 {
 		laneSlots = len(snap.cfg.LanePorts)
 	}
-	planResult := ComputeEgressPlan(ctx, PlanInput{
+	snap.plannedAt = m.nowMS()
+	snap.plan = ComputeEgressPlan(ctx, PlanInput{
 		AIHomeDir:   m.aiHomeDir,
-		Accounts:    accounts,
-		Overrides:   overrides,
+		Accounts:    snap.accounts,
+		Overrides:   snap.overrides,
 		Nodes:       snap.plannerNode,
 		Catalog:     snap.catalog,
 		Blocked:     blocked,
 		LaneSlots:   laneSlots,
-		Bindings:    bindings,
+		Bindings:    snap.bindings,
 		Assignments: assignments,
 		Evidence:    m.evidence,
-		NowMS:       m.nowMS(),
+		NowMS:       snap.plannedAt,
 	})
 
 	nodeIDByName := make(map[string]string, len(snap.snapshots))
@@ -672,9 +678,9 @@ func (m *Manager) buildLaneViewsLocked(ctx context.Context, snap *runtimeSnapsho
 		nodeIDByName[s.Name] = s.NodeID
 	}
 
-	views := make([]LaneView, 0, len(planResult.Plan))
+	views := make([]LaneView, 0, len(snap.plan.Plan))
 	var overflow []string
-	for idx, spec := range planResult.Plan {
+	for idx, spec := range snap.plan.Plan {
 		if idx >= laneSlots {
 			overflow = append(overflow, spec.Key)
 			continue

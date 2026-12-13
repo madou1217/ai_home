@@ -375,23 +375,19 @@ func ReadAccountEgressBindings(ctx context.Context, aiHomeDir string) ([]Account
 	if err != nil {
 		return nil, err
 	}
-	accountMap := make(map[string]AccountRecord, len(accounts))
-	for _, acc := range accounts {
-		accountMap[acc.AccountRef] = acc
-	}
-	store := agyegress.NewStore(aiHomeDir)
+	return readBindingsForAccounts(ctx, aiHomeDir, accounts)
+}
+
+func readBindingsForAccounts(ctx context.Context, aiHomeDir string, accounts []AccountRecord) ([]AccountBindingRecord, error) {
 	kvMap, err := readKVPrefix(ctx, aiHomeDir, "account:egress:")
 	if err != nil {
 		return nil, err
 	}
 	var out []AccountBindingRecord
-	for key := range kvMap {
-		ref := strings.TrimPrefix(key, "account:egress:")
-		acc, exists := accountMap[ref]
-		if !exists {
-			continue
-		}
-		binding, found, readErr := store.Read(ctx, ref)
+	// ListKnownAccounts 已按 ref 排序。直接使用这一次前缀查询的值，避免逐账号重开库。
+	for _, acc := range accounts {
+		ref := acc.AccountRef
+		binding, found, readErr := agyegress.DecodeBinding(kvMap["account:egress:"+ref])
 		if readErr != nil || !found {
 			continue
 		}
@@ -401,9 +397,6 @@ func ReadAccountEgressBindings(ctx context.Context, aiHomeDir string) ([]Account
 			Binding:    binding,
 		})
 	}
-	sort.Slice(out, func(i, j int) bool {
-		return out[i].AccountRef < out[j].AccountRef
-	})
 	return out, nil
 }
 

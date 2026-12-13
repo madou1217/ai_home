@@ -844,13 +844,16 @@ func NormalizeUpstreamPolicy(raw UpstreamPolicy) UpstreamPolicy {
 
 // ReadUpstreamPolicy 从 app_kv 读取指定上游策略；缺失时返回默认空策略。
 func ReadUpstreamPolicy(ctx context.Context, aiHomeDir string, upstreamID string) UpstreamPolicy {
+	return readUpstreamPolicy(upstreamID, upstreamReader(ctx, aiHomeDir))
+}
+
+func readUpstreamPolicy(upstreamID string, read readDocument) UpstreamPolicy {
 	id := NormalizeUpstreamID(upstreamID)
 	if id == "" {
 		return NormalizeUpstreamPolicy(UpstreamPolicy{})
 	}
 	var raw UpstreamPolicy
-	found, err := readJSONKV(ctx, aiHomeDir, upstreamPolicyKeyPrefix+id, &raw)
-	if err != nil || !found {
+	if !read(upstreamPolicyKeyPrefix+id, &raw) {
 		return NormalizeUpstreamPolicy(UpstreamPolicy{})
 	}
 	return NormalizeUpstreamPolicy(raw)
@@ -872,13 +875,16 @@ func WriteUpstreamPolicy(ctx context.Context, aiHomeDir string, upstreamID strin
 
 // ReadUpstreamEvidence 读取上游维度下的实测缓存表（按 exitKey）。
 func ReadUpstreamEvidence(ctx context.Context, aiHomeDir string, upstreamID string) map[string]UpstreamEvidenceEntry {
+	return readUpstreamEvidence(upstreamID, upstreamReader(ctx, aiHomeDir))
+}
+
+func readUpstreamEvidence(upstreamID string, read readDocument) map[string]UpstreamEvidenceEntry {
 	id := NormalizeUpstreamID(upstreamID)
 	if id == "" {
 		return map[string]UpstreamEvidenceEntry{}
 	}
 	var rawMap map[string]UpstreamEvidenceEntry
-	found, err := readJSONKV(ctx, aiHomeDir, upstreamEvidenceKeyPrefix+id, &rawMap)
-	if err != nil || !found {
+	if !read(upstreamEvidenceKeyPrefix+id, &rawMap) {
 		return map[string]UpstreamEvidenceEntry{}
 	}
 	out := make(map[string]UpstreamEvidenceEntry, len(rawMap))
@@ -1074,8 +1080,11 @@ func ReadUpstreamDecisionContext(ctx context.Context, aiHomeDir string, upstream
 	if upstream == nil {
 		return nil
 	}
-	policy := ReadUpstreamPolicy(ctx, aiHomeDir, upstream.ID)
-	globalCFG := ReadServerConfigEgress(ctx, aiHomeDir)
+	return upstreamDecision(upstream, ReadServerConfigEgress(ctx, aiHomeDir), upstreamReader(ctx, aiHomeDir))
+}
+
+func upstreamDecision(upstream *UpstreamInfo, globalCFG ServerConfigEgress, read readDocument) *UpstreamDecisionContext {
+	policy := readUpstreamPolicy(upstream.ID, read)
 	ttlMS := policy.EvidenceTTLMS
 	if ttlMS <= 0 {
 		ttlMS = globalCFG.EgressEvidenceTTLMS
@@ -1083,7 +1092,7 @@ func ReadUpstreamDecisionContext(ctx context.Context, aiHomeDir string, upstream
 	return &UpstreamDecisionContext{
 		Upstream: upstream,
 		Policy:   policy,
-		Evidence: ReadUpstreamEvidence(ctx, aiHomeDir, upstream.ID),
+		Evidence: readUpstreamEvidence(upstream.ID, read),
 		Hints:    UpstreamHints(upstream),
 		TTLMS:    ttlMS,
 	}

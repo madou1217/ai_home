@@ -63,7 +63,15 @@ func (store *Store) Read(ctx context.Context, accountRef string) (Binding, bool,
 	if err != nil {
 		return Binding{}, false, err
 	}
-	if !found || strings.TrimSpace(raw) == "" {
+	if !found {
+		return Binding{}, false, nil
+	}
+	return DecodeBinding(raw)
+}
+
+// DecodeBinding 让批量读取与单账号读取共用同一个空值、损坏记录和历史模式口径。
+func DecodeBinding(raw string) (Binding, bool, error) {
+	if strings.TrimSpace(raw) == "" {
 		return Binding{}, false, nil
 	}
 	binding, err := parseBinding(raw)

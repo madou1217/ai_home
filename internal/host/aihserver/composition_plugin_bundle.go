@@ -74,13 +74,11 @@ func newPluginBundleRuntime(inputs pluginBundleInputs) *pluginBundleRuntime {
 	}
 	// 插件价格来源接进定价 Resolver：已生效（通过复核）的插件快照参与报价裁决，
 	// 按来源 authority 与宿主价格（账号/人工/官方）比较；未生效快照不参与计费。
-	if sharedPricingService != nil {
+	if store := sharedPricingService.Store(); store != nil {
+		// 端口持有已生效文件的指纹及报价索引。逐模型新建会让每个报价都重读整份目录。
+		source := store.ContractQuoteSource()
 		pricingresolver.ConfigurePluginSource(func() modelpricingcontract.QuoteSource {
-			store := sharedPricingService.Store()
-			if store == nil {
-				return nil
-			}
-			return store.ContractQuoteSource()
+			return source
 		})
 	}
 

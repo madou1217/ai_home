@@ -3,6 +3,7 @@ package pricingcatalog
 import (
 	"context"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -39,26 +40,42 @@ func (source *contractSource) Quote(_ context.Context, request modelpricing.Quot
 	model := strings.ToLower(strings.TrimSpace(request.Model))
 	if accountRef != "" {
 		if quote, found := quotes[contractKey(provider, model, accountRef)]; found {
-			return quote, nil
+			return currentQuote(quote, source.now()), nil
 		}
 	}
 	if quote, found := quotes[contractKey(provider, model, "")]; found {
-		return quote, nil
+		return currentQuote(quote, source.now()), nil
 	}
 	return modelpricing.Quote{}, nil
+}
+
+// 索引按文件失效，但过期时间会自然跨越阈值；Normalize 还会原地排序分档，
+// 因此不能让并发调用方修改同一份缓存切片。
+func currentQuote(quote modelpricing.Quote, now time.Time) modelpricing.Quote {
+	quote.Tiers = slices.Clone(quote.Tiers)
+	if fetched := quote.Source.FetchedAt; fetched != nil {
+		quote.Source.Stale = now.Sub(*fetched) > modelpricing.SnapshotMaxAge
+	}
+	return quote
 }
 
 func (source *contractSource) Load(_ context.Context, _ modelpricing.CatalogRequest) (modelpricing.Catalog, error) {
 	source.snapshot()
 	source.mu.Lock()
-	defer source.mu.Unlock()
+	all := source.all
+	source.mu.Unlock()
+	now := source.now()
+	quotes := make([]modelpricing.Quote, len(all))
+	for i, quote := range all {
+		quotes[i] = currentQuote(quote, now)
+	}
 	return modelpricing.Catalog{
 		Source: modelpricing.Source{
 			ID:        "host:pricing-sources",
 			Kind:      modelpricing.SourceAggregator,
 			Authority: modelpricing.AuthorityFor(modelpricing.SourceAggregator),
 		},
-		Quotes: append([]modelpricing.Quote(nil), source.all...),
+		Quotes: quotes,
 	}, nil
 }
 
@@ -77,10 +94,9 @@ func (source *contractSource) snapshot() map[string]modelpricing.Quote {
 	now := source.now()
 	documents, err := source.store.ListSources()
 	if err != nil {
-		if source.quotes == nil {
-			source.quotes = map[string]modelpricing.Quote{}
-		}
-		return source.quotes
+		// 不沿用无法再确认生效的报价；下一次读取必须重新校验。
+		source.quotes, source.all = nil, nil
+		return nil
 	}
 	quotes := make(map[string]modelpricing.Quote)
 	for _, document := range documents {

@@ -73,6 +73,8 @@ type TmuxSessionStore struct {
 	Scopes    RegisteredScopeProvider
 	Platform  string
 	Env       func(string) string
+	// SkipMissingSockets is only for interactive inventories, never janitor decisions.
+	SkipMissingSockets bool
 }
 
 type sessionTarget struct {
@@ -212,10 +214,16 @@ func (store *TmuxSessionStore) CollectSessions(ctx context.Context) ([]SessionRo
 	}
 
 	targets := store.discoverTargets(ctx, entries)
+	socketDir := store.localSocketDir(tmuxCmd, entries)
 	rows := make([]SessionRow, 0, len(targets))
 	for _, target := range targets {
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if socketDir != "" {
+			if _, err := os.Lstat(filepath.Join(socketDir, target.socket)); errors.Is(err, os.ErrNotExist) {
+				continue
+			}
 		}
 		stdout, _, exitCode, runErr := runner.Run(
 			ctx,
@@ -243,6 +251,31 @@ func (store *TmuxSessionStore) CollectSessions(ctx context.Context) ([]SessionRo
 		}
 	}
 	return rows, nil
+}
+
+// A projected account is not evidence of a running tmux server. Only skip
+// missing -L sockets when a registered socket confirms the standard layout.
+// Leave custom runners, alternate directories and unverified hosts alone.
+func (store *TmuxSessionStore) localSocketDir(command string, entries []Entry) string {
+	if !store.SkipMissingSockets || osPlatform() != "darwin" || store.Platform != "darwin" {
+		return ""
+	}
+	if store.Runner != nil || command != "tmux" || os.Getenv("TMUX_TMPDIR") != "" || os.Getuid() != os.Geteuid() {
+		return ""
+	}
+	dir := DefaultTmuxSocketDir(osPlatform(), os.Getuid())
+	if dir != "" {
+		for _, entry := range entries {
+			if !safePart.MatchString(entry.Socket) {
+				continue
+			}
+			info, err := os.Lstat(filepath.Join(dir, entry.Socket))
+			if err == nil && info.Mode()&os.ModeSocket != 0 {
+				return dir
+			}
+		}
+	}
+	return ""
 }
 
 // CloseSession 通过 tmux kill-session 关闭指定会话并从持久化注册表删除对应记录。

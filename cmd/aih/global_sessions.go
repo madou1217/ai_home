@@ -29,7 +29,7 @@ var globalSessionDetailTokens = map[string]bool{
 }
 
 // runGlobalSessions 实现 aih ss|sessions --list/-l/--detail：只读列出所有受管
-// 持久会话，按项目分组。交互 picker 与按名字进入仍由 Node 组合根处理。
+// 持久会话，按项目分组。交互选择与按名字进入也由 Go CLI 分发。
 func runGlobalSessions(
 	ctx context.Context,
 	arguments []string,
@@ -102,6 +102,7 @@ func collectGlobalRowsMode(
 	if err != nil {
 		return nil, err
 	}
+	store.SkipMissingSockets = true
 	rows, err := store.CollectSessions(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("读取持久会话失败: %w", err)
@@ -173,10 +174,6 @@ func appendNativeCodexRows(ctx context.Context, runtime commandRuntime, rows *[]
 			// 即使共享 app-server 持锁也不进入 ss。
 			continue
 		}
-		locked := codexThreadLockHeldForRoots(lockRoots, id)
-		if !locked {
-			continue
-		}
 		origin, _ := codexLockOriginForRoots(lockRoots, id)
 		if origin == "" || origin == persistent.SessionOriginExternalCodex {
 			// 外部 Codex 的 thread 不属于 aih ss；不杀、不投影。
@@ -220,24 +217,16 @@ func compactGlobalSessionTitle(value string) string {
 	return compactSessionTitle(value)
 }
 
-func codexThreadLockHeldForRoots(roots []string, threadID string) bool {
-	for _, lockPath := range codexThreadLockPathsForRoots(roots, threadID) {
-		if _, err := os.Stat(lockPath); err != nil {
-			continue
-		}
-		if len(lockHolderPIDs(lockPath)) > 0 {
-			return true
-		}
-	}
-	return false
-}
-
 // codexLockOriginForRoots 判断 thread 写锁的持有者是否由 AIH 启动。
 // 只有 AIH 管理的持有者才允许进入 ss；外部 Codex 的锁和会话都不属于 AIH。
 func codexLockOriginForRoots(roots []string, threadID string) (string, []int) {
 	live := make([]int, 0, 4)
 	seen := make(map[int]bool, 4)
 	for _, lockPath := range codexThreadLockPathsForRoots(roots, threadID) {
+		info, err := os.Stat(lockPath)
+		if os.IsNotExist(err) || (err == nil && info.Mode().IsRegular() && sessionLockUnused(lockPath)) {
+			continue
+		}
 		for _, pid := range lockHolderPIDs(lockPath) {
 			if !processExists(pid) || seen[pid] {
 				continue

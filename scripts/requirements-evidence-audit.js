@@ -16,6 +16,7 @@ const HELP = [
   '只读核对执行、Review、提交及真实事件链；可选核对本地 Git 对象。',
   '事件输入: {"pages":[{"requirementId":"...","events":[...],"page":{...}}]}',
   '按需求保留 raw/all/all 倒序首页；续页放入 older（含请求的 before）；阶段工作流附完整 runs。',
+  '跨卡归属核对使用全部已提供的阶段记录，--id 和 --workspace-prefix 只筛选报告。',
   '--require-publication 要求源码发布回执。--verify-checkpoints 另行核对本地候选、源码分支与已记录回执。',
   '退出码: 0=所选记录核对通过；1=证据缺口；2=输入或执行错误。',
 ].join('\n');
@@ -108,6 +109,7 @@ function main() {
       '单次读取不能证明重复提交幂等性；repeatedSubmission 保持 not_observed。',
       '仅核对导出记录，事件游标不是签名；步骤长产出只核对事件中保留的预览。',
       '阶段按各自修订的配置核对，不证明历史任务使用当前调度账号。',
+      '只比对导出的阶段、线程及卡片分配；未导出的会话不可见，不能证明运行时或 MCP 对话隔离。',
       '未启用 --verify-checkpoints 时，不证明 Git 对象存在。源码回执不代表合入主线、推送或上线。',
     ],
     results,

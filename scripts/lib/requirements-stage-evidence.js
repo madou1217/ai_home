@@ -2,6 +2,7 @@
 
 const { isDeepStrictEqual } = require('node:util');
 const { createHash } = require('node:crypto');
+const { checkStageOwner, executionEvent } = require('./requirements-stage-ownership');
 
 const present = (text) => typeof text === 'string' && text.trim() !== '';
 const objectId = (text) => typeof text === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(text);
@@ -37,13 +38,29 @@ function reviewRetry(parent, run) {
   if (run.stage !== 'review' || !['blocked', 'failed'].includes(parent.status) || parent.verdict
     || !identityMatches(parent) || !permissionsMatch(parent) || !present(parent.observed.serviceTier)
     || run.sessionId === parent.sessionId || run.nativeThreadId === parent.nativeThreadId) return false;
-  const receipts = parent.controlReceipts?.filter((r) => r.action === 'retry-review');
+  if (!Array.isArray(parent.controlReceipts)) return false;
+  const receipts = parent.controlReceipts.filter((r) => r?.action === 'retry-review');
   if (receipts?.length !== 1 || receipts[0].resultRunId !== run.id || !present(receipts[0].requestId)) return false;
-  // StageControlInput omits all other fields for retry-review. Match Go's
-  // encoding/json string escaping as well as its struct field order.
-  const body = JSON.stringify({ expectedRevision: parent.revision, expectedSnapshotSha: parent.candidateSha,
-    requestId: receipts[0].requestId }).replace(/[<>&\u2028\u2029]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
-  return createHash('sha256').update(body).digest('hex') === receipts[0].digest;
+  return controlDigest({ expectedRevision: parent.revision, expectedSnapshotSha: parent.candidateSha,
+    requestId: receipts[0].requestId }) === receipts[0].digest;
+}
+
+// Match Go's StageControlInput field order, omitempty and JSON escaping.
+function controlDigest(input) {
+  const body = JSON.stringify(input).replace(/[<>&\u2028\u2029]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+  return createHash('sha256').update(body).digest('hex');
+}
+
+function resumeReceipt(parent, run) {
+  if (!Array.isArray(parent.controlReceipts)) return false;
+  const receipts = parent.controlReceipts.filter((r) => r?.action === 'resume');
+  const receipt = receipts[0];
+  if (receipts.length !== 1 || receipt.resultRunId !== run.id || !present(receipt.requestId)) return false;
+  const input = { expectedRevision: parent.revision };
+  if (run.instruction) input.instruction = run.instruction;
+  // When omitted, the service generates requestId AFTER hashing the body.
+  if (receipt.requestId !== 'resume_' + receipt.digest) input.requestId = receipt.requestId;
+  return controlDigest(input) === receipt.digest;
 }
 
 // Each dispatch appends a run. Resuming a paused turn keeps its session;
@@ -71,7 +88,7 @@ function validHandoff(run, prior, start) {
   if (!isDeepStrictEqual(run.requested, parent.requested) || run.candidateSha !== parent.candidateSha
     || (run.turnId && run.turnId === parent.turnId)) return false;
   if (start === 'stage.retry-review') return reviewRetry(parent, run);
-  const resume = start === 'stage.resume' && parent.status === 'paused';
+  const resume = start === 'stage.resume' && parent.status === 'paused' && resumeReceipt(parent, run);
   const auto = start === 'loop.continue' && parent.status === 'completed' && parent.stage === 'do';
   if (!resume && !auto) return false;
   return present(parent.sessionId) && run.sessionId === parent.sessionId
@@ -107,6 +124,7 @@ function stageWindow(run, entries, prior, field, check) {
   const end = terminals[0];
   const last = entries.at(-1);
   check(validHandoff(run, prior, start?.kind), 'stage_handoff_invalid', field);
+  checkStageOwner(run, start, end, entries, field, check);
   const active = run.status === 'queued' || run.status === 'running';
   check((auto || (claims.length === 1 && start === entries[0])) && start?.actor === 'runtime'
     && (active ? !terminals.length : terminalMatches(run, terminals) && start.sequence < end.sequence)
@@ -138,7 +156,7 @@ function auditStages(item, runs, events, evidence, check) {
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i];
     if (!e.stageRunId) {
-      check(!e.kind.startsWith('stage.'), 'stage_event_unbound', 'events');
+      check(!e.kind.startsWith('stage.') && !executionEvent(e.kind), 'stage_event_unbound', 'events');
       continue;
     }
     if (!entries.has(e.stageRunId)) entries.set(e.stageRunId, []);

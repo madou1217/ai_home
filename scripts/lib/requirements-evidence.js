@@ -3,6 +3,7 @@
 const path = require('node:path');
 const { readTimeline, loopReceipt, auditStepEvents } = require('./requirements-timeline');
 const { auditStages } = require('./requirements-stage-evidence');
+const { stageOwnership } = require('./requirements-stage-ownership');
 const { auditPublication } = require('./requirements-publication');
 
 const nonempty = (value) => typeof value === 'string' && value.trim().length > 0;
@@ -127,6 +128,7 @@ function auditSnapshot(snapshot, eventPages, options = {}) {
     }
     pages.set(entry.requirementId, entry);
   }
+  const collisions = stageOwnership(snapshot.requirements, pages);
   const ids = new Set(options.ids || []);
   for (const id of ids) if (!seen.has(id)) throw new Error('所选需求 ID 不在快照中: ' + id);
   const selected = snapshot.requirements.filter((item) =>
@@ -134,7 +136,13 @@ function auditSnapshot(snapshot, eventPages, options = {}) {
     && (!options.workspacePrefix || (typeof item.workspacePath === 'string'
       && item.workspacePath.startsWith(options.workspacePrefix))));
   if (!selected.length) throw new Error('筛选后没有需求，不能生成通过结论');
-  const results = selected.map((item) => auditRequirement(item, pages.get(item.id), options));
+  const results = selected.map((item) => {
+    const result = auditRequirement(item, pages.get(item.id), options);
+    for (const field of collisions.get(item.id) || []) {
+      result.issues.push({ code: 'stage_owner_conflict', field });
+    }
+    return result;
+  });
   return { results, selected };
 }
 

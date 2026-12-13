@@ -69,11 +69,19 @@ func (r *launcherRuntime) bindDesktopShow(desktop *desktoptranslation.Service) {
 
 // newLauncherRuntime wires the platform app catalog, launcher opener, usage store,
 // Linux launcherd (when running on a Linux desktop session), and HTTP routes.
-// On non-desktop hosts (e.g. headless Linux servers without DISPLAY/WAYLAND_DISPLAY),
-// it returns (nil, nil, nil) without constructing any launcher state or routes.
+// CLI launchers also register instances on hosts without DISPLAY/WAYLAND_DISPLAY.
+// Mount only authenticated reads there, including the remote WebUI aliases.
 func newLauncherRuntime(ctx context.Context, dependencies webuiRouteDependencies) (*launcherRuntime, []webuiRoute, error) {
 	if !launcherd.DesktopAvailable() {
-		return nil, nil, nil
+		reader, paths, err := webuiappsapi.NewDeskReader(dependencies.Authorizer, dependencies.AIHomeDir)
+		if err != nil {
+			return nil, nil, err
+		}
+		routes := make([]webuiRoute, 0, len(paths))
+		for _, path := range paths {
+			routes = append(routes, webuiRoute{Pattern: "GET " + path, Handler: reader})
+		}
+		return nil, routes, nil
 	}
 	store, err := launcherstore.New(dependencies.AIHomeDir)
 	if err != nil {

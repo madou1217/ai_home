@@ -26,6 +26,11 @@ func (handler *Handler) snapshot(ctx context.Context) ([]appsessions.Instance, e
 	for i := range rows {
 		row := &rows[i]
 		row.PIDStarts, row.ProxyStart, row.GuardStart = nil, 0, 0
+		row.ProxyURL = sanitizedProxyURL(row.ProxyURL)
+		if handler.readOnly {
+			// Reconcile tracked PIDs, but never reap guards or proxy processes.
+			continue
+		}
 		discover := !row.Manual && (row.Status == appsessions.StatusUnknown || row.Status == appsessions.StatusStarting)
 		reap := !row.ActiveNow() && (row.ProxyPID > 0 || row.GuardPID > 0) && time.Since(time.UnixMilli(row.ExitedAtMs)) >= 3*time.Second
 		if discover || reap {
@@ -44,7 +49,7 @@ func (handler *Handler) deskView(ctx context.Context) (deskView, error) {
 	ctx, cancel := context.WithTimeout(ctx, deskReadBudget)
 	defer cancel()
 	// Probe the resident proxy in parallel with the ledger, not once per row.
-	var view deskView
+	view := deskView{ReadOnly: handler.readOnly}
 	ready := make(chan struct{})
 	go func() {
 		defer close(ready)

@@ -349,6 +349,7 @@ function AppDeskWorkspace() {
 
   const applyDeskSnapshot = useCallback((next: AppDeskView) => {
     if (!next.proxyError) observeProxyTransition(next.proxy);
+    if (next.readOnly) setLaunchOpen(false);
     failures.current = 0;
     stale.current = false;
     setLastSuccess(Date.now());
@@ -356,6 +357,7 @@ function AppDeskWorkspace() {
     setLoadError('');
     setSelectedIds((current) => {
       if (current.length === 0) return current;
+      if (next.readOnly) return [];
       const valid = new Set(next.instances.filter(item => item.live).map((item) => item.id));
       const filtered = current.filter((id) => valid.has(id));
       return filtered.length === current.length ? current : filtered;
@@ -430,6 +432,8 @@ function AppDeskWorkspace() {
   }, []);
 
   const instances = desk?.instances ?? [];
+  const readOnly = desk?.readOnly === true;
+  const canManage = Boolean(desk) && !readOnly && !loadError;
   const historyCount = desk?.historyCount ?? 0;
   const historyRows = useMemo(() => history.filter((item) => !item.live), [history]);
   const proxy = loadError ? undefined : desk?.proxy;
@@ -500,7 +504,7 @@ function AppDeskWorkspace() {
       return false;
     }
   })();
-  const launchReady = Boolean(launchAppId)
+  const launchReady = canManage && Boolean(launchAppId)
     && (launchProxyMode !== 'custom' || launchCustomValid)
     && (launchProxyMode !== 'selector' || launchSelectorValid);
   const selectedAppMode = selectedApp?.proxyMode === 'chromium'
@@ -536,7 +540,7 @@ function AppDeskWorkspace() {
   ].filter(Boolean).join(' · ');
   const allSelected = liveInstances.length > 0 && selectedIds.length === liveInstances.length;
   const someSelected = selectedIds.length > 0 && selectedIds.length < liveInstances.length;
-  const busyAny = renewing || launching || cleaning || clearingHistory || Boolean(restarting || killingMode || loadError);
+  const busyAny = !canManage || renewing || launching || cleaning || clearingHistory || Boolean(restarting || killingMode);
   const canRenew = selectedProxiedCount > 0 && !busyAny;
 
   const toggleSelectAll = (checked: boolean) => {
@@ -863,7 +867,7 @@ function AppDeskWorkspace() {
         }}
       >
         <div className="app-desk-cell app-desk-cell-check">
-          {historyMode ? (
+          {readOnly ? null : historyMode ? (
             <Tooltip title="移除这条历史记录">
               <Button
                 size="small"
@@ -936,7 +940,7 @@ function AppDeskWorkspace() {
                   <span className="app-desk-selector-chip">Guard 未启用</span>
                 </Tooltip>
               ) : null}
-              {instance.guardActive || instance.guardBackend ? (
+              {!readOnly && (instance.guardActive || instance.guardBackend) ? (
                 <Tooltip title="查看 Guard 日志">
                   <Button
                     size="small"
@@ -987,7 +991,7 @@ function AppDeskWorkspace() {
                       代理已断开
                     </span>
                   </Tooltip>
-                  {!historyMode ? (
+                  {!readOnly && !historyMode ? (
                     <Tooltip title="重连代理（在原端口重启临时入口）">
                       <Button
                         size="small"
@@ -1014,7 +1018,7 @@ function AppDeskWorkspace() {
           ) : (
             <span className="app-desk-muted">直连</span>
           )}
-          {!historyMode && !instance.manual && !guarded ? (
+          {!readOnly && !historyMode && !instance.manual && !guarded ? (
             <Tooltip title="重启（非严格模式；严格模式请从启动表单重开）">
               <Button
                 size="small"
@@ -1074,7 +1078,7 @@ function AppDeskWorkspace() {
           <div className="toolkit-panel-kicker">APP DESK</div>
           <h2 id="toolkit-app-desk">应用看台</h2>
           <p>
-            显示 AIH 启动的应用与 Provider 实例。每个实例只计一次，不单独统计子进程。
+            {readOnly ? '此设备没有桌面会话，仅可查看 AIH 启动的实例和历史记录。' : '显示 AIH 启动的应用与 Provider 实例。'}每个实例只计一次，不单独统计子进程。
           </p>
         </div>
         <div className="app-desk-header-actions">
@@ -1082,9 +1086,11 @@ function AppDeskWorkspace() {
             <span className="app-desk-poll-dot" aria-hidden="true" />
             <span>{loadError ? '等待更新' : '1.5s 轮询'}</span>
           </span>
-          <Button type="primary" icon={<RocketOutlined />} onClick={openLaunch}>
-            启动应用
-          </Button>
+          {desk && !readOnly && (
+            <Button type="primary" icon={<RocketOutlined />} disabled={!canManage} onClick={openLaunch}>
+              启动应用
+            </Button>
+          )}
           <Button
             icon={<ReloadOutlined spin={manualRefreshing} />}
             loading={manualRefreshing}
@@ -1092,7 +1098,7 @@ function AppDeskWorkspace() {
           >
             刷新
           </Button>
-          <Button
+          {desk && !readOnly && <Button
             icon={<DeleteOutlined />}
             disabled={busyAny}
             loading={cleaning}
@@ -1109,7 +1115,7 @@ function AppDeskWorkspace() {
             }}
           >
             清理已退出
-          </Button>
+          </Button>}
         </div>
       </header>
 
@@ -1276,7 +1282,7 @@ function AppDeskWorkspace() {
             { value: 'history', label: desk && !loadError ? `历史 ${historyCount}` : '历史' }
           ]}
         />
-        {view === 'history' ? (
+        {view === 'history' && !readOnly ? (
           <Button
             danger
             size="small"
@@ -1291,7 +1297,7 @@ function AppDeskWorkspace() {
       </div>
 
       {/* 批量选择与操作工具条 */}
-      {view === 'active' ? (
+      {view === 'active' && !readOnly && (
       <div className="app-desk-toolbar">
         <div className="app-desk-selection-bar">
           <Checkbox
@@ -1350,7 +1356,8 @@ function AppDeskWorkspace() {
           </Button>
         </div>
       </div>
-      ) : (
+      )}
+      {view === 'history' && (
         <div className="app-desk-history-bar">
           <span>
             {historyError || `共 ${historyRows.length} 条已结束记录 · 自动保留最近 24 小时`}
@@ -1436,9 +1443,9 @@ function AppDeskWorkspace() {
           </span>
           <p className="app-desk-empty-title">暂无正在运行的应用或 Provider 实例</p>
           <p className="app-desk-empty-desc">
-            点右上角「启动应用」选择应用与代理参数，或在终端执行下面的命令。
+            {readOnly ? '通过此设备上的 AIH CLI 启动 Provider 后，实例会在这里显示。' : '点右上角「启动应用」选择应用与代理参数，或在终端执行下面的命令。'}
           </p>
-          <div className="app-desk-sample-command">
+          {!readOnly && <div className="app-desk-sample-command">
             <code>{SAMPLE_COMMAND}</code>
             <Button
               size="small"
@@ -1447,7 +1454,7 @@ function AppDeskWorkspace() {
             >
               {copiedSample ? '已复制' : '复制'}
             </Button>
-          </div>
+          </div>}
         </div>
       ) : (
         <div className="app-desk-table" role="region" aria-label="已启动应用实例列表">

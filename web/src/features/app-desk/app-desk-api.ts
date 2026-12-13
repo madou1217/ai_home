@@ -63,6 +63,7 @@ export interface AppDeskProxyStatus {
 
 /** GET /v1/management/webui/apps/desk 返回的看台快照。 */
 export interface AppDeskView {
+  readOnly?: boolean;
   instances: AppDeskInstance[];
   /** 已结束实例数；历史行按需从 /desk/history 拉取。 */
   historyCount: number;
@@ -213,7 +214,7 @@ const ERROR_CODE_LABELS: Record<string, string> = {
   renew_failed: '代理租约续约失败',
   kill_failed: '结束应用进程失败',
   desk_failed: '读取应用看台失败',
-  route_not_found: '当前服务端未启用应用看台接口（需要桌面会话）'
+  route_not_found: '当前服务端未启用此看台接口，请检查服务端版本'
 };
 
 // The local launcher deliberately skips /v0 aliases. The remote control-plane
@@ -274,6 +275,7 @@ function normalizeProxyStatus(raw?: Partial<AppDeskProxyStatus> | null): AppDesk
 function normalizeDeskView(raw?: Partial<AppDeskView> | null): AppDeskView {
   const proxy = normalizeProxyStatus(raw?.proxy);
   return {
+    readOnly: raw?.readOnly === true,
     instances: Array.isArray(raw?.instances) ? raw.instances : [],
     historyCount: typeof raw?.historyCount === 'number' && raw.historyCount > 0 ? raw.historyCount : 0,
     proxy,

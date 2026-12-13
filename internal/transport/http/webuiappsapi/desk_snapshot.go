@@ -2,6 +2,7 @@ package webuiappsapi
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/appproxyhealth"
@@ -12,6 +13,13 @@ import (
 
 // Reserve the rest of the 300 ms response budget for auth, encoding and delivery.
 const deskReadBudget = 200 * time.Millisecond
+
+// Optional proxy diagnostics share one deadline from the start of the read.
+// They must not consume the ledger budget or change which PIDs count as live.
+const (
+	deskProxyBudget  = 100 * time.Millisecond
+	deskProxyTimeout = "本次探测超时，等待下次刷新"
+)
 
 func (handler *Handler) snapshot(ctx context.Context) ([]appsessions.Instance, error) {
 	ctx, cancel := context.WithTimeout(ctx, deskReadBudget)
@@ -46,31 +54,68 @@ func (handler *Handler) snapshot(ctx context.Context) ([]appsessions.Instance, e
 }
 
 func (handler *Handler) deskView(ctx context.Context) (deskView, error) {
-	ctx, cancel := context.WithTimeout(ctx, deskReadBudget)
+	probe, cancel := context.WithTimeout(ctx, deskProxyBudget)
 	defer cancel()
-	// Probe the resident proxy in parallel with the ledger, not once per row.
-	view := deskView{ReadOnly: handler.readOnly}
-	ready := make(chan struct{})
-	go func() {
-		defer close(ready)
-		client, err := proxycontrol.Load(handler.aiHomeDir)
-		if err == nil {
-			view.Proxy, err = client.Status(ctx)
-			view.Proxy.HTTPURL = stripURLUserinfo(view.Proxy.HTTPURL)
-			view.Proxy.SOCKS5URL = stripURLUserinfo(view.Proxy.SOCKS5URL)
-		}
-		if err != nil {
-			view.ProxyError = err.Error()
-		}
-	}()
+	// Probe the resident proxy in parallel with the ledger. A late file read
+	// must neither hold up the response nor write into it after timeout.
+	ready := make(chan deskView, 1)
+	go func() { ready <- probeDeskProxy(probe, handler.aiHomeDir) }()
 	instances, err := handler.snapshot(ctx)
 	if err != nil {
 		return deskView{}, err
 	}
 	active, history := appsessions.SplitActive(instances)
-	active = appproxyhealth.Enrich(ctx, active)
-	<-ready
+	active = appproxyhealth.Enrich(probe, active)
+	var view deskView
+	select {
+	case view = <-ready:
+	case <-probe.Done():
+		// A slow endpoint dial need not invalidate an already completed status.
+		select {
+		case view = <-ready:
+		default:
+			view.ProxyError = deskProxyTimeout
+		}
+	}
+	view.ReadOnly = handler.readOnly
 	view.HistoryCount = len(history)
-	view.Instances = appproxyregion.EnrichWithStatus(active, handler.aiHomeDir, view.Proxy)
+	view.Instances = deskRegions(probe, active, handler.aiHomeDir, view.Proxy)
 	return view, nil
+}
+
+func probeDeskProxy(ctx context.Context, home string) deskView {
+	client, err := proxycontrol.Load(home)
+	if err != nil {
+		return deskView{ProxyError: err.Error()}
+	}
+	status, err := client.Status(ctx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return deskView{ProxyError: deskProxyTimeout}
+	}
+	status.HTTPURL = stripURLUserinfo(status.HTTPURL)
+	status.SOCKS5URL = stripURLUserinfo(status.SOCKS5URL)
+	view := deskView{Proxy: status}
+	if err != nil {
+		view.ProxyError = err.Error()
+	}
+	return view
+}
+
+// Only missing regions require per-port metadata reads. EnrichWithStatus
+// copies the rows, so a late result cannot mutate the returned ledger.
+func deskRegions(ctx context.Context, rows []appsessions.Instance, home string, status proxycontrol.Status) []appsessions.Instance {
+	for _, row := range rows {
+		if !row.Proxied || row.ProxyRegion != "" || ctx.Err() != nil {
+			continue
+		}
+		ready := make(chan []appsessions.Instance, 1)
+		go func() { ready <- appproxyregion.EnrichWithStatus(rows, home, status) }()
+		select {
+		case enriched := <-ready:
+			return enriched
+		case <-ctx.Done():
+			return rows
+		}
+	}
+	return rows
 }

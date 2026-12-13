@@ -52,6 +52,8 @@ type AcceptOptions struct {
 	AllowUntrusted bool
 	// TrustedKeys 仅供测试注入；生产路径读插件数据根的信任根文件。
 	TrustedKeys map[string]string
+	// Only the manifest validator may need to probe the server JS runtime.
+	ProbeNodeVersion func() string `json:"-"`
 }
 
 // AcceptedArtifact 是接受成功的制品。

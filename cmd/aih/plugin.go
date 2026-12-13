@@ -264,11 +264,7 @@ func pluginJSONInput(value string, stdin io.Reader) (string, error) {
 	return trimmed, nil
 }
 
-// pluginNodeVersion 返回本机 Node 运行时版本，供 engines.node 判定使用。
-//
-// Plugin Host 的 Node 后端就是本机 Node；CLI 不猜版本，取不到时让清单校验
-// 对 engines.node 约束 fail closed（与安装路径同口径）。
-// pluginNodeVersion 复用插件宿主的唯一版本事实来源（AIH_NODE_VERSION → node --version）。
+// pluginNodeVersion 只供本机校验和打包按需查询，远程安装由目标服务判定。
 func pluginNodeVersion() string {
 	return pluginhost.ResolveNodeVersion(os.LookupEnv)
 }
@@ -287,7 +283,7 @@ func pluginValidate(ctx context.Context, args []string, runtime commandRuntime) 
 		return nil, err
 	}
 	manifest, err := pluginartifact.ValidateManifest(source.Manifest, pluginartifact.ManifestOptions{
-		NodeVersion: pluginNodeVersion(),
+		ProbeNodeVersion: pluginNodeVersion,
 	})
 	if err != nil {
 		return nil, err
@@ -331,6 +327,7 @@ func pluginValidateLoad(ctx context.Context, directory string, manifest map[stri
 	supervisor, err := pluginhost.NewSupervisor(pluginhost.SupervisorOptions{
 		AIHomeDir:  tempDir,
 		RepoRoot:   resolvePluginRepoRoot(),
+		NodePath:   strings.TrimSpace(os.Getenv("AIH_NODE_BIN")),
 		SocketPath: socketPath,
 	})
 	if err != nil {
@@ -411,9 +408,9 @@ func pluginPack(args []string) (map[string]any, error) {
 		signingKey = pluginOption(args, "--key")
 	}
 	result, err := pluginartifact.BuildArtifact(dir, output, pluginartifact.BuildOptions{
-		SigningKey:  signingKey,
-		KeyID:       pluginOption(args, "--key-id"),
-		NodeVersion: pluginNodeVersion(),
+		SigningKey:       signingKey,
+		KeyID:            pluginOption(args, "--key-id"),
+		ProbeNodeVersion: pluginNodeVersion,
 	})
 	if err != nil {
 		return nil, err
@@ -642,9 +639,7 @@ func pluginPrepareLocalPackage(input string, args []string, runtime commandRunti
 	result, buildErr := pluginartifact.BuildArtifact(input, output, pluginartifact.BuildOptions{
 		SigningKey: pluginOption(args, "--signing-key"),
 		KeyID:      pluginOption(args, "--key-id"),
-		// 目录安装会先打包，必须带上宿主 Node 版本；否则 engines.node 会在
-		// 本地预检阶段被误判为 plugin_node_incompatible。
-		NodeVersion: pluginNodeVersion(),
+		ForInstall: true,
 	})
 	if buildErr != nil {
 		cleanup()
@@ -698,9 +693,6 @@ func pluginUpload(ctx context.Context, file string, digest string, trustKeyPEM s
 	request.Header.Set("Content-Type", "application/octet-stream")
 	request.Header.Set("Authorization", "Bearer "+key)
 	request.Header.Set("X-Aih-Host-Version", "1.0.0")
-	if nodeVersion := pluginNodeVersion(); nodeVersion != "" {
-		request.Header.Set("X-Aih-JS-Runtime-Version", nodeVersion)
-	}
 	if digest != "" {
 		request.Header.Set("X-Aih-Package-Sha256", digest)
 	}
@@ -1000,11 +992,7 @@ func newPluginRequest(ctx context.Context, method, path string, payload map[stri
 		return nil, pluginerr.New("plugin_request_invalid", "请求无法创建")
 	}
 	request.Header.Set("Authorization", "Bearer "+key)
-	// 宿主事实必须随请求带上：服务端用它判定插件 engines，不能由 Go 猜。
 	request.Header.Set("X-Aih-Host-Version", "1.0.0")
-	if nodeVersion := pluginNodeVersion(); nodeVersion != "" {
-		request.Header.Set("X-Aih-JS-Runtime-Version", nodeVersion)
-	}
 	if payload != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}

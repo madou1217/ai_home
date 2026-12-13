@@ -176,6 +176,15 @@ func Inspect(file string, aiHomeDir string, options AcceptOptions) (Accepted, er
 	}, nil
 }
 
+func manifestOptions(options AcceptOptions) ManifestOptions {
+	return ManifestOptions{
+		HostVersion:      options.HostVersion,
+		NodeVersion:      options.NodeVersion,
+		ProbeNodeVersion: options.ProbeNodeVersion,
+		Target:           options.Target,
+	}
+}
+
 func inspectArtifact(file string, aiHomeDir string, options AcceptOptions) (inspectedArtifact, error) {
 	handle, err := os.Open(file)
 	if err != nil {
@@ -227,11 +236,7 @@ func inspectArtifact(file string, aiHomeDir string, options AcceptOptions) (insp
 	if !ok {
 		return inspectedArtifact{}, pluginerr.New(codePackageMetadataInvalid, "")
 	}
-	normalizedManifest, err := ValidateManifest(manifestValue, ManifestOptions{
-		HostVersion: options.HostVersion,
-		NodeVersion: options.NodeVersion,
-		Target:      options.Target,
-	})
+	normalizedManifest, err := ValidateManifest(manifestValue, manifestOptions(options))
 	if err != nil {
 		return inspectedArtifact{}, err
 	}

@@ -18,8 +18,7 @@ import (
 
 // ManifestOptions 是清单校验依赖的宿主事实。
 //
-// HostVersion / NodeVersion 由 Node 管理面在代理 install 时随请求给出：插件最终
-// 跑在 Node 宿主进程里，engines 必须按真正的宿主版本判断，不能由 Go 猜一个。
+// 安装时由 Go 服务提供运行环境；仅当 JS 插件声明 engines.node 时才需要 Node 版本。
 type ManifestOptions struct {
 	HostVersion string
 	NodeVersion string
@@ -104,6 +103,11 @@ func compiledManifestSchema() (*Schema, error) {
 // ValidateManifest 与 Node lib/plugins/sdk/manifest.js 的 validateManifest 逐项对齐，
 // 返回写入控制状态的规范化清单（permissions 补齐 environment、固定字段形状）。
 func ValidateManifest(input any, options ManifestOptions) (map[string]any, error) {
+	return validateManifest(input, options, false)
+}
+
+// 仅目录安装的临时打包允许将 Node 版本比对推迟到目标服务。清单和范围语法始终校验。
+func validateManifest(input any, options ManifestOptions, deferNodeCheck bool) (map[string]any, error) {
 	schema, err := compiledManifestSchema()
 	if err != nil {
 		// 合同 schema 自身编译失败是不可恢复的装配问题；安装必须 fail closed。
@@ -174,13 +178,7 @@ func ValidateManifest(input any, options ManifestOptions) (map[string]any, error
 		if !validSemverRange(nodeRange) {
 			return nil, pluginerr.New(codeNodeIncompatible, "")
 		}
-		nodeVersion := strings.TrimSpace(options.NodeVersion)
-		if nodeVersion == "" && options.ProbeNodeVersion != nil {
-			nodeVersion = strings.TrimSpace(options.ProbeNodeVersion())
-		}
-		if nodeVersion == "" || !satisfiesSemverRange(nodeVersion, nodeRange) {
-			// 没有宿主 Node 版本时 fail closed：插件最终在 Node 里执行，
-			// 不能在不知道宿主版本的情况下放行 engines.node 约束。
+		if !deferNodeCheck && !options.matchesNode(nodeRange) {
 			return nil, pluginerr.New(codeNodeIncompatible, "")
 		}
 	}
@@ -264,6 +262,15 @@ func ValidateManifest(input any, options ManifestOptions) (map[string]any, error
 		return nil, err
 	}
 	return normalizeManifest(manifest), nil
+}
+
+func (options ManifestOptions) matchesNode(nodeRange string) bool {
+	version := strings.TrimSpace(options.NodeVersion)
+	if version == "" && options.ProbeNodeVersion != nil {
+		version = strings.TrimSpace(options.ProbeNodeVersion())
+	}
+	// 宿主版本未知时拒绝受约束的 JS 插件。
+	return version != "" && satisfiesSemverRange(version, nodeRange)
 }
 
 func validatePermissions(manifest map[string]any) error {

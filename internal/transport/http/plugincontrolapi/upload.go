@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/madou1217/ai_home/application/plugincontrol"
 	plugincontract "github.com/madou1217/ai_home/contracts/plugins"
 	"github.com/madou1217/ai_home/internal/adapters/pluginartifact"
 	"github.com/madou1217/ai_home/internal/pluginerr"
@@ -95,12 +94,7 @@ func (handler *Handler) upload(response http.ResponseWriter, request *http.Reque
 			return
 		}
 	}
-	options := plugincontrol.AcceptOptions{
-		HostVersion:    headerOr(request, HostVersionHeader, "1.0.0"),
-		NodeVersion:    handler.installNodeVersion(request),
-		RequireSigned:  requireSigned,
-		AllowUntrusted: !requireSigned,
-	}
+	options := handler.installOptions(request, requireSigned)
 	result, installErr := handler.installer.Install(request.Context(), file, options)
 	handler.respondInstall(response, result, installErr)
 }

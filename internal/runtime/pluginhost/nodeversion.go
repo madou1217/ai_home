@@ -15,13 +15,21 @@ const nodeVersionProbeTimeout = 3 * time.Second
 // ResolveNodeVersion 返回本机 JS 运行时版本（去掉 "v" 前缀）。
 //
 // 宿主事实只有一个来源：宿主显式注入的 AIH_NODE_VERSION 优先（部署侧已知版本时
-// 不必为探测再起进程），其次执行 `node --version`。两者都拿不到时返回空串，
+// 不必为探测再起进程），否则对与插件宿主相同的可执行文件执行 --version。失败返回空串，
 // 由调用方按「未知版本」处理——manifest 的 engines.node 约束不能被无根据地放行。
 func ResolveNodeVersion(lookupEnv func(string) (string, bool)) string {
+	var binary string
+	if lookupEnv != nil {
+		binary, _ = lookupEnv("AIH_NODE_BIN")
+	}
+	return resolveHostNodeVersion(lookupEnv, binary)
+}
+
+func resolveHostNodeVersion(lookupEnv func(string) (string, bool), binary string) string {
 	if version := configuredNodeVersion(lookupEnv); version != "" {
 		return version
 	}
-	return probeNodeVersion("node")
+	return probeNodeVersion(firstNonEmpty(binary, "node"))
 }
 
 func configuredNodeVersion(lookupEnv func(string) (string, bool)) string {
@@ -61,7 +69,7 @@ type nodeVersionProbe struct {
 	at      time.Time
 }
 
-func (c *nodeVersionCache) resolve(ctx context.Context) string {
+func (c *nodeVersionCache) resolve(ctx context.Context, binary string) string {
 	if version := configuredNodeVersion(os.LookupEnv); version != "" {
 		return version
 	}
@@ -71,7 +79,7 @@ func (c *nodeVersionCache) resolve(ctx context.Context) string {
 	if ctx.Err() != nil {
 		return ""
 	}
-	path, err := exec.LookPath("node")
+	path, err := exec.LookPath(firstNonEmpty(binary, "node"))
 	if err != nil {
 		return ""
 	}

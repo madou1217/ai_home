@@ -51,7 +51,7 @@ func VerifyInstalledNetworkArtifact(home, digest, artifact, directory string, ma
 	}
 	// Older Node installs omitted the default kind. Apply the same contract
 	// normalization to the registered manifest; do not ignore semantic differences.
-	registered, err := ValidateManifest(manifest, ManifestOptions{HostVersion: options.HostVersion, NodeVersion: options.NodeVersion, Target: options.Target})
+	registered, err := ValidateManifest(manifest, manifestOptions(options))
 	if err != nil {
 		return err
 	}

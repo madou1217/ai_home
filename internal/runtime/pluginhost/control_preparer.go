@@ -91,7 +91,15 @@ func (p *ControlPreparer) DesiredPlugins(ctx context.Context) ([]PluginSpec, err
 	if err != nil {
 		return nil, err
 	}
-	return p.verifiedHostPlugins(doc, "")
+	return p.verifiedHostPlugins(doc, "", p.admissionNodeProbe())
+}
+
+// 同一次候选构建可能复验多个制品、同一制品的多个实例。只共享本次的版本事实，
+// 每次准入仍重新校验签名和文件，不能复用 Doctor 的跨请求缓存。
+func (p *ControlPreparer) admissionNodeProbe() func() string {
+	return sync.OnceValue(func() string {
+		return resolveHostNodeVersion(os.LookupEnv, p.runtime.options.NodePath)
+	})
 }
 
 // Prepare 执行与 Node control.prepareInstance + runtime.prepare 逐字对齐的校验、候选构建与宿主预热。
@@ -118,9 +126,10 @@ func (p *ControlPreparer) Prepare(ctx context.Context, request plugincontrol.Pre
 	}
 
 	var auditDetails map[string]any
+	probe := p.admissionNodeProbe()
 	switch request.Operation {
 	case plugincontrol.OperationEnable:
-		auditDetails, err = p.mutateEnable(&doc, inputMap)
+		auditDetails, err = p.mutateEnable(&doc, inputMap, probe)
 	case plugincontrol.OperationDisable:
 		auditDetails, err = p.mutateDisable(&doc, inputMap)
 	}
@@ -135,7 +144,7 @@ func (p *ControlPreparer) Prepare(ctx context.Context, request plugincontrol.Pre
 			strictInstance = stringField(inputMap, "pluginId")
 		}
 	}
-	plugins, err := p.verifiedHostPlugins(doc, strictInstance)
+	plugins, err := p.verifiedHostPlugins(doc, strictInstance, probe)
 	if err != nil {
 		return plugincontrol.PreparedCandidate{}, err
 	}
@@ -209,7 +218,7 @@ func (p *ControlPreparer) Doctor(ctx context.Context) DoctorReport {
 	validation := pluginartifact.ManifestOptions{
 		HostVersion:      p.hostVersion,
 		NodeVersion:      p.nodeVersion,
-		ProbeNodeVersion: sync.OnceValue(func() string { return p.doctorNode.resolve(ctx) }),
+		ProbeNodeVersion: sync.OnceValue(func() string { return p.doctorNode.resolve(ctx, p.runtime.options.NodePath) }),
 	}
 	report := DoctorReport{
 		OK:            true,
@@ -396,7 +405,7 @@ func (p *ControlPreparer) Doctor(ctx context.Context) DoctorReport {
 		}
 		manifest, _ := matched["manifest"].(map[string]any)
 		if enabled && pluginartifact.RequiresTrustedNetworkSignature(manifest) {
-			if err := p.verifyNetworkRecord(matched); err != nil {
+			if err := p.verifyNetworkRecord(matched, validation.ProbeNodeVersion); err != nil {
 				report.Issues = append(report.Issues, DoctorIssue{Code: "plugin_network_verification_failed", InstanceID: instID, PluginID: pluginID, Detail: firstNonEmpty(errorCode(err), "network_verification_failed")})
 			}
 		}
@@ -432,7 +441,7 @@ func (p *ControlPreparer) Doctor(ctx context.Context) DoctorReport {
 	return report
 }
 
-func (p *ControlPreparer) mutateEnable(doc *rawControlDoc, input map[string]any) (map[string]any, error) {
+func (p *ControlPreparer) mutateEnable(doc *rawControlDoc, input map[string]any, probe func() string) (map[string]any, error) {
 	pluginID := stringField(input, "pluginId")
 	if pluginID == "" {
 		return nil, pluginerr.New(CodePluginIDRequired, "")
@@ -444,7 +453,7 @@ func (p *ControlPreparer) mutateEnable(doc *rawControlDoc, input map[string]any)
 	}
 	manifest, _ := target["manifest"].(map[string]any)
 	if pluginartifact.RequiresTrustedNetworkSignature(manifest) {
-		if err := p.verifyNetworkRecord(target); err != nil {
+		if err := p.verifyNetworkRecord(target, probe); err != nil {
 			return nil, err
 		}
 	}

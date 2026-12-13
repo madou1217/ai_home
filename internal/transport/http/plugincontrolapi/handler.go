@@ -42,8 +42,7 @@ const (
 	maxStateBodyBytes = 5 << 20
 	// maxBodyBytes 与插件管理路由的 MAX_BODY_BYTES（256KB）一致。
 	maxBodyBytes = 256 * 1024
-	// HostVersionHeader / RuntimeVersionHeader 是安装请求给出的宿主事实。
-	// 插件语言不限；JavaScript 插件按 JS 运行时版本判断 engines。
+	// RuntimeVersionHeader 仅兼容未提供运行时解析器的旧宿主，不能覆盖服务端事实。
 	HostVersionHeader    = "X-Aih-Host-Version"
 	RuntimeVersionHeader = "X-Aih-JS-Runtime-Version"
 )
@@ -64,7 +63,7 @@ type StateCommitter interface {
 	Commit(ctx context.Context, operation plugincontrol.Operation, expectedRevision int64, candidate []byte) (int64, error)
 }
 
-// InstanceOperator 是实例启停用例（读 revision → Node prepare → CAS → activate）。
+// InstanceOperator 是实例启停用例（读 revision → 宿主 prepare → CAS → activate）。
 type InstanceOperator interface {
 	Apply(ctx context.Context, operation plugincontrol.Operation, instanceID string, input json.RawMessage, expectedRevision *int64) (plugincontrol.InstanceResult, error)
 }
@@ -75,11 +74,11 @@ type Dependencies struct {
 	Installer  Installer
 	// AIHomeDir 是服务端插件数据根；安装时登记发布公钥需要它。
 	AIHomeDir string
-	// RuntimeVersion resolves the server-owned Node version for browser installs.
+	// RuntimeVersion 按需解析目标服务的 Node 版本，供 CLI 和浏览器安装共用。
 	RuntimeVersion func() string
 	// Committer 为空时只关闭 state/commit 路由；install/uninstall 不受影响。
 	Committer StateCommitter
-	// Operator 为空时只关闭实例启停路由；Node 代理会得到 404（不回落到本地写）。
+	// Operator 为空时只关闭实例启停路由，调用方得到 404。
 	Operator InstanceOperator
 	// OnAudit 在 install / uninstall 成功落盘后追加审计记录（可选）。
 	OnAudit func(operation string, details map[string]any)
@@ -185,23 +184,24 @@ func (handler *Handler) install(response http.ResponseWriter, request *http.Requ
 		}
 	}
 	requireSigned := payload.RequireSigned || pluginartifact.GlobalRequireSignedPlugins()
-	options := plugincontrol.AcceptOptions{
-		HostVersion:    headerOr(request, HostVersionHeader, "1.0.0"),
-		NodeVersion:    handler.installNodeVersion(request),
-		RequireSigned:  requireSigned,
-		AllowUntrusted: !requireSigned,
-	}
+	options := handler.installOptions(request, requireSigned)
 	result, err := handler.installer.Install(request.Context(), file, options)
 	handler.respondInstall(response, result, err)
 }
 
-// Use the host runtime fact when the composition root provides it. The header
-// remains available to callers of the isolated handler with no runtime resolver.
-func (handler *Handler) installNodeVersion(request *http.Request) string {
-	if handler.runtimeVersion != nil {
-		return strings.TrimSpace(handler.runtimeVersion())
+// Resolve engines.node on the installation host, never on a remote CLI.
+// Keep the legacy header only for embedders without a host resolver.
+func (handler *Handler) installOptions(request *http.Request, requireSigned bool) plugincontrol.AcceptOptions {
+	options := plugincontrol.AcceptOptions{
+		HostVersion:      headerOr(request, HostVersionHeader, "1.0.0"),
+		ProbeNodeVersion: handler.runtimeVersion,
+		RequireSigned:    requireSigned,
+		AllowUntrusted:   !requireSigned,
 	}
-	return firstHeader(request, RuntimeVersionHeader)
+	if handler.runtimeVersion == nil {
+		options.NodeVersion = firstHeader(request, RuntimeVersionHeader)
+	}
+	return options
 }
 
 // respondInstall 统一安装成功后的审计与响应，JSON 安装与上传安装共用。

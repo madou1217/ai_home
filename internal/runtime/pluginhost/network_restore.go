@@ -5,19 +5,21 @@ import (
 	"github.com/madou1217/ai_home/internal/pluginerr"
 )
 
-func (p *ControlPreparer) verifyNetworkRecord(record map[string]any) error {
+func (p *ControlPreparer) verifyNetworkRecord(record map[string]any, probe func() string) error {
 	manifest, _ := record["manifest"].(map[string]any)
 	signature, _ := record["signature"].(map[string]any)
 	if stringField(signature, "status") != "signed" {
 		return pluginerr.New("plugin_signature_required", "网络能力插件需要受信任签名；请安装已签名版本")
 	}
-	return pluginartifact.VerifyInstalledNetworkArtifact(p.aiHomeDir, stringField(record, "digest"), stringField(record, "artifact"), stringField(record, "directory"), manifest, pluginartifact.AcceptOptions{HostVersion: p.hostVersion, NodeVersion: p.nodeVersion})
+	options := pluginartifact.AcceptOptions{HostVersion: p.hostVersion, NodeVersion: p.nodeVersion, ProbeNodeVersion: probe}
+	return pluginartifact.VerifyInstalledNetworkArtifact(p.aiHomeDir, stringField(record, "digest"),
+		stringField(record, "artifact"), stringField(record, "directory"), manifest, options)
 }
 
 // Recheck network artifacts at each generation construction, including recovery.
 // Quarantine only the failing network instance; never rewrite persisted intent.
 // Explicitly enabling a failing instance returns an error instead of success.
-func (p *ControlPreparer) verifiedHostPlugins(doc rawControlDoc, strictInstance string) ([]PluginSpec, error) {
+func (p *ControlPreparer) verifiedHostPlugins(doc rawControlDoc, strictInstance string, probe func() string) ([]PluginSpec, error) {
 	specs, err := buildHostPluginsFromDoc(doc)
 	if err != nil {
 		return nil, err
@@ -35,7 +37,7 @@ func (p *ControlPreparer) verifiedHostPlugins(doc rawControlDoc, strictInstance 
 		}
 		if pluginartifact.RequiresTrustedNetworkSignature(spec.Manifest) {
 			record := findInstalledRecord(doc.installedMaps, spec.PluginID, spec.Version)
-			if err := p.verifyNetworkRecord(record); err != nil {
+			if err := p.verifyNetworkRecord(record, probe); err != nil {
 				if p.onAudit != nil {
 					p.onAudit("network-plugin-quarantined", map[string]any{"pluginId": spec.PluginID, "version": spec.Version, "instanceId": spec.InstanceID, "code": firstNonEmpty(errorCode(err), "network_verification_failed")})
 				}

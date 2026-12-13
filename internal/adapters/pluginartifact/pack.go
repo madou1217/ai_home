@@ -35,8 +35,11 @@ type BuildOptions struct {
 	Target string
 	// HostVersion 覆盖宿主版本判定；空值使用默认值。
 	HostVersion string
-	// NodeVersion 覆盖引擎判定；空值不限制。
-	NodeVersion string
+	// 显式版本优先；仅受 engines.node 约束的 JS 插件需要执行探测。
+	NodeVersion      string
+	ProbeNodeVersion func() string `json:"-"`
+	// ForInstall 仅用于发送至安装端的临时包，服务端会重新执行完整的 ValidateManifest。
+	ForInstall bool
 }
 
 // BuildSignature 是打包结果的签名摘要。
@@ -85,11 +88,12 @@ func BuildArtifact(sourceDir, outputFile string, options BuildOptions) (BuildRes
 	if err != nil {
 		return BuildResult{}, err
 	}
-	validated, err := ValidateManifest(source.Manifest, ManifestOptions{
-		HostVersion: options.HostVersion,
-		NodeVersion: options.NodeVersion,
-		Target:      options.Target,
-	})
+	validated, err := validateManifest(source.Manifest, ManifestOptions{
+		HostVersion:      options.HostVersion,
+		NodeVersion:      options.NodeVersion,
+		ProbeNodeVersion: options.ProbeNodeVersion,
+		Target:           options.Target,
+	}, options.ForInstall)
 	if err != nil {
 		return BuildResult{}, err
 	}

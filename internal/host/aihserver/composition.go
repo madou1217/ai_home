@@ -110,6 +110,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -171,7 +172,7 @@ type serverHandlers struct {
 	frontDoor http.Handler
 	// clientIdentity 给携带客户端 Key 的请求注入调用方身份与请求统计作用域。
 	clientIdentity func(http.Handler) http.Handler
-	// webUITerminal 是 WebUI 底部终端的会话与 SSE 入口（挂管理前缀，Node 反代）。
+	// webUITerminal 由浏览器和管理路由共用，持有同一组终端会话。
 	webUITerminal http.Handler
 	// webuiAccounts 是账号页读模型（camelCase，字段与 Node 行同名）。
 	webuiAccounts http.Handler
@@ -849,9 +850,8 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	if err != nil {
 		return serverHandlers{}, nil, fmt.Errorf("创建账号管理鉴权失败: %w", err)
 	}
-	// WebUI 终端：PTY 会话、回放缓冲与 mux SSE 全部由 Go 承接，Node 只做管理密钥后的反代。
-	// ExitRetention 对齐 Node「退出后 250ms 清理」的语义：否则连续开关终端会让已退出
-	// 会话在保留期内继续占住 24 个会话名额。
+	// WebUI 终端：Go 负责鉴权、PTY、回放和 mux SSE。退出后短暂保留会话，
+	// 避免连续开关终端时已退出的会话长时间占用名额。
 	startupContext := dependencies.Context
 	if startupContext == nil {
 		startupContext = context.Background()
@@ -877,7 +877,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	terminalService := terminalsession.NewService(pty.NewStarter(), terminalsession.Options{
 		MaxSessions:   64, // Multiple overviews each own a separate borrowed client.
 		ExitRetention: 250 * time.Millisecond,
-		// WebUI SSH 终端：Node 传入连接事实，Go 直接建 SSH PTY。
+		// SSH 工作区路由传入连接配置，直接建立 SSH PTY。
 		RemoteStarter: func(ctx context.Context, remote terminalsession.RemoteSpec, size pty.Size) (pty.Session, error) {
 			config, ok := remote.Config.(sshremote.Config)
 			if !ok {
@@ -893,10 +893,13 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	// 同一个 tmux 探测实例同时服务 WebUI 终端与 SSH 工作区状态，避免两套实现漂移。
 	terminalDurable := webuiterminalapi.NewTmuxStore()
 	webUITerminalHandler, err := webuiterminalapi.NewHandler(webuiterminalapi.Dependencies{
-		Authorizer:     authorizer,
-		Sessions:       terminalService,
-		Durable:        terminalDurable,
-		NativeSessions: &persistent.TmuxSessionStore{AIHomeDir: aiHomeDir},
+		Authorizer: authorizer,
+		Sessions:   terminalService,
+		Durable:    terminalDurable,
+		// 与全局会话目录一样，仅在已确认本机 socket 布局时跳过不存在的目标。
+		NativeSessions: &persistent.TmuxSessionStore{
+			AIHomeDir: aiHomeDir, Platform: runtime.GOOS, SkipMissingSockets: true,
+		},
 	})
 	if err != nil {
 		_ = terminalService.Close()

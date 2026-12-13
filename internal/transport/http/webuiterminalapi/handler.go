@@ -1,13 +1,8 @@
 // Package webuiterminalapi 提供 WebUI 底部终端面板的 Go 传输层。
 //
-// 边界（重要）：
-//   - 终端会话（PTY、回放缓冲、空闲回收、mux SSE 分发）全部由本包的
-//     terminalsession.Service 承担；Node 只保留浏览器路径与管理密钥门，把请求原样
-//     反代到 /v1/management/webui/terminal/*；
-//   - 浏览器协议与 SSE 帧形状必须与旧 Node 实现逐字段一致（见 sessions.go / sse.go），
-//     前端不感知这次迁移；
-//   - 需要任意可执行/argv/env 的入口只有 /launch：它面向 Node 进程内的账号/远程工作区
-//     启动器，永远不经浏览器路由转发。浏览器 /open 只接受 cols/rows/muxId/cwd/sessionKey。
+// BrowserHandler 只将允许的 /v0 操作交给同一 Go 管理处理器鉴权和处理。
+// 可指定可执行文件、argv 和环境的 /launch 仅限管理入口，不经浏览器路由转发。
+// SSH 工作区等进程内调用方直接使用 LaunchSession。
 //
 // 持久化：会话 key 对应的 tmux 外层由 tmux.go 管理（与旧 Node webui-terminal-persistence
 // 同一套 socket 命名与 systemd scope 语义），服务重启后 attach 可接回原 shell。
@@ -29,10 +24,11 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 	"github.com/madou1217/ai_home/internal/runtime/pty"
 	"github.com/madou1217/ai_home/internal/runtime/terminalsession"
+	"github.com/madou1217/ai_home/internal/transport/http/readview"
 )
 
 const (
-	// Prefix 是本切片的管理前缀。浏览器仍走 Node 的 /v0/webui/terminal/*。
+	// Prefix 是管理前缀，浏览器别名见 BrowserPrefix。
 	Prefix = "/v1/management/webui/terminal"
 
 	// defaultCols / defaultRows 与 Node 路由的缺省尺寸一致。
@@ -123,10 +119,7 @@ type Handler struct {
 	muxes    map[string]*muxStream
 	meta     map[string]*sessionMeta
 
-	rowsMu     sync.Mutex
-	rowsCache  []persistent.SessionRow
-	rowsAt     time.Time
-	rowsCached bool
+	rows readview.View[[]persistent.SessionRow]
 
 	closedOnce sync.Once
 	closedCh   chan struct{}
@@ -278,6 +271,7 @@ func (handler *Handler) Close() error {
 	if handler.closedCh != nil {
 		handler.closedOnce.Do(func() { close(handler.closedCh) })
 	}
+	handler.rows.Clear()
 	handler.mu.Lock()
 	muxes := make([]*muxStream, 0, len(handler.muxes))
 	for id, stream := range handler.muxes {

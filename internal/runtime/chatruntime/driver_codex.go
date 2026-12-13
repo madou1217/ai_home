@@ -1271,12 +1271,6 @@ func (d *CodexSessionDriver) observe(active *codexActiveTurn, msg CodexJSONRPCMe
 	ctx, cancel := context.WithTimeout(ctx, defaultCodexRPCTimeout)
 	defer cancel()
 	var obs CodexBridgeObservation
-	if active.toolOrder != nil {
-		if err := active.toolOrder.ObserveRaw(msg); err != nil {
-			active.settle(nil, err)
-			return
-		}
-	}
 	if serverRequest {
 		obs = d.bridge.ForwardServerRequest(ctx, msg, active.tc.TurnID, active.tc.RunID, d.runtime.RuntimeScope)
 	} else {

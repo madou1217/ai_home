@@ -418,10 +418,12 @@ func (b *CodexSessionEventBridge) ForwardNotification(
 		msg.Params = CloneMap(msg.Params)
 		msg.Params["model"] = model
 	}
-	if toolOrder != nil && msg.Method == "rawResponseItem/completed" {
-		toolOrder.ObserveRaw(msg)
-	}
 	b.recordNativeEvidence(ctx, msg)
+	if toolOrder != nil && msg.Method == "rawResponseItem/completed" {
+		if err := toolOrder.ObserveRaw(msg); err != nil {
+			return CodexBridgeObservation{Err: err}
+		}
+	}
 
 	mapped := MapCodexAppServerMessage(msg, b.sessionID, b.onUnknownMethod)
 	if mapped.Classification == "known_noop" {

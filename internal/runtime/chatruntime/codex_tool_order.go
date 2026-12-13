@@ -78,19 +78,37 @@ func (o *CodexToolOrder) ObserveRaw(msg CodexJSONRPCMessage) error {
 		o.mu.Unlock()
 		return err
 	}
-	if len(o.calls) >= maxCodexToolOrderCalls || len(o.outputsBeforeCalls) >= maxCodexToolOrderCalls {
-		o.failure = NewError("codex_tool_order_capacity", http.StatusServiceUnavailable, nil)
-		o.mu.Unlock()
-		return o.runWrites(nil)
-	}
-	if stage == "call" {
-		o.registerLocked(aliases, sourceID)
-	} else if stage == "output" {
+	switch {
+	case len(o.calls) >= maxCodexToolOrderCalls:
+		o.failure = o.capacityErrorLocked("calls", 0)
+	case len(o.outputsBeforeCalls) >= maxCodexToolOrderCalls:
+		o.failure = o.capacityErrorLocked("unmatched_outputs", 0)
+	case stage == "output":
 		o.noteOutputLocked(aliases)
+	case stage == "call" || stage == "inline":
+		call := o.registerLocked(aliases, sourceID)
+		// A hosted tool's typed completion can precede its raw record. The
+		// record carries its own result; no second *_output will arrive. Only
+		// release this slot, in order, never an earlier two-part call.
+		if stage == "inline" && call != nil {
+			call.outputSeen = true
+		}
 	}
 	writes := o.collectDrainLocked()
 	o.mu.Unlock()
 	return o.runWrites(writes)
+}
+
+// Capture queue pressure before runWrites clears failed callbacks. The turn
+// failure may only carry Message, so keep it useful without tool IDs or data.
+func (o *CodexToolOrder) capacityErrorLocked(reason string, incoming int) error {
+	message := fmt.Sprintf("tool order rejected frame (%s): %d pending events (limit %d), %d buffered bytes, %d incoming bytes (limit %d), %d calls, %d unmatched outputs (limit %d each)",
+		reason, o.pendingEvents, maxCodexToolOrderEvents, o.pendingBytes, incoming, maxCodexToolOrderBytes, len(o.calls), len(o.outputsBeforeCalls), maxCodexToolOrderCalls)
+	return NewErrorWithMessage("codex_tool_order_capacity", http.StatusServiceUnavailable, message, map[string]any{
+		"reason": reason, "pendingEvents": o.pendingEvents, "eventLimit": maxCodexToolOrderEvents,
+		"bufferedBytes": o.pendingBytes, "incomingBytes": incoming, "byteLimit": maxCodexToolOrderBytes,
+		"calls": len(o.calls), "unmatchedOutputs": len(o.outputsBeforeCalls), "callLimit": maxCodexToolOrderCalls,
+	})
 }
 
 // DispatchOrdered preserves the legacy constructor port; real mapped events pass a byte cost.
@@ -115,8 +133,12 @@ func (o *CodexToolOrder) dispatch(callID string, bytes int, fn func() error) err
 		o.mu.Unlock()
 		return o.runWrites([]codexQueuedToolEvent{{fn: fn}})
 	}
-	if o.pendingEvents >= maxCodexToolOrderEvents || bytes > maxCodexToolOrderBytes-o.pendingBytes {
-		o.failure = NewError("codex_tool_order_capacity", http.StatusServiceUnavailable, nil)
+	if o.pendingEvents >= maxCodexToolOrderEvents {
+		o.failure = o.capacityErrorLocked("events", bytes)
+	} else if bytes > maxCodexToolOrderBytes-o.pendingBytes {
+		o.failure = o.capacityErrorLocked("bytes", bytes)
+	}
+	if o.failure != nil {
 		o.mu.Unlock()
 		return o.runWrites(nil)
 	}
@@ -145,10 +167,10 @@ func (o *CodexToolOrder) Flush() error {
 	return o.runWrites(writes)
 }
 
-func (o *CodexToolOrder) registerLocked(aliases []string, sourceID string) {
+func (o *CodexToolOrder) registerLocked(aliases []string, sourceID string) *codexOrderedCall {
 	uniq := uniqueNonEmptyStrings(aliases)
 	if len(uniq) == 0 {
-		return
+		return nil
 	}
 	var prior *codexOrderedCall
 	priorCount := 0
@@ -187,7 +209,7 @@ func (o *CodexToolOrder) registerLocked(aliases []string, sourceID string) {
 			if source != "" {
 				prior.sourceIDs[source] = struct{}{}
 			}
-			return
+			return prior
 		}
 	}
 
@@ -213,6 +235,7 @@ func (o *CodexToolOrder) registerLocked(aliases []string, sourceID string) {
 	for _, a := range uniq {
 		o.bindAliasLocked(a, call)
 	}
+	return call
 }
 
 func (o *CodexToolOrder) noteOutputLocked(aliases []string) {
@@ -323,7 +346,19 @@ func codexRawToolIdentity(item map[string]any) (string, []string, string) {
 	case "local_shell_call":
 		return "call", []string{asString(item["call_id"]), sourceID}, sourceID
 	case "web_search_call", "image_generation_call":
-		return "call", []string{sourceID, asString(item["call_id"])}, sourceID
+		// rawResponseItem/completed is itself terminal for web search when
+		// the optional status is absent. Never apply this to function_call:
+		// its "completed" means arguments ready, not execution finished.
+		aliases := []string{sourceID, asString(item["call_id"])}
+		switch asString(item["status"]) {
+		case "completed", "failed", "cancelled", "incomplete":
+			return "inline", aliases, sourceID
+		case "":
+			if t == "web_search_call" {
+				return "inline", aliases, sourceID
+			}
+		}
+		return "call", aliases, sourceID
 	case "function_call_output", "custom_tool_call_output", "tool_search_output":
 		return "output", []string{asString(item["call_id"]), sourceID}, sourceID
 	default:

@@ -118,6 +118,7 @@ type watchSnapshotEvent struct {
 	Revision  int64         `json:"revision"`
 	UpdatedAt int64         `json:"updatedAt"`
 	Projects  []projectView `json:"projects"`
+	Truncated bool          `json:"truncated,omitempty"`
 }
 
 // watchRuntimeEvent 与 Node 的 runtime 帧同形。
@@ -133,7 +134,7 @@ type projectWatchHub struct {
 	handler   *Handler
 	heartbeat time.Duration
 
-	// refreshMu 串行化重建；force POST 与事件触发的重建共享同一把锁。
+	// refreshMu 串行化重建，HTTP 请求不直接等这把锁。
 	refreshMu sync.Mutex
 
 	mu            sync.Mutex
@@ -145,17 +146,20 @@ type projectWatchHub struct {
 
 	subscribers map[*projectWatchSubscriber]struct{}
 
-	snapshot    []projectView
-	hasSnapshot bool
-	revision    int64
-	updatedAt   int64
+	// A write or the loss of the last subscriber invalidates an in-flight scan.
+	epoch        uint64
+	snapshot     *watchSnapshotEvent
+	lastComplete []projectView // provider rows only, before applying visibility
+	revision     int64
 
 	runningKeys      []string
 	lastLifecycleAt  int64
 	lastSnapshotTime time.Time
 
 	timer         *time.Timer
+	requested     *snapshotRequest
 	snapshotDirty bool
+	snapshotRetry bool
 	runtimeDirty  bool
 	closed        bool
 }
@@ -195,7 +199,7 @@ func unregisterActiveHub(aiHomeDir string, hub *projectWatchHub) {
 	}
 }
 
-// NotifyWatchers 触发指定 aiHomeDir 下所有活跃项目监听中心立即重建并广播快照。
+// NotifyWatchers 请求活跃的监听中心重建快照，返回等待期内是否已经广播。
 func NotifyWatchers(ctx context.Context, aiHomeDir string) bool {
 	key := filepath.Clean(strings.TrimSpace(aiHomeDir))
 	if key == "" || key == "." {
@@ -209,16 +213,7 @@ func NotifyWatchers(ctx context.Context, aiHomeDir string) bool {
 	}
 	activeHubsMu.Unlock()
 
-	broadcasted := false
-	for _, hub := range hubs {
-		if hub.subscriberCount() > 0 {
-			hub.refresh(ctx, true)
-			if hub.broadcastSnapshot() {
-				broadcasted = true
-			}
-		}
-	}
-	return broadcasted
+	return requestSnapshots(ctx, true, hubs...).broadcasted
 }
 
 // watch 返回本 Handler 唯一的项目事件中心（不启动 watcher）。
@@ -319,10 +314,14 @@ func (hub *projectWatchHub) stopIfIdle() {
 	hub.watched = nil
 	hub.runtimeParent = ""
 	hub.targetsDirty = false
-	if hub.timer != nil {
-		hub.timer.Stop()
-		hub.timer = nil
-	}
+	hub.epoch++
+	hub.snapshot = nil
+	hub.lastComplete = nil
+	hub.lastSnapshotTime = time.Time{}
+	hub.snapshotRetry = false
+	hub.runningKeys = nil
+	hub.lastLifecycleAt = 0
+	hub.cancelScheduledLocked()
 	hub.mu.Unlock()
 	if source != nil {
 		_ = source.Close()
@@ -369,12 +368,23 @@ func (hub *projectWatchHub) scheduleLocked(delay time.Duration) {
 	if delay < 0 {
 		delay = 0
 	}
-	hub.timer = time.AfterFunc(delay, func() {
+	var timer *time.Timer
+	timer = time.AfterFunc(delay, func() {
+		hub.refreshMu.Lock()
+		defer hub.refreshMu.Unlock()
 		hub.mu.Lock()
+		// A forced scan may have replaced a timer that was already firing.
+		if hub.timer != timer || hub.closed || !hub.active {
+			hub.mu.Unlock()
+			return
+		}
 		hub.timer = nil
+		request, epoch := hub.requested, hub.epoch
+		hub.requested = nil
 		hub.mu.Unlock()
-		hub.refresh(context.Background(), false)
+		hub.refresh(epoch, request)
 	})
+	hub.timer = timer
 }
 
 func (hub *projectWatchHub) subscribe() *projectWatchSubscriber {
@@ -406,18 +416,15 @@ func (hub *projectWatchHub) subscriberCount() int {
 	return len(hub.subscribers)
 }
 
-// refresh 是唯一的重建入口：先读运行态，再按需重建项目快照。
-//
-// force=true 供 POST snapshot 使用：跳过节流，且即使内容不变也由调用方决定是否广播。
-func (hub *projectWatchHub) refresh(ctx context.Context, force bool) {
-	hub.refreshMu.Lock()
-	defer hub.refreshMu.Unlock()
-
+// refresh 是唯一的重建入口。显式请求跳过节流，即使内容不变也只广播一帧。
+func (hub *projectWatchHub) refresh(epoch uint64, request *snapshotRequest) {
 	hub.mu.Lock()
-	if hub.closed {
+	if hub.closed || !hub.active || hub.epoch != epoch {
 		hub.mu.Unlock()
+		request.finish(false)
 		return
 	}
+	force := request != nil
 	needSnapshot := hub.snapshotDirty || force
 	needRuntime := hub.runtimeDirty || force
 	needTargets := hub.targetsDirty
@@ -436,6 +443,11 @@ func (hub *projectWatchHub) refresh(ctx context.Context, force bool) {
 	if needRuntime {
 		keys, lifecycleAt := readProjectRuntimeState(hub.runtimeStateDir(), time.Now())
 		hub.mu.Lock()
+		if hub.closed || !hub.active || hub.epoch != epoch {
+			hub.mu.Unlock()
+			request.finish(false)
+			return
+		}
 		changed := !reflect.DeepEqual(hub.runningKeys, keys)
 		if changed {
 			hub.runningKeys = keys
@@ -455,35 +467,8 @@ func (hub *projectWatchHub) refresh(ctx context.Context, force bool) {
 	}
 
 	if needSnapshot {
-		scanCtx, cancel := context.WithTimeout(ctx, hub.handler.scanTimeout)
-		projects, truncated := hub.handler.collect(scanCtx, aggregateOptions{})
-		cancel()
-
-		hub.mu.Lock()
-		hub.lastSnapshotTime = time.Now()
-		changed := false
-		// 扫描被预算/超时截断时不覆盖已有完整快照；首次建立仍使用部分结果。
-		if !truncated || !hub.hasSnapshot {
-			if !hub.hasSnapshot {
-				changed = true
-			} else {
-				changed = !reflect.DeepEqual(hub.snapshot, projects)
-			}
-			if changed {
-				hub.revision++
-				if hub.revision <= 0 {
-					hub.revision = 1
-				}
-				hub.updatedAt = time.Now().UnixMilli()
-				hub.snapshot = projects
-				hub.hasSnapshot = true
-			}
-		}
-		hub.mu.Unlock()
-
-		if changed {
-			hub.broadcastSnapshot()
-		}
+		delivered := hub.refreshSnapshot(epoch, force)
+		request.finish(delivered)
 		needTargets = true
 	}
 
@@ -544,19 +529,16 @@ func (hub *projectWatchHub) syncTargets() {
 
 func (hub *projectWatchHub) snapshotFrame() []byte {
 	hub.mu.Lock()
-	if !hub.hasSnapshot {
-		hub.mu.Unlock()
+	event := hub.snapshot
+	hub.mu.Unlock()
+	if event == nil {
 		return nil
 	}
-	event := watchSnapshotEvent{
-		Type:      "snapshot",
-		Revision:  hub.revision,
-		UpdatedAt: hub.updatedAt,
-		Projects:  hub.snapshot,
-	}
-	hub.mu.Unlock()
 	payload, err := json.Marshal(event)
-	if err != nil {
+	hub.mu.Lock()
+	current := hub.snapshot == event
+	hub.mu.Unlock()
+	if err != nil || !current {
 		return nil
 	}
 	return payload
@@ -574,43 +556,34 @@ func (hub *projectWatchHub) runtimeFrame() []byte {
 }
 
 // broadcast 永不阻塞事件循环：慢订阅者积压满队列就断开，浏览器会自行重连。
-func (hub *projectWatchHub) broadcast(payload []byte) bool {
+func (hub *projectWatchHub) broadcast(payload []byte, snapshot *watchSnapshotEvent) bool {
 	hub.mu.Lock()
-	if hub.closed || len(hub.subscribers) == 0 {
+	if hub.closed || len(hub.subscribers) == 0 || (snapshot != nil && hub.snapshot != snapshot) {
 		hub.mu.Unlock()
 		return false
 	}
-	targets := make([]*projectWatchSubscriber, 0, len(hub.subscribers))
-	for subscriber := range hub.subscribers {
-		targets = append(targets, subscriber)
-	}
-	hub.mu.Unlock()
-
+	// Check the generation and enqueue atomically with respect to writes.
+	var slow []*projectWatchSubscriber
 	delivered := false
-	for _, subscriber := range targets {
+	for subscriber := range hub.subscribers {
 		select {
 		case <-subscriber.done:
 			continue
 		case subscriber.events <- payload:
 			delivered = true
 		default:
-			// 队列满：断开这一路，避免拖慢整个 hub。
-			hub.unsubscribe(subscriber)
+			slow = append(slow, subscriber)
 		}
+	}
+	hub.mu.Unlock()
+	for _, subscriber := range slow {
+		hub.unsubscribe(subscriber)
 	}
 	return delivered
 }
 
-func (hub *projectWatchHub) broadcastSnapshot() bool {
-	payload := hub.snapshotFrame()
-	if payload == nil {
-		return false
-	}
-	return hub.broadcast(payload)
-}
-
 func (hub *projectWatchHub) broadcastRuntime() bool {
-	return hub.broadcast(hub.runtimeFrame())
+	return hub.broadcast(hub.runtimeFrame(), nil)
 }
 
 func (hub *projectWatchHub) shutdown() {
@@ -626,10 +599,7 @@ func (hub *projectWatchHub) shutdown() {
 	hub.active = false
 	source := hub.source
 	hub.source = nil
-	if hub.timer != nil {
-		hub.timer.Stop()
-		hub.timer = nil
-	}
+	hub.cancelScheduledLocked()
 	subscribers := make([]*projectWatchSubscriber, 0, len(hub.subscribers))
 	for subscriber := range hub.subscribers {
 		subscribers = append(subscribers, subscriber)
@@ -937,26 +907,4 @@ func (handler *Handler) serveWatch(responseWriter http.ResponseWriter, request *
 			flusher.Flush()
 		}
 	}
-}
-
-// serveSnapshot 对应 Node handleWebUiProjectsSnapshotRequest：
-// 强制重建并广播；没有订阅者时不启动 watcher，直接回答 broadcasted=false。
-func (handler *Handler) serveSnapshot(responseWriter http.ResponseWriter, request *http.Request) {
-	hub := handler.watch()
-	broadcasted := false
-	if hub.subscriberCount() > 0 {
-		hub.refresh(request.Context(), true)
-		broadcasted = hub.broadcastSnapshot()
-	}
-	writeJSON(responseWriter, http.StatusAccepted, struct {
-		OK          bool  `json:"ok"`
-		Accepted    bool  `json:"accepted"`
-		Broadcasted bool  `json:"broadcasted"`
-		RequestedAt int64 `json:"requestedAt"`
-	}{
-		OK:          true,
-		Accepted:    true,
-		Broadcasted: broadcasted,
-		RequestedAt: time.Now().UnixMilli(),
-	})
 }

@@ -32,16 +32,29 @@ func (handle *CodexTurnHandle) pinReadyConnection(ctx context.Context) (context.
 	if err := c.WaitForRecovery(wait); err != nil {
 		return nil, err
 	}
+	pinned, err := c.pinPublishedConnection(ctx, handle)
+	if wait.Err() != nil {
+		return nil, wait.Err()
+	}
+	return pinned, err
+}
+
+// Between turns, an inspection has an actor claim instead of a turn handle.
+// It must not combine observations or send cleanup RPCs across connections.
+func (c *CodexAppServerClient) pinPublishedConnection(ctx context.Context, handle *CodexTurnHandle) (context.Context, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err := wait.Err(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	prior, scoped := ctx.Value(codexRPCConnectionKey{}).(*exec.Cmd)
 	if !c.ready || !c.connected || c.recovery != nil || c.closed || c.retiring || c.cmd == nil ||
-		scoped && prior != c.cmd || handle.registration.cmd != c.cmd ||
-		c.bindings[handle.threadID] != handle.registration || !handle.registration.active.Load() {
+		scoped && prior != c.cmd || handle != nil && (handle.registration.cmd != c.cmd ||
+		c.bindings[handle.threadID] != handle.registration || !handle.registration.active.Load()) {
 		return nil, NewError("codex_app_server_disconnected", http.StatusBadGateway, nil)
+	}
+	if scoped {
+		return ctx, nil
 	}
 	return context.WithValue(ctx, codexRPCConnectionKey{}, c.cmd), nil
 }

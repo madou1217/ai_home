@@ -32,9 +32,10 @@ func newEventRepository(db *Database, idFactory func(string) string) *EventRepos
 
 // An unsuccessful resume may leave the previous native anchor untouched. It
 // still supersedes that turn's authority over descendants and terminals.
-func (r *EventRepository) checkStageTerminal(ctx context.Context, sid string, target stageControlTarget) error {
-	return r.db.withRead(ctx, func(db *sql.DB) error {
-		var kind, payload string
+func (r *EventRepository) checkStageTerminal(ctx context.Context, sid string, target stageControlTarget) (string, error) {
+	var kind string
+	err := r.db.withRead(ctx, func(db *sql.DB) error {
+		var payload string
 		var turn, run sql.NullString
 		err := db.QueryRowContext(ctx, `SELECT type, turn_id, run_id, payload_json FROM chat_runtime_events
 			WHERE session_id = ? AND type IN ('turn.queued','turn.started','turn.completed','turn.failed','turn.interrupted','run.lost')
@@ -59,6 +60,7 @@ func (r *EventRepository) checkStageTerminal(ctx context.Context, sid string, ta
 		}
 		return nil
 	})
+	return kind, err
 }
 
 func (r *EventRepository) Append(ctx context.Context, sessionID string, draft EventDraft) (EventEnvelope, error) {

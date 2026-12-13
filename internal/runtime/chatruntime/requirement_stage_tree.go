@@ -11,6 +11,7 @@ type stageThread struct {
 	id, parent, state string
 	turn              string
 	terminals         []string
+	settingsMismatch  string
 }
 
 func stageRPCList(ctx context.Context, client CodexRPCClient, method string, params map[string]any) ([]map[string]any, error) {
@@ -97,9 +98,13 @@ func hydrateStageThread(ctx context.Context, client CodexRPCClient, node stageTh
 		}
 	}
 	if node.id == root {
-		for _, field := range []string{"model", "serviceTier", "reasoningEffort", "approvalPolicy"} {
+		if want := asString(observed["approvalPolicy"]); want != "" && approval != want {
+			return node, fmt.Errorf("重新加载的原生阶段参数不一致：approvalPolicy")
+		}
+		for _, field := range []string{"model", "serviceTier", "reasoningEffort"} {
 			if want := asString(observed[field]); want != "" && asString(result[field]) != want {
-				return node, fmt.Errorf("重新加载的原生阶段参数不一致：%s", field)
+				node.settingsMismatch = field
+				break
 			}
 		}
 		if want := asString(observed["sandbox"]); want != "" && mode != want {
@@ -242,10 +247,11 @@ func (s *Service) RequirementStageQuiescent(ctx context.Context, original *Sessi
 		if actual, err := stageControlFor(current, stored); err != nil || actual != target {
 			return nil, stageControlMismatch()
 		}
-		if err = s.store.Events.checkStageTerminal(bounded, current.SessionID, target); err != nil {
+		terminal, err := s.store.Events.checkStageTerminal(bounded, current.SessionID, target)
+		if err != nil {
 			return nil, err
 		}
-		quiet, err := s.inspectStageTree(bounded, actor, current, target, known, stop && target.native != "")
+		quiet, err := s.inspectStageTree(bounded, actor, current, target, known, terminal, stop && target.native != "")
 		return map[string]any{"quiet": quiet}, err
 	})
 	return e == nil && result["quiet"] == true, e
@@ -258,7 +264,27 @@ func (r *ActorRegistry) ownsStageInspection(actor *SessionActor) bool {
 	return rec != nil && rec.actor == actor && !actor.disposed.Load()
 }
 
-func (s *Service) inspectStageTree(bounded context.Context, actor *SessionActor, session *Session, target stageControlTarget, known []string, stop bool) (quiet bool, err error) {
+// A first turn interrupted before turn_context can reload with account defaults.
+// Confirm only the empty, already idle thread; this is NOT evidence of model use
+// and must never authorize interrupting a turn, child or background process.
+func emptyInterruptedStage(ctx context.Context, c CodexRPCClient, target stageControlTarget) (bool, error) {
+	page, err := c.Request(ctx, "thread/turns/list", map[string]any{
+		"threadId": target.thread, "limit": 1, "sortDirection": "desc", "itemsView": "full",
+	})
+	if err != nil {
+		return false, err
+	}
+	rows, _ := page["data"].([]any)
+	if len(rows) != 1 || page["nextCursor"] != nil {
+		return false, nil
+	}
+	turn, _ := rows[0].(map[string]any)
+	items, ok := turn["items"].([]any)
+	return target.native != "" && turn["id"] == target.native && turn["status"] == "interrupted" &&
+		turn["itemsView"] == "full" && ok && len(items) == 0, nil
+}
+
+func (s *Service) inspectStageTree(bounded context.Context, actor *SessionActor, session *Session, target stageControlTarget, known []string, terminal string, stop bool) (quiet bool, err error) {
 	stage := requirementStage(session)
 	obs, _ := session.RuntimeBinding["requirementStageObserved"].(map[string]any)
 	root := target.thread
@@ -269,9 +295,22 @@ func (s *Service) inspectStageTree(bounded context.Context, actor *SessionActor,
 	if e := driver.client.EnsureConnected(bounded); e != nil {
 		return false, e
 	}
+	client, scoped := driver.client.(*CodexAppServerClient)
+	if scoped {
+		pinned, e := client.pinPublishedConnection(bounded, nil)
+		if e != nil {
+			return false, e
+		}
+		bounded = pinned
+	}
 	check := func() error {
 		if err := bounded.Err(); err != nil {
 			return err
+		}
+		if scoped {
+			if _, err := client.pinPublishedConnection(bounded, nil); err != nil {
+				return err
+			}
 		}
 		who := driver.client.GetVerifiedAccountIdentity()
 		if who == nil || !who.Verified || who.AccountRef != session.ExecutionAccountRef || !s.actors.ownsStageInspection(actor) {
@@ -308,6 +347,18 @@ func (s *Service) inspectStageTree(bounded context.Context, actor *SessionActor,
 	// A canonical cancellation can reach idle before the native root stops. Only
 	// the persisted canonical/native turn pair authorizes interrupting that root.
 	for _, n := range tree {
+		if n.settingsMismatch != "" {
+			if scoped && terminal == "turn.interrupted" && len(tree) == 1 && n.id == root && n.state == "idle" && len(n.terminals) == 0 {
+				empty, err := emptyInterruptedStage(bounded, driver.client, target)
+				if err != nil {
+					return false, err
+				}
+				if empty {
+					return true, check()
+				}
+			}
+			return false, fmt.Errorf("重新加载的原生阶段参数不一致：%s", n.settingsMismatch)
+		}
 		if n.id == root && n.turn != "" && target.native != n.turn {
 			return false, fmt.Errorf("根线程活动轮次不属于本次阶段，未执行停止")
 		}

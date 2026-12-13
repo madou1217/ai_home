@@ -117,7 +117,7 @@ func BuildRoleOptions(role ServiceRole, base Options, roleArgs []string) (Option
 		if strings.TrimSpace(opts.LogFile) == "" && strings.TrimSpace(opts.Home) != "" {
 			opts.LogFile = filepath.Join(opts.Home, "logs", "services", "workspace-connector.log")
 		}
-		opts.RequireNode = false
+		opts.NodeDependency = nil
 		if len(opts.Args) == 0 {
 			args := []string{"workspace", "connect"}
 			args = append(args, roleArgs...)
@@ -135,7 +135,7 @@ func BuildRoleOptions(role ServiceRole, base Options, roleArgs []string) (Option
 		if strings.TrimSpace(opts.LogFile) == "" && strings.TrimSpace(opts.Home) != "" {
 			opts.LogFile = filepath.Join(opts.Home, "logs", "services", "clipboard-e2ee.log")
 		}
-		opts.RequireNode = false
+		opts.NodeDependency = nil
 		if len(opts.Args) == 0 && len(roleArgs) > 0 {
 			args := []string{"network", "clipboard-e2ee"}
 			args = append(args, roleArgs...)

@@ -11,7 +11,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/madou1217/ai_home/internal/adapters/sqlitefile"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	pluginruntime "github.com/madou1217/ai_home/application/pluginruntime"
+	"github.com/madou1217/ai_home/internal/adapters/sqlitefile"
 )
 
 const (
@@ -63,29 +63,42 @@ func (reader *Reader) DatabasePath() string {
 // 数据库或表不存在按空状态处理：这与 Node 在全新数据根上的表现一致；
 // 只有“数据库存在但读不出来”才返回 ErrControlStateUnavailable。
 func (reader *Reader) ReadControlState(ctx context.Context) (pluginruntime.ControlState, error) {
+	data, err := reader.ReadRawControlState(ctx)
+	if err != nil {
+		return pluginruntime.ControlState{}, err
+	}
+	if data == nil {
+		return pluginruntime.ControlState{SchemaVersion: 1}.Normalize(), nil
+	}
+	return pluginruntime.DecodeControlState(data)
+}
+
+// ReadRawControlState 提供同一只读快照给需要解析完整启动规格的调用方。
+// 只有库、表或键不存在时才返回 nil；不可读或非法数据不能当作未启用插件。
+func (reader *Reader) ReadRawControlState(ctx context.Context) ([]byte, error) {
 	if reader == nil || reader.databasePath == "" || ctx == nil {
-		return pluginruntime.ControlState{}, pluginruntime.ErrControlStateUnavailable
+		return nil, pluginruntime.ErrControlStateUnavailable
 	}
 	info, err := os.Stat(reader.databasePath)
 	if errors.Is(err, os.ErrNotExist) {
-		return emptyControlState(), nil
+		return nil, nil
 	}
 	if err != nil || !info.Mode().IsRegular() {
-		return pluginruntime.ControlState{}, fmt.Errorf("%w: 无法确认数据库文件", pluginruntime.ErrControlStateUnavailable)
+		return nil, fmt.Errorf("%w: 无法确认数据库文件", pluginruntime.ErrControlStateUnavailable)
 	}
 
 	db, err := openReadOnly(ctx, reader.databasePath)
 	if err != nil {
-		return pluginruntime.ControlState{}, fmt.Errorf("%w: %v", pluginruntime.ErrControlStateUnavailable, err)
+		return nil, fmt.Errorf("%w: %v", pluginruntime.ErrControlStateUnavailable, err)
 	}
 	defer func() { _ = db.Close() }()
 
 	present, err := hasAppKVTable(ctx, db)
 	if err != nil {
-		return pluginruntime.ControlState{}, fmt.Errorf("%w: %v", pluginruntime.ErrControlStateUnavailable, err)
+		return nil, fmt.Errorf("%w: %v", pluginruntime.ErrControlStateUnavailable, err)
 	}
 	if !present {
-		return emptyControlState(), nil
+		return nil, nil
 	}
 
 	var value string
@@ -93,23 +106,15 @@ func (reader *Reader) ReadControlState(ctx context.Context) (pluginruntime.Contr
 		`SELECT value FROM app_kv WHERE key = ?`, pluginruntime.ControlStateKey,
 	).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
-		return emptyControlState(), nil
+		return nil, nil
 	}
 	if err != nil {
-		return pluginruntime.ControlState{}, fmt.Errorf("%w: %v", pluginruntime.ErrControlStateUnavailable, err)
+		return nil, fmt.Errorf("%w: %v", pluginruntime.ErrControlStateUnavailable, err)
 	}
-	if len(value) > pluginruntime.MaxControlStateBytes {
-		return pluginruntime.ControlState{}, pluginruntime.ErrControlStateInvalid
+	if len(value) > pluginruntime.MaxControlStateBytes || strings.TrimSpace(value) == "" {
+		return nil, pluginruntime.ErrControlStateInvalid
 	}
-	state, err := pluginruntime.DecodeControlState([]byte(value))
-	if err != nil {
-		return pluginruntime.ControlState{}, err
-	}
-	return state, nil
-}
-
-func emptyControlState() pluginruntime.ControlState {
-	return pluginruntime.ControlState{SchemaVersion: 1}.Normalize()
+	return []byte(value), nil
 }
 
 func hasAppKVTable(ctx context.Context, db *sql.DB) (bool, error) {

@@ -15,11 +15,10 @@ import (
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/runtime/autostart"
+	"github.com/madou1217/ai_home/internal/runtime/pluginhost"
 )
 
-// runServerAutostart handles the server/resident autostart verbs in Go before
-// the Node fallback. Supports --role server|connector|clipboard alongside the
-// default server role.
+// runServerAutostart manages the native server, connector and clipboard jobs.
 func runServerAutostart(ctx context.Context, arguments []string, runtime commandRuntime) (bool, error) {
 	if len(arguments) < 2 || (arguments[0] != "server" && arguments[0] != "daemon") || arguments[1] != "autostart" {
 		return false, nil
@@ -466,13 +465,13 @@ func resolveAutostartOptionsWithBinary(runtime commandRuntime, requireBinary boo
 		label = autostart.DefaultLabel
 	}
 	return autostart.Options{
-		Label:        label,
-		Home:         home,
-		HostHome:     hostHome,
-		ServerBinary: serverBinary,
-		WebDir:       webDir,
-		RequireNode:  true,
-		NodeBinary:   strings.TrimSpace(readEnv(runtime.lookupEnv, "AIH_NODE_BIN")),
+		Label:          label,
+		Home:           home,
+		HostHome:       hostHome,
+		ServerBinary:   serverBinary,
+		WebDir:         webDir,
+		NodeDependency: pluginhost.EnabledNodeDependency,
+		NodeBinary:     strings.TrimSpace(readEnv(runtime.lookupEnv, "AIH_NODE_BIN")),
 	}, nil
 }
 

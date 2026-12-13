@@ -600,7 +600,11 @@ type rawControlDoc struct {
 }
 
 func (p *ControlPreparer) loadStateDoc(ctx context.Context) (rawControlDoc, error) {
-	rawBytes, err := p.reader.ReadRawControlState(ctx)
+	return loadControlDoc(ctx, p.reader)
+}
+
+func loadControlDoc(ctx context.Context, reader ControlStateReader) (rawControlDoc, error) {
+	rawBytes, err := reader.ReadRawControlState(ctx)
 	if err != nil {
 		return rawControlDoc{}, err
 	}

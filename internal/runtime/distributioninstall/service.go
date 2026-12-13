@@ -15,6 +15,7 @@ import (
 
 	"github.com/madou1217/ai_home/internal/runtime/autostart"
 	"github.com/madou1217/ai_home/internal/runtime/desktopbuild"
+	"github.com/madou1217/ai_home/internal/runtime/pluginhost"
 )
 
 const defaultServiceLabel = "com.meadeo.ai_home"
@@ -128,14 +129,14 @@ func (h platformHooks) Install(ctx context.Context, o Options) error {
 		_, _ = desktopbuild.EnsureMacLumenLauncherApp(ctx, o.HostHome, o.Home, packagedApp)
 	}
 	_, err := autostart.Install(ctx, autostart.Options{
-		Label:        serviceName(o),
-		Home:         o.Home,
-		HostHome:     o.HostHome,
-		ServerBinary: bundleServer(o.PackageRoot),
-		WebDir:       filepath.Join(o.PackageRoot, "web", "dist"),
-		LogFile:      filepath.Join(o.Home, "logs", "services", "background-supervisor.log"),
-		RequireNode:  true,
-		NodeBinary:   strings.TrimSpace(os.Getenv("AIH_NODE_BIN")),
+		Label:          serviceName(o),
+		Home:           o.Home,
+		HostHome:       o.HostHome,
+		ServerBinary:   bundleServer(o.PackageRoot),
+		WebDir:         filepath.Join(o.PackageRoot, "web", "dist"),
+		LogFile:        filepath.Join(o.Home, "logs", "services", "background-supervisor.log"),
+		NodeDependency: pluginhost.EnabledNodeDependency,
+		NodeBinary:     strings.TrimSpace(os.Getenv("AIH_NODE_BIN")),
 	})
 	return err
 }

@@ -12,6 +12,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"os/user"
@@ -160,9 +161,9 @@ type Options struct {
 	Description string
 	// WorkingDir 是服务工作目录；空值使用可执行文件目录。
 	WorkingDir string
-	// RequireNode 表示服务运行时需要 node（插件宿主执行 node 运行时插件）。
-	// 安装时会校验 node 能从服务 PATH 解析，否则拒绝把坏环境固化进服务。
-	RequireNode bool
+	// NodeDependency 仅在安装且服务 PATH 缺少 node 时查询目标数据目录。
+	// 返回需要 node 的已启用插件名；空串表示不需要。其他服务不注入此依赖。
+	NodeDependency func(context.Context, string) (string, error)
 	// NodeBinary 是显式指定的 node 可执行文件绝对路径；为空时只通过 PATH 解析。
 	// 显式指定时会把其目录补进服务 PATH，保证运行时仍能执行 node。
 	NodeBinary string
@@ -269,6 +270,11 @@ func normalizeCommand(options Options) (Options, error) {
 			return options, errors.New("clipboard autostart requires resident-run <role> and its approved arguments")
 		}
 	}
+	// Render and install must agree on the executable and environment. Only
+	// install reads plugin state; status/stop/restart never require Node.
+	if explicit := strings.TrimSpace(options.NodeBinary); options.NodeDependency != nil && explicit != "" {
+		return pinNodeBinary(options, explicit)
+	}
 	return options, nil
 }
 
@@ -286,13 +292,11 @@ func normalize(options Options) (Options, error) {
 // validateInstallEnvironment 在真正写服务文件之前拦截两类会装坏宿主服务的输入：
 //   - HOME/AIH_HOME_DIR 位于 desktop-commander 账号投影目录；
 //   - 服务需要 node，但写进服务的 PATH 解析不到 node。
-//
-// 返回的 options 可能在显式 NodeBinary 时补充服务 PATH。
-func validateInstallEnvironment(options Options) (Options, error) {
+func validateInstallEnvironment(ctx context.Context, options Options) (Options, error) {
 	if err := rejectProjectedHome(options); err != nil {
 		return options, err
 	}
-	return ensureNodeAvailable(options)
+	return ensureNodeAvailable(ctx, options)
 }
 
 func rejectProjectedHome(options Options) error {
@@ -305,41 +309,51 @@ func rejectProjectedHome(options Options) error {
 	return nil
 }
 
-// ensureNodeAvailable 校验服务运行时能执行 node。显式 NodeBinary 必须是指向
-// node 的绝对路径，并会把它所在目录补进服务 PATH；否则按服务 PATH 查找。
-func ensureNodeAvailable(options Options) (Options, error) {
-	if !options.RequireNode {
+// pinNodeBinary validates an explicit override even if no plugins are currently enabled.
+func pinNodeBinary(options Options, explicit string) (Options, error) {
+	if !filepath.IsAbs(explicit) {
+		return options, fmt.Errorf("%w: AIH_NODE_BIN 必须是绝对路径（当前 %s）", ErrNodeUnavailable, explicit)
+	}
+	abs := filepath.Clean(explicit)
+	if !isExecutableFile(abs) {
+		return options, fmt.Errorf("%w: AIH_NODE_BIN 不可执行（%s）", ErrNodeUnavailable, abs)
+	}
+	base := strings.ToLower(filepath.Base(abs))
+	if base != "node" && base != "node.exe" {
+		return options, fmt.Errorf("%w: AIH_NODE_BIN 必须指向名为 node 的可执行文件（当前 %s）", ErrNodeUnavailable, filepath.Base(abs))
+	}
+	// The JS host reads AIH_NODE_BIN; process plugins use PATH. Pin both
+	// even when another Node precedes the chosen installation on PATH.
+	dir := filepath.Dir(abs)
+	dirs := []string{dir}
+	for _, item := range filepath.SplitList(servicePathEnv(options)) {
+		if filepath.Clean(item) != dir {
+			dirs = append(dirs, item)
+		}
+	}
+	env := make(map[string]string, len(options.Env)+2)
+	maps.Copy(env, options.Env)
+	env["AIH_NODE_BIN"] = abs
+	env["PATH"] = strings.Join(dirs, string(os.PathListSeparator))
+	options.Env = env
+	return options, nil
+}
+
+// Only an enabled plugin can require a PATH-provided Node. No interpreter is
+// started to determine the requirements of a new service.
+func ensureNodeAvailable(ctx context.Context, options Options) (Options, error) {
+	if options.NodeDependency == nil || strings.TrimSpace(options.NodeBinary) != "" {
 		return options, nil
 	}
-	pathEnv := servicePathEnv(options)
-	if explicit := strings.TrimSpace(options.NodeBinary); explicit != "" {
-		if !filepath.IsAbs(explicit) {
-			return options, fmt.Errorf("%w: AIH_NODE_BIN 必须是绝对路径（当前 %s）", ErrNodeUnavailable, explicit)
-		}
-		abs := filepath.Clean(explicit)
-		if !isExecutableFile(abs) {
-			return options, fmt.Errorf("%w: AIH_NODE_BIN 不可执行（%s）", ErrNodeUnavailable, abs)
-		}
-		base := strings.ToLower(filepath.Base(abs))
-		if base != "node" && base != "node.exe" {
-			return options, fmt.Errorf("%w: AIH_NODE_BIN 必须指向名为 node 的可执行文件（当前 %s）", ErrNodeUnavailable, filepath.Base(abs))
-		}
-		dir := filepath.Dir(abs)
-		if !pathListContains(pathEnv, dir) {
-			if pathEnv == "" {
-				pathEnv = dir
-			} else {
-				pathEnv = dir + string(os.PathListSeparator) + pathEnv
-			}
-			if options.Env == nil {
-				options.Env = map[string]string{}
-			}
-			options.Env["PATH"] = pathEnv
-		}
+	if _, ok := lookPathIn("node", servicePathEnv(options)); ok {
 		return options, nil
 	}
-	if _, ok := lookPathIn("node", pathEnv); !ok {
-		return options, fmt.Errorf("%w: 服务 PATH 中找不到 node；node 运行时插件将无法启动。请安装 node、把其目录加入 PATH，或设置 AIH_NODE_BIN=<node 绝对路径>", ErrNodeUnavailable)
+	dependency, err := options.NodeDependency(ctx, options.Home)
+	if err != nil {
+		return options, fmt.Errorf("无法确认已启用插件的 Node 依赖: %w", err)
+	}
+	if dependency != "" {
+		return options, fmt.Errorf("%w: 已启用插件 %s 需要 node，但服务 PATH 中找不到 node。请设置 AIH_NODE_BIN=<node 绝对路径> 或停用该插件", ErrNodeUnavailable, dependency)
 	}
 	return options, nil
 }
@@ -362,7 +376,7 @@ func lookPathIn(name, pathEnv string) (string, bool) {
 		extensions = []string{".exe", ".cmd", ".bat", ".com", ""}
 	}
 	for _, dir := range filepath.SplitList(pathEnv) {
-		if strings.TrimSpace(dir) == "" {
+		if !filepath.IsAbs(dir) {
 			continue
 		}
 		for _, extension := range extensions {
@@ -375,22 +389,9 @@ func lookPathIn(name, pathEnv string) (string, bool) {
 	return "", false
 }
 
-func pathListContains(pathEnv, dir string) bool {
-	clean := filepath.Clean(dir)
-	for _, entry := range filepath.SplitList(pathEnv) {
-		if strings.TrimSpace(entry) == "" {
-			continue
-		}
-		if filepath.Clean(entry) == clean {
-			return true
-		}
-	}
-	return false
-}
-
 func isExecutableFile(path string) bool {
 	info, err := os.Stat(path)
-	if err != nil || info.IsDir() {
+	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
 	if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
@@ -501,7 +502,7 @@ func InstallWithMode(ctx context.Context, options Options, force bool) (Status, 
 	if err != nil {
 		return Status{}, err
 	}
-	options, err = validateInstallEnvironment(options)
+	options, err = validateInstallEnvironment(ctx, options)
 	if err != nil {
 		return Status{}, err
 	}
@@ -1172,9 +1173,15 @@ func buildWindowsServeScript(options Options) []byte {
 	lines := []string{
 		"@echo off",
 		"set " + windowsQuote("AIH_HOME_DIR="+options.Home),
-		windowsScriptCommand(options),
-		"",
 	}
+	if node := options.Env["AIH_NODE_BIN"]; node != "" && options.NodeDependency != nil {
+		// Preserve only the explicitly selected executable, not unrelated
+		// installer PATH entries. A literal percent in a .cmd must be doubled.
+		lines = append(lines, "setlocal DisableDelayedExpansion",
+			"set "+windowsQuote("AIH_NODE_BIN="+strings.ReplaceAll(node, "%", "%%")),
+			"set "+windowsQuote("PATH="+strings.ReplaceAll(filepath.Dir(node), "%", "%%")+";%PATH%"))
+	}
+	lines = append(lines, windowsScriptCommand(options), "")
 	return []byte(strings.Join(lines, crlf))
 }
 

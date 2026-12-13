@@ -2,16 +2,17 @@ package sqliteaccount
 
 import (
 	"context"
+	"slices"
+	"strings"
+	"time"
 
 	"github.com/madou1217/ai_home/core/usageledger"
 )
 
 // QueryAccountTokenUsage 读取单账号的 token 事实，并按 day/week/month/total 聚合。
 //
-// 为什么复用 readUsageRecords：账号行要的「今天/本周/本月/累计」和用量页是同一份
-// usage_ledger 事实，只是窗口起点不同。再写一条带 CASE WHEN 的聚合 SQL，会把账号过滤、
-// provider/model 过滤和 token 列再复制一遍，两处口径迟早漂移。这里只做一次账号扫描，
-// 四个维度都由 core/usageledger 在同一批记录上累加。
+// 账号页不区分会话，完整 UTC 日可以复用账本的事务内汇总。按本地窗口切分的日子
+// 仍取明细；两种来源都交给 core/usageledger 做窗口判断、模型归并和排序。
 //
 // to 同时是窗口锚点：调用方用 to 表达「截至此刻的今天/本周/本月」，
 // 这样回看历史日期时也能得到那一天的日/周/月，而不是永远按当前时间切。
@@ -31,7 +32,11 @@ func (store *Store) QueryAccountTokenUsage(
 	if err := query.Validate(); err != nil {
 		return usageledger.AccountTokenUsage{}, err
 	}
-	records, err := store.readUsageRecords(ctx, query)
+	windows, err := usageledger.ResolveAccountTokenUsageWindows(query.To, tzOffsetMinutes)
+	if err != nil {
+		return usageledger.AccountTokenUsage{}, err
+	}
+	records, err := store.accountLedgerRecords(ctx, query, windows)
 	if err != nil {
 		return usageledger.AccountTokenUsage{}, err
 	}
@@ -44,9 +49,49 @@ func (store *Store) QueryAccountTokenUsage(
 	if len(native) > 0 {
 		records = append(records, native...)
 	}
-	windows, err := usageledger.ResolveAccountTokenUsageWindows(query.To, tzOffsetMinutes)
-	if err != nil {
-		return usageledger.AccountTokenUsage{}, err
-	}
 	return usageledger.AggregateAccountTokenUsage(records, query, windows), nil
+}
+
+// accountLedgerRecords 在同一条 SQL 中读取互斥区间，避免跨查询遇到并发记账导致重复或漏计。
+func (store *Store) accountLedgerRecords(ctx context.Context, query usageledger.Query, windows usageledger.AccountTokenUsageWindows) ([]usageledger.Record, error) {
+	// OpenReadOnly 不保证旧库已初始化汇总表或维护触发器。
+	if !store.ledgerDailyReady {
+		return store.readUsageRecords(ctx, query)
+	}
+	// 明细只存非负整数毫秒；左端向上取整，右端保留原闭区间语义。
+	from := max(int64(0), query.From.UnixMilli())
+	if time.UnixMilli(from).Before(query.From) {
+		from++
+	}
+	to := query.To.UnixMilli()
+	if from > to {
+		return nil, nil
+	}
+	cuts := []int64{windows.DayStart.UnixMilli(), windows.WeekStart.UnixMilli(), windows.MonthStart.UnixMilli()}
+	slices.Sort(cuts)
+	var parts []string
+	var args []any
+	add := func(lo, hi int64, daily bool) {
+		if lo > hi {
+			return
+		}
+		stmt, values := usageRecordSelect(query, lo, hi, daily)
+		parts = append(parts, stmt)
+		args = append(args, values...)
+	}
+	for _, end := range append(cuts, to+1) {
+		if end <= from {
+			continue
+		}
+		first, last := fullDayWindow(from, end-1)
+		if first < last {
+			add(from, first-1, false)
+			add(first, last-1, true)
+			add(last, end-1, false)
+		} else {
+			add(from, end-1, false)
+		}
+		from = end
+	}
+	return store.queryUsageRecords(ctx, strings.Join(parts, " UNION ALL "), args...)
 }

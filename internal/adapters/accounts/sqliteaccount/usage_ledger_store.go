@@ -160,8 +160,19 @@ func (store *Store) readUsageRecords(ctx context.Context, query usageledger.Quer
 	if store == nil || store.db == nil || ctx == nil || query.Validate() != nil {
 		return nil, usageledger.ErrInvalidQuery
 	}
-	where := "occurred_at_ms >= ? AND occurred_at_ms <= ?"
-	args := []any{query.From.UnixMilli(), query.To.UnixMilli()}
+	stmt, args := usageRecordSelect(query, query.From.UnixMilli(), query.To.UnixMilli(), false)
+	return store.queryUsageRecords(ctx, stmt+" ORDER BY occurred_at_ms, usage_id", args...)
+}
+
+// usageRecordSelect 保持明细与日汇总使用同一组精确过滤条件和计数列。
+// 日汇总仅用于不区分会话且整日都属于同一统计窗口的账号用量。
+func usageRecordSelect(query usageledger.Query, fromMS, toMS int64, daily bool) (string, []any) {
+	table, session, stamp := "usage_ledger", "session_id", "occurred_at_ms"
+	if daily {
+		table, session, stamp = "usage_ledger_daily", "''", "day_ms"
+	}
+	where := stamp + " >= ? AND " + stamp + " <= ?"
+	args := []any{fromMS, toMS}
 	// 账号过滤同样下推到 SQL：usage_ledger 已有 (account_ref, occurred_at_ms)
 	// 复合索引，账号行刷新时不能把整库历史都读进内存再逐条丢。
 	if accountRef := query.AccountRef.String(); accountRef != "" {
@@ -176,11 +187,13 @@ func (store *Store) readUsageRecords(ctx context.Context, query usageledger.Quer
 		where += " AND model_id = ?"
 		args = append(args, model)
 	}
-	rows, err := store.db.QueryContext(ctx, `
-		SELECT account_ref, provider_id, model_id, session_id, occurred_at_ms,
-		       input_tokens, output_tokens, cached_input_tokens,
-		       cache_write_input_tokens, reasoning_tokens, quota_bucket
-		FROM usage_ledger WHERE `+where+` ORDER BY occurred_at_ms, usage_id`, args...)
+	return `SELECT account_ref, provider_id, model_id, ` + session + `, ` + stamp + `,
+		input_tokens, output_tokens, cached_input_tokens, cache_write_input_tokens,
+		reasoning_tokens, quota_bucket FROM ` + table + ` WHERE ` + where, args
+}
+
+func (store *Store) queryUsageRecords(ctx context.Context, stmt string, args ...any) ([]usageledger.Record, error) {
+	rows, err := store.db.QueryContext(ctx, stmt, args...)
 	if err != nil {
 		return nil, fmt.Errorf("查询 token 用量事实失败: %w", err)
 	}

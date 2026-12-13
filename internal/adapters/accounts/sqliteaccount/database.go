@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/adapters/businessdb"
@@ -44,6 +46,7 @@ type Store struct {
 	modelSettingsWatch  *modelSettingsWatch
 	modelSettingsLogf   func(string, ...any)
 	db                  *sql.DB
+	ledgerDailyReady    bool // Open validates the daily rollup and all three maintenance triggers.
 	catalog             *providers.Catalog
 	credentials         credentialRegistry
 	profiles            profileRegistry
@@ -72,6 +75,16 @@ func Open(ctx context.Context, options OpenOptions) (*Store, error) {
 	store, err := openSchemaStore(ctx, options)
 	if err != nil {
 		return nil, err
+	}
+	// 日汇总主键以日期开头，逐账号读历史时应从账号定位。老库也可直接补索引，
+	// 不需要重建汇总表；建索引失败时保留原先有账号索引的明细读路径。
+	indexCtx, cancel := context.WithTimeout(ctx, time.Second)
+	_, indexErr := store.db.ExecContext(indexCtx, `CREATE INDEX IF NOT EXISTS idx_usage_ledger_daily_account_day
+		ON usage_ledger_daily(account_ref, day_ms)`)
+	cancel()
+	store.ledgerDailyReady = indexErr == nil
+	if indexErr != nil {
+		log.Printf("[aih] account usage daily index unavailable; using ledger details")
 	}
 	store.modelSettingsLogf = options.ModelSettingsLogf
 	db := store.db

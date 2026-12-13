@@ -280,6 +280,9 @@ func newUsageStoreInternal(
 	if _, err := store.ensureReadIndex(ctx); err != nil {
 		return nil, err
 	}
+	if err := store.ensureNativeAccountReadIndex(ctx); err != nil {
+		return nil, err
+	}
 	store.initProjectionRevisionSchema(ctx)
 	return store, nil
 }

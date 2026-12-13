@@ -37,7 +37,8 @@ func (store *Store) readScannedAccountUsageRecords(
 		}
 		return nil, fmt.Errorf("检查本地扫描用量表失败: %w", err)
 	}
-	where := `account_ref = ?
+	// 与 idx_model_usage_native_account_time 的部分索引谓词一致；空归属不能计入账号。
+	where := `account_ref = ? AND account_ref <> ''
 		AND source_kind IN ('session_jsonl', 'session_json')
 		AND timestamp_ms >= ? AND timestamp_ms <= ?`
 	args := []any{query.AccountRef.String(), query.From.UnixMilli(), query.To.UnixMilli()}

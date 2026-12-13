@@ -32,6 +32,21 @@ const (
 	readIndexMismatch
 )
 
+// 账号卡只合并已认领的本地会话。旧库第一次创建部分索引要扫描全表，
+// 限时失败时仍可沿用原账号索引；不在请求内重试或依赖 INDEXED BY。
+func (s *UsageStore) ensureNativeAccountReadIndex(ctx context.Context) error {
+	build, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	_, err := s.db.ExecContext(build, `CREATE INDEX IF NOT EXISTS idx_model_usage_native_account_time
+		ON model_usage_records(account_ref, timestamp_ms)
+		WHERE account_ref <> '' AND source_kind IN ('session_jsonl', 'session_json')`)
+	if err != nil {
+		_, err = failOrSkipReadIndex(ctx, "create idx_model_usage_native_account_time", err)
+		return err
+	}
+	return ctx.Err()
+}
+
 // ensureReadIndex 在构造阶段通过独立连接校验并按需原子创建观测覆盖索引；仅父 ctx 取消时返回错误。
 func (s *UsageStore) ensureReadIndex(ctx context.Context) (ready bool, resultErr error) {
 	if s == nil || s.db == nil {

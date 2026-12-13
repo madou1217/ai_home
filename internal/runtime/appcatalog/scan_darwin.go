@@ -7,26 +7,33 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/madou1217/ai_home/application/launcher"
 )
 
 const (
-	darwinMaxDepth       = 3
-	darwinMaxPlistBytes  = 1 << 20
-	darwinPlatformString = "darwin"
+	darwinMaxDepth        = 3
+	darwinMaxPlistBytes   = 1 << 20
+	darwinPlatformString  = "darwin"
+	darwinMetadataWorkers = 6
 )
 
 func platformSupported() bool {
 	return true
 }
 
+type darwinBundle struct {
+	path, realPath string
+}
+
 func scanApps(ctx context.Context) ([]launcher.App, error) {
 	roots := darwinScanRoots()
 	seenRealApp := make(map[string]struct{}, 128)
 	visitedDirs := make(map[string]struct{}, 64)
-	apps := make([]launcher.App, 0, 128)
+	bundles := make([]darwinBundle, 0, 128)
 
 	var walk func(dir string, depth int)
 	walk = func(dir string, depth int) {
@@ -65,39 +72,19 @@ func scanApps(ctx context.Context) ([]launcher.App, error) {
 				continue
 			}
 			if hasAppBundleSuffix(name) {
-				realPath, symErr := filepath.EvalSymlinks(fullPath)
-				if symErr != nil || realPath == "" {
-					realPath = filepath.Clean(fullPath)
+				// The parent has already been resolved. Only the last path
+				// component can still introduce a symlink.
+				realPath := filepath.Join(realDir, name)
+				if entry.Type()&os.ModeSymlink != 0 {
+					if resolved, err := filepath.EvalSymlinks(fullPath); err == nil {
+						realPath = resolved
+					}
 				}
 				if _, dup := seenRealApp[realPath]; dup {
 					continue
 				}
 				seenRealApp[realPath] = struct{}{}
-
-				displayName := darwinBundleBaseName(name)
-				meta := readDarwinAppPlist(fullPath)
-				if meta.isBackgroundHelper() {
-					continue
-				}
-				rawAliases := make([]string, 0, len(meta.Names)+2)
-				rawAliases = append(rawAliases, meta.Names...)
-				rawAliases = append(rawAliases, readDarwinLocalizedNames(fullPath)...)
-				aliases := filterDarwinAppAliases(rawAliases, displayName)
-				var modifiedAtMs int64
-				if info, statErr := os.Stat(realPath); statErr == nil {
-					modifiedAtMs = info.ModTime().UnixMilli()
-				}
-				apps = append(apps, launcher.App{
-					ID:           launcher.AppID(darwinPlatformString, realPath),
-					Name:         displayName,
-					Subtitle:     fullPath,
-					Path:         fullPath,
-					Kind:         launcher.KindApp,
-					Icon:         fullPath,
-					Terminal:     false,
-					Aliases:      aliases,
-					ModifiedAtMs: modifiedAtMs,
-				})
+				bundles = append(bundles, darwinBundle{fullPath, realPath})
 				// Never recurse inside a .app bundle.
 				continue
 			}
@@ -113,7 +100,52 @@ func scanApps(ctx context.Context) ([]launcher.App, error) {
 		}
 		walk(root, 1)
 	}
-	return apps, nil
+	return readDarwinBundles(ctx, bundles)
+}
+
+// Keep discovery and first-path-wins deduplication deterministic. Plist reads
+// are independent: overlap cold disk waits without starting one worker per app.
+func readDarwinBundles(ctx context.Context, bundles []darwinBundle) ([]launcher.App, error) {
+	apps := make([]launcher.App, len(bundles))
+	jobs := make(chan int)
+	var workers sync.WaitGroup
+	for range min(len(bundles), darwinMetadataWorkers) {
+		workers.Go(func() {
+			for i := range jobs {
+				bundle := bundles[i]
+				meta := readDarwinAppPlist(bundle.path)
+				if meta.isBackgroundHelper() {
+					continue
+				}
+				name := darwinBundleBaseName(filepath.Base(bundle.path))
+				aliases := append(meta.Names, readDarwinLocalizedNames(bundle.path)...)
+				app := launcher.App{
+					ID:   launcher.AppID(darwinPlatformString, bundle.realPath),
+					Name: name, Subtitle: bundle.path, Path: bundle.path,
+					Kind: launcher.KindApp, Icon: bundle.path,
+					Aliases: filterDarwinAppAliases(aliases, name),
+				}
+				if info, err := os.Stat(bundle.realPath); err == nil {
+					app.ModifiedAtMs = info.ModTime().UnixMilli()
+				}
+				apps[i] = app
+			}
+		})
+	}
+dispatch:
+	for i := range bundles {
+		select {
+		case jobs <- i:
+		case <-ctx.Done():
+			break dispatch
+		}
+	}
+	close(jobs)
+	workers.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err // never persist a partial catalog
+	}
+	return slices.DeleteFunc(apps, func(app launcher.App) bool { return app.ID == "" }), nil
 }
 
 func darwinScanRoots() []string {

@@ -50,6 +50,11 @@ func (s *UsageStore) computeColdSyncWindow(
 	if q.ToMS <= 0 || q.ToMS < q.FromMS {
 		return UsageDashboardShard{}, false, nil
 	}
+	if policy == coldSyncStatsPolicy {
+		if stats, ok, err := s.tryGatewayStats(ctx, q); ok || err != nil {
+			return UsageDashboardShard{Stats: stats}, ok, err
+		}
+	}
 	shards, ok, err := s.computeColdShards(ctx, q, []UsageQuery{q}, 0, 0, policy)
 	if err != nil || !ok || len(shards) != 1 {
 		return UsageDashboardShard{}, false, err

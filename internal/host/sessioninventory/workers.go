@@ -32,8 +32,8 @@ func (g *probeGroup) wait() {
 	}
 }
 
-// Bound parallelism across large transcript tails and tmux capture commands.
-// Each worker owns a distinct row; the caller's display order is unchanged.
+// Limit concurrent hook reads, transcript tails and tmux captures. Workers
+// own disjoint output slots so completion order never changes row order.
 func forRows(ctx context.Context, count int, visit func(int)) {
 	var workers probeGroup
 	n := min(count, 4)

@@ -39,22 +39,7 @@ func codexPaneProcesses(ctx context.Context, rows []persistent.SessionRow) map[i
 	if len(queue) == 0 {
 		return nil
 	}
-	output, err := exec.CommandContext(ctx, "ps", "-axo", "pid=,ppid=").Output()
-	if err != nil {
-		return panes
-	}
-	children := make(map[int][]int)
-	for _, line := range strings.Split(string(output), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) != 2 {
-			continue
-		}
-		pid, pidErr := strconv.Atoi(fields[0])
-		parent, parentErr := strconv.Atoi(fields[1])
-		if pidErr == nil && parentErr == nil && pid > 0 {
-			children[parent] = append(children[parent], pid)
-		}
-	}
+	children := processChildren(ctx)
 	for len(queue) > 0 {
 		pid := queue[0]
 		queue = queue[1:]

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -462,17 +463,17 @@ func readNativeStateSessions(ctx context.Context, aiHomeDir string) []nativeStat
 	if err != nil {
 		return nil
 	}
-	sessions := make([]nativeStateSession, 0, len(entries))
-	for _, entry := range entries {
-		if ctx.Err() != nil {
-			return nil
-		}
+	// Each file is independent, but the directory order breaks ties between
+	// hook records with identical timestamps. Compact only after joining.
+	sessions := make([]nativeStateSession, len(entries))
+	forRows(ctx, len(entries), func(index int) {
+		entry := entries[index]
 		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
+			return
 		}
 		raw, readErr := regularnativefile.ReadLimited(filepath.Join(dir, entry.Name()), 1<<20)
 		if readErr != nil {
-			continue
+			return
 		}
 		// Do not decode unrelated question, route and statusline payloads.
 		var state struct {
@@ -482,22 +483,25 @@ func readNativeStateSessions(ctx context.Context, aiHomeDir string) []nativeStat
 			TurnState   string                     `json:"turnState"`
 		}
 		if json.Unmarshal(raw, &state) != nil || state.Version != sessionevents.StateVersion {
-			continue
+			return
 		}
 		providerID := strings.ToLower(strings.TrimSpace(state.Session.Provider))
 		sessionID := strings.TrimSpace(state.Session.SessionID)
 		if providerID == "" || sessionID == "" || strings.EqualFold(state.TurnState, "closed") {
-			continue
+			return
 		}
-		sessions = append(sessions, nativeStateSession{
+		sessions[index] = nativeStateSession{
 			Provider:    providerID,
 			ID:          sessionID,
 			CWD:         strings.TrimSpace(state.Session.ProjectPath),
 			LastEventAt: state.LastEventAt,
 			TurnState:   state.TurnState,
-		})
+		}
+	})
+	if ctx.Err() != nil {
+		return nil
 	}
-	return sessions
+	return slices.DeleteFunc(sessions, func(s nativeStateSession) bool { return s.ID == "" })
 }
 
 // applyNativeTurnStates 用 Provider hook 的最新状态覆盖 rows 的轮次状态。

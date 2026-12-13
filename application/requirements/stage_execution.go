@@ -192,16 +192,11 @@ func (s *Service) stagePrompt(ctx context.Context, item Requirement, run StageRu
 	if run.Stage != "do" {
 		writeRevisionGuidance(&b, item)
 	}
+	if run.Stage == "plan" || run.Stage == "do" {
+		writeStageHandoff(&b, run)
+	}
 	switch run.Stage {
 	case "plan":
-		// Always identify what the planner is actually looking at. A sibling
-		// can deliver a newer base without becoming a declared dependency.
-		if run.InputBoundarySHA != "" {
-			fmt.Fprintf(&b, "\n本轮规划的固定工作区检查点：%s。\n", run.InputBoundarySHA)
-		}
-		if run.InputBoundaryParent != "" {
-			fmt.Fprintf(&b, "同工作区最近验收的提交：%s。请只读检查该提交的实际变更及其对既定步骤的影响。\n", run.InputBoundaryParent)
-		}
 		for _, id := range item.DependsOn {
 			p, e := s.store.GetRequirement(ctx, id)
 			if e != nil {

@@ -7,6 +7,20 @@ import (
 	"strings"
 )
 
+// A resumed Do may have a newer input than the Plan quoted in its prompt.
+// A frozen handoff is not itself an acceptance or ownership receipt.
+func writeStageHandoff(b *strings.Builder, run StageRun) {
+	if run.InputBoundarySHA == "" {
+		return
+	}
+	fmt.Fprintf(b, "\n## 当前阶段的工作区交接\n本轮固定输入检查点：%s。以本轮输入为准，不沿用旧方案中的快照。\n", run.InputBoundarySHA)
+	if run.InputBoundaryParent != "" {
+		fmt.Fprintf(b, "同工作区最近验收的提交：%s。请只读核对其变更及对既定步骤的影响。\n", run.InputBoundaryParent)
+	}
+	b.WriteString("需求管理在授权目录使用独立 Git 检查点，不移动共享 HEAD 或索引。请按输入检查点核对文件内容、模式及额外路径（含未跟踪文件），而非仅看 git status。与 HEAD 不同本身不要求清理或另建工作树。\n")
+	b.WriteString("检查点不代表全部内容已验收或可覆盖。保留他人改动，核清与验收版本的差异和归属；遇到不明差异、并发写入或权限不明时停下并报告。不得切换分支、重置、清理或改写共享索引。Plan 只读，只有 Do 可按授权范围实施。\n")
+}
+
 // BuildWorkPrompt includes the current revision, preserved evidence and applicable
 // user guidance. Step identities remain stable across resumed provider turns.
 func BuildWorkPrompt(item Requirement) string {

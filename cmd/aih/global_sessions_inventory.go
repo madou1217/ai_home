@@ -26,15 +26,17 @@ func projectNativeSessions(ctx context.Context, runtime commandRuntime, home str
 	hostHome, _ := resolveCodexHostHome(runtime)
 	inv := &nativeInventory{home: home, hostHome: hostHome, candidates: make(map[string]map[string][]resolvedCandidate)}
 	var processes []nativeCLIProcess
+	var paneLocks map[int]map[string]bool
 	var reads sync.WaitGroup
+	reads.Go(func() { paneLocks = codexPaneLocks(ctx, *rows) })
 	reads.Go(func() { processes = liveNativeCLIProcesses(ctx) })
 	reads.Go(func() { inv.owners = sessionownership.LoadAll(home) })
 	if hostHome != "" {
 		reads.Go(func() { inv.codex = sessionread.ListCodexStateSessionsAcrossAccounts(ctx, home, hostHome) })
 	}
 	inv.states = readNativeStateSessions(home)
-	bindTmuxNativeStates(home, inv.states, *rows)
 	reads.Wait()
+	bindTmuxNativeStates(home, inv.states, *rows, paneLocks)
 	inv.applyBoundNativeTitles(ctx, *rows)
 	inv.appendNativeProviderRows(ctx, processes, rows)
 	inv.appendNativeCodexRows(runtime, rows)

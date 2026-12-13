@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/madou1217/ai_home/internal/runtime/persistent"
 )
 
 // Codex 的 tmux 行必须绑定「这个 pane 当前真正打开的 thread」，不能靠
@@ -15,11 +18,21 @@ import (
 // 写锁是唯一权威映射：thread-writer-locks/<id>.lock 由该 thread 的
 // Codex TUI 进程持有。这里沿 pane 的进程树读取它持有的锁。
 
-func processTreePIDs(root int) []int {
-	if root <= 0 {
+// Use one process tree and a PID-tagged file list for the entire inventory.
+// Seed every pane before walking descendants so nested panes own their subtree.
+func codexPaneLocks(ctx context.Context, rows []persistent.SessionRow) map[int]map[string]bool {
+	panes := make(map[int]int)
+	var queue []int
+	for _, row := range rows {
+		if row.PanePID > 0 && row.Socket != "" && strings.EqualFold(strings.TrimSpace(row.Provider), "codex") {
+			panes[row.PanePID] = row.PanePID
+			queue = append(queue, row.PanePID)
+		}
+	}
+	if len(queue) == 0 {
 		return nil
 	}
-	output, err := exec.Command("ps", "-axo", "pid=,ppid=").Output()
+	output, err := exec.CommandContext(ctx, "ps", "-axo", "pid=,ppid=").Output()
 	if err != nil {
 		return nil
 	}
@@ -36,53 +49,40 @@ func processTreePIDs(root int) []int {
 		}
 		children[parent] = append(children[parent], pid)
 	}
-	pids := make([]int, 0, 8)
-	queue := []int{root}
-	seen := make(map[int]bool)
+	pids := make([]string, 0, len(queue))
 	for len(queue) > 0 {
 		pid := queue[0]
 		queue = queue[1:]
-		if pid <= 0 || seen[pid] {
+		pids = append(pids, strconv.Itoa(pid))
+		for _, child := range children[pid] {
+			if child > 0 && panes[child] == 0 {
+				panes[child] = panes[pid]
+				queue = append(queue, child)
+			}
+		}
+	}
+	// NUL fields keep newlines in an unrelated filename from forging a PID.
+	// lsof may return partial results when a child exits during enumeration.
+	output, _ = exec.CommandContext(ctx, "lsof", "-nP", "-p", strings.Join(pids, ","), "-F0pn").Output()
+	held := make(map[int]map[string]bool)
+	var pane int
+	for field := range strings.SplitSeq(string(output), "\x00") {
+		field = strings.TrimPrefix(field, "\n")
+		if pidText, ok := strings.CutPrefix(field, "p"); ok {
+			pid, _ := strconv.Atoi(pidText)
+			pane = panes[pid]
 			continue
 		}
-		seen[pid] = true
-		pids = append(pids, pid)
-		queue = append(queue, children[pid]...)
-	}
-	return pids
-}
-
-// codexThreadLocksHeldByProcesses 返回给定进程集合持有的 Codex thread 写锁。
-func codexThreadLocksHeldByProcesses(pids []int) map[string]bool {
-	held := make(map[string]bool)
-	arguments := []string{"-nP"}
-	count := 0
-	for _, pid := range pids {
-		if pid <= 0 {
-			continue
-		}
-		arguments = append(arguments, "-p", strconv.Itoa(pid))
-		count++
-	}
-	if count == 0 {
-		return held
-	}
-	arguments = append(arguments, "-Fn")
-	output, err := exec.Command("lsof", arguments...).Output()
-	if err != nil && len(output) == 0 {
-		return held
-	}
-	for _, line := range strings.Split(string(output), "\n") {
-		if !strings.HasPrefix(line, "n") {
-			continue
-		}
-		path := strings.TrimSpace(strings.TrimPrefix(line, "n"))
-		if !strings.HasSuffix(path, ".lock") || !strings.Contains(path, "thread-writer-locks") {
+		path, ok := strings.CutPrefix(field, "n")
+		if !ok || pane == 0 || !strings.HasSuffix(path, ".lock") || filepath.Base(filepath.Dir(path)) != "thread-writer-locks" {
 			continue
 		}
 		threadID := strings.TrimSuffix(filepath.Base(path), ".lock")
 		if isCodexThreadID(threadID) {
-			held[threadID] = true
+			if held[pane] == nil {
+				held[pane] = make(map[string]bool)
+			}
+			held[pane][threadID] = true
 		}
 	}
 	return held
@@ -90,8 +90,7 @@ func codexThreadLocksHeldByProcesses(pids []int) map[string]bool {
 
 // codexThreadForPane 用 pane 进程树实际持有的写锁确定 tmux 行对应的 thread。
 // 同时持有多个 thread 时取同项目里 hook 状态最新的那个（用户最后进入的）。
-func codexThreadForPane(panePID int, states []nativeStateSession, cwd string) string {
-	held := codexThreadLocksHeldByProcesses(processTreePIDs(panePID))
+func codexThreadForPane(held map[string]bool, states []nativeStateSession, cwd string) string {
 	if len(held) == 0 {
 		return ""
 	}

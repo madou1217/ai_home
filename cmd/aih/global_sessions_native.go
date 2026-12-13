@@ -69,7 +69,7 @@ type nativeSelectedSession struct {
 // bindTmuxNativeStates 把 tmux 行和 hook state 的原生 session id 绑定。
 // 包装在 tmux 里的 provider 进程父链是 tmux server，不会出现在原生进程
 // 探测里；不绑定的话 hook/最近会话投影会再补一行同项目同 provider 的记录。
-func bindTmuxNativeStates(aiHomeDir string, states []nativeStateSession, rows []persistent.SessionRow) {
+func bindTmuxNativeStates(aiHomeDir string, states []nativeStateSession, rows []persistent.SessionRow, paneLocks map[int]map[string]bool) {
 	if len(rows) == 0 {
 		return
 	}
@@ -88,7 +88,7 @@ func bindTmuxNativeStates(aiHomeDir string, states []nativeStateSession, rows []
 			strings.TrimSpace(row.Socket) == "" || row.PanePID <= 0 {
 			continue
 		}
-		bound := codexThreadForPane(row.PanePID, states, row.Path)
+		bound := codexThreadForPane(paneLocks[row.PanePID], states, row.Path)
 		if bound == "" || strings.TrimSpace(row.NativeID) == bound {
 			continue
 		}

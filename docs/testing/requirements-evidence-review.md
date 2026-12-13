@@ -27,7 +27,8 @@
 | 工作区基线 | application/requirements/workspace_baseline.go | 下一项执行前核对最近已验收 tree，发现漂移时阻塞，保留差异 |
 | 持久事件顺序 | internal/adapters/requirementstore/event_order.go；event_page.go | 以全局 sequence 排序，按需求筛选后序号允许有间隔；不能以事件时间或状态等级推断严格线性顺序 |
 | 实时快照与断线恢复 | web/src/features/requirements/requirement-snapshot-stream.ts | 核对真实 SSE 快照与恢复后的状态；当前鉴权传输会将 SSE data 暴露为 message，因此 message 与 snapshot 两种入口都需保留 |
-| 阶段工作流 | application/requirements/stage_*.go；internal/runtime/requirementruntime/stage_evidence.go | 单独核对阶段运行及证据；不能用下述普通需求审计替代阶段审核 |
+| 阶段工作流 | application/requirements/stage_*.go；internal/runtime/requirementruntime/stage_evidence.go | 导出完整阶段运行，核对各轮次、实际身份、权限和候选交接；审计记录不能替代独立审核 |
+| 源码交付 | application/requirements/publication.go；internal/runtime/chatruntime/checkpoints_publication.go | 发布事件、源码分支与 Git 回执均须对应同一工作区、需求、修订及已批准提交 |
 
 历史样本中“取消后自动回 ready”与当前取消语义不同，应以当前实现为准。跨工作区公平轮询、指定退避参数、意图去重、业务 SLA 评分和设备通知模型属于设计参考：必须核对实际调度与业务实现后才能宣称实现或验收完成。当前调度器按工作区路径排序扫描，旧样本的公平轮询回放不足以证明它具备抗饥饿保证。
 
@@ -43,30 +44,32 @@
 
 ## 只读审计工具
 
-scripts/requirements-evidence-audit.js 接收从现有服务导出的普通需求快照和原始事件页。它不连接服务、不读取凭据、不修改卡片、不生成事件。
+`scripts/requirements-evidence-audit.js` 接收从现有服务导出的普通或阶段需求快照、原始事件页及阶段运行记录。工具不连接服务、不读取凭据、不修改卡片、不生成事件。只使用可信服务导出，原始文件含执行内容和账号标识，应限制文件权限，不得提交或公开。
 
-快照是 GET /v0/webui/requirements 的原始 JSON 响应，也可直接提供其中的 snapshot。事件通过 GET /v0/webui/requirements/{id}/events?view=raw&scope=all&stage=all&limit=500 导出，按需求组织为：
+快照是 `GET /v0/webui/requirements` 的原始 JSON 响应，也可直接提供其中的 `snapshot`。按以下顺序取得同一版本的证据：
+
+1. 对每张卡读取 `GET /v0/webui/requirements/{id}/events?view=raw&scope=all&stage=all&limit=500`。在响应上增加 `requirementId`，每个 ID 在 `pages` 中只出现一次。
+2. `page.hasMore` 为真时保持原筛选，增加 `&before=<上一页的 page.nextCursor>`；每次把该次请求的 `before` 和完整响应放入 `older`，按请求顺序追加，直到末页。不要改写游标、拼接 `events` 或手改 `hasMore`。
+3. 阶段卡另取 `GET /v0/webui/requirements/{id}/stage-runs` 的 `runs`，按原序保留全部修订、暂停及重试。普通需求不需要 `runs`，单页不需要 `older`。
+4. 回读需求，确认导出过程中修订、状态和候选未变；变化时重新采集。下面仅表示文件结构，尖括号占位符应换成真实值或完整对象：
 
 ~~~json
 {
   "pages": [
     {
       "requirementId": "<真实需求 ID>",
-      "events": ["<保留服务返回的事件对象，此处仅表示结构>"],
-      "page": {
-        "view": "raw",
-        "scope": "all",
-        "stage": "all",
-        "direction": "before",
-        "order": "desc",
-        "hasMore": false
-      }
+      "events": ["<首页事件对象>"],
+      "page": "<首页完整 page 对象>",
+      "older": [
+        {"before": "<前页 nextCursor>", "events": ["<续页事件对象>"], "page": "<续页完整 page 对象>"}
+      ],
+      "runs": ["<阶段运行对象>"]
     }
   ]
 }
 ~~~
 
-保留原始 page 对象，不要手工将 hasMore 改为 false。工具要求完整 raw/all/all 倒序首页及其 afterCursor；超过 500 条或其它筛选结果会报告 events_not_complete_raw_head。分页审计尚未覆盖，需另外完整取证。
+审计核对首页和各续页的筛选、游标锚点、事件归属、唯一性及跨页倒序。游标不是签名，不能证明导出未经篡改。只有首页而缺续页、阶段卡没有运行列表、步骤缺原始完成事件，都不能报通过。
 
 所有导出与报告保存在 .test-artifacts/ 下。示例命令中的 ID、路径须替换为实际导出对象：
 
@@ -75,15 +78,19 @@ node scripts/requirements-evidence-audit.js \
   --snapshot .test-artifacts/<任务>/requirements-live.json \
   --events .test-artifacts/<任务>/events-live.json \
   --id <真实需求ID> \
-  --verify-checkpoints \
+  --verify-checkpoints --require-publication \
   --output .test-artifacts/<任务>/evidence-audit.json
 ~~~
 
---id 可重复；--workspace-prefix 按路径字符串前缀筛选历史批次。--verify-checkpoints 只读核对工作区是 Git 根目录，且候选提交能解析为记录的 tree；禁用 Git 的按需远端对象下载。没有本地对象或路径已退役时明确报缺口，不访问网络恢复对象。
+`--id` 可重复；`--workspace-prefix` 按路径字符串前缀筛选历史批次。按验收目的选择以下开关：
+
+- 默认核对执行身份、步骤完成与后续产出更新、保留步骤的纠偏链、Loop 完成凭证、固定候选、批准和提交事件。长产出只核事件保留的预览。阶段卡还核对 Plan → Do → Review 及其重试、交接边界与独立身份；沿用旧步骤时按当时 Do 的配置验证实际身份，不能拿当前账号补齐历史记录。
+- `--require-publication` 要求提交后有源码交付记录。即使未启用此开关，已有发布回执也需与工作区、修订、候选、引用和真实发布事件一致。`publication: recorded` 只表示导出记录相符。
+- `--verify-checkpoints` 另核对本机 Git 根目录、提交类型、tree、父版本和完整变更清单。已有发布记录时同时核对直接源码分支、回执引用、附注标签及正文，成功才报告 `publication: verified`。路径退役、对象缺失时报告缺口，不从远端恢复。省略时 `checkpointObject` 为 `not_checked`。
 
 退出码 0 表示所选记录的一致性核对通过；1 表示存在证据缺口；2 表示输入或执行错误。空筛选、需求/事件页 ID 重复均为输入错误。报告保存输入文件 SHA-256，输出字段只列需求 ID、状态和缺口，不转存账号与交付物正文。
 
-工具校验执行身份、步骤、候选文件列表、修订、批准/提交 SHA 和真实事件顺序。阶段工作流返回未覆盖缺口。它不验证业务结果或 UI，不把单次导出当作重复提交实测；repeatedSubmission 始终为 not_observed。缺少 --verify-checkpoints 时 checkpointObject 为 not_checked。
+报告版本为 `schemaVersion: 2`。`issues` 中的步骤、阶段下标均从 0 开始。Git 对象核对通过不消除执行证据缺口；本地源码发布不等于主线合入、推送、部署或客户端验收。单次读取不能证明幂等，`repeatedSubmission` 始终为 `not_observed`。
 
 ## 设计参考的保留与后续采用条件
 

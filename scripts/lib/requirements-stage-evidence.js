@@ -1,0 +1,211 @@
+'use strict';
+
+const { isDeepStrictEqual } = require('node:util');
+const { createHash } = require('node:crypto');
+
+const present = (text) => typeof text === 'string' && text.trim() !== '';
+const objectId = (text) => typeof text === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(text);
+const stages = ['plan', 'do', 'review'];
+const starts = new Set(['stage.claimed', 'stage.resume', 'stage.retry-review']);
+const ends = new Set(['stage.completed', 'stage.paused', 'stage.failed', 'stage.blocked', 'stage.cancelled',
+  'loop.continue', 'loop.waiting']);
+
+function identityMatches(run) {
+  const { requested, resolved, observed } = run;
+  if (requested?.provider !== 'codex' || !present(resolved?.evidenceSource) || !present(observed?.evidenceSource)
+    || ![run.sessionId, run.turnId, run.nativeThreadId].every(present)) return false;
+  for (const key of ['provider', 'accountRef', 'model', 'reasoningEffort']) {
+    if (!present(requested[key]) || resolved[key] !== requested[key] || observed[key] !== requested[key]) return false;
+  }
+  if (requested.serviceTier !== resolved.serviceTier) return false;
+  if (requested.serviceTier === 'fast') return ['fast', 'priority'].includes(observed.serviceTier);
+  // The native protocol can omit the default tier, not an explicit fast tier.
+  return requested.serviceTier === 'default' && [undefined, '', 'default'].includes(observed.serviceTier);
+}
+
+function permissionsMatch({ stage, observed }) {
+  if (!observed) return false;
+  const { sandbox, approvalPolicy, networkAccess } = observed;
+  if (stage !== 'do') return sandbox === 'readOnly' && approvalPolicy === 'never' && networkAccess === false;
+  return (sandbox === 'dangerFullAccess' && approvalPolicy === 'never')
+    || (sandbox === 'workspaceWrite' && approvalPolicy === 'untrusted');
+}
+
+function reviewRetry(parent, run) {
+  // Unlike a normal dispatch, validateStageRestart requires the previous
+  // native tier to be explicit. A missing thread is not an independent one.
+  if (run.stage !== 'review' || !['blocked', 'failed'].includes(parent.status) || parent.verdict
+    || !identityMatches(parent) || !permissionsMatch(parent) || !present(parent.observed.serviceTier)
+    || run.sessionId === parent.sessionId || run.nativeThreadId === parent.nativeThreadId) return false;
+  const receipts = parent.controlReceipts?.filter((r) => r.action === 'retry-review');
+  if (receipts?.length !== 1 || receipts[0].resultRunId !== run.id || !present(receipts[0].requestId)) return false;
+  // StageControlInput omits all other fields for retry-review. Match Go's
+  // encoding/json string escaping as well as its struct field order.
+  const body = JSON.stringify({ expectedRevision: parent.revision, expectedSnapshotSha: parent.candidateSha,
+    requestId: receipts[0].requestId }).replace(/[<>&\u2028\u2029]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+  return createHash('sha256').update(body).digest('hex') === receipts[0].digest;
+}
+
+// Each dispatch appends a run. Resuming a paused turn keeps its session;
+// retrying a failed review must use a different session for the same commit.
+function validHandoff(run, prior, start) {
+  const parent = prior?.run;
+  if (!objectId(run.inputBoundarySha) || (run.inputBoundaryParent && !objectId(run.inputBoundaryParent))
+    || run.parentRunId !== parent?.id) return false;
+  const sameRevision = parent?.revision === run.revision;
+  const repeated = sameRevision && parent.stage === run.stage;
+  if (run.attempt !== (repeated ? parent.attempt + 1 : 1)) return false;
+  if (!parent) return run.stage === 'plan' && start === 'stage.claimed';
+  // Only a fresh read-only Plan after a sibling delivery can replace the
+  // input tree. An ordinary replan uses the exact previous exit boundary.
+  if (repeated && run.stage === 'plan' && start === 'stage.claimed' && parent.status === 'completed') {
+    return objectId(run.inputBoundaryParent) && run.inputBoundaryParent !== parent.inputBoundaryParent;
+  }
+  const sha = parent.boundarySha || parent.inputBoundarySha;
+  const base = parent.boundarySha ? parent.boundaryParent : parent.inputBoundaryParent;
+  if (run.inputBoundarySha !== sha || run.inputBoundaryParent !== base) return false;
+  if (!sameRevision) return run.revision === parent.revision + 1 && run.stage === 'plan'
+    && start === 'stage.claimed' && prior.last?.kind === 'stage.replan';
+  if (!repeated) return start === 'stage.claimed' && parent.status === 'completed'
+    && stages.indexOf(run.stage) === stages.indexOf(parent.stage) + 1;
+  if (!isDeepStrictEqual(run.requested, parent.requested) || run.candidateSha !== parent.candidateSha
+    || (run.turnId && run.turnId === parent.turnId)) return false;
+  if (start === 'stage.retry-review') return reviewRetry(parent, run);
+  const resume = start === 'stage.resume' && parent.status === 'paused';
+  const auto = start === 'loop.continue' && parent.status === 'completed' && parent.stage === 'do';
+  if (!resume && !auto) return false;
+  return present(parent.sessionId) && run.sessionId === parent.sessionId
+    && (!run.nativeThreadId || run.nativeThreadId === parent.nativeThreadId);
+}
+
+// The first stop closes the execution window. Cancelling an already stopped
+// run or pausing a deferred continuation changes status, not that boundary.
+function terminalMatches(run, terminals) {
+  const [end, ...controls] = terminals;
+  if (!end || terminals.some((e) => e.actor !== 'runtime' || e.turnId !== run.turnId)) return false;
+  let status = end.kind.slice('stage.'.length);
+  if (end.kind === 'loop.continue' || end.kind === 'loop.waiting') {
+    if (run.stage !== 'do') return false;
+    if (end.kind === 'loop.continue' && !/^loop_[0-9a-f]{64}$/.test(end.id)) return false;
+    status = end.kind === 'loop.continue' && run.status === 'completed' ? 'completed' : 'paused';
+  }
+  if (status === 'paused' && end.kind === 'loop.continue' && controls[0]?.kind === 'stage.paused') controls.shift();
+  if (status === 'paused' && controls[0]?.kind === 'stage.cancelled') {
+    controls.shift();
+    status = 'cancelled';
+  }
+  return !controls.length && status === run.status;
+}
+
+function stageWindow(run, entries, prior, field, check) {
+  const claims = entries.filter((e) => starts.has(e.kind));
+  const terminals = entries.filter((e) => ends.has(e.kind));
+  // Immediate automatic continuation atomically records the parent's loop
+  // decision AND the next Do. It does not write a second claim event.
+  const auto = claims.length === 0 && prior?.last?.kind === 'loop.continue';
+  const start = auto ? prior.last : claims[0];
+  const end = terminals[0];
+  const last = entries.at(-1);
+  check(validHandoff(run, prior, start?.kind), 'stage_handoff_invalid', field);
+  const active = run.status === 'queued' || run.status === 'running';
+  check((auto || (claims.length === 1 && start === entries[0])) && start?.actor === 'runtime'
+    && (active ? !terminals.length : terminalMatches(run, terminals) && start.sequence < end.sequence)
+    && (!prior || prior.last?.sequence < entries[0]?.sequence)
+    && entries.every((e) => e.stage === run.stage && e.revision === run.revision),
+  'stage_events_incomplete', field);
+  const turns = entries.filter((e) => e.kind === 'turn.started');
+  const turn = turns[0];
+  if (run.stage === 'plan') check(!run.boundarySha && !run.boundaryParent, 'stage_plan_boundary_invalid', field);
+  if (run.stage === 'do' && run.turnId && !active) {
+    check(turns.length === 1 && turn.actor === 'runtime' && turn.turnId === run.turnId
+      && start?.sequence < turn.sequence && turn.sequence < end?.sequence, 'stage_turn_missing', field);
+    check(objectId(run.boundarySha) && run.boundaryTurnId === run.turnId
+      && run.boundaryParent === run.inputBoundaryParent, 'stage_exit_missing', field);
+  }
+  if (run.stage === 'review') {
+    check(run.candidateSha === run.inputBoundarySha && run.boundarySha === run.candidateSha
+      && run.boundaryParent === run.inputBoundaryParent, 'stage_candidate_mismatch', field);
+  }
+  return { run, start, end, turn, last, field, active };
+}
+
+function auditStages(item, runs, events, evidence, check) {
+  if (!Array.isArray(runs) || !runs.length) {
+    check(false, 'stage_runs_missing', 'runs');
+    return;
+  }
+  const entries = new Map();
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (!e.stageRunId) {
+      check(!e.kind.startsWith('stage.'), 'stage_event_unbound', 'events');
+      continue;
+    }
+    if (!entries.has(e.stageRunId)) entries.set(e.stageRunId, []);
+    entries.get(e.stageRunId).push(e);
+  }
+  const windows = new Map();
+  const current = new Map();
+  let prior;
+  for (const [i, run] of runs.entries()) {
+    const field = `runs[${i}]`;
+    if (!present(run?.id) || windows.has(run.id) || !stages.includes(run.stage)
+      || !Number.isSafeInteger(run.revision) || run.revision < 1 || run.revision > item.executionRevision) {
+      check(false, 'stage_run_invalid', field);
+      return;
+    }
+    prior = stageWindow(run, entries.get(run.id) || [], prior, field, check);
+    windows.set(run.id, prior);
+    if (prior.active) check(run.id === item.activeStageRunId && run === runs.at(-1), 'stage_still_active', field);
+    if (run.revision === item.executionRevision) {
+      check(isDeepStrictEqual(run.requested, item.workflow[run.stage]), 'stage_request_mismatch', field);
+      current.set(run.stage, prior);
+    }
+  }
+  check([...entries.keys()].every((id) => windows.has(id)), 'stage_runs_incomplete', 'runs');
+  const { snapshot, approval, loop, steps } = evidence;
+  for (const e of steps) {
+    const w = windows.get(e.stageRunId);
+    const field = `steps[${e.stepIndex}]`;
+    check(w?.run.stage === 'do' && w.run.revision === e.revision && w.run.turnId === e.turnId
+      && w.turn?.sequence < e.sequence && e.sequence < w.end?.sequence, 'stage_step_origin_missing', field);
+    // Historical contributors may be paused and may legitimately have used
+    // another account. Compare them to their own dispatch, not today's spec.
+    if (w) check(identityMatches(w.run) && permissionsMatch(w.run), 'stage_step_identity_unverified', `${field} (${w.field})`);
+  }
+  const p = current.get('plan');
+  const d = current.get('do');
+  const r = current.get('review');
+  if (!p || !d || !r || r !== prior || r.run.id !== item.activeStageRunId || item.activeStage !== 'review'
+    || item.activeStageStatus !== 'completed' || r.run.verdict !== 'approve') {
+    check(false, 'stage_approval_missing', 'activeStageRunId');
+    return;
+  }
+  const selected = [p, d, r];
+  for (const { run, field, end } of selected) {
+    check(run.status === 'completed' && present(run.outputSummary) && !run.controlIntent && identityMatches(run)
+      && end?.kind === 'stage.completed' && end.at === run.updatedAt
+      && end.message?.startsWith(`${run.stage} · ${run.outputSummary}`), 'stage_execution_mismatch', field);
+    check(permissionsMatch(run), 'stage_permissions_unverified', field + '.observed');
+  }
+  for (const key of ['sessionId', 'turnId', 'nativeThreadId']) {
+    const ids = selected.map(({ run }) => run[key]);
+    check(ids.every(present) && new Set(ids).size === 3, 'stage_identity_not_independent', `runs.${key}`);
+  }
+  const work = d.run;
+  check(work.sessionId === item.sessionId && work.turnId === item.turnId && item.assignedExecution === 'native'
+    && work.requested?.accountRef === item.assignedAccountRef && work.requested?.provider === item.assignedProvider
+    && work.requested?.model === item.assignedModel && work.requested?.reasoningEffort === item.assignedEffort
+    && work.requested?.serviceTier === item.assignedServiceTier, 'stage_assignment_mismatch', 'assignedAccountRef');
+  const { commitSha: sha, baseSha } = item.reviewSnapshot || {};
+  check(work.boundarySha === sha && r.run.candidateSha === sha && (!work.boundaryParent || work.boundaryParent === baseSha),
+    'stage_candidate_mismatch', 'reviewSnapshot.commitSha');
+  check(p.end?.sequence < d.start?.sequence && d.end?.sequence < snapshot?.sequence
+    && snapshot?.sequence < r.start?.sequence && r.end?.sequence < approval?.sequence, 'stage_order_invalid', 'events');
+  if (item.mode === 'loop') {
+    check(loop?.stageRunId === work.id && loop.turnId === work.turnId && d.turn?.sequence < loop.sequence
+      && loop.sequence < d.end?.sequence, 'stage_loop_missing', d.field);
+  }
+}
+
+module.exports = { auditStages };

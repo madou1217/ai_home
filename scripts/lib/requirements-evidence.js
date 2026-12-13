@@ -1,12 +1,15 @@
 'use strict';
 
 const path = require('node:path');
+const { readTimeline, loopReceipt, auditStepEvents } = require('./requirements-timeline');
+const { auditStages } = require('./requirements-stage-evidence');
+const { auditPublication } = require('./requirements-publication');
 
 const nonempty = (value) => typeof value === 'string' && value.trim().length > 0;
 const positive = (value) => Number.isSafeInteger(value) && value > 0;
 const gitObject = (value) => typeof value === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
 
-function auditRequirement(item, eventPage) {
+function auditRequirement(item, eventPage, options) {
   const issues = [];
   const requireEvidence = (condition, code, field) => {
     if (!condition) issues.push({ code, field });
@@ -15,16 +18,13 @@ function auditRequirement(item, eventPage) {
     requirementId: item.id,
     status: item.status,
     executionRevision: item.executionRevision,
+    workflow: item.workflow ? 'staged' : 'legacy',
     issues,
     checkpointObject: 'not_checked',
     repeatedSubmission: 'not_observed',
   };
-  if (item.workflow) {
-    requireEvidence(false, 'stage_workflow_requires_separate_audit', 'workflow');
-    return result;
-  }
-
   requireEvidence(positive(item.executionRevision), 'execution_revision_missing', 'executionRevision');
+  requireEvidence(['plan', 'goal', 'loop'].includes(item.mode), 'execution_mode_unknown', 'mode');
   for (const field of ['assignedProvider', 'assignedAccountRef', 'assignedModel', 'sessionId', 'turnId']) {
     requireEvidence(nonempty(item[field]), 'execution_identity_missing', field);
   }
@@ -35,8 +35,8 @@ function auditRequirement(item, eventPage) {
     requireEvidence(false, 'execution_steps_missing', 'steps');
   } else {
     item.steps.forEach((step, index) => {
-      requireEvidence(step && step.status === 'done' && nonempty(step.outputSummary) && positive(step.completedAt),
-        'step_evidence_incomplete', 'steps[' + index + ']');
+      requireEvidence(step && step.index === index && step.status === 'done'
+        && nonempty(step.outputSummary) && positive(step.completedAt), 'step_evidence_incomplete', `steps[${index}]`);
     });
   }
 
@@ -45,6 +45,7 @@ function auditRequirement(item, eventPage) {
   requireEvidence(hasCandidate, 'review_snapshot_missing', 'reviewSnapshot');
   if (hasCandidate) {
     requireEvidence(gitObject(candidate.commitSha) && gitObject(candidate.treeSha)
+      && (candidate.baseSha === '' || gitObject(candidate.baseSha))
       && candidate.revision === item.executionRevision && positive(candidate.createdAt),
     'review_snapshot_invalid', 'reviewSnapshot');
     const listed = Array.isArray(candidate.files);
@@ -55,15 +56,17 @@ function auditRequirement(item, eventPage) {
       const paths = new Set();
       candidate.files.forEach((file, index) => {
         const value = file && file.path;
-        const safe = nonempty(value) && !path.posix.isAbsolute(value) && !path.win32.isAbsolute(value)
+        const safe = nonempty(value) && !value.includes('\0') && !path.posix.isAbsolute(value) && !path.win32.isAbsolute(value)
           && !/^[a-z]:/i.test(value) && !value.split(/[\\/]/).includes('..') && !paths.has(value);
         requireEvidence(safe, 'review_file_path_invalid', 'reviewSnapshot.files[' + index + ']');
+        requireEvidence(['A', 'D', 'M', 'T'].includes(file?.status), 'review_file_status_invalid', `reviewSnapshot.files[${index}]`);
         paths.add(value);
       });
     }
   }
   requireEvidence(positive(item.reviewedAt) && item.reviewedRevision === item.executionRevision
-    && nonempty(item.reviewSummary) && item.reviewSummary.trim().length >= 20
+    && nonempty(item.reviewSummary) && Array.from(item.reviewSummary.trim()).length >= 20
+    && Array.from(item.reviewSummary.trim()).length <= 20000
     && gitObject(item.reviewedCommitSha) && hasCandidate && item.reviewedCommitSha === candidate.commitSha,
   'review_approval_incomplete', 'reviewedCommitSha');
   requireEvidence(['done', 'archived'].includes(item.status) && positive(item.submittedAt)
@@ -73,48 +76,38 @@ function auditRequirement(item, eventPage) {
     && positive(item.submittedAt) && candidate.createdAt <= item.reviewedAt && item.reviewedAt <= item.submittedAt,
   'review_timestamp_order_invalid', 'submittedAt');
 
-  if (!eventPage) {
-    requireEvidence(false, 'events_missing', 'events');
-    return result;
-  }
-  const info = eventPage.page;
-  requireEvidence(info && info.view === 'raw' && info.scope === 'all' && info.stage === 'all'
-    && !info.runId && info.direction === 'before' && info.order === 'desc' && info.hasMore === false && nonempty(info.afterCursor),
-  'events_not_complete_raw_head', 'page');
-  const events = eventPage.events;
-  if (!Array.isArray(events)) {
-    requireEvidence(false, 'events_invalid', 'events');
-    return result;
-  }
-  const eventIds = new Set();
-  let previous = Infinity;
-  for (const [index, event] of events.entries()) {
-    const valid = event && event.requirementId === item.id && nonempty(event.id)
-      && nonempty(event.kind) && positive(event.at) && positive(event.sequence)
-      && event.sequence < previous && !eventIds.has(event.id);
-    requireEvidence(valid, 'event_identity_or_order_invalid', 'events[' + index + ']');
-    if (event) {
-      previous = event.sequence;
-      eventIds.add(event.id);
-    }
-  }
-  // Sequence is global, so gaps between this requirement's events are expected.
-  // Retries and pauses also make a linear ranking of status names invalid.
-  const current = events.filter((event) => event && positive(item.executionRevision)
-    && event.revision === item.executionRevision);
-  const snapshots = current.filter((event) => event.kind === 'review.snapshot'
-    && hasCandidate && nonempty(event.message) && event.message.includes(candidate.commitSha));
-  const approvals = current.filter((event) => event.kind === 'review.approved'
-    && nonempty(event.message) && event.message.includes(item.reviewedCommitSha));
-  const submissions = current.filter((event) => event.kind === 'submitted');
-  requireEvidence(snapshots.length > 0 && approvals.length > 0 && submissions.length === 1
-    && snapshots.some((snapshot) => approvals.some((approval) =>
-      snapshot.sequence < approval.sequence && approval.sequence < submissions[0].sequence))
-    && nonempty(submissions[0]?.message) && submissions[0].message.includes(item.commitSha),
+  const events = readTimeline(item.id, eventPage, requireEvidence);
+  result.eventCount = events.length;
+  requireEvidence(!events.some((event) => event.revision > item.executionRevision), 'snapshot_outdated', 'events');
+  const current = events.filter((e) => e.revision === item.executionRevision);
+  // Events are newest first. A replaced candidate invalidates the previous
+  // approval, even if the earlier events form a valid chain in isolation.
+  const snapshot = current.find((e) => e.kind === 'review.snapshot');
+  const approval = current.find((e) => e.kind === 'review.approved');
+  const submissions = current.filter((e) => e.kind === 'submitted');
+  const submitted = submissions[0];
+  requireEvidence(snapshot?.actor === 'reviewer' && gitObject(candidate?.commitSha)
+    && snapshot.message === `待审快照已固定：${candidate.commitSha}\n相对基线共 ${candidate.totalFiles} 个文件，请检查这一版本后给出 Review 结论`
+    && snapshot.at >= candidate.createdAt && snapshot.at <= item.reviewedAt
+    && approval?.actor === 'reviewer' && approval.at === item.reviewedAt
+    && approval.message === item.reviewSummary + '\n验收快照：' + item.reviewedCommitSha
+    && submitted?.actor === 'system' && submitted.at === item.submittedAt
+    && submitted.message === '验收快照已保存：' + item.commitSha
+    && snapshot.sequence < approval.sequence && approval.sequence < submitted.sequence,
   'review_event_chain_incomplete', 'events');
-  if (submissions.length > 1) {
-    requireEvidence(false, 'duplicate_submission_event', 'events');
-  }
+  requireEvidence(submissions.length <= 1, 'duplicate_submission_event', 'events');
+  const changes = item.interventions || [];
+  requireEvidence(changes.every((change) => change.status === 'applied' && positive(change.appliedAt))
+    && new Set(changes.map((change) => change.toRevision)).size === changes.length, 'intervention_unverified', 'interventions');
+  const loop = loopReceipt(item, current);
+  requireEvidence(!loop || item.mode === 'loop', 'loop_mode_mismatch', 'mode');
+  if (item.mode === 'loop') requireEvidence(loop?.sequence < snapshot?.sequence, 'loop_receipt_missing', 'events');
+  const end = loop?.sequence ?? snapshot?.sequence;
+  const steps = end && Array.isArray(item.steps) ? auditStepEvents(item, events, end, requireEvidence) : [];
+  if (item.workflow) auditStages(item, eventPage?.runs, events, { snapshot, approval, loop, steps }, requireEvidence);
+  else requireEvidence(!eventPage?.runs?.length && !item.activeStageRunId && !events.some((e) => e.stageRunId || e.kind.startsWith('stage.')),
+    'stage_workflow_missing', 'workflow');
+  result.publication = auditPublication(item, current, submitted, options.requirePublication, requireEvidence);
   return result;
 }
 
@@ -141,7 +134,7 @@ function auditSnapshot(snapshot, eventPages, options = {}) {
     && (!options.workspacePrefix || (typeof item.workspacePath === 'string'
       && item.workspacePath.startsWith(options.workspacePrefix))));
   if (!selected.length) throw new Error('筛选后没有需求，不能生成通过结论');
-  const results = selected.map((item) => auditRequirement(item, pages.get(item.id)));
+  const results = selected.map((item) => auditRequirement(item, pages.get(item.id), options));
   return { results, selected };
 }
 

@@ -8,13 +8,15 @@ const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { parseArgs } = require('node:util');
 const { auditSnapshot } = require('./lib/requirements-evidence');
+const { verifyPublication } = require('./lib/requirements-publication');
 
 const HELP = [
   '用法: node scripts/requirements-evidence-audit.js --snapshot <JSON> --events <JSON>',
-  '  [--id <需求ID> ...] [--workspace-prefix <路径前缀>] [--verify-checkpoints] [--output <JSON>]',
+  '  [--id <需求ID> ...] [--workspace-prefix <路径前缀>] [--verify-checkpoints] [--require-publication] [--output <JSON>]',
   '只读核对执行、Review、提交及真实事件链；可选核对本地 Git 对象。',
   '事件输入: {"pages":[{"requirementId":"...","events":[...],"page":{...}}]}',
-  '每条需求需完整的 raw/all/all 倒序首页；hasMore=true 会报告证据缺口。',
+  '按需求保留 raw/all/all 倒序首页；续页放入 older（含请求的 before）；阶段工作流附完整 runs。',
+  '--require-publication 要求源码发布回执。--verify-checkpoints 另行核对本地候选、源码分支与已记录回执。',
   '退出码: 0=所选记录核对通过；1=证据缺口；2=输入或执行错误。',
 ].join('\n');
 
@@ -30,11 +32,14 @@ function readJSON(filename) {
 }
 
 function verifyCheckpoint(item) {
+  if (!path.isAbsolute(item.workspacePath) || (item.workspaceKind && item.workspaceKind !== 'local')) {
+    throw new Error('只能核对本机工作区');
+  }
   const root = fs.realpathSync(item.workspacePath);
   const git = (args) => {
     const result = spawnSync('git', ['-C', root, ...args], {
       encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024,
-      env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
+      env: { ...process.env, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
     });
     if (result.error || result.status !== 0) throw new Error('本地 Git 对象不可读');
     return result.stdout.trim();
@@ -47,16 +52,20 @@ function verifyCheckpoint(item) {
   if (!candidate || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(candidate.commitSha || '')) {
     throw new Error('缺少有效候选提交');
   }
-  if (git(['rev-parse', '--verify', candidate.commitSha + '^{tree}']) !== candidate.treeSha) {
-    throw new Error('候选提交与已记录 tree 不一致');
+  if (git(['cat-file', '-t', candidate.commitSha]) !== 'commit'
+    || git(['show', '--no-show-signature', '-s', '--format=%T:%P', candidate.commitSha]) !== `${candidate.treeSha}:${candidate.baseSha || ''}`) {
+    throw new Error('候选提交与已记录 tree 或基线不一致');
   }
+  const diff = git(['diff-tree', '--no-ext-diff', '--root', '--no-commit-id', '--no-renames', '--name-status', '-r', '-z', candidate.commitSha]);
+  if (diff !== candidate.files.map((file) => `${file.status}\0${file.path}\0`).join('')) throw new Error('文件清单不一致');
+  return git;
 }
 
 function main() {
   const { values } = parseArgs({ options: {
     snapshot: { type: 'string' }, events: { type: 'string' }, output: { type: 'string' },
     id: { type: 'string', multiple: true }, 'workspace-prefix': { type: 'string' },
-    'verify-checkpoints': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+    'verify-checkpoints': { type: 'boolean' }, 'require-publication': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   } });
   if (values.help) { process.stdout.write(HELP + '\n'); return 0; }
   if (!values.snapshot || !values.events) throw new Error(HELP);
@@ -64,31 +73,42 @@ function main() {
   const eventsInput = readJSON(values.events);
   const snapshot = snapshotInput.value.snapshot || snapshotInput.value;
   const { selected, results } = auditSnapshot(snapshot, eventsInput.value.pages, {
-    ids: values.id, workspacePrefix: values['workspace-prefix'],
+    ids: values.id, workspacePrefix: values['workspace-prefix'], requirePublication: values['require-publication'],
   });
   if (values['verify-checkpoints']) {
     results.forEach((result, index) => {
+      const item = selected[index];
+      let git;
       try {
-        verifyCheckpoint(selected[index]);
+        git = verifyCheckpoint(item);
         result.checkpointObject = 'verified';
       } catch (_error) {
         result.checkpointObject = 'unavailable_or_mismatched';
-        result.issues.push({ code: 'checkpoint_object_unverified', field: 'reviewSnapshot.treeSha' });
+        result.issues.push({ code: 'checkpoint_object_unverified', field: 'reviewSnapshot' });
+      }
+      if (result.publication === 'recorded') {
+        let verified = false;
+        try { verified = !!git && verifyPublication(item, git); }
+        catch (_error) { /* Missing or malformed local receipt. */ }
+        result.publication = verified ? 'verified' : 'unavailable_or_mismatched';
+        if (!verified) result.issues.push({ code: 'source_object_unverified', field: 'publication' });
       }
     });
   }
   const passed = results.filter((result) => result.issues.length === 0).length;
   const report = {
-    schemaVersion: 1,
-    scope: 'legacy_requirement_record_evidence',
+    schemaVersion: 2,
+    scope: 'requirement_record_evidence',
+    requirePublication: !!values['require-publication'],
     generatedAt: new Date().toISOString(),
     sources: [snapshotInput, eventsInput].map(({ path: sourcePath, sha256 }) => ({ path: sourcePath, sha256 })),
     counts: { selected: results.length, passed, gaps: results.length - passed },
     limits: [
       '核对记录一致性，不证明原始业务执行成功或页面体验。',
       '单次读取不能证明重复提交幂等性；repeatedSubmission 保持 not_observed。',
-      '阶段工作流须另行核对 stage-runs，当前明确报告未覆盖。',
-      '未启用 --verify-checkpoints 时，不证明 Git 对象存在。',
+      '仅核对导出记录，事件游标不是签名；步骤长产出只核对事件中保留的预览。',
+      '阶段按各自修订的配置核对，不证明历史任务使用当前调度账号。',
+      '未启用 --verify-checkpoints 时，不证明 Git 对象存在。源码回执不代表合入主线、推送或上线。',
     ],
     results,
   };

@@ -150,7 +150,7 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 			o.Reason = "阶段在建立原生线程之前失败"
 			return o, nil
 		}
-		quiet, proofErr := c.RequirementStageQuiescent(ctx, sid, o.TurnID, stageChildIDs(r), r.ControlIntent != "")
+		quiet, proofErr := c.RequirementStageQuiescent(ctx, s, cmd, stageChildIDs(r), r.ControlIntent != "")
 		if proofErr != nil || !quiet {
 			o.State = "draining"
 			o.CurrentAction = "等待原生子线程与后台终端静止"
@@ -433,38 +433,55 @@ func (d *WorkDispatcher) StopStage(ctx context.Context, item requirements.Requir
 		return o, fmt.Errorf("%w: 原生轮次尚未确认", requirements.ErrConflict)
 	}
 	o.SessionID, o.TurnID = sid, tid
-	if s.ActiveTurn != nil && s.ActiveTurn.TurnID == tid {
-		_, e = c.DispatchRequirementStageCommand(ctx, sid, map[string]any{"type": "turn.interrupt", "commandId": r.ID + ":interrupt", "payload": map[string]any{}})
-		if e != nil {
-			return o, e
-		}
-	}
 	deadline, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(150 * time.Millisecond)
 	defer ticker.Stop()
+	var sentID string
 	for {
-		snap, e := c.Store().GetSnapshot(deadline, sid)
-		if e != nil {
-			return o, e
-		}
-		if e = checkStageSnapshot(snap, cmd); e != nil {
-			return o, e
-		}
-		quiet, proofErr := c.RequirementStageQuiescent(deadline, sid, tid, stageChildIDs(r), true)
-		if proofErr != nil {
-			return o, fmt.Errorf("%w: 子树静止待确认：%s", requirements.ErrConflict, summaryText(proofErr.Error()))
-		}
-		if quiet && snap.ActiveTurn == nil {
+		if s.ActiveTurn != nil {
+			input, err := chatruntime.StageInterruptInput(s, cmd)
+			if err != nil {
+				return o, fmt.Errorf("%w: 原生中断目标不匹配", requirements.ErrConflict)
+			}
+			if input != nil && str(input["commandId"]) != sentID {
+				result, err := c.DispatchRequirementStageCommand(deadline, sid, input)
+				if err != nil {
+					return o, err
+				}
+				receipt, _ := result["result"].(map[string]any)
+				if result["sessionId"] != sid || result["commandId"] != input["commandId"] || receipt["turnId"] != tid || receipt["runId"] != cmd.Result["runId"] || receipt["state"] != "interrupting" {
+					return o, fmt.Errorf("%w: 原生中断回执尚未确认", requirements.ErrConflict)
+				}
+				sentID = str(input["commandId"])
+			}
+		} else {
+			snap, err := c.Store().GetSnapshot(deadline, sid)
+			if err != nil {
+				return o, err
+			}
+			if err = checkStageSnapshot(snap, cmd); err != nil {
+				return o, err
+			}
 			if ev, ok := recordedTerminal(deadline, c, requirements.Requirement{SessionID: sid, TurnID: tid}, snap); ok {
-				o.State = strings.TrimPrefix(ev.Type, "turn.")
-				return o, nil
+				quiet, proofErr := c.RequirementStageQuiescent(deadline, s, cmd, stageChildIDs(r), true)
+				if proofErr != nil {
+					return o, fmt.Errorf("%w: 子树静止待确认：%s", requirements.ErrConflict, summaryText(proofErr.Error()))
+				}
+				if quiet {
+					o.State = strings.TrimPrefix(ev.Type, "turn.")
+					return o, nil
+				}
 			}
 		}
 		select {
 		case <-deadline.Done():
 			return o, fmt.Errorf("%w: 中断已请求，等待原生终态确认", requirements.ErrConflict)
 		case <-ticker.C:
+		}
+		s, e = c.Store().RequireSession(deadline, sid)
+		if e != nil {
+			return o, e
 		}
 	}
 }
@@ -532,7 +549,7 @@ func (d *WorkDispatcher) verifyStageStopped(ctx context.Context, item requiremen
 	if !ok || (reviewRetry && terminal.Type != "turn.completed" && terminal.Type != "turn.failed") {
 		return fmt.Errorf("%w: 本轮原生终态尚未确认", requirements.ErrConflict)
 	}
-	quiet, e := c.RequirementStageQuiescent(ctx, sid, turn, stageChildIDs(r), false)
+	quiet, e := c.RequirementStageQuiescent(ctx, sess, cmd, stageChildIDs(r), false)
 	if e != nil {
 		return e
 	}

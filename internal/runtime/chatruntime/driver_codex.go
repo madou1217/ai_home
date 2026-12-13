@@ -76,6 +76,7 @@ type codexActiveTurn struct {
 	cancelledBeforeSubmission bool
 	nativeTerminal            bool
 	contextOverflowRetried    bool
+	replacementObservation    map[string]any
 	toolOrder                 *CodexToolOrder
 	done                      chan ProviderRunResult
 	settledCh                 chan struct{}
@@ -110,6 +111,25 @@ func (a *codexActiveTurn) isSettled() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.settled
+}
+
+func (a *codexActiveTurn) nativeAnchor() (string, string) {
+	a.anchorMu.Lock()
+	defer a.anchorMu.Unlock()
+	return a.nativeThreadId, a.nativeTurnId
+}
+
+func (a *codexActiveTurn) requestCancel() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.cancelRequested = true
+	return a.submissionStarted
+}
+
+func (a *codexActiveTurn) retryCancelled() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.cancelRequested || a.settled || a.cleaned
 }
 
 // CodexSessionDriver 驱动持久化的 Codex app-server 会话。
@@ -329,7 +349,7 @@ func (d *CodexSessionDriver) Dispose() bool {
 	active := d.active
 	var cancel context.CancelFunc
 	if active != nil {
-		active.cancelRequested = true
+		active.requestCancel()
 		cancel = active.cancelLaunch
 	}
 	rel := d.releaseClient
@@ -490,20 +510,27 @@ func (d *CodexSessionDriver) InterruptTurn(ctx context.Context, tc DriverTurnCon
 	d.mu.Lock()
 	active := d.active
 	d.mu.Unlock()
-	if active == nil {
+	if active == nil || active.isSettled() {
 		return NewError("chat_turn_not_active", http.StatusConflict, nil)
 	}
-	active.cancelRequested = true
-	if !active.submissionStarted {
+	if tc.SessionID != active.tc.SessionID || tc.TurnID != active.tc.TurnID || tc.RunID != active.tc.RunID {
+		return NewError("chat_turn_anchor_stale", http.StatusConflict, nil)
+	}
+	if stageOwnedSession(d.session) {
+		return d.interruptStageTurn(ctx, active, tc)
+	}
+	if !active.requestCancel() {
 		return nil
 	}
-	threadID := active.nativeThreadId
+	threadID, turnID := active.nativeAnchor()
 	if threadID == "" {
 		threadID = d.getNativeThreadID()
 	}
-	turnID := active.nativeTurnId
 	if threadID == "" || turnID == "" {
 		return NewError("codex_native_turn_not_started", http.StatusUnprocessableEntity, nil)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	_, err := d.client.Request(ctx, "turn/interrupt", BuildCodexTurnInterruptParams(threadID, turnID))
 	return err
@@ -519,7 +546,7 @@ func (d *CodexSessionDriver) RecoverTurn(ctx context.Context, in RecoverTurnInpu
 		d.mu.Unlock()
 		return nil, NewError("chat_turn_already_active", http.StatusConflict, nil)
 	}
-	threadID := d.getNativeThreadID()
+	threadID := d.nativeThreadID // d.mu is already held
 	if threadID == "" {
 		d.mu.Unlock()
 		return nil, NewError("codex_native_session_missing", http.StatusConflict, nil)
@@ -531,6 +558,11 @@ func (d *CodexSessionDriver) RecoverTurn(ctx context.Context, in RecoverTurnInpu
 		clientUserMsgID = strings.TrimSpace(in.ActiveTurn.ClientUserMessageID)
 		interruptRequested = in.ActiveTurn.InterruptRequested
 	}
+	if stageOwnedSession(d.session) && (in.ActiveTurn == nil || in.ActiveTurn.TurnID != in.TurnID || in.ActiveTurn.RunID != in.RunID ||
+		interruptRequested && nativeTurnID == "" || d.session.RuntimeBinding["stageCanonicalTurnId"] == in.TurnID && d.session.RuntimeBinding["stageNativeTurnId"] != nativeTurnID) {
+		d.mu.Unlock()
+		return nil, stageControlMismatch()
+	}
 	runCtx, cancelLaunch := context.WithCancel(ctx)
 	active := &codexActiveTurn{
 		tc: DriverTurnContext{
@@ -538,17 +570,16 @@ func (d *CodexSessionDriver) RecoverTurn(ctx context.Context, in RecoverTurnInpu
 			TurnID:    in.TurnID,
 			RunID:     in.RunID,
 		},
-		approvalMode:          d.currentApprovalMode(ctx),
-		nativeThreadId:        threadID,
-		nativeTurnId:          nativeTurnID,
-		clientUserMessageId:   clientUserMsgID,
-		persistedNativeTurnId: nativeTurnID,
-		submissionStarted:     true,
-		toolOrder:             NewCodexToolOrder(),
-		done:                  make(chan ProviderRunResult, 1),
-		settledCh:             make(chan struct{}),
-		cleanCh:               make(chan struct{}),
-		cancelLaunch:          cancelLaunch,
+		approvalMode:        d.currentApprovalMode(ctx),
+		nativeThreadId:      threadID,
+		nativeTurnId:        nativeTurnID,
+		clientUserMessageId: clientUserMsgID,
+		submissionStarted:   true,
+		toolOrder:           NewCodexToolOrder(),
+		done:                make(chan ProviderRunResult, 1),
+		settledCh:           make(chan struct{}),
+		cleanCh:             make(chan struct{}),
+		cancelLaunch:        cancelLaunch,
 	}
 	d.active = active
 	d.mu.Unlock()
@@ -597,7 +628,15 @@ func (d *CodexSessionDriver) RecoverTurn(ctx context.Context, in RecoverTurnInpu
 	}
 
 	if interruptRequested && snapshot.status == "inProgress" {
-		_, _ = d.client.Request(ctx, "turn/interrupt", BuildCodexTurnInterruptParams(active.nativeThreadId, active.nativeTurnId))
+		if stageOwnedSession(d.session) {
+			if err := d.recoverStageInterrupt(ctx, active.tc); err != nil {
+				d.bridge.CancelExpectedReplays()
+				d.finishCleanup(active)
+				return nil, err
+			}
+		} else {
+			_, _ = d.client.Request(ctx, "turn/interrupt", BuildCodexTurnInterruptParams(threadID, snapshot.id))
+		}
 	}
 
 	go func() {
@@ -633,14 +672,15 @@ func (d *CodexSessionDriver) Intervene(ctx context.Context, payload map[string]a
 	if active == nil {
 		return nil, NewError("chat_turn_not_active", http.StatusConflict, nil)
 	}
-	if active.nativeTurnId == "" {
+	threadID, turnID := active.nativeAnchor()
+	if turnID == "" {
 		return nil, NewError("codex_native_turn_not_started", http.StatusUnprocessableEntity, nil)
 	}
 	content, err := RequiredText(payload["content"], "chat_turn_content_required")
 	if err != nil {
 		return nil, err
 	}
-	return d.client.Request(ctx, "turn/steer", BuildCodexTurnSteerParams(active.nativeThreadId, active.nativeTurnId, content))
+	return d.client.Request(ctx, "turn/steer", BuildCodexTurnSteerParams(threadID, turnID, content))
 }
 
 // ExecuteSlashCommand 校验并执行同步 slash 指令兜底（仅支持空参数 /compact）。
@@ -720,16 +760,17 @@ func (d *CodexSessionDriver) resolveThenRespond(ctx context.Context, hctx Comman
 }
 
 func (d *CodexSessionDriver) providerRunHandle(active *codexActiveTurn) *ProviderRun {
+	_, turnID := active.nativeAnchor()
 	return &ProviderRun{
-		NativeTurnID: active.nativeTurnId,
+		NativeTurnID: turnID,
 		Done:         active.done,
 		Abandon: func(reason string) string {
-			active.cancelRequested = true
+			active.requestCancel()
 			if active.cancelLaunch != nil {
 				active.cancelLaunch()
 			}
 			active.settle(nil, NewError("chat_turn_abandoned", http.StatusConflict, map[string]any{"reason": reason}))
-			if active.nativeThreadId != "" {
+			if threadID, _ := active.nativeAnchor(); threadID != "" {
 				d.unbindActiveTurn(active)
 			}
 			<-active.cleanCh
@@ -755,7 +796,7 @@ func (d *CodexSessionDriver) launch(ctx context.Context, active *codexActiveTurn
 	if err := d.resolveSettings(ctx, active); err != nil {
 		return err
 	}
-	if d.cancelBeforeSubmission(ctx, active) {
+	if active.cancelOrStartSubmission(false) {
 		return nil
 	}
 	if active.tc.Trace != nil {
@@ -764,7 +805,7 @@ func (d *CodexSessionDriver) launch(ctx context.Context, active *codexActiveTurn
 	if err := d.acquireThread(ctx, active); err != nil {
 		return err
 	}
-	if d.cancelBeforeSubmission(ctx, active) {
+	if active.cancelOrStartSubmission(false) {
 		return nil
 	}
 	d.applyDocumentTokenBudget(ctx, active)
@@ -776,20 +817,19 @@ func (d *CodexSessionDriver) launch(ctx context.Context, active *codexActiveTurn
 		if err := d.compactNativeThread(ctx, active); err != nil {
 			return err
 		}
-		if d.cancelBeforeSubmission(ctx, active) {
+		if active.cancelOrStartSubmission(false) {
 			return nil
 		}
 	}
 	if err := d.injectOversizedDocuments(ctx, active); err != nil {
 		return err
 	}
-	if d.cancelBeforeSubmission(ctx, active) {
+	if active.cancelOrStartSubmission(true) {
 		return nil
 	}
 	if active.tc.Trace != nil {
 		active.tc.Trace.Mark("turnSubmitted", nil)
 	}
-	active.submissionStarted = true
 	turnParams, err := BuildCodexTurnStartParams(
 		active.approvalMode,
 		active.nativeThreadId,
@@ -823,14 +863,21 @@ func (d *CodexSessionDriver) launchCompaction(ctx context.Context, active *codex
 	return nil
 }
 
-func (d *CodexSessionDriver) cancelBeforeSubmission(_ context.Context, active *codexActiveTurn) bool {
-	if active.isSettled() {
+func (active *codexActiveTurn) cancelOrStartSubmission(start bool) bool {
+	active.mu.Lock()
+	if active.settled {
+		active.mu.Unlock()
 		return true
 	}
 	if !active.cancelRequested || active.submissionStarted {
+		if start {
+			active.submissionStarted = true
+		}
+		active.mu.Unlock()
 		return false
 	}
 	active.cancelledBeforeSubmission = true
+	active.mu.Unlock()
 	active.settle(map[string]any{"status": "interrupted"}, nil)
 	return true
 }
@@ -873,7 +920,9 @@ func (d *CodexSessionDriver) acquireThread(ctx context.Context, active *codexAct
 	existingThread := d.getNativeThreadID()
 	if existingThread != "" {
 		active.threadHadHistory = true
+		active.anchorMu.Lock()
 		active.nativeThreadId = existingThread
+		active.anchorMu.Unlock()
 		if err := d.history.Run(ctx); err != nil {
 			return err
 		}
@@ -931,12 +980,16 @@ func (d *CodexSessionDriver) acquireThread(ctx context.Context, active *codexAct
 		active.threadHadHistory = true
 	}
 
-	d.setNativeThreadID(threadID)
-	active.nativeThreadId = threadID
-	_, _ = d.store.UpdateRuntimeBinding(ctx, d.session.SessionID, map[string]any{
+	if _, err := d.store.UpdateRuntimeBinding(ctx, d.session.SessionID, map[string]any{
 		"nativeSessionId": threadID,
 		"fingerprint":     d.runtime.Fingerprint,
-	}, nil)
+	}, nil); err != nil {
+		return err
+	}
+	d.setNativeThreadID(threadID)
+	active.anchorMu.Lock()
+	active.nativeThreadId = threadID
+	active.anchorMu.Unlock()
 	if err := d.bind(ctx, active); err != nil {
 		return err
 	}
@@ -1065,10 +1118,16 @@ func (d *CodexSessionDriver) requestThread(ctx context.Context, active *codexAct
 		params["model"] = active.model
 	}
 	stage := requirementStage(d.currentSession(ctx))
-	params = stageThreadParams(params, stage)
-	result, err := d.client.Request(ctx, method, active.withServiceTier(params))
+	params = active.withServiceTier(stageThreadParams(params, stage))
+	var result map[string]any
+	var err error
+	if stage != nil && method == "thread/resume" {
+		result, err = resumeStageThread(ctx, d.client, stage, params)
+	} else {
+		result, err = d.client.Request(ctx, method, params)
+	}
 	if err == nil && stage != nil {
-		if err = d.verifyStageThread(ctx, active, stage, result, d.client); err != nil {
+		if err = d.verifyStageThread(ctx, active, stage, result, d.client, method == "thread/start" && active.contextOverflowRetried); err != nil {
 			return nil, err
 		}
 	}
@@ -1093,6 +1152,13 @@ func (d *CodexSessionDriver) submitCodexTurn(ctx context.Context, active *codexA
 	res, err := d.client.Request(ctx, "turn/start", active.withServiceTier(stageTurnParams(params, d.currentSession(ctx))))
 	if err != nil {
 		var chatErr *Error
+		if stageOwnedSession(d.session) && errors.As(err, &chatErr) && chatErr.Code == "codex_app_server_rpc_error" {
+			// Invalid request/parameters explicitly reject turn/start. Timeout,
+			// disconnect or an internal error never prove non-execution.
+			if code, _ := coerceInt(chatErr.Details["rpcCode"]); code == -32600 || code == -32602 {
+				return NewErrorWithMessage("stage_native_turn_rejected", chatErr.StatusCode, chatErr.Message, chatErr.Details)
+			}
+		}
 		if errors.As(err, &chatErr) && chatErr.Code == "codex_app_server_disconnected" {
 			active.mu.Lock()
 			active.submissionUncertain = true
@@ -1119,7 +1185,10 @@ func (d *CodexSessionDriver) submitCodexTurn(ctx context.Context, active *codexA
 			if active.isSettled() {
 				return nil
 			}
-			if active.persistedNativeTurnId != "" {
+			active.anchorMu.Lock()
+			anchored := active.persistedNativeTurnId != ""
+			active.anchorMu.Unlock()
+			if anchored {
 				return nil
 			}
 			return NewError("codex_turn_start_outcome_unknown", http.StatusBadGateway, map[string]any{
@@ -1195,7 +1264,11 @@ func (d *CodexSessionDriver) bind(ctx context.Context, active *codexActiveTurn) 
 		},
 		RecoverHistory: func(ctx context.Context, resp map[string]any, historyClient CodexHistoryClient) error {
 			if stage := requirementStage(d.currentSession(ctx)); stage != nil {
-				if err := d.verifyStageThread(ctx, active, stage, resp, historyClient); err != nil {
+				thread, _ := resp["thread"].(map[string]any)
+				if current, _ := active.nativeAnchor(); current == "" || thread["id"] != current {
+					return stageControlMismatch()
+				}
+				if err := d.verifyStageThread(ctx, active, stage, resp, historyClient, false); err != nil {
 					return err
 				}
 			}
@@ -1239,8 +1312,10 @@ func (d *CodexSessionDriver) unbindActiveTurn(active *codexActiveTurn) {
 	active.mu.Unlock()
 	if handle != nil {
 		handle.Unbind()
-	} else if _, scoped := d.client.(codexScopedTurnClient); !scoped && active.nativeThreadId != "" {
-		d.client.UnbindTurn(active.nativeThreadId)
+	} else if _, scoped := d.client.(codexScopedTurnClient); !scoped {
+		if thread, _ := active.nativeAnchor(); thread != "" {
+			d.client.UnbindTurn(thread)
+		}
 	}
 }
 
@@ -1260,7 +1335,7 @@ func (d *CodexSessionDriver) observe(active *codexActiveTurn, msg CodexJSONRPCMe
 		return
 	}
 	if msg.Method == "thread/tokenUsage/updated" {
-		if active.nativeTurnId == "" || asString(msg.Params["turnId"]) != active.nativeTurnId {
+		if _, native := active.nativeAnchor(); native == "" || asString(msg.Params["turnId"]) != native {
 			return
 		}
 	}
@@ -1301,7 +1376,7 @@ func (d *CodexSessionDriver) observe(active *codexActiveTurn, msg CodexJSONRPCMe
 				return
 			}
 		}
-		if obs.Mapped.Type == "turn.failed" && isCodexContextLengthFailure(obs.Mapped) && !active.contextOverflowRetried {
+		if obs.Mapped.Type == "turn.failed" && isCodexContextLengthFailure(obs.Mapped) && !active.contextOverflowRetried && !active.retryCancelled() {
 			if err := d.retryAfterContextOverflow(ctx, active); err != nil {
 				active.settle(nil, err)
 			}
@@ -1313,14 +1388,14 @@ func (d *CodexSessionDriver) observe(active *codexActiveTurn, msg CodexJSONRPCMe
 
 func (d *CodexSessionDriver) retryAfterContextOverflow(ctx context.Context, active *codexActiveTurn) error {
 	active.contextOverflowRetried = true
-	previousThreadID := active.nativeThreadId
+	previousThreadID, previousTurnID := active.nativeAnchor()
 	replacement := &NativeThreadReplacement{
 		ThreadID:     previousThreadID,
-		NativeTurnID: active.nativeTurnId,
+		NativeTurnID: previousTurnID,
 		RunID:        active.tc.RunID,
 	}
 	win := codexContextWindowFromConfig(active.threadConfig)
-	seedItems, err := ReadCodexHistorySeed(ctx, d.client, previousThreadID, active.nativeTurnId, win, codexOverflowSeedPercent, nil, nil)
+	seedItems, err := ReadCodexHistorySeed(ctx, d.client, previousThreadID, previousTurnID, win, codexOverflowSeedPercent, nil, nil)
 	if err != nil {
 		return err
 	}
@@ -1332,6 +1407,9 @@ func (d *CodexSessionDriver) retryAfterContextOverflow(ctx context.Context, acti
 	startParams = ApplyCodexChatThreadParams(startParams, sess, asString(sess.Policy["systemPrompt"]))
 	startParams = ApplyCodexNativeHistoryPolicy(startParams)
 	startParams = d.remoteThreadParams(startParams, false)
+	if active.retryCancelled() {
+		return context.Canceled
+	}
 	res, err := d.requestThread(ctx, active, "thread/start", startParams)
 	if err != nil {
 		return err
@@ -1341,6 +1419,17 @@ func (d *CodexSessionDriver) retryAfterContextOverflow(ctx context.Context, acti
 	if nextThreadID == "" {
 		return NewError("codex_native_session_missing", http.StatusBadGateway, nil)
 	}
+	if nextThreadID == previousThreadID {
+		return NewError("chat_native_thread_replacement_stale", http.StatusConflict, nil)
+	}
+	replaced := false
+	defer func() {
+		if !replaced {
+			release, cancel := context.WithTimeout(context.WithoutCancel(ctx), d.cleanupTimeout)
+			defer cancel()
+			_ = d.client.ReleaseThread(release, nextThreadID)
+		}
+	}()
 	if len(seedItems) > 0 {
 		if _, err := d.client.Request(ctx, "thread/inject_items", map[string]any{
 			"threadId": nextThreadID,
@@ -1349,15 +1438,28 @@ func (d *CodexSessionDriver) retryAfterContextOverflow(ctx context.Context, acti
 			return err
 		}
 	}
+	patch := map[string]any{"nativeSessionId": nextThreadID, "fingerprint": d.runtime.Fingerprint}
+	if stageOwnedSession(sess) {
+		if active.replacementObservation["threadId"] != nextThreadID {
+			return stageControlMismatch()
+		}
+		patch["requirementStageObserved"] = active.replacementObservation
+		patch["stageCanonicalTurnId"], patch["stageNativeTurnId"] = "", ""
+	}
+	if active.retryCancelled() {
+		return context.Canceled
+	}
+	if _, err = d.store.UpdateRuntimeBinding(ctx, d.session.SessionID, patch, replacement); err != nil {
+		return err
+	}
+	replaced = true
 	d.setNativeThreadID(nextThreadID)
+	active.anchorMu.Lock()
 	active.nativeThreadId = nextThreadID
 	active.nativeTurnId = ""
 	active.persistedNativeTurnId = ""
+	active.anchorMu.Unlock()
 	active.threadHadHistory = len(seedItems) > 0
-	_, _ = d.store.UpdateRuntimeBinding(ctx, d.session.SessionID, map[string]any{
-		"nativeSessionId": nextThreadID,
-		"fingerprint":     d.runtime.Fingerprint,
-	}, replacement)
 	active.mu.Lock()
 	previousBinding := active.binding
 	active.binding = nil
@@ -1390,6 +1492,9 @@ func (d *CodexSessionDriver) retryAfterContextOverflow(ctx context.Context, acti
 		return err
 	}
 	turnParams = ApplyCodexChatTurnParams(turnParams, sess)
+	if active.retryCancelled() {
+		return context.Canceled
+	}
 	return d.submitCodexTurn(ctx, active, turnParams)
 }
 

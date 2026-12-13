@@ -19,6 +19,33 @@ type CodexTurnHandle struct {
 	registration *codexTurnRegistration
 }
 
+// A reconnect assigns registration.cmd before initialize and thread recovery.
+// Wait for the existing recovery only, then pin the published connection for
+// the entire operation. A later disconnection must fail, never migrate an RPC.
+func (handle *CodexTurnHandle) pinReadyConnection(ctx context.Context) (context.Context, error) {
+	if handle == nil || handle.client == nil || handle.registration == nil || !handle.registration.active.Load() {
+		return nil, NewError("codex_app_server_disconnected", http.StatusBadGateway, nil)
+	}
+	c := handle.client
+	wait, cancel := context.WithTimeout(ctx, c.requestTimeout)
+	defer cancel()
+	if err := c.WaitForRecovery(wait); err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := wait.Err(); err != nil {
+		return nil, err
+	}
+	prior, scoped := ctx.Value(codexRPCConnectionKey{}).(*exec.Cmd)
+	if !c.ready || !c.connected || c.recovery != nil || c.closed || c.retiring || c.cmd == nil ||
+		scoped && prior != c.cmd || handle.registration.cmd != c.cmd ||
+		c.bindings[handle.threadID] != handle.registration || !handle.registration.active.Load() {
+		return nil, NewError("codex_app_server_disconnected", http.StatusBadGateway, nil)
+	}
+	return context.WithValue(ctx, codexRPCConnectionKey{}, c.cmd), nil
+}
+
 // Request sends only on the connection originally bound to this handle.
 // It cannot trigger a fresh connection or silently replay a turn after loss.
 func (handle *CodexTurnHandle) Request(ctx context.Context, method string, params any) (map[string]any, error) {

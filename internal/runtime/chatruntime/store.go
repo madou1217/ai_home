@@ -406,6 +406,11 @@ func (s *Store) BeginTurn(ctx context.Context, sessionID string, in BeginTurnInp
 func (s *Store) TransitionTurnPhase(ctx context.Context, sessionID, state string, activeTurn *ActiveTurn, event EventDraft) (*TurnTransitionResult, error) {
 	var out *TurnTransitionResult
 	err := s.db.withTx(ctx, func(tx *sql.Tx) error {
+		if event.Type == "turn.interrupt.requested" {
+			if err := s.checkStageInterruptTx(ctx, tx, sessionID, activeTurn, event); err != nil {
+				return err
+			}
+		}
 		if err := s.Sessions.updateStateTx(ctx, tx, sessionID, state, activeTurn); err != nil {
 			return err
 		}

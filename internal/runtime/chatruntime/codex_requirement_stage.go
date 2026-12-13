@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // A stage's runtime binding is recorded at session creation. Composer policy edits
@@ -82,7 +83,47 @@ func stageTurnParams(params map[string]any, s *Session) map[string]any {
 	p["sandboxPolicy"] = map[string]any{"type": "readOnly", "networkAccess": false}
 	return p
 }
-func (d *CodexSessionDriver) verifyStageThread(ctx context.Context, active *codexActiveTurn, stage, result map[string]any, mcp CodexHistoryClient) error {
+
+// An unsubscribe ACK may precede native unload. Retry only the explicit
+// refusal to resume this exact closing thread. Never retry start or submit.
+func resumeStageThread(ctx context.Context, client CodexRPCClient, stage, params map[string]any) (map[string]any, error) {
+	id, _ := params["threadId"].(string)
+	if id == "" {
+		return nil, stageControlMismatch()
+	}
+	closing := "codex app-server rpc -32600: thread " + id + " is closing; retry thread/resume after the thread is closed"
+	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		who := client.GetVerifiedAccountIdentity()
+		if who == nil || !who.Verified || who.AccountRef == "" || who.AccountRef != stage["accountRef"] {
+			return nil, stageControlMismatch()
+		}
+		result, err := client.Request(ctx, "thread/resume", params)
+		if err == nil {
+			thread, _ := result["thread"].(map[string]any)
+			if thread["id"] != id {
+				return nil, stageControlMismatch()
+			}
+			return result, nil
+		}
+		rpc, ok := AsRuntimeError(err)
+		if !ok || rpc.Code != "codex_app_server_rpc_error" || rpc.Message != closing {
+			return nil, err
+		}
+		if attempt >= 5 {
+			return nil, NewErrorWithMessage("stage_native_resume_rejected", http.StatusConflict, rpc.Message, rpc.Details)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After((25 * time.Millisecond) << attempt):
+		}
+	}
+}
+
+func (d *CodexSessionDriver) verifyStageThread(ctx context.Context, active *codexActiveTurn, stage, result map[string]any, mcp CodexHistoryClient, replacement bool) error {
 	identity := d.client.GetVerifiedAccountIdentity()
 	if identity == nil || !identity.Verified || identity.AccountRef != asString(stage["accountRef"]) {
 		return NewError("stage_native_account_mismatch", http.StatusConflict, nil)
@@ -175,6 +216,15 @@ func (d *CodexSessionDriver) verifyStageThread(ctx context.Context, active *code
 		details["codexHome"] = home.CodexHome
 		details["rolloutPath"] = asString(thread["path"])
 	}
-	_, err := d.store.UpdateRuntimeBinding(ctx, d.session.SessionID, map[string]any{"requirementStageObserved": details}, nil)
+	// Keep the old generation authoritative until replacement commits.
+	if replacement {
+		active.replacementObservation = details
+		return nil
+	}
+	patch := map[string]any{"requirementStageObserved": details}
+	if active.tc.Command != nil && active.tc.TurnID != d.currentSession(ctx).RuntimeBinding["stageCanonicalTurnId"] {
+		patch["stageCanonicalTurnId"], patch["stageNativeTurnId"] = "", ""
+	}
+	_, err := d.store.UpdateRuntimeBinding(ctx, d.session.SessionID, patch, nil)
 	return err
 }

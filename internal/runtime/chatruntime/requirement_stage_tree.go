@@ -67,7 +67,7 @@ func threadParent(t map[string]any) string {
 // approval and tool overrides so the native server restores its saved settings.
 // The caller releases this subscription after checking or stopping the whole tree.
 func hydrateStageThread(ctx context.Context, client CodexRPCClient, node stageThread, root string, phase, observed map[string]any, subscriptions *[]string) (stageThread, error) {
-	result, err := client.Request(ctx, "thread/resume", map[string]any{"threadId": node.id, "excludeTurns": true})
+	result, err := resumeStageThread(ctx, client, phase, map[string]any{"threadId": node.id, "excludeTurns": true})
 	if err != nil {
 		return node, err
 	}
@@ -203,40 +203,91 @@ func stageThreadTree(ctx context.Context, c CodexRPCClient, root string, known [
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].id < ordered[j].id })
 	return ordered, nil
 }
-func (s *Service) RequirementStageQuiescent(ctx context.Context, sid, turnID string, known []string, stop bool) (quiet bool, err error) {
+
+// Inspect and drain only between turns, on the same mailbox as turn.submit.
+// Never wait inside that mailbox for the active turn's own settlement job.
+func (s *Service) RequirementStageQuiescent(ctx context.Context, original *Session, submit *Command, known []string, stop bool) (bool, error) {
+	target, e := stageControlFor(original, submit)
+	if e != nil || original.ActiveTurn != nil {
+		return false, stageControlMismatch()
+	}
 	bounded, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	session, e := s.publisher.RequireSession(bounded, sid)
+	actor, e := s.actors.Acquire(bounded, original, nil)
 	if e != nil {
 		return false, e
 	}
+	result, e := actor.enqueueSync(bounded, func() (map[string]any, error) {
+		if err := bounded.Err(); err != nil {
+			return nil, err
+		}
+		// Pin just this actor across inspection, including hydration cleanup.
+		// Registry replacement must not open another mailbox for this session.
+		actor.inspectingStage.Store(true)
+		defer actor.inspectingStage.Store(false)
+		if !s.actors.ownsStageInspection(actor) || actor.turn.IsActive() {
+			return nil, stageControlMismatch()
+		}
+		current, err := s.publisher.RequireSession(bounded, actor.sessionID)
+		if err != nil {
+			return nil, err
+		}
+		if current.ActiveTurn != nil || current.State != "idle" && current.State != "closed" || matchStageClaim(current, original) != nil {
+			return nil, stageControlMismatch()
+		}
+		stored, err := s.store.FailedTurns.FindSubmission(bounded, current.SessionID, target.turn)
+		if err != nil {
+			return nil, err
+		}
+		if actual, err := stageControlFor(current, stored); err != nil || actual != target {
+			return nil, stageControlMismatch()
+		}
+		if err = s.store.Events.checkStageTerminal(bounded, current.SessionID, target); err != nil {
+			return nil, err
+		}
+		quiet, err := s.inspectStageTree(bounded, actor, current, target, known, stop && target.native != "")
+		return map[string]any{"quiet": quiet}, err
+	})
+	return e == nil && result["quiet"] == true, e
+}
+
+func (r *ActorRegistry) ownsStageInspection(actor *SessionActor) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rec := r.records[actor.sessionID]
+	return rec != nil && rec.actor == actor && !actor.disposed.Load()
+}
+
+func (s *Service) inspectStageTree(bounded context.Context, actor *SessionActor, session *Session, target stageControlTarget, known []string, stop bool) (quiet bool, err error) {
 	stage := requirementStage(session)
 	obs, _ := session.RuntimeBinding["requirementStageObserved"].(map[string]any)
-	root := asString(obs["threadId"])
-	if stage == nil || root == "" || turnID == "" || asString(obs["turnId"]) != turnID || session.ExecutionAccountRef != asString(stage["accountRef"]) {
-		return false, fmt.Errorf("缺少本阶段原生线程及账号凭证")
-	}
-	actor, e := s.actors.Acquire(bounded, session, nil)
-	if e != nil {
-		return false, e
-	}
+	root := target.thread
 	driver, ok := actor.driver.(*CodexSessionDriver)
-	if !ok {
-		return false, fmt.Errorf("本阶段不支持原生子树核验")
+	if !ok || matchStageClaim(session, driver.session) != nil || driver.getNativeThreadID() != root {
+		return false, stageControlMismatch()
 	}
-	if e = driver.client.EnsureConnected(bounded); e != nil {
+	if e := driver.client.EnsureConnected(bounded); e != nil {
 		return false, e
 	}
-	who := driver.client.GetVerifiedAccountIdentity()
-	if who == nil || !who.Verified || who.AccountRef != session.ExecutionAccountRef {
-		return false, fmt.Errorf("核验子树时执行账号不一致")
+	check := func() error {
+		if err := bounded.Err(); err != nil {
+			return err
+		}
+		who := driver.client.GetVerifiedAccountIdentity()
+		if who == nil || !who.Verified || who.AccountRef != session.ExecutionAccountRef || !s.actors.ownsStageInspection(actor) {
+			return stageControlMismatch()
+		}
+		return nil
+	}
+	if e := check(); e != nil {
+		return false, e
 	}
 	var subscriptions []string
 	defer func() {
 		if len(subscriptions) == 0 {
 			return
 		}
-		release, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		release, cancel := context.WithTimeout(context.WithoutCancel(bounded), 3*time.Second)
 		defer cancel()
 		for _, id := range subscriptions {
 			result, releaseErr := driver.client.Request(release, "thread/unsubscribe", map[string]any{"threadId": id})
@@ -257,7 +308,7 @@ func (s *Service) RequirementStageQuiescent(ctx context.Context, sid, turnID str
 	// A canonical cancellation can reach idle before the native root stops. Only
 	// the persisted canonical/native turn pair authorizes interrupting that root.
 	for _, n := range tree {
-		if n.id == root && n.turn != "" && (asString(session.RuntimeBinding["stageCanonicalTurnId"]) != turnID || asString(session.RuntimeBinding["stageNativeTurnId"]) != n.turn) {
+		if n.id == root && n.turn != "" && target.native != n.turn {
 			return false, fmt.Errorf("根线程活动轮次不属于本次阶段，未执行停止")
 		}
 	}
@@ -266,6 +317,9 @@ func (s *Service) RequirementStageQuiescent(ctx context.Context, sid, turnID str
 		if node.turn != "" {
 			quiet = false
 			if stop {
+				if e := check(); e != nil {
+					return false, e
+				}
 				if _, e := driver.client.Request(bounded, "turn/interrupt", map[string]any{"threadId": node.id, "turnId": node.turn}); e != nil {
 					return false, e
 				}
@@ -274,6 +328,9 @@ func (s *Service) RequirementStageQuiescent(ctx context.Context, sid, turnID str
 		for _, proc := range node.terminals {
 			quiet = false
 			if stop {
+				if e := check(); e != nil {
+					return false, e
+				}
 				result, e := driver.client.Request(bounded, "thread/backgroundTerminals/terminate", map[string]any{"threadId": node.id, "processId": proc})
 				if e != nil {
 					return false, e
@@ -284,5 +341,5 @@ func (s *Service) RequirementStageQuiescent(ctx context.Context, sid, turnID str
 			}
 		}
 	}
-	return quiet, nil
+	return quiet, check()
 }

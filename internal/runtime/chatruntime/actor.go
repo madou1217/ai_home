@@ -258,13 +258,14 @@ type SessionActor struct {
 	handlers        map[string]CommandHandler
 	turn            *TurnLifecycle
 
-	disposed   atomic.Bool
-	jobMu      sync.Mutex
-	jobs       []func()
-	wakeupCh   chan struct{}
-	stopOnce   sync.Once
-	stopCh     chan struct{}
-	workerDone chan struct{}
+	disposed        atomic.Bool
+	inspectingStage atomic.Bool
+	jobMu           sync.Mutex
+	jobs            []func()
+	wakeupCh        chan struct{}
+	stopOnce        sync.Once
+	stopCh          chan struct{}
+	workerDone      chan struct{}
 }
 
 // NewSessionActor 构造并启动单会话 Actor 的串行邮箱协程。
@@ -319,7 +320,7 @@ func (a *SessionActor) SessionID() string { return a.sessionID }
 
 // IsActive 返回当前是否有活跃执行轮次。
 func (a *SessionActor) IsActive() bool {
-	return a != nil && a.turn.IsActive()
+	return a != nil && (a.turn.IsActive() || a.inspectingStage.Load())
 }
 
 // SupportsHistoryBranch 判断驱动是否提供可编排的历史分支能力。
@@ -512,7 +513,8 @@ func (a *SessionActor) process(ctx context.Context, input map[string]any) (map[s
 	if existing != nil && (existing.SessionID != command.SessionID || existing.Type != command.Type) {
 		return nil, NewError("chat_command_id_conflict", 409, nil)
 	}
-	if existing != nil && isBranchCmd && !CanonicalJSONEquals(existing.Payload, command.Payload) {
+	boundStop := command.Type == "turn.interrupt" && (command.Payload["submissionCommandId"] != nil || existing != nil && existing.Payload["submissionCommandId"] != nil)
+	if existing != nil && (isBranchCmd || boundStop) && !CanonicalJSONEquals(existing.Payload, command.Payload) {
 		return nil, NewError("chat_command_id_conflict", 409, nil)
 	}
 	if existing != nil && !(existing.Status == "accepted" && isBranchCmd) {
@@ -1056,14 +1058,21 @@ func (r *ActorRegistry) replace(ctx context.Context, sess *Session, prepared *Pr
 			return nil, err
 		}
 	}
-	binding := RuntimeBindingPatch(sess, prepared.Runtime)
-	if !sameRuntimeBinding(sess.RuntimeBinding, binding) && r.store != nil {
+	// Rehydrate can already have persisted a new anchor. Only merge the
+	// descriptor, never the pre-recovery session's native or stage fields.
+	if r.store != nil && !sameRuntimeBinding(sess.RuntimeBinding, RuntimeBindingPatch(sess, prepared.Runtime)) {
+		binding := RuntimeBindingPatch(&Session{Provider: sess.Provider, ExecutionAccountRef: sess.ExecutionAccountRef}, prepared.Runtime)
 		if _, err := r.store.UpdateRuntimeBinding(ctx, sess.SessionID, binding, nil); err != nil {
 			actor.Dispose()
 			return nil, err
 		}
 	}
 	r.mu.Lock()
+	if live := r.records[sess.SessionID]; live != nil && live.actor.inspectingStage.Load() {
+		r.mu.Unlock()
+		actor.Dispose()
+		return nil, NewError("chat_runtime_refresh_conflict", 409, nil)
+	}
 	r.setRecordLocked(sess.SessionID, actor, prepared)
 	r.mu.Unlock()
 	if cur != nil && cur.actor != actor {

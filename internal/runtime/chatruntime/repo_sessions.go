@@ -366,6 +366,7 @@ func (r *SessionRepository) UpdateRuntimeBinding(ctx context.Context, sessionID 
 			nextNative := strings.TrimSpace(asString(patch["nativeSessionId"]))
 			curNative := strings.TrimSpace(asString(sess.RuntimeBinding["nativeSessionId"]))
 			if sess.ActiveTurn == nil ||
+				stageOwnedSession(sess) && (sess.ActiveTurn.InterruptRequested || sess.State == "interrupting") ||
 				sess.ActiveTurn.RunID != replacement.RunID ||
 				sess.ActiveTurn.NativeTurnID != replacement.NativeTurnID ||
 				curNative != replacement.ThreadID ||

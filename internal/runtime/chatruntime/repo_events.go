@@ -30,6 +30,37 @@ func newEventRepository(db *Database, idFactory func(string) string) *EventRepos
 	return repo
 }
 
+// An unsuccessful resume may leave the previous native anchor untouched. It
+// still supersedes that turn's authority over descendants and terminals.
+func (r *EventRepository) checkStageTerminal(ctx context.Context, sid string, target stageControlTarget) error {
+	return r.db.withRead(ctx, func(db *sql.DB) error {
+		var kind, payload string
+		var turn, run sql.NullString
+		err := db.QueryRowContext(ctx, `SELECT type, turn_id, run_id, payload_json FROM chat_runtime_events
+			WHERE session_id = ? AND type IN ('turn.queued','turn.started','turn.completed','turn.failed','turn.interrupted','run.lost')
+			ORDER BY seq DESC LIMIT 1`, sid).Scan(&kind, &turn, &run, &payload)
+		if err != nil {
+			return err
+		}
+		p := parseJSONObject(payload)
+		if turn.String != target.turn || run.String != target.run || p["outcomeUnknown"] == true ||
+			kind != "turn.completed" && kind != "turn.failed" && kind != "turn.interrupted" {
+			return stageControlMismatch()
+		}
+		if target.native == "" {
+			failure, _ := p["error"].(map[string]any)
+			want := "stage_native_turn_rejected"
+			if target.priorTurn != "" {
+				want = "stage_native_resume_rejected"
+			}
+			if kind != "turn.failed" || failure["code"] != want {
+				return stageControlMismatch()
+			}
+		}
+		return nil
+	})
+}
+
 func (r *EventRepository) Append(ctx context.Context, sessionID string, draft EventDraft) (EventEnvelope, error) {
 	var out EventEnvelope
 	err := r.db.withTx(ctx, func(tx *sql.Tx) error {

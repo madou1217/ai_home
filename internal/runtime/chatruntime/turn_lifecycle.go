@@ -581,13 +581,18 @@ func (t *TurnLifecycle) Interrupt(ctx context.Context, cmd *Command) (map[string
 	if !ok {
 		return nil, NewError("chat_turn_interrupt_unsupported", 422, nil)
 	}
+	if err := t.checkInterrupt(ctx, run, cmd); err != nil {
+		return nil, err
+	}
 	reason, _ := cmd.Payload["reason"].(string)
 	if strings.TrimSpace(reason) == "" {
 		reason = "user_stop"
 	}
-	if _, err := t.transition(ctx, run, "interrupting", "turn.interrupt.requested", map[string]any{
-		"reason": reason,
-	}); err != nil {
+	details := map[string]any{"reason": reason}
+	if cmd.Payload["submissionCommandId"] != nil {
+		details["interruptCommandId"] = cmd.CommandID
+	}
+	if _, err := t.transition(ctx, run, "interrupting", "turn.interrupt.requested", details); err != nil {
 		return nil, err
 	}
 	run.InterruptRequested = true
@@ -706,7 +711,13 @@ func (t *TurnLifecycle) failStart(ctx context.Context, run *activeRun, startErr 
 }
 
 func (t *TurnLifecycle) settle(ctx context.Context, run *activeRun, result map[string]any, runErr error) error {
-	term := TerminalResult(run.SubmissionCommandID, run.InterruptRequested, result, runErr)
+	requested := run.InterruptRequested
+	// For managed stages a stop racing actual completion/failure is not a
+	// successful pause. Let the workflow reconcile the real terminal instead.
+	if d, ok := t.driver.(*CodexSessionDriver); ok && stageOwnedSession(d.session) {
+		requested = false
+	}
+	term := TerminalResult(run.SubmissionCommandID, requested, result, runErr)
 	var queueStep *QueueStepInput
 	if run.Queue != nil {
 		q := *run.Queue

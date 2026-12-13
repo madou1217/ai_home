@@ -437,6 +437,11 @@ func (s *Service) CreateSession(ctx context.Context, in CreateSessionInput) (*Se
 	if draft.Policy == nil {
 		draft.Policy = map[string]any{}
 	}
+	// Prepare retains this draft in the driver. Give it the same frozen
+	// claim that subsequent actors will read from the persisted session.
+	if stage, ok := draft.Policy["requirementStage"].(map[string]any); ok {
+		draft.RuntimeBinding = map[string]any{"requirementStage": CloneMap(stage)}
+	}
 	prepared, err := s.actors.Prepare(ctx, draft)
 	if err != nil {
 		return nil, err
@@ -444,12 +449,6 @@ func (s *Service) CreateSession(ctx context.Context, in CreateSessionInput) (*Se
 	defer prepared.Dispose()
 
 	rtBinding := RuntimeBindingPatch(draft, prepared.Runtime)
-	if stage, ok := draft.Policy["requirementStage"].(map[string]any); ok {
-		if rtBinding == nil {
-			rtBinding = map[string]any{}
-		}
-		rtBinding["requirementStage"] = CloneMap(stage)
-	}
 	capSnap := EntryCapabilities(prepared.Entry, draft)
 	if capSnap == nil {
 		capSnap = map[string]any{}
@@ -641,7 +640,7 @@ func (s *Service) dispatchOwnedCommand(ctx context.Context, sessionID string, in
 	}
 	cmdID := strings.TrimSpace(asString(input["commandId"]))
 	cmdType := strings.TrimSpace(asString(input["type"]))
-	if requirementStage(sess) != nil && !stageCommand {
+	if stageOwnedSession(sess) && !stageCommand {
 		switch cmdType {
 		case "approval.decide", "interaction.answer", "runtime.prewarm", "session.goal.get":
 		default:
@@ -649,6 +648,14 @@ func (s *Service) dispatchOwnedCommand(ctx context.Context, sessionID string, in
 		}
 	} else if stageCommand && requirementStage(sess) == nil {
 		return nil, NewError("requirement_stage_session_mismatch", http.StatusConflict, nil)
+	}
+	if stageCommand && cmdType == "turn.interrupt" {
+		payload, _ := input["payload"].(map[string]any)
+		for _, key := range []string{"submissionCommandId", "expectedTurnId", "expectedRunId", "expectedNativeThreadId", "expectedNativeTurnId"} {
+			if value, ok := payload[key].(string); !ok || strings.TrimSpace(value) == "" {
+				return nil, stageControlMismatch()
+			}
+		}
 	}
 	trace := s.traceLifecycle.Start(map[string]any{
 		"provider":  sess.Provider,

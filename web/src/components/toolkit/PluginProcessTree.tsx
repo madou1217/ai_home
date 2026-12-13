@@ -47,6 +47,7 @@ type ProcessSummary = {
   nodeProcesses: number;
   nodeCountSource?: string;
   unidentifiedProcesses?: number;
+  truncated?: number;
   cpu: number;
   rss: string;
   roots: number;
@@ -77,8 +78,44 @@ type Props = {
   summary?: Record<string, string>;
 };
 
+// Roles are supplied by the process plugin. A filename in the displayed
+// command (e.g. mcp/server.mjs) is not proof of a service or its runtime.
+const NODE_GROUPS = new Map(Object.entries({
+  'node · plugin-host': '插件宿主',
+  'node · launcher.js': '启动器',
+  'node · desktop-commander': 'Desktop Commander',
+  'node · desktop-commander · supervisor': 'Desktop Commander',
+  'node · MCP': 'MCP',
+  'node · xcodebuildmcp': 'Xcode MCP'
+}));
+
 function processRole(role: string) {
-  return role === 'node · plugin-host' ? 'Node.js · 插件宿主' : role;
+  const group = NODE_GROUPS.get(role);
+  if (!group) return role;
+  return `Node.js · ${group}${role.endsWith(' · supervisor') ? ' · 监督进程' : ''}`;
+}
+
+function processCounts(tree: ProcessTreeValue | null) {
+  if (!tree || tree.summary.nodeCountSource !== 'executable') return null;
+  let servers = 0;
+  let nodes = 0;
+  const groups = new Map<string, number>();
+  const walk = (item: ProcessNode) => {
+    if (item.role === 'Go · aih-server') servers++;
+    if (item.role === 'node' || item.role.startsWith('node · ')) {
+      const group = NODE_GROUPS.get(item.role) || '其他';
+      groups.set(group, (groups.get(group) || 0) + 1);
+      nodes++;
+    }
+    item.children?.forEach(walk);
+  };
+  tree.roots?.forEach(walk);
+  // Do not claim a breakdown when the plugin knows more than the rows show.
+  const breakdown = nodes === tree.summary.nodeProcesses
+    ? [...groups].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([group, count]) => `${group} ${count}`).join(' · ')
+    : '';
+  return { servers, breakdown };
 }
 
 function collectExpandable(nodes: ProcessNode[], target: Set<number>) {
@@ -252,6 +289,7 @@ export default function PluginProcessTree({ contributionId, summary }: Props) {
   }, [filteredRoots, effectiveExpanded]);
 
   const orphans = tree?.orphans || [];
+  const counts = useMemo(() => processCounts(tree), [tree]);
   const total = tree ? tree.summary.aihProcesses : Number(summary?.total || 0);
   // Old plugins counted native Codex/OpenCode and argv matches as well as Node.
   const nodeCount = tree ? tree.summary.nodeProcesses : Number(summary?.node);
@@ -311,12 +349,17 @@ export default function PluginProcessTree({ contributionId, summary }: Props) {
           <span>{rootCount} 个根 · {orphanCount} 个未归属</span>
         </div>
         <div className="plugin-tree-summary">
-          <span><b>{total}</b> 个进程（含子进程）</span>
+          <span><b>{total}</b> 个进程（含子进程{tree?.summary.truncated ? '，已截断' : ''}）</span>
+          {counts && counts.servers > 0 && (
+            <Tooltip title="按进程树中的 aih-server 角色统计，不含 Codex 本地桥和辅助进程。">
+              <span>Go · aih-server <b>{counts.servers}</b></span>
+            </Tooltip>
+          )}
           {Number.isFinite(nodeCount) && (
             <Tooltip title={byExecutable
-              ? `按可执行文件统计，包含插件和工具，不代表 Server 或会话数量。${unidentified ? `另有 ${unidentified} 个进程无法识别。` : ''}`
+              ? `按可执行文件统计，含工具的启动器和子进程，不代表主服务或会话数量。${unidentified ? `另有 ${unidentified} 个进程无法识别。` : ''}`
               : '旧版插件合并了 Node.js、Codex、OpenCode 和命令行匹配项，无法单独统计 Node.js。'}>
-              <span>{byExecutable ? '其中 Node.js 进程' : '旧版混合计数'} <b>{nodeCount}</b></span>
+              <span>{byExecutable ? 'Node.js 进程' : '旧版混合计数'} <b>{nodeCount}</b>{counts?.breakdown && `（${counts.breakdown}）`}</span>
             </Tooltip>
           )}
           <span>CPU <b>{cpu}</b></span>

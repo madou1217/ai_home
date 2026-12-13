@@ -370,7 +370,13 @@ function PluginRuntimeWorkspace({ pluginId, embedded = false }: RuntimePanelProp
   ], [busy, openSettings, runAction]);
 
   const fields = useMemo(() => buildDefinition(settings?.configSchema), [settings]);
-  const processTree = useMemo(() => instances.find((item) => item.identity?.view === 'process-tree'), [instances]);
+  // Older Go hosts kept an arbitrary eight identity fields. Only recover a
+  // missing view for the built-in process manager's exact summary instance.
+  const processTree = useMemo(() => instances.find((item) => item.identity?.view === 'process-tree' || (
+    item.identity?.view == null && item.pluginId === 'aih.process-manager'
+    && item.contributionId === 'aih.process-manager.instances' && item.instanceId === 'aih-tree'
+    && (!item.identity?.contributionId || item.identity.contributionId === 'aih.process-manager.command')
+  )), [instances]);
 
   return (
     <section className="toolkit-page toolkit-domain-panel" aria-labelledby="toolkit-plugin-runtime">

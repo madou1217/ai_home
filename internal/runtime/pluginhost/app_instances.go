@@ -22,6 +22,7 @@ const (
 	maxAppInstances            = 64
 	maxAppInstanceActions      = 32
 	maxAppInstanceText         = 512
+	maxIdentityFields          = 8
 )
 
 var appInstanceActionPattern = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,31}$`)
@@ -245,21 +246,12 @@ func parseRuntimeInstances(raw json.RawMessage) ([]RuntimeInstance, []RuntimeIns
 			}
 			actions = append(actions, parsed)
 		}
-		identity := map[string]string{}
-		for key, value := range item.Identity {
-			cleanKey := sanitizeRuntimeText(key)
-			cleanValue := sanitizeRuntimeText(value)
-			if cleanKey == "" || len(identity) >= 8 {
-				continue
-			}
-			identity[cleanKey] = cleanValue
-		}
 		instances = append(instances, RuntimeInstance{
 			InstanceID: id,
 			Label:      sanitizeRuntimeText(item.Label),
 			State:      state,
 			Online:     item.Online,
-			Identity:   identity,
+			Identity:   runtimeIdentity(item.Identity),
 			Actions:    actions,
 			UpdatedAt:  sanitizeRuntimeText(item.UpdatedAt),
 		})
@@ -273,6 +265,37 @@ func parseRuntimeInstances(raw json.RawMessage) ([]RuntimeInstance, []RuntimeIns
 		actions = append(actions, parsed)
 	}
 	return instances, actions, sanitizeRuntimeList(payload.Warnings), nil
+}
+
+// Routing fields must not compete with up to eight display values in random
+// map order. Only these three exact keys have a reserved slot; the rest keep
+// the existing limit. A sanitized alias cannot replace an explicit view.
+func runtimeIdentity(raw map[string]string) map[string]string {
+	identity := make(map[string]string)
+	for _, key := range []string{"kind", "view", "contributionId"} {
+		if value, ok := raw[key]; ok {
+			identity[key] = sanitizeRuntimeText(value)
+		}
+	}
+	limit := len(identity) + maxIdentityFields
+	keys := make([]string, 0, len(raw))
+	for key := range raw {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if len(identity) >= limit {
+			break
+		}
+		clean := sanitizeRuntimeText(key)
+		if clean == "" || clean == "kind" || clean == "view" || clean == "contributionId" {
+			continue
+		}
+		if _, exists := identity[clean]; !exists {
+			identity[clean] = sanitizeRuntimeText(raw[key])
+		}
+	}
+	return identity
 }
 
 func parseRuntimeAction(action rawRuntimeAction) (RuntimeInstanceAction, bool) {

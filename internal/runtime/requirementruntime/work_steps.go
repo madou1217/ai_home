@@ -265,7 +265,8 @@ func (w *workSteps) tool(event chatruntime.EventEnvelope, item, detail map[strin
 		label += " · cwd " + clip(summaryText(cwd), 120)
 	}
 	update := requirements.ProgressUpdate{StepIndex: w.active}
-	// Tool events update the timeline and evidence. Keep the worker's description of what it is doing next.
+	// Tool activity belongs in the timeline. A generic completion (or failure)
+	// is not a step deliverable and must not replace the worker's report.
 	if w.active >= 0 && w.currentAction != "" {
 		update.StepStatus = "running"
 		update.CurrentAction = w.currentAction
@@ -306,7 +307,6 @@ func (w *workSteps) tool(event chatruntime.EventEnvelope, item, detail map[strin
 		}
 	}
 	update.Note = strings.Join(parts, "，")
-	update.OutputSummary = update.Note
 	return update
 }
 
@@ -315,7 +315,8 @@ func (w *workSteps) timeline(event chatruntime.EventEnvelope) ([]requirements.Pr
 	detail, _ := item["detail"].(map[string]any)
 	switch str(item["kind"]) {
 	case "message":
-		if event.Type == "timeline.item.completed" && str(detail["role"]) == "assistant" {
+		// Terminal settlement also emits item.completed for failed and cancelled messages.
+		if event.Type == "timeline.item.completed" && str(item["status"]) == "completed" && str(detail["role"]) == "assistant" {
 			return w.reports(str(item["content"])), false
 		}
 	case "plan":

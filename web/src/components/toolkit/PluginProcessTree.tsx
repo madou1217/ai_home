@@ -6,13 +6,15 @@ import InlineNote from '@/components/ui/InlineNote';
 import { toolkitAPI } from '@/services/api';
 import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 
+// These flags explain why stop is disabled, not which process serves HTTP.
+// The plugin marks itself and its ancestors as self, and the JS host as core.
 const PROTECTED_LABEL: Record<string, string> = {
-  self: '当前会话',
-  core: '核心进程',
+  self: '管理器进程链',
+  core: '受保护',
   'unknown-command': '命令不可见',
   'attached-tmux': '终端附着',
-  'protected-ancestor': '含受保护进程',
-  'protected-descendant': '受保护子进程'
+  'protected-ancestor': '上级受保护',
+  'protected-descendant': '下级受保护'
 };
 
 type ProcessNode = {
@@ -75,6 +77,10 @@ type Props = {
   summary?: Record<string, string>;
 };
 
+function processRole(role: string) {
+  return role === 'node · plugin-host' ? 'Node.js · 插件宿主' : role;
+}
+
 function collectExpandable(nodes: ProcessNode[], target: Set<number>) {
   for (const node of nodes) {
     const children = node.children || [];
@@ -127,9 +133,11 @@ function ProcessRow({
           <span className="plugin-tree-toggle-spacer" />
         )}
         <div className="plugin-tree-copy">
-          <span className="plugin-tree-role">{node.role}</span>
+          <span className="plugin-tree-role">{processRole(node.role)}</span>
           {protectedReason ? (
-            <Tooltip title="当前会话、核心进程、终端附着或命令不可见的进程不能从这里结束">
+            <Tooltip title={protectedReason === 'self'
+              ? '进程管理器及其上级进程不能从这里结束'
+              : '此进程受保护，不能从这里结束'}>
               <Tag className="plugin-tree-protected">{PROTECTED_LABEL[protectedReason] || '受保护'}</Tag>
             </Tooltip>
           ) : null}
@@ -215,7 +223,8 @@ export default function PluginProcessTree({ contributionId, summary }: Props) {
     if (!text || !tree) return tree?.roots || [];
     const filter = (node: ProcessNode): ProcessNode | null => {
       const children = (node.children || []).map(filter).filter(Boolean) as ProcessNode[];
-      const hit = (node.role + ' ' + node.pid + ' ' + node.command).toLowerCase().includes(text);
+      const hit = `${node.role} ${node.pid} ${node.command}`.toLowerCase().includes(text)
+        || processRole(node.role).toLowerCase().includes(text);
       if (hit) return { ...node, children: node.children || [] };
       if (children.length) return { ...node, children };
       return null;
@@ -264,7 +273,7 @@ export default function PluginProcessTree({ contributionId, summary }: Props) {
 
   const stopNode = (node: ProcessNode) => {
     confirm({
-      title: '结束 ' + node.role + ' (pid ' + node.pid + ')？',
+      title: '结束 ' + processRole(node.role) + ' (pid ' + node.pid + ')？',
       content: '将结束该进程及其全部后代。' + (node.command ? ' 命令：' + node.command.slice(0, 160) : ''),
       okText: '结束',
       okButtonProps: { danger: true },
@@ -307,7 +316,7 @@ export default function PluginProcessTree({ contributionId, summary }: Props) {
             <Tooltip title={byExecutable
               ? `按可执行文件统计，包含插件和工具，不代表 Server 或会话数量。${unidentified ? `另有 ${unidentified} 个进程无法识别。` : ''}`
               : '旧版插件合并了 Node.js、Codex、OpenCode 和命令行匹配项，无法单独统计 Node.js。'}>
-              <span>{byExecutable ? 'Node.js' : '旧版混合计数'} <b>{nodeCount}</b></span>
+              <span>{byExecutable ? '其中 Node.js 进程' : '旧版混合计数'} <b>{nodeCount}</b></span>
             </Tooltip>
           )}
           <span>CPU <b>{cpu}</b></span>
@@ -388,7 +397,7 @@ export default function PluginProcessTree({ contributionId, summary }: Props) {
 
       <footer className="plugin-tree-foot">
         <span>进程树含服务、插件和工具。查看已启动的 Provider 实例，请到应用看台。</span>
-        <span>「当前会话」「核心进程」「终端附着」受保护，不能从这里结束。</span>
+        <span>受保护的进程不能从这里结束。保护标记不代表服务类型。</span>
       </footer>
     </section>
   );

@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { Button, Input, Modal, Select, Space, message } from 'antd';
 import { PauseCircleOutlined, PlayCircleOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons';
 import { requirementsAPI, type Requirement, type RequirementStep } from './requirements-api';
-import { STAGE_NAME, STAGE_STATUS, stageError, stageRequestId, stageTime, type RequirementStage, type RequirementStageCatalog, type RequirementStageRun, type RequirementWorkflow, type StageAgentSpec } from './requirement-stage-types';
+import { STAGE_NAME, STAGE_STATUS, stageError, stageRequestId, stageTime, type RequirementStage, type RequirementStageCatalog, type RequirementStageRun, type RequirementWorkflow } from './requirement-stage-types';
 import RequirementStageConfig, { validateStageWorkflow } from './requirement-stage-config';
 import styles from './requirement-stages.module.css';
 
@@ -19,7 +19,6 @@ interface DialogTarget {
   stage: RequirementStage;
   steps: RequirementStep[];
   workflow?: RequirementWorkflow;
-  account: StageAgentSpec;
   candidateSha?: string;
 }
 
@@ -64,7 +63,7 @@ export default function RequirementStageControls({ requirement, run, onChanged, 
     && targetStepIndex < Math.max(1, dialogTarget?.steps.length || 0) && targetStepIndex <= prefixLength;
   const workflowChanged = Boolean(nextWorkflow && JSON.stringify(nextWorkflow) !== JSON.stringify(dialogTarget?.workflow));
   const workflowProblem = isReplan
-    ? nextWorkflow ? validateStageWorkflow(nextWorkflow, nextCatalog, dialogTarget?.account.accountRef || '', '') : '当前阶段配置缺失，无法创建下一修订。'
+    ? nextWorkflow ? validateStageWorkflow(nextWorkflow, nextCatalog, '') : '当前阶段配置缺失，无法创建下一修订。'
     : undefined;
 
   function requestFor(action: string, target: { id: string; revision: number }, fields: Record<string, unknown> = {}): string {
@@ -104,7 +103,7 @@ export default function RequirementStageControls({ requirement, run, onChanged, 
     setFailure(''); setInstruction('');
     setTargetStepIndex(completePrefix(steps) > 0 ? undefined : 0);
     setNextWorkflow(workflow || null); setNextCatalog(null);
-    setDialogTarget({ action, id: run.id, revision: run.revision, stage: run.stage, steps, workflow, account: { ...run.requested }, candidateSha: action === 'retry-review' ? run.candidateSha : undefined });
+    setDialogTarget({ action, id: run.id, revision: run.revision, stage: run.stage, steps, workflow, candidateSha: action === 'retry-review' ? run.candidateSha : undefined });
   }
 
   async function submitDialog() {
@@ -130,7 +129,7 @@ export default function RequirementStageControls({ requirement, run, onChanged, 
       await onChanged(result.requirement); await onRefresh();
       setDialogTarget(null); setInstruction(''); requestRef.current = null;
       message.success(isReplan
-        ? '指导与保留范围已保存，新修订状态：' + (STAGE_STATUS[result.run.status] || result.run.status)
+        ? `指导与保留范围已保存，请查看修订 ${result.requirement.executionRevision} 的调度进度。`
         : isRetry ? '已请求重试同一冻结候选，当前状态：' + (STAGE_STATUS[result.run.status] || result.run.status)
           : text ? '已保存补充约束并请求继续原阶段；开始执行以新轮次记录为准' : '已请求继续原阶段会话；开始执行以新轮次记录为准');
     } catch (error) {
@@ -184,12 +183,11 @@ export default function RequirementStageControls({ requirement, run, onChanged, 
         {instructionTooLong ? <p role="status" className={styles.validation}>补充内容最多 8000 字，请缩短后再提交。</p> : null}
       </> : null}
       {isReplan ? <details className={styles.instructions}>
-        <summary>下一修订的 Agent 与模型{workflowChanged ? ' · 已调整' : ' · 沿用当前配置，可修改'}</summary>
-        <p className={styles.muted}>此处只修改下一修订。旧运行的配置、模型证据和结果保持不变；账号固定为当前明确绑定的账号。</p>
-        <RequirementStageConfig value={nextWorkflow} onChange={(value) => { if (value) setNextWorkflow(value); }} settings={dialogTarget?.account}
+        <summary>下一修订的账号、Agent 与模型{workflowChanged ? ' · 已调整' : ' · 沿用当前配置，可修改'}</summary>
+        <RequirementStageConfig value={nextWorkflow} original={dialogTarget?.workflow} onChange={(value) => { if (value) setNextWorkflow(value); }}
           unsupportedReason="" onCatalog={setNextCatalog} allowDisable={false} />
       </details> : null}
-      {isReplan && workflowProblem ? <p role="status" className={styles.validation}>新修订配置尚未通过校验：{workflowProblem} 请展开“下一修订的 Agent 与模型”处理。</p> : null}
+      {isReplan && workflowProblem ? <p role="status" className={styles.muted}>{workflowProblem} 请展开“下一修订的账号、Agent 与模型”处理。</p> : null}
       {isReplan ? <p className={styles.muted}>保存后增加修订并排队新 Plan。保留范围和指导会持久记录；旧阶段与 Review 保留历史，不作为新候选的审批凭证。</p> : null}
       {failure ? <div role="alert" className={styles.error}>{failure}</div> : null}
     </Modal>

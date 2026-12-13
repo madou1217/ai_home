@@ -96,6 +96,7 @@ const STAGE_GROUP: Record<RequirementStatus, string> = {
 
 
 function canEditRequirementPlan(requirement: Requirement): boolean {
+  if (requirement.workflow && (requirement.startedAt || requirement.assignedAt || !['idea', 'ready'].includes(requirement.status))) return false;
   return !requirement.sessionId && !requirement.activeStageRunId && ['idea', 'ready', 'blocked'].includes(requirement.status);
 }
 function canOpenRequirementReview(requirement: Requirement): boolean {
@@ -560,11 +561,13 @@ export default function RequirementsBoard() {
     setSourcePublishing(current);
   }
   function openCreate() {
+    setStageCatalog(null);
     setEditing(null); form.resetFields();
     form.setFieldsValue({ status: 'idea', priority: 1, mode: 'plan', parallel: false, workspacePath: workspaceFilter === 'all' ? undefined : workspaceFilter, steps: [], dependsOn: [], workflow: createStageWorkflow(snapshot?.settings) });
     setEditorOpen(true);
   }
   function openHistoricalReview(requirement: Requirement) {
+    setStageCatalog(null);
     setEditing(null);
     form.resetFields();
     form.setFieldsValue({
@@ -577,6 +580,7 @@ export default function RequirementsBoard() {
     setEditorOpen(true);
   }
   function openEdit(requirement: Requirement) {
+    setStageCatalog(null);
     setEditing(requirement);
     form.resetFields();
     form.setFieldsValue({
@@ -607,7 +611,18 @@ export default function RequirementsBoard() {
         return existing?.text === text ? { ...existing } : { text, status: 'pending' as const };
       });
       if (editing) {
-        const updated = await requirementsAPI.update(editing.id, {
+        const current = requirements.find((item) => item.id === editing.id);
+        if (!current || current.updatedAt !== editing.updatedAt || !canEditRequirementPlan(current)) {
+          message.warning('需求已更新或进入执行，请重新打开核对后保存'); return;
+        }
+        // Rebinding an account must not re-save steps, gates or a resolved
+        // workspace label. The server treats their presence as an edit.
+        const workflowOnly = values.workflow && values.title === editing.title && (values.description || '') === editing.description
+          && values.priority === editing.priority && values.mode === editing.mode && Boolean(values.parallel) === editing.parallel
+          && (values.workspacePath || '') === editing.workspacePath && Boolean(values.requirePublishedDependencies) === Boolean(editing.requirePublishedDependencies)
+          && JSON.stringify(values.dependsOn || []) === JSON.stringify(editing.dependsOn || [])
+          && JSON.stringify(steps) === JSON.stringify(editing.steps || []);
+        const updated = await requirementsAPI.update(editing.id, workflowOnly ? { workflow: values.workflow } : {
           ...sourceGate,
           title: values.title, description: values.description || '', priority: values.priority ?? 1,
           workspacePath: workspace?.path || '', workspaceLabel: workspace?.label || '', workspaceKind: workspace?.kind || '',
@@ -1157,7 +1172,8 @@ export default function RequirementsBoard() {
       <RequirementSourcePublication requirement={sourcePublishing} onCancel={() => setSourcePublishing(null)}
         onPublished={async (updated) => { setSourcePublishing(null); await onExecutionChanged(updated); }} />
 
-      <Modal open={editorOpen} title={editing ? '编辑需求' : '新建需求'} onCancel={() => setEditorOpen(false)} onOk={() => void submitEditor()} okText={editing ? '保存' : '创建'} width={editorWorkflow ? 860 : 640} destroyOnClose>
+      <Modal open={editorOpen} title={editing ? '编辑需求' : '新建需求'} onCancel={() => setEditorOpen(false)} onOk={() => void submitEditor()} okText={editing ? '保存' : '创建'}
+        okButtonProps={{ disabled: Boolean(validateStageWorkflow(editorWorkflow, stageCatalog, stageUnsupportedReason)) }} width={editorWorkflow ? 860 : 640} destroyOnClose>
         <Form form={form} layout="vertical" className={styles.form}>
           <Form.Item name="title" label="标题" rules={[{ required: true, message: '请输入需求标题' }]}><Input placeholder="例如：把需求管理接入项目办公室" /></Form.Item>
           <Form.Item name="description" label="描述"><Input.TextArea rows={5} placeholder={editorWorkflow ? '说明目标、范围、约束与验收标准，并在下方填写验收步骤；Plan 将据此制定实施方案。' : '说明目标、范围、约束与验收标准；执行前可用 AI 协助拆解步骤。'} /></Form.Item>
@@ -1172,11 +1188,11 @@ export default function RequirementsBoard() {
             <Form.Item name="mode" label={editorWorkflow ? 'Do 执行模式' : '执行模式'} initialValue="plan"><Select options={[{ label: editorWorkflow ? 'plan · 单轮实施' : 'plan · 先计划', value: 'plan' }, { label: 'goal · 目标驱动', value: 'goal' }, { label: 'loop · 自动验收循环', value: 'loop' }]} /></Form.Item>
             <Form.Item name="parallel" label="允许并行" valuePropName="checked" initialValue={false}><Switch checkedChildren="并行" unCheckedChildren="顺序" /></Form.Item>
           </div>
-          <Form.Item name="workflow" rules={[{ validator: async (_rule, value) => {
-            const reason = validateStageWorkflow(value, stageCatalog, snapshot?.settings.accountRef || '', stageUnsupportedReason);
+          <Form.Item name="workflow" validateTrigger={[]} rules={[{ validator: async (_rule, value) => {
+            const reason = validateStageWorkflow(value, stageCatalog, stageUnsupportedReason);
             if (reason) throw new Error(reason);
           } }]}>
-            <RequirementStageConfig settings={snapshot?.settings} unsupportedReason={stageUnsupportedReason} onCatalog={setStageCatalog} />
+            <RequirementStageConfig original={editing?.workflow} settings={snapshot?.settings} unsupportedReason={stageUnsupportedReason} onCatalog={setStageCatalog} />
           </Form.Item>
           <Form.Item name="dependsOn" label="前置需求" extra="只列出当前工作区的需求；前置需求必须经过 Review 并保存验收快照，后续任务才会执行。">
             <Select mode="multiple" allowClear showSearch optionFilterProp="label" options={dependencyOptions} disabled={!editorWorkspacePath} placeholder={editorWorkspacePath ? '选择必须先完成的需求' : '先选择工作区'} />

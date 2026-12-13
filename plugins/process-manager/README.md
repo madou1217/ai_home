@@ -27,6 +27,8 @@ aih plugin call aih.process-manager.command --value-json '{"action":"tree"}'
 
 这里的进程数包括 AIH 服务、启动器及其子进程，不是看台的 Provider 启动实例数。WebUI 请求 `tree` 时指定 `compact: true`，保留 `roots`、保护标记、摘要和未归属候选，不重复返回 `rows` 和 `text`。默认调用仍返回完整结果。
 
+从 0.3.3 起，`nodeCountSource: "executable"` 表示 `nodeProcesses` 只统计树中系统识别为 `node` 或 `nodejs` 的进程（Windows 取进程映像名）。命令行提到 Node、原生 Codex / OpenCode 和 Go 的本地桥都不因此计入。进程已退出或系统拒绝读取时记入 `unidentifiedProcesses`，不猜测运行时。旧版插件的混合计数不能当成 Node.js 数量。
+
 - 箭头折叠/展开；「展开全部」「折叠全部」一次控制整棵树；
 - 列：进程 / 命令、PID、CPU、内存、运行、操作；
 - 行尾「结束」：结束该进程及其全部后代，带二次确认；
@@ -70,9 +72,9 @@ aih-ps tree
 ## 读法
 
 ```
-● aih-server            28341    3.2%   160.4 MB     04:04
+● Go · aih-server       28341    3.2%   160.4 MB     04:04
   ↑ 由 AI Home 拉起 (pid 28338)
-│  ├─ plugin-host        28345    0.0%    14.0 MB     04:04
+│  ├─ node · plugin-host 28345    0.0%    14.0 MB     04:04
 │  └─ sing-box           29766    0.0%    34.1 MB     00:04
 ```
 
@@ -111,6 +113,6 @@ aih-ps tree
 - `tree` / `list` / `orphans` / `inspect` 只读；`stop` 只结束目标进程及其后代，不会做全机清理。
 - 受保护目标会拒绝：当前会话父链、aih-server/AI Home/插件宿主、当前有终端附着的 tmux 会话，以及这些进程的后代。
 - 不读取环境变量；命令行中的凭据按常见 flag 规则脱敏。
-- 只按进程表（`ps` / Windows CIM）观察；不读 `/proc` 细节，也不做采样持久化。
+- 通过 `ps` / Windows CIM 观察进程表。按系统映像名识别运行时：macOS 用 `proc_pidpath`，Linux 只读 `/proc/<pid>/exe` 符号链接，Windows 用 CIM `Name`。命令行不可见的 Windows 进程只读，不提供结束操作。采样不持久化。
 - `ppid` 会被 `launchd`/init 收养；父进程退出后就无法再从进程表恢复原始父子关系。
 - 根进程判定基于 aih 的二进制路径、`~/.ai_home` 运行时路径、`aih-tmux-` 和 AI Home 应用路径；不把普通 `.../projects/.../ai_home` 仓库路径误判成 aih 进程。

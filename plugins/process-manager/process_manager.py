@@ -27,12 +27,13 @@ from datetime import datetime
 
 PLUGIN_ID = "aih.process-manager"
 CONTRIBUTION_ID = "aih.process-manager.command"
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 
 DEFAULT_SAMPLE_MS = 300
 DEFAULT_MAX_DEPTH = 24
 DEFAULT_MAX_NODES = 400
 DEFAULT_ORPHAN_LIMIT = 8
+NODE_IMAGES = ("node", "nodejs")
 
 PROCESS_LINE = re.compile(r"^\s*(\d+)\s+(\d+)\s+([0-9.]+)\s+(\d+)\s+(\S+)\s+(.*)$")
 CPU_TIME_LINE = re.compile(r"^\s*(\d+)\s+(.+)$")
@@ -156,7 +157,7 @@ def _is_collector(command: str) -> bool:
 def collect_windows() -> list[dict]:
     script = (
         "Get-CimInstance Win32_Process | "
-        "Select-Object ProcessId,ParentProcessId,WorkingSetSize,CommandLine | "
+        "Select-Object ProcessId,ParentProcessId,WorkingSetSize,Name,CommandLine | "
         "ConvertTo-Json -Compress"
     )
     output = subprocess.check_output(
@@ -176,13 +177,14 @@ def collect_windows() -> list[dict]:
         ppid = int(item.get("ParentProcessId") or 0)
         if pid <= 0:
             continue
+        # CIM can report the image and parent even when argv is inaccessible.
+        image = (item.get("Name") or "").lower()
         command = (item.get("CommandLine") or "").replace("\ufffd", "?")
-        if not command:
-            continue
         processes.append(
             {
                 "pid": pid,
                 "ppid": ppid,
+                "image": image[:-4] if image.endswith(".exe") else image,
                 "pcpu": 0.0,
                 "rssKb": int(int(item.get("WorkingSetSize") or 0) / 1024),
                 "etime": "?",
@@ -190,6 +192,35 @@ def collect_windows() -> list[dict]:
             }
         )
     return processes
+
+
+def process_image_reader():
+    """Read the executable, never infer a runtime from argv, a role or a path fragment."""
+    if sys.platform == "darwin":
+        try:
+            import ctypes
+            pidpath = ctypes.CDLL("/usr/lib/libproc.dylib").proc_pidpath
+            buf = ctypes.create_string_buffer(4096)
+        except (ImportError, OSError, AttributeError):
+            return lambda pid: ""
+
+        def darwin_image(pid):
+            if pidpath(pid, buf, len(buf)) <= 0:
+                return ""
+            return os.path.basename(os.fsdecode(buf.value))
+
+        return darwin_image
+
+    def proc_image(pid):
+        try:
+            image = os.path.basename(os.readlink(f"/proc/{pid}/exe"))
+            suffix = " (deleted)"
+            return image[:-len(suffix)] if image.endswith(suffix) else image
+        except OSError:
+            # A short-lived or inaccessible process is unknown, not evidence of Node.
+            return ""
+
+    return proc_image
 
 
 def collect_processes() -> list[dict]:
@@ -200,6 +231,7 @@ def collect_processes() -> list[dict]:
         argv.append("-ww")
     output = subprocess.check_output(argv, text=True, errors="replace", timeout=15)
     processes = []
+    image_for = process_image_reader()
     for line in output.splitlines():
         match = PROCESS_LINE.match(line)
         if not match:
@@ -207,10 +239,12 @@ def collect_processes() -> list[dict]:
         command = match.group(6).replace("\ufffd", "?")
         if not command or _is_collector(command):
             continue
+        pid = int(match.group(1))
         processes.append(
             {
-                "pid": int(match.group(1)),
+                "pid": pid,
                 "ppid": int(match.group(2)),
+                "image": image_for(pid),
                 "pcpu": float(match.group(3) or 0),
                 "rssKb": int(match.group(4) or 0),
                 "etime": match.group(5),
@@ -279,6 +313,8 @@ def executable_name(command: str) -> str:
 
 def is_aih_process(process: dict) -> bool:
     command = process["args"]
+    if process.get("image") in ("aih-server", "aih-go", "aih", "ai-home"):
+        return True
     if "AI Home.app" in command or "/ai-home" in command:
         return True
     if "aih-server" in command and re.search(r"(^|[\s/])aih-server(\s|$)", command):
@@ -300,43 +336,42 @@ def is_aih_process(process: dict) -> bool:
 
 def role_of(process: dict) -> str:
     command = process["args"]
-    executable = executable_name(command)
-    if "AI Home.app" in command or executable == "ai-home":
-        return "AI Home"
-    if executable == "tmux" and "aih-tmux-" in command:
+    image = process.get("image")
+    executable = image or executable_name(command)
+    if "aih-tmux-" in command and (executable == "tmux" or executable_name(command) == "tmux"):
         return "tmux · aih"
-    if "aih-server" in command or executable == "aih-server":
-        return "aih-server"
-    if "aih-go" in command or executable == "aih-go":
+    if not image:
+        return "未识别"
+    if executable == "ai-home":
+        return "AI Home"
+    if image == "aih-server":
+        if " __codex-local-app-server" in command:
+            return "Go · Codex 本地桥"
+        if re.search(r"\s__[a-z-]+(?:\s|$)", command):
+            return "Go · aih-server 辅助进程"
+        return "Go · aih-server"
+    if executable == "aih-go":
         return "aih-go · tmux-pane" if "__tmux-pane" in command else "aih-go"
-    if executable == "aih" or re.search(r"(^|[\s/])aih(\s|$)", command):
+    if executable == "aih":
         return "aih CLI"
-    if "host-entry.mjs" in command:
-        return "plugin-host"
-    if "process_manager.py" in command:
-        return "process-manager"
-    if "connector.py" in command:
-        return "plugin · connector.py"
-    if "desktop-commander" in command:
-        if "supervisor.mjs" in command or "supervisor" in command:
-            return "desktop-commander · supervisor"
-        return "desktop-commander"
-    if "opencode" in command:
-        return "opencode"
-    if "codex" in command:
-        return "codex"
-    if "vite" in command:
-        return "node · vite"
-    if "esbuild" in command:
-        return "node · esbuild"
-    if "pnpm" in command:
-        return "node · pnpm"
-    if "xcodebuildmcp" in command:
-        return "node · xcodebuildmcp"
-    if executable == "node" or "/node " in command:
+    if image in NODE_IMAGES:
+        if "host-entry.mjs" in command:
+            return "node · plugin-host"
+        if re.search(r'[/\\]mcp[/\\]server\.mjs(?:"|\s|$)', command):
+            return "node · MCP"
+        if "desktop-commander" in command:
+            return "node · desktop-commander" + (" · supervisor" if "supervisor.mjs" in command else "")
+        if "launcher.js" in command:
+            return "node · launcher.js"
+        for tool in ("vite", "esbuild", "pnpm", "xcodebuildmcp"):
+            if tool in command:
+                return "node · " + tool
         return "node"
-    if "codebuddy" in command:
-        return "codebuddy"
+    if executable.lower().startswith("python"):
+        if "process_manager.py" in command:
+            return "process-manager"
+        if "connector.py" in command:
+            return "plugin · connector.py"
     return executable or "?"
 
 
@@ -450,9 +485,7 @@ def is_orphan_candidate(process: dict) -> bool:
         return True
     if "/.ai_home/" in command:
         return True
-    if re.search(r"(^|[\s/])node(\s|$)", command):
-        return True
-    return False
+    return process.get("image") in NODE_IMAGES
 
 
 def collect_orphans(processes: list[dict], reachable: set[int], limit: int) -> list[dict]:
@@ -478,34 +511,20 @@ def collect_orphans(processes: list[dict], reachable: set[int], limit: int) -> l
     return items[:limit] if limit > 0 else []
 
 
-def is_node_like(process: dict) -> bool:
-    command = process["args"]
-    role = process.get("role") or role_of(process)
-    if role in ("codex", "opencode"):
-        return True
-    if "node" in role:
-        return True
-    return bool(re.search(r"(^|[\s/])node(\s|$)", command))
-
-
-def is_node_like_row(row: dict) -> bool:
-    if row["role"] in ("codex", "opencode") or "node" in row["role"]:
-        return True
-    return bool(re.search(r"(^|[\s/])node(\s|$)", row["command"]))
-
-
 def build_summary(processes: list[dict], rows: list[dict], roots: list[dict], orphans: list[dict], dropped: int) -> dict:
     reachable = {row["pid"] for row in rows}
     non_aih = [process for process in processes if process["pid"] not in reachable]
-    non_aih_nodes = [process for process in non_aih if is_node_like(process)]
-    aih_nodes = [row for row in rows if is_node_like_row(row)]
+    non_aih_nodes = [p for p in non_aih if p.get("image") in NODE_IMAGES]
+    tree_images = [p.get("image") for p in processes if p["pid"] in reachable]
     largest = max(rows, key=lambda row: row["rssBytes"], default=None)
     largest_non_aih_node = max(non_aih_nodes, key=lambda process: process["rssKb"], default=None)
     return {
         "totalProcesses": len(processes),
         "aihProcesses": len(rows),
         "roots": len(roots),
-        "nodeProcesses": len(aih_nodes),
+        "nodeCountSource": "executable",
+        "nodeProcesses": sum(image in NODE_IMAGES for image in tree_images),
+        "unidentifiedProcesses": sum(not image for image in tree_images),
         "cpu": round(sum(row["cpu"] for row in rows), 1),
         "cpuAvg": round(sum(row["cpuAvg"] for row in rows), 1),
         "rssBytes": sum(row["rssBytes"] for row in rows),
@@ -749,7 +768,7 @@ def execute(action: str, options: dict | None = None, *, summary_only: bool = Fa
 
 
 def color_code(role: str) -> str:
-    if role.startswith("aih-server"):
+    if role.startswith("Go · "):
         return "\033[1;36m"
     if role.startswith("aih-go"):
         return "\033[36m"
@@ -797,11 +816,11 @@ def render_tree(result: dict, color: bool = False, include_orphans: bool = True,
         lines = [
             f"aih 进程树 · {result['generatedAt']} · {result['platform']}",
             (
-                f"aih 树 {summary['aihProcesses']} 个进程 · node/codex {summary['nodeProcesses']} 个 · "
+                f"aih 树 {summary['aihProcesses']} 个进程 · 已确认 Node.js {summary['nodeProcesses']} 个 · "
                 f"CPU {summary['cpu']:.1f}% · RSS {summary['rss']} · 系统内存 {summary['systemMemory']}"
             ),
             (
-                f"非 aih {summary['nonAihProcesses']} 个进程 · node/codex 类 {summary['nonAihNodeProcesses']} 个 · "
+                f"非 aih {summary['nonAihProcesses']} 个进程 · 已确认 Node.js {summary['nonAihNodeProcesses']} 个 · "
                 f"RSS {summary['nonAihNodeRss']}"
             ),
         ]
@@ -858,7 +877,7 @@ def render_tree(result: dict, color: bool = False, include_orphans: bool = True,
     if summary.get("largestNonAihNode"):
         largest = summary["largestNonAihNode"]
         lines.append(
-            f"最大非 aih node/codex: {largest['role']} pid {largest['pid']} · {largest['rss']} · {largest['etime']}"
+            f"最大非 aih Node.js: {largest['role']} pid {largest['pid']} · {largest['rss']} · {largest['etime']}"
         )
         lines.append("  " + largest["command"])
 
@@ -995,8 +1014,12 @@ def compute_protected(result: dict, processes: list[dict]) -> dict[int, str]:
         current = by_pid.get(current["ppid"])
     for process in by_pid.values():
         command = process.get("args") or ""
-        if any(marker in command for marker in ("aih-server", "AI Home.app", "host-entry.mjs", "process_manager.py")):
+        if process.get("image") in ("aih-server", "ai-home") or any(
+            marker in command for marker in ("aih-server", "AI Home.app", "host-entry.mjs", "process_manager.py")
+        ):
             protected.setdefault(process["pid"], "core")
+        elif not command:
+            protected.setdefault(process["pid"], "unknown-command")
     for root in result.get("roots") or []:
         if root.get("role") != "tmux · aih":
             continue
@@ -1007,7 +1030,7 @@ def compute_protected(result: dict, processes: list[dict]) -> dict[int, str]:
     children: dict[int, list[int]] = {}
     for process in by_pid.values():
         children.setdefault(process["ppid"], []).append(process["pid"])
-    queue = [pid for pid, reason in protected.items() if reason in ("self", "core")]
+    queue = [pid for pid, reason in protected.items() if reason in ("self", "core", "unknown-command")]
     seen = set()
     while queue:
         pid = queue.pop()
@@ -1020,8 +1043,8 @@ def compute_protected(result: dict, processes: list[dict]) -> dict[int, str]:
     for pid in list(protected.keys()):
         current = by_pid.get(pid)
         parent = by_pid.get(current["ppid"]) if current else None
-        while parent and parent["pid"] > 1:
-            protected.setdefault(parent["pid"], "protected-descendant")
+        while parent and parent["pid"] > 1 and parent["pid"] not in protected:
+            protected[parent["pid"]] = "protected-descendant"
             parent = by_pid.get(parent["ppid"])
     return protected
 
@@ -1099,6 +1122,8 @@ def instances_list(options: dict | None = None) -> dict:
                     "contributionId": "aih.process-manager.command",
                     "total": str(summary["aihProcesses"]),
                     "node": str(summary["nodeProcesses"]),
+                    "nodeCountSource": summary["nodeCountSource"],
+                    "unidentifiedProcesses": str(summary["unidentifiedProcesses"]),
                     "cpu": f"{summary['cpu']:.1f}%",
                     "rss": summary["rss"],
                     "roots": str(summary["roots"]),
@@ -1143,7 +1168,7 @@ def instances_operate(
         summary = result["summary"]
         largest = summary.get("largest") or {}
         message = (
-            f"aih 树 {summary['aihProcesses']} 个进程 · node/codex {summary['nodeProcesses']} · "
+            f"aih 树 {summary['aihProcesses']} 个进程 · 已确认 Node.js {summary['nodeProcesses']} · "
             f"CPU {summary['cpu']:.1f}% · RSS {summary['rss']} · 根 {summary['roots']} 个"
         )
         if largest:

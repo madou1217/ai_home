@@ -9,6 +9,7 @@ import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 const PROTECTED_LABEL: Record<string, string> = {
   self: '当前会话',
   core: '核心进程',
+  'unknown-command': '命令不可见',
   'attached-tmux': '终端附着',
   'protected-ancestor': '含受保护进程',
   'protected-descendant': '受保护子进程'
@@ -42,6 +43,8 @@ type ProcessOrphan = {
 type ProcessSummary = {
   aihProcesses: number;
   nodeProcesses: number;
+  nodeCountSource?: string;
+  unidentifiedProcesses?: number;
   cpu: number;
   rss: string;
   roots: number;
@@ -126,7 +129,7 @@ function ProcessRow({
         <div className="plugin-tree-copy">
           <span className="plugin-tree-role">{node.role}</span>
           {protectedReason ? (
-            <Tooltip title="当前会话、核心进程或终端附着的进程不能从这里结束">
+            <Tooltip title="当前会话、核心进程、终端附着或命令不可见的进程不能从这里结束">
               <Tag className="plugin-tree-protected">{PROTECTED_LABEL[protectedReason] || '受保护'}</Tag>
             </Tooltip>
           ) : null}
@@ -241,7 +244,10 @@ export default function PluginProcessTree({ contributionId, summary }: Props) {
 
   const orphans = tree?.orphans || [];
   const total = tree ? tree.summary.aihProcesses : Number(summary?.total || 0);
-  const nodeCount = tree ? tree.summary.nodeProcesses : Number(summary?.node || 0);
+  // Old plugins counted native Codex/OpenCode and argv matches as well as Node.
+  const nodeCount = tree ? tree.summary.nodeProcesses : Number(summary?.node);
+  const byExecutable = (tree ? tree.summary : summary)?.nodeCountSource === 'executable';
+  const unidentified = Number((tree ? tree.summary : summary)?.unidentifiedProcesses || 0);
   const cpu = tree ? tree.summary.cpu.toFixed(1) + '%' : summary?.cpu || '—';
   const rss = tree ? tree.summary.rss : summary?.rss || '—';
   const rootCount = tree ? tree.summary.roots : Number(summary?.roots || 0);
@@ -297,7 +303,13 @@ export default function PluginProcessTree({ contributionId, summary }: Props) {
         </div>
         <div className="plugin-tree-summary">
           <span><b>{total}</b> 个进程（含子进程）</span>
-          <span><b>{nodeCount}</b> node/codex</span>
+          {Number.isFinite(nodeCount) && (
+            <Tooltip title={byExecutable
+              ? `按可执行文件统计，包含插件和工具，不代表 Server 或会话数量。${unidentified ? `另有 ${unidentified} 个进程无法识别。` : ''}`
+              : '旧版插件合并了 Node.js、Codex、OpenCode 和命令行匹配项，无法单独统计 Node.js。'}>
+              <span>{byExecutable ? 'Node.js' : '旧版混合计数'} <b>{nodeCount}</b></span>
+            </Tooltip>
+          )}
           <span>CPU <b>{cpu}</b></span>
           <span>RSS <b>{rss}</b></span>
         </div>
@@ -375,7 +387,7 @@ export default function PluginProcessTree({ contributionId, summary }: Props) {
       </div>
 
       <footer className="plugin-tree-foot">
-        <span>缩进和竖线表示拉起关系；点箭头折叠或展开。</span>
+        <span>进程树含服务、插件和工具。查看已启动的 Provider 实例，请到应用看台。</span>
         <span>「当前会话」「核心进程」「终端附着」受保护，不能从这里结束。</span>
       </footer>
     </section>

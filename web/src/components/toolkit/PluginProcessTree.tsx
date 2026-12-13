@@ -375,12 +375,12 @@ export default function PluginProcessTree({ contributionId, summary }: Props) {
 
         {orphans.length ? (
           <div className="plugin-tree-orphans">
-            <div className="plugin-tree-orphan-head">未归属候选 · {orphans.length} 个（ppid=1，父进程已退出）</div>
+            <div className="plugin-tree-orphan-head">未归属候选 · {orphans.length} 个（父 PID 为 1，来源未确认，不计入上方进程数）</div>
             {orphans.map((orphan) => (
               <ProcessRow
                 key={orphan.pid}
                 row={{
-                  node: { ...orphan, rssBytes: 0, canStop: true, protected: '', children: [] },
+                  node: { ...orphan, rssBytes: 0, canStop: false, protected: '', children: [] },
                   depth: 0,
                   childCount: 0,
                   expanded: false,

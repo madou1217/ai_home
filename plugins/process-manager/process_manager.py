@@ -27,7 +27,7 @@ from datetime import datetime
 
 PLUGIN_ID = "aih.process-manager"
 CONTRIBUTION_ID = "aih.process-manager.command"
-VERSION = "0.3.3"
+VERSION = "0.3.4"
 
 DEFAULT_SAMPLE_MS = 300
 DEFAULT_MAX_DEPTH = 24
@@ -50,17 +50,6 @@ QUERY_TOKEN = re.compile(r"(?i)\b(access_token|refresh_token|id_token)=([^&\s]+)
 CONFIG = {}
 
 ACTIONS = ("tree", "list", "orphans", "inspect", "describe", "stop")
-
-AIH_ORPHAN_MARKERS = (
-    "opencode",
-    "codex",
-    "desktop-commander",
-    "aih-go",
-    "aih-server",
-    "AI Home.app",
-    "aih-tmux-",
-    "xcodebuildmcp",
-)
 
 
 def log(message: str) -> None:
@@ -478,14 +467,12 @@ def flatten_tree(roots: list[dict], max_depth: int, max_nodes: int) -> tuple[lis
 
 
 def is_orphan_candidate(process: dict) -> bool:
-    if process["ppid"] != 1:
+    # PID 1 can also launch services directly. A runtime or provider name
+    # alone says nothing about who launched it. A cropped AIH root is not
+    # an orphan either, even when the caller requested only a few rows.
+    if process["ppid"] != 1 or process.get("aih"):
         return False
-    command = process["args"]
-    if any(marker in command for marker in AIH_ORPHAN_MARKERS):
-        return True
-    if "/.ai_home/" in command:
-        return True
-    return process.get("image") in NODE_IMAGES
+    return "/.ai_home/" in process["args"].replace("\\", "/")
 
 
 def collect_orphans(processes: list[dict], reachable: set[int], limit: int) -> list[dict]:
@@ -580,7 +567,7 @@ def describe() -> dict:
             "动作：",
             "  tree       aih 进程及其全部后代，按树渲染（默认）",
             "  list       同一批进程的扁平表",
-            "  orphans    不在 aih 树内、ppid=1 的疑似遗留进程",
+            "  orphans    树外引用 .ai_home 路径的 ppid=1 进程（来源未确认）",
             "  inspect    查看单进程与其父链（需要 pid）",
             "  stop       结束一个进程及其后代（需要 confirmed；保护进程拒绝）",
             "  describe   本说明",
@@ -602,7 +589,7 @@ def describe() -> dict:
             {"id": "stop", "label": "结束进程及其后代", "params": ["pid", "confirmed"]},
             {"id": "describe", "label": "说明"},
         ],
-        "scope": "只列出 aih 进程及其后代；非 aih 进程只给出计数和少量 ppid=1 候选。",
+        "scope": "只列出 aih 进程及其后代；树外候选需同时满足 ppid=1 和命令含 .ai_home 路径。",
         "text": text,
     }
 
@@ -825,7 +812,7 @@ def render_tree(result: dict, color: bool = False, include_orphans: bool = True,
             ),
         ]
         if summary["orphanCount"]:
-            lines.append(f"未归属候选 {summary['orphanCount']} 个（ppid=1，父进程已退出）")
+            lines.append(f"未归属候选 {summary['orphanCount']} 个（ppid=1，来源未确认）")
         if summary["truncated"]:
             lines.append(f"树已截断：省略 {summary['truncated']} 个后代")
     lines.append("")
@@ -851,7 +838,7 @@ def render_tree(result: dict, color: bool = False, include_orphans: bool = True,
         lines.append(node_line(row, prefix, connector))
         if is_root:
             if row["ppid"] == 1:
-                lines.append(prefix + "  ↑ 父进程已退出，由 launchd 收养")
+                lines.append(prefix + "  ↑ 当前父进程为 PID 1")
             elif row.get("parentRole") and row.get("parentRole") != "?":
                 lines.append(prefix + f"  ↑ 由 {row['parentRole']} 拉起 (pid {row['ppid']})")
         children = row.get("children") or []
@@ -892,7 +879,7 @@ def render_tree(result: dict, color: bool = False, include_orphans: bool = True,
                 f"{item['cpu']:>5.1f}%  {item['rss']:>9}  {item['etime']:>10}"
             )
             lines.append("      " + item["command"])
-        lines.append("  说明：ppid=1 表示原父进程已退出，当前由 launchd 收养；仅凭进程表无法证明最初是谁启动的。")
+        lines.append("  说明：命令含 .ai_home 路径；仅凭 ppid=1 不能确定启动者或判断进程已废弃。")
 
     return "\n".join(lines).rstrip() + "\n"
 
@@ -924,7 +911,7 @@ def render_orphans(result: dict, color: bool = False) -> str:
         return result.get("text") or result.get("message") or "进程扫描失败"
     lines = [
         f"未归属候选 · {result['generatedAt']} · {result['platform']}",
-        "这些进程 ppid=1，不在 aih 树内；父进程已经退出，仅凭进程表无法证明最初是谁启动的。",
+        "这些进程在 aih 树外，ppid=1 且命令含 .ai_home 路径；启动者未确认。",
         "",
         f"{'PID':>7}  {'CPU':>5}  {'RSS':>9}  {'UP':>10}  ROLE",
     ]
@@ -936,7 +923,7 @@ def render_orphans(result: dict, color: bool = False) -> str:
         )
         lines.append("        " + item["command"])
     if not result.get("orphans"):
-        lines.append("（没有发现 ppid=1 的疑似遗留进程）")
+        lines.append("（没有符合条件的未归属候选）")
     return "\n".join(lines).rstrip() + "\n"
 
 

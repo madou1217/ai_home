@@ -1,14 +1,16 @@
 package legacy
 
 import (
+	"context"
 	"encoding/json"
-	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
+	"github.com/madou1217/ai_home/internal/runtime/regularnativefile"
 )
 
 const (
@@ -25,12 +27,19 @@ var (
 
 // ReadGeminiProjects 扫描 <hostHome>/.gemini/tmp 下的全部项目。
 func ReadGeminiProjects(hostHome string) []Project {
+	return ReadGeminiProjectsContext(context.Background(), hostHome)
+}
+
+func ReadGeminiProjectsContext(ctx context.Context, hostHome string) []Project {
 	geminiDir := filepath.Join(hostHome, providerroot.ConfigDir("gemini"))
 	tmpRoot := filepath.Join(geminiDir, "tmp")
-	pathMap := buildGeminiProjectPathMap(geminiDir)
+	pathMap := buildGeminiProjectPathMap(ctx, geminiDir)
 	projects := make([]Project, 0)
 	for _, name := range directoryNames(tmpRoot) {
-		if project, ok := readGeminiProject(name, pathMap, geminiDir); ok {
+		if ctx.Err() != nil {
+			return nil
+		}
+		if project, ok := readGeminiProject(ctx, name, pathMap, geminiDir); ok {
 			projects = append(projects, project)
 		}
 	}
@@ -40,15 +49,19 @@ func ReadGeminiProjects(hostHome string) []Project {
 // ReadGeminiProject 读取单个 .gemini/tmp/<name> 项目。
 func ReadGeminiProject(hostHome, projectName string) (Project, bool) {
 	geminiDir := filepath.Join(hostHome, providerroot.ConfigDir("gemini"))
-	return readGeminiProject(projectName, buildGeminiProjectPathMap(geminiDir), geminiDir)
+	ctx := context.Background()
+	return readGeminiProject(ctx, projectName, buildGeminiProjectPathMap(ctx, geminiDir), geminiDir)
 }
 
 // buildGeminiProjectPathMap 读取 <geminiDir>/history/<name>/.project_root。
-func buildGeminiProjectPathMap(geminiDir string) map[string]string {
+func buildGeminiProjectPathMap(ctx context.Context, geminiDir string) map[string]string {
 	pathMap := make(map[string]string)
 	historyDir := filepath.Join(geminiDir, "history")
 	for _, name := range directoryNames(historyDir) {
-		content, err := os.ReadFile(filepath.Join(historyDir, name, ".project_root"))
+		if ctx.Err() != nil {
+			return nil
+		}
+		content, err := regularnativefile.ReadLimited(filepath.Join(historyDir, name, ".project_root"), 64<<10)
 		if err != nil {
 			continue
 		}
@@ -57,7 +70,7 @@ func buildGeminiProjectPathMap(geminiDir string) map[string]string {
 	return pathMap
 }
 
-func readGeminiProject(projectName string, pathMap map[string]string, geminiDir string) (Project, bool) {
+func readGeminiProject(ctx context.Context, projectName string, pathMap map[string]string, geminiDir string) (Project, bool) {
 	name := strings.TrimSpace(projectName)
 	if name == "" {
 		return Project{}, false
@@ -71,6 +84,9 @@ func readGeminiProject(projectName string, pathMap map[string]string, geminiDir 
 	sessionsByID := make(map[string]Session)
 	jsonSessionIDs := make(map[string]bool)
 	for _, fileName := range fileNames(chatsDir, ".json") {
+		if ctx.Err() != nil {
+			return Project{}, false
+		}
 		session, ok := readGeminiJSONSession(filepath.Join(chatsDir, fileName), name)
 		if !ok {
 			continue
@@ -82,7 +98,10 @@ func readGeminiProject(projectName string, pathMap map[string]string, geminiDir 
 		jsonSessionIDs[session.ID] = true
 	}
 	for _, fileName := range fileNames(chatsDir, ".jsonl") {
-		session, ok := readGeminiJSONLSession(filepath.Join(chatsDir, fileName), name)
+		if ctx.Err() != nil {
+			return Project{}, false
+		}
+		session, ok := readGeminiJSONLSession(ctx, filepath.Join(chatsDir, fileName), name)
 		if !ok || jsonSessionIDs[session.ID] {
 			continue
 		}
@@ -121,7 +140,7 @@ type geminiCheckpoint struct {
 
 // readGeminiJSONSession 解析 /chat save 产生的 .json 检查点。
 func readGeminiJSONSession(chatPath, projectDirName string) (Session, bool) {
-	file, err := os.Open(chatPath)
+	file, err := regularnativefile.OpenReader(chatPath)
 	if err != nil {
 		return Session{}, false
 	}
@@ -135,7 +154,7 @@ func readGeminiJSONSession(chatPath, projectDirName string) (Session, bool) {
 
 	title := firstSubmatch(geminiSummaryPattern, chunk)
 	if title == "" {
-		content, err := os.ReadFile(chatPath)
+		content, err := regularnativefile.ReadLimited(chatPath, 32<<20)
 		if err != nil {
 			return Session{}, false
 		}
@@ -180,44 +199,27 @@ type geminiJSONLRecord struct {
 }
 
 // readGeminiJSONLSession 解析原生 .jsonl 会话：首行 meta 带 sessionId，首条 user 记录给标题。
-func readGeminiJSONLSession(chatPath, projectDirName string) (Session, bool) {
-	content, err := os.ReadFile(chatPath)
-	if err != nil {
-		return Session{}, false
-	}
-	lines := make([]string, 0)
-	for _, line := range splitLines(string(content)) {
-		if strings.TrimSpace(line) != "" {
-			lines = append(lines, line)
+func readGeminiJSONLSession(ctx context.Context, chatPath, projectDirName string) (Session, bool) {
+	sessionID, title := "", ""
+	regularnativefile.ScanMetadataLines(ctx, chatPath, 16<<20, func(line []byte) bool {
+		if sessionID == "" {
+			var meta struct {
+				SessionID string `json:"sessionId"`
+			}
+			if json.Unmarshal(line, &meta) == nil {
+				sessionID = strings.TrimSpace(meta.SessionID)
+			}
+			if sessionID == "" {
+				sessionID = strings.TrimSuffix(filepath.Base(chatPath), ".jsonl")
+			}
 		}
-	}
-	if len(lines) == 0 {
-		return Session{}, false
-	}
-
-	sessionID := ""
-	var meta struct {
-		SessionID string `json:"sessionId"`
-	}
-	if json.Unmarshal([]byte(lines[0]), &meta) == nil {
-		sessionID = strings.TrimSpace(meta.SessionID)
-	}
-	if sessionID == "" {
-		sessionID = strings.TrimSuffix(filepath.Base(chatPath), ".jsonl")
-	}
-
-	title := ""
-	for _, line := range lines {
 		var record geminiJSONLRecord
-		if json.Unmarshal([]byte(line), &record) != nil || record.Type != "user" {
-			continue
+		if json.Unmarshal(line, &record) != nil || record.Type != "user" {
+			return true
 		}
-		text := strings.TrimSpace(geminiContentText(record.Content))
-		if text != "" {
-			title = truncateTitle(text)
-			break
-		}
-	}
+		title = truncateTitle(strings.TrimSpace(geminiContentText(record.Content)))
+		return title == ""
+	})
 	if title == "" || title == warmupTitle {
 		return Session{}, false
 	}

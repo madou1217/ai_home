@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/runtime/regularnativefile"
 )
 
 // 与 Node lib/runtime/persistent-session-cache.js 同文件同格式：Node 的 TAB 补全与
@@ -66,7 +68,7 @@ func ReadSessionCache(aiHomeDir string, now time.Time) []SessionCacheEntry {
 	if path == "" {
 		return nil
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := regularnativefile.ReadLimited(path, 16<<20)
 	if err != nil {
 		return nil
 	}

@@ -10,6 +10,7 @@
 package sessionownership
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/runtime/regularnativefile"
 )
 
 const dirName = "provider-session-owners"
@@ -116,10 +119,10 @@ func LoadNative(aiHomeDir, provider string) map[string]string {
 	}
 	owners := make(map[string]string)
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(Dir(home), entry.Name()))
+		raw, err := regularnativefile.ReadLimited(filepath.Join(Dir(home), entry.Name()), 64<<10)
 		if err != nil {
 			continue
 		}
@@ -145,6 +148,11 @@ func LoadNative(aiHomeDir, provider string) map[string]string {
 
 // LoadAll 读取全部归属（按 Provider 分组），供需要全量对账的调用方使用。
 func LoadAll(aiHomeDir string) map[string]map[string]string {
+	return LoadAllContext(context.Background(), aiHomeDir)
+}
+
+// LoadAllContext stops discovery if the encompassing scan expires.
+func LoadAllContext(ctx context.Context, aiHomeDir string) map[string]map[string]string {
 	home := strings.TrimSpace(aiHomeDir)
 	if home == "" {
 		return nil
@@ -155,10 +163,13 @@ func LoadAll(aiHomeDir string) map[string]map[string]string {
 	}
 	out := make(map[string]map[string]string)
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+		if ctx.Err() != nil {
+			return nil
+		}
+		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(Dir(home), entry.Name()))
+		raw, err := regularnativefile.ReadLimited(filepath.Join(Dir(home), entry.Name()), 64<<10)
 		if err != nil {
 			continue
 		}

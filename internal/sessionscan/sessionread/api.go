@@ -17,11 +17,11 @@ func ListProjects(ctx context.Context, opts Options, provider string) ([]Project
 	var raw []Project
 	switch {
 	case norm == "claude":
-		raw = ListClaudeProjects(hostHome)
+		raw = listClaudeProjects(ctx, hostHome)
 	case norm == "gemini":
-		raw = ListGeminiProjects(hostHome)
+		raw = listGeminiProjects(ctx, hostHome)
 	case norm == "agy":
-		raw = ListAgyProjects(hostHome)
+		raw = listAgyProjects(ctx, hostHome)
 	case norm == "opencode":
 		raw = ListOpenCodeProjects(ctx, hostHome)
 	case norm == "qoder" || norm == "qodercn":
@@ -42,6 +42,12 @@ func ListProjects(ctx context.Context, opts Options, provider string) ([]Project
 		return nil, ErrUnsupportedProvider
 	}
 
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if len(raw) == 0 {
+		return []Project{}, nil
+	}
 	mapped := ApplyProjectNameMappings(raw, ReadGeminiProjectNameMappings(hostHome))
 	return sanitizeProjects(mapped), nil
 }
@@ -174,7 +180,7 @@ func ResolveSessionFilePath(ctx context.Context, opts Options, provider, session
 	case norm == "codex":
 		return ResolveCodexSessionPath(ctx, hostHome, sid)
 	case norm == "gemini":
-		return ResolveGeminiSessionPath(hostHome, sid, projectDirName)
+		return resolveGeminiSessionPath(ctx, hostHome, sid, projectDirName)
 	case norm == "agy":
 		return ResolveAgySessionPath(hostHome, sid)
 	case norm == "opencode":

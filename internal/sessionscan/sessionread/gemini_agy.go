@@ -1,6 +1,7 @@
 package sessionread
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
+	"github.com/madou1217/ai_home/internal/runtime/regularnativefile"
 	"github.com/madou1217/ai_home/internal/sessionscan/legacy"
 )
 
@@ -29,7 +31,7 @@ func ReadGeminiProjectNameMappings(hostHome string) map[string]string {
 	if home == "" {
 		return nil
 	}
-	raw, err := os.ReadFile(filepath.Join(home, providerroot.ConfigDir("gemini"), "projects.json"))
+	raw, err := regularnativefile.ReadLimited(filepath.Join(home, providerroot.ConfigDir("gemini"), "projects.json"), 4<<20)
 	if err != nil {
 		return nil
 	}
@@ -73,11 +75,15 @@ func ApplyProjectNameMappings(projects []Project, mappings map[string]string) []
 
 // ListGeminiProjects 扫描 ~/.gemini/tmp/<project>/chats 下的会话项目。
 func ListGeminiProjects(hostHome string) []Project {
+	return listGeminiProjects(context.Background(), hostHome)
+}
+
+func listGeminiProjects(ctx context.Context, hostHome string) []Project {
 	home := strings.TrimSpace(hostHome)
 	if home == "" {
 		return []Project{}
 	}
-	raw := legacy.ReadGeminiProjects(home)
+	raw := legacy.ReadGeminiProjectsContext(ctx, home)
 	out := make([]Project, 0, len(raw))
 	for _, p := range raw {
 		sessions := make([]Session, 0, len(p.Sessions))
@@ -103,6 +109,10 @@ func ListGeminiProjects(hostHome string) []Project {
 
 // ResolveGeminiSessionPath 定位 Gemini 会话文件（.json 或 .jsonl），存在多文件时选取最新 mtimeMs。
 func ResolveGeminiSessionPath(hostHome, sessionID, projectDirName string) string {
+	return resolveGeminiSessionPath(context.Background(), hostHome, sessionID, projectDirName)
+}
+
+func resolveGeminiSessionPath(ctx context.Context, hostHome, sessionID, projectDirName string) string {
 	home := strings.TrimSpace(hostHome)
 	sid := strings.TrimSpace(sessionID)
 	if home == "" || !IsSafePathSegment(sid) {
@@ -119,7 +129,7 @@ func ResolveGeminiSessionPath(hostHome, sessionID, projectDirName string) string
 		}
 		if strings.HasSuffix(filePath, ".jsonl") {
 			found := ""
-			_ = forEachJSONLLine(filePath, func(line []byte) bool {
+			regularnativefile.ScanMetadataLines(ctx, filePath, 2<<20, func(line []byte) bool {
 				var rec struct {
 					SessionID string `json:"sessionId"`
 				}
@@ -130,7 +140,7 @@ func ResolveGeminiSessionPath(hostHome, sessionID, projectDirName string) string
 			})
 			return found
 		}
-		raw, err := os.ReadFile(filePath)
+		raw, err := regularnativefile.ReadLimited(filePath, 32<<20)
 		if err != nil {
 			return ""
 		}
@@ -151,6 +161,9 @@ func ResolveGeminiSessionPath(hostHome, sessionID, projectDirName string) string
 			return
 		}
 		for _, entry := range entries {
+			if ctx.Err() != nil {
+				return
+			}
 			if entry.IsDir() {
 				continue
 			}
@@ -186,6 +199,9 @@ func ResolveGeminiSessionPath(hostHome, sessionID, projectDirName string) string
 		return ""
 	}
 	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return ""
+		}
 		if !entry.IsDir() || !IsSafePathSegment(entry.Name()) {
 			continue
 		}
@@ -373,12 +389,16 @@ func normalizeGeminiToolResult(toolCall map[string]any) string {
 
 // ListAgyProjects 读取 ~/.gemini/antigravity-cli/aih-session-projects.json 索引与对应 brain transcript。
 func ListAgyProjects(hostHome string) []Project {
+	return listAgyProjects(context.Background(), hostHome)
+}
+
+func listAgyProjects(ctx context.Context, hostHome string) []Project {
 	home := strings.TrimSpace(hostHome)
 	if home == "" {
 		return []Project{}
 	}
 	indexPath := filepath.Join(home, providerroot.ConfigDir("agy"), "antigravity-cli", "aih-session-projects.json")
-	raw, err := os.ReadFile(indexPath)
+	raw, err := regularnativefile.ReadLimited(indexPath, 16<<20)
 	if err != nil {
 		return []Project{}
 	}
@@ -392,6 +412,9 @@ func ListAgyProjects(hostHome string) []Project {
 
 	byPath := make(map[string][]Session)
 	for rawID, entry := range index {
+		if ctx.Err() != nil {
+			return nil
+		}
 		sid := strings.TrimSpace(rawID)
 		projPath := NormalizeProjectPath(entry.ProjectPath)
 		if sid == "" || projPath == "" {
@@ -401,22 +424,7 @@ func ListAgyProjects(hostHome string) []Project {
 		if transcriptPath == "" {
 			continue
 		}
-		messages, _, _, readErr := readAgyMessagesFromFile(transcriptPath)
-		if readErr != nil {
-			continue
-		}
-		title := ""
-		for _, m := range messages {
-			if m.Role == "user" && strings.TrimSpace(m.Content) != "" {
-				runes := []rune(strings.TrimSpace(m.Content))
-				if len(runes) > 50 {
-					title = string(runes[:50])
-				} else {
-					title = string(runes)
-				}
-				break
-			}
-		}
+		title := agySessionTitle(ctx, transcriptPath)
 		if title == "" || title == "Warmup" {
 			continue
 		}
@@ -448,6 +456,25 @@ func ListAgyProjects(hostHome string) []Project {
 		})
 	}
 	return projects
+}
+
+// Inventory only needs the first real user input, not the full conversation
+// or rendered assistant tool output. Keep the full reader for detail views.
+func agySessionTitle(ctx context.Context, path string) string {
+	var title string
+	regularnativefile.ScanMetadataLines(ctx, path, 16<<20, func(line []byte) bool {
+		var rec struct {
+			Type    string `json:"type"`
+			Content string `json:"content"`
+		}
+		if json.Unmarshal(line, &rec) != nil || rec.Type != "USER_INPUT" || extractAgySystemMessage(rec.Content) != "" {
+			return true
+		}
+		text := []rune(strings.TrimSpace(extractAgyUserContent(rec.Content)))
+		title = string(text[:min(50, len(text))])
+		return title == ""
+	})
+	return title
 }
 
 // ResolveAgySessionPath 在 antigravity-cli/brain 与 antigravity/brain 下定位会话 transcript.jsonl。

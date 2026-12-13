@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/core/providers"
+	"github.com/madou1217/ai_home/internal/runtime/regularnativefile"
 )
 
 const (
@@ -456,10 +457,13 @@ func (store *TmuxSessionStore) readFlexibleRegistryEntries(ctx context.Context) 
 		return results
 	}
 	for _, file := range files {
-		if file.IsDir() || !strings.HasSuffix(file.Name(), ".json") {
+		if ctx.Err() != nil {
+			return results
+		}
+		if !file.Type().IsRegular() || !strings.HasSuffix(file.Name(), ".json") {
 			continue
 		}
-		payload, readErr := os.ReadFile(filepath.Join(regDir, file.Name()))
+		payload, readErr := regularnativefile.ReadLimited(filepath.Join(regDir, file.Name()), maxRegistryEntryBytes)
 		if readErr != nil {
 			continue
 		}
@@ -477,6 +481,7 @@ func (store *TmuxSessionStore) readFlexibleRegistryEntries(ctx context.Context) 
 			Label             string   `json:"label"`
 			ForwardArgsSnake  []string `json:"forward_args"`
 			ForwardArgsCamel  []string `json:"forwardArgs"`
+			NativeID          string   `json:"native_id"`
 			NativeIDCamel     string   `json:"nativeSessionId"`
 			NativeIDSnake     string   `json:"native_session_id"`
 		}
@@ -515,7 +520,7 @@ func (store *TmuxSessionStore) readFlexibleRegistryEntries(ctx context.Context) 
 			CWD:          doc.CWD,
 			Label:        doc.Label,
 			ForwardArgs:  args,
-			NativeID:     firstNonEmptyStr(doc.NativeIDCamel, doc.NativeIDSnake),
+			NativeID:     firstNonEmptyStr(doc.NativeID, doc.NativeIDCamel, doc.NativeIDSnake),
 		})
 	}
 	return results

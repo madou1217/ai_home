@@ -1,6 +1,7 @@
 package sessionread
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
+	"github.com/madou1217/ai_home/internal/runtime/regularnativefile"
 	"github.com/madou1217/ai_home/internal/sessionscan/legacy"
 )
 
@@ -46,7 +48,7 @@ func readClaudeKnownPaths(hostHome string) []string {
 	}
 	seen := make(map[string]struct{})
 	for _, path := range candidates {
-		raw, err := os.ReadFile(path)
+		raw, err := regularnativefile.ReadLimited(path, 16<<20)
 		if err != nil {
 			continue
 		}
@@ -75,11 +77,15 @@ func readClaudeKnownPaths(hostHome string) []string {
 
 // ListClaudeProjects 读取 ~/.claude/projects 下的全部项目与会话。
 func ListClaudeProjects(hostHome string) []Project {
+	return listClaudeProjects(context.Background(), hostHome)
+}
+
+func listClaudeProjects(ctx context.Context, hostHome string) []Project {
 	home := strings.TrimSpace(hostHome)
 	if home == "" {
 		return []Project{}
 	}
-	rawProjects := legacy.ReadClaudeProjects(home, readClaudeKnownPaths(home))
+	rawProjects := legacy.ReadClaudeProjectsContext(ctx, home, readClaudeKnownPaths(home))
 	out := make([]Project, 0, len(rawProjects))
 	for _, p := range rawProjects {
 		sessions := make([]Session, 0, len(p.Sessions))

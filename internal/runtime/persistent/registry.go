@@ -12,12 +12,16 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/runtime/regularnativefile"
 )
 
 var (
 	ErrInvalidRegistry = errors.New("persistent session registry entry invalid")
 	ErrRegistryIO      = errors.New("persistent session registry I/O failed")
 )
+
+const maxRegistryEntryBytes = 4 << 20
 
 var safePart = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 var accountRefPattern = regexp.MustCompile(`^acct_[a-f0-9]{20}$`)
@@ -111,10 +115,16 @@ func (registry *Registry) List(ctx context.Context) ([]Entry, error) {
 	}
 	entries := make([]Entry, 0, len(files))
 	for _, file := range files {
-		if file.IsDir() || !strings.HasSuffix(file.Name(), ".json") {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !file.Type().IsRegular() || !strings.HasSuffix(file.Name(), ".json") {
 			continue
 		}
-		payload, readErr := os.ReadFile(filepath.Join(registry.dir, file.Name()))
+		payload, readErr := regularnativefile.ReadLimited(filepath.Join(registry.dir, file.Name()), maxRegistryEntryBytes)
+		if errors.Is(readErr, regularnativefile.ErrInvalid) || errors.Is(readErr, os.ErrNotExist) {
+			continue // An oversized, replaced or expired entry cannot invalidate its peers.
+		}
 		if readErr != nil {
 			return nil, errors.Join(ErrRegistryIO, readErr)
 		}

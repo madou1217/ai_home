@@ -3,6 +3,7 @@ package legacy
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
+	"github.com/madou1217/ai_home/internal/runtime/regularnativefile"
 )
 
 const (
@@ -40,10 +42,17 @@ type claudeHistoryEntry struct {
 // ReadClaudeProjects 扫描 <hostHome>/.claude/projects 下的全部项目。
 // knownPaths 用于把 sanitized 目录名反解成真实路径（Codex/Gemini 已知 cwd）。
 func ReadClaudeProjects(hostHome string, knownPaths []string) []Project {
+	return ReadClaudeProjectsContext(context.Background(), hostHome, knownPaths)
+}
+
+func ReadClaudeProjectsContext(ctx context.Context, hostHome string, knownPaths []string) []Project {
 	projectsRoot := filepath.Join(hostHome, providerroot.ConfigDir("claude"), "projects")
-	read := ClaudeProjectReader(hostHome, knownPaths)
+	read := claudeProjectReader(ctx, hostHome, knownPaths)
 	projects := make([]Project, 0)
 	for _, name := range directoryNames(projectsRoot) {
+		if ctx.Err() != nil {
+			return nil
+		}
 		if project, ok := read(name); ok {
 			projects = append(projects, project)
 		}
@@ -54,18 +63,22 @@ func ReadClaudeProjects(hostHome string, knownPaths []string) []Project {
 // ClaudeProjectReader shares a single history snapshot across the validated
 // directories of one scan. Do not retain it across requests or hosts.
 func ClaudeProjectReader(hostHome string, knownPaths []string) func(string) (Project, bool) {
-	history := sync.OnceValue(func() map[string]claudeHistoryEntry { return readClaudeHistory(hostHome) })
+	return claudeProjectReader(context.Background(), hostHome, knownPaths)
+}
+
+func claudeProjectReader(ctx context.Context, hostHome string, knownPaths []string) func(string) (Project, bool) {
+	history := sync.OnceValue(func() map[string]claudeHistoryEntry { return readClaudeHistory(ctx, hostHome) })
 	return func(name string) (Project, bool) {
-		return readClaudeProject(hostHome, name, knownPaths, history())
+		return readClaudeProject(ctx, hostHome, name, knownPaths, history())
 	}
 }
 
 // ReadClaudeProject 读取单个项目目录；目录不存在或无展示会话时 ok=false。
 func ReadClaudeProject(hostHome, projectDirName string, knownPaths []string) (Project, bool) {
-	return readClaudeProject(hostHome, projectDirName, knownPaths, readClaudeHistory(hostHome))
+	return ClaudeProjectReader(hostHome, knownPaths)(projectDirName)
 }
 
-func readClaudeProject(hostHome, projectDirName string, knownPaths []string, history map[string]claudeHistoryEntry) (Project, bool) {
+func readClaudeProject(ctx context.Context, hostHome, projectDirName string, knownPaths []string, history map[string]claudeHistoryEntry) (Project, bool) {
 	projectDirName = strings.TrimSpace(projectDirName)
 	if projectDirName == "" {
 		return Project{}, false
@@ -78,6 +91,9 @@ func readClaudeProject(hostHome, projectDirName string, knownPaths []string, his
 	sessions := make([]Session, 0)
 	resolvedCwd := ""
 	for _, fileName := range fileNames(projectDir, ".jsonl") {
+		if ctx.Err() != nil {
+			return Project{}, false
+		}
 		sessionPath := filepath.Join(projectDir, fileName)
 		sessionID := strings.TrimSuffix(fileName, ".jsonl")
 		title, cwd, sawMainThread := scanClaudeSession(sessionPath)
@@ -132,7 +148,7 @@ func readClaudeProject(hostHome, projectDirName string, knownPaths []string, his
 // scanClaudeSession 复刻 Node：16KB 头内逐行解析，取第一条主线程 user 文本作为标题。
 // cwd 优先取真实存在的目录；全都已删除时保留第一个绝对 cwd，作为精确历史路径。
 func scanClaudeSession(filePath string) (title, cwd string, sawMainThread bool) {
-	file, err := os.Open(filePath)
+	file, err := regularnativefile.OpenReader(filePath)
 	if err != nil {
 		return UnnamedTitle, "", false
 	}
@@ -218,7 +234,7 @@ func skipClaudeTitle(text string) bool {
 // readClaudeAITitle 读取 Claude 自己生成的 session name。
 // ai-title 记录写在 transcript 尾部（通常最后几十 KB），只读尾窗口并取最后一条。
 func readClaudeAITitle(filePath string) string {
-	file, err := os.Open(filePath)
+	file, err := regularnativefile.OpenReader(filePath)
 	if err != nil {
 		return ""
 	}
@@ -235,7 +251,7 @@ func readClaudeAITitle(filePath string) string {
 	if _, err := file.Seek(start, io.SeekStart); err != nil {
 		return ""
 	}
-	raw, err := io.ReadAll(file)
+	raw, err := io.ReadAll(io.LimitReader(file, tailBytes))
 	if err != nil {
 		return ""
 	}
@@ -261,31 +277,25 @@ func readClaudeAITitle(filePath string) string {
 	return truncateTitle(title)
 }
 
-func readClaudeHistory(hostHome string) map[string]claudeHistoryEntry {
+func readClaudeHistory(ctx context.Context, hostHome string) map[string]claudeHistoryEntry {
 	entries := make(map[string]claudeHistoryEntry)
-	content, err := os.ReadFile(filepath.Join(hostHome, providerroot.ConfigDir("claude"), "history.jsonl"))
-	if err != nil {
-		return entries
-	}
-	for _, line := range splitLines(string(content)) {
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
+	path := filepath.Join(hostHome, providerroot.ConfigDir("claude"), "history.jsonl")
+	regularnativefile.ScanMetadataLines(ctx, path, 64<<20, func(line []byte) bool {
 		var record struct {
 			SessionID    string `json:"sessionId"`
 			SessionIDAlt string `json:"session_id"`
 			Project      string `json:"project"`
 			Display      string `json:"display"`
 		}
-		if json.Unmarshal([]byte(line), &record) != nil {
-			continue
+		if json.Unmarshal(line, &record) != nil {
+			return true
 		}
 		sessionID := strings.TrimSpace(record.SessionID)
 		if sessionID == "" {
 			sessionID = strings.TrimSpace(record.SessionIDAlt)
 		}
 		if sessionID == "" {
-			continue
+			return true
 		}
 		entry := entries[sessionID]
 		if entry.projectPath == "" {
@@ -295,7 +305,8 @@ func readClaudeHistory(hostHome string) map[string]claudeHistoryEntry {
 			entry.title = normalizeClaudeHistoryTitle(record.Display)
 		}
 		entries[sessionID] = entry
-	}
+		return true
+	})
 	return entries
 }
 

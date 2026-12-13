@@ -29,7 +29,7 @@ type ContextReader struct {
 	mu         sync.Mutex
 	signature  string
 	expires    time.Time
-	windows    map[string]modelmetadata.ContextWindow
+	snapshot   *bundledSnapshot
 	failure    error
 	refreshing chan struct{}
 }
@@ -38,7 +38,39 @@ var _ modelmetadata.ContextWindowReader = (*ContextReader)(nil)
 
 func NewContextReader() *ContextReader { return &ContextReader{} }
 
+// A snapshot is immutable once published. Both pieces of metadata must be
+// read from the same binary generation, even if a CLI update races a request.
+type bundledSnapshot struct {
+	windows map[string]modelmetadata.ContextWindow
+	tiers   map[string][]modelmetadata.ServiceTier
+}
+
 func (reader *ContextReader) ReadContextWindows(ctx context.Context) (map[string]modelmetadata.ContextWindow, error) {
+	snapshot, err := reader.readSnapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return copyContextWindows(snapshot.windows), nil
+}
+
+// ReadBundledMetadata returns detached slices: the renderer may append display
+// tiers. A nil tier map means this CLI needs the older model/list lookup.
+func (reader *ContextReader) ReadBundledMetadata(ctx context.Context) (map[string]modelmetadata.ContextWindow, map[string][]modelmetadata.ServiceTier, error) {
+	snapshot, err := reader.readSnapshot(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	var tiers map[string][]modelmetadata.ServiceTier
+	if snapshot.tiers != nil {
+		tiers = make(map[string][]modelmetadata.ServiceTier, len(snapshot.tiers))
+		for slug, items := range snapshot.tiers {
+			tiers[slug] = append([]modelmetadata.ServiceTier(nil), items...)
+		}
+	}
+	return copyContextWindows(snapshot.windows), tiers, nil
+}
+
+func (reader *ContextReader) readSnapshot(ctx context.Context) (*bundledSnapshot, error) {
 	if reader == nil || ctx == nil {
 		return nil, errContextCatalogUnavailable
 	}
@@ -52,7 +84,7 @@ func (reader *ContextReader) ReadContextWindows(ctx context.Context) (map[string
 		}
 		reader.mu.Lock()
 		if reader.signature == signature && time.Now().Before(reader.expires) {
-			snapshot, failure := copyContextWindows(reader.windows), reader.failure
+			snapshot, failure := reader.snapshot, reader.failure
 			reader.mu.Unlock()
 			return snapshot, failure
 		}
@@ -68,7 +100,7 @@ func (reader *ContextReader) ReadContextWindows(ctx context.Context) (map[string
 		pending := make(chan struct{})
 		reader.refreshing = pending
 		reader.mu.Unlock()
-		windows, err := readBundledContextWindows(ctx, binary)
+		loaded, err := readBundledMetadata(ctx, binary)
 		if err == nil {
 			_, currentSignature, identityErr := contextCatalogBinary()
 			if identityErr != nil || currentSignature != signature {
@@ -77,24 +109,24 @@ func (reader *ContextReader) ReadContextWindows(ctx context.Context) (map[string
 		}
 		reader.mu.Lock()
 		if err == nil {
-			reader.signature, reader.windows, reader.failure = signature, windows, nil
+			reader.signature, reader.snapshot, reader.failure = signature, loaded, nil
 			reader.expires = time.Now().Add(time.Hour)
 		} else if ctx.Err() == nil {
 			// Unknown/stale limits must not be silently republished after a failed
 			// refresh. The HTTP owner exposes unavailability without guessing.
-			reader.windows = nil
+			reader.snapshot = nil
 			reader.signature, reader.failure = signature, errContextCatalogUnavailable
 			reader.expires = time.Now().Add(time.Minute)
 		}
 		reader.refreshing = nil
 		close(pending)
-		snapshot := copyContextWindows(reader.windows)
+		snapshot := reader.snapshot
 		reader.mu.Unlock()
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		if err != nil {
-			return snapshot, errContextCatalogUnavailable
+			return nil, errContextCatalogUnavailable
 		}
 		return snapshot, nil
 	}
@@ -117,7 +149,7 @@ func contextCatalogBinary() (string, string, error) {
 	return binary, signature, nil
 }
 
-func readBundledContextWindows(parent context.Context, binary string) (map[string]modelmetadata.ContextWindow, error) {
+func readBundledMetadata(parent context.Context, binary string) (*bundledSnapshot, error) {
 	home, err := os.MkdirTemp("", "aih-codex-context-")
 	if err != nil {
 		return nil, err
@@ -141,16 +173,18 @@ func readBundledContextWindows(parent context.Context, binary string) (map[strin
 	}
 	var catalog struct {
 		Models []struct {
-			Slug        string `json:"slug"`
-			Context     int64  `json:"context_window"`
-			Maximum     int64  `json:"max_context_window"`
-			AutoCompact int64  `json:"auto_compact_token_limit"`
+			Slug        string          `json:"slug"`
+			Tiers       json.RawMessage `json:"service_tiers"`
+			Context     int64           `json:"context_window"`
+			Maximum     int64           `json:"max_context_window"`
+			AutoCompact int64           `json:"auto_compact_token_limit"`
 		} `json:"models"`
 	}
 	if err := json.Unmarshal(output.buffer.Bytes(), &catalog); err != nil {
 		return nil, err
 	}
 	windows := make(map[string]modelmetadata.ContextWindow)
+	tiers := make(map[string][]modelmetadata.ServiceTier)
 	seen := make(map[string]bool)
 	for _, model := range catalog.Models {
 		id := strings.TrimSpace(model.Slug)
@@ -159,6 +193,16 @@ func readBundledContextWindows(parent context.Context, binary string) (map[strin
 			return nil, errContextCatalogUnavailable
 		}
 		seen[id] = true
+		// Older CLIs may have windows but no tier declarations. Do not treat
+		// missing or invalid metadata as proof that a model offers no tiers.
+		if tiers != nil {
+			var items []modelmetadata.ServiceTier
+			if json.Unmarshal(model.Tiers, &items) != nil || items == nil {
+				tiers = nil
+			} else {
+				tiers[id] = validServiceTiers(items)
+			}
+		}
 		if window.IsValid() {
 			windows[id] = window
 		}
@@ -166,7 +210,7 @@ func readBundledContextWindows(parent context.Context, binary string) (map[strin
 	if len(windows) == 0 {
 		return nil, errContextCatalogUnavailable
 	}
-	return windows, nil
+	return &bundledSnapshot{windows: windows, tiers: tiers}, nil
 }
 
 func privateContextCatalogEnv(home, codexHome string) []string {

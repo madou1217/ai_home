@@ -45,13 +45,17 @@ func (dialect openAICatalogDialect) RenderList(
 		})
 	case catalogProtocolCodex:
 		payload := newCodexModelList(context.views)
-		if err := context.handler.applyContextWindows(context.request.Context(), &payload); err != nil {
+		bundled, err := context.handler.applyBundledMetadata(context.request.Context(), &payload)
+		if err != nil {
 			response.Header().Set("X-AIH-Model-Context", "unavailable")
 		}
 		if context.handler.serviceTiers != nil {
 			for index := range payload.Models {
 				model := &payload.Models[index]
-				tiers := context.handler.serviceTiers.LookupServiceTiers(context.request.Context(), "codex", model.Slug)
+				tiers := bundled[model.Slug]
+				if bundled == nil {
+					tiers = context.handler.serviceTiers.LookupServiceTiers(context.request.Context(), "codex", model.Slug)
+				}
 				if len(tiers) == 0 {
 					continue
 				}

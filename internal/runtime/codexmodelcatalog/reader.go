@@ -163,15 +163,21 @@ func (reader *Reader) load(parent context.Context) (map[string][]modelmetadata.S
 		}
 		models := make(map[string][]modelmetadata.ServiceTier)
 		for _, model := range msg.Result.Data {
-			seen := make(map[string]bool)
-			for _, tier := range model.Tiers {
-				if tier.ID == "" || strings.TrimSpace(tier.ID) != tier.ID || seen[tier.ID] {
-					continue
-				}
-				seen[tier.ID] = true
-				models[model.Model] = append(models[model.Model], tier)
-			}
+			models[model.Model] = validServiceTiers(model.Tiers)
 		}
 		return models, nil
 	}
+}
+
+func validServiceTiers(items []modelmetadata.ServiceTier) []modelmetadata.ServiceTier {
+	seen := make(map[string]bool)
+	var tiers []modelmetadata.ServiceTier
+	for _, tier := range items {
+		if tier.ID == "" || strings.TrimSpace(tier.ID) != tier.ID || seen[tier.ID] {
+			continue
+		}
+		seen[tier.ID] = true
+		tiers = append(tiers, tier)
+	}
+	return tiers
 }

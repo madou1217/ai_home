@@ -28,6 +28,7 @@ import {
 import { resolveActiveServer } from "@/services/api";
 import { bootstrapLocalControlPlaneProfile } from "@/services/control-plane-profiles";
 import { installWebUiUpdateCheck } from "@/services/webui-update";
+import { configureWebUiWorker } from "@/services/webui-worker";
 
 // 账号模型目录的失效订阅装在**应用入口**：它必须在任何页面都生效 —— 用户是在
 // 账号模型页增删模型的，而 chat 的模型缓存要在那时就被清掉（2026-10-23 用户反馈
@@ -65,7 +66,7 @@ import logo from "../../assets/brand/ai-home-app-icon.png";
 import { WebTerminalManagerProvider } from '@/features/web-terminal/web-terminal-context';
 import GlobalWebTerminalHost from '@/features/web-terminal/GlobalWebTerminalHost';
 
-// Go 账号 Preview 使用独立的管理端口，不依赖正式 Node Server profile。
+// Go 账号 Preview 使用独立的管理端口，不依赖正式服务的 profile。
 // 该开关只由 scripts/go-accounts-preview.js 注入，正式 Web 构建保持原有门禁。
 const isGoAccountsPreview = process.env.AIH_GO_ACCOUNTS_PREVIEW === "1";
 
@@ -148,17 +149,11 @@ type AppLayoutSettings = Partial<LayoutSettings> & { siderWidth?: number };
 export async function getInitialState(): Promise<{
   settings?: AppLayoutSettings;
 }> {
+  configureWebUiWorker();
   // 本机页面在 localStorage 被清空后自动取回 profile + Management Key（仅 loopback 生效）。
   // 必须在首次渲染前完成：Server 门禁读的是 localStorage，晚一步就会先闪「未连接」。
   if (!isGoAccountsPreview) {
     await bootstrapLocalControlPlaneProfile().catch(() => null);
-  }
-  if (typeof window !== 'undefined' && 'serviceWorker' in navigator && process.env.NODE_ENV === 'production') {
-    const register = () => {
-      navigator.serviceWorker.register('/ui/sw.js', { updateViaCache: 'none' }).catch(() => {});
-    };
-    if (document.readyState === 'complete') register();
-    else window.addEventListener('load', register, { once: true });
   }
   installWebUiUpdateCheck();
   return {

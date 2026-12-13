@@ -15,11 +15,14 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"path"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/madou1217/ai_home/application/serverconfig"
 )
 
 // ErrInvalidDependencies 表示 Handler 缺少静态资源根。
@@ -96,6 +99,14 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	}
 	// /ui -> /ui/：相对路径基准不同，必须由浏览器拿到带斜杠的地址，同时保留原始查询串。
 	if request.URL.Path == strings.TrimSuffix(Prefix, "/") {
+		// A stalled /ui/ service worker can block navigation before the app
+		// runs. Serve the same public shell outside that scope. No new API,
+		// redirect target or credentials; the SPA restores one fixed route.
+		if request.URL.RawQuery == "direct=app-desk" && serverconfig.IsLoopbackPeerAddress(request.RemoteAddr) &&
+			serverconfig.IsLoopbackHostValue((&url.URL{Host: request.Host}).Hostname()) {
+			handler.serveFile(response, request, indexFile, true)
+			return
+		}
 		target := Prefix
 		if request.URL.RawQuery != "" {
 			target += "?" + request.URL.RawQuery

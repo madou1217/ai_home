@@ -3,6 +3,7 @@
 // the server. /healthz is a scriptless JSON document outside its scope.
 // Only the local desk may use this context; never retry a failed mutation.
 import type { AxiosRequestConfig } from 'axios';
+import { hasLocalWebUiWorker } from '@/services/webui-worker';
 
 const HEALTH = '/healthz';
 const LOCAL_APPS = '/v1/management/webui/apps';
@@ -12,9 +13,7 @@ let readers = 0;
 let idle: number | undefined;
 
 function needsNetworkContext() {
-  if (typeof window === 'undefined' || !document.body
-      || !['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
-      || navigator.serviceWorker?.controller?.scriptURL !== location.origin + '/ui/sw.js') return false;
+  if (typeof window === 'undefined' || !document.body || !hasLocalWebUiWorker()) return false;
   // The updated worker installs static network routes. Once the browser has
   // actually used one for this API origin it needs no compatibility context.
   return !performance.getEntriesByType('resource').some(entry =>

@@ -17,7 +17,7 @@ if (isGoAccountsPreview && !goAccountsPreviewManagementKey) {
 }
 
 export default defineConfig({
-  // 将 Preview 标志显式注入应用代码；正式构建注入空值，不改变 Node WebUI。
+  // 将 Preview 标志显式注入应用代码；正式构建注入空值，不改变正式工作台。
   define: {
     "process.env.AIH_GO_ACCOUNTS_PREVIEW": process.env.AIH_GO_ACCOUNTS_PREVIEW || "",
   },
@@ -196,6 +196,12 @@ export default defineConfig({
   favicons: [`${publicPath}ai-home-logo.png`],
   // 首帧前写入主题，避免深色 HUD 默认主题出现浅色闪屏。键名与 src/services/theme-persistence.ts 一致。
   headScripts: [
+    // The direct loopback entry loads outside /ui/ so a stalled legacy worker
+    // cannot intercept the document. Restore the path before Umi initializes,
+    // without a second navigation and without accepting a caller-provided URL.
+    {
+      content: "if(location.pathname==='/ui'&&location.search==='?direct=app-desk')history.replaceState(null,'','/ui/toolkit?panel=app-desk');",
+    },
     {
       content: "(function(){var t='dark';try{var s=localStorage.getItem('aih.theme');if(s==='light'||s==='dark')t=s;}catch(e){}document.documentElement.setAttribute('data-theme',t);})();",
     },

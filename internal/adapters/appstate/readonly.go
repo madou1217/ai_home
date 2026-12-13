@@ -185,6 +185,35 @@ func ReadRawKVPrefix(
 	return result, nil
 }
 
+// ReadKVBatch reads only the requested keys, from a single snapshot. As with
+// ReadKV, absent databases, tables and keys are treated as missing values.
+func ReadKVBatch(ctx context.Context, databasePath string, keys []string) (map[string]string, error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	db, present, err := openIfPresent(ctx, databasePath)
+	if err != nil || !present {
+		return nil, err
+	}
+	defer db.Close()
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	values := make(map[string]string, len(keys))
+	for _, key := range keys {
+		value, found, err := ReadRawKV(ctx, tx, key)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			values[key] = value
+		}
+	}
+	return values, nil
+}
+
 // ReadKV 读取 app_kv 的一行。表/行不存在返回 found=false，不视为错误。
 func ReadKV(ctx context.Context, databasePath string, key string) (string, bool, error) {
 	normalizedKey := strings.TrimSpace(key)

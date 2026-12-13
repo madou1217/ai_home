@@ -231,18 +231,22 @@ func ReadProviderConfig(
 	databasePath string,
 	descriptor ProviderDescriptor,
 ) (map[string]string, error) {
-	fields := descriptorFields(descriptor)
-	stored := map[string]any{}
-	if path := strings.TrimSpace(databasePath); path != "" && len(fields) > 0 {
-		raw, found, err := appstate.ReadKV(ctx, path, providerConfigKey(descriptor))
+	var raw string
+	if path := strings.TrimSpace(databasePath); path != "" && len(descriptorFields(descriptor)) > 0 {
+		var err error
+		raw, _, err = appstate.ReadKV(ctx, path, providerConfigKey(descriptor))
 		if err != nil {
 			return nil, err
 		}
-		if found && strings.TrimSpace(raw) != "" {
-			if err := json.Unmarshal([]byte(raw), &stored); err != nil {
-				stored = map[string]any{}
-			}
-		}
+	}
+	return decodeProviderConfig(descriptor, raw), nil
+}
+
+func decodeProviderConfig(descriptor ProviderDescriptor, raw string) map[string]string {
+	fields := descriptorFields(descriptor)
+	var stored map[string]any
+	if raw != "" && json.Unmarshal([]byte(raw), &stored) != nil {
+		stored = nil
 	}
 	config := make(map[string]string, len(fields))
 	for _, name := range fields {
@@ -257,7 +261,7 @@ func ReadProviderConfig(
 		}
 		config[name] = strings.TrimSpace(val)
 	}
-	return config, nil
+	return config
 }
 
 // ProjectPublicProviderConfig 把含密钥的内部配置投影为脱敏公开视图。
@@ -399,12 +403,25 @@ func ListProviderStatuses(ctx context.Context, databasePath string) ([]ProviderS
 }
 
 func listProviderStatuses(ctx context.Context, databasePath string, descriptors []ProviderDescriptor) ([]ProviderStatusView, error) {
-	views := make([]ProviderStatusView, 0, len(descriptors))
-	for _, descriptor := range descriptors {
-		cfg, err := ReadProviderConfig(ctx, databasePath, descriptor)
+	// Read one consistent set of owner-scoped keys per request. Never cache
+	// credentials or the execution status across generations.
+	var values map[string]string
+	if path := strings.TrimSpace(databasePath); path != "" {
+		keys := make([]string, 0, len(descriptors))
+		for _, d := range descriptors {
+			if len(descriptorFields(d)) > 0 {
+				keys = append(keys, providerConfigKey(d))
+			}
+		}
+		var err error
+		values, err = appstate.ReadKVBatch(ctx, path, keys)
 		if err != nil {
 			return nil, err
 		}
+	}
+	views := make([]ProviderStatusView, 0, len(descriptors))
+	for _, descriptor := range descriptors {
+		cfg := decodeProviderConfig(descriptor, values[providerConfigKey(descriptor)])
 		pub := ProjectPublicProviderConfig(descriptor, cfg)
 		views = append(views, ProviderStatusView{
 			ContractVersion:   descriptor.ContractVersion,

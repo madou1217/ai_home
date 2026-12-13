@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Button, Select, Space, Tag } from 'antd';
 import { LinkOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { Requirement } from './requirements-api';
+import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
 import { REQUIREMENT_STAGES, STAGE_COLOR, STAGE_NAME, STAGE_STATUS, stageTime, type RequirementStageRun } from './requirement-stage-types';
 import useRequirementStageRuns from './use-requirement-stage-runs';
 import RequirementStageEvidence from './requirement-stage-evidence';
@@ -29,10 +30,11 @@ function requestedTier(value?: string): string {
 
 interface Props {
   requirement: Requirement;
-  onChanged: (requirement: Requirement) => Promise<void>;
+  device: WebUiTransportTarget;
+  onChanged: () => Promise<void>;
 }
 
-export default function RequirementStageRuns({ requirement, onChanged }: Props) {
+export default function RequirementStageRuns({ requirement, onChanged, device }: Props) {
   const { runs, loading, failure, refresh } = useRequirementStageRuns(requirement);
   const [selectedId, setSelectedId] = useState('');
   useEffect(() => { setSelectedId(requirement.activeStageRunId || ''); }, [requirement.id, requirement.activeStageRunId]);
@@ -83,7 +85,7 @@ export default function RequirementStageRuns({ requirement, onChanged }: Props) 
       {selected.stage === 'review' ? <dl className={styles.metadata}><div><dt>本次审查 SHA</dt><dd>{selected.candidateSha || '尚未绑定固定候选'}</dd></div></dl> : null}
       {selected.stage === 'review' && selected.verdict ? <div className={styles.verdict}><Tag color={selected.verdict === 'approve' ? 'green' : 'orange'}>{selected.verdict === 'approve' ? 'AI Review 通过' : 'AI Review 要求修改'}</Tag>{currentReview ? <span>{selected.verdict === 'approve' ? '最终验收仍需人工核对并批准同一个候选 SHA。' : '保存纠偏指导并重新规划后，再执行和审查新的候选。'}</span> : null}</div> : null}
       {selected.sessionId ? <Button type="link" size="small" icon={<LinkOutlined />} href={`/ui/work?sessionId=${encodeURIComponent(selected.sessionId)}`}>打开此阶段的 Work 会话</Button> : null}
-      {current(selected) ? <RequirementStageControls requirement={requirement} run={selected} onChanged={onChanged} onRefresh={refresh} /> : null}
+      {current(selected) ? <RequirementStageControls device={device} requirement={requirement} run={selected} onChanged={onChanged} onRefresh={refresh} /> : null}
       <section className={styles.result} aria-label="阶段实时进度">
         <h5>{live ? '当前动作' : '该次运行最后记录的动作'}</h5><p>{selected.currentAction || '尚未收到此阶段的当前动作'}</p>
         <p className={styles.muted}>最近活动：{selected.lastActivityAt ? stageTime(selected.lastActivityAt) : '尚无原生活动时间'} · 记录更新：{stageTime(selected.updatedAt)}</p>

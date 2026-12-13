@@ -29,6 +29,7 @@ import {
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { accountsAPI, modelsAPI, sessionsAPI, sshHostsAPI, workspaceConnectorsAPI } from '@/services/api';
+import { useActiveDeviceScope, useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import type { AggregatedProject } from '@/types';
 import type { SshWorkspace } from '@/features/ssh-hosts/ssh-hosts-model';
 import type { WorkspaceConnector } from '@/features/workspace-connectors/workspace-connectors-model';
@@ -166,6 +167,12 @@ interface TodoRow {
 }
 
 export default function RequirementsBoard() {
+  // The snapshot, open dialogs and their inputs belong to one device.
+  return <DeviceRequirementsBoard key={useActiveDeviceScope()} />;
+}
+
+function DeviceRequirementsBoard() {
+  const { target } = useDeviceOperationScope();
   const [snapshot, setSnapshot] = useState<RequirementSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -1131,7 +1138,7 @@ export default function RequirementsBoard() {
               </section>
             ) : null}
             <SourcePublicationReceipt requirement={detail} />
-            <RequirementStageRuns requirement={detail} onChanged={onExecutionChanged} />
+            <RequirementStageRuns key={detail.id} device={target} requirement={detail} onChanged={() => refresh({ silent: true })} />
             <details className={styles.detailSection}>
               <summary>{detail.workflow ? 'Do 调度请求记录' : '调度请求记录'}{detail.assignedAt ? <span className={styles.muted}> · {detail.assignedProvider} · {detail.assignedAccountRef || '自动选号'}</span> : null}</summary>
               {detail.assignedAt ? (

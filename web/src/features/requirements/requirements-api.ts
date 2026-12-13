@@ -1,4 +1,6 @@
 import api from '@/services/api';
+import { runBoundCommand } from '@/services/bound-command';
+import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
 import type { RequirementEventsPage, RequirementEventsQuery } from './requirement-timeline-types';
 import { watchRequirementSnapshots } from './requirement-snapshot-stream';
 import type { RequirementStage, RequirementStageCatalog, RequirementStageControlInput, RequirementStageRun, RequirementStageStatus, RequirementWorkflow } from './requirement-stage-types';
@@ -276,27 +278,54 @@ function snapshotFrom(payload: any): RequirementSnapshot {
   };
 }
 
+// A receipt describes the completed command, not the whole live card. The
+// board reloads the authoritative snapshot rather than applying a stale copy.
+interface StageReceipt {
+  requirement: Pick<Requirement, 'id' | 'executionRevision'>;
+  run: Pick<RequirementStageRun, 'id' | 'status'>;
+}
+
+async function submitStage(id: string, runId: string, action: 'pause' | 'cancel' | 'resume' | 'retry-review' | 'replan', input: RequirementStageControlInput, target: WebUiTransportTarget) {
+  const path = `/v0${BASE}/${encodeURIComponent(id)}/stage-runs/${encodeURIComponent(runId)}/${action}`;
+  const result = await runBoundCommand<StageReceipt>(path, 'requirement_stage', input, target);
+  if (result.requirement?.id !== id || !result.run?.id || !result.run.status
+      || (action !== 'resume' && action !== 'retry-review' && result.run.id !== runId)
+      || (action === 'replan' && result.requirement.executionRevision !== input.expectedRevision + 1)) {
+    throw new Error('阶段操作回执与目标不一致，请刷新阶段记录核对');
+  }
+  return result;
+}
+
+async function readStageCatalog(accountRef: string, target: WebUiTransportTarget, signal: AbortSignal) {
+  const query = new URLSearchParams({ provider: 'codex', accountRef });
+  const path = `/v0${BASE}/stage-catalog?${query}`;
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(35000)]);
+  // Switching A → B → A cancels polling, not the original native read. Only
+  // retry an explicitly rejected catalog GET, never a stage command.
+  for (let attempt = 0; ; attempt++) {
+    deadline.throwIfAborted();
+    try {
+      return await runBoundCommand<RequirementStageCatalog>(path, 'requirement_catalog', undefined, target, fetch, deadline);
+    } catch (error) {
+      const response = (error as { response?: { status: number; data?: { error?: string } } })?.response;
+      if (response?.status !== 429 || response.data?.error !== 'stage_busy' || attempt >= 8) throw error;
+      await new Promise(resolve => setTimeout(resolve, Math.min(125 * 2 ** attempt, 1000)));
+    }
+  }
+}
+
 export const requirementsAPI = {
-  stageCatalog: async (accountRef: string): Promise<RequirementStageCatalog> => {
-    const response = await api.get(`${BASE}/stage-catalog`, { params: { provider: 'codex', accountRef } });
-    return response.data as RequirementStageCatalog;
-  },
+  stageCatalog: readStageCatalog,
   stageRuns: async (id: string, signal?: AbortSignal): Promise<RequirementStageRun[]> => {
     const response = await api.get(`${BASE}/${encodeURIComponent(id)}/stage-runs`, { signal });
     return Array.isArray(response.data?.runs) ? response.data.runs : [];
   },
-  controlStage: async (id: string, runId: string, action: 'pause' | 'resume' | 'cancel', input: RequirementStageControlInput): Promise<{ requirement: Requirement; run: RequirementStageRun }> => {
-    const response = await api.post(`${BASE}/${encodeURIComponent(id)}/stage-runs/${encodeURIComponent(runId)}/${action}`, input);
-    return response.data;
-  },
-  retryReview: async (id: string, runId: string, input: Pick<RequirementStageControlInput, 'expectedRevision' | 'requestId'> & { expectedSnapshotSha: string }): Promise<{ requirement: Requirement; run: RequirementStageRun }> => {
-    const response = await api.post(`${BASE}/${encodeURIComponent(id)}/stage-runs/${encodeURIComponent(runId)}/retry-review`, input);
-    return response.data;
-  },
-  replanStage: async (id: string, runId: string, input: RequirementStageControlInput & { instruction: string; targetStepIndex: number; workflow?: RequirementWorkflow }): Promise<{ requirement: Requirement; run: RequirementStageRun }> => {
-    const response = await api.post(`${BASE}/${encodeURIComponent(id)}/stage-runs/${encodeURIComponent(runId)}/replan`, input);
-    return response.data;
-  },
+  controlStage: (id: string, runId: string, action: 'pause' | 'resume' | 'cancel', input: RequirementStageControlInput, target: WebUiTransportTarget) =>
+    submitStage(id, runId, action, input, target),
+  retryReview: (id: string, runId: string, input: Pick<RequirementStageControlInput, 'expectedRevision' | 'requestId'> & { expectedSnapshotSha: string }, target: WebUiTransportTarget) =>
+    submitStage(id, runId, 'retry-review', input, target),
+  replanStage: (id: string, runId: string, input: RequirementStageControlInput & { instruction: string; targetStepIndex: number; workflow?: RequirementWorkflow }, target: WebUiTransportTarget) =>
+    submitStage(id, runId, 'replan', input, target),
   load: async (): Promise<RequirementSnapshot> => {
     const response = await api.get(BASE);
     return snapshotFrom(response.data);

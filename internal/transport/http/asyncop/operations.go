@@ -1,5 +1,5 @@
-// Package asyncop tracks short-lived command results behind an authenticated
-// handler. Only POST can start work; polling is always a read of a specific ID.
+// Package asyncop tracks short-lived results behind an authenticated handler.
+// Only POST can start a mutation. Polling always reads a specific ID.
 package asyncop
 
 import (

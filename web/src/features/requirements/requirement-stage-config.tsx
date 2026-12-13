@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Input, Select, Switch, Tag } from 'antd';
 import RequirementStageAccount, { useStageAccounts } from './requirement-stage-account';
+import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import { requirementsAPI, type RequirementSchedulerSettings } from './requirements-api';
 import { REQUIREMENT_STAGES, STAGE_NAME, stageError, type RequirementStage, type RequirementStageCatalog, type RequirementWorkflow, type StageAgentSpec } from './requirement-stage-types';
 import styles from './requirement-stages.module.css';
@@ -66,13 +67,15 @@ export default function RequirementStageConfig({ value, original, onChange, sett
   const accountRef = workflowAccount(value);
   const accounts = useStageAccounts(enabled && !unsupportedReason, accountRef);
   const { selected } = accounts;
+  const { target } = useDeviceOperationScope();
 
   useEffect(() => {
     let active = true;
     setCatalog(null); onCatalog(null); setFailure('');
     if (!selected) { setLoading(false); return; }
     setLoading(true);
-    void requirementsAPI.stageCatalog(accountRef).then((next) => {
+    const controller = new AbortController();
+    void requirementsAPI.stageCatalog(accountRef, target, controller.signal).then((next) => {
       if (!active) return;
       if (next.provider !== 'codex' || next.accountRef !== accountRef || !Array.isArray(next.models) || !Array.isArray(next.serviceTiers)) {
         setFailure('原生目录与所选账号不一致，已阻止保存。');
@@ -81,8 +84,8 @@ export default function RequirementStageConfig({ value, original, onChange, sett
       setCatalog(next); onCatalog(next);
     }).catch((error) => { if (active) setFailure(stageError(error).message); })
       .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [accountRef, onCatalog, selected]);
+    return () => { active = false; controller.abort(); };
+  }, [accountRef, onCatalog, selected, target]);
 
   function update(phase: RequirementStage, patch: Partial<StageAgentSpec>) {
     if (value) onChange?.({ ...value, [phase]: { ...value[phase], ...patch } });

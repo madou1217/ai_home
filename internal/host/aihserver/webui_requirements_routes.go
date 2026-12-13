@@ -19,6 +19,7 @@ type requirementsRuntime struct {
 	store      *requirementstore.Store
 	scheduler  *requirementruntime.Scheduler
 	dispatcher *requirementruntime.WorkDispatcher
+	handler    *webuirequirementsapi.Handler
 }
 
 // Close 先停调度循环，再关闭独立 SQLite 连接。
@@ -28,6 +29,9 @@ func (runtime *requirementsRuntime) Close() error {
 	}
 	if runtime.scheduler != nil {
 		runtime.scheduler.Stop()
+	}
+	if runtime.handler != nil {
+		runtime.handler.Close()
 	}
 	if runtime.dispatcher != nil {
 		runtime.dispatcher.StopStageRenewals()
@@ -107,7 +111,7 @@ func newRequirementsRuntime(ctx context.Context, dependencies webuiRouteDependen
 	}
 	handler.Servers = serverProfiles.List
 	dispatcher.SetStageCredentials(ctx, dependencies.StageCredentials, service.Notify)
-	runtime := &requirementsRuntime{store: store, scheduler: scheduler, dispatcher: dispatcher}
+	runtime := &requirementsRuntime{store: store, scheduler: scheduler, dispatcher: dispatcher, handler: handler}
 	scheduler.Start(ctx)
 	return runtime, []webuiRoute{
 		{Pattern: webuirequirementsapi.Path, Handler: handler},

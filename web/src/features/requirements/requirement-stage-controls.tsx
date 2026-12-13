@@ -1,15 +1,18 @@
 import { useRef, useState } from 'react';
 import { Button, Input, Modal, Select, Space, message } from 'antd';
 import { PauseCircleOutlined, PlayCircleOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons';
+import { isPluginTargetCurrent } from '@/services/plugin-control-client';
+import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
 import { requirementsAPI, type Requirement, type RequirementStep } from './requirements-api';
 import { STAGE_NAME, STAGE_STATUS, stageError, stageRequestId, stageTime, type RequirementStage, type RequirementStageCatalog, type RequirementStageRun, type RequirementWorkflow } from './requirement-stage-types';
 import RequirementStageConfig, { validateStageWorkflow } from './requirement-stage-config';
 import styles from './requirement-stages.module.css';
 
 interface Props {
+  device: WebUiTransportTarget;
   requirement: Requirement;
   run: RequirementStageRun;
-  onChanged: (requirement: Requirement) => Promise<void>;
+  onChanged: () => Promise<void>;
   onRefresh: () => Promise<void>;
 }
 interface DialogTarget {
@@ -27,7 +30,7 @@ function completePrefix(steps: RequirementStep[]): number {
   return firstIncomplete < 0 ? steps.length : firstIncomplete;
 }
 
-export default function RequirementStageControls({ requirement, run, onChanged, onRefresh }: Props) {
+export default function RequirementStageControls({ device, requirement, run, onChanged, onRefresh }: Props) {
   const [busy, setBusy] = useState('');
   const [failure, setFailure] = useState('');
   const [instruction, setInstruction] = useState('');
@@ -72,6 +75,14 @@ export default function RequirementStageControls({ requirement, run, onChanged, 
     return requestRef.current.id;
   }
 
+  async function refreshCurrentDevice() {
+    if (!isPluginTargetCurrent(device)) return false;
+    await onChanged();
+    if (!isPluginTargetCurrent(device)) return false;
+    await onRefresh();
+    return isPluginTargetCurrent(device);
+  }
+
   async function control(action: 'pause' | 'cancel') {
     if (busy || !editable) return;
     const target = { id: run.id, revision: run.revision };
@@ -79,8 +90,8 @@ export default function RequirementStageControls({ requirement, run, onChanged, 
     try {
       const result = await requirementsAPI.controlStage(requirement.id, target.id, action, {
         expectedRevision: target.revision, requestId: requestFor(action, target)
-      });
-      await onChanged(result.requirement); await onRefresh();
+      }, device);
+      if (!await refreshCurrentDevice()) return;
       requestRef.current = null;
       if (result.run.status === (action === 'pause' ? 'paused' : 'cancelled')) {
         message.success(action === 'pause' ? '此阶段已暂停' : '此阶段已取消，后续阶段不会自动启动');
@@ -94,6 +105,7 @@ export default function RequirementStageControls({ requirement, run, onChanged, 
   }
 
   function openDialog(action: 'resume' | 'replan' | 'retry-review') {
+    if (!isPluginTargetCurrent(device)) return;
     if (action === 'retry-review' && !canRetryReview) return;
     const steps = (requirement.steps || []).map((step) => ({ ...step }));
     const workflow = requirement.workflow ? {
@@ -120,13 +132,13 @@ export default function RequirementStageControls({ requirement, run, onChanged, 
       const result = isReplan
         ? await requirementsAPI.replanStage(requirement.id, dialogTarget.id, {
           expectedRevision: dialogTarget.revision, requestId, instruction: text, targetStepIndex: targetStepIndex!, ...changes
-        })
+        }, device)
         : isRetry ? await requirementsAPI.retryReview(requirement.id, dialogTarget.id, {
           expectedRevision: dialogTarget.revision, expectedSnapshotSha: dialogTarget.candidateSha!, requestId
-        }) : await requirementsAPI.controlStage(requirement.id, dialogTarget.id, 'resume', {
+        }, device) : await requirementsAPI.controlStage(requirement.id, dialogTarget.id, 'resume', {
           expectedRevision: dialogTarget.revision, requestId, ...(text ? { instruction: text } : {})
-        });
-      await onChanged(result.requirement); await onRefresh();
+        }, device);
+      if (!await refreshCurrentDevice()) return;
       setDialogTarget(null); setInstruction(''); requestRef.current = null;
       message.success(isReplan
         ? `指导与保留范围已保存，请查看修订 ${result.requirement.executionRevision} 的调度进度。`

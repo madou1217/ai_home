@@ -59,6 +59,13 @@ type Handler struct {
 	Dispatcher requirements.Dispatcher
 	Servers    func(context.Context) ([]ServerProfileView, error)
 	MaxBody    int64
+	controls   stageControls
+	catalogs   catalogReads
+}
+
+func (handler *Handler) Close() {
+	handler.controls.Close()
+	handler.catalogs.Close()
 }
 
 // NewHandler 创建处理器。

@@ -37,9 +37,18 @@ func codexBatchableText(method string, raw json.RawMessage) *codexTextBatch {
 	if err := decoder.Decode(&envelope); err != nil {
 		return nil
 	}
-	envelopeFields := 2 // method and params; only the standard version field is optional.
+	envelopeFields := 2 // method and params
 	if version, exists := envelope["jsonrpc"]; exists {
 		if version != "2.0" {
+			return nil
+		}
+		envelopeFields++
+	}
+	// Codex also stamps individual notifications with their emission time.
+	// This is transport metadata, not part of the item or its delta. Keep
+	// unknown envelope fields (and malformed timestamps) as batch barriers.
+	if emitted, exists := envelope["emittedAtMs"]; exists {
+		if ms, ok := asSafeInt64(emitted); !ok || ms < 0 {
 			return nil
 		}
 		envelopeFields++

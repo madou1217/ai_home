@@ -114,15 +114,9 @@ func hydrateStageThread(ctx context.Context, client CodexRPCClient, node stageTh
 	return node, nil
 }
 
-// Every thread affected by stop must have an independently verifiable ancestry
-// chain to this stage root. This also protects older servers that ignore a filter.
-func stageThreadTree(ctx context.Context, c CodexRPCClient, root string, known []string, phase, observed map[string]any, subscriptions *[]string) ([]stageThread, error) {
-	ids := map[string]bool{root: true}
-	for _, id := range known {
-		if id != "" {
-			ids[id] = true
-		}
-	}
+// Reuse the exact same filters for the final process ownership check.
+func stageDescendantIDs(ctx context.Context, c CodexRPCClient, root string) (map[string]bool, error) {
+	ids := make(map[string]bool)
 	kinds := []string{"cli", "vscode", "appServer", "exec", "subAgent", "subAgentReview", "subAgentCompact", "subAgentThreadSpawn", "subAgentOther", "unknown"}
 	for _, archived := range []bool{false, true} {
 		rows, e := stageRPCList(ctx, c, "thread/list", map[string]any{"ancestorThreadId": root, "sourceKinds": kinds, "archived": archived})
@@ -134,6 +128,22 @@ func stageThreadTree(ctx context.Context, c CodexRPCClient, root string, known [
 			if id == "" || id == root {
 				return nil, fmt.Errorf("原生后代范围不明确")
 			}
+			ids[id] = true
+		}
+	}
+	return ids, nil
+}
+
+// Every thread affected by stop must have an independently verifiable ancestry
+// chain to this stage root. This also protects older servers that ignore a filter.
+func stageThreadTree(ctx context.Context, c CodexRPCClient, root string, known []string, phase, observed map[string]any, subscriptions *[]string) ([]stageThread, error) {
+	ids, err := stageDescendantIDs(ctx, c, root)
+	if err != nil {
+		return nil, err
+	}
+	ids[root] = true
+	for _, id := range known {
+		if id != "" {
 			ids[id] = true
 		}
 	}
@@ -320,6 +330,19 @@ func (s *Service) inspectStageTree(bounded context.Context, actor *SessionActor,
 	}
 	if e := check(); e != nil {
 		return false, e
+	}
+	// Runs after the deferred unsubscribes below, still inside the same
+	// mailbox and inspection claim. A terminal root alone is not sufficient.
+	var tree []stageThread
+	if scoped && target.native != "" && driver.canParkStage(root) {
+		defer func() {
+			if !quiet || err != nil || check() != nil {
+				return
+			}
+			if stageScopeStable(bounded, client, root, tree) && check() == nil {
+				driver.parkStageProcess(bounded, client, root)
+			}
+		}()
 	}
 	var subscriptions []string
 	defer func() {

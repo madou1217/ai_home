@@ -43,6 +43,26 @@ func (c *CodexAppServerClient) EnsureConnected(ctx context.Context) error {
 		}
 	}
 	c.mu.Lock()
+	// No new dial owner until the previous process has actually exited. In
+	// particular, canceling a caller waiting on stage EOF must not spawn a
+	// replacement in the background. Recheck ownership after unlocking.
+	for c.cmd == nil && c.waitDone != nil && !c.closed && !c.retiring {
+		done := c.waitDone
+		c.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-done:
+		}
+		c.mu.Lock()
+		if c.waitDone == done {
+			c.waitDone = nil
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		c.mu.Unlock()
+		return err
+	}
 	if c.closed || c.retiring {
 		c.mu.Unlock()
 		return NewError("codex_app_server_closed", http.StatusGone, nil)
@@ -193,7 +213,8 @@ func (c *CodexAppServerClient) disconnectConnection(expected *exec.Cmd, reason e
 	}
 	cmd, stdin, waitDone, dispatcher := c.cmd, c.stdin, c.waitDone, c.dispatch
 	stdout, stderr := c.stdout, c.stderr
-	c.cmd, c.stdin, c.waitDone, c.dispatch = nil, nil, nil, nil
+	// Keep the exit barrier visible to a concurrent Close/Capture or redial.
+	c.cmd, c.stdin, c.dispatch = nil, nil, nil
 	c.stdout, c.stderr = nil, nil
 	c.connected, c.ready = false, false
 	pending := c.pending
@@ -250,7 +271,9 @@ func (c *CodexAppServerClient) disconnectConnection(expected *exec.Cmd, reason e
 	if idle != nil {
 		idle()
 	}
-	if wait && waitDone != nil {
+	// The reader may retire its own pooled client through the idle callback.
+	// Only the caller that actually detached a process may join it here.
+	if wait && cmd != nil && waitDone != nil {
 		timer := time.NewTimer(2 * time.Second)
 		defer timer.Stop()
 		select {
@@ -325,6 +348,8 @@ func (c *CodexAppServerClient) drainStderr(r io.Reader, cmd *exec.Cmd) {
 			c.mu.Lock()
 			if c.cmd != cmd {
 				c.mu.Unlock()
+				// A detached process may still flush diagnostics before exit.
+				_, _ = io.Copy(io.Discard, r)
 				return
 			}
 			if c.stderrTail.Len() > 8192 {

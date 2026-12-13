@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/providercli"
 	"github.com/madou1217/ai_home/internal/runtime/providercli/sessionchat"
@@ -44,35 +46,85 @@ func (s *Service) prepareCodexAccountLaunch(ctx context.Context, opts *CodexDriv
 	// after it exits; a per-session release must not retire another pool lease.
 	opts.Pool = nil
 	opts.ReleaseLaunch = plan.Release
+	opts.captures = &s.codexCaptures
+	opts.privateStage = requirementStage(opts.Session) != nil && IsPublicAccountRef(plan.Target.AccountRef) &&
+		opts.Runtime.RuntimeScope == plan.Target.AccountRef && opts.Session.ExecutionAccountRef == plan.Target.AccountRef
 	prepared = true
 	return nil
 }
 
-// closePreparedCodexClient waits for the actual process exit before Capture.
-// Close has a bounded join, so a slow exit completes Capture asynchronously.
-func closePreparedCodexClient(client *CodexAppServerClient, release func(context.Context) error, failureSink func(map[string]any)) {
-	client.mu.Lock()
-	waitDone := client.waitDone
-	client.mu.Unlock()
-	_ = client.Close()
-	capture := func() {
-		if release != nil {
-			if err := release(context.Background()); err != nil && failureSink != nil {
-				failureSink(map[string]any{"code": "native_launch_capture_failed", "provider": "codex"})
-			}
-		}
-	}
-	if waitDone == nil {
-		capture()
+// A slow exit can outlive actor disposal, but Capture still needs the store.
+// Drain before the service closes its dependencies. Late disposals run inline
+// instead of registering new work concurrently with Wait.
+type codexCaptureGroup struct {
+	mu      sync.Mutex
+	closing bool
+	wg      sync.WaitGroup
+}
+
+func (g *codexCaptureGroup) wait() {
+	g.mu.Lock()
+	g.closing = true
+	g.mu.Unlock()
+	g.wg.Wait()
+}
+
+func (g *codexCaptureGroup) deferCapture(fn func()) {
+	if g == nil {
+		go fn()
 		return
 	}
-	select {
-	case <-waitDone:
-		capture()
-	default:
-		go func() {
-			<-waitDone
-			capture()
-		}()
+	g.mu.Lock()
+	if g.closing {
+		g.mu.Unlock()
+		fn()
+		return
 	}
+	g.wg.Go(fn)
+	g.mu.Unlock()
+}
+
+// closePreparedCodexClient waits for the actual process exit before Capture.
+// Close has a bounded join, so a slow exit completes Capture asynchronously.
+func closePreparedCodexClient(client *CodexAppServerClient, release func(context.Context) error, failureSink func(map[string]any), captures *codexCaptureGroup) {
+	_ = client.Close()
+	if release == nil {
+		return
+	}
+	// Close has barred future publications. An outstanding dial may still
+	// be inside Start; it must reap its unpublished process before Capture.
+	client.mu.Lock()
+	flight, waitDone := client.connecting, client.waitDone
+	client.mu.Unlock()
+	capture := func() {
+		if err := release(context.Background()); err != nil && failureSink != nil {
+			failureSink(map[string]any{"code": "native_launch_capture_failed", "provider": "codex"})
+		}
+	}
+	var dialDone <-chan struct{}
+	if flight != nil {
+		dialDone = flight.done
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	for _, done := range []<-chan struct{}{dialDone, waitDone} {
+		if done == nil {
+			continue
+		}
+		select {
+		case <-done:
+		case <-ctx.Done():
+			captures.deferCapture(func() {
+				if dialDone != nil {
+					<-dialDone
+				}
+				if waitDone != nil {
+					<-waitDone
+				}
+				capture()
+			})
+			return
+		}
+	}
+	capture()
 }

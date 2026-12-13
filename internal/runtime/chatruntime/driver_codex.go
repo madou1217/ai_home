@@ -46,6 +46,8 @@ type CodexDriverOptions struct {
 	ReconnectGraceWait    time.Duration
 	ReleaseFailureSink    func(map[string]any)
 	ReleaseLaunch         func(context.Context) error
+	captures              *codexCaptureGroup
+	privateStage          bool // prepared named-account launch, never a pooled or injected client
 	AllowRequestedModel   bool
 	RemoteTools           CodexRemoteToolExecutor
 	IsModelEnabled        func(string) bool
@@ -156,6 +158,7 @@ type CodexSessionDriver struct {
 
 	mu                  sync.Mutex
 	nativeThreadID      string
+	privateStage        bool // single-root, dedicated process eligible for parking
 	active              *codexActiveTurn
 	initialHistory      []map[string]any
 	historySeedLoaded   bool
@@ -203,7 +206,7 @@ func NewCodexSessionDriver(opts CodexDriverOptions) (*CodexSessionDriver, error)
 		} else {
 			raw := NewCodexAppServerClient(clientOpts)
 			client = raw
-			releaseFn = func() { closePreparedCodexClient(raw, opts.ReleaseLaunch, opts.ReleaseFailureSink) }
+			releaseFn = func() { closePreparedCodexClient(raw, opts.ReleaseLaunch, opts.ReleaseFailureSink, opts.captures) }
 		}
 	}
 
@@ -218,6 +221,7 @@ func NewCodexSessionDriver(opts CodexDriverOptions) (*CodexSessionDriver, error)
 		store:               opts.Store,
 		modelCatalog:        opts.ModelCatalog,
 		client:              client,
+		privateStage:        opts.privateStage && opts.Client == nil && opts.Pool == nil,
 		releaseClient:       releaseFn,
 		aiHomeDir:           opts.AIHomeDir,
 		hostHomeDir:         opts.HostHomeDir,
@@ -1472,6 +1476,11 @@ func (d *CodexSessionDriver) retryAfterContextOverflow(ctx context.Context, acti
 	if active.retryCancelled() {
 		return context.Canceled
 	}
+	// A new root cannot prove that the old tree has no running children or
+	// terminals. Even a failed start can leave its outcome uncertain.
+	d.mu.Lock()
+	d.privateStage = false
+	d.mu.Unlock()
 	res, err := d.requestThread(ctx, active, "thread/start", startParams)
 	if err != nil {
 		return err
@@ -1956,7 +1965,11 @@ func (d *CodexSessionDriver) getNativeThreadID() string {
 
 func (d *CodexSessionDriver) setNativeThreadID(id string) {
 	d.mu.Lock()
-	d.nativeThreadID = strings.TrimSpace(id)
+	id = strings.TrimSpace(id)
+	if d.nativeThreadID != "" && d.nativeThreadID != id {
+		d.privateStage = false
+	}
+	d.nativeThreadID = id
 	d.mu.Unlock()
 }
 

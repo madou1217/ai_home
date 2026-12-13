@@ -128,6 +128,7 @@ type Service struct {
 	catalog              *CapabilityCommandCatalog
 	modelResolver        *ModelCatalogResolver
 	codexPool            *CodexClientPool
+	codexCaptures        codexCaptureGroup
 	workspaceCheckpoints WorkspaceCheckpointsOpener
 	artifactReader       ArtifactReader
 	cliInteractions      *CLIInteractionCoordinator
@@ -1079,6 +1080,7 @@ func (s *Service) Close() error {
 	if s.actors != nil {
 		s.actors.Close()
 	}
+	s.codexCaptures.wait()
 	s.closeRunsControl()
 	s.composerMu.Lock()
 	s.composerClosed = true

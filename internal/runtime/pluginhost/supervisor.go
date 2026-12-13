@@ -54,6 +54,7 @@ type ExitEvent struct {
 	Signal string
 	At     time.Time
 	Stderr string
+	launch <-chan struct{} // A delayed callback belongs to one child, not every future Start.
 }
 
 // HostReverseClient 是可选扩展接口：允许插件在处理 invoke 时反向调用网关
@@ -348,6 +349,12 @@ func (s *Supervisor) Running() bool {
 	return s.client != nil && !s.client.Closed() && s.cmd != nil
 }
 
+func (s *Supervisor) currentLaunch() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.exitCh
+}
+
 func (s *Supervisor) LastExit() *ExitEvent {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -368,6 +375,11 @@ func (s *Supervisor) Start(ctx context.Context) error {
 		if s.client != nil && !s.client.Closed() && s.cmd != nil {
 			s.mu.Unlock()
 			return nil
+		}
+		if s.cmd != nil && s.startWait == nil {
+			// Never replace a still-running child whose RPC connection closed.
+			s.mu.Unlock()
+			return pluginerr.New(CodeRuntimeUnavailable, "已有插件宿主断开连接，等待回收")
 		}
 		if s.startWait != nil {
 			waitCh := s.startWait
@@ -522,6 +534,7 @@ func (s *Supervisor) launch(ctx context.Context) error {
 		waitErr := cmd.Wait()
 		pipesWG.Wait()
 		evt := buildExitEvent(waitErr, s.readStderrTail())
+		evt.launch = exitCh
 
 		s.mu.Lock()
 		wasStopping := s.stopping
@@ -637,7 +650,7 @@ func (s *Supervisor) Stop(ctx context.Context) error {
 }
 
 func (s *Supervisor) Prepare(ctx context.Context, generation int64, plugins []PluginSpec) (HostPrepareResult, error) {
-	cli, err := s.ensureClient(ctx)
+	cli, err := s.requireClient()
 	if err != nil {
 		return HostPrepareResult{}, err
 	}
@@ -652,11 +665,14 @@ func (s *Supervisor) Prepare(ctx context.Context, generation int64, plugins []Pl
 	if err := json.Unmarshal(res.Value, &out); err != nil {
 		return HostPrepareResult{}, fmt.Errorf("解析宿主 prepare 结果失败: %w", err)
 	}
+	if out.Generation != generation {
+		return HostPrepareResult{}, pluginerr.New(CodeGenerationUnknown, "宿主准备代次不匹配")
+	}
 	return out, nil
 }
 
 func (s *Supervisor) Activate(ctx context.Context, generation int64, retainPrevious bool) (HostActivateResult, error) {
-	cli, err := s.ensureClient(ctx)
+	cli, err := s.requireClient()
 	if err != nil {
 		return HostActivateResult{}, err
 	}
@@ -672,13 +688,14 @@ func (s *Supervisor) Activate(ctx context.Context, generation int64, retainPrevi
 		return HostActivateResult{}, fmt.Errorf("解析宿主 activate 结果失败: %w", err)
 	}
 	s.mu.Lock()
-	if s.client == cli && out.State == "active" && out.Generation == generation {
-		if !retainPrevious {
-			delete(s.published, out.Previous)
-		}
-		s.published[generation] = true
+	defer s.mu.Unlock()
+	if s.client != cli || cli.Closed() || out.State != "active" || out.Generation != generation {
+		return HostActivateResult{}, pluginerr.New(CodeRuntimeUnavailable, "宿主未确认激活目标代次")
 	}
-	s.mu.Unlock()
+	if !retainPrevious {
+		delete(s.published, out.Previous)
+	}
+	s.published[generation] = true
 	return out, nil
 }
 
@@ -696,7 +713,7 @@ func (s *Supervisor) InvokeReverse(
 	timeout time.Duration,
 	onCall func(context.Context, string, json.RawMessage) (any, error),
 ) (json.RawMessage, error) {
-	cli, err := s.ensureClient(ctx)
+	cli, err := s.requireClient()
 	if err != nil {
 		return nil, err
 	}
@@ -722,7 +739,7 @@ func (s *Supervisor) InvokeReverse(
 
 // InvokeRaw 在 Invoke 基础上同步返回宿主响应帧附带的二进制 payload。
 func (s *Supervisor) InvokeRaw(ctx context.Context, generation int64, contributionID string, value any, timeout time.Duration) (json.RawMessage, []byte, error) {
-	cli, err := s.ensureClient(ctx)
+	cli, err := s.requireClient()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -792,17 +809,6 @@ func (s *Supervisor) Ping(ctx context.Context) error {
 	}
 	_, err = cli.Call(ctx, "ping", map[string]any{}, nil)
 	return err
-}
-
-func (s *Supervisor) ensureClient(ctx context.Context) (*adapterplugins.Client, error) {
-	cli, err := s.requireClient()
-	if err == nil {
-		return cli, nil
-	}
-	if startErr := s.Start(ctx); startErr != nil {
-		return nil, startErr
-	}
-	return s.requireClient()
 }
 
 // publishedClient never launches a new host: a replacement cannot serve a lease

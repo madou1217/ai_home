@@ -46,9 +46,7 @@ func (s *Service) activeTranslationProviders() translation.PluginSnapshot {
 	if lease == nil {
 		return translation.PluginSnapshot{}
 	}
-	s.runtime.mu.Lock()
-	host := s.runtime.host
-	s.runtime.mu.Unlock()
+	host := lease.Snapshot.host
 	snapshot := translation.PluginSnapshot{Providers: map[string]translation.PluginProvider{}, Revision: fmt.Sprint(lease.Generation), Release: lease.Release}
 	for _, binding := range lease.Snapshot.TranslationBindings {
 		d, id, revision := binding.Descriptor, binding.ContributionID, binding.Revision

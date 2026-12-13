@@ -3,6 +3,9 @@ package pluginhost
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -20,20 +23,20 @@ type HybridHost struct {
 	node    HostClient
 	process *ProcessHost
 
-	mu                   sync.RWMutex
-	nodeStarted          bool
-	processContributions map[string]bool
-	// nodePreparedGeneration 是最近一次真正交给 node 宿主 prepare 的代次；
-	// 0 表示该代次没有 node 插件参与，Activate 不应调用 node。
-	nodePreparedGeneration int64
-	log                    func(string)
+	// Runtime.opMu serializes the lifecycle. Calls and status reads may race
+	// preparation and retirement; every prepared or draining JS generation owns
+	// a share of the supervisor until Dispose, not just the latest publication.
+	mu              sync.RWMutex
+	nodeGenerations map[int64]bool
+	cleanupPending  map[int64]bool
+	log             func(string)
 }
 
 func NewHybridHost(node HostClient, process *ProcessHost) *HybridHost {
 	if process == nil {
 		process = NewProcessHost(nil)
 	}
-	return &HybridHost{node: node, process: process, processContributions: map[string]bool{}}
+	return &HybridHost{node: node, process: process, nodeGenerations: make(map[int64]bool), cleanupPending: make(map[int64]bool)}
 }
 
 // SetLog 注入宿主日志出口（仅用于诊断；为空时不输出）。
@@ -52,19 +55,39 @@ func (host *HybridHost) Start(ctx context.Context) error {
 }
 
 func (host *HybridHost) Stop(ctx context.Context) error {
-	var first error
-	if host.node != nil && host.nodeRunning() {
-		if err := host.node.Stop(ctx); err != nil {
-			first = err
-		}
+	host.mu.Lock()
+	clear(host.nodeGenerations)
+	clear(host.cleanupPending)
+	host.mu.Unlock()
+	var err error
+	if host.node != nil && (host.node.Running() || host.node.PID() > 0) {
+		err = host.node.Stop(ctx)
 	}
-	if err := host.process.Stop(ctx); err != nil && first == nil {
-		first = err
-	}
-	return first
+	return errors.Join(err, host.process.Stop(ctx))
+}
+
+func (host *HybridHost) usesNode(generation int64) bool {
+	host.mu.RLock()
+	defer host.mu.RUnlock()
+	return host.nodeGenerations[generation]
 }
 
 func (host *HybridHost) Prepare(ctx context.Context, generation int64, plugins []PluginSpec) (HostPrepareResult, error) {
+	if generation <= 0 {
+		return HostPrepareResult{}, pluginerr.New(CodeGenerationInvalid, "插件代次无效")
+	}
+	if len(host.cleanupPending) > 0 {
+		// Only the publisher touches cleanupPending (Runtime.opMu). A transient
+		// failure never grants ownership of a live generation to the retry.
+		for gen := range host.cleanupPending {
+			if _, err := host.disposeNode(gen); err == nil {
+				delete(host.cleanupPending, gen)
+			}
+		}
+	}
+	if host.usesNode(generation) || host.process.hasGeneration(generation) || host.cleanupPending[generation] {
+		return HostPrepareResult{}, pluginerr.New("plugin_generation_duplicate", "插件代次已存在")
+	}
 	nodePlugins := make([]PluginSpec, 0, len(plugins))
 	processPlugins := make([]PluginSpec, 0)
 	for _, spec := range plugins {
@@ -75,130 +98,108 @@ func (host *HybridHost) Prepare(ctx context.Context, generation int64, plugins [
 		}
 	}
 	result := HostPrepareResult{Generation: generation, State: "prepared"}
-	processContributions := map[string]bool{}
-	var (
-		processResult HostPrepareResult
-		processErr    error
-		nodeResult    HostPrepareResult
-		nodeErr       error
-	)
-	runProcess := len(processPlugins) > 0
-	runNode := host.node != nil && len(nodePlugins) > 0
+	var processResult, nodeResult HostPrepareResult
+	var processErr, nodeErr error
+	runNode := len(nodePlugins) > 0
+	if runNode && host.node == nil {
+		return HostPrepareResult{}, pluginerr.New(CodeRuntimeUnavailable, "缺少 JS 插件宿主")
+	}
 	var prepWG sync.WaitGroup
-	if runProcess {
-		prepWG.Add(1)
-		go func() {
-			defer prepWG.Done()
-			processResult, processErr = host.process.Prepare(ctx, generation, processPlugins)
-		}()
+	if len(processPlugins) > 0 {
+		prepWG.Go(func() { processResult, processErr = host.process.Prepare(ctx, generation, processPlugins) })
 	}
 	if runNode {
-		prepWG.Add(1)
-		go func() {
-			defer prepWG.Done()
-			if !host.nodeRunning() {
-				if err := host.node.Start(ctx); err != nil {
-					nodeErr = err
+		prepWG.Go(func() {
+			if len(host.nodeGenerations) == 0 {
+				if nodeErr = host.node.Start(ctx); nodeErr != nil {
 					return
 				}
-				host.mu.Lock()
-				host.nodeStarted = true
-				host.mu.Unlock()
+			} else if !host.node.Running() {
+				// A fresh connection cannot own a predecessor's generations.
+				nodeErr = pluginerr.New(CodeRuntimeUnavailable, "JS 插件宿主已断开")
+				return
 			}
+			host.mu.Lock()
+			host.nodeGenerations[generation] = true
+			host.mu.Unlock()
 			nodeResult, nodeErr = host.node.Prepare(ctx, generation, nodePlugins)
-		}()
+		})
 	}
 	prepWG.Wait()
-	if processErr != nil {
-		_ = host.process.Stop(context.Background())
-		return HostPrepareResult{}, processErr
-	}
-	if nodeErr != nil {
-		_ = host.process.Stop(context.Background())
-		return HostPrepareResult{}, nodeErr
-	}
-	if runProcess {
-		result.Contributions = append(result.Contributions, processResult.Contributions...)
-		result.ProcessContributions = append(result.ProcessContributions, processResult.ProcessContributions...)
-		result.Diagnostics = append(result.Diagnostics, processResult.Diagnostics...)
-		for _, contributionID := range processResult.Contributions {
-			processContributions[contributionID] = true
+	if processErr != nil || nodeErr != nil || (runNode && nodeResult.State != "prepared") {
+		// The caller may already have cancelled. Reclaim just this candidate on
+		// both backends, preserving the original diagnostics and any live leases.
+		_, _ = host.Dispose(context.Background(), generation)
+		if processErr != nil {
+			return HostPrepareResult{}, processErr
 		}
+		return nodeResult, nodeErr
 	}
-	if runNode {
-		result.Contributions = append(result.Contributions, nodeResult.Contributions...)
-		result.Diagnostics = append(result.Diagnostics, nodeResult.Diagnostics...)
-		result.Errors = append(result.Errors, nodeResult.Errors...)
-		// 必须把 node 侧的拒绝透传上来。
-		//
-		// Node 在插件加载失败时返回 state="rejected" 且**不登记该代次**，
-		// 但这里若不采纳它的 State，调用方会以为准备成功、接着 activate
-		// 一个不存在的代次，最终只得到 plugin_generation_unknown——真正的原因
-		// （哪个插件、为什么加载失败）被完全掩盖。真机实测：一个旧格式插件
-		// 导致整台机器的插件宿主无法启动，日志里却只有这一行空泛错误。
-		if nodeResult.State != "prepared" {
-			result.State = nodeResult.State
-			host.mu.Lock()
-			host.nodePreparedGeneration = 0
-			host.mu.Unlock()
-			_ = host.process.Stop(context.Background())
-			return result, nil
-		}
-	}
-	host.mu.Lock()
-	host.processContributions = processContributions
-	// 记录本次 prepare 是否真的把这一代交给了 node 宿主。Activate 必须据此
-	// 决定要不要调 node：node 宿主进程可能仍在运行（之前跑过 node 插件），
-	// 但这一代只有 process 插件参与 prepare，node 侧没有该 generation 的
-	// candidate，盲目 activate 会得到 plugin_generation_unknown
-	// （真机实测：装载 2 个 process 插件时稳定复现）。
-	host.nodePreparedGeneration = 0
-	if host.node != nil && len(nodePlugins) > 0 {
-		host.nodePreparedGeneration = generation
-	}
-	host.mu.Unlock()
+	result.Contributions = append(processResult.Contributions, nodeResult.Contributions...)
+	result.ProcessContributions = processResult.ProcessContributions
+	result.Diagnostics = append(processResult.Diagnostics, nodeResult.Diagnostics...)
+	result.Errors = append(processResult.Errors, nodeResult.Errors...)
 	return result, nil
 }
 
 func (host *HybridHost) Activate(ctx context.Context, generation int64, retainPrevious bool) (HostActivateResult, error) {
-	host.mu.RLock()
-	nodePrepared := host.nodePreparedGeneration == generation
-	host.mu.RUnlock()
-	if host.node != nil && nodePrepared && host.nodeRunning() {
-		if _, err := host.node.Activate(ctx, generation, retainPrevious); err != nil {
-			return HostActivateResult{}, err
-		}
+	usesNode := host.usesNode(generation)
+	if !usesNode && !host.process.hasGeneration(generation) {
+		return HostActivateResult{}, pluginerr.New(CodeGenerationUnknown, "没有准备好的插件代次")
 	}
-	if _, err := host.process.Activate(ctx, generation, retainPrevious); err != nil {
+	if usesNode && !host.node.Running() {
+		return HostActivateResult{}, pluginerr.New(CodeRuntimeUnavailable, "JS 插件宿主已断开")
+	}
+	// Each process belongs to one generation. Only switch the shared JS host
+	// after all of the candidate's private processes have accepted activation.
+	if err := host.process.activatePlugins(ctx, generation, retainPrevious); err != nil {
 		return HostActivateResult{}, err
 	}
-	return HostActivateResult{Generation: generation, State: "active"}, nil
+	if usesNode {
+		reply, err := host.node.Activate(ctx, generation, true)
+		if err != nil {
+			return HostActivateResult{}, err
+		}
+		if reply.Generation != generation || reply.State != "active" || !host.node.Running() {
+			return HostActivateResult{}, pluginerr.New(CodeRuntimeUnavailable, "JS 插件激活未确认")
+		}
+	}
+	activated, err := host.process.publish(generation)
+	if err != nil {
+		return HostActivateResult{}, err
+	}
+	if !retainPrevious && activated.Previous != 0 && activated.Previous != generation {
+		_, _ = host.Dispose(ctx, activated.Previous)
+	}
+	return activated, nil
+}
+
+func (host *HybridHost) backend(generation int64, id string) (HostClient, error) {
+	if host.process.route(generation, id) != nil {
+		return host.process, nil
+	}
+	if host.usesNode(generation) {
+		return host.node, nil
+	}
+	// Never implicitly start Node for an unknown contribution, e.g. after the
+	// last JS plugin was disabled or a late call to a retired generation.
+	return nil, pluginerr.New("plugin_process_route_missing", "没有插件承载该能力："+id)
 }
 
 func (host *HybridHost) Invoke(ctx context.Context, generation int64, contributionID string, value any, timeout time.Duration) (json.RawMessage, error) {
-	host.mu.RLock()
-	isProcess := host.processContributions[contributionID]
-	host.mu.RUnlock()
-	if isProcess {
-		return host.process.Invoke(ctx, generation, contributionID, value, timeout)
+	backend, err := host.backend(generation, contributionID)
+	if err != nil {
+		return nil, err
 	}
-	if host.node == nil {
-		return nil, errProcessHostUnavailable
-	}
-	return host.node.Invoke(ctx, generation, contributionID, value, timeout)
+	return backend.Invoke(ctx, generation, contributionID, value, timeout)
 }
 
 func (host *HybridHost) InvokeReverse(ctx context.Context, generation int64, contributionID string, value any, timeout time.Duration, onCall func(context.Context, string, json.RawMessage) (any, error)) (json.RawMessage, error) {
-	host.mu.RLock()
-	isProcess := host.processContributions[contributionID]
-	host.mu.RUnlock()
-	if isProcess {
-		return host.process.InvokeReverse(ctx, generation, contributionID, value, timeout, onCall)
+	backend, err := host.backend(generation, contributionID)
+	if err != nil {
+		return nil, err
 	}
-	if host.node == nil {
-		return nil, errProcessHostUnavailable
-	}
-	reverse, ok := host.node.(HostReverseClient)
+	reverse, ok := backend.(HostReverseClient)
 	if !ok {
 		return nil, pluginerr.New("plugin_rpc_invalid", "当前宿主不支持反向调用")
 	}
@@ -206,16 +207,54 @@ func (host *HybridHost) InvokeReverse(ctx context.Context, generation int64, con
 }
 
 func (host *HybridHost) Dispose(ctx context.Context, generation int64) (HostDisposeResult, error) {
-	if host.node != nil && host.nodeRunning() {
-		_, _ = host.node.Dispose(ctx, generation)
+	if generation <= 0 {
+		return HostDisposeResult{}, pluginerr.New(CodeGenerationInvalid, "插件代次无效")
 	}
-	_, _ = host.process.Dispose(ctx, generation)
-	return HostDisposeResult{Generation: generation, State: "disposed"}, nil
+	result, err := host.process.Dispose(ctx, generation)
+	host.mu.Lock()
+	usesNode := host.nodeGenerations[generation]
+	delete(host.nodeGenerations, generation)
+	last := len(host.nodeGenerations) == 0
+	host.mu.Unlock()
+	if !usesNode {
+		return result, err
+	}
+	// Shutdown drains the remaining JS candidates, including any whose
+	// earlier disposal could not be acknowledged by a shared host.
+	if last {
+		clear(host.cleanupPending)
+		cleanup, cancel := context.WithTimeout(context.Background(), defaultShutdownTimeout)
+		defer cancel()
+		return result, errors.Join(err, host.node.Stop(cleanup))
+	}
+	disposed, nodeErr := host.disposeNode(generation)
+	if nodeErr != nil {
+		host.cleanupPending[generation] = true
+	}
+	return disposed, errors.Join(err, nodeErr)
+}
+
+func (host *HybridHost) disposeNode(generation int64) (HostDisposeResult, error) {
+	cleanup, cancel := context.WithTimeout(context.Background(), defaultShutdownTimeout)
+	defer cancel()
+	disposed, err := host.node.Dispose(cleanup, generation)
+	if err == nil && (disposed.Generation != generation || disposed.State != "disposed") {
+		err = pluginerr.New(CodeRuntimeUnavailable, "JS 插件回收未确认")
+	}
+	if err != nil {
+		host.mu.RLock()
+		log := host.log
+		host.mu.RUnlock()
+		if log != nil {
+			log(fmt.Sprintf("JS plugin generation %d cleanup pending: %s", generation, errorCodeOr(err, CodeRuntimeUnavailable)))
+		}
+	}
+	return disposed, err
 }
 
 func (host *HybridHost) Status(ctx context.Context) (HostStatusResult, error) {
 	result := HostStatusResult{Generations: []int64{}}
-	if host.node != nil && host.nodeRunning() {
+	if host.nodeRunning() {
 		nodeStatus, err := host.node.Status(ctx)
 		if err == nil {
 			result = nodeStatus
@@ -225,6 +264,7 @@ func (host *HybridHost) Status(ctx context.Context) (HostStatusResult, error) {
 	if err != nil {
 		return result, err
 	}
+	result.ActiveGeneration = processStatus.ActiveGeneration
 	seen := map[int64]bool{}
 	for _, generation := range result.Generations {
 		seen[generation] = true
@@ -234,11 +274,12 @@ func (host *HybridHost) Status(ctx context.Context) (HostStatusResult, error) {
 			result.Generations = append(result.Generations, generation)
 		}
 	}
+	slices.Sort(result.Generations)
 	return result, nil
 }
 
 func (host *HybridHost) Ping(ctx context.Context) error {
-	if host.node != nil && host.nodeRunning() {
+	if host.nodeRunning() {
 		if err := host.node.Ping(ctx); err != nil {
 			return err
 		}
@@ -247,28 +288,28 @@ func (host *HybridHost) Ping(ctx context.Context) error {
 }
 
 func (host *HybridHost) SocketPath() string {
-	if host.node == nil || !host.nodeRunning() {
+	if !host.nodeRunning() {
 		return ""
 	}
 	return host.node.SocketPath()
 }
 
 func (host *HybridHost) Token() string {
-	if host.node == nil || !host.nodeRunning() {
+	if !host.nodeRunning() {
 		return ""
 	}
 	return host.node.Token()
 }
 
 func (host *HybridHost) PID() int {
-	if host.node == nil || !host.nodeRunning() {
+	if !host.nodeRunning() {
 		return host.process.PID()
 	}
 	return host.node.PID()
 }
 
 func (host *HybridHost) Running() bool {
-	if host.node != nil && host.nodeRunning() {
+	if host.nodeRunning() {
 		return true
 	}
 	return host.process.Running()
@@ -277,7 +318,7 @@ func (host *HybridHost) Running() bool {
 func (host *HybridHost) nodeRunning() bool {
 	host.mu.RLock()
 	defer host.mu.RUnlock()
-	return host.nodeStarted
+	return len(host.nodeGenerations) != 0 && host.node.Running()
 }
 
 var _ HostClient = (*HybridHost)(nil)

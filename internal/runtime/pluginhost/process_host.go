@@ -4,12 +4,12 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,25 +26,31 @@ import (
 //
 // JavaScript 运行时插件由 Supervisor 承载；任意语言的 process 插件由本文件承载，二者由 HybridHost 路由。
 type ProcessHost struct {
-	onLog  func(string)
-	mu     sync.Mutex
-	procs  map[string]*processPlugin // instanceId -> active process
-	all    map[*processPlugin]struct{}
-	routes map[string]*processPlugin // contributionId -> process
+	onLog       func(string)
+	onExit      func(int64)
+	mu          sync.Mutex
+	generations map[int64]processGeneration
+	active      int64
+}
+
+// A candidate may use the same instance and contribution IDs as a serving
+// generation. Publish the whole route table together, never one plugin at a time.
+type processGeneration struct {
+	procs  []*processPlugin
+	routes map[string]*processPlugin
 }
 
 type processPlugin struct {
-	spec       PluginSpec
-	cmd        *exec.Cmd
-	stdin      io.WriteCloser
-	reader     *bufio.Reader
-	stderr     *tailBuffer
-	writeMu    sync.Mutex
-	stateMu    sync.Mutex
-	nextID     int64
-	pending    map[string]*processPending
-	generation int64
-	closed     bool
+	cmd      *exec.Cmd
+	stdin    io.WriteCloser
+	reader   *bufio.Reader
+	stderr   *tailBuffer
+	writeMu  sync.Mutex
+	stateMu  sync.Mutex
+	nextID   int64
+	pending  map[string]*processPending
+	stopOnce sync.Once
+	closed   bool
 }
 
 type processPending struct {
@@ -80,44 +86,38 @@ func (buffer *tailBuffer) String() string {
 }
 
 func NewProcessHost(onLog func(string)) *ProcessHost {
-	return &ProcessHost{
-		onLog:  onLog,
-		procs:  map[string]*processPlugin{},
-		all:    map[*processPlugin]struct{}{},
-		routes: map[string]*processPlugin{},
-	}
+	return &ProcessHost{onLog: onLog, generations: make(map[int64]processGeneration)}
 }
 
 func (host *ProcessHost) Start(context.Context) error { return nil }
 
 func (host *ProcessHost) Stop(ctx context.Context) error {
-	host.mu.Lock()
-	procs := make([]*processPlugin, 0, len(host.all))
-	for proc := range host.all {
-		procs = append(procs, proc)
-	}
-	host.procs = map[string]*processPlugin{}
-	host.all = map[*processPlugin]struct{}{}
-	host.routes = map[string]*processPlugin{}
-	host.mu.Unlock()
-	var stopWG sync.WaitGroup
+	_, err := host.Dispose(ctx, 0)
+	return err
+}
+
+func stopProcesses(procs []*processPlugin) {
+	var wg sync.WaitGroup
 	for _, proc := range procs {
-		stopWG.Add(1)
-		go func(p *processPlugin) {
-			defer stopWG.Done()
-			p.stop(ctx)
-		}(proc)
+		if proc != nil {
+			wg.Go(proc.stop)
+		}
 	}
-	stopWG.Wait()
-	return nil
+	wg.Wait()
 }
 
 func (host *ProcessHost) Prepare(ctx context.Context, generation int64, plugins []PluginSpec) (HostPrepareResult, error) {
+	if generation <= 0 {
+		return HostPrepareResult{}, pluginerr.New(CodeGenerationInvalid, "插件代次无效")
+	}
 	result := HostPrepareResult{Generation: generation, State: "prepared"}
 	specs := make([]PluginSpec, 0, len(plugins))
 	for _, spec := range plugins {
 		if strings.ToLower(strings.TrimSpace(spec.Runtime)) != "process" {
 			continue
+		}
+		if len(manifestContributions(spec.Manifest)) == 0 {
+			return HostPrepareResult{}, pluginerr.New("plugin_process_contributions_missing", "process 插件没有声明 contributes")
 		}
 		specs = append(specs, spec)
 	}
@@ -141,37 +141,27 @@ func (host *ProcessHost) Prepare(ctx context.Context, generation int64, plugins 
 	}
 	for _, err := range errs {
 		if err != nil {
-			for _, proc := range started {
-				if proc != nil {
-					proc.stop(context.Background())
-				}
-			}
-			_ = host.Stop(ctx)
+			stopProcesses(started)
 			return HostPrepareResult{}, err
 		}
 	}
+	routes := make(map[string]*processPlugin)
 	for i, spec := range specs {
 		contributions := manifestContributions(spec.Manifest)
-		if len(contributions) == 0 {
-			for _, proc := range started {
-				if proc != nil {
-					proc.stop(context.Background())
-				}
-			}
-			_ = host.Stop(ctx)
-			return HostPrepareResult{}, pluginerr.New("plugin_process_contributions_missing", "process 插件没有声明 contributes")
+		for _, id := range contributions {
+			routes[id] = started[i]
 		}
-		proc := started[i]
-		host.mu.Lock()
-		for _, contributionID := range contributions {
-			host.routes[contributionID] = proc
-		}
-		host.procs[spec.InstanceID] = proc
-		host.all[proc] = struct{}{}
-		host.mu.Unlock()
 		result.Contributions = append(result.Contributions, contributions...)
-		result.ProcessContributions = append(result.ProcessContributions, contributions...)
 	}
+	result.ProcessContributions = slices.Clone(result.Contributions)
+	host.mu.Lock()
+	if _, exists := host.generations[generation]; exists {
+		host.mu.Unlock()
+		stopProcesses(started)
+		return HostPrepareResult{}, pluginerr.New("plugin_generation_duplicate", "插件代次已存在")
+	}
+	host.generations[generation] = processGeneration{procs: started, routes: routes}
+	host.mu.Unlock()
 	return result, nil
 }
 
@@ -194,18 +184,26 @@ func (host *ProcessHost) startPlugin(ctx context.Context, generation int64, spec
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		_ = stdin.Close()
 		return nil, err
 	}
 	proc := &processPlugin{
-		spec: spec, cmd: cmd, stdin: stdin, reader: bufio.NewReader(stdout),
-		stderr: &tailBuffer{limit: 8192}, generation: generation,
+		cmd: cmd, stdin: stdin, reader: bufio.NewReader(stdout),
+		stderr:  &tailBuffer{limit: 8192},
 		pending: map[string]*processPending{},
 	}
 	cmd.Stderr = proc.stderr
+	cmd.WaitDelay = time.Second
 	if err := cmd.Start(); err != nil {
 		return nil, pluginerr.New("plugin_process_start_failed", "process 插件启动失败："+err.Error())
 	}
-	go proc.readLoop()
+	go func() {
+		if proc.readLoop() && host.onExit != nil {
+			// The generation is unique, including across failed preparations. Never
+			// wait for the publisher from inside stopOnce or with a process lock.
+			host.onExit(generation)
+		}
+	}()
 	prepareCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	response, err := proc.call(prepareCtx, "prepare", map[string]any{
@@ -213,100 +211,135 @@ func (host *ProcessHost) startPlugin(ctx context.Context, generation int64, spec
 		"plugins":    []PluginSpec{spec},
 	})
 	if err != nil {
-		proc.stop(context.Background())
+		proc.stop()
 		return nil, err
 	}
-	var payload struct {
-		State string `json:"state"`
+	if !processAccepted(response, "prepared") {
+		proc.stop()
+		return nil, pluginerr.New(CodeCandidateRejected, "process 插件拒绝准备："+spec.InstanceID)
 	}
-	_ = json.Unmarshal(response, &payload)
 	host.log("process plugin ready: " + spec.InstanceID)
 	return proc, nil
 }
 
-func (host *ProcessHost) Activate(ctx context.Context, generation int64, retainPrevious bool) (HostActivateResult, error) {
-	host.mu.Lock()
-	procs := make([]*processPlugin, 0, len(host.procs))
-	for _, proc := range host.procs {
-		procs = append(procs, proc)
+// Older process plugins acknowledge lifecycle requests with {ok:true}.
+func processAccepted(raw json.RawMessage, state string) bool {
+	var reply struct {
+		State string `json:"state"`
+		OK    *bool  `json:"ok"`
 	}
+	if json.Unmarshal(raw, &reply) != nil || (reply.OK != nil && !*reply.OK) {
+		return false
+	}
+	return reply.State == state || (reply.State == "" && reply.OK != nil)
+}
+
+func (host *ProcessHost) hasGeneration(generation int64) bool {
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	_, ok := host.generations[generation]
+	return ok
+}
+
+func (host *ProcessHost) activatePlugins(ctx context.Context, generation int64, retainPrevious bool) error {
+	host.mu.Lock()
+	procs := host.generations[generation].procs
 	host.mu.Unlock()
 	for _, proc := range procs {
-		_, _ = proc.call(ctx, "activate", map[string]any{"generation": generation, "retainPrevious": retainPrevious})
+		raw, err := proc.call(ctx, "activate", map[string]any{"generation": generation, "retainPrevious": retainPrevious})
+		if err != nil {
+			return err
+		}
+		if !processAccepted(raw, "active") {
+			return pluginerr.New(CodeCandidateRejected, "process 插件拒绝激活")
+		}
 	}
-	return HostActivateResult{Generation: generation, State: "active"}, nil
+	return nil
+}
+
+func (host *ProcessHost) publish(generation int64) (HostActivateResult, error) {
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	// The first child can close its pipe while a later child (or the shared
+	// JS host) is still activating. Do not retire a healthy predecessor for it.
+	for _, proc := range host.generations[generation].procs {
+		if !proc.alive() {
+			return HostActivateResult{}, pluginerr.New(CodeHostExited, "process 插件在激活期间退出")
+		}
+	}
+	previous := host.active
+	host.active = generation
+	return HostActivateResult{Generation: generation, State: "active", Previous: previous}, nil
+}
+
+func (host *ProcessHost) Activate(ctx context.Context, generation int64, retainPrevious bool) (HostActivateResult, error) {
+	if !host.hasGeneration(generation) {
+		return HostActivateResult{}, pluginerr.New(CodeGenerationUnknown, "没有准备好的插件代次")
+	}
+	if err := host.activatePlugins(ctx, generation, retainPrevious); err != nil {
+		return HostActivateResult{}, err
+	}
+	activated, err := host.publish(generation)
+	if err != nil {
+		return HostActivateResult{}, err
+	}
+	if !retainPrevious && activated.Previous > 0 && activated.Previous != generation {
+		_, _ = host.Dispose(ctx, activated.Previous)
+	}
+	return activated, nil
+}
+
+func (host *ProcessHost) route(generation int64, contributionID string) *processPlugin {
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	return host.generations[generation].routes[contributionID]
 }
 
 func (host *ProcessHost) Invoke(ctx context.Context, generation int64, contributionID string, value any, timeout time.Duration) (json.RawMessage, error) {
-	host.mu.Lock()
-	proc := host.routes[contributionID]
-	host.mu.Unlock()
-	if proc == nil {
-		return nil, pluginerr.New("plugin_process_route_missing", "没有 process 插件承载该能力："+contributionID)
-	}
-	callCtx := ctx
-	var cancel context.CancelFunc
-	if timeout > 0 {
-		callCtx, cancel = context.WithTimeout(ctx, timeout)
-		defer cancel()
-	}
-	return proc.call(callCtx, "invoke", map[string]any{
-		"generation": generation, "contributionId": contributionID, "value": value,
-	})
+	return host.InvokeReverse(ctx, generation, contributionID, value, timeout, nil)
 }
 
 func (host *ProcessHost) InvokeReverse(ctx context.Context, generation int64, contributionID string, value any, timeout time.Duration, onCall func(context.Context, string, json.RawMessage) (any, error)) (json.RawMessage, error) {
-	host.mu.Lock()
-	proc := host.routes[contributionID]
-	host.mu.Unlock()
+	proc := host.route(generation, contributionID)
 	if proc == nil {
 		return nil, pluginerr.New("plugin_process_route_missing", "没有 process 插件承载该能力："+contributionID)
 	}
 	return proc.InvokeReverse(ctx, generation, contributionID, value, timeout, onCall)
 }
 
-func (host *ProcessHost) Dispose(ctx context.Context, generation int64) (HostDisposeResult, error) {
+func (host *ProcessHost) Dispose(_ context.Context, generation int64) (HostDisposeResult, error) {
 	host.mu.Lock()
-	stopped := make([]*processPlugin, 0)
-	for proc := range host.all {
-		if generation > 0 && proc.generation != generation {
-			continue
+	var stopped []*processPlugin
+	for gen, group := range host.generations {
+		if generation == 0 || gen == generation {
+			delete(host.generations, gen)
+			stopped = append(stopped, group.procs...)
 		}
-		delete(host.all, proc)
-		for instanceID, active := range host.procs {
-			if active == proc {
-				delete(host.procs, instanceID)
-			}
-		}
-		for contributionID, routed := range host.routes {
-			if routed == proc {
-				delete(host.routes, contributionID)
-			}
-		}
-		stopped = append(stopped, proc)
+	}
+	if generation == 0 || host.active == generation {
+		host.active = 0
 	}
 	host.mu.Unlock()
-	for _, proc := range stopped {
-		proc.stop(ctx)
-	}
+	stopProcesses(stopped)
 	return HostDisposeResult{Generation: generation, State: "disposed"}, nil
 }
 
 func (host *ProcessHost) Status(context.Context) (HostStatusResult, error) {
 	host.mu.Lock()
 	defer host.mu.Unlock()
-	result := HostStatusResult{Generations: []int64{}}
-	for proc := range host.all {
-		result.Generations = append(result.Generations, proc.generation)
+	result := HostStatusResult{Generations: []int64{}, ActiveGeneration: host.active}
+	for generation := range host.generations {
+		result.Generations = append(result.Generations, generation)
 	}
+	slices.Sort(result.Generations)
 	return result, nil
 }
 
 func (host *ProcessHost) Ping(ctx context.Context) error {
 	host.mu.Lock()
-	procs := make([]*processPlugin, 0, len(host.procs))
-	for _, proc := range host.procs {
-		procs = append(procs, proc)
+	var procs []*processPlugin
+	for _, group := range host.generations {
+		procs = append(procs, group.procs...)
 	}
 	host.mu.Unlock()
 	for _, proc := range procs {
@@ -322,17 +355,34 @@ func (host *ProcessHost) Token() string      { return "" }
 func (host *ProcessHost) PID() int {
 	host.mu.Lock()
 	defer host.mu.Unlock()
-	for _, proc := range host.procs {
-		if proc.cmd != nil && proc.cmd.Process != nil {
+	if pid := host.generations[host.active].livePID(); pid != 0 {
+		return pid
+	}
+	for _, group := range host.generations {
+		if pid := group.livePID(); pid != 0 {
+			return pid
+		}
+	}
+	return 0
+}
+
+func (group processGeneration) livePID() int {
+	for _, proc := range group.procs {
+		if proc.alive() {
 			return proc.cmd.Process.Pid
 		}
 	}
 	return 0
 }
+
+func (proc *processPlugin) alive() bool {
+	proc.stateMu.Lock()
+	defer proc.stateMu.Unlock()
+	return !proc.closed
+}
+
 func (host *ProcessHost) Running() bool {
-	host.mu.Lock()
-	defer host.mu.Unlock()
-	return len(host.procs) > 0
+	return host.PID() != 0
 }
 
 func (host *ProcessHost) log(message string) {
@@ -382,8 +432,9 @@ func (proc *processPlugin) callWith(ctx context.Context, method string, params a
 	}
 }
 
-// readLoop 读取插件的响应行，并把带 parent 的 call 帧分发给对应 invoke 的反向回调。
-func (proc *processPlugin) readLoop() {
+// readLoop returns true on spontaneous EOF, false on explicit disposal.
+func (proc *processPlugin) readLoop() bool {
+	defer proc.stop()
 	for {
 		line, err := proc.reader.ReadBytes('\n')
 		if len(line) > 0 {
@@ -391,6 +442,7 @@ func (proc *processPlugin) readLoop() {
 		}
 		if err != nil {
 			proc.stateMu.Lock()
+			unexpected := !proc.closed
 			proc.closed = true
 			pending := make([]*processPending, 0, len(proc.pending))
 			for _, item := range proc.pending {
@@ -398,9 +450,12 @@ func (proc *processPlugin) readLoop() {
 			}
 			proc.stateMu.Unlock()
 			for _, item := range pending {
-				item.replies <- processReply{err: pluginerr.New("plugin_rpc_closed", "process 插件已退出")}
+				select {
+				case item.replies <- processReply{err: pluginerr.New("plugin_rpc_closed", "process 插件已退出")}:
+				default: // The final response was already delivered before EOF.
+				}
 			}
-			return
+			return unexpected
 		}
 	}
 }
@@ -483,19 +538,17 @@ func (proc *processPlugin) InvokeReverse(ctx context.Context, generation int64, 
 	}, onCall)
 }
 
-func (proc *processPlugin) stop(ctx context.Context) {
-	proc.stateMu.Lock()
-	if proc.closed {
+// EOF and explicit disposal can race. Neither a closed transport nor a failed
+// handshake relieves us of reaping the child and the cmd's stderr pipe.
+func (proc *processPlugin) stop() {
+	proc.stopOnce.Do(func() {
+		proc.stateMu.Lock()
+		proc.closed = true
 		proc.stateMu.Unlock()
-		return
-	}
-	proc.closed = true
-	_ = proc.stdin.Close()
-	proc.stateMu.Unlock()
-	if proc.cmd != nil && proc.cmd.Process != nil {
+		_ = proc.stdin.Close()
 		_ = proc.cmd.Process.Kill()
-		_, _ = proc.cmd.Process.Wait()
-	}
+		_ = proc.cmd.Wait()
+	})
 }
 
 func processEnvironment(extra []string) []string {
@@ -533,6 +586,3 @@ func manifestContributions(manifest map[string]any) []string {
 }
 
 var _ HostClient = (*ProcessHost)(nil)
-
-// errProcessHostUnavailable 保留给组合根判断；当前实现总是可用。
-var errProcessHostUnavailable = errors.New("process plugin host unavailable")

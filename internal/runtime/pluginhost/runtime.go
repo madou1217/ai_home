@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -21,6 +20,7 @@ const (
 	defaultRecycleAfterGenerations = 32
 	defaultRetireTimeout           = 10 * time.Minute
 	defaultTicketTTL               = 30 * time.Second
+	recoveryStabilityWindow        = 30 * time.Second
 	maxExpiredTickets              = 16
 	maxFailureRecords              = 20
 )
@@ -67,6 +67,7 @@ type RuntimeTicket struct {
 
 // GenerationSnapshot 保存单个存活代次的不可变贡献投影与已收集目录元数据。
 type GenerationSnapshot struct {
+	host            HostClient // pinned together with this generation, including across recycling
 	ArtifactDigests map[string]bool
 	Generation      int64
 	Projection      appplugins.Projection
@@ -159,6 +160,7 @@ type Runtime struct {
 	lastError           *FailureRecord
 	recentFailures      []FailureRecord
 	consecutiveFailures int
+	lastRecovery        time.Time
 	forcedRetirements   int
 	pending             *pendingCandidate
 	expiredTickets      []string
@@ -166,7 +168,6 @@ type Runtime struct {
 	leases              map[int64]int
 	retiring            map[int64]*time.Timer
 	restartTimer        *time.Timer
-	stoppingHost        bool
 	stopped             bool
 
 	statsMu     sync.Mutex
@@ -272,6 +273,7 @@ func (r *Runtime) Stop(ctx context.Context) error {
 		r.restartTimer.Stop()
 		r.restartTimer = nil
 	}
+	hosts := r.ownedHostsLocked()
 	if r.pending != nil {
 		if r.pending.timer != nil {
 			r.pending.timer.Stop()
@@ -288,17 +290,14 @@ func (r *Runtime) Stop(ctx context.Context) error {
 	r.liveSnapshots = make(map[int64]GenerationSnapshot)
 	r.leases = make(map[int64]int)
 	r.generationsOnHost = 0
-	host := r.host
 	r.host = nil
-	r.stoppingHost = true
 	r.mu.Unlock()
 
-	if host != nil {
+	for _, host := range hosts {
 		_ = host.Stop(ctx)
 	}
 
 	r.mu.Lock()
-	r.stoppingHost = false
 	r.state = StateStopped
 	r.mu.Unlock()
 	r.opMu.Unlock()
@@ -365,15 +364,7 @@ func (r *Runtime) prepareLocked(ctx context.Context, plugins []PluginSpec) (Runt
 		return RuntimeTicket{}, newCandidateRejectedError(formatDiagnosticsSummary(plan.Diagnostics), plan.Diagnostics)
 	}
 
-	// 若当前宿主已达到代次回收阈值且没有任何在途租约，先停掉旧宿主再由新宿主加载候选代次。
-	r.mu.Lock()
-	needRecycle := r.host != nil && r.generationsOnHost >= r.recycleAfterGenerations && r.totalLeasesLocked() == 0
-	r.mu.Unlock()
-	if needRecycle {
-		r.stopHostLocked(ctx)
-	}
-
-	host, err := r.ensureSupervisorLocked(ctx)
+	host, err := r.candidateHostLocked(ctx)
 	if err != nil {
 		r.markDegradedIfInactive(errorCodeOr(err, CodeRuntimeUnavailable), err.Error())
 		return RuntimeTicket{}, pluginerr.New(CodeRuntimeUnavailable, err.Error())
@@ -385,8 +376,18 @@ func (r *Runtime) prepareLocked(ctx context.Context, plugins []PluginSpec) (Runt
 	}
 	r.generation++
 	candidateGen := r.generation
-	r.generationsOnHost++
+	if host == r.host {
+		r.generationsOnHost++
+	}
 	r.mu.Unlock()
+	// The new host is private until activation. Failure, cancellation or a
+	// discarded ticket must not disturb the serving host, even at the recycle limit.
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			r.dropCandidateLocked(host, candidateGen)
+		}
+	}()
 
 	prepared, err := host.Prepare(ctx, candidateGen, plugins)
 	if err != nil {
@@ -408,7 +409,6 @@ func (r *Runtime) prepareLocked(ctx context.Context, plugins []PluginSpec) (Runt
 	draft := buildProjectionSnapshot(candidateGen, plugins)
 	aliases, err := CollectCatalogAliases(ctx, draft, host.Invoke)
 	if err != nil {
-		_, _ = host.Dispose(context.Background(), candidateGen)
 		var diags []PrepareDiagnostic
 		if coded, ok := pluginerr.From(err); ok {
 			for _, d := range coded.Diagnostics {
@@ -428,7 +428,6 @@ func (r *Runtime) prepareLocked(ctx context.Context, plugins []PluginSpec) (Runt
 
 	descResult, err := CollectProviderDescriptors(ctx, draft, host.Invoke, r.options.ResolveHandler)
 	if err != nil {
-		_, _ = host.Dispose(context.Background(), candidateGen)
 		diag := PrepareDiagnostic{Code: firstNonEmpty(errorCode(err), CodeDescriptorCollectFailed), Detail: err.Error()}
 		r.mu.Lock()
 		r.diagnostics = []PrepareDiagnostic{diag}
@@ -442,7 +441,6 @@ func (r *Runtime) prepareLocked(ctx context.Context, plugins []PluginSpec) (Runt
 	translationOwners := translationPluginOwners(plugins)
 	translationBindings, err := collectTranslationBindings(ctx, draft, translationOwners, host.Invoke)
 	if err != nil {
-		_, _ = host.Dispose(context.Background(), candidateGen)
 		diag := PrepareDiagnostic{Code: "translation_descriptor_invalid", Detail: err.Error()}
 		r.mu.Lock()
 		r.diagnostics = []PrepareDiagnostic{diag}
@@ -454,7 +452,6 @@ func (r *Runtime) prepareLocked(ctx context.Context, plugins []PluginSpec) (Runt
 	}
 	scheduledTaskBindings, err := collectScheduledTaskBindings(ctx, draft, plugins, host.Invoke)
 	if err != nil {
-		_, _ = host.Dispose(context.Background(), candidateGen)
 		diag := PrepareDiagnostic{Code: "scheduled_task_descriptor_invalid", Detail: err.Error()}
 		r.mu.Lock()
 		r.diagnostics = []PrepareDiagnostic{diag}
@@ -466,7 +463,6 @@ func (r *Runtime) prepareLocked(ctx context.Context, plugins []PluginSpec) (Runt
 	}
 	accountActivityBindings, err := collectAccountActivityBindings(ctx, draft, plugins, host.Invoke)
 	if err != nil {
-		_, _ = host.Dispose(context.Background(), candidateGen)
 		diag := PrepareDiagnostic{Code: "account_activity_descriptor_invalid", Detail: err.Error()}
 		r.mu.Lock()
 		r.diagnostics = []PrepareDiagnostic{diag}
@@ -481,6 +477,7 @@ func (r *Runtime) prepareLocked(ctx context.Context, plugins []PluginSpec) (Runt
 		processContributions[contributionID] = true
 	}
 	snap := GenerationSnapshot{
+		host:                    host,
 		ArtifactDigests:         generationArtifactDigests(plugins),
 		Generation:              candidateGen,
 		Projection:              draft,
@@ -507,6 +504,7 @@ func (r *Runtime) prepareLocked(ctx context.Context, plugins []PluginSpec) (Runt
 		host:          host,
 	}
 	r.armPendingTicket(p)
+	handedOff = true
 	return RuntimeTicket{
 		Ticket:        ticketID,
 		Generation:    candidateGen,
@@ -535,21 +533,17 @@ func (r *Runtime) activateLocked(ctx context.Context, ticketID string) (RuntimeS
 		r.mu.Lock()
 		prevGen := r.activeSnapshot.Generation
 		r.activeSnapshot = GenerationSnapshot{}
-		delete(r.liveSnapshots, 0)
 		r.diagnostics = nil
 		r.consecutiveFailures = 0
+		r.lastRecovery = time.Time{}
 		r.state = StateIdle
-		hasPrevLeases := prevGen > 0 && r.leases[prevGen] > 0
 		r.mu.Unlock()
-
+		// Other generations can still have active leases even when the most
+		// recent one has none. Each one must retire independently.
 		if prevGen > 0 {
-			if hasPrevLeases {
-				r.retireLocked(ctx, prevGen)
-			} else {
-				r.stopHostLocked(ctx)
-			}
+			r.retireLocked(ctx, prevGen)
 		} else {
-			r.stopHostLocked(ctx)
+			r.stopIfIdleLocked(ctx)
 		}
 		r.syncRegistry()
 		if r.options.OnProviderDescriptors != nil {
@@ -560,18 +554,17 @@ func (r *Runtime) activateLocked(ctx context.Context, ticketID string) (RuntimeS
 	}
 
 	host := ticket.host
-	if host == nil {
-		r.mu.Lock()
-		host = r.host
-		r.mu.Unlock()
-	}
 	if host == nil || !host.Running() {
+		r.dropCandidateLocked(host, ticket.generation)
 		r.markDegradedIfInactive(CodeRuntimeUnavailable, "插件宿主不可用")
 		return RuntimeStatus{}, pluginerr.New(CodeRuntimeUnavailable, "插件宿主不可用")
 	}
-
-	if _, err := host.Activate(ctx, ticket.generation, true); err != nil {
-		_, _ = host.Dispose(context.Background(), ticket.generation)
+	activated, err := host.Activate(ctx, ticket.generation, true)
+	if err == nil && (activated.Generation != ticket.generation || activated.State != "active") {
+		err = pluginerr.New(CodeRuntimeUnavailable, "插件宿主未确认目标代次")
+	}
+	if err != nil {
+		r.dropCandidateLocked(host, ticket.generation)
 		code := firstNonEmpty(errorCode(err), CodeRuntimeUnavailable)
 		r.recordFailure(code, err.Error(), "activate", nil)
 		r.markDegradedIfInactive(code, err.Error())
@@ -580,11 +573,16 @@ func (r *Runtime) activateLocked(ctx context.Context, ticketID string) (RuntimeS
 
 	r.mu.Lock()
 	prevGen := r.activeSnapshot.Generation
+	if host != r.host {
+		r.host = host
+		r.generationsOnHost = 1
+	}
 	r.activeSnapshot = ticket.snapshot
 	r.liveSnapshots[ticket.generation] = ticket.snapshot
 	r.diagnostics = nil
 	r.lastError = nil
 	r.consecutiveFailures = 0
+	r.lastRecovery = time.Time{}
 	r.state = StateActive
 	r.mu.Unlock()
 
@@ -615,8 +613,8 @@ func (r *Runtime) discardLocked(ctx context.Context, ticketID string) error {
 	if err != nil {
 		return err
 	}
-	if !ticket.empty && ticket.host != nil && ticket.host.Running() {
-		_, _ = ticket.host.Dispose(ctx, ticket.generation)
+	if !ticket.empty {
+		r.dropCandidateLocked(ticket.host, ticket.generation)
 	}
 	return nil
 }
@@ -628,7 +626,10 @@ func (r *Runtime) Publish(ctx context.Context, plugins []PluginSpec, commit func
 	}
 	r.opMu.Lock()
 	defer r.opMu.Unlock()
+	return r.publishLocked(ctx, plugins, commit)
+}
 
+func (r *Runtime) publishLocked(ctx context.Context, plugins []PluginSpec, commit func(context.Context) (int64, error)) (RuntimeStatus, error) {
 	prepared, err := r.prepareLocked(ctx, plugins)
 	if err != nil {
 		return RuntimeStatus{}, err
@@ -801,14 +802,12 @@ func (r *Runtime) InvokeEmbeddedReverse(ctx context.Context, generation int64, c
 		return nil, pluginerr.New(CodeRuntimeUnavailable, "目标代次未就绪或已卸载")
 	}
 	defer lease.Release()
-	r.mu.Lock()
-	host := r.host
-	r.mu.Unlock()
+	host := lease.Snapshot.host
 	reverse, ok := host.(HostReverseClient)
 	if !ok {
 		return nil, pluginerr.New(CodeRuntimeUnavailable, "当前宿主不支持反向调用")
 	}
-	return reverse.InvokeReverse(ctx, generation, contributionID, value, timeout, onCall)
+	return reverse.InvokeReverse(ctx, lease.Generation, contributionID, value, timeout, onCall)
 }
 
 // InvokeWithPayload 与 Invoke 相同，但保留宿主附带的二进制 payload。
@@ -823,10 +822,7 @@ func (r *Runtime) InvokeWithPayload(ctx context.Context, generation int64, contr
 		return nil, nil, pluginerr.New(CodeRuntimeUnavailable, "目标代次未就绪或已卸载")
 	}
 	defer lease.Release()
-
-	r.mu.Lock()
-	host := r.host
-	r.mu.Unlock()
+	host := lease.Snapshot.host
 	if host == nil || !host.Running() {
 		return nil, nil, pluginerr.New(CodeRuntimeUnavailable, "插件宿主未运行")
 	}
@@ -851,7 +847,7 @@ func (r *Runtime) acquireForGeneration(generation int64) *Lease {
 		return nil
 	}
 	snap, ok := r.liveSnapshots[gen]
-	if !ok {
+	if !ok || (gen != r.activeSnapshot.Generation && r.leases[gen] == 0) {
 		return nil
 	}
 	r.leases[gen]++
@@ -897,7 +893,7 @@ func (r *Runtime) Status(ctx context.Context) RuntimeStatus {
 	r.mu.Unlock()
 
 	if host != nil && host.Running() && ctx != nil {
-		statusCtx, cancel := context.WithTimeout(ctx, time.Second)
+		statusCtx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
 		hostStatus, err := host.Status(statusCtx)
 		cancel()
 		if err == nil {
@@ -905,117 +901,6 @@ func (r *Runtime) Status(ctx context.Context) RuntimeStatus {
 		}
 	}
 	return out
-}
-
-func (r *Runtime) ensureSupervisorLocked(ctx context.Context) (HostClient, error) {
-	r.mu.Lock()
-	existing := r.host
-	r.mu.Unlock()
-	if existing != nil {
-		if !existing.Running() {
-			if err := existing.Start(ctx); err != nil {
-				return nil, err
-			}
-		}
-		return existing, nil
-	}
-
-	r.mu.Lock()
-	r.hostSeq++
-	seq := r.hostSeq
-	r.mu.Unlock()
-
-	var client HostClient
-	var err error
-	if r.options.SupervisorFactory != nil {
-		client, err = r.options.SupervisorFactory(seq)
-	} else {
-		socketPath := r.options.SocketPath
-		// 第 2 个及以后的宿主必须用不同的 IPC 地址。
-		//
-		// POSIX 上是 unix socket：旧进程还持有时新进程 bind 会失败，所以必须换名。
-		// Windows 上是 named pipe，而 **多个进程可以监听同一个 pipe 名**，连接会被
-		// 轮询分给其中一个。宿主重启（崩溃恢复、代次回收）后如果沿用同名 pipe，
-		// prepare 与 activate 可能落到不同进程——后者没有前者的 candidates，
-		// 于是报 plugin_generation_unknown（真机实测就是这个症状）。
-		// 因此 Windows 同样要加序号后缀，确保一次运行只有一个宿主持有该地址。
-		if seq > 1 && (socketPath != "" || r.options.AIHomeDir != "") {
-			defaultSock := socketPath
-			if defaultSock == "" {
-				defaultSock = ResolvePluginSocket(r.options.AIHomeDir, runtime.GOOS)
-			}
-			if runtime.GOOS == "windows" {
-				socketPath = defaultSock + fmt.Sprintf("-r%d", seq)
-			} else {
-				socketPath = strings.TrimSuffix(defaultSock, ".sock") + fmt.Sprintf("-r%d.sock", seq)
-			}
-		}
-		nodeHost, nodeErr := NewSupervisor(SupervisorOptions{
-			AIHomeDir:   r.options.AIHomeDir,
-			RepoRoot:    r.options.RepoRoot,
-			SocketPath:  socketPath,
-			HostVersion: r.options.HostVersion,
-			NodePath:    r.options.NodePath,
-			NodeArgs:    r.options.NodeArgs,
-			EntryPath:   r.options.EntryPath,
-			HooksPath:   r.options.HooksPath,
-			OnLog:       r.options.OnLog,
-			OnExit:      func(evt ExitEvent) { r.handleUnexpectedExit(client, evt) },
-		})
-		if nodeErr != nil {
-			return nil, nodeErr
-		}
-		// Node 后端继续承载 JS 插件并提供数据面 socket；process 后端承载任意语言插件。
-		hybrid := NewHybridHost(nodeHost, NewProcessHost(r.options.OnLog))
-		hybrid.SetLog(r.options.OnLog)
-		client = hybrid
-	}
-	if err != nil {
-		return nil, err
-	}
-	if err := client.Start(ctx); err != nil {
-		_ = client.Stop(context.Background())
-		return nil, err
-	}
-
-	r.mu.Lock()
-	if r.stopped {
-		r.mu.Unlock()
-		_ = client.Stop(context.Background())
-		return nil, pluginerr.New(CodeRuntimeUnavailable, "插件运行时已停止")
-	}
-	r.host = client
-	r.generationsOnHost = 0
-	r.mu.Unlock()
-	return client, nil
-}
-
-func (r *Runtime) stopHostLocked(ctx context.Context) {
-	r.mu.Lock()
-	host := r.host
-	r.host = nil
-	r.stoppingHost = true
-	r.generationsOnHost = 0
-	for gen, timer := range r.retiring {
-		if timer != nil {
-			timer.Stop()
-		}
-		delete(r.retiring, gen)
-	}
-	r.liveSnapshots = make(map[int64]GenerationSnapshot)
-	r.leases = make(map[int64]int)
-	if r.activeSnapshot.Generation > 0 {
-		r.liveSnapshots[r.activeSnapshot.Generation] = r.activeSnapshot
-	}
-	r.mu.Unlock()
-
-	if host != nil {
-		_ = host.Stop(ctx)
-	}
-
-	r.mu.Lock()
-	r.stoppingHost = false
-	r.mu.Unlock()
 }
 
 func (r *Runtime) retireLocked(ctx context.Context, prevGen int64) {
@@ -1061,66 +946,16 @@ func (r *Runtime) disposeGenerationLocked(ctx context.Context, gen int64) {
 		delete(r.retiring, gen)
 	}
 	delete(r.leases, gen)
-	_, removed := r.liveSnapshots[gen]
+	snap, removed := r.liveSnapshots[gen]
 	delete(r.liveSnapshots, gen)
-	host := r.host
-	shouldStopHost := r.activeSnapshot.Generation == 0 && r.totalLeasesLocked() == 0 && r.pending == nil
 	r.mu.Unlock()
-
-	if host != nil && host.Running() {
-		_, _ = host.Dispose(ctx, gen)
-	}
-	if removed {
-		r.syncRegistry()
-		r.notifyChange()
-	}
-	if shouldStopHost {
-		r.stopHostLocked(ctx)
-		r.syncRegistry()
-	}
-}
-
-func (r *Runtime) handleUnexpectedExit(exitedHost HostClient, evt ExitEvent) {
-	r.mu.Lock()
-	if r.stopped || r.stoppingHost || r.host != exitedHost {
-		r.mu.Unlock()
+	if !removed {
 		return
 	}
-	r.host = nil
-	r.generationsOnHost = 0
-	activeWasPresent := r.activeSnapshot.Generation > 0 || r.desiredCount > 0
-	r.activeSnapshot = GenerationSnapshot{}
-	r.liveSnapshots = make(map[int64]GenerationSnapshot)
-	r.leases = make(map[int64]int)
-	for gen, timer := range r.retiring {
-		if timer != nil {
-			timer.Stop()
-		}
-		delete(r.retiring, gen)
-	}
-	if r.pending != nil && r.pending.host == exitedHost {
-		if r.pending.timer != nil {
-			r.pending.timer.Stop()
-		}
-		r.pending = nil
-	}
-	if activeWasPresent {
-		r.state = StateDegraded
-	} else {
-		r.state = StateIdle
-	}
-	r.mu.Unlock()
-
-	r.recordFailure(CodeHostExited, formatExitDetail("插件宿主意外退出", &evt), evt.Stderr, evt.Code)
-	_, _ = r.registry.Replace(appplugins.HostAccess{}, nil, nil)
-	if r.options.OnProviderDescriptors != nil {
-		r.options.OnProviderDescriptors(DescriptorCollectResult{})
-	}
+	r.releaseHostGenerationLocked(ctx, snap.host, gen)
+	r.stopIfIdleLocked(ctx)
+	r.syncRegistry()
 	r.notifyChange()
-
-	if activeWasPresent {
-		r.scheduleRecovery()
-	}
 }
 
 func (r *Runtime) scheduleRecovery() {
@@ -1143,16 +978,30 @@ func (r *Runtime) scheduleRecovery() {
 			return
 		}
 		defer r.bgWG.Done()
+		r.opMu.Lock()
+		defer r.opMu.Unlock()
 		r.mu.Lock()
 		r.restartTimer = nil
+		// A control-plane publish can resolve the failure before the timer
+		// fires. Never resurrect disabled plugins or replace a healthy host.
+		if r.stopped || r.activeSnapshot.Generation != 0 || r.state == StateIdle {
+			r.mu.Unlock()
+			return
+		}
+		pending := r.pending != nil
+		failures := r.consecutiveFailures
 		r.mu.Unlock()
+		if pending {
+			r.scheduleRecovery()
+			return
+		}
 		desiredFn := r.desiredPluginsFunc()
 		if desiredFn == nil {
 			return
 		}
 		plugins, err := desiredFn(context.Background())
 		if err == nil {
-			_, err = r.Publish(context.Background(), plugins, nil)
+			_, err = r.publishLocked(context.Background(), plugins, nil)
 		}
 		if err != nil {
 			r.mu.Lock()
@@ -1161,7 +1010,16 @@ func (r *Runtime) scheduleRecovery() {
 			r.mu.Unlock()
 			r.recordFailure(errorCodeOr(err, CodeHostStartFailed), err.Error(), "recover", nil)
 			r.scheduleRecovery()
+			return
 		}
+		// Successful activation is not proof of steady operation. Carry the
+		// retry budget across short-lived automatic restarts only.
+		r.mu.Lock()
+		if r.activeSnapshot.Generation != 0 {
+			r.lastRecovery = time.Now()
+			r.consecutiveFailures = failures
+		}
+		r.mu.Unlock()
 	})
 }
 
@@ -1183,8 +1041,8 @@ func (r *Runtime) armPendingTicket(p *pendingCandidate) {
 		r.pending = nil
 		r.recordExpiredTicketLocked(p.id)
 		r.mu.Unlock()
-		if !p.empty && p.host != nil && p.host.Running() {
-			_, _ = p.host.Dispose(context.Background(), p.generation)
+		if !p.empty {
+			r.dropCandidateLocked(p.host, p.generation)
 		}
 	})
 	r.pending = p
@@ -1223,9 +1081,17 @@ func (r *Runtime) recordExpiredTicketLocked(id string) {
 func (r *Runtime) syncRegistry() {
 	r.mu.Lock()
 	host := r.host
+	hasActive := r.activeSnapshot.Generation > 0
 	projections := make([]appplugins.Projection, 0, len(r.liveSnapshots))
 	processContributions := map[string]bool{}
 	for _, snap := range r.liveSnapshots {
+		if snap.host != host {
+			// The shared socket now belongs to the replacement. Old leases still
+			// route through the host pinned to their snapshot, including JS calls.
+			for _, item := range snap.Projection.Contributions {
+				processContributions[item.ID] = true
+			}
+		}
 		if snap.Projection.Generation > 0 {
 			projections = append(projections, snap.Projection)
 		}
@@ -1241,7 +1107,7 @@ func (r *Runtime) syncRegistry() {
 	// process-only 代次没有本机 socket：数据面走 Runtime 的内嵌路由。
 	r.registry.SetEmbeddedInvoker(r)
 	r.registry.SetEmbeddedContributions(processContributions)
-	if len(projections) == 0 || host == nil {
+	if len(projections) == 0 || host == nil || !hasActive {
 		_, _ = r.registry.Replace(appplugins.HostAccess{}, nil, nil)
 		return
 	}

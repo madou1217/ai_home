@@ -25,9 +25,7 @@ func (r *Runtime) invokeTranslation(ctx context.Context, generation int64, id st
 		return nil, pluginerr.New(CodeRuntimeUnavailable, "目标代次未就绪或已卸载")
 	}
 	defer lease.Release()
-	r.mu.Lock()
-	host := r.host
-	r.mu.Unlock()
+	host := lease.Snapshot.host
 	if host == nil || !host.Running() {
 		return nil, pluginerr.New(CodeRuntimeUnavailable, "插件宿主未运行")
 	}
@@ -59,24 +57,11 @@ func translationBindingLive(host HostClient, generation int64, id string, proces
 // Discovery and execution must see the process belonging to the leased
 // generation, not the most recently prepared one or a closed transport.
 func (h *HybridHost) translationProcess(generation int64, id string) *processPlugin {
-	h.process.mu.Lock()
-	defer h.process.mu.Unlock()
-	for proc := range h.process.all {
-		if proc.generation != generation {
-			continue
-		}
-		for _, c := range mapSlice(proc.spec.Manifest, "contributes") {
-			if stringField(c, "id") == id {
-				proc.stateMu.Lock()
-				defer proc.stateMu.Unlock()
-				if !proc.closed {
-					return proc
-				}
-				return nil
-			}
-		}
+	proc := h.process.route(generation, id)
+	if proc == nil || !proc.alive() {
+		return nil
 	}
-	return nil
+	return proc
 }
 
 func (h *HybridHost) invokeTranslation(ctx context.Context, generation int64, id string, value map[string]any, timeout time.Duration, onCall appplugins.ReverseCall, isProcess bool) (json.RawMessage, error) {

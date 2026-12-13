@@ -102,6 +102,12 @@ func (s *Service) startNextStage(ctx context.Context, item Requirement, path, ki
 	if err == nil && stage != "review" {
 		err = s.checkWorkspaceBaselineStillCurrent(ctx, baseline)
 	}
+	if err == nil && stage == "review" {
+		err = current.checkReviewSource()
+		if err == nil && (current.ReviewSnapshot.CommitSHA != parentSHA || current.activeRun().BoundaryParent != parentVersion) {
+			err = fmt.Errorf("%w: 领取审核时 Do 出口或基线已变化", ErrConflict)
+		}
+	}
 	if err == nil {
 		err = validateWorkflow(current.Workflow, current.WorkspaceKind)
 	}
@@ -268,9 +274,12 @@ func (s *Service) ReconcileStage(ctx context.Context, id string, allowNext bool)
 	if r.Status == "completed" && allowNext && item.Status == StatusReview {
 		if r.Stage == "do" && item.ReviewSnapshot == nil {
 			_, err = s.PrepareReviewSnapshot(ctx, id, item.ExecutionRevision, "")
-			return err
+			return s.blockReviewHandoff(ctx, item, err)
 		}
-		if item.ReviewSnapshot != nil && (r.Stage == "do" || r.Stage == "review" && r.CandidateSHA != item.ReviewSnapshot.CommitSHA) {
+		if err := item.checkReviewSource(); err != nil {
+			return s.blockReviewHandoff(ctx, item, err)
+		}
+		if r.Stage == "do" {
 			unlock := s.lockExecution(id)
 			defer unlock()
 			_, err = s.startNextStage(ctx, item, "", "", true)
@@ -531,7 +540,7 @@ func (s *Service) applyStage(ctx context.Context, id string, claim StageRun, obs
 					item.Progress = 95
 				}
 			case "review":
-				if item.ReviewSnapshot == nil || r.CandidateSHA != item.ReviewSnapshot.CommitSHA || r.Revision != item.ReviewSnapshot.Revision || obs.Summary == "" || obs.Verdict != "approve" && obs.Verdict != "changes_requested" {
+				if item.checkReviewSource() != nil || obs.Summary == "" || obs.Verdict != "approve" && obs.Verdict != "changes_requested" {
 					note = "审核结论、候选 SHA 或修订不匹配"
 					r.Status = "blocked"
 					item.Status = StatusBlocked

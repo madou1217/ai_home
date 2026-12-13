@@ -39,13 +39,11 @@ func syncStageProjection(item *Requirement, run *StageRun) {
 		}
 	case StatusReview:
 		item.CurrentAction, item.NextAction = "等待独立 Review", "核对当前候选的审查结果"
-		candidate := item.ReviewSnapshot
-		if run.Stage != "review" || run.Status != "completed" {
+		if (run.Stage == "review" || item.ReviewSnapshot != nil) && item.checkReviewSource() != nil {
+			item.CurrentAction, item.NextAction = "独立审核交接受阻", "核对 Do 出口与候选，不能验收当前版本"
 			return
 		}
-		if candidate == nil || candidate.Revision != run.Revision || candidate.CommitSHA == "" || run.CandidateSHA != candidate.CommitSHA {
-			item.ActiveStage, item.ActiveStageStatus = "", ""
-			item.ProgressNote = "候选已变化，等待重新审查"
+		if run.Stage != "review" || run.Status != "completed" {
 			return
 		}
 		switch run.Verdict {

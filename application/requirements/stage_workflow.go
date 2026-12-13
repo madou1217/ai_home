@@ -201,7 +201,14 @@ func stageApproval(item *Requirement, sha string) error {
 	if r == nil || r.Stage != "review" || r.Status != "completed" || r.Verdict != "approve" || r.Revision != item.ExecutionRevision || r.CandidateSHA != sha || sha == "" {
 		return fmt.Errorf("%w: 当前候选尚无独立审核阶段的通过结论", ErrConflict)
 	}
-	return nil
+	// Older versions could freeze a different candidate and review it again.
+	// Only re-inspect an already published, immutable receipt. New approvals,
+	// submissions and first publications always need the complete Do chain.
+	if (item.Status == StatusDone || item.Status == StatusArchived) && hasSourceReceipt(*item) &&
+		item.CommitSHA == sha && (r.BoundarySHA == "" || r.BoundarySHA == sha) {
+		return nil
+	}
+	return item.checkReviewSource()
 }
 
 func (r StageRun) continuationBoundary() (string, string, error) {

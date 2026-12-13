@@ -275,6 +275,7 @@ git for-each-ref --sort=-creatordate --format='AIH_REF %%(refname) %%(objectname
 func buildCheckpointDiffScript(commit string) string {
 	quotedTree := checkpointShQuote(commit) + "^{tree}"
 	return checkpointPrelude + fmt.Sprintf(`
+export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1
 git add -A -- . >/dev/null 2>&1 || exit 5
 now=$(git write-tree) || exit 6
 echo AIH_DIFF

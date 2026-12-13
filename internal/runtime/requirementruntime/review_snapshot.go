@@ -2,10 +2,12 @@ package requirementruntime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/madou1217/ai_home/application/requirements"
+	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
 )
 
 func (submitter *CheckpointSubmitter) PrepareReviewSnapshot(ctx context.Context, item requirements.Requirement, message string, comparisonBases ...string) (requirements.ReviewSnapshot, error) {
@@ -20,6 +22,19 @@ func (submitter *CheckpointSubmitter) PrepareReviewSnapshot(ctx context.Context,
 	if err != nil {
 		return requirements.ReviewSnapshot{}, err
 	}
+	candidate, err := submitter.DescribeReviewSnapshot(ctx, item, submission.Commit, base)
+	if err == nil {
+		candidate.Message = submission.Message
+	}
+	return candidate, err
+}
+
+// DescribeReviewSnapshot reads an existing checkpoint. In particular a staged
+// review must never snapshot a second, possibly different, working directory.
+func (submitter *CheckpointSubmitter) DescribeReviewSnapshot(ctx context.Context, item requirements.Requirement, commit, base string) (requirements.ReviewSnapshot, error) {
+	if submitter == nil || submitter.open == nil {
+		return requirements.ReviewSnapshot{}, requirements.ErrUnavailable
+	}
 	checkpoints, err := submitter.open(ctx, item.WorkspacePath)
 	if err != nil {
 		return requirements.ReviewSnapshot{}, err
@@ -27,7 +42,10 @@ func (submitter *CheckpointSubmitter) PrepareReviewSnapshot(ctx context.Context,
 	if checkpoints == nil {
 		return requirements.ReviewSnapshot{}, fmt.Errorf("%w: 审核快照不可用", requirements.ErrUnavailable)
 	}
-	details, err := checkpoints.DescribeReview(ctx, submission.Commit, 500)
+	details, err := checkpoints.DescribeReview(ctx, commit, 500)
+	if errors.Is(err, chatruntime.ErrReviewCheckpoint) {
+		return requirements.ReviewSnapshot{}, fmt.Errorf("%w: 审核快照 Git 对象缺失或无效", requirements.ErrConflict)
+	}
 	if err != nil {
 		return requirements.ReviewSnapshot{}, err
 	}
@@ -39,8 +57,8 @@ func (submitter *CheckpointSubmitter) PrepareReviewSnapshot(ctx context.Context,
 		files = append(files, requirements.ReviewFileChange{Status: file.Status, Path: file.Path})
 	}
 	return requirements.ReviewSnapshot{
-		CommitSHA: submission.Commit, TreeSHA: details.Tree, BaseSHA: details.Base,
-		Mode: submission.Mode, Message: submission.Message,
+		CommitSHA: commit, TreeSHA: details.Tree, BaseSHA: details.Base,
+		Mode:  checkpoints.Kind(),
 		Files: files, TotalFiles: details.TotalFiles, FilesTruncated: details.TotalFiles > len(files),
 	}, nil
 }

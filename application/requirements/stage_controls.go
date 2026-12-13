@@ -99,10 +99,10 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 			}
 		}
 		if r.Stage == "review" {
-			if item.ReviewSnapshot == nil || r.CandidateSHA == "" || item.ReviewSnapshot.CommitSHA != r.CandidateSHA || item.ReviewSnapshot.Revision != r.Revision {
-				return fail("待审候选已变化，请等待新候选的独立 Review")
+			if err := item.checkReviewSource(); err != nil {
+				s.submitMu.Unlock()
+				return item, *r, err
 			}
-			r.BoundarySHA = r.CandidateSHA
 		}
 		old := *r
 		s.submitMu.Unlock()
@@ -131,13 +131,13 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 			return item, old, err
 		}
 		r = item.activeRun()
-		if r == nil || r.ID != old.ID || r.Revision != item.ExecutionRevision || r.Status != old.Status || item.Status == StatusDone || item.Status == StatusArchived {
+		if r == nil || r.ID != old.ID || r.Revision != old.Revision || r.Revision != item.ExecutionRevision || r.Status != old.Status || item.Status == StatusDone || item.Status == StatusArchived ||
+			r.BoundarySHA != old.BoundarySHA || r.BoundaryParent != old.BoundaryParent || r.Stage == "review" && item.checkReviewSource() != nil {
 			s.submitMu.Unlock()
 			return item, old, fmt.Errorf("%w: 阶段已变化", ErrConflict)
 		}
 		record(r, r.ID)
 		r.DeferredLoopID = ""
-		r.BoundarySHA, r.BoundaryParent = old.BoundarySHA, old.BoundaryParent
 		item.Interventions = append(item.Interventions, Intervention{ID: s.newID("guidance"), RequestID: in.RequestID, Type: "rework", Message: instruction, TargetStepIndex: target, Status: "pending", PreviousSteps: append([]Step(nil), item.Steps...), CreatedAt: s.Now(), FromRevision: item.ExecutionRevision, ToRevision: item.ExecutionRevision + 1, Author: "user"})
 		if in.Workflow != nil {
 			item.Workflow = in.Workflow
@@ -341,6 +341,11 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 }
 
 func validateStageRestart(item Requirement, run *StageRun, action string, in StageControlInput) error {
+	if run.Stage == "review" {
+		if err := item.checkReviewSource(); err != nil {
+			return err
+		}
+	}
 	if action == "resume" {
 		if len([]rune(in.Instruction)) > 8000 {
 			return fmt.Errorf("%w: 补充指导过长", ErrConflict)

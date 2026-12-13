@@ -17,9 +17,7 @@ func (item *Requirement) nextStage() string {
 		return "plan"
 	case previous != nil && previous.Revision == item.ExecutionRevision && previous.Status == "completed" && previous.Stage == "plan" && item.Status == StatusReady:
 		return "do"
-	case previous != nil && previous.Status == "completed" && previous.Stage == "do" && item.Status == StatusReview && item.ReviewSnapshot != nil:
-		return "review"
-	case previous != nil && previous.Status == "completed" && previous.Stage == "review" && item.Status == StatusReview && item.ReviewSnapshot != nil && previous.CandidateSHA != item.ReviewSnapshot.CommitSHA:
+	case previous != nil && previous.Status == "completed" && previous.Stage == "do" && item.Status == StatusReview && item.ReviewSnapshot != nil && item.checkReviewSource() == nil:
 		return "review"
 	case previous != nil && previous.Revision < item.ExecutionRevision && item.Status == StatusReady:
 		return "plan"

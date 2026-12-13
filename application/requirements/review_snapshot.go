@@ -30,13 +30,28 @@ func (service *Service) PrepareReviewSnapshot(ctx context.Context, id string, ex
 	if err == nil {
 		err = service.requireReviewable(ctx, item, expectedRevision)
 	}
-	comparisonBase := ""
+	if err == nil && item.Workflow != nil && item.ReviewSnapshot != nil {
+		// A repeat request must not clear an existing verdict or approval.
+		service.submitMu.Unlock()
+		if message != "" && message != item.ReviewSnapshot.Message {
+			return Requirement{}, fmt.Errorf("%w: 阶段候选已固定，请通过纠偏重新规划", ErrConflict)
+		}
+		if err := item.checkReviewSource(); err != nil {
+			return Requirement{}, err
+		}
+		syncStageProjection(&item, item.activeRun())
+		return item, nil
+	}
+	if err == nil && item.Workflow != nil && (item.ReviewedAt != 0 || item.ReviewedCommitSHA != "") {
+		err = fmt.Errorf("%w: 已记录验收但缺少原审核候选，不能重新准备", ErrConflict)
+	}
+	baseline := workspaceStartCheck{path: item.WorkspacePath, checkBaseline: item.Workflow != nil}
 	if err == nil {
 		all, listErr := service.store.ListRequirements(ctx)
 		if listErr != nil {
 			err = listErr
 		} else if latest := latestReviewedWorkspaceVersion(all, item.WorkspacePath); latest != nil {
-			comparisonBase = latest.CommitSHA
+			baseline.baselineID, baseline.baselineSHA = latest.ID, latest.CommitSHA
 		}
 	}
 	preparer, available := service.submitter.(ReviewSnapshotter)
@@ -44,14 +59,19 @@ func (service *Service) PrepareReviewSnapshot(ctx context.Context, id string, ex
 	if err != nil {
 		return Requirement{}, err
 	}
-	if !available {
+	if !available && item.Workflow == nil {
 		return Requirement{}, fmt.Errorf("%w: 固定待审快照的能力未就绪", ErrUnavailable)
 	}
 	if message == "" {
 		message = item.Title
 	}
 	snapshotCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	candidate, err := preparer.PrepareReviewSnapshot(snapshotCtx, item, message, comparisonBase)
+	var candidate ReviewSnapshot
+	if item.Workflow != nil {
+		candidate, err = service.readDoSnapshot(snapshotCtx, item, baseline.baselineSHA)
+	} else {
+		candidate, err = preparer.PrepareReviewSnapshot(snapshotCtx, item, message, baseline.baselineSHA)
+	}
 	cancel()
 	if err != nil {
 		return Requirement{}, err
@@ -67,17 +87,23 @@ func (service *Service) PrepareReviewSnapshot(ctx context.Context, id string, ex
 	if err != nil {
 		return Requirement{}, err
 	}
-	if current.Status != StatusReview || current.ExecutionRevision != item.ExecutionRevision ||
-		current.SessionID != item.SessionID || current.TurnID != item.TurnID ||
-		current.WorkspacePath != item.WorkspacePath || current.WorkspaceKind != item.WorkspaceKind {
+	if !sameDispatchSnapshot(current, item) || current.Workflow != nil && (current.ReviewSnapshot != nil || current.ReviewedAt != 0 || current.ReviewedCommitSHA != "") {
 		return Requirement{}, fmt.Errorf("%w: 准备快照时需求已变化，请重新检查", ErrConflict)
 	}
-	candidate.Revision, candidate.CreatedAt, candidate.Message = current.ExecutionRevision, service.Now(), message
+	candidate.Revision, candidate.CreatedAt, candidate.Message = current.ExecutionRevision, max(service.Now(), current.UpdatedAt+1), message
 	current.ReviewSnapshot = &candidate
+	if current.Workflow != nil {
+		if err := current.checkReviewSource(); err != nil {
+			return Requirement{}, err
+		}
+		if err := service.checkWorkspaceBaselineStillCurrent(persistCtx, baseline); err != nil {
+			return Requirement{}, err
+		}
+	}
 	current.ReviewSummary, current.ReviewedAt, current.ReviewedRevision = "", 0, 0
 	current.ReviewedCommitSHA, current.ReviewedCommitMode = "", ""
 	current.CommitMessage, current.CommitError = message, ""
-	current.UpdatedAt = service.Now()
+	current.UpdatedAt = candidate.CreatedAt
 	event := Event{ID: service.newID("evt"), RequirementID: id, Kind: "review.snapshot",
 		Message: fmt.Sprintf("待审快照已固定：%s\n相对基线共 %d 个文件，请检查这一版本后给出 Review 结论", candidate.CommitSHA, candidate.TotalFiles),
 		At:      current.UpdatedAt, StepIndex: -1, Revision: current.ExecutionRevision, Actor: "reviewer", Progress: current.Progress}

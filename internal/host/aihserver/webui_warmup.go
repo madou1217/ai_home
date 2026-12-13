@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/madou1217/ai_home/internal/runtime/launcherd"
 	"github.com/madou1217/ai_home/internal/transport/http/webuimanagementapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuitoolkitcoreapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuitoolkitenvapi"
@@ -43,11 +44,17 @@ type webuiWarmupConfig struct {
 }
 
 func defaultWebUIWarmupConfig() webuiWarmupConfig {
+	paths := webuiWarmupPaths
+	if !launcherd.DesktopAvailable() {
+		// 无桌面服务按需探测工具箱。异步 GET 返回 pending 后，版本探测仍在
+		// 继续；启动时逐条发起也会并发拉起多组 CLI，挤占网关和看台的 CPU。
+		paths = []string{webuimanagementapi.UsageStatsPath}
+	}
 	return webuiWarmupConfig{
 		settleDelay:    webuiWarmupSettleDelay,
 		gap:            webuiWarmupGap,
 		requestTimeout: webuiWarmupRequestTimeout,
-		paths:          webuiWarmupPaths,
+		paths:          paths,
 	}
 }
 

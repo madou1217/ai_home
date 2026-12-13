@@ -5,22 +5,17 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	codebuddyfamilystorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/codebuddyfamily"
+	"github.com/madou1217/ai_home/internal/host/sessioninventory"
 	"github.com/madou1217/ai_home/internal/runtime/sessionproject"
 	"github.com/madou1217/ai_home/internal/sessionscan/codebuddy"
 	"github.com/madou1217/ai_home/internal/sessionscan/codexindex"
 	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
-)
-
-var (
-	commandNamePattern = regexp.MustCompile("(?s)<command-name>(.*?)</command-name>")
-	commandArgsPattern = regexp.MustCompile("(?s)<command-args>(.*?)</command-args>")
 )
 
 type unlimitedScanBudget struct{}
@@ -128,7 +123,7 @@ func runProviderSessionsHistory(
 			projectPath := strings.TrimSpace(project.Path)
 			for _, session := range project.Sessions {
 				fallback := strings.TrimSpace(project.Name)
-				title := cleanSessionTitle(session.Title, fallback)
+				title := sessioninventory.CleanTitle(session.Title, fallback)
 				if title == "" {
 					title = fallback
 				}
@@ -177,27 +172,6 @@ func runProviderSessionsHistory(
 	// 家族 CLI 没有 fork 入口，不要广告一个必然被拒绝的命令。
 	_, _ = fmt.Fprintf(runtime.stdout, "续接：aih %s resume <id>\n", providerID)
 	return nil
-}
-
-func cleanSessionTitle(title string, fallback string) string {
-	text := strings.TrimSpace(title)
-	if match := commandArgsPattern.FindStringSubmatch(text); len(match) == 2 {
-		if args := strings.TrimSpace(match[1]); args != "" {
-			return truncateTitle(args)
-		}
-	}
-	if commandNamePattern.MatchString(text) {
-		return fallback
-	}
-	return text
-}
-
-func truncateTitle(value string) string {
-	runes := []rune(value)
-	if len(runes) > 120 {
-		runes = runes[:120]
-	}
-	return strings.TrimSpace(string(runes))
 }
 
 func containsArgument(values []string, target string) bool {

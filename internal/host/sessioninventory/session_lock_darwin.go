@@ -1,4 +1,4 @@
-package main
+package sessioninventory
 
 import "golang.org/x/sys/unix"
 

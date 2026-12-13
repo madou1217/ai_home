@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/host/codexlocks"
 )
 
 // runCodexTakeover 处理 `aih codex takeover <thread-id> [--force]`。
@@ -74,7 +76,7 @@ func runCodexTakeover(arguments []string, runtime commandRuntime) error {
 		if processIsCurrentOrAncestor(pid) {
 			return fmt.Errorf("thread %s 由当前 Codex 会话（pid=%d）持有；为避免结束当前会话，不能从其子进程自动接管", threadID, pid)
 		}
-		if !isCodexProcess(pid) || !processHasAIHCodexAncestor(pid) {
+		if !isCodexProcess(pid) || !codexlocks.HasAIHAncestor(context.Background(), pid) {
 			return fmt.Errorf("thread %s 的持有者 pid=%d 不是 aih 管理的 Codex 进程，拒绝结束", threadID, pid)
 		}
 	}
@@ -130,11 +132,7 @@ func isCodexProcess(pid int) bool {
 }
 
 func processExists(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	output, err := exec.Command("ps", "-o", "pid=", "-p", strconv.Itoa(pid)).Output()
-	return err == nil && strings.TrimSpace(string(output)) != ""
+	return codexlocks.Exists(context.Background(), pid)
 }
 
 func processIsCurrentOrAncestor(pid int) bool {
@@ -158,11 +156,7 @@ func processIsCurrentOrAncestor(pid int) bool {
 }
 
 func processParentPID(pid int) (int, error) {
-	output, err := exec.Command("ps", "-o", "ppid=", "-p", strconv.Itoa(pid)).Output()
-	if err != nil {
-		return 0, err
-	}
-	return strconv.Atoi(strings.TrimSpace(string(output)))
+	return codexlocks.ParentPID(context.Background(), pid)
 }
 
 func parseCodexTakeoverArgs(arguments []string) (string, bool, error) {
@@ -190,21 +184,8 @@ func parseCodexTakeoverArgs(arguments []string) (string, bool, error) {
 	return threadID, force, nil
 }
 
-// lockHolderPIDs 用 lsof 找 flock 持有者；没有 lsof 或无人持有时返回空。
 func lockHolderPIDs(lockPath string) []int {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	output, err := exec.CommandContext(ctx, "lsof", "-t", lockPath).Output()
-	if err != nil {
-		return nil
-	}
-	var pids []int
-	for _, field := range strings.Fields(string(output)) {
-		if pid, convErr := strconv.Atoi(field); convErr == nil && pid > 0 {
-			pids = append(pids, pid)
-		}
-	}
-	return pids
+	return codexlocks.Holders(context.Background(), lockPath)
 }
 
 func waitCodexLocksReleased(lockPaths []string, timeout time.Duration) bool {
@@ -251,18 +232,7 @@ func codexResumeThreadID(arguments []string) (string, bool) {
 }
 
 func isCodexThreadID(value string) bool {
-	if len(value) != 36 || value[8] != '-' || value[13] != '-' || value[18] != '-' || value[23] != '-' {
-		return false
-	}
-	for index, char := range value {
-		if index == 8 || index == 13 || index == 18 || index == 23 {
-			continue
-		}
-		if !((char >= '0' && char <= '9') || (char >= 'a' && char <= 'f') || (char >= 'A' && char <= 'F')) {
-			return false
-		}
-	}
-	return true
+	return codexlocks.IsThreadID(value)
 }
 
 func resolveCodexHostHome(runtime commandRuntime) (string, error) {
@@ -299,7 +269,7 @@ func ensureCodexResumeAvailable(threadID string, runtime commandRuntime) error {
 		return nil
 	}
 	for _, pid := range live {
-		if !processHasAIHCodexAncestor(pid) {
+		if !codexlocks.HasAIHAncestor(context.Background(), pid) {
 			return fmt.Errorf("thread %s 正被非 aih Codex 进程 pid=%d 持有；请先退出该 Codex 会话，再 resume", threadID, pid)
 		}
 	}

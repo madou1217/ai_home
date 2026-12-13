@@ -5,14 +5,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
-	goruntime "runtime"
 	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
 
-	"github.com/madou1217/ai_home/core/providers"
+	"github.com/madou1217/ai_home/internal/host/sessioninventory"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 )
 
@@ -63,25 +61,13 @@ func runProviderSessionsList(
 	if err != nil {
 		return err
 	}
-	catalog, err := providers.NewCatalog(providers.BuiltinManifest())
+	store, err := sessioninventory.NewStore(aiHomeDir)
 	if err != nil {
 		return err
-	}
-	registry, err := persistent.NewRegistry(filepath.Join(aiHomeDir, "run"))
-	if err != nil {
-		return err
-	}
-	store := &persistent.TmuxSessionStore{
-		AIHomeDir: aiHomeDir,
-		Registry:  registry,
-		Catalog:   catalog,
-		Platform:  goruntime.GOOS,
-		Env:       os.Getenv,
 	}
 	source := providerSessionSource{
 		runtime:     runtime,
-		store:       store,
-		aiHomeDir:   aiHomeDir,
+		reader:      sessionReader(store, runtime),
 		providerID:  providerID,
 		filterRef:   filterRef,
 		filterID:    filterID,
@@ -103,8 +89,7 @@ func runProviderSessionsList(
 // 选择器共用同一份数据，关闭后刷新也走同一套投影。
 type providerSessionSource struct {
 	runtime     commandRuntime
-	store       *persistent.TmuxSessionStore
-	aiHomeDir   string
+	reader      *sessioninventory.Reader
 	providerID  string
 	filterRef   string
 	filterID    string
@@ -112,19 +97,14 @@ type providerSessionSource struct {
 }
 
 func (source providerSessionSource) Rows(ctx context.Context) ([]persistent.SessionRow, error) {
-	rows, err := source.store.CollectSessions(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("读取持久会话失败: %w", err)
-	}
-	inv := projectNativeSessions(ctx, source.runtime, source.aiHomeDir, &rows)
-	selectProviderRows := func() []persistent.SessionRow {
+	selectProviderRows := func(rows []persistent.SessionRow) []persistent.SessionRow {
 		selected := make([]persistent.SessionRow, 0, len(rows))
 		for _, row := range rows {
 			if row.Provider != source.providerID {
 				continue
 			}
 			if source.filterRef != "" && row.AccountRef != source.filterRef &&
-				(source.filterID == "" || row.AccountID != source.filterID) {
+				(row.AccountRef != "" || source.filterID == "" || row.AccountID != source.filterID) {
 				continue
 			}
 			selected = append(selected, row)
@@ -132,21 +112,24 @@ func (source providerSessionSource) Rows(ctx context.Context) ([]persistent.Sess
 		return selected
 	}
 	visibleAll := source.allProjects
-	if !visibleAll {
-		cwd, cwdErr := os.Getwd()
-		if cwdErr != nil {
-			return nil, cwdErr
-		}
-		if isSessionHomeDir(cwd, source.runtime) || len(persistent.FilterSessionsByCwd(selectProviderRows(), cwd)) == 0 {
-			visibleAll = true
-		}
+	rows, err := source.reader.Read(ctx, sessioninventory.Query{
+		ProviderList: true,
+		Scope: func(rows []persistent.SessionRow) (bool, error) {
+			if visibleAll {
+				return true, nil
+			}
+			cwd, err := os.Getwd()
+			if err != nil {
+				return false, err
+			}
+			visibleAll = isSessionHomeDir(cwd, source.runtime) || len(persistent.FilterSessionsByCwd(selectProviderRows(rows), cwd)) == 0
+			return visibleAll, nil
+		},
+	})
+	if err != nil {
+		return nil, err
 	}
-	inv.appendRecentNativeSessionRows(ctx, &rows, visibleAll)
-	inv.applyNativeTurnStates(rows)
-	annotateLatestMessages(ctx, source.runtime, source.aiHomeDir, rows)
-	rows = filterDismissedSessionRows(rows, readSSDismissed(source.aiHomeDir, time.Now()))
-	ensureUniqueSessionTitles(rows)
-	selected := selectProviderRows()
+	selected := selectProviderRows(rows)
 	if !visibleAll {
 		cwd, cwdErr := os.Getwd()
 		if cwdErr != nil {
@@ -154,7 +137,7 @@ func (source providerSessionSource) Rows(ctx context.Context) ([]persistent.Sess
 		}
 		selected = persistent.FilterSessionsByCwd(selected, cwd)
 	}
-	sortSessionRowsForDisplay(selected)
+	sessioninventory.SortRows(selected)
 	return selected, nil
 }
 
@@ -162,11 +145,11 @@ func (source providerSessionSource) Close(ctx context.Context, row persistent.Se
 	if row.NativeOnly {
 		return fmt.Errorf("原生会话不能从 aih %s sessions 关闭；退出该 Provider 进程后再刷新", source.providerID)
 	}
-	return source.store.CloseSession(ctx, row)
+	return source.reader.Store.CloseSession(ctx, row)
 }
 
 func (source providerSessionSource) Dismiss(_ context.Context, row persistent.SessionRow) error {
-	return dismissSSSession(source.aiHomeDir, row.Provider, row.NativeID)
+	return sessioninventory.Dismiss(source.reader.Store.AIHomeDir, row.Provider, row.NativeID)
 }
 
 // sessionAccountLabels 读取 #<id> 与显示名；管理面不可用时退化为空表，

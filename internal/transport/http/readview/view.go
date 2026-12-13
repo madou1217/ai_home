@@ -15,8 +15,14 @@ const Budget = 165 * time.Millisecond
 // WaitBudget preserves the synchronous contract for older clients. Only
 // discovery-aware readers can safely distinguish a 202 from a finished list.
 func WaitBudget(r *http.Request) (context.Context, context.CancelFunc) {
+	return WaitUpTo(r, Budget)
+}
+
+// WaitUpTo lets a discovery route reserve a different part of its response
+// budget for producing the complete result. Synchronous callers never poll.
+func WaitUpTo(r *http.Request, budget time.Duration) (context.Context, context.CancelFunc) {
 	if r.URL.Query().Get("async") == "1" {
-		return context.WithTimeout(r.Context(), Budget)
+		return context.WithTimeout(r.Context(), budget)
 	}
 	return context.WithCancel(r.Context())
 }

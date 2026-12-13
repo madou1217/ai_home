@@ -5,11 +5,7 @@ package webuinativeapi
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -28,29 +24,29 @@ type Authorizer interface {
 
 // Dependencies configures the session inventory.
 type Dependencies struct {
-	Authorizer  Authorizer
-	AIHomeDir   string
-	HostHomeDir string
+	Authorizer   Authorizer
+	AIHomeDir    string
+	ReadSessions func(context.Context) ([]byte, error)
 }
 
 // Handler serves GET GlobalSessionsPath.
 type Handler struct {
-	authorizer  Authorizer
-	aiHomeDir   string
-	hostHomeDir string
+	authorizer   Authorizer
+	aiHomeDir    string
+	readSessions func(context.Context) ([]byte, error)
 
 	globalSessions readview.View[[]byte]
 }
 
 // NewHandler creates the handler. Missing authorizer fails closed.
 func NewHandler(deps Dependencies) (*Handler, error) {
-	if deps.Authorizer == nil {
+	if deps.Authorizer == nil || deps.ReadSessions == nil {
 		return nil, http.ErrNotSupported
 	}
 	return &Handler{
-		authorizer:  deps.Authorizer,
-		aiHomeDir:   strings.TrimSpace(deps.AIHomeDir),
-		hostHomeDir: strings.TrimSpace(deps.HostHomeDir),
+		authorizer:   deps.Authorizer,
+		aiHomeDir:    strings.TrimSpace(deps.AIHomeDir),
+		readSessions: deps.ReadSessions,
 	}, nil
 }
 
@@ -81,15 +77,16 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 	writeJSON(response, http.StatusNotFound, map[string]any{"ok": false, "error": "not_found"})
 }
 
-var errCLIMissing = errors.New("global_sessions_cli_missing")
-
-// Both WebUI routes join the same bounded CLI read. A polling client may leave
+// Both WebUI routes join the same bounded host read. A polling client may leave
 // before it completes; neither the scan nor a slow response holds a reader lock.
 func (h *Handler) serveGlobalSessions(response http.ResponseWriter, request *http.Request) {
 	response.Header().Set("Cache-Control", "no-store")
-	ctx, cancel := readview.WaitBudget(request)
+	// A background tab can throttle a 35 ms poll to a full second. Give a
+	// fresh inventory more time to finish on the first GET, keeping 70 ms
+	// of the 300 ms budget for transport and response handling.
+	ctx, cancel := readview.WaitUpTo(request, 230*time.Millisecond)
 	defer cancel()
-	body, err := h.globalSessions.Get(ctx, 4*time.Second, 20*time.Second, h.loadGlobalSessions)
+	body, err := h.globalSessions.Get(ctx, 4*time.Second, 20*time.Second, h.readSessions)
 	if request.Context().Err() != nil {
 		return
 	}
@@ -98,53 +95,12 @@ func (h *Handler) serveGlobalSessions(response http.ResponseWriter, request *htt
 		return
 	}
 	if err != nil {
-		code := "global_sessions_unavailable"
-		if errors.Is(err, errCLIMissing) {
-			code = errCLIMissing.Error()
-		}
-		writeJSON(response, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": code})
+		writeJSON(response, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "global_sessions_unavailable"})
 		return
 	}
 	response.Header().Set("Content-Type", "application/json; charset=utf-8")
 	response.WriteHeader(http.StatusOK)
 	_, _ = response.Write(body)
-}
-
-func (h *Handler) loadGlobalSessions(ctx context.Context) ([]byte, error) {
-	cli := resolveCLIPath()
-	if cli == "" {
-		return nil, errCLIMissing
-	}
-	cmd := exec.CommandContext(ctx, cli, "ss", "--list", "--all", "--json", "--preview")
-	cmd.Env = append(os.Environ(), "AIH_HOME_DIR="+h.aiHomeDir)
-	if h.hostHomeDir != "" {
-		cmd.Env = append(cmd.Env, "HOME="+h.hostHomeDir)
-	}
-	body, err := cmd.Output()
-	if err != nil {
-		return nil, err
-	}
-	var result struct {
-		OK       bool       `json:"ok"`
-		Sessions []struct{} `json:"sessions"`
-	}
-	if json.Unmarshal(body, &result) != nil || !result.OK || result.Sessions == nil {
-		return nil, errors.New("invalid session inventory")
-	}
-	return body, nil
-}
-
-// resolveCLIPath locates the Go CLI next to the running server binary.
-func resolveCLIPath() string {
-	executable, err := os.Executable()
-	if err != nil || strings.TrimSpace(executable) == "" {
-		return ""
-	}
-	candidate := filepath.Join(filepath.Dir(executable), "aih-go")
-	if info, statErr := os.Stat(candidate); statErr == nil && info.Mode().IsRegular() {
-		return candidate
-	}
-	return ""
 }
 
 func writeJSON(response http.ResponseWriter, status int, payload any) {

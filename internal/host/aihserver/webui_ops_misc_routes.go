@@ -11,6 +11,7 @@ import (
 	"github.com/madou1217/ai_home/application/accountoutcomes"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/internal/adapters/accountactivity"
+	"github.com/madou1217/ai_home/internal/host/sessioninventory"
 	"github.com/madou1217/ai_home/internal/runtime/codexresetcredit"
 	runtimeegress "github.com/madou1217/ai_home/internal/runtime/egress"
 	"github.com/madou1217/ai_home/internal/runtime/scheduledtasks"
@@ -117,10 +118,14 @@ func buildWebUIOpsMiscRoutesWithPorts(
 		return nil, fmt.Errorf("创建账号结果汇总接口失败: %w", err)
 	}
 
+	// Resolve the same host as `aih ss`, including AIH_HOST_HOME inside a projection.
+	sessionHome := strings.TrimSpace(webUIAppHostHome(dependencies))
 	nativeSessionsHandler, err := webuinativeapi.NewHandler(webuinativeapi.Dependencies{
-		Authorizer:  dependencies.Authorizer,
-		AIHomeDir:   aiHome,
-		HostHomeDir: hostHome,
+		Authorizer: dependencies.Authorizer,
+		AIHomeDir:  aiHome,
+		ReadSessions: func(ctx context.Context) ([]byte, error) {
+			return sessioninventory.ReadAllJSON(ctx, aiHome, sessionHome)
+		},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("创建原生会话清单接口失败: %w", err)

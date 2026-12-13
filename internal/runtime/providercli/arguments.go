@@ -122,3 +122,17 @@ func protectedCodexConfig(value string) bool {
 		key == "preferred_auth_method" ||
 		key == "forced_login_method"
 }
+
+// IsNumericAccountToken 判断 token 是否是 CLI 数字别名。
+func IsNumericAccountToken(value string) bool {
+	text := strings.TrimSpace(value)
+	if text == "" {
+		return false
+	}
+	for _, char := range text {
+		if char < '0' || char > '9' {
+			return false
+		}
+	}
+	return true
+}

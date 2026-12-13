@@ -3,11 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
-	goruntime "runtime"
 
-	"github.com/madou1217/ai_home/core/providers"
+	"github.com/madou1217/ai_home/internal/host/sessioninventory"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 )
 
@@ -17,21 +14,12 @@ func globalSessionStore(runtime commandRuntime) (*persistent.TmuxSessionStore, e
 	if err != nil {
 		return nil, err
 	}
-	catalog, err := providers.NewCatalog(providers.BuiltinManifest())
-	if err != nil {
-		return nil, err
-	}
-	registry, err := persistent.NewRegistry(filepath.Join(aiHomeDir, "run"))
-	if err != nil {
-		return nil, err
-	}
-	return &persistent.TmuxSessionStore{
-		AIHomeDir: aiHomeDir,
-		Registry:  registry,
-		Catalog:   catalog,
-		Platform:  goruntime.GOOS,
-		Env:       os.Getenv,
-	}, nil
+	return sessioninventory.NewStore(aiHomeDir)
+}
+
+func sessionReader(store *persistent.TmuxSessionStore, runtime commandRuntime) *sessioninventory.Reader {
+	hostHome, _ := resolveCodexHostHome(runtime)
+	return &sessioninventory.Reader{Store: store, HostHome: hostHome, OnBind: persistSessionBinding(store)}
 }
 
 // collectGlobalLabels 为行涉及到的 Provider 批量取账号显示名。
@@ -56,7 +44,7 @@ func collectGlobalLabels(
 
 // pickerStore 把 TmuxSessionStore 适配成选择器的读写端口。
 type pickerStore struct {
-	store       *persistent.TmuxSessionStore
+	reader      *sessioninventory.Reader
 	runtime     commandRuntime
 	allProjects bool
 }
@@ -64,18 +52,18 @@ type pickerStore struct {
 // Rows 与 --list 走同一个采集入口，避免选择器和列表的标题/状态/去重
 // 规则分叉（关闭会话后的刷新也必须得到同一份行集）。
 func (source pickerStore) Rows(ctx context.Context) ([]persistent.SessionRow, error) {
-	return collectGlobalRows(ctx, source.runtime, source.allProjects)
+	return listGlobalRows(ctx, source.runtime, source.reader, false, source.allProjects)
 }
 
 func (source pickerStore) Close(ctx context.Context, row persistent.SessionRow) error {
 	if row.NativeOnly {
 		return fmt.Errorf("原生会话不能从 aih ss 关闭；退出该 Provider 进程后再刷新")
 	}
-	return source.store.CloseSession(ctx, row)
+	return source.reader.Store.CloseSession(ctx, row)
 }
 
 func (source pickerStore) Dismiss(_ context.Context, row persistent.SessionRow) error {
-	return dismissSSSession(source.store.AIHomeDir, row.Provider, row.NativeID)
+	return sessioninventory.Dismiss(source.reader.Store.AIHomeDir, row.Provider, row.NativeID)
 }
 
 // runGlobalSessionPicker 实现 aih ss 的默认形态：TTY 下进入交互选择器，
@@ -106,7 +94,7 @@ func runGlobalSessionPicker(ctx context.Context, runtime commandRuntime, refresh
 		initialRows, _ = scopeGlobalSessionRows(initialRows, visibleAll)
 	}
 	return runSessionPicker(ctx, runtime, pickerStore{
-		store:       store,
+		reader:      sessionReader(store, runtime),
 		runtime:     runtime,
 		allProjects: len(allProjects) > 0 && allProjects[0],
 	}, initialRows, map[string]string{})

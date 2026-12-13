@@ -98,7 +98,7 @@ func runSessionProjectPicker(ctx context.Context, projectPath string, runtime co
 	if err != nil {
 		return err
 	}
-	base := pickerStore{store: store, runtime: runtime, allProjects: true}
+	base := pickerStore{reader: sessionReader(store, runtime), runtime: runtime, allProjects: true}
 	source := pathPickerStore{base: base, path: projectPath}
 	rows, err := source.Rows(ctx)
 	if err != nil {

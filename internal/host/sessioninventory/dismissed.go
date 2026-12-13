@@ -1,4 +1,4 @@
-package main
+package sessioninventory
 
 import (
 	"encoding/json"
@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
+	"github.com/madou1217/ai_home/internal/runtime/regularnativefile"
 )
 
 const (
@@ -28,17 +29,13 @@ func ssDismissedPath(aiHomeDir string) string {
 	return filepath.Join(home, "run", "cache", "complete", ssDismissedFileName)
 }
 
-func ssDismissKey(provider, sessionID string) string {
-	return strings.ToLower(strings.TrimSpace(provider)) + "\x00" + strings.TrimSpace(sessionID)
-}
-
 // readSSDismissed 读取用户按 x/X 关闭过的已结束会话；过期记录自动忽略。
 func readSSDismissed(aiHomeDir string, now time.Time) map[string]bool {
 	path := ssDismissedPath(aiHomeDir)
 	if path == "" {
 		return nil
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := regularnativefile.ReadLimited(path, 4<<20)
 	if err != nil {
 		return nil
 	}
@@ -55,12 +52,15 @@ func readSSDismissed(aiHomeDir string, now time.Time) map[string]bool {
 	return dismissed
 }
 
-func dismissSSSession(aiHomeDir, provider, sessionID string) error {
+func Dismiss(aiHomeDir, provider, sessionID string) error {
 	path := ssDismissedPath(aiHomeDir)
 	if path == "" || strings.TrimSpace(sessionID) == "" {
 		return nil
 	}
-	raw, _ := os.ReadFile(path)
+	raw, err := regularnativefile.ReadLimited(path, 4<<20)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	var document ssDismissedDocument
 	if json.Unmarshal(raw, &document) != nil || document.IDs == nil {
 		document = ssDismissedDocument{IDs: make(map[string]int64)}
@@ -72,7 +72,7 @@ func dismissSSSession(aiHomeDir, provider, sessionID string) error {
 		}
 	}
 	document.At = now.UnixMilli()
-	document.IDs[ssDismissKey(provider, sessionID)] = now.Add(ssDismissedTTL).UnixMilli()
+	document.IDs[nativeRowKey(provider, sessionID)] = now.Add(ssDismissedTTL).UnixMilli()
 	payload, err := json.Marshal(document)
 	if err != nil {
 		return err
@@ -108,7 +108,7 @@ func filterDismissedSessionRows(rows []persistent.SessionRow, dismissed map[stri
 	}
 	selected := rows[:0]
 	for _, row := range rows {
-		if !row.Live && row.NativeID != "" && dismissed[ssDismissKey(row.Provider, row.NativeID)] {
+		if !row.Live && row.NativeID != "" && dismissed[nativeRowKey(row.Provider, row.NativeID)] {
 			continue
 		}
 		selected = append(selected, row)

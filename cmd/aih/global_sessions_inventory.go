@@ -2,52 +2,50 @@ package main
 
 import (
 	"context"
-	"slices"
-	"sync"
+	"strings"
+	"time"
 
+	"github.com/madou1217/ai_home/internal/host/sessioninventory"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
-	"github.com/madou1217/ai_home/internal/runtime/sessionownership"
-	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
 )
 
-// One inventory per list or picker refresh. No process, account or thread
-// metadata survives into a subsequent read or a session takeover decision.
-type nativeInventory struct {
-	home       string
-	hostHome   string
-	states     []nativeStateSession
-	owners     map[string]map[string]string
-	codex      []sessionread.CodexStateSession
-	unassigned map[string]bool // open Codex threads without a unique terminal
-	candidates map[string]map[string][]resolvedCandidate
+// Only CLI reads maintain the registry used by aih codex resume. The WebUI
+// can resolve an updated binding for display without editing a user's session.
+func persistSessionBinding(store *persistent.TmuxSessionStore) func(persistent.SessionRow) {
+	return func(row persistent.SessionRow) {
+		if strings.TrimSpace(row.Socket) == "" || strings.TrimSpace(row.NativeID) == "" || strings.TrimSpace(row.Name) == "" {
+			return
+		}
+		accountRef := strings.TrimSpace(row.AccountRef)
+		runtimeScope := accountRef
+		gateway := row.Gateway || accountRef == ""
+		if gateway {
+			runtimeScope = "gateway"
+		}
+		var created time.Time
+		if ms := persistent.CreatedAtMillis(row); ms > 0 {
+			created = time.UnixMilli(ms).UTC()
+		}
+		_ = store.Registry.Write(context.Background(), persistent.Entry{
+			Provider:     row.Provider,
+			RuntimeScope: runtimeScope,
+			Gateway:      gateway,
+			AccountRef:   row.AccountRef,
+			Socket:       row.Socket,
+			Session:      row.Name,
+			CWD:          row.Path,
+			Label:        row.Label,
+			NativeID:     row.NativeID,
+			ForwardArgs:  row.ForwardArgs,
+			CreatedAt:    created,
+		})
+	}
 }
 
-// Both list entry points must bind tmux rows first, then add native processes,
-// and only then fill gaps from held locks. Scope selection happens afterwards.
-func projectNativeSessions(ctx context.Context, runtime commandRuntime, home string, rows *[]persistent.SessionRow) *nativeInventory {
-	hostHome, _ := resolveCodexHostHome(runtime)
-	inv := &nativeInventory{home: home, hostHome: hostHome, candidates: make(map[string]map[string][]resolvedCandidate)}
-	var processes nativeProcessSnapshot
-	var panes map[int]int
-	var reads sync.WaitGroup
-	reads.Go(func() { panes = codexPaneProcesses(ctx, *rows) })
-	reads.Go(func() { processes = liveNativeCLIProcesses(ctx) })
-	reads.Go(func() { inv.owners = sessionownership.LoadAll(home) })
-	if hostHome != "" {
-		reads.Go(func() { inv.codex = sessionread.ListCodexStateSessionsAcrossAccounts(ctx, home, hostHome) })
-	}
-	inv.states = readNativeStateSessions(home)
-	reads.Wait()
-	paneLocks := codexPaneLocks(ctx, home, panes, processes.chatBackends)
-	inv.unassigned = paneLocks.unassigned
-	// A chat or shared hook must not occupy a native CLI slot in the same cwd,
-	// including the fallback path when process working directories are unreadable.
-	inv.states = slices.DeleteFunc(inv.states, func(state nativeStateSession) bool {
-		return state.Provider == "codex" && inv.unassigned[state.ID]
-	})
-	bindTmuxNativeStates(home, inv.states, *rows, paneLocks)
-	inv.applyBoundNativeTitles(ctx, *rows)
-	inv.appendNativeProviderRows(ctx, processes, rows)
-	inv.appendNativeCodexRows(runtime, rows)
-	return inv
+func managedNativeIDs(home string, rows []persistent.SessionRow) map[string]bool {
+	return sessioninventory.ManagedNativeIDs(home, rows)
+}
+
+func isManagedRecentNativeSession(provider, id string, managed map[string]bool) bool {
+	return sessioninventory.IsManagedRecentNativeSession(provider, id, managed)
 }

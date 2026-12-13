@@ -1,15 +1,17 @@
-package main
+package sessioninventory
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
+	"github.com/madou1217/ai_home/internal/runtime/regularnativefile"
 	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
 )
 
@@ -21,6 +23,7 @@ const (
 )
 
 type latestMessageEntry struct {
+	path    string
 	size    int64
 	mtimeNS int64
 	entries []sessionPreviewEntry
@@ -40,86 +43,67 @@ type latestPathEntry struct {
 	expiry time.Time
 }
 
-var (
-	latestMessageCache sync.Map // key -> latestMessageEntry
-	latestPathCache    sync.Map // key -> latestPathEntry
-)
-
-func latestMessageKey(provider, sessionID string) string {
-	return strings.ToLower(strings.TrimSpace(provider)) + "\x00" + strings.TrimSpace(sessionID)
+// transcriptCache belongs to one picker or one server discovery, not the process.
+// A list and its preview share parsed tails. Never reuse a caller's session
+// path or transcript in a different home.
+type transcriptCache struct {
+	messages sync.Map // transcriptKey -> latestMessageEntry
+	paths    sync.Map // transcriptKey -> latestPathEntry
 }
+
+type transcriptKey struct{ home, hostHome, session string }
 
 // annotateLatestMessages 给有原生 session id 的行补最后一条用户/助手文本。
 // 解析失败只代表这一列显示 "-"，不影响会话列表本身。
-func annotateLatestMessages(
+func (cache *transcriptCache) annotateLatestMessages(
 	ctx context.Context,
-	runtime commandRuntime,
-	aiHomeDir string,
+	options sessionread.Options,
 	rows []persistent.SessionRow,
 ) {
-	if len(rows) == 0 || strings.TrimSpace(aiHomeDir) == "" {
-		return
-	}
-	hostHome := strings.TrimSpace(readEnv(runtime.lookupEnv, "AIH_HOST_HOME"))
-	if hostHome == "" {
-		hostHome, _ = runtime.userHomeDir()
-	}
-	options := sessionread.Options{AIHomeDir: aiHomeDir, HostHomeDir: hostHome}
-	for index := range rows {
+	forRows(ctx, len(rows), func(index int) {
 		row := &rows[index]
 		if strings.TrimSpace(row.NativeID) == "" {
-			continue
+			return
 		}
-		text, role, atMS := latestMessageForSession(ctx, options, row.Provider, row.NativeID)
-		if text == "" {
-			continue
-		}
-		row.LastMessage = text
-		row.LastMessageRole = role
-		if atMS > 0 {
-			row.LastMessageAtMS = atMS
-		}
-	}
+		applyLatestMessage(row, cache.transcriptEntriesForSession(ctx, options, row.Provider, row.NativeID))
+	})
 }
 
-func latestMessageForSession(
-	ctx context.Context,
-	options sessionread.Options,
-	provider string,
-	sessionID string,
-) (string, string, int64) {
-	entries := transcriptEntriesForSession(ctx, options, provider, sessionID, 0)
-	for index := len(entries) - 1; index >= 0; index-- {
-		entry := entries[index]
+func applyLatestMessage(row *persistent.SessionRow, entries []sessionPreviewEntry) {
+	for _, entry := range slices.Backward(entries) {
 		if entry.Kind == "user" || entry.Kind == "assistant" {
-			return entry.Text, entry.Role, entry.AtMS
+			row.LastMessage, row.LastMessageRole = entry.Text, entry.Role
+			if entry.AtMS > 0 {
+				row.LastMessageAtMS = entry.AtMS
+			}
+			return
 		}
 	}
-	return "", "", 0
 }
 
-// transcriptEntriesForSession 返回 transcript 尾部最近的可渲染内容。
-// limit<=0 表示返回缓存中保留的全部条目（最多 maxTranscriptEntries 条）。
-func transcriptEntriesForSession(
+// Entries are immutable and shared only inside this reader.
+func (cache *transcriptCache) transcriptEntriesForSession(
 	ctx context.Context,
 	options sessionread.Options,
 	provider string,
 	sessionID string,
-	limit int,
 ) []sessionPreviewEntry {
-	key := latestMessageKey(provider, sessionID)
-	path := resolveLatestMessagePath(ctx, options, provider, sessionID)
+	if ctx.Err() != nil || sessionread.ValidateSessionRef(provider, sessionID, "") != nil {
+		return nil
+	}
+	key := transcriptKey{options.AIHomeDir, options.HostHomeDir, nativeRowKey(provider, sessionID)}
+	path := cache.resolveLatestMessagePath(ctx, options, provider, sessionID, key)
 	if path == "" {
 		return nil
 	}
 	info, err := os.Stat(path)
-	if err != nil || info.IsDir() {
+	if err != nil || !info.Mode().IsRegular() {
 		return nil
 	}
-	if cached, found := latestMessageCache.Load(key); found {
+	if cached, found := cache.messages.Load(key); found {
 		entry := cached.(latestMessageEntry)
-		if entry.size == info.Size() && entry.mtimeNS == info.ModTime().UnixNano() {
-			return tailPreviewEntries(entry.entries, limit)
+		if entry.path == path && entry.size == info.Size() && entry.mtimeNS == info.ModTime().UnixNano() {
+			return entry.entries
 		}
 	}
 	var entries []sessionPreviewEntry
@@ -133,37 +117,27 @@ func transcriptEntriesForSession(
 			break
 		}
 	}
-	if len(entries) > maxTranscriptEntries {
-		entries = entries[len(entries)-maxTranscriptEntries:]
-	}
-	latestMessageCache.Store(key, latestMessageEntry{
-		size: info.Size(), mtimeNS: info.ModTime().UnixNano(), entries: entries,
+	cache.messages.Store(key, latestMessageEntry{
+		path: path, size: info.Size(), mtimeNS: info.ModTime().UnixNano(), entries: entries,
 	})
-	return tailPreviewEntries(entries, limit)
+	return entries
 }
 
-func tailPreviewEntries(entries []sessionPreviewEntry, limit int) []sessionPreviewEntry {
-	if limit <= 0 || len(entries) <= limit {
-		return append([]sessionPreviewEntry(nil), entries...)
-	}
-	return append([]sessionPreviewEntry(nil), entries[len(entries)-limit:]...)
-}
-
-func resolveLatestMessagePath(
+func (cache *transcriptCache) resolveLatestMessagePath(
 	ctx context.Context,
 	options sessionread.Options,
 	provider string,
 	sessionID string,
+	key transcriptKey,
 ) string {
-	key := latestMessageKey(provider, sessionID)
-	if cached, found := latestPathCache.Load(key); found {
+	if cached, found := cache.paths.Load(key); found {
 		entry := cached.(latestPathEntry)
 		if time.Now().Before(entry.expiry) {
 			return entry.path
 		}
 	}
 	path := sessionread.ResolveSessionFilePath(ctx, options, provider, sessionID, "")
-	latestPathCache.Store(key, latestPathEntry{path: path, expiry: time.Now().Add(latestPathCacheTTL)})
+	cache.paths.Store(key, latestPathEntry{path: path, expiry: time.Now().Add(latestPathCacheTTL)})
 	return path
 }
 
@@ -175,13 +149,19 @@ const (
 )
 
 func collectTranscriptEntries(provider string, lines [][]byte) []sessionPreviewEntry {
-	entries := make([]sessionPreviewEntry, 0, 32)
-	for _, line := range lines {
-		entries = append(entries, parseTranscriptLineEntries(provider, line)...)
+	// The cache only retains the last 60 entries. Walk backwards, including
+	// within multi-block messages, then restore chronological display order.
+	entries := make([]sessionPreviewEntry, 0, maxTranscriptEntries)
+	for _, line := range slices.Backward(lines) {
+		for _, entry := range slices.Backward(parseTranscriptLineEntries(provider, line)) {
+			entries = append(entries, entry)
+			if len(entries) == maxTranscriptEntries {
+				slices.Reverse(entries)
+				return entries
+			}
+		}
 	}
-	if len(entries) > maxTranscriptEntries {
-		entries = entries[len(entries)-maxTranscriptEntries:]
-	}
+	slices.Reverse(entries)
 	return entries
 }
 
@@ -393,7 +373,7 @@ func compactPreviewText(value string) string {
 }
 
 func readFileTailLines(path string, maxBytes int64) ([][]byte, error) {
-	file, err := os.Open(path)
+	file, err := regularnativefile.OpenReader(path)
 	if err != nil {
 		return nil, err
 	}
@@ -402,25 +382,27 @@ func readFileTailLines(path string, maxBytes int64) ([][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !info.Mode().IsRegular() {
+		return nil, os.ErrInvalid
+	}
 	start := info.Size() - maxBytes
 	if start < 0 {
 		start = 0
 	}
-	if _, err := file.Seek(start, io.SeekStart); err != nil {
+	// Read the observed tail in one allocation. A concurrent append belongs
+	// to the next refresh, and a truncate must not cache a partial message.
+	raw := make([]byte, info.Size()-start)
+	if _, err := file.ReadAt(raw, start); err != nil {
 		return nil, err
 	}
-	raw, err := io.ReadAll(file)
-	if err != nil {
-		return nil, err
-	}
-	lines := strings.Split(string(raw), "\n")
+	lines := bytes.Split(raw, []byte{'\n'})
 	if start > 0 && len(lines) > 1 {
 		lines = lines[1:]
 	}
 	result := make([][]byte, 0, len(lines))
 	for _, line := range lines {
-		if trimmed := strings.TrimSpace(line); trimmed != "" {
-			result = append(result, []byte(trimmed))
+		if trimmed := bytes.TrimSpace(line); len(trimmed) > 0 {
+			result = append(result, trimmed)
 		}
 	}
 	return result, nil

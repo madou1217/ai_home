@@ -2,18 +2,15 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
 
+	"github.com/madou1217/ai_home/internal/host/sessioninventory"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 	"github.com/madou1217/ai_home/internal/runtime/sessionproject"
 )
@@ -67,17 +64,17 @@ func runGlobalSessions(
 	if !globalSessionDetailTokens[token] {
 		return runGlobalSessionTarget(ctx, token, runtime, allProjects)
 	}
-	rows, err := collectGlobalRows(ctx, runtime, allProjects)
+	store, err := globalSessionStore(runtime)
+	if err != nil {
+		return err
+	}
+	reader := sessionReader(store, runtime)
+	rows, err := listGlobalRows(ctx, runtime, reader, false, allProjects)
 	if err != nil {
 		return err
 	}
 	if jsonOutput {
-		encoder := json.NewEncoder(runtime.stdout)
-		encoder.SetEscapeHTML(false)
-		return encoder.Encode(map[string]any{
-			"ok":       true,
-			"sessions": buildGlobalSessionJSONRows(ctx, runtime, rows, previewOutput),
-		})
+		return reader.WriteJSON(ctx, runtime.stdout, rows, previewOutput)
 	}
 	writeGlobalSessionGroups(runtime.stdout, rows, collectGlobalLabels(ctx, rows, runtime))
 	return nil
@@ -100,170 +97,23 @@ func collectGlobalRowsMode(
 	if err != nil {
 		return nil, err
 	}
-	store.SkipMissingSockets = true
-	rows, err := store.CollectSessions(ctx)
+	return listGlobalRows(ctx, runtime, sessionReader(store, runtime), refresh, allProjectsRequested(allProjects...))
+}
+
+func listGlobalRows(ctx context.Context, runtime commandRuntime, reader *sessioninventory.Reader, refresh, all bool) ([]persistent.SessionRow, error) {
+	visibleAll := all
+	rows, err := reader.Read(ctx, sessioninventory.Query{
+		RefreshTitles: refresh,
+		Scope: func(rows []persistent.SessionRow) (bool, error) {
+			visibleAll, _ = resolveSessionScope(rows, runtime, all)
+			return visibleAll, nil
+		},
+	})
 	if err != nil {
-		return nil, fmt.Errorf("读取持久会话失败: %w", err)
+		return nil, err
 	}
-	now := time.Now()
-	if refresh {
-		resolveSessionTitles(ctx, runtime, rows)
-	} else {
-		// 与 Node 共用标题缓存：先用未过期缓存补标题/原生会话 id，再把本次结果写回。
-		persistent.ApplySessionCache(rows, persistent.ReadSessionCache(store.AIHomeDir, now))
-	}
-	inv := projectNativeSessions(ctx, runtime, store.AIHomeDir, &rows)
-	// 范围规则：显式 --all-projects 或当前位于 $HOME 时显示全部；当前目录
-	// 有会话时只显示当前项目；当前目录没有会话时回退到全部，避免用户
-	// 站在空目录里以为所有会话都丢了。
-	visibleAll, _ := resolveSessionScope(rows, runtime, allProjectsRequested(allProjects...))
-	inv.appendRecentNativeSessionRows(ctx, &rows, visibleAll)
-	inv.applyNativeTurnStates(rows)
-	rows = filterExternalSessionRows(rows)
-	annotateLatestMessages(ctx, runtime, store.AIHomeDir, rows)
-	rows = filterDismissedSessionRows(rows, readSSDismissed(store.AIHomeDir, now))
-	ensureUniqueSessionTitles(rows)
-	sortSessionRowsForDisplay(rows)
-	_ = persistent.WriteSessionCache(store.AIHomeDir, rows, now)
+	_ = persistent.WriteSessionCache(reader.Store.AIHomeDir, rows, time.Now())
 	return scopeGlobalSessionRows(rows, visibleAll)
-}
-
-// appendNativeCodexRows 把 Go 原生 Codex 进程对应的 state.sqlite 会话投影到 ss。
-// 原生 Go 启动不创建 tmux pane；如果这里只看 TmuxSessionStore，aih ss 会错误地
-// 显示为空，即使 Codex thread 和写锁都还活着。该投影只保存标题/路径/原生 id，
-// 不复制消息正文；NativeOnly 让进入动作走 `aih codex resume <thread>`。
-func (inv *nativeInventory) appendNativeCodexRows(runtime commandRuntime, rows *[]persistent.SessionRow) {
-	if len(inv.codex) == 0 {
-		return
-	}
-	managed := inv.managedIDs(*rows)
-	owners := inv.owners["codex"]
-	lockRoots := codexHomeRoots(runtime)
-	known := make(map[string]bool)
-	for _, row := range *rows {
-		if row.Provider == "codex" && strings.TrimSpace(row.NativeID) != "" {
-			known[strings.TrimSpace(row.NativeID)] = true
-		}
-	}
-	for _, session := range inv.codex {
-		id := strings.TrimSpace(session.ID)
-		// ss is a live/persistent-session view, not a second Codex history
-		// command. State rows without a held writer lock are historical rows.
-		if id == "" || !isCodexThreadID(id) || known[id] || inv.unassigned[id] || strings.TrimSpace(session.CWD) == "" || session.Exec {
-			continue
-		}
-		if !managed["codex\x00"+id] {
-			// 没有 hook/cache/registry 记录：不是 AIH 启动的 thread，
-			// 即使共享 app-server 持锁也不进入 ss。
-			continue
-		}
-		origin, _ := codexLockOriginForRoots(lockRoots, id)
-		if origin == "" || origin == persistent.SessionOriginExternalCodex {
-			// 外部 Codex 的 thread 不属于 aih ss；不杀、不投影。
-			continue
-		}
-		updated := session.UpdatedAtMS
-		if updated == 0 {
-			updated = time.Now().UnixMilli()
-		}
-		accountRef := strings.TrimSpace(owners[id])
-		*rows = append(*rows, persistent.SessionRow{
-			Provider:     "codex",
-			Origin:       origin,
-			RuntimeScope: "native",
-			Socket:       "",
-			Name:         "codex-" + id[:8],
-			Path:         session.CWD,
-			StartPath:    session.CWD,
-			Title:        compactGlobalSessionTitle(session.Title),
-			NativeID:     id,
-			AccountRef:   accountRef,
-			Model:        strings.TrimSpace(session.Model),
-			Effort:       strings.TrimSpace(session.ReasoningEffort),
-			ParentID:     session.ParentID,
-			Subagent:     session.Subagent,
-			AgentName:    session.AgentName,
-			// 写锁只证明 thread 被 Codex app-server 打开过，不等于有交互
-			// CLI 在跑：0.171 的共享 app-server 会同时持有多个 thread 锁。
-			// 真正在跑的会话已由进程投影标记 Live，这里只补空闲行。
-			Live:             false,
-			CreatedAtMS:      updated,
-			LastActivityAtMS: updated,
-			LastActiveAtMS:   updated,
-			NativeOnly:       true,
-		})
-		known[id] = true
-	}
-}
-
-func compactGlobalSessionTitle(value string) string {
-	return compactSessionTitle(value)
-}
-
-// codexLockOriginForRoots 判断 thread 写锁的持有者是否由 AIH 启动。
-// 只有 AIH 管理的持有者才允许进入 ss；外部 Codex 的锁和会话都不属于 AIH。
-func codexLockOriginForRoots(roots []string, threadID string) (string, []int) {
-	live := make([]int, 0, 4)
-	seen := make(map[int]bool, 4)
-	for _, lockPath := range codexThreadLockPathsForRoots(roots, threadID) {
-		info, err := os.Stat(lockPath)
-		if os.IsNotExist(err) || (err == nil && info.Mode().IsRegular() && sessionLockUnused(lockPath)) {
-			continue
-		}
-		for _, pid := range lockHolderPIDs(lockPath) {
-			if !processExists(pid) || seen[pid] {
-				continue
-			}
-			seen[pid] = true
-			live = append(live, pid)
-		}
-	}
-	if len(live) == 0 {
-		return "", nil
-	}
-	for _, pid := range live {
-		if !processHasAIHCodexAncestor(pid) {
-			return persistent.SessionOriginExternalCodex, live
-		}
-	}
-	return persistent.SessionOriginAIHNative, live
-}
-
-// processHasAIHCodexAncestor 只认“由 AIH 的 Codex 启动器/本地 app-server”
-// 产生的进程；不能因为外层是 aih-go codebuddy/claude 就把用户在该终端里
-// 手动启动的 native codex 也算成 aih 管理。
-func processHasAIHCodexAncestor(pid int) bool {
-	seen := make(map[int]bool)
-	for current := pid; current > 1 && !seen[current]; {
-		seen[current] = true
-		command, err := exec.Command("ps", "-o", "command=", "-p", strconv.Itoa(current)).Output()
-		if err != nil {
-			return false
-		}
-		fields := strings.Fields(strings.TrimSpace(string(command)))
-		if len(fields) > 0 {
-			base := strings.ToLower(filepath.Base(strings.Trim(fields[0], "\"'")))
-			switch base {
-			case "aih-server":
-				if strings.Contains(strings.ToLower(strings.Join(fields[1:], " ")), "codex") {
-					return true
-				}
-			case "aih", "aih-go":
-				for _, argument := range fields[1:] {
-					token := strings.ToLower(strings.TrimSpace(argument))
-					if token == "codex" || strings.Contains(token, "__codex") {
-						return true
-					}
-				}
-			}
-		}
-		parent, parentErr := processParentPID(current)
-		if parentErr != nil || parent <= 0 {
-			return false
-		}
-		current = parent
-	}
-	return false
 }
 
 // cachedGlobalRows 用 30 分钟内的 ss-rows.json 先渲染首帧；真实采集
@@ -307,8 +157,8 @@ func cachedGlobalRows(aiHomeDir string) []persistent.SessionRow {
 			LastActiveAtMS:   entry.UpdatedAt,
 		})
 	}
-	ensureUniqueSessionTitles(rows)
-	sortSessionRowsForDisplay(rows)
+	sessioninventory.EnsureUniqueTitles(rows)
+	sessioninventory.SortRows(rows)
 	return rows
 }
 
@@ -392,56 +242,15 @@ func groupSessionsByProject(rows []persistent.SessionRow) []sessionGroup {
 	result := make([]sessionGroup, 0, len(order))
 	for _, project := range order {
 		groupRows := groups[project]
-		sortSessionRowsForDisplay(groupRows)
+		sessioninventory.SortRows(groupRows)
 		result = append(result, sessionGroup{Project: project, Rows: groupRows})
 	}
 	return result
 }
 
-// sortSessionRowsForDisplay 先按项目聚在一起，组内运行中优先、再按最近活动。
-// 选择器和非交互列表共用，避免两处顺序不一致。
-func sortSessionRowsForDisplay(rows []persistent.SessionRow) {
-	if len(rows) < 2 {
-		return
-	}
-	cwd, _ := os.Getwd()
-	sort.SliceStable(rows, func(left, right int) bool {
-		leftProject, rightProject := sessionProjectPath(rows[left]), sessionProjectPath(rows[right])
-		if leftProject != rightProject {
-			leftHere := sessionproject.MatchesCwd(leftProject, cwd)
-			rightHere := sessionproject.MatchesCwd(rightProject, cwd)
-			if leftHere != rightHere {
-				return leftHere
-			}
-			return leftProject < rightProject
-		}
-		leftRank, rightRank := globalSessionStatusRank(rows[left]), globalSessionStatusRank(rows[right])
-		if leftRank != rightRank {
-			return leftRank < rightRank
-		}
-		return sessionActivityMillis(rows[left]) > sessionActivityMillis(rows[right])
-	})
-}
-
-func sessionProjectPath(row persistent.SessionRow) string {
-	project := strings.TrimSpace(row.Path)
-	if project == "" {
-		project = strings.TrimSpace(row.StartPath)
-	}
-	if project == "" {
-		return "-"
-	}
-	return project
-}
-
+func sessionProjectPath(row persistent.SessionRow) string { return sessioninventory.ProjectPath(row) }
 func sessionActivityMillis(row persistent.SessionRow) int64 {
-	if row.LastActivityAtMS != 0 {
-		return row.LastActivityAtMS
-	}
-	if row.LastActiveAtMS != 0 {
-		return row.LastActiveAtMS
-	}
-	return persistent.CreatedAtMillis(row)
+	return sessioninventory.ActivityMillis(row)
 }
 
 // writeGlobalSessionGroups 渲染按项目分组的固定列表。
@@ -479,52 +288,13 @@ func writeGlobalSessionGroups(
 	_, _ = fmt.Fprintln(output, "\n提示（● 运行中 / ◐ 等待输入 / ○ 空闲 / ✕ 已结束）：Enter=进入，c=复制ID，y=复制命令，d=详情，x=关闭选中，X=关闭空闲/已结束。")
 }
 
-// sessionStatus 把「进程是否存活」和「轮次是否在跑」收敛成一个状态。
-// working/waiting 来自 Provider hook；没有 hook 时按 tmux 附着情况退化。
-type sessionStatus struct {
-	Kind  string
-	Icon  string
-	Label string
-}
+type sessionStatus = sessioninventory.Status
 
-func globalSessionState(row persistent.SessionRow) sessionStatus {
-	// tmux 会话即使没有客户端附着，pane 仍在，可以直接 attach；原生行
-	// 没有进程就是已结束，只能 resume。两者不能共用"空闲"。
-	if row.PaneDead {
-		return sessionStatus{Kind: "ended", Icon: "✕", Label: "已结束"}
-	}
-	alive := row.Live || strings.TrimSpace(row.Socket) != "" || row.PanePID > 0
-	if !alive {
-		return sessionStatus{Kind: "ended", Icon: "✕", Label: "已结束"}
-	}
-	switch strings.ToLower(strings.TrimSpace(row.TurnState)) {
-	case "working":
-		return sessionStatus{Kind: "running", Icon: "●", Label: "运行中"}
-	case "waiting":
-		return sessionStatus{Kind: "waiting", Icon: "◐", Label: "等待输入"}
-	case "completed", "idle":
-		return sessionStatus{Kind: "idle", Icon: "○", Label: "空闲"}
-	}
-	if row.Live {
-		return sessionStatus{Kind: "running", Icon: "●", Label: "运行中"}
-	}
-	return sessionStatus{Kind: "idle", Icon: "○", Label: "空闲"}
-}
+func globalSessionState(row persistent.SessionRow) sessionStatus { return sessioninventory.State(row) }
 
 func globalSessionStatus(row persistent.SessionRow) string {
 	state := globalSessionState(row)
 	return state.Icon + " " + state.Label
-}
-
-func globalSessionStatusRank(row persistent.SessionRow) int {
-	switch globalSessionState(row).Kind {
-	case "running":
-		return 0
-	case "waiting":
-		return 1
-	default:
-		return 2
-	}
 }
 
 func globalSessionAccount(row persistent.SessionRow, labels map[string]string) string {
@@ -544,7 +314,7 @@ func globalSessionAccount(row persistent.SessionRow, labels map[string]string) s
 }
 
 func globalSessionTitle(row persistent.SessionRow) string {
-	return displaySessionTitle(row)
+	return sessioninventory.DisplayTitle(row)
 }
 
 func globalSessionID(row persistent.SessionRow) string {

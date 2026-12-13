@@ -634,18 +634,8 @@ func recordProviderCLI(aiHomeDir, providerID string) (string, func()) {
 	return instance.ID, func() { _ = store.MarkExited(instance.ID) }
 }
 
-// isNumericAccountToken 判断 token 是否是 CLI 数字别名。
 func isNumericAccountToken(value string) bool {
-	text := strings.TrimSpace(value)
-	if text == "" {
-		return false
-	}
-	for _, char := range text {
-		if char < '0' || char > '9' {
-			return false
-		}
-	}
-	return true
+	return providercli.IsNumericAccountToken(value)
 }
 
 // commandNeedsNativeStore 使用同一套 LaunchIntent 解析，避免命令入口重新猜测模式。

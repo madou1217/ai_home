@@ -4,10 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 )
 
 // CodexStateSession 是 Codex state_*.sqlite threads 表里的顶层会话。
@@ -37,53 +38,57 @@ type CodexStateSession struct {
 // 只返回 cwd/title 可用的顶层会话；归档、子代理与已删除账号的线程由调用方
 // 用 ReadCodexExcludedThreadIDs 再过滤。读不到任一 state DB 时返回 nil。
 func ListCodexStateSessions(ctx context.Context, hostHome string) []CodexStateSession {
-	home := strings.TrimSpace(hostHome)
-	if home == "" {
-		return nil
-	}
-	codexDir := filepath.Join(home, providerroot.ConfigDir("codex"))
-	paths := ListCodexStateDBPaths(codexDir)
-	if len(paths) == 0 {
-		return nil
-	}
-	// 账号投影之间可能用软链共享同一份 state DB；按真实路径去重，避免
-	// 多账号扫描时重复读同一个文件。
-	uniquePaths := make([]string, 0, len(paths))
-	seenPaths := make(map[string]bool, len(paths))
-	for _, path := range paths {
-		real := path
-		if resolved, err := filepath.EvalSymlinks(path); err == nil {
-			real = resolved
-		}
-		if seenPaths[real] {
-			continue
-		}
-		seenPaths[real] = true
-		uniquePaths = append(uniquePaths, path)
-	}
-	paths = uniquePaths
+	return listCodexStateSessions(ctx, []string{hostHome})
+}
+
+// Projected homes often link to the host database. Deduplicate per scan, not
+// per home. Visit the host first to preserve tie-breaking between accounts.
+func listCodexStateSessions(ctx context.Context, homes []string) []CodexStateSession {
+	seenPaths := make(map[string]bool)
 	byID := make(map[string]CodexStateSession)
-	for _, dbPath := range paths {
-		db, exists, err := openReadOnlySQLite(ctx, dbPath)
-		if err != nil || !exists {
+	for _, home := range homes {
+		home = strings.TrimSpace(home)
+		if home == "" {
 			continue
 		}
-		if sqliteTableExists(ctx, db, "threads") {
-			columns := getSQLiteTableColumns(ctx, db, "threads")
-			if columns["id"] && columns["cwd"] {
-				for _, row := range readCodexStateThreadRows(ctx, db, columns) {
-					id := strings.TrimSpace(row.ID)
-					if id == "" || strings.TrimSpace(row.CWD) == "" {
-						continue
-					}
-					previous, found := byID[id]
-					if !found || row.UpdatedAtMS > previous.UpdatedAtMS || (row.UpdatedAtMS == previous.UpdatedAtMS && len(row.Title) > len(previous.Title)) {
-						byID[id] = row
+		for _, dbPath := range ListCodexStateDBPaths(filepath.Join(home, providerroot.ConfigDir("codex"))) {
+			if ctx.Err() != nil {
+				return nil
+			}
+			real := dbPath
+			if resolved, err := filepath.EvalSymlinks(dbPath); err == nil {
+				real = resolved
+			}
+			if seenPaths[real] {
+				continue
+			}
+			db, exists, err := openReadOnlySQLite(ctx, dbPath)
+			if err != nil || !exists {
+				continue
+			}
+			if sqliteTableExists(ctx, db, "threads") {
+				columns := getSQLiteTableColumns(ctx, db, "threads")
+				if columns["id"] && columns["cwd"] {
+					rows := readCodexStateThreadRows(ctx, db, columns)
+					// A failed query must not suppress a usable alias later in the scan.
+					seenPaths[real] = rows != nil
+					for _, row := range rows {
+						id := strings.TrimSpace(row.ID)
+						if id == "" || strings.TrimSpace(row.CWD) == "" {
+							continue
+						}
+						previous, found := byID[id]
+						if !found || row.UpdatedAtMS > previous.UpdatedAtMS || (row.UpdatedAtMS == previous.UpdatedAtMS && len(row.Title) > len(previous.Title)) {
+							byID[id] = row
+						}
 					}
 				}
 			}
+			_ = db.Close()
 		}
-		_ = db.Close()
+	}
+	if len(seenPaths) == 0 {
+		return nil
 	}
 	out := make([]CodexStateSession, 0, len(byID))
 	for _, session := range byID {
@@ -98,45 +103,17 @@ func ListCodexStateSessions(ctx context.Context, hostHome string) []CodexStateSe
 // 会话只落在自己的投影里；只扫宿主会让 aih ss 看不到这些会话，也读不到原
 // model/effort。
 func ListCodexStateSessionsAcrossAccounts(ctx context.Context, aiHomeDir, hostHomeDir string) []CodexStateSession {
-	homes := make([]string, 0, 8)
-	seenHome := make(map[string]bool)
-	addHome := func(home string) {
-		home = strings.TrimSpace(home)
-		if home == "" || seenHome[home] {
-			return
-		}
-		seenHome[home] = true
-		homes = append(homes, home)
-	}
-	addHome(hostHomeDir)
-	aiHome := strings.TrimSpace(aiHomeDir)
-	if aiHome != "" {
+	homes := []string{hostHomeDir}
+	if aiHome := strings.TrimSpace(aiHomeDir); aiHome != "" {
 		for _, ref := range ListProviderAccountRefs(Options{AIHomeDir: aiHome}, "codex") {
-			if runtimeDir := ResolveAccountRuntimeDir(aiHome, "codex", ref); runtimeDir != "" {
-				addHome(runtimeDir)
-			}
+			homes = append(homes, ResolveAccountRuntimeDir(aiHome, "codex", ref))
 		}
 	}
-	byID := make(map[string]CodexStateSession)
-	for _, home := range homes {
-		for _, session := range ListCodexStateSessions(ctx, home) {
-			id := strings.TrimSpace(session.ID)
-			if id == "" {
-				continue
-			}
-			previous, found := byID[id]
-			if !found || session.UpdatedAtMS > previous.UpdatedAtMS ||
-				(session.UpdatedAtMS == previous.UpdatedAtMS && len(session.Title) > len(previous.Title)) {
-				byID[id] = session
-			}
-		}
+	rows := listCodexStateSessions(ctx, homes)
+	if rows == nil && ctx.Err() == nil {
+		return []CodexStateSession{}
 	}
-	out := make([]CodexStateSession, 0, len(byID))
-	for _, session := range byID {
-		out = append(out, session)
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].UpdatedAtMS > out[j].UpdatedAtMS })
-	return out
+	return rows
 }
 
 func parseCodexSubagentSource(raw string) (string, string, bool) {
@@ -233,6 +210,9 @@ func readCodexStateThreadRows(ctx context.Context, db *sql.DB, columns map[strin
 			Exec:            strings.EqualFold(strings.TrimSpace(source.String), "exec"),
 			ThreadKind:      strings.TrimSpace(threadSource.String),
 		})
+	}
+	if rows.Err() != nil {
+		return nil
 	}
 	return out
 }

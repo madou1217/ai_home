@@ -1,7 +1,9 @@
-package main
+package sessioninventory
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,7 +11,6 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
-	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
 )
 
 // globalSessionJSONRow 在 aih ss 行上附加卡片实时预览。匿名嵌入保证原有
@@ -26,23 +27,34 @@ const (
 	tmuxCaptureTimeout    = 1500 * time.Millisecond
 )
 
-func buildGlobalSessionJSONRows(
+// WriteJSON preserves the CLI contract, including [] instead of null when empty.
+func (r *Reader) WriteJSON(ctx context.Context, output io.Writer, rows []persistent.SessionRow, withPreview bool) error {
+	items := r.cards(ctx, rows, withPreview)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	encoder := json.NewEncoder(output)
+	encoder.SetEscapeHTML(false)
+	return encoder.Encode(map[string]any{"ok": true, "sessions": items})
+}
+
+func (r *Reader) cards(
 	ctx context.Context,
-	runtime commandRuntime,
 	rows []persistent.SessionRow,
 	withPreview bool,
 ) []globalSessionJSONRow {
-	result := make([]globalSessionJSONRow, 0, len(rows))
+	result := make([]globalSessionJSONRow, len(rows))
 	if !withPreview {
-		for _, row := range rows {
-			result = append(result, globalSessionJSONRow{SessionRow: row})
+		for index, row := range rows {
+			result[index].SessionRow = row
 		}
 		return result
 	}
 
-	options, available := previewReadOptions(runtime)
+	options := r.options()
 	tmux := findTmuxCommand()
-	for _, row := range rows {
+	forRows(ctx, len(rows), func(index int) {
+		row := rows[index]
 		item := globalSessionJSONRow{SessionRow: row}
 		// tmux 行展示真实终端画面；原生 CLI（Warp 等持有 PTY）无法读取屏幕，
 		// 退化为实时 transcript 内容，避免伪造画面。
@@ -52,28 +64,17 @@ func buildGlobalSessionJSONRows(
 				item.PreviewSource = "tmux"
 			}
 		}
-		if len(item.Preview) == 0 && available && strings.TrimSpace(row.NativeID) != "" {
-			entries := transcriptEntriesForSession(ctx, options, row.Provider, row.NativeID, sessionPreviewEntries)
-			if len(entries) > 0 {
-				item.Preview = entries
+		if strings.TrimSpace(row.NativeID) != "" {
+			entries := r.transcripts.transcriptEntriesForSession(ctx, options, row.Provider, row.NativeID)
+			applyLatestMessage(&item.SessionRow, entries)
+			if len(item.Preview) == 0 && len(entries) > 0 {
+				item.Preview = entries[max(0, len(entries)-sessionPreviewEntries):]
 				item.PreviewSource = "transcript"
 			}
 		}
-		result = append(result, item)
-	}
+		result[index] = item
+	})
 	return result
-}
-
-func previewReadOptions(runtime commandRuntime) (sessionread.Options, bool) {
-	store, err := globalSessionStore(runtime)
-	if err != nil || strings.TrimSpace(store.AIHomeDir) == "" {
-		return sessionread.Options{}, false
-	}
-	hostHome := strings.TrimSpace(readEnv(runtime.lookupEnv, "AIH_HOST_HOME"))
-	if hostHome == "" {
-		hostHome, _ = runtime.userHomeDir()
-	}
-	return sessionread.Options{AIHomeDir: store.AIHomeDir, HostHomeDir: hostHome}, true
 }
 
 func captureTmuxPreview(

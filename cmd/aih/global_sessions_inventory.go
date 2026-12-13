@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"slices"
 	"sync"
 
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
@@ -17,6 +18,7 @@ type nativeInventory struct {
 	states     []nativeStateSession
 	owners     map[string]map[string]string
 	codex      []sessionread.CodexStateSession
+	unassigned map[string]bool // open Codex threads without a unique terminal
 	candidates map[string]map[string][]resolvedCandidate
 }
 
@@ -25,10 +27,10 @@ type nativeInventory struct {
 func projectNativeSessions(ctx context.Context, runtime commandRuntime, home string, rows *[]persistent.SessionRow) *nativeInventory {
 	hostHome, _ := resolveCodexHostHome(runtime)
 	inv := &nativeInventory{home: home, hostHome: hostHome, candidates: make(map[string]map[string][]resolvedCandidate)}
-	var processes []nativeCLIProcess
-	var paneLocks map[int]map[string]bool
+	var processes nativeProcessSnapshot
+	var panes map[int]int
 	var reads sync.WaitGroup
-	reads.Go(func() { paneLocks = codexPaneLocks(ctx, *rows) })
+	reads.Go(func() { panes = codexPaneProcesses(ctx, *rows) })
 	reads.Go(func() { processes = liveNativeCLIProcesses(ctx) })
 	reads.Go(func() { inv.owners = sessionownership.LoadAll(home) })
 	if hostHome != "" {
@@ -36,6 +38,13 @@ func projectNativeSessions(ctx context.Context, runtime commandRuntime, home str
 	}
 	inv.states = readNativeStateSessions(home)
 	reads.Wait()
+	paneLocks := codexPaneLocks(ctx, home, panes, processes.chatBackends)
+	inv.unassigned = paneLocks.unassigned
+	// A chat or shared hook must not occupy a native CLI slot in the same cwd,
+	// including the fallback path when process working directories are unreadable.
+	inv.states = slices.DeleteFunc(inv.states, func(state nativeStateSession) bool {
+		return state.Provider == "codex" && inv.unassigned[state.ID]
+	})
 	bindTmuxNativeStates(home, inv.states, *rows, paneLocks)
 	inv.applyBoundNativeTitles(ctx, *rows)
 	inv.appendNativeProviderRows(ctx, processes, rows)

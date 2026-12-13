@@ -149,7 +149,7 @@ func (inv *nativeInventory) appendNativeCodexRows(runtime commandRuntime, rows *
 		id := strings.TrimSpace(session.ID)
 		// ss is a live/persistent-session view, not a second Codex history
 		// command. State rows without a held writer lock are historical rows.
-		if id == "" || !isCodexThreadID(id) || known[id] || strings.TrimSpace(session.CWD) == "" || session.Exec {
+		if id == "" || !isCodexThreadID(id) || known[id] || inv.unassigned[id] || strings.TrimSpace(session.CWD) == "" || session.Exec {
 			continue
 		}
 		if !managed["codex\x00"+id] {

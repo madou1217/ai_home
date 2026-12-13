@@ -44,6 +44,12 @@ type nativeCLIProcess struct {
 	CWD        string
 }
 
+type nativeProcessSnapshot struct {
+	available    bool
+	processes    []nativeCLIProcess
+	chatBackends map[int]bool
+}
+
 type nativeStateSession struct {
 	Provider    string
 	ID          string
@@ -66,18 +72,17 @@ type nativeSelectedSession struct {
 	Effort      string
 }
 
-// bindTmuxNativeStates 把 tmux 行和 hook state 的原生 session id 绑定。
+// bindTmuxNativeStates 用唯一写锁绑定 Codex；其他 provider 沿用 hook state。
 // 包装在 tmux 里的 provider 进程父链是 tmux server，不会出现在原生进程
 // 探测里；不绑定的话 hook/最近会话投影会再补一行同项目同 provider 的记录。
-func bindTmuxNativeStates(aiHomeDir string, states []nativeStateSession, rows []persistent.SessionRow, paneLocks map[int]map[string]bool) {
+func bindTmuxNativeStates(aiHomeDir string, states []nativeStateSession, rows []persistent.SessionRow, paneLocks codexPaneSnapshot) {
 	if len(rows) == 0 {
 		return
 	}
-	used := make(map[string]bool, len(rows))
-	for _, row := range rows {
-		if id := strings.TrimSpace(row.NativeID); id != "" {
-			used[strings.ToLower(strings.TrimSpace(row.Provider))+"\x00"+id] = true
-		}
+	changed := make(map[int]bool)
+	owner := make(map[string]int, len(paneLocks.bound))
+	for pane, id := range paneLocks.bound {
+		owner[id] = pane
 	}
 	// Codex tmux 行的 thread 归属以 pane 实际持有的写锁为准。注册表里的
 	// native_id 可能是首次绑定时的猜测，TUI 里 /resume 或 /new 换了 thread
@@ -88,22 +93,29 @@ func bindTmuxNativeStates(aiHomeDir string, states []nativeStateSession, rows []
 			strings.TrimSpace(row.Socket) == "" || row.PanePID <= 0 {
 			continue
 		}
-		bound := codexThreadForPane(paneLocks[row.PanePID], states, row.Path)
-		if bound == "" || strings.TrimSpace(row.NativeID) == bound {
-			continue
+		previous := strings.TrimSpace(row.NativeID)
+		other := owner[previous]
+		if paneLocks.ambiguous[row.PanePID] || paneLocks.unassigned[previous] || (other != 0 && other != row.PanePID) {
+			// A pre-pooling registry/cache entry can point to the other TUI.
+			// Keep this pane's name and screen, not another session's transcript.
+			row.NativeID, row.Label = "", ""
 		}
-		if previous := strings.TrimSpace(row.NativeID); previous != "" {
-			delete(used, "codex\x00"+previous)
+		if id := paneLocks.bound[row.PanePID]; id != "" && strings.TrimSpace(row.NativeID) != id {
+			row.NativeID, row.Label = id, ""
+			changed[index] = true
 		}
-		row.NativeID = bound
-		used["codex\x00"+bound] = true
 	}
+	used := nativeRowIndex(rows)
 	for index := range rows {
 		row := &rows[index]
 		if strings.TrimSpace(row.Socket) == "" || strings.TrimSpace(row.NativeID) != "" {
 			continue
 		}
 		providerID := strings.ToLower(strings.TrimSpace(row.Provider))
+		if providerID == "codex" {
+			// The newest hook in a directory may be another TUI or a chat job.
+			continue
+		}
 		cwd := normalizeSessionProjectPath(sessionProjectPath(*row))
 		best := -1
 		for stateIndex, state := range states {
@@ -126,15 +138,22 @@ func bindTmuxNativeStates(aiHomeDir string, states []nativeStateSession, rows []
 		}
 		state := states[best]
 		row.NativeID = strings.TrimSpace(state.ID)
+		changed[index] = true
 		used[providerID+"\x00"+row.NativeID] = true
 	}
 	// 把 NativeID 写回持久注册表，aih codex resume 才能不扫全表直接找到
 	// 对应的 tmux socket/session 并 attach。
+	if len(changed) == 0 {
+		return
+	}
 	registry, err := persistent.NewRegistry(filepath.Join(filepath.Clean(aiHomeDir), "run"))
 	if err != nil {
 		return
 	}
-	for _, row := range rows {
+	for index, row := range rows {
+		if !changed[index] {
+			continue
+		}
 		if strings.TrimSpace(row.Socket) == "" || strings.TrimSpace(row.NativeID) == "" || strings.TrimSpace(row.Name) == "" {
 			continue
 		}
@@ -143,6 +162,10 @@ func bindTmuxNativeStates(aiHomeDir string, states []nativeStateSession, rows []
 		gateway := row.Gateway || accountRef == ""
 		if gateway {
 			runtimeScope = "gateway"
+		}
+		var created time.Time
+		if ms := persistent.CreatedAtMillis(row); ms > 0 {
+			created = time.UnixMilli(ms).UTC()
 		}
 		_ = registry.Write(context.Background(), persistent.Entry{
 			Provider:     row.Provider,
@@ -155,6 +178,7 @@ func bindTmuxNativeStates(aiHomeDir string, states []nativeStateSession, rows []
 			Label:        row.Label,
 			NativeID:     row.NativeID,
 			ForwardArgs:  row.ForwardArgs,
+			CreatedAt:    created,
 		})
 	}
 }
@@ -197,12 +221,12 @@ func (inv *nativeInventory) applyBoundNativeTitles(ctx context.Context, rows []p
 
 // appendNativeProviderRows 把存活的 Provider 原生会话补进 ss 行集。只在
 // 已有行没有同一 NativeID 时追加，避免和 Codex 锁投影或 tmux 行重复。
-func (inv *nativeInventory) appendNativeProviderRows(ctx context.Context, processes []nativeCLIProcess, rows *[]persistent.SessionRow) {
+func (inv *nativeInventory) appendNativeProviderRows(ctx context.Context, snapshot nativeProcessSnapshot, rows *[]persistent.SessionRow) {
 	if ctx.Err() != nil {
 		return
 	}
-	states := inv.states
-	if len(processes) == 0 && len(states) == 0 {
+	states, processes := inv.states, snapshot.processes
+	if len(processes) == 0 && (snapshot.available || len(states) == 0) {
 		return
 	}
 	now := time.Now()
@@ -229,7 +253,7 @@ func (inv *nativeInventory) appendNativeProviderRows(ctx context.Context, proces
 
 	// 进程表不可用（Windows / 受限环境）时退回 hook 运行态：只收最近 10 分钟
 	// 仍在 working/waiting 的会话，避免把崩溃残留的旧 working 状态当活跃。
-	if len(processes) == 0 {
+	if !snapshot.available {
 		for _, state := range states {
 			if !isNativeTurnActive(state.TurnState) || state.LastEventAt <= 0 {
 				continue
@@ -527,7 +551,8 @@ func (inv *nativeInventory) applyNativeTurnStates(rows []persistent.SessionRow) 
 		if id == "" {
 			continue
 		}
-		if state, found := latestByKey[nativeRowKey(rows[index].Provider, id)]; found {
+		if state, found := latestByKey[nativeRowKey(rows[index].Provider, id)]; found &&
+			!(rows[index].Origin == persistent.SessionOriginAIHEnded && isNativeTurnActive(state.TurnState)) {
 			rows[index].TurnState = state.TurnState
 		}
 		if strings.TrimSpace(rows[index].AccountRef) == "" {
@@ -701,7 +726,7 @@ func (inv *nativeInventory) candidatesFor(ctx context.Context, providerID string
 	byPath := make(map[string][]resolvedCandidate)
 	if strings.EqualFold(providerID, "codex") {
 		for _, session := range inv.codex {
-			if session.Exec {
+			if session.Exec || inv.unassigned[strings.TrimSpace(session.ID)] {
 				continue
 			}
 			key := normalizeSessionProjectPath(session.CWD)
@@ -728,13 +753,13 @@ func (inv *nativeInventory) candidatesFor(ctx context.Context, providerID string
 
 // liveNativeCLIProcesses 枚举由 aih 启动、仍在运行的 Provider CLI 进程。
 // cwd 与账号取宿主事实；tmux 管理的会话已有 tmux 行，这里跳过。
-func liveNativeCLIProcesses(ctx context.Context) []nativeCLIProcess {
+func liveNativeCLIProcesses(ctx context.Context) nativeProcessSnapshot {
 	if goruntime.GOOS == "windows" {
-		return nil
+		return nativeProcessSnapshot{}
 	}
 	catalog, err := providers.NewCatalog(providers.BuiltinManifest())
 	if err != nil {
-		return nil
+		return nativeProcessSnapshot{}
 	}
 	knownBinary := make(map[string]bool)
 	knownProvider := make(map[string]bool)
@@ -756,7 +781,7 @@ func liveNativeCLIProcesses(ctx context.Context) []nativeCLIProcess {
 		binaryByProvider[providerID] = binary
 	}
 	if len(knownBinary) == 0 {
-		return nil
+		return nativeProcessSnapshot{}
 	}
 	binaryFor := func(providerID string) string {
 		normalized := strings.ToLower(strings.TrimSpace(providerID))
@@ -772,7 +797,7 @@ func liveNativeCLIProcesses(ctx context.Context) []nativeCLIProcess {
 		ctx, "ps", "eww", "-U", strconv.Itoa(os.Getuid()), "-o", "pid=,ppid=,command=",
 	).Output()
 	if err != nil {
-		return nil
+		return nativeProcessSnapshot{}
 	}
 	linePattern := regexp.MustCompile("^\\s*(\\d+)\\s+(\\d+)\\s+(.*)$")
 	byPID := make(map[int]nativeProcessInfo)
@@ -791,14 +816,24 @@ func liveNativeCLIProcesses(ctx context.Context) []nativeCLIProcess {
 		byPID[pid] = info
 		processes = append(processes, info)
 	}
+	// A successful scan with no interactive candidates is different from a
+	// missing or unusable ps. Hooks from headless jobs are not terminal PIDs.
+	if _, ok := byPID[os.Getpid()]; !ok {
+		return nativeProcessSnapshot{}
+	}
 	candidates := make([]nativeCLIProcess, 0, 16)
 	candidatePIDs := make([]int, 0, 16)
+	snapshot := nativeProcessSnapshot{available: true, chatBackends: make(map[int]bool)}
 	for _, process := range processes {
 		args := strings.Fields(process.command)
 		if len(args) == 0 {
 			continue
 		}
 		binary, execIndex := nativeProviderBinaryFromArgs(args, knownBinary)
+		if binary == "codex" && execIndex == 0 && len(args) > 1 && args[1] == "app-server" &&
+			isChatCodexBackend(args[2:], byPID[process.ppid].command) {
+			snapshot.chatBackends[process.pid] = true
+		}
 		if binary == "" || nativeCLIHeadless(args[execIndex+1:]) {
 			continue
 		}
@@ -858,7 +893,7 @@ func liveNativeCLIProcesses(ctx context.Context) []nativeCLIProcess {
 		candidatePIDs = append(candidatePIDs, process.pid)
 	}
 	if len(candidates) == 0 {
-		return nil
+		return snapshot
 	}
 	workingDirs := nativeProcessWorkingDirs(ctx, candidatePIDs)
 	result := make([]nativeCLIProcess, 0, len(candidates))
@@ -870,7 +905,26 @@ func liveNativeCLIProcesses(ctx context.Context) []nativeCLIProcess {
 		candidate.CWD = cwd
 		result = append(result, candidate)
 	}
-	return result
+	snapshot.processes = result
+	// A usable ps with no candidates is authoritative. If there were real
+	// candidates but no cwd could be read, preserve the hook fallback.
+	snapshot.available = len(result) > 0
+	return snapshot
+}
+
+// A stdio child of the Go HTTP server is a chat worker, not a terminal.
+// The per-terminal __codex-local-app-server bridge is a different parent.
+func isChatCodexBackend(args []string, parent string) bool {
+	fields := strings.Fields(parent)
+	if len(fields) == 0 || nativeBinaryBase(fields[0]) != "aih-server" || (len(fields) > 1 && fields[1] == "__codex-local-app-server") {
+		return false
+	}
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "--listen" {
+			return args[i+1] == "stdio://"
+		}
+	}
+	return false
 }
 
 func nativeProviderBinaryFromArgs(args []string, known map[string]bool) (string, int) {

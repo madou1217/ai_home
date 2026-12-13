@@ -24,8 +24,7 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 	if e != nil {
 		return o, e
 	}
-	sid := stageSessionID(r)
-	s, e := c.Store().GetSession(ctx, sid)
+	s, cmd, e := d.stageRecords(ctx, c, item, r)
 	if e != nil {
 		return o, e
 	}
@@ -36,16 +35,9 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 		}
 		return o, nil
 	}
-	b, _ := s.RuntimeBinding["requirementStage"].(map[string]any)
-	if str(b["requirementId"]) != item.ID || str(b["stage"]) != r.Stage || s.ExecutionAccountRef != r.Requested.AccountRef {
-		return o, fmt.Errorf("原生阶段绑定不一致")
-	}
+	sid := s.SessionID
 	o.SessionID = sid
-	cmd, e := c.Store().GetCommand(ctx, stageCommandID(r))
-	if e != nil {
-		return o, e
-	}
-	if cmd == nil || cmd.SessionID != sid {
+	if cmd == nil {
 		if time.Now().UnixMilli()-r.UpdatedAt > 60000 && s.ActiveTurn == nil && s.State == "idle" {
 			o.State = "not_started"
 			o.Reason = "未确认原生指令，未重新派发"
@@ -63,8 +55,12 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 		}
 		return o, nil
 	}
-	if r.TurnID != "" && r.TurnID != o.TurnID {
-		return o, fmt.Errorf("当前阶段回执轮次不一致")
+	snap, e := c.Store().GetSnapshot(ctx, sid)
+	if e != nil {
+		return o, e
+	}
+	if e = checkStageSnapshot(snap, cmd); e != nil {
+		return o, e
 	}
 	observed, _ := s.RuntimeBinding["requirementStageObserved"].(map[string]any)
 	if str(observed["turnId"]) == o.TurnID {
@@ -89,12 +85,8 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 			return o, nil
 		}
 	}
-	snap, e := c.Store().GetSnapshot(ctx, sid)
-	if e != nil {
-		return o, e
-	}
 	// Replay canonical events in sequence; cursor advances only with their outputs.
-	events, e := c.Store().ListEvents(ctx, sid, r.Cursor, nil, 512)
+	events, e := c.Store().ListEvents(ctx, sid, r.Cursor, &snap.ThroughSeq, 512)
 	if e != nil {
 		return o, e
 	}
@@ -104,6 +96,9 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 		o.Cursor = ev.Seq
 		if ev.TurnID != o.TurnID {
 			continue
+		}
+		if ev.Type == "run.lost" || ev.Type == "turn.failed" && ev.Payload["outcomeUnknown"] == true {
+			return requirements.StageObservation{}, fmt.Errorf("%w: 原生轮次结果不明，保留工作区", requirements.ErrConflict)
 		}
 		before := len(o.Updates)
 		switch ev.Type {
@@ -419,26 +414,22 @@ func stageSubagents(snap *chatruntime.Snapshot, turnID, parent string, history [
 	}
 	return out
 }
-func (d *WorkDispatcher) StopStage(ctx context.Context, r requirements.StageRun) (requirements.StageObservation, error) {
+func (d *WorkDispatcher) StopStage(ctx context.Context, item requirements.Requirement, r requirements.StageRun) (requirements.StageObservation, error) {
 	var o requirements.StageObservation
 	c, e := d.stageChat()
 	if e != nil {
 		return o, e
 	}
-	sid := stageSessionID(r)
-	s, e := c.Store().RequireSession(ctx, sid)
+	s, cmd, e := d.stageRecords(ctx, c, item, r)
 	if e != nil {
 		return o, e
 	}
-	cmd, e := c.Store().GetCommand(ctx, stageCommandID(r))
-	if e != nil {
-		return o, e
-	}
-	if cmd == nil || cmd.SessionID != sid {
+	if cmd == nil || s == nil || r.ControlIntent == "" {
 		return o, fmt.Errorf("%w: 原生指令尚未确认", requirements.ErrConflict)
 	}
+	sid := s.SessionID
 	tid := str(cmd.Result["turnId"])
-	if tid == "" || r.TurnID != "" && r.TurnID != tid {
+	if tid == "" {
 		return o, fmt.Errorf("%w: 原生轮次尚未确认", requirements.ErrConflict)
 	}
 	o.SessionID, o.TurnID = sid, tid
@@ -455,6 +446,9 @@ func (d *WorkDispatcher) StopStage(ctx context.Context, r requirements.StageRun)
 	for {
 		snap, e := c.Store().GetSnapshot(deadline, sid)
 		if e != nil {
+			return o, e
+		}
+		if e = checkStageSnapshot(snap, cmd); e != nil {
 			return o, e
 		}
 		quiet, proofErr := c.RequirementStageQuiescent(deadline, sid, tid, stageChildIDs(r), true)
@@ -475,41 +469,36 @@ func (d *WorkDispatcher) StopStage(ctx context.Context, r requirements.StageRun)
 	}
 }
 
-func (d *WorkDispatcher) VerifyStageStopped(ctx context.Context, r requirements.StageRun) error {
-	return d.verifyStageStopped(ctx, r, "")
+func (d *WorkDispatcher) VerifyStageStopped(ctx context.Context, item requirements.Requirement, r requirements.StageRun) error {
+	return d.verifyStageStopped(ctx, item, r, false)
 }
 
 // VerifyReviewRetry requires a previously executed, terminal review. A command
 // that never started can be eligible for replan, but cannot authorize this retry.
-func (d *WorkDispatcher) VerifyReviewRetry(ctx context.Context, requirementID string, r requirements.StageRun) error {
-	if requirementID == "" || r.Stage != "review" || r.SessionID == "" || r.TurnID == "" || r.NativeThreadID == "" {
+func (d *WorkDispatcher) VerifyReviewRetry(ctx context.Context, item requirements.Requirement, r requirements.StageRun) error {
+	if r.Stage != "review" || r.SessionID == "" || r.TurnID == "" || r.NativeThreadID == "" {
 		return fmt.Errorf("%w: 缺少原审核的会话、轮次或线程凭证", requirements.ErrConflict)
 	}
-	return d.verifyStageStopped(ctx, r, requirementID)
+	return d.verifyStageStopped(ctx, item, r, true)
 }
 
-func (d *WorkDispatcher) verifyStageStopped(ctx context.Context, r requirements.StageRun, reviewID string) error {
+func (d *WorkDispatcher) verifyStageStopped(ctx context.Context, item requirements.Requirement, r requirements.StageRun, reviewRetry bool) error {
 	c, e := d.stageChat()
 	if e != nil {
 		return e
 	}
-	sid := stageSessionID(r)
-	sess, e := c.Store().GetSession(ctx, sid)
+	sess, cmd, e := d.stageRecords(ctx, c, item, r)
 	if e != nil {
 		return e
 	}
 	if sess == nil {
-		if r.TurnID != "" || r.NativeThreadID != "" || len(r.Subagents) != 0 {
-			return fmt.Errorf("%w: 缺少已有原生轮次的会话，无法确认静止", requirements.ErrConflict)
-		}
 		return nil
 	}
-	if reviewID != "" {
-		stage, _ := sess.RuntimeBinding["requirementStage"].(map[string]any)
+	sid := sess.SessionID
+	if reviewRetry {
 		observed, _ := sess.RuntimeBinding["requirementStageObserved"].(map[string]any)
 		nativeTurn := str(sess.RuntimeBinding["stageNativeTurnId"])
-		if sess.State != "idle" || sess.ActiveTurn != nil || sess.ExecutionAccountRef != r.Requested.AccountRef ||
-			str(stage["requirementId"]) != reviewID || str(stage["stage"]) != "review" || str(stage["accountRef"]) != r.Requested.AccountRef ||
+		if sess.State != "idle" || sess.ActiveTurn != nil ||
 			str(observed["accountRef"]) != r.Requested.AccountRef || str(observed["threadId"]) != r.NativeThreadID || str(observed["turnId"]) != r.TurnID ||
 			str(sess.RuntimeBinding["stageCanonicalTurnId"]) != r.TurnID || nativeTurn == "" {
 			return fmt.Errorf("%w: 原审核账号、线程、轮次或空闲状态未确认", requirements.ErrConflict)
@@ -522,25 +511,12 @@ func (d *WorkDispatcher) verifyStageStopped(ctx context.Context, r requirements.
 	if sess.ActiveTurn != nil || sess.State != "idle" && sess.State != "closed" {
 		return fmt.Errorf("%w: 原生会话仍有未结束的轮次", requirements.ErrConflict)
 	}
-	cmd, e := c.Store().GetCommand(ctx, stageCommandID(r))
-	if e != nil {
-		return e
-	}
 	if cmd == nil {
-		if r.TurnID != "" || r.NativeThreadID != "" || len(r.Subagents) != 0 {
-			return fmt.Errorf("%w: 已有原生轮次缺少对应命令", requirements.ErrConflict)
-		}
 		return nil
-	}
-	if cmd.SessionID != sid {
-		return fmt.Errorf("%w: 原生命令绑定不一致", requirements.ErrConflict)
 	}
 	turn := str(cmd.Result["turnId"])
-	if cmd.Status == "failed" && turn == "" && r.TurnID == "" && r.NativeThreadID == "" && len(r.Subagents) == 0 {
+	if cmd.Status == "failed" && turn == "" {
 		return nil
-	}
-	if r.TurnID != "" && r.TurnID != turn {
-		return fmt.Errorf("%w: 静止检查的原生轮次不匹配", requirements.ErrConflict)
 	}
 	if turn == "" {
 		return fmt.Errorf("%w: 原生命令结果待确认", requirements.ErrConflict)
@@ -549,11 +525,11 @@ func (d *WorkDispatcher) verifyStageStopped(ctx context.Context, r requirements.
 	if e != nil {
 		return e
 	}
-	if snap == nil {
-		return fmt.Errorf("%w: 缺少原生会话快照", requirements.ErrConflict)
+	if e = checkStageSnapshot(snap, cmd); e != nil {
+		return e
 	}
 	terminal, ok := recordedTerminal(ctx, c, requirements.Requirement{SessionID: sid, TurnID: turn}, snap)
-	if !ok || (reviewID != "" && terminal.Type != "turn.completed" && terminal.Type != "turn.failed") {
+	if !ok || (reviewRetry && terminal.Type != "turn.completed" && terminal.Type != "turn.failed") {
 		return fmt.Errorf("%w: 本轮原生终态尚未确认", requirements.ErrConflict)
 	}
 	quiet, e := c.RequirementStageQuiescent(ctx, sid, turn, stageChildIDs(r), false)

@@ -54,7 +54,7 @@ func (s *Service) planBoundaryAfterSibling(ctx context.Context, item Requirement
 	if err != nil {
 		return "", err
 	}
-	if err := s.stageRuntime.VerifyStageStopped(ctx, plan); err != nil {
+	if err := s.stageRuntime.VerifyStageStopped(ctx, item, plan); err != nil {
 		return "", err
 	}
 	if err := s.verifyStageWorkspace(ctx, item, accepted.CandidateSHA); err != nil {

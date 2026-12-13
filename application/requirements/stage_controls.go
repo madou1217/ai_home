@@ -106,7 +106,7 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 		}
 		old := *r
 		s.submitMu.Unlock()
-		if err = s.stageRuntime.VerifyStageStopped(ctx, old); err != nil {
+		if err = s.stageRuntime.VerifyStageStopped(ctx, item, old); err != nil {
 			return item, old, err
 		}
 		sha, parent, be := old.continuationBoundary()
@@ -179,14 +179,14 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 		}
 		if action == "retry-review" {
 			verifier, ok := s.stageRuntime.(interface {
-				VerifyReviewRetry(context.Context, string, StageRun) error
+				VerifyReviewRetry(context.Context, Requirement, StageRun) error
 			})
 			if !ok {
 				return item, old, fmt.Errorf("%w: 执行器无法核实原审核轮次", ErrConflict)
 			}
-			err = verifier.VerifyReviewRetry(ctx, item.ID, old)
+			err = verifier.VerifyReviewRetry(ctx, item, old)
 		} else {
-			err = s.stageRuntime.VerifyStageStopped(ctx, old)
+			err = s.stageRuntime.VerifyStageStopped(ctx, item, old)
 		}
 		if err != nil {
 			return item, old, err
@@ -302,7 +302,7 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 		if err != nil {
 			return item, claim, err
 		}
-		obs, e := s.stageRuntime.StopStage(ctx, claim)
+		obs, e := s.stageRuntime.StopStage(ctx, item, claim)
 		if e != nil {
 			return item, claim, e
 		}

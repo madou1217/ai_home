@@ -172,7 +172,7 @@ func (s *Service) launchStage(ctx context.Context, item Requirement, run StageRu
 	if err != nil {
 		obs.State = "blocked"
 		obs.Reason = err.Error()
-	} else if run.Stage == "do" && item.Mode == ModeLoop && obs.TurnID != "" {
+	} else if obs.Submitted && run.Stage == "do" && item.Mode == ModeLoop && obs.TurnID != "" {
 		s.liveStageTurns.Store(run.ID, obs.TurnID)
 	}
 	persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -296,7 +296,7 @@ func (s *Service) ReconcileStage(ctx context.Context, id string, allowNext bool)
 	}
 	if r.ControlIntent != "" && (obs.State == "" || obs.State == "halt" || obs.State == "draining") && obs.TurnID != "" {
 		stopCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		stopped, stopErr := s.stageRuntime.StopStage(stopCtx, *r)
+		stopped, stopErr := s.stageRuntime.StopStage(stopCtx, item, *r)
 		cancel()
 		if stopErr == nil && stopped.State != "" {
 			obs, err = s.stageRuntime.ObserveStage(ctx, item, *r)
@@ -473,6 +473,7 @@ func (s *Service) applyStage(ctx context.Context, id string, claim StageRun, obs
 		item.Status = StatusWaiting
 		note = obs.CurrentAction
 	case "interrupted", "failed", "blocked", "not_started", "completed":
+		s.liveStageTurns.Delete(r.ID)
 		if r.ControlIntent != "" {
 			switch {
 			case r.ControlIntent == "safety_stop" || stageModelMismatch(*r):

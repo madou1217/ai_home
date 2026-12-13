@@ -3,9 +3,10 @@ package requirementruntime
 import (
 	"context"
 	"fmt"
+	"slices"
+
 	"github.com/madou1217/ai_home/application/requirements"
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
-	"slices"
 )
 
 func (d *WorkDispatcher) stageChat() (*chatruntime.Service, error) {
@@ -48,18 +49,32 @@ func (d *WorkDispatcher) StageCatalog(ctx context.Context, provider, ref string)
 	}
 	return out, nil
 }
-func stageSessionID(r requirements.StageRun) string {
-	if r.SessionID != "" {
-		return r.SessionID
-	}
-	return chatruntime.BranchSessionID("requirement-stage:" + r.ID)
-}
 func stageCommandID(r requirements.StageRun) string { return "requirement-stage:" + r.ID + ":turn" }
 func (d *WorkDispatcher) StartStage(ctx context.Context, item requirements.Requirement, r requirements.StageRun, prompt string) (requirements.StageObservation, error) {
 	var out requirements.StageObservation
+	owner, e := d.stageOwner(item, r)
+	if e != nil {
+		return out, e
+	}
+	if r.Status != "queued" || r.ControlIntent != "" || r.TurnID != "" || r.NativeThreadID != "" || len(r.Subagents) != 0 {
+		return out, fmt.Errorf("%w: 当前阶段不可重新派发", requirements.ErrConflict)
+	}
 	c, e := d.stageChat()
 	if e != nil {
 		return out, e
+	}
+	prior, e := c.Store().GetCommand(ctx, stageCommandID(r))
+	if e != nil {
+		return out, e
+	}
+	if prior != nil {
+		if !owner.ownsCommand(prior, r) {
+			return out, fmt.Errorf("%w: 原生指令不属于当前阶段会话", requirements.ErrConflict)
+		}
+		// Reconcile outside the dispatch lock. Replaying a historical receipt
+		// must never grant live loop continuation or submit a second turn.
+		out.State = "queued"
+		return out, nil
 	}
 	spec := r.Requested
 	catalog, e := d.StageCatalog(ctx, spec.Provider, spec.AccountRef)
@@ -70,41 +85,34 @@ func (d *WorkDispatcher) StartStage(ctx context.Context, item requirements.Requi
 	if chosen < 0 || !slices.Contains(catalog.Models[chosen].SupportedEfforts, spec.ReasoningEffort) || !slices.Contains(catalog.ServiceTiers, spec.ServiceTier) {
 		return out, fmt.Errorf("%w: 明确指定的模型、推理强度或档位不可用", requirements.ErrInvalid)
 	}
-	projectPath := item.WorkspacePath
 	if r.Stage == "review" && r.SessionID == "" {
-		projectPath, e = d.stageReviewDirectory(ctx, item, r)
+		_, e = d.stageReviewDirectory(ctx, item, r, owner)
 		if e != nil {
 			return out, e
 		}
 		prompt += "\n当前目录是固定候选的独立检出。可以使用只读 shell/git 读取完整文件；候选与比较基线分别为 refs/aih/candidate 与 refs/aih/base（如有）。"
 	}
-	mode := requirementExecutionApprovalMode
-	if r.Stage != "do" {
-		mode = "plan"
-	}
-	sid := stageSessionID(r)
+	sid := owner.sessionID
 	if r.SessionID == "" {
-		binding := map[string]any{"requirementId": item.ID, "stage": r.Stage, "accountRef": spec.AccountRef, "model": spec.Model, "reasoningEffort": spec.ReasoningEffort, "serviceTier": spec.ServiceTier, "developerInstructions": spec.DeveloperInstructions, "approvalMode": mode}
-		sess, e := c.CreateSession(ctx, chatruntime.CreateSessionInput{SessionID: sid, Provider: spec.Provider, ExecutionAccountRef: spec.AccountRef, ProjectPath: projectPath, Policy: map[string]any{"title": spec.Name + " · " + item.Title, "model": spec.Model, "reasoningEffort": spec.ReasoningEffort, "serviceTier": spec.ServiceTier, "approvalMode": mode, "requirementStage": binding}})
+		_, e := c.CreateSession(ctx, chatruntime.CreateSessionInput{SessionID: sid, Provider: spec.Provider, ExecutionAccountRef: spec.AccountRef, ProjectPath: owner.projectPath, Policy: map[string]any{"title": spec.Name + " · " + item.Title, "model": spec.Model, "reasoningEffort": spec.ReasoningEffort, "serviceTier": spec.ServiceTier, "approvalMode": owner.mode, "requirementStage": owner.binding}})
 		if e != nil {
 			return out, e
-		}
-		if sess.SessionID != sid || sess.ExecutionAccountRef != spec.AccountRef {
-			return out, fmt.Errorf("阶段会话账号绑定不一致")
 		}
 	}
 	sess, e := c.Store().RequireSession(ctx, sid)
 	if e != nil {
 		return out, e
 	}
-	bound, _ := sess.RuntimeBinding["requirementStage"].(map[string]any)
-	if sess.ExecutionAccountRef != spec.AccountRef || str(bound["stage"]) != r.Stage || str(bound["requirementId"]) != item.ID || sess.ActiveTurn != nil || sess.State != "idle" {
+	if e = owner.checkSession(sess); e != nil {
+		return out, e
+	}
+	if sess.ActiveTurn != nil || sess.State != "idle" {
 		return out, fmt.Errorf("%w: 原生会话绑定或空闲状态不匹配", requirements.ErrConflict)
 	}
+	if r.SessionID != "" && !owner.canContinue(sess) {
+		return out, fmt.Errorf("%w: 无法确认续跑会话的原生线程与父轮次", requirements.ErrConflict)
+	}
 	if r.Stage == "review" {
-		if item.ReviewSnapshot == nil || item.ReviewSnapshot.CommitSHA != r.CandidateSHA {
-			return out, fmt.Errorf("%w: 固定候选已变化", requirements.ErrConflict)
-		}
 		if e = verifyStageReviewDirectory(ctx, sess.ProjectPath, r.CandidateSHA, item.ReviewSnapshot.BaseSHA); e != nil {
 			return out, e
 		}
@@ -112,12 +120,15 @@ func (d *WorkDispatcher) StartStage(ctx context.Context, item requirements.Requi
 	out.SessionID = sid
 	out.Resolved = &requirements.StageIdentity{Provider: "codex", AccountRef: sess.ExecutionAccountRef, Model: catalog.Models[chosen].ID, ReasoningEffort: spec.ReasoningEffort, ServiceTier: spec.ServiceTier, EvidenceSource: "codex.model/list + canonical session"}
 	result, e := c.DispatchRequirementStageCommand(ctx, sid, map[string]any{"commandId": stageCommandID(r), "type": "turn.submit", "payload": turnPayload(prompt, spec.Model, spec.ReasoningEffort, spec.ServiceTier)})
-	if e != nil {
-		// The canonical command can already be durable when the caller loses the RPC response.
-		// Keep the original claim observable; the watchdog never submits the command again.
+	// Only a fresh actor receipt authorizes a live loop. In all other cases
+	// the watchdog observes the durable command and never resubmits it.
+	receipt, _ := result["result"].(map[string]any)
+	if e == nil && result["duplicate"] == false && result["sessionId"] == sid && result["commandId"] == stageCommandID(r) &&
+		receipt["state"] == "running" && str(receipt["runId"]) != "" && str(receipt["turnId"]) != "" {
+		out.TurnID = str(receipt["turnId"])
+		out.Submitted = true
+	} else {
 		out.State = "queued"
-		return out, nil
 	}
-	out.TurnID = str(result["turnId"])
 	return out, nil
 }

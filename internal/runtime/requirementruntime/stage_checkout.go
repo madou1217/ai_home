@@ -17,16 +17,16 @@ var stageGitOID = regexp.MustCompile("^(?:[a-f0-9]{40}|[a-f0-9]{64})$")
 
 // Materialize the two immutable objects in a separate repository. No user branch,
 // worktree, index, hooks, filters or external remotes participate in checkout.
-func (d *WorkDispatcher) stageReviewDirectory(ctx context.Context, item requirements.Requirement, r requirements.StageRun) (string, error) {
+func (d *WorkDispatcher) stageReviewDirectory(ctx context.Context, item requirements.Requirement, r requirements.StageRun, owner stageOwner) (string, error) {
 	c := item.ReviewSnapshot
 	if c == nil || c.CommitSHA != r.CandidateSHA || !stageGitOID.MatchString(c.CommitSHA) || c.BaseSHA != "" && !stageGitOID.MatchString(c.BaseSHA) {
 		return "", fmt.Errorf("固定候选或比较版本无效")
 	}
-	root := filepath.Join(d.AIHomeDir, "requirement-stage-views")
+	target := owner.projectPath
+	root := filepath.Dir(target)
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return "", err
 	}
-	target := filepath.Join(root, stageSessionID(r))
 	temp, err := os.MkdirTemp(root, ".preparing-")
 	if err != nil {
 		return "", err

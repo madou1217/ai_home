@@ -97,6 +97,8 @@ type StageCatalog struct {
 	Source       string              `json:"source"`
 }
 type StageObservation struct {
+	// True only for a new turn acknowledged by this live dispatch, never recovery.
+	Submitted                              bool
 	SessionID, TurnID, NativeThreadID      string
 	State, Final, Summary, Verdict, Reason string
 	CurrentAction, NextAction              string
@@ -117,8 +119,8 @@ type StageRuntime interface {
 	StageCatalog(context.Context, string, string) (StageCatalog, error)
 	StartStage(context.Context, Requirement, StageRun, string) (StageObservation, error)
 	ObserveStage(context.Context, Requirement, StageRun) (StageObservation, error)
-	StopStage(context.Context, StageRun) (StageObservation, error)
-	VerifyStageStopped(context.Context, StageRun) error
+	StopStage(context.Context, Requirement, StageRun) (StageObservation, error)
+	VerifyStageStopped(context.Context, Requirement, StageRun) error
 }
 
 func (s *Service) SetStageRuntime(rt StageRuntime) { s.stageRuntime = rt }

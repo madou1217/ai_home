@@ -2050,11 +2050,13 @@ export const sessionsAPI = {
   },
 
   getSessionLifecycleCapabilities: async (): Promise<Partial<Record<Provider, ProviderSessionLifecycleCapability>>> => {
-    const response = await api.get<{
+    const result = await readHostInventory<{
       ok: boolean;
       providers: Partial<Record<Provider, ProviderSessionLifecycleCapability>>;
-    }>('/webui/sessions/lifecycle-capabilities');
-    return response.data.providers || {};
+    }>('/v0/webui/sessions/lifecycle-capabilities', resolveActiveTransportTarget(), 30000, {
+      onResponseError: checkWebUiAuthFailure
+    });
+    return result.providers || {};
   },
 
   // 归档会话：服务端只接受 provider + sessionId，不携带账号或客户端路径。

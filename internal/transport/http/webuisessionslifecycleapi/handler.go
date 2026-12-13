@@ -33,11 +33,11 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/adapters/codex/appserver"
+	"github.com/madou1217/ai_home/internal/transport/http/readview"
 )
 
 const (
@@ -115,10 +115,7 @@ type Handler struct {
 	codex       CodexDialer
 	strategies  map[string]lifecycleStrategy
 
-	capMu       sync.Mutex
-	capProbeMu  sync.Mutex
-	capSnapshot map[string]providerCapability
-	capAt       time.Time
+	capSnapshot readview.View[map[string]providerCapability]
 }
 
 // NewHandler 校验依赖并创建 Handler。
@@ -265,40 +262,29 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 // 能力集合只随运行时版本变化，页面加载不应每次都付一次 800ms 级的探测。
 const capabilitiesCacheTTL = 30 * time.Second
 
-// cachedCapabilities 返回带 TTL 的能力快照；并发探测只放行一个。
-func (handler *Handler) cachedCapabilities(ctx context.Context) map[string]providerCapability {
-	handler.capMu.Lock()
-	if handler.capSnapshot != nil && time.Since(handler.capAt) < capabilitiesCacheTTL {
-		snapshot := handler.capSnapshot
-		handler.capMu.Unlock()
-		return snapshot
-	}
-	handler.capMu.Unlock()
-
-	handler.capProbeMu.Lock()
-	defer handler.capProbeMu.Unlock()
-	handler.capMu.Lock()
-	if handler.capSnapshot != nil && time.Since(handler.capAt) < capabilitiesCacheTTL {
-		snapshot := handler.capSnapshot
-		handler.capMu.Unlock()
-		return snapshot
-	}
-	handler.capMu.Unlock()
-
-	probed := handler.capabilities(ctx)
-	handler.capMu.Lock()
-	handler.capSnapshot = probed
-	handler.capAt = time.Now()
-	handler.capMu.Unlock()
-	return probed
-}
-
-// serveCapabilities 返回所有 Provider 的能力声明。
+// 等待方可以先离开。探测仍共享一次 Codex 握手，不能把某个页面的取消
+// 缓存成所有页面都不可用。归档和恢复操作不走这个只读通道。
 func (handler *Handler) serveCapabilities(response http.ResponseWriter, request *http.Request) {
-	writeJSON(response, http.StatusOK, capabilitiesResponse{
-		OK:        true,
-		Providers: handler.cachedCapabilities(request.Context()),
+	ctx, cancel := readview.WaitBudget(request)
+	defer cancel()
+	// 给运行时超时后的降级声明和子进程回收留出时间。
+	providers, err := handler.capSnapshot.Get(ctx, capabilitiesCacheTTL, codexTimeout+5*time.Second, func(probe context.Context) (map[string]providerCapability, error) {
+		probe, stop := context.WithTimeout(probe, codexTimeout)
+		defer stop()
+		return handler.capabilities(probe), nil
 	})
+	if request.Context().Err() != nil {
+		return
+	}
+	if ctx.Err() != nil {
+		readview.Pending(response)
+		return
+	}
+	if err != nil {
+		writeError(response, http.StatusServiceUnavailable, "session_lifecycle_unavailable", "会话能力探测失败")
+		return
+	}
+	writeJSON(response, http.StatusOK, capabilitiesResponse{OK: true, Providers: providers})
 }
 
 // serveArchive 归档一个会话。

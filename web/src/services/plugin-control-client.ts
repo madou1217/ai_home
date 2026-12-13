@@ -94,8 +94,13 @@ export async function readHostInventory<T = any>(
       throw new Error('主机探测响应状态无效');
     }
     url.searchParams.delete('refresh');
-    // Each GET has already waited for discovery. A first follow-up can
-    // finish in the same 300 ms window. Back off for long-running probes.
+    // A hidden tab may defer even a zero-delay timer for a second. If the
+    // server explicitly allows it, join the pending GET immediately once.
+    // Later polls still back off, under the original device and deadline.
+    if (attempt === 0 && payload.retryAfterMs === 0) {
+      attempt++;
+      continue;
+    }
     const hint = Number(payload.retryAfterMs) || 200;
     const delay = Math.min(1000, Math.max(35, hint, Math.min(200, 35 * 2 ** Math.min(attempt, 3))));
     attempt++;

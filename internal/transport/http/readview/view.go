@@ -4,6 +4,7 @@ package readview
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"sync"
@@ -105,8 +106,16 @@ func (v *View[T]) Read(ctx context.Context, ttl, maxAge, timeout time.Duration, 
 // Pending is intentionally distinct from both failure and a completed list.
 // Only idempotent reads may poll; the caller must preserve its device scope.
 func Pending(w http.ResponseWriter) {
+	PendingAfter(w, 35*time.Millisecond)
+}
+
+// PendingAfter permits an immediate follow-up only for a route that joins the
+// existing in-flight discovery and waits again rather than starting a new one.
+func PendingAfter(w http.ResponseWriter, delay time.Duration) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusAccepted)
-	_, _ = w.Write([]byte(`{"pending":true,"kind":"host_discovery","retryAfterMs":35,"message":"正在探测运行状态"}`))
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"pending": true, "kind": "host_discovery", "retryAfterMs": delay.Milliseconds(), "message": "正在探测运行状态",
+	})
 }

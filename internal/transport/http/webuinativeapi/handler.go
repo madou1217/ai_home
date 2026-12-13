@@ -91,7 +91,9 @@ func (h *Handler) serveGlobalSessions(response http.ResponseWriter, request *htt
 		return
 	}
 	if ctx.Err() != nil {
-		readview.Pending(response)
+		// The next GET joins this same scan. Let the browser rejoin once
+		// without a throttled background timer; never replay a mutation.
+		readview.PendingAfter(response, 0)
 		return
 	}
 	if err != nil {

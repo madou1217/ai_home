@@ -11,8 +11,9 @@ import (
 // A PID by itself is not an identity. Keep the kernel creation time in the
 // ledger, not an estimate derived from the age printed by ps.
 type processIdentity struct {
-	start time.Time
-	name  string
+	start    time.Time
+	name     string
+	terminal *bool
 }
 
 func processStamp(pid int) int64 {
@@ -63,6 +64,7 @@ func refreshTracked(instances []Instance, now time.Time, claimed map[int]struct{
 			continue
 		}
 		row.pending = false
+		row.CLITerminal = nil
 		var pids []int
 		starts := make(map[int]int64, len(row.PIDs))
 		for _, pid := range row.PIDs {
@@ -91,6 +93,11 @@ func refreshTracked(instances []Instance, now time.Time, claimed map[int]struct{
 			pids = append(pids, pid)
 			starts[pid] = p.start.UnixMicro()
 			claimed[pid] = struct{}{}
+			// Reuse this generation check; no argv scan or ledger write just
+			// for a presentation hint. A group has no single controlling TTY.
+			if row.Manual && row.Kind == "cli" && len(row.PIDs) == 1 {
+				row.CLITerminal = p.terminal
+			}
 		}
 		if row.pending {
 			continue

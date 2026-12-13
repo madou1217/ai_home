@@ -41,6 +41,8 @@ export interface AppDeskInstance {
   exitedAtMs?: number;
   exitObserved?: boolean;
   manual?: boolean;
+  /** 启动进程有无控制终端；缺失时未知。manual 仅代表按 PID 登记。 */
+  cliTerminal?: boolean;
 }
 
 /** 本机代理入口实时状态（来自 proxycontrol.Status）。 */

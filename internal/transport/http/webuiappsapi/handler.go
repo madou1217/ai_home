@@ -481,8 +481,8 @@ func (handler *Handler) desk(response http.ResponseWriter, request *http.Request
 }
 
 type deskView struct {
-	ReadOnly  bool                   `json:"readOnly,omitempty"`
-	Instances []appsessions.Instance `json:"instances"`
+	ReadOnly  bool           `json:"readOnly,omitempty"`
+	Instances []deskInstance `json:"instances"`
 	// HistoryCount lets the desk label the history switch without shipping the
 	// full history on every poll; rows are fetched lazily.
 	HistoryCount int                 `json:"historyCount"`

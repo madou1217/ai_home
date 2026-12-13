@@ -49,5 +49,10 @@ func inspectProcess(pid int) (processIdentity, error) {
 		return processIdentity{}, err
 	}
 	boot, err := bootTime()
-	return processIdentity{boot.Add(time.Duration(ticks) * 10 * time.Millisecond), stat[first+1 : last]}, err
+	hasTerminal := fields[4] != "0" // tty_nr (field 7); fields starts at state (3).
+	return processIdentity{
+		start:    boot.Add(time.Duration(ticks) * 10 * time.Millisecond),
+		name:     stat[first+1 : last],
+		terminal: &hasTerminal,
+	}, err
 }

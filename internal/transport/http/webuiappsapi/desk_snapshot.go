@@ -14,6 +14,12 @@ import (
 // Reserve the rest of the 300 ms response budget for auth, encoding and delivery.
 const deskReadBudget = 200 * time.Millisecond
 
+// Terminal attachment is meaningful only on the live desk, not in history.
+type deskInstance struct {
+	*appsessions.Instance
+	Terminal *bool `json:"cliTerminal,omitempty"`
+}
+
 // Optional proxy diagnostics share one deadline from the start of the read.
 // They must not consume the ledger budget or change which PIDs count as live.
 const (
@@ -79,7 +85,10 @@ func (handler *Handler) deskView(ctx context.Context) (deskView, error) {
 	}
 	view.ReadOnly = handler.readOnly
 	view.HistoryCount = len(history)
-	view.Instances = deskRegions(probe, active, handler.aiHomeDir, view.Proxy)
+	active = deskRegions(probe, active, handler.aiHomeDir, view.Proxy)
+	for i := range active {
+		view.Instances = append(view.Instances, deskInstance{Instance: &active[i], Terminal: active[i].CLITerminal})
+	}
 	return view, nil
 }
 

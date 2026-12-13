@@ -29,5 +29,5 @@ func inspectProcess(pid int) (processIdentity, error) {
 	if windows.QueryFullProcessImageName(h, 0, &path[0], &n) == nil {
 		name = windows.UTF16ToString(path[:n])
 	}
-	return processIdentity{time.Unix(0, created.Nanoseconds()), name}, nil
+	return processIdentity{start: time.Unix(0, created.Nanoseconds()), name: name}, nil
 }

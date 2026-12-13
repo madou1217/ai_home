@@ -35,6 +35,7 @@ import {
   type AppDeskView,
   type LocalApp
 } from './app-desk-api';
+import { cliTerminalHint, cliTerminalLabel, liveCliSummary } from './desk-cli';
 import './AppDeskPanel.css';
 
 const POLL_INTERVAL_MS = 1500;
@@ -533,6 +534,7 @@ function AppDeskWorkspace() {
 
   const startingCount = instances.filter(item => !item.live && item.status === 'starting').length;
   const pendingCount = instances.length - liveInstances.length - startingCount;
+  const liveSummary = desk && !loadError ? liveCliSummary(liveInstances) : '';
   const activeLabel = !desk || loadError ? '等待核实' : [
     `运行中 ${liveInstances.length}`,
     startingCount && `启动中 ${startingCount}`,
@@ -646,6 +648,7 @@ function AppDeskWorkspace() {
           <p>
             即将向全部 <strong>{targets.length}</strong> 个正在运行的实例发送终止信号：
           </p>
+          {liveSummary && <p className="app-desk-selection-summary">{liveSummary}</p>}
           <ul className="app-desk-confirm-list">
             {targets.slice(0, 6).map((item) => (
               <li key={item.id}>
@@ -827,6 +830,7 @@ function AppDeskWorkspace() {
 
   const renderInstanceRow = (instance: AppDeskInstance, historyMode: boolean) => {
     const checked = !historyMode && selectedSet.has(instance.id);
+    const terminal = !historyMode && !loadError && instance.live ? cliTerminalLabel(instance) : '';
     const guarded = Boolean(instance.guardActive || instance.guardBackend || instance.guardPid || instance.guardError);
     const state = historyMode ? { tone: 'exited', label: '已结束' }
       : loadError ? { tone: 'unknown', label: '待核实' } : statusMeta(instance);
@@ -896,7 +900,11 @@ function AppDeskWorkspace() {
             <span className="app-desk-app-name" title={instance.name}>
               {instance.name}
             </span>
-            {instance.kind ? <span className="app-desk-kind-badge">{instance.kind}</span> : null}
+            {instance.kind ? (
+              <span className="app-desk-kind-badge" title={terminal ? cliTerminalHint : undefined}>
+                {terminal || instance.kind}
+              </span>
+            ) : null}
             {instance.adopted ? (
               <Tooltip title="单实例应用：复用已运行的进程（非本次新拉起）">
                 <span className="app-desk-adopted-badge">adopted</span>
@@ -1282,6 +1290,11 @@ function AppDeskWorkspace() {
             { value: 'history', label: desk && !loadError ? `历史 ${historyCount}` : '历史' }
           ]}
         />
+        {view === 'active' && liveSummary && (
+          <Tooltip title={cliTerminalHint}>
+            <span className="app-desk-selection-summary" tabIndex={0}>{liveSummary}</span>
+          </Tooltip>
+        )}
         {view === 'history' && !readOnly ? (
           <Button
             danger

@@ -71,8 +71,11 @@ type Instance struct {
 	// by this launch.
 	Adopted bool `json:"adopted,omitempty"`
 	// Manual rows are registered by a launcher that already knows the PIDs
-	// (Provider open-app / CLI).
+	// (Provider open-app / CLI). This does not imply human interaction.
 	Manual bool `json:"manual,omitempty"`
+	// CLITerminal is a live observation only. Never persist a terminal state
+	// or reuse one from a previous poll. A nil value means unknown.
+	CLITerminal *bool `json:"-"`
 	// PIDStarts pins kernel creation times in µs. pending applies only to a read,
 	// never to the persisted lifecycle state.
 	pending   bool

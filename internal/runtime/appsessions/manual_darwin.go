@@ -20,5 +20,10 @@ func inspectProcess(pid int) (processIdentity, error) {
 	if int(p.P_pid) != pid || p.P_stat == 5 { // SZOMB
 		return processIdentity{}, nil
 	}
-	return processIdentity{time.Unix(p.P_starttime.Unix()), unix.ByteSliceToString(p.P_comm[:])}, nil
+	hasTerminal := rows[0].Eproc.Tdev != -1 // NODEV (sys/param.h)
+	return processIdentity{
+		start:    time.Unix(p.P_starttime.Unix()),
+		name:     unix.ByteSliceToString(p.P_comm[:]),
+		terminal: &hasTerminal,
+	}, nil
 }

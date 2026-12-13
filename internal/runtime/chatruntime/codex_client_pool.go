@@ -11,16 +11,22 @@ type CodexClientLease struct {
 	Release func() bool
 }
 
-// CodexClientPool 按 runtimeScope + fingerprint 复用常驻 app-server 客户端。
+// Scope aliases and fingerprints are not account identities. Use a tuple so
+// delimiters in either value cannot alias a different resident process.
+type codexPoolKey struct {
+	account, scope, fingerprint string
+}
+
+// CodexClientPool 只在同一执行账号和运行配置内复用常驻 app-server 客户端。
 type CodexClientPool struct {
 	mu      sync.Mutex
-	entries map[string]*codexPoolEntry
+	entries map[codexPoolKey]*codexPoolEntry
 	closed  bool
 	factory func(opts CodexAppServerClientOptions) CodexRPCClient
 }
 
 type codexPoolEntry struct {
-	key    string
+	key    codexPoolKey
 	client CodexRPCClient
 	refs   int
 }
@@ -33,7 +39,7 @@ func NewCodexClientPool(factory func(opts CodexAppServerClientOptions) CodexRPCC
 		}
 	}
 	return &CodexClientPool{
-		entries: make(map[string]*codexPoolEntry),
+		entries: make(map[codexPoolKey]*codexPoolEntry),
 		factory: factory,
 	}
 }
@@ -46,7 +52,7 @@ type codexResidentClient interface {
 
 // Acquire 获取或创建作用域租约；最后租约且无活动绑定/释放时立即回收。
 func (p *CodexClientPool) Acquire(opts CodexAppServerClientOptions) *CodexClientLease {
-	key := strings.TrimSpace(opts.RuntimeScope) + "::" + strings.TrimSpace(opts.RuntimeFingerprint)
+	key := codexPoolKey{account: opts.AccountRef, scope: strings.TrimSpace(opts.RuntimeScope), fingerprint: strings.TrimSpace(opts.RuntimeFingerprint)}
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()

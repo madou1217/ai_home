@@ -101,6 +101,10 @@ func (handle *CodexTurnHandle) Release(ctx context.Context) error {
 
 // BindTurnScoped 只绑定已就绪的连接；release-in-progress 先在锁外有界等待。
 func (c *CodexAppServerClient) BindTurnScoped(ctx context.Context, threadID string, binding CodexTurnBinding) (*CodexTurnHandle, error) {
+	return c.registerTurn(ctx, threadID, binding, false)
+}
+
+func (c *CodexAppServerClient) registerTurn(ctx context.Context, threadID string, binding CodexTurnBinding, legacy bool) (*CodexTurnHandle, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -119,18 +123,18 @@ func (c *CodexAppServerClient) BindTurnScoped(ctx context.Context, threadID stri
 		cmd = c.cmd
 		c.mu.Unlock()
 	}
-	return c.bindTurn(ctx, cmd, threadID, binding)
+	return c.bindTurn(ctx, cmd, threadID, binding, legacy)
 }
 
 // BindTurn 保留旧接口；新 driver 必须保留 scoped handle 才能精确解绑旧代次。
 func (c *CodexAppServerClient) BindTurn(threadID string, binding CodexTurnBinding) {
-	_, err := c.BindTurnScoped(context.Background(), threadID, binding)
+	_, err := c.registerTurn(context.Background(), threadID, binding, true)
 	if err != nil && binding.OnDisconnected != nil {
 		binding.OnDisconnected(err)
 	}
 }
 
-func (c *CodexAppServerClient) bindTurn(ctx context.Context, cmd *exec.Cmd, threadID string, binding CodexTurnBinding) (*CodexTurnHandle, error) {
+func (c *CodexAppServerClient) bindTurn(ctx context.Context, cmd *exec.Cmd, threadID string, binding CodexTurnBinding, legacy bool) (*CodexTurnHandle, error) {
 	id := strings.TrimSpace(threadID)
 	if id == "" {
 		return nil, NewError("codex_thread_id_required", http.StatusBadRequest, nil)
@@ -156,10 +160,13 @@ func (c *CodexAppServerClient) bindTurn(ctx context.Context, cmd *exec.Cmd, thre
 			}
 			continue
 		}
-		if old := c.bindings[id]; old != nil {
-			old.active.Store(false)
+		// A second claimant cannot replace an active owner, even during the
+		// gap between disabling callbacks and handing off to releaseThread.
+		if c.bindings[id] != nil {
+			c.mu.Unlock()
+			return nil, NewError("codex_thread_already_bound", http.StatusConflict, nil)
 		}
-		registration := &codexTurnRegistration{binding: binding, cmd: cmd}
+		registration := &codexTurnRegistration{binding: binding, cmd: cmd, legacy: legacy}
 		registration.active.Store(true)
 		c.bindings[id] = registration
 		c.mu.Unlock()
@@ -171,7 +178,7 @@ func (c *CodexAppServerClient) bindTurn(ctx context.Context, cmd *exec.Cmd, thre
 func (c *CodexAppServerClient) UnbindTurn(threadID string) {
 	id := strings.TrimSpace(threadID)
 	c.mu.Lock()
-	if binding := c.bindings[id]; binding != nil {
+	if binding := c.bindings[id]; binding != nil && binding.legacy {
 		binding.active.Store(false)
 		delete(c.bindings, id)
 	}

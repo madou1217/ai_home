@@ -42,12 +42,13 @@ func (c *CodexAppServerClient) releaseThread(ctx context.Context, threadID strin
 		c.mu.Unlock()
 		return NewError("codex_app_server_disconnected", http.StatusBadGateway, nil)
 	}
-	if binding := c.bindings[id]; binding != nil {
-		if expected != nil && binding != expected {
-			c.mu.Unlock()
-			return NewError("codex_thread_binding_superseded", http.StatusConflict, nil)
-		}
-		if !unbind {
+	binding := c.bindings[id]
+	if expected != nil && binding != expected {
+		c.mu.Unlock()
+		return NewError("codex_thread_binding_superseded", http.StatusConflict, nil)
+	}
+	if binding != nil {
+		if !unbind || expected == nil && !binding.legacy {
 			c.mu.Unlock()
 			return NewError("codex_thread_release_not_idle", http.StatusConflict, nil)
 		}

@@ -19,6 +19,7 @@ const (
 
 type codexTurnRegistration struct {
 	binding CodexTurnBinding
+	legacy  bool // only legacy registrations may be released by thread name
 	active  atomic.Bool
 	cmd     *exec.Cmd // guarded by client.mu; survives successful recovery of the same binding.
 }
@@ -244,20 +245,24 @@ func (c *CodexAppServerClient) dispatchLine(cmd *exec.Cmd, dispatcher *codexRPCD
 	if len(wire.Params) > 0 && json.Unmarshal(wire.Params, &route) != nil {
 		return NewError("codex_app_server_invalid_message", http.StatusBadGateway, nil)
 	}
-	threadID := strings.TrimSpace(route.ThreadID)
-	if threadID == "" && route.Thread != nil {
-		threadID = strings.TrimSpace(route.Thread.ThreadID)
+	threadID := route.ThreadID
+	if route.Thread != nil && route.Thread.ThreadID != "" {
+		if threadID != "" && threadID != route.Thread.ThreadID {
+			threadID = ""
+		} else {
+			threadID = route.Thread.ThreadID
+		}
 	}
 	c.mu.Lock()
 	if c.cmd != cmd {
 		c.mu.Unlock()
 		return nil
 	}
-	registration := c.bindings[threadID]
-	if threadID == "" && len(c.bindings) == 1 {
-		for _, binding := range c.bindings {
-			registration = binding
-		}
+	// An unaddressed frame does not belong to the last remaining thread.
+	// Unroutable server requests still receive an error on this connection.
+	var registration *codexTurnRegistration
+	if threadID != "" && threadID == strings.TrimSpace(threadID) {
+		registration = c.bindings[threadID]
 	}
 	c.mu.Unlock()
 	serverRequest := len(wire.ID) > 0

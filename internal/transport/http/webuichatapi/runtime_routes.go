@@ -261,6 +261,10 @@ func (handler *Handler) ServeSessionsCollection(response http.ResponseWriter, re
 			writeRouteError(response, routeErr)
 			return
 		}
+		if _, reserved := dto.Policy["requirementStage"]; reserved {
+			writeRuntimeError(response, chatruntime.NewError("requirement_stage_owned_session", http.StatusConflict, nil))
+			return
+		}
 		isChat := strings.TrimSpace(dto.ProjectPath) == ""
 		var (
 			sess *chatruntime.Session
@@ -475,6 +479,10 @@ func (handler *Handler) handleResolveSession(
 	var input chatruntime.CreateSessionInput
 	if routeErr := decodeJSONObject(request, handler.maxBodyBytes, &input); routeErr != nil {
 		writeRouteError(response, routeErr)
+		return
+	}
+	if _, reserved := input.Policy["requirementStage"]; reserved {
+		writeRuntimeError(response, chatruntime.NewError("requirement_stage_owned_session", http.StatusConflict, nil))
 		return
 	}
 	result, err := rt.ResolveSession(request.Context(), input)

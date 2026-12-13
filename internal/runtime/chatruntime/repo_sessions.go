@@ -72,6 +72,14 @@ func (r *SessionRepository) persist(ctx context.Context, input CreateSessionInpu
 				return err
 			}
 			if existing != nil {
+				// A concurrent creator won the native ID. The draft ID is not a
+				// caller-supplied constraint on this adoption.
+				if err := checkStageTarget(existing, CreateSessionInput{
+					Provider: draft.provider, ExecutionAccountRef: draft.executionAccountRef,
+					ProjectPath: draft.projectPath, NativeSessionID: draft.nativeSessionID,
+				}); err != nil {
+					return err
+				}
 				out = &ResolveSessionResult{Status: "adopted", Session: existing}
 				return nil
 			}
@@ -347,6 +355,9 @@ func (r *SessionRepository) UpdateRuntimeBinding(ctx context.Context, sessionID 
 		if err != nil {
 			return err
 		}
+		if err := checkStagePatch(sess.RuntimeBinding, patch); err != nil {
+			return err
+		}
 		binding := CloneMap(sess.RuntimeBinding)
 		for k, v := range patch {
 			binding[k] = cloneAny(v)
@@ -402,6 +413,12 @@ func (r *SessionRepository) UpdateExecutionContext(ctx context.Context, sessionI
 	err = r.db.withTx(ctx, func(tx *sql.Tx) error {
 		sess, err := r.requireTx(ctx, tx, sessionID)
 		if err != nil {
+			return err
+		}
+		if stageOwnedSession(sess) {
+			return NewError("chat_session_identity_mismatch", http.StatusConflict, nil)
+		}
+		if err := checkStagePatch(sess.RuntimeBinding, runtimeBinding); err != nil {
 			return err
 		}
 		binding := CloneMap(sess.RuntimeBinding)
@@ -474,6 +491,9 @@ func (r *SessionRepository) UpdatePolicy(ctx context.Context, sessionID string, 
 func (r *SessionRepository) updatePolicyInTx(ctx context.Context, tx *sql.Tx, sessionID string, patch map[string]any) (*Session, error) {
 	sess, err := r.requireTx(ctx, tx, sessionID)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkStagePatch(sess.Policy, patch); err != nil {
 		return nil, err
 	}
 	policy := CloneMap(sess.Policy)

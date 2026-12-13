@@ -502,6 +502,9 @@ func (c *CLIInteractionCoordinator) ensureCanonicalSession(ctx context.Context, 
 		return nil, err
 	}
 	if existing != nil {
+		if stageOwnedSession(existing) {
+			return nil, NewError("requirement_stage_owned_session", 409, nil)
+		}
 		return existing, nil
 	}
 	execRef := strings.TrimSpace(accountRef)
@@ -520,6 +523,9 @@ func (c *CLIInteractionCoordinator) ensureCanonicalSession(ctx context.Context, 
 	})
 	if err != nil {
 		return nil, err
+	}
+	if stageOwnedSession(res.Session) {
+		return nil, NewError("requirement_stage_owned_session", 409, nil)
 	}
 	return res.Session, nil
 }

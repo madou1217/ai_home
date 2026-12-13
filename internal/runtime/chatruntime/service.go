@@ -477,7 +477,7 @@ func (s *Service) ResolveSession(ctx context.Context, in CreateSessionInput) (*R
 	if err != nil {
 		return nil, err
 	}
-	if res == nil || res.Session == nil {
+	if res == nil || res.Session == nil || (in.ReadOnly && stageOwnedSession(res.Session)) {
 		return res, nil
 	}
 	refreshed, changed := RefreshSlashCapabilities(res.Session, func(provider string) ([]string, bool) {
@@ -489,6 +489,9 @@ func (s *Service) ResolveSession(ctx context.Context, in CreateSessionInput) (*R
 	}
 	updated, err := s.publisher.UpdateCapabilitySnapshot(ctx, res.Session.SessionID, refreshed)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkStageTarget(updated, in); err != nil {
 		return nil, err
 	}
 	return &ResolveSessionResult{Status: res.Status, Session: updated}, nil

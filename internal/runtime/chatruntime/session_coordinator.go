@@ -472,6 +472,9 @@ func (c *SessionResolutionCoordinator) Resolve(ctx context.Context, in CreateSes
 		if sess == nil {
 			return nil, NewError("chat_session_not_found", 404, nil)
 		}
+		if err := checkStageTarget(sess, in); err != nil {
+			return nil, err
+		}
 		sessNativeID, _ := sess.RuntimeBinding["nativeSessionId"].(string)
 		if in.ReadOnly && sess.Provider == sessionInput.Provider && sess.ProjectPath == sessionInput.ProjectPath &&
 			(sessionInput.NativeSessionID == "" || sessionInput.NativeSessionID == sessNativeID) {
@@ -492,6 +495,9 @@ func (c *SessionResolutionCoordinator) Resolve(ctx context.Context, in CreateSes
 			return nil, err
 		}
 		if existing != nil {
+			if err := checkStageTarget(existing, sessionInput); err != nil {
+				return nil, err
+			}
 			if IsChatSession(existing) {
 				return nil, NewError("chat_session_requires_chat_identity", 409, nil)
 			}
@@ -541,6 +547,8 @@ func (c *SessionResolutionCoordinator) Resolve(ctx context.Context, in CreateSes
 		if _, err := c.actors.Register(result.Session, prepared); err != nil {
 			return nil, err
 		}
+	} else if err := checkStageTarget(result.Session, sessionInput); err != nil {
+		return nil, err
 	} else if result.Session.ExecutionAccountRef != draft.ExecutionAccountRef {
 		return c.rebind(ctx, result.Session, sessionInput)
 	}
@@ -548,6 +556,9 @@ func (c *SessionResolutionCoordinator) Resolve(ctx context.Context, in CreateSes
 }
 
 func (c *SessionResolutionCoordinator) rebind(ctx context.Context, existing *Session, in CreateSessionInput) (*ResolveSessionResult, error) {
+	if stageOwnedSession(existing) {
+		return nil, NewError("chat_session_identity_mismatch", 409, nil)
+	}
 	if IsChatSession(existing) {
 		return nil, NewError("chat_session_requires_chat_identity", 409, nil)
 	}

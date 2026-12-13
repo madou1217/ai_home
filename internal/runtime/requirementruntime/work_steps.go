@@ -116,13 +116,13 @@ func (w *workSteps) reports(content string) []requirements.ProgressUpdate {
 		update := requirements.ProgressUpdate{
 			StepIndex: i, StepStatus: status,
 			CurrentAction: summaryText(report.CurrentAction), NextAction: summaryText(report.NextAction),
-			InputSummary: summaryText(report.InputSummary), OutputSummary: summaryText(report.OutputSummary),
+			InputSummary: summaryText(report.InputSummary), OutputSummary: stepOutputText(report.OutputSummary, status),
 			BlockedReason: summaryText(report.BlockedReason),
 		}
 		if status == "blocked" {
 			update.Note = update.BlockedReason
 		} else if status == "done" {
-			update.Note = update.OutputSummary
+			update.Note = summaryText(update.OutputSummary)
 		}
 		updates = append(updates, w.bind(update))
 	}
@@ -172,11 +172,34 @@ var (
 )
 
 func summaryText(value string) string {
+	return boundedSummary(value, requirements.ProgressSummaryLimit)
+}
+
+// Completed AIH_STEP output is the evidence handed to Review. Keep its own
+// budget through both live and replay projections, without widening activity.
+func stepOutputText(value, status string) string {
+	if status == "done" {
+		return boundedSummary(value, 768)
+	}
+	return summaryText(value)
+}
+
+func boundedSummary(value string, limit int) string {
 	value = strings.TrimSpace(value)
 	if sensitiveText.MatchString(value) {
 		return "摘要包含敏感信息，已隐藏"
 	}
-	return clip(value, 360)
+	return clip(value, limit)
+}
+
+func sanitizeProgress(u *requirements.ProgressUpdate) {
+	u.Note = summaryText(u.Note)
+	u.CurrentAction = summaryText(u.CurrentAction)
+	u.NextAction = summaryText(u.NextAction)
+	u.InputSummary = summaryText(u.InputSummary)
+	u.OutputSummary = stepOutputText(u.OutputSummary, u.StepStatus)
+	u.BlockedReason = summaryText(u.BlockedReason)
+	u.LastError = summaryText(u.LastError)
 }
 
 var shellWrapper = regexp.MustCompile(`^(?:/[^ ]*/)?(?:sh|bash|zsh|dash)\s+-[A-Za-z]*c[A-Za-z]*\s+`)

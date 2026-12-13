@@ -131,12 +131,7 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 			}
 			if r.Stage == "do" {
 				for _, u := range us {
-					u.Note = summaryText(u.Note)
-					u.CurrentAction = summaryText(u.CurrentAction)
-					u.NextAction = summaryText(u.NextAction)
-					u.InputSummary = summaryText(u.InputSummary)
-					u.OutputSummary = summaryText(u.OutputSummary)
-					u.BlockedReason = summaryText(u.BlockedReason)
+					sanitizeProgress(&u)
 					o.Updates = append(o.Updates, u)
 				}
 			}

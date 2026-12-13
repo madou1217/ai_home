@@ -815,13 +815,7 @@ func (dispatcher *WorkDispatcher) processEvent(requirementID, sessionID string, 
 		}
 		update.TurnID = event.TurnID
 		update.SessionID = sessionID
-		update.Note = summaryText(update.Note)
-		update.CurrentAction = summaryText(update.CurrentAction)
-		update.NextAction = summaryText(update.NextAction)
-		update.InputSummary = summaryText(update.InputSummary)
-		update.OutputSummary = summaryText(update.OutputSummary)
-		update.BlockedReason = summaryText(update.BlockedReason)
-		update.LastError = summaryText(update.LastError)
+		sanitizeProgress(&update)
 		dispatcher.OnProgress(requirementID, update)
 	}
 	for _, u := range updates {

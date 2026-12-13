@@ -6,6 +6,9 @@ import (
 	"strings"
 )
 
+// ProgressSummaryLimit bounds activity previews, not the evidence passed to Review.
+const ProgressSummaryLimit = 360
+
 // ApplyProgress accepts actual runtime events, fencing paused work and stale turns.
 // A model's finishing turn does not by itself prove that a requirement is complete.
 func (service *Service) ApplyProgress(ctx context.Context, requirementID string, update ProgressUpdate) {
@@ -188,7 +191,7 @@ func (service *Service) projectProgress(item *Requirement, update ProgressUpdate
 	if strings.HasPrefix(eventKind, "step.") && eventStep >= 0 {
 		message = fmt.Sprintf("步骤 %d · %s", eventStep+1, message)
 		if update.OutputSummary != "" {
-			message += "\n产出：" + update.OutputSummary
+			message += "\n产出：" + truncateRunes(update.OutputSummary, ProgressSummaryLimit)
 		}
 		if update.BlockedReason != "" {
 			message += "\n阻塞：" + update.BlockedReason

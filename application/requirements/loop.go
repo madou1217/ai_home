@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// Loop 完成信号。Agent 在最终回复中使用固定标记，调度器据此自动停止；
-// 没有标记时才调用 AI 验收员判断，避免硬编码轮次。
+// 循环结算只识别独立成行的精确标记。受阻且无法继续时不输出标记，
+// 保持暂停；不从回复正文推断完成或续跑。
 const (
 	LoopDoneMarker     = "[[REQUIREMENT_DONE]]"
 	LoopContinueMarker = "[[REQUIREMENT_CONTINUE]]"

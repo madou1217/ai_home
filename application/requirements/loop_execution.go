@@ -101,44 +101,8 @@ func (service *Service) settleLoopTurn(ctx context.Context, id, sessionID, turnI
 	if err != nil {
 		return true, 0, err
 	}
-	pending := -1
-	for i, step := range item.Steps {
-		if step.Status != "done" {
-			pending = i
-			break
-		}
-	}
-	done, cont := 0, 0
-	for _, line := range strings.Split(final, "\n") {
-		switch strings.TrimSpace(line) {
-		case LoopDoneMarker:
-			done++
-		case LoopContinueMarker:
-			cont++
-		}
-	}
-
-	kind, note := "loop.waiting", "没有唯一的循环决策标记，请核对本轮产物后继续"
-	shouldContinue := false
-	switch {
-	case !hadWork:
-		note = "本轮没有可确认的已结束工具活动，请人工核对"
-	case repeated:
-		note = "本轮重复了已有回复，自动续跑已停止"
-	case done == 1 && cont == 0 && executionEvidence(item) == nil:
-		kind, note = "loop.completed", "循环执行完成，等待独立 Review"
-	case item.LoopCount+1 >= LoopSafetyLimit:
-		note = fmt.Sprintf("已达到 %d 轮上限，请人工确认", LoopSafetyLimit)
-	case cont == 1 && done == 0 && pending >= 0 && recovery:
-		note = "已核对原生继续标记，等待手动继续原会话"
-	case cont == 1 && done == 0 && pending >= 0:
-		kind, note = "loop.continue", fmt.Sprintf("继续第 %d 轮，从步骤 %d 接着执行", item.LoopCount+2, pending+1)
-		shouldContinue = true
-	case done == 1 && cont == 0:
-		note = "收到结束标记，但步骤产出尚未齐全，请人工确认"
-	case cont == 1 && done == 0:
-		note = "收到继续标记，但没有待执行步骤，请确认新的目标"
-	}
+	pending, kind, note := loopOutcome(item, final, hadWork, repeated, recovery)
+	shouldContinue := kind == "loop.continue"
 
 	now := service.Now()
 	eventID := service.newID("evt")

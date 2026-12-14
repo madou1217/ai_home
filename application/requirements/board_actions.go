@@ -41,7 +41,7 @@ func (s *Service) projectBoardActions(ctx context.Context, items []Requirement) 
 		item := &items[i]
 		stage := item.nextStage()
 		run := item.activeRun()
-		if item.pendingLoop(run) {
+		if item.canResumeLoop(run) {
 			stage = "do"
 		} else if item.Workflow != nil && item.Status == StatusBlocked && run != nil && run.Revision == item.ExecutionRevision &&
 			run.Stage == "plan" && run.Status == "blocked" && run.SessionID == "" && run.TurnID == "" && run.Requested == item.Workflow.Plan {

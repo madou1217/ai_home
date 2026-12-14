@@ -53,7 +53,7 @@ func BuildWorkPrompt(item Requirement) string {
 	b.WriteString("状态仅使用 pending/running/done/blocked。每条 blocked 报告必须在 blockedReason 字段简述具体原因和继续所需条件，勿包含凭据、链接或原始日志。outputSummary 必须说明真实产物或验证结果；没有完成不得报告 done。完成时优先写证据相对路径、验证结果和关键发现，尽量控制在 500 字内，不粘贴原始日志或敏感参数。不要把此标记只写入工具命令或代码文件，必须实际发送进度消息。\n")
 	b.WriteString("\n## 执行与验收\n- 直接完成本需求范围内的真实改动和验证，不把建议、假数据或伪造日志当完成。\n- 工具输出与步骤报告应包含必要证据，严禁回显密钥、token或私密认证配置。\n- 发现后续方向不对时，报告受影响步骤、保留哪些已有成果以及建议，不悄悄扩大范围。\n- 有缺失权限、依赖或必须由用户决定的事项时，明确 blocked 原因；不可跳过门禁或切换指定账号。\n- 本工作流是执行→独立 Review→提交。执行阶段保留真实文件改动，不自行 git commit/push；由 Review 后的需求提交操作创建审计快照。\n- 所有步骤完成后，给出改动摘要、实际验证、遗留风险，等待独立 Review；不要自行改需求状态或伪造提交凭证。\n")
 	if item.Mode == ModeLoop {
-		fmt.Fprintf(&b, "\n循环模式第 %d 轮。完成全部步骤且验证通过后，最后单独输出 [[REQUIREMENT_DONE]]；有可安全推进的下一步时先列出下一步，最后单独输出 [[REQUIREMENT_CONTINUE]]；因阻塞无法推进时逐步报告 blocked，说明需补齐的条件，不输出这两个标记。\n", item.LoopCount+1)
+		fmt.Fprintf(&b, "\n循环模式第 %d 轮。完成全部步骤且验证通过后，最后单独输出 [[REQUIREMENT_DONE]]；仅在首个未完成步骤为 pending 或 running 且可在现有授权内安全推进时，先列出下一步，最后单独输出 [[REQUIREMENT_CONTINUE]]；首个未完成步骤受阻、授权已用尽或需人工处理时，逐步报告 blocked，说明需补齐的条件，不输出这两个标记。\n", item.LoopCount+1)
 	} else if item.Mode == ModeGoal {
 		b.WriteString("\n目标模式：持续推进已定义的验收标准，达到标准后交付 Review。\n")
 	} else {

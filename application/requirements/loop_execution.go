@@ -210,6 +210,9 @@ func (service *Service) ResumeSettledLoop(ctx context.Context, dispatcher Dispat
 	if err != nil || item.Workflow != nil || item.Status != StatusPaused || item.ExecutionRevision != revision || item.SessionID != sessionID || item.TurnID != turnID {
 		return
 	}
+	if _, runnable, _ := loopNextStep(item.Steps); !runnable {
+		return
+	}
 	if item.RequirePublishedDeps && item.PendingSourceLoop != loopCompletionID(item) {
 		return
 	}

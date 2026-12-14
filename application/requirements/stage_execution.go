@@ -200,7 +200,7 @@ func (s *Service) ReconcileStage(ctx context.Context, id string, allowNext bool)
 	if r == nil || r.Status == StageOutcomeUnknown {
 		return nil
 	}
-	if allowNext && item.pendingLoop(r) {
+	if allowNext && item.canResumeLoop(r) {
 		return s.resumeDeferredLoop(ctx, item, *r)
 	}
 	if r.Status == "completed" && allowNext && item.Status == StatusReview {

@@ -15,6 +15,16 @@ func (item *Requirement) pendingLoop(r *StageRun) bool {
 		r.BoundarySHA != "" && r.BoundaryTurnID == r.TurnID && r.Requested == item.Workflow.Do
 }
 
+// A decision made by an older scheduler may target a blocked step. Keep
+// its receipt and manual pause action, but do not consume it automatically.
+func (item *Requirement) canResumeLoop(r *StageRun) bool {
+	if !item.pendingLoop(r) {
+		return false
+	}
+	_, runnable, _ := loopNextStep(item.Steps)
+	return runnable
+}
+
 func (s *Service) resumeDeferredLoop(ctx context.Context, item Requirement, r StageRun) error {
 	// Reuse resume's execution lock, stopped-turn proof, baseline check, capacity
 	// and durable claim. Never submit a second command for a claimed attempt.
@@ -25,7 +35,7 @@ func (s *Service) resumeDeferredLoop(ctx context.Context, item Requirement, r St
 }
 
 func (s *Service) verifyDeferredLoop(ctx context.Context, item Requirement, r *StageRun, decision string) error {
-	if !item.pendingLoop(r) || r.DeferredLoopID != decision {
+	if !item.canResumeLoop(r) || r.DeferredLoopID != decision {
 		return fmt.Errorf("%w: 自动续跑已撤回或轮次变更", ErrConflict)
 	}
 	ok, err := s.hasLoopEvent(ctx, item.ID, decision, "loop.continue")

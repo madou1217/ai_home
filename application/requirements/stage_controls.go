@@ -208,7 +208,7 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 			return item, old, err
 		}
 		settings, e := s.store.GetSchedulerSettings(ctx)
-		if e == nil && in.autoLoopID != "" && (!settings.Enabled || !item.pendingLoop(r) || r.DeferredLoopID != in.autoLoopID || item.UpdatedAt != previousUpdate) {
+		if e == nil && in.autoLoopID != "" && (!settings.Enabled || !item.canResumeLoop(r) || r.DeferredLoopID != in.autoLoopID || item.UpdatedAt != previousUpdate) {
 			return fail("自动续跑条件已变化")
 		}
 		if e == nil {

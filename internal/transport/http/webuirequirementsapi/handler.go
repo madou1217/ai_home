@@ -466,13 +466,20 @@ func (handler *Handler) writeSnapshot(response http.ResponseWriter, ctx context.
 	writeJSON(response, status, map[string]any{"ok": true, "snapshot": snapshot})
 }
 
+type snapshotScheduler interface {
+	StatusFromSnapshot(requirements.Snapshot) requirements.SchedulerStatus
+}
+
 func (handler *Handler) readSnapshot(ctx context.Context) (map[string]any, error) {
 	snapshot, err := handler.Service.List(ctx)
 	if err != nil {
 		return nil, err
 	}
-	status := requirements.SchedulerStatus{}
-	if handler.Scheduler != nil {
+	// Keep counts and cards on the same snapshot for both GET and SSE.
+	var status requirements.SchedulerStatus
+	if scheduler, ok := handler.Scheduler.(snapshotScheduler); ok {
+		status = scheduler.StatusFromSnapshot(snapshot)
+	} else if handler.Scheduler != nil {
 		status = handler.Scheduler.Status()
 	}
 	return map[string]any{

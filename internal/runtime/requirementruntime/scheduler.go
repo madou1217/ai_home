@@ -443,55 +443,6 @@ func missingStepReports(item requirements.Requirement, state *chatruntime.Snapsh
 	return missing
 }
 
-// Status 返回调度器当前状态。
-func (scheduler *Scheduler) Status() requirements.SchedulerStatus {
-	status := requirements.SchedulerStatus{}
-	if scheduler == nil || scheduler.service == nil {
-		return status
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	settings, err := scheduler.service.Settings(ctx)
-	if err == nil {
-		status.Enabled = settings.Enabled
-		status.ServerProfileID = settings.ServerProfileID
-		status.ServerLabel = settings.ServerLabel
-		status.Provider = settings.Provider
-		status.Model = settings.Model
-		status.AccountRef = settings.AccountRef
-		status.ReasoningEffort = settings.ReasoningEffort
-		status.ServiceTier = settings.ServiceTier
-		status.MaxParallel = settings.MaxParallel
-	}
-	snapshot, listErr := scheduler.service.List(ctx)
-	if listErr == nil {
-		for _, item := range snapshot.Requirements {
-			// A hold still reserves capacity in RunOnce and checkExecutionCapacity,
-			// but it is not a running model or a request for user input.
-			if item.OutcomePending() {
-				status.Unconfirmed++
-				continue
-			}
-			switch item.Status {
-			case requirements.StatusRunning, requirements.StatusWaiting:
-				status.Running++
-			case requirements.StatusQueued:
-				status.Queued++
-			case requirements.StatusReady:
-				status.Ready++
-			}
-		}
-	}
-	scheduler.mu.Lock()
-	status.LastRun = scheduler.lastRun
-	status.LastError = scheduler.lastError
-	scheduler.mu.Unlock()
-	if err != nil && status.LastError == "" {
-		status.LastError = err.Error()
-	}
-	return status
-}
-
 // WorkDispatcher 负责创建 chat 工作会话、派发执行任务并回收事件。
 type WorkDispatcher struct {
 	stageCredentials StageCredentials

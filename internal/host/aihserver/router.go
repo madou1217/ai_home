@@ -156,15 +156,13 @@ func newRouter(handlers serverHandlers) http.Handler {
 	if handlers.plugins.projection != nil {
 		mux.Handle(pluginapi.ProjectionPath, handlers.plugins.projection)
 	}
-	// 插件安装/卸载：制品生命周期（接受、签名、清单、CAS、文件清理）都在 Go。
-	// 启用/停用/doctor/list 仍是 Node / Node 只读清单。
+	// 插件清单、制品生命周期和实例启停的 HTTP 入口均由 Go 提供。
 	if handlers.plugins.control != nil {
 		mux.Handle(plugincontrolapi.InstallPath, handlers.plugins.control)
 		mux.Handle(plugincontrolapi.UploadPath, handlers.plugins.control)
 		mux.Handle(plugincontrolapi.UninstallPath, handlers.plugins.control)
-		// enable/disable 的候选 CAS 提交：Node 计算候选，Go 是唯一写者。
 		mux.Handle(plugincontrolapi.StatePath, handlers.plugins.control)
-		// 实例启停入口（P2）：Go 编排 prepare → CAS → activate，Node 只做运行时宿主。
+		// Go 编排 prepare → CAS → activate；JS 插件由独立的本机 RPC 宿主执行。
 		for _, action := range []string{"enable", "disable"} {
 			path := plugincontrolapi.InstancesPath + "/{instanceId}/" + action
 			mux.Handle("POST "+path, handlers.plugins.control)
@@ -268,7 +266,7 @@ func newRouter(handlers serverHandlers) http.Handler {
 	mux.Handle(accountsapi.AccountModelsCollectionPath, handlers.accounts)
 	mux.Handle(accountauthapi.JobsPath, handlers.accountAuth)
 	mux.Handle(accountauthapi.JobsPath+"/", handlers.accountAuth)
-	// 优雅退出端点：嵌入方（Node 宿主）在停机时显式请求，而不是依赖进程信号——
+	// 优雅退出端点：管理客户端在停机时显式请求，而不是依赖进程信号——
 	// Windows 上 SIGTERM 实际是 TerminateProcess，进程内的关闭路径不会执行。
 	if handlers.shutdown != nil {
 		mux.Handle(shutdownapi.Path, handlers.shutdown)

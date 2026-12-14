@@ -265,12 +265,6 @@ func New(ctx context.Context, options Options) (*Server, error) {
 	}
 	// 失败命中环形缓冲是进程级诊断面：所有推理入口共享同一次安装。
 	failureprovenance.Install()
-	// 前置门只在 Go 拥有公开端口时装配；目标为空时返回 nil，路由表保持 404。
-	// 地址校验放在获取任何资源之前，非法配置不会留下需要清理的租约。
-	frontDoor, err := newFrontDoorHandler(options.FrontDoorBaseURL)
-	if err != nil {
-		return nil, fmt.Errorf("创建前置门处理器失败: %w", err)
-	}
 	webUI, err := newWebUIHandler(options.WebDir)
 	if err != nil {
 		return nil, err
@@ -490,7 +484,6 @@ func New(ctx context.Context, options Options) (*Server, error) {
 	}
 	handlers.webUI = webUI
 	handlers.remoteWebUI = remoteWebUI
-	handlers.frontDoor = frontDoor
 	catalogStatus := handlers.catalogStatus
 	handlers.catalogStatus = func() catalogReadiness {
 		status := catalogReadiness{}
@@ -584,7 +577,7 @@ type handlerDependencies struct {
 	AIHomeDir string
 	// ProxyPool 是进程级上游代理池，WebUI 保存后热更新。
 	ProxyPool *outboundproxy.Manager
-	// NodeBaseURL 是 Node 回环地址；插件实例启停回调 Node 内部协议时需要。
+	// NodeBaseURL 仅兼容显式配置的旧宿主回调；插件启停由 Go pluginhost 编排。
 	NodeBaseURL string
 	// SelfBaseURL 是本进程回环地址；内部回调不该绕道 Node。
 	SelfBaseURL          string
@@ -1142,7 +1135,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		return serverHandlers{}, nil, fmt.Errorf("创建上游错误映射组服务失败: %w", err)
 	}
 	// 账号级上游错误规则：规则与组挂载落 aih.db，有效规则由 Go 拼装。
-	// 能力集合为空时 Go 不承接任何账号，账号仍由 Node 承接。
+	// 能力集合为空时不启用账号级规则。
 	//
 	// 必须在推理组合之前创建：分类点（Canonical Adapter 与原生传输 Handler）在
 	// 装配时就注入同一个求值端口，避免出现「投影已接收但没有任何分类点使用它」。

@@ -192,7 +192,6 @@ func run(
 		ProxyPool:                     proxyPool,
 		NodeBaseURL:                   config.nodeBaseURL,
 		SelfBaseURL:                   config.selfBaseURL(),
-		FrontDoorBaseURL:              config.frontDoorBaseURL(),
 		DesktopManagedByHost:          desktopOwner == "node",
 		ManagementKey:                 func() string { return managementKey },
 		ManagementKeyRotated:          func(value string) { managementKey = value },

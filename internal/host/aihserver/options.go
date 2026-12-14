@@ -104,27 +104,21 @@ type Options struct {
 	// 透传与 Canonical 用各自的客户端：透传只允许打官方 Messages 端点并拒绝
 	// 重定向，这条安全属性不能因为共用客户端而被稀释。
 	RelayHTTPClient InferenceHTTPClient
-	// DelegateCredentialRefresh 表示由嵌入宿主（Node）独占 OAuth 刷新；Go 只使用
+	// DelegateCredentialRefresh 表示由嵌入宿主独占 OAuth 刷新；Go 只使用
 	// 宿主同步进来的凭据，从不自行轮换 Refresh Token。
 	DelegateCredentialRefresh bool
 	// UpstreamErrorRuleProviders 声明 Go 已接入账号自定义上游错误规则求值的 Provider。
 	//
-	// 空集合（缺省）表示 Go 一个都不承接：管理接口照常可用，但所有账号投影都会被
-	// 丢弃，Node 继续自己执行规则——接入前后行为完全一致。只有在失败分类点也接好了
-	// 该 Provider 的规则求值后，才可以把 Provider 加进来。
+	// 空集合（缺省）时管理接口仍可用，但不启用账号级规则求值。
 	UpstreamErrorRuleProviders []string
 	// WebDir 是 Web UI 构建产物目录（web/dist）。为空表示不托管 /ui。
 	WebDir string
-	// NodeBaseURL 是 Node 宿主的回环地址（由 Go Core 监督器注入）。
-	// 插件实例启停的 prepare/activate/discard 要回调 Node；为空时只少挂这两条路由。
+	// NodeBaseURL 仅供显式接入旧宿主的回调（如账号删除占用核对）。
+	// 独立部署留空；插件管理与 HTTP 路由都不依赖此地址。
 	NodeBaseURL string
 	// SelfBaseURL 是本进程的回环地址（http://host:port），供不需要经过宿主的内部回调使用。
 	// 例如 Claude 审批桥：provider 进程直接回调 Go，Node 不在链路上。
 	SelfBaseURL string
-	// FrontDoorBaseURL 是 Go 拥有公开端口时 Node 宿主的私有回环地址。
-	// 非空表示本进程就是公开入口：Go 自己应答推理与管理路由，未注册的路径
-	// （WebUI 数据面 /v0/webui/*、插件运行时回调）整体转交给 Node。
-	FrontDoorBaseURL string
 	// DesktopManagedByHost keeps a legacy Node-parent topology single-owned.
 	DesktopManagedByHost bool
 	// RequestShutdown 在管理端点被调用时触发优雅退出。为空则不装配该端点——

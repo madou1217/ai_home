@@ -50,10 +50,10 @@ type commandConfig struct {
 	// agyFirstByteTimeoutMs 覆盖 agy 首包超时；0 使用默认 12s。
 	agyFirstByteTimeoutMs int
 	// delegateCredentialRefresh 由 AIH_SERVER_CREDENTIAL_REFRESH=delegated 打开：
-	// Node 宿主监督 Go 时独占 OAuth 刷新，避免两个刷新者竞争会轮换的 Refresh Token。
+	// 由显式指定的外部刷新者独占 OAuth 刷新，避免竞争会轮换的 Refresh Token。
 	delegateCredentialRefresh bool
 	// upstreamErrorRuleProviders 由 AIH_SERVER_UPSTREAM_ERROR_RULES 声明（逗号分隔）。
-	// 缺省为空：Go 不承接任何账号的自定义错误规则，Node 继续自己执行规则。
+	// 缺省为空：不启用账号级自定义错误规则，不会转交给其它服务。
 	upstreamErrorRuleProviders []string
 	// webDir 是 Web UI 构建产物目录；为空表示不由 Go 托管 /ui。
 	webDir string

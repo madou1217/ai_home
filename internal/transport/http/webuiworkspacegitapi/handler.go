@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/madou1217/ai_home/internal/runtime/gitsummary"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiprojectsapi"
 	"github.com/madou1217/ai_home/internal/webuifile"
 	"github.com/madou1217/ai_home/internal/webuiremoteworkspace"
@@ -181,65 +182,24 @@ func (handler *Handler) serveLocalSummary(response http.ResponseWriter, request 
 		writeGitErr(response, authErr)
 		return
 	}
-	type cmdRes struct {
-		stdout, stderr string
-		code           int
-		truncated      bool
-		err            error
-	}
-	var statusRes, branchRes, upstreamRes cmdRes
-	var wg sync.WaitGroup
-	wg.Add(3)
-	go func() {
-		defer wg.Done()
-		statusRes.stdout, statusRes.stderr, statusRes.code, statusRes.truncated, statusRes.err = runLocalGit(request.Context(), root, []string{"status", "--porcelain=v1", "-z"}, false)
-	}()
-	go func() {
-		defer wg.Done()
-		branchRes.stdout, branchRes.stderr, branchRes.code, branchRes.truncated, branchRes.err = runLocalGit(request.Context(), root, []string{"branch", "--show-current"}, false)
-	}()
-	go func() {
-		defer wg.Done()
-		upstreamRes.stdout, upstreamRes.stderr, upstreamRes.code, upstreamRes.truncated, upstreamRes.err = runLocalGit(request.Context(), root, []string{"rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"}, true)
-	}()
-	wg.Wait()
-
-	for _, r := range []cmdRes{statusRes, branchRes, upstreamRes} {
-		if r.err != nil {
-			writeGitErr(response, r.err)
-			return
+	summary, err := gitsummary.Read(func(args []string, optional bool) (string, bool, error) {
+		stdout, _, code, truncated, err := runLocalGit(request.Context(), root, args, optional)
+		if err == nil && truncated {
+			err = &gitErr{status: http.StatusBadRequest, code: "git_output_too_large", message: "Git 工作区状态超过 2MB，无法给出完整变更清单"}
 		}
-	}
-	if statusRes.truncated {
-		writeError(response, http.StatusBadRequest, "git_output_too_large", "Git 工作区状态超过 2MB，无法给出完整变更清单")
+		return stdout, code == 0, err
+	})
+	if err != nil {
+		writeGitErr(response, err)
 		return
-	}
-	branch := strings.TrimSpace(branchRes.stdout)
-	if branch == "" {
-		branch = "HEAD"
-	}
-	upstream := ""
-	ahead, behind := 0, 0
-	if upstreamRes.code == 0 {
-		upstream = strings.TrimSpace(upstreamRes.stdout)
-	}
-	if upstream != "" {
-		stdout, _, code, _, err := runLocalGit(request.Context(), root, []string{"rev-list", "--left-right", "--count", "HEAD...@{upstream}"}, true)
-		if err != nil {
-			writeGitErr(response, err)
-			return
-		}
-		if code == 0 {
-			ahead, behind = parseAheadBehind(stdout)
-		}
 	}
 	writeJSON(response, http.StatusOK, map[string]any{
 		"ok":       true,
-		"branch":   branch,
-		"upstream": upstream,
-		"ahead":    ahead,
-		"behind":   behind,
-		"files":    ParsePorcelain(statusRes.stdout),
+		"branch":   summary.Branch,
+		"upstream": summary.Upstream,
+		"ahead":    summary.Ahead,
+		"behind":   summary.Behind,
+		"files":    ParsePorcelain(summary.Files),
 	})
 }
 

@@ -7,10 +7,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/runtime/gitsummary"
 )
 
 const (
@@ -170,69 +171,21 @@ func (output *gitOutput) snapshot() (string, string, bool) {
 	return output.stdout.String(), output.stderr.String(), output.truncated
 }
 
-// getSummary 对应 Node 的 getGitSummary。
-//
-// status / branch / upstream 互不依赖，并发执行（Node 用 Promise.all）；
-// rev-list 依赖 upstream 的解析结果，只能串行跟在后面。
 func getSummary(ctx context.Context, runner gitRunner, root string) (summaryResponse, error) {
-	var statusResult, branchResult, upstreamResult gitResult
-	var statusErr, branchErr, upstreamErr error
-
-	var waitGroup sync.WaitGroup
-	waitGroup.Add(3)
-	go func() {
-		defer waitGroup.Done()
-		statusResult, statusErr = runner(ctx, root, []string{"status", "--porcelain=v1", "-z"}, false)
-	}()
-	go func() {
-		defer waitGroup.Done()
-		branchResult, branchErr = runner(ctx, root, []string{"branch", "--show-current"}, false)
-	}()
-	go func() {
-		defer waitGroup.Done()
-		upstreamResult, upstreamErr = runner(ctx, root, []string{"rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"}, true)
-	}()
-	waitGroup.Wait()
-
-	if statusErr != nil {
-		return summaryResponse{}, statusErr
-	}
-	if branchErr != nil {
-		return summaryResponse{}, branchErr
-	}
-	if upstreamErr != nil {
-		return summaryResponse{}, upstreamErr
-	}
-	if statusResult.truncated {
-		// Node 会静默丢掉超出预算的记录，返回一份看起来完整、实际缺项的清单；
-		// 宁可明确失败，也不让前端把残缺状态当成工作区全貌。
-		return summaryResponse{}, &gitFailure{
-			code:    codeGitOutputTooLarge,
-			message: "Git 工作区状态超过 2MB，无法给出完整变更清单",
+	summary, err := gitsummary.Read(func(args []string, optional bool) (string, bool, error) {
+		result, err := runner(ctx, root, args, optional)
+		if err == nil && result.truncated {
+			err = &gitFailure{code: codeGitOutputTooLarge, message: "Git 工作区状态超过 2MB，无法给出完整变更清单"}
 		}
+		return result.stdout, result.exitCode == 0, err
+	})
+	if err != nil {
+		return summaryResponse{}, err
 	}
-
-	view := summaryResponse{
-		OK:     true,
-		Branch: strings.TrimSpace(branchResult.stdout),
-		Files:  parsePorcelain(statusResult.stdout),
-	}
-	if view.Branch == "" {
-		view.Branch = "HEAD"
-	}
-	if upstreamResult.exitCode == 0 {
-		view.Upstream = strings.TrimSpace(upstreamResult.stdout)
-	}
-	if view.Upstream != "" {
-		counts, err := runner(ctx, root, []string{"rev-list", "--left-right", "--count", "HEAD...@{upstream}"}, true)
-		if err != nil {
-			return summaryResponse{}, err
-		}
-		if counts.exitCode == 0 {
-			view.Ahead, view.Behind = parseAheadBehind(counts.stdout)
-		}
-	}
-	return view, nil
+	return summaryResponse{
+		OK: true, Branch: summary.Branch, Upstream: summary.Upstream,
+		Ahead: summary.Ahead, Behind: summary.Behind, Files: parsePorcelain(summary.Files),
+	}, nil
 }
 
 // parsePorcelain 对应 Node 的 parsePorcelain（porcelain=v1 -z）。
@@ -280,24 +233,6 @@ func parsePorcelain(output string) []fileView {
 		})
 	}
 	return files
-}
-
-// parseAheadBehind 解析 rev-list --left-right --count 的 "<ahead>\t<behind>"。
-// 解析不出来时按 0 处理，与 Node 的 Number.isFinite 兜底一致。
-func parseAheadBehind(output string) (int, int) {
-	fields := strings.Fields(strings.TrimSpace(output))
-	ahead, behind := 0, 0
-	if len(fields) > 0 {
-		if value, err := strconv.Atoi(fields[0]); err == nil {
-			ahead = value
-		}
-	}
-	if len(fields) > 1 {
-		if value, err := strconv.Atoi(fields[1]); err == nil {
-			behind = value
-		}
-	}
-	return ahead, behind
 }
 
 // getDiff 对应 Node 的 getGitDiff。

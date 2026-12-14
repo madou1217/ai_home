@@ -11,17 +11,24 @@ const starts = new Set(['stage.claimed', 'stage.resume', 'stage.retry-review']);
 const ends = new Set(['stage.completed', 'stage.paused', 'stage.failed', 'stage.blocked', 'stage.cancelled',
   'stage.outcome_unknown', 'loop.continue', 'loop.waiting']);
 
-function identityMatches(run) {
+// Return only schema keys, never data from another account or turn.
+function identityGap(run) {
   const { requested, resolved, observed } = run;
-  if (requested?.provider !== 'codex' || !present(resolved?.evidenceSource) || !present(observed?.evidenceSource)
-    || ![run.sessionId, run.turnId, run.nativeThreadId].every(present)) return false;
-  for (const key of ['provider', 'accountRef', 'model', 'reasoningEffort']) {
-    if (!present(requested[key]) || resolved[key] !== requested[key] || observed[key] !== requested[key]) return false;
+  for (const key of ['sessionId', 'turnId', 'nativeThreadId']) {
+    if (!present(run[key])) return key;
   }
-  if (requested.serviceTier !== resolved.serviceTier) return false;
-  if (requested.serviceTier === 'fast') return ['fast', 'priority'].includes(observed.serviceTier);
+  const keys = ['provider', 'accountRef', 'model', 'reasoningEffort'];
+  if (requested?.provider !== 'codex' || keys.some((key) => !present(requested[key]))) return 'requested';
+  for (const source of ['resolved', 'observed']) {
+    if (!present(run[source]?.evidenceSource)) return `${source}.evidenceSource`;
+    const key = keys.find((field) => run[source][field] !== requested[field]);
+    if (key) return `${source}.${key}`;
+  }
+  if (requested.serviceTier !== resolved.serviceTier) return 'resolved.serviceTier';
   // The native protocol can omit the default tier, not an explicit fast tier.
-  return requested.serviceTier === 'default' && [undefined, '', 'default'].includes(observed.serviceTier);
+  if (requested.serviceTier === 'fast' && ['fast', 'priority'].includes(observed.serviceTier)) return '';
+  if (requested.serviceTier === 'default' && [undefined, '', 'default'].includes(observed.serviceTier)) return '';
+  return 'observed.serviceTier';
 }
 
 function permissionsMatch({ stage, observed }) {
@@ -36,7 +43,7 @@ function reviewRetry(parent, run) {
   // Unlike a normal dispatch, validateStageRestart requires the previous
   // native tier to be explicit. A missing thread is not an independent one.
   if (run.stage !== 'review' || !['blocked', 'failed'].includes(parent.status) || parent.verdict
-    || !identityMatches(parent) || !permissionsMatch(parent) || !present(parent.observed.serviceTier)
+    || identityGap(parent) || !permissionsMatch(parent) || !present(parent.observed.serviceTier)
     || run.sessionId === parent.sessionId || run.nativeThreadId === parent.nativeThreadId) return false;
   if (!Array.isArray(parent.controlReceipts)) return false;
   const receipts = parent.controlReceipts.filter((r) => r?.action === 'retry-review');
@@ -126,7 +133,7 @@ function stageWindow(run, entries, prior, field, check, change) {
   checkStageOwner(run, start, end, entries, field, check);
   const active = run.status === 'queued' || run.status === 'running';
   const held = terminals.some((e) => e.kind === 'stage.outcome_unknown');
-  const recovered = held && terminals.length === 1 && identityMatches(run) && permissionsMatch(run)
+  const recovered = held && terminals.length === 1 && !identityGap(run) && permissionsMatch(run)
     && reconciledFailure(run, entries, end, change);
   if (held || run.unconfirmed || run.recovery || run.status === 'outcome_unknown') {
     check(recovered, run.status === 'outcome_unknown' ? 'stage_outcome_unconfirmed' : 'stage_recovery_invalid', field);
@@ -205,7 +212,10 @@ function auditStages(item, runs, events, evidence, check) {
       && w.turn?.sequence < e.sequence && e.sequence < w.end?.sequence, 'stage_step_origin_missing', field);
     // Historical contributors may be paused and may legitimately have used
     // another account. Compare them to their own dispatch, not today's spec.
-    if (w) check(identityMatches(w.run) && permissionsMatch(w.run), 'stage_step_identity_unverified', `${field} (${w.field})`);
+    if (w) {
+      const gap = identityGap(w.run);
+      check(!gap && permissionsMatch(w.run), 'stage_step_identity_unverified', `${field} (${w.field}.${gap || 'observed'})`);
+    }
   }
   const p = current.get('plan');
   const d = current.get('do');
@@ -217,7 +227,7 @@ function auditStages(item, runs, events, evidence, check) {
   }
   const selected = [p, d, r];
   for (const { run, field, end } of selected) {
-    check(run.status === 'completed' && present(run.outputSummary) && !run.controlIntent && identityMatches(run)
+    check(run.status === 'completed' && present(run.outputSummary) && !run.controlIntent && !identityGap(run)
       && end?.kind === 'stage.completed' && end.at === run.updatedAt
       && end.message?.startsWith(`${run.stage} · ${run.outputSummary}`), 'stage_execution_mismatch', field);
     check(permissionsMatch(run), 'stage_permissions_unverified', field + '.observed');

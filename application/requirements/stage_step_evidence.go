@@ -171,10 +171,19 @@ func (s *Service) verifyContributors(ctx context.Context, item *Requirement, pre
 			}
 		}
 		if err := h.verify(item, i); err != nil {
-			return fmt.Errorf("步骤 %d：%w；请从该步或更早步骤重新规划", i+1, err)
+			return item.stageEvidenceError(fmt.Errorf("步骤 %d：%w", i+1, err), "请从该步或更早步骤重新规划")
 		}
 	}
 	return nil
+}
+
+// Terminal cards reject stage controls. Inspecting their history does not
+// reopen the card or turn a stored delivery receipt into identity evidence.
+func (item *Requirement) stageEvidenceError(err error, advice string) error {
+	if item.Status == StatusDone || item.Status == StatusArchived {
+		advice = "请只读核对原轮次记录；已完成或归档的需求不能直接重新规划"
+	}
+	return fmt.Errorf("%w；%s", err, advice)
 }
 
 // A new Plan may already carry outputs retained from a previous revision.
@@ -183,7 +192,7 @@ func (s *Service) verifyStageEvidence(ctx context.Context, item *Requirement, co
 		return nil
 	}
 	if err := item.verifyStageChain(completed); err != nil {
-		return fmt.Errorf("%w；请核对原执行记录或从第一步重新规划", err)
+		return item.stageEvidenceError(err, "请核对原执行记录或从第一步重新规划")
 	}
 	return s.verifyContributors(ctx, item, -1)
 }

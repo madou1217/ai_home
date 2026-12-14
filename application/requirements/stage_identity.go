@@ -47,19 +47,39 @@ func (r *StageRun) verifyIdentity() error {
 	if r.ID == "" || r.Revision < 1 || strings.TrimSpace(r.SessionID) == "" || strings.TrimSpace(r.TurnID) == "" || strings.TrimSpace(r.NativeThreadID) == "" || r.Unconfirmed != nil {
 		return fmt.Errorf("%w: 修订 %d %s 缺少已确认的会话、轮次或原生线程", ErrConflict, r.Revision, r.Stage)
 	}
-	matches := func(id *StageIdentity) bool {
-		return id != nil && strings.TrimSpace(id.EvidenceSource) != "" && id.Provider == a.Provider && id.AccountRef == a.AccountRef &&
-			id.Model == a.Model && id.ReasoningEffort == a.ReasoningEffort
+	// Report the first field, never the account, provider or model value.
+	gap := func(field string) error {
+		return fmt.Errorf("%w: 修订 %d %s 第 %d 次的 %s 证据缺失或与派发不符", ErrConflict, r.Revision, r.Stage, r.Attempt, field)
 	}
-	if a.Provider != "codex" || strings.TrimSpace(a.AccountRef) == "" || strings.TrimSpace(a.Model) == "" || strings.TrimSpace(a.ReasoningEffort) == "" ||
-		!matches(resolved) || !matches(observed) {
-		return fmt.Errorf("%w: 修订 %d %s 的解析或实际账号、模型、推理强度证据缺失或不匹配", ErrConflict, r.Revision, r.Stage)
+	if a.Provider != "codex" || strings.TrimSpace(a.AccountRef) == "" || strings.TrimSpace(a.Model) == "" || strings.TrimSpace(a.ReasoningEffort) == "" {
+		return gap("requested")
+	}
+	for _, source := range []struct {
+		name string
+		id   *StageIdentity
+	}{{"resolved", resolved}, {"observed", observed}} {
+		id := source.id
+		switch {
+		case id == nil || strings.TrimSpace(id.EvidenceSource) == "":
+			return gap(source.name + ".evidenceSource")
+		case id.Provider != a.Provider:
+			return gap(source.name + ".provider")
+		case id.AccountRef != a.AccountRef:
+			return gap(source.name + ".accountRef")
+		case id.Model != a.Model:
+			return gap(source.name + ".model")
+		case id.ReasoningEffort != a.ReasoningEffort:
+			return gap(source.name + ".reasoningEffort")
+		}
 	}
 	// Only an implicit default can be omitted from the native protocol.
 	validTier := a.ServiceTier == "fast" && (observed.ServiceTier == "fast" || observed.ServiceTier == "priority") ||
 		a.ServiceTier == "default" && (observed.ServiceTier == "default" || observed.ServiceTier == "")
-	if !validTier || resolved.ServiceTier != a.ServiceTier {
-		return fmt.Errorf("%w: 修订 %d %s 服务档位证据不匹配", ErrConflict, r.Revision, r.Stage)
+	if resolved.ServiceTier != a.ServiceTier {
+		return gap("resolved.serviceTier")
+	}
+	if !validTier {
+		return gap("observed.serviceTier")
 	}
 	switch r.Stage {
 	case "plan", "review":

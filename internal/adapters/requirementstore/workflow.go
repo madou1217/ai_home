@@ -67,7 +67,7 @@ func decodeRequirementWorkflow(raw string, requirement *requirements.Requirement
 	}
 	requirement.Workflow, requirement.ActiveStageRunID, requirement.StageRuns = workflow.Workflow, workflow.ActiveStageRunID, workflow.StageRuns
 	for _, r := range workflow.StageRuns {
-		if r.ID == workflow.ActiveStageRunID {
+		if r.ID == workflow.ActiveStageRunID && r.Revision == workflow.ExecutionRevision {
 			requirement.ActiveStage, requirement.ActiveStageStatus = r.Stage, r.Status
 			break
 		}

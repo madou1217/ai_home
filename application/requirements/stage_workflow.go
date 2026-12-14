@@ -47,6 +47,7 @@ type StageControlReceipt struct {
 	ResultRunID string `json:"resultRunId"`
 }
 type StageRun struct {
+	Recovery    *StageRecovery      `json:"recovery,omitempty"`
 	Unconfirmed *UnconfirmedOutcome `json:"unconfirmed,omitempty"`
 	// A verified, live loop.continue decision persisted before any new claim.
 	DeferredLoopID      string                `json:"deferredLoopId,omitempty"`

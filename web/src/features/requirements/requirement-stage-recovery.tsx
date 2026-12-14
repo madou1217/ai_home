@@ -1,0 +1,76 @@
+import { useRef, useState } from 'react';
+import { Button, Checkbox, Input, Modal, message } from 'antd';
+import { AuditOutlined } from '@ant-design/icons';
+import { isPluginTargetCurrent } from '@/services/plugin-control-client';
+import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
+import { requirementsAPI, type Requirement } from './requirements-api';
+import { stageError, stageRequestId, type RequirementStageRun, type StageFailurePreview } from './requirement-stage-types';
+import styles from './requirement-stages.module.css';
+
+interface Props {
+  device: WebUiTransportTarget;
+  requirement: Requirement;
+  run: RequirementStageRun;
+  onChanged: () => Promise<void>;
+  onRefresh: () => Promise<void>;
+}
+
+// Keyed by device, requirement, stage, revision and held event. A read never
+// grants permission to continue; external effects need an explicit decision.
+export default function RequirementStageRecovery({ device, requirement, run, onChanged, onRefresh }: Props) {
+  const [preview, setPreview] = useState<StageFailurePreview>();
+  const [failure, setFailure] = useState('');
+  const [instruction, setInstruction] = useState('');
+  const [checked, setChecked] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const request = useRef<{ key: string; id: string }>();
+  if (requirement.status !== 'waiting' || requirement.activeStageStatus !== 'outcome_unknown' || run.status !== 'outcome_unknown'
+    || run.stage !== 'do' || run.unconfirmed?.kind !== 'turn.failed' || !run.unconfirmed.eventId || !run.nativeThreadId
+    || run.nativeThreadId !== run.unconfirmed.nativeThreadId || !run.inputBoundarySha || !run.inputBoundaryParent || run.subagents?.length) return null;
+
+  const text = instruction.trim();
+  const enabled = checked && text.length > 0 && Array.from(text).length <= 8000 && preview?.eventId === run.unconfirmed.eventId;
+  async function inspect() {
+    if (busy || !isPluginTargetCurrent(device)) return;
+    setBusy(true); setFailure(''); setChecked(false);
+    try {
+      const result = await requirementsAPI.inspectStageFailure(requirement.id, run, stageRequestId(), device);
+      if (isPluginTargetCurrent(device)) setPreview(result);
+    } catch (error) { setFailure(stageError(error).message); }
+    finally { setBusy(false); }
+  }
+  async function replan() {
+    if (busy || !preview || !enabled || !isPluginTargetCurrent(device)) return;
+    setBusy(true); setFailure('');
+    try {
+      const key = JSON.stringify([preview, text]);
+      if (request.current?.key !== key) request.current = { key, id: stageRequestId() };
+      const result = await requirementsAPI.replanStage(requirement.id, run.id, {
+        expectedRevision: run.revision, requestId: request.current.id, instruction: text, targetStepIndex: 0,
+        recovery: { expectedEventId: preview.eventId, expectedTreeSha: preview.treeSha, effectsReviewed: true }
+      }, device);
+      if (!isPluginTargetCurrent(device)) return;
+      setPreview(undefined);
+      message.success(`原轮次记为失败，修订 ${result.requirement.executionRevision} 已排队重新规划`);
+      await onChanged();
+      if (isPluginTargetCurrent(device)) await onRefresh();
+    } catch (error) {
+      setChecked(false);
+      setFailure(stageError(error).message + ' 请刷新原记录并重新核对现场，勿重复提交。');
+    } finally { setBusy(false); }
+  }
+  return <div className={styles.controls}>
+    <Button size="small" icon={<AuditOutlined />} loading={!preview && busy} onClick={inspect}>核对失败回执与现场</Button>
+    {failure && !preview ? <p role="alert" className={styles.muted}>{failure}</p> : null}
+    <Modal title={`核对失败现场 · 修订 ${run.revision}`} open={Boolean(preview)} confirmLoading={busy}
+      okText="保留失败记录并从首步重新规划" okButtonProps={{ disabled: !enabled || busy }} cancelText="暂不处理"
+      onOk={replan} onCancel={() => { if (!busy) { setPreview(undefined); setChecked(false); setFailure(''); } }}>
+      <p>已核实 {preview?.failedCommands} 条迟到的失败回执，原线程无后台活动。相比本轮输入，现场变更 {preview?.changedFiles} 个文件。</p>
+      <p className={styles.muted}>现场树：{preview?.treeSha}<br />本轮输入：{run.inputBoundarySha}</p>
+      <p>失败不代表没有外部影响。核对原会话、文件和外部进程后，才能按原配置交给新的 Plan。不会重放旧命令或直接验收。</p>
+      <label className={styles.field}><span>新修订指导（必填）</span><Input.TextArea rows={4} value={instruction} disabled={busy} maxLength={8000} onChange={(e) => setInstruction(e.target.value)} /></label>
+      <Checkbox checked={checked} disabled={busy} onChange={(e) => setChecked(e.target.checked)}>已核对现场及外部影响，确认可以交接</Checkbox>
+      {failure ? <p role="alert" className={styles.muted}>{failure}</p> : null}
+    </Modal>
+  </div>;
+}

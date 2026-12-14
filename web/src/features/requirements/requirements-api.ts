@@ -3,7 +3,7 @@ import { runBoundCommand } from '@/services/bound-command';
 import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
 import type { RequirementEventsPage, RequirementEventsQuery } from './requirement-timeline-types';
 import { watchRequirementSnapshots } from './requirement-snapshot-stream';
-import type { RequirementStage, RequirementStageCatalog, RequirementStageControlInput, RequirementStageRun, RequirementStageStatus, RequirementWorkflow } from './requirement-stage-types';
+import type { StageFailurePreview, RequirementStage, RequirementStageCatalog, RequirementStageControlInput, RequirementStageRun, RequirementStageStatus, RequirementWorkflow } from './requirement-stage-types';
 
 export type RequirementStatus =
   | 'idea'
@@ -286,11 +286,27 @@ interface StageReceipt {
   run: Pick<RequirementStageRun, 'id' | 'status'>;
 }
 
+async function inspectStageFailure(id: string, run: RequirementStageRun, requestId: string, target: WebUiTransportTarget) {
+  const path = `/v0${BASE}/${encodeURIComponent(id)}/stage-runs/${encodeURIComponent(run.id)}/inspect-failure`;
+  const result = await runBoundCommand<StageReceipt & { inspection: StageFailurePreview }>(path, 'requirement_stage', {
+    expectedRevision: run.revision, requestId, recovery: { expectedEventId: run.unconfirmed?.eventId }
+  }, target);
+  const fact = result.inspection;
+  if (result.requirement?.id !== id || result.requirement.executionRevision !== run.revision || result.run?.id !== run.id
+    || result.run.status !== 'outcome_unknown' || !fact || !fact.eventId || fact.eventId !== run.unconfirmed?.eventId
+    || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(fact.treeSha) || !Number.isSafeInteger(fact.failedCommands) || fact.failedCommands < 1
+    || !Number.isSafeInteger(fact.changedFiles) || fact.changedFiles < 0) {
+    throw new Error('核对回执不匹配，请刷新原阶段记录');
+  }
+  return fact;
+}
+
 async function submitStage(id: string, runId: string, action: 'pause' | 'cancel' | 'resume' | 'retry-review' | 'replan', input: RequirementStageControlInput, target: WebUiTransportTarget) {
   const path = `/v0${BASE}/${encodeURIComponent(id)}/stage-runs/${encodeURIComponent(runId)}/${action}`;
   const result = await runBoundCommand<StageReceipt>(path, 'requirement_stage', input, target);
   if (result.requirement?.id !== id || !result.run?.id || !result.run.status
       || (action !== 'resume' && action !== 'retry-review' && result.run.id !== runId)
+      || (input.recovery && result.run.status !== 'failed')
       || (action === 'replan' && result.requirement.executionRevision !== input.expectedRevision + 1)) {
     throw new Error('阶段操作回执与目标不一致，请刷新阶段记录核对');
   }
@@ -323,6 +339,7 @@ export const requirementsAPI = {
   },
   controlStage: (id: string, runId: string, action: 'pause' | 'resume' | 'cancel', input: RequirementStageControlInput, target: WebUiTransportTarget) =>
     submitStage(id, runId, action, input, target),
+  inspectStageFailure,
   retryReview: (id: string, runId: string, input: Pick<RequirementStageControlInput, 'expectedRevision' | 'requestId'> & { expectedSnapshotSha: string }, target: WebUiTransportTarget) =>
     submitStage(id, runId, 'retry-review', input, target),
   replanStage: (id: string, runId: string, input: RequirementStageControlInput & { instruction: string; targetStepIndex: number; workflow?: RequirementWorkflow }, target: WebUiTransportTarget) =>

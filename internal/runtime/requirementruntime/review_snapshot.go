@@ -94,3 +94,35 @@ func (submitter *CheckpointSubmitter) VerifyWorkspace(ctx context.Context, item 
 	}
 	return fmt.Errorf("%w: 工作区与最近验收快照 %s 有 %d 项差异（%s）；请核对差异并通过补充需求验收，或明确恢复版本后重新排期", requirements.ErrConflict, commit, len(changes.Files), strings.Join(paths, "、"))
 }
+
+func (submitter *CheckpointSubmitter) InspectRecoveryTree(ctx context.Context, item requirements.Requirement, input string) (string, int, error) {
+	if submitter == nil || submitter.open == nil {
+		return "", 0, requirements.ErrUnavailable
+	}
+	checkpoints, err := submitter.open(ctx, item.WorkspacePath)
+	if err != nil || checkpoints == nil {
+		return "", 0, requirements.ErrUnavailable
+	}
+	tree, count, err := checkpoints.InspectRecoveryTree(ctx, input)
+	if err != nil {
+		return "", 0, fmt.Errorf("%w: 无法核对现场树和阶段输入", requirements.ErrConflict)
+	}
+	return tree, count, nil
+}
+
+// A recovery checkpoint is private to the failed session. It must have both
+// the accepted parent and the operator's independently inspected tree.
+func (submitter *CheckpointSubmitter) FreezeRecoveryBoundary(ctx context.Context, item requirements.Requirement, parent, expectedTree string) (requirements.ReviewSnapshot, error) {
+	if submitter == nil || submitter.open == nil {
+		return requirements.ReviewSnapshot{}, requirements.ErrUnavailable
+	}
+	checkpoints, err := submitter.open(ctx, item.WorkspacePath)
+	if err != nil || checkpoints == nil {
+		return requirements.ReviewSnapshot{}, requirements.ErrUnavailable
+	}
+	result, err := checkpoints.SnapshotForRecovery(ctx, item.SessionID, "阶段失败核对交接 "+item.ID, parent, expectedTree)
+	if err != nil || result == nil || result.Tree != expectedTree || result.Commit == "" {
+		return requirements.ReviewSnapshot{}, fmt.Errorf("%w: 无法按核对的现场树 SHA 固定工作区，请重新核对", requirements.ErrConflict)
+	}
+	return submitter.DescribeReviewSnapshot(ctx, item, result.Commit, parent)
+}

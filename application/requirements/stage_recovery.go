@@ -1,0 +1,175 @@
+package requirements
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// A failed shell can still have changed external state. Neither the provider's
+// exit code nor a clean Git tree is a substitute for this operator decision.
+type StageRecoveryInput struct {
+	ExpectedEventID string `json:"expectedEventId"`
+	ExpectedTreeSHA string `json:"expectedTreeSha"`
+	EffectsReviewed bool   `json:"effectsReviewed"`
+}
+
+type StageRecovery struct {
+	NativeTurnID    string `json:"nativeTurnId"`
+	FailedCommands  int    `json:"failedCommands"`
+	TreeSHA         string `json:"treeSha"`
+	EffectsReviewed bool   `json:"effectsReviewed"`
+	At              int64  `json:"at"`
+}
+
+type lateFailureVerifier interface {
+	VerifyLateFailures(context.Context, Requirement, StageRun) (nativeTurn string, count int, err error)
+}
+
+type StageRecoveryPreview struct {
+	EventID        string `json:"eventId"`
+	TreeSHA        string `json:"treeSha"`
+	FailedCommands int    `json:"failedCommands"`
+	ChangedFiles   int    `json:"changedFiles"`
+}
+
+type recoveryFreezer interface {
+	InspectRecoveryTree(ctx context.Context, item Requirement, input string) (tree string, changes int, err error)
+	FreezeRecoveryBoundary(ctx context.Context, item Requirement, parent, expectedTree string) (ReviewSnapshot, error)
+}
+
+var recoveryTree = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// Even parallel cards cannot share the mutable tree being reconciled.
+func (s *Service) checkRecoveryWorkspace(ctx context.Context, item Requirement, r StageRun) error {
+	all, err := s.store.ListRequirements(ctx)
+	if err != nil {
+		return err
+	}
+	latest := latestReviewedWorkspaceVersion(all, item.WorkspacePath)
+	if latest == nil || latest.CommitSHA != r.InputBoundaryParent {
+		return fmt.Errorf("%w: 工作区验收基线不匹配", ErrConflict)
+	}
+	for _, other := range all {
+		if other.ID != item.ID && other.WorkspacePath == item.WorkspacePath && other.reservesWorkspace() {
+			return fmt.Errorf("%w: 仍有其他需求持有该工作区", ErrConflict)
+		}
+	}
+	return nil
+}
+
+func (s *Service) verifyRecovery(ctx context.Context, item Requirement, old StageRun, eventID string) (string, int, error) {
+	proof := old.Unconfirmed
+	if item.Status != StatusWaiting || item.WorkspaceKind != WorkspaceKindLocal || item.WorkspacePath == "" || item.Workflow == nil || item.ReviewSnapshot != nil || item.Publication != nil ||
+		old.Status != StageOutcomeUnknown || old.Stage != "do" || old.ControlIntent != "" || old.Recovery != nil || old.BoundarySHA != "" || old.CandidateSHA != "" || old.InputBoundarySHA == "" || old.InputBoundaryParent == "" ||
+		old.SessionID == "" || old.TurnID == "" || old.SessionID != item.SessionID || old.TurnID != item.TurnID || old.NativeThreadID == "" || len(old.Subagents) != 0 ||
+		proof == nil || proof.Kind != "turn.failed" || proof.EventID == "" || proof.EventID != eventID || proof.NativeThreadID != old.NativeThreadID {
+		return "", 0, fmt.Errorf("%w: 未确认结果不符合失败核对条件", ErrConflict)
+	}
+	verifier, ok := s.stageRuntime.(lateFailureVerifier)
+	if !ok {
+		return "", 0, ErrUnavailable
+	}
+	if err := s.checkRecoveryWorkspace(ctx, item, old); err != nil {
+		return "", 0, err
+	}
+	native, count, err := verifier.VerifyLateFailures(ctx, item, old)
+	if err != nil {
+		return "", 0, err
+	}
+	if native == "" || count < 1 {
+		return "", 0, ErrConflict
+	}
+	return native, count, nil
+}
+
+// Inspection neither mints a capability nor records a decision. Replan must
+// independently repeat the same checks and match this tree before freezing it.
+func (s *Service) InspectStageFailure(ctx context.Context, id, runID string, in StageControlInput) (StageRecoveryPreview, error) {
+	var result StageRecoveryPreview
+	if in.Recovery == nil || in.Recovery.EffectsReviewed || in.Recovery.ExpectedTreeSHA != "" || in.Instruction != "" || in.Workflow != nil || in.TargetStepIndex != nil || in.ExpectedSnapshotSHA != "" || strings.TrimSpace(in.RequestID) == "" || len(in.RequestID) > 160 {
+		return result, ErrInvalid
+	}
+	unlock := s.lockExecution(id)
+	defer unlock()
+	item, err := s.store.GetRequirement(ctx, id)
+	if err != nil {
+		return result, err
+	}
+	r := item.activeRun()
+	if r == nil || r.ID != runID || r.Revision != in.ExpectedRevision || r.Revision != item.ExecutionRevision {
+		return result, ErrConflict
+	}
+	_, count, err := s.verifyRecovery(ctx, item, *r, in.Recovery.ExpectedEventID)
+	if err != nil {
+		return result, err
+	}
+	freezer, ok := s.submitter.(recoveryFreezer)
+	if !ok {
+		return result, ErrUnavailable
+	}
+	bounded, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	tree, changes, err := freezer.InspectRecoveryTree(bounded, item, r.InputBoundarySHA)
+	if err != nil {
+		return result, err
+	}
+	if !recoveryTree.MatchString(tree) || changes < 0 {
+		return result, ErrConflict
+	}
+	return StageRecoveryPreview{EventID: r.Unconfirmed.EventID, TreeSHA: tree, FailedCommands: count, ChangedFiles: changes}, nil
+}
+
+// Only a fresh plan may inherit a reconciled failure. Do not replay the
+// command, move the activity cursor, treat it as a stop or create a candidate.
+// ControlStage holds this requirement's execution lock across the inspection.
+func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old StageRun, in StageControlInput, instruction string, record func(*StageRun, string)) (Requirement, StageRun, error) {
+	input := in.Recovery
+	if input == nil || !input.EffectsReviewed || !recoveryTree.MatchString(input.ExpectedTreeSHA) ||
+		strings.TrimSpace(in.RequestID) == "" || in.Workflow != nil || in.ExpectedSnapshotSHA != "" || in.autoLoopID != "" || in.TargetStepIndex == nil || *in.TargetStepIndex != 0 {
+		return item, old, fmt.Errorf("%w: 请核对外部影响、提交现场树 SHA 并从首步重新规划，不可更改配置", ErrInvalid)
+	}
+	native, count, err := s.verifyRecovery(ctx, item, old, input.ExpectedEventID)
+	if err != nil {
+		return item, old, err
+	}
+	freezer, ok := s.submitter.(recoveryFreezer)
+	if !ok {
+		return item, old, ErrUnavailable
+	}
+	bounded, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	boundary, err := freezer.FreezeRecoveryBoundary(bounded, item, old.InputBoundaryParent, input.ExpectedTreeSHA)
+	if err != nil {
+		return item, old, err
+	}
+	if boundary.CommitSHA == "" || boundary.TreeSHA != input.ExpectedTreeSHA || boundary.BaseSHA != old.InputBoundaryParent {
+		return item, old, ErrConflict
+	}
+	if err = s.verifyStageBoundary(ctx, item, boundary.CommitSHA, old.InputBoundaryParent); err != nil {
+		return item, old, err
+	}
+	s.submitMu.Lock()
+	defer s.submitMu.Unlock()
+	fresh, err := s.store.GetRequirement(ctx, item.ID)
+	if err != nil {
+		return item, old, err
+	}
+	r := fresh.activeRun()
+	if !sameDispatchSnapshot(item, fresh) || r == nil || !reflect.DeepEqual(old, *r) {
+		return fresh, old, fmt.Errorf("%w: 核对期间阶段已变化", ErrConflict)
+	}
+	if err = s.checkRecoveryWorkspace(ctx, fresh, *r); err != nil {
+		return fresh, old, err
+	}
+	record(r, r.ID)
+	r.Status = "failed"
+	r.CurrentAction, r.NextAction = "原轮次失败，已核对迟到的失败回执和外部影响", ""
+	r.Recovery = &StageRecovery{NativeTurnID: native, FailedCommands: count, TreeSHA: boundary.TreeSHA, EffectsReviewed: true, At: s.Now()}
+	r.BoundarySHA, r.BoundaryParent, r.BoundaryTurnID = boundary.CommitSHA, boundary.BaseSHA, r.TurnID
+	err = s.saveReplan(ctx, &fresh, r, in, instruction, 0)
+	return fresh, *r, err
+}

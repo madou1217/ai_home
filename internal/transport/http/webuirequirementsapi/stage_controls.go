@@ -18,9 +18,10 @@ import (
 // Store only the outcome of this command. In particular, do not keep a copy of
 // the user's guidance, the workflow, or a board snapshot that may already be stale.
 type stageReceipt struct {
-	revision int
-	runID    string
-	status   string
+	inspection *requirements.StageRecoveryPreview
+	revision   int
+	runID      string
+	status     string
 }
 
 type stageControls = asyncop.Group[stageReceipt]
@@ -98,9 +99,14 @@ func (h *Handler) stageControl(w http.ResponseWriter, r *http.Request, path, id,
 		// this stack only, while sharing admission and shutdown with the UI.
 		var item requirements.Requirement
 		var run requirements.StageRun
+		var inspection requirements.StageRecoveryPreview
 		var serviceErr error
 		_, err := h.controls.RunScoped(r.Context(), path, maxStageControls, func(ctx context.Context) (stageReceipt, error) {
-			item, run, serviceErr = h.Service.ControlStage(ctx, id, runID, action, *in)
+			if action == "inspect-failure" {
+				inspection, serviceErr = h.Service.InspectStageFailure(ctx, id, runID, *in)
+			} else {
+				item, run, serviceErr = h.Service.ControlStage(ctx, id, runID, action, *in)
+			}
 			return stageReceipt{}, nil
 		})
 		if err != nil {
@@ -111,6 +117,10 @@ func (h *Handler) stageControl(w http.ResponseWriter, r *http.Request, path, id,
 			writeServiceError(w, serviceErr)
 			return
 		}
+		if action == "inspect-failure" {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "requirement": map[string]any{"id": id, "executionRevision": in.ExpectedRevision}, "run": map[string]any{"id": runID, "status": requirements.StageOutcomeUnknown}, "inspection": inspection})
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "requirement": item, "run": run})
 		return
 	}
@@ -119,6 +129,13 @@ func (h *Handler) stageControl(w http.ResponseWriter, r *http.Request, path, id,
 		return
 	}
 	job, err := h.controls.StartScoped(path, 2*time.Minute, maxStageControls, func(ctx context.Context) (stageReceipt, error) {
+		if action == "inspect-failure" {
+			preview, err := h.Service.InspectStageFailure(ctx, id, runID, *in)
+			if err != nil {
+				return stageReceipt{}, stageReceiptError(err)
+			}
+			return stageReceipt{revision: in.ExpectedRevision, runID: runID, status: requirements.StageOutcomeUnknown, inspection: &preview}, nil
+		}
 		item, run, err := h.Service.ControlStage(ctx, id, runID, action, *in)
 		if err != nil {
 			return stageReceipt{}, stageReceiptError(err)
@@ -150,6 +167,9 @@ func (h *Handler) stageReply(w http.ResponseWriter, r *http.Request, id string, 
 		writeServiceError(w, err)
 	default:
 		body := map[string]any{"ok": true, "requirement": map[string]any{"id": id, "executionRevision": result.revision}, "run": map[string]any{"id": result.runID, "status": result.status}}
+		if result.inspection != nil {
+			body["inspection"] = result.inspection
+		}
 		if wait == 0 {
 			body["operationId"] = job.ID()
 		}

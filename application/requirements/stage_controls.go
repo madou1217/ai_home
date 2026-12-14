@@ -11,12 +11,13 @@ import (
 type StageControlInput struct {
 	// Never accepted from HTTP. Only the scheduler can consume this exact decision.
 	autoLoopID          string
-	Workflow            *WorkflowConfig `json:"workflow,omitempty"`
-	TargetStepIndex     *int            `json:"targetStepIndex,omitempty"`
-	ExpectedRevision    int             `json:"expectedRevision"`
-	ExpectedSnapshotSHA string          `json:"expectedSnapshotSha,omitempty"`
-	Instruction         string          `json:"instruction,omitempty"`
-	RequestID           string          `json:"requestId,omitempty"`
+	Recovery            *StageRecoveryInput `json:"recovery,omitempty"`
+	Workflow            *WorkflowConfig     `json:"workflow,omitempty"`
+	TargetStepIndex     *int                `json:"targetStepIndex,omitempty"`
+	ExpectedRevision    int                 `json:"expectedRevision"`
+	ExpectedSnapshotSHA string              `json:"expectedSnapshotSha,omitempty"`
+	Instruction         string              `json:"instruction,omitempty"`
+	RequestID           string              `json:"requestId,omitempty"`
 }
 
 func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in StageControlInput) (Requirement, StageRun, error) {
@@ -42,7 +43,11 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 		requestID = action + "_" + digest
 	}
 	r := item.activeRun()
-	if r != nil && r.ID == runID && r.Status == StageOutcomeUnknown {
+	if in.Recovery != nil && action != "replan" {
+		s.submitMu.Unlock()
+		return item, StageRun{}, ErrInvalid
+	}
+	if r != nil && r.ID == runID && r.Status == StageOutcomeUnknown && in.Recovery == nil {
 		s.submitMu.Unlock()
 		return item, *r, fmt.Errorf("%w: 阶段结果待核对，不能停止、继续或重新派发", ErrConflict)
 	}
@@ -54,7 +59,7 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 			if receipt.RequestID != requestID {
 				continue
 			}
-			if receipt.Digest != digest || receipt.Action != action {
+			if receipt.Digest != digest || receipt.Action != action || prior.Unconfirmed != nil && action != "replan" {
 				s.submitMu.Unlock()
 				return item, prior, fmt.Errorf("%w: 操作标识已用于其他请求", ErrConflict)
 			}
@@ -82,7 +87,7 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 	}
 	switch action {
 	case "replan":
-		if r.Status != "paused" && r.Status != "cancelled" && r.Status != "blocked" && r.Status != "failed" && !(r.Stage == "review" && r.Status == "completed") {
+		if in.Recovery == nil && r.Status != "paused" && r.Status != "cancelled" && r.Status != "blocked" && r.Status != "failed" && !(r.Stage == "review" && r.Status == "completed") {
 			return fail("请先暂停执行或等待审核结论")
 		}
 		instruction := strings.TrimSpace(in.Instruction)
@@ -101,6 +106,10 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 			if item.Steps[i].Status != "done" || item.Steps[i].OutputSummary == "" || item.Steps[i].CompletedAt <= 0 {
 				return fail("保留的步骤缺少完成产出")
 			}
+		}
+		if in.Recovery != nil {
+			s.submitMu.Unlock()
+			return s.replanHeldStage(ctx, item, *r, in, instruction, record)
 		}
 		if r.Stage == "review" {
 			if err := item.checkReviewSource(); err != nil {
@@ -141,27 +150,7 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 			return item, old, fmt.Errorf("%w: 阶段已变化", ErrConflict)
 		}
 		record(r, r.ID)
-		r.DeferredLoopID = ""
-		item.Interventions = append(item.Interventions, Intervention{ID: s.newID("guidance"), RequestID: in.RequestID, Type: "rework", Message: instruction, TargetStepIndex: target, Status: "pending", PreviousSteps: append([]Step(nil), item.Steps...), CreatedAt: s.Now(), FromRevision: item.ExecutionRevision, ToRevision: item.ExecutionRevision + 1, Author: "user"})
-		if in.Workflow != nil {
-			item.Workflow = in.Workflow
-		}
-		item.ExecutionRevision++
-		item.Status, item.SessionID, item.TurnID = StatusReady, "", ""
-		item.AssignedProvider, item.AssignedModel, item.AssignedHarness, item.AssignedEffort, item.AssignedServiceTier, item.AssignedAccountRef, item.AssignedExecution = "", "", "", "", "", "", ""
-		item.AssignedAt, item.StartedAt, item.CompletedAt, item.LoopCount = 0, 0, 0, 0
-		item.CurrentStepIndex, item.Progress = target, target*90/len(item.Steps)
-		item.ReviewSnapshot, item.Publication = nil, nil
-		item.ReviewSummary, item.ReviewedCommitSHA, item.ReviewedCommitMode = "", "", ""
-		item.ReviewedAt, item.ReviewedRevision = 0, 0
-		item.CommitMessage, item.CommitError, item.LastError = "", "", ""
-		for i, step := range item.Steps {
-			if i < target {
-				continue
-			}
-			item.Steps[i] = Step{ID: step.ID, Index: i, Text: step.Text, Status: "pending", InputSummary: step.InputSummary}
-		}
-		err = s.saveStage(ctx, &item, r, "replan", "已保存用户指导，下一修订已排队重新规划")
+		err = s.saveReplan(ctx, &item, r, in, instruction, target)
 		s.submitMu.Unlock()
 		return item, old, err
 	case "resume", "retry-review":
@@ -347,6 +336,35 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 	default:
 		return fail("未知阶段操作")
 	}
+}
+
+// Called under submitMu. Preserve the previous revision for audit and handoff.
+func (s *Service) saveReplan(ctx context.Context, item *Requirement, r *StageRun, in StageControlInput, instruction string, target int) error {
+	r.DeferredLoopID = ""
+	item.Interventions = append(item.Interventions, Intervention{ID: s.newID("guidance"), RequestID: in.RequestID, Type: "rework", Message: instruction, TargetStepIndex: target, Status: "pending", PreviousSteps: append([]Step(nil), item.Steps...), CreatedAt: s.Now(), FromRevision: item.ExecutionRevision, ToRevision: item.ExecutionRevision + 1, Author: "user"})
+	if in.Workflow != nil {
+		item.Workflow = in.Workflow
+	}
+	item.ExecutionRevision++
+	item.Status, item.SessionID, item.TurnID = StatusReady, "", ""
+	item.AssignedProvider, item.AssignedModel, item.AssignedHarness, item.AssignedEffort, item.AssignedServiceTier, item.AssignedAccountRef, item.AssignedExecution = "", "", "", "", "", "", ""
+	item.AssignedAt, item.StartedAt, item.CompletedAt, item.LoopCount = 0, 0, 0, 0
+	item.CurrentStepIndex, item.Progress = target, target*90/len(item.Steps)
+	item.ReviewSnapshot, item.Publication = nil, nil
+	item.ReviewSummary, item.ReviewedCommitSHA, item.ReviewedCommitMode = "", "", ""
+	item.ReviewedAt, item.ReviewedRevision = 0, 0
+	item.CommitMessage, item.CommitError, item.LastError = "", "", ""
+	for i, step := range item.Steps {
+		if i < target {
+			continue
+		}
+		item.Steps[i] = Step{ID: step.ID, Index: i, Text: step.Text, Status: "pending", InputSummary: step.InputSummary}
+	}
+	note := "已保存用户指导，下一修订已排队重新规划"
+	if r.Recovery != nil {
+		note = "已核对迟到的失败回执与现场，原轮次仍为失败；从新修订重新规划"
+	}
+	return s.saveStage(ctx, item, r, "replan", note)
 }
 
 func validateStageRestart(item Requirement, run *StageRun, action string, in StageControlInput) error {

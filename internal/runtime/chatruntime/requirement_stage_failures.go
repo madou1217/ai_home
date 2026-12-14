@@ -1,0 +1,188 @@
+package chatruntime
+
+import "context"
+
+// Only retain the fields required to compare each shell command with its
+// original start and native receipt, never its output or a user preview.
+type stageShell struct{ command, cwd, process string }
+
+func stageShellFields(detail map[string]any) stageShell {
+	command, _ := detail["command"].(string)
+	cwd, _ := detail["cwd"].(string)
+	process, _ := detail["processId"].(string)
+	return stageShell{command, cwd, process}
+}
+
+type stageToolRecord struct {
+	kind   string
+	shell  stageShell
+	status string
+}
+
+type stageShellEvidence struct {
+	commands   map[string]stageToolRecord
+	unresolved int
+}
+
+// Require an intact, bounded submission. Only known, paired tool records are
+// eligible. A missing start or an unknown non-shell item keeps the whole hold.
+func (r *EventRepository) unresolvedShells(ctx context.Context, session *Session, submit *Command, target stageControlTarget, held EventEnvelope) (*stageShellEvidence, error) {
+	last, err := r.StageTerminal(ctx, session, target.turn, target.run)
+	if err != nil {
+		return nil, err
+	}
+	failure, _ := last.Payload["error"].(map[string]any)
+	seq := submit.AcceptedSeq
+	if session.State != "idle" || requirementStage(session)["stage"] != "do" || target.native == "" || last.Type != "turn.failed" || last.Payload["outcomeUnknown"] != true ||
+		failure["code"] != "codex_turn_failed" || last.EventID == "" || last.EventID != held.EventID || last.SessionID != held.SessionID || last.RunID != held.RunID || last.TurnID != held.TurnID ||
+		last.Seq != held.Seq || last.At != held.At || last.Type != held.Type || last.Seq != session.LastEventSeq || seq < 0 || last.Seq <= seq || last.Seq-seq > 32768 {
+		return nil, stageControlMismatch()
+	}
+	records := map[string]stageToolRecord{}
+	evidence := &stageShellEvidence{commands: map[string]stageToolRecord{}}
+	queued, started := false, false
+	for seq < last.Seq {
+		page, err := r.List(ctx, session.SessionID, seq, &last.Seq, 512)
+		if err != nil {
+			return nil, err
+		}
+		if len(page) == 0 {
+			return nil, stageControlMismatch()
+		}
+		for _, ev := range page {
+			seq++
+			if ev.Seq != seq || ev.SessionID != session.SessionID || ev.Source.Provider != session.Provider {
+				return nil, stageControlMismatch()
+			}
+			if ev.TurnID == "" && ev.RunID == "" && (ev.Type == "session.runtime.bound" || ev.Type == "session.runtime.rebound" || ev.Type == "session.policy.changed") {
+				continue
+			}
+			if ev.TurnID != target.turn || ev.RunID != target.run {
+				return nil, stageControlMismatch()
+			}
+			switch ev.Type {
+			case "turn.queued":
+				if queued || started || ev.Payload["submissionCommandId"] != target.submit {
+					return nil, stageControlMismatch()
+				}
+				queued = true
+			case "turn.started":
+				if !queued || started {
+					return nil, stageControlMismatch()
+				}
+				started = true
+			case "turn.failed":
+				if !started || seq != last.Seq || ev.EventID != last.EventID {
+					return nil, stageControlMismatch()
+				}
+			case "timeline.item.started", "timeline.item.completed":
+				if !started || !collectStageTool(ev, records) {
+					return nil, stageControlMismatch()
+				}
+			case "timeline.item.delta", "turn.phase.changed", "turn.metrics.updated":
+			default:
+				return nil, stageControlMismatch()
+			}
+		}
+	}
+	for id, record := range records {
+		if record.status == "" {
+			return nil, stageControlMismatch()
+		}
+		if record.kind == "shell" {
+			evidence.commands[id] = record
+			if record.status == "unknown" {
+				evidence.unresolved++
+			}
+		}
+	}
+	if !started || evidence.unresolved == 0 {
+		return nil, stageControlMismatch()
+	}
+	return evidence, nil
+}
+
+func collectStageTool(ev EventEnvelope, records map[string]stageToolRecord) bool {
+	item, _ := ev.Payload["item"].(map[string]any)
+	kind, _ := item["kind"].(string)
+	status, _ := item["status"].(string)
+	id := ev.ItemID
+	if id == "" || item["id"] != id || item["turnId"] != ev.TurnID {
+		return false
+	}
+	if kind == "message" || kind == "reasoning" {
+		return status != "unknown"
+	}
+	if kind != "tool" && kind != "shell" {
+		return false
+	}
+	prior, seen := records[id]
+	detail, _ := item["detail"].(map[string]any)
+	if ev.Type == "timeline.item.started" {
+		if seen || status != "running" {
+			return false
+		}
+		record := stageToolRecord{kind: kind}
+		if kind == "shell" {
+			if detail["callId"] != id {
+				return false
+			}
+			record.shell = stageShellFields(detail)
+		}
+		records[id] = record
+		return true
+	}
+	if !seen || prior.status != "" || prior.kind != kind {
+		return false
+	}
+	if kind == "shell" {
+		shell := prior.shell
+		if detail["callId"] != id || shell.command == "" || shell.cwd == "" || shell.process == "" || shell != stageShellFields(detail) {
+			return false
+		}
+	}
+	prior.status = status
+	records[id] = prior
+	return status == "completed" || status == "failed" || kind == "shell" && status == "unknown"
+}
+
+func verifyFailedShells(ctx context.Context, c CodexRPCClient, target stageControlTarget, evidence *stageShellEvidence) error {
+	page, err := c.Request(ctx, "thread/turns/list", map[string]any{"threadId": target.thread, "limit": 1, "sortDirection": "desc", "itemsView": "full"})
+	if err != nil {
+		return err
+	}
+	rows, _ := page["data"].([]any)
+	if len(rows) != 1 {
+		return stageControlMismatch()
+	}
+	turn, _ := rows[0].(map[string]any)
+	items, ok := turn["items"].([]any)
+	if !ok || turn["id"] != target.native || turn["status"] != "failed" || turn["itemsView"] != "full" {
+		return stageControlMismatch()
+	}
+	matched := map[string]bool{}
+	for _, raw := range items {
+		item, ok := raw.(map[string]any)
+		id, _ := item["id"].(string)
+		if !ok || id == "" || item["status"] == "inProgress" {
+			return stageControlMismatch()
+		}
+		want, known := evidence.commands[id]
+		if !known && item["type"] != "commandExecution" {
+			continue
+		}
+		exit, valid := asSafeInt64(item["exitCode"])
+		status := want.status
+		if status == "unknown" {
+			status = "failed"
+		}
+		if !known || matched[id] || item["type"] != "commandExecution" || item["status"] != status || !valid || (exit == 0) != (status == "completed") || stageShellFields(item) != want.shell {
+			return stageControlMismatch()
+		}
+		matched[id] = true
+	}
+	if len(matched) != len(evidence.commands) {
+		return stageControlMismatch()
+	}
+	return nil
+}

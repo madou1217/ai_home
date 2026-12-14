@@ -49,6 +49,9 @@ export interface RequirementStageRun {
   revision: number;
   attempt: number;
   status: RequirementStageStatus;
+  recovery?: { nativeTurnId: string; failedCommands: number; treeSha: string; at: number; effectsReviewed: boolean };
+  inputBoundarySha?: string;
+  inputBoundaryParent?: string;
   unconfirmed?: { eventId: string; runId: string; seq: number; kind: string; at: number; nativeThreadId?: string };
   parentRunId?: string;
   candidateSha?: string;
@@ -80,7 +83,15 @@ export interface RequirementStageCatalog {
   source: string;
 }
 
+export interface StageFailurePreview {
+  eventId: string;
+  treeSha: string;
+  failedCommands: number;
+  changedFiles: number;
+}
+
 export interface RequirementStageControlInput {
+  recovery?: { expectedEventId: string; expectedTreeSha: string; effectsReviewed: true };
   expectedRevision: number;
   requestId: string;
   instruction?: string;

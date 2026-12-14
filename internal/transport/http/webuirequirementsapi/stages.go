@@ -25,7 +25,7 @@ func (h *Handler) stageRuns(w http.ResponseWriter, r *http.Request, path string)
 		return
 	}
 	switch parts[3] {
-	case "pause", "cancel", "resume", "retry-review", "replan":
+	case "pause", "cancel", "resume", "retry-review", "replan", "inspect-failure":
 		h.stageControl(w, r, path, parts[0], parts[2], parts[3])
 	default:
 		http.NotFound(w, r)

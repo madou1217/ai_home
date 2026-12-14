@@ -222,15 +222,33 @@ func stageThreadTree(ctx context.Context, c CodexRPCClient, root string, known [
 // Inspect and drain only between turns, on the same mailbox as turn.submit.
 // Never wait inside that mailbox for the active turn's own settlement job.
 func (s *Service) RequirementStageQuiescent(ctx context.Context, original *Session, submit *Command, known []string, stop bool) (bool, error) {
+	quiet, _, err := s.inspectOwnedStage(ctx, original, submit, known, stop, nil)
+	return quiet, err
+}
+
+// InspectLateStageFailures has no interrupt or resume authority. Recheck the
+// exact held event in the mailbox and never return command data to the board.
+func (s *Service) InspectLateStageFailures(ctx context.Context, original *Session, submit *Command, held EventEnvelope) (int, error) {
+	quiet, count, err := s.inspectOwnedStage(ctx, original, submit, nil, false, &held)
+	if err != nil {
+		return 0, err
+	}
+	if !quiet || count < 1 {
+		return 0, stageControlMismatch()
+	}
+	return count, nil
+}
+
+func (s *Service) inspectOwnedStage(ctx context.Context, original *Session, submit *Command, known []string, stop bool, held *EventEnvelope) (bool, int, error) {
 	target, e := stageControlFor(original, submit)
 	if e != nil || original.ActiveTurn != nil {
-		return false, stageControlMismatch()
+		return false, 0, stageControlMismatch()
 	}
 	bounded, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	actor, e := s.actors.Acquire(bounded, original, nil)
 	if e != nil {
-		return false, e
+		return false, 0, e
 	}
 	result, e := actor.enqueueSync(bounded, func() (map[string]any, error) {
 		if err := bounded.Err(); err != nil {
@@ -257,14 +275,36 @@ func (s *Service) RequirementStageQuiescent(ctx context.Context, original *Sessi
 		if actual, err := stageControlFor(current, stored); err != nil || actual != target {
 			return nil, stageControlMismatch()
 		}
-		terminal, err := s.store.Events.checkStageTerminal(bounded, current, target)
+		var terminal string
+		var evidence *stageShellEvidence
+		if held == nil {
+			terminal, err = s.store.Events.checkStageTerminal(bounded, current, target)
+		} else {
+			if stop || stored.AcceptedSeq != submit.AcceptedSeq || !CanonicalJSONEquals(current.RuntimeBinding["requirementStageObserved"], original.RuntimeBinding["requirementStageObserved"]) {
+				return nil, stageControlMismatch()
+			}
+			evidence, err = s.store.Events.unresolvedShells(bounded, current, stored, target, *held)
+			terminal = "turn.failed"
+		}
 		if err != nil {
 			return nil, err
 		}
-		quiet, err := s.inspectStageTree(bounded, actor, current, target, known, terminal, stop && target.native != "")
-		return map[string]any{"quiet": quiet}, err
+		quiet, err := s.inspectStageTree(bounded, actor, current, target, known, terminal, stop && target.native != "", evidence)
+		failures := 0
+		if evidence != nil && err == nil && quiet {
+			latest, e := s.publisher.RequireSession(bounded, actor.sessionID)
+			if e != nil || latest.State != "idle" || latest.ActiveTurn != nil || latest.LastEventSeq != held.Seq || actor.turn.IsActive() || matchStageClaim(latest, original) != nil || !CanonicalJSONEquals(latest.RuntimeBinding["requirementStageObserved"], original.RuntimeBinding["requirementStageObserved"]) {
+				return nil, stageControlMismatch()
+			}
+			if actual, e := stageControlFor(latest, stored); e != nil || actual != target {
+				return nil, stageControlMismatch()
+			}
+			failures = evidence.unresolved
+		}
+		return map[string]any{"quiet": quiet, "failures": failures}, err
 	})
-	return e == nil && result["quiet"] == true, e
+	count, _ := result["failures"].(int)
+	return e == nil && result["quiet"] == true, count, e
 }
 
 func (r *ActorRegistry) ownsStageInspection(actor *SessionActor) bool {
@@ -294,7 +334,7 @@ func emptyInterruptedStage(ctx context.Context, c CodexRPCClient, target stageCo
 		turn["itemsView"] == "full" && ok && len(items) == 0, nil
 }
 
-func (s *Service) inspectStageTree(bounded context.Context, actor *SessionActor, session *Session, target stageControlTarget, known []string, terminal string, stop bool) (quiet bool, err error) {
+func (s *Service) inspectStageTree(bounded context.Context, actor *SessionActor, session *Session, target stageControlTarget, known []string, terminal string, stop bool, evidence *stageShellEvidence) (quiet bool, err error) {
 	stage := requirementStage(session)
 	obs, _ := session.RuntimeBinding["requirementStageObserved"].(map[string]any)
 	root := target.thread
@@ -334,14 +374,24 @@ func (s *Service) inspectStageTree(bounded context.Context, actor *SessionActor,
 	// Runs after the deferred unsubscribes below, still inside the same
 	// mailbox and inspection claim. A terminal root alone is not sufficient.
 	var tree []stageThread
-	if scoped && target.native != "" && driver.canParkStage(root) {
+	private := scoped && target.native != "" && driver.canParkStage(root)
+	if evidence != nil && (!private || stop) {
+		return false, stageControlMismatch()
+	}
+	if private {
 		defer func() {
-			if !quiet || err != nil || check() != nil {
+			if !quiet || err != nil {
 				return
 			}
-			if stageScopeStable(bounded, client, root, tree) && check() == nil {
-				driver.parkStageProcess(bounded, client, root)
+			// Ordinary parking is optional. For recovery the *proof* after
+			// unsubscribe is mandatory, even if parking itself is skipped.
+			if check() != nil || !stageScopeStable(bounded, client, root, tree) || check() != nil || !driver.canParkStage(root) {
+				if evidence != nil {
+					quiet, err = false, stageControlMismatch()
+				}
+				return
 			}
+			driver.parkStageProcess(bounded, client, root)
 		}()
 	}
 	var subscriptions []string
@@ -413,6 +463,20 @@ func (s *Service) inspectStageTree(bounded context.Context, actor *SessionActor,
 					return false, fmt.Errorf("后台终端停止尚未确认")
 				}
 			}
+		}
+	}
+	if evidence != nil {
+		if !quiet || len(tree) != 1 || tree[0].id != root || tree[0].state != "idle" || tree[0].parent != "" || !driver.canParkStage(root) {
+			return false, stageControlMismatch()
+		}
+		if err := verifyFailedShells(bounded, client, target, evidence); err != nil {
+			return false, err
+		}
+		// A terminal can appear during the full receipt read. Check while
+		// subscribed; a not-loaded error is not evidence of an empty list.
+		terminals, e := stageRPCList(bounded, client, "thread/backgroundTerminals/list", map[string]any{"threadId": root})
+		if e != nil || len(terminals) != 0 {
+			return false, stageControlMismatch()
 		}
 	}
 	return quiet, check()

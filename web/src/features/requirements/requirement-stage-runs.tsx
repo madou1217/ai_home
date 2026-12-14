@@ -7,6 +7,7 @@ import { REQUIREMENT_STAGES, STAGE_COLOR, STAGE_NAME, STAGE_STATUS, outcomePendi
 import useRequirementStageRuns from './use-requirement-stage-runs';
 import RequirementStageEvidence from './requirement-stage-evidence';
 import RequirementStageControls from './requirement-stage-controls';
+import RequirementStageRecovery from './requirement-stage-recovery';
 import styles from './requirement-stages.module.css';
 
 export function RequirementStageSummary({ requirement }: { requirement: Requirement }) {
@@ -86,9 +87,12 @@ export default function RequirementStageRuns({ requirement, onChanged, device }:
       {selected.stage === 'review' ? <dl className={styles.metadata}><div><dt>本次审查 SHA</dt><dd>{selected.candidateSha || '尚未绑定固定候选'}</dd></div></dl> : null}
       {selected.stage === 'review' && selected.verdict ? <div className={styles.verdict}><Tag color={selected.verdict === 'approve' ? 'green' : 'orange'}>{selected.verdict === 'approve' ? 'AI Review 通过' : 'AI Review 要求修改'}</Tag>{currentReview ? <span>{selected.verdict === 'approve' ? '最终验收仍需人工核对并批准同一个候选 SHA。' : '保存纠偏指导并重新规划后，再执行和审查新的候选。'}</span> : null}</div> : null}
       {selected.sessionId ? <Button type="link" size="small" icon={<LinkOutlined />} href={`/ui/work?sessionId=${encodeURIComponent(selected.sessionId)}`}>打开此阶段的 Work 会话</Button> : null}
-      {held ? <p role="status" className={styles.muted}>{requirement.nextAction || selected.nextAction || '请核对原会话，工作区已保留。'}</p>
+      {held ? <><p role="status" className={styles.muted}>{requirement.nextAction || selected.nextAction || '请核对原会话，工作区已保留。'}</p>
+        {!failure && !loading ? <RequirementStageRecovery key={`${device.scopeKey}:${requirement.id}:${selected.id}:${selected.revision}:${selected.unconfirmed?.eventId}`}
+          device={device} requirement={requirement} run={selected} onChanged={onChanged} onRefresh={refresh} /> : null}</>
         : current(selected) ? <RequirementStageControls device={device} requirement={requirement} run={selected} onChanged={onChanged} onRefresh={refresh} /> : null}
       {selected.unconfirmed ? <p className={styles.muted}>原生事件：{selected.unconfirmed.kind} #{selected.unconfirmed.seq} · {stageTime(selected.unconfirmed.at)}</p> : null}
+      {selected.recovery ? <p className={styles.muted}>已核对 {selected.recovery.failedCommands} 条失败回执及外部影响 · {stageTime(selected.recovery.at)} · 仅交接到新规划，未验收。<br />现场树：{selected.recovery.treeSha}</p> : null}
       <section className={styles.result} aria-label="阶段实时进度">
         <h5>{live ? '当前动作' : '该次运行最后记录的动作'}</h5><p>{selected.currentAction || '尚未收到此阶段的当前动作'}</p>
         <p className={styles.muted}>最近活动：{selected.lastActivityAt ? stageTime(selected.lastActivityAt) : '尚无原生活动时间'} · 记录更新：{stageTime(selected.updatedAt)}</p>

@@ -242,7 +242,32 @@ if [ -f "$gitdir/index" ]; then cp -p "$gitdir/index" "$tmp" 2>/dev/null || rm -
 export GIT_INDEX_FILE="$tmp"
 export GIT_AUTHOR_NAME=aih GIT_AUTHOR_EMAIL=aih@localhost GIT_COMMITTER_NAME=aih GIT_COMMITTER_EMAIL=aih@localhost`
 
-func buildCheckpointSnapshotScript(seg, label string, reviewBase ...string) string {
+const checkpointTree = checkpointPrelude + `
+export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1
+git add -A -- . >/dev/null 2>&1 || exit 5
+tree=$(git write-tree) || exit 6`
+
+// InspectRecoveryTree uses the same private index as the final handoff. It
+// creates no commit or ref and never returns filenames to a control receipt.
+func (c *WorkspaceCheckpoints) InspectRecoveryTree(ctx context.Context, input string) (string, int, error) {
+	if c.Kind() != "local" || !publicationObjectID.MatchString(input) {
+		return "", 0, ErrInvalid("invalid_recovery_input")
+	}
+	script := checkpointTree + `
+printf '%s\n' "$tree"
+git diff-tree --no-commit-id --no-renames --name-only -r -z ` + checkpointShQuote(input+"^{tree}") + ` "$tree"`
+	res, err := c.runner.Run(ctx, script)
+	if err != nil {
+		return "", 0, err
+	}
+	tree, paths, ok := strings.Cut(res.Stdout, "\n")
+	if res.Code != 0 || !ok || !publicationObjectID.MatchString(tree) || paths != "" && !strings.HasSuffix(paths, "\x00") {
+		return "", 0, ErrReviewCheckpoint
+	}
+	return tree, strings.Count(paths, "\x00"), nil
+}
+
+func buildCheckpointSnapshotScript(seg, label, expectedTree string, reviewBase ...string) string {
 	parent := "parent=$(git rev-parse -q --verify HEAD 2>/dev/null || :)"
 	reuse := ""
 	if len(reviewBase) == 1 {
@@ -253,17 +278,22 @@ func buildCheckpointSnapshotScript(seg, label string, reviewBase ...string) stri
 		// cannot represent the reviewed commit chain.
 		reuse = " && [ \"$(git show -s --format=%P \"$last\")\" = \"$parent\" ]"
 	}
+	checkTree := ""
+	if expectedTree != "" {
+		// Check the very object that will be referenced, before creating or
+		// reusing any commit. Never adopt drift between inspection and freeze.
+		checkTree = `[ "$tree" = ` + checkpointShQuote(expectedTree) + ` ] || exit 42`
+	}
 	refPrefix := checkpointShQuote(checkpointRefRoot + "/" + seg + "/")
-	return checkpointPrelude + fmt.Sprintf(`
-git add -A -- . >/dev/null 2>&1 || exit 5
-tree=$(git write-tree) || exit 6
+	return checkpointTree + fmt.Sprintf(`
+%s
 last=$(git for-each-ref --sort=-creatordate --count=1 --format='%%(objectname)' %s)
 %s
 if [ -n "$last" ] && [ "$(git rev-parse "$last^{tree}" 2>/dev/null)" = "$tree" ]%s; then echo "AIH_CKPT $last $tree 1"; exit 0; fi
 commit=$(printf '%%s\n' %s | git commit-tree "$tree" ${parent:+-p "$parent"}) || exit 7
 seq=$(date +%%s)$(od -An -N2 -tu2 /dev/urandom 2>/dev/null | tr -d ' ')
 git update-ref %s"$seq" "$commit" || exit 8
-echo "AIH_CKPT $commit $tree 0"`, refPrefix, parent, reuse, checkpointShQuote(label), refPrefix)
+echo "AIH_CKPT $commit $tree 0"`, checkTree, refPrefix, parent, reuse, checkpointShQuote(label), refPrefix)
 }
 
 func buildCheckpointListScript(seg string) string {
@@ -333,7 +363,7 @@ func (c *WorkspaceCheckpoints) Kind() string {
 
 // Snapshot 拍一张工作区快照，未变动则复用上一检查点，非 git 仓库返回 skipped。
 func (c *WorkspaceCheckpoints) Snapshot(ctx context.Context, sessionID, label string) (*CheckpointSnapshotResult, error) {
-	return c.snapshot(ctx, sessionID, label)
+	return c.snapshot(ctx, sessionID, label, "")
 }
 
 // SnapshotForReview freezes the reviewed tree with its exact comparison commit
@@ -342,10 +372,18 @@ func (c *WorkspaceCheckpoints) SnapshotForReview(ctx context.Context, sessionID,
 	if acceptedBase != "" && !publicationObjectID.MatchString(acceptedBase) {
 		return nil, ErrInvalid("invalid_review_baseline")
 	}
-	return c.snapshot(ctx, sessionID, label, acceptedBase)
+	return c.snapshot(ctx, sessionID, label, "", acceptedBase)
 }
 
-func (c *WorkspaceCheckpoints) snapshot(ctx context.Context, sessionID, label string, reviewBase ...string) (*CheckpointSnapshotResult, error) {
+// SnapshotForRecovery is only a handoff to a new plan, not a review submission.
+func (c *WorkspaceCheckpoints) SnapshotForRecovery(ctx context.Context, sessionID, label, parent, expectedTree string) (*CheckpointSnapshotResult, error) {
+	if c.Kind() != "local" || !publicationObjectID.MatchString(parent) || !publicationObjectID.MatchString(expectedTree) {
+		return nil, ErrInvalid("invalid_recovery_boundary")
+	}
+	return c.snapshot(ctx, sessionID, label, expectedTree, parent)
+}
+
+func (c *WorkspaceCheckpoints) snapshot(ctx context.Context, sessionID, label, expectedTree string, reviewBase ...string) (*CheckpointSnapshotResult, error) {
 	if c == nil || c.runner == nil {
 		return nil, NewError("workspace_checkpoints_unavailable", http.StatusConflict, nil)
 	}
@@ -357,7 +395,7 @@ func (c *WorkspaceCheckpoints) snapshot(ctx context.Context, sessionID, label st
 	if trimmedLabel == "" {
 		trimmedLabel = "aih checkpoint"
 	}
-	res, err := c.runner.Run(ctx, buildCheckpointSnapshotScript(seg, trimmedLabel, reviewBase...))
+	res, err := c.runner.Run(ctx, buildCheckpointSnapshotScript(seg, trimmedLabel, expectedTree, reviewBase...))
 	if err != nil {
 		return nil, err
 	}

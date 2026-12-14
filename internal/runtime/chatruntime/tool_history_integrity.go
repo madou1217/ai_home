@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"strings"
 )
@@ -48,13 +49,11 @@ func (g *ToolHistoryIntegrityGuard) Assert(ctx context.Context, tx *sql.Tx, draf
 			return err
 		}
 	}
-	nextByCall := make(map[string]string, len(g.itemsByCallID))
-	for k, v := range g.itemsByCallID {
-		nextByCall[k] = v
-	}
-	nextByItem := make(map[string]string, len(g.callIDsByItem))
-	for k, v := range g.callIDsByItem {
-		nextByItem[k] = v
+	// A single claim checks both directions before writing either one. Only
+	// a multi-item import needs a private copy in case a later claim fails.
+	nextByCall, nextByItem := g.itemsByCallID, g.callIDsByItem
+	if len(items) > 1 {
+		nextByCall, nextByItem = maps.Clone(nextByCall), maps.Clone(nextByItem)
 	}
 	for _, item := range items {
 		itemID := strings.TrimSpace(asString(item["id"]))
@@ -95,26 +94,18 @@ func (g *ToolHistoryIntegrityGuard) loadPersistedOwners(ctx context.Context, tx 
 
 	for rows.Next() {
 		var rowItemID sql.NullString
-		var payloadJSON string
-		if err := rows.Scan(&rowItemID, &payloadJSON); err != nil {
+		var data []byte
+		if err := rows.Scan(&rowItemID, &data); err != nil {
 			return err
 		}
-		var payload map[string]any
-		if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil || payload == nil {
+		kind, innerID, rawCallID := decodeToolOwner(data)
+		if _, isTool := toolIntegrityKinds[kind]; !isTool {
 			continue
 		}
-		item, _ := payload["item"].(map[string]any)
-		if item == nil {
-			continue
-		}
-		if _, isTool := toolIntegrityKinds[asString(item["kind"])]; !isTool {
-			continue
-		}
-		detail, _ := item["detail"].(map[string]any)
-		callID := strings.TrimSpace(asString(detail["callId"]))
+		callID := strings.TrimSpace(rawCallID)
 		itemID := strings.TrimSpace(rowItemID.String)
 		if itemID == "" {
-			itemID = strings.TrimSpace(asString(item["id"]))
+			itemID = strings.TrimSpace(innerID)
 		}
 		if callID == "" {
 			if _, paired := g.callIDsByItem[itemID]; !paired {
@@ -132,6 +123,18 @@ func (g *ToolHistoryIntegrityGuard) loadPersistedOwners(ctx context.Context, tx 
 	}
 	g.loaded = true
 	return nil
+}
+
+// Preserve exact, case-sensitive keys, legacy scalar conversions, and the
+// original last-key-wins handling for older or non-canonical event records.
+func decodeLegacyToolOwner(data []byte) (kind, id, callID string) {
+	var payload map[string]any
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return "", "", ""
+	}
+	item, _ := payload["item"].(map[string]any)
+	detail, _ := item["detail"].(map[string]any)
+	return asString(item["kind"]), asString(item["id"]), asString(detail["callId"])
 }
 
 func claimToolOwnership(itemsByCallID, callIDsByItem map[string]string, callID, itemID string) error {

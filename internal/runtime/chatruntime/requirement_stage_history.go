@@ -8,10 +8,19 @@ import (
 // StageToolSummary counts uncertain completion records, not operations to
 // retry. An open item and an uncertain terminal are separate evidence.
 type StageToolSummary struct {
+	Original        HistoricalStageSource `json:"-"`
 	UnknownCount    int
 	FirstUnknownSeq int64
 	Pending         bool
 	TerminalUnknown bool
+}
+
+// HistoricalStageSource belongs to the verified submission, not the latest
+// session. Local paths and native IDs are never part of the management DTO.
+type HistoricalStageSource struct {
+	Home, Path, NativeTurn, Model, Effort string
+	Terminal                              string
+	EndedAt                               int64
 }
 
 // HistoricalStageTools has no control semantics. The session may have since
@@ -55,6 +64,12 @@ func (r *EventRepository) HistoricalStageTools(ctx context.Context, s *Session, 
 			binding["nativeSessionId"] != thread || binding["stageCanonicalTurnId"] != end.TurnID || asString(binding["stageNativeTurnId"]) == "" ||
 			obs["turnId"] != end.TurnID || obs["threadId"] != thread || obs["accountRef"] != s.ExecutionAccountRef {
 			return stageControlMismatch()
+		}
+		receipt.tools.Original = HistoricalStageSource{
+			Home: asString(obs["codexHome"]), Path: asString(obs["rolloutPath"]),
+			NativeTurn: asString(binding["stageNativeTurnId"]),
+			Model:      asString(obs["model"]), Effort: asString(obs["reasoningEffort"]),
+			Terminal: end.Type, EndedAt: end.At,
 		}
 		receipt.EventEnvelope = end
 		// The verified anchor above is local to this historical submission.

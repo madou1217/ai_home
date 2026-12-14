@@ -30,5 +30,9 @@ func (d *WorkDispatcher) ReadHistoricalTools(ctx context.Context, item requireme
 	if err != nil {
 		return empty, mismatch
 	}
-	return requirements.HistoricalToolEvidence{UnknownCount: tools.UnknownCount, FirstUnknownSeq: tools.FirstUnknownSeq, Pending: tools.Pending, TerminalUnknown: tools.TerminalUnknown}, nil
+	result := requirements.HistoricalToolEvidence{UnknownCount: tools.UnknownCount, FirstUnknownSeq: tools.FirstUnknownSeq, Pending: tools.Pending, TerminalUnknown: tools.TerminalUnknown}
+	if r.Observed != nil && r.Observed.Model == "" {
+		result.ModelCheck = d.historicalModelCheck(ctx, item.WorkspacePath, r, tools.Original)
+	}
+	return result, nil
 }

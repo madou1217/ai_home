@@ -17,6 +17,9 @@ type HistoricalToolEvidence struct {
 	FirstUnknownSeq int64  `json:"firstUnknownSeq"`
 	Pending         bool   `json:"pending"`
 	TerminalUnknown bool   `json:"terminalUnknown"`
+	// Only a read-time comparison when the frozen observation has no model.
+	// It must not change the observation, controls or release evidence.
+	ModelCheck string `json:"modelCheck,omitempty"`
 }
 
 type historicalToolReader interface {

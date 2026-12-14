@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-// Builds the Go Core server into the exact path the Node supervisor resolves
-// (`resolveGoServerBinary`): bin/native/<platform>-<arch>/aih-server[.exe].
+// Builds the native HTTP server into bin/native/<platform>-<arch>/aih-server[.exe].
 // Builds the matching Go CLI before publishing the server: both share aih.db.
 // Local-only: no network beyond Go module download, never commits.
 
@@ -10,7 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { buildGoCLI } = require('./build-go-cli');
-const { resolveGoServerBinary } = require('../lib/cli/services/server/go-core-supervisor');
+const { resolveGoServerBinary } = require('./lib/go-server-binary');
 const {
   computeRouteManifestHash,
   readPackageVersion,
@@ -83,8 +82,7 @@ function buildGoServerPlan(options = {}) {
 }
 
 /**
- * 构建一次 Go Core 并写入 build stamp。失败时清理临时产物并抛出，绝不留下半成品
- * （监督器会因 stamp 缺失或摘要不符拒绝拉起）。
+ * 构建配套的 Go Server / CLI 并写入 build stamp。打包时拒绝缺少凭证或摘要不符的服务端。
  */
 function buildGoServer(options = {}) {
   const repositoryRoot = options.repositoryRoot || REPOSITORY_ROOT;

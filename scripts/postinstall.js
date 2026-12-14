@@ -209,7 +209,7 @@ function main() {
   // 构建 Web UI
   buildWebUI(rootDir);
 
-  // Go Core 构件（显式 opt-in 功能；失败只提示，不影响安装）
+  // 服务依赖原生 Go 构件；准备失败不阻塞 npm 安装，也没有 Node 服务兜底。
   require('./postinstall-go-core').prepareGoCore().then(
     (result) => {
       if (result.action !== 'up_to_date' && result.action !== 'skipped') console.log(`[aih] Go Core: ${result.action}`);

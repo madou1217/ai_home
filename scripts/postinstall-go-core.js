@@ -1,18 +1,18 @@
 #!/usr/bin/env node
 'use strict';
 
-// postinstall 的 Go Core 构件准备（Go Core 为显式 opt-in，任何失败都只提示、不让 npm install 失败）：
+// 原生 Go Server 是必需组件。安装阶段准备失败只提示，不会回退到 Node 服务：
 //   1. 现有构件的 build stamp 与当前版本/manifest 一致 → 跳过；
 //   2. 本机有 Go 工具链 → 配套构建 Server/CLI 并写 stamp；失败保留现有工件，不单独下载 Server；
 //   3. 否则下载与 npm 版本匹配的预编译构件，按发布的 sha256 校验通过后才落盘并写 stamp。
 // 下载源固定 GitHub Release（v<version>）；离线/受限网络请改用 `npm run go:build`。
-// `--skip`（或 npm_config 里的 skip）完全跳过。
+// 调用方可传入 options.skip 跳过准备步骤。
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
-const { resolveGoServerBinary } = require('../lib/cli/services/server/go-core-supervisor');
+const { resolveGoServerBinary } = require('./lib/go-server-binary');
 const {
   computeRouteManifestHash,
   readPackageVersion,
@@ -95,7 +95,7 @@ async function prepareGoCore(options = {}) {
       version
     });
     if (!downloaded.ok) {
-      log.log(`ℹ️  Go Core prebuilt binary unavailable (${downloaded.reason}); Go Core stays disabled until \`npm run go:build\``);
+      log.log(`ℹ️  Required Go server binary unavailable (${downloaded.reason}); run \`npm run go:build\``);
       return { action: 'unavailable', reason: downloaded.reason };
     }
     fsImpl.mkdirSync(path.dirname(binaryPath), { recursive: true });
@@ -105,7 +105,7 @@ async function prepareGoCore(options = {}) {
     writeBuildStamp(fsImpl, { binaryPath, version, routeManifestHash, target: `${platform}-${arch}`, sourceSha: `release:v${version}` });
     return { action: 'downloaded', binaryPath };
   } catch (error) {
-    log.log(`ℹ️  Go Core download failed (${error.code || error.message}); Go Core stays disabled until \`npm run go:build\``);
+    log.log(`ℹ️  Required Go server download failed (${error.code || error.message}); run \`npm run go:build\``);
     return { action: 'unavailable', reason: error.code || error.message };
   }
 }

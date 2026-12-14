@@ -5,7 +5,7 @@
  * 把 aih 的**二进制发行包**部署到远端（Linux / Windows），不再上传源码、不再远端 npm install。
  *
  * 产物就是 scripts/package/build-release.js 生成的单文件启动器：
- *   Linux   aih-<version>-<target>.run   （自带 Node + 依赖 + WebUI）
+ *   Linux   aih-<version>-<target>.run   （Go Server / CLI、WebUI 及插件工具运行时）
  *   Windows aih-<version>-<target>.exe
  *
  * 远端只做三件事：停旧服务 → 替换启动器 → 用新启动器重装/重启自启动单元。
@@ -49,6 +49,7 @@ const UNAME_ARCH = Object.freeze({ x86_64: 'x64', amd64: 'x64', aarch64: 'arm64'
 
 function showHelp() {
   console.log(`AIH binary deploy (single-file package, no source upload)
+The native Go server (aih-server) handles HTTP. Bundled Node.js is for plugins and tools.
 
 Usage:
   node scripts/deploy-server.js --ssh <user@host> [options]
@@ -68,7 +69,7 @@ Options:
   --upload <t>            Upload transport: ${Object.keys(UPLOAD_TRANSPORTS).join(' | ')}, default ${DEFAULTS.upload}
                           (Windows remotes always use scp)
   --web-dist <path>       Use a prebuilt web/dist when building locally
-  --skip-go-build         Do not build Go Core into the package (Node still serves every route)
+  --skip-go-build         Deprecated, ignored. Go server and CLI are required; use --artifact to skip building.
   --no-restart            Install the launcher only; do not touch the service
   --dry-run               Print the steps without changing anything
   --keep-work             Keep the temporary worktree used for the build
@@ -300,9 +301,9 @@ function buildArtifact(options, sha, target) {
     const args = [
       path.join(worktree, 'scripts', 'package', 'build-release.js'),
       '--targets', targetKey(target),
-      '--out', outDir
+      '--out', outDir,
+      '--with-go'
     ];
-    if (!options.skipGoBuild) args.push('--with-go');
     if (options.webDist) args.push('--skip-web-build');
     console.log(`[local] building ${version} for ${targetKey(target)} …`);
     run(process.execPath, args, { cwd: worktree });
@@ -422,6 +423,9 @@ function main(argv = process.argv.slice(2)) {
   if (options.help) {
     showHelp();
     return;
+  }
+  if (options.skipGoBuild) {
+    console.warn('[deploy] --skip-go-build is ignored: Go server and CLI are required. Use --artifact to skip the local build.');
   }
   const target = resolveDeployTarget(options);
   if (isWindowsTarget(target) && options.upload !== 'scp') options.upload = 'scp';

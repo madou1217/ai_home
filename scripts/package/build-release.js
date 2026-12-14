@@ -8,8 +8,8 @@
  *   1. aih-<version>-<target>.run / .exe  单文件自解压启动器（Go + 内嵌 tar.xz）
  *   2. aih-<version>-<target>.tar.gz/.zip  便携目录归档（解压即用）
  *
- * 分发包自带选定的 Node 运行时（含 npm）、构建好的 WebUI 和生产依赖，
- * 目标机器不需要预装 Node。
+ * Go Server 负责 HTTP，Go CLI 是命令入口。分发包同时包含 WebUI、生产依赖
+ * 和插件、工具使用的 Node 运行时（含 npm），目标机器不需要预装 Node。
  *
  * 用法：
  *   node scripts/package/build-release.js --targets host
@@ -41,7 +41,7 @@ function usage() {
 选项:
   --targets <list>        host（默认）| all | darwin-arm64,darwin-x64,linux-x64,linux-arm64,win32-x64,win32-arm64
   --version <version>     包版本，默认 package.json
-  --node-version <v>      内置 Node 版本，默认当前 Node 或 AIH_PKG_NODE_VERSION
+  --node-version <v>      插件和工具使用的内置 Node 版本，默认当前 Node 或 AIH_PKG_NODE_VERSION
   --node-runtime-dir <d>  直接使用指定的 Node 运行时目录（仅单目标）
   --out <dir>             输出目录，默认 dist/release
   --build-web             强制构建 WebUI（默认按源码指纹决定是否复用 web/dist）

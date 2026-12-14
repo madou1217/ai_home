@@ -3,7 +3,7 @@
 
 // Builds the Go CLI (cmd/aih) into bin/native/<platform>-<arch>/aih-go[.exe].
 //
-// The Node front door routes bare CodeBuddy / WorkBuddy launches to this binary;
+// The aih launcher runs this binary directly;
 // a missing binary is an explicit install/build error, never a Node fallback.
 
 const fs = require('node:fs');

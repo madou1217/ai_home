@@ -25,7 +25,7 @@ import (
 //
 // 写操作（browse/open/remove/pick）持久化在 app-state.db 并在变更后通知本机
 // /projects/watch 订阅者；workspace/{fs,git} 在 Go 内统一承接本机项目（含手动打开
-// 且位于宿主 HOME 之外的目录）与远程工作区影子目录，Node 侧只保留零回落透传代理。
+// 且位于宿主 HOME 之外的目录）与远程工作区影子目录。只按请求的根查询实时登记。
 func buildWebUIProjectsFSRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error) {
 	aiHome := strings.TrimSpace(dependencies.AIHomeDir)
 	hostHome := strings.TrimSpace(dependencies.HostHomeDir)
@@ -45,10 +45,6 @@ func buildWebUIProjectsFSRoutes(dependencies webuiRouteDependencies) ([]webuiRou
 		return nil, fmt.Errorf("创建项目写接口失败: %w", err)
 	}
 
-	projectPaths := func(ctx context.Context) []string {
-		paths, _ := webuiprojectsapi.ListAuthorizedProjectPaths(ctx, hostHome, aiHome)
-		return paths
-	}
 	trustSource, err := webuifstrustapi.OpenSource(aiHome)
 	if err != nil {
 		return nil, fmt.Errorf("创建工作区可信目录数据源失败: %w", err)
@@ -56,24 +52,22 @@ func buildWebUIProjectsFSRoutes(dependencies webuiRouteDependencies) ([]webuiRou
 	remoteSvc := webuiremoteworkspace.NewService(aiHome, hostHome, nil)
 
 	workspaceFS, err := webuiworkspacefsapi.NewHandler(webuiworkspacefsapi.Dependencies{
-		Authorizer:   dependencies.Authorizer,
-		HostHomeDir:  hostHome,
-		AiHomeDir:    aiHome,
-		FS:           webuifile.OSFS{},
-		ProjectPaths: projectPaths,
-		TrustSource:  trustSource,
-		Remote:       remoteSvc,
+		Authorizer:  dependencies.Authorizer,
+		HostHomeDir: hostHome,
+		AiHomeDir:   aiHome,
+		FS:          webuifile.OSFS{},
+		TrustSource: trustSource,
+		Remote:      remoteSvc,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("创建工作区文件接口失败: %w", err)
 	}
 
 	workspaceGit, err := webuiworkspacegitapi.NewHandler(webuiworkspacegitapi.Dependencies{
-		Authorizer:   dependencies.Authorizer,
-		HostHomeDir:  hostHome,
-		AiHomeDir:    aiHome,
-		ProjectPaths: projectPaths,
-		Remote:       remoteSvc,
+		Authorizer:  dependencies.Authorizer,
+		HostHomeDir: hostHome,
+		AiHomeDir:   aiHome,
+		Remote:      remoteSvc,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("创建工作区 Git 接口失败: %w", err)

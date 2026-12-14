@@ -39,9 +39,9 @@ type Dependencies struct {
 	Env webuifile.Env
 	// FS 为 nil 时使用本地文件系统；注入点用于确定性测试符号链接与凭证拒绝。
 	FS webuifile.FS
-	// ProjectPaths 返回服务端当前已登记项目的绝对路径（项目快照）。
-	// 为 nil 时任何带 projectPath 的请求都按未登记处理。
-	ProjectPaths func() []string
+	// ProjectRegistered 优先于全量登记表 ProjectPaths；未命中时不回退。
+	ProjectRegistered webuifile.ProjectLookup
+	ProjectPaths      func() []string
 	// TrustedRoots 返回 app-state 中已信任的目录。为 nil 时视为没有信任项。
 	TrustedRoots func() []webuifile.TrustedRoot
 }
@@ -51,7 +51,7 @@ type Handler struct {
 	authorizer   Authorizer
 	env          webuifile.Env
 	fs           webuifile.FS
-	projectPaths func() []string
+	projects     webuifile.ProjectLookup
 	trustedRoots func() []webuifile.TrustedRoot
 }
 
@@ -64,11 +64,15 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 	if fs == nil {
 		fs = webuifile.OSFS{}
 	}
+	projects := dependencies.ProjectRegistered
+	if projects == nil {
+		projects = webuifile.ProjectLookupFromPaths(dependencies.ProjectPaths)
+	}
 	return &Handler{
 		authorizer:   dependencies.Authorizer,
 		env:          dependencies.Env,
 		fs:           fs,
-		projectPaths: dependencies.ProjectPaths,
+		projects:     projects,
 		trustedRoots: dependencies.TrustedRoots,
 	}, nil
 }
@@ -115,17 +119,13 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		return
 	}
 
-	registry := webuifile.NewProjectRootsForHost(nil, handler.env.HostHomeDir)
-	if handler.projectPaths != nil {
-		registry = webuifile.NewProjectRootsForHost(handler.projectPaths(), handler.env.HostHomeDir)
-	}
 	var trusted []webuifile.TrustedRoot
 	if handler.trustedRoots != nil {
 		trusted = webuifile.NormalizeTrustedRoots(handler.trustedRoots())
 	}
 
 	query := request.URL.Query()
-	target, failure := webuifile.ResolveAuthorized(handler.fs, handler.env, registry, webuifile.Request{
+	target, failure := handler.projects.ResolveFile(request.Context(), handler.fs, handler.env, webuifile.Request{
 		RawPath:     query.Get("path"),
 		ProjectPath: query.Get("projectPath"),
 		Source:      query.Get("source"),
@@ -154,12 +154,11 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	_, _ = response.Write(payload)
 }
 
-// writeFileError 把策略错误映射成 Node sendFileRequestError 的形状。
-// Node 在该路由的 catch 里统一写 read_media_failed，因此 5xx 不透传 io_error。
+// 保留登记服务的 503；只有文件操作失败才改写为本接口的通用错误。
 func writeFileError(response http.ResponseWriter, failure *webuifile.FileError) {
 	status := failure.Status
 	code := failure.Code
-	if status >= http.StatusInternalServerError {
+	if status >= http.StatusInternalServerError && code != webuifile.CodeProjectRegistryUnavailable {
 		status = http.StatusInternalServerError
 		code = "read_media_failed"
 	}

@@ -59,11 +59,11 @@ type Dependencies struct {
 
 // Handler 处理本机与远程工作区的 Git 只读接口。
 type Handler struct {
-	authorizer   Authorizer
-	hostHomeDir  string
-	aiHomeDir    string
-	projectPaths func(ctx context.Context) []string
-	remote       *webuiremoteworkspace.Service
+	authorizer  Authorizer
+	hostHomeDir string
+	aiHomeDir   string
+	projects    webuifile.ProjectLookup
+	remote      *webuiremoteworkspace.Service
 }
 
 // NewHandler 创建工作区 Git Handler。
@@ -79,23 +79,16 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 	if aiHome == "" {
 		return nil, ErrInvalidDependencies
 	}
-	projectPaths := dependencies.ProjectPaths
-	if projectPaths == nil {
-		projectPaths = func(ctx context.Context) []string {
-			paths, _ := webuiprojectsapi.ListAuthorizedProjectPaths(ctx, hostHome, aiHome)
-			return paths
-		}
-	}
 	remoteSvc := dependencies.Remote
 	if remoteSvc == nil {
 		remoteSvc = webuiremoteworkspace.NewService(aiHome, hostHome, nil)
 	}
 	return &Handler{
-		authorizer:   dependencies.Authorizer,
-		hostHomeDir:  hostHome,
-		aiHomeDir:    aiHome,
-		projectPaths: projectPaths,
-		remote:       remoteSvc,
+		authorizer:  dependencies.Authorizer,
+		hostHomeDir: hostHome,
+		aiHomeDir:   aiHome,
+		projects:    webuiprojectsapi.WorkspaceProjectLookup(hostHome, aiHome, dependencies.ProjectPaths),
+		remote:      remoteSvc,
 	}, nil
 }
 
@@ -160,7 +153,10 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 }
 
 func (handler *Handler) authorizeLocalRoot(ctx context.Context, projectPath string) (string, bool, error) {
-	registry := webuifile.NewProjectRootsForHost(handler.projectPaths(ctx), handler.hostHomeDir)
+	registry, err := handler.projects.Registry(ctx, handler.hostHomeDir, projectPath)
+	if err != nil {
+		return "", false, &gitErr{status: http.StatusServiceUnavailable, code: webuifile.CodeProjectRegistryUnavailable, message: "项目登记读取失败"}
+	}
 	authorized, ok := registry.Authorize(projectPath)
 	if !ok {
 		return "", false, &gitErr{status: http.StatusForbidden, code: "unknown_project_root", message: "只允许查看已登记项目的 Git 状态"}
@@ -303,7 +299,10 @@ func (handler *Handler) serveRemoteSummary(response http.ResponseWriter, request
 	wg.Add(3)
 	go func() { defer wg.Done(); statusRes = run([]string{"status", "--porcelain=v1", "-z"}) }()
 	go func() { defer wg.Done(); branchRes = run([]string{"branch", "--show-current"}) }()
-	go func() { defer wg.Done(); upstreamRes = run([]string{"rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"}) }()
+	go func() {
+		defer wg.Done()
+		upstreamRes = run([]string{"rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"})
+	}()
 	wg.Wait()
 
 	for _, r := range []remoteRes{statusRes, branchRes} {

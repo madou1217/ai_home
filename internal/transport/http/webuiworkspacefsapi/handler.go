@@ -81,8 +81,8 @@ type Handler struct {
 	localMedia  http.Handler
 	localTrust  http.Handler
 
-	projectPaths func(ctx context.Context) []string
-	trustSource  *webuifstrustapi.Source
+	projects    webuifile.ProjectLookup
+	trustSource *webuifstrustapi.Source
 }
 
 // NewHandler 创建工作区文件统一 Handler。
@@ -106,13 +106,7 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 	if fs == nil {
 		fs = webuifile.OSFS{}
 	}
-	projectPaths := dependencies.ProjectPaths
-	if projectPaths == nil {
-		projectPaths = func(ctx context.Context) []string {
-			paths, _ := webuiprojectsapi.ListAuthorizedProjectPaths(ctx, hostHome, aiHome)
-			return paths
-		}
-	}
+	projects := webuiprojectsapi.WorkspaceProjectLookup(hostHome, aiHome, dependencies.ProjectPaths)
 	trustSource := dependencies.TrustSource
 	if trustSource == nil {
 		opened, err := webuifstrustapi.OpenSource(aiHome)
@@ -133,9 +127,6 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		ChatImageRootDir:         chatImgRoot,
 		CanonicalizeProviderPath: canonicalize,
 	}
-	getPaths := func() []string {
-		return projectPaths(context.Background())
-	}
 	getTrusted := func() []webuifile.TrustedRoot {
 		roots, _ := trustSource.ReadTrustedRoots(context.Background())
 		return roots
@@ -143,21 +134,21 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 
 	localAccess, err := webuifsaccessapi.NewHandler(webuifsaccessapi.Dependencies{
 		Authorizer: dependencies.Authorizer, Env: env, FS: fs,
-		ProjectPaths: getPaths, TrustedRoots: getTrusted,
+		ProjectRegistered: projects, TrustedRoots: getTrusted,
 	})
 	if err != nil {
 		return nil, err
 	}
 	localRead, err := webuifsreadapi.NewHandler(webuifsreadapi.Dependencies{
 		Authorizer: dependencies.Authorizer, Env: env, FS: fs,
-		ProjectPaths: getPaths, TrustedRoots: getTrusted,
+		ProjectRegistered: projects, TrustedRoots: getTrusted,
 	})
 	if err != nil {
 		return nil, err
 	}
 	localMedia, err := webuifsmediaapi.NewHandler(webuifsmediaapi.Dependencies{
 		Authorizer: dependencies.Authorizer, Env: env, FS: fs,
-		ProjectPaths: getPaths, TrustedRoots: getTrusted,
+		ProjectRegistered: projects, TrustedRoots: getTrusted,
 	})
 	if err != nil {
 		return nil, err
@@ -172,17 +163,17 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 	}
 
 	return &Handler{
-		authorizer:   dependencies.Authorizer,
-		hostHomeDir:  hostHome,
-		aiHomeDir:    aiHome,
-		fs:           fs,
-		remote:       remoteSvc,
-		localAccess:  localAccess,
-		localRead:    localRead,
-		localMedia:   localMedia,
-		localTrust:   localTrust,
-		projectPaths: projectPaths,
-		trustSource:  trustSource,
+		authorizer:  dependencies.Authorizer,
+		hostHomeDir: hostHome,
+		aiHomeDir:   aiHome,
+		fs:          fs,
+		remote:      remoteSvc,
+		localAccess: localAccess,
+		localRead:   localRead,
+		localMedia:  localMedia,
+		localTrust:  localTrust,
+		projects:    projects,
+		trustSource: trustSource,
 	}, nil
 }
 
@@ -447,17 +438,12 @@ func (handler *Handler) serveLocalTree(response http.ResponseWriter, request *ht
 	}
 	showHidden := query.Get("showHidden") == "1"
 
-	roots := make([]string, 0)
-	if handler.projectPaths != nil {
-		roots = append(roots, handler.projectPaths(request.Context())...)
+	trusted, _ := handler.trustSource.ReadTrustedRoots(request.Context())
+	registry, err := handler.projects.TreeRegistry(request.Context(), handler.hostHomeDir, query.Get("projectPath"), trusted)
+	if err != nil {
+		writeError(response, http.StatusServiceUnavailable, webuifile.CodeProjectRegistryUnavailable, "项目登记读取失败")
+		return
 	}
-	if handler.trustSource != nil {
-		trusted, _ := handler.trustSource.ReadTrustedRoots(request.Context())
-		for _, item := range webuifile.NormalizeTrustedRoots(trusted) {
-			roots = append(roots, item.Path)
-		}
-	}
-	registry := webuifile.NewProjectRootsForHost(roots, handler.hostHomeDir)
 
 	budget := maxTreeNodes
 	entries, truncated, failure := expandLocalTree(handler.fs, registry, query.Get("projectPath"), query.Get("path"), depth, showHidden, &budget)

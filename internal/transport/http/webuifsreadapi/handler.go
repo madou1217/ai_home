@@ -38,8 +38,9 @@ type Dependencies struct {
 	FS webuifile.FS
 	// ReadFile 为 nil 时使用 os.ReadFile；注入失败用于测试 500 形状。
 	ReadFile func(name string) ([]byte, error)
-	// ProjectPaths 返回服务端当前已登记项目的绝对路径（项目快照）。
-	ProjectPaths func() []string
+	// ProjectRegistered 优先于全量登记表 ProjectPaths；未命中时不回退。
+	ProjectRegistered webuifile.ProjectLookup
+	ProjectPaths      func() []string
 	// TrustedRoots 返回 app-state 中已信任的目录。为 nil 时视为没有信任项。
 	TrustedRoots func() []webuifile.TrustedRoot
 }
@@ -50,7 +51,7 @@ type Handler struct {
 	env          webuifile.Env
 	fs           webuifile.FS
 	readFile     func(name string) ([]byte, error)
-	projectPaths func() []string
+	projects     webuifile.ProjectLookup
 	trustedRoots func() []webuifile.TrustedRoot
 }
 
@@ -67,12 +68,16 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 	if readFile == nil {
 		readFile = os.ReadFile
 	}
+	projects := dependencies.ProjectRegistered
+	if projects == nil {
+		projects = webuifile.ProjectLookupFromPaths(dependencies.ProjectPaths)
+	}
 	return &Handler{
 		authorizer:   dependencies.Authorizer,
 		env:          dependencies.Env,
 		fs:           fs,
 		readFile:     readFile,
-		projectPaths: dependencies.ProjectPaths,
+		projects:     projects,
 		trustedRoots: dependencies.TrustedRoots,
 	}, nil
 }
@@ -128,17 +133,13 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		return
 	}
 
-	registry := webuifile.NewProjectRootsForHost(nil, handler.env.HostHomeDir)
-	if handler.projectPaths != nil {
-		registry = webuifile.NewProjectRootsForHost(handler.projectPaths(), handler.env.HostHomeDir)
-	}
 	var trusted []webuifile.TrustedRoot
 	if handler.trustedRoots != nil {
 		trusted = webuifile.NormalizeTrustedRoots(handler.trustedRoots())
 	}
 
 	query := request.URL.Query()
-	target, failure := webuifile.ResolveAuthorized(handler.fs, handler.env, registry, webuifile.Request{
+	target, failure := handler.projects.ResolveFile(request.Context(), handler.fs, handler.env, webuifile.Request{
 		RawPath:     query.Get("path"),
 		ProjectPath: query.Get("projectPath"),
 		Source:      query.Get("source"),

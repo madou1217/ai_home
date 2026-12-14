@@ -11,6 +11,18 @@ import (
 	"github.com/madou1217/ai_home/internal/webuiremoteworkspace"
 )
 
+// WorkspaceProjectLookup keeps an explicitly supplied registry authoritative.
+// The normal server has a live, single-root source instead of a display scan.
+func WorkspaceProjectLookup(hostHome, aiHome string, paths func(context.Context) []string) webuifile.ProjectLookup {
+	return func(ctx context.Context, root string) (bool, error) {
+		if paths != nil {
+			_, ok := webuifile.NewProjectRootsForHost(paths(ctx), hostHome).Authorize(root)
+			return ok, nil
+		}
+		return RegisteredProjectRoot(ctx, hostHome, aiHome, root)
+	}
+}
+
 // RegisteredProjectRoot checks one exact root against live project sources.
 // Never use the cached display inventory for authorization or pass a path
 // from an HTTP query to a provider as a known project.

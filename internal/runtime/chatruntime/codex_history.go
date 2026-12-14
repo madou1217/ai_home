@@ -430,6 +430,11 @@ func (b *CodexSessionEventBridge) ForwardNotification(
 		return CodexBridgeObservation{Mapped: mapped, ProviderTurnID: mapped.TurnID}
 	}
 
+	switch strings.TrimSpace(msg.Method) {
+	case "hook/started", "hook/completed":
+		bindCodexHook(&mapped, b.sessionID, turnID, runID)
+	}
+
 	compaction := msg.Method == "thread/compacted"
 	if compaction {
 		b.resolveCompactionWaiters(asString(msg.Params["threadId"]), nil)

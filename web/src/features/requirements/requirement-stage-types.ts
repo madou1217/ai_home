@@ -68,6 +68,7 @@ export interface RequirementStageRun {
   lastActivityAt?: number;
   verdict?: 'approve' | 'changes_requested';
   blockedReason?: string;
+  stepBlockage?: string;
   controlIntent?: unknown;
   deferredLoopId?: string;
   createdAt: number;

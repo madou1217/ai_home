@@ -34,6 +34,7 @@ const duplicatePollPredicate = `NOT (
 const decisionPredicate = `(
     e.kind IN ('paused', 'resumed', 'canceled', 'cancelled', 'blocked', 'failed', 'submitted',
         'workspace.drift', 'source.published', 'turn.failed', 'turn.interrupted',
+        'loop.continue', 'loop.waiting', 'loop.completed',
         'stage.resume', 'stage.resumed', 'stage.replan', 'stage.replanned',
         'stage.control.requested', 'stage.retry-review', 'stage.paused', 'stage.cancelled',
         'stage.outcome_unknown', 'stage.blocked', 'stage.failed', 'stage.completed', 'commit_failed', 'completion.incomplete', 'guidance.added')

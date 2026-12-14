@@ -133,12 +133,17 @@ func (s *Service) StageCatalog(ctx context.Context, provider, ref string) (Stage
 	}
 	return s.stageRuntime.StageCatalog(ctx, provider, ref)
 }
-func (s *Service) StageRuns(ctx context.Context, id string) ([]StageRun, error) {
+func (s *Service) StageRuns(ctx context.Context, id string) ([]StageRunView, error) {
 	item, e := s.store.GetRequirement(ctx, id)
 	if e != nil {
 		return nil, e
 	}
-	return append([]StageRun{}, item.StageRuns...), nil
+	views := make([]StageRunView, len(item.StageRuns))
+	for i := range item.StageRuns {
+		r := &item.StageRuns[i]
+		views[i] = StageRunView{StageRun: *r, StepBlockage: stepBlockage(item.pausedSteps(r))}
+	}
+	return views, nil
 }
 func (w *WorkflowConfig) spec(stage string) StageAgentSpec {
 	switch stage {

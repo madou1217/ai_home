@@ -117,7 +117,7 @@ func (w *workSteps) reports(content string) []requirements.ProgressUpdate {
 			StepIndex: i, StepStatus: status,
 			CurrentAction: summaryText(report.CurrentAction), NextAction: summaryText(report.NextAction),
 			InputSummary: summaryText(report.InputSummary), OutputSummary: stepOutputText(report.OutputSummary, status),
-			BlockedReason: summaryText(report.BlockedReason),
+			BlockedReason: requirements.BlockerSummary(report.BlockedReason),
 		}
 		if status == "blocked" {
 			update.Note = update.BlockedReason
@@ -165,10 +165,9 @@ func str(v any) string { s, _ := v.(string); return strings.TrimSpace(s) }
 
 var (
 	// Persist only recognized test commands and numeric results, never shell arguments or raw tool output.
-	testCommand   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_.-])(go test|npm (?:run )?test|pnpm (?:run )?test|yarn test|cargo test|python(?:[0-9]+(?:\.[0-9]+)*)?\s+-m\s+unittest|pytest|vitest|jest|xcodebuild test|swift test|mvn test|gradle test)\b`)
-	testCount     = regexp.MustCompile(`(?i)\b(?:[0-9]+ (?:passed|failed|skipped|errors?)|Ran [0-9]+ tests?|(?:failures|errors|skipped)=[0-9]+)\b`)
-	toolID        = regexp.MustCompile(`^[A-Za-z0-9_.:/-]{1,100}$`)
-	sensitiveText = regexp.MustCompile(`(?i)(?:authorization\s*[:=]|bearer\s+[\p{P}\p{S}\s]*(?-i:[A-Za-z0-9._~+/-]+=*)|(?:api[_-]?key|management[_-]?key|password|secret|access[_-]?token)\s*[:=]|\b(?:sk-|gh[pousr]_|github_pat_|eyJ)[a-z0-9_-]{10})`)
+	testCommand = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_.-])(go test|npm (?:run )?test|pnpm (?:run )?test|yarn test|cargo test|python(?:[0-9]+(?:\.[0-9]+)*)?\s+-m\s+unittest|pytest|vitest|jest|xcodebuild test|swift test|mvn test|gradle test)\b`)
+	testCount   = regexp.MustCompile(`(?i)\b(?:[0-9]+ (?:passed|failed|skipped|errors?)|Ran [0-9]+ tests?|(?:failures|errors|skipped)=[0-9]+)\b`)
+	toolID      = regexp.MustCompile(`^[A-Za-z0-9_.:/-]{1,100}$`)
 )
 
 func summaryText(value string) string {
@@ -186,7 +185,7 @@ func stepOutputText(value, status string) string {
 
 func boundedSummary(value string, limit int) string {
 	value = strings.TrimSpace(value)
-	if sensitiveText.MatchString(value) {
+	if requirements.SensitiveSummary(value) {
 		return "摘要包含敏感信息，已隐藏"
 	}
 	return clip(value, limit)
@@ -198,13 +197,12 @@ func sanitizeProgress(u *requirements.ProgressUpdate) {
 	u.NextAction = summaryText(u.NextAction)
 	u.InputSummary = summaryText(u.InputSummary)
 	u.OutputSummary = stepOutputText(u.OutputSummary, u.StepStatus)
-	u.BlockedReason = summaryText(u.BlockedReason)
+	u.BlockedReason = requirements.BlockerSummary(u.BlockedReason)
 	u.LastError = summaryText(u.LastError)
 }
 
 var shellWrapper = regexp.MustCompile(`^(?:/[^ ]*/)?(?:sh|bash|zsh|dash)\s+-[A-Za-z]*c[A-Za-z]*\s+`)
 var safeCommandWord = regexp.MustCompile(`^[a-zA-Z0-9_./*?@{},:+-]+$`)
-var secretArgument = regexp.MustCompile(`(?i)(?:--?(?:header|user|password|passwd|token|secret|cookie|api[-_]?key|credential|access[-_]?key)\b|(?:token|key|secret|passwd|password|cookie|authorization)["']?\s*[:=]|://|\$\(|` + "`" + `|[A-Za-z0-9_-]{36,})`)
 var unittestOutcome = regexp.MustCompile(`(?m)^(?:OK|FAILED)(?: \((?:(?:failures|errors|skipped|expected failures|unexpected successes)=[0-9]+(?:, )?)+\))?\r?$`)
 
 // Preview common project commands from canonical shell items. Code literals, authentication
@@ -234,7 +232,7 @@ func shellPreview(raw string) string {
 	if heredoc {
 		return base + "（内联脚本）"
 	}
-	if sensitiveText.MatchString(line) || secretArgument.MatchString(line) {
+	if requirements.SensitiveArgument(line) {
 		return base + "（参数已隐藏）"
 	}
 	parts := []string{base}

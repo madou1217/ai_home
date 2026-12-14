@@ -20,7 +20,13 @@ type eventCursor struct {
 }
 
 func eventBinding(id string, q requirements.EventQuery) string {
-	data, _ := json.Marshal([]string{id, q.View, q.Scope, q.Stage, q.RunID})
+	fields := []string{id, q.View, q.Scope, q.Stage, q.RunID}
+	// A pre-upgrade decisions watermark may already have skipped a loop
+	// decision. Require a fresh head for this filter only, not raw exports.
+	if q.Scope == "decisions" {
+		fields = append(fields, "with-loop-decisions")
+	}
+	data, _ := json.Marshal(fields)
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }

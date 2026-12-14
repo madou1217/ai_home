@@ -12,7 +12,8 @@ const EVENT_LABEL: Record<string, string> = {
   progress: '执行进展', 'step.started': '步骤开始', 'step.completed': '步骤完成', 'step.blocked': '步骤受阻',
   paused: '用户暂停', resumed: '继续执行', canceled: '取消执行', completed: '执行结束',
   'review.started': '开始 Review', 'review.snapshot': '待审快照已固定', 'workspace.drift': '工作区变更，验收已阻断',
-  'loop.completed': '执行阶段完成', submitted: '验收快照', 'source.published': '源码分支已交付', updated: '需求更新',
+  'loop.waiting': '循环暂停，等待确认', 'loop.continue': '循环续跑决定', 'loop.completed': '执行阶段完成',
+  submitted: '验收快照', 'source.published': '源码分支已交付', updated: '需求更新',
   'intervention.added': '补充与纠偏', 'correction.requested': '纠偏请求', 'rework.requested': 'Review 返工',
   'turn.started': '执行轮次开始', 'turn.completed': '执行轮次完成', 'turn.failed': '执行轮次失败', 'turn.interrupted': '执行已中断',
   'interaction.requested': '等待用户输入', 'interaction.resolved': '用户输入已处理',
@@ -78,7 +79,7 @@ export default function RequirementTimeline({ requirement }: { requirement: Requ
               <Tag>{labelEvent(event)}</Tag>
               {event.stage ? <Tag color="purple">{STAGE_NAME[event.stage] || event.stage}</Tag> : null}
               {event.stepIndex != null && event.stepIndex >= 0 ? <Tag color="blue">步骤 {event.stepIndex + 1}</Tag> : null}
-              {event.revision ? <Tag>第 {event.revision} 轮</Tag> : null}
+              {event.revision ? <Tag>修订 {event.revision}</Tag> : null}
               {event.actor ? <span>{event.actor === 'user' ? '用户' : event.actor === 'ai' ? 'AI 执行器' : event.actor === 'system' ? '系统' : event.actor}</span> : null}
             </div>
             <EventMessage content={event.message || '状态已更新'} />

@@ -23,6 +23,11 @@ func (s *Service) projectBoardActions(ctx context.Context, items []Requirement) 
 		item.WorkspaceBlockedBy, item.ReviewVerdict, item.StageAccountIssue = "", "", ""
 		if run := item.activeRun(); run != nil {
 			syncStageProjection(item, run)
+			if item.Status == StatusPaused && item.ProgressNote == run.BlockedReason {
+				if summary := stepBlockage(item.pausedSteps(run)); summary != "" {
+					item.CurrentAction = summary
+				}
+			}
 		} else if item.Status == StatusReady && item.SessionID == "" && item.StartedAt == 0 &&
 			item.LastError == "" && item.CurrentAction == workspaceDriftAction {
 			// Older reschedules cleared lastError but retained the drift diagnosis.

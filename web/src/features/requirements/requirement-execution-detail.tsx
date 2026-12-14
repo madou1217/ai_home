@@ -113,7 +113,7 @@ export default function RequirementExecutionDetail({ requirement, onChanged, onT
   return (
     <div className={styles.execution}>
       {!requirement.workflow || requirement.activeStage === 'do' ? <section className={styles.current}>
-        <div className={styles.sectionHead}><h3>当前执行</h3><Space size={6}><Tag>第 {requirement.executionRevision || 1} 轮</Tag>{requirement.sessionId && requirement.workspaceKind !== 'connector' ? <Button type="link" size="small" icon={<LinkOutlined />} href={`/ui/work?sessionId=${encodeURIComponent(requirement.sessionId)}&projectPath=${encodeURIComponent(requirement.workspacePath)}`}>在 Work 打开</Button> : null}</Space></div>
+        <div className={styles.sectionHead}><h3>当前执行</h3><Space size={6}><Tag>修订 {requirement.executionRevision || 1}</Tag>{requirement.sessionId && requirement.workspaceKind !== 'connector' ? <Button type="link" size="small" icon={<LinkOutlined />} href={`/ui/work?sessionId=${encodeURIComponent(requirement.sessionId)}&projectPath=${encodeURIComponent(requirement.workspacePath)}`}>在 Work 打开</Button> : null}</Space></div>
         <strong>{activeIndex >= 0 ? '步骤 ' + (activeIndex + 1) + '：' + steps[activeIndex].text : stageContext[0]}</strong>
         <p>{requirement.currentAction || requirement.progressNote || '尚无执行进展'}</p>
         <div className={styles.nextAction}><span>下一步</span><p>{requirement.nextAction || (['running', 'queued', 'ready'].includes(requirement.status) ? nextStep?.text : undefined) || stageContext[1]}</p></div>

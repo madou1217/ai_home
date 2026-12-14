@@ -269,13 +269,13 @@ func parseStageReport(stage, candidate, content string) (string, string, error) 
 	default:
 		return "", "", invalid
 	}
-	if sensitiveText.MatchString(summary) {
+	if requirements.SensitiveSummary(summary) {
 		return "", "", fmt.Errorf("阶段报告包含敏感信息，无法作为交接证据，请提供脱敏结论")
 	}
 	return stageSummary(summary), verdict, nil
 }
 func stageSummary(s string) string {
-	if sensitiveText.MatchString(s) {
+	if requirements.SensitiveSummary(s) {
 		return "摘要包含敏感信息，已隐藏"
 	}
 	return clip(strings.TrimSpace(s), 12000)

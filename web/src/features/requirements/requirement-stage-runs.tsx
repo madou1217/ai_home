@@ -47,7 +47,7 @@ export default function RequirementStageRuns({ requirement, onChanged, device }:
     && (run.stage !== 'review' || matchesCandidate(run));
   const currentReview = selected && current(selected) && requirement.status === 'review';
   const held = selected && current(selected) && (outcomePending(requirement) || selected.status === 'outcome_unknown');
-  const live = selected && current(selected) && !held && ['queued', 'running', 'paused'].includes(selected.status);
+  const live = selected && current(selected) && !held && ['queued', 'running'].includes(selected.status);
   const observed = selected?.observed?.evidenceSource ? selected.observed : undefined;
   const instructionCharacters = Array.from(selected?.instruction || '');
 
@@ -83,7 +83,8 @@ export default function RequirementStageRuns({ requirement, onChanged, device }:
         <small>Effort：{observed?.reasoningEffort || '待确认'} · 服务模式：{observed?.serviceTier === 'priority' ? 'priority（Fast 原生档位）' : observed?.serviceTier || '待确认'}</small>
         {!observed?.model ? <small className={styles.muted}>尚未收到可核实的模型回执，不使用配置值补齐。</small> : null}
       </section>
-      {selected.blockedReason ? <div role="status" className={styles.error}>{selected.blockedReason}</div> : null}
+      {selected.stepBlockage ? <p role="status" className={styles.blockage}>{selected.stepBlockage}</p> : null}
+      {selected.blockedReason ? <p role="status" className={styles.muted}>{selected.status === 'paused' ? '暂停决定：' : '阻塞原因：'}{selected.blockedReason}</p> : null}
       {selected.stage === 'review' ? <dl className={styles.metadata}><div><dt>本次审查 SHA</dt><dd>{selected.candidateSha || '尚未绑定固定候选'}</dd></div></dl> : null}
       {selected.stage === 'review' && selected.verdict ? <div className={styles.verdict}><Tag color={selected.verdict === 'approve' ? 'green' : 'orange'}>{selected.verdict === 'approve' ? 'AI Review 通过' : 'AI Review 要求修改'}</Tag>{currentReview ? <span>{selected.verdict === 'approve' ? '最终验收仍需人工核对并批准同一个候选 SHA。' : '保存纠偏指导并重新规划后，再执行和审查新的候选。'}</span> : null}</div> : null}
       {selected.sessionId ? <Button type="link" size="small" icon={<LinkOutlined />} href={`/ui/work?sessionId=${encodeURIComponent(selected.sessionId)}`}>打开此阶段的 Work 会话</Button> : null}

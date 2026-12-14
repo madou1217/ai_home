@@ -219,6 +219,11 @@ func (service *Service) settleLoopTurn(ctx context.Context, id, sessionID, turnI
 	}
 	event := Event{StageRunID: stageID, TurnID: turnID, ID: eventID, RequirementID: id, Kind: kind, Message: note, Actor: "runtime",
 		StepIndex: item.CurrentStepIndex, Progress: item.Progress, Revision: item.ExecutionRevision, At: now}
+	if kind == "loop.waiting" {
+		if summary := stepBlockage(item.Steps); summary != "" {
+			event.Message += "\n" + summary
+		}
+	}
 	if err := service.store.SaveRequirementWithEvent(ctx, item, event); err != nil {
 		return true, 0, err
 	}

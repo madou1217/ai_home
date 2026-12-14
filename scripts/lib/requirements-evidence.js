@@ -102,16 +102,22 @@ function auditRequirement(item, eventPage, options) {
     && snapshot.sequence < approval.sequence && approval.sequence < submitted.sequence,
   'review_event_chain_incomplete', 'events');
   requireEvidence(submissions.length <= 1, 'duplicate_submission_event', 'events');
-  const changes = item.interventions || [];
-  requireEvidence(changes.every((change) => change.status === 'applied' && positive(change.appliedAt))
-    && new Set(changes.map((change) => change.toRevision)).size === changes.length, 'intervention_unverified', 'interventions');
+  const changes = item.interventions === undefined ? [] : item.interventions;
+  const validChanges = Array.isArray(changes) && changes.every((c) => c && typeof c === 'object' && !Array.isArray(c));
+  requireEvidence(validChanges, 'intervention_unverified', 'interventions');
+  // Staged delivery is bound to the first receiving Do, not to a Plan or a date alone.
+  if (validChanges && !item.workflow) {
+    requireEvidence(changes.every((c) => c.status === 'applied' && positive(c.appliedAt))
+      && new Set(changes.map((c) => c.toRevision)).size === changes.length, 'intervention_unverified', 'interventions');
+  }
   const loop = loopReceipt(item, current);
   requireEvidence(!loop || item.mode === 'loop', 'loop_mode_mismatch', 'mode');
   if (item.mode === 'loop') requireEvidence(loop?.sequence < snapshot?.sequence, 'loop_receipt_missing', 'events');
   const end = loop?.sequence ?? snapshot?.sequence;
-  const steps = end && Array.isArray(item.steps) ? auditStepEvents(item, events, end, requireEvidence) : [];
-  if (item.workflow) auditStages(item, eventPage?.runs, events, { snapshot, approval, loop, steps }, requireEvidence);
-  else requireEvidence(!eventPage?.runs?.length && !item.activeStageRunId && !events.some((e) => e.stageRunId || e.kind.startsWith('stage.')),
+  const steps = validChanges && end && Array.isArray(item.steps) ? auditStepEvents(item, events, end, requireEvidence) : [];
+  if (item.workflow) {
+    auditStages(item, eventPage?.runs, events, { snapshot, approval, loop, steps, changes: validChanges ? changes : [] }, requireEvidence);
+  } else requireEvidence(!eventPage?.runs?.length && !item.activeStageRunId && !events.some((e) => e.stageRunId || e.kind.startsWith('stage.')),
     'stage_workflow_missing', 'workflow');
   result.publication = auditPublication(item, current, submitted, options.requirePublication, requireEvidence);
   return result;

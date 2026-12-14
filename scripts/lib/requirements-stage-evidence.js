@@ -2,6 +2,7 @@
 
 const { isDeepStrictEqual } = require('node:util');
 const { controlDigest, reconciledFailure } = require('./requirements-stage-controls');
+const { auditReplans } = require('./requirements-stage-replans');
 const { checkStageOwner, executionEvent } = require('./requirements-stage-ownership');
 
 const present = (text) => typeof text === 'string' && text.trim() !== '';
@@ -83,8 +84,12 @@ function validHandoff(run, prior, start) {
   if (repeated && run.stage === 'plan' && start === 'stage.claimed' && parent.status === 'completed') {
     return objectId(run.inputBoundaryParent) && run.inputBoundaryParent !== parent.inputBoundaryParent;
   }
-  const sha = parent.boundarySha || parent.inputBoundarySha;
-  const base = parent.boundarySha ? parent.boundaryParent : parent.inputBoundaryParent;
+  // Like continuationBoundary, a Do which never started has no exit
+  // authority. A started Do must bind its exit to its own canonical turn.
+  const useExit = parent.stage === 'do' ? !!parent.turnId : !!parent.boundarySha;
+  if (parent.stage === 'do' && useExit && parent.boundaryTurnId !== parent.turnId) return false;
+  const sha = useExit ? parent.boundarySha : parent.inputBoundarySha;
+  const base = useExit ? parent.boundaryParent : parent.inputBoundaryParent;
   if (run.inputBoundarySha !== sha || run.inputBoundaryParent !== base) return false;
   if (!sameRevision) return run.revision === parent.revision + 1 && run.stage === 'plan'
     && start === 'stage.claimed' && prior.last?.kind === 'stage.replan';
@@ -146,6 +151,10 @@ function stageWindow(run, entries, prior, field, check, change) {
   const turns = entries.filter((e) => e.kind === 'turn.started');
   const turn = turns[0];
   if (run.stage === 'plan') check(!run.boundarySha && !run.boundaryParent, 'stage_plan_boundary_invalid', field);
+  if (run.stage === 'do' && !run.turnId) {
+    check(!run.boundarySha && !run.boundaryParent && !run.boundaryTurnId && !turns.length,
+      'stage_exit_unbound', field + '.boundarySha');
+  }
   if (run.stage === 'do' && run.turnId && !active && run.status !== 'outcome_unknown') {
     check(turns.length === 1 && turn.actor === 'runtime' && turn.turnId === run.turnId
       && start?.sequence < turn.sequence && turn.sequence < end?.sequence, 'stage_turn_missing', field);
@@ -176,9 +185,7 @@ function auditStages(item, runs, events, evidence, check) {
   }
   const windows = new Map();
   const current = new Map();
-  const changes = new Map((item.interventions || []).map((c) => [c.toRevision, c]));
-  const specs = new Map();
-  const frozen = new Set();
+  const changes = new Map(evidence.changes.map((c) => [c.toRevision, c]));
   let prior;
   for (const [i, run] of runs.entries()) {
     const field = `runs[${i}]`;
@@ -189,21 +196,11 @@ function auditStages(item, runs, events, evidence, check) {
     }
     prior = stageWindow(run, entries.get(run.id) || [], prior, field, check, changes.get(run.revision + 1));
     windows.set(run.id, prior);
-    // Unlike ordinary replans, a recovery cannot change workflow. Compare
-    // each stage with its own prior spec, not the Do account with Plan's.
-    if (run.recovery) frozen.add(run.revision + 1);
-    const previous = specs.get(`${run.revision - 1}:${run.stage}`);
-    if (frozen.has(run.revision) && previous) {
-      check(isDeepStrictEqual(run.requested, previous.requested), 'stage_recovery_config_mismatch', field);
-    }
-    specs.set(`${run.revision}:${run.stage}`, run);
     if (prior.active) check(run.id === item.activeStageRunId && run === runs.at(-1), 'stage_still_active', field);
-    if (run.revision === item.executionRevision) {
-      check(isDeepStrictEqual(run.requested, item.workflow[run.stage]), 'stage_request_mismatch', field);
-      current.set(run.stage, prior);
-    }
+    if (run.revision === item.executionRevision) current.set(run.stage, prior);
   }
   check([...entries.keys()].every((id) => windows.has(id)), 'stage_runs_incomplete', 'runs');
+  auditReplans(item, [...windows.values()], entries, evidence.changes, check);
   const { snapshot, approval, loop, steps } = evidence;
   for (const e of steps) {
     const w = windows.get(e.stageRunId);

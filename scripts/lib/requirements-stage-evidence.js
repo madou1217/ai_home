@@ -221,11 +221,22 @@ function auditStages(item, runs, events, evidence, check) {
   const d = current.get('do');
   const r = current.get('review');
   if (!p || !d || !r || r !== prior || r.run.id !== item.activeStageRunId || item.activeStage !== 'review'
-    || item.activeStageStatus !== 'completed' || r.run.verdict !== 'approve') {
+    || item.activeStageStatus !== r.run.status) {
     check(false, 'stage_approval_missing', 'activeStageRunId');
     return;
   }
-  const selected = [p, d, r];
+  // A negative verdict still has a verifiable author, candidate and timeline.
+  // Never interpret an active review (or its projection) as a verdict.
+  const { status, verdict } = r.run;
+  if (r.active && !verdict && !r.run.controlIntent && !r.end && item.status === status) {
+    check(false, 'stage_review_pending', r.field + '.status');
+  } else if (status === 'completed' && verdict === 'changes_requested') {
+    check(false, 'stage_changes_requested', r.field + '.verdict');
+  } else {
+    check(status === 'completed' && verdict === 'approve', 'stage_approval_missing', 'activeStageRunId');
+  }
+  check(!item.reviewVerdict || item.reviewVerdict === verdict, 'stage_verdict_mismatch', 'reviewVerdict');
+  const selected = status === 'completed' ? [p, d, r] : [p, d];
   for (const { run, field, end } of selected) {
     check(run.status === 'completed' && present(run.outputSummary) && !run.controlIntent && !identityGap(run)
       && end?.kind === 'stage.completed' && end.at === run.updatedAt
@@ -234,7 +245,8 @@ function auditStages(item, runs, events, evidence, check) {
   }
   for (const key of ['sessionId', 'turnId', 'nativeThreadId']) {
     const ids = selected.map(({ run }) => run[key]);
-    check(ids.every(present) && new Set(ids).size === 3, 'stage_identity_not_independent', `runs.${key}`);
+    if (status !== 'completed' && present(r.run[key])) ids.push(r.run[key]);
+    check(ids.every(present) && new Set(ids).size === ids.length, 'stage_identity_not_independent', `runs.${key}`);
   }
   const work = d.run;
   check(work.sessionId === item.sessionId && work.turnId === item.turnId && item.assignedExecution === 'native'
@@ -245,7 +257,8 @@ function auditStages(item, runs, events, evidence, check) {
   check(work.boundarySha === sha && r.run.candidateSha === sha && (!work.boundaryParent || work.boundaryParent === baseSha),
     'stage_candidate_mismatch', 'reviewSnapshot.commitSha');
   check(p.end?.sequence < d.start?.sequence && d.end?.sequence < snapshot?.sequence
-    && snapshot?.sequence < r.start?.sequence && r.end?.sequence < approval?.sequence, 'stage_order_invalid', 'events');
+    && snapshot?.sequence < r.start?.sequence && (!approval || r.end?.sequence < approval.sequence),
+  'stage_order_invalid', 'events');
   if (item.mode === 'loop') {
     check(loop?.stageRunId === work.id && loop.turnId === work.turnId && d.turn?.sequence < loop.sequence
       && loop.sequence < d.end?.sequence, 'stage_loop_missing', d.field);

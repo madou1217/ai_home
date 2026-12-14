@@ -73,9 +73,14 @@ function auditRequirement(item, eventPage, options) {
   requireEvidence(['done', 'archived'].includes(item.status) && positive(item.submittedAt)
     && gitObject(item.commitSha) && item.commitSha === item.reviewedCommitSha,
   'submission_incomplete', 'commitSha');
-  requireEvidence(hasCandidate && positive(candidate.createdAt) && positive(item.reviewedAt)
-    && positive(item.submittedAt) && candidate.createdAt <= item.reviewedAt && item.reviewedAt <= item.submittedAt,
-  'review_timestamp_order_invalid', 'submittedAt');
+  // Absent milestones are already gaps above, not evidence of a reversed clock.
+  if (positive(candidate?.createdAt) && positive(item.reviewedAt)) {
+    requireEvidence(candidate.createdAt <= item.reviewedAt, 'review_timestamp_order_invalid', 'reviewedAt');
+  }
+  if (positive(item.submittedAt)) {
+    const prior = [candidate?.createdAt, item.reviewedAt].filter(positive);
+    requireEvidence(prior.every((time) => time <= item.submittedAt), 'review_timestamp_order_invalid', 'submittedAt');
+  }
 
   const events = readTimeline(item.id, eventPage, requireEvidence);
   result.eventCount = events.length;

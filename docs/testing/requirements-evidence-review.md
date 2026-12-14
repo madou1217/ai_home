@@ -106,6 +106,8 @@ node scripts/requirements-evidence-audit.js \
 - `--require-publication` 要求提交后有源码交付记录。即使未启用此开关，已有发布回执也需与工作区、修订、候选、引用和真实发布事件一致。`publication: recorded` 只表示导出记录相符。
 - `--verify-checkpoints` 另核对本机 Git 根目录、提交类型、tree、父版本和完整变更清单。已有发布记录时同时核对直接源码分支、回执引用、附注标签及正文，成功才报告 `publication: verified`。路径退役、对象缺失时报告缺口，不从远端恢复。省略时 `checkpointObject` 为 `not_checked`。
 
+独立 Review 尚在排队或执行时，`stage_review_pending` 表示还没有结论；`stage_changes_requested` 表示已要求修改，须查看该轮反馈后纠偏。两种情况都不通过交付审计。即使未通过，仍核对当前候选、阶段归属和已有的执行记录。`stage_approval_missing` 表示无法确认独立通过且不能归入以上两种状态。独立通过与人工批准分开；缺少人工批准或提交仍报缺口，`review_timestamp_order_invalid` 仅表示已记录的正时间戳有逆序。
+
 核对多账号并行任务时，同一批导出应包含所有相关卡片及其完整阶段历史。`--id` 和 `--workspace-prefix` 不缩小归属冲突比对范围。跨卡借用阶段会话、复用运行 ID 或轮次、不同会话共用原生线程时，冲突双方均标记 `stage_owner_conflict`，报告不披露对方的标识或内容。普通卡片仅用当前分配与阶段记录比对；未导出的记录不在核对范围内。
 
 同一账号执行多个会话本身不是冲突。新阶段的 sessionId 必须来自该 run；只有同卡、同修订、同阶段、同配置的有效暂停续接或自动 Loop 续跑才可继承，续跑必须使用新轮次。暂停续接按记录的修订、指导和请求标识复算控制回执摘要；原始空白被裁剪或包含未留存的额外请求字段时，不能还原的摘要按证据缺口处理。核对历史账号时使用当次请求、解析、原生观测；启动前即受阻的记录不推定执行身份。

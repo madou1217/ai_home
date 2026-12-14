@@ -21,6 +21,9 @@ var (
 func ProjectTimeline(events []EventEnvelope) []TimelineItem {
 	order := make([]string, 0)
 	items := make(map[string]TimelineItem)
+	// A full item replaces all preceding deltas for that ID. Join only the
+	// surviving suffix once, not the whole response again on every token.
+	parts := make(map[string][]string)
 	for _, ev := range events {
 		switch ev.Type {
 		case "timeline.item.delta":
@@ -29,13 +32,11 @@ func ProjectTimeline(events []EventEnvelope) []TimelineItem {
 			if !exists {
 				continue
 			}
-			prev := ""
-			if cur.Content != nil {
-				prev = *cur.Content
+			chunks := parts[id]
+			if len(chunks) == 0 && cur.Content != nil {
+				chunks = append(chunks, *cur.Content)
 			}
-			nextContent := prev + asString(ev.Payload["chunk"])
-			cur.Content = &nextContent
-			items[id] = cur
+			parts[id] = append(chunks, asString(ev.Payload["chunk"]))
 		case "timeline.item.started", "timeline.item.updated", "timeline.item.completed":
 			raw, ok := ev.Payload["item"].(map[string]any)
 			if !ok || raw == nil {
@@ -48,12 +49,17 @@ func ProjectTimeline(events []EventEnvelope) []TimelineItem {
 			if _, exists := items[parsed.ID]; !exists {
 				order = append(order, parsed.ID)
 			}
+			delete(parts, parsed.ID)
 			items[parsed.ID] = parsed
 		}
 	}
 	out := make([]TimelineItem, 0, len(order))
 	for _, id := range order {
 		if item, exists := items[id]; exists {
+			if chunks := parts[id]; len(chunks) != 0 {
+				content := strings.Join(chunks, "")
+				item.Content = &content
+			}
 			out = append(out, item)
 		}
 	}

@@ -781,7 +781,10 @@ func (sm *ServiceManager) describeWithRuntime(ctx context.Context, plugin toolPl
 		}
 	}
 	if brew := sm.useHomebrewBackend(plugin, tool, o); brew != "" {
-		info := sm.readBrewInfo(ctx, brew, plugin.Service.HomebrewFormula, o)
+		info := runningBrewAgent(ctx, brew, plugin.Service.HomebrewFormula, tool.ExecutablePath, o)
+		if info == nil {
+			info = sm.readBrewInfo(ctx, brew, plugin.Service.HomebrewFormula, o)
+		}
 		if info == nil {
 			return ServiceStatus{
 				Backend:      "homebrew",

@@ -2,8 +2,10 @@ package pluginhost
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -53,6 +55,38 @@ func probeNodeVersion(binary string) string {
 	return strings.TrimPrefix(strings.TrimSpace(string(output)), "v")
 }
 
+// A ready message is only a hint for doctor, never an admission decision.
+// Runtime managers can launch a different interpreter than the executable on
+// PATH. In that case, or with an older host, retain the normal version probe.
+type hostInterpreter struct {
+	file    os.FileInfo
+	version string
+}
+
+func interpreterFromReady(line string, cmd *exec.Cmd, file os.FileInfo) hostInterpreter {
+	var ready struct {
+		Event, ExecPath, NodeVersion string
+		PID                          int
+	}
+	if file == nil || len(line) > 64*1024 || json.Unmarshal([]byte(line), &ready) != nil || ready.Event != "plugin_host_ready" ||
+		ready.PID != cmd.Process.Pid || !ValidSemver(ready.NodeVersion) {
+		return hostInterpreter{}
+	}
+	path, err := filepath.EvalSymlinks(cmd.Path)
+	if err != nil || path != ready.ExecPath {
+		return hostInterpreter{}
+	}
+	// A package upgrade may have switched the launcher during startup.
+	if current, err := os.Stat(path); err != nil || !sameNodeBinary(file, current) {
+		return hostInterpreter{}
+	}
+	return hostInterpreter{file: file, version: ready.NodeVersion}
+}
+
+func sameNodeBinary(a, b os.FileInfo) bool {
+	return a != nil && b != nil && os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
+}
+
 // Only doctor shares this observation. Never cache reports, signature checks,
 // or the version used when admitting a plugin. Recheck PATH and the executable
 // on every report and bound reuse in case node is a runtime manager shim.
@@ -69,7 +103,7 @@ type nodeVersionProbe struct {
 	at      time.Time
 }
 
-func (c *nodeVersionCache) resolve(ctx context.Context, binary string) string {
+func (c *nodeVersionCache) resolve(ctx context.Context, binary string, host *HostStatusResult) string {
 	if version := configuredNodeVersion(os.LookupEnv); version != "" {
 		return version
 	}
@@ -87,10 +121,12 @@ func (c *nodeVersionCache) resolve(ctx context.Context, binary string) string {
 	if err != nil {
 		return ""
 	}
+	if host != nil && sameNodeBinary(host.interpreter.file, file) {
+		return host.interpreter.version
+	}
 	c.mu.Lock()
 	p := c.current
-	if p == nil || p.path != path || !os.SameFile(p.file, file) || p.file.Size() != file.Size() ||
-		!p.file.ModTime().Equal(file.ModTime()) || time.Since(p.at) >= time.Minute {
+	if p == nil || p.path != path || !sameNodeBinary(p.file, file) || time.Since(p.at) >= time.Minute {
 		p = &nodeVersionProbe{path: path, file: file, ready: make(chan struct{}), at: time.Now()}
 		c.current = p
 		go func() {

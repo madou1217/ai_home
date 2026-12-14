@@ -94,6 +94,7 @@ type HostStatusResult struct {
 	ActiveGeneration int64             `json:"activeGeneration"`
 	Generations      []int64           `json:"generations"`
 	Errors           []HostErrorRecord `json:"errors"`
+	interpreter      hostInterpreter   // Local launch identity; not part of the RPC or HTTP response.
 }
 
 // RuntimeState 是插件运行时服务的状态机枚举。

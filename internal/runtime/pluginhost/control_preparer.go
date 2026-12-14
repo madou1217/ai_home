@@ -213,12 +213,15 @@ func (p *ControlPreparer) Discard(ctx context.Context, ticket string, reason str
 
 // Doctor 执行控制面与运行时的健康诊断（清单、制品、入口文件、权限、依赖图、运行时状态）。
 func (p *ControlPreparer) Doctor(ctx context.Context) DoctorReport {
+	status := p.runtime.Status(ctx)
 	// One observation per report, including a failed probe. Process-only
 	// inventories and Node manifests without engines.node never spawn Node.
 	validation := pluginartifact.ManifestOptions{
-		HostVersion:      p.hostVersion,
-		NodeVersion:      p.nodeVersion,
-		ProbeNodeVersion: sync.OnceValue(func() string { return p.doctorNode.resolve(ctx, p.runtime.options.NodePath) }),
+		HostVersion: p.hostVersion,
+		NodeVersion: p.nodeVersion,
+		ProbeNodeVersion: sync.OnceValue(func() string {
+			return p.doctorNode.resolve(ctx, p.runtime.options.NodePath, status.HostStatus)
+		}),
 	}
 	report := DoctorReport{
 		OK:            true,
@@ -227,7 +230,7 @@ func (p *ControlPreparer) Doctor(ctx context.Context) DoctorReport {
 		Capabilities:  map[string]int{},
 		Contributions: []DoctorContribution{},
 		Installed:     []DoctorInstalledSummary{},
-		Runtime:       p.runtime.Status(ctx),
+		Runtime:       status,
 	}
 	doc, err := p.loadStateDoc(ctx)
 	if err != nil {

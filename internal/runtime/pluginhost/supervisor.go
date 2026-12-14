@@ -162,10 +162,11 @@ type Supervisor struct {
 	dialTimeout     time.Duration
 	shutdownTimeout time.Duration
 
-	mu     sync.Mutex
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	client *adapterplugins.Client
+	mu          sync.Mutex
+	cmd         *exec.Cmd
+	stdin       io.WriteCloser
+	client      *adapterplugins.Client
+	interpreter hostInterpreter
 	// Published generations belong to this exact RPC connection, not the socket path.
 	published  map[int64]bool
 	exitCh     chan struct{}
@@ -467,6 +468,7 @@ func (s *Supervisor) launch(ctx context.Context) error {
 		return pluginerr.New(CodeHostStartFailed, err.Error())
 	}
 
+	launchFile, _ := os.Stat(cmd.Path)
 	if err := cmd.Start(); err != nil {
 		_ = stdin.Close()
 		return pluginerr.New(CodeHostStartFailed, err.Error())
@@ -488,6 +490,7 @@ func (s *Supervisor) launch(ctx context.Context) error {
 	}
 
 	readyCh := make(chan struct{})
+	var interpreter hostInterpreter
 	var readyOnce sync.Once
 	var pipesWG sync.WaitGroup
 	pipesWG.Add(2)
@@ -503,7 +506,10 @@ func (s *Supervisor) launch(ctx context.Context) error {
 					prefix.WriteString(line)
 				}
 				if strings.Contains(line, readyMarker) || strings.Contains(prefix.String(), readyMarker) {
-					readyOnce.Do(func() { close(readyCh) })
+					readyOnce.Do(func() {
+						interpreter = interpreterFromReady(line, cmd, launchFile)
+						close(readyCh)
+					})
 				}
 			}
 			if readErr != nil {
@@ -590,6 +596,7 @@ func (s *Supervisor) launch(ctx context.Context) error {
 		return pluginerr.New(CodeHostExited, "宿主在握手完成前停止")
 	}
 	s.client = cli
+	s.interpreter = interpreter
 	s.published = make(map[int64]bool)
 	s.mu.Unlock()
 	return nil
@@ -799,6 +806,11 @@ func (s *Supervisor) Status(ctx context.Context) (HostStatusResult, error) {
 	if err := json.Unmarshal(res.Value, &out); err != nil {
 		return HostStatusResult{}, fmt.Errorf("解析宿主 status 结果失败: %w", err)
 	}
+	s.mu.Lock()
+	if s.client == cli && !cli.Closed() && s.published[out.ActiveGeneration] {
+		out.interpreter = s.interpreter
+	}
+	s.mu.Unlock()
 	return out, nil
 }
 

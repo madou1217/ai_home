@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/madou1217/ai_home/internal/runtime/launcherd"
 	"github.com/madou1217/ai_home/internal/transport/http/webuimanagementapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuitoolkitcoreapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuitoolkitenvapi"
@@ -23,12 +22,11 @@ const (
 	webuiWarmupRequestTimeout = 30 * time.Second
 )
 
-// webuiWarmupPaths 优先调度带单飞的重型冷读，
-// 使首个真实页面请求可直接命中各切片的内存 SWR 缓存。
+// webuiWarmupPaths 是显式全量预热的路径清单，不是启动时的默认集合。
 var webuiWarmupPaths = []string{
-	webuitoolkitcoreapi.ToolsPath,
-	webuitoolkitcoreapi.AppsPath,
 	webuitoolkitextapi.NativeResourcesPath,
+	webuitoolkitcoreapi.AppsPath,
+	webuitoolkitcoreapi.ToolsPath,
 	webuitoolkitenvapi.Path,
 	webuitoolkitcoreapi.MirrorsPath,
 	webuitoolkitextapi.ProviderConfigsPath,
@@ -44,17 +42,13 @@ type webuiWarmupConfig struct {
 }
 
 func defaultWebUIWarmupConfig() webuiWarmupConfig {
-	paths := webuiWarmupPaths
-	if !launcherd.DesktopAvailable() {
-		// 无桌面服务按需探测工具箱。异步 GET 返回 pending 后，版本探测仍在
-		// 继续；启动时逐条发起也会并发拉起多组 CLI，挤占网关和看台的 CPU。
-		paths = []string{webuimanagementapi.UsageStatsPath}
-	}
+	// 桌面和无桌面服务都只预热用量。工具箱异步 GET 即使先返回 pending，
+	// 仍会在后台执行 CLI 版本命令；等对应面板首次读取时再由各自的缓存合并探测。
 	return webuiWarmupConfig{
 		settleDelay:    webuiWarmupSettleDelay,
 		gap:            webuiWarmupGap,
 		requestTimeout: webuiWarmupRequestTimeout,
-		paths:          paths,
+		paths:          []string{webuimanagementapi.UsageStatsPath},
 	}
 }
 
@@ -112,7 +106,7 @@ func runWebUIWarmup(
 
 	paths := cfg.paths
 	if len(paths) == 0 {
-		paths = webuiWarmupPaths
+		paths = defaultWebUIWarmupConfig().paths
 	}
 	requestTimeout := cfg.requestTimeout
 	if requestTimeout <= 0 {

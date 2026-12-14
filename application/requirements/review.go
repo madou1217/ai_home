@@ -36,6 +36,11 @@ func (service *Service) RecordReview(ctx context.Context, id, summary string, ex
 	}
 	if current.ReviewSummary == summary && current.ReviewedRevision == current.ExecutionRevision &&
 		current.ReviewedCommitSHA == expectedSHA && (current.Status == StatusReview || current.Status == StatusDone) {
+		if !hasSourceReceipt(current) {
+			if err := service.verifyContributors(ctx, &current, -1); err != nil {
+				return Requirement{}, err
+			}
+		}
 		return current, nil
 	}
 	if err := service.requireReviewable(ctx, current, expectedRevision); err != nil {

@@ -2,6 +2,7 @@ package requirements
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -101,6 +102,9 @@ func (s *Service) startNextStage(ctx context.Context, item Requirement, path, ki
 	}
 	if err == nil && stage != "review" {
 		err = s.checkWorkspaceBaselineStillCurrent(ctx, baseline)
+	}
+	if err == nil && stage != "plan" {
+		err = s.verifyStageEvidence(ctx, &current, true)
 	}
 	if err == nil && stage == "review" {
 		err = current.checkReviewSource()
@@ -280,6 +284,9 @@ func (s *Service) ReconcileStage(ctx context.Context, id string, allowNext bool)
 			return s.blockReviewHandoff(ctx, item, err)
 		}
 		if r.Stage == "do" {
+			if err := s.verifyStageEvidence(ctx, &item, true); err != nil {
+				return s.blockReviewHandoff(ctx, item, err)
+			}
 			unlock := s.lockExecution(id)
 			defer unlock()
 			_, err = s.startNextStage(ctx, item, "", "", true)
@@ -350,6 +357,7 @@ func (s *Service) applyStage(ctx context.Context, id string, claim StageRun, obs
 		r.NextAction = obs.NextAction
 		r.LastActivityAt = obs.LastActivityAt
 	}
+	r.updateObserved(obs)
 	if obs.SessionID != "" {
 		r.SessionID = obs.SessionID
 	}
@@ -361,9 +369,6 @@ func (s *Service) applyStage(ctx context.Context, id string, claim StageRun, obs
 	}
 	if obs.Resolved != nil {
 		r.Resolved = obs.Resolved
-	}
-	if obs.Observed != nil {
-		r.Observed = obs.Observed
 	}
 	if obs.Subagents != nil {
 		r.Subagents = obs.Subagents
@@ -430,14 +435,37 @@ func (s *Service) applyStage(ctx context.Context, id string, claim StageRun, obs
 		obs.Updates = nil
 		return s.applyStage(ctx, id, claim, obs)
 	}
+	// Check after durable progress replay and boundary capture, before even a
+	// loop decision. A transient read error is not a terminal worker failure.
+	if obs.State == "completed" && r.ControlIntent == "" {
+		var err error
+		if r.Stage == "do" {
+			err = r.verifyDoExit()
+		}
+		if err == nil {
+			err = s.verifyStageEvidence(ctx, &item, false)
+		}
+		if err != nil {
+			if !errors.Is(err, ErrConflict) {
+				s.submitMu.Unlock()
+				return item, err
+			}
+			obs.State, obs.Reason = "blocked", err.Error()
+		}
+	}
 	if obs.State == "completed" && r.ControlIntent == "" && r.Stage == "do" && item.Mode == ModeLoop && item.Status != StatusCompleted && item.Status != StatusPaused {
 		if e = s.saveStage(ctx, &item, r, "observed", "正在核对本轮执行证据"); e != nil {
 			s.submitMu.Unlock()
 			return item, e
 		}
 		s.submitMu.Unlock()
-		live, _ := s.liveStageTurns.LoadAndDelete(r.ID)
-		_, nextRevision := s.SettleLoopTurn(ctx, id, r.SessionID, r.TurnID, obs.Final, obs.HadWork, live != r.TurnID)
+		// Only a committed decision consumes live continuation. Reconciliation
+		// can retry storage errors without resubmitting the native command.
+		live, _ := s.liveStageTurns.Load(r.ID)
+		_, nextRevision, err := s.settleLoopTurn(ctx, id, r.SessionID, r.TurnID, obs.Final, obs.HadWork, live != r.TurnID)
+		if err != nil {
+			return item, err
+		}
 		current, err := s.store.GetRequirement(ctx, id)
 		if err != nil {
 			return current, err
@@ -459,11 +487,8 @@ func (s *Service) applyStage(ctx context.Context, id string, claim StageRun, obs
 			}
 			return s.launchStage(ctx, current, *next, prompt)
 		}
-		if current.Status == StatusPaused {
-			return current, nil
-		}
 		if current.Status != StatusCompleted {
-			obs.State, obs.Reason = "blocked", current.ProgressNote
+			return current, nil
 		}
 		return s.applyStage(ctx, id, claim, obs)
 	}
@@ -539,6 +564,8 @@ func (s *Service) applyStage(ctx context.Context, id string, claim StageRun, obs
 					note = e.Error()
 					r.Status = "blocked"
 					item.Status = StatusBlocked
+				} else if strings.TrimSpace(obs.Summary) == "" {
+					note, r.Status, item.Status = "缺少执行轮次的最终摘要", "blocked", StatusBlocked
 				} else {
 					r.Status = "completed"
 					item.Status = StatusReview

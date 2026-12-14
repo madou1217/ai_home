@@ -22,10 +22,7 @@ func (d *WorkDispatcher) stageOwner(item requirements.Requirement, r requirement
 	if err != nil {
 		return stageOwner{}, err
 	}
-	sid := chatruntime.BranchSessionID("requirement-stage:" + origin)
-	if r.SessionID != "" && r.SessionID != sid {
-		return stageOwner{}, fmt.Errorf("%w: 原生会话不属于当前阶段", requirements.ErrConflict)
-	}
+	sid := requirements.StageSessionID(origin)
 	owner := stageOwner{sessionID: sid, projectPath: item.WorkspacePath, mode: "plan"}
 	if origin != r.ID {
 		previous := &item.StageRuns[len(item.StageRuns)-2]

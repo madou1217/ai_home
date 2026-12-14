@@ -1,9 +1,15 @@
 package requirements
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"slices"
 )
+
+// StageSessionID is the canonical branch session of a fresh stage claim.
+func StageSessionID(origin string) string {
+	return fmt.Sprintf("session-%x", sha256.Sum256([]byte("requirement-stage:"+origin)))
+}
 
 // StageSessionOrigin identifies the claim that created this particular session.
 // A parent link alone is not permission to use the parent's session: handoffs,
@@ -27,6 +33,17 @@ func (item *Requirement) StageSessionOrigin(r StageRun) (string, error) {
 		r.CandidateSHA == "" || item.ReviewSnapshot.CommitSHA != r.CandidateSHA) {
 		return "", fmt.Errorf("%w: 当前固定审核候选不匹配", ErrConflict)
 	}
+	return item.sessionOriginAt(i)
+}
+
+// Historical Do contributors use the very same succession rules as live
+// dispatches, starting at their own position, not today's active attempt.
+func (item *Requirement) sessionOriginAt(i int) (string, error) {
+	last := &item.StageRuns[i]
+	if last.ID == "" || last.Generation < 1 || last.Attempt < 1 {
+		return "", fmt.Errorf("%w: 缺少原始阶段领取记录", ErrConflict)
+	}
+	session := last.SessionID
 	for last.Generation > 1 {
 		if i == 0 {
 			return "", fmt.Errorf("%w: 缺少阶段的上一次执行记录", ErrConflict)
@@ -45,7 +62,7 @@ func (item *Requirement) StageSessionOrigin(r StageRun) (string, error) {
 			})
 		}
 		if last.Stage == "review" && (parent.Status == "failed" || parent.Status == "blocked") && authorized("retry-review") {
-			return last.ID, nil
+			break
 		}
 		resume := parent.Status == "paused" && authorized("resume")
 		loop := item.Mode == ModeLoop && last.Stage == "do" && parent.Status == "completed" &&
@@ -54,6 +71,9 @@ func (item *Requirement) StageSessionOrigin(r StageRun) (string, error) {
 			return "", fmt.Errorf("%w: 缺少原会话续跑的授权或独立轮次", ErrConflict)
 		}
 		last = parent
+	}
+	if session != "" && session != StageSessionID(last.ID) {
+		return "", fmt.Errorf("%w: 原生会话不属于该阶段的首次领取", ErrConflict)
 	}
 	return last.ID, nil
 }

@@ -7,6 +7,19 @@ import (
 
 func (h *Handler) stageRuns(w http.ResponseWriter, r *http.Request, path string) {
 	parts := strings.Split(path, "/")
+	if len(parts) == 3 && parts[0] != "" && parts[1] == "stage-runs" && parts[2] == "evidence" {
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w, "GET")
+			return
+		}
+		revision, err := h.Service.InspectStageEvidence(r.Context(), parts[0])
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "executionRevision": revision, "stageIdentitiesVerified": true})
+		return
+	}
 	if len(parts) == 2 && parts[1] == "stage-runs" {
 		if r.Method != http.MethodGet {
 			methodNotAllowed(w, "GET")

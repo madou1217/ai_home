@@ -124,6 +124,9 @@ func (service *Service) requireReviewable(ctx context.Context, item Requirement,
 	if err := executionEvidence(item); err != nil {
 		return err
 	}
+	if err := service.verifyStageEvidence(ctx, &item, true); err != nil {
+		return err
+	}
 	if err := service.loopReviewEvidence(ctx, item); err != nil {
 		return err
 	}

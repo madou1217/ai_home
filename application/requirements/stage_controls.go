@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -87,9 +88,6 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 	}
 	switch action {
 	case "replan":
-		if in.Recovery == nil && r.Status != "paused" && r.Status != "cancelled" && r.Status != "blocked" && r.Status != "failed" && !(r.Stage == "review" && r.Status == "completed") {
-			return fail("请先暂停执行或等待审核结论")
-		}
 		instruction := strings.TrimSpace(in.Instruction)
 		if instruction == "" || len([]rune(instruction)) > 8000 {
 			s.submitMu.Unlock()
@@ -102,20 +100,13 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 		if target < 0 || target >= len(item.Steps) {
 			return fail("纠偏目标步骤不存在")
 		}
-		for i := 0; i < target; i++ {
-			if item.Steps[i].Status != "done" || item.Steps[i].OutputSummary == "" || item.Steps[i].CompletedAt <= 0 {
-				return fail("保留的步骤缺少完成产出")
-			}
-		}
 		if in.Recovery != nil {
 			s.submitMu.Unlock()
 			return s.replanHeldStage(ctx, item, *r, in, instruction, record)
 		}
-		if r.Stage == "review" {
-			if err := item.checkReviewSource(); err != nil {
-				s.submitMu.Unlock()
-				return item, *r, err
-			}
+		if err := s.validateStageReplan(ctx, &item, r, target); err != nil {
+			s.submitMu.Unlock()
+			return item, *r, err
 		}
 		old := *r
 		s.submitMu.Unlock()
@@ -145,16 +136,20 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 		}
 		r = item.activeRun()
 		if r == nil || r.ID != old.ID || r.Revision != old.Revision || r.Revision != item.ExecutionRevision || r.Status != old.Status || item.Status == StatusDone || item.Status == StatusArchived ||
-			r.BoundarySHA != old.BoundarySHA || r.BoundaryParent != old.BoundaryParent || r.Stage == "review" && item.checkReviewSource() != nil {
+			r.BoundarySHA != old.BoundarySHA || r.BoundaryParent != old.BoundaryParent {
 			s.submitMu.Unlock()
 			return item, old, fmt.Errorf("%w: 阶段已变化", ErrConflict)
+		}
+		if err := s.validateStageReplan(ctx, &item, r, target); err != nil {
+			s.submitMu.Unlock()
+			return item, *r, err
 		}
 		record(r, r.ID)
 		err = s.saveReplan(ctx, &item, r, in, instruction, target)
 		s.submitMu.Unlock()
 		return item, old, err
 	case "resume", "retry-review":
-		if err = validateStageRestart(item, r, action, in); err != nil {
+		if err = s.validateStageRestart(ctx, item, r, action, in); err != nil {
 			s.submitMu.Unlock()
 			return item, *r, err
 		}
@@ -204,7 +199,7 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 			s.submitMu.Unlock()
 			return item, old, fmt.Errorf("%w: 阶段已变化", ErrConflict)
 		}
-		if err = validateStageRestart(item, r, action, in); err != nil {
+		if err = s.validateStageRestart(ctx, item, r, action, in); err != nil {
 			s.submitMu.Unlock()
 			return item, old, err
 		}
@@ -367,7 +362,33 @@ func (s *Service) saveReplan(ctx context.Context, item *Requirement, r *StageRun
 	return s.saveStage(ctx, item, r, "replan", note)
 }
 
-func validateStageRestart(item Requirement, run *StageRun, action string, in StageControlInput) error {
+func (s *Service) validateStageReplan(ctx context.Context, item *Requirement, run *StageRun, target int) error {
+	if item.Workflow == nil || run.Unconfirmed != nil || run.ControlIntent != "" || target < 0 || target >= len(item.Steps) {
+		return fmt.Errorf("%w: 当前阶段或纠偏目标不允许重新规划", ErrConflict)
+	}
+	switch run.Status {
+	case "paused", "cancelled", "blocked", "failed":
+	case "completed":
+		// Older runtimes could finish without an identity. Never change the
+		// terminal receipt or allow an unrelated handoff failure to bypass it.
+		if run.Stage != "review" {
+			eligible := run.Stage == "plan" && item.Status == StatusReady || run.Stage == "do" && item.Status == StatusBlocked
+			if !eligible || !errors.Is(s.verifyStageEvidence(ctx, item, true), ErrConflict) {
+				return fmt.Errorf("%w: 当前阶段不能重新规划", ErrConflict)
+			}
+		}
+	default:
+		return fmt.Errorf("%w: 请先暂停执行或等待审核结论", ErrConflict)
+	}
+	if run.Stage == "review" {
+		if err := item.checkReviewSource(); err != nil {
+			return err
+		}
+	}
+	return s.verifyContributors(ctx, item, target)
+}
+
+func (s *Service) validateStageRestart(ctx context.Context, item Requirement, run *StageRun, action string, in StageControlInput) error {
 	if run.Stage == "review" {
 		if err := item.checkReviewSource(); err != nil {
 			return err
@@ -380,7 +401,7 @@ func validateStageRestart(item Requirement, run *StageRun, action string, in Sta
 		if run.Status != "paused" || run.ControlIntent != "" || run.SessionID == "" {
 			return fmt.Errorf("%w: 仅可继续已确认暂停的原生会话", ErrConflict)
 		}
-		return nil
+		return s.verifyStageEvidence(ctx, &item, false)
 	}
 
 	if strings.TrimSpace(in.RequestID) == "" || in.ExpectedSnapshotSHA == "" || in.Instruction != "" || in.Workflow != nil || in.TargetStepIndex != nil {
@@ -393,16 +414,11 @@ func validateStageRestart(item Requirement, run *StageRun, action string, in Sta
 	if snapshot == nil || snapshot.Revision != in.ExpectedRevision || snapshot.CommitSHA != in.ExpectedSnapshotSHA || run.CandidateSHA != snapshot.CommitSHA || run.BoundarySHA != snapshot.CommitSHA || snapshot.TreeSHA == "" {
 		return fmt.Errorf("%w: 固定审核候选或修订已变化", ErrConflict)
 	}
-	if run.SessionID == "" || run.TurnID == "" || run.NativeThreadID == "" {
-		return fmt.Errorf("%w: 缺少上次审核的会话、轮次或原生线程", ErrConflict)
+	if run.Observed == nil || run.Observed.ServiceTier == "" {
+		return fmt.Errorf("%w: 重试审核必须核实原生服务档位", ErrConflict)
 	}
-	requested, observed := run.Requested, run.Observed
-	if observed == nil || observed.EvidenceSource == "" || requested.Provider != "codex" || observed.Provider != requested.Provider ||
-		requested.AccountRef == "" || observed.AccountRef != requested.AccountRef || requested.Model == "" || observed.Model != requested.Model ||
-		requested.ReasoningEffort == "" || observed.ReasoningEffort != requested.ReasoningEffort ||
-		observed.ServiceTier == "" || (observed.ServiceTier != requested.ServiceTier && !(requested.ServiceTier == "fast" && observed.ServiceTier == "priority")) ||
-		observed.Sandbox != "readOnly" || observed.ApprovalPolicy != "never" || observed.NetworkAccess == nil || *observed.NetworkAccess {
-		return fmt.Errorf("%w: 上次审核的原生身份、模型或只读权限缺失或不匹配", ErrConflict)
+	if err := s.verifyStageEvidence(ctx, &item, false); err != nil {
+		return err
 	}
 	return executionEvidence(item)
 }

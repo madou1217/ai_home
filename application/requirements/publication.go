@@ -32,6 +32,11 @@ func (service *Service) publicationPlan(ctx context.Context, item Requirement) (
 	if err := stageApproval(&item, snapshot.CommitSHA); err != nil {
 		return SourcePublication{}, err
 	}
+	if !hasSourceReceipt(item) {
+		if err := service.verifyContributors(ctx, &item, -1); err != nil {
+			return SourcePublication{}, err
+		}
+	}
 	if err := executionEvidence(item); err != nil {
 		return SourcePublication{}, err
 	}

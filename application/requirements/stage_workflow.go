@@ -213,6 +213,9 @@ func stageApproval(item *Requirement, sha string) error {
 		item.CommitSHA == sha && (r.BoundarySHA == "" || r.BoundarySHA == sha) {
 		return nil
 	}
+	if err := item.verifyStageChain(true); err != nil {
+		return err
+	}
 	return item.checkReviewSource()
 }
 

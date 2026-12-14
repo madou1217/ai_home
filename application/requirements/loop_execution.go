@@ -55,26 +55,43 @@ func (service *Service) loopReviewEvidence(ctx context.Context, item Requirement
 // final step reports are recorded. State and the decision share one transaction.
 // A positive revision authorizes a separate continuation after unsubscribing.
 func (service *Service) SettleLoopTurn(ctx context.Context, id, sessionID, turnID, final string, hadWork, recovery bool) (handled bool, resumeRevision int) {
+	handled, resumeRevision, _ = service.settleLoopTurn(ctx, id, sessionID, turnID, final, hadWork, recovery)
+	return handled, resumeRevision
+}
+
+func (service *Service) settleLoopTurn(ctx context.Context, id, sessionID, turnID, final string, hadWork, recovery bool) (bool, int, error) {
 	service.submitMu.Lock()
 	defer service.submitMu.Unlock()
 	item, err := service.store.GetRequirement(ctx, id)
 	if err != nil {
-		return true, 0
+		return true, 0, err
 	}
 	if item.Mode != ModeLoop {
-		return false, 0
+		return false, 0, nil
 	}
 	if item.OutcomePending() || item.SessionID != sessionID || item.TurnID != turnID || sessionID == "" || turnID == "" {
-		return true, 0
+		return true, 0, nil
 	}
 	legacy := recovery && (item.Status == StatusCompleted || item.Status == StatusReview)
 	if legacy {
 		missing, err := service.NeedsLoopSettlement(ctx, item)
 		if err != nil || !missing {
-			return true, 0
+			return true, 0, err
 		}
 	} else if !item.IsActive() || item.Status == StatusPaused {
-		return true, 0
+		return true, 0, nil
+	}
+	if item.Workflow != nil {
+		r := item.activeRun()
+		if r == nil || r.Stage != "do" || r.ControlIntent != "" || r.Status != "running" && !(legacy && r.Status == "completed") {
+			return true, 0, nil
+		}
+		if err := r.verifyDoExit(); err != nil {
+			return true, 0, err
+		}
+		if err := service.verifyStageEvidence(ctx, &item, r.Status == "completed"); err != nil {
+			return true, 0, err
+		}
 	}
 
 	final = strings.TrimSpace(final)
@@ -82,7 +99,7 @@ func (service *Service) SettleLoopTurn(ctx context.Context, id, sessionID, turnI
 	continuationID := fmt.Sprintf("loop_%x", digest)
 	repeated, err := service.hasLoopEvent(ctx, id, continuationID, "loop.continue")
 	if err != nil {
-		return true, 0
+		return true, 0, err
 	}
 	pending := -1
 	for i, step := range item.Steps {
@@ -163,9 +180,6 @@ func (service *Service) SettleLoopTurn(ctx context.Context, id, sessionID, turnI
 	stageID := ""
 	if item.Workflow != nil {
 		run := item.activeRun()
-		if run == nil || run.Stage != "do" || run.SessionID != sessionID || run.TurnID != turnID || run.ControlIntent != "" {
-			return true, 0
-		}
 		stageID = run.ID
 		switch {
 		case shouldContinue:
@@ -206,13 +220,16 @@ func (service *Service) SettleLoopTurn(ctx context.Context, id, sessionID, turnI
 	event := Event{StageRunID: stageID, TurnID: turnID, ID: eventID, RequirementID: id, Kind: kind, Message: note, Actor: "runtime",
 		StepIndex: item.CurrentStepIndex, Progress: item.Progress, Revision: item.ExecutionRevision, At: now}
 	if err := service.store.SaveRequirementWithEvent(ctx, item, event); err != nil {
-		return true, 0
+		return true, 0, err
+	}
+	if stageID != "" {
+		service.liveStageTurns.CompareAndDelete(stageID, turnID)
 	}
 	service.Notify()
 	if shouldContinue {
-		return true, item.ExecutionRevision
+		return true, item.ExecutionRevision, nil
 	}
-	return true, 0
+	return true, 0, nil
 }
 
 // ResumeSettledLoop runs only after the old subscription is gone. A concurrent

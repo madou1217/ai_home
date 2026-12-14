@@ -43,8 +43,13 @@ func openReadOnlySQLite(ctx context.Context, databasePath string) (*sql.DB, bool
 	return database, true
 }
 
+// A schema probe can share the exact same read transaction as its data query.
+type sqliteReader interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
 // sqliteTableColumns 返回表的列名集合；表不存在或探测失败时 ok=false。
-func sqliteTableColumns(ctx context.Context, database *sql.DB, tableName string) (map[string]bool, bool) {
+func sqliteTableColumns(ctx context.Context, database sqliteReader, tableName string) (map[string]bool, bool) {
 	rows, err := database.QueryContext(ctx, "PRAGMA table_info("+quoteSQLiteIdentifier(tableName)+")")
 	if err != nil {
 		return nil, false

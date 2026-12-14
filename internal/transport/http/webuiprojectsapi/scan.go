@@ -254,7 +254,7 @@ func (scan *scanner) codexProjects() []rawProject {
 		sessionsByCwd[cwd] = append(sessionsByCwd[cwd], record)
 	}
 
-	snapshot := scan.readCodexThreadSnapshot(codexDir)
+	snapshot := scan.readCodexThreadSnapshot(codexDir, "")
 	if snapshot.Authoritative {
 		// SQLite 行不是目录条目，不消费条目预算；超时仍然截断。
 		for _, row := range snapshot.Rows {

@@ -86,10 +86,10 @@ func RegisteredProjectRoot(ctx context.Context, hostHome, aiHome, requested stri
 }
 
 func (scan *scanner) findProjectRoot(root string) string {
-	// Merge all state DB generations before selecting the cwd. Filtering
-	// earlier can resurrect an older duplicate or miss a child-thread edge.
+	// The snapshot may narrow the projection, but must still resolve duplicate
+	// IDs and child-thread edges before we accept a visible thread.
 	dir := scan.codexDir()
-	snapshot := scan.readCodexThreadSnapshot(dir)
+	snapshot := scan.readCodexThreadSnapshot(dir, root)
 	if snapshot.Authoritative {
 		names := sync.OnceValue(func() map[string]codexThreadName {
 			return scan.readCodexThreadNames(filepath.Join(dir, "session_index.jsonl"))

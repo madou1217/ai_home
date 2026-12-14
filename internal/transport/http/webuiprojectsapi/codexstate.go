@@ -117,14 +117,19 @@ func listCodexStateDbPaths(codexDir string) []string {
 // 同一 id 在多代库里都有时取 updated_at 更新的副本；并列时取字段更完整的
 // 副本（Node shouldReplaceCodexThreadRow 同口径）。第一份遇到的顺序决定输出
 // 顺序，与 Node Map 的插入顺序一致。
-func (scan *scanner) readCodexThreadSnapshot(codexDir string) codexThreadSnapshot {
+func (scan *scanner) readCodexThreadSnapshot(codexDir, root string) codexThreadSnapshot {
 	snapshot := codexThreadSnapshot{SpawnedChildIDs: make(map[string]bool, 16)}
 	indexByID := make(map[string]int, 128)
-	for _, databasePath := range listCodexStateDbPaths(codexDir) {
+	paths := listCodexStateDbPaths(codexDir)
+	if len(paths) != 1 {
+		// A later copy of an ID may have moved to another project.
+		root = ""
+	}
+	for _, databasePath := range paths {
 		if scan.outOfTime() {
 			return snapshot
 		}
-		rows, spawnedChildIDs, ok := scan.readCodexStateDb(databasePath)
+		rows, spawnedChildIDs, ok := scan.readCodexStateDb(databasePath, root)
 		if !ok {
 			continue
 		}
@@ -150,24 +155,34 @@ func (scan *scanner) readCodexThreadSnapshot(codexDir string) codexThreadSnapsho
 //
 // ok=false 表示这个库不可用（打不开、没有 threads 表或查询失败），调用方继续
 // 看下一个库；ok=true 只代表这个库读出来了，行是否可见由调用方过滤。
-func (scan *scanner) readCodexStateDb(databasePath string) ([]codexThreadRow, map[string]bool, bool) {
+func (scan *scanner) readCodexStateDb(databasePath, root string) ([]codexThreadRow, map[string]bool, bool) {
 	database, ok := openReadOnlySQLite(scan.ctx, databasePath)
 	if !ok {
 		return nil, nil, false
 	}
 	defer func() { _ = database.Close() }()
 
-	columns, ok := sqliteTableColumns(scan.ctx, database, codexStateDbTable)
+	// A concurrent move or spawn must not invalidate the projection proof.
+	tx, err := database.BeginTx(scan.ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, nil, false
+	}
+	defer tx.Rollback()
+	columns, ok := sqliteTableColumns(scan.ctx, tx, codexStateDbTable)
 	if !ok {
 		return nil, nil, false
 	}
-	query := buildCodexThreadsQuery(columns)
+	var args []any
+	if root != "" && canFilterCodexRoot(scan.ctx, tx, columns, root) {
+		args = append(args, root)
+	}
+	query := buildCodexThreadsQuery(columns, len(args) != 0)
 	if query == "" {
 		return nil, nil, false
 	}
 	// 子代理边要在读 threads 之前取：同一连接上并行开两个查询会互相等锁。
-	spawnedChildIDs := readCodexSpawnedChildIDs(scan.ctx, database)
-	rows, err := database.QueryContext(scan.ctx, query)
+	spawnedChildIDs := readCodexSpawnedChildIDs(scan.ctx, tx)
+	rows, err := tx.QueryContext(scan.ctx, query, args...)
 	if err != nil {
 		return nil, nil, false
 	}
@@ -223,9 +238,42 @@ func (scan *scanner) readCodexStateDb(databasePath string) ([]codexThreadRow, ma
 	return records, spawnedChildIDs, true
 }
 
-// buildCodexThreadsQuery 复刻 Node buildCodexThreadsQuery：缺列用 NULL 顶替，
-// 有 archived 列时只看未归档行，按最近更新倒序。
-func buildCodexThreadsQuery(columns map[string]bool) string {
+func activeCodexThreads(columns map[string]bool) string {
+	if columns["archived"] {
+		return "WHERE archived = 0"
+	}
+	return "WHERE 1"
+}
+
+// Use the covering (archived, cwd, ..., id) index before loading large titles
+// and first messages. SQL equality is safe only if the caller's cleaned root
+// has no other spelling and no normalized ID can supersede another row.
+func canFilterCodexRoot(ctx context.Context, tx *sql.Tx, columns map[string]bool, root string) bool {
+	rows, err := tx.QueryContext(ctx, "SELECT id, cwd FROM threads "+activeCodexThreads(columns))
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	seen := make(map[string]bool)
+	for rows.Next() {
+		var rawID, rawCwd any
+		if rows.Scan(&rawID, &rawCwd) != nil {
+			return false
+		}
+		id := trimSpace(sqliteValueString(rawID))
+		if seen[id] {
+			return false
+		}
+		seen[id] = true
+		if rawCwd != root && filepath.Clean(normalizeProjectPath(sqliteValueString(rawCwd))) == root {
+			return false
+		}
+	}
+	return rows.Err() == nil
+}
+
+// 缺列用 NULL 顶替，有 archived 列时只看未归档行，按最近更新倒序。
+func buildCodexThreadsQuery(columns map[string]bool, filterRoot bool) string {
 	if !columns["id"] || !columns["cwd"] || !columns["title"] {
 		return ""
 	}
@@ -235,9 +283,9 @@ func buildCodexThreadsQuery(columns map[string]bool) string {
 		}
 		return "NULL AS " + column
 	}
-	whereClause := ""
-	if columns["archived"] {
-		whereClause = "WHERE archived = 0"
+	whereClause := activeCodexThreads(columns)
+	if filterRoot {
+		whereClause += " AND cwd = ?"
 	}
 	orderExpression := "id"
 	switch {
@@ -258,7 +306,7 @@ func buildCodexThreadsQuery(columns map[string]bool) string {
 }
 
 // readCodexSpawnedChildIDs 返回 thread_spawn_edges 里的子线程 id 集合。
-func readCodexSpawnedChildIDs(ctx context.Context, database *sql.DB) map[string]bool {
+func readCodexSpawnedChildIDs(ctx context.Context, database sqliteReader) map[string]bool {
 	columns, ok := sqliteTableColumns(ctx, database, codexSpawnEdgeTable)
 	if !ok || !columns["child_thread_id"] {
 		return nil

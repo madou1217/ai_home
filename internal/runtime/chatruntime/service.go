@@ -606,7 +606,11 @@ func (s *Service) ReadEvents(ctx context.Context, sessionID string, after int64)
 	if err != nil {
 		return nil, err
 	}
-	if !isContiguousFrom(after, events) {
+	conflict, err := s.store.Events.stageReplayConflict(ctx, sess, events)
+	if err != nil {
+		return nil, err
+	}
+	if conflict || !isContiguousFrom(after, events) {
 		snap, serr := s.GetSnapshot(ctx, sessionID)
 		if serr != nil {
 			return nil, serr

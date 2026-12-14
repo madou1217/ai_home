@@ -278,11 +278,12 @@ func (r *TimelineImportRepository) importInTx(ctx context.Context, tx *sql.Tx, s
 	if err != nil {
 		return nil, err
 	}
-	var exists int
-	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM chat_runtime_sessions WHERE session_id = ?`, id).Scan(&exists); err == sql.ErrNoRows {
-		return nil, NewError("chat_session_not_found", http.StatusNotFound, nil)
-	} else if err != nil {
+	session, err := scanSessionRow(querySessionByID(ctx, tx, id))
+	if err != nil {
 		return nil, err
+	}
+	if session == nil {
+		return nil, NewError("chat_session_not_found", http.StatusNotFound, nil)
 	}
 
 	guard := newToolHistoryIntegrityGuard(r.db, id)
@@ -290,6 +291,10 @@ func (r *TimelineImportRepository) importInTx(ctx context.Context, tx *sql.Tx, s
 		return nil, err
 	}
 
+	protected, err := stageImportConflicts(ctx, tx, session, drafts)
+	if err != nil {
+		return nil, err
+	}
 	imported := make([]EventEnvelope, 0)
 	skipped := 0
 	for _, draft := range drafts {
@@ -306,6 +311,10 @@ func (r *TimelineImportRepository) importInTx(ctx context.Context, tx *sql.Tx, s
 			if owner != id {
 				return nil, NewError("chat_history_event_conflict", http.StatusConflict, map[string]any{"eventId": evID})
 			}
+			skipped++
+			continue
+		}
+		if len(protected) > 0 && protected[stageHistoryItem(evID, draft.RunID, draft.Source, draft.Payload)] != 0 {
 			skipped++
 			continue
 		}

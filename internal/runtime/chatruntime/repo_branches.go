@@ -690,7 +690,7 @@ func buildChatHistoryPrefixWithQuerier(ctx context.Context, q queryRunner, store
 	if err != nil {
 		return nil, err
 	}
-	items := ProjectTimeline(events)
+	items := projectSessionTimeline(session, events)
 	index := -1
 	for i := range items {
 		if items[i].ID == sourceItemID {
@@ -1244,7 +1244,7 @@ func (r *WorkBranchRepository) Capture(ctx context.Context, cmd *Command) (*Work
 		if err != nil {
 			return err
 		}
-		timeline := ProjectTimeline(events)
+		timeline := projectSessionTimeline(source, events)
 		sourceItemID := asString(cmd.Payload["sourceItemId"])
 		cut := -1
 		for i := range timeline {

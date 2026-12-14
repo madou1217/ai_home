@@ -664,7 +664,7 @@ func (s *Store) ReadTimeline(ctx context.Context, sessionID, before string, limi
 	if err != nil {
 		return nil, err
 	}
-	items := ProjectTimeline(events)
+	items := projectSessionTimeline(session, events)
 	var nextBefore *string
 	if hasMore && len(items) > 0 {
 		id := items[0].ID
@@ -681,12 +681,20 @@ func (s *Store) ReadTimeline(ctx context.Context, sessionID, before string, limi
 
 // ReadInitialTimeline 按整页向前补够最低对话消息数，保留最后一页的全部条目和游标。
 func (s *Store) ReadInitialTimeline(ctx context.Context, sessionID string) ([]TimelineItem, bool, error) {
+	session, err := s.Sessions.Require(ctx, sessionID)
+	if err != nil {
+		return nil, false, err
+	}
+	return s.readInitialTimeline(ctx, session)
+}
+
+func (s *Store) readInitialTimeline(ctx context.Context, session *Session) ([]TimelineItem, bool, error) {
 	const pages = (InitialTimelineItemCeiling + InitialTimelineItemLimit - 1) / InitialTimelineItemLimit
 	timeline := []TimelineItem{}
 	messages := 0
-	hasMore, err := s.Events.scanTimelinePages(ctx, sessionID, "", InitialTimelineItemLimit, pages, func(events []EventEnvelope) bool {
+	hasMore, err := s.Events.scanTimelinePages(ctx, session.SessionID, "", InitialTimelineItemLimit, pages, func(events []EventEnvelope) bool {
 		// All events for a given item, including late deltas, are in the same page.
-		items := ProjectTimeline(events)
+		items := projectSessionTimeline(session, events)
 		for _, item := range items {
 			if item.Kind == "message" {
 				messages++
@@ -707,7 +715,7 @@ func (s *Store) GetSnapshot(ctx context.Context, sessionID string) (*Snapshot, e
 	if err != nil {
 		return nil, err
 	}
-	timeline, hasMore, err := s.ReadInitialTimeline(ctx, sessionID)
+	timeline, hasMore, err := s.readInitialTimeline(ctx, session)
 	if err != nil {
 		return nil, err
 	}

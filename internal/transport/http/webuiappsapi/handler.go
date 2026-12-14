@@ -506,6 +506,9 @@ func (handler *Handler) history(response http.ResponseWriter, request *http.Requ
 		return
 	}
 	_, history := appsessions.SplitActive(instances)
+	if history == nil {
+		history = []appsessions.Instance{}
+	}
 	writeJSON(response, http.StatusOK, map[string]any{"ok": true, "instances": history})
 }
 

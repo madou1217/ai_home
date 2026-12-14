@@ -86,8 +86,10 @@ func (handler *Handler) deskView(ctx context.Context) (deskView, error) {
 	view.ReadOnly = handler.readOnly
 	view.HistoryCount = len(history)
 	active = deskRegions(probe, active, handler.aiHomeDir, view.Proxy)
+	// Headless hosts and a newly opened desk must return an array even when idle.
+	view.Instances = make([]deskInstance, len(active))
 	for i := range active {
-		view.Instances = append(view.Instances, deskInstance{Instance: &active[i], Terminal: active[i].CLITerminal})
+		view.Instances[i] = deskInstance{Instance: &active[i], Terminal: active[i].CLITerminal}
 	}
 	return view, nil
 }

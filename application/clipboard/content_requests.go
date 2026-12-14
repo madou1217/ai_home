@@ -36,6 +36,27 @@ func (s *Service) ContentRequestDetails(ctx context.Context, sha string, limit i
 	return requests, err
 }
 
+type contentRequestStatusReader interface {
+	ContentRequestStatus(context.Context, string) ([]ContentRequest, bool, error)
+}
+
+// PollContentRequests returns pending transfers and, only for a single hash,
+// whether the receiver already holds a durable copy of that item.
+func (s *Service) PollContentRequests(ctx context.Context, sha string, limit int) ([]ContentRequest, bool, error) {
+	sha = strings.ToLower(strings.TrimSpace(sha))
+	if sha != "" {
+		if reader, ok := s.store.(contentRequestStatusReader); ok {
+			return reader.ContentRequestStatus(ctx, sha)
+		}
+	}
+	requests, err := s.ContentRequestDetails(ctx, sha, limit)
+	if err != nil || sha == "" {
+		return requests, false, err
+	}
+	item, found, err := s.GetBySHA(ctx, sha)
+	return requests, found && item.Materialized, err
+}
+
 func (s *Service) HasContentRequest(ctx context.Context, sha string) (bool, error) {
 	requests, err := s.ContentRequestDetails(ctx, strings.ToLower(strings.TrimSpace(sha)), 200)
 	return len(requests) > 0, err

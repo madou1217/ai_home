@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS clipboard_items (
 );
 CREATE INDEX IF NOT EXISTS clipboard_items_recent ON clipboard_items(deleted, pinned DESC, last_seen_at_ms DESC);
 CREATE INDEX IF NOT EXISTS clipboard_items_kind ON clipboard_items(deleted, kind, last_seen_at_ms DESC);
+CREATE INDEX IF NOT EXISTS clipboard_items_sync ON clipboard_items(deleted, last_seen_at_ms, id);
 
 CREATE TABLE IF NOT EXISTS clipboard_devices (
   id TEXT PRIMARY KEY,
@@ -68,6 +69,7 @@ CREATE TABLE IF NOT EXISTS clipboard_requests (
   sha256 TEXT PRIMARY KEY,
   requested_at_ms INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS clipboard_requests_pending ON clipboard_requests(requested_at_ms);
 `
 
 // Store implements clipboard.Store on top of aih.db.

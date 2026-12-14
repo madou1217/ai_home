@@ -1139,13 +1139,14 @@ func (h *Handler) handleSyncRequests(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "不支持的请求方法")
 		return
 	}
+	q := r.URL.Query()
 	limit := 50
-	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
 		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
 			limit = parsed
 		}
 	}
-	requests, err := h.Service.ContentRequestDetails(r.Context(), strings.TrimSpace(r.URL.Query().Get("sha")), limit)
+	requests, ready, err := h.Service.PollContentRequests(r.Context(), q.Get("sha"), limit)
 	if err != nil {
 		h.writeDomainError(w, err)
 		return
@@ -1153,15 +1154,6 @@ func (h *Handler) handleSyncRequests(w http.ResponseWriter, r *http.Request) {
 	shas := make([]string, 0, len(requests))
 	for _, request := range requests {
 		shas = append(shas, request.SHA256)
-	}
-	ready := false
-	if sha := strings.TrimSpace(r.URL.Query().Get("sha")); sha != "" {
-		item, found, lookupErr := h.Service.GetBySHA(r.Context(), sha)
-		if lookupErr != nil {
-			h.writeDomainError(w, lookupErr)
-			return
-		}
-		ready = found && item.Materialized
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"shas": shas, "requests": requests, "ready": ready})
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/madou1217/ai_home/application/requirements"
+	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
 )
 
 // This does not make an unknown turn eligible for VerifyStageStopped. Check
@@ -40,7 +41,9 @@ func (d *WorkDispatcher) VerifyLateFailures(ctx context.Context, item requiremen
 	if snap == nil || len(snap.Queue) != 0 || len(snap.Interactions) != 0 {
 		return "", 0, fmt.Errorf("%w: 存在未决队列或交互", requirements.ErrConflict)
 	}
-	event, err := stageTerminal(ctx, c, sess, cmd, snap)
+	event, err := stageTerminal(ctx, c, sess, cmd, &chatruntime.StageSnapshot{
+		SessionID: snap.SessionID, ThroughSeq: snap.ThroughSeq, ActiveTurn: snap.ActiveTurn, FailedTurn: snap.FailedTurn,
+	})
 	if err != nil {
 		return "", 0, err
 	}

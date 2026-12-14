@@ -10,11 +10,11 @@ import (
 
 // Read only after stageRecords has verified the claim, account, session and
 // submission. A snapshot alone lacks the run and event IDs needed for a hold.
-func stageTerminal(ctx context.Context, c *chatruntime.Service, s *chatruntime.Session, cmd *chatruntime.Command, snap *chatruntime.Snapshot) (chatruntime.StageReceipt, error) {
+func stageTerminal(ctx context.Context, c *chatruntime.Service, s *chatruntime.Session, cmd *chatruntime.Command, snap *chatruntime.StageSnapshot) (chatruntime.StageReceipt, error) {
 	turn, run := str(cmd.Result["turnId"]), str(cmd.Result["runId"])
 	var empty chatruntime.StageReceipt
 	if snap == nil || snap.SessionID != cmd.SessionID || s.SessionID != cmd.SessionID || turn == "" || run == "" || cmd.AcceptedSeq < 0 || cmd.AcceptedSeq > snap.ThroughSeq ||
-		(s.ActiveTurn == nil) != (snap.ActiveTurn == nil) || snap.ActiveTurn != nil && (snap.ActiveTurn.TurnID != turn || snap.ActiveTurn.RunID != run) {
+		(s.ActiveTurn == nil) != (snap.ActiveTurn == nil) || snap.ActiveTurn != nil && (snap.ActiveTurn.TurnID != turn || snap.ActiveTurn.RunID != run || snap.ActiveTurn.NativeTurnID != s.ActiveTurn.NativeTurnID) {
 		return empty, fmt.Errorf("%w: 原生快照与阶段轮次不匹配", requirements.ErrConflict)
 	}
 	if snap.ActiveTurn != nil {

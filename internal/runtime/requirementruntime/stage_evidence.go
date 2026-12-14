@@ -55,7 +55,7 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 		}
 		return o, nil
 	}
-	snap, e := c.Store().GetSnapshot(ctx, sid)
+	snap, e := c.UnderlyingStore().ReadStageSnapshot(ctx, s)
 	if e != nil {
 		return o, e
 	}
@@ -476,7 +476,7 @@ func (d *WorkDispatcher) StopStage(ctx context.Context, item requirements.Requir
 				sentID = str(input["commandId"])
 			}
 		} else {
-			snap, err := c.Store().GetSnapshot(deadline, sid)
+			snap, err := c.UnderlyingStore().ReadStageSnapshot(deadline, s)
 			if err != nil {
 				return o, err
 			}
@@ -536,7 +536,6 @@ func (d *WorkDispatcher) verifyStageStopped(ctx context.Context, item requiremen
 	if sess == nil {
 		return nil
 	}
-	sid := sess.SessionID
 	if reviewRetry {
 		observed, _ := sess.RuntimeBinding["requirementStageObserved"].(map[string]any)
 		nativeTurn := str(sess.RuntimeBinding["stageNativeTurnId"])
@@ -563,7 +562,7 @@ func (d *WorkDispatcher) verifyStageStopped(ctx context.Context, item requiremen
 	if turn == "" {
 		return fmt.Errorf("%w: 原生命令结果待确认", requirements.ErrConflict)
 	}
-	snap, e := c.Store().GetSnapshot(ctx, sid)
+	snap, e := c.UnderlyingStore().ReadStageSnapshot(ctx, sess)
 	if e != nil {
 		return e
 	}

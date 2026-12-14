@@ -659,88 +659,45 @@ func (s *Store) ReadTimeline(ctx context.Context, sessionID, before string, limi
 	} else if limit > 200 {
 		limit = 200
 	}
-	// ReadTimelinePage 最大单页支持 100；>100 时分两次向前回补保持分页上限兼容。
-	if limit <= 100 {
-		events, hasMore, err := s.Events.ReadTimelinePage(ctx, sessionID, before, limit)
-		if err != nil {
-			return nil, err
-		}
-		items := ProjectTimeline(events)
-		var nextBefore *string
-		if hasMore && len(items) > 0 {
-			id := items[0].ID
-			nextBefore = &id
-		}
-		return &TimelinePage{
-			SessionID:  sessionID,
-			Items:      items,
-			HasMore:    hasMore,
-			NextBefore: nextBefore,
-			ThroughSeq: session.LastEventSeq,
-		}, nil
+	events, hasMore, err := s.Events.readTimelinePage(ctx, sessionID, before, limit)
+	if err != nil {
+		return nil, err
 	}
-
-	remaining := limit
-	curBefore := before
-	var combined []EventEnvelope
-	var finalMore bool
-	for remaining > 0 {
-		batch := remaining
-		if batch > 100 {
-			batch = 100
-		}
-		events, hasMore, err := s.Events.ReadTimelinePage(ctx, sessionID, curBefore, batch)
-		if err != nil {
-			return nil, err
-		}
-		combined = append(events, combined...)
-		finalMore = hasMore
-		proj := ProjectTimeline(combined)
-		if !hasMore || len(proj) == 0 {
-			break
-		}
-		remaining -= batch
-		curBefore = proj[0].ID
-	}
-	items := ProjectTimeline(combined)
+	items := ProjectTimeline(events)
 	var nextBefore *string
-	if finalMore && len(items) > 0 {
+	if hasMore && len(items) > 0 {
 		id := items[0].ID
 		nextBefore = &id
 	}
 	return &TimelinePage{
 		SessionID:  sessionID,
 		Items:      items,
-		HasMore:    finalMore,
+		HasMore:    hasMore,
 		NextBefore: nextBefore,
 		ThroughSeq: session.LastEventSeq,
 	}, nil
 }
 
-// ReadInitialTimeline 构建首屏时间线窗口，必要时按条向前补够最低对话消息数。
+// ReadInitialTimeline 按整页向前补够最低对话消息数，保留最后一页的全部条目和游标。
 func (s *Store) ReadInitialTimeline(ctx context.Context, sessionID string) ([]TimelineItem, bool, error) {
-	var events []EventEnvelope
-	var hasMore bool
-	before := ""
-	for {
-		pageEvents, pageMore, err := s.Events.ReadTimelinePage(ctx, sessionID, before, InitialTimelineItemLimit)
-		if err != nil {
-			return nil, false, err
-		}
-		events = append(pageEvents, events...)
-		hasMore = pageMore
-		timeline := ProjectTimeline(events)
-		msgCount := 0
-		for _, item := range timeline {
+	const pages = (InitialTimelineItemCeiling + InitialTimelineItemLimit - 1) / InitialTimelineItemLimit
+	timeline := []TimelineItem{}
+	messages := 0
+	hasMore, err := s.Events.scanTimelinePages(ctx, sessionID, "", InitialTimelineItemLimit, pages, func(events []EventEnvelope) bool {
+		// All events for a given item, including late deltas, are in the same page.
+		items := ProjectTimeline(events)
+		for _, item := range items {
 			if item.Kind == "message" {
-				msgCount++
+				messages++
 			}
 		}
-		if !hasMore || msgCount >= InitialTimelineMinMessages || len(timeline) >= InitialTimelineItemCeiling || len(timeline) == 0 {
-			return timeline, hasMore, nil
-		}
-		before = timeline[0].ID
+		timeline = append(items, timeline...)
+		return len(items) > 0 && messages < InitialTimelineMinMessages && len(timeline) < InitialTimelineItemCeiling
+	})
+	if err != nil {
+		return nil, false, err
 	}
+	return timeline, hasMore, nil
 }
 
 // GetSnapshot 读取会话的权威完整快照（状态、队列、活跃交互、首屏时间线及最近失败轮次）。

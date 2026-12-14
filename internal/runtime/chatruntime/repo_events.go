@@ -3,7 +3,6 @@ package chatruntime
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"net/http"
 	"strings"
 )
@@ -265,85 +264,6 @@ func (r *EventRepository) ListAll(ctx context.Context, sessionID string) ([]Even
 		return err
 	})
 	return out, err
-}
-
-func (r *EventRepository) ReadTimelinePage(ctx context.Context, sessionID, before string, limit int) ([]EventEnvelope, bool, error) {
-	if limit <= 0 {
-		limit = 30
-	} else if limit > 100 {
-		limit = 100
-	}
-	var events []EventEnvelope
-	var hasMore bool
-	err := r.db.withRead(ctx, func(db *sql.DB) error {
-		var beforeSeq sql.NullInt64
-		if trimmed := strings.TrimSpace(before); trimmed != "" {
-			if err := db.QueryRowContext(ctx, `
-				SELECT MIN(seq) FROM chat_runtime_events
-				WHERE session_id = ? AND item_id = ? AND type LIKE 'timeline.item.%%'
-			`, sessionID, trimmed).Scan(&beforeSeq); err != nil {
-				return err
-			}
-			if !beforeSeq.Valid {
-				return NewError("chat_timeline_cursor_not_found", http.StatusBadRequest, nil)
-			}
-		}
-		rows, err := db.QueryContext(ctx, `
-			SELECT item_id, MIN(seq) AS first_seq
-			FROM chat_runtime_events
-			WHERE session_id = ? AND item_id IS NOT NULL AND type LIKE 'timeline.item.%'
-			GROUP BY item_id
-			HAVING ? IS NULL OR MIN(seq) < ?
-			ORDER BY first_seq DESC LIMIT ?
-		`, sessionID, beforeSeq, beforeSeq, limit+1)
-		if err != nil {
-			return err
-		}
-		var itemIDs []string
-		for rows.Next() {
-			var itemID sql.NullString
-			var firstSeq int64
-			if err := rows.Scan(&itemID, &firstSeq); err != nil {
-				_ = rows.Close()
-				return err
-			}
-			if strings.TrimSpace(itemID.String) != "" {
-				itemIDs = append(itemIDs, itemID.String)
-			}
-		}
-		_ = rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		if len(itemIDs) > limit {
-			hasMore = true
-			itemIDs = itemIDs[:limit]
-		}
-		if len(itemIDs) == 0 {
-			events = []EventEnvelope{}
-			return nil
-		}
-		placeholders := make([]string, len(itemIDs))
-		args := make([]any, 0, len(itemIDs)+1)
-		args = append(args, sessionID)
-		for i, id := range itemIDs {
-			placeholders[i] = "?"
-			args = append(args, id)
-		}
-		evRows, err := db.QueryContext(ctx, fmt.Sprintf(`
-			SELECT event_id, session_id, seq, schema, type, at, turn_id, run_id, item_id, source_json, payload_json
-			FROM chat_runtime_events
-			WHERE session_id = ? AND item_id IN (%s) AND type LIKE 'timeline.item.%%'
-			ORDER BY seq
-		`, strings.Join(placeholders, ", ")), args...)
-		if err != nil {
-			return err
-		}
-		defer evRows.Close()
-		events, err = scanEventRows(evRows)
-		return err
-	})
-	return events, hasMore, err
 }
 
 func (r *EventRepository) GetBounds(ctx context.Context, sessionID string) (EventBounds, error) {

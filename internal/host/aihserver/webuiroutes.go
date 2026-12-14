@@ -191,7 +191,7 @@ type webuiRouteDependencies struct {
 	NodeBaseURL string
 	// SelfBaseURL 是本进程回环地址：内部回调（审批桥）直接回 Go。
 	SelfBaseURL string
-	// ManagementKey 返回 Go Core 自己的引导密钥，Node 内部回调用它鉴权。
+	// ManagementKey 返回当前服务的管理密钥。
 	ManagementKey func() string
 	// ProxyServeManager 是本机代理入口子进程的唯一生命周期所有者。
 	ProxyServeManager *proxyserve.Manager
@@ -589,8 +589,7 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		return nil, fmt.Errorf("创建控制面引导接口失败: %w", err)
 	}
 
-	// 强制恢复调度是可选能力：运行态不提供时**跳过**这条路由，让 Node 继续兜底，
-	// 而不是让一个 WebUI 写接口把整个 Go Core 拖到启动失败。
+	// 强制恢复调度是可选能力：运行态不提供时不挂载，不阻塞服务启动。
 	var restoreScheduling http.Handler
 	if restoreRuntime, ok := dependencies.AccountRuntime.(webuirestoreschedulingapi.RuntimeRestorer); ok {
 		restoreScheduling, err = webuirestoreschedulingapi.NewHandler(webuirestoreschedulingapi.Dependencies{
@@ -867,7 +866,7 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 	if err != nil {
 		return nil, fmt.Errorf("创建打开应用接口失败: %w", err)
 	}
-	// 运行环境：探测、计划、执行与作业状态机都在 Go，Node 只做代理。
+	// 运行环境：探测、计划、执行与作业状态机都在 Go。
 	toolkitEnvironmentActions, err := webuitoolkitenvapi.NewHandler(webuitoolkitenvapi.Dependencies{
 		Authorizer: authorizer, HostHomeDir: dependencies.HostHomeDir, AIHomeDir: dependencies.AIHomeDir,
 		Executor: hostexec.Executor{},
@@ -906,8 +905,7 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 	}
 	// 模型目录刷新：Go 侧按账号扇出，Provider 适配器由各自的模型发现模块注册。
 	// 这里不按 Provider 写分支——「openai-models」只是 OpenAI 兼容的响应形状，
-	// 不是 Provider 范围。依赖缺失时保持 nil，写接口继续返回 501，由 Node 回落到
-	// 自己的探测路径，而不是假装刷新成功。
+	// 不是 Provider 范围。依赖缺失时保持 nil，写接口返回 501。
 	modelCatalogRefresher := newWebUIModelCatalogRefresher(
 		dependencies.Store,
 		dependencies.ModelRefresher,
@@ -1000,8 +998,7 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		return nil, fmt.Errorf("创建 Provider 授权来源接口失败: %w", err)
 	}
 
-	// 账号活动：任务状态、守卫与速率限制在 Go；provider handler 经 Node 桥执行。
-	// 目录是 Go 内的声明数据（与 Node 描述符同源），因此参数校验不再跨进程。
+	// 账号活动：由 Go 管理任务状态、校验与限流，执行交给原生活动执行器。
 	activityLister, activityErr := accountactivityadapter.NewCredentialAccountLister(dependencies.AIHomeDir)
 	if activityErr != nil {
 		return nil, fmt.Errorf("创建账号活动账号来源失败: %w", activityErr)
@@ -1025,7 +1022,7 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		return nil, fmt.Errorf("创建账号活动接口失败: %w", activityErr)
 	}
 
-	// 账号实时视图：快照装配、revision 与增量 diff 都在 Go；Node 只做 SSE 外壳。
+	// 账号实时视图：Go 装配快照、计算增量并提供 SSE。
 	accountLive, liveErr := webuiaccountliveapi.NewHandler(webuiaccountliveapi.Dependencies{
 		Authorizer:      authorizer,
 		Rows:            dependencies.AccountRows,
@@ -1048,7 +1045,7 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 	// 编辑成功后的响应必须用 live 行：局部读模型的零值会在前端 merge 时覆盖派生字段。
 	accountUpdate.SetLiveRows(accountLive)
 	// 账号导入作业：状态机、上传解码、文档解析与逐条导入都在 Go。事件走同一条
-	// 账号 watch 流（import-job 帧），Node 只保留 POST/GET 的协议外壳。
+	// 账号 watch 流（import-job 帧）。
 	accountImport, importErr := webuiaccountimportapi.NewHandler(webuiaccountimportapi.Dependencies{
 		Authorizer: authorizer,
 		Importer:   dependencies.AccountsHandler,
@@ -1314,8 +1311,6 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 			Handler: restoreScheduling,
 		})
 	}
-	// 账号刷新同样是可选能力：账号存储缺失时整组不挂载，让 Node 继续兜底，
-	// 而不是让三条写接口把整个 Go Core 拖到启动失败。
 	routes, err = appendWebUIFeatureRoutes(routes, dependencies, webuiFeatureRoutePorts{
 		OpsHub:                    opsHub,
 		ToolkitEnvironmentActions: toolkitEnvironmentActions,

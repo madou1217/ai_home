@@ -1,4 +1,4 @@
-// Command route-ownership-manifest 生成 Node go-core 转发器与 build stamp 共用的路由归属投影。
+// Command route-ownership-manifest 为构建校验与产品清单生成路由归属投影。
 //
 // 权威定义在 contracts/routeownership；--check 供提交前校验投影是否最新。
 package main

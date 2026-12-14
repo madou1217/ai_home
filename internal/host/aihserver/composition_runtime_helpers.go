@@ -177,7 +177,7 @@ func newCodexRejectionObserver(logger *log.Logger) func(codexresponses.UpstreamR
 
 // newResponsesDecodeErrorObserver 只记录 Decoder 已脱敏的错误类别和字段路径。
 //
-// 被拒收的请求会由 Node 宿主接手，这条日志是 Go 协议覆盖缺口的唯一清单。
+// 用于定位 Go 协议解码失败；没有其他宿主接手被拒绝的请求。
 func newResponsesDecodeErrorObserver(logger *log.Logger) func(error) {
 	if logger == nil {
 		return nil

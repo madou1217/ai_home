@@ -1,7 +1,7 @@
-// Package routeownership 定义 Node 公开宿主与 Go Core 之间的路由归属表。
+// Package routeownership 定义 Go 网关的路由归属表，生成构建校验与产品清单使用的投影。
 //
-// 这里是唯一人工维护的定义源：Go 侧生成跨端投影，Node 的 go-core 转发器与
-// build stamp 读取生成结果。迁移一个条目时只改本文件并重新生成。
+// 归属以 ProductionOwner 为准。历史 ID（包括 node.*）是构建摘要的稳定输入，
+// 不表示仍有 Node.js 服务。调整路由时只改本文件并重新生成。
 package routeownership
 
 //go:generate go run ../../cmd/route-ownership-manifest --root ../..
@@ -12,7 +12,7 @@ const SchemaVersion = 1
 // Route 描述一条公开路由；Methods 为空表示不限制方法。
 //
 // Pattern/Upgrade/Role 是旧 manifest 的原始字段：build stamp 会对整条路由取
-// 摘要，保留它们才能让已编译的 Go 二进制在升级 Node 后继续通过校验。
+// 摘要，保留它们才能与已有构件的摘要兼容。
 type Route struct {
 	Transport string   `json:"transport"`
 	Methods   []string `json:"methods,omitempty"`
@@ -33,7 +33,7 @@ type Entry struct {
 	NodeRoutes []Route `json:"node_routes,omitempty"`
 }
 
-// Manifest 是 Node 与 Go 共用的路由归属投影。
+// Manifest 是路由归属投影。
 type Manifest struct {
 	SchemaVersion int     `json:"schema_version"`
 	GeneratedFrom string  `json:"generated_from"`
@@ -226,7 +226,7 @@ func Current() Manifest {
 				},
 			},
 			{
-				// 静态 WebUI 外壳：web/dist 存在时由 Go 托管 /ui；缺失时由前置门返回明确错误。
+				// 静态 WebUI 外壳：配置有效的静态目录时由 Go 托管 /ui。
 				ID:              "webui.static_shell",
 				ProductionOwner: "go",
 				MigrationState:  "go_owned",
@@ -281,7 +281,7 @@ func Current() Manifest {
 				},
 			},
 			{
-				// Go-first host owns helper lifecycle; legacy standalone Node retains compatibility only.
+				// 桌面翻译辅助进程的生命周期由 Go 管理。
 				ID:              "node.translation_desktop_host",
 				ProductionOwner: "go",
 				MigrationState:  "go_owned",
@@ -404,8 +404,7 @@ func Current() Manifest {
 				},
 			},
 			{
-				// 单会话实时事件由 Go 直接订阅；旧 Node 监听器仅保留字节级 WS 代理。
-				// 不放入通用推理转发器的 NodeRoutes：此流使用首帧 Management Key，非 Client Key。
+				// 单会话实时事件由 Go 直接订阅；WS 首帧使用 Management Key，非 Client Key。
 				ID:              "webui.session_watch",
 				ProductionOwner: "go",
 				MigrationState:  "go_owned",
@@ -461,7 +460,7 @@ func Current() Manifest {
 				},
 			},
 			{
-				// 账号实时通道（SSE）：浏览器入口由 Go 直接应答，Node 事件经 publish 注入。
+				// 账号实时通道（SSE）：浏览器入口由 Go 直接应答。
 				ID:              "webui.accounts_watch",
 				ProductionOwner: "go",
 				MigrationState:  "go_owned",

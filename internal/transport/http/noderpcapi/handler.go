@@ -1,6 +1,6 @@
 // Package noderpcapi 提供控制面（Desktop / 远程面板）只读设备聚合 RPC 接口。
 //
-// 路由同时挂载在两套前缀下，确保直连与 Node WebUI 代理均零回退互通：
+// node 指设备节点。直连管理面与 WebUI 使用以下两套前缀：
 //   - /v1/management/node-rpc/<op>
 //   - /v1/management/webui/node-rpc/<op>
 //
@@ -42,7 +42,7 @@ import (
 const (
 	// Prefix 是直连管理面的 node-rpc 路由前缀。
 	Prefix = "/v1/management/node-rpc/"
-	// WebUIPrefix 是经 Node WebUI Go-Core 代理（限定 /v1/management/webui/）调用时的路由前缀。
+	// WebUIPrefix 是 WebUI 管理面的设备节点路由前缀。
 	WebUIPrefix = "/v1/management/webui/node-rpc/"
 
 	rowsPageSize = 250

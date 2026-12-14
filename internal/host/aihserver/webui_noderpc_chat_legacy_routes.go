@@ -24,8 +24,7 @@ var nodeRPCOperations = []string{
 
 // buildWebUINodeRPCChatLegacyRoutes 装配 node-rpc、聊天附件与 legacy 聊天会话路由。
 //
-// node-rpc 同时挂载直连前缀（/v1/management/node-rpc/）与 Node WebUI 代理前缀
-// （/v1/management/webui/node-rpc/），两套前缀共用同一个零回退 Handler。
+// node 指受管设备节点。管理端、工作台与旧浏览器路径由同一个 Go Handler 鉴权和处理。
 func buildWebUINodeRPCChatLegacyRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error) {
 	if dependencies.Authorizer == nil {
 		return nil, errors.New("node-rpc 与聊天历史接口缺少鉴权器")
@@ -92,8 +91,7 @@ func buildWebUINodeRPCChatLegacyRoutes(dependencies webuiRouteDependencies) ([]w
 	routes = append(routes,
 		webuiRoute{Pattern: noderpcapi.Prefix, Handler: nodeRPCHandler},
 		webuiRoute{Pattern: noderpcapi.WebUIPrefix, Handler: nodeRPCHandler},
-		// 旧 Node 浏览器前缀兼容：WebUI 仍直接请求 /v0/node-rpc/*（如 ServerSetup 的
-		// device-status 探测）；当前部署下把它重写到 Node 代理使用的管理前缀。
+		// ServerSetup 等客户端仍用 /v0/node-rpc/*，只在进程内重写路径。
 		webuiRoute{
 			Pattern:         "GET /v0/node-rpc/",
 			Handler:         webuipublicalias.Rewrite("/v0/node-rpc/", noderpcapi.WebUIPrefix, nodeRPCHandler),

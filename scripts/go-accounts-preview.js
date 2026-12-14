@@ -68,7 +68,7 @@ function probeNodeVersion(spawnSyncImpl = spawnSync) {
 
 function formatPreviewHelp(previewHome = path.join(os.tmpdir(), PREVIEW_HOME_NAME)) {
   return [
-    'Go 账号重构 preview（不会替换正式 Node CLI/Server/WebUI）',
+    'Go 账号隔离预览（不替换正式的 Go CLI、Go Server 或 WebUI）',
     '',
     '启动顺序：',
     '  1. npm run go-preview:server  # Go Server: http://127.0.0.1:19527',

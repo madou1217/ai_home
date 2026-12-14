@@ -2,7 +2,7 @@
 'use strict';
 
 /**
- * 采集 Node 与 Go 网关的路由合同，供 route ownership 合同、parity 文档和测试复核。
+ * 采集 Go 网关的路由合同；仅在存在旧 Node 网关源码时做迁移对比。
  *
  * 这不是运行时路由表，也不启动任何服务。它只读取源码，保留命中表达式及其行号，
  * 并明确区分：
@@ -932,6 +932,11 @@ function main() {
   const payload = collectGatewayRoutes();
   if (process.argv.slice(2).includes('--json')) {
     console.log(JSON.stringify(payload, null, 2));
+    return;
+  }
+  if (!NODE_GATEWAY_PRESENT) {
+    printRoutes('Go 网关路由', payload.go);
+    console.log('\n未发现旧 Node 网关入口，不做迁移对比。以上是源码记录，不是运行中服务清单。');
     return;
   }
   printRoutes('Node 网关路由', payload.node);

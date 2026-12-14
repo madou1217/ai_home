@@ -49,7 +49,13 @@ const serverUsageText = `
   aih server serve [--host <ip>] [--port <n>] [--web-dir <dir>]   # 密钥等配置用 aih server config set
   aih server env [--base-url <url>] [--api-key <key>]
   aih server sync-codex [--management-url <url>] [--key <management-key>] [--parallel <1-32>] [--limit <n>] [--dry-run]
-  management APIs: /v0/management/status, /v0/management/metrics, /v0/management/accounts, /v0/management/models, /v0/management/reload
+  Go management APIs (Management Key):
+    GET /v1/management/status    # backend: go-core
+    GET /v1/management/metrics   # response_budget_ms, route_latency (non-streaming responses)
+  Compatibility routes served by the same Go process:
+    GET /v0/management/status, /v0/management/metrics, /v0/management/accounts, /v0/management/models
+    POST /v0/management/reload
+    GET /v0/node-rpc/device-status    # device node, not a Node.js server
 `
 
 // defaultBaseURLToken 在帮助文本里占位默认服务地址；实际值由共享监听契约派生，

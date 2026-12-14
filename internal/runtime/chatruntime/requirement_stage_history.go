@@ -6,7 +6,7 @@ import (
 )
 
 // StageToolSummary counts uncertain completion records, not operations to
-// retry. An open item and an explicit terminal hold are separate evidence.
+// retry. An open item and an uncertain terminal are separate evidence.
 type StageToolSummary struct {
 	UnknownCount    int
 	FirstUnknownSeq int64
@@ -57,7 +57,8 @@ func (r *EventRepository) HistoricalStageTools(ctx context.Context, s *Session, 
 			return stageControlMismatch()
 		}
 		receipt.EventEnvelope = end
-		receipt.tools.TerminalUnknown = end.Type == "run.lost" || end.Payload["outcomeUnknown"] == true
+		// The verified anchor above is local to this historical submission.
+		receipt.tools.TerminalUnknown = terminalOutcomeUnknown(end.Type, end.Payload, s.Provider == "codex")
 		return receipt.readItems(ctx, tx, cmd)
 	})
 	if err != nil {

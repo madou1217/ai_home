@@ -39,7 +39,7 @@ func unconfirmedStage(s *chatruntime.Session, ev chatruntime.EventEnvelope) (req
 	}
 	switch ev.Type {
 	case "turn.failed":
-		o.Reason = "原生轮次失败，工具执行结果待核对"
+		o.Reason = "管理端收到失败记录，原生执行结果待核对"
 	case "run.lost":
 		o.Reason = "原生轮次失联，执行结果待核对"
 	}

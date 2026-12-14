@@ -173,17 +173,17 @@ func (r *FailedTurnRepository) Read(ctx context.Context, sessionID string) (*Fai
 
 func (r *FailedTurnRepository) readWithQuerier(ctx context.Context, q rowQuerier, sessionID string) (*FailedTurnLookup, error) {
 	var (
-		evType      string
-		turnID      sql.NullString
-		at          int64
-		payloadJSON string
+		evType        string
+		turnID, runID sql.NullString
+		at            int64
+		payloadJSON   string
 	)
 	err := q.QueryRowContext(ctx, `
-		SELECT type, turn_id, at, payload_json FROM chat_runtime_events
+		SELECT type, turn_id, run_id, at, payload_json FROM chat_runtime_events
 		WHERE session_id = ? AND type IN (
 			'turn.queued', 'turn.started', 'turn.failed', 'turn.completed', 'turn.interrupted', 'run.lost'
 		) ORDER BY seq DESC LIMIT 1
-	`, sessionID).Scan(&evType, &turnID, &at, &payloadJSON)
+	`, sessionID).Scan(&evType, &turnID, &runID, &at, &payloadJSON)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -198,7 +198,22 @@ func (r *FailedTurnRepository) readWithQuerier(ctx context.Context, q rowQuerier
 		return nil, err
 	}
 	payload := parseJSONObject(payloadJSON)
-	outcomeUnknown := evType == "run.lost" || payload["outcomeUnknown"] == true
+	retryable := cmd != nil
+	outcomeUnknown := terminalOutcomeUnknown(evType, payload, false)
+	if !outcomeUnknown {
+		// Older stage failures did not carry the durable hold flag. Use the
+		// same projection for retry admission and the snapshot shown to users.
+		s, err := scanSessionRow(querySessionByID(ctx, q, sessionID))
+		if err != nil {
+			return nil, err
+		}
+		if s != nil && stageOwnedSession(s) {
+			receipt := StageReceipt{EventEnvelope: EventEnvelope{Type: evType, TurnID: turnID.String, RunID: runID.String, Payload: payload}}
+			outcomeUnknown = receipt.StageOutcomeUnknown(s)
+			retryable = retryable && payload["retryable"] != false && cmd.Status == "completed" &&
+				cmd.Result["turnId"] == turnID.String && runID.String != "" && cmd.Result["runId"] == runID.String
+		}
+	}
 	errObj, _ := payload["error"].(map[string]any)
 	if len(errObj) == 0 {
 		errObj = map[string]any{"code": "chat_turn_failed", "message": "本轮执行失败"}
@@ -208,7 +223,7 @@ func (r *FailedTurnRepository) readWithQuerier(ctx context.Context, q rowQuerier
 			TurnID:         turnID.String,
 			FailedAt:       at,
 			Error:          errObj,
-			Retryable:      cmd != nil && !outcomeUnknown,
+			Retryable:      retryable && !outcomeUnknown,
 			OutcomeUnknown: outcomeUnknown,
 		},
 		Command: cmd,

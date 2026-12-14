@@ -17,9 +17,34 @@ type StageReceipt struct {
 	tools StageToolSummary
 }
 
+// After turn/start, a projection error is not a native failure. Even a
+// fully paired timeline can be missing entire calls. Older events lack the
+// hold flag, so apply the same rule on read without modifying their payload.
+func terminalOutcomeUnknown(kind string, payload map[string]any, anchored bool) bool {
+	if kind == "run.lost" || payload["outcomeUnknown"] == true {
+		return true
+	}
+	failure, _ := payload["error"].(map[string]any)
+	return anchored && kind == "turn.failed" && failure["code"] != "codex_turn_failed"
+}
+
+// Only for the current submission. The active anchor may already have
+// committed when persisting the second (session binding) record failed.
+func stageTurnAnchored(s *Session, turn, run string) bool {
+	if s == nil || s.Provider != "codex" || !stageOwnedSession(s) || turn == "" || run == "" {
+		return false
+	}
+	if a := s.ActiveTurn; a != nil && a.TurnID == turn && a.RunID == run && a.NativeTurnID != "" {
+		return true
+	}
+	native, _ := s.RuntimeBinding["stageNativeTurnId"].(string)
+	return native != "" && s.RuntimeBinding["stageCanonicalTurnId"] == turn
+}
+
 func (ev StageReceipt) StageOutcomeUnknown(s *Session) bool {
 	ctrl, _ := s.Policy["queueControl"].(map[string]any)
-	return ev.tools.UnknownCount > 0 || ev.tools.Pending || ev.Type == "run.lost" || ev.Payload["outcomeUnknown"] == true ||
+	anchored := stageTurnAnchored(s, ev.TurnID, ev.RunID)
+	return ev.tools.UnknownCount > 0 || ev.tools.Pending || terminalOutcomeUnknown(ev.Type, ev.Payload, anchored) ||
 		ev.RunID != "" && ctrl["lastRunId"] == ev.RunID && ctrl["reason"] == "tool_outcome_unknown"
 }
 

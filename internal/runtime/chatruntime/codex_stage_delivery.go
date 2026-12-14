@@ -8,6 +8,33 @@ import (
 	"time"
 )
 
+// Not an interrupt capability. This remembers that the canonical turn
+// already had a native submission even while replacing its thread and
+// clearing the old routing anchors after a context overflow.
+type stageDispatchState uint8
+
+const (
+	stageFirstSubmission stageDispatchState = iota + 1
+	stageMayHaveRun
+)
+
+type uncertainStageFailure struct{ error }
+
+func (e uncertainStageFailure) Unwrap() error      { return e.error }
+func (uncertainStageFailure) OutcomeUnknown() bool { return true }
+
+// Only explicit rejection of the first turn/start rules out execution.
+// Preserve diagnostic codes for operators, not raw errors on the board.
+func (state stageDispatchState) localFailure(err error) error {
+	if err == nil {
+		return NewError("stage_native_terminal_missing", http.StatusBadGateway, map[string]any{"outcomeUnknown": true})
+	}
+	if e, ok := err.(*Error); ok && e.Code == "stage_native_turn_rejected" && state == stageFirstSubmission {
+		return err
+	}
+	return uncertainStageFailure{err}
+}
+
 // A single registration on one physical connection, not the reusable thread
 // name or active pointer. Retry after context overflow replaces both bindings.
 type codexStageDelivery struct {

@@ -442,6 +442,10 @@ func (s *Store) SettleTurn(ctx context.Context, sessionID string, in SettleTurnI
 		if err := s.Sessions.updateStateTx(ctx, tx, sessionID, "idle", nil); err != nil {
 			return err
 		}
+		if stageOwnedSession(sess) {
+			anchored := stageTurnAnchored(sess, in.Event.TurnID, in.Event.RunID)
+			outcomeUnknown = outcomeUnknown || terminalOutcomeUnknown(in.Event.Type, in.Event.Payload, anchored)
+		}
 		wasPaused := false
 		if ctrl, ok := sess.Policy["queueControl"].(map[string]any); ok {
 			wasPaused = ctrl["paused"] == true

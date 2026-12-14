@@ -74,6 +74,7 @@ type codexActiveTurn struct {
 	threadHadHistory          bool
 	submissionStarted         bool
 	submissionUncertain       bool
+	stageDispatch             stageDispatchState // monotonic across thread replacement; guarded by mu
 	cancelRequested           bool
 	cancelledBeforeSubmission bool
 	nativeTerminal            bool
@@ -93,12 +94,23 @@ type codexActiveTurn struct {
 }
 
 func (a *codexActiveTurn) settle(result map[string]any, err error) {
+	a.settleResult(result, err, false)
+}
+
+// Publish the source with the winning result. A late notification cannot
+// turn an earlier local cancellation into a confirmed native interruption.
+func (a *codexActiveTurn) settleResult(result map[string]any, err error, native bool) {
 	a.mu.Lock()
 	if a.settled {
 		a.mu.Unlock()
 		return
 	}
 	a.settled = true
+	a.nativeTerminal = native
+	if !native && a.stageDispatch != 0 {
+		err = a.stageDispatch.localFailure(err)
+		result = nil
+	}
 	if a.settledCh != nil {
 		close(a.settledCh)
 	}
@@ -586,6 +598,11 @@ func (d *CodexSessionDriver) RecoverTurn(ctx context.Context, in RecoverTurnInpu
 		cleanCh:             make(chan struct{}),
 		cancelLaunch:        cancelLaunch,
 	}
+	if stageOwnedSession(d.session) {
+		// Recovery is not a fresh submission, even if the original ACK
+		// was lost. A local rejection cannot prove non-execution here.
+		active.stageDispatch = stageMayHaveRun
+	}
 	d.active = active
 	d.mu.Unlock()
 
@@ -879,8 +896,7 @@ func (d *CodexSessionDriver) launchCompaction(ctx context.Context, active *codex
 		return err
 	}
 	if !active.isSettled() {
-		active.nativeTerminal = true
-		active.settle(map[string]any{"status": "completed"}, nil)
+		active.settleResult(map[string]any{"status": "completed"}, nil, true)
 	}
 	return nil
 }
@@ -1180,9 +1196,16 @@ func (d *CodexSessionDriver) submitCodexTurn(ctx context.Context, active *codexA
 	if err != nil {
 		return err
 	}
-	if delivery != nil {
+	if stageOwnedSession(d.session) {
 		active.mu.Lock()
-		active.submissionUncertain = true
+		if active.settled || active.cleaned {
+			active.mu.Unlock()
+			return delivery.release(false)
+		}
+		if active.stageDispatch == 0 {
+			active.stageDispatch = stageFirstSubmission
+		}
+		active.submissionUncertain = delivery != nil
 		active.mu.Unlock()
 	}
 	res, err := d.client.Request(ctx, "turn/start", params)
@@ -1270,6 +1293,11 @@ func (d *CodexSessionDriver) submitCodexTurn(ctx context.Context, active *codexA
 }
 
 func (d *CodexSessionDriver) anchorNativeTurn(ctx context.Context, active *codexActiveTurn, nativeTurnID string) error {
+	if stageOwnedSession(d.session) {
+		active.mu.Lock()
+		active.stageDispatch = stageMayHaveRun
+		active.mu.Unlock()
+	}
 	active.anchorMu.Lock()
 	defer active.anchorMu.Unlock()
 	if active.nativeTurnId != "" && active.nativeTurnId != nativeTurnID {
@@ -1441,6 +1469,12 @@ func (d *CodexSessionDriver) observe(active *codexActiveTurn, msg CodexJSONRPCMe
 				active.settle(nil, err)
 				return
 			}
+		}
+		// The adapter maps missing and unrecognized statuses to failed. They
+		// prove neither a native failure nor permission to retry.
+		if stageOwnedSession(d.session) && obs.Mapped.Type == "turn.failed" && obs.Mapped.Payload["status"] != "failed" {
+			active.settle(nil, NewError("stage_native_terminal_invalid", http.StatusBadGateway, map[string]any{"outcomeUnknown": true}))
+			return
 		}
 		if obs.Mapped.Type == "turn.failed" && isCodexContextLengthFailure(obs.Mapped) && !active.contextOverflowRetried && !active.retryCancelled() {
 			if err := d.retryAfterContextOverflow(ctx, active); err != nil {
@@ -1684,23 +1718,19 @@ func extractRecoveredTurnSnapshot(resp map[string]any, nativeTurnID, clientUserM
 func (d *CodexSessionDriver) settleFromRecoveredSnapshot(active *codexActiveTurn, snap codexRecoveredTurn) {
 	switch snap.status {
 	case "completed":
-		active.nativeTerminal = true
-		active.settle(map[string]any{"status": "completed"}, nil)
+		active.settleResult(map[string]any{"status": "completed"}, nil, true)
 	case "interrupted":
-		active.nativeTerminal = true
-		active.settle(map[string]any{"status": "interrupted"}, nil)
+		active.settleResult(map[string]any{"status": "interrupted"}, nil, true)
 	case "failed":
-		active.nativeTerminal = true
 		errMsg := "codex_turn_failed"
 		if em := asMap(snap.errObj); em != nil && asString(em["message"]) != "" {
 			errMsg = asString(em["message"])
 		}
-		active.settle(nil, NewError("codex_turn_failed", http.StatusBadGateway, map[string]any{"message": errMsg, "error": snap.errObj}))
+		active.settleResult(nil, NewError("codex_turn_failed", http.StatusBadGateway, map[string]any{"message": errMsg, "error": snap.errObj}), true)
 	}
 }
 
 func (d *CodexSessionDriver) settleFromMapped(active *codexActiveTurn, mapped CodexMappedMessage) {
-	active.nativeTerminal = true
 	if mapped.Type == "turn.failed" {
 		errObj := asMap(mapped.Payload["error"])
 		msg := asString(errObj["message"])
@@ -1708,14 +1738,14 @@ func (d *CodexSessionDriver) settleFromMapped(active *codexActiveTurn, mapped Co
 		if msg != "" {
 			err.Message = msg
 		}
-		active.settle(nil, err)
+		active.settleResult(nil, err, true)
 		return
 	}
 	status := "completed"
 	if mapped.Type == "turn.interrupted" {
 		status = "interrupted"
 	}
-	active.settle(map[string]any{"status": status}, nil)
+	active.settleResult(map[string]any{"status": status}, nil, true)
 }
 
 func (d *CodexSessionDriver) finishCleanup(active *codexActiveTurn) {
@@ -1725,6 +1755,7 @@ func (d *CodexSessionDriver) finishCleanup(active *codexActiveTurn) {
 		return
 	}
 	active.cleaned = true
+	release := active.nativeTerminal || active.cancelledBeforeSubmission
 	active.mu.Unlock()
 	defer close(active.cleanCh)
 
@@ -1733,7 +1764,7 @@ func (d *CodexSessionDriver) finishCleanup(active *codexActiveTurn) {
 	if active.toolOrder != nil {
 		active.toolOrder.Flush()
 	}
-	releaseThread := (active.nativeTerminal || active.cancelledBeforeSubmission) && active.nativeThreadId != ""
+	releaseThread := release && active.nativeThreadId != ""
 	if active.nativeThreadId != "" && !releaseThread {
 		d.unbindActiveTurn(active)
 	}

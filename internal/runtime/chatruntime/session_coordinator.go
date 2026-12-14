@@ -495,19 +495,7 @@ func (c *SessionResolutionCoordinator) Resolve(ctx context.Context, in CreateSes
 			return nil, err
 		}
 		if existing != nil {
-			if err := checkStageTarget(existing, sessionInput); err != nil {
-				return nil, err
-			}
-			if IsChatSession(existing) {
-				return nil, NewError("chat_session_requires_chat_identity", 409, nil)
-			}
-			if in.ReadOnly && existing.Provider == sessionInput.Provider && existing.ProjectPath == sessionInput.ProjectPath {
-				return &ResolveSessionResult{Status: "adopted", Session: existing}, nil
-			}
-			if existing.ExecutionAccountRef == sessionInput.ExecutionAccountRef {
-				return &ResolveSessionResult{Status: "adopted", Session: existing}, nil
-			}
-			return c.rebind(ctx, existing, sessionInput)
+			return c.adoptNative(ctx, existing, sessionInput)
 		}
 	}
 
@@ -547,12 +535,27 @@ func (c *SessionResolutionCoordinator) Resolve(ctx context.Context, in CreateSes
 		if _, err := c.actors.Register(result.Session, prepared); err != nil {
 			return nil, err
 		}
-	} else if err := checkStageTarget(result.Session, sessionInput); err != nil {
-		return nil, err
-	} else if result.Session.ExecutionAccountRef != draft.ExecutionAccountRef {
-		return c.rebind(ctx, result.Session, sessionInput)
+		return result, nil
 	}
-	return result, nil
+	return c.adoptNative(ctx, result.Session, sessionInput)
+}
+
+// Native IDs are unique per provider, not per project. Check the requested
+// workspace before adopting or rebinding, including a concurrent store winner.
+func (c *SessionResolutionCoordinator) adoptNative(ctx context.Context, existing *Session, in CreateSessionInput) (*ResolveSessionResult, error) {
+	if err := checkStageTarget(existing, in); err != nil {
+		return nil, err
+	}
+	if IsChatSession(existing) {
+		return nil, NewError("chat_session_requires_chat_identity", 409, nil)
+	}
+	if existing.Provider != in.Provider || existing.ProjectPath != in.ProjectPath {
+		return nil, NewError("chat_session_identity_mismatch", 409, nil)
+	}
+	if in.ReadOnly || existing.ExecutionAccountRef == in.ExecutionAccountRef {
+		return &ResolveSessionResult{Status: "adopted", Session: existing}, nil
+	}
+	return c.rebind(ctx, existing, in)
 }
 
 func (c *SessionResolutionCoordinator) rebind(ctx context.Context, existing *Session, in CreateSessionInput) (*ResolveSessionResult, error) {

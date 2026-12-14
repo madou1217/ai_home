@@ -13,6 +13,10 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/pty"
 )
 
+// ClaudeWorkspaceTools attaches the host's SSH tools without changing the
+// account, executable, model or transport selected for this turn.
+type ClaudeWorkspaceTools func(ctx context.Context, workspaceID, accountRef string, fullAccess bool) (args []string, cleanup func(), err error)
+
 // Consume the host's prepared direct execution plan without reimplementing its
 // account strategies, gateway topology or credential projection.
 func (r *execNativeTurnRunner) startPreparedNativeProcess(
@@ -42,12 +46,29 @@ func (r *execNativeTurnRunner) startPreparedNativeProcess(
 	}()
 	launch, err := providercli.ResolveLaunchBinary(plan.Target.Provider, plan.BinaryName, r.hostHomeDir, runtime.GOOS)
 	if err != nil {
-		return nil, NewError("provider_cli_not_found", http.StatusServiceUnavailable, map[string]any{
-			"provider": plan.Target.Provider, "message": err.Error(),
-		})
+		return nil, NewErrorWithMessage("provider_cli_not_found", http.StatusServiceUnavailable,
+			"AIH Server 本机无法启动 "+plan.Target.Provider+" CLI，请检查本机安装路径和工具箱所选来源。",
+			map[string]any{"provider": plan.Target.Provider, "message": err.Error()})
 	}
 	binPath := launch.Path
-	launchArgs := append(append([]string(nil), launch.PrefixArgs...), plan.Args...)
+	launchArgs := append([]string(nil), launch.PrefixArgs...)
+	if wsID := r.claudeWorkspaceID; wsID != "" {
+		if r.claudeWorkspaceTools == nil {
+			return nil, NewError("remote_workspace_tools_unavailable", http.StatusServiceUnavailable, nil)
+		}
+		args, cleanup, err := r.claudeWorkspaceTools(ctx, wsID, plan.Target.AccountRef, !req.Slash && req.ApprovalMode == "bypass")
+		if err != nil {
+			return nil, err
+		}
+		// Both stream and PTY release on exit, interruption and start failure.
+		// Prepare wraps account capture in sync.Once; cleanup is idempotent too.
+		release = func() error {
+			cleanup()
+			return releaseNativeLaunch(ctx, plan)
+		}
+		launchArgs = append(launchArgs, args...)
+	}
+	launchArgs = append(launchArgs, plan.Args...)
 	launchEnv := providercli.ApplyLaunchEnv(plan.Env, launch.Env)
 	if plan.Target.Provider == "claude" {
 		// Pin the selected account in session settings, as the CLI launcher does.

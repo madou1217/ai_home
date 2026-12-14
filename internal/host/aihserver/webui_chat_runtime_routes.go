@@ -18,6 +18,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
 	"github.com/madou1217/ai_home/internal/transport/http/inprocesshttp"
 	"github.com/madou1217/ai_home/internal/transport/http/webuichatapi"
+	"github.com/madou1217/ai_home/internal/transport/http/webuisshapi"
 )
 
 // WebUIChatRuntimeBuildOptions 配置宿主层 Canonical Chat Runtime 服务的装配参数。
@@ -93,6 +94,7 @@ func BuildWebUIChatRuntimeService(
 		HostHomeDir:            hostHome,
 		AccountStore:           opts.AccountStore,
 		NativeLaunchPreparer:   opts.NativeLaunchPreparer,
+		ClaudeWorkspaceTools:   webuisshapi.NewClaudeWorkspaceTools(aiHomeDir, hostHome),
 		CodexGatewayAppServer:  opts.CodexGatewayAppServer,
 		GatewayModels:          opts.GatewayModels,
 		GatewayAccounts:        gatewayAccounts,

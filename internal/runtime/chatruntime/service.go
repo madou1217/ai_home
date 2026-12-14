@@ -65,6 +65,7 @@ type ServiceOptions struct {
 	CodexGatewayAppServer   func() (args []string, env []string, err error)
 	NativeRunner            NativeTurnRunner
 	NativeLaunchPreparer    NativeLaunchPreparer
+	ClaudeWorkspaceTools    ClaudeWorkspaceTools
 	NativeModelCatalog      *NativeModelCatalogResolver
 	RuntimeResolver         RuntimeResolver
 	DriverRegistry          DriverRegistry
@@ -1259,6 +1260,7 @@ func (r *defaultDriverRegistry) resolveNativeEntry(sess *Session, rt RuntimeDesc
 		ApprovalCallbackURL:     s.opts.ApprovalCallbackURL,
 		Runner:                  s.opts.NativeRunner,
 		LaunchPreparer:          s.opts.NativeLaunchPreparer,
+		ClaudeWorkspaceTools:    s.opts.ClaudeWorkspaceTools,
 		ResolveFallbackAccounts: s.opts.ResolveFallbackAccounts,
 		ReadModels:              s.opts.ReadProviderModels,
 		ResolveDefaultModel:     s.opts.ResolveDefaultModel,

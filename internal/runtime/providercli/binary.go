@@ -57,6 +57,22 @@ func (resolver binaryResolver) Resolve(providerID string, binary string) (string
 		if hasOverride {
 			return "", err
 		}
+		// A service manager may omit Claude Code's per-user installation from
+		// PATH. Never override a pinned installation, explicit path or ErrDot.
+		if providerID == "claude" && candidate == "claude" && errors.Is(err, exec.ErrNotFound) {
+			home := resolver.hostHome
+			if home == "" {
+				home, _ = resolver.lookupEnv("AIH_HOST_HOME")
+			}
+			if home == "" {
+				home, _ = os.UserHomeDir()
+			}
+			if filepath.IsAbs(home) {
+				if path, lookupErr := resolver.lookPath(filepath.Join(home, ".local", "bin", candidate)); lookupErr == nil && executableFile(path) {
+					return path, nil
+				}
+			}
+		}
 		return "", errors.Join(ErrProviderBinaryNotFound, err)
 	}
 	return resolved, nil

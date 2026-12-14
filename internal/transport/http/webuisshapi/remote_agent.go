@@ -22,6 +22,7 @@ import (
 	"github.com/madou1217/ai_home/application/mcpscope"
 	"github.com/madou1217/ai_home/internal/remoteconnector"
 	"github.com/madou1217/ai_home/internal/runtime/accountmcps"
+	"github.com/madou1217/ai_home/internal/runtime/providercli"
 	"github.com/madou1217/ai_home/internal/runtime/workspaceconnector"
 )
 
@@ -38,13 +39,25 @@ const remoteAgentInstructions = "你在一个「远程工作区」里工作：�
 
 // buildRemoteAgentLaunch 返回 provider 可执行文件和参数。
 func buildRemoteAgentLaunch(aiHomeDir, workspaceID, agent string) (string, []string, []string, error) {
+	server, cleanup, err := prepareDirectRemoteMCP(aiHomeDir, workspaceID)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	path, args, env, err := buildProviderMCPLaunch(agent, server, []string{"AIH_HOME_DIR=" + aiHomeDir}, remoteAgentInstructions)
+	if err != nil {
+		cleanup()
+	}
+	return path, args, env, err
+}
+
+func prepareDirectRemoteMCP(aiHomeDir, workspaceID string) (map[string]any, func(), error) {
 	executable, err := os.Executable()
 	if err != nil || strings.TrimSpace(executable) == "" {
-		return "", nil, nil, errors.New("aih-server executable unavailable")
+		return nil, nil, errors.New("aih-server executable unavailable")
 	}
 	contextDir := filepath.Join(aiHomeDir, "run", "launch-context")
 	if err := os.MkdirAll(contextDir, 0o700); err != nil {
-		return "", nil, nil, err
+		return nil, nil, err
 	}
 	contextPath := filepath.Join(contextDir, "remote-tools-direct-"+randomHex(6)+".json")
 	context := map[string]any{
@@ -54,7 +67,7 @@ func buildRemoteAgentLaunch(aiHomeDir, workspaceID, agent string) (string, []str
 	shared := attachMCPBridge(aiHomeDir, workspaceID, context)
 	raw, _ := json.Marshal(context)
 	if err := os.WriteFile(contextPath, raw, 0o600); err != nil {
-		return "", nil, nil, err
+		return nil, nil, err
 	}
 	mcpCommand, mcpArgs := mcpBridgeChildCommand(executable, shared)
 	mcpServer := map[string]any{
@@ -62,8 +75,7 @@ func buildRemoteAgentLaunch(aiHomeDir, workspaceID, agent string) (string, []str
 		"args":    mcpArgs,
 		"env":     map[string]string{"AIH_LAUNCH_CONTEXT": contextPath},
 	}
-	env := []string{"AIH_HOME_DIR=" + aiHomeDir}
-	return buildProviderMCPLaunch(agent, mcpServer, env, remoteAgentInstructions)
+	return mcpServer, func() { _ = os.Remove(contextPath) }, nil
 }
 
 func connectorAgentInstructions(capabilities remoteconnector.Capabilities) string {
@@ -178,21 +190,19 @@ func buildConnectorMCPLaunch(aiHomeDir, workspaceID, agent, toolsURL, toolToken,
 var ErrAGYRemoteUnsupported = errors.New("agy_remote_workspace_unsupported")
 
 func buildProviderMCPLaunch(agent string, mcpServer map[string]any, env []string, instructions string) (string, []string, []string, error) {
-	providerPath, err := exec.LookPath(connectorAgentBinary(agent))
+	var providerPath string
+	var err error
+	if agent == "claude" {
+		providerPath, err = providercli.ResolveBinary(agent, connectorAgentBinary(agent))
+	} else {
+		providerPath, err = exec.LookPath(connectorAgentBinary(agent))
+	}
 	if err != nil {
 		return "", nil, nil, fmt.Errorf("找不到 %s CLI: %w", agent, err)
 	}
 	switch agent {
 	case "claude":
-		configRaw, _ := json.Marshal(map[string]any{
-			"mcpServers": map[string]any{remoteAgentMCPName: mcpServer},
-		})
-		args := []string{
-			"--mcp-config", string(configRaw),
-			"--disallowedTools", strings.Join(remoteAgentLocalTools, ","),
-			"--append-system-prompt", instructions,
-		}
-		return providerPath, args, env, nil
+		return providerPath, claudeRemoteArgs(mcpServer, instructions), env, nil
 	case "codebuddy", "codebuddycn":
 		configRaw, _ := json.Marshal(map[string]any{
 			"mcpServers": map[string]any{remoteAgentMCPName: mcpServer},

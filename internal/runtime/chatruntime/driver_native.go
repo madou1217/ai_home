@@ -23,6 +23,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/providercli/sessionchat"
 	"github.com/madou1217/ai_home/internal/runtime/pty"
 	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
+	"github.com/madou1217/ai_home/internal/webuiremoteworkspace"
 )
 
 const (
@@ -897,6 +898,7 @@ type NativeDriverOptions struct {
 	NodeExecutablePath      string
 	Runner                  NativeTurnRunner
 	LaunchPreparer          NativeLaunchPreparer
+	ClaudeWorkspaceTools    ClaudeWorkspaceTools
 	ResolveFallbackAccounts func(ctx context.Context, provider, currentRef string) []string
 	ReadModels              func(ctx context.Context, provider, accountRef string) []string
 	GetAdoptedRun           func(context.Context, AdoptedNativeRunRequest) (*NativeRunHandle, error)
@@ -965,13 +967,24 @@ func NewNativeSessionDriver(opts NativeDriverOptions) (*NativeSessionDriver, err
 	if prov == "" {
 		return nil, NewError("native_driver_provider_required", http.StatusUnprocessableEntity, nil)
 	}
+	var workspaceID string
+	if prov == "claude" {
+		var reserved bool
+		workspaceID, reserved = webuiremoteworkspace.ParseShadowProject(opts.AIHomeDir, opts.Session.ProjectPath)
+		if reserved && workspaceID == "" {
+			return nil, NewErrorWithMessage("invalid_remote_workspace", http.StatusBadRequest,
+				"远程工作区路径无效，请重新选择工作区根目录。", nil)
+		}
+	}
 	runner := opts.Runner
 	if runner == nil {
 		runner = &execNativeTurnRunner{
-			aiHomeDir:           opts.AIHomeDir,
-			hostHomeDir:         opts.HostHomeDir,
-			approvalCallbackURL: opts.ApprovalCallbackURL,
-			launchPreparer:      opts.LaunchPreparer,
+			aiHomeDir:            opts.AIHomeDir,
+			hostHomeDir:          opts.HostHomeDir,
+			approvalCallbackURL:  opts.ApprovalCallbackURL,
+			launchPreparer:       opts.LaunchPreparer,
+			claudeWorkspaceTools: opts.ClaudeWorkspaceTools,
+			claudeWorkspaceID:    workspaceID,
 		}
 	}
 	spawners := opts.ApprovalSpawners
@@ -2102,10 +2115,12 @@ func (d *NativeSessionDriver) currentSession(ctx context.Context) *Session {
 }
 
 type execNativeTurnRunner struct {
-	aiHomeDir           string
-	hostHomeDir         string
-	approvalCallbackURL string
-	launchPreparer      NativeLaunchPreparer
+	aiHomeDir            string
+	hostHomeDir          string
+	approvalCallbackURL  string
+	launchPreparer       NativeLaunchPreparer
+	claudeWorkspaceTools ClaudeWorkspaceTools
+	claudeWorkspaceID    string
 }
 
 func (r *execNativeTurnRunner) Start(ctx context.Context, req NativeRunRequest) (*NativeRunHandle, error) {
@@ -2141,7 +2156,7 @@ func (r *execNativeTurnRunner) Start(ctx context.Context, req NativeRunRequest) 
 			"message": err.Error(),
 		})
 	}
-	if r.launchPreparer != nil || sessionchat.NormalizeProvider(req.Provider) == "agy" {
+	if r.launchPreparer != nil || sessionchat.NormalizeProvider(req.Provider) == "agy" || r.claudeWorkspaceID != "" {
 		return r.startPreparedNativeProcess(ctx, req, built, useInteractivePTY)
 	}
 	binPath, err := providercli.ResolveBinary(req.Provider, built.CommandName)

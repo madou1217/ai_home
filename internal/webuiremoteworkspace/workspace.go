@@ -87,20 +87,29 @@ func EnsureShadowDir(aiHomeDir, workspaceID string) (string, error) {
 
 // WorkspaceIDFromProjectPath 将影子目录路径还原为工作区 ID；不是影子目录返回空串。
 func WorkspaceIDFromProjectPath(aiHomeDir, projectPath string) string {
+	id, _ := ParseShadowProject(aiHomeDir, projectPath)
+	return id
+}
+
+// ParseShadowProject distinguishes a local project from an invalid path inside
+// the reserved namespace. A malformed shadow must never enable local tools.
+func ParseShadowProject(aiHomeDir, projectPath string) (id string, reserved bool) {
 	base := strings.TrimSpace(aiHomeDir)
 	if base == "" {
-		return ""
+		return "", false
 	}
-	root := filepath.Clean(filepath.Join(base, "run", remoteWorkspacesDir)) + string(filepath.Separator)
-	cleanTarget := strings.TrimRight(filepath.Clean(strings.TrimSpace(projectPath)), `/\`)
-	if !strings.HasPrefix(cleanTarget, root) {
-		return ""
+	root := filepath.Join(base, "run", remoteWorkspacesDir)
+	prefix := root + string(filepath.Separator)
+	raw := strings.TrimSpace(projectPath)
+	target := filepath.Clean(raw)
+	if !strings.HasPrefix(target, prefix) {
+		return "", target == root || strings.HasPrefix(raw, prefix)
 	}
-	rest := strings.TrimRight(strings.TrimPrefix(cleanTarget, root), `/\`)
-	if !IsWorkspaceID(rest) {
-		return ""
+	id = strings.TrimPrefix(target, prefix)
+	if !WorkspaceIDPattern.MatchString(id) {
+		return "", true
 	}
-	return rest
+	return id, true
 }
 
 // LoadWorkspaces 读取 ssh_workspaces 并关联 ssh_connections 的展示信息。

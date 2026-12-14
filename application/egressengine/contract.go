@@ -42,20 +42,30 @@ type DNS struct {
 	Route   string   `json:"route,omitempty"` // proxy/direct
 }
 
+// VersionProbe 是同一进程插件上次测得的版本，不是可用性或选路缓存。
+// Fingerprint 为插件生成并核验的 SHA-256 十六进制摘要；宿主只在内存中原样传回，不持久化。
+type VersionProbe struct {
+	Fingerprint string `json:"fingerprint"`
+	Version     string `json:"version"`
+	CheckedAtMS int64  `json:"checkedAtMs"`
+}
+
 // ResolveRequest 让插件定位内核并统计当前节点可编译数量。
 type ResolveRequest struct {
-	AIHomeDir string `json:"aiHomeDir"`
-	Platform  string `json:"platform,omitempty"`
-	Nodes     []Node `json:"nodes"`
+	AIHomeDir     string        `json:"aiHomeDir"`
+	Platform      string        `json:"platform,omitempty"`
+	Nodes         []Node        `json:"nodes"`
+	PreviousProbe *VersionProbe `json:"previousProbe,omitempty"`
 }
 
 // ResolveResult 是插件对内核可用性的回答；宿主据此选择引擎。
 type ResolveResult struct {
-	Binary         string `json:"binary,omitempty"`
-	Version        string `json:"version,omitempty"`
-	UsableNodes    int    `json:"usableNodes"`
-	GlobalGroup    string `json:"globalGroup,omitempty"`
-	ConfigFileName string `json:"configFileName,omitempty"`
+	Probe          *VersionProbe `json:"probe,omitempty"`
+	Binary         string        `json:"binary,omitempty"`
+	Version        string        `json:"version,omitempty"`
+	UsableNodes    int           `json:"usableNodes"`
+	GlobalGroup    string        `json:"globalGroup,omitempty"`
+	ConfigFileName string        `json:"configFileName,omitempty"`
 }
 
 // CompileRequest 是主体交给内核插件的唯一输入。

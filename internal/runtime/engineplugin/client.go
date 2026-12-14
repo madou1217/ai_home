@@ -7,11 +7,13 @@ package engineplugin
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/madou1217/ai_home/application/egressengine"
@@ -31,6 +33,7 @@ type Client struct {
 	manifest   Manifest
 	descriptor egressengine.Descriptor
 	process    *pluginrpc.Process
+	probe      atomic.Pointer[egressengine.VersionProbe]
 }
 
 // Load 扫描插件目录并启动可用插件；单个插件失败只跳过，不影响其它插件。
@@ -161,14 +164,33 @@ func (client *Client) Descriptor() egressengine.Descriptor { return client.descr
 
 // Resolve 实现 egressengine.Engine。
 func (client *Client) Resolve(ctx context.Context, request egressengine.ResolveRequest) (egressengine.ResolveResult, error) {
+	// 不接受调用方传入的版本。只有该插件自己返回的探测事实能跨空闲退出复用。
+	request.PreviousProbe = client.probe.Load()
 	var result egressengine.ResolveResult
 	if err := client.process.Call(ctx, "resolve", request, &result); err != nil {
+		client.probe.Store(nil)
 		return egressengine.ResolveResult{}, err
 	}
 	if result.UsableNodes > 0 && strings.TrimSpace(result.Binary) == "" {
+		client.probe.Store(nil)
 		return egressengine.ResolveResult{}, errors.New("engine_plugin_binary_required")
 	}
+	client.probe.Store(verifiedProbe(result))
+	result.Probe = nil
 	return result, nil
+}
+
+// 只保留与本次实际返回版本一致的有界探测事实，文件身份仍由插件重新核验。
+func verifiedProbe(result egressengine.ResolveResult) *egressengine.VersionProbe {
+	p := result.Probe
+	if p == nil || result.Binary == "" || p.Version == "" || len(p.Version) > 64 || p.Version != result.Version ||
+		p.CheckedAtMS <= 0 || len(p.Fingerprint) != 64 {
+		return nil
+	}
+	if _, err := hex.DecodeString(p.Fingerprint); err != nil {
+		return nil
+	}
+	return p
 }
 
 // Compile 实现 egressengine.Engine。

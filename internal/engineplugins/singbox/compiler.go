@@ -44,20 +44,22 @@ func Descriptor() egressengine.Descriptor {
 
 // Resolve 定位 sing-box 并统计可编译节点。
 func Resolve(request egressengine.ResolveRequest) (egressengine.ResolveResult, error) {
-	kernel := proxykit.ResolvePoolKernel(engineID, request.AIHomeDir, request.Platform)
+	kernel := proxykit.ResolveKernelBinary(proxykit.SingBoxKernelSpec, nil, request.AIHomeDir, request.Platform)
 	if kernel == nil {
 		return egressengine.ResolveResult{}, errors.New("sing_box_binary_not_found")
 	}
+	version, probe := resolveVersion(kernel, request.PreviousProbe)
 	usable := 0
 	for _, node := range request.Nodes {
-		compiled, err := proxycompile.CompileSingBoxOutbound(toCompilerNode(node), "probe", kernel.Version, false)
+		compiled, err := proxycompile.CompileSingBoxOutbound(toCompilerNode(node), "probe", version, false)
 		if err == nil && !compiled.IsEndpoint {
 			usable++
 		}
 	}
 	return egressengine.ResolveResult{
 		Binary:         kernel.Path,
-		Version:        kernel.Version,
+		Version:        version,
+		Probe:          probe,
 		UsableNodes:    usable,
 		GlobalGroup:    globalGroup,
 		ConfigFileName: configFileName,

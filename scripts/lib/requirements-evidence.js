@@ -143,7 +143,7 @@ function auditSnapshot(snapshot, eventPages, options = {}) {
     }
     return result;
   });
-  return { results, selected };
+  return { results, selected, pages };
 }
 
 module.exports = { auditSnapshot };

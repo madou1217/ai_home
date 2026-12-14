@@ -9,7 +9,8 @@ const executionEvent = (kind) => /^(?:tool|step|turn|loop)\./.test(kind)
 // Index the entire export before filtering the report. Remember both sides
 // of a collision, without copying another card's identifiers into the output.
 function stageOwnership(requirements, pages) {
-  const owners = { id: new Map(), sessionId: new Map(), turnId: new Map(), nativeThreadId: new Map() };
+  const owners = { id: new Map(), sessionId: new Map(), turnId: new Map(), nativeThreadId: new Map(),
+    heldEventId: new Map(), heldRunId: new Map(), nativeTurnId: new Map() };
   const issues = new Map();
   function conflict({ card, field }) {
     if (!issues.has(card)) issues.set(card, new Set());
@@ -33,6 +34,9 @@ function stageOwnership(requirements, pages) {
       // Every attempt gets a new command and canonical turn, even on resume.
       claim('id', run.id, card, field + '.id', i);
       claim('turnId', run.turnId, card, field + '.turnId', i);
+      claim('heldEventId', run.unconfirmed?.eventId, card, field + '.unconfirmed.eventId', i);
+      claim('heldRunId', run.unconfirmed?.runId, card, field + '.unconfirmed.runId', i);
+      claim('nativeTurnId', run.recovery?.nativeTurnId, card, field + '.recovery.nativeTurnId', i);
       // Within a card, session succession is checked against the actual
       // claim/resume events. A native thread cannot move to a new session.
       claim('sessionId', run.sessionId, card, field + '.sessionId', card);
@@ -64,6 +68,7 @@ function stageOwnership(requirements, pages) {
       const field = `runs[${i}]`;
       reference('id', run?.parentRunId, card, field + '.parentRunId');
       reference('turnId', run?.boundaryTurnId, card, field + '.boundaryTurnId');
+      reference('nativeThreadId', run?.unconfirmed?.nativeThreadId, card, field + '.unconfirmed.nativeThreadId');
       if (Array.isArray(run?.controlReceipts)) {
         for (const [j, receipt] of run.controlReceipts.entries()) {
           reference('id', receipt?.resultRunId, card, `${field}.controlReceipts[${j}].resultRunId`);

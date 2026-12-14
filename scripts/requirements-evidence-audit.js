@@ -9,6 +9,7 @@ const { spawnSync } = require('node:child_process');
 const { parseArgs } = require('node:util');
 const { auditSnapshot } = require('./lib/requirements-evidence');
 const { verifyPublication } = require('./lib/requirements-publication');
+const { verifyRecoveryBoundary } = require('./lib/requirements-stage-controls');
 
 const HELP = [
   '用法: node scripts/requirements-evidence-audit.js --snapshot <JSON> --events <JSON>',
@@ -17,7 +18,7 @@ const HELP = [
   '事件输入: {"pages":[{"requirementId":"...","events":[...],"page":{...}}]}',
   '按需求保留 raw/all/all 倒序首页；续页放入 older（含请求的 before）；阶段工作流附完整 runs。',
   '跨卡归属核对使用全部已提供的阶段记录，--id 和 --workspace-prefix 只筛选报告。',
-  '--require-publication 要求源码发布回执。--verify-checkpoints 另行核对本地候选、源码分支与已记录回执。',
+  '--require-publication 要求源码发布回执。--verify-checkpoints 另行核对本地候选、失败交接快照、源码分支与已记录回执。',
   '退出码: 0=所选记录核对通过；1=证据缺口；2=输入或执行错误。',
 ].join('\n');
 
@@ -32,7 +33,7 @@ function readJSON(filename) {
   return { value, path: resolved, sha256: crypto.createHash('sha256').update(bytes).digest('hex') };
 }
 
-function verifyCheckpoint(item) {
+function workspaceGit(item) {
   if (!path.isAbsolute(item.workspacePath) || (item.workspaceKind && item.workspaceKind !== 'local')) {
     throw new Error('只能核对本机工作区');
   }
@@ -49,6 +50,10 @@ function verifyCheckpoint(item) {
   if (canonical(fs.realpathSync(git(['rev-parse', '--show-toplevel']))) !== canonical(root)) {
     throw new Error('工作区不是 Git 根目录');
   }
+  return git;
+}
+
+function verifyCheckpoint(item, git) {
   const candidate = item.reviewSnapshot;
   if (!candidate || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(candidate.commitSha || '')) {
     throw new Error('缺少有效候选提交');
@@ -59,7 +64,6 @@ function verifyCheckpoint(item) {
   }
   const diff = git(['diff-tree', '--no-ext-diff', '--root', '--no-commit-id', '--no-renames', '--name-status', '-r', '-z', candidate.commitSha]);
   if (diff !== candidate.files.map((file) => `${file.status}\0${file.path}\0`).join('')) throw new Error('文件清单不一致');
-  return git;
 }
 
 function main() {
@@ -73,7 +77,7 @@ function main() {
   const snapshotInput = readJSON(values.snapshot);
   const eventsInput = readJSON(values.events);
   const snapshot = snapshotInput.value.snapshot || snapshotInput.value;
-  const { selected, results } = auditSnapshot(snapshot, eventsInput.value.pages, {
+  const { selected, results, pages } = auditSnapshot(snapshot, eventsInput.value.pages, {
     ids: values.id, workspacePrefix: values['workspace-prefix'], requirePublication: values['require-publication'],
   });
   if (values['verify-checkpoints']) {
@@ -81,15 +85,28 @@ function main() {
       const item = selected[index];
       let git;
       try {
-        git = verifyCheckpoint(item);
+        git = workspaceGit(item);
+        verifyCheckpoint(item, git);
         result.checkpointObject = 'verified';
       } catch (_error) {
         result.checkpointObject = 'unavailable_or_mismatched';
         result.issues.push({ code: 'checkpoint_object_unverified', field: 'reviewSnapshot' });
       }
+      // A failed Do handoff is a separate object. It remains verifiable
+      // before a later revision has a candidate, but can never replace one.
+      const runs = pages.get(item.id)?.runs;
+      if (Array.isArray(runs)) runs.forEach((run, i) => {
+        if (!run?.recovery) return;
+        let verified = false;
+        try { verified = !!git && verifyRecoveryBoundary(run, git); }
+        catch (_error) { /* Missing workspace or object. */ }
+        if (!result.recoveryObjects) result.recoveryObjects = [];
+        result.recoveryObjects.push({ runIndex: i, verified });
+        if (!verified) result.issues.push({ code: 'recovery_object_unverified', field: `runs[${i}].boundarySha` });
+      });
       if (result.publication === 'recorded') {
         let verified = false;
-        try { verified = !!git && verifyPublication(item, git); }
+        try { verified = result.checkpointObject === 'verified' && verifyPublication(item, git); }
         catch (_error) { /* Missing or malformed local receipt. */ }
         result.publication = verified ? 'verified' : 'unavailable_or_mismatched';
         if (!verified) result.issues.push({ code: 'source_object_unverified', field: 'publication' });
@@ -109,6 +126,7 @@ function main() {
       '单次读取不能证明重复提交幂等性；repeatedSubmission 保持 not_observed。',
       '仅核对导出记录，事件游标不是签名；步骤长产出只核对事件中保留的预览。',
       '阶段按各自修订的配置核对，不证明历史任务使用当前调度账号。',
+      '失败交接核对导出回执，不重查原生进程或外部影响。交接快照不是验收候选。',
       '只比对导出的阶段、线程及卡片分配；未导出的会话不可见，不能证明运行时或 MCP 对话隔离。',
       '未启用 --verify-checkpoints 时，不证明 Git 对象存在。源码回执不代表合入主线、推送或上线。',
     ],

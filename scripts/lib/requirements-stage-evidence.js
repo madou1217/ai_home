@@ -1,7 +1,7 @@
 'use strict';
 
 const { isDeepStrictEqual } = require('node:util');
-const { createHash } = require('node:crypto');
+const { controlDigest, reconciledFailure } = require('./requirements-stage-controls');
 const { checkStageOwner, executionEvent } = require('./requirements-stage-ownership');
 
 const present = (text) => typeof text === 'string' && text.trim() !== '';
@@ -9,7 +9,7 @@ const objectId = (text) => typeof text === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f
 const stages = ['plan', 'do', 'review'];
 const starts = new Set(['stage.claimed', 'stage.resume', 'stage.retry-review']);
 const ends = new Set(['stage.completed', 'stage.paused', 'stage.failed', 'stage.blocked', 'stage.cancelled',
-  'loop.continue', 'loop.waiting']);
+  'stage.outcome_unknown', 'loop.continue', 'loop.waiting']);
 
 function identityMatches(run) {
   const { requested, resolved, observed } = run;
@@ -45,12 +45,6 @@ function reviewRetry(parent, run) {
     requestId: receipts[0].requestId }) === receipts[0].digest;
 }
 
-// Match Go's StageControlInput field order, omitempty and JSON escaping.
-function controlDigest(input) {
-  const body = JSON.stringify(input).replace(/[<>&\u2028\u2029]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
-  return createHash('sha256').update(body).digest('hex');
-}
-
 function resumeReceipt(parent, run) {
   if (!Array.isArray(parent.controlReceipts)) return false;
   const receipts = parent.controlReceipts.filter((r) => r?.action === 'resume');
@@ -72,6 +66,10 @@ function validHandoff(run, prior, start) {
   const sameRevision = parent?.revision === run.revision;
   const repeated = sameRevision && parent.stage === run.stage;
   if (run.attempt !== (repeated ? parent.attempt + 1 : 1)) return false;
+  // A fresh Plan on a sibling's updated tree increments the attempt but
+  // starts a new dispatch. Only resumptions, retries and loops advance it.
+  if (!Number.isSafeInteger(run.generation) || run.generation < 1
+    || run.generation !== (start === 'stage.claimed' ? 1 : parent?.generation + 1)) return false;
   if (!parent) return run.stage === 'plan' && start === 'stage.claimed';
   // Only a fresh read-only Plan after a sibling delivery can replace the
   // input tree. An ordinary replan uses the exact previous exit boundary.
@@ -97,9 +95,10 @@ function validHandoff(run, prior, start) {
 
 // The first stop closes the execution window. Cancelling an already stopped
 // run or pausing a deferred continuation changes status, not that boundary.
-function terminalMatches(run, terminals) {
+function terminalMatches(run, terminals, recovered) {
   const [end, ...controls] = terminals;
   if (!end || terminals.some((e) => e.actor !== 'runtime' || e.turnId !== run.turnId)) return false;
+  if (end.kind === 'stage.outcome_unknown') return !controls.length && (recovered || run.status === 'outcome_unknown');
   let status = end.kind.slice('stage.'.length);
   if (end.kind === 'loop.continue' || end.kind === 'loop.waiting') {
     if (run.stage !== 'do') return false;
@@ -114,7 +113,7 @@ function terminalMatches(run, terminals) {
   return !controls.length && status === run.status;
 }
 
-function stageWindow(run, entries, prior, field, check) {
+function stageWindow(run, entries, prior, field, check, change) {
   const claims = entries.filter((e) => starts.has(e.kind));
   const terminals = entries.filter((e) => ends.has(e.kind));
   // Immediate automatic continuation atomically records the parent's loop
@@ -126,15 +125,21 @@ function stageWindow(run, entries, prior, field, check) {
   check(validHandoff(run, prior, start?.kind), 'stage_handoff_invalid', field);
   checkStageOwner(run, start, end, entries, field, check);
   const active = run.status === 'queued' || run.status === 'running';
+  const held = terminals.some((e) => e.kind === 'stage.outcome_unknown');
+  const recovered = held && terminals.length === 1 && identityMatches(run) && permissionsMatch(run)
+    && reconciledFailure(run, entries, end, change);
+  if (held || run.unconfirmed || run.recovery || run.status === 'outcome_unknown') {
+    check(recovered, run.status === 'outcome_unknown' ? 'stage_outcome_unconfirmed' : 'stage_recovery_invalid', field);
+  }
   check((auto || (claims.length === 1 && start === entries[0])) && start?.actor === 'runtime'
-    && (active ? !terminals.length : terminalMatches(run, terminals) && start.sequence < end.sequence)
+    && (active ? !terminals.length : terminalMatches(run, terminals, recovered) && start.sequence < end.sequence)
     && (!prior || prior.last?.sequence < entries[0]?.sequence)
     && entries.every((e) => e.stage === run.stage && e.revision === run.revision),
   'stage_events_incomplete', field);
   const turns = entries.filter((e) => e.kind === 'turn.started');
   const turn = turns[0];
   if (run.stage === 'plan') check(!run.boundarySha && !run.boundaryParent, 'stage_plan_boundary_invalid', field);
-  if (run.stage === 'do' && run.turnId && !active) {
+  if (run.stage === 'do' && run.turnId && !active && run.status !== 'outcome_unknown') {
     check(turns.length === 1 && turn.actor === 'runtime' && turn.turnId === run.turnId
       && start?.sequence < turn.sequence && turn.sequence < end?.sequence, 'stage_turn_missing', field);
     check(objectId(run.boundarySha) && run.boundaryTurnId === run.turnId
@@ -164,6 +169,9 @@ function auditStages(item, runs, events, evidence, check) {
   }
   const windows = new Map();
   const current = new Map();
+  const changes = new Map((item.interventions || []).map((c) => [c.toRevision, c]));
+  const specs = new Map();
+  const frozen = new Set();
   let prior;
   for (const [i, run] of runs.entries()) {
     const field = `runs[${i}]`;
@@ -172,8 +180,16 @@ function auditStages(item, runs, events, evidence, check) {
       check(false, 'stage_run_invalid', field);
       return;
     }
-    prior = stageWindow(run, entries.get(run.id) || [], prior, field, check);
+    prior = stageWindow(run, entries.get(run.id) || [], prior, field, check, changes.get(run.revision + 1));
     windows.set(run.id, prior);
+    // Unlike ordinary replans, a recovery cannot change workflow. Compare
+    // each stage with its own prior spec, not the Do account with Plan's.
+    if (run.recovery) frozen.add(run.revision + 1);
+    const previous = specs.get(`${run.revision - 1}:${run.stage}`);
+    if (frozen.has(run.revision) && previous) {
+      check(isDeepStrictEqual(run.requested, previous.requested), 'stage_recovery_config_mismatch', field);
+    }
+    specs.set(`${run.revision}:${run.stage}`, run);
     if (prior.active) check(run.id === item.activeStageRunId && run === runs.at(-1), 'stage_still_active', field);
     if (run.revision === item.executionRevision) {
       check(isDeepStrictEqual(run.requested, item.workflow[run.stage]), 'stage_request_mismatch', field);

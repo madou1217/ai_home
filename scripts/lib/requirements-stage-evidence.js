@@ -202,11 +202,11 @@ function auditStages(item, runs, events, evidence, check) {
   check([...entries.keys()].every((id) => windows.has(id)), 'stage_runs_incomplete', 'runs');
   auditReplans(item, [...windows.values()], entries, evidence.changes, check);
   const { snapshot, approval, loop, steps } = evidence;
-  for (const e of steps) {
+  for (const [e, { field, completedAt }] of steps) {
     const w = windows.get(e.stageRunId);
-    const field = `steps[${e.stepIndex}]`;
     check(w?.run.stage === 'do' && w.run.revision === e.revision && w.run.turnId === e.turnId
-      && w.turn?.sequence < e.sequence && e.sequence < w.end?.sequence, 'stage_step_origin_missing', field);
+      && w.turn?.sequence < e.sequence && e.sequence < w.end?.sequence
+      && (e.kind !== 'step.completed' || w.turn.at <= completedAt), 'stage_step_origin_missing', field);
     // Historical contributors may be paused and may legitimately have used
     // another account. Compare them to their own dispatch, not today's spec.
     if (w) {

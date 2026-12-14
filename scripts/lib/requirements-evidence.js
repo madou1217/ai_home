@@ -114,7 +114,8 @@ function auditRequirement(item, eventPage, options) {
   requireEvidence(!loop || item.mode === 'loop', 'loop_mode_mismatch', 'mode');
   if (item.mode === 'loop') requireEvidence(loop?.sequence < snapshot?.sequence, 'loop_receipt_missing', 'events');
   const end = loop?.sequence ?? snapshot?.sequence;
-  const steps = validChanges && end && Array.isArray(item.steps) ? auditStepEvents(item, events, end, requireEvidence) : [];
+  const steps = validChanges && (end || item.workflow) && Array.isArray(item.steps)
+    ? auditStepEvents(item, events, end, requireEvidence) : [];
   if (item.workflow) {
     auditStages(item, eventPage?.runs, events, { snapshot, approval, loop, steps, changes: validChanges ? changes : [] }, requireEvidence);
   } else requireEvidence(!eventPage?.runs?.length && !item.activeStageRunId && !events.some((e) => e.stageRunId || e.kind.startsWith('stage.')),

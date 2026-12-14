@@ -112,13 +112,49 @@ function traceStep(item, index, history, changes, transitions, end) {
   return i === history.length && matchesOutput(output, step.outputSummary);
 }
 
+// A prefix can be kept at one handoff and replaced at the next. Check it
+// when it crosses the boundary, before a later completion erases its origin.
+function retainPrefix(steps, change, event, retained, check) {
+  const target = change?.targetStepIndex;
+  if (!Number.isSafeInteger(target) || target < 0 || target >= steps.length) return;
+  for (let index = 0; index < target; index++) {
+    const history = steps[index];
+    const saved = change.previousSteps?.[index];
+    const field = `interventions[${event.revision - 1}].previousSteps[${index}]`;
+    const first = history[0];
+    const previous = retained.get(first);
+    const completedAt = saved?.completedAt;
+    let valid = first?.kind === 'step.completed' && saved?.status === 'done'
+      && Number.isSafeInteger(completedAt) && completedAt > 0 && completedAt <= change.createdAt
+      && (!previous || previous.completedAt === completedAt);
+    // A retained history only grows by done-progress events. Do not replay
+    // earlier contributions once for every subsequent partial replan.
+    let output = previous?.output;
+    for (let i = previous?.through || 0; i < history.length; i++) {
+      const e = history[i];
+      valid &&= e.actor === 'worker' && e.stepStatus === 'done' && e.at >= completedAt && e.at <= change.createdAt
+        && e.revision === event.revision && typeof e.message === 'string' && e.message.startsWith(`步骤 ${index + 1} · `);
+      if (typeof e.message === 'string' && e.message.includes('\n产出：')) output = e;
+      retained.set(e, { field, completedAt });
+    }
+    check(valid && output && matchesOutput(output, saved.outputSummary), 'stage_replan_prefix_mismatch', field);
+    if (first) Object.assign(retained.get(first), { output, through: history.length });
+  }
+  // A reset suffix cannot be reused, even if the step IDs stay the same.
+  for (let i = target; i < steps.length; i++) steps[i] = [];
+}
+
 function auditStepEvents(item, events, end, check) {
   const steps = item.steps.map(() => []);
   const changes = new Map((item.interventions || []).map((c) => [c.toRevision, c]));
   const transitions = new Map();
+  const retained = new Map();
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i];
-    if (e.kind === 'stage.replan' && item.workflow && e.actor === 'runtime') transitions.set(e.revision + 1, e);
+    if (e.kind === 'stage.replan' && item.workflow && e.actor === 'runtime') {
+      transitions.set(e.revision + 1, e);
+      retainPrefix(steps, changes.get(e.revision + 1), e, retained, check);
+    }
     if (!item.workflow && e.actor === 'user' && ['correction.requested', 'guidance.added'].includes(e.kind)
       && e.stepIndex === changes.get(e.revision)?.targetStepIndex) transitions.set(e.revision, e);
     // Non-staged automatic continuation increments the revision before
@@ -131,13 +167,19 @@ function auditStepEvents(item, events, end, check) {
       check(false, 'step_index_invalid', 'events');
       continue;
     }
-    if (e.kind === 'step.completed') steps[e.stepIndex] = [];
+    if (e.kind === 'step.completed') {
+      // saveReplan resets the suffix explicitly. A retained done step can
+      // only receive step.progress until it too is reset.
+      if (item.workflow) check(!steps[e.stepIndex].length, 'step_event_mismatch', `steps[${e.stepIndex}]`);
+      steps[e.stepIndex] = [];
+    }
     steps[e.stepIndex].push(e);
   }
-  steps.forEach((history, index) => {
+  if (end) steps.forEach((history, index) => {
     check(traceStep(item, index, history, changes, transitions, end), 'step_event_mismatch', `steps[${index}]`);
+    for (const e of history) retained.set(e, { field: `steps[${index}]`, completedAt: item.steps[index]?.completedAt });
   });
-  return steps.flat();
+  return retained;
 }
 
 module.exports = { readTimeline, loopReceipt, auditStepEvents };

@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -176,16 +175,22 @@ func IsUsableNode(node ProxyNode) bool {
 	return (IsRoutableServer(node.Server) || node.managedVerified) && NormalizePort(node.Port) > 0
 }
 
-func dedupeByExit(nodes []ProxyNode) []ProxyNode {
-	ordered := append([]ProxyNode(nil), nodes...)
-	sort.SliceStable(ordered, func(i, j int) bool {
-		infoI := IsInformationalNode(ordered[i].Name)
-		infoJ := IsInformationalNode(ordered[j].Name)
-		return !infoI && infoJ
-	})
-	seen := make(map[string]struct{}, len(ordered))
-	result := make([]ProxyNode, 0, len(ordered))
-	for _, node := range ordered {
+// ReadProxyPoolNodes 返回启用订阅下可出网、去重后的可用节点列表。
+func ReadProxyPoolNodes(aiHomeDir string) ([]ProxyNode, error) {
+	data, err := ReadProxyPoolData(aiHomeDir)
+	if err != nil {
+		return nil, err
+	}
+	// 先剔除信息行，剩余节点按原顺序保留每个出口的首项即可。
+	seen := make(map[string]struct{}, len(data.Nodes))
+	usable := make([]ProxyNode, 0, len(data.Nodes))
+	for _, node := range data.Nodes {
+		if data.DisabledSubs[node.SubscriptionID] {
+			continue
+		}
+		if !IsUsableNode(node) || IsInformationalNode(node.Name) {
+			continue
+		}
 		key := fmt.Sprintf("%s|%s|%d|%s",
 			NormalizeProtocol(node.Protocol),
 			strings.ToLower(strings.TrimSpace(node.Server)),
@@ -196,28 +201,8 @@ func dedupeByExit(nodes []ProxyNode) []ProxyNode {
 			continue
 		}
 		seen[key] = struct{}{}
-		result = append(result, node)
+		usable = append(usable, node)
 	}
-	return result
-}
-
-// ReadProxyPoolNodes 返回启用订阅下可出网、去重后的可用节点列表。
-func ReadProxyPoolNodes(aiHomeDir string) ([]ProxyNode, error) {
-	data, err := ReadProxyPoolData(aiHomeDir)
-	if err != nil {
-		return nil, err
-	}
-	filtered := make([]ProxyNode, 0, len(data.Nodes))
-	for _, node := range data.Nodes {
-		if data.DisabledSubs[node.SubscriptionID] {
-			continue
-		}
-		if !IsUsableNode(node) || IsInformationalNode(node.Name) {
-			continue
-		}
-		filtered = append(filtered, node)
-	}
-	usable := dedupeByExit(filtered)
 	if len(usable) == 0 {
 		return nil, errors.New("egress_pool_no_nodes")
 	}

@@ -84,7 +84,15 @@ func NewLeaseManager(ssh *Supervisor, home string, pool *egress.Manager) *LeaseM
 	}
 	return manager
 }
+
 func (m *LeaseManager) Candidates() []Candidate {
+	candidates, _ := m.candidateSnapshot()
+	return candidates
+}
+
+// candidateSnapshot 让一次选路的候选与拨号参数来自同一次读池。含凭据的节点
+// 仅供当前尝试使用，不挂在公开候选或管理器上。
+func (m *LeaseManager) candidateSnapshot() ([]Candidate, []egress.ProxyNode) {
 	result := []Candidate{}
 	if m.ssh != nil {
 		result = m.ssh.Candidates()
@@ -96,11 +104,12 @@ func (m *LeaseManager) Candidates() []Candidate {
 			identities[item.ID] = identity
 		}
 	}
+	hasEngine := proxypoollease.Available(m.engineProvider())
 	for _, node := range nodes {
 		if node.Raw["managedBy"] == "sshproxy" {
 			continue
 		}
-		available := node.Protocol == "http" || node.Protocol == "https" || node.Protocol == "socks5" || node.Protocol == "socks5h" || proxypoollease.Available(m.engineProvider())
+		available := node.Protocol == "http" || node.Protocol == "https" || node.Protocol == "socks5" || node.Protocol == "socks5h" || hasEngine
 		item := Candidate{ID: node.ID, Name: node.Name, Source: "pool", Available: available}
 		if !available {
 			item.Error = "此协议需要已安装的代理内核"
@@ -121,7 +130,7 @@ func (m *LeaseManager) Candidates() []Candidate {
 		result = append(result, Candidate{ID: "pool", Name: "当前代理池", Source: "pool", Available: true})
 	}
 	m.sortByPreference(result, identities)
-	return result
+	return result, nodes
 }
 
 // enrichCandidateGeo 把「解析出的真实出口位置」优先于「节点声明国家」写入候选。
@@ -181,6 +190,8 @@ func (m *LeaseManager) sortByPreference(result []Candidate, identities map[strin
 		return
 	}
 	at := time.Now().UnixMilli()
+	// 同一轮排序的每个出口只查一次账本；比较函数不能随并发探测改变结果。
+	scores := make(map[string]int, len(identities))
 	score := func(item Candidate) int {
 		if !item.Available {
 			return -1 // 不可用恒排在可用之后
@@ -192,7 +203,12 @@ func (m *LeaseManager) sortByPreference(result []Candidate, identities map[strin
 			// 当成刚失败过，直接沉到末尾。
 			return egress.ScoreNeverProbed
 		}
-		return m.pool.NodePreferenceScoreByIdentity(identity, at)
+		if value, ok := scores[identity]; ok {
+			return value
+		}
+		value := m.pool.NodePreferenceScoreByIdentity(identity, at)
+		scores[identity] = value
+		return value
 	}
 	sort.SliceStable(result, func(i, j int) bool {
 		left, right := score(result[i]), score(result[j])
@@ -288,29 +304,40 @@ func (m *LeaseManager) recordOutcome(name string, ok bool, reason string) {
 	}
 	m.pool.RecordEgressOutcome(name, ok, reason)
 }
+
 func (m *LeaseManager) dialer(ctx context.Context, selector string) (managedproxy.Dialer, string, string, uint64, func(), error) {
-	// auto 的含义是「给我一个能用的出口」，不是「只试排第一的那个」。
-	// 排在首位的候选可能只是「可用」标记为真、实际内核/SSH 通道启动失败
-	// （实测 AWS 出口未就绪时 auto 直接 409，而池里有 100+ 个可用出口）。
-	// 因此按同一份候选顺序逐个尝试，首个真正建立成功的才返回。
-	if selector == "" || selector == "auto" {
-		var lastErr error
-		for _, candidate := range m.Candidates() {
-			if !candidate.Available || candidate.ID == "" {
-				continue
-			}
-			dial, name, selected, generation, cleanup, retryErr := m.dialer(ctx, candidate.ID)
-			if retryErr == nil {
-				return dial, name, selected, generation, cleanup, nil
-			}
-			lastErr = retryErr
+	candidates, nodes := m.candidateSnapshot()
+	if selector != "" && selector != "auto" {
+		return m.dialCandidate(ctx, selector, candidates, nodes)
+	}
+
+	// auto 按初始优先级尝试。前一个内核启动可能耗时，重试前重新确认
+	// 下一个候选仍可用，不沿用等待期间可能已撤销的配置。
+	order := candidates
+	var lastErr error
+	for _, candidate := range order {
+		if !candidate.Available || candidate.ID == "" || candidate.ID == "auto" {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, "", "", 0, func() {}, err
 		}
 		if lastErr != nil {
-			return nil, "", "", 0, func() {}, fmt.Errorf("没有成功建立的可用出口（最后一次失败：%w）", lastErr)
+			candidates, nodes = m.candidateSnapshot()
 		}
-		return nil, "", "", 0, func() {}, fmt.Errorf("代理池中没有可用出口；请在 SSH 主机中启用作为代理并等待连接")
+		dial, name, selected, generation, cleanup, err := m.dialCandidate(ctx, candidate.ID, candidates, nodes)
+		if err == nil {
+			return dial, name, selected, generation, cleanup, nil
+		}
+		lastErr = err
 	}
-	candidates := m.Candidates()
+	if lastErr != nil {
+		return nil, "", "", 0, func() {}, fmt.Errorf("没有成功建立的可用出口（最后一次失败：%w）", lastErr)
+	}
+	return nil, "", "", 0, func() {}, fmt.Errorf("代理池中没有可用出口；请在 SSH 主机中启用作为代理并等待连接")
+}
+
+func (m *LeaseManager) dialCandidate(ctx context.Context, selector string, candidates []Candidate, nodes []egress.ProxyNode) (managedproxy.Dialer, string, string, uint64, func(), error) {
 	var item *Candidate
 	for i := range candidates {
 		if candidates[i].ID == selector {
@@ -338,7 +365,6 @@ func (m *LeaseManager) dialer(ctx context.Context, selector string) (managedprox
 		}
 		proxy, _ = url.Parse(state.ProxyURL)
 	} else {
-		nodes, _ := egress.ReadProxyPoolNodes(m.home)
 		for _, node := range nodes {
 			if node.ID == selector {
 				if node.Protocol != "http" && node.Protocol != "https" && node.Protocol != "socks5" && node.Protocol != "socks5h" {
@@ -369,6 +395,7 @@ func (m *LeaseManager) dialer(ctx context.Context, selector string) (managedprox
 		return managedproxy.ProxyDial(ctx, proxy, address)
 	}, item.Name, selector, 0, func() {}, nil
 }
+
 func (m *LeaseManager) Acquire(ctx context.Context, selector string) (LeaseView, error) {
 	m.mu.Lock()
 	if m.closed || len(m.leases)+len(m.pending) >= 64 {

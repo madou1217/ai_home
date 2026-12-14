@@ -36,14 +36,14 @@ const pluginUsage = `Usage: aih plugin <command> [options]
   trusted                          列出本机信任的发布公钥
   install <file.aih-plugin|dir|https://...> [--require-signed] [--server-download] [--signing-key <pem> --key-id <id>] [--trust-key <pem|url>] [--expect-fingerprint <hex>]
                                    安装插件包；目录会先自动打包；远程 server 看不到本地文件时自动上传；--server-download 跳过 CLI 下载、只让服务端抓 URL
-  list                             已安装插件、实例与运行状态
+  list                             已安装插件、实例与能力投影
   enable <pluginId> [--instance <id>] [--version <v>] [--config-json <json>|@file|-] [--accept-permissions]
   disable <instanceId> [--remove]  停用实例（--remove 同时删除实例配置）
   uninstall <pluginId> [--version <v>]
   call <contributionId> [--value-json <json>|@file|-] [--timeout <秒>|--timeout-ms <毫秒>]
                                    调试调用一个贡献项（@file/stdin 避免 shell 吞引号；
                                    默认等待 120 秒，安装等长动作可加 --timeout 900）
-  doctor                           检查制品、签名、权限、审计与运行时
+  doctor                           检查制品、签名、权限、审计与插件运行时，查看宿主 PID
 
   通用选项：--json  以 JSON 输出；--expected-revision <n>  并发保护`
 
@@ -1072,14 +1072,7 @@ func printPluginJSON(output io.Writer, value map[string]any) error {
 }
 
 func renderPluginList(result map[string]any) string {
-	runtimeState := nestedString(result, "runtime", "state")
-	if runtimeState == "" {
-		runtimeState = "unknown"
-	}
-	lines := []string{fmt.Sprintf("revision %v · 运行时 %s · 代次 %v",
-		numberText(result["revision"]),
-		runtimeState,
-		numberText(nestedValue(result, "runtime", "activeGeneration")))}
+	lines := []string{pluginInventorySummary(result)}
 	installed, _ := result["installed"].([]any)
 	for _, item := range installed {
 		entry, _ := item.(map[string]any)
@@ -1128,6 +1121,9 @@ func renderPluginDoctor(result map[string]any) string {
 				stringValue(entry["code"]), firstString(entry, "pluginId", "instanceId"), stringValue(entry["detail"])))
 		}
 	}
+	if summary := pluginHostSummary(result); summary != "" {
+		lines = append(lines, summary)
+	}
 	if warnings, _ := result["warnings"].([]any); len(warnings) > 0 {
 		lines = append(lines, "警告：")
 		for _, item := range warnings {
@@ -1148,22 +1144,6 @@ func renderPluginDoctor(result map[string]any) string {
 		}
 	}
 	return strings.Join(lines, "\n")
-}
-
-func nestedValue(root map[string]any, path ...string) any {
-	var current any = root
-	for _, key := range path {
-		object, ok := current.(map[string]any)
-		if !ok {
-			return nil
-		}
-		current = object[key]
-	}
-	return current
-}
-
-func nestedString(root map[string]any, path ...string) string {
-	return stringValue(nestedValue(root, path...))
 }
 
 func stringValue(value any) string {

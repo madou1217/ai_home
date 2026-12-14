@@ -26,6 +26,9 @@ ss -lntp 'sport = :9527'
 
 进程树中的 `node` 可能是共享的 JavaScript 插件宿主、插件启动器或 MCP 工具。插件宿主通过本机 IPC 与 Go 通信。这些进程不能用来推算看台的「运行中」数量；看台按仍存活的受管启动实例计数。
 
+- `aih plugin list` 显示插件配置和能力投影。「已投影」表示实例在当前代次提供能力，「排空中」表示只在旧代次提供能力。两者都不是进程数。
+- `aih plugin doctor` 显示插件运行时状态和目标实例数。如有宿主 PID，它可能指向共享的 JS 宿主，也可能是某个独立插件进程。网关 PID 仍以 `aih server status` 为准。
+
 使用管理密钥调用 `GET /v1/management/status`，核对 `backend` 是否为 `go-core`。查看响应耗时请用 `GET /v1/management/metrics`，旧版 `/v0/management/metrics` 不提供 `route_latency` 明细。
 
 `route_latency` 按请求方法和路由模板统计当前进程启动以来的非流式响应。`response_budget_ms` 为 300，`over_budget` 是超标次数，`max_ms` 是最长耗时。`accepted` 统计 202 响应，不代表业务已完成。流式响应另计入 `streams`。浏览器到远程设备的往返耗时需在浏览器里另测。

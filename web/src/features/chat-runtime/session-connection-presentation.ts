@@ -34,6 +34,10 @@ const DEFAULT_FAILURE_PRESENTATION: RuntimeFailurePresentation = {
 };
 
 const FAILURE_PRESENTATION_BY_CODE: Readonly<Record<string, RuntimeFailurePresentation>> = {
+  chat_session_identity_mismatch: {
+    title: '会话与当前工作区或账号不匹配',
+    description: '请从会话所属项目重新打开，或在当前工作区新建会话。',
+  },
   chat_session_account_required: {
     title: 'AIH Server 需要刷新',
     description: '服务端仍在使用旧版会话协议，请重启 AIH Server 后重试。',

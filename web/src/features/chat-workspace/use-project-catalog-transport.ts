@@ -31,6 +31,7 @@ interface ProjectCatalogTransportOptions {
 
 export interface ProjectCatalogTransport {
   readonly loadProjects: (selection?: PersistedChatSelection) => Promise<void>;
+  readonly cancelPendingSelection: () => void;
   readonly pauseProjectWatch: () => void;
   readonly resumeProjectWatch: () => void;
 }
@@ -56,9 +57,20 @@ export function useProjectCatalogTransport({
     window.clearTimeout(refreshFallbackTimerRef.current);
     refreshFallbackTimerRef.current = null;
   }, []);
-  const loadProjectsFromHttp = useCallback(async (
-    selection: PersistedChatSelection = {},
-  ): Promise<void> => {
+  // HTTP 兜底和 watch 共用一次性选择。只在收到快照时读取，不能重放请求发起时的旧会话。
+  const cancelPendingSelection = useCallback(() => {
+    pendingSelectionRef.current = {};
+  }, []);
+  const applyFreshSnapshot = useCallback((projects: AggregatedProject[]) => {
+    const selection = pendingSelectionRef.current;
+    const applied = applyProjectSnapshot(projects, selection);
+    // 新登记的远程目录可能晚于第一份快照；只在项目出现或用户另选时消费。
+    if (selection.sessionId || !selection.projectPath
+      || applied.some((project) => project.path === selection.projectPath)) {
+      cancelPendingSelection();
+    }
+  }, [applyProjectSnapshot, cancelPendingSelection]);
+  const loadProjectsFromHttp = useCallback(async (): Promise<void> => {
     const requestId = ++httpRequestRef.current;
     const snapshotReceivedAt = snapshotReceivedAtRef.current;
     setLoadingProjects(true);
@@ -68,7 +80,7 @@ export function useProjectCatalogTransport({
         || snapshotReceivedAt !== snapshotReceivedAtRef.current) return;
       snapshotReceivedAtRef.current = Date.now();
       clearLoadFailureMessage(message, CHAT_PROJECT_LIST_LOAD_MESSAGE_KEY);
-      applyProjectSnapshot(projects, selection);
+      applyFreshSnapshot(projects);
     } catch (_error) {
       if (requestId === httpRequestRef.current
         && snapshotReceivedAt === snapshotReceivedAtRef.current) {
@@ -80,11 +92,11 @@ export function useProjectCatalogTransport({
         clearRefreshFallbackTimer();
       }
     }
-  }, [applyProjectSnapshot, clearRefreshFallbackTimer, setLoadingProjects]);
+  }, [applyFreshSnapshot, clearRefreshFallbackTimer, setLoadingProjects]);
   const loadProjects = useCallback(async (
     selection: PersistedChatSelection = {},
   ): Promise<void> => {
-    pendingSelectionRef.current = selection;
+    if (selection.sessionId || selection.projectPath) pendingSelectionRef.current = selection;
     clearRefreshFallbackTimer();
     if (watchRef.current && snapshotReceivedAtRef.current > 0) {
       const previousSnapshotAt = snapshotReceivedAtRef.current;
@@ -93,13 +105,13 @@ export function useProjectCatalogTransport({
         await sessionsAPI.requestProjectsSnapshot();
         refreshFallbackTimerRef.current = window.setTimeout(() => {
           if (snapshotReceivedAtRef.current <= previousSnapshotAt) {
-            void loadProjectsFromHttp(selection);
+            void loadProjectsFromHttp();
           }
         }, 2000);
         return;
       } catch (_error) {}
     }
-    await loadProjectsFromHttp(selection);
+    await loadProjectsFromHttp();
   }, [clearRefreshFallbackTimer, loadProjectsFromHttp, setLoadingProjects]);
   loadProjectsRef.current = loadProjects;
 
@@ -123,9 +135,7 @@ export function useProjectCatalogTransport({
         clearLoadFailureMessage(message, CHAT_PROJECT_LIST_LOAD_MESSAGE_KEY);
         setLoadingProjects(false);
         clearRefreshFallbackTimer();
-        const selection = pendingSelectionRef.current;
-        pendingSelectionRef.current = {};
-        applyProjectSnapshot(projects, selection);
+        applyFreshSnapshot(projects);
       },
       onRuntime: (runningSessionKeys) => {
         if (activeRef.current && watchRef.current === watch) {
@@ -158,7 +168,7 @@ export function useProjectCatalogTransport({
     watchRef.current = watch;
   }, [
     activeRef,
-    applyProjectSnapshot,
+    applyFreshSnapshot,
     clearRefreshFallbackTimer,
     pauseProjectWatch,
     setLoadingProjects,
@@ -179,7 +189,7 @@ export function useProjectCatalogTransport({
     resumeProjectWatch();
     refreshFallbackTimerRef.current = window.setTimeout(() => {
       if (snapshotReceivedAtRef.current === 0) {
-        void loadProjectsFromHttp(initialSelection);
+        void loadProjectsFromHttp();
       }
     }, cachedProjects.length > 0 ? 800 : 2500);
     return () => {
@@ -197,5 +207,5 @@ export function useProjectCatalogTransport({
     setLoadingProjects,
   ]);
 
-  return { loadProjects, pauseProjectWatch, resumeProjectWatch };
+  return { loadProjects, cancelPendingSelection, pauseProjectWatch, resumeProjectWatch };
 }

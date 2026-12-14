@@ -85,6 +85,7 @@ export function findProjectBySessionId(
 ): { project: AggregatedProject; session: Session } | null {
   if (!selection.sessionId) return null;
   for (const project of projects) {
+    if (selection.projectPath && project.path !== selection.projectPath) continue;
     const session = project.sessions.find((candidate) => matchesSelection(candidate, selection));
     if (session) return { project, session };
   }

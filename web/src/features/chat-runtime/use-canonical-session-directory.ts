@@ -38,6 +38,8 @@ const browserApi = createBrowserChatRuntimeApiClient();
 export interface CanonicalSessionDirectory {
   readonly projects: AggregatedProject[];
   readonly ready: boolean;
+  /** 仅精确查询确认没有绑定后，原生历史才能用默认账号发起领养。 */
+  readonly bindingLookup: 'pending' | 'bound' | 'unbound' | 'failed';
   readonly status: 'loading' | 'ready' | 'failed';
   /** true 表示列表展示的是上一份成功数据（key 变化/刷新期间保留）。 */
   readonly stale: boolean;
@@ -116,12 +118,14 @@ export function useCanonicalSessionDirectory(
     undefined,
     authRevision,
   );
+  // key 在查询成功时才写入。切换会话首帧仍可能持有上一次的 ready，不能把它当成新身份。
+  const focusLoaded = focused.status === 'ready' && focused.key === focusKey;
   const directory = useMemo(() => {
-    if (focusQuery && focused.status === 'ready') {
+    if (focusQuery && focusLoaded) {
       return overlayCanonicalSessionDirectoryFocus(base.result, focused.result, focusQuery);
     }
     return combineCanonicalSessionDirectoryResults([base.result]);
-  }, [base.result, focusQuery, focused.result, focused.status]);
+  }, [base.result, focusLoaded, focusQuery, focused.result]);
   const status = focusQuery ? focused.status : base.status;
   const stale = focusQuery ? focused.stale : base.stale;
   const offlineCached = focusQuery ? focused.offlineCached : base.offlineCached;
@@ -134,7 +138,10 @@ export function useCanonicalSessionDirectory(
       () => mergeCanonicalSessionDirectory(projects, directory.sessions),
       [directory.sessions, projects],
     ),
-    ready: status === 'ready',
+    ready: status === 'ready' && (!focusQuery || focusLoaded),
+    bindingLookup: !focusQuery ? 'unbound'
+      : focusLoaded ? (focused.result.sessions.length ? 'bound' : 'unbound')
+      : focused.status === 'failed' ? 'failed' : 'pending',
     status,
     stale,
     offlineCached,
@@ -210,6 +217,7 @@ function useDirectoryRequest(
   useEffect(() => { void refresh(); }, [refresh]);
 
   return {
+    key: state.key,
     result: state.result,
     status: state.status,
     stale: state.stale,

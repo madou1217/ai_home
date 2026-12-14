@@ -188,13 +188,25 @@ export function useChatPageState(
     setSelectedSession: projectCatalog.setSelectedSession,
     setExpandedProjects: projectCatalog.setExpandedProjects,
   });
+  // chat 模式会话(无 projectPath)不在 canonical/project 目录里,需单独从 chat-sessions 恢复
+  const cancelChatRestore = useChatSessionRestore({
+    initialSelection: initialSelectionRef.current,
+    selectedSession: projectCatalog.selectedSession,
+    setSelectedSession: projectCatalog.setSelectedSession,
+  });
+  const cancelSelectionRestore = useCallback(() => {
+    initialSelectionRef.current = {};
+    cancelCanonicalRestore();
+    cancelChatRestore();
+    projectCatalog.cancelPendingSelection();
+  }, [cancelCanonicalRestore, cancelChatRestore, projectCatalog.cancelPendingSelection]);
   const dialogs = useProjectDialogs({
     mobile,
     loadProjects: projectCatalog.loadProjects,
     setExpandedProjects: projectCatalog.setExpandedProjects,
     setSelectedSession: projectCatalog.setSelectedSession,
     setMobileShowChat,
-    onSelectionMutation: cancelCanonicalRestore,
+    onSelectionMutation: cancelSelectionRestore,
   });
   const approvalMode = useSessionApprovalMode(projectCatalog.selectedSession);
   const refreshSessionDirectory = useCallback(async (
@@ -205,31 +217,31 @@ export function useChatPageState(
       canonicalDirectory.refresh(),
     ]);
   }, [canonicalDirectory.refresh, projectCatalog.loadProjects]);
-  const refreshProjectList = useCallback((): void => {
-    void refreshSessionDirectory();
-  }, [refreshSessionDirectory]);
-  // 远程工作区「在 Work 中打开」：它在项目目录里以影子目录为路径，按该路径刷新并选中。
+  // 运行时已通过 onSessionChange 更新选择；后台刷新不能再选回刚离开的会话。
+  const refreshProjectList = useCallback(() => refreshSessionDirectory(), [refreshSessionDirectory]);
+  const handleSelectProject = useCallback((project: AggregatedProject): void => {
+    cancelSelectionRestore();
+    projectCatalog.selectProject(project);
+    void projectCatalog.hydrateProjectSessions(project.path, { projectPath: project.path });
+  }, [cancelSelectionRestore, projectCatalog]);
   const handleOpenRemoteWorkspace = useCallback(async (workspace: { projectPath?: string }): Promise<void> => {
-    const projectPath = String(workspace.projectPath || '');
+    const projectPath = workspace.projectPath?.trim();
     if (!projectPath) return;
     handleModeChange('work');
-    const existing = projectCatalog.projects.find((project) => project.path === projectPath);
+    const existing = projectCatalog.findProjectByPath(projectPath);
     if (existing) {
-      projectCatalog.setSelectedProject(existing);
+      handleSelectProject(existing);
       projectCatalog.setExpandedProjects((current) => new Set([...current, existing.id]));
       return;
     }
+    // 影子目录尚未同步时，也必须先解除旧项目，不能在等待快照期间向旧会话发送。
+    cancelSelectionRestore();
+    projectCatalog.selectProject(null);
     await refreshSessionDirectory({ projectPath });
-  }, [handleModeChange, projectCatalog, refreshSessionDirectory]);
+  }, [cancelSelectionRestore, handleModeChange, handleSelectProject, projectCatalog, refreshSessionDirectory]);
 
   useMobileImmersiveMode(mobile, mobileShowChat);
   usePersistedChatSelection(projectCatalog.selectedProject, projectCatalog.selectedSession, workspaceMode === 'chat');
-  // chat 模式会话(无 projectPath)不在 canonical/project 目录里,需单独从 chat-sessions 恢复
-  useChatSessionRestore({
-    initialSelection: initialSelectionRef.current,
-    selectedSession: projectCatalog.selectedSession,
-    setSelectedSession: projectCatalog.setSelectedSession,
-  });
   useEffect(() => {
     if (!mobile) return;
     if (!projectCatalog.selectedProject && !projectCatalog.selectedSession) {
@@ -247,28 +259,21 @@ export function useChatPageState(
     setMobileShowChat(true);
   }, [mobile, projectCatalog.selectedSession]);
 
-  const handleSelectProject = useCallback((project: AggregatedProject): void => {
-    cancelCanonicalRestore();
-    projectCatalog.setSelectedProject(project);
-    projectCatalog.hydrateProjectSessions(project.path, { projectPath: project.path }).catch(() => {});
-    if (projectCatalog.selectedSession?.projectPath !== project.path) {
-      projectCatalog.setSelectedSession(null);
-    }
-  }, [cancelCanonicalRestore, projectCatalog]);
   const handleSelectSession = useCallback((session: Session): void => {
-    cancelCanonicalRestore();
+    cancelSelectionRestore();
     projectCatalog.setSelectedSession(session);
-    const owner = projectCatalog.projects.find((project) => project.path === session.projectPath);
+    const owner = projectCatalog.findProjectByPath(session.projectPath)
+      || canonicalDirectory.projects.find((project) => project.path === session.projectPath);
     if (owner) {
       projectCatalog.setSelectedProject(owner);
       projectCatalog.setExpandedProjects((current) => new Set([...current, owner.id]));
     }
     if (mobile) setMobileShowChat(true);
-  }, [cancelCanonicalRestore, mobile, projectCatalog]);
+  }, [cancelSelectionRestore, canonicalDirectory.projects, mobile, projectCatalog]);
 
   const handleCreateSession = useCallback((): void => {
     const account = accountCatalog.selectedAccount || accountCatalog.accounts[0] || null;
-    cancelCanonicalRestore();
+    cancelSelectionRestore();
     if (!account) {
       if (accountCatalog.loadFailed) {
         message.error('远端账号尚未加载成功（连接异常），请点刷新重试，不是缺少账号配置');
@@ -309,17 +314,17 @@ export function useChatPageState(
     });
     accountCatalog.setSelectedAccount(account);
     if (mobile) setMobileShowChat(true);
-  }, [accountCatalog, cancelCanonicalRestore, mobile, projectCatalog, workspaceMode]);
+  }, [accountCatalog, cancelSelectionRestore, mobile, projectCatalog, workspaceMode]);
 
   const handleProjectRemoved = useCallback((project: AggregatedProject): void => {
-    cancelCanonicalRestore();
+    cancelSelectionRestore();
     if (projectCatalog.selectedProject?.path === project.path) {
       projectCatalog.setSelectedProject(null);
     }
     if (projectCatalog.selectedSession?.projectPath === project.path) {
       projectCatalog.setSelectedSession(null);
     }
-  }, [cancelCanonicalRestore, projectCatalog]);
+  }, [cancelSelectionRestore, projectCatalog]);
 
   const runningSessionKeys = projectCatalog.passiveRunningSessionKeys;
   const selectedSessionRunning = projectCatalog.selectedSession
@@ -345,7 +350,6 @@ export function useChatPageState(
     setMobileShowChat,
     dialogs,
     approvalMode,
-    refreshSessionDirectory,
     refreshProjectList,
     handleOpenRemoteWorkspace,
     handleSelectProject,
@@ -401,7 +405,7 @@ export function ChatConversationContent({
     setSelectedModel,
     dialogs,
     approvalMode,
-    refreshSessionDirectory,
+    refreshProjectList,
     handleSelectSession,
     handleCreateSession,
     runningSessionKeys,
@@ -416,7 +420,8 @@ export function ChatConversationContent({
         const canonical = (
           <CanonicalChatRuntime
             session={session}
-            projectPath={!session.projectPath ? undefined : projectCatalog.selectedProject?.path}
+            bindingLookup={canonicalDirectory.bindingLookup}
+            retryBindingLookup={canonicalDirectory.refresh}
             account={accountCatalog.selectedAccount}
             accounts={accountCatalog.accounts}
             title={session.title || projectLabel}
@@ -465,7 +470,7 @@ export function ChatConversationContent({
             onModelChange={setSelectedModel}
             onApprovalModeChange={approvalMode.change}
             onSessionChange={projectCatalog.setSelectedSession}
-            onProjectsRefresh={refreshSessionDirectory}
+            onProjectsRefresh={refreshProjectList}
           />
         );
         return canonicalFrameClassName

@@ -46,24 +46,26 @@ export function useChatSessionRestore(input: {
   initialSelection: PersistedChatSelection;
   selectedSession: Session | null;
   setSelectedSession: Dispatch<SetStateAction<Session | null>>;
-}): void {
+}): () => void {
   const { initialSelection, selectedSession, setSelectedSession } = input;
+  const cancelledRef = useRef(false);
+  const cancel = useCallback(() => { cancelledRef.current = true; }, []);
   const attemptedRef = useRef(false);
   useEffect(() => {
     if (attemptedRef.current) return;
     attemptedRef.current = true;
     if (selectedSession) return;
     if (!initialSelection.sessionId || initialSelection.projectPath) return;
-    let cancelled = false;
     sessionsAPI.getChatSessions()
       .then((list) => {
-        if (cancelled) return;
+        if (cancelledRef.current) return;
         const match = matchPersistedChatSession(list, initialSelection);
         if (match) setSelectedSession(match);
       })
       .catch(() => {});
-    return () => { cancelled = true; };
-  }, [initialSelection, selectedSession, setSelectedSession]);
+    return cancel;
+  }, [cancel, initialSelection, selectedSession, setSelectedSession]);
+  return cancel;
 }
 
 export function triggerHapticFeedback(pattern: number | number[] = 12): void {

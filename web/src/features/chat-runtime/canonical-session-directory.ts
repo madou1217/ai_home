@@ -163,7 +163,7 @@ export function buildCanonicalSessionDirectoryQueries(
 }
 
 // 请求护栏：同一查询在飞时复用同一个 promise（effect 抖动 / 多处同时刷新只打一次）；
-// 并且每 2 秒窗口最多放行 DIRECTORY_REQUEST_BUDGET 个新请求，超出的查询直接返回空结果
+// 并且每 2 秒窗口最多放行 DIRECTORY_REQUEST_BUDGET 个新请求，超出的列表查询直接返回空结果
 // （下次刷新再取）。防止重渲染循环或新旧 bundle 混用时把服务端打爆（2026-11-01：一秒 600+ 次）。
 const DIRECTORY_REQUEST_BUDGET = 120;
 const DIRECTORY_BUDGET_WINDOW_MS = 2000;
@@ -183,7 +183,11 @@ function listSessionsGuarded(
     directoryBudgetWindowStart = now;
     directoryBudgetUsed = 0;
   }
-  if (directoryBudgetUsed >= DIRECTORY_REQUEST_BUDGET) return Promise.resolve([]);
+  if (directoryBudgetUsed >= DIRECTORY_REQUEST_BUDGET) {
+    // 查询被限流不是「该会话未绑定」；不能据此用默认账号改绑。
+    if (query.nativeSessionId) return Promise.reject(new Error('chat_session_lookup_throttled'));
+    return Promise.resolve([]);
+  }
   directoryBudgetUsed += 1;
   const request = api.listSessions({
     ...(query.provider ? { provider: query.provider } : {}),

@@ -5,7 +5,6 @@ import type {
 } from 'react';
 import {
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -51,6 +50,8 @@ export interface ProjectCatalog {
   readonly hydratingProjectPaths: Set<string>;
   readonly passiveRunningSessionKeys: Set<string>;
   readonly loadingProjects: boolean;
+  readonly cancelPendingSelection: () => void;
+  readonly selectProject: (project: AggregatedProject | null) => void;
   readonly setSelectedProject: Dispatch<SetStateAction<AggregatedProject | null>>;
   readonly setSelectedSession: Dispatch<SetStateAction<Session | null>>;
   readonly setExpandedProjects: Dispatch<SetStateAction<Set<string>>>;
@@ -102,10 +103,8 @@ export function useProjectCatalog(
 
   useLayoutEffect(() => {
     selectedSessionRef.current = selectedSession;
-  }, [selectedSession]);
-  useEffect(() => {
     selectedProjectRef.current = selectedProject;
-  }, [selectedProject]);
+  }, [selectedProject, selectedSession]);
 
   const resetHydration = useCallback((serverKey: string): void => {
     hydrationServerKeyRef.current = serverKey;
@@ -187,8 +186,10 @@ export function useProjectCatalog(
           const match = hydratedProject.sessions.find(
             (s) => s.id === targetSelection.sessionId,
           );
-          if (match && selectedSessionRef.current?.id === targetSelection.sessionId) {
-            setSelectedSession((current) => preserveCanonicalSessionIdentity(current, match));
+          if (match) {
+            setSelectedSession((current) => current?.projectPath === projectPath
+              && current.id === match.id && current.provider === match.provider
+              ? preserveCanonicalSessionIdentity(current, match) : current);
           }
         }
       } catch (_error) {
@@ -225,6 +226,12 @@ export function useProjectCatalog(
   const findProjectByPath = useCallback((projectPath?: string): AggregatedProject | null => {
     if (!projectPath) return null;
     return projectsRef.current.find((candidate) => candidate.path === projectPath) || null;
+  }, []);
+
+  // 选项目不是迁移会话。只有同一项目可保留运行时或未发送的草稿。
+  const selectProject = useCallback((project: AggregatedProject | null) => {
+    setSelectedProject(project);
+    setSelectedSession((current) => project && current?.projectPath === project.path ? current : null);
   }, []);
 
   const applyProjectSnapshot = useCallback((
@@ -270,12 +277,12 @@ export function useProjectCatalog(
     } else if (targetSelection.projectPath) {
       const foundProject = mergedProjects.find((p) => p.path === targetSelection.projectPath);
       if (foundProject) {
-        setSelectedProject(foundProject);
+        selectProject(foundProject);
       }
     }
 
     return mergedProjects;
-  }, [resetHydration]);
+  }, [resetHydration, selectProject]);
 
   const transport = useProjectCatalogTransport({
     activeRef,
@@ -300,6 +307,8 @@ export function useProjectCatalog(
     hydratingProjectPaths,
     passiveRunningSessionKeys,
     loadingProjects,
+    cancelPendingSelection: transport.cancelPendingSelection,
+    selectProject,
     setSelectedProject,
     setSelectedSession,
     setExpandedProjects,

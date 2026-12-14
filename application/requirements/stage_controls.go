@@ -42,6 +42,10 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 		requestID = action + "_" + digest
 	}
 	r := item.activeRun()
+	if r != nil && r.ID == runID && r.Status == StageOutcomeUnknown {
+		s.submitMu.Unlock()
+		return item, *r, fmt.Errorf("%w: 阶段结果待核对，不能停止、继续或重新派发", ErrConflict)
+	}
 	for _, prior := range item.StageRuns {
 		if prior.ID != runID || prior.Revision != in.ExpectedRevision {
 			continue
@@ -306,12 +310,14 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 		if e != nil {
 			return item, claim, e
 		}
-		// StopStage confirms native quiescence, then replay the exact turn through
-		// its terminal before acknowledging the user's pause or advancing its cursor.
+		// Only replay after native quiescence. A hold is not a stop receipt,
+		// even if the original control request has already been recorded.
 		for {
-			obs, e = s.stageRuntime.ObserveStage(ctx, item, claim)
-			if e != nil {
-				return item, claim, e
+			if obs.State != StageOutcomeUnknown {
+				obs, e = s.stageRuntime.ObserveStage(ctx, item, claim)
+				if e != nil {
+					return item, claim, e
+				}
 			}
 			if claim.Stage == "do" && (obs.State == "interrupted" || obs.State == "failed" || obs.State == "completed") {
 				obs.BoundarySHA, obs.BoundaryParent, e = s.stageBoundary(ctx, item)
@@ -326,6 +332,9 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 			result := updated.activeRun()
 			if result == nil {
 				return updated, claim, ErrConflict
+			}
+			if result.Status == StageOutcomeUnknown {
+				return updated, *result, fmt.Errorf("%w: 阶段结果待核对，未确认停止", ErrConflict)
 			}
 			if result.ControlIntent == "" {
 				return updated, *result, nil

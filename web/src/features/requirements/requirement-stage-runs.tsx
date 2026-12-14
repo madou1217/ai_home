@@ -3,7 +3,7 @@ import { Button, Select, Space, Tag } from 'antd';
 import { LinkOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { Requirement } from './requirements-api';
 import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
-import { REQUIREMENT_STAGES, STAGE_COLOR, STAGE_NAME, STAGE_STATUS, stageTime, type RequirementStageRun } from './requirement-stage-types';
+import { REQUIREMENT_STAGES, STAGE_COLOR, STAGE_NAME, STAGE_STATUS, outcomePending, stageTime, type RequirementStageRun } from './requirement-stage-types';
 import useRequirementStageRuns from './use-requirement-stage-runs';
 import RequirementStageEvidence from './requirement-stage-evidence';
 import RequirementStageControls from './requirement-stage-controls';
@@ -45,7 +45,8 @@ export default function RequirementStageRuns({ requirement, onChanged, device }:
   const current = (run: RequirementStageRun) => run.id === requirement.activeStageRunId && run.revision === (requirement.executionRevision || 1)
     && (run.stage !== 'review' || matchesCandidate(run));
   const currentReview = selected && current(selected) && requirement.status === 'review';
-  const live = selected && current(selected) && ['queued', 'running', 'paused'].includes(selected.status);
+  const held = selected && current(selected) && (outcomePending(requirement) || selected.status === 'outcome_unknown');
+  const live = selected && current(selected) && !held && ['queued', 'running', 'paused'].includes(selected.status);
   const observed = selected?.observed?.evidenceSource ? selected.observed : undefined;
   const instructionCharacters = Array.from(selected?.instruction || '');
 
@@ -85,7 +86,9 @@ export default function RequirementStageRuns({ requirement, onChanged, device }:
       {selected.stage === 'review' ? <dl className={styles.metadata}><div><dt>本次审查 SHA</dt><dd>{selected.candidateSha || '尚未绑定固定候选'}</dd></div></dl> : null}
       {selected.stage === 'review' && selected.verdict ? <div className={styles.verdict}><Tag color={selected.verdict === 'approve' ? 'green' : 'orange'}>{selected.verdict === 'approve' ? 'AI Review 通过' : 'AI Review 要求修改'}</Tag>{currentReview ? <span>{selected.verdict === 'approve' ? '最终验收仍需人工核对并批准同一个候选 SHA。' : '保存纠偏指导并重新规划后，再执行和审查新的候选。'}</span> : null}</div> : null}
       {selected.sessionId ? <Button type="link" size="small" icon={<LinkOutlined />} href={`/ui/work?sessionId=${encodeURIComponent(selected.sessionId)}`}>打开此阶段的 Work 会话</Button> : null}
-      {current(selected) ? <RequirementStageControls device={device} requirement={requirement} run={selected} onChanged={onChanged} onRefresh={refresh} /> : null}
+      {held ? <p role="status" className={styles.muted}>{requirement.nextAction || selected.nextAction || '请核对原会话，工作区已保留。'}</p>
+        : current(selected) ? <RequirementStageControls device={device} requirement={requirement} run={selected} onChanged={onChanged} onRefresh={refresh} /> : null}
+      {selected.unconfirmed ? <p className={styles.muted}>原生事件：{selected.unconfirmed.kind} #{selected.unconfirmed.seq} · {stageTime(selected.unconfirmed.at)}</p> : null}
       <section className={styles.result} aria-label="阶段实时进度">
         <h5>{live ? '当前动作' : '该次运行最后记录的动作'}</h5><p>{selected.currentAction || '尚未收到此阶段的当前动作'}</p>
         <p className={styles.muted}>最近活动：{selected.lastActivityAt ? stageTime(selected.lastActivityAt) : '尚无原生活动时间'} · 记录更新：{stageTime(selected.updatedAt)}</p>
@@ -106,6 +109,11 @@ export default function RequirementStageRuns({ requirement, onChanged, device }:
           <div><dt>创建 / 更新</dt><dd>{stageTime(selected.createdAt)} / {stageTime(selected.updatedAt)}</dd></div>
           <div><dt>会话</dt><dd>{selected.sessionId || '尚未创建'}</dd></div>
           <div><dt>本轮 Turn</dt><dd>{selected.turnId || '尚未记录'}</dd></div>
+          {selected.unconfirmed ? <>
+            <div><dt>原生运行</dt><dd>{selected.unconfirmed.runId}</dd></div>
+            <div><dt>核对事件</dt><dd>{selected.unconfirmed.eventId}</dd></div>
+            {selected.unconfirmed.nativeThreadId && selected.unconfirmed.nativeThreadId !== selected.nativeThreadId ? <div><dt>终态观测线程</dt><dd>{selected.unconfirmed.nativeThreadId}</dd></div> : null}
+          </> : null}
           {selected.nativeThreadId ? <div><dt>原生线程</dt><dd>{selected.nativeThreadId}</dd></div> : null}
           {selected.parentRunId ? <div><dt>前序运行</dt><dd>{selected.parentRunId}</dd></div> : null}
         </dl>

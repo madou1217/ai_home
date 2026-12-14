@@ -58,7 +58,7 @@ func syncStageProjection(item *Requirement, run *StageRun) {
 			item.CurrentAction, item.NextAction = "独立 Review 要求修改", "根据审查结果纠偏并重新规划"
 		}
 	case StatusQueued, StatusRunning, StatusWaiting:
-		if run.Stage == "plan" || run.Stage == "review" || run.Status == "queued" {
+		if run.Stage == "plan" || run.Stage == "review" || run.Status == "queued" || run.Status == StageOutcomeUnknown {
 			item.CurrentAction, item.NextAction = run.CurrentAction, run.NextAction
 		}
 	case StatusBlocked:

@@ -264,6 +264,9 @@ func (service *Service) UpdateRequirement(ctx context.Context, id string, patch 
 		next.Mode = mode
 	}
 	if patch.Parallel != nil {
+		if current.OutcomePending() && *patch.Parallel != current.Parallel {
+			return Requirement{}, fmt.Errorf("%w: 阶段结果待核对，不能变更并行设置", ErrConflict)
+		}
 		next.Parallel = *patch.Parallel
 	}
 	if patch.Steps != nil {
@@ -552,7 +555,7 @@ func (service *Service) ResetToReady(ctx context.Context, id string, note string
 	if err != nil {
 		return Requirement{}, err
 	}
-	if !requirement.IsActive() || requirement.Status == StatusPaused {
+	if requirement.Workflow != nil || !requirement.IsActive() || requirement.Status == StatusPaused {
 		return requirement, nil
 	}
 	requirement.Status = StatusReady

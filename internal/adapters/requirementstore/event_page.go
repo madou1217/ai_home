@@ -36,7 +36,7 @@ const decisionPredicate = `(
         'workspace.drift', 'source.published', 'turn.failed', 'turn.interrupted',
         'stage.resume', 'stage.resumed', 'stage.replan', 'stage.replanned',
         'stage.control.requested', 'stage.retry-review', 'stage.paused', 'stage.cancelled',
-        'stage.blocked', 'stage.failed', 'stage.completed', 'commit_failed', 'completion.incomplete', 'guidance.added')
+        'stage.outcome_unknown', 'stage.blocked', 'stage.failed', 'stage.completed', 'commit_failed', 'completion.incomplete', 'guidance.added')
     OR e.kind GLOB 'intervention.*' OR e.kind GLOB 'correction.*'
     OR e.kind GLOB 'rework.*' OR e.kind GLOB 'review.*' OR e.kind GLOB 'interaction.*'
     OR e.kind GLOB '*.failed' OR e.kind GLOB '*.blocked' OR e.kind GLOB '*_failed'

@@ -265,7 +265,7 @@ func (s *Service) ReconcileStage(ctx context.Context, id string, allowNext bool)
 		return err
 	}
 	r := item.activeRun()
-	if r == nil {
+	if r == nil || r.Status == StageOutcomeUnknown {
 		return nil
 	}
 	if allowNext && item.pendingLoop(r) {
@@ -323,13 +323,18 @@ func (s *Service) applyStage(ctx context.Context, id string, claim StageRun, obs
 		return Requirement{}, e
 	}
 	r := item.activeRun()
-	if r == nil || r.ID != claim.ID || r.Generation != claim.Generation || r.Revision != item.ExecutionRevision || r.Status != "queued" && r.Status != "running" && r.ControlIntent == "" {
+	if r == nil || r.ID != claim.ID || r.Generation != claim.Generation || r.Revision != claim.Revision || r.Revision != item.ExecutionRevision || r.Status == StageOutcomeUnknown || r.Status != "queued" && r.Status != "running" && r.ControlIntent == "" {
 		s.submitMu.Unlock()
 		return item, nil
 	}
 	if r.SessionID != "" && obs.SessionID != "" && r.SessionID != obs.SessionID || r.TurnID != "" && obs.TurnID != "" && r.TurnID != obs.TurnID {
 		s.submitMu.Unlock()
 		return item, fmt.Errorf("%w: 阶段会话或轮次不匹配", ErrConflict)
+	}
+	if obs.State == StageOutcomeUnknown {
+		defer s.submitMu.Unlock()
+		err := s.holdUnknownStage(ctx, &item, r, obs)
+		return item, err
 	}
 	if obs.Cursor < r.Cursor && obs.Cursor != 0 {
 		s.submitMu.Unlock()

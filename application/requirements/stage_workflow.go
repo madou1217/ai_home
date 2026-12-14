@@ -47,6 +47,7 @@ type StageControlReceipt struct {
 	ResultRunID string `json:"resultRunId"`
 }
 type StageRun struct {
+	Unconfirmed *UnconfirmedOutcome `json:"unconfirmed,omitempty"`
 	// A verified, live loop.continue decision persisted before any new claim.
 	DeferredLoopID      string                `json:"deferredLoopId,omitempty"`
 	ControlReceipts     []StageControlReceipt `json:"controlReceipts,omitempty"`
@@ -97,6 +98,7 @@ type StageCatalog struct {
 	Source       string              `json:"source"`
 }
 type StageObservation struct {
+	Unconfirmed *UnconfirmedOutcome
 	// True only for a new turn acknowledged by this live dispatch, never recovery.
 	Submitted                              bool
 	SessionID, TurnID, NativeThreadID      string

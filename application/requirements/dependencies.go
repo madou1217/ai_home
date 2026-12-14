@@ -92,7 +92,7 @@ func (other *Requirement) reservesWorkspace() bool {
 }
 
 func (other *Requirement) excludes(item *Requirement) bool {
-	return other.ID != item.ID && other.WorkspacePath == item.WorkspacePath && (!item.Parallel || !other.Parallel)
+	return other.ID != item.ID && other.WorkspacePath == item.WorkspacePath && (other.OutcomePending() || !item.Parallel || !other.Parallel)
 }
 
 func (service *Service) checkExecutionCapacity(ctx context.Context, item Requirement, settings SchedulerSettings, all []Requirement) error {
@@ -113,6 +113,9 @@ func (service *Service) checkExecutionCapacity(ctx context.Context, item Require
 			active++
 		}
 		if other.reservesWorkspace() && other.excludes(&item) {
+			if other.OutcomePending() {
+				return fmt.Errorf("%w: 「%s」执行结果待核对，工作区已保留", ErrConflict, other.Title)
+			}
 			return fmt.Errorf("%w: 工作区正在处理「%s」，需先验收或归档", ErrConflict, other.Title)
 		}
 	}

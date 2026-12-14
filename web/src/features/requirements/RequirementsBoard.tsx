@@ -45,7 +45,7 @@ import {
   type WorkWorkspaceOption
 } from './requirements-api';
 import styles from './requirements.module.css';
-import RequirementExecutionDetail, { canEditPlannedSteps, executionStepIndex, hasExecutionEvidence } from './requirement-execution-detail';
+import RequirementExecutionDetail, { canEditPlannedSteps, executionStepIndex, hasExecutionEvidence, stepStatusTag } from './requirement-execution-detail';
 import RequirementDependencies, { hasReviewedSubmission, needsHistoricalReview, unmetDependencies } from './requirement-dependencies';
 import RequirementReviewSubmit from './requirement-review-submit';
 import { taskBacklink } from '../markdown-editor/markdown-requirement-source';
@@ -54,7 +54,7 @@ import { canPublishSource, hasPublishedSource, SourcePublicationReceipt } from '
 import RequirementManagementActions, { canArchiveRequirement, requirementDeletionBlock } from './requirement-management-actions';
 import RequirementStageConfig, { createStageWorkflow, validateStageWorkflow } from './requirement-stage-config';
 import RequirementStageRuns, { RequirementStageSummary } from './requirement-stage-runs';
-import type { RequirementStageCatalog, RequirementWorkflow } from './requirement-stage-types';
+import { outcomePending, type RequirementStageCatalog, type RequirementWorkflow } from './requirement-stage-types';
 
 type ViewMode = 'kanban' | 'todos' | 'list';
 function initialWorkspaceFilter(): string {
@@ -66,7 +66,7 @@ const STATUS_LABEL: Record<RequirementStatus, string> = {
   idea: '想法', ready: '待排期', queued: '已领取', running: '执行中', waiting: '等待输入', paused: '已暂停',
   completed: '已完成', review: 'Review', done: '已验收快照', blocked: '受阻', archived: '归档'
 };
-const STAGE_LABEL: Record<RequirementStatus, string> = { ...STATUS_LABEL, done: '完成记录' };
+const STAGE_LABEL: Record<RequirementStatus, string> = { ...STATUS_LABEL, waiting: '等待处理', done: '完成记录' };
 const STATUS_TONE: Record<RequirementStatus, string> = {
   idea: 'default', ready: 'blue', queued: 'gold', running: 'processing', waiting: 'orange', paused: 'warning',
   completed: 'cyan', review: 'purple', done: 'success', blocked: 'error', archived: 'default'
@@ -133,6 +133,7 @@ function pathLabel(path: string): string {
 }
 function statusTag(requirement: Requirement) {
   const { status, reviewVerdict, workspaceBlockedBy } = requirement;
+  if (outcomePending(requirement)) return <Tag color="orange">结果待核对</Tag>;
   if (requirement.stageAccountIssue) return <Tooltip title={requirement.stageAccountIssue}><Tag color="orange">{workspaceBlockedBy ? '等待工作区和账号' : '等待账号'}</Tag></Tooltip>;
   if (workspaceBlockedBy) return <Tag color="default">等待工作区</Tag>;
   if (reviewVerdict === 'changes_requested') return <Tag color="orange">待纠偏</Tag>;
@@ -382,7 +383,7 @@ function DeviceRequirementsBoard() {
   }), [workWorkspaces]);
   const dependencyOptions = useMemo(() => requirements
     .filter((item) => item.id !== editing?.id && item.workspacePath === editorWorkspacePath && item.status !== 'archived')
-    .map((item) => ({ label: item.title + ' · ' + (needsHistoricalReview(item) ? '历史待复核' : hasReviewedSubmission(item) ? '已验收快照' : STATUS_LABEL[item.status]), value: item.id })),
+    .map((item) => ({ label: item.title + ' · ' + (needsHistoricalReview(item) ? '历史待复核' : hasReviewedSubmission(item) ? '已验收快照' : outcomePending(item) ? '结果待核对' : STATUS_LABEL[item.status]), value: item.id })),
   [requirements, editing?.id, editorWorkspacePath]);
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -399,7 +400,8 @@ function DeviceRequirementsBoard() {
     const items = requirements.filter((item) => item.status !== 'archived' && (workspaceFilter === 'all' || item.workspacePath === workspaceFilter));
     return {
       total: items.length,
-      active: items.filter((item) => ['queued', 'running', 'waiting', 'paused'].includes(item.status)).length,
+      active: items.filter((item) => !outcomePending(item) && ['queued', 'running', 'waiting', 'paused'].includes(item.status)).length,
+      held: items.filter(outcomePending).length,
       review: items.filter((item) => item.status === 'review' || item.status === 'completed').length,
       done: items.filter(hasReviewedSubmission).length,
       source: items.filter(hasPublishedSource).length,
@@ -428,7 +430,8 @@ function DeviceRequirementsBoard() {
   const counts = useMemo(() => ({
     idea: stageCounts.idea,
     ready: stageCounts.ready,
-    running: stageCounts.queued + stageCounts.running + stageCounts.waiting,
+    running: stageCounts.queued + stageCounts.running + filtered.filter((item) => item.status === 'waiting' && !outcomePending(item)).length,
+    held: filtered.filter(outcomePending).length,
     paused: stageCounts.paused,
     completed: stageCounts.completed,
     review: stageCounts.review,
@@ -822,7 +825,7 @@ function DeviceRequirementsBoard() {
         <span>{row.text}</span><span className={styles.titleMeta}>{row.requirement.title}</span>
       </button>
     ) },
-    { title: '状态', key: 'status', width: 110, render: (_value, row) => row.index < 0 ? needsHistoricalReview(row.requirement) ? <Tag color="orange">待复核</Tag> : statusTag(row.requirement) : <Tag color={row.status === 'done' ? 'success' : row.status === 'running' ? 'processing' : row.status === 'blocked' ? 'error' : 'default'}>{row.status === 'done' ? '完成' : row.status === 'running' ? '执行中' : row.status === 'blocked' ? '受阻' : '待办'}</Tag> },
+    { title: '状态', key: 'status', width: 110, render: (_value, row) => row.index < 0 ? needsHistoricalReview(row.requirement) ? <Tag color="orange">待复核</Tag> : statusTag(row.requirement) : stepStatusTag(row.requirement, row.status) },
     { title: '需求流转', key: 'requirementStatus', width: 110, render: (_value, row) => needsHistoricalReview(row.requirement) ? <Tag color="orange">历史记录 · 待复核</Tag> : statusTag(row.requirement) },
     { title: '操作', key: 'action', width: 140, render: (_value, row) => row.index < 0 || !canEditPlannedSteps(row.requirement) ? <Button size="small" onClick={() => openDetail(row.requirement)}>查看详情</Button> : <Button size="small" icon={<CheckCircleOutlined />} onClick={() => void toggleStep(row.requirement, row.index)}>{row.status === 'done' ? '撤销完成' : '标记完成'}</Button> }
   ];
@@ -947,6 +950,7 @@ function DeviceRequirementsBoard() {
           <div className={styles.metrics}>
             <span><strong>{counts.idea}</strong><em>想法</em></span><span><strong>{counts.ready}</strong><em>待排期</em></span>
             <span><strong>{counts.running}</strong><em>执行中</em></span><span><strong>{counts.paused}</strong><em>已暂停</em></span>
+            {counts.held ? <span><strong>{counts.held}</strong><em>结果待核对</em></span> : null}
             <span><strong>{counts.completed}</strong><em>已完成</em></span><span><strong>{counts.review}</strong><em>Review</em></span><span><strong>{counts.done}</strong><em>已验收快照</em></span>
           </div>
         </div>
@@ -954,7 +958,7 @@ function DeviceRequirementsBoard() {
           <div className={styles.schedulerCard}>
             <div className={styles.schedulerHead}><span className={styles.schedulerTitle}><RobotOutlined /> 调度器</span><Switch size="small" checked={Boolean(snapshot?.settings?.enabled)} onChange={(checked) => void toggleScheduler(checked)} /></div>
             <div className={styles.schedulerMeta}><Tag color="purple">{scheduler?.serverLabel || '本地'}</Tag><Tag color="geekblue">{scheduler?.provider || '未配置'} / {scheduler?.model || '未配置'} / {scheduler?.reasoningEffort || '—'}</Tag>{scheduler?.serviceTier ? <Tag color="gold">{scheduler.serviceTier}</Tag> : null}<span className={styles.liveDot} data-live={live ? 'on' : 'off'}>{live ? '实时同步' : '连接断开'}</span></div>
-            <div className={styles.schedulerStats}><span>运行 {scheduler?.running ?? 0}</span><span>并行 {scheduler?.maxParallel ?? 2}</span><span>上次 {scheduler?.lastRun ? new Date(scheduler.lastRun).toLocaleTimeString('zh-CN', { hour12: false }) : '—'}</span></div>
+            <div className={styles.schedulerStats}><span>运行 {scheduler?.running ?? 0}</span>{scheduler?.unconfirmed ? <span>保留名额 {scheduler.unconfirmed}</span> : null}<span>并行 {scheduler?.maxParallel ?? 2}</span><span>上次 {scheduler?.lastRun ? new Date(scheduler.lastRun).toLocaleTimeString('zh-CN', { hour12: false }) : '—'}</span></div>
             <Space size={4} wrap><Button size="small" icon={<ThunderboltOutlined />} onClick={() => void runScheduler()}>运行调度</Button><Button size="small" icon={<SettingOutlined />} onClick={openSchedulerSettings}>配置</Button></Space>
           </div>
           <div className={styles.primaryActions}>
@@ -977,6 +981,7 @@ function DeviceRequirementsBoard() {
         <div className={styles.workspaceSummaryStats}>
           <span><strong>{workspaceSummary.total}</strong>需求</span>
           <span><strong>{workspaceSummary.active}</strong>执行 / 暂停</span>
+          {workspaceSummary.held ? <span><strong>{workspaceSummary.held}</strong>结果待核对</span> : null}
           <span><strong>{workspaceSummary.review}</strong>待验收</span>
           <span><strong>{workspaceSummary.blocked}</strong>受阻</span>
           <span><strong>{workspaceSummary.done}</strong>已验收快照</span>

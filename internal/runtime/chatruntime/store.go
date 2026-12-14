@@ -476,7 +476,7 @@ func (s *Store) SettleTurn(ctx context.Context, sessionID string, in SettleTurnI
 			}
 		}
 		draft := in.Event
-		if outcomeUnknown && draft.Type == "turn.failed" {
+		if outcomeUnknown && (draft.Type == "turn.failed" || stageOwnedSession(sess)) {
 			p := CloneMap(draft.Payload)
 			p["retryable"] = false
 			p["outcomeUnknown"] = true

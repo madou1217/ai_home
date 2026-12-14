@@ -22,6 +22,7 @@ const EVENT_LABEL: Record<string, string> = {
   'stage.paused': '阶段暂停', 'stage.resume': '阶段继续', 'stage.resumed': '阶段继续', 'stage.cancelled': '阶段取消',
   'stage.control.requested': '已请求暂停 / 取消', 'stage.replan': '阶段纠偏', 'stage.replanned': '已重新规划',
   'stage.retry-review': '重新审核同一候选', 'stage.blocked': '阶段受阻', 'stage.failed': '阶段失败',
+  'stage.outcome_unknown': '阶段结果待核对',
   'stage.observed': '原生执行证据', 'stage.resolved': '阶段配置已解析'
 };
 

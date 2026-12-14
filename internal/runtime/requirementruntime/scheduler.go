@@ -466,6 +466,12 @@ func (scheduler *Scheduler) Status() requirements.SchedulerStatus {
 	snapshot, listErr := scheduler.service.List(ctx)
 	if listErr == nil {
 		for _, item := range snapshot.Requirements {
+			// A hold still reserves capacity in RunOnce and checkExecutionCapacity,
+			// but it is not a running model or a request for user input.
+			if item.OutcomePending() {
+				status.Unconfirmed++
+				continue
+			}
 			switch item.Status {
 			case requirements.StatusRunning, requirements.StatusWaiting:
 				status.Running++

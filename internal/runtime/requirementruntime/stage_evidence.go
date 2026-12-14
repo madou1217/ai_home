@@ -59,8 +59,12 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 	if e != nil {
 		return o, e
 	}
-	if e = checkStageSnapshot(snap, cmd); e != nil {
+	last, e := stageTerminal(ctx, c, s, cmd, snap)
+	if e != nil {
 		return o, e
+	}
+	if last.StageOutcomeUnknown(s) {
+		return unconfirmedStage(s, last)
 	}
 	observed, _ := s.RuntimeBinding["requirementStageObserved"].(map[string]any)
 	if str(observed["turnId"]) == o.TurnID {
@@ -97,9 +101,6 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 		if ev.TurnID != o.TurnID {
 			continue
 		}
-		if ev.Type == "run.lost" || ev.Type == "turn.failed" && ev.Payload["outcomeUnknown"] == true {
-			return requirements.StageObservation{}, fmt.Errorf("%w: 原生轮次结果不明，保留工作区", requirements.ErrConflict)
-		}
 		before := len(o.Updates)
 		switch ev.Type {
 		case "turn.started":
@@ -113,8 +114,11 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 		case "interaction.resolved":
 			o.CurrentAction = "原生交互已处理"
 			o.LastActivityAt = ev.At
-		case "turn.completed", "turn.failed", "turn.interrupted":
-			terminal = ev.Type
+		case "turn.completed", "turn.failed", "turn.interrupted", "run.lost":
+			if ev.EventID != last.EventID || ev.RunID != last.RunID {
+				return requirements.StageObservation{}, fmt.Errorf("%w: 原生轮次终态不一致", requirements.ErrConflict)
+			}
+			terminal = last.Type
 		case "timeline.item.started", "timeline.item.completed", "timeline.item.updated":
 			us, _ := work.timeline(ev)
 			for _, u := range us {
@@ -139,10 +143,8 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 		o.Cursor = r.Cursor
 	}
 	o.Subagents = stageSubagents(snap, o.TurnID, o.NativeThreadID, r.Subagents)
-	if terminal == "" && o.Cursor >= snap.ThroughSeq && snap.ActiveTurn == nil {
-		if ev, ok := recordedTerminal(ctx, c, requirements.Requirement{SessionID: sid, TurnID: o.TurnID}, snap); ok {
-			terminal = ev.Type
-		}
+	if terminal == "" && o.Cursor >= snap.ThroughSeq {
+		terminal = last.Type
 	}
 	if terminal != "" {
 		if o.NativeThreadID == "" && terminal == "turn.failed" && str(s.RuntimeBinding["nativeSessionId"]) == "" {
@@ -460,10 +462,14 @@ func (d *WorkDispatcher) StopStage(ctx context.Context, item requirements.Requir
 			if err != nil {
 				return o, err
 			}
-			if err = checkStageSnapshot(snap, cmd); err != nil {
+			ev, err := stageTerminal(deadline, c, s, cmd, snap)
+			if err != nil {
 				return o, err
 			}
-			if ev, ok := recordedTerminal(deadline, c, requirements.Requirement{SessionID: sid, TurnID: tid}, snap); ok {
+			if ev.StageOutcomeUnknown(s) {
+				return unconfirmedStage(s, ev)
+			}
+			if ev.Type != "" {
 				quiet, proofErr := c.RequirementStageQuiescent(deadline, s, cmd, stageChildIDs(r), true)
 				if proofErr != nil {
 					return o, fmt.Errorf("%w: 子树静止待确认：%s", requirements.ErrConflict, summaryText(proofErr.Error()))
@@ -542,11 +548,11 @@ func (d *WorkDispatcher) verifyStageStopped(ctx context.Context, item requiremen
 	if e != nil {
 		return e
 	}
-	if e = checkStageSnapshot(snap, cmd); e != nil {
+	terminal, e := stageTerminal(ctx, c, sess, cmd, snap)
+	if e != nil {
 		return e
 	}
-	terminal, ok := recordedTerminal(ctx, c, requirements.Requirement{SessionID: sid, TurnID: turn}, snap)
-	if !ok || (reviewRetry && terminal.Type != "turn.completed" && terminal.Type != "turn.failed") {
+	if terminal.Type == "" || terminal.StageOutcomeUnknown(sess) || (reviewRetry && terminal.Type != "turn.completed" && terminal.Type != "turn.failed") {
 		return fmt.Errorf("%w: 本轮原生终态尚未确认", requirements.ErrConflict)
 	}
 	quiet, e := c.RequirementStageQuiescent(ctx, sess, cmd, stageChildIDs(r), false)

@@ -171,6 +171,7 @@ export interface RequirementSchedulerStatus {
   serviceTier?: string;
 	maxParallel: number;
 	running: number;
+  unconfirmed?: number;
   queued: number;
   ready: number;
   lastRun: number;

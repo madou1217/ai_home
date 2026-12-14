@@ -64,7 +64,7 @@ func (service *Service) SettleLoopTurn(ctx context.Context, id, sessionID, turnI
 	if item.Mode != ModeLoop {
 		return false, 0
 	}
-	if item.SessionID != sessionID || item.TurnID != turnID || sessionID == "" || turnID == "" {
+	if item.OutcomePending() || item.SessionID != sessionID || item.TurnID != turnID || sessionID == "" || turnID == "" {
 		return true, 0
 	}
 	legacy := recovery && (item.Status == StatusCompleted || item.Status == StatusReview)
@@ -169,13 +169,23 @@ func (service *Service) SettleLoopTurn(ctx context.Context, id, sessionID, turnI
 		stageID = run.ID
 		switch {
 		case shouldContinue:
-			if issue := service.checkStageAccount(ctx, run.Requested); issue != nil || item.RequirePublishedDeps {
+			// A sibling can enter an outcome hold during the previous turn.
+			// Recheck under submitMu, just like an explicit resume, before
+			// persisting the next claim (even for two parallel cards).
+			settings, issue := service.store.GetSchedulerSettings(ctx)
+			if issue == nil {
+				issue = service.ensureExecutionCapacity(ctx, item, settings)
+			}
+			if issue == nil {
+				issue = service.checkStageAccount(ctx, run.Requested)
+			}
+			if issue != nil || item.RequirePublishedDeps {
 				// Keep the original decision and repetition fence. No new command,
 				// session or stage attempt exists until the guarded resume succeeds.
 				// Source inspection requires Git outside this settlement transaction.
 				note = "已确认续跑，等待调度器重新核对前置源码分支"
 				if issue != nil {
-					note = "已确认续跑，等待固定账号恢复：" + issue.Error()
+					note = "已确认续跑，等待执行条件恢复：" + issue.Error()
 				}
 				run.Status, run.DeferredLoopID, run.UpdatedAt = "paused", continuationID, now
 				item.ActiveStageStatus, item.ProgressNote = run.Status, note

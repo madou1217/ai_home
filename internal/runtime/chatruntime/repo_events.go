@@ -30,37 +30,71 @@ func newEventRepository(db *Database, idFactory func(string) string) *EventRepos
 	return repo
 }
 
-// An unsuccessful resume may leave the previous native anchor untouched. It
-// still supersedes that turn's authority over descendants and terminals.
-func (r *EventRepository) checkStageTerminal(ctx context.Context, sid string, target stageControlTarget) (string, error) {
-	var kind string
+// StageTerminal reads the latest lifecycle record, not the last N activity
+// events. A later submission invalidates an old turn even in the same session.
+// A matching record is evidence for reporting, NOT permission to resume/stop.
+func (r *EventRepository) StageTerminal(ctx context.Context, s *Session, turn, run string) (EventEnvelope, error) {
+	if s == nil || !stageOwnedSession(s) || s.ActiveTurn != nil || s.State != "idle" && s.State != "closed" || turn == "" || run == "" {
+		return EventEnvelope{}, stageControlMismatch()
+	}
+	var ev EventEnvelope
 	err := r.db.withRead(ctx, func(db *sql.DB) error {
-		var payload string
-		var turn, run sql.NullString
-		err := db.QueryRowContext(ctx, `SELECT type, turn_id, run_id, payload_json FROM chat_runtime_events
+		rows, err := db.QueryContext(ctx, `SELECT event_id, session_id, seq, schema, type, at, turn_id, run_id, item_id, source_json, payload_json FROM chat_runtime_events
 			WHERE session_id = ? AND type IN ('turn.queued','turn.started','turn.completed','turn.failed','turn.interrupted','run.lost')
-			ORDER BY seq DESC LIMIT 1`, sid).Scan(&kind, &turn, &run, &payload)
+			ORDER BY seq DESC LIMIT 1`, s.SessionID)
 		if err != nil {
 			return err
 		}
-		p := parseJSONObject(payload)
-		if turn.String != target.turn || run.String != target.run || p["outcomeUnknown"] == true ||
-			kind != "turn.completed" && kind != "turn.failed" && kind != "turn.interrupted" {
+		defer rows.Close()
+		entries, err := scanEventRows(rows)
+		if err != nil {
+			return err
+		}
+		if len(entries) != 1 {
 			return stageControlMismatch()
 		}
-		if target.native == "" {
-			failure, _ := p["error"].(map[string]any)
-			want := "stage_native_turn_rejected"
-			if target.priorTurn != "" {
-				want = "stage_native_resume_rejected"
-			}
-			if kind != "turn.failed" || failure["code"] != want {
-				return stageControlMismatch()
-			}
+		ev = entries[0]
+		if ev.TurnID != turn || ev.RunID != run || ev.Seq > s.LastEventSeq ||
+			ev.Type != "turn.completed" && ev.Type != "turn.failed" && ev.Type != "turn.interrupted" && ev.Type != "run.lost" {
+			return stageControlMismatch()
 		}
 		return nil
 	})
-	return kind, err
+	if err != nil {
+		return EventEnvelope{}, err
+	}
+	return ev, nil
+}
+
+// Older interrupted/completed turns only recorded unresolved tools on the
+// queue. Never inherit that marker from a previous turn of a resumed session.
+func (ev EventEnvelope) StageOutcomeUnknown(s *Session) bool {
+	ctrl, _ := s.Policy["queueControl"].(map[string]any)
+	return ev.Type == "run.lost" || ev.Payload["outcomeUnknown"] == true ||
+		ev.RunID != "" && ctrl["lastRunId"] == ev.RunID && ctrl["reason"] == "tool_outcome_unknown"
+}
+
+// An unsuccessful resume may leave the previous native anchor untouched. It
+// still supersedes that turn's authority over descendants and terminals.
+func (r *EventRepository) checkStageTerminal(ctx context.Context, s *Session, target stageControlTarget) (string, error) {
+	ev, err := r.StageTerminal(ctx, s, target.turn, target.run)
+	if err != nil {
+		return "", err
+	}
+	if ev.StageOutcomeUnknown(s) {
+		return "", stageControlMismatch()
+	}
+	if target.native == "" {
+		failure, _ := ev.Payload["error"].(map[string]any)
+		want := "stage_native_turn_rejected"
+		if target.priorTurn != "" {
+			want = "stage_native_resume_rejected"
+		}
+		if ev.Type != "turn.failed" || failure["code"] != want {
+			return "", stageControlMismatch()
+		}
+	}
+	return ev.Type, nil
 }
 
 func (r *EventRepository) Append(ctx context.Context, sessionID string, draft EventDraft) (EventEnvelope, error) {

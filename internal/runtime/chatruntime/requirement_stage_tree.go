@@ -257,7 +257,7 @@ func (s *Service) RequirementStageQuiescent(ctx context.Context, original *Sessi
 		if actual, err := stageControlFor(current, stored); err != nil || actual != target {
 			return nil, stageControlMismatch()
 		}
-		terminal, err := s.store.Events.checkStageTerminal(bounded, current.SessionID, target)
+		terminal, err := s.store.Events.checkStageTerminal(bounded, current, target)
 		if err != nil {
 			return nil, err
 		}

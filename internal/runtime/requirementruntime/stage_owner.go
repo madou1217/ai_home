@@ -71,20 +71,6 @@ func (owner stageOwner) ownsCommand(cmd *chatruntime.Command, r requirements.Sta
 	return cmd.CommandID == stageCommandID(r) && cmd.SessionID == owner.sessionID && cmd.Type == "turn.submit"
 }
 
-// A lost run can look like a failed turn on an idle session. It is not
-// evidence of non-execution, cancellation, or a terminal review verdict.
-func checkStageSnapshot(snap *chatruntime.Snapshot, cmd *chatruntime.Command) error {
-	turn := str(cmd.Result["turnId"])
-	if snap == nil || snap.SessionID != cmd.SessionID || turn == "" ||
-		snap.ActiveTurn != nil && (snap.ActiveTurn.TurnID != turn || snap.ActiveTurn.RunID != str(cmd.Result["runId"])) {
-		return fmt.Errorf("%w: 原生快照与阶段轮次不匹配", requirements.ErrConflict)
-	}
-	if failed := snap.FailedTurn; failed != nil && failed.TurnID == turn && failed.OutcomeUnknown {
-		return fmt.Errorf("%w: 原生轮次结果不明，不能确认终态或重新派发", requirements.ErrConflict)
-	}
-	return nil
-}
-
 // Only compare the parent's final thread before submitting the next turn.
 // Once the new turn starts, a context overflow can legitimately replace it.
 func (owner stageOwner) canContinue(s *chatruntime.Session) bool {

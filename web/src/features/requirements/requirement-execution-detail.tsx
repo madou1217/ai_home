@@ -5,9 +5,15 @@ import { requirementsAPI, type Requirement, type RequirementInterventionType, ty
 import styles from './requirement-execution.module.css';
 import { needsHistoricalReview } from './requirement-dependencies';
 import RequirementTimeline from './requirement-timeline';
+import { outcomePending } from './requirement-stage-types';
 
 const STEP_LABEL: Record<RequirementStep['status'], string> = { pending: '待执行', running: '执行中', done: '已完成', blocked: '受阻' };
 const STEP_TONE: Record<RequirementStep['status'], string> = { pending: 'default', running: 'processing', done: 'success', blocked: 'error' };
+
+export function stepStatusTag(requirement: Requirement, status: RequirementStep['status']) {
+  if (status === 'running' && outcomePending(requirement)) return <Tag color="orange">结果待核对</Tag>;
+  return <Tag color={STEP_TONE[status]}>{STEP_LABEL[status]}</Tag>;
+}
 const INTERVENTION_LABEL: Record<RequirementInterventionType, string> = { clarify: '补充说明', correct: '执行纠偏', rework: 'Review 返工' };
 const EDITABLE_STATES = ['paused', 'waiting', 'review', 'completed', 'blocked'];
 const STAGE_CONTEXT: Partial<Record<Requirement['status'], [string, string]>> = {
@@ -79,7 +85,8 @@ export default function RequirementExecutionDetail({ requirement, onChanged, onT
   const steps = requirement.steps || [];
   const activeIndex = executionStepIndex(requirement);
   const canIntervene = !requirement.workflow && (EDITABLE_STATES.includes(requirement.status) || (Boolean(requirement.sessionId) && ['idea', 'ready'].includes(requirement.status)));
-  const stageContext = needsHistoricalReview(requirement) ? ['历史记录尚待复核', '创建后续复核需求，重新检查改动与验证证据'] : STAGE_CONTEXT[requirement.status] || ['等待执行报告', '等待执行计划'];
+  const held = outcomePending(requirement);
+  const stageContext = held ? ['执行结果待核对', '请核对原 Work 会话及实际变更'] : needsHistoricalReview(requirement) ? ['历史记录尚待复核', '创建后续复核需求，重新检查改动与验证证据'] : STAGE_CONTEXT[requirement.status] || ['等待执行报告', '等待执行计划'];
   const nextStep = steps.find((step) => step.status === 'pending');
   function openIntervention(type: RequirementInterventionType, index = activeIndex) {
     requestRef.current = null;
@@ -113,14 +120,14 @@ export default function RequirementExecutionDetail({ requirement, onChanged, onT
         {canIntervene ? <Space wrap>
           <Button icon={<EditOutlined />} onClick={() => openIntervention('clarify')}>补充说明</Button>
           <Button icon={<ReloadOutlined />} onClick={() => openIntervention(requirement.status === 'review' || requirement.status === 'completed' ? 'rework' : 'correct')}>{requirement.status === 'review' || requirement.status === 'completed' ? '退回返工' : '从指定步骤纠偏'}</Button>
-        </Space> : requirement.workflow ? <small>补充、暂停和纠偏请使用上方当前阶段的控制。</small> : ['running', 'queued'].includes(requirement.status) ? <small>先暂停执行，即可补充说明或从指定步骤调整方向。</small> : null}
+        </Space> : held ? null : requirement.workflow ? <small>补充、暂停和纠偏请使用上方当前阶段的控制。</small> : ['running', 'queued'].includes(requirement.status) ? <small>先暂停执行，即可补充说明或从指定步骤调整方向。</small> : null}
       </section> : null}
 
       <section>
         <div className={styles.sectionHead}><h3>{requirement.workflow ? 'Do 实施步骤' : '执行步骤'}</h3><span>{steps.filter((step) => step.status === 'done').length} / {steps.length} 已完成</span></div>
         {steps.length ? <ol className={styles.steps}>{steps.map((step, index) => (
           <li key={step.id || index} data-current={index === activeIndex} data-status={step.status}>
-            <div className={styles.stepHead}><span className={styles.stepNumber}>{index + 1}</span><strong>{step.text}</strong><Tag color={STEP_TONE[step.status]}>{STEP_LABEL[step.status]}</Tag></div>
+            <div className={styles.stepHead}><span className={styles.stepNumber}>{index + 1}</span><strong>{step.text}</strong>{stepStatusTag(requirement, step.status)}</div>
             <div className={styles.stepTime}>{stepDuration(step)}{step.completedAt ? ' · 完成于 ' + formatTime(step.completedAt) : ''}</div>
             {step.inputSummary ? <div className={styles.stepEvidence}><span>输入 / 约束</span><p>{step.inputSummary}</p></div> : null}
             {step.outputSummary ? <div className={styles.stepEvidence}><span>执行结果</span><p>{step.outputSummary}</p></div> : null}

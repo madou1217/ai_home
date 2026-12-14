@@ -1,5 +1,9 @@
 export type RequirementStage = 'plan' | 'do' | 'review';
-export type RequirementStageStatus = 'queued' | 'running' | 'paused' | 'blocked' | 'completed' | 'failed' | 'cancelled';
+export type RequirementStageStatus = 'queued' | 'running' | 'paused' | 'blocked' | 'completed' | 'failed' | 'cancelled' | 'outcome_unknown';
+
+export function outcomePending(item: { activeStageStatus?: RequirementStageStatus }): boolean {
+  return item.activeStageStatus === 'outcome_unknown';
+}
 
 export interface StageAgentSpec {
   name: string;
@@ -45,6 +49,7 @@ export interface RequirementStageRun {
   revision: number;
   attempt: number;
   status: RequirementStageStatus;
+  unconfirmed?: { eventId: string; runId: string; seq: number; kind: string; at: number; nativeThreadId?: string };
   parentRunId?: string;
   candidateSha?: string;
   requested: StageAgentSpec;
@@ -90,11 +95,11 @@ export const REQUIREMENT_STAGES: RequirementStage[] = ['plan', 'do', 'review'];
 export const STAGE_NAME: Record<RequirementStage, string> = { plan: 'Plan · 规划', do: 'Do · 实施', review: 'Review · 独立审查' };
 export const STAGE_STATUS: Record<RequirementStageStatus, string> = {
   queued: '等待执行', running: '执行中', paused: '已暂停', blocked: '受阻',
-  completed: '阶段完成', failed: '执行失败', cancelled: '已取消'
+  completed: '阶段完成', failed: '执行失败', cancelled: '已取消', outcome_unknown: '结果待核对'
 };
 export const STAGE_COLOR: Record<RequirementStageStatus, string> = {
   queued: 'gold', running: 'processing', paused: 'warning', blocked: 'error',
-  completed: 'success', failed: 'error', cancelled: 'default'
+  completed: 'success', failed: 'error', cancelled: 'default', outcome_unknown: 'orange'
 };
 
 export function stageError(error: unknown): { status?: number; message: string } {

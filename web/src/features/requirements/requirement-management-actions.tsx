@@ -1,6 +1,7 @@
 import { Button, Dropdown, Modal, Tooltip } from 'antd';
 import { DeleteOutlined, InboxOutlined, MoreOutlined } from '@ant-design/icons';
 import type { Requirement } from './requirements-api';
+import { outcomePending } from './requirement-stage-types';
 
 export function canArchiveRequirement(requirement: Requirement): boolean {
   if (requirement.activeStageRunId) return ['blocked', 'done'].includes(requirement.status);
@@ -9,6 +10,7 @@ export function canArchiveRequirement(requirement: Requirement): boolean {
 }
 
 export function requirementDeletionBlock(requirement: Requirement, requirements: Requirement[]): string {
+  if (outcomePending(requirement)) return '阶段结果待核对，工作区和执行记录已保留。';
   if (['queued', 'running', 'waiting', 'paused'].includes(requirement.status)) return '任务处于活动状态，请先取消执行。';
   if (requirement.activeStageRunId || requirement.sessionId || requirement.startedAt || requirement.assignedAt || requirement.commitSha
     || requirement.reviewedAt || requirement.reviewSnapshot || requirement.publication) return '已有执行、验收或源码交付记录，请归档保留。';

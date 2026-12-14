@@ -232,9 +232,13 @@ func checkpointSessionSegment(sessionID string) (string, error) {
 	return seg, nil
 }
 
-const checkpointPrelude = `command -v git >/dev/null 2>&1 || { echo AIH_NO_GIT; exit 0; }
+const checkpointRepository = `command -v git >/dev/null 2>&1 || { echo AIH_NO_GIT; exit 0; }
 top=$(git rev-parse --show-toplevel 2>/dev/null) || { echo AIH_NO_REPO; exit 0; }
-cd "$top" || exit 3
+cd "$top" || exit 3`
+
+// Only commands that inspect or update the working tree need a private index.
+// Listing refs must not copy the index or create scratch files under .git.
+const checkpointPrelude = checkpointRepository + `
 gitdir=$(git rev-parse --absolute-git-dir) || exit 4
 tmp="$gitdir/aih-ckpt-index.$$"
 trap 'rm -f "$tmp" "$tmp.lock"' EXIT
@@ -298,8 +302,8 @@ echo "AIH_CKPT $commit $tree 0"`, checkTree, refPrefix, parent, reuse, checkpoin
 
 func buildCheckpointListScript(seg string) string {
 	refPrefix := checkpointShQuote(checkpointRefRoot + "/" + seg + "/")
-	return checkpointPrelude + fmt.Sprintf(`
-git for-each-ref --sort=-creatordate --format='AIH_REF %%(refname) %%(objectname) %%(creatordate:unix) %%(subject)' %s`, refPrefix)
+	return checkpointRepository + fmt.Sprintf(`
+exec git for-each-ref --sort=-creatordate --format='AIH_REF %%(refname) %%(objectname) %%(creatordate:unix) %%(subject)' %s`, refPrefix)
 }
 
 func buildCheckpointDiffScript(commit string) string {

@@ -29,7 +29,12 @@ func BuildWorkPrompt(item Requirement) string {
 	fmt.Fprintf(&b, "## 工作区\n主目录：%s\n名称：%s\n只在授权工作区执行；先读取适用 AGENTS.md。保留其他人的未提交改动。\n\n", item.WorkspacePath, item.WorkspaceLabel)
 	b.WriteString("## 本次执行的固定步骤（stepIndex 从 0 开始，不要重新编号）\n")
 	for index, step := range item.Steps {
-		fmt.Fprintf(&b, "- stepIndex=%d [%s] %s\n", index, step.Status, step.Text)
+		fmt.Fprintf(&b, "- stepIndex=%d [%s] ", index, step.Status)
+		if item.Workflow != nil {
+			fmt.Fprintf(&b, "步骤 %s：", step.ID)
+		}
+		b.WriteString(step.Text)
+		b.WriteByte('\n')
 		if step.InputSummary != "" {
 			fmt.Fprintf(&b, "  输入：%s\n", step.InputSummary)
 		}

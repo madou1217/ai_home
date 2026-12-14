@@ -292,6 +292,7 @@ function AppDeskWorkspace() {
 
   const inFlightRef = useRef(false);
   const historyInFlightRef = useRef(false);
+  const capabilitiesInFlightRef = useRef(false);
   const mountedRef = useRef(true);
   const mutationEpochRef = useRef(0);
   const proxyPrevRef = useRef<{ initialized: boolean; leaseActive: boolean; reconnects: number }>({
@@ -445,9 +446,6 @@ function AppDeskWorkspace() {
     () => appCatalog.find((item) => item.id === launchAppId),
     [appCatalog, launchAppId]
   );
-  useEffect(() => {
-    void appDeskAPI.capabilities().then((value) => setCapabilities(value)).catch(() => undefined);
-  }, []);
 
   useEffect(() => {
     if (!launchOpen || !launchAppId) {
@@ -704,7 +702,17 @@ function AppDeskWorkspace() {
   }, [showFeedback]);
 
   const openLaunch = () => {
+    if (!canManage || stale.current || !isCurrent()) return;
     setLaunchOpen(true);
+    // Only the launch dialog uses guard capabilities. Share a pending read
+    // across reopens on this device, and retry a failed read on the next open.
+    if (!capabilities && !capabilitiesInFlightRef.current) {
+      capabilitiesInFlightRef.current = true;
+      void appDeskAPI.capabilities()
+        .then((value) => { if (isCurrent()) setCapabilities(value); })
+        .catch(() => undefined)
+        .finally(() => { capabilitiesInFlightRef.current = false; });
+    }
     if (appCatalog.length === 0 && !appCatalogLoading) {
       void loadAppCatalog();
     }

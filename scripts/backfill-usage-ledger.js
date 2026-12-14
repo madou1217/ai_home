@@ -2,10 +2,8 @@
 'use strict';
 
 /**
- * 把 Node 的历史 token 事实（aih.model_usage_records）导入 Go 的 usage_ledger。
- *
- * 为什么需要：额度统计页要切到 Go，但 Go 账本只有切换之后的数据；Node 手里有一百多万条
- * 历史。导入接口按 source_key 幂等，脚本可以反复跑，切流前再补一次增量即可。
+ * 将旧版 Node 记录的历史用量导入 Go 的 usage_ledger。只读源库，按 source_key 幂等。
+ * 脚本是一次性客户端，直接请求 aih-server，不依赖 Node 中转服务。
  *
  * 用法：node scripts/backfill-usage-ledger.js [--batch 2000] [--dry-run] [--limit N] [--db PATH] [--source-db OFFLINE_PATH]
  */
@@ -15,19 +13,28 @@ const { DatabaseSync } = require('node:sqlite');
 const { getBusinessDatabasePath } = require('../lib/server/business-database');
 const { resolveAiHomeDir } = require('../lib/runtime/aih-home');
 
-// 走 Node 的中转路由：Go 的 management key 是 Node 启动时生成的，脚本拿不到。
-const ENDPOINT = process.env.AIH_IMPORT_ENDPOINT
-  || 'http://127.0.0.1:9527/v0/webui/usage/backfill';
+const DEFAULT_ENDPOINT = 'http://127.0.0.1:9527/v1/management/usage/import';
+const MAX_BATCH = 2000; // usagestatsapi.MaxImportEvents
 
 function parseArgs(argv) {
-  const options = { batch: 2000, dryRun: false, limit: 0, db: '', sourceDb: '' };
+  const options = { batch: MAX_BATCH, dryRun: false, limit: 0, db: '', sourceDb: '' };
   for (let index = 0; index < argv.length; index += 1) {
-    if (argv[index] === '--batch') options.batch = Number(argv[index + 1]) || options.batch;
-    if (argv[index] === '--help') options.help = true;
-    if (argv[index] === '--dry-run') options.dryRun = true;
-    if (argv[index] === '--limit') options.limit = Number(argv[index + 1]) || 0;
-    if (argv[index] === '--db') options.db = argv[index + 1];
-    if (argv[index] === '--source-db') options.sourceDb = argv[index + 1];
+    if (argv[index] === '--batch' || argv[index] === '--limit') {
+      const flag = argv[index];
+      const value = Number(argv[++index]);
+      if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${flag} 必须是正整数`);
+      if (flag === '--batch') options.batch = Math.min(value, MAX_BATCH);
+      else options.limit = value;
+      continue;
+    }
+    if (argv[index] === '--help' || argv[index] === '-h') options.help = true;
+    else if (argv[index] === '--dry-run') options.dryRun = true;
+    else if (argv[index] === '--db' || argv[index] === '--source-db') {
+      const flag = argv[index];
+      const file = argv[++index];
+      if (!file?.trim() || file.startsWith('-')) throw new Error(`${flag} 需要数据库路径`);
+      options[flag === '--db' ? 'db' : 'sourceDb'] = file;
+    } else throw new Error('未知参数: ' + argv[index]);
   }
   return options;
 }
@@ -69,9 +76,15 @@ async function main() {
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {
     console.log('Usage: node scripts/backfill-usage-ledger.js [--batch N] [--dry-run] [--limit N] [--db PATH] [--source-db PATH]');
+    console.log(`AIH_IMPORT_ENDPOINT: 完整的 Go 导入地址，指定数据库或数据目录时写入必填（默认 ${DEFAULT_ENDPOINT}）`);
     return;
   }
-  const dbPath = options.db || getBusinessDatabasePath(resolveAiHomeDir());
+  // 数据库副本可能沿用原管理密钥。不能从文件位置推断要写入的服务。
+  const endpoint = process.env.AIH_IMPORT_ENDPOINT?.trim();
+  const explicit = process.env.AIH_HOME_DIR || process.env.AI_HOME_DIR;
+  const customDb = options.db || options.sourceDb || explicit || process.env.AI_HOME || process.env.AIH_HOST_HOME;
+  if (!options.dryRun && customDb && !endpoint) throw new Error('请用 AIH_IMPORT_ENDPOINT 明确指定写入目标');
+  const dbPath = options.db || getBusinessDatabasePath(resolveAiHomeDir({ aiHomeDir: explicit }));
   const sourcePath = options.sourceDb || dbPath;
   const goDb = new DatabaseSync(dbPath, { readOnly: true });
   let db;
@@ -122,7 +135,7 @@ async function main() {
        ORDER BY id
        LIMIT ?`);
     for (;;) {
-      const rows = select.all(cursor, options.batch);
+      const rows = select.all(cursor, options.limit ? Math.min(options.batch, options.limit - total) : options.batch);
       if (rows.length === 0) break;
       cursor = Number(rows[rows.length - 1].id);
       total += rows.length;
@@ -136,15 +149,20 @@ async function main() {
           return !cutoff || event.occurred_at_ms < cutoff;
         });
       if (!options.dryRun && events.length > 0) {
-        const response = await fetch(ENDPOINT, {
+        const response = await fetch(endpoint || DEFAULT_ENDPOINT, {
           method: 'POST',
+          redirect: 'error',
           headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
           body: JSON.stringify({ events })
         });
-        if (!response.ok) throw new Error('import failed: ' + response.status + ' ' + (await response.text()).slice(0, 200));
-        const payload = await response.json();
-        imported += Number(payload.data && payload.data.imported) || 0;
-        skipped += Number(payload.data && payload.data.skipped) || 0;
+        if (!response.ok) throw new Error('import failed: HTTP ' + response.status);
+        const { data } = await response.json();
+        if (!Number.isSafeInteger(data?.imported) || data.imported < 0 || !Number.isSafeInteger(data.skipped)
+          || data.skipped < 0 || data.imported + data.skipped !== events.length) {
+          throw new Error('Go 用量导入回执与提交条数不符');
+        }
+        imported += data.imported;
+        skipped += data.skipped;
       }
       if (total % 50000 === 0) {
         console.log('progress scanned=' + total + ' imported=' + imported + ' skipped=' + skipped);

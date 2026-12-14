@@ -142,17 +142,11 @@ func (r *TurnMetricsRepository) hasVisibleOutputTx(ctx context.Context, tx *sql.
 	return isOutputTimelineMap(item)
 }
 
-func (r *TurnMetricsRepository) finishInTx(ctx context.Context, tx *sql.Tx, sessionID string, terminal EventDraft) error {
-	var activeTurnJSON sql.NullString
-	err := tx.QueryRowContext(ctx, `SELECT active_turn_json FROM chat_runtime_sessions WHERE session_id = ?`, sessionID).Scan(&activeTurnJSON)
-	if err != nil || !activeTurnJSON.Valid || strings.TrimSpace(activeTurnJSON.String) == "" {
-		return err
-	}
-	var active ActiveTurn
-	if err := json.Unmarshal([]byte(activeTurnJSON.String), &active); err != nil {
-		return nil
-	}
-	if active.TurnID != terminal.TurnID || active.StartedAt == 0 {
+// Metrics and settlement use the same projection. Do not re-issue a
+// history import under a managed stage's current run ID.
+func (r *TurnMetricsRepository) finishInTx(ctx context.Context, tx *sql.Tx, session *Session, terminal EventDraft, items []TimelineItem) error {
+	active := session.ActiveTurn
+	if active == nil || active.TurnID != terminal.TurnID || active.StartedAt == 0 {
 		return nil
 	}
 	completedAt := r.db.clock()
@@ -177,10 +171,6 @@ func (r *TurnMetricsRepository) finishInTx(ctx context.Context, tx *sql.Tx, sess
 		}
 	}
 
-	items, err := readTurnTimelineTx(ctx, tx, sessionID, active.TurnID)
-	if err != nil {
-		return err
-	}
 	var targetIdx = -1
 	var lastAnswer = -1
 	var lastReasoning = -1
@@ -207,7 +197,7 @@ func (r *TurnMetricsRepository) finishInTx(ctx context.Context, tx *sql.Tx, sess
 		status = "cancelled"
 	}
 
-	for _, item := range items {
+	for i, item := range items {
 		if !isOutputTimelineItem(item) {
 			continue
 		}
@@ -221,16 +211,17 @@ func (r *TurnMetricsRepository) finishInTx(ctx context.Context, tx *sql.Tx, sess
 		if item.ID == targetID {
 			nextItem.Detail["metrics"] = metrics
 		}
-		if _, err := r.events.appendInTx(ctx, tx, sessionID, EventDraft{
+		if _, err := r.events.appendInTx(ctx, tx, session.SessionID, EventDraft{
 			Type:    "timeline.item.completed",
 			TurnID:  active.TurnID,
 			RunID:   active.RunID,
 			At:      &completedAt,
 			Source:  terminal.Source,
-			Payload: map[string]any{"item": itemToMap(nextItem)},
+			Payload: settledPayload(session, nextItem),
 		}, false, nil); err != nil {
 			return err
 		}
+		items[i] = nextItem
 	}
 	return nil
 }

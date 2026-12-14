@@ -266,7 +266,27 @@ func shellPreview(raw string) string {
 	return clip(strings.Join(parts, " "), 150)
 }
 
+// The envelope only says that an item closed. A failed or cancelled
+// attempt is activity, not success; unknown effects are neither.
+func toolResult(status string) (string, string) {
+	switch status {
+	case "completed":
+		return "tool.completed", "执行结束"
+	case "failed":
+		return "tool.failed", "执行失败"
+	case "cancelled", "canceled":
+		return "tool.cancelled", "已取消"
+	default:
+		return "tool.outcome_unknown", "工具执行结果待核对"
+	}
+}
+
 func (w *workSteps) tool(event chatruntime.EventEnvelope, item, detail map[string]any) requirements.ProgressUpdate {
+	status, _ := item["status"].(string)
+	outcome, result := toolResult(status)
+	if event.Type == "timeline.item.completed" && outcome == "tool.outcome_unknown" {
+		return requirements.ProgressUpdate{Kind: outcome, StepIndex: w.active, Note: result}
+	}
 	kind := str(item["kind"])
 	label := map[string]string{"tool": "工具", "shell": "终端命令", "command": "终端命令", "terminal": "终端命令", "file_change": "文件变更"}[kind]
 	if name := str(detail["name"]); kind == "tool" && toolID.MatchString(name) {
@@ -298,14 +318,7 @@ func (w *workSteps) tool(event chatruntime.EventEnvelope, item, detail map[strin
 		update.Note = "开始执行 · " + label
 		return update
 	}
-	result := map[string]string{"failed": "执行失败", "cancelled": "已取消", "completed": "执行结束"}[str(item["status"])]
-	if result == "" {
-		result = "执行结束"
-	}
-	update.Kind = "tool.completed"
-	if str(item["status"]) == "failed" {
-		update.Kind = "tool.failed"
-	}
+	update.Kind = outcome
 	parts := []string{label + " · " + result}
 	if code := detail["exitCode"]; code != nil {
 		if n, err := strconv.Atoi(fmt.Sprint(code)); err == nil {
@@ -346,7 +359,8 @@ func (w *workSteps) timeline(event chatruntime.EventEnvelope) ([]requirements.Pr
 		}
 	case "tool", "shell", "command", "terminal", "file_change":
 		if event.Type == "timeline.item.started" || event.Type == "timeline.item.completed" {
-			return []requirements.ProgressUpdate{w.tool(event, item, detail)}, event.Type == "timeline.item.completed"
+			update := w.tool(event, item, detail)
+			return []requirements.ProgressUpdate{update}, event.Type == "timeline.item.completed" && update.Kind != "tool.outcome_unknown"
 		}
 	}
 	return nil, false

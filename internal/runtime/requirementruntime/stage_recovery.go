@@ -44,11 +44,11 @@ func (d *WorkDispatcher) VerifyLateFailures(ctx context.Context, item requiremen
 	if err != nil {
 		return "", 0, err
 	}
-	held, err := unconfirmedStage(sess, event)
+	held, err := unconfirmedStage(sess, event.EventEnvelope)
 	if err != nil || event.Type != "turn.failed" || event.Payload["outcomeUnknown"] != true || held.Unconfirmed == nil || *held.Unconfirmed != *r.Unconfirmed {
 		return "", 0, fmt.Errorf("%w: 待核对事件与原生终态不匹配", requirements.ErrConflict)
 	}
-	n, err := c.InspectLateStageFailures(ctx, sess, cmd, event)
+	n, err := c.InspectLateStageFailures(ctx, sess, cmd, event.EventEnvelope)
 	if err != nil || n < 1 {
 		return "", 0, fmt.Errorf("%w: 未确认原生失败回执或后台静止，继续保留工作区", requirements.ErrConflict)
 	}

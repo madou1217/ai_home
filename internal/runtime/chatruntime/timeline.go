@@ -66,46 +66,87 @@ func ProjectTimeline(events []EventEnvelope) []TimelineItem {
 	return out
 }
 
-func readTurnTimelineTx(ctx context.Context, tx *sql.Tx, sessionID, turnID string) ([]TimelineItem, error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT type, payload_json FROM chat_runtime_events
-		WHERE session_id = ? AND turn_id = ? AND type LIKE 'timeline.item.%' ORDER BY seq
-	`, sessionID, turnID)
+// A derived completion closes the displayed item, not the worker's report.
+func settledPayload(session *Session, item TimelineItem) map[string]any {
+	payload := map[string]any{"item": itemToMap(item)}
+	if stageOwnedSession(session) {
+		payload["stageSettlement"] = true
+	}
+	return payload
+}
+
+// Limit stage settlement and metrics to the same run. Ordinary Chat keeps
+// its existing session/turn projection.
+func readRunTimelineTx(ctx context.Context, tx *sql.Tx, sessionID, turnID, runID, provider string) ([]TimelineItem, bool, error) {
+	query := `SELECT type, item_id, payload_json FROM chat_runtime_events
+		WHERE session_id = ? AND turn_id = ? AND type LIKE 'timeline.item.%'`
+	args := []any{sessionID, turnID}
+	if runID != "" {
+		query += ` AND run_id = ? AND json_extract(source_json, '$.provider') = ?`
+		args = append(args, runID, provider)
+	}
+	rows, err := tx.QueryContext(ctx, query+" ORDER BY seq", args...)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer rows.Close()
 	var events []EventEnvelope
+	unknown := false
 	for rows.Next() {
 		var evType, payloadJSON string
-		if err := rows.Scan(&evType, &payloadJSON); err != nil {
-			return nil, err
+		var id sql.NullString
+		if err := rows.Scan(&evType, &id, &payloadJSON); err != nil {
+			return nil, false, err
 		}
-		events = append(events, EventEnvelope{
-			Type:    evType,
-			Payload: parseJSONObject(payloadJSON),
-		})
+		payload := parseJSONObject(payloadJSON)
+		if runID != "" && evType == "timeline.item.delta" && (id.String == "" || payload["itemId"] != id.String) {
+			unknown = true
+			continue
+		}
+		if runID != "" && evType != "timeline.item.delta" {
+			item, _ := payload["item"].(map[string]any)
+			if id.String == "" || item["id"] != id.String || item["turnId"] != turnID {
+				unknown = true
+				continue
+			}
+			if _, exec := timelineExecutionKinds[asString(item["kind"])]; exec && evType == "timeline.item.completed" && !knownToolStatus(asString(item["status"])) {
+				unknown = true
+			}
+		}
+		events = append(events, EventEnvelope{Type: evType, Payload: payload})
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return ProjectTimeline(events), nil
+	return ProjectTimeline(events), unknown, nil
 }
 
-func settleTurnTimelineTx(ctx context.Context, tx *sql.Tx, events *EventRepository, db *Database, sessionID string, terminal EventDraft) (bool, error) {
+func settleTurnTimelineTx(ctx context.Context, tx *sql.Tx, events *EventRepository, db *Database, session *Session, terminal EventDraft) (bool, error) {
 	if terminal.TurnID == "" {
 		return false, nil
 	}
-	items, err := readTurnTimelineTx(ctx, tx, sessionID, terminal.TurnID)
+	sessionID, runID := session.SessionID, ""
+	if stageOwnedSession(session) {
+		if terminal.RunID == "" || terminal.Source.Provider != session.Provider || session.ActiveTurn == nil || session.ActiveTurn.TurnID != terminal.TurnID || session.ActiveTurn.RunID != terminal.RunID {
+			return false, stageControlMismatch()
+		}
+		runID = terminal.RunID
+	}
+	items, outcomeUnknown, err := readRunTimelineTx(ctx, tx, sessionID, terminal.TurnID, runID, session.Provider)
 	if err != nil {
+		return false, err
+	}
+	if err := events.turnMetrics.finishInTx(ctx, tx, session, terminal, items); err != nil {
 		return false, err
 	}
 	at := db.clock()
 	if terminal.At != nil {
 		at = *terminal.At
 	}
-	outcomeUnknown := false
 	for _, item := range items {
+		if _, exec := timelineExecutionKinds[item.Kind]; runID != "" && exec && item.Status == "unknown" {
+			outcomeUnknown = true
+		}
 		if _, isOpen := timelineOpenStatuses[item.Status]; !isOpen {
 			continue
 		}
@@ -129,7 +170,7 @@ func settleTurnTimelineTx(ctx context.Context, tx *sql.Tx, events *EventReposito
 			RunID:   terminal.RunID,
 			At:      &at,
 			Source:  terminal.Source,
-			Payload: map[string]any{"item": itemToMap(settled)},
+			Payload: settledPayload(session, settled),
 		}, false, nil); err != nil {
 			return false, err
 		}

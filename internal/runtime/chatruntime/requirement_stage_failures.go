@@ -27,7 +27,7 @@ type stageShellEvidence struct {
 // Require an intact, bounded submission. Only known, paired tool records are
 // eligible. A missing start or an unknown non-shell item keeps the whole hold.
 func (r *EventRepository) unresolvedShells(ctx context.Context, session *Session, submit *Command, target stageControlTarget, held EventEnvelope) (*stageShellEvidence, error) {
-	last, err := r.StageTerminal(ctx, session, target.turn, target.run)
+	last, err := r.latestStageTerminal(ctx, session, target.turn, target.run)
 	if err != nil {
 		return nil, err
 	}

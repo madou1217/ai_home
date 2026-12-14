@@ -64,7 +64,7 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 		return o, e
 	}
 	if last.StageOutcomeUnknown(s) {
-		return unconfirmedStage(s, last)
+		return unconfirmedStage(s, last.EventEnvelope)
 	}
 	observed, _ := s.RuntimeBinding["requirementStageObserved"].(map[string]any)
 	if str(observed["turnId"]) == o.TurnID {
@@ -89,16 +89,22 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 			return o, nil
 		}
 	}
-	// Replay canonical events in sequence; cursor advances only with their outputs.
-	events, e := c.Store().ListEvents(ctx, sid, r.Cursor, &snap.ThroughSeq, 512)
+	// Do not replay another attempt or a history import after the terminal.
+	through := snap.ThroughSeq
+	if last.Type != "" {
+		through = last.Seq
+	}
+	o.Cursor = max(r.Cursor, cmd.AcceptedSeq)
+	events, e := c.Store().ListEvents(ctx, sid, o.Cursor, &through, 512)
 	if e != nil {
 		return o, e
 	}
 	work := newWorkSteps(item.Steps)
 	var terminal string
+	var children []chatruntime.EventEnvelope
 	for _, ev := range events {
 		o.Cursor = ev.Seq
-		if ev.TurnID != o.TurnID {
+		if ev.SessionID != sid || ev.TurnID != o.TurnID || ev.RunID != cmd.Result["runId"] || ev.Source.Provider != s.Provider {
 			continue
 		}
 		before := len(o.Updates)
@@ -120,6 +126,17 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 			}
 			terminal = last.Type
 		case "timeline.item.started", "timeline.item.completed", "timeline.item.updated":
+			entry, _ := ev.Payload["item"].(map[string]any)
+			if ev.ItemID == "" || entry["id"] != ev.ItemID || entry["turnId"] != o.TurnID {
+				return requirements.StageObservation{}, fmt.Errorf("%w: 原生条目与阶段轮次不匹配", requirements.ErrConflict)
+			}
+			detail, _ := entry["detail"].(map[string]any)
+			if (entry["kind"] == "message" || entry["kind"] == "plan") && chatruntime.StageDerivedReport(ev.Payload, detail) {
+				continue
+			}
+			if entry["kind"] == "subagent" {
+				children = append(children, ev)
+			}
 			us, _ := work.timeline(ev)
 			for _, u := range us {
 				if u.Note != "" {
@@ -139,18 +156,22 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 			o.Updates[i].StageEventSeq = ev.Seq
 		}
 	}
-	if o.Cursor == 0 {
-		o.Cursor = r.Cursor
-	}
-	o.Subagents = stageSubagents(snap, o.TurnID, o.NativeThreadID, r.Subagents)
-	if terminal == "" && o.Cursor >= snap.ThroughSeq {
+	if o.Cursor >= through {
 		terminal = last.Type
 	}
+	items := chatruntime.ProjectTimeline(children)
+	if terminal != "" {
+		items = last.Items
+	}
+	o.Subagents = stageSubagents(items, o.TurnID, o.NativeThreadID, r.Subagents)
 	if terminal != "" {
 		if o.NativeThreadID == "" && terminal == "turn.failed" && str(s.RuntimeBinding["nativeSessionId"]) == "" {
 			o.State = "not_started"
 			o.Reason = "阶段在建立原生线程之前失败"
 			return o, nil
+		}
+		if o.Subagents != nil {
+			r.Subagents = o.Subagents
 		}
 		quiet, proofErr := c.RequirementStageQuiescent(ctx, s, cmd, stageChildIDs(r), r.ControlIntent != "")
 		if proofErr != nil || !quiet {
@@ -193,10 +214,7 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 			o.State = "completed"
 			break
 		}
-		facts, e := readTurnFacts(ctx, c, snap, o.TurnID, r.Stage == "plan" || r.Stage == "review")
-		if e != nil {
-			return o, e
-		}
+		facts := stageTurnFacts(last.Items, r.Stage == "plan" || r.Stage == "review")
 		o.HadWork = facts.hadWork
 		o.Final = facts.final
 		o.State = "completed"
@@ -387,12 +405,12 @@ func (d *WorkDispatcher) stageRolloutModel(ctx context.Context, account string, 
 	}
 	return model
 }
-func stageSubagents(snap *chatruntime.Snapshot, turnID, parent string, history []requirements.StageSubagent) []requirements.StageSubagent {
+func stageSubagents(items []chatruntime.TimelineItem, turnID, parent string, history []requirements.StageSubagent) []requirements.StageSubagent {
 	if parent == "" {
-		return nil
+		return history
 	}
 	out := append([]requirements.StageSubagent{}, history...)
-	for _, it := range snap.Timeline {
+	for _, it := range items {
 		if it.TurnID != turnID || it.Kind != "subagent" || str(it.Detail["senderThreadId"]) != parent || str(it.Detail["tool"]) != "spawnAgent" {
 			continue
 		}
@@ -467,9 +485,10 @@ func (d *WorkDispatcher) StopStage(ctx context.Context, item requirements.Requir
 				return o, err
 			}
 			if ev.StageOutcomeUnknown(s) {
-				return unconfirmedStage(s, ev)
+				return unconfirmedStage(s, ev.EventEnvelope)
 			}
 			if ev.Type != "" {
+				r.Subagents = stageSubagents(ev.Items, tid, r.NativeThreadID, r.Subagents)
 				quiet, proofErr := c.RequirementStageQuiescent(deadline, s, cmd, stageChildIDs(r), true)
 				if proofErr != nil {
 					return o, fmt.Errorf("%w: 子树静止待确认：%s", requirements.ErrConflict, summaryText(proofErr.Error()))
@@ -555,6 +574,7 @@ func (d *WorkDispatcher) verifyStageStopped(ctx context.Context, item requiremen
 	if terminal.Type == "" || terminal.StageOutcomeUnknown(sess) || (reviewRetry && terminal.Type != "turn.completed" && terminal.Type != "turn.failed") {
 		return fmt.Errorf("%w: 本轮原生终态尚未确认", requirements.ErrConflict)
 	}
+	r.Subagents = stageSubagents(terminal.Items, turn, r.NativeThreadID, r.Subagents)
 	quiet, e := c.RequirementStageQuiescent(ctx, sess, cmd, stageChildIDs(r), false)
 	if e != nil {
 		return e

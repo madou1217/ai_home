@@ -274,6 +274,10 @@ func (trace *sessionTrace) accept(event chatruntime.EventEnvelope) bool {
 		return false
 	}
 	if trace.turnID == "" {
+		// History import may publish item events while a submit is starting.
+		if event.Type != "turn.queued" && event.Type != "turn.started" {
+			return false
+		}
 		trace.turnID = event.TurnID
 	}
 	if trace.turnID != event.TurnID {

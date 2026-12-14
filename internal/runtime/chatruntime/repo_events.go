@@ -29,10 +29,10 @@ func newEventRepository(db *Database, idFactory func(string) string) *EventRepos
 	return repo
 }
 
-// StageTerminal reads the latest lifecycle record, not the last N activity
+// latestStageTerminal reads the latest lifecycle record, not the last N activity
 // events. A later submission invalidates an old turn even in the same session.
 // A matching record is evidence for reporting, NOT permission to resume/stop.
-func (r *EventRepository) StageTerminal(ctx context.Context, s *Session, turn, run string) (EventEnvelope, error) {
+func (r *EventRepository) latestStageTerminal(ctx context.Context, s *Session, turn, run string) (EventEnvelope, error) {
 	if s == nil || !stageOwnedSession(s) || s.ActiveTurn != nil || s.State != "idle" && s.State != "closed" || turn == "" || run == "" {
 		return EventEnvelope{}, stageControlMismatch()
 	}
@@ -65,22 +65,14 @@ func (r *EventRepository) StageTerminal(ctx context.Context, s *Session, turn, r
 	return ev, nil
 }
 
-// Older interrupted/completed turns only recorded unresolved tools on the
-// queue. Never inherit that marker from a previous turn of a resumed session.
-func (ev EventEnvelope) StageOutcomeUnknown(s *Session) bool {
-	ctrl, _ := s.Policy["queueControl"].(map[string]any)
-	return ev.Type == "run.lost" || ev.Payload["outcomeUnknown"] == true ||
-		ev.RunID != "" && ctrl["lastRunId"] == ev.RunID && ctrl["reason"] == "tool_outcome_unknown"
-}
-
 // An unsuccessful resume may leave the previous native anchor untouched. It
 // still supersedes that turn's authority over descendants and terminals.
-func (r *EventRepository) checkStageTerminal(ctx context.Context, s *Session, target stageControlTarget) (string, error) {
-	ev, err := r.StageTerminal(ctx, s, target.turn, target.run)
+func (r *EventRepository) checkStageTerminal(ctx context.Context, s *Session, target stageControlTarget, submit *Command) (string, error) {
+	ev, err := r.StageTerminal(ctx, s, submit)
 	if err != nil {
 		return "", err
 	}
-	if ev.StageOutcomeUnknown(s) {
+	if ev.TurnID != target.turn || ev.RunID != target.run || ev.StageOutcomeUnknown(s) {
 		return "", stageControlMismatch()
 	}
 	if target.native == "" {

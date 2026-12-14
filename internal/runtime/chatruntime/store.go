@@ -431,18 +431,15 @@ func (s *Store) TransitionTurnPhase(ctx context.Context, sessionID, state string
 func (s *Store) SettleTurn(ctx context.Context, sessionID string, in SettleTurnInput) (*TurnTransitionResult, error) {
 	var out *TurnTransitionResult
 	err := s.db.withTx(ctx, func(tx *sql.Tx) error {
-		if err := s.Events.turnMetrics.finishInTx(ctx, tx, sessionID, in.Event); err != nil {
+		sess, err := s.Sessions.requireTx(ctx, tx, sessionID)
+		if err != nil {
 			return err
 		}
-		outcomeUnknown, err := settleTurnTimelineTx(ctx, tx, s.Events, s.db, sessionID, in.Event)
+		outcomeUnknown, err := settleTurnTimelineTx(ctx, tx, s.Events, s.db, sess, in.Event)
 		if err != nil {
 			return err
 		}
 		if err := s.Sessions.updateStateTx(ctx, tx, sessionID, "idle", nil); err != nil {
-			return err
-		}
-		sess, err := s.Sessions.requireTx(ctx, tx, sessionID)
-		if err != nil {
 			return err
 		}
 		wasPaused := false

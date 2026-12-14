@@ -58,7 +58,7 @@ func resolveToolBoundaryAction(ev EventEnvelope, sess *Session) *AutomaticQueueA
 	if item != nil {
 		kind = asString(item["kind"])
 	}
-	if boundaryItemID == "" {
+	if boundaryItemID == "" || stageOwnedSession(sess) && !knownToolStatus(asString(item["status"])) {
 		return nil
 	}
 	if _, ok := toolBoundaryKinds[kind]; !ok {

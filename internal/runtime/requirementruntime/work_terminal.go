@@ -10,8 +10,9 @@ import (
 )
 
 type turnFacts struct {
-	final   string
-	hadWork bool
+	final         string
+	hadWork       bool
+	seenAssistant bool
 }
 
 type terminalReplay struct {
@@ -32,10 +33,6 @@ func liveTurnFacts(chat ChatSessionPort, sessionID, turnID string) (turnFacts, e
 // Traverse the matching turn's stored timeline newest first. Large turns may
 // place all tool activity before the initial page of assistant messages.
 func recordedTurnFacts(ctx context.Context, inspector SessionInspector, state *chatruntime.Snapshot, turnID string) (turnFacts, error) {
-	return readTurnFacts(ctx, inspector, state, turnID, false)
-}
-
-func readTurnFacts(ctx context.Context, inspector SessionInspector, state *chatruntime.Snapshot, turnID string, stageReport bool) (turnFacts, error) {
 	var facts turnFacts
 	if state == nil || turnID == "" {
 		return facts, fmt.Errorf("缺少原生轮次快照")
@@ -44,7 +41,7 @@ func readTurnFacts(ctx context.Context, inspector SessionInspector, state *chatr
 	reader, canPage := inspector.(interface {
 		ReadTimeline(context.Context, string, string, int) (*chatruntime.TimelinePage, error)
 	})
-	seenTurn, seenAssistant := false, false
+	seenTurn := false
 	for {
 		for index := len(page) - 1; index >= 0; index-- {
 			item := page[index]
@@ -55,27 +52,8 @@ func readTurnFacts(ctx context.Context, inspector SessionInspector, state *chatr
 				continue
 			}
 			seenTurn = true
-			switch item.Kind {
-			case "message", "plan":
-				final := item.Kind == "message" && str(item.Detail["role"]) == "assistant"
-				if stageReport {
-					// turn/plan/updated uses a synthetic codex-plan:<turn> item.
-					// Only item/completed for a native proposed plan is a report.
-					final = final && str(item.Detail["phase"]) != "commentary" || item.Kind == "plan" && str(item.Detail["state"]) == "proposed" && item.ID != "codex-plan:"+item.TurnID
-				}
-				if !seenAssistant && item.Status == "completed" && final {
-					seenAssistant = true
-					if item.Content != nil {
-						facts.final = *item.Content
-					}
-				}
-			case "shell", "command", "terminal", "tool", "file_change":
-				switch item.Status {
-				case "completed", "failed", "cancelled", "canceled":
-					facts.hadWork = true
-				}
-			}
-			if seenAssistant && facts.hadWork {
+			facts.readItem(item, false, false)
+			if facts.seenAssistant && facts.hadWork {
 				return facts, nil
 			}
 		}
@@ -92,6 +70,45 @@ func readTurnFacts(ctx context.Context, inspector SessionInspector, state *chatr
 		page, before = older.Items, older.NextBefore
 		if !older.HasMore {
 			before = nil
+		}
+	}
+}
+
+// Read items newest first. A terminal stage receipt is already limited to
+// this submission, so it never needs the session-wide history fallback.
+func stageTurnFacts(items []chatruntime.TimelineItem, stageReport bool) turnFacts {
+	var facts turnFacts
+	for i := len(items) - 1; i >= 0; i-- {
+		facts.readItem(items[i], true, stageReport)
+		if facts.seenAssistant && facts.hadWork {
+			break
+		}
+	}
+	return facts
+}
+
+func (facts *turnFacts) readItem(item chatruntime.TimelineItem, stage, allowPlan bool) {
+	switch item.Kind {
+	case "message", "plan":
+		if facts.seenAssistant || item.Kind == "message" && str(item.Detail["role"]) != "assistant" {
+			return
+		}
+		if !stage && (item.Kind != "message" || item.Status != "completed") {
+			return
+		}
+		// In a managed stage, an unfinished or unpaired last answer must
+		// never fall through to an older verdict or loop marker. Commentary
+		// can still report AIH_STEP progress, not authorize a transition.
+		facts.seenAssistant = true
+		if item.Status != "completed" || item.Content == nil || stage && str(item.Detail["phase"]) == "commentary" {
+			return
+		}
+		if item.Kind == "message" || allowPlan && str(item.Detail["state"]) == "proposed" {
+			facts.final = *item.Content
+		}
+	case "shell", "command", "terminal", "tool", "file_change":
+		if kind, _ := toolResult(item.Status); kind != "tool.outcome_unknown" {
+			facts.hadWork = true
 		}
 	}
 }

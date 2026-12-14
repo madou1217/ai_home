@@ -692,7 +692,7 @@ func (dispatcher *WorkDispatcher) handleEvent(requirementID, sessionID string, e
 
 // A non-nil recovery slice is supplied only after an idle snapshot and durable turn identity agree.
 func (dispatcher *WorkDispatcher) processEvent(requirementID, sessionID string, event chatruntime.EventEnvelope, chat ChatSessionPort, recovery *terminalReplay) {
-	if dispatcher.OnProgress == nil {
+	if dispatcher.OnProgress == nil || event.SessionID != sessionID {
 		return
 	}
 	trace := dispatcher.trace(sessionID)

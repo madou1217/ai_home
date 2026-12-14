@@ -278,7 +278,7 @@ func (s *Service) inspectOwnedStage(ctx context.Context, original *Session, subm
 		var terminal string
 		var evidence *stageShellEvidence
 		if held == nil {
-			terminal, err = s.store.Events.checkStageTerminal(bounded, current, target)
+			terminal, err = s.store.Events.checkStageTerminal(bounded, current, target, stored)
 		} else {
 			if stop || stored.AcceptedSeq != submit.AcceptedSeq || !CanonicalJSONEquals(current.RuntimeBinding["requirementStageObserved"], original.RuntimeBinding["requirementStageObserved"]) {
 				return nil, stageControlMismatch()

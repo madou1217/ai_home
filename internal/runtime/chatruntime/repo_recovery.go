@@ -182,10 +182,7 @@ func (r *RecoveryRepository) Fail(ctx context.Context, sessionID string, errInpu
 				// HTTP response can be retried explicitly from the saved input.
 				terminal.Type = "turn.failed"
 			}
-			if err := r.events.turnMetrics.finishInTx(ctx, tx, sessionID, terminal); err != nil {
-				return err
-			}
-			if _, err := settleTurnTimelineTx(ctx, tx, r.events, r.db, sessionID, terminal); err != nil {
+			if _, err := settleTurnTimelineTx(ctx, tx, r.events, r.db, session, terminal); err != nil {
 				return err
 			}
 		}

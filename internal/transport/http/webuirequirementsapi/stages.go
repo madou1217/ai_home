@@ -38,6 +38,18 @@ func (h *Handler) stageRuns(w http.ResponseWriter, r *http.Request, path string)
 		return
 	}
 	switch parts[3] {
+	case "tool-evidence":
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w, "GET")
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		evidence, err := h.Service.InspectHistoricalTools(r.Context(), parts[0], parts[2])
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "evidence": evidence})
 	case "pause", "cancel", "resume", "retry-review", "replan", "inspect-failure":
 		h.stageControl(w, r, path, parts[0], parts[2], parts[3])
 	default:

@@ -22,12 +22,18 @@ func (d *WorkDispatcher) stageOwner(item requirements.Requirement, r requirement
 	if err != nil {
 		return stageOwner{}, err
 	}
-	sid := requirements.StageSessionID(origin)
-	owner := stageOwner{sessionID: sid, projectPath: item.WorkspacePath, mode: "plan"}
+	owner := d.frozenStageOwner(item, r, requirements.StageSessionID(origin))
 	if origin != r.ID {
 		previous := &item.StageRuns[len(item.StageRuns)-2]
 		owner.parentTurn, owner.parentThread = previous.TurnID, previous.NativeThreadID
 	}
+	return owner, nil
+}
+
+// Session configuration is frozen at the first claim. This helper alone does
+// not establish control: only stageOwner validates the active claim and parent.
+func (d *WorkDispatcher) frozenStageOwner(item requirements.Requirement, r requirements.StageRun, sid string) stageOwner {
+	owner := stageOwner{sessionID: sid, projectPath: item.WorkspacePath, mode: "plan"}
 	switch r.Stage {
 	case "do":
 		owner.mode = requirementExecutionApprovalMode
@@ -40,7 +46,7 @@ func (d *WorkDispatcher) stageOwner(item requirements.Requirement, r requirement
 		"reasoningEffort": spec.ReasoningEffort, "serviceTier": spec.ServiceTier,
 		"developerInstructions": spec.DeveloperInstructions, "approvalMode": owner.mode,
 	}
-	return owner, nil
+	return owner
 }
 
 func (owner stageOwner) checkSession(s *chatruntime.Session) error {

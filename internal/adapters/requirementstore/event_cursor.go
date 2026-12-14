@@ -22,9 +22,9 @@ type eventCursor struct {
 func eventBinding(id string, q requirements.EventQuery) string {
 	fields := []string{id, q.View, q.Scope, q.Stage, q.RunID}
 	// A pre-upgrade decisions watermark may already have skipped a loop
-	// decision. Require a fresh head for this filter only, not raw exports.
+	// decision or an unresolved tool. Require a fresh head for this filter only, not raw exports.
 	if q.Scope == "decisions" {
-		fields = append(fields, "with-loop-decisions")
+		fields = append(fields, "with-loop-and-tool-decisions")
 	}
 	data, _ := json.Marshal(fields)
 	sum := sha256.Sum256(data)

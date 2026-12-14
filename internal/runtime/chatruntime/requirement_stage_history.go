@@ -1,0 +1,67 @@
+package chatruntime
+
+import (
+	"context"
+	"database/sql"
+)
+
+// StageToolSummary counts uncertain completion records, not operations to
+// retry. An open item and an explicit terminal hold are separate evidence.
+type StageToolSummary struct {
+	UnknownCount    int
+	FirstUnknownSeq int64
+	Pending         bool
+	TerminalUnknown bool
+}
+
+// HistoricalStageTools has no control semantics. The session may have since
+// resumed. Check the original command window, including the last native
+// binding inside that window, never the session's current native thread.
+func (r *EventRepository) HistoricalStageTools(ctx context.Context, s *Session, cmd *Command, thread string, cursor int64) (StageToolSummary, error) {
+	if s == nil || !stageOwnedSession(s) || cmd == nil || cmd.CommandID == "" || cmd.Type != "turn.submit" || cmd.Status != "completed" ||
+		cmd.SessionID != s.SessionID || thread == "" || cmd.AcceptedSeq < 0 || cursor <= cmd.AcceptedSeq || cursor > s.LastEventSeq || cursor-cmd.AcceptedSeq > 32768 {
+		return StageToolSummary{}, stageControlMismatch()
+	}
+	var receipt StageReceipt
+	err := r.db.withRead(ctx, func(db *sql.DB) error {
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		var count int64
+		if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM chat_runtime_events WHERE session_id=? AND seq>? AND seq<=?`, s.SessionID, cmd.AcceptedSeq, cursor).Scan(&count); err != nil || count != cursor-cmd.AcceptedSeq {
+			return stageControlMismatch()
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT event_id, session_id, seq, schema, type, at, turn_id, run_id, item_id, source_json, payload_json
+            FROM chat_runtime_events WHERE session_id=? AND (seq=? OR (seq>? AND seq<? AND type IN ('session.runtime.bound','session.runtime.rebound')))
+            ORDER BY seq DESC LIMIT 2`, s.SessionID, cursor, cmd.AcceptedSeq, cursor)
+		if err != nil {
+			return err
+		}
+		events, err := scanEventRows(rows)
+		rows.Close()
+		if err != nil || len(events) != 2 {
+			return stageControlMismatch()
+		}
+		end, anchor := events[0], events[1]
+		if end.Seq != cursor || end.TurnID == "" || end.TurnID != cmd.Result["turnId"] || end.RunID == "" || end.RunID != cmd.Result["runId"] || end.Source.Provider != s.Provider ||
+			end.Type != "turn.failed" && end.Type != "turn.interrupted" && end.Type != "turn.completed" && end.Type != "run.lost" {
+			return stageControlMismatch()
+		}
+		binding, _ := anchor.Payload["runtimeBinding"].(map[string]any)
+		obs, _ := binding["requirementStageObserved"].(map[string]any)
+		if anchor.Source.Provider != s.Provider || anchor.TurnID != "" && anchor.TurnID != end.TurnID || anchor.RunID != "" && anchor.RunID != end.RunID ||
+			binding["nativeSessionId"] != thread || binding["stageCanonicalTurnId"] != end.TurnID || asString(binding["stageNativeTurnId"]) == "" ||
+			obs["turnId"] != end.TurnID || obs["threadId"] != thread || obs["accountRef"] != s.ExecutionAccountRef {
+			return stageControlMismatch()
+		}
+		receipt.EventEnvelope = end
+		receipt.tools.TerminalUnknown = end.Type == "run.lost" || end.Payload["outcomeUnknown"] == true
+		return receipt.readItems(ctx, tx, cmd)
+	})
+	if err != nil {
+		return StageToolSummary{}, err
+	}
+	return receipt.tools, nil
+}

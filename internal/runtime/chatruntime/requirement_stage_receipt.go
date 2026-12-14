@@ -13,13 +13,13 @@ func knownToolStatus(status string) bool {
 // field on a historical event: recovery requires the actual native payload.
 type StageReceipt struct {
 	EventEnvelope
-	Items      []TimelineItem
-	unresolved bool
+	Items []TimelineItem
+	tools StageToolSummary
 }
 
 func (ev StageReceipt) StageOutcomeUnknown(s *Session) bool {
 	ctrl, _ := s.Policy["queueControl"].(map[string]any)
-	return ev.unresolved || ev.Type == "run.lost" || ev.Payload["outcomeUnknown"] == true ||
+	return ev.tools.UnknownCount > 0 || ev.tools.Pending || ev.Type == "run.lost" || ev.Payload["outcomeUnknown"] == true ||
 		ev.RunID != "" && ctrl["lastRunId"] == ev.RunID && ctrl["reason"] == "tool_outcome_unknown"
 }
 
@@ -57,9 +57,9 @@ func StageDerivedReport(payload, detail map[string]any) bool {
 
 // Stream only submission metadata, final reports and child identities. No
 // tool output, command or delta body is needed to prove ended activity.
-func (receipt *StageReceipt) readItems(ctx context.Context, db *sql.DB, cmd *Command) error {
+func (receipt *StageReceipt) readItems(ctx context.Context, db queryRunner, cmd *Command) error {
 	rows, err := db.QueryContext(ctx, `
-    SELECT type, item_id, turn_id, run_id, json_extract(source_json, '$.provider'),
+    SELECT seq, type, item_id, turn_id, run_id, json_extract(source_json, '$.provider'),
       json_extract(payload_json, '$.submissionCommandId'),
       json_extract(payload_json, '$.item.id'), json_extract(payload_json, '$.item.turnId'),
       json_extract(payload_json, '$.item.kind'), json_extract(payload_json, '$.item.status'),
@@ -81,9 +81,10 @@ func (receipt *StageReceipt) readItems(ctx context.Context, db *sql.DB, cmd *Com
 	// messages happened to be closed during settlement.
 	reports := map[string]int{}
 	for rows.Next() {
+		var seq int64
 		var event, eventTurn, run, provider string
 		var id, submit, innerID, turn, kind, status, payload sql.NullString
-		if err := rows.Scan(&event, &id, &eventTurn, &run, &provider, &submit, &innerID, &turn, &kind, &status, &payload); err != nil {
+		if err := rows.Scan(&seq, &event, &id, &eventTurn, &run, &provider, &submit, &innerID, &turn, &kind, &status, &payload); err != nil {
 			return err
 		}
 		if eventTurn != receipt.TurnID || run != receipt.RunID || provider != receipt.Source.Provider {
@@ -119,7 +120,10 @@ func (receipt *StageReceipt) readItems(ctx context.Context, db *sql.DB, cmd *Com
 			} else {
 				delete(pending, item.ID)
 				if !knownToolStatus(item.Status) {
-					receipt.unresolved = true
+					receipt.tools.UnknownCount++
+					if receipt.tools.FirstUnknownSeq == 0 {
+						receipt.tools.FirstUnknownSeq = seq
+					}
 				}
 			}
 		}
@@ -147,7 +151,7 @@ func (receipt *StageReceipt) readItems(ctx context.Context, db *sql.DB, cmd *Com
 	if !queued || !started && receipt.Type == "turn.completed" {
 		return stageControlMismatch()
 	}
-	receipt.unresolved = receipt.unresolved || len(pending) > 0
+	receipt.tools.Pending = len(pending) > 0
 	return nil
 }
 

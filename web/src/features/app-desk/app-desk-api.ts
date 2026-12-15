@@ -1,5 +1,5 @@
 import api, { resolveActiveServer } from '@/services/api';
-import { runDeskCommand } from './desk-command';
+import { readDeskSnapshot, runDeskCommand } from './desk-command';
 import { withDeskNetwork } from './desk-network';
 
 export type AppDeskInstanceStatus = 'starting' | 'running' | 'exited' | 'unknown' | (string & {});
@@ -348,8 +348,12 @@ export function sanitizeProxyUrl(rawUrl?: string): string {
 
 export const appDeskAPI = {
   async getDesk(): Promise<AppDeskView> {
-    const data = await requestDesk<{ ok: boolean; desk?: Partial<AppDeskView> }>('GET', '');
-    if (!data.ok || !data.desk) throw new Error('看台未返回有效的进程状态');
+    const data = await readDeskSnapshot<{ ok: boolean; desk?: Partial<AppDeskView> }>(MANAGEMENT_BASE, `/v0${PUBLIC_BASE}`);
+    // Older idle servers encode the empty slice as null. A missing field
+    // is not a verified zero and must leave the last observation stale.
+    if (!data.ok || !data.desk || (data.desk.instances !== null && !Array.isArray(data.desk.instances))) {
+      throw new Error('看台未返回有效的进程状态');
+    }
     return normalizeDeskView(data.desk);
   },
 
@@ -402,8 +406,9 @@ export const appDeskAPI = {
 
   /** 历史：已结束的启动记录（主列表不再混入）。 */
   async history(): Promise<AppDeskInstance[]> {
-    const data = await requestDesk<{ ok: boolean; instances?: AppDeskInstance[] }>('GET', '/history');
-    return Array.isArray(data.instances) ? data.instances : [];
+    const data = await readDeskSnapshot<{ ok: boolean; instances?: AppDeskInstance[] }>(`${MANAGEMENT_BASE}/history`, `/v0${PUBLIC_BASE}/history`);
+    if (!data.ok || (data.instances !== null && !Array.isArray(data.instances))) throw new Error('看台未返回有效的历史记录');
+    return data.instances ?? [];
   },
 
   /** 读取一个实例的 Guard 日志尾部（最多 64KB）。 */

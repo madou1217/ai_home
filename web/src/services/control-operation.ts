@@ -47,6 +47,7 @@ export async function awaitControlOperation<T>(
       });
       checkCancellation();
     } catch (error) {
+      if (kind === 'app_desk_snapshot') throw error;
       if (error instanceof TypeError || error instanceof DOMException) {
         throw new Error('操作已受理，暂时无法确认结果，请刷新状态核实，勿重复提交');
       }

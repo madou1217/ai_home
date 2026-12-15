@@ -290,8 +290,8 @@ function AppDeskWorkspace() {
   const [reconnectBanner, setReconnectBanner] = useState<ReconnectBanner | null>(null);
   const [feedback, setFeedback] = useState<ActionFeedback | null>(null);
 
-  const inFlightRef = useRef(false);
-  const historyInFlightRef = useRef(false);
+  const inFlightRef = useRef<number | null>(null);
+  const historyInFlightRef = useRef<number | null>(null);
   const capabilitiesInFlightRef = useRef(false);
   const mountedRef = useRef(true);
   const mutationEpochRef = useRef(0);
@@ -367,9 +367,11 @@ function AppDeskWorkspace() {
   }, [observeProxyTransition]);
 
   const fetchDesk = useCallback(async (options?: { manual?: boolean }) => {
-    if (inFlightRef.current) return;
-    inFlightRef.current = true;
+    // A receipt from before a mutation must neither block its follow-up GET
+    // nor overwrite the newer result when it finally arrives.
     const epoch = mutationEpochRef.current;
+    if (inFlightRef.current === epoch) return;
+    inFlightRef.current = epoch;
     if (options?.manual) setManualRefreshing(true);
     try {
       const next = await appDeskAPI.getDesk();
@@ -386,7 +388,7 @@ function AppDeskWorkspace() {
         setLoadError(describeAppDeskError(error, '读取应用看台失败'));
       }
     } finally {
-      inFlightRef.current = false;
+      if (inFlightRef.current === epoch) inFlightRef.current = null;
       if (mountedRef.current) {
         setLoading(false);
         if (options?.manual) setManualRefreshing(false);
@@ -395,20 +397,23 @@ function AppDeskWorkspace() {
   }, [applyDeskSnapshot]);
 
   const fetchHistory = useCallback(async () => {
-    if (historyInFlightRef.current) return;
-    historyInFlightRef.current = true;
+    const epoch = mutationEpochRef.current;
+    if (historyInFlightRef.current === epoch) return;
+    historyInFlightRef.current = epoch;
     setHistoryLoading(true);
     try {
       const rows = await appDeskAPI.history();
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || epoch !== mutationEpochRef.current) return;
       setHistoryError('');
       setHistory(rows);
     } catch (error: unknown) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || epoch !== mutationEpochRef.current) return;
       setHistoryError(`历史记录未更新：${describeAppDeskError(error, '读取失败')}，正在重试`);
     } finally {
-      historyInFlightRef.current = false;
-      if (mountedRef.current) setHistoryLoading(false);
+      if (historyInFlightRef.current === epoch) {
+        historyInFlightRef.current = null;
+        if (mountedRef.current) setHistoryLoading(false);
+      }
     }
   }, []);
 
@@ -732,6 +737,7 @@ function AppDeskWorkspace() {
         force
       });
       if (!mountedRef.current) return;
+      mutationEpochRef.current += 1;
       const proxyText = result.proxySelector
         ? `节点/地区 ${result.proxySelector}${result.proxyRegion ? ` · ${result.proxyRegion}` : ''}（代理 ${sanitizeProxyUrl(result.proxyUrl)}）`
         : result.proxyUrl
@@ -751,6 +757,7 @@ function AppDeskWorkspace() {
       if (!mountedRef.current) return;
       const info = extractAppDeskError(error, '启动应用失败');
       if (info.code === 'guard_unverified' || info.code === 'record_failed') {
+        mutationEpochRef.current += 1;
         setLaunchOpen(false);
         setView('active');
         void fetchDesk();
@@ -794,6 +801,7 @@ function AppDeskWorkspace() {
         try {
           const removed = await appDeskAPI.clearHistory(ids);
           if (!mountedRef.current) return;
+          mutationEpochRef.current += 1;
           void fetchHistory();
           showFeedback('success', `已清理 ${removed} 条历史记录`);
           void fetchDesk();
@@ -813,6 +821,7 @@ function AppDeskWorkspace() {
     try {
       const removed = await appDeskAPI.clearHistory([id]);
       if (!mountedRef.current) return;
+      mutationEpochRef.current += 1;
       if (removed) setHistory((current) => current.filter((item) => item.id !== id));
       else void fetchHistory();
       void fetchDesk();
@@ -1049,6 +1058,7 @@ function AppDeskWorkspace() {
                   setRestarting(instance.id);
                   void appDeskAPI.restart(instance.id).then((next) => {
                     if (!isCurrent()) return;
+                    mutationEpochRef.current += 1;
                     message.success(`已重启 ${instance.name}（新实例 ${next.id.slice(0, 8)}）`);
                     void fetchDesk({ manual: true });
                   }).catch((error: unknown) => {
@@ -1123,8 +1133,10 @@ function AppDeskWorkspace() {
               setCleaning(true);
               void appDeskAPI.cleanup().then((result) => {
                 if (!isCurrent()) return;
+                mutationEpochRef.current += 1;
                 message.success(`已清理：活跃 ${result.activeInstances} · 历史 ${result.historyInstances}`);
                 void fetchDesk({ manual: true });
+                if (view === 'history') void fetchHistory();
               }).catch((error: unknown) => {
                 if (isCurrent()) message.error(describeAppDeskError(error, '清理失败'));
               }).finally(() => { if (mountedRef.current) setCleaning(false); });

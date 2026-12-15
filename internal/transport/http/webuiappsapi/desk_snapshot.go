@@ -9,10 +9,10 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/appproxyregion"
 	"github.com/madou1217/ai_home/internal/runtime/appsessions"
 	"github.com/madou1217/ai_home/internal/runtime/proxycontrol"
+	"github.com/madou1217/ai_home/internal/transport/http/readview"
 )
 
-// Reserve the rest of the 300 ms response budget for auth, encoding and delivery.
-const deskReadBudget = 200 * time.Millisecond
+type deskLedger = readview.View[[]appsessions.Instance]
 
 // Terminal attachment is meaningful only on the live desk, not in history.
 type deskInstance struct {
@@ -27,9 +27,21 @@ const (
 	deskProxyTimeout = "本次探测超时，等待下次刷新"
 )
 
-func (handler *Handler) snapshot(ctx context.Context) ([]appsessions.Instance, error) {
-	ctx, cancel := context.WithTimeout(ctx, deskReadBudget)
+// A guard-log or audit request cannot follow a desk receipt. Bound its own
+// wait as well, even when the OS is slow to read a file or inspect a PID.
+func (handler *Handler) quickSnapshot(ctx context.Context) ([]appsessions.Instance, error) {
+	wait, cancel := context.WithTimeout(ctx, readview.Budget)
 	defer cancel()
+	return handler.snapshot(wait)
+}
+
+func (handler *Handler) snapshot(ctx context.Context) ([]appsessions.Instance, error) {
+	// Join only an in-flight observation. A fresh refresh never gets a
+	// completed PID/TTY result from an earlier request.
+	return handler.ledger.Get(ctx, 0, deskReadTimeout, handler.readLedger)
+}
+
+func (handler *Handler) readLedger(ctx context.Context) ([]appsessions.Instance, error) {
 	store := appsessions.New(handler.aiHomeDir)
 	rows, err := store.Snapshot(ctx)
 	if err != nil {

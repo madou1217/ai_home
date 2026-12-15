@@ -26,7 +26,11 @@ type commandResult struct {
 	body   map[string]any
 }
 
-func (handler *Handler) Close() { handler.commands.Close() }
+func (handler *Handler) Close() {
+	handler.commands.Close()
+	handler.ledger.Clear()
+	handler.reads.Close()
+}
 
 func (handler *Handler) command(w http.ResponseWriter, r *http.Request, path string) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
@@ -55,13 +59,20 @@ func (handler *Handler) command(w http.ResponseWriter, r *http.Request, path str
 	// typed argument, never an HTTP request, auth headers or response writer.
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	deferred := q.Get("async") == "1"
-	run := handler.decodeCommand(path, raw, deferred)
-	if err != nil || run == nil {
+	action := handler.decodeCommand(path, raw, deferred)
+	if err != nil || action == nil {
 		commandError(w, http.StatusBadRequest, "invalid_payload", "请核对应用、实例选择和操作参数")
 		return
 	}
 	if r.Context().Err() != nil {
 		return
+	}
+	// Reads started before a completed mutation must not be joined by its
+	// follow-up GET, even while an older worker is still inside a syscall.
+	run := func(ctx context.Context) commandResult {
+		defer handler.reads.Clear()
+		defer handler.ledger.Clear()
+		return action(ctx)
 	}
 	if !deferred {
 		result, err := handler.commands.RunScoped(r.Context(), path, 1, func(ctx context.Context) (commandResult, error) { return run(ctx), nil })
@@ -70,7 +81,7 @@ func (handler *Handler) command(w http.ResponseWriter, r *http.Request, path str
 			return
 		}
 		if result.status == http.StatusOK && (path == DeskKillPath || path == DeskRenewPath) {
-			if view, err := handler.deskView(r.Context()); err == nil {
+			if view, err := handler.quickDeskView(r.Context()); err == nil {
 				result.body["desk"] = view
 			}
 		}

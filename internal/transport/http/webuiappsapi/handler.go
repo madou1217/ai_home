@@ -21,7 +21,6 @@ import (
 	"github.com/madou1217/ai_home/application/launcher"
 	"github.com/madou1217/ai_home/internal/runtime/applaunch"
 	"github.com/madou1217/ai_home/internal/runtime/appproxyserve"
-	"github.com/madou1217/ai_home/internal/runtime/appsessions"
 	"github.com/madou1217/ai_home/internal/runtime/launchprofile"
 	"github.com/madou1217/ai_home/internal/runtime/netguard"
 	"github.com/madou1217/ai_home/internal/runtime/proxycontrol"
@@ -120,6 +119,8 @@ type Handler struct {
 	profiles     *launchprofile.Store
 	readOnly     bool
 	maintenance  atomic.Bool
+	ledger       deskLedger
+	reads        deskReads
 	commands     deskCommands
 }
 
@@ -158,13 +159,13 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 			return
 		}
 		handler.list(response, request)
-	case DeskPath:
+	case DeskPath, DeskHistoryPath:
 		if request.Method != http.MethodGet {
 			response.Header().Set("Allow", http.MethodGet)
 			writeJSON(response, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method_not_allowed"})
 			return
 		}
-		handler.desk(response, request)
+		handler.readDesk(response, request, path)
 	case DeskAuditPath:
 		if request.Method != http.MethodGet {
 			response.Header().Set("Allow", http.MethodGet)
@@ -179,13 +180,6 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 			return
 		}
 		handler.guardLogs(response, request)
-	case DeskHistoryPath:
-		if request.Method != http.MethodGet {
-			response.Header().Set("Allow", http.MethodGet)
-			writeJSON(response, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method_not_allowed"})
-			return
-		}
-		handler.history(response, request)
 	case CapabilitiesPath:
 		if request.Method != http.MethodGet {
 			response.Header().Set("Allow", http.MethodGet)
@@ -366,9 +360,9 @@ func (handler *Handler) auditExport(response http.ResponseWriter, request *http.
 		writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "id 无效"})
 		return
 	}
-	instances, err := handler.snapshot(request.Context())
+	instances, err := handler.quickSnapshot(request.Context())
 	if err != nil {
-		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "audit_read_failed", "message": err.Error()})
+		writeSnapshotError(response, request, "audit_read_failed", err)
 		return
 	}
 	exported := make([]map[string]any, 0, len(instances))
@@ -431,7 +425,7 @@ func (handler *Handler) guardLogs(response http.ResponseWriter, request *http.Re
 	}
 	directory := filepath.Join(handler.aiHomeDir, "logs", "app-guard")
 	candidates := []string{filepath.Join(directory, id+".log")}
-	instances, err := handler.snapshot(request.Context())
+	instances, err := handler.quickSnapshot(request.Context())
 	if err == nil {
 		for _, instance := range instances {
 			if instance.ID == id && instance.GuardPID > 0 {
@@ -471,15 +465,6 @@ func (handler *Handler) guardLogs(response http.ResponseWriter, request *http.Re
 	writeJSON(response, http.StatusOK, map[string]any{"ok": true, "logPath": "", "content": "", "truncated": false})
 }
 
-func (handler *Handler) desk(response http.ResponseWriter, request *http.Request) {
-	view, err := handler.deskView(request.Context())
-	if err != nil {
-		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "desk_failed", "message": err.Error()})
-		return
-	}
-	writeJSON(response, http.StatusOK, map[string]any{"ok": true, "desk": view})
-}
-
 type deskView struct {
 	ReadOnly  bool           `json:"readOnly,omitempty"`
 	Instances []deskInstance `json:"instances"`
@@ -497,19 +482,6 @@ func stripURLUserinfo(raw string) string {
 	}
 	parsed.User = nil
 	return parsed.String()
-}
-
-func (handler *Handler) history(response http.ResponseWriter, request *http.Request) {
-	instances, err := handler.snapshot(request.Context())
-	if err != nil {
-		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "history_failed", "message": err.Error()})
-		return
-	}
-	_, history := appsessions.SplitActive(instances)
-	if history == nil {
-		history = []appsessions.Instance{}
-	}
-	writeJSON(response, http.StatusOK, map[string]any{"ok": true, "instances": history})
 }
 
 func resolveApp(apps []launcher.App, id, query string) (launcher.App, error) {

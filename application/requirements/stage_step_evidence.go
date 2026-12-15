@@ -140,10 +140,17 @@ func (h stepHistory) verify(item *Requirement, index int) error {
 // verifies all done steps, including non-contiguous ones. Replanning from
 // zero never needs an old worker's missing identity to be reconstructed.
 func (s *Service) verifyContributors(ctx context.Context, item *Requirement, prefix int) error {
+	return s.checkContributors(ctx, item, prefix, nil)
+}
+
+// Only an explicit read-only inspection continues past the first bad step.
+// All mutation paths retain the original fail-fast behavior.
+func (s *Service) checkContributors(ctx context.Context, item *Requirement, prefix int, inspection *StageEvidenceInspection) error {
 	if item.Workflow == nil || prefix == 0 {
 		return nil
 	}
 	var h stepHistory
+	var firstFailure error
 	for i, st := range item.Steps {
 		if prefix >= 0 && i >= prefix || prefix < 0 && st.Status != "done" {
 			continue
@@ -170,11 +177,19 @@ func (s *Service) verifyContributors(ctx context.Context, item *Requirement, pre
 				return err
 			}
 		}
+		if inspection != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err := h.verify(item, i); err != nil {
-			return item.stageEvidenceError(fmt.Errorf("步骤 %d：%w", i+1, err), "请从该步或更早步骤重新规划")
+			if firstFailure == nil {
+				firstFailure = item.stageEvidenceError(fmt.Errorf("步骤 %d：%w", i+1, err), "请从该步或更早步骤重新规划")
+			}
+			if inspection == nil || !inspection.addStep(i, err) {
+				return firstFailure
+			}
 		}
 	}
-	return nil
+	return firstFailure
 }
 
 // Terminal cards reject stage controls. Inspecting their history does not
@@ -188,30 +203,15 @@ func (item *Requirement) stageEvidenceError(err error, advice string) error {
 
 // A new Plan may already carry outputs retained from a previous revision.
 func (s *Service) verifyStageEvidence(ctx context.Context, item *Requirement, completed bool) error {
+	return s.checkStageEvidence(ctx, item, completed, nil)
+}
+
+func (s *Service) checkStageEvidence(ctx context.Context, item *Requirement, completed bool, inspection *StageEvidenceInspection) error {
 	if item.Workflow == nil {
 		return nil
 	}
 	if err := item.verifyStageChain(completed); err != nil {
 		return item.stageEvidenceError(err, "请核对原执行记录或从第一步重新规划")
 	}
-	return s.verifyContributors(ctx, item, -1)
-}
-
-// InspectStageEvidence rechecks stored identities even for archived receipts.
-// It does not issue an approval, inspect Git or authorize another dispatch.
-func (s *Service) InspectStageEvidence(ctx context.Context, id string) (int, error) {
-	s.submitMu.Lock()
-	defer s.submitMu.Unlock()
-	item, err := s.store.GetRequirement(ctx, id)
-	if err != nil {
-		return 0, err
-	}
-	r := item.activeRun()
-	if item.Workflow == nil || r == nil || (r.Stage != "do" && r.Stage != "review") || r.Status != "completed" || item.OutcomePending() {
-		return 0, fmt.Errorf("%w: 当前没有可核对的已完成 Do 或 Review", ErrConflict)
-	}
-	if err = executionEvidence(item); err != nil {
-		return 0, err
-	}
-	return item.ExecutionRevision, s.verifyStageEvidence(ctx, &item, true)
+	return s.checkContributors(ctx, item, -1, inspection)
 }

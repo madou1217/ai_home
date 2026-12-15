@@ -1,8 +1,11 @@
 package webuirequirementsapi
 
 import (
+	"errors"
 	"net/http"
 	"strings"
+
+	"github.com/madou1217/ai_home/application/requirements"
 )
 
 func (h *Handler) stageRuns(w http.ResponseWriter, r *http.Request, path string) {
@@ -12,12 +15,18 @@ func (h *Handler) stageRuns(w http.ResponseWriter, r *http.Request, path string)
 			methodNotAllowed(w, "GET")
 			return
 		}
-		revision, err := h.Service.InspectStageEvidence(r.Context(), parts[0])
+		w.Header().Set("Cache-Control", "no-store")
+		view, err := h.Service.InspectStageEvidenceDetails(r.Context(), parts[0])
 		if err != nil {
-			writeServiceError(w, err)
+			if view.RequirementID != "" && errors.Is(err, requirements.ErrConflict) {
+				writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": "requirements_conflict", "message": err.Error(),
+					"stageIdentitiesVerified": false, "inspection": view})
+			} else {
+				writeServiceError(w, err)
+			}
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "executionRevision": revision, "stageIdentitiesVerified": true})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "executionRevision": view.Revision, "stageIdentitiesVerified": true, "inspection": view})
 		return
 	}
 	if len(parts) == 2 && parts[1] == "stage-runs" {

@@ -40,6 +40,16 @@ func (r *StageRun) verifyDoExit() error {
 	return nil
 }
 
+// Structured only for read-only inspection. The error still participates in
+// the same conflict checks and never contains observed identity values.
+type stageIdentityGap struct {
+	runID, field string
+	conflict     error
+}
+
+func (g *stageIdentityGap) Error() string { return g.conflict.Error() }
+func (g *stageIdentityGap) Unwrap() error { return g.conflict }
+
 // Historical contributors own their frozen dispatch. A later revision may
 // legitimately use a different account; it cannot attest to the earlier one.
 func (r *StageRun) verifyIdentity() error {
@@ -49,7 +59,8 @@ func (r *StageRun) verifyIdentity() error {
 	}
 	// Report the first field, never the account, provider or model value.
 	gap := func(field string) error {
-		return fmt.Errorf("%w: 修订 %d %s 第 %d 次的 %s 证据缺失或与派发不符", ErrConflict, r.Revision, r.Stage, r.Attempt, field)
+		return &stageIdentityGap{runID: r.ID, field: field,
+			conflict: fmt.Errorf("%w: 修订 %d %s 第 %d 次的 %s 证据缺失或与派发不符", ErrConflict, r.Revision, r.Stage, r.Attempt, field)}
 	}
 	if a.Provider != "codex" || strings.TrimSpace(a.AccountRef) == "" || strings.TrimSpace(a.Model) == "" || strings.TrimSpace(a.ReasoningEffort) == "" {
 		return gap("requested")

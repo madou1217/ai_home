@@ -7,6 +7,7 @@ import { REQUIREMENT_STAGES, STAGE_COLOR, STAGE_NAME, STAGE_STATUS, outcomePendi
 import useRequirementStageRuns from './use-requirement-stage-runs';
 import RequirementStageEvidence from './requirement-stage-evidence';
 import RequirementStageControls from './requirement-stage-controls';
+import RequirementStageInspection from './requirement-stage-inspection';
 import RequirementToolHistory from './requirement-tool-history';
 import RequirementStageRecovery from './requirement-stage-recovery';
 import styles from './requirement-stages.module.css';
@@ -56,6 +57,8 @@ export default function RequirementStageRuns({ requirement, onChanged, device }:
     && run.revision === requirement.reviewSnapshot.revision);
   const current = (run: RequirementStageRun) => run.id === requirement.activeStageRunId && run.revision === (requirement.executionRevision || 1)
     && (run.stage !== 'review' || matchesCandidate(run));
+  const completed = !failure && !loading && requirement.activeStageStatus === 'completed' && ordered.find(run =>
+    current(run) && run.stage === requirement.activeStage && (run.stage === 'review' || run.stage === 'do') && run.status === 'completed' && run.turnId);
   const currentReview = selected && current(selected) && requirement.status === 'review';
   const held = selected && current(selected) && (outcomePending(requirement) || selected.status === 'outcome_unknown');
   const live = selected && current(selected) && !held && ['queued', 'running'].includes(selected.status);
@@ -70,6 +73,8 @@ export default function RequirementStageRuns({ requirement, onChanged, device }:
   return <section className={styles.runs} aria-label="阶段执行记录">
     <div className={styles.heading}><h3>阶段执行与模型证据</h3><Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void refresh()}>刷新记录</Button></div>
     <p className={styles.muted}>Plan、Do、Review 分别运行；配置、解析与原生观测独立记录。阶段变化随服务端事件更新。</p>
+    {completed ? <RequirementStageInspection key={JSON.stringify([device.scopeKey, requirement.id, requirement.updatedAt, completed.id, completed.revision, completed.turnId, completed.candidateSha])}
+      device={device} requirement={requirement} active={completed} runs={runs} onSelect={setSelectedId} /> : null}
     <div className={styles.phaseRail}>{REQUIREMENT_STAGES.map((phase) => {
       const latest = ordered.find((run) => run.stage === phase && run.revision === (requirement.executionRevision || 1) && (phase !== 'review' || matchesCandidate(run)));
       const spec = requirement.workflow![phase];
@@ -88,7 +93,7 @@ export default function RequirementStageRuns({ requirement, onChanged, device }:
     {ordered.length > 1 ? <label className={styles.field}><span>当前与历史运行</span><Select aria-label="选择阶段运行记录" value={selected?.id} options={ordered.map((run) => ({ value: run.id, label: `修订 ${run.revision} · ${STAGE_NAME[run.stage]} · 第 ${run.attempt} 次 · ${STAGE_STATUS[run.status] || run.status}${current(run) ? ' · 当前' : ''}` }))} onChange={setSelectedId} /></label> : null}
     {selected ? <article className={styles.run}>
       <div className={styles.heading}><h4>{STAGE_NAME[selected.stage]}</h4><Space size={6} wrap><Tag color={STAGE_COLOR[selected.status]}>{STAGE_STATUS[selected.status] || selected.status}</Tag><Tag>修订 {selected.revision} · 第 {selected.attempt} 次</Tag>{!current(selected) ? <Tag>历史运行</Tag> : null}</Space></div>
-      {selected.revision !== (requirement.executionRevision || 1) ? <p className={styles.validation}>这是历史修订的记录，不作为当前修订的阶段完成或验收凭证。</p> : null}
+      {selected.revision !== (requirement.executionRevision || 1) ? <p className={styles.muted}>这是历史修订。沿用的步骤仍需核对原实施记录，不能替代当前修订的阶段完成或验收凭证。</p> : null}
       <section className={styles.observedSummary} aria-label="本轮实际模型">
         <span>本轮实际</span><strong>{observed?.model || '待确认'}</strong>
         <small>Effort：{observed?.reasoningEffort || '待确认'} · 服务模式：{observed?.serviceTier === 'priority' ? 'priority（Fast 原生档位）' : observed?.serviceTier || '待确认'}</small>

@@ -294,3 +294,27 @@ func Query(ctx context.Context, reader Reader, granularity Granularity, fromMS i
 	}
 	return reader.ListAccountOutcomes(ctx, granularity, fromMS)
 }
+
+// WindowReader 可在同一读快照内获取日、小时两段数据。结果不要求排序。
+type WindowReader interface {
+	ListAccountOutcomeWindow(ctx context.Context, dayFromMS, hourFromMS int64) (days, hours []Bucket, err error)
+}
+
+// QueryWindow 优先一次读取两个时间窗，保留只提供单粒度查询的 Reader。
+func QueryWindow(ctx context.Context, reader Reader, dayFromMS, hourFromMS int64) (days, hours []Bucket, err error) {
+	if reader == nil || ctx == nil || dayFromMS < 0 || hourFromMS < 0 {
+		return nil, nil, ErrInvalidQuery
+	}
+	if window, ok := reader.(WindowReader); ok {
+		return window.ListAccountOutcomeWindow(ctx, dayFromMS, hourFromMS)
+	}
+	days, err = reader.ListAccountOutcomes(ctx, Day, dayFromMS)
+	if err != nil {
+		return nil, nil, err
+	}
+	hours, err = reader.ListAccountOutcomes(ctx, Hour, hourFromMS)
+	if err != nil {
+		return nil, nil, err
+	}
+	return days, hours, nil
+}

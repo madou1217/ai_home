@@ -1,9 +1,5 @@
 // Package webuiaccountoutcomesapi 组装 WebUI 账号页状态条视图（90 天日桶 + 24 小时桶）。
-//
-// 数据聚合三路来源并与 Node account-outcomes-view 保持同一契约：
-//  1. Go account_outcomes（aih.db，按 Go account_ref）；
-//  2. Node node-account-outcomes KV（app-state.db app_kv，按 Node account_ref）；
-//  3. 原生 CLI native_account_outcomes 表（app-state.db，按 Node account_ref，按本地时区分桶）。
+// 日桶和小时桶均来自 Go account_outcomes，同一账号只返回一行。
 package webuiaccountoutcomesapi
 
 import (
@@ -22,7 +18,7 @@ const (
 	// Path 是 WebUI 账号结果汇总契约路径。
 	Path = "/v1/management/webui/account-outcomes"
 
-	// DayCount 与 HourCount 与 Node account-outcomes-view 对齐。
+	// DayCount 与 HourCount 对应账号页的两个展示窗口。
 	DayCount  = 90
 	HourCount = 24
 	hourMS    = int64(time.Hour / time.Millisecond)
@@ -135,22 +131,17 @@ func (handler *Handler) buildView(ctx context.Context) (ViewData, bool) {
 		return ViewData{}, false
 	}
 
-	seen := make(map[string]struct{}, len(goDays)+len(goHours))
 	orderedRefs := make([]string, 0, len(goDays)+len(goHours))
 	for ref := range goDays {
 		orderedRefs = append(orderedRefs, ref)
 	}
 	for ref := range goHours {
-		if _, exists := seen[ref]; exists {
+		if _, exists := goDays[ref]; exists {
 			continue
 		}
 		orderedRefs = append(orderedRefs, ref)
 	}
 	sort.Strings(orderedRefs)
-	seen = make(map[string]struct{}, len(orderedRefs))
-	for _, ref := range orderedRefs {
-		seen[ref] = struct{}{}
-	}
 
 	accounts := make([]AccountView, 0, len(orderedRefs))
 	for _, ref := range orderedRefs {
@@ -179,12 +170,8 @@ func (handler *Handler) loadGoOutcomes(
 	dayFrom int64,
 	hourFrom int64,
 ) (map[string]bucketMap, map[string]bucketMap, bool) {
-	if handler.goOutcomes == nil {
-		return nil, nil, false
-	}
-	dayRows, dayErr := accountoutcomes.Query(ctx, handler.goOutcomes, accountoutcomes.Day, dayFrom)
-	hourRows, hourErr := accountoutcomes.Query(ctx, handler.goOutcomes, accountoutcomes.Hour, hourFrom)
-	if dayErr != nil || hourErr != nil {
+	dayRows, hourRows, err := accountoutcomes.QueryWindow(ctx, handler.goOutcomes, dayFrom, hourFrom)
+	if err != nil {
 		return nil, nil, false
 	}
 	return groupOutcomeBuckets(dayRows, dayFrom), groupOutcomeBuckets(hourRows, hourFrom), true
@@ -229,29 +216,6 @@ func addCount(target map[string]bucketMap, accountRef string, startMS int64, out
 		return
 	}
 	bucket.failures[outcome] += count
-}
-
-func mergeBuckets(primary bucketMap, extra bucketMap) bucketMap {
-	if len(primary) == 0 && len(extra) == 0 {
-		return nil
-	}
-	merged := make(bucketMap, len(primary)+len(extra))
-	copyFrom := func(source bucketMap) {
-		for startMS, bucket := range source {
-			target, exists := merged[startMS]
-			if !exists {
-				target = &bucketData{startMS: startMS, failures: make(map[string]int64, len(bucket.failures))}
-				merged[startMS] = target
-			}
-			target.success += bucket.success
-			for kind, count := range bucket.failures {
-				target.failures[kind] += count
-			}
-		}
-	}
-	copyFrom(primary)
-	copyFrom(extra)
-	return merged
 }
 
 func sortedBuckets(buckets bucketMap) []BucketView {

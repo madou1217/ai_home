@@ -308,6 +308,11 @@ func (s *Service) inspectOwnedStage(ctx context.Context, original *Session, subm
 			if actual, e := stageControlFor(latest, stored); e != nil || actual != target {
 				return nil, stageControlMismatch()
 			}
+			// The native inspection may have taken seconds. Recheck the same
+			// hold and its pending work before releasing the actor mailbox.
+			if _, err := s.store.ReadHeldStageSnapshot(bounded, original); err != nil {
+				return nil, err
+			}
 			count = evidence.unresolved
 			if evidence.projection != nil {
 				count = len(evidence.projection.Commands) - len(evidence.commands)

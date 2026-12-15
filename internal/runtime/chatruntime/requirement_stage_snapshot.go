@@ -3,6 +3,7 @@ package chatruntime
 import (
 	"context"
 	"database/sql"
+	"net/http"
 )
 
 // StageSnapshot is the lifecycle evidence used by the stage watchdog. It
@@ -18,6 +19,17 @@ type StageSnapshot struct {
 // and failure in one SQLite view. Do not rebuild a display timeline to poll a
 // stage: terminal evidence comes from the submitted run's own event window.
 func (s *Store) ReadStageSnapshot(ctx context.Context, original *Session) (*StageSnapshot, error) {
+	return s.readStageSnapshot(ctx, original, false)
+}
+
+// ReadHeldStageSnapshot is stricter than a progress poll. A hold must still be
+// on the same idle boundary with no pending work. It does not replace the
+// mailbox and native checks in InspectHeldStage.
+func (s *Store) ReadHeldStageSnapshot(ctx context.Context, original *Session) (*StageSnapshot, error) {
+	return s.readStageSnapshot(ctx, original, true)
+}
+
+func (s *Store) readStageSnapshot(ctx context.Context, original *Session, held bool) (*StageSnapshot, error) {
 	if requirementStage(original) == nil {
 		return nil, stageControlMismatch()
 	}
@@ -44,6 +56,26 @@ func (s *Store) ReadStageSnapshot(ctx context.Context, original *Session) (*Stag
 		for _, k := range []string{"nativeSessionId", "stageCanonicalTurnId", "stageNativeTurnId", "requirementStageObserved"} {
 			if !CanonicalJSONEquals(current.RuntimeBinding[k], original.RuntimeBinding[k]) {
 				return stageControlMismatch()
+			}
+		}
+		if held {
+			if current.State != "idle" || current.ActiveTurn != nil || original.ActiveTurn != nil || current.LastEventSeq != original.LastEventSeq {
+				return stageControlMismatch()
+			}
+			// Same active states as Queue.List(..., true) and Interactions.ListActive.
+			// Inspect existence only: never materialize queued prompts or tool payloads.
+			var pending bool
+			err := tx.QueryRowContext(ctx, `
+				SELECT EXISTS (SELECT 1 FROM chat_runtime_queue
+					WHERE session_id = ? AND state IN ('queued', 'leased', 'running'))
+				OR EXISTS (SELECT 1 FROM chat_runtime_interactions
+					WHERE session_id = ? AND state IN ('pending', 'resolving'))
+			`, current.SessionID, current.SessionID).Scan(&pending)
+			if err != nil {
+				return err
+			}
+			if pending {
+				return NewError("requirement_stage_pending_work", http.StatusConflict, nil)
 			}
 		}
 		lookup, err := s.FailedTurns.readWithQuerier(ctx, tx, current.SessionID)

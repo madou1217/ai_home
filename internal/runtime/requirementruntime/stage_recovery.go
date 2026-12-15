@@ -3,6 +3,7 @@ package requirementruntime
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/madou1217/ai_home/application/requirements"
@@ -36,16 +37,17 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 		d.stageRolloutModel(ctx, spec.AccountRef, obs, native) != spec.Model {
 		return "", empty, fmt.Errorf("%w: 账号、模型、权限或原生轮次凭证不匹配", requirements.ErrConflict)
 	}
-	snap, err := c.Store().GetSnapshot(ctx, sess.SessionID)
+	snap, err := c.UnderlyingStore().ReadHeldStageSnapshot(ctx, sess)
 	if err != nil {
+		if issue, ok := chatruntime.AsRuntimeError(err); ok && issue.StatusCode == http.StatusConflict {
+			if issue.Code == "requirement_stage_pending_work" {
+				return "", empty, fmt.Errorf("%w: 存在未决队列或交互", requirements.ErrConflict)
+			}
+			return "", empty, fmt.Errorf("%w: 原会话归属或待核对事件已变化", requirements.ErrConflict)
+		}
 		return "", empty, err
 	}
-	if snap == nil || len(snap.Queue) != 0 || len(snap.Interactions) != 0 {
-		return "", empty, fmt.Errorf("%w: 存在未决队列或交互", requirements.ErrConflict)
-	}
-	event, err := stageTerminal(ctx, c, sess, cmd, &chatruntime.StageSnapshot{
-		SessionID: snap.SessionID, ThroughSeq: snap.ThroughSeq, ActiveTurn: snap.ActiveTurn, FailedTurn: snap.FailedTurn,
-	})
+	event, err := stageTerminal(ctx, c, sess, cmd, snap)
 	if err != nil {
 		return "", empty, err
 	}

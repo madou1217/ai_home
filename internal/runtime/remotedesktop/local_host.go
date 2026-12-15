@@ -85,7 +85,7 @@ func InspectLocalWithBridge(ctx context.Context, bridgeActive bool) LocalHostInf
 		info.ClientApp = "moonlight"
 		info.ClientInstalled = true
 		info.ClientExecutable = exe
-		info.ClientRunning = isLocalMoonlightRunning()
+		info.ClientRunning = moonlightRunningForStatus()
 	}
 
 	if !bridgeActive {

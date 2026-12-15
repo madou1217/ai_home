@@ -129,16 +129,46 @@ func (target stageControlTarget) matchesInterrupt(cmd *Command, sid string) bool
 		cmd.CommandID == target.interruptID() && CanonicalJSONEquals(cmd.Payload, target.payload())
 }
 
-// Linearize a stop with native replacement. Both update active_turn_json;
-// neither may overwrite the other's generation after a pre-flight read.
-func (s *Store) checkStageInterruptTx(ctx context.Context, tx *sql.Tx, sid string, next *ActiveTurn, event EventDraft) error {
-	sess, err := s.Sessions.requireTx(ctx, tx, sid)
-	if err != nil || !stageOwnedSession(sess) {
-		return err
+// A phase change owns state, not the native anchor or usage. Between the
+// lifecycle's read and this transaction the driver can commit turn/start,
+// metrics or a replacement. Never overwrite those facts with a snapshot.
+func (s *Store) stagePhaseTx(ctx context.Context, tx *sql.Tx, sess *Session, state string, next *ActiveTurn, event EventDraft) (*ActiveTurn, error) {
+	current := sess.ActiveTurn
+	if current == nil || next == nil || current.TurnID == "" || current.RunID == "" ||
+		event.TurnID != current.TurnID || event.RunID != current.RunID ||
+		next.TurnID != current.TurnID || next.RunID != current.RunID || next.State != state ||
+		event.Payload["state"] != state || event.Source != sessionEventSource(sess) ||
+		next.NativeTurnID != "" && next.NativeTurnID != current.NativeTurnID {
+		return nil, stageControlMismatch()
 	}
-	if next == nil || sess.ActiveTurn == nil || event.TurnID != next.TurnID || event.RunID != next.RunID {
-		return stageControlMismatch()
+	switch event.Type {
+	case "turn.started":
+		if sess.State != "starting" || state != "running" || current.InterruptRequested || next.InterruptRequested {
+			return nil, stageControlMismatch()
+		}
+	case "turn.interrupt.requested":
+		// An interrupt must present the exact native generation itself. Never
+		// complete a stale or empty stop request with a more recent anchor.
+		if state != "interrupting" || !next.InterruptRequested {
+			return nil, stageControlMismatch()
+		}
+		if err := s.checkStageInterruptTx(ctx, tx, sess, next, event); err != nil {
+			return nil, err
+		}
+	case "turn.phase.changed": // rollback of a rejected interrupt
+		if sess.State != "interrupting" || !current.InterruptRequested || state != "running" ||
+			next.InterruptRequested || next.NativeTurnID == "" {
+			return nil, stageControlMismatch()
+		}
+	default:
+		return nil, stageControlMismatch()
 	}
+	merged := CloneActiveTurn(current)
+	merged.State, merged.InterruptRequested = state, next.InterruptRequested
+	return merged, nil
+}
+
+func (s *Store) checkStageInterruptTx(ctx context.Context, tx *sql.Tx, sess *Session, next *ActiveTurn, event EventDraft) error {
 	cmd, err := s.Commands.getTx(ctx, tx, asString(event.Payload["interruptCommandId"]))
 	if err != nil {
 		return err
@@ -151,7 +181,7 @@ func (s *Store) checkStageInterruptTx(ctx context.Context, tx *sql.Tx, sid strin
 		return err
 	}
 	target, err := stageControlFor(sess, submit)
-	if err != nil || target.turn != next.TurnID || target.run != next.RunID || target.native != next.NativeTurnID || !target.matchesInterrupt(cmd, sid) {
+	if err != nil || target.turn != next.TurnID || target.run != next.RunID || target.native != next.NativeTurnID || !target.matchesInterrupt(cmd, sess.SessionID) {
 		return stageControlMismatch()
 	}
 	return nil

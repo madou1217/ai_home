@@ -157,6 +157,11 @@ func (d *Database) withTx(ctx context.Context, fn func(tx *sql.Tx) error) error 
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	return d.withTxLocked(ctx, fn)
+}
+
+// Caller holds d.mu, including when acquiring it with a separate wait budget.
+func (d *Database) withTxLocked(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	if d.closed {
 		return NewError("chat_database_closed", 410, nil)
 	}

@@ -40,6 +40,13 @@ func unconfirmedStage(s *chatruntime.Session, ev chatruntime.EventEnvelope) (req
 	switch ev.Type {
 	case "turn.failed":
 		o.Reason = "管理端收到失败记录，原生执行结果待核对"
+		failure, _ := ev.Payload["error"].(map[string]any)
+		switch failure["code"] {
+		case "stage_projection_busy":
+			o.Reason = "管理端写入时间线时数据库忙，原生轮次可能仍在运行，请核对原会话，勿重试"
+		case "stage_projection_timeout":
+			o.Reason = "管理端写入时间线超时，原生轮次可能仍在运行，请核对原会话，勿重试"
+		}
 	case "run.lost":
 		o.Reason = "原生轮次失联，执行结果待核对"
 	}

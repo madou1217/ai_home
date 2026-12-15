@@ -252,6 +252,11 @@ func NewCodexSessionDriver(opts CodexDriverOptions) (*CodexSessionDriver, error)
 		SessionID:     opts.Session.SessionID,
 		ReplayTimeout: opts.ReplayTimeout,
 	})
+	if drv.privateStage {
+		// A dedicated process never joins a shared pool, even if a later
+		// root replacement makes it ineligible for parking.
+		drv.bridge.stageSession = opts.Session
+	}
 	drv.history = NewCodexSessionHistorySync(client, opts.Store, opts.Session.SessionID, opts.Runtime.RuntimeScope, func() string {
 		return drv.getNativeThreadID()
 	})

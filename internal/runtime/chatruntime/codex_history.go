@@ -267,6 +267,7 @@ type codexCompactionWaiter struct {
 
 // CodexSessionEventBridge 把 Codex app-server 流事件与双向交互请求落盘并广播给 Canonical 事件线。
 type CodexSessionEventBridge struct {
+	stageSession     *Session // exclusive, prepared native stage only
 	store            *PublishingStore
 	provider         string
 	sessionID        string
@@ -448,7 +449,13 @@ func (b *CodexSessionEventBridge) ForwardNotification(
 		// Codex tokenUsage/updated 只在 totals 非空时带上 totals。
 	}
 
-	err := b.persistMapped(ctx, mapped, turnID, runID, runtimeScope, toolOrder)
+	var projection *stageProjection
+	if b.stageSession != nil && msg.registration != nil {
+		thread, _ := msg.Params["threadId"].(string)
+		native, _ := msg.Params["turnId"].(string)
+		projection = &stageProjection{session: b.stageSession, registration: msg.registration, thread: thread, native: native}
+	}
+	err := b.persistMapped(ctx, mapped, turnID, runID, runtimeScope, toolOrder, projection)
 	return CodexBridgeObservation{
 		Mapped:         mapped,
 		ProviderTurnID: mapped.TurnID,
@@ -465,7 +472,7 @@ func (b *CodexSessionEventBridge) ForwardServerRequest(
 ) CodexBridgeObservation {
 	mapped := MapCodexAppServerMessage(msg, b.sessionID, b.onUnknownMethod)
 	if mapped.Type != "interaction.requested" || mapped.Envelope == nil {
-		err := b.persistMapped(ctx, mapped, turnID, runID, runtimeScope, nil)
+		err := b.persistMapped(ctx, mapped, turnID, runID, runtimeScope, nil, nil)
 		return CodexBridgeObservation{Mapped: mapped, ProviderTurnID: mapped.TurnID, Err: err}
 	}
 
@@ -571,6 +578,7 @@ func (b *CodexSessionEventBridge) persistMapped(
 	mapped CodexMappedMessage,
 	turnID, runID, runtimeScope string,
 	toolOrder *CodexToolOrder,
+	projection *stageProjection,
 ) error {
 	if b.store == nil {
 		return nil
@@ -612,8 +620,6 @@ func (b *CodexSessionEventBridge) persistMapped(
 	// A queued ordered event outlives this dispatch callback's private cancel.
 	// Bound each actual DB write when it is drained, instead of retaining an already-canceled context.
 	emit := func() error {
-		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultCodexCleanupTimeout)
-		defer cancel()
 		payload := mapped.Payload
 		if item, ok := payload["item"].(map[string]any); ok && turnID != "" {
 			cp := CloneMap(item)
@@ -621,14 +627,20 @@ func (b *CodexSessionEventBridge) persistMapped(
 			payload = CloneMap(payload)
 			payload["item"] = cp
 		}
-		_, err := b.store.AppendEvent(writeCtx, b.sessionID, EventDraft{
+		draft := EventDraft{
 			Type:    mapped.Type,
 			TurnID:  turnID,
 			RunID:   runID,
 			ItemID:  mapped.ItemID,
 			Source:  b.eventSource(runtimeScope),
 			Payload: payload,
-		})
+		}
+		if projection != nil {
+			return b.store.appendStageProjection(context.WithoutCancel(ctx), b.sessionID, draft, projection)
+		}
+		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultCodexCleanupTimeout)
+		defer cancel()
+		_, err := b.store.AppendEvent(writeCtx, b.sessionID, draft)
 		return err
 	}
 

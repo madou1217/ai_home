@@ -1,3 +1,4 @@
+import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
 import { useState } from 'react';
 import { ReloadOutlined } from '@ant-design/icons';
 import { Button, Segmented, Select, Tag } from 'antd';
@@ -11,7 +12,7 @@ const EVENT_LABEL: Record<string, string> = {
   created: '需求创建', scheduled: '进入排期', queued: '已领取任务', running: '开始执行',
   progress: '执行进展', 'step.started': '步骤开始', 'step.completed': '步骤完成', 'step.blocked': '步骤受阻',
   paused: '用户暂停', resumed: '继续执行', canceled: '取消执行', completed: '执行结束',
-  'review.started': '开始 Review', 'review.snapshot': '待审快照已固定', 'workspace.drift': '工作区变更，验收已阻断',
+  'review.started': '开始 Review', 'review.approved': '人工验收通过', 'review.snapshot': '待审快照已固定', 'workspace.drift': '工作区变更，验收已阻断',
   'loop.waiting': '循环暂停，等待确认', 'loop.continue': '循环续跑决定', 'loop.completed': '执行阶段完成',
   submitted: '验收快照', 'source.published': '源码分支已交付', updated: '需求更新',
   'intervention.added': '补充与纠偏', 'correction.requested': '纠偏请求', 'rework.requested': 'Review 返工',
@@ -48,9 +49,9 @@ function EventMessage({ content }: { content: string }) {
   </>;
 }
 
-export default function RequirementTimeline({ requirement }: { requirement: Requirement }) {
+export default function RequirementTimeline({ requirement, device }: { requirement: Requirement; device: WebUiTransportTarget }) {
   const [filters, setFilters] = useState<RequirementTimelineFilters>({ view: 'activity', scope: 'all', stage: 'all' });
-  const timeline = useRequirementTimeline(requirement.id, requirement.updatedAt, filters);
+  const timeline = useRequirementTimeline(requirement.id, requirement.updatedAt, filters, device);
   const failure = timeline.failure;
   return (
     <section className={styles.section} aria-label="执行时间线">

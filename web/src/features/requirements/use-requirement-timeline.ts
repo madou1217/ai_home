@@ -1,3 +1,4 @@
+import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { requirementsAPI, type RequirementEvent } from './requirements-api';
 import type { RequirementEventsPage, RequirementTimelineFilters } from './requirement-timeline-types';
@@ -25,7 +26,7 @@ function pageFailure(error: unknown, operation: Operation): Failure {
   const code = response?.data?.error;
   return {
     operation,
-    needsReload: error instanceof TimelinePageError || response?.status === 400 || response?.status === 409,
+    needsReload: error instanceof TimelinePageError || response?.status === 400 || response?.status === 404 || response?.status === 409,
     message: response?.data?.message || (code === 'requirements_events_cursor_stale' ? '历史游标已失效，请重新加载当前筛选。' : error instanceof Error ? error.message : '时间线暂时无法加载，请重试。')
   };
 }
@@ -67,11 +68,11 @@ function validatePage(
 }
 
 /** Older-history paging and live following have independent cursors. Neither replaces loaded rows. */
-export function useRequirementTimeline(requirementId: string, updatedAt: number, filters: RequirementTimelineFilters) {
+export function useRequirementTimeline(requirementId: string, updatedAt: number, filters: RequirementTimelineFilters, device: WebUiTransportTarget) {
   const { view, scope, stage, runId } = filters;
   const target = useMemo(() => ({ requirementId, filters: { view, scope, stage, ...(runId ? { runId } : {}) } }), [requirementId, view, scope, stage, runId]);
   const [reloadVersion, setReloadVersion] = useState(0);
-  const key = useMemo(() => JSON.stringify([target, reloadVersion]), [target, reloadVersion]);
+  const key = useMemo(() => JSON.stringify([device.scopeKey, target, reloadVersion]), [device.scopeKey, target, reloadVersion]);
   const [state, setState] = useState<TimelineState>(() => emptyState(key));
   const generation = useRef(0);
   const controls = useRef<Controls | null>(null);
@@ -121,14 +122,18 @@ export function useRequirementTimeline(requirementId: string, updatedAt: number,
     const fail = (error: unknown, operation: Operation) => {
       if (!active() || controller.signal.aborted || (stopped && current.failure?.needsReload)) return;
       const failure = pageFailure(error, operation);
-      if (failure.needsReload) stopped = true;
+      if (failure.needsReload) {
+        stopped = true;
+        window.clearInterval(poll);
+        controller.abort();
+      }
       publish({ failure });
     };
     const fetchPage = async (operation: Operation, cursor?: string) => {
       const result = await requirementsAPI.eventPage(target.requirementId, {
         ...target.filters, limit: 100,
         ...(operation === 'before' ? { before: cursor } : operation === 'after' ? { after: cursor } : {})
-      }, controller.signal);
+      }, device, controller.signal);
       if (!active() || stopped) return null;
       validatePage(result, target.requirementId, target.filters, operation, cursor);
       return result;
@@ -226,7 +231,7 @@ export function useRequirementTimeline(requirementId: string, updatedAt: number,
       document.removeEventListener('visibilitychange', onVisible);
       if (controls.current?.key === key) controls.current = null;
     };
-  }, [key, target]);
+  }, [key, target, device]);
 
   useEffect(() => {
     if (controls.current?.key === key) controls.current.refresh();

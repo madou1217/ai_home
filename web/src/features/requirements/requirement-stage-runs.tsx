@@ -48,7 +48,7 @@ interface Props {
 }
 
 export default function RequirementStageRuns({ requirement, onChanged, device }: Props) {
-  const { runs, loading, failure, refresh } = useRequirementStageRuns(requirement);
+  const { runs, loading, failure, refresh } = useRequirementStageRuns(requirement, device);
   const [selectedId, setSelectedId] = useState('');
   useEffect(() => { setSelectedId(requirement.activeStageRunId || ''); }, [requirement.id, requirement.activeStageRunId]);
   const ordered = newestFirst(runs);

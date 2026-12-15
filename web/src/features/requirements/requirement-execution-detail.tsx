@@ -1,3 +1,4 @@
+import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
 import { useRef, useState } from 'react';
 import { CheckCircleOutlined, EditOutlined, LinkOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Button, Form, Input, Modal, Select, Space, Tag, message } from 'antd';
@@ -121,12 +122,13 @@ function InterventionMessage({ content }: { content: string }) {
 }
 
 interface Props {
+  device: WebUiTransportTarget;
   requirement: Requirement;
   onChanged: (requirement: Requirement) => Promise<void>;
   onToggleStep: (index: number) => void;
 }
 
-export default function RequirementExecutionDetail({ requirement, onChanged, onToggleStep }: Props) {
+export default function RequirementExecutionDetail({ device, requirement, onChanged, onToggleStep }: Props) {
   const [interventionOpen, setInterventionOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const requestRef = useRef<{ payload: string; id: string } | null>(null);
@@ -203,7 +205,7 @@ export default function RequirementExecutionDetail({ requirement, onChanged, onT
         ))}</ol>
       </section> : null}
 
-      <RequirementTimeline key={requirement.id} requirement={requirement} />
+      <RequirementTimeline device={device} key={requirement.id} requirement={requirement} />
 
       <Modal open={interventionOpen} title="补充需求与执行纠偏" onCancel={() => setInterventionOpen(false)} onOk={() => void submitIntervention()} confirmLoading={saving} okText="保存指导" width={640} destroyOnClose>
         <Form form={form} layout="vertical">

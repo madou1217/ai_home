@@ -1,4 +1,6 @@
 import api from '@/services/api';
+import { request } from './requirement-request';
+import { getPublication, prepareReviewSnapshot, publishSource, submitReview } from './requirement-delivery-request';
 import { createRequirement, dispatchRequirement, loadBoard, refineRequirement, removeRequirement, updateRequirement } from './requirement-editor-request';
 import { runBoundCommand } from '@/services/bound-command';
 import { fetchAuthorizedWebUiResource, isTransportTargetStillValid, resolveActiveTransportTarget, type WebUiTransportTarget } from '@/services/webui-auth-transport';
@@ -191,6 +193,7 @@ export interface RequirementSnapshot {
   supportsPublishedDependencies?: boolean;
   supportsVersionedEdits?: boolean;
   supportsVersionedDispatch?: boolean;
+  supportsAtomicReview?: boolean;
   requirements: Requirement[];
   settings: RequirementSchedulerSettings;
   scheduler: RequirementSchedulerStatus;
@@ -247,13 +250,6 @@ export interface RequirementPatch {
   workflow?: RequirementWorkflow | null;
 }
 
-export interface RequirementSubmitInput {
-  message: string;
-  reviewSummary: string;
-  expectedRevision: number;
-  expectedSnapshotSha: string;
-}
-
 export interface RequirementImportInput {
   format: string;
   content: string;
@@ -278,6 +274,7 @@ function snapshotFrom(payload: any): RequirementSnapshot {
     supportsPublishedDependencies: data.supportsPublishedDependencies === true,
     supportsVersionedEdits: data.supportsVersionedEdits === true,
     supportsVersionedDispatch: data.supportsVersionedDispatch === true,
+    supportsAtomicReview: data.supportsAtomicReview === true,
     requirements: Array.isArray(data.requirements) ? data.requirements : [],
 		settings: data.settings || { enabled: true, serverProfileId: '', serverLabel: '', provider: '', model: '', accountRef: '', reasoningEffort: '', maxParallel: 2, updatedAt: 0 },
 		scheduler: data.scheduler || { enabled: true, serverProfileId: '', serverLabel: '', provider: '', model: '', accountRef: '', reasoningEffort: '', maxParallel: 2, running: 0, queued: 0, ready: 0, lastRun: 0, lastError: '' },
@@ -367,9 +364,10 @@ async function historicalTools(id: string, run: RequirementStageRun, target: Web
 export const requirementsAPI = {
   historicalTools,
   stageCatalog: readStageCatalog,
-  stageRuns: async (id: string, signal?: AbortSignal): Promise<RequirementStageRun[]> => {
-    const response = await api.get(`${BASE}/${encodeURIComponent(id)}/stage-runs`, { signal });
-    return Array.isArray(response.data?.runs) ? response.data.runs : [];
+  stageRuns: async (id: string, device: WebUiTransportTarget, signal: AbortSignal): Promise<RequirementStageRun[]> => {
+    const { runs } = await request(device, 'GET', `/${encodeURIComponent(id)}/stage-runs`, undefined, { signal });
+    if (!Array.isArray(runs)) throw new Error('未取得阶段记录，请在原设备刷新。');
+    return runs;
   },
   controlStage: (id: string, runId: string, action: 'pause' | 'resume' | 'cancel', input: RequirementStageControlInput, target: WebUiTransportTarget) =>
     submitStage(id, runId, action, input, target),
@@ -404,29 +402,14 @@ export const requirementsAPI = {
     const response = await api.post(`${BASE}/${encodeURIComponent(id)}/interventions`, input);
     return response.data.requirement as Requirement;
   },
-  prepareReviewSnapshot: async (id: string, input: { expectedRevision: number; message?: string }): Promise<Requirement> => {
-    const response = await api.post(`${BASE}/${encodeURIComponent(id)}/review-snapshot`, input);
-    return response.data.requirement as Requirement;
-  },
-  submit: async (id: string, input: RequirementSubmitInput): Promise<Requirement> => {
-    const response = await api.post(`${BASE}/${encodeURIComponent(id)}/submit`, input);
-    return response.data.requirement as Requirement;
-  },
-  getPublication: async (id: string): Promise<{ publication: SourcePublication; existing: boolean }> => {
-    const response = await api.get(`${BASE}/${encodeURIComponent(id)}/publication`);
-    return { publication: response.data.publication as SourcePublication, existing: Boolean(response.data.existing) };
-  },
-  publishSource: async (id: string, input: { expectedRevision: number; expectedSnapshotSha: string }): Promise<Requirement> => {
-    const response = await api.post(`${BASE}/${encodeURIComponent(id)}/publication`, input);
-    return response.data.requirement as Requirement;
-  },
-  eventPage: async (id: string, query: RequirementEventsQuery, signal?: AbortSignal): Promise<{ events: RequirementEvent[]; page: RequirementEventsPage }> => {
-    const response = await api.get(`${BASE}/${encodeURIComponent(id)}/events`, { params: query, signal });
-    return response.data;
-  },
-  events: async (id: string): Promise<RequirementEvent[]> => {
-    const response = await api.get(`${BASE}/${encodeURIComponent(id)}/events`);
-    return Array.isArray(response.data.events) ? response.data.events : [];
+  prepareReviewSnapshot,
+  submit: submitReview,
+  getPublication,
+  publishSource,
+  eventPage: async (id: string, query: RequirementEventsQuery, device: WebUiTransportTarget, signal: AbortSignal): Promise<{ events: RequirementEvent[]; page: RequirementEventsPage }> => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
+    return request(device, 'GET', `/${encodeURIComponent(id)}/events?${params}`, undefined, { signal });
   },
   import: async (input: RequirementImportInput): Promise<{ count: number; requirements: Requirement[] }> => {
     const response = await api.post(`${BASE}/import`, input);

@@ -1,42 +1,6 @@
-import { checkWebUiAuthFailure } from '@/services/api';
-import { fetchAuthorizedWebUiResource, isTransportTargetStillValid, resolveActiveTransportTarget, type WebUiTransportTarget } from '@/services/webui-auth-transport';
+import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
 import type { Requirement, RequirementInput, RequirementPatch, RequirementSnapshot, WorkWorkspaceOption } from './requirements-api';
-
-const base = '/v0/webui/requirements';
-const unconfirmed = '无法确认操作结果，请在原设备刷新核对，勿重复提交。';
-export class RequirementEditConflict extends Error {}
-
-// Bind before validation, not in an interceptor that resolves the active device
-// later. A lost response is not permission to replay a write on either device.
-async function request(target: WebUiTransportTarget, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', suffix = '', body?: unknown) {
-  const checkDevice = () => {
-    if (!isTransportTargetStillValid(target) || resolveActiveTransportTarget().scopeKey !== target.scopeKey) {
-      throw new Error('设备已切换，请在原设备核对需求。');
-    }
-  };
-  checkDevice();
-  const failure = method === 'GET' ? '无法读取需求，请刷新看板。' : unconfirmed;
-  const response = await fetchAuthorizedWebUiResource(base + suffix, {
-    method, mode: 'same-origin', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(30000),
-    ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})
-  }, target).catch(() => { throw new Error(failure); });
-  const data = await response.json().catch(() => null);
-  checkDevice();
-  if (!response.ok) {
-    checkWebUiAuthFailure(response.status, data, target.isRemote ? target.serverId : '');
-    if (response.status === 404 || (response.status === 409 && data?.error === 'requirements_edit_conflict')) {
-      throw new RequirementEditConflict('需求已变更或删除，请刷新核对。');
-    }
-    throw new Error(typeof data?.message === 'string' ? data.message : `操作失败（HTTP ${response.status}）`);
-  }
-  if (data?.ok !== true) throw new Error(failure);
-  return data;
-}
-
-function version(item: Requirement) {
-  if (!Number.isSafeInteger(item.updatedAt) || item.updatedAt <= 0) throw new RequirementEditConflict('需求缺少版本，请刷新核对。');
-  return item.updatedAt;
-}
+import { request, unconfirmed, version } from './requirement-request';
 
 export async function loadBoard(target: WebUiTransportTarget): Promise<RequirementSnapshot> {
   const { snapshot } = await request(target, 'GET');

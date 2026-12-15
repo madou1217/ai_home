@@ -11,8 +11,9 @@ export function canPublishSource(requirement?: Requirement | null): boolean {
 
 export function publicationMatches(requirement: Requirement, publication?: SourcePublication | null): boolean {
   const snapshot = requirement.reviewSnapshot;
-  return Boolean(publication && publication.sourceRef?.startsWith('refs/heads/') && publication.sourceTree
-    && publication.receiptRef?.startsWith('refs/aih/publications/') && publication.operationId
+  const scope = publication?.receiptRef?.match(/^refs\/aih\/publications\/([a-f0-9]{64})\/([a-f0-9]{64})$/);
+  return Boolean(publication && scope && scope[2] === publication.operationId && publication.sourceTree
+    && requirement.commitSha && publication.sourceRef === `refs/heads/aih/requirements/${scope[1]}/${requirement.id}-r${publication.revision}-${requirement.commitSha.slice(0, 12)}`
     && requirement.submittedAt > 0 && snapshot && snapshot.treeSha === publication.sourceTree
     && snapshot.commitSha === requirement.commitSha && snapshot.revision === publication.revision
     && publication.sourceCommit === requirement.commitSha && publication.candidateSha === requirement.commitSha

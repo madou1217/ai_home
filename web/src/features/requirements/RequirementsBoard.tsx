@@ -45,7 +45,7 @@ import {
   type WorkWorkspaceOption
 } from './requirements-api';
 import styles from './requirements.module.css';
-import { RequirementEditConflict } from './requirement-editor-request';
+import { RequirementEditConflict } from './requirement-request';
 import RequirementDispatchTarget from './requirement-dispatch-target';
 import RequirementExecutionDetail, { canEditPlannedSteps, executionStepIndex, hasExecutionEvidence, stepStatusTag } from './requirement-execution-detail';
 import RequirementDependencies, { hasReviewedSubmission, needsHistoricalReview, unmetDependencies } from './requirement-dependencies';
@@ -1174,6 +1174,7 @@ function DeviceRequirementsBoard() {
             {detail.commitSha ? (
               <section className={styles.detailSection}>
                 <h3>{needsHistoricalReview(detail) ? '历史凭证记录' : '验收快照'}</h3>
+                {hasReviewedSubmission(detail) && detail.reviewSnapshot ? <Button size="small" onClick={() => setReviewing(detail)}>查看验收记录</Button> : null}
                 {!needsHistoricalReview(detail) ? <p className={styles.muted}>快照固定本轮验收结果；验收后可提交到独立源码分支，远程推送与部署由后续发布步骤完成。</p> : null}
                 <div className={styles.assignmentGrid}>
                   <div><span>验收快照 SHA</span><strong className={styles.monoValue}>{detail.commitSha}</strong></div>
@@ -1206,6 +1207,7 @@ function DeviceRequirementsBoard() {
             <details className={styles.detailSection} open={!detail.sessionId}><summary>需求说明与验收标准</summary><pre className={styles.description}>{detail.description || '暂无描述'}</pre></details>
             <RequirementDependencies requirement={detail} requirements={requirements} onOpen={openDetail} />
             <RequirementExecutionDetail
+              device={target}
               requirement={detail}
               onChanged={onExecutionChanged}
               onToggleStep={(index) => void toggleStep(detail, index)}
@@ -1216,15 +1218,17 @@ function DeviceRequirementsBoard() {
         ) : null}
       </Drawer>
 
-      <RequirementReviewSubmit
+      {reviewing ? <RequirementReviewSubmit key={reviewing.id} device={target} supported={snapshot?.supportsAtomicReview === true}
         requirement={reviewing}
-        currentRequirement={reviewing ? requirements.find((item) => item.id === reviewing.id) || reviewing : null}
+        currentRequirement={requirements.find((item) => item.id === reviewing.id)}
         onCancel={() => setReviewing(null)}
         onSubmitted={async (updated) => { setReviewing(null); await onExecutionChanged(updated); }}
-      />
+      /> : null}
 
-      <RequirementSourcePublication requirement={sourcePublishing} onCancel={() => setSourcePublishing(null)}
-        onPublished={async (updated) => { setSourcePublishing(null); await onExecutionChanged(updated); }} />
+      {sourcePublishing ? <RequirementSourcePublication key={sourcePublishing.id} device={target} supported={snapshot?.supportsAtomicReview === true}
+        requirement={sourcePublishing} currentRequirement={requirements.find((item) => item.id === sourcePublishing.id)}
+        onCancel={() => setSourcePublishing(null)}
+        onPublished={async (updated) => { setSourcePublishing(null); await onExecutionChanged(updated); }} /> : null}
 
       <Modal open={editorOpen} title={editing ? '编辑需求' : '新建需求'} confirmLoading={savingEditor}
         onCancel={() => { if (!saving.current) setEditorOpen(false); }} onOk={() => void submitEditor()} okText={editing ? '保存' : '创建'}

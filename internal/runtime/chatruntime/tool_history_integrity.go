@@ -30,6 +30,10 @@ func newToolHistoryIntegrityGuard(db *Database, sessionID string) *ToolHistoryIn
 }
 
 func (g *ToolHistoryIntegrityGuard) Assert(ctx context.Context, tx *sql.Tx, drafts []EventDraft) error {
+	return g.assertWithTiming(ctx, tx, drafts, nil)
+}
+
+func (g *ToolHistoryIntegrityGuard) assertWithTiming(ctx context.Context, tx *sql.Tx, drafts []EventDraft, timing *stageProjectionTiming) error {
 	var items []map[string]any
 	for _, d := range drafts {
 		if d.Payload == nil {
@@ -45,9 +49,11 @@ func (g *ToolHistoryIntegrityGuard) Assert(ctx context.Context, tx *sql.Tx, draf
 		return nil
 	}
 	if !g.loaded {
+		timing.enter("owner_scan")
 		if err := g.loadPersistedOwners(ctx, tx); err != nil {
 			return err
 		}
+		timing.enter("owner_check")
 	}
 	// A single claim checks both directions before writing either one. Only
 	// a multi-item import needs a private copy in case a later claim fails.

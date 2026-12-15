@@ -97,6 +97,7 @@ func (r *EventRepository) Append(ctx context.Context, sessionID string, draft Ev
 // derived row, but only after a successful commit (never by a second read).
 type appendReceipt struct {
 	events []EventEnvelope
+	timing *stageProjectionTiming
 }
 
 func (r *EventRepository) appendRecording(ctx context.Context, sessionID string, draft EventDraft, receipt *appendReceipt) (EventEnvelope, error) {
@@ -117,6 +118,13 @@ func (r *EventRepository) appendRecordingInTx(ctx context.Context, tx *sql.Tx, s
 	if IsTransportEvent(draft.Type) {
 		return EventEnvelope{}, NewError("chat_transport_event_not_persistable", http.StatusUnprocessableEntity, map[string]any{"type": draft.Type})
 	}
+	// A derived phase or policy row belongs to the parent metrics/context
+	// step, not a second primary event. Never replace its timing cursor.
+	var timing *stageProjectionTiming
+	if measureTurn && receipt != nil {
+		timing = receipt.timing
+	}
+	timing.enter("sequence")
 	var lastSeq int64
 	err := tx.QueryRowContext(ctx, `SELECT last_event_seq FROM chat_runtime_sessions WHERE session_id = ?`, sessionID).Scan(&lastSeq)
 	if err == sql.ErrNoRows {
@@ -125,6 +133,7 @@ func (r *EventRepository) appendRecordingInTx(ctx context.Context, tx *sql.Tx, s
 	if err != nil {
 		return EventEnvelope{}, err
 	}
+	timing.enter("normalize")
 	seq := lastSeq + 1
 	eventID := strings.TrimSpace(draft.EventID)
 	if eventID == "" {
@@ -154,10 +163,11 @@ func (r *EventRepository) appendRecordingInTx(ctx context.Context, tx *sql.Tx, s
 	if err != nil {
 		return EventEnvelope{}, err
 	}
+	timing.enter("owner_check")
 	if guard == nil {
 		guard = newToolHistoryIntegrityGuard(r.db, sessionID)
 	}
-	if err := guard.Assert(ctx, tx, []EventDraft{{
+	if err := guard.assertWithTiming(ctx, tx, []EventDraft{{
 		EventID: env.EventID,
 		Type:    env.Type,
 		TurnID:  env.TurnID,
@@ -165,9 +175,10 @@ func (r *EventRepository) appendRecordingInTx(ctx context.Context, tx *sql.Tx, s
 		ItemID:  env.ItemID,
 		Source:  env.Source,
 		Payload: env.Payload,
-	}}); err != nil {
+	}}, timing); err != nil {
 		return EventEnvelope{}, err
 	}
+	timing.enter("encode")
 	srcJSON, err := CanonicalJSON(env.Source)
 	if err != nil {
 		return EventEnvelope{}, err
@@ -176,6 +187,7 @@ func (r *EventRepository) appendRecordingInTx(ctx context.Context, tx *sql.Tx, s
 	if err != nil {
 		return EventEnvelope{}, err
 	}
+	timing.enter("insert")
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO chat_runtime_events (
 			event_id, session_id, seq, schema, type, at, turn_id, run_id,
@@ -187,6 +199,7 @@ func (r *EventRepository) appendRecordingInTx(ctx context.Context, tx *sql.Tx, s
 		return EventEnvelope{}, err
 	}
 
+	timing.enter("update")
 	if strings.HasPrefix(env.Type, "runtime.prewarm.") {
 		if _, err := tx.ExecContext(ctx, `UPDATE chat_runtime_sessions SET last_event_seq = ? WHERE session_id = ?`, seq, sessionID); err != nil {
 			return EventEnvelope{}, err
@@ -206,6 +219,7 @@ func (r *EventRepository) appendRecordingInTx(ctx context.Context, tx *sql.Tx, s
 		receipt.events = append(receipt.events, env)
 	}
 	if measureTurn {
+		timing.enter("metrics")
 		if err := r.turnMetrics.observeInTx(ctx, tx, env, receipt); err != nil {
 			return EventEnvelope{}, err
 		}
@@ -213,6 +227,7 @@ func (r *EventRepository) appendRecordingInTx(ctx context.Context, tx *sql.Tx, s
 		case "session.goal.updated", "session.goal.cleared", "turn.metrics.updated",
 			"timeline.item.started", "timeline.item.completed",
 			"turn.failed", "turn.interrupted", "run.lost":
+			timing.enter("context")
 			if err := projectChatContextInTx(ctx, tx, r, env, receipt); err != nil {
 				return EventEnvelope{}, err
 			}

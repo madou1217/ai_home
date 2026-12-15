@@ -58,10 +58,9 @@ func lockStageProjection(ctx context.Context, mu *sync.Mutex) error {
 // process locks must not consume SQLite's entire busy timeout. Keep a separate
 // bounded transaction, allowing a second of headroom after busy_timeout.
 func (p *PublishingStore) appendStageProjection(ctx context.Context, sid string, draft EventDraft, w *stageProjection) error {
-	start := time.Now()
-	phase := "session"
+	timing := newStageProjectionTiming()
 	var q *sessionDeliveryQueue
-	var receipt appendReceipt
+	receipt := appendReceipt{timing: &timing}
 	err := func() error {
 		wait, stop := context.WithTimeout(ctx, 7*time.Second)
 		defer stop()
@@ -70,7 +69,7 @@ func (p *PublishingStore) appendStageProjection(ctx context.Context, sid string,
 			return err
 		}
 		defer mu.Unlock()
-		phase = "database"
+		timing.enter("database")
 		db := p.store.db
 		if err := lockStageProjection(wait, &db.mu); err != nil {
 			return err
@@ -79,12 +78,19 @@ func (p *PublishingStore) appendStageProjection(ctx context.Context, sid string,
 		if err := wait.Err(); err != nil {
 			return err
 		}
-		phase = "begin"
+		timing.enter("begin")
 		write, cancel := context.WithTimeout(ctx, sqliteBusyTimeoutMS*time.Millisecond+time.Second)
 		defer cancel()
 		var next *stageToolOwners
-		err := db.withTxLocked(write, func(tx *sql.Tx) error {
-			phase = "identity"
+		err := db.withTxLocked(write, func(tx *sql.Tx) (err error) {
+			// Freeze before withTxLocked unwinds a failed callback. Time spent
+			// rolling back must not be attributed to the last operation.
+			defer func() {
+				if err != nil {
+					timing.failedAt = time.Now()
+				}
+			}()
+			timing.enter("identity")
 			current, err := p.store.Sessions.requireTx(write, tx, sid)
 			if err != nil {
 				return err
@@ -92,7 +98,7 @@ func (p *PublishingStore) appendStageProjection(ctx context.Context, sid string,
 			if !w.registration.active.Load() || !w.matches(current, draft) {
 				return stageControlMismatch()
 			}
-			phase = "ownership"
+			timing.enter("ownership")
 			owners, err := w.takeToolOwners(write, tx, db, current, draft)
 			if err != nil {
 				return err
@@ -101,17 +107,16 @@ func (p *PublishingStore) appendStageProjection(ctx context.Context, sid string,
 			if owners != nil {
 				guard = owners.guard
 			}
-			phase = "append"
 			ev, err := p.store.Events.appendRecordingInTx(write, tx, sid, draft, true, guard, &receipt)
 			if err != nil {
 				return err
 			}
-			phase = "ownership"
+			timing.enter("owner_stamp")
 			next, err = owners.afterAppend(write, tx, ev)
 			if err != nil {
 				return err
 			}
-			phase = "commit"
+			timing.enter("commit")
 			return nil
 		})
 		if err == nil {
@@ -128,7 +133,7 @@ func (p *PublishingStore) appendStageProjection(ctx context.Context, sid string,
 	}()
 	if err != nil {
 		w.registration.owners.Store(nil)
-		return stageProjectionError(err, phase, time.Since(start))
+		return stageProjectionError(err, timing)
 	}
 	p.drain(q)
 	return nil
@@ -136,7 +141,7 @@ func (p *PublishingStore) appendStageProjection(ctx context.Context, sid string,
 
 // Busy can be immediate or an extended result, not necessarily a deadline.
 // Neither class justifies sending a command again, even during Commit.
-func stageProjectionError(err error, phase string, elapsed time.Duration) error {
+func stageProjectionError(err error, timing stageProjectionTiming) error {
 	var dbErr *sqlite.Error
 	code, reason, status := "stage_projection_timeout", "写入超时", http.StatusGatewayTimeout
 	if errors.As(err, &dbErr) && (dbErr.Code()&0xff == sqlite3.SQLITE_BUSY || dbErr.Code()&0xff == sqlite3.SQLITE_LOCKED) {
@@ -144,6 +149,6 @@ func stageProjectionError(err error, phase string, elapsed time.Duration) error 
 	} else if !errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
-	message := fmt.Sprintf("阶段时间线%s（%s，%d ms），原生执行结果待核对，勿重试", reason, phase, elapsed.Milliseconds())
+	message := fmt.Sprintf("阶段时间线%s（%s），原生执行结果待核对，勿重试", reason, timing.summary())
 	return NewErrorWithMessage(code, status, message, map[string]any{"outcomeUnknown": true})
 }

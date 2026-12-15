@@ -98,6 +98,7 @@ func (p *PublishingStore) appendStageProjection(ctx context.Context, sid string,
 			if !w.registration.active.Load() || !w.matches(current, draft) {
 				return stageControlMismatch()
 			}
+			receipt.verifiedStage = true
 			timing.enter("ownership")
 			owners, err := w.takeToolOwners(write, tx, db, current, draft)
 			if err != nil {

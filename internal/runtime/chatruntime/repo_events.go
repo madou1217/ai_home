@@ -96,8 +96,27 @@ func (r *EventRepository) Append(ctx context.Context, sessionID string, draft Ev
 // callers only need the primary event. A publisher must also deliver every
 // derived row, but only after a successful commit (never by a second read).
 type appendReceipt struct {
-	events []EventEnvelope
-	timing *stageProjectionTiming
+	events        []EventEnvelope
+	timing        *stageProjectionTiming
+	verifiedStage bool // Set only after matching the live stage inside this transaction.
+}
+
+// A normalized tool item cannot contribute assistant/reasoning output or a
+// context-compaction notice. Do not re-read active_turn_json and policy_json
+// under the stage writer lock for it. Deltas still need their item lookup.
+func (r *appendReceipt) stageToolItem(ev EventEnvelope) bool {
+	if r == nil || !r.verifiedStage {
+		return false
+	}
+	switch ev.Type {
+	case "timeline.item.started", "timeline.item.updated", "timeline.item.completed":
+		item, _ := ev.Payload["item"].(map[string]any)
+		switch item["kind"] {
+		case "tool", "shell", "file_change":
+			return true
+		}
+	}
+	return false
 }
 
 func (r *EventRepository) appendRecording(ctx context.Context, sessionID string, draft EventDraft, receipt *appendReceipt) (EventEnvelope, error) {
@@ -218,7 +237,7 @@ func (r *EventRepository) appendRecordingInTx(ctx context.Context, tx *sql.Tx, s
 	if receipt != nil {
 		receipt.events = append(receipt.events, env)
 	}
-	if measureTurn {
+	if measureTurn && !receipt.stageToolItem(env) {
 		timing.enter("metrics")
 		if err := r.turnMetrics.observeInTx(ctx, tx, env, receipt); err != nil {
 			return EventEnvelope{}, err

@@ -75,6 +75,7 @@ import (
 	"github.com/madou1217/ai_home/internal/transport/http/webuichatpasteapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiclaudepreflightapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuicodexhistoryscopeapi"
+	"github.com/madou1217/ai_home/internal/transport/http/webuicodexresetcreditapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuicollaborationapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuicontrolplaneapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuicontrolplanebootstrapapi"
@@ -181,6 +182,8 @@ type webuiRouteDependencies struct {
 	UsageService *usageapp.Service
 	// QuotaStats 是账号额度窗口统计服务（与账号行共用同一份额度/用量端口与定价）。
 	QuotaStats *usageapp.QuotaStatsService
+	// CodexInventory 仅跟踪原生重置卡查询，不代理消费或核对操作。
+	CodexInventory *webuicodexresetcreditapi.InventoryReads
 	// TerminalProbe 返回持久终端会话状态；SSH 工作区终端状态接口需要。
 	TerminalProbe func(sessionKey string) string
 	// AccountDeletion 是账号删除用例（WebUI 的 DELETE 承接者）。

@@ -29,6 +29,7 @@ import (
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountimportapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountstatusapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountupdateapi"
+	"github.com/madou1217/ai_home/internal/transport/http/webuicodexresetcreditapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuisessionhookapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuisshapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuisshprobeapi"
@@ -161,6 +162,7 @@ func newWebUIDependencies(inputs webuiDependenciesInputs) webuiRouteDependencies
 		ModelRefresher:         inputs.modelRefresher,
 		UsageService:           inputs.usageService,
 		QuotaStats:             inputs.quotaStats,
+		CodexInventory:         &webuicodexresetcreditapi.InventoryReads{},
 		TerminalProbe:          inputs.terminalProbe,
 		AccountDeletion:        inputs.accountDeletion,
 		AccountHostGrant:       inputs.accountHostGrant,

@@ -44,6 +44,7 @@ type Dependencies struct {
 	Authorizer    Authorizer
 	Service       *codexresetcredit.Service
 	WatchInterval time.Duration
+	Inventory     *InventoryReads
 }
 
 // Handler 处理 /v1/management/webui/accounts/codex/*/reset-* 请求。
@@ -51,6 +52,7 @@ type Handler struct {
 	authorizer    Authorizer
 	service       *codexresetcredit.Service
 	watchInterval time.Duration
+	inventory     *InventoryReads
 }
 
 // NewHandler 创建失败关闭的 Codex 重置卡 HTTP 处理器。
@@ -62,7 +64,11 @@ func NewHandler(deps Dependencies) (*Handler, error) {
 	if interval <= 0 {
 		interval = defaultWatchInterval
 	}
+	if deps.Inventory == nil {
+		deps.Inventory = &InventoryReads{}
+	}
 	return &Handler{
+		inventory:     deps.Inventory,
 		authorizer:    deps.Authorizer,
 		service:       deps.Service,
 		watchInterval: interval,
@@ -168,25 +174,7 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 
 	switch {
 	case route.kind == "list" && request.Method == http.MethodGet:
-		res, err := h.service.List(request.Context(), route.accountRef)
-		if err != nil {
-			writeServiceError(response, err)
-			return
-		}
-		writeJSON(response, http.StatusOK, map[string]any{
-			"ok":               true,
-			"accountRef":       res.AccountRef,
-			"supported":        res.Supported,
-			"availableCount":   res.AvailableCount,
-			"selectableCount":  res.SelectableCount,
-			"selectionMode":    res.SelectionMode,
-			"detailsComplete":  res.DetailsComplete,
-			"inventoryVersion": res.InventoryVersion,
-			"capturedAt":       res.CapturedAt,
-			"credits":          res.Credits,
-			"nextCreditId":     res.NextCreditID,
-			"activeOperation":  res.ActiveOperation,
-		})
+		h.listInventory(response, request, route.accountRef)
 
 	case route.kind == "consume" && request.Method == http.MethodPost:
 		var body struct {

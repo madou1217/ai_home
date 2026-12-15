@@ -1,7 +1,7 @@
 import { consumeTranslationSSE } from '@/features/translation/translation-sse';
 import axios, { AxiosError } from 'axios';
 import { buildAppHref } from './app-navigation';
-import { readHostInventory, requestPluginControlJson, runControlOperation } from './plugin-control-client';
+import { readControlOperation, readHostInventory, requestPluginControlJson, runControlOperation } from './plugin-control-client';
 import { collectAllSessionHistoryMessages } from './session-history-window.js';
 import { SessionRequestCoordinator } from './session-request-coordinator.js';
 import { openSharedWebUiEventSource } from './shared-watch';
@@ -881,10 +881,14 @@ export const accountsAPI = {
   },
 
   listCodexResetCredits: async (accountRef: string): Promise<CodexResetCreditsResponse> => {
-    const response = await api.get<CodexResetCreditsResponse>(
-      `/webui/accounts/codex/${encodeURIComponent(accountRef)}/reset-credits`
+    const result = await readControlOperation<CodexResetCreditsResponse>(
+      `/v0/webui/accounts/codex/${encodeURIComponent(accountRef)}/reset-credits`,
+      'codex_reset_inventory', resolveActiveTransportTarget(), 35000, checkWebUiAuthFailure
     );
-    return response.data;
+    if (result.accountRef !== accountRef || !result.inventoryVersion) {
+      throw new Error('重置卡库存与账号不匹配，请重新读取');
+    }
+    return result;
   },
 
   consumeCodexResetCredit: async (

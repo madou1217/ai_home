@@ -288,6 +288,7 @@ func buildWebUIOpsMiscRoutesWithPorts(
 		codexResetHandler, resetHandlerErr := webuicodexresetcreditapi.NewHandler(webuicodexresetcreditapi.Dependencies{
 			Authorizer: dependencies.Authorizer,
 			Service:    codexResetSvc,
+			Inventory:  dependencies.CodexInventory,
 		})
 		if resetHandlerErr != nil {
 			return nil, fmt.Errorf("创建 Codex 重置卡接口失败: %w", resetHandlerErr)

@@ -108,6 +108,16 @@ export async function readHostInventory<T = any>(
   }
 }
 
+// Unlike host discovery, a native inventory query has a specific receipt.
+// Poll that ID on the original device rather than launching another process.
+export function readControlOperation<T>(
+  path: string, kind: string, target: WebUiTransportTarget, timeoutMs: number,
+  onResponseError?: ResponseErrorHandler
+): Promise<T> {
+  return awaitControlOperation<T>(path, kind, { method: 'GET' }, timeoutMs,
+    (url, request) => fetchControlJson(url, request, target, false, onResponseError));
+}
+
 // Submit exactly once. A pending command has an opaque ID; never infer
 // success from a 202 or retry the POST after a timeout or a target change.
 export async function runControlOperation<T = any>(

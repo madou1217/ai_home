@@ -5,6 +5,7 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import { taskFromHref } from './markdown-task-links';
 import { remarkCallouts } from './markdown-callouts';
+import { remarkRawMermaid } from './markdown-raw-mermaid';
 import { buildMarkdownImageSource, getFileParentPath } from '@/components/chat/file-preview-utils';
 import { fetchAuthorizedWebUiBlob } from '@/services/webui-auth-transport';
 import type { desktopMarkdown } from '../../../../markdown-desktop/bridge';
@@ -32,7 +33,7 @@ function dataURL(blob: Blob): Promise<string> {
 async function article(doc: Publication, rich: boolean) {
   const main = document.createElement('article');
   main.innerHTML = renderToStaticMarkup(createElement(Markdown, {
-    skipHtml: true, remarkPlugins: [remarkGfm, remarkMath, remarkCallouts],
+    skipHtml: true, remarkPlugins: [remarkGfm, remarkMath, remarkCallouts, remarkRawMermaid(doc.source)],
     urlTransform: (url, key) => (key === 'src' && raster.test(url)) || (key === 'href' && taskFromHref(url)) ? url : defaultUrlTransform(url),
     children: doc.source,
   }));

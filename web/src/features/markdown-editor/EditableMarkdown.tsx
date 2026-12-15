@@ -5,6 +5,7 @@ import remarkMath from 'remark-math';
 import { collectOutline, type MarkdownHeading } from './markdown-outline';
 import { remarkCallouts } from './markdown-callouts';
 import { isTextTreeParagraph } from './markdown-text-tree';
+import { remarkRawMermaid } from './markdown-raw-mermaid';
 import type { Element as HastElement, ElementContent } from 'hast';
 import MermaidBlock from '@/components/chat/MermaidBlock';
 import CodeBlock from '@/components/chat/CodeBlock';
@@ -326,7 +327,8 @@ function EditableMarkdown({ source, onChange, onHistory, cursorLine, onOutline, 
   const renderLine = ownsSource ? session.cursorLine : cursorLine;
   const plugins = useMemo(() => [editableProjection(renderSource, renderLine)], [renderSource, renderLine]);
   const input = useMemo(() => ({ ...compactPreviewImages(renderSource), outline: collectOutline() }), [renderSource]);
-  const remarkPlugins = useMemo(() => [...(input.plugin ? [input.plugin] : []), ...markdownPlugins, input.outline.plugin], [input]);
+  const rawMermaid = useMemo(() => remarkRawMermaid(renderSource), [renderSource]);
+  const remarkPlugins = useMemo(() => [...(input.plugin ? [input.plugin] : []), ...markdownPlugins, rawMermaid, input.outline.plugin], [input, rawMermaid]);
   useLayoutEffect(() => { if (input.outline.headings) onOutline?.(input.outline.headings); }, [input, onOutline]);
   const { revision, apply } = usePreviewEditing({ host, source, whole: cursorLine === undefined, change: onChange, history: onHistory, select: onSelectRange });
   const view = useMemo(() => <ReactMarkdown key={revision} remarkPlugins={remarkPlugins} rehypePlugins={plugins} components={components} urlTransform={urlTransform}>{input.text}</ReactMarkdown>, [input, remarkPlugins, plugins, revision]);

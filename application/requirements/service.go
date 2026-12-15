@@ -65,23 +65,40 @@ func defaultNewID(prefix string) string {
 // Now 返回服务时钟的毫秒时间戳。
 func (service *Service) Now() int64 { return NowMillis(service.clock) }
 
+// A standalone status read needs card state and settings, not account checks,
+// board actions or sorting. The SQLite store reads both in one read transaction.
+type schedulerSnapshotStore interface {
+	ReadSchedulerSnapshot(context.Context) (Snapshot, error)
+}
+
+func (service *Service) SchedulerSnapshot(ctx context.Context) (Snapshot, error) {
+	var snapshot Snapshot
+	var err error
+	if reader, ok := service.store.(schedulerSnapshotStore); ok {
+		snapshot, err = reader.ReadSchedulerSnapshot(ctx)
+	} else {
+		snapshot.Requirements, err = service.store.ListRequirements(ctx)
+		if err == nil {
+			snapshot.Settings, err = service.store.GetSchedulerSettings(ctx)
+		}
+	}
+	if err != nil || ctx.Err() != nil {
+		return Snapshot{}, fmt.Errorf("%w: 无法读取需求及调度配置，请刷新看板核对", ErrUnavailable)
+	}
+	snapshot.Settings = snapshot.Settings.Normalized()
+	return snapshot, nil
+}
+
 // List 返回页面快照。读路径不调用模型、不启动进程。
 func (service *Service) List(ctx context.Context) (Snapshot, error) {
-	items, err := service.store.ListRequirements(ctx)
+	snapshot, err := service.SchedulerSnapshot(ctx)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	settings, err := service.store.GetSchedulerSettings(ctx)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	SortRequirements(items)
-	service.projectBoardActions(ctx, items)
-	return Snapshot{
-		Requirements: items,
-		Settings:     settings.Normalized(),
-		GeneratedAt:  service.Now(),
-	}, nil
+	SortRequirements(snapshot.Requirements)
+	service.projectBoardActions(ctx, snapshot.Requirements)
+	snapshot.GeneratedAt = service.Now()
+	return snapshot, nil
 }
 
 // CreateRequirement 创建需求；默认是 idea，不会自动进入调度。

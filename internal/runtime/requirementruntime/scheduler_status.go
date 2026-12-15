@@ -7,29 +7,40 @@ import (
 	"github.com/madou1217/ai_home/application/requirements"
 )
 
-// Status is for standalone scheduler reads, where no board has been loaded.
+// Status preserves the legacy Go port. Unavailable counts are not evidence
+// that there are free slots, nor an error from the last actual scheduling run.
 func (scheduler *Scheduler) Status() requirements.SchedulerStatus {
-	if scheduler == nil || scheduler.service == nil {
-		return requirements.SchedulerStatus{}
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	// Standalone reads still report settings if listing cards fails or times out.
-	settings, err := scheduler.service.Settings(ctx)
-	snapshot, _ := scheduler.service.List(ctx)
-	snapshot.Settings = settings
-	status := scheduler.StatusFromSnapshot(snapshot)
-	if err != nil && status.LastError == "" {
-		status.LastError = err.Error()
+	_, status, err := scheduler.ReadStatus(context.Background())
+	if err != nil {
+		return requirements.SchedulerStatus{Unavailable: true, LastError: "调度状态暂不可用，请刷新看板核对"}
 	}
 	return status
+}
+
+// ReadStatus uses the caller's cancellation and one bounded, fresh read for
+// both halves of the standalone response. Never merge a previous configuration.
+func (scheduler *Scheduler) ReadStatus(ctx context.Context) (requirements.SchedulerSettings, requirements.SchedulerStatus, error) {
+	if scheduler == nil || scheduler.service == nil {
+		return requirements.SchedulerSettings{}, requirements.SchedulerStatus{}, requirements.ErrUnavailable
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	snapshot, err := scheduler.service.SchedulerSnapshot(ctx)
+	if err != nil {
+		return requirements.SchedulerSettings{}, requirements.SchedulerStatus{}, err
+	}
+	status := scheduler.StatusFromSnapshot(snapshot)
+	if ctx.Err() != nil {
+		return requirements.SchedulerSettings{}, requirements.SchedulerStatus{}, requirements.ErrUnavailable
+	}
+	return snapshot.Settings, status, nil
 }
 
 // StatusFromSnapshot reads only the scheduler's last run under the lock. Never
 // reload the board or recheck stage accounts while rendering an existing snapshot.
 func (scheduler *Scheduler) StatusFromSnapshot(snapshot requirements.Snapshot) requirements.SchedulerStatus {
 	if scheduler == nil || scheduler.service == nil {
-		return requirements.SchedulerStatus{}
+		return requirements.SchedulerStatus{Unavailable: true}
 	}
 	settings := snapshot.Settings
 	status := requirements.SchedulerStatus{

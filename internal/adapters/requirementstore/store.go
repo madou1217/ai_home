@@ -231,7 +231,11 @@ func (store *Store) migrateLegacyWorkspace(ctx context.Context) error {
 
 // ListRequirements 返回全部需求。
 func (store *Store) ListRequirements(ctx context.Context) ([]requirements.Requirement, error) {
-	rows, err := store.db.QueryContext(ctx, requirementSelect+` ORDER BY priority ASC, position ASC, created_at_ms ASC`)
+	return listRequirements(ctx, store.db)
+}
+
+func listRequirements(ctx context.Context, reader snapshotReader) ([]requirements.Requirement, error) {
+	rows, err := reader.QueryContext(ctx, requirementSelect+` ORDER BY priority ASC, position ASC, created_at_ms ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -467,17 +471,23 @@ func (store *Store) ListEvents(ctx context.Context, requirementID string, limit 
 // GetSchedulerSettings 读取调度器设置；缺省时只返回启用状态与并行度，
 // Provider/Model/Server 必须由用户从真实目录中选择。
 func (store *Store) GetSchedulerSettings(ctx context.Context) (requirements.SchedulerSettings, error) {
+	return getSchedulerSettings(ctx, store.db)
+}
+
+func getSchedulerSettings(ctx context.Context, reader snapshotReader) (requirements.SchedulerSettings, error) {
 	var raw string
-	err := store.db.QueryRowContext(ctx, `SELECT value FROM requirement_settings WHERE key = 'scheduler' LIMIT 1`).Scan(&raw)
+	err := reader.QueryRowContext(ctx, `SELECT value FROM requirement_settings WHERE key = 'scheduler' LIMIT 1`).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return requirements.DefaultSchedulerSettings(), nil
 	}
 	if err != nil {
 		return requirements.SchedulerSettings{}, err
 	}
+	// Only an absent row is a first run. An unreadable saved configuration
+	// must never turn a paused scheduler back on with the default settings.
 	var settings requirements.SchedulerSettings
-	if err := json.Unmarshal([]byte(raw), &settings); err != nil {
-		return requirements.DefaultSchedulerSettings(), nil
+	if err := json.Unmarshal([]byte(raw), &settings); err != nil || settings.UpdatedAt <= 0 {
+		return requirements.SchedulerSettings{}, fmt.Errorf("%w: 已保存的调度配置或版本无法解析", requirements.ErrUnavailable)
 	}
 	return settings.Normalized(), nil
 }

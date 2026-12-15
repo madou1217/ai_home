@@ -143,7 +143,8 @@ type SchedulerStatus struct {
 	ServiceTier     string `json:"serviceTier,omitempty"`
 	MaxParallel     int    `json:"maxParallel"`
 	Running         int    `json:"running"`
-	Unconfirmed     int    `json:"unconfirmed,omitempty"`
+	Unconfirmed     int    `json:"unconfirmed"`
+	Unavailable     bool   `json:"unavailable,omitempty"`
 	Queued          int    `json:"queued"`
 	Ready           int    `json:"ready"`
 	LastRun         int64  `json:"lastRun"`

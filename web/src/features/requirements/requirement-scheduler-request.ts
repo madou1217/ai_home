@@ -18,8 +18,13 @@ export async function updateScheduler(settings: RequirementSchedulerSettings, ta
 }
 
 export async function runScheduler(target: WebUiTransportTarget): Promise<RequirementSchedulerStatus> {
-  const { summary, status } = await request(target, 'POST', '/scheduler/run', {}, { timeoutMs: 120000 });
-  if (!Number.isSafeInteger(summary?.lastRun) || summary.lastRun < 0 || typeof status?.enabled !== 'boolean') throw new Error(unconfirmed);
+  const { summary, status, statusUnavailable } = await request(target, 'POST', '/scheduler/run', {}, { timeoutMs: 120000 });
+  if (!Number.isSafeInteger(summary?.lastRun) || summary.lastRun < 0) throw new Error(unconfirmed);
+  if (statusUnavailable === true) {
+    const outcome = summary.lastRun ? '调度已返回' : '调度器已在运行，未启动新一轮';
+    throw new Error(`${outcome}，暂时无法读取最新状态。请刷新看板核对，勿重复运行。`);
+  }
   if (!summary.lastRun) throw new Error('调度器已在运行，未启动新一轮。');
+  if (typeof status?.enabled !== 'boolean') throw new Error(unconfirmed);
   return status;
 }

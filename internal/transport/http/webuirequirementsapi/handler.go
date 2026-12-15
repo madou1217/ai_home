@@ -351,16 +351,7 @@ func (handler *Handler) handleServers(response http.ResponseWriter, request *htt
 func (handler *Handler) handleScheduler(response http.ResponseWriter, request *http.Request) {
 	switch request.Method {
 	case http.MethodGet:
-		settings, err := handler.Service.Settings(request.Context())
-		if err != nil {
-			writeServiceError(response, err)
-			return
-		}
-		status := requirements.SchedulerStatus{}
-		if handler.Scheduler != nil {
-			status = handler.Scheduler.Status()
-		}
-		writeJSON(response, http.StatusOK, map[string]any{"ok": true, "settings": settings, "status": status})
+		handler.writeSchedulerStatus(response, request.Context(), nil)
 	case http.MethodPatch:
 		// PATCH replaces the whole configuration. Require the original version
 		// even on first save (explicit zero), never infer it from current state.
@@ -417,7 +408,7 @@ func (handler *Handler) handleSchedulerRun(response http.ResponseWriter, request
 		writeServiceError(response, err)
 		return
 	}
-	writeJSON(response, http.StatusOK, map[string]any{"ok": true, "summary": summary, "status": handler.Scheduler.Status()})
+	handler.writeSchedulerStatus(response, request.Context(), &summary)
 }
 
 func (handler *Handler) handleWatch(response http.ResponseWriter, request *http.Request) {
@@ -499,7 +490,7 @@ func (handler *Handler) readSnapshot(ctx context.Context) (map[string]any, error
 		return nil, err
 	}
 	// Keep counts and cards on the same snapshot for both GET and SSE.
-	var status requirements.SchedulerStatus
+	status := requirements.SchedulerStatus{Unavailable: true}
 	if scheduler, ok := handler.Scheduler.(snapshotScheduler); ok {
 		status = scheduler.StatusFromSnapshot(snapshot)
 	} else if handler.Scheduler != nil {

@@ -3,7 +3,7 @@ import { Button, Select, Space, Tag } from 'antd';
 import { LinkOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { Requirement } from './requirements-api';
 import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
-import { REQUIREMENT_STAGES, STAGE_COLOR, STAGE_NAME, STAGE_STATUS, outcomePending, stageTime, type RequirementStageRun } from './requirement-stage-types';
+import { REQUIREMENT_STAGES, STAGE_COLOR, STAGE_NAME, STAGE_STATUS, outcomePending, recoverySummary, stageTime, type RequirementStageRun } from './requirement-stage-types';
 import useRequirementStageRuns from './use-requirement-stage-runs';
 import RequirementStageEvidence from './requirement-stage-evidence';
 import RequirementStageControls from './requirement-stage-controls';
@@ -111,8 +111,8 @@ export default function RequirementStageRuns({ requirement, onChanged, device }:
         {!failure && !loading ? <RequirementStageRecovery key={`${device.scopeKey}:${requirement.id}:${selected.id}:${selected.revision}:${selected.unconfirmed?.eventId}`}
           device={device} requirement={requirement} run={selected} onChanged={onChanged} onRefresh={refresh} /> : null}</>
         : current(selected) ? <RequirementStageControls device={device} requirement={requirement} run={selected} onChanged={onChanged} onRefresh={refresh} /> : null}
-      {selected.unconfirmed ? <p className={styles.muted}>原生事件：{selected.unconfirmed.kind} #{selected.unconfirmed.seq} · {stageTime(selected.unconfirmed.at)}</p> : null}
-      {selected.recovery ? <p className={styles.muted}>已核对 {selected.recovery.failedCommands} 条失败回执及外部影响 · {stageTime(selected.recovery.at)} · 仅交接到新规划，未验收。<br />现场树：{selected.recovery.treeSha}</p> : null}
+      {selected.unconfirmed ? <p className={styles.muted}>管理端记录：{selected.unconfirmed.kind} #{selected.unconfirmed.seq} · {stageTime(selected.unconfirmed.at)}</p> : null}
+      {selected.recovery ? <p className={styles.muted}>{recoverySummary(selected.recovery)}{stageTime(selected.recovery.at)} 已核对外部影响，仅交接到新规划，未验收。<br />现场树：{selected.recovery.treeSha}</p> : null}
       <section className={styles.result} aria-label="阶段实时进度">
         <h5>{live ? '当前动作' : '该次运行最后记录的动作'}</h5><p>{selected.currentAction || '尚未收到此阶段的当前动作'}</p>
         <p className={styles.muted}>最近活动：{selected.lastActivityAt ? stageTime(selected.lastActivityAt) : '尚无原生活动时间'} · 记录更新：{stageTime(selected.updatedAt)}</p>

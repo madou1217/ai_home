@@ -12,6 +12,7 @@ type stageThread struct {
 	turn              string
 	terminals         []string
 	settingsMismatch  string
+	verifiedRoot      bool
 }
 
 func stageRPCList(ctx context.Context, client CodexRPCClient, method string, params map[string]any) ([]map[string]any, error) {
@@ -79,6 +80,7 @@ func hydrateStageThread(ctx context.Context, client CodexRPCClient, node stageTh
 	}
 	status, _ := t["status"].(map[string]any)
 	node.state = asString(status["type"])
+	node.verifiedRoot = node.verifiedRoot && projectionRoot(t, root)
 	if node.state != "active" && node.state != "idle" {
 		return node, fmt.Errorf("原生线程未能按原身份加载")
 	}
@@ -136,7 +138,7 @@ func stageDescendantIDs(ctx context.Context, c CodexRPCClient, root string) (map
 
 // Every thread affected by stop must have an independently verifiable ancestry
 // chain to this stage root. This also protects older servers that ignore a filter.
-func stageThreadTree(ctx context.Context, c CodexRPCClient, root string, known []string, phase, observed map[string]any, subscriptions *[]string) ([]stageThread, error) {
+func stageThreadTree(ctx context.Context, c CodexRPCClient, root string, known []string, phase, observed map[string]any, subscriptions *[]string, projectionOnly bool) ([]stageThread, error) {
 	ids, err := stageDescendantIDs(ctx, c, root)
 	if err != nil {
 		return nil, err
@@ -146,6 +148,10 @@ func stageThreadTree(ctx context.Context, c CodexRPCClient, root string, known [
 		if id != "" {
 			ids[id] = true
 		}
+	}
+	// An ambiguous owner must not even be subscribed for reconciliation.
+	if projectionOnly && len(ids) != 1 {
+		return nil, stageControlMismatch()
 	}
 	branches := make(map[string]stageThread, len(ids))
 	for id := range ids {
@@ -158,9 +164,12 @@ func stageThreadTree(ctx context.Context, c CodexRPCClient, root string, known [
 			return nil, fmt.Errorf("原生线程身份不一致")
 		}
 		status, _ := t["status"].(map[string]any)
-		node := stageThread{id: id, parent: threadParent(t), state: asString(status["type"])}
+		node := stageThread{id: id, parent: threadParent(t), state: asString(status["type"]), verifiedRoot: projectionRoot(t, root)}
 		if node.state != "active" && node.state != "idle" && node.state != "notLoaded" {
 			return nil, fmt.Errorf("无法核实原生线程状态")
+		}
+		if projectionOnly && !node.verifiedRoot {
+			return nil, stageControlMismatch()
 		}
 		branches[id] = node
 	}
@@ -226,9 +235,9 @@ func (s *Service) RequirementStageQuiescent(ctx context.Context, original *Sessi
 	return quiet, err
 }
 
-// InspectLateStageFailures has no interrupt or resume authority. Recheck the
-// exact held event in the mailbox and never return command data to the board.
-func (s *Service) InspectLateStageFailures(ctx context.Context, original *Session, submit *Command, held EventEnvelope) (int, error) {
+// InspectHeldStage has no interrupt or resume authority. The count is either
+// failed commands or missing projections, never an instruction to replay.
+func (s *Service) InspectHeldStage(ctx context.Context, original *Session, submit *Command, held StageHold) (int, error) {
 	quiet, count, err := s.inspectOwnedStage(ctx, original, submit, nil, false, &held)
 	if err != nil {
 		return 0, err
@@ -239,7 +248,7 @@ func (s *Service) InspectLateStageFailures(ctx context.Context, original *Sessio
 	return count, nil
 }
 
-func (s *Service) inspectOwnedStage(ctx context.Context, original *Session, submit *Command, known []string, stop bool, held *EventEnvelope) (bool, int, error) {
+func (s *Service) inspectOwnedStage(ctx context.Context, original *Session, submit *Command, known []string, stop bool, held *StageHold) (bool, int, error) {
 	target, e := stageControlFor(original, submit)
 	if e != nil || original.ActiveTurn != nil {
 		return false, 0, stageControlMismatch()
@@ -290,7 +299,7 @@ func (s *Service) inspectOwnedStage(ctx context.Context, original *Session, subm
 			return nil, err
 		}
 		quiet, err := s.inspectStageTree(bounded, actor, current, target, known, terminal, stop && target.native != "", evidence)
-		failures := 0
+		count := 0
 		if evidence != nil && err == nil && quiet {
 			latest, e := s.publisher.RequireSession(bounded, actor.sessionID)
 			if e != nil || latest.State != "idle" || latest.ActiveTurn != nil || latest.LastEventSeq != held.Seq || actor.turn.IsActive() || matchStageClaim(latest, original) != nil || !CanonicalJSONEquals(latest.RuntimeBinding["requirementStageObserved"], original.RuntimeBinding["requirementStageObserved"]) {
@@ -299,11 +308,14 @@ func (s *Service) inspectOwnedStage(ctx context.Context, original *Session, subm
 			if actual, e := stageControlFor(latest, stored); e != nil || actual != target {
 				return nil, stageControlMismatch()
 			}
-			failures = evidence.unresolved
+			count = evidence.unresolved
+			if evidence.projection != nil {
+				count = len(evidence.projection.Commands) - len(evidence.commands)
+			}
 		}
-		return map[string]any{"quiet": quiet, "failures": failures}, err
+		return map[string]any{"quiet": quiet, "count": count}, err
 	})
-	count, _ := result["failures"].(int)
+	count, _ := result["count"].(int)
 	return e == nil && result["quiet"] == true, count, e
 }
 
@@ -413,7 +425,7 @@ func (s *Service) inspectStageTree(bounded context.Context, actor *SessionActor,
 			}
 		}
 	}()
-	tree, e := stageThreadTree(bounded, driver.client, root, known, stage, obs, &subscriptions)
+	tree, e := stageThreadTree(bounded, driver.client, root, known, stage, obs, &subscriptions, evidence != nil && evidence.projection != nil)
 	if e != nil {
 		return false, e
 	}
@@ -469,7 +481,10 @@ func (s *Service) inspectStageTree(bounded context.Context, actor *SessionActor,
 		if !quiet || len(tree) != 1 || tree[0].id != root || tree[0].state != "idle" || tree[0].parent != "" || !driver.canParkStage(root) {
 			return false, stageControlMismatch()
 		}
-		if err := verifyFailedShells(bounded, client, target, evidence); err != nil {
+		if evidence.projection != nil && !tree[0].verifiedRoot {
+			return false, stageControlMismatch()
+		}
+		if err := verifyHeldShells(bounded, client, target, evidence); err != nil {
 			return false, err
 		}
 		// A terminal can appear during the full receipt read. Check while

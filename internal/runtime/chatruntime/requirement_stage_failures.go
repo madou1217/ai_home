@@ -1,6 +1,10 @@
 package chatruntime
 
-import "context"
+import (
+	"context"
+
+	"github.com/madou1217/ai_home/internal/runtime/codexrollout"
+)
 
 // Only retain the fields required to compare each shell command with its
 // original start and native receipt, never its output or a user preview.
@@ -20,13 +24,14 @@ type stageToolRecord struct {
 }
 
 type stageShellEvidence struct {
+	projection *codexrollout.ClosedProjection
 	commands   map[string]stageToolRecord
 	unresolved int
 }
 
 // Require an intact, bounded submission. Only known, paired tool records are
 // eligible. A missing start or an unknown non-shell item keeps the whole hold.
-func (r *EventRepository) unresolvedShells(ctx context.Context, session *Session, submit *Command, target stageControlTarget, held EventEnvelope) (*stageShellEvidence, error) {
+func (r *EventRepository) unresolvedShells(ctx context.Context, session *Session, submit *Command, target stageControlTarget, held StageHold) (*stageShellEvidence, error) {
 	last, err := r.latestStageTerminal(ctx, session, target.turn, target.run)
 	if err != nil {
 		return nil, err
@@ -34,8 +39,17 @@ func (r *EventRepository) unresolvedShells(ctx context.Context, session *Session
 	failure, _ := last.Payload["error"].(map[string]any)
 	seq := submit.AcceptedSeq
 	if session.State != "idle" || requirementStage(session)["stage"] != "do" || target.native == "" || last.Type != "turn.failed" || last.Payload["outcomeUnknown"] != true ||
-		failure["code"] != "codex_turn_failed" || last.EventID == "" || last.EventID != held.EventID || last.SessionID != held.SessionID || last.RunID != held.RunID || last.TurnID != held.TurnID ||
+		last.EventID == "" || last.EventID != held.EventID || last.SessionID != held.SessionID || last.RunID != held.RunID || last.TurnID != held.TurnID ||
 		last.Seq != held.Seq || last.At != held.At || last.Type != held.Type || last.Seq != session.LastEventSeq || seq < 0 || last.Seq <= seq || last.Seq-seq > 32768 {
+		return nil, stageControlMismatch()
+	}
+	if held.Projection != nil {
+		if failure["code"] != "stage_projection_timeout" && failure["code"] != "stage_projection_busy" {
+			return nil, stageControlMismatch()
+		}
+		return r.checkProjectionPrefix(ctx, session, submit, target, held)
+	}
+	if failure["code"] != "codex_turn_failed" {
 		return nil, stageControlMismatch()
 	}
 	records := map[string]stageToolRecord{}
@@ -146,7 +160,7 @@ func collectStageTool(ev EventEnvelope, records map[string]stageToolRecord) bool
 	return status == "completed" || status == "failed" || kind == "shell" && status == "unknown"
 }
 
-func verifyFailedShells(ctx context.Context, c CodexRPCClient, target stageControlTarget, evidence *stageShellEvidence) error {
+func verifyHeldShells(ctx context.Context, c CodexRPCClient, target stageControlTarget, evidence *stageShellEvidence) error {
 	page, err := c.Request(ctx, "thread/turns/list", map[string]any{"threadId": target.thread, "limit": 1, "sortDirection": "desc", "itemsView": "full"})
 	if err != nil {
 		return err
@@ -157,7 +171,13 @@ func verifyFailedShells(ctx context.Context, c CodexRPCClient, target stageContr
 	}
 	turn, _ := rows[0].(map[string]any)
 	items, ok := turn["items"].([]any)
-	if !ok || turn["id"] != target.native || turn["status"] != "failed" || turn["itemsView"] != "full" {
+	if !ok || turn["id"] != target.native || turn["itemsView"] != "full" {
+		return stageControlMismatch()
+	}
+	if evidence.projection != nil {
+		return evidence.verifyCompletedTurn(turn, items)
+	}
+	if turn["status"] != "failed" {
 		return stageControlMismatch()
 	}
 	matched := map[string]bool{}

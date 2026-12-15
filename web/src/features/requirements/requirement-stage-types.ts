@@ -49,7 +49,7 @@ export interface RequirementStageRun {
   revision: number;
   attempt: number;
   status: RequirementStageStatus;
-  recovery?: { nativeTurnId: string; failedCommands: number; treeSha: string; at: number; effectsReviewed: boolean };
+  recovery?: StageRecoveryEvidence & { nativeTurnId: string; treeSha: string; at: number; effectsReviewed: boolean };
   cursor?: number;
   boundaryTurnId?: string;
   boundarySha?: string;
@@ -105,15 +105,24 @@ export interface StageToolEvidence {
   };
 }
 
-export interface StageFailurePreview {
+export interface StageRecoveryEvidence {
+  failedCommands: number;
+  projection?: { nativeCommands: number; missingCommands: number; nativeCalls: number; completedAt: number; digest: string };
+}
+
+export function recoverySummary({ projection, failedCommands }: StageRecoveryEvidence): string {
+  if (!projection) return `已核实 ${failedCommands} 条迟到的失败回执。`;
+  return `管理端写入失败，原生轮次于 ${stageTime(projection.completedAt)} 结束。已核对 ${projection.nativeCalls} 次工具调用，${projection.nativeCommands} 条命令均正常退出，其中 ${projection.missingCommands} 条未写入本轮时间线。`;
+}
+
+export interface StageFailurePreview extends StageRecoveryEvidence {
   eventId: string;
   treeSha: string;
-  failedCommands: number;
   changedFiles: number;
 }
 
 export interface RequirementStageControlInput {
-  recovery?: { expectedEventId: string; expectedTreeSha: string; effectsReviewed: true };
+  recovery?: { expectedEventId: string; expectedTreeSha: string; expectedProjectionDigest?: string; effectsReviewed: true };
   expectedRevision: number;
   requestId: string;
   instruction?: string;

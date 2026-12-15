@@ -921,6 +921,11 @@ func codexHistoryItemKey(item map[string]any) string {
 	return "item:" + id
 }
 
+func codexHistoryEventID(thread, turn, item string) string {
+	sum := sha256.Sum256([]byte("codex:" + thread + ":" + turn + ":" + item))
+	return "codex-hist-" + hex.EncodeToString(sum[:])[:24]
+}
+
 // ProjectCodexSessionHistory 将完整的 Codex thread turns 投影为 Canonical ImportTimeline 草案事件。
 func ProjectCodexSessionHistory(resp map[string]any, threadID, runtimeID string) ([]EventDraft, error) {
 	thread, _ := resp["thread"].(map[string]any)
@@ -951,13 +956,12 @@ func ProjectCodexSessionHistory(resp map[string]any, threadID, runtimeID string)
 			if tid != "" {
 				tlItem["turnId"] = tid
 			}
-			sum := sha256.Sum256([]byte("codex:" + threadID + ":" + tid + ":" + itemID))
 			evType := "timeline.item.started"
 			if completed {
 				evType = "timeline.item.completed"
 			}
 			drafts = append(drafts, EventDraft{
-				EventID: "codex-hist-" + hex.EncodeToString(sum[:])[:24],
+				EventID: codexHistoryEventID(threadID, tid, itemID),
 				Type:    evType,
 				TurnID:  tid,
 				ItemID:  itemID,

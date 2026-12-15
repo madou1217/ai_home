@@ -24,7 +24,8 @@ function recoveryReceipt(run, change) {
   if (receipts.length !== 1 || receipt.resultRunId !== run.id || receipt.requestId !== change.requestId.trim()
     || run.controlReceipts.some((r) => r !== receipt && r?.requestId === receipt.requestId)) return false;
   return receipt.digest === controlDigest({
-    recovery: { expectedEventId: run.unconfirmed.eventId, expectedTreeSha: run.recovery.treeSha, effectsReviewed: true },
+    recovery: { expectedEventId: run.unconfirmed.eventId, expectedTreeSha: run.recovery.treeSha,
+      expectedProjectionDigest: run.recovery.projection?.digest, effectsReviewed: true },
     targetStepIndex: 0, expectedRevision: run.revision, instruction: change.message, requestId: change.requestId,
   });
 }
@@ -46,8 +47,17 @@ function reconciledFailure(run, entries, hold, change) {
     || !positive(proof.seq) || !Number.isSafeInteger(cursor) || cursor < 0 || cursor >= proof.seq
     || !present(hold.message) || !hold.message.endsWith(`（turn.failed #${proof.seq}）`)) return false;
   if (!present(recovery?.nativeTurnId) || recovery.effectsReviewed !== true || !objectId(recovery.treeSha)
-    || !positive(recovery.failedCommands) || recovery.failedCommands > proof.seq
     || !positive(recovery.at) || recovery.at < proof.at || recovery.at > last.at) return false;
+  // A projection timeout is not a failed native command. The request digest
+  // binds the native suffix to this exact old event and workspace tree.
+  const p = recovery.projection;
+  if (p === undefined) {
+    if (!positive(recovery.failedCommands) || recovery.failedCommands > proof.seq) return false;
+  } else if (!p || recovery.failedCommands !== 0 || !positive(p.nativeCalls) || p.nativeCalls > 32768
+    || !positive(p.nativeCommands) || !positive(p.missingCommands) || p.nativeCalls < p.nativeCommands
+    || p.nativeCommands <= p.missingCommands || p.nativeCommands - p.missingCommands > cursor
+    || !positive(p.completedAt) || p.completedAt <= proof.at || p.completedAt > recovery.at
+    || typeof p.digest !== 'string' || !/^[0-9a-f]{64}$/.test(p.digest)) return false;
   return recoveryReceipt(run, change);
 }
 

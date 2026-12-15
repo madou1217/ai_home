@@ -12,28 +12,44 @@ import (
 // A failed shell can still have changed external state. Neither the provider's
 // exit code nor a clean Git tree is a substitute for this operator decision.
 type StageRecoveryInput struct {
-	ExpectedEventID string `json:"expectedEventId"`
-	ExpectedTreeSHA string `json:"expectedTreeSha"`
-	EffectsReviewed bool   `json:"effectsReviewed"`
+	ExpectedEventID          string `json:"expectedEventId"`
+	ExpectedTreeSHA          string `json:"expectedTreeSha"`
+	ExpectedProjectionDigest string `json:"expectedProjectionDigest,omitempty"`
+	EffectsReviewed          bool   `json:"effectsReviewed"`
+}
+
+// A missing timeline suffix is not a set of failed commands. Keep the two
+// forms of evidence mutually exclusive, including on older records.
+type ProjectionRecovery struct {
+	NativeCommands  int    `json:"nativeCommands"`
+	MissingCommands int    `json:"missingCommands"`
+	NativeCalls     int    `json:"nativeCalls"`
+	CompletedAt     int64  `json:"completedAt"`
+	Digest          string `json:"digest"`
+}
+
+type StageRecoveryEvidence struct {
+	FailedCommands int                 `json:"failedCommands"`
+	Projection     *ProjectionRecovery `json:"projection,omitempty"`
 }
 
 type StageRecovery struct {
+	StageRecoveryEvidence
 	NativeTurnID    string `json:"nativeTurnId"`
-	FailedCommands  int    `json:"failedCommands"`
 	TreeSHA         string `json:"treeSha"`
 	EffectsReviewed bool   `json:"effectsReviewed"`
 	At              int64  `json:"at"`
 }
 
-type lateFailureVerifier interface {
-	VerifyLateFailures(context.Context, Requirement, StageRun) (nativeTurn string, count int, err error)
+type heldStageVerifier interface {
+	VerifyHeldStage(context.Context, Requirement, StageRun) (string, StageRecoveryEvidence, error)
 }
 
 type StageRecoveryPreview struct {
-	EventID        string `json:"eventId"`
-	TreeSHA        string `json:"treeSha"`
-	FailedCommands int    `json:"failedCommands"`
-	ChangedFiles   int    `json:"changedFiles"`
+	StageRecoveryEvidence
+	EventID      string `json:"eventId"`
+	TreeSHA      string `json:"treeSha"`
+	ChangedFiles int    `json:"changedFiles"`
 }
 
 type recoveryFreezer interface {
@@ -61,36 +77,40 @@ func (s *Service) checkRecoveryWorkspace(ctx context.Context, item Requirement, 
 	return nil
 }
 
-func (s *Service) verifyRecovery(ctx context.Context, item Requirement, old StageRun, eventID string) (string, int, error) {
+func (s *Service) verifyRecovery(ctx context.Context, item Requirement, old StageRun, eventID string) (string, StageRecoveryEvidence, error) {
+	var empty StageRecoveryEvidence
 	proof := old.Unconfirmed
 	if item.Status != StatusWaiting || item.WorkspaceKind != WorkspaceKindLocal || item.WorkspacePath == "" || item.Workflow == nil || item.ReviewSnapshot != nil || item.Publication != nil ||
 		old.Status != StageOutcomeUnknown || old.Stage != "do" || old.ControlIntent != "" || old.Recovery != nil || old.BoundarySHA != "" || old.CandidateSHA != "" || old.InputBoundarySHA == "" || old.InputBoundaryParent == "" ||
 		old.SessionID == "" || old.TurnID == "" || old.SessionID != item.SessionID || old.TurnID != item.TurnID || old.NativeThreadID == "" || len(old.Subagents) != 0 ||
 		proof == nil || proof.Kind != "turn.failed" || proof.EventID == "" || proof.EventID != eventID || proof.NativeThreadID != old.NativeThreadID {
-		return "", 0, fmt.Errorf("%w: 未确认结果不符合失败核对条件", ErrConflict)
+		return "", empty, fmt.Errorf("%w: 未确认结果不符合失败核对条件", ErrConflict)
 	}
-	verifier, ok := s.stageRuntime.(lateFailureVerifier)
+	verifier, ok := s.stageRuntime.(heldStageVerifier)
 	if !ok {
-		return "", 0, ErrUnavailable
+		return "", empty, ErrUnavailable
 	}
 	if err := s.checkRecoveryWorkspace(ctx, item, old); err != nil {
-		return "", 0, err
+		return "", empty, err
 	}
-	native, count, err := verifier.VerifyLateFailures(ctx, item, old)
+	native, evidence, err := verifier.VerifyHeldStage(ctx, item, old)
 	if err != nil {
-		return "", 0, err
+		return "", empty, err
 	}
-	if native == "" || count < 1 {
-		return "", 0, ErrConflict
+	p := evidence.Projection
+	if native == "" || p == nil && evidence.FailedCommands < 1 || p != nil && (evidence.FailedCommands != 0 ||
+		p.NativeCalls < p.NativeCommands || p.NativeCommands <= p.MissingCommands || p.MissingCommands <= 0 ||
+		p.CompletedAt <= proof.At || len(p.Digest) != 64 || !recoveryTree.MatchString(p.Digest)) {
+		return "", empty, ErrConflict
 	}
-	return native, count, nil
+	return native, evidence, nil
 }
 
 // Inspection neither mints a capability nor records a decision. Replan must
 // independently repeat the same checks and match this tree before freezing it.
 func (s *Service) InspectStageFailure(ctx context.Context, id, runID string, in StageControlInput) (StageRecoveryPreview, error) {
 	var result StageRecoveryPreview
-	if in.Recovery == nil || in.Recovery.EffectsReviewed || in.Recovery.ExpectedTreeSHA != "" || in.Instruction != "" || in.Workflow != nil || in.TargetStepIndex != nil || in.ExpectedSnapshotSHA != "" || strings.TrimSpace(in.RequestID) == "" || len(in.RequestID) > 160 {
+	if in.Recovery == nil || in.Recovery.EffectsReviewed || in.Recovery.ExpectedTreeSHA != "" || in.Recovery.ExpectedProjectionDigest != "" || in.Instruction != "" || in.Workflow != nil || in.TargetStepIndex != nil || in.ExpectedSnapshotSHA != "" || strings.TrimSpace(in.RequestID) == "" || len(in.RequestID) > 160 {
 		return result, ErrInvalid
 	}
 	unlock := s.lockExecution(id)
@@ -103,7 +123,7 @@ func (s *Service) InspectStageFailure(ctx context.Context, id, runID string, in 
 	if r == nil || r.ID != runID || r.Revision != in.ExpectedRevision || r.Revision != item.ExecutionRevision {
 		return result, ErrConflict
 	}
-	_, count, err := s.verifyRecovery(ctx, item, *r, in.Recovery.ExpectedEventID)
+	_, evidence, err := s.verifyRecovery(ctx, item, *r, in.Recovery.ExpectedEventID)
 	if err != nil {
 		return result, err
 	}
@@ -120,7 +140,7 @@ func (s *Service) InspectStageFailure(ctx context.Context, id, runID string, in 
 	if !recoveryTree.MatchString(tree) || changes < 0 {
 		return result, ErrConflict
 	}
-	return StageRecoveryPreview{EventID: r.Unconfirmed.EventID, TreeSHA: tree, FailedCommands: count, ChangedFiles: changes}, nil
+	return StageRecoveryPreview{EventID: r.Unconfirmed.EventID, TreeSHA: tree, StageRecoveryEvidence: evidence, ChangedFiles: changes}, nil
 }
 
 // Only a fresh plan may inherit a reconciled failure. Do not replay the
@@ -132,9 +152,16 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 		strings.TrimSpace(in.RequestID) == "" || in.Workflow != nil || in.ExpectedSnapshotSHA != "" || in.autoLoopID != "" || in.TargetStepIndex == nil || *in.TargetStepIndex != 0 {
 		return item, old, fmt.Errorf("%w: 请核对外部影响、提交现场树 SHA 并从首步重新规划，不可更改配置", ErrInvalid)
 	}
-	native, count, err := s.verifyRecovery(ctx, item, old, input.ExpectedEventID)
+	native, evidence, err := s.verifyRecovery(ctx, item, old, input.ExpectedEventID)
 	if err != nil {
 		return item, old, err
+	}
+	digest := ""
+	if p := evidence.Projection; p != nil {
+		digest = p.Digest
+	}
+	if digest != input.ExpectedProjectionDigest {
+		return item, old, fmt.Errorf("%w: 原生回执与核对时不符，请重新核对", ErrConflict)
 	}
 	freezer, ok := s.submitter.(recoveryFreezer)
 	if !ok {
@@ -168,7 +195,10 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 	record(r, r.ID)
 	r.Status = "failed"
 	r.CurrentAction, r.NextAction = "原轮次失败，已核对迟到的失败回执和外部影响", ""
-	r.Recovery = &StageRecovery{NativeTurnID: native, FailedCommands: count, TreeSHA: boundary.TreeSHA, EffectsReviewed: true, At: s.Now()}
+	if evidence.Projection != nil {
+		r.CurrentAction = "管理端时间线写入失败，已核对原生完成回执和外部影响，未验收"
+	}
+	r.Recovery = &StageRecovery{NativeTurnID: native, StageRecoveryEvidence: evidence, TreeSHA: boundary.TreeSHA, EffectsReviewed: true, At: s.Now()}
 	r.BoundarySHA, r.BoundaryParent, r.BoundaryTurnID = boundary.CommitSHA, boundary.BaseSHA, r.TurnID
 	err = s.saveReplan(ctx, &fresh, r, in, instruction, 0)
 	return fresh, *r, err

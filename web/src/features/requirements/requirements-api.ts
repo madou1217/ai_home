@@ -297,9 +297,15 @@ async function inspectStageFailure(id: string, run: RequirementStageRun, request
     expectedRevision: run.revision, requestId, recovery: { expectedEventId: run.unconfirmed?.eventId }
   }, target);
   const fact = result.inspection;
+  const p = fact?.projection;
+  const verified = p === undefined ? fact?.failedCommands > 0 : p && fact?.failedCommands === 0
+    && Number.isSafeInteger(p.nativeCalls) && Number.isSafeInteger(p.nativeCommands) && Number.isSafeInteger(p.missingCommands)
+    && p.nativeCalls >= p.nativeCommands && p.nativeCommands > p.missingCommands && p.missingCommands > 0
+    && Number.isSafeInteger(p.completedAt) && p.completedAt > (run.unconfirmed?.at ?? Infinity)
+    && typeof p.digest === 'string' && /^[0-9a-f]{64}$/.test(p.digest);
   if (result.requirement?.id !== id || result.requirement.executionRevision !== run.revision || result.run?.id !== run.id
     || result.run.status !== 'outcome_unknown' || !fact || !fact.eventId || fact.eventId !== run.unconfirmed?.eventId
-    || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(fact.treeSha) || !Number.isSafeInteger(fact.failedCommands) || fact.failedCommands < 1
+    || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(fact.treeSha) || !Number.isSafeInteger(fact.failedCommands) || !verified
     || !Number.isSafeInteger(fact.changedFiles) || fact.changedFiles < 0) {
     throw new Error('核对回执不匹配，请刷新原阶段记录');
   }

@@ -3,6 +3,7 @@ package requirementruntime
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/madou1217/ai_home/application/requirements"
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
@@ -10,17 +11,18 @@ import (
 
 // This does not make an unknown turn eligible for VerifyStageStopped. Check
 // the original session, model and held terminal again before inspecting it.
-func (d *WorkDispatcher) VerifyLateFailures(ctx context.Context, item requirements.Requirement, r requirements.StageRun) (string, int, error) {
+func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.Requirement, r requirements.StageRun) (string, requirements.StageRecoveryEvidence, error) {
+	var empty requirements.StageRecoveryEvidence
 	c, err := d.stageChat()
 	if err != nil {
-		return "", 0, err
+		return "", empty, err
 	}
 	sess, cmd, err := d.stageRecords(ctx, c, item, r)
 	if err != nil {
-		return "", 0, err
+		return "", empty, err
 	}
 	if sess == nil || cmd == nil || sess.State != "idle" || sess.ActiveTurn != nil || r.Stage != "do" || r.Status != requirements.StageOutcomeUnknown || r.Unconfirmed == nil || len(r.Subagents) > 0 {
-		return "", 0, fmt.Errorf("%w: 无法确认原会话归属或空闲状态", requirements.ErrConflict)
+		return "", empty, fmt.Errorf("%w: 无法确认原会话归属或空闲状态", requirements.ErrConflict)
 	}
 	binding := sess.RuntimeBinding
 	native := str(binding["stageNativeTurnId"])
@@ -32,28 +34,58 @@ func (d *WorkDispatcher) VerifyLateFailures(ctx context.Context, item requiremen
 		obs["serviceTier"] != actual.ServiceTier || actual.ServiceTier != spec.ServiceTier && !(spec.ServiceTier == "fast" && actual.ServiceTier == "priority") ||
 		actual.Sandbox == "" || obs["sandbox"] != actual.Sandbox || actual.ApprovalPolicy == "" || obs["approvalPolicy"] != actual.ApprovalPolicy ||
 		d.stageRolloutModel(ctx, spec.AccountRef, obs, native) != spec.Model {
-		return "", 0, fmt.Errorf("%w: 账号、模型、权限或原生轮次凭证不匹配", requirements.ErrConflict)
+		return "", empty, fmt.Errorf("%w: 账号、模型、权限或原生轮次凭证不匹配", requirements.ErrConflict)
 	}
 	snap, err := c.Store().GetSnapshot(ctx, sess.SessionID)
 	if err != nil {
-		return "", 0, err
+		return "", empty, err
 	}
 	if snap == nil || len(snap.Queue) != 0 || len(snap.Interactions) != 0 {
-		return "", 0, fmt.Errorf("%w: 存在未决队列或交互", requirements.ErrConflict)
+		return "", empty, fmt.Errorf("%w: 存在未决队列或交互", requirements.ErrConflict)
 	}
 	event, err := stageTerminal(ctx, c, sess, cmd, &chatruntime.StageSnapshot{
 		SessionID: snap.SessionID, ThroughSeq: snap.ThroughSeq, ActiveTurn: snap.ActiveTurn, FailedTurn: snap.FailedTurn,
 	})
 	if err != nil {
-		return "", 0, err
+		return "", empty, err
 	}
 	held, err := unconfirmedStage(sess, event.EventEnvelope)
 	if err != nil || event.Type != "turn.failed" || event.Payload["outcomeUnknown"] != true || held.Unconfirmed == nil || *held.Unconfirmed != *r.Unconfirmed {
-		return "", 0, fmt.Errorf("%w: 待核对事件与原生终态不匹配", requirements.ErrConflict)
+		return "", empty, fmt.Errorf("%w: 待核对事件与原生终态不匹配", requirements.ErrConflict)
 	}
-	n, err := c.InspectLateStageFailures(ctx, sess, cmd, event.EventEnvelope)
+	claim := chatruntime.StageHold{EventEnvelope: event.EventEnvelope}
+	failure, _ := event.Payload["error"].(map[string]any)
+	if failure["code"] == "stage_projection_timeout" || failure["code"] == "stage_projection_busy" {
+		if r.Generation > 1 {
+			// stageRecords has checked the entire continuation chain.
+			parent := item.StageRuns[len(item.StageRuns)-2]
+			if parent.Cursor != cmd.AcceptedSeq || parent.NativeThreadID != r.NativeThreadID || parent.BoundarySHA != r.InputBoundarySHA ||
+				parent.BoundaryTurnID != parent.TurnID || parent.BoundaryParent != r.InputBoundaryParent {
+				return "", empty, fmt.Errorf("%w: 上轮交接或线程不一致", requirements.ErrConflict)
+			}
+			claim.ParentTurn = parent.TurnID
+		}
+		file, target := d.historicalSource(item.WorkspacePath, r, chatruntime.HistoricalStageSource{
+			Home: str(obs["codexHome"]), Path: str(obs["rolloutPath"]), NativeTurn: native, Model: actual.Model, Effort: actual.ReasoningEffort,
+			Terminal: event.Type, EndedAt: time.Now().UnixMilli(),
+		})
+		if file == nil {
+			return "", empty, fmt.Errorf("%w: 原生记录路径不属于该阶段账号", requirements.ErrConflict)
+		}
+		defer file.Close()
+		claim.Projection = target.ReadClosedProjection(ctx, file, actual.Model, actual.ReasoningEffort, actual.ServiceTier, actual.ApprovalPolicy)
+		if claim.Projection == nil || claim.Projection.CompletedAt <= event.At {
+			return "", empty, fmt.Errorf("%w: 未核实写入失败后的完整原生轮次和命令回执", requirements.ErrConflict)
+		}
+	}
+	n, err := c.InspectHeldStage(ctx, sess, cmd, claim)
 	if err != nil || n < 1 {
-		return "", 0, fmt.Errorf("%w: 未确认原生失败回执或后台静止，继续保留工作区", requirements.ErrConflict)
+		return "", empty, fmt.Errorf("%w: 未确认原生回执或后台静止，继续保留工作区", requirements.ErrConflict)
 	}
-	return native, n, nil
+	if p := claim.Projection; p != nil {
+		return native, requirements.StageRecoveryEvidence{Projection: &requirements.ProjectionRecovery{
+			NativeCommands: len(p.Commands), NativeCalls: p.Calls, MissingCommands: n, CompletedAt: p.CompletedAt, Digest: p.Digest,
+		}}, nil
+	}
+	return native, requirements.StageRecoveryEvidence{FailedCommands: n}, nil
 }

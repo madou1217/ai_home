@@ -367,33 +367,7 @@ func (service *Service) UpdateRequirement(ctx context.Context, id string, patch 
 		return Requirement{}, fmt.Errorf("%w: 阶段排期前需至少一条验收步骤", ErrInvalid)
 	}
 	next.UpdatedAt = max(service.Now(), current.UpdatedAt+1)
-	eventKind, eventMessage := "updated", "需求属性已更新"
-	if patch.Title != nil {
-		eventMessage = "标题更新为：" + next.Title
-	}
-	if patch.Description != nil {
-		eventMessage = "需求说明已更新（尚未执行）"
-	}
-	if patch.Steps != nil {
-		eventMessage = fmt.Sprintf("执行计划更新，共 %d 个待执行步骤", len(next.Steps))
-	}
-	if patch.DependsOn != nil || patch.RequirePublishedDeps != nil {
-		gate := "验收并保存快照"
-		if next.RequirePublishedDeps {
-			gate = "验收并提交源码分支"
-		}
-		eventMessage = fmt.Sprintf("前置依赖更新，共 %d 项；%s后才能执行", len(next.DependsOn), gate)
-	}
-	if current.Status != next.Status {
-		switch next.Status {
-		case StatusCompleted:
-			eventKind, eventMessage = "completed", "执行完成，等待进入 Review"
-		case StatusReview:
-			eventKind, eventMessage = "review.started", "已进入 Review"
-		case StatusReady:
-			eventKind, eventMessage = "scheduled", "已进入待排期"
-		}
-	}
+	eventKind, eventMessage := editEventSummary(&current, &next)
 	event := service.cardEvent(next, eventKind, eventMessage, next.UpdatedAt)
 	if err := service.store.SaveRequirementEdit(ctx, next, current.UpdatedAt, event); err != nil {
 		return Requirement{}, err

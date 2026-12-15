@@ -164,10 +164,14 @@ func routeRemoteWorkspaceReads(routes, workspace []webuiRoute, deps webuiRouteDe
 			if target.Pattern != "GET "+path {
 				continue
 			}
+			// Local Git has its own authorization policy and receipt scope.
+			// Local file handlers do not yet accept receipts; never let them
+			// misinterpret a poll for a remote file as a fresh local read.
+			localGit := path == webuiworkspacegitapi.SummaryPath || path == webuiworkspacegitapi.DiffPath
 			remote := webuipublicalias.RewritePath(path, target.Handler)
 			routes[i].Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				q := r.URL.Query()
-				if _, reserved := webuiremoteworkspace.ParseShadowProject(aiHome, q.Get("projectPath")); reserved || q.Has("operationId") {
+				if _, reserved := webuiremoteworkspace.ParseShadowProject(aiHome, q.Get("projectPath")); reserved || (!localGit && q.Has("operationId")) {
 					remote.ServeHTTP(w, r)
 					return
 				}

@@ -831,6 +831,7 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 	// 宿主面只读能力：git / 项目聚合 / slash 命令 / 应用入口 / 工具链环境。
 	// 统一以 HostHomeDir 为边界，越界由各包自己拒绝。
 	gitRead, err := webuigitapi.NewHandler(webuigitapi.Dependencies{
+		Operations: dependencies.WorkspaceOperations,
 		Authorizer: authorizer, HostHomeDir: dependencies.HostHomeDir,
 		// Git 和项目快照共用同一份已登记根：手动打开/会话所在的 HOME 外项目也要能看变更。
 		ProjectPaths: func(ctx context.Context) []string {

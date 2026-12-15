@@ -137,10 +137,6 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		writeError(response, http.StatusBadRequest, "invalid_remote_workspace", "远程工作区路径无效")
 		return
 	}
-	if workspaceID == "" && request.URL.Query().Has("operationId") {
-		writeError(response, http.StatusGone, "operation_expired", "工作区回执已失效")
-		return
-	}
 
 	switch request.URL.Path {
 	case SummaryPath:
@@ -166,78 +162,72 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	}
 }
 
-func (handler *Handler) authorizeLocalRoot(ctx context.Context, projectPath string) (string, bool, error) {
+func (handler *Handler) authorizeLocalRoot(ctx context.Context, projectPath string) (string, error) {
 	registry, err := handler.projects.Registry(ctx, handler.hostHomeDir, projectPath)
 	if err != nil {
-		return "", false, &gitErr{status: http.StatusServiceUnavailable, code: webuifile.CodeProjectRegistryUnavailable, message: "项目登记读取失败"}
+		return "", &gitErr{status: http.StatusServiceUnavailable, code: webuifile.CodeProjectRegistryUnavailable, message: "项目登记读取失败"}
 	}
 	authorized, ok := registry.Authorize(projectPath)
 	if !ok {
-		return "", false, &gitErr{status: http.StatusForbidden, code: "unknown_project_root", message: "只允许查看已登记项目的 Git 状态"}
+		return "", &gitErr{status: http.StatusForbidden, code: "unknown_project_root", message: "只允许查看已登记项目的 Git 状态"}
 	}
 	info, err := os.Stat(authorized)
 	if err != nil {
-		return "", false, &gitErr{status: http.StatusNotFound, code: "not_found", message: "项目路径不存在"}
+		return "", &gitErr{status: http.StatusNotFound, code: "not_found", message: "项目路径不存在"}
 	}
 	if !info.IsDir() {
-		return "", false, &gitErr{status: http.StatusBadRequest, code: "not_a_directory", message: "项目路径不是目录"}
+		return "", &gitErr{status: http.StatusBadRequest, code: "not_a_directory", message: "项目路径不是目录"}
 	}
 	realRoot, err := filepath.EvalSymlinks(authorized)
 	if err != nil {
-		return "", false, &gitErr{status: http.StatusForbidden, code: "path_escape", message: "项目路径无法解析"}
+		return "", &gitErr{status: http.StatusForbidden, code: "path_escape", message: "项目路径无法解析"}
 	}
-	return realRoot, true, nil
+	return realRoot, nil
 }
 
-func (handler *Handler) serveLocalSummary(response http.ResponseWriter, request *http.Request, projectPath string) {
-	root, ok, authErr := handler.authorizeLocalRoot(request.Context(), projectPath)
-	if !ok {
-		writeGitErr(response, authErr)
-		return
-	}
-	summary, err := gitsummary.Read(func(args []string, optional bool) (string, bool, error) {
-		stdout, _, code, truncated, err := runLocalGit(request.Context(), root, args, optional)
-		if err == nil && truncated {
-			err = &gitErr{status: http.StatusBadRequest, code: "git_output_too_large", message: "Git 工作区状态超过 2MB，无法给出完整变更清单"}
+// Keep the live registry check and Git subprocess inside the same bounded
+// read. Receipt polling authenticates again but must not run either a second time.
+func (handler *Handler) serveLocalSummary(w http.ResponseWriter, r *http.Request, projectPath string) {
+	handler.operations.Read(w, r, func(ctx context.Context) (workspaceop.Result, error) {
+		root, err := handler.authorizeLocalRoot(ctx, projectPath)
+		if err != nil {
+			return workspaceop.Result{}, err
 		}
-		return stdout, code == 0, err
-	})
-	if err != nil {
-		writeGitErr(response, err)
-		return
-	}
-	writeJSON(response, http.StatusOK, map[string]any{
-		"ok":       true,
-		"branch":   summary.Branch,
-		"upstream": summary.Upstream,
-		"ahead":    summary.Ahead,
-		"behind":   summary.Behind,
-		"files":    ParsePorcelain(summary.Files),
-	})
+		summary, err := gitsummary.Read(func(args []string, optional bool) (string, bool, error) {
+			stdout, _, code, truncated, err := runLocalGit(ctx, root, args, optional)
+			if err == nil && truncated {
+				err = &gitErr{status: http.StatusBadRequest, code: "git_output_too_large", message: "Git 工作区状态超过 2MB，无法给出完整变更清单"}
+			}
+			return stdout, code == 0, err
+		})
+		if err != nil {
+			return workspaceop.Result{}, err
+		}
+		return workspaceop.Result{Data: map[string]any{
+			"ok": true, "branch": summary.Branch, "upstream": summary.Upstream,
+			"ahead": summary.Ahead, "behind": summary.Behind, "files": ParsePorcelain(summary.Files),
+		}}, nil
+	}, writeGitErr)
 }
 
-func (handler *Handler) serveLocalDiff(response http.ResponseWriter, request *http.Request, projectPath, filePath string, staged bool) {
-	root, ok, authErr := handler.authorizeLocalRoot(request.Context(), projectPath)
-	if !ok {
-		writeGitErr(response, authErr)
-		return
-	}
-	args := []string{"diff", "--no-ext-diff", "--no-color", "--unified=3"}
-	if staged {
-		args = append(args, "--cached")
-	}
-	args = append(args, "--", filePath)
-	stdout, _, _, truncated, err := runLocalGit(request.Context(), root, args, false)
-	if err != nil {
-		writeGitErr(response, err)
-		return
-	}
-	writeJSON(response, http.StatusOK, map[string]any{
-		"ok":        true,
-		"path":      filePath,
-		"content":   stdout,
-		"truncated": truncated,
-	})
+func (handler *Handler) serveLocalDiff(w http.ResponseWriter, r *http.Request, projectPath, filePath string, staged bool) {
+	handler.operations.Read(w, r, func(ctx context.Context) (workspaceop.Result, error) {
+		root, err := handler.authorizeLocalRoot(ctx, projectPath)
+		if err != nil {
+			return workspaceop.Result{}, err
+		}
+		args := []string{"diff", "--no-ext-diff", "--no-color", "--unified=3"}
+		if staged {
+			args = append(args, "--cached")
+		}
+		stdout, _, _, truncated, err := runLocalGit(ctx, root, append(args, "--", filePath), false)
+		if err != nil {
+			return workspaceop.Result{}, err
+		}
+		return workspaceop.Result{Data: map[string]any{
+			"ok": true, "path": filePath, "content": stdout, "truncated": truncated,
+		}}, nil
+	}, writeGitErr)
 }
 
 type gitErr struct {

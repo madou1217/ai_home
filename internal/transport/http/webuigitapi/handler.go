@@ -28,6 +28,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/madou1217/ai_home/internal/transport/http/workspaceop"
 	"github.com/madou1217/ai_home/internal/webuifile"
 )
 
@@ -63,6 +64,7 @@ type Authorizer interface {
 
 // Dependencies 汇总 Git 只读接口的依赖。
 type Dependencies struct {
+	Operations *workspaceop.Operations
 	Authorizer Authorizer
 	// HostHomeDir 是允许查询的宿主目录边界；projectPath 必须落在它之内。
 	HostHomeDir string
@@ -74,6 +76,7 @@ type Dependencies struct {
 
 // Handler 是宿主 Git 只读接口的 HTTP 入站适配器。
 type Handler struct {
+	operations   *workspaceop.Operations
 	authorizer   Authorizer
 	hostHomeDir  string
 	projectPaths func(context.Context) []string
@@ -87,7 +90,11 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 	if dependencies.Authorizer == nil || hostHomeDir == "" {
 		return nil, ErrInvalidDependencies
 	}
+	if dependencies.Operations == nil {
+		dependencies.Operations = &workspaceop.Operations{}
+	}
 	return &Handler{
+		operations:   dependencies.Operations,
 		authorizer:   dependencies.Authorizer,
 		hostHomeDir:  hostHomeDir,
 		projectPaths: dependencies.ProjectPaths,
@@ -163,63 +170,62 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		return
 	}
 
-	switch strings.TrimPrefix(request.URL.Path, Path) {
-	case SummarySuffix:
-		handler.serveSummary(response, request)
-	case DiffSuffix:
-		handler.serveDiff(response, request)
-	default:
+	suffix := strings.TrimPrefix(request.URL.Path, Path)
+	if suffix != SummarySuffix && suffix != DiffSuffix {
 		writeError(response, &apiError{status: http.StatusNotFound, code: codeNotFound, message: "未知的 Git 只读接口"})
-	}
-}
-
-// serveSummary 对应 Node 的 handleGitSummaryRequest。
-func (handler *Handler) serveSummary(response http.ResponseWriter, request *http.Request) {
-	root, failure := handler.resolveProjectRoot(request)
-	if failure != nil {
-		writeError(response, failure)
-		return
-	}
-	summary, err := getSummary(request.Context(), handler.runner, root)
-	if err != nil {
-		writeGitError(response, err, codeGitSummaryFailed)
-		return
-	}
-	writeJSON(response, http.StatusOK, summary)
-}
-
-// serveDiff 对应 Node 的 handleGitDiffRequest。
-func (handler *Handler) serveDiff(response http.ResponseWriter, request *http.Request) {
-	root, failure := handler.resolveProjectRoot(request)
-	if failure != nil {
-		writeError(response, failure)
 		return
 	}
 	query := request.URL.Query()
-	filePath := validRelativePath(query.Get("path"))
-	if filePath == "" {
-		writeError(response, &apiError{status: http.StatusBadRequest, code: codeInvalidFilePath, message: "必须提供项目内的相对文件路径"})
-		return
-	}
-	diff, err := getDiff(request.Context(), handler.runner, root, filePath, query.Get("staged") == "1")
-	if err != nil {
-		writeGitError(response, err, codeGitDiffFailed)
-		return
-	}
-	writeJSON(response, http.StatusOK, diff)
+	project := strings.TrimSpace(query.Get("projectPath"))
+	filePath, staged := validRelativePath(query.Get("path")), query.Get("staged") == "1"
+	// Only capture the selection. The request can end before the registry
+	// lookup and Git process complete; a receipt GET never reruns either.
+	handler.operations.Read(response, request, func(ctx context.Context) (workspaceop.Result, error) {
+		root, failure := handler.resolveProjectRoot(ctx, project)
+		if failure != nil {
+			return workspaceop.Result{}, failure
+		}
+		if suffix == SummarySuffix {
+			summary, err := getSummary(ctx, handler.runner, root)
+			if err != nil {
+				return workspaceop.Result{}, err
+			}
+			return workspaceop.Result{Data: map[string]any{
+				"ok": summary.OK, "branch": summary.Branch, "upstream": summary.Upstream,
+				"ahead": summary.Ahead, "behind": summary.Behind, "files": summary.Files,
+			}}, nil
+		}
+		if filePath == "" {
+			return workspaceop.Result{}, &apiError{status: http.StatusBadRequest, code: codeInvalidFilePath, message: "必须提供项目内的相对文件路径"}
+		}
+		diff, err := getDiff(ctx, handler.runner, root, filePath, staged)
+		if err != nil {
+			return workspaceop.Result{}, err
+		}
+		return workspaceop.Result{Data: map[string]any{
+			"ok": diff.OK, "path": diff.Path, "content": diff.Content, "truncated": diff.Truncated,
+		}}, nil
+	}, func(w http.ResponseWriter, err error) {
+		var failure *apiError
+		if errors.As(err, &failure) {
+			writeError(w, failure)
+		} else if suffix == SummarySuffix {
+			writeGitError(w, err, codeGitSummaryFailed)
+		} else {
+			writeGitError(w, err, codeGitDiffFailed)
+		}
+	})
 }
 
 // resolveProjectRoot 校验 projectPath 并返回可交给 git -C 的真实路径。
 //
 // 两道包含校验：字面路径要落在 HostHomeDir 内，解析符号链接后的真实路径也要落在
 // HostHomeDir 的真实路径内。只查其中一道都会放过「目录内软链指向外部」这种情况。
-func (handler *Handler) resolveProjectRoot(request *http.Request) (string, *apiError) {
-	requested := strings.TrimSpace(request.URL.Query().Get("projectPath"))
+func (handler *Handler) resolveProjectRoot(ctx context.Context, requested string) (string, *apiError) {
 	if requested == "" || !filepath.IsAbs(requested) {
 		return "", unknownProjectRootError()
 	}
 	candidate := filepath.Clean(requested)
-	ctx := request.Context()
 	withinHome := webuifile.WithinRoot(handler.hostHomeDir, candidate)
 	// 已登记项目可以在宿主 HOME 之外（手动打开的目录、运行时会话所在目录）。
 	if !withinHome && !handler.projectRootAuthorized(ctx, candidate) {

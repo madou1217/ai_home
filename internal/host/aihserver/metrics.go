@@ -1,12 +1,10 @@
 package aihserver
 
 import (
-	"io"
 	"maps"
 	"net/http"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/transport/http/managementmetricsapi"
@@ -67,7 +65,7 @@ func (recorder *metricsRecorder) Middleware(next http.Handler) http.Handler {
 		writer := &metricsResponseWriter{ResponseWriter: response, status: http.StatusOK, started: time.Now()}
 		var body *timedRequestBody
 		if request.Body != nil && request.Body != http.NoBody && request.Header.Get("Upgrade") == "" {
-			body = &timedRequestBody{ReadCloser: request.Body}
+			body = &timedRequestBody{ReadCloser: request.Body, started: writer.started}
 			request.Body = body
 		}
 		next.ServeHTTP(writer, request)
@@ -93,7 +91,7 @@ func (recorder *metricsRecorder) Middleware(next http.Handler) http.Handler {
 				slow.RequestMode = requestMode(request)
 			}
 			if body != nil {
-				slow.BodyReadMS = ceilMS(time.Duration(body.readNS.Load()))
+				slow.BodyReadMS, slow.Upload = body.snapshot(request)
 			}
 		}
 		recorder.observe(path, route, writer.status, elapsed, stream, slow)
@@ -132,21 +130,6 @@ func requestMode(r *http.Request) string {
 }
 
 func ceilMS(d time.Duration) int64 { return (d + time.Millisecond - 1).Milliseconds() }
-
-// A reverse proxy can still be finishing a body read after an early response.
-// Keep the counter independent from the response writer and never buffer,
-// drain, close or otherwise take ownership of the caller's body.
-type timedRequestBody struct {
-	io.ReadCloser
-	readNS atomic.Int64
-}
-
-func (b *timedRequestBody) Read(p []byte) (int, error) {
-	start := time.Now()
-	n, err := b.ReadCloser.Read(p)
-	b.readNS.Add(int64(time.Since(start)))
-	return n, err
-}
 
 type metricsResponseWriter struct {
 	http.ResponseWriter
@@ -222,6 +205,9 @@ func (recorder *metricsRecorder) observe(path, route string, status int, elapsed
 		stats.MaxMS = max(stats.MaxMS, ceilMS(elapsed))
 		if slow != nil {
 			stats.OverBudget++
+			if slow.BodyReadMS > managementmetricsapi.ResponseBudgetMS {
+				stats.BodyOverBudget++
+			}
 			stats.LastSlowAtMS = time.Now().UnixMilli()
 			// Samples are immutable after publication, including across snapshots.
 			stats.LastSlow = slow

@@ -10,6 +10,25 @@ import (
 const Path = "/v1/management/metrics"
 const ResponseBudgetMS = 300
 
+// UploadTiming describes calls completed by the post-handler snapshot, not packets.
+// Data offsets are relative to handler entry. Waits count only time in Read:
+// through the first nonempty read, subsequent data reads, and any final reads
+// returning no bytes. EOF accompanying data belongs to that data read.
+// With no data, all completed reads count as tail. Times round up separately.
+// Forwarded is a header hint only; it is not evidence of a trusted proxy.
+type UploadTiming struct {
+	FirstDataMS  int64  `json:"first_data_ms,omitempty"`
+	LastDataMS   int64  `json:"last_data_ms,omitempty"`
+	FirstWaitMS  int64  `json:"first_wait_ms"`
+	MoreWaitMS   int64  `json:"more_wait_ms"`
+	TailWaitMS   int64  `json:"tail_wait_ms"`
+	End          string `json:"end"`
+	DeclaredSize string `json:"declared_size"`
+	HTTPMajor    int    `json:"http_major"`
+	Chunked      bool   `json:"chunked"`
+	Forwarded    bool   `json:"forwarded"`
+}
+
 // SlowResponse describes one actual over-budget exchange. BodyReadMS is
 // cumulative time inside incoming Body.Read, not time decoding the bytes.
 // FirstWriteMS is when the handler began its response, not client TTFB.
@@ -18,31 +37,33 @@ const ResponseBudgetMS = 300
 // RequestMode describes the request, not whether a job was actually deferred.
 // Reads and writes can overlap. Do not sum these values or retain payloads.
 type SlowResponse struct {
-	ElapsedMS    int64  `json:"elapsed_ms"`
-	BodyReadMS   int64  `json:"body_read_ms"`
-	FirstWriteMS int64  `json:"first_write_ms"`
-	WriteMS      int64  `json:"write_ms"`
-	BytesWritten int64  `json:"bytes_written"`
-	WriteFailed  bool   `json:"write_failed"`
-	Canceled     bool   `json:"canceled"`
-	Status       int    `json:"status"`
-	RequestMode  string `json:"request_mode,omitempty"`
-	AssetType    string `json:"asset_type,omitempty"`
-	Gzip         bool   `json:"gzip,omitempty"`
+	ElapsedMS    int64         `json:"elapsed_ms"`
+	BodyReadMS   int64         `json:"body_read_ms"`
+	Upload       *UploadTiming `json:"upload,omitempty"`
+	FirstWriteMS int64         `json:"first_write_ms"`
+	WriteMS      int64         `json:"write_ms"`
+	BytesWritten int64         `json:"bytes_written"`
+	WriteFailed  bool          `json:"write_failed"`
+	Canceled     bool          `json:"canceled"`
+	Status       int           `json:"status"`
+	RequestMode  string        `json:"request_mode,omitempty"`
+	AssetType    string        `json:"asset_type,omitempty"`
+	Gzip         bool          `json:"gzip,omitempty"`
 }
 
 // RouteLatency covers completed, non-streaming requests since process start.
 // Accepted work is counted separately: 202 is not a finished operation.
 type RouteLatency struct {
-	Count        uint64        `json:"count"`
-	MaxMS        int64         `json:"max_ms"`
-	OverBudget   uint64        `json:"over_budget"`
-	LastSlowAtMS int64         `json:"last_slow_at_ms,omitempty"`
-	LastSlow     *SlowResponse `json:"last_slow,omitempty"`
-	Slowest      *SlowResponse `json:"slowest,omitempty"`
-	Accepted     uint64        `json:"accepted,omitempty"`
-	Failures     uint64        `json:"failures,omitempty"`
-	Streams      uint64        `json:"streams,omitempty"`
+	Count          uint64        `json:"count"`
+	MaxMS          int64         `json:"max_ms"`
+	OverBudget     uint64        `json:"over_budget"`
+	BodyOverBudget uint64        `json:"body_over_budget,omitempty"` // subset where Body.Read alone exceeded the budget
+	LastSlowAtMS   int64         `json:"last_slow_at_ms,omitempty"`
+	LastSlow       *SlowResponse `json:"last_slow,omitempty"`
+	Slowest        *SlowResponse `json:"slowest,omitempty"`
+	Accepted       uint64        `json:"accepted,omitempty"`
+	Failures       uint64        `json:"failures,omitempty"`
+	Streams        uint64        `json:"streams,omitempty"`
 }
 
 type Authorizer interface{ Authorized(*http.Request) bool }

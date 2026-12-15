@@ -25,6 +25,7 @@ import { useChatAccountCatalog } from '@/features/chat-workspace/use-chat-accoun
 import { chatAccountIdentity } from '@/components/chat/aih-server-account';
 import { useProjectDialogs } from '@/features/chat-workspace/use-project-dialogs';
 import { useProjectCatalog } from '@/features/chat-workspace/use-project-catalog';
+import { useWorkDirectory } from '@/features/chat-workspace/use-work-directory';
 import type { PersistedChatSelection } from '@/features/chat-workspace/runtime-types';
 import { carryComposerDraftToNextSession } from '@/features/chat-runtime/composer-draft-store';
 import {
@@ -39,9 +40,7 @@ import {
 } from './chat-page-hooks';
 
 const STORAGE_KEY_CHAT_MODE = 'aih_chat_workspace_mode';
-const STORAGE_KEY_WORK_SCOPE = 'aih_chat_work_scope';
-
-export type WorkScope = 'local' | 'remote';
+export type { WorkScope } from '@/features/chat-workspace/use-work-directory';
 
 const CHAT_ROUTE_PATH = '/chat';
 // Work 必须是独立顶级路径：/chat/work 会被 getMatchMenu 的 '/chat/(.*)' 同时命中，
@@ -75,7 +74,7 @@ function resolveExplicitRouteMode(): WorkspaceMode | null {
 export function useChatPageState(
   mobile: boolean,
   launchMode?: WorkspaceMode,
-  options: { readonly urlSelectionOnly?: boolean } = {},
+  options: { readonly urlSelectionOnly?: boolean; readonly desktopSidebar?: boolean } = {},
 ) {
   // 桌面主站由路由决定模式；快捷小窗与移动端继续走 localStorage / 会话 projectPath 的既有逻辑。
   const routeDrivenMode = !mobile && !launchMode && !options.urlSelectionOnly;
@@ -126,18 +125,6 @@ export function useChatPageState(
     setWorkspaceMode(locationMode);
   }, [locationMode, location?.search]);
 
-  const [workScope, setWorkScope] = useState<WorkScope>(() => {
-    if (typeof window === 'undefined') return 'local';
-    return window.localStorage.getItem(STORAGE_KEY_WORK_SCOPE) === 'remote' ? 'remote' : 'local';
-  });
-
-  const handleWorkScopeChange = useCallback((scope: WorkScope) => {
-    setWorkScope(scope);
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem(STORAGE_KEY_WORK_SCOPE, scope);
-    }
-  }, []);
-
   // 快捷窗口只认 URL 里显式指定的会话：不继承主窗口上次停留的会话（那可能是别的工作区里正在跑的长会话）。
   const initialSelectionRef = useRef<PersistedChatSelection>(
     options.urlSelectionOnly ? readUrlSelection() : readPersistedSelection(),
@@ -161,8 +148,13 @@ export function useChatPageState(
     if (initialRouteModeRef.current && key === initialSessionKeyRef.current) return;
     handleModeChange(session.projectPath ? 'work' : 'chat');
   }, [projectCatalog.selectedSession?.id, projectCatalog.selectedSession?.projectPath, handleModeChange]);
+  const { workScope, handleWorkScopeChange, directoryProjects } = useWorkDirectory(
+    projectCatalog,
+    workspaceMode === 'work' && Boolean(options.desktopSidebar),
+    initialSelectionRef.current,
+  );
   const canonicalDirectory = useCanonicalSessionDirectory(
-    projectCatalog.displayProjects,
+    directoryProjects,
     resolveCanonicalSessionDirectoryFocus(projectCatalog.selectedSession, {
       provider: initialSelectionRef.current.provider,
       projectPath: initialSelectionRef.current.projectPath,

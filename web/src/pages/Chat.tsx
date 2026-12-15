@@ -62,7 +62,8 @@ export default function Chat() {
 
   const screens = Grid.useBreakpoint();
   const mobile = !screens.md;
-  const state = useChatPageState(mobile);
+  // AntD 首帧尚未给出 md；不能因此先请求一遍移动端的全量目录。
+  const state = useChatPageState(mobile, undefined, { desktopSidebar: screens.md !== false });
   const {
     workspaceMode,
     handleModeChange,

@@ -110,7 +110,7 @@ func (service *Service) resumeExecution(ctx context.Context, dispatcher Dispatch
 		return Requirement{}, fmt.Errorf("%w: 只有已暂停的需求才能继续", ErrConflict)
 	}
 	if current.SessionID == "" {
-		return service.startExecution(ctx, dispatcher, current, "", "", "", true, false)
+		return service.startExecution(ctx, dispatcher, current, true, false, 0)
 	}
 	pausable, ok := dispatcher.(PausableDispatcher)
 	if !ok {

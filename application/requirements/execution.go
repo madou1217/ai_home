@@ -10,20 +10,29 @@ import (
 // lockExecution serializes controls for one requirement; runtime callbacks use
 // submitMu separately and never wait for a network command held by this lock.
 func (service *Service) lockExecution(id string) func() {
-	value, _ := service.executionLocks.LoadOrStore(id, &sync.Mutex{})
+	value, _ := service.executionLocks.LoadOrStore(strings.TrimSpace(id), &sync.Mutex{})
 	mu := value.(*sync.Mutex)
 	mu.Lock()
 	return mu.Unlock
 }
 
-func (service *Service) Dispatch(ctx context.Context, dispatcher Dispatcher, id, workspacePath, workspaceLabel, workspaceKind string) (Requirement, error) {
-	return service.dispatch(ctx, dispatcher, id, workspacePath, workspaceLabel, workspaceKind, nil)
+// DispatchInput describes the card the operator saw, not a new execution target.
+// A workflow pins its own accounts. A plain card uses the board's scheduler settings.
+type DispatchInput struct {
+	ExpectedUpdatedAt         int64  `json:"expectedUpdatedAt"`
+	ExpectedSettingsUpdatedAt int64  `json:"expectedSettingsUpdatedAt"`
+	WorkspacePath             string `json:"workspacePath"`
+	WorkspaceLabel            string `json:"workspaceLabel"`
+	WorkspaceKind             string `json:"workspaceKind"`
 }
 
-// DispatchScheduled distinguishes a scheduler scan from an explicit operator
-// action. Never turn an old scan into a claim on a different revision.
+func (service *Service) Dispatch(ctx context.Context, dispatcher Dispatcher, id string, input DispatchInput) (Requirement, error) {
+	return service.dispatch(ctx, dispatcher, id, input, nil)
+}
+
+// DispatchScheduled uses the scheduler's own scan, never a manual claim.
 func (service *Service) DispatchScheduled(ctx context.Context, dispatcher Dispatcher, scanned Requirement) (Requirement, error) {
-	return service.dispatch(ctx, dispatcher, scanned.ID, scanned.WorkspacePath, scanned.WorkspaceLabel, scanned.WorkspaceKind, &scanned)
+	return service.dispatch(ctx, dispatcher, scanned.ID, DispatchInput{}, &scanned)
 }
 
 // Compare the persisted dispatch identity, not transient board projections.
@@ -36,38 +45,57 @@ func sameDispatchSnapshot(a, b Requirement) bool {
 		(a.Workflow == b.Workflow || a.Workflow != nil && b.Workflow != nil && *a.Workflow == *b.Workflow)
 }
 
-func (service *Service) dispatch(ctx context.Context, dispatcher Dispatcher, id, workspacePath, workspaceLabel, workspaceKind string, scanned *Requirement) (Requirement, error) {
+// Report a stale card consistently even if it changed during workspace I/O.
+func dispatchConflict(current, expected Requirement, reason string) error {
+	if current.UpdatedAt != expected.UpdatedAt {
+		return ErrEditConflict
+	}
+	return fmt.Errorf("%w: %s", ErrConflict, reason)
+}
+
+func (service *Service) dispatch(ctx context.Context, dispatcher Dispatcher, id string, input DispatchInput, scanned *Requirement) (Requirement, error) {
 	unlock := service.lockExecution(id)
 	defer unlock()
 	item, err := service.store.GetRequirement(ctx, id)
 	if err != nil {
 		return Requirement{}, err
 	}
-	if scanned != nil && (item.Status != StatusReady || !sameDispatchSnapshot(item, *scanned)) {
-		return Requirement{}, fmt.Errorf("%w: 调度扫描后需求已变化", ErrConflict)
+	if scanned != nil {
+		if item.Status != StatusReady || !sameDispatchSnapshot(item, *scanned) {
+			return Requirement{}, fmt.Errorf("%w: 调度扫描后需求已变化", ErrConflict)
+		}
+	} else {
+		if input.ExpectedUpdatedAt <= 0 || item.UpdatedAt != input.ExpectedUpdatedAt {
+			return Requirement{}, ErrEditConflict
+		}
+		// Older callers may also send the Work selection. Never rebind on start.
+		if input.WorkspacePath != "" && input.WorkspacePath != item.WorkspacePath ||
+			input.WorkspaceKind != "" && input.WorkspaceKind != item.WorkspaceKind ||
+			input.WorkspaceLabel != "" && input.WorkspaceLabel != item.WorkspaceLabel {
+			return Requirement{}, fmt.Errorf("%w: 工作区不一致，请先保存需求再启动", ErrConflict)
+		}
 	}
 	if item.Workflow != nil {
-		return service.startNextStage(ctx, item, workspacePath, workspaceKind, scanned != nil)
+		return service.startNextStage(ctx, item, scanned != nil)
 	}
-	return service.startExecution(ctx, dispatcher, item, workspacePath, workspaceLabel, workspaceKind, false, scanned != nil)
+	return service.startExecution(ctx, dispatcher, item, false, scanned != nil, input.ExpectedSettingsUpdatedAt)
 }
 
 // startExecution claims capacity under the same lock as all progress/state writes.
 // The provider call runs outside the lock so synchronous runtime events can persist.
-func (service *Service) startExecution(ctx context.Context, dispatcher Dispatcher, expected Requirement, workspacePath, workspaceLabel, workspaceKind string, resume, scheduled bool) (Requirement, error) {
+func (service *Service) startExecution(ctx context.Context, dispatcher Dispatcher, expected Requirement, resume, scheduled bool, settingsVersion int64) (Requirement, error) {
 	id := expected.ID
 	if dispatcher == nil {
 		return Requirement{}, fmt.Errorf("%w: 执行器未配置", ErrUnavailable)
 	}
-	path, err := NormalizeWorkspacePath(workspacePath)
+	if !scheduled && !resume && settingsVersion <= 0 {
+		return Requirement{}, fmt.Errorf("%w: 缺少调度配置版本，请保存执行配置并刷新后再启动", ErrConflict)
+	}
+	checked, err := service.verifyWorkspaceBeforeStart(ctx, expected, resume, settingsVersion)
 	if err != nil {
 		return Requirement{}, err
 	}
-	checked, err := service.verifyWorkspaceBeforeStart(ctx, expected, path, workspaceKind, resume)
-	if err != nil {
-		return Requirement{}, err
-	}
-	sources, err := service.inspectDependencySources(ctx, checked.item)
+	sources, err := service.inspectDependencySources(ctx, expected)
 	if err != nil {
 		return Requirement{}, err
 	}
@@ -79,7 +107,7 @@ func (service *Service) startExecution(ctx context.Context, dispatcher Dispatche
 	}
 	if requirement.Workflow != nil || !sameDispatchSnapshot(requirement, expected) {
 		service.submitMu.Unlock()
-		return Requirement{}, fmt.Errorf("%w: 核对工作区时需求已变化，请重试", ErrConflict)
+		return Requirement{}, dispatchConflict(requirement, expected, "核对工作区时需求已变化，请重试")
 	}
 	if err := service.checkWorkspaceBaselineStillCurrent(ctx, checked); err != nil {
 		service.submitMu.Unlock()
@@ -93,20 +121,11 @@ func (service *Service) startExecution(ctx context.Context, dispatcher Dispatche
 		service.submitMu.Unlock()
 		return Requirement{}, fmt.Errorf("%w: 已执行需求请纠偏后继续原会话", ErrConflict)
 	}
-	if path != "" {
-		requirement.WorkspacePath = path
-	}
-	if label := strings.TrimSpace(workspaceLabel); label != "" {
-		requirement.WorkspaceLabel = label
-	}
-	if kind := strings.TrimSpace(workspaceKind); kind != "" {
-		requirement.WorkspaceKind = kind
-	}
 	if requirement.WorkspacePath == "" || len(requirement.Steps) == 0 {
 		service.submitMu.Unlock()
 		return Requirement{}, fmt.Errorf("%w: 执行前必须绑定工作区并拆解可验收步骤", ErrInvalid)
 	}
-	settings, err := service.store.GetSchedulerSettings(ctx)
+	settings, err := service.startSettings(ctx, settingsVersion)
 	if err != nil {
 		service.submitMu.Unlock()
 		return Requirement{}, err
@@ -157,13 +176,13 @@ func (service *Service) startExecution(ctx context.Context, dispatcher Dispatche
 	requirement.AssignedServerProfileID, requirement.AssignedServerLabel = settings.ServerProfileID, settings.ServerLabel
 	requirement.AssignedAccountRef, requirement.AssignedModel = settings.AccountRef, settings.Model
 	requirement.AssignedEffort, requirement.AssignedServiceTier = settings.ReasoningEffort, settings.ServiceTier
-	requirement.AssignedAt, requirement.UpdatedAt = now, now
+	requirement.AssignedAt, requirement.UpdatedAt = now, max(now, expected.UpdatedAt+1)
 	requirement.Progress = executionProgress(requirement.Steps)
-	if err := service.store.SaveRequirement(ctx, requirement); err != nil {
+	event := service.cardEvent(requirement, "queued", "已领取需求，等待真实执行会话", requirement.UpdatedAt)
+	if err := service.store.SaveRequirementEdit(ctx, requirement, expected.UpdatedAt, event); err != nil {
 		service.submitMu.Unlock()
 		return Requirement{}, err
 	}
-	service.appendEvent(ctx, id, "queued", "已领取需求，等待真实执行会话")
 	service.submitMu.Unlock()
 	service.Notify()
 	handle, startErr := dispatcher.Start(ctx, WorkRequest{
@@ -221,7 +240,7 @@ func executionProgress(steps []Step) int {
 // ExecutionInFlight distinguishes a live Start/control call from a claim left
 // behind by a crashed process. It never waits for the active call.
 func (service *Service) ExecutionInFlight(id string) bool {
-	value, ok := service.executionLocks.Load(id)
+	value, ok := service.executionLocks.Load(strings.TrimSpace(id))
 	if !ok {
 		return false
 	}

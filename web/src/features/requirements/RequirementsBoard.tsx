@@ -46,6 +46,7 @@ import {
 } from './requirements-api';
 import styles from './requirements.module.css';
 import { RequirementEditConflict } from './requirement-editor-request';
+import RequirementDispatchTarget from './requirement-dispatch-target';
 import RequirementExecutionDetail, { canEditPlannedSteps, executionStepIndex, hasExecutionEvidence, stepStatusTag } from './requirement-execution-detail';
 import RequirementDependencies, { hasReviewedSubmission, needsHistoricalReview, unmetDependencies } from './requirement-dependencies';
 import RequirementReviewSubmit from './requirement-review-submit';
@@ -174,7 +175,7 @@ export default function RequirementsBoard() {
 }
 
 function DeviceRequirementsBoard() {
-  const { target, isCurrent } = useDeviceOperationScope();
+  const { target, isCurrent, confirm } = useDeviceOperationScope();
   const [snapshot, setSnapshot] = useState<RequirementSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -733,8 +734,13 @@ function DeviceRequirementsBoard() {
         await requirementsAPI.refine(requirement, workspace, target);
         if (!isCurrent()) { message.destroy('refine'); return; }
         message.success({ content: '需求已拆解', key: 'refine' });
-      } else if (action === 'dispatch') { await requirementsAPI.dispatch(requirement.id, workspace); message.success(requirement.workflow ? '阶段流程已进入执行' : '已派发给执行会话'); }
-      else if (action === 'cancel') { await requirementsAPI.cancel(requirement.id); message.success('已取消执行'); }
+      } else if (action === 'dispatch') {
+        if (!snapshot) return;
+        const result = await requirementsAPI.dispatch(requirement, snapshot, target);
+        if (!isCurrent()) return;
+        if (outcomePending(result) || result.status === 'blocked') message.warning('请在详情中核对派发结果，勿重复启动。');
+        else message.success(requirement.workflow ? '已领取阶段任务' : '已派发给执行会话');
+      } else if (action === 'cancel') { await requirementsAPI.cancel(requirement.id); message.success('已取消执行'); }
       else if (action === 'pause') { await requirementsAPI.pause(requirement.id); message.success('需求已暂停'); }
       else if (action === 'resume') { await requirementsAPI.resume(requirement.id); message.success('需求已继续'); }
       else if (action === 'review') { await requirementsAPI.update(requirement, { status: 'review' }, target); message.success('已进入 Review'); }
@@ -743,6 +749,7 @@ function DeviceRequirementsBoard() {
       if (action === 'refine') message.destroy('refine');
       if (!isCurrent()) return;
       message.error(actionError instanceof Error ? actionError.message : '操作失败');
+      if (action === 'dispatch') await refresh({ silent: true });
     } finally { setBusyId(''); }
   }
 
@@ -887,12 +894,20 @@ function DeviceRequirementsBoard() {
 
   function renderDispatch(requirement: Requirement, compact = false) {
     if (requirement.status !== 'ready' || requirement.sessionId || requirement.activeStageRunId) return null;
-    const blocked = dispatchBlock(requirement, requirements);
+    const blocked = dispatchBlock(requirement, requirements) || (!snapshot?.supportsVersionedDispatch ? '需升级需求服务' : '');
     const label = blocked || (requirement.workflow ? '启动 Plan' : '立即执行');
     const reason = [requirement.workspaceBlockedBy && requirement.currentAction, requirement.stageAccountIssue].filter(Boolean).join('；');
     return <Tooltip title={reason || label}>
       <Button size="small" type="primary" icon={<PlayCircleOutlined />} aria-label={label} loading={busyId === requirement.id}
-        disabled={Boolean(blocked)} onClick={() => void mutate(requirement, 'dispatch')}>{compact ? null : label}</Button>
+        disabled={Boolean(blocked)} onClick={() => {
+          if (blocked || !snapshot) return;
+          // The dialog and the request must use the same render, even across watch updates.
+          confirm({
+            title: '核对执行目标', width: 540, okText: label, cancelText: '取消',
+            content: <RequirementDispatchTarget item={requirement} settings={snapshot.settings} target={target} />,
+            onOk: () => mutate(requirement, 'dispatch')
+          });
+        }}>{compact ? null : label}</Button>
     </Tooltip>;
   }
 

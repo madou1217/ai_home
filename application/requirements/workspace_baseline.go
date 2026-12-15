@@ -5,14 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"strings"
 	"time"
 )
 
 const workspaceDriftAction = "工作区与最近验收版本不一致"
 
 type workspaceStartCheck struct {
-	item          Requirement
 	path          string
 	checkBaseline bool
 	baselineID    string
@@ -93,9 +91,19 @@ func (checked workspaceStartCheck) verifyCurrentBaseline(all []Requirement) erro
 	return nil
 }
 
+// Manual execution of a plain card pins the defaults seen on that device.
+// Recheck under submitMu both before inspecting Git and before any write.
+func (service *Service) startSettings(ctx context.Context, expected int64) (SchedulerSettings, error) {
+	settings, err := service.store.GetSchedulerSettings(ctx)
+	if err == nil && expected != 0 && settings.UpdatedAt != expected {
+		return SchedulerSettings{}, fmt.Errorf("%w: 调度配置已变化，请刷新并核对执行账号", ErrConflict)
+	}
+	return settings, err
+}
+
 // Root/follow-up requirements without dependencies may explicitly review
 // existing workspace changes. Dependent tasks never silently adopt them.
-func (service *Service) verifyWorkspaceBeforeStart(ctx context.Context, expected Requirement, path, kind string, resume bool) (workspaceStartCheck, error) {
+func (service *Service) verifyWorkspaceBeforeStart(ctx context.Context, expected Requirement, resume bool, settingsVersion int64) (workspaceStartCheck, error) {
 	id := expected.ID
 	service.submitMu.Lock()
 	item, err := service.store.GetRequirement(ctx, id)
@@ -105,21 +113,19 @@ func (service *Service) verifyWorkspaceBeforeStart(ctx context.Context, expected
 	}
 	if !sameDispatchSnapshot(item, expected) {
 		service.submitMu.Unlock()
-		return workspaceStartCheck{}, fmt.Errorf("%w: 启动前需求已变化，请重试", ErrConflict)
+		return workspaceStartCheck{}, dispatchConflict(item, expected, "启动前需求已变化，请重试")
 	}
-	original := item
 	if item.Status != StatusReady && !(resume && item.Status == StatusPaused && item.SessionID == "") {
 		service.submitMu.Unlock()
 		return workspaceStartCheck{}, fmt.Errorf("%w: 需求当前不可启动", ErrConflict)
 	}
-	if path != "" {
-		item.WorkspacePath = path
+	path, err := NormalizeWorkspacePath(item.WorkspacePath)
+	if err != nil || path == "" || path != item.WorkspacePath {
+		service.submitMu.Unlock()
+		return workspaceStartCheck{}, fmt.Errorf("%w: 请先保存有效的工作区路径", ErrInvalid)
 	}
-	if strings.TrimSpace(kind) != "" {
-		item.WorkspaceKind = strings.TrimSpace(kind)
-	}
-	checked := workspaceStartCheck{item: original, path: item.WorkspacePath, checkBaseline: len(item.DependsOn) > 0}
-	settings, err := service.store.GetSchedulerSettings(ctx)
+	checked := workspaceStartCheck{path: path, checkBaseline: len(item.DependsOn) > 0}
+	settings, err := service.startSettings(ctx, settingsVersion)
 	if err == nil {
 		err = service.ensureExecutionCapacity(ctx, item, settings)
 	}
@@ -173,12 +179,12 @@ func (service *Service) verifyWorkspaceBeforeStart(ctx context.Context, expected
 	if loadErr != nil {
 		return workspaceStartCheck{}, loadErr
 	}
-	if !sameDispatchSnapshot(current, original) || current.SessionID != "" {
-		return workspaceStartCheck{}, fmt.Errorf("%w: 核对工作区时需求已变化", ErrConflict)
+	if !sameDispatchSnapshot(current, expected) || current.SessionID != "" {
+		return workspaceStartCheck{}, dispatchConflict(current, expected, "核对工作区时需求已变化")
 	}
 	// The filesystem check ran outside submitMu. A sibling may have claimed
 	// this workspace or delivered a new baseline while it was in progress.
-	settings, loadErr = service.store.GetSchedulerSettings(ctx)
+	settings, loadErr = service.startSettings(ctx, settingsVersion)
 	if loadErr != nil {
 		return workspaceStartCheck{}, loadErr
 	}
@@ -198,11 +204,11 @@ func (service *Service) verifyWorkspaceBeforeStart(ctx context.Context, expected
 	current.Status, current.LastError = StatusBlocked, err.Error()
 	current.CurrentAction = workspaceDriftAction
 	current.NextAction = "检查差异；创建无前置依赖的补充需求验收差异，或明确恢复后重新排期"
-	current.ProgressNote, current.UpdatedAt = current.CurrentAction, service.Now()
+	current.ProgressNote, current.UpdatedAt = current.CurrentAction, max(service.Now(), current.UpdatedAt+1)
 	event := Event{ID: service.newID("evt"), RequirementID: id, Kind: "workspace.drift",
 		Message: current.LastError, At: current.UpdatedAt, StepIndex: -1,
 		Revision: current.ExecutionRevision, Actor: "scheduler", Progress: current.Progress}
-	if saveErr := service.store.SaveRequirementWithEvent(context.WithoutCancel(ctx), current, event); saveErr != nil {
+	if saveErr := service.store.SaveRequirementEdit(context.WithoutCancel(ctx), current, expected.UpdatedAt, event); saveErr != nil {
 		return workspaceStartCheck{}, saveErr
 	}
 	service.Notify()

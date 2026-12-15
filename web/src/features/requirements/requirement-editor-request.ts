@@ -3,7 +3,7 @@ import { fetchAuthorizedWebUiResource, isTransportTargetStillValid, resolveActiv
 import type { Requirement, RequirementInput, RequirementPatch, RequirementSnapshot, WorkWorkspaceOption } from './requirements-api';
 
 const base = '/v0/webui/requirements';
-const unconfirmed = '无法确认保存结果，请在原设备刷新核对，勿重复提交。';
+const unconfirmed = '无法确认操作结果，请在原设备刷新核对，勿重复提交。';
 export class RequirementEditConflict extends Error {}
 
 // Bind before validation, not in an interceptor that resolves the active device
@@ -62,6 +62,24 @@ export async function refineRequirement(item: Requirement, workspace: WorkWorksp
     workspaceLabel: workspace?.label || '', workspaceKind: workspace?.kind || ''
   });
   return checkedEdit(item, requirement);
+}
+
+export async function dispatchRequirement(item: Requirement, snapshot: RequirementSnapshot, target: WebUiTransportTarget): Promise<Requirement> {
+  if (!snapshot.supportsVersionedDispatch) throw new Error('请先升级需求服务以支持派发版本校验。');
+  const expectedUpdatedAt = version(item);
+  const expectedSettingsUpdatedAt = snapshot.settings.updatedAt;
+  if (!item.workflow && (!Number.isSafeInteger(expectedSettingsUpdatedAt) || expectedSettingsUpdatedAt <= 0)) {
+    throw new Error('请先保存调度配置，刷新并核对执行账号。');
+  }
+  const { requirement } = await request(target, 'POST', `/${encodeURIComponent(item.id)}/dispatch`, {
+    expectedUpdatedAt, expectedSettingsUpdatedAt: item.workflow ? undefined : expectedSettingsUpdatedAt
+  });
+  const result = checkedEdit(item, requirement);
+  if (result.workspacePath !== item.workspacePath || result.workspaceKind !== item.workspaceKind ||
+      (item.workflow ? !result.activeStageRunId || result.activeStageRunId === item.activeStageRunId : !result.sessionId)) {
+    throw new Error(unconfirmed);
+  }
+  return result;
 }
 
 function checkedEdit(item: Requirement, requirement: Requirement) {

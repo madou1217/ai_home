@@ -637,8 +637,12 @@ func (service *Service) UpdateSettings(ctx context.Context, settings SchedulerSe
 	// Serialize the enabled flag with the last capacity check and claim.
 	service.submitMu.Lock()
 	defer service.submitMu.Unlock()
+	current, err := service.store.GetSchedulerSettings(ctx)
+	if err != nil {
+		return SchedulerSettings{}, err
+	}
 	settings = settings.Normalized()
-	settings.UpdatedAt = service.Now()
+	settings.UpdatedAt = max(service.Now(), current.UpdatedAt+1)
 	if err := service.store.SaveSchedulerSettings(ctx, settings); err != nil {
 		return SchedulerSettings{}, err
 	}

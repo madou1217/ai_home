@@ -9,15 +9,12 @@ import (
 	"time"
 )
 
-func (s *Service) startNextStage(ctx context.Context, item Requirement, path, kind string, scheduled bool) (Requirement, error) {
+func (s *Service) startNextStage(ctx context.Context, item Requirement, scheduled bool) (Requirement, error) {
 	if s.stageRuntime == nil {
 		return Requirement{}, ErrUnavailable
 	}
 	if _, ok := s.store.(stageEventStore); !ok {
 		return Requirement{}, fmt.Errorf("%w: 阶段存储不支持事件批次事务", ErrUnavailable)
-	}
-	if path != "" && path != item.WorkspacePath || kind != "" && kind != item.WorkspaceKind {
-		return Requirement{}, fmt.Errorf("%w: 请先保存阶段工作区", ErrConflict)
 	}
 	previous := item.activeRun()
 	stage := item.nextStage()
@@ -61,7 +58,7 @@ func (s *Service) startNextStage(ctx context.Context, item Requirement, path, ki
 				return Requirement{}, e
 			}
 			latest := latestReviewedWorkspaceVersion(all, item.WorkspacePath)
-			baseline = workspaceStartCheck{item: item, path: item.WorkspacePath, checkBaseline: true}
+			baseline = workspaceStartCheck{path: item.WorkspacePath, checkBaseline: true}
 			if latest != nil {
 				baseline.baselineID, baseline.baselineSHA = latest.ID, latest.CommitSHA
 			}
@@ -77,7 +74,7 @@ func (s *Service) startNextStage(ctx context.Context, item Requirement, path, ki
 				err = s.verifyStageWorkspace(ctx, item, parentSHA)
 			}
 		} else {
-			baseline, err = s.verifyWorkspaceBeforeStart(ctx, item, item.WorkspacePath, item.WorkspaceKind, false)
+			baseline, err = s.verifyWorkspaceBeforeStart(ctx, item, false, 0)
 		}
 		if err != nil {
 			return Requirement{}, err
@@ -97,7 +94,7 @@ func (s *Service) startNextStage(ctx context.Context, item Requirement, path, ki
 	s.submitMu.Lock()
 	current, err := s.store.GetRequirement(ctx, item.ID)
 	if err == nil && !sameDispatchSnapshot(current, item) {
-		err = fmt.Errorf("%w: 阶段领取前需求已变化", ErrConflict)
+		err = dispatchConflict(current, item, "阶段领取前需求已变化")
 	}
 	if err == nil && stage != "review" {
 		err = s.checkWorkspaceBaselineStillCurrent(ctx, baseline)
@@ -163,11 +160,13 @@ func (s *Service) startNextStage(ctx context.Context, item Requirement, path, ki
 	current.StageRuns = append(current.StageRuns, run)
 	current.Status = StatusQueued
 	current.LastError = ""
-	err = s.saveStage(ctx, &current, &current.StageRuns[len(current.StageRuns)-1], "claimed", claimNote)
+	event := s.stageEvent(&current, &current.StageRuns[len(current.StageRuns)-1], "claimed", claimNote)
+	err = s.store.SaveRequirementEdit(ctx, current, item.UpdatedAt, event)
 	s.submitMu.Unlock()
 	if err != nil {
 		return Requirement{}, err
 	}
+	s.Notify()
 	return s.launchStage(ctx, current, run, prompt)
 }
 func (s *Service) launchStage(ctx context.Context, item Requirement, run StageRun, prompt string) (Requirement, error) {
@@ -217,7 +216,7 @@ func (s *Service) ReconcileStage(ctx context.Context, id string, allowNext bool)
 			}
 			unlock := s.lockExecution(id)
 			defer unlock()
-			_, err = s.startNextStage(ctx, item, "", "", true)
+			_, err = s.startNextStage(ctx, item, true)
 			return err
 		}
 	}

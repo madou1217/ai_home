@@ -1,5 +1,5 @@
 import api from '@/services/api';
-import { createRequirement, loadBoard, refineRequirement, removeRequirement, updateRequirement } from './requirement-editor-request';
+import { createRequirement, dispatchRequirement, loadBoard, refineRequirement, removeRequirement, updateRequirement } from './requirement-editor-request';
 import { runBoundCommand } from '@/services/bound-command';
 import { fetchAuthorizedWebUiResource, isTransportTargetStillValid, resolveActiveTransportTarget, type WebUiTransportTarget } from '@/services/webui-auth-transport';
 import type { RequirementEventsPage, RequirementEventsQuery } from './requirement-timeline-types';
@@ -190,6 +190,7 @@ export interface ServerProfileView {
 export interface RequirementSnapshot {
   supportsPublishedDependencies?: boolean;
   supportsVersionedEdits?: boolean;
+  supportsVersionedDispatch?: boolean;
   requirements: Requirement[];
   settings: RequirementSchedulerSettings;
   scheduler: RequirementSchedulerStatus;
@@ -276,6 +277,7 @@ function snapshotFrom(payload: any): RequirementSnapshot {
   return {
     supportsPublishedDependencies: data.supportsPublishedDependencies === true,
     supportsVersionedEdits: data.supportsVersionedEdits === true,
+    supportsVersionedDispatch: data.supportsVersionedDispatch === true,
     requirements: Array.isArray(data.requirements) ? data.requirements : [],
 		settings: data.settings || { enabled: true, serverProfileId: '', serverLabel: '', provider: '', model: '', accountRef: '', reasoningEffort: '', maxParallel: 2, updatedAt: 0 },
 		scheduler: data.scheduler || { enabled: true, serverProfileId: '', serverLabel: '', provider: '', model: '', accountRef: '', reasoningEffort: '', maxParallel: 2, running: 0, queued: 0, ready: 0, lastRun: 0, lastError: '' },
@@ -385,14 +387,7 @@ export const requirementsAPI = {
   update: updateRequirement,
   remove: removeRequirement,
   refine: refineRequirement,
-  dispatch: async (id: string, workspace?: WorkWorkspaceOption): Promise<Requirement> => {
-    const response = await api.post(`${BASE}/${encodeURIComponent(id)}/dispatch`, {
-      workspacePath: workspace?.path || '',
-      workspaceLabel: workspace?.label || '',
-      workspaceKind: workspace?.kind || ''
-    });
-    return response.data.requirement as Requirement;
-  },
+  dispatch: dispatchRequirement,
   cancel: async (id: string): Promise<Requirement> => {
     const response = await api.post(`${BASE}/${encodeURIComponent(id)}/cancel`, {});
     return response.data.requirement as Requirement;

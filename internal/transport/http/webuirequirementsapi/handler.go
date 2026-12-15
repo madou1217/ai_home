@@ -223,17 +223,13 @@ func (handler *Handler) handleDispatch(response http.ResponseWriter, request *ht
 		methodNotAllowed(response, "POST")
 		return
 	}
-	var input struct {
-		WorkspacePath  string `json:"workspacePath"`
-		WorkspaceLabel string `json:"workspaceLabel"`
-		WorkspaceKind  string `json:"workspaceKind"`
-	}
+	var input requirements.DispatchInput
 	if request.ContentLength != 0 {
 		if !decodeJSON(response, request, handler.MaxBody, &input) {
 			return
 		}
 	}
-	updated, err := handler.Service.Dispatch(request.Context(), handler.Dispatcher, id, input.WorkspacePath, input.WorkspaceLabel, input.WorkspaceKind)
+	updated, err := handler.Service.Dispatch(request.Context(), handler.Dispatcher, id, input)
 	if err != nil {
 		writeServiceError(response, err)
 		return
@@ -497,6 +493,7 @@ func (handler *Handler) readSnapshot(ctx context.Context) (map[string]any, error
 	return map[string]any{
 		"supportsPublishedDependencies": true,
 		"supportsVersionedEdits":        true,
+		"supportsVersionedDispatch":     true,
 
 		"requirements": snapshot.Requirements,
 		"settings":     snapshot.Settings,

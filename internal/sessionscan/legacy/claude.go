@@ -1,11 +1,8 @@
 package legacy
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -47,7 +44,7 @@ func ReadClaudeProjects(hostHome string, knownPaths []string) []Project {
 
 func ReadClaudeProjectsContext(ctx context.Context, hostHome string, knownPaths []string) []Project {
 	projectsRoot := filepath.Join(hostHome, providerroot.ConfigDir("claude"), "projects")
-	read := claudeProjectReader(ctx, hostHome, knownPaths)
+	read := ClaudeProjectReaderContext(ctx, hostHome, knownPaths, nil)
 	projects := make([]Project, 0)
 	for _, name := range directoryNames(projectsRoot) {
 		if ctx.Err() != nil {
@@ -63,13 +60,15 @@ func ReadClaudeProjectsContext(ctx context.Context, hostHome string, knownPaths 
 // ClaudeProjectReader shares a single history snapshot across the validated
 // directories of one scan. Do not retain it across requests or hosts.
 func ClaudeProjectReader(hostHome string, knownPaths []string) func(string) (Project, bool) {
-	return claudeProjectReader(context.Background(), hostHome, knownPaths)
+	return ClaudeProjectReaderContext(context.Background(), hostHome, knownPaths, nil)
 }
 
-func claudeProjectReader(ctx context.Context, hostHome string, knownPaths []string) func(string) (Project, bool) {
+// ClaudeProjectReaderContext shares only unchanged transcript metadata between project scans.
+// A nil cache always reads live data, including for root authorization.
+func ClaudeProjectReaderContext(ctx context.Context, hostHome string, knownPaths []string, cache *ClaudeTranscriptCache) func(string) (Project, bool) {
 	history := sync.OnceValue(func() map[string]claudeHistoryEntry { return readClaudeHistory(ctx, hostHome) })
 	return func(name string) (Project, bool) {
-		return readClaudeProject(ctx, hostHome, name, knownPaths, history())
+		return cache.readClaudeProject(ctx, hostHome, name, knownPaths, history())
 	}
 }
 
@@ -78,7 +77,7 @@ func ReadClaudeProject(hostHome, projectDirName string, knownPaths []string) (Pr
 	return ClaudeProjectReader(hostHome, knownPaths)(projectDirName)
 }
 
-func readClaudeProject(ctx context.Context, hostHome, projectDirName string, knownPaths []string, history map[string]claudeHistoryEntry) (Project, bool) {
+func (cache *ClaudeTranscriptCache) readClaudeProject(ctx context.Context, hostHome, projectDirName string, knownPaths []string, history map[string]claudeHistoryEntry) (Project, bool) {
 	projectDirName = strings.TrimSpace(projectDirName)
 	if projectDirName == "" {
 		return Project{}, false
@@ -96,31 +95,27 @@ func readClaudeProject(ctx context.Context, hostHome, projectDirName string, kno
 		}
 		sessionPath := filepath.Join(projectDir, fileName)
 		sessionID := strings.TrimSuffix(fileName, ".jsonl")
-		title, cwd, sawMainThread := scanClaudeSession(sessionPath)
-		// Claude Code 自己维护的 session name（ai-title）优先于首条用户消息；
-		// 它通常写在文件尾部，读最后 64KB 足够，不能为了它重扫 24MB transcript。
-		if aiTitle := readClaudeAITitle(sessionPath); aiTitle != "" {
-			title = aiTitle
-		}
+		facts := cache.read(sessionPath)
+		title, cwd := facts.title, facts.cwd
 		if resolvedCwd == "" && cwd != "" {
 			resolvedCwd = cwd
 		}
 
 		entry, hasHistory := history[sessionID]
-		if title == UnnamedTitle && sawMainThread && hasHistory && entry.title != "" {
+		if title == UnnamedTitle && facts.sawMainThread && hasHistory && entry.title != "" {
 			title = entry.title
 		}
 		if hasHistory && resolvedCwd == "" && entry.projectPath != "" && isDirectory(entry.projectPath) {
 			resolvedCwd = entry.projectPath
 		}
-		if title == warmupTitle || title == UnnamedTitle {
+		if facts.info == nil || title == warmupTitle || title == UnnamedTitle {
 			continue
 		}
 
 		sessions = append(sessions, Session{
 			ID:             sessionID,
 			Title:          title,
-			UpdatedAt:      fileModifiedMillis(sessionPath),
+			UpdatedAt:      facts.info.ModTime().UnixMilli(),
 			Provider:       claudeProvider,
 			ProjectDirName: projectDirName,
 		})
@@ -143,63 +138,6 @@ func readClaudeProject(ctx context.Context, hostHome, projectDirName string, kno
 		Sessions: sessions,
 		Provider: claudeProvider,
 	}, true
-}
-
-// scanClaudeSession 复刻 Node：16KB 头内逐行解析，取第一条主线程 user 文本作为标题。
-// cwd 优先取真实存在的目录；全都已删除时保留第一个绝对 cwd，作为精确历史路径。
-func scanClaudeSession(filePath string) (title, cwd string, sawMainThread bool) {
-	file, err := regularnativefile.OpenReader(filePath)
-	if err != nil {
-		return UnnamedTitle, "", false
-	}
-	defer file.Close()
-
-	var existingCwd, fallbackCwd string
-	reader := bufio.NewReaderSize(io.LimitReader(file, claudeMetaMaxBytes), 32*1024)
-	for {
-		line, readErr := reader.ReadString('\n')
-		trimmed := strings.TrimSpace(line)
-		if trimmed != "" {
-			var record claudeRecord
-			if json.Unmarshal([]byte(trimmed), &record) == nil {
-				// 先找存在的目录；找不到时再退回第一个绝对 cwd。后者可能已删除，
-				// 但仍是当时的事实，比按 sanitized 目录名猜测准确。
-				if record.Cwd != "" && filepath.IsAbs(record.Cwd) {
-					cleaned := filepath.Clean(record.Cwd)
-					if isDirectory(cleaned) {
-						if existingCwd == "" {
-							existingCwd = cleaned
-						}
-					} else if fallbackCwd == "" {
-						fallbackCwd = cleaned
-					}
-				}
-				if !record.IsSidechain {
-					sawMainThread = true
-					// isMeta 是 CLI 自己写入的恢复/上下文记录，不是用户输入；
-					// 把它当标题会让一批会话共用同一句合成文本。
-					if record.Type == "user" && !record.IsMeta && record.Message != nil {
-						if text := contentText(record.Message.Content); text != "" && !skipClaudeTitle(text) {
-							title = truncateTitle(text)
-						}
-					}
-				}
-			}
-		}
-		// 标题已拿到时仍要继续找存在的 cwd；只有两者都拿到才提前结束。
-		if (title != "" && existingCwd != "") || readErr != nil {
-			break
-		}
-	}
-	if title == "" {
-		title = UnnamedTitle
-	}
-	if existingCwd != "" {
-		cwd = existingCwd
-	} else {
-		cwd = fallbackCwd
-	}
-	return title, cwd, sawMainThread
 }
 
 // skipClaudeTitle 过滤 CLI 注入的伪用户消息。这些文本不是用户输入，也不能
@@ -229,52 +167,6 @@ func skipClaudeTitle(text string) bool {
 		}
 	}
 	return false
-}
-
-// readClaudeAITitle 读取 Claude 自己生成的 session name。
-// ai-title 记录写在 transcript 尾部（通常最后几十 KB），只读尾窗口并取最后一条。
-func readClaudeAITitle(filePath string) string {
-	file, err := regularnativefile.OpenReader(filePath)
-	if err != nil {
-		return ""
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return ""
-	}
-	const tailBytes = 64 * 1024
-	start := info.Size() - tailBytes
-	if start < 0 {
-		start = 0
-	}
-	if _, err := file.Seek(start, io.SeekStart); err != nil {
-		return ""
-	}
-	raw, err := io.ReadAll(io.LimitReader(file, tailBytes))
-	if err != nil {
-		return ""
-	}
-	lines := bytes.Split(raw, []byte("\n"))
-	if start > 0 && len(lines) > 1 {
-		lines = lines[1:]
-	}
-	const marker = `"type":"ai-title"`
-	title := ""
-	for _, line := range lines {
-		if !bytes.Contains(line, []byte(marker)) {
-			continue
-		}
-		var record struct {
-			AITitle string `json:"aiTitle"`
-		}
-		if json.Unmarshal(line, &record) == nil {
-			if value := strings.TrimSpace(record.AITitle); value != "" {
-				title = value
-			}
-		}
-	}
-	return truncateTitle(title)
 }
 
 func readClaudeHistory(ctx context.Context, hostHome string) map[string]claudeHistoryEntry {

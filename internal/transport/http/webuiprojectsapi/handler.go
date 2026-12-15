@@ -44,6 +44,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/sessionhints"
+	"github.com/madou1217/ai_home/internal/sessionscan/legacy"
 	"github.com/madou1217/ai_home/internal/transport/http/readview"
 	"github.com/madou1217/ai_home/internal/webuiremoteworkspace"
 )
@@ -98,6 +99,7 @@ type Handler struct {
 	maxEntries  int
 	scanTimeout time.Duration
 	inventory   readview.View[projectSnapshot]
+	claudeCache *legacy.ClaudeTranscriptCache
 
 	// watchOnce/watchHub 惰性建立 SSE 事件源：没有订阅者时不创建 watcher。
 	watchOnce sync.Once
@@ -132,6 +134,7 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 	}
 	handler := &Handler{
 		authorizer:    dependencies.Authorizer,
+		claudeCache:   &legacy.ClaudeTranscriptCache{},
 		hostHomeDir:   hostHomeDir,
 		aiHomeDir:     aiHomeDir,
 		maxEntries:    maxEntries,
@@ -310,6 +313,7 @@ func (handler *Handler) scanProjects(ctx context.Context, state webuiProjectStat
 	}
 	scan := newScanner(ctx, handler.hostHomeDir, handler.aiHomeDir, handler.maxEntries)
 	scan.extraKnownPaths = extraKnown
+	scan.claudeCache = handler.claudeCache
 	raw := filterChatWorkspaceProjects(scan.collectProjects(), handler.aiHomeDir)
 	projects := aggregateProjects(raw, isExistingDirectory, options)
 	return projects, scan.truncated

@@ -65,6 +65,7 @@ type scanner struct {
 	hostHome        string
 	aiHome          string
 	extraKnownPaths []string
+	claudeCache     *legacy.ClaudeTranscriptCache
 	remaining       int
 	truncated       bool
 }
@@ -192,7 +193,7 @@ func (scan *scanner) knownProjectPaths() []string {
 func (scan *scanner) claudeProjects(knownPaths []string) []rawProject {
 	root := filepath.Join(scan.hostHome, providerroot.ConfigDir("claude"), "projects")
 	names := scan.subdirectories(root)
-	read := legacy.ClaudeProjectReader(scan.hostHome, knownPaths)
+	read := legacy.ClaudeProjectReaderContext(scan.ctx, scan.hostHome, knownPaths, scan.claudeCache)
 	projects := make([]rawProject, 0, len(names))
 	for _, name := range names {
 		if scan.exhausted() {

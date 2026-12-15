@@ -1,6 +1,7 @@
 import type { ChatRuntimeSession } from '@/chat-runtime';
 import type { Session } from '@/types';
 import { branchResultSession } from './message-operation';
+import { isRuntimeOnlyWork } from './work-runtime-identity';
 
 interface AdoptionContext {
   readonly session: Session;
@@ -22,7 +23,7 @@ export function adoptDraftNativeSession(
     return context.session.draft && context.session.runtimeSessionId && nativeId
       ? { ...context.session, draft: false, updatedAt: now } : null;
   }
-  if (!context.session.draft || !nativeId) return null;
+  if (!nativeId || (!context.session.draft && !isRuntimeOnlyWork(context.session))) return null;
   return {
     ...context.session,
     id: nativeId,
@@ -114,7 +115,7 @@ export function resolveBoundNativeSessionId(
   const bound = typeof runtimeBinding.nativeSessionId === 'string'
     ? runtimeBinding.nativeSessionId.trim()
     : '';
-  if (session.draft) return bound;
+  if (session.draft || isRuntimeOnlyWork(session)) return bound;
   if (bound && bound !== session.id) {
     throw new Error('chat_runtime_native_session_mismatch');
   }

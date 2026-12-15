@@ -24,6 +24,7 @@ import {
 } from '../chat/project-runtime-state.js';
 import { getProviderLabel } from '../chat/provider-registry';
 import { resolveArchiveAction } from '../chat/session-lifecycle-policy.js';
+import { isRuntimeOnlyWork } from '@/features/chat-runtime/work-runtime-identity';
 import './mobile-sessions.css';
 
 interface Props {
@@ -439,7 +440,7 @@ const MobileSessions = ({
                         const meta = previews[identity] || {};
                         const model = meta.model || session.model;
                         const preview = meta.preview || session.preview;
-                        const archiveAction = resolveArchiveAction(lifecycleCapabilities, session.provider);
+                        const archiveAction = resolveArchiveAction(lifecycleCapabilities, isRuntimeOnlyWork(session) ? undefined : session.provider);
                         const archiveDisabled = running || archiveAction.disabled;
                         return (
                           <div

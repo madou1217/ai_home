@@ -24,7 +24,7 @@ const (
 	sqliteBusyTimeoutMS       = 5000
 	legacyAgyMessageMigration = "agy_message_item_id_v1"
 	legacyAgyNativeMigration  = "agy_message_native_item_id_v1"
-	schemaReadyMigration      = "chat_runtime_schema_ready_v2"
+	schemaReadyMigration      = "chat_runtime_schema_ready_v3"
 )
 
 var (

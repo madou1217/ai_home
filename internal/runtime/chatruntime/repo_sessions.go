@@ -268,6 +268,16 @@ func (r *SessionRepository) getTx(ctx context.Context, tx *sql.Tx, sessionID str
 	return scanSessionRow(querySessionByID(ctx, tx, sessionID))
 }
 
+// Only unbound Work rows need an event lookup. The (session_id, seq) index
+// lets SQLite read backwards to the last turn without loading tool payloads,
+// hydrating snapshots or surfacing empty sessions created by prewarming.
+const unboundFailureSQL = `CASE WHEN state = 'idle' AND ` + nativeSessionIDExpr + ` IS NULL THEN
+	EXISTS (SELECT 1 FROM chat_runtime_commands c WHERE c.session_id = chat_runtime_sessions.session_id AND c.type = 'turn.submit')
+	AND COALESCE((SELECT e.type IN ('turn.failed', 'run.lost') AND NULLIF(TRIM(e.turn_id), '') IS NOT NULL
+		FROM chat_runtime_events e WHERE e.session_id = chat_runtime_sessions.session_id
+		AND e.type IN ` + turnBoundaryTypesSQL + ` ORDER BY e.seq DESC LIMIT 1), 0)
+	ELSE 0 END`
+
 func (r *SessionRepository) List(ctx context.Context, filter ListSessionsFilter) ([]Session, error) {
 	var clauses []string
 	var args []any
@@ -285,15 +295,20 @@ func (r *SessionRepository) List(ctx context.Context, filter ListSessionsFilter)
 		clauses = append(clauses, "project_path = ''")
 	}
 	addEq("execution_account_ref", filter.ExecutionAccountRef)
-	addEq("project_path", filter.ProjectPath)
+	byProject := addEq("project_path", filter.ProjectPath)
+	hasExactID := addEq("session_id", filter.SessionID)
 	hasExactNative := addEq(nativeSessionIDExpr, filter.NativeSessionID)
+	failureColumn := "0"
+	if byProject && !hasExactNative {
+		failureColumn = unboundFailureSQL
+	}
 
 	where := ""
 	if len(clauses) > 0 {
 		where = "WHERE " + strings.Join(clauses, " AND ")
 	}
 	limit := defaultSessionListLimit
-	if hasExactNative {
+	if hasExactNative || hasExactID {
 		limit = 1
 	} else if filter.Limit > 0 {
 		limit = min(maxSessionListLimit, max(1, filter.Limit))
@@ -304,20 +319,23 @@ func (r *SessionRepository) List(ctx context.Context, filter ListSessionsFilter)
 	err := r.db.withRead(ctx, func(db *sql.DB) error {
 		rows, err := db.QueryContext(ctx, fmt.Sprintf(`
 			SELECT session_id, provider, execution_account_ref, project_path, state, runtime_binding_json,
-			       capability_snapshot_json, policy_json, active_turn_json, last_event_seq, created_at, updated_at
+			       capability_snapshot_json, policy_json, active_turn_json, last_event_seq, created_at, updated_at,
+			       %s
 			FROM chat_runtime_sessions %s ORDER BY updated_at DESC, session_id LIMIT ?
-		`, where), args...)
+		`, failureColumn, where), args...)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		out = []Session{}
 		for rows.Next() {
-			s, err := scanSessionRow(rows)
+			var failed bool
+			s, err := scanSessionRow(rows, &failed)
 			if err != nil {
 				return err
 			}
 			if s != nil {
+				s.UnboundFailure = failed && !stageOwnedSession(s)
 				out = append(out, *s)
 			}
 		}
@@ -615,7 +633,7 @@ func querySessionByID(ctx context.Context, q rowQuerier, id string) *sql.Row {
 	`, id)
 }
 
-func scanSessionRow(scanner rowScanner) (*Session, error) {
+func scanSessionRow(scanner rowScanner, extra ...any) (*Session, error) {
 	var (
 		sess           Session
 		bindingJSON    string
@@ -623,7 +641,7 @@ func scanSessionRow(scanner rowScanner) (*Session, error) {
 		policyJSON     string
 		activeTurnJSON sql.NullString
 	)
-	err := scanner.Scan(
+	dest := []any{
 		&sess.SessionID,
 		&sess.Provider,
 		&sess.ExecutionAccountRef,
@@ -636,7 +654,8 @@ func scanSessionRow(scanner rowScanner) (*Session, error) {
 		&sess.LastEventSeq,
 		&sess.CreatedAt,
 		&sess.UpdatedAt,
-	)
+	}
+	err := scanner.Scan(append(dest, extra...)...)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}

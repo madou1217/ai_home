@@ -4,6 +4,7 @@ import type {
 } from '@/chat-runtime';
 import type { AggregatedProject, Provider, Session } from '@/types';
 import { branchResultSession } from './message-operation';
+import { isRuntimeOnlyWork, runtimeIdFromWorkKey, workRuntimeKey } from './work-runtime-identity';
 
 export interface CanonicalSessionDirectoryQuery {
   /** 缺省 = 该项目下所有已注册 provider（一次请求，客户端按 providers 过滤）。 */
@@ -11,6 +12,7 @@ export interface CanonicalSessionDirectoryQuery {
   /** provider 缺省时的允许名单。 */
   readonly providers?: readonly Provider[];
   readonly projectPath: string;
+  readonly sessionId?: string;
   readonly nativeSessionId?: string;
 }
 
@@ -106,6 +108,13 @@ export function combineCanonicalSessionDirectoryResults(
     const current = sessions.get(identity);
     if (!current || session.updatedAt > current.updatedAt) sessions.set(identity, session);
   });
+  // Base and focus requests can straddle the first native binding. The
+  // provider identity supersedes the placeholder, regardless of timestamps.
+  for (const session of sessions.values()) {
+    if (session.runtimeSessionId && !isRuntimeOnlyWork(session)) {
+      sessions.delete(nativeIdentity(session.provider, workRuntimeKey(session.runtimeSessionId)));
+    }
+  }
   return { sessions: sortSessionsByActivity([...sessions.values()]) };
 }
 
@@ -114,6 +123,11 @@ export function overlayCanonicalSessionDirectoryFocus(
   exact: CanonicalSessionDirectoryResult,
   focus: CanonicalSessionDirectoryQuery,
 ): CanonicalSessionDirectoryResult {
+  if (focus.sessionId) {
+    // A retry can acquire its native ID between the directory and focus reads.
+    const sessions = base.sessions.filter((session) => session.runtimeSessionId !== focus.sessionId);
+    return combineCanonicalSessionDirectoryResults([{ sessions }, exact]);
+  }
   const nativeSessionId = String(focus.nativeSessionId || '').trim();
   if (!nativeSessionId) {
     return combineCanonicalSessionDirectoryResults([base, exact]);
@@ -156,7 +170,12 @@ export function buildCanonicalSessionDirectoryQueries(
   const focusProjectPath = String(focus.projectPath || '').trim();
   const nativeSessionId = String(focus.nativeSessionId || '').trim();
   if (focusProvider && focusProjectPath && nativeSessionId) {
-    const query = { provider: focusProvider, projectPath: focusProjectPath, nativeSessionId };
+    const sessionId = runtimeIdFromWorkKey(nativeSessionId);
+    const query = {
+      provider: focusProvider,
+      projectPath: focusProjectPath,
+      ...(sessionId ? { sessionId } : { nativeSessionId }),
+    };
     queries.set(directoryQueryIdentity(query), query);
   }
   return [...queries.values()];
@@ -185,13 +204,14 @@ function listSessionsGuarded(
   }
   if (directoryBudgetUsed >= DIRECTORY_REQUEST_BUDGET) {
     // 查询被限流不是「该会话未绑定」；不能据此用默认账号改绑。
-    if (query.nativeSessionId) return Promise.reject(new Error('chat_session_lookup_throttled'));
+    if (query.sessionId || query.nativeSessionId) return Promise.reject(new Error('chat_session_lookup_throttled'));
     return Promise.resolve([]);
   }
   directoryBudgetUsed += 1;
   const request = api.listSessions({
     ...(query.provider ? { provider: query.provider } : {}),
     projectPath: query.projectPath,
+    ...(query.sessionId ? { sessionId: query.sessionId } : {}),
     ...(query.nativeSessionId ? { nativeSessionId: query.nativeSessionId } : {}),
   }).finally(() => inflightDirectoryRequests.delete(key));
   inflightDirectoryRequests.set(key, request);
@@ -262,15 +282,20 @@ function projectRuntimeSession(
   const providerAllowed = query.provider
     ? session.provider === query.provider
     : !query.providers || query.providers.includes(session.provider as Provider);
-  if (!nativeSessionId
-    || !providerAllowed
+  // A bookmarked retry can still be running before its first native ID.
+  // Never use that exception for directory scans, prewarms or stage runs.
+  const openingActiveTurn = query.sessionId === session.sessionId && session.activeTurn?.turnId
+    && !('requirementStage' in session.policy) && !('requirementStage' in session.runtimeBinding);
+  if (!providerAllowed
+    || (query.sessionId && session.sessionId !== query.sessionId)
+    || (!nativeSessionId && (!(session.unboundFailure || openingActiveTurn) || session.policy.lineage))
     || session.projectPath !== query.projectPath
     || (query.nativeSessionId && nativeSessionId !== query.nativeSessionId)) return [];
   if (session.policy.lineage) {
     return [{ ...branchResultSession({ result: { session } }), status: session.state }];
   }
   return [{
-    id: nativeSessionId,
+    id: nativeSessionId || workRuntimeKey(session.sessionId),
     // Keep the canonical runtime identity on the project session. Without
     // this, a deep link selects the provider's default account and the
     // runtime surface rejects the existing session as an account mismatch.
@@ -360,7 +385,7 @@ function nativeIdentity(provider: Provider, nativeSessionId: string): string {
 }
 
 function directoryQueryIdentity(query: CanonicalSessionDirectoryQuery): string {
-  return `${query.provider || '*'}\u0000${query.projectPath}\u0000${query.nativeSessionId || ''}`;
+  return `${query.provider || '*'}\u0000${query.projectPath}\u0000${query.nativeSessionId || ''}\u0000${query.sessionId || ''}`;
 }
 
 function sortSessionsByActivity(sessions: Session[]): Session[] {

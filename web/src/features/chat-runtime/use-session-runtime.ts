@@ -60,6 +60,7 @@ export function useSessionRuntime(
 
     let disposed = false;
     let controller: SessionRuntimeController | undefined;
+    let stopWatching: (() => void) | undefined;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     const scheduleTransientRetry = (error: unknown) => {
       if (autoRetriesRef.current >= 4 || !isTransientRuntimeFailure(error)) return;
@@ -93,7 +94,26 @@ export function useSessionRuntime(
       (opened) => {
         controller = opened;
         if (disposed) opened.dispose();
-        else setConnection({ phase: 'ready', controller: opened, readOnly: opened.readOnly });
+        else {
+          setConnection({ phase: 'ready', controller: opened, readOnly: opened.readOnly });
+          // Only release the temporary lock for an already verified Work owner.
+          // Explicit observers and credential-conflict fallbacks stay read-only.
+          const target = activeResolution.target;
+          const session = createdSessionRef.current?.session;
+          if (opened.readOnly && !target.readOnly && target.projectPath && target.sessionId
+            && session?.sessionId === target.sessionId && session.executionAccountRef === target.executionAccountRef
+            && isActiveSessionState(session.state)) {
+            const releaseWhenIdle = () => {
+              const projection = opened.store.getSnapshot();
+              if (disposed || projection.connectionState !== 'connected' || projection.state !== 'idle') return;
+              stopWatching?.();
+              createdSessionRef.current = null;
+              retry(); // Re-resolve the owner instead of promoting an observer locally.
+            };
+            stopWatching = opened.store.subscribe(releaseWhenIdle);
+            releaseWhenIdle();
+          }
+        }
       },
       (error: unknown) => {
         if (!disposed) {
@@ -105,9 +125,10 @@ export function useSessionRuntime(
     return () => {
       disposed = true;
       if (retryTimer) clearTimeout(retryTimer);
+      stopWatching?.();
       controller?.dispose();
     };
-  }, [attempt, resolutionKey]);
+  }, [attempt, resolutionKey, retry]);
 
   return { ...connection, retry };
 }
@@ -180,6 +201,8 @@ function targetKey(
   return [
     target.provider, target.executionAccountRef, target.projectPath,
     runtimeInstanceKey,
+    // A bound account may arrive after a read-only deep link was attached.
+    target.readOnly ? 'observer' : 'owner',
   ].join('\u0000');
 }
 

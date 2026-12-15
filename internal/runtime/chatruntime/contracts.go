@@ -162,6 +162,8 @@ type Session struct {
 	LastEventSeq        int64          `json:"lastEventSeq"`
 	CreatedAt           int64          `json:"createdAt"`
 	UpdatedAt           int64          `json:"updatedAt"`
+	// Work directory only. Retry eligibility still comes from the snapshot.
+	UnboundFailure bool `json:"unboundFailure,omitempty"`
 }
 
 // Command 描述一条已受理的会话指令。
@@ -284,6 +286,7 @@ type ResolveSessionResult struct {
 
 // ListSessionsFilter 控制会话列表查询。
 type ListSessionsFilter struct {
+	SessionID           string
 	Provider            string
 	ChatOnly            bool
 	ExecutionAccountRef string

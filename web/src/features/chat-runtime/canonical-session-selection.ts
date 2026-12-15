@@ -1,4 +1,5 @@
 import type { AggregatedProject, Session } from '@/types';
+import { runtimeIdFromWorkKey } from './work-runtime-identity';
 import { preserveCanonicalSessionIdentity } from '@/features/chat-workspace/project-selection-policy';
 
 interface PersistedSessionIdentity {
@@ -33,6 +34,7 @@ export function resolveCanonicalSessionSelection(
   const resolved = { ...found, session: found.session.runtimeSessionId ? found.session
     : preserveCanonicalSessionIdentity(input.selectedSession, found.session) };
   if (input.selectedSession
+    && input.selectedSession.id === resolved.session.id
     && input.selectedSession.runtimeSessionId === resolved.session.runtimeSessionId
     && input.selectedSession.accountRef === resolved.session.accountRef
     && input.selectedSession.updatedAt >= resolved.session.updatedAt
@@ -81,10 +83,11 @@ function findSession(
   projects: readonly AggregatedProject[],
   identity: SessionIdentity,
 ): CanonicalSessionSelection | null {
+  const runtimeId = runtimeIdFromWorkKey(identity.id);
   for (const project of projects) {
     if (identity.projectPath && project.path !== identity.projectPath) continue;
     const session = project.sessions.find((candidate) => (
-      candidate.id === identity.id
+      (runtimeId ? candidate.runtimeSessionId === runtimeId : candidate.id === identity.id)
       && (!identity.provider || candidate.provider === identity.provider)
     ));
     if (session) {

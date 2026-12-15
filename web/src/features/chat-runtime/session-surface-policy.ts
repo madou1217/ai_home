@@ -1,5 +1,6 @@
 import type { ChatAccount, Provider, Session } from '@/types';
 import { chatRuntimeProviders } from './runtime-provider-registry';
+import { isRuntimeOnlyWork } from './work-runtime-identity';
 import {
   AIH_SERVER_PROVIDERS,
   GATEWAY_RUNTIME_SCOPE,
@@ -83,7 +84,7 @@ export function resolveSessionRuntimeTarget(
       provider: input.session.provider,
       executionAccountRef: boundAccountRef || String((selectedAccount as ChatAccount).accountRef || ''),
       projectPath,
-      ...(!input.session.draft ? { nativeSessionId: input.session.id } : {}),
+      ...(!input.session.draft && !isRuntimeOnlyWork(input.session) ? { nativeSessionId: input.session.id } : {}),
       ...(input.session.runtimeSessionId ? { sessionId: input.session.runtimeSessionId } : {}),
       ...(observer ? { readOnly: true } : {}),
       policy: { approvalMode: effectiveApprovalMode(input.session.provider, input.approvalMode) },

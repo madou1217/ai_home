@@ -46,6 +46,7 @@ interface Props {
   readonly onModelChange: (model: string) => void;
   readonly onApprovalModeChange: (mode: ApprovalMode) => void;
   readonly onFreshNativeSessionBound: (nativeSessionId: string) => void;
+  readonly onWorkDraftFailed?: (sessionId: string, accountRef: string, title?: string) => void;
   readonly onNativeSessionBound?: (nativeSessionId: string) => void;
   readonly onBranchSession?: (session: Session) => void;
   /** Chat 快速窗口：接收「引用到 Chat」事件（选中文字 / 文件）作为附件。 */
@@ -71,6 +72,12 @@ export default function SessionWorkspace(props: Props) {
   const connection = sessionConnectionPresentation(projection.connectionState);
   useEffect(() => () => firstTextPaintProbe.dispose(), [firstTextPaintProbe]);
   useNativeSessionReporter(projection.nativeSessionId, props.onNativeSessionBound);
+  const failedWorkDraft = workspaceMode === 'work' && projection.state === 'idle'
+    && projection.failedTurnId && !projection.nativeSessionId
+    && !props.runtimeTarget.sessionId && !props.runtimeTarget.nativeSessionId;
+  useEffect(() => {
+    if (failedWorkDraft) props.onWorkDraftFailed?.(props.controller.sessionId, props.accountRef, projection.title);
+  }, [failedWorkDraft, props.controller.sessionId, props.accountRef, props.onWorkDraftFailed, projection.title]);
   useCanonicalApprovalMode(projection.approvalMode, props);
   const currentPlanWorkflow = useMemo(
     () => new PlanImplementationWorkflow(currentPlanRuntimePort(props.controller)),
@@ -249,6 +256,7 @@ function selectWorkspaceProjection(projection: SessionProjection) {
     connectionState: projection.connectionState,
     throughSeq: projection.throughSeq,
     nativeSessionId: projection.runtimeBinding?.nativeSessionId,
+    failedTurnId: projection.failedTurn?.turnId,
     activeTurnStartedAt: projection.activeTurn?.startedAt,
     version: projection.runtimeBinding?.version,
     approvalMode: canonicalApprovalMode(projection.policy.approvalMode),

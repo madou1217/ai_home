@@ -152,6 +152,9 @@ func scanCommandRow(row rowScanner) (*Command, error) {
 	return &cmd, nil
 }
 
+// Both the directory and the snapshot must stop at a later retry or success.
+const turnBoundaryTypesSQL = `('turn.queued', 'turn.started', 'turn.failed', 'turn.completed', 'turn.interrupted', 'run.lost')`
+
 // FailedTurnRepository 从事件与指令日志推导失败/重试状态。
 type FailedTurnRepository struct {
 	db *Database
@@ -180,9 +183,7 @@ func (r *FailedTurnRepository) readWithQuerier(ctx context.Context, q rowQuerier
 	)
 	err := q.QueryRowContext(ctx, `
 		SELECT type, turn_id, run_id, at, payload_json FROM chat_runtime_events
-		WHERE session_id = ? AND type IN (
-			'turn.queued', 'turn.started', 'turn.failed', 'turn.completed', 'turn.interrupted', 'run.lost'
-		) ORDER BY seq DESC LIMIT 1
+		WHERE session_id = ? AND type IN `+turnBoundaryTypesSQL+` ORDER BY seq DESC LIMIT 1
 	`, sessionID).Scan(&evType, &turnID, &runID, &at, &payloadJSON)
 	if err == sql.ErrNoRows {
 		return nil, nil

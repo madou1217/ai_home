@@ -28,6 +28,7 @@ import { useFlipReorder } from '@/hooks/use-flip-reorder';
 import type { WorkspaceMode } from './ModeSelector';
 import { providerAccentStyle } from './provider-registry';
 import { resolveArchiveAction } from './session-lifecycle-policy.js';
+import { isRuntimeOnlyWork } from '@/features/chat-runtime/work-runtime-identity';
 import {
   lifecycleErrorMessage,
   useSessionLifecycleCapabilities,
@@ -906,7 +907,7 @@ const ProjectList = ({
                             const isRunning = isSessionRunning(session, runningSessionKeys);
                             const providerArchiveAction = resolveArchiveAction(
                               lifecycleCapabilities,
-                              session.provider,
+                              isRuntimeOnlyWork(session) ? undefined : session.provider,
                             );
                             const archiveAction =
                               isRunning && providerArchiveAction.visible

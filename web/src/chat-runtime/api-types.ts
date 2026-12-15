@@ -15,6 +15,7 @@ export interface ChatRuntimeSession {
   readonly projectPath: string;
   readonly state: SessionState;
   readonly lastEventSeq: number;
+  readonly unboundFailure?: boolean;
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly policy: Readonly<Record<string, unknown>>;
@@ -46,6 +47,7 @@ export interface SessionResolution {
 }
 
 export interface SessionListQuery {
+  readonly sessionId?: string;
   readonly provider?: string;
   readonly projectPath?: string;
   readonly nativeSessionId?: string;

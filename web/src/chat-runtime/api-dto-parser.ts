@@ -156,6 +156,7 @@ function parseSession(source: Record<string, unknown>): ChatRuntimeSession {
     projectPath: typeof source.projectPath === 'string' ? source.projectPath : '',
     state: sessionState(source.state),
     lastEventSeq: nonNegativeInteger(source.lastEventSeq, 'chat_runtime_session_seq_invalid'),
+    ...(source.unboundFailure === true ? { unboundFailure: true } : {}),
     createdAt: nonNegativeInteger(source.createdAt, 'chat_runtime_session_created_at_invalid'),
     updatedAt: nonNegativeInteger(source.updatedAt, 'chat_runtime_session_updated_at_invalid'),
     policy: record(source.policy, 'chat_runtime_session_policy_invalid'),

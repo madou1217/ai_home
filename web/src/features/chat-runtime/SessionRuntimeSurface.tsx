@@ -26,6 +26,7 @@ interface Props {
   readonly onAccountChange: (account: ChatAccount) => void;
   readonly onModelChange: (model: string) => void;
   readonly onApprovalModeChange: (mode: ApprovalMode) => void;
+  readonly onWorkDraftFailed?: (sessionId: string, accountRef: string, title?: string) => void;
   readonly onNativeSessionBound?: (nativeSessionId: string) => void;
   readonly onFreshNativeSessionBound: (nativeSessionId: string) => void;
   readonly onSessionResolved?: (session: ChatRuntimeSession) => void;
@@ -56,6 +57,7 @@ export default function SessionRuntimeSurface(props: Props) {
         onAccountChange={props.onAccountChange}
         onModelChange={props.onModelChange}
         onApprovalModeChange={props.onApprovalModeChange}
+        onWorkDraftFailed={props.onWorkDraftFailed}
         onNativeSessionBound={props.onNativeSessionBound}
         onFreshNativeSessionBound={props.onFreshNativeSessionBound}
         onBranchSession={props.onBranchSession}

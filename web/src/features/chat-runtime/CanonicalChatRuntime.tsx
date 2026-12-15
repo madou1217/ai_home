@@ -63,6 +63,7 @@ export default function CanonicalChatRuntime(props: Props) {
 
   return (
     <SessionRuntimeSurface
+      key={runtimeKey}
       resolution={resolution}
       runtimeInstanceKey={adoption.runtimeInstanceKey}
       title={props.title}
@@ -73,6 +74,7 @@ export default function CanonicalChatRuntime(props: Props) {
       onAccountChange={props.onAccountChange}
       onModelChange={props.onModelChange}
       onApprovalModeChange={props.onApprovalModeChange}
+      onWorkDraftFailed={adoption.onWorkDraftFailed}
       onNativeSessionBound={adoption.onNativeSessionBound}
       onFreshNativeSessionBound={adoption.onFreshNativeSessionBound}
       onSessionResolved={adoption.onSessionResolved}

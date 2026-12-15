@@ -8,6 +8,7 @@ import {
 } from '@/components/chat/pin-session-state';
 import { isSessionRunning } from '@/components/chat/project-runtime-state.js';
 import { resolveArchiveAction } from '@/components/chat/session-lifecycle-policy.js';
+import { isRuntimeOnlyWork } from '@/features/chat-runtime/work-runtime-identity';
 import type { ArchiveActionState } from '@/components/chat/session-lifecycle-policy.js';
 import {
   lifecycleErrorMessage,
@@ -108,7 +109,7 @@ export function useMobileChatSessions({
   }, [fetchChatSessions, onCreateSession, selectedSession?.id]);
 
   const archiveAction = useCallback((session: Session): ArchiveActionState => {
-    const action = resolveArchiveAction(capabilities, session.provider);
+    const action = resolveArchiveAction(capabilities, isRuntimeOnlyWork(session) ? undefined : session.provider);
     if (isSessionRunning(session, runningSessionKeys) && action.visible) {
       return { ...action, disabled: true, reason: 'session_lifecycle_active' };
     }

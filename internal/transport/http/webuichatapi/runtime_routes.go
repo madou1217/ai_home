@@ -299,6 +299,7 @@ func (handler *Handler) ServeSessionsCollection(response http.ResponseWriter, re
 	case http.MethodGet:
 		query := request.URL.Query()
 		sessions, err := rt.ListSessions(request.Context(), chatruntime.ListSessionsFilter{
+			SessionID:       strings.TrimSpace(query.Get("sessionId")),
 			Provider:        strings.TrimSpace(query.Get("provider")),
 			ProjectPath:     strings.TrimSpace(query.Get("projectPath")),
 			NativeSessionID: strings.TrimSpace(query.Get("nativeSessionId")),

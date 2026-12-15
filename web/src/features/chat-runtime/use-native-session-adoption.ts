@@ -13,6 +13,7 @@ import {
 } from './runtime-instance-identity';
 import type { ApprovalMode } from './session-surface-policy';
 import { persistSessionApprovalMode } from './use-session-approval-mode';
+import { isRuntimeOnlyWork, workRuntimeKey } from './work-runtime-identity';
 
 interface ProjectRefreshSelection {
   readonly sessionId?: string;
@@ -53,6 +54,19 @@ export function useNativeSessionAdoption(options: NativeSessionAdoptionOptions) 
       projectPath: session.projectPath,
     });
   }, [options.onProjectsRefresh]);
+
+  const onWorkDraftFailed = useCallback((runtimeSessionId: string, accountRef: string, title?: string) => {
+    const current = options.session;
+    if (!current.draft || !current.projectPath || !runtimeSessionId || !accountRef) return;
+    const session = {
+      ...current, id: workRuntimeKey(runtimeSessionId), runtimeSessionId, accountRef,
+      title: title || current.title, draft: false, updatedAt: Date.now(),
+    };
+    // Retain this controller and its failedTurn. Never open a second draft.
+    expectNativeSession(session.id);
+    persistSessionApprovalMode(session, options.approvalMode);
+    options.onSessionChange(session);
+  }, [expectNativeSession, options.session, options.approvalMode, options.onSessionChange]);
 
   const onNativeSessionBound = useCallback((nativeSessionId: string): void => {
     const session = adoptDraftNativeSession({
@@ -98,7 +112,9 @@ export function useNativeSessionAdoption(options: NativeSessionAdoptionOptions) 
       options.projectPath,
     );
     if (!adoption) return;
-    if (options.session.draft || !options.session.projectPath) expectNativeSession(adoption.nativeSessionId);
+    if (options.session.draft || !options.session.projectPath || isRuntimeOnlyWork(options.session)) {
+      expectNativeSession(adoption.nativeSessionId);
+    }
     if (!adoption.session) return;
     options.onSessionChange(adoption.session);
     refresh(adoption.session);
@@ -112,6 +128,7 @@ export function useNativeSessionAdoption(options: NativeSessionAdoptionOptions) 
 
   return {
     runtimeInstanceKey: runtimeIdentityRef.current.key,
+    onWorkDraftFailed,
     onNativeSessionBound,
     onFreshNativeSessionBound,
     onSessionResolved,

@@ -22,7 +22,8 @@ type codexTurnRegistration struct {
 	binding CodexTurnBinding
 	legacy  bool // only legacy registrations may be released by thread name
 	active  atomic.Bool
-	cmd     *exec.Cmd // guarded by client.mu; survives successful recovery of the same binding.
+	owners  atomic.Pointer[stageToolOwners] // one committed tool prefix, never shared across bindings
+	cmd     *exec.Cmd                       // guarded by client.mu; survives successful recovery of the same binding.
 }
 
 type codexQueuedNotification struct {

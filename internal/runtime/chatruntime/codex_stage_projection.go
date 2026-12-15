@@ -81,6 +81,7 @@ func (p *PublishingStore) appendStageProjection(ctx context.Context, sid string,
 		phase = "begin"
 		write, cancel := context.WithTimeout(ctx, sqliteBusyTimeoutMS*time.Millisecond+time.Second)
 		defer cancel()
+		var next *stageToolOwners
 		err := db.withTxLocked(write, func(tx *sql.Tx) error {
 			phase = "identity"
 			current, err := p.store.Sessions.requireTx(write, tx, sid)
@@ -90,13 +91,31 @@ func (p *PublishingStore) appendStageProjection(ctx context.Context, sid string,
 			if !w.registration.active.Load() || !w.matches(current, draft) {
 				return stageControlMismatch()
 			}
-			phase = "append"
-			ev, err = p.store.Events.appendInTx(write, tx, sid, draft, true, nil)
-			if err == nil {
-				phase = "commit"
+			phase = "ownership"
+			owners, err := w.takeToolOwners(write, tx, db, current, draft)
+			if err != nil {
+				return err
 			}
-			return err
+			var guard *ToolHistoryIntegrityGuard
+			if owners != nil {
+				guard = owners.guard
+			}
+			phase = "append"
+			ev, err = p.store.Events.appendInTx(write, tx, sid, draft, true, guard)
+			if err != nil {
+				return err
+			}
+			phase = "ownership"
+			next, err = owners.afterAppend(write, tx, ev)
+			if err != nil {
+				return err
+			}
+			phase = "commit"
+			return nil
 		})
+		if err == nil && next != nil && w.registration.active.Load() {
+			w.registration.owners.Store(next)
+		}
 		// database/sql can finish rollback on deadline before Commit is called.
 		if errors.Is(err, sql.ErrTxDone) && write.Err() != nil {
 			return write.Err()
@@ -104,6 +123,7 @@ func (p *PublishingStore) appendStageProjection(ctx context.Context, sid string,
 		return err
 	}()
 	if err != nil {
+		w.registration.owners.Store(nil)
 		return stageProjectionError(err, phase, time.Since(start))
 	}
 	p.deliver(sid, []EventEnvelope{ev})

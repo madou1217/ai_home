@@ -1978,7 +1978,7 @@ export const sessionsAPI = {
     const params = new URLSearchParams({ projectPath });
     const { project } = await readControlOperation<{ project: AggregatedProject }>(
       `/v0/webui/projects/sessions?${params}`, 'project_sessions',
-      resolveActiveTransportTarget(), 15000, checkWebUiAuthFailure
+      resolveActiveTransportTarget(), 30000, checkWebUiAuthFailure
     );
     if (project?.path !== projectPath.trim().replace(/\/+$/, '') || !Array.isArray(project.sessions)) {
       throw new Error('项目会话与请求目录不匹配，请刷新后重试');

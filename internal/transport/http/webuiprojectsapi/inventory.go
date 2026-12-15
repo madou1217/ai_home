@@ -3,13 +3,13 @@ package webuiprojectsapi
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"net/http"
+	"os"
 	"slices"
 	"time"
 
-	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/transport/http/readview"
-	"github.com/madou1217/ai_home/internal/webuiremoteworkspace"
 )
 
 // Store only the display result and the revision of its visibility inputs.
@@ -17,26 +17,6 @@ import (
 type projectSnapshot struct {
 	revision [sha256.Size]byte
 	data     response
-}
-
-// Read the visibility and SSH binding together. Matching just the display host
-// would miss changes to the port, jump host or account under the same ID.
-func (handler *Handler) projectPolicy(ctx context.Context, path string) (map[string]string, [sha256.Size]byte, error) {
-	db, err := appstate.DatabasePath(handler.aiHomeDir)
-	if err != nil {
-		return nil, [sha256.Size]byte{}, err
-	}
-	keys := []string{webuiProjectsKey}
-	if _, remote := webuiremoteworkspace.ParseShadowProject(handler.aiHomeDir, path); path == "" || remote {
-		keys = append(keys, "ssh_workspaces", "ssh_connections")
-	}
-	values, err := appstate.ReadKVBatch(ctx, db, keys)
-	if err != nil {
-		return nil, [sha256.Size]byte{}, err
-	}
-	// Valid JSON documents cannot contain a literal NUL separator.
-	revision := sha256.Sum256([]byte(values[webuiProjectsKey] + "\x00" + values["ssh_workspaces"] + "\x00" + values["ssh_connections"]))
-	return values, revision, nil
 }
 
 // Keep directory checks (including manual projects on slow volumes) and
@@ -90,24 +70,19 @@ func (handler *Handler) serveInventory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (handler *Handler) scanSnapshot(ctx context.Context, options aggregateOptions) (projectSnapshot, error) {
-	values, revision, err := handler.projectPolicy(ctx, options.projectPath)
+	policy, err := handler.projectPolicy(ctx, options.projectPath)
 	if err != nil {
 		return projectSnapshot{}, err
 	}
-	state, err := decodeProjectState(values[webuiProjectsKey])
-	if err != nil {
-		return projectSnapshot{}, err
-	}
-	workspaces := webuiremoteworkspace.DecodeWorkspaces(handler.aiHomeDir, values["ssh_workspaces"], values["ssh_connections"])
-	projects, truncated := handler.scanProjects(ctx, state, options)
-	projects = applyProjectOverlay(handler.aiHomeDir, projects, state, workspaces, options)
+	projects, truncated := handler.scanProjects(ctx, policy.state, options)
+	projects = applyProjectOverlay(handler.aiHomeDir, projects, policy.state, policy.workspaces, options)
 	for i := range projects {
 		// Do not retain the backing array of thousands of omitted sessions.
 		if cap(projects[i].Sessions) > len(projects[i].Sessions) {
 			projects[i].Sessions = slices.Clone(projects[i].Sessions)
 		}
 	}
-	return projectSnapshot{revision, response{OK: true, Projects: projects, Truncated: truncated}}, nil
+	return projectSnapshot{policy.revision, response{OK: true, Projects: projects, Truncated: truncated}}, nil
 }
 
 // os.Stat (notably on network volumes) and opening SQLite can outlive a
@@ -126,12 +101,25 @@ func (handler *Handler) snapshotCurrent(ctx context.Context, snapshot projectSna
 	done := make(chan check, 1)
 	go func() {
 		defer func() { <-handler.policySlots }()
-		if path != "" && !isExistingDirectory(path) {
-			done <- check{}
-			return
+		if path != "" {
+			info, err := os.Stat(path)
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				done <- check{err: err}
+				return
+			}
+			if err != nil || !info.IsDir() {
+				done <- check{}
+				return
+			}
 		}
-		_, revision, err := handler.projectPolicy(ctx, path)
-		done <- check{revision == snapshot.revision, err}
+		policy, err := handler.projectPolicy(ctx, path)
+		current := policy.revision == snapshot.revision
+		if path != "" && err == nil && !current {
+			// A stale view is not proof of removal. The client must not
+			// interpret a concurrent edit as an unknown project.
+			err = errProjectChanged
+		}
+		done <- check{current, err}
 	}()
 	select {
 	case result := <-done:

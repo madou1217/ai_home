@@ -88,6 +88,10 @@ func (handler *Handler) serveProjectSessions(w http.ResponseWriter, r *http.Requ
 		jobs.Forget(job)
 	}
 	switch {
+	case errors.Is(err, errProjectHidden):
+		writeError(w, http.StatusNotFound, "project_not_found", "未找到项目")
+	case errors.Is(err, errProjectChanged):
+		writeError(w, http.StatusServiceUnavailable, "project_sessions_changed", "项目配置已变化，请刷新后重试")
 	case err != nil || snapshot.data.Truncated || ctx.Err() != nil:
 		writeError(w, http.StatusServiceUnavailable, "project_sessions_unavailable", "项目会话读取不完整")
 	case !current:

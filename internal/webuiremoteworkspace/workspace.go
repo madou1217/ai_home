@@ -133,7 +133,10 @@ func DecodeWorkspaces(aiHomeDir, rawWorkspaces, rawConns string) []WorkspaceReco
 	if json.Unmarshal([]byte(rawWorkspaces), &list) != nil || list == nil {
 		return nil
 	}
-	connByID := parseConnectionsMap(rawConns, rawConns != "")
+	return workspaceRecords(aiHomeDir, list, parseConnectionsMap(rawConns, rawConns != ""))
+}
+
+func workspaceRecords(aiHomeDir string, list []any, connByID map[string]map[string]any) []WorkspaceRecord {
 	records := make([]WorkspaceRecord, 0, len(list))
 	for _, item := range list {
 		object, ok := item.(map[string]any)

@@ -89,6 +89,11 @@ func (service *Service) PlanPublication(ctx context.Context, id string) (SourceP
 }
 
 func (service *Service) PublishSource(ctx context.Context, id string, expectedRevision int, expectedSHA string) (Requirement, error) {
+	return service.PublishSourcePlan(ctx, id, expectedRevision, expectedSHA, nil)
+}
+
+// PublishSourcePlan also checks the workspace-bound operation before touching Git.
+func (service *Service) PublishSourcePlan(ctx context.Context, id string, expectedRevision int, expectedSHA string, expectedOperationID *string) (Requirement, error) {
 	unlock := service.lockExecution(id)
 	defer unlock()
 	item, err := service.store.GetRequirement(ctx, id)
@@ -98,6 +103,9 @@ func (service *Service) PublishSource(ctx context.Context, id string, expectedRe
 	plan, err := service.publicationPlan(ctx, item)
 	if err != nil {
 		return Requirement{}, err
+	}
+	if expectedOperationID != nil && *expectedOperationID != plan.OperationID {
+		return Requirement{}, fmt.Errorf("%w: 源码交付计划已变化，请重新核对原工作区与分支", ErrConflict)
 	}
 	if expectedRevision != plan.Revision || expectedSHA != plan.CandidateSHA {
 		return Requirement{}, fmt.Errorf("%w: 请以当前审核修订和完整快照 SHA 确认发布", ErrConflict)
@@ -144,10 +152,11 @@ func (service *Service) PublishSource(ctx context.Context, id string, expectedRe
 		}
 		return Requirement{}, fmt.Errorf("%w: 已存在不同发布回执", ErrConflict)
 	}
-	current.Publication, current.UpdatedAt = &receipt, service.Now()
+	version := current.UpdatedAt
+	current.Publication, current.UpdatedAt = &receipt, max(service.Now(), version+1)
 	event := Event{ID: "evt_pub_" + receipt.OperationID, RequirementID: id, Kind: "source.published", Message: "已创建源码版本分支 " + receipt.SourceRef + "，提交 " + receipt.SourceCommit,
 		At: receipt.PublishedAt, StepIndex: -1, Revision: receipt.Revision, Actor: "user", Progress: current.Progress}
-	if err := service.store.SaveRequirementWithEvent(persist, current, event); err != nil {
+	if err := service.store.SaveRequirementEdit(persist, current, version, event); err != nil {
 		saved, again := service.store.GetRequirement(persist, id)
 		if again == nil && saved.Publication != nil && *saved.Publication == receipt {
 			return saved, nil

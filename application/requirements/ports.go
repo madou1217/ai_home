@@ -8,8 +8,8 @@ type Store interface {
 	GetRequirement(ctx context.Context, id string) (Requirement, error)
 	SaveRequirement(ctx context.Context, requirement Requirement) error
 	SaveRequirementWithEvent(ctx context.Context, requirement Requirement, event Event) error
-	// SaveRequirementEdit compares the version and commits the card and event together. Never inserts a missing card.
-	SaveRequirementEdit(ctx context.Context, requirement Requirement, expectedUpdatedAt int64, event Event) error
+	// SaveRequirementEdit compares the version and commits the card and ordered events together. Never inserts a missing card.
+	SaveRequirementEdit(ctx context.Context, requirement Requirement, expectedUpdatedAt int64, event Event, additional ...Event) error
 	// AttachWorkSession 把执行会话身份和实际分配写回卡片；不改写已被事件推进的状态。
 	AttachWorkSession(ctx context.Context, id, sessionID string, assignment WorkAssignment, at int64) (Requirement, error)
 	DeleteRequirement(ctx context.Context, id string, expectedUpdatedAt int64) error

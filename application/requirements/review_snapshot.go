@@ -19,6 +19,12 @@ type WorkspaceVerifier interface {
 // PrepareReviewSnapshot captures a candidate before a reviewer supplies a verdict.
 // It never approves a candidate or advances the requirement to done.
 func (service *Service) PrepareReviewSnapshot(ctx context.Context, id string, expectedRevision int, message string) (Requirement, error) {
+	return service.PrepareReviewSnapshotAt(ctx, id, expectedRevision, message, nil)
+}
+
+// PrepareReviewSnapshotAt guards a manual preparation even if another viewer
+// prepared a different snapshot within the same execution revision.
+func (service *Service) PrepareReviewSnapshotAt(ctx context.Context, id string, expectedRevision int, message string, expectedUpdatedAt *int64) (Requirement, error) {
 	unlock := service.lockExecution(id)
 	defer unlock()
 	message = strings.TrimSpace(message)
@@ -27,6 +33,9 @@ func (service *Service) PrepareReviewSnapshot(ctx context.Context, id string, ex
 	}
 	service.submitMu.Lock()
 	item, err := service.store.GetRequirement(ctx, id)
+	if err == nil && expectedUpdatedAt != nil && *expectedUpdatedAt != item.UpdatedAt {
+		err = ErrEditConflict
+	}
 	if err == nil {
 		err = service.requireReviewable(ctx, item, expectedRevision)
 	}
@@ -42,8 +51,11 @@ func (service *Service) PrepareReviewSnapshot(ctx context.Context, id string, ex
 		syncStageProjection(&item, item.activeRun())
 		return item, nil
 	}
-	if err == nil && item.Workflow != nil && (item.ReviewedAt != 0 || item.ReviewedCommitSHA != "") {
-		err = fmt.Errorf("%w: 已记录验收但缺少原审核候选，不能重新准备", ErrConflict)
+	if err == nil && (item.ReviewedAt != 0 || item.ReviewedCommitSHA != "" || item.ReviewSummary != "" || item.ReviewedRevision != 0) {
+		err = fmt.Errorf("%w: 已记录验收，不能替换原审核候选", ErrConflict)
+	}
+	if err == nil && item.ReviewSnapshot != nil && expectedUpdatedAt == nil {
+		err = ErrEditConflict
 	}
 	baseline := workspaceStartCheck{path: item.WorkspacePath, checkBaseline: item.Workflow != nil}
 	if err == nil {
@@ -107,7 +119,7 @@ func (service *Service) PrepareReviewSnapshot(ctx context.Context, id string, ex
 	event := Event{ID: service.newID("evt"), RequirementID: id, Kind: "review.snapshot",
 		Message: fmt.Sprintf("待审快照已固定：%s\n相对基线共 %d 个文件，请检查这一版本后给出 Review 结论", candidate.CommitSHA, candidate.TotalFiles),
 		At:      current.UpdatedAt, StepIndex: -1, Revision: current.ExecutionRevision, Actor: "reviewer", Progress: current.Progress}
-	if err := service.store.SaveRequirementWithEvent(persistCtx, current, event); err != nil {
+	if err := service.store.SaveRequirementEdit(persistCtx, current, item.UpdatedAt, event); err != nil {
 		return Requirement{}, err
 	}
 	service.Notify()

@@ -28,11 +28,11 @@ func (store *Store) SaveRequirementWithEvents(ctx context.Context, requirement r
 }
 
 // SaveRequirementEdit uses the same transaction as stage writes but requires an existing version.
-func (store *Store) SaveRequirementEdit(ctx context.Context, requirement requirements.Requirement, expectedUpdatedAt int64, event requirements.Event) error {
+func (store *Store) SaveRequirementEdit(ctx context.Context, requirement requirements.Requirement, expectedUpdatedAt int64, event requirements.Event, additional ...requirements.Event) error {
 	if expectedUpdatedAt <= 0 || requirement.UpdatedAt <= expectedUpdatedAt {
 		return requirements.ErrEditConflict
 	}
-	return store.saveWithEvents(ctx, requirement, []requirements.Event{event}, &expectedUpdatedAt)
+	return store.saveWithEvents(ctx, requirement, append([]requirements.Event{event}, additional...), &expectedUpdatedAt)
 }
 
 func (store *Store) saveWithEvents(ctx context.Context, requirement requirements.Requirement, events []requirements.Event, expected *int64) error {

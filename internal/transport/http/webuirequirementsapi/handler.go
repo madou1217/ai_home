@@ -281,22 +281,11 @@ func (handler *Handler) handleSubmit(response http.ResponseWriter, request *http
 		methodNotAllowed(response, "POST")
 		return
 	}
-	var input struct {
-		Message             string `json:"message"`
-		ReviewSummary       string `json:"reviewSummary"`
-		ExpectedSnapshotSHA string `json:"expectedSnapshotSha"`
-		ExpectedRevision    int    `json:"expectedRevision"`
-	}
-	if request.ContentLength != 0 {
-		if !decodeJSON(response, request, handler.MaxBody, &input) {
-			return
-		}
-	}
-	if _, err := handler.Service.RecordReview(request.Context(), id, input.ReviewSummary, input.ExpectedRevision, input.Message, input.ExpectedSnapshotSHA); err != nil {
-		writeServiceError(response, err)
+	var input requirements.ReviewSubmission
+	if !decodeJSON(response, request, handler.MaxBody, &input) {
 		return
 	}
-	submitted, err := handler.Service.Submit(request.Context(), id, input.Message)
+	submitted, err := handler.Service.SubmitReview(request.Context(), id, input)
 	if err != nil {
 		writeServiceError(response, err)
 		return
@@ -494,6 +483,7 @@ func (handler *Handler) readSnapshot(ctx context.Context) (map[string]any, error
 		"supportsPublishedDependencies": true,
 		"supportsVersionedEdits":        true,
 		"supportsVersionedDispatch":     true,
+		"supportsAtomicReview":          true,
 
 		"requirements": snapshot.Requirements,
 		"settings":     snapshot.Settings,

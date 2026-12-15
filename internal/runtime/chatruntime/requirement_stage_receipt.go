@@ -135,6 +135,11 @@ func (receipt *StageReceipt) readItems(ctx context.Context, db queryRunner, cmd 
 			return stageControlMismatch()
 		}
 		item := TimelineItem{ID: id.String, TurnID: turn.String, Kind: kind.String, Status: status.String}
+		// Only requested for a sealed historical projection failure. A start,
+		// update or uncertain completion is present, not an entirely lost item.
+		if ids := receipt.tools.Original.ShellIDs; ids != nil && item.Kind == "shell" {
+			ids[item.ID] = struct{}{}
+		}
 		_, exec := timelineExecutionKinds[item.Kind]
 		if exec {
 			if prior := pending[item.ID]; prior != "" && prior != item.Kind {

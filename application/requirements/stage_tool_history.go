@@ -20,6 +20,16 @@ type HistoricalToolEvidence struct {
 	// Only a read-time comparison when the frozen observation has no model.
 	// It must not change the observation, controls or release evidence.
 	ModelCheck string `json:"modelCheck,omitempty"`
+	// Absent when a comparison was not possible, never assume zero gaps.
+	ShellComparison *HistoricalShellComparison `json:"shellComparison,omitempty"`
+}
+
+// Only native command completion records missing entirely from the original
+// timeline. This is not an exit-status count or evidence that a retry is safe.
+type HistoricalShellComparison struct {
+	NativeCompleted      int `json:"nativeCompleted"`
+	Missing              int `json:"missing"`
+	MissingAfterTerminal int `json:"missingAfterTerminal"`
 }
 
 type historicalToolReader interface {

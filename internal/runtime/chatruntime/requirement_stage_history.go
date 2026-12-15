@@ -21,6 +21,7 @@ type HistoricalStageSource struct {
 	Home, Path, NativeTurn, Model, Effort string
 	Terminal                              string
 	EndedAt                               int64
+	ShellIDs                              map[string]struct{} `json:"-"`
 }
 
 // HistoricalStageTools has no control semantics. The session may have since
@@ -74,10 +75,26 @@ func (r *EventRepository) HistoricalStageTools(ctx context.Context, s *Session, 
 		receipt.EventEnvelope = end
 		// The verified anchor above is local to this historical submission.
 		receipt.tools.TerminalUnknown = terminalOutcomeUnknown(end.Type, end.Payload, s.Provider == "codex")
+		// Context overflow can replace the native thread without changing
+		// the canonical turn/run. Never compare a whole run to a suffix.
+		if receipt.tools.TerminalUnknown && end.Type == "turn.failed" && singleStageAnchor(ctx, tx, cmd, end) {
+			receipt.tools.Original.ShellIDs = make(map[string]struct{})
+		}
 		return receipt.readItems(ctx, tx, cmd)
 	})
 	if err != nil {
 		return StageToolSummary{}, err
 	}
 	return receipt.tools, nil
+}
+
+// Fail closed just for the optional native comparison. Initial binding
+// updates before turn/start have no canonical turn anchor for this submit.
+func singleStageAnchor(ctx context.Context, tx *sql.Tx, cmd *Command, end EventEnvelope) bool {
+	var count int
+	err := tx.QueryRowContext(ctx, `SELECT count(*) FROM chat_runtime_events
+		WHERE session_id=? AND seq>? AND seq<? AND type IN ('session.runtime.bound','session.runtime.rebound')
+		AND json_extract(payload_json, '$.runtimeBinding.stageCanonicalTurnId')=?`,
+		end.SessionID, cmd.AcceptedSeq, end.Seq, end.TurnID).Scan(&count)
+	return err == nil && count == 1
 }

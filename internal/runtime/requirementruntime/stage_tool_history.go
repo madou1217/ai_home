@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/madou1217/ai_home/application/requirements"
+	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
 )
 
 // The application verifies succession at this historical position. Do not
@@ -33,6 +34,43 @@ func (d *WorkDispatcher) ReadHistoricalTools(ctx context.Context, item requireme
 	result := requirements.HistoricalToolEvidence{UnknownCount: tools.UnknownCount, FirstUnknownSeq: tools.FirstUnknownSeq, Pending: tools.Pending, TerminalUnknown: tools.TerminalUnknown}
 	if r.Observed != nil && r.Observed.Model == "" {
 		result.ModelCheck = d.historicalModelCheck(ctx, item.WorkspacePath, r, tools.Original)
+	} else if tools.TerminalUnknown && r.Status == "failed" {
+		result.ShellComparison = d.historicalShellComparison(ctx, item.WorkspacePath, r, tools.Original)
 	}
 	return result, nil
+}
+
+// A projection can end before the provider. Compare only after releasing the
+// database snapshot, and never route a late native result back to the worker.
+func (d *WorkDispatcher) historicalShellComparison(ctx context.Context, workspace string, r requirements.StageRun, src chatruntime.HistoricalStageSource) *requirements.HistoricalShellComparison {
+	if src.ShellIDs == nil || r.Observed == nil || src.Model != r.Observed.Model || src.Model != r.Requested.Model || src.Effort != r.Requested.ReasoningEffort ||
+		src.EndedAt < r.CreatedAt || r.UpdatedAt < src.EndedAt {
+		return nil
+	}
+	file, target := d.historicalSource(workspace, r, src)
+	if file == nil {
+		return nil
+	}
+	defer file.Close()
+	// The original stage record must also postdate the native close. Its
+	// timestamp alone cannot identify a submission or establish completion.
+	target.NotAfter = r.UpdatedAt
+	commands := target.CompletedCommands(ctx, file, src.Model, src.Effort)
+	if len(commands) == 0 {
+		return nil
+	}
+	comparison := &requirements.HistoricalShellComparison{NativeCompleted: len(commands)}
+	for id, at := range commands {
+		if _, found := src.ShellIDs[id]; !found {
+			comparison.Missing++
+			if at > src.EndedAt {
+				comparison.MissingAfterTerminal++
+			}
+		}
+	}
+	// A partial native history must not hide known timeline entries.
+	if comparison.NativeCompleted-comparison.Missing != len(src.ShellIDs) {
+		return nil
+	}
+	return comparison
 }

@@ -466,18 +466,17 @@ func readCodexThreadRecord(
 		return rawSession{}, "", false
 	}
 
-	// Node：normalize(thread_name || title || first_user_message) || 文件头标题。
-	rawTitle := ""
-	if entry, exists := threadNames[row.ID]; exists {
-		rawTitle = entry.Title
+	// Codex 会把首条消息全文同时写进 title 和 first_user_message。只有这种
+	// 自动标题沿用 rollout 的预览长度；索引命名、独立标题保持完整。
+	var title string
+	switch named := threadNames[row.ID].Title; {
+	case named != "":
+		title = normalizeCodexSessionTitle(named)
+	case row.Title != "" && row.Title != row.FirstUserMessage:
+		title = normalizeCodexSessionTitle(row.Title)
+	default:
+		title = codexMessageTitle(row.FirstUserMessage)
 	}
-	if rawTitle == "" {
-		rawTitle = row.Title
-	}
-	if rawTitle == "" {
-		rawTitle = row.FirstUserMessage
-	}
-	title := normalizeCodexSessionTitle(rawTitle)
 	if title == "" {
 		if rolloutPath := resolveCodexRolloutPath(codexDir, row.ID, row.RolloutPath); rolloutPath != "" {
 			title = cachedCodexFallbackTitle(rolloutPath)
@@ -564,7 +563,7 @@ func readCodexFallbackTitle(sessionFilePath string) string {
 			continue
 		}
 		// Node 同一路径会把标题截到 50 个字符（normalizeCodexSessionTitle(nextTitle, 50)）。
-		if title := truncateCodexTitle(normalizeCodexSessionTitle(text), codexTitleMaxRunes); title != "" {
+		if title := codexMessageTitle(text); title != "" {
 			return title
 		}
 	}
@@ -793,19 +792,17 @@ func readFileFirstLine(filePath string, limit int64) (string, error) {
 	return builder.String(), nil
 }
 
-// truncateCodexTitle 等价于 JS 的 String.prototype.slice(0, limit)。
-//
-// 按 rune 切分，非 BMP 字符（emoji）不会被从中间截断；Node 用 UTF-16 码元切，
-// 只有这类字符的结果可能相差半个码元。
-func truncateCodexTitle(title string, limit int) string {
-	if limit <= 0 {
-		return title
+// 按字符截取首条消息，不在项目快照中持有整段原文。
+func codexMessageTitle(content string) string {
+	title := normalizeCodexSessionTitle(content)
+	remaining := codexTitleMaxRunes
+	for i := range title {
+		if remaining == 0 {
+			return strings.Clone(title[:i])
+		}
+		remaining--
 	}
-	runes := []rune(title)
-	if len(runes) <= limit {
-		return title
-	}
-	return string(runes[:limit])
+	return title
 }
 
 // fileModifiedMillis 返回文件 mtime（毫秒）；读不到时为 0。

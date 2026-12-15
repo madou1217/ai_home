@@ -2,9 +2,14 @@ package requirements
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 )
+
+// A missing card is a dependency problem. Storage or decoding failures must
+// stop the operation, not look like a scheduler skip or an invalid edit.
+var errDependencyRead = fmt.Errorf("%w: 无法读取前置需求，请核对本机服务", ErrUnavailable)
 
 // DependencyBlockers returns concrete reasons why a requirement cannot start.
 // Only reviewed/submitted dependencies satisfy the gate.
@@ -12,9 +17,12 @@ func (service *Service) DependencyBlockers(ctx context.Context, item Requirement
 	var blockers []string
 	for _, id := range item.DependsOn {
 		dependency, err := service.store.GetRequirement(ctx, id)
-		if err != nil {
+		if errors.Is(err, ErrNotFound) {
 			blockers = append(blockers, id+": 依赖不可用")
 			continue
+		}
+		if err != nil {
+			return nil, errDependencyRead
 		}
 		if (dependency.Status != StatusDone && dependency.Status != StatusArchived) || dependency.CommitSHA == "" || dependency.ReviewedCommitSHA != dependency.CommitSHA || dependency.ReviewedAt == 0 || dependency.ReviewedRevision != dependency.ExecutionRevision {
 			blockers = append(blockers, dependency.Title+"（"+dependency.Status+"，尚未验收提交）")
@@ -37,27 +45,38 @@ func (service *Service) prepareDependencies(ctx context.Context, item *Requireme
 		}
 	}
 	item.DependsOn = normalizeDependencies(item.DependsOn)
-	seen := map[string]bool{item.ID: true}
-	var visit func(string, map[string]bool) error
-	visit = func(id string, stack map[string]bool) error {
-		if stack[id] {
+	// Only reuse a fully checked subtree within this edit under submitMu.
+	// Shared ancestors are common; a node still on the path is a cycle.
+	visiting := map[string]bool{item.ID: true}
+	checked := make(map[string]bool)
+	var visit func(string) error
+	visit = func(id string) error {
+		id = strings.TrimSpace(id)
+		if visiting[id] {
 			return fmt.Errorf("%w: 依赖不能形成循环", ErrInvalid)
 		}
+		if checked[id] {
+			return nil
+		}
 		target, err := service.store.GetRequirement(ctx, id)
-		if err != nil {
+		if errors.Is(err, ErrNotFound) {
 			return fmt.Errorf("%w: 依赖 %s 不存在", ErrInvalid, id)
 		}
-		stack[id] = true
-		defer delete(stack, id)
+		if err != nil {
+			return errDependencyRead
+		}
+		visiting[id] = true
 		for _, parent := range target.DependsOn {
-			if err := visit(parent, stack); err != nil {
+			if err := visit(parent); err != nil {
 				return err
 			}
 		}
+		delete(visiting, id)
+		checked[id] = true
 		return nil
 	}
 	for _, id := range item.DependsOn {
-		if err := visit(id, seen); err != nil {
+		if err := visit(id); err != nil {
 			return err
 		}
 	}

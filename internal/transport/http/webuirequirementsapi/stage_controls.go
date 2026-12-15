@@ -121,6 +121,7 @@ func (h *Handler) stageControl(w http.ResponseWriter, r *http.Request, path, id,
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "requirement": map[string]any{"id": id, "executionRevision": in.ExpectedRevision}, "run": map[string]any{"id": runID, "status": requirements.StageOutcomeUnknown}, "inspection": inspection})
 			return
 		}
+		item, run = requirements.StageControlDisplay(item, run)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "requirement": item, "run": run})
 		return
 	}

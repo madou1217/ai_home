@@ -192,10 +192,7 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 	switch terminal {
 	case "turn.failed":
 		o.State = "failed"
-		o.Reason = "原生阶段执行失败"
-		if snap.FailedTurn != nil && snap.FailedTurn.TurnID == o.TurnID {
-			o.Reason = summaryText(fmt.Sprint(snap.FailedTurn.Error))
-		}
+		o.Reason = terminalFailureSummary(last.EventEnvelope, false)
 	case "turn.interrupted":
 		o.State = "interrupted"
 	case "turn.completed":

@@ -30,6 +30,20 @@ func stageTerminal(ctx context.Context, c *chatruntime.Service, s *chatruntime.S
 	return ev, nil
 }
 
+// Read only the matched terminal, never copy a raw error or its message.
+func terminalFailureSummary(ev chatruntime.EventEnvelope, unconfirmed bool) string {
+	failure, _ := ev.Payload["error"].(map[string]any)
+	code, _ := failure["code"].(string)
+	if unconfirmed && code == "codex_turn_failed" {
+		// A native failure can coexist with an unresolved tool outcome.
+		return "原生轮次报告失败，工具执行结果待核对，勿重试"
+	}
+	if code == "chat_turn_failed" && failure["message"] == "context deadline exceeded" {
+		code = "stage_deadline_exceeded"
+	}
+	return requirements.StageFailureSummary(code)
+}
+
 // Never put native errors, command text or tool output on the public board.
 func unconfirmedStage(s *chatruntime.Session, ev chatruntime.EventEnvelope) (requirements.StageObservation, error) {
 	o := requirements.StageObservation{
@@ -39,14 +53,7 @@ func unconfirmedStage(s *chatruntime.Session, ev chatruntime.EventEnvelope) (req
 	}
 	switch ev.Type {
 	case "turn.failed":
-		o.Reason = "管理端收到失败记录，原生执行结果待核对"
-		failure, _ := ev.Payload["error"].(map[string]any)
-		switch failure["code"] {
-		case "stage_projection_busy":
-			o.Reason = "管理端写入时间线时数据库忙，原生轮次可能仍在运行，请核对原会话，勿重试"
-		case "stage_projection_timeout":
-			o.Reason = "管理端写入时间线超时，原生轮次可能仍在运行，请核对原会话，勿重试"
-		}
+		o.Reason = terminalFailureSummary(ev, true)
 	case "run.lost":
 		o.Reason = "原生轮次失联，执行结果待核对"
 	}

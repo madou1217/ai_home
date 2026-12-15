@@ -23,6 +23,7 @@ func (s *Service) projectBoardActions(ctx context.Context, items []Requirement) 
 		item.WorkspaceBlockedBy, item.ReviewVerdict, item.StageAccountIssue = "", "", ""
 		if run := item.activeRun(); run != nil {
 			syncStageProjection(item, run)
+			item.displayStageFailure(run)
 			if item.Status == StatusPaused && item.ProgressNote == run.BlockedReason {
 				if summary := stepBlockage(item.pausedSteps(run)); summary != "" {
 					item.CurrentAction = summary

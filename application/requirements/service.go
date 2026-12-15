@@ -397,6 +397,7 @@ func (service *Service) UpdateRequirement(ctx context.Context, id string, patch 
 	}
 	service.appendEvent(ctx, next.ID, eventKind, eventMessage)
 	service.Notify()
+	next.displayStageFailure(next.activeRun())
 	return next, nil
 }
 
@@ -635,7 +636,11 @@ func (service *Service) UpdateSettings(ctx context.Context, settings SchedulerSe
 
 // Events 返回需求时间线。
 func (service *Service) Events(ctx context.Context, id string) ([]Event, error) {
-	return service.store.ListEvents(ctx, id, 100)
+	events, err := service.store.ListEvents(ctx, id, 100)
+	for i := range events {
+		events[i].displayFailure()
+	}
+	return events, err
 }
 
 // Subscribe 返回需求变更通知；调用方必须执行 cancel。

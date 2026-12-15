@@ -94,5 +94,9 @@ func (service *Service) EventsPage(ctx context.Context, id string, query EventQu
 	if !ok {
 		return EventPage{}, ErrUnavailable
 	}
-	return store.ListEventPage(ctx, id, query)
+	page, err := store.ListEventPage(ctx, id, query)
+	for i := range page.Events {
+		page.Events[i].displayFailure()
+	}
+	return page, err
 }

@@ -141,7 +141,7 @@ func (s *Service) StageRuns(ctx context.Context, id string) ([]StageRunView, err
 	views := make([]StageRunView, len(item.StageRuns))
 	for i := range item.StageRuns {
 		r := &item.StageRuns[i]
-		views[i] = StageRunView{StageRun: *r, StepBlockage: stepBlockage(item.pausedSteps(r))}
+		views[i] = StageRunView{StageRun: r.displayFailure(), StepBlockage: stepBlockage(item.pausedSteps(r))}
 	}
 	return views, nil
 }

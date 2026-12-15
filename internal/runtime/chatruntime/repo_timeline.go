@@ -1,9 +1,11 @@
 package chatruntime
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -12,12 +14,19 @@ func (r *EventRepository) ReadTimelinePage(ctx context.Context, sessionID, befor
 	if limit <= 0 {
 		limit = InitialTimelineItemLimit
 	}
-	return r.readTimelinePage(ctx, sessionID, before, min(limit, 100))
+	var events []EventEnvelope
+	var more bool
+	err := r.db.withReadTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		events, more, err = readTimelinePageTx(ctx, tx, sessionID, before, min(limit, 100))
+		return err
+	})
+	return events, more, err
 }
 
-func (r *EventRepository) readTimelinePage(ctx context.Context, sessionID, before string, limit int) ([]EventEnvelope, bool, error) {
+func readTimelinePageTx(ctx context.Context, tx *sql.Tx, sessionID, before string, limit int) ([]EventEnvelope, bool, error) {
 	events := []EventEnvelope{}
-	more, err := r.scanTimelinePages(ctx, sessionID, before, limit, 1, func(page []EventEnvelope) bool {
+	more, err := scanTimelinePagesTx(ctx, tx, sessionID, before, limit, 1, func(page []EventEnvelope) bool {
 		events = page
 		return false
 	})
@@ -32,34 +41,24 @@ type timelineKey struct {
 // Group only the item keys once per request. Fetch payloads one page at a time:
 // even a single unused page can contain megabytes of tool output. The read-only
 // transaction keeps firstSeq and the replay in the same SQLite snapshot.
-func (r *EventRepository) scanTimelinePages(ctx context.Context, sessionID, before string, size, pages int, next func([]EventEnvelope) bool) (bool, error) {
-	var more bool
-	err := r.db.withRead(ctx, func(db *sql.DB) error {
-		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+func scanTimelinePagesTx(ctx context.Context, tx *sql.Tx, sessionID, before string, size, pages int, next func([]EventEnvelope) bool) (bool, error) {
+	keys, err := timelineKeys(ctx, tx, sessionID, strings.TrimSpace(before), size*pages+1)
+	if err != nil {
+		return false, err
+	}
+	for len(keys) > 0 && pages > 0 {
+		n := min(size, len(keys))
+		events, err := timelineEvents(ctx, tx, sessionID, keys[:n])
 		if err != nil {
-			return err
+			return false, err
 		}
-		defer tx.Rollback()
-		keys, err := timelineKeys(ctx, tx, sessionID, strings.TrimSpace(before), size*pages+1)
-		if err != nil {
-			return err
+		keys = keys[n:]
+		if !next(events) {
+			break
 		}
-		for len(keys) > 0 && pages > 0 {
-			n := min(size, len(keys))
-			events, err := timelineEvents(ctx, tx, sessionID, keys[:n])
-			if err != nil {
-				return err
-			}
-			keys = keys[n:]
-			more = len(keys) > 0
-			if !next(events) {
-				break
-			}
-			pages--
-		}
-		return tx.Commit()
-	})
-	return more, err
+		pages--
+	}
+	return len(keys) > 0, nil
 }
 
 func timelineKeys(ctx context.Context, tx *sql.Tx, sessionID, before string, limit int) ([]timelineKey, error) {
@@ -110,11 +109,19 @@ func timelineEvents(ctx context.Context, tx *sql.Tx, sessionID string, keys []ti
 		SELECT event_id, session_id, seq, schema, type, at, turn_id, run_id, item_id, source_json, payload_json
 		FROM chat_runtime_events
 		WHERE session_id = ? AND seq >= ? AND item_id IN (?`+strings.Repeat(",?", len(keys)-1)+`)
-		  AND type LIKE 'timeline.item.%' ORDER BY seq
+		  AND type LIKE 'timeline.item.%'
 	`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	return scanEventRows(rows)
+	// ORDER BY seq here makes SQLite walk the entire replay tail on older
+	// pages. Seek by item instead, then restore event order on the selected
+	// rows only. (session_id, seq) is unique, including late deltas.
+	events, err := scanEventRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(events, func(a, b EventEnvelope) int { return cmp.Compare(a.Seq, b.Seq) })
+	return events, nil
 }

@@ -137,6 +137,12 @@ const chatRuntimeSchemaSQL = `
     ON chat_runtime_interactions(session_id, state);
   CREATE INDEX IF NOT EXISTS idx_chat_runtime_events_replay
     ON chat_runtime_events(session_id, seq);
+  -- Find the first seq per item and page through IDs without reading historical tool output.
+  CREATE INDEX IF NOT EXISTS idx_chat_runtime_timeline_items
+    ON chat_runtime_events(session_id, item_id, seq, type) WHERE item_id IS NOT NULL;
+  -- Imported sessions may have thousands of items but no measured turn at all.
+  CREATE INDEX IF NOT EXISTS idx_chat_runtime_turn_boundaries
+    ON chat_runtime_events(session_id, seq) WHERE type IN ` + turnBoundaryTypesSQL + `;
   CREATE INDEX IF NOT EXISTS idx_chat_runtime_attachments_session
     ON chat_runtime_attachments(session_id, created_at);
   CREATE TABLE IF NOT EXISTS chat_runtime_migrations (

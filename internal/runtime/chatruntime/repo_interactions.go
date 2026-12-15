@@ -347,20 +347,25 @@ func (r *InteractionRepository) Get(ctx context.Context, interactionID string) (
 func (r *InteractionRepository) ListActive(ctx context.Context, sessionID string) ([]Interaction, error) {
 	var out []Interaction
 	err := r.db.withRead(ctx, func(db *sql.DB) error {
-		rows, err := db.QueryContext(ctx, `
-			SELECT interaction_id, session_id, item_id, kind, revision, payload_json, state, resolution_json, created_at, updated_at
-			FROM chat_runtime_interactions
-			WHERE session_id = ? AND state IN ('pending', 'resolving')
-			ORDER BY created_at, interaction_id
-		`, sessionID)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		out, err = scanInteractionRows(rows)
+		var err error
+		out, err = listActiveInteractions(ctx, db, sessionID)
 		return err
 	})
 	return out, err
+}
+
+func listActiveInteractions(ctx context.Context, q queryRunner, sessionID string) ([]Interaction, error) {
+	rows, err := q.QueryContext(ctx, `
+		SELECT interaction_id, session_id, item_id, kind, revision, payload_json, state, resolution_json, created_at, updated_at
+		FROM chat_runtime_interactions
+		WHERE session_id = ? AND state IN ('pending', 'resolving')
+		ORDER BY created_at, interaction_id
+	`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanInteractionRows(rows)
 }
 
 func (r *InteractionRepository) appendResolutionEventsTx(ctx context.Context, tx *sql.Tx, interaction *Interaction) error {

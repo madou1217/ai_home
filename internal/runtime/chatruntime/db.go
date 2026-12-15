@@ -24,7 +24,7 @@ const (
 	sqliteBusyTimeoutMS       = 5000
 	legacyAgyMessageMigration = "agy_message_item_id_v1"
 	legacyAgyNativeMigration  = "agy_message_native_item_id_v1"
-	schemaReadyMigration      = "chat_runtime_schema_ready_v3"
+	schemaReadyMigration      = "chat_runtime_schema_ready_v4"
 )
 
 var (
@@ -203,6 +203,22 @@ func (d *Database) withRead(ctx context.Context, fn func(db *sql.DB) error) erro
 		return NewError("chat_database_session_reserved", 409, nil)
 	}
 	return fn(d.sqlDB)
+}
+
+// withReadTx holds the single-connection guard once. All component queries
+// must use tx, never re-enter a repository method which acquires d.mu.
+func (d *Database) withReadTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	return d.withRead(ctx, func(db *sql.DB) error {
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if err := fn(tx); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
 }
 
 func (d *Database) isSchemaReady(ctx context.Context) bool {

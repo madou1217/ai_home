@@ -548,9 +548,6 @@ func (s *Service) DeleteSession(ctx context.Context, sessionID string) (map[stri
 
 // GetSnapshot 读取会话最新快照（actor 在内存时以动态路由能力覆盖）。
 func (s *Service) GetSnapshot(ctx context.Context, sessionID string) (*Snapshot, error) {
-	if _, err := s.publisher.RequireSession(ctx, sessionID); err != nil {
-		return nil, err
-	}
 	snap, err := s.publisher.GetSnapshot(ctx, sessionID)
 	if err != nil {
 		return nil, err
@@ -563,9 +560,6 @@ func (s *Service) GetSnapshot(ctx context.Context, sessionID string) (*Snapshot,
 
 // ReadTimeline 分页读取会话时间线条目。
 func (s *Service) ReadTimeline(ctx context.Context, sessionID, before string, limit int) (*TimelinePage, error) {
-	if _, err := s.publisher.RequireSession(ctx, sessionID); err != nil {
-		return nil, err
-	}
 	return s.publisher.ReadTimeline(ctx, sessionID, before, limit)
 }
 

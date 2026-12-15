@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import { collectOutline, type MarkdownHeading } from './markdown-outline';
 import { remarkCallouts } from './markdown-callouts';
+import { isTextTreeParagraph } from './markdown-text-tree';
 import type { Element as HastElement, ElementContent } from 'hast';
 import MermaidBlock from '@/components/chat/MermaidBlock';
 import CodeBlock from '@/components/chat/CodeBlock';
@@ -231,6 +232,11 @@ function isTaskNode(node?: ElementContent) {
 }
 
 const components: Components = {
+  p({ node, children, ...rest }) {
+    const tree = node ? isTextTreeParagraph(node.children.map(cellText).join('')) : false;
+    const className = tree ? [rest.className, styles.textTree].filter(Boolean).join(' ') : rest.className;
+    return <p {...rest} className={className}>{children}</p>;
+  },
   table({ node, children, ...rest }) {
     const rows = node?.children.flatMap(section => section.type === 'element' ? section.children.filter(
       (row): row is HastElement => row.type === 'element' && row.tagName === 'tr'

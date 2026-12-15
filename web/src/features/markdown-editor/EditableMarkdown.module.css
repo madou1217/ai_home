@@ -89,6 +89,17 @@
   font: .89em/1.5 var(--md-font-mono, ui-monospace, monospace);
 }
 .document .text { cursor: text; white-space: pre-wrap; border-radius: 2px; }
+/* 制表符画出的层级树：不改原文，预览按等宽预格式化保留换行和缩进。 */
+.document.document .textTree {
+  overflow-x: auto;
+  overflow-wrap: normal;
+  font-family: var(--md-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: .92em;
+  line-height: 1.7;
+  white-space: pre;
+  tab-size: 4;
+}
+.document .textTree .text { white-space: pre; }
 .document[contenteditable]:focus { outline: none; }
 .text:empty { display: inline-block; min-width: .8em; min-height: 1em; vertical-align: text-bottom; }
 .text:empty[data-placeholder] { min-width: min(100%, 13em); }

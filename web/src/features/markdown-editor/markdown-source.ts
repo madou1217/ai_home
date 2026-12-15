@@ -1,4 +1,5 @@
 import type { ExtraProps } from 'react-markdown';
+import { isTextTreeParagraph } from './markdown-text-tree';
 
 type Element = NonNullable<ExtraProps['node']>;
 // rehype 在 allowDangerousHtml 下会保留 raw 节点；hast 的 ElementContent 类型不含它。
@@ -50,7 +51,7 @@ function editableLine(start: number, raw: string, displayed: string): Child[] {
   return children;
 }
 
-function textFields(node: Extract<Child, { type: 'text' }>, source: string, window: LineWindow | undefined): Child[] {
+function textFields(node: Extract<Child, { type: 'text' }>, source: string, window: LineWindow | undefined, preserveIndent = false): Child[] {
   const pos = node.position;
   if (pos?.start.offset === undefined || pos.end.offset === undefined) return [node];
   const raw = source.slice(pos.start.offset, pos.end.offset);
@@ -69,7 +70,14 @@ function textFields(node: Extract<Child, { type: 'text' }>, source: string, wind
     const value = visible[i];
     const prefix = i && lineText.endsWith(value) ? lineText.length - value.length : 0;
     if (output.length) output.push({ type: 'text', value: '\n' });
-    output.push(...editableLine(lineStart + prefix, lineText.slice(prefix), value));
+    // 层级树依赖续行缩进对齐；CommonMark 会剥掉行首空格，这里按源码原文保留。
+    if (preserveIndent) {
+      const quote = /^[ \t]*(?:>[ \t]?)+/.exec(lineText)?.[0].length || 0;
+      const text = lineText.slice(quote);
+      output.push(...editableLine(lineStart + quote, text, text));
+    } else {
+      output.push(...editableLine(lineStart + prefix, lineText.slice(prefix), value));
+    }
   }
   return output;
 }
@@ -129,12 +137,12 @@ function mergeAdjacentRaw(children: Child[], source: string): Child[] {
   return output;
 }
 
-function project(parent: Parent, source: string, window?: LineWindow, taskStart?: number): void {
+function project(parent: Parent, source: string, window?: LineWindow, taskStart?: number, preserveIndent = false): void {
   const parentTag = parent.tagName?.toLowerCase() || '';
   parent.children = mergeAdjacentRaw(parent.children, source).flatMap((child): Child[] => {
     const pos = child.position;
     if (window && pos && (pos.start.line > window.last || pos.end.line < window.first)) return [];
-    if (child.type === 'text') return textFields(child, source, window);
+    if (child.type === 'text') return textFields(child, source, window, preserveIndent);
     if (child.type === 'raw' && pos?.start.offset !== undefined && pos.end.offset !== undefined) {
       // 顶层 / 引用 / 列表项里的 HTML 块交给预览渲染；段落内的行内 HTML 仍按源码显示。
       const onlyComments = !child.value.replace(/<!--[\s\S]*?-->/g, '').trim();
@@ -201,7 +209,8 @@ function project(parent: Parent, source: string, window?: LineWindow, taskStart?
       // CommonMark omits outer spaces from rendered paragraphs. Keep them addressable while editing.
       const first = child.children[0]?.position?.start.offset;
       const last = child.children.at(-1)?.position?.end.offset;
-      project(child, source, window, task);
+      const textTree = child.tagName === 'p' && !!range && isTextTreeParagraph(source.slice(range.start, range.end));
+      project(child, source, window, task, preserveIndent || textTree);
       if (range && child.tagName === 'p') {
         if (first !== undefined && first > range.start && /^[ \t]+$/.test(source.slice(range.start, first))) {
           child.children.unshift(field(range.start, first, source.slice(range.start, first)));

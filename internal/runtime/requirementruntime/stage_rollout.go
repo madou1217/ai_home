@@ -170,6 +170,23 @@ func (d *WorkDispatcher) liveStageModel(ctx context.Context, s *chatruntime.Sess
 	return model
 }
 
+// Retrying a review or reconciling a hold must not replace the recorded
+// permissions or service tier with a different (even valid) live binding.
+func matchesRecordedStage(r requirements.StageRun, obs map[string]any) bool {
+	actual, spec := r.Observed, r.Requested
+	if actual == nil || actual.EvidenceSource == "" || actual.Provider != spec.Provider || actual.AccountRef != spec.AccountRef || obs["accountRef"] != actual.AccountRef ||
+		actual.Model == "" || actual.Model != spec.Model || obs["model"] != actual.Model || actual.ReasoningEffort == "" || actual.ReasoningEffort != spec.ReasoningEffort || obs["reasoningEffort"] != actual.ReasoningEffort ||
+		actual.ServiceTier == "" || obs["serviceTier"] != actual.ServiceTier || actual.ServiceTier != spec.ServiceTier && !(spec.ServiceTier == "fast" && actual.ServiceTier == "priority") ||
+		actual.Sandbox == "" || obs["sandbox"] != actual.Sandbox || actual.ApprovalPolicy == "" || obs["approvalPolicy"] != actual.ApprovalPolicy {
+		return false
+	}
+	network, set := obs["networkAccess"]
+	if actual.NetworkAccess == nil {
+		return !set && r.Stage != "review"
+	}
+	return set && network == *actual.NetworkAccess
+}
+
 // Check only the submitted terminal's native window. A codex_turn_failed
 // receipt can also have a native task_complete; it proves context, NOT success.
 // Management write failures instead require the dedicated late projection proof.

@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"io"
 	"net/url"
 	"os"
 	"strings"
@@ -112,18 +111,22 @@ func (c projectionCalls) item(p map[string]any, proof *ClosedProjection) bool {
 // ReadClosedProjection requires the named turn to be the last complete turn
 // in a stable file. An interrupted turn, a divergent context after compaction,
 // a trailing fragment or an unfamiliar tool keeps the original hold intact.
-func (t HistoricalTurn) ReadClosedProjection(ctx context.Context, file *os.File, model, effort, tier, approval string) *ClosedProjection {
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > hardMaxBytes || t.Terminal != "turn.failed" ||
-		t.ThreadID == "" || t.TurnID == "" || t.Cwd == "" || t.NotBefore <= 0 || t.NotAfter < t.NotBefore || model == "" || effort == "" {
-		return nil
+func (t HistoricalTurn) ReadClosedProjection(ctx context.Context, file *os.File, model, effort, tier, approval string) (*ClosedProjection, error) {
+	if t.Terminal != "turn.failed" || model == "" || effort == "" {
+		return nil, ErrStageContext
 	}
-	var end [1]byte
-	if _, err := file.ReadAt(end[:], info.Size()-1); err != nil || end[0] != '\n' {
-		return nil
+	var proof *ClosedProjection
+	err := t.readStageSnapshot(ctx, file, func(scan *bufio.Scanner) bool {
+		proof = t.closedProjection(ctx, scan, model, effort, tier, approval)
+		return proof != nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	scan := bufio.NewScanner(io.NewSectionReader(file, 0, info.Size()))
-	scan.Buffer(make([]byte, 4096), 1<<20)
+	return proof, nil
+}
+
+func (t HistoricalTurn) closedProjection(ctx context.Context, scan *bufio.Scanner, model, effort, tier, approval string) *ClosedProjection {
 	proof := &ClosedProjection{Thread: t.ThreadID, Turn: t.TurnID, Cwd: t.Cwd, Items: map[string]string{}, Commands: map[string]projectionCommand{}}
 	calls := projectionCalls{map[string]bool{}, map[string]string{}, map[string]bool{}}
 	digest := sha256.New()
@@ -133,7 +136,7 @@ func (t HistoricalTurn) ReadClosedProjection(ctx context.Context, file *os.File,
 	var priorItems map[string]string
 	previous := t.NotBefore
 	for scan.Scan() {
-		if ctx.Err() != nil || proof.CompletedAt != 0 {
+		if ctx.Err() != nil || scan.Err() != nil || proof.CompletedAt != 0 {
 			return nil
 		}
 		row, err := jsondocument.Object(scan.Bytes())
@@ -222,9 +225,7 @@ func (t HistoricalTurn) ReadClosedProjection(ctx context.Context, file *os.File,
 			return nil
 		}
 	}
-	after, err := file.Stat()
-	if ctx.Err() != nil || scan.Err() != nil || err != nil || after.Size() != info.Size() || verifySnapshot(file.Name(), file, info) != nil ||
-		!contexts.proof.HasSettings || proof.CompletedAt == 0 || len(proof.Commands) == 0 || len(proof.Commands) != len(calls.commands) {
+	if !contexts.proof.HasSettings || proof.CompletedAt == 0 || len(proof.Commands) == 0 || len(proof.Commands) != len(calls.commands) {
 		return nil
 	}
 	for _, pending := range calls.pending {

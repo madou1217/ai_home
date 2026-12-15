@@ -433,6 +433,9 @@ func (d *WorkDispatcher) verifyStageStopped(ctx context.Context, item requiremen
 	if e != nil {
 		return e
 	}
+	if reviewRetry && (sess == nil || cmd == nil || cmd.Status != "completed" || cmd.Result["turnId"] != r.TurnID) {
+		return fmt.Errorf("%w: 缺少原审核会话或提交回执", requirements.ErrConflict)
+	}
 	if sess == nil {
 		return nil
 	}
@@ -440,9 +443,9 @@ func (d *WorkDispatcher) verifyStageStopped(ctx context.Context, item requiremen
 		observed, _ := sess.RuntimeBinding["requirementStageObserved"].(map[string]any)
 		nativeTurn, _ := sess.RuntimeBinding["stageNativeTurnId"].(string)
 		if sess.State != "idle" || sess.ActiveTurn != nil ||
-			observed["accountRef"] != r.Requested.AccountRef || observed["threadId"] != r.NativeThreadID || observed["turnId"] != r.TurnID ||
+			!matchesRecordedStage(r, observed) || observed["threadId"] != r.NativeThreadID || observed["turnId"] != r.TurnID ||
 			sess.RuntimeBinding["stageCanonicalTurnId"] != r.TurnID || nativeTurn == "" {
-			return fmt.Errorf("%w: 原审核账号、线程、轮次或空闲状态未确认", requirements.ErrConflict)
+			return fmt.Errorf("%w: 原审核身份、权限、档位、线程、轮次或空闲状态未确认", requirements.ErrConflict)
 		}
 	}
 	if sess.ActiveTurn != nil || sess.State != "idle" && sess.State != "closed" {

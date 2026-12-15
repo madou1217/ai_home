@@ -54,10 +54,7 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 	obs, _ := binding["requirementStageObserved"].(map[string]any)
 	actual, spec := r.Observed, r.Requested
 	if native == "" || strings.TrimSpace(native) != native || binding["stageCanonicalTurnId"] != r.TurnID || obs["threadId"] != r.NativeThreadID || obs["turnId"] != r.TurnID ||
-		actual == nil || actual.EvidenceSource == "" || actual.Provider != spec.Provider || actual.AccountRef != spec.AccountRef || obs["accountRef"] != spec.AccountRef ||
-		actual.Model != spec.Model || obs["model"] != spec.Model || spec.Model == "" || actual.ReasoningEffort != spec.ReasoningEffort || obs["reasoningEffort"] != actual.ReasoningEffort ||
-		obs["serviceTier"] != actual.ServiceTier || actual.ServiceTier != spec.ServiceTier && !(spec.ServiceTier == "fast" && actual.ServiceTier == "priority") ||
-		actual.Sandbox == "" || obs["sandbox"] != actual.Sandbox || actual.ApprovalPolicy == "" || obs["approvalPolicy"] != actual.ApprovalPolicy {
+		!matchesRecordedStage(r, obs) {
 		return "", empty, fmt.Errorf("%w: 账号、模型、权限或原生轮次凭证不匹配", requirements.ErrConflict)
 	}
 	snap, err := c.UnderlyingStore().ReadHeldStageSnapshot(ctx, sess)
@@ -93,8 +90,11 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 		}
 		defer file.Close()
 		target := codexrollout.HistoricalTurn{ThreadID: r.NativeThreadID, TurnID: native, Cwd: item.WorkspacePath, Terminal: event.Type, NotBefore: r.CreatedAt, NotAfter: time.Now().UnixMilli()}
-		claim.Projection = target.ReadClosedProjection(ctx, file, actual.Model, actual.ReasoningEffort, actual.ServiceTier, actual.ApprovalPolicy)
-		if claim.Projection == nil || claim.Projection.CompletedAt <= event.At {
+		claim.Projection, err = target.ReadClosedProjection(ctx, file, actual.Model, actual.ReasoningEffort, actual.ServiceTier, actual.ApprovalPolicy)
+		if err != nil && !errors.Is(err, codexrollout.ErrStageContext) {
+			return "", empty, requirements.ErrStageEvidenceUnavailable
+		}
+		if err != nil || claim.Projection == nil || claim.Projection.CompletedAt <= event.At {
 			return "", empty, fmt.Errorf("%w: 未核实写入失败后的完整原生轮次和命令回执", requirements.ErrConflict)
 		}
 	} else if _, err := d.closedStageModel(ctx, sess, r, event.EventEnvelope); err != nil {

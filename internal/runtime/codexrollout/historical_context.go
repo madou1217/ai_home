@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"io"
 	"os"
 	"reflect"
 	"strings"
@@ -110,68 +109,40 @@ func (t HistoricalTurn) ReadContext(ctx context.Context, file *os.File) (string,
 	return proof.Model, proof.Effort, err == nil
 }
 
-// ReadStageContext is for settlement, not live polling. Check stability even
-// after a parse error: a concurrent truncate must not settle a failed stage.
+// ReadStageContext is for settlement, not live polling.
 func (t HistoricalTurn) ReadStageContext(ctx context.Context, file *os.File) (StageContext, error) {
-	var empty StageContext
 	end := map[string]string{"turn.interrupted": "turn_aborted", "turn.completed": "task_complete"}[t.Terminal]
-	info, err := file.Stat()
+	if end == "" {
+		return StageContext{}, ErrStageContext
+	}
+	var proof *StageContext
+	err := t.readStageSnapshot(ctx, file, func(scan *bufio.Scanner) bool {
+		proof = t.readStageWindow(ctx, scan, end)
+		return proof != nil
+	})
 	if err != nil {
-		return empty, err
+		return StageContext{}, err
 	}
-	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > hardMaxBytes ||
-		t.ThreadID == "" || t.TurnID == "" || t.Cwd == "" || end == "" || t.NotBefore <= 0 || t.NotAfter < t.NotBefore {
-		return empty, ErrStageContext
-	}
-	var last [1]byte
-	if _, err := file.ReadAt(last[:], info.Size()-1); err != nil {
-		return empty, err
-	}
-	var proof StageContext
-	readErr := ErrStageContext
-	if last[0] == '\n' {
-		proof, readErr = t.readStageWindow(ctx, io.NewSectionReader(file, 0, info.Size()), end)
-	}
-	if err := ctx.Err(); err != nil {
-		return empty, err
-	}
-	if err := verifySnapshot(file.Name(), file, info); err != nil {
-		return empty, err
-	}
-	after, err := file.Stat()
-	if err != nil {
-		return empty, err
-	}
-	if after.Size() != info.Size() || !after.ModTime().Equal(info.ModTime()) {
-		return empty, io.ErrUnexpectedEOF
-	}
-	return proof, readErr
+	return *proof, nil
 }
 
-func (t HistoricalTurn) readStageWindow(ctx context.Context, input io.Reader, end string) (StageContext, error) {
-	var empty StageContext
-	scan := bufio.NewScanner(input)
-	scan.Buffer(make([]byte, 4096), 1<<20)
+func (t HistoricalTurn) readStageWindow(ctx context.Context, scan *bufio.Scanner, end string) *StageContext {
 	var header, started, closed bool
 	var contexts stageContexts
 	previous := t.NotBefore
 	for scan.Scan() {
-		if err := ctx.Err(); err != nil {
-			return empty, err
-		}
-		// Scan may yield an incomplete final token alongside a read error.
-		if err := scan.Err(); err != nil {
-			return empty, err
+		if ctx.Err() != nil || scan.Err() != nil {
+			return nil
 		}
 		record, err := jsondocument.Object(scan.Bytes())
 		kind, _ := record["type"].(string)
 		p, _ := record["payload"].(map[string]any)
 		if err != nil || kind == "" || p == nil {
-			return empty, ErrStageContext
+			return nil
 		}
 		if !header || kind == "session_meta" {
 			if header || kind != "session_meta" || !t.managedSession(p) {
-				return empty, ErrStageContext
+				return nil
 			}
 			header = true
 			continue
@@ -183,11 +154,11 @@ func (t HistoricalTurn) readStageWindow(ctx context.Context, input io.Reader, en
 				continue
 			}
 			if closed || kind != "event_msg" || event != "task_started" {
-				return empty, ErrStageContext
+				return nil
 			}
 		}
 		if !t.ownsStageRecord(p) || marker && (p["turn_id"] != t.TurnID || p["root_turn_id"] != t.TurnID) {
-			return empty, ErrStageContext
+			return nil
 		}
 		settings := kind == "event_msg" && event == "thread_settings_applied"
 		if !marker && kind != "compacted" && !settings {
@@ -196,7 +167,7 @@ func (t HistoricalTurn) readStageWindow(ctx context.Context, input io.Reader, en
 		stamp, _ := record["timestamp"].(string)
 		at, err := time.Parse(time.RFC3339Nano, stamp)
 		if err != nil || at.UnixMilli() < previous || at.UnixMilli() > t.NotAfter {
-			return empty, ErrStageContext
+			return nil
 		}
 		previous = at.UnixMilli()
 		switch {
@@ -208,16 +179,13 @@ func (t HistoricalTurn) readStageWindow(ctx context.Context, input io.Reader, en
 		case kind == "event_msg" && event == end && contexts.ready():
 			closed = true
 		default:
-			return empty, ErrStageContext
+			return nil
 		}
 	}
-	if err := scan.Err(); err != nil && !errors.Is(err, bufio.ErrTooLong) {
-		return empty, err
+	if !closed {
+		return nil
 	}
-	if !closed || scan.Err() != nil {
-		return empty, ErrStageContext
-	}
-	return contexts.proof, nil
+	return &contexts.proof
 }
 
 func (t HistoricalTurn) managedSession(p map[string]any) bool {

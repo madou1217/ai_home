@@ -31,7 +31,7 @@
 //
 // /projects/sessions 是 /projects 的按项目全量读：同一份扫描与聚合口径，但只下发
 // 指定 projectPath 的项目，并且不套 40 条会话截断。扫描被预算或超时截断时返回
-// 503，让 Node 用本地项目索引兜底，绝不把不完整会话集冒充成完整结果。
+// 503，绝不把不完整会话集冒充成完整结果。支持回执的客户端可用 async=1 等待同一次扫描。
 package webuiprojectsapi
 
 import (
@@ -45,6 +45,7 @@ import (
 
 	"github.com/madou1217/ai_home/internal/sessionhints"
 	"github.com/madou1217/ai_home/internal/sessionscan/legacy"
+	"github.com/madou1217/ai_home/internal/transport/http/asyncop"
 	"github.com/madou1217/ai_home/internal/transport/http/readview"
 	"github.com/madou1217/ai_home/internal/webuiremoteworkspace"
 )
@@ -93,13 +94,15 @@ type Dependencies struct {
 
 // Handler 是项目列表的 HTTP 入站适配器。
 type Handler struct {
-	authorizer  Authorizer
-	hostHomeDir string
-	aiHomeDir   string
-	maxEntries  int
-	scanTimeout time.Duration
-	inventory   readview.View[projectSnapshot]
-	claudeCache *legacy.ClaudeTranscriptCache
+	authorizer   Authorizer
+	hostHomeDir  string
+	aiHomeDir    string
+	maxEntries   int
+	scanTimeout  time.Duration
+	inventory    readview.View[projectSnapshot]
+	sessionReads asyncop.Group[projectSnapshot]
+	policySlots  chan struct{}
+	claudeCache  *legacy.ClaudeTranscriptCache
 
 	// watchOnce/watchHub 惰性建立 SSE 事件源：没有订阅者时不创建 watcher。
 	watchOnce sync.Once
@@ -134,6 +137,7 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 	}
 	handler := &Handler{
 		authorizer:    dependencies.Authorizer,
+		policySlots:   make(chan struct{}, 6),
 		claudeCache:   &legacy.ClaudeTranscriptCache{},
 		hostHomeDir:   hostHomeDir,
 		aiHomeDir:     aiHomeDir,
@@ -208,8 +212,9 @@ type errorView struct {
 //
 // 键序与 Node 的 {ok, project} 一致；project 复用项目列表的 projectView。
 type projectResponse struct {
-	OK      bool        `json:"ok"`
-	Project projectView `json:"project"`
+	OK          bool        `json:"ok"`
+	Project     projectView `json:"project"`
+	OperationID string      `json:"operationId,omitempty"`
 }
 
 // ServeHTTP 校验管理密钥后按路径分派：读接口只接受 GET，watch/snapshot 接受 POST。
@@ -263,35 +268,6 @@ func (handler *Handler) serveProjects(responseWriter http.ResponseWriter, reques
 		Projects:  projects,
 		Truncated: truncated,
 	})
-}
-
-// serveProjectSessions 对应 Node 的 handleGetProjectSessionsRequest：
-// 按 projectPath 返回单个项目的完整会话集合（不截断到 40 条）。
-func (handler *Handler) serveProjectSessions(responseWriter http.ResponseWriter, request *http.Request) {
-	projectPath := normalizeProjectPath(request.URL.Query().Get("projectPath"))
-	if projectPath == "" {
-		writeError(responseWriter, http.StatusBadRequest, "missing_projectPath", "缺少项目路径")
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(request.Context(), handler.scanTimeout)
-	defer cancel()
-
-	projects, truncated := handler.collect(ctx, aggregateOptions{
-		projectPath:        projectPath,
-		includeAllSessions: true,
-	})
-	if truncated {
-		// 预算/超时意味着这条项目的会话可能不完整。全量读不能返回半份结果，
-		// 交给 Node 的项目索引兜底（Node 只认 ok/project，503 会自动回退）。
-		writeError(responseWriter, http.StatusServiceUnavailable, "project_sessions_unavailable", "项目会话读取不完整")
-		return
-	}
-	if len(projects) == 0 {
-		writeError(responseWriter, http.StatusNotFound, "project_not_found", "未找到项目")
-		return
-	}
-	writeJSON(responseWriter, http.StatusOK, projectResponse{OK: true, Project: projects[0]})
 }
 
 // collect 执行一次有界扫描并完成聚合。

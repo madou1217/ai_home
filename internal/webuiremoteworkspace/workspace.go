@@ -122,18 +122,18 @@ func LoadWorkspaces(ctx context.Context, aiHomeDir string) ([]WorkspaceRecord, e
 	if err != nil || !found || strings.TrimSpace(rawWorkspaces) == "" {
 		return nil, err
 	}
-	var decoded any
-	if err := json.Unmarshal([]byte(rawWorkspaces), &decoded); err != nil {
-		return nil, nil
-	}
-	list, ok := decoded.([]any)
-	if !ok {
-		return nil, nil
-	}
+	rawConns, _, _ := appstate.ReadKV(ctx, dbPath, connectionsKey)
+	return DecodeWorkspaces(aiHomeDir, rawWorkspaces, rawConns), nil
+}
 
-	rawConns, connsFound, _ := appstate.ReadKV(ctx, dbPath, connectionsKey)
-	connByID := parseConnectionsMap(rawConns, connsFound)
-
+// DecodeWorkspaces projects display records from a single app-state snapshot.
+// Do not put the raw connection documents in a display cache or a receipt.
+func DecodeWorkspaces(aiHomeDir, rawWorkspaces, rawConns string) []WorkspaceRecord {
+	var list []any
+	if json.Unmarshal([]byte(rawWorkspaces), &list) != nil || list == nil {
+		return nil
+	}
+	connByID := parseConnectionsMap(rawConns, rawConns != "")
 	records := make([]WorkspaceRecord, 0, len(list))
 	for _, item := range list {
 		object, ok := item.(map[string]any)
@@ -178,7 +178,7 @@ func LoadWorkspaces(ctx context.Context, aiHomeDir string) ([]WorkspaceRecord, e
 			HostLabel:    hostLabel,
 		})
 	}
-	return records, nil
+	return records
 }
 
 // FindWorkspace 按 workspaceID 查找远程工作区；找不到时 ok=false。

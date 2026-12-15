@@ -38,8 +38,15 @@ func loadProjectState(ctx context.Context, aiHomeDir string) (webuiProjectState,
 		return webuiProjectState{}, err
 	}
 	raw, found, err := appstate.ReadKV(ctx, dbPath, webuiProjectsKey)
-	if err != nil || !found || strings.TrimSpace(raw) == "" {
+	if err != nil || !found {
 		return webuiProjectState{}, err
+	}
+	return decodeProjectState(raw)
+}
+
+func decodeProjectState(raw string) (webuiProjectState, error) {
+	if strings.TrimSpace(raw) == "" {
+		return webuiProjectState{}, nil
 	}
 	var payload struct {
 		Projects    []openedProjectRecord `json:"projects"`
@@ -95,6 +102,9 @@ func applyProjectOverlay(
 	remoteOrder := make([]webuiremoteworkspace.WorkspaceRecord, 0, len(workspaces))
 	remoteByShadow := make(map[string]webuiremoteworkspace.WorkspaceRecord, len(workspaces))
 	for _, ws := range workspaces {
+		if options.projectPath != "" && options.projectPath != normalizeProjectPath(ws.ShadowPath) {
+			continue
+		}
 		shadow, err := webuiremoteworkspace.EnsureShadowDir(aiHomeDir, ws.ID)
 		if err != nil {
 			continue

@@ -1976,10 +1976,17 @@ export const sessionsAPI = {
 
   getProjectSessions: async (projectPath: string): Promise<AggregatedProject> => {
     const params = new URLSearchParams({ projectPath });
-    const response = await api.get<{ ok: boolean; project: AggregatedProject }>(
-      `/webui/projects/sessions?${params.toString()}`
+    const { project } = await readControlOperation<{ project: AggregatedProject }>(
+      `/v0/webui/projects/sessions?${params}`, 'project_sessions',
+      resolveActiveTransportTarget(), 15000, checkWebUiAuthFailure
     );
-    return response.data.project;
+    if (project?.path !== projectPath.trim().replace(/\/+$/, '') || !Array.isArray(project.sessions)) {
+      throw new Error('项目会话与请求目录不匹配，请刷新后重试');
+    }
+    if (project.sessionTotal != null && project.sessionTotal !== project.sessions.length) {
+      throw new Error('项目会话读取不完整，请刷新后重试');
+    }
+    return project;
   },
 
   watchProjects: (handlers: {

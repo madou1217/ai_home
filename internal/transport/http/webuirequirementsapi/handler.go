@@ -362,11 +362,37 @@ func (handler *Handler) handleScheduler(response http.ResponseWriter, request *h
 		}
 		writeJSON(response, http.StatusOK, map[string]any{"ok": true, "settings": settings, "status": status})
 	case http.MethodPatch:
-		var input requirements.SchedulerSettings
+		// PATCH replaces the whole configuration. Require the original version
+		// even on first save (explicit zero), never infer it from current state.
+		var input struct {
+			Enabled         *bool   `json:"enabled"`
+			ServerProfileID *string `json:"serverProfileId"`
+			ServerLabel     *string `json:"serverLabel"`
+			Provider        *string `json:"provider"`
+			Model           *string `json:"model"`
+			AccountRef      *string `json:"accountRef"`
+			ReasoningEffort *string `json:"reasoningEffort"`
+			ServiceTier     string  `json:"serviceTier"`
+			MaxParallel     *int    `json:"maxParallel"`
+			UpdatedAt       *int64  `json:"updatedAt"`
+		}
 		if !decodeJSON(response, request, handler.MaxBody, &input) {
 			return
 		}
-		updated, err := handler.Service.UpdateSettings(request.Context(), input)
+		if input.UpdatedAt == nil {
+			writeServiceError(response, requirements.ErrSchedulerConflict)
+			return
+		}
+		if input.Enabled == nil || input.ServerProfileID == nil || input.ServerLabel == nil || input.Provider == nil || input.Model == nil ||
+			input.AccountRef == nil || input.ReasoningEffort == nil || input.MaxParallel == nil {
+			writeError(response, http.StatusUnprocessableEntity, "requirements_invalid", "请提交完整调度配置，自动选号须显式传空账号")
+			return
+		}
+		updated, err := handler.Service.UpdateSettings(request.Context(), requirements.SchedulerSettings{
+			Enabled: *input.Enabled, ServerProfileID: *input.ServerProfileID, ServerLabel: *input.ServerLabel,
+			Provider: *input.Provider, Model: *input.Model, AccountRef: *input.AccountRef, ReasoningEffort: *input.ReasoningEffort,
+			ServiceTier: input.ServiceTier, MaxParallel: *input.MaxParallel, UpdatedAt: *input.UpdatedAt,
+		})
 		if err != nil {
 			writeServiceError(response, err)
 			return
@@ -483,6 +509,7 @@ func (handler *Handler) readSnapshot(ctx context.Context) (map[string]any, error
 		"supportsPublishedDependencies": true,
 		"supportsVersionedEdits":        true,
 		"supportsVersionedDispatch":     true,
+		"supportsVersionedScheduler":    true,
 		"supportsAtomicReview":          true,
 
 		"requirements": snapshot.Requirements,
@@ -514,6 +541,8 @@ func writeServiceError(response http.ResponseWriter, err error) {
 		status, code = http.StatusNotFound, "requirements_not_found"
 	case errors.Is(err, requirements.ErrInvalid):
 		status, code = http.StatusUnprocessableEntity, "requirements_invalid"
+	case errors.Is(err, requirements.ErrSchedulerConflict):
+		status, code = http.StatusConflict, "requirements_scheduler_conflict"
 	case errors.Is(err, requirements.ErrEditConflict):
 		status, code = http.StatusConflict, "requirements_edit_conflict"
 	case errors.Is(err, requirements.ErrConflict):

@@ -37,6 +37,7 @@
 在同一设备的 `GET /v0/webui/requirements` 或 `watch` 快照中核对 `supportsVersionedEdits: true`。固定打开卡片时的设备、`id` 和 `updatedAt`，不要在保存前用新快照的时间替换旧草稿的版本。未执行的卡片多次改动后 `executionRevision` 仍可能相同，不可代替编辑版本。
 
 - `PATCH /v0/webui/requirements/{id}` 在 JSON 中携带数值 `expectedUpdatedAt`，包括仅更新 `workflow`、步骤、确认排期、归档或进入 Review。普通需求的 `POST /{id}/refine` 同样传入 `expectedUpdatedAt`，模型调用前与写回时都要核对。`DELETE` 在查询参数中携带同名版本。管理路径 `/v1/management/webui/requirements` 规则一致。无版本的旧客户端需刷新页面或升级，不能回退到无条件写入。
+- `PATCH /scheduler` 是整份调度配置替换，须确认同一设备快照的 `supportsVersionedScheduler: true`，并携带打开配置时的 `settings.updatedAt`（字段名 `updatedAt`，首次为显式数字 `0`）。开关也用所见版本。请以读取的完整设置为基础修改，`serviceTier` 可选，其他字段缺失或传 `null` 返回 422；自动选号必须显式传空字符串。无版本、旧版本返回 `409 requirements_scheduler_conflict`，不能用最新版本重放旧草稿。保留原输入，重新打开核对执行端、账号、模型及启用状态。同一版本并发保存只能成功一次，旧客户端须先更新。该配置只影响后续调度，不会重绑已有阶段。
 - 手动 `POST /{id}/dispatch` 仅在同设备快照 `supportsVersionedDispatch: true` 时可用。从卡片或详情启动时，确认框固定本次设备、工作区、执行端和账号/模型（阶段卡逐阶段展示）。确认期间实时刷新不替换请求快照；切换设备则关闭确认框。发送所见卡片的 `expectedUpdatedAt`，普通卡还需 `expectedSettingsUpdatedAt`（该快照的 `settings.updatedAt`，未配置时先保存设置）；阶段卡使用其版本内的阶段账号。无需重传工作区，不允许借派发变更路径、类型或标签。调度配置缺失、已变化或工作区不一致返回 `409 requirements_conflict`。自动扫描仍核对自己的快照，继续原会话走原控制接口，不替代手动派发。回执丢失时只刷新核对，不重新启动。
 - 卡片缺少版本或版本已过期时返回 `409 requirements_edit_conflict`，不得新增更新事件或清空原记录；已经删除的卡片可能返回 `404`。保留并复制未提交改动，重新打开后对照合并。切换设备、超时或回执丢失时先回原设备核对，不能盲目重试。
 - 并发验收应使用隔离看板、关闭调度并核实没有运行账号。对同一版本的多次有效提交核对：仅一次成功，卡片版本递增，时间线仅增加该次事件；其他卡、阶段账号与执行历史不受影响。这个检查不证明不同 MCP 对话的进程或输出隔离。

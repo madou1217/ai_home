@@ -482,15 +482,29 @@ func (store *Store) GetSchedulerSettings(ctx context.Context) (requirements.Sche
 	return settings.Normalized(), nil
 }
 
-// SaveSchedulerSettings 保存调度器设置。
-func (store *Store) SaveSchedulerSettings(ctx context.Context, settings requirements.SchedulerSettings) error {
+// SaveSchedulerSettings compares the actual JSON version: the legacy SQL
+// timestamp was written with a separate clock. Never recreate a missing row
+// on a stale save, or overwrite another process's first save.
+func (store *Store) SaveSchedulerSettings(ctx context.Context, settings requirements.SchedulerSettings, expectedUpdatedAt int64) error {
+	if expectedUpdatedAt < 0 || settings.UpdatedAt <= expectedUpdatedAt {
+		return requirements.ErrSchedulerConflict
+	}
 	raw, err := json.Marshal(settings)
 	if err != nil {
 		return err
 	}
-	_, err = store.db.ExecContext(ctx, `
-		INSERT INTO requirement_settings (key, value, updated_at_ms) VALUES ('scheduler', ?, ?)
-		ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at_ms=excluded.updated_at_ms`,
-		string(raw), time.Now().UnixMilli())
+	result, err := store.db.ExecContext(ctx, `
+		INSERT INTO requirement_settings (key, value, updated_at_ms)
+		SELECT 'scheduler', ?, ? WHERE ? = 0 OR EXISTS (SELECT 1 FROM requirement_settings WHERE key = 'scheduler')
+		ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at_ms=excluded.updated_at_ms
+		WHERE json_extract(requirement_settings.value, '$.updatedAt') = ?`,
+		string(raw), settings.UpdatedAt, expectedUpdatedAt, expectedUpdatedAt)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err == nil && count != 1 {
+		return requirements.ErrSchedulerConflict
+	}
 	return err
 }

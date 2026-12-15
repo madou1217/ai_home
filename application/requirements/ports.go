@@ -18,7 +18,7 @@ type Store interface {
 	ListEvents(ctx context.Context, requirementID string, limit int) ([]Event, error)
 
 	GetSchedulerSettings(ctx context.Context) (SchedulerSettings, error)
-	SaveSchedulerSettings(ctx context.Context, settings SchedulerSettings) error
+	SaveSchedulerSettings(ctx context.Context, settings SchedulerSettings, expectedUpdatedAt int64) error
 }
 
 // ModelRequest 是需求优化的一次模型调用。

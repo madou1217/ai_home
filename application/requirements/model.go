@@ -62,6 +62,8 @@ var (
 	ErrConflict = errors.New("requirements_conflict")
 	// ErrEditConflict 只用于打开后已变更或缺少版本的卡片，不等同于状态机拒绝。
 	ErrEditConflict = fmt.Errorf("%w: 需求版本缺失或已变化，请重新打开核对后再操作", ErrConflict)
+	// ErrSchedulerConflict identifies an out-of-date scheduler form, not a card edit.
+	ErrSchedulerConflict = fmt.Errorf("%w: 调度配置版本缺失或已变化，请刷新并核对执行账号", ErrConflict)
 	// ErrUnavailable 表示执行依赖（账号、会话运行时）暂时不可用。
 	ErrUnavailable = errors.New("requirements_unavailable")
 )

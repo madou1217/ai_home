@@ -641,9 +641,12 @@ func (service *Service) UpdateSettings(ctx context.Context, settings SchedulerSe
 	if err != nil {
 		return SchedulerSettings{}, err
 	}
+	if settings.UpdatedAt < 0 || settings.UpdatedAt != current.UpdatedAt {
+		return SchedulerSettings{}, ErrSchedulerConflict
+	}
 	settings = settings.Normalized()
 	settings.UpdatedAt = max(service.Now(), current.UpdatedAt+1)
-	if err := service.store.SaveSchedulerSettings(ctx, settings); err != nil {
+	if err := service.store.SaveSchedulerSettings(ctx, settings, current.UpdatedAt); err != nil {
 		return SchedulerSettings{}, err
 	}
 	service.Notify()

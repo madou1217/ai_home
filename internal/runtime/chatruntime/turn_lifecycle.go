@@ -323,6 +323,7 @@ func isOutcomeUnknownError(err error) bool {
 
 // activeRun 保存正在执行的轮次内存句柄。
 type activeRun struct {
+	cancelPreparation   context.CancelFunc
 	TurnID              string
 	RunID               string
 	StartedAt           int64
@@ -337,25 +338,31 @@ type activeRun struct {
 
 // TurnLifecycleOptions 配置单个会话的轮次生命周期控制器。
 type TurnLifecycleOptions struct {
-	SessionID string
-	Store     *PublishingStore
-	Driver    Driver
-	IDFactory func(string) string
-	Clock     func() int64
-	Enqueue   func(func())
-	RunCtx    context.Context
+	registryCtx context.Context
+	prepareTurn turnPreparation
+	SessionID   string
+	Store       *PublishingStore
+	Driver      Driver
+	IDFactory   func(string) string
+	Clock       func() int64
+	Enqueue     func(func())
+	RunCtx      context.Context
 }
 
 // TurnLifecycle 负责提交、重试、中断、恢复和结算单个会话的活动轮次。
 type TurnLifecycle struct {
-	sessionID string
-	store     *PublishingStore
-	driver    Driver
-	idFactory func(string) string
-	clock     func() int64
-	enqueue   func(func())
-	runCtx    context.Context
+	registryCtx context.Context
+	prepareTurn turnPreparation
+	sessionID   string
+	store       *PublishingStore
+	driver      Driver
+	idFactory   func(string) string
+	clock       func() int64
+	enqueue     func(func())
+	runCtx      context.Context
 
+	startMu sync.Mutex
+	closing bool
 	stateMu sync.Mutex
 	active  *activeRun
 	idleCh  chan struct{}
@@ -376,17 +383,22 @@ func NewTurnLifecycle(opts TurnLifecycleOptions) *TurnLifecycle {
 	if runCtx == nil {
 		runCtx = context.Background()
 	}
+	if opts.registryCtx == nil {
+		opts.registryCtx = runCtx
+	}
 	idleCh := make(chan struct{})
 	close(idleCh)
 	tl := &TurnLifecycle{
-		sessionID: opts.SessionID,
-		store:     opts.Store,
-		driver:    opts.Driver,
-		idFactory: idFactory,
-		clock:     clock,
-		enqueue:   opts.Enqueue,
-		runCtx:    runCtx,
-		idleCh:    idleCh,
+		registryCtx: opts.registryCtx,
+		prepareTurn: opts.prepareTurn,
+		sessionID:   opts.SessionID,
+		store:       opts.Store,
+		driver:      opts.Driver,
+		idFactory:   idFactory,
+		clock:       clock,
+		enqueue:     opts.Enqueue,
+		runCtx:      runCtx,
+		idleCh:      idleCh,
 	}
 	if tl.enqueue == nil {
 		tl.enqueue = func(fn func()) {
@@ -517,6 +529,14 @@ func (t *TurnLifecycle) Submit(ctx context.Context, cmd *Command, queue *QueueSt
 		return nil, err
 	}
 
+	if t.prepareTurn != nil && cmd != nil && cmd.Type == "turn.submit" {
+		t.prepareAndStart(run, CloneCommand(cmd))
+		return map[string]any{"turnId": run.TurnID, "runId": run.RunID, "state": "starting"}, nil
+	}
+	return t.startDriver(ctx, run, cmd)
+}
+
+func (t *TurnLifecycle) startDriver(ctx context.Context, run *activeRun, cmd *Command) (map[string]any, error) {
 	tc := t.driverContext(run, cmd)
 	var providerRun *ProviderRun
 	var startErr error
@@ -578,7 +598,7 @@ func (t *TurnLifecycle) Interrupt(ctx context.Context, cmd *Command) (map[string
 		return nil, NewError("chat_turn_not_active", 409, nil)
 	}
 	interrupter, ok := t.driver.(TurnInterrupter)
-	if !ok {
+	if run.cancelPreparation == nil && !ok {
 		return nil, NewError("chat_turn_interrupt_unsupported", 422, nil)
 	}
 	if err := t.checkInterrupt(ctx, run, cmd); err != nil {
@@ -596,7 +616,9 @@ func (t *TurnLifecycle) Interrupt(ctx context.Context, cmd *Command) (map[string
 		return nil, err
 	}
 	run.InterruptRequested = true
-	if err := interrupter.InterruptTurn(ctx, t.driverContext(run, cmd)); err != nil {
+	if run.cancelPreparation != nil {
+		run.cancelPreparation()
+	} else if err := interrupter.InterruptTurn(ctx, t.driverContext(run, cmd)); err != nil {
 		run.InterruptRequested = false
 		_, _ = t.transition(ctx, run, "running", "turn.phase.changed", nil)
 		return nil, err

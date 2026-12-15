@@ -51,8 +51,9 @@ type webuiChatRuntime struct {
 // 另一条推理路径。
 func newWebUIChatRuntime(inputs webuiChatRuntimeInputs) (*webuiChatRuntime, error) {
 	webUIChatHandler, err := newWebUIChatHandler(webuichatapi.Dependencies{
-		Authorizer: inputs.authorizer,
-		Aliases:    newChatAliasResolver(inputs.modelAliases, inputs.host.Store),
+		Authorizer:          inputs.authorizer,
+		WorkspaceOperations: inputs.webuiDeps.WorkspaceOperations,
+		Aliases:             newChatAliasResolver(inputs.modelAliases, inputs.host.Store),
 		Accounts: relaycore.NewAccountSourceChain(
 			append(relayModuleAccounts(inputs.familyRelay.modules), inputs.familyRelay.familyAccounts)...,
 		),

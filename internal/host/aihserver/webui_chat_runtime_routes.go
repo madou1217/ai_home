@@ -19,10 +19,12 @@ import (
 	"github.com/madou1217/ai_home/internal/transport/http/inprocesshttp"
 	"github.com/madou1217/ai_home/internal/transport/http/webuichatapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuisshapi"
+	"github.com/madou1217/ai_home/internal/webuiremoteworkspace"
 )
 
 // WebUIChatRuntimeBuildOptions 配置宿主层 Canonical Chat Runtime 服务的装配参数。
 type WebUIChatRuntimeBuildOptions struct {
+	WorkspaceSSH         *webuiremoteworkspace.Transports
 	AIHomeDir            string
 	HostHomeDir          string
 	DBPath               string
@@ -58,7 +60,11 @@ func BuildWebUIChatRuntimeService(
 	}
 	var checkpoints chatruntime.WorkspaceCheckpointsOpener
 	if strings.TrimSpace(opts.AIHomeDir) != "" {
-		checkpoints = chatruntime.DefaultWorkspaceCheckpointsOpener(opts.AIHomeDir, hostHome, nil)
+		var dial webuiremoteworkspace.DialFunc
+		if opts.WorkspaceSSH != nil {
+			dial = opts.WorkspaceSSH.Dial
+		}
+		checkpoints = chatruntime.DefaultWorkspaceCheckpointsOpener(opts.AIHomeDir, hostHome, dial)
 	}
 	gatewayAccounts, _ := opts.AccountStore.(accountrouting.CandidateSource)
 	// 模型启停设置与宿主快照的存储位置只由 AIHomeDir 决定（业务库 aih.db）；
@@ -168,6 +174,7 @@ func AttachWebUIChatRuntime(
 		})
 	}
 	svc, err := BuildWebUIChatRuntimeService(ctx, WebUIChatRuntimeBuildOptions{
+		WorkspaceSSH:         dependencies.WorkspaceSSH,
 		AIHomeDir:            dependencies.AIHomeDir,
 		HostHomeDir:          dependencies.HostHomeDir,
 		Catalog:              dependencies.Catalog,

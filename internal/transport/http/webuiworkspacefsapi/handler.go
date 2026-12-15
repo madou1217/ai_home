@@ -18,10 +18,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
 	"github.com/madou1217/ai_home/internal/transport/http/webuifsaccessapi"
@@ -29,6 +27,7 @@ import (
 	"github.com/madou1217/ai_home/internal/transport/http/webuifsreadapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuifstrustapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiprojectsapi"
+	"github.com/madou1217/ai_home/internal/transport/http/workspaceop"
 	"github.com/madou1217/ai_home/internal/webuifile"
 	"github.com/madou1217/ai_home/internal/webuiremoteworkspace"
 )
@@ -45,7 +44,6 @@ const (
 	defaultTreeDepth = 1
 	maxTreeDepth     = 4
 	maxTreeNodes     = 2000
-	remoteTimeout    = 30 * time.Second
 )
 
 // ErrInvalidDependencies 表示 Handler 缺少必需依赖。
@@ -58,6 +56,7 @@ type Authorizer interface {
 
 // Dependencies 汇总工作区文件接口依赖。
 type Dependencies struct {
+	Operations       *workspaceop.Operations
 	Authorizer       Authorizer
 	HostHomeDir      string
 	AiHomeDir        string
@@ -70,6 +69,7 @@ type Dependencies struct {
 
 // Handler 统一处理本机与远程工作区的文件接口。
 type Handler struct {
+	operations  *workspaceop.Operations
 	authorizer  Authorizer
 	hostHomeDir string
 	aiHomeDir   string
@@ -162,7 +162,11 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		return nil, err
 	}
 
+	if dependencies.Operations == nil {
+		dependencies.Operations = &workspaceop.Operations{}
+	}
 	return &Handler{
+		operations:  dependencies.Operations,
 		authorizer:  dependencies.Authorizer,
 		hostHomeDir: hostHome,
 		aiHomeDir:   aiHome,
@@ -203,130 +207,32 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	}
 
 	projectPath := strings.TrimSpace(request.URL.Query().Get("projectPath"))
-	workspaceID := webuiremoteworkspace.WorkspaceIDFromProjectPath(handler.aiHomeDir, projectPath)
+	workspaceID, reserved := webuiremoteworkspace.ParseShadowProject(handler.aiHomeDir, projectPath)
+	if reserved && workspaceID == "" {
+		writeError(response, http.StatusBadRequest, "invalid_remote_workspace", "远程工作区路径无效")
+		return
+	}
+	if workspaceID == "" && request.URL.Query().Has("operationId") {
+		writeError(response, http.StatusGone, "operation_expired", "工作区回执已失效")
+		return
+	}
 
+	if workspaceID != "" {
+		handler.serveRemote(response, request, projectPath, workspaceID)
+		return
+	}
 	switch request.URL.Path {
 	case AccessPath:
-		if workspaceID != "" {
-			handler.serveRemoteRead(response, request, projectPath, workspaceID, true)
-			return
-		}
 		handler.localAccess.ServeHTTP(response, normalizeLocalPathQuery(request, projectPath))
 	case ReadPath:
-		if workspaceID != "" {
-			handler.serveRemoteRead(response, request, projectPath, workspaceID, false)
-			return
-		}
 		handler.localRead.ServeHTTP(response, normalizeLocalPathQuery(request, projectPath))
 	case MediaPath:
-		if workspaceID != "" {
-			handler.serveRemoteMedia(response, request, projectPath, workspaceID)
-			return
-		}
 		handler.localMedia.ServeHTTP(response, normalizeLocalPathQuery(request, projectPath))
 	case TreePath:
-		if workspaceID != "" {
-			handler.serveRemoteTree(response, request, projectPath, workspaceID)
-			return
-		}
 		handler.serveLocalTree(response, request)
 	default:
 		writeError(response, http.StatusNotFound, "not_found", "未知的文件接口")
 	}
-}
-
-func (handler *Handler) serveRemoteRead(response http.ResponseWriter, request *http.Request, projectPath, workspaceID string, checkOnly bool) {
-	rel, err := webuiremoteworkspace.RelativePathFromShadow(projectPath, request.URL.Query().Get("path"))
-	if err != nil {
-		writeRemoteError(response, err)
-		return
-	}
-	if rel == "" {
-		writeError(response, http.StatusBadRequest, "missing_path", "缺少文件路径")
-		return
-	}
-	ctx, cancel := context.WithTimeout(request.Context(), remoteTimeout)
-	defer cancel()
-	session, err := handler.remote.OpenSession(ctx, workspaceID)
-	if err != nil {
-		writeRemoteError(response, err)
-		return
-	}
-	defer func() { _ = session.Close() }()
-
-	targetPath := filepath.Join(projectPath, filepath.FromSlash(rel))
-	if checkOnly {
-		info, err := session.Stat(ctx, rel)
-		if err != nil {
-			writeRemoteError(response, err)
-			return
-		}
-		if info.Type == "d" {
-			writeError(response, http.StatusBadRequest, "not_a_file", "目标不是文件")
-			return
-		}
-		writeJSON(response, http.StatusOK, map[string]any{
-			"ok":    true,
-			"path":  targetPath,
-			"size":  info.Size,
-			"mtime": info.Mtime * 1000,
-		})
-		return
-	}
-
-	raw, size, mtime, err := session.ReadFile(ctx, rel, webuifile.TextFileSizeLimit)
-	if err != nil {
-		writeRemoteError(response, err)
-		return
-	}
-	writeJSON(response, http.StatusOK, map[string]any{
-		"ok":      true,
-		"path":    targetPath,
-		"content": string(raw),
-		"size":    size,
-		"mtime":   mtime * 1000,
-	})
-}
-
-func (handler *Handler) serveRemoteMedia(response http.ResponseWriter, request *http.Request, projectPath, workspaceID string) {
-	rel, err := webuiremoteworkspace.RelativePathFromShadow(projectPath, request.URL.Query().Get("path"))
-	if err != nil {
-		writeRemoteError(response, err)
-		return
-	}
-	if rel == "" {
-		writeError(response, http.StatusBadRequest, "missing_path", "缺少文件路径")
-		return
-	}
-	if webuifile.ImageContentType(rel) == "" {
-		writeError(response, http.StatusUnsupportedMediaType, "unsupported_media_type", "暂不支持预览该媒体文件类型")
-		return
-	}
-	ctx, cancel := context.WithTimeout(request.Context(), remoteTimeout)
-	defer cancel()
-	session, err := handler.remote.OpenSession(ctx, workspaceID)
-	if err != nil {
-		writeRemoteError(response, err)
-		return
-	}
-	defer func() { _ = session.Close() }()
-
-	raw, _, _, err := session.ReadFile(ctx, rel, webuifile.MediaFileSizeLimit)
-	if err != nil {
-		writeRemoteError(response, err)
-		return
-	}
-	headers, ok := webuifile.NewMediaHeaders(rel, int64(len(raw)))
-	if !ok {
-		writeError(response, http.StatusUnsupportedMediaType, "unsupported_media_type", "暂不支持预览该媒体文件类型")
-		return
-	}
-	response.Header().Set("Content-Type", headers.ContentType)
-	response.Header().Set("Content-Length", strconv.Itoa(len(raw)))
-	response.Header().Set("Cache-Control", headers.CacheControl)
-	response.Header().Set("Pragma", headers.Pragma)
-	response.WriteHeader(http.StatusOK)
-	_, _ = response.Write(raw)
 }
 
 type treeEntryView struct {
@@ -336,90 +242,6 @@ type treeEntryView struct {
 	MTime       int64           `json:"mtime"`
 	HasChildren bool            `json:"hasChildren"`
 	Children    []treeEntryView `json:"children,omitempty"`
-}
-
-func (handler *Handler) serveRemoteTree(response http.ResponseWriter, request *http.Request, projectPath, workspaceID string) {
-	query := request.URL.Query()
-	rawRel := strings.TrimSpace(query.Get("path"))
-	showHidden := query.Get("showHidden") == "1"
-
-	rel, err := webuiremoteworkspace.NormalizeRelativePath(rawRel)
-	if err != nil {
-		writeRemoteError(response, err)
-		return
-	}
-	ctx, cancel := context.WithTimeout(request.Context(), remoteTimeout)
-	defer cancel()
-	session, err := handler.remote.OpenSession(ctx, workspaceID)
-	if err != nil {
-		writeRemoteError(response, err)
-		return
-	}
-	defer func() { _ = session.Close() }()
-
-	rawEntries, err := session.ListDir(ctx, rel)
-	if err != nil {
-		writeRemoteError(response, err)
-		return
-	}
-	visible := make([]webuiremoteworkspace.Entry, 0, len(rawEntries))
-	for _, entry := range rawEntries {
-		if !showHidden {
-			if _, hidden := webuifile.HiddenTreeNames[entry.Name]; hidden || strings.HasPrefix(entry.Name, ".") {
-				continue
-			}
-		}
-		visible = append(visible, entry)
-	}
-	sort.Slice(visible, func(left, right int) bool {
-		lDir := visible[left].Type == "d"
-		rDir := visible[right].Type == "d"
-		if lDir != rDir {
-			return lDir
-		}
-		lName := strings.ToLower(visible[left].Name)
-		rName := strings.ToLower(visible[right].Name)
-		if lName != rName {
-			return lName < rName
-		}
-		return visible[left].Name < visible[right].Name
-	})
-
-	truncated := len(visible) > webuifile.MaxTreeEntries
-	if truncated {
-		visible = visible[:webuifile.MaxTreeEntries]
-	}
-	entries := make([]treeEntryView, 0, len(visible))
-	for _, item := range visible {
-		isDir := item.Type == "d"
-		entryType := webuifile.TreeEntryFile
-		var sizePtr *int64
-		if isDir {
-			entryType = webuifile.TreeEntryDirectory
-		} else {
-			sizeCopy := item.Size
-			sizePtr = &sizeCopy
-		}
-		entries = append(entries, treeEntryView{
-			Name:        item.Name,
-			Type:        entryType,
-			Size:        sizePtr,
-			MTime:       item.Mtime * 1000,
-			HasChildren: isDir,
-		})
-	}
-	displayPath := rel
-	if displayPath == "" {
-		displayPath = "."
-	}
-	writeJSON(response, http.StatusOK, map[string]any{
-		"ok":          true,
-		"path":        displayPath,
-		"projectPath": projectPath,
-		"entries":     entries,
-		"truncated":   truncated,
-		"remote":      true,
-	})
 }
 
 func (handler *Handler) serveLocalTree(response http.ResponseWriter, request *http.Request) {

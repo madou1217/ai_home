@@ -8,6 +8,7 @@ import { buildFileMediaUrl, getFilePreviewKind } from '@/components/chat/file-pr
 import { fsAPI, parseFileRequestError } from '@/services/api';
 import type { FileRequestError, FileTreeEntry } from '@/services/api';
 import Button from '@/components/ui/AppButton';
+import InlineNote from '@/components/ui/InlineNote';
 import styles from '../project-workbench.module.css';
 
 interface Props {
@@ -36,12 +37,18 @@ function entryToTreeNode(entry: FileTreeEntry, parentPath: string): TreeDataNode
   };
 }
 
-export default function FilesPanel({ projectPath, mobile, registerRefresh }: Props) {
+export default function FilesPanel(props: Props) {
+  return <ProjectFiles key={props.projectPath} {...props} />;
+}
+
+function ProjectFiles({ projectPath, mobile, registerRefresh }: Props) {
   const [treeData, setTreeData] = useState<TreeDataNode[]>([]);
   const [loading, setLoading] = useState(true);
   const [preview, setPreview] = useState<FilePreviewState | null>(null);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const requestSeq = useRef(0);
+  const treeSeq = useRef(0);
+  const [treeError, setTreeError] = useState('');
 
   const loadDir = useCallback(async (dirPath: string): Promise<TreeDataNode[]> => {
     const result = await fsAPI.tree(projectPath, dirPath);
@@ -49,12 +56,17 @@ export default function FilesPanel({ projectPath, mobile, registerRefresh }: Pro
   }, [projectPath]);
 
   const loadRoot = useCallback(async () => {
+    const seq = ++treeSeq.current;
     setLoading(true);
+    setTreeError('');
     try {
       const nodes = await loadDir('');
-      setTreeData(nodes);
-    } catch { setTreeData([]); }
-    setLoading(false);
+      if (seq === treeSeq.current) setTreeData(nodes);
+    } catch (error) {
+      if (seq === treeSeq.current) setTreeError(parseFileRequestError(error).message);
+    } finally {
+      if (seq === treeSeq.current) setLoading(false);
+    }
   }, [loadDir]);
 
   useEffect(() => { void loadRoot(); }, [loadRoot]);
@@ -66,8 +78,13 @@ export default function FilesPanel({ projectPath, mobile, registerRefresh }: Pro
 
   const onLoadData = useCallback(async (node: TreeDataNode) => {
     if (node.children?.length) return;
-    const children = await loadDir(String(node.key));
-    setTreeData((prev) => updateTreeChildren(prev, String(node.key), children));
+    const seq = treeSeq.current;
+    try {
+      const children = await loadDir(String(node.key));
+      if (seq === treeSeq.current) setTreeData((prev) => updateTreeChildren(prev, String(node.key), children));
+    } catch (error) {
+      if (seq === treeSeq.current) setTreeError(parseFileRequestError(error).message);
+    }
   }, [loadDir]);
 
   const onSelect = useCallback(async (_: unknown, info: { node: TreeDataNode }) => {
@@ -125,6 +142,10 @@ export default function FilesPanel({ projectPath, mobile, registerRefresh }: Pro
         ) : null}
         {loading ? (
           <div className={styles.filesCentered}><Spin size="small" /></div>
+        ) : treeError ? (
+          <InlineNote tone="error" description={treeError} action={<Button type="link" size="small" onClick={loadRoot}>重试</Button>}>
+            无法读取文件树
+          </InlineNote>
         ) : treeData.length === 0 ? (
           <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="空项目" />
         ) : (

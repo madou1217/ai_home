@@ -121,7 +121,9 @@ import (
 	"github.com/madou1217/ai_home/internal/transport/http/webuitoolsettingsapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiusageconfigapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiworkspaceconnectorapi"
+	"github.com/madou1217/ai_home/internal/transport/http/workspaceop"
 	"github.com/madou1217/ai_home/internal/webuifile"
+	"github.com/madou1217/ai_home/internal/webuiremoteworkspace"
 )
 
 // webuiRoute 是 WebUI 管理面的单条路由；Pattern 含方法，直接交给 ServeMux。
@@ -183,7 +185,9 @@ type webuiRouteDependencies struct {
 	// QuotaStats 是账号额度窗口统计服务（与账号行共用同一份额度/用量端口与定价）。
 	QuotaStats *usageapp.QuotaStatsService
 	// CodexInventory 仅跟踪原生重置卡查询，不代理消费或核对操作。
-	CodexInventory *webuicodexresetcreditapi.InventoryReads
+	CodexInventory      *webuicodexresetcreditapi.InventoryReads
+	WorkspaceOperations *workspaceop.Operations
+	WorkspaceSSH        *webuiremoteworkspace.Transports
 	// TerminalProbe 返回持久终端会话状态；SSH 工作区终端状态接口需要。
 	TerminalProbe func(sessionKey string) string
 	// AccountDeletion 是账号删除用例（WebUI 的 DELETE 承接者）。

@@ -10,9 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
-	"github.com/madou1217/ai_home/internal/adapters/sshremote"
 	"github.com/madou1217/ai_home/internal/webuiremoteworkspace"
 )
 
@@ -101,13 +99,16 @@ func OpenWorkspaceCheckpoints(ctx context.Context, aiHomeDir, hostHomeDir, proje
 	if trimmed == "" {
 		return nil, nil
 	}
-	if wsID := webuiremoteworkspace.WorkspaceIDFromProjectPath(aiHomeDir, trimmed); wsID != "" {
+	if wsID, reserved := webuiremoteworkspace.ParseShadowProject(aiHomeDir, trimmed); reserved {
+		if wsID == "" {
+			return nil, ErrInvalid("invalid_remote_workspace")
+		}
 		ws, found, err := webuiremoteworkspace.FindWorkspace(ctx, aiHomeDir, wsID)
 		if err != nil || !found {
 			return nil, err
 		}
 		if remoteDial == nil {
-			remoteDial = defaultRemoteCheckpointDialer
+			remoteDial = webuiremoteworkspace.ManagedDial(aiHomeDir)
 		}
 		return NewWorkspaceCheckpoints(&remoteCheckpointRunner{
 			aiHomeDir:   aiHomeDir,
@@ -128,14 +129,6 @@ func DefaultWorkspaceCheckpointsOpener(aiHomeDir, hostHomeDir string, remoteDial
 	return func(ctx context.Context, projectPath string) (*WorkspaceCheckpoints, error) {
 		return OpenWorkspaceCheckpoints(ctx, aiHomeDir, hostHomeDir, projectPath, remoteDial)
 	}
-}
-
-func defaultRemoteCheckpointDialer(ctx context.Context, conn webuiremoteworkspace.Connection, hostHomeDir string) (webuiremoteworkspace.SessionRunner, error) {
-	cfg, err := webuiremoteworkspace.ToSSHConfig(conn, hostHomeDir)
-	if err != nil {
-		return nil, err
-	}
-	return sshremote.Dial(ctx, cfg, 15*time.Second)
 }
 
 type localCheckpointRunner struct {
@@ -185,22 +178,24 @@ func (r *remoteCheckpointRunner) Run(ctx context.Context, script string) (Checkp
 	}
 	sessionRunner, err := r.dial(ctx, conn, r.hostHomeDir)
 	if err != nil {
-		return CheckpointScriptResult{}, err
+		return CheckpointScriptResult{}, NewErrorWithMessage("workspace_ssh_unavailable", http.StatusBadGateway, "无法连接远程工作区，请检查 SSH 连接和主机密钥。", nil)
 	}
 	defer func() { _ = sessionRunner.Close() }()
 
-	detectRes, err := sessionRunner.Run(ctx, webuiremoteworkspace.DetectCommand, webuiremoteworkspace.DefaultCommandLimit)
+	dialect, err := webuiremoteworkspace.DetectDialect(ctx, sessionRunner)
 	if err != nil {
-		return CheckpointScriptResult{}, err
+		return CheckpointScriptResult{}, NewErrorWithMessage("workspace_ssh_unavailable", http.StatusBadGateway, "无法确认远程工作区系统，请检查 SSH 连接。", nil)
 	}
-	dialect, ok := webuiremoteworkspace.ParseDetectOutput(string(detectRes.Stdout))
-	if !ok || dialect != webuiremoteworkspace.DialectPOSIX {
+	if dialect != webuiremoteworkspace.DialectPOSIX {
 		return CheckpointScriptResult{}, NewError("workspace_checkpoints_unsupported_remote_os", http.StatusConflict, nil)
 	}
 	wrapped := "cd " + checkpointShQuote(r.workspace.RemoteRoot) + " && sh -c " + checkpointShQuote(script)
 	res, err := sessionRunner.Run(ctx, wrapped, 4<<20)
 	if err != nil {
 		return CheckpointScriptResult{}, err
+	}
+	if res.Truncated {
+		return CheckpointScriptResult{}, NewError("workspace_checkpoint_output_too_large", http.StatusRequestEntityTooLarge, nil)
 	}
 	return CheckpointScriptResult{
 		Code:   res.Code,

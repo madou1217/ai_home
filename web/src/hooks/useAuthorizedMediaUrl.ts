@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { readWorkspaceMedia } from '@/services/workspace-operation';
 import { fetchAuthorizedWebUiBlob } from '@/services/webui-auth-transport';
 
 interface AuthorizedMediaState {
@@ -34,8 +35,11 @@ export function useAuthorizedMediaUrl(source: string): AuthorizedMediaState {
     let objectUrl = '';
     setState({ url: '', loading: true, error: '' });
 
-    fetchAuthorizedWebUiBlob(value, { signal: controller.signal })
-      .then(async (blob) => {
+    const request = value.startsWith('/v0/webui/fs/media?')
+      ? readWorkspaceMedia(value, controller.signal)
+      : fetchAuthorizedWebUiBlob(value, { signal: controller.signal });
+    request
+      .then((blob) => {
         if (controller.signal.aborted) return;
         objectUrl = URL.createObjectURL(blob);
         setState({ url: objectUrl, loading: false, error: '' });

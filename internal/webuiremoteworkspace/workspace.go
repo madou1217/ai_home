@@ -222,7 +222,14 @@ func LoadConnection(ctx context.Context, aiHomeDir, connectionID string) (Connec
 
 // ToSSHConfig 将 Connection 转为 sshremote.Config，并在遇到不支持的反向隧道或断链跳板时失败关闭。
 func ToSSHConfig(connection Connection, hostHomeDir string) (sshremote.Config, error) {
-	if connection.HasReverseTunnel {
+	return sshConfig(connection, hostHomeDir, false)
+}
+
+// Managed workspace commands are outbound SSH, just like the terminal and
+// MCP tools. A reverse forward on the connection is an independent listener;
+// do not open it or turn it into a jump host for a workspace operation.
+func sshConfig(connection Connection, hostHomeDir string, managed bool) (sshremote.Config, error) {
+	if connection.HasReverseTunnel && !managed {
 		return sshremote.Config{}, &RemoteError{
 			Status:  http.StatusBadRequest,
 			Code:    "ssh_tunnel_unsupported",
@@ -247,7 +254,7 @@ func ToSSHConfig(connection Connection, hostHomeDir string) (sshremote.Config, e
 		HomeDir:      hostHomeDir,
 	}
 	if connection.Jump != nil {
-		jump, err := ToSSHConfig(*connection.Jump, hostHomeDir)
+		jump, err := sshConfig(*connection.Jump, hostHomeDir, managed)
 		if err != nil {
 			return sshremote.Config{}, err
 		}

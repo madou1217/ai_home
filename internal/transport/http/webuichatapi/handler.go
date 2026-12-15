@@ -26,6 +26,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
 	"github.com/madou1217/ai_home/internal/transport/http/inferenceapi"
 	"github.com/madou1217/ai_home/internal/transport/http/relaycore"
+	"github.com/madou1217/ai_home/internal/transport/http/workspaceop"
 )
 
 const (
@@ -118,30 +119,32 @@ type Dependencies struct {
 	// HeartbeatInterval 覆盖 SSE 心跳间隔；<= 0 表示关闭心跳。
 	HeartbeatInterval time.Duration
 	// Runtime 注入 Canonical Chat Runtime 服务；非空时接管完整 canonical 会话与事件路由。
-	Runtime *chatruntime.Service
+	Runtime             *chatruntime.Service
+	WorkspaceOperations *workspaceop.Operations
 	// CLIInteractions 可选覆盖终端交互协调器；为空且 Runtime 非空时自动取 Runtime 内置协调器。
 	CLIInteractions *chatruntime.CLIInteractionCoordinator
 }
 
 // Handler 编排一次 turn.submit：校验指令、征召账号、请求上游、回写 SSE、结算用量。
 type Handler struct {
-	authorizer        Authorizer
-	commandPath       string
-	accounts          AccountSource
-	aliases           AliasResolver
-	credentials       CredentialResolver
-	provider          relaycore.Provider
-	client            HTTPClient
-	attempts          *inferencegateway.ObservedAttemptRecorder
-	usage             UsageRecorder
-	clock             func() time.Time
-	newID             func(string) string
-	maxBodyBytes      int64
-	maxAttempts       int
-	heartbeatInterval time.Duration
-	runtimeMu         sync.RWMutex
-	runtime           *chatruntime.Service
-	cliInteractions   *chatruntime.CLIInteractionCoordinator
+	workspaceOperations *workspaceop.Operations
+	authorizer          Authorizer
+	commandPath         string
+	accounts            AccountSource
+	aliases             AliasResolver
+	credentials         CredentialResolver
+	provider            relaycore.Provider
+	client              HTTPClient
+	attempts            *inferencegateway.ObservedAttemptRecorder
+	usage               UsageRecorder
+	clock               func() time.Time
+	newID               func(string) string
+	maxBodyBytes        int64
+	maxAttempts         int
+	heartbeatInterval   time.Duration
+	runtimeMu           sync.RWMutex
+	runtime             *chatruntime.Service
+	cliInteractions     *chatruntime.CLIInteractionCoordinator
 }
 
 // NewHandler 创建默认失败关闭的 WebUI Chat 切片。
@@ -195,23 +198,27 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 	if cli == nil && dependencies.Runtime != nil {
 		cli = dependencies.Runtime.CLIInteractionCoordinator()
 	}
+	if dependencies.WorkspaceOperations == nil {
+		dependencies.WorkspaceOperations = &workspaceop.Operations{}
+	}
 	return &Handler{
-		authorizer:        dependencies.Authorizer,
-		commandPath:       commandPath,
-		accounts:          dependencies.Accounts,
-		aliases:           dependencies.Aliases,
-		credentials:       dependencies.Credentials,
-		provider:          dependencies.Provider,
-		client:            dependencies.Client,
-		attempts:          attempts,
-		usage:             dependencies.Usage,
-		clock:             dependencies.Clock,
-		newID:             newID,
-		maxBodyBytes:      maxBodyBytes,
-		maxAttempts:       maxAttempts,
-		heartbeatInterval: heartbeat,
-		runtime:           dependencies.Runtime,
-		cliInteractions:   cli,
+		workspaceOperations: dependencies.WorkspaceOperations,
+		authorizer:          dependencies.Authorizer,
+		commandPath:         commandPath,
+		accounts:            dependencies.Accounts,
+		aliases:             dependencies.Aliases,
+		credentials:         dependencies.Credentials,
+		provider:            dependencies.Provider,
+		client:              dependencies.Client,
+		attempts:            attempts,
+		usage:               dependencies.Usage,
+		clock:               dependencies.Clock,
+		newID:               newID,
+		maxBodyBytes:        maxBodyBytes,
+		maxAttempts:         maxAttempts,
+		heartbeatInterval:   heartbeat,
+		runtime:             dependencies.Runtime,
+		cliInteractions:     cli,
 	}, nil
 }
 

@@ -18,6 +18,7 @@ import (
 	"github.com/madou1217/ai_home/core/inference"
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
 	"github.com/madou1217/ai_home/internal/transport/http/inferenceapi"
+	"github.com/madou1217/ai_home/internal/transport/http/workspaceop"
 )
 
 const (
@@ -686,6 +687,10 @@ func (handler *Handler) handleSessionCheckpoints(
 		}
 		commit = strings.TrimSpace(request.URL.Query().Get("commit"))
 	case "restore":
+		if request.Method == http.MethodGet && request.URL.Query().Has("operationId") {
+			commit = strings.TrimSpace(request.URL.Query().Get("commit"))
+			break
+		}
 		if request.Method != http.MethodPost {
 			writeMethodNotAllowed(response, http.MethodPost)
 			return
@@ -704,17 +709,20 @@ func (handler *Handler) handleSessionCheckpoints(
 		))
 		return
 	}
-	res, err := rt.WorkspaceCheckpointAction(request.Context(), sessionID, action, commit)
-	if err != nil {
-		writeRuntimeError(response, err)
+
+	load := func(ctx context.Context) (workspaceop.Result, error) {
+		res, err := rt.WorkspaceCheckpointAction(ctx, sessionID, action, commit)
+		if err != nil {
+			return workspaceop.Result{}, err
+		}
+		merged, err := structToFlatMapWithOK(res)
+		return workspaceop.Result{Data: merged}, err
+	}
+	if action == "restore" {
+		handler.workspaceOperations.Restore(response, request, commit, load, writeRuntimeError)
 		return
 	}
-	merged, err := structToFlatMapWithOK(res)
-	if err != nil {
-		writeRuntimeError(response, err)
-		return
-	}
-	writeJSONResponse(response, http.StatusOK, merged)
+	handler.workspaceOperations.Read(response, request, load, writeRuntimeError)
 }
 
 type sseLiveState struct {

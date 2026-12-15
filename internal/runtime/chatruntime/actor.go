@@ -238,6 +238,8 @@ func moveQueueItemHandler(ctx context.Context, hctx CommandHandlerContext) (map[
 
 // SessionActorOptions 配置单个会话专属串行 Actor。
 type SessionActorOptions struct {
+	registryCtx     context.Context
+	prepareTurn     turnPreparation
 	SessionID       string
 	Store           *PublishingStore
 	Driver          Driver
@@ -295,12 +297,14 @@ func NewSessionActor(opts SessionActorOptions) *SessionActor {
 		workerDone:      make(chan struct{}),
 	}
 	a.turn = NewTurnLifecycle(TurnLifecycleOptions{
-		SessionID: opts.SessionID,
-		Store:     opts.Store,
-		Driver:    opts.Driver,
-		IDFactory: idFactory,
-		Clock:     opts.Clock,
-		Enqueue:   a.enqueueAsync,
+		registryCtx: opts.registryCtx,
+		prepareTurn: opts.prepareTurn,
+		SessionID:   opts.SessionID,
+		Store:       opts.Store,
+		Driver:      opts.Driver,
+		IDFactory:   idFactory,
+		Clock:       opts.Clock,
+		Enqueue:     a.enqueueAsync,
 	})
 	queueLifecycle := NewSessionQueueLifecycle(a.turn, idFactory)
 	handlers := CreateGenericCommandHandlers(queueLifecycle)
@@ -395,10 +399,17 @@ func (a *SessionActor) Dispose() bool {
 	if a == nil {
 		return false
 	}
+	// Serialize the shutdown boundary with a prepared turn's driver start.
+	a.turn.startMu.Lock()
 	first := a.disposed.CompareAndSwap(false, true)
+	a.turn.closing = true
+	a.turn.startMu.Unlock()
 	if !first {
 		return false
 	}
+	// Complete a persisted starting turn on the mailbox even if the SSH
+	// worker is still waiting or its callback arrives after the final drain.
+	a.enqueueAsync(a.turn.cancelPendingStart)
 	a.stopOnce.Do(func() { close(a.stopCh) })
 	<-a.workerDone
 	a.turn.Dispose()
@@ -824,24 +835,28 @@ type actorAcquireCall struct {
 
 // ActorRegistryOptions 配置会话 Actor 注册表。
 type ActorRegistryOptions struct {
-	Store           *PublishingStore
-	RuntimeResolver RuntimeResolver
-	DriverRegistry  DriverRegistry
-	IDFactory       func(string) string
-	Clock           func() int64
-	CommandHandlers map[string]CommandHandler
-	Extensions      *ExtensionPipeline
+	turnPreparationFor func(*Session) turnPreparation
+	Store              *PublishingStore
+	RuntimeResolver    RuntimeResolver
+	DriverRegistry     DriverRegistry
+	IDFactory          func(string) string
+	Clock              func() int64
+	CommandHandlers    map[string]CommandHandler
+	Extensions         *ExtensionPipeline
 }
 
 // ActorRegistry 按会话维护内存运行中的 SessionActor 并处理单飞 Acquire 与代际淘汰。
 type ActorRegistry struct {
-	store           *PublishingStore
-	runtimeResolver RuntimeResolver
-	driverRegistry  DriverRegistry
-	idFactory       func(string) string
-	clock           func() int64
-	commandHandlers map[string]CommandHandler
-	extensions      *ExtensionPipeline
+	lifetime           context.Context
+	stop               context.CancelFunc
+	turnPreparationFor func(*Session) turnPreparation
+	store              *PublishingStore
+	runtimeResolver    RuntimeResolver
+	driverRegistry     DriverRegistry
+	idFactory          func(string) string
+	clock              func() int64
+	commandHandlers    map[string]CommandHandler
+	extensions         *ExtensionPipeline
 
 	mu       sync.Mutex
 	records  map[string]*actorRecord
@@ -854,16 +869,20 @@ func NewActorRegistry(opts ActorRegistryOptions) *ActorRegistry {
 	if ext == nil {
 		ext, _ = NewExtensionPipeline(ExtensionPipelineOptions{})
 	}
+	lifetime, stop := context.WithCancel(context.Background())
 	return &ActorRegistry{
-		store:           opts.Store,
-		runtimeResolver: opts.RuntimeResolver,
-		driverRegistry:  opts.DriverRegistry,
-		idFactory:       opts.IDFactory,
-		clock:           opts.Clock,
-		commandHandlers: maps.Clone(opts.CommandHandlers),
-		extensions:      ext,
-		records:         make(map[string]*actorRecord),
-		inFlight:        make(map[string]*actorAcquireCall),
+		lifetime:           lifetime,
+		stop:               stop,
+		turnPreparationFor: opts.turnPreparationFor,
+		store:              opts.Store,
+		runtimeResolver:    opts.RuntimeResolver,
+		driverRegistry:     opts.DriverRegistry,
+		idFactory:          opts.IDFactory,
+		clock:              opts.Clock,
+		commandHandlers:    maps.Clone(opts.CommandHandlers),
+		extensions:         ext,
+		records:            make(map[string]*actorRecord),
+		inFlight:           make(map[string]*actorAcquireCall),
 	}
 }
 
@@ -938,8 +957,12 @@ func (r *ActorRegistry) Register(sess *Session, prepared *PreparedDriverHandle) 
 		actor.Dispose()
 		return existing.actor, nil
 	}
-	r.setRecordLocked(sess.SessionID, actor, prepared)
+	registered := r.setRecordLocked(sess.SessionID, actor, prepared)
 	r.mu.Unlock()
+	if !registered {
+		actor.Dispose()
+		return nil, NewError("chat_actor_closed", 410, nil)
+	}
 	return actor, nil
 }
 
@@ -973,8 +996,12 @@ func (r *ActorRegistry) ReplacePrepared(sess *Session, prepared *PreparedDriverH
 		actor.Dispose()
 		return nil, NewError("chat_execution_credential_change_conflict", 409, nil)
 	}
-	r.setRecordLocked(sess.SessionID, actor, prepared)
+	registered := r.setRecordLocked(sess.SessionID, actor, prepared)
 	r.mu.Unlock()
+	if !registered {
+		actor.Dispose()
+		return nil, NewError("chat_actor_closed", 410, nil)
+	}
 
 	if cur != nil {
 		cur.actor.Dispose()
@@ -1073,8 +1100,12 @@ func (r *ActorRegistry) replace(ctx context.Context, sess *Session, prepared *Pr
 		actor.Dispose()
 		return nil, NewError("chat_runtime_refresh_conflict", 409, nil)
 	}
-	r.setRecordLocked(sess.SessionID, actor, prepared)
+	registered := r.setRecordLocked(sess.SessionID, actor, prepared)
 	r.mu.Unlock()
+	if !registered {
+		actor.Dispose()
+		return nil, NewError("chat_actor_closed", 410, nil)
+	}
 	if cur != nil && cur.actor != actor {
 		cur.actor.Dispose()
 	}
@@ -1097,6 +1128,8 @@ func (r *ActorRegistry) Dispose(sessionID string) bool {
 
 // Close 销毁注册表中全部 Actor 并关闭扩展管线。
 func (r *ActorRegistry) Close() {
+	// Stop every pending launch before waiting for the first actor to drain.
+	r.stop()
 	r.mu.Lock()
 	all := make([]*SessionActor, 0, len(r.records))
 	for id, rec := range r.records {
@@ -1175,7 +1208,10 @@ func (r *ActorRegistry) resolveDriver(ctx context.Context, sess *Session, rt Run
 	return entry, nil
 }
 
-func (r *ActorRegistry) setRecordLocked(sessionID string, actor *SessionActor, prepared *PreparedDriverHandle) {
+func (r *ActorRegistry) setRecordLocked(sessionID string, actor *SessionActor, prepared *PreparedDriverHandle) bool {
+	if r.lifetime.Err() != nil {
+		return false
+	}
 	var caps map[string]any
 	var capsFor func(*Session) map[string]any
 	if prepared != nil && prepared.Entry != nil {
@@ -1192,6 +1228,7 @@ func (r *ActorRegistry) setRecordLocked(sessionID string, actor *SessionActor, p
 		capabilities:    caps,
 		capabilitiesFor: capsFor,
 	}
+	return true
 }
 
 func (r *ActorRegistry) createActor(sess *Session, entry *DriverEntry) *SessionActor {
@@ -1210,7 +1247,13 @@ func (r *ActorRegistry) createActor(sess *Session, entry *DriverEntry) *SessionA
 			}
 		}
 	}
+	var prepare turnPreparation
+	if r.turnPreparationFor != nil {
+		prepare = r.turnPreparationFor(sess)
+	}
 	return NewSessionActor(SessionActorOptions{
+		registryCtx:     r.lifetime,
+		prepareTurn:     prepare,
 		SessionID:       sess.SessionID,
 		Store:           r.store,
 		Driver:          driver,

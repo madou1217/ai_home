@@ -18,13 +18,13 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/gitsummary"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiprojectsapi"
+	"github.com/madou1217/ai_home/internal/transport/http/workspaceop"
 	"github.com/madou1217/ai_home/internal/webuifile"
 	"github.com/madou1217/ai_home/internal/webuiremoteworkspace"
 )
@@ -36,7 +36,6 @@ const (
 	DiffPath    = BasePath + "/diff"
 
 	localGitTimeout   = 8 * time.Second
-	remoteGitTimeout  = 30 * time.Second
 	maxLocalGitBytes  = 2 * 1024 * 1024
 	maxRemoteGitBytes = 4 * 1024 * 1024
 )
@@ -51,6 +50,7 @@ type Authorizer interface {
 
 // Dependencies 汇总工作区 Git 接口依赖。
 type Dependencies struct {
+	Operations   *workspaceop.Operations
 	Authorizer   Authorizer
 	HostHomeDir  string
 	AiHomeDir    string
@@ -60,6 +60,7 @@ type Dependencies struct {
 
 // Handler 处理本机与远程工作区的 Git 只读接口。
 type Handler struct {
+	operations  *workspaceop.Operations
 	authorizer  Authorizer
 	hostHomeDir string
 	aiHomeDir   string
@@ -84,7 +85,11 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 	if remoteSvc == nil {
 		remoteSvc = webuiremoteworkspace.NewService(aiHome, hostHome, nil)
 	}
+	if dependencies.Operations == nil {
+		dependencies.Operations = &workspaceop.Operations{}
+	}
 	return &Handler{
+		operations:  dependencies.Operations,
 		authorizer:  dependencies.Authorizer,
 		hostHomeDir: hostHome,
 		aiHomeDir:   aiHome,
@@ -127,7 +132,15 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		writeError(response, http.StatusBadRequest, "project_path_required", "必须提供项目路径")
 		return
 	}
-	workspaceID := webuiremoteworkspace.WorkspaceIDFromProjectPath(handler.aiHomeDir, projectPath)
+	workspaceID, reserved := webuiremoteworkspace.ParseShadowProject(handler.aiHomeDir, projectPath)
+	if reserved && workspaceID == "" {
+		writeError(response, http.StatusBadRequest, "invalid_remote_workspace", "远程工作区路径无效")
+		return
+	}
+	if workspaceID == "" && request.URL.Query().Has("operationId") {
+		writeError(response, http.StatusGone, "operation_expired", "工作区回执已失效")
+		return
+	}
 
 	switch request.URL.Path {
 	case SummaryPath:
@@ -224,112 +237,6 @@ func (handler *Handler) serveLocalDiff(response http.ResponseWriter, request *ht
 		"path":      filePath,
 		"content":   stdout,
 		"truncated": truncated,
-	})
-}
-
-func (handler *Handler) serveRemoteSummary(response http.ResponseWriter, request *http.Request, workspaceID string) {
-	ctx, cancel := context.WithTimeout(request.Context(), remoteGitTimeout)
-	defer cancel()
-	session, err := handler.remote.OpenSession(ctx, workspaceID)
-	if err != nil {
-		writeRemoteError(response, err)
-		return
-	}
-	defer func() { _ = session.Close() }()
-
-	if _, err := session.Dialect(ctx); err != nil {
-		writeRemoteError(response, err)
-		return
-	}
-
-	type remoteRes struct {
-		stdout    string
-		stderr    string
-		code      int
-		truncated bool
-		err       error
-	}
-	run := func(args []string) remoteRes {
-		res, execErr := session.RunGit(ctx, args, maxRemoteGitBytes)
-		return remoteRes{stdout: string(res.Stdout), stderr: string(res.Stderr), code: res.Code, truncated: res.Truncated, err: execErr}
-	}
-
-	var statusRes, branchRes, upstreamRes remoteRes
-	var wg sync.WaitGroup
-	wg.Add(3)
-	go func() { defer wg.Done(); statusRes = run([]string{"status", "--porcelain=v1", "-z"}) }()
-	go func() { defer wg.Done(); branchRes = run([]string{"branch", "--show-current"}) }()
-	go func() {
-		defer wg.Done()
-		upstreamRes = run([]string{"rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"})
-	}()
-	wg.Wait()
-
-	for _, r := range []remoteRes{statusRes, branchRes} {
-		if r.err != nil {
-			writeRemoteError(response, r.err)
-			return
-		}
-	}
-	if statusRes.code != 0 {
-		writeGitErr(response, classifyRemoteGitFailure(statusRes.code, statusRes.stdout, statusRes.stderr))
-		return
-	}
-	branch := strings.TrimSpace(branchRes.stdout)
-	if branch == "" {
-		branch = "HEAD"
-	}
-	upstream := ""
-	ahead, behind := 0, 0
-	if upstreamRes.err == nil && upstreamRes.code == 0 {
-		upstream = strings.TrimSpace(upstreamRes.stdout)
-	}
-	if upstream != "" {
-		counts := run([]string{"rev-list", "--left-right", "--count", "HEAD...@{upstream}"})
-		if counts.err == nil && counts.code == 0 {
-			ahead, behind = parseAheadBehind(counts.stdout)
-		}
-	}
-	writeJSON(response, http.StatusOK, map[string]any{
-		"ok":       true,
-		"branch":   branch,
-		"upstream": upstream,
-		"ahead":    ahead,
-		"behind":   behind,
-		"files":    ParsePorcelain(statusRes.stdout),
-		"remote":   true,
-	})
-}
-
-func (handler *Handler) serveRemoteDiff(response http.ResponseWriter, request *http.Request, workspaceID, filePath string, staged bool) {
-	ctx, cancel := context.WithTimeout(request.Context(), remoteGitTimeout)
-	defer cancel()
-	session, err := handler.remote.OpenSession(ctx, workspaceID)
-	if err != nil {
-		writeRemoteError(response, err)
-		return
-	}
-	defer func() { _ = session.Close() }()
-
-	args := []string{"diff", "--no-ext-diff", "--no-color", "--unified=3"}
-	if staged {
-		args = append(args, "--cached")
-	}
-	args = append(args, "--", filePath)
-	res, err := session.RunGit(ctx, args, maxRemoteGitBytes)
-	if err != nil {
-		writeRemoteError(response, err)
-		return
-	}
-	if res.Code != 0 {
-		writeGitErr(response, classifyRemoteGitFailure(res.Code, string(res.Stdout), string(res.Stderr)))
-		return
-	}
-	writeJSON(response, http.StatusOK, map[string]any{
-		"ok":        true,
-		"path":      filePath,
-		"content":   string(res.Stdout),
-		"truncated": res.Truncated,
 	})
 }
 
@@ -477,18 +384,6 @@ func ParsePorcelain(output string) []FileChange {
 	return files
 }
 
-func parseAheadBehind(output string) (int, int) {
-	fields := strings.Fields(strings.TrimSpace(output))
-	ahead, behind := 0, 0
-	if len(fields) > 0 {
-		ahead, _ = strconv.Atoi(fields[0])
-	}
-	if len(fields) > 1 {
-		behind, _ = strconv.Atoi(fields[1])
-	}
-	return ahead, behind
-}
-
 func validRelativePath(raw string) (string, bool) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || strings.ContainsRune(trimmed, 0) {
@@ -515,6 +410,11 @@ func writeGitErr(response http.ResponseWriter, err error) {
 }
 
 func writeRemoteError(response http.ResponseWriter, err error) {
+	var ge *gitErr
+	if errors.As(err, &ge) {
+		writeGitErr(response, ge)
+		return
+	}
 	var re *webuiremoteworkspace.RemoteError
 	if errors.As(err, &re) && re != nil {
 		status := re.Status

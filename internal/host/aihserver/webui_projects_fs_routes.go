@@ -3,13 +3,19 @@ package aihserver
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/adapters/accountrefmap"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/adapters/modelcatalogsettings"
+	"github.com/madou1217/ai_home/internal/transport/http/webuifsaccessapi"
+	"github.com/madou1217/ai_home/internal/transport/http/webuifsmediaapi"
+	"github.com/madou1217/ai_home/internal/transport/http/webuifsreadapi"
+	"github.com/madou1217/ai_home/internal/transport/http/webuifstreeapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuifstrustapi"
+	"github.com/madou1217/ai_home/internal/transport/http/webuigitapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiprojectsapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiprojectswriteapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuipublicalias"
@@ -49,9 +55,14 @@ func buildWebUIProjectsFSRoutes(dependencies webuiRouteDependencies) ([]webuiRou
 	if err != nil {
 		return nil, fmt.Errorf("创建工作区可信目录数据源失败: %w", err)
 	}
-	remoteSvc := webuiremoteworkspace.NewService(aiHome, hostHome, nil)
+	var dial webuiremoteworkspace.DialFunc
+	if dependencies.WorkspaceSSH != nil {
+		dial = dependencies.WorkspaceSSH.Dial
+	}
+	remoteSvc := webuiremoteworkspace.NewService(aiHome, hostHome, dial)
 
 	workspaceFS, err := webuiworkspacefsapi.NewHandler(webuiworkspacefsapi.Dependencies{
+		Operations:  dependencies.WorkspaceOperations,
 		Authorizer:  dependencies.Authorizer,
 		HostHomeDir: hostHome,
 		AiHomeDir:   aiHome,
@@ -64,6 +75,7 @@ func buildWebUIProjectsFSRoutes(dependencies webuiRouteDependencies) ([]webuiRou
 	}
 
 	workspaceGit, err := webuiworkspacegitapi.NewHandler(webuiworkspacegitapi.Dependencies{
+		Operations:  dependencies.WorkspaceOperations,
 		Authorizer:  dependencies.Authorizer,
 		HostHomeDir: hostHome,
 		AiHomeDir:   aiHome,
@@ -125,4 +137,43 @@ func buildWebUIProjectsFSRoutes(dependencies webuiRouteDependencies) ([]webuiRou
 	}
 
 	return routes, nil
+}
+
+// Preserve the host handlers' local authorization and error contracts. A
+// shadow is only an identity, never a local file tree or Git checkout. The
+// public /v0 aliases are derived later from these same management routes.
+func routeRemoteWorkspaceReads(routes, workspace []webuiRoute, deps webuiRouteDependencies) {
+	aiHome := strings.TrimSpace(deps.AIHomeDir)
+	if aiHome == "" && deps.HostHomeDir != "" {
+		aiHome = filepath.Join(deps.HostHomeDir, ".ai_home")
+	}
+	targets := map[string]string{
+		"GET " + webuifsmediaapi.Path:                         webuiworkspacefsapi.MediaPath,
+		"GET " + webuifsreadapi.Path:                          webuiworkspacefsapi.ReadPath,
+		"GET " + webuifsaccessapi.Path:                        webuiworkspacefsapi.AccessPath,
+		"GET " + webuifstreeapi.Path:                          webuiworkspacefsapi.TreePath,
+		"GET " + webuigitapi.Path + webuigitapi.SummarySuffix: webuiworkspacegitapi.SummaryPath,
+		"GET " + webuigitapi.Path + webuigitapi.DiffSuffix:    webuiworkspacegitapi.DiffPath,
+	}
+	for i, route := range routes {
+		path, ok := targets[route.Pattern]
+		if !ok {
+			continue
+		}
+		for _, target := range workspace {
+			if target.Pattern != "GET "+path {
+				continue
+			}
+			remote := webuipublicalias.RewritePath(path, target.Handler)
+			routes[i].Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				if _, reserved := webuiremoteworkspace.ParseShadowProject(aiHome, q.Get("projectPath")); reserved || q.Has("operationId") {
+					remote.ServeHTTP(w, r)
+					return
+				}
+				route.Handler.ServeHTTP(w, r)
+			})
+			break
+		}
+	}
 }

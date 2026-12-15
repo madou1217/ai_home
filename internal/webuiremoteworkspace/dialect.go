@@ -183,7 +183,7 @@ func BuildListDirCommand(dialect, absPath string) string {
 		return EncodePowerShell(script)
 	}
 	return fmt.Sprintf(
-		`d=%s; [ -d "$d" ] || { echo NOENT >&2; exit 3; }; cd "$d" || exit 3; `+
+		`export LC_ALL=C; d=%s; [ -d "$d" ] || { echo NOENT >&2; exit 3; }; cd "$d" || exit 3; `+
 			`set --; for n in * .[!.]* ..?*; do { [ -e "$n" ] || [ -L "$n" ]; } && set -- "$@" "$n"; done; [ $# -eq 0 ] && exit 0; `+
 			`if stat -c %%s . >/dev/null 2>&1; then stat --printf '%%F\t%%s\t%%Y\t%%n\n' -- "$@"; else stat -f '%%HT%%t%%z%%t%%m%%t%%N' -- "$@"; fi 2>/dev/null; exit 0`,
 		QuotePOSIX(absPath),
@@ -218,7 +218,7 @@ func BuildGitCommand(dialect, rootPath string, args []string) string {
 			quotedArgs = append(quotedArgs, QuotePS(arg))
 		}
 		script := fmt.Sprintf(
-			"Set-Location -LiteralPath %s; & %s",
+			"$ErrorActionPreference='Stop'; $env:LC_ALL='C'; $env:GIT_OPTIONAL_LOCKS='0'; Set-Location -LiteralPath %s; & %s; exit $LASTEXITCODE",
 			QuotePS(rootPath),
 			strings.Join(quotedArgs, " "),
 		)
@@ -229,18 +229,28 @@ func BuildGitCommand(dialect, rootPath string, args []string) string {
 	for _, arg := range args {
 		quotedArgs = append(quotedArgs, QuotePOSIX(arg))
 	}
-	return fmt.Sprintf("cd %s && %s", QuotePOSIX(rootPath), strings.Join(quotedArgs, " "))
+	return fmt.Sprintf("cd %s && LC_ALL=C GIT_OPTIONAL_LOCKS=0 %s", QuotePOSIX(rootPath), strings.Join(quotedArgs, " "))
 }
 
 // ParseDetectOutput 识别 DetectCommand 输出的远端方言。
 func ParseDetectOutput(stdout string) (string, bool) {
-	if strings.Contains(stdout, "AIH_POSIX") {
-		return DialectPOSIX, true
+	var dialect string
+	for _, line := range strings.Split(stdout, "\n") {
+		var detected string
+		switch strings.TrimSpace(line) {
+		case "AIH_POSIX":
+			detected = DialectPOSIX
+		case "AIH_WINDOWS":
+			detected = DialectPowerShell
+		default:
+			continue
+		}
+		if dialect != "" && detected != dialect {
+			return "", false
+		}
+		dialect = detected
 	}
-	if strings.Contains(stdout, "AIH_WINDOWS") {
-		return DialectPowerShell, true
-	}
-	return "", false
+	return dialect, dialect != ""
 }
 
 // ParseStatOutput 解析 stat 命令输出（type size mtime）。

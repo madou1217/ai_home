@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Modal, Spin, message } from 'antd';
 import { HistoryOutlined, RollbackOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
+import { resolveActiveTransportTarget } from '@/services/webui-auth-transport';
+import { RestoreUnconfirmed } from '@/services/workspace-operation';
 import { workspaceCheckpointAPI } from '@/services/api';
 import type { WorkspaceCheckpoint } from '@/services/api';
 import styles from '../project-workbench.module.css';
 
 interface Props {
   sessionId?: string;
+  revision: number;
   /** 恢复后通知宿主刷新 Git 变更 / 文件树。 */
   onRestored?: () => void;
 }
@@ -22,31 +25,45 @@ function formatTime(ms: number): string {
  * 当前会话的「每轮检查点」：每次发消息前 Server 给工作区拍一次快照（git plumbing，
  * 不碰暂存区 / 分支 / stash），这里可以把工作区撤销回任意一轮之前。本机与远程工作区同一机制。
  */
-export default function CheckpointList({ sessionId, onRestored }: Props) {
+export default function CheckpointList({ sessionId, revision, onRestored }: Props) {
   const [items, setItems] = useState<WorkspaceCheckpoint[]>([]);
   const [skipped, setSkipped] = useState('');
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState('');
 
-  const load = useCallback(async () => {
-    if (!sessionId) { setItems([]); return; }
+  const [error, setError] = useState('');
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+  useEffect(() => {
+    if (!sessionId) return;
+    let current = true;
     setLoading(true);
-    try {
-      const result = await workspaceCheckpointAPI.list(sessionId);
+    setError('');
+    setItems([]);
+    setSkipped('');
+    void workspaceCheckpointAPI.list(sessionId).then((result) => {
+      if (!current) return;
       setItems((result.checkpoints || []).filter((item) => !item.label.startsWith('aih pre-restore')));
       setSkipped(result.skipped || '');
-    } catch {
-      setItems([]);
-    }
-    setLoading(false);
-  }, [sessionId]);
-  useEffect(() => { void load(); }, [load]);
+    }).catch((e: Error) => {
+      if (current) setError(e.message || '无法读取检查点');
+    }).finally(() => {
+      if (current) setLoading(false);
+    });
+    return () => { current = false; };
+  }, [sessionId, revision]);
 
   const restore = useCallback(async (checkpoint: WorkspaceCheckpoint) => {
     if (!sessionId) return;
+    const target = resolveActiveTransportTarget();
     setBusy(checkpoint.commit);
     try {
-      const { files } = await workspaceCheckpointAPI.changes(sessionId, checkpoint.commit);
+      const { files, skipped } = await workspaceCheckpointAPI.changes(sessionId, checkpoint.commit, target);
+      if (!active.current) return;
+      if (skipped) throw new Error('无法核对当前 Git 工作区，请刷新后重试');
       if (files.length === 0) { message.info('工作区与该检查点一致，无需撤销'); return; }
       const confirmed = await new Promise<boolean>((resolve) => {
         Modal.confirm({
@@ -69,17 +86,21 @@ export default function CheckpointList({ sessionId, onRestored }: Props) {
           onCancel: () => resolve(false),
         });
       });
-      if (!confirmed) return;
-      await workspaceCheckpointAPI.restore(sessionId, checkpoint.commit);
+      if (!confirmed || !active.current) return;
+      await workspaceCheckpointAPI.restore(sessionId, checkpoint.commit, target);
+      if (!active.current) return;
       message.success('工作区已撤销到该检查点');
       onRestored?.();
-      void load();
     } catch (error) {
-      message.error(`撤销失败：${String((error as Error)?.message || error)}`);
+      if (error instanceof RestoreUnconfirmed) {
+        message.warning(error.message);
+      } else {
+        message.error(`撤销失败：${String((error as Error)?.message || error)}`);
+      }
     } finally {
       setBusy('');
     }
-  }, [load, onRestored, sessionId]);
+  }, [onRestored, sessionId]);
 
   if (!sessionId) return null;
   return (
@@ -89,8 +110,9 @@ export default function CheckpointList({ sessionId, onRestored }: Props) {
         <span>{items.length}</span>
       </div>
       {loading ? <Spin size="small" /> : null}
+      {!loading && error ? <p role="alert" className={styles.checkpointHint}>无法读取检查点：{error}</p> : null}
       {!loading && skipped ? <p className={styles.checkpointHint}>{skipped === 'git_not_installed' ? '未安装 git，无法建立检查点' : '不是 Git 仓库，无法建立检查点'}</p> : null}
-      {!loading && !skipped && items.length === 0 ? <p className={styles.checkpointHint}>发送消息后，每轮之前的工作区状态会出现在这里</p> : null}
+      {!loading && !error && !skipped && items.length === 0 ? <p className={styles.checkpointHint}>发送消息后，每轮之前的工作区状态会出现在这里</p> : null}
       {items.map((item, index) => (
         <div key={item.ref} className={styles.checkpointRow}>
           <span title={item.commit}>第 {items.length - index} 轮前 · {formatTime(item.createdAt)}</span>

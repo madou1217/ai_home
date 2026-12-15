@@ -10,6 +10,7 @@ import (
 
 	"github.com/madou1217/ai_home/internal/adapters/remotepath"
 	"github.com/madou1217/ai_home/internal/adapters/sshremote"
+	"github.com/madou1217/ai_home/internal/adapters/sshtrust"
 )
 
 const (
@@ -36,7 +37,7 @@ type Service struct {
 // NewService 创建远程工作区访问服务。
 func NewService(aiHomeDir, hostHomeDir string, dial DialFunc) *Service {
 	if dial == nil {
-		dial = defaultDial
+		dial = ManagedDial(aiHomeDir)
 	}
 	return &Service{
 		aiHomeDir:   strings.TrimSpace(aiHomeDir),
@@ -45,16 +46,20 @@ func NewService(aiHomeDir, hostHomeDir string, dial DialFunc) *Service {
 	}
 }
 
-func defaultDial(ctx context.Context, connection Connection, hostHomeDir string) (SessionRunner, error) {
-	cfg, err := ToSSHConfig(connection, hostHomeDir)
-	if err != nil {
-		return nil, err
+// ManagedDial applies the same host-key ledger and jump policy as SSH tools.
+func ManagedDial(aiHomeDir string) DialFunc {
+	return func(ctx context.Context, connection Connection, hostHomeDir string) (SessionRunner, error) {
+		cfg, err := sshConfig(connection, hostHomeDir, true)
+		if err != nil {
+			return nil, err
+		}
+		cfg = sshremote.WithHostKeyPolicy(cfg, sshtrust.AppStateHostKeyCallback(aiHomeDir, hostHomeDir))
+		client, err := sshremote.Dial(ctx, cfg, 0)
+		if err != nil {
+			return nil, translateSSHError(err)
+		}
+		return client, nil
 	}
-	client, err := sshremote.Dial(ctx, cfg, 0)
-	if err != nil {
-		return nil, translateSSHError(err)
-	}
-	return client, nil
 }
 
 // OpenSession 按工作区 ID 查配置、建立 SSH 会话并返回可复用的 Session。
@@ -79,6 +84,10 @@ func (service *Service) OpenSession(ctx context.Context, workspaceID string) (*S
 	runner, err := service.dial(ctx, conn, service.hostHomeDir)
 	if err != nil {
 		return nil, err
+	}
+	// A saved dialect can be stale after changing the target of a connection.
+	if lease, ok := runner.(*channelLease); ok {
+		workspace.Dialect = lease.link.dialect
 	}
 	return &Session{
 		workspace: workspace,
@@ -117,13 +126,9 @@ func (session *Session) Dialect(ctx context.Context) (string, error) {
 	if cached != "" {
 		return cached, nil
 	}
-	result, err := session.runner.Run(ctx, DetectCommand, 64*1024)
+	dialect, err := DetectDialect(ctx, session.runner)
 	if err != nil {
-		return "", translateSSHError(err)
-	}
-	dialect, ok := ParseDetectOutput(string(result.Stdout))
-	if !ok {
-		return "", &RemoteError{Status: http.StatusBadGateway, Code: "remote_dialect_unknown", Message: "无法识别远端操作系统方言"}
+		return "", err
 	}
 	session.mu.Lock()
 	if session.dialect == "" {
@@ -132,6 +137,26 @@ func (session *Session) Dialect(ctx context.Context) (string, error) {
 		dialect = session.dialect
 	}
 	session.mu.Unlock()
+	return dialect, nil
+}
+
+// DetectDialect shares the observation only for the lifetime of a live SSH link.
+func DetectDialect(ctx context.Context, runner SessionRunner) (string, error) {
+	if lease, ok := runner.(*channelLease); ok {
+		return lease.link.dialect, nil
+	}
+	return detectDialect(ctx, runner)
+}
+
+func detectDialect(ctx context.Context, runner SessionRunner) (string, error) {
+	result, err := runner.Run(ctx, DetectCommand, 64*1024)
+	if err != nil {
+		return "", translateSSHError(err)
+	}
+	dialect, ok := ParseDetectOutput(string(result.Stdout))
+	if !ok || result.Truncated || result.Code != 0 {
+		return "", &RemoteError{Status: http.StatusBadGateway, Code: "remote_dialect_unknown", Message: "无法识别远端操作系统方言"}
+	}
 	return dialect, nil
 }
 
@@ -173,6 +198,9 @@ func (session *Session) ListDir(ctx context.Context, relPath string) ([]Entry, e
 	}
 	if result.Code != 0 {
 		return nil, classifyExecFailure(result, absPath)
+	}
+	if result.Truncated {
+		return nil, &RemoteError{Status: http.StatusRequestEntityTooLarge, Code: "remote_tree_too_large", Message: "远端目录过大，无法列出完整内容"}
 	}
 	return ParseListDirOutput(string(result.Stdout)), nil
 }

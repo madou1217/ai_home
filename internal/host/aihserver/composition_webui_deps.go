@@ -34,6 +34,8 @@ import (
 	"github.com/madou1217/ai_home/internal/transport/http/webuisshapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuisshprobeapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiterminalapi"
+	"github.com/madou1217/ai_home/internal/transport/http/workspaceop"
+	"github.com/madou1217/ai_home/internal/webuiremoteworkspace"
 )
 
 type webuiNativePreparer interface {
@@ -163,6 +165,8 @@ func newWebUIDependencies(inputs webuiDependenciesInputs) webuiRouteDependencies
 		UsageService:           inputs.usageService,
 		QuotaStats:             inputs.quotaStats,
 		CodexInventory:         &webuicodexresetcreditapi.InventoryReads{},
+		WorkspaceOperations:    &workspaceop.Operations{},
+		WorkspaceSSH:           webuiremoteworkspace.NewTransports(inputs.aiHomeDir),
 		TerminalProbe:          inputs.terminalProbe,
 		AccountDeletion:        inputs.accountDeletion,
 		AccountHostGrant:       inputs.accountHostGrant,

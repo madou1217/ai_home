@@ -1,5 +1,6 @@
 import { consumeTranslationSSE } from '@/features/translation/translation-sse';
 import axios, { AxiosError } from 'axios';
+import { RestoreUnconfirmed, workspaceClient } from './workspace-operation';
 import { buildAppHref } from './app-navigation';
 import { readControlOperation, readHostInventory, requestPluginControlJson, runControlOperation } from './plugin-control-client';
 import { collectAllSessionHistoryMessages } from './session-history-window.js';
@@ -1694,64 +1695,42 @@ export interface FileTreeResponse {
 // 后续 fs/git 请求即可通过授权。只在服务端明确报未登记时触发，不改变普通项目的列表顺序。
 const projectRootOpenRequests = new Map<string, Promise<void>>();
 
-function ensureProjectRootOpened(projectPath: string): Promise<void> {
-  const path = String(projectPath || '').trim();
-  if (!path) return Promise.resolve();
-  const pending = projectRootOpenRequests.get(path);
+function ensureProjectRootOpened(projectPath: string, target: WebUiTransportTarget): Promise<void> {
+  const path = projectPath.trim();
+  const key = JSON.stringify([target.scopeKey, path]);
+  const pending = projectRootOpenRequests.get(key);
   if (pending) return pending;
-  const request = sessionsAPI.openProject(path).then(
-    () => undefined,
-    (error) => {
-      projectRootOpenRequests.delete(path);
-      throw error;
-    },
-  );
-  projectRootOpenRequests.set(path, request);
+  const request = requestBoundWebUiJson('POST', '/webui/projects/open', { projectPath: path }, {
+    boundTarget: target, signal: AbortSignal.timeout(10000)
+  }).then(() => undefined).finally(() => projectRootOpenRequests.delete(key));
+  projectRootOpenRequests.set(key, request);
   return request;
 }
 
-function isUnknownProjectRootError(error: unknown): boolean {
-  const payload = (error as { response?: { data?: { error?: string } } } | null)?.response?.data;
-  return payload?.error === 'unknown_project_root';
-}
+const workspace = workspaceClient(checkWebUiAuthFailure);
 
-async function withProjectRootAccess<T>(projectPath: string, run: () => Promise<T>): Promise<T> {
+async function readProject<T>(path: string, params: { projectPath?: string; path?: string; source?: string; staged?: number }): Promise<T> {
+  const target = resolveActiveTransportTarget();
+  const run = () => workspace<T>(path, params, target);
   try {
     return await run();
   } catch (error) {
-    if (!isUnknownProjectRootError(error)) throw error;
-    try {
-      await ensureProjectRootOpened(projectPath);
-    } catch {
-      throw error;
-    }
+    const { projectPath } = params;
+    if (!projectPath?.trim() || parseFileRequestError(error).code !== 'unknown_project_root') throw error;
+    await ensureProjectRootOpened(projectPath, target);
     return run();
   }
 }
 
-// 本地文件系统 API
+// 本机和 SSH 工作区使用相同入口，异步读只追踪原操作，不重复提交。
 export const fsAPI = {
-  tree: async (projectPath: string, path = ''): Promise<FileTreeResponse> => (
-    withProjectRootAccess(projectPath, async () => {
-      const response = await api.get('/webui/fs/tree', { params: { projectPath, path } });
-      return response.data;
-    })
+  tree: (projectPath: string, path = '') => readProject<FileTreeResponse>('fs/tree', { projectPath, path }),
+  read: (path: string, projectPath?: string, source?: string) => (
+    readProject<FileMetadataResponse & { content: string }>('fs/read', { path, projectPath, source })
   ),
-  read: async (path: string, projectPath?: string, source?: string): Promise<FileMetadataResponse & { content: string }> => {
-    // source 用于后端选择受控根目录，例如 Codex memory citation 不应按当前项目解析。
-    const run = async () => {
-      const response = await api.get('/webui/fs/read', { params: { path, projectPath, source } });
-      return response.data;
-    };
-    return projectPath ? withProjectRootAccess(projectPath, run) : run();
-  },
-  checkAccess: async (path: string, projectPath?: string, source?: string): Promise<FileMetadataResponse> => {
-    const run = async () => {
-      const response = await api.get('/webui/fs/access', { params: { path, projectPath, source } });
-      return response.data;
-    };
-    return projectPath ? withProjectRootAccess(projectPath, run) : run();
-  },
+  checkAccess: (path: string, projectPath?: string, source?: string) => (
+    readProject<FileMetadataResponse>('fs/access', { path, projectPath, source })
+  ),
   trust: async (path: string, scope: FileTrustScope, source?: string): Promise<{ trustedRoot: string; filePath: string }> => {
     const response = await api.post('/webui/fs/trust', { path, scope, source });
     return response.data;
@@ -1776,17 +1755,9 @@ export interface GitSummary {
 }
 
 export const gitReviewAPI = {
-  summary: async (projectPath: string): Promise<GitSummary> => (
-    withProjectRootAccess(projectPath, async () => {
-      const response = await api.get('/webui/git/summary', { params: { projectPath } });
-      return response.data;
-    })
-  ),
-  diff: async (projectPath: string, path: string, staged = false): Promise<{ content: string; truncated: boolean }> => (
-    withProjectRootAccess(projectPath, async () => {
-      const response = await api.get('/webui/git/diff', { params: { projectPath, path, staged: staged ? 1 : 0 } });
-      return response.data;
-    })
+  summary: (projectPath: string) => readProject<GitSummary>('git/summary', { projectPath }),
+  diff: (projectPath: string, path: string, staged = false) => (
+    readProject<{ content: string; truncated: boolean }>('git/diff', { projectPath, path, staged: staged ? 1 : 0 })
   )
 };
 
@@ -1799,18 +1770,19 @@ export interface WorkspaceCheckpoint {
 
 // Work 会话每轮前的工作区检查点（本机 / 远程工作区同一机制）。
 export const workspaceCheckpointAPI = {
-  list: async (sessionId: string): Promise<{ checkpoints: WorkspaceCheckpoint[]; skipped?: string }> => {
-    const response = await api.get(`/webui/chat/sessions/${encodeURIComponent(sessionId)}/checkpoints`);
-    return response.data;
-  },
-  changes: async (sessionId: string, commit: string): Promise<{ files: Array<{ status: string; path: string }> }> => {
-    const response = await api.get(`/webui/chat/sessions/${encodeURIComponent(sessionId)}/checkpoints/changes`, { params: { commit } });
-    return response.data;
-  },
-  restore: async (sessionId: string, commit: string): Promise<{ restored: string; preRestore: string }> => {
-    const response = await api.post(`/webui/chat/sessions/${encodeURIComponent(sessionId)}/checkpoints/restore`, { commit });
-    return response.data;
-  },
+  list: (sessionId: string) => workspace<{ checkpoints: WorkspaceCheckpoint[]; skipped?: string }>(
+    `chat/sessions/${encodeURIComponent(sessionId)}/checkpoints`
+  ),
+  changes: (sessionId: string, commit: string, target = resolveActiveTransportTarget()) => workspace<{ files: Array<{ status: string; path: string }>; skipped?: string }>(
+    `chat/sessions/${encodeURIComponent(sessionId)}/checkpoints/changes`, { commit }, target
+  ),
+  restore: async (sessionId: string, commit: string, target = resolveActiveTransportTarget()) => {
+    const result = await workspace<{ restored: string; preRestore: string }>(
+      `chat/sessions/${encodeURIComponent(sessionId)}/checkpoints/restore`, { commit }, target, { commit }
+    );
+    if (result.restored !== commit || !result.preRestore) throw new RestoreUnconfirmed(true);
+    return result;
+  }
 };
 
 // 配置管理 API

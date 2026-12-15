@@ -324,13 +324,14 @@ func NewService(ctx context.Context, opts ServiceOptions) (*Service, error) {
 	}
 
 	svc.actors = NewActorRegistry(ActorRegistryOptions{
-		Store:           svc.publisher,
-		RuntimeResolver: runtimeResolver,
-		DriverRegistry:  driverRegistry,
-		IDFactory:       opts.IDFactory,
-		Clock:           opts.Clock,
-		CommandHandlers: handlers,
-		Extensions:      extensions,
+		turnPreparationFor: svc.remoteTurnPreparation,
+		Store:              svc.publisher,
+		RuntimeResolver:    runtimeResolver,
+		DriverRegistry:     driverRegistry,
+		IDFactory:          opts.IDFactory,
+		Clock:              opts.Clock,
+		CommandHandlers:    handlers,
+		Extensions:         extensions,
 	})
 	svc.recovery = NewRecoveryCoordinator(svc.actors, svc.publisher)
 	svc.queueAutomation = NewAutomaticQueueCoordinator(AutomaticQueueCoordinatorOptions{
@@ -670,7 +671,7 @@ func (s *Service) dispatchOwnedCommand(ctx context.Context, sessionID string, in
 	})
 	trace.Mark("actorDequeued", nil)
 
-	if stage := requirementStage(sess); cmdType == "turn.submit" && (stage == nil || stage["stage"] == "do") {
+	if stage := requirementStage(sess); cmdType == "turn.submit" && (stage == nil || stage["stage"] == "do") && !s.remoteWorkSession(sess) {
 		s.checkpointBeforeTurn(ctx, sess, cmdID)
 	}
 
@@ -1070,6 +1071,9 @@ func (s *Service) observePublishedEvent(ev EventEnvelope) {
 
 // Close 停止队列自动化、释放全部常驻 Actor 与可选内部资源。
 func (s *Service) Close() error {
+	if s.actors != nil {
+		s.actors.stop() // Block remote launches before waiting for other services.
+	}
 	// Stop adopted observers before actors dispose; cancellation never aborts a legacy process.
 	var adoptedCloseErr error
 	if s.opts.CloseAdoptedNativeRuns != nil {

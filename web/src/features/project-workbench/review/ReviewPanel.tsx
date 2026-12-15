@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Empty, Spin, Tag } from 'antd';
 import { BranchesOutlined, ReloadOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
@@ -19,7 +19,11 @@ interface Props {
   sessionId?: string;
 }
 
-export default function ReviewPanel({ projectPath, mobile, registerRefresh, onSummaryChange, sessionId }: Props) {
+export default function ReviewPanel(props: Props) {
+  return <ProjectReview key={props.projectPath} {...props} />;
+}
+
+function ProjectReview({ projectPath, mobile, registerRefresh, onSummaryChange, sessionId }: Props) {
   const [summary, setSummary] = useState<GitSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -30,13 +34,21 @@ export default function ReviewPanel({ projectPath, mobile, registerRefresh, onSu
   const [diffLoading, setDiffLoading] = useState(false);
   const [truncated, setTruncated] = useState(false);
 
+  const summarySeq = useRef(0);
+  const diffSeq = useRef(0);
+  const [revision, setRevision] = useState(0);
   const refresh = useCallback(async () => {
+    const seq = ++summarySeq.current;
     setLoading(true);
     setError('');
     try {
-      setSummary(await gitReviewAPI.summary(projectPath));
+      const next = await gitReviewAPI.summary(projectPath);
+      if (seq !== summarySeq.current) return;
+      setSummary(next);
       setNotRepo(false);
     } catch (err) {
+      if (seq !== summarySeq.current) return;
+      setSummary(null);
       const payload = (err as { response?: { data?: { error?: string; message?: string } } } | null)?.response?.data;
       const message = String(payload?.message || (err as Error)?.message || err);
       const isNotRepo = payload?.error === 'not_a_git_repository' || /not a git repository/i.test(message);
@@ -47,11 +59,17 @@ export default function ReviewPanel({ projectPath, mobile, registerRefresh, onSu
   }, [projectPath]);
 
   useEffect(() => { void refresh(); }, [refresh]);
+  const refreshAll = useCallback(() => {
+    ++diffSeq.current;
+    setSelected(null);
+    setRevision((value) => value + 1);
+    void refresh();
+  }, [refresh]);
 
   // 向栏工具行暴露刷新动作与分支信息（仅三栏宿主传入）。
   useEffect(() => {
-    registerRefresh?.(() => { void refresh(); });
-  }, [registerRefresh, refresh]);
+    registerRefresh?.(refreshAll);
+  }, [registerRefresh, refreshAll]);
   useEffect(() => { onSummaryChange?.(summary); }, [onSummaryChange, summary]);
 
   const groups = useMemo(() => {
@@ -64,14 +82,17 @@ export default function ReviewPanel({ projectPath, mobile, registerRefresh, onSu
   }, [summary]);
 
   const selectFile = useCallback(async (file: GitChangedFile, staged: boolean) => {
+    const seq = ++diffSeq.current;
     setSelected({ file, staged });
     setDiffLoading(true);
     setDiff('');
     try {
       const result = await gitReviewAPI.diff(projectPath, file.path, staged);
+      if (seq !== diffSeq.current) return;
       setDiff(result.content);
       setTruncated(result.truncated);
     } catch (err) {
+      if (seq !== diffSeq.current) return;
       setDiff(`无法加载 diff: ${String((err as Error)?.message || err)}`);
       setTruncated(false);
     }
@@ -102,7 +123,7 @@ export default function ReviewPanel({ projectPath, mobile, registerRefresh, onSu
         {!onSummaryChange ? (
           <div className={styles.reviewHeader}>
             <div className={styles.reviewBranch}><BranchesOutlined /><strong>{summary?.branch || 'Git'}</strong></div>
-            <Button type="text" size="small" icon={<ReloadOutlined />} onClick={refresh} />
+            <Button type="text" size="small" icon={<ReloadOutlined />} onClick={refreshAll} />
           </div>
         ) : null}
         {summary?.upstream ? (
@@ -131,7 +152,7 @@ export default function ReviewPanel({ projectPath, mobile, registerRefresh, onSu
             </section>
           ))}
         </div>
-        <CheckpointList sessionId={sessionId} onRestored={() => { void refresh(); }} />
+        <CheckpointList key={sessionId} sessionId={sessionId} revision={revision} onRestored={refreshAll} />
       </aside>
       {diffView}
     </div>

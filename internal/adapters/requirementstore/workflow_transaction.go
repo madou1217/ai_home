@@ -24,6 +24,18 @@ func (store *Store) SaveRequirementWithEvent(ctx context.Context, requirement re
 // all corresponding timeline entries. A retry sees either the previous page or
 // the complete new page, never a partly advanced plan.
 func (store *Store) SaveRequirementWithEvents(ctx context.Context, requirement requirements.Requirement, events []requirements.Event) error {
+	return store.saveWithEvents(ctx, requirement, events, nil)
+}
+
+// SaveRequirementEdit uses the same transaction as stage writes but requires an existing version.
+func (store *Store) SaveRequirementEdit(ctx context.Context, requirement requirements.Requirement, expectedUpdatedAt int64, event requirements.Event) error {
+	if expectedUpdatedAt <= 0 || requirement.UpdatedAt <= expectedUpdatedAt {
+		return requirements.ErrEditConflict
+	}
+	return store.saveWithEvents(ctx, requirement, []requirements.Event{event}, &expectedUpdatedAt)
+}
+
+func (store *Store) saveWithEvents(ctx context.Context, requirement requirements.Requirement, events []requirements.Event, expected *int64) error {
 	if strings.TrimSpace(requirement.ID) == "" {
 		return errors.New("missing_requirement_id")
 	}
@@ -37,7 +49,7 @@ func (store *Store) SaveRequirementWithEvents(ctx context.Context, requirement r
 		return err
 	}
 	defer transaction.Rollback()
-	if err := saveRequirement(ctx, transaction, requirement); err != nil {
+	if err := saveRequirement(ctx, transaction, requirement, expected); err != nil {
 		return err
 	}
 	for _, event := range events {

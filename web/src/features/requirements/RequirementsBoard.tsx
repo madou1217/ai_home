@@ -45,6 +45,7 @@ import {
   type WorkWorkspaceOption
 } from './requirements-api';
 import styles from './requirements.module.css';
+import { RequirementEditConflict } from './requirement-editor-request';
 import RequirementExecutionDetail, { canEditPlannedSteps, executionStepIndex, hasExecutionEvidence, stepStatusTag } from './requirement-execution-detail';
 import RequirementDependencies, { hasReviewedSubmission, needsHistoricalReview, unmetDependencies } from './requirement-dependencies';
 import RequirementReviewSubmit from './requirement-review-submit';
@@ -173,7 +174,7 @@ export default function RequirementsBoard() {
 }
 
 function DeviceRequirementsBoard() {
-  const { target } = useDeviceOperationScope();
+  const { target, isCurrent } = useDeviceOperationScope();
   const [snapshot, setSnapshot] = useState<RequirementSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -186,6 +187,9 @@ function DeviceRequirementsBoard() {
   const [workspaceFilter, setWorkspaceFilter] = useState<string>(initialWorkspaceFilter);
   const [detail, setDetail] = useState<Requirement | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
+  const [savingEditor, setSavingEditor] = useState(false);
+  const [editConflict, setEditConflict] = useState(false);
+  const saving = useRef(false);
   const [stageCatalog, setStageCatalog] = useState<RequirementStageCatalog | null>(null);
   const [editing, setEditing] = useState<Requirement | null>(null);
   const [reviewing, setReviewing] = useState<Requirement | null>(null);
@@ -220,11 +224,14 @@ function DeviceRequirementsBoard() {
 
   const applySnapshot = useCallback((next: RequirementSnapshot) => { setSnapshot(next); setError(''); }, []);
   const refresh = useCallback(async (options?: { silent?: boolean }) => {
+    if (!isCurrent()) return;
     if (!options?.silent) setLoading(true);
-    try { applySnapshot(await requirementsAPI.load()); }
-    catch (loadError) { setError(loadError instanceof Error ? loadError.message : '需求数据加载失败'); }
+    try {
+      const next = await requirementsAPI.load(target);
+      if (isCurrent()) applySnapshot(next);
+    } catch (loadError) { setError(loadError instanceof Error ? loadError.message : '需求数据加载失败'); }
     finally { setLoading(false); }
-  }, [applySnapshot]);
+  }, [applySnapshot, isCurrent, target]);
   const loadWorkWorkspaces = useCallback(async (serverProfileId = '') => {
     setWorkspacesLoading(true);
     try {
@@ -300,12 +307,12 @@ function DeviceRequirementsBoard() {
   useEffect(() => { void loadWorkWorkspaces(activeServerProfileId); }, [activeServerProfileId, loadWorkWorkspaces]);
   useEffect(() => {
     const source = requirementsAPI.watch({
-      onSnapshot: (next) => { applySnapshot(next); setLive(true); },
+      onSnapshot: (next) => { if (isCurrent()) { applySnapshot(next); setLive(true); } },
       onConnected: () => setLive(true),
       onError: () => setLive(false)
-    });
+    }, target);
     return () => source.close();
-  }, [applySnapshot]);
+  }, [applySnapshot, isCurrent, target]);
   useEffect(() => {
     const onFocus = () => {
       void refresh({ silent: true }); void loadWorkWorkspaces(activeServerProfileId);
@@ -321,6 +328,8 @@ function DeviceRequirementsBoard() {
   }, [snapshot, detail?.id]);
 
   const requirements = snapshot?.requirements || [];
+  const currentEdit = editing && requirements.find(item => item.id === editing.id);
+  const staleEdit = editing && (editConflict || !currentEdit || currentEdit.updatedAt !== editing.updatedAt || !canEditRequirementPlan(currentEdit));
   const scheduler = snapshot?.scheduler;
 
   const workWorkspaces = useMemo<WorkWorkspaceOption[]>(() => {
@@ -590,6 +599,7 @@ function DeviceRequirementsBoard() {
     setEditorOpen(true);
   }
   function openEdit(requirement: Requirement) {
+    setEditConflict(false);
     setStageCatalog(null);
     setEditing(requirement);
     form.resetFields();
@@ -608,8 +618,12 @@ function DeviceRequirementsBoard() {
   }
 
   async function submitEditor() {
+    if (!isCurrent() || saving.current || staleEdit) return;
+    saving.current = true;
+    setSavingEditor(true);
     try {
       const values = await form.validateFields();
+      if (!isCurrent()) return;
       if ((values.status || (editing?.status ?? 'idea')) === 'ready' && !values.workspacePath) {
         message.warning('进入排期前必须在 Work 中选择工作区'); return;
       }
@@ -621,10 +635,6 @@ function DeviceRequirementsBoard() {
         return existing?.text === text ? { ...existing } : { text, status: 'pending' as const };
       });
       if (editing) {
-        const current = requirements.find((item) => item.id === editing.id);
-        if (!current || current.updatedAt !== editing.updatedAt || !canEditRequirementPlan(current)) {
-          message.warning('需求已更新或进入执行，请重新打开核对后保存'); return;
-        }
         // Rebinding an account must not re-save steps, gates or a resolved
         // workspace label. The server treats their presence as an edit.
         const workflowOnly = values.workflow && values.title === editing.title && (values.description || '') === editing.description
@@ -632,12 +642,13 @@ function DeviceRequirementsBoard() {
           && (values.workspacePath || '') === editing.workspacePath && Boolean(values.requirePublishedDependencies) === Boolean(editing.requirePublishedDependencies)
           && JSON.stringify(values.dependsOn || []) === JSON.stringify(editing.dependsOn || [])
           && JSON.stringify(steps) === JSON.stringify(editing.steps || []);
-        const updated = await requirementsAPI.update(editing.id, workflowOnly ? { workflow: values.workflow } : {
+        const updated = await requirementsAPI.update(editing, workflowOnly ? { workflow: values.workflow } : {
           ...sourceGate,
           title: values.title, description: values.description || '', priority: values.priority ?? 1,
           workspacePath: workspace?.path || '', workspaceLabel: workspace?.label || '', workspaceKind: workspace?.kind || '',
           mode: values.mode || 'plan', parallel: Boolean(values.parallel), steps, dependsOn: values.dependsOn || [], workflow: values.workflow || null
-        });
+        }, target);
+        if (!isCurrent()) return;
         setDetail(updated); message.success('需求已更新');
       } else {
         await requirementsAPI.create({
@@ -645,14 +656,25 @@ function DeviceRequirementsBoard() {
           title: values.title, description: values.description || '', status: values.status || 'idea', priority: values.priority ?? 1,
           workspacePath: workspace?.path || '', workspaceLabel: workspace?.label || '', workspaceKind: workspace?.kind || '',
           mode: values.mode || 'plan', parallel: Boolean(values.parallel), steps, dependsOn: values.dependsOn || [], workflow: values.workflow || null
-        });
+        }, target);
+        if (!isCurrent()) return;
         message.success('需求已创建');
       }
       setEditorOpen(false); await refresh({ silent: true });
-    } catch (submitError) { if (submitError instanceof Error) message.error(submitError.message); }
+    } catch (submitError) {
+      if (!isCurrent()) return;
+      if (editing && submitError instanceof RequirementEditConflict) {
+        setEditConflict(true);
+        await refresh({ silent: true });
+      } else if (submitError instanceof Error) message.error(submitError.message);
+    } finally {
+      saving.current = false;
+      setSavingEditor(false);
+    }
   }
 
   async function mutate(requirement: Requirement, action: 'confirm' | 'refine' | 'dispatch' | 'cancel' | 'pause' | 'resume' | 'review' | 'submit' | 'archive' | 'delete') {
+    if (!isCurrent()) return;
     if (requirement.workflow && ['confirm', 'dispatch'].includes(action) && !hasRequirementSteps(requirement)) {
       if (canEditRequirementPlan(requirement)) {
         openEdit(requirement);
@@ -668,7 +690,7 @@ function DeviceRequirementsBoard() {
       if (!canArchiveRequirement(current)) { message.warning('活动任务需要先取消执行，才能归档'); return; }
       setBusyId(requirement.id);
       try {
-        const updated = await requirementsAPI.update(requirement.id, { status: 'archived' });
+        const updated = await requirementsAPI.update(requirement, { status: 'archived' }, target);
         if (detail?.id === requirement.id) setDetail(updated);
         message.success('需求已归档');
         await refresh({ silent: true });
@@ -682,7 +704,9 @@ function DeviceRequirementsBoard() {
       if (reason) { message.warning(reason); return; }
       setBusyId(requirement.id);
       try {
-        await requirementsAPI.remove(requirement.id);
+        // A legacy server ignores DELETE query parameters. Never send it an unconditional deletion.
+        if (!snapshot?.supportsVersionedEdits) { message.warning('请先升级需求服务以支持版本校验'); return; }
+        await requirementsAPI.remove(requirement, target);
         if (detail?.id === requirement.id) closeDetail();
         message.success('需求已删除'); await refresh({ silent: true });
       } catch (deleteError) { message.error(deleteError instanceof Error ? deleteError.message : '删除失败'); }
@@ -703,28 +727,30 @@ function DeviceRequirementsBoard() {
       if ((action === 'confirm' || action === 'refine' || action === 'dispatch') && !workspace) {
         message.warning('请先在编辑里选择 AI 会话 → Work 中的工作区'); return;
       }
-      if (action === 'confirm') { await requirementsAPI.update(requirement.id, { status: 'ready' }); message.success('已确认进入排期'); }
+      if (action === 'confirm') { await requirementsAPI.update(requirement, { status: 'ready' }, target); message.success('已确认进入排期'); }
       else if (action === 'refine') {
         message.loading({ content: 'AI 正在拆解需求…', key: 'refine', duration: 0 });
-        await requirementsAPI.refine(requirement.id, workspace);
+        await requirementsAPI.refine(requirement, workspace, target);
+        if (!isCurrent()) { message.destroy('refine'); return; }
         message.success({ content: '需求已拆解', key: 'refine' });
       } else if (action === 'dispatch') { await requirementsAPI.dispatch(requirement.id, workspace); message.success(requirement.workflow ? '阶段流程已进入执行' : '已派发给执行会话'); }
       else if (action === 'cancel') { await requirementsAPI.cancel(requirement.id); message.success('已取消执行'); }
       else if (action === 'pause') { await requirementsAPI.pause(requirement.id); message.success('需求已暂停'); }
       else if (action === 'resume') { await requirementsAPI.resume(requirement.id); message.success('需求已继续'); }
-      else if (action === 'review') { await requirementsAPI.update(requirement.id, { status: 'review' }); message.success('已进入 Review'); }
+      else if (action === 'review') { await requirementsAPI.update(requirement, { status: 'review' }, target); message.success('已进入 Review'); }
       await refresh({ silent: true });
     } catch (actionError) {
       if (action === 'refine') message.destroy('refine');
+      if (!isCurrent()) return;
       message.error(actionError instanceof Error ? actionError.message : '操作失败');
     } finally { setBusyId(''); }
   }
 
   async function toggleStep(requirement: Requirement, index: number) {
-    if (!canEditPlannedSteps(requirement)) return;
+    if (!isCurrent() || !canEditPlannedSteps(requirement)) return;
     const steps = requirement.steps.map((step, stepIndex) => stepIndex === index
       ? { ...step, status: step.status === 'done' ? 'pending' as const : 'done' as const } : step);
-    try { await requirementsAPI.update(requirement.id, { steps }); await refresh({ silent: true }); }
+    try { await requirementsAPI.update(requirement, { steps }, target); await refresh({ silent: true }); }
     catch (stepError) { message.error(stepError instanceof Error ? stepError.message : '步骤更新失败'); }
   }
   async function runScheduler() {
@@ -1185,8 +1211,10 @@ function DeviceRequirementsBoard() {
       <RequirementSourcePublication requirement={sourcePublishing} onCancel={() => setSourcePublishing(null)}
         onPublished={async (updated) => { setSourcePublishing(null); await onExecutionChanged(updated); }} />
 
-      <Modal open={editorOpen} title={editing ? '编辑需求' : '新建需求'} onCancel={() => setEditorOpen(false)} onOk={() => void submitEditor()} okText={editing ? '保存' : '创建'}
-        okButtonProps={{ disabled: Boolean(validateStageWorkflow(editorWorkflow, stageCatalog, stageUnsupportedReason)) }} width={editorWorkflow ? 860 : 640} destroyOnClose>
+      <Modal open={editorOpen} title={editing ? '编辑需求' : '新建需求'} confirmLoading={savingEditor}
+        onCancel={() => { if (!saving.current) setEditorOpen(false); }} onOk={() => void submitEditor()} okText={editing ? '保存' : '创建'}
+        okButtonProps={{ disabled: Boolean(staleEdit || validateStageWorkflow(editorWorkflow, stageCatalog, stageUnsupportedReason)) }} width={editorWorkflow ? 860 : 640} destroyOnClose>
+        {staleEdit && !savingEditor ? <p role="status">需求已更新、删除或进入执行，未保存。草稿仍在此处，请先复制改动，再重新打开核对。</p> : null}
         <Form form={form} layout="vertical" className={styles.form}>
           <Form.Item name="title" label="标题" rules={[{ required: true, message: '请输入需求标题' }]}><Input placeholder="例如：把需求管理接入项目办公室" /></Form.Item>
           <Form.Item name="description" label="描述"><Input.TextArea rows={5} placeholder={editorWorkflow ? '说明目标、范围、约束与验收标准，并在下方填写验收步骤；Plan 将据此制定实施方案。' : '说明目标、范围、约束与验收标准；执行前可用 AI 协助拆解步骤。'} /></Form.Item>

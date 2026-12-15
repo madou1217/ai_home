@@ -298,10 +298,24 @@ func (store *Store) GetRequirement(ctx context.Context, id string) (requirements
 
 // SaveRequirement 插入或更新需求。
 func (store *Store) SaveRequirement(ctx context.Context, requirement requirements.Requirement) error {
-	return saveRequirement(ctx, store.db, requirement)
+	return saveRequirement(ctx, store.db, requirement, nil)
 }
 
-func saveRequirement(ctx context.Context, executor statementExecutor, requirement requirements.Requirement) error {
+func requireOneEdit(result sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return requirements.ErrEditConflict
+	}
+	return nil
+}
+
+func saveRequirement(ctx context.Context, executor statementExecutor, requirement requirements.Requirement, expected *int64) error {
 	steps, err := json.Marshal(requirement.Steps)
 	if err != nil {
 		return err
@@ -314,7 +328,9 @@ func saveRequirement(ctx context.Context, executor statementExecutor, requiremen
 	if requirement.Parallel {
 		parallel = 1
 	}
-	_, err = executor.ExecContext(ctx, `
+	// Guard the SELECT, not just DO UPDATE: a concurrent deletion must not
+	// turn an edit into a fresh insert. Internal workflow writes pass NULL.
+	result, err := executor.ExecContext(ctx, `
 		INSERT INTO requirements (
 			id, title, description, status, priority, position, workspace_path, workspace_label, workspace_kind,
 			assigned_provider, assigned_harness, assigned_execution, assigned_server_profile_id, assigned_server_label,
@@ -322,7 +338,8 @@ func saveRequirement(ctx context.Context, executor statementExecutor, requiremen
 			mode, parallel, steps_json, refined_at_ms, progress, progress_note, session_id, turn_id,
 			loop_count, last_error, source, created_at_ms, updated_at_ms, started_at_ms, completed_at_ms,
 			commit_sha, commit_message, commit_mode, commit_error, submitted_at_ms, workflow_json
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		WHERE ? IS NULL OR EXISTS (SELECT 1 FROM requirements WHERE id = ? AND updated_at_ms = ?)
 		ON CONFLICT(id) DO UPDATE SET
 			title=excluded.title, description=excluded.description, status=excluded.status,
 			priority=excluded.priority, position=excluded.position, workspace_path=excluded.workspace_path,
@@ -336,7 +353,7 @@ func saveRequirement(ctx context.Context, executor statementExecutor, requiremen
 			refined_at_ms=excluded.refined_at_ms, progress=excluded.progress, progress_note=excluded.progress_note,
 			session_id=excluded.session_id, turn_id=excluded.turn_id,
 			loop_count=excluded.loop_count, last_error=excluded.last_error, source=excluded.source,
-			updated_at_ms=excluded.updated_at_ms, started_at_ms=excluded.started_at_ms, completed_at_ms=excluded.completed_at_ms,
+			updated_at_ms=max(requirements.updated_at_ms + 1, excluded.updated_at_ms), started_at_ms=excluded.started_at_ms, completed_at_ms=excluded.completed_at_ms,
 			commit_sha=excluded.commit_sha, commit_message=excluded.commit_message, commit_mode=excluded.commit_mode,
 			commit_error=excluded.commit_error, submitted_at_ms=excluded.submitted_at_ms, workflow_json=excluded.workflow_json`,
 		requirement.ID, requirement.Title, requirement.Description, requirement.Status, requirement.Priority,
@@ -348,7 +365,11 @@ func saveRequirement(ctx context.Context, executor statementExecutor, requiremen
 		requirement.RefinedAt, requirement.Progress, requirement.ProgressNote, requirement.SessionID,
 		requirement.TurnID, requirement.LoopCount, requirement.LastError,
 		requirement.Source, requirement.CreatedAt, requirement.UpdatedAt, requirement.StartedAt, requirement.CompletedAt,
-		requirement.CommitSHA, requirement.CommitMessage, requirement.CommitMode, requirement.CommitError, requirement.SubmittedAt, string(workflow))
+		requirement.CommitSHA, requirement.CommitMessage, requirement.CommitMode, requirement.CommitError, requirement.SubmittedAt, string(workflow),
+		expected, requirement.ID, expected)
+	if expected != nil {
+		return requireOneEdit(result, err)
+	}
 	return err
 }
 
@@ -372,7 +393,7 @@ func (store *Store) AttachWorkSession(ctx context.Context, id, sessionID string,
 			progress = CASE WHEN status = 'queued' AND progress < 10 THEN 10 ELSE progress END,
 			progress_note = CASE WHEN status = 'queued' THEN 'AI 已开始执行' ELSE progress_note END,
 			started_at_ms = CASE WHEN started_at_ms = 0 THEN ? ELSE started_at_ms END,
-			updated_at_ms = ?
+			updated_at_ms = max(updated_at_ms + 1, ?)
 		WHERE id = ?`,
 		strings.TrimSpace(sessionID),
 		assignment.Provider, assignment.Harness, assignment.Execution,
@@ -385,16 +406,16 @@ func (store *Store) AttachWorkSession(ctx context.Context, id, sessionID string,
 }
 
 // DeleteRequirement 删除需求及它的时间线事件。
-func (store *Store) DeleteRequirement(ctx context.Context, id string) error {
+func (store *Store) DeleteRequirement(ctx context.Context, id string, expectedUpdatedAt int64) error {
 	transaction, err := store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer transaction.Rollback()
-	if _, err := transaction.ExecContext(ctx, `DELETE FROM requirement_events WHERE requirement_id = ?`, strings.TrimSpace(id)); err != nil {
+	if err := requireOneEdit(transaction.ExecContext(ctx, `DELETE FROM requirements WHERE id = ? AND updated_at_ms = ?`, id, expectedUpdatedAt)); err != nil {
 		return err
 	}
-	if _, err := transaction.ExecContext(ctx, `DELETE FROM requirements WHERE id = ?`, strings.TrimSpace(id)); err != nil {
+	if _, err := transaction.ExecContext(ctx, `DELETE FROM requirement_events WHERE requirement_id = ?`, id); err != nil {
 		return err
 	}
 	return transaction.Commit()

@@ -201,6 +201,9 @@ func (service *Service) UpdateRequirement(ctx context.Context, id string, patch 
 	if err != nil {
 		return Requirement{}, err
 	}
+	if patch.ExpectedUpdatedAt <= 0 || current.UpdatedAt != patch.ExpectedUpdatedAt {
+		return Requirement{}, ErrEditConflict
+	}
 	next := current
 	if len(patch.Workflow) > 0 {
 		if current.ActiveStageRunID != "" || current.SessionID != "" || current.StartedAt != 0 || current.AssignedAt != 0 || current.Status != StatusIdea && current.Status != StatusReady {
@@ -298,7 +301,6 @@ func (service *Service) UpdateRequirement(ctx context.Context, id string, patch 
 	if err := validateWorkflow(next.Workflow, next.WorkspaceKind); err != nil {
 		return Requirement{}, err
 	}
-	service.clearLoopMessage(current.ID)
 	if patch.Status != nil {
 		status, err := NormalizeStatus(*patch.Status)
 		if err != nil {
@@ -364,10 +366,7 @@ func (service *Service) UpdateRequirement(ctx context.Context, id string, patch 
 	if next.Workflow != nil && next.Status == StatusReady && len(next.Steps) == 0 {
 		return Requirement{}, fmt.Errorf("%w: 阶段排期前需至少一条验收步骤", ErrInvalid)
 	}
-	next.UpdatedAt = service.Now()
-	if err := service.store.SaveRequirement(ctx, next); err != nil {
-		return Requirement{}, err
-	}
+	next.UpdatedAt = max(service.Now(), current.UpdatedAt+1)
 	eventKind, eventMessage := "updated", "需求属性已更新"
 	if patch.Title != nil {
 		eventMessage = "标题更新为：" + next.Title
@@ -395,14 +394,19 @@ func (service *Service) UpdateRequirement(ctx context.Context, id string, patch 
 			eventKind, eventMessage = "scheduled", "已进入待排期"
 		}
 	}
-	service.appendEvent(ctx, next.ID, eventKind, eventMessage)
+	event := service.cardEvent(next, eventKind, eventMessage, next.UpdatedAt)
+	if err := service.store.SaveRequirementEdit(ctx, next, current.UpdatedAt, event); err != nil {
+		return Requirement{}, err
+	}
+	service.clearLoopMessage(current.ID)
 	service.Notify()
 	next.displayStageFailure(next.activeRun())
 	return next, nil
 }
 
 // DeleteRequirement 删除需求。
-func (service *Service) DeleteRequirement(ctx context.Context, id string) error {
+func (service *Service) DeleteRequirement(ctx context.Context, id string, expectedUpdatedAt int64) error {
+	id = strings.TrimSpace(id)
 	unlock := service.lockExecution(id)
 	defer unlock()
 	service.submitMu.Lock()
@@ -410,6 +414,9 @@ func (service *Service) DeleteRequirement(ctx context.Context, id string) error 
 	requirement, err := service.store.GetRequirement(ctx, id)
 	if err != nil {
 		return err
+	}
+	if expectedUpdatedAt <= 0 || requirement.UpdatedAt != expectedUpdatedAt {
+		return ErrEditConflict
 	}
 	if requirement.IsActive() {
 		return fmt.Errorf("%w: 执行中的需求不能删除，请先取消", ErrConflict)
@@ -423,15 +430,15 @@ func (service *Service) DeleteRequirement(ctx context.Context, id string) error 
 	}
 	for _, other := range all {
 		for _, dependency := range other.DependsOn {
-			if dependency == id {
+			if strings.TrimSpace(dependency) == requirement.ID {
 				return fmt.Errorf("%w: 需求仍被「%s」引用，请先调整依赖或归档", ErrConflict, other.Title)
 			}
 		}
 	}
-	if err := service.store.DeleteRequirement(ctx, id); err != nil {
+	if err := service.store.DeleteRequirement(ctx, requirement.ID, expectedUpdatedAt); err != nil {
 		return err
 	}
-	service.clearLoopMessage(id)
+	service.clearLoopMessage(requirement.ID)
 	service.Notify()
 	return nil
 }
@@ -451,11 +458,11 @@ func (service *Service) Reorder(ctx context.Context, ids []string) error {
 	now := service.Now()
 	for _, item := range items {
 		position, found := positions[item.ID]
-		if !found {
+		if !found || item.Position == position {
 			continue
 		}
 		item.Position = position
-		item.UpdatedAt = now
+		item.UpdatedAt = max(now, item.UpdatedAt+1)
 		if err := service.store.SaveRequirement(ctx, item); err != nil {
 			return err
 		}
@@ -465,10 +472,13 @@ func (service *Service) Reorder(ctx context.Context, ids []string) error {
 }
 
 // Refine 手动触发 AI 需求优化；必须指定 Work 工作区路径。
-func (service *Service) Refine(ctx context.Context, id, workspacePath, workspaceLabel, workspaceKind string) (Requirement, error) {
+func (service *Service) Refine(ctx context.Context, id, workspacePath, workspaceLabel, workspaceKind string, expectedUpdatedAt int64) (Requirement, error) {
 	requirement, err := service.store.GetRequirement(ctx, id)
 	if err != nil {
 		return Requirement{}, err
+	}
+	if expectedUpdatedAt <= 0 || requirement.UpdatedAt != expectedUpdatedAt {
+		return Requirement{}, ErrEditConflict
 	}
 	if requirement.Workflow != nil {
 		return Requirement{}, fmt.Errorf("%w: 已启用独立规划阶段", ErrConflict)
@@ -524,7 +534,10 @@ func (service *Service) Refine(ctx context.Context, id, workspacePath, workspace
 	if err != nil {
 		return Requirement{}, err
 	}
-	if current.SessionID != "" || (current.Status != StatusIdea && current.Status != StatusReady) || current.UpdatedAt != requirement.UpdatedAt || current.ExecutionRevision != requirement.ExecutionRevision {
+	if current.UpdatedAt != expectedUpdatedAt {
+		return Requirement{}, ErrEditConflict
+	}
+	if current.SessionID != "" || (current.Status != StatusIdea && current.Status != StatusReady) || current.ExecutionRevision != requirement.ExecutionRevision {
 		return Requirement{}, fmt.Errorf("%w: 需求已执行或已被修改，请通过纠偏调整", ErrConflict)
 	}
 	current.WorkspacePath = requirement.WorkspacePath
@@ -536,14 +549,13 @@ func (service *Service) Refine(ctx context.Context, id, workspacePath, workspace
 	current.CurrentStepIndex = -1
 	current.NextAction = current.Steps[0].Text
 	current.RefinedAt = service.Now()
-	current.UpdatedAt = service.Now()
-	requirement = current
-	if err := service.store.SaveRequirement(ctx, requirement); err != nil {
+	current.UpdatedAt = max(current.RefinedAt, current.UpdatedAt+1)
+	event := service.cardEvent(current, "refined", fmt.Sprintf("AI 拆解为 %d 个步骤", len(steps)), current.UpdatedAt)
+	if err := service.store.SaveRequirementEdit(ctx, current, expectedUpdatedAt, event); err != nil {
 		return Requirement{}, err
 	}
-	service.appendEvent(ctx, requirement.ID, "refined", fmt.Sprintf("AI 拆解为 %d 个步骤", len(steps)))
 	service.Notify()
-	return requirement, nil
+	return current, nil
 }
 
 // Dispatch 手动或调度器触发一次执行。
@@ -677,24 +689,20 @@ func (service *Service) Notify() {
 }
 
 func (service *Service) appendEvent(ctx context.Context, requirementID, kind, message string) {
-	event := Event{
-		ID:            defaultNewID("evt"),
-		RequirementID: requirementID,
-		Kind:          kind,
-		Message:       message,
-		At:            service.Now(),
-		StepIndex:     -1,
-		Actor:         "system",
+	item, err := service.store.GetRequirement(ctx, requirementID)
+	if err != nil {
+		item = Requirement{ID: requirementID, CurrentStepIndex: -1}
 	}
-	if requirement, err := service.store.GetRequirement(ctx, requirementID); err == nil {
-		event.StepIndex = requirement.CurrentStepIndex
-		event.Progress = requirement.Progress
-		event.Revision = requirement.ExecutionRevision
-		if event.StepIndex >= 0 && event.StepIndex < len(requirement.Steps) {
-			event.StepStatus = requirement.Steps[event.StepIndex].Status
-		}
+	_ = service.store.AppendEvent(ctx, service.cardEvent(item, kind, message, service.Now()))
+}
+
+func (service *Service) cardEvent(item Requirement, kind, message string, at int64) Event {
+	event := Event{ID: service.newID("evt"), RequirementID: item.ID, Kind: kind, Message: message,
+		At: at, StepIndex: item.CurrentStepIndex, Actor: "system", Progress: item.Progress, Revision: item.ExecutionRevision}
+	if event.StepIndex >= 0 && event.StepIndex < len(item.Steps) {
+		event.StepStatus = item.Steps[event.StepIndex].Status
 	}
-	_ = service.store.AppendEvent(ctx, event)
+	return event
 }
 
 func normalizeSteps(steps []Step) []Step {

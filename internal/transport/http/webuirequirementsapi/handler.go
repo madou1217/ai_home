@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -173,7 +174,17 @@ func (handler *Handler) handleRequirementItem(response http.ResponseWriter, requ
 		}
 		writeJSON(response, http.StatusOK, map[string]any{"ok": true, "requirement": updated})
 	case http.MethodDelete:
-		if err := handler.Service.DeleteRequirement(request.Context(), id); err != nil {
+		versions := request.URL.Query()["expectedUpdatedAt"]
+		if len(versions) != 1 {
+			writeServiceError(response, requirements.ErrEditConflict)
+			return
+		}
+		version, err := strconv.ParseInt(versions[0], 10, 64)
+		if err != nil || version <= 0 {
+			writeServiceError(response, requirements.ErrEditConflict)
+			return
+		}
+		if err := handler.Service.DeleteRequirement(request.Context(), id, version); err != nil {
 			writeServiceError(response, err)
 			return
 		}
@@ -189,16 +200,17 @@ func (handler *Handler) handleRefine(response http.ResponseWriter, request *http
 		return
 	}
 	var input struct {
-		WorkspacePath  string `json:"workspacePath"`
-		WorkspaceLabel string `json:"workspaceLabel"`
-		WorkspaceKind  string `json:"workspaceKind"`
+		ExpectedUpdatedAt int64  `json:"expectedUpdatedAt"`
+		WorkspacePath     string `json:"workspacePath"`
+		WorkspaceLabel    string `json:"workspaceLabel"`
+		WorkspaceKind     string `json:"workspaceKind"`
 	}
 	if request.ContentLength != 0 {
 		if !decodeJSON(response, request, handler.MaxBody, &input) {
 			return
 		}
 	}
-	updated, err := handler.Service.Refine(request.Context(), id, input.WorkspacePath, input.WorkspaceLabel, input.WorkspaceKind)
+	updated, err := handler.Service.Refine(request.Context(), id, input.WorkspacePath, input.WorkspaceLabel, input.WorkspaceKind, input.ExpectedUpdatedAt)
 	if err != nil {
 		writeServiceError(response, err)
 		return
@@ -484,6 +496,7 @@ func (handler *Handler) readSnapshot(ctx context.Context) (map[string]any, error
 	}
 	return map[string]any{
 		"supportsPublishedDependencies": true,
+		"supportsVersionedEdits":        true,
 
 		"requirements": snapshot.Requirements,
 		"settings":     snapshot.Settings,
@@ -514,6 +527,8 @@ func writeServiceError(response http.ResponseWriter, err error) {
 		status, code = http.StatusNotFound, "requirements_not_found"
 	case errors.Is(err, requirements.ErrInvalid):
 		status, code = http.StatusUnprocessableEntity, "requirements_invalid"
+	case errors.Is(err, requirements.ErrEditConflict):
+		status, code = http.StatusConflict, "requirements_edit_conflict"
 	case errors.Is(err, requirements.ErrConflict):
 		status, code = http.StatusConflict, "requirements_conflict"
 	case errors.Is(err, requirements.ErrUnavailable):

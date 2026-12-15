@@ -60,6 +60,8 @@ var (
 	ErrInvalid = errors.New("requirements_invalid")
 	// ErrConflict 表示状态迁移或并发写入不被允许。
 	ErrConflict = errors.New("requirements_conflict")
+	// ErrEditConflict 只用于打开后已变更或缺少版本的卡片，不等同于状态机拒绝。
+	ErrEditConflict = fmt.Errorf("%w: 需求版本缺失或已变化，请重新打开核对后再操作", ErrConflict)
 	// ErrUnavailable 表示执行依赖（账号、会话运行时）暂时不可用。
 	ErrUnavailable = errors.New("requirements_unavailable")
 )
@@ -320,6 +322,8 @@ type Event struct {
 
 // RequirementPatch 是局部更新；nil 表示不修改。
 type RequirementPatch struct {
+	// ExecutionRevision does not advance when an operator edits a draft.
+	ExpectedUpdatedAt    int64 `json:"expectedUpdatedAt"`
 	RequirePublishedDeps *bool `json:"requirePublishedDependencies,omitempty"`
 
 	Workflow       json.RawMessage `json:"workflow,omitempty"`

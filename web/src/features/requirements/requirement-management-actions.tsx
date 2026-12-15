@@ -1,4 +1,5 @@
-import { Button, Dropdown, Modal, Tooltip } from 'antd';
+import { Button, Dropdown, Tooltip } from 'antd';
+import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import { DeleteOutlined, InboxOutlined, MoreOutlined } from '@ant-design/icons';
 import type { Requirement } from './requirements-api';
 import { outcomePending } from './requirement-stage-types';
@@ -27,6 +28,7 @@ interface Props {
 }
 
 export default function RequirementManagementActions({ requirement, requirements, busy = false, onArchive, onDelete }: Props) {
+  const { confirm } = useDeviceOperationScope();
   const archive = canArchiveRequirement(requirement);
   const deletionBlock = requirementDeletionBlock(requirement, requirements);
   if (!archive && deletionBlock) return null;
@@ -40,7 +42,7 @@ export default function RequirementManagementActions({ requirement, requirements
       domEvent.stopPropagation();
       if (busy) return;
       if (key === 'archive' && archive) void onArchive();
-      if (key === 'delete' && !deletionBlock) Modal.confirm({
+      if (key === 'delete' && !deletionBlock) confirm({
         title: '删除这张需求？', content: requirement.title, okText: '删除', okButtonProps: { danger: true }, cancelText: '取消',
         onOk: () => onDelete()
       });

@@ -127,7 +127,8 @@ func (t HistoricalTurn) ReadClosedProjection(ctx context.Context, file *os.File,
 	proof := &ClosedProjection{Thread: t.ThreadID, Turn: t.TurnID, Cwd: t.Cwd, Items: map[string]string{}, Commands: map[string]projectionCommand{}}
 	calls := projectionCalls{map[string]bool{}, map[string]string{}, map[string]bool{}}
 	digest := sha256.New()
-	var header, observed, configured bool
+	var header bool
+	var contexts stageContexts
 	var prior string
 	var priorItems map[string]string
 	previous := t.NotBefore
@@ -142,9 +143,7 @@ func (t HistoricalTurn) ReadClosedProjection(ctx context.Context, file *os.File,
 			return nil
 		}
 		if !header || kind == "session_meta" {
-			if header || kind != "session_meta" || p["id"] != t.ThreadID || p["cwd"] != t.Cwd || p["history_mode"] != "paginated" ||
-				p["session_id"] != t.ThreadID || p["source"] != "vscode" || p["originator"] != "ai_home" || p["account_scoped"] != true ||
-				p["parent_thread_id"] != nil || p["forked_from_id"] != nil || p["thread_source"] != nil {
+			if header || kind != "session_meta" || !t.managedSession(p) {
 				return nil
 			}
 			header = true
@@ -182,13 +181,7 @@ func (t HistoricalTurn) ReadClosedProjection(ctx context.Context, file *os.File,
 			return nil
 		}
 		previous = at.UnixMilli()
-		if id, set := p["turn_id"]; set && id != t.TurnID {
-			return nil
-		}
-		if id, set := p["root_turn_id"]; set && id != t.TurnID {
-			return nil
-		}
-		if id, set := p["thread_id"]; set && id != t.ThreadID {
+		if !t.ownsStageRecord(p) {
 			return nil
 		}
 		digest.Write(scan.Bytes())
@@ -200,37 +193,38 @@ func (t HistoricalTurn) ReadClosedProjection(ctx context.Context, file *os.File,
 			}
 			proof.StartedAt = previous
 		case kind == "turn_context":
-			sandbox, _ := p["sandbox_policy"].(map[string]any)
-			if !(approval == "never" && sandbox["type"] == "danger-full-access" || approval == "untrusted" && sandbox["type"] == "workspace-write") ||
-				p["turn_id"] != t.TurnID || p["cwd"] != t.Cwd || p["model"] != model || p["effort"] != effort || p["approval_policy"] != approval {
+			if !contexts.observe(t, p) || contexts.proof.Model != model || contexts.proof.Effort != effort || contexts.proof.Approval != approval ||
+				!(approval == "never" && contexts.proof.Sandbox == "danger-full-access" || approval == "untrusted" && contexts.proof.Sandbox == "workspace-write") {
 				return nil
 			}
-			observed = true
+		case kind == "compacted":
+			if !contexts.compact(p) {
+				return nil
+			}
 		case kind == "event_msg" && p["type"] == "thread_settings_applied":
 			s, _ := p["thread_settings"].(map[string]any)
-			if p["thread_id"] != t.ThreadID || s["model"] != model || s["reasoning_effort"] != effort || s["service_tier"] != tier || s["cwd"] != t.Cwd || s["approval_policy"] != approval {
+			if !contexts.settings(t, p) || s["service_tier"] != tier {
 				return nil
 			}
-			configured = true
 		case kind == "event_msg" && p["type"] == "item_completed":
-			if !observed || p["turn_id"] != t.TurnID || p["thread_id"] != t.ThreadID || !calls.item(p, proof) {
+			if !contexts.ready() || p["turn_id"] != t.TurnID || p["thread_id"] != t.ThreadID || !calls.item(p, proof) {
 				return nil
 			}
 		case kind == "event_msg" && p["type"] == "task_complete":
-			if !observed || p["turn_id"] != t.TurnID || p["root_turn_id"] != t.TurnID {
+			if !contexts.ready() || p["turn_id"] != t.TurnID || p["root_turn_id"] != t.TurnID {
 				return nil
 			}
 			proof.CompletedAt = previous
 		case kind == "response_item" && (p["type"] == "message" || p["type"] == "reasoning"),
-			kind == "event_msg" && p["type"] == "token_count", kind == "world_state", kind == "token_usage_record", kind == "compacted":
-		case kind == "response_item" && observed && calls.response(p, t.Cwd):
+			kind == "event_msg" && p["type"] == "token_count", kind == "world_state", kind == "token_usage_record":
+		case kind == "response_item" && contexts.ready() && calls.response(p, t.Cwd):
 		default:
 			return nil
 		}
 	}
 	after, err := file.Stat()
 	if ctx.Err() != nil || scan.Err() != nil || err != nil || after.Size() != info.Size() || verifySnapshot(file.Name(), file, info) != nil ||
-		!configured || proof.CompletedAt == 0 || len(proof.Commands) == 0 || len(proof.Commands) != len(calls.commands) {
+		!contexts.proof.HasSettings || proof.CompletedAt == 0 || len(proof.Commands) == 0 || len(proof.Commands) != len(calls.commands) {
 		return nil
 	}
 	for _, pending := range calls.pending {

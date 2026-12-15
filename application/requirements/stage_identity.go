@@ -6,9 +6,14 @@ import (
 	"strings"
 )
 
-// A transient rollout read can omit the model on the terminal poll. Retain
-// actual earlier evidence only for the same fully identified native turn.
+// A transient progress read can omit the model. Only a live progress poll
+// can reuse earlier evidence: settlement must stand on its own, including
+// interruption, blocked reports and failed turns that contributed steps.
 func (r *StageRun) updateObserved(obs StageObservation) {
+	if obs.State != "" && obs.State != "running" && obs.State != "draining" {
+		r.Observed = obs.Observed
+		return
+	}
 	if obs.Observed == nil {
 		if obs.NativeThreadID != "" && obs.NativeThreadID != r.NativeThreadID {
 			r.Observed = nil

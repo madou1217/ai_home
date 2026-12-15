@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/madou1217/ai_home/application/requirements"
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
+	"github.com/madou1217/ai_home/internal/runtime/codexrollout"
 )
 
 // Keep the initial read and the actor's post-RPC recheck consistent. Do not
@@ -48,15 +50,14 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 		return "", empty, fmt.Errorf("%w: 无法确认原会话归属或空闲状态", requirements.ErrConflict)
 	}
 	binding := sess.RuntimeBinding
-	native := str(binding["stageNativeTurnId"])
+	native, _ := binding["stageNativeTurnId"].(string)
 	obs, _ := binding["requirementStageObserved"].(map[string]any)
 	actual, spec := r.Observed, r.Requested
-	if native == "" || binding["stageCanonicalTurnId"] != r.TurnID || obs["threadId"] != r.NativeThreadID || obs["turnId"] != r.TurnID ||
+	if native == "" || strings.TrimSpace(native) != native || binding["stageCanonicalTurnId"] != r.TurnID || obs["threadId"] != r.NativeThreadID || obs["turnId"] != r.TurnID ||
 		actual == nil || actual.EvidenceSource == "" || actual.Provider != spec.Provider || actual.AccountRef != spec.AccountRef || obs["accountRef"] != spec.AccountRef ||
 		actual.Model != spec.Model || obs["model"] != spec.Model || spec.Model == "" || actual.ReasoningEffort != spec.ReasoningEffort || obs["reasoningEffort"] != actual.ReasoningEffort ||
 		obs["serviceTier"] != actual.ServiceTier || actual.ServiceTier != spec.ServiceTier && !(spec.ServiceTier == "fast" && actual.ServiceTier == "priority") ||
-		actual.Sandbox == "" || obs["sandbox"] != actual.Sandbox || actual.ApprovalPolicy == "" || obs["approvalPolicy"] != actual.ApprovalPolicy ||
-		d.stageRolloutModel(ctx, spec.AccountRef, obs, native) != spec.Model {
+		actual.Sandbox == "" || obs["sandbox"] != actual.Sandbox || actual.ApprovalPolicy == "" || obs["approvalPolicy"] != actual.ApprovalPolicy {
 		return "", empty, fmt.Errorf("%w: 账号、模型、权限或原生轮次凭证不匹配", requirements.ErrConflict)
 	}
 	snap, err := c.UnderlyingStore().ReadHeldStageSnapshot(ctx, sess)
@@ -83,18 +84,24 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 			}
 			claim.ParentTurn = parent.TurnID
 		}
-		file, target := d.historicalSource(item.WorkspacePath, r, chatruntime.HistoricalStageSource{
-			Home: str(obs["codexHome"]), Path: str(obs["rolloutPath"]), NativeTurn: native, Model: actual.Model, Effort: actual.ReasoningEffort,
-			Terminal: event.Type, EndedAt: time.Now().UnixMilli(),
-		})
-		if file == nil {
+		file, err := d.boundStageFile(spec.AccountRef, obs)
+		if err == requirements.ErrStageEvidenceUnavailable {
+			return "", empty, err
+		}
+		if err != nil {
 			return "", empty, fmt.Errorf("%w: 原生记录路径不属于该阶段账号", requirements.ErrConflict)
 		}
 		defer file.Close()
+		target := codexrollout.HistoricalTurn{ThreadID: r.NativeThreadID, TurnID: native, Cwd: item.WorkspacePath, Terminal: event.Type, NotBefore: r.CreatedAt, NotAfter: time.Now().UnixMilli()}
 		claim.Projection = target.ReadClosedProjection(ctx, file, actual.Model, actual.ReasoningEffort, actual.ServiceTier, actual.ApprovalPolicy)
 		if claim.Projection == nil || claim.Projection.CompletedAt <= event.At {
 			return "", empty, fmt.Errorf("%w: 未核实写入失败后的完整原生轮次和命令回执", requirements.ErrConflict)
 		}
+	} else if _, err := d.closedStageModel(ctx, sess, r, event.EventEnvelope); err != nil {
+		if err == requirements.ErrStageEvidenceUnavailable {
+			return "", empty, err
+		}
+		return "", empty, fmt.Errorf("%w: 原生失败轮次的模型凭证缺失或不匹配", requirements.ErrConflict)
 	}
 	n, err := c.InspectHeldStage(ctx, sess, cmd, claim)
 	if err != nil || n < 1 {

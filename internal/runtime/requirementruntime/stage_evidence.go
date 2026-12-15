@@ -1,21 +1,15 @@
 package requirementruntime
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/madou1217/ai_home/application/requirements"
-	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
-	"github.com/madou1217/ai_home/internal/runtime/codexrollout"
-	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
 )
 
 func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Requirement, r requirements.StageRun) (requirements.StageObservation, error) {
@@ -67,7 +61,7 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 		return unconfirmedStage(s, last.EventEnvelope)
 	}
 	observed, _ := s.RuntimeBinding["requirementStageObserved"].(map[string]any)
-	if str(observed["turnId"]) == o.TurnID {
+	if observed["turnId"] == o.TurnID {
 		o.NativeThreadID = str(observed["threadId"])
 		identity := &requirements.StageIdentity{Provider: "codex", AccountRef: str(observed["accountRef"]), ServiceTier: str(observed["serviceTier"]), ReasoningEffort: str(observed["reasoningEffort"]), EvidenceSource: "codex.thread + verified account"}
 		identity.Sandbox = str(observed["sandbox"])
@@ -75,8 +69,9 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 		if v, ok := observed["networkAccess"].(bool); ok {
 			identity.NetworkAccess = &v
 		}
-		if str(s.RuntimeBinding["stageCanonicalTurnId"]) == o.TurnID {
-			model := d.stageRolloutModel(ctx, r.Requested.AccountRef, observed, str(s.RuntimeBinding["stageNativeTurnId"]))
+		if last.Type == "" && s.RuntimeBinding["stageCanonicalTurnId"] == o.TurnID {
+			native, _ := s.RuntimeBinding["stageNativeTurnId"].(string)
+			model := d.liveStageModel(ctx, s, observed, native)
 			if model != "" {
 				identity.Model = model
 				identity.EvidenceSource += " + rollout.turn_context"
@@ -188,6 +183,19 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 			}
 			return o, nil
 		}
+		// Only the final page after quiescence can supply settlement evidence.
+		// A missing or inconsistent context leaves the model unverified. An
+		// actual read error defers reconciliation without replaying the turn.
+		if o.Observed != nil {
+			model, err := d.closedStageModel(ctx, s, r, last.EventEnvelope)
+			if err == requirements.ErrStageEvidenceUnavailable {
+				return requirements.StageObservation{}, err
+			}
+			if err == nil {
+				o.Observed.Model = model
+				o.Observed.EvidenceSource += " + rollout.turn_context"
+			}
+		}
 	}
 	switch terminal {
 	case "turn.failed":
@@ -297,112 +305,6 @@ func stageSummary(s string) string {
 	return clip(strings.TrimSpace(s), 12000)
 }
 
-// A managed account's sessions link is created by accountprojection and points
-// to the host Codex sessions directory. No other symlink target may extend the
-// evidence boundary. Open relative to the accepted root so a nested link cannot
-// escape it between validation and reading the header or model.
-func (d *WorkDispatcher) openStageRollout(account, home, path string) (*os.File, error) {
-	if !filepath.IsAbs(home) || !filepath.IsAbs(path) || filepath.Clean(path) != path {
-		return nil, os.ErrInvalid
-	}
-	// thread/start reports a projected path; thread/resume can return the same
-	// rollout's physical path. Only the verified managed sessions link below
-	// entitles either spelling to resolve to the configured host sessions root.
-	rel, err := filepath.Rel(home, path)
-	physical := err != nil || !filepath.IsLocal(rel)
-	tree, name := "sessions", ""
-	if !physical {
-		var ok bool
-		tree, name, ok = strings.Cut(rel, string(os.PathSeparator))
-		if !ok || (tree != "sessions" && tree != "archived_sessions") {
-			return nil, os.ErrPermission
-		}
-	}
-	rootDir := filepath.Join(home, tree)
-	info, err := os.Lstat(rootDir)
-	if err != nil {
-		return nil, err
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		nativeConfigDir := providerroot.ConfigDir("codex")
-		projection := sessionread.ResolveAccountRuntimeDir(d.AIHomeDir, "codex", account)
-		if tree != "sessions" || projection == "" || !chatruntime.IsPublicAccountRef(account) || filepath.Clean(home) != filepath.Join(projection, nativeConfigDir) || !filepath.IsAbs(d.HostHomeDir) {
-			return nil, os.ErrPermission
-		}
-		host, err := filepath.EvalSymlinks(d.HostHomeDir)
-		if err != nil {
-			return nil, err
-		}
-		target, err := filepath.EvalSymlinks(rootDir)
-		if err != nil || target != filepath.Join(host, nativeConfigDir, "sessions") {
-			return nil, os.ErrPermission
-		}
-		if physical {
-			name, err = filepath.Rel(target, path)
-			if err != nil {
-				return nil, os.ErrPermission
-			}
-		}
-		rootDir = target
-		info, err = os.Lstat(target)
-		if err != nil || !info.IsDir() {
-			return nil, os.ErrPermission
-		}
-	} else if physical || !info.IsDir() {
-		return nil, os.ErrPermission
-	}
-	if !filepath.IsLocal(name) || name == "." || filepath.Ext(name) != ".jsonl" {
-		return nil, os.ErrPermission
-	}
-	root, err := os.OpenRoot(rootDir)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	openedRoot, err := root.Stat(".")
-	if err != nil || !os.SameFile(info, openedRoot) {
-		return nil, os.ErrPermission
-	}
-	info, err = root.Stat(name)
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, os.ErrPermission
-	}
-	f, err := root.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	actual, err := f.Stat()
-	if err != nil || !actual.Mode().IsRegular() || !os.SameFile(info, actual) {
-		f.Close()
-		return nil, os.ErrPermission
-	}
-	return f, nil
-}
-func (d *WorkDispatcher) stageRolloutModel(ctx context.Context, account string, b map[string]any, nativeID string) string {
-	thread := str(b["threadId"])
-	if thread == "" || nativeID == "" || str(b["accountRef"]) != account {
-		return ""
-	}
-	file, err := d.openStageRollout(account, str(b["codexHome"]), str(b["rolloutPath"]))
-	if err != nil {
-		return ""
-	}
-	defer file.Close()
-	sc := bufio.NewScanner(file)
-	sc.Buffer(make([]byte, 4096), 1<<20)
-	var h struct {
-		Type    string
-		Payload struct{ ID string }
-	}
-	if !sc.Scan() || json.Unmarshal(sc.Bytes(), &h) != nil || h.Type != "session_meta" || h.Payload.ID != thread {
-		return ""
-	}
-	model, err := codexrollout.ReadFileModel(ctx, file, nativeID)
-	if err != nil {
-		return ""
-	}
-	return model
-}
 func stageSubagents(items []chatruntime.TimelineItem, turnID, parent string, history []requirements.StageSubagent) []requirements.StageSubagent {
 	if parent == "" {
 		return history
@@ -536,15 +438,11 @@ func (d *WorkDispatcher) verifyStageStopped(ctx context.Context, item requiremen
 	}
 	if reviewRetry {
 		observed, _ := sess.RuntimeBinding["requirementStageObserved"].(map[string]any)
-		nativeTurn := str(sess.RuntimeBinding["stageNativeTurnId"])
+		nativeTurn, _ := sess.RuntimeBinding["stageNativeTurnId"].(string)
 		if sess.State != "idle" || sess.ActiveTurn != nil ||
-			str(observed["accountRef"]) != r.Requested.AccountRef || str(observed["threadId"]) != r.NativeThreadID || str(observed["turnId"]) != r.TurnID ||
-			str(sess.RuntimeBinding["stageCanonicalTurnId"]) != r.TurnID || nativeTurn == "" {
+			observed["accountRef"] != r.Requested.AccountRef || observed["threadId"] != r.NativeThreadID || observed["turnId"] != r.TurnID ||
+			sess.RuntimeBinding["stageCanonicalTurnId"] != r.TurnID || nativeTurn == "" {
 			return fmt.Errorf("%w: 原审核账号、线程、轮次或空闲状态未确认", requirements.ErrConflict)
-		}
-		model := d.stageRolloutModel(ctx, r.Requested.AccountRef, observed, nativeTurn)
-		if model == "" || model != r.Requested.Model {
-			return fmt.Errorf("%w: 原审核轮次的模型凭证缺失或不匹配", requirements.ErrConflict)
 		}
 	}
 	if sess.ActiveTurn != nil || sess.State != "idle" && sess.State != "closed" {
@@ -578,6 +476,14 @@ func (d *WorkDispatcher) verifyStageStopped(ctx context.Context, item requiremen
 	}
 	if !quiet {
 		return fmt.Errorf("%w: 原生子树仍有活动", requirements.ErrConflict)
+	}
+	if reviewRetry {
+		if _, err := d.closedStageModel(ctx, sess, r, terminal.EventEnvelope); err != nil {
+			if err == requirements.ErrStageEvidenceUnavailable {
+				return err
+			}
+			return fmt.Errorf("%w: 原审核轮次的模型凭证缺失或不匹配", requirements.ErrConflict)
+		}
 	}
 	return nil
 }

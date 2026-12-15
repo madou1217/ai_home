@@ -95,6 +95,10 @@ func (submitter *CheckpointSubmitter) VerifyWorkspace(ctx context.Context, item 
 	return fmt.Errorf("%w: 工作区与最近验收快照 %s 有 %d 项差异（%s）；请核对差异并通过补充需求验收，或明确恢复版本后重新排期", requirements.ErrConflict, commit, len(changes.Files), strings.Join(paths, "、"))
 }
 
+func (submitter *CheckpointSubmitter) SupportsRecoveryCheckpoints() bool {
+	return submitter != nil && submitter.open != nil
+}
+
 func (submitter *CheckpointSubmitter) InspectRecoveryTree(ctx context.Context, item requirements.Requirement, input string) (string, int, error) {
 	if submitter == nil || submitter.open == nil {
 		return "", 0, requirements.ErrUnavailable

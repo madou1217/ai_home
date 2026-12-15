@@ -31,6 +31,16 @@ func heldInspectionError(err error) error {
 	return fmt.Errorf("%w: 未确认原生回执或后台静止，继续保留工作区", requirements.ErrConflict)
 }
 
+// Only a local chat service implements the projection checks below. This
+// reports implementation support, without probing accounts or loading actors.
+func (d *WorkDispatcher) SupportsProjectionRecovery() bool {
+	if d == nil {
+		return false
+	}
+	_, err := d.stageChat()
+	return err == nil
+}
+
 // This does not make an unknown turn eligible for VerifyStageStopped. Check
 // the original session, model and held terminal again before inspecting it.
 func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.Requirement, r requirements.StageRun) (string, requirements.StageRecoveryEvidence, error) {

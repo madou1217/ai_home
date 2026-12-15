@@ -77,6 +77,25 @@ type recoveryFreezer interface {
 	FreezeRecoveryBoundary(ctx context.Context, item Requirement, parent, expectedTree string) (ReviewSnapshot, error)
 }
 
+// SupportsStageProjectionRecovery describes the running adapters, not the
+// eligibility of a particular hold. Never open a checkout or a native session
+// to decide what a GET can advertise. Older failure-only verifiers do not opt in.
+func (s *Service) SupportsStageProjectionRecovery() bool {
+	verifier, ok := s.stageRuntime.(interface {
+		heldStageVerifier
+		SupportsProjectionRecovery() bool
+	})
+	if !ok || !verifier.SupportsProjectionRecovery() {
+		return false
+	}
+	checkpoints, ok := s.submitter.(interface {
+		recoveryFreezer
+		WorkspaceVerifier
+		SupportsRecoveryCheckpoints() bool
+	})
+	return ok && checkpoints.SupportsRecoveryCheckpoints()
+}
+
 var recoveryTree = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 
 // Even parallel cards cannot share the mutable tree being reconciled.

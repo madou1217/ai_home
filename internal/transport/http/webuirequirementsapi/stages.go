@@ -34,12 +34,16 @@ func (h *Handler) stageRuns(w http.ResponseWriter, r *http.Request, path string)
 			methodNotAllowed(w, "GET")
 			return
 		}
+		w.Header().Set("Cache-Control", "no-store")
 		runs, e := h.Service.StageRuns(r.Context(), parts[0])
 		if e != nil {
 			writeServiceError(w, e)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "runs": runs})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok": true, "runs": runs,
+			"supportsStageProjectionRecovery": h.Service.SupportsStageProjectionRecovery(),
+		})
 		return
 	}
 	if len(parts) != 4 || parts[1] != "stage-runs" || parts[0] == "" || parts[2] == "" || strings.TrimSpace(parts[0]) != parts[0] {

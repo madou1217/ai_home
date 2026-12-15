@@ -18,22 +18,20 @@ import {
   ReloadOutlined,
   RobotOutlined,
   SendOutlined,
-  SettingOutlined,
   StopOutlined,
-  ThunderboltOutlined,
   UnorderedListOutlined
 } from '@ant-design/icons';
 import {
-  Button, Card, Drawer, Empty, Form, Input, InputNumber, Modal,
+  Button, Card, Drawer, Empty, Form, Input, Modal,
   Pagination, Progress, Segmented, Select, Space, Switch, Table, Tag, Tooltip, message
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { accountsAPI, modelsAPI, sessionsAPI, sshHostsAPI, workspaceConnectorsAPI } from '@/services/api';
+import { sessionsAPI, sshHostsAPI, workspaceConnectorsAPI } from '@/services/api';
 import { useActiveDeviceScope, useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import type { AggregatedProject } from '@/types';
 import type { SshWorkspace } from '@/features/ssh-hosts/ssh-hosts-model';
 import type { WorkspaceConnector } from '@/features/workspace-connectors/workspace-connectors-model';
-import { chatRuntimeProviders } from '@/features/chat-runtime/runtime-provider-registry';
+import RequirementScheduler from './requirement-scheduler';
 import {
   requirementsAPI,
   type Requirement,
@@ -41,7 +39,6 @@ import {
   type RequirementSnapshot,
   type RequirementStatus,
   type RequirementStep,
-  type ServerProfileView,
   type WorkWorkspaceOption
 } from './requirements-api';
 import styles from './requirements.module.css';
@@ -81,10 +78,6 @@ function executionLabel(value: string): string {
   return EXECUTION_LABEL[value] || (value ? value : '自动选号');
 }
 
-function effortFromModel(model: string): string {
-  const match = /-(low|medium|high|xhigh)$/.exec(String(model || '').toLowerCase());
-  return match ? match[1] : '';
-}
 type StageFilter = 'overview' | RequirementStatus;
 
 const STAGE_ORDER: RequirementStatus[] = [
@@ -196,34 +189,30 @@ function DeviceRequirementsBoard() {
   const [reviewing, setReviewing] = useState<Requirement | null>(null);
   const [sourcePublishing, setSourcePublishing] = useState<Requirement | null>(null);
   const [importOpen, setImportOpen] = useState(false);
-  const [schedulerOpen, setSchedulerOpen] = useState(false);
+  const importing = useRef(false);
+  const [importBusy, setImportBusy] = useState(false);
   const [busyId, setBusyId] = useState<string>('');
   const [projects, setProjects] = useState<AggregatedProject[]>([]);
   const [sshWorkspaces, setSshWorkspaces] = useState<SshWorkspace[]>([]);
   const [connectorWorkspaces, setConnectorWorkspaces] = useState<WorkspaceConnector[]>([]);
   const [workspacesLoading, setWorkspacesLoading] = useState(false);
-  const [schedulerProviders, setSchedulerProviders] = useState<string[]>([]);
-  const [schedulerModels, setSchedulerModels] = useState<Record<string, string[]>>({});
-  const [schedulerLabels, setSchedulerLabels] = useState<Record<string, Record<string, string>>>({});
-  const [schedulerAccounts, setSchedulerAccounts] = useState<Array<{ provider: string; accountRef: string; label: string; status: string }>>([]);
-  const [schedulerOptionsLoading, setSchedulerOptionsLoading] = useState(false);
-  const [schedulerOptionsError, setSchedulerOptionsError] = useState('');
-  const [serverProfiles, setServerProfiles] = useState<ServerProfileView[]>([]);
+  const workspaceGeneration = useRef(0);
+  const [editorBinding, setEditorBinding] = useState<{ version: number; workspace?: WorkWorkspaceOption }>();
+  const [importBinding, setImportBinding] = useState<typeof editorBinding>();
+  const [workspaceProfile, setWorkspaceProfile] = useState<string | null>(null);
   const [form] = Form.useForm<RequirementFormValues>();
   const [importForm] = Form.useForm<{ format: string; workspacePath?: string; content: string }>();
-  const [schedulerForm] = Form.useForm<{ enabled: boolean; serverProfileId?: string; serverLabel?: string; provider: string; model: string; accountRef?: string; reasoningEffort?: string; serviceTier?: string; maxParallel?: number }>();
   const linkedId = useRef(typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('requirement'));
   const detailRef = useRef<string>('');
   const editorWorkspacePath = Form.useWatch('workspacePath', form);
   const editorDependencies = Form.useWatch('dependsOn', form);
   const editorWorkflow = Form.useWatch('workflow', form);
-  const schedulerProvider = Form.useWatch('provider', schedulerForm);
-  const schedulerModel = Form.useWatch('model', schedulerForm);
-  const schedulerAccountRef = Form.useWatch('accountRef', schedulerForm);
-  const schedulerServerProfileId = Form.useWatch('serverProfileId', schedulerForm) || '';
-  const activeServerProfileId = schedulerOpen ? schedulerServerProfileId : (snapshot?.settings?.serverProfileId || '');
+  const activeServerProfileId = snapshot?.settings.serverProfileId || '';
 
-  const applySnapshot = useCallback((next: RequirementSnapshot) => { setSnapshot(next); setError(''); }, []);
+  const applySnapshot = useCallback((next: RequirementSnapshot) => {
+    setSnapshot(current => current && next.settings.updatedAt < current.settings.updatedAt ? current : next);
+    setError('');
+  }, []);
   const refresh = useCallback(async (options?: { silent?: boolean }) => {
     if (!isCurrent()) return;
     if (!options?.silent) setLoading(true);
@@ -234,6 +223,8 @@ function DeviceRequirementsBoard() {
     finally { setLoading(false); }
   }, [applySnapshot, isCurrent, target]);
   const loadWorkWorkspaces = useCallback(async (serverProfileId = '') => {
+    const generation = ++workspaceGeneration.current;
+    const current = () => generation === workspaceGeneration.current && isCurrent();
     setWorkspacesLoading(true);
     try {
       const [projectList, sshList, connectorList] = await Promise.all([
@@ -241,54 +232,15 @@ function DeviceRequirementsBoard() {
         sshHostsAPI.listWorkspaces({ serverProfileId }),
         workspaceConnectorsAPI.list({ serverProfileId }).catch(() => ({ ok: false, count: 0, workspaces: [] as WorkspaceConnector[] }))
       ]);
+      if (!current()) return;
+      setWorkspaceProfile(serverProfileId);
       setProjects(Array.isArray(projectList) ? projectList : []);
       setSshWorkspaces(Array.isArray(sshList) ? sshList as SshWorkspace[] : []);
       setConnectorWorkspaces(Array.isArray(connectorList?.workspaces) ? connectorList.workspaces : []);
-    } catch { setProjects([]); setSshWorkspaces([]); setConnectorWorkspaces([]); }
-    finally { setWorkspacesLoading(false); }
-  }, []);
-
-  const loadSchedulerOptions = useCallback(async (serverProfileId = '') => {
-    setSchedulerOptionsLoading(true);
-    setSchedulerOptionsError('');
-    try {
-      const [accountResult, catalog] = await Promise.all([
-        accountsAPI.list({ serverProfileId }),
-        modelsAPI.listCatalog({ serverProfileId })
-      ]);
-      const supported = new Set(chatRuntimeProviders.providers().map(String));
-      const providers = new Set<string>();
-      const accounts: Array<{ provider: string; accountRef: string; label: string; status: string }> = [];
-      for (const account of accountResult.accounts || []) {
-        const provider = String(account.provider || '');
-        const accountRef = String(account.accountRef || '');
-        if (!provider || !accountRef || !supported.has(provider)) continue;
-        if ((account as { gateway?: boolean }).gateway) continue;
-        providers.add(provider);
-        const record = account as { label?: string; displayName?: string; email?: string; status?: string };
-        accounts.push({
-          provider,
-          accountRef,
-          label: record.label || record.displayName || record.email || accountRef,
-          status: String(record.status || '')
-        });
-      }
-      setSchedulerProviders(Array.from(providers).sort());
-      setSchedulerModels(catalog.models || {});
-      setSchedulerLabels(catalog.labels || {});
-      setSchedulerAccounts(accounts.sort((left, right) => left.label.localeCompare(right.label)));
-      return { providers: Array.from(providers).sort(), models: catalog.models || {}, labels: catalog.labels || {}, accounts };
-    } catch (optionError) {
-      setSchedulerOptionsError(optionError instanceof Error ? optionError.message : '无法读取可用 Provider / 模型目录');
-      setSchedulerProviders([]);
-      setSchedulerModels({});
-      setSchedulerLabels({});
-      setSchedulerAccounts([]);
-      return null;
-    } finally {
-      setSchedulerOptionsLoading(false);
-    }
-  }, []);
+    } catch {
+      if (current()) setWorkspaceProfile(null);
+    } finally { if (current()) setWorkspacesLoading(false); }
+  }, [isCurrent]);
 
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
@@ -301,9 +253,6 @@ function DeviceRequirementsBoard() {
     const onPopState = () => setWorkspaceFilter(initialWorkspaceFilter());
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
-  useEffect(() => {
-    void requirementsAPI.listServers().then(setServerProfiles).catch(() => setServerProfiles([]));
   }, []);
   useEffect(() => { void loadWorkWorkspaces(activeServerProfileId); }, [activeServerProfileId, loadWorkWorkspaces]);
   useEffect(() => {
@@ -321,7 +270,7 @@ function DeviceRequirementsBoard() {
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onFocus);
     return () => { window.removeEventListener('focus', onFocus); document.removeEventListener('visibilitychange', onFocus); };
-  }, [loadWorkWorkspaces, refresh]);
+  }, [activeServerProfileId, loadWorkWorkspaces, refresh]);
   useEffect(() => {
     if (!snapshot || !detail) return;
     const found = snapshot.requirements.find((item) => item.id === detail.id);
@@ -333,17 +282,17 @@ function DeviceRequirementsBoard() {
   const staleEdit = editing && (editConflict || !currentEdit || currentEdit.updatedAt !== editing.updatedAt || !canEditRequirementPlan(currentEdit));
   const scheduler = snapshot?.scheduler;
 
-  const workWorkspaces = useMemo<WorkWorkspaceOption[]>(() => {
+  const inventory = useMemo(() => {
     const map = new Map<string, WorkWorkspaceOption>();
-    for (const project of projects) {
+    for (const project of workspaceProfile === activeServerProfileId ? projects : []) {
       if (!project.path) continue;
       map.set(project.path, { path: project.path, label: project.name || pathLabel(project.path), kind: 'local', detail: project.path });
     }
-    for (const workspace of sshWorkspaces) {
+    for (const workspace of workspaceProfile === activeServerProfileId ? sshWorkspaces : []) {
       if (!workspace.projectPath) continue;
       map.set(workspace.projectPath, { path: workspace.projectPath, label: `远程 · ${workspace.label || pathLabel(workspace.projectPath)}`, kind: 'ssh', detail: workspace.remoteRoot || workspace.projectPath });
     }
-    for (const workspace of connectorWorkspaces) {
+    for (const workspace of workspaceProfile === activeServerProfileId ? connectorWorkspaces : []) {
       if (!workspace.shadowPath) continue;
       const state = workspace.state === 'online' ? '在线' : workspace.state === 'revoked' ? '已撤销' : '离线';
       map.set(workspace.shadowPath, {
@@ -353,13 +302,19 @@ function DeviceRequirementsBoard() {
         detail: [workspace.rootLabel, state].filter(Boolean).join(' · ')
       });
     }
+    return map;
+  }, [projects, sshWorkspaces, connectorWorkspaces, activeServerProfileId, workspaceProfile]);
+
+  // Recorded paths are display evidence, not an inventory for new bindings.
+  const workWorkspaces = useMemo<WorkWorkspaceOption[]>(() => {
+    const map = new Map(inventory);
     for (const requirement of requirements) {
       if (!requirement.workspacePath || map.has(requirement.workspacePath)) continue;
       const kind = requirement.workspaceKind === 'ssh' ? 'ssh' : requirement.workspaceKind === 'connector' ? 'connector' : 'local';
       map.set(requirement.workspacePath, { path: requirement.workspacePath, label: requirement.workspaceLabel || pathLabel(requirement.workspacePath), kind, detail: requirement.workspacePath });
     }
     return Array.from(map.values()).sort((left, right) => left.label.localeCompare(right.label));
-  }, [projects, requirements, sshWorkspaces, connectorWorkspaces]);
+  }, [requirements, inventory]);
 
   const workspaceOption = useCallback((path: string) => workWorkspaces.find((workspace) => workspace.path === path), [workWorkspaces]);
   const stageUnsupportedReason = activeServerProfileId
@@ -384,13 +339,13 @@ function DeviceRequirementsBoard() {
     }
     return options;
   }, [workWorkspaces]);
-  const requirementWorkspaceOptions = useMemo(() => workWorkspaces.map((workspace) => {
+  const requirementWorkspaceOptions = useMemo(() => Array.from(inventory.values()).map((workspace) => {
     const suffix = workspace.kind === 'ssh' ? ' · 远程' : workspace.kind === 'connector' ? ' · 本地工作区' : '';
     return {
       label: `${workspace.label}${suffix} · ${workspace.detail || workspace.path}`,
       value: workspace.path
     };
-  }), [workWorkspaces]);
+  }), [inventory]);
   const dependencyOptions = useMemo(() => requirements
     .filter((item) => item.id !== editing?.id && item.workspacePath === editorWorkspacePath && item.status !== 'archived')
     .map((item) => ({ label: item.title + ' · ' + (needsHistoricalReview(item) ? '历史待复核' : hasReviewedSubmission(item) ? '已验收快照' : outcomePending(item) ? '结果待核对' : STATUS_LABEL[item.status]), value: item.id })),
@@ -464,94 +419,6 @@ function DeviceRequirementsBoard() {
   useEffect(() => { setStagePage(1); }, [activeStage, stageFilter, query, workspaceFilter]);
   useEffect(() => { setStagePage((page) => Math.min(page, Math.max(1, Math.ceil(stageItems.length / stagePageSize)))); }, [stageItems.length]);
 
-  const schedulerProviderOptions = useMemo(() => {
-    const providers = new Set(schedulerProviders);
-    const current = snapshot?.settings?.provider;
-    if (current) providers.add(current);
-    return Array.from(providers).sort().map((provider) => ({ label: provider, value: provider }));
-  }, [schedulerProviders, snapshot?.settings?.provider]);
-
-  const schedulerServerOptions = useMemo(() => {
-    const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
-    const remoteProfiles = serverProfiles.filter((profile) => {
-      try { return new URL(profile.endpoint).origin !== currentOrigin; } catch { return true; }
-    });
-    return [
-      { label: '本地（当前 Server）', value: '' },
-      ...remoteProfiles.map((profile) => ({
-        label: `${profile.label} · ${profile.endpoint}`,
-        value: profile.id
-      }))
-    ];
-  }, [serverProfiles]);
-
-  const schedulerModelOptions = useMemo(() => {
-    const provider = String(schedulerProvider || '');
-    const models = new Set(schedulerModels[provider] || []);
-    const current = snapshot?.settings?.model;
-    if (provider && provider === snapshot?.settings?.provider && current) models.add(current);
-    return Array.from(models).sort().map((model) => ({
-      label: schedulerLabels[provider]?.[model] || model,
-      value: model
-    }));
-  }, [schedulerLabels, schedulerModels, schedulerProvider, snapshot?.settings?.model, snapshot?.settings?.provider]);
-
-  const derivedSchedulerEffort = effortFromModel(String(schedulerModel || ''));
-  const schedulerIndependentEffort = schedulerProvider === 'codex';
-  const schedulerEffortDisabled = Boolean(derivedSchedulerEffort) || schedulerProvider === 'agy' || !schedulerIndependentEffort;
-  const schedulerEffortOptions = useMemo(() => {
-    if (derivedSchedulerEffort) return [{ label: `${derivedSchedulerEffort}（由模型决定）`, value: derivedSchedulerEffort }];
-    if (!schedulerIndependentEffort) return [{ label: schedulerProvider === 'agy' ? '默认（由模型变体决定）' : '默认（由 Provider 决定）', value: '' }];
-    return ['low', 'medium', 'high', 'xhigh', 'max'].map((effort) => ({ label: effort, value: effort }));
-  }, [derivedSchedulerEffort, schedulerIndependentEffort, schedulerProvider]);
-
-  const schedulerAccountOptions = useMemo(() => {
-    const options: Array<{ label: string; value: string }> = [{ label: '自动选号（推荐）', value: '' }];
-    if (schedulerProvider === 'codex') {
-      options.push({ label: '网关池化（Codex Work 推荐）', value: 'gateway' });
-    }
-    let hasCurrent = schedulerAccountRef === 'gateway';
-    for (const account of schedulerAccounts) {
-      if (account.provider !== schedulerProvider) continue;
-      if (account.accountRef === schedulerAccountRef) hasCurrent = true;
-      options.push({
-        label: `${account.label}${account.status ? ` · ${account.status}` : ''}`,
-        value: account.accountRef
-      });
-    }
-    if (schedulerAccountRef && !hasCurrent) {
-      options.push({ label: `${schedulerAccountRef}（当前配置）`, value: schedulerAccountRef });
-    }
-    return options;
-  }, [schedulerAccountRef, schedulerAccounts, schedulerProvider]);
-
-  const schedulerProviderAvailable = schedulerOptionsLoading || !schedulerProvider
-    ? true
-    : schedulerProviders.includes(schedulerProvider);
-
-  function effectiveSchedulerEffort(provider: string | undefined, model: string, fallback?: string): string {
-    const derived = effortFromModel(model);
-    if (derived) return derived;
-    if (provider !== 'codex') return '';
-    return fallback || 'xhigh';
-  }
-
-  function handleSchedulerProviderChange(provider: string): void {
-    const firstModel = (schedulerModels[provider] || [])[0] || '';
-    schedulerForm.setFieldsValue({
-      provider,
-      model: firstModel,
-      reasoningEffort: effectiveSchedulerEffort(provider, firstModel, ''),
-      accountRef: ''
-    });
-  }
-
-  function handleSchedulerModelChange(model: string): void {
-    schedulerForm.setFieldsValue({
-      model,
-      reasoningEffort: effectiveSchedulerEffort(schedulerProvider, model, schedulerForm.getFieldValue('reasoningEffort'))
-    });
-  }
 
   function openDetail(requirement: Requirement) { detailRef.current = requirement.id; setDetail(requirement); }
   useEffect(() => {
@@ -580,13 +447,30 @@ function DeviceRequirementsBoard() {
     if (!canPublishSource(current)) { message.warning('此需求尚无完整且匹配的 Review 验收凭证'); return; }
     setSourcePublishing(current);
   }
+  function bindWorkspace(path?: string, original?: Requirement) {
+    const option = path ? inventory.get(path) : undefined;
+    const workspace = original && option && original.workspaceKind !== option.kind ? undefined : option;
+    return { version: snapshot?.settings.updatedAt ?? -1, workspace };
+  }
+  function checkedWorkspace(path: string | undefined, binding: typeof editorBinding) {
+    if (!path) return undefined;
+    const current = inventory.get(path);
+    const picked = binding?.workspace;
+    if (!current || !picked || picked.path !== path || picked.kind !== current.kind || picked.detail !== current.detail
+      || binding.version !== snapshot?.settings.updatedAt) {
+      throw new Error('执行端或工作区已变化，请重新选择工作区。');
+    }
+    return picked;
+  }
   function openCreate() {
+    setEditorBinding(bindWorkspace(workspaceFilter === 'all' ? undefined : workspaceFilter));
     setStageCatalog(null);
     setEditing(null); form.resetFields();
     form.setFieldsValue({ status: 'idea', priority: 1, mode: 'plan', parallel: false, workspacePath: workspaceFilter === 'all' ? undefined : workspaceFilter, steps: [], dependsOn: [], workflow: createStageWorkflow(snapshot?.settings) });
     setEditorOpen(true);
   }
   function openHistoricalReview(requirement: Requirement) {
+    setEditorBinding(bindWorkspace(requirement.workspacePath, requirement));
     setStageCatalog(null);
     setEditing(null);
     form.resetFields();
@@ -600,6 +484,7 @@ function DeviceRequirementsBoard() {
     setEditorOpen(true);
   }
   function openEdit(requirement: Requirement) {
+    setEditorBinding(bindWorkspace(requirement.workspacePath, requirement));
     setEditConflict(false);
     setStageCatalog(null);
     setEditing(requirement);
@@ -613,11 +498,6 @@ function DeviceRequirementsBoard() {
     });
     setEditorOpen(true);
   }
-  function selectedWorkWorkspace(path?: string): WorkWorkspaceOption | undefined {
-    if (!path) return undefined;
-    return workspaceOption(path) || { path, label: pathLabel(path), kind: 'local', detail: path };
-  }
-
   async function submitEditor() {
     if (!isCurrent() || saving.current || staleEdit) return;
     saving.current = true;
@@ -628,7 +508,10 @@ function DeviceRequirementsBoard() {
       if ((values.status || (editing?.status ?? 'idea')) === 'ready' && !values.workspacePath) {
         message.warning('进入排期前必须在 Work 中选择工作区'); return;
       }
-      const workspace = selectedWorkWorkspace(values.workspacePath);
+      // Preserve an existing binding verbatim; never reinterpret an old SSH or
+      // Connector path as local just because that catalog is missing.
+      const keepBinding = editing && editing.workspacePath === values.workspacePath;
+      const workspace = keepBinding ? undefined : checkedWorkspace(values.workspacePath, editorBinding);
       const sourceGate = values.requirePublishedDependencies || editing?.requirePublishedDependencies
         ? { requirePublishedDependencies: Boolean(values.requirePublishedDependencies) } : {};
       const steps: RequirementStep[] = (values.steps || []).map((step) => String(step?.text || '').trim()).filter(Boolean).map((text, index) => {
@@ -646,7 +529,7 @@ function DeviceRequirementsBoard() {
         const updated = await requirementsAPI.update(editing, workflowOnly ? { workflow: values.workflow } : {
           ...sourceGate,
           title: values.title, description: values.description || '', priority: values.priority ?? 1,
-          workspacePath: workspace?.path || '', workspaceLabel: workspace?.label || '', workspaceKind: workspace?.kind || '',
+          ...(keepBinding ? {} : { workspacePath: workspace?.path || '', workspaceLabel: workspace?.label || '', workspaceKind: workspace?.kind || '' }),
           mode: values.mode || 'plan', parallel: Boolean(values.parallel), steps, dependsOn: values.dependsOn || [], workflow: values.workflow || null
         }, target);
         if (!isCurrent()) return;
@@ -724,7 +607,10 @@ function DeviceRequirementsBoard() {
     }
     setBusyId(requirement.id);
     try {
-      const workspace = selectedWorkWorkspace(requirement.workspacePath);
+      const workspace = workspaceOption(requirement.workspacePath);
+      if (action === 'refine' && workspace && workspace.kind !== requirement.workspaceKind) {
+        message.warning('当前工作区类型已变化，请重新核对。'); return;
+      }
       if ((action === 'confirm' || action === 'refine' || action === 'dispatch') && !workspace) {
         message.warning('请先在编辑里选择 AI 会话 → Work 中的工作区'); return;
       }
@@ -740,10 +626,11 @@ function DeviceRequirementsBoard() {
         if (!isCurrent()) return;
         if (outcomePending(result) || result.status === 'blocked') message.warning('请在详情中核对派发结果，勿重复启动。');
         else message.success(requirement.workflow ? '已领取阶段任务' : '已派发给执行会话');
-      } else if (action === 'cancel') { await requirementsAPI.cancel(requirement.id); message.success('已取消执行'); }
-      else if (action === 'pause') { await requirementsAPI.pause(requirement.id); message.success('需求已暂停'); }
-      else if (action === 'resume') { await requirementsAPI.resume(requirement.id); message.success('需求已继续'); }
-      else if (action === 'review') { await requirementsAPI.update(requirement, { status: 'review' }, target); message.success('已进入 Review'); }
+      } else if (action === 'cancel' || action === 'pause' || action === 'resume') {
+        await requirementsAPI.controlExecution(requirement, action, target);
+        if (!isCurrent()) return;
+        message.success({ cancel: '已取消执行', pause: '需求已暂停', resume: '继续请求已接受' }[action]);
+      } else if (action === 'review') { await requirementsAPI.update(requirement, { status: 'review' }, target); message.success('已进入 Review'); }
       await refresh({ silent: true });
     } catch (actionError) {
       if (action === 'refine') message.destroy('refine');
@@ -760,96 +647,32 @@ function DeviceRequirementsBoard() {
     try { await requirementsAPI.update(requirement, { steps }, target); await refresh({ silent: true }); }
     catch (stepError) { message.error(stepError instanceof Error ? stepError.message : '步骤更新失败'); }
   }
-  async function runScheduler() {
-    try { await requirementsAPI.runScheduler(); message.success('调度器已执行一轮'); await refresh({ silent: true }); }
-    catch (runError) { message.error(runError instanceof Error ? runError.message : '调度失败'); }
-  }
-  async function toggleScheduler(enabled: boolean) {
-    try { await requirementsAPI.updateScheduler({ ...(snapshot?.settings || {}), enabled }); message.success(enabled ? '调度器已启用' : '调度器已暂停'); await refresh({ silent: true }); }
-    catch (toggleError) { message.error(toggleError instanceof Error ? toggleError.message : '调度器设置失败'); }
-  }
-  function handleSchedulerServerChange(serverProfileId?: string) {
-    const selected = serverProfiles.find((profile) => profile.id === serverProfileId);
-    schedulerForm.setFieldsValue({
-      serverLabel: selected?.label || '',
-      provider: undefined,
-      model: undefined,
-      accountRef: '',
-      reasoningEffort: ''
-    });
-    void loadSchedulerOptions(serverProfileId || '');
-    void loadWorkWorkspaces(serverProfileId || '');
-  }
-  function openSchedulerSettings() {
-    const settings = snapshot?.settings;
-    const provider = settings?.provider || '';
-    const model = settings?.model || '';
-    schedulerForm.setFieldsValue({
-      enabled: settings?.enabled ?? true,
-      serverProfileId: settings?.serverProfileId || '',
-      serverLabel: settings?.serverLabel || '',
-      provider: provider || undefined,
-      model: model || undefined,
-      accountRef: settings?.accountRef || '',
-      reasoningEffort: effectiveSchedulerEffort(provider, model, settings?.reasoningEffort || ''),
-      serviceTier: settings?.serviceTier || '',
-      maxParallel: settings?.maxParallel || 2
-    });
-    setSchedulerOpen(true);
-    void loadSchedulerOptions(settings?.serverProfileId || '').then((options) => {
-      if (!options) return;
-      const currentProvider = String(schedulerForm.getFieldValue('provider') || '');
-      const currentModel = String(schedulerForm.getFieldValue('model') || '');
-      if (currentProvider) {
-        if (!currentModel) {
-          const nextModel = (options.models[currentProvider] || [])[0] || '';
-          schedulerForm.setFieldsValue({
-            model: nextModel || undefined,
-            reasoningEffort: effectiveSchedulerEffort(currentProvider, nextModel, '')
-          });
-        }
-        return;
-      }
-      const nextProvider = options.providers[0] || '';
-      const nextModel = (options.models[nextProvider] || [])[0] || '';
-      schedulerForm.setFieldsValue({
-        provider: nextProvider || undefined,
-        model: nextModel || undefined,
-        reasoningEffort: effectiveSchedulerEffort(nextProvider, nextModel, '')
-      });
-    });
-  }
-  async function saveSchedulerSettings() {
-    try {
-      const values = await schedulerForm.validateFields();
-      const selected = serverProfiles.find((profile) => profile.id === values.serverProfileId);
-      await requirementsAPI.updateScheduler({ ...values, serviceTier: values.provider === 'codex' ? values.serviceTier || '' : '', serverLabel: selected?.label || '' });
-      setSchedulerOpen(false);
-      message.success('调度器配置已保存');
-      await refresh({ silent: true });
-      void loadWorkWorkspaces(values.serverProfileId || '');
-    } catch (saveError) { if (saveError instanceof Error) message.error(saveError.message); }
-  }
   async function submitImport() {
+    if (!isCurrent() || importing.current) return;
+    importing.current = true;
+    setImportBusy(true);
     try {
       const values = await importForm.validateFields();
-      const workspace = selectedWorkWorkspace(values.workspacePath);
-      const result = await requirementsAPI.import({ format: values.format, content: values.content, workspacePath: workspace?.path, workspaceLabel: workspace?.label, workspaceKind: workspace?.kind });
+      if (!isCurrent()) return;
+      const workspace = checkedWorkspace(values.workspacePath, importBinding);
+      const result = await requirementsAPI.import({ format: values.format, content: values.content, workspacePath: workspace?.path, workspaceLabel: workspace?.label, workspaceKind: workspace?.kind }, target);
+      if (!isCurrent()) return;
       const staged = result.requirements.filter((item) => item.workflow && item.status === 'idea').length;
       message.success(`已导入 ${result.count} 条需求；${staged ? `${staged} 条阶段需求待确认，请核对账号、指令和工作区后排期` : '来源完成标记需重新验收'}`);
       setImportOpen(false); importForm.resetFields(); await refresh({ silent: true });
-    } catch (submitError) { if (submitError instanceof Error) message.error(submitError.message); }
+    } catch (submitError) { if (isCurrent() && submitError instanceof Error) message.error(submitError.message); }
+    finally { importing.current = false; setImportBusy(false); }
   }
   async function moveRequirement(requirement: Requirement, direction: -1 | 1) {
     const ordered = sortRequirements(requirements);
     const index = ordered.findIndex((item) => item.id === requirement.id);
-    const target = index + direction;
-    if (index < 0 || target < 0 || target >= ordered.length) return;
+    const position = index + direction;
+    if (!isCurrent() || index < 0 || position < 0 || position >= ordered.length) return;
     const next = [...ordered];
     const [moved] = next.splice(index, 1);
-    next.splice(target, 0, moved);
-    try { applySnapshot(await requirementsAPI.reorder(next.map((item) => item.id))); }
-    catch (moveError) { message.error(moveError instanceof Error ? moveError.message : '排序失败'); }
+    next.splice(position, 0, moved);
+    try { await requirementsAPI.reorder(next.map((item) => item.id), target); await refresh({ silent: true }); }
+    catch (moveError) { if (isCurrent()) message.error(moveError instanceof Error ? moveError.message : '排序失败'); }
   }
 
   const todoColumns: ColumnsType<TodoRow> = [
@@ -997,15 +820,10 @@ function DeviceRequirementsBoard() {
           </div>
         </div>
         <div className={styles.heroActions}>
-          <div className={styles.schedulerCard}>
-            <div className={styles.schedulerHead}><span className={styles.schedulerTitle}><RobotOutlined /> 调度器</span><Switch size="small" checked={Boolean(snapshot?.settings?.enabled)} onChange={(checked) => void toggleScheduler(checked)} /></div>
-            <div className={styles.schedulerMeta}><Tag color="purple">{scheduler?.serverLabel || '本地'}</Tag><Tag color="geekblue">{scheduler?.provider || '未配置'} / {scheduler?.model || '未配置'} / {scheduler?.reasoningEffort || '—'}</Tag>{scheduler?.serviceTier ? <Tag color="gold">{scheduler.serviceTier}</Tag> : null}<span className={styles.liveDot} data-live={live ? 'on' : 'off'}>{live ? '实时同步' : '连接断开'}</span></div>
-            <div className={styles.schedulerStats}><span>运行 {scheduler?.running ?? 0}</span>{scheduler?.unconfirmed ? <span>保留名额 {scheduler.unconfirmed}</span> : null}<span>并行 {scheduler?.maxParallel ?? 2}</span><span>上次 {scheduler?.lastRun ? new Date(scheduler.lastRun).toLocaleTimeString('zh-CN', { hour12: false }) : '—'}</span></div>
-            <Space size={4} wrap><Button size="small" icon={<ThunderboltOutlined />} onClick={() => void runScheduler()}>运行调度</Button><Button size="small" icon={<SettingOutlined />} onClick={openSchedulerSettings}>配置</Button></Space>
-          </div>
+          <RequirementScheduler device={target} live={live} snapshot={snapshot} onChange={() => refresh({ silent: true })} />
           <div className={styles.primaryActions}>
             <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新建需求</Button>
-            <Button icon={<ImportOutlined />} onClick={() => setImportOpen(true)}>导入</Button>
+            <Button icon={<ImportOutlined />} onClick={() => { setImportBinding(undefined); importForm.setFieldValue('workspacePath', undefined); setImportOpen(true); }}>导入</Button>
             <Button icon={<FolderOpenOutlined />} href="/ui/work">打开 Work</Button>
           </div>
         </div>
@@ -1206,7 +1024,7 @@ function DeviceRequirementsBoard() {
             </details>
             <details className={styles.detailSection} open={!detail.sessionId}><summary>需求说明与验收标准</summary><pre className={styles.description}>{detail.description || '暂无描述'}</pre></details>
             <RequirementDependencies requirement={detail} requirements={requirements} onOpen={openDetail} />
-            <RequirementExecutionDetail
+            <RequirementExecutionDetail key={detail.id}
               device={target}
               requirement={detail}
               onChanged={onExecutionChanged}
@@ -1242,7 +1060,7 @@ function DeviceRequirementsBoard() {
             <Form.Item name="priority" label="优先级" initialValue={1}><Select options={[{ label: '高', value: 0 }, { label: '普通', value: 1 }, { label: '低', value: 2 }]} /></Form.Item>
           </div>
           <Form.Item name="workspacePath" label="Work 工作区" extra="与 AI 会话 → Work 的工作区同一概念；远程工作区会自动使用影子路径，本地 Connector 工作区会在执行时镜像并在完成后写回。">
-            <Select allowClear showSearch options={requirementWorkspaceOptions} onChange={() => form.setFieldsValue({ dependsOn: [] })} placeholder={requirementWorkspaceOptions.length ? '选择 Work 中的项目或远程工作区' : '还没有 Work 工作区，请先去 AI 会话 → Work 打开项目'} />
+            <Select allowClear showSearch options={requirementWorkspaceOptions} onChange={path => { setEditorBinding(bindWorkspace(path)); form.setFieldsValue({ dependsOn: [] }); }} placeholder={requirementWorkspaceOptions.length ? '选择 Work 中的项目或远程工作区' : '还没有 Work 工作区，请先去 AI 会话 → Work 打开项目'} />
           </Form.Item>
           <div className={styles.formRow}>
             <Form.Item name="mode" label={editorWorkflow ? 'Do 执行模式' : '执行模式'} initialValue="plan"><Select options={[{ label: editorWorkflow ? 'plan · 单轮实施' : 'plan · 先计划', value: 'plan' }, { label: 'goal · 目标驱动', value: 'goal' }, { label: 'loop · 自动验收循环', value: 'loop' }]} /></Form.Item>
@@ -1286,75 +1104,16 @@ function DeviceRequirementsBoard() {
         </Form>
       </Modal>
 
-      <Modal open={importOpen} title="导入 TodoList" onCancel={() => setImportOpen(false)} onOk={() => void submitImport()} okText="导入" width={680} destroyOnClose>
+      <Modal open={importOpen} title="导入 TodoList" confirmLoading={importBusy} onCancel={() => { if (!importing.current) setImportOpen(false); }} onOk={() => void submitImport()} okText="导入" width={680} destroyOnClose>
         <Form form={importForm} layout="vertical" initialValues={{ format: 'auto' }}>
           <div className={styles.formRow}>
             <Form.Item name="format" label="格式"><Select options={[{ label: '自动识别', value: 'auto' }, { label: 'Markdown 清单', value: 'markdown' }, { label: 'Todoist JSON', value: 'todoist' }, { label: 'Trello JSON', value: 'trello' }, { label: 'CSV', value: 'csv' }, { label: '通用 JSON', value: 'json' }]} /></Form.Item>
-            <Form.Item name="workspacePath" label="导入后绑定 Work 工作区"><Select allowClear showSearch options={requirementWorkspaceOptions} placeholder="留空则先进入想法池" /></Form.Item>
+            <Form.Item name="workspacePath" label="导入后绑定 Work 工作区"><Select allowClear showSearch options={requirementWorkspaceOptions} onChange={path => setImportBinding(bindWorkspace(path))} placeholder="留空则先进入想法池" /></Form.Item>
           </div>
           <Form.Item name="content" label="内容" rules={[{ required: true, message: '粘贴要导入的内容' }]}><Input.TextArea rows={10} placeholder="支持 - [ ] 任务、Todoist/Trello 导出 JSON、CSV 或通用 JSON。" /></Form.Item>
         </Form>
       </Modal>
 
-      <Modal open={schedulerOpen} title="调度器配置" onCancel={() => setSchedulerOpen(false)} onOk={() => void saveSchedulerSettings()} okText="保存" width={560} destroyOnClose>
-        <Form form={schedulerForm} layout="vertical">
-          {schedulerProvider && !schedulerOptionsLoading && !schedulerProviderAvailable ? (
-            <div className={styles.inlineError} role="status">
-              <ExclamationCircleOutlined /> 当前 Provider「{schedulerProvider}」在此服务器没有可用账号；请重新选择，或先在账号管理里添加账号。
-            </div>
-          ) : null}
-          {!schedulerProvider && !schedulerOptionsLoading ? (
-            <div className={styles.inlineNote} role="status"><ExclamationCircleOutlined /> 尚未选择 Provider/Model；保存前请从可用账号中选择。</div>
-          ) : null}
-          <Form.Item name="enabled" label="自动调度" valuePropName="checked"><Switch checkedChildren="启用" unCheckedChildren="暂停" /></Form.Item>
-          <Form.Item name="serverProfileId" label="执行 Server" extra="留空在当前 Server 执行；选择远端 Server 时，工作区、账号与模型目录都按目标 Server 加载。">
-            <Select options={schedulerServerOptions} onChange={handleSchedulerServerChange} placeholder="本地（当前 Server）" />
-          </Form.Item>
-          <Form.Item name="serverLabel" hidden><Input /></Form.Item>
-          {schedulerOptionsError ? <div className={styles.inlineError} role="status"><ExclamationCircleOutlined /> {schedulerOptionsError}</div> : null}
-          <div className={styles.formRow}>
-            <Form.Item name="provider" label="Provider">
-              <Select loading={schedulerOptionsLoading} options={schedulerProviderOptions} onChange={handleSchedulerProviderChange} showSearch placeholder="选择有可用账号的 Provider" />
-            </Form.Item>
-            <Form.Item name="model" label="Model">
-              <Select loading={schedulerOptionsLoading} options={schedulerModelOptions} onChange={handleSchedulerModelChange} showSearch placeholder="选择该 Provider 的模型" />
-            </Form.Item>
-          </div>
-          <div className={styles.formRow}>
-            <Form.Item
-              name="accountRef"
-              label="执行账号"
-              extra="留空自动选号；Codex 留空默认走网关池化，也可显式选择网关或账号"
-            >
-              <Select
-                loading={schedulerOptionsLoading}
-                options={schedulerAccountOptions}
-                showSearch
-                allowClear
-                placeholder="自动选号（推荐）"
-              />
-            </Form.Item>
-            <Form.Item
-              name="reasoningEffort"
-              label="思考强度"
-              extra={derivedSchedulerEffort
-                ? '该模型的思考强度由模型 ID 决定'
-                : schedulerIndependentEffort
-                  ? 'Codex 原生会话会消费这个 effort'
-                  : schedulerProvider === 'agy'
-                    ? 'AGY 不提供独立 effort，模型变体即强度'
-                    : '该 Provider 暂不暴露独立 effort，使用默认值'}
-            >
-              <Select disabled={schedulerEffortDisabled} options={schedulerEffortOptions} />
-            </Form.Item>
-          </div>
-          <Form.Item name="serviceTier" label="服务模式" extra="Codex 执行时传入此模式；保存后用于后续新调度，不改变正在运行的会话。">
-            <Select disabled={schedulerProvider !== 'codex'} options={[{ label: '标准模式', value: '' }, { label: 'fast · 快速模式', value: 'fast' }]} />
-          </Form.Item>
-          <Form.Item name="maxParallel" label="全局最大并行数"><InputNumber min={1} max={8} style={{ width: '100%' }} /></Form.Item>
-          <div className={styles.muted}>Provider / 模型 / 执行账号均来自当前服务器的可用账号与模型目录；执行账号留空即自动选号。AGY 的思考强度编码在模型变体（如 -low / -high / -xhigh）中，选中模型即选中强度。</div>
-        </Form>
-      </Modal>
     </main>
   );
 }

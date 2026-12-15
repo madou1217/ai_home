@@ -1,0 +1,25 @@
+import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
+import { request, unconfirmed } from './requirement-request';
+import type { RequirementSchedulerSettings, RequirementSchedulerStatus, ServerProfileView } from './requirements-api';
+
+export async function listServers(target: WebUiTransportTarget): Promise<ServerProfileView[]> {
+  const { servers } = await request(target, 'GET', '/servers');
+  if (!Array.isArray(servers)) throw new Error('无法读取执行服务器列表');
+  return servers;
+}
+
+export async function updateScheduler(settings: RequirementSchedulerSettings, target: WebUiTransportTarget) {
+  if (!Number.isSafeInteger(settings.updatedAt) || settings.updatedAt < 0) throw new Error('请刷新调度配置');
+  const { settings: saved } = await request(target, 'PATCH', '/scheduler', settings);
+  if (!Number.isSafeInteger(saved?.updatedAt) || saved.updatedAt <= settings.updatedAt
+    || saved.enabled !== settings.enabled || saved.serverProfileId !== settings.serverProfileId
+    || saved.provider !== settings.provider || saved.model !== settings.model || saved.accountRef !== settings.accountRef
+    || saved.maxParallel !== settings.maxParallel) throw new Error(unconfirmed);
+}
+
+export async function runScheduler(target: WebUiTransportTarget): Promise<RequirementSchedulerStatus> {
+  const { summary, status } = await request(target, 'POST', '/scheduler/run', {}, { timeoutMs: 120000 });
+  if (!Number.isSafeInteger(summary?.lastRun) || summary.lastRun < 0 || typeof status?.enabled !== 'boolean') throw new Error(unconfirmed);
+  if (!summary.lastRun) throw new Error('调度器已在运行，未启动新一轮。');
+  return status;
+}

@@ -1,3 +1,4 @@
+import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
 import { useRef, useState } from 'react';
 import { CheckCircleOutlined, EditOutlined, LinkOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -129,7 +130,9 @@ interface Props {
 }
 
 export default function RequirementExecutionDetail({ device, requirement, onChanged, onToggleStep }: Props) {
-  const [interventionOpen, setInterventionOpen] = useState(false);
+  const { isCurrent } = useDeviceOperationScope(device);
+  const [draft, setDraft] = useState<Requirement | null>(null);
+  const stale = draft && (draft.id !== requirement.id || draft.updatedAt !== requirement.updatedAt);
   const [saving, setSaving] = useState(false);
   const requestRef = useRef<{ payload: string; id: string } | null>(null);
   const [form] = Form.useForm<{ type: RequirementInterventionType; message: string; targetStepIndex: number }>();
@@ -143,22 +146,25 @@ export default function RequirementExecutionDetail({ device, requirement, onChan
   function openIntervention(type: RequirementInterventionType, index = recordedStepIndex(requirement)) {
     requestRef.current = null;
     form.setFieldsValue({ type, targetStepIndex: type !== 'clarify' && index < 0 && steps.length ? 0 : index, message: '' });
-    setInterventionOpen(true);
+    setDraft(requirement);
   }
   async function submitIntervention() {
-    if (requirement.workflow) return;
+    if (saving || !canIntervene || !draft || stale || !isCurrent()) return;
     try {
-      const values = await form.validateFields();
       setSaving(true);
+      const values = await form.validateFields();
+      if (!isCurrent()) return;
       const payload = JSON.stringify(values);
       const requestId = requestRef.current?.payload === payload ? requestRef.current.id : interventionRequestId();
       requestRef.current = { payload, id: requestId };
-      const updated = await requirementsAPI.intervene(requirement.id, { ...values, requestId });
+      const updated = await requirementsAPI.intervene(draft, { ...values, requestId }, device);
+      if (!isCurrent()) return;
       await onChanged(updated);
-      setInterventionOpen(false);
+      if (!isCurrent()) return;
+      setDraft(null);
       message.success(values.type === 'clarify' ? '说明已保存，继续执行时会带入上下文' : '纠偏已记录，指定步骤及后续步骤需重新验收');
     } catch (error) {
-      if (error instanceof Error) message.error(error.message);
+      if (isCurrent() && error instanceof Error) message.error(error.message);
     } finally { setSaving(false); }
   }
 
@@ -207,7 +213,8 @@ export default function RequirementExecutionDetail({ device, requirement, onChan
 
       <RequirementTimeline device={device} key={requirement.id} requirement={requirement} />
 
-      <Modal open={interventionOpen} title="补充需求与执行纠偏" onCancel={() => setInterventionOpen(false)} onOk={() => void submitIntervention()} confirmLoading={saving} okText="保存指导" width={640} destroyOnClose>
+      <Modal open={Boolean(draft)} title="补充需求与执行纠偏" onCancel={() => { if (!saving) setDraft(null); }} okButtonProps={{ disabled: Boolean(stale) || !canIntervene }} onOk={() => void submitIntervention()} confirmLoading={saving} okText="保存指导" width={640} destroyOnClose>
+        {stale ? <p role="status">需求已变化，请复制未保存的指导后重新打开核对。</p> : null}
         <Form form={form} layout="vertical">
           <Form.Item name="type" label="处理方式" rules={[{ required: true }]}><Select onChange={(type) => { if (type !== 'clarify' && form.getFieldValue('targetStepIndex') < 0 && steps.length) form.setFieldValue('targetStepIndex', 0); }} options={[{ label: '补充说明 · 保留已完成步骤', value: 'clarify' }, { label: '执行纠偏 · 从指定步骤重新推进', value: 'correct' }, { label: 'Review 返工 · 保留前序验收，重做后续', value: 'rework' }]} /></Form.Item>
           <Form.Item name="targetStepIndex" label="影响范围" rules={[{ required: true }]}><Select options={[...(interventionType === 'clarify' || !steps.length ? [{ label: steps.length ? '整个需求的上下文' : '尚未拆解步骤，重新确认整个需求', value: -1 }] : []), ...steps.map((step, index) => ({ label: '步骤 ' + (index + 1) + ' · ' + step.text, value: index }))]} /></Form.Item>

@@ -1,5 +1,5 @@
-import api from '@/services/api';
-import { request } from './requirement-request';
+import { listServers, runScheduler, updateScheduler } from './requirement-scheduler-request';
+import { request, unconfirmed } from './requirement-request';
 import { getPublication, prepareReviewSnapshot, publishSource, submitReview } from './requirement-delivery-request';
 import { createRequirement, dispatchRequirement, loadBoard, refineRequirement, removeRequirement, updateRequirement } from './requirement-editor-request';
 import { runBoundCommand } from '@/services/bound-command';
@@ -193,6 +193,7 @@ export interface RequirementSnapshot {
   supportsPublishedDependencies?: boolean;
   supportsVersionedEdits?: boolean;
   supportsVersionedDispatch?: boolean;
+  supportsVersionedScheduler?: boolean;
   supportsAtomicReview?: boolean;
   requirements: Requirement[];
   settings: RequirementSchedulerSettings;
@@ -274,6 +275,7 @@ function snapshotFrom(payload: any): RequirementSnapshot {
     supportsPublishedDependencies: data.supportsPublishedDependencies === true,
     supportsVersionedEdits: data.supportsVersionedEdits === true,
     supportsVersionedDispatch: data.supportsVersionedDispatch === true,
+    supportsVersionedScheduler: data.supportsVersionedScheduler === true && Number.isSafeInteger(data.settings?.updatedAt) && data.settings.updatedAt >= 0,
     supportsAtomicReview: data.supportsAtomicReview === true,
     requirements: Array.isArray(data.requirements) ? data.requirements : [],
 		settings: data.settings || { enabled: true, serverProfileId: '', serverLabel: '', provider: '', model: '', accountRef: '', reasoningEffort: '', maxParallel: 2, updatedAt: 0 },
@@ -376,31 +378,28 @@ export const requirementsAPI = {
     submitStage(id, runId, 'retry-review', input, target),
   replanStage: (id: string, runId: string, input: RequirementStageControlInput & { instruction: string; targetStepIndex: number; workflow?: RequirementWorkflow }, target: WebUiTransportTarget) =>
     submitStage(id, runId, 'replan', input, target),
-  load: async (target = resolveActiveTransportTarget()): Promise<RequirementSnapshot> => snapshotFrom(await loadBoard(target)),
-  listServers: async (): Promise<ServerProfileView[]> => {
-    const response = await api.get(`${BASE}/servers`);
-    return Array.isArray(response.data?.servers) ? response.data.servers : [];
-  },
+  load: async (target: WebUiTransportTarget): Promise<RequirementSnapshot> => snapshotFrom(await loadBoard(target)),
+  listServers,
   create: createRequirement,
   update: updateRequirement,
   remove: removeRequirement,
   refine: refineRequirement,
   dispatch: dispatchRequirement,
-  cancel: async (id: string): Promise<Requirement> => {
-    const response = await api.post(`${BASE}/${encodeURIComponent(id)}/cancel`, {});
-    return response.data.requirement as Requirement;
+  controlExecution: async (item: Requirement, action: 'pause' | 'resume' | 'cancel', device: WebUiTransportTarget): Promise<void> => {
+    const { requirement } = await request(device, 'POST', `/${encodeURIComponent(item.id)}/${action}`, {}, { timeoutMs: 120000 });
+    if (requirement?.id !== item.id || requirement.workflow || requirement.workspacePath !== item.workspacePath
+      || (item.sessionId && requirement.sessionId !== item.sessionId)
+      || (action === 'cancel' && requirement.status !== 'idea') || (action === 'pause' && requirement.status !== 'paused')) {
+      throw new Error(unconfirmed);
+    }
   },
-  pause: async (id: string): Promise<Requirement> => {
-    const response = await api.post(`${BASE}/${encodeURIComponent(id)}/pause`, {});
-    return response.data.requirement as Requirement;
-  },
-  resume: async (id: string): Promise<Requirement> => {
-    const response = await api.post(`${BASE}/${encodeURIComponent(id)}/resume`, {});
-    return response.data.requirement as Requirement;
-  },
-  intervene: async (id: string, input: RequirementInterventionInput): Promise<Requirement> => {
-    const response = await api.post(`${BASE}/${encodeURIComponent(id)}/interventions`, input);
-    return response.data.requirement as Requirement;
+  intervene: async (item: Requirement, input: RequirementInterventionInput, device: WebUiTransportTarget): Promise<Requirement> => {
+    const { requirement } = await request(device, 'POST', `/${encodeURIComponent(item.id)}/interventions`, input);
+    const receipt = requirement?.interventions?.find((entry: RequirementIntervention) => entry.requestId === input.requestId);
+    if (requirement?.id !== item.id || requirement.sessionId !== item.sessionId || !receipt
+      || receipt.type !== input.type || receipt.message !== input.message.trim() || receipt.targetStepIndex !== input.targetStepIndex
+      || receipt.fromRevision !== (item.executionRevision || 1) || receipt.toRevision !== requirement.executionRevision) throw new Error(unconfirmed);
+    return requirement;
   },
   prepareReviewSnapshot,
   submit: submitReview,
@@ -411,22 +410,17 @@ export const requirementsAPI = {
     for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
     return request(device, 'GET', `/${encodeURIComponent(id)}/events?${params}`, undefined, { signal });
   },
-  import: async (input: RequirementImportInput): Promise<{ count: number; requirements: Requirement[] }> => {
-    const response = await api.post(`${BASE}/import`, input);
-    return { count: Number(response.data.count) || 0, requirements: response.data.requirements || [] };
+  import: async (input: RequirementImportInput, device: WebUiTransportTarget): Promise<{ count: number; requirements: Requirement[] }> => {
+    const { count, requirements } = await request(device, 'POST', '/import', input);
+    if (!Array.isArray(requirements) || count !== requirements.length || requirements.some(item => !item?.id)) throw new Error(unconfirmed);
+    return { count, requirements };
   },
-  reorder: async (ids: string[]): Promise<RequirementSnapshot> => {
-    const response = await api.post(`${BASE}/reorder`, { ids });
-    return snapshotFrom(response.data);
+  reorder: async (ids: string[], device: WebUiTransportTarget): Promise<void> => {
+    const { snapshot } = await request(device, 'POST', '/reorder', { ids });
+    if (!Array.isArray(snapshot?.requirements)) throw new Error(unconfirmed);
   },
-  updateScheduler: async (settings: Partial<RequirementSchedulerSettings>): Promise<RequirementSchedulerSettings> => {
-    const response = await api.patch(`${BASE}/scheduler`, settings);
-    return response.data.settings as RequirementSchedulerSettings;
-  },
-  runScheduler: async (): Promise<RequirementSchedulerStatus> => {
-    const response = await api.post(`${BASE}/scheduler/run`, {});
-    return response.data.status as RequirementSchedulerStatus;
-  },
+  updateScheduler,
+  runScheduler,
   watch: (handlers: {
     onSnapshot?: (snapshot: RequirementSnapshot) => void;
     onConnected?: () => void;

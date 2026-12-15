@@ -30,7 +30,10 @@ type AutomaticQueueBoundaryStrategy struct{}
 
 // Resolve 判断一条已落库事件是否应触发自动插队（steer）或回合后出队（follow-up）。
 func (AutomaticQueueBoundaryStrategy) Resolve(ev EventEnvelope, sess *Session) *AutomaticQueueAction {
-	if sess == nil {
+	// Stage commands belong to the requirement executor. The ordinary chat
+	// dispatcher refuses both turn.intervene and queue.dispatch for them.
+	// Never acquire (or fail) a queue entry the stage cannot consume.
+	if sess == nil || stageOwnedSession(sess) {
 		return nil
 	}
 	if act := resolveToolBoundaryAction(ev, sess); act != nil {
@@ -58,7 +61,7 @@ func resolveToolBoundaryAction(ev EventEnvelope, sess *Session) *AutomaticQueueA
 	if item != nil {
 		kind = asString(item["kind"])
 	}
-	if boundaryItemID == "" || stageOwnedSession(sess) && !knownToolStatus(asString(item["status"])) {
+	if boundaryItemID == "" {
 		return nil
 	}
 	if _, ok := toolBoundaryKinds[kind]; !ok {
@@ -257,7 +260,7 @@ func (c *AutomaticQueueCoordinator) execute(ctx context.Context, action Automati
 
 func (c *AutomaticQueueCoordinator) interveneAtToolBoundary(ctx context.Context, action AutomaticQueueAction) error {
 	sess, err := c.store.GetSession(ctx, action.SessionID)
-	if err != nil || sess == nil || sess.ActiveTurn == nil || sess.ActiveTurn.RunID != action.RunID {
+	if err != nil || sess == nil || stageOwnedSession(sess) || sess.ActiveTurn == nil || sess.ActiveTurn.RunID != action.RunID {
 		return err
 	}
 	if sess.State != "running" && sess.State != "waiting_input" {
@@ -312,7 +315,7 @@ func (c *AutomaticQueueCoordinator) dispatchAfterTurn(ctx context.Context, actio
 		return nil
 	}
 	sess, err := c.store.GetSession(ctx, action.SessionID)
-	if err != nil || sess == nil || sess.State != "idle" || queueControlPaused(sess) || queueControlLastRunID(sess) != action.RunID {
+	if err != nil || sess == nil || stageOwnedSession(sess) || sess.State != "idle" || queueControlPaused(sess) || queueControlLastRunID(sess) != action.RunID {
 		return err
 	}
 	if !c.hasQueuedPolicy(ctx, action.SessionID, action.Policy) {

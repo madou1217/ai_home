@@ -62,10 +62,10 @@ func aggregateProjects(raw []rawProject, pathExists func(string) bool, options a
 
 	for _, project := range raw {
 		projectPath := normalizeProjectPath(project.Path)
-		if projectPath == "" || !pathExists(projectPath) {
+		if projectPath == "" || (options.projectPath != "" && projectPath != options.projectPath) {
 			continue
 		}
-		if options.projectPath != "" && projectPath != options.projectPath {
+		if !pathExists(projectPath) {
 			continue
 		}
 		position, exists := projectIndexByPath[projectPath]

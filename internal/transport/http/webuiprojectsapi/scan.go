@@ -65,6 +65,7 @@ type scanner struct {
 	hostHome        string
 	aiHome          string
 	extraKnownPaths []string
+	onlyProject     string // Exact display filter, never a source of known or authorized paths.
 	claudeCache     *legacy.ClaudeTranscriptCache
 	remaining       int
 	truncated       bool
@@ -123,8 +124,15 @@ func (scan *scanner) OutOfTime() bool {
 func (scan *scanner) collectProjects() []rawProject {
 	// Only independent database reads overlap file discovery. Consume them
 	// in provider order; the legacy rollout fallback stays on this scanner.
+	// The single-root index proof compares cleaned paths; the display
+	// contract only trims trailing slashes. Preserve unusual spellings by
+	// resolving duplicates across the full index before filtering below.
+	root := scan.onlyProject
+	if root != "" && filepath.Clean(root) != root {
+		root = ""
+	}
 	codex := startIndexRead(scan, func(worker *scanner) codexThreadSnapshot {
-		return worker.readCodexThreadSnapshot(worker.codexDir(), "")
+		return worker.readCodexThreadSnapshot(worker.codexDir(), root)
 	})
 	openCode := startIndexRead(scan, (*scanner).opencodeProjects)
 	defer codex.wait()
@@ -272,6 +280,9 @@ func (scan *scanner) codexProjects(snapshot codexThreadSnapshot) []rawProject {
 			if scan.outOfTime() {
 				break
 			}
+			if scan.onlyProject != "" && normalizeProjectPath(row.Cwd) != scan.onlyProject {
+				continue
+			}
 			record, cwd, ok := readCodexThreadRecord(codexDir, row, snapshot.SpawnedChildIDs, threadNames)
 			if !ok {
 				continue
@@ -283,7 +294,7 @@ func (scan *scanner) codexProjects(snapshot codexThreadSnapshot) []rawProject {
 			if scan.exhausted() {
 				break
 			}
-			record, cwd, ok := readCodexSessionRecord(file, threadNames)
+			record, cwd, ok := readCodexSessionRecord(file, threadNames, scan.onlyProject)
 			if !ok {
 				continue
 			}
@@ -409,7 +420,7 @@ type codexRolloutMeta struct {
 
 // readCodexSessionRecord 把一个 rollout 文件翻译成会话条目；不满足 Node 可见性
 // 规则（子代理、非交互来源、worktree 项目、无标题）时 ok=false。
-func readCodexSessionRecord(sessionFilePath string, threadNames map[string]codexThreadName) (rawSession, string, bool) {
+func readCodexSessionRecord(sessionFilePath string, threadNames map[string]codexThreadName, onlyProject string) (rawSession, string, bool) {
 	meta, ok := cachedCodexSessionMeta(sessionFilePath)
 	if !ok {
 		return rawSession{}, "", false
@@ -418,7 +429,7 @@ func readCodexSessionRecord(sessionFilePath string, threadNames map[string]codex
 		return rawSession{}, "", false
 	}
 	cwd := normalizeProjectPath(meta.Payload.Cwd)
-	if cwd == "" || isCodexWorktreePath(cwd) {
+	if cwd == "" || (onlyProject != "" && cwd != onlyProject) || isCodexWorktreePath(cwd) {
 		return rawSession{}, "", false
 	}
 

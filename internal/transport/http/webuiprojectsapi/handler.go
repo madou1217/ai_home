@@ -313,6 +313,7 @@ func (handler *Handler) scanProjects(ctx context.Context, state webuiProjectStat
 	}
 	scan := newScanner(ctx, handler.hostHomeDir, handler.aiHomeDir, handler.maxEntries)
 	scan.extraKnownPaths = extraKnown
+	scan.onlyProject = options.projectPath
 	scan.claudeCache = handler.claudeCache
 	raw := filterChatWorkspaceProjects(scan.collectProjects(), handler.aiHomeDir)
 	projects := aggregateProjects(raw, isExistingDirectory, options)

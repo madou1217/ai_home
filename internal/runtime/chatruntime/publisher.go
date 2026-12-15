@@ -106,12 +106,16 @@ func (p *PublishingStore) deliveryQueue(sessionID string) *sessionDeliveryQueue 
 	return q
 }
 
-func (p *PublishingStore) deliver(sessionID string, events []EventEnvelope) {
+// Caller still holds the session operation lock: a later commit must not
+// advance lastSeq past a batch that hasn't been queued yet. Only the elected
+// drainer gets a queue back. It must release all storage locks before draining.
+func (p *PublishingStore) enqueueCommitted(sessionID string, events []EventEnvelope) *sessionDeliveryQueue {
 	if len(events) == 0 {
-		return
+		return nil
 	}
 	q := p.deliveryQueue(sessionID)
 	q.mu.Lock()
+	defer q.mu.Unlock()
 	for _, ev := range events {
 		if ev.Seq > 0 && ev.Seq <= q.lastSeq {
 			continue
@@ -121,11 +125,20 @@ func (p *PublishingStore) deliver(sessionID string, events []EventEnvelope) {
 		}
 		q.buf = append(q.buf, ev)
 	}
-	if q.draining {
-		q.mu.Unlock()
-		return
+	if q.draining || len(q.buf) == 0 {
+		return nil
 	}
 	q.draining = true
+	return q
+}
+
+// Callbacks can append to the same session. Nested publishers only enqueue;
+// this drainer will pick up their events after the entire current batch.
+func (p *PublishingStore) drain(q *sessionDeliveryQueue) {
+	if q == nil {
+		return
+	}
+	q.mu.Lock()
 	for len(q.buf) > 0 {
 		batch := q.buf
 		q.buf = nil
@@ -195,11 +208,13 @@ func (p *PublishingStore) PublishSince(ctx context.Context, sessionID string, af
 	mu := p.sessionLock(sid)
 	mu.Lock()
 	events, err := p.collectSince(ctx, sid, after)
-	mu.Unlock()
 	if err != nil {
+		mu.Unlock()
 		return 0, err
 	}
-	p.deliver(sid, events)
+	q := p.enqueueCommitted(sid, events)
+	mu.Unlock()
+	p.drain(q)
 	return len(events), nil
 }
 
@@ -221,11 +236,13 @@ func publishKnown[T any](p *PublishingStore, ctx context.Context, sessionID stri
 		return zero, err
 	}
 	events, collectErr := p.collectSince(ctx, sid, after)
-	mu.Unlock()
 	if collectErr != nil {
+		mu.Unlock()
 		return res, collectErr
 	}
-	p.deliver(sid, events)
+	q := p.enqueueCommitted(sid, events)
+	mu.Unlock()
+	p.drain(q)
 	return res, nil
 }
 
@@ -387,12 +404,15 @@ func (p *PublishingStore) AppendEvent(ctx context.Context, sessionID string, dra
 	sid := strings.TrimSpace(sessionID)
 	mu := p.sessionLock(sid)
 	mu.Lock()
-	ev, err := p.store.AppendEvent(ctx, sessionID, draft)
-	mu.Unlock()
+	var receipt appendReceipt
+	ev, err := p.store.Events.appendRecording(ctx, sessionID, draft, &receipt)
 	if err != nil {
+		mu.Unlock()
 		return EventEnvelope{}, err
 	}
-	p.deliver(ev.SessionID, []EventEnvelope{ev})
+	q := p.enqueueCommitted(sid, receipt.events)
+	mu.Unlock()
+	p.drain(q)
 	return ev, nil
 }
 

@@ -60,7 +60,8 @@ func lockStageProjection(ctx context.Context, mu *sync.Mutex) error {
 func (p *PublishingStore) appendStageProjection(ctx context.Context, sid string, draft EventDraft, w *stageProjection) error {
 	start := time.Now()
 	phase := "session"
-	var ev EventEnvelope
+	var q *sessionDeliveryQueue
+	var receipt appendReceipt
 	err := func() error {
 		wait, stop := context.WithTimeout(ctx, 7*time.Second)
 		defer stop()
@@ -101,7 +102,7 @@ func (p *PublishingStore) appendStageProjection(ctx context.Context, sid string,
 				guard = owners.guard
 			}
 			phase = "append"
-			ev, err = p.store.Events.appendInTx(write, tx, sid, draft, true, guard)
+			ev, err := p.store.Events.appendRecordingInTx(write, tx, sid, draft, true, guard, &receipt)
 			if err != nil {
 				return err
 			}
@@ -113,8 +114,11 @@ func (p *PublishingStore) appendStageProjection(ctx context.Context, sid string,
 			phase = "commit"
 			return nil
 		})
-		if err == nil && next != nil && w.registration.active.Load() {
-			w.registration.owners.Store(next)
+		if err == nil {
+			if next != nil && w.registration.active.Load() {
+				w.registration.owners.Store(next)
+			}
+			q = p.enqueueCommitted(sid, receipt.events)
 		}
 		// database/sql can finish rollback on deadline before Commit is called.
 		if errors.Is(err, sql.ErrTxDone) && write.Err() != nil {
@@ -126,7 +130,7 @@ func (p *PublishingStore) appendStageProjection(ctx context.Context, sid string,
 		w.registration.owners.Store(nil)
 		return stageProjectionError(err, phase, time.Since(start))
 	}
-	p.deliver(sid, []EventEnvelope{ev})
+	p.drain(q)
 	return nil
 }
 

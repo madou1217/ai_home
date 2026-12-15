@@ -89,16 +89,31 @@ func (r *EventRepository) checkStageTerminal(ctx context.Context, s *Session, ta
 }
 
 func (r *EventRepository) Append(ctx context.Context, sessionID string, draft EventDraft) (EventEnvelope, error) {
+	return r.appendRecording(ctx, sessionID, draft, nil)
+}
+
+// A receipt belongs to exactly one append transaction. Ordinary repository
+// callers only need the primary event. A publisher must also deliver every
+// derived row, but only after a successful commit (never by a second read).
+type appendReceipt struct {
+	events []EventEnvelope
+}
+
+func (r *EventRepository) appendRecording(ctx context.Context, sessionID string, draft EventDraft, receipt *appendReceipt) (EventEnvelope, error) {
 	var out EventEnvelope
 	err := r.db.withTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		out, err = r.appendInTx(ctx, tx, sessionID, draft, true, nil)
+		out, err = r.appendRecordingInTx(ctx, tx, sessionID, draft, true, nil, receipt)
 		return err
 	})
 	return out, err
 }
 
 func (r *EventRepository) appendInTx(ctx context.Context, tx *sql.Tx, sessionID string, draft EventDraft, measureTurn bool, guard *ToolHistoryIntegrityGuard) (EventEnvelope, error) {
+	return r.appendRecordingInTx(ctx, tx, sessionID, draft, measureTurn, guard, nil)
+}
+
+func (r *EventRepository) appendRecordingInTx(ctx context.Context, tx *sql.Tx, sessionID string, draft EventDraft, measureTurn bool, guard *ToolHistoryIntegrityGuard, receipt *appendReceipt) (EventEnvelope, error) {
 	if IsTransportEvent(draft.Type) {
 		return EventEnvelope{}, NewError("chat_transport_event_not_persistable", http.StatusUnprocessableEntity, map[string]any{"type": draft.Type})
 	}
@@ -187,15 +202,18 @@ func (r *EventRepository) appendInTx(ctx context.Context, tx *sql.Tx, sessionID 
 		}
 	}
 
+	if receipt != nil {
+		receipt.events = append(receipt.events, env)
+	}
 	if measureTurn {
-		if err := r.turnMetrics.observeInTx(ctx, tx, env); err != nil {
+		if err := r.turnMetrics.observeInTx(ctx, tx, env, receipt); err != nil {
 			return EventEnvelope{}, err
 		}
 		switch env.Type {
 		case "session.goal.updated", "session.goal.cleared", "turn.metrics.updated",
 			"timeline.item.started", "timeline.item.completed",
 			"turn.failed", "turn.interrupted", "run.lost":
-			if err := projectChatContextInTx(ctx, tx, r, env); err != nil {
+			if err := projectChatContextInTx(ctx, tx, r, env, receipt); err != nil {
 				return EventEnvelope{}, err
 			}
 		}

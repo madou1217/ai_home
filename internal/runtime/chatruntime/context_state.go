@@ -119,7 +119,7 @@ func ContextStatePatch(policy map[string]any, projectPath string, event EventEnv
 	return nil
 }
 
-func projectChatContextInTx(ctx context.Context, tx *sql.Tx, events *EventRepository, event EventEnvelope) error {
+func projectChatContextInTx(ctx context.Context, tx *sql.Tx, events *EventRepository, event EventEnvelope, receipt *appendReceipt) error {
 	var projectPath, policyJSON string
 	err := tx.QueryRowContext(ctx, `SELECT project_path, policy_json FROM chat_runtime_sessions WHERE session_id = ?`, event.SessionID).Scan(&projectPath, &policyJSON)
 	if err == sql.ErrNoRows {
@@ -142,11 +142,11 @@ func projectChatContextInTx(ctx context.Context, tx *sql.Tx, events *EventReposi
 	if _, err := tx.ExecContext(ctx, `UPDATE chat_runtime_sessions SET policy_json = ? WHERE session_id = ?`, encoded, event.SessionID); err != nil {
 		return err
 	}
-	_, err = events.appendInTx(ctx, tx, event.SessionID, EventDraft{
+	_, err = events.appendRecordingInTx(ctx, tx, event.SessionID, EventDraft{
 		Type:    "session.policy.changed",
 		At:      &event.At,
 		Source:  event.Source,
 		Payload: map[string]any{"policy": nextPolicy},
-	}, false, nil)
+	}, false, nil, receipt)
 	return err
 }

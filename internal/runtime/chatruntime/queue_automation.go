@@ -166,6 +166,13 @@ func (c *AutomaticQueueCoordinator) Observe(ev EventEnvelope) bool {
 	if c == nil || c.closed.Load() || c.store == nil {
 		return false
 	}
+	// Only these boundaries can produce an action. In particular, publishing
+	// derived phase and policy changes must not re-read the session for each row.
+	switch ev.Type {
+	case "timeline.item.completed", "turn.completed", "queue.item.added":
+	default:
+		return false
+	}
 	sess, err := c.store.GetSession(c.ctx, ev.SessionID)
 	if err != nil || sess == nil {
 		return false

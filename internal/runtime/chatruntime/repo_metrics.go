@@ -17,7 +17,7 @@ func newTurnMetricsRepository(db *Database, events *EventRepository) *TurnMetric
 	return &TurnMetricsRepository{db: db, events: events}
 }
 
-func (r *TurnMetricsRepository) observeInTx(ctx context.Context, tx *sql.Tx, event EventEnvelope) error {
+func (r *TurnMetricsRepository) observeInTx(ctx context.Context, tx *sql.Tx, event EventEnvelope, receipt *appendReceipt) error {
 	if event.TurnID == "" || (!strings.HasPrefix(event.Type, "timeline.item.") && event.Type != "turn.metrics.updated") {
 		return nil
 	}
@@ -90,7 +90,7 @@ func (r *TurnMetricsRepository) observeInTx(ctx context.Context, tx *sql.Tx, eve
 	if _, err := tx.ExecContext(ctx, `UPDATE chat_runtime_sessions SET active_turn_json = ? WHERE session_id = ?`, encoded, event.SessionID); err != nil {
 		return err
 	}
-	_, err = r.events.appendInTx(ctx, tx, event.SessionID, EventDraft{
+	_, err = r.events.appendRecordingInTx(ctx, tx, event.SessionID, EventDraft{
 		Type:   "turn.phase.changed",
 		TurnID: active.TurnID,
 		RunID:  active.RunID,
@@ -100,7 +100,7 @@ func (r *TurnMetricsRepository) observeInTx(ctx context.Context, tx *sql.Tx, eve
 			"state":      state,
 			"activeTurn": structToMap(active),
 		},
-	}, false, nil)
+	}, false, nil, receipt)
 	return err
 }
 

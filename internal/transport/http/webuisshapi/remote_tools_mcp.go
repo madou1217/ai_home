@@ -32,8 +32,8 @@ type remoteToolsLaunchContext struct {
 	Token       string `json:"token"`
 	// BridgeSocket switches this process into a shim for a shared bridge daemon.
 	BridgeSocket string `json:"bridgeSocket,omitempty"`
-	// SessionToken identifies the shim connection for audit only; the socket is
-	// 0600 and each connection carries its own launch context.
+	// Work validates the token and ignores shim-provided launch data. The
+	// standalone terminal daemon uses the token only for audit.
 	SessionToken string `json:"sessionToken,omitempty"`
 	// Tools contains the capabilities advertised by the connected workspace.
 	Tools []any `json:"tools,omitempty"`

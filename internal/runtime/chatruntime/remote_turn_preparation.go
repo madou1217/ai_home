@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/madou1217/ai_home/internal/webuiremoteworkspace"
 )
@@ -64,7 +63,7 @@ func (t *TurnLifecycle) cancelPendingStart() {
 // work runs outside the mailbox. Interrupt and shutdown can cancel it, and
 // the mailbox still owns the single transition from starting to running.
 func (t *TurnLifecycle) prepareAndStart(run *activeRun, cmd *Command) {
-	ctx, cancel := context.WithTimeout(t.registryCtx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.registryCtx, webuiremoteworkspace.OperationTimeout)
 	run.cancelPreparation = cancel
 	t.watchWG.Add(1)
 	go func() {

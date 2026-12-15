@@ -31,7 +31,8 @@ function workspaceRequest<T>(
   };
   let submitted = false;
   let accepted = false;
-  return awaitControlOperation<T>(path, 'workspace', init, 40000, async (url, request) => {
+  // One deadline across submission and receipt GETs: 75s worker budget plus delivery time.
+  return awaitControlOperation<T>(path, 'workspace', init, 85000, async (url, request) => {
     checkTarget();
     if (request.method === 'POST') submitted = true;
     const response = await fetchAuthorizedWebUiResource(url, { ...request, cache: 'no-store' }, target);

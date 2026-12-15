@@ -100,7 +100,7 @@ func BuildWebUIChatRuntimeService(
 		HostHomeDir:            hostHome,
 		AccountStore:           opts.AccountStore,
 		NativeLaunchPreparer:   opts.NativeLaunchPreparer,
-		ClaudeWorkspaceTools:   webuisshapi.NewClaudeWorkspaceTools(aiHomeDir, hostHome),
+		ClaudeWorkspaceTools:   webuisshapi.NewClaudeWorkspaceTools(aiHomeDir, hostHome, opts.WorkspaceSSH),
 		CodexGatewayAppServer:  opts.CodexGatewayAppServer,
 		GatewayModels:          opts.GatewayModels,
 		GatewayAccounts:        gatewayAccounts,

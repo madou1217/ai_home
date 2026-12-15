@@ -50,10 +50,9 @@ func AppStateHostKeyCallback(aiHomeDir string, hostHomes ...string) ssh.HostKeyC
 			if records == nil {
 				return "", fmt.Errorf("ssh_known_hosts_invalid: null ledger")
 			}
-			legacyID := strings.ToLower(host) + ":" + strconv.Itoa(port)
 			matched := false
 			for storedID, rawRecord := range records {
-				if !strings.EqualFold(storedID, identifier) && !strings.EqualFold(storedID, legacyID) {
+				if !MatchesHost(storedID, host, port) {
 					continue
 				}
 				matched = true
@@ -83,6 +82,19 @@ func AppStateHostKeyCallback(aiHomeDir string, hostHomes ...string) ssh.HostKeyC
 			return string(encoded), nil
 		})
 	}
+}
+
+// MatchesHost also recognizes the legacy unbracketed IPv6 ledger key.
+// Connection reuse and host verification must agree on all matching records.
+func MatchesHost(storedID, host string, port int) bool {
+	if port == 0 {
+		port = 22
+	}
+	host = strings.TrimSpace(host)
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	}
+	return strings.EqualFold(storedID, sshhost.HostID(host, port)) || strings.EqualFold(storedID, host+":"+strconv.Itoa(port))
 }
 
 func sshHostIdentity(hostname string, remote net.Addr) (string, int, error) {

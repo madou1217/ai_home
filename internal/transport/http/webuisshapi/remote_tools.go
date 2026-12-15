@@ -1,13 +1,7 @@
 package webuisshapi
 
-// Go 版远程工作区工具执行器：MCP stdio server 和 /v0/webui/internal/remote-tools
-// 共用同一个实现。语义对齐 lib/remote-workspace/session-tools.js：
-//   - 路径一律相对工作区根，绝对路径 / .. / 盘符拒绝；
-//   - 写文件按内容 sha256 前 32 位做版本校验，原子替换；
-//   - 命令在工作区根执行，有超时与输出上限。
-//
-// 当前实现只支持 POSIX 远端；Windows 远端会明确返回 unsupported_remote，
-// 不用半套语义冒充完整支持。
+// Remote tool operations are shared by the direct stdio bridge and the
+// Work host. Resolve paths and validate versions on each call, never per link.
 
 import (
 	"context"
@@ -26,6 +20,7 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/remotepath"
 	"github.com/madou1217/ai_home/internal/adapters/sshhost"
 	"github.com/madou1217/ai_home/internal/adapters/sshremote"
+	"github.com/madou1217/ai_home/internal/webuiremoteworkspace"
 )
 
 const (
@@ -33,7 +28,6 @@ const (
 	remoteCommandMaxOutput = 256 * 1024
 	remoteCmdTimeout       = 120 * time.Second
 	remoteMaxCmdTimeout    = 30 * time.Minute
-	remoteDialTimeout      = 12 * time.Second
 )
 
 // RemoteToolOptions 定位一次远端工具调用。
@@ -51,11 +45,11 @@ func CallRemoteTool(ctx context.Context, options RemoteToolOptions, name string,
 	if invalid := validateRemoteToolInput(name, args); invalid != nil {
 		return invalid
 	}
-	config, root, err := loadRemoteToolHost(ctx, options)
+	target, err := loadRemoteToolHost(ctx, options)
 	if err != nil {
 		return remoteToolFailure(err)
 	}
-	client, err := sshremote.Dial(ctx, config, remoteDialTimeout)
+	client, err := sshremote.Dial(ctx, target.config, webuiremoteworkspace.HandshakeTimeout)
 	if err != nil {
 		return remoteToolFailure(err)
 	}
@@ -64,9 +58,13 @@ func CallRemoteTool(ctx context.Context, options RemoteToolOptions, name string,
 	if dialect == "" {
 		return remoteToolError("unsupported_remote", "无法识别远端系统（需要 POSIX sh 或 Windows PowerShell）")
 	}
-	host := &remoteToolHost{client: client, root: root, dialect: dialect}
+	host := &remoteToolHost{client: client, root: target.root, dialect: dialect}
+	return host.call(ctx, name, args)
+}
+
+func (host *remoteToolHost) call(ctx context.Context, name string, args map[string]any) map[string]any {
 	if name != "run_command" {
-		resolved, resolveErr := remotepath.Resolve(ctx, client, dialect, root, "", remotepath.Read)
+		resolved, resolveErr := remotepath.Resolve(ctx, host.client, host.dialect, host.root, "", remotepath.Read)
 		if resolveErr != nil {
 			return remoteToolFailure(resolveErr)
 		}
@@ -168,55 +166,42 @@ func RemoteToolDefinitions() []any {
 }
 
 type remoteToolHost struct {
-	client  *sshremote.Client
+	client  webuiremoteworkspace.ToolRunner
 	root    string
 	dialect string
 }
 
-func loadRemoteToolHost(ctx context.Context, options RemoteToolOptions) (sshremote.Config, string, error) {
-	workspaceID := strings.TrimSpace(options.WorkspaceID)
-	if !isWorkspaceID(workspaceID) {
-		return sshremote.Config{}, "", errors.New("invalid remote workspace invocation")
+type remoteToolTarget struct {
+	connection webuiremoteworkspace.Connection
+	config     sshremote.Config
+	root       string
+}
+
+func loadRemoteToolHost(ctx context.Context, options RemoteToolOptions) (remoteToolTarget, error) {
+	var target remoteToolTarget
+	id := strings.TrimSpace(options.WorkspaceID)
+	if !isWorkspaceID(id) {
+		return target, errors.New("invalid remote workspace invocation")
 	}
-	source, err := OpenSource(options.AIHomeDir)
+	ws, found, err := webuiremoteworkspace.FindWorkspace(ctx, options.AIHomeDir, id)
+	if err != nil || !found || ws.RemoteRoot == "" || strings.ContainsRune(ws.RemoteRoot, 0) {
+		return target, errors.New("workspace_not_found")
+	}
+	conn, found, err := webuiremoteworkspace.LoadConnection(ctx, options.AIHomeDir, ws.ConnectionID)
+	if err != nil || !found {
+		return target, errors.New("connection_not_found")
+	}
+	config, err := webuiremoteworkspace.ManagedSSHConfig(options.AIHomeDir, conn, options.HostHomeDir)
 	if err != nil {
-		return sshremote.Config{}, "", err
-	}
-	rawWorkspaces, found, err := source.ReadWorkspaces(ctx)
-	if err != nil {
-		return sshremote.Config{}, "", fmt.Errorf("读取远程工作区失败: %w", err)
-	}
-	workspace, ok, err := findObjectByID(rawWorkspaces, found, workspaceID)
-	if err != nil {
-		return sshremote.Config{}, "", fmt.Errorf("ssh_workspaces 不是合法 JSON: %w", err)
-	}
-	if !ok {
-		return sshremote.Config{}, "", errors.New("workspace_not_found")
-	}
-	rawConnections, connFound, err := source.ReadConnections(ctx)
-	if err != nil {
-		return sshremote.Config{}, "", fmt.Errorf("读取 SSH 连接失败: %w", err)
-	}
-	connectionsByID, err := parseConnectionsMap(rawConnections, connFound)
-	if err != nil {
-		return sshremote.Config{}, "", fmt.Errorf("ssh_connections 不是合法 JSON: %w", err)
-	}
-	connection, ok := connectionsByID[trimmedString(workspace["connectionId"])]
-	if !ok {
-		return sshremote.Config{}, "", errors.New("connection_not_found")
-	}
-	config, ok := buildSSHConfigChain(connection, connectionsByID, options.HostHomeDir)
-	if !ok {
-		return sshremote.Config{}, "", errors.New("egress_connection_invalid")
+		return target, err
 	}
 	if reason, message := validateKeyFiles(config, options.HostHomeDir); reason != "" {
-		return sshremote.Config{}, "", fmt.Errorf("%s: %s", reason, message)
+		return target, fmt.Errorf("%s: %s", reason, message)
 	}
 	if err := validateSSHConfigChain(config); err != nil {
-		return sshremote.Config{}, "", err
+		return target, err
 	}
-	config = sshremote.WithHostKeyPolicy(config, AppStateHostKeyCallback(options.AIHomeDir, options.HostHomeDir))
-	return config, asString(workspace["remoteRoot"]), nil
+	return remoteToolTarget{connection: conn, config: config, root: ws.RemoteRoot}, nil
 }
 
 func remoteToolText(value string) map[string]any {
@@ -422,18 +407,17 @@ func (host *remoteToolHost) editFile(ctx context.Context, args map[string]any) m
 	if count > 1 && !replaceAll {
 		return remoteToolError("edit_ambiguous", fmt.Sprintf("old_string 出现了 %d 次，请提供更长的上下文或使用 replace_all", count))
 	}
-	next := strings.Replace(original, oldString, asString(args["new_string"]), 1)
-	if replaceAll {
-		next = strings.ReplaceAll(original, oldString, asString(args["new_string"]))
+	// Count is nonzero. Without replace_all only one match was allowed.
+	// Bound the output before allocating; never multiply by untrusted sizes.
+	replacement := asString(args["new_string"])
+	if growth := len(replacement) - len(oldString); growth > (remoteReadMaxBytes-len(content))/count {
+		return remoteToolError("file_too_large", "替换后的文件超过 512 KiB，无法安全校验版本")
 	}
-	if failure := host.writeVersioned(ctx, rel, []byte(next), versionOfContent(content)); failure != nil {
+	next := []byte(strings.Replace(original, oldString, replacement, count))
+	if failure := host.writeVersioned(ctx, rel, next, versionOfContent(content)); failure != nil {
 		return failure
 	}
-	replaced := 1
-	if replaceAll {
-		replaced = count
-	}
-	return remoteToolText(fmt.Sprintf("已修改 %s（替换 %d 处，version: %s）", rel, replaced, versionOfContent([]byte(next))))
+	return remoteToolText(fmt.Sprintf("已修改 %s（替换 %d 处，version: %s）", rel, count, versionOfContent(next)))
 }
 
 func (host *remoteToolHost) listDirectory(ctx context.Context, args map[string]any) map[string]any {
@@ -639,12 +623,12 @@ func numberLines(content string, offset, limit int) (string, int, int, int) {
 	if start < 1 {
 		start = 1
 	}
-	end := len(lines)
-	if limit > 0 && start+limit-1 < end {
-		end = start + limit - 1
-	}
 	if start > len(lines) {
 		start = len(lines)
+	}
+	end := len(lines)
+	if limit > 0 && limit < end-start+1 {
+		end = start + limit - 1
 	}
 	out := make([]string, 0, end-start+1)
 	for index := start; index <= end; index++ {

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/transport/http/asyncop"
+	"github.com/madou1217/ai_home/internal/webuiremoteworkspace"
 )
 
 type Operations struct {
@@ -81,7 +82,9 @@ func (ops *Operations) serve(w http.ResponseWriter, r *http.Request, restore boo
 	}
 	var result Result
 	var job *asyncop.Job[Result]
-	const timeout = 30 * time.Second
+	// Only the asynchronous worker waits for a cold SSH handshake. The
+	// initial HTTP response still waits at most 60 ms for a fast result.
+	const timeout = webuiremoteworkspace.OperationTimeout
 	switch {
 	case id != "":
 		job = jobs.LookupScoped(scope, id)
@@ -91,7 +94,7 @@ func (ops *Operations) serve(w http.ResponseWriter, r *http.Request, restore boo
 		job, err = jobs.StartRead(scope, timeout, limit, load)
 	default:
 		// Legacy callers cannot understand a 202. Keep their cancellation.
-		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
 		if restore {
 			result, err = jobs.RunScoped(ctx, scope, limit, load)

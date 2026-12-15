@@ -51,6 +51,12 @@ func buildRemoteAgentLaunch(aiHomeDir, workspaceID, agent string) (string, []str
 }
 
 func prepareDirectRemoteMCP(aiHomeDir, workspaceID string) (map[string]any, func(), error) {
+	launch := map[string]any{"aiHomeDir": aiHomeDir, "workspaceId": workspaceID}
+	shared := attachMCPBridge(aiHomeDir, workspaceID, launch)
+	return writeRemoteMCPLaunch(aiHomeDir, launch, shared)
+}
+
+func writeRemoteMCPLaunch(aiHomeDir string, launch map[string]any, shared bool) (map[string]any, func(), error) {
 	executable, err := os.Executable()
 	if err != nil || strings.TrimSpace(executable) == "" {
 		return nil, nil, errors.New("aih-server executable unavailable")
@@ -59,14 +65,14 @@ func prepareDirectRemoteMCP(aiHomeDir, workspaceID string) (map[string]any, func
 	if err := os.MkdirAll(contextDir, 0o700); err != nil {
 		return nil, nil, err
 	}
-	contextPath := filepath.Join(contextDir, "remote-tools-direct-"+randomHex(6)+".json")
-	context := map[string]any{
-		"aiHomeDir":   aiHomeDir,
-		"workspaceId": workspaceID,
+	file, err := os.CreateTemp(contextDir, "remote-tools-direct-*.json")
+	if err != nil {
+		return nil, nil, err
 	}
-	shared := attachMCPBridge(aiHomeDir, workspaceID, context)
-	raw, _ := json.Marshal(context)
-	if err := os.WriteFile(contextPath, raw, 0o600); err != nil {
+	contextPath := file.Name()
+	err = json.NewEncoder(file).Encode(launch)
+	if err = errors.Join(err, file.Close()); err != nil {
+		_ = os.Remove(contextPath)
 		return nil, nil, err
 	}
 	mcpCommand, mcpArgs := mcpBridgeChildCommand(executable, shared)

@@ -2,17 +2,11 @@ package webuiremoteworkspace
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
-	"os"
 	"sync"
 	"time"
 
-	"github.com/madou1217/ai_home/internal/adapters/appstate"
-	"github.com/madou1217/ai_home/internal/adapters/sshhost"
 	"github.com/madou1217/ai_home/internal/adapters/sshremote"
 )
 
@@ -27,76 +21,54 @@ type Transports struct {
 }
 
 type link struct {
-	ready   chan struct{}
-	cancel  context.CancelFunc
-	runner  SessionRunner
-	err     error
-	users   int
-	stalled int
-	idle    *time.Timer
-	last    *channelLease
-	dialect string
+	identity  transportIdentity // immutable once ready
+	ready     chan struct{}
+	cancel    context.CancelFunc
+	runner    SessionRunner
+	err       error
+	users     int
+	stalled   int
+	retention time.Duration
+	idle      *time.Timer
+	last      *channelLease
+	dialect   string
 }
 
 func NewTransports(aiHome string) *Transports {
 	return &Transports{home: aiHome, links: make(map[[32]byte]*link)}
 }
 
-// Include the jump chain, credentials, key file changes and trust ledger.
-// Do not retain any of the underlying data in the pool key.
-func (p *Transports) key(ctx context.Context, c Connection, home string) ([32]byte, error) {
-	var key [32]byte
-	db, err := appstate.DatabasePath(p.home)
-	if err != nil {
-		return key, err
-	}
-	pins, _, err := appstate.ReadKV(ctx, db, "ssh_known_hosts")
-	if err != nil {
-		return key, err
-	}
-	h := sha256.New()
-	enc := json.NewEncoder(h)
-	if err := enc.Encode([]any{home, pins, c}); err != nil {
-		return key, err
-	}
-	for hop := &c; hop != nil; hop = hop.Jump {
-		if hop.AuthType != sshremote.AuthKeyFile {
-			continue
-		}
-		path, err := sshhost.ResolveIdentityFilePath(hop.IdentityFile, sshhost.IdentityOptions{HomeDir: home})
-		if err != nil {
-			return key, err
-		}
-		// A rotated key can have the same path, length and timestamps.
-		file, err := os.Open(path)
-		if err != nil {
-			return key, err
-		}
-		const maxKeyBytes = 1 << 20
-		digest := sha256.New()
-		n, err := io.Copy(digest, io.LimitReader(file, maxKeyBytes+1))
-		_ = file.Close()
-		if err != nil || n == 0 || n > maxKeyBytes {
-			return key, fmt.Errorf("invalid SSH identity file")
-		}
-		fmt.Fprintf(h, "%q %x\n", path, digest.Sum(nil))
-	}
-	h.Sum(key[:0])
-	return key, nil
+func (p *Transports) Dial(ctx context.Context, c Connection, home string) (SessionRunner, error) {
+	return p.dial(ctx, c, home, nil)
 }
 
-func (p *Transports) Dial(ctx context.Context, c Connection, home string) (SessionRunner, error) {
-	key, err := p.key(ctx, c, home)
+func (p *Transports) dial(ctx context.Context, c Connection, home string, binding *transportIdentity) (SessionRunner, error) {
+	identity, err := p.identity(ctx, c, home)
 	if err != nil {
-		return nil, &RemoteError{Status: http.StatusBadGateway, Code: "ssh_config_unavailable", Message: "无法验证 SSH 连接配置"}
+		return nil, configChanged()
 	}
+	key := identity.source
 	p.mu.Lock()
+	if binding != nil && identity != *binding {
+		p.mu.Unlock()
+		return nil, configChanged()
+	}
 	if p.closed {
 		p.mu.Unlock()
 		return nil, context.Canceled
 	}
 	l := p.links[key]
 	var evicted SessionRunner
+	// A trust change invalidates a ready link, even if every pin was removed.
+	// A pending handshake can still be registering its first-use records.
+	if l != nil && l.runner != nil && identity != l.identity {
+		if l.users != 0 {
+			p.mu.Unlock()
+			return nil, configChanged()
+		}
+		evicted = p.detachLocked(key, l)
+		l = nil
+	}
 	if l == nil && len(p.links) >= 8 {
 		for otherKey, other := range p.links {
 			if other.users == 0 {
@@ -110,12 +82,15 @@ func (p *Transports) Dial(ctx context.Context, c Connection, home string) (Sessi
 		return nil, &RemoteError{Status: http.StatusTooManyRequests, Code: "ssh_busy", Message: "工作区连接繁忙，请稍后再试"}
 	}
 	if l == nil {
-		dialCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		l = &link{ready: make(chan struct{}), cancel: cancel}
+		dialCtx, cancel := context.WithTimeout(context.Background(), linkTimeout)
+		l = &link{ready: make(chan struct{}), cancel: cancel, retention: 45 * time.Second}
+		if c.AuthType == sshremote.AuthKeyFile && c.Jump == nil {
+			l.retention = 2 * time.Minute
+		}
 		p.links[key] = l
 		go func() {
 			defer cancel()
-			runner, e := ManagedDial(p.home)(dialCtx, c, home)
+			runner, verified, e := p.dialVerified(dialCtx, c, home, identity)
 			if e == nil {
 				r := runner
 				stop := context.AfterFunc(dialCtx, func() { _ = r.Close() })
@@ -131,7 +106,7 @@ func (p *Transports) Dial(ctx context.Context, c Connection, home string) (Sessi
 			} else if e != nil {
 				delete(p.links, key)
 			}
-			l.runner, l.err = runner, e
+			l.identity, l.runner, l.err = verified, runner, e
 			close(l.ready)
 			p.mu.Unlock()
 			if runner == nil {
@@ -151,6 +126,7 @@ func (p *Transports) Dial(ctx context.Context, c Connection, home string) (Sessi
 		l.idle.Stop()
 		l.idle = nil
 	}
+	connecting := l.runner == nil
 	l.users++
 	p.mu.Unlock()
 	if evicted != nil {
@@ -164,6 +140,29 @@ func (p *Transports) Dial(ctx context.Context, c Connection, home string) (Sessi
 	case <-l.ready:
 		if l.err != nil {
 			return nil, l.err
+		}
+		// A caller that joined an in-flight handshake may have read an empty
+		// ledger just after revocation, not just before first registration.
+		// Check again after dialect discovery, outside the pool lock.
+		if connecting {
+			current, err := p.identity(ctx, c, home)
+			if err != nil || current != l.identity {
+				_ = lease.Close()
+				return nil, configChanged()
+			}
+		}
+		p.mu.Lock()
+		valid := p.links[key] == l && identity.accepts(l.identity)
+		if valid && binding != nil {
+			valid = binding.accepts(l.identity)
+			if valid {
+				*binding = l.identity
+			}
+		}
+		p.mu.Unlock()
+		if !valid {
+			_ = lease.Close()
+			return nil, configChanged()
 		}
 		return lease, nil
 	}
@@ -255,7 +254,10 @@ func (s *channelLease) release(stalled bool) {
 		runner = p.detachLocked(s.key, l)
 	} else if l.users == 0 {
 		l.last = s
-		l.idle = time.AfterFunc(45*time.Second, func() { p.retire(s.key, l, s) })
+		// Leave time to read a reply and send the next turn. A key file and
+		// the trust ledger are hashed again on every checkout. Keep the
+		// shorter lifetime for agent-backed credentials and jump chains.
+		l.idle = time.AfterFunc(l.retention, func() { p.retire(s.key, l, s) })
 	}
 	p.mu.Unlock()
 	if runner != nil {
@@ -264,6 +266,22 @@ func (s *channelLease) release(stalled bool) {
 }
 
 func (s *channelLease) Run(ctx context.Context, command string, limit int) (sshremote.Result, error) {
+	return s.run(ctx, func() (sshremote.Result, error) {
+		return s.link.runner.Run(ctx, command, limit)
+	})
+}
+
+func (s *channelLease) RunWithInput(ctx context.Context, command string, input []byte, limit int) (sshremote.Result, error) {
+	return s.run(ctx, func() (sshremote.Result, error) {
+		runner, ok := s.link.runner.(ToolRunner)
+		if !ok {
+			return sshremote.Result{}, fmt.Errorf("SSH transport does not support stdin")
+		}
+		return runner.RunWithInput(ctx, command, input, limit)
+	})
+}
+
+func (s *channelLease) run(ctx context.Context, execute func() (sshremote.Result, error)) (sshremote.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return sshremote.Result{}, err
 	}
@@ -296,5 +314,5 @@ func (s *channelLease) Run(ctx context.Context, command string, limit int) (sshr
 			<-watcherDone
 		}
 	}()
-	return s.link.runner.Run(ctx, command, limit)
+	return execute()
 }

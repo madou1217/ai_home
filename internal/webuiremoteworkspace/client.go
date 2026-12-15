@@ -4,24 +4,42 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/remotepath"
 	"github.com/madou1217/ai_home/internal/adapters/sshremote"
 	"github.com/madou1217/ai_home/internal/adapters/sshtrust"
+	"golang.org/x/crypto/ssh"
 )
 
 const (
 	// DefaultCommandLimit 是列目录 / stat 的默认输出上限。
 	DefaultCommandLimit = 4 << 20
+
+	// An interactive workspace may traverse slow SSH jumps. Keep the 12s
+	// probe budget separate from connecting and running an accepted job.
+	HandshakeTimeout = 45 * time.Second
+	linkTimeout      = HandshakeTimeout + 5*time.Second // includes dialect discovery
+	OperationTimeout = linkTimeout + 25*time.Second
 )
 
 // SessionRunner 抽象单条已建立的 SSH 会话连接，方便测试替身注入。
 type SessionRunner interface {
 	Run(ctx context.Context, command string, limit int) (sshremote.Result, error)
 	Close() error
+}
+
+// ToolRunner also supports binary stdin, used by version-checked MCP writes.
+type ToolRunner interface {
+	SessionRunner
+	RunWithInput(ctx context.Context, command string, input []byte, limit int) (sshremote.Result, error)
 }
 
 // DialFunc 按连接配置建立远端执行会话。
@@ -46,19 +64,55 @@ func NewService(aiHomeDir, hostHomeDir string, dial DialFunc) *Service {
 	}
 }
 
-// ManagedDial applies the same host-key ledger and jump policy as SSH tools.
+// ManagedSSHConfig applies the same host-key ledger and jump policy to
+// workspace I/O and the tool bridge, including its local launch preflight.
+func ManagedSSHConfig(aiHomeDir string, connection Connection, hostHomeDir string) (sshremote.Config, error) {
+	cfg, err := sshConfig(connection, hostHomeDir, true)
+	if err != nil {
+		return sshremote.Config{}, err
+	}
+	return sshremote.WithHostKeyPolicy(cfg, sshtrust.AppStateHostKeyCallback(aiHomeDir, hostHomeDir)), nil
+}
+
 func ManagedDial(aiHomeDir string) DialFunc {
 	return func(ctx context.Context, connection Connection, hostHomeDir string) (SessionRunner, error) {
-		cfg, err := sshConfig(connection, hostHomeDir, true)
+		cfg, err := ManagedSSHConfig(aiHomeDir, connection, hostHomeDir)
 		if err != nil {
 			return nil, err
 		}
-		cfg = sshremote.WithHostKeyPolicy(cfg, sshtrust.AppStateHostKeyCallback(aiHomeDir, hostHomeDir))
-		client, err := sshremote.Dial(ctx, cfg, 0)
+		client, err := dialWorkspace(ctx, cfg)
 		if err != nil {
 			return nil, translateSSHError(err)
 		}
 		return client, nil
+	}
+}
+
+// A relay can close the TCP connection before even sending the SSH banner.
+// Allow one fresh handshake under the same deadline, never retry after host
+// verification, authentication, a jump or any channel/command dispatch.
+func dialWorkspace(ctx context.Context, cfg sshremote.Config) (*sshremote.Client, error) {
+	ctx, cancel := context.WithTimeout(ctx, linkTimeout)
+	defer cancel()
+	verify := cfg.HostKeyCallback
+	if cfg.Jump != nil || verify == nil {
+		return sshremote.Dial(ctx, cfg, HandshakeTimeout)
+	}
+	var reachedHost atomic.Bool
+	cfg.HostKeyCallback = func(host string, remote net.Addr, key ssh.PublicKey) error {
+		reachedHost.Store(true)
+		return verify(host, remote, key)
+	}
+	client, err := sshremote.Dial(ctx, cfg, HandshakeTimeout)
+	if err == nil || reachedHost.Load() || sshremote.ErrorCode(err) != sshremote.CodeDialFailed ||
+		!(errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)) {
+		return client, err
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(200 * time.Millisecond):
+		return sshremote.Dial(ctx, cfg, HandshakeTimeout)
 	}
 }
 

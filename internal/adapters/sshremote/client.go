@@ -236,6 +236,11 @@ func (client *Client) stream(ctx context.Context, command string, stdin io.Reade
 	if stderr != nil {
 		session.Stderr = stderr
 	}
+	// Channel creation may outlive cancellation on a shared transport.
+	// Do not dispatch a late command (in particular, a workspace write).
+	if err := ctx.Err(); err != nil {
+		return -1, err
+	}
 	if err := session.Start(command); err != nil {
 		return -1, newError(CodeDialFailed, "无法启动远端命令", err)
 	}

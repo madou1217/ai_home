@@ -26,7 +26,27 @@ func (s *Store) ReadStageSnapshot(ctx context.Context, original *Session) (*Stag
 // on the same idle boundary with no pending work. It does not replace the
 // mailbox and native checks in InspectHeldStage.
 func (s *Store) ReadHeldStageSnapshot(ctx context.Context, original *Session) (*StageSnapshot, error) {
-	return s.readStageSnapshot(ctx, original, true)
+	snap, err := s.readStageSnapshot(ctx, original, true)
+	if err != nil {
+		return nil, heldStageReadError(err)
+	}
+	return snap, nil
+}
+
+// Tag only store reads, never a native RPC or an ambiguous tool outcome.
+// A missing or mismatched owner is a conflict, not a storage outage.
+func heldStageReadError(err error) error {
+	if issue, ok := AsRuntimeError(err); ok {
+		// chat_database_session_reserved is also a 409, but says nothing
+		// about ownership or the contents of the held receipt.
+		switch issue.Code {
+		case "requirement_stage_turn_mismatch", "requirement_stage_pending_work", "chat_session_identity_mismatch", "chat_session_not_found":
+			return err
+		}
+	}
+	failure := NewError("requirement_stage_read_unavailable", http.StatusServiceUnavailable, nil)
+	failure.Cause = err
+	return failure
 }
 
 func (s *Store) readStageSnapshot(ctx context.Context, original *Session, held bool) (*StageSnapshot, error) {

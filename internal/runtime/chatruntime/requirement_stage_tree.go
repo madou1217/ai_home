@@ -272,6 +272,9 @@ func (s *Service) inspectOwnedStage(ctx context.Context, original *Session, subm
 		}
 		current, err := s.publisher.RequireSession(bounded, actor.sessionID)
 		if err != nil {
+			if held != nil {
+				return nil, heldStageReadError(err)
+			}
 			return nil, err
 		}
 		if current.ActiveTurn != nil || current.State != "idle" && current.State != "closed" || matchStageClaim(current, original) != nil {
@@ -279,6 +282,9 @@ func (s *Service) inspectOwnedStage(ctx context.Context, original *Session, subm
 		}
 		stored, err := s.store.FailedTurns.FindSubmission(bounded, current.SessionID, target.turn)
 		if err != nil {
+			if held != nil {
+				return nil, heldStageReadError(err)
+			}
 			return nil, err
 		}
 		if actual, err := stageControlFor(current, stored); err != nil || actual != target {
@@ -293,6 +299,9 @@ func (s *Service) inspectOwnedStage(ctx context.Context, original *Session, subm
 				return nil, stageControlMismatch()
 			}
 			evidence, err = s.store.Events.unresolvedShells(bounded, current, stored, target, *held)
+			if err != nil {
+				return nil, heldStageReadError(err)
+			}
 			terminal = "turn.failed"
 		}
 		if err != nil {
@@ -302,7 +311,10 @@ func (s *Service) inspectOwnedStage(ctx context.Context, original *Session, subm
 		count := 0
 		if evidence != nil && err == nil && quiet {
 			latest, e := s.publisher.RequireSession(bounded, actor.sessionID)
-			if e != nil || latest.State != "idle" || latest.ActiveTurn != nil || latest.LastEventSeq != held.Seq || actor.turn.IsActive() || matchStageClaim(latest, original) != nil || !CanonicalJSONEquals(latest.RuntimeBinding["requirementStageObserved"], original.RuntimeBinding["requirementStageObserved"]) {
+			if e != nil {
+				return nil, heldStageReadError(e)
+			}
+			if latest.State != "idle" || latest.ActiveTurn != nil || latest.LastEventSeq != held.Seq || actor.turn.IsActive() || matchStageClaim(latest, original) != nil || !CanonicalJSONEquals(latest.RuntimeBinding["requirementStageObserved"], original.RuntimeBinding["requirementStageObserved"]) {
 				return nil, stageControlMismatch()
 			}
 			if actual, e := stageControlFor(latest, stored); e != nil || actual != target {

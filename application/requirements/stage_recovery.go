@@ -2,12 +2,32 @@ package requirements
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"regexp"
 	"strings"
 	"time"
 )
+
+// ErrStageEvidenceUnavailable is safe to retain in an async receipt. It does
+// not imply that any work failed or that the operation should be replayed.
+var ErrStageEvidenceUnavailable = fmt.Errorf("%w: 未能读取完整的阶段核对记录，继续保留工作区，请核查本机服务，勿重复提交", ErrUnavailable)
+
+// A failed save may have crossed the commit boundary. Never tell the user
+// the old state is intact or suggest submitting the same decision again.
+var ErrStageRecoverySave = fmt.Errorf("%w: 纠偏保存结果未确认，请刷新原阶段记录核对，勿重复提交", ErrUnavailable)
+
+// Only apply to storage and checkpoint operations. Even wrapped domain
+// errors may contain SQL diagnostics, another card's ID or working paths.
+func recoveryReadError(err error) error {
+	for _, kind := range []error{ErrNotFound, ErrInvalid, ErrConflict} {
+		if errors.Is(err, kind) {
+			return kind
+		}
+	}
+	return ErrStageEvidenceUnavailable
+}
 
 // A failed shell can still have changed external state. Neither the provider's
 // exit code nor a clean Git tree is a substitute for this operator decision.
@@ -63,7 +83,7 @@ var recoveryTree = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 func (s *Service) checkRecoveryWorkspace(ctx context.Context, item Requirement, r StageRun) error {
 	all, err := s.store.ListRequirements(ctx)
 	if err != nil {
-		return err
+		return recoveryReadError(err)
 	}
 	latest := latestReviewedWorkspaceVersion(all, item.WorkspacePath)
 	if latest == nil || latest.CommitSHA != r.InputBoundaryParent {
@@ -117,7 +137,7 @@ func (s *Service) InspectStageFailure(ctx context.Context, id, runID string, in 
 	defer unlock()
 	item, err := s.store.GetRequirement(ctx, id)
 	if err != nil {
-		return result, err
+		return result, recoveryReadError(err)
 	}
 	r := item.activeRun()
 	if r == nil || r.ID != runID || r.Revision != in.ExpectedRevision || r.Revision != item.ExecutionRevision {
@@ -135,7 +155,7 @@ func (s *Service) InspectStageFailure(ctx context.Context, id, runID string, in 
 	defer cancel()
 	tree, changes, err := freezer.InspectRecoveryTree(bounded, item, r.InputBoundarySHA)
 	if err != nil {
-		return result, err
+		return result, recoveryReadError(err)
 	}
 	if !recoveryTree.MatchString(tree) || changes < 0 {
 		return result, ErrConflict
@@ -171,19 +191,19 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 	defer cancel()
 	boundary, err := freezer.FreezeRecoveryBoundary(bounded, item, old.InputBoundaryParent, input.ExpectedTreeSHA)
 	if err != nil {
-		return item, old, err
+		return item, old, recoveryReadError(err)
 	}
 	if boundary.CommitSHA == "" || boundary.TreeSHA != input.ExpectedTreeSHA || boundary.BaseSHA != old.InputBoundaryParent {
 		return item, old, ErrConflict
 	}
 	if err = s.verifyStageBoundary(ctx, item, boundary.CommitSHA, old.InputBoundaryParent); err != nil {
-		return item, old, err
+		return item, old, recoveryReadError(err)
 	}
 	s.submitMu.Lock()
 	defer s.submitMu.Unlock()
 	fresh, err := s.store.GetRequirement(ctx, item.ID)
 	if err != nil {
-		return item, old, err
+		return item, old, recoveryReadError(err)
 	}
 	r := fresh.activeRun()
 	if !sameDispatchSnapshot(item, fresh) || r == nil || !reflect.DeepEqual(old, *r) {
@@ -200,6 +220,8 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 	}
 	r.Recovery = &StageRecovery{NativeTurnID: native, StageRecoveryEvidence: evidence, TreeSHA: boundary.TreeSHA, EffectsReviewed: true, At: s.Now()}
 	r.BoundarySHA, r.BoundaryParent, r.BoundaryTurnID = boundary.CommitSHA, boundary.BaseSHA, r.TurnID
-	err = s.saveReplan(ctx, &fresh, r, in, instruction, 0)
-	return fresh, *r, err
+	if err = s.saveReplan(ctx, &fresh, r, in, instruction, 0); err != nil {
+		return fresh, *r, ErrStageRecoverySave
+	}
+	return fresh, *r, nil
 }

@@ -38,6 +38,10 @@ func stageReceiptError(err error) error {
 		return fmt.Errorf("%w: 请核对指导、步骤范围及阶段配置", requirements.ErrInvalid)
 	case errors.Is(err, requirements.ErrConflict):
 		return fmt.Errorf("%w: 请核对阶段终态、修订和工作区是否仍与候选一致", requirements.ErrConflict)
+	case errors.Is(err, requirements.ErrStageRecoverySave):
+		return requirements.ErrStageRecoverySave
+	case errors.Is(err, requirements.ErrStageEvidenceUnavailable):
+		return requirements.ErrStageEvidenceUnavailable
 	case errors.Is(err, requirements.ErrUnavailable):
 		return fmt.Errorf("%w: 请核对阶段账号及原生执行环境", requirements.ErrUnavailable)
 	default:

@@ -2,13 +2,32 @@ package requirementruntime
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/madou1217/ai_home/application/requirements"
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
 )
+
+// Keep the initial read and the actor's post-RPC recheck consistent. Do not
+// propagate raw SQLite or driver messages through the management API.
+func heldInspectionError(err error) error {
+	if issue, ok := chatruntime.AsRuntimeError(err); ok {
+		switch issue.Code {
+		case "requirement_stage_read_unavailable":
+			return requirements.ErrStageEvidenceUnavailable
+		case "requirement_stage_pending_work":
+			return fmt.Errorf("%w: 存在未决队列或交互", requirements.ErrConflict)
+		case "chat_session_not_found", "chat_session_identity_mismatch":
+			return fmt.Errorf("%w: 原会话归属或待核对事件已变化", requirements.ErrConflict)
+		}
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return requirements.ErrStageEvidenceUnavailable
+	}
+	return fmt.Errorf("%w: 未确认原生回执或后台静止，继续保留工作区", requirements.ErrConflict)
+}
 
 // This does not make an unknown turn eligible for VerifyStageStopped. Check
 // the original session, model and held terminal again before inspecting it.
@@ -20,6 +39,9 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 	}
 	sess, cmd, err := d.stageRecords(ctx, c, item, r)
 	if err != nil {
+		if !errors.Is(err, requirements.ErrConflict) {
+			return "", empty, requirements.ErrStageEvidenceUnavailable
+		}
 		return "", empty, err
 	}
 	if sess == nil || cmd == nil || sess.State != "idle" || sess.ActiveTurn != nil || r.Stage != "do" || r.Status != requirements.StageOutcomeUnknown || r.Unconfirmed == nil || len(r.Subagents) > 0 {
@@ -39,15 +61,9 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 	}
 	snap, err := c.UnderlyingStore().ReadHeldStageSnapshot(ctx, sess)
 	if err != nil {
-		if issue, ok := chatruntime.AsRuntimeError(err); ok && issue.StatusCode == http.StatusConflict {
-			if issue.Code == "requirement_stage_pending_work" {
-				return "", empty, fmt.Errorf("%w: 存在未决队列或交互", requirements.ErrConflict)
-			}
-			return "", empty, fmt.Errorf("%w: 原会话归属或待核对事件已变化", requirements.ErrConflict)
-		}
-		return "", empty, err
+		return "", empty, heldInspectionError(err)
 	}
-	event, err := stageTerminal(ctx, c, sess, cmd, snap)
+	event, err := readStageTerminal(ctx, c, sess, cmd, snap, true)
 	if err != nil {
 		return "", empty, err
 	}
@@ -82,7 +98,7 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 	}
 	n, err := c.InspectHeldStage(ctx, sess, cmd, claim)
 	if err != nil || n < 1 {
-		return "", empty, fmt.Errorf("%w: 未确认原生回执或后台静止，继续保留工作区", requirements.ErrConflict)
+		return "", empty, heldInspectionError(err)
 	}
 	if p := claim.Projection; p != nil {
 		return native, requirements.StageRecoveryEvidence{Projection: &requirements.ProjectionRecovery{

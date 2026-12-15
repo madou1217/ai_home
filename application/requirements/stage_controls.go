@@ -31,6 +31,9 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 	item, err := s.store.GetRequirement(ctx, id)
 	if err != nil {
 		s.submitMu.Unlock()
+		if in.Recovery != nil {
+			err = recoveryReadError(err)
+		}
 		return item, StageRun{}, err
 	}
 	if len(in.RequestID) > 160 {

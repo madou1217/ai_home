@@ -17,13 +17,16 @@ type StageHold struct {
 
 // Resuming a thread may import the previous turn between turn.started and
 // the new native anchor. Verify its actual owner before skipping any import.
-func (r *EventRepository) projectionParent(ctx context.Context, sid string, seq int64, held StageHold) bool {
+func (r *EventRepository) projectionParent(ctx context.Context, sid string, seq int64, held StageHold) error {
 	if held.ParentTurn == "" {
-		return held.Projection.Previous == ""
+		if held.Projection.Previous != "" {
+			return stageControlMismatch()
+		}
+		return nil
 	}
 	p := held.Projection
 	if p.Previous == "" || p.Previous == p.Turn || held.ParentTurn == held.TurnID {
-		return false
+		return stageControlMismatch()
 	}
 	return r.db.withRead(ctx, func(db *sql.DB) error {
 		var n int
@@ -33,11 +36,14 @@ func (r *EventRepository) projectionParent(ctx context.Context, sid string, seq 
 			AND json_extract(a.payload_json,'$.runtimeBinding.stageCanonicalTurnId')=e.turn_id
 			AND json_extract(a.payload_json,'$.runtimeBinding.nativeSessionId')=?
 			AND json_extract(a.payload_json,'$.runtimeBinding.stageNativeTurnId')=?`, sid, seq, held.ParentTurn, p.Thread, p.Previous).Scan(&n)
-		if err != nil || n != 1 {
+		if err != nil {
+			return err
+		}
+		if n != 1 {
 			return stageControlMismatch()
 		}
 		return nil
-	}) == nil
+	})
 }
 
 // Never authorize arbitrary gaps or an unknown tool just because the native
@@ -45,9 +51,11 @@ func (r *EventRepository) projectionParent(ctx context.Context, sid string, seq 
 func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session, cmd *Command, target stageControlTarget, held StageHold) (*stageShellEvidence, error) {
 	p := held.Projection
 	seq := cmd.AcceptedSeq
-	if p.Turn != target.native || p.Thread != target.thread || p.Cwd != s.ProjectPath || p.CompletedAt <= held.At ||
-		!r.projectionParent(ctx, s.SessionID, seq, held) {
+	if p.Turn != target.native || p.Thread != target.thread || p.Cwd != s.ProjectPath || p.CompletedAt <= held.At {
 		return nil, stageControlMismatch()
+	}
+	if err := r.projectionParent(ctx, s.SessionID, seq, held); err != nil {
+		return nil, err
 	}
 	evidence := &stageShellEvidence{projection: p, commands: map[string]stageToolRecord{}}
 	records := map[string]stageToolRecord{}
@@ -55,7 +63,10 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 	commands := 0
 	for seq < held.Seq {
 		page, err := r.List(ctx, s.SessionID, seq, &held.Seq, 256)
-		if err != nil || len(page) == 0 {
+		if err != nil {
+			return nil, err
+		}
+		if len(page) == 0 {
 			return nil, stageControlMismatch()
 		}
 		for _, ev := range page {

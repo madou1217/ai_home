@@ -11,6 +11,10 @@ import (
 // Read only after stageRecords has verified the claim, account, session and
 // submission. A snapshot alone lacks the run and event IDs needed for a hold.
 func stageTerminal(ctx context.Context, c *chatruntime.Service, s *chatruntime.Session, cmd *chatruntime.Command, snap *chatruntime.StageSnapshot) (chatruntime.StageReceipt, error) {
+	return readStageTerminal(ctx, c, s, cmd, snap, false)
+}
+
+func readStageTerminal(ctx context.Context, c *chatruntime.Service, s *chatruntime.Session, cmd *chatruntime.Command, snap *chatruntime.StageSnapshot, held bool) (chatruntime.StageReceipt, error) {
 	turn, run := str(cmd.Result["turnId"]), str(cmd.Result["runId"])
 	var empty chatruntime.StageReceipt
 	if snap == nil || snap.SessionID != cmd.SessionID || s.SessionID != cmd.SessionID || turn == "" || run == "" || cmd.AcceptedSeq < 0 || cmd.AcceptedSeq > snap.ThroughSeq ||
@@ -21,6 +25,13 @@ func stageTerminal(ctx context.Context, c *chatruntime.Service, s *chatruntime.S
 		return empty, nil
 	}
 	ev, err := c.UnderlyingStore().Events.StageTerminal(ctx, s, cmd)
+	if err != nil && held {
+		// Storage failure is not contradictory evidence. Only return fixed
+		// messages: raw store errors need not be safe for the board.
+		if issue, ok := chatruntime.AsRuntimeError(err); !ok || issue.Code != "requirement_stage_turn_mismatch" {
+			return empty, requirements.ErrStageEvidenceUnavailable
+		}
+	}
 	if err != nil || ev.Seq > snap.ThroughSeq || ev.Seq <= cmd.AcceptedSeq || ev.Source.Provider != s.Provider {
 		return empty, fmt.Errorf("%w: 缺少匹配本轮提交的原生终态", requirements.ErrConflict)
 	}

@@ -38,6 +38,19 @@ func (service *Service) applyProgressUpdate(ctx context.Context, requirementID s
 	return nil
 }
 
+// A resume keeps the session and revision, not the owner of an unfinished
+// report. Only a bound worker update can replace it. Tool activity, untouched
+// steps and completed contributions retain their existing evidence.
+func (step *Step) beginStageReport(runID string) {
+	if step.Status == "done" || step.ReportStageRunID == runID {
+		return
+	}
+	step.ReportStageRunID = runID
+	step.StartedAt = 0
+	step.OutputSummary = ""
+	step.BlockedReason = ""
+}
+
 // projectProgress produces an event without performing I/O. Stage replay uses the
 // same semantics as legacy execution and commits a whole canonical page atomically.
 func (service *Service) projectProgress(item *Requirement, update ProgressUpdate) *Event {
@@ -98,6 +111,9 @@ func (service *Service) projectProgress(item *Requirement, update ProgressUpdate
 			// A corrected revision is reset explicitly; late/duplicate worker messages
 			// cannot silently regress a completed step within the same revision.
 			if previous != "done" || update.StepStatus == "done" {
+				if item.Workflow != nil && update.StageRunID != "" && update.Actor == "worker" {
+					step.beginStageReport(update.StageRunID)
+				}
 				step.Status = update.StepStatus
 				item.CurrentStepIndex, eventStep = update.StepIndex, update.StepIndex
 				if step.StartedAt == 0 && (step.Status == "running" || step.Status == "done") {
@@ -105,6 +121,7 @@ func (service *Service) projectProgress(item *Requirement, update ProgressUpdate
 				}
 				if step.Status == "done" && step.CompletedAt == 0 {
 					step.CompletedAt = service.Now()
+					step.ReportStageRunID = ""
 				}
 				if update.InputSummary != "" {
 					step.InputSummary = update.InputSummary

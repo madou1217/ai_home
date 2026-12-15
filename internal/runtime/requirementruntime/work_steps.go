@@ -14,6 +14,7 @@ import (
 
 // Only assistant reports and unambiguous native plan entries can bind work to a card step.
 type workSteps struct {
+	stageDo       bool
 	steps         []requirements.Step
 	active        int
 	currentAction string
@@ -108,11 +109,21 @@ func (w *workSteps) reports(content string) []requirements.ProgressUpdate {
 		if i < 0 || i >= len(w.steps) || status == "" {
 			continue
 		}
-		key := sha256.Sum256([]byte(record))
-		if w.seenReports[key] {
+		// Stage replay already deduplicates by the durable cursor, not the
+		// wording. A worker can legitimately report A -> B -> A on one page.
+		if !w.stageDo {
+			key := sha256.Sum256([]byte(record))
+			if w.seenReports[key] {
+				continue
+			}
+			w.seenReports[key] = true
+		} else if w.steps[i].Status == "done" && status != "done" {
+			continue
+		} else if status == "done" && strings.TrimSpace(report.OutputSummary) == "" {
+			updates = append(updates, requirements.ProgressUpdate{Kind: "plan.updated", Actor: "worker", StepIndex: -1,
+				Note: fmt.Sprintf("步骤 %d · 未收到完成产出，等待 AIH_STEP 报告", i+1)})
 			continue
 		}
-		w.seenReports[key] = true
 		update := requirements.ProgressUpdate{
 			StepIndex: i, StepStatus: status,
 			CurrentAction: summaryText(report.CurrentAction), NextAction: summaryText(report.NextAction),
@@ -142,7 +153,8 @@ func (w *workSteps) plan(item, detail map[string]any) []requirements.ProgressUpd
 			continue
 		}
 		i := w.namedStep(name)
-		if i == -1 {
+		// Only AIH_STEP can take ownership of a Do step or unblock it.
+		if w.stageDo || i == -1 {
 			if status == "running" {
 				updates = append(updates, requirements.ProgressUpdate{Kind: "plan.updated", Actor: "worker", StepIndex: -1, CurrentAction: name, Note: "执行计划 · " + name})
 			}
@@ -309,7 +321,9 @@ func (w *workSteps) tool(event chatruntime.EventEnvelope, item, detail map[strin
 	// Tool activity belongs in the timeline. A generic completion (or failure)
 	// is not a step deliverable and must not replace the worker's report.
 	if w.active >= 0 && w.currentAction != "" {
-		update.StepStatus = "running"
+		if !w.stageDo {
+			update.StepStatus = "running"
+		}
 		update.CurrentAction = w.currentAction
 		update.NextAction = w.nextAction
 	}

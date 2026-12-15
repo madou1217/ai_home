@@ -39,7 +39,11 @@ func BuildWorkPrompt(item Requirement) string {
 			fmt.Fprintf(&b, "  输入：%s\n", step.InputSummary)
 		}
 		if step.OutputSummary != "" {
-			fmt.Fprintf(&b, "  已有产出：%s\n", step.OutputSummary)
+			label := "已有产出"
+			if item.Workflow != nil && step.Status != "done" {
+				label = "历史进展（尚未完成，不能代替本轮完成产出）"
+			}
+			fmt.Fprintf(&b, "  %s：%s\n", label, step.OutputSummary)
 		}
 		if step.BlockedReason != "" {
 			fmt.Fprintf(&b, "  阻塞：%s\n", step.BlockedReason)

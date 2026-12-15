@@ -100,6 +100,7 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 		return o, e
 	}
 	work := newWorkSteps(item.Steps)
+	work.stageDo = r.Stage == "do"
 	var terminal string
 	var children []chatruntime.EventEnvelope
 	for _, ev := range events {

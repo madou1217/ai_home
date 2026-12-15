@@ -76,6 +76,8 @@ type Step struct {
 	InputSummary  string `json:"inputSummary,omitempty"`
 	OutputSummary string `json:"outputSummary,omitempty"`
 	BlockedReason string `json:"blockedReason,omitempty"`
+	// Projection ownership only. Completion is verified from the event chain.
+	ReportStageRunID string `json:"reportStageRunId,omitempty"`
 }
 
 // Intervention 是用户在暂停、等待输入或 Review 阶段补充的指导/纠偏记录。

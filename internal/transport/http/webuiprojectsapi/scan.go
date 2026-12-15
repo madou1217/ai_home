@@ -121,8 +121,19 @@ func (scan *scanner) OutOfTime() bool {
 // 同口径）。账号投影型 Provider 里只有 cline 在本切片的合同内；其余
 // （qoder/grok/kiro）与 zcode 不在 /projects 的覆盖范围。
 func (scan *scanner) collectProjects() []rawProject {
+	// Only independent database reads overlap file discovery. Consume them
+	// in provider order; the legacy rollout fallback stays on this scanner.
+	codex := startIndexRead(scan, func(worker *scanner) codexThreadSnapshot {
+		return worker.readCodexThreadSnapshot(worker.codexDir(), "")
+	})
+	openCode := startIndexRead(scan, (*scanner).opencodeProjects)
+	defer codex.wait()
+	defer openCode.wait()
+
 	projects := make([]rawProject, 0, 64)
-	for batch := range scan.projectBatches(false) {
+	for batch := range scan.projectBatches(func() []rawProject {
+		return scan.codexProjects(codex.take(scan))
+	}, func() []rawProject { return openCode.take(scan) }) {
 		projects = append(projects, batch...)
 	}
 	return projects
@@ -131,15 +142,15 @@ func (scan *scanner) collectProjects() []rawProject {
 // The file browser may stop at the first registered root. A prior lookup
 // in the authoritative index consumes no directory entries; legacy rollout
 // files must still share the ordinary provider order and entry budget.
-func (scan *scanner) projectBatches(skipIndexedCodex bool) iter.Seq[[]rawProject] {
+func (scan *scanner) projectBatches(codex, openCode func() []rawProject) iter.Seq[[]rawProject] {
 	return func(yield func([]rawProject) bool) {
 		if !yield(scan.claudeProjects(scan.knownProjectPaths())) {
 			return
 		}
-		if !skipIndexedCodex && !yield(scan.codexProjects()) {
+		if codex != nil && !yield(codex()) {
 			return
 		}
-		if !yield(scan.geminiProjects()) || !yield(scan.opencodeProjects()) || !yield(scan.clineProjects()) {
+		if !yield(scan.geminiProjects()) || !yield(openCode()) || !yield(scan.clineProjects()) {
 			return
 		}
 		for _, provider := range codebuddy.Providers() {
@@ -242,7 +253,7 @@ func (scan *scanner) codexDir() string {
 // 的 threads 表），只要库读得出来就完全以库为准，不再扫 rollout 文件；文件扫描
 // 只服务于没有 state 库的旧版 Codex。库里的会话行才是完整索引，rollout 文件可能
 // 已被清理，标题也可能只写在库里。
-func (scan *scanner) codexProjects() []rawProject {
+func (scan *scanner) codexProjects(snapshot codexThreadSnapshot) []rawProject {
 	codexDir := scan.codexDir()
 	threadNames := scan.readCodexThreadNames(filepath.Join(codexDir, "session_index.jsonl"))
 
@@ -255,7 +266,6 @@ func (scan *scanner) codexProjects() []rawProject {
 		sessionsByCwd[cwd] = append(sessionsByCwd[cwd], record)
 	}
 
-	snapshot := scan.readCodexThreadSnapshot(codexDir, "")
 	if snapshot.Authoritative {
 		// SQLite 行不是目录条目，不消费条目预算；超时仍然截断。
 		for _, row := range snapshot.Rows {

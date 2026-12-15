@@ -106,7 +106,13 @@ func (scan *scanner) findProjectRoot(root string) string {
 			}
 		}
 	}
-	for batch := range scan.projectBatches(snapshot.Authoritative) {
+	// Keep single-root checks lazy: a match in Claude need not open any
+	// subsequent provider database. The indexed Codex lookup ran above.
+	var codex func() []rawProject
+	if !snapshot.Authoritative {
+		codex = func() []rawProject { return scan.codexProjects(scan.readCodexThreadSnapshot(dir, "")) }
+	}
+	for batch := range scan.projectBatches(codex, scan.opencodeProjects) {
 		// A directory-entry limit can truncate a batch without invalidating
 		// the projects it already contains. Request cancellation is separate.
 		if scan.outOfTime() {

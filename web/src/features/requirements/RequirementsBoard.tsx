@@ -825,7 +825,7 @@ function DeviceRequirementsBoard() {
         <span>{row.text}</span><span className={styles.titleMeta}>{row.requirement.title}</span>
       </button>
     ) },
-    { title: '状态', key: 'status', width: 110, render: (_value, row) => row.index < 0 ? needsHistoricalReview(row.requirement) ? <Tag color="orange">待复核</Tag> : statusTag(row.requirement) : stepStatusTag(row.requirement, row.status) },
+    { title: '状态', key: 'status', width: 110, render: (_value, row) => row.index < 0 ? needsHistoricalReview(row.requirement) ? <Tag color="orange">待复核</Tag> : statusTag(row.requirement) : stepStatusTag(row.requirement, row.requirement.steps[row.index]) },
     { title: '需求流转', key: 'requirementStatus', width: 110, render: (_value, row) => needsHistoricalReview(row.requirement) ? <Tag color="orange">历史记录 · 待复核</Tag> : statusTag(row.requirement) },
     { title: '操作', key: 'action', width: 140, render: (_value, row) => row.index < 0 || !canEditPlannedSteps(row.requirement) ? <Button size="small" onClick={() => openDetail(row.requirement)}>查看详情</Button> : <Button size="small" icon={<CheckCircleOutlined />} onClick={() => void toggleStep(row.requirement, row.index)}>{row.status === 'done' ? '撤销完成' : '标记完成'}</Button> }
   ];
@@ -880,6 +880,7 @@ function DeviceRequirementsBoard() {
   }
 
   function renderCard(requirement: Requirement) {
+    const stepIndex = executionStepIndex(requirement);
     const isBusy = busyId === requirement.id;
     const isActive = ['queued', 'running', 'waiting'].includes(requirement.status);
     const isPaused = requirement.status === 'paused';
@@ -893,7 +894,7 @@ function DeviceRequirementsBoard() {
         </div>
         {requirement.description ? <p className={styles.cardDescription}>{requirement.description}</p> : null}
         <RequirementStageSummary requirement={requirement} />
-        {(!requirement.workflow || requirement.activeStage === 'do') && executionStepIndex(requirement) >= 0 ? <div className={styles.cardCurrentStep}>步骤 {executionStepIndex(requirement) + 1} · {requirement.steps[executionStepIndex(requirement)].text}</div> : null}
+        {stepIndex >= 0 ? <div className={styles.cardCurrentStep}>步骤 {stepIndex + 1} · {requirement.steps[stepIndex].text}</div> : null}
         {requirement.currentAction ? <p className={styles.cardCurrentAction}>{requirement.currentAction}</p> : null}
         <div className={styles.cardMeta}>
           <Tag icon={<FolderOpenOutlined />}>{workspaceName(requirement)}</Tag>

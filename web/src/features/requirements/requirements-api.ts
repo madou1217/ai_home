@@ -30,6 +30,7 @@ export interface RequirementStep {
   inputSummary?: string;
   outputSummary?: string;
   blockedReason?: string;
+  reportStageRunId?: string;
 }
 
 export type RequirementInterventionType = 'clarify' | 'correct' | 'rework';

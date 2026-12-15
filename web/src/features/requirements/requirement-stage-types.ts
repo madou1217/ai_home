@@ -50,6 +50,9 @@ export interface RequirementStageRun {
   attempt: number;
   status: RequirementStageStatus;
   recovery?: { nativeTurnId: string; failedCommands: number; treeSha: string; at: number; effectsReviewed: boolean };
+  cursor?: number;
+  boundaryTurnId?: string;
+  boundarySha?: string;
   inputBoundarySha?: string;
   inputBoundaryParent?: string;
   unconfirmed?: { eventId: string; runId: string; seq: number; kind: string; at: number; nativeThreadId?: string };
@@ -82,6 +85,24 @@ export interface RequirementStageCatalog {
   models: Array<{ id: string; label: string; supportedEfforts: string[]; defaultEffort?: string }>;
   serviceTiers: string[];
   source: string;
+}
+
+export interface StageToolEvidence {
+  requirementId: string;
+  stageRunId: string;
+  revision: number;
+  turnId: string;
+  cursor: number;
+  unknownCount: number;
+  firstUnknownSeq: number;
+  pending: boolean;
+  terminalUnknown: boolean;
+  modelCheck?: 'matched' | 'mismatch' | 'unavailable';
+  shellComparison?: {
+    nativeCompleted: number;
+    missing: number;
+    missingAfterTerminal: number;
+  };
 }
 
 export interface StageFailurePreview {

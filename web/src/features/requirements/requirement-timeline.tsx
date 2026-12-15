@@ -18,6 +18,7 @@ const EVENT_LABEL: Record<string, string> = {
   'turn.started': '执行轮次开始', 'turn.completed': '执行轮次完成', 'turn.failed': '执行轮次失败', 'turn.interrupted': '执行已中断',
   'interaction.requested': '等待用户输入', 'interaction.resolved': '用户输入已处理',
   'tool.started': '工具开始', 'tool.completed': '工具完成', 'tool.failed': '工具失败',
+  'tool.cancelled': '工具取消', 'tool.outcome_unknown': '工具结果待核对',
   'plan.updated': '执行计划更新', 'step.progress': '步骤进展',
   'stage.queued': '阶段进入队列', 'stage.started': '阶段开始', 'stage.running': '阶段进展', 'stage.completed': '阶段完成',
   'stage.paused': '阶段暂停', 'stage.resume': '阶段继续', 'stage.resumed': '阶段继续', 'stage.cancelled': '阶段取消',

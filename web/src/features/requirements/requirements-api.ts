@@ -1,9 +1,9 @@
 import api from '@/services/api';
 import { runBoundCommand } from '@/services/bound-command';
-import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
+import { fetchAuthorizedWebUiResource, isTransportTargetStillValid, resolveActiveTransportTarget, type WebUiTransportTarget } from '@/services/webui-auth-transport';
 import type { RequirementEventsPage, RequirementEventsQuery } from './requirement-timeline-types';
 import { watchRequirementSnapshots } from './requirement-snapshot-stream';
-import type { StageFailurePreview, RequirementStage, RequirementStageCatalog, RequirementStageControlInput, RequirementStageRun, RequirementStageStatus, RequirementWorkflow } from './requirement-stage-types';
+import type { StageToolEvidence, StageFailurePreview, RequirementStage, RequirementStageCatalog, RequirementStageControlInput, RequirementStageRun, RequirementStageStatus, RequirementWorkflow } from './requirement-stage-types';
 
 export type RequirementStatus =
   | 'idea'
@@ -331,7 +331,35 @@ async function readStageCatalog(accountRef: string, target: WebUiTransportTarget
   }
 }
 
+async function historicalTools(id: string, run: RequirementStageRun, target: WebUiTransportTarget, signal: AbortSignal): Promise<StageToolEvidence> {
+  const sameDevice = () => isTransportTargetStillValid(target) && resolveActiveTransportTarget().scopeKey === target.scopeKey;
+  if (!sameDevice()) throw new Error('设备已切换');
+  if (!Number.isSafeInteger(run.cursor) || (run.cursor ?? 0) < 1) throw new Error('原始回执游标无效');
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(10000)]);
+  const path = `/v0${BASE}/${encodeURIComponent(id)}/stage-runs/${encodeURIComponent(run.id)}/tool-evidence`;
+  const response = await fetchAuthorizedWebUiResource(path, { signal: deadline, mode: 'same-origin', cache: 'no-store', redirect: 'error' }, target);
+  if (!response.ok) throw new Error('无法读取原始回执');
+  const data = await response.json();
+  const value = data?.evidence;
+  const shell = value?.shellComparison;
+  if (shell !== undefined && (!shell || !run.observed?.model || run.status !== 'failed' || value.terminalUnknown !== true
+    || !Number.isSafeInteger(shell.nativeCompleted) || shell.nativeCompleted < 1 || shell.nativeCompleted > 32768
+    || !Number.isSafeInteger(shell.missing) || shell.missing < 0 || shell.missing > shell.nativeCompleted
+    || !Number.isSafeInteger(shell.missingAfterTerminal) || shell.missingAfterTerminal < 0 || shell.missingAfterTerminal > shell.missing)) {
+    throw new Error('终端命令核对结果无效');
+  }
+  if (deadline.aborted || !sameDevice() || data?.ok !== true || !value || value.requirementId !== id || value.stageRunId !== run.id
+    || value.revision !== run.revision || value.turnId !== run.turnId || value.cursor !== run.cursor
+    || typeof value.pending !== 'boolean' || typeof value.terminalUnknown !== 'boolean'
+    || (value.modelCheck !== undefined && (run.observed?.model || !['matched', 'mismatch', 'unavailable'].includes(value.modelCheck)))
+    || !Number.isSafeInteger(value.unknownCount) || value.unknownCount < 0 || value.unknownCount >= value.cursor
+    || !Number.isSafeInteger(value.firstUnknownSeq) || value.firstUnknownSeq < 0 || value.firstUnknownSeq >= value.cursor
+    || (value.unknownCount === 0) !== (value.firstUnknownSeq === 0)) throw new Error('原始回执与选中记录不匹配');
+  return value;
+}
+
 export const requirementsAPI = {
+  historicalTools,
   stageCatalog: readStageCatalog,
   stageRuns: async (id: string, signal?: AbortSignal): Promise<RequirementStageRun[]> => {
     const response = await api.get(`${BASE}/${encodeURIComponent(id)}/stage-runs`, { signal });

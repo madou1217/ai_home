@@ -7,6 +7,7 @@ import { REQUIREMENT_STAGES, STAGE_COLOR, STAGE_NAME, STAGE_STATUS, outcomePendi
 import useRequirementStageRuns from './use-requirement-stage-runs';
 import RequirementStageEvidence from './requirement-stage-evidence';
 import RequirementStageControls from './requirement-stage-controls';
+import RequirementToolHistory from './requirement-tool-history';
 import RequirementStageRecovery from './requirement-stage-recovery';
 import styles from './requirement-stages.module.css';
 
@@ -23,6 +24,16 @@ export function RequirementStageSummary({ requirement }: { requirement: Requirem
 
 function newestFirst(runs: RequirementStageRun[]): RequirementStageRun[] {
   return [...runs].sort((left, right) => right.revision - left.revision || right.createdAt - left.createdAt || right.attempt - left.attempt);
+}
+
+// Match the read-only historical Do gate. A missing model may be diagnosed;
+// a missing account or provider cannot be inferred from another attempt.
+function canInspectTools(requirement: Requirement, run: RequirementStageRun): boolean {
+  return Boolean(run.id !== requirement.activeStageRunId && run.stage === 'do' && (run.status === 'paused' || run.status === 'failed')
+    && run.requested?.provider === 'codex' && run.observed?.provider === 'codex' && run.requested.accountRef
+    && run.requested.accountRef === run.observed.accountRef && Number.isSafeInteger(run.cursor) && (run.cursor ?? 0) > 0
+    && !run.controlIntent && !run.deferredLoopId && !run.unconfirmed && !run.recovery && run.sessionId && run.nativeThreadId
+    && run.boundarySha && run.turnId && run.boundaryTurnId === run.turnId);
 }
 
 function requestedTier(value?: string): string {
@@ -87,6 +98,9 @@ export default function RequirementStageRuns({ requirement, onChanged, device }:
       {selected.blockedReason ? <p role="status" className={styles.muted}>{selected.status === 'paused' ? '暂停决定：' : '阻塞原因：'}{selected.blockedReason}</p> : null}
       {selected.stage === 'review' ? <dl className={styles.metadata}><div><dt>本次审查 SHA</dt><dd>{selected.candidateSha || '尚未绑定固定候选'}</dd></div></dl> : null}
       {selected.stage === 'review' && selected.verdict ? <div className={styles.verdict}><Tag color={selected.verdict === 'approve' ? 'green' : 'orange'}>{selected.verdict === 'approve' ? 'AI Review 通过' : 'AI Review 要求修改'}</Tag>{currentReview ? <span>{selected.verdict === 'approve' ? '最终验收仍需人工核对并批准同一个候选 SHA。' : '保存纠偏指导并重新规划后，再执行和审查新的候选。'}</span> : null}</div> : null}
+      {canInspectTools(requirement, selected)
+        ? <RequirementToolHistory key={`${device.scopeKey}:${requirement.id}:${selected.id}:${selected.revision}:${selected.turnId}:${selected.cursor}`}
+          device={device} id={requirement.id} run={selected} disabled={loading || Boolean(failure)} /> : null}
       {selected.sessionId ? <Button type="link" size="small" icon={<LinkOutlined />} href={`/ui/work?sessionId=${encodeURIComponent(selected.sessionId)}`}>打开此阶段的 Work 会话</Button> : null}
       {held ? <><p role="status" className={styles.muted}>{requirement.nextAction || selected.nextAction || '请核对原会话，工作区已保留。'}</p>
         {!failure && !loading ? <RequirementStageRecovery key={`${device.scopeKey}:${requirement.id}:${selected.id}:${selected.revision}:${selected.unconfirmed?.eventId}`}

@@ -186,6 +186,26 @@ func (s *Service) launchStage(ctx context.Context, item Requirement, run StageRu
 	return current, err
 }
 
+// NeedsStageReconciliation is a scan hint, never permission to act on a
+// snapshot. ReconcileStage reloads the claim before observing or advancing it.
+func (item *Requirement) NeedsStageReconciliation(allowNext bool) bool {
+	if item.Workflow == nil {
+		return false
+	}
+	r := item.activeRun()
+	if r == nil || r.Status == StageOutcomeUnknown {
+		return false
+	}
+	if r.needsObservation() {
+		return true
+	}
+	return allowNext && (item.canResumeLoop(r) || r.Status == "completed" && item.Status == StatusReview)
+}
+
+func (r *StageRun) needsObservation() bool {
+	return r.Status == "running" || r.Status == "queued" || r.ControlIntent != ""
+}
+
 // ReconcileStage reads only the persisted claim. Unknown submit results never create a new turn.
 func (s *Service) ReconcileStage(ctx context.Context, id string, allowNext bool) error {
 	if s.stageRuntime == nil || s.ExecutionInFlight(id) {
@@ -220,8 +240,7 @@ func (s *Service) ReconcileStage(ctx context.Context, id string, allowNext bool)
 			return err
 		}
 	}
-	observing := r.Status == "running" || r.Status == "queued" || r.ControlIntent != ""
-	if !observing {
+	if !r.needsObservation() {
 		return nil
 	}
 	obs, err := s.stageRuntime.ObserveStage(ctx, item, *r)

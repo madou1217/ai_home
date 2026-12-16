@@ -135,10 +135,6 @@ func (scheduler *Scheduler) RunOnce(ctx context.Context) (summary requirements.D
 		}
 	}()
 
-	settings, settingsErr := scheduler.service.Settings(ctx)
-	if settingsErr != nil {
-		return summary, settingsErr
-	}
 	summary.LastRun = requirements.NowMillis(scheduler.clock)
 	scheduler.maybeReconcile(ctx)
 
@@ -158,13 +154,19 @@ func (scheduler *Scheduler) RunOnce(ctx context.Context) (summary requirements.D
 		scheduler.accountWaits = waits
 		scheduler.service.Notify()
 	}
+	// Use the settings read with these cards. Idle workflows, including
+	// manual pauses and holds, still reserve their normal slots/workspaces.
+	settings := snapshot.Settings
 	reconciledStages := false
-	for _, item := range snapshot.Requirements {
-		if item.Workflow != nil {
-			reconciledStages = true
-			if e := scheduler.service.ReconcileStage(ctx, item.ID, settings.Enabled && item.StageAccountIssue == ""); e != nil {
-				summary.LastError = e.Error()
-			}
+	for i := range snapshot.Requirements {
+		item := &snapshot.Requirements[i]
+		allowNext := settings.Enabled && item.StageAccountIssue == ""
+		if !item.NeedsStageReconciliation(allowNext) {
+			continue
+		}
+		reconciledStages = true
+		if e := scheduler.service.ReconcileStage(ctx, item.ID, allowNext); e != nil {
+			summary.LastError = e.Error()
 		}
 	}
 	// Reconciliation can finish a Plan or start a Review. Rank ready work and

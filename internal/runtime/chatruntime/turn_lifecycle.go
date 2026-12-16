@@ -22,12 +22,13 @@ type RuntimeDescriptor struct {
 
 // DriverTurnContext 传递给驱动的轮次执行上下文。
 type DriverTurnContext struct {
-	SessionID  string
-	TurnID     string
-	RunID      string
-	Command    *Command
-	ImagePaths []string
-	Trace      *TraceRecord
+	workspaceKey string // private to the prepared turn, never part of Command or Trace
+	SessionID    string
+	TurnID       string
+	RunID        string
+	Command      *Command
+	ImagePaths   []string
+	Trace        *TraceRecord
 }
 
 // ProviderRunResult 表示驱动单轮异步执行的最终结果。
@@ -533,11 +534,12 @@ func (t *TurnLifecycle) Submit(ctx context.Context, cmd *Command, queue *QueueSt
 		t.prepareAndStart(run, CloneCommand(cmd))
 		return map[string]any{"turnId": run.TurnID, "runId": run.RunID, "state": "starting"}, nil
 	}
-	return t.startDriver(ctx, run, cmd)
+	return t.startDriver(ctx, run, cmd, "")
 }
 
-func (t *TurnLifecycle) startDriver(ctx context.Context, run *activeRun, cmd *Command) (map[string]any, error) {
+func (t *TurnLifecycle) startDriver(ctx context.Context, run *activeRun, cmd *Command, workspaceKey string) (map[string]any, error) {
 	tc := t.driverContext(run, cmd)
+	tc.workspaceKey = workspaceKey
 	var providerRun *ProviderRun
 	var startErr error
 	if cmd != nil && cmd.Type == "slash.execute" {

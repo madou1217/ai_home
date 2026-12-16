@@ -60,11 +60,7 @@ func BuildWebUIChatRuntimeService(
 	}
 	var checkpoints chatruntime.WorkspaceCheckpointsOpener
 	if strings.TrimSpace(opts.AIHomeDir) != "" {
-		var dial webuiremoteworkspace.DialFunc
-		if opts.WorkspaceSSH != nil {
-			dial = opts.WorkspaceSSH.Dial
-		}
-		checkpoints = chatruntime.DefaultWorkspaceCheckpointsOpener(opts.AIHomeDir, hostHome, dial)
+		checkpoints = chatruntime.DefaultWorkspaceCheckpointsOpener(opts.AIHomeDir, hostHome, opts.WorkspaceSSH)
 	}
 	gatewayAccounts, _ := opts.AccountStore.(accountrouting.CandidateSource)
 	// 模型启停设置与宿主快照的存储位置只由 AIHomeDir 决定（业务库 aih.db）；

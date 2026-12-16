@@ -4,11 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"fmt"
-	"io"
 	"net"
 	"net/http"
-	"os"
 	"sync"
 
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
@@ -23,6 +20,7 @@ import (
 type transportIdentity struct {
 	source [32]byte
 	pins   [maxJumpDepth + 1]hostPin
+	logins [maxJumpDepth + 1]sshremote.LoginBinding
 }
 
 type hostPin struct {
@@ -80,27 +78,17 @@ func (p *Transports) identity(ctx context.Context, c Connection, home string) (t
 	if err := enc.Encode([]any{home, c}); err != nil {
 		return key, err
 	}
-	for hop := &c; hop != nil; hop = hop.Jump {
-		if hop.AuthType != sshremote.AuthKeyFile {
-			continue
-		}
-		path, err := sshhost.ResolveIdentityFilePath(hop.IdentityFile, sshhost.IdentityOptions{HomeDir: home})
+	cfg, err := sshConfig(c, home, true)
+	if err != nil {
+		return key, err
+	}
+	for i, hop := 0, &cfg; hop != nil; i, hop = i+1, hop.Jump {
+		login, err := hop.LoginBinding(ctx)
 		if err != nil {
 			return key, err
 		}
-		// A rotated key can have the same path, length and timestamps.
-		file, err := os.Open(path)
-		if err != nil {
-			return key, err
-		}
-		const maxKeyBytes = 1 << 20
-		digest := sha256.New()
-		n, err := io.Copy(digest, io.LimitReader(file, maxKeyBytes+1))
-		_ = file.Close()
-		if err != nil || n == 0 || n > maxKeyBytes {
-			return key, fmt.Errorf("invalid SSH identity file")
-		}
-		fmt.Fprintf(h, "%q %x\n", path, digest.Sum(nil))
+		key.logins[i] = login
+		h.Write(login[:])
 	}
 	h.Sum(key.source[:0])
 	return key, nil
@@ -129,6 +117,7 @@ func (p *Transports) dialVerified(ctx context.Context, c Connection, home string
 	}
 	var observed [maxJumpDepth + 1]string
 	for i, hop := 0, &cfg; hop != nil; i, hop = i+1, hop.Jump {
+		hop.ExpectedLogin = &before.logins[i]
 		verify := hop.HostKeyCallback
 		// SSH can rekey later; the first observation is immutable.
 		var first sync.Once
@@ -160,17 +149,4 @@ func (p *Transports) dialVerified(ctx context.Context, c Connection, home string
 	}
 	_ = client.Close()
 	return nil, before, configChanged()
-}
-
-// BoundDial pins the launch identity without retaining credentials. Re-read
-// the connection, key files and trust ledger for every tool invocation. A
-// changed target must not silently receive a command authorized for the old one.
-func (p *Transports) BoundDial(ctx context.Context, c Connection, home string) (DialFunc, error) {
-	binding, err := p.identity(ctx, c, home)
-	if err != nil {
-		return nil, err
-	}
-	return func(ctx context.Context, current Connection, hostHome string) (SessionRunner, error) {
-		return p.dial(ctx, current, hostHome, &binding)
-	}, nil
 }

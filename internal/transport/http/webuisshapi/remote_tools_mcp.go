@@ -3,7 +3,8 @@ package webuisshapi
 // 远程工作区工具 MCP server（stdio）。
 //
 // 由 Claude / Codex 在宿主本机拉起：command 是宿主二进制自身，args 是
-// __mcp-remote-tools。launch context（0600 JSON）有两种形态：
+// __mcp-remote-tools。launch context（0600 JSON）：
+//   - {work}：Work 非共享模式，绑定启动时的目录与 SSH 身份；
 //   - {aiHomeDir, workspaceId}：直连模式，本进程自己建 SSH 连接执行工具；
 //   - {toolsUrl, token}：转发模式，把调用 POST 给 aih 的内部工具端点。
 //
@@ -26,6 +27,8 @@ import (
 const remoteToolsLaunchContextEnv = "AIH_LAUNCH_CONTEXT"
 
 type remoteToolsLaunchContext struct {
+	Work        *directWorkLaunch `json:"work,omitempty"`
+	workCall    workToolCall
 	AIHomeDir   string `json:"aiHomeDir"`
 	WorkspaceID string `json:"workspaceId"`
 	ToolsURL    string `json:"toolsUrl"`
@@ -42,7 +45,10 @@ type remoteToolsLaunchContext struct {
 // RunRemoteToolsMCP 在 stdin/stdout 上服务 MCP 协议，直到 stdin 关闭。
 func RunRemoteToolsMCP(stdin io.Reader, stdout io.Writer, getenv func(string) string) error {
 	launch := readRemoteToolsLaunchContext(getenv)
-	if launch.BridgeSocket != "" {
+	if launch.Work != nil {
+		// Only a standalone Work process can initialize this private binding.
+		launch.workCall = launch.Work.bind(context.Background())
+	} else if launch.BridgeSocket != "" {
 		return runRemoteToolsShim(launch, stdin, stdout)
 	}
 	scanner := bufio.NewScanner(stdin)
@@ -144,6 +150,12 @@ func remoteToolsReply(id any, result map[string]any) map[string]any {
 func callRemoteToolForLaunch(launch remoteToolsLaunchContext, name string, arguments map[string]any) map[string]any {
 	if invalid := validateRemoteToolInput(name, arguments); invalid != nil {
 		return invalid
+	}
+	if launch.Work != nil {
+		if launch.workCall == nil {
+			return remoteToolError("workspace_changed", "远程工作区已变化或不可用，请重新连接")
+		}
+		return launch.workCall(context.Background(), name, arguments)
 	}
 	if launch.ToolsURL != "" {
 		return postRemoteToolCall(launch, name, arguments)

@@ -36,6 +36,9 @@ type Config struct {
 	PrivateKey   string
 	Passphrase   string
 	IdentityFile string
+	// ExpectedLogin pins this hop's resolved login to an earlier observation.
+	// Unbound callers retain the usual SSH agent and default key fallback.
+	ExpectedLogin *LoginBinding `json:"-"`
 	// DialContext optionally replaces direct net.Dialer dialing when Jump is nil,
 	// allowing SSH sessions to tunnel over HTTP/SOCKS proxies or Network Fabric.
 	DialContext func(ctx context.Context, network, addr string) (net.Conn, error)

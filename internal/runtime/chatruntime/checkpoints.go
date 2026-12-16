@@ -3,6 +3,7 @@ package chatruntime
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -94,7 +95,7 @@ func NewWorkspaceCheckpoints(runner CheckpointRunner) *WorkspaceCheckpoints {
 }
 
 // OpenWorkspaceCheckpoints 按 projectPath 打开本机或 SSH 远程检查点管理器；非目录或无远程配置返回 nil。
-func OpenWorkspaceCheckpoints(ctx context.Context, aiHomeDir, hostHomeDir, projectPath string, remoteDial webuiremoteworkspace.DialFunc) (*WorkspaceCheckpoints, error) {
+func OpenWorkspaceCheckpoints(ctx context.Context, aiHomeDir, hostHomeDir, projectPath string, pool *webuiremoteworkspace.Transports) (*WorkspaceCheckpoints, error) {
 	trimmed := strings.TrimSpace(projectPath)
 	if trimmed == "" {
 		return nil, nil
@@ -103,18 +104,21 @@ func OpenWorkspaceCheckpoints(ctx context.Context, aiHomeDir, hostHomeDir, proje
 		if wsID == "" {
 			return nil, ErrInvalid("invalid_remote_workspace")
 		}
-		ws, found, err := webuiremoteworkspace.FindWorkspace(ctx, aiHomeDir, wsID)
-		if err != nil || !found {
-			return nil, err
+		ws, conn, err := webuiremoteworkspace.LoadWorkspaceTarget(ctx, aiHomeDir, wsID)
+		if err != nil {
+			var remote *webuiremoteworkspace.RemoteError
+			if errors.As(err, &remote) && remote.Code == "workspace_not_found" {
+				return nil, nil
+			}
+			return nil, checkpointTargetError(err)
 		}
-		if remoteDial == nil {
-			remoteDial = webuiremoteworkspace.ManagedDial(aiHomeDir)
+		bound, err := webuiremoteworkspace.BindTransport(ctx, pool, aiHomeDir, hostHomeDir, conn)
+		if err != nil {
+			return nil, checkpointTargetError(err)
 		}
 		return NewWorkspaceCheckpoints(&remoteCheckpointRunner{
-			aiHomeDir:   aiHomeDir,
-			hostHomeDir: hostHomeDir,
-			workspace:   ws,
-			dial:        remoteDial,
+			aiHomeDir: aiHomeDir, hostHomeDir: hostHomeDir,
+			workspace: ws, bound: bound,
 		}), nil
 	}
 	info, err := os.Stat(trimmed)
@@ -125,9 +129,9 @@ func OpenWorkspaceCheckpoints(ctx context.Context, aiHomeDir, hostHomeDir, proje
 }
 
 // DefaultWorkspaceCheckpointsOpener 返回适配 Service 的默认 opener。
-func DefaultWorkspaceCheckpointsOpener(aiHomeDir, hostHomeDir string, remoteDial webuiremoteworkspace.DialFunc) WorkspaceCheckpointsOpener {
+func DefaultWorkspaceCheckpointsOpener(aiHomeDir, hostHomeDir string, pool *webuiremoteworkspace.Transports) WorkspaceCheckpointsOpener {
 	return func(ctx context.Context, projectPath string) (*WorkspaceCheckpoints, error) {
-		return OpenWorkspaceCheckpoints(ctx, aiHomeDir, hostHomeDir, projectPath, remoteDial)
+		return OpenWorkspaceCheckpoints(ctx, aiHomeDir, hostHomeDir, projectPath, pool)
 	}
 }
 
@@ -163,22 +167,39 @@ type remoteCheckpointRunner struct {
 	aiHomeDir   string
 	hostHomeDir string
 	workspace   webuiremoteworkspace.WorkspaceRecord
-	dial        webuiremoteworkspace.DialFunc
+	bound       *webuiremoteworkspace.BoundTransport
+}
+
+func checkpointTargetError(err error) error {
+	var remote *webuiremoteworkspace.RemoteError
+	if errors.As(err, &remote) && remote.Status == http.StatusNotFound {
+		return NewError("workspace_connection_not_found", http.StatusNotFound, nil)
+	}
+	return NewErrorWithMessage("workspace_ssh_unavailable", http.StatusBadGateway, "无法确认远程工作区，请检查 SSH 连接和主机密钥。", nil)
+}
+
+func (c *WorkspaceCheckpoints) remoteKey() (string, error) {
+	if r, ok := c.runner.(*remoteCheckpointRunner); ok {
+		return r.bound.WorkspaceKey(r.workspace.ID, r.workspace.RemoteRoot), nil
+	}
+	return "", NewError("remote_workspace_unavailable", http.StatusConflict, nil)
 }
 
 func (r *remoteCheckpointRunner) Kind() string { return "remote" }
 
 func (r *remoteCheckpointRunner) Run(ctx context.Context, script string) (CheckpointScriptResult, error) {
-	conn, found, err := webuiremoteworkspace.LoadConnection(ctx, r.aiHomeDir, r.workspace.ConnectionID)
+	// A restore runs two scripts. Never snapshot one repository and then
+	// restore into another if the workspace or its SSH chain was edited.
+	ws, conn, err := webuiremoteworkspace.LoadWorkspaceTarget(ctx, r.aiHomeDir, r.workspace.ID)
 	if err != nil {
-		return CheckpointScriptResult{}, err
+		return CheckpointScriptResult{}, checkpointTargetError(err)
 	}
-	if !found {
-		return CheckpointScriptResult{}, NewError("workspace_connection_not_found", http.StatusNotFound, nil)
+	if ws.RemoteRoot != r.workspace.RemoteRoot || ws.ConnectionID != r.workspace.ConnectionID {
+		return CheckpointScriptResult{}, NewErrorWithMessage("workspace_binding_changed", http.StatusConflict, "远程工作区或 SSH 连接已变化，请重新确认工作区。", nil)
 	}
-	sessionRunner, err := r.dial(ctx, conn, r.hostHomeDir)
+	sessionRunner, err := r.bound.Dial(ctx, conn, r.hostHomeDir)
 	if err != nil {
-		return CheckpointScriptResult{}, NewErrorWithMessage("workspace_ssh_unavailable", http.StatusBadGateway, "无法连接远程工作区，请检查 SSH 连接和主机密钥。", nil)
+		return CheckpointScriptResult{}, checkpointTargetError(err)
 	}
 	defer func() { _ = sessionRunner.Close() }()
 
@@ -189,7 +210,7 @@ func (r *remoteCheckpointRunner) Run(ctx context.Context, script string) (Checkp
 	if dialect != webuiremoteworkspace.DialectPOSIX {
 		return CheckpointScriptResult{}, NewError("workspace_checkpoints_unsupported_remote_os", http.StatusConflict, nil)
 	}
-	wrapped := "cd " + checkpointShQuote(r.workspace.RemoteRoot) + " && sh -c " + checkpointShQuote(script)
+	wrapped := "cd " + checkpointShQuote(ws.RemoteRoot) + " && sh -c " + checkpointShQuote(script)
 	res, err := sessionRunner.Run(ctx, wrapped, 4<<20)
 	if err != nil {
 		return CheckpointScriptResult{}, err

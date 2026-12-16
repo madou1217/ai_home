@@ -16,16 +16,40 @@ import (
 	"github.com/madou1217/ai_home/internal/webuiremoteworkspace"
 )
 
+// Keep the direct fallback separate from legacy terminal launches: an older
+// child which cannot verify this binding must see no usable workspace ID.
+type directWorkLaunch struct {
+	Options RemoteToolOptions `json:"options"`
+	Key     string            `json:"key"`
+}
+
+func (w *directWorkLaunch) bind(ctx context.Context) workToolCall {
+	ctx, cancel := context.WithTimeout(ctx, webuiremoteworkspace.OperationTimeout)
+	defer cancel()
+	target, err := loadRemoteToolHost(ctx, w.Options)
+	if err != nil {
+		return nil
+	}
+	bound, err := webuiremoteworkspace.BindTransport(ctx, nil, w.Options.AIHomeDir, w.Options.HostHomeDir, target.connection)
+	if err != nil || w.Key != bound.WorkspaceKey(w.Options.WorkspaceID, target.root) {
+		return nil
+	}
+	root := target.root
+	return func(ctx context.Context, name string, args map[string]any) map[string]any {
+		return callWorkTool(ctx, w.Options, root, bound.Dial, name, args)
+	}
+}
+
 // Work has already prepared a checkpoint in the Go server. Keep SSH there,
 // and use the existing stdio shim to carry MCP, not a second SSH client. A
 // private per-turn socket accepts no target, credentials or URL from the shim.
-func prepareWorkMCP(parent context.Context, options RemoteToolOptions, target remoteToolTarget, pool *webuiremoteworkspace.Transports) (map[string]any, func(), error) {
-	if pool == nil || !mcpBridgeSupported() || readMCPBridgeSharingMode(options.AIHomeDir) == serverconfig.MCPBridgeSharingOff {
-		return prepareDirectRemoteMCP(options.AIHomeDir, options.WorkspaceID)
+func prepareWorkMCP(parent context.Context, options RemoteToolOptions, root string, bound *webuiremoteworkspace.BoundTransport) (map[string]any, func(), error) {
+	direct := func() (map[string]any, func(), error) {
+		launch := directWorkLaunch{Options: options, Key: bound.WorkspaceKey(options.WorkspaceID, root)}
+		return writeRemoteMCPLaunch(options.AIHomeDir, map[string]any{"work": launch}, false)
 	}
-	dial, err := pool.BoundDial(parent, target.connection, options.HostHomeDir)
-	if err != nil {
-		return nil, nil, err
+	if !mcpBridgeSupported() || readMCPBridgeSharingMode(options.AIHomeDir) == serverconfig.MCPBridgeSharingOff {
+		return direct()
 	}
 	dir, err := os.MkdirTemp(filepath.Join(options.AIHomeDir, "run"), "work-")
 	if err != nil {
@@ -36,7 +60,7 @@ func prepareWorkMCP(parent context.Context, options RemoteToolOptions, target re
 	// launch, never after a command has been sent.
 	if len(path) >= 104 {
 		_ = os.Remove(dir)
-		return prepareDirectRemoteMCP(options.AIHomeDir, options.WorkspaceID)
+		return direct()
 	}
 	listener, err := net.Listen("unix", path)
 	if err != nil {
@@ -57,7 +81,6 @@ func prepareWorkMCP(parent context.Context, options RemoteToolOptions, target re
 		remove()
 	})
 	context.AfterFunc(ctx, cleanup)
-	root := target.root
 	go func() {
 		for {
 			conn, err := listener.Accept()
@@ -65,7 +88,7 @@ func prepareWorkMCP(parent context.Context, options RemoteToolOptions, target re
 				return
 			}
 			serveWorkShim(ctx, conn, token, func(request context.Context, name string, args map[string]any) map[string]any {
-				return callWorkTool(request, options, root, dial, name, args)
+				return callWorkTool(request, options, root, bound.Dial, name, args)
 			})
 		}
 	}()

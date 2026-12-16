@@ -25,7 +25,7 @@ func claudeRemoteArgs(server map[string]any, instructions string) []string {
 // NewClaudeWorkspaceTools binds Work to the same SSH tool bridge as a remote
 // terminal. Validate locally; only an actual tool call needs an SSH round trip.
 func NewClaudeWorkspaceTools(aiHomeDir, hostHomeDir string, pool *webuiremoteworkspace.Transports) chatruntime.ClaudeWorkspaceTools {
-	return func(ctx context.Context, workspaceID, accountRef string, fullAccess bool) ([]string, func(), error) {
+	return func(ctx context.Context, workspaceID, workspaceKey, accountRef string, fullAccess bool) ([]string, func(), error) {
 		enabled, err := mcpEnabledForSession(aiHomeDir, accountRef, "claude", false, nil)
 		if err != nil || !enabled {
 			return nil, nil, chatruntime.NewErrorWithMessage("remote_workspace_mcp_required", http.StatusConflict,
@@ -37,10 +37,15 @@ func NewClaudeWorkspaceTools(aiHomeDir, hostHomeDir string, pool *webuiremotewor
 			return nil, nil, chatruntime.NewErrorWithMessage("remote_workspace_unavailable", http.StatusConflict,
 				"远程工作区或 SSH 连接配置不可用，请检查工作区绑定。", nil)
 		}
+		bound, err := webuiremoteworkspace.BindTransport(ctx, pool, aiHomeDir, hostHomeDir, target.connection)
+		if err != nil || (workspaceKey != "" && workspaceKey != bound.WorkspaceKey(workspaceID, target.root)) {
+			return nil, nil, chatruntime.NewErrorWithMessage("workspace_binding_changed", http.StatusConflict,
+				"远程工作区或 SSH 连接已变化，请重新确认工作区。", nil)
+		}
 		if _, err := webuiremoteworkspace.EnsureShadowDir(aiHomeDir, workspaceID); err != nil {
 			return nil, nil, chatruntime.NewError("remote_workspace_shadow_unavailable", http.StatusServiceUnavailable, nil)
 		}
-		server, cleanup, err := prepareWorkMCP(ctx, options, target, pool)
+		server, cleanup, err := prepareWorkMCP(ctx, options, target.root, bound)
 		if err != nil {
 			return nil, nil, chatruntime.NewError("remote_workspace_tools_unavailable", http.StatusServiceUnavailable, nil)
 		}

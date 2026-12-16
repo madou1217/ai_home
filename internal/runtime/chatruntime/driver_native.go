@@ -825,6 +825,7 @@ func extractStreamUsage(raw map[string]any) map[string]any {
 
 // NativeRunRequest 描述单次 CLI 执行启动请求。
 type NativeRunRequest struct {
+	workspaceKey    string
 	Session         *Session
 	Provider        string
 	AccountRef      string
@@ -1608,6 +1609,7 @@ func (d *NativeSessionDriver) executeWithRetries(
 			}
 		}
 		handle, err := d.runner.Start(ctx, NativeRunRequest{
+			workspaceKey:    tc.workspaceKey,
 			Session:         sess,
 			Provider:        d.provider,
 			AccountRef:      accountRef,

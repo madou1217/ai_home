@@ -121,19 +121,9 @@ func (service *Service) OpenSession(ctx context.Context, workspaceID string) (*S
 	if service == nil || service.aiHomeDir == "" {
 		return nil, &RemoteError{Status: http.StatusServiceUnavailable, Code: "remote_workspace_unavailable", Message: "远程工作区服务不可用"}
 	}
-	workspace, found, err := FindWorkspace(ctx, service.aiHomeDir, workspaceID)
+	workspace, conn, err := LoadWorkspaceTarget(ctx, service.aiHomeDir, workspaceID)
 	if err != nil {
-		return nil, &RemoteError{Status: http.StatusInternalServerError, Code: "remote_workspace_read_failed", Message: err.Error()}
-	}
-	if !found {
-		return nil, &RemoteError{Status: http.StatusNotFound, Code: "workspace_not_found", Message: "远程工作区不存在"}
-	}
-	conn, connFound, err := LoadConnection(ctx, service.aiHomeDir, workspace.ConnectionID)
-	if err != nil {
-		return nil, &RemoteError{Status: http.StatusInternalServerError, Code: "ssh_connection_read_failed", Message: err.Error()}
-	}
-	if !connFound {
-		return nil, &RemoteError{Status: http.StatusNotFound, Code: "connection_not_found", Message: "远程工作区关联的 SSH 连接不存在"}
+		return nil, err
 	}
 	runner, err := service.dial(ctx, conn, service.hostHomeDir)
 	if err != nil {

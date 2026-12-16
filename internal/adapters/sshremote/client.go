@@ -53,7 +53,7 @@ func dial(ctx context.Context, config Config, timeout time.Duration, depth int) 
 	if err != nil {
 		return nil, err
 	}
-	methods, closers, err := config.authMethods(ctx)
+	methods, closers, err := config.dialAuth(ctx, user)
 	if err != nil {
 		return nil, err
 	}

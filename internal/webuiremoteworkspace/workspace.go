@@ -114,16 +114,19 @@ func ParseShadowProject(aiHomeDir, projectPath string) (id string, reserved bool
 
 // LoadWorkspaces 读取 ssh_workspaces 并关联 ssh_connections 的展示信息。
 func LoadWorkspaces(ctx context.Context, aiHomeDir string) ([]WorkspaceRecord, error) {
-	dbPath, err := appstate.DatabasePath(aiHomeDir)
+	values, err := readWorkspaceRegistry(ctx, aiHomeDir)
 	if err != nil {
 		return nil, err
 	}
-	rawWorkspaces, found, err := appstate.ReadKV(ctx, dbPath, workspacesKey)
-	if err != nil || !found || strings.TrimSpace(rawWorkspaces) == "" {
+	return DecodeWorkspaces(aiHomeDir, values[workspacesKey], values[connectionsKey]), nil
+}
+
+func readWorkspaceRegistry(ctx context.Context, home string) (map[string]string, error) {
+	db, err := appstate.DatabasePath(home)
+	if err != nil {
 		return nil, err
 	}
-	rawConns, _, _ := appstate.ReadKV(ctx, dbPath, connectionsKey)
-	return DecodeWorkspaces(aiHomeDir, rawWorkspaces, rawConns), nil
+	return appstate.ReadKVBatch(ctx, db, []string{workspacesKey, connectionsKey})
 }
 
 // DecodeWorkspaces projects display records from a single app-state snapshot.

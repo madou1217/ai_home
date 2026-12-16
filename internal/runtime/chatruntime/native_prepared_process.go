@@ -15,7 +15,7 @@ import (
 
 // ClaudeWorkspaceTools attaches the host's SSH tools without changing the
 // account, executable, model or transport selected for this turn.
-type ClaudeWorkspaceTools func(ctx context.Context, workspaceID, accountRef string, fullAccess bool) (args []string, cleanup func(), err error)
+type ClaudeWorkspaceTools func(ctx context.Context, workspaceID, workspaceKey, accountRef string, fullAccess bool) (args []string, cleanup func(), err error)
 
 // Consume the host's prepared direct execution plan without reimplementing its
 // account strategies, gateway topology or credential projection.
@@ -56,7 +56,7 @@ func (r *execNativeTurnRunner) startPreparedNativeProcess(
 		if r.claudeWorkspaceTools == nil {
 			return nil, NewError("remote_workspace_tools_unavailable", http.StatusServiceUnavailable, nil)
 		}
-		args, cleanup, err := r.claudeWorkspaceTools(ctx, wsID, plan.Target.AccountRef, !req.Slash && req.ApprovalMode == "bypass")
+		args, cleanup, err := r.claudeWorkspaceTools(ctx, wsID, req.workspaceKey, plan.Target.AccountRef, !req.Slash && req.ApprovalMode == "bypass")
 		if err != nil {
 			return nil, err
 		}

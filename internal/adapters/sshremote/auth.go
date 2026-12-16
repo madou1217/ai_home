@@ -2,9 +2,11 @@ package sshremote
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"hash"
 	"io"
-	"os"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -13,7 +15,7 @@ import (
 )
 
 // authMethods 按认证方式构造 ssh.AuthMethod；agent 会多返回一个需要随客户端关闭的连接。
-func (config Config) authMethods(ctx context.Context) ([]ssh.AuthMethod, []io.Closer, error) {
+func (config Config) authMethods(ctx context.Context, binding hash.Hash) ([]ssh.AuthMethod, []io.Closer, error) {
 	switch config.authType() {
 	case AuthPassword:
 		// 同时支持 password 与 keyboard-interactive：远端 sshd 常把口令放在后者。
@@ -33,7 +35,7 @@ func (config Config) authMethods(ctx context.Context) ([]ssh.AuthMethod, []io.Cl
 		}
 		return []ssh.AuthMethod{ssh.PublicKeys(signer)}, nil, nil
 	case AuthKeyFile:
-		signer, err := config.identityFileSigner()
+		signer, err := config.identityFileSigner(binding)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -44,18 +46,24 @@ func (config Config) authMethods(ctx context.Context) ([]ssh.AuthMethod, []io.Cl
 		// 已重启），这时只认 agent 会让「测试连接」（ssh CLI）成功、浏览失败。
 		var methods []ssh.AuthMethod
 		var closers []io.Closer
-		method, closer, signerCount, agentErr := agentMethod(ctx)
+		method, closer, agentErr := agentMethod(ctx, binding)
 		if ctx.Err() != nil {
 			if closer != nil {
 				_ = closer.Close()
 			}
 			return nil, nil, classifyDialError(ctx, ctx.Err())
 		}
-		if agentErr == nil && signerCount > 0 {
+		if method != nil {
 			methods = append(methods, method)
 			closers = append(closers, closer)
 		}
-		methods = append(methods, config.defaultIdentityMethods()...)
+		defaults := config.defaultIdentitySigners(binding != nil)
+		if binding != nil {
+			recordSigners(binding, "default", defaults)
+		}
+		if len(defaults) != 0 {
+			methods = append(methods, ssh.PublicKeys(defaults...))
+		}
 		if len(methods) == 0 {
 			if agentErr != nil {
 				return nil, nil, agentErr
@@ -72,7 +80,7 @@ func (config Config) authMethods(ctx context.Context) ([]ssh.AuthMethod, []io.Cl
 //
 // 路径规则（必须在 ~/.ssh 内、必须是普通文件、权限不得对组或其他用户开放）
 // 直接复用 sshhost.ResolveIdentityFilePath，与 Node 的 ssh-identity-file.js 一致。
-func (config Config) identityFileSigner() (ssh.Signer, error) {
+func (config Config) identityFileSigner(binding hash.Hash) (ssh.Signer, error) {
 	home, err := config.homeDir()
 	if err != nil {
 		return nil, err
@@ -85,9 +93,13 @@ func (config Config) identityFileSigner() (ssh.Signer, error) {
 		}
 		return nil, newError(CodeKeyInvalid, "SSH 身份文件不可用", err)
 	}
-	body, err := os.ReadFile(resolved)
+	body, err := readIdentityFile(resolved, binding != nil)
 	if err != nil {
 		return nil, newError(CodeKeyInvalid, "SSH 身份文件无法读取", err)
+	}
+	if binding != nil {
+		// Preserve the exact file and resolved path check, including key rotation.
+		fmt.Fprintf(binding, "%q %x\n", resolved, sha256.Sum256(body))
 	}
 	return parsePrivateKey(body, config.Passphrase, "身份文件")
 }
@@ -133,11 +145,11 @@ func parsePrivateKey(body []byte, passphrase, source string) (ssh.Signer, error)
 	return nil, newError(CodeKeyInvalid, source+"无法解析", err)
 }
 
-// defaultIdentityMethods 返回 ~/.ssh 下 OpenSSH 默认私钥的认证方法。
+// defaultIdentitySigners 返回 ~/.ssh 下可用的 OpenSSH 默认身份。
 //
 // 仅在 agent 认证之后追加：agent 没有身份或身份被远端拒绝时，行为与
 // ssh CLI 的默认身份文件回退一致。缺失、权限不合格或加密的私钥直接跳过。
-func (config Config) defaultIdentityMethods() []ssh.AuthMethod {
+func (config Config) defaultIdentitySigners(bounded bool) []ssh.Signer {
 	home, err := config.homeDir()
 	if err != nil {
 		return nil
@@ -148,7 +160,7 @@ func (config Config) defaultIdentityMethods() []ssh.AuthMethod {
 		if err != nil {
 			continue
 		}
-		body, err := os.ReadFile(resolved)
+		body, err := readIdentityFile(resolved, bounded)
 		if err != nil {
 			continue
 		}
@@ -158,21 +170,14 @@ func (config Config) defaultIdentityMethods() []ssh.AuthMethod {
 		}
 		signers = append(signers, signer)
 	}
-	if len(signers) == 0 {
-		return nil
-	}
-	return []ssh.AuthMethod{ssh.PublicKeys(signers...)}
+	return signers
 }
 
-// agentMethod 连接本机 ssh-agent（Unix socket、macOS launchd fallback 或 Windows named pipe）；
-// 返回的 closer 由 Client 统一关闭。
-//
-// 返回 signerCount 供调用方跳过空 agent：x/crypto 在回调返回空身份时会直接
-// 结束 publickey 尝试，后面的默认私钥就再也试不到了。
-func agentMethod(ctx context.Context) (ssh.AuthMethod, io.Closer, int, error) {
+// agentMethod 跳过空 agent；有身份时由调用方关闭连接。
+func agentMethod(ctx context.Context, binding hash.Hash) (ssh.AuthMethod, io.Closer, error) {
 	conn, err := dialSSHAgent()
 	if err != nil {
-		return nil, nil, 0, err
+		return nil, nil, err
 	}
 	// Listing identities and signing can block independently of the network
 	// handshake. Apply the caller's deadline to this per-dial socket only.
@@ -183,15 +188,21 @@ func agentMethod(ctx context.Context) (ssh.AuthMethod, io.Closer, int, error) {
 	client := agent.NewClient(conn)
 	signers, err := client.Signers()
 	if !stop() {
-		return nil, nil, 0, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
 	if err != nil {
 		_ = conn.Close()
-		return nil, nil, 0, newError(CodeAgentUnavailable, "ssh-agent 无法列出身份", err)
+		return nil, nil, newError(CodeAgentUnavailable, "ssh-agent 无法列出身份", err)
 	}
 	if len(signers) == 0 {
 		_ = conn.Close()
-		return nil, nil, 0, nil
+		return nil, nil, nil
 	}
-	return ssh.PublicKeysCallback(client.Signers), conn, len(signers), nil
+	if binding == nil {
+		return ssh.PublicKeysCallback(client.Signers), conn, nil
+	}
+	// A bound dial must use exactly the signers observed above. A second
+	// call to client.Signers could return a different set.
+	recordSigners(binding, "agent", signers)
+	return ssh.PublicKeys(signers...), conn, nil
 }

@@ -187,13 +187,13 @@ func loadRemoteToolHost(ctx context.Context, options RemoteToolOptions) (remoteT
 	if !isWorkspaceID(id) {
 		return target, errors.New("invalid remote workspace invocation")
 	}
-	ws, found, err := webuiremoteworkspace.FindWorkspace(ctx, options.AIHomeDir, id)
-	if err != nil || !found || ws.RemoteRoot == "" || strings.ContainsRune(ws.RemoteRoot, 0) {
-		return target, errors.New("workspace_not_found")
-	}
-	conn, found, err := webuiremoteworkspace.LoadConnection(ctx, options.AIHomeDir, ws.ConnectionID)
-	if err != nil || !found {
-		return target, errors.New("connection_not_found")
+	ws, conn, err := webuiremoteworkspace.LoadWorkspaceTarget(ctx, options.AIHomeDir, id)
+	if err != nil {
+		var remote *webuiremoteworkspace.RemoteError
+		if errors.As(err, &remote) {
+			return target, errors.New(remote.Code)
+		}
+		return target, err
 	}
 	config, err := webuiremoteworkspace.ManagedSSHConfig(options.AIHomeDir, conn, options.HostHomeDir)
 	if err != nil {

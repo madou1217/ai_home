@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/madou1217/ai_home/application/launcher"
+	"github.com/madou1217/ai_home/internal/runtime/proxycontrol"
 )
 
 // ProxyMode 描述一个应用接受代理的方式。
@@ -27,7 +28,7 @@ const (
 	ProxyModeChromium ProxyMode = "chromium"
 	// ProxyModeEnvironment 通过进程环境变量挂代理（尽力，应用可能忽略）。
 	ProxyModeEnvironment ProxyMode = "environment"
-	// Microsoft Store delegates acquisition and downloads to Windows.
+	// Windows package activation cannot carry per-process proxy variables.
 	ProxyModeSystem ProxyMode = "system"
 )
 
@@ -45,7 +46,7 @@ func (mode ProxyMode) Label() string {
 	}
 }
 
-// Activation identifies the process returned by Windows package activation.
+// Activation identifies a Windows package activation or directly spawned process.
 type Activation struct {
 	PID          int
 	Adopted      bool
@@ -53,7 +54,7 @@ type Activation struct {
 	Image        string
 }
 
-var ErrSystemNetwork = errors.New("Microsoft Store 由 Windows 管理联网和安装，不能指定单应用代理。请选择系统网络，或使用 aih winget 查询商店")
+var ErrSystemNetwork = errors.New("此应用由 Windows 管理联网，不能指定单应用代理。请选择系统网络")
 
 // ProxyOptions 描述一次带代理的启动。
 type ProxyOptions struct {
@@ -80,7 +81,8 @@ type ProxyOptions struct {
 
 // ProxyModeFor 判定应用的代理能力。
 func ProxyModeFor(app launcher.App) ProxyMode {
-	if strings.EqualFold(strings.TrimSpace(app.Path), `shell:AppsFolder\Microsoft.WindowsStore_8wekyb3d8bbwe!App`) {
+	path := strings.ToLower(strings.TrimSpace(app.Path))
+	if strings.HasPrefix(path, `shell:appsfolder\`) && strings.Contains(path, "!") {
 		return ProxyModeSystem
 	}
 	haystack := strings.ToLower(strings.Join([]string{
@@ -100,6 +102,9 @@ func ProxyModeFor(app launcher.App) ProxyMode {
 		if strings.Contains(haystack, marker) {
 			return ProxyModeChromium
 		}
+	}
+	if strings.HasPrefix(path, `shell:appsfolder\`) || strings.HasSuffix(path, ".lnk") {
+		return ProxyModeSystem
 	}
 	return ProxyModeEnvironment
 }
@@ -164,20 +169,25 @@ func ProxyEnvironment(proxyURL string) map[string]string {
 	}
 }
 
-// DefaultProxyURL 返回本机应用代理应使用的地址：匿名入口 6152 优先，
-// 其次读取常驻入口发布文件。入口文件可能由旧会话写入，因此先探测端口。
+// DefaultProxyURL prefers the authenticated control channel. Never route an
+// app into an unrelated process just because it happens to listen on 6152.
 func DefaultProxyURL(aiHomeDir string) string {
-	defaultURL := "http://127.0.0.1:6152"
-	if proxyURLReachable(defaultURL) {
-		return defaultURL
-	}
 	home := strings.TrimSpace(aiHomeDir)
 	if home == "" {
 		userHome, err := os.UserHomeDir()
 		if err != nil {
-			return defaultURL
+			return ""
 		}
 		home = filepath.Join(userHome, ".ai_home")
+	}
+	if client, err := proxycontrol.Load(home); err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		status, err := client.Status(ctx)
+		if err == nil && status.Running && proxyURLReachable(status.HTTPURL) {
+			return status.HTTPURL
+		}
+		return ""
 	}
 	raw, err := os.ReadFile(filepath.Join(home, "run", "proxy", "entry.json"))
 	if err == nil {
@@ -188,12 +198,13 @@ func DefaultProxyURL(aiHomeDir string) string {
 			return strings.TrimSpace(entry.HTTPURL)
 		}
 	}
-	return defaultURL
+	// ValidateResolved rejects missing local proxies before launch or restart.
+	return ""
 }
 
 func proxyURLReachable(raw string) bool {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || parsed.Host == "" {
+	if err != nil || parsed.Scheme != "http" || parsed.User != nil || parsed.Port() == "" || !net.ParseIP(parsed.Hostname()).IsLoopback() {
 		return false
 	}
 	connection, err := net.DialTimeout("tcp", parsed.Host, 300*time.Millisecond)

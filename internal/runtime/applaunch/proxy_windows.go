@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/madou1217/ai_home/application/launcher"
+	"golang.org/x/sys/windows"
 )
 
 const (
@@ -56,7 +57,7 @@ func openWithProxy(ctx context.Context, app launcher.App, mode ProxyMode, proxyU
 	// A packaged ...!App is a generic activation ID, not an image name.
 	// COM cannot carry the launcher's proxy environment or startup guard.
 	if options.Activation != nil && proxyURL == "" && app.Kind == launcher.KindUWP &&
-		strings.HasPrefix(strings.ToLower(target), `shell:appsfolder\`) && strings.HasSuffix(strings.ToLower(target), "!app") {
+		strings.HasPrefix(strings.ToLower(target), `shell:appsfolder\`) && strings.Contains(target, "!") {
 		return activatePackage(target, options.Activation)
 	}
 	arguments := []string{}
@@ -69,7 +70,6 @@ func openWithProxy(ctx context.Context, app launcher.App, mode ProxyMode, proxyU
 	shellTarget := strings.HasPrefix(strings.ToLower(target), "shell:appsfolder\\") ||
 		strings.HasSuffix(strings.ToLower(target), ".lnk")
 	var command *exec.Cmd
-	direct := true
 	switch {
 	case shellTarget && mode == ProxyModeChromium && proxyURL != "":
 		// shell:AppsFolder 与 .lnk 都不能透传 Chromium 参数：必须解析真实
@@ -80,34 +80,46 @@ func openWithProxy(ctx context.Context, app launcher.App, mode ProxyMode, proxyU
 		}
 		command = exec.Command(executable, arguments...)
 	case shellTarget:
-		// 其它应用无法透传参数，交给 Shell 激活；代理只能靠环境变量尽力生效。
-		command = exec.Command("cmd", "/c", "start", "", target)
-		direct = false
+		// The shell cannot carry a caller's per-process environment. Never
+		// run catalog strings through cmd.exe or report proxy success here.
+		if proxyURL != "" {
+			return ErrSystemNetwork
+		}
+		return openApp(ctx, app)
 	default:
 		command = exec.Command(target, arguments...)
 	}
-	if options.HoldFor == nil || !direct {
-		command.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-		command.Env = windowsLaunchEnvironment(proxyURL)
-		if err := command.Start(); err != nil {
-			return err
-		}
-		go func() { _ = command.Wait() }()
-		return nil
+	// SW_HIDE also hides GUI windows (including Character Map). Only the
+	// background server and proxy children should request hidden startup.
+	if options.HoldFor != nil {
+		command.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createSuspended}
 	}
-	command.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createSuspended}
 	command.Env = windowsLaunchEnvironment(proxyURL)
 	if err := command.Start(); err != nil {
 		return err
 	}
 	pid := command.Process.Pid
-	if err := options.HoldFor(pid); err != nil {
-		_ = command.Process.Kill()
-		return err
+	// Capture the generation before starting Wait. The process handle held by
+	// os/exec prevents PID reuse here. Keep Chromium's profile handoff matching.
+	if options.Activation != nil && mode != ProxyModeChromium {
+		if handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid)); err == nil {
+			var created, exited, kernel, user windows.Filetime
+			if windows.GetProcessTimes(handle, &created, &exited, &kernel, &user) == nil {
+				*options.Activation = Activation{PID: pid, StartedMicro: created.Nanoseconds() / 1000, Image: command.Path}
+			}
+			windows.CloseHandle(handle)
+		}
 	}
-	if err := resumeProcess(pid); err != nil {
-		_ = command.Process.Kill()
-		return err
+	if options.HoldFor != nil {
+		err := options.HoldFor(pid)
+		if err == nil {
+			err = resumeProcess(pid)
+		}
+		if err != nil {
+			_ = command.Process.Kill()
+			_ = command.Wait()
+			return err
+		}
 	}
 	go func() { _ = command.Wait() }()
 	return nil
@@ -119,12 +131,9 @@ func openWithProxy(ctx context.Context, app launcher.App, mode ProxyMode, proxyU
 func windowsLaunchEnvironment(proxyURL string) []string {
 	entries := os.Environ()
 	overrides := ProxyEnvironment(proxyURL)
-	if len(overrides) == 0 {
-		return entries
-	}
-	blocked := make(map[string]struct{}, len(overrides))
-	for key := range overrides {
-		blocked[strings.ToUpper(key)] = struct{}{}
+	blocked := map[string]struct{}{
+		"HTTP_PROXY": {}, "HTTPS_PROXY": {}, "ALL_PROXY": {}, "NO_PROXY": {},
+		"AIH_SERVER_MANAGEMENT_KEY": {}, "AIH_GATEWAY_API_KEY": {},
 	}
 	filtered := make([]string, 0, len(entries)+len(overrides))
 	for _, entry := range entries {
@@ -136,7 +145,7 @@ func windowsLaunchEnvironment(proxyURL string) []string {
 		}
 		filtered = append(filtered, entry)
 	}
-	for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"} {
+	for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"} {
 		if value := overrides[key]; value != "" {
 			filtered = append(filtered, key+"="+value)
 		}

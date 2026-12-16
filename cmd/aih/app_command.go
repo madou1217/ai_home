@@ -238,6 +238,7 @@ func launchAppWithRecord(ctx context.Context, runtime commandRuntime, homeDir st
 				return fmt.Errorf("无法为「%s」启动临时入口: %w", policy.Proxy.Selector, ensureErr)
 			}
 			entry = ensured
+			policy.Proxy.Selector = entry.Selector
 			proxyURL = entry.URL
 		case policy.Proxy.URL != "":
 			proxyURL = policy.Proxy.URL

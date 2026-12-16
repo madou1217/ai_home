@@ -80,6 +80,12 @@ func (handler *Handler) restart(ctx context.Context, id string) commandResult {
 	if ctx.Err() != nil || launchprofile.ValidateResolved(policy, proxyURL) != nil {
 		return commandResult{http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "restart_failed"}}
 	}
+	// Preflight may have waited for a new lease. Never terminate an app
+	// after the policy observed at the start has been reset or replaced.
+	latest, ok, err := handler.profiles.Get(target)
+	if err != nil || !ok || latest.UpdatedAt != profile.UpdatedAt {
+		return profileChanged()
+	}
 	killed, killErr := appsessions.New(handler.aiHomeDir).Kill(ctx, []string{id})
 	if killErr != nil {
 		return commandResult{http.StatusInternalServerError, map[string]any{"ok": false, "error": "kill_failed", "message": killErr.Error()}}
@@ -90,7 +96,7 @@ func (handler *Handler) restart(ctx context.Context, id string) commandResult {
 	// Kill retires the old temporary proxy when it loses its last consumer.
 	// Resolve once more in that case and record ownership on the new row.
 	if spec.Kind == netguard.ProxySelector && entry.PID == current.ProxyPID {
-		entry, err = handler.proxyEntries.Ensure(ctx, spec.Selector)
+		entry, err = handler.proxyEntries.Ensure(ctx, entry.Selector)
 		if err != nil {
 			return commandResult{http.StatusBadGateway, map[string]any{"ok": false, "error": "proxy_entry_failed", "message": err.Error()}}
 		}

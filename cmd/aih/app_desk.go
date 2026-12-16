@@ -280,19 +280,26 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 					} else {
 						state.flash(fmt.Sprintf("✓ 已续约 %s · %dms", name, result.duration.Milliseconds()), ansiGreen)
 					}
-					state.proxy = result.status
 				}
 			case "kill":
 				if result.err != nil {
 					state.flash("结束进程失败: "+result.err.Error(), ansiRed)
 				} else {
 					killed := 0
+					pending := false
 					for _, item := range result.results {
+						if item.Message == appsessions.ProxyStopPending {
+							pending = true
+						}
 						if item.Killed {
 							killed++
 						}
 					}
-					state.flash(fmt.Sprintf("✓ 已结束 %d 个实例", killed), ansiGreen)
+					if pending {
+						state.flash(appsessions.ProxyStopPending, ansiAmber)
+					} else {
+						state.flash(fmt.Sprintf("✓ 已结束 %d 个实例", killed), ansiGreen)
+					}
 				}
 			}
 			state.refresh(ctx, store, aiHome)
@@ -353,7 +360,7 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 				}
 				state.busy = "renew"
 				state.busyStart = time.Now()
-				go runDeskRenew(ctx, aiHome, results)
+				go runDeskRenew(ctx, aiHome, state.instances, state.selectedIDs(), results)
 			case "x":
 				if state.busy != "" {
 					break
@@ -388,17 +395,51 @@ func (state *appDeskState) flash(message, tone string) {
 	state.toastUntil = time.Now().Add(4 * time.Second)
 }
 
-func runDeskRenew(ctx context.Context, aiHome string, results chan<- deskActionResult) {
+// Renew only selected entries, once per shared listener. In particular a
+// temporary node must never trigger renewal of an unrelated resident proxy.
+func runDeskRenew(ctx context.Context, home string, rows []appsessions.Instance, ids []string, results chan<- deskActionResult) {
 	started := time.Now()
-	client, err := proxycontrol.Load(aiHome)
-	if err != nil {
-		results <- deskActionResult{kind: "renew", err: err, duration: time.Since(started)}
-		return
+	wanted := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		wanted[id] = true
 	}
-	callCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	seen := make(map[string]bool)
+	var status proxycontrol.Status
+	var failures []error
+	callCtx, cancel := context.WithTimeout(ctx, 32*time.Second)
 	defer cancel()
-	status, renewErr := client.Renew(callCtx)
-	results <- deskActionResult{kind: "renew", status: status, err: renewErr, duration: time.Since(started)}
+	for _, row := range rows {
+		if !row.Live || !row.Proxied || (len(wanted) > 0 && !wanted[row.ID]) || seen[row.ProxyURL] {
+			continue
+		}
+		seen[row.ProxyURL] = true
+		var client *proxycontrol.Client
+		var err error
+		if row.ProxyPID > 1 || row.ProxySelector != "" {
+			client, err = row.ProxyControl(callCtx, home)
+		} else {
+			client, err = proxycontrol.Load(home)
+			if err == nil {
+				resident, probeErr := client.Status(callCtx)
+				if probeErr != nil || resident.HTTPURL != row.ProxyURL {
+					err = errors.New("不是当前常驻入口")
+				}
+			}
+		}
+		if err == nil {
+			status, err = client.Renew(callCtx)
+		}
+		if err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", row.Name, err))
+		}
+	}
+	if len(seen) == 0 {
+		failures = append(failures, errors.New("所选应用没有正在运行的代理"))
+	}
+	if len(seen) > 1 {
+		status.LeaseName = fmt.Sprintf("%d 个入口", len(seen))
+	}
+	results <- deskActionResult{kind: "renew", status: status, err: errors.Join(failures...), duration: time.Since(started)}
 }
 
 func runDeskKill(ctx context.Context, store *appsessions.Store, ids []string, results chan<- deskActionResult) {

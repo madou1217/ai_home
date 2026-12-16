@@ -2,21 +2,21 @@ package webuiappsapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 
+	"github.com/madou1217/ai_home/internal/runtime/appproxyserve"
 	"github.com/madou1217/ai_home/internal/runtime/appsessions"
 	"github.com/madou1217/ai_home/internal/runtime/proxycontrol"
-	"github.com/madou1217/ai_home/internal/runtime/proxyendpoints"
 )
 
 // renew manually reconnects the selected app proxies.
 //
-// Temporary node/region entries are restarted on the port the already-running
-// app was launched with; the resident 6152 entry is renewed through its control
-// API. Custom URL proxies cannot be renewed by AIH and report a clear error.
+// Renew authenticated entries in place, including surviving CLI children.
+// Only rebuild when the original child is no longer running.
 func (handler *Handler) renew(ctx context.Context, ids []string) commandResult {
 	store := appsessions.New(handler.aiHomeDir)
 	instances, err := store.List(ctx)
@@ -27,17 +27,15 @@ func (handler *Handler) renew(ctx context.Context, ids []string) commandResult {
 	for _, id := range ids {
 		wanted[strings.TrimSpace(id)] = struct{}{}
 	}
+	isSelected := func(instance appsessions.Instance) bool {
+		_, requested := wanted[instance.ID]
+		return instance.Proxied && instance.Live && (len(wanted) == 0 || requested)
+	}
 	selected := make([]appsessions.Instance, 0, len(instances))
 	for _, instance := range instances {
-		if !instance.Proxied || !instance.Live {
-			continue
+		if isSelected(instance) {
+			selected = append(selected, instance)
 		}
-		if len(wanted) > 0 {
-			if _, ok := wanted[instance.ID]; !ok {
-				continue
-			}
-		}
-		selected = append(selected, instance)
 	}
 	if len(selected) == 0 {
 		return commandResult{http.StatusConflict, map[string]any{"ok": false, "error": "app_not_proxied", "message": "选中的应用没有使用代理"}}
@@ -57,77 +55,65 @@ func (handler *Handler) renew(ctx context.Context, ids []string) commandResult {
 		return sameProxyEndpoint(residentStatus.HTTPURL, proxyURL)
 	}
 
-	type selectorGroup struct {
-		selector  string
-		port      int
-		instances []appsessions.Instance
-	}
-	selectors := make(map[string]*selectorGroup)
+	selectors := make(map[appproxyserve.EntryKey][]appsessions.Instance)
 	residentSelected := false
 	errorsList := make([]string, 0)
 	if len(wanted) > len(selected) {
 		errorsList = append(errorsList, "部分选中实例不在运行或未使用代理")
 	}
 	for _, instance := range selected {
-		selector := strings.TrimSpace(instance.ProxySelector)
-		if selector == "" {
-			// Legacy entries launched with --proxy-url: the published endpoint
-			// metadata now carries the selector the serve process was started
-			// with, so the same port can be restored without guessing.
-			if info, ok := proxyendpoints.Lookup(handler.aiHomeDir, instance.ProxyURL); ok {
-				selector = strings.TrimSpace(info.Selector)
-			}
+		if strings.TrimSpace(instance.ProxySelector) == "" && residentMatches(instance.ProxyURL) {
+			residentSelected = true
+			continue
 		}
-		switch strings.ToLower(selector) {
-		case "", "auto", "pool":
-			selector = ""
-		}
-		if selector != "" {
-			port := proxyPort(instance.ProxyURL)
-			if port <= 0 {
+		key := appproxyserve.TemporaryKey(handler.aiHomeDir, instance)
+		if key.Selector != "" {
+			if key.Port == 0 {
 				errorsList = append(errorsList, instance.Name+"：代理地址缺少端口，请重新启动应用")
 				continue
 			}
-			key := selector + "|" + strconv.Itoa(port)
-			group := selectors[key]
-			if group == nil {
-				group = &selectorGroup{selector: selector, port: port}
-				selectors[key] = group
-			}
-			group.instances = append(group.instances, instance)
-			continue
-		}
-		if residentMatches(instance.ProxyURL) {
-			residentSelected = true
+			selectors[key] = append(selectors[key], instance)
 			continue
 		}
 		errorsList = append(errorsList, instance.Name+"：自定义代理 URL 无法由 AIH 重连，请重新启动应用")
 	}
 
+	// Selection controls which entries restart, not which consumers need the
+	// replacement PID. Resolve peers before the restart publishes new metadata.
+	for _, peer := range instances {
+		if !peer.Proxied || !peer.ActiveNow() || isSelected(peer) {
+			continue
+		}
+		key := appproxyserve.TemporaryKey(handler.aiHomeDir, peer)
+		if group, ok := selectors[key]; ok {
+			selectors[key] = append(group, peer)
+		}
+	}
+
 	renewed := 0
-	for _, group := range selectors {
+	for key, group := range selectors {
 		if handler.proxyEntries == nil {
 			errorsList = append(errorsList, "临时节点/地区入口不可用")
 			break
 		}
-		entry, ensureErr := handler.proxyEntries.RestartOnPort(ctx, group.selector, group.port)
+		entry, ensureErr := handler.renewEntry(ctx, key, group[0])
 		if ensureErr != nil {
-			errorsList = append(errorsList, group.selector+":"+strconv.Itoa(group.port)+"："+ensureErr.Error())
+			errorsList = append(errorsList, key.Selector+":"+strconv.Itoa(key.Port)+"："+ensureErr.Error())
 			continue
 		}
-		for _, instance := range group.instances {
-			if updateErr := store.SetProxyEntry(ctx, instance.ID, appsessions.ProxyEntry{
-				URL:      entry.URL,
-				Selector: group.selector,
-				Country:  entry.Country,
-				City:     entry.CityCode,
-				Region:   entry.Region,
-				PID:      entry.PID,
-			}); updateErr != nil {
-				errorsList = append(errorsList, instance.Name+"："+updateErr.Error())
+		updated, updateErr := store.ReplaceProxyEntries(group, entry.SessionEntry())
+		if updateErr != nil {
+			errorsList = append(errorsList, updateErr.Error())
+			continue
+		}
+		for _, instance := range group {
+			if !updated[instance.ID] {
+				errorsList = append(errorsList, instance.Name+"：实例已变更，请刷新看台")
 				continue
 			}
-			renewed++
+			if isSelected(instance) {
+				renewed++
+			}
 		}
 	}
 	if residentSelected {
@@ -153,6 +139,20 @@ func (handler *Handler) renew(ctx context.Context, ids []string) commandResult {
 	return commandResult{http.StatusOK, result}
 }
 
+func (handler *Handler) renewEntry(ctx context.Context, key appproxyserve.EntryKey, row appsessions.Instance) (appproxyserve.Entry, error) {
+	if client, err := row.ProxyControl(ctx, handler.aiHomeDir); err == nil {
+		status, err := client.Renew(ctx)
+		if err != nil {
+			return appproxyserve.Entry{}, err
+		}
+		return appproxyserve.Entry{URL: row.ProxyURL, PID: row.ProxyPID, Selector: key.Selector, Name: status.LeaseName, Region: status.Region, Country: row.ProxyCountry, CityCode: row.ProxyCity}, nil
+	}
+	if row.ProxyPID > 1 && !row.ProxyGone() {
+		return appproxyserve.Entry{}, errors.New("无法核实原代理控制通道，未停止原进程")
+	}
+	return handler.proxyEntries.RestartOnPort(ctx, key.Selector, key.Port)
+}
+
 func sameProxyEndpoint(left, right string) bool {
 	a, err := url.Parse(strings.TrimSpace(left))
 	if err != nil || a == nil || a.Host == "" {
@@ -163,16 +163,4 @@ func sameProxyEndpoint(left, right string) bool {
 		return false
 	}
 	return strings.EqualFold(a.Host, b.Host)
-}
-
-func proxyPort(raw string) int {
-	endpoint, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || endpoint == nil || endpoint.Port() == "" {
-		return 0
-	}
-	port, err := strconv.Atoi(endpoint.Port())
-	if err != nil || port <= 0 || port > 65535 {
-		return 0
-	}
-	return port
 }

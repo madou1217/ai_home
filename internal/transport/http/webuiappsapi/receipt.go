@@ -25,7 +25,7 @@ func (result commandResult) receipt() commandResult {
 	if results, ok := src["results"].([]appsessions.KillResult); ok {
 		for i := range results {
 			switch results[i].Message {
-			case "", "进程已退出", "进程身份尚未核实", "进程已退出或身份已变更":
+			case "", appsessions.ProxyStopPending, "进程已退出", "进程身份尚未核实", "进程已退出或身份已变更":
 			default:
 				results[i].Message = "无法确认进程已结束，请核对运行状态"
 			}

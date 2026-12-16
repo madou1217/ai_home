@@ -95,6 +95,7 @@ type ProxyLauncher interface {
 // ProxyEntries starts/reuses temporary per-selector entries for app launches
 // and manual reconnects.
 type ProxyEntries interface {
+	StableSelector(context.Context, string) (string, error)
 	Ensure(ctx context.Context, selector string) (appproxyserve.Entry, error)
 	EnsureOnPort(ctx context.Context, selector string, port int) (appproxyserve.Entry, error)
 	RestartOnPort(ctx context.Context, selector string, port int) (appproxyserve.Entry, error)
@@ -308,6 +309,17 @@ func (handler *Handler) updateProfile(response http.ResponseWriter, request *htt
 	profile.Target = target
 	if payload.DNS == "" && profile.Policy.DNS == netguard.DNSBridge && policy.Mode == netguard.ModeStrict {
 		policy.DNS = netguard.DNSBridge
+	}
+	if policy.Proxy.Kind == netguard.ProxySelector {
+		if handler.proxyEntries == nil {
+			writeJSON(response, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "proxy_entries_unavailable"})
+			return
+		}
+		policy.Proxy.Selector, err = handler.proxyEntries.StableSelector(request.Context(), policy.Proxy.Selector)
+		if err != nil {
+			writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_proxy_selector", "message": err.Error()})
+			return
+		}
 	}
 	profile.Policy = policy
 	saved, err := handler.profiles.Put(profile)

@@ -119,6 +119,8 @@ func (store *Store) Add(ctx context.Context, instance Instance) (Instance, error
 			existing.Proxied = instance.Proxied
 			existing.ProxyURL = instance.ProxyURL
 			existing.ProxyMode = instance.ProxyMode
+			existing.ProxySelector = instance.ProxySelector
+			existing.ProxyPID, existing.ProxyStart = instance.ProxyPID, instance.ProxyStart
 			existing.ProxyCountry = instance.ProxyCountry
 			existing.ProxyCity = instance.ProxyCity
 			existing.ProxyRegion = instance.ProxyRegion
@@ -177,7 +179,7 @@ func (store *Store) List(ctx context.Context) ([]Instance, error) {
 	if err != nil {
 		return nil, err
 	}
-	if store.reapProxyEntriesLocked(document, now) {
+	if store.reapProxyEntriesLocked(ctx, document, now) {
 		changed = true
 	}
 	before := len(document.Instances)
@@ -238,7 +240,6 @@ func (store *Store) Kill(ctx context.Context, ids []string) ([]KillResult, error
 	}
 	var results []KillResult
 	now := time.Now()
-	proxyPIDs := make(map[int]int64)
 	guardPIDs := make(map[int]Instance)
 	for index := range document.Instances {
 		instance := &document.Instances[index]
@@ -272,10 +273,6 @@ func (store *Store) Kill(ctx context.Context, ids []string) ([]KillResult, error
 		instance.Status = StatusExited
 		instance.ExitedAtMs = now.UnixMilli()
 		instance.PIDs = nil
-		if instance.ProxyPID > 0 {
-			proxyPIDs[instance.ProxyPID] = instance.ProxyStart
-			instance.ProxyPID, instance.ProxyStart = 0, 0
-		}
 		if instance.GuardPID > 0 {
 			guardPIDs[instance.GuardPID] = *instance
 			instance.GuardPID, instance.GuardStart = 0, 0
@@ -283,13 +280,14 @@ func (store *Store) Kill(ctx context.Context, ids []string) ([]KillResult, error
 		}
 		results = append(results, KillResult{ID: instance.ID, Name: instance.Name, PIDs: signalled, Killed: true})
 	}
-	// Temporary proxy entries belong to the app instance; do not leave the
-	// serve child running after its last consumer was killed.
-	for pid, start := range proxyPIDs {
-		if proxyPIDReferenced(document.Instances, pid) {
-			continue
+	killed := make(map[string]*KillResult)
+	for i := range results {
+		if results[i].Killed {
+			killed[results[i].ID] = &results[i]
 		}
-		_, _ = terminateProcesses(ctx, map[int]int64{pid: start})
+	}
+	if len(killed) > 0 {
+		store.reapListeners(ctx, document.Instances, now, killed)
 	}
 	for pid, row := range guardPIDs {
 		if guardPIDReferenced(document.Instances, pid) || !sameGeneration(pid, row.GuardStart) {
@@ -315,57 +313,52 @@ func guardPIDReferenced(instances []Instance, pid int) bool {
 	return false
 }
 
-func proxyPIDReferenced(instances []Instance, pid int) bool {
-	if pid <= 0 {
-		return false
+// ReplaceProxyEntries commits a shared listener change in one locked write.
+// A parallel kill, restart or newer renewal must not be overwritten. No proxy
+// can be reaped between the first and last consumers of the same generation.
+func (store *Store) ReplaceProxyEntries(previous []Instance, entry ProxyEntry) (map[string]bool, error) {
+	if store == nil || len(previous) == 0 {
+		return nil, ErrNotFound
 	}
-	for _, instance := range instances {
-		if instance.ActiveNow() && instance.ProxyPID == pid {
-			return true
-		}
-	}
-	return false
-}
-
-// SetProxyEntry updates one instance's proxy endpoint after a manual reconnect.
-// The app process is untouched; only the endpoint/PID/geo fields change.
-func (store *Store) SetProxyEntry(ctx context.Context, id string, entry ProxyEntry) error {
-	if store == nil {
-		return errors.New("app_sessions_store_unavailable")
-	}
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return ErrNotFound
+	before := make(map[string]Instance, len(previous))
+	for _, old := range previous {
+		before[old.ID] = old
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	release, lockErr := store.lockDocument()
-	if lockErr != nil {
-		return lockErr
+	release, err := store.lockDocument()
+	if err != nil {
+		return nil, err
 	}
 	defer release()
 	document, err := store.loadLocked()
 	if err != nil {
-		return err
+		return nil, err
 	}
+	stamp := processStamp(entry.PID)
+	if stamp == 0 || entry.PID == os.Getpid() {
+		return nil, errors.New("无法核实临时代理进程")
+	}
+	updated := make(map[string]bool, len(previous))
 	for index := range document.Instances {
 		instance := &document.Instances[index]
-		if instance.ID != id {
+		old, ok := before[instance.ID]
+		if !ok || !instance.ActiveNow() || !instance.Proxied || instance.ProxyURL != old.ProxyURL || instance.ProxySelector != old.ProxySelector || instance.ProxyPID != old.ProxyPID || instance.ProxyStart != old.ProxyStart {
 			continue
 		}
-		instance.Proxied = entry.URL != ""
 		instance.ProxyURL = entry.URL
 		instance.ProxySelector = strings.TrimSpace(entry.Selector)
 		instance.ProxyCountry = proxyregion.NormalizeCountry(entry.Country)
 		instance.ProxyCity = strings.ToUpper(strings.TrimSpace(entry.City))
 		instance.ProxyRegion = strings.TrimSpace(entry.Region)
-		instance.ProxyPID = entry.PID
-		instance.ProxyStart = processStamp(entry.PID)
-		instance.ProxyHealth = ""
-		instance.ProxyHealthDetail = ""
-		return store.saveLocked(document)
+		instance.ProxyPID, instance.ProxyStart = entry.PID, stamp
+		instance.ProxyHealth, instance.ProxyHealthDetail, instance.EgressIP = "", "", ""
+		updated[instance.ID] = true
 	}
-	return ErrNotFound
+	if len(updated) == 0 {
+		return nil, ErrNotFound
+	}
+	return updated, store.saveLocked(document)
 }
 
 // MarkExited marks a manual Provider row as ended.
@@ -540,35 +533,13 @@ func (store *Store) RemoveHistory(ctx context.Context, ids []string) (int, error
 // reapProxyEntriesLocked stops temporary proxy entries whose last app instance
 // has exited naturally. Explicit Kill does this immediately; this covers the
 // user closing the app window themselves, without leaving a serve child behind.
-func (store *Store) reapProxyEntriesLocked(document *storeDocument, now time.Time) bool {
-	referenced := make(map[int]struct{})
+func (store *Store) reapProxyEntriesLocked(ctx context.Context, document *storeDocument, now time.Time) bool {
+	changed := store.reapListeners(ctx, document.Instances, now, nil)
 	guards := make(map[int]struct{})
-	for index := range document.Instances {
-		instance := &document.Instances[index]
-		if instance.ActiveNow() && instance.ProxyPID > 0 {
-			referenced[instance.ProxyPID] = struct{}{}
+	for _, row := range document.Instances {
+		if row.ActiveNow() && row.GuardPID > 0 {
+			guards[row.GuardPID] = struct{}{}
 		}
-		if instance.ActiveNow() && instance.GuardPID > 0 {
-			guards[instance.GuardPID] = struct{}{}
-		}
-	}
-	changed := false
-	for index := range document.Instances {
-		instance := &document.Instances[index]
-		if instance.ProxyPID <= 0 || instance.ActiveNow() {
-			continue
-		}
-		if _, used := referenced[instance.ProxyPID]; used {
-			continue
-		}
-		// Give a just-exited row a moment: a helper may still be shutting down
-		// and the launch record may be reused by a fast relaunch.
-		if instance.ExitedAtMs > 0 && now.Sub(time.UnixMilli(instance.ExitedAtMs)) < 3*time.Second {
-			continue
-		}
-		_, _ = terminateProcesses(context.Background(), map[int]int64{instance.ProxyPID: instance.ProxyStart})
-		instance.ProxyPID, instance.ProxyStart = 0, 0
-		changed = true
 	}
 	for index := range document.Instances {
 		instance := &document.Instances[index]

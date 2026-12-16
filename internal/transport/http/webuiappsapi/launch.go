@@ -82,36 +82,21 @@ func (handler *Handler) launch(ctx context.Context, payload launchRequest) comma
 			}
 		}
 	}
-	dnsMode := policy.DNS
-	selector := policy.Proxy.Selector
-	entry := appproxyserve.Entry{}
-	proxyURL := ""
-	if policy.Proxy.Kind != netguard.ProxyDirect {
-		if selector != "" {
-			if handler.proxyEntries == nil {
-				return commandResult{http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "proxy_entries_unavailable", "message": "临时节点/地区入口不可用"}}
-			}
-			ensured, entryErr := handler.proxyEntries.Ensure(ctx, selector)
-			if entryErr != nil {
-				return commandResult{http.StatusBadGateway, map[string]any{"ok": false, "error": "proxy_entry_failed", "message": entryErr.Error()}}
-			}
-			entry = ensured
-			proxyURL = entry.URL
-		} else {
-			proxyURL = policy.Proxy.URL
-			if proxyURL == "" {
-				proxyURL = applaunch.DefaultProxyURL(handler.aiHomeDir)
-			}
+	if len(payload.Arguments) > 16 {
+		return commandResult{http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "arguments 过多"}}
+	}
+	extraArgs := make([]string, 0, len(payload.Arguments))
+	for _, argument := range payload.Arguments {
+		argument = strings.TrimSpace(argument)
+		if argument == "" || len(argument) > 1024 || strings.ContainsAny(argument, "\r\n\x00") {
+			return commandResult{http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "arguments 含非法值"}}
 		}
+		extraArgs = append(extraArgs, argument)
 	}
-	if err := launchprofile.ValidateResolved(policy, proxyURL); err != nil {
-		return commandResult{http.StatusBadGateway, map[string]any{"ok": false, "error": "proxy_entry_failed", "message": err.Error()}}
-	}
-	preflightWarning := ""
 	strictMode := policy.Mode == netguard.ModeStrict
 	sandboxGUI := false
 	if strictMode {
-		if proxyURL == "" {
+		if policy.Proxy.Kind == netguard.ProxyDirect {
 			return commandResult{http.StatusConflict, map[string]any{
 				"ok":      false,
 				"error":   "preflight_failed",
@@ -137,14 +122,48 @@ func (handler *Handler) launch(ctx context.Context, payload launchRequest) comma
 			}}
 		}
 	}
+	dnsMode := policy.DNS
+	selector := policy.Proxy.Selector
+	entry := appproxyserve.Entry{}
+	proxyURL := ""
+	if policy.Proxy.Kind != netguard.ProxyDirect {
+		if selector != "" {
+			if handler.proxyEntries == nil {
+				return commandResult{http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "proxy_entries_unavailable", "message": "临时节点/地区入口不可用"}}
+			}
+			ensured, entryErr := handler.proxyEntries.Ensure(ctx, selector)
+			if entryErr != nil {
+				return commandResult{http.StatusBadGateway, map[string]any{"ok": false, "error": "proxy_entry_failed", "message": entryErr.Error()}}
+			}
+			entry = ensured
+			policy.Proxy.Selector = entry.Selector
+			proxyURL = entry.URL
+		} else {
+			proxyURL = policy.Proxy.URL
+			if proxyURL == "" {
+				proxyURL = applaunch.DefaultProxyURL(handler.aiHomeDir)
+			}
+		}
+	}
+	if err := launchprofile.ValidateResolved(policy, proxyURL); err != nil {
+		return commandResult{http.StatusBadGateway, map[string]any{"ok": false, "error": "proxy_entry_failed", "message": err.Error()}}
+	}
+	preflightWarning := ""
+	// Run optional egress attribution alongside preflight. Never wait for a
+	// slow audit endpoint once the application is ready to launch.
+	auditCtx, cancelAudit := context.WithCancel(ctx)
+	defer cancelAudit()
+	audit := make(chan string, 1)
 	if proxyURL != "" {
+		go func() { ip, _ := appproxyhealth.EgressIP(auditCtx, proxyURL); audit <- ip }()
 		health, detail := appproxyhealth.CheckTunnel(ctx, proxyURL)
 		if health != "ok" {
-			if !payload.Force {
+			if !payload.Force || strictMode {
 				return commandResult{http.StatusConflict, map[string]any{
-					"ok":      false,
-					"error":   "preflight_failed",
-					"message": "代理入口不可用：" + detail,
+					"ok":          false,
+					"error":       "preflight_failed",
+					"canContinue": !strictMode,
+					"message":     "代理入口不可用：" + detail,
 					"preflight": map[string]any{
 						"proxyUrl": proxyURL,
 						"health":   health,
@@ -154,17 +173,6 @@ func (handler *Handler) launch(ctx context.Context, payload launchRequest) comma
 			}
 			preflightWarning = "代理入口不可用（已按请求继续）：" + detail
 		}
-	}
-	if len(payload.Arguments) > 16 {
-		return commandResult{http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "arguments 过多"}}
-	}
-	extraArgs := make([]string, 0, len(payload.Arguments))
-	for _, argument := range payload.Arguments {
-		argument = strings.TrimSpace(argument)
-		if argument == "" || len(argument) > 1024 || strings.ContainsAny(argument, "\r\n\x00") {
-			return commandResult{http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "arguments 含非法值"}}
-		}
-		extraArgs = append(extraArgs, argument)
 	}
 	launchOptions := applaunch.ProxyOptions{
 		Activation:  &applaunch.Activation{},
@@ -178,7 +186,7 @@ func (handler *Handler) launch(ctx context.Context, payload launchRequest) comma
 	// Strict Windows launches of direct executables are held suspended until
 	// the guard is attached, so the app cannot make its first connection
 	// before its instance proxy is enforced. Shell/UWP activations cannot be
-	// suspended and still fall back to the post-launch attach.
+	// suspended and have already been rejected above.
 	earlyGuardPID := 0
 	earlyGuardBackend := ""
 	earlyPID := 0
@@ -213,12 +221,6 @@ func (handler *Handler) launch(ctx context.Context, payload launchRequest) comma
 			return nil
 		}
 	}
-	egressIP := ""
-	if proxyURL != "" {
-		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		egressIP, _ = appproxyhealth.EgressIP(probeCtx, proxyURL)
-		cancel()
-	}
 	if err := ctx.Err(); err != nil {
 		return commandResult{http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "launch_cancelled"}}
 	}
@@ -240,6 +242,12 @@ func (handler *Handler) launch(ctx context.Context, payload launchRequest) comma
 	// not interrupt ownership recording or detach an already active guard.
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
+	egressIP := ""
+	select {
+	case egressIP = <-audit:
+	default:
+	}
+	cancelAudit()
 	instance, recordErr := launchflow.Record(finish, launchflow.Options{
 		Target:     target,
 		Activation: launchOptions.Activation,

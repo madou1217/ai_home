@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/appsessions"
+	"github.com/madou1217/ai_home/internal/runtime/managedproxy"
 )
 
 const dialTimeout = 300 * time.Millisecond
@@ -27,9 +28,8 @@ const dialTimeout = 300 * time.Millisecond
 // Tunnel checks are used by launch preflight, where a listening port is not
 // enough: the proxy must also accept a CONNECT for an ordinary HTTPS target.
 const (
-	tunnelDialTimeout = 800 * time.Millisecond
-	tunnelTimeout     = 2500 * time.Millisecond
-	tunnelCanary      = "www.gstatic.com:443"
+	tunnelTimeout = 2500 * time.Millisecond
+	tunnelCanary  = "www.gstatic.com:443"
 )
 
 // Enrich fills ProxyHealth on proxied instances. Endpoints are probed once per
@@ -109,56 +109,44 @@ func Check(ctx context.Context, proxyURL string) (health, detail string) {
 	return "ok", ""
 }
 
-// CheckTunnel dials the proxy and, for HTTP(S) endpoints, asks it to CONNECT to
-// a canary target. A listener that cannot tunnel is reported as down so strict
-// launches fail in preflight instead of at the app's first request.
-func CheckTunnel(ctx context.Context, proxyURL string) (health, detail string) {
-	proxyURL = strings.TrimSpace(proxyURL)
-	if proxyURL == "" {
-		return "down", "未配置代理地址"
+// Use the same authenticated CONNECT / SOCKS handshake as managed traffic.
+// A listening socket alone says nothing about the upstream or its DNS.
+func dialTunnel(ctx context.Context, endpoint *url.URL, target string) (net.Conn, error) {
+	switch endpoint.Scheme {
+	case "socks", "socks5", "socks5h":
+		return managedproxy.SOCKSDial(ctx, endpoint, target)
+	case "http", "https":
+		return managedproxy.ProxyDial(ctx, endpoint, target)
+	default:
+		return nil, errors.New("不支持此代理协议")
 	}
-	endpoint, err := url.Parse(proxyURL)
-	if err != nil || endpoint == nil || endpoint.Hostname() == "" {
+}
+
+func CheckTunnel(ctx context.Context, proxyURL string) (health, detail string) {
+	endpoint, err := url.Parse(strings.TrimSpace(proxyURL))
+	if err != nil || endpoint.Hostname() == "" {
 		return "down", "代理地址无效"
 	}
-	host := endpoint.Host
-	if endpoint.Port() == "" {
-		port := "80"
-		switch strings.ToLower(endpoint.Scheme) {
-		case "https":
-			port = "443"
-		case "socks", "socks5", "socks5h":
-			port = "1080"
+	for _, target := range []string{tunnelCanary, "example.com:443"} {
+		probe, cancel := context.WithTimeout(ctx, tunnelTimeout)
+		conn, dialErr := dialTunnel(probe, endpoint, target)
+		if dialErr == nil {
+			host, _, _ := net.SplitHostPort(target)
+			dialErr = tls.Client(conn, &tls.Config{ServerName: host}).HandshakeContext(probe)
+			_ = conn.Close()
 		}
-		host = net.JoinHostPort(endpoint.Hostname(), port)
+		cancel()
+		if dialErr == nil {
+			return "ok", ""
+		}
+		if ctx.Err() != nil {
+			return "unknown", "本次未完成探测"
+		}
+		if strings.Contains(dialErr.Error(), "status 407") {
+			return "down", "代理需要认证"
+		}
 	}
-	dialer := net.Dialer{Timeout: tunnelDialTimeout}
-	connection, err := dialer.DialContext(ctx, "tcp", host)
-	if err != nil {
-		return "down", describe(err)
-	}
-	defer connection.Close()
-	switch strings.ToLower(endpoint.Scheme) {
-	case "socks", "socks5", "socks5h":
-		return "ok", ""
-	}
-	_ = connection.SetDeadline(time.Now().Add(tunnelTimeout))
-	if _, err := fmt.Fprintf(connection, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", tunnelCanary, tunnelCanary); err != nil {
-		return "down", "代理 CONNECT 写入失败"
-	}
-	response, err := http.ReadResponse(bufio.NewReader(connection), &http.Request{Method: http.MethodConnect})
-	if err != nil {
-		return "down", "代理未响应 CONNECT"
-	}
-	defer response.Body.Close()
-	switch {
-	case response.StatusCode >= 200 && response.StatusCode < 300:
-		return "ok", ""
-	case response.StatusCode == http.StatusProxyAuthRequired:
-		return "down", "代理需要认证"
-	default:
-		return "down", fmt.Sprintf("代理 CONNECT 返回 %d", response.StatusCode)
-	}
+	return "down", "未能通过代理建立 HTTPS 连接"
 }
 
 // EgressIP resolves the public exit address seen through the instance proxy.
@@ -171,7 +159,7 @@ func EgressIP(ctx context.Context, proxyURL string) (string, error) {
 		traceURL = "https://1.1.1.1/cdn-cgi/trace"
 	}
 	trace, err := url.Parse(traceURL)
-	if err != nil || trace.Hostname() == "" {
+	if err != nil || trace.Scheme != "https" || trace.Hostname() == "" {
 		return "", errors.New("出口探测地址无效")
 	}
 	target := trace.Host
@@ -182,38 +170,15 @@ func EgressIP(ctx context.Context, proxyURL string) (string, error) {
 	if err != nil || endpoint == nil || endpoint.Hostname() == "" {
 		return "", errors.New("代理地址无效")
 	}
-	switch strings.ToLower(endpoint.Scheme) {
-	case "socks", "socks5", "socks5h":
-		return "", errors.New("SOCKS 出口探测暂不支持")
-	}
-	dialHost := endpoint.Host
-	if endpoint.Port() == "" {
-		port := "80"
-		if strings.EqualFold(endpoint.Scheme, "https") {
-			port = "443"
-		}
-		dialHost = net.JoinHostPort(endpoint.Hostname(), port)
-	}
-	dialer := net.Dialer{Timeout: tunnelDialTimeout}
-	connection, err := dialer.DialContext(ctx, "tcp", dialHost)
+	ctx, cancel := context.WithTimeout(ctx, tunnelTimeout+2*time.Second)
+	defer cancel()
+	connection, err := dialTunnel(ctx, endpoint, target)
 	if err != nil {
 		return "", errors.New(describe(err))
 	}
 	defer connection.Close()
-	_ = connection.SetDeadline(time.Now().Add(tunnelTimeout + 2*time.Second))
-	if _, err := fmt.Fprintf(connection, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", target, target); err != nil {
-		return "", errors.New("代理 CONNECT 写入失败")
-	}
-	response, err := http.ReadResponse(bufio.NewReader(connection), &http.Request{Method: http.MethodConnect})
-	if err != nil {
-		return "", errors.New("代理未响应 CONNECT")
-	}
-	if response.Body != nil {
-		_ = response.Body.Close()
-	}
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return "", fmt.Errorf("代理 CONNECT 返回 %d", response.StatusCode)
-	}
+	deadline, _ := ctx.Deadline()
+	_ = connection.SetDeadline(deadline)
 	tlsConfig := &tls.Config{ServerName: trace.Hostname()}
 	if os.Getenv("AIH_EGRESS_TRACE_INSECURE") == "1" {
 		tlsConfig.InsecureSkipVerify = true
@@ -235,12 +200,15 @@ func EgressIP(ctx context.Context, proxyURL string) (string, error) {
 		return "", errors.New("出口探测响应解析失败")
 	}
 	defer body.Body.Close()
+	if body.StatusCode < 200 || body.StatusCode >= 300 {
+		return "", errors.New("出口探测响应失败")
+	}
 	payload, err := io.ReadAll(io.LimitReader(body.Body, 8192))
 	if err != nil {
 		return "", errors.New("出口探测响应读取失败")
 	}
 	match := egressPattern.FindSubmatch(payload)
-	if len(match) != 2 {
+	if len(match) != 2 || net.ParseIP(string(match[1])) == nil {
 		return "", errors.New("出口探测响应缺少 ip 字段")
 	}
 	return string(match[1]), nil

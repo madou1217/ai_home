@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,6 +49,14 @@ func NewWithPool(pool *proxyserve.Pool, aiHomeDir string) *Provider {
 	return &Provider{pool: pool, aiHomeDir: aiHomeDir}
 }
 
+// StableSelector resolves a profile choice without starting an entry.
+func (provider *Provider) StableSelector(ctx context.Context, raw string) (string, error) {
+	if provider == nil || provider.pool == nil {
+		return "", proxyserve.ErrStartFailed
+	}
+	return provider.pool.StableSelector(ctx, raw)
+}
+
 // Ensure returns a live entry for selector, starting it on a random port if
 // this is the first app using that selection.
 func (provider *Provider) Ensure(ctx context.Context, selector string) (Entry, error) {
@@ -59,7 +68,53 @@ func (provider *Provider) Ensure(ctx context.Context, selector string) (Entry, e
 	if err != nil {
 		return Entry{}, err
 	}
-	return entryFor(selector, view), nil
+	return entryFor(view), nil
+}
+
+// EntryKey identifies one temporary listener shared by running apps.
+type EntryKey struct {
+	Selector string
+	Port     int
+}
+
+// TemporaryKey recognizes selector launches (including auto/pool). Only the
+// local HTTP listener can be rebuilt; a custom proxy using the same port on
+// another host is not a consumer of this entry.
+func TemporaryKey(aiHomeDir string, instance appsessions.Instance) EntryKey {
+	endpoint, err := url.Parse(strings.TrimSpace(instance.ProxyURL))
+	if err != nil || endpoint.Scheme != "http" || endpoint.Hostname() != "127.0.0.1" {
+		return EntryKey{}
+	}
+	selector := strings.TrimSpace(instance.ProxySelector)
+	if selector == "" {
+		if instance.ProxyPID <= 1 {
+			return EntryKey{}
+		}
+		// Legacy URL metadata alone cannot distinguish auto/pool from the
+		// resident proxy. Never claim that listener as a temporary entry.
+		info, ok := proxyendpoints.Lookup(aiHomeDir, instance.ProxyURL)
+		if !ok || info.PID != instance.ProxyPID {
+			return EntryKey{}
+		}
+		selector = strings.TrimSpace(info.Selector)
+		switch strings.ToLower(selector) {
+		case "", "auto", "pool":
+			return EntryKey{}
+		}
+	}
+	port, err := strconv.Atoi(endpoint.Port())
+	if err != nil || port <= 0 || port > 65535 {
+		return EntryKey{Selector: selector}
+	}
+	return EntryKey{Selector: selector, Port: port}
+}
+
+// SessionEntry records the same proxy process and location for all its users.
+func (entry Entry) SessionEntry() appsessions.ProxyEntry {
+	return appsessions.ProxyEntry{
+		URL: entry.URL, Selector: entry.Selector, PID: entry.PID,
+		Country: entry.Country, City: entry.CityCode, Region: entry.Region,
+	}
 }
 
 // Restore runs after a server start: every active app whose temporary proxy
@@ -74,47 +129,33 @@ func (provider *Provider) Restore(ctx context.Context, aiHomeDir string) {
 	if err != nil {
 		return
 	}
+	// Resolve every consumer before starting any listener: a successful Ensure
+	// makes the port look healthy and may replace its published metadata.
+	groups := make(map[EntryKey][]appsessions.Instance)
+	var keys []EntryKey // Preserve the newest-first order of the session store.
 	for _, instance := range instances {
-		if !instance.Proxied || !instance.ActiveNow() || strings.TrimSpace(instance.ProxyURL) == "" {
+		if !instance.Proxied || !instance.ActiveNow() {
 			continue
 		}
-		selector := strings.TrimSpace(instance.ProxySelector)
-		if selector == "" {
-			if info, ok := proxyendpoints.Lookup(aiHomeDir, instance.ProxyURL); ok {
-				selector = strings.TrimSpace(info.Selector)
-			}
-		}
-		switch strings.ToLower(selector) {
-		case "", "auto", "pool":
+		key := TemporaryKey(aiHomeDir, instance)
+		if key.Port == 0 {
 			continue
 		}
-		port := proxyPort(instance.ProxyURL)
-		if port <= 0 || endpointAlive(instance.ProxyURL) {
+		if len(groups[key]) == 0 {
+			keys = append(keys, key)
+		}
+		groups[key] = append(groups[key], instance)
+	}
+	for _, key := range keys {
+		if endpointAlive(fmt.Sprintf("http://127.0.0.1:%d", key.Port)) {
 			continue
 		}
-		entry, ensureErr := provider.EnsureOnPort(ctx, selector, port)
+		entry, ensureErr := provider.EnsureOnPort(ctx, key.Selector, key.Port)
 		if ensureErr != nil {
 			continue
 		}
-		_ = store.SetProxyEntry(ctx, instance.ID, appsessions.ProxyEntry{
-			URL:      entry.URL,
-			Selector: selector,
-			Country:  entry.Country,
-			City:     entry.CityCode,
-			Region:   entry.Region,
-			PID:      entry.PID,
-		})
+		_, _ = store.ReplaceProxyEntries(groups[key], entry.SessionEntry())
 	}
-}
-
-func proxyPort(rawURL string) int {
-	endpoint, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || endpoint == nil || endpoint.Port() == "" {
-		return 0
-	}
-	port := 0
-	_, _ = fmt.Sscanf(endpoint.Port(), "%d", &port)
-	return port
 }
 
 func endpointAlive(rawURL string) bool {
@@ -136,35 +177,16 @@ func (provider *Provider) RestartOnPort(ctx context.Context, selector string, po
 	if provider == nil || provider.pool == nil {
 		return Entry{}, proxyserve.ErrStartFailed
 	}
+	if selector == "" {
+		return Entry{}, proxyserve.ErrSelectorInvalid
+	}
 	view, err := provider.pool.RestartOnPort(ctx, selector, port)
 	if err == nil {
-		return entryFor(selector, view), nil
+		return entryFor(view), nil
 	}
-	// The entry may belong to a process this server does not own (for example
-	// a 6156 launched from a terminal). If its port is still served and the
-	// published metadata is present, leave it alone and report it as running.
-	proxyURL := fmt.Sprintf("http://127.0.0.1:%d", port)
-	if info, ok := proxyendpoints.Lookup(provider.aiHomeDir, proxyURL); ok && endpointAlive(proxyURL) {
-		return Entry{
-			URL:      info.HTTPURL,
-			Name:     info.Name,
-			Selector: firstNonEmpty(info.Selector, selector),
-			Country:  info.Country,
-			CityCode: info.CityCode,
-			Region:   info.Region,
-			PID:      info.PID,
-		}, nil
-	}
+	// A responding endpoint is not evidence of a successful renewal. Do
+	// not adopt the PID of an unrelated service or a CLI owned by another task.
 	return Entry{}, err
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if strings.TrimSpace(value) != "" {
-			return strings.TrimSpace(value)
-		}
-	}
-	return ""
 }
 
 // EnsureOnPort restarts the entry on the port the running app already uses.
@@ -177,15 +199,15 @@ func (provider *Provider) EnsureOnPort(ctx context.Context, selector string, por
 	if err != nil {
 		return Entry{}, err
 	}
-	return entryFor(selector, view), nil
+	return entryFor(view), nil
 }
 
-func entryFor(selector string, view proxyserve.View) Entry {
+func entryFor(view proxyserve.View) Entry {
 	country, cityCode := proxyregion.ParseNodeLabel(view.Name)
 	return Entry{
 		URL:      view.HTTPURL,
 		Name:     view.Name,
-		Selector: selector,
+		Selector: view.Selector,
 		Country:  country,
 		CityCode: cityCode,
 		Region:   proxyregion.RegionLabel(country, cityCode),

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sys/windows"
+
 	"github.com/madou1217/ai_home/application/launcher"
 	"github.com/madou1217/ai_home/internal/runtime/winshell"
 )
@@ -181,7 +183,22 @@ func scanWindowsShellApps(ctx context.Context) []launcher.App {
 		app := launcher.App{Name: name}
 		if strings.ContainsAny(target, `:\`) {
 			// Desktop app exposed by the Shell with a real executable path.
+			// Shell may return a Known Folder GUID instead of a filesystem
+			// path. Keep the old identity for saved profiles but launch the
+			// resolved executable, not a path relative to the server cwd.
 			normTarget := strings.ToLower(filepath.Clean(target))
+			if strings.HasPrefix(target, "{") {
+				folder, relative, ok := strings.Cut(target, `\`)
+				guid, err := windows.GUIDFromString(folder)
+				if !ok || err != nil || !filepath.IsLocal(relative) {
+					continue
+				}
+				root, err := windows.KnownFolderPath((*windows.KNOWNFOLDERID)(&guid), 0)
+				if err != nil || !filepath.IsAbs(root) {
+					continue
+				}
+				target = filepath.Join(root, relative)
+			}
 			if _, dup := seenTarget[normTarget]; dup {
 				continue
 			}

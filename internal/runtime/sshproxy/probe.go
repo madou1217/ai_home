@@ -11,6 +11,8 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/managedproxy"
 )
 
+const egressProbeTimeout = 36 * time.Second
+
 var outletProbeURLs = []string{
 	"https://registry.npmjs.org/-/ping",
 	"https://www.cloudflare.com/cdn-cgi/trace",
@@ -21,7 +23,7 @@ var outletProbeURLs = []string{
 // route both work. A single registry/CDN outage must not mark the whole outlet
 // unavailable.
 func probeOutlet(ctx context.Context, client *sshremote.Client) error {
-	ctx, cancel := context.WithTimeout(ctx, 36*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, egressProbeTimeout)
 	defer cancel()
 	resolver := managedproxy.NewResolver(client.DialTCP)
 	transport := &http.Transport{Proxy: nil, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {

@@ -2,11 +2,14 @@ package managedproxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
 	"strings"
 )
+
+var errDestinationDenied = errors.New("private destination")
 
 // PublicAddress resolves once and returns a validated literal to the SSH dialer.
 // sshd cannot perform a second DNS resolution that bypasses address validation.
@@ -20,12 +23,12 @@ func publicAddress(ctx context.Context, address string, lookup func(context.Cont
 	}
 	if ip := net.ParseIP(host); ip != nil {
 		if !publicIP(ip) {
-			return "", fmt.Errorf("private destination")
+			return "", errDestinationDenied
 		}
 		return address, nil
 	}
 	if strings.ContainsAny(host, "\x00\r\n") {
-		return "", fmt.Errorf("invalid destination")
+		return "", errDestinationDenied
 	}
 	addresses, err := lookup(ctx, host)
 	if err != nil || len(addresses) == 0 {
@@ -34,7 +37,7 @@ func publicAddress(ctx context.Context, address string, lookup func(context.Cont
 	// Reject mixed public/private answers as well as a wholly private hostname.
 	for _, entry := range addresses {
 		if !publicIP(entry.IP) {
-			return "", fmt.Errorf("private destination")
+			return "", errDestinationDenied
 		}
 	}
 	for _, entry := range addresses {

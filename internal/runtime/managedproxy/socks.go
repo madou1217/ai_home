@@ -27,7 +27,7 @@ func SOCKSDial(ctx context.Context, proxy *url.URL, address string) (net.Conn, e
 			connection.Close()
 		}
 	}()
-	_ = connection.SetDeadline(time.Now().Add(20 * time.Second))
+	_ = connection.SetDeadline(handshakeDeadline(ctx))
 	methods := []byte{5, 1, 0}
 	if proxy.User != nil {
 		methods = []byte{5, 2, 0, 2}
@@ -68,16 +68,27 @@ func SOCKSDial(ctx context.Context, proxy *url.URL, address string) (net.Conn, e
 		return nil, fmt.Errorf("invalid SOCKS destination")
 	}
 	number, err := strconv.Atoi(port)
-	if err != nil {
-		return nil, err
+	if err != nil || number <= 0 || number > 65535 || name == "" {
+		return nil, fmt.Errorf("invalid SOCKS destination")
 	}
-	request := append([]byte{5, 1, 0, 3, byte(len(name))}, []byte(name)...)
+	// A validated literal is not a DNS name, particularly for IPv6.
+	request := []byte{5, 1, 0}
+	if ip := net.ParseIP(name); ip == nil {
+		request = append(request, 3, byte(len(name)))
+		request = append(request, name...)
+	} else if v4 := ip.To4(); v4 != nil {
+		request = append(request, 1)
+		request = append(request, v4...)
+	} else {
+		request = append(request, 4)
+		request = append(request, ip.To16()...)
+	}
 	request = binary.BigEndian.AppendUint16(request, uint16(number))
 	if _, err = connection.Write(request); err != nil {
 		return nil, err
 	}
 	head := make([]byte, 4)
-	if _, err = io.ReadFull(connection, head); err != nil || head[1] != 0 {
+	if _, err = io.ReadFull(connection, head); err != nil || head[0] != 5 || head[1] != 0 || head[2] != 0 {
 		return nil, fmt.Errorf("SOCKS destination unavailable")
 	}
 	length := 0

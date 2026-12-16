@@ -1,12 +1,14 @@
 package sshproxy
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/subaggregator"
@@ -19,57 +21,77 @@ const managedSourceID = "aih-managed-ssh"
 func (s *Supervisor) publish() error {
 	s.publishMu.Lock()
 	defer s.publishMu.Unlock()
-	s.mu.Lock()
-	nodes := []subaggregator.ProxyNode{}
-	registry := map[string]any{}
-	now := time.Now().UnixMilli()
-	for id, entry := range s.entries {
-		port := entry.port
-		state := "connecting"
-		if entry.ready {
-			state = "ready"
-		} else if entry.err != "" {
-			state = "error"
-		}
-		nodeID := "ssh:" + id
-		identity := "ssh|" + id
-		node := subaggregator.ProxyNode{"id": nodeID, "name": entry.spec.Name, "protocol": "http", "server": "127.0.0.1", "port": port, "username": "aih", "password": entry.token, "source": "ssh", "managedBy": "sshproxy", "sshConnectionId": id, "subscriptionId": managedSourceID, "available": entry.ready, "lifecycle": state, "exitIdentity": identity, "ownerPid": os.Getpid(), "updatedAt": now}
-		if entry.err != "" {
-			node["error"] = entry.err
-		}
-		nodes = append(nodes, node)
-		if entry.ready {
-			registry[id] = map[string]any{"port": port, "tokenHash": digest(entry.token), "ownerPid": os.Getpid(), "nodeId": nodeID, "exitIdentity": identity}
-		}
-	}
-	s.mu.Unlock()
-	// Runtime registry is provenance evidence, not another mutable node catalog.
-	if err := writeRegistry(filepath.Join(s.aiHome, "run", "ssh-proxy-endpoints.json"), registry); err != nil {
-		return err
-	}
 	store := subaggregator.NewStore(s.aiHome)
 	_, err := store.MutateProxyPool(func(data *subaggregator.ProxyPoolStoreData) error {
-		retained := make([]subaggregator.ProxyNode, 0, len(data.Nodes)+len(nodes))
-		for _, node := range data.Nodes {
-			if node.Str("managedBy") != "sshproxy" {
-				retained = append(retained, node)
-			}
-		}
-		data.Nodes = append(retained, nodes...)
+		// Refreshing a connection is not authorization to re-enable a source.
+		enabled := true
 		subs := make([]subaggregator.Subscription, 0, len(data.Subscriptions)+1)
 		for _, sub := range data.Subscriptions {
-			if sub.ID != managedSourceID {
+			if sub.ID == managedSourceID {
+				enabled = enabled && sub.Enabled
+			} else {
 				subs = append(subs, sub)
 			}
 		}
-		if len(nodes) > 0 {
-			subs = append(subs, subaggregator.Subscription{ID: managedSourceID, Name: "SSH 受管出口", Kind: "managed", Enabled: true, NodeCount: len(nodes), LastSyncedAt: &now})
+		disabled := make(map[string]bool)
+		retained := make([]subaggregator.ProxyNode, 0, len(data.Nodes))
+		for _, node := range data.Nodes {
+			if node.Str("managedBy") != "sshproxy" {
+				retained = append(retained, node)
+			} else if node["enabled"] == false {
+				disabled[node.Str("id")] = true
+			}
+		}
+		nodes, registry := s.publishedOutlets(enabled, disabled)
+		if err := writeRegistry(filepath.Join(s.aiHome, "run", "ssh-proxy-endpoints.json"), registry); err != nil {
+			return err
+		}
+		data.Nodes = append(retained, nodes...)
+		if len(nodes) > 0 || !enabled {
+			now := time.Now().UnixMilli()
+			subs = append(subs, subaggregator.Subscription{ID: managedSourceID, Name: "SSH 受管出口", Kind: "managed", Enabled: enabled, NodeCount: len(nodes), LastSyncedAt: &now})
 		}
 		data.Subscriptions = subs
 		return nil
 	})
 	return err
 }
+
+func (s *Supervisor) publishedOutlets(enabled bool, disabled map[string]bool) ([]subaggregator.ProxyNode, map[string]any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	nodes := make([]subaggregator.ProxyNode, 0, len(s.entries))
+	registry := map[string]any{}
+	for id, entry := range s.entries {
+		nodeID, identity := "ssh:"+id, "ssh|"+id
+		node := subaggregator.ProxyNode{
+			"id": nodeID, "name": entry.spec.Name, "protocol": "http", "server": "127.0.0.1", "port": 0,
+			"source": "ssh", "managedBy": "sshproxy", "sshConnectionId": id, "subscriptionId": managedSourceID,
+			"available": false, "lifecycle": "connecting", "exitIdentity": identity, "ownerPid": os.Getpid(),
+		}
+		if !entry.checkedAt.IsZero() {
+			node["updatedAt"] = entry.checkedAt.UnixMilli()
+		}
+		switch {
+		case !enabled || disabled[nodeID]:
+			node["lifecycle"] = "disabled"
+			if disabled[nodeID] {
+				node["enabled"] = false
+			}
+		case entry.ready():
+			node["port"], node["username"], node["password"] = entry.port, "aih", entry.token
+			node["available"], node["lifecycle"] = true, "ready"
+			registry[id] = map[string]any{"port": entry.port, "tokenHash": digest(entry.token), "ownerPid": os.Getpid(), "nodeId": nodeID, "exitIdentity": identity}
+		case entry.err != "" || !entry.checkedAt.IsZero():
+			node["lifecycle"], node["error"] = "error", entry.unavailableReason()
+		}
+		nodes = append(nodes, node)
+	}
+	// Engine tags are positional; a probe refresh must not reorder the pool.
+	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Str("id") < nodes[j].Str("id") })
+	return nodes, registry
+}
+
 func digest(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])
@@ -105,9 +127,18 @@ func jsonRegistry(entries map[string]any) ([]byte, error) {
 }
 func (s *Supervisor) ProxyURL(id string) (string, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	entry := s.entries[id]
-	if entry == nil || !entry.ready {
+	if s.closed || !entry.ready() {
+		s.mu.Unlock()
+		return "", fmt.Errorf("SSH proxy unavailable")
+	}
+	s.mu.Unlock()
+	if err := s.checkSource(context.Background(), id, entry.generation, true); err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.entries[id] != entry || !entry.ready() {
 		return "", fmt.Errorf("SSH proxy unavailable")
 	}
 	return fmt.Sprintf("http://aih:%s@127.0.0.1:%d", entry.token, entry.port), nil

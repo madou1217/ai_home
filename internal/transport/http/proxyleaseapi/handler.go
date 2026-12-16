@@ -3,6 +3,7 @@ package proxyleaseapi
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -31,7 +32,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	path := r.URL.Path
 	if r.Method == "GET" && (path == CandidatesPath || strings.HasSuffix(path, "/webui/proxy-candidates")) {
-		write(w, 200, map[string]any{"ok": true, "candidates": h.Runtime.Candidates()})
+		write(w, 200, map[string]any{"ok": true, "candidates": h.Runtime.CandidatesContext(r.Context())})
 		return
 	}
 	if path == LeasesPath && r.Method == "POST" {
@@ -57,7 +58,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasSuffix(id, "/renew") && r.Method == "POST" {
 		id = strings.TrimSuffix(id, "/renew")
-		if !h.Runtime.Renew(id) {
+		if err := h.Runtime.RenewContext(r.Context(), id); err != nil {
+			if errors.Is(err, sshproxy.ErrOutletUnavailable) {
+				write(w, 503, map[string]any{"ok": false, "error": "proxy_unavailable"})
+				return
+			}
 			write(w, 404, map[string]any{"ok": false, "error": "proxy_lease_expired"})
 			return
 		}
@@ -83,6 +88,10 @@ func (h *Handler) connect(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	upstream, err := h.Runtime.Connect(r.Context(), id)
 	if err != nil {
+		if errors.Is(err, sshproxy.ErrOutletUnavailable) {
+			http.Error(w, "proxy temporarily unavailable", 503)
+			return
+		}
 		http.Error(w, "proxy lease unavailable", 410)
 		return
 	}

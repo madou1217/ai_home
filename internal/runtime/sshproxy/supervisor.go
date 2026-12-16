@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -23,6 +22,9 @@ import (
 const (
 	probeInterval       = 25 * time.Second
 	egressProbeInterval = 90 * time.Second
+	// Allow one complete probe plus scheduling slack, but not a suspended
+	// machine or a stuck probe to keep advertising the previous success.
+	egressMaxAge = egressProbeInterval + egressProbeTimeout + 15*time.Second
 )
 
 type Candidate struct {
@@ -38,7 +40,7 @@ type Candidate struct {
 	CityCode  string `json:"cityCode,omitempty"`
 	Region    string `json:"region,omitempty"`
 	GeoSource string `json:"geoSource,omitempty"`
-	// Identity 是健康账本的共同键（protocol|server|port 或 ssh|connId）。
+	// Identity 是健康账本使用的源节点 ID，不是可复用的 endpoint。
 	// 不对外序列化：它是内部对账用的，不属于给用户/客户端的候选契约。
 	Identity   string `json:"-"`
 	Generation uint64 `json:"-"`
@@ -52,7 +54,8 @@ type outlet struct {
 	server     *http.Server
 	token      string
 	port       int
-	ready      bool
+	checkedAt  time.Time
+	source     *sourceGuard
 	err        string
 	sockets    map[net.Conn]bool
 }
@@ -159,20 +162,11 @@ func (s *Supervisor) run(ctx context.Context, entry *outlet) {
 	for ctx.Err() == nil {
 		client, err := sshremote.Dial(ctx, entry.spec.Config, 15*time.Second)
 		if err == nil {
-			err = probeOutlet(ctx, client)
-			if err == nil {
-				err = s.serve(ctx, entry, client)
-			} else {
-				_ = client.Close()
-			}
+			err = s.serve(ctx, entry, client)
 		}
 		s.mu.Lock()
-		if s.entries[entry.spec.ID] == entry {
-			entry.ready = false
-			entry.client = nil
-			if ctx.Err() == nil {
-				entry.err = safeError(err)
-			}
+		if s.entries[entry.spec.ID] == entry && ctx.Err() == nil {
+			entry.err = safeError(err)
 		}
 		s.mu.Unlock()
 		_ = s.publish()
@@ -195,9 +189,6 @@ func safeError(err error) string {
 	if typed, ok := err.(*sshremote.Error); ok {
 		return typed.Error()
 	}
-	if strings.Contains(err.Error(), "所有公共 HTTPS 探测") {
-		return "SSH connected; public HTTPS egress unavailable"
-	}
 	return "SSH outlet unavailable"
 }
 func (s *Supervisor) serve(ctx context.Context, entry *outlet, client *sshremote.Client) error {
@@ -212,14 +203,20 @@ func (s *Supervisor) serve(ctx context.Context, entry *outlet, client *sshremote
 		return err
 	}
 	token := hex.EncodeToString(secret)
-	resolver := managedproxy.NewResolver(client.DialTCP)
-	server := &http.Server{Handler: managedproxy.Handler{Dial: client.DialTCP, Resolve: resolver.Resolve, Token: token, OnTunnelClosed: func(c net.Conn) { s.mu.Lock(); delete(entry.sockets, c); s.mu.Unlock() }}, ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 16 * 1024, ConnState: func(connection net.Conn, state http.ConnState) {
+	// The published URL is also consumed directly, outside the lease API.
+	dial := func(ctx context.Context, _, address string) (net.Conn, error) {
+		return s.dialOutlet(ctx, entry.spec.ID, entry.generation, client, address)
+	}
+	resolver := managedproxy.NewResolver(dial)
+	server := &http.Server{Handler: managedproxy.Handler{Dial: dial, Resolve: resolver.Resolve, Token: token, OnTunnelClosed: func(c net.Conn) { s.mu.Lock(); delete(entry.sockets, c); s.mu.Unlock() }}, ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 16 * 1024, ConnState: func(connection net.Conn, state http.ConnState) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if state == http.StateClosed {
 			delete(entry.sockets, connection)
-		} else {
+		} else if entry.client == client {
 			entry.sockets[connection] = true
+		} else {
+			_ = connection.Close()
 		}
 	}}
 	s.mu.Lock()
@@ -232,25 +229,29 @@ func (s *Supervisor) serve(ctx context.Context, entry *outlet, client *sshremote
 	entry.server = server
 	entry.token = token
 	entry.port = listener.Addr().(*net.TCPAddr).Port
-	entry.ready = true
 	entry.err = ""
 	s.mu.Unlock()
-	_ = s.publish()
 	done := make(chan error, 1)
 	serverDone := make(chan error, 1)
 	go func() { done <- client.Wait() }()
 	go func() { serverDone <- server.Serve(listener) }()
 	ticker := time.NewTicker(probeInterval)
-	egressTicker := time.NewTicker(egressProbeInterval)
 	defer ticker.Stop()
-	defer egressTicker.Stop()
 	defer server.Close()
+	probeCtx, stopProbes := context.WithCancel(ctx)
+	go s.monitorEgress(probeCtx, entry, client)
 	defer func() {
+		stopProbes()
 		s.mu.Lock()
-		for socket := range entry.sockets {
+		entry.client, entry.listener, entry.server = nil, nil, nil
+		entry.port, entry.token, entry.checkedAt = 0, "", time.Time{}
+		entry.source = nil
+		sockets := entry.sockets
+		entry.sockets = make(map[net.Conn]bool)
+		s.mu.Unlock()
+		for socket := range sockets {
 			_ = socket.Close()
 		}
-		s.mu.Unlock()
 	}()
 	for {
 		select {
@@ -270,31 +271,63 @@ func (s *Supervisor) serve(ctx context.Context, entry *outlet, client *sshremote
 			if err != nil {
 				return err
 			}
-		case <-egressTicker.C:
-			err := probeOutlet(ctx, client)
-			s.setEgressReadiness(entry, err)
 		}
 	}
 }
-func (s *Supervisor) setEgressReadiness(entry *outlet, probeErr error) {
-	if s == nil || entry == nil {
-		return
-	}
-	s.mu.Lock()
-	if s.closed || s.entries[entry.spec.ID] != entry {
+
+// Keep the HTTPS probe independent of transport liveness. A failed route
+// need not tear down the SSH client or revoke same-generation task leases.
+func (s *Supervisor) monitorEgress(ctx context.Context, entry *outlet, client *sshremote.Client) {
+	ticker := time.NewTicker(egressProbeInterval)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		err := probeOutlet(ctx, client)
+		s.mu.Lock()
+		if ctx.Err() != nil || s.closed || s.entries[entry.spec.ID] != entry || entry.client != client {
+			s.mu.Unlock()
+			return
+		}
+		if err != nil || !entry.ready() {
+			entry.source = nil
+		}
+		entry.checkedAt = time.Now().Round(0) // wall time also advances during sleep
+		entry.err = ""
+		if err != nil {
+			entry.err = "SSH connected; public HTTPS egress unavailable"
+		}
 		s.mu.Unlock()
-		return
+		if publishErr := s.publish(); publishErr == nil && err == nil {
+			s.mu.Lock()
+			if entry.client == client && entry.source == nil {
+				entry.source = &sourceGuard{id: "ssh:" + entry.spec.ID}
+			}
+			s.mu.Unlock()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
-	ready, message := probeErr == nil, ""
-	if probeErr != nil {
-		message = "SSH connected; public HTTPS egress unavailable"
+}
+
+// Called with s.mu held. All consumers use the same freshness boundary.
+func (entry *outlet) ready() bool {
+	if entry == nil || entry.err != "" || entry.client == nil || entry.listener == nil || entry.server == nil || entry.port <= 0 || entry.token == "" {
+		return false
 	}
-	changed := entry.ready != ready || entry.err != message
-	entry.ready, entry.err = ready, message
-	s.mu.Unlock()
-	if changed {
-		_ = s.publish()
+	age := time.Since(entry.checkedAt)
+	return age >= 0 && age < egressMaxAge
+}
+
+func (entry *outlet) unavailableReason() string {
+	if entry.err != "" {
+		return entry.err
 	}
+	if entry.checkedAt.IsZero() {
+		return "SSH 出口正在连接或验证"
+	}
+	return "SSH 出口探测已过期"
 }
 
 func (s *Supervisor) Candidates() []Candidate {
@@ -302,34 +335,43 @@ func (s *Supervisor) Candidates() []Candidate {
 	defer s.mu.Unlock()
 	result := make([]Candidate, 0, len(s.entries))
 	for id, entry := range s.entries {
-		result = append(result, Candidate{ID: "ssh:" + id, Name: entry.spec.Name, Source: "ssh", Available: entry.ready, Error: entry.err, Identity: "ssh|" + id, Generation: entry.generation})
+		item := Candidate{ID: "ssh:" + id, Name: entry.spec.Name, Source: "ssh", Available: entry.ready(), Identity: "ssh:" + id, Generation: entry.generation}
+		if !item.Available {
+			item.Error = entry.unavailableReason()
+		}
+		result = append(result, item)
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
 	return result
 }
 func (s *Supervisor) Dial(ctx context.Context, id, address string) (net.Conn, error) {
-	return s.dialGeneration(ctx, id, 0, address)
+	return s.dialOutlet(ctx, id, 0, nil, address)
 }
 
-// dialGeneration never transfers a task lease to a replacement configuration.
-// Zero is reserved for the existing non-lease Dial API.
-func (s *Supervisor) dialGeneration(ctx context.Context, id string, generation uint64, address string) (net.Conn, error) {
+// Leases follow reconnects within their generation. Published HTTP listeners
+// are tied more strictly to the exact SSH client which owns the listener.
+func (s *Supervisor) dialOutlet(ctx context.Context, id string, generation uint64, owner *sshremote.Client, address string) (net.Conn, error) {
 	s.mu.Lock()
 	entry := s.entries[id]
 	var client *sshremote.Client
-	if !s.closed && entry != nil && entry.ready && (generation == 0 || entry.generation == generation) {
+	if !s.closed && entry.ready() && (generation == 0 || entry.generation == generation) && (owner == nil || entry.client == owner) {
 		client = entry.client
 	}
 	s.mu.Unlock()
 	if client == nil {
 		return nil, fmt.Errorf("SSH proxy not ready or revoked")
 	}
+	if owner != nil || generation == 0 {
+		if err := s.checkSource(ctx, id, entry.generation, false); err != nil {
+			return nil, err
+		}
+	}
 	conn, err := client.DialTCP(ctx, "tcp", address)
 	if err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
-	valid := !s.closed && s.entries[id] == entry && entry.ready && entry.client == client
+	valid := !s.closed && s.entries[id] == entry && entry.ready() && entry.client == client
 	s.mu.Unlock()
 	if !valid {
 		_ = conn.Close()
@@ -384,6 +426,32 @@ func (s *Supervisor) closeOutlet(entry *outlet) {
 	}
 }
 
+// A missing publication during a reconnect is transient. Configuration
+// replacement and explicit source removal revoke the selected target.
+func (s *Supervisor) checkSource(ctx context.Context, id string, generation uint64, refresh bool) error {
+	s.mu.Lock()
+	entry := s.entries[id]
+	if s.closed || entry == nil || entry.generation != generation {
+		s.mu.Unlock()
+		return errRevoked
+	}
+	guard, ready := entry.source, entry.ready()
+	s.mu.Unlock()
+	if !ready || guard == nil {
+		return ErrOutletUnavailable
+	}
+	err := guard.check(ctx, s.aiHome, refresh)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.entries[id] != entry {
+		return errRevoked
+	}
+	if guard != entry.source || !entry.ready() {
+		return ErrOutletUnavailable
+	}
+	return err
+}
+
 // IsReadyGeneration binds a lease acquisition to the exact outlet generation
 // selected before any asynchronous reconnect or same-ID configuration replace.
 func (s *Supervisor) IsReadyGeneration(id string, generation uint64) bool {
@@ -393,7 +461,7 @@ func (s *Supervisor) IsReadyGeneration(id string, generation uint64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.entries[id]
-	return !s.closed && entry != nil && entry.ready && entry.generation == generation
+	return !s.closed && entry.ready() && entry.generation == generation
 }
 
 func (s *Supervisor) onOutletClose(hook func(string, uint64)) {

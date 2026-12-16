@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -66,6 +67,10 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	request.Header.Del("Connection")
 	response, err := transport.RoundTrip(request)
 	if err != nil {
+		if errors.Is(err, errDestinationDenied) {
+			http.Error(w, "destination not allowed", http.StatusForbidden)
+			return
+		}
 		http.Error(w, "upstream unavailable", 502)
 		return
 	}
@@ -110,12 +115,18 @@ func (h Handler) connect(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	literal, err := h.publicAddress(ctx, address)
 	if err != nil {
-		http.Error(w, "destination not allowed", 403)
+		// A DNS timeout is not a policy denial. Do not tell callers to
+		// change permissions for an unavailable network outlet.
+		if errors.Is(err, errDestinationDenied) {
+			http.Error(w, "destination not allowed", http.StatusForbidden)
+		} else {
+			http.Error(w, "outlet DNS unavailable", http.StatusBadGateway)
+		}
 		return
 	}
 	upstream, err := h.Dial(ctx, "tcp", literal)
 	if err != nil {
-		http.Error(w, "SSH outlet unavailable", 502)
+		http.Error(w, "proxy outlet unavailable", 502)
 		return
 	}
 	client, buffer, err := http.NewResponseController(w).Hijack()
@@ -151,6 +162,16 @@ func Pipe(left, right net.Conn, leftReader io.Reader) {
 	<-done
 }
 
+// Bound HTTP and SOCKS handshakes by the caller's (often shorter DoH)
+// deadline as well as the maximum duration for an interactive connection.
+func handshakeDeadline(ctx context.Context) time.Time {
+	limit := time.Now().Add(20 * time.Second)
+	if until, ok := ctx.Deadline(); ok && until.Before(limit) {
+		return until
+	}
+	return limit
+}
+
 // ProxyDial tunnels TCP through an existing HTTP(S) proxy using CONNECT.
 func ProxyDial(ctx context.Context, proxy *url.URL, address string) (net.Conn, error) {
 	dial := net.Dialer{Timeout: 15 * time.Second}
@@ -177,7 +198,7 @@ func connectProxy(ctx context.Context, connection net.Conn, proxy *url.URL, addr
 			return nil, err
 		}
 	}
-	_ = connection.SetDeadline(time.Now().Add(20 * time.Second))
+	_ = connection.SetDeadline(handshakeDeadline(ctx))
 	request := &http.Request{Method: http.MethodConnect, URL: &url.URL{Opaque: address}, Host: address, Header: make(http.Header)}
 	if proxy.User != nil {
 		password, _ := proxy.User.Password()

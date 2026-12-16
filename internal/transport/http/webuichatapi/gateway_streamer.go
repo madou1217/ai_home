@@ -4,12 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/madou1217/ai_home/application/inferencegateway"
+	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
+	"github.com/madou1217/ai_home/core/requestid"
+	"github.com/madou1217/ai_home/internal/adapters/attemptfailure"
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
 	"github.com/madou1217/ai_home/internal/transport/http/inferenceapi"
 )
@@ -37,36 +42,51 @@ func (s *GatewayChatTurnStreamer) StreamTurn(ctx context.Context, input chatrunt
 	if err != nil {
 		return err
 	}
+	// The in-process transport bypasses the public request-ID middleware.
+	id := requestid.Sanitize(input.TurnID)
+	if id == "" {
+		id = requestid.New()
+	}
+	ctx, cancel := context.WithCancel(requestid.WithContext(ctx, id))
+	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		strings.TrimRight(s.BaseURL, "/")+"/v1/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
+	request.Header.Set(requestid.HeaderName, id)
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "text/event-stream")
 	request.Header.Set("Authorization", "Bearer "+s.ClientKey())
 	request.Header.Set("X-Session-Id", input.SessionID)
 	if input.AccountRef != "" {
+		// Selecting one account in Chat is not the gateway's soft preference.
+		// A failure/cooldown must not send the conversation to a second account.
 		request.Header.Set(inferenceapi.AccountRefHeader, input.AccountRef)
+		pinned, err := inferenceapi.ContextWithPinnedAccount(request)
+		if err != nil {
+			return chatruntime.ErrInvalid("invalid_account_ref")
+		}
+		strict, err := inferencegateway.WithStrictPinnedAccount(pinned)
+		if err != nil {
+			return chatruntime.ErrInvalid("invalid_account_ref")
+		}
+		request = request.WithContext(strict)
 	}
 	response, err := s.Client.Do(request)
 	if err != nil {
-		return err
+		return chatruntime.NewErrorWithMessage("chat_gateway_unavailable", http.StatusServiceUnavailable, "无法连接推理网关，请稍后重试", nil)
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		var doc struct {
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
 		raw, _ := io.ReadAll(io.LimitReader(response.Body, 1024*1024))
-		var doc map[string]any
 		_ = json.Unmarshal(raw, &doc)
-		message := strings.TrimSpace(string(raw))
-		if detail, ok := doc["error"].(map[string]any); ok {
-			message = objectMessage(detail)
-		}
-		if message == "" {
-			message = http.StatusText(response.StatusCode)
-		}
-		return chatruntime.NewErrorWithMessage("chat_gateway_request_failed", response.StatusCode,
-			fmt.Sprintf("AIH 网关请求失败（%d）：%s", response.StatusCode, message), nil)
+		return gatewayFailure(doc.Error.Code, response.StatusCode, "chat_gateway_request_failed")
 	}
 	started := time.Now()
 	var firstToken time.Time
@@ -94,7 +114,20 @@ func (s *GatewayChatTurnStreamer) StreamTurn(ctx context.Context, input chatrunt
 	for {
 		next, ok, err := reader.Next()
 		if err != nil {
-			return err
+			var upstream *upstreamError
+			if errors.As(err, &upstream) {
+				if upstream.Code == "chat_upstream_error" {
+					// Give the in-process handler time to finish [DONE] and accounting.
+					// A relay can keep sending heartbeats instead: cancel its pipe even
+					// when no more bytes arrive, without replacing the first failure.
+					timer := time.AfterFunc(150*time.Millisecond, cancel)
+					_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
+					timer.Stop()
+				}
+				return gatewayFailure(upstream.GatewayCode, http.StatusBadGateway, upstream.Code)
+			}
+			failure := streamFailureDetail(err)
+			return chatruntime.NewErrorWithMessage(failure.Code, http.StatusBadGateway, failure.Message, nil)
 		}
 		if !ok {
 			break
@@ -112,7 +145,7 @@ func (s *GatewayChatTurnStreamer) StreamTurn(ctx context.Context, input chatrunt
 	// Drain through handler completion before closing its context: gateway
 	// accounting may run after writing the final SSE frame.
 	if _, err := io.Copy(io.Discard, response.Body); err != nil {
-		return err
+		return chatruntime.NewErrorWithMessage("chat_upstream_stream_failed", http.StatusBadGateway, "上游流中断", nil)
 	}
 	if items["message"] == nil {
 		return chatruntime.NewErrorWithMessage("chat_upstream_empty_response", 502, "上游未返回回复内容", nil)
@@ -138,6 +171,43 @@ func (s *GatewayChatTurnStreamer) StreamTurn(ctx context.Context, input chatrunt
 		}
 	}
 	return emit(chatruntime.ChatTurnStreamEvent{Type: eventTypeTurnCompleted})
+}
+
+// gatewayFailure accepts only registered failure kinds as diagnostic codes.
+// HTTP errors and post-commit SSE errors must preserve the same safe reason.
+func gatewayFailure(code string, status int, fallback string) error {
+	kind := runtimecore.FailureKind(code)
+	if _, err := runtimecore.PolicyFor(kind); err == nil {
+		message := attemptfailure.SafeMessage(kind)
+		switch kind {
+		case runtimecore.FailureModelOverloaded, runtimecore.FailureRateLimited, runtimecore.FailureUpstreamUnavailable:
+			message += "，请稍后重试"
+		}
+		return chatruntime.NewErrorWithMessage("chat_upstream_"+strings.TrimPrefix(code, "upstream_"), status, message, nil)
+	}
+	// Unknown relay errors may echo input, credentials or a provider URL.
+	// Neither their free text nor arbitrary code strings belong in a chat event.
+	message := fmt.Sprintf("AIH 网关请求失败（%d）", status)
+	switch code {
+	case "account_temporarily_unavailable":
+		message = "当前推理并发或频率已达上限，请稍后重试"
+	case "account_egress_unavailable":
+		message = "账号绑定的网络出口不可用，请检查出口设置"
+	case "no_routable_account":
+		message = "当前模型没有可用账号，请检查账号状态或稍后重试"
+	case "model_not_found":
+		message = "当前模型不可用，请重新选择模型"
+	case "model_not_allowed", "provider_not_allowed":
+		message = "当前密钥无权访问该模型或账号池"
+	case "unsupported_parameter", "unsupported_feature":
+		message = "当前模型不支持本次请求参数"
+	default:
+		if fallback == "chat_upstream_frame_invalid" {
+			message = "上游返回了无法解析的数据帧"
+		}
+		return chatruntime.NewErrorWithMessage(fallback, status, message, nil)
+	}
+	return chatruntime.NewErrorWithMessage("chat_gateway_"+code, status, message, nil)
 }
 
 type gatewayStreamItem struct {

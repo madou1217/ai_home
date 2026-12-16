@@ -3,24 +3,20 @@ package responses
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/madou1217/ai_home/application/effortalign"
 	"io"
 	"net/http"
-	"strings"
-	"unicode/utf8"
+
+	"github.com/madou1217/ai_home/application/effortalign"
+	sharedfailure "github.com/madou1217/ai_home/internal/adapters/upstreamfailure"
 )
 
 // 上游拒绝请求（4xx 参数类错误）时的低敏诊断。
 //
 // 客户端只看到"上游拒绝当前请求参数"，没有这条诊断就无法知道 Go 的编码与上游合同在哪个
-// 字段不一致。只记录状态码、错误 type/code/param 与截断的 message，不记录请求体、凭据或
-// 账号标识。
+// 字段不一致。只记录状态码和明确登记的标识，不提取可能回显请求或凭据的自由文本。
 
 // maxRejectionBodyBytes 限制为诊断缓冲的上游错误体。
 const maxRejectionBodyBytes = 64 * 1024
-
-// maxRejectionMessageRunes 限制写入日志的上游 message 长度。
-const maxRejectionMessageRunes = 300
 
 // UpstreamRejection 是一次上游拒绝请求的低敏事实。
 type UpstreamRejection struct {
@@ -29,7 +25,6 @@ type UpstreamRejection struct {
 	Type       string
 	Code       string
 	Param      string
-	Message    string
 }
 
 // ObserveEffortLadders 注入目标模型的推理强度档位来源。
@@ -67,46 +62,29 @@ func (adapter *Adapter) reportRejection(model string, statusCode int, payload []
 	}
 	var envelope struct {
 		Error struct {
-			Type    string `json:"type"`
-			Code    any    `json:"code"`
-			Param   any    `json:"param"`
-			Message string `json:"message"`
+			Type  string `json:"type"`
+			Code  string `json:"code"`
+			Param string `json:"param"`
 		} `json:"error"`
-		Detail string `json:"detail"`
 	}
 	_ = json.Unmarshal(payload, &envelope)
-	message := envelope.Error.Message
-	if message == "" {
-		message = envelope.Detail
-	}
 	adapter.rejections(UpstreamRejection{
 		Model:      model,
 		StatusCode: statusCode,
-		Type:       envelope.Error.Type,
-		Code:       scalarText(envelope.Error.Code),
-		Param:      scalarText(envelope.Error.Param),
-		Message:    truncateRunes(strings.TrimSpace(message), maxRejectionMessageRunes),
+		Type:       sharedfailure.DiagnosticToken(envelope.Error.Type),
+		Code:       sharedfailure.DiagnosticToken(envelope.Error.Code),
+		Param:      rejectionParam(envelope.Error.Param),
 	})
 }
 
-// scalarText 把 JSON 标量转为文本，非标量返回空串。
-func scalarText(value any) string {
-	switch typed := value.(type) {
-	case string:
-		return typed
-	case float64, bool:
-		encoded, _ := json.Marshal(typed)
-		return string(encoded)
+// 只输出本适配器能发送的固定字段，不保留动态路径、工具名或参数值。
+func rejectionParam(value string) string {
+	switch value {
+	case "model", "instructions", "input", "tools", "tool_choice", "parallel_tool_calls",
+		"reasoning", "reasoning.effort", "reasoning.summary", "store", "stream", "include",
+		"service_tier", "prompt_cache_key", "text", "text.format", "text.format.schema", "client_metadata":
+		return value
 	default:
 		return ""
 	}
-}
-
-// truncateRunes 按字符截断并保证 UTF-8 合法。
-func truncateRunes(value string, limit int) string {
-	if utf8.RuneCountInString(value) <= limit {
-		return value
-	}
-	runes := []rune(value)
-	return string(runes[:limit]) + "…"
 }

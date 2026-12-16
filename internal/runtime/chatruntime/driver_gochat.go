@@ -34,6 +34,7 @@ type ChatTurnStreamEvent struct {
 // ChatTurnStreamRequest 描述提交给 Go 网关内联流式执行器的参数。
 type ChatTurnStreamRequest struct {
 	SessionID       string
+	TurnID          string
 	CommandID       string
 	AccountRef      string
 	Model           string
@@ -73,6 +74,7 @@ type GoChatDriverOptions struct {
 }
 
 type goChatActiveTurn struct {
+	accountRef      string
 	turnID          string
 	runID           string
 	commandID       string
@@ -189,6 +191,10 @@ func (d *GoChatDriver) StartTurn(ctx context.Context, tc DriverTurnContext) (*Pr
 	if reasoningEffort == "" {
 		reasoningEffort = strings.TrimSpace(asString(policy["reasoningEffort"]))
 	}
+	pinnedAccountRef := ""
+	if d.session != nil && !IsGatewayRuntimeScope(d.session.ExecutionAccountRef) {
+		pinnedAccountRef = strings.TrimSpace(d.session.ExecutionAccountRef)
+	}
 	if d.resolveTurnSettings != nil {
 		settings, err := d.resolveTurnSettings(ctx, model, reasoningEffort)
 		if err != nil {
@@ -196,6 +202,9 @@ func (d *GoChatDriver) StartTurn(ctx context.Context, tc DriverTurnContext) (*Pr
 			return nil, err
 		}
 		model, reasoningEffort = settings.Model, settings.ReasoningEffort
+		if pinnedAccountRef != "" && settings.accountRef != "" {
+			pinnedAccountRef = settings.accountRef
+		}
 	}
 	if model == "" {
 		d.mu.Unlock()
@@ -208,6 +217,7 @@ func (d *GoChatDriver) StartTurn(ctx context.Context, tc DriverTurnContext) (*Pr
 		commandID = tc.Command.CommandID
 	}
 	active := &goChatActiveTurn{
+		accountRef:    pinnedAccountRef,
 		turnID:        tc.TurnID,
 		runID:         tc.RunID,
 		commandID:     commandID,
@@ -291,14 +301,11 @@ func (d *GoChatDriver) execute(
 		return
 	}
 
-	pinnedAccountRef := ""
-	if d.session != nil && !IsGatewayRuntimeScope(d.session.ExecutionAccountRef) {
-		pinnedAccountRef = strings.TrimSpace(d.session.ExecutionAccountRef)
-	}
 	req := ChatTurnStreamRequest{
 		SessionID:       d.sessionID(),
+		TurnID:          active.turnID,
 		CommandID:       active.commandID,
-		AccountRef:      pinnedAccountRef,
+		AccountRef:      active.accountRef,
 		Model:           model,
 		ReasoningEffort: reasoningEffort,
 		Messages:        messages,

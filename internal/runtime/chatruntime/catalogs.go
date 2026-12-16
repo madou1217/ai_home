@@ -225,6 +225,7 @@ type ComposerCatalog struct {
 
 // ModelEntry 描述网关/工作区目录内单个模型的详细信息。
 type ModelEntry struct {
+	accountRef                string // 目录比对后的实际账号，不能再从旧会话引用反推。
 	Model                     string
 	DisplayName               string
 	IsDefault                 bool
@@ -235,6 +236,7 @@ type ModelEntry struct {
 
 // TurnModelSettings 表示经过目录校验和推理强度对齐后的轮次模型设置。
 type TurnModelSettings struct {
+	accountRef      string
 	Model           string
 	ReasoningEffort string
 	ThreadConfig    map[string]any
@@ -619,6 +621,7 @@ func (r *ModelCatalogResolver) ResolveTurnSettings(ctx context.Context, session 
 		}
 	}
 	return TurnModelSettings{
+		accountRef:      selected.accountRef,
 		Model:           selected.Model,
 		ReasoningEffort: finalEffort,
 		ThreadConfig:    threadCfg,
@@ -752,6 +755,7 @@ func (r *ModelCatalogResolver) buildModelEntry(providerID, accountRef, modelID s
 		defaultEffort = efforts[0]
 	}
 	return ModelEntry{
+		accountRef:                accountRef,
 		Model:                     modelID,
 		DisplayName:               modelID,
 		SupportedReasoningEfforts: efforts,

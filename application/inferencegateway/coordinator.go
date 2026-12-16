@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -795,22 +796,6 @@ func (coordinator *Coordinator) executeRouteRound(
 		if err != nil {
 			return routeExecution{pendingFailure: pendingFailure, sawRawHTTP429: sawRawHTTP429}, err
 		}
-		if coordinator.accountEgress != nil {
-			proxyURL, required, egressErr := coordinator.accountEgress.ResolveAccountProxy(
-				ctx,
-				route.ProviderID(),
-				recruited.Account().Ref().String(),
-			)
-			if egressErr != nil {
-				return routeExecution{pendingFailure: pendingFailure, sawRawHTTP429: sawRawHTTP429}, egressErr
-			}
-			if required && proxyURL == "" {
-				return routeExecution{pendingFailure: pendingFailure, sawRawHTTP429: sawRawHTTP429}, ErrAccountEgressUnavailable
-			}
-			if proxyURL != "" {
-				ctx = WithAccountProxyURL(ctx, proxyURL)
-			}
-		}
 		outcome, err := coordinator.executeAttempt(
 			ctx,
 			invocation,
@@ -1037,6 +1022,20 @@ func (coordinator *Coordinator) executeAttempt(
 	emit EventSink,
 	accountFailures *requestAccountFailureRecorder,
 ) (attemptOutcome, error) {
+	// 每次实际尝试单独解析，包括退避后重新征召的 429 重试。不要把当前
+	// 账号的出口写回候选循环的 ctx，也不能在绑定出口失效时回落到直连。
+	if coordinator.accountEgress != nil {
+		proxyURL, required, err := coordinator.accountEgress.ResolveAccountProxy(
+			ctx, invocation.Route().ProviderID(), invocation.Account().Ref().String(),
+		)
+		if err != nil || required && strings.TrimSpace(proxyURL) == "" {
+			if ctx.Err() != nil {
+				return attemptOutcome{}, ctx.Err()
+			}
+			return attemptOutcome{}, ErrAccountEgressUnavailable
+		}
+		ctx = WithAccountProxyURL(ctx, proxyURL)
+	}
 	stream := newAttemptStream(emit, coordinator.clock)
 	observeAccount(ctx, invocation.Account().Ref(), invocation.Account().ProviderID())
 	outcome, err, ran := coordinator.runPluginAttemptStage(

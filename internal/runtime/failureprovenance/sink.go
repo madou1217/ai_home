@@ -12,6 +12,8 @@ import (
 	"github.com/madou1217/ai_home/application/inferencegateway"
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
 	"github.com/madou1217/ai_home/core/requestid"
+	"github.com/madou1217/ai_home/internal/adapters/attemptfailure"
+	sharedfailure "github.com/madou1217/ai_home/internal/adapters/upstreamfailure"
 	"github.com/madou1217/ai_home/internal/runtime/serverlog"
 )
 
@@ -75,13 +77,17 @@ func (Sink) RecordFailureProvenance(
 		Source:          string(provenance.Source()),
 		SignalID:        provenance.SignalID(),
 		HTTPStatus:      provenance.HTTPStatus(),
-		ErrorType:       provenance.ErrorType(),
-		ErrorCode:       provenance.ErrorCode(),
-		ProviderMessage: truncate(failure.ProviderMessage(), 512),
+		ErrorType:       sharedfailure.DiagnosticToken(provenance.ErrorType()),
+		ErrorCode:       sharedfailure.DiagnosticToken(provenance.ErrorCode()),
 		Semantic:        string(kind),
 		Action:          action,
 		Recorded:        recorded,
 		CooldownUntilMS: cooldownUntilMS,
+	}
+	// 自由文本可能回显用户请求或凭据。只保留是否有文案和本地固定摘要，
+	// 日志及管理端环形缓冲都不能收录 Provider 原文。
+	if failure.ProviderMessage() != "" {
+		event.ProviderMessage = attemptfailure.SafeMessage(kind)
 	}
 	// 环形缓冲只在进程内存里；失败事实同时写按天日志，重启后仍可追查。
 	Record(event)

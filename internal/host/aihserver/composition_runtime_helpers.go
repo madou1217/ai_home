@@ -164,13 +164,12 @@ func newCodexRejectionObserver(logger *log.Logger) func(codexresponses.UpstreamR
 	}
 	return func(rejection codexresponses.UpstreamRejection) {
 		logger.Printf(
-			"Codex upstream rejected request: model=%s status=%d type=%q code=%q param=%q message=%q",
+			"Codex upstream rejected request: model=%s status=%d type=%q code=%q param=%q",
 			rejection.Model,
 			rejection.StatusCode,
 			rejection.Type,
 			rejection.Code,
 			rejection.Param,
-			rejection.Message,
 		)
 	}
 }

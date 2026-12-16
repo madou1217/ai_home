@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/madou1217/ai_home/application/inferencegateway"
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
 	"github.com/madou1217/ai_home/core/inference"
 	"github.com/madou1217/ai_home/internal/adapters/clientprotocol/openaichatcompletions"
@@ -79,7 +80,7 @@ func writeDecodeError(response http.ResponseWriter, err error) {
 }
 
 // writeExecutionError 在请求仍可写时返回稳定的服务不可用错误。
-func writeExecutionError(response http.ResponseWriter, ctx context.Context, err error) {
+func writeExecutionError(response http.ResponseWriter, ctx context.Context, err error, fallbackCode string) {
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return
 	}
@@ -100,6 +101,14 @@ func writeExecutionError(response http.ResponseWriter, ctx context.Context, err 
 		writeAPIError(response, http.StatusNotFound, "invalid_request_error", "model_not_found", "The requested model is not available")
 		return
 	}
+	if errors.Is(err, inferencegateway.ErrNoRoutableAccount) {
+		writeAPIError(response, http.StatusServiceUnavailable, "server_error", "no_routable_account", "No account is currently available for this model")
+		return
+	}
+	if errors.Is(err, inferencegateway.ErrAccountEgressUnavailable) {
+		writeAPIError(response, http.StatusServiceUnavailable, "server_error", "account_egress_unavailable", "The account network route is unavailable")
+		return
+	}
 	if inferenceapi.ApplyAdmissionRetryAfter(response.Header(), err) {
 		writeAPIError(
 			response,
@@ -114,7 +123,7 @@ func writeExecutionError(response http.ResponseWriter, ctx context.Context, err 
 		response,
 		http.StatusServiceUnavailable,
 		"server_error",
-		"inference_unavailable",
+		fallbackCode,
 		"Inference service is unavailable",
 	)
 }

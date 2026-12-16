@@ -1,8 +1,15 @@
 package responses
 
 import (
+	"crypto/tls"
+	"errors"
+	"io"
+	"net"
+	"syscall"
+
 	"github.com/madou1217/ai_home/application/inferencegateway"
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
+	"github.com/madou1217/ai_home/core/failureprovenance"
 	"github.com/madou1217/ai_home/internal/adapters/attemptfailure"
 	sharedfailure "github.com/madou1217/ai_home/internal/adapters/upstreamfailure"
 )
@@ -33,20 +40,48 @@ func newClassifiedFailure(
 func newTransportFailure(
 	err error,
 ) (inferencegateway.AttemptFailure, error) {
-	failure, classifyErr := attemptfailure.NewTransport(err)
+	classification, classifyErr := sharedfailure.ClassifyTransportError(err)
 	if classifyErr != nil {
 		return inferencegateway.AttemptFailure{}, ErrInvalidUpstreamResponse
 	}
-	return failure, nil
+	return newAttemptFailure(classification.WithProvenance(failureprovenance.New(
+		failureprovenance.SourceTransport, transportSignal(err), "codex", "", "", 0,
+	)))
+}
+
+// 不读取 url.Error 的文本：里面可能包含出口地址或请求参数。诊断信号
+// 只区分网络阶段，不改变账号冷却策略，也不据此重放 POST。
+func transportSignal(err error) string {
+	var cert *tls.CertificateVerificationError
+	var dns *net.DNSError
+	var op *net.OpError
+	switch {
+	case errors.Is(err, io.EOF):
+		return "codex.http.eof"
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return "codex.http.unexpected_eof"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "codex.http.connection_refused"
+	case errors.As(err, &cert):
+		return "codex.http.tls_certificate"
+	case errors.As(err, &dns):
+		return "codex.http.dns"
+	case errors.As(err, &op):
+		return "codex.http.network"
+	default:
+		return "codex.http.transport"
+	}
 }
 
 // newIncompleteStreamFailure 分类提前断流并保留 Codex 包错误边界。
 func newIncompleteStreamFailure(
 	err error,
 ) (inferencegateway.AttemptFailure, error) {
-	failure, classifyErr := attemptfailure.NewIncompleteStream(err)
+	classification, classifyErr := sharedfailure.ClassifyIncompleteStream(err)
 	if classifyErr != nil {
 		return inferencegateway.AttemptFailure{}, ErrInvalidUpstreamResponse
 	}
-	return failure, nil
+	return newAttemptFailure(classification.WithProvenance(failureprovenance.New(
+		failureprovenance.SourceTransport, "codex.stream.incomplete", "codex", "", "", 0,
+	)))
 }

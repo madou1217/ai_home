@@ -6,6 +6,7 @@ package upstreamfailure
 // 证据的拼装集中在这里，Provider 分类器不再各写一份。
 
 import (
+	"slices"
 	"time"
 
 	failurecontract "github.com/madou1217/ai_home/contracts/upstream-failure"
@@ -113,4 +114,25 @@ func SignalInputFrom(
 		RetryAfter: millis,
 		Conditions: conditions,
 	}
+}
+
+// DiagnosticToken 只允许输出内置契约或协议明确登记的错误标识。上游可在
+// type/code 中回显任意短字符串，仅校验格式不足以保证日志和诊断 API 安全。
+// 只用于输出，不能影响自定义规则的输入和判定。
+func DiagnosticToken(value string) string {
+	token, ok := NormalizeErrorToken(value)
+	if !ok {
+		return ""
+	}
+	switch token {
+	case "invalid_request_error", "invalid_json_schema", "invalid_function_parameters",
+		"unsupported_parameter", "invalid_value", "server_error", "authentication_error":
+		return token
+	}
+	for _, signal := range failurecontract.Default().Signals {
+		if token == signal.ErrorType || token == signal.ErrorCode || slices.Contains(signal.ErrorTypeOrCode, token) {
+			return token
+		}
+	}
+	return ""
 }

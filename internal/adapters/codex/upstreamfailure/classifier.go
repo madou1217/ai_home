@@ -6,6 +6,7 @@ import (
 
 	failurecontract "github.com/madou1217/ai_home/contracts/upstream-failure"
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
+	"github.com/madou1217/ai_home/core/failureprovenance"
 	sharedfailure "github.com/madou1217/ai_home/internal/adapters/upstreamfailure"
 )
 
@@ -63,25 +64,25 @@ func Classify(input Input) (sharedfailure.Classification, error) {
 			retryAfter = 0
 		}
 	}
-	if kind == runtimecore.FailureQuotaExhausted {
-		return sharedfailure.NewBlockingClassification(
-			kind,
-			codexQuotaScope(response),
-		)
+	var classification sharedfailure.Classification
+	switch kind {
+	case runtimecore.FailureQuotaExhausted:
+		classification, err = sharedfailure.NewBlockingClassification(kind, codexQuotaScope(response))
+	case runtimecore.FailurePermissionDenied:
+		classification, err = sharedfailure.NewBlockingClassification(kind, runtimecore.BlockScopeAccountModel)
+	case runtimecore.FailureRegionUnsupported:
+		classification, err = sharedfailure.NewBlockingClassification(kind, runtimecore.BlockScopeAccount)
+	default:
+		classification, err = sharedfailure.NewClassification(kind, retryAfter)
 	}
-	if kind == runtimecore.FailurePermissionDenied {
-		return sharedfailure.NewBlockingClassification(
-			kind,
-			runtimecore.BlockScopeAccountModel,
-		)
+	if err != nil {
+		return classification, err
 	}
-	if kind == runtimecore.FailureRegionUnsupported {
-		return sharedfailure.NewBlockingClassification(
-			kind,
-			runtimecore.BlockScopeAccount,
-		)
-	}
-	return sharedfailure.NewClassification(kind, retryAfter)
+	// 没有命中契约也要区分有结构的响应与连接失败。仅使用已经规范化的标识。
+	return classification.WithProvenance(failureprovenance.New(
+		failureprovenance.SourceObserverStructural, "codex.response.fallback", "codex",
+		response.ErrorType(), response.ErrorCode(), response.StatusCode(),
+	)), nil
 }
 
 // defaultRetryAfter mirrors Node's status-specific cooldowns. The domain policy

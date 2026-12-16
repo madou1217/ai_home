@@ -35,8 +35,9 @@ type chunk struct {
 // 这类失败藏在 2xx 里，只看状态码会把它当成成功流；必须解析出来，否则前端会收到一条
 // 永远不结束的空回复。
 type upstreamError struct {
-	Code    string
-	Message string
+	Code        string
+	Message     string
+	GatewayCode string
 }
 
 func (err *upstreamError) Error() string { return err.Message }
@@ -173,9 +174,11 @@ func parseChatPayload(payload []byte) (chunk, error) {
 		}
 	}
 	if object, ok := document["error"].(map[string]any); ok {
+		code, _ := object["code"].(string)
 		return chunk{}, &upstreamError{
-			Code:    "chat_upstream_error",
-			Message: objectMessage(object),
+			Code:        "chat_upstream_error",
+			Message:     objectMessage(object),
+			GatewayCode: code,
 		}
 	}
 	choices, _ := document["choices"].([]any)

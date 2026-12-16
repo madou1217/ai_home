@@ -211,14 +211,14 @@ type AttemptFailureInput struct {
 	BlockDirective runtimecore.BlockDirective
 	// Provenance 记录这次分类命中的规则层与信号；零值表示未提供。
 	Provenance failureprovenance.Provenance
-	// ProviderMessage 是上游可读错误文案，仅供日志汇点截断后输出。
+	// ProviderMessage 仅供内部诊断；不能直接写日志或交给客户端。
 	ProviderMessage string
 	// DeferAccountFailureUntilRequestOutcome 表示当前失败可能属于请求或共享资源，
 	// Coordinator 必须等待同一请求的其他账号证据后再决定是否写账号运行态。
 	DeferAccountFailureUntilRequestOutcome bool
 }
 
-// NewAttemptFailure 创建不包含 Provider 原文或请求内容的失败结果。
+// NewAttemptFailure 将客户端安全失败与仅供诊断的 Provider 文案分开保存。
 func NewAttemptFailure(
 	input AttemptFailureInput,
 ) (AttemptFailure, error) {
@@ -275,7 +275,7 @@ func (failure AttemptFailure) ObservedHTTPStatus() (int, bool) {
 	return failure.observedHTTPStatus, failure.observedHTTPStatus != 0
 }
 
-// ProviderMessage 返回上游可读错误文案；只供日志汇点截断后输出。
+// ProviderMessage 返回上游诊断文案；可能含请求回显，禁止原样输出。
 func (failure AttemptFailure) ProviderMessage() string {
 	return failure.providerMessage
 }
@@ -326,6 +326,7 @@ func (failure AttemptFailure) IsValid() bool {
 			ExplicitRetryAfterRaw:                  failure.explicitRetryAfterRaw,
 			BlockDirective:                         failure.blockDirective,
 			Provenance:                             failure.provenance,
+			ProviderMessage:                        failure.providerMessage,
 			DeferAccountFailureUntilRequestOutcome: failure.deferAccountFailureUntilRequestOutcome,
 		},
 	)
@@ -345,6 +346,8 @@ func (failure AttemptFailure) forStaticSecret() AttemptFailure {
 		ResponseMetadata:   failure.responseMetadata,
 		RuntimeKind:        runtimecore.FailureStaticCredentialRejected,
 		ObservedHTTPStatus: failure.observedHTTPStatus,
+		Provenance:         failure.provenance,
+		ProviderMessage:    failure.providerMessage,
 	})
 	if err != nil {
 		return failure

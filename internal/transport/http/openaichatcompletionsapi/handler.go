@@ -240,7 +240,7 @@ func (handler *Handler) executeNonStream(
 			"Invalid upstream response",
 		)
 	case executionErr != nil:
-		writeExecutionError(response, request.Context(), executionErr)
+		writeExecutionError(response, request.Context(), executionErr, "inference_unavailable")
 	case failed:
 		writeCanonicalFailure(response, failure)
 	default:
@@ -324,13 +324,13 @@ func (handler *Handler) executeStream(
 			message: "Invalid upstream response",
 		})
 	case executionErr != nil:
-		// A deterministic protocol rejection must not be advertised as
-		// transient service failure, which makes clients retry the same body.
+		// Before the first SSE frame use the same status, scope and Retry-After
+		// mapping as a non-streaming request, including admission rejections.
+		if !execution.stream.Committed() {
+			writeExecutionError(response, request.Context(), executionErr, "upstream_unavailable")
+			return
+		}
 		if inferenceapi.IsRequestNotRepresentable(executionErr) {
-			if !execution.stream.Committed() {
-				writeExecutionError(response, request.Context(), executionErr)
-				return
-			}
 			execution.Finish(streamFailure{status: http.StatusBadRequest, code: "unsupported_parameter", message: "Request contains a parameter the upstream protocol does not support", nonRetryable: true})
 			return
 		}

@@ -687,6 +687,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	var requirementsRuntimeService *requirementsRuntime
 	var clipboardRuntimeService *clipboardRuntime
 	var chatPrewarmCloser io.Closer
+	var settingsReaderCloser io.Closer
 	var watchWSCloser io.Closer
 	defer func() {
 		if resultErr != nil && watchWSCloser != nil {
@@ -733,6 +734,9 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		}
 		if resultErr != nil && chatRuntimeService != nil {
 			_ = chatRuntimeService.Close()
+		}
+		if resultErr != nil && settingsReaderCloser != nil {
+			_ = settingsReaderCloser.Close()
 		}
 	}()
 	registrar, err := accountapp.NewRegistrar(
@@ -1593,11 +1597,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	if path, pathErr := appstate.DatabasePath(aiHomeDir); pathErr == nil {
 		if reader, openErr := appstate.OpenLiveReader(startupContext, path); openErr == nil {
 			webuiDeps.SettingsReader = reader
-			defer func() {
-				if resultErr != nil {
-					_ = reader.Close()
-				}
-			}()
+			settingsReaderCloser = reader
 		}
 	}
 	startupRuntime, err := newWebUIStartupRuntime(webuiStartupRuntimeInputs{
@@ -1977,9 +1977,6 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 			terminalService,
 			webUITerminalHandler,
 		}
-		if webuiDeps.SettingsReader != nil {
-			closers = append(closers, webuiDeps.SettingsReader)
-		}
 		// Stop deferred turn submissions before closing SSH and the chat runtime.
 		if commands, ok := webUIChatHandler.(io.Closer); ok {
 			closers = append([]io.Closer{commands}, closers...)
@@ -2035,6 +2032,10 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		}
 		if chatRuntimeService != nil {
 			closers = append(closers, chatRuntimeService)
+		}
+		// Catalog prewarm and turns can still read account links during shutdown.
+		if settingsReaderCloser != nil {
+			closers = append(closers, settingsReaderCloser)
 		}
 		return closers
 	}(), nil

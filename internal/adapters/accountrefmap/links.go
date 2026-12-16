@@ -39,22 +39,21 @@ func NewResolver(enabled bool, table Table) Resolver {
 //
 // 数据库或键不存在返回空表（调用方按恒等回落）；只有读库失败才返回错误。
 func Load(ctx context.Context, aiHomeDir string) (Table, error) {
-	empty := Table{}
 	databasePath, err := appstate.DatabasePath(aiHomeDir)
 	if err != nil {
 		return Table{}, err
 	}
-	raw, found, err := appstate.ReadKV(ctx, databasePath, SyncStateKey)
-	if err != nil {
+	return decodeTable(appstate.ReadKV(ctx, databasePath, SyncStateKey))
+}
+
+func decodeTable(raw string, found bool, err error) (Table, error) {
+	if err != nil || !found {
 		return Table{}, err
-	}
-	if !found {
-		return empty, nil
 	}
 	table, err := Parse(raw)
 	if err != nil {
 		// Node 的 readJsonValue 在解析失败时返回 null，随后整表退化为恒等。
-		return empty, nil
+		return Table{}, nil
 	}
 	return table, nil
 }

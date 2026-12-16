@@ -2,6 +2,7 @@ package aihserver
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"github.com/madou1217/ai_home/application/modelmetadata"
 	"net/http"
@@ -24,6 +25,8 @@ import (
 
 // WebUIChatRuntimeBuildOptions 配置宿主层 Canonical Chat Runtime 服务的装配参数。
 type WebUIChatRuntimeBuildOptions struct {
+	// SettingsReader belongs to the host's AIHomeDir, never the optional chat DBPath.
+	SettingsReader       *sql.DB
 	WorkspaceSSH         *webuiremoteworkspace.Transports
 	AIHomeDir            string
 	HostHomeDir          string
@@ -83,7 +86,7 @@ func BuildWebUIChatRuntimeService(
 	// 只会把已下线模型重新补回目录。端口保持空值即「无补充」，行为上是关闭。
 	var accountRefs chatruntime.AccountRefTableSource
 	if aiHomeDir != "" {
-		accountRefs = accountrefmap.Dir{AIHomeDir: aiHomeDir}
+		accountRefs = accountrefmap.Dir{AIHomeDir: aiHomeDir}.WithReader(opts.SettingsReader)
 	}
 	legacyNative := chatruntime.NewLegacyNativeAdoptionManager(ctx, chatruntime.LegacyNativeAdoptionOptions{
 		AIHomeDir:   strings.TrimSpace(opts.AIHomeDir),
@@ -170,6 +173,7 @@ func AttachWebUIChatRuntime(
 		})
 	}
 	svc, err := BuildWebUIChatRuntimeService(ctx, WebUIChatRuntimeBuildOptions{
+		SettingsReader:       dependencies.SettingsReader,
 		WorkspaceSSH:         dependencies.WorkspaceSSH,
 		AIHomeDir:            dependencies.AIHomeDir,
 		HostHomeDir:          dependencies.HostHomeDir,

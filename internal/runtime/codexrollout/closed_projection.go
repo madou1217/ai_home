@@ -24,6 +24,8 @@ type ClosedProjection struct {
 	Commands                            map[string]projectionCommand
 	CommandOrder                        []string
 	PreviousItems                       map[string]string
+	previousFailures                    map[string]priorFailure
+	Compactions                         map[string]CompactionReceipt
 	Calls                               int
 }
 
@@ -64,7 +66,7 @@ func (c projectionCalls) response(p map[string]any, cwd string) (map[string]any,
 			c.commands[id] = cmd
 		case "write_stdin":
 			proc, ok := args["session_id"].(json.Number)
-			if !ok || !c.processes[proc.String()] || args["chars"] != "" {
+			if !ok || proc.String() == "" || args["chars"] != "" {
 				return nil, false
 			}
 		default:
@@ -76,11 +78,6 @@ func (c projectionCalls) response(p map[string]any, cwd string) (map[string]any,
 		return nil, false
 	}
 	return nil, true
-}
-
-func (c projectionCalls) accepts(p map[string]any, cwd string) bool {
-	_, ok := c.response(p, cwd)
-	return ok
 }
 
 func (p *ClosedProjection) commandExit(id string, item map[string]any) bool {
@@ -148,12 +145,15 @@ func (t HistoricalTurn) ReadClosedProjection(ctx context.Context, file *os.File,
 
 func (t HistoricalTurn) closedProjection(ctx context.Context, scan *bufio.Scanner, model, effort, tier, approval string) *ClosedProjection {
 	proof := &ClosedProjection{Thread: t.ThreadID, Turn: t.TurnID, Cwd: t.Cwd, Items: map[string]string{}, Commands: map[string]projectionCommand{}}
-	calls := projectionCalls{map[string]bool{}, map[string]string{}, map[string]bool{}}
+	calls := newExecutionCalls()
+	proof.Compactions = map[string]CompactionReceipt{}
+	var compactedAt int64
 	digest := sha256.New()
 	var header bool
 	var contexts stageContexts
 	var prior string
 	var priorItems map[string]string
+	var failures map[string]priorFailure
 	previous := t.NotBefore
 	for scan.Scan() {
 		if ctx.Err() != nil || scan.Err() != nil || proof.CompletedAt != 0 {
@@ -178,6 +178,7 @@ func (t HistoricalTurn) closedProjection(ctx context.Context, scan *bufio.Scanne
 				case "task_started":
 					prior, _ = p["turn_id"].(string)
 					priorItems = map[string]string{}
+					failures = map[string]priorFailure{}
 				case "item_completed":
 					if priorItems == nil || p["turn_id"] != prior || p["thread_id"] != t.ThreadID || len(priorItems) >= maxTrackedTurns {
 						return nil
@@ -188,11 +189,18 @@ func (t HistoricalTurn) closedProjection(ctx context.Context, scan *bufio.Scanne
 						return nil
 					}
 					priorItems[id], _ = item["type"].(string)
+					if priorItems[id] == "CommandExecution" && item["status"] == "failed" {
+						failures[id] = failedCommand(item, t.Cwd)
+					}
 				case "task_complete", "turn_aborted":
 					if prior == "" || p["turn_id"] != prior {
 						return nil
 					}
 					proof.Previous, proof.PreviousItems = prior, priorItems
+					proof.previousFailures = failures
+					if p["type"] != "task_complete" || p["root_turn_id"] != prior {
+						proof.previousFailures = nil
+					}
 					prior, priorItems = "", nil
 				}
 			}
@@ -221,9 +229,10 @@ func (t HistoricalTurn) closedProjection(ctx context.Context, scan *bufio.Scanne
 				return nil
 			}
 		case kind == "compacted":
-			if !contexts.compact(p) {
+			if compactedAt != 0 || !contexts.compact(p) {
 				return nil
 			}
+			compactedAt = previous
 		case kind == "event_msg" && p["type"] == "thread_settings_applied":
 			s, _ := p["thread_settings"].(map[string]any)
 			if !contexts.settings(t, p) || s["service_tier"] != tier {
@@ -232,6 +241,13 @@ func (t HistoricalTurn) closedProjection(ctx context.Context, scan *bufio.Scanne
 		case kind == "event_msg" && p["type"] == "item_completed":
 			if !contexts.ready() || p["turn_id"] != t.TurnID || p["thread_id"] != t.ThreadID || !calls.item(p, proof) {
 				return nil
+			}
+			item, _ := p["item"].(map[string]any)
+			if item["type"] == "ContextCompaction" {
+				if !proof.recordCompaction(p, item, compactedAt, previous) {
+					return nil
+				}
+				compactedAt = 0
 			}
 		case kind == "event_msg" && p["type"] == "task_complete":
 			if !contexts.ready() || p["turn_id"] != t.TurnID || p["root_turn_id"] != t.TurnID {
@@ -245,7 +261,7 @@ func (t HistoricalTurn) closedProjection(ctx context.Context, scan *bufio.Scanne
 			return nil
 		}
 	}
-	if !contexts.proof.HasSettings || proof.CompletedAt == 0 || len(proof.Commands) == 0 || len(proof.Commands) != len(calls.commands) {
+	if compactedAt != 0 || !calls.closed(proof) || !contexts.proof.HasSettings || proof.CompletedAt == 0 || len(proof.Commands) == 0 || len(proof.Commands) != len(calls.commands) {
 		return nil
 	}
 	for _, pending := range calls.pending {

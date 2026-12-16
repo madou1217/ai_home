@@ -19,7 +19,11 @@ func commandDigest(shell, flag, script string) [sha256.Size]byte {
 
 func (p *ClosedProjection) MatchesCommand(id, process, display string) bool {
 	command, ok := p.Commands[id]
-	if !ok || process == "" || process != command.process || strings.ContainsRune(display, 0) {
+	return ok && command.matches(process, display)
+}
+
+func (command projectionCommand) matches(process, display string) bool {
+	if process == "" || process != command.process || strings.ContainsRune(display, 0) {
 		return false
 	}
 	shell, rest, ok := strings.Cut(display, " ")

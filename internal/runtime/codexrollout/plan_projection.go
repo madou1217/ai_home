@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -50,8 +49,6 @@ type planLedger struct {
 	discovery               map[string]bool
 	user, report, delivered bool
 }
-
-var planOutput = regexp.MustCompile(`^Chunk ID: [0-9a-f]+\nWall time: [0-9.]+ seconds\nProcess (?:exited with code ([0-9]{1,3})|running with session ID ([1-9][0-9]*))\n`)
 
 func (l *planLedger) response(p map[string]any, cwd string, at int64) bool {
 	id, _ := p["call_id"].(string)
@@ -98,7 +95,7 @@ func (l *planLedger) response(p map[string]any, cwd string, at int64) bool {
 		c := &planCall{start: at}
 		if p["name"] == "write_stdin" {
 			proc, ok := args["session_id"].(json.Number)
-			if !ok {
+			if !ok || !l.processes[proc.String()] {
 				return false
 			}
 			c.poll = proc.String()
@@ -128,7 +125,7 @@ func (l *planLedger) response(p map[string]any, cwd string, at int64) bool {
 	}
 	c := l.functions[id]
 	out, _ := p["output"].(string)
-	m := planOutput.FindStringSubmatch(out)
+	m := processOutputHeader.FindStringSubmatch(out)
 	if c == nil || m == nil {
 		return false
 	}

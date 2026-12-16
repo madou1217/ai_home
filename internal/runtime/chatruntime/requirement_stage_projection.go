@@ -59,6 +59,8 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 	}
 	evidence := &stageShellEvidence{projection: p, commands: map[string]stageToolRecord{}}
 	records := map[string]stageToolRecord{}
+	failures := map[string]map[string]any{}
+	notices := projectionNotices{started: map[string]map[string]any{}, closed: map[string]bool{}}
 	queued, started, anchored := false, false, false
 	var plan *planPrefix
 	if p.Plan != nil {
@@ -87,12 +89,19 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 				return nil, stageControlMismatch()
 			}
 			if !anchored && started && held.ParentTurn != "" && ev.TurnID == held.ParentTurn && ev.RunID == "" && ev.Type == "timeline.item.completed" && ev.Source.RuntimeID == s.ExecutionAccountRef {
-				item, _ := ev.Payload["item"].(map[string]any)
-				if ev.ItemID == "" || !projectionKind(p.PreviousItems[ev.ItemID], item["kind"]) || p.Items[ev.ItemID] != "" || item["id"] != ev.ItemID || item["turnId"] != ev.TurnID || item["status"] != "completed" ||
-					ev.EventID != codexHistoryEventID(target.thread, p.Previous, ev.ItemID) {
+				if !previousProjectionItem(ev, p, failures) {
 					return nil, stageControlMismatch()
 				}
 				continue
+			}
+			if notices.settled {
+				if seq == held.Seq-1 {
+					if ev.Type != "session.policy.changed" || ev.RunID != "" || ev.TurnID != "" || !CanonicalJSONEquals(ev.Payload["policy"], s.Policy) {
+						return nil, stageControlMismatch()
+					}
+				} else if seq != held.Seq || ev.Type != "turn.failed" {
+					return nil, stageControlMismatch()
+				}
 			}
 			if ev.Source != sessionEventSource(s) {
 				return nil, stageControlMismatch()
@@ -141,7 +150,10 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 					return nil, stageControlMismatch()
 				}
 			case "timeline.item.started", "timeline.item.completed":
-				if !anchored || plan == nil && !evidence.recordProjection(ev, records) || plan != nil && !plan.item(ev, p, records) {
+				if !anchored || plan == nil && !evidence.recordProjection(ev, records, &notices) || plan != nil && !plan.item(ev, p, records) {
+					return nil, stageControlMismatch()
+				}
+				if notices.settled && (seq != held.Seq-2 || ev.At > held.At) {
 					return nil, stageControlMismatch()
 				}
 				if ev.Type == "timeline.item.completed" && records[ev.ItemID].kind == "shell" && records[ev.ItemID].status == "completed" {
@@ -162,6 +174,12 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 				return nil, stageControlMismatch()
 			}
 		}
+	}
+	if len(notices.started) != 0 {
+		return nil, stageControlMismatch()
+	}
+	if err := r.checkParentFailures(ctx, s, cmd.AcceptedSeq, held, failures); err != nil {
+		return nil, err
 	}
 	if plan != nil {
 		if !plan.initialPolicy || !plan.bound || plan.settling != plan.finalPolicy {
@@ -212,7 +230,7 @@ func projectionKind(native string, kind any) bool {
 	return false
 }
 
-func (e *stageShellEvidence) recordProjection(ev EventEnvelope, records map[string]stageToolRecord) bool {
+func (e *stageShellEvidence) recordProjection(ev EventEnvelope, records map[string]stageToolRecord, notices *projectionNotices) bool {
 	item, _ := ev.Payload["item"].(map[string]any)
 	detail, _ := item["detail"].(map[string]any)
 	id := ev.ItemID
@@ -232,7 +250,7 @@ func (e *stageShellEvidence) recordProjection(ev EventEnvelope, records map[stri
 			return false
 		}
 	case "notice":
-		return native == "ContextCompaction" && detail["code"] == "contextCompaction" && (item["status"] == "running" || item["status"] == "completed")
+		return notices.record(ev, e.projection, item, detail)
 	case "shell":
 		exit, ok := asSafeInt64(detail["exitCode"])
 		shell := stageShellFields(detail)
@@ -266,6 +284,14 @@ func (e *stageShellEvidence) verifyCompletedTurn(turn map[string]any, items []an
 			return stageControlMismatch()
 		}
 		seen[id] = true
+		if p.Items[id] == "ContextCompaction" {
+			start, _ := asSafeInt64(item["startedAtMs"])
+			end, _ := asSafeInt64(item["completedAtMs"])
+			receipt, ok := p.Compactions[id]
+			if !ok || receipt.Start != start || receipt.End != end || item["status"] != nil {
+				return stageControlMismatch()
+			}
+		}
 		if p.Items[id] != "CommandExecution" {
 			if p.Plan != nil && !planRPCItem(p.Plan, item, p.Items[id]) {
 				return stageControlMismatch()

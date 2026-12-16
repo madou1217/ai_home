@@ -8,6 +8,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -25,6 +26,7 @@ type Client struct {
 	connection net.Conn
 	client     *ssh.Client
 	closers    []io.Closer
+	ahead      atomic.Pointer[sessionAhead]
 }
 
 // Dial 建立 SSH 连接：TCP 拨号、握手、认证都受 ctx 与 timeout 约束。
@@ -222,7 +224,10 @@ func (client *Client) stream(ctx context.Context, command string, stdin io.Reade
 	if strings.TrimSpace(command) == "" {
 		return -1, newError(CodeInvalidConfig, "远端命令不能为空", nil)
 	}
-	session, err := client.client.NewSession()
+	if err := ctx.Err(); err != nil {
+		return -1, err
+	}
+	session, err := client.openSession(ctx)
 	if err != nil {
 		return -1, newError(CodeDialFailed, "无法打开 SSH 会话", err)
 	}
@@ -242,6 +247,9 @@ func (client *Client) stream(ctx context.Context, command string, stdin io.Reade
 		return -1, err
 	}
 	if err := session.Start(command); err != nil {
+		if ahead := client.ahead.Load(); ahead != nil {
+			ahead.expire(nil)
+		}
 		return -1, newError(CodeDialFailed, "无法启动远端命令", err)
 	}
 

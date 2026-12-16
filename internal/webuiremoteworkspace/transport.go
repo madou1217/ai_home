@@ -94,7 +94,13 @@ func (p *Transports) dial(ctx context.Context, c Connection, home string, bindin
 			if e == nil {
 				r := runner
 				stop := context.AfterFunc(dialCtx, func() { _ = r.Close() })
+				started := time.Now()
 				l.dialect, e = detectDialect(dialCtx, runner)
+				// Only opt in on verified, high-latency POSIX workspace links.
+				// Never open a shell or retain a command, permission or file.
+				if client, ok := runner.(*sshremote.Client); ok && e == nil && l.dialect == DialectPOSIX && time.Since(started) >= 100*time.Millisecond {
+					client.EnableSessionAhead()
+				}
 				if !stop() {
 					e = dialCtx.Err()
 					runner = nil

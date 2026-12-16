@@ -107,18 +107,26 @@ func (ops *Operations) serve(w http.ResponseWriter, r *http.Request, restore boo
 		var wait time.Duration
 		if deferred {
 			wait = 60 * time.Millisecond
+		} else if !restore {
+			// A fast SSH reply often arrives just after the first receipt GET
+			// (60 ms + 150 ms). Wake on completion instead of another backoff.
+			wait = 120 * time.Millisecond
 		}
 		result, pending, err = jobs.Wait(r.Context(), job, wait)
+		if id != "" && r.Context().Err() != nil {
+			return // do not consume a read receipt on a canceled poll
+		}
 		if pending {
 			reply(w, http.StatusAccepted, map[string]any{"pending": true, "kind": "workspace", "operationId": job.ID(), "retryAfterMs": 150})
 			return
 		}
-		// Do not retain file contents after delivery. A mutation's published
-		// receipt remains queryable until expiry even if the final GET is lost.
-		if !restore || deferred {
+		// Inline results have no published receipt. A successful read with
+		// a published ID is released below, only after the HTTP write.
+		if deferred || (!restore && err != nil) {
 			jobs.Forget(job)
 		}
 	}
+	var delivered bool
 	switch {
 	case errors.Is(err, asyncop.ErrExpired):
 		problem(w, 410, "operation_expired", "工作区回执已失效，请刷新状态核实")
@@ -134,13 +142,18 @@ func (ops *Operations) serve(w http.ResponseWriter, r *http.Request, restore boo
 		if id != "" {
 			w.Header().Set("X-Aih-Operation-Id", id)
 		}
-		_, _ = w.Write(result.Media)
+		n, writeErr := w.Write(result.Media)
+		delivered = writeErr == nil && n == len(result.Media)
 	default:
 		body := maps.Clone(result.Data)
 		if id != "" {
 			body["operationId"] = id
 		}
-		reply(w, http.StatusOK, body)
+		delivered = reply(w, http.StatusOK, body) == nil
+	}
+	// A published restore remains queryable until expiry even on success.
+	if delivered && id != "" && !restore && r.Context().Err() == nil {
+		jobs.Forget(job)
 	}
 }
 
@@ -148,8 +161,8 @@ func problem(w http.ResponseWriter, status int, code, message string) {
 	reply(w, status, map[string]any{"ok": false, "error": code, "message": message})
 }
 
-func reply(w http.ResponseWriter, status int, body map[string]any) {
+func reply(w http.ResponseWriter, status int, body map[string]any) error {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
+	return json.NewEncoder(w).Encode(body)
 }

@@ -41,7 +41,9 @@ type turnObserver struct {
 	rules            configured.Rules
 	responseAccounts *responseAccounts
 	active           bool
-	generate         bool
+	// A terminal frame is not reusable until its lease and client write finish.
+	delivering bool
+	generate   bool
 	// ended 标记刚刚观察到的一帧结束了本轮（response.completed 时连接仍可复用，
 	// 需要据此在下一轮之前归还并发名额）。由 TakeTurnEnded 消费一次。
 	ended bool
@@ -91,14 +93,11 @@ func (observer *turnObserver) begin(payload []byte, opening context.Context) err
 	}
 	observer.mu.Lock()
 	defer observer.mu.Unlock()
-	if request.Model != observer.model {
-		if observer.active {
-			return ErrConcurrentTurn
-		}
-		return ErrModelChanged
-	}
-	if observer.active {
+	if observer.active || observer.delivering {
 		return ErrConcurrentTurn
+	}
+	if request.Model != observer.model {
+		return ErrModelChanged
 	}
 	observer.active = true
 	observer.generate = request.Generate == nil || *request.Generate
@@ -114,7 +113,13 @@ func (observer *turnObserver) begin(payload []byte, opening context.Context) err
 	return nil
 }
 
-// MarkReplayUnavailable 标记当前轮次不可重放（控制帧、pipelined 请求等）。
+func (observer *turnObserver) markDelivered() {
+	observer.mu.Lock()
+	defer observer.mu.Unlock()
+	observer.delivering = false
+}
+
+// MarkReplayUnavailable 标记当前轮次不可重放（控制帧等）。
 // 效果与已交出输出一致：后续失败不能再换号重放，避免重复执行工具。
 func (observer *turnObserver) MarkReplayUnavailable() {
 	if observer == nil {
@@ -152,7 +157,11 @@ func (observer *turnObserver) TakeRetryableFailover() bool {
 // 当前 WebSocket 连接。Codex 官方实现把 response.failed、response.incomplete
 // 和 error 都视为当前响应流的终态；只有 response.completed 可以复用连接。
 func (observer *turnObserver) ObserveUpstream(payload []byte) (bool, error) {
-	return observer.observeUpstream(payload, nil)
+	terminal, err := observer.observeUpstream(payload, nil)
+	if err == nil && !terminal {
+		observer.markDelivered()
+	}
+	return terminal, err
 }
 
 // A completed response may be billable even if its final client write fails.
@@ -218,6 +227,9 @@ func (observer *turnObserver) observeUpstream(payload []byte, completed *context
 			return true, nil
 		}
 		defer gatewaytraffic.From(turn).Finish(0, "websocket", "upstream_error")
+		if usage, ok := decodeCompletedUsage(payload); ok {
+			observer.attempts.RecordUsage(turn, observer.route, observer.observation, usage)
+		}
 		classification, observed, err := configured.ClassifySSEWithRules(
 			observer.rules,
 			string(observer.route.AccountRef()),
@@ -276,7 +288,12 @@ func (observer *turnObserver) observeUpstream(payload []byte, completed *context
 		)
 		return true, nil
 	case "response.incomplete":
-		_, turn, err := observer.finishTurn()
+		generate, turn, err := observer.finishTurn()
+		if generate {
+			if usage, ok := decodeCompletedUsage(payload); ok {
+				observer.attempts.RecordUsage(turn, observer.route, observer.observation, usage)
+			}
+		}
 		gatewaytraffic.From(turn).Finish(0, "websocket", "response_incomplete")
 		return true, err
 	default:
@@ -394,6 +411,7 @@ func (observer *turnObserver) finishTurn() (bool, context.Context, error) {
 	observer.active = false
 	observer.generate = false
 	observer.ended = true
+	observer.delivering = true
 	turn := observer.turnContext
 	observer.turnContext = nil
 	return generate, turn, nil

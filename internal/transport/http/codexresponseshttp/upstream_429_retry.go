@@ -341,14 +341,18 @@ func (handler *Handler) runCodex429RetryLoop(
 				writeResponseHeaders(response, upstream, selection.AccountRef, metadata.Stream)
 				flushResponse(response)
 			}
-			handler.deliver(response, request.WithContext(ctx), upstream, route, selection, metadata.Stream, probed.committed, attemptStarted, trail)
+			delivered := handler.deliver(response, request.WithContext(ctx), upstream, route, selection, metadata.Stream, probed.committed, attemptStarted, trail)
 			_ = upstream.Body.Close()
+			result := "exhausted"
+			if delivered {
+				result = "recovered"
+			}
 			handler.Upstream429Retries.ReportOutcome(
 				reqState,
 				"codex_responses_http",
 				"codex",
 				selection.AccountRef.String(),
-				"recovered",
+				result,
 				upstreamretry.AbortNone,
 			)
 			return true

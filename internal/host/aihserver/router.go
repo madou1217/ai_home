@@ -394,11 +394,11 @@ func newRouter(handlers serverHandlers) http.Handler {
 		handlers.metrics.mux = mux
 	}
 	base := http.Handler(mux)
-	if handlers.clientIdentity != nil {
-		base = handlers.clientIdentity(base)
-	}
 	if handlers.metrics != nil {
 		base = handlers.metrics.gateway.middleware(base)
+	}
+	if handlers.clientIdentity != nil {
+		base = handlers.clientIdentity(base)
 	}
 	return withRequestID(withRemoteWebUIProxy(handlers.remoteWebUI, withSessionModelAliasPath(base)))
 }

@@ -169,6 +169,25 @@ type usageScanner struct {
 	accumulator usageAccumulator
 }
 
+func (scanner *usageScanner) observeAggregate(payload []byte) {
+	// Skip choices (potentially megabytes of generated content) without decoding them.
+	var envelope struct {
+		Usage json.RawMessage `json:"usage"`
+		Error json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(payload, &envelope) != nil {
+		return
+	}
+	scanner.mu.Lock()
+	defer scanner.mu.Unlock()
+	if len(envelope.Error) > 0 && !bytes.Equal(envelope.Error, []byte("null")) {
+		scanner.accumulator.failed = true
+	}
+	if len(envelope.Usage) > 0 && len(envelope.Usage) <= usageScanLimit {
+		scanner.accumulator.observe(append(append([]byte(`{"usage":`), envelope.Usage...), '}'))
+	}
+}
+
 // Write 由 io.TeeReader 调用；只做缓冲与按行解析，不阻塞转发。
 func (scanner *usageScanner) Write(payload []byte) (int, error) {
 	scanner.mu.Lock()
@@ -236,7 +255,12 @@ func (scanner *usageScanner) finish() (inference.Usage, bool) {
 
 // usageTee 在转发的同时解析用量；读尽或关闭时结算一次，绝不重复结算。
 type usageTee struct {
-	source  io.ReadCloser
+	source io.ReadCloser
+	*usageMeter
+}
+
+// The meter observes exactly one protocol: decoded writes or passthrough reads.
+type usageMeter struct {
 	scanner *usageScanner
 	once    sync.Once
 	emit    func(inference.Usage)
@@ -244,7 +268,11 @@ type usageTee struct {
 }
 
 func newUsageTee(source io.ReadCloser, emit func(inference.Usage)) *usageTee {
-	return &usageTee{source: source, scanner: &usageScanner{}, emit: emit}
+	return &usageTee{source: source, usageMeter: newUsageMeter(emit)}
+}
+
+func newUsageMeter(emit func(inference.Usage)) *usageMeter {
+	return &usageMeter{scanner: &usageScanner{}, emit: emit}
 }
 
 func (tee *usageTee) Read(payload []byte) (int, error) {
@@ -266,7 +294,7 @@ func (tee *usageTee) Close() error {
 }
 
 // settle 幂等：Read 到 EOF 与上层 Close 都会触发，重复结算会把同一笔用量记两次。
-func (tee *usageTee) settle() {
+func (tee *usageMeter) settle() {
 	tee.once.Do(func() {
 		usage, ok := tee.scanner.finish()
 		if tee.failure != nil {

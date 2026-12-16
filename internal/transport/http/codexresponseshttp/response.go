@@ -72,7 +72,10 @@ func (handler *Handler) deliver(
 	committed bool,
 	attemptStarted time.Time,
 	trail *failureTrail,
-) {
+) bool {
+	// A retry may have moved to another account without recording a success.
+	exchange := gatewaytraffic.From(request.Context())
+	exchange.Routed("codex", route.AccountRef().String(), route.ModelID().String())
 	if !committed {
 		writeResponseHeaders(response, upstream, selection.AccountRef, stream)
 	}
@@ -135,7 +138,8 @@ func (handler *Handler) deliver(
 		case downstreamErr != nil || request.Context().Err() != nil:
 			code = "client_canceled"
 		}
-		gatewaytraffic.From(request.Context()).Failed(code)
+		exchange.Failed(code)
+		handler.observed.RecordUsage(request.Context(), route, selection.Observation, observed.usage)
 	}
 	if observed.completed {
 		// 客户端可能在读到最终答案后立即断开（Codex TUI 实测如此）。上游已经完整
@@ -160,7 +164,7 @@ func (handler *Handler) deliver(
 			trail.finish(http.StatusOK, code)
 		}
 	} else if downstreamErr != nil || request.Context().Err() != nil {
-		return
+		return false
 	} else if observed.failure.IsValid() {
 		handler.recordFailure(request.Context(), route, selection, observed.failure)
 		// 已提交后才发现的上游错误无法再换号：把分类写进失败摘要，否则这类
@@ -192,6 +196,7 @@ func (handler *Handler) deliver(
 			trail.finish(http.StatusOK, "upstream_stream_interrupted")
 		}
 	}
+	return observed.completed && downstreamErr == nil
 }
 
 // flushResponse 立即把已写出的响应头/数据推给客户端。
@@ -293,7 +298,7 @@ func (handler *Handler) observeStream(source io.Reader, header http.Header, acco
 			return outcome{completed: true, usage: decodeUsage(envelope.Response.Usage), sawContent: sawContent, responseID: responseID}
 		}
 		if envelope.Type == "response.incomplete" {
-			return outcome{incomplete: true, sawContent: sawContent, responseID: responseID}
+			return outcome{incomplete: true, usage: decodeUsage(envelope.Response.Usage), sawContent: sawContent, responseID: responseID}
 		}
 		classification, failed, err := configured.ClassifySSEWithRules(
 			handler.Rules,
@@ -306,7 +311,7 @@ func (handler *Handler) observeStream(source io.Reader, header http.Header, acco
 		)
 		if failed && err == nil {
 			failure, _ := attemptfailure.New(classification)
-			return outcome{failure: failure, sawContent: sawContent}
+			return outcome{failure: failure, usage: decodeUsage(envelope.Response.Usage), sawContent: sawContent}
 		}
 	}
 }

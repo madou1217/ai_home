@@ -7,6 +7,7 @@ import (
 	"github.com/madou1217/ai_home/application/accountcredentials"
 	pluginruntime "github.com/madou1217/ai_home/application/pluginruntime"
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
+	"github.com/madou1217/ai_home/core/inference"
 )
 
 var (
@@ -74,6 +75,19 @@ func NewObservedAttemptRecorder(
 	}, nil
 }
 
+// RecordUsage records explicit billing evidence without treating a failed or
+// incomplete generation as a successful health check. Never infer usage from text.
+func (recorder *ObservedAttemptRecorder) RecordUsage(ctx context.Context, route runtimecore.ModelRoute, observation accountcredentials.CredentialObservation, usage inference.Usage) {
+	if !recorder.validObservation(ctx, route, observation) || !usage.IsValid() || usage.TotalTokens() == 0 {
+		return
+	}
+	if sink, ok := recorder.attempts.(interface {
+		RecordAttemptUsage(context.Context, runtimecore.ModelRoute, inference.Usage) error
+	}); ok {
+		_ = sink.RecordAttemptUsage(context.WithoutCancel(ctx), route, usage)
+	}
+}
+
 // RecordSuccess 在写入前复核凭据代次；不可验证时只跳过状态清理。
 //
 // 插件观察事件是「这次尝试发生过」的事实，和运行态是否允许写入无关：凭据轮换或
@@ -94,6 +108,10 @@ func (recorder *ObservedAttemptRecorder) RecordSuccess(
 		observation,
 	)
 	if err != nil || !current {
+		// A credential change prevents clearing cooldown, not billing the original account.
+		if usage, ok := success.Usage(); ok {
+			recorder.RecordUsage(ctx, route, observation, usage)
+		}
 		return false, nil
 	}
 	if err := recorder.attempts.RecordSuccess(ctx, route, success); err != nil {

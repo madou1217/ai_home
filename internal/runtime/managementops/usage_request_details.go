@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/madou1217/ai_home/application/gatewaytraffic"
-	"github.com/madou1217/ai_home/core/requestid"
 )
 
 // Metering and delivery are different populations, not two sets to add.
@@ -29,7 +28,7 @@ func (filter RequestFilter) where(q UsageQuery) (string, []any, error) {
 	default:
 		return "", nil, ErrInvalidUsageQuery
 	}
-	if filter.RequestID != "" && requestid.Sanitize(filter.RequestID) != filter.RequestID || filter.AccountRef != "" && !isValidAccountRef(filter.AccountRef) || len(q.SessionID) > 256 || len(q.Model) > 256 || len(q.Provider) > 64 {
+	if historyLabel(filter.RequestID) != filter.RequestID || filter.AccountRef != "" && !isValidAccountRef(filter.AccountRef) || len(q.SessionID) > 256 || len(q.Model) > 256 || len(q.Provider) > 64 {
 		return "", nil, ErrInvalidUsageQuery
 	}
 	terms := []string{source + "timestamp_ms BETWEEN ? AND ?"}

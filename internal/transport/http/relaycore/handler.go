@@ -1075,10 +1075,9 @@ func (handler *Handler) writeResponse(
 	stream bool,
 ) {
 	upstreamResponse := outcome.response
-	// 先包旁路解析再挂 defer：defer 在注册时就固定了 receiver，
-	// 之后替换 Body 的话关的会是原对象，结算永远不会触发。
-	upstreamResponse.Body = handler.trackUsage(request.Context(), outcome.provider, outcome.route, upstreamResponse.Body)
-	defer upstreamResponse.Body.Close()
+	// A provider transformer consumes an envelope or binary stream, not OpenAI SSE.
+	// Close the final reader, whether or not the transformer accepted the response.
+	defer func() { _ = upstreamResponse.Body.Close() }()
 	copyResponseHeaders(response.Header(), upstreamResponse.Header)
 	if outcome.retryAccount {
 		response.Header().Set(gatewaycontract.RetryAccountHeader, gatewaycontract.RetryAccountValue)
@@ -1107,15 +1106,18 @@ func (handler *Handler) writeResponse(
 	// 看起来像「成功但没回答」；流式已写出 header 时，至少要补一帧 OpenAI 兼容的 error，
 	// 否则上游的额度/限流原因只存在于被丢弃的 error 里。
 	if transformer, ok := outcome.providerImpl.(ResponseTransformer); ok {
-		tracker := &trackingResponseWriter{ResponseWriter: response}
+		meter := handler.usageMeter(request.Context(), outcome.provider, outcome.route)
+		tracker := &trackingResponseWriter{ResponseWriter: response, usage: meter.scanner}
 		if handled, err := transformer.TransformResponse(tracker, upstreamResponse, stream); handled {
 			if err != nil {
 				gatewaytraffic.From(request.Context()).Failed("relay_transform_failed")
 				writeTransformerError(response, tracker, err, stream)
 			}
+			meter.settle()
 			return
 		}
 	}
+	upstreamResponse.Body = handler.trackUsage(request.Context(), outcome.provider, outcome.route, upstreamResponse.Body)
 	// 只有「客户端要非流式」且「上游是成功响应」才聚合。
 	//
 	// 上游错误响应绝不能进聚合器：那是一段 JSON 错误正文，按 SSE 解析会产出空的
@@ -1181,7 +1183,12 @@ func (handler *Handler) trackUsage(
 	if (handler.usage == nil && exchange == nil) || body == nil {
 		return body
 	}
-	tee := newUsageTee(body, func(usage inference.Usage) {
+	return &usageTee{source: body, usageMeter: handler.usageMeter(ctx, provider, route)}
+}
+
+func (handler *Handler) usageMeter(ctx context.Context, provider string, route runtimecore.ModelRoute) *usageMeter {
+	exchange := gatewaytraffic.From(ctx)
+	tee := newUsageMeter(func(usage inference.Usage) {
 		if handler.usage != nil {
 			handler.recordUsage(ctx, provider, route, usage)
 		}
@@ -1399,6 +1406,7 @@ func copyResponseHeaders(destination, source http.Header) {
 // 供应商接管响应后出错时，这个状态决定还能不能改状态码：已写 header 就只能补 SSE 错误帧。
 type trackingResponseWriter struct {
 	http.ResponseWriter
+	usage       *usageScanner
 	wroteHeader bool
 	wroteBody   bool
 }
@@ -1412,6 +1420,15 @@ func (writer *trackingResponseWriter) Write(payload []byte) (int, error) {
 	writer.wroteHeader = true
 	if len(payload) > 0 {
 		writer.wroteBody = true
+		if writer.usage != nil {
+			if len(payload) > usageScanLimit && strings.HasPrefix(writer.Header().Get("Content-Type"), "application/json") && json.Valid(payload) {
+				// A transformer can write one complete, large aggregated JSON response.
+				// Observe it before the rolling SSE window would discard the beginning.
+				writer.usage.observeAggregate(payload)
+			} else {
+				_, _ = writer.usage.Write(payload)
+			}
+		}
 	}
 	return writer.ResponseWriter.Write(payload)
 }

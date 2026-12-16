@@ -13,6 +13,7 @@ import (
 
 	"github.com/madou1217/ai_home/application/gatewaytraffic"
 	"github.com/madou1217/ai_home/application/inferencegateway"
+	"github.com/madou1217/ai_home/core/clientkeys"
 	"github.com/madou1217/ai_home/core/requestid"
 	"github.com/madou1217/ai_home/internal/runtime/managementops"
 	"github.com/madou1217/ai_home/internal/transport/http/codexresponsesws"
@@ -46,6 +47,13 @@ func (m *gatewayMetrics) middleware(next http.Handler) http.Handler {
 		ctx := gatewaytraffic.Start(r.Context(), path, usageSession(r), "", m.record)
 		writer := &metricsResponseWriter{ResponseWriter: w, status: http.StatusOK, started: time.Now()}
 		next.ServeHTTP(writer, r.WithContext(ctx))
+		// Authentication rejects belong to operational HTTP metrics, not model
+		// availability. Preserve a real upstream 401 for an authenticated caller.
+		if writer.status == http.StatusUnauthorized {
+			if _, ok := clientkeys.IdentityFromContext(ctx); !ok {
+				return
+			}
+		}
 		kind := "sync"
 		if strings.HasPrefix(writer.Header().Get("Content-Type"), "text/event-stream") {
 			kind = "stream"

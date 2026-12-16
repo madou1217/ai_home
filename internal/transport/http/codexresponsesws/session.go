@@ -386,32 +386,15 @@ func (handler *Handler) pumpClientToUpstream(
 					return
 				}
 			}
-			// 同一模型在跑时再来 response.create 属于 pipelining：Node 旧实现
-			// 同样允许并原样转发，只是放弃重放关联。只有“运行中换模型”才是
-			// 真正的并发请求，保留 concurrent_response_create。
 			if errors.Is(err, ErrConcurrentTurn) {
-				if request, parseErr := parseClientFrame(payload, observer.model); parseErr == nil && request.Model == observer.model {
-					log.Printf("codex responses ws pipelined response.create request_id=%s", requestid.FromContext(session.Context()))
-					observer.MarkReplayUnavailable()
-					if writeErr := writeMessage(
-						session.Context(),
-						upstream,
-						messageType,
-						handler.prepareBoundClientFrame(payload, observer.model, observer.route.ModelID().String(), observer.route.AccountRef().String()),
-					); writeErr != nil {
-						results <- resultFromRead(pumpSourceUpstream, writeErr, true)
-						return
-					}
-					continue
+				// Never queue a second generation behind an in-flight one: a later cancel
+				// must still reach this pump without first billing the unwanted request.
+				if req, parseErr := parseClientFrame(payload, observer.model); parseErr == nil {
+					rejected := req.startGeneration(session.Context())
+					gatewaytraffic.From(rejected).Finish(0, "websocket", "concurrent_response_create")
 				}
-				writeWebSocketError(client, 400, "concurrent_response_create", "同一 WebSocket 连接只允许串行请求")
-				results <- pumpResult{
-					source:      pumpSourceClient,
-					err:         err,
-					closeCode:   websocket.StatusPolicyViolation,
-					closeReason: "concurrent response.create",
-				}
-				return
+				writeWebSocketError(client, 400, "concurrent_response_create", "请等待当前响应结束后再发送下一轮")
+				continue
 			}
 			writeWebSocketError(client, 400, "invalid_response_create", "请求必须是同模型的串行 response.create")
 			results <- pumpResult{
@@ -424,9 +407,6 @@ func (handler *Handler) pumpClientToUpstream(
 		}
 		// 每一轮（response.create）单独占一个并发名额。上一轮 response.completed
 		// 时已在 upstream 泵归还，因此空闲连接不会长期占用容量；这里为新轮次重新获取。
-		// 先显式释放再获取：Begin 成功已证明上一轮不再 active，但 upstream 泵的归还
-		// 与这里的再次获取没有先后保证，先归还才能避免同一账号上限为 1 时被自己挡住。
-		turn.release()
 		lease, admitErr := handler.admitTurnForObserver(session.Context(), observer)
 		if admitErr != nil {
 			// 准入拒绝是瞬态容量事实，不是账号失败：不写冷却，只让客户端稍后重试。
@@ -560,6 +540,9 @@ func pumpUpstreamToClient(
 			return
 		}
 		delivery.Finish(0, "websocket", "")
+		if ended && !terminal {
+			observer.markDelivered()
+		}
 		if terminal {
 			// 官方 Codex 客户端在失败或 incomplete 终态后丢弃当前
 			// Responses WS；不能让客户端误以为还能安全复用这条连接。

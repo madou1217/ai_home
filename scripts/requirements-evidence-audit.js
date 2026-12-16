@@ -39,9 +39,10 @@ function workspaceGit(item) {
   }
   const root = fs.realpathSync(item.workspacePath);
   const git = (args) => {
-    const result = spawnSync('git', ['-C', root, ...args], {
+    const result = spawnSync('git', ['-C', root, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args], {
       encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024,
-      env: { ...process.env, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
+      env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
+        GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
     });
     if (result.error || result.status !== 0) throw new Error('本地 Git 对象不可读');
     return result.stdout.trim();
@@ -77,10 +78,19 @@ function main() {
   const snapshotInput = readJSON(values.snapshot);
   const eventsInput = readJSON(values.events);
   const snapshot = snapshotInput.value.snapshot || snapshotInput.value;
-  const { selected, results, pages } = auditSnapshot(snapshot, eventsInput.value.pages, {
+  const { selected, results, pages, sources } = auditSnapshot(snapshot, eventsInput.value.pages, {
     ids: values.id, workspacePrefix: values['workspace-prefix'], requirePublication: values['require-publication'],
   });
   if (values['verify-checkpoints']) {
+    const verifiedSources = new Map();
+    const verifySource = (source) => {
+      if (!verifiedSources.has(source.id)) {
+        const git = workspaceGit(source);
+        verifyCheckpoint(source, git);
+        verifiedSources.set(source.id, verifyPublication(source, git));
+      }
+      return verifiedSources.get(source.id);
+    };
     results.forEach((result, index) => {
       const item = selected[index];
       let git;
@@ -98,7 +108,7 @@ function main() {
       if (Array.isArray(runs)) runs.forEach((run, i) => {
         if (!run?.recovery) return;
         let verified = false;
-        try { verified = !!git && verifyRecoveryBoundary(run, git, item.id, runs.slice(0, i)); }
+        try { verified = !!git && verifyRecoveryBoundary(run, git, item, runs.slice(0, i), sources, verifySource); }
         catch (_error) { /* Missing workspace or object. */ }
         if (!result.recoveryObjects) result.recoveryObjects = [];
         result.recoveryObjects.push({ runIndex: i, verified });

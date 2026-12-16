@@ -2,6 +2,7 @@
 
 const { createHash } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
+const { readTimeline } = require('./requirements-timeline');
 
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 
@@ -10,7 +11,7 @@ const digest = (value) => createHash('sha256').update(value).digest('hex');
 function expectedPublication(item) {
   const { workspacePath, id, executionRevision: revision, commitSha: sha } = item;
   if (!/^[a-zA-Z0-9_-]{1,96}$/.test(id) || typeof workspacePath !== 'string'
-    || !Number.isSafeInteger(revision) || revision < 1 || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)) return null;
+    || !Number.isSafeInteger(revision) || revision < 1 || typeof sha !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)) return null;
   const scope = digest(workspacePath);
   const operationId = digest([workspacePath, id, revision, sha].join('\0'));
   return {
@@ -36,6 +37,36 @@ function auditPublication(item, events, submitted, required, check) {
   return valid ? 'recorded' : 'mismatch';
 }
 
+// The whole export, not only --id, supplies source attestations. Do not
+// infer a delivery from a branch, a candidate or the current checkout.
+function publicationIndex(items, pages) {
+  const published = new Map();
+  const reviewed = new Map();
+  for (const item of items) {
+    // A reviewed sibling need not itself be published. Only a later
+    // submission can be ignored when reconstructing a historical hold.
+    if (['done', 'archived'].includes(item.status) && item.commitSha && item.reviewedCommitSha === item.commitSha
+      && item.reviewedAt && item.reviewedRevision === item.executionRevision) {
+      if (!reviewed.has(item.workspacePath)) reviewed.set(item.workspacePath, []);
+      reviewed.get(item.workspacePath).push(item);
+    }
+    if (!item.publication || !['done', 'archived'].includes(item.status)
+      || !Number.isSafeInteger(item.submittedAt) || item.submittedAt <= 0
+      || !Number.isSafeInteger(item.reviewedAt) || item.reviewedAt <= 0 || item.reviewedAt > item.submittedAt
+      || !item.reviewSnapshot || item.reviewedRevision !== item.executionRevision || item.reviewSnapshot.revision !== item.executionRevision
+      || item.reviewedCommitSha !== item.commitSha || item.reviewSnapshot.commitSha !== item.commitSha
+      || typeof item.reviewSnapshot.treeSha !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(item.reviewSnapshot.treeSha)) continue;
+    let valid = true;
+    const check = (ok) => { if (!ok) valid = false; };
+    const events = readTimeline(item.id, pages.get(item.id), check).filter((e) => e.revision === item.executionRevision);
+    const submissions = events.filter((e) => e.kind === 'submitted');
+    if (valid && submissions.length === 1 && submissions[0].at === item.submittedAt && submissions[0].actor === 'system'
+      && submissions[0].message === '验收快照已保存：' + item.commitSha
+      && auditPublication(item, events, submissions[0], true, check) === 'recorded') published.set(item.id, item);
+  }
+  return { published, reviewed };
+}
+
 function verifyPublication(item, git) {
   const plan = expectedPublication(item);
   const rows = git(['for-each-ref', '--format=%(refname) %(objecttype) %(objectname) %(symref)',
@@ -52,4 +83,4 @@ function verifyPublication(item, git) {
     && isDeepStrictEqual(JSON.parse(data.slice(split + 2)), { workspace: item.workspacePath, requirementId: item.id, ...plan });
 }
 
-module.exports = { auditPublication, verifyPublication };
+module.exports = { auditPublication, publicationIndex, verifyPublication };

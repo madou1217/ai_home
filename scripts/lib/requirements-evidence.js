@@ -4,13 +4,13 @@ const path = require('node:path');
 const { readTimeline, loopReceipt, auditStepEvents } = require('./requirements-timeline');
 const { auditStages } = require('./requirements-stage-evidence');
 const { stageOwnership } = require('./requirements-stage-ownership');
-const { auditPublication } = require('./requirements-publication');
+const { auditPublication, publicationIndex } = require('./requirements-publication');
 
 const nonempty = (value) => typeof value === 'string' && value.trim().length > 0;
 const positive = (value) => Number.isSafeInteger(value) && value > 0;
 const gitObject = (value) => typeof value === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
 
-function auditRequirement(item, eventPage, options) {
+function auditRequirement(item, eventPage, options, sources) {
   const issues = [];
   const requireEvidence = (condition, code, field) => {
     if (!condition) issues.push({ code, field });
@@ -117,7 +117,7 @@ function auditRequirement(item, eventPage, options) {
   const steps = validChanges && (end || item.workflow) && Array.isArray(item.steps)
     ? auditStepEvents(item, events, end, requireEvidence) : [];
   if (item.workflow) {
-    auditStages(item, eventPage?.runs, events, { snapshot, approval, loop, steps, changes: validChanges ? changes : [] }, requireEvidence);
+    auditStages(item, eventPage?.runs, events, { snapshot, approval, loop, steps, sources, changes: validChanges ? changes : [] }, requireEvidence);
   } else requireEvidence(!eventPage?.runs?.length && !item.activeStageRunId && !events.some((e) => e.stageRunId || e.kind.startsWith('stage.')),
     'stage_workflow_missing', 'workflow');
   result.publication = auditPublication(item, current, submitted, options.requirePublication, requireEvidence);
@@ -148,14 +148,15 @@ function auditSnapshot(snapshot, eventPages, options = {}) {
     && (!options.workspacePrefix || (typeof item.workspacePath === 'string'
       && item.workspacePath.startsWith(options.workspacePrefix))));
   if (!selected.length) throw new Error('筛选后没有需求，不能生成通过结论');
+  const sources = publicationIndex(snapshot.requirements, pages);
   const results = selected.map((item) => {
-    const result = auditRequirement(item, pages.get(item.id), options);
+    const result = auditRequirement(item, pages.get(item.id), options, sources);
     for (const field of collisions.get(item.id) || []) {
       result.issues.push({ code: 'stage_owner_conflict', field });
     }
     return result;
   });
-  return { results, selected, pages };
+  return { results, selected, pages, sources };
 }
 
 module.exports = { auditSnapshot };

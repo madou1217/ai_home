@@ -125,7 +125,7 @@ function terminalMatches(run, terminals, recovered) {
   return !controls.length && status === run.status;
 }
 
-function stageWindow(run, entries, prior, field, check, change) {
+function stageWindow(run, entries, prior, field, check, change, firstInput) {
   const claims = entries.filter((e) => starts.has(e.kind));
   const terminals = entries.filter((e) => ends.has(e.kind));
   // Immediate automatic continuation atomically records the parent's loop
@@ -139,7 +139,7 @@ function stageWindow(run, entries, prior, field, check, change) {
   const active = run.status === 'queued' || run.status === 'running';
   const held = terminals.some((e) => e.kind === 'stage.outcome_unknown');
   const recovered = held && terminals.length === 1 && !identityGap(run) && permissionsMatch(run)
-    && reconciledFailure(run, entries, end, change);
+    && reconciledFailure(run, entries, end, change, firstInput);
   if (held || run.unconfirmed || run.recovery || run.status === 'outcome_unknown') {
     check(recovered, run.status === 'outcome_unknown' ? 'stage_outcome_unconfirmed' : 'stage_recovery_invalid', field);
   }
@@ -194,7 +194,11 @@ function auditStages(item, runs, events, evidence, check) {
       check(false, 'stage_run_invalid', field);
       return;
     }
-    prior = stageWindow(run, entries.get(run.id) || [], prior, field, check, changes.get(run.revision + 1));
+    const firstInput = run.recovery && !run.inputBoundaryParent && i <= 1 && {
+      item, prior: runs.slice(0, i), sources: evidence.sources,
+      planIdentity: !i || (runs[0].status === 'completed' && !identityGap(runs[0]) && permissionsMatch(runs[0])),
+    };
+    prior = stageWindow(run, entries.get(run.id) || [], prior, field, check, changes.get(run.revision + 1), firstInput);
     windows.set(run.id, prior);
     if (prior.active) check(run.id === item.activeStageRunId && run === runs.at(-1), 'stage_still_active', field);
     if (run.revision === item.executionRevision) current.set(run.stage, prior);

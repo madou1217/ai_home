@@ -55,6 +55,9 @@ func stageThreadParams(params map[string]any, stage map[string]any) map[string]a
 	for _, name := range []string{"hooks", "apply_patch_freeform", "apps", "plugins", "mcp", "collab", "multi_agent", "web_search", "computer_use"} {
 		config["features."+name] = false
 	}
+	// Hosted search is independent of the shell sandbox and the legacy
+	// feature flag. Override the mode on this thread, not the account.
+	config["web_search"] = "disabled"
 	config["mcp_servers"] = map[string]any{}
 	config["apps._default.enabled"] = false
 	p["dynamicTools"] = []any{}
@@ -154,7 +157,8 @@ func (d *CodexSessionDriver) verifyStageThread(ctx context.Context, active *code
 	}
 	if stage["stage"] != "do" {
 		sandbox, _ := result["sandbox"].(map[string]any)
-		if sandbox["type"] != "readOnly" || asString(result["approvalPolicy"]) != "never" {
+		// Require the same explicit network denial as the terminal identity check.
+		if sandbox["type"] != "readOnly" || sandbox["networkAccess"] != false || asString(result["approvalPolicy"]) != "never" {
 			return NewError("stage_native_readonly_unconfirmed", http.StatusConflict, nil)
 		}
 		// Recheck the thread-scoped MCP projection before any model turn. A host

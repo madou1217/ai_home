@@ -9,8 +9,8 @@ const MAX_PAGES = 128;
 const MAX_PASSES = 4;
 const raw = '/events?view=raw&scope=all&stage=all&limit=';
 
-// Include the direct source evidence consumed by the auditor. Never silently
-// change project membership or substitute a similarly named card on retry.
+// Every exported card is auditable, including the dependencies added during
+// collection. Never substitute a similarly named card on retry.
 function select(snapshot, { ids, prefix }) {
   const items = snapshot?.requirements;
   if (!Array.isArray(items)) throw new Error('需求快照缺失');
@@ -21,18 +21,18 @@ function select(snapshot, { ids, prefix }) {
   const cards = new Map();
   function include(id) {
     if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,96}$/.test(id) || !index.has(id)) {
-      throw new Error('需求或直接前置缺失，无法采集');
+      throw new Error('需求或强制前置缺失，无法采集');
     }
-    cards.set(id, index.get(id));
+    if (!cards.has(id)) cards.set(id, index.get(id));
     if (cards.size > MAX_CARDS) throw new Error('范围超过 200 卡，请缩小导出范围');
-    return index.get(id);
   }
-  for (const id of selected) {
-    const card = include(id);
-    if (card.requirePublishedDependencies === true) {
-      for (const dep of card.dependsOn || []) include(dep);
-      for (const change of card.interventions || []) if (change.worktree) include(change.worktree.baseRequirementId);
-    }
+  for (const id of selected) include(id);
+  // Map iterators visit new entries in insertion order. Shared or cyclic
+  // references never enqueue an ID twice; validity is checked by the audit.
+  for (const card of cards.values()) {
+    if (card.requirePublishedDependencies !== true) continue;
+    for (const dep of card.dependsOn || []) include(dep);
+    for (const change of card.interventions || []) if (change.worktree) include(change.worktree.baseRequirementId);
   }
   return { cards, primary: new Set(selected) };
 }

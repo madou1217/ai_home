@@ -11,7 +11,7 @@ const { collectEvidence, LIMIT } = require('./lib/requirements-collection');
 
 const HELP = [
   '用法: node scripts/requirements-evidence-export.js (--id <需求ID> ... | --title-prefix <标题前缀>)',
-  '只读连接本机 127.0.0.1:9527，使用 AIH_SERVER_MANAGEMENT_KEY，自动包含所选卡的强制直接前置和迁树基线。',
+  '只读连接本机 127.0.0.1:9527，使用 AIH_SERVER_MANAGEMENT_KEY，逐层包含强制源码前置和迁树基线（含所选卡最多 200 张）。',
   '输出到仓库 .test-artifacts/ 下的新私有目录。回读一致不代表业务或审计通过。',
 ].join('\n');
 

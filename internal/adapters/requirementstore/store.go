@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	_ "modernc.org/sqlite"
 
@@ -60,6 +59,9 @@ CREATE TABLE IF NOT EXISTS requirements (
     workflow_json TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS requirements_status_position ON requirements(status, priority, position);
+-- Board and scheduler snapshots span all statuses. Keep the multi-MB
+-- workflow documents out of SQLite's temporary ORDER BY sorter.
+CREATE INDEX IF NOT EXISTS requirements_board_order ON requirements(priority, position, created_at_ms);
 CREATE TABLE IF NOT EXISTS requirement_events (
     id TEXT PRIMARY KEY,
     requirement_id TEXT NOT NULL,
@@ -96,9 +98,11 @@ func Open(ctx context.Context, aiHomeDir string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("打开需求数据库失败: %w", err)
 	}
-	db.SetMaxOpenConns(4)
-	db.SetMaxIdleConns(2)
-	db.SetConnMaxLifetime(30 * time.Minute)
+	// Reuse the bounded local pool across scheduler and WebUI bursts rather
+	// than reopening a WAL connection (including its pragmas) on a board read.
+	const maxConnections = 4
+	db.SetMaxOpenConns(maxConnections)
+	db.SetMaxIdleConns(maxConnections)
 	if _, err := db.ExecContext(ctx, schema); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("初始化需求表失败: %w", err)

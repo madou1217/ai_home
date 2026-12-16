@@ -15,6 +15,15 @@ interface Props {
   onRefresh: () => Promise<void>;
 }
 
+function freshReadOnlyPlan(requirement: Requirement, run: RequirementStageRun) {
+  const { observed } = run;
+  return run.stage === 'plan' && run.generation === 1 && run.attempt === 1 && !run.outputSummary && !run.recovery
+    && !run.boundarySha && !run.boundaryParent && !run.boundaryTurnId && !run.candidateSha && !run.controlIntent
+    && run.sessionId && run.turnId && observed?.sandbox === 'readOnly' && observed.approvalPolicy === 'never' && observed.networkAccess === false
+    && !requirement.sessionId && !requirement.turnId && !requirement.progress && !requirement.currentStepIndex
+    && requirement.steps.length > 0 && requirement.steps.every((s) => s.status === 'pending' && !s.startedAt && !s.completedAt && !s.outputSummary);
+}
+
 // Keyed by device, requirement, stage, revision and held event. A read never
 // grants permission to continue; external effects need an explicit decision.
 export default function RequirementStageRecovery({ device, requirement, run, onChanged, onRefresh }: Props) {
@@ -25,7 +34,8 @@ export default function RequirementStageRecovery({ device, requirement, run, onC
   const [busy, setBusy] = useState(false);
   const request = useRef<{ key: string; id: string }>();
   if (requirement.status !== 'waiting' || requirement.activeStageStatus !== 'outcome_unknown' || run.status !== 'outcome_unknown'
-    || run.stage !== 'do' || run.unconfirmed?.kind !== 'turn.failed' || !run.unconfirmed.eventId || !run.nativeThreadId
+    || requirement.activeStage !== run.stage || (run.stage !== 'do' && !freshReadOnlyPlan(requirement, run))
+    || run.unconfirmed?.kind !== 'turn.failed' || !run.unconfirmed.eventId || !run.nativeThreadId
     || run.nativeThreadId !== run.unconfirmed.nativeThreadId || !run.inputBoundarySha || !run.inputBoundaryParent || run.subagents?.length) return null;
 
   const text = instruction.trim();
@@ -47,7 +57,7 @@ export default function RequirementStageRecovery({ device, requirement, run, onC
       if (request.current?.key !== key) request.current = { key, id: stageRequestId() };
       const result = await requirementsAPI.replanStage(requirement.id, run.id, {
         expectedRevision: run.revision, requestId: request.current.id, instruction: text, targetStepIndex: 0,
-        recovery: { expectedEventId: preview.eventId, expectedTreeSha: preview.treeSha, expectedProjectionDigest: preview.projection?.digest, effectsReviewed: true }
+        recovery: { expectedEventId: preview.eventId, expectedTreeSha: preview.treeSha, expectedProjectionDigest: preview.discardedPlan?.digest ?? preview.projection?.digest, effectsReviewed: true }
       }, device);
       if (!isPluginTargetCurrent(device)) return;
       setPreview(undefined);
@@ -68,7 +78,9 @@ export default function RequirementStageRecovery({ device, requirement, run, onC
       onOk={replan} onCancel={() => { if (!busy) { setPreview(undefined); setChecked(false); setFailure(''); } }}>
       <p>{preview && recoverySummary(preview)}原线程无后台活动。相比本轮输入，现场变更 {preview?.changedFiles} 个文件。</p>
       <p className={styles.muted}>现场树：{preview?.treeSha}<br />本轮输入：{run.inputBoundarySha}</p>
-      <p>失败不代表没有外部影响。核对原会话、文件和外部进程后，才能按原配置交给新的 Plan。不会重放旧命令或直接验收。</p>
+      {preview?.discardedPlan
+        ? <p>请逐项核对原会话、文件、进程和检索的外部影响。只从原输入按原配置重新规划，不采纳旧计划，不重放命令，也不验收。</p>
+        : <p>失败不代表没有外部影响。核对原会话、文件和外部进程后，才能按原配置交给新的 Plan。不会重放旧命令或直接验收。</p>}
       <label className={styles.field}><span>新修订指导（必填）</span><Input.TextArea rows={4} value={instruction} disabled={busy} maxLength={8000} onChange={(e) => setInstruction(e.target.value)} /></label>
       <Checkbox checked={checked} disabled={busy} onChange={(e) => setChecked(e.target.checked)}>已核对现场及外部影响，确认可以交接</Checkbox>
       {failure ? <p role="alert" className={styles.muted}>{failure}</p> : null}

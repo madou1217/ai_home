@@ -291,21 +291,36 @@ interface StageReceipt {
   run: Pick<RequirementStageRun, 'id' | 'status'>;
 }
 
+// A discarded Plan can contain both nonzero exits and denied calls.
+// Never interpret it as Do's all-success command ledger or vice versa.
+function validFailureEvidence(fact: StageFailurePreview, run: RequirementStageRun): boolean {
+  const plan = fact.discardedPlan;
+  if (run.stage === 'plan') {
+    const bounded = (n: number) => Number.isSafeInteger(n) && n >= 0 && n <= 32768;
+    if (!plan || fact.projection !== undefined || fact.changedFiles !== 0 || !run.cursor
+      || !bounded(plan.nonzeroExits) || plan.nonzeroExits > plan.missingCommands
+      || !bounded(plan.sandboxDenials) || plan.sandboxDenials > 1 || !bounded(plan.webSearches) || !bounded(plan.discoveries)
+      || !bounded(plan.nativeCalls) || plan.nativeCalls < plan.nativeCommands + plan.sandboxDenials
+      || plan.nativeCommands - plan.missingCommands > run.cursor) return false;
+  } else if (run.stage !== 'do' || plan !== undefined) return false;
+  const p = plan ?? fact.projection;
+  if (p === undefined) return fact.failedCommands > 0;
+  return Boolean(p && fact.failedCommands === 0
+    && Number.isSafeInteger(p.nativeCalls) && Number.isSafeInteger(p.nativeCommands) && Number.isSafeInteger(p.missingCommands)
+    && p.nativeCalls >= p.nativeCommands && p.nativeCommands > p.missingCommands && p.missingCommands > 0
+    && Number.isSafeInteger(p.completedAt) && p.completedAt > (run.unconfirmed?.at ?? Infinity)
+    && typeof p.digest === 'string' && /^[0-9a-f]{64}$/.test(p.digest));
+}
+
 async function inspectStageFailure(id: string, run: RequirementStageRun, requestId: string, target: WebUiTransportTarget) {
   const path = `/v0${BASE}/${encodeURIComponent(id)}/stage-runs/${encodeURIComponent(run.id)}/inspect-failure`;
   const result = await runBoundCommand<StageReceipt & { inspection: StageFailurePreview }>(path, 'requirement_stage', {
     expectedRevision: run.revision, requestId, recovery: { expectedEventId: run.unconfirmed?.eventId }
   }, target);
   const fact = result.inspection;
-  const p = fact?.projection;
-  const verified = p === undefined ? fact?.failedCommands > 0 : p && fact?.failedCommands === 0
-    && Number.isSafeInteger(p.nativeCalls) && Number.isSafeInteger(p.nativeCommands) && Number.isSafeInteger(p.missingCommands)
-    && p.nativeCalls >= p.nativeCommands && p.nativeCommands > p.missingCommands && p.missingCommands > 0
-    && Number.isSafeInteger(p.completedAt) && p.completedAt > (run.unconfirmed?.at ?? Infinity)
-    && typeof p.digest === 'string' && /^[0-9a-f]{64}$/.test(p.digest);
   if (result.requirement?.id !== id || result.requirement.executionRevision !== run.revision || result.run?.id !== run.id
     || result.run.status !== 'outcome_unknown' || !fact || !fact.eventId || fact.eventId !== run.unconfirmed?.eventId
-    || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(fact.treeSha) || !Number.isSafeInteger(fact.failedCommands) || !verified
+    || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(fact.treeSha) || !Number.isSafeInteger(fact.failedCommands) || !validFailureEvidence(fact, run)
     || !Number.isSafeInteger(fact.changedFiles) || fact.changedFiles < 0) {
     throw new Error('核对回执不匹配，请刷新原阶段记录');
   }
@@ -372,10 +387,10 @@ async function historicalTools(id: string, run: RequirementStageRun, target: Web
 export const requirementsAPI = {
   historicalTools,
   stageCatalog: readStageCatalog,
-  stageRuns: async (id: string, device: WebUiTransportTarget, signal: AbortSignal): Promise<RequirementStageRun[]> => {
-    const { runs } = await request(device, 'GET', `/${encodeURIComponent(id)}/stage-runs`, undefined, { signal });
+  stageRuns: async (id: string, device: WebUiTransportTarget, signal: AbortSignal): Promise<{ runs: RequirementStageRun[]; supportsPlanRecovery: boolean }> => {
+    const { runs, supportsPlanRecovery } = await request(device, 'GET', `/${encodeURIComponent(id)}/stage-runs`, undefined, { signal });
     if (!Array.isArray(runs)) throw new Error('未取得阶段记录，请在原设备刷新。');
-    return runs;
+    return { runs, supportsPlanRecovery: supportsPlanRecovery === true };
   },
   controlStage: (id: string, runId: string, action: 'pause' | 'resume' | 'cancel', input: RequirementStageControlInput, target: WebUiTransportTarget) =>
     submitStage(id, runId, action, input, target),

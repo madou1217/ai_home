@@ -48,7 +48,7 @@ interface Props {
 }
 
 export default function RequirementStageRuns({ requirement, onChanged, device }: Props) {
-  const { runs, loading, failure, refresh } = useRequirementStageRuns(requirement, device);
+  const { runs, supportsPlanRecovery, loading, failure, refresh } = useRequirementStageRuns(requirement, device);
   const [selectedId, setSelectedId] = useState('');
   useEffect(() => { setSelectedId(requirement.activeStageRunId || ''); }, [requirement.id, requirement.activeStageRunId]);
   const ordered = newestFirst(runs);
@@ -108,8 +108,10 @@ export default function RequirementStageRuns({ requirement, onChanged, device }:
           device={device} id={requirement.id} run={selected} disabled={loading || Boolean(failure)} /> : null}
       {selected.sessionId ? <Button type="link" size="small" icon={<LinkOutlined />} href={`/ui/work?sessionId=${encodeURIComponent(selected.sessionId)}`}>打开此阶段的 Work 会话</Button> : null}
       {held ? <><p role="status" className={styles.muted}>{requirement.nextAction || selected.nextAction || '请核对原会话，工作区已保留。'}</p>
-        {!failure && !loading ? <RequirementStageRecovery key={`${device.scopeKey}:${requirement.id}:${selected.id}:${selected.revision}:${selected.unconfirmed?.eventId}`}
-          device={device} requirement={requirement} run={selected} onChanged={onChanged} onRefresh={refresh} /> : null}</>
+        {!failure && !loading && (selected.stage !== 'plan' || supportsPlanRecovery) ? <RequirementStageRecovery key={`${device.scopeKey}:${requirement.id}:${selected.id}:${selected.revision}:${selected.unconfirmed?.eventId}`}
+          device={device} requirement={requirement} run={selected} onChanged={onChanged} onRefresh={refresh} /> : null}
+        {!failure && !loading && selected.stage === 'plan' && !supportsPlanRecovery
+          ? <span className={styles.muted}>当前设备未声明规划核对能力，请先核实服务版本。</span> : null}</>
         : current(selected) ? <RequirementStageControls device={device} requirement={requirement} run={selected} onChanged={onChanged} onRefresh={refresh} /> : null}
       {selected.unconfirmed ? <p className={styles.muted}>管理端记录：{selected.unconfirmed.kind} #{selected.unconfirmed.seq} · {stageTime(selected.unconfirmed.at)}</p> : null}
       {selected.recovery ? <p className={styles.muted}>{recoverySummary(selected.recovery)}{stageTime(selected.recovery.at)} 已核对外部影响，仅交接到新规划，未验收。<br />现场树：{selected.recovery.treeSha}</p> : null}

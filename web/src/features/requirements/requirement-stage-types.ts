@@ -48,11 +48,13 @@ export interface RequirementStageRun {
   stage: RequirementStage;
   revision: number;
   attempt: number;
+  generation?: number;
   status: RequirementStageStatus;
   recovery?: StageRecoveryEvidence & { nativeTurnId: string; treeSha: string; at: number; effectsReviewed: boolean };
   cursor?: number;
   boundaryTurnId?: string;
   boundarySha?: string;
+  boundaryParent?: string;
   inputBoundarySha?: string;
   inputBoundaryParent?: string;
   unconfirmed?: { eventId: string; runId: string; seq: number; kind: string; at: number; nativeThreadId?: string };
@@ -105,12 +107,24 @@ export interface StageToolEvidence {
   };
 }
 
-export interface StageRecoveryEvidence {
-  failedCommands: number;
-  projection?: { nativeCommands: number; missingCommands: number; nativeCalls: number; completedAt: number; digest: string };
+interface StageProjection {
+  nativeCommands: number;
+  missingCommands: number;
+  nativeCalls: number;
+  completedAt: number;
+  digest: string;
 }
 
-export function recoverySummary({ projection, failedCommands }: StageRecoveryEvidence): string {
+export interface StageRecoveryEvidence {
+  failedCommands: number;
+  projection?: StageProjection;
+  discardedPlan?: StageProjection & { nonzeroExits: number; sandboxDenials: number; webSearches: number; discoveries: number };
+}
+
+export function recoverySummary({ projection, failedCommands, discardedPlan: plan }: StageRecoveryEvidence): string {
+  if (plan) {
+    return `原规划于 ${stageTime(plan.completedAt)} 结束，管理端写入失败，不采用原计划。执行和轮询共 ${plan.nativeCalls} 次，含 ${plan.sandboxDenials} 次沙箱拒绝（无进程回执）。取得 ${plan.nativeCommands} 条进程回执，其中 ${plan.nonzeroExits} 条非零退出，${plan.missingCommands} 条未写入管理端。另有 ${plan.webSearches} 次网页检索、${plan.discoveries} 次工具发现。`;
+  }
   if (!projection) return `已核实 ${failedCommands} 条迟到的失败回执。`;
   return `管理端写入失败，原生轮次于 ${stageTime(projection.completedAt)} 结束。已核对 ${projection.nativeCalls} 次工具调用，${projection.nativeCommands} 条命令均正常退出，其中 ${projection.missingCommands} 条未写入本轮时间线。`;
 }

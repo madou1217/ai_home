@@ -6,6 +6,10 @@ import "errors"
 // sentinels, so callers can branch with errors.Is and log the code without
 // depending on message wording.
 var (
+	// ErrStateChanged means the observed settings no longer match our snapshot.
+	ErrStateChanged = errors.New("systemproxy_state_changed")
+	ErrConflict     = errors.New("systemproxy_conflict")
+
 	// ErrUnsupportedPlatform means the package has no backend for runtime.GOOS.
 	ErrUnsupportedPlatform = errors.New("systemproxy_platform_unsupported")
 

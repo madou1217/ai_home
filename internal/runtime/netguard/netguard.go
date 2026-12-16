@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 )
 
@@ -101,6 +102,9 @@ func (policy Policy) Validate(proxyURL string) error {
 	if policy.Mode == ModeStrict {
 		if strings.TrimSpace(proxyURL) == "" {
 			return errors.New("strict_proxy 需要已解析的代理入口")
+		}
+		if policy.DNS == DNSBridge && runtime.GOOS == "windows" {
+			return errors.New("Windows 暂不支持按实例接管系统 DNS（doh_bridge）；不会修改全机 NRPT，请明确选择 proxy 或取消启动")
 		}
 		if policy.DNS != DNSProxy && policy.DNS != DNSBridge {
 			return errors.New("strict_proxy 只允许 DNSProxy 或 DNSBridge")

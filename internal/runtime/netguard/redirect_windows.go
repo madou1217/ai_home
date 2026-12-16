@@ -158,10 +158,8 @@ func (relay *redirectRelay) port() uint16 {
 }
 
 func (relay *redirectRelay) run(ctx context.Context) {
-	go func() {
-		<-ctx.Done()
-		_ = relay.listener.Close()
-	}()
+	stop := context.AfterFunc(ctx, func() { _ = relay.listener.Close() })
+	defer stop()
 	for {
 		conn, err := relay.listener.Accept()
 		if err != nil {

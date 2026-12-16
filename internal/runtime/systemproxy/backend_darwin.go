@@ -42,6 +42,30 @@ func (backend darwinBackend) capture(ctx context.Context, run runner) (Snapshot,
 	return snapshot, nil
 }
 
+func (backend darwinBackend) captureService(ctx context.Context, run runner, name string) (Snapshot, error) {
+	if name == "" {
+		return Snapshot{}, ErrServiceRequired
+	}
+	services, err := backend.listServices(ctx, run)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	service, found := findService(services, name)
+	if !found {
+		return Snapshot{}, fmt.Errorf("网络服务 %q 不存在: %w", name, ErrServiceNotFound)
+	}
+	if !service.Enabled {
+		return Snapshot{}, fmt.Errorf("网络服务 %q 已停用: %w", name, ErrUnsupportedScope)
+	}
+	state, err := captureDarwinService(ctx, run, service)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	snapshot := emptySnapshot(backend.scope())
+	snapshot.Services = []ServiceState{state}
+	return snapshot, nil
+}
+
 func (backend darwinBackend) listServices(ctx context.Context, run runner) ([]Service, error) {
 	listed := run.Run(ctx, networksetupCommand, "-listallnetworkservices")
 	if !listed.OK() {
@@ -95,6 +119,12 @@ func (backend darwinBackend) apply(ctx context.Context, run runner, options Appl
 		return Result{Platform: runtime.GOOS, Scope: ScopeMacOSNetworksetup}, err
 	}
 
+	if options.expected != nil && !service.Enabled {
+		return Result{}, ErrStateChanged
+	}
+	if err := checkExpected(current, options.expected); err != nil {
+		return Result{}, err
+	}
 	desiredHTTP := ProxyState{
 		Enabled:        true,
 		Host:           options.HTTP.Host,
@@ -117,6 +147,20 @@ func (backend darwinBackend) apply(ctx context.Context, run runner, options Appl
 		"-setsecurewebproxy", ActionSetSecureWebProxy)
 	addDarwinBypassSteps(changes, options.Service, current.Bypass, options.Bypass)
 	return changes.execute(ctx, run, options.DryRun)
+}
+
+func (darwinBackend) projectApply(state *ServiceState, owned ServiceState, action Action) bool {
+	switch action.Kind {
+	case ActionSetWebProxy:
+		state.HTTP = owned.HTTP
+	case ActionSetSecureWebProxy:
+		state.HTTPS = owned.HTTPS
+	case ActionSetBypassDomains:
+		state.Bypass = owned.Bypass
+	default:
+		return false
+	}
+	return true
 }
 
 func (backend darwinBackend) restore(ctx context.Context, run runner, snapshot Snapshot, options RestoreOptions) (Result, error) {
@@ -148,6 +192,12 @@ func (backend darwinBackend) restore(ctx context.Context, run runner, snapshot S
 		if err != nil {
 			return Result{Platform: runtime.GOOS, Scope: ScopeMacOSNetworksetup}, err
 		}
+		if options.expected != nil && !service.Enabled {
+			return Result{}, ErrStateChanged
+		}
+		if err := checkExpected(current, options.expected); err != nil {
+			return Result{}, err
+		}
 		addDarwinRestoreProxySteps(changes, target.Service, current.HTTP, target.HTTP,
 			"-setwebproxy", "-setwebproxystate", ActionSetWebProxy, ActionDisableWebProxy)
 		addDarwinRestoreProxySteps(changes, target.Service, current.HTTPS, target.HTTPS,
@@ -164,46 +214,97 @@ func captureDarwinService(ctx context.Context, run runner, service Service) (Ser
 	if !web.OK() {
 		return ServiceState{}, failedDetection("web proxy for "+service.Name, web)
 	}
-	state.HTTP = parseDarwinProxyState(web.Stdout)
+	var err error
+	state.HTTP, err = parseDarwinProxyState(web.Stdout)
+	if err != nil {
+		return ServiceState{}, fmt.Errorf("HTTP: %w", err)
+	}
 
 	secure := run.Run(ctx, networksetupCommand, "-getsecurewebproxy", service.Name)
 	if !secure.OK() {
 		return ServiceState{}, failedDetection("secure web proxy for "+service.Name, secure)
 	}
-	state.HTTPS = parseDarwinProxyState(secure.Stdout)
+	state.HTTPS, err = parseDarwinProxyState(secure.Stdout)
+	if err != nil {
+		return ServiceState{}, fmt.Errorf("HTTPS: %w", err)
+	}
+
+	// Read only on/off indicators. Never retain PAC URLs or SOCKS details.
+	for _, probe := range []struct{ flag, key, label string }{
+		{"-getautoproxyurl", "Enabled", "PAC"},
+		{"-getproxyautodiscovery", "Auto Proxy Discovery", "自动发现"},
+		{"-getsocksfirewallproxy", "Enabled", "SOCKS"},
+	} {
+		out := run.Run(ctx, networksetupCommand, probe.flag, service.Name)
+		if !out.OK() {
+			return ServiceState{}, failedDetection(probe.label, out)
+		}
+		enabled, err := darwinIndicator(out.Stdout, probe.key)
+		if err != nil {
+			return ServiceState{}, fmt.Errorf("%s: %w", probe.label, err)
+		}
+		if enabled {
+			state.OtherProxy = probe.label
+			break
+		}
+	}
 
 	bypass := run.Run(ctx, networksetupCommand, "-getproxybypassdomains", service.Name)
 	if !bypass.OK() {
 		return ServiceState{}, failedDetection("proxy bypass domains for "+service.Name, bypass)
 	}
+	if strings.TrimSpace(bypass.Stdout) == "" || strings.Contains(bypass.Stdout, "** Error:") {
+		return ServiceState{}, fmt.Errorf("proxy bypass domains: %w", ErrDetectFailed)
+	}
 	state.Bypass = parseDarwinBypass(bypass.Stdout)
 	return state, nil
 }
 
-func parseDarwinProxyState(output string) ProxyState {
-	state := ProxyState{}
+func darwinIndicator(output, name string) (bool, error) {
+	for _, line := range strings.Split(output, "\n") {
+		key, value, ok := strings.Cut(line, ":")
+		if ok && strings.EqualFold(strings.TrimSpace(key), name) {
+			switch strings.ToLower(strings.TrimSpace(value)) {
+			case "yes", "on", "1":
+				return true, nil
+			case "no", "off", "0":
+				return false, nil
+			}
+		}
+	}
+	return false, fmt.Errorf("无法识别 %s: %w", name, ErrDetectFailed)
+}
+
+func parseDarwinProxyState(output string) (ProxyState, error) {
+	var state ProxyState
+	var err error
+	state.Enabled, err = darwinIndicator(output, "Enabled")
+	if err != nil {
+		return state, err
+	}
+	state.Authentication, err = darwinIndicator(output, "Authenticated Proxy Enabled")
+	if err != nil {
+		return state, err
+	}
+	var hostSeen, portSeen bool
 	for _, line := range strings.Split(output, "\n") {
 		key, value, found := strings.Cut(line, ":")
 		if !found {
 			continue
 		}
-		key = strings.ToLower(strings.TrimSpace(key))
-		value = strings.TrimSpace(value)
-		switch key {
-		case "enabled":
-			state.Enabled = strings.EqualFold(value, "yes")
+		switch strings.ToLower(strings.TrimSpace(key)) {
 		case "server":
-			state.Host = value
+			hostSeen = true
+			state.Host = strings.TrimSpace(value)
 		case "port":
-			port, err := strconv.Atoi(value)
-			if err == nil {
-				state.Port = port
-			}
-		case "authenticated proxy enabled":
-			state.Authentication = value == "1" || strings.EqualFold(value, "yes")
+			state.Port, err = strconv.Atoi(strings.TrimSpace(value))
+			portSeen = err == nil && state.Port >= 0 && state.Port <= 65535
 		}
 	}
-	return state
+	if !hostSeen || !portSeen || (state.Host == "") != (state.Port == 0) || state.Enabled && state.Host == "" || state.Host != "" && validateHost(state.Host) != nil {
+		return ProxyState{}, fmt.Errorf("无法确认原代理地址: %w", ErrDetectFailed)
+	}
+	return state, nil
 }
 
 func parseDarwinBypass(output string) []string {
@@ -273,8 +374,7 @@ func addDarwinProxySteps(
 }
 
 // addDarwinRestoreProxySteps plans the difference between live and captured
-// state. Captured snapshots never carry credentials, so a disabled target only
-// needs the state command.
+// state. Restore a dormant endpoint when present, then disable the switch.
 func addDarwinRestoreProxySteps(
 	changes *plan,
 	service string,

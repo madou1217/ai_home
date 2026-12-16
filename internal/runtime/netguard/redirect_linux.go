@@ -55,15 +55,14 @@ func (guard *LinuxGuard) startTransparentRedirect(ctx context.Context, cgroupPat
 		}
 	}
 	table := guard.table + "_nat"
-	_ = sudoRun(ctx, "nft", "delete", "table", "inet", table)
-	if err := sudoRun(ctx, "nft", "add", "table", "inet", table); err != nil {
+	if err := sudoRun(ctx, "nft", "create", "table", "inet", table); err != nil {
 		cleanupListeners()
 		return fmt.Errorf("创建 TCP nat table 失败: %w", err)
 	}
+	guard.natTable = table
 	if err := sudoRun(ctx, "nft", "add", "chain", "inet", table, "output",
 		"{ type nat hook output priority -100; policy accept; }"); err != nil {
 		cleanupListeners()
-		_ = sudoRun(context.Background(), "nft", "delete", "table", "inet", table)
 		return fmt.Errorf("创建 TCP nat chain 失败: %w", err)
 	}
 	match := []string{"socket", "cgroupv2", "level", "2", strconv.Quote(cgroupPath)}
@@ -76,11 +75,9 @@ func (guard *LinuxGuard) startTransparentRedirect(ctx context.Context, cgroupPat
 	for _, rule := range rules {
 		if err := sudoRun(ctx, "nft", append([]string{"add", "rule", "inet", table, "output"}, rule...)...); err != nil {
 			cleanupListeners()
-			_ = sudoRun(context.Background(), "nft", "delete", "table", "inet", table)
 			return fmt.Errorf("安装 TCP redirect 规则失败: %w", err)
 		}
 	}
-	guard.natTable = table
 	guard.redirectV4 = listener4
 	guard.redirectPort4 = port4
 	go guard.acceptTransparent(listener4, 4)
@@ -92,7 +89,7 @@ func (guard *LinuxGuard) startTransparentRedirect(ctx context.Context, cgroupPat
 	return nil
 }
 
-func (guard *LinuxGuard) stopTransparentRedirect() {
+func (guard *LinuxGuard) stopTransparentRedirect(ctx context.Context) error {
 	if guard.redirectV4 != nil {
 		_ = guard.redirectV4.Close()
 		guard.redirectV4 = nil
@@ -102,9 +99,12 @@ func (guard *LinuxGuard) stopTransparentRedirect() {
 		guard.redirectV6 = nil
 	}
 	if guard.natTable != "" {
-		_ = sudoRun(context.Background(), "nft", "delete", "table", "inet", guard.natTable)
+		if err := sudoRun(ctx, "nft", "delete", "table", "inet", guard.natTable); err != nil {
+			return fmt.Errorf("清理 TCP nat 表失败: %w", err)
+		}
 		guard.natTable = ""
 	}
+	return nil
 }
 
 func (guard *LinuxGuard) acceptTransparent(listener net.Listener, family int) {

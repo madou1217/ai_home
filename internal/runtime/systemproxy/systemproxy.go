@@ -55,6 +55,12 @@ type ServiceState struct {
 	HTTP         ProxyState `json:"http"`
 	HTTPS        ProxyState `json:"https"`
 	Bypass       []string   `json:"bypass"`
+	// Mode records the global GNOME mode, including inactive manual fields.
+	Mode string `json:"mode,omitempty"`
+	// OtherProxy identifies settings we cannot own; never retain a PAC URL.
+	OtherProxy string `json:"otherProxy,omitempty"`
+	// WinServer retains only validated, credential-free WinINET endpoint syntax.
+	WinServer string `json:"winServer,omitempty"`
 }
 
 // Snapshot is a point-in-time capture of host proxy settings. It is safe to
@@ -133,6 +139,7 @@ type ApplyOptions struct {
 	Bypass          []string
 	AllowRemoteHost bool
 	DryRun          bool
+	expected        *ServiceState
 }
 
 // RestoreOptions describes a Restore request.
@@ -141,8 +148,9 @@ type ApplyOptions struct {
 // service in the snapshot. DryRun only computes action commands and executes
 // nothing.
 type RestoreOptions struct {
-	Service string
-	DryRun  bool
+	expected *ServiceState
+	Service  string
+	DryRun   bool
 }
 
 // Action is one planned or executed host mutation. Args are always redacted;

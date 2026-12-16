@@ -23,7 +23,7 @@ type backend interface {
 }
 
 // runner executes one host command. It exists so the package has a single
-// execution point and can guarantee dry-run never reaches an exec call.
+// execution point and can guarantee dry-run never executes a mutation.
 type runner interface {
 	Run(ctx context.Context, name string, args ...string) runResult
 }

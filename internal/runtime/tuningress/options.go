@@ -282,7 +282,8 @@ func normalizeAddress(raw string) (string, error) {
 	if ones == 0 {
 		return "", invalidOption(ErrInvalidAddress, fmt.Sprintf("%q must not use a zero-length prefix", trimmed))
 	}
-	if ip.IsUnspecified() || ip.IsMulticast() || ip.IsLoopback() {
+	if ip.IsUnspecified() || ip.IsMulticast() || ip.IsLoopback() ||
+		network.Contains(net.IPv4(127, 0, 0, 1)) || network.Contains(net.IPv6loopback) {
 		return "", invalidOption(ErrInvalidAddress, fmt.Sprintf("%q must be a non-loopback unicast address", trimmed))
 	}
 	return fmt.Sprintf("%s/%d", ip.String(), ones), nil

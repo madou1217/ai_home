@@ -3,7 +3,7 @@
 //
 // # Scope
 //
-// The package owns exactly three operations:
+// The underlying operations are:
 //
 //   - Capture reads the current HTTP and HTTPS proxy configuration without
 //     changing anything. A snapshot records the enabled state, host, port,
@@ -37,7 +37,10 @@
 //
 // # Safety guarantees
 //
-//   - Dry-run never executes a command; it only returns the planned actions.
+//   - Dry-run may query live settings but never executes mutation commands.
+//   - PrepareTakeover checks for unsupported settings and preserves bypass
+//     entries. The returned session compares snapshots before writes and
+//     checks the observed configuration after applying and restoring.
 //   - Apply and Restore read the live state before planning, so a no-op run
 //     does not rewrite host settings.
 //   - Remote proxy hosts require ApplyOptions.AllowRemoteHost. Loopback hosts

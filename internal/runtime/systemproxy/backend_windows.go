@@ -4,12 +4,15 @@ package systemproxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/windows/registry"
 )
 
 const (
@@ -67,11 +70,14 @@ func (backend windowsBackend) apply(ctx context.Context, run runner, options App
 		return Result{Platform: runtime.GOOS, Scope: ScopeWindowsWinINET}, err
 	}
 
+	if err := checkExpected(current, options.expected); err != nil {
+		return Result{}, err
+	}
 	desiredHTTP := ProxyState{Enabled: true, Host: options.HTTP.Host, Port: options.HTTP.Port}
 	desiredHTTPS := ProxyState{Enabled: true, Host: options.HTTPS.Host, Port: options.HTTPS.Port}
 
 	changes := newPlan("apply", ScopeWindowsWinINET)
-	addWindowsProxySteps(changes, current, desiredHTTP, desiredHTTPS)
+	addWindowsProxySteps(changes, current, true, windowsProxyServerValue(desiredHTTP, desiredHTTPS))
 	addWindowsBypassSteps(changes, current.Bypass, options.Bypass)
 	if !changes.empty() {
 		changes.addAction(windowsServiceName, ActionNotifySettingsChanged,
@@ -103,7 +109,17 @@ func (backend windowsBackend) restore(ctx context.Context, run runner, snapshot 
 		if err != nil {
 			return Result{Platform: runtime.GOOS, Scope: ScopeWindowsWinINET}, err
 		}
-		addWindowsProxySteps(changes, current, target.HTTP, target.HTTPS)
+		if err := checkExpected(current, options.expected); err != nil {
+			return Result{}, err
+		}
+		server := target.WinServer
+		if server == "" {
+			server = windowsProxyServerValue(target.HTTP, target.HTTPS)
+		}
+		if server != "" && !restorableWindowsServer(server) {
+			return Result{}, ErrUnsupportedScope
+		}
+		addWindowsProxySteps(changes, current, target.HTTP.Enabled || target.HTTPS.Enabled, server)
 		addWindowsBypassSteps(changes, current.Bypass, target.Bypass)
 	}
 	if !changes.empty() {
@@ -113,66 +129,95 @@ func (backend windowsBackend) restore(ctx context.Context, run runner, snapshot 
 	return changes.execute(ctx, run, options.DryRun)
 }
 
-func readWindowsServiceState(ctx context.Context, run runner) (ServiceState, error) {
+// Typed reads distinguish absent values from unreadable keys and avoid the
+// lossy console encoding / whitespace normalization of reg.exe query.
+func readWindowsServiceState(ctx context.Context, _ runner) (ServiceState, error) {
 	state := newServiceState(windowsServiceName, "", "")
-	outcome := run.Run(ctx, windowsRegCommand, "query", windowsInternetSettingsKey)
-	if !outcome.OK() {
-		if outcome.Err != nil {
-			return ServiceState{}, failedDetection("WinINET registry settings", outcome)
-		}
-		if windowsKeyMissing(outcome) {
-			return state, nil
-		}
-		return ServiceState{}, failedDetection("WinINET registry settings", outcome)
+	if err := ctx.Err(); err != nil {
+		return ServiceState{}, err
 	}
-
-	values := parseWindowsRegistryValues(outcome.Stdout)
-	state.Bypass = parseWindowsOverrides(values["proxyoverride"])
-
-	if !windowsProxyEnabled(values["proxyenable"]) {
-		return state, nil
+	key, err := registry.OpenKey(registry.CURRENT_USER, strings.TrimPrefix(windowsInternetSettingsKey, `HKCU\`), registry.QUERY_VALUE)
+	if err != nil {
+		return ServiceState{}, fmt.Errorf("WinINET: %w: %w", ErrDetectFailed, err)
 	}
-	proxies := parseWindowsProxyServer(values["proxyserver"])
-	state.HTTP = proxies["http"]
-	state.HTTPS = proxies["https"]
+	defer key.Close()
+	var enabled bool
+	for _, name := range []string{"ProxyEnable", "AutoDetect"} {
+		v, typ, err := key.GetIntegerValue(name)
+		if errors.Is(err, registry.ErrNotExist) {
+			continue
+		}
+		if err != nil || typ != registry.DWORD || v > 1 {
+			return ServiceState{}, fmt.Errorf("WinINET %s: %w", name, ErrDetectFailed)
+		}
+		if name == "ProxyEnable" {
+			enabled = v == 1
+		} else if v == 1 {
+			state.OtherProxy = "WinINET 自动发现"
+		}
+	}
+	for _, name := range []string{"AutoConfigURL", "ProxyOverride", "ProxyServer"} {
+		v, typ, err := key.GetStringValue(name)
+		if errors.Is(err, registry.ErrNotExist) {
+			continue
+		}
+		if err != nil || typ != registry.SZ {
+			return ServiceState{}, fmt.Errorf("WinINET %s: %w", name, ErrDetectFailed)
+		}
+		switch name {
+		case "AutoConfigURL":
+			if v != "" {
+				state.OtherProxy = "WinINET PAC 配置"
+			}
+		case "ProxyOverride":
+			state.Bypass = parseWindowsOverrides(v)
+		case "ProxyServer":
+			if v == "" {
+				continue
+			}
+			if !restorableWindowsServer(v) {
+				state.OtherProxy = "WinINET 包含非 HTTP(S)、认证或无法还原的代理格式"
+				continue
+			}
+			state.WinServer = v
+			proxies := parseWindowsProxyServer(v)
+			state.HTTP, state.HTTPS = proxies["http"], proxies["https"]
+			if !enabled {
+				state.HTTP.Enabled, state.HTTPS.Enabled = false, false
+			}
+		}
+	}
+	if enabled && state.WinServer == "" && state.OtherProxy == "" {
+		return ServiceState{}, fmt.Errorf("WinINET ProxyServer: %w", ErrDetectFailed)
+	}
 	return state, nil
 }
 
-func windowsKeyMissing(outcome runResult) bool {
-	lower := strings.ToLower(outcome.Stderr + "\n" + outcome.Stdout)
-	return strings.Contains(lower, "unable to find") ||
-		strings.Contains(lower, "cannot find") ||
-		strings.Contains(lower, "system cannot find") ||
-		strings.Contains(lower, "not found")
-}
-
-func parseWindowsRegistryValues(output string) map[string]string {
-	values := map[string]string{}
-	for _, line := range strings.Split(output, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 3 {
-			continue
-		}
-		if !strings.HasPrefix(strings.ToUpper(fields[1]), "REG_") {
-			continue
-		}
-		values[strings.ToLower(fields[0])] = strings.Join(fields[2:], " ")
-	}
-	return values
-}
-
-func windowsProxyEnabled(raw string) bool {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
+func restorableWindowsServer(raw string) bool {
+	if strings.ContainsAny(raw, "@/?#\\\r\n") {
 		return false
 	}
-	base := 10
-	if strings.HasPrefix(strings.ToLower(trimmed), "0x") {
-		base = 16
-		trimmed = trimmed[2:]
+	seen := map[string]bool{}
+	for _, segment := range strings.Split(raw, ";") {
+		key, endpoint, keyed := strings.Cut(segment, "=")
+		if !keyed {
+			if strings.Contains(raw, ";") {
+				return false
+			}
+			endpoint = segment
+		} else {
+			key = strings.ToLower(strings.TrimSpace(key))
+			if (key != "http" && key != "https") || seen[key] {
+				return false
+			}
+			seen[key] = true
+		}
+		proxy, ok := parseWindowsEndpoint(endpoint)
+		if !ok || proxy.Authentication || validateHost(proxy.Host) != nil {
+			return false
+		}
 	}
-	value, err := strconv.ParseInt(trimmed, base, 64)
-	return err == nil && value == 1
+	return true
 }
 
 func parseWindowsOverrides(raw string) []string {
@@ -248,39 +293,49 @@ func parseWindowsEndpoint(raw string) (ProxyState, bool) {
 	return state, true
 }
 
-func addWindowsProxySteps(changes *plan, current ServiceState, desiredHTTP, desiredHTTPS ProxyState) {
-	desiredEnabled := desiredHTTP.Enabled || desiredHTTPS.Enabled
-	if !desiredEnabled {
-		if current.HTTP.Enabled || current.HTTPS.Enabled {
-			changes.addCommand(windowsServiceName, ActionRegistrySet, windowsRegCommand,
-				[]string{"add", windowsInternetSettingsKey, "/v", "ProxyEnable", "/t", "REG_DWORD", "/d", "0", "/f"}, nil)
-		}
-		return
+func addWindowsProxySteps(changes *plan, current ServiceState, enabled bool, server string) {
+	active := current.HTTP.Enabled || current.HTTPS.Enabled
+	setEnabled := func(value string) {
+		changes.addCommand(windowsServiceName, ActionRegistrySet, windowsRegCommand,
+			[]string{"add", windowsInternetSettingsKey, "/v", "ProxyEnable", "/t", "REG_DWORD", "/d", value, "/f"}, nil)
 	}
-
-	currentEnabled := current.HTTP.Enabled || current.HTTPS.Enabled
-	if currentEnabled &&
-		!stateDiffers(current.HTTP, desiredHTTP) &&
-		!stateDiffers(current.HTTPS, desiredHTTPS) {
-		return
+	// Never activate a dormant endpoint while switching to or from AIH.
+	if active && !enabled {
+		setEnabled("0")
 	}
-
-	server := windowsProxyServerValue(desiredHTTP, desiredHTTPS)
-	changes.addCommand(windowsServiceName, ActionRegistrySet, windowsRegCommand,
-		[]string{"add", windowsInternetSettingsKey, "/v", "ProxyEnable", "/t", "REG_DWORD", "/d", "1", "/f"}, nil)
-	changes.addCommand(windowsServiceName, ActionRegistrySet, windowsRegCommand,
-		[]string{"add", windowsInternetSettingsKey, "/v", "ProxyServer", "/t", "REG_SZ", "/d", server, "/f"}, nil)
+	if current.WinServer != server {
+		changes.addCommand(windowsServiceName, ActionRegistrySet, windowsRegCommand,
+			[]string{"add", windowsInternetSettingsKey, "/v", "ProxyServer", "/t", "REG_SZ", "/d", server, "/f"}, nil)
+	}
+	if !active && enabled {
+		setEnabled("1")
+	}
 }
 
-func windowsProxyServerValue(httpState, httpsState ProxyState) string {
-	parts := make([]string, 0, 2)
-	if httpState.Enabled {
-		parts = append(parts, fmt.Sprintf("http=%s:%d", httpState.Host, httpState.Port))
+// A failed reg.exe may have written its value. Project only commands from
+// our apply plan, keeping a replacement endpoint dormant until ProxyEnable.
+func (windowsBackend) projectApply(expected *ServiceState, owned ServiceState, action Action) bool {
+	if action.Kind == ActionNotifySettingsChanged {
+		return true
 	}
-	if httpsState.Enabled {
-		parts = append(parts, fmt.Sprintf("https=%s:%d", httpsState.Host, httpsState.Port))
+	a := action.Args
+	if action.Kind != ActionRegistrySet || action.Command != windowsRegCommand || len(a) != 9 ||
+		a[0] != "add" || a[1] != windowsInternetSettingsKey || a[2] != "/v" || a[4] != "/t" || a[6] != "/d" || a[8] != "/f" {
+		return false
 	}
-	return strings.Join(parts, ";")
+	switch {
+	case a[3] == "ProxyServer" && a[5] == "REG_SZ" && a[7] == owned.WinServer:
+		active := expected.HTTP.Enabled || expected.HTTPS.Enabled
+		expected.WinServer, expected.HTTP, expected.HTTPS = owned.WinServer, owned.HTTP, owned.HTTPS
+		expected.HTTP.Enabled, expected.HTTPS.Enabled = active, active
+	case a[3] == "ProxyEnable" && a[5] == "REG_DWORD" && a[7] == "1":
+		expected.HTTP, expected.HTTPS = owned.HTTP, owned.HTTPS
+	case a[3] == "ProxyOverride" && a[5] == "REG_SZ" && a[7] == strings.Join(owned.Bypass, ";"):
+		expected.Bypass = owned.Bypass
+	default:
+		return false
+	}
+	return true
 }
 
 func addWindowsBypassSteps(changes *plan, current []string, desired []string) {

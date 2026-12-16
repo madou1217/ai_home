@@ -31,14 +31,13 @@ type Runtime struct {
 // discovers a binary), and the process already holds administrator/root
 // privileges.
 //
-// Start uses context only for preflight cancellation. Once the child has
-// started, its lifetime is owned by the returned Runtime; canceling the context
-// does not stop the process, so callers should always call Close.
+// The context covers preflight and startup confirmation. After Start returns
+// successfully the caller owns the Runtime and must call Close.
 //
 // Start does not run Check. Integrations should call Check first so a bad
 // configuration is reported as *CheckError instead of an immediate child exit.
-// Start also does not detect an external TUN owner such as Clash Verge; the
-// integrating command is responsible for reporting that conflict.
+// Start fails closed on a conflicting or unconfirmed route and only returns
+// once the interface and any requested auto-routes have been observed.
 func Start(ctx context.Context, options Options) (*Runtime, error) {
 	if !options.AllowStart {
 		return nil, ErrStartDisabled
@@ -65,6 +64,12 @@ func Start(ctx context.Context, options Options) (*Runtime, error) {
 		return nil, err
 	}
 
+	if _, err := preflight(ctx, normalized); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	configDir, configPath, err := writeRuntimeConfig(config)
 	if err != nil {
 		return nil, err
@@ -87,6 +92,9 @@ func Start(ctx context.Context, options Options) (*Runtime, error) {
 		shutdownTimeout: normalized.shutdownTimeout,
 	}
 	go runtime.wait()
+	if err := runtime.awaitReady(ctx, normalized); err != nil {
+		return nil, errors.Join(err, runtime.Close())
+	}
 	return runtime, nil
 }
 

@@ -13,14 +13,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/windows"
-	"time"
 )
 
 const (
@@ -53,15 +52,16 @@ const (
 type WFPGuard struct {
 	options Options
 
-	mu        sync.Mutex
-	pids      map[int]uint64
-	roots     map[int]uint64
-	watcher   context.CancelFunc
-	active    bool
-	status    GuardStatus
-	dnsBridge *DoHBridge
+	// Serialize lifecycle operations without holding mu while the controller
+	// snapshots every guard (controller.mu -> guard.mu).
+	opMu    sync.Mutex
+	mu      sync.Mutex
+	pids    map[int]uint64
+	roots   map[int]uint64
+	watcher context.CancelFunc
+	active  bool
+	status  GuardStatus
 
-	nrptRule          string
 	siblingImage      string
 	redirectListener  net.Listener
 	redirectPort      uint16
@@ -90,8 +90,7 @@ func NewWFPGuard(options Options) (Guard, error) {
 	if err := options.Policy.Validate(options.ProxyURL); err != nil {
 		return nil, err
 	}
-	controller, err := sharedWFPController()
-	if err != nil {
+	if _, err := sharedWFPController(); err != nil {
 		return nil, err
 	}
 	guard := &WFPGuard{
@@ -105,7 +104,6 @@ func NewWFPGuard(options Options) (Guard, error) {
 			DNSMode: options.Policy.DNS,
 		},
 	}
-	controller.register(guard)
 	return guard, nil
 }
 
@@ -159,6 +157,9 @@ func openWFPDevice() (syscall.Handle, error) {
 // wfpDeviceAvailable reports whether the driver device can be opened. It is
 // used to choose the strict backend without forcing the WFP path.
 func wfpDeviceAvailable() bool {
+	if currentWFPController() != nil {
+		return true
+	}
 	handle, err := openWFPDevice()
 	if err != nil {
 		return false
@@ -177,12 +178,12 @@ func (controller *wfpController) unregister(guard *WFPGuard) {
 	controller.mu.Lock()
 	delete(controller.guards, guard)
 	controller.mu.Unlock()
-	_ = controller.applyUnion()
 }
 
 // applyUnion pushes the union of all guard process sets to the driver.
 func (controller *wfpController) applyUnion() error {
 	controller.mu.Lock()
+	defer controller.mu.Unlock()
 	union := make(map[int]struct{})
 	for guard := range controller.guards {
 		guard.mu.Lock()
@@ -195,7 +196,6 @@ func (controller *wfpController) applyUnion() error {
 	for pid := range union {
 		pids = append(pids, pid)
 	}
-	controller.mu.Unlock()
 	return controller.setOwnerPIDs(os.Getpid(), pids)
 }
 
@@ -204,7 +204,7 @@ func (controller *wfpController) applyUnion() error {
 // instance erase the first instance's protected set.
 func (controller *wfpController) setOwnerPIDs(owner int, pids []int) error {
 	if len(pids) > wfpMaxPIDs {
-		pids = pids[:wfpMaxPIDs]
+		return fmt.Errorf("WFP PID 数量 %d 超过上限 %d，未下发截断集合", len(pids), wfpMaxPIDs)
 	}
 	input := make([]byte, 8+4*len(pids))
 	binary.LittleEndian.PutUint32(input[:4], uint32(owner))
@@ -266,33 +266,24 @@ func (guard *WFPGuard) Start(context.Context) error {
 	if guard == nil {
 		return errors.New("netguard: nil guard")
 	}
-	guard.mu.Lock()
-	guard.active = true
-	guard.status.Active = true
+	guard.opMu.Lock()
+	defer guard.opMu.Unlock()
+	if guard.active {
+		return nil
+	}
+	controller, err := sharedWFPController()
+	if err != nil {
+		return err
+	}
 	if os.Getenv("AIH_NETGUARD_TRANSPARENT") == "1" && guard.options.ProxyURL != "" {
 		if err := guard.startRedirect(); err != nil {
-			guard.status.Active = false
 			return err
 		}
 	}
-	if guard.options.Policy.DNS == DNSBridge && guard.options.ProxyURL != "" {
-		// NRPT can only point at an IP (implicit UDP 53), so the bridge must
-		// own 127.0.0.1:53 while the rule is active.
-		bridge, err := NewDoHBridgeOn(guard.options.ProxyURL, "https://1.1.1.1/dns-query", "127.0.0.1:53")
-		if err != nil {
-			guard.status.Active = false
-			return err
-		}
-		rule := "AIHNetGuard-" + sanitizeRuleName(guard.options.InstanceID)
-		if err := addNRPTRule(context.Background(), rule); err != nil {
-			_ = bridge.Close()
-			guard.status.Active = false
-			return err
-		}
-		guard.dnsBridge = bridge
-		guard.nrptRule = rule
-		guard.status.DNSAddr = "127.0.0.1:53"
-	}
+	controller.register(guard)
+	guard.mu.Lock()
+	guard.active = true
+	guard.status.LastError = ""
 	guard.mu.Unlock()
 	return nil
 }
@@ -322,13 +313,13 @@ func (guard *WFPGuard) startRedirect() error {
 	return nil
 }
 
-func (guard *WFPGuard) syncRedirects() {
+func (guard *WFPGuard) syncRedirects() error {
 	if guard.redirectPort == 0 {
-		return
+		return nil
 	}
 	controller := currentWFPController()
 	if controller == nil {
-		return
+		return nil
 	}
 	guard.mu.Lock()
 	pids := make([]int, 0, len(guard.pids))
@@ -337,7 +328,7 @@ func (guard *WFPGuard) syncRedirects() {
 	}
 	guard.mu.Unlock()
 	if len(pids) == 0 {
-		return
+		return nil
 	}
 	input := make([]byte, 4+16*len(pids))
 	binary.LittleEndian.PutUint32(input[0:4], uint32(len(pids)))
@@ -352,16 +343,19 @@ func (guard *WFPGuard) syncRedirects() {
 	if strings.TrimSpace(os.Getenv("AIH_NETGUARD_DEBUG")) != "" {
 		fmt.Fprintf(os.Stderr, "wfp redirect add pids=%v port4=%d port6=%d\n", pids, guard.redirectPort, guard.redirectPort6)
 	}
-	_ = deviceIoControl(controller.handle, wfpIoctlAddRedirect, input, nil)
+	if err := deviceIoControl(controller.handle, wfpIoctlAddRedirect, input, nil); err != nil {
+		return fmt.Errorf("设置 WFP TCP 重定向失败: %w", err)
+	}
+	return nil
 }
 
-func (guard *WFPGuard) deleteRedirects(pids []int) {
+func (guard *WFPGuard) deleteRedirects(pids []int) error {
 	controller := currentWFPController()
 	if controller == nil {
-		return
+		return nil
 	}
 	if len(pids) == 0 {
-		return
+		return nil
 	}
 	if strings.TrimSpace(os.Getenv("AIH_NETGUARD_DEBUG")) != "" {
 		fmt.Fprintf(os.Stderr, "wfp redirect del pids=%v\n", pids)
@@ -371,7 +365,10 @@ func (guard *WFPGuard) deleteRedirects(pids []int) {
 	for index, pid := range pids {
 		binary.LittleEndian.PutUint32(input[4+4*index:], uint32(pid))
 	}
-	_ = deviceIoControl(controller.handle, wfpIoctlDelRedirect, input, nil)
+	if err := deviceIoControl(controller.handle, wfpIoctlDelRedirect, input, nil); err != nil {
+		return fmt.Errorf("移除 WFP TCP 重定向失败: %w", err)
+	}
+	return nil
 }
 
 // redirectDestination reads the original destination stored by the driver in
@@ -519,6 +516,11 @@ func (guard *WFPGuard) SetProcessTree(ctx context.Context, rootPID int, pids []i
 	if guard == nil {
 		return errors.New("netguard: nil guard")
 	}
+	guard.opMu.Lock()
+	defer guard.opMu.Unlock()
+	if !guard.active {
+		return errors.New("WFP Guard 尚未启动")
+	}
 	guard.mu.Lock()
 	if rootPID > 0 {
 		created, _ := processCreateTime(rootPID)
@@ -531,28 +533,44 @@ func (guard *WFPGuard) SetProcessTree(ctx context.Context, rootPID int, pids []i
 			guard.pids[pid] = created
 		}
 	}
-	startWatcher := guard.watcher == nil && (len(guard.roots) > 0 || len(guard.pids) > 0) && ctx != nil
-	var watcherCtx context.Context
-	var cancel context.CancelFunc
-	if startWatcher {
-		watcherCtx, cancel = context.WithCancel(ctx)
-		guard.watcher = cancel
-	}
-	guard.status.ProtectedPIDs = len(guard.pids)
+	count := len(guard.pids)
 	guard.mu.Unlock()
-
-	if startWatcher {
+	if count == 0 {
+		return errors.New("WFP 没有可挂载的 PID")
+	}
+	if err := guard.syncPolicy(nil); err != nil {
+		return err
+	}
+	if guard.watcher == nil && ctx != nil {
+		watcherCtx, cancel := context.WithCancel(ctx)
+		guard.watcher = cancel
 		go guard.trackProcessTree(watcherCtx)
 	}
-	controller, err := sharedWFPController()
-	if err != nil {
-		return err
-	}
-	if err := controller.applyUnion(); err != nil {
-		return err
-	}
-	guard.syncRedirects()
 	return nil
+}
+
+// Caller holds opMu. Never claim a PID count before both driver calls succeed.
+func (guard *WFPGuard) syncPolicy(removed []int) error {
+	var err error
+	if len(removed) > 0 && guard.redirectPort != 0 {
+		err = guard.deleteRedirects(removed)
+	}
+	if applyErr := currentWFPController().applyUnion(); applyErr != nil {
+		err = errors.Join(err, applyErr)
+	} else {
+		err = errors.Join(err, guard.syncRedirects())
+	}
+	guard.mu.Lock()
+	defer guard.mu.Unlock()
+	guard.status.LastError = ""
+	guard.status.ProtectedPIDs = 0
+	if err != nil {
+		guard.status.LastError = err.Error()
+	} else {
+		guard.status.ProtectedPIDs = len(guard.pids)
+	}
+	guard.status.Active = guard.status.ProtectedPIDs > 0
+	return err
 }
 
 // trackProcessTree polls the Windows process snapshot and adds all descendants
@@ -571,48 +589,27 @@ func (guard *WFPGuard) trackProcessTree(ctx context.Context) {
 }
 
 func (guard *WFPGuard) refreshDescendants() {
+	guard.opMu.Lock()
+	defer guard.opMu.Unlock()
+	if !guard.active {
+		return
+	}
 	guard.mu.Lock()
 	removed := guard.pruneLocked()
-	changed := len(removed) > 0
 	roots := make([]int, 0, len(guard.roots))
 	for root := range guard.roots {
 		roots = append(roots, root)
 	}
-	if guard.siblingImage != "" && guard.active {
-		for _, pid := range pidsByImageName(guard.siblingImage) {
-			if _, exists := guard.pids[pid]; !exists {
-				created, _ := processCreateTime(pid)
-				guard.pids[pid] = created
-				changed = true
-			}
-		}
-		guard.status.ProtectedPIDs = len(guard.pids)
-	}
-	active := guard.active
 	guard.mu.Unlock()
-	if len(roots) == 0 && guard.siblingImage == "" || !active {
-		if changed {
-			if len(removed) > 0 {
-				guard.deleteRedirects(removed)
-			}
-			guard.applyUnion()
-		}
-		return
-	}
 	var children []int
+	if guard.siblingImage != "" {
+		children = pidsByImageName(guard.siblingImage)
+	}
 	for _, root := range roots {
 		children = append(children, descendantPIDs(root)...)
 	}
-	if len(children) == 0 {
-		if changed {
-			if len(removed) > 0 {
-				guard.deleteRedirects(removed)
-			}
-			guard.applyUnion()
-		}
-		return
-	}
 	guard.mu.Lock()
+	changed := len(removed) > 0 || guard.status.LastError != ""
 	for _, pid := range children {
 		if _, exists := guard.pids[pid]; !exists {
 			created, _ := processCreateTime(pid)
@@ -620,15 +617,10 @@ func (guard *WFPGuard) refreshDescendants() {
 			changed = true
 		}
 	}
-	guard.status.ProtectedPIDs = len(guard.pids)
 	guard.mu.Unlock()
 	if changed {
-		if len(removed) > 0 {
-			guard.deleteRedirects(removed)
-		}
-		guard.applyUnion()
-		guard.syncRedirects()
-	}
+		_ = guard.syncPolicy(removed)
+	} // retained in Status
 }
 
 // pruneLocked drops PIDs whose process exited or whose PID was reused and
@@ -652,19 +644,14 @@ func (guard *WFPGuard) pruneLocked() []int {
 	return removed
 }
 
-func (guard *WFPGuard) applyUnion() {
-	if controller := currentWFPController(); controller != nil {
-		if err := controller.applyUnion(); err != nil {
-			guard.mu.Lock()
-			guard.status.LastError = err.Error()
-			guard.mu.Unlock()
-		}
-	}
-}
-
 func (guard *WFPGuard) Stop(context.Context) error {
 	if guard == nil {
 		return errors.New("netguard: nil guard")
+	}
+	guard.opMu.Lock()
+	defer guard.opMu.Unlock()
+	if !guard.active {
+		return nil
 	}
 	guard.mu.Lock()
 	if guard.watcher != nil {
@@ -685,73 +672,31 @@ func (guard *WFPGuard) Stop(context.Context) error {
 		_ = guard.redirectListener6.Close()
 		guard.redirectListener6 = nil
 	}
-	if guard.nrptRule != "" {
-		deleteNRPTRule(guard.nrptRule)
-		guard.nrptRule = ""
-	}
-	if guard.dnsBridge != nil {
-		_ = guard.dnsBridge.Close()
-		guard.dnsBridge = nil
-	}
+	redirected := guard.redirectPort != 0
 	guard.redirectPort = 0
 	guard.redirectPort6 = 0
 	guard.pids = make(map[int]uint64)
 	guard.roots = make(map[int]uint64)
 	guard.status.ProtectedPIDs = 0
 	guard.mu.Unlock()
-	if controller := currentWFPController(); controller != nil {
-		guard.deleteRedirects(pids)
-		controller.unregister(guard)
-		_ = controller.applyUnion()
+	var err error
+	if redirected {
+		err = guard.deleteRedirects(pids)
 	}
-	return nil
-}
-
-// sanitizeRuleName keeps letters/digits/-_ for a netsh rule name.
-func sanitizeRuleName(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return "default"
-	}
-	mapped := strings.Map(func(symbol rune) rune {
-		switch {
-		case symbol >= 'a' && symbol <= 'z', symbol >= 'A' && symbol <= 'Z',
-			symbol >= '0' && symbol <= '9', symbol == '-', symbol == '_':
-			return symbol
-		}
-		return '-'
-	}, raw)
-	if len(mapped) > 48 {
-		mapped = mapped[:48]
-	}
-	return mapped
-}
-
-func addNRPTRule(ctx context.Context, name string) error {
-	script := fmt.Sprintf("Add-DnsClientNrptRule -Namespace '.' -NameServers '127.0.0.1' -DisplayName '%s' -Comment 'aih-netguard'", name)
-	command := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", script)
-	if output, err := command.CombinedOutput(); err != nil {
-		return fmt.Errorf("添加 NRPT 规则失败: %v (%s)", err, strings.TrimSpace(string(output)))
-	}
-	return nil
-}
-
-func deleteNRPTRule(name string) {
-	script := fmt.Sprintf("Get-DnsClientNrptRule | Where-Object { $_.DisplayName -eq '%s' } | Remove-DnsClientNrptRule -Force", name)
-	_ = exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script).Run()
+	controller := currentWFPController()
+	controller.unregister(guard)
+	return errors.Join(err, controller.applyUnion())
 }
 
 func (guard *WFPGuard) Status() GuardStatus {
 	guard.mu.Lock()
 	status := guard.status
 	guard.mu.Unlock()
-	if controller := currentWFPController(); controller != nil {
-		if count, blocked, err := controller.status(); err == nil {
-			status.Blocked = uint64(blocked)
-			if status.ProtectedPIDs == 0 {
-				status.ProtectedPIDs = int(count)
-			}
-		} else {
+	// The device counters are owner-wide, not per instance. Never borrow a
+	// sibling guard's protected PID count or blocked traffic.
+	if controller := currentWFPController(); controller != nil && status.Active {
+		if _, _, err := controller.status(); err != nil {
+			status.Active = false
 			status.LastError = err.Error()
 		}
 	}

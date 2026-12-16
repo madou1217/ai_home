@@ -6,7 +6,8 @@ package netguard
 // driver the guard redirects TCP (v4/v6) transparently; without it the
 // WinDivert fallback only blocks external traffic.
 func DescribeCapabilities() Capabilities {
-	wfp := wfpDeviceAvailable()
+	backend := strictWindowsBackendName()
+	wfp := (backend == "" || backend == "wfp") && wfpDeviceAvailable()
 	capability := Capabilities{
 		OS:             "windows",
 		Backend:        "windivert",
@@ -15,6 +16,10 @@ func DescribeCapabilities() Capabilities {
 		UDPBlock:       true,
 		DNSStrict:      false,
 		NeedsElevation: true,
+	}
+	if !wfp && backend != "" && backend != "windivert" {
+		capability.Backend = "unavailable"
+		capability.UDPBlock = false
 	}
 	if wfp {
 		capability.Backend = "wfp"

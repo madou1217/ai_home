@@ -40,12 +40,31 @@ func (backend linuxBackend) capture(ctx context.Context, run runner) (Snapshot, 
 	snapshot.Metadata = map[string]string{linuxProxyModeKey: mode}
 
 	state := newServiceState(linuxServiceName, "", "")
-	if mode == "manual" {
-		if state.HTTP, err = captureLinuxProxyState(ctx, run, linuxHTTPProxySchema, true); err != nil {
+	state.Mode = mode
+	if mode == "auto" {
+		state.OtherProxy = "GNOME 自动代理"
+	}
+	// Manual fields remain stored even when the current mode is none/auto.
+	if state.HTTP, err = captureLinuxProxyState(ctx, run, linuxHTTPProxySchema, true); err != nil {
+		return Snapshot{}, err
+	}
+	if state.HTTPS, err = captureLinuxProxyState(ctx, run, linuxHTTPSProxySchema, false); err != nil {
+		return Snapshot{}, err
+	}
+	if mode != "manual" {
+		state.HTTP.Enabled, state.HTTPS.Enabled = false, false
+	}
+	for _, protocol := range []string{"socks", "ftp"} {
+		host, err := gsettingsGet(ctx, run, linuxProxySchema+"."+protocol, "host")
+		if err != nil {
 			return Snapshot{}, err
 		}
-		if state.HTTPS, err = captureLinuxProxyState(ctx, run, linuxHTTPSProxySchema, false); err != nil {
-			return Snapshot{}, err
+		if len(parseGVariantStrings(host)) != 1 {
+			return Snapshot{}, ErrDetectFailed
+		}
+		if gvariantFirst(host) != "" {
+			state.OtherProxy = "GNOME " + protocol
+			break
 		}
 	}
 	bypass, err := gsettingsGet(ctx, run, linuxProxySchema, "ignore-hosts")
@@ -53,6 +72,9 @@ func (backend linuxBackend) capture(ctx context.Context, run runner) (Snapshot, 
 		return Snapshot{}, err
 	}
 	state.Bypass = parseGVariantStrings(bypass)
+	if bypass != "@as []" && gvariantStringArray(state.Bypass) != bypass {
+		return Snapshot{}, fmt.Errorf("无法无损解析 ignore-hosts: %w", ErrDetectFailed)
+	}
 	snapshot.Services = append(snapshot.Services, state)
 	return snapshot, nil
 }
@@ -82,6 +104,9 @@ func (backend linuxBackend) apply(ctx context.Context, run runner, options Apply
 		return Result{Platform: runtime.GOOS, Scope: ScopeLinuxGNOMESettings}, err
 	}
 	current := snapshot.Services[0]
+	if err := checkExpected(current, options.expected); err != nil {
+		return Result{}, err
+	}
 	desiredHTTP := ProxyState{Enabled: true, Host: options.HTTP.Host, Port: options.HTTP.Port}
 	desiredHTTPS := ProxyState{Enabled: true, Host: options.HTTPS.Host, Port: options.HTTPS.Port}
 
@@ -96,6 +121,44 @@ func (backend linuxBackend) apply(ctx context.Context, run runner, options Apply
 	return changes.execute(ctx, run, options.DryRun)
 }
 
+// gsettings changes one key per command. Host and port may be only partly
+// updated, and neither is active until the mode becomes manual.
+func (linuxBackend) projectApply(state *ServiceState, owned ServiceState, action Action) bool {
+	if len(action.Args) != 4 || action.Args[0] != "set" {
+		return false
+	}
+	schema, key := action.Args[1], action.Args[2]
+	switch schema {
+	case linuxProxySchema:
+		switch key {
+		case "ignore-hosts":
+			state.Bypass = owned.Bypass
+		case "mode":
+			state.Mode = owned.Mode
+		default:
+			return false
+		}
+	case linuxHTTPProxySchema, linuxHTTPSProxySchema:
+		proxy, want := &state.HTTP, owned.HTTP
+		if schema == linuxHTTPSProxySchema {
+			proxy, want = &state.HTTPS, owned.HTTPS
+		}
+		switch key {
+		case "host":
+			proxy.Host = want.Host
+		case "port":
+			proxy.Port = want.Port
+		default:
+			return false
+		}
+	default:
+		return false
+	}
+	state.HTTP.Enabled = state.Mode == "manual" && state.HTTP.Host != "" && state.HTTP.Port > 0
+	state.HTTPS.Enabled = state.Mode == "manual" && state.HTTPS.Host != "" && state.HTTPS.Port > 0
+	return true
+}
+
 func (backend linuxBackend) restore(ctx context.Context, run runner, snapshot Snapshot, options RestoreOptions) (Result, error) {
 	targets, err := restoreTargets(snapshot, options)
 	if err != nil {
@@ -106,6 +169,9 @@ func (backend linuxBackend) restore(ctx context.Context, run runner, snapshot Sn
 		return Result{Platform: runtime.GOOS, Scope: ScopeLinuxGNOMESettings}, err
 	}
 	current := currentSnapshot.Services[0]
+	if err := checkExpected(current, options.expected); err != nil {
+		return Result{}, err
+	}
 
 	mode := snapshot.Metadata[linuxProxyModeKey]
 	if mode == "" {
@@ -117,6 +183,9 @@ func (backend linuxBackend) restore(ctx context.Context, run runner, snapshot Sn
 		}
 	}
 	changes := newPlan("restore", ScopeLinuxGNOMESettings)
+	if mode != "manual" {
+		addLinuxModeSteps(changes, current.Mode, mode)
+	}
 	for _, target := range targets {
 		if target.Service != linuxServiceName {
 			return Result{Platform: runtime.GOOS, Scope: ScopeLinuxGNOMESettings}, fmt.Errorf(
@@ -130,7 +199,7 @@ func (backend linuxBackend) restore(ctx context.Context, run runner, snapshot Sn
 				target.Service, ErrAuthNotRestorable,
 			)
 		}
-		if mode == "manual" {
+		if mode == "manual" || target.Mode != "" {
 			addLinuxProxySteps(changes, linuxHTTPProxySchema, current.HTTP, target.HTTP)
 			addLinuxProxySteps(changes, linuxHTTPSProxySchema, current.HTTPS, target.HTTPS)
 			if current.HTTP.Authentication {
@@ -139,7 +208,9 @@ func (backend linuxBackend) restore(ctx context.Context, run runner, snapshot Sn
 		}
 		addLinuxBypassSteps(changes, current.Bypass, target.Bypass)
 	}
-	addLinuxModeSteps(changes, currentSnapshot.Metadata[linuxProxyModeKey], mode)
+	if mode == "manual" {
+		addLinuxModeSteps(changes, current.Mode, mode)
+	}
 	return changes.execute(ctx, run, options.DryRun)
 }
 
@@ -153,17 +224,23 @@ func captureLinuxProxyState(ctx context.Context, run runner, schema string, with
 		return ProxyState{}, err
 	}
 	port, err := strconv.Atoi(strings.TrimSpace(portText))
-	if err != nil {
-		port = 0
+	if err != nil || port < 0 || port > 65535 || len(parseGVariantStrings(host)) != 1 || gvariantQuote(gvariantFirst(host)) != host {
+		return ProxyState{}, fmt.Errorf("无法确认 %s 地址: %w", schema, ErrDetectFailed)
 	}
 	state := ProxyState{Host: gvariantFirst(host), Port: port}
+	if state.Host != "" && validateHost(state.Host) != nil {
+		return ProxyState{}, fmt.Errorf("无法安全还原 %s 地址: %w", schema, ErrDetectFailed)
+	}
 	state.Enabled = state.Host != "" && state.Port > 0
 	if withAuth {
 		auth, err := gsettingsGet(ctx, run, schema, "use-authentication")
 		if err != nil {
 			return ProxyState{}, err
 		}
-		state.Authentication = strings.TrimSpace(auth) == "true"
+		if auth != "true" && auth != "false" {
+			return ProxyState{}, ErrDetectFailed
+		}
+		state.Authentication = auth == "true"
 		if state.Authentication {
 			user, err := gsettingsGet(ctx, run, schema, "authentication-user")
 			if err != nil {
@@ -181,8 +258,8 @@ func linuxProxyMode(ctx context.Context, run runner) (string, error) {
 		return "", err
 	}
 	mode := strings.Trim(strings.TrimSpace(raw), "'")
-	if mode == "" {
-		mode = "none"
+	if mode != "none" && mode != "manual" && mode != "auto" {
+		return "", fmt.Errorf("无法确认 GNOME 代理模式: %w", ErrDetectFailed)
 	}
 	return mode, nil
 }
@@ -213,22 +290,14 @@ func gsettingsProbeFailure(op string, outcome runResult) error {
 // addLinuxProxySteps writes host and port for one GNOME proxy schema. GNOME has
 // no per-protocol enabled flag in manual mode: an empty host disables it.
 func addLinuxProxySteps(changes *plan, schema string, current, desired ProxyState) {
-	if !desired.Enabled {
-		if current.Enabled {
-			changes.addCommand(linuxServiceName, ActionGSettingsSet, gsettingsCommand,
-				[]string{"set", schema, "host", gvariantQuote("")}, nil)
-			changes.addCommand(linuxServiceName, ActionGSettingsSet, gsettingsCommand,
-				[]string{"set", schema, "port", "0"}, nil)
-		}
-		return
+	if current.Host != desired.Host {
+		changes.addCommand(linuxServiceName, ActionGSettingsSet, gsettingsCommand,
+			[]string{"set", schema, "host", gvariantQuote(desired.Host)}, nil)
 	}
-	if !stateDiffers(current, desired) {
-		return
+	if current.Port != desired.Port {
+		changes.addCommand(linuxServiceName, ActionGSettingsSet, gsettingsCommand,
+			[]string{"set", schema, "port", strconv.Itoa(desired.Port)}, nil)
 	}
-	changes.addCommand(linuxServiceName, ActionGSettingsSet, gsettingsCommand,
-		[]string{"set", schema, "host", gvariantQuote(desired.Host)}, nil)
-	changes.addCommand(linuxServiceName, ActionGSettingsSet, gsettingsCommand,
-		[]string{"set", schema, "port", strconv.Itoa(desired.Port)}, nil)
 }
 
 func addLinuxAuthDisableSteps(changes *plan) {

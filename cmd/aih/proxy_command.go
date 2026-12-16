@@ -30,6 +30,29 @@ func runProxyCommand(ctx context.Context, arguments []string, runtime commandRun
 		return nil
 	}
 	if arguments[0] == "service" {
+		// The service installer rebuilds argv. Never drop a dry-run or
+		// silently substitute default takeover settings on the next login.
+		if len(arguments) > 1 {
+			action := strings.TrimSpace(arguments[1])
+			if action == "install" || action == "uninstall" || action == "status" {
+				options, err := parseProxyServeOptions(arguments[2:])
+				if err != nil {
+					return err
+				}
+				if options.tunDryRun || options.systemDryRun {
+					return errors.New("proxy service 不支持 dry-run；请使用 aih proxy serve 预检，未执行服务操作")
+				}
+				if action == "install" && (options.tun || options.system) {
+					if !options.anonymous || options.httpPortSet || options.socksPortSet || options.tunAddresses != "" || options.tunSingBox != "" || options.tunLogFile != "" {
+						return errors.New("proxy service 无法保留自定义接管地址、内核、日志、端口或认证方式；请使用 aih proxy serve，未安装服务")
+					}
+					var takeover serveTakeover
+					if err := takeover.preflight(ctx, runtime, options); err != nil {
+						return fmt.Errorf("接管预检失败，未安装服务: %w", err)
+					}
+				}
+			}
+		}
 		return runProxyServiceCommand(ctx, arguments[1:], runtime)
 	}
 	if arguments[0] == "regions" {
@@ -42,13 +65,15 @@ func runProxyCommand(ctx context.Context, arguments []string, runtime commandRun
 }
 
 func writeProxyCommandUsage(runtime commandRuntime) {
-	_, _ = fmt.Fprintln(runtime.stdout, "用法: aih proxy serve [--selector auto|pool|ssh:<id>|节点ID|地区范围 us,sg / lax / exclude:cn] [--server URL | --ssh <connectionId> | --peer <connectionId> | --fabric <nodeId>] [--fabric-path <pathId>] [--allow-relay] [--no-socks] [--system --system-service <name>] [--system-dry-run] [--json]")
+	_, _ = fmt.Fprintln(runtime.stdout, "用法: aih proxy serve [--selector auto|pool|ssh:<id>|节点ID|地区范围 us,sg / lax / exclude:cn] [--server URL | --ssh <connectionId> | --peer <connectionId> | --fabric <nodeId>] [--fabric-path <pathId>] [--allow-relay] [--no-socks] [--system --system-service <name>] [--system-dry-run] [--tun [--tun-dry-run]] [--json]")
 	_, _ = fmt.Fprintln(runtime.stdout, "")
 	_, _ = fmt.Fprintln(runtime.stdout, "通过远端 AIH Server 的代理租约，在当前主机建立 loopback HTTP 与 SOCKS5 代理入口。")
 	_, _ = fmt.Fprintln(runtime.stdout, "需要 AIH_SERVER_MANAGEMENT_KEY；--server 直达管理面，--ssh 自动建立本地转发。")
 	_, _ = fmt.Fprintln(runtime.stdout, "--peer 在远端 AIH 上启动代理入口并经 SSH 转发到本机，不需要远端管理密钥；--peer-via 可指定跳板。")
 	_, _ = fmt.Fprintln(runtime.stdout, "--fabric 经 Network Fabric proxy-borrow mTLS 服务借用已信任节点的代理出口，无需远端管理密钥或 shell。")
 	_, _ = fmt.Fprintln(runtime.stdout, "--system 显式写入系统 HTTP/HTTPS 代理，退出时恢复；macOS 必须指定 --system-service。")
+	_, _ = fmt.Fprintln(runtime.stdout, "--tun 需要管理员权限；--tun-no-auto-route 仅创建接口。DNS 直连，HTTP 上游不承载非 DNS UDP。")
+	_, _ = fmt.Fprintln(runtime.stdout, "--tun-dry-run / --system-dry-run 仅做本地预检；不取租约、不监听、不改系统，不能混用真实接管。")
 	_, _ = fmt.Fprintln(runtime.stdout, "aih proxy regions [--all] [--json] 查看 2 字国家码 / 3 字城市码及中文名。")
 	_, _ = fmt.Fprintln(runtime.stdout, "命令持续运行，Ctrl+C 释放租约；不会修改系统代理，除非指定 --system。")
 }
@@ -125,7 +150,7 @@ func parseProxyServeOptions(args []string) (proxyServeOptions, error) {
 	flags.BoolVar(&options.system, "system", false, "把入口写入系统 HTTP/HTTPS 代理，退出时恢复")
 	flags.StringVar(&options.systemService, "system-service", "", "系统网络服务名（macOS 必填，例如 Wi-Fi）")
 	flags.BoolVar(&options.systemDryRun, "system-dry-run", false, "只打印系统代理动作，不实际修改")
-	flags.BoolVar(&options.systemForce, "system-force", false, "即使已有系统代理也强制接管（默认不抢占）")
+	flags.BoolVar(&options.systemForce, "system-force", false, "仅允许接管可恢复的已有 HTTP/HTTPS 代理（默认不抢占）")
 	flags.DurationVar(&options.renewInterval, "renew-interval", time.Minute, "租约续期间隔（默认 1m，用于及时发现 Server 重启）；0 表示关闭续期")
 	flags.StringVar(&options.managementKeyFile, "management-key-file", "", "从 0600 文件读取 Management Key（服务模式使用）")
 	flags.BoolVar(&options.tun, "tun", false, "显式创建本地 TUN 并接管系统流量（需要 root/管理员）")
@@ -138,7 +163,7 @@ func parseProxyServeOptions(args []string) (proxyServeOptions, error) {
 	flags.StringVar(&options.tunDNS, "tun-dns", "223.5.5.5", "TUN 直连 DNS 服务器 IP")
 	flags.StringVar(&options.tunSingBox, "tun-singbox", "", "sing-box 内核路径；空值自动发现")
 	flags.StringVar(&options.tunLogFile, "tun-log-file", "", "TUN 内核日志路径；空值使用 <aiHome>/logs/proxy-tun.log")
-	flags.BoolVar(&options.tunDryRun, "tun-dry-run", false, "只生成并校验 TUN 配置，不创建接口、不改路由")
+	flags.BoolVar(&options.tunDryRun, "tun-dry-run", false, "只校验配置与本地接口/路由，不取租约、不监听、不改路由")
 	flags.BoolVar(&options.exitOnStdinEOF, "exit-on-stdin-eof", false, "stdin 关闭时退出（--peer 远端子进程使用）")
 	flags.BoolVar(&options.json, "json", false, "以 JSON 输出入口信息")
 	// launchd/systemd 的 autostart 会追加该监督器参数：包装器被 SIGKILL 时
@@ -228,6 +253,9 @@ func parseProxyServeOptions(args []string) (proxyServeOptions, error) {
 	if options.systemDryRun && !options.system {
 		return options, errors.New("--system-dry-run 需要配合 --system 使用")
 	}
+	if options.systemForce && !options.system {
+		return options, errors.New("--system-force 需要配合 --system 使用")
+	}
 	if options.systemService != "" && !options.system {
 		return options, errors.New("--system-service 需要配合 --system 使用")
 	}
@@ -236,6 +264,12 @@ func parseProxyServeOptions(args []string) (proxyServeOptions, error) {
 	}
 	if options.tunDryRun && !options.tun {
 		return options, errors.New("--tun-dry-run 需要配合 --tun 使用")
+	}
+	if options.system && options.tun && options.tunDryRun != options.systemDryRun {
+		return options, errors.New("不能混用 dry-run 和真实接管；请同时指定 --tun-dry-run 和 --system-dry-run 或分别预检")
+	}
+	if options.tunNoAutoRoute && options.tunStrictRoute {
+		return options, errors.New("--tun-strict-route 需要自动路由，不能与 --tun-no-auto-route 同用")
 	}
 	if !options.tun && (options.tunInterface != "" || options.tunAddresses != "" || options.tunSingBox != "" || options.tunLogFile != "" || options.tunNoAutoRoute || options.tunStrictRoute || options.tunStack != "system" || options.tunDNS != "223.5.5.5" || options.tunMTU != 9000) {
 		return options, errors.New("TUN 相关参数需要配合 --tun 使用")
@@ -261,8 +295,24 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 		}
 		return err
 	}
+	var takeover serveTakeover
+	// A dry run must not enter the lease/SSH/listener/publication lifecycle.
+	if options.tun || options.system {
+		if err := takeover.preflight(context.Background(), runtime, options); err != nil || options.tunDryRun || options.systemDryRun {
+			return err
+		}
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if options.tun || options.system {
+		takeover.cancel = stop
+		ctx = context.WithValue(ctx, takeoverContextKey{}, &takeover)
+		defer func() {
+			if takeover.cleanupErr != nil {
+				err = errors.Join(err, takeover.cleanupErr)
+			}
+		}()
+	}
 	if options.exitWithParent {
 		// 包装器被杀时它无法转发信号；由子进程自己发现父进程消失。
 		go watchParentProcess(ctx, os.Getppid(), stop)
@@ -335,6 +385,12 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 	}()
 	lease := unit.lease
 	tunDone := unit.tunDone
+	// The child may have exited while --system was being applied.
+	select {
+	case <-tunDone:
+		return errors.New("TUN 内核在入口发布前已退出，将关闭入口")
+	default:
+	}
 	if options.json {
 		encoded, marshalErr := json.MarshalIndent(map[string]any{
 			"ok":            true,
@@ -342,7 +398,9 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 			"socks5Url":     lease.socksURL,
 			"name":          lease.leaseName(),
 			"selector":      options.selector,
-			"systemProxy":   options.system,
+			"systemProxy":   unit.restoreSystem != nil,
+			"tunStarted":    unit.tunDone != nil,
+			"tunAutoRoute":  unit.tunDone != nil && !options.tunNoAutoRoute,
 			"systemService": options.systemService,
 		}, "", "  ")
 		if marshalErr != nil {

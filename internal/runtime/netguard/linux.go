@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
+	"time"
 )
 
 const linuxCgroupRoot = "/sys/fs/cgroup/aih-netguard"
@@ -26,18 +28,20 @@ const linuxCgroupRoot = "/sys/fs/cgroup/aih-netguard"
 type LinuxGuard struct {
 	options Options
 
-	mu            sync.Mutex
-	id            string
-	cgroup        string
-	table         string
-	started       bool
-	protected     int
-	dnsBridge     *DoHBridge
-	redirectV4    net.Listener
-	redirectV6    net.Listener
-	redirectPort4 uint16
-	redirectPort6 uint16
-	natTable      string
+	mu                             sync.Mutex
+	id                             string
+	cgroup                         string
+	table                          string
+	started                        bool
+	protected                      int
+	dnsBridge                      *DoHBridge
+	dnsBridge6                     *DoHBridge
+	ownsGroup, ownsFilter, ownsDNS bool
+	redirectV4                     net.Listener
+	redirectV6                     net.Listener
+	redirectPort4                  uint16
+	redirectPort6                  uint16
+	natTable                       string
 }
 
 // NewLinuxGuard creates a Linux strict guard.
@@ -60,7 +64,7 @@ func NewLinuxGuard(options Options) (Guard, error) {
 	}, nil
 }
 
-func (guard *LinuxGuard) Start(ctx context.Context) error {
+func (guard *LinuxGuard) Start(ctx context.Context) (err error) {
 	if guard == nil {
 		return errors.New("netguard: nil guard")
 	}
@@ -69,55 +73,37 @@ func (guard *LinuxGuard) Start(ctx context.Context) error {
 	if guard.started {
 		return nil
 	}
-	if err := sudoRun(ctx, "mkdir", "-p", guard.cgroup); err != nil {
-		return fmt.Errorf("创建 cgroup 失败: %w", err)
+	if guard.ownsGroup || guard.ownsFilter || guard.ownsDNS || guard.natTable != "" {
+		return errors.New("Linux Guard 上次清理未完成，请先核对并重试 Stop，未重新创建资源")
 	}
-	// Recreate the table so stale rules from a crashed run cannot accumulate.
-	if guard.dnsBridge != nil {
-		_ = guard.dnsBridge.Close()
-		guard.dnsBridge = nil
+	// Never delete an existing table/group to make room: IDs may collide
+	// with another resident instance or an unconfirmed previous run.
+	if err := sudoRun(ctx, "mkdir", "-p", linuxCgroupRoot); err != nil {
+		return fmt.Errorf("创建 cgroup 根目录失败: %w", err)
 	}
-	_ = sudoRun(ctx, "nft", "delete", "table", "inet", guard.table+"_dns")
-	_ = sudoRun(ctx, "nft", "delete", "table", "inet", guard.table)
-	if err := sudoRun(ctx, "nft", "add", "table", "inet", guard.table); err != nil {
+	if err := sudoRun(ctx, "mkdir", guard.cgroup); err != nil {
+		return fmt.Errorf("无法独占 cgroup，未替换已有实例: %w", err)
+	}
+	guard.ownsGroup = true
+	defer func() {
+		if err != nil {
+			cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			err = errors.Join(err, guard.cleanupLocked(cleanup))
+		}
+	}()
+	if err := sudoRun(ctx, "nft", "create", "table", "inet", guard.table); err != nil {
 		return fmt.Errorf("创建 nft table 失败: %w", err)
 	}
+	guard.ownsFilter = true
 	if err := sudoRun(ctx, "nft", "add", "chain", "inet", guard.table, "output",
 		"{ type filter hook output priority 0; policy accept; }"); err != nil {
 		return fmt.Errorf("创建 nft chain 失败: %w", err)
 	}
 	path := "aih-netguard/" + guard.id
 	if guard.options.Policy.DNS == DNSBridge && guard.options.ProxyURL != "" {
-		dnsTable := guard.table + "_dns"
-		if err := sudoRun(ctx, "nft", "add", "table", "inet", dnsTable); err != nil {
-			return fmt.Errorf("创建 DNS nat table 失败: %w", err)
-		}
-		if err := sudoRun(ctx, "nft", "add", "chain", "inet", dnsTable, "output",
-			"{ type nat hook output priority -100; policy accept; }"); err != nil {
-			return fmt.Errorf("创建 DNS nat chain 失败: %w", err)
-		}
-		bridge, err := NewDoHBridge(guard.options.ProxyURL, "https://1.1.1.1/dns-query")
-		if err != nil {
-			_ = sudoRun(context.Background(), "nft", "delete", "table", "inet", guard.table)
-			return fmt.Errorf("启动 DoH 桥失败: %w", err)
-		}
-		guard.dnsBridge = bridge
-		_, port, splitErr := net.SplitHostPort(bridge.Addr())
-		if splitErr != nil {
-			_ = bridge.Close()
-			return splitErr
-		}
-		redirect := port
-		rulesWithDNS := [][]string{
-			{"add", "rule", "inet", dnsTable, "output", "socket", "cgroupv2", "level", "2", strconv.Quote(path), "udp", "dport", "53", "redirect", "to", ":" + redirect},
-			{"add", "rule", "inet", dnsTable, "output", "socket", "cgroupv2", "level", "2", strconv.Quote(path), "tcp", "dport", "53", "redirect", "to", ":" + redirect},
-		}
-		for _, rule := range rulesWithDNS {
-			if err := sudoRun(ctx, "nft", rule...); err != nil {
-				_ = bridge.Close()
-				_ = sudoRun(context.Background(), "nft", "delete", "table", "inet", guard.table)
-				return fmt.Errorf("安装 DNS redirect 规则失败: %w", err)
-			}
+		if err := guard.startDNS(ctx, path); err != nil {
+			return err
 		}
 	}
 	rules := [][]string{
@@ -127,17 +113,52 @@ func (guard *LinuxGuard) Start(ctx context.Context) error {
 	}
 	for _, rule := range rules {
 		if err := sudoRun(ctx, "nft", rule...); err != nil {
-			_ = sudoRun(context.Background(), "nft", "delete", "table", "inet", guard.table)
 			return fmt.Errorf("安装 nft 规则失败: %w", err)
 		}
 	}
 	if linuxTransparentEnabled() {
 		if err := guard.startTransparentRedirect(ctx, path); err != nil {
-			_ = sudoRun(context.Background(), "nft", "delete", "table", "inet", guard.table)
 			return err
 		}
 	}
 	guard.started = true
+	return nil
+}
+
+// DNS must win before the general TCP redirect (-100). Only install a
+// redirect for a family with both UDP and TCP loopback listeners.
+func (guard *LinuxGuard) startDNS(ctx context.Context, path string) error {
+	table := guard.table + "_dns"
+	if err := sudoRun(ctx, "nft", "create", "table", "inet", table); err != nil {
+		return fmt.Errorf("创建 DNS nat table 失败: %w", err)
+	}
+	guard.ownsDNS = true
+	if err := sudoRun(ctx, "nft", "add", "chain", "inet", table, "output", "{ type nat hook output priority -101; policy accept; }"); err != nil {
+		return fmt.Errorf("创建 DNS nat chain 失败: %w", err)
+	}
+	for _, family := range []struct{ name, addr string }{{"ipv4", "127.0.0.1:0"}, {"ipv6", "[::1]:0"}} {
+		bridge, err := NewDoHBridgeOn(guard.options.ProxyURL, "https://1.1.1.1/dns-query", family.addr)
+		if family.name == "ipv6" && (errors.Is(err, syscall.EAFNOSUPPORT) || errors.Is(err, syscall.EADDRNOTAVAIL)) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("启动 %s DoH 桥失败: %w", family.name, err)
+		}
+		if family.name == "ipv4" {
+			guard.dnsBridge = bridge
+		} else {
+			guard.dnsBridge6 = bridge
+		}
+		_, port, err := net.SplitHostPort(bridge.Addr())
+		if err != nil {
+			return err
+		}
+		for _, transport := range []string{"udp", "tcp"} {
+			if err := sudoRun(ctx, "nft", "add", "rule", "inet", table, "output", "socket", "cgroupv2", "level", "2", strconv.Quote(path), "meta", "nfproto", family.name, transport, "dport", "53", "redirect", "to", ":"+port); err != nil {
+				return fmt.Errorf("安装 %s %s DNS redirect 失败: %w", family.name, transport, err)
+			}
+		}
+	}
 	return nil
 }
 
@@ -153,6 +174,11 @@ func (guard *LinuxGuard) SetProcessTree(ctx context.Context, rootPID int, pids [
 			return err
 		}
 	}
+	guard.mu.Lock()
+	defer guard.mu.Unlock()
+	if !guard.started {
+		return errors.New("Linux Guard 已停止")
+	}
 	seen := make(map[int]struct{})
 	for _, pid := range pids {
 		if pid > 0 {
@@ -165,6 +191,9 @@ func (guard *LinuxGuard) SetProcessTree(ctx context.Context, rootPID int, pids [
 			seen[pid] = struct{}{}
 		}
 	}
+	if len(seen) == 0 {
+		return errors.New("Linux Guard 没有可挂载的 PID")
+	}
 	for pid := range seen {
 		// Writing a PID moves the process; descendants inherit the cgroup.
 		script := "echo " + strconv.Itoa(pid) + " > " + shellQuote(guard.cgroup+"/cgroup.procs")
@@ -172,9 +201,7 @@ func (guard *LinuxGuard) SetProcessTree(ctx context.Context, rootPID int, pids [
 			return fmt.Errorf("将 PID %d 加入 cgroup 失败: %w", pid, err)
 		}
 	}
-	guard.mu.Lock()
 	guard.protected = len(seen)
-	guard.mu.Unlock()
 	return nil
 }
 
@@ -183,21 +210,40 @@ func (guard *LinuxGuard) Stop(ctx context.Context) error {
 		return nil
 	}
 	guard.mu.Lock()
-	started := guard.started
-	guard.started = false
-	guard.mu.Unlock()
-	if !started {
-		return nil
+	defer guard.mu.Unlock()
+	return guard.cleanupLocked(ctx)
+}
+
+func (guard *LinuxGuard) cleanupLocked(ctx context.Context) error {
+	guard.started, guard.protected = false, 0
+	var problems []error
+	if err := guard.stopTransparentRedirect(ctx); err != nil {
+		problems = append(problems, err)
 	}
-	if guard.dnsBridge != nil {
-		_ = guard.dnsBridge.Close()
-		guard.dnsBridge = nil
+	if guard.ownsDNS {
+		if err := sudoRun(ctx, "nft", "delete", "table", "inet", guard.table+"_dns"); err != nil {
+			problems = append(problems, fmt.Errorf("清理 DNS 表失败: %w", err))
+		} else {
+			guard.ownsDNS = false
+		}
 	}
-	guard.stopTransparentRedirect()
-	_ = sudoRun(ctx, "nft", "delete", "table", "inet", guard.table+"_dns")
-	_ = sudoRun(ctx, "nft", "delete", "table", "inet", guard.table)
-	_ = sudoRun(ctx, "rmdir", guard.cgroup)
-	return nil
+	problems = append(problems, guard.dnsBridge.Close(), guard.dnsBridge6.Close())
+	guard.dnsBridge, guard.dnsBridge6 = nil, nil
+	if guard.ownsFilter {
+		if err := sudoRun(ctx, "nft", "delete", "table", "inet", guard.table); err != nil {
+			problems = append(problems, fmt.Errorf("清理过滤表失败: %w", err))
+		} else {
+			guard.ownsFilter = false
+		}
+	}
+	if guard.ownsGroup {
+		if err := sudoRun(ctx, "rmdir", guard.cgroup); err != nil {
+			problems = append(problems, fmt.Errorf("清理 cgroup 失败: %w", err))
+		} else {
+			guard.ownsGroup = false
+		}
+	}
+	return errors.Join(problems...)
 }
 
 // linuxDescendants returns the current process tree below root by reading
@@ -254,7 +300,11 @@ func linuxDescendants(root int) []int {
 func (guard *LinuxGuard) Status() GuardStatus {
 	guard.mu.Lock()
 	defer guard.mu.Unlock()
-	return GuardStatus{Active: guard.started, Mode: ModeStrict, Backend: "cgroup+nftables", ProtectedPIDs: guard.protected}
+	status := GuardStatus{Active: guard.started && guard.protected > 0, Mode: ModeStrict, Backend: "cgroup+nftables", ProtectedPIDs: guard.protected, DNSMode: guard.options.Policy.DNS}
+	if guard.dnsBridge != nil {
+		status.DNSAddr = guard.dnsBridge.Addr()
+	}
+	return status
 }
 
 func (guard *LinuxGuard) Audit(context.Context) (Audit, error) {

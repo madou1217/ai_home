@@ -1,16 +1,16 @@
 package tuningress
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"time"
 )
 
-// Check renders options, writes the configuration to a temporary 0600 file,
-// and runs `<sing-box> check -c <file>`. It never starts a TUN interface and
+// Check supplies the configuration to `sing-box check -c stdin` without a
+// config or log file. It never starts a TUN interface and
 // does not require administrator/root privileges.
 //
 // The binary comes from Options.SingBoxPath when set; otherwise the standard
@@ -22,6 +22,7 @@ func Check(ctx context.Context, options Options) error {
 	if err != nil {
 		return err
 	}
+	normalized.logFile = "" // Do not let the checker open the runtime log.
 	config, err := render(normalized)
 	if err != nil {
 		return err
@@ -30,20 +31,15 @@ func Check(ctx context.Context, options Options) error {
 	if err != nil {
 		return err
 	}
-	configPath, err := writeCheckConfig(config)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(configPath) }()
-
-	return runCheck(ctx, binary, configPath, normalized)
+	return runCheck(ctx, binary, config, normalized)
 }
 
-func runCheck(ctx context.Context, binary, configPath string, config *settings) error {
+func runCheck(ctx context.Context, binary string, data []byte, config *settings) error {
 	ctx, cancel := contextWithDefaultTimeout(ctx, DefaultCheckTimeout)
 	defer cancel()
 
-	command := exec.CommandContext(ctx, binary, "check", "-c", configPath)
+	command := exec.CommandContext(ctx, binary, "check", "-c", "stdin")
+	command.Stdin = bytes.NewReader(data)
 	output := &boundedBuffer{limit: maxCheckOutputBytes}
 	command.Stdout = output
 	command.Stderr = output

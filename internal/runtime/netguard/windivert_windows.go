@@ -81,15 +81,14 @@ type processEntry32 struct {
 type WinDivertGuard struct {
 	options Options
 
-	mu        sync.Mutex
-	handle    uintptr
-	pids      map[int]uint64
-	roots     map[int]uint64
-	watcher   context.CancelFunc
-	status    GuardStatus
-	blocked   uint64
-	applyErr  string
-	dnsBridge *DoHBridge
+	mu       sync.Mutex
+	handle   uintptr
+	pids     map[int]uint64
+	roots    map[int]uint64
+	watcher  context.CancelFunc
+	status   GuardStatus
+	blocked  uint64
+	applyErr string
 	// transparent TCP redirect state (AIH_NETGUARD_TRANSPARENT=1).
 	nat     *natTable
 	relay   *redirectRelay
@@ -164,30 +163,26 @@ func (guard *WinDivertGuard) Start(ctx context.Context) error {
 	}
 	guard.mu.Lock()
 	defer guard.mu.Unlock()
-	guard.status.Active = true
-	if guard.options.Policy.DNS == DNSBridge && guard.options.ProxyURL != "" {
-		bridge, err := NewDoHBridge(guard.options.ProxyURL, "https://1.1.1.1/dns-query")
-		if err != nil {
-			guard.status.Active = false
-			if guard.dnsBridge != nil {
-				_ = guard.dnsBridge.Close()
-				guard.dnsBridge = nil
-			}
-			return err
-		}
-		guard.dnsBridge = bridge
-		guard.status.DNSAddr = bridge.Addr()
+	if guard.status.Active {
+		return nil
 	}
+	guard.status.Active = true
 	if transparentEnabled() {
 		if err := guard.startTransparent(ctx); err != nil {
+			guard.stopTransparentLocked()
 			guard.status.Active = false
+			guard.status.LastError = err.Error()
 			return err
 		}
 	}
 	// The caller normally calls SetProcessTree immediately after starting the
 	// target suspended. If PIDs are already present, apply now.
 	if len(guard.pids) > 0 {
-		return guard.applyFilterLocked()
+		if err := guard.applyFilterLocked(); err != nil {
+			guard.stopTransparentLocked()
+			guard.status.Active = false
+			return err
+		}
 	}
 	return nil
 }
@@ -583,12 +578,24 @@ func byteSwap16(value uint16) uint16 {
 	return value<<8 | value>>8
 }
 
+func (guard *WinDivertGuard) stopTransparentLocked() {
+	if guard.inbound != 0 && guard.inbound != invalidHandle {
+		_, _, _ = winDivertShutdownProc.Call(guard.inbound, uintptr(winDivertShutdownRecv))
+		_, _, _ = winDivertCloseProc.Call(guard.inbound)
+		guard.inbound = 0
+	}
+	if guard.relay != nil {
+		_ = guard.relay.listener.Close()
+	}
+}
+
 func (guard *WinDivertGuard) Stop(context.Context) error {
 	guard.mu.Lock()
 	if guard.watcher != nil {
 		guard.watcher()
 		guard.watcher = nil
 	}
+	guard.stopTransparentLocked()
 	handle := guard.handle
 	guard.handle = 0
 	guard.status.Active = false
@@ -607,6 +614,7 @@ func (guard *WinDivertGuard) Status() GuardStatus {
 	guard.mu.Lock()
 	defer guard.mu.Unlock()
 	status := guard.status
+	status.Active = status.Active && status.ProtectedPIDs > 0 && status.LastError == "" && guard.handle != 0
 	status.Blocked = atomic.LoadUint64(&guard.blocked)
 	return status
 }

@@ -48,10 +48,20 @@ type ProjectionRecovery struct {
 	Digest          string `json:"digest"`
 }
 
+// Do not reuse the all-success Projection field. An old client cannot
+// safely describe the terminal writes, nonzero exits or failed hook.
+type InteractiveRecovery struct {
+	ProjectionRecovery
+	TerminalWrites int `json:"terminalWrites"`
+	NonzeroExits   int `json:"nonzeroExits"`
+	FailedHooks    int `json:"failedHooks"`
+}
+
 type StageRecoveryEvidence struct {
-	DiscardedPlan  *DiscardedPlan      `json:"discardedPlan,omitempty"`
-	FailedCommands int                 `json:"failedCommands"`
-	Projection     *ProjectionRecovery `json:"projection,omitempty"`
+	Interactive    *InteractiveRecovery `json:"interactive,omitempty"`
+	DiscardedPlan  *DiscardedPlan       `json:"discardedPlan,omitempty"`
+	FailedCommands int                  `json:"failedCommands"`
+	Projection     *ProjectionRecovery  `json:"projection,omitempty"`
 }
 
 type StageRecovery struct {
@@ -150,10 +160,17 @@ func (s *Service) verifyRecovery(ctx context.Context, item Requirement, old Stag
 	}
 	p := evidence.Projection
 	if old.Stage == "plan" {
-		if native == "" || p != nil || evidence.FailedCommands != 0 || !evidence.DiscardedPlan.valid(old) || evidence.DiscardedPlan.CompletedAt > s.Now() {
+		if native == "" || p != nil || evidence.Interactive != nil || evidence.FailedCommands != 0 || !evidence.DiscardedPlan.valid(old) || evidence.DiscardedPlan.CompletedAt > s.Now() {
 			return "", empty, recoveryBase{}, ErrConflict
 		}
 		return native, evidence, base, nil
+	}
+	if a := evidence.Interactive; a != nil {
+		if p != nil || old.Generation != 1 || old.Attempt != 1 || a.FailedHooks != 1 || a.NativeCalls > 32768 || a.TerminalWrites < 1 ||
+			a.TerminalWrites > a.NativeCalls-a.NativeCommands || a.NonzeroExits < 0 || a.NonzeroExits >= a.NativeCommands || int64(a.NativeCommands-a.MissingCommands) > old.Cursor || a.CompletedAt > s.Now() {
+			return "", empty, recoveryBase{}, ErrConflict
+		}
+		p = &a.ProjectionRecovery
 	}
 	// The historical failure-only ledger has no proof about stdin or
 	// intermediate process polls. Never use it to unlock a first checkout.
@@ -228,6 +245,8 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 	digest := ""
 	if p := evidence.Projection; p != nil {
 		digest = p.Digest
+	} else if evidence.Interactive != nil {
+		digest = evidence.Interactive.Digest
 	} else if evidence.DiscardedPlan != nil {
 		digest = evidence.DiscardedPlan.Digest
 	}
@@ -283,7 +302,7 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 	record(r, r.ID)
 	r.Status = "failed"
 	r.CurrentAction, r.NextAction = "原轮次失败，已核对迟到的失败回执和外部影响", ""
-	if evidence.Projection != nil {
+	if evidence.Projection != nil || evidence.Interactive != nil {
 		r.CurrentAction = "管理端时间线写入失败，已核对原生完成回执和外部影响，未验收"
 	}
 	r.Recovery = &StageRecovery{NativeTurnID: native, StageRecoveryEvidence: evidence, TreeSHA: boundary.TreeSHA, EffectsReviewed: true, At: s.Now()}

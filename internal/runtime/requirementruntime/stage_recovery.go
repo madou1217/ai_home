@@ -146,6 +146,13 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 			}
 			return native, requirements.StageRecoveryEvidence{DiscardedPlan: discarded}, nil
 		}
+		if interactive := p.Interactive; interactive != nil {
+			// The interactive prefix requires exactly one failed pre-tool hook
+			// immediately before the terminal. Never report this as all-success.
+			return native, requirements.StageRecoveryEvidence{Interactive: &requirements.InteractiveRecovery{
+				ProjectionRecovery: receipt, TerminalWrites: interactive.Writes, NonzeroExits: interactive.Nonzero, FailedHooks: 1,
+			}}, nil
+		}
 		return native, requirements.StageRecoveryEvidence{Projection: &receipt}, nil
 	}
 	return native, requirements.StageRecoveryEvidence{FailedCommands: n}, nil

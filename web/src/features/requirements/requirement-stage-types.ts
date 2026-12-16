@@ -118,12 +118,16 @@ interface StageProjection {
 export interface StageRecoveryEvidence {
   failedCommands: number;
   projection?: StageProjection;
+  interactive?: StageProjection & { terminalWrites: number; nonzeroExits: number; failedHooks: number };
   discardedPlan?: StageProjection & { draftSha256?: string; nonzeroExits: number; sandboxDenials: number; webSearches: number; discoveries: number };
 }
 
-export function recoverySummary({ projection, failedCommands, discardedPlan: plan }: StageRecoveryEvidence): string {
+export function recoverySummary({ projection, interactive, failedCommands, discardedPlan: plan }: StageRecoveryEvidence): string {
   if (plan) {
     return `原规划于 ${stageTime(plan.completedAt)} 结束，管理端写入失败，不采用原计划。执行和轮询共 ${plan.nativeCalls} 次，含 ${plan.sandboxDenials} 次沙箱拒绝（无进程回执）。取得 ${plan.nativeCommands} 条进程回执，其中 ${plan.nonzeroExits} 条非零退出，${plan.missingCommands} 条未写入管理端。另有 ${plan.webSearches} 次网页检索、${plan.discoveries} 次工具发现。`;
+  }
+  if (interactive) {
+    return `管理端写入失败，原生轮次于 ${stageTime(interactive.completedAt)} 结束。核对了 ${interactive.nativeCalls} 次工具调用，含 ${interactive.terminalWrites} 次非空终端输入调用。${interactive.nativeCommands} 条命令中 ${interactive.nonzeroExits} 条非零退出，${interactive.missingCommands} 条缺少管理端退出回执。另有 ${interactive.failedHooks} 次前置钩子失败。请核对输入、进程和钩子的实际影响。`;
   }
   if (!projection) return `已核实 ${failedCommands} 条迟到的失败回执。`;
   return `管理端写入失败，原生轮次于 ${stageTime(projection.completedAt)} 结束。已核对 ${projection.nativeCalls} 次工具调用，${projection.nativeCommands} 条命令均正常退出，其中 ${projection.missingCommands} 条未写入本轮时间线。`;

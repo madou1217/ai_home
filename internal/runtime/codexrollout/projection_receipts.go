@@ -1,30 +1,38 @@
 package codexrollout
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
 var processOutputHeader = regexp.MustCompile(`^Chunk ID: [0-9a-f]+\nWall time: [0-9.]+ seconds\nProcess (?:exited with code ([0-9]{1,3})|running with session ID ([1-9][0-9]*))\n`)
 
-// An exec may first return a handle, then one or more empty polls BEFORE
+// An exec may first return a handle, then one or more writes/polls BEFORE
 // CommandExecution arrives. A handle only permits the next poll, not a
 // successful exit. Bind its entire chain to one eventual process receipt.
 type executionCalls struct {
 	projectionCalls
+	trace     *interactiveTrace
+	exits     map[string]int64
 	available map[string]string // handle -> original exec call
 	handles   map[string]string // original exec call -> unique handle
 	polling   map[string]string // outstanding poll call -> original exec call
 }
 
 func newExecutionCalls() executionCalls {
-	return executionCalls{projectionCalls{map[string]bool{}, map[string]string{}, map[string]bool{}}, map[string]string{}, map[string]string{}, map[string]string{}}
+	return executionCalls{
+		projectionCalls: projectionCalls{map[string]bool{}, map[string]string{}, map[string]bool{}},
+		trace:           &interactiveTrace{InteractiveClosure: InteractiveClosure{messages: map[string][sha256.Size]byte{}}},
+		available:       map[string]string{}, handles: map[string]string{}, polling: map[string]string{}, exits: map[string]int64{},
+	}
 }
 
-func (c executionCalls) accepts(p map[string]any, cwd string) bool {
-	args, ok := c.response(p, cwd)
+func (c executionCalls) accepts(p map[string]any, cwd string, at int64) bool {
+	args, ok := c.response(p, cwd, true)
 	if !ok {
 		return false
 	}
@@ -33,11 +41,21 @@ func (c executionCalls) accepts(p map[string]any, cwd string) bool {
 		if p["status"] != "completed" {
 			return false
 		}
+		if c.trace.answer != "" {
+			c.trace.unsupported = true
+		}
+		c.trace.call(id, args, p["name"] == "write_stdin", at)
 		if p["name"] == "write_stdin" {
 			handle := args["session_id"].(json.Number).String()
 			owner := c.available[handle]
-			if owner == "" {
+			if owner == "" || owner == c.trace.Terminal && c.trace.TerminalEnded != 0 {
 				return false
+			}
+			if args["chars"] != "" {
+				if owner != c.trace.Terminal {
+					return false
+				}
+				c.trace.Writes++
 			}
 			delete(c.available, handle)
 			c.polling[id] = owner
@@ -56,10 +74,18 @@ func (c executionCalls) accepts(p map[string]any, cwd string) bool {
 		owner = id
 	}
 	if m[2] == "" {
-		return m[1] == "0"
+		code, err := strconv.ParseInt(m[1], 10, 16)
+		if err != nil || code > 255 || strconv.FormatInt(code, 10) != m[1] {
+			return false
+		}
+		if _, seen := c.exits[owner]; seen || owner == c.trace.Terminal && c.trace.TerminalEnded == 0 {
+			return false
+		}
+		c.exits[owner] = code
+		return true
 	}
 	handle := m[2]
-	if c.available[handle] != "" || poll && c.handles[owner] != handle {
+	if c.available[handle] != "" || poll && c.handles[owner] != handle || owner == c.trace.Terminal && c.trace.TerminalEnded != 0 {
 		return false
 	}
 	c.handles[owner] = handle
@@ -76,6 +102,28 @@ func (c executionCalls) closed(p *ClosedProjection) bool {
 			return false
 		}
 	}
+	for id, code := range p.exits {
+		if got, ok := c.exits[id]; !ok || got != code {
+			return false
+		}
+		if code != 0 {
+			c.trace.Nonzero++
+		}
+	}
+	l := c.trace
+	if l.Terminal == "" {
+		return l.Nonzero == 0
+	}
+	if l.unsupported || p.Previous != "" || l.Writes == 0 || l.answer == "" || l.delivered != len(l.messages) || p.exits[l.Terminal] != 0 || c.handles[l.Terminal] == "" {
+		return false
+	}
+	for id := range c.pending {
+		if c.commands[id] == "" && p.Items[id] != "" {
+			return false
+		}
+	}
+	l.Exits = p.exits
+	p.Interactive = &l.InteractiveClosure
 	return true
 }
 

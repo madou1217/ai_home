@@ -86,7 +86,7 @@ func (l *planLedger) response(p map[string]any, cwd string, at int64) bool {
 		l.discovery[id] = false
 		return true
 	}
-	args, ok := l.projectionCalls.response(p, cwd)
+	args, ok := l.projectionCalls.response(p, cwd, false)
 	if _, exists := l.discovery[id]; exists || !ok {
 		return false
 	}

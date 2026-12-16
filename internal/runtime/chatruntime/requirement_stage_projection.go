@@ -63,8 +63,22 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 	notices := projectionNotices{started: map[string]map[string]any{}, closed: map[string]bool{}}
 	queued, started, anchored := false, false, false
 	var plan *planPrefix
+	var interactive *interactivePrefix
+	var life *projectionLifecycle
+	mode := "plan"
+	if p.Interactive != nil {
+		if seq != 1 || held.ParentTurn != "" || p.Plan != nil || requirementStage(s)["approvalMode"] != "bypass" ||
+			p.Interactive.TerminalStarted >= held.At || p.Interactive.TerminalEnded <= held.At {
+			return nil, stageControlMismatch()
+		}
+		interactive = newInteractivePrefix(p)
+		life = &projectionLifecycle{messages: interactive.messages}
+		mode = "bypass"
+	}
 	if p.Plan != nil {
-		plan = &planPrefix{messages: map[string]string{}, settled: map[string]bool{}}
+		plan = &planPrefix{}
+		plan.messages, plan.settled = map[string]string{}, map[string]bool{}
+		life = &plan.projectionLifecycle
 		if held.finishedPlan() {
 			plan.draft = newFailedDraft(p, held.At)
 			if plan.draft == nil {
@@ -114,19 +128,19 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 			if ev.Source != sessionEventSource(s) {
 				return nil, stageControlMismatch()
 			}
-			if plan != nil && (!plan.permits(ev) || plan.draft != nil && !plan.draft.observe(ev)) {
+			if life != nil && !life.permits(ev) || plan != nil && plan.draft != nil && !plan.draft.observe(ev) {
 				return nil, stageControlMismatch()
 			}
 			if ev.TurnID == "" && ev.RunID == "" {
 				switch ev.Type {
 				case "session.policy.changed":
-					if plan != nil && !plan.policy(ev, s, queued, target) {
+					if life != nil && !life.policy(ev, s, queued, target, mode) {
 						return nil, stageControlMismatch()
 					}
 					continue
 				case "session.runtime.bound", "session.runtime.rebound":
 					b, _ := ev.Payload["runtimeBinding"].(map[string]any)
-					if !started || anchored || plan == nil && b["nativeSessionId"] != target.thread || plan != nil && !plan.binding(b, s, target) || !CanonicalJSONEquals(b["requirementStageObserved"], s.RuntimeBinding["requirementStageObserved"]) {
+					if !started || anchored || life == nil && b["nativeSessionId"] != target.thread || life != nil && !life.binding(b, s, target) || !CanonicalJSONEquals(b["requirementStageObserved"], s.RuntimeBinding["requirementStageObserved"]) {
 						return nil, stageControlMismatch()
 					}
 					if b["stageCanonicalTurnId"] == "" && b["stageNativeTurnId"] == "" {
@@ -158,21 +172,42 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 					return nil, stageControlMismatch()
 				}
 			case "timeline.item.started", "timeline.item.completed":
-				if !anchored || plan == nil && !evidence.recordProjection(ev, records, &notices) || plan != nil && !plan.item(ev, p, records) {
+				if !anchored {
 					return nil, stageControlMismatch()
+				}
+				switch {
+				case interactive != nil:
+					if ev.Payload["stageSettlement"] == true {
+						life.settling = true
+						if !interactive.settle(ev, records) {
+							return nil, stageControlMismatch()
+						}
+						continue
+					}
+					if !interactive.item(ev, records) {
+						return nil, stageControlMismatch()
+					}
+				case plan != nil:
+					if !plan.item(ev, p, records) {
+						return nil, stageControlMismatch()
+					}
+				default:
+					if !evidence.recordProjection(ev, records, &notices) {
+						return nil, stageControlMismatch()
+					}
 				}
 				if notices.settled && (seq != held.Seq-2 || ev.At > held.At) {
 					return nil, stageControlMismatch()
 				}
 				rec := records[ev.ItemID]
-				if ev.Type == "timeline.item.completed" && rec.kind == "shell" && (rec.status == "completed" || plan != nil && plan.ordered != nil && rec.status == "failed") {
+				if ev.Type == "timeline.item.completed" && rec.kind == "shell" && (rec.status == "completed" || (interactive != nil || plan != nil && plan.ordered != nil) && rec.status == "failed") {
 					if commands >= len(p.CommandOrder) || p.CommandOrder[commands] != ev.ItemID {
 						return nil, stageControlMismatch()
 					}
 					commands++
 				}
 			case "timeline.item.delta":
-				if !anchored || p.Items[ev.ItemID] == "" || ev.Payload["itemId"] != ev.ItemID || plan != nil && !plan.delta(ev, records[ev.ItemID]) {
+				if !anchored || p.Items[ev.ItemID] == "" || ev.Payload["itemId"] != ev.ItemID || plan != nil && !plan.delta(ev, records[ev.ItemID]) || interactive != nil && !interactive.delta(ev, records[ev.ItemID]) {
 					return nil, stageControlMismatch()
 				}
 			case "turn.phase.changed", "turn.metrics.updated":
@@ -190,17 +225,33 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 	if err := r.checkParentFailures(ctx, s, cmd.AcceptedSeq, held, failures); err != nil {
 		return nil, err
 	}
-	if plan != nil {
-		if !plan.initialPolicy || !plan.bound || plan.settling != plan.finalPolicy {
+	if life != nil {
+		if !life.initialPolicy || !life.bound || life.settling != life.finalPolicy {
 			return nil, stageControlMismatch()
 		}
-		for _, status := range plan.messages {
+		for _, status := range life.messages {
 			if status != "completed" && status != "settled" {
 				return nil, stageControlMismatch()
 			}
 		}
 	}
+	if interactive != nil && (!interactive.terminalSettled || len(interactive.hooks) != 0 || interactive.failedHook == "" || !life.finalPolicy || commands+1 != len(p.Interactive.Starts)-len(interactive.starts)) {
+		return nil, stageControlMismatch()
+	}
 	for id, rec := range records {
+		if interactive != nil {
+			if id == interactive.failedHook {
+				continue
+			}
+			if id == p.Interactive.Terminal {
+				evidence.unresolved++
+				continue
+			}
+			if rec.kind == "shell" && rec.status == "failed" && p.Interactive.Exits[id] > 0 {
+				evidence.commands[id] = rec
+				continue
+			}
+		}
 		if plan != nil && rec.status == "unknown" && plan.settled[id] {
 			// A verified native command, but not a persisted exit receipt.
 			evidence.unresolved++
@@ -292,6 +343,22 @@ func (e *stageShellEvidence) verifyCompletedTurn(turn map[string]any, items []an
 		if p.Plan != nil && (len(p.Plan.ItemOrder) != len(items) || p.Plan.ItemOrder[i] != id || item["pluginId"] != nil || item["scriptPath"] != nil) {
 			return stageControlMismatch()
 		}
+		if l := p.Interactive; l != nil {
+			if len(l.Items) != len(items) || l.Items[i] != id || item["pluginId"] != nil || item["scriptPath"] != nil || p.Items[id] != "CommandExecution" && item["status"] != nil {
+				return stageControlMismatch()
+			}
+			if id == l.Terminal {
+				start, okStart := asSafeInt64(item["startedAtMs"])
+				end, okEnd := asSafeInt64(item["completedAtMs"])
+				if !okStart || !okEnd || start != l.TerminalStarted || end != l.TerminalEnded {
+					return stageControlMismatch()
+				}
+			}
+			if p.Items[id] == "AgentMessage" && (kind != "agentMessage" || !l.MatchesMessage(id, asString(item["text"])) ||
+				item["phase"] != "commentary" && item["phase"] != "final_answer" || (i == len(items)-1) != (item["phase"] == "final_answer")) {
+				return stageControlMismatch()
+			}
+		}
 		seen[id] = true
 		if p.Items[id] == "ContextCompaction" {
 			start, _ := asSafeInt64(item["startedAtMs"])
@@ -310,9 +377,15 @@ func (e *stageShellEvidence) verifyCompletedTurn(turn map[string]any, items []an
 		shell := stageShellFields(item)
 		exit, valid := asSafeInt64(item["exitCode"])
 		wantExit, status := int64(0), "completed"
-		if p.Plan != nil {
+		if p.Plan != nil || p.Interactive != nil {
+			var exits map[string]int64
+			if p.Plan != nil {
+				exits = p.Plan.Exits
+			} else {
+				exits = p.Interactive.Exits
+			}
 			var ok bool
-			wantExit, ok = p.Plan.Exits[id]
+			wantExit, ok = exits[id]
 			if !ok {
 				return stageControlMismatch()
 			}

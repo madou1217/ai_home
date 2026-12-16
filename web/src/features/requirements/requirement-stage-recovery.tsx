@@ -62,7 +62,7 @@ export default function RequirementStageRecovery({ device, requirement, run, onC
       if (request.current?.key !== key) request.current = { key, id: stageRequestId() };
       const result = await requirementsAPI.replanStage(requirement.id, run.id, {
         expectedRevision: run.revision, requestId: request.current.id, instruction: text, targetStepIndex: 0,
-        recovery: { expectedEventId: preview.eventId, expectedTreeSha: preview.treeSha, expectedProjectionDigest: preview.discardedPlan?.digest ?? preview.projection?.digest, effectsReviewed: true }
+        recovery: { expectedEventId: preview.eventId, expectedTreeSha: preview.treeSha, expectedProjectionDigest: preview.discardedPlan?.digest ?? preview.interactive?.digest ?? preview.projection?.digest, effectsReviewed: true }
       }, device);
       if (!isPluginTargetCurrent(device)) return;
       setPreview(undefined);

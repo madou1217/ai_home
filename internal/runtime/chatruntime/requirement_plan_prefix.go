@@ -6,18 +6,22 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/codexrollout"
 )
 
-// A fresh Plan initially publishes the observed thread before attaching
+// A fresh stage initially publishes the observed thread before attaching
 // nativeSessionId. Pin each partial binding to the final dispatch. Neither
 // a replacement thread nor a second anchor may enter this path.
 type planPrefix struct {
-	draft                                       *failedDraft
-	ordered                                     []string
+	projectionLifecycle
+	draft   *failedDraft
+	ordered []string
+}
+
+type projectionLifecycle struct {
 	initialPolicy, bound, settling, finalPolicy bool
 	messages                                    map[string]string
 	settled                                     map[string]bool
 }
 
-func (p *planPrefix) binding(b map[string]any, s *Session, target stageControlTarget) bool {
+func (p *projectionLifecycle) binding(b map[string]any, s *Session, target stageControlTarget) bool {
 	if !CanonicalJSONEquals(b["requirementStage"], requirementStage(s)) || b["runtimeId"] != "codex:"+s.ExecutionAccountRef {
 		return false
 	}
@@ -31,9 +35,9 @@ func (p *planPrefix) binding(b map[string]any, s *Session, target stageControlTa
 	return !p.bound && b["stageCanonicalTurnId"] == "" && b["stageNativeTurnId"] == ""
 }
 
-func (p *planPrefix) policy(ev EventEnvelope, s *Session, queued bool, target stageControlTarget) bool {
+func (p *projectionLifecycle) policy(ev EventEnvelope, s *Session, queued bool, target stageControlTarget, mode string) bool {
 	v, _ := ev.Payload["policy"].(map[string]any)
-	if v["approvalMode"] != "plan" || !CanonicalJSONEquals(v["requirementStage"], requirementStage(s)) {
+	if v["approvalMode"] != mode || !CanonicalJSONEquals(v["requirementStage"], requirementStage(s)) {
 		return false
 	}
 	if !queued {
@@ -130,7 +134,7 @@ func (p *planPrefix) item(ev EventEnvelope, proof *codexrollout.ClosedProjection
 	return exit == 0 && item["status"] == "completed" || p.ordered != nil && exit > 0 && item["status"] == "failed"
 }
 
-func (p *planPrefix) permits(ev EventEnvelope) bool {
+func (p *projectionLifecycle) permits(ev EventEnvelope) bool {
 	if p.finalPolicy {
 		return ev.Type == "turn.failed"
 	}

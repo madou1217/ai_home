@@ -308,7 +308,13 @@ function validFailureEvidence(fact: StageFailurePreview, run: RequirementStageRu
       || !bounded(plan.nativeCalls) || plan.nativeCalls < plan.nativeCommands + plan.sandboxDenials
       || plan.nativeCommands - plan.missingCommands > run.cursor) return false;
   } else if (run.stage !== 'do' || plan !== undefined) return false;
-  const p = plan ?? fact.projection;
+  const terminal = fact.interactive;
+  if (terminal !== undefined && (!terminal || plan !== undefined || fact.projection !== undefined || !run.cursor
+    || !Number.isSafeInteger(terminal.terminalWrites) || terminal.terminalWrites < 1 || terminal.failedHooks !== 1
+    || !Number.isSafeInteger(terminal.nonzeroExits) || terminal.nonzeroExits < 0 || terminal.nonzeroExits >= terminal.nativeCommands
+    || terminal.nativeCalls > 32768 || terminal.terminalWrites > terminal.nativeCalls - terminal.nativeCommands
+    || terminal.nativeCommands - terminal.missingCommands > run.cursor)) return false;
+  const p = plan ?? terminal ?? fact.projection;
   if (p === undefined) return Boolean(run.inputBoundaryParent) && fact.failedCommands > 0;
   const heldAt = run.unconfirmed?.at;
   if (!p || typeof p !== 'object' || !heldAt || !Number.isSafeInteger(heldAt) || heldAt <= 0) return false;

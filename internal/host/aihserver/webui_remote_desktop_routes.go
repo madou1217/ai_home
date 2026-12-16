@@ -23,6 +23,7 @@ type remoteDesktopRuntime struct {
 	profiles    clipboardServerProfiles
 	host        *rd.HostManager
 	bridge      *rd.ClientBridge
+	connects    desktopConnectJobs
 	credsMu     sync.Mutex
 	credsCache  map[string]rd.HostCredentials
 	hostList    readview.View[[]rd.DesktopHost]
@@ -42,6 +43,7 @@ func (r *remoteDesktopRuntime) Close() error {
 	if r.bridge != nil {
 		r.bridge.Disconnect()
 	}
+	r.connects.Close()
 	if r.host != nil {
 		r.host.Close()
 	}
@@ -169,40 +171,6 @@ func (r *remoteDesktopRuntime) handleStatus(w http.ResponseWriter, req *http.Req
 	})
 }
 
-func (r *remoteDesktopRuntime) handleConnect(w http.ResponseWriter, req *http.Request) {
-	if req.Method != http.MethodPost {
-		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
-		return
-	}
-	var target desktopTarget
-	if err := decodeRDJSON(req, &target); err != nil || target.empty() {
-		writeRDJSON(w, http.StatusBadRequest, map[string]any{
-			"error": map[string]any{"code": "target_server_required", "message": "请选择安装了 Apollo 或 Sunshine 的远端主机"},
-		})
-		return
-	}
-	status, err := r.connectTarget(req.Context(), target, target.HostID)
-	if errors.Is(err, rd.ErrConnectCanceled) {
-		writeRDJSON(w, http.StatusOK, map[string]any{"ok": true, "canceled": true, "bridge": status})
-		return
-	}
-	if err != nil {
-		writeRDJSON(w, http.StatusBadGateway, map[string]any{
-			"ok":     false,
-			"bridge": status,
-			"error":  map[string]any{"code": "remote_desktop_connect_failed", "message": err.Error()},
-		})
-		return
-	}
-	si, healthy := rd.ProbeServerInfo(req.Context(), "http://127.0.0.1:47989/serverinfo")
-	writeRDJSON(w, http.StatusOK, map[string]any{
-		"ok":             true,
-		"bridge":         status,
-		"bridgeHealthy":  healthy,
-		"bridgeHostName": si.Hostname,
-	})
-}
-
 func (r *remoteDesktopRuntime) handleDisconnect(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodPost {
 		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
@@ -211,7 +179,7 @@ func (r *remoteDesktopRuntime) handleDisconnect(w http.ResponseWriter, req *http
 	r.bridge.Disconnect()
 	writeRDJSON(w, http.StatusOK, map[string]any{
 		"ok":     true,
-		"bridge": r.bridge.Status(),
+		"bridge": r.bridge.LiveStatus(),
 	})
 }
 
@@ -220,6 +188,7 @@ func (r *remoteDesktopRuntime) handleLaunch(w http.ResponseWriter, req *http.Req
 		writeRDJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": map[string]any{"code": "method_not_allowed", "message": "method not allowed"}})
 		return
 	}
+	_, run := r.bridge.PrepareConnect()
 	var body struct {
 		desktopTarget
 		AppName     string `json:"appName"`
@@ -245,7 +214,7 @@ func (r *remoteDesktopRuntime) handleLaunch(w http.ResponseWriter, req *http.Req
 	bridge := r.bridge.Status()
 	wantConnect := body.AutoConnect == nil || *body.AutoConnect
 	if wantConnect && expectedID != "" && (bridge.State != "connected" || bridge.HostID != expectedID) {
-		next, err := r.connectTarget(req.Context(), body.desktopTarget, expectedID)
+		next, err := run(context.WithoutCancel(req.Context()), r.connectRequest(body.desktopTarget, expectedID))
 		if errors.Is(err, rd.ErrConnectCanceled) {
 			writeRDJSON(w, http.StatusOK, map[string]any{"ok": true, "canceled": true, "bridge": next})
 			return

@@ -103,11 +103,11 @@ func (r *remoteDesktopRuntime) resolveRoutes(ctx context.Context, target desktop
 	return rd.RoutesForHost(hosts, target.HostID)
 }
 
-func (r *remoteDesktopRuntime) connectTarget(ctx context.Context, target desktopTarget, expectedID string) (rd.BridgeStatus, error) {
-	return r.bridge.Connect(ctx, rd.ConnectRequest{
+func (r *remoteDesktopRuntime) connectRequest(target desktopTarget, expectedID string) rd.ConnectRequest {
+	return rd.ConnectRequest{
 		HostID:        expectedID,
 		ResolveRoutes: func(ctx context.Context) ([]rd.ManagementRoute, error) { return r.resolveRoutes(ctx, target) },
-	})
+	}
 }
 
 func (r *remoteDesktopRuntime) activeTarget(target desktopTarget) desktopTarget {

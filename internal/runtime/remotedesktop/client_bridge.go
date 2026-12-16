@@ -33,6 +33,7 @@ type ConnectRequest struct {
 
 // BridgeStatus summarizes the live client-side multi-path remote-desktop tunnel state.
 type BridgeStatus struct {
+	ConnectRevision    string         `json:"connectRevision,omitempty"`
 	State              string         `json:"state"` // disconnected | connecting | connected | error
 	HostID             string         `json:"hostId,omitempty"`
 	ProfileID          string         `json:"profileId,omitempty"`
@@ -63,21 +64,22 @@ type BridgeStatus struct {
 // ClientBridge manages local loopback Moonlight & Apollo listeners (`127.0.0.1` + `[::1]`)
 // bonded over multiple parallel QUIC P2P, Direct TCP-MUX, and BGP Cloud Relay lanes.
 type ClientBridge struct {
-	homeDir       string
-	mu            sync.Mutex
-	connectMu     sync.Mutex
-	connectCancel context.CancelCauseFunc
-	connecting    bool
-	session       *clientSession
-	lastReq       ConnectRequest
-	autoReconnect bool
-	lastErr       string
-	reconnecting  atomic.Bool
+	homeDir         string
+	mu              sync.Mutex
+	connectMu       sync.Mutex
+	connectRevision string
+	connectCancel   context.CancelCauseFunc
+	connecting      bool
+	session         *clientSession
+	lastReq         ConnectRequest
+	autoReconnect   bool
+	lastErr         string
+	reconnecting    atomic.Bool
 }
 
 // NewClientBridge initializes an idle multi-path client bridge.
 func NewClientBridge(homeDir string) *ClientBridge {
-	return &ClientBridge{homeDir: homeDir}
+	return &ClientBridge{homeDir: homeDir, connectRevision: randomHex(16)}
 }
 
 // Status returns the current client bridge snapshot including live per-lane metrics.
@@ -96,6 +98,7 @@ func (b *ClientBridge) LiveStatus() BridgeStatus {
 	sess := b.session
 	lastErr := b.lastErr
 	connecting := b.connecting
+	revision := b.connectRevision
 	b.mu.Unlock()
 	if sess == nil {
 		state := "disconnected"
@@ -106,14 +109,17 @@ func (b *ClientBridge) LiveStatus() BridgeStatus {
 			state = "connecting"
 		}
 		return BridgeStatus{
-			State:         state,
-			LocalEndpoint: "127.0.0.1",
-			TCPPorts:      DefaultTCPPorts,
-			UDPPorts:      DefaultUDPPorts,
-			LastError:     lastErr,
+			ConnectRevision: revision,
+			State:           state,
+			LocalEndpoint:   "127.0.0.1",
+			TCPPorts:        DefaultTCPPorts,
+			UDPPorts:        DefaultUDPPorts,
+			LastError:       lastErr,
 		}
 	}
-	return sess.status()
+	status := sess.status()
+	status.ConnectRevision = revision
+	return status
 }
 
 // SetMultipathMode switches the active bonding policy live (and persists it).
@@ -138,6 +144,7 @@ func (b *ClientBridge) Disconnect() {
 	b.mu.Lock()
 	sess := b.session
 	b.session = nil
+	b.connectRevision = randomHex(16)
 	b.autoReconnect = false
 	if b.connectCancel != nil {
 		b.connectCancel(ErrConnectCanceled)
@@ -168,22 +175,34 @@ func (b *ClientBridge) triggerAutoReconnect(failedSess *clientSession) {
 		defer b.reconnecting.Store(false)
 		b.mu.Lock()
 		shouldReconnect := b.autoReconnect && (b.session == nil || b.session == failedSess) && b.lastReq.ResolveRoutes != nil
-		req := b.lastReq
+		req, revision := b.lastReq, b.connectRevision
 		b.mu.Unlock()
 		if !shouldReconnect {
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		_, _ = b.Connect(ctx, req)
+		_, _ = b.connect(context.Background(), req, revision)
 	}()
 }
 
-// Connect establishes a multi-path bonded bridge to the target server:
+// PrepareConnect captures the generation before the caller reads the request
+// body or resolves a profile. Disconnect invalidates even a not-yet-started
+// worker. The context belongs to the worker, not any individual HTTP poll.
+// The opaque revision from a previous status also detects a disconnect that
+// reached this server before the connect POST, even across a server restart.
+func (b *ClientBridge) PrepareConnect() (string, func(context.Context, ConnectRequest) (BridgeStatus, error)) {
+	b.mu.Lock()
+	revision := b.connectRevision
+	b.mu.Unlock()
+	return revision, func(ctx context.Context, req ConnectRequest) (BridgeStatus, error) {
+		return b.connect(ctx, req, revision)
+	}
+}
+
+// connect establishes a multi-path bonded bridge to the target server:
 //   - One STUN-punched QUIC socket per physical interface and address family
 //   - Direct Management TCP-MUX WebSocket lane (immune to UDP throttling / NAT expiry)
 //   - One standby connection per enabled cloud relay
-func (b *ClientBridge) Connect(ctx context.Context, req ConnectRequest) (status BridgeStatus, err error) {
+func (b *ClientBridge) connect(ctx context.Context, req ConnectRequest, revision string) (status BridgeStatus, err error) {
 	if req.ResolveRoutes == nil {
 		return b.Status(), errors.New("target_server_profile_incomplete")
 	}
@@ -191,18 +210,21 @@ func (b *ClientBridge) Connect(ctx context.Context, req ConnectRequest) (status 
 		return b.Status(), errors.New("remote_desktop_connect_in_progress")
 	}
 	defer b.connectMu.Unlock()
-	// A page navigation or a browser's shorter timeout must not abort a host
-	// prepare halfway through. The explicit Disconnect command owns cancellation.
-	deadlineCtx, cancelDeadline := context.WithTimeout(context.WithoutCancel(ctx), 50*time.Second)
-	ctx, cancelConnect := context.WithCancelCause(deadlineCtx)
 	b.mu.Lock()
+	if b.connectRevision != revision || ctx.Err() != nil {
+		b.mu.Unlock()
+		return b.LiveStatus(), ErrConnectCanceled
+	}
+	b.connectRevision = randomHex(16)
+	deadlineCtx, cancelDeadline := context.WithTimeout(ctx, 50*time.Second)
+	ctx, cancelConnect := context.WithCancelCause(deadlineCtx)
 	b.connectCancel, b.connecting, b.lastErr = cancelConnect, true, ""
 	b.mu.Unlock()
 	defer func() {
+		b.mu.Lock()
 		canceled := errors.Is(context.Cause(ctx), ErrConnectCanceled)
 		cancelConnect(nil)
 		cancelDeadline()
-		b.mu.Lock()
 		b.connectCancel, b.connecting = nil, false
 		if canceled {
 			b.lastErr = ""

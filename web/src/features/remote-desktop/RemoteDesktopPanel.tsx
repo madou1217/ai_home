@@ -101,7 +101,9 @@ function RemoteDesktopWorkspace() {
   const [loading, setLoading] = useState(false);
   const hosts = useDesktopHosts(remoteDesktopAPI, data?.bridge);
   const { hostId } = hosts;
-  const [connecting, setConnecting] = useState(false);
+  const connectionRevision = useRef(0);
+  const statusRevision = useRef(0);
+  const [connectionAction, setConnectionAction] = useState<'connect' | 'disconnect' | null>(null);
   const [clientBusy, setClientBusy] = useState(false);
   const [bitrateKbps, setBitrateKbps] = useState(1500);
   const [pin, setPin] = useState('');
@@ -123,12 +125,15 @@ function RemoteDesktopWorkspace() {
   const [newRelaySecret, setNewRelaySecret] = useState('');
 
   const loadStatus = useCallback(async (silent = false) => {
+    const revision = ++statusRevision.current;
+    const connection = connectionRevision.current;
+    const current = () => revision === statusRevision.current && connection === connectionRevision.current && isCurrent();
     if (!silent) setLoading(true);
     try {
       const next = await remoteDesktopAPI.getStatus();
-      setData(next);
+      if (current()) setData(next);
     } catch (err) {
-      if (!isCurrent()) return;
+      if (!current()) return;
       if (!silent) {
         message.error(extractApiError(err, '读取远程桌面状态失败'));
       }
@@ -138,12 +143,20 @@ function RemoteDesktopWorkspace() {
   }, [remoteDesktopAPI, isCurrent]);
 
   useEffect(() => {
-    void loadStatus(false);
-    const timer = window.setInterval(() => {
-      void loadStatus(true);
-    }, 3500);
-    return () => window.clearInterval(timer);
-  }, [loadStatus]);
+    // Start the next poll after completion: a slow remote read must not be
+    // continually superseded before the first usable bridge status arrives.
+    let stopped = false;
+    let timer: number | undefined;
+    const poll = async (silent: boolean) => {
+      await loadStatus(silent);
+      if (!stopped && isCurrent()) timer = window.setTimeout(() => void poll(true), 3500);
+    };
+    void poll(false);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [isCurrent, loadStatus]);
 
   const credentialsRevision = useRef(0);
   const loadCredentials = useCallback(async (refresh = false) => {
@@ -174,7 +187,8 @@ function RemoteDesktopWorkspace() {
 
   const bridge = data?.bridge;
   const connected = bridge?.state === 'connected';
-  const connectionPending = connecting || bridge?.state === 'connecting';
+  const disconnecting = connectionAction === 'disconnect';
+  const connectionPending = connectionAction === 'connect' || bridge?.state === 'connecting';
   const local = data?.local;
   const clientRunning = !!local?.clientRunning;
   const captureSession = (connected ? bridge?.remoteHostInfo : local)?.captureSession;
@@ -191,59 +205,64 @@ function RemoteDesktopWorkspace() {
     }
   };
 
-  const handleConnect = async () => {
-    if (!hostId) {
-      message.warning('请先选择目标远端主机');
-      return;
-    }
-    setConnecting(true);
+  // A late connect receipt must not undo a newer disconnect or launch a
+  // client on a different device. Only the latest action owns the busy state.
+  const changeConnection = async (action: 'connect' | 'disconnect', announce = true) => {
+    if (!isCurrent() || (action === 'connect' && (!hostId || !bridge))) return;
+    const revision = ++connectionRevision.current;
+    const current = () => revision === connectionRevision.current && isCurrent();
+    setConnectionAction(action);
     try {
-      const res = await remoteDesktopAPI.connect(hostId);
-      if (res.canceled) {
-        message.info('已取消建立远程桌面连接');
-      } else if (res.ok && res.bridge.state === 'connected') {
-        message.success('远程桌面已连接');
+      if (action === 'disconnect') {
+        const res = await remoteDesktopAPI.disconnect();
+        if (!current()) return;
+        if (!res.ok || res.bridge?.state !== 'disconnected') throw new Error('未能确认断开，请刷新状态核对。');
+        message.success(connectionPending ? '已取消建立远程桌面连接' : '远程桌面通道已断开');
+      } else {
+        const res = await remoteDesktopAPI.connect(hostId, bridge?.connectRevision);
+        if (!current()) return;
+        if (res.canceled) {
+          message.info('已取消建立远程桌面连接');
+          return;
+        }
+        if (announce) message.success('远程桌面已连接');
       }
-      await loadStatus(true);
+      return revision;
     } catch (err) {
-      if (!isCurrent()) return;
-      message.error(extractApiError(err, '建立远程桌面连接失败'));
-      await loadStatus(true);
+      if (current()) message.error(extractApiError(err, action === 'connect' ? '建立远程桌面连接失败' : '断开通道失败'));
+      return;
     } finally {
-      setConnecting(false);
-    }
-  };
-
-  const handleDisconnect = async () => {
-    setConnecting(true);
-    try {
-      await remoteDesktopAPI.disconnect();
-      message.success(connectionPending ? '已取消建立远程桌面连接' : '远程桌面通道已断开');
-      await loadStatus(true);
-    } catch (err) {
-      if (!isCurrent()) return;
-      message.error(extractApiError(err, '断开通道失败'));
-    } finally {
-      setConnecting(false);
+      if (current()) {
+        await loadStatus(true);
+        if (current()) setConnectionAction(null);
+      }
     }
   };
 
   const handleLaunch = async (appName?: string) => {
-    if (!hostId) return;
+    if (!hostId || connectionPending || disconnecting) return;
     setClientBusy(true);
     try {
+      // Establish the bridge through the same receipt path. The launch itself
+      // must never reconnect after a cancellation or a lost connection.
+      if (!connected) {
+        const revision = await changeConnection('connect', false);
+        if (connectionRevision.current !== revision || !isCurrent()) return;
+      }
+      const revision = connectionRevision.current;
       const res = await remoteDesktopAPI.launchMoonlight({
         hostId,
         appName,
         bitrateKbps,
-        autoConnect: true
+        autoConnect: false
       });
+      if (!isCurrent() || connectionRevision.current !== revision) return;
       if (res.canceled) {
         message.info('已取消建立远程桌面连接');
       } else {
         message.success(appName ? `已通过远程桌面插件启动 Moonlight (${appName})` : '已通过远程桌面插件打开 Moonlight（请连接 127.0.0.1）');
       }
-      window.setTimeout(() => void loadStatus(true), 600);
+      window.setTimeout(() => { if (isCurrent()) void loadStatus(true); }, 600);
     } catch (err) {
       if (!isCurrent()) return;
       message.error(extractApiError(err, '启动 Moonlight 失败'));
@@ -474,7 +493,7 @@ function RemoteDesktopWorkspace() {
                 aria-label="目标远端主机"
                 placeholder={hosts.loading ? '正在查找远端主机…' : hosts.options.length ? '选择已配对的电脑' : '未找到可用主机，请刷新'}
                 loading={hosts.loading}
-                disabled={connected || connectionPending || clientBusy || applyingPreset || submittingPin}
+                disabled={connected || connectionPending || disconnecting || clientBusy || applyingPreset || submittingPin}
                 value={hostId || undefined}
                 onChange={hosts.select}
                 options={hosts.options}
@@ -488,7 +507,9 @@ function RemoteDesktopWorkspace() {
                 <Button
                   danger
                   icon={<DisconnectOutlined />}
-                  onClick={() => void handleDisconnect()}
+                  loading={disconnecting}
+                  disabled={!bridge?.connectRevision && bridge?.state !== 'connecting'}
+                  onClick={() => void changeConnection('disconnect')}
                 >
                   取消连接
                 </Button>
@@ -496,9 +517,8 @@ function RemoteDesktopWorkspace() {
                 <Button
                   type="primary"
                   icon={<LinkOutlined />}
-                  loading={connecting}
-                  disabled={!hostId}
-                  onClick={() => void handleConnect()}
+                  disabled={!hostId || !bridge || disconnecting || clientBusy}
+                  onClick={() => void changeConnection('connect')}
                 >
                   建立远程桌面连接
                 </Button>
@@ -506,8 +526,8 @@ function RemoteDesktopWorkspace() {
                 <Button
                   danger
                   icon={<DisconnectOutlined />}
-                  loading={connecting}
-                  onClick={() => void handleDisconnect()}
+                  loading={disconnecting}
+                  onClick={() => void changeConnection('disconnect')}
                 >
                   断开连接
                 </Button>
@@ -526,7 +546,7 @@ function RemoteDesktopWorkspace() {
                 <Button
                   icon={<PlayCircleOutlined />}
                   loading={clientBusy}
-                  disabled={!hostId || !local?.clientInstalled || connectionPending}
+                  disabled={!hostId || !bridge || !local?.clientInstalled || connectionPending || disconnecting}
                   onClick={() => void handleLaunch()}
                 >
                   启动 Moonlight
@@ -548,7 +568,7 @@ function RemoteDesktopWorkspace() {
               <Button
                 icon={<ThunderboltOutlined />}
                 loading={clientBusy}
-                disabled={!hostId || !local?.clientInstalled || !connected}
+                disabled={!hostId || !local?.clientInstalled || !connected || connectionPending || disconnecting}
                 onClick={() => void handleLaunch('Desktop')}
               >
                 直连桌面 (Desktop)

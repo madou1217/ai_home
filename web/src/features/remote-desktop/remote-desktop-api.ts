@@ -1,4 +1,4 @@
-import { readHostInventory, requestPluginControlJson } from '@/services/plugin-control-client';
+import { readHostInventory, requestPluginControlJson, runControlOperation } from '@/services/plugin-control-client';
 import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
 
 const BASE = '/v1/management/webui/remote-desktop';
@@ -75,6 +75,7 @@ export interface RemoteDesktopMultipathConfig {
 }
 
 export interface RemoteDesktopBridgeStatus {
+  connectRevision?: string;
   state: 'disconnected' | 'connecting' | 'connected' | 'error';
   hostId?: string;
   profileId?: string;
@@ -142,6 +143,14 @@ export interface RemoteDesktopHostCredentials {
   sourcePath?: string;
 }
 
+interface DesktopConnectResult {
+  ok: boolean;
+  canceled?: boolean;
+  bridge: RemoteDesktopBridgeStatus;
+  bridgeHealthy?: boolean;
+  bridgeHostName?: string;
+}
+
 export function createRemoteDesktopAPI(target: WebUiTransportTarget) {
   const get = (path: string, options?: { params?: Record<string, string>; timeout?: number }) => {
     const query = options?.params ? '?' + new URLSearchParams(options.params) : '';
@@ -159,8 +168,13 @@ export function createRemoteDesktopAPI(target: WebUiTransportTarget) {
       const res = await readHostInventory(`${BASE}/hosts`, target, 15000);
       return res.hosts;
     },
-    async connect(hostId: string): Promise<{ ok: boolean; canceled?: boolean; bridge: RemoteDesktopBridgeStatus; bridgeHealthy: boolean; bridgeHostName?: string }> {
-      const res = await post(`${BASE}/connect`, { hostId }, { timeout: 65000 });
+    async connect(hostId: string, expectedRevision?: string): Promise<DesktopConnectResult> {
+      const res = await runControlOperation<DesktopConnectResult>(
+        `${BASE}/connect`, 'remote_desktop_connect', { hostId, expectedRevision }, 65000, target
+      );
+      if (!res.canceled && (res.bridge?.state !== 'connected' || res.bridge.hostId !== hostId)) {
+        throw new Error('未能确认所选远端主机的连接，请刷新状态核对。');
+      }
       return res;
     },
     async disconnect(): Promise<{ ok: boolean; bridge: RemoteDesktopBridgeStatus }> {

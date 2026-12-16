@@ -85,7 +85,7 @@ func (handler *Handler) serveEvidenceReset(responseWriter http.ResponseWriter, r
 	}
 	removed, status, code := handler.manager.ResetUpstreamEvidence(request.Context(), id, body.ExitKeys)
 	if status != http.StatusOK {
-		writeError(responseWriter, status, code, "未找到上游")
+		writeError(responseWriter, status, code, "未能重置上游实测，请检查上游和记录标识")
 		return
 	}
 	writeJSON(responseWriter, http.StatusOK, map[string]any{"ok": true, "removed": removed})

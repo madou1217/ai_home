@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"sort"
 	"strings"
 )
 
@@ -19,7 +18,7 @@ const (
 	MaxLatencyMaxMS = 15000
 	// ProbeTimeoutMarginMS 保证探测超时比延迟阈值更宽，能区分「慢」与「超时」。
 	ProbeTimeoutMarginMS = 1000
-	// MaxDisabledNodes 限制手动关闭列表上限，超限时淘汰最旧条目。
+	// MaxDisabledNodes 限制手动关闭列表新增条目，绝不静默放开已禁用的出口。
 	MaxDisabledNodes = 2000
 
 	// BlockReasonSlow 表示因探测延迟超过阈值被拦截。
@@ -129,19 +128,8 @@ func NormalizeLatencyMaxMS(value float64) int {
 // NormalizeNodePolicy 清洗并补全 NodePolicy 的默认值与边界。
 func NormalizeNodePolicy(raw NodePolicy) NodePolicy {
 	disabled := make(map[string]DisabledNodeEntry)
-	if len(raw.Disabled) > 0 {
-		keys := make([]string, 0, len(raw.Disabled))
-		for k := range raw.Disabled {
-			if trimmed := strings.TrimSpace(k); trimmed != "" {
-				keys = append(keys, trimmed)
-			}
-		}
-		sort.Strings(keys)
-		if len(keys) > MaxDisabledNodes {
-			keys = keys[:MaxDisabledNodes]
-		}
-		for _, key := range keys {
-			entry := raw.Disabled[key]
+	for k, entry := range raw.Disabled {
+		if key := strings.TrimSpace(k); key != "" {
 			disabled[key] = DisabledNodeEntry{
 				At:     maxInt64(0, entry.At),
 				Label:  truncateString(strings.TrimSpace(entry.Label), 120),
@@ -170,17 +158,29 @@ func NormalizeNodePolicy(raw NodePolicy) NodePolicy {
 
 // ReadNodePolicy 从 app-state.db 读取节点拦截策略；读取失败或缺失时返回默认空策略。
 func ReadNodePolicy(ctx context.Context, aiHomeDir string) NodePolicy {
+	policy, _ := ReadNodePolicyStrict(ctx, aiHomeDir)
+	return policy
+}
+
+// ReadNodePolicyStrict distinguishes an absent policy from an unreadable one.
+func ReadNodePolicyStrict(ctx context.Context, aiHomeDir string) (NodePolicy, error) {
 	var raw NodePolicy
 	found, err := readJSONKV(ctx, aiHomeDir, PolicyKey, &raw)
-	if err != nil || !found {
-		return DefaultNodePolicy()
+	if err != nil {
+		return DefaultNodePolicy(), fmt.Errorf("egress_pool_policy_read_failed")
 	}
-	return NormalizeNodePolicy(raw)
+	if !found {
+		return DefaultNodePolicy(), nil
+	}
+	return NormalizeNodePolicy(raw), nil
 }
 
 // WriteNodePolicy 局部更新并持久化节点拦截策略，返回归一化后的完整策略。
 func WriteNodePolicy(ctx context.Context, aiHomeDir string, patch NodePolicyPatch, nowMS int64) (NodePolicy, error) {
-	current := ReadNodePolicy(ctx, aiHomeDir)
+	current, err := ReadNodePolicyStrict(ctx, aiHomeDir)
+	if err != nil {
+		return NodePolicy{}, err
+	}
 	next := current
 	if patch.Latency != nil {
 		if patch.Latency.Enabled != nil {
@@ -194,6 +194,9 @@ func WriteNodePolicy(ctx context.Context, aiHomeDir string, patch NodePolicyPatc
 		next.Unreachable.Enabled = *patch.Unreachable.Enabled
 	}
 	if patch.Disabled != nil {
+		if len(patch.Disabled) > MaxDisabledNodes && len(patch.Disabled) > len(current.Disabled) {
+			return NodePolicy{}, fmt.Errorf("egress_pool_disabled_limit")
+		}
 		next.Disabled = patch.Disabled
 	}
 	next.UpdatedAt = nowMS
@@ -207,11 +210,19 @@ func WriteNodePolicy(ctx context.Context, aiHomeDir string, patch NodePolicyPatc
 
 // SetNodeDisabled 手动关闭或放行一个按出口身份标识的节点。
 func SetNodeDisabled(ctx context.Context, aiHomeDir string, identity string, disabled bool, label string, reason string, nowMS int64) (NodePolicy, error) {
-	key := strings.TrimSpace(identity)
+	return setRuntimeNodeDisabled(ctx, aiHomeDir, RuntimeNodeEntry{NodeID: identity, Label: label}, disabled, reason, nowMS)
+}
+
+func setRuntimeNodeDisabled(ctx context.Context, aiHomeDir string, node RuntimeNodeEntry, disabled bool, reason string, nowMS int64) (NodePolicy, error) {
+	key := strings.TrimSpace(node.NodeID)
+	label := node.Label
 	if key == "" {
 		return NodePolicy{}, fmt.Errorf("invalid_node_identity")
 	}
-	current := ReadNodePolicy(ctx, aiHomeDir)
+	current, err := ReadNodePolicyStrict(ctx, aiHomeDir)
+	if err != nil {
+		return NodePolicy{}, err
+	}
 	nextDisabled := make(map[string]DisabledNodeEntry, len(current.Disabled)+1)
 	for k, v := range current.Disabled {
 		nextDisabled[k] = v
@@ -226,29 +237,32 @@ func SetNodeDisabled(ctx context.Context, aiHomeDir string, identity string, dis
 			Label:  truncateString(strings.TrimSpace(label), 120),
 			Reason: trimmedReason,
 		}
-		if len(nextDisabled) > MaxDisabledNodes {
-			type item struct {
-				key string
-				at  int64
-			}
-			items := make([]item, 0, len(nextDisabled))
-			for k, v := range nextDisabled {
-				items = append(items, item{key: k, at: v.At})
-			}
-			sort.Slice(items, func(i, j int) bool { return items[i].at < items[j].at })
-			for _, victim := range items[:len(nextDisabled)-MaxDisabledNodes] {
-				delete(nextDisabled, victim.key)
-			}
-		}
 	} else {
 		delete(nextDisabled, key)
+		if legacy, ok := nextDisabled[node.Identity]; ok {
+			data, err := ReadProxyPoolData(aiHomeDir)
+			if err != nil {
+				return NodePolicy{}, err
+			}
+			for _, other := range data.Nodes {
+				if NodeExitIdentity(other) == node.Identity && other.ID != key {
+					if _, present := nextDisabled[other.ID]; !present {
+						nextDisabled[other.ID] = legacy
+					}
+				}
+			}
+			delete(nextDisabled, node.Identity)
+		}
 	}
 	return WriteNodePolicy(ctx, aiHomeDir, NodePolicyPatch{Disabled: nextDisabled}, nowMS)
 }
 
 // ClearDisabledNodes 清空全部手动关闭记录，返回移除数量。
 func ClearDisabledNodes(ctx context.Context, aiHomeDir string, nowMS int64) (int, NodePolicy, error) {
-	current := ReadNodePolicy(ctx, aiHomeDir)
+	current, err := ReadNodePolicyStrict(ctx, aiHomeDir)
+	if err != nil {
+		return 0, NodePolicy{}, err
+	}
 	removed := len(current.Disabled)
 	empty := map[string]DisabledNodeEntry{}
 	updated, err := WriteNodePolicy(ctx, aiHomeDir, NodePolicyPatch{Disabled: empty}, nowMS)

@@ -11,9 +11,14 @@ package egress
 // 放在这里，而不是放进 NewResolver 本身。
 
 import (
+	"context"
+	"net"
+	"runtime"
+	"strconv"
 	"strings"
 
 	agyegress "github.com/madou1217/ai_home/internal/adapters/agy/egress"
+	"github.com/madou1217/ai_home/internal/runtime/systemproxy"
 )
 
 // NewAccountResolver 返回带完整默认接线的账号出口解析器。
@@ -37,10 +42,36 @@ func NewAccountResolverWithOptions(aiHomeDir string, options agyegress.Options) 
 		home = strings.TrimSpace(options.AIHomeDir)
 	}
 	options.AIHomeDir = home
+	if options.DetectSystemProxy == nil && (runtime.GOOS == "windows" || runtime.GOOS == "linux") {
+		options.DetectSystemProxy = detectManualSystemProxy
+	}
 	if options.ResolveManagedSSH == nil {
 		options.ResolveManagedSSH = func(reference string) (string, error) {
 			return ManagedSSHProxyURL(home, reference)
 		}
 	}
 	return agyegress.NewResolver(options)
+}
+
+// Consume only explicitly enabled manual endpoints. PAC, auto-detection and
+// stored but disabled addresses are not a proxy URL for this account.
+func detectManualSystemProxy(ctx context.Context) (agyegress.SystemProxyStatus, error) {
+	snap, err := systemproxy.Capture(ctx)
+	if err != nil {
+		return agyegress.SystemProxyStatus{}, err
+	}
+	result := agyegress.SystemProxyStatus{Source: snap.Scope}
+	if len(snap.Services) != 1 || snap.Services[0].OtherProxy != "" {
+		return result, nil
+	}
+	address := func(s systemproxy.ProxyState) string {
+		if !s.Enabled || s.Authentication || s.Host == "" || s.Port <= 0 || s.Port > 65535 {
+			return ""
+		}
+		return "http://" + net.JoinHostPort(strings.Trim(s.Host, "[]"), strconv.Itoa(s.Port))
+	}
+	result.HTTPSProxy = address(snap.Services[0].HTTPS)
+	result.HTTPProxy = address(snap.Services[0].HTTP)
+	result.Enabled = result.HTTPProxy != "" || result.HTTPSProxy != ""
+	return result, nil
 }

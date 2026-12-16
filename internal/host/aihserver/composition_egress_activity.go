@@ -2,6 +2,7 @@ package aihserver
 
 import (
 	"context"
+	"fmt"
 	"github.com/madou1217/ai_home/application/accountoutcomes"
 	"github.com/madou1217/ai_home/application/egressengine"
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
@@ -44,7 +45,18 @@ func newEgressActivityRuntime(
 	for _, client := range engineplugin.Load(aiHomeDir) {
 		enginePlugins = append(enginePlugins, client)
 	}
+	// Distinct AIH homes may run concurrently. Reserve a disjoint block for
+	// mixed, controller, probe and per-account listeners when explicitly configured.
+	base := runtimeegress.DefaultMixedPort
+	if value := strings.TrimSpace(os.Getenv("AIH_EGRESS_POOL_PORT_BASE")); value != "" {
+		port, err := strconv.Atoi(value)
+		if err != nil || port < 1024 || port > 65535-2-runtimeegress.DefaultLaneSlots {
+			return nil, fmt.Errorf("invalid AIH_EGRESS_POOL_PORT_BASE")
+		}
+		base = port
+	}
 	egressManager := runtimeegress.NewManager(runtimeegress.ManagerOptions{
+		MixedPort: base, ControllerPort: base + 1, ProbePort: base + 2, LanePortBase: base + 3,
 		AIHomeDir:             aiHomeDir,
 		HomeDir:               hostHomeDir,
 		Catalog:               catalog,

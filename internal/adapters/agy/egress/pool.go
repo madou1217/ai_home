@@ -2,12 +2,12 @@ package egress
 
 import (
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
+
+	"github.com/madou1217/ai_home/internal/runtime/platform"
 )
 
 // 本文件对应 Node lib/runtime/egress-pool-state-file.js 与
@@ -32,8 +32,7 @@ const (
 
 // poolState 是 state.json 里 Go 解析需要的字段（不含 secret / 节点凭据）。
 //
-// 账号车道 lanes 是「已分配且未被拦截」的车道地址；没有车道的账号用默认出口
-// proxyUrl（Node 的 laneUrlMap 不会写被拦截或没有活动节点的车道）。
+// 账号车道必须存在且有效。混合端口不是账号授权，不能用于兜底。
 type poolState struct {
 	OwnerPID int
 	CorePID  int
@@ -77,7 +76,7 @@ func readPoolStateFile(aiHomeDir string) (poolState, bool) {
 		for accountRef, value := range lanes {
 			laneURL, isText := value.(string)
 			// 空账号引用与非回环地址一律丢弃，等价于 Node 的 filter。
-			if !isText || accountRef == "" || !isLoopbackHTTPURL(laneURL) {
+			if !isText || accountRef == "" || (laneURL != "" && !isLoopbackHTTPURL(laneURL)) {
 				continue
 			}
 			state.Lanes[accountRef] = laneURL
@@ -107,9 +106,6 @@ func toPID(value any) int {
 }
 
 // readLivePoolState 返回账号应使用的本地出站地址；不可用时返回空串与原因。
-//
-// 账号有车道时优先车道，否则用默认出口。与 Node currentEgressPoolProxyUrl +
-// describeEgressPoolUnavailable 的 CLI 分支同口径。
 func (resolver *Resolver) readLivePoolState(accountRef string) (string, string) {
 	state, ok := readPoolStateFile(resolver.aiHomeDir)
 	if !ok {
@@ -122,25 +118,14 @@ func (resolver *Resolver) readLivePoolState(accountRef string) (string, string) 
 	if !alive(state.CorePID) {
 		return "", reasonPoolCoreExited
 	}
-	if laneURL, exists := state.Lanes[accountRef]; exists && laneURL != "" {
-		return laneURL, ""
+	laneURL, exists := state.Lanes[accountRef]
+	if !exists || laneURL == state.ProxyURL {
+		return "", "egress_pool_lane_not_ready"
 	}
-	return state.ProxyURL, ""
+	if laneURL == "" {
+		return "", "egress_pool_lane_blocked"
+	}
+	return laneURL, ""
 }
 
-// defaultPidAlive 对应 Node isPidAlive()：signal 0 只做权限/存在检查，
-// EPERM 表示进程存在但属于别的用户。
-func defaultPidAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	process, err := os.FindProcess(pid)
-	if err != nil {
-		return false
-	}
-	err = process.Signal(syscall.Signal(0))
-	if err == nil {
-		return true
-	}
-	return errors.Is(err, syscall.EPERM)
-}
+func defaultPidAlive(pid int) bool { return platform.ProcessAlive(pid) }

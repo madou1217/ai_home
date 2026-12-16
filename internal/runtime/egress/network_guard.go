@@ -56,11 +56,11 @@ func DescribeNetworkDenial(verdict *NetworkExitVerdict, upstreamID string) strin
 
 // GatewayNetworkDenial 表示非出口池账号在网关尝试前被当前网络守卫拦截。
 type GatewayNetworkDenial struct {
-	Denied   bool               `json:"denied"`
-	Error    string             `json:"error"`
-	Reason   string             `json:"reason"`
+	Denied   bool                `json:"denied"`
+	Error    string              `json:"error"`
+	Reason   string              `json:"reason"`
 	Verdict  *NetworkExitVerdict `json:"verdict"`
-	Upstream *UpstreamInfo      `json:"upstream"`
+	Upstream *UpstreamInfo       `json:"upstream"`
 }
 
 // GatewayNetworkCheckInput 描述单次网关请求前置检查所需的账号与网络选项。
@@ -81,10 +81,10 @@ type GatewayNetworkGuard struct {
 	mgr      *Manager
 	geoTTLMS int64
 
-	mu            sync.Mutex
-	contextCache  map[string]cachedDecisionContext
-	deniedRefs    map[string]bool
-	deniedRefsAt  int64
+	mu           sync.Mutex
+	contextCache map[string]cachedDecisionContext
+	deniedRefs   map[string]bool
+	deniedRefsAt int64
 }
 
 // NewGatewayNetworkGuard 构造挂载到 Manager 上的网络守卫。
@@ -114,7 +114,7 @@ func (g *GatewayNetworkGuard) cachedUpstreamContext(ctx context.Context, upstrea
 	}
 	nowMS := g.mgr.nowMS()
 	g.mu.Lock()
-	hit, ok := g.contextCache[upstream.ID]
+	hit, ok := g.contextCache[upstream.decisionKey()]
 	if ok && nowMS-hit.at < defaultContextCacheMS {
 		g.mu.Unlock()
 		return hit.ctx
@@ -123,7 +123,7 @@ func (g *GatewayNetworkGuard) cachedUpstreamContext(ctx context.Context, upstrea
 
 	decisionCtx := ReadUpstreamDecisionContext(ctx, g.mgr.aiHomeDir, upstream)
 	g.mu.Lock()
-	g.contextCache[upstream.ID] = cachedDecisionContext{ctx: decisionCtx, at: nowMS}
+	g.contextCache[upstream.decisionKey()] = cachedDecisionContext{ctx: decisionCtx, at: nowMS}
 	g.mu.Unlock()
 	return decisionCtx
 }

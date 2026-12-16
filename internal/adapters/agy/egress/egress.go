@@ -10,7 +10,7 @@
 //     agy 的历史 Node 描述符没有收窄 egress.proxySchemes，因此按全集放行）；
 //   - system：读 macOS 系统代理（scutil --proxy，未启用时回退 networksetup 按网络服务读，
 //     与 lib/cli/services/toolkit/system-proxy-plugins/macos.js 同判据）；
-//   - tun：探测外部 TUN（ifconfig / netstat / ps，与 detectTun 同判据），生效时客户端直连；
+//   - tun：检查外部 TUN 的有效路由，生效时客户端直连；
 //   - pool：读 <aiHomeDir>/run/egress-pool/state.json 的账号车道（Node 的
 //     lib/runtime/egress-pool-state-file.js），得到本机回环出站地址；
 //   - direct：显式不用代理（一条绑定记录，不是「没有绑定」）。
@@ -44,7 +44,7 @@ const (
 	ErrorBindingReadFailed = "egress_binding_read_failed"
 	// ErrorModeRetired 表示绑定还停在已下线的 node/group 模式。
 	ErrorModeRetired = "account_egress_mode_retired"
-	// ErrorNotSupported 表示当前平台不是 macOS（Node 的 not_supported）。
+	// ErrorNotSupported 表示当前平台没有此模式所需的能力。
 	ErrorNotSupported = "not_supported"
 	// ErrorUnknownMode 表示绑定模式不在五种之内（规范化后理论上不可达）。
 	ErrorUnknownMode = "unknown_egress_mode"

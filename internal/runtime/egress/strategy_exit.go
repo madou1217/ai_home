@@ -38,11 +38,10 @@ func ResolveNonPoolExit(
 	}
 	mode := strings.ToLower(strings.TrimSpace(binding.Mode))
 	switch mode {
-	case agyegress.ModeDirect, agyegress.ModeTUN:
+	case agyegress.ModeDirect:
 		return NonPoolExit{Bound: true, Mode: mode, Direct: true}, nil
-	case agyegress.ModeSystem:
-		// CLI 启动与 Manager 走同一份系统代理探测：没有可用系统代理时必须
-		// 失败关闭，不能静默直连；探测到的地址会写进子进程代理环境。
+	case agyegress.ModeSystem, agyegress.ModeTUN:
+		// 与 Manager 复用系统代理/TUN 探测；只有确认 TUN 生效才允许清空代理。
 		raw, _ := json.Marshal(map[string]any{"mode": mode})
 		resolver := NewAccountResolverWithOptions(aiHomeDir, agyegress.Options{
 			ReadBinding: func(context.Context, string) (string, bool, error) {
@@ -51,11 +50,13 @@ func ResolveNonPoolExit(
 		})
 		decision, err := resolver.Resolve(ctx, syntheticDetectAcctRef)
 		if err != nil {
-			var egressErr *agyegress.Error
-			if errors.As(err, &egressErr) {
-				return NonPoolExit{}, fmt.Errorf("%s: %s", egressErr.Code, egressErr.Reason)
+			return NonPoolExit{}, err
+		}
+		if mode == agyegress.ModeTUN {
+			if !decision.Bound || !decision.Target.Direct || decision.Target.Source != mode {
+				return NonPoolExit{}, errors.New(agyegress.ErrorTUNStateUnknown)
 			}
-			return NonPoolExit{}, fmt.Errorf("system_proxy_unavailable: %w", err)
+			return NonPoolExit{Bound: true, Mode: mode, Direct: true}, nil
 		}
 		proxyURL := strings.TrimSpace(decision.Target.ProxyURL)
 		if proxyURL == "" {
@@ -73,6 +74,9 @@ func ResolveNonPoolExit(
 		if issue := agyegress.ProxyURLIssueForProvider(proxyURL, provider); issue != "" {
 			return NonPoolExit{}, errors.New(issue)
 		}
+		if !strings.Contains(proxyURL, "://") {
+			proxyURL = "http://" + proxyURL
+		}
 		return NonPoolExit{Bound: true, Mode: mode, ProxyURL: proxyURL}, nil
 	case agyegress.ModeSSH:
 		proxyURL, err := ManagedSSHProxyURL(aiHomeDir, binding.ProxyURL)
@@ -87,20 +91,5 @@ func ResolveNonPoolExit(
 
 // Env 把非池出口映射为前台 CLI 代理环境（与 LaunchEgress.Env 同语义）。
 func (result NonPoolExit) Env() (set map[string]string, unset []string) {
-	if !result.Bound {
-		return nil, nil
-	}
-	switch result.Mode {
-	case agyegress.ModeDirect, agyegress.ModeTUN:
-		return nil, append([]string(nil), proxyEnvNames...)
-	default:
-		if strings.TrimSpace(result.ProxyURL) == "" {
-			return nil, nil
-		}
-		set = make(map[string]string, len(proxyEnvNames))
-		for _, name := range proxyEnvNames {
-			set[name] = result.ProxyURL
-		}
-		return set, nil
-	}
+	return (LaunchEgress{Bound: result.Bound, Mode: result.Mode, ProxyURL: result.ProxyURL}).Env()
 }

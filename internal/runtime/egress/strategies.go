@@ -131,7 +131,7 @@ func (m *Manager) fillStrategyAvailability(ctx context.Context, status *Strategy
 		}
 		status.Status = "unavailable"
 		status.Available = false
-		status.Reason = "没有可用的代理内核（mihomo/sing-box）或直连节点（HTTP/SOCKS/SSH）；可改用 SSH 出口"
+		status.Reason = "没有可用的代理内核（mihomo/sing-box）或直连节点（HTTP/SOCKS/SSH）；请检查节点库和内核"
 	case agyegress.ModeSystem, agyegress.ModeTUN:
 		decision, err := m.resolveSyntheticStrategy(ctx, status.ID)
 		if err != nil {
@@ -161,7 +161,7 @@ func (m *Manager) resolveSyntheticStrategy(ctx context.Context, mode string) (ag
 	if err != nil {
 		return agyegress.Decision{}, err
 	}
-	resolver := agyegress.NewResolver(agyegress.Options{
+	resolver := NewAccountResolverWithOptions(m.aiHomeDir, agyegress.Options{
 		AIHomeDir:         m.aiHomeDir,
 		Platform:          m.platform,
 		DetectSystemProxy: m.systemProxyDetector,

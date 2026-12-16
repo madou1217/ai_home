@@ -24,12 +24,14 @@ var plannerGeoFields = []string{"country", "region", "city", "asn", "cidr"}
 
 // PlannerNode 是规划器与上游视图共用的节点视图（含位置与自建分组）。
 type PlannerNode struct {
-	Name     string
-	NodeID   string
-	Identity string
-	Label    string
-	Geo      *GeoLocation
-	Groups   map[string]bool
+	legacyIDs []string
+	legacyID  string
+	Name      string
+	NodeID    string
+	Identity  string
+	Label     string
+	Geo       *GeoLocation
+	Groups    map[string]bool
 }
 
 // LanePlanSpec 描述一条待分配的出口池车道。
@@ -200,6 +202,7 @@ func EvaluateNodesForUpstream(
 
 // PlanInput 描述一次车道规划所需的全部只读输入。
 type PlanInput struct {
+	refs        nodeIndex
 	AIHomeDir   string
 	Accounts    []AccountRecord
 	Overrides   ServerUpstreamOverrides
@@ -214,11 +217,12 @@ type PlanInput struct {
 }
 
 type planBindingEntry struct {
-	accountRef   string
-	provider     string
-	scope        agyegress.PoolScope
-	strategy     string
-	pinnedNodeID string
+	poolID, poolGroupID string
+	accountRef          string
+	provider            string
+	scope               agyegress.PoolScope
+	strategy            string
+	pinnedNodeID        string
 }
 
 // ComputeEgressPlan 计算出口池账号→车道映射表（纯计算 + 只读上下文）。
@@ -271,6 +275,7 @@ func ComputeEgressPlan(ctx context.Context, input PlanInput) PlannedEgressResult
 			scope:        scope,
 			strategy:     a.Strategy,
 			pinnedNodeID: strings.TrimSpace(a.PinnedNodeID),
+			poolID:       a.PoolID, poolGroupID: a.PoolGroupID,
 		})
 	}
 	for _, rec := range legacyOrder {
@@ -291,17 +296,8 @@ func ComputeEgressPlan(ctx context.Context, input PlanInput) PlannedEgressResult
 		})
 	}
 
-	groupIdentities := make(map[string]map[string]bool, len(input.Catalog))
-	for _, g := range input.Catalog {
-		set := make(map[string]bool, len(g.Identities))
-		for _, id := range g.Identities {
-			set[id] = true
-		}
-		groupIdentities[g.ID] = set
-	}
-
+	membership := planMembership(ctx, input)
 	contexts := make(map[string]*UpstreamDecisionContext)
-	verdictCache := make(map[string]map[string]ExitVerdict)
 	perAccount := make(map[string]*AccountPlanInfo, len(effectiveBindings))
 	lanesMap := make(map[string]*LanePlanSpec)
 	var laneOrder []string
@@ -311,7 +307,7 @@ func ComputeEgressPlan(ctx context.Context, input PlanInput) PlannedEgressResult
 		if upstream == nil {
 			return nil
 		}
-		if cached, ok := contexts[upstream.ID]; ok {
+		if cached, ok := contexts[upstream.decisionKey()]; ok {
 			return cached
 		}
 		dc := ReadUpstreamDecisionContext(ctx, input.AIHomeDir, upstream)
@@ -321,7 +317,8 @@ func ComputeEgressPlan(ctx context.Context, input PlanInput) PlannedEgressResult
 				IncludeLegacy: false,
 			})
 		}
-		contexts[upstream.ID] = dc
+		resolveDecisionNodeRefs(dc, membership.nodes)
+		contexts[upstream.decisionKey()] = dc
 		return dc
 	}
 
@@ -339,46 +336,21 @@ func ComputeEgressPlan(ctx context.Context, input PlanInput) PlannedEgressResult
 			upstreams[upstream.ID] = upstream
 		}
 
-		var scopeIdentities map[string]bool
-		switch entry.scope.Kind {
-		case "groups":
-			scopeIdentities = make(map[string]bool)
-			for _, gid := range entry.scope.Groups {
-				for id := range groupIdentities[gid] {
-					scopeIdentities[id] = true
-				}
+		ids := membership.allowed(entry.scope, entry.poolID, entry.poolGroupID, entry.pinnedNodeID)
+		inScope := input.Nodes
+		if ids != nil {
+			// Iterate only the allowlist for sparse scopes, preserving registry order.
+			indices := make([]int, 0, len(ids))
+			for id := range ids {
+				indices = append(indices, membership.nodes.byID[id])
 			}
-		case "nodes":
-			scopeIdentities = make(map[string]bool, len(entry.scope.Nodes))
-			for _, id := range entry.scope.Nodes {
-				scopeIdentities[id] = true
-			}
-		}
-
-		var inScope []PlannerNode
-		for _, node := range input.Nodes {
-			if entry.pinnedNodeID != "" {
-				if node.NodeID == entry.pinnedNodeID || node.Identity == entry.pinnedNodeID {
-					inScope = append(inScope, node)
-				}
-				continue
-			}
-			if scopeIdentities == nil || scopeIdentities[node.Identity] || scopeIdentities[node.NodeID] {
-				inScope = append(inScope, node)
+			sort.Ints(indices)
+			inScope = make([]PlannerNode, 0, len(indices))
+			for _, i := range indices {
+				inScope = append(inScope, input.Nodes[i])
 			}
 		}
-
-		dc := readContext(upstream)
-		cacheKey := fmt.Sprintf("%s|%s|%s", upstreamID, ScopeKey(entry.scope), entry.accountRef)
-		verdicts, cached := verdictCache[cacheKey]
-		if !cached {
-			if dc != nil {
-				verdicts = EvaluateNodesForUpstream(dc, upstream, acc.Provider, entry.accountRef, inScope, nowMS)
-			} else {
-				verdicts = make(map[string]ExitVerdict)
-			}
-			verdictCache[cacheKey] = verdicts
-		}
+		verdicts := EvaluateNodesForUpstream(readContext(upstream), upstream, acc.Provider, entry.accountRef, inScope, nowMS)
 
 		allowed := make([]string, 0, len(inScope))
 		scopeNames := make([]string, 0, len(inScope))

@@ -308,6 +308,12 @@ func (m *Manager) supportsDesktopClient(provider string) bool {
 	return ok && def.Clients.Desktop
 }
 
+// BeginAccountTransition serializes both account writers through application
+// and any rollback. The inner runtime lock may also be taken by the apply step.
+func (m *Manager) BeginAccountTransition(accountRef string) func() {
+	return m.withAccountMutLock("binding:" + strings.TrimSpace(accountRef))
+}
+
 func (m *Manager) withAccountMutLock(accountRef string) func() {
 	key := strings.TrimSpace(accountRef)
 	if key == "" {
@@ -387,73 +393,63 @@ func bindingUsesSessionLanes(binding *agyegress.Binding) bool {
 }
 
 func (m *Manager) resolvePoolTarget(ctx context.Context, binding *agyegress.Binding, opts ResolveAccountEgressOptions) EgressResolveResult {
-	platform := firstNonEmpty(opts.Platform, m.platform)
-	// pool 模式优先走 mihomo 车道；没有可用内核/车道时回落到 HTTP/SOCKS/SSH
-	// 直连节点池（不启动任何内核）。两类出口都失败才 fail-closed。
-	if binding.Mode == agyegress.ModePool {
-		if proxyURL := m.CurrentAccountProxyURL(ctx, opts.AccountRef, opts.Session); proxyURL != "" {
-			return EgressResolveResult{
-				OK:          true,
-				Bound:       true,
-				Source:      agyegress.ModePool,
-				ProxyServer: proxyURL,
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ref := strings.TrimSpace(opts.AccountRef)
+	failed := func(reason string) EgressResolveResult {
+		return EgressResolveResult{Bound: true, Error: agyegress.ErrorPoolNotReady, Reason: reason}
+	}
+	resolved := func(proxyURL string) EgressResolveResult {
+		return EgressResolveResult{OK: true, Bound: true, Source: agyegress.ModePool, ProxyServer: proxyURL}
+	}
+	resolveLane := func() (EgressResolveResult, bool) {
+		if err := ctx.Err(); err != nil {
+			return failed(err.Error()), true
+		}
+		state, _ := ReadLivePoolState(m.aiHomeDir, m.pidAlive)
+		lane, err := poolLaneFromState(state, m.aiHomeDir, ref, opts.Session || bindingUsesSessionLanes(binding), m.ownerPID, m.pidAlive, m.nowMS())
+		if err != nil {
+			return failed(err.Error()), true
+		}
+		if lane == "" {
+			return EgressResolveResult{}, false
+		}
+		m.touchPoolActivity()
+		return resolved(lane), true
+	}
+	if result, settled := resolveLane(); settled {
+		return result
+	}
+	canStart := func() bool {
+		nodes, err := ReadProxyPoolNodes(m.aiHomeDir)
+		if err != nil {
+			return false
+		}
+		core, err := m.resolvePoolCore(ctx, nodes)
+		return err == nil && core != nil && core.UsableNodes > 0
+	}
+	if !opts.NoAutoStart && canStart() {
+		started := m.StartPool(ctx)
+		if result, settled := resolveLane(); settled {
+			return result
+		}
+		if started.OK {
+			// 刚绑定或重载时车道可能还未写入；同步重算一次。
+			_ = m.ReconcileLanes(ctx)
+			if result, settled := resolveLane(); settled {
+				return result
 			}
-		}
-		normPlat := normalizePlatformLabel(platform)
-		coreUsable := false
-		if nodes, nodesErr := ReadProxyPoolNodes(m.aiHomeDir); nodesErr == nil {
-			if core, coreErr := m.resolvePoolCore(ctx, nodes); coreErr == nil && core != nil && core.UsableNodes > 0 {
-				coreUsable = true
-			}
-		}
-		if coreUsable {
-			if !opts.NoAutoStart {
-				if res := m.StartPool(ctx); res.OK {
-					if proxyURL := m.CurrentAccountProxyURL(ctx, opts.AccountRef, opts.Session); proxyURL != "" {
-						return EgressResolveResult{
-							OK:          true,
-							Bound:       true,
-							Source:      agyegress.ModePool,
-							ProxyServer: proxyURL,
-						}
-					}
-					// 内核已存活但该账号车道尚未写入 state.json（如刚绑定或刚重载）：同步重算一次。
-					_ = m.ReconcileLanes(ctx)
-				}
-			}
-			if proxyURL := m.CurrentAccountProxyURL(ctx, opts.AccountRef, opts.Session); proxyURL != "" {
-				return EgressResolveResult{
-					OK:          true,
-					Bound:       true,
-					Source:      agyegress.ModePool,
-					ProxyServer: proxyURL,
-				}
-			}
-		}
-		endpoint, endpointErr := SelectEndpointPoolProxy(ctx, m.aiHomeDir, opts.AccountRef, binding)
-		if endpointErr == nil && endpoint != nil {
-			return EgressResolveResult{
-				OK:          true,
-				Bound:       true,
-				Source:      agyegress.ModePool,
-				ProxyServer: endpoint.ProxyURL,
-			}
-		}
-		if normPlat != "" && normPlat != "macos" {
-			return EgressResolveResult{OK: false, Bound: true, Error: agyegress.ErrorNotSupported, Platform: normPlat}
-		}
-		reason := m.DescribePoolUnavailable(ctx, opts.AccountRef)
-		if endpointErr != nil {
-			reason += "；直连节点池: " + endpointErr.Error()
-		}
-		return EgressResolveResult{
-			OK:     false,
-			Bound:  true,
-			Error:  agyegress.ErrorPoolNotReady,
-			Reason: reason,
 		}
 	}
-	return EgressResolveResult{OK: false, Bound: true, Error: agyegress.ErrorPoolNotReady, Reason: "egress_pool_unavailable"}
+	endpoint, err := selectEndpointPoolProxy(ctx, m.aiHomeDir, ref, opts.Provider, binding, true, m.pidAlive)
+	if err == nil {
+		return resolved(endpoint.ProxyURL)
+	}
+	if errors.Is(err, errPoolLaneBlocked) || ctx.Err() != nil {
+		return failed(err.Error())
+	}
+	return failed(m.DescribePoolUnavailable(ctx, ref) + "；直连节点池: " + err.Error())
 }
 
 // resolveNonPoolTarget 解析 direct/system/tun/url/ssh 绑定。

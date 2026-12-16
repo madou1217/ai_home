@@ -8,7 +8,12 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
+	"github.com/madou1217/ai_home/core/accounts/agy"
+	"github.com/madou1217/ai_home/core/accounts/claude"
+	"github.com/madou1217/ai_home/core/accounts/codex"
+	"github.com/madou1217/ai_home/core/accounts/gemini"
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/runtime/upstreamdefaults"
 )
@@ -126,20 +131,25 @@ type ServerUpstreamOverrides struct {
 // 会出现「推理打自定义端点、出口按官方主机选路」的偏差。这里优先取进程级值，
 // 未装配（例如独立工具）时再回落到 config:server 读取。
 func ReadServerUpstreamOverrides(ctx context.Context, aiHomeDir string) ServerUpstreamOverrides {
+	overrides, _ := readServerUpstreamOverrides(ctx, aiHomeDir)
+	return overrides
+}
+
+func readServerUpstreamOverrides(ctx context.Context, aiHomeDir string) (ServerUpstreamOverrides, error) {
 	var raw struct {
 		GeminiBaseURL string `json:"geminiBaseUrl"`
 		AgyBaseURL    string `json:"agyBaseUrl"`
 		ClaudeBaseURL string `json:"claudeBaseUrl"`
 		CodexBaseURL  string `json:"codexBaseUrl"`
 	}
-	_, _ = readJSONKV(ctx, aiHomeDir, serverConfigKey, &raw)
+	_, err := readJSONKV(ctx, aiHomeDir, serverConfigKey, &raw)
 	configured := upstreamdefaults.Current()
 	return ServerUpstreamOverrides{
 		GeminiBaseURL: firstNonEmpty(configured.GeminiBaseURL, raw.GeminiBaseURL),
 		AgyBaseURL:    firstNonEmpty(configured.AgyBaseURL, raw.AgyBaseURL),
 		ClaudeBaseURL: firstNonEmpty(configured.ClaudeBaseURL, raw.ClaudeBaseURL),
 		CodexBaseURL:  firstNonEmpty(configured.CodexBaseURL, raw.CodexBaseURL),
-	}
+	}, err
 }
 
 // UpstreamInfo 描述从账号推导出的上游主机目标。
@@ -153,6 +163,9 @@ type UpstreamInfo struct {
 	Accounts  []string `json:"accounts,omitempty"`
 }
 
+// A shared host can have different provider presets and evidence scopes.
+func (u *UpstreamInfo) decisionKey() string { return u.Provider + "\x00" + u.ID }
+
 // These compatibility wrappers share the inward official-endpoint authority.
 func ReadUpstreamHost(baseURL string) string { return providers.ReadUpstreamHost(baseURL) }
 func ListOfficialUpstreamHosts(provider string) []string {
@@ -162,33 +175,55 @@ func IsOfficialUpstreamHost(provider, host string) bool {
 	return providers.IsOfficialUpstreamHost(provider, host)
 }
 
-// ResolveProviderUpstreamBaseURL 与 Node resolveProviderUpstream 同口径解析账号上游基址。
+func accountUsesAPIKey(account AccountRecord) bool {
+	if account.APIKeyMode {
+		return true
+	}
+	for _, mode := range []string{account.AuthType, account.AuthMode} {
+		switch strings.ToLower(strings.TrimSpace(mode)) {
+		case "api-key", "api_key", "apikey":
+			return true
+		}
+	}
+	return false
+}
+
+// ResolveProviderUpstreamBaseURL 跟随推理适配器的凭据类型选择数据面，不能用同一
+// Provider 的首个官方主机替代 OAuth 端点，也不能丢掉兼容 Provider 的账号覆盖。
 func ResolveProviderUpstreamBaseURL(overrides ServerUpstreamOverrides, provider string, account AccountRecord) string {
 	p := strings.ToLower(strings.TrimSpace(provider))
-	fromAccount := strings.TrimSpace(account.BaseURL)
+	fromAccount := firstNonEmpty(account.BaseURL, account.OpenAIBaseURL)
+	apiKey := accountUsesAPIKey(account)
+	authMode := strings.ReplaceAll(strings.ToLower(firstNonEmpty(account.AuthType, account.AuthMode)), "_", "-")
+	var base string
 	switch p {
 	case "gemini":
-		return strings.TrimRight(overrides.GeminiBaseURL, "/")
+		if apiKey || authMode == string(providers.AuthModeVertexAI) {
+			base = firstNonEmpty(fromAccount, gemini.DefaultAPIKeyBaseURL)
+		} else {
+			base = strings.TrimRight(strings.TrimSpace(overrides.GeminiBaseURL), "/")
+			if base == "" || base == gemini.DefaultAPIKeyBaseURL {
+				base = gemini.DefaultCodeAssistBaseURL
+			}
+		}
 	case "agy":
-		return strings.TrimRight(firstNonEmpty(fromAccount, overrides.AgyBaseURL), "/")
+		base = firstNonEmpty(overrides.AgyBaseURL, agy.DefaultBaseURL)
 	case "claude":
-		return strings.TrimRight(firstNonEmpty(fromAccount, overrides.ClaudeBaseURL), "/")
-	case "codex":
-		if !(account.APIKeyMode || account.AuthType == "api-key") {
+		if !apiKey && (authMode == "oauth" || strings.HasPrefix(authMode, "oauth-")) {
 			fromAccount = ""
 		}
-		return strings.TrimRight(firstNonEmpty(fromAccount, overrides.CodexBaseURL), "/")
-	default:
-		// 其余 Provider 的默认端点由 Provider 合同声明（含 Kimi 按凭据形态分流），
-		// 这里只负责「账号自带 baseUrl 优先」。未声明默认值的 Provider 返回空，
-		// 与旧行为一致：由账号覆盖或上游默认逻辑处理。
-		apiKeyMode := account.APIKeyMode || account.AuthType == "api-key"
-		defaultBaseURL, configured := providers.DefaultUpstreamBaseURL(p, apiKeyMode)
-		if !configured {
-			return ""
+		base = firstNonEmpty(fromAccount, overrides.ClaudeBaseURL, claude.DefaultAPIBaseURL)
+	case "codex":
+		if apiKey {
+			base = firstNonEmpty(fromAccount, overrides.CodexBaseURL, codex.DefaultAPIBaseURL)
+		} else {
+			base = firstNonEmpty(overrides.CodexBaseURL, codex.DefaultOAuthBaseURL)
 		}
-		return strings.TrimRight(firstNonEmpty(fromAccount, defaultBaseURL), "/")
+	default:
+		fallback, _ := providers.DefaultUpstreamBaseURL(p, apiKey)
+		base = firstNonEmpty(fromAccount, fallback)
 	}
+	return strings.TrimRight(base, "/")
 }
 
 // ResolveAccountUpstream 由账号推导目标上游（id=host）。
@@ -199,7 +234,7 @@ func ResolveAccountUpstream(overrides ServerUpstreamOverrides, account AccountRe
 	}
 	baseURL := ResolveProviderUpstreamBaseURL(overrides, p, account)
 	host := ReadUpstreamHost(baseURL)
-	if host == "" {
+	if baseURL == "" {
 		officials := ListOfficialUpstreamHosts(p)
 		if len(officials) > 0 {
 			host = officials[0]
@@ -211,8 +246,10 @@ func ResolveAccountUpstream(overrides ServerUpstreamOverrides, account AccountRe
 	if baseURL == "" {
 		baseURL = "https://" + host
 	}
-	apiKeyMode := account.APIKeyMode || account.AuthType == "api-key"
-	official := !apiKeyMode || IsOfficialUpstreamHost(p, host) || ReadUpstreamHost(baseURL) == ""
+	official := IsOfficialUpstreamHost(p, host) ||
+		(p == "codex" && host == ReadUpstreamHost(codex.DefaultOAuthBaseURL)) ||
+		(p == "gemini" && host == ReadUpstreamHost(gemini.DefaultCodeAssistBaseURL)) ||
+		(p == "agy" && host == ReadUpstreamHost(agy.DefaultBaseURL))
 	return &UpstreamInfo{
 		ID:       host,
 		Host:     host,
@@ -246,7 +283,8 @@ func ListUpstreams(overrides ServerUpstreamOverrides, accounts []AccountRecord) 
 			byID[u.ID] = item
 		}
 		item.providers[u.Provider] = struct{}{}
-		item.info.Official = item.info.Official || u.Official
+		// 按 host 聚合的视图不能把首个 Provider 的预置策略套到其他 Provider。
+		item.info.Official = item.info.Official && u.Official && len(item.providers) == 1
 		if ref := strings.TrimSpace(acc.AccountRef); ref != "" {
 			if _, seen := item.acctSeen[ref]; !seen {
 				item.acctSeen[ref] = struct{}{}
@@ -297,12 +335,13 @@ type RuleMatch struct {
 
 // UpstreamRule 描述一条用户配置或官方预置的地区策略规则。
 type UpstreamRule struct {
-	ID     string    `json:"id"`
-	Effect string    `json:"effect"`
-	Match  RuleMatch `json:"match"`
-	Note   string    `json:"note"`
-	Source string    `json:"source,omitempty"`
-	AsOf   string    `json:"asOf,omitempty"`
+	resolvedNodes nodeSet   // 仅在全量索引上解析；非 nil 空集表示没有可唯一识别的节点。
+	ID            string    `json:"id"`
+	Effect        string    `json:"effect"`
+	Match         RuleMatch `json:"match"`
+	Note          string    `json:"note"`
+	Source        string    `json:"source,omitempty"`
+	AsOf          string    `json:"asOf,omitempty"`
 }
 
 // UpstreamPolicy 存储于 app_kv egress:upstream-policy:<id> 中的上游策略配置。
@@ -315,6 +354,7 @@ type UpstreamPolicy struct {
 
 // UpstreamEvidenceEntry 描述单条出口 × 上游实测证据（含历史与带作用域兼容字段）。
 type UpstreamEvidenceEntry struct {
+	Endpoint             string `json:"endpoint,omitempty"`
 	Status               string `json:"status"`
 	Reason               string `json:"reason"`
 	Source               string `json:"source"`
@@ -461,6 +501,9 @@ func NormalizeUpstreamRule(raw UpstreamRule, index int) *UpstreamRule {
 		Nodes:  uniqueClean(raw.Match.Nodes, nil),
 		Groups: uniqueClean(raw.Match.Groups, nil),
 	}
+	if (len(raw.Match.Nodes) > 0 && len(match.Nodes) == 0) || (len(raw.Match.Groups) > 0 && len(match.Groups) == 0) {
+		return nil // 不能把无效的节点或组限制退化成一条全局地区规则。
+	}
 	if len(match.Country) == 0 && len(match.Region) == 0 && len(match.City) == 0 &&
 		len(match.ASN) == 0 && len(match.CIDR) == 0 && len(match.Nodes) == 0 && len(match.Groups) == 0 {
 		return nil
@@ -530,7 +573,15 @@ func RuleMatchesExit(rule UpstreamRule, exit ExitDescriptor) bool {
 		checks = append(checks, matched)
 	}
 	if len(m.Nodes) > 0 {
-		checks = append(checks, exit.Identity != "" && containsExact(m.Nodes, exit.Identity))
+		id, identity := strings.TrimSpace(exit.NodeID), strings.TrimSpace(exit.Identity)
+		if rule.resolvedNodes != nil {
+			_, matched := rule.resolvedNodes[id]
+			checks = append(checks, matched)
+		} else {
+			// 兼容未预处理的旧调用者；规划路径已用完整目录把旧 endpoint 消歧。
+			checks = append(checks, (id != "" && containsExact(m.Nodes, id)) ||
+				(identity != "" && containsExact(m.Nodes, identity)))
+		}
 	}
 	if len(m.Groups) > 0 {
 		matched := false
@@ -614,81 +665,8 @@ func EvaluateExit(input ExitEvaluationInput) ExitVerdict {
 		}
 	}
 
-	provider := strings.ToLower(strings.TrimSpace(input.Provider))
-	upstreamID := NormalizeUpstreamID(input.UpstreamID)
-	accountRef := strings.TrimSpace(input.AccountRef)
-	credGen := strings.TrimSpace(input.CredentialGeneration)
-	nodeID := strings.TrimSpace(input.NodeID)
-	if nodeID == "" {
-		nodeID = firstNonEmpty(input.Exit.NodeID, input.Exit.Identity)
-	}
-	exitIP := strings.TrimSpace(input.ExitIP)
-	if exitIP == "" && input.Exit.Geo != nil {
-		exitIP = strings.TrimSpace(input.Exit.Geo.IP)
-	}
-	modelFamily := strings.ToLower(strings.TrimSpace(input.ModelFamily))
-
-	var matching []UpstreamEvidenceEntry
-	for _, raw := range input.ScopedEvidence {
-		entry, ok := normalizeScopedEvidenceEntry(raw)
-		if !ok || !entry.UsableForBlocking {
-			continue
-		}
-		if provider != "" && entry.Provider != provider {
-			continue
-		}
-		if upstreamID != "" && entry.UpstreamID != upstreamID {
-			continue
-		}
-		if accountRef != "" && entry.Scope == ScopeAccountUpstream && entry.AccountRef != accountRef {
-			continue
-		}
-		if entry.Scope == ScopeAccountUpstream && entry.CredentialGeneration != "" && (credGen == "" || entry.CredentialGeneration != credGen) {
-			continue
-		}
-		if nodeID != "" && entry.NodeID != "" && entry.NodeID != nodeID {
-			continue
-		}
-		if exitIP != "" && entry.ExitIP != "" && entry.ExitIP != exitIP {
-			continue
-		}
-		if modelFamily != "" && entry.ModelFamily != "" && entry.ModelFamily != modelFamily {
-			continue
-		}
-		matching = append(matching, entry)
-	}
-	sort.Slice(matching, func(i, j int) bool {
-		return matching[i].At > matching[j].At
-	})
-
-	var selected *UpstreamEvidenceEntry
-	if len(matching) > 0 {
-		item := matching[0]
-		selected = &item
-	} else if input.EvidenceMap != nil && input.ExitKey != "" {
-		if found, ok := input.EvidenceMap[input.ExitKey]; ok {
-			copied := found
-			selected = &copied
-		}
-	}
-
-	var candidate *UpstreamEvidenceEntry
-	if selected != nil {
-		hasScope := selected.Scope != "" && selected.Scope != ScopeLegacy
-		scopedContextMissing := hasScope && (provider == "" || upstreamID == "" || (selected.Scope == ScopeAccountUpstream && accountRef == ""))
-		if !hasScope || scopedContextMissing {
-			leg := classifyLegacyEvidenceEntry(*selected)
-			candidate = &leg
-		} else {
-			candidate = selected
-		}
-	}
-
-	var fresh *UpstreamEvidenceEntry
-	if candidate != nil && candidate.At+ttlMS > nowMS {
-		fresh = candidate
-	}
-	if fresh != nil && fresh.UsableForBlocking && (fresh.Status == "blocked" || fresh.Status == "ok") {
+	fresh, weak, legacy := exitEvidence(input, nowMS, ttlMS)
+	if fresh != nil {
 		status := "allowed"
 		detail := fresh.Reason
 		if fresh.Status == "blocked" {
@@ -726,34 +704,96 @@ func EvaluateExit(input ExitEvaluationInput) ExitVerdict {
 		}
 	}
 
-	if candidate != nil && candidate.Scope == ScopeLegacy {
-		detail := candidate.Reason
-		if detail == "" {
-			detail = "旧版未限定范围的实测，仅作提示"
+	if weak != nil {
+		return ExitVerdict{
+			Status:   "allowed",
+			Source:   "evidence",
+			Soft:     true,
+			Evidence: weak,
+			Detail:   firstNonEmpty(weak.Reason, "可连通（未验证认证阶段）"),
 		}
+	}
+	// 未定位时保留 unknown/none，让规划器继续等待 Geo。旧提示不是放行依据。
+	if legacy != nil && input.Exit.Geo != nil && strings.TrimSpace(input.Exit.Geo.Country) != "" {
 		return ExitVerdict{
 			Status:   "unknown",
 			Source:   "legacy",
 			Soft:     true,
-			Evidence: candidate,
-			Detail:   detail,
+			Evidence: legacy,
+			Detail:   firstNonEmpty(legacy.Reason, "旧版未限定范围的实测，仅作提示"),
 		}
 	}
-
-	if fresh != nil && fresh.Status == "reachable" {
-		detail := fresh.Reason
-		if detail == "" {
-			detail = "可连通（未验证认证阶段）"
-		}
-		return ExitVerdict{
-			Status:   "allowed",
-			Source:   "evidence",
-			Evidence: fresh,
-			Detail:   detail,
-		}
-	}
-
 	return ExitVerdict{Status: "unknown", Source: "none", Detail: "尚未测试"}
+}
+
+// exitEvidence 逐条核对事实本身的作用域，不能因为命中 exitKey 就跳过账号、
+// Provider 等条件。事实声明的维度必须有相同输入；缺少上下文不是通配符。
+func exitEvidence(input ExitEvaluationInput, nowMS, ttlMS int64) (strong, weak, legacy *UpstreamEvidenceEntry) {
+	provider := strings.ToLower(strings.TrimSpace(input.Provider))
+	upstreamID := NormalizeUpstreamID(input.UpstreamID)
+	accountRef := strings.TrimSpace(input.AccountRef)
+	credGen := strings.TrimSpace(input.CredentialGeneration)
+	nodeID := firstNonEmpty(input.NodeID, input.Exit.NodeID, input.Exit.Identity)
+	exitIP := strings.TrimSpace(input.ExitIP)
+	if exitIP == "" && input.Exit.Geo != nil {
+		exitIP = strings.TrimSpace(input.Exit.Geo.IP)
+	}
+	modelFamily := strings.ToLower(strings.TrimSpace(input.ModelFamily))
+	consider := func(raw UpstreamEvidenceEntry, keyed bool) {
+		// 同一组实测会用于评估多个节点，先排除其它节点再归一化。
+		if raw.Endpoint != "" && raw.Endpoint != input.Exit.Identity {
+			return
+		}
+		if id := strings.TrimSpace(raw.NodeID); id != "" && id != nodeID {
+			return
+		}
+		entry, ok := normalizeScopedEvidenceEntry(raw)
+		if !ok || entry.Expired || entry.At <= 0 || entry.At > nowMS || nowMS-entry.At >= ttlMS {
+			return
+		}
+		if (entry.AccountRef != "" && entry.AccountRef != accountRef) ||
+			(entry.CredentialGeneration != "" && entry.CredentialGeneration != credGen) ||
+			(entry.ExitIP != "" && entry.ExitIP != exitIP) ||
+			(entry.ModelFamily != "" && entry.ModelFamily != modelFamily) ||
+			(entry.Provider != "" && entry.Provider != provider) ||
+			(entry.UpstreamID != "" && entry.UpstreamID != upstreamID) {
+			return
+		}
+		if entry.Scope == ScopeLegacy {
+			if keyed {
+				selected := entry
+				legacy = &selected
+			}
+			return
+		}
+		if !raw.UsableForBlocking || !entry.UsableForBlocking {
+			return
+		}
+		switch entry.Status {
+		case "ok", "blocked":
+			if strong == nil || entry.At > strong.At || (entry.At == strong.At && entry.Status == "blocked") {
+				selected := entry
+				strong = &selected
+			}
+		case "reachable":
+			if weak == nil || entry.At > weak.At {
+				selected := entry
+				weak = &selected
+			}
+		}
+	}
+	for _, entry := range input.ScopedEvidence {
+		consider(entry, false)
+	}
+	if entry, ok := input.EvidenceMap[input.ExitKey]; ok && input.ExitKey != "" {
+		consider(entry, true)
+	}
+	if key := NodeExitKey(nodeID); key != "" && key != input.ExitKey {
+		if entry, ok := input.EvidenceMap[key]; ok {
+			consider(entry, true)
+		}
+	}
+	return strong, weak, legacy
 }
 
 // UpstreamHints 返回官方上游的规范化预置地区提示。
@@ -899,6 +939,20 @@ func readUpstreamEvidence(upstreamID string, read readDocument) map[string]Upstr
 	return out
 }
 
+// Serialize the short read-modify-write sections, not the network probes.
+var evidenceWriteMu sync.Mutex
+
+func evidenceForUpdate(ctx context.Context, home, id string) (map[string]UpstreamEvidenceEntry, error) {
+	var entries map[string]UpstreamEvidenceEntry
+	if _, err := readJSONKV(ctx, home, upstreamEvidenceKeyPrefix+id, &entries); err != nil {
+		return nil, err
+	}
+	if entries == nil {
+		entries = make(map[string]UpstreamEvidenceEntry)
+	}
+	return entries, nil
+}
+
 // RecordUpstreamEvidence 写入或覆盖单条 exitKey 实测，超出 2000 条时淘汰最旧记录。
 func RecordUpstreamEvidence(ctx context.Context, aiHomeDir string, upstreamID string, exitKey string, entry UpstreamEvidenceEntry, nowMS int64) bool {
 	id := NormalizeUpstreamID(upstreamID)
@@ -913,7 +967,12 @@ func RecordUpstreamEvidence(ctx context.Context, aiHomeDir string, upstreamID st
 	if !ok {
 		return false
 	}
-	current := ReadUpstreamEvidence(ctx, aiHomeDir, id)
+	evidenceWriteMu.Lock()
+	defer evidenceWriteMu.Unlock()
+	current, err := evidenceForUpdate(ctx, aiHomeDir, id)
+	if err != nil {
+		return false
+	}
 	current[key] = norm
 	if len(current) > maxEvidencePerUpstream {
 		type item struct {
@@ -934,31 +993,39 @@ func RecordUpstreamEvidence(ctx context.Context, aiHomeDir string, upstreamID st
 
 // ResetUpstreamEvidence 清空指定 exitKeys（为空时删除整个上游实测缓存）。
 func ResetUpstreamEvidence(ctx context.Context, aiHomeDir string, upstreamID string, exitKeys []string, nowMS int64) int {
+	removed, _ := resetEvidence(ctx, aiHomeDir, upstreamID, exitKeys, nowMS)
+	return removed
+}
+
+func resetEvidence(ctx context.Context, aiHomeDir, upstreamID string, exitKeys []string, nowMS int64) (int, error) {
 	id := NormalizeUpstreamID(upstreamID)
 	if id == "" {
-		return 0
+		return 0, fmt.Errorf("invalid_upstream_id")
 	}
-	var cleaned []string
-	for _, k := range exitKeys {
-		if trimmed := strings.TrimSpace(k); trimmed != "" {
-			cleaned = append(cleaned, trimmed)
-		}
+	evidenceWriteMu.Lock()
+	defer evidenceWriteMu.Unlock()
+	current, err := evidenceForUpdate(ctx, aiHomeDir, id)
+	if err != nil {
+		return 0, err
 	}
-	current := ReadUpstreamEvidence(ctx, aiHomeDir, id)
-	if len(cleaned) == 0 {
-		count := len(current)
-		_ = deleteKV(ctx, aiHomeDir, upstreamEvidenceKeyPrefix+id)
-		return count
+	if len(exitKeys) == 0 {
+		return len(current), deleteKV(ctx, aiHomeDir, upstreamEvidenceKeyPrefix+id)
 	}
 	removed := 0
-	for _, k := range cleaned {
-		if _, exists := current[k]; exists {
-			delete(current, k)
+	for _, raw := range exitKeys {
+		key := strings.TrimSpace(raw)
+		if key == "" {
+			return 0, fmt.Errorf("invalid_evidence_key")
+		}
+		if _, exists := current[key]; exists {
+			delete(current, key)
 			removed++
 		}
 	}
-	_ = writeJSONKV(ctx, aiHomeDir, upstreamEvidenceKeyPrefix+id, current, nowMS)
-	return removed
+	if removed == 0 {
+		return 0, nil
+	}
+	return removed, writeJSONKV(ctx, aiHomeDir, upstreamEvidenceKeyPrefix+id, current, nowMS)
 }
 
 func normalizeUpstreamEvidenceEntry(raw UpstreamEvidenceEntry) (UpstreamEvidenceEntry, bool) {
@@ -971,26 +1038,13 @@ func normalizeUpstreamEvidenceEntry(raw UpstreamEvidenceEntry) (UpstreamEvidence
 	default:
 		src = "probe"
 	}
-	scoped, scopedOK := normalizeScopedEvidenceEntry(raw)
-	out := UpstreamEvidenceEntry{
-		Status:               raw.Status,
-		Reason:               truncateString(strings.TrimSpace(raw.Reason), 200),
-		Source:               src,
-		At:                   maxInt64(0, raw.At),
-		AccountRef:           strings.TrimSpace(raw.AccountRef),
-		Scope:                strings.TrimSpace(raw.Scope),
-		Provider:             strings.ToLower(strings.TrimSpace(raw.Provider)),
-		UpstreamID:           NormalizeUpstreamID(raw.UpstreamID),
-		NodeID:               strings.TrimSpace(raw.NodeID),
-		ExitIP:               strings.TrimSpace(raw.ExitIP),
-		ModelFamily:          strings.ToLower(strings.TrimSpace(raw.ModelFamily)),
-		CredentialGeneration: strings.TrimSpace(raw.CredentialGeneration),
+	out, ok := normalizeScopedEvidenceEntry(raw)
+	if !ok {
+		return UpstreamEvidenceEntry{}, false
 	}
-	if scopedOK && scoped.Scope != ScopeLegacy {
-		out.Timestamp = scoped.Timestamp
-		out.Confidence = scoped.Confidence
-		out.UsableForBlocking = scoped.UsableForBlocking
-	}
+	out.Source = src
+	out.Reason = truncateString(strings.TrimSpace(raw.Reason), 200)
+	out.UsableForBlocking = raw.UsableForBlocking && out.UsableForBlocking
 	return out, true
 }
 
@@ -1008,9 +1062,7 @@ func normalizeScopedEvidenceEntry(raw UpstreamEvidenceEntry) (UpstreamEvidenceEn
 	if at <= 0 {
 		at = raw.Timestamp
 	}
-	if at <= 0 {
-		at = currentUnixMS()
-	}
+	// 只有写入端可以补时间；读取无时间的历史记录不能让它永久续期。
 	out := raw
 	out.Scope = scopeNorm
 	out.Provider = strings.ToLower(strings.TrimSpace(raw.Provider))
@@ -1019,9 +1071,14 @@ func normalizeScopedEvidenceEntry(raw UpstreamEvidenceEntry) (UpstreamEvidenceEn
 	out.ExitIP = strings.TrimSpace(raw.ExitIP)
 	out.ModelFamily = strings.ToLower(strings.TrimSpace(raw.ModelFamily))
 	out.AccountRef = strings.TrimSpace(raw.AccountRef)
+	out.CredentialGeneration = strings.TrimSpace(raw.CredentialGeneration)
 	out.At = at
 	out.Timestamp = at
-	out.UsableForBlocking = scopeNorm != ScopeLegacy
+	// RecordEvidence 的新流量在落库前还没有 ExitKey/Timestamp，旧调用方（含
+	// OnSuccess）不传布尔值。落库后必须保留显式 false，不给未定位记录裁决权。
+	newTraffic := raw.Source == "traffic" && raw.ExitKey == "" && raw.Timestamp == 0
+	out.UsableForBlocking = (raw.UsableForBlocking || newTraffic) && !raw.Expired && at > 0 &&
+		(out.NodeID != "" || out.ExitIP != "")
 	if scopeNorm == ScopeLegacy {
 		return classifyLegacyEvidenceEntry(out), true
 	}
@@ -1073,6 +1130,42 @@ type UpstreamDecisionContext struct {
 	ScopedEvidence []UpstreamEvidenceEntry
 	Hints          []UpstreamRule
 	TTLMS          int64
+}
+
+// resolveDecisionNodeRefs 在裁剪账号范围、协议或健康状态之前，用同一代完整目录
+// 升级旧引用。未找到或有歧义的引用不可变成通配条件，也不改写持久化规则。
+func resolveDecisionNodeRefs(dc *UpstreamDecisionContext, nodes nodeIndex) {
+	if dc == nil {
+		return
+	}
+	for _, rules := range [][]UpstreamRule{dc.Policy.Rules, dc.Hints} {
+		for i := range rules {
+			if len(rules[i].Match.Nodes) > 0 {
+				rules[i].resolvedNodes = nodes.ids(rules[i].Match.Nodes)
+			}
+		}
+	}
+	resolved := make([]UpstreamEvidenceEntry, 0, len(dc.ScopedEvidence))
+	for _, entry := range dc.ScopedEvidence {
+		if entry.NodeID != "" {
+			entry.NodeID = nodes.resolve(entry.NodeID)
+			if entry.NodeID == "" {
+				continue
+			}
+		}
+		resolved = append(resolved, entry)
+	}
+	dc.ScopedEvidence = resolved
+	for key, entry := range dc.Evidence {
+		if entry.NodeID != "" {
+			entry.NodeID = nodes.resolve(entry.NodeID)
+			if entry.NodeID == "" {
+				delete(dc.Evidence, key)
+				continue
+			}
+			dc.Evidence[key] = entry
+		}
+	}
 }
 
 // ReadUpstreamDecisionContext 读取与构建指定上游的完整判定上下文。
@@ -1127,14 +1220,21 @@ func EvaluateNetworkExit(context *UpstreamDecisionContext, geoEntry *NetworkGeoE
 	}
 	var verdict ExitVerdict
 	if geo != nil {
+		var provider, upstreamID string
+		if context.Upstream != nil && len(context.Upstream.Providers) <= 1 {
+			provider, upstreamID = context.Upstream.Provider, context.Upstream.ID
+		}
 		verdict = EvaluateExit(ExitEvaluationInput{
-			Exit:          ExitDescriptor{Geo: geo},
-			Rules:         rules,
-			Hints:         hints,
-			EvidenceMap:   context.Evidence,
-			ExitKey:       exitKey,
-			EvidenceTTLMS: context.TTLMS,
-			NowMS:         nowMS,
+			Exit:           ExitDescriptor{Geo: geo},
+			Provider:       provider,
+			UpstreamID:     upstreamID,
+			ScopedEvidence: context.ScopedEvidence,
+			Rules:          rules,
+			Hints:          hints,
+			EvidenceMap:    context.Evidence,
+			ExitKey:        exitKey,
+			EvidenceTTLMS:  context.TTLMS,
+			NowMS:          nowMS,
 		})
 	} else {
 		verdict = ExitVerdict{Status: "unknown", Source: "none", Detail: "出口位置未知"}

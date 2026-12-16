@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -179,8 +180,6 @@ type PoolSupervisor struct {
 	ownerPID            int
 	platform            string
 	logger              func(string)
-
-	rotMu sync.Mutex
 
 	mu                sync.Mutex
 	generation        uint64
@@ -488,9 +487,13 @@ func (s *PoolSupervisor) setErrorResult(errCode string) PoolStartResult {
 }
 
 func (s *PoolSupervisor) startOnce(ctx context.Context) PoolStartResult {
-	nodes, err := ReadProxyPoolNodes(s.aiHomeDir)
+	data, err := ReadProxyPoolData(s.aiHomeDir)
 	if err != nil {
 		return s.setErrorResult(err.Error())
+	}
+	nodes := usablePoolNodes(data)
+	if len(nodes) == 0 {
+		return s.setErrorResult("egress_pool_no_nodes")
 	}
 
 	var core *PoolCore
@@ -633,24 +636,27 @@ func (s *PoolSupervisor) startOnce(ctx context.Context) PoolStartResult {
 	}
 
 	proxyURL := fmt.Sprintf("http://%s:%d", PoolBindHost, s.mixedPort)
-	s.mgr.health.BindNamedEntries(built.NodeEntries)
+	s.mgr.health.bindSourceEntries(built.NodeEntries, indexSourceNodes(data.Nodes))
 
-	activeIndex := 0
-	if len(built.NodeNames) > 0 {
-		policy := ReadNodePolicy(ctx, s.aiHomeDir)
-		picked := s.mgr.health.PickBest(nil, &policy, s.mgr.nowMS())
-		if picked < 0 {
-			picked = 0
-		}
-		if picked > 0 && picked < len(built.NodeNames) {
-			if err := ctrl.SelectProxy(ctx, s.globalGroup, built.NodeNames[picked]); err == nil {
-				s.mgr.health.RecordSwitch(built.NodeNames[0], built.NodeNames[picked], "select")
-				activeIndex = picked
-			}
+	policy, err := ReadNodePolicyStrict(ctx, s.aiHomeDir)
+	if err != nil {
+		s.Stop()
+		return s.setErrorResult(err.Error())
+	}
+	activeIndex := s.mgr.health.PickBest(nil, &policy, s.mgr.nowMS())
+	if activeIndex >= 0 && activeIndex < len(built.NodeNames) {
+		if err := ctrl.SelectProxy(ctx, s.globalGroup, built.NodeNames[activeIndex]); err != nil {
+			s.Stop()
+			return s.setErrorResult("egress_pool_select_failed")
 		}
 	}
 
+	nodeIDs := make(map[string]string, len(built.NodeEntries))
+	for _, entry := range built.NodeEntries {
+		nodeIDs[entry.Name] = entry.NodeID
+	}
 	initialState := &PoolStateFile{
+		NodeIDs: nodeIDs, EngineFingerprint: engineFingerprint(nodes),
 		Version:        stateFileVersion,
 		OwnerPID:       s.ownerPID,
 		CorePID:        corePID,
@@ -677,6 +683,11 @@ func (s *PoolSupervisor) startOnce(ctx context.Context) PoolStartResult {
 		s.Stop()
 		return s.setErrorResult("egress_pool_stopped_during_start")
 	}
+	if !stateWritten {
+		s.mu.Unlock()
+		s.Stop()
+		return s.setErrorResult("egress_pool_state_write_failed")
+	}
 	s.stateFileWritten = stateWritten
 	s.nodeNames = append([]string(nil), built.NodeNames...)
 	s.activeNodeIndex = activeIndex
@@ -690,7 +701,10 @@ func (s *PoolSupervisor) startOnce(ctx context.Context) PoolStartResult {
 	}
 	// 必须在对外声明 started=true 之前先完成首轮 ReconcileLanes：
 	// 否则并发调用方会在 LANE-0 仍停在默认节点（如 HK）且 state.Lanes 为空的窗口里读到脏状态。
-	_ = s.mgr.ReconcileLanes(ctx)
+	if err := s.mgr.ReconcileLanes(ctx); err != nil {
+		s.Stop()
+		return s.setErrorResult(err.Error())
+	}
 
 	s.mu.Lock()
 	if s.generation != gen || !s.childAlive {
@@ -885,10 +899,20 @@ func (s *PoolSupervisor) stopProbeLoop() {
 
 // Stop 停止 mihomo 子进程与探测协程并移除运行文件；幂等。
 func (s *PoolSupervisor) Stop() {
+	s.stopOwned(0)
+}
+
+// A stale controller failure must never stop its successor. Initial startup
+// handles its own errors; only a ready, matching generation is eligible here.
+func (s *PoolSupervisor) stopOwned(pid int) bool {
 	if s == nil {
-		return
+		return false
 	}
 	s.mu.Lock()
+	if pid != 0 && (!s.started || !s.childAlive || s.spawnedCorePID != pid) {
+		s.mu.Unlock()
+		return false
+	}
 	s.generation++
 	wasStarted := s.started
 	wasWritten := s.stateFileWritten
@@ -917,6 +941,7 @@ func (s *PoolSupervisor) Stop() {
 	if proc != nil {
 		terminateCoreProcess(proc)
 	}
+	return true
 }
 
 func terminateCoreProcess(proc CoreProcess) {
@@ -956,6 +981,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	daemonCtx, cancel := context.WithCancel(baseCtx)
 	m.daemonActive = true
 	m.daemonCancel = cancel
+	sourceStamps := poolSources(m.aiHomeDir)
 	// 记录启动时的池节点指纹；维护循环据此发现订阅/节点变化并重建配置。
 	m.poolMu.Lock()
 	m.poolFingerprint = PoolFingerprint(m.aiHomeDir)
@@ -978,6 +1004,8 @@ func (m *Manager) Start(ctx context.Context) error {
 	}
 
 	if m.supervisor != nil && m.supervisor.enabled && m.planInterval > 0 {
+		m.daemonWG.Add(1)
+		go m.watchPoolSources(daemonCtx, sourceStamps)
 		m.daemonWG.Add(1)
 		go func() {
 			defer m.daemonWG.Done()
@@ -1102,13 +1130,22 @@ func (m *Manager) EnsurePoolStarted(ctx context.Context) bool {
 func (m *Manager) StopPool() {
 	if m != nil && m.supervisor != nil {
 		m.supervisor.Stop()
+		m.EmitChanged("pool-stopped")
 	}
 }
 
 func (m *Manager) computeCurrentPlan(ctx context.Context) PlannedEgressResult {
 	_ = m.syncHealthBindingsLocked()
 	policy := ReadNodePolicy(ctx, m.aiHomeDir)
-	snapshots, _ := m.health.Snapshot(&policy)
+	snapshots, _, refs := m.health.snapshotWithIndex(&policy)
+	laneSlots := DefaultLaneSlots
+	if cfg, ok := ReadPoolRuntimeConfig(m.aiHomeDir); ok && len(cfg.LanePorts) > 0 {
+		laneSlots = len(cfg.LanePorts)
+	}
+	return m.planSnapshot(ctx, snapshots, refs, laneSlots)
+}
+
+func (m *Manager) planSnapshot(ctx context.Context, snapshots []NodeSnapshotView, refs nodeIndex, laneSlots int) PlannedEgressResult {
 	blocked := make(map[string]bool, len(snapshots))
 	for _, s := range snapshots {
 		if s.Blocked {
@@ -1116,39 +1153,17 @@ func (m *Manager) computeCurrentPlan(ctx context.Context) PlannedEgressResult {
 		}
 	}
 	cat, _ := ReadEgressPoolCatalog(m.aiHomeDir)
-	pNodes := make([]PlannerNode, 0, len(snapshots))
-	for _, s := range snapshots {
-		groupSet := make(map[string]bool)
-		for _, g := range cat.Groups {
-			for _, id := range g.Identities {
-				if id == s.Identity {
-					groupSet[g.ID] = true
-					break
-				}
-			}
-		}
-		pNodes = append(pNodes, PlannerNode{
-			Name:     s.Name,
-			NodeID:   s.NodeID,
-			Identity: s.Identity,
-			Label:    s.Label,
-			Geo:      s.Geo,
-			Groups:   groupSet,
-		})
-	}
+	pNodes := plannerNodes(snapshots, cat.Groups)
 	accounts, _ := ListKnownAccounts(ctx, m.aiHomeDir)
-	bindings, _ := ReadAccountEgressBindings(ctx, m.aiHomeDir)
-	assignments := m.assignments.ListAssignments(ctx)
+	bindings, _ := readBindingsForAccounts(ctx, m.aiHomeDir, accounts)
+	assignments := m.assignments.listAssignments(ctx, bindings)
 	overrides := ReadServerUpstreamOverrides(ctx, m.aiHomeDir)
-	laneSlots := DefaultLaneSlots
-	if cfg, ok := ReadPoolRuntimeConfig(m.aiHomeDir); ok && cfg != nil && len(cfg.LanePorts) > 0 {
-		laneSlots = len(cfg.LanePorts)
-	}
 	return ComputeEgressPlan(ctx, PlanInput{
 		AIHomeDir:   m.aiHomeDir,
 		Accounts:    accounts,
 		Overrides:   overrides,
 		Nodes:       pNodes,
+		refs:        refs,
 		Catalog:     cat.Groups,
 		Blocked:     blocked,
 		LaneSlots:   laneSlots,
@@ -1206,6 +1221,15 @@ func (m *Manager) ProbeDueNodes(ctx context.Context, opts ProbeDueOptions) []Nod
 		concurrency = len(names)
 	}
 
+	ctrl, _, err := m.resolveProbeEndpoint(ctx)
+	if err != nil {
+		return nil
+	}
+	timeoutMS := EffectiveProbeTimeoutMS(policy, m.probeTimeoutMS)
+	entries := make([]RuntimeNodeEntry, len(names))
+	for i, name := range names {
+		entries[i], _ = m.health.NodeInfo(name)
+	}
 	results := make([]NodeProbeOutcome, len(names))
 	jobs := make(chan int, len(names))
 	for i := range names {
@@ -1222,11 +1246,15 @@ func (m *Manager) ProbeDueNodes(ctx context.Context, opts ProbeDueOptions) []Nod
 				if ctx.Err() != nil || !m.IsPoolReady() {
 					return
 				}
-				results[idx] = m.ProbeNode(ctx, names[idx])
+				if entries[idx].Name != "" {
+					results[idx] = m.probeBoundNode(ctx, ctrl, entries[idx], timeoutMS)
+				}
 			}
 		}()
 	}
 	wg.Wait()
+	_ = m.health.Save()
+	m.EmitChanged("probe")
 	return results
 }
 
@@ -1418,9 +1446,13 @@ func (m *Manager) refreshMaintenanceEvidence(ctx context.Context, computed Plann
 			if probed >= limit || ctx.Err() != nil || !m.IsPoolReady() {
 				break
 			}
-			exitKey := NodeExitKey(m.health.IdentityOf(name))
+			node, found := m.health.NodeInfo(name)
+			if !found {
+				continue
+			}
+			exitKey := NodeExitKey(node.NodeID)
 			if exitKey != "" {
-				if entry, exists := evidenceMap[exitKey]; exists && entry.At+ttl > atMS {
+				if entry, exists := evidenceMap[exitKey]; exists && entry.At+ttl > atMS && entry.Endpoint == node.Identity {
 					continue
 				}
 			}
@@ -1436,10 +1468,9 @@ func (m *Manager) RotatePoolNode(ctx context.Context, fromNode string, reason st
 	if !m.IsPoolReady() {
 		return ""
 	}
-	if m.supervisor != nil {
-		m.supervisor.rotMu.Lock()
-		defer m.supervisor.rotMu.Unlock()
-	}
+
+	m.reconcileMu.Lock()
+	defer m.reconcileMu.Unlock()
 	state, _ := ReadLivePoolState(m.aiHomeDir, m.pidAlive)
 	if state == nil || state.ControllerPort <= 0 || state.Secret == "" {
 		return ""
@@ -1466,13 +1497,19 @@ func (m *Manager) RotatePoolNode(ctx context.Context, fromNode string, reason st
 			break
 		}
 	}
-	policy := ReadNodePolicy(ctx, m.aiHomeDir)
+	policy, err := ReadNodePolicyStrict(ctx, m.aiHomeDir)
+	if err != nil {
+		return ""
+	}
 	picked := m.health.PickNext(activeIdx, nil, nil, &policy, m.nowMS())
-	if picked < 0 {
-		picked = (activeIdx + 1) % len(nodes)
+	if picked < 0 || picked >= len(nodes) {
+		return ""
 	}
 	nextName := nodes[picked].Name
-	if err := ctrl.SelectProxy(ctx, poolGlobalGroup(state), nextName); err != nil {
+	if nextName == active {
+		return ""
+	}
+	if _, err := applySelections(ctx, ctrl, proxies, map[string]string{poolGlobalGroup(state): nextName}); err != nil {
 		return ""
 	}
 	if reason == "" {
@@ -1488,12 +1525,14 @@ func (m *Manager) RotatePoolNode(ctx context.Context, fromNode string, reason st
 	return nextName
 }
 
-// RotateAccountLane 为指定账号的车道切换下一个节点；无专属车道时回落到 GLOBAL 轮换。
+// RotateAccountLane 为指定账号的车道切换下一个节点；无专属车道时不影响 GLOBAL。
 func (m *Manager) RotateAccountLane(ctx context.Context, accountRef string, fromNode string, reason string) string {
 	ref := strings.TrimSpace(accountRef)
 	if ref == "" {
 		return m.RotatePoolNode(ctx, fromNode, reason)
 	}
+	m.reconcileMu.Lock()
+	defer m.reconcileMu.Unlock()
 	computed := m.computeCurrentPlan(ctx)
 	laneIdx := -1
 	var matchedSpec LanePlanSpec
@@ -1512,16 +1551,16 @@ func (m *Manager) RotateAccountLane(ctx context.Context, accountRef string, from
 		}
 	}
 	if laneIdx < 0 {
-		return m.RotatePoolNode(ctx, fromNode, reason)
+		return ""
 	}
 
-	if m.supervisor != nil {
-		m.supervisor.rotMu.Lock()
-		defer m.supervisor.rotMu.Unlock()
-	}
 	state, _ := ReadLivePoolState(m.aiHomeDir, m.pidAlive)
 	if state == nil || state.ControllerPort <= 0 || state.Secret == "" {
 		return ""
+	}
+	cfg, ok := ReadPoolRuntimeConfig(m.aiHomeDir)
+	if !ok || cfg == nil || laneIdx >= len(cfg.LanePorts) || state.Lanes[ref] != fmt.Sprintf("http://127.0.0.1:%d", cfg.LanePorts[laneIdx]) {
+		return "" // no permission to rotate an unassigned or reallocated port
 	}
 	ctrl := NewControllerClient(state.ControllerPort, state.Secret, m.httpClient)
 	proxies, err := ctrl.GetProxies(ctx)
@@ -1560,13 +1599,19 @@ func (m *Manager) RotateAccountLane(ctx context.Context, accountRef string, from
 			}
 		}
 	}
-	policy := ReadNodePolicy(ctx, m.aiHomeDir)
+	policy, err := ReadNodePolicyStrict(ctx, m.aiHomeDir)
+	if err != nil {
+		return ""
+	}
 	picked := m.health.PickNext(fromIdx, allowedSet, avoidSet, &policy, m.nowMS())
 	if picked < 0 || picked >= len(nodes) {
 		return ""
 	}
 	nextName := nodes[picked].Name
-	if err := ctrl.SelectProxy(ctx, groupName, nextName); err != nil {
+	if nextName == active {
+		return ""
+	}
+	if _, err := applySelections(ctx, ctrl, proxies, map[string]string{groupName: nextName}); err != nil {
 		return ""
 	}
 	if reason == "" {
@@ -1604,7 +1649,11 @@ func (m *Manager) CurrentAccountPoolNode(ctx context.Context, accountRef string)
 			}
 			for _, a := range spec.Accounts {
 				if a == ref {
-					return strings.TrimSpace(proxies[LaneGroupName(idx)].Now)
+					active := strings.TrimSpace(proxies[LaneGroupName(idx)].Now)
+					if state.Lanes[ref] == "" || !slices.Contains(spec.Allowed, active) {
+						return ""
+					}
+					return active
 				}
 			}
 		}
@@ -1612,7 +1661,11 @@ func (m *Manager) CurrentAccountPoolNode(ctx context.Context, accountRef string)
 		// 也让调用方以为账号已有车道。
 		return ""
 	}
-	return strings.TrimSpace(proxies[poolGlobalGroup(state)].Now)
+	active := strings.TrimSpace(proxies[poolGlobalGroup(state)].Now)
+	if isRejectTarget(active) {
+		return ""
+	}
+	return active
 }
 
 // CurrentAccountProxyURL 返回账号当前应使用的本地出口池回环地址（blocked/overflow/未就绪返回空串，绝不回落）。

@@ -113,7 +113,14 @@ func Compile(_ context.Context, request egressengine.CompileRequest) (egressengi
 		names = append(names, tag.Tag)
 	}
 	selector := func(tag string) map[string]any {
-		return map[string]any{"type": "selector", "tag": tag, "outbounds": append([]string(nil), names...), "default": names[0]}
+		options := append([]string(nil), names...)
+		selected := names[0]
+		if strings.HasPrefix(tag, "LANE-") || (request.Lease == nil && tag == globalGroup) {
+			// A listener is not a grant: reject traffic until the controller publishes a valid selection.
+			options = append(options, "block")
+			selected = "block"
+		}
+		return map[string]any{"type": "selector", "tag": tag, "outbounds": options, "default": selected, "interrupt_exist_connections": true}
 	}
 	selectors := []map[string]any{selector(globalGroup)}
 	if request.ProbePort > 0 {
@@ -132,6 +139,10 @@ func Compile(_ context.Context, request egressengine.CompileRequest) (egressengi
 	for _, index := range laneIndexes {
 		laneTag := fmt.Sprintf("aih-lane-%d", index)
 		for _, rule := range request.Rules {
+			// An account lane must not bypass its selector through a mixed-port DIRECT rule.
+			if strings.EqualFold(rule.Action, "direct") {
+				continue
+			}
 			item := map[string]any{
 				"inbound":  []string{laneTag},
 				"outbound": ruleOutbound(rule.Action, fmt.Sprintf("LANE-%d", index)),

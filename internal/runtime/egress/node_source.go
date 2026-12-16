@@ -2,14 +2,11 @@ package egress
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -104,11 +101,17 @@ func ReadProxyPoolData(aiHomeDir string) (ProxyPoolData, error) {
 	for _, item := range doc.Nodes {
 		node, ok := decodeProxyNode(item)
 		if ok {
+			if node.ID == "" || IsRuntimeNodeName(node.ID) {
+				delete(node.Raw, "id")
+				node.ID = subaggregator.DeterministicNodeID(subaggregator.ProxyNode(node.Raw), node.SubscriptionID)
+			}
 			if node.Raw["managedBy"] == "sshproxy" {
 				if !verifiedManagedSSH(trimmedHome, node) {
 					continue
 				}
 				node.managedVerified = true
+			} else if strings.HasPrefix(node.ID, "ssh:") {
+				continue
 			}
 			nodes = append(nodes, node)
 		}
@@ -142,6 +145,9 @@ func decodeProxyNode(raw json.RawMessage) (ProxyNode, bool) {
 		Password:       stringField(fields["password"]),
 		Username:       stringField(fields["username"]),
 		Raw:            fields,
+	}
+	if node.LastChecked == 0 {
+		node.LastChecked = int64Field(fields["latencyAt"])
 	}
 	return node, true
 }
@@ -181,32 +187,31 @@ func ReadProxyPoolNodes(aiHomeDir string) ([]ProxyNode, error) {
 	if err != nil {
 		return nil, err
 	}
-	// 先剔除信息行，剩余节点按原顺序保留每个出口的首项即可。
-	seen := make(map[string]struct{}, len(data.Nodes))
-	usable := make([]ProxyNode, 0, len(data.Nodes))
-	for _, node := range data.Nodes {
-		if data.DisabledSubs[node.SubscriptionID] {
-			continue
-		}
-		if !IsUsableNode(node) || IsInformationalNode(node.Name) {
-			continue
-		}
-		key := fmt.Sprintf("%s|%s|%d|%s",
-			NormalizeProtocol(node.Protocol),
-			strings.ToLower(strings.TrimSpace(node.Server)),
-			node.Port,
-			node.CredentialTag(),
-		)
-		if _, dup := seen[key]; dup {
-			continue
-		}
-		seen[key] = struct{}{}
-		usable = append(usable, node)
-	}
-	if len(usable) == 0 {
+	nodes := usablePoolNodes(data)
+	if len(nodes) == 0 {
 		return nil, errors.New("egress_pool_no_nodes")
 	}
-	return usable, nil
+	return nodes, nil
+}
+
+// Credentials, TLS options and transports can differ behind the same endpoint.
+// Never merge independent source IDs. Conflicting duplicate IDs fail closed.
+func usablePoolNodes(data ProxyPoolData) []ProxyNode {
+	counts := make(map[string]int, len(data.Nodes))
+	for _, node := range data.Nodes {
+		counts[node.ID]++
+	}
+	usable := make([]ProxyNode, 0, len(data.Nodes))
+	for _, node := range data.Nodes {
+		if counts[node.ID] != 1 || data.DisabledSubs[node.SubscriptionID] || !IsUsableNode(node) || IsInformationalNode(node.Name) {
+			continue
+		}
+		if enabled, ok := node.Raw["enabled"].(bool); ok && !enabled {
+			continue
+		}
+		usable = append(usable, node)
+	}
+	return usable
 }
 
 // CatalogGroup 描述订阅聚合器中的一个自建分组（供 scope.kind=groups 展开成出口身份集合）。
@@ -227,390 +232,60 @@ type CatalogResult struct {
 
 // ReadEgressPoolCatalog 读取可用节点与订阅聚合自建分组（分组读失败不阻断节点目录）。
 func ReadEgressPoolCatalog(aiHomeDir string) (CatalogResult, error) {
-	nodes, err := ReadProxyPoolNodes(aiHomeDir)
+	data, err := ReadProxyPoolData(aiHomeDir)
 	if err != nil {
 		return CatalogResult{}, err
 	}
-	data, dataErr := ReadProxyPoolData(aiHomeDir)
-	if dataErr != nil {
-		return CatalogResult{Nodes: nodes}, nil
+	nodes := usablePoolNodes(data)
+	if len(nodes) == 0 {
+		return CatalogResult{}, errors.New("egress_pool_no_nodes")
 	}
-	groups := readAggregatorCatalogGroups(aiHomeDir, data)
-	return CatalogResult{
-		Nodes:  nodes,
-		Groups: groups,
-	}, nil
+	return CatalogResult{Nodes: nodes, Groups: readAggregatorCatalogGroups(aiHomeDir, data, nodes)}, nil
 }
 
-// --- 订阅聚合器自建分组展开 ---
-
-type aggregatorStoreDoc struct {
-	Version  int                 `json:"version"`
-	Profiles []aggregatorProfile `json:"profiles"`
-}
-
-type aggregatorProfile struct {
-	ID      string                  `json:"id"`
-	Name    string                  `json:"name"`
-	Sources aggregatorSourcesConfig `json:"sources"`
-	Filter  aggregatorFilterConfig  `json:"filter"`
-	Naming  aggregatorNamingConfig  `json:"naming"`
-	Dedupe  *bool                   `json:"dedupe,omitempty"`
-	Groups  aggregatorGroupsConfig  `json:"groups"`
-}
-
-type aggregatorSourcesConfig struct {
-	All                *bool    `json:"all,omitempty"`
-	SubscriptionIDs    []string `json:"subscriptionIds"`
-	IncludeManualNodes bool     `json:"includeManualNodes"`
-}
-
-type aggregatorFilterConfig struct {
-	Include   string   `json:"include"`
-	Exclude   string   `json:"exclude"`
-	Protocols []string `json:"protocols"`
-}
-
-type aggregatorNamingConfig struct {
-	SourcePrefix bool                     `json:"sourcePrefix"`
-	Renames      []aggregatorRenameConfig `json:"renames"`
-}
-
-type aggregatorRenameConfig struct {
-	Pattern string `json:"pattern"`
-	Replace string `json:"replace"`
-}
-
-type aggregatorGroupsConfig struct {
-	Custom []aggregatorCustomGroup `json:"custom"`
-}
-
-type aggregatorCustomGroup struct {
-	ID      string                     `json:"id"`
-	Name    string                     `json:"name"`
-	Members []string                   `json:"members"`
-	Nodes   aggregatorCustomGroupNodes `json:"nodes"`
-}
-
-type aggregatorCustomGroupNodes struct {
-	Names   []string `json:"names"`
-	Include string   `json:"include"`
-	Exclude string   `json:"exclude"`
-}
-
-func readAggregatorCatalogGroups(aiHomeDir string, data ProxyPoolData) []CatalogGroup {
-	raw, err := os.ReadFile(filepath.Join(strings.TrimSpace(aiHomeDir), "subscription-aggregator.json"))
-	if err != nil {
+// The exporter owns filtering, naming, deduplication and nested groups. Using
+// its plan here makes the picker and the actual subscription agree exactly.
+func readAggregatorCatalogGroups(home string, data ProxyPoolData, usable []ProxyNode) []CatalogGroup {
+	doc, err := subaggregator.NewStore(home).ReadAggregatorStore()
+	if err != nil || len(doc.Profiles) == 0 {
 		return nil
 	}
-	var doc aggregatorStoreDoc
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil
-	}
-	sources := make(map[string]ProxySubscription, len(data.Subscriptions))
+	pool := subaggregator.ProxyPoolStoreData{}
 	for _, sub := range data.Subscriptions {
-		if sub.ID != "" {
-			sources[sub.ID] = sub
-		}
+		pool.Subscriptions = append(pool.Subscriptions, subaggregator.Subscription{ID: sub.ID, Name: sub.Name, Enabled: sub.IsEnabled()})
 	}
+	for _, node := range data.Nodes {
+		pool.Nodes = append(pool.Nodes, node.ToSubaggregatorNode())
+	}
+	available := indexSourceNodes(usable)
 	var groups []CatalogGroup
 	for _, profile := range doc.Profiles {
 		if len(profile.Groups.Custom) == 0 {
 			continue
 		}
-		entries := selectAggregatedEntries(profile, sources, data.Nodes)
-		byID := make(map[string]aggregatorCustomGroup, len(profile.Groups.Custom))
-		for _, g := range profile.Groups.Custom {
-			byID[g.ID] = g
+		plan := subaggregator.BuildAggregationPlan(profile, pool)
+		ids := make(map[string]string, len(plan.Nodes))
+		for _, node := range plan.Nodes {
+			ids[node.Name] = node.ID
 		}
-		for _, group := range profile.Groups.Custom {
-			seenGroups := make(map[string]bool)
-			matched := expandCustomGroup(group, byID, entries, seenGroups)
-			idSet := make(map[string]struct{}, len(matched))
-			identities := make([]string, 0, len(matched))
-			for _, entry := range matched {
-				identity := NodeExitIdentity(entry.node)
-				if identity == "" {
-					continue
-				}
-				if _, ok := idSet[identity]; !ok {
-					idSet[identity] = struct{}{}
-					identities = append(identities, identity)
+		byID := make(map[string]subaggregator.PlannedGroup)
+		for _, group := range plan.Groups {
+			if group.CustomID != "" {
+				byID[group.CustomID] = group
+			}
+		}
+		for _, custom := range profile.Groups.Custom {
+			group := CatalogGroup{ID: profile.ID + ":" + custom.ID, ProfileID: profile.ID, ProfileName: profile.Name, GroupID: custom.ID, Name: custom.Name}
+			for _, ref := range subaggregator.FlattenGroupMembers(plan.Groups, byID[custom.ID]) {
+				id := ids[ref.Name]
+				if _, ok := available.byID[id]; ok && ref.Kind == "node" {
+					group.Identities = append(group.Identities, id)
 				}
 			}
-			groups = append(groups, CatalogGroup{
-				ID:          profile.ID + ":" + group.ID,
-				ProfileID:   profile.ID,
-				ProfileName: profile.Name,
-				GroupID:     group.ID,
-				Name:        group.Name,
-				Identities:  identities,
-			})
+			groups = append(groups, group)
 		}
 	}
 	return groups
-}
-
-type aggregatedEntry struct {
-	node     ProxyNode
-	name     string
-	sourceID string
-	regionID string
-}
-
-func compileIgnoreCaseRegex(pattern string) *regexp.Regexp {
-	p := strings.TrimSpace(pattern)
-	if p == "" {
-		return nil
-	}
-	re, err := regexp.Compile("(?i)" + p)
-	if err != nil {
-		return nil
-	}
-	return re
-}
-
-func selectAggregatedEntries(profile aggregatorProfile, sources map[string]ProxySubscription, nodes []ProxyNode) []aggregatedEntry {
-	allSources := profile.Sources.All == nil || *profile.Sources.All
-	selected := make(map[string]bool, len(sources))
-	if allSources {
-		for id := range sources {
-			selected[id] = true
-		}
-	} else {
-		for _, id := range profile.Sources.SubscriptionIDs {
-			if _, ok := sources[id]; ok {
-				selected[id] = true
-			}
-		}
-	}
-
-	includeRe := compileIgnoreCaseRegex(profile.Filter.Include)
-	excludeRe := compileIgnoreCaseRegex(profile.Filter.Exclude)
-	protoSet := make(map[string]bool, len(profile.Filter.Protocols))
-	for _, p := range profile.Filter.Protocols {
-		if trimmed := strings.ToLower(strings.TrimSpace(p)); trimmed != "" {
-			protoSet[trimmed] = true
-		}
-	}
-	type compiledRename struct {
-		re      *regexp.Regexp
-		replace string
-	}
-	renames := make([]compiledRename, 0, len(profile.Naming.Renames))
-	for _, rn := range profile.Naming.Renames {
-		if re := compileIgnoreCaseRegex(rn.Pattern); re != nil {
-			renames = append(renames, compiledRename{re: re, replace: rn.Replace})
-		}
-	}
-
-	dedupe := profile.Dedupe == nil || *profile.Dedupe
-	seenConnections := make(map[string]bool)
-	usedNames := make(map[string]bool)
-	entries := make([]aggregatedEntry, 0, len(nodes))
-
-	for _, node := range nodes {
-		sub, inSub := sources[node.SubscriptionID]
-		if inSub {
-			if !selected[node.SubscriptionID] {
-				continue
-			}
-		} else if !profile.Sources.IncludeManualNodes {
-			continue
-		}
-		origName := strings.TrimSpace(node.Name)
-		if len(protoSet) > 0 && !protoSet[strings.ToLower(node.Protocol)] {
-			continue
-		}
-		if includeRe != nil && !includeRe.MatchString(origName) {
-			continue
-		}
-		if excludeRe != nil && excludeRe.MatchString(origName) {
-			continue
-		}
-		if dedupe {
-			connKey := nodeConnectionDigest(node)
-			if seenConnections[connKey] {
-				continue
-			}
-			seenConnections[connKey] = true
-		}
-		srcID := "manual"
-		srcName := "手动节点"
-		if inSub {
-			srcID = sub.ID
-			srcName = sub.Name
-		}
-		baseName := origName
-		for _, rn := range renames {
-			baseName = rn.re.ReplaceAllString(baseName, rn.replace)
-		}
-		baseName = strings.TrimSpace(baseName)
-		if baseName == "" {
-			proto := node.Protocol
-			if proto == "" {
-				proto = "proxy"
-			}
-			srv := node.Server
-			if srv == "" {
-				srv = "node"
-			}
-			baseName = proto + "-" + srv
-		}
-		if profile.Naming.SourcePrefix {
-			baseName = "[" + srcName + "] " + baseName
-		}
-		name := baseName
-		if usedNames[name] && !profile.Naming.SourcePrefix {
-			name = baseName + " · " + srcName
-		}
-		for counter := 2; usedNames[name]; counter++ {
-			name = fmt.Sprintf("%s %d", baseName, counter)
-		}
-		usedNames[name] = true
-		entries = append(entries, aggregatedEntry{
-			node:     node,
-			name:     name,
-			sourceID: srcID,
-			regionID: detectRegionID(origName, name),
-		})
-	}
-	return entries
-}
-
-func nodeConnectionDigest(node ProxyNode) string {
-	seed := fmt.Sprintf("%s|%s|%d|%s", node.Protocol, NormalizeServer(node.Server), node.Port, node.CredentialTag())
-	sum := sha256.Sum256([]byte(seed))
-	return hex.EncodeToString(sum[:])[:16]
-}
-
-func expandCustomGroup(group aggregatorCustomGroup, byID map[string]aggregatorCustomGroup, entries []aggregatedEntry, seen map[string]bool) []aggregatedEntry {
-	if seen[group.ID] {
-		return nil
-	}
-	seen[group.ID] = true
-	picked := make(map[string]bool, len(group.Nodes.Names))
-	for _, n := range group.Nodes.Names {
-		picked[n] = true
-	}
-	includeRe := compileIgnoreCaseRegex(group.Nodes.Include)
-	excludeRe := compileIgnoreCaseRegex(group.Nodes.Exclude)
-	var out []aggregatedEntry
-	for _, entry := range entries {
-		matched := picked[entry.name] || (includeRe != nil && includeRe.MatchString(entry.name))
-		excluded := excludeRe != nil && excludeRe.MatchString(entry.name)
-		if matched && !excluded {
-			out = append(out, entry)
-		}
-	}
-	for _, member := range group.Members {
-		idx := strings.IndexByte(member, ':')
-		if idx <= 0 {
-			continue
-		}
-		kind := member[:idx]
-		id := member[idx+1:]
-		switch kind {
-		case "group":
-			if child, ok := byID[id]; ok {
-				out = append(out, expandCustomGroup(child, byID, entries, seen)...)
-			}
-		case "region":
-			for _, entry := range entries {
-				if entry.regionID == id {
-					out = append(out, entry)
-				}
-			}
-		case "source":
-			for _, entry := range entries {
-				if entry.sourceID == id {
-					out = append(out, entry)
-				}
-			}
-		}
-	}
-	return out
-}
-
-type regionRule struct {
-	id    string
-	code  string
-	words []string
-	abbrs []string
-}
-
-var catalogRegions = []regionRule{
-	{id: "hk", code: "HK", words: []string{"香港", "港", "hong kong", "hongkong"}, abbrs: []string{"HK"}},
-	{id: "tw", code: "TW", words: []string{"台湾", "台灣", "台北", "taiwan"}, abbrs: []string{"TW"}},
-	{id: "jp", code: "JP", words: []string{"日本", "东京", "大阪", "japan", "tokyo", "osaka"}, abbrs: []string{"JP"}},
-	{id: "sg", code: "SG", words: []string{"新加坡", "狮城", "singapore"}, abbrs: []string{"SG"}},
-	{id: "us", code: "US", words: []string{"美国", "美國", "洛杉矶", "硅谷", "纽约", "西雅图", "united states", "america"}, abbrs: []string{"US", "USA"}},
-	{id: "kr", code: "KR", words: []string{"韩国", "韓國", "首尔", "korea", "seoul"}, abbrs: []string{"KR"}},
-	{id: "gb", code: "GB", words: []string{"英国", "伦敦", "united kingdom", "london"}, abbrs: []string{"UK", "GB"}},
-	{id: "de", code: "DE", words: []string{"德国", "法兰克福", "germany", "frankfurt"}, abbrs: []string{"DE"}},
-}
-
-func detectRegionID(names ...string) string {
-	for _, name := range names {
-		code := flagCodeFromText(name)
-		if code != "" {
-			for _, reg := range catalogRegions {
-				if reg.code == code {
-					return reg.id
-				}
-			}
-		}
-	}
-	for _, name := range names {
-		lower := strings.ToLower(name)
-		for _, reg := range catalogRegions {
-			for _, word := range reg.words {
-				if strings.Contains(lower, word) {
-					return reg.id
-				}
-			}
-			for _, abbr := range reg.abbrs {
-				if containsBoundedASCII(name, abbr) {
-					return reg.id
-				}
-			}
-		}
-	}
-	return ""
-}
-
-func flagCodeFromText(text string) string {
-	runes := []rune(text)
-	for i := 0; i < len(runes)-1; i++ {
-		if runes[i] >= 0x1f1e6 && runes[i] <= 0x1f1ff && runes[i+1] >= 0x1f1e6 && runes[i+1] <= 0x1f1ff {
-			return string([]rune{rune('A' + (runes[i] - 0x1f1e6)), rune('A' + (runes[i+1] - 0x1f1e6))})
-		}
-	}
-	return ""
-}
-
-func containsBoundedASCII(text string, token string) bool {
-	upperText := strings.ToUpper(text)
-	upperToken := strings.ToUpper(token)
-	start := 0
-	for {
-		idx := strings.Index(upperText[start:], upperToken)
-		if idx < 0 {
-			return false
-		}
-		abs := start + idx
-		leftOK := abs == 0 || !isASCIILetter(upperText[abs-1])
-		rightIdx := abs + len(upperToken)
-		rightOK := rightIdx >= len(upperText) || !isASCIILetter(upperText[rightIdx])
-		if leftOK && rightOK {
-			return true
-		}
-		start = abs + len(upperToken)
-	}
-}
-
-func isASCIILetter(b byte) bool {
-	return b >= 'A' && b <= 'Z'
 }
 
 // ToSubaggregatorNode 将 ProxyNode 转为 subaggregator.ProxyNode 供 CompileMihomoProxy 编译出站配置。

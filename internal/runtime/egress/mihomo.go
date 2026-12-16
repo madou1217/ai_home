@@ -14,8 +14,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/runtime/platform"
 )
 
 const (
@@ -30,18 +31,20 @@ const (
 
 // PoolStateFile 对应 <aiHomeDir>/run/egress-pool/state.json。
 type PoolStateFile struct {
-	Version        int                 `json:"version"`
-	OwnerPID       int                 `json:"ownerPid"`
-	CorePID        int                 `json:"corePid"`
-	ProxyURL       string              `json:"proxyUrl"`
-	ControllerPort int                 `json:"controllerPort"`
-	Secret         string              `json:"secret"`
-	StartedAt      int64               `json:"startedAt"`
-	CoreKind       string              `json:"coreKind,omitempty"`
-	CoreVersion    string              `json:"coreVersion,omitempty"`
-	GlobalGroup    string              `json:"globalGroup,omitempty"`
-	Lanes          map[string]string   `json:"lanes"`
-	SessionLanes   map[string][]string `json:"sessionLanes"`
+	NodeIDs           map[string]string   `json:"nodeIds,omitempty"`
+	EngineFingerprint string              `json:"engineFingerprint,omitempty"`
+	Version           int                 `json:"version"`
+	OwnerPID          int                 `json:"ownerPid"`
+	CorePID           int                 `json:"corePid"`
+	ProxyURL          string              `json:"proxyUrl"`
+	ControllerPort    int                 `json:"controllerPort"`
+	Secret            string              `json:"secret"`
+	StartedAt         int64               `json:"startedAt"`
+	CoreKind          string              `json:"coreKind,omitempty"`
+	CoreVersion       string              `json:"coreVersion,omitempty"`
+	GlobalGroup       string              `json:"globalGroup,omitempty"`
+	Lanes             map[string]string   `json:"lanes"`
+	SessionLanes      map[string][]string `json:"sessionLanes"`
 }
 
 // PoolConfigListener 描述 config.json 中的 listeners 条目。
@@ -107,7 +110,7 @@ func ReadPoolStateFile(aiHomeDir string) (*PoolStateFile, error) {
 	if rawLanes, ok := doc["lanes"].(map[string]any); ok {
 		for ref, val := range rawLanes {
 			u := strings.TrimSpace(stringField(val))
-			if strings.TrimSpace(ref) != "" && IsLoopbackHTTPURL(u) {
+			if _, valid := val.(string); valid && strings.TrimSpace(ref) != "" && (u == "" || IsLoopbackHTTPURL(u)) {
 				lanes[ref] = u
 			}
 		}
@@ -131,7 +134,16 @@ func ReadPoolStateFile(aiHomeDir string) (*PoolStateFile, error) {
 			}
 		}
 	}
+	nodeIDs := map[string]string{}
+	if raw, ok := doc["nodeIds"].(map[string]any); ok {
+		for tag, v := range raw {
+			if id := stringField(v); id != "" && !IsRuntimeNodeName(id) {
+				nodeIDs[tag] = id
+			}
+		}
+	}
 	return &PoolStateFile{
+		NodeIDs: nodeIDs, EngineFingerprint: stringField(doc["engineFingerprint"]),
 		Version:        stateFileVersion,
 		OwnerPID:       ownerPID,
 		CorePID:        corePID,
@@ -147,21 +159,8 @@ func ReadPoolStateFile(aiHomeDir string) (*PoolStateFile, error) {
 	}, nil
 }
 
-// DefaultPIDAlive 检测进程是否存活（signal 0，EPERM 视为存在）。
-func DefaultPIDAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	proc, err := os.FindProcess(pid)
-	if err != nil {
-		return false
-	}
-	err = proc.Signal(syscall.Signal(0))
-	if err == nil {
-		return true
-	}
-	return errors.Is(err, syscall.EPERM)
-}
+// DefaultPIDAlive uses a process handle on Windows and signal 0 on Unix.
+func DefaultPIDAlive(pid int) bool { return platform.ProcessAlive(pid) }
 
 // ReadLivePoolState 仅在 owner 与 core 均存活时返回有效状态，否则给出明确原因。
 func ReadLivePoolState(aiHomeDir string, pidAlive func(int) bool) (*PoolStateFile, string) {
@@ -190,7 +189,7 @@ func ReadPoolRuntimeConfig(aiHomeDir string) (*PoolRuntimeConfig, bool) {
 	// 先按 state.json 的 coreKind 读对应的配置文件，避免旧内核的
 	// config.json / sing-box.json 残留导致节点名与车道映射错位。
 	if state, err := ReadPoolStateFile(trimmed); err == nil && state != nil {
-		switch strings.ToLower(strings.TrimSpace(state.CoreKind)) {
+		switch strings.TrimPrefix(strings.ToLower(strings.TrimSpace(state.CoreKind)), "plugin:") {
 		case "sing-box":
 			if cfg, ok := readSingBoxPoolRuntimeConfig(trimmed); ok {
 				return cfg, true

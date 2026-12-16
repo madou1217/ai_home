@@ -217,12 +217,17 @@ func (handler *Handler) serveFullHTTP(responseWriter http.ResponseWriter, reques
 const egressPoolCacheTTL = 5 * time.Second
 
 type egressPoolCacheEntry struct {
-	at     time.Time
-	result *runtimeegress.PoolDescribeResult
-	etag   string
+	generation uint64
+	at         time.Time
+	result     *runtimeegress.PoolDescribeResult
+	etag       string
 }
 
 func (handler *Handler) handleFullPoolGet(responseWriter http.ResponseWriter, request *http.Request) {
+	var generation uint64
+	if source, ok := handler.manager.(interface{ ViewGeneration() uint64 }); ok {
+		generation = source.ViewGeneration()
+	}
 	query := parsePoolQuery(request)
 	key := request.URL.RawQuery
 	var (
@@ -232,7 +237,7 @@ func (handler *Handler) handleFullPoolGet(responseWriter http.ResponseWriter, re
 	handler.poolMu.Lock()
 	entry, cached := handler.poolCache[key]
 	handler.poolMu.Unlock()
-	if cached && time.Since(entry.at) < egressPoolCacheTTL {
+	if cached && entry.generation == generation && time.Since(entry.at) < egressPoolCacheTTL {
 		result, etag = entry.result, entry.etag
 	} else {
 		var err error
@@ -251,7 +256,7 @@ func (handler *Handler) handleFullPoolGet(responseWriter http.ResponseWriter, re
 				break
 			}
 		}
-		handler.poolCache[key] = egressPoolCacheEntry{at: time.Now(), result: result, etag: etag}
+		handler.poolCache[key] = egressPoolCacheEntry{generation: generation, at: time.Now(), result: result, etag: etag}
 		handler.poolMu.Unlock()
 	}
 	if query.HasPage && etag != "" && strings.TrimSpace(request.Header.Get("If-None-Match")) == etag {

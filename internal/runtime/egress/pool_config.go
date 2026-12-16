@@ -67,7 +67,7 @@ func BuildEgressPoolConfig(input PoolConfigInput) (*CompiledPoolConfig, error) {
 		{
 			"name":    mihomoGlobalGroup,
 			"type":    "select",
-			"proxies": allNamesCopy(),
+			"proxies": append([]string{"REJECT"}, nodeNames...),
 		},
 	}
 	listeners := make([]map[string]any, 0, 1+len(input.LanePorts))
@@ -94,7 +94,7 @@ func BuildEgressPoolConfig(input PoolConfigInput) (*CompiledPoolConfig, error) {
 		groups = append(groups, map[string]any{
 			"name":    groupName,
 			"type":    "select",
-			"proxies": allNamesCopy(),
+			"proxies": append([]string{"REJECT"}, nodeNames...),
 		})
 		listeners = append(listeners, map[string]any{
 			"name":   fmt.Sprintf("aih-lane-%d", idx),
@@ -129,6 +129,7 @@ func BuildEgressPoolConfig(input PoolConfigInput) (*CompiledPoolConfig, error) {
 	}
 	configMap := map[string]any{
 		"mixed-port":          input.MixedPort,
+		"profile":             map[string]any{"store-selected": false},
 		"external-controller": fmt.Sprintf("%s:%d", PoolControllerHost, input.ControllerPort),
 		"secret":              secret,
 		"allow-lan":           false,

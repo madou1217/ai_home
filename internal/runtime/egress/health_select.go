@@ -37,7 +37,7 @@ func (l *NodeHealthLedger) isCoolingLocked(name string, at int64) bool {
 	if !found {
 		return false
 	}
-	stats := l.byIdentity[entry.Identity]
+	stats := l.byIdentity[entry.healthKey()]
 	if stats == nil {
 		return false
 	}
@@ -58,7 +58,7 @@ func (l *NodeHealthLedger) CoolingCount(atMS int64) int {
 	return count
 }
 
-// BlockedReason 基于节点策略与最近一次探测（优先核心探测，其次节点库实测）返回拦截结论。
+// BlockedReason 基于节点策略与最近一次探测（较新的实测优先，同时间优先核心探测）返回拦截结论。
 func (l *NodeHealthLedger) BlockedReason(name string, policy *NodePolicy) NodeDecision {
 	if policy == nil {
 		return NodeDecision{Status: "allow"}
@@ -76,79 +76,40 @@ func (l *NodeHealthLedger) blockedReasonLocked(name string, policy *NodePolicy) 
 	if !found {
 		return NodeDecision{Status: "allow"}
 	}
-	stats := l.byIdentity[entry.Identity]
-	var effectiveProbe *ProbeFact
-	if stats != nil && stats.Probe != nil {
-		effectiveProbe = stats.Probe
-	} else if entry.LibraryProbe != nil {
-		effectiveProbe = entry.LibraryProbe
+	stats := l.byIdentity[entry.healthKey()]
+	return decideRuntimeNode(*policy, entry, entry.latestProbe(stats))
+}
+
+func (entry RuntimeNodeEntry) latestProbe(stats *NodeHealthStats) *ProbeFact {
+	if stats != nil && stats.Probe != nil && (entry.LibraryProbe == nil || stats.Probe.At >= entry.LibraryProbe.At) {
+		return stats.Probe
 	}
-	return DecideNode(*policy, entry.Identity, effectiveProbe)
+	return entry.LibraryProbe
 }
 
 // PickNext 从 fromIndex 之后按顺序寻找下一个未被冷却也未被拦截的节点索引；
 // allowed 非 nil 时仅从中挑选（空集合返回 -1）；avoid 为尽量避开集合，无可避开时放宽。
-// 若所有候选均不可用，优先返回虽被拦截但不在冷却的节点，否则返回最早解冻的节点。
+// 冷却中或策略拒绝的节点绝不能作为兜底。
 func (l *NodeHealthLedger) PickNext(fromIndex int, allowed map[string]bool, avoid map[string]bool, policy *NodePolicy, atMS int64) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-
 	count := len(l.nodes)
-	if count == 0 {
-		return -1
-	}
-	if allowed != nil && len(allowed) == 0 {
-		return -1
-	}
 	at := l.effectiveAtLocked(atMS)
-	start := fromIndex
-	ordered := make([]int, 0, count)
+	fallback := -1
 	for step := 1; step <= count; step++ {
-		idx := ((start+step)%count + count) % count
-		if allowed == nil || allowed[l.nodes[idx].Name] {
-			ordered = append(ordered, idx)
-		}
-	}
-	if len(ordered) == 0 {
-		return -1
-	}
-
-	usable := make([]int, 0, len(ordered))
-	for _, idx := range ordered {
-		name := l.nodes[idx].Name
-		if !l.isCoolingLocked(name, at) && l.blockedReasonLocked(name, policy).Status != "blocked" {
-			usable = append(usable, idx)
-		}
-	}
-	for _, idx := range usable {
-		if len(avoid) == 0 || !avoid[l.nodes[idx].Name] {
-			return idx
-		}
-	}
-	if len(usable) > 0 {
-		return usable[0]
-	}
-
-	for _, idx := range ordered {
-		if !l.isCoolingLocked(l.nodes[idx].Name, at) {
-			return idx
-		}
-	}
-
-	best := ordered[0]
-	bestUntil := int64(1<<62 - 1)
-	for _, idx := range ordered {
+		idx := ((fromIndex+step)%count + count) % count
 		entry := l.nodes[idx]
-		until := int64(0)
-		if stats := l.byIdentity[entry.Identity]; stats != nil {
-			until = stats.CooldownUntil
+		if !entry.Enabled || (allowed != nil && !allowed[entry.Name]) || l.isCoolingLocked(entry.Name, at) || l.blockedReasonLocked(entry.Name, policy).Status == "blocked" {
+			continue
 		}
-		if until < bestUntil {
-			bestUntil = until
-			best = idx
+		if !avoid[entry.Name] {
+			return idx
+		}
+		if fallback < 0 {
+			fallback = idx
 		}
 	}
-	return best
+	return fallback
 }
 
 // DueForProbe 返回待探测节点名（网络类冷却中 + 被策略拦截 + 从未核心探测）。
@@ -160,14 +121,21 @@ func (l *NodeHealthLedger) DueForProbe(limit int, policy *NodePolicy, atMS int64
 	}
 	at := l.effectiveAtLocked(atMS)
 	var out []string
-	for _, entry := range l.nodes {
-		stats := l.byIdentity[entry.Identity]
+	// A permanently failing first page must not starve the rest of the pool.
+	for scanned := 0; scanned < len(l.nodes); scanned++ {
+		i := l.probeCursor % len(l.nodes)
+		l.probeCursor = i + 1
+		entry := l.nodes[i]
+		stats := l.byIdentity[entry.healthKey()]
 		if stats == nil {
 			continue
 		}
+		decision := l.blockedReasonLocked(entry.Name, policy)
+		if decision.Reason == BlockReasonManual {
+			continue
+		}
 		due := (stats.CooldownUntil > at && stats.CooldownKind == "network") ||
-			l.blockedReasonLocked(entry.Name, policy).Status == "blocked" ||
-			stats.Probe == nil
+			decision.Status == "blocked" || stats.Probe == nil || at-stats.Probe.At >= ProbeFreshMS
 		if due {
 			out = append(out, entry.Name)
 			if len(out) >= limit {
@@ -209,7 +177,7 @@ func (l *NodeHealthLedger) PickBest(allowed map[string]bool, policy *NodePolicy,
 	best := -1
 	bestScore := -1
 	for idx, entry := range l.nodes {
-		if allowed != nil && !allowed[entry.Name] {
+		if !entry.Enabled || (allowed != nil && !allowed[entry.Name]) {
 			continue
 		}
 		if l.isCoolingLocked(entry.Name, at) || l.blockedReasonLocked(entry.Name, policy).Status == "blocked" {
@@ -252,10 +220,8 @@ func (l *NodeHealthLedger) PreferenceScoreByIdentity(identity string, atMS int64
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	at := l.effectiveAtLocked(atMS)
-	for _, entry := range l.nodes {
-		if entry.Identity == identity {
-			return l.preferenceScoreLocked(entry, at)
-		}
+	if entry, ok := l.entryByIdentityLocked(identity); ok {
+		return l.preferenceScoreLocked(entry, at)
 	}
 	return 0
 }
@@ -270,7 +236,7 @@ func (l *NodeHealthLedger) PreferenceScoreByIdentity(identity string, atMS int64
 // 过期时（实测 572 个事实全部超过 15 分钟新鲜窗），整个排序会变成按失败次数
 // 优先，与文档和直觉都相反。
 func (l *NodeHealthLedger) preferenceScoreLocked(entry RuntimeNodeEntry, at int64) int {
-	stats := l.byIdentity[entry.Identity]
+	stats := l.byIdentity[entry.healthKey()]
 	switch {
 	case stats != nil && stats.Probe != nil && stats.Probe.At > 0:
 		fresh := at-stats.Probe.At <= ProbeFreshMS

@@ -114,8 +114,9 @@ type Handler struct {
 const upstreamsViewCacheTTL = 10 * time.Second
 
 type egressViewCacheEntry struct {
-	at   time.Time
-	view *runtimeegress.EgressUpstreamsView
+	generation uint64
+	at         time.Time
+	view       *runtimeegress.EgressUpstreamsView
 }
 
 // NewHandler 校验依赖并构造 Handler。
@@ -142,9 +143,13 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 // buildUpstreamsView 在鉴权后按账号合并冷读。等待方可独立取消；首次构建取消或
 // 正好在内核启动中时，不向其它请求传播错误或缓存临时视图。
 func (handler *Handler) buildUpstreamsView(ctx context.Context, accountRefFilter string) (*runtimeegress.EgressUpstreamsView, error) {
+	var generation uint64
+	if source, ok := handler.manager.(interface{ ViewGeneration() uint64 }); ok {
+		generation = source.ViewGeneration()
+	}
 	for {
 		handler.viewMu.Lock()
-		if entry, ok := handler.viewCache[accountRefFilter]; ok && time.Since(entry.at) < upstreamsViewCacheTTL {
+		if entry, ok := handler.viewCache[accountRefFilter]; ok && entry.generation == generation && time.Since(entry.at) < upstreamsViewCacheTTL {
 			handler.viewMu.Unlock()
 			return entry.view, nil
 		}
@@ -187,7 +192,7 @@ func (handler *Handler) buildUpstreamsView(ctx context.Context, accountRefFilter
 			break
 		}
 	}
-	handler.viewCache[accountRefFilter] = egressViewCacheEntry{at: time.Now(), view: view}
+	handler.viewCache[accountRefFilter] = egressViewCacheEntry{generation: generation, at: time.Now(), view: view}
 	handler.viewMu.Unlock()
 	return view, nil
 }

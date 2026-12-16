@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,61 +64,67 @@ func launchNonPoolStrategy(ctx context.Context, aiHomeDir, provider, accountRef 
 	return LaunchEgress{Bound: true, Mode: resolved.Mode, ProxyURL: resolved.ProxyURL}, nil
 }
 
-func launchPoolStrategy(ctx context.Context, aiHomeDir, provider, accountRef string, binding *agyegress.Binding) (LaunchEgress, error) {
-	ref := strings.TrimSpace(accountRef)
-	_ = provider
-	resolveFromState := func(state *PoolStateFile) (LaunchEgress, bool, bool) {
-		if state == nil {
-			return LaunchEgress{}, false, false
-		}
-		if ref != "" && bindingUsesSessionLanes(binding) {
-			// session 策略：CLI 进程各自领一条会话车道，避免多个终端共用同一出口。
-			if alloc := AcquireSessionLane(aiHomeDir, ref, state.SessionLanes[ref], os.Getpid(), nil, 0); alloc != nil && alloc.URL != "" {
-				return LaunchEgress{Bound: true, Mode: agyegress.ModePool, ProxyURL: alloc.URL}, true, true
-			}
-		}
-		if ref != "" {
-			laneURL, exists := state.Lanes[ref]
-			if strings.TrimSpace(laneURL) != "" {
-				return LaunchEgress{Bound: true, Mode: agyegress.ModePool, ProxyURL: strings.TrimSpace(laneURL)}, true, true
-			}
-			// state.Lanes 显式记录为空串表示车道已计算但被拦截，无需等待直接进入回落/失败。
-			if exists {
-				return LaunchEgress{}, false, true
-			}
-		}
-		return LaunchEgress{}, false, false
-	}
+var errPoolLaneBlocked = errors.New("egress_pool_lane_blocked")
 
-	state, reason := ReadLivePoolState(aiHomeDir, nil)
-	if out, ok, settled := resolveFromState(state); ok {
-		return out, nil
-	} else if !settled && isLocalAIHServerAlive(aiHomeDir) {
-		// 服务刚重启时出口池在后台异步拉起，短暂等待 state.json 与车道就绪（最多 4s）。
-		deadline := time.Now().Add(4 * time.Second)
-		for time.Now().Before(deadline) {
-			if ctx != nil && ctx.Err() != nil {
-				break
-			}
-			time.Sleep(100 * time.Millisecond)
-			state, reason = ReadLivePoolState(aiHomeDir, nil)
-			if out, ok, settled := resolveFromState(state); ok {
-				return out, nil
-			} else if settled {
-				break
-			}
-		}
-	}
-	if endpoint, endpointErr := SelectEndpointPoolProxy(ctx, aiHomeDir, ref, binding); endpointErr == nil && endpoint != nil {
-		return LaunchEgress{Bound: true, Mode: agyegress.ModePool, ProxyURL: endpoint.ProxyURL}, nil
-	}
+func poolLaneBlocked(state *PoolStateFile, ref string) bool {
 	if state == nil {
-		if reason == "" {
-			reason = "egress_pool_not_running"
-		}
-		return LaunchEgress{}, errors.New(reason)
+		return false
 	}
-	return LaunchEgress{}, errors.New("egress_pool_lane_not_ready")
+	lane, exists := state.Lanes[ref]
+	return exists && strings.TrimSpace(lane) == ""
+}
+
+// 只在车道缺失时返回 ("", nil)。显式空值是规划器拒绝，优先于尚未清理的会话车道。
+func poolLaneFromState(state *PoolStateFile, home, ref string, session bool, pid int, pidAlive func(int) bool, nowMS int64) (string, error) {
+	if state == nil || ref == "" {
+		return "", nil
+	}
+	if poolLaneBlocked(state, ref) {
+		return "", errPoolLaneBlocked
+	}
+	if session {
+		if alloc := AcquireSessionLane(home, ref, state.SessionLanes[ref], pid, pidAlive, nowMS); alloc != nil && alloc.URL != "" {
+			return alloc.URL, nil
+		}
+	}
+	return strings.TrimSpace(state.Lanes[ref]), nil
+}
+
+func launchPoolStrategy(ctx context.Context, aiHomeDir, provider, accountRef string, binding *agyegress.Binding) (LaunchEgress, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ref := strings.TrimSpace(accountRef)
+	// 服务刚重启时池在后台异步拉起，只对缺失的车道短暂等待。
+	deadline := time.Now().Add(4 * time.Second)
+	var reason string
+	for {
+		if err := ctx.Err(); err != nil {
+			return LaunchEgress{}, err
+		}
+		state, unavailable := ReadLivePoolState(aiHomeDir, nil)
+		lane, err := poolLaneFromState(state, aiHomeDir, ref, bindingUsesSessionLanes(binding), os.Getpid(), nil, 0)
+		if err != nil {
+			return LaunchEgress{}, err
+		}
+		if lane != "" {
+			return LaunchEgress{Bound: true, Mode: agyegress.ModePool, ProxyURL: lane}, nil
+		}
+		if !time.Now().Before(deadline) || !isLocalAIHServerAlive(aiHomeDir) {
+			reason = firstNonEmpty(unavailable, "egress_pool_lane_not_ready")
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return LaunchEgress{}, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	endpoint, err := selectEndpointPoolProxy(ctx, aiHomeDir, ref, provider, binding, true, nil)
+	if err != nil {
+		return LaunchEgress{}, fmt.Errorf("%s: %w", reason, err)
+	}
+	return LaunchEgress{Bound: true, Mode: agyegress.ModePool, ProxyURL: endpoint.ProxyURL}, nil
 }
 
 func isLocalAIHServerAlive(aiHomeDir string) bool {

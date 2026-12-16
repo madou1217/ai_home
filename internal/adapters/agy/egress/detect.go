@@ -2,6 +2,8 @@ package egress
 
 import (
 	"context"
+	"errors"
+	"net"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -14,8 +16,7 @@ import (
 //     的 detectProxy：scutil --proxy 的汇总视图；未启用时回退 networksetup
 //     按网络服务逐项读（TUN/网络扩展接管时汇总视图可能为空，但服务上配着代理）；
 //   - lib/cli/services/toolkit/system-network-manager.js 的 detectTun：
-//     ifconfig / netstat -rn / ps 三条命令，interface 命中且（route 命中或存在
-//     网络内核进程）才算 active，否则 inactive / unknown。
+//     根据实际选中的路由判断，不能从 utun 名称或进程存在推断全局接管。
 //
 // 命令超时与输出上限沿用 Node 的 4s / 256KB；读路径失败一律降级成「探测不到」，
 // 由调用方 fail-closed，不抛到 OAuth 刷新链以外。
@@ -62,7 +63,7 @@ var (
 	serviceEnabledPattern     = regexp.MustCompile("(?i)Enabled:\\s*Yes")
 	serviceServerPattern      = regexp.MustCompile("(?i)Server:\\s*([^\\s]+)")
 	servicePortPattern        = regexp.MustCompile("(?i)Port:\\s*([0-9]+)")
-	tunInterfacePattern       = regexp.MustCompile("(?m)^utun[0-9]+:")
+	tunInterfacePattern       = regexp.MustCompile("(?m)^utun[0-9]+(:|$)")
 	tunRoutePattern           = regexp.MustCompile("(?i)utun[0-9]+")
 	tunClashVergePattern      = regexp.MustCompile("clash[- ]?verge|verge[- ]mihomo")
 )
@@ -215,21 +216,54 @@ func firstGroup(pattern *regexp.Regexp, value string) string {
 	return match[1]
 }
 
-// detectMacOSTUN 是 TUNDetector 的默认实现。
-//
-// 命令失败按空输出处理：Node 的 tun.probe 也只用 stdout（失败时为空），
-// 由 interface/route/process 三个证据的组合作出 inactive / unknown 结论。
+// A running proxy core and idle utun interfaces do not prove traffic uses
+// a tunnel. Require the effective IPv4 routes in both /1s to agree. A usable
+// IPv6 default that exits elsewhere also prevents claiming tunnel coverage.
 func detectMacOSTUN(ctx context.Context) (TUNStatus, error) {
-	interfaceOutput, _ := runProbeCommand(ctx, "ifconfig")
-	routeOutput, _ := runProbeCommand(ctx, "netstat", "-rn")
-	processOutput, _ := runProbeCommand(ctx, "ps", "-axo", "pid=,command=")
-	return parseTUNOutputs(interfaceOutput, routeOutput, processOutput), nil
+	var routes []string
+	for _, target := range []string{"1.1.1.1", "129.6.15.28", "2606:4700:4700::1111"} {
+		family := "-inet"
+		if strings.Contains(target, ":") {
+			family = "-inet6"
+		}
+		out, err := runProbeCommand(ctx, "/sbin/route", "-n", "get", family, target)
+		if err != nil {
+			var exit *exec.ExitError
+			if family == "-inet6" && errors.As(err, &exit) && strings.Contains(string(exit.Stderr), "not in table") {
+				break // No IPv6 route; command failures and timeouts remain unknown.
+			}
+			return TUNStatus{State: "unknown"}, err
+		}
+		iface := ""
+		for _, line := range strings.Split(out, "\n") {
+			key, value, _ := strings.Cut(line, ":")
+			if strings.TrimSpace(key) == "interface" {
+				iface = strings.TrimSpace(value)
+				break
+			}
+		}
+		if iface == "" {
+			return TUNStatus{State: "unknown"}, nil
+		}
+		routes = append(routes, iface)
+	}
+	for _, iface := range routes[1:] {
+		if iface != routes[0] {
+			return TUNStatus{State: "unknown"}, nil
+		}
+	}
+	iface, err := net.InterfaceByName(routes[0])
+	if err != nil || iface.Flags&net.FlagUp == 0 {
+		return TUNStatus{State: "unknown"}, err
+	}
+	if tunInterfacePattern.MatchString(iface.Name) {
+		return TUNStatus{State: "active"}, nil
+	}
+	return TUNStatus{State: "inactive"}, nil
 }
 
-// parseTUNOutputs 对应 Node detectTun() + parseTunProcesses() 的判定。
-//
-// 注意 processActive 的语义与 Node 一致：只要 ps 有输出就视为存在网络内核进程
-// （macOS 上 ps 永远有输出），因此 active 实际由 interface 命中决定。
+// Decode legacy diagnostic snapshots; live detection above uses route selection,
+// never process presence (which would also include AIH's own pool).
 func parseTUNOutputs(interfaceOutput string, routeOutput string, processOutput string) TUNStatus {
 	interfaceDetected := tunInterfacePattern.MatchString(interfaceOutput)
 	routeDetected := tunRoutePattern.MatchString(routeOutput)

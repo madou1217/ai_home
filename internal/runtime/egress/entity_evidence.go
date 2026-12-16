@@ -170,9 +170,17 @@ type AccountDiagnosticView struct {
 }
 
 func extractScopeList(raw any) ([]string, error) {
-	items, ok := raw.([]any)
-	if !ok {
+	if raw == nil {
 		return []string{}, nil
+	}
+	items, ok := raw.([]any)
+	if list, typed := raw.([]string); typed {
+		items = make([]any, len(list))
+		for i := range list {
+			items[i] = list[i]
+		}
+	} else if !ok {
+		return nil, newContractError("invalid_scope_list")
 	}
 	seen := make(map[string]struct{}, len(items))
 	out := make([]string, 0, len(items))
@@ -208,8 +216,8 @@ func extractScopeList(raw any) ([]string, error) {
 		}
 		seen[val] = struct{}{}
 		out = append(out, val)
-		if len(out) >= maxScopeItems {
-			break
+		if len(out) > maxScopeItems {
+			return nil, newContractError("egress_pool_scope_too_large")
 		}
 	}
 	return out, nil
@@ -218,8 +226,17 @@ func extractScopeList(raw any) ([]string, error) {
 // NormalizePoolScopeMap 从任意 JSON 对象提取并校验 PoolScope。
 func NormalizePoolScopeMap(raw map[string]any) (agyegress.PoolScope, error) {
 	src := raw
-	if sub, ok := raw["scope"].(map[string]any); ok && sub != nil {
+	if v, present := raw["scope"]; present {
+		sub, ok := v.(map[string]any)
+		if !ok || sub == nil {
+			return agyegress.PoolScope{}, newContractError("invalid_pool_scope")
+		}
 		src = sub
+	}
+	if v, present := src["kind"]; present {
+		if _, ok := v.(string); !ok {
+			return agyegress.PoolScope{}, newContractError("invalid_pool_scope")
+		}
 	}
 	var rawGroups any
 	if g, ok := src["groups"]; ok && g != nil {
@@ -249,18 +266,25 @@ func NormalizePoolScopeMap(raw map[string]any) (agyegress.PoolScope, error) {
 	kind := strings.ToLower(strings.TrimSpace(stringField(src["kind"])))
 	switch kind {
 	case "all", "groups", "nodes":
-	default:
+	case "":
 		switch {
+		case len(groups) > 0 && len(nodes) > 0:
+			return agyegress.PoolScope{}, newContractError("invalid_pool_scope")
 		case len(groups) > 0:
 			kind = "groups"
 		case len(nodes) > 0:
 			kind = "nodes"
+		case rawGroups != nil || rawNodes != nil:
+			return agyegress.PoolScope{}, newContractError("egress_pool_scope_empty")
 		default:
 			kind = "all"
 		}
 	}
+	if kind != "groups" && kind != "nodes" && kind != "all" {
+		return agyegress.PoolScope{}, newContractError("invalid_pool_scope")
+	}
 	if (kind == "groups" && len(groups) == 0) || (kind == "nodes" && len(nodes) == 0) {
-		kind = "all"
+		return agyegress.PoolScope{}, newContractError("egress_pool_scope_empty")
 	}
 	outGroups := []string{}
 	outNodes := []string{}
@@ -336,7 +360,10 @@ func NormalizeNodeEntity(raw map[string]any) (NodeEntity, error) {
 	if proto == "" || server == "" || port == 0 {
 		return NodeEntity{}, newContractError("invalid_stable_node_fields")
 	}
-	nodeID := BuildNodeEntityID(proto, server, port)
+	nodeID := firstNonEmpty(stringField(raw["nodeId"]), BuildNodeEntityID(proto, server, port))
+	if IsRuntimeNodeName(nodeID) {
+		return NodeEntity{}, newContractError("invalid_persistent_node_id")
+	}
 	name := strings.TrimSpace(firstNonEmpty(stringField(raw["name"]), stringField(raw["label"])))
 	if name == "" {
 		name = nodeID
@@ -570,23 +597,30 @@ func (s *EntityStore) GetAssignment(ctx context.Context, accountRef string) (Acc
 
 // ListAssignments 读取全部账号分配投影。
 func (s *EntityStore) ListAssignments(ctx context.Context) []AccountEgressAssignment {
+	assignments, _ := s.readAssignments(ctx)
+	return assignments
+}
+
+func (s *EntityStore) readAssignments(ctx context.Context) ([]AccountEgressAssignment, error) {
 	kv, err := readKVPrefix(ctx, s.aiHomeDir, entityAssignmentPrefix)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var out []AccountEgressAssignment
 	for key, val := range kv {
 		id := strings.TrimPrefix(key, entityAssignmentPrefix)
 		var m map[string]any
-		if json.Unmarshal([]byte(val), &m) != nil {
-			continue
+		decodeErr := json.Unmarshal([]byte(val), &m)
+		ent, issue := NormalizeAccountEgressAssignmentFromMap(m)
+		if decodeErr != nil || issue != nil || ent.AccountRef != id {
+			// Never drop a malformed constraint and fall back to an unrestricted
+			// legacy binding. Other accounts can still be planned independently.
+			ent = AccountEgressAssignment{AccountRef: id, Scope: agyegress.PoolScope{Kind: "nodes"}}
 		}
-		if ent, err := NormalizeAccountEgressAssignmentFromMap(m); err == nil && ent.AccountRef == id {
-			out = append(out, ent)
-		}
+		out = append(out, ent)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].AccountRef < out[j].AccountRef })
-	return out
+	return out, nil
 }
 
 // PutAssignment 写入单账号分配投影。
@@ -652,12 +686,10 @@ func (s *AssignmentService) GetAssignment(ctx context.Context, accountRef string
 		return nil, err
 	}
 	if found {
-		if a, ok := AssignmentFromLegacyBinding(ref, binding); ok {
-			if s.entityStore != nil {
-				if proj, okProj := s.entityStore.GetAssignment(ctx, ref); okProj && proj.SelectionMode == "pinned" && proj.PinnedNodeID != "" {
-					a.SelectionMode = "pinned"
-					a.PinnedNodeID = proj.PinnedNodeID
-				}
+		if binding.Mode == agyegress.ModePool && !binding.Retired {
+			a, err := endpointAssignment(ctx, s.aiHomeDir, ref, &binding)
+			if err != nil {
+				return nil, err
 			}
 			return &a, nil
 		}
@@ -680,19 +712,26 @@ func (s *AssignmentService) ListAssignments(ctx context.Context) []AccountEgress
 func (s *AssignmentService) listAssignments(ctx context.Context, bindings []AccountBindingRecord) []AccountEgressAssignment {
 	seen := make(map[string]AccountEgressAssignment)
 	if s.entityStore != nil {
-		for _, proj := range s.entityStore.ListAssignments(ctx) {
-			current, err := s.GetAssignment(ctx, proj.AccountRef)
-			if err == nil && current != nil {
-				seen[proj.AccountRef] = *current
+		projections, err := s.entityStore.readAssignments(ctx)
+		if err != nil {
+			// Fail closed for pool bindings if the projection table is unavailable.
+			for _, b := range bindings {
+				seen[b.AccountRef] = AccountEgressAssignment{AccountRef: b.AccountRef, Scope: agyegress.PoolScope{Kind: "nodes"}}
 			}
+		}
+		for _, proj := range projections {
+			seen[proj.AccountRef] = proj
 		}
 	}
 	for _, item := range bindings {
-		if _, exists := seen[item.AccountRef]; exists {
-			continue
-		}
 		if a, ok := AssignmentFromLegacyBinding(item.AccountRef, item.Binding); ok {
-			seen[item.AccountRef] = a
+			proj := seen[item.AccountRef]
+			if proj.Scope.Kind == "nodes" && len(proj.Scope.Nodes) == 0 {
+				a.Scope = proj.Scope
+			}
+			seen[item.AccountRef] = withConstraints(a, proj)
+		} else {
+			delete(seen, item.AccountRef)
 		}
 	}
 	out := make([]AccountEgressAssignment, 0, len(seen))
@@ -701,6 +740,20 @@ func (s *AssignmentService) listAssignments(ctx context.Context, bindings []Acco
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].AccountRef < out[j].AccountRef })
 	return out
+}
+
+func withConstraints(a, proj AccountEgressAssignment) AccountEgressAssignment {
+	if proj.AccountRef != a.AccountRef || (proj.UpdatedAt > 0 && proj.UpdatedAt < a.UpdatedAt) {
+		return a
+	}
+	a.PoolID = proj.PoolID
+	a.PoolGroupID = proj.PoolGroupID
+	a.FallbackPolicy = proj.FallbackPolicy
+	if proj.SelectionMode == "pinned" {
+		a.SelectionMode = proj.SelectionMode
+		a.PinnedNodeID = proj.PinnedNodeID
+	}
+	return a
 }
 
 // ScopedEvidenceQuery 描述针对 scoped 实测仓的过滤条件。
@@ -888,456 +941,6 @@ func equalCI(want, actual string) bool {
 		return true
 	}
 	return strings.EqualFold(w, strings.TrimSpace(actual))
-}
-
-// BuildResourceTreeView 构建以共享资源为核心的三层投影（不含任何账号维度证据）。
-func BuildResourceTreeView(
-	ctx context.Context,
-	entityStore *EntityStore,
-	assignments []AccountEgressAssignment,
-	snapshots []NodeSnapshotView,
-) []ResourceGroupView {
-	var entities []NodeEntity
-	if entityStore != nil {
-		entities = entityStore.ListNodes(ctx)
-	}
-	if len(entities) == 0 {
-		entities = entitiesFromSnapshots(snapshots)
-	} else {
-		// Managed SSH resources are projected from live canonical pool nodes;
-		// their presence must not disappear merely because persistent entities exist.
-		known := make(map[string]bool, len(entities))
-		for _, entity := range entities {
-			known[entity.NodeID] = true
-		}
-		for _, entity := range entitiesFromSnapshots(snapshots) {
-			if strings.HasPrefix(entity.NodeID, "ssh:") && !known[entity.NodeID] {
-				entities = append(entities, entity)
-			}
-		}
-	}
-	if len(entities) == 0 {
-		return []ResourceGroupView{}
-	}
-
-	nodesByID := make(map[string]NodeEntity, len(entities))
-	for _, n := range entities {
-		nodesByID[n.NodeID] = n
-	}
-
-	var pools []ProxyPoolEntity
-	if entityStore != nil {
-		pools = entityStore.ListPools(ctx)
-	}
-	if len(pools) == 0 {
-		nodeIDs := make([]string, 0, len(entities))
-		for _, n := range entities {
-			nodeIDs = append(nodeIDs, n.NodeID)
-		}
-		pools = []ProxyPoolEntity{{
-			PoolID:      "default",
-			PoolGroupID: "default",
-			Name:        "出口池",
-			NodeIDs:     nodeIDs,
-			Enabled:     true,
-		}}
-	}
-
-	var groups []PoolGroupEntity
-	if entityStore != nil {
-		groups = entityStore.ListPoolGroups(ctx)
-	}
-	if len(groups) == 0 {
-		seenGroup := make(map[string]struct{})
-		var groupIDs []string
-		byGroup := make(map[string][]string)
-		for _, p := range pools {
-			gid := strings.TrimSpace(p.PoolGroupID)
-			if gid == "" {
-				continue
-			}
-			if _, ok := seenGroup[gid]; !ok {
-				seenGroup[gid] = struct{}{}
-				groupIDs = append(groupIDs, gid)
-			}
-			byGroup[gid] = append(byGroup[gid], p.PoolID)
-		}
-		for _, gid := range groupIDs {
-			groups = append(groups, PoolGroupEntity{
-				PoolGroupID: gid,
-				Name:        gid,
-				PoolIDs:     byGroup[gid],
-				Enabled:     true,
-			})
-		}
-	}
-
-	snapByNodeID := make(map[string]NodeSnapshotView, len(snapshots))
-	runtimeNames := make(map[string]string, len(snapshots))
-	for _, n := range entities {
-		if n.RuntimeName != "" {
-			runtimeNames[n.NodeID] = n.RuntimeName
-		}
-	}
-	for _, s := range snapshots {
-		id := resolveStableSnapshotNodeID(s, entities)
-		snapByNodeID[id] = s
-		if s.Name != "" {
-			runtimeNames[id] = s.Name
-		}
-	}
-
-	memberships := deriveResourceMemberships(pools, assignments, snapByNodeID)
-	healthMap, policyMap := deriveSharedHealthAndPolicy(snapshots, entities)
-
-	poolsByID := make(map[string]ProxyPoolEntity, len(pools))
-	for _, p := range pools {
-		poolsByID[p.PoolID] = p
-	}
-	groupedPoolIDs := make(map[string]bool)
-	result := make([]ResourceGroupView, 0, len(groups)+2)
-
-	for _, grp := range groups {
-		var grpPools []ProxyPoolEntity
-		seenPool := make(map[string]bool)
-		for _, pid := range grp.PoolIDs {
-			if p, ok := poolsByID[pid]; ok && !seenPool[pid] {
-				seenPool[pid] = true
-				grpPools = append(grpPools, p)
-			}
-		}
-		for _, p := range pools {
-			if p.PoolGroupID == grp.PoolGroupID && !seenPool[p.PoolID] {
-				seenPool[p.PoolID] = true
-				grpPools = append(grpPools, p)
-			}
-		}
-		poolViews := make([]ResourcePoolView, 0, len(grpPools))
-		for _, p := range grpPools {
-			groupedPoolIDs[p.PoolID] = true
-			poolViews = append(poolViews, buildResourcePoolView(p, nodesByID, memberships, healthMap, policyMap, runtimeNames))
-		}
-		result = append(result, ResourceGroupView{
-			PoolGroupID: grp.PoolGroupID,
-			Name:        firstNonEmpty(grp.Name, grp.PoolGroupID),
-			Description: grp.Description,
-			Enabled:     grp.Enabled,
-			Pools:       poolViews,
-		})
-	}
-
-	var ungrouped []ResourcePoolView
-	for _, p := range pools {
-		if !groupedPoolIDs[p.PoolID] {
-			ungrouped = append(ungrouped, buildResourcePoolView(p, nodesByID, memberships, healthMap, policyMap, runtimeNames))
-		}
-	}
-	if len(ungrouped) > 0 {
-		result = append(result, ResourceGroupView{
-			PoolGroupID: "ungrouped",
-			Name:        "未分组池",
-			Enabled:     true,
-			Pools:       ungrouped,
-		})
-	}
-
-	referenced := make(map[string]bool)
-	for _, g := range result {
-		for _, p := range g.Pools {
-			for _, n := range p.Nodes {
-				referenced[n.NodeID] = true
-			}
-		}
-	}
-	var unassigned []ResourceNodeView
-	for _, ent := range entities {
-		if !referenced[ent.NodeID] {
-			row := safeResourceNodeView(ent)
-			if rn := runtimeNames[ent.NodeID]; rn != "" {
-				row.RuntimeName = rn
-			}
-			unassigned = append(unassigned, row)
-		}
-	}
-	if len(unassigned) > 0 {
-		result = append(result, ResourceGroupView{
-			PoolGroupID: "unassigned",
-			Name:        "未分配节点",
-			Enabled:     true,
-			Pools: []ResourcePoolView{{
-				PoolID:      "unassigned",
-				PoolGroupID: "unassigned",
-				Name:        "未分配节点",
-				Enabled:     true,
-				Nodes:       unassigned,
-			}},
-		})
-	}
-
-	return result
-}
-
-func entitiesFromSnapshots(snapshots []NodeSnapshotView) []NodeEntity {
-	out := make([]NodeEntity, 0, len(snapshots))
-	for _, s := range snapshots {
-		id := strings.TrimSpace(s.NodeID)
-		if id == "" {
-			id = BuildNodeEntityID(s.Protocol, s.Server, s.Port)
-		}
-		if id == "" {
-			continue
-		}
-		var loc map[string]any
-		if s.CountryCode != "" {
-			loc = map[string]any{
-				"countryCode": s.CountryCode,
-				"countryFlag": s.CountryFlag,
-			}
-		}
-		name := firstNonEmpty(s.Label, s.Name, id, s.Identity)
-		out = append(out, NodeEntity{
-			NodeID:       id,
-			Name:         name,
-			RuntimeName:  s.Name,
-			Protocol:     s.Protocol,
-			Server:       s.Server,
-			Port:         s.Port,
-			ExitIdentity: firstNonEmpty(s.Identity, BuildExitIdentity(s.Protocol, s.Server, s.Port)),
-			Location:     loc,
-			Lifecycle:    "active",
-		})
-	}
-	return out
-}
-
-func resolveStableSnapshotNodeID(s NodeSnapshotView, entities []NodeEntity) string {
-	candidates := []string{s.NodeID, s.Identity, s.Name, s.Label}
-	for _, c := range candidates {
-		trimmed := strings.TrimSpace(c)
-		if trimmed == "" {
-			continue
-		}
-		for _, ent := range entities {
-			if ent.NodeID == trimmed || ent.RuntimeName == trimmed || ent.Name == trimmed || ent.ExitIdentity == trimmed {
-				return ent.NodeID
-			}
-		}
-	}
-	return firstNonEmpty(s.NodeID, s.Identity, s.Name)
-}
-
-func deriveResourceMemberships(
-	pools []ProxyPoolEntity,
-	assignments []AccountEgressAssignment,
-	snapByNodeID map[string]NodeSnapshotView,
-) []ResourceMembership {
-	var rows []ResourceMembership
-	if len(assignments) > 0 {
-		for _, a := range assignments {
-			pid := strings.TrimSpace(a.PoolID)
-			if pid == "" {
-				continue
-			}
-			for _, p := range pools {
-				if p.PoolID != pid {
-					continue
-				}
-				for _, nid := range p.NodeIDs {
-					rows = append(rows, ResourceMembership{
-						PoolID:      pid,
-						NodeID:      nid,
-						Enabled:     true,
-						AccountRefs: []string{a.AccountRef},
-					})
-				}
-			}
-		}
-	}
-	if len(rows) > 0 {
-		return rows
-	}
-	for _, p := range pools {
-		for _, nid := range p.NodeIDs {
-			var refs []string
-			if snap, ok := snapByNodeID[nid]; ok {
-				for _, acct := range snap.Accounts {
-					if strings.TrimSpace(acct.AccountRef) != "" {
-						refs = append(refs, strings.TrimSpace(acct.AccountRef))
-					}
-				}
-			}
-			rows = append(rows, ResourceMembership{
-				PoolID:      p.PoolID,
-				NodeID:      nid,
-				Enabled:     true,
-				AccountRefs: refs,
-			})
-		}
-	}
-	return rows
-}
-
-func deriveSharedHealthAndPolicy(
-	snapshots []NodeSnapshotView,
-	entities []NodeEntity,
-) (map[string]map[string]any, map[string]map[string]any) {
-	healthMap := make(map[string]map[string]any, len(snapshots))
-	policyMap := make(map[string]map[string]any)
-	for _, s := range snapshots {
-		id := resolveStableSnapshotNodeID(s, entities)
-		if id == "" {
-			continue
-		}
-		status := "unknown"
-		switch {
-		case s.Blocked:
-			status = "blocked"
-		case s.Cooling:
-			status = "cooling"
-		case s.Probe != nil && !s.Probe.OK:
-			status = "unreachable"
-		case s.Probe != nil && s.Probe.OK:
-			status = "healthy"
-		}
-		h := map[string]any{"status": status}
-		if s.Probe != nil {
-			h["latencyMs"] = s.Probe.LatencyMS
-			h["at"] = s.Probe.At
-		}
-		healthMap[id] = h
-		if s.Blocked {
-			policyMap[id] = map[string]any{
-				"disabled": true,
-				"reason":   firstNonEmpty(s.BlockedReason, s.BlockedDetail),
-			}
-		}
-	}
-	return healthMap, policyMap
-}
-
-func safeResourceNodeView(n NodeEntity) ResourceNodeView {
-	return ResourceNodeView{
-		NodeID:       n.NodeID,
-		Name:         n.Name,
-		Protocol:     n.Protocol,
-		Server:       n.Server,
-		Port:         n.Port,
-		ExitIdentity: n.ExitIdentity,
-		Location:     n.Location,
-		Source:       n.Source,
-		Lifecycle:    n.Lifecycle,
-		Tags:         n.Tags,
-	}
-}
-
-func buildResourcePoolView(
-	pool ProxyPoolEntity,
-	nodesByID map[string]NodeEntity,
-	memberships []ResourceMembership,
-	healthMap map[string]map[string]any,
-	policyMap map[string]map[string]any,
-	runtimeNames map[string]string,
-) ResourcePoolView {
-	seenIDs := make(map[string]struct{})
-	var nodeIDs []string
-	for _, nid := range pool.NodeIDs {
-		trimmed := strings.TrimSpace(nid)
-		if trimmed != "" {
-			if _, ok := seenIDs[trimmed]; !ok {
-				seenIDs[trimmed] = struct{}{}
-				nodeIDs = append(nodeIDs, trimmed)
-			}
-		}
-	}
-	for _, m := range memberships {
-		if m.PoolID == pool.PoolID && m.NodeID != "" {
-			if _, ok := seenIDs[m.NodeID]; !ok {
-				seenIDs[m.NodeID] = struct{}{}
-				nodeIDs = append(nodeIDs, m.NodeID)
-			}
-		}
-	}
-
-	nodeRows := make([]ResourceNodeView, 0, len(nodeIDs))
-	for _, nid := range nodeIDs {
-		ent, exists := nodesByID[nid]
-		if !exists {
-			continue
-		}
-		row := safeResourceNodeView(ent)
-		if rn := runtimeNames[nid]; rn != "" {
-			row.RuntimeName = rn
-		}
-		var mem *ResourceMembership
-		for _, m := range memberships {
-			if m.PoolID == pool.PoolID && m.NodeID == nid {
-				copied := m
-				mem = &copied
-				break
-			}
-		}
-		if mem != nil {
-			row.Membership = &ResourceMembership{
-				PoolID:   pool.PoolID,
-				NodeID:   nid,
-				Enabled:  mem.Enabled,
-				Priority: mem.Priority,
-				Weight:   mem.Weight,
-			}
-		}
-		if h, ok := healthMap[nid]; ok {
-			row.NodeHealth = h
-		}
-		if p, ok := policyMap[nid]; ok {
-			row.NodePolicy = p
-		}
-		row.ReferenceCounts = computeReferenceCounts(memberships, pool.PoolID, nid, mem == nil)
-		nodeRows = append(nodeRows, row)
-	}
-
-	return ResourcePoolView{
-		PoolID:                      pool.PoolID,
-		PoolGroupID:                 pool.PoolGroupID,
-		Name:                        firstNonEmpty(pool.Name, pool.PoolID),
-		SelectionModeDefault:        pool.SelectionModeDefault,
-		RotationPolicy:              pool.RotationPolicy,
-		HealthPolicy:                pool.HealthPolicy,
-		UpstreamCompatibilityPolicy: pool.UpstreamCompatibilityPolicy,
-		Enabled:                     pool.Enabled,
-		Nodes:                       nodeRows,
-	}
-}
-
-func computeReferenceCounts(memberships []ResourceMembership, poolID, nodeID string, fallback bool) *ResourceReferenceCounts {
-	poolSet := make(map[string]struct{})
-	acctSet := make(map[string]struct{})
-	sessSet := make(map[string]struct{})
-	if fallback && poolID != "" {
-		poolSet[poolID] = struct{}{}
-	}
-	for _, m := range memberships {
-		if m.NodeID != nodeID {
-			continue
-		}
-		if strings.TrimSpace(m.PoolID) != "" {
-			poolSet[strings.TrimSpace(m.PoolID)] = struct{}{}
-		}
-		for _, a := range m.AccountRefs {
-			if strings.TrimSpace(a) != "" {
-				acctSet[strings.TrimSpace(a)] = struct{}{}
-			}
-		}
-		for _, s := range m.SessionIDs {
-			if strings.TrimSpace(s) != "" {
-				sessSet[strings.TrimSpace(s)] = struct{}{}
-			}
-		}
-	}
-	return &ResourceReferenceCounts{
-		Pools:    len(poolSet),
-		Accounts: len(acctSet),
-		Sessions: len(sessSet),
-	}
 }
 
 // BuildAccountDiagnosticView 查询并返回账号/上游/节点维度的诊断证据（不作全局阻断）。

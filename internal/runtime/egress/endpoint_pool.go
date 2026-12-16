@@ -39,7 +39,7 @@ func SelectEndpointPoolProxy(
 	accountRef string,
 	binding *agyegress.Binding,
 ) (*EndpointPoolProxy, error) {
-	return selectEndpointPoolProxy(ctx, aiHomeDir, accountRef, binding, true)
+	return selectEndpointPoolProxy(ctx, aiHomeDir, accountRef, "", binding, true, nil)
 }
 
 // SelectEndpointPoolProxyStable 用于展示：shared 策略不推进全局轮换游标。
@@ -49,73 +49,221 @@ func SelectEndpointPoolProxyStable(
 	accountRef string,
 	binding *agyegress.Binding,
 ) (*EndpointPoolProxy, error) {
-	return selectEndpointPoolProxy(ctx, aiHomeDir, accountRef, binding, false)
+	return selectEndpointPoolProxy(ctx, aiHomeDir, accountRef, "", binding, false, nil)
 }
 
 func selectEndpointPoolProxy(
 	ctx context.Context,
-	aiHomeDir string,
-	accountRef string,
+	aiHomeDir, accountRef, provider string,
 	binding *agyegress.Binding,
 	advance bool,
+	pidAlive func(int) bool,
 ) (*EndpointPoolProxy, error) {
-	if binding == nil || binding.Mode != agyegress.ModePool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	ref := strings.TrimSpace(accountRef)
+	if binding == nil || binding.Retired || binding.Mode != agyegress.ModePool || ref == "" {
 		return nil, errors.New("egress_pool_binding_required")
 	}
-	catalog, err := ReadEgressPoolCatalog(aiHomeDir)
-	if err != nil || len(catalog.Nodes) == 0 {
-		return nil, errors.New("egress_pool_no_endpoint_nodes")
+	// 探测和展示也会直接调用本选择器，不只经过 Manager / CLI。
+	if state, _ := ReadLivePoolState(aiHomeDir, pidAlive); poolLaneBlocked(state, ref) {
+		return nil, errPoolLaneBlocked
 	}
-	scope, err := endpointPoolScope(binding, catalog)
+	account, found, err := ResolveAccount(ctx, aiHomeDir, ref)
+	if err != nil || !found || strings.TrimSpace(account.Provider) == "" {
+		return nil, errors.New("egress_pool_account_unavailable")
+	}
+	assignment, err := endpointAssignment(ctx, aiHomeDir, ref, binding)
 	if err != nil {
 		return nil, err
 	}
-	candidates := make([]ProxyNode, 0, len(catalog.Nodes))
-	for _, node := range catalog.Nodes {
-		if !endpointPoolEligible(node) {
-			continue
-		}
-		if scope != nil {
-			if _, ok := scope[NodeExitIdentity(node)]; !ok {
-				continue
-			}
-		}
-		candidates = append(candidates, node)
+	candidates, err := endpointPoolCandidates(ctx, aiHomeDir, provider, account, assignment)
+	if err != nil {
+		return nil, err
 	}
-	if len(candidates) == 0 {
-		return nil, errors.New("egress_pool_no_endpoint_nodes")
-	}
-	sort.SliceStable(candidates, func(i, j int) bool {
-		return NodeExitIdentity(candidates[i]) < NodeExitIdentity(candidates[j])
+	sort.Slice(candidates, func(i, j int) bool {
+		return NodeEntityID(candidates[i]) < NodeEntityID(candidates[j])
 	})
-
-	strategy := strings.ToLower(strings.TrimSpace(binding.PoolStrategy))
-	start := 0
-	if strategy == "shared" && advance {
-		start = int(endpointPoolCursor.Add(1)-1) % len(candidates)
-	} else {
-		start = int(hashAccountRef(accountRef) % uint32(len(candidates)))
+	start := int(hashAccountRef(ref) % uint32(len(candidates)))
+	if assignment.Strategy == "shared" && advance {
+		start = int((endpointPoolCursor.Add(1) - 1) % uint64(len(candidates)))
 	}
 	var lastErr error
 	for offset := 0; offset < len(candidates); offset++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		node := candidates[(start+offset)%len(candidates)]
 		proxyURL, buildErr := endpointPoolProxyURL(aiHomeDir, node)
 		if buildErr != nil {
 			lastErr = buildErr
 			continue
 		}
+		// 读取目录和证据期间规划器可能刚刚发布了拒绝结果。
+		if state, _ := ReadLivePoolState(aiHomeDir, pidAlive); poolLaneBlocked(state, ref) {
+			return nil, errPoolLaneBlocked
+		}
 		return &EndpointPoolProxy{
 			ProxyURL: proxyURL,
 			NodeName: node.Name,
-			NodeID:   node.ID,
+			NodeID:   NodeEntityID(node),
 			Identity: NodeExitIdentity(node),
 			Protocol: NormalizeProtocol(node.Protocol),
 		}, nil
 	}
-	if lastErr != nil {
-		return nil, lastErr
+	return nil, lastErr
+}
+
+// 绑定决定范围，分配投影补充 pool/group/pin；损坏的投影不能视作没有约束。
+func endpointAssignment(ctx context.Context, home, ref string, binding *agyegress.Binding) (AccountEgressAssignment, error) {
+	a, ok := AssignmentFromLegacyBinding(ref, *binding)
+	if !ok {
+		return AccountEgressAssignment{}, errors.New("egress_pool_binding_required")
 	}
-	return nil, errors.New("egress_pool_no_endpoint_nodes")
+	a.Scope.Kind = strings.ToLower(strings.TrimSpace(a.Scope.Kind))
+	if kind := strings.ToLower(strings.TrimSpace(binding.PoolScopeKind)); (kind != "" && a.Scope.Kind != kind) || a.Scope.Kind == "" {
+		return AccountEgressAssignment{}, errors.New("egress_pool_scope_invalid")
+	}
+	var raw map[string]any
+	found, err := readJSONKV(ctx, home, entityAssignmentPrefix+ref, &raw)
+	if err != nil {
+		return AccountEgressAssignment{}, errors.New("egress_pool_assignment_read_failed")
+	}
+	if !found {
+		return a, nil
+	}
+	projection, err := NormalizeAccountEgressAssignmentFromMap(raw)
+	if err != nil || projection.AccountRef != ref {
+		return AccountEgressAssignment{}, errors.New("egress_pool_assignment_invalid")
+	}
+	return withConstraints(a, projection), nil
+}
+
+func endpointPoolCandidates(ctx context.Context, home, provider string, account AccountRecord, a AccountEgressAssignment) ([]ProxyNode, error) {
+	data, err := ReadProxyPoolData(home)
+	if err != nil {
+		return nil, errors.New("egress_pool_nodes_read_failed")
+	}
+	usable := usablePoolNodes(data)
+	if len(usable) == 0 {
+		return nil, errors.New("egress_pool_no_endpoint_nodes")
+	}
+	var policy NodePolicy
+	if _, err := readJSONKV(ctx, home, PolicyKey, &policy); err != nil {
+		return nil, errors.New("egress_pool_policy_read_failed")
+	}
+	policy = NormalizeNodePolicy(policy)
+	// 保留全部源节点做旧引用消歧：同端点的另一个节点即使已停用、冷却或协议不符，
+	// 也不能把原来有歧义的白名单变成对剩余节点的授权。展示名不能用作索引。
+	entries := make([]RuntimeNodeEntry, 0, len(data.Nodes))
+	for _, node := range data.Nodes {
+		entries = append(entries, runtimeEntryFromProxy(NodeEntityID(node), node, true))
+	}
+	ledger := LoadNodeHealthLedger(home, nil)
+	ledger.BindNamedEntries(entries)
+	snapshots, _ := ledger.Snapshot(nil)
+	groups := readAggregatorCatalogGroups(home, data, usable)
+	nodes := plannerNodes(snapshots, groups)
+	membership := planMembership(ctx, PlanInput{AIHomeDir: home, Nodes: nodes, Catalog: groups, Assignments: []AccountEgressAssignment{a}})
+	allowed := membership.allowed(a.Scope, a.PoolID, a.PoolGroupID, a.PinnedNodeID)
+	if allowed != nil && len(allowed) == 0 {
+		return nil, errors.New("egress_pool_scope_empty")
+	}
+	candidates := make([]ProxyNode, 0, len(usable))
+	inScope := make([]PlannerNode, 0, len(usable))
+	for _, node := range usable {
+		id := NodeEntityID(node)
+		if _, ok := allowed[id]; allowed != nil && !ok {
+			continue
+		}
+		i, ok := membership.nodes.byID[id]
+		if !ok || !endpointPoolEligible(node) || snapshots[i].Cooling || !endpointSupportsProviders(node, account.Provider, provider) {
+			continue
+		}
+		entry := entries[i]
+		// 无内核也要执行手动、不可达与延迟拦截。可用的更新核心探测优先于库探测。
+		decision := decideRuntimeNode(policy, entry, entry.LibraryProbe)
+		if probe := snapshots[i].Probe; probe != nil && probe.Source == "core" && (entry.LibraryProbe == nil || probe.At >= entry.LibraryProbe.At) {
+			decision = decideRuntimeNode(policy, entry, probe)
+		}
+		if decision.Status == "blocked" {
+			continue
+		}
+		candidates = append(candidates, node)
+		inScope = append(inScope, nodes[i])
+	}
+	if len(candidates) == 0 {
+		return nil, errors.New("egress_pool_no_endpoint_nodes")
+	}
+	dc, err := endpointDecisionContext(ctx, home, account)
+	if err != nil {
+		return nil, err
+	}
+	resolveDecisionNodeRefs(dc, membership.nodes)
+	verdicts := EvaluateNodesForUpstream(dc, dc.Upstream, account.Provider, a.AccountRef, inScope, currentUnixMS())
+	result := candidates[:0]
+	pending := false
+	for _, node := range candidates {
+		v, ok := verdicts[NodeEntityID(node)]
+		if v.GeoPending {
+			pending = true
+		} else if ok && v.Status != "denied" {
+			result = append(result, node)
+		}
+	}
+	if len(result) == 0 {
+		if pending {
+			return nil, errors.New("egress_pool_geo_pending")
+		}
+		return nil, errors.New("egress_region_denied_all_nodes")
+	}
+	return result, nil
+}
+
+// 账号决定上游，启动器还可能进一步收窄协议。只校验无凭据的地址，实际拨号仍
+// 使用节点自带的认证信息；受管 SSH 的本地端点始终为 HTTP。
+func endpointSupportsProviders(node ProxyNode, accountProvider, provider string) bool {
+	scheme := NormalizeProtocol(node.Protocol)
+	if node.managedVerified {
+		scheme = "http"
+	}
+	address := scheme + "://" + net.JoinHostPort(NormalizeServer(node.Server), strconv.Itoa(node.Port))
+	return agyegress.ProxyURLIssueForProvider(address, accountProvider) == "" &&
+		(provider == "" || agyegress.ProxyURLIssueForProvider(address, provider) == "")
+}
+
+// 端点池没有后续内核规划来纠正读取失败，不能把策略/证据读取错误降级为空规则。
+func endpointDecisionContext(ctx context.Context, home string, account AccountRecord) (*UpstreamDecisionContext, error) {
+	overrides, err := readServerUpstreamOverrides(ctx, home)
+	if err != nil {
+		return nil, errors.New("egress_pool_server_config_read_failed")
+	}
+	upstream := ResolveAccountUpstream(overrides, account)
+	if upstream == nil {
+		return nil, errors.New("egress_pool_upstream_unknown")
+	}
+	read := func(key string, dst any) bool {
+		if err != nil {
+			return false
+		}
+		var found bool
+		found, err = readJSONKV(ctx, home, key, dst)
+		return found && err == nil
+	}
+	dc := upstreamDecision(upstream, ReadServerConfigEgress(ctx, home), read)
+	if err != nil {
+		return nil, errors.New("egress_pool_upstream_policy_read_failed")
+	}
+	kv, err := readKVPrefix(ctx, home, scopedEvidencePrefix)
+	if err != nil {
+		return nil, errors.New("egress_pool_evidence_read_failed")
+	}
+	dc.ScopedEvidence = filterScopedEvidence(kv, ScopedEvidenceQuery{UpstreamID: upstream.ID, Provider: upstream.Provider})
+	return dc, nil
 }
 
 // EndpointPoolNodeCount 返回可直连的池节点数（忽略账号范围）。
@@ -154,45 +302,6 @@ func endpointPoolEligible(node ProxyNode) bool {
 	}
 }
 
-func endpointPoolScope(binding *agyegress.Binding, catalog CatalogResult) (map[string]struct{}, error) {
-	scope := binding.PoolScope
-	if scope == nil || strings.EqualFold(strings.TrimSpace(scope.Kind), "all") {
-		return nil, nil
-	}
-	allowed := map[string]struct{}{}
-	switch strings.ToLower(strings.TrimSpace(scope.Kind)) {
-	case "nodes":
-		for _, identity := range scope.Nodes {
-			identity = strings.TrimSpace(identity)
-			if identity != "" {
-				allowed[identity] = struct{}{}
-			}
-		}
-	case "groups":
-		wanted := map[string]struct{}{}
-		for _, groupID := range scope.Groups {
-			groupID = strings.TrimSpace(groupID)
-			if groupID != "" {
-				wanted[groupID] = struct{}{}
-			}
-		}
-		for _, group := range catalog.Groups {
-			if _, ok := wanted[group.ID]; !ok {
-				continue
-			}
-			for _, identity := range group.Identities {
-				allowed[identity] = struct{}{}
-			}
-		}
-	default:
-		return nil, errors.New("egress_pool_scope_invalid")
-	}
-	if len(allowed) == 0 {
-		return nil, errors.New("egress_pool_no_endpoint_nodes")
-	}
-	return allowed, nil
-}
-
 func endpointPoolProxyURL(aiHomeDir string, node ProxyNode) (string, error) {
 	if node.Raw["managedBy"] == "sshproxy" {
 		proxyURL, err := ManagedSSHProxyURL(aiHomeDir, node.ID)
@@ -205,7 +314,7 @@ func endpointPoolProxyURL(aiHomeDir string, node ProxyNode) (string, error) {
 	if scheme != "http" && scheme != "https" && scheme != "socks5" && scheme != "socks5h" {
 		return "", errors.New("egress_pool_endpoint_protocol_unsupported")
 	}
-	server := strings.TrimSpace(node.Server)
+	server := NormalizeServer(node.Server)
 	if server == "" || node.Port <= 0 {
 		return "", errors.New("egress_pool_endpoint_invalid")
 	}

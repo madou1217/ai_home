@@ -1,10 +1,10 @@
 // Package webuiaccountegressapi 提供账号级出口绑定的读写、运行态应用与失败回滚入口。
 //
 // 契约来源是 GET|POST /v0/webui/accounts/:provider/:accountRef/egress：
-//   1. 路径/provider/账号校验、mode 与代理地址校验、绑定落盘与分配投影；
-//   2. 当注入 Runtime / Pool / Assignments 时，在 Go 内完成出口池启动/车道重排、
-//      数据面 204 连通性探测与运行态桌面重启；应用失败时自动回滚到写入前的绑定（已退役记录除外）；
-//   3. 合并 runtime 与 assignment 视图后返回给前端。
+//  1. 路径/provider/账号校验、mode 与代理地址校验、绑定落盘与分配投影；
+//  2. 当注入 Runtime / Pool / Assignments 时，在 Go 内完成出口池启动/车道重排、
+//     数据面 204 连通性探测与运行态桌面重启；应用失败时自动回滚到写入前的绑定（已退役记录除外）；
+//  3. 合并 runtime 与 assignment 视图后返回给前端。
 //
 // 错误码与既有契约逐字一致；500 响应不带 message，避免外抛底层细节。
 package webuiaccountegressapi
@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/adapters/agy/egress"
@@ -329,35 +330,56 @@ func (handler *Handler) write(response http.ResponseWriter, request *http.Reques
 			return
 		}
 	}
-	if mode == egress.ModeSSH && proxyURL != "" && !strings.HasPrefix(proxyURL, "ssh:") {
+	if mode == egress.ModeSSH && (!strings.HasPrefix(proxyURL, "ssh:") || strings.TrimSpace(strings.TrimPrefix(proxyURL, "ssh:")) == "") {
 		writeError(response, http.StatusBadRequest, "invalid_ssh_proxy", "")
 		return
 	}
-	shouldClear := mode == "" || (mode == egress.ModeURL && proxyURL == "") || (mode == egress.ModeSSH && proxyURL == "")
+	shouldClear := mode == "" || (mode == egress.ModeURL && proxyURL == "")
 
+	ctx := request.Context()
+	manager, coordinated := handler.runtime.(transitionController)
+	if coordinated {
+		defer manager.BeginAccountTransition(accountRef)()
+	}
 	previous, hadPrevious, err := handler.store.Read(request.Context(), accountRef)
 	if err != nil {
 		writeError(response, http.StatusInternalServerError, "egress_binding_read_failed", "")
 		return
 	}
 
-	var current egress.Binding
-	hasCurrent := false
-	if shouldClear {
-		if err := handler.store.Clear(request.Context(), accountRef); err != nil {
-			writeError(response, http.StatusInternalServerError, "egress_binding_write_failed", "")
-			return
-		}
-	} else {
-		written, err := handler.store.Replace(
-			request.Context(), accountRef, mode, proxyURL, object["scope"], textValue(object["strategy"]),
-		)
+	var assignmentBefore *runtimeegress.AccountEgressAssignment
+	if handler.assignments != nil && (!hadPrevious || previous.Mode == egress.ModePool) {
+		assignmentBefore, err = handler.assignments.GetAssignment(ctx, accountRef)
 		if err != nil {
-			writeError(response, http.StatusInternalServerError, "egress_binding_write_failed", "")
+			writeError(response, http.StatusInternalServerError, "egress_assignment_read_failed", "")
 			return
 		}
-		current = written
-		hasCurrent = true
+	}
+	var current egress.Binding
+	hasCurrent := !shouldClear
+	switch {
+	case shouldClear:
+		err = handler.store.Clear(ctx, accountRef)
+	case mode == egress.ModePool:
+		a, issue := handler.preparePool(accountRef, object, assignmentBefore)
+		if issue != nil {
+			writeError(response, http.StatusBadRequest, issue.Error(), "")
+			return
+		}
+		current, err = handler.writePool(ctx, a)
+	default:
+		current, err = handler.store.Replace(ctx, accountRef, mode, proxyURL, nil, "")
+	}
+	if err != nil {
+		if errors.Is(err, egress.ErrInvalidWriteBinding) {
+			writeError(response, http.StatusBadRequest, "invalid_account_egress_binding", "")
+		} else {
+			writeError(response, http.StatusInternalServerError, "egress_binding_write_failed", "")
+		}
+		return
+	}
+	if coordinated {
+		defer manager.EmitChanged("account-binding")
 	}
 
 	if !handler.hasPresentationPorts() {
@@ -371,7 +393,6 @@ func (handler *Handler) write(response http.ResponseWriter, request *http.Reques
 		return
 	}
 
-	ctx := request.Context()
 	handler.syncPoolForTransition(ctx, hasCurrent && current.Mode == egress.ModePool, hadPrevious && previous.Mode == egress.ModePool)
 
 	var applyResult *runtimeegress.ApplyEgressResult
@@ -384,7 +405,9 @@ func (handler *Handler) write(response http.ResponseWriter, request *http.Reques
 		})
 		// 新绑定探测或重启应用失败时，回滚到写入前原绑定；已下线模式的历史记录不再写回。
 		if !res.OK && !(hadPrevious && previous.Retired) {
-			restored, restoredFound, rbErr := handler.rollbackStore(ctx, accountRef, previous, hadPrevious)
+			recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			restored, restoredFound, rbErr := handler.rollbackStore(recovery, accountRef, previous, hadPrevious, assignmentBefore)
 			if rbErr != nil {
 				rb := false
 				res.RolledBack = &rb
@@ -393,11 +416,11 @@ func (handler *Handler) write(response http.ResponseWriter, request *http.Reques
 				current = restored
 				hasCurrent = restoredFound
 				handler.syncPoolForTransition(
-					ctx,
+					recovery,
 					hasCurrent && current.Mode == egress.ModePool,
 					true,
 				)
-				rbApply := handler.runtime.ApplyStoredAccountEgress(ctx, runtimeegress.ApplyAccountEgressOptions{
+				rbApply := handler.runtime.ApplyStoredAccountEgress(recovery, runtimeegress.ApplyAccountEgressOptions{
 					Provider:        provider,
 					AccountRef:      accountRef,
 					HasExplicit:     true,
@@ -453,7 +476,12 @@ func (handler *Handler) rollbackStore(
 	accountRef string,
 	previous egress.Binding,
 	hadPrevious bool,
+	assignment *runtimeegress.AccountEgressAssignment,
 ) (egress.Binding, bool, error) {
+	if assignment != nil {
+		restored, err := handler.writePool(ctx, *assignment)
+		return restored, err == nil, err
+	}
 	if !hadPrevious {
 		return egress.Binding{}, false, handler.store.Clear(ctx, accountRef)
 	}
@@ -499,7 +527,7 @@ func textValue(value any) string {
 	return text
 }
 
-// scalarText 复刻 Node 的 String(value || '').trim()：假值（nil / false / 0 / 空串）
+// scalarText 复刻 Node 的 String(value || ”).trim()：假值（nil / false / 0 / 空串）
 // 一律空串，真标量转文本，对象与数组判为非标量（ok=false）。
 func scalarText(value any) (string, bool) {
 	switch typed := value.(type) {

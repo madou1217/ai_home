@@ -406,6 +406,10 @@ func ListEgressPoolBoundAccounts(ctx context.Context, aiHomeDir string) ([]Bound
 	if err != nil {
 		return nil, err
 	}
+	return boundAccountSummaries(bindings), nil
+}
+
+func boundAccountSummaries(bindings []AccountBindingRecord) []BoundAccountSummary {
 	out := make([]BoundAccountSummary, 0)
 	for _, item := range bindings {
 		if item.Binding.Retired || item.Binding.Mode != agyegress.ModePool {
@@ -417,5 +421,5 @@ func ListEgressPoolBoundAccounts(ctx context.Context, aiHomeDir string) ([]Bound
 			UpdatedAt:  item.Binding.UpdatedAtMS,
 		})
 	}
-	return out, nil
+	return out
 }

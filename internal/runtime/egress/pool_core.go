@@ -79,24 +79,17 @@ func (core *PoolCore) buildPluginConfig(ctx context.Context, input PoolConfigInp
 	}
 	nodeNames := make([]string, 0, len(spec.NodeTags))
 	nodeEntries := make([]RuntimeNodeEntry, 0, len(spec.NodeTags))
+	sources := indexSourceNodes(nodes)
 	for _, tag := range spec.NodeTags {
 		nodeNames = append(nodeNames, tag.Tag)
-		identity := strings.TrimSpace(tag.Identity)
-		if identity == "" {
-			identity = BuildExitIdentity(tag.Protocol, tag.Server, tag.Port)
+		id := sources.resolve(tag.NodeID)
+		if tag.NodeID == "" {
+			id = sources.resolve(BuildExitIdentity(tag.Protocol, tag.Server, tag.Port))
 		}
-		nodeID := strings.TrimSpace(tag.NodeID)
-		if nodeID == "" {
-			nodeID = BuildNodeEntityID(tag.Protocol, tag.Server, tag.Port)
+		if id == "" {
+			return nil, errors.New("egress_pool_invalid_node_reference")
 		}
-		label := strings.TrimSpace(tag.Label)
-		if label == "" {
-			label = tag.Tag
-		}
-		nodeEntries = append(nodeEntries, RuntimeNodeEntry{
-			Name: tag.Tag, NodeID: nodeID, Identity: identity, Label: label,
-			Protocol: tag.Protocol, Server: tag.Server, Port: tag.Port, Enabled: true,
-		})
+		nodeEntries = append(nodeEntries, runtimeEntryFromProxy(tag.Tag, nodes[sources.byID[id]], true))
 	}
 	return &CompiledPoolConfig{
 		JSONBytes:     spec.Config,

@@ -4,95 +4,115 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"sort"
-	"strings"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"time"
 )
 
-// PoolFingerprint 描述“用户当前希望池里有哪些节点”，用于发现 proxy-pool.json
-// 的订阅/节点变化并触发池配置重建。
-//
-// 只纳入订阅可见性、节点退出身份、显示名与凭据指纹，不含延迟、最近探测时间等
-// 高频字段，避免健康探测本身导致池反复重载。凭据只以哈希形式参与比较。
-func PoolFingerprint(aiHomeDir string) string {
-	data, err := ReadProxyPoolData(aiHomeDir)
+// PoolFingerprint covers the ordered inputs to the engine. A tag depends on
+// its input position. Labels, geographic metadata and probe results are live
+// projections, not reasons to tear down established connections.
+func PoolFingerprint(home string) string {
+	data, err := ReadProxyPoolData(home)
 	if err != nil {
 		return ""
 	}
-	subscriptions := make([]string, 0, len(data.Subscriptions))
-	for _, sub := range data.Subscriptions {
-		state := "on"
-		if data.DisabledSubs[sub.ID] {
-			state = "off"
-		}
-		subscriptions = append(subscriptions, sub.ID+"="+state)
-	}
-	sort.Strings(subscriptions)
-
-	nodes := make([]string, 0, len(data.Nodes))
-	for _, node := range data.Nodes {
-		if node.Port <= 0 || !IsUsableNode(node) || IsInformationalNode(node.Name) {
-			continue
-		}
-		if data.DisabledSubs[node.SubscriptionID] {
-			continue
-		}
-		credential := sha256.Sum256([]byte(node.CredentialTag()))
-		nodes = append(nodes, NodeExitIdentity(node)+"|"+strings.TrimSpace(node.Name)+"|"+
-			hex.EncodeToString(credential[:8]))
-	}
-	sort.Strings(nodes)
-
-	sum := sha256.Sum256([]byte(strings.Join(subscriptions, "\n") + "\n--\n" + strings.Join(nodes, "\n")))
-	return hex.EncodeToString(sum[:])
+	return engineFingerprint(usablePoolNodes(data))
 }
 
-// reloadPoolIfChanged 在池配置需要重建时重启内核；失败会保留旧指纹以便下个 tick 重试。
-func (m *Manager) reloadPoolIfChanged(ctx context.Context) bool {
-	if m == nil || m.supervisor == nil {
-		return false
+func engineFingerprint(nodes []ProxyNode) string {
+	h := sha256.New()
+	encoder := json.NewEncoder(h)
+	for _, n := range nodes {
+		options := make(map[string]any, len(n.Raw))
+		for key, value := range n.Raw {
+			switch key {
+			case "name", "latencyAt", "latencyMs", "lastChecked", "countryCode", "countryFlag", "countryName", "updatedAt", "createdAt", "lastSyncedAt", "legacyNodeIds", "subscriptionId", "ownerPid", "lifecycle", "available":
+				continue
+			}
+			options[key] = value
+		}
+		options["id"] = NodeEntityID(n)
+		if encoder.Encode(options) != nil {
+			return ""
+		}
 	}
-	fingerprint := PoolFingerprint(m.aiHomeDir)
-	if fingerprint == "" {
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// Cross-process writes use atomic renames. Poll only metadata on the fast
+// path; the normal maintenance tick also checks content for missed changes.
+type sourceStamp struct {
+	mtime int64
+	size  int64
+}
+
+func poolSources(home string) [3]sourceStamp {
+	var stamps [3]sourceStamp
+	for i, path := range []string{"proxy-pool.json", "subscription-aggregator.json", "run/ssh-proxy-endpoints.json"} {
+		if info, err := os.Stat(filepath.Join(home, path)); err == nil {
+			stamps[i] = sourceStamp{info.ModTime().UnixNano(), info.Size()}
+		}
+	}
+	return stamps
+}
+
+func (m *Manager) watchPoolSources(ctx context.Context, stamps [3]sourceStamp) {
+	defer m.daemonWG.Done()
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			next := poolSources(m.aiHomeDir)
+			if next == stamps || m.supervisor.IsStarting() {
+				continue
+			}
+			stamps = next
+			if !m.reloadPoolIfChanged(ctx) && m.supervisor.Ready() {
+				// A rename or profile edit may change the allowed set without changing the engine.
+				if err := m.ReconcileLanes(ctx); err != nil && m.logger != nil {
+					m.logger("egress pool replan failed: " + err.Error())
+				}
+			}
+			m.EmitChanged("pool-sources")
+		}
+	}
+}
+
+func (m *Manager) reloadPoolIfChanged(ctx context.Context) bool {
+	if m == nil || m.supervisor == nil || ctx.Err() != nil {
 		return false
 	}
 	m.poolMu.Lock()
-	previous := m.poolFingerprint
-	if previous == "" {
+	defer m.poolMu.Unlock()
+	if m.supervisor.IsStarting() {
+		return false
+	}
+	fingerprint := PoolFingerprint(m.aiHomeDir)
+	if fingerprint == "" || fingerprint == m.poolFingerprint {
+		return false
+	}
+	if !m.supervisor.Ready() && !HasAnyEgressPoolBinding(ctx, m.aiHomeDir) {
 		m.poolFingerprint = fingerprint
-		m.poolMu.Unlock()
 		return false
 	}
-	if previous == fingerprint {
-		m.poolMu.Unlock()
-		return false
-	}
-	m.poolFingerprint = fingerprint
-	m.poolMu.Unlock()
-
-	if !m.IsPoolReady() {
-		// 有账号显式绑定出口池时，节点变化应拉起内核；无池绑定时只更新指纹，不拉起空闲内核。
-		if HasAnyEgressPoolBinding(ctx, m.aiHomeDir) {
-			if m.logger != nil {
-				m.logger("egress pool nodes changed; starting pool")
-			}
-			_ = m.StartPool(ctx)
+	if m.supervisor.Ready() {
+		if state, err := ReadPoolStateFile(m.aiHomeDir); err == nil && state.EngineFingerprint == fingerprint {
+			m.poolFingerprint = fingerprint
+			return false
 		}
-		return false
+		m.StopPool()
 	}
-	if m.logger != nil {
-		m.logger("egress pool nodes changed; reloading")
-	}
-	m.StopPool()
-	result := m.StartPool(ctx)
-	if !result.OK {
-		m.poolMu.Lock()
-		m.poolFingerprint = previous
-		m.poolMu.Unlock()
+	if result := m.StartPool(ctx); !result.OK {
 		if m.logger != nil {
 			m.logger("egress pool reload failed: " + result.Error)
 		}
 		return false
 	}
-	_ = m.ReconcileLanes(ctx)
+	m.poolFingerprint = fingerprint
 	return true
 }

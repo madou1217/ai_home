@@ -121,7 +121,11 @@ func Compile(_ context.Context, request egressengine.CompileRequest) (egressengi
 	for _, tag := range nodeTags {
 		names = append(names, tag.Tag)
 	}
-	groups := []map[string]any{{"name": globalGroup, "type": "select", "proxies": names}}
+	poolChoices := names
+	if request.Lease == nil {
+		poolChoices = append([]string{"REJECT"}, names...)
+	}
+	groups := []map[string]any{{"name": globalGroup, "type": "select", "proxies": poolChoices}}
 	listeners := make([]map[string]any, 0, len(request.LanePorts)+1)
 	if request.ProbePort > 0 {
 		groups = append(groups, map[string]any{"name": "AIH-PROBE", "type": "select", "proxies": names})
@@ -134,7 +138,7 @@ func Compile(_ context.Context, request egressengine.CompileRequest) (egressengi
 			continue
 		}
 		group := fmt.Sprintf("LANE-%d", index)
-		groups = append(groups, map[string]any{"name": group, "type": "select", "proxies": names})
+		groups = append(groups, map[string]any{"name": group, "type": "select", "proxies": poolChoices})
 		listeners = append(listeners, map[string]any{
 			"name": fmt.Sprintf("aih-lane-%d", index), "type": "mixed", "port": port, "listen": "127.0.0.1", "proxy": group,
 		})
@@ -160,6 +164,7 @@ func Compile(_ context.Context, request egressengine.CompileRequest) (egressengi
 	}
 	config := map[string]any{
 		"mixed-port":          request.MixedPort,
+		"profile":             map[string]any{"store-selected": false},
 		"external-controller": fmt.Sprintf("127.0.0.1:%d", request.ControllerPort),
 		"secret":              request.Secret,
 		"allow-lan":           false,

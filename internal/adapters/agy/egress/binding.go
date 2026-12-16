@@ -204,8 +204,18 @@ type poolSelection struct {
 // 返回值 ok=false 等价于 normalizePoolScope 抛错（记录非法）。
 func parsePoolSelection(object map[string]any) (poolSelection, bool) {
 	source := object
-	if scope, isObject := object["scope"].(map[string]any); isObject {
+	switch scope := object["scope"].(type) {
+	case map[string]any:
 		source = scope
+	case PoolScope:
+		source = map[string]any{"kind": scope.Kind, "groups": scope.Groups, "nodes": scope.Nodes}
+	case *PoolScope:
+		if scope != nil {
+			source = map[string]any{"kind": scope.Kind, "groups": scope.Groups, "nodes": scope.Nodes}
+		}
+	case nil:
+	default:
+		return poolSelection{}, false
 	}
 	groups, ok := scopeList(firstPresent(source, "groups", "groupIds"))
 	if !ok {
@@ -221,7 +231,10 @@ func parsePoolSelection(object map[string]any) (poolSelection, bool) {
 		}
 	}
 	kind := strings.ToLower(textValue(source["kind"]))
-	if _, known := map[string]struct{}{"all": {}, "groups": {}, "nodes": {}}[kind]; !known {
+	if kind != "" && kind != "all" && kind != "groups" && kind != "nodes" {
+		return poolSelection{}, false
+	}
+	if kind == "" {
 		switch {
 		case len(groups) > 0:
 			kind = "groups"
@@ -231,9 +244,9 @@ func parsePoolSelection(object map[string]any) (poolSelection, bool) {
 			kind = "all"
 		}
 	}
-	// 显式空白名单选不出任何节点：与 Node 一样按全部节点处理。
+	// 显式空白名单不是全部节点。禁止把损坏或遗漏的范围放宽到所有出口。
 	if (kind == "groups" && len(groups) == 0) || (kind == "nodes" && len(nodes) == 0) {
-		kind = "all"
+		return poolSelection{}, false
 	}
 	strategy := strings.ToLower(textValue(object["strategy"]))
 	if _, known := poolBindingStrategies[strategy]; !known {
@@ -260,11 +273,16 @@ func firstPresent(source map[string]any, primary string, fallback string) any {
 }
 
 // scopeList 对应 Node list()：只处理数组；对象项取 nodeId/groupId/poolGroupId/id/
-// identity 中第一个非空值，所有字段都不存在则整条记录非法；结果去重并截断 500。
+// identity 中第一个非空值，所有字段都不存在则整条记录非法；结果去重，拒绝超过上限的范围。
 func scopeList(value any) ([]string, bool) {
 	values, isArray := value.([]any)
-	if !isArray {
-		return nil, true
+	if list, ok := value.([]string); ok {
+		values = make([]any, len(list))
+		for i, v := range list {
+			values[i] = v
+		}
+	} else if !isArray {
+		return nil, value == nil
 	}
 	seen := make(map[string]struct{}, len(values))
 	result := make([]string, 0, len(values))
@@ -304,7 +322,7 @@ func scopeList(value any) ([]string, bool) {
 		result = append(result, key)
 	}
 	if len(result) > maxPoolScopeItems {
-		result = result[:maxPoolScopeItems]
+		return nil, false
 	}
 	return result, true
 }

@@ -44,14 +44,16 @@ type UpstreamVerdictView struct {
 
 // UpstreamNodeRowView 是上游视图里的单行节点。
 type UpstreamNodeRowView struct {
-	Name     string                 `json:"name"`
-	Identity string                 `json:"identity"`
-	Label    string                 `json:"label"`
-	Geo      *GeoLocation           `json:"geo"`
-	GeoText  string                 `json:"geoText"`
-	Groups   []string               `json:"groups"`
-	Verdict  UpstreamVerdictView    `json:"verdict"`
-	Evidence *UpstreamEvidenceEntry `json:"evidence"`
+	LegacyIdentityUnique bool                   `json:"legacyIdentityUnique"`
+	NodeID               string                 `json:"nodeId"`
+	Name                 string                 `json:"name"`
+	Identity             string                 `json:"identity"`
+	Label                string                 `json:"label"`
+	Geo                  *GeoLocation           `json:"geo"`
+	GeoText              string                 `json:"geoText"`
+	Groups               []string               `json:"groups"`
+	Verdict              UpstreamVerdictView    `json:"verdict"`
+	Evidence             *UpstreamEvidenceEntry `json:"evidence"`
 }
 
 // UpstreamAccountEgressSummary 是账号绑定的简明摘要。
@@ -277,9 +279,11 @@ func (m *Manager) BuildUpstreamsView(ctx context.Context, accountRefFilter strin
 	if err != nil {
 		return nil, err
 	}
+	nodeRefs := snap.refs
 	viewItems := make([]UpstreamViewItem, 0, len(upstreams))
 	for _, upstream := range upstreams {
 		dc := decisions[upstream.ID]
+		resolveDecisionNodeRefs(dc, nodeRefs)
 		ttlMS := dc.TTLMS
 		if ttlMS <= 0 {
 			ttlMS = DefaultEvidenceTTLMS
@@ -301,8 +305,16 @@ func (m *Manager) BuildUpstreamsView(ctx context.Context, accountRefFilter strin
 				v.Detail = "位置未命中拒绝规则（未实测）"
 			}
 			var evCopy *UpstreamEvidenceEntry
-			if rawEv, hasEv := dc.Evidence[NodeExitKey(node.Identity)]; hasEv {
+			key := NodeExitKey(node.NodeID)
+			rawEv, hasEv := dc.Evidence[key]
+			unique := nodeRefs.resolve(node.Identity) == node.NodeID
+			if !hasEv && unique {
+				key = NodeExitKey(node.Identity)
+				rawEv, hasEv = dc.Evidence[key]
+			}
+			if hasEv && (rawEv.Endpoint == "" || rawEv.Endpoint == node.Identity) && (rawEv.NodeID == "" || rawEv.NodeID == node.NodeID) && rawEv.AccountRef == "" {
 				c := rawEv
+				c.ExitKey = key
 				c.Expired = rawEv.At+ttlMS <= nowMS
 				evCopy = &c
 			}
@@ -329,12 +341,14 @@ func (m *Manager) BuildUpstreamsView(ctx context.Context, accountRefFilter strin
 			}
 			sort.Strings(groupsList)
 			nodeRows = append(nodeRows, UpstreamNodeRowView{
-				Name:     node.Name,
-				Identity: node.Identity,
-				Label:    node.Label,
-				Geo:      node.Geo,
-				GeoText:  DescribeGeo(node.Geo),
-				Groups:   groupsList,
+				LegacyIdentityUnique: unique,
+				NodeID:               node.NodeID,
+				Name:                 node.Name,
+				Identity:             node.Identity,
+				Label:                node.Label,
+				Geo:                  node.Geo,
+				GeoText:              DescribeGeo(node.Geo),
+				Groups:               groupsList,
 				Verdict: UpstreamVerdictView{
 					Status: displayStatus,
 					Source: v.Source,
@@ -455,16 +469,21 @@ func (m *Manager) BuildUpstreamsView(ctx context.Context, accountRefFilter strin
 		}
 
 		evidenceList := make([]UpstreamEvidenceEntry, 0, len(dc.Evidence))
+		labels := make(map[string]string, len(nodeRows)*2)
+		for _, row := range nodeRows {
+			labels[NodeExitKey(row.NodeID)] = row.Label
+			if nodeRefs.resolve(row.Identity) == row.NodeID {
+				labels[NodeExitKey(row.Identity)] = row.Label
+			}
+		}
 		for exitKey, entry := range dc.Evidence {
+			if entry.AccountRef != "" {
+				continue
+			}
 			item := entry
 			item.ExitKey = exitKey
 			item.Expired = entry.At+ttlMS <= nowMS
-			for _, row := range nodeRows {
-				if NodeExitKey(row.Identity) == exitKey {
-					item.Node = row.Label
-					break
-				}
-			}
+			item.Node = labels[exitKey]
 			evidenceList = append(evidenceList, item)
 		}
 		sort.Slice(evidenceList, func(i, j int) bool {
@@ -620,7 +639,15 @@ func (m *Manager) ResetUpstreamEvidence(ctx context.Context, upstreamID string, 
 	if !ok {
 		return 0, http.StatusNotFound, "upstream_not_found"
 	}
-	removed := ResetUpstreamEvidence(ctx, m.aiHomeDir, upstream.ID, exitKeys, m.nowMS())
+	for _, key := range exitKeys {
+		if strings.TrimSpace(key) == "" {
+			return 0, http.StatusBadRequest, "invalid_evidence_key"
+		}
+	}
+	removed, err := resetEvidence(ctx, m.aiHomeDir, upstream.ID, exitKeys, m.nowMS())
+	if err != nil {
+		return 0, http.StatusConflict, "egress_evidence_write_failed"
+	}
 	_ = m.ReconcileLanes(ctx)
 	m.EmitChanged("evidence-reset")
 	return removed, http.StatusOK, ""
@@ -637,19 +664,21 @@ func (m *Manager) StartUpstreamProbe(ctx context.Context, upstreamID string, req
 		return UpstreamProbeHTTPResult{OK: false, Error: "egress_pool_not_ready"}, http.StatusConflict
 	}
 
-	knownSet := make(map[string]bool, len(snap.snapshots))
+	knownSet := make(map[string]string, len(snap.snapshots)*2)
 	allNames := make([]string, 0, len(snap.snapshots))
 	for _, s := range snap.snapshots {
-		knownSet[s.Name] = true
-		allNames = append(allNames, s.Name)
+		knownSet[s.Name] = s.NodeID
+		knownSet[s.NodeID] = s.NodeID
+		allNames = append(allNames, s.NodeID)
 	}
 
 	var names []string
 	if len(requestedNodes) > 0 {
+		seen := make(map[string]bool)
 		for _, raw := range requestedNodes {
-			name := strings.TrimSpace(raw)
-			if name != "" && knownSet[name] {
-				names = append(names, name)
+			if id := knownSet[strings.TrimSpace(raw)]; id != "" && !seen[id] {
+				seen[id] = true
+				names = append(names, id)
 				if len(names) >= MaxUpstreamProbeNodes {
 					break
 				}
@@ -745,6 +774,7 @@ func (m *Manager) BuildAccountEgressRuntimeView(ctx context.Context, account Acc
 	nodeID := ""
 	runtimeName := ""
 	proxyURL := ""
+	exitIP := ""
 	if snap != nil {
 		for _, lv := range snap.lanes {
 			for _, ref := range lv.Accounts {
@@ -764,6 +794,9 @@ func (m *Manager) BuildAccountEgressRuntimeView(ctx context.Context, account Acc
 			for _, s := range snap.snapshots {
 				if s.Name == runtimeName && runtimeName != "" {
 					nodeID = s.NodeID
+					if s.Geo != nil && s.Geo.At > 0 && s.Geo.At+m.nodeGeoTTLMS > snap.plannedAt {
+						exitIP = s.Geo.IP
+					}
 					nodeInfo = map[string]any{
 						"nodeId":      s.NodeID,
 						"identity":    s.Identity,
@@ -813,18 +846,23 @@ func (m *Manager) BuildAccountEgressRuntimeView(ctx context.Context, account Acc
 	if evidence == nil {
 		evidence = []UpstreamEvidenceEntry{}
 	}
-	var verdictPayload any = nil
-	if len(evidence) > 0 {
-		latest := evidence[len(evidence)-1]
-		status := "unknown"
-		if latest.Status == "blocked" {
-			status = "denied"
-		} else if latest.Status == "ok" {
-			status = "allowed"
-		}
-		verdictPayload = map[string]any{
-			"status":   status,
-			"evidence": latest,
+	// Never present an account's last historical verdict as the verdict for
+	// a new node, upstream, credential generation or route. Use the planner.
+	var verdictPayload *ExitVerdict
+	if snap != nil && nodeID != "" {
+		if pos, ok := snap.refs.byID[nodeID]; ok && pos < len(snap.plannerNode) {
+			upstream := ResolveAccountUpstream(snap.overrides, account)
+			if dc := ReadUpstreamDecisionContext(ctx, m.aiHomeDir, upstream); dc != nil {
+				dc.ScopedEvidence = m.evidence.ListEvidence(ctx, ScopedEvidenceQuery{UpstreamID: upstream.ID})
+				resolveDecisionNodeRefs(dc, snap.refs)
+				verdicts := EvaluateNodesForUpstream(dc, upstream, account.Provider, account.AccountRef, snap.plannerNode[pos:pos+1], snap.plannedAt)
+				if verdict, found := verdicts[runtimeName]; found {
+					if verdict.GeoPending {
+						verdict.Status = "pending"
+					}
+					verdictPayload = &verdict
+				}
+			}
 		}
 	}
 
@@ -836,7 +874,7 @@ func (m *Manager) BuildAccountEgressRuntimeView(ctx context.Context, account Acc
 		"nodeId":      nodeID,
 		"runtimeName": runtimeName,
 		"proxyUrl":    proxyURL,
-		"exitIp":      "",
+		"exitIp":      exitIP,
 		"evidence":    evidence,
 		"verdict":     verdictPayload,
 	}
@@ -853,7 +891,11 @@ func (m *Manager) GetAccountEgressRuntime(ctx context.Context, account AccountRe
 // PutAccountEgressAssignment 校验并写入账号出口池分配方案，同步触发车道重排。
 func (m *Manager) PutAccountEgressAssignment(ctx context.Context, account AccountRecord, rawBody map[string]any) (map[string]any, int, string) {
 	candidate := make(map[string]any)
-	if sub, ok := rawBody["assignment"].(map[string]any); ok {
+	if v, present := rawBody["assignment"]; present {
+		sub, ok := v.(map[string]any)
+		if !ok || sub == nil {
+			return nil, http.StatusBadRequest, "invalid_assignment"
+		}
 		for k, v := range sub {
 			candidate[k] = v
 		}
@@ -871,32 +913,41 @@ func (m *Manager) PutAccountEgressAssignment(ctx context.Context, account Accoun
 		return nil, http.StatusBadRequest, "invalid_assignment"
 	}
 
+	defer m.BeginAccountTransition(account.AccountRef)()
+	defer m.withAccountMutLock(account.AccountRef)()
+	if err := m.ResolvePoolReferences(&assignment); err != nil {
+		return nil, http.StatusBadRequest, err.Error()
+	}
 	store := agyegress.NewStore(m.aiHomeDir)
-	if _, err := store.Replace(ctx, account.AccountRef, agyegress.ModePool, "", assignment.Scope, assignment.Strategy); err != nil {
-		return nil, http.StatusConflict, err.Error()
+	written, err := store.ReplacePool(ctx, account.AccountRef, assignment.Scope, assignment.Strategy, assignment.Constraints())
+	if err != nil {
+		return nil, http.StatusConflict, "egress_binding_write_failed"
 	}
-	_ = m.entities.PutAssignment(ctx, assignment)
+	assignment.UpdatedAt = written.UpdatedAtMS
+	reason := ""
 	if !m.IsPoolReady() && m.supervisor != nil && m.supervisor.enabled {
-		_ = m.StartPool(ctx)
+		if result := m.StartPool(ctx); !result.OK {
+			reason = result.Error
+		}
+	} else if err := m.ReconcileLanes(ctx); err != nil {
+		reason = err.Error()
 	}
-	_ = m.ReconcileLanes(ctx)
 	m.EmitChanged("assignment")
-
-	current, _ := m.assignments.GetAssignment(ctx, account.AccountRef)
-	if current == nil {
-		c := assignment
-		current = &c
+	runtime := m.BuildAccountEgressRuntimeView(ctx, account)
+	if reason == "" && stringField(runtime["proxyUrl"]) == "" {
+		if lane, ok := runtime["lane"].(map[string]any); ok {
+			reason = stringField(lane["blocked"])
+		}
+		if reason == "" {
+			reason = "egress_pool_lane_not_ready"
+		}
 	}
-	return map[string]any{
-		"ok":         true,
-		"assignment": current,
-		"runtime":    m.BuildAccountEgressRuntimeView(ctx, account),
-		"apply": map[string]any{
-			"ok":      true,
-			"applied": true,
-			"status":  "applied",
-		},
-	}, http.StatusOK, ""
+	apply := map[string]any{"ok": reason == "", "applied": reason == "", "status": "applied"}
+	if reason != "" {
+		apply["status"] = "saved_not_applied"
+		apply["error"] = reason
+	}
+	return map[string]any{"ok": true, "assignment": assignment, "runtime": runtime, "apply": apply}, http.StatusOK, ""
 }
 
 func hasActivePoolBinding(bindings []AccountBindingRecord) bool {

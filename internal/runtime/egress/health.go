@@ -38,6 +38,7 @@ type AccountUsageRecord struct {
 
 // AccountUsageSummary 用于前端展示某节点绑定的账号使用摘要。
 type AccountUsageSummary struct {
+	Active     bool   `json:"active,omitempty"`
 	AccountRef string `json:"accountRef"`
 	Uses       int64  `json:"uses"`
 	LastUsedAt int64  `json:"lastUsedAt"`
@@ -45,6 +46,7 @@ type AccountUsageSummary struct {
 
 // NodeHealthStats 存储单个出口身份在 node-health.json 中的原始统计和状态。
 type NodeHealthStats struct {
+	Endpoint            string                        `json:"endpoint,omitempty"`
 	Uses                int64                         `json:"uses"`
 	Successes           int64                         `json:"successes"`
 	Failures            int64                         `json:"failures"`
@@ -79,6 +81,8 @@ type HealthEvent struct {
 
 // RuntimeNodeEntry 描述绑定进账本的一条运行节点元信息（不含凭据）。
 type RuntimeNodeEntry struct {
+	generation   int64
+	legacyIDs    []string
 	Name         string
 	NodeID       string
 	Identity     string
@@ -94,6 +98,7 @@ type RuntimeNodeEntry struct {
 
 // NodeSnapshotView 是提供给 WebUI 出口池面板的完整单节点视图。
 type NodeSnapshotView struct {
+	legacyIDs           []string
 	Name                string                `json:"name"`
 	NodeID              string                `json:"nodeId"`
 	Identity            string                `json:"identity"`
@@ -133,13 +138,17 @@ type nodeHealthDocument struct {
 
 // NodeHealthLedger 管理 <aiHomeDir>/run/egress-pool/node-health.json 账本读写与状态推演。
 type NodeHealthLedger struct {
-	mu         sync.Mutex
-	aiHomeDir  string
-	eventLimit int
-	now        func() int64
-	byIdentity map[string]*NodeHealthStats
-	nodes      []RuntimeNodeEntry
-	events     []HealthEvent
+	probeCursor int
+	saveMu      sync.Mutex
+	byName      map[string]int
+	index       nodeIndex
+	mu          sync.Mutex
+	aiHomeDir   string
+	eventLimit  int
+	now         func() int64
+	byIdentity  map[string]*NodeHealthStats
+	nodes       []RuntimeNodeEntry
+	events      []HealthEvent
 }
 
 // NodeHealthFilePath 返回节点健康账本文件路径。
@@ -259,17 +268,21 @@ func (l *NodeHealthLedger) BindNodes(nodes []ProxyNode) {
 		name := fmt.Sprintf("node-%d", i)
 		entries = append(entries, runtimeEntryFromProxy(name, node, true))
 	}
-	l.bindEntriesLocked(entries)
+	l.bindEntriesLocked(entries, nodeIndex{})
 }
 
 // BindNamedEntries 按指定节点名（例如来自 mihomo config/proxies）绑定运行节点条目。
 func (l *NodeHealthLedger) BindNamedEntries(entries []RuntimeNodeEntry) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.bindEntriesLocked(entries)
+	l.bindSourceEntries(entries, nodeIndex{})
 }
 
-func (l *NodeHealthLedger) bindEntriesLocked(entries []RuntimeNodeEntry) {
+func (l *NodeHealthLedger) bindSourceEntries(entries []RuntimeNodeEntry, source nodeIndex) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.bindEntriesLocked(entries, source)
+}
+
+func (l *NodeHealthLedger) bindEntriesLocked(entries []RuntimeNodeEntry, source nodeIndex) {
 	bound := make([]RuntimeNodeEntry, 0, len(entries))
 	for _, entry := range entries {
 		identity := strings.TrimSpace(entry.Identity)
@@ -290,19 +303,42 @@ func (l *NodeHealthLedger) bindEntriesLocked(entries []RuntimeNodeEntry) {
 		entry.Identity = identity
 		entry.NodeID = nodeID
 		entry.Label = label
-		if _, exists := l.byIdentity[identity]; !exists && identity != "" {
-			l.byIdentity[identity] = emptyNodeHealthStats()
-		}
 		bound = append(bound, entry)
 	}
 	l.nodes = bound
+	l.index = indexRuntimeNodes(bound)
+	l.index.restrictTo(source)
+	l.byName = make(map[string]int, len(bound))
+	for i, entry := range bound {
+		l.byName[entry.Name] = i
+		key := entry.healthKey()
+		stats := l.byIdentity[key]
+		if stats == nil && l.index.resolve(entry.Identity) == entry.NodeID {
+			// Upgrade an unambiguous legacy endpoint once. Never share mutable stats.
+			stats = l.byIdentity[entry.Identity]
+			delete(l.byIdentity, entry.Identity)
+		}
+		if stats == nil {
+			stats = emptyNodeHealthStats()
+		}
+		if stats.Endpoint != "" && stats.Endpoint != entry.Identity {
+			// Usage stays with the logical node; an old route cannot prove location or reachability.
+			stats.Geo = nil
+			stats.Probe = nil
+			stats.CooldownUntil = 0
+			stats.CooldownKind = ""
+			stats.ConsecutiveFailures = 0
+		}
+		stats.Endpoint = entry.Identity
+		l.byIdentity[key] = stats
+	}
 }
 
 func runtimeEntryFromProxy(name string, node ProxyNode, enabled bool) RuntimeNodeEntry {
 	var libProbe *ProbeFact
-	if node.LatencyMS > 0 {
+	if node.LatencyMS > 0 || node.LastChecked > 0 {
 		libProbe = &ProbeFact{
-			OK:        true,
+			OK:        node.LatencyMS > 0,
 			LatencyMS: node.LatencyMS,
 			At:        node.LastChecked,
 			Source:    "library",
@@ -314,6 +350,7 @@ func runtimeEntryFromProxy(name string, node ProxyNode, enabled bool) RuntimeNod
 	}
 	return RuntimeNodeEntry{
 		Name:         name,
+		legacyIDs:    node.legacyIDs(),
 		NodeID:       NodeEntityID(node),
 		Identity:     NodeExitIdentity(node),
 		Label:        label,
@@ -328,12 +365,17 @@ func runtimeEntryFromProxy(name string, node ProxyNode, enabled bool) RuntimeNod
 }
 
 func (l *NodeHealthLedger) entryByNameLocked(name string) (RuntimeNodeEntry, bool) {
-	for _, entry := range l.nodes {
-		if entry.Name == name {
-			return entry, true
-		}
+	if i, ok := l.byName[name]; ok {
+		return l.nodes[i], true
 	}
-	return RuntimeNodeEntry{}, false
+	return l.entryByIdentityLocked(name)
+}
+
+func (entry RuntimeNodeEntry) healthKey() string {
+	if entry.NodeID != "" {
+		return entry.NodeID
+	}
+	return entry.Identity
 }
 
 // IdentityOf 返回节点名对应的稳定出口身份。
@@ -355,16 +397,28 @@ func (l *NodeHealthLedger) NodeInfo(name string) (RuntimeNodeEntry, bool) {
 
 // RecordProbe 写入单次探测结果，若网络类冷却中的节点恢复成功则自动解除冷却并写盘。
 func (l *NodeHealthLedger) RecordProbe(name string, ok bool, latencyMS int64, probeErr string, reportFailure bool) {
+	if l.recordProbe(name, nil, ok, latencyMS, probeErr, reportFailure) {
+		_ = l.Save()
+	}
+}
+
+func (entry RuntimeNodeEntry) sameRoute(other RuntimeNodeEntry) bool {
+	return entry.NodeID == other.NodeID && entry.Identity == other.Identity && entry.Name == other.Name && entry.generation == other.generation
+}
+
+// Batch probes share one snapshot and flush once. Never charge an old result
+// to a new controller generation that reused the same runtime tag.
+func (l *NodeHealthLedger) recordProbe(name string, expected *RuntimeNodeEntry, ok bool, latencyMS int64, probeErr string, reportFailure bool) bool {
 	l.mu.Lock()
 	entry, found := l.entryByNameLocked(name)
-	if !found {
+	if !found || (expected != nil && !entry.sameRoute(*expected)) {
 		l.mu.Unlock()
-		return
+		return false
 	}
-	stats := l.byIdentity[entry.Identity]
+	stats := l.byIdentity[entry.healthKey()]
 	if stats == nil {
 		stats = emptyNodeHealthStats()
-		l.byIdentity[entry.Identity] = stats
+		l.byIdentity[entry.healthKey()] = stats
 	}
 	at := l.now()
 	lat := latencyMS
@@ -389,24 +443,28 @@ func (l *NodeHealthLedger) RecordProbe(name string, ok bool, latencyMS int64, pr
 		l.pushEventLocked(HealthEvent{Type: "probe_failed", Node: name, Reason: errText})
 	}
 	l.mu.Unlock()
-	_ = l.Save()
+	return true
 }
 
 // RecordGeo 记录并持久化节点的真实出口地理位置。
 func (l *NodeHealthLedger) RecordGeo(name string, geo GeoLocation) {
+	l.recordGeo(name, nil, geo)
+}
+
+func (l *NodeHealthLedger) recordGeo(name string, expected *RuntimeNodeEntry, geo GeoLocation) bool {
 	if strings.TrimSpace(geo.Country) == "" {
-		return
+		return false
 	}
 	l.mu.Lock()
 	entry, found := l.entryByNameLocked(name)
-	if !found {
+	if !found || (expected != nil && !entry.sameRoute(*expected)) {
 		l.mu.Unlock()
-		return
+		return false
 	}
-	stats := l.byIdentity[entry.Identity]
+	stats := l.byIdentity[entry.healthKey()]
 	if stats == nil {
 		stats = emptyNodeHealthStats()
-		l.byIdentity[entry.Identity] = stats
+		l.byIdentity[entry.healthKey()] = stats
 	}
 	at := geo.At
 	if at <= 0 {
@@ -424,6 +482,7 @@ func (l *NodeHealthLedger) RecordGeo(name string, geo GeoLocation) {
 	}
 	l.mu.Unlock()
 	_ = l.Save()
+	return true
 }
 
 // GeoOf 返回节点缓存的位置信息，未查过返回 nil。
@@ -434,7 +493,7 @@ func (l *NodeHealthLedger) GeoOf(name string) *GeoLocation {
 	if !found {
 		return nil
 	}
-	stats := l.byIdentity[entry.Identity]
+	stats := l.byIdentity[entry.healthKey()]
 	if stats == nil || stats.Geo == nil {
 		return nil
 	}
@@ -446,7 +505,11 @@ func (l *NodeHealthLedger) GeoOf(name string) *GeoLocation {
 func (l *NodeHealthLedger) GeoOfIdentity(identity string) *GeoLocation {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	stats := l.byIdentity[strings.TrimSpace(identity)]
+	entry, ok := l.entryByIdentityLocked(strings.TrimSpace(identity))
+	if !ok {
+		return nil
+	}
+	stats := l.byIdentity[entry.healthKey()]
 	if stats == nil || stats.Geo == nil {
 		return nil
 	}
@@ -462,10 +525,10 @@ func (l *NodeHealthLedger) ClearCooldown(name string) bool {
 		l.mu.Unlock()
 		return false
 	}
-	stats := l.byIdentity[entry.Identity]
+	stats := l.byIdentity[entry.healthKey()]
 	if stats == nil {
 		stats = emptyNodeHealthStats()
-		l.byIdentity[entry.Identity] = stats
+		l.byIdentity[entry.healthKey()] = stats
 	}
 	stats.CooldownUntil = 0
 	stats.CooldownKind = ""
@@ -496,12 +559,18 @@ func (l *NodeHealthLedger) pushEventLocked(event HealthEvent) {
 
 // Snapshot 生成所有运行节点的视图与逆序事件流。
 func (l *NodeHealthLedger) Snapshot(policy *NodePolicy) ([]NodeSnapshotView, []HealthEvent) {
+	nodes, events, _ := l.snapshotWithIndex(policy)
+	return nodes, events
+}
+
+// Index maps are immutable after binding and replaced, never patched, on reload.
+func (l *NodeHealthLedger) snapshotWithIndex(policy *NodePolicy) ([]NodeSnapshotView, []HealthEvent, nodeIndex) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	at := l.now()
 	nodes := make([]NodeSnapshotView, 0, len(l.nodes))
 	for _, entry := range l.nodes {
-		stats := l.byIdentity[entry.Identity]
+		stats := l.byIdentity[entry.healthKey()]
 		if stats == nil {
 			stats = emptyNodeHealthStats()
 		}
@@ -514,21 +583,17 @@ func (l *NodeHealthLedger) Snapshot(policy *NodePolicy) ([]NodeSnapshotView, []H
 			cooldownKind = stats.CooldownKind
 			cooldownRemaining = stats.CooldownUntil - at
 		}
-		effectiveProbe := stats.Probe
-		if effectiveProbe == nil {
-			effectiveProbe = entry.LibraryProbe
-		}
+		effectiveProbe := entry.latestProbe(stats)
 		var decision NodeDecision
 		if policy != nil {
-			decision = DecideNode(*policy, entry.Identity, effectiveProbe)
+			decision = decideRuntimeNode(*policy, entry, effectiveProbe)
 		}
 		var outProbe *ProbeFact
-		if stats.Probe != nil {
-			copied := *stats.Probe
-			copied.Source = "core"
-			outProbe = &copied
-		} else if entry.LibraryProbe != nil {
-			copied := *entry.LibraryProbe
+		if effectiveProbe != nil {
+			copied := *effectiveProbe
+			if effectiveProbe == stats.Probe {
+				copied.Source = "core"
+			}
 			outProbe = &copied
 		}
 		var outGeo *GeoLocation
@@ -555,6 +620,7 @@ func (l *NodeHealthLedger) Snapshot(policy *NodePolicy) ([]NodeSnapshotView, []H
 			return accounts[i].AccountRef < accounts[j].AccountRef
 		})
 		nodes = append(nodes, NodeSnapshotView{
+			legacyIDs:           entry.legacyIDs,
 			Name:                entry.Name,
 			NodeID:              entry.NodeID,
 			Identity:            entry.Identity,
@@ -590,7 +656,7 @@ func (l *NodeHealthLedger) Snapshot(policy *NodePolicy) ([]NodeSnapshotView, []H
 	for i := range l.events {
 		reversed[i] = l.events[len(l.events)-1-i]
 	}
-	return nodes, reversed
+	return nodes, reversed, l.index
 }
 
 func blockedOrEmpty(decision NodeDecision) string {
@@ -609,6 +675,8 @@ func blockedDetailOrEmpty(decision NodeDecision) string {
 
 // Save 原子持久化 node-health.json（目录 0700、文件 0600）。
 func (l *NodeHealthLedger) Save() error {
+	l.saveMu.Lock()
+	defer l.saveMu.Unlock()
 	filePath := NodeHealthFilePath(l.aiHomeDir)
 	if filePath == "" {
 		return nil
@@ -644,10 +712,11 @@ func (l *NodeHealthLedger) Save() error {
 	return os.Rename(tmpPath, filePath)
 }
 
-// NodesVersion 计算与 Node nodesVersion 完全一致的 16 位 sha1 指纹。
+// NodesVersion includes stable references and labels, not just runtime counters.
 func NodesVersion(nodes []NodeSnapshotView) string {
 	hash := sha1.New()
 	for _, node := range nodes {
+		fmt.Fprintf(hash, "%q|%q|%q|%t|%q|", node.NodeID, node.Identity, node.Label, node.Enabled, node.CountryCode)
 		probe := ""
 		if node.Probe != nil {
 			probe = fmt.Sprintf("%d:%d:%d", boolDigitInt(node.Probe.OK), node.Probe.LatencyMS, node.Probe.At)
@@ -700,10 +769,8 @@ func (l *NodeHealthLedger) RecordOutcomeByIdentity(identity string, ok bool, fai
 
 // entryByIdentityLocked 按出口身份查找绑定条目。
 func (l *NodeHealthLedger) entryByIdentityLocked(identity string) (RuntimeNodeEntry, bool) {
-	for _, entry := range l.nodes {
-		if entry.Identity == identity {
-			return entry, true
-		}
+	if id := l.index.resolve(identity); id != "" {
+		return l.nodes[l.index.byID[id]], true
 	}
 	return RuntimeNodeEntry{}, false
 }
@@ -716,10 +783,10 @@ func (l *NodeHealthLedger) RecordSuccess(name string, accountRef string) {
 		l.mu.Unlock()
 		return
 	}
-	stats := l.byIdentity[entry.Identity]
+	stats := l.byIdentity[entry.healthKey()]
 	if stats == nil {
 		stats = emptyNodeHealthStats()
-		l.byIdentity[entry.Identity] = stats
+		l.byIdentity[entry.healthKey()] = stats
 	}
 	at := l.now()
 	stats.Uses++
@@ -753,10 +820,10 @@ func (l *NodeHealthLedger) RecordFailure(name string, kind string, accountRef st
 		l.mu.Unlock()
 		return 0
 	}
-	stats := l.byIdentity[entry.Identity]
+	stats := l.byIdentity[entry.healthKey()]
 	if stats == nil {
 		stats = emptyNodeHealthStats()
-		l.byIdentity[entry.Identity] = stats
+		l.byIdentity[entry.healthKey()] = stats
 	}
 	at := l.now()
 	stats.Uses++

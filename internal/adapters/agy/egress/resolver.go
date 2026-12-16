@@ -31,7 +31,7 @@ type Options struct {
 	DetectSystemProxy SystemProxyDetector
 	// DetectTUN 覆盖外部 TUN 探测；为空时用 macOS 实现。
 	DetectTUN TUNDetector
-	// PidAlive 判断池运行文件里的 owner/core 进程是否存活；为空时用 signal 0。
+	// PidAlive 判断池运行文件里的 owner/core 进程是否存活；为空时用平台进程查询。
 	PidAlive func(pid int) bool
 	// ResolveManagedSSH 把 ssh:<connectionId> 解析成本机已认证的环回代理 URL。
 	// 为空时 ssh 模式按 unknown_egress_mode 失败（调用方应注入运行时实现）。
@@ -127,7 +127,10 @@ func (resolver *Resolver) resolveBinding(
 		return Decision{}, newErrorWithReason(ErrorModeRetired, binding.Mode)
 	}
 	platform := normalizePlatform(resolver.platformValue())
-	if platform != "macos" {
+	// Proxy URLs, managed SSH, pool lanes and explicit direct do not depend
+	// on macOS. Never run the macOS detectors on a different host.
+	if platform == "" || (platform != "macos" && ((binding.Mode == ModeSystem && resolver.detectSystemProxy == nil) ||
+		(binding.Mode == ModeTUN && resolver.detectTUN == nil))) {
 		return Decision{}, &Error{Code: ErrorNotSupported, Platform: platform}
 	}
 	switch binding.Mode {
@@ -213,7 +216,7 @@ func (resolver *Resolver) resolveTUN(ctx context.Context) (Decision, error) {
 }
 
 // resolvePool 对应 Node resolveEgressPoolTarget() 的读取分支：地址来自运行文件，
-// 账号有车道用车道，否则用默认出口。运行文件不可用（server 未运行 / 内核已退出）
+// 只使用本账号获准的车道。运行文件不可用（server 未运行 / 内核已退出）
 // 时 fail-closed，绝不回落到全局代理。
 func (resolver *Resolver) resolvePool(accountRef string) (Decision, error) {
 	proxyURL, reason := resolver.readLivePoolState(accountRef)

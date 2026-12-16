@@ -94,8 +94,8 @@ func NodeExitIdentity(node ProxyNode) string {
 	return BuildExitIdentity(node.Protocol, node.Server, node.Port)
 }
 func NodeEntityID(node ProxyNode) string {
-	if strings.HasPrefix(node.ID, "ssh:") && node.Raw["managedBy"] == "sshproxy" {
-		return node.ID
+	if id := strings.TrimSpace(node.ID); id != "" && !IsRuntimeNodeName(id) {
+		return id
 	}
 	return BuildNodeEntityID(node.Protocol, node.Server, node.Port)
 }

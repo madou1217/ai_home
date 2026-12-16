@@ -98,27 +98,37 @@ func (m *Manager) ProbeNode(ctx context.Context, name string) NodeProbeOutcome {
 	if err := m.syncHealthBindingsLocked(); err != nil {
 		return NodeProbeOutcome{Name: nodeName, OK: false, Error: "egress_pool_not_ready"}
 	}
-	if _, ok := m.health.NodeInfo(nodeName); !ok {
+	entry, ok := m.health.NodeInfo(nodeName)
+	if !ok {
 		return NodeProbeOutcome{Name: nodeName, OK: false, Error: "egress_pool_node_unknown"}
 	}
 	ctrl, _, err := m.resolveProbeEndpoint(ctx)
 	if err != nil {
 		return NodeProbeOutcome{Name: nodeName, OK: false, Error: "egress_pool_not_ready"}
 	}
-
-	policy := ReadNodePolicy(ctx, m.aiHomeDir)
-	timeoutMS := EffectiveProbeTimeoutMS(policy, m.probeTimeoutMS)
-	delayMS, probeErr := ctrl.ProbeDelay(ctx, nodeName, m.probeURL, timeoutMS)
-	cooling := m.health.IsCooling(nodeName, m.nowMS())
-	if probeErr == nil && delayMS > 0 {
-		m.health.RecordProbe(nodeName, true, delayMS, "", cooling)
-		_ = m.health.Save()
-		return NodeProbeOutcome{Name: nodeName, OK: true, LatencyMS: delayMS}
-	}
-	errCode := "probe_unreachable"
-	m.health.RecordProbe(nodeName, false, 0, errCode, cooling)
+	timeout := EffectiveProbeTimeoutMS(ReadNodePolicy(ctx, m.aiHomeDir), m.probeTimeoutMS)
+	result := m.probeBoundNode(ctx, ctrl, entry, timeout)
 	_ = m.health.Save()
-	return NodeProbeOutcome{Name: nodeName, OK: false, Error: errCode}
+	return result
+}
+
+func (m *Manager) probeBoundNode(ctx context.Context, ctrl *ControllerClient, entry RuntimeNodeEntry, timeout int) NodeProbeOutcome {
+	out := NodeProbeOutcome{Name: entry.Name}
+	delayMS, err := ctrl.ProbeDelay(ctx, entry.Name, m.probeURL, timeout)
+	if ctx.Err() != nil {
+		out.Error = "probe_cancelled"
+		return out
+	}
+	if err == nil && delayMS > 0 {
+		out.OK, out.LatencyMS = true, delayMS
+	} else {
+		out.Error = "probe_unreachable"
+	}
+	cooling := m.health.IsCooling(entry.Name, m.nowMS())
+	if !m.health.recordProbe(entry.Name, &entry, out.OK, out.LatencyMS, out.Error, cooling) {
+		return NodeProbeOutcome{Name: entry.Name, Error: "egress_pool_generation_changed"}
+	}
+	return out
 }
 
 func (m *Manager) withProbeNode(ctx context.Context, nodeName string, fn func(client *http.Client) error) error {
@@ -130,10 +140,11 @@ func (m *Manager) withProbeNode(ctx context.Context, nodeName string, fn func(cl
 	if err != nil || probePort <= 0 {
 		return fmt.Errorf("egress_pool_probe_unavailable")
 	}
-	if _, ok := m.health.NodeInfo(target); !ok {
+	entry, ok := m.health.NodeInfo(target)
+	if !ok {
 		return fmt.Errorf("egress_pool_node_unknown")
 	}
-	if err := ctrl.SelectProxy(ctx, ProbeGroupName, target); err != nil {
+	if err := ctrl.SelectProxy(ctx, ProbeGroupName, entry.Name); err != nil {
 		return fmt.Errorf("egress_pool_probe_select_failed")
 	}
 	proxyURL := fmt.Sprintf("http://127.0.0.1:%d", probePort)
@@ -194,7 +205,13 @@ func classifyProbeNetError(err error) string {
 // LookupNodeGeo 经指定节点查出口 IP 并结合本地 GeoIP 数据库定位，写入节点账本。
 func (m *Manager) LookupNodeGeo(ctx context.Context, name string, force bool) (*GeoLocation, error) {
 	nodeName := strings.TrimSpace(name)
-	_ = m.syncHealthBindingsLocked()
+	if err := m.syncHealthBindingsLocked(); err != nil {
+		return nil, err
+	}
+	entry, found := m.health.NodeInfo(nodeName)
+	if !found {
+		return nil, fmt.Errorf("egress_pool_node_unknown")
+	}
 	if !force {
 		if cached := m.health.GeoOf(nodeName); cached != nil && cached.At+m.nodeGeoTTLMS > m.nowMS() {
 			return cached, nil
@@ -217,8 +234,9 @@ func (m *Manager) LookupNodeGeo(ctx context.Context, name string, force bool) (*
 	if lookupErr != nil {
 		return nil, lookupErr
 	}
-	m.health.RecordGeo(nodeName, geo)
-	_ = m.health.Save()
+	if !m.health.recordGeo(nodeName, &entry, geo) {
+		return nil, fmt.Errorf("egress_pool_geo_not_current")
+	}
 	return &geo, nil
 }
 
@@ -233,7 +251,11 @@ func (m *Manager) ProbeUpstreamViaNode(ctx context.Context, upstream *UpstreamIn
 		return UpstreamProbeResult{Status: "skipped", Reason: "probe_url_invalid", Node: target}
 	}
 
-	neutral := m.ProbeNode(ctx, target)
+	entry, found := m.health.NodeInfo(target)
+	if !found {
+		return UpstreamProbeResult{Status: "skipped", Reason: "egress_pool_node_unknown", Node: target}
+	}
+	neutral := m.ProbeNode(ctx, entry.NodeID)
 	if !neutral.OK {
 		return UpstreamProbeResult{Status: "skipped", Reason: "node_unreachable", Node: target}
 	}
@@ -253,14 +275,17 @@ func (m *Manager) ProbeUpstreamViaNode(ctx context.Context, upstream *UpstreamIn
 		reason = "region_denied:" + sig
 	}
 
-	identity := m.health.IdentityOf(target)
-	exitKey := NodeExitKey(identity)
+	if latest, ok := m.health.NodeInfo(entry.NodeID); ctx.Err() != nil || !ok || !entry.sameRoute(latest) {
+		return UpstreamProbeResult{Status: "skipped", Reason: "egress_pool_generation_changed", Node: target}
+	}
+	exitKey := NodeExitKey(entry.NodeID)
 	if exitKey != "" && m.aiHomeDir != "" {
-		RecordUpstreamEvidence(ctx, m.aiHomeDir, upstream.ID, exitKey, UpstreamEvidenceEntry{
-			Status: status,
-			Reason: reason,
-			Source: "probe",
-		}, m.nowMS())
+		if !RecordUpstreamEvidence(ctx, m.aiHomeDir, upstream.ID, exitKey, UpstreamEvidenceEntry{
+			Status: status, Reason: reason, Source: "probe", NodeID: entry.NodeID,
+			UpstreamID: upstream.ID, Endpoint: entry.Identity,
+		}, m.nowMS()) {
+			return UpstreamProbeResult{Status: "skipped", Reason: "egress_pool_evidence_write_failed", Node: target}
+		}
 	}
 	return UpstreamProbeResult{
 		Status:  status,

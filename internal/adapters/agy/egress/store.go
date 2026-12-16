@@ -15,8 +15,7 @@ import (
 //
 // 为什么写侧也在 Go：WebUI 的账号出口设置已划给 Go 权威。写入必须和读侧用同一套
 // 归一化（mode / pool scope / retired 拒绝），否则 Node 读回时会看到一份自己写不出的
-// 记录。分配投影（egress:entity:assignment:<ref>）是可选镜像：失败不影响绑定写入，
-// 与 Node 的 best-effort 语义一致。
+// 记录。分配投影和绑定在同一事务内更新，不能出现一半成功、另一半丢失范围。
 
 // assignmentKeyPrefix 对应 Node egress-entity-store 的 ASSIGNMENT_KEY_PREFIX。
 const assignmentKeyPrefix = "egress:entity:assignment:"
@@ -93,6 +92,19 @@ func (store *Store) Replace(
 	scope any,
 	strategy string,
 ) (Binding, error) {
+	return store.replace(ctx, accountRef, mode, proxyURL, scope, strategy, PoolConstraints{})
+}
+
+// PoolConstraints carries only the fields absent from a legacy account binding.
+type PoolConstraints struct {
+	PoolGroupID, PoolID, PinnedNodeID, FallbackPolicy string
+}
+
+func (store *Store) ReplacePool(ctx context.Context, accountRef string, scope PoolScope, strategy string, constraints PoolConstraints) (Binding, error) {
+	return store.replace(ctx, accountRef, ModePool, "", scope, strategy, constraints)
+}
+
+func (store *Store) replace(ctx context.Context, accountRef, mode, proxyURL string, scope any, strategy string, constraints PoolConstraints) (Binding, error) {
 	normalizedMode := strings.ToLower(strings.TrimSpace(mode))
 	if _, known := knownBindingModes[normalizedMode]; !known {
 		return Binding{}, ErrInvalidWriteBinding
@@ -122,65 +134,77 @@ func (store *Store) Replace(
 	if err != nil {
 		return Binding{}, err
 	}
-	if err := appstate.WriteKV(ctx, databasePath, bindingKey(accountRef), string(encoded), now); err != nil {
+	if err := commitBinding(ctx, databasePath, accountRef, encoded, &binding, constraints, now); err != nil {
 		return Binding{}, err
 	}
-	// 镜像失败不能把已成功的绑定写入变成错误（Node 同样吞掉）。
-	store.mirrorAssignment(ctx, databasePath, accountRef, &binding, now)
 	binding.UpdatedAtMS = now
 	return binding, nil
 }
 
-// Clear 删除绑定（等价于解绑）并清掉分配投影。
+// Clear deletes the binding and its assignment together.
 func (store *Store) Clear(ctx context.Context, accountRef string) error {
-	databasePath, err := appstate.DatabasePath(store.aiHomeDir)
-	if err != nil {
-		return err
-	}
-	key := bindingKey(accountRef)
-	if key == "" {
+	if bindingKey(accountRef) == "" {
 		return nil
 	}
-	if err := appstate.DeleteKV(ctx, databasePath, key); err != nil {
+	path, err := appstate.DatabasePath(store.aiHomeDir)
+	if err != nil {
 		return err
 	}
-	store.mirrorAssignment(ctx, databasePath, accountRef, nil, 0)
-	return nil
+	return commitBinding(ctx, path, accountRef, nil, nil, PoolConstraints{}, 0)
 }
 
-// mirrorAssignment 复刻 Node mirrorPoolAssignment：只有 pool 绑定写投影，其余删除。
-func (store *Store) mirrorAssignment(ctx context.Context, databasePath string, accountRef string, binding *Binding, now int64) {
-	key := assignmentKeyPrefix + strings.TrimSpace(accountRef)
-	if key == assignmentKeyPrefix {
-		return
+func commitBinding(ctx context.Context, path, ref string, encoded []byte, binding *Binding, constraints PoolConstraints, now int64) error {
+	key := bindingKey(ref)
+	if key == "" {
+		return ErrInvalidWriteBinding
 	}
-	if binding == nil || binding.Mode != ModePool || binding.Retired {
-		_ = appstate.DeleteKV(ctx, databasePath, key)
-		return
-	}
-	scope := map[string]any{"kind": "all", "groups": []string{}, "nodes": []string{}}
-	if binding.PoolScope != nil {
-		scope = map[string]any{
-			"kind":   binding.PoolScope.Kind,
-			"groups": nonNilStrings(binding.PoolScope.Groups),
-			"nodes":  nonNilStrings(binding.PoolScope.Nodes),
-		}
-	}
-	record := map[string]any{
-		"accountRef":     strings.TrimSpace(accountRef),
-		"poolGroupId":    "",
-		"poolId":         "",
-		"selectionMode":  "auto",
-		"strategy":       binding.PoolStrategy,
-		"scope":          scope,
-		"fallbackPolicy": "none",
-		"updatedAt":      now,
-	}
-	encoded, err := json.Marshal(record)
+	assignmentKey := assignmentKeyPrefix + strings.TrimSpace(ref)
+	db, err := appstate.OpenWritable(ctx, path)
 	if err != nil {
-		return
+		return err
 	}
-	_ = appstate.WriteKV(ctx, databasePath, key, string(encoded), now)
+	defer db.Close()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS app_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)"); err != nil {
+		return err
+	}
+	if binding == nil {
+		_, err = appstate.DeleteRawKV(ctx, tx, key)
+	} else {
+		err = appstate.WriteRawKV(ctx, tx, key, string(encoded), now)
+	}
+	if err != nil {
+		return err
+	}
+	if binding == nil || binding.Mode != ModePool {
+		_, err = appstate.DeleteRawKV(ctx, tx, assignmentKey)
+	} else {
+		if constraints.FallbackPolicy == "" {
+			constraints.FallbackPolicy = "none"
+		}
+		record := map[string]any{
+			"accountRef": strings.TrimSpace(ref), "poolGroupId": constraints.PoolGroupID,
+			"poolId": constraints.PoolID, "selectionMode": "auto", "strategy": binding.PoolStrategy,
+			"scope": binding.PoolScope, "fallbackPolicy": constraints.FallbackPolicy, "updatedAt": now,
+		}
+		if constraints.PinnedNodeID != "" {
+			record["selectionMode"] = "pinned"
+			record["pinnedNodeId"] = constraints.PinnedNodeID
+		}
+		projection, encodeErr := json.Marshal(record)
+		if encodeErr != nil {
+			return encodeErr
+		}
+		err = appstate.WriteRawKV(ctx, tx, assignmentKey, string(projection), now)
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // encodeBinding 产出 Node normalizeEgressBinding 的落盘形状：

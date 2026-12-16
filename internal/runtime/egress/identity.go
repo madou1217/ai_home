@@ -2,14 +2,14 @@
 package egress
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/madou1217/ai_home/internal/runtime/subaggregator"
 )
 
 var (
@@ -42,12 +42,6 @@ func NormalizePort(value int) int {
 	return 0
 }
 
-type endpointJSON struct {
-	Protocol string `json:"protocol"`
-	Server   string `json:"server"`
-	Port     int    `json:"port"`
-}
-
 // BuildExitIdentity 生成稳定出口身份（protocol|server|port），不含节点凭据与运行序号。
 func BuildExitIdentity(protocol string, server string, port int) string {
 	p := NormalizeProtocol(protocol)
@@ -59,24 +53,9 @@ func BuildExitIdentity(protocol string, server string, port int) string {
 	return fmt.Sprintf("%s|%s|%d", p, s, pt)
 }
 
-// BuildNodeEntityID 生成与 Node egress-node-identity.js 完全一致的稳定节点实体 ID。
-func BuildNodeEntityID(protocol string, server string, port int) string {
-	p := NormalizeProtocol(protocol)
-	s := NormalizeServer(server)
-	pt := NormalizePort(port)
-	if p == "" || s == "" || pt == 0 {
-		return ""
-	}
-	raw, err := json.Marshal(endpointJSON{
-		Protocol: p,
-		Server:   s,
-		Port:     pt,
-	})
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(raw)
-	return "node_" + hex.EncodeToString(sum[:])[:24]
+// BuildNodeEntityID is retained for pre-registry references only.
+func BuildNodeEntityID(protocol, server string, port int) string {
+	return subaggregator.LegacyEndpointID(protocol, server, port)
 }
 
 // IsRuntimeNodeName 判断是否是临时运行序号名（例如 node-1），不可持久化引用。

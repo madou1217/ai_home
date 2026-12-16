@@ -36,10 +36,11 @@ type LegacyChatMessage struct {
 
 // OpenChatSessionInput 描述打开或新建纯聊天会话的请求。
 type OpenChatSessionInput struct {
-	ChatSessionID       string
-	Provider            string
-	ExecutionAccountRef string
-	ReadOnly            bool
+	ChatSessionID               string
+	ExpectedExecutionAccountRef *string
+	Provider                    string
+	ExecutionAccountRef         string
+	ReadOnly                    bool
 }
 
 type legacyImportCall struct {
@@ -63,8 +64,9 @@ type ChatSessionCoordinator struct {
 	hostHomeDir   string
 	createSession func(ctx context.Context, input CreateSessionInput) (*Session, error)
 
-	mu      sync.Mutex
-	pending map[string]*legacyImportCall
+	mu       sync.Mutex
+	pending  map[string]*legacyImportCall
+	bindings map[string]int
 }
 
 // NewChatSessionCoordinator 构造纯聊天会话协调器。
@@ -75,6 +77,7 @@ func NewChatSessionCoordinator(opts ChatSessionCoordinatorOptions) *ChatSessionC
 		hostHomeDir:   opts.HostHomeDir,
 		createSession: opts.CreateSession,
 		pending:       make(map[string]*legacyImportCall),
+		bindings:      make(map[string]int),
 	}
 }
 
@@ -91,6 +94,9 @@ func (c *ChatSessionCoordinator) ResolveExecutionScope(accountRef string) string
 func (c *ChatSessionCoordinator) Open(ctx context.Context, in OpenChatSessionInput) (*Session, error) {
 	id := strings.TrimSpace(in.ChatSessionID)
 	if id == "" {
+		if in.ExpectedExecutionAccountRef != nil {
+			return nil, chatAccountMismatch()
+		}
 		return c.Create(ctx, in, "", nil)
 	}
 	if !chatSessionIDPattern.MatchString(id) {
@@ -99,6 +105,9 @@ func (c *ChatSessionCoordinator) Open(ctx context.Context, in OpenChatSessionInp
 	existing, err := c.store.GetSession(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	if expected := in.ExpectedExecutionAccountRef; expected != nil && !matchesChatBinding(existing, *expected) {
+		return nil, chatAccountMismatch()
 	}
 	if existing != nil {
 		if in.ReadOnly && IsChatSession(existing) && existing.Provider == in.Provider {
@@ -176,8 +185,25 @@ func (c *ChatSessionCoordinator) requireOwner(sess *Session, in OpenChatSessionI
 
 func (c *ChatSessionCoordinator) retarget(ctx context.Context, sess *Session, in OpenChatSessionInput) (*Session, error) {
 	next := c.ResolveExecutionScope(in.ExecutionAccountRef)
-	if next == sess.ExecutionAccountRef {
+	if matchesChatBinding(sess, next) {
 		return sess, nil
+	}
+	release, err := c.enterBinding(sess.SessionID, true)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	// An earlier switch or turn may have won admission after Open's lookup.
+	latest, err := c.store.RequireSession(ctx, sess.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	if latest.Provider != sess.Provider || !matchesChatBinding(latest, sess.ExecutionAccountRef) {
+		return nil, chatAccountMismatch()
+	}
+	sess = latest
+	if sess.State != "idle" && sess.State != "closed" {
+		return nil, NewError("chat_execution_credential_change_conflict", 409, nil)
 	}
 	candidate := *sess
 	candidate.ExecutionAccountRef = next

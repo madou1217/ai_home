@@ -440,6 +440,22 @@ func (r *SessionRepository) UpdateExecutionContext(ctx context.Context, sessionI
 		if err := checkStagePatch(sess.RuntimeBinding, runtimeBinding); err != nil {
 			return err
 		}
+		if IsChatSession(sess) && !matchesChatBinding(sess, ref) {
+			// Even an idle session can have paused messages which automatically
+			// resume after the next turn. Check in the same write transaction.
+			if sess.ActiveTurn != nil || (sess.State != "idle" && sess.State != "closed") {
+				return NewError("chat_execution_credential_change_conflict", http.StatusConflict, nil)
+			}
+			var queued bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM chat_runtime_queue WHERE session_id=? AND state IN ('queued','leased','running')
+			)`, sess.SessionID).Scan(&queued); err != nil {
+				return err
+			}
+			if queued {
+				return NewError("chat_session_queue_pending", http.StatusConflict, nil)
+			}
+		}
 		binding := CloneMap(sess.RuntimeBinding)
 		if runtimeBinding != nil {
 			binding = CloneMap(runtimeBinding)

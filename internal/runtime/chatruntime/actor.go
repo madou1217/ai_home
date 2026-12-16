@@ -365,7 +365,9 @@ func (a *SessionActor) dispatch(ctx context.Context, input map[string]any, turn 
 		}
 		return a.process(ctx, input, turn)
 	}
-	if turn != nil {
+	// A cancelled account-bound write must not release its binding while
+	// the mailbox still owns the job (e.g. a queue insertion or regeneration).
+	if _, bound := input["expectedExecutionAccountRef"]; turn != nil || bound {
 		return a.enqueueTurn(ctx, process)
 	}
 	return a.enqueueSync(ctx, process)

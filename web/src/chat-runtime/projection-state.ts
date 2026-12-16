@@ -36,6 +36,10 @@ export class ProjectionState {
   private timelineHasMore = false;
   private timelineNextBefore: string | null = null;
 
+  get runtimeId(): string | undefined {
+    return this.runtimeBinding?.runtimeId;
+  }
+
   hasItem(itemId: string): boolean {
     return this.items.has(itemId);
   }

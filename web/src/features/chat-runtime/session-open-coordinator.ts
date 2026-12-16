@@ -4,8 +4,8 @@ import type { SessionRuntimeTarget } from './session-surface-policy';
 // 会话「打开」的并发去重。
 //
 // 为什么需要：同一个目标的首帧打开可能被多个挂载点同时触发（桌面/移动布局、快捷
-// 窗口、快速重挂）。服务器对带 chatSessionId 的打开是幂等的，但并发请求仍会打出
-// 多条 POST，并各自拉起一条 SSE。这里按目标合并「在途」请求：同一时刻只让一条真正
+// 窗口、快速重挂）。已有 Chat 按 sessionId 读取；POST 仅用于创建或旧文件导入。
+// 这里按目标合并「在途」请求：同一时刻只让一条真正
 // 到达服务器，请求结束（成功或失败）立刻释放，用户主动新建下一次照常新建。
 //
 // 只合并**在途**请求，不缓存结果：会话是可变对象，缓存命中会把「新开一个」变成
@@ -27,7 +27,9 @@ export class SessionOpenCoordinator {
     if (pending) return pending;
     const request = target.nativeSessionId || target.sessionId
       ? api.resolveSession(target).then((resolution) => resolution.session)
-      : api.createSession(target);
+      // Only a legacy Chat file needs importing here. If the id now belongs
+      // to an existing session, the server must not rebind it.
+      : api.createSession(target.chatSessionId ? { ...target, readOnly: true } : target);
     let shared: Promise<ChatRuntimeSession>;
     shared = request.finally(() => {
       if (this.inFlight.get(key) === shared) this.inFlight.delete(key);

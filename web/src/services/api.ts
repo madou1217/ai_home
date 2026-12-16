@@ -344,7 +344,7 @@ api.interceptors.response.use(
   }
 );
 
-export interface Upstream429RequestOptions {
+interface BoundWebUiRequestOptions {
   signal?: AbortSignal;
   /** Bound transport target captured before send; request aborts pre-send if target drifted. */
   boundTarget?: WebUiTransportTarget;
@@ -352,11 +352,13 @@ export interface Upstream429RequestOptions {
   verifyScope?: () => boolean;
 }
 
+export type Upstream429RequestOptions = BoundWebUiRequestOptions;
+
 async function requestBoundWebUiJson<T>(
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'DELETE',
   path: string,
   body: unknown,
-  options: Upstream429RequestOptions
+  options: BoundWebUiRequestOptions
 ): Promise<T> {
   const boundTarget = options.boundTarget;
   const assertStillCurrent = () => {
@@ -1948,18 +1950,30 @@ export const serverProfilesAPI = {
   }
 };
 
+function chatDirectoryRequest(options: BoundWebUiRequestOptions): BoundWebUiRequestOptions {
+  const deadline = AbortSignal.timeout(15000);
+  return {
+    ...options,
+    boundTarget: options.boundTarget ?? resolveActiveTransportTarget(),
+    signal: options.signal ? AbortSignal.any([options.signal, deadline]) : deadline,
+  };
+}
+
 // 会话管理 API
 export const sessionsAPI = {
-  // 获取所有聚合项目
-    // 获取纯聊天会话列表
-  getChatSessions: async (): Promise<Session[]> => {
-    const response = await api.get<{ ok: boolean; sessions: Session[] }>('/webui/chat-sessions');
-    return response.data.sessions;
+  getChatSessions: async (options: BoundWebUiRequestOptions = {}): Promise<Session[]> => {
+    const result = await requestBoundWebUiJson<{ sessions: Session[] }>(
+      'GET', '/webui/chat-sessions', undefined, chatDirectoryRequest(options),
+    );
+    if (!Array.isArray(result.sessions)) throw new Error('会话列表响应无效');
+    return result.sessions;
   },
 
-  deleteChatSession: async (sessionId: string): Promise<boolean> => {
-    const response = await api.delete<{ ok: boolean; deleted: boolean }>(`/webui/chat-sessions/${encodeURIComponent(sessionId)}`);
-    return Boolean(response.data.deleted);
+  deleteChatSession: async (sessionId: string, options: BoundWebUiRequestOptions): Promise<boolean> => {
+    const response = await requestBoundWebUiJson<{ deleted: boolean }>(
+      'DELETE', `/webui/chat-sessions/${encodeURIComponent(sessionId)}`, undefined, chatDirectoryRequest(options),
+    );
+    return response.deleted === true;
   },
   getAllProjects: async (options: { serverProfileId?: string } = {}): Promise<AggregatedProject[]> => {
     // An explicit scheduler profile can differ from the active UI target.

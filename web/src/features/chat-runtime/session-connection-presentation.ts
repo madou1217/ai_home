@@ -46,6 +46,14 @@ const FAILURE_PRESENTATION_BY_CODE: Readonly<Record<string, RuntimeFailurePresen
     title: '未找到运行会话所需的 CLI',
     description: '请检查运行该会话的 AIH Server 是否可以启动对应的 CLI。',
   },
+  chat_session_not_found: {
+    title: '当前设备上找不到这条会话',
+    description: '请核对当前设备，刷新会话列表后重新打开。',
+  },
+  chat_session_account_mismatch: {
+    title: '会话绑定的账号已变化',
+    description: '请刷新会话列表后重新打开，确认运行账号再发送。',
+  },
   chat_session_identity_mismatch: {
     title: '会话与当前工作区或账号不匹配',
     description: '请从会话所属项目重新打开，或在当前工作区新建会话。',

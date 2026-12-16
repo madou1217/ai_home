@@ -50,6 +50,7 @@ export interface ProjectCatalog {
   readonly hydratingProjectPaths: Set<string>;
   readonly passiveRunningSessionKeys: Set<string>;
   readonly loadingProjects: boolean;
+  readonly hasFreshSnapshot: boolean;
   readonly cancelPendingSelection: () => void;
   readonly selectProject: (project: AggregatedProject | null) => void;
   readonly setSelectedProject: Dispatch<SetStateAction<AggregatedProject | null>>;
@@ -69,9 +70,10 @@ export interface ProjectCatalog {
 
 export function useProjectCatalog(
   initialSelection: PersistedChatSelection = {},
+  requested = true,
 ): ProjectCatalog {
   const stableInitialSelection = useRef(initialSelection).current;
-  const [initialProjects] = useState<AggregatedProject[]>(readCachedProjects);
+  const [initialProjects] = useState<AggregatedProject[]>(() => requested ? readCachedProjects() : []);
   const [initialHydratedProjects] = useState(() => new Map(
     initialProjects
       .filter((project) => isProjectSessionSnapshotComplete(project))
@@ -268,6 +270,8 @@ export function useProjectCatalog(
     };
 
     if (targetSelection.sessionId) {
+      // An open pure Chat must never be reconciled against native Work IDs.
+      if (!selection.sessionId && selectedSessionRef.current && !selectedSessionRef.current.projectPath) return mergedProjects;
       const found = findProjectBySessionId(mergedProjects, targetSelection);
       if (found) {
         setSelectedProject(found.project);
@@ -284,7 +288,10 @@ export function useProjectCatalog(
     return mergedProjects;
   }, [resetHydration, selectProject]);
 
+  // A Work session may stay open when the user switches the sidebar to Chat.
+  const enabled = requested || Boolean(selectedSession?.projectPath);
   const transport = useProjectCatalogTransport({
+    enabled,
     activeRef,
     initialSelection: stableInitialSelection,
     applyProjectSnapshot,
@@ -306,7 +313,8 @@ export function useProjectCatalog(
     expandedProjects,
     hydratingProjectPaths,
     passiveRunningSessionKeys,
-    loadingProjects,
+    loadingProjects: enabled && loadingProjects,
+    hasFreshSnapshot: transport.hasFreshSnapshot,
     cancelPendingSelection: transport.cancelPendingSelection,
     selectProject,
     setSelectedProject,

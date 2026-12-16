@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { Dropdown, Skeleton, Empty, Popconfirm, message, Modal } from 'antd';
 import {
   CloudServerOutlined,
@@ -26,6 +26,7 @@ import Button from '@/components/ui/AppButton';
 import Reveal from '@/components/ui/Reveal';
 import { useFlipReorder } from '@/hooks/use-flip-reorder';
 import type { WorkspaceMode } from './ModeSelector';
+import { useChatSessionRemoval, type ChatDirectory } from '@/features/chat-workspace/use-chat-directory';
 import { providerAccentStyle } from './provider-registry';
 import { resolveArchiveAction } from './session-lifecycle-policy.js';
 import { isRuntimeOnlyWork } from '@/features/chat-runtime/work-runtime-identity';
@@ -48,9 +49,6 @@ import SessionRelativeTime from './SessionRelativeTime';
 import { SessionContinueButton } from './SessionContinueHint';
 import styles from './session-list.module.css';
 
-
-// 进程内（标签页）缓存：只用于下次挂载时先显示，不持久化。
-let lastChatSessionsSnapshot: Session[] = [];
 
 interface ActiveRankTracker {
   ranks: Map<string, number>;
@@ -246,6 +244,7 @@ interface Props {
   selectedProject: AggregatedProject | null;
   expandedProjects: Set<string>;
   mode?: WorkspaceMode;
+  chatDirectory: ChatDirectory;
   /** 桌面端隐藏自带的操作顶栏：外层侧栏（Work 页 ChatSidebarPane）已经提供唯一的头部。 */
   showDesktopHeader?: boolean;
   onRefresh: () => void;
@@ -274,6 +273,7 @@ const ProjectList = ({
   selectedProject,
   expandedProjects,
   mode = 'work',
+  chatDirectory,
   showDesktopHeader = true,
   onRefresh,
   onToggleProject,
@@ -288,12 +288,8 @@ const ProjectList = ({
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [mobileConfirm, setMobileConfirm] = useState<MobileConfirmState | null>(null);
   const [mobileConfirmLoading, setMobileConfirmLoading] = useState(false);
-  const { capabilities: lifecycleCapabilities } = useSessionLifecycleCapabilities();
-  // 纯聊天 (Chat 模式) 会话列表状态
-  // 先显示上次拿到的纯聊天会话列表，后台再刷新：/webui/chat-sessions 在会话多时要 2s+，
-  // 每次进 chat 都从空骨架开始会让侧栏「闪一下空、再整列冒出来」。
-  const [chatSessions, setChatSessions] = useState<Session[]>(() => lastChatSessionsSnapshot);
-  const [loadingChatSessions, setLoadingChatSessions] = useState(false);
+  const { capabilities: lifecycleCapabilities } = useSessionLifecycleCapabilities(mode === 'work');
+  const { sessions: chatSessions, loading: loadingChatSessions, refresh: fetchChatSessions } = chatDirectory;
   const [pinnedSessionIds, setPinnedSessionIds] = useState<Set<string>>(() => getPinnedSessionIds());
 
   const projectOrderTrackerRef = useRef<ProjectOrderTracker>({
@@ -352,32 +348,6 @@ const ProjectList = ({
     });
   }, []);
 
-  const fetchChatSessions = useCallback(async () => {
-    if (mode !== 'chat') return;
-    setLoadingChatSessions(true);
-    try {
-      const list = await sessionsAPI.getChatSessions();
-      const next = Array.isArray(list) ? list : [];
-      lastChatSessionsSnapshot = next;
-      setChatSessions(next);
-    } catch {
-      // ignore
-    } finally {
-      setLoadingChatSessions(false);
-    }
-  }, [mode]);
-
-  useEffect(() => {
-    if (mode === 'chat') {
-      void fetchChatSessions();
-    }
-  }, [fetchChatSessions, mode]);
-  useEffect(() => {
-    const refresh = () => { void fetchChatSessions(); };
-    window.addEventListener('aih:chat-sessions-changed', refresh);
-    return () => window.removeEventListener('aih:chat-sessions-changed', refresh);
-  }, [fetchChatSessions]);
-
   const handleRemoveProject = async (project: AggregatedProject) => {
     try {
       await sessionsAPI.removeProject(project.path);
@@ -399,19 +369,10 @@ const ProjectList = ({
     }
   };
 
-  const handleDeleteChatSession = async (sessionId: string) => {
-    try {
-      await sessionsAPI.deleteChatSession(sessionId);
-      message.success('已删除会话');
-      void fetchChatSessions();
-      if (selectedSession?.id === sessionId) {
-        onCreateSession();
-      }
-    } catch (error) {
-      const code = (error as { response?: { data?: { error?: string } } })?.response?.data?.error;
-      message.error(code === 'chat_session_busy' ? '会话正在运行，请先停止再删除' : '删除会话失败');
-    }
-  };
+  const handleDeleteChatSession = useChatSessionRemoval(chatDirectory, selectedSession, onCreateSession);
+  useEffect(() => { setMobileConfirm(null); }, [chatDirectory.currentSignal, mode]);
+  const syncStatus = chatDirectory.failed && chatSessions.length > 0
+    ? <span role="status">刷新失败，显示上次的列表</span> : null;
 
   const openMobileConfirm = (state: MobileConfirmState) => {
     setMobileConfirm(state);
@@ -478,8 +439,11 @@ const ProjectList = ({
                 loading={loadingChatSessions}
               />
             </div>
-            {orderedChatSessions.length === 0 ? (
-              <Empty description="暂无对话，点击上方发起新对话" style={{ marginTop: 24 }} />
+            {syncStatus}
+            {loadingChatSessions && orderedChatSessions.length === 0 ? (
+              <Skeleton active title={false} paragraph={{ rows: 4 }} />
+            ) : orderedChatSessions.length === 0 ? (
+              <Empty description={chatDirectory.failed ? '会话列表加载失败，请刷新' : '暂无对话，点击上方发起新对话'} style={{ marginTop: 24 }} />
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {orderedChatSessions.map((session) => (
@@ -630,6 +594,7 @@ const ProjectList = ({
         <>
 
           <div className={`${styles.sidebarContent} aih-panel-enter`} style={{ padding: '4px 8px' }}>
+            {syncStatus}
             {loadingChatSessions && chatSessions.length === 0 ? (
               <div className={styles.sidebarSkeleton}>
                 {Array.from({ length: 4 }).map((_, index) => (
@@ -641,7 +606,7 @@ const ProjectList = ({
               </div>
             ) : chatSessions.length === 0 ? (
               <Empty
-                description="暂无纯聊天会话"
+                description={chatDirectory.failed ? '会话列表加载失败，请刷新' : '暂无纯聊天会话'}
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
                 style={{ marginTop: 32 }}
               >

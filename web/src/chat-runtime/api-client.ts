@@ -44,11 +44,25 @@ export class ChatRuntimeApiClient implements ChatRuntimeApi {
   constructor(private readonly transport: ChatRuntimeTransport) {}
 
   async createSession(input: CreateSessionInput): Promise<ChatRuntimeSession> {
-    return parseCreatedSession(await this.requestJson(SESSIONS_PATH, jsonRequest('POST', input)));
+    const request = jsonRequest('POST', input);
+    if (input.chatSessionId && !input.projectPath) request.signal = AbortSignal.timeout(15000);
+    return parseCreatedSession(await this.requestJson(SESSIONS_PATH, request));
   }
 
   async resolveSession(input: ResolveSessionInput): Promise<SessionResolution> {
     const normalized = normalizeResolutionInput(input);
+    // Chat already has a canonical id. Never POST /sessions to restore it:
+    // that endpoint can replace the actor and persist a different credential.
+    if (normalized.sessionId && normalized.projectPath === '' && !normalized.nativeSessionId) {
+      const { sessionId, provider } = normalized;
+      const rows = await this.listSessions({ sessionId, provider });
+      if (!rows.length) throw new ChatRuntimeApiError('chat_session_not_found', 404);
+      const [session] = rows;
+      if (rows.length !== 1 || session.sessionId !== sessionId || session.provider !== provider || session.projectPath) {
+        throw new ChatRuntimeApiError('chat_session_identity_mismatch', 409);
+      }
+      return { status: 'adopted', session };
+    }
     const response = await this.requestJson(
       SESSION_RESOLVE_PATH,
       jsonRequest('POST', normalized),
@@ -57,7 +71,9 @@ export class ChatRuntimeApiClient implements ChatRuntimeApi {
   }
 
   async listSessions(query: SessionListQuery = {}): Promise<readonly ChatRuntimeSession[]> {
-    return parseSessionList(await this.requestJson(withQuery(SESSIONS_PATH, query)));
+    const options: RequestInit | undefined = query.sessionId
+      ? { cache: 'no-store', signal: AbortSignal.timeout(15000) } : undefined;
+    return parseSessionList(await this.requestJson(withQuery(SESSIONS_PATH, query), options));
   }
 
   async listSessionDirectory(paths: readonly string[]): Promise<SessionDirectoryPage> {

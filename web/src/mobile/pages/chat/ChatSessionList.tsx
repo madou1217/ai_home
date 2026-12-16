@@ -411,6 +411,9 @@ export default function ChatSessionList({ state, sessions, onOpenArchived }: Pro
         <HudIconButton icon={<ReloadOutlined />} label="刷新列表" loading={loading} onClick={refresh} />
       </MobileToolbar>
 
+      {chatMode && sessions.chatSessionsFailed && sessions.chatSessions.length > 0 ? (
+        <span role="status" className={styles.errorText}>刷新失败，显示上次的列表</span>
+      ) : null}
       {!chatMode && canonicalDirectory.status === 'failed' ? (
         <div className={`${styles.errorLine} aih-fade-in`} role="alert">
           <span className="hud-led hud-led--warn" aria-hidden="true" />

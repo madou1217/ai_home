@@ -221,6 +221,7 @@ export default function Chat() {
     <ChatSidebarPane
       mobile={mobile}
       workspaceMode={workspaceMode}
+      chatDirectory={state.chatDirectory}
       projects={canonicalDirectory.projects}
       directoryStatus={canonicalDirectory.status}
       offlineCached={canonicalDirectory.offlineCached}
@@ -277,6 +278,7 @@ export default function Chat() {
 interface ChatSidebarPaneProps {
   readonly mobile: boolean;
   readonly workspaceMode: WorkspaceMode;
+  readonly chatDirectory: ReturnType<typeof useChatPageState>['chatDirectory'];
   readonly projects: AggregatedProject[];
   readonly directoryStatus: 'loading' | 'ready' | 'failed';
 
@@ -312,6 +314,7 @@ interface ChatSidebarPaneProps {
 function ChatSidebarPane({
   mobile,
   workspaceMode,
+  chatDirectory,
   projects,
   directoryStatus,
   offlineCached,
@@ -336,7 +339,7 @@ function ChatSidebarPane({
   const [remoteRefreshKey, setRemoteRefreshKey] = useState(0);
   // 远程工作区只在桌面侧栏切换；移动端保持原有列表交互（没有分段器就没有回程入口）。
   const workRemote = !mobile && workspaceMode === 'work' && workScope === 'remote';
-  const listLoading = loading || directoryStatus === 'loading';
+  const listLoading = workspaceMode === 'chat' ? chatDirectory.loading : loading || directoryStatus === 'loading';
   // 只有「目录确实同步成功且确实没有项目」才算首次使用：loading / failed 都不弹引导，
   // 否则短暂的空目录会被误读成「数据丢了」。
   const showWorkFirstRun = !mobile
@@ -346,13 +349,6 @@ function ChatSidebarPane({
     && !loading
     && projects.length === 0;
   const canCreate = workspaceMode === 'chat' || Boolean(selectedProject);
-
-  // Chat 模式的会话列表由 ProjectList 自己维护；它订阅 aih:chat-sessions-changed 触发重取，
-  // 这里复用同一通道刷新，不再往 ProjectList 里塞第二套刷新接口。
-  const refreshChatSessions = useCallback((): void => {
-    window.dispatchEvent(new Event('aih:chat-sessions-changed'));
-    onRefresh();
-  }, [onRefresh]);
 
   const headerActions = (
     <div className={styles.headerActions}>
@@ -408,7 +404,7 @@ function ChatSidebarPane({
             <button
               type="button"
               className={styles.iconBtn}
-              onClick={refreshChatSessions}
+              onClick={chatDirectory.refresh}
               title="刷新会话列表"
               aria-label="刷新会话列表"
             >
@@ -477,6 +473,7 @@ function ChatSidebarPane({
             selectedProject={selectedProject}
             expandedProjects={expandedProjects}
             mode={workspaceMode}
+            chatDirectory={chatDirectory}
             showDesktopHeader={false}
             onRefresh={onRefresh}
             onToggleProject={onToggleProject}
@@ -490,7 +487,7 @@ function ChatSidebarPane({
       </div>
 
       {/* 失败只影响本地目录：远程面板有自己的空态，不叠加这条提示。 */}
-      {directoryStatus === 'failed' && !workRemote && !mobile ? (
+      {workspaceMode === 'work' && directoryStatus === 'failed' && !workRemote && !mobile ? (
         <div role="alert" className={styles.failureStrip}>
           <SettingStatusTag
             status="error"

@@ -95,14 +95,18 @@ func (handler *Handler) handleSessionCommands(w http.ResponseWriter, r *http.Req
 	}
 	// Hold at most one dispatch per session. No request, headers, credentials,
 	// raw provider error or command body is retained in a completed receipt.
+	dispatch := map[string]any{
+		"sessionId": sessionID, "commandId": cmd.CommandID, "type": cmd.Type, "payload": cmd.Payload,
+	}
+	if expected, ok := input["expectedExecutionAccountRef"]; ok {
+		dispatch["expectedExecutionAccountRef"] = expected
+	}
 	remote := clientkeystats.RemoteSessionFromContext(r.Context())
 	handler.runtimeMu.RLock()
 	job, err := handler.turnReceipts.StartScoped(handler.receiptScope(rt, sessionID), 2*time.Minute, 8, func(ctx context.Context) (turnReceipt, error) {
 		// A turn is not an answer to a CLI interaction, even if it contains
 		// an interactionId in an extension field.
-		result, err := rt.DispatchCommand(clientkeystats.WithRemoteSession(ctx, remote), sessionID, map[string]any{
-			"sessionId": sessionID, "commandId": cmd.CommandID, "type": cmd.Type, "payload": cmd.Payload,
-		})
+		result, err := rt.DispatchCommand(clientkeystats.WithRemoteSession(ctx, remote), sessionID, dispatch)
 		if err != nil {
 			diag := chatruntime.SanitizeCanonicalDiagnostic(err, chatruntime.DiagnosticOptions{
 				FallbackCode: "chat_runtime_failed", IncludeDetails: true, IncludeStatusCode: true,

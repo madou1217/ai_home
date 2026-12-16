@@ -3,7 +3,7 @@ import type {
   MutableRefObject,
   SetStateAction,
 } from 'react';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { message } from 'antd';
 import { sessionsAPI } from '@/services/api';
 import {
@@ -22,6 +22,7 @@ type ApplyProjectSnapshot = (
 ) => AggregatedProject[];
 
 interface ProjectCatalogTransportOptions {
+  readonly enabled: boolean;
   readonly activeRef: MutableRefObject<boolean>;
   readonly initialSelection: PersistedChatSelection;
   readonly applyProjectSnapshot: ApplyProjectSnapshot;
@@ -30,6 +31,7 @@ interface ProjectCatalogTransportOptions {
 }
 
 export interface ProjectCatalogTransport {
+  readonly hasFreshSnapshot: boolean;
   readonly loadProjects: (selection?: PersistedChatSelection) => Promise<void>;
   readonly cancelPendingSelection: () => void;
   readonly pauseProjectWatch: () => void;
@@ -37,12 +39,14 @@ export interface ProjectCatalogTransport {
 }
 
 export function useProjectCatalogTransport({
+  enabled,
   activeRef,
   initialSelection,
   applyProjectSnapshot,
   setLoadingProjects,
   setPassiveRunningSessionKeys,
 }: ProjectCatalogTransportOptions): ProjectCatalogTransport {
+  const [hasFreshSnapshot, setHasFreshSnapshot] = useState(false);
   const pendingSelectionRef = useRef<PersistedChatSelection>(initialSelection);
   const snapshotReceivedAtRef = useRef(0);
   const httpRequestRef = useRef(0);
@@ -64,6 +68,7 @@ export function useProjectCatalogTransport({
   const applyFreshSnapshot = useCallback((projects: AggregatedProject[]) => {
     const selection = pendingSelectionRef.current;
     const applied = applyProjectSnapshot(projects, selection);
+    setHasFreshSnapshot(true);
     // 新登记的远程目录可能晚于第一份快照；只在项目出现或用户另选时消费。
     if (selection.sessionId || !selection.projectPath
       || applied.some((project) => project.path === selection.projectPath)) {
@@ -71,6 +76,7 @@ export function useProjectCatalogTransport({
     }
   }, [applyProjectSnapshot, cancelPendingSelection]);
   const loadProjectsFromHttp = useCallback(async (): Promise<void> => {
+    clearRefreshFallbackTimer();
     const requestId = ++httpRequestRef.current;
     const snapshotReceivedAt = snapshotReceivedAtRef.current;
     setLoadingProjects(true);
@@ -101,15 +107,21 @@ export function useProjectCatalogTransport({
     if (watchRef.current && snapshotReceivedAtRef.current > 0) {
       const previousSnapshotAt = snapshotReceivedAtRef.current;
       setLoadingProjects(true);
+      // Arm the fallback before requesting a snapshot: the watch may fail,
+      // or deliver the snapshot, before the HTTP acknowledgement returns.
+      const fallback = window.setTimeout(() => {
+        if (refreshFallbackTimerRef.current === fallback && snapshotReceivedAtRef.current === previousSnapshotAt) {
+          void loadProjectsFromHttp();
+        }
+      }, 2000);
+      refreshFallbackTimerRef.current = fallback;
       try {
         await sessionsAPI.requestProjectsSnapshot();
-        refreshFallbackTimerRef.current = window.setTimeout(() => {
-          if (snapshotReceivedAtRef.current <= previousSnapshotAt) {
-            void loadProjectsFromHttp();
-          }
-        }, 2000);
         return;
-      } catch (_error) {}
+      } catch {
+        if (refreshFallbackTimerRef.current !== fallback) return;
+        clearRefreshFallbackTimer();
+      }
     }
     await loadProjectsFromHttp();
   }, [clearRefreshFallbackTimer, loadProjectsFromHttp, setLoadingProjects]);
@@ -126,7 +138,7 @@ export function useProjectCatalogTransport({
     watch?.close();
   }, [clearRefreshFallbackTimer]);
   const resumeProjectWatch = useCallback((): void => {
-    if (typeof window === 'undefined') return;
+    if (!enabled || typeof window === 'undefined') return;
     pauseProjectWatch();
     const watch = sessionsAPI.watchProjects({
       onSnapshot: ({ projects }) => {
@@ -160,7 +172,7 @@ export function useProjectCatalogTransport({
           watchReconnectTimerRef.current = null;
           if (document.visibilityState !== 'hidden') resumeWatchRef.current();
         }, 1500);
-        if (snapshotReceivedAtRef.current === 0) {
+        if (snapshotReceivedAtRef.current === 0 || refreshFallbackTimerRef.current !== null) {
           void loadProjectsRef.current(pendingSelectionRef.current);
         }
       },
@@ -169,6 +181,7 @@ export function useProjectCatalogTransport({
   }, [
     activeRef,
     applyFreshSnapshot,
+    enabled,
     clearRefreshFallbackTimer,
     pauseProjectWatch,
     setLoadingProjects,
@@ -177,11 +190,14 @@ export function useProjectCatalogTransport({
   resumeWatchRef.current = resumeProjectWatch;
 
   useEffect(() => {
+    setHasFreshSnapshot(false);
+    if (!enabled) return;
     activeRef.current = true;
-    pendingSelectionRef.current = initialSelection;
+    snapshotReceivedAtRef.current = 0;
     const cachedProjects = readCachedProjects();
     if (cachedProjects.length > 0) {
-      applyProjectSnapshot(cachedProjects, initialSelection);
+      // Never replay a consumed deep link when switching back from Chat.
+      applyProjectSnapshot(cachedProjects, pendingSelectionRef.current);
       setLoadingProjects(false);
     } else {
       setLoadingProjects(true);
@@ -200,12 +216,12 @@ export function useProjectCatalogTransport({
   }, [
     activeRef,
     applyProjectSnapshot,
-    initialSelection,
+    enabled,
     loadProjectsFromHttp,
     pauseProjectWatch,
     resumeProjectWatch,
     setLoadingProjects,
   ]);
 
-  return { loadProjects, cancelPendingSelection, pauseProjectWatch, resumeProjectWatch };
+  return { hasFreshSnapshot: enabled && hasFreshSnapshot, loadProjects, cancelPendingSelection, pauseProjectWatch, resumeProjectWatch };
 }

@@ -201,6 +201,7 @@ export type ChatRuntimeCommand<N extends ChatRuntimeCommandName = ChatRuntimeCom
     readonly commandId: string;
     readonly sessionId: string;
     readonly type: K;
+    readonly expectedExecutionAccountRef?: string;
     readonly payload: Readonly<CommandPayloadByName[K]>;
   };
 }[N];

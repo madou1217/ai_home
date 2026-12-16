@@ -158,7 +158,7 @@ export function withGatewayAccounts(
 /**
  * 换账号时该做什么。三种结果：
  * - `ignore`：目标没变（网关目标按裸 `gateway` 比较，与 provider 无关）。
- * - `retarget`：**同 provider** 且已有服务端会话 → 换执行凭据、会话不变（服务端 open 时 rebind，
+ * - `retarget`：**同 provider** 且已有服务端会话 → 换执行凭据、会话不变（用户选择时显式 rebind，
  *   时间线保留、harness 换账号并回填历史）。
  * - `new-session`：跨 provider（协议不同）或还没有服务端会话（草稿）→ 按原行为新建。
  *
@@ -183,38 +183,52 @@ export function resolveChatAccountChange(input: {
   if (String(input.projectPath || '').trim()) return 'new-session';
   // 网关目标不携带 provider 语义（全局池），不算跨 provider。
   if (!isAihServerAccount(input.account) && input.provider !== input.account.provider) return 'new-session';
-  if (input.draft || !input.runtimeSessionId) return 'new-session';
+  // Go Chat 没有 nativeSessionId，取得 runtimeSessionId 后也可能仍标记 draft。
+  if (!input.runtimeSessionId) return 'new-session';
   return 'retarget';
 }
 
 /** 两个目标标识是否指同一个目标（网关目标兼容旧 `gateway:<provider>` 后缀）。 */
-function sameChatTarget(left?: string | null, right?: string | null): boolean {
+export function sameChatTarget(left?: string | null, right?: string | null): boolean {
   const a = String(left || '').trim();
   const b = String(right || '').trim();
   if (a === b) return true;
   return isGatewaySelectionScope(a) && isGatewaySelectionScope(b);
 }
 
+// Older snapshots predate canonical provider:chat:account runtime ids.
+// Their persisted account is still checked by the exact read and the Go actor.
+export function matchesChatRuntime(target: SessionRuntimeTarget, runtimeId?: string): boolean {
+  const prefix = `${target.provider}:chat:`;
+  return Boolean(target.projectPath) || !runtimeId?.startsWith(prefix)
+    || sameChatTarget(runtimeId.slice(prefix.length), target.executionAccountRef);
+}
+
 function resolveChatTarget(input: ResolveTargetInput): SessionRuntimeTargetResolution {
-  const account = input.account;
-  // chat 的 harness home 是全局的，但**执行作用域有两种并存**（2026-11-04）：
-  //   - 选了具体账号 → 单账号直连（服务端写 X-Account-Ref/X-Provider，用该账号凭据）；
-  //   - 选 aih-server / 未选 → 网关池化（不钉账号，由网关在池里挑）。
-  // 会话 provider 保持原值（harness 目录命名与模型元数据解析仍要用它）。
-  if (account && !isAihServerAccount(account) && account.provider !== input.session.provider) {
+  const { session, account } = input;
+  // 账号目录比会话目录晚到，或只包含可调度账号。不能把缺席、默认账号或
+  // 小窗上一次的选择当成换号请求。旧 gateway:<provider> 与裸 gateway 同义。
+  const bound = session.accountRef?.trim();
+  // Only a new draft may inherit the picker. A legacy file with no account
+  // used the gateway pool; its first import must not depend on catalog timing.
+  const creating = session.draft && !session.runtimeSessionId;
+  if (creating && !bound && account && !isAihServerAccount(account) && account.provider !== session.provider) {
     return blocked('provider_mismatch');
   }
-  const executionAccountRef = account
-    ? chatAccountIdentity(account) || GATEWAY_RUNTIME_SCOPE
-    : GATEWAY_RUNTIME_SCOPE;
+  const scope = bound || (creating ? chatAccountIdentity(account) : GATEWAY_RUNTIME_SCOPE);
+  const executionAccountRef = !scope || isGatewaySelectionScope(scope) ? GATEWAY_RUNTIME_SCOPE : scope;
+  // /sessions 的 POST 可以改写执行账号。已知运行时 ID 只做精确查询；
+  // 只有旧版文件需要由服务端导入，真正的新草稿没有任何 ID。
+  const identity = session.runtimeSessionId
+    ? { sessionId: session.runtimeSessionId }
+    : session.draft ? {} : { chatSessionId: session.id };
   return {
     status: 'ready',
     target: {
-      provider: input.session.provider,
+      provider: session.provider,
       executionAccountRef,
       projectPath: '',
-      ...(input.session.runtimeSessionId || !input.session.draft
-        ? { chatSessionId: input.session.runtimeSessionId || input.session.id } : {}),
+      ...identity,
       policy: { approvalMode: 'confirm' },
     },
   };

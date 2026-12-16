@@ -7,6 +7,7 @@ export interface ConfirmActionOptions {
   okText?: string;
   cancelText?: string;
   danger?: boolean;
+  signal?: AbortSignal;
 }
 
 /**
@@ -20,16 +21,27 @@ export function confirmAction({
   okText = '确认',
   cancelText = '取消',
   danger = false,
+  signal,
 }: ConfirmActionOptions): Promise<boolean> {
   return new Promise((resolve) => {
-    Modal.confirm({
+    if (signal?.aborted) return resolve(false);
+    const finish = (ok: boolean) => {
+      signal?.removeEventListener('abort', cancel);
+      resolve(ok);
+    };
+    const cancel = () => {
+      dialog.destroy();
+      finish(false);
+    };
+    const dialog = Modal.confirm({
       title,
       content,
       okText,
       cancelText,
       okButtonProps: danger ? { danger: true } : undefined,
-      onOk: () => resolve(true),
-      onCancel: () => resolve(false),
+      onOk: () => finish(true),
+      onCancel: () => finish(false),
     });
+    signal?.addEventListener('abort', cancel, { once: true });
   });
 }

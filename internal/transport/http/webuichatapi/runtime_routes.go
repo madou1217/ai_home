@@ -277,10 +277,11 @@ func (handler *Handler) ServeSessionsCollection(response http.ResponseWriter, re
 		)
 		if isChat {
 			sess, err = rt.OpenChatSession(request.Context(), chatruntime.OpenChatSessionInput{
-				ChatSessionID:       dto.ChatSessionID,
-				Provider:            dto.Provider,
-				ExecutionAccountRef: dto.ExecutionAccountRef,
-				ReadOnly:            dto.ReadOnly,
+				ExpectedExecutionAccountRef: dto.ExpectedExecutionAccountRef,
+				ChatSessionID:               dto.ChatSessionID,
+				Provider:                    dto.Provider,
+				ExecutionAccountRef:         dto.ExecutionAccountRef,
+				ReadOnly:                    dto.ReadOnly,
 			})
 		} else {
 			sess, err = rt.CreateSession(request.Context(), chatruntime.CreateSessionInput{

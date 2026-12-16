@@ -25,6 +25,7 @@ import { useChatAccountCatalog } from '@/features/chat-workspace/use-chat-accoun
 import { chatAccountIdentity } from '@/components/chat/aih-server-account';
 import { useProjectDialogs } from '@/features/chat-workspace/use-project-dialogs';
 import { useProjectCatalog } from '@/features/chat-workspace/use-project-catalog';
+import { useChatDirectory } from '@/features/chat-workspace/use-chat-directory';
 import { useWorkDirectory } from '@/features/chat-workspace/use-work-directory';
 import type { PersistedChatSelection } from '@/features/chat-workspace/runtime-types';
 import { createRuntimeInstanceIdentity } from '@/features/chat-runtime/runtime-instance-identity';
@@ -90,7 +91,9 @@ export function useChatPageState(
       }
       // 移动端 / 快捷小窗没有主站路由语义，沿用原有 pathname + localStorage 行为。
       if (resolveAppRoutePathname(window.location.pathname) === WORK_ROUTE_PATH) return 'work';
-      if (new URLSearchParams(window.location.search).get('projectPath')) return 'work';
+      const query = new URLSearchParams(window.location.search);
+      if (query.get('projectPath')) return 'work';
+      if (query.get('sessionId')) return 'chat';
       return (window.localStorage.getItem(STORAGE_KEY_CHAT_MODE) as WorkspaceMode) || 'chat';
     }
     return 'chat';
@@ -126,10 +129,19 @@ export function useChatPageState(
   }, [locationMode, location?.search]);
 
   // 快捷窗口只认 URL 里显式指定的会话：不继承主窗口上次停留的会话（那可能是别的工作区里正在跑的长会话）。
-  const initialSelectionRef = useRef<PersistedChatSelection>(
-    options.urlSelectionOnly ? readUrlSelection() : readPersistedSelection(),
-  );
-  const projectCatalog = useProjectCatalog(initialSelectionRef.current);
+  const [initial, setInitial] = useState<PersistedChatSelection>(() => (
+    options.urlSelectionOnly ? readUrlSelection() : readPersistedSelection()
+  ));
+  const pathless = Boolean(initial.sessionId && !initial.projectPath);
+  const [legacyLink, setLegacyLink] = useState(false);
+  const onLegacyLink = useCallback(() => setLegacyLink(true), []);
+  // A pathless link belongs to Chat first. Work can be browsed in parallel,
+  // but its project cache must not claim a matching ID before that lookup.
+  const projectCatalog = useProjectCatalog(pathless ? {} : initial,
+    workspaceMode === 'work' || Boolean(initial.projectPath) || (pathless && legacyLink));
+  const pendingChatRestore = Boolean(initial.sessionId && !projectCatalog.selectedSession);
+  const checkingChat = pendingChatRestore && pathless && !legacyLink;
+  const chatDirectory = useChatDirectory(workspaceMode === 'chat' || checkingChat);
   // 「选中工作区会话 → Work」的业务语义要保留，但不能让它覆盖路由显式进入的模式：
   // 从 /work 进入时，若恢复出的是上次的纯聊天会话，原 effect 会立刻
   // handleModeChange('chat') 把 URL replace 回 /chat，表现为点 Work 后弹回 Chat。
@@ -149,23 +161,25 @@ export function useChatPageState(
     handleModeChange(session.projectPath ? 'work' : 'chat');
   }, [projectCatalog.selectedSession?.id, projectCatalog.selectedSession?.projectPath, handleModeChange, routeDrivenMode]);
   // chat 模式会话(无 projectPath)不在 canonical/project 目录里,需单独从 chat-sessions 恢复
-  const { cancelChatRestore, pendingChatRestore } = useChatSessionRestore({
-    initialSelection: initialSelectionRef.current,
-    selectedSession: projectCatalog.selectedSession,
+  const cancelChatRestore = useChatSessionRestore({
+    pending: checkingChat,
+    directory: chatDirectory,
+    onLegacyLink,
+    initialSelection: initial,
     setSelectedSession: projectCatalog.setSelectedSession,
   });
   const { workScope, handleWorkScopeChange, directoryProjects } = useWorkDirectory(
     projectCatalog,
     workspaceMode,
     Boolean(options.desktopSidebar),
-    initialSelectionRef.current,
+    initial,
   );
   const canonicalDirectory = useCanonicalSessionDirectory(
-    pendingChatRestore ? [] : directoryProjects,
+    checkingChat && workspaceMode === 'chat' ? [] : directoryProjects,
     resolveCanonicalSessionDirectoryFocus(projectCatalog.selectedSession, {
-      provider: initialSelectionRef.current.provider,
-      projectPath: initialSelectionRef.current.projectPath,
-      nativeSessionId: initialSelectionRef.current.sessionId,
+      provider: initial.provider,
+      projectPath: initial.projectPath,
+      nativeSessionId: initial.sessionId,
     }),
     undefined,
     { catalogLoading: projectCatalog.loadingProjects },
@@ -177,9 +191,17 @@ export function useChatPageState(
   );
   const [selectedModel, setSelectedModel] = useState('');
   const [mobileShowChat, setMobileShowChat] = useState(false);
+  const onPathlessMiss = useCallback(() => {
+    setInitial({});
+    message.warning('当前设备的对话和工作区中都没有找到该会话。');
+  }, []);
   const cancelCanonicalRestore = useCanonicalSessionRestore({
-    initialSelection: initialSelectionRef.current,
-    ready: !pendingChatRestore && canonicalDirectory.ready,
+    initialSelection: initial,
+    // The first cached Work snapshot or a failed refresh cannot consume a
+    // legacy link. Only a successful live lookup can settle a pathless miss.
+    ready: !checkingChat && canonicalDirectory.ready && (!pathless || !pendingChatRestore
+      || (projectCatalog.hasFreshSnapshot && !canonicalDirectory.stale && !canonicalDirectory.offlineCached)),
+    onPathlessMiss,
     directoryProjects: canonicalDirectory.projects,
     catalogProjects: projectCatalog.projects,
     selectedSession: projectCatalog.selectedSession,
@@ -188,7 +210,7 @@ export function useChatPageState(
     setExpandedProjects: projectCatalog.setExpandedProjects,
   });
   const cancelSelectionRestore = useCallback(() => {
-    initialSelectionRef.current = {};
+    setInitial({});
     cancelCanonicalRestore();
     cancelChatRestore();
     projectCatalog.cancelPendingSelection();
@@ -211,7 +233,11 @@ export function useChatPageState(
     ]);
   }, [canonicalDirectory.refresh, projectCatalog.loadProjects]);
   // 运行时已通过 onSessionChange 更新选择；后台刷新不能再选回刚离开的会话。
-  const refreshProjectList = useCallback(() => refreshSessionDirectory(), [refreshSessionDirectory]);
+  const retryChat = checkingChat && chatDirectory.failed;
+  const refreshProjectList = useCallback(async () => {
+    if (retryChat) return chatDirectory.refresh();
+    await refreshSessionDirectory();
+  }, [refreshSessionDirectory, retryChat, chatDirectory.refresh]);
   const handleSelectProject = useCallback((project: AggregatedProject): void => {
     cancelSelectionRestore();
     projectCatalog.selectProject(project);
@@ -234,7 +260,7 @@ export function useChatPageState(
   }, [cancelSelectionRestore, handleModeChange, handleSelectProject, projectCatalog, refreshSessionDirectory]);
 
   useMobileImmersiveMode(mobile, mobileShowChat);
-  usePersistedChatSelection(projectCatalog.selectedProject, projectCatalog.selectedSession, workspaceMode === 'chat');
+  usePersistedChatSelection(projectCatalog.selectedProject, projectCatalog.selectedSession, workspaceMode === 'chat', pendingChatRestore);
   useEffect(() => {
     if (!mobile) return;
     if (!projectCatalog.selectedProject && !projectCatalog.selectedSession) {
@@ -247,10 +273,10 @@ export function useChatPageState(
   const mobileDeepLinkRef = useRef(false);
   useEffect(() => {
     if (!mobile || mobileDeepLinkRef.current) return;
-    if (!shouldMobileDeepLinkEnterChat(initialSelectionRef.current, projectCatalog.selectedSession)) return;
+    if (!shouldMobileDeepLinkEnterChat(initial, projectCatalog.selectedSession)) return;
     mobileDeepLinkRef.current = true;
     setMobileShowChat(true);
-  }, [mobile, projectCatalog.selectedSession]);
+  }, [initial, mobile, projectCatalog.selectedSession]);
 
   const handleSelectSession = useCallback((session: Session): void => {
     cancelSelectionRestore();
@@ -281,6 +307,7 @@ export function useChatPageState(
       projectCatalog.setSelectedSession({
         id: `draft-${Date.now()}`,
         title: '新对话',
+        accountRef: chatAccountIdentity(account),
         updatedAt: Date.now(),
         provider: account.provider,
         draft: true,
@@ -335,6 +362,8 @@ export function useChatPageState(
     workScope,
     handleWorkScopeChange,
     projectCatalog,
+    chatDirectory,
+    pendingChatRestore,
     canonicalDirectory,
     accountCatalog,
     selectedModel,
@@ -430,8 +459,8 @@ export function ChatConversationContent({
               if (action === 'ignore') return;
               accountCatalog.setSelectedAccount(account);
               if (action === 'retarget') {
-                // 同 provider 换账号 = 换执行凭据：会话与时间线不变，服务端 open 时会 rebind，
-                // harness 换到新账号并用会话历史回填。
+                // 仅在运行时确认换号成功后更新选择；重新打开只读原会话。
+                setSelectedModel('');
                 projectCatalog.setSelectedSession({
                   ...session,
                   accountRef: chatAccountIdentity(account),
@@ -445,7 +474,7 @@ export function ChatConversationContent({
                   id: `draft-${Date.now()}`, updatedAt: Date.now(), provider: account.provider, draft: true,
                   ...(session.projectPath
                     ? { title: session.title || '新会话', projectPath: session.projectPath }
-                    : { title: '新对话' }),
+                    : { title: '新对话', accountRef: chatAccountIdentity(account) }),
                 };
                 carryDraft(createRuntimeInstanceIdentity(next).key);
                 projectCatalog.setSelectedSession(next);

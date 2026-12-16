@@ -87,7 +87,7 @@ export default function ComposerToolbar({ props, controller, onSelectImages }: P
           value={props.accountRef}
           disabled={controller.busy || !canSwitchComposerAccount(controller.policy)}
           grouped={props.workspaceMode === 'chat'}
-          selectionHint={props.workspaceMode === 'chat' ? '切换后新建会话' : undefined}
+          selectionHint={props.workspaceMode === 'chat' ? (props.draft ? '切换后新建会话' : '跨服务商切换会新建会话') : undefined}
           options={props.accounts.map((account) => ({
             id: chatAccountIdentity(account),
             provider: account.provider,

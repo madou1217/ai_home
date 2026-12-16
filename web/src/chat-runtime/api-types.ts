@@ -26,6 +26,7 @@ export interface ChatRuntimeSession {
 
 export interface CreateSessionInput {
   readonly chatSessionId?: string;
+  readonly expectedExecutionAccountRef?: string;
   readonly provider: string;
   readonly executionAccountRef: string;
   readonly projectPath?: string;
@@ -116,7 +117,7 @@ export interface ChatRuntimeAttachment {
   readonly createdAt: number;
 }
 
-type WithoutSessionId<Command> = Command extends unknown ? Omit<Command, 'sessionId'> : never;
+type WithoutSessionId<Command> = Command extends unknown ? Omit<Command, 'sessionId' | 'expectedExecutionAccountRef'> : never;
 
 export type SessionCommandInput<N extends ChatRuntimeCommandName = ChatRuntimeCommandName> =
   WithoutSessionId<Extract<ChatRuntimeCommand, { type: N }>>;
@@ -162,6 +163,12 @@ export interface SessionVisibilitySource {
 }
 
 export interface SessionRuntimeControllerOptions {
+  readonly readOnly?: boolean;
+  readonly chatBinding?: {
+    readonly executionAccountRef: string;
+    readonly matchesRuntime: (runtimeId?: string) => boolean;
+    readonly matchesAccount: (ref: string) => boolean;
+  };
   readonly visibilitySource?: SessionVisibilitySource;
   readonly frameScheduler?: FrameScheduler;
   readonly reconnectScheduler?: ReconnectScheduler;

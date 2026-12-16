@@ -40,6 +40,11 @@ export class SessionProjectionStore {
 
   readonly getSnapshot = (): SessionProjection => this.published;
 
+  // A dispatch can resume after an upload before the next animation frame.
+  get runtimeId(): string | undefined {
+    return this.state.runtimeId;
+  }
+
   getConnectionState(): SessionConnectionState {
     return this.connectionState;
   }

@@ -23,6 +23,7 @@ export default function MobileChat(_props: MobilePageProps) {
   const [archivedOpen, setArchivedOpen] = useState(false);
   const sessions = useMobileChatSessions({
     mode: state.workspaceMode,
+    chatDirectory: state.chatDirectory,
     selectedSession: state.projectCatalog.selectedSession,
     runningSessionKeys: state.runningSessionKeys,
     onRefreshDirectory: state.refreshProjectList,

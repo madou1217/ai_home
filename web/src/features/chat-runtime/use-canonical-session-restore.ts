@@ -8,6 +8,7 @@ import { CanonicalRestoreIntent } from './canonical-restore-intent';
 interface CanonicalSessionRestoreInput {
   readonly initialSelection: PersistedChatSelection;
   readonly ready: boolean;
+  readonly onPathlessMiss?: () => void;
   readonly directoryProjects: readonly AggregatedProject[];
   readonly catalogProjects: readonly AggregatedProject[];
   readonly selectedSession: Session | null;
@@ -23,18 +24,24 @@ export function useCanonicalSessionRestore(input: CanonicalSessionRestoreInput):
   useEffect(() => {
     const intent = intentRef.current;
     if (!intent) return;
+    const pending = intent.selection();
     const resolution = resolveCanonicalSessionSelection({
       ready: input.ready,
       projects: input.directoryProjects,
       selectedSession: input.selectedSession,
-      persistedSelection: intent.selection(),
+      persistedSelection: pending,
     });
     intent.observe({
       ready: input.ready,
       projects: input.directoryProjects,
       selectedSession: input.selectedSession,
     });
-    if (!resolution) return;
+    if (!resolution) {
+      if (pending.sessionId && !pending.projectPath && !input.selectedSession && !intent.isPending()) {
+        input.onPathlessMiss?.();
+      }
+      return;
+    }
     const project = input.catalogProjects.find(({ path }) => path === resolution.projectPath)
       || input.directoryProjects.find(({ path }) => path === resolution.projectPath);
     if (!project) return;
@@ -45,6 +52,7 @@ export function useCanonicalSessionRestore(input: CanonicalSessionRestoreInput):
     input.catalogProjects,
     input.directoryProjects,
     input.ready,
+    input.onPathlessMiss,
     input.selectedSession,
     input.setExpandedProjects,
     input.setSelectedProject,

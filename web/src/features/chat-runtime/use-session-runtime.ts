@@ -11,6 +11,7 @@ import type {
   RuntimeTargetBlockReason,
 } from './session-surface-policy';
 import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
+import { matchesChatRuntime, sameChatTarget } from './session-surface-policy';
 import { sessionOpenCoordinator } from './session-open-coordinator';
 
 export interface RuntimeFailure {
@@ -89,7 +90,10 @@ export function useSessionRuntime(
     setConnection({ phase: 'connecting' });
     // 创建成功后立刻记住会话对象：同一目标的重试直接复用它，一次 HTTP 都不再发。
     // 没有 chatSessionId 的创建不是幂等操作，重试再建只会得到更多谁也不引用的空会话。
-    const cached = createdSessionRef.current;
+    // A Chat restore can be retried with an exact read. Do not reuse an old
+    // credential after another tab switched the same session.
+    const cached = activeResolution.target.sessionId && !activeResolution.target.projectPath
+      ? null : createdSessionRef.current;
     void openSessionRuntime(activeResolution.target, browserApi, {
       deviceKey: !activeResolution.target.sessionId && !activeResolution.target.chatSessionId
         && !activeResolution.target.nativeSessionId ? resolutionKey : deviceKey,
@@ -113,12 +117,14 @@ export function useSessionRuntime(
         if (disposed) opened.dispose();
         else {
           setConnection({ phase: 'ready', controller: opened, readOnly: opened.readOnly });
-          // Only release the temporary lock for an already verified Work owner.
+          // Only release the temporary lock for an already verified owner.
           // Explicit observers and credential-conflict fallbacks stay read-only.
           const target = activeResolution.target;
           const session = createdSessionRef.current?.session;
-          if (opened.readOnly && !target.readOnly && target.projectPath && target.sessionId
-            && session?.sessionId === target.sessionId && session.executionAccountRef === target.executionAccountRef
+          if (opened.readOnly && !target.readOnly && target.sessionId
+            && session?.sessionId === target.sessionId
+            && (target.projectPath ? session.executionAccountRef === target.executionAccountRef
+              : sameChatTarget(session.executionAccountRef, target.executionAccountRef))
             && isActiveSessionState(session.state)) {
             const releaseWhenIdle = () => {
               const projection = opened.store.getSnapshot();
@@ -171,6 +177,9 @@ export async function openSessionRuntime(
   if (!session) {
     try {
       session = await sessionOpenCoordinator.open(target, api, options.deviceKey);
+      if (!target.projectPath && !sameChatTarget(session.executionAccountRef, target.executionAccountRef)) {
+        throw new ChatRuntimeApiError('chat_session_account_mismatch', 409);
+      }
       options.onSessionAcquired?.(session);
     } catch (error) {
       // A running session may be observed by another WebUI surface. Retry as a
@@ -192,8 +201,13 @@ export async function openSessionRuntime(
   }
   const controller = new SessionRuntimeController(session.sessionId, api, {
     visibilitySource: typeof document === 'undefined' ? undefined : document,
+    readOnly,
+    chatBinding: target.projectPath ? undefined : {
+      executionAccountRef: session.executionAccountRef,
+      matchesRuntime: (id) => matchesChatRuntime(target, id),
+      matchesAccount: (ref) => sameChatTarget(ref, target.executionAccountRef),
+    },
   });
-  Object.defineProperty(controller, 'readOnly', { value: readOnly, enumerable: false });
   // 先把控制器交给工作区，快照在后台加载：慢快照只让时间线晚到，不会让整页停在
   // 「正在连接原生运行时…」；首屏失败再通过 onStartError 切错误态。
   void controller.start().then(

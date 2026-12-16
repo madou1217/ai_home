@@ -327,7 +327,7 @@ export default function ChatMiniWindow(props: ChatMiniWindowProps = {}) {
           ) : null}
           {session && selectedAccount && !persistedSessionOwnsCanonicalRoute ? (
             <MiniRuntime
-              key={`${session.id}:${chatAccountIdentity(selectedAccount)}`}
+              key={session.id}
               session={session}
               account={selectedAccount}
               accounts={runtimeAccountsForSession(session, accounts)}
@@ -370,7 +370,7 @@ function MiniRuntime({
   }), [account, approvalMode, session]);
   const connection = useSessionRuntime(
     resolution,
-    `${session.id}:${chatAccountIdentity(account)}:${reconnectAttempt}`,
+    `${session.id}:${reconnectAttempt}`,
     onSessionResolved,
   );
 
@@ -447,8 +447,8 @@ function MiniRuntimeReady({
     try { await actions.interrupt(); }
     catch (error) { setActionError(error instanceof Error ? error.message : '停止失败'); }
   }, [actions]);
-  const canStop = projection.state === 'running' || projection.state === 'starting'
-    || projection.state === 'waiting_input' || projection.state === 'completing';
+  const canStop = !controller.readOnly && (projection.state === 'running' || projection.state === 'starting'
+    || projection.state === 'waiting_input' || projection.state === 'completing');
   const target = resolution.status === 'ready' ? resolution.target : fallbackTarget(session, account);
   const stateText = MINI_STATE_LABELS[projection.state] || projection.state;
   const statusTag = projection.connectionState !== 'connected'
@@ -476,10 +476,10 @@ function MiniRuntimeReady({
       ) : null}
       <SessionWorkspace
         controller={controller}
-        runtimeTarget={target}
+        runtimeTarget={{ ...target, ...(controller.readOnly ? { readOnly: true } : {}) }}
         title={session.title || MINI_SESSION_TITLE}
         accounts={accounts}
-        accountRef={chatAccountIdentity(account)}
+        accountRef={target.executionAccountRef}
         selectedModel={model}
         approvalMode={approvalMode}
         onAccountChange={onAccountChange}

@@ -624,9 +624,17 @@ func (s *Service) dispatchOwnedCommand(ctx context.Context, sessionID string, in
 			return nil, err
 		}
 	}
+	release, err := s.chatSessions.enterBinding(sessionID, false)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	sess, err := s.publisher.RequireSession(ctx, sessionID)
 	if err != nil {
 		return nil, err
+	}
+	if expected, ok := input["expectedExecutionAccountRef"]; ok && !matchesChatBinding(sess, expected) {
+		return nil, chatAccountMismatch()
 	}
 	cmdID := strings.TrimSpace(asString(input["commandId"]))
 	cmdType := strings.TrimSpace(asString(input["type"]))
@@ -666,6 +674,9 @@ func (s *Service) dispatchOwnedCommand(ctx context.Context, sessionID string, in
 	}
 
 	actor, err := s.actors.Acquire(ctx, sess, nil)
+	if err == nil && IsChatSession(sess) && !matchesChatBinding(sess, actor.accountRef) {
+		err = chatAccountMismatch()
+	}
 	if err != nil {
 		trace.Finish(map[string]any{"status": "failed", "errorCode": errCodeOf(err, "chat_command_failed")})
 		return nil, s.wrapBranchError(ctx, sessionID, cmdType, cmdID, err)
@@ -765,11 +776,16 @@ func (s *Service) branchChatSession(ctx context.Context, hctx CommandHandlerCont
 			if seed != nil {
 				regenPayload = seed.Regeneration
 			}
-			_, derr := s.DispatchCommand(ctx, child.SessionID, map[string]any{
+			generate := map[string]any{
 				"commandId": genCmdID,
 				"type":      "turn.submit",
 				"payload":   regenPayload,
-			})
+			}
+			if IsChatSession(sess) {
+				// On resume the deterministic child may have been retargeted.
+				generate["expectedExecutionAccountRef"] = sess.ExecutionAccountRef
+			}
+			_, derr := s.DispatchCommand(ctx, child.SessionID, generate)
 			if derr != nil {
 				return nil, derr
 			}

@@ -24,7 +24,9 @@ export interface CanonicalSessionSelection {
 export function resolveCanonicalSessionSelection(
   input: CanonicalSelectionInput,
 ): CanonicalSessionSelection | null {
-  if (!input.ready || input.selectedSession?.draft) return null;
+  // A selected Chat is never a candidate for a Work directory update, even
+  // if a native session happens to have the same id and provider.
+  if (!input.ready || input.selectedSession?.draft || (input.selectedSession && !input.selectedSession.projectPath)) return null;
   const identity = input.selectedSession
     ? sessionIdentity(input.selectedSession)
     : persistedIdentity(input.persistedSelection);

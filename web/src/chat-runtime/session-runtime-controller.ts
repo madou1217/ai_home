@@ -1,3 +1,4 @@
+import { ChatRuntimeApiError } from './api-client';
 import { parseChatRuntimeEvent } from './event-parser';
 import { SessionProjectionStore } from './session-projection-store';
 import { loadEarlierTimeline } from './timeline-history-loader';
@@ -6,6 +7,7 @@ import type {
   ChatRuntimeAttachment,
   ChatRuntimeAttachmentUpload,
   ChatRuntimeCommandResult,
+  ChatRuntimeSession,
   CommandCatalogEntry,
   ComposerCatalog,
   SessionCommandInput,
@@ -19,7 +21,9 @@ const RECONNECT_DELAY_MS = 1000;
 
 export class SessionRuntimeController {
   /** True when this browser surface attached only for read-only observation. */
-  readOnly = false;
+  readonly readOnly: boolean;
+  private readonly chatBinding?: SessionRuntimeControllerOptions['chatBinding'];
+  private switchingAccount = false;
   readonly store: SessionProjectionStore;
   private readonly scheduleReconnect: (callback: () => void) => () => void;
   private eventStream?: ReturnType<ChatRuntimeApi['openEvents']>;
@@ -37,6 +41,8 @@ export class SessionRuntimeController {
     private readonly api: ChatRuntimeApi,
     options: SessionRuntimeControllerOptions = {},
   ) {
+    this.readOnly = Boolean(options.readOnly);
+    this.chatBinding = options.chatBinding;
     this.store = new SessionProjectionStore(sessionId, options.frameScheduler);
     this.scheduleReconnect = options.reconnectScheduler ?? browserReconnectScheduler;
     const visibility = options.visibilitySource;
@@ -73,7 +79,11 @@ export class SessionRuntimeController {
     if (this.disposed) throw new Error('chat_runtime_controller_disposed');
     await this.waitUntilDispatchReady();
     if (this.disposed) throw new Error('chat_runtime_controller_disposed');
-    const command = { ...input, sessionId: this.sessionId } as ChatRuntimeCommand;
+    this.assertWritable();
+    const command = {
+      ...input, sessionId: this.sessionId,
+      ...(this.chatBinding ? { expectedExecutionAccountRef: this.chatBinding.executionAccountRef } : {}),
+    } as ChatRuntimeCommand;
     return this.api.dispatchCommand(this.sessionId, command);
   }
 
@@ -99,6 +109,37 @@ export class SessionRuntimeController {
     return task;
   }
 
+  private assertWritable(): void {
+    if (this.readOnly) throw new Error('当前窗口仅可查看。');
+    if (this.switchingAccount || (this.chatBinding && !this.chatBinding.matchesRuntime(this.store.runtimeId))) {
+      throw new ChatRuntimeApiError('chat_session_account_mismatch', 409, undefined,
+        '会话绑定的账号已变化，请从列表重新打开并核对账号。');
+    }
+  }
+
+  /** Only an explicit account choice may replace the existing Chat actor. */
+  async retargetChat(provider: string, executionAccountRef: string): Promise<ChatRuntimeSession> {
+    if (this.disposed || !this.chatBinding || !executionAccountRef) throw new Error('chat_account_switch_unavailable');
+    this.assertWritable();
+    // A lost response does not mean the write failed. Only an exact read of
+    // the original binding can unlock this controller; a switch opens a new one.
+    this.switchingAccount = true;
+    return this.api.createSession({
+      expectedExecutionAccountRef: this.chatBinding.executionAccountRef,
+      chatSessionId: this.sessionId, provider, executionAccountRef, projectPath: '', policy: { approvalMode: 'confirm' },
+    });
+  }
+
+  async readChatBinding(provider: string): Promise<ChatRuntimeSession> {
+    if (this.disposed || !this.chatBinding) throw new Error('chat_account_switch_unavailable');
+    const { executionAccountRef } = this.chatBinding;
+    const { session } = await this.api.resolveSession({
+      sessionId: this.sessionId, provider, executionAccountRef, projectPath: '', readOnly: true,
+    });
+    if (this.chatBinding.matchesAccount(session.executionAccountRef)) this.switchingAccount = false;
+    return session;
+  }
+
   getCommandCatalog(): Promise<readonly CommandCatalogEntry[]> {
     return this.api.getCommandCatalog(this.sessionId);
   }
@@ -107,10 +148,11 @@ export class SessionRuntimeController {
     return this.api.getComposerCatalog(this.sessionId);
   }
 
-  uploadAttachments(
+  async uploadAttachments(
     attachments: readonly ChatRuntimeAttachmentUpload[],
   ): Promise<readonly ChatRuntimeAttachment[]> {
-    if (this.disposed) return Promise.reject(new Error('chat_runtime_controller_disposed'));
+    if (this.disposed) throw new Error('chat_runtime_controller_disposed');
+    this.assertWritable();
     return this.api.uploadAttachments(this.sessionId, attachments);
   }
 

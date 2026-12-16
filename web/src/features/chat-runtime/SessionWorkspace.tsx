@@ -31,6 +31,7 @@ import type { PlanImplementationRuntimePort } from './plan-implementation-workfl
 import { runtimeFailurePresentation, sessionConnectionPresentation } from './session-connection-presentation';
 import { SessionRuntimeActions } from './session-runtime-actions';
 import type { ApprovalMode, SessionRuntimeTarget } from './session-surface-policy';
+import { useChatAccountSwitch } from './use-chat-account-switch';
 import { useRuntimeComposerCatalog } from './use-runtime-composer-catalog';
 import { workspaceStatusLabel } from './workspace-status-presentation';
 import styles from './session-runtime.module.css';
@@ -79,7 +80,10 @@ export default function SessionWorkspace(props: Props) {
   const composerCatalog = useRuntimeComposerCatalog(props.controller);
   const accountError = composerCatalog.error === 'native_account_disabled'
     || composerCatalog.error === 'native_account_not_found' ? composerCatalog.error : undefined;
-  const readOnly = Boolean(props.runtimeTarget.readOnly || accountError);
+  const accountSwitch = useChatAccountSwitch(
+    props.controller, props.runtimeTarget, props.onAccountChange, projection.runtimeId,
+  );
+  const readOnly = Boolean(props.runtimeTarget.readOnly || accountError || accountSwitch.notice);
   const verifyingAccount = workspaceMode === 'work' && composerCatalog.loading
     && Boolean(props.runtimeTarget.sessionId || props.runtimeTarget.nativeSessionId);
   const connection = sessionConnectionPresentation(projection.connectionState);
@@ -145,7 +149,7 @@ export default function SessionWorkspace(props: Props) {
         regenerated={projection.regenerated} target={props.runtimeTarget} /> : null}
       {readOnly ? (
         <div className={styles.runtimeNotice} role="status">
-          {accountError ? (
+          {accountSwitch.notice || (accountError ? (
             <>
               {runtimeFailurePresentation({ code: accountError, message: accountError }).title}，当前仅可查看。
               <a href={buildAppHref('/accounts', new URLSearchParams({
@@ -154,7 +158,10 @@ export default function SessionWorkspace(props: Props) {
             </>
           ) : projection.state === 'idle' || projection.state === 'closed'
             ? '当前窗口为只读预览，发送需要会话绑定的账号。'
-            : '当前会话正在运行，此窗口仅提供实时预览。'}
+            : '当前会话正在运行，此窗口仅提供实时预览。')}
+          {accountSwitch.recheck && (
+            <button type="button" onClick={accountSwitch.recheck}>重新核对会话</button>
+          )}
         </div>
       ) : null}
       <ConversationTimeline
@@ -199,7 +206,7 @@ export default function SessionWorkspace(props: Props) {
             catalog={composerCatalog}
             selectedModel={props.selectedModel}
             approvalMode={projection.approvalMode || props.approvalMode}
-            onAccountChange={props.onAccountChange}
+            onAccountChange={accountSwitch.change}
             onModelChange={props.onModelChange}
             onApprovalModeChange={props.onApprovalModeChange}
             uploadAttachments={(attachments) => props.controller.uploadAttachments(attachments)}
@@ -286,6 +293,7 @@ function selectWorkspaceProjection(projection: SessionProjection) {
     connectionState: projection.connectionState,
     throughSeq: projection.throughSeq,
     turnEndedSeq: projection.turnEndedSeq,
+    runtimeId: projection.runtimeBinding?.runtimeId,
     nativeSessionId: projection.runtimeBinding?.nativeSessionId,
     failedTurnId: projection.failedTurn?.turnId,
     activeTurnStartedAt: projection.activeTurn?.startedAt,

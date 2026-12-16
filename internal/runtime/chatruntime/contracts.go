@@ -266,17 +266,18 @@ type Artifact struct {
 
 // CreateSessionInput 描述创建/打开会话请求。
 type CreateSessionInput struct {
-	SessionID           string         `json:"sessionId,omitempty"`
-	ChatSessionID       string         `json:"chatSessionId,omitempty"`
-	Provider            string         `json:"provider"`
-	ExecutionAccountRef string         `json:"executionAccountRef"`
-	ProjectPath         string         `json:"projectPath"`
-	State               string         `json:"state,omitempty"`
-	NativeSessionID     string         `json:"nativeSessionId,omitempty"`
-	RuntimeBinding      map[string]any `json:"runtimeBinding,omitempty"`
-	CapabilitySnapshot  map[string]any `json:"capabilitySnapshot,omitempty"`
-	Policy              map[string]any `json:"policy,omitempty"`
-	ReadOnly            bool           `json:"readOnly,omitempty"`
+	SessionID                   string         `json:"sessionId,omitempty"`
+	ChatSessionID               string         `json:"chatSessionId,omitempty"`
+	ExpectedExecutionAccountRef *string        `json:"expectedExecutionAccountRef,omitempty"`
+	Provider                    string         `json:"provider"`
+	ExecutionAccountRef         string         `json:"executionAccountRef"`
+	ProjectPath                 string         `json:"projectPath"`
+	State                       string         `json:"state,omitempty"`
+	NativeSessionID             string         `json:"nativeSessionId,omitempty"`
+	RuntimeBinding              map[string]any `json:"runtimeBinding,omitempty"`
+	CapabilitySnapshot          map[string]any `json:"capabilitySnapshot,omitempty"`
+	Policy                      map[string]any `json:"policy,omitempty"`
+	ReadOnly                    bool           `json:"readOnly,omitempty"`
 }
 
 // ResolveSessionResult 表示 sessions/resolve 结果。

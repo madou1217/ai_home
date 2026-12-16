@@ -4,9 +4,9 @@ import { sessionsAPI } from '@/services/api';
 
 export type SessionLifecycleCapabilities = Partial<Record<Provider, ProviderSessionLifecycleCapability>>;
 
-export function useSessionLifecycleCapabilities() {
+export function useSessionLifecycleCapabilities(enabled = true) {
   const [capabilities, setCapabilities] = useState<SessionLifecycleCapabilities>({});
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(enabled);
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -20,8 +20,8 @@ export function useSessionLifecycleCapabilities() {
   }, []);
 
   useEffect(() => {
-    void reload();
-  }, [reload]);
+    if (enabled) void reload();
+  }, [enabled, reload]);
 
   return { capabilities, loading, reload };
 }

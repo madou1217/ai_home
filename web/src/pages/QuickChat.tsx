@@ -78,11 +78,11 @@ export default function QuickChat() {
   const autoStartedRef = useRef(false);
   const accountsReady = state.accountCatalog.accounts.length > 0;
   useEffect(() => {
-    if (autoStartedRef.current || workspaceMode !== 'chat' || !accountsReady) return;
+    if (autoStartedRef.current || workspaceMode !== 'chat' || !accountsReady || state.pendingChatRestore) return;
     if (projectCatalog.selectedSession) { autoStartedRef.current = true; return; }
     autoStartedRef.current = true;
     handleCreateSession();
-  }, [accountsReady, handleCreateSession, projectCatalog.selectedSession, workspaceMode]);
+  }, [accountsReady, handleCreateSession, projectCatalog.selectedSession, state.pendingChatRestore, workspaceMode]);
   const selectedSessionId = projectCatalog.selectedSession?.id;
   useEffect(() => {
     if (!selectedSessionId) return undefined;
@@ -218,6 +218,7 @@ export default function QuickChat() {
 
   const sessionList = (
     <ProjectList
+      chatDirectory={state.chatDirectory}
       projects={canonicalDirectory.projects}
       loading={projectCatalog.loadingProjects}
       hydratingProjectPaths={projectCatalog.hydratingProjectPaths}

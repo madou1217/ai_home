@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { message } from 'antd';
 import type { WorkspaceMode } from '@/components/chat/ModeSelector';
+import { useChatSessionRemoval, type ChatDirectory } from '@/features/chat-workspace/use-chat-directory';
 import {
   getPinnedSessionIds,
   setPinnedSessionId,
@@ -21,6 +22,7 @@ import { confirmAction } from '@/utils/confirm-action';
 
 interface Options {
   readonly mode: WorkspaceMode;
+  readonly chatDirectory: ChatDirectory;
   readonly selectedSession: Session | null;
   readonly runningSessionKeys: Set<string>;
   /** Work 模式目录刷新（与桌面 ProjectList 的 onRefresh 相同：refreshProjectList） */
@@ -37,42 +39,16 @@ interface Options {
  */
 export function useMobileChatSessions({
   mode,
+  chatDirectory,
   selectedSession,
   runningSessionKeys,
   onRefreshDirectory,
   onCreateSession,
   onProjectRemoved,
 }: Options) {
-  const { capabilities } = useSessionLifecycleCapabilities();
-  const [chatSessions, setChatSessions] = useState<Session[]>([]);
-  const [loadingChatSessions, setLoadingChatSessions] = useState(false);
-  const [chatSessionsFailed, setChatSessionsFailed] = useState(false);
+  const { capabilities } = useSessionLifecycleCapabilities(mode === 'work');
+  const { sessions: chatSessions, loading: loadingChatSessions, failed: chatSessionsFailed, refresh: fetchChatSessions } = chatDirectory;
   const [pinnedSessionIds, setPinnedSessionIds] = useState<Set<string>>(() => getPinnedSessionIds());
-
-  const fetchChatSessions = useCallback(async () => {
-    if (mode !== 'chat') return;
-    setLoadingChatSessions(true);
-    try {
-      const list = await sessionsAPI.getChatSessions();
-      setChatSessions(Array.isArray(list) ? list : []);
-      setChatSessionsFailed(false);
-    } catch {
-      setChatSessionsFailed(true);
-    } finally {
-      setLoadingChatSessions(false);
-    }
-  }, [mode]);
-
-  useEffect(() => {
-    if (mode === 'chat') void fetchChatSessions();
-  }, [fetchChatSessions, mode]);
-
-  // 运行时在 chat 会话回到 idle 时广播 aih:chat-sessions-changed（SessionWorkspace）。
-  useEffect(() => {
-    const refresh = () => { void fetchChatSessions(); };
-    window.addEventListener('aih:chat-sessions-changed', refresh);
-    return () => window.removeEventListener('aih:chat-sessions-changed', refresh);
-  }, [fetchChatSessions]);
 
   // 其他 Tab 的置顶变更：幂等写入并刷新（不回播，避免回环）。
   useEffect(() => crossTabSync.subscribe('SESSION_PINNED', (event) => {
@@ -95,18 +71,14 @@ export function useMobileChatSessions({
     crossTabSync.broadcast('SESSION_PINNED', { sessionId, pinned: next.has(sessionId) });
   }, []);
 
+  const removeChat = useChatSessionRemoval(chatDirectory, selectedSession, onCreateSession);
+  const { currentSignal } = chatDirectory;
   const deleteChatSession = useCallback(async (session: Session) => {
-    const ok = await confirmAction({ title: '删除该对话？', okText: '确定', danger: true });
-    if (!ok) return;
-    try {
-      await sessionsAPI.deleteChatSession(session.id);
-      message.success('已删除会话');
-      void fetchChatSessions();
-      if (selectedSession?.id === session.id) onCreateSession();
-    } catch {
-      message.error('删除会话失败');
-    }
-  }, [fetchChatSessions, onCreateSession, selectedSession?.id]);
+    const signal = currentSignal();
+    if (!signal) return;
+    const ok = await confirmAction({ title: '删除该对话？', okText: '确定', danger: true, signal });
+    if (ok && !signal.aborted) await removeChat(session.id);
+  }, [currentSignal, removeChat]);
 
   const archiveAction = useCallback((session: Session): ArchiveActionState => {
     const action = resolveArchiveAction(capabilities, isRuntimeOnlyWork(session) ? undefined : session.provider);

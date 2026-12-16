@@ -54,83 +54,73 @@ func lockStageProjection(ctx context.Context, mu *sync.Mutex) error {
 	}
 }
 
-// A live stage projection is not cleanup. Waiting for the per-session and
-// process locks must not consume SQLite's entire busy timeout. Keep a separate
-// bounded transaction, allowing a second of headroom after busy_timeout.
+const stageWriteBudget = sqliteBusyTimeoutMS*time.Millisecond + time.Second
+
+type stageDispatchKey struct{}
+
+// A registration can survive a reconnect, but its sending pipe cannot.
+// Never wait for the RPC mutex while holding the writer or session lock.
+func (w *stageProjection) sameDelivery(ctx context.Context) bool {
+	d, _ := ctx.Value(stageDispatchKey{}).(*codexRPCDispatch)
+	if d == nil || d.client == nil || d.cmd == nil || ctx.Value(codexRPCConnectionKey{}) != d.cmd || !d.client.mu.TryLock() {
+		return false
+	}
+	defer d.client.mu.Unlock()
+	c := d.client
+	return c.dispatch == d && c.cmd == d.cmd && c.connected && c.ready && !c.closed && !c.retiring && c.recovery == nil &&
+		c.bindings[w.thread] == w.registration && w.registration.active.Load() && w.registration.cmd == d.cmd
+}
+
+// Waiting for both locks and any re-acquisition shares one budget. Grant
+// a separate write budget only after the writer lock has been acquired.
 func (p *PublishingStore) appendStageProjection(ctx context.Context, sid string, draft EventDraft, w *stageProjection) error {
 	timing := newStageProjectionTiming()
+	wait, stop := context.WithTimeout(ctx, 7*time.Second)
+	defer stop()
 	var q *sessionDeliveryQueue
-	receipt := appendReceipt{timing: &timing}
 	err := func() error {
-		wait, stop := context.WithTimeout(ctx, 7*time.Second)
-		defer stop()
 		mu := p.sessionLock(sid)
 		if err := lockStageProjection(wait, mu); err != nil {
 			return err
 		}
 		defer mu.Unlock()
-		timing.enter("database")
 		db := p.store.db
-		if err := lockStageProjection(wait, &db.mu); err != nil {
-			return err
-		}
-		defer db.mu.Unlock()
-		if err := wait.Err(); err != nil {
-			return err
-		}
-		timing.enter("begin")
-		write, cancel := context.WithTimeout(ctx, sqliteBusyTimeoutMS*time.Millisecond+time.Second)
-		defer cancel()
-		var next *stageToolOwners
-		err := db.withTxLocked(write, func(tx *sql.Tx) (err error) {
-			// Freeze before withTxLocked unwinds a failed callback. Time spent
-			// rolling back must not be attributed to the last operation.
-			defer func() {
-				if err != nil {
-					timing.failedAt = time.Now()
-				}
-			}()
-			timing.enter("identity")
-			current, err := p.store.Sessions.requireTx(write, tx, sid)
-			if err != nil {
+		deadline, _ := wait.Deadline()
+		var generation uint64
+		var busy error
+		timing.enter("database")
+		for {
+			if err := lockStageProjection(wait, &db.mu); err != nil {
 				return err
 			}
-			if !w.registration.active.Load() || !w.matches(current, draft) {
-				return stageControlMismatch()
+			if wait.Err() != nil || time.Until(deadline) <= 0 {
+				db.mu.Unlock()
+				return context.DeadlineExceeded
 			}
-			receipt.verifiedStage = true
-			timing.enter("ownership")
-			owners, err := w.takeToolOwners(write, tx, db, current, draft)
-			if err != nil {
+			if busy == nil {
+				generation = db.generation
+			} else if generation != db.generation || !w.sameDelivery(ctx) {
+				db.mu.Unlock()
+				return busy
+			}
+			var entered bool
+			var err error
+			q, entered, err = p.writeStageProjectionLocked(ctx, sid, draft, w, &timing, busy)
+			// withTxLocked enters its callback immediately after BEGIN succeeds.
+			// Never repeat a statement, commit, publication or native command.
+			const backoff = 20 * time.Millisecond
+			if entered || busy != nil || !stageDatabaseBusy(err) || time.Until(deadline) <= backoff || !w.sameDelivery(ctx) {
 				return err
 			}
-			var guard *ToolHistoryIntegrityGuard
-			if owners != nil {
-				guard = owners.guard
-			}
-			ev, err := p.store.Events.appendRecordingInTx(write, tx, sid, draft, true, guard, &receipt)
-			if err != nil {
+			busy = err
+			w.registration.owners.Store(nil)
+			timing.enter("reacquire")
+			select {
+			case <-wait.Done():
 				return err
+			case <-time.After(backoff):
 			}
-			timing.enter("owner_stamp")
-			next, err = owners.afterAppend(write, tx, ev)
-			if err != nil {
-				return err
-			}
-			timing.enter("commit")
-			return nil
-		})
-		if err == nil {
-			if next != nil && w.registration.active.Load() {
-				w.registration.owners.Store(next)
-			}
-			q = p.enqueueCommitted(sid, receipt.events)
 		}
-		// database/sql can finish rollback on deadline before Commit is called.
-		if errors.Is(err, sql.ErrTxDone) && write.Err() != nil {
-			return write.Err()
-		}
-		return err
 	}()
 	if err != nil {
 		w.registration.owners.Store(nil)
@@ -140,12 +130,85 @@ func (p *PublishingStore) appendStageProjection(ctx context.Context, sid string,
 	return nil
 }
 
+// Take ownership of db.mu and release it before any backoff. Keep the session
+// lock across attempts so no subsequent frame can overtake this one.
+func (p *PublishingStore) writeStageProjectionLocked(ctx context.Context, sid string, draft EventDraft, w *stageProjection, timing *stageProjectionTiming, busy error) (*sessionDeliveryQueue, bool, error) {
+	db := p.store.db
+	defer db.mu.Unlock()
+	timing.enter("begin")
+	write, cancel := context.WithTimeout(ctx, stageWriteBudget)
+	defer cancel()
+	entered, retry := false, busy != nil
+	receipt := appendReceipt{timing: timing}
+	var next *stageToolOwners
+	err := db.withTxLocked(write, func(tx *sql.Tx) (err error) {
+		entered = true
+		// Freeze before withTxLocked unwinds a failed callback. Time spent
+		// rolling back must not be attributed to the last operation.
+		defer func() {
+			if err != nil {
+				timing.failedAt = time.Now()
+			}
+		}()
+		timing.enter("identity")
+		current, err := p.store.Sessions.requireTx(write, tx, sid)
+		if err != nil {
+			return err
+		}
+		if !w.registration.active.Load() || !w.matches(current, draft) {
+			return stageControlMismatch()
+		}
+		if retry && !w.sameDelivery(write) {
+			return busy
+		}
+		receipt.verifiedStage = true
+		timing.enter("ownership")
+		owners, err := w.takeToolOwners(write, tx, db, current, draft)
+		if err != nil {
+			return err
+		}
+		var guard *ToolHistoryIntegrityGuard
+		if owners != nil {
+			guard = owners.guard
+		}
+		ev, err := p.store.Events.appendRecordingInTx(write, tx, sid, draft, true, guard, &receipt)
+		if err != nil {
+			return err
+		}
+		timing.enter("owner_stamp")
+		next, err = owners.afterAppend(write, tx, ev)
+		if err != nil {
+			return err
+		}
+		if retry && !w.sameDelivery(write) {
+			return busy
+		}
+		timing.enter("commit")
+		return nil
+	})
+	if err != nil {
+		// database/sql can finish rollback on deadline before Commit is called.
+		if errors.Is(err, sql.ErrTxDone) && write.Err() != nil {
+			err = write.Err()
+		}
+		return nil, entered, err
+	}
+	if next != nil && w.registration.active.Load() {
+		w.registration.owners.Store(next)
+	}
+	return p.enqueueCommitted(sid, receipt.events), true, nil
+}
+
 // Busy can be immediate or an extended result, not necessarily a deadline.
 // Neither class justifies sending a command again, even during Commit.
-func stageProjectionError(err error, timing stageProjectionTiming) error {
+func stageDatabaseBusy(err error) bool {
 	var dbErr *sqlite.Error
+	return errors.As(err, &dbErr) && (dbErr.Code()&0xff == sqlite3.SQLITE_BUSY || dbErr.Code()&0xff == sqlite3.SQLITE_LOCKED)
+}
+
+func stageProjectionError(err error, timing stageProjectionTiming) error {
 	code, reason, status := "stage_projection_timeout", "写入超时", http.StatusGatewayTimeout
-	if errors.As(err, &dbErr) && (dbErr.Code()&0xff == sqlite3.SQLITE_BUSY || dbErr.Code()&0xff == sqlite3.SQLITE_LOCKED) {
+	if stageDatabaseBusy(err) {
 		code, reason, status = "stage_projection_busy", "数据库忙", http.StatusServiceUnavailable
 	} else if !errors.Is(err, context.DeadlineExceeded) {
 		return err

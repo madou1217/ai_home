@@ -215,6 +215,7 @@ func (d *codexRPCDispatch) deliver(event codexQueuedNotification) {
 		}
 	}
 	ctx := context.WithValue(context.Background(), codexRPCConnectionKey{}, d.cmd)
+	ctx = context.WithValue(ctx, stageDispatchKey{}, d)
 	message := CodexJSONRPCMessage{Context: ctx, registration: registration, ID: event.id, Method: event.method, Params: params}
 	if event.serverRequest {
 		if registration.binding.OnServerRequest != nil {

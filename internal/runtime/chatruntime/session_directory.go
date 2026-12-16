@@ -52,9 +52,43 @@ const directorySessionsSQL = `SELECT session_id, provider, execution_account_ref
 	` + unboundFailureSQL + `
 	FROM chat_runtime_sessions WHERE project_path = ? ORDER BY updated_at DESC, session_id LIMIT ?`
 
+// Register the read under the same lock as Close and CaptureDatabaseSession,
+// then release it before waiting for the reader or traversing projects. The
+// callback must only use tx: shutdown drains these readers while holding d.mu.
+func (d *Database) withDirectoryTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	d.mu.Lock()
+	reader := d.directory
+	if reader == nil || d.reserved || d.closed {
+		d.mu.Unlock()
+		return d.withReadTx(ctx, fn)
+	}
+	d.directoryReads.Add(1)
+	d.mu.Unlock()
+	defer d.directoryReads.Done()
+	// On cancellation database/sql can roll the transaction back in a
+	// separate goroutine. Keep this read registered until Conn.Close has
+	// waited for the driver to finish, even if Rollback returns ErrTxDone.
+	conn, err := reader.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	return readSnapshot(ctx, conn, fn)
+}
+
+func (d *Database) closeDirectoryLocked() error {
+	if d.directory == nil {
+		return nil
+	}
+	d.directoryReads.Wait()
+	err := d.directory.Close()
+	d.directory = nil
+	return err
+}
+
 func (r *SessionRepository) listDirectory(ctx context.Context, paths []string) ([]DirectorySession, error) {
 	out := make([]DirectorySession, 0)
-	err := r.db.withReadTx(ctx, func(tx *sql.Tx) error {
+	err := r.db.withDirectoryTx(ctx, func(tx *sql.Tx) error {
 		stmt, err := tx.PrepareContext(ctx, directorySessionsSQL)
 		if err != nil {
 			return err

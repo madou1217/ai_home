@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/adapters/businessdb"
 	"github.com/madou1217/ai_home/internal/adapters/sqlitefile"
 	"github.com/madou1217/ai_home/internal/runtime/attachmentgc"
@@ -43,6 +45,11 @@ type Database struct {
 	generation uint64
 	session    *DatabaseSession
 	closeErr   error
+
+	// Only the batched Work sidebar uses this reader. Exact identity lookups,
+	// writes and ordered actor snapshots keep the original connection.
+	directory      *sql.DB
+	directoryReads sync.WaitGroup
 }
 
 // OpenDatabase 打开 app-state.db（若不存在则创建）并执行幂等 Chat Runtime 表结构初始化及迁移。
@@ -98,7 +105,7 @@ func OpenDatabase(ctx context.Context, dbPath string, clock func() int64) (*Data
 	}
 	var journalMode string
 	if err := rawDB.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journalMode); err != nil || !strings.EqualFold(strings.TrimSpace(journalMode), "wal") {
-		_, _ = rawDB.ExecContext(ctx, "PRAGMA journal_mode = WAL")
+		_ = rawDB.QueryRowContext(ctx, "PRAGMA journal_mode = WAL").Scan(&journalMode)
 	}
 	hardenDBPermissions(trimmed)
 
@@ -114,6 +121,11 @@ func OpenDatabase(ctx context.Context, dbPath string, clock func() int64) (*Data
 			_ = rawDB.Close()
 			return nil, err
 		}
+	}
+	// A second reader is an optimization, not a new prerequisite for Chat.
+	// Only WAL can serve the batch without starving the writer on commit.
+	if strings.EqualFold(journalMode, "wal") && filepath.IsAbs(trimmed) {
+		db.directory, _ = appstate.OpenLiveReader(ctx, trimmed)
 	}
 	return db, nil
 }
@@ -136,8 +148,9 @@ func (d *Database) Close() error {
 			return d.closeErr
 		}
 	}
+	d.closeErr = d.closeDirectoryLocked()
 	if d.sqlDB != nil {
-		d.closeErr = d.sqlDB.Close()
+		d.closeErr = errors.Join(d.closeErr, d.sqlDB.Close())
 	}
 	return d.closeErr
 }
@@ -209,16 +222,24 @@ func (d *Database) withRead(ctx context.Context, fn func(db *sql.DB) error) erro
 // must use tx, never re-enter a repository method which acquires d.mu.
 func (d *Database) withReadTx(ctx context.Context, fn func(*sql.Tx) error) error {
 	return d.withRead(ctx, func(db *sql.DB) error {
-		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-		if err != nil {
-			return err
-		}
-		defer tx.Rollback()
-		if err := fn(tx); err != nil {
-			return err
-		}
-		return tx.Commit()
+		return readSnapshot(ctx, db, fn)
 	})
+}
+
+type snapshotReader interface {
+	BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
+}
+
+func readSnapshot(ctx context.Context, db snapshotReader, fn func(*sql.Tx) error) error {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (d *Database) isSchemaReady(ctx context.Context) bool {

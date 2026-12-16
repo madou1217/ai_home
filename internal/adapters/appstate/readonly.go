@@ -58,6 +58,17 @@ func OpenReadOnly(ctx context.Context, databasePath string) (*sql.DB, error) {
 	return openAndPing(ctx, databasePath, true)
 }
 
+// OpenLiveReader opens one reusable, query-only connection to a running
+// database. Unlike an offline reader, it must never fall back to immutable:
+// subsequent requests must observe other connections' committed WAL writes.
+// The owner must close it before transferring or replacing the database.
+func OpenLiveReader(ctx context.Context, databasePath string) (*sql.DB, error) {
+	if err := businessdb.CheckReady(ctx, databasePath); err != nil {
+		return nil, err
+	}
+	return openAndPing(ctx, databasePath, false)
+}
+
 // Queryer 是 *sql.DB、*sql.Conn 与 *sql.Tx 共有的单行查询能力。
 //
 // 它让持有自有连接或事务的调用方复用同一条 KV 读取口径，而不必另开连接

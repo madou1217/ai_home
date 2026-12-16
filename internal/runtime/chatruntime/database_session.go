@@ -43,6 +43,10 @@ func (d *Database) CaptureDatabaseSession(ctx context.Context, holder *accountwr
 	if err != nil {
 		return nil, err
 	}
+	// No ordinary reader, including a directory scan, may outlive capture.
+	if err := d.closeDirectoryLocked(); err != nil {
+		return nil, errors.Join(err, guard.Close())
+	}
 	d.reserved = true // reserve under same mutex before acquiring ConnMax1 slot
 	conn, err := d.sqlDB.Conn(ctx)
 	if err != nil {

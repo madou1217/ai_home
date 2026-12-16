@@ -51,7 +51,7 @@ func (r *EventRepository) projectionParent(ctx context.Context, sid string, seq 
 func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session, cmd *Command, target stageControlTarget, held StageHold) (*stageShellEvidence, error) {
 	p := held.Projection
 	seq := cmd.AcceptedSeq
-	if p.Turn != target.native || p.Thread != target.thread || p.Cwd != s.ProjectPath || p.CompletedAt <= held.At {
+	if p.Turn != target.native || p.Thread != target.thread || p.Cwd != s.ProjectPath || p.CompletedAt == held.At || p.CompletedAt < held.At && p.Plan == nil {
 		return nil, stageControlMismatch()
 	}
 	if err := r.projectionParent(ctx, s.SessionID, seq, held); err != nil {
@@ -63,6 +63,14 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 	var plan *planPrefix
 	if p.Plan != nil {
 		plan = &planPrefix{messages: map[string]string{}, settled: map[string]bool{}}
+		if held.finishedPlan() {
+			plan.draft = newFailedDraft(p, held.At)
+			if plan.draft == nil {
+				return nil, stageControlMismatch()
+			}
+		} else if p.Plan.ImplicitWorkdir {
+			return nil, stageControlMismatch()
+		}
 	}
 	commands := 0
 	for seq < held.Seq {
@@ -89,7 +97,7 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 			if ev.Source != sessionEventSource(s) {
 				return nil, stageControlMismatch()
 			}
-			if plan != nil && !plan.permits(ev) {
+			if plan != nil && (!plan.permits(ev) || plan.draft != nil && !plan.draft.observe(ev)) {
 				return nil, stageControlMismatch()
 			}
 			if ev.TurnID == "" && ev.RunID == "" {
@@ -177,6 +185,12 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 		if rec.kind == "shell" {
 			evidence.commands[id] = rec
 		}
+	}
+	if plan != nil && plan.draft != nil {
+		if !plan.draft.closed || !plan.finalPolicy || evidence.unresolved != 0 || len(evidence.commands) != len(p.Commands) {
+			return nil, stageControlMismatch()
+		}
+		return evidence, nil
 	}
 	if len(evidence.commands) == 0 || len(evidence.commands) >= len(p.Commands) {
 		return nil, stageControlMismatch()

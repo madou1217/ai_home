@@ -10,6 +10,7 @@ import (
 // nativeSessionId. Pin each partial binding to the final dispatch. Neither
 // a replacement thread nor a second anchor may enter this path.
 type planPrefix struct {
+	draft                                       *failedDraft
 	initialPolicy, bound, settling, finalPolicy bool
 	messages                                    map[string]string
 	settled                                     map[string]bool
@@ -58,7 +59,7 @@ func (p *planPrefix) item(ev EventEnvelope, proof *codexrollout.ClosedProjection
 	item, _ := ev.Payload["item"].(map[string]any)
 	detail, _ := item["detail"].(map[string]any)
 	id := ev.ItemID
-	if id == "" || item["id"] != id || item["turnId"] != ev.TurnID || !projectionKind(proof.Items[id], item["kind"]) || p.settled[id] {
+	if id == "" || item["id"] != id || item["turnId"] != ev.TurnID || p.settled[id] {
 		return false
 	}
 	settled := ev.Payload["stageSettlement"] == true
@@ -68,6 +69,12 @@ func (p *planPrefix) item(ev EventEnvelope, proof *codexrollout.ClosedProjection
 		}
 		p.settling = true
 		p.settled[id] = true
+	}
+	if p.draft != nil && id == p.draft.id {
+		return p.draft.item(ev, item, detail, settled)
+	}
+	if !projectionKind(proof.Items[id], item["kind"]) {
+		return false
 	}
 	if item["kind"] != "shell" {
 		if item["kind"] != "reasoning" && (item["kind"] != "message" || detail["role"] != "user") {
@@ -115,6 +122,9 @@ func (p *planPrefix) permits(ev EventEnvelope) bool {
 
 func (p *planPrefix) delta(ev EventEnvelope, rec stageToolRecord) bool {
 	detail, _ := ev.Payload["detail"].(map[string]any)
+	if p.draft != nil && ev.ItemID == p.draft.id {
+		return p.draft.delta(ev, detail)
+	}
 	if rec.kind == "shell" {
 		return rec.status == "" && detail["channel"] == "output"
 	}

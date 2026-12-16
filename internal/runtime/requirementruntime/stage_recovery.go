@@ -2,6 +2,7 @@ package requirementruntime
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -116,8 +117,8 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 		if err != nil && !errors.Is(err, codexrollout.ErrStageContext) {
 			return "", empty, requirements.ErrStageEvidenceUnavailable
 		}
-		if err != nil || claim.Projection == nil || claim.Projection.CompletedAt <= event.At {
-			return "", empty, fmt.Errorf("%w: 未核实写入失败后的完整原生轮次和命令回执", requirements.ErrConflict)
+		if err != nil || claim.Projection == nil || claim.Projection.CompletedAt == event.At || r.Stage != "plan" && claim.Projection.CompletedAt < event.At {
+			return "", empty, fmt.Errorf("%w: 未核实写入失败对应的完整原生轮次和命令回执", requirements.ErrConflict)
 		}
 	} else if _, err := d.closedStageModel(ctx, sess, r, event.EventEnvelope); err != nil {
 		if err == requirements.ErrStageEvidenceUnavailable {
@@ -126,7 +127,7 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 		return "", empty, fmt.Errorf("%w: 原生失败轮次的模型凭证缺失或不匹配", requirements.ErrConflict)
 	}
 	n, err := c.InspectHeldStage(ctx, sess, cmd, claim)
-	if err != nil || n < 1 {
+	if err != nil || n < 0 || n == 0 && r.Stage != "plan" {
 		return "", empty, heldInspectionError(err)
 	}
 	if p := claim.Projection; p != nil {
@@ -135,6 +136,9 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 		}
 		if plan := p.Plan; plan != nil {
 			discarded := &requirements.DiscardedPlan{ProjectionRecovery: receipt, SandboxDenials: plan.Denied, WebSearches: plan.Searches, Discoveries: plan.Discoveries}
+			if n == 0 {
+				discarded.DraftSHA256 = hex.EncodeToString(plan.Report[:])
+			}
 			for _, exit := range plan.Exits {
 				if exit != 0 {
 					discarded.NonzeroExits++

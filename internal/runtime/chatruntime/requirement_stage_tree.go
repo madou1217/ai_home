@@ -253,7 +253,9 @@ func (s *Service) InspectHeldStage(ctx context.Context, original *Session, submi
 	if err != nil {
 		return 0, err
 	}
-	if !quiet || count < 1 {
+	// Zero is meaningful only after checkProjectionPrefix verified a full
+	// failed draft and all its commands, and the actor confirmed quiescence.
+	if !quiet || count < 0 || count == 0 && !held.finishedPlan() {
 		return 0, stageControlMismatch()
 	}
 	return count, nil
@@ -343,8 +345,8 @@ func (s *Service) inspectOwnedStage(ctx context.Context, original *Session, subm
 		}
 		return map[string]any{"quiet": quiet, "count": count}, err
 	})
-	count, _ := result["count"].(int)
-	return e == nil && result["quiet"] == true, count, e
+	count, ok := result["count"].(int)
+	return e == nil && ok && result["quiet"] == true, count, e
 }
 
 func (r *ActorRegistry) ownsStageInspection(actor *SessionActor) bool {

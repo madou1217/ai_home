@@ -9,14 +9,25 @@ import (
 // never report a missing process item as a successful command execution.
 type DiscardedPlan struct {
 	ProjectionRecovery
-	NonzeroExits   int `json:"nonzeroExits"`
-	SandboxDenials int `json:"sandboxDenials"`
-	WebSearches    int `json:"webSearches"`
-	Discoveries    int `json:"discoveries"`
+	DraftSHA256    string `json:"draftSha256,omitempty"`
+	NonzeroExits   int    `json:"nonzeroExits"`
+	SandboxDenials int    `json:"sandboxDenials"`
+	WebSearches    int    `json:"webSearches"`
+	Discoveries    int    `json:"discoveries"`
 }
 
 func (p *DiscardedPlan) valid(r StageRun) bool {
-	return p != nil && p.NativeCalls <= 32768 && p.NativeCalls >= p.NativeCommands+p.SandboxDenials &&
+	if p == nil || r.Unconfirmed == nil {
+		return false
+	}
+	if p.MissingCommands == 0 {
+		// A failed draft, not an adopted Plan or a late command suffix.
+		return len(p.DraftSHA256) == 64 && recoveryTree.MatchString(p.DraftSHA256) &&
+			p.NativeCommands > 0 && p.NativeCommands == p.NativeCalls && p.NativeCalls <= 32768 && int64(p.NativeCommands) <= r.Cursor &&
+			p.NonzeroExits == 0 && p.SandboxDenials == 0 && p.WebSearches == 0 && p.Discoveries >= 0 && p.Discoveries <= 32768 &&
+			r.CreatedAt > 0 && p.CompletedAt >= r.CreatedAt && p.CompletedAt < r.Unconfirmed.At && len(p.Digest) == 64 && recoveryTree.MatchString(p.Digest)
+	}
+	return p.DraftSHA256 == "" && p.NativeCalls <= 32768 && p.NativeCalls >= p.NativeCommands+p.SandboxDenials &&
 		p.NativeCommands <= p.NativeCalls && p.NativeCommands > p.MissingCommands && p.MissingCommands > 0 && int64(p.NativeCommands-p.MissingCommands) <= r.Cursor &&
 		p.NonzeroExits >= 0 && p.NonzeroExits <= p.MissingCommands && p.SandboxDenials >= 0 && p.SandboxDenials <= 1 &&
 		p.WebSearches >= 0 && p.WebSearches <= 32768 && p.Discoveries >= 0 && p.Discoveries <= 32768 &&

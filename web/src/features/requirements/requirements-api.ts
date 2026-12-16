@@ -305,10 +305,18 @@ function validFailureEvidence(fact: StageFailurePreview, run: RequirementStageRu
   } else if (run.stage !== 'do' || plan !== undefined) return false;
   const p = plan ?? fact.projection;
   if (p === undefined) return fact.failedCommands > 0;
-  return Boolean(p && fact.failedCommands === 0
+  const heldAt = run.unconfirmed?.at;
+  if (!p || typeof p !== 'object' || !heldAt || !Number.isSafeInteger(heldAt) || heldAt <= 0) return false;
+  if (plan?.draftSha256 !== undefined) {
+    if (typeof plan.draftSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(plan.draftSha256)
+      || p.missingCommands !== 0 || p.nativeCalls !== p.nativeCommands || plan.webSearches !== 0
+      || plan.nonzeroExits !== 0 || plan.sandboxDenials !== 0 || !Number.isSafeInteger(run.createdAt)
+      || run.createdAt <= 0 || p.completedAt < run.createdAt || p.completedAt >= heldAt) return false;
+  } else if (p.missingCommands <= 0 || p.completedAt <= heldAt || 'draftSha256' in p) return false;
+  return Boolean(fact.failedCommands === 0
     && Number.isSafeInteger(p.nativeCalls) && Number.isSafeInteger(p.nativeCommands) && Number.isSafeInteger(p.missingCommands)
-    && p.nativeCalls >= p.nativeCommands && p.nativeCommands > p.missingCommands && p.missingCommands > 0
-    && Number.isSafeInteger(p.completedAt) && p.completedAt > (run.unconfirmed?.at ?? Infinity)
+    && p.nativeCalls >= p.nativeCommands && p.nativeCommands > p.missingCommands
+    && Number.isSafeInteger(p.completedAt)
     && typeof p.digest === 'string' && /^[0-9a-f]{64}$/.test(p.digest));
 }
 

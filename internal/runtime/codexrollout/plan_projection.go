@@ -30,6 +30,8 @@ type PlanClosure struct {
 	Exits                         map[string]int64
 	Denied, Searches, Discoveries int
 	Report                        [sha256.Size]byte
+	ReportAt                      int64
+	ImplicitWorkdir               bool
 	ItemOrder                     []string
 	searchDigests                 map[string][sha256.Size]byte
 }
@@ -37,6 +39,7 @@ type PlanClosure struct {
 type planCall struct {
 	start, end   int64
 	poll, handle string
+	implicitDir  bool
 	exit         int64
 }
 
@@ -99,8 +102,12 @@ func (l *planLedger) response(p map[string]any, cwd string, at int64) bool {
 				return false
 			}
 			c.poll = proc.String()
-		} else if args["workdir"] != cwd {
-			return false
+		} else {
+			// projectionCalls.response already rejects any explicit mismatch.
+			// Omission needs both an actual process receipt and a fully
+			// accounted draft, never just the configured working directory.
+			_, explicit := args["workdir"]
+			c.implicitDir = !explicit
 		}
 		for k := range args {
 			if k == "yield_time_ms" || k == "max_output_tokens" {
@@ -205,6 +212,12 @@ func (l *planLedger) close(proof *ClosedProjection) (*PlanDenial, bool) {
 	for id := range l.commands {
 		c := l.functions[id]
 		cmd, ok := proof.Commands[id]
+		if c.implicitDir {
+			if !ok {
+				return nil, false
+			}
+			proof.Plan.ImplicitWorkdir = true
+		}
 		if !ok {
 			if missing != nil || c.handle != "" || c.exit == 0 || proof.Items[id] != "" {
 				return nil, false
@@ -309,6 +322,9 @@ func (t HistoricalTurn) ReadClosedPlan(ctx context.Context, file *os.File, model
 			case kind == "event_msg" && p["type"] == "item_completed":
 				if p["turn_id"] != t.TurnID || p["thread_id"] != t.ThreadID || !l.item(p, pr) {
 					return false
+				}
+				if l.report {
+					pr.Plan.ReportAt = previous
 				}
 			case kind == "event_msg" && p["type"] == "task_complete":
 				if p["turn_id"] != t.TurnID || p["root_turn_id"] != t.TurnID || !l.report {

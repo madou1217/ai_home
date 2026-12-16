@@ -118,7 +118,7 @@ interface StageProjection {
 export interface StageRecoveryEvidence {
   failedCommands: number;
   projection?: StageProjection;
-  discardedPlan?: StageProjection & { nonzeroExits: number; sandboxDenials: number; webSearches: number; discoveries: number };
+  discardedPlan?: StageProjection & { draftSha256?: string; nonzeroExits: number; sandboxDenials: number; webSearches: number; discoveries: number };
 }
 
 export function recoverySummary({ projection, failedCommands, discardedPlan: plan }: StageRecoveryEvidence): string {

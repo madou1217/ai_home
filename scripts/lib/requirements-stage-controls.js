@@ -67,12 +67,19 @@ function reconciledFailure(run, entries, hold, change) {
   const plan = run.stage === 'plan';
   if (plan ? !discardedPlan(run, change) : recovery.discardedPlan !== undefined) return false;
   const p = plan ? recovery.discardedPlan : recovery.projection;
+  const draft = plan && p?.draftSha256 !== undefined;
+  if (draft) {
+    if (typeof p.draftSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(p.draftSha256)
+      || p.missingCommands !== 0 || p.nativeCalls !== p.nativeCommands || p.webSearches !== 0
+      || p.nonzeroExits !== 0 || p.sandboxDenials !== 0 || !positive(run.createdAt)
+      || p.completedAt < run.createdAt || p.completedAt >= proof.at) return false;
+  } else if (p !== undefined && (!positive(p?.missingCommands) || p?.completedAt <= proof.at || p?.draftSha256 !== undefined)) return false;
   if (p === undefined) {
     if (!positive(recovery.failedCommands) || recovery.failedCommands > proof.seq) return false;
   } else if (!p || recovery.failedCommands !== 0 || !positive(p.nativeCalls) || p.nativeCalls > 32768
-    || !positive(p.nativeCommands) || !positive(p.missingCommands) || p.nativeCalls < p.nativeCommands
+    || !positive(p.nativeCommands) || p.nativeCalls < p.nativeCommands
     || p.nativeCommands <= p.missingCommands || p.nativeCommands - p.missingCommands > cursor
-    || !positive(p.completedAt) || p.completedAt <= proof.at || p.completedAt > recovery.at
+    || !positive(p.completedAt) || p.completedAt > recovery.at
     || typeof p.digest !== 'string' || !/^[0-9a-f]{64}$/.test(p.digest)) return false;
   return recoveryReceipt(run, change);
 }

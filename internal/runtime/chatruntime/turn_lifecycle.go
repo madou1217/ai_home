@@ -324,6 +324,8 @@ func isOutcomeUnknownError(err error) bool {
 
 // activeRun 保存正在执行的轮次内存句柄。
 type activeRun struct {
+	ordinary            bool
+	cancelDriver        context.CancelFunc
 	cancelPreparation   context.CancelFunc
 	TurnID              string
 	RunID               string
@@ -352,6 +354,7 @@ type TurnLifecycleOptions struct {
 
 // TurnLifecycle 负责提交、重试、中断、恢复和结算单个会话的活动轮次。
 type TurnLifecycle struct {
+	stopStarts  context.CancelFunc
 	registryCtx context.Context
 	prepareTurn turnPreparation
 	sessionID   string
@@ -389,8 +392,10 @@ func NewTurnLifecycle(opts TurnLifecycleOptions) *TurnLifecycle {
 	}
 	idleCh := make(chan struct{})
 	close(idleCh)
+	starts, stop := context.WithCancel(opts.registryCtx)
 	tl := &TurnLifecycle{
-		registryCtx: opts.registryCtx,
+		stopStarts:  stop,
+		registryCtx: starts,
 		prepareTurn: opts.prepareTurn,
 		sessionID:   opts.SessionID,
 		store:       opts.Store,
@@ -488,6 +493,7 @@ func (t *TurnLifecycle) WaitWatchersTimeout(timeout time.Duration) bool {
 
 // Dispose 释放底层驱动资源。
 func (t *TurnLifecycle) Dispose() bool {
+	t.stopStarts()
 	return DisposeDriver(t.driver)
 }
 
@@ -516,6 +522,10 @@ func (t *TurnLifecycle) currentActiveRun() *activeRun {
 
 // Submit 开启新的一轮（或 slash.execute 触发的轮次）。
 func (t *TurnLifecycle) Submit(ctx context.Context, cmd *Command, queue *QueueStepInput, trace *TraceRecord) (map[string]any, error) {
+	return t.submit(ctx, cmd, queue, trace, false)
+}
+
+func (t *TurnLifecycle) submit(ctx context.Context, cmd *Command, queue *QueueStepInput, trace *TraceRecord, ordinary bool) (map[string]any, error) {
 	if err := t.EnsureCanSubmit(); err != nil {
 		return nil, err
 	}
@@ -524,12 +534,25 @@ func (t *TurnLifecycle) Submit(ctx context.Context, cmd *Command, queue *QueueSt
 		return nil, err
 	}
 	run := t.createRun(cmd, queue, trace, imagePaths)
+	run.ordinary = ordinary
 	t.setActiveRun(run)
 	if err := t.begin(ctx, run, cmd); err != nil {
 		t.clearActiveRun(run)
 		return nil, err
 	}
 
+	// BeginTurn has committed. A canceled submission must settle that start,
+	// never launch it through the driver's independent, long-lived runCtx.
+	if ordinary {
+		t.startMu.Lock()
+		defer t.startMu.Unlock()
+		if t.closing || t.registryCtx.Err() != nil || ctx.Err() != nil {
+			err := NewError("chat_turn_start_cancelled", 409, nil)
+			settle, cancel := turnSettlementContext(ctx)
+			defer cancel()
+			return nil, t.failStart(settle, run, err)
+		}
+	}
 	if t.prepareTurn != nil && cmd != nil && cmd.Type == "turn.submit" {
 		t.prepareAndStart(run, CloneCommand(cmd))
 		return map[string]any{"turnId": run.TurnID, "runId": run.RunID, "state": "starting"}, nil
@@ -550,18 +573,26 @@ func (t *TurnLifecycle) startDriver(ctx context.Context, run *activeRun, cmd *Co
 		} else {
 			startErr = NewError("chat_slash_execution_unsupported", 422, nil)
 		}
+	} else if run.ordinary {
+		providerRun, startErr = t.startOrdinaryDriver(ctx, run, tc)
+		// Commit the driver's actual decision even when the submitter disappeared.
+		var cancel context.CancelFunc
+		ctx, cancel = turnSettlementContext(ctx)
+		defer cancel()
 	} else {
 		providerRun, startErr = t.driver.StartTurn(t.runCtx, tc)
 	}
 	if startErr != nil {
-		t.failStart(ctx, run, startErr)
-		return nil, startErr
+		return nil, t.failStart(ctx, run, startErr)
 	}
 	if providerRun == nil {
 		providerRun = &ProviderRun{}
 	}
 	t.watch(run, providerRun)
 	if _, err := t.transition(ctx, run, "running", "turn.started", nil); err != nil {
+		if run.ordinary {
+			return map[string]any{"turnId": run.TurnID, "runId": run.RunID, "state": "starting"}, unconfirmedTurn()
+		}
 		return nil, err
 	}
 	return map[string]any{
@@ -573,6 +604,10 @@ func (t *TurnLifecycle) startDriver(ctx context.Context, run *activeRun, cmd *Co
 
 // Retry 使用最近失败轮次的原始提交指令重新发起一轮。
 func (t *TurnLifecycle) Retry(ctx context.Context, cmd *Command, trace *TraceRecord) (map[string]any, error) {
+	return t.retry(ctx, cmd, trace, false)
+}
+
+func (t *TurnLifecycle) retry(ctx context.Context, cmd *Command, trace *TraceRecord, ordinary bool) (map[string]any, error) {
 	if err := t.EnsureCanSubmit(); err != nil {
 		return nil, err
 	}
@@ -590,7 +625,7 @@ func (t *TurnLifecycle) Retry(ctx context.Context, cmd *Command, trace *TraceRec
 	if source.CommandID != "" {
 		cloned.Payload["submissionCommandId"] = source.CommandID
 	}
-	return t.Submit(ctx, cloned, nil, trace)
+	return t.submit(ctx, cloned, nil, trace, ordinary)
 }
 
 // Interrupt 请求中断当前活动轮次。
@@ -708,6 +743,9 @@ func (t *TurnLifecycle) watch(run *activeRun, providerRun *ProviderRun) {
 	t.watchWG.Add(1)
 	go func() {
 		defer t.watchWG.Done()
+		if run.cancelDriver != nil {
+			defer run.cancelDriver()
+		}
 		var res ProviderRunResult
 		if doneCh != nil {
 			r, ok := <-doneCh
@@ -729,9 +767,12 @@ func (t *TurnLifecycle) finish(run *activeRun, result map[string]any, runErr err
 	_ = t.settle(context.Background(), run, result, runErr)
 }
 
-func (t *TurnLifecycle) failStart(ctx context.Context, run *activeRun, startErr error) {
+func (t *TurnLifecycle) failStart(ctx context.Context, run *activeRun, startErr error) error {
 	defer t.clearActiveRun(run)
-	_ = t.settle(ctx, run, nil, startErr)
+	if err := t.settle(ctx, run, nil, startErr); err != nil && run.ordinary {
+		return unconfirmedTurn()
+	}
+	return startErr
 }
 
 func (t *TurnLifecycle) settle(ctx context.Context, run *activeRun, result map[string]any, runErr error) error {
@@ -750,8 +791,9 @@ func (t *TurnLifecycle) settle(ctx context.Context, run *activeRun, result map[s
 		queueStep = &q
 	}
 	_, err := t.store.SettleTurn(ctx, t.sessionID, SettleTurnInput{
-		Queue: queueStep,
-		Event: t.eventDraft(ctx, term.Type, run, term.Payload),
+		requireRun: run.ordinary,
+		Queue:      queueStep,
+		Event:      t.eventDraft(ctx, term.Type, run, term.Payload),
 	})
 	return err
 }
@@ -801,13 +843,21 @@ func (t *TurnLifecycle) begin(ctx context.Context, run *activeRun, cmd *Command)
 		evPayload["submissionCommandId"] = run.SubmissionCommandID
 	}
 
-	_, err = t.store.BeginTurn(ctx, t.sessionID, BeginTurnInput{
+	started, err := t.store.BeginTurn(ctx, t.sessionID, BeginTurnInput{
+		requireIdle: run.ordinary,
 		ActiveTurn:  at,
 		ResumeQueue: cmd != nil && cmd.Type == "turn.submit",
 		Policy:      policyPatch,
 		Queue:       run.Queue,
 		Event:       t.eventDraft(ctx, "turn.queued", run, evPayload),
 	})
+	if run.ordinary && started != nil && err != nil {
+		// publishKnown returns the committed result if only event readback
+		// failed. No driver owns this run yet; settle the exact durable start.
+		settle, cancel := turnSettlementContext(ctx)
+		defer cancel()
+		return t.failStart(settle, run, err)
+	}
 	return err
 }
 

@@ -67,6 +67,7 @@ const chatRuntimeSchemaSQL = `
     session_id TEXT NOT NULL REFERENCES chat_runtime_sessions(session_id) ON DELETE CASCADE,
     type TEXT NOT NULL,
     payload_json TEXT NOT NULL,
+    request_sha256 TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL,
     result_json TEXT,
     accepted_seq INTEGER NOT NULL,

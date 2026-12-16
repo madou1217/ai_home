@@ -211,7 +211,11 @@ func (d *GoChatDriver) StartTurn(ctx context.Context, tc DriverTurnContext) (*Pr
 		return nil, NewErrorWithMessage("chat_turn_model_required", http.StatusUnprocessableEntity, "请先选择可用模型", nil)
 	}
 
-	runCtx, cancel := context.WithCancel(context.Background())
+	if err := ctx.Err(); err != nil {
+		d.mu.Unlock()
+		return nil, err
+	}
+	runCtx, cancel := context.WithCancel(ctx)
 	commandID := ""
 	if tc.Command != nil {
 		commandID = tc.Command.CommandID

@@ -42,6 +42,10 @@ func (handler *Handler) AttachRuntime(rt *chatruntime.Service, cli *chatruntime.
 		cli = rt.CLIInteractionCoordinator()
 	}
 	handler.runtimeMu.Lock()
+	if handler.runtime != rt {
+		handler.runtimeGeneration++
+		handler.turnReceipts.Clear()
+	}
 	handler.runtime = rt
 	handler.cliInteractions = cli
 	handler.runtimeMu.Unlock()
@@ -611,44 +615,6 @@ func (handler *Handler) handleSessionComposerCatalog(
 	})
 }
 
-func (handler *Handler) handleSessionCommands(
-	response http.ResponseWriter,
-	request *http.Request,
-	rt *chatruntime.Service,
-	cli *chatruntime.CLIInteractionCoordinator,
-	sessionID string,
-) {
-	if request.Method != http.MethodPost {
-		writeMethodNotAllowed(response, http.MethodPost)
-		return
-	}
-	var command map[string]any
-	if routeErr := decodeJSONObject(request, handler.maxBodyBytes, &command); routeErr != nil {
-		writeRouteError(response, routeErr)
-		return
-	}
-	var (
-		result  map[string]any
-		handled bool
-		err     error
-	)
-	if cli != nil {
-		result, handled, err = cli.Dispatch(request.Context(), sessionID, command)
-		if err != nil {
-			writeRuntimeError(response, err)
-			return
-		}
-	}
-	if !handled {
-		result, err = rt.DispatchCommand(request.Context(), sessionID, command)
-		if err != nil {
-			writeRuntimeError(response, err)
-			return
-		}
-	}
-	writeJSONResponse(response, http.StatusAccepted, mergeOKMap(nil, result))
-}
-
 func (handler *Handler) handleSessionAttachments(
 	response http.ResponseWriter,
 	request *http.Request,
@@ -1095,6 +1061,10 @@ func writeRuntimeError(response http.ResponseWriter, err error) {
 		IncludeDetails:    true,
 		IncludeStatusCode: true,
 	})
+	writeRuntimeDiagnostic(response, diag, "", "", "")
+}
+
+func writeRuntimeDiagnostic(response http.ResponseWriter, diag chatruntime.CanonicalDiagnostic, receiptID, sessionID, commandID string) {
 	status := diag.StatusCode
 	if status < 400 || status > 599 {
 		status = http.StatusInternalServerError
@@ -1103,6 +1073,13 @@ func writeRuntimeError(response http.ResponseWriter, err error) {
 		"ok":      false,
 		"error":   diag.Code,
 		"message": diag.Message,
+	}
+	if sessionID != "" && commandID != "" {
+		payload["sessionId"] = sessionID
+		payload["commandId"] = commandID
+	}
+	if receiptID != "" {
+		payload["operationId"] = receiptID
 	}
 	if diag.Details != nil {
 		payload["details"] = diag.Details

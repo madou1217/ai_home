@@ -168,15 +168,16 @@ type Session struct {
 
 // Command 描述一条已受理的会话指令。
 type Command struct {
-	CommandID   string         `json:"commandId"`
-	SessionID   string         `json:"sessionId"`
-	Type        string         `json:"type"`
-	Payload     map[string]any `json:"payload"`
-	Status      string         `json:"status"`
-	Result      map[string]any `json:"result,omitempty"`
-	AcceptedSeq int64          `json:"acceptedSeq"`
-	CreatedAt   int64          `json:"createdAt"`
-	UpdatedAt   int64          `json:"updatedAt"`
+	requestSHA256 string         // internal idempotency metadata, never part of the wire payload
+	CommandID     string         `json:"commandId"`
+	SessionID     string         `json:"sessionId"`
+	Type          string         `json:"type"`
+	Payload       map[string]any `json:"payload"`
+	Status        string         `json:"status"`
+	Result        map[string]any `json:"result,omitempty"`
+	AcceptedSeq   int64          `json:"acceptedSeq"`
+	CreatedAt     int64          `json:"createdAt"`
+	UpdatedAt     int64          `json:"updatedAt"`
 }
 
 // QueueEntry 描述一条会话队列项。

@@ -24,7 +24,7 @@ const (
 	sqliteBusyTimeoutMS       = 5000
 	legacyAgyMessageMigration = "agy_message_item_id_v1"
 	legacyAgyNativeMigration  = "agy_message_native_item_id_v1"
-	schemaReadyMigration      = "chat_runtime_schema_ready_v4"
+	schemaReadyMigration      = "chat_runtime_schema_ready_v5"
 )
 
 var (
@@ -248,6 +248,15 @@ func (d *Database) initSchemaAndMigrations(ctx context.Context, tx *sql.Tx) erro
 	}
 	if _, err := tx.ExecContext(ctx, chatRuntimeSchemaSQL); err != nil {
 		return err
+	}
+	cols, err := listTableColumnsTx(ctx, tx, "chat_runtime_commands")
+	if err != nil {
+		return err
+	}
+	if _, ok := cols["request_sha256"]; !ok {
+		if _, err := tx.ExecContext(ctx, `ALTER TABLE chat_runtime_commands ADD COLUMN request_sha256 TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
 	}
 	if err := attachmentgc.EnsureSchema(ctx, tx); err != nil {
 		return err

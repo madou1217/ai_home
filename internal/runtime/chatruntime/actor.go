@@ -342,15 +342,30 @@ func (a *SessionActor) historyBranchPort() HistoryBranchPort {
 
 // Dispatch 将命令投递到会话邮箱串行执行。
 func (a *SessionActor) Dispatch(ctx context.Context, input map[string]any) (map[string]any, error) {
+	var turn *turnDispatch
+	if kind := strings.TrimSpace(asString(input["type"])); kind == "turn.submit" || kind == "turn.retry" {
+		turn = &turnDispatch{}
+	}
+	return a.dispatch(ctx, input, turn)
+}
+
+func (a *SessionActor) dispatch(ctx context.Context, input map[string]any, turn *turnDispatch) (map[string]any, error) {
 	if a.disposed.Load() {
 		return nil, NewError("chat_actor_closed", 410, nil)
 	}
-	return a.enqueueSync(ctx, func() (map[string]any, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	process := func() (map[string]any, error) {
 		if a.disposed.Load() {
 			return nil, NewError("chat_actor_closed", 410, nil)
 		}
-		return a.process(ctx, input)
-	})
+		return a.process(ctx, input, turn)
+	}
+	if turn != nil {
+		return a.enqueueTurn(ctx, process)
+	}
+	return a.enqueueSync(ctx, process)
 }
 
 // Rehydrate 在邮箱串行窗口内重新挂接先前的活动轮次。
@@ -399,7 +414,8 @@ func (a *SessionActor) Dispose() bool {
 	if a == nil {
 		return false
 	}
-	// Serialize the shutdown boundary with a prepared turn's driver start.
+	// Wake an in-flight driver handshake before waiting on its launch gate.
+	a.turn.stopStarts()
 	a.turn.startMu.Lock()
 	first := a.disposed.CompareAndSwap(false, true)
 	a.turn.closing = true
@@ -495,10 +511,7 @@ func (a *SessionActor) drainJobs() {
 	}
 }
 
-func (a *SessionActor) process(ctx context.Context, input map[string]any) (map[string]any, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+func (a *SessionActor) process(ctx context.Context, input map[string]any, turn *turnDispatch) (map[string]any, error) {
 	reqSID := strings.TrimSpace(asString(input["sessionId"]))
 	if reqSID != a.sessionID {
 		return nil, NewError("chat_actor_session_mismatch", 409, nil)
@@ -525,11 +538,11 @@ func (a *SessionActor) process(ctx context.Context, input map[string]any) (map[s
 		return nil, NewError("chat_command_id_conflict", 409, nil)
 	}
 	boundStop := command.Type == "turn.interrupt" && (command.Payload["submissionCommandId"] != nil || existing != nil && existing.Payload["submissionCommandId"] != nil)
-	if existing != nil && (isBranchCmd || boundStop) && !CanonicalJSONEquals(existing.Payload, command.Payload) {
+	if existing != nil && (isBranchCmd || boundStop || turn != nil) && !existing.matchesRequest(command) {
 		return nil, NewError("chat_command_id_conflict", 409, nil)
 	}
 	if existing != nil && !(existing.Status == "accepted" && isBranchCmd) {
-		return duplicateCommandResponse(existing)
+		return duplicateCommandResponse(existing, turn)
 	}
 
 	prepared := command
@@ -557,12 +570,16 @@ func (a *SessionActor) process(ctx context.Context, input map[string]any) (map[s
 		return nil, err
 	}
 	persisted := ProjectInteractionCommandForPersistence(prepared, interaction)
-	accepted, err := a.store.AcceptCommand(ctx, commandToMap(persisted), trace)
+	original := persisted
+	if turn != nil {
+		original = command
+	}
+	accepted, err := a.store.acceptPrepared(ctx, persisted, original, trace)
 	if err != nil {
 		return nil, err
 	}
 	if accepted.Duplicate && !(accepted.Command.Status == "accepted" && isBranchCmd) {
-		return duplicateCommandResponse(accepted.Command)
+		return duplicateCommandResponse(accepted.Command, turn)
 	}
 	extCtx.AcceptedCommand = accepted.Command
 
@@ -584,8 +601,34 @@ func (a *SessionActor) process(ctx context.Context, input map[string]any) (map[s
 		"command": commandToMap(executable),
 	}, beforeCtx)
 
-	result, execErr := a.execute(ctx, executable, trace)
+	if turn != nil && turn.checkpoint != nil && ctx.Err() == nil && a.turn.EnsureCanSubmit() == nil {
+		turn.checkpoint(ctx)
+	}
+	var result map[string]any
+	var execErr error
+	if turn != nil && (ctx.Err() != nil || a.turn.registryCtx.Err() != nil || a.disposed.Load()) {
+		execErr = NewError("chat_turn_start_cancelled", 409, nil)
+	} else {
+		result, execErr = a.execute(ctx, executable, trace, turn != nil)
+	}
+	if turn != nil {
+		// A timeout after the driver started must not leave a false accepted-only receipt.
+		var cancel context.CancelFunc
+		ctx, cancel = turnSettlementContext(ctx)
+		defer cancel()
+	}
+	if turn != nil && execErr != nil && result != nil {
+		// A driver owns this run, even though publishing turn.started failed.
+		// Persist its identity if possible. Never turn it into a rejection.
+		_, _ = a.store.CompleteCommand(ctx, command.CommandID, "completed", result)
+		return nil, unconfirmedTurn()
+	}
 	if execErr != nil {
+		if diagnostic, ok := AsRuntimeError(execErr); turn != nil && ok && diagnostic.Code == "chat_dispatch_unconfirmed" {
+			// Keep the persistent admission for reconciliation. Neither a
+			// successful start nor a definitive failure was established.
+			return nil, execErr
+		}
 		a.failCommand(ctx, accepted.Command.CommandID, execErr)
 		a.extensions.Observe(map[string]any{
 			"type":    "command.failed",
@@ -595,6 +638,9 @@ func (a *SessionActor) process(ctx context.Context, input map[string]any) (map[s
 		return nil, execErr
 	}
 	if _, compErr := a.store.CompleteCommand(ctx, accepted.Command.CommandID, "completed", result); compErr != nil {
+		if turn != nil {
+			return nil, unconfirmedTurn()
+		}
 		return nil, compErr
 	}
 	doneCtx := extCtx
@@ -620,12 +666,12 @@ func (a *SessionActor) persistRejectedPreparation(ctx context.Context, cmd *Comm
 	}, extCtx)
 }
 
-func (a *SessionActor) execute(ctx context.Context, cmd *Command, trace *TraceRecord) (map[string]any, error) {
+func (a *SessionActor) execute(ctx context.Context, cmd *Command, trace *TraceRecord, ordinary bool) (map[string]any, error) {
 	switch cmd.Type {
 	case "turn.submit":
-		return a.turn.Submit(ctx, cmd, nil, trace)
+		return a.turn.submit(ctx, cmd, nil, trace, ordinary)
 	case "turn.retry":
-		return a.turn.Retry(ctx, cmd, trace)
+		return a.turn.retry(ctx, cmd, trace, ordinary)
 	case "slash.execute":
 		name := strings.ToLower(strings.TrimPrefix(asString(cmd.Payload["name"]), "/"))
 		if se, ok := a.driver.(SlashExecutor); ok && se.SlashMode() == "interactive" {
@@ -773,7 +819,7 @@ func commandResponse(cmd *Command, duplicate bool, result any) map[string]any {
 	}
 }
 
-func duplicateCommandResponse(cmd *Command) (map[string]any, error) {
+func duplicateCommandResponse(cmd *Command, turn *turnDispatch) (map[string]any, error) {
 	if cmd.Status == "failed" {
 		res := cmd.Result
 		code, _ := res["code"].(string)
@@ -786,6 +832,9 @@ func duplicateCommandResponse(cmd *Command) (map[string]any, error) {
 		}
 		msg, _ := res["message"].(string)
 		return nil, NewErrorWithMessage(code, statusCode, msg, res)
+	}
+	if turn != nil && (cmd.Status != "completed" || asString(cmd.Result["turnId"]) == "" || asString(cmd.Result["runId"]) == "") {
+		return nil, unconfirmedTurn()
 	}
 	return commandResponse(cmd, true, cmd.Result), nil
 }

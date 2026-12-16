@@ -665,7 +665,14 @@ func (s *Service) dispatchOwnedCommand(ctx context.Context, sessionID string, in
 	})
 	trace.Mark("actorDequeued", nil)
 
-	if stage := requirementStage(sess); cmdType == "turn.submit" && (stage == nil || stage["stage"] == "do") && !s.remoteWorkSession(sess) {
+	var turn *turnDispatch
+	if !stageCommand && (cmdType == "turn.submit" || cmdType == "turn.retry") {
+		turn = &turnDispatch{}
+		if cmdType == "turn.submit" && !IsChatSession(sess) && !s.remoteWorkSession(sess) {
+			turn.checkpoint = func(ctx context.Context) { s.checkpointBeforeTurn(ctx, sess, cmdID) }
+		}
+	} else if stage := requirementStage(sess); cmdType == "turn.submit" && stage["stage"] == "do" && !s.remoteWorkSession(sess) {
+		// Internal stage handoff has its own receipt and checkpoint ordering.
 		s.checkpointBeforeTurn(ctx, sess, cmdID)
 	}
 
@@ -683,7 +690,7 @@ func (s *Service) dispatchOwnedCommand(ctx context.Context, sessionID string, in
 	dispatchInput["sessionId"] = sessionID
 	dispatchInput["trace"] = trace
 
-	result, err := actor.Dispatch(ctx, dispatchInput)
+	result, err := actor.dispatch(ctx, dispatchInput, turn)
 	if err != nil {
 		trace.Finish(map[string]any{"status": "failed", "errorCode": errCodeOf(err, "chat_command_failed")})
 		return nil, s.wrapBranchError(ctx, sessionID, cmdType, cmdID, err)

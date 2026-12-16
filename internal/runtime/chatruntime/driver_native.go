@@ -1084,14 +1084,18 @@ func (d *NativeSessionDriver) Dispose() bool {
 		return false
 	}
 	d.disposed = true
-	act := d.active
+	var release func() error
+	if act := d.active; act != nil {
+		release = act.stopRecovery
+		if release == nil && act.handle != nil {
+			release = act.handle.Abort
+		}
+	}
 	d.active = nil
 	d.mu.Unlock()
 	var releaseErr error
-	if act != nil && act.stopRecovery != nil {
-		releaseErr = act.stopRecovery()
-	} else if act != nil && act.handle != nil && act.handle.Abort != nil {
-		_ = act.handle.Abort()
+	if release != nil {
+		releaseErr = release()
 	}
 	if d.approvalSurface != nil {
 		if d.opts.OnSurfaceDisposed != nil {
@@ -1102,19 +1106,28 @@ func (d *NativeSessionDriver) Dispose() bool {
 	return releaseErr == nil
 }
 
+// Startup can hand off a late handle or replace it on a fallback attempt.
+// Snapshot the pointer under the launch lock; never run I/O while holding it.
+func (d *NativeSessionDriver) activeHandle() *NativeRunHandle {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.active == nil {
+		return nil
+	}
+	return d.active.handle
+}
+
 // Steer 把正在运行的补充提示词写入 CLI stdin（如 claude stream-json）。
 func (d *NativeSessionDriver) Steer(content string) (map[string]any, error) {
 	val := strings.TrimSpace(content)
 	if val == "" {
 		return nil, NewError("chat_turn_content_required", http.StatusUnprocessableEntity, nil)
 	}
-	d.mu.Lock()
-	act := d.active
-	d.mu.Unlock()
-	if act == nil || act.handle == nil || act.handle.WriteSteer == nil {
+	handle := d.activeHandle()
+	if handle == nil || handle.WriteSteer == nil {
 		return nil, NewError("native_session_run_not_active", http.StatusConflict, nil)
 	}
-	if err := act.handle.WriteSteer(val); err != nil {
+	if err := handle.WriteSteer(val); err != nil {
 		return nil, NewError("native_steer_unsupported", http.StatusConflict, map[string]any{"message": err.Error()})
 	}
 	return map[string]any{"accepted": true}, nil
@@ -1122,11 +1135,8 @@ func (d *NativeSessionDriver) Steer(content string) (map[string]any, error) {
 
 // InterruptTurn 终止当前活动的原生 CLI 进程。
 func (d *NativeSessionDriver) InterruptTurn(_ context.Context, _ DriverTurnContext) error {
-	d.mu.Lock()
-	act := d.active
-	d.mu.Unlock()
-	if act != nil && act.handle != nil && act.handle.Abort != nil {
-		return act.handle.Abort()
+	if handle := d.activeHandle(); handle != nil && handle.Abort != nil {
+		return handle.Abort()
 	}
 	return nil
 }

@@ -2,7 +2,9 @@ package chatruntime
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"maps"
 	"net/http"
 	"sort"
@@ -35,14 +37,45 @@ func (r *CommandRepository) Accept(ctx context.Context, input map[string]any) (*
 	if err != nil {
 		return nil, err
 	}
+	return r.acceptPrepared(ctx, cmd, cmd)
+}
+
+func payloadDigest(payload map[string]any) (string, error) {
+	canonical, err := CanonicalJSON(payload)
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256([]byte(canonical))
+	return hex.EncodeToString(digest[:]), nil
+}
+
+// A prepare hook can change the content actually executed and used for retry.
+// Remember only a digest of the original request, never a second message body.
+func (c *Command) matchesRequest(request *Command) bool {
+	if c.requestSHA256 == "" {
+		return CanonicalJSONEquals(c.Payload, request.Payload)
+	}
+	digest, err := payloadDigest(request.Payload)
+	return err == nil && digest == c.requestSHA256
+}
+
+func (r *CommandRepository) acceptPrepared(ctx context.Context, cmd, request *Command) (*AcceptCommandResult, error) {
+	var originalHash string
+	if request != cmd && !CanonicalJSONEquals(cmd.Payload, request.Payload) {
+		digest, err := payloadDigest(request.Payload)
+		if err != nil {
+			return nil, err
+		}
+		originalHash = digest
+	}
 	var out *AcceptCommandResult
-	err = r.db.withTx(ctx, func(tx *sql.Tx) error {
+	err := r.db.withTx(ctx, func(tx *sql.Tx) error {
 		existing, err := r.getTx(ctx, tx, cmd.CommandID)
 		if err != nil {
 			return err
 		}
 		if existing != nil {
-			if existing.SessionID != cmd.SessionID || existing.Type != cmd.Type || !CanonicalJSONEquals(existing.Payload, cmd.Payload) {
+			if existing.SessionID != cmd.SessionID || existing.Type != cmd.Type || !existing.matchesRequest(request) {
 				return NewError("chat_command_id_conflict", http.StatusConflict, map[string]any{"commandId": cmd.CommandID})
 			}
 			out = &AcceptCommandResult{Duplicate: true, Command: existing}
@@ -63,9 +96,9 @@ func (r *CommandRepository) Accept(ctx context.Context, input map[string]any) (*
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO chat_runtime_commands (
 				command_id, session_id, type, payload_json, status, result_json,
-				accepted_seq, created_at, updated_at
-			) VALUES (?, ?, ?, ?, 'accepted', NULL, ?, ?, ?)
-		`, cmd.CommandID, cmd.SessionID, cmd.Type, payloadJSON, lastSeq, now, now); err != nil {
+				accepted_seq, created_at, updated_at, request_sha256
+			) VALUES (?, ?, ?, ?, 'accepted', NULL, ?, ?, ?, ?)
+		`, cmd.CommandID, cmd.SessionID, cmd.Type, payloadJSON, lastSeq, now, now, originalHash); err != nil {
 			return err
 		}
 		created, err := r.getTx(ctx, tx, cmd.CommandID)
@@ -124,7 +157,7 @@ func (r *CommandRepository) Complete(ctx context.Context, commandID, status stri
 
 func queryCommandByID(ctx context.Context, q rowQuerier, commandID string) (*Command, error) {
 	row := q.QueryRowContext(ctx, `
-		SELECT command_id, session_id, type, payload_json, status, result_json, accepted_seq, created_at, updated_at
+		SELECT command_id, session_id, type, payload_json, status, result_json, accepted_seq, created_at, updated_at, request_sha256
 		FROM chat_runtime_commands WHERE command_id = ?
 	`, commandID)
 	return scanCommandRow(row)
@@ -138,7 +171,7 @@ func scanCommandRow(row rowScanner) (*Command, error) {
 	)
 	if err := row.Scan(
 		&cmd.CommandID, &cmd.SessionID, &cmd.Type, &payloadJSON,
-		&cmd.Status, &resultJSON, &cmd.AcceptedSeq, &cmd.CreatedAt, &cmd.UpdatedAt,
+		&cmd.Status, &resultJSON, &cmd.AcceptedSeq, &cmd.CreatedAt, &cmd.UpdatedAt, &cmd.requestSHA256,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -285,13 +318,13 @@ func (r *FailedTurnRepository) findSubmissionWithQuerier(ctx context.Context, q 
 	}
 	if sourceID != "" {
 		return scanCommandRow(q.QueryRowContext(ctx, `
-			SELECT command_id, session_id, type, payload_json, status, result_json, accepted_seq, created_at, updated_at
+			SELECT command_id, session_id, type, payload_json, status, result_json, accepted_seq, created_at, updated_at, request_sha256
 			FROM chat_runtime_commands
 			WHERE session_id = ? AND command_id = ? AND type = 'turn.submit'
 		`, sessionID, sourceID))
 	}
 	return scanCommandRow(q.QueryRowContext(ctx, `
-		SELECT command_id, session_id, type, payload_json, status, result_json, accepted_seq, created_at, updated_at
+		SELECT command_id, session_id, type, payload_json, status, result_json, accepted_seq, created_at, updated_at, request_sha256
 		FROM chat_runtime_commands
 		WHERE session_id = ? AND type = 'turn.submit' AND json_extract(result_json, '$.turnId') = ?
 		ORDER BY created_at DESC LIMIT 1

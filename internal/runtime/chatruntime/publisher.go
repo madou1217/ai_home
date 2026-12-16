@@ -379,12 +379,19 @@ func (p *PublishingStore) UpdateActiveTurnAnchor(ctx context.Context, sessionID,
 }
 
 func (p *PublishingStore) AcceptCommand(ctx context.Context, input map[string]any, trace *TraceRecord) (*AcceptCommandResult, error) {
-	res, err := p.store.AcceptCommand(ctx, input)
+	cmd, err := NormalizeCommandInput(input)
 	if err != nil {
 		return nil, err
 	}
-	cmdID, _ := input["commandId"].(string)
-	p.onCommandPersisted(strings.TrimSpace(cmdID), trace)
+	return p.acceptPrepared(ctx, cmd, cmd, trace)
+}
+
+func (p *PublishingStore) acceptPrepared(ctx context.Context, cmd, request *Command, trace *TraceRecord) (*AcceptCommandResult, error) {
+	res, err := p.store.Commands.acceptPrepared(ctx, cmd, request)
+	if err != nil {
+		return nil, err
+	}
+	p.onCommandPersisted(cmd.CommandID, trace)
 	return res, nil
 }
 

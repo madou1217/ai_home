@@ -52,6 +52,7 @@ type QueueStepInput struct {
 
 // BeginTurnInput 描述 turn 开始时的事务更新载荷。
 type BeginTurnInput struct {
+	requireIdle bool
 	ResumeQueue bool
 	Policy      map[string]any
 	ActiveTurn  *ActiveTurn
@@ -68,8 +69,9 @@ type TurnTransitionResult struct {
 
 // SettleTurnInput 描述 turn 终态结算载荷。
 type SettleTurnInput struct {
-	Event EventDraft
-	Queue *QueueStepInput
+	requireRun bool
+	Event      EventDraft
+	Queue      *QueueStepInput
 }
 
 // GoalUpdateResult 描述设置/清空目标后的状态。
@@ -366,6 +368,9 @@ func (s *Store) BeginTurn(ctx context.Context, sessionID string, in BeginTurnInp
 			if err != nil {
 				return err
 			}
+			if in.requireIdle && sess.ActiveTurn != nil {
+				return unconfirmedTurn()
+			}
 			if ctrl, ok := sess.Policy["queueControl"].(map[string]any); ok && ctrl["paused"] == true {
 				nextCtrl := CloneMap(ctrl)
 				nextCtrl["paused"] = false
@@ -441,6 +446,9 @@ func (s *Store) SettleTurn(ctx context.Context, sessionID string, in SettleTurnI
 		sess, err := s.Sessions.requireTx(ctx, tx, sessionID)
 		if err != nil {
 			return err
+		}
+		if in.requireRun && (sess.ActiveTurn == nil || sess.ActiveTurn.RunID != in.Event.RunID || sess.ActiveTurn.TurnID != in.Event.TurnID) {
+			return unconfirmedTurn()
 		}
 		outcomeUnknown, err := settleTurnTimelineTx(ctx, tx, s.Events, s.db, sess, in.Event)
 		if err != nil {

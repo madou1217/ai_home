@@ -127,6 +127,7 @@ type Dependencies struct {
 
 // Handler 编排一次 turn.submit：校验指令、征召账号、请求上游、回写 SSE、结算用量。
 type Handler struct {
+	turnReceipts        turnReceipts
 	workspaceOperations *workspaceop.Operations
 	authorizer          Authorizer
 	commandPath         string
@@ -143,6 +144,7 @@ type Handler struct {
 	maxAttempts         int
 	heartbeatInterval   time.Duration
 	runtimeMu           sync.RWMutex
+	runtimeGeneration   uint64
 	runtime             *chatruntime.Service
 	cliInteractions     *chatruntime.CLIInteractionCoordinator
 }

@@ -1968,6 +1968,10 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 			terminalService,
 			webUITerminalHandler,
 		}
+		// Stop deferred turn submissions before closing SSH and the chat runtime.
+		if commands, ok := webUIChatHandler.(io.Closer); ok {
+			closers = append([]io.Closer{commands}, closers...)
+		}
 		if desktopTranslationService != nil {
 			closers = append([]io.Closer{desktopTranslationService}, closers...)
 		}

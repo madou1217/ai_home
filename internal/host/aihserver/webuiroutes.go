@@ -2,6 +2,7 @@ package aihserver
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"github.com/madou1217/ai_home/application/modelalias"
 	"github.com/madou1217/ai_home/application/modelmetadata"
@@ -188,8 +189,8 @@ type webuiRouteDependencies struct {
 	CodexInventory      *webuicodexresetcreditapi.InventoryReads
 	WorkspaceOperations *workspaceop.Operations
 	WorkspaceSSH        *webuiremoteworkspace.Transports
-	// TerminalProbe 返回持久终端会话状态；SSH 工作区终端状态接口需要。
-	TerminalProbe func(sessionKey string) string
+	SettingsReader      *sql.DB
+	SSHOpens            *webuisshapi.TerminalOperations
 	// AccountDeletion 是账号删除用例（WebUI 的 DELETE 承接者）。
 	AccountDeletion webuiaccountdeleteapi.AccountDeletion
 	// AccountHostGrant 回收停用账号在宿主上的直连授权（当前只有 codex）。
@@ -299,7 +300,7 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 	if err != nil {
 		return nil, fmt.Errorf("创建粘贴设置数据源失败: %w", err)
 	}
-	chatPaste, err := webuichatpasteapi.NewHandler(webuichatpasteapi.Dependencies{Authorizer: authorizer, Store: chatPasteSource})
+	chatPaste, err := webuichatpasteapi.NewHandler(webuichatpasteapi.Dependencies{Authorizer: authorizer, Store: chatPasteSource.WithReader(dependencies.SettingsReader)})
 	if err != nil {
 		return nil, fmt.Errorf("创建粘贴设置接口失败: %w", err)
 	}

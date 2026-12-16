@@ -95,7 +95,6 @@ type webuiDependenciesInputs struct {
 	modelRefresher            accountapp.AccountModelRefresher
 	usageService              *usageapp.Service
 	quotaStats                *usageapp.QuotaStatsService
-	terminalProbe             func(string) string
 	accountDeletion           webuiaccountdeleteapi.AccountDeletion
 	accountHostGrant          webuiaccountstatusapi.HostGrantRevoker
 	accountImporter           *accountapp.AccountImporter
@@ -166,8 +165,8 @@ func newWebUIDependencies(inputs webuiDependenciesInputs) webuiRouteDependencies
 		QuotaStats:             inputs.quotaStats,
 		CodexInventory:         &webuicodexresetcreditapi.InventoryReads{},
 		WorkspaceOperations:    &workspaceop.Operations{},
+		SSHOpens:               &webuisshapi.TerminalOperations{},
 		WorkspaceSSH:           webuiremoteworkspace.NewTransports(inputs.aiHomeDir),
-		TerminalProbe:          inputs.terminalProbe,
 		AccountDeletion:        inputs.accountDeletion,
 		AccountHostGrant:       inputs.accountHostGrant,
 		NodeBaseURL:            inputs.nodeBaseURL,

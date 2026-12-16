@@ -2,6 +2,7 @@ package webuisshapi
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 )
@@ -14,6 +15,13 @@ const (
 // Source 只读 app-state.db 的 SSH 连接表。
 type Source struct {
 	databasePath string
+	reader       *sql.DB
+}
+
+// WithReader returns a copy borrowing a live reader from the same host.
+func (source Source) WithReader(reader *sql.DB) *Source {
+	source.reader = reader
+	return &source
 }
 
 // OpenSource 创建只读数据源。
@@ -30,6 +38,9 @@ func (source *Source) ReadConnections(ctx context.Context) (string, bool, error)
 	if source == nil {
 		return "", false, nil
 	}
+	if source.reader != nil {
+		return appstate.ReadRawKV(ctx, source.reader, connectionsKey)
+	}
 	return appstate.ReadKV(ctx, source.databasePath, connectionsKey)
 }
 
@@ -37,6 +48,9 @@ func (source *Source) ReadConnections(ctx context.Context) (string, bool, error)
 func (source *Source) ReadWorkspaces(ctx context.Context) (string, bool, error) {
 	if source == nil {
 		return "", false, nil
+	}
+	if source.reader != nil {
+		return appstate.ReadRawKV(ctx, source.reader, workspacesKey)
 	}
 	return appstate.ReadKV(ctx, source.databasePath, workspacesKey)
 }

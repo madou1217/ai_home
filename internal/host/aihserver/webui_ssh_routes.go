@@ -81,6 +81,7 @@ func buildWebUISSHExtraRoutesWithPorts(
 	if err != nil {
 		return nil, fmt.Errorf("打开 SSH 只读数据源失败: %w", err)
 	}
+	sshSource = sshSource.WithReader(dependencies.SettingsReader)
 	sshWriteSource, err := webuisshwriteapi.OpenSource(aiHome)
 	if err != nil {
 		return nil, fmt.Errorf("打开 SSH 写入数据源失败: %w", err)
@@ -128,17 +129,22 @@ func buildWebUISSHExtraRoutesWithPorts(
 		AIHomeDir:   aiHome,
 		HostHomeDir: hostHome,
 		Launcher:    launcher,
+		Operations:  dependencies.SSHOpens,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("创建 SSH 工作区终端接口失败: %w", err)
 	}
 
-	return []webuiRoute{
+	routes := []webuiRoute{
 		{Pattern: "POST " + webuisshprobeapi.Path, Handler: sshProbe},
 		{Pattern: "POST " + webuisshhostbrowseapi.Path, Handler: sshBrowse},
 		{Pattern: "POST " + webuisshwriteapi.WorkspacesPath, Handler: sshWorkspacesWrite},
 		{Pattern: "PUT " + webuisshwriteapi.WorkspaceItemPath, Handler: sshWorkspacesWrite},
 		{Pattern: "DELETE " + webuisshwriteapi.WorkspaceItemPath, Handler: sshWorkspacesWrite},
 		{Pattern: "POST " + webuisshapi.WorkspaceTerminalPath, Handler: sshWorkspaceTerminal},
-	}, nil
+	}
+	if dependencies.SSHOpens != nil {
+		routes = append(routes, webuiRoute{Pattern: "GET " + webuisshapi.WorkspaceTerminalPath, Handler: sshWorkspaceTerminal})
+	}
+	return routes, nil
 }

@@ -1,6 +1,9 @@
 package appstate
 
-import "context"
+import (
+	"context"
+	"database/sql"
+)
 
 // ServerConfigStore 是 aih.db 中 config:server 原文的唯一读写适配器。
 //
@@ -9,6 +12,13 @@ import "context"
 // Source，并发语义（BEGIN IMMEDIATE）因此有三份实现，任何一处改动都要同步三次。
 type ServerConfigStore struct {
 	databasePath string
+	reader       *sql.DB
+}
+
+// WithReader returns a copy borrowing a live reader from the same host.
+func (store ServerConfigStore) WithReader(reader *sql.DB) *ServerConfigStore {
+	store.reader = reader
+	return &store
 }
 
 // OpenServerConfigStore 按 AIH 数据根创建 server 配置存储。
@@ -24,6 +34,9 @@ func OpenServerConfigStore(aiHomeDir string) (*ServerConfigStore, error) {
 func (store *ServerConfigStore) ReadServerConfig(ctx context.Context) (string, bool, error) {
 	if store == nil {
 		return "", false, nil
+	}
+	if store.reader != nil {
+		return ReadRawKV(ctx, store.reader, KeyServerConfig)
 	}
 	return ReadKV(ctx, store.databasePath, KeyServerConfig)
 }

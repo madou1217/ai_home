@@ -87,6 +87,7 @@ type Spec struct {
 // RemoteSpec 是远端终端的启动事实；Config 由装配层解释（当前为 sshremote.Config），
 // terminalsession 不依赖具体传输实现。Command 非空时执行命令，否则打开登录 shell。
 type RemoteSpec struct {
+	Binding string // opaque, credential-free launch target identity
 	Config  any
 	Command string
 	Env     []string
@@ -94,21 +95,23 @@ type RemoteSpec struct {
 
 // Snapshot 是会话的只读投影，字段对应 Node open/attach 的返回。
 type Snapshot struct {
-	ID         string
-	ProcessID  int
-	Key        string
-	Path       string
-	Dir        string
-	Cols       uint16
-	Rows       uint16
-	Durable    bool
-	Persistent bool
-	Status     Status
-	ExitCode   int
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
-	FinishedAt time.Time
-	Reused     bool
+	ID            string
+	ProcessID     int
+	Key           string
+	Path          string
+	Dir           string
+	Cols          uint16
+	Rows          uint16
+	Durable       bool
+	Remote        bool   `json:"-"`
+	RemoteBinding string `json:"-"`
+	Persistent    bool
+	Status        Status
+	ExitCode      int
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	FinishedAt    time.Time
+	Reused        bool
 }
 
 // Frame 是订阅者收到的一帧；Data 仅 output 帧有值。
@@ -151,8 +154,7 @@ type Options struct {
 	ExitRetention  time.Duration
 	Now            func() time.Time
 	ReadBufferSize int
-	// RemoteStarter 建立远端 PTY 会话；Remote 非空时必须提供，
-	// 否则 Create 失败关闭（不会偷偷退回本地进程）。
+	// RemoteStarter 必须尊重建连取消；成功后 PTY 生命周期与建连上下文脱钩。
 	RemoteStarter func(context.Context, RemoteSpec, pty.Size) (pty.Session, error)
 }
 
@@ -161,6 +163,9 @@ type Service struct {
 	starter pty.Starter
 	options Options
 
+	// Serialize admission, key reuse and shutdown, but never block PTY I/O
+	// or inventory reads on an SSH handshake. Lock order: startMu then mu.
+	startMu  sync.Mutex
 	mu       sync.Mutex
 	sessions map[string]*session
 	closed   bool
@@ -178,6 +183,8 @@ type session struct {
 	cols           uint16
 	rows           uint16
 	durable        bool
+	remote         bool
+	remoteBinding  string
 	persistent     bool
 	status         Status
 	exitCode       int
@@ -231,6 +238,8 @@ func (service *Service) Create(ctx context.Context, spec Spec) (Snapshot, error)
 	if service == nil || (remote && service.options.RemoteStarter == nil) || (!remote && (service.starter == nil || strings.TrimSpace(spec.Path) == "")) {
 		return Snapshot{}, ErrInvalidSpec
 	}
+	service.startMu.Lock()
+	defer service.startMu.Unlock()
 	service.Reap()
 
 	service.mu.Lock()
@@ -238,11 +247,21 @@ func (service *Service) Create(ctx context.Context, spec Spec) (Snapshot, error)
 	if service.closed {
 		return Snapshot{}, ErrServiceClosed
 	}
+	if remote && ctx != nil && ctx.Err() != nil {
+		return Snapshot{}, ctx.Err()
+	}
 
+	binding := ""
+	if remote {
+		binding = spec.Remote.Binding
+	}
 	key := normalizeSessionKey(spec.Key)
 	if key != "" {
 		if existing := service.byKeyLocked(key); existing != nil {
 			if existing.status == StatusRunning {
+				if existing.remote != remote || existing.remoteBinding != binding {
+					return Snapshot{}, ErrInvalidSpec
+				}
 				existing.lastActivity = service.options.Now()
 				return snapshotOf(existing, true), nil
 			}
@@ -259,12 +278,22 @@ func (service *Service) Create(ctx context.Context, spec Spec) (Snapshot, error)
 	startContext := context.Background()
 	if ctx != nil {
 		// 会话生命周期由服务管理；请求 ctx 取消不能连带杀掉长期终端。
-		startContext = context.WithoutCancel(ctx)
+		if remote {
+			startContext = ctx
+		} else {
+			startContext = context.WithoutCancel(ctx)
+		}
 	}
 	var terminal pty.Session
 	var err error
 	if remote {
-		terminal, err = service.options.RemoteStarter(startContext, *spec.Remote, size)
+		// No other Create or Shutdown can pass startMu. Nothing is published
+		// until the remote PTY is ready, and existing sessions can still exit.
+		func() {
+			service.mu.Unlock()
+			defer service.mu.Lock()
+			terminal, err = service.options.RemoteStarter(startContext, *spec.Remote, size)
+		}()
 	} else {
 		env := spec.Env
 		if !spec.CompleteEnv {
@@ -283,6 +312,9 @@ func (service *Service) Create(ctx context.Context, spec Spec) (Snapshot, error)
 		return Snapshot{}, err
 	}
 	id, err := newSessionID()
+	if err == nil && remote {
+		err = startContext.Err()
+	}
 	if err != nil {
 		if killer, ok := terminal.(interface{ Kill() error }); ok {
 			_ = killer.Kill()
@@ -299,20 +331,22 @@ func (service *Service) Create(ctx context.Context, spec Spec) (Snapshot, error)
 		sessionPath = "ssh"
 	}
 	created := &session{
-		processDone:  make(chan struct{}),
-		id:           id,
-		key:          key,
-		terminal:     terminal,
-		path:         sessionPath,
-		dir:          dir,
-		cols:         size.Cols,
-		rows:         size.Rows,
-		durable:      spec.Durable,
-		persistent:   spec.Persistent,
-		status:       StatusRunning,
-		createdAt:    now,
-		lastActivity: now,
-		subs:         make(map[*Subscription]struct{}),
+		processDone:   make(chan struct{}),
+		id:            id,
+		key:           key,
+		terminal:      terminal,
+		path:          sessionPath,
+		dir:           dir,
+		cols:          size.Cols,
+		rows:          size.Rows,
+		durable:       spec.Durable,
+		remote:        remote,
+		remoteBinding: binding,
+		persistent:    spec.Persistent,
+		status:        StatusRunning,
+		createdAt:     now,
+		lastActivity:  now,
+		subs:          make(map[*Subscription]struct{}),
 		// Local durable and SSH clients may have a tmux handshake deadline.
 		// A direct local program keeps its own response timing contract.
 		protocol: terminalProtocol{expiring: spec.Durable || remote},
@@ -574,6 +608,7 @@ func (service *Service) Shutdown() {
 	if service == nil {
 		return
 	}
+	service.startMu.Lock()
 	service.mu.Lock()
 	service.closed = true
 	ids := make([]string, 0, len(service.sessions))
@@ -581,6 +616,7 @@ func (service *Service) Shutdown() {
 		ids = append(ids, id)
 	}
 	service.mu.Unlock()
+	service.startMu.Unlock()
 	for _, id := range ids {
 		_ = service.terminate(id, "server_close")
 	}
@@ -760,21 +796,23 @@ func snapshotOf(found *session, reused bool) Snapshot {
 		processID = process.ProcessID()
 	}
 	return Snapshot{
-		ID:         found.id,
-		ProcessID:  processID,
-		Key:        found.key,
-		Path:       found.path,
-		Dir:        found.dir,
-		Cols:       found.cols,
-		Rows:       found.rows,
-		Durable:    found.durable,
-		Persistent: found.persistent,
-		Status:     found.status,
-		ExitCode:   found.exitCode,
-		CreatedAt:  found.createdAt,
-		UpdatedAt:  found.lastActivity,
-		FinishedAt: found.finishedAt,
-		Reused:     reused,
+		ID:            found.id,
+		ProcessID:     processID,
+		Key:           found.key,
+		Path:          found.path,
+		Dir:           found.dir,
+		Cols:          found.cols,
+		Rows:          found.rows,
+		Durable:       found.durable,
+		Remote:        found.remote,
+		RemoteBinding: found.remoteBinding,
+		Persistent:    found.persistent,
+		Status:        found.status,
+		ExitCode:      found.exitCode,
+		CreatedAt:     found.createdAt,
+		UpdatedAt:     found.lastActivity,
+		FinishedAt:    found.finishedAt,
+		Reused:        reused,
 	}
 }
 

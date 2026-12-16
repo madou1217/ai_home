@@ -3317,10 +3317,11 @@ export const sshHostsAPI = {
   deleteWorkspace: async (id: string): Promise<void> => {
     await api.delete(`/webui/ssh-workspaces/${encodeURIComponent(id)}`);
   },
-  /** 各远程工作区的远端会话是否还活着（以 Server 端持久 PTY 为准，跨设备 / Server 重启一致）。 */
+  /** 当前 Server 可接回的默认 SSH Web Shell。 */
   listWorkspaceSessions: async (): Promise<Array<{ workspaceId: string; sessionKey: string; alive: boolean }>> => {
     const response = await api.get<{ ok: boolean; sessions: Array<{ workspaceId: string; sessionKey: string; alive: boolean }> }>('/webui/ssh-workspaces/sessions');
-    return response.data.sessions || [];
+    if (!Array.isArray(response.data.sessions)) throw new Error('未收到远程终端状态');
+    return response.data.sessions;
   },
   /** 在远程工作区目录里开（或复用）一个持久 Web Terminal；凭据只在 Server 侧使用。 */
   listTunnels: async (): Promise<import('@/features/ssh-hosts/ssh-hosts-model').SshReverseTunnelStatus[]> => {
@@ -3331,7 +3332,11 @@ export const sshHostsAPI = {
     ok: boolean; sessionKey: string; termId: string; reused: boolean; durable: boolean;
     label: string; remoteRoot: string; host: string; agent?: string; transport?: string;
   }> => {
-    const response = await api.post(`/webui/ssh-workspaces/${encodeURIComponent(id)}/terminal`, payload);
+    const path = `/webui/ssh-workspaces/${encodeURIComponent(id)}/terminal`;
+    if (!payload.agent && !payload.transport) {
+      return runControlOperation(`/v0${path}`, 'ssh_terminal', payload, 65000);
+    }
+    const response = await api.post(path, payload);
     return response.data;
   },
   browseSshDirectory: async (payload: { connectionId: string; subDir: string }): Promise<any> => {

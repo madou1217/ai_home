@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Dropdown } from 'antd';
 import { CloudServerOutlined, CodeOutlined, DownOutlined, PlusOutlined, RightOutlined } from '@ant-design/icons';
 import { sshHostsAPI } from '@/services/api';
 import { buildAppHref } from '@/services/app-navigation';
 import { useOpenRemoteWorkspaceTerminal } from '@/features/web-terminal/use-open-remote-workspace-terminal';
+import { useWebTerminalManager } from '@/features/web-terminal/web-terminal-context';
 import RemoteTargetPanel from '@/features/remote-targets/RemoteTargetPanel';
 import WorkspaceConnectorPanel from '@/features/workspace-connectors/WorkspaceConnectorPanel';
 import type { SshConnection, SshWorkspace } from './ssh-hosts-model';
@@ -32,33 +33,45 @@ export default function RemoteWorkspacesPanel({ onOpenInWork, onlyWorkspaces = f
   const [connections, setConnections] = useState<SshConnection[]>([]);
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [opening, setOpening] = useState('');
-  // 远端会话是否仍在运行（Server 端状态）：换设备 / 刷新 / Server 重启后都能看到并一键接回。
+  // 只标记当前设备可以复用的默认 Web Shell，不推断远端主机的后台进程。
+  const { serverId, tabs } = useWebTerminalManager();
+  const shellTabs = tabs.filter((tab) => tab.sessionKey.startsWith('remote-ws:')).map((tab) => tab.id).join(',');
+  const generation = useRef(0);
   const [alive, setAlive] = useState<Record<string, boolean>>({});
   const openTerminal = useOpenRemoteWorkspaceTerminal();
 
-  const load = useCallback(async () => {
-    try {
-      const [ws, conns] = await Promise.all([sshHostsAPI.listWorkspaces(), sshHostsAPI.listConnections()]);
+  useEffect(() => {
+    let current = true;
+    setWorkspaces([]);
+    setConnections([]);
+    void Promise.all([sshHostsAPI.listWorkspaces(), sshHostsAPI.listConnections()]).then(([ws, conns]) => {
+      if (!current) return;
       setWorkspaces(Array.isArray(ws) ? ws : []);
       setConnections(Array.isArray(conns) ? conns : []);
-    } catch {
-      setWorkspaces([]);
-    }
-  }, []);
-  useEffect(() => { void load(); }, [load]);
+    }).catch(() => { /* 设备不可用，不展示上一个设备的目录。 */ });
+    return () => { current = false; };
+  }, [serverId]);
 
   const refreshSessions = useCallback(async () => {
+    const ticket = ++generation.current;
     try {
       const sessions = await sshHostsAPI.listWorkspaceSessions();
-      setAlive(Object.fromEntries(sessions.map((item) => [item.workspaceId, item.alive])));
+      if (ticket === generation.current) {
+        setAlive(Object.fromEntries(sessions.map((item) => [item.workspaceId, item.alive])));
+      }
     } catch {
-      // 状态拿不到不影响打开终端。
+      if (ticket === generation.current) setAlive({});
     }
   }, []);
   useEffect(() => {
+    setAlive({});
     void refreshSessions();
-    return undefined;
-  }, [refreshSessions]);
+    window.addEventListener('focus', refreshSessions);
+    return () => {
+      generation.current += 1;
+      window.removeEventListener('focus', refreshSessions);
+    };
+  }, [serverId, shellTabs, refreshSessions]);
 
   const toggle = () => {
     setCollapsed((value) => {
@@ -120,7 +133,7 @@ export default function RemoteWorkspacesPanel({ onOpenInWork, onlyWorkspaces = f
                 <span className="remote-ws-text">
                   <span className="remote-ws-label">
                     {workspace.label}
-                    {alive[workspace.id] ? <span className="remote-ws-live" title="远端会话仍在运行，点击接回">运行中</span> : null}
+                    {alive[workspace.id] ? <span className="remote-ws-live" title="可通过远端 Shell 重新接入">Shell 可接回</span> : null}
                   </span>
                   <span className="remote-ws-meta">{hostOf(workspace)} · {workspace.remoteRoot}</span>
                 </span>

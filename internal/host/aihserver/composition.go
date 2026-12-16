@@ -877,18 +877,17 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 				return nil, errors.New("SSH 终端配置类型无效")
 			}
 			return sshremote.OpenReconnectingPTY(ctx, config, remote.Command, sshremote.PTYOptions{
-				Cols: size.Cols,
-				Rows: size.Rows,
-				Env:  remote.Env,
+				Cols:             size.Cols,
+				Rows:             size.Rows,
+				Env:              remote.Env,
+				DetachAfterStart: true,
 			})
 		},
 	})
-	// 同一个 tmux 探测实例同时服务 WebUI 终端与 SSH 工作区状态，避免两套实现漂移。
-	terminalDurable := webuiterminalapi.NewTmuxStore()
 	webUITerminalHandler, err := webuiterminalapi.NewHandler(webuiterminalapi.Dependencies{
 		Authorizer: authorizer,
 		Sessions:   terminalService,
-		Durable:    terminalDurable,
+		Durable:    webuiterminalapi.NewTmuxStore(),
 		// 与全局会话目录一样，仅在已确认本机 socket 布局时跳过不存在的目标。
 		NativeSessions: &persistent.TmuxSessionStore{
 			AIHomeDir: aiHomeDir, Platform: runtime.GOOS, SkipMissingSockets: true,
@@ -1539,44 +1538,41 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	})
 	fabricProxyLeases := sshproxy.NewLeaseManager(sshProxySupervisor, aiHomeDir, egressManager)
 	webuiDeps := newWebUIDependencies(webuiDependenciesInputs{
-		host:                  dependencies,
-		authorizer:            authorizer,
-		codexVersion:          codexVersions.Current,
-		claudeVersion:         claudeVersions.Current,
-		aiHomeDir:             aiHomeDir,
-		catalog:               catalog,
-		nodeBaseURL:           nodeBaseURL,
-		selfBaseURL:           selfBaseURL,
-		managementKey:         managementKey,
-		clientKey:             clientKey,
-		requestShutdown:       requestShutdown,
-		desktopChanged:        desktopChanged,
-		metrics:               metrics,
-		modelModalities:       modelModalities,
-		modelAliasExpander:    modelAliasExpander,
-		modelAliasDisplay:     inference.models,
-		metadataResolver:      pricingResolver,
-		chatModels:            inference.models,
-		egressManager:         egressManager,
-		upstream429Store:      upstream429Store,
-		sshProxies:            sshProxySupervisor,
-		reverseTunnels:        sshTunnelSupervisor,
-		imageEgress:           imageEgress,
-		upstream429Controller: upstream429Controller,
-		accountRuntime:        accountRuntime,
-		credentials:           credentials,
-		upstreamRules:         upstreamRuleEvaluator,
-		nativeWork:            nativeWork,
-		authJobs:              jobs,
-		accountsHandler:       accountsHandler,
-		credentialEditor:      credentialRotator,
-		providerDefaults:      providerDefaults,
-		modelRefresher:        recoveringModelManagement,
-		usageService:          usage.service,
-		quotaStats:            quotaStatsService,
-		terminalProbe: func(sessionKey string) string {
-			return string(terminalDurable.Probe(sessionKey).State)
-		},
+		host:                      dependencies,
+		authorizer:                authorizer,
+		codexVersion:              codexVersions.Current,
+		claudeVersion:             claudeVersions.Current,
+		aiHomeDir:                 aiHomeDir,
+		catalog:                   catalog,
+		nodeBaseURL:               nodeBaseURL,
+		selfBaseURL:               selfBaseURL,
+		managementKey:             managementKey,
+		clientKey:                 clientKey,
+		requestShutdown:           requestShutdown,
+		desktopChanged:            desktopChanged,
+		metrics:                   metrics,
+		modelModalities:           modelModalities,
+		modelAliasExpander:        modelAliasExpander,
+		modelAliasDisplay:         inference.models,
+		metadataResolver:          pricingResolver,
+		chatModels:                inference.models,
+		egressManager:             egressManager,
+		upstream429Store:          upstream429Store,
+		sshProxies:                sshProxySupervisor,
+		reverseTunnels:            sshTunnelSupervisor,
+		imageEgress:               imageEgress,
+		upstream429Controller:     upstream429Controller,
+		accountRuntime:            accountRuntime,
+		credentials:               credentials,
+		upstreamRules:             upstreamRuleEvaluator,
+		nativeWork:                nativeWork,
+		authJobs:                  jobs,
+		accountsHandler:           accountsHandler,
+		credentialEditor:          credentialRotator,
+		providerDefaults:          providerDefaults,
+		modelRefresher:            recoveringModelManagement,
+		usageService:              usage.service,
+		quotaStats:                quotaStatsService,
 		accountDeletion:           deletionRuntime,
 		accountHostGrant:          deletionHost,
 		accountImporter:           accountImporter,
@@ -1592,6 +1588,18 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		pricingService:            sharedPricingService,
 		proxyRuntime:              fabricProxyLeases,
 	})
+	// Share only a query-only connection, not configuration values. Each
+	// request reads the latest committed KV row, including external edits.
+	if path, pathErr := appstate.DatabasePath(aiHomeDir); pathErr == nil {
+		if reader, openErr := appstate.OpenLiveReader(startupContext, path); openErr == nil {
+			webuiDeps.SettingsReader = reader
+			defer func() {
+				if resultErr != nil {
+					_ = reader.Close()
+				}
+			}()
+		}
+	}
 	startupRuntime, err := newWebUIStartupRuntime(webuiStartupRuntimeInputs{
 		ctx:            ctx,
 		webuiDeps:      &webuiDeps,
@@ -1952,6 +1960,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		},
 	}, func() []io.Closer {
 		closers := []io.Closer{
+			webuiDeps.SSHOpens,
 			webuiDeps.SSHProbes,
 			webuiDeps.CodexInventory,
 			webuiDeps.WorkspaceOperations,
@@ -1967,6 +1976,9 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 			modelRefresh,
 			terminalService,
 			webUITerminalHandler,
+		}
+		if webuiDeps.SettingsReader != nil {
+			closers = append(closers, webuiDeps.SettingsReader)
 		}
 		// Stop deferred turn submissions before closing SSH and the chat runtime.
 		if commands, ok := webUIChatHandler.(io.Closer); ok {

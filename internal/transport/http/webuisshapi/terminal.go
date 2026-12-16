@@ -70,6 +70,7 @@ type ClientTerminalOpener func(req terminals.OpenRequest) terminals.OpenResult
 
 // TerminalDependencies 汇总工作区终端入口依赖。
 type TerminalDependencies struct {
+	Operations   *TerminalOperations
 	Authorizer   Authorizer
 	Connections  Store
 	Workspaces   WorkspaceStore
@@ -84,6 +85,7 @@ type TerminalDependencies struct {
 
 // WorkspaceTerminalHandler 处理 POST /v1/management/webui/ssh-workspaces/{id}/terminal。
 type WorkspaceTerminalHandler struct {
+	operations   *TerminalOperations
 	authorizer   Authorizer
 	connections  Store
 	workspaces   WorkspaceStore
@@ -108,6 +110,7 @@ func NewWorkspaceTerminalHandler(dependencies TerminalDependencies) (*WorkspaceT
 		}
 	}
 	return &WorkspaceTerminalHandler{
+		operations:   dependencies.Operations,
 		authorizer:   dependencies.Authorizer,
 		connections:  dependencies.Connections,
 		workspaces:   dependencies.Workspaces,
@@ -140,7 +143,7 @@ type terminalBody struct {
 	ClientPeer *clientPeer `json:"clientPeer"`
 }
 
-// ServeHTTP 只接受 POST。
+// ServeHTTP 只允许 POST 启动终端；GET 只能查询已受理的回执。
 func (handler *WorkspaceTerminalHandler) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 	if handler == nil || handler.authorizer == nil || handler.connections == nil || handler.workspaces == nil {
 		writeError(response, http.StatusServiceUnavailable, "ssh_workspace_terminal_unavailable", "SSH 工作区终端服务不可用")
@@ -151,7 +154,7 @@ func (handler *WorkspaceTerminalHandler) ServeHTTP(response http.ResponseWriter,
 		writeError(response, http.StatusUnauthorized, "unauthorized", "需要管理密钥")
 		return
 	}
-	if request.Method != http.MethodPost {
+	if request.Method != http.MethodPost && !(request.Method == http.MethodGet && handler.operations != nil) {
 		response.Header().Set("Allow", http.MethodPost)
 		writeError(response, http.StatusMethodNotAllowed, "method_not_allowed", "仅支持 POST")
 		return
@@ -163,6 +166,10 @@ func (handler *WorkspaceTerminalHandler) ServeHTTP(response http.ResponseWriter,
 		return
 	}
 
+	response.Header().Set("Cache-Control", "no-store")
+	if handler.handleShellReceipt(response, request, workspaceID) {
+		return
+	}
 	body, code, msg := decodeTerminalBody(response, request)
 	if code != "" {
 		writeError(response, http.StatusBadRequest, code, msg)
@@ -217,7 +224,7 @@ func (handler *WorkspaceTerminalHandler) ServeHTTP(response http.ResponseWriter,
 		handler.openNativeTerminal(response, request, workspaceID, wsLabel, remoteRoot, connObj, body)
 		return
 	}
-	handler.openRemoteSSHTerminal(response, request, workspaceID, wsLabel, remoteRoot, hostDisplay, connObj, connsByID, body)
+	handler.openRemoteSSHTerminal(response, request, workspaceID, wsLabel, remoteRoot, hostDisplay, wsObj, connObj, connsByID, body)
 }
 
 func (handler *WorkspaceTerminalHandler) openAgentTerminal(
@@ -357,7 +364,7 @@ func (handler *WorkspaceTerminalHandler) openRemoteSSHTerminal(
 	wsLabel string,
 	remoteRoot string,
 	hostDisplay string,
-	connObj map[string]any,
+	workspace, connObj map[string]any,
 	connsByID map[string]map[string]any,
 	body terminalBody,
 ) {
@@ -392,37 +399,19 @@ func (handler *WorkspaceTerminalHandler) openRemoteSSHTerminal(
 
 	sshCfg = sshremote.WithHostKeyPolicy(sshCfg, AppStateHostKeyCallback(handler.aiHomeDir, handler.hostHomeDir))
 	remoteCommand := sshhost.BuildRemoteCommand(remoteRoot, sessionKey)
-	res, launchErr := handler.launcher.LaunchTerminal(request.Context(), TerminalLaunchRequest{
+	launch := TerminalLaunchRequest{
 		SessionKey: sessionKey,
 		Cols:       intValue(body.Cols),
 		Rows:       intValue(body.Rows),
 		Persistent: true,
 		Remote: &terminalsession.RemoteSpec{
 			Config:  sshCfg,
+			Binding: shellTarget(workspace, connsByID),
 			Command: remoteCommand,
 		},
-	})
-	if launchErr != nil {
-		errOut := strings.TrimSpace(launchErr.Code)
-		if errOut == "" {
-			errOut = "remote_terminal_open_failed"
-		}
-		writeError(response, http.StatusServiceUnavailable, errOut, launchErr.Message)
-		return
 	}
-	outKey := res.SessionKey
-	if outKey == "" {
-		outKey = sessionKey
-	}
-	writeJSON(response, http.StatusOK, map[string]any{
-		"ok":         true,
-		"sessionKey": outKey,
-		"termId":     res.TermID,
-		"reused":     res.Reused,
-		"durable":    res.Durable,
-		"label":      wsLabel,
-		"remoteRoot": remoteRoot,
-		"host":       hostDisplay,
+	handler.startShell(response, request, workspaceID, launch, shellReply{
+		Label: wsLabel, RemoteRoot: remoteRoot, Host: hostDisplay,
 	})
 }
 

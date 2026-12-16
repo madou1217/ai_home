@@ -22,6 +22,7 @@ func buildWebUISSHCoreRoutes(dependencies webuiRouteDependencies) (*webuisshapi.
 	if err != nil {
 		return nil, nil, fmt.Errorf("创建 SSH 连接数据源失败: %w", err)
 	}
+	sshSource = sshSource.WithReader(dependencies.SettingsReader)
 	sshHandler, err := webuisshapi.NewHandler(webuisshapi.Dependencies{Authorizer: authorizer, Store: sshSource})
 	if err != nil {
 		return nil, nil, fmt.Errorf("创建 SSH 连接接口失败: %w", err)
@@ -30,11 +31,11 @@ func buildWebUISSHCoreRoutes(dependencies webuiRouteDependencies) (*webuisshapi.
 	if err != nil {
 		return nil, nil, fmt.Errorf("创建 SSH 工作区接口失败: %w", err)
 	}
-	sshSessions, err := webuisshapi.NewSessionsHandler(webuisshapi.Dependencies{Authorizer: authorizer}, sshSource, dependencies.TerminalProbe)
+	sshSessions, err := webuisshapi.NewLiveSessionsHandler(webuisshapi.Dependencies{Authorizer: authorizer, Store: sshSource}, sshSource, dependencies.TerminalHandler.SessionSnapshots)
 	if err != nil {
 		return nil, nil, fmt.Errorf("创建 SSH 工作区终端状态接口失败: %w", err)
 	}
-	// SSH 探测走 Go 进程内传输；第一切片只读，Node 仍承接终端与 Remote Workspace。
+	// SSH 探测与终端均走 Go 进程内传输。
 	sshProbe, err := webuisshprobeapi.NewHandler(webuisshprobeapi.Dependencies{
 		Operations:  dependencies.SSHProbes,
 		Authorizer:  authorizer,

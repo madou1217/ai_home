@@ -14,10 +14,12 @@ import (
 
 // PTYOptions 是远端交互 shell 的终端事实。
 type PTYOptions struct {
-	Cols uint16
-	Rows uint16
-	Term string
-	Env  []string
+	// DetachAfterStart limits ctx to setup. The caller then owns Close.
+	DetachAfterStart bool
+	Cols             uint16
+	Rows             uint16
+	Term             string
+	Env              []string
 }
 
 // PTYSession 把一个 SSH session 的 pty 通道适配成 pty.Session。
@@ -48,13 +50,25 @@ func OpenPTYCommand(ctx context.Context, config Config, command string, options 
 }
 
 func openPTY(ctx context.Context, config Config, options PTYOptions, command string) (*PTYSession, error) {
-	client, err := Dial(ctx, config, 0)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	setup, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	client, err := Dial(setup, config, 0)
 	if err != nil {
 		return nil, err
 	}
+	// NewSession, RequestPty and Start have no context of their own.
+	// Closing the SSH transport interrupts all three, including jump hosts.
+	stop := closeOnCancel(setup, func() { _ = client.Close() })
+	defer func() {
+		if stop != nil && stop() {
+			_ = client.Close()
+		}
+	}()
 	session, err := client.client.NewSession()
 	if err != nil {
-		_ = client.Close()
 		return nil, newError(CodeDialFailed, "无法创建 SSH 会话", err)
 	}
 	term := options.Term
@@ -75,20 +89,14 @@ func openPTY(ctx context.Context, config Config, options PTYOptions, command str
 		ssh.TTY_OP_OSPEED: 14400,
 	}
 	if err := session.RequestPty(term, int(rows), int(cols), modes); err != nil {
-		_ = session.Close()
-		_ = client.Close()
 		return nil, newError(CodeDialFailed, "远端拒绝分配 PTY", err)
 	}
 	stdin, err := session.StdinPipe()
 	if err != nil {
-		_ = session.Close()
-		_ = client.Close()
 		return nil, newError(CodeDialFailed, "无法打开远端输入", err)
 	}
 	stdout, err := session.StdoutPipe()
 	if err != nil {
-		_ = session.Close()
-		_ = client.Close()
 		return nil, newError(CodeDialFailed, "无法打开远端输出", err)
 	}
 	for _, entry := range options.Env {
@@ -98,14 +106,18 @@ func openPTY(ctx context.Context, config Config, options PTYOptions, command str
 	}
 	if command != "" {
 		if err := session.Start(command); err != nil {
-			_ = session.Close()
-			_ = client.Close()
 			return nil, newError(CodeDialFailed, "无法启动远端命令", err)
 		}
 	} else if err := session.Shell(); err != nil {
-		_ = session.Close()
-		_ = client.Close()
 		return nil, newError(CodeDialFailed, "无法启动远端 shell", err)
+	}
+	owned := stop()
+	stop = nil
+	if !owned || setup.Err() != nil {
+		if owned {
+			_ = client.Close()
+		}
+		return nil, setup.Err()
 	}
 	terminal := &PTYSession{
 		client:  client,
@@ -115,7 +127,7 @@ func openPTY(ctx context.Context, config Config, options PTYOptions, command str
 		done:    make(chan struct{}),
 	}
 	go terminal.wait()
-	if ctx != nil {
+	if !options.DetachAfterStart {
 		go func() {
 			select {
 			case <-ctx.Done():

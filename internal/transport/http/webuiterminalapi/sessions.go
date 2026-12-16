@@ -198,6 +198,9 @@ func (handler *Handler) openSession(ctx context.Context, input openInput) (*open
 	// 1) 同 key 存活会话直接复用（Node 在探测 tmux 之前就返回）。
 	if key != "" {
 		if existing, err := handler.sessions.Attach(key); err == nil {
+			if input.remote != nil && (!existing.Remote || existing.RemoteBinding != input.remote.Binding) {
+				return nil, &terminalError{code: "ssh_target_changed", message: "工作区目标已变更，请先确认旧终端或另开独立 Shell"}
+			}
 			if connector && existing.Durable {
 				if failure := handler.checkDurableConnector(key); failure != nil {
 					return nil, failure
@@ -227,7 +230,7 @@ func (handler *Handler) openSession(ctx context.Context, input openInput) (*open
 		if err != nil {
 			return nil, &terminalError{code: errPTYSpawnFailed.code, message: err.Error()}
 		}
-		return &openResult{snapshot: snapshot, shell: "ssh", muxID: handler.muxIDFor(snapshot.ID)}, nil
+		return &openResult{snapshot: snapshot, shell: "ssh", muxID: handler.muxIDFor(snapshot.ID), reused: snapshot.Reused}, nil
 	}
 	dir := handler.resolveCwd(input.cwd)
 	var env []string

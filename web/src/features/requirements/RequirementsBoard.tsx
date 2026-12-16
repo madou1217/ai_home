@@ -45,7 +45,7 @@ import styles from './requirements.module.css';
 import { RequirementEditConflict } from './requirement-request';
 import RequirementDispatchTarget from './requirement-dispatch-target';
 import RequirementExecutionDetail, { canEditPlannedSteps, executionStepIndex, hasExecutionEvidence, stepStatusTag } from './requirement-execution-detail';
-import RequirementDependencies, { hasReviewedSubmission, needsHistoricalReview, unmetDependencies } from './requirement-dependencies';
+import RequirementDependencies, { hasReviewedSubmission, needsHistoricalReview, unmetDependencies, WorkspaceWaits } from './requirement-dependencies';
 import RequirementReviewSubmit from './requirement-review-submit';
 import { taskBacklink } from '../markdown-editor/markdown-requirement-source';
 import RequirementSourcePublication from './requirement-source-publication';
@@ -346,10 +346,18 @@ function DeviceRequirementsBoard() {
       value: workspace.path
     };
   }), [inventory]);
-  const dependencyOptions = useMemo(() => requirements
-    .filter((item) => item.id !== editing?.id && item.workspacePath === editorWorkspacePath && item.status !== 'archived')
-    .map((item) => ({ label: item.title + ' · ' + (needsHistoricalReview(item) ? '历史待复核' : hasReviewedSubmission(item) ? '已验收快照' : outcomePending(item) ? '结果待核对' : STATUS_LABEL[item.status]), value: item.id })),
-  [requirements, editing?.id, editorWorkspacePath]);
+  const dependencyOptions = useMemo(() => {
+    // Existing dependencies can move to another worktree after a replan.
+    // Resolve them by ID, without offering unrelated projects for new links.
+    const existing = new Set(editing?.workspacePath === editorWorkspacePath ? editing?.dependsOn : []);
+    return requirements.filter((item) => item.id !== editing?.id && (existing.has(item.id) ||
+      (item.workspacePath === editorWorkspacePath && item.status !== 'archived'))).map((item) => {
+      const location = item.workspacePath === editorWorkspacePath ? '' : '其他工作区 · ';
+      const state = needsHistoricalReview(item) ? '历史待复核' : hasPublishedSource(item) ? '已有源码回执'
+        : hasReviewedSubmission(item) ? '已验收快照' : outcomePending(item) ? '结果待核对' : STATUS_LABEL[item.status];
+      return { label: `${location}${item.title} · ${state}`, value: item.id };
+    });
+  }, [requirements, editing, editorWorkspacePath]);
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return sortRequirements(requirements).filter((item) => {
@@ -365,6 +373,7 @@ function DeviceRequirementsBoard() {
     const items = requirements.filter((item) => item.status !== 'archived' && (workspaceFilter === 'all' || item.workspacePath === workspaceFilter));
     return {
       total: items.length,
+      workspaceWaits: items.filter((item) => item.status === 'ready' && item.workspaceBlockedBy),
       active: items.filter((item) => !outcomePending(item) && ['queued', 'running', 'waiting', 'paused'].includes(item.status)).length,
       held: items.filter(outcomePending).length,
       review: items.filter((item) => item.status === 'review' || item.status === 'completed').length,
@@ -844,6 +853,7 @@ function DeviceRequirementsBoard() {
           {workspaceSummary.held ? <span><strong>{workspaceSummary.held}</strong>结果待核对</span> : null}
           <span><strong>{workspaceSummary.review}</strong>待验收</span>
           <span><strong>{workspaceSummary.blocked}</strong>受阻</span>
+          <WorkspaceWaits waiting={workspaceSummary.workspaceWaits} requirements={requirements} onOpen={openDetail} />
           <span><strong>{workspaceSummary.done}</strong>已验收快照</span>
           <span><strong>{workspaceSummary.source}</strong>已建源码分支</span>
           {workspaceSummary.historical ? <span><strong>{workspaceSummary.historical}</strong>历史待复核</span> : null}
@@ -1059,8 +1069,8 @@ function DeviceRequirementsBoard() {
             <Form.Item name="status" label="状态" initialValue="idea"><Select options={[{ label: '想法（未确认）', value: 'idea' }, { label: '待排期（已确认）', value: 'ready' }]} disabled={Boolean(editing)} /></Form.Item>
             <Form.Item name="priority" label="优先级" initialValue={1}><Select options={[{ label: '高', value: 0 }, { label: '普通', value: 1 }, { label: '低', value: 2 }]} /></Form.Item>
           </div>
-          <Form.Item name="workspacePath" label="Work 工作区" extra="与 AI 会话 → Work 的工作区同一概念；远程工作区会自动使用影子路径，本地 Connector 工作区会在执行时镜像并在完成后写回。">
-            <Select allowClear showSearch options={requirementWorkspaceOptions} onChange={path => { setEditorBinding(bindWorkspace(path)); form.setFieldsValue({ dependsOn: [] }); }} placeholder={requirementWorkspaceOptions.length ? '选择 Work 中的项目或远程工作区' : '还没有 Work 工作区，请先去 AI 会话 → Work 打开项目'} />
+          <Form.Item name="workspacePath" label="Work 工作区" extra={editorDependencies?.length && editorWorkspacePath ? '如需更换工作区，请先明确移除前置需求，再重新选择。' : '复用 Work 工作区；远程工作区使用影子路径，本地 Connector 执行时镜像并在完成后写回。'}>
+            <Select allowClear showSearch options={requirementWorkspaceOptions} disabled={Boolean(editorDependencies?.length && editorWorkspacePath)} onChange={path => setEditorBinding(bindWorkspace(path))} placeholder={requirementWorkspaceOptions.length ? '选择 Work 中的项目或远程工作区' : '还没有 Work 工作区，请先去 AI 会话 → Work 打开项目'} />
           </Form.Item>
           <div className={styles.formRow}>
             <Form.Item name="mode" label={editorWorkflow ? 'Do 执行模式' : '执行模式'} initialValue="plan"><Select options={[{ label: editorWorkflow ? 'plan · 单轮实施' : 'plan · 先计划', value: 'plan' }, { label: 'goal · 目标驱动', value: 'goal' }, { label: 'loop · 自动验收循环', value: 'loop' }]} /></Form.Item>
@@ -1072,7 +1082,12 @@ function DeviceRequirementsBoard() {
           } }]}>
             <RequirementStageConfig original={editing?.workflow} settings={snapshot?.settings} unsupportedReason={stageUnsupportedReason} onCatalog={setStageCatalog} />
           </Form.Item>
-          <Form.Item name="dependsOn" label="前置需求" extra="只列出当前工作区的需求；前置需求必须经过 Review 并保存验收快照，后续任务才会执行。">
+          <Form.Item name="dependsOn" label="前置需求" extra="可在当前工作区新增前置需求。已关联的其他工作区需求仍参与验收检查，移除会改变执行条件。"
+            rules={[{ validator: async (_, ids?: string[]) => {
+              if (ids?.some(id => !dependencyOptions.some(option => option.value === id))) {
+                throw new Error('所选前置需求已更换工作区、归档或不可用，请核对后重新选择。');
+              }
+            } }]}>
             <Select mode="multiple" allowClear showSearch optionFilterProp="label" options={dependencyOptions} disabled={!editorWorkspacePath} placeholder={editorWorkspacePath ? '选择必须先完成的需求' : '先选择工作区'} />
           </Form.Item>
           {snapshot?.supportsPublishedDependencies ? <Form.Item name="requirePublishedDependencies" label="要求前置源码分支" valuePropName="checked"

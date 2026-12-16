@@ -56,6 +56,7 @@ export function useClientKeyModelCatalog() {
 
   const refreshModels = useCallback(async () => {
     setModelsLoading(true);
+    setModelsLoaded(false);
     setModelsError('');
     try {
       const openAICatalog = await modelsAPI.listOpenAICompatible();
@@ -75,8 +76,9 @@ export function useClientKeyModelCatalog() {
           if (Object.keys(labels).length === 0 && fallbackCatalog.labels) {
             labels = fallbackCatalog.labels;
           }
-        } catch {
-          // 保留主目录空态，不覆盖主链路成功返回
+        } catch (error) {
+          setModelsError(extractApiErrorMessage(error, '补充目录不可用，原有授权不会被移除'));
+          return;
         }
       }
 

@@ -5,6 +5,8 @@ import type { ColumnsType } from 'antd/es/table';
 import { CopyOutlined, DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined, SyncOutlined } from '@ant-design/icons';
 import type { ClientKeyRow } from '@/types';
 import { clientKeysAPI } from '@/services/api';
+import { confirmAction } from '@/utils/confirm-action';
+import { useActiveDeviceScope, useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import { writeClipboardText } from '@/utils/clipboard';
 import Button from '@/components/ui/AppButton';
 import SettingSection, { SettingRow } from '@/components/ui/SettingSection';
@@ -24,7 +26,6 @@ import {
   getClientKeyModelLabel,
   normalizeClientKeyForm,
   normalizeStringList,
-  pruneInvalidModelsForProviders,
   readClientKeyFormValues,
   summarizeModelPool,
   summarizeProviderPool,
@@ -143,9 +144,15 @@ function filterModelOption(input: string, option?: DefaultOptionType) {
  * 客户端 API Key 管理。
  *
  * - 总 key（master）由 server 配置提供，这里只展示与统计；
- * - 托管 Key 可创建/编辑（名称、账号池、模型池与四项数值限额）/停用/轮换/删除，secret 只在创建与轮换时展示一次。
+ * - 托管 Key 可创建/编辑（名称、供应商池、模型池与四项数值限额）/停用/轮换/删除，支持显式复制已保存的密钥。
  */
 const ClientKeysPanel: React.FC = () => {
+  const { isCurrent, confirm } = useDeviceOperationScope();
+  const targetCurrent = useCallback(() => {
+    if (isCurrent()) return true;
+    message.error('Server 已切换，请重新打开客户端密钥管理。');
+    return false;
+  }, [isCurrent]);
   const screens = Grid.useBreakpoint();
   const pinLeftColumn = screens.md ?? true;
   const pinRightColumn = screens.lg ?? true;
@@ -158,7 +165,6 @@ const ClientKeysPanel: React.FC = () => {
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createFeedback, setCreateFeedback] = useState<InlineFeedback | null>(null);
-  const [createPrunedNotice, setCreatePrunedNotice] = useState('');
   const [secret, setSecret] = useState('');
   const [secretTitle, setSecretTitle] = useState('');
   const [secretCopied, setSecretCopied] = useState(false);
@@ -166,7 +172,6 @@ const ClientKeysPanel: React.FC = () => {
   const [editingKey, setEditingKey] = useState<ClientKeyRow | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [editFeedback, setEditFeedback] = useState<InlineFeedback | null>(null);
-  const [editPrunedNotice, setEditPrunedNotice] = useState('');
 
   const [createForm] = Form.useForm<ClientKeyFormValues>();
   const [editForm] = Form.useForm<ClientKeyFormValues>();
@@ -188,6 +193,7 @@ const ClientKeysPanel: React.FC = () => {
   const watchedEdit = Form.useWatch([], editForm) as Partial<ClientKeyFormValues> | undefined;
 
   const load = useCallback(async (quiet = true) => {
+    if (!isCurrent()) return;
     setLoading(true);
     try {
       setRows(await clientKeysAPI.list());
@@ -202,7 +208,7 @@ const ClientKeysPanel: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isCurrent]);
 
   useEffect(() => {
     void load(true);
@@ -263,27 +269,6 @@ const ClientKeysPanel: React.FC = () => {
       ? { status: 'error', label: '操作失败' }
       : { status: 'applied', label: `已生效 · ${managed.length} 个托管 Key` };
 
-  const handleAccountPoolChange = (
-    targetForm: typeof createForm,
-    nextProvidersRaw: string[],
-    setPrunedNotice: (notice: string) => void
-  ) => {
-    const nextProviders = normalizeStringList(nextProvidersRaw, 'provider');
-    const selectedModels = normalizeStringList(targetForm.getFieldValue('allowedModels'), 'alpha');
-    const { kept, removedCount } = pruneInvalidModelsForProviders(
-      selectedModels,
-      nextProviders,
-      modelsByProvider,
-      modelsLoaded
-    );
-    if (removedCount > 0) {
-      targetForm.setFieldValue('allowedModels', kept);
-      setPrunedNotice(`已自动移除 ${removedCount} 个不属于所选账号池的模型`);
-    } else {
-      setPrunedNotice('');
-    }
-  };
-
   const openCreateModal = () => {
     createForm.resetFields();
     createForm.setFieldsValue({
@@ -292,7 +277,6 @@ const ClientKeysPanel: React.FC = () => {
       allowedModels: []
     });
     setCreateFeedback(null);
-    setCreatePrunedNotice('');
     setCreateOpen(true);
     if (!modelsLoaded && !modelsLoading) {
       void refreshModels();
@@ -306,15 +290,9 @@ const ClientKeysPanel: React.FC = () => {
     } catch {
       return;
     }
-    const normalized = normalizeClientKeyForm(rawValues);
-    const { kept } = pruneInvalidModelsForProviders(
-      normalized.allowedModels,
-      normalized.allowedProviders,
-      modelsByProvider,
-      modelsLoaded
-    );
-    const finalValues: ClientKeyFormValues = { ...normalized, allowedModels: kept };
+    const finalValues = normalizeClientKeyForm(rawValues);
 
+    if (!targetCurrent()) return;
     setCreating(true);
     setCreateFeedback(null);
     try {
@@ -324,7 +302,6 @@ const ClientKeysPanel: React.FC = () => {
       });
       setCreateOpen(false);
       createForm.resetFields();
-      setCreatePrunedNotice('');
       setSecretTitle(`已创建 ${result.key.name}`);
       setSecretCopied(false);
       setSecret(result.secret);
@@ -341,6 +318,7 @@ const ClientKeysPanel: React.FC = () => {
   };
 
   const toggle = useCallback(async (row: ClientKeyRow, enabled: boolean) => {
+    if (!targetCurrent()) return;
     setTogglingKeyId(row.id);
     setPanelFeedback(null);
     try {
@@ -358,12 +336,11 @@ const ClientKeysPanel: React.FC = () => {
     } finally {
       setTogglingKeyId('');
     }
-  }, [load]);
+  }, [load, targetCurrent]);
 
   const openEditModal = useCallback((row: ClientKeyRow) => {
     setEditingKey(row);
     setEditFeedback(null);
-    setEditPrunedNotice('');
     editForm.setFieldsValue(readClientKeyFormValues(row));
     if (!modelsLoaded && !modelsLoading) {
       void refreshModels();
@@ -378,32 +355,31 @@ const ClientKeysPanel: React.FC = () => {
     } catch {
       return;
     }
-    const normalized = normalizeClientKeyForm(rawValues);
-    const { kept } = pruneInvalidModelsForProviders(
-      normalized.allowedModels,
-      normalized.allowedProviders,
-      modelsByProvider,
-      modelsLoaded
-    );
-    const finalValues: ClientKeyFormValues = { ...normalized, allowedModels: kept };
-    const nextLimits = buildClientKeyLimitsPayload(finalValues);
+    const finalValues = normalizeClientKeyForm(rawValues);
+    // PATCH replaces the complete limits object. Never send it for a rename:
+    // the catalog is a picker, not an authoritative list of grants.
+    const limitsChanged = !clientKeyFormsEqual({ ...finalValues, name: persistedEdit.name }, persistedEdit);
+    const cleared = [
+      persistedEdit.allowedModels.length && !finalValues.allowedModels.length ? '模型' : '',
+      persistedEdit.allowedProviders.length && !finalValues.allowedProviders.length ? '供应商' : ''
+    ].filter(Boolean);
+    if (cleared.length && !await confirmAction({
+      title: `解除${cleared.join('和')}限制？`,
+      content: '清空白名单表示不限，客户端会获得相应的访问权限。其他限制保持按表单设置。',
+      okText: '确认解除限制', danger: true
+    })) return;
+    if (!targetCurrent()) return;
 
     setSavingEdit(true);
     setEditFeedback(null);
     try {
       const updated = await clientKeysAPI.update(editingKey.id, {
-        name: finalValues.name,
-        limits: nextLimits
+        ...(finalValues.name !== persistedEdit.name ? { name: finalValues.name } : {}),
+        ...(limitsChanged ? { limits: buildClientKeyLimitsPayload(finalValues) } : {})
       });
-      const mergedRow: ClientKeyRow = {
-        ...editingKey,
-        ...(updated || {}),
-        name: updated?.name || finalValues.name,
-        limits: updated?.limits ? { ...nextLimits, ...updated.limits } : nextLimits
-      };
+      const mergedRow = { ...editingKey, ...updated, limits: updated.limits };
       setEditingKey(mergedRow);
       editForm.setFieldsValue(readClientKeyFormValues(mergedRow));
-      setEditPrunedNotice('');
       setEditFeedback({ tone: 'success', text: '配置已保存并立即生效' });
       setPanelFeedback({ tone: 'success', text: `已更新 ${mergedRow.name} 的配置并立即生效` });
       await load(true);
@@ -418,12 +394,13 @@ const ClientKeysPanel: React.FC = () => {
   };
 
   const rotate = useCallback((row: ClientKeyRow) => {
-    Modal.confirm({
+    confirm({
       title: `轮换 ${row.name} 的密钥？`,
-      content: '只更换密钥内容，Key ID、账号池、模型池与限额保持不变；旧密钥立即失效，在途请求不受影响。',
+      content: '只更换密钥内容，Key ID、供应商池、模型池与限额保持不变；旧密钥立即失效，在途请求不受影响。',
       okText: '轮换',
       cancelText: '取消',
       onOk: async () => {
+        if (!targetCurrent()) return;
         try {
           const next = await clientKeysAPI.rotate(row.id);
           setSecretTitle(`已轮换 ${row.name}`);
@@ -439,16 +416,17 @@ const ClientKeysPanel: React.FC = () => {
         }
       }
     });
-  }, [load]);
+  }, [confirm, load, targetCurrent]);
 
   const remove = useCallback((row: ClientKeyRow) => {
-    Modal.confirm({
+    confirm({
       title: `删除 ${row.name}？`,
       content: '删除后该 Key 立即失效并从列表移除，无法恢复；历史调用统计保留。只想暂时停用请用状态开关。',
       okText: '删除',
       okButtonProps: { danger: true },
       cancelText: '取消',
       onOk: async () => {
+        if (!targetCurrent()) return;
         try {
           await clientKeysAPI.deleteKey(row.id);
           setPanelFeedback({ tone: 'success', text: `已删除 ${row.name}` });
@@ -461,10 +439,9 @@ const ClientKeysPanel: React.FC = () => {
         }
       }
     });
-  }, [load]);
+  }, [confirm, load, targetCurrent]);
 
-  // 复制后保持弹窗打开：secret 只显示一次，关闭即不可恢复，不能让一次复制
-  // 失败或误触销毁唯一明文。
+  // 复制失败时保留弹窗，便于手动复制。
   const copySecret = async () => {
     if (!secret) return;
     try {
@@ -478,7 +455,9 @@ const ClientKeysPanel: React.FC = () => {
 
   const copyKeySecret = useCallback(async (row: ClientKeyRow) => {
     try {
+      if (!targetCurrent()) return;
       const value = await clientKeysAPI.secret(row.id);
+      if (!targetCurrent()) return;
       await writeClipboardText(value);
       message.success(`已复制 ${row.name} 的密钥`);
     } catch (error: unknown) {
@@ -489,7 +468,7 @@ const ClientKeysPanel: React.FC = () => {
           : '复制失败，请打开轮换弹窗手动复制'
       );
     }
-  }, []);
+  }, [targetCurrent]);
 
   const columns = useMemo<ColumnsType<ClientKeyRow>>(() => [
     {
@@ -538,7 +517,7 @@ const ClientKeysPanel: React.FC = () => {
         )
     },
     {
-      title: '账号池',
+      title: '供应商池',
       key: 'allowedProviders',
       width: 164,
       ellipsis: { showTitle: false },
@@ -682,11 +661,11 @@ const ClientKeysPanel: React.FC = () => {
     if (modelsLoading && groups.length === 0) return '正在加载模型目录…';
     if (groups.length === 0) {
       return selectedProviders.length > 0
-        ? '所选账号池暂无可选模型（留空表示不限制模型）'
+        ? '所选供应商池暂无可选模型（留空表示不限制模型）'
         : '暂无目录模型（留空表示不限制模型）';
     }
     return selectedProviders.length > 0
-      ? '留空不限（仅限上方已选账号池的模型）'
+      ? '留空不限（仅限上方已选供应商池的模型）'
       : '留空不限（允许全部可用模型）';
   };
 
@@ -694,7 +673,7 @@ const ClientKeysPanel: React.FC = () => {
     <div className="client-keys-panel gateway-settings-stack">
       <SettingSection
         title="客户端 API Key"
-        description="管理分发给客户端的独立密钥、账号池/模型池白名单与限额；密钥仅在创建和轮换时展示一次。"
+        description="管理分发给客户端的独立密钥、供应商池/模型池白名单与限额；可单独停用或轮换，不影响服务主密钥。"
         status={<SettingStatusTag status={panelStatus.status} label={panelStatus.label} compact />}
         extra={(
           <Space size={8} wrap>
@@ -756,7 +735,7 @@ const ClientKeysPanel: React.FC = () => {
         destroyOnClose
       >
         <p className="gateway-modal-hint">
-          账号池与模型池留空表示不限；限额填 0 表示不限。创建后立即生效，密钥明文仅展示一次。
+          供应商池与模型池留空表示不限；限额填 0 表示不限。创建后立即生效，请妥善保管密钥。
         </p>
         <Form
           form={createForm}
@@ -773,10 +752,10 @@ const ClientKeysPanel: React.FC = () => {
             name="allowedProviders"
             label={(
               <span className="client-keys-modal-label">
-                <span>账号池</span>
+                <span>供应商池</span>
                 <SettingStatusTag
                   status={createProviders.length > 0 ? 'applied' : 'unset'}
-                  label={createProviders.length > 0 ? `已限定 ${createProviders.length} 个账号池` : '不限 · 全部账号池'}
+                  label={createProviders.length > 0 ? `已限定 ${createProviders.length} 个供应商池` : '不限 · 全部供应商池'}
                   compact
                   live="off"
                 />
@@ -784,7 +763,7 @@ const ClientKeysPanel: React.FC = () => {
             )}
             extra={(
               <div className="client-keys-field-extra">
-                <span>留空表示不限制，可使用全部供应商账号池；选择后下方模型池将自动收窄。</span>
+                <span>留空表示不限制，可使用全部供应商池；切换只过滤候选项，不会移除已选模型。</span>
               </div>
             )}
           >
@@ -793,10 +772,9 @@ const ClientKeysPanel: React.FC = () => {
               allowClear
               showSearch
               maxTagCount="responsive"
-              placeholder="留空不限（允许全部供应商账号池）"
+              placeholder="留空不限（允许全部供应商池）"
               options={createProviderOptions}
               filterOption={filterProviderOption}
-              onChange={(next: string[]) => handleAccountPoolChange(createForm, next, setCreatePrunedNotice)}
             />
           </Form.Item>
 
@@ -824,7 +802,7 @@ const ClientKeysPanel: React.FC = () => {
                 <div className="client-keys-field-extra">
                   <span>
                     {createProviders.length > 0
-                      ? '留空表示不限制模型（仅受上方所选账号池约束）。'
+                      ? '留空表示不限制模型（仅受上方所选供应商池约束）。'
                       : '留空表示不限制，可请求网关全部可用模型。'}
                   </span>
                   <Button
@@ -837,11 +815,6 @@ const ClientKeysPanel: React.FC = () => {
                     刷新目录
                   </Button>
                 </div>
-                {createPrunedNotice ? (
-                  <div className="client-keys-pruned-note" role="status">
-                    {createPrunedNotice}
-                  </div>
-                ) : null}
                 {modelsError ? (
                   <div className="client-keys-catalog-error" role="alert">
                     模型目录加载失败：{modelsError}
@@ -859,9 +832,6 @@ const ClientKeysPanel: React.FC = () => {
               optionLabelProp="label"
               filterOption={filterModelOption}
               placeholder={getModelSelectPlaceholder(createProviders, createModelGroups)}
-              onChange={() => {
-                if (createPrunedNotice) setCreatePrunedNotice('');
-              }}
             >
               {renderModelOptionGroups(createModelGroups, modelLabels)}
             </Select>
@@ -914,7 +884,7 @@ const ClientKeysPanel: React.FC = () => {
         destroyOnClose
       >
         <p className="gateway-modal-hint">
-          账号池与模型池留空表示不限；数值限额填 0 表示不限。保存后立即作用于鉴权与路由，无需重启。
+          供应商池与模型池留空表示不限；数值限额填 0 表示不限。保存后立即作用于鉴权与路由，无需重启。
         </p>
         <Form
           form={editForm}
@@ -936,16 +906,16 @@ const ClientKeysPanel: React.FC = () => {
           />
 
           <SettingRow
-            title="账号池"
-            description="留空表示不限制，可使用全部供应商账号池；选中后将自动收窄下方模型池选项。"
+            title="供应商池"
+            description="留空表示不限制，可使用全部供应商池；切换只过滤候选项，不会移除已选模型。"
             persistedValue={`已应用：${formatPersistedProviderPool(persistedEdit.allowedProviders)}`}
             status={(
               <SettingStatusTag
                 status={draftEdit.allowedProviders.length > 0 ? 'applied' : 'unset'}
                 label={
                   draftEdit.allowedProviders.length > 0
-                    ? `已限定 ${draftEdit.allowedProviders.length} 个账号池`
-                    : '不限 · 全部账号池'
+                    ? `已限定 ${draftEdit.allowedProviders.length} 个供应商池`
+                    : '不限 · 全部供应商池'
                 }
                 compact
                 live="off"
@@ -959,10 +929,9 @@ const ClientKeysPanel: React.FC = () => {
                   allowClear
                   showSearch
                   maxTagCount="responsive"
-                  placeholder="留空不限（允许全部供应商账号池）"
+                  placeholder="留空不限（允许全部供应商池）"
                   options={editProviderOptions}
                   filterOption={filterProviderOption}
-                  onChange={(next: string[]) => handleAccountPoolChange(editForm, next, setEditPrunedNotice)}
                 />
               </Form.Item>
             )}
@@ -972,7 +941,7 @@ const ClientKeysPanel: React.FC = () => {
             title="模型池"
             description={
               draftEdit.allowedProviders.length > 0
-                ? '留空表示不限制模型（仅受上方所选账号池约束）。'
+                ? '留空表示不限制模型（仅受上方所选供应商池约束）。'
                 : '留空表示不限制，可请求网关全部可用模型。'
             }
             persistedValue={`已应用：${formatPersistedModelPool(persistedEdit.allowedModels)}`}
@@ -1003,15 +972,14 @@ const ClientKeysPanel: React.FC = () => {
                     optionLabelProp="label"
                     filterOption={filterModelOption}
                     placeholder={getModelSelectPlaceholder(draftEdit.allowedProviders, editModelGroups)}
-                    onChange={() => {
-                      if (editPrunedNotice) setEditPrunedNotice('');
-                    }}
                   >
                     {renderModelOptionGroups(editModelGroups, modelLabels)}
                   </Select>
                 </Form.Item>
                 <div className="client-keys-field-extra">
-                  <span>按供应商分组展示当前网关模型目录。</span>
+                  <span role="status">{editModelGroups.some(group => group.provider === ORPHAN_MODEL_GROUP_KEY)
+                    ? '部分已选模型不在当前目录，仍保留原授权，请核实后手动调整。'
+                    : '按供应商分组展示当前网关模型目录。'}</span>
                   <Button
                     type="text"
                     size="small"
@@ -1022,11 +990,6 @@ const ClientKeysPanel: React.FC = () => {
                     刷新目录
                   </Button>
                 </div>
-                {editPrunedNotice ? (
-                  <div className="client-keys-pruned-note" role="status">
-                    {editPrunedNotice}
-                  </div>
-                ) : null}
                 {modelsError ? (
                   <div className="client-keys-catalog-error" role="alert">
                     模型目录加载失败：{modelsError}
@@ -1093,7 +1056,6 @@ const ClientKeysPanel: React.FC = () => {
             onReset={() => {
               editForm.setFieldsValue(persistedEdit);
               setEditFeedback(null);
-              setEditPrunedNotice('');
             }}
             extraActions={(
               <Button disabled={savingEdit} onClick={() => setEditingKey(null)}>
@@ -1144,4 +1106,7 @@ const ClientKeysPanel: React.FC = () => {
   );
 };
 
-export default ClientKeysPanel;
+export default function ScopedClientKeys() {
+  const scope = useActiveDeviceScope();
+  return <ClientKeysPanel key={scope} />;
+}

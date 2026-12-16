@@ -355,7 +355,7 @@ interface BoundWebUiRequestOptions {
 export type Upstream429RequestOptions = BoundWebUiRequestOptions;
 
 async function requestBoundWebUiJson<T>(
-  method: 'GET' | 'POST' | 'DELETE',
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
   path: string,
   body: unknown,
   options: BoundWebUiRequestOptions
@@ -3960,31 +3960,24 @@ export const failureSemanticsAPI = {
   }
 };
 
-/** 客户端 API Key 管理：创建/轮换的 secret 只返回一次。 */
+// Capture the active device synchronously, before any asynchronous transport work.
+function clientKeyRequest<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', suffix = '', payload?: unknown) {
+  return requestBoundWebUiJson<T>(method, `/webui/client-keys${suffix}`, payload, {
+    boundTarget: resolveActiveTransportTarget(), signal: AbortSignal.timeout(15000)
+  });
+}
+
 export const clientKeysAPI = {
-  list: async (): Promise<ClientKeyRow[]> => {
-    const response = await api.get<{ ok: boolean; keys: ClientKeyRow[] }>('/webui/client-keys');
-    return response.data.keys || [];
-  },
-  create: async (payload: { name: string; limits?: Partial<ClientKeyLimits> }): Promise<{ key: ClientKeyRow; secret: string }> => {
-    const response = await api.post<{ ok: boolean; key: ClientKeyRow; secret: string }>('/webui/client-keys', payload);
-    return { key: response.data.key, secret: response.data.secret };
-  },
-  update: async (id: string, payload: { name?: string; enabled?: boolean; limits?: Partial<ClientKeyLimits> }): Promise<ClientKeyRow> => {
-    const response = await api.patch<{ ok: boolean; key: ClientKeyRow }>(`/webui/client-keys/${encodeURIComponent(id)}`, payload);
-    return response.data.key;
-  },
+  list: async (): Promise<ClientKeyRow[]> => (await clientKeyRequest<{ keys: ClientKeyRow[] }>('GET')).keys || [],
+  create: (payload: { name: string; limits?: Partial<ClientKeyLimits> }) =>
+    clientKeyRequest<{ key: ClientKeyRow; secret: string }>('POST', '', payload),
+  update: async (id: string, payload: { name?: string; enabled?: boolean; limits?: Partial<ClientKeyLimits> }) =>
+    (await clientKeyRequest<{ key: ClientKeyRow }>('PATCH', `/${encodeURIComponent(id)}`, payload)).key,
   deleteKey: async (id: string): Promise<void> => {
-    await api.delete(`/webui/client-keys/${encodeURIComponent(id)}`);
+    await clientKeyRequest('DELETE', `/${encodeURIComponent(id)}`);
   },
-  rotate: async (id: string): Promise<string> => {
-    const response = await api.post<{ ok: boolean; secret: string }>(`/webui/client-keys/${encodeURIComponent(id)}/rotate`);
-    return response.data.secret;
-  },
-  secret: async (id: string): Promise<string> => {
-    const response = await api.get<{ ok: boolean; secret: string }>(`/webui/client-keys/${encodeURIComponent(id)}/secret`);
-    return response.data.secret;
-  },
+  rotate: async (id: string) => (await clientKeyRequest<{ secret: string }>('POST', `/${encodeURIComponent(id)}/rotate`)).secret,
+  secret: async (id: string) => (await clientKeyRequest<{ secret: string }>('GET', `/${encodeURIComponent(id)}/secret`)).secret,
   effectiveConcurrency: async (params: { provider?: string; account?: string; model?: string; key?: string }): Promise<EffectiveConcurrency> => {
     const response = await api.get<EffectiveConcurrency>('/webui/client-keys/effective-concurrency', { params });
     return response.data;

@@ -123,10 +123,10 @@ export function getClientKeyProviderName(provider: string): string {
 }
 
 /**
- * 构建账号池（Provider）多选下拉选项：复用产品族/站点分组，并兜底保留已保存但不在内置目录中的 Provider ID。
+ * 构建供应商池（Provider）多选下拉选项：复用产品族/站点分组，并兜底保留已保存但不在内置目录中的 Provider ID。
  *
  * availableProviders 给出「当前确有账号的 Provider」时，选项收窄到这些 Provider：
- * 账号池白名单按路由层的真实 account Provider 执行，列出零账号的 Provider 只会
+ * 供应商池白名单按路由层的真实 account Provider 执行，列出零账号的 Provider 只会
  * 产生一个永远为空的选择。已保存的历史值仍会以「当前无账号」保留，避免编辑时
  * 静默丢失。
  */
@@ -195,56 +195,10 @@ export function findClientKeyModelLabel(
 }
 
 /**
- * 收集指定账号池下可用的模型集合；未指定账号池时返回全目录模型集合。
- */
-export function collectModelsForProviders(
-  modelsByProvider: Record<string, string[]>,
-  allowedProviders: readonly string[]
-): Set<string> {
-  const providers = allowedProviders.length > 0
-    ? allowedProviders
-    : Object.keys(modelsByProvider);
-  const allowed = new Set<string>();
-  providers.forEach((provider) => {
-    (modelsByProvider[provider] || []).forEach((model) => {
-      const trimmed = String(model || '').trim();
-      if (trimmed) allowed.add(trimmed);
-    });
-  });
-  return allowed;
-}
-
-/**
- * 当账号池选择变化时，剔除不属于所选账号池的模型选项。
- */
-export function pruneInvalidModelsForProviders(
-  selectedModels: readonly string[],
-  allowedProviders: readonly string[],
-  modelsByProvider: Record<string, string[]>,
-  modelsLoaded: boolean
-): { kept: string[]; removedCount: number } {
-  const normalizedModels = normalizeStringList(selectedModels, 'alpha');
-  const normalizedProviders = normalizeStringList(allowedProviders, 'provider');
-  if (normalizedProviders.length === 0 || normalizedModels.length === 0) {
-    return { kept: normalizedModels, removedCount: 0 };
-  }
-  const hasAnyCatalogData = modelsLoaded || Object.keys(modelsByProvider).length > 0;
-  if (!hasAnyCatalogData) {
-    return { kept: normalizedModels, removedCount: 0 };
-  }
-  const validModels = collectModelsForProviders(modelsByProvider, normalizedProviders);
-  const kept = normalizedModels.filter((model) => validModels.has(model));
-  return {
-    kept,
-    removedCount: normalizedModels.length - kept.length
-  };
-}
-
-/**
  * 按 Provider 分组构建模型池多选选项。
  * - allowedProviders 为空时列出全部有模型的 Provider；
  * - allowedProviders 非空时严格收窄到所选 Provider；
- * - 未限定账号池（或目录尚未加载完成）时，保留未在当前目录中的已选模型，避免编辑已有 Key 时丢失可见项。
+ * - 始终保留未在当前目录中的已选模型，避免编辑已有 Key 时丢失可见项。
  */
 export function buildAllowedModelGroups(
   modelsByProvider: Record<string, string[]>,
@@ -271,12 +225,12 @@ export function buildAllowedModelGroups(
     });
   });
 
-  if (normalizedProviders.length === 0 || !modelsLoaded) {
+  if (keptModels.length > 0) {
     const orphans = normalizeStringList(keptModels, 'alpha').filter((model) => !listedModels.has(model));
     if (orphans.length > 0) {
       groups.push({
         provider: ORPHAN_MODEL_GROUP_KEY,
-        label: modelsLoaded ? '已选模型（当前目录未收录）' : '已配置模型',
+        label: modelsLoaded ? '已选模型（待核实，保留授权）' : '已配置模型',
         models: orphans
       });
     }
@@ -300,8 +254,8 @@ export function summarizeProviderPool(
       count: 0,
       primaryLabel: '不限',
       overflowCount: 0,
-      tooltipTitle: '账号池：不限（系统总 key）',
-      tooltipItems: ['系统总 key 不受账号池白名单限制']
+      tooltipTitle: '供应商池：不限（系统总 key）',
+      tooltipItems: ['系统总 key 不受供应商池白名单限制']
     };
   }
   const list = normalizeStringList(allowedProviders, 'provider');
@@ -312,8 +266,8 @@ export function summarizeProviderPool(
       count: 0,
       primaryLabel: '不限',
       overflowCount: 0,
-      tooltipTitle: '账号池：不限',
-      tooltipItems: ['允许路由到全部供应商账号池']
+      tooltipTitle: '供应商池：不限',
+      tooltipItems: ['允许路由到全部供应商供应商池']
     };
   }
   const labels = list.map(getClientKeyProviderName);
@@ -323,7 +277,7 @@ export function summarizeProviderPool(
     count: list.length,
     primaryLabel: labels[0],
     overflowCount: Math.max(0, list.length - 1),
-    tooltipTitle: `已限定 ${list.length} 个账号池`,
+    tooltipTitle: `已限定 ${list.length} 个供应商池`,
     tooltipItems: labels
   };
 }

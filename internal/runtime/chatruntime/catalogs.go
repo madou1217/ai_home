@@ -486,12 +486,12 @@ func (r *ModelCatalogResolver) ListGatewayModels(ctx context.Context, session *S
 	if session == nil {
 		return nil, NewError("chat_harness_account_models_unavailable", 422, nil)
 	}
+	if r.GatewayModels != nil && IsChatSession(session) {
+		return r.listPublishedChatModels(ctx, session)
+	}
 	idx, err := r.BuildAccountModelIndex(ctx)
 	if err != nil {
 		return nil, err
-	}
-	if r.GatewayModels != nil && IsChatSession(session) {
-		return r.listPublishedChatModels(ctx, session, idx)
 	}
 	var ids []string
 	if IsGatewayRuntimeScope(session.ExecutionAccountRef) {

@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/madou1217/ai_home/application/accountrefs"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/core/inference"
 )
@@ -14,16 +15,32 @@ import (
 // listPublishedChatModels narrows the gateway's execution catalog to a pinned
 // account, or preserves its global pool for All accounts. Discovery snapshots
 // alone cannot become composer defaults or valid turn selections.
-func (r *ModelCatalogResolver) listPublishedChatModels(ctx context.Context, session *Session, idx *AccountModelIndex) ([]ModelEntry, error) {
+func (r *ModelCatalogResolver) listPublishedChatModels(ctx context.Context, session *Session) ([]ModelEntry, error) {
+	accountRef := strings.TrimSpace(session.ExecutionAccountRef)
+	pinned := !IsGatewayRuntimeScope(accountRef)
+	// Published carriers and live routing candidates decide eligibility. Only
+	// legacy ref collisions (exact ref wins) and imported context limits need
+	// the full discovery index. Never cache a prior turn's account eligibility.
+	var idx *AccountModelIndex
+	resolver := accountrefs.Resolver{}
+	if pinned {
+		resolver = r.accountRefResolver(ctx)
+	}
+	if r.Snapshot != nil || (pinned && resolver.GoRef(accountRef) != accountRef) {
+		var err error
+		idx, err = r.BuildAccountModelIndex(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if pinned {
+			accountRef = mapAccountRefKey(accountRef, idx.AccountProvider, resolver)
+		}
+	}
 	models, err := r.GatewayModels.ListRoutableModelCarriers(ctx)
 	if err != nil {
 		return nil, err
 	}
-	accountRef := strings.TrimSpace(session.ExecutionAccountRef)
-	pinned := !IsGatewayRuntimeScope(accountRef)
 	if pinned {
-		resolver := r.accountRefResolver(ctx)
-		accountRef = mapAccountRefKey(accountRef, idx.AccountProvider, resolver)
 		if r.GatewayAccounts == nil {
 			return nil, NewErrorWithMessage("chat_harness_account_models_unavailable", http.StatusUnprocessableEntity,
 				"当前账号不可用，请选择可用账号或全部账号", nil)

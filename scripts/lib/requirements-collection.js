@@ -1,6 +1,7 @@
 'use strict';
 
 const { isDeepStrictEqual } = require('node:util');
+const { historicalReader } = require('./requirements-historical-tools');
 const { readTimeline } = require('./requirements-timeline');
 
 const LIMIT = 64 * 1024 * 1024;
@@ -43,7 +44,7 @@ async function runsFor(get, id) {
   return runs;
 }
 
-async function collectPage(get, item, budget) {
+async function collectPage(get, item, budget, history) {
   const { id } = item;
   const query = '/' + id + raw + '500';
   function charge(value) {
@@ -52,6 +53,7 @@ async function collectPage(get, item, budget) {
     return value;
   }
   const first = charge(await get(query));
+  if ('historicalTools' in first) throw new Error('原始事件响应包含独立诊断字段');
   const head = { ...first, requirementId: id, older: [] };
   const cursors = new Set();
   let page = head.page;
@@ -65,7 +67,10 @@ async function collectPage(get, item, budget) {
     page = older.page;
   }
   readTimeline(id, head, (valid) => { if (!valid) throw new Error('原始事件链不完整'); });
-  if (item.workflow) head.runs = charge(await runsFor(get, id));
+  if (item.workflow) {
+    head.runs = charge(await runsFor(get, id));
+    if (history) head.historicalTools = charge(await history(item, head.runs));
+  }
   return head;
 }
 
@@ -74,6 +79,7 @@ async function collectPage(get, item, budget) {
 // a projected card hasn't changed. Retry only dirty cards, not every page.
 async function collectEvidence(get, selection) {
   const board = async () => select((await get('')).snapshot, selection);
+  const history = selection.historicalTools ? historicalReader(get) : null;
   const initial = await board();
   let cards = initial.cards;
   const cache = new Map();
@@ -82,7 +88,7 @@ async function collectEvidence(get, selection) {
   for (let pass = 1; pass <= MAX_PASSES; pass++) {
     for (const [id, item] of cards) {
       if (cache.has(id)) continue;
-      const head = await collectPage(get, item, LIMIT - bytes);
+      const head = await collectPage(get, item, LIMIT - bytes, history);
       const size = Buffer.byteLength(JSON.stringify(head));
       bytes += size;
       if (bytes > LIMIT) throw new Error('事件超过 64 MiB，请缩小导出范围');
@@ -93,7 +99,8 @@ async function collectEvidence(get, selection) {
     for (const [id, { head }] of cache) {
       const latest = await get('/' + id + raw + '1');
       if (latest.page?.afterCursor !== head.page.afterCursor || !isDeepStrictEqual(latest.events?.[0], head.events[0])
-        || (head.runs && !isDeepStrictEqual(await runsFor(get, id), head.runs))) changed.add(id);
+        || (head.runs && !isDeepStrictEqual(await runsFor(get, id), head.runs))
+        || (head.historicalTools && !isDeepStrictEqual(await history(cards.get(id), head.runs), head.historicalTools))) changed.add(id);
     }
     const { cards: next, primary } = await board();
     if (!isDeepStrictEqual(primary, initial.primary) || next.size !== cards.size || [...cards.keys()].some((id) => !next.has(id))) {

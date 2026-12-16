@@ -11,6 +11,7 @@ const { collectEvidence, LIMIT } = require('./lib/requirements-collection');
 
 const HELP = [
   '用法: node scripts/requirements-evidence-export.js (--id <需求ID> ... | --title-prefix <标题前缀>)',
+  '  [--historical-tools] 另查封存历史中缺少模型观测的 Do（总共最多 32 次读取，含复查）。',
   '只读连接本机 127.0.0.1:9527，使用 AIH_SERVER_MANAGEMENT_KEY，逐层包含强制源码前置和迁树基线（含所选卡最多 200 张）。',
   '输出到仓库 .test-artifacts/ 下的新私有目录。回读一致不代表业务或审计通过。',
 ].join('\n');
@@ -68,7 +69,7 @@ async function main() {
   let args;
   try {
     args = parseArgs({ options: { id: { type: 'string', multiple: true }, 'title-prefix': { type: 'string' },
-      help: { type: 'boolean', short: 'h' } } }).values;
+      'historical-tools': { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } }).values;
   } catch (_error) { throw new Error(HELP); }
   if (args.help) return process.stdout.write(HELP + '\n');
   const prefix = args['title-prefix'];
@@ -76,7 +77,7 @@ async function main() {
   if (prefix === undefined ? !ids.length : !prefix.trim() || ids.length) throw new Error(HELP);
   const key = process.env.AIH_SERVER_MANAGEMENT_KEY;
   if (!key?.trim()) throw new Error('未设置 AIH_SERVER_MANAGEMENT_KEY');
-  save(await collectEvidence(localReader(key), { ids, prefix }));
+  save(await collectEvidence(localReader(key), { ids, prefix, historicalTools: args['historical-tools'] }));
 }
 
 main().catch((error) => {

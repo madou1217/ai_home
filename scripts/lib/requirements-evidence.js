@@ -2,6 +2,7 @@
 
 const path = require('node:path');
 const { readTimeline, loopReceipt, auditStepEvents } = require('./requirements-timeline');
+const { historicalSummary } = require('./requirements-historical-tools');
 const { auditStages } = require('./requirements-stage-evidence');
 const { stageOwnership } = require('./requirements-stage-ownership');
 const { auditReview } = require('./requirements-review');
@@ -74,17 +75,21 @@ function auditSnapshot(snapshot, eventPages, options = {}) {
   if (!snapshot || !Array.isArray(snapshot.requirements) || !Array.isArray(eventPages)) {
     throw new Error('需要 requirements 快照和 pages 事件列表');
   }
-  const seen = new Set();
+  const seen = new Map();
   for (const item of snapshot.requirements) {
     if (!item || !nonempty(item.id) || seen.has(item.id)) throw new Error('需求 ID 缺失或重复');
-    seen.add(item.id);
+    seen.set(item.id, item);
   }
   const pages = new Map();
+  const history = new Map();
   for (const entry of eventPages) {
     if (!entry || !nonempty(entry.requirementId) || pages.has(entry.requirementId)) {
       throw new Error('事件列表需要每条需求唯一的 requirementId');
     }
     pages.set(entry.requirementId, entry);
+    if (entry.historicalTools !== undefined) {
+      history.set(entry.requirementId, historicalSummary(seen.get(entry.requirementId), entry));
+    }
   }
   const collisions = stageOwnership(snapshot.requirements, pages);
   const ids = new Set(options.ids || []);
@@ -97,6 +102,7 @@ function auditSnapshot(snapshot, eventPages, options = {}) {
   const sources = publicationIndex(snapshot.requirements, pages, collisions);
   const results = selected.map((item) => {
     const result = auditRequirement(item, pages.get(item.id), options, sources);
+    if (history.has(item.id)) result.historicalTools = history.get(item.id);
     for (const field of collisions.get(item.id) || []) {
       result.issues.push({ code: 'stage_owner_conflict', field });
     }

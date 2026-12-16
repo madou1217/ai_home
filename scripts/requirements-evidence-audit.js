@@ -19,6 +19,7 @@ const HELP = [
   '按需求保留 raw/all/all 倒序首页；续页放入 older（含请求的 before）；阶段工作流附完整 runs。',
   '跨卡归属和强制前置源码核对需一并导出上游卡片、事件及阶段记录，--id 和 --workspace-prefix 只筛选报告。',
   '--require-publication 要求源码发布回执。--verify-checkpoints 另行核对本地候选、失败交接快照、源码分支与已记录回执。',
+  '导出时附带的 historicalTools 仅诊断历史缺项，不替代原始观测或修改通过条件。',
   '退出码: 0=所选记录核对通过；1=证据缺口；2=输入或执行错误。',
 ].join('\n');
 
@@ -147,19 +148,23 @@ function main() {
       }
     });
   }
-  const passed = results.filter((result) => result.issues.length === 0).length;
+  const gaps = results.filter((result) => result.issues.length > 0);
+  const passed = results.length - gaps.length;
+  const closed = gaps.filter((result) => ['done', 'archived'].includes(result.status)).length;
   const report = {
     schemaVersion: 2,
     scope: 'requirement_record_evidence',
     requirePublication: !!values['require-publication'],
     generatedAt: new Date().toISOString(),
     sources: [snapshotInput, eventsInput].map(({ path: sourcePath, sha256 }) => ({ path: sourcePath, sha256 })),
-    counts: { selected: results.length, passed, gaps: results.length - passed },
+    counts: { selected: results.length, passed, gaps: gaps.length },
+    gapBreakdown: { closed, open: gaps.length - closed },
     limits: [
       '核对记录一致性，不证明原始业务执行成功或页面体验。',
       '单次读取不能证明重复提交幂等性；repeatedSubmission 保持 not_observed。',
       '仅核对导出记录，事件游标不是签名；步骤长产出只核对事件中保留的预览。',
       '阶段按各自修订的配置核对，不证明历史任务使用当前调度账号。',
+      '历史工具补查只作诊断；matched 不补录阶段身份，未知结果不得按成功或可重试处理。',
       '失败交接核对导出回执，不重查原生进程或外部影响。交接快照不是验收候选。',
       '只比对导出的阶段、线程及卡片分配；未导出的会话不可见，不能证明运行时或 MCP 对话隔离。',
       '强制前置只核对直接源码回执和迁树基线，不代替上游业务验收，也不能证明历史分支从未变动。',

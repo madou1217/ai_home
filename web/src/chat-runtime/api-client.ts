@@ -12,6 +12,7 @@ import {
   parseCreatedSession,
   parseSessionResolution,
   parseSessionList,
+  parseSessionDirectory,
   parseSnapshotResponse,
   parseTimelineResponse,
 } from './api-dto-parser';
@@ -29,6 +30,7 @@ import type {
   ResolveSessionInput,
   SessionResolution,
   SessionListQuery,
+  SessionDirectoryPage,
   TimelinePage,
   TimelineQuery,
 } from './api-types';
@@ -56,6 +58,13 @@ export class ChatRuntimeApiClient implements ChatRuntimeApi {
 
   async listSessions(query: SessionListQuery = {}): Promise<readonly ChatRuntimeSession[]> {
     return parseSessionList(await this.requestJson(withQuery(SESSIONS_PATH, query)));
+  }
+
+  async listSessionDirectory(paths: readonly string[]): Promise<SessionDirectoryPage> {
+    if (!paths.length || paths.length > 64) protocolFailure('chat_directory_project_count_invalid');
+    const query = new URLSearchParams({ view: 'directory' });
+    for (const path of paths) query.append('projectPath', requiredIdentity(path, 'chat_directory_project_invalid'));
+    return parseSessionDirectory(await this.requestJson(`${SESSIONS_PATH}?${query}`), paths);
   }
 
   async getSnapshot(sessionId: string): Promise<SessionSnapshot> {

@@ -18,6 +18,7 @@ import type {
   CommandCatalogEntry,
   ResolveSessionInput,
   SessionResolution,
+  SessionDirectoryPage,
   TimelinePage,
 } from './api-types';
 import type { SessionSnapshot } from './types';
@@ -30,6 +31,35 @@ export function parseCreatedSession(value: unknown): ChatRuntimeSession {
 export function parseSessionList(value: unknown): readonly ChatRuntimeSession[] {
   const response = record(value, 'chat_runtime_response_invalid');
   return records(response.sessions, 'chat_runtime_sessions_invalid').map(parseSession);
+}
+
+export function parseSessionDirectory(
+  response: Record<string, unknown>, paths: readonly string[],
+): SessionDirectoryPage {
+  const code = 'chat_runtime_directory_invalid';
+  // Legacy GET returns only the first project. Never silently drop the others.
+  if (response.view === undefined) {
+    const sessions = parseSessionList(response);
+    if (sessions.some((session) => session.projectPath !== paths[0])) protocolFailure(code);
+    return { projectPaths: paths.slice(0, 1), sessions };
+  }
+  const echoed = response.projectPaths;
+  if (response.view !== 'directory' || !Array.isArray(echoed) || echoed.length !== paths.length
+    || echoed.some((path, index) => path !== paths[index])) protocolFailure(code);
+  const sessions = records(response.sessions, code).map((row) => {
+    const projectPath = text(row.projectPath, code);
+    if (!paths.includes(projectPath) || typeof row.title !== 'string') protocolFailure(code);
+    const nativeSessionId = row.nativeSessionId === undefined ? undefined : text(row.nativeSessionId, code);
+    if (!nativeSessionId && (row.unboundFailure !== true || row.branch)) protocolFailure(code);
+    return {
+      projectPath, sessionId: text(row.sessionId, code), provider: text(row.provider, code),
+      executionAccountRef: text(row.executionAccountRef, code), state: sessionState(row.state),
+      updatedAt: nonNegativeInteger(row.updatedAt, code), unboundFailure: row.unboundFailure === true,
+      runtimeBinding: { nativeSessionId },
+      policy: { title: row.title, model: row.model, lineage: row.branch === true },
+    };
+  });
+  return { projectPaths: paths, sessions };
 }
 
 export function parseSessionResolution(

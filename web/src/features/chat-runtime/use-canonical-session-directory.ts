@@ -1,17 +1,17 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
+import { createBrowserSessionDirectoryClient } from '@/chat-runtime';
 import {
-  createBrowserChatRuntimeApiClient,
-  type ChatRuntimeApi,
-} from '@/chat-runtime';
-import { addControlPlaneProfilesChangeListener } from '@/services/control-plane-profiles';
-import { addActiveControlPlaneProfileChangeListener } from '@/services/control-plane-selection';
-import { resolveActiveServer } from '@/services/webui-auth-transport';
+  resolveActiveTransportTarget,
+  resolveWebUiManagementKey,
+  subscribeTransportTargetChange,
+} from '@/services/webui-auth-transport';
 import {
   readCachedSessionDirectory,
   writeCachedSessionDirectory,
@@ -30,10 +30,9 @@ import type {
   CanonicalSessionDirectoryFocus,
   CanonicalSessionDirectoryQuery,
   CanonicalSessionDirectoryRequestState,
+  SessionDirectoryApi,
 } from './canonical-session-directory';
 import { chatRuntimeProviders } from './runtime-provider-registry';
-
-const browserApi = createBrowserChatRuntimeApiClient();
 
 export interface CanonicalSessionDirectory {
   readonly projects: AggregatedProject[];
@@ -56,26 +55,28 @@ export interface UseCanonicalSessionDirectoryOptions {
 export function useCanonicalSessionDirectory(
   projects: readonly AggregatedProject[],
   focus: CanonicalSessionDirectoryFocus = {},
-  api: Pick<ChatRuntimeApi, 'listSessions'> = browserApi,
+  customApi?: SessionDirectoryApi,
   options: UseCanonicalSessionDirectoryOptions = {},
 ): CanonicalSessionDirectory {
   const [authRevision, setAuthRevision] = useState(0);
+  const target = resolveActiveTransportTarget();
+  const serverKey = `${target.serverId || 'local'}:${target.isRemote ? target.scopeKey : 'same-origin'}`;
   useEffect(() => {
-    // Profile synchronization and active-server changes can happen after the
-    // first render. They may add the Management Key needed by /v0/webui/*;
-    // include a revision in the refresh dependencies so an initial 401 is retried
-    // without changing the offline-cache identity.
-    const refreshRequestKey = () => setAuthRevision((revision) => revision + 1);
-    const offProfiles = addControlPlaneProfilesChangeListener(refreshRequestKey);
-    const offActive = addActiveControlPlaneProfileChangeListener(refreshRequestKey);
-    return () => {
-      offProfiles();
-      offActive();
-    };
-  }, []);
+    // Ignore unrelated profile synchronizations. Never put credentials into
+    // request keys, the offline directory or diagnostic output.
+    let credential = resolveWebUiManagementKey();
+    return subscribeTransportTargetChange(() => {
+      const next = resolveActiveTransportTarget();
+      const key = resolveWebUiManagementKey();
+      if (target.serverId === next.serverId && target.scopeKey === next.scopeKey && key === credential) return;
+      credential = key;
+      setAuthRevision((revision) => revision + 1);
+    });
+  }, [serverKey]);
+  const api = useMemo(() => customApi ?? createBrowserSessionDirectoryClient(target),
+    [customApi, serverKey, authRevision]);
   const providers = chatRuntimeProviders.providers();
   const providerKey = providers.join(',');
-  const serverKey = activeServerKey();
   const baseKey = [
     serverKey,
     providerKey,
@@ -108,15 +109,14 @@ export function useCanonicalSessionDirectory(
     api,
     Boolean(options.catalogLoading),
     serverKey,
-    authRevision,
   );
   const focused = useDirectoryRequest(
     focusKey,
     focusQueries,
     api,
     false,
-    undefined,
-    authRevision,
+    serverKey,
+    false,
   );
   // key 在查询成功时才写入。切换会话首帧仍可能持有上一次的 ready，不能把它当成新身份。
   const focusLoaded = focused.status === 'ready' && focused.key === focusKey;
@@ -152,11 +152,12 @@ export function useCanonicalSessionDirectory(
 function useDirectoryRequest(
   key: string,
   queries: readonly CanonicalSessionDirectoryQuery[],
-  api: Pick<ChatRuntimeApi, 'listSessions'>,
+  api: SessionDirectoryApi,
   catalogPending: boolean,
-  cacheScope?: string,
-  refreshRevision = 0,
+  serverKey: string,
+  cache = true,
 ) {
+  const cacheScope = cache ? serverKey : undefined;
   const enabled = Boolean(key && queries.length > 0);
   // Loading state only controls the empty-directory placeholder. Once a
   // concrete query set exists, changes to the project catalog's loading flag
@@ -165,27 +166,34 @@ function useDirectoryRequest(
   const [state, setState] = useState<CanonicalSessionDirectoryRequestState>(() => (
     createCanonicalSessionDirectoryRequestState(enabled || waitingForCatalog)
   ));
-  const mountedRef = useRef(false);
+  // Never render another server's retained rows, even during the render before
+  // the request effect runs. Failures may only reuse this server's own cache.
+  const [scope, setScope] = useState(serverKey);
+  if (scope !== serverKey) {
+    setScope(serverKey);
+    setState(createCanonicalSessionDirectoryRequestState(enabled || waitingForCatalog));
+  }
+  const activeRefresh = useRef<(() => Promise<void>) | null>(null);
   const requestSequenceRef = useRef(0);
 
-  const refresh = useCallback(async (): Promise<void> => {
+  const refresh: () => Promise<void> = useCallback(async (): Promise<void> => {
+    // A delayed caller can keep the old callback across a server switch, even
+    // A → B → A. Reject it before it can supersede the current request.
+    if (activeRefresh.current !== refresh) return;
     const requestId = ++requestSequenceRef.current;
+    const currentRequest = () => activeRefresh.current === refresh && requestId === requestSequenceRef.current;
     if (!enabled) {
-      if (mountedRef.current) {
-        setState((current) => reduceCanonicalSessionDirectoryRequest(
-          current,
-          waitingForCatalog ? { type: 'pending', key } : { type: 'empty' },
-        ));
-      }
+      setState((current) => reduceCanonicalSessionDirectoryRequest(
+        current,
+        waitingForCatalog ? { type: 'pending', key } : { type: 'empty' },
+      ));
       return;
     }
     // 后台刷新：保留上一份成功数据，仅在展示其他 key 的旧数据时标 stale。
-    if (mountedRef.current) {
-      setState((current) => reduceCanonicalSessionDirectoryRequest(current, { type: 'begin', key }));
-    }
+    setState((current) => reduceCanonicalSessionDirectoryRequest(current, { type: 'begin', key }));
     try {
-      const result = await loadCanonicalSessionDirectory(queries, api);
-      if (mountedRef.current && requestId === requestSequenceRef.current) {
+      const result = await loadCanonicalSessionDirectory(queries, api, currentRequest);
+      if (currentRequest()) {
         if (cacheScope) writeCachedSessionDirectory(cacheScope, key, result.sessions);
         setState((current) => reduceCanonicalSessionDirectoryRequest(
           current,
@@ -193,7 +201,7 @@ function useDirectoryRequest(
         ));
       }
     } catch (_error) {
-      if (!mountedRef.current || requestId !== requestSequenceRef.current) return;
+      if (!currentRequest()) return;
       // 失败保留旧数据，仅置 failed 状态；内存无旧数据时回退磁盘离线缓存。
       const cachedSessions = cacheScope ? readCachedSessionDirectory(cacheScope, key) : [];
       setState((current) => {
@@ -205,15 +213,15 @@ function useDirectoryRequest(
         );
       });
     }
-  }, [api, cacheScope, enabled, key, queries, refreshRevision, waitingForCatalog]);
+  }, [api, cacheScope, enabled, key, queries, serverKey, waitingForCatalog]);
 
-  useEffect(() => {
-    mountedRef.current = true;
+  useLayoutEffect(() => {
+    activeRefresh.current = refresh;
     return () => {
-      mountedRef.current = false;
+      activeRefresh.current = null;
       requestSequenceRef.current += 1;
     };
-  }, []);
+  }, [refresh]);
   useEffect(() => { void refresh(); }, [refresh]);
 
   return {
@@ -224,9 +232,4 @@ function useDirectoryRequest(
     offlineCached: state.offlineCached,
     refresh,
   };
-}
-
-function activeServerKey(): string {
-  const server = resolveActiveServer();
-  return `${server.serverId || 'local'}:${server.isRemote ? 'remote' : 'same-origin'}`;
 }

@@ -299,6 +299,21 @@ func (handler *Handler) ServeSessionsCollection(response http.ResponseWriter, re
 		rt.ScheduleSessionPrewarm(sess)
 	case http.MethodGet:
 		query := request.URL.Query()
+		if query.Get("view") == "directory" {
+			if query.Has("provider") || query.Has("sessionId") || query.Has("nativeSessionId") {
+				writeRuntimeError(response, chatruntime.NewError("chat_directory_filter_invalid", http.StatusBadRequest, nil))
+				return
+			}
+			sessions, err := rt.ListSessionDirectory(request.Context(), query["projectPath"])
+			if err != nil {
+				writeRuntimeError(response, err)
+				return
+			}
+			writeJSONResponse(response, http.StatusOK, map[string]any{
+				"ok": true, "view": "directory", "projectPaths": query["projectPath"], "sessions": sessions,
+			})
+			return
+		}
 		sessions, err := rt.ListSessions(request.Context(), chatruntime.ListSessionsFilter{
 			SessionID:       strings.TrimSpace(query.Get("sessionId")),
 			Provider:        strings.TrimSpace(query.Get("provider")),

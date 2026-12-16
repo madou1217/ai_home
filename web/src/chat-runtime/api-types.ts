@@ -46,6 +46,17 @@ export interface SessionResolution {
   readonly session: ChatRuntimeSession;
 }
 
+/** Directory reads intentionally omit capability snapshots and execution details. */
+export type DirectorySession = Pick<ChatRuntimeSession,
+  'sessionId' | 'provider' | 'executionAccountRef' | 'projectPath' | 'state' | 'updatedAt'
+  | 'policy' | 'runtimeBinding' | 'unboundFailure' | 'activeTurn'>;
+
+export interface SessionDirectoryPage {
+  /** Older servers ignore view and only return the first project. */
+  readonly projectPaths: readonly string[];
+  readonly sessions: readonly DirectorySession[];
+}
+
 export interface SessionListQuery {
   readonly sessionId?: string;
   readonly provider?: string;
@@ -126,6 +137,7 @@ export interface ChatRuntimeTransport {
 export interface ChatRuntimeApi {
   createSession(input: CreateSessionInput): Promise<ChatRuntimeSession>;
   resolveSession(input: ResolveSessionInput): Promise<SessionResolution>;
+  listSessionDirectory?(paths: readonly string[]): Promise<SessionDirectoryPage>;
   listSessions(query?: SessionListQuery): Promise<readonly ChatRuntimeSession[]>;
   getSnapshot(sessionId: string): Promise<SessionSnapshot>;
   readTimeline(sessionId: string, query?: TimelineQuery): Promise<TimelinePage>;

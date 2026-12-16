@@ -1,6 +1,6 @@
 export { browserFrameScheduler } from './frame-scheduler';
 export { ChatRuntimeApiClient, ChatRuntimeApiError } from './api-client';
-export { createBrowserChatRuntimeApiClient } from './browser-chat-runtime-transport';
+export { createBrowserChatRuntimeApiClient, createBrowserSessionDirectoryClient } from './browser-chat-runtime-transport';
 export { SessionProjectionStore } from './session-projection-store';
 export { SessionRuntimeController } from './session-runtime-controller';
 export { useSessionSelector } from './use-session-selector';
@@ -15,6 +15,8 @@ export type {
   ComposerCatalog,
   ComposerModelOption,
   CreateSessionInput,
+  DirectorySession,
+  SessionDirectoryPage,
   ResolveSessionInput,
   SessionResolution,
   SessionResolutionStatus,

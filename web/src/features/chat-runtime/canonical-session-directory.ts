@@ -1,6 +1,7 @@
 import type {
   ChatRuntimeApi,
-  ChatRuntimeSession,
+  DirectorySession,
+  SessionDirectoryPage,
 } from '@/chat-runtime';
 import type { AggregatedProject, Provider, Session } from '@/types';
 import { branchResultSession } from './message-operation';
@@ -158,8 +159,7 @@ export function buildCanonicalSessionDirectoryQueries(
   focus: CanonicalSessionDirectoryFocus = {},
 ): CanonicalSessionDirectoryQuery[] {
   const queries = new Map<string, CanonicalSessionDirectoryQuery>();
-  // 每个项目一次请求（不按 provider 拆）：注册表覆盖全部 14 个 provider 后，按 provider × 项目
-  // 拆分会让打开会话页发出数百个请求（2026-11-01 实测 245 个）。服务端按项目查，客户端按名单过滤。
+  // 按项目去重后批量读取，provider 名单仍由客户端过滤。
   projects.forEach((project) => {
     const projectPath = project.path.trim();
     if (!projectPath) return;
@@ -181,54 +181,100 @@ export function buildCanonicalSessionDirectoryQueries(
   return [...queries.values()];
 }
 
-// 请求护栏：同一查询在飞时复用同一个 promise（effect 抖动 / 多处同时刷新只打一次）；
-// 并且每 2 秒窗口最多放行 DIRECTORY_REQUEST_BUDGET 个新请求，超出的列表查询直接返回空结果
-// （下次刷新再取）。防止重渲染循环或新旧 bundle 混用时把服务端打爆（2026-11-01：一秒 600+ 次）。
+export type SessionDirectoryApi = Pick<ChatRuntimeApi, 'listSessions' | 'listSessionDirectory'>;
+
+// Share only in-flight requests on the same bound transport, never across servers.
+interface DirectoryRequests {
+  readonly pending: Map<string, Promise<SessionDirectoryPage>>;
+  windowStart: number;
+  used: number;
+}
+const directoryRequests = new WeakMap<SessionDirectoryApi, DirectoryRequests>();
 const DIRECTORY_REQUEST_BUDGET = 120;
 const DIRECTORY_BUDGET_WINDOW_MS = 2000;
-const inflightDirectoryRequests = new Map<string, Promise<readonly ChatRuntimeSession[]>>();
-let directoryBudgetWindowStart = 0;
-let directoryBudgetUsed = 0;
 
-function listSessionsGuarded(
-  api: Pick<ChatRuntimeApi, 'listSessions'>,
-  query: CanonicalSessionDirectoryQuery,
-): Promise<readonly ChatRuntimeSession[]> {
-  const key = directoryQueryIdentity(query);
-  const pending = inflightDirectoryRequests.get(key);
-  if (pending) return pending;
-  const now = Date.now();
-  if (now - directoryBudgetWindowStart > DIRECTORY_BUDGET_WINDOW_MS) {
-    directoryBudgetWindowStart = now;
-    directoryBudgetUsed = 0;
+async function guardedPage(
+  api: SessionDirectoryApi,
+  key: string,
+  read: () => Promise<SessionDirectoryPage>,
+  current: () => boolean,
+  exact = false,
+): Promise<SessionDirectoryPage> {
+  const requests: DirectoryRequests = directoryRequests.get(api) ?? {
+    pending: new Map(), windowStart: Date.now(), used: 0,
+  };
+  directoryRequests.set(api, requests);
+  while (current()) {
+    const pending = requests.pending.get(key);
+    if (pending) return pending;
+    const now = Date.now();
+    const remaining = requests.windowStart + DIRECTORY_BUDGET_WINDOW_MS - now;
+    if (remaining <= 0) {
+      requests.windowStart = now;
+      requests.used = 0;
+    }
+    if (requests.used < DIRECTORY_REQUEST_BUDGET) {
+      requests.used += 1;
+      const request = read().finally(() => requests.pending.delete(key));
+      requests.pending.set(key, request);
+      return request;
+    }
+    // An exact lookup must fail closed. Large legacy lists may continue in the
+    // next window, but not after unmount, a server switch or a newer refresh.
+    if (exact) throw new Error('chat_session_lookup_throttled');
+    await new Promise<void>((resolve) => setTimeout(resolve, remaining));
   }
-  if (directoryBudgetUsed >= DIRECTORY_REQUEST_BUDGET) {
-    // 查询被限流不是「该会话未绑定」；不能据此用默认账号改绑。
-    if (query.sessionId || query.nativeSessionId) return Promise.reject(new Error('chat_session_lookup_throttled'));
-    return Promise.resolve([]);
+  throw new Error('chat_directory_request_superseded');
+}
+
+function projectPages(queries: readonly CanonicalSessionDirectoryQuery[]) {
+  const pages: CanonicalSessionDirectoryQuery[][] = [];
+  let size = 0;
+  for (const query of queries) {
+    const length = new URLSearchParams({ projectPath: query.projectPath }).toString().length + 1;
+    if (!pages.length || pages[pages.length - 1].length >= 64 || size + length > 7000) {
+      pages.push([]);
+      size = 0;
+    }
+    pages[pages.length - 1].push(query);
+    size += length;
   }
-  directoryBudgetUsed += 1;
-  const request = api.listSessions({
-    ...(query.provider ? { provider: query.provider } : {}),
-    projectPath: query.projectPath,
-    ...(query.sessionId ? { sessionId: query.sessionId } : {}),
-    ...(query.nativeSessionId ? { nativeSessionId: query.nativeSessionId } : {}),
-  }).finally(() => inflightDirectoryRequests.delete(key));
-  inflightDirectoryRequests.set(key, request);
-  return request;
+  return pages;
 }
 
 export async function loadCanonicalSessionDirectory(
   queries: readonly CanonicalSessionDirectoryQuery[],
-  api: Pick<ChatRuntimeApi, 'listSessions'>,
+  api: SessionDirectoryApi,
+  current: () => boolean = () => true,
 ): Promise<CanonicalSessionDirectoryResult> {
-  const responses = await mapWithConcurrency(queries, async (query) => {
-    const sessions = await listSessionsGuarded(api, query);
-    return sessions.flatMap((session) => projectRuntimeSession(session, query));
+  const byPath = new Map<string, CanonicalSessionDirectoryQuery>();
+  const singles: CanonicalSessionDirectoryQuery[] = [];
+  for (const query of queries) {
+    if (query.provider || query.sessionId || query.nativeSessionId || !api.listSessionDirectory) singles.push(query);
+    else byPath.set(query.projectPath, query);
+  }
+  const sessions: Session[] = [];
+  const readBatch = api.listSessionDirectory?.bind(api);
+  if (readBatch) {
+    for (const page of projectPages([...byPath.values()])) {
+      const paths = page.map((query) => query.projectPath);
+      const result = await guardedPage(api, JSON.stringify(paths), () => readBatch(paths), current);
+      for (const row of result.sessions) {
+        const query = byPath.get(row.projectPath);
+        if (query) sessions.push(...projectRuntimeSession(row, query));
+      }
+      singles.push(...page.slice(result.projectPaths.length));
+    }
+  }
+  const remaining = await mapWithConcurrency(singles, async (query) => {
+    const { projectPath, provider, nativeSessionId, sessionId } = query;
+    const page = await guardedPage(api, directoryQueryIdentity(query), async () => ({
+      projectPaths: [projectPath],
+      sessions: await api.listSessions({ projectPath, provider, nativeSessionId, sessionId }),
+    }), current, Boolean(sessionId || nativeSessionId));
+    return page.sessions.flatMap((row) => projectRuntimeSession(row, query));
   }, 6);
-  return combineCanonicalSessionDirectoryResults(
-    responses.flat().map((session) => ({ sessions: [session] })),
-  );
+  return combineCanonicalSessionDirectoryResults([{ sessions: sessions.concat(remaining.flat()) }]);
 }
 
 async function mapWithConcurrency<T, R>(
@@ -273,7 +319,7 @@ export function mergeCanonicalSessionDirectory(
 }
 
 function projectRuntimeSession(
-  session: ChatRuntimeSession,
+  session: DirectorySession,
   query: CanonicalSessionDirectoryQuery,
 ): Session[] {
   const nativeSessionId = typeof session.runtimeBinding.nativeSessionId === 'string'

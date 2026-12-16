@@ -3977,6 +3977,7 @@ export interface ModelUsageDateRange {
 }
 
 export interface ModelUsageQuery {
+  gatewayOnly?: boolean;
   from?: string;
   to?: string;
   provider?: Provider | '';

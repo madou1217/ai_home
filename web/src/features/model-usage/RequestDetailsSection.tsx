@@ -1,250 +1,129 @@
-import type { ReactNode } from 'react';
-import type { ProColumns } from '@ant-design/pro-components';
-import { Tabs, Tag, Tooltip, Typography } from 'antd';
+import { useEffect, useState } from 'react';
+import { Drawer, Input, Select, Typography } from 'antd';
+import { LeftOutlined, RightOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import { ReloadOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
-import ListTable from '@/components/ui/ListTable';
-import SectionCard from '@/components/ui/SectionCard';
-import { useSurfaceSwitch } from '@/hooks/use-surface-switch';
-import type { ModelUsageRequestRow } from '@/types';
-import { formatModelShortName } from './model-usage-presentation';
-import {
-  REQUEST_DETAIL_COLUMN_CONTRACTS,
-  buildRequestTokenParts,
-  formatBillingMode,
-  formatReasoningEffort,
-  formatRequestCost,
-  formatRequestDuration,
-  formatRequestType,
-  formatTokens,
-  type RequestDetailColumnKey
-} from './request-details-presentation';
+import { useUrlTab } from '@/hooks/use-url-tab';
+import type { Account, ModelUsageQuery } from '@/types';
+import { accountName, outcomeLabel, sourceLabel, timingLabel, viewLabels } from './request-details-presentation';
+import { readRequestPage, requestViews, type DetailFilter, type RequestPage, type RequestRow } from './request-page-api';
 import './RequestDetailsSection.css';
 
-const { Text } = Typography;
-
-export interface RequestDetailsSectionProps {
-  usage: ModelUsageRequestRow[];
-  errors: ModelUsageRequestRow[];
-  requested: boolean;
-  loading: boolean;
-  error: string;
-  limit?: number;
-  onRequest: () => void;
+export interface RequestDetailsProps {
+  query: ModelUsageQuery;
+  accounts: Map<string, Account>;
+  revision: number;
+  compact?: boolean;
 }
 
-type RequestColumnConfig = Omit<ProColumns<ModelUsageRequestRow>, 'key' | 'title'>;
+const date = (ms: number) => dayjs(ms).format('MM-DD HH:mm:ss');
+const tokens = (row: RequestRow) => row.hasUsage ? row.totalTokens.toLocaleString() : '—';
+const cost = (row: RequestRow) => row.hasUsage && row.costUsd > 0 ? `$${row.costUsd}` : '—';
 
-function renderEllipsisText(value: string, maxWidth: number, monospace = false): ReactNode {
-  const label = String(value || '').trim() || '-';
+function Detail({ row, accounts, close }: { row: RequestRow; accounts: Map<string, Account>; close: () => void }) {
+  const facts = [
+    ['结果', outcomeLabel(row)], ['时间', dayjs(row.timestampMs).format('YYYY-MM-DD HH:mm:ss.SSS Z')],
+    ['模型', row.model], ['Provider', row.provider], ['账号', accountName(accounts, row.accountRef)],
+    ['账号引用', row.accountRef], ['请求 ID', row.requestId], ['会话 ID', row.sessionId],
+    ['网关接口', row.endpoint], ['传输与耗时', timingLabel(row)], ['推理强度', row.reasoningEffort],
+    ...(row.errorCode ? [['错误码', row.errorCode]] : []), ['用量来源', sourceLabel(row)],
+    ...(row.hasUsage ? [
+      ['普通输入', row.inputTokens.toLocaleString()], ['缓存读取', row.cacheReadInputTokens.toLocaleString()],
+      ['缓存写入', row.cacheCreationInputTokens.toLocaleString()], ['普通输出', row.outputTokens.toLocaleString()],
+      ['推理', row.reasoningOutputTokens.toLocaleString()], ['总 Tokens', tokens(row)], ['估算成本', cost(row)]
+    ] : [])
+  ];
   return (
-    <Tooltip title={label === '-' ? undefined : label}>
-      <Text
-        className={monospace ? 'request-detail-mono' : undefined}
-        ellipsis
-        style={{ display: 'block', maxWidth }}
-      >
-        {label}
-      </Text>
-    </Tooltip>
+    <Drawer open title="请求详情" onClose={close} width="min(480px, 100vw)">
+      <dl className="request-facts">
+        {facts.map(([label, value]) => <div key={label}>
+          <dt>{label}</dt><dd>{value ? <Typography.Text copyable={['请求 ID', '会话 ID', '账号引用', '错误码'].includes(label)}>{value}</Typography.Text> : '未记录'}</dd>
+        </div>)}
+      </dl>
+    </Drawer>
   );
 }
 
-function renderModelText(value: string, maxWidth: number): ReactNode {
-  const fullName = String(value || '').trim();
-  if (!fullName) return '-';
+export default function RequestDetailsSection(props: RequestDetailsProps) {
+  const { query, accounts, revision, compact } = props;
+  const [view, setView] = useUrlTab(requestViews, 'usage', 'view');
+  const [kind, setKind] = useState<keyof DetailFilter>('requestId');
+  const [draft, setDraft] = useState('');
+  const [filters, setFilters] = useState<DetailFilter>({});
+  const options = [...accounts.values()].filter(account => !query.provider || account.provider === query.provider)
+    .map(account => ({ value: account.accountRef, label: `${account.provider} · ${accountName(accounts, account.accountRef)}` }));
+  const key = JSON.stringify([query, revision, filters, view]);
   return (
-    <Tooltip title={fullName}>
-      <Text ellipsis style={{ display: 'block', maxWidth }}>
-        {formatModelShortName(fullName)}
-      </Text>
-    </Tooltip>
+    <section className={`request-journal${compact ? ' request-journal--compact' : ''}`} aria-label="网关请求明细">
+      <div className="request-filters">
+        <div className="request-views" role="group" aria-label="请求类型">
+          {requestViews.map(item => <Button key={item} size="small" aria-pressed={item === view}
+            type={item === view ? 'primary' : 'default'} onClick={() => setView(item)}>{viewLabels[item]}</Button>)}
+        </div>
+        <Select aria-label="筛选账号" allowClear showSearch optionFilterProp="label" placeholder="全部账号"
+          value={filters.accountRef} options={options} className="request-account"
+          onChange={accountRef => setFilters(prev => ({ ...prev, accountRef }))} />
+        <div className="request-search">
+          <Select aria-label="精确查询字段" value={kind} options={[
+            { value: 'requestId', label: '请求 ID' }, { value: 'sessionId', label: '会话 ID' }
+          ]} onChange={value => { setKind(value); setDraft(''); setFilters({ accountRef: filters.accountRef }); }} />
+          <Input.Search aria-label="精确查询" placeholder="输入完整 ID" allowClear maxLength={kind === 'requestId' ? 128 : 256}
+            value={draft} onChange={e => setDraft(e.target.value)}
+            onSearch={text => setFilters({ accountRef: filters.accountRef, [kind]: text.trim() || undefined })} />
+        </div>
+        {Object.values(filters).some(Boolean) && <Button type="link" onClick={() => { setFilters({}); setDraft(''); }}>清除筛选</Button>}
+      </div>
+      <div className="request-caption">
+        {view === 'usage' ? '按网关入账时间排列，不含本地扫描。仅有用量表示未记录交付结果。' : '按请求结束时间排列，仅含启用记录后的网关请求。流式请求即使返回 200 也可能失败。'}
+        <span>{dayjs(query.from).format('MM-DD HH:mm')} 至 {dayjs(query.to).format('MM-DD HH:mm Z')}</span>
+      </div>
+      <Results key={key} {...props} view={view} filters={filters} />
+    </section>
   );
 }
 
-function renderTokenParts(row: ModelUsageRequestRow) {
-  return (
-    <div className="request-detail-token-cell">
-      {buildRequestTokenParts(row).map((part) => (
-        <span className="request-detail-token-part" key={part.key}>
-          <span>{part.label}</span>
-          <strong>{formatTokens(part.value)}</strong>
-        </span>
+function Results({ query, accounts, filters, view }: RequestDetailsProps & { filters: DetailFilter; view: RequestPage['view'] }) {
+  const [cursors, setCursors] = useState(['']);
+  const [page, setPage] = useState<RequestPage>();
+  const [error, setError] = useState('');
+  const [attempt, retry] = useState(0);
+  const [row, open] = useState<RequestRow>();
+  const cursor = cursors[cursors.length - 1];
+  useEffect(() => {
+    const controller = new AbortController();
+    setError('');
+    setPage(undefined);
+    readRequestPage(query, view, filters, cursor, controller.signal).then(data => {
+      if (!controller.signal.aborted) setPage(data);
+    }).catch(reason => {
+      if (!controller.signal.aborted) setError(reason?.response?.data?.message || reason?.message || '请求明细读取失败');
+    });
+    return () => controller.abort();
+  }, [query, view, filters, cursor, attempt]);
+  if (error) return <div role="status">{error} <Button onClick={() => retry(attempt + 1)}>重试</Button></div>;
+  if (!page) return <div role="status">正在读取明细…</div>;
+  return <>
+    {page.droppedSinceStart > 0 && <div role="status">本次启动后有 {page.droppedSinceStart} 条请求结果未写入，入账数据独立保存。</div>}
+    <div className="request-list">
+      <div className="request-line request-heading" aria-hidden>
+        <span>时间</span><span>模型 / 账号</span><span>接口 / 耗时</span><span>结果</span><span>Tokens / 估算</span>
+      </div>
+      {!page.rows.length && <p role="status">{view === 'usage' ? '该范围内没有网关入账记录。' : '该范围内没有匹配的请求结果。历史用量请看「网关入账」。'}</p>}
+      {page.rows.map(item => (
+        <button type="button" className="request-line" key={item.rowKey} onClick={() => open(item)}>
+          <span>{date(item.timestampMs)}<small>{item.requestId || '未记录 ID'}</small></span>
+          <span title={item.model}>{item.model || '未记录模型'}<small>{[item.provider, accountName(accounts, item.accountRef)].filter(Boolean).join(' · ')}</small></span>
+          <span title={item.endpoint}>{item.endpoint || sourceLabel(item)}<small>{timingLabel(item)}</small></span>
+          <span data-outcome={item.outcome}>{outcomeLabel(item)}<small>{item.errorCode || sourceLabel(item)}</small></span>
+          <span>{tokens(item)}<small>{cost(item)}</small></span>
+        </button>
       ))}
     </div>
-  );
-}
-
-function renderErrorMessage(row: ModelUsageRequestRow) {
-  const message = String(row.errorMessage || '').trim() || '-';
-  return (
-    <div className="request-detail-error-cell">
-      <Tooltip title={message === '-' ? undefined : message}>
-        <Text ellipsis className="request-detail-error-message">{message}</Text>
-      </Tooltip>
-      {row.errorCode ? <Text type="secondary">{row.errorCode}</Text> : null}
+    <div className="request-pager">
+      <Button icon={<LeftOutlined />} disabled={cursors.length < 2} onClick={() => setCursors(cursors.slice(0, -1))}>上一页</Button>
+      <span>第 {cursors.length} 页 · 本页 {page.rows.length} 条</span>
+      <Button icon={<RightOutlined />} disabled={!page.nextCursor} onClick={() => setCursors([...cursors, page.nextCursor])}>下一页</Button>
     </div>
-  );
-}
-
-const REQUEST_COLUMN_CONFIG: Record<RequestDetailColumnKey, RequestColumnConfig> = {
-  model: {
-    dataIndex: 'model',
-    width: 180,
-    render: (_, row) => renderModelText(row.model, 180)
-  },
-  reasoningEffort: {
-    dataIndex: 'reasoningEffort',
-    width: 100,
-    render: (_, row) => formatReasoningEffort(row.reasoningEffort)
-  },
-  endpoint: {
-    dataIndex: 'endpoint',
-    width: 220,
-    render: (_, row) => renderEllipsisText(row.endpoint, 220, true)
-  },
-  clientIp: {
-    dataIndex: 'clientIp',
-    width: 140,
-    render: (_, row) => renderEllipsisText(row.clientIp, 140, true)
-  },
-  requestType: {
-    dataIndex: 'requestType',
-    width: 80,
-    render: (_, row) => (
-      <Tag color={row.requestType === 'stream' ? 'blue' : undefined}>
-        {formatRequestType(row.requestType)}
-      </Tag>
-    )
-  },
-  billingMode: {
-    dataIndex: 'billingMode',
-    width: 100,
-    render: (_, row) => <Tag color="geekblue">{formatBillingMode(row.billingMode)}</Tag>
-  },
-  tokens: {
-    dataIndex: 'totalTokens',
-    width: 260,
-    render: (_, row) => renderTokenParts(row)
-  },
-  costUsd: {
-    dataIndex: 'costUsd',
-    width: 110,
-    align: 'right',
-    render: (_, row) => <Text className="request-detail-cost">{formatRequestCost(row.costUsd)}</Text>
-  },
-  durationMs: {
-    dataIndex: 'durationMs',
-    width: 100,
-    align: 'right',
-    render: (_, row) => formatRequestDuration(row.durationMs)
-  },
-  timestampMs: {
-    dataIndex: 'timestampMs',
-    width: 170,
-    render: (_, row) => row.timestampMs ? dayjs(row.timestampMs).format('YYYY-MM-DD HH:mm:ss') : '-'
-  },
-  statusCode: {
-    dataIndex: 'statusCode',
-    width: 90,
-    render: (_, row) => <Tag color="error">{row.statusCode || '-'}</Tag>
-  },
-  errorMessage: {
-    dataIndex: 'errorMessage',
-    width: 340,
-    render: (_, row) => renderErrorMessage(row)
-  }
-};
-
-function buildColumns(kind: keyof typeof REQUEST_DETAIL_COLUMN_CONTRACTS) {
-  const contract = kind === 'usage'
-    ? REQUEST_DETAIL_COLUMN_CONTRACTS.usage
-    : REQUEST_DETAIL_COLUMN_CONTRACTS.errors;
-  return contract.map(({ key, title }) => ({
-    ...REQUEST_COLUMN_CONFIG[key],
-    key,
-    title
-  }));
-}
-
-const usageColumns = buildColumns('usage');
-const errorColumns = buildColumns('errors');
-
-export default function RequestDetailsSection({
-  usage,
-  errors,
-  requested,
-  loading,
-  error,
-  limit = 80,
-  onRequest
-}: RequestDetailsSectionProps) {
-  const { surfaceRef, switchSurface } = useSurfaceSwitch<HTMLDivElement>();
-
-  return (
-    <SectionCard
-      className="request-details-section"
-      title="请求明细"
-      extra={!requested ? (
-        <Button
-          icon={<ReloadOutlined />}
-          onClick={() => switchSurface(() => onRequest(), { direction: 'forward' })}
-        >
-          加载最近 {limit} 条
-        </Button>
-      ) : (
-        <Button icon={<ReloadOutlined />} loading={loading} onClick={onRequest}>
-          刷新明细
-        </Button>
-      )}
-    >
-      <div ref={surfaceRef}>
-        {!requested ? (
-          <Text type="secondary">
-            成功与错误请求仅在需要时读取，避免日志解析占用趋势与分量统计的首屏资源。
-          </Text>
-        ) : (
-          <>
-            {error ? (
-              <Text className="request-detail-load-error" type="danger" role="status">
-                请求明细加载失败：{error}
-              </Text>
-            ) : null}
-            <Tabs
-              animated={{ inkBar: true, tabPane: true }}
-              items={[
-                {
-                  key: 'usage',
-                  label: `用量明细 ${usage.length}`,
-                  children: (
-                    <ListTable<ModelUsageRequestRow>
-                      loading={loading && usage.length === 0}
-                      rowKey="requestId"
-                      columns={usageColumns}
-                      dataSource={usage}
-                      scroll={{ x: 1460 }}
-                    />
-                  )
-                },
-                {
-                  key: 'errors',
-                  label: `错误请求 ${errors.length}`,
-                  children: (
-                    <ListTable<ModelUsageRequestRow>
-                      loading={loading && errors.length === 0}
-                      rowKey="requestId"
-                      columns={errorColumns}
-                      dataSource={errors}
-                      scroll={{ x: 1370 }}
-                    />
-                  )
-                }
-              ]}
-            />
-          </>
-        )}
-      </div>
-    </SectionCard>
-  );
+    {row && <Detail row={row} accounts={accounts} close={() => open(undefined)} />}
+  </>;
 }

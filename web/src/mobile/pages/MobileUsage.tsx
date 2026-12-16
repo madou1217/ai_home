@@ -19,7 +19,7 @@ import {
   type UsageProviderFilter,
   type UsageRangeMode
 } from '@/features/model-usage/model-usage-query';
-import { useModelUsageDashboard } from '@/features/model-usage/use-model-usage-dashboard';
+import { useModelUsageDashboard, useUsageScope } from '@/features/model-usage/use-model-usage-dashboard';
 import type { MobilePageProps } from '@/mobile/mobile-routes';
 import { useSwitchFade } from '@/hooks/use-switch-fade';
 import {
@@ -62,6 +62,10 @@ const providerLabel = (provider: string) => providerNames[provider as keyof type
  * breakdown / requests，以及 accountsAPI.list（账号名映射）。
  */
 export default function MobileUsage(_props: MobilePageProps) {
+  return <UsageWorkspace key={useUsageScope()} />;
+}
+
+function UsageWorkspace() {
   const usage = useModelUsageDashboard();
   const [view, setView] = useState<'model' | 'session'>('model');
   // 「按模型 / 按会话」切换是整列换一批行：只碰 opacity 的淡入表达「换掉了」。
@@ -137,8 +141,8 @@ export default function MobileUsage(_props: MobilePageProps) {
       )}
     >
       <HudIconButton icon={<ReloadOutlined />} label="刷新" onClick={usage.handleRefreshUsage} loading={loading} />
-      <HudIconButton icon={<SyncOutlined />} label={canScan ? '扫描' : '用量随请求自动记录，点击刷新查看'}
-        tone="primary" onClick={() => void usage.handleScan()} disabled={!canScan} loading={scanActive} />
+      {usage.section === 'overview' && usage.source === 'combined' && <HudIconButton icon={<SyncOutlined />} label={canScan ? '扫描' : '用量随请求自动记录，点击刷新查看'}
+        tone="primary" onClick={() => void usage.handleScan()} disabled={!canScan} loading={scanActive} />}
     </MobileToolbar>
   );
 
@@ -146,10 +150,18 @@ export default function MobileUsage(_props: MobilePageProps) {
 
   return (
     <MobilePage
-      toolbar={toolbar}
-      lead="按时间范围与来源查看 Token 消耗、估算成本和明细。"
+      toolbar={usage.section === 'runs' ? undefined : toolbar}
+      lead={usage.section !== 'overview' ? undefined : usage.source === 'gateway'
+        ? '仅统计网关入账，可在请求明细核对。' : '合并网关和本地会话，按可匹配的记录去重。'}
     >
+      <HudChips ariaLabel="用量页面" value={usage.section}
+        items={[{key:'overview',label:'用量概览'}, {key:'requests',label:'请求明细'}, {key:'runs',label:'Agent 运行记录'}]}
+        onChange={(key) => usage.selectSection(key as typeof usage.section)} />
+      {usage.section === 'runs' ? <HudSection title="Agent 运行记录" code="RUN"><AgentRunUsage /></HudSection> : <>
       <div className={styles.filters}>
+        {usage.section === 'overview' && <HudChips ariaLabel="统计来源" value={usage.source}
+          items={[{key:'gateway',label:'仅网关'}, {key:'combined',label:'含本地会话'}]}
+          onChange={key => usage.selectSource(key as typeof usage.source)} />}
         <HudChips
           ariaLabel="时间范围"
           value={rangeMode}
@@ -186,7 +198,8 @@ export default function MobileUsage(_props: MobilePageProps) {
           items={PROVIDER_CHIPS}
         />
         <HudField label="模型">
-          <Select
+          {usage.section === 'requests' ? <Input.Search key={model} aria-label="精确筛选模型"
+            placeholder="输入完整模型名" allowClear defaultValue={model} maxLength={256} onSearch={usage.handleModelChange} /> : <Select
             allowClear
             showSearch
             optionFilterProp="label"
@@ -195,11 +208,13 @@ export default function MobileUsage(_props: MobilePageProps) {
             onChange={usage.handleModelChange}
             options={modelSelectOptions}
             style={{ width: '100%' }}
-          />
+          />}
         </HudField>
       </div>
 
-      <div className={`${styles.body}${loading && hasDashboardSnapshot ? ` ${styles.bodyRefreshing}` : ''}`} aria-busy={loading}>
+      {usage.section === 'requests' ? (
+        <UsageRequestDetails key={provider} query={usage.query} accounts={usage.accountsByRef} revision={usage.refreshRevision} />
+      ) : <div className={`${styles.body}${loading && hasDashboardSnapshot ? ` ${styles.bodyRefreshing}` : ''}`} aria-busy={loading}>
         {dashboardLoadError && !loading && !hasDashboardSnapshot ? (
           <EmptySignal
             title="加载失败"
@@ -208,7 +223,7 @@ export default function MobileUsage(_props: MobilePageProps) {
           />
         ) : null}
 
-        <TelemetryGrid>
+        {hasDashboardSnapshot && <TelemetryGrid>
           <TelemetryTile
             wide
             label="总 Tokens"
@@ -218,7 +233,7 @@ export default function MobileUsage(_props: MobilePageProps) {
             sub={`${stats.totalCalls} 次调用 · ${stats.totalSessions} 个会话`}
           />
           <TelemetryTile label="输入" tone="info" value={formatTokens(stats.inputTokens)} sub="不含缓存读写" />
-          <TelemetryTile label="输出" tone="info" value={formatTokens(stats.outputTokens)} sub={`推理 ${formatTokens(stats.reasoningOutputTokens)}`} />
+          <TelemetryTile label="普通输出" tone="info" value={formatTokens(stats.outputTokens)} sub={`推理 ${formatTokens(stats.reasoningOutputTokens)}`} />
           <TelemetryTile
             label="缓存"
             tone="info"
@@ -232,8 +247,8 @@ export default function MobileUsage(_props: MobilePageProps) {
             track={overallCacheHitRate == null ? null : overallCacheHitRate * 100}
             sub="缓存读取占比"
           />
-          <TelemetryTile wide label="估算成本" tone="ok" value={formatCost(stats.totalCostUsd)} sub="USD · 按当前价格快照" />
-        </TelemetryGrid>
+          <TelemetryTile wide label="估算成本" tone="ok" value={stats.totalCostUsd > 0 ? formatCost(stats.totalCostUsd) : '—'} sub="仅汇总有定价的记录" />
+        </TelemetryGrid>}
 
         <HudSection title="时间趋势" code="TREND">
           <UsageTrendStrip trend={trend} />
@@ -246,7 +261,7 @@ export default function MobileUsage(_props: MobilePageProps) {
             onChange={(key) => setView(key as 'model' | 'session')}
             items={[
               { key: 'model', label: '按模型', count: models.length },
-              { key: 'session', label: '按会话', count: sessions.length }
+              { key: 'session', label: stats.totalSessions > sessions.length ? `最近 ${sessions.length} 个会话` : '按会话', count: stats.totalSessions }
             ]}
           />
           <div ref={rankListRef}>
@@ -278,7 +293,7 @@ export default function MobileUsage(_props: MobilePageProps) {
                   </span>
                   <span className="mhud-row__side">
                     <span className="mhud-tone--info">{formatTokens(row.totalTokens)}</span>
-                    <span className={styles.cost}>{formatCost(row.costUsd)}</span>
+                    <span className={styles.cost}>{row.costUsd > 0 ? formatCost(row.costUsd) : '—'}</span>
                   </span>
                 </SwipeRow>
               ))}
@@ -306,7 +321,7 @@ export default function MobileUsage(_props: MobilePageProps) {
                   </span>
                   <span className="mhud-row__side">
                     <span className="mhud-tone--info">{formatTokens(row.totalTokens)}</span>
-                    <span className={styles.cost}>{formatCost(row.costUsd)}</span>
+                    <span className={styles.cost}>{row.costUsd > 0 ? formatCost(row.costUsd) : '—'}</span>
                   </span>
                 </SwipeRow>
               ))}
@@ -315,20 +330,8 @@ export default function MobileUsage(_props: MobilePageProps) {
           </div>
         </HudSection>
 
-        <HudSection title="Agent Run" code="RUN">
-          <AgentRunUsage />
-        </HudSection>
-
-        <UsageRequestDetails
-          usage={usage.requestUsage}
-          errors={usage.requestErrors}
-          requested={usage.requestDetailsRequested}
-          loading={usage.requestDetailsLoading}
-          error={usage.requestDetailsError}
-          limit={usage.requestDetailLimit}
-          onRequest={() => void usage.loadRequestDetails()}
-        />
-      </div>
+      </div>}
+      </>}
 
       <UsageBreakdownSheet
         target={usage.breakdownTarget}

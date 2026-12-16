@@ -59,7 +59,7 @@ export const UsageEmptyState = memo(function UsageEmptyState({
           variant="loading"
           code="SYNCING"
           title="正在汇总模型用量"
-          description="首次统计或切换时间范围需要读取日志分片，请稍候。"
+          description="正在读取所选时间范围内的用量。"
         />
       </div>
     );
@@ -70,8 +70,9 @@ export const UsageEmptyState = memo(function UsageEmptyState({
     : '所选时间范围内暂无用量记录';
   const description = hasActiveFilters
     ? '可以清空 Provider / 模型筛选，或扩大时间范围查看历史调用。'
+    : !canScan ? '当前范围没有入账记录，请更改时间或筛选条件。'
     : rangeMode === 'hour' || rangeMode === 'today'
-      ? '最近尚未产生请求；可切换到「近 7 天」查看历史，或手动扫描本地用量日志。'
+      ? '最近没有可用的用量记录；可切换到「近 7 天」查看历史，或手动扫描本地用量日志。'
       : '发起请求后会自动记录用量；若已有本地 CLI 会话日志，可点击扫描同步。';
 
   return (

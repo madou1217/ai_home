@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { DatePicker, Segmented, Select } from 'antd';
+import { DatePicker, Input, Segmented, Select } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
 import Button from '@/components/ui/AppButton';
@@ -15,6 +15,7 @@ export interface UsageModelSelectOption {
 }
 
 export interface UsageFilterToolbarProps {
+  exactModel?: boolean;
   rangeMode: UsageRangeMode;
   rangeOptions: Array<{ label: string; value: UsageRangeMode }>;
   range: [Dayjs, Dayjs];
@@ -35,6 +36,7 @@ export interface UsageFilterToolbarProps {
  * 窄屏自动折叠不产生横向页面溢出。
  */
 export const UsageFilterToolbar = memo(function UsageFilterToolbar({
+  exactModel,
   rangeMode,
   rangeOptions,
   range,
@@ -74,7 +76,8 @@ export const UsageFilterToolbar = memo(function UsageFilterToolbar({
 
         <div className="usage-filter-group usage-filter-group--model">
           <span className="usage-filter-label">模型</span>
-          <Select
+          {exactModel ? <Input.Search key={model} className="usage-filter-model-select" aria-label="精确筛选模型"
+            placeholder="输入完整模型名" allowClear defaultValue={model} maxLength={256} onSearch={onModelChange} /> : <Select
             allowClear
             showSearch
             optionFilterProp="label"
@@ -83,9 +86,9 @@ export const UsageFilterToolbar = memo(function UsageFilterToolbar({
             onChange={onModelChange}
             className="usage-filter-model-select"
             options={modelOptions}
-          />
+          />}
           <Button icon={<ReloadOutlined />} onClick={onRefresh} loading={loading}>
-            查询
+            刷新
           </Button>
         </div>
       </div>

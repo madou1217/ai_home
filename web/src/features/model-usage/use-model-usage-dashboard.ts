@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { message } from 'antd';
 import type { Dayjs } from 'dayjs';
 import { providerNames } from '@/components/chat/provider-registry';
-import { accountsAPI, modelUsageAPI } from '@/services/api';
+import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
+import { useUrlTab } from '@/hooks/use-url-tab';
+import api, { accountsAPI, modelUsageAPI } from '@/services/api';
 import type {
   Account,
   ModelUsageBreakdownResponse,
   ModelUsageDashboardQueryJob,
   ModelUsageModelRow,
   ModelUsageQuery,
-  ModelUsageRequestRow,
   ModelUsageScanJob,
   ModelUsageSessionRow,
   ModelUsageStats,
@@ -25,7 +26,6 @@ import {
 import {
   EMPTY_USAGE_STATS,
   EMPTY_USAGE_TREND,
-  USAGE_REQUEST_DETAIL_LIMIT,
   buildUsageQuery,
   buildUsageRangeByMode,
   canScanUsageProvider,
@@ -40,17 +40,20 @@ function getErrorMessage(error: unknown, fallback: string) {
   return requestError?.response?.data?.message || requestError?.message || fallback;
 }
 
-/**
- * 模型用量数据层（与桌面 pages/ModelUsage.tsx 同一套请求与状态机）：
- * - modelUsageAPI.startDashboardQuery + watchDashboardQueries 渐进汇总，切换条件时取消旧任务
- *   （cancelDashboardQuery），刷新 / 切换期间保留上一次成功快照；
- * - modelUsageAPI.scan + watchScan 扫描任务，完成后静默刷新；
- * - modelUsageAPI.breakdown 分量（复用快照终点时刻），modelUsageAPI.requests 按需读取最近明细；
- * - accountsAPI.list 仅用于把 accountRef 显示为账号名。
- *
- * 桌面页面的同名逻辑被 test/web.model-usage-*.test.js 按源码文本锁定，暂未改为调用本 hook。
- */
+const sections = ['overview', 'requests', 'runs'] as const;
+const activeScope = () => resolveActiveTransportTarget().scopeKey;
+
+// Remount both the dashboard jobs and the page cursor when the target changes.
+export function useUsageScope() {
+  return useSyncExternalStore(subscribeTransportTargetChange, activeScope, activeScope);
+}
+
 export function useModelUsageDashboard() {
+  const [section, selectSection] = useUrlTab(sections, 'overview');
+  const overview = section === 'overview';
+  const [source, selectSource] = useUrlTab(['gateway', 'combined'] as const, 'gateway', 'scope');
+  const gatewayOnly = !overview || source === 'gateway';
+  const scope = useRef(activeScope()).current;
   const [rangeMode, setRangeMode] = useState<UsageRangeMode>('today');
   const [range, setRange] = useState<[Dayjs, Dayjs]>(() => buildUsageRangeByMode('today'));
   const [provider, setProvider] = useState<UsageProviderFilter>('');
@@ -59,11 +62,6 @@ export function useModelUsageDashboard() {
   const [stats, setStats] = useState<ModelUsageStats>(EMPTY_USAGE_STATS);
   const [models, setModels] = useState<ModelUsageModelRow[]>([]);
   const [sessions, setSessions] = useState<ModelUsageSessionRow[]>([]);
-  const [requestUsage, setRequestUsage] = useState<ModelUsageRequestRow[]>([]);
-  const [requestErrors, setRequestErrors] = useState<ModelUsageRequestRow[]>([]);
-  const [requestDetailsRequested, setRequestDetailsRequested] = useState(false);
-  const [requestDetailsLoading, setRequestDetailsLoading] = useState(false);
-  const [requestDetailsError, setRequestDetailsError] = useState('');
   const [trend, setTrend] = useState<ModelUsageTrend>(EMPTY_USAGE_TREND);
   const [accountsByRef, setAccountsByRef] = useState<Map<string, Account>>(() => new Map());
   const [loading, setLoading] = useState(false);
@@ -85,30 +83,31 @@ export function useModelUsageDashboard() {
   const quietNextLoadRef = useRef(true);
   const refreshAfterScanRef = useRef<() => void>(() => {});
   const breakdownSequenceRef = useRef(0);
-  const requestDetailsSequenceRef = useRef(0);
 
-  const query = useMemo(() => buildUsageQuery(range, rangeMode, provider, model, 50), [model, provider, range, rangeMode]);
+  const query = useMemo(() => ({
+    ...buildUsageQuery(range, rangeMode, provider, model, 50), gatewayOnly
+  }), [model, provider, range, rangeMode, gatewayOnly]);
 
   const beginUsageTransition = useCallback((quiet = false) => {
     quietNextLoadRef.current = quiet;
-    setLoading(true);
+    setLoading(overview);
     setDashboardLoadError('');
     setDashboardQueryJob(null);
     breakdownSequenceRef.current += 1;
     setBreakdownTarget(null);
     setBreakdown(null);
     setBreakdownLoading(false);
-  }, []);
+  }, [overview]);
 
   const cancelDashboardQuery = useCallback((jobId: string) => {
-    if (!jobId) return;
+    if (!jobId || activeScope() !== scope) return;
     void modelUsageAPI.cancelDashboardQuery(jobId).catch(() => {});
-  }, []);
+  }, [scope]);
 
   const applyDashboardQueryJob = useCallback((job: ModelUsageDashboardQueryJob) => {
     if (!job.id || job.id !== activeDashboardQueryIdRef.current) return;
     setDashboardQueryJob(job);
-    if (job.dashboard) {
+    if (job.dashboard && job.status === 'succeeded') {
       setStats(job.dashboard.stats || EMPTY_USAGE_STATS);
       setModels(job.dashboard.models || []);
       setSessions(job.dashboard.sessions || []);
@@ -122,13 +121,13 @@ export function useModelUsageDashboard() {
       return;
     }
     setLoading(false);
-    if (job.status === 'succeeded') {
+    if (job.status === 'succeeded' && job.dashboard) {
       setDashboardLoadError('');
       return;
     }
-    if (job.status !== 'failed' || completedDashboardQueryIdsRef.current.has(job.id)) return;
+    if (completedDashboardQueryIdsRef.current.has(job.id)) return;
     completedDashboardQueryIdsRef.current.add(job.id);
-    const errorMessage = job.error || '加载模型用量失败';
+    const errorMessage = job.error || (job.status === 'cancelled' ? '本次查询已取消' : '未收到完整统计，请重试');
     setDashboardLoadError(errorMessage);
     if (!activeDashboardQueryQuietRef.current) {
       message.error(errorMessage);
@@ -136,6 +135,7 @@ export function useModelUsageDashboard() {
   }, []);
 
   useEffect(() => {
+    if (section === 'runs') return;
     let active = true;
     accountsAPI.list()
       .then((response) => {
@@ -144,30 +144,34 @@ export function useModelUsageDashboard() {
       })
       .catch(() => {});
     return () => { active = false; };
-  }, []);
+  }, [section === 'runs']);
 
   const handleDashboardQueryJob = useCallback((job: ModelUsageDashboardQueryJob) => {
     if (!job.id) return;
-    dashboardQueryJobsRef.current.set(job.id, job);
+    const pending = dashboardQueryJobsRef.current;
+    if (pending.size >= 32 && !pending.has(job.id)) pending.delete(pending.keys().next().value!);
+    pending.set(job.id, job);
     applyDashboardQueryJob(job);
   }, [applyDashboardQueryJob]);
 
   useEffect(() => {
+    if (!overview) return;
     const watcher = modelUsageAPI.watchDashboardQueries({
       onJob: handleDashboardQueryJob,
       onSnapshot: (jobs) => {
-        jobs.forEach((job) => dashboardQueryJobsRef.current.set(job.id, job));
+        dashboardQueryJobsRef.current = new Map(jobs.slice(-32).map(job => [job.id, job]));
         const activeJob = dashboardQueryJobsRef.current.get(activeDashboardQueryIdRef.current);
         if (activeJob) applyDashboardQueryJob(activeJob);
       }
     });
     return () => {
       watcher.close();
+      loadSequenceRef.current += 1;
       const activeJobId = activeDashboardQueryIdRef.current;
       activeDashboardQueryIdRef.current = '';
       cancelDashboardQuery(activeJobId);
     };
-  }, [applyDashboardQueryJob, cancelDashboardQuery, handleDashboardQueryJob]);
+  }, [applyDashboardQueryJob, cancelDashboardQuery, handleDashboardQueryJob, overview]);
 
   const loadUsage = useCallback(async (
     nextQuery: ModelUsageQuery,
@@ -191,6 +195,11 @@ export function useModelUsageDashboard() {
         return;
       }
       const jobId = response.job?.id || '';
+      if (!jobId) throw new Error('未取得用量查询任务');
+      if (nextQuery.gatewayOnly && !response.job.query?.gatewayOnly) {
+        cancelDashboardQuery(jobId);
+        throw new Error('当前 Server 不支持单独统计网关，请更新 Server 或切换到「含本地会话」。');
+      }
       activeDashboardQueryIdRef.current = jobId;
       const latestJob = dashboardQueryJobsRef.current.get(jobId) || response.job;
       if (latestJob) {
@@ -207,42 +216,52 @@ export function useModelUsageDashboard() {
   }, [applyDashboardQueryJob, cancelDashboardQuery]);
 
   useEffect(() => {
+    setBreakdownTarget(null);
+    setDashboardLoadError('');
+    setDashboardQueryJob(null);
+    if (!overview) {
+      setLoading(false);
+      return;
+    }
+    // Do not label another filter's totals as the current query, even on failure.
+    setHasDashboardSnapshot(false);
+    setStats(EMPTY_USAGE_STATS);
+    setModels([]);
+    setSessions([]);
+    setTrend(EMPTY_USAGE_TREND);
     const quiet = quietNextLoadRef.current;
     quietNextLoadRef.current = true;
     loadUsage(query, { quiet });
-  }, [loadUsage, query, refreshRevision]);
+  }, [loadUsage, query, refreshRevision, overview]);
 
+  // The stream may disconnect between the accepted response and the terminal
+  // event. Read the same job, never start a duplicate aggregation on reconnect.
   useEffect(() => {
-    requestDetailsSequenceRef.current += 1;
-    setRequestDetailsRequested(false);
-    setRequestDetailsLoading(false);
-    setRequestDetailsError('');
-    setRequestUsage([]);
-    setRequestErrors([]);
-  }, [query, refreshRevision]);
-
-  const loadRequestDetails = useCallback(async () => {
-    const requestSequence = requestDetailsSequenceRef.current + 1;
-    requestDetailsSequenceRef.current = requestSequence;
-    setRequestDetailsRequested(true);
-    setRequestDetailsLoading(true);
-    setRequestDetailsError('');
-    setRequestUsage([]);
-    setRequestErrors([]);
-    try {
-      const response = await modelUsageAPI.requests({ ...query, limit: USAGE_REQUEST_DETAIL_LIMIT });
-      if (requestSequence !== requestDetailsSequenceRef.current) return;
-      setRequestUsage(response.usage || []);
-      setRequestErrors(response.errors || []);
-    } catch (error: unknown) {
-      if (requestSequence !== requestDetailsSequenceRef.current) return;
-      setRequestDetailsError(getErrorMessage(error, '加载请求明细失败'));
-    } finally {
-      if (requestSequence === requestDetailsSequenceRef.current) {
-        setRequestDetailsLoading(false);
+    if (!overview || !loading || !dashboardQueryJob?.id) return;
+    const id = dashboardQueryJob.id;
+    const controller = new AbortController();
+    let timer: number;
+    const check = async () => {
+      if (controller.signal.aborted || id !== activeDashboardQueryIdRef.current || activeScope() !== scope) return;
+      try {
+        const { data } = await api.get<{ job: ModelUsageDashboardQueryJob }>(
+          `/webui/management/usage/dashboard/query/${encodeURIComponent(id)}`, { signal: controller.signal }
+        );
+        if (!controller.signal.aborted && data.job?.id === id && !isUsageDashboardQueryActive(data.job)) {
+          applyDashboardQueryJob(data.job);
+          return;
+        }
+      } catch (error) {
+        if (controller.signal.aborted || id !== activeDashboardQueryIdRef.current) return;
+        setLoading(false);
+        setDashboardLoadError(getErrorMessage(error, '查询连接中断，请刷新'));
+        return;
       }
-    }
-  }, [query]);
+      timer = window.setTimeout(check, 2500);
+    };
+    timer = window.setTimeout(check, 1500);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [overview, loading, dashboardQueryJob?.id, applyDashboardQueryJob, scope]);
 
   const handleRangeChange = (value: null | [Dayjs | null, Dayjs | null]) => {
     if (!value || !value[0] || !value[1]) return;
@@ -262,14 +281,18 @@ export function useModelUsageDashboard() {
   };
 
   const handleProviderChange = (value: UsageProviderFilter) => {
+    if (value === provider && !model) return;
     beginUsageTransition();
     setProvider(value);
+    setModelOptions([]);
     setModel('');
   };
 
   const handleModelChange = (value: string | undefined) => {
+    const next = String(value || '').trim();
+    if (next === model) return;
     beginUsageTransition();
-    setModel(String(value || ''));
+    setModel(next);
   };
 
   const requestUsageRefresh = useCallback((quiet: boolean) => {
@@ -299,6 +322,7 @@ export function useModelUsageDashboard() {
   }, []);
 
   useEffect(() => {
+    if (gatewayOnly) return;
     const watcher = modelUsageAPI.watchScan({
       onSnapshot: (jobs) => {
         const sorted = [...jobs].sort((left, right) => {
@@ -315,10 +339,10 @@ export function useModelUsageDashboard() {
     return () => {
       watcher.close();
     };
-  }, [handleScanJobUpdate]);
+  }, [handleScanJobUpdate, gatewayOnly]);
 
   const handleScan = async () => {
-    if (!canScanUsageProvider(provider)) return;
+    if (gatewayOnly || !canScanUsageProvider(provider)) return;
     setScanning(true);
     try {
       const response = await modelUsageAPI.scan(provider);
@@ -396,10 +420,15 @@ export function useModelUsageDashboard() {
       dashboardProgress ? `已汇总 ${dashboardProgress}` : ''
     ].filter(Boolean).join(' · ')
     : dashboardLoadError
-      ? hasDashboardSnapshot ? '切换失败，仍显示上一次成功快照' : '加载失败，请重试'
+      ? hasDashboardSnapshot ? '刷新失败，请重试' : dashboardLoadError
       : '';
 
   return {
+    section,
+    selectSection,
+    source,
+    selectSource,
+    refreshRevision,
     rangeMode,
     range,
     provider,
@@ -418,17 +447,11 @@ export function useModelUsageDashboard() {
     totalCacheTokens: getCacheTokens(stats),
     overallCacheHitRate: calculateCacheHitRate(stats),
     scanning,
-    canScan: canScanUsageProvider(provider),
-    scanActive: scanning || isUsageScanJobActive(scanJob),
+    canScan: !gatewayOnly && canScanUsageProvider(provider),
+    scanActive: !gatewayOnly && (scanning || isUsageScanJobActive(scanJob)),
     breakdownTarget,
     breakdown,
     breakdownLoading,
-    requestUsage,
-    requestErrors,
-    requestDetailsRequested,
-    requestDetailsLoading,
-    requestDetailsError,
-    requestDetailLimit: USAGE_REQUEST_DETAIL_LIMIT,
     handleRangeChange,
     handleRangeModeChange,
     handleProviderChange,
@@ -436,7 +459,6 @@ export function useModelUsageDashboard() {
     handleRefreshUsage,
     handleScan,
     openBreakdown,
-    closeBreakdown,
-    loadRequestDetails
+    closeBreakdown
   };
 }

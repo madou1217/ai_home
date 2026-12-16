@@ -2965,6 +2965,7 @@ export const managementAPI = {
 
 function buildModelUsageParams(query: ModelUsageQuery = {}) {
   const params: Record<string, string | number> = {};
+  if (query.gatewayOnly) params.scope = 'gateway';
   if (query.from) params.from = query.from;
   if (query.to) params.to = query.to;
   if (query.provider) params.provider = query.provider;

@@ -25,30 +25,30 @@ export const UsageKpiRow = memo(function UsageKpiRow({
     <section className="usage-kpi-rail" aria-label="核心用量指标">
       <div className="usage-kpi-item usage-kpi-item--primary">
         <span className="usage-kpi-label">总 Tokens</span>
-        <strong className="usage-kpi-value" title={formatTokens(stats.totalTokens)}>
+        <strong className="usage-kpi-value" title={stats.totalTokens.toLocaleString()}>
           {formatTokens(stats.totalTokens)}
         </strong>
         <small className="usage-kpi-sub">
-          {stats.totalCalls} 次调用 · {stats.totalSessions} 个会话
+          {stats.totalCalls.toLocaleString()} 次调用 · {stats.totalSessions} 个会话
         </small>
       </div>
       <div className="usage-kpi-item">
         <span className="usage-kpi-label">输入</span>
-        <strong className="usage-kpi-value" title={formatTokens(stats.inputTokens)}>
+        <strong className="usage-kpi-value" title={stats.inputTokens.toLocaleString()}>
           {formatTokens(stats.inputTokens)}
         </strong>
         <small className="usage-kpi-sub">不含缓存读写</small>
       </div>
       <div className="usage-kpi-item">
-        <span className="usage-kpi-label">输出</span>
-        <strong className="usage-kpi-value" title={formatTokens(stats.outputTokens)}>
+        <span className="usage-kpi-label">普通输出</span>
+        <strong className="usage-kpi-value" title={stats.outputTokens.toLocaleString()}>
           {formatTokens(stats.outputTokens)}
         </strong>
-        <small className="usage-kpi-sub">推理 {formatTokens(stats.reasoningOutputTokens)}</small>
+        <small className="usage-kpi-sub">另计推理 {formatTokens(stats.reasoningOutputTokens)}</small>
       </div>
       <div className="usage-kpi-item">
         <span className="usage-kpi-label">缓存</span>
-        <strong className="usage-kpi-value" title={formatTokens(totalCacheTokens)}>
+        <strong className="usage-kpi-value" title={totalCacheTokens.toLocaleString()}>
           {formatTokens(totalCacheTokens)}
         </strong>
         <small className="usage-kpi-sub">
@@ -64,10 +64,10 @@ export const UsageKpiRow = memo(function UsageKpiRow({
       </div>
       <div className="usage-kpi-item usage-kpi-item--cost">
         <span className="usage-kpi-label">估算成本</span>
-        <strong className="usage-kpi-value" title={formatCost(stats.totalCostUsd)}>
-          {formatCost(stats.totalCostUsd)}
+        <strong className="usage-kpi-value" title={stats.totalCostUsd > 0 ? String(stats.totalCostUsd) : undefined}>
+          {stats.totalCostUsd > 0 ? formatCost(stats.totalCostUsd) : '—'}
         </strong>
-        <small className="usage-kpi-sub">USD · 按当前价格快照</small>
+        <small className="usage-kpi-sub">仅汇总有定价的记录</small>
       </div>
     </section>
   );

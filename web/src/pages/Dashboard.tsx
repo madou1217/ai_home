@@ -1,5 +1,6 @@
 import { useMemo, type CSSProperties } from 'react';
 import { ReloadOutlined } from '@ant-design/icons';
+import { buildServerScopedSearch, getExplicitServerProfileId } from '@/services/server-selection-scope';
 import { useNavigate } from 'react-router-dom';
 import Button from '@/components/ui/AppButton';
 import PageScaffold from '@/components/ui/PageScaffold';
@@ -130,9 +131,10 @@ export default function Dashboard() {
               onClick: () => navigate('/accounts')
             },
             {
-              title: '请求成功率',
+              title: '网关成功率',
+              onClick: () => navigate({ pathname: '/usage', search: buildServerScopedSearch('?tab=requests&view=all', getExplicitServerProfileId()) }),
               value: totalRequestsCount > 0 ? formatPercent(metrics?.successRate) : '—',
-              subtitle: totalRequestsCount > 0 ? `累计 ${totalRequestsCount.toLocaleString()} 次` : '暂无请求',
+              subtitle: totalRequestsCount > 0 ? `本次启动后 ${totalRequestsCount.toLocaleString()} 次` : '暂无请求',
               status: successRateStatus,
               statusLabel: successRateStatus === 'neutral' ? '暂无数据' : successRateStatus === 'healthy' ? '达标' : '偏低'
             },
@@ -164,8 +166,8 @@ export default function Dashboard() {
       />
 
       {routeRows.length > 0 ? (
-        <section aria-label="热点路由">
-          <div className="dash-block-title">热点路由</div>
+        <section aria-label="模型网关接口">
+          <div className="dash-block-title">模型网关接口</div>
           <div className="dash-route-list hud-panel">
             {routeRows.map((r) => (
               <div className="dash-route-item" key={r.key}>

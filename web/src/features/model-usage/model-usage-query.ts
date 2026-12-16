@@ -22,8 +22,6 @@ export function canScanUsageProvider(provider: UsageProviderFilter) {
   return !provider || getProviderMeta(provider).capabilities.includes('usage_scan');
 }
 
-export const USAGE_REQUEST_DETAIL_LIMIT = 80;
-
 export const USAGE_RANGE_OPTIONS: Array<{ label: string; value: UsageRangeMode }> = [
   { label: '1 小时', value: 'hour' },
   { label: '今天', value: 'today' },
@@ -52,12 +50,8 @@ export const EMPTY_USAGE_TREND: ModelUsageTrend = {
   points: []
 };
 
-export function formatUsageDate(value: Dayjs) {
-  return value.format('YYYY-MM-DD');
-}
-
 export function formatUsageDateTime(value: Dayjs) {
-  return value.format('YYYY-MM-DDTHH:mm:ssZ');
+  return value.format('YYYY-MM-DDTHH:mm:ss.SSSZ');
 }
 
 export function buildUsageRangeByMode(mode: UsageRangeMode): [Dayjs, Dayjs] {
@@ -68,7 +62,7 @@ export function buildUsageRangeByMode(mode: UsageRangeMode): [Dayjs, Dayjs] {
   return [now.startOf('day'), now];
 }
 
-/** 与桌面 ModelUsage.buildQuery 同一口径：1 小时 / 自定义带起始时刻，其余按自然日起点；终点始终为快照时刻。 */
+// 两端都传浏览器的实际偏移量，不能让远程 Server 用自己的时区解释自然日。
 export function buildUsageQuery(
   range: [Dayjs, Dayjs],
   rangeMode: UsageRangeMode,
@@ -77,9 +71,9 @@ export function buildUsageQuery(
   limit = 50,
   scan = false
 ): ModelUsageQuery {
-  const includeStartTime = rangeMode === 'hour' || rangeMode === 'custom';
+  const start = rangeMode === 'hour' || rangeMode === 'custom' ? range[0] : range[0].startOf('day');
   return {
-    from: includeStartTime ? formatUsageDateTime(range[0]) : formatUsageDate(range[0]),
+    from: formatUsageDateTime(start),
     to: formatUsageDateTime(range[1]),
     provider,
     model: model.trim(),

@@ -136,14 +136,14 @@ export default function UsageBreakdownDrawer({
       dataIndex: 'inputTokens',
       width: 96,
       align: 'right',
-      render: (value) => formatTokens(Number(value))
+      render: (_, row) => formatTokens(row.inputTokens)
     },
     {
       title: 'Output',
       dataIndex: 'outputTokens',
       width: 96,
       align: 'right',
-      render: (value) => formatTokens(Number(value))
+      render: (_, row) => formatTokens(row.outputTokens)
     },
     {
       title: 'Cache',
@@ -161,21 +161,21 @@ export default function UsageBreakdownDrawer({
       dataIndex: 'cacheHitRate',
       width: 92,
       align: 'right',
-      render: (value) => formatCacheRate(value as number | null)
+      render: (_, row) => formatCacheRate(row.cacheHitRate)
     },
     {
       title: 'Tokens',
       dataIndex: 'totalTokens',
       width: 100,
       align: 'right',
-      render: (value) => formatTokens(Number(value))
+      render: (_, row) => formatTokens(row.totalTokens)
     },
     {
       title: '成本',
       dataIndex: 'costUsd',
       width: 100,
       align: 'right',
-      render: (value) => formatCost(Number(value))
+      render: (_, row) => row.costUsd > 0 ? formatCost(row.costUsd) : '—'
     }
   ];
 
@@ -184,8 +184,8 @@ export default function UsageBreakdownDrawer({
       title: 'Provider',
       dataIndex: 'provider',
       width: 130,
-      render: (value) => {
-        const provider = value as Provider;
+      render: (_, row) => {
+        const provider = row.provider;
         return (
           <Space size={6}>
             <ProviderIcon provider={provider} size={14} />
@@ -209,14 +209,14 @@ export default function UsageBreakdownDrawer({
       dataIndex: 'inputTokens',
       width: 96,
       align: 'right',
-      render: (value) => formatTokens(Number(value))
+      render: (_, row) => formatTokens(row.inputTokens)
     },
     {
       title: 'Output',
       dataIndex: 'outputTokens',
       width: 96,
       align: 'right',
-      render: (value) => formatTokens(Number(value))
+      render: (_, row) => formatTokens(row.outputTokens)
     },
     {
       title: 'Cache',
@@ -230,21 +230,21 @@ export default function UsageBreakdownDrawer({
       dataIndex: 'cacheHitRate',
       width: 92,
       align: 'right',
-      render: (value) => formatCacheRate(value as number | null)
+      render: (_, row) => formatCacheRate(row.cacheHitRate)
     },
     {
       title: 'Tokens',
       dataIndex: 'totalTokens',
       width: 100,
       align: 'right',
-      render: (value) => formatTokens(Number(value))
+      render: (_, row) => formatTokens(row.totalTokens)
     },
     {
       title: '成本',
       dataIndex: 'costUsd',
       width: 100,
       align: 'right',
-      render: (value) => formatCost(Number(value))
+      render: (_, row) => row.costUsd > 0 ? formatCost(row.costUsd) : '—'
     }
   ];
 

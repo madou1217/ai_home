@@ -16,6 +16,7 @@ import (
 	accountapp "github.com/madou1217/ai_home/application/accounts"
 	"github.com/madou1217/ai_home/application/admission"
 	"github.com/madou1217/ai_home/application/clientkeystats"
+	"github.com/madou1217/ai_home/application/gatewaytraffic"
 	"github.com/madou1217/ai_home/application/inferencegateway"
 	"github.com/madou1217/ai_home/application/upstreamretry"
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
@@ -272,6 +273,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		return
 	}
 	requestedModel := modelID.String()
+	gatewaytraffic.From(request.Context()).Requested(requestedModel, "")
 	aliasMatched := false
 	if handler.aliases != nil {
 		if target, matched := handler.aliases.ResolveRelayModel(request.Context(), modelID.String()); matched && target != "" {
@@ -1108,6 +1110,7 @@ func (handler *Handler) writeResponse(
 		tracker := &trackingResponseWriter{ResponseWriter: response}
 		if handled, err := transformer.TransformResponse(tracker, upstreamResponse, stream); handled {
 			if err != nil {
+				gatewaytraffic.From(request.Context()).Failed("relay_transform_failed")
 				writeTransformerError(response, tracker, err, stream)
 			}
 			return
@@ -1174,12 +1177,19 @@ func (handler *Handler) trackUsage(
 	route runtimecore.ModelRoute,
 	body io.ReadCloser,
 ) io.ReadCloser {
-	if handler.usage == nil || body == nil {
+	exchange := gatewaytraffic.From(ctx)
+	if (handler.usage == nil && exchange == nil) || body == nil {
 		return body
 	}
-	return newUsageTee(body, func(usage inference.Usage) {
-		handler.recordUsage(ctx, provider, route, usage)
+	tee := newUsageTee(body, func(usage inference.Usage) {
+		if handler.usage != nil {
+			handler.recordUsage(ctx, provider, route, usage)
+		}
 	})
+	if exchange != nil {
+		tee.failure = exchange.Failed
+	}
+	return tee
 }
 
 // recordUsage 结算一条透传请求的 token 用量。

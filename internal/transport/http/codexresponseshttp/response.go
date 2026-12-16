@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/madou1217/ai_home/application/gatewaytraffic"
 	"github.com/madou1217/ai_home/application/inferencegateway"
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
@@ -124,6 +125,18 @@ func (handler *Handler) deliver(
 	// Only the chosen response path is observed, never the retry probe.
 	// This is upstream output evidence, not a delivery/execution guarantee.
 	evidence.Flush(request.Context())
+	if !observed.completed {
+		code := "upstream_stream_interrupted"
+		switch {
+		case observed.failure.IsValid():
+			code = observed.failure.ResponseFailure().Code()
+		case observed.incomplete:
+			code = "response_incomplete"
+		case downstreamErr != nil || request.Context().Err() != nil:
+			code = "client_canceled"
+		}
+		gatewaytraffic.From(request.Context()).Failed(code)
+	}
 	if observed.completed {
 		// 客户端可能在读到最终答案后立即断开（Codex TUI 实测如此）。上游已经完整
 		// 结束，用量属于本次尝试，不能因为下游取消就丢掉归属。

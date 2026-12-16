@@ -14,6 +14,7 @@ import (
 	"github.com/madou1217/ai_home/application/accountcredentials"
 	"github.com/madou1217/ai_home/application/accountrouting"
 	"github.com/madou1217/ai_home/application/codexwebsocket"
+	"github.com/madou1217/ai_home/application/gatewaytraffic"
 	"github.com/madou1217/ai_home/application/inferencegateway"
 	"github.com/madou1217/ai_home/application/upstreamretry"
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
@@ -224,6 +225,7 @@ func watchSessionWaitContext(session *managedSession) (context.Context, func()) 
 // 也未收到任何上游业务帧」。一旦 Connect 成功并交由调用方写帧，后续连接内错误帧（含 429 error/
 // response.failed）绝不由此控制器重放，保持既有 observer/failover 语义。
 func (handler *Handler) connectUpstreamForTurn(
+	exchange *gatewaytraffic.Exchange,
 	session *managedSession,
 	model string,
 	pinnedAccountRef string,
@@ -239,6 +241,7 @@ func (handler *Handler) connectUpstreamForTurn(
 	retrySelector, supportsRetry := handler.selector.(HandshakeRetrySelector)
 	if handler.upstream429Retries == nil || !supportsRetry {
 		return handler.connectUpstreamLegacy(
+			exchange,
 			session,
 			selectReq,
 			clientHeader,
@@ -257,7 +260,7 @@ func (handler *Handler) connectUpstreamForTurn(
 		selection, found, err := retrySelector.SelectPinnedOnly(turnCtx, selectReq)
 		if err != nil {
 			if turnCtx.Err() == nil {
-				handler.writeSelectionError(session.Client(), err)
+				handler.writeSelectionError(exchange, session.Client(), err)
 			}
 			return nil, codexwebsocket.Selection{}, runtimecore.ModelRoute{}, false
 		}
@@ -279,6 +282,7 @@ func (handler *Handler) connectUpstreamForTurn(
 				}
 				return nil, codexwebsocket.Selection{}, runtimecore.ModelRoute{}, false
 			}
+			exchange.Routed("codex", route.AccountRef().String(), route.ModelID().String())
 			contacted = true
 			outcome := handler.dialAndRecordHandshake(
 				turnCtx,
@@ -362,12 +366,13 @@ func (handler *Handler) connectUpstreamForTurn(
 				if contacted && lastErr.valid {
 					handler.writeTerminalWSError(session, lastErr)
 				} else {
-					handler.writeSelectionError(session.Client(), poolErr)
+					handler.writeSelectionError(exchange, session.Client(), poolErr)
 				}
 			}
 			return nil, codexwebsocket.Selection{}, runtimecore.ModelRoute{}, false
 		}
 		return handler.runHandshakePoolPhase(
+			exchange,
 			turnCtx,
 			session,
 			retrySelector,
@@ -387,11 +392,12 @@ func (handler *Handler) connectUpstreamForTurn(
 	cursor, err := retrySelector.OpenPool(turnCtx, selectReq)
 	if err != nil {
 		if turnCtx.Err() == nil {
-			handler.writeSelectionError(session.Client(), err)
+			handler.writeSelectionError(exchange, session.Client(), err)
 		}
 		return nil, codexwebsocket.Selection{}, runtimecore.ModelRoute{}, false
 	}
 	return handler.runHandshakePoolPhase(
+		exchange,
 		turnCtx,
 		session,
 		retrySelector,
@@ -407,6 +413,7 @@ func (handler *Handler) connectUpstreamForTurn(
 }
 
 func (handler *Handler) connectUpstreamLegacy(
+	exchange *gatewaytraffic.Exchange,
 	session *managedSession,
 	selectReq codexwebsocket.Request,
 	clientHeader http.Header,
@@ -414,7 +421,7 @@ func (handler *Handler) connectUpstreamLegacy(
 ) (responseswebsocket.Connection, codexwebsocket.Selection, runtimecore.ModelRoute, bool) {
 	selection, err := handler.selector.Select(session.Context(), selectReq)
 	if err != nil {
-		handler.writeSelectionError(session.Client(), err)
+		handler.writeSelectionError(exchange, session.Client(), err)
 		return nil, codexwebsocket.Selection{}, runtimecore.ModelRoute{}, false
 	}
 	route, err := runtimecore.NewModelRoute(
@@ -430,6 +437,7 @@ func (handler *Handler) connectUpstreamLegacy(
 		)
 		return nil, codexwebsocket.Selection{}, runtimecore.ModelRoute{}, false
 	}
+	exchange.Routed("codex", route.AccountRef().String(), route.ModelID().String())
 	dialCtx, cancelDial := context.WithTimeout(session.Context(), upstreamDialTimeout)
 	dialCtx = accountscope.With(dialCtx, selection.AccountRef())
 	upstream, upstreamResponse, dialErr := handler.upstream.Connect(
@@ -455,6 +463,7 @@ func (handler *Handler) connectUpstreamLegacy(
 }
 
 func (handler *Handler) runHandshakePoolPhase(
+	exchange *gatewaytraffic.Exchange,
 	turnCtx context.Context,
 	session *managedSession,
 	retrySelector HandshakeRetrySelector,
@@ -485,6 +494,7 @@ func (handler *Handler) runHandshakePoolPhase(
 		if routeErr != nil {
 			continue
 		}
+		exchange.Routed("codex", route.AccountRef().String(), route.ModelID().String())
 		contacted = true
 		outcome := handler.dialAndRecordHandshake(
 			turnCtx,
@@ -559,10 +569,10 @@ func (handler *Handler) runHandshakePoolPhase(
 		return nil, codexwebsocket.Selection{}, runtimecore.ModelRoute{}, false
 	}
 	if cursorErr != nil {
-		handler.writeSelectionError(session.Client(), cursorErr)
+		handler.writeSelectionError(exchange, session.Client(), cursorErr)
 		return nil, codexwebsocket.Selection{}, runtimecore.ModelRoute{}, false
 	}
-	handler.writeSelectionError(session.Client(), accountrouting.ErrNoRoutableAccount)
+	handler.writeSelectionError(exchange, session.Client(), accountrouting.ErrNoRoutableAccount)
 	return nil, codexwebsocket.Selection{}, runtimecore.ModelRoute{}, false
 }
 

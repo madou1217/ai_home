@@ -20,6 +20,7 @@ import (
 	"github.com/madou1217/ai_home/application/accountcredentials"
 	accountapp "github.com/madou1217/ai_home/application/accounts"
 	"github.com/madou1217/ai_home/application/clientkeystats"
+	"github.com/madou1217/ai_home/application/gatewaytraffic"
 	"github.com/madou1217/ai_home/application/inferencegateway"
 	"github.com/madou1217/ai_home/application/upstreamretry"
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
@@ -238,6 +239,7 @@ func (handler *Handler) ServeHTTP(
 	}
 	// Canonical 回退必须使用客户端原文；透传所需的 Claude Code
 	// 身份只属于 Native OAuth 线协议，不能污染其它 Provider。
+	gatewaytraffic.From(request.Context()).Requested(modelID.String(), "")
 	canonicalBody := body
 	// gateway.attempt 由 Canonical Coordinator 执行；字节透传路径没有该中间件时，
 	// 把请求交给 Canonical 执行同一代插件，而不是让插件静默不执行。
@@ -438,6 +440,7 @@ func (handler *Handler) ServeHTTP(
 		return
 	}
 	if streamObservation.failed {
+		gatewaytraffic.From(request.Context()).Failed(streamObservation.failure.ResponseFailure().Code())
 		handler.recordFailure(
 			request.Context(),
 			route,
@@ -452,6 +455,7 @@ func (handler *Handler) ServeHTTP(
 		return
 	}
 	if copyResult.upstreamErr != nil && !streamObservation.completed {
+		gatewaytraffic.From(request.Context()).Failed("upstream_stream_interrupted")
 		handler.recordIncompleteStreamFailure(
 			request.Context(),
 			route,

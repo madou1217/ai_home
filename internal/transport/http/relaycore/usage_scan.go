@@ -43,6 +43,9 @@ type usageAccumulator struct {
 	cacheWrite uint64
 	reasoning  uint64
 	found      bool
+	anthropic  bool
+	failed     bool
+	terminal   bool
 }
 
 // observe 吸收一个 JSON 负载；返回是否读到了用量字段。
@@ -56,6 +59,20 @@ func (accumulator *usageAccumulator) observe(payload []byte) bool {
 	var event map[string]any
 	if err := decoder.Decode(&event); err != nil {
 		return false
+	}
+	kind, _ := event["type"].(string)
+	if event["error"] != nil || kind == "error" || kind == "response.failed" || kind == "response.incomplete" {
+		accumulator.failed = true
+	}
+	if kind == "message_stop" || kind == "response.completed" {
+		accumulator.terminal = true
+	}
+	if choices, ok := event["choices"].([]any); ok {
+		for _, choice := range choices {
+			if c, ok := choice.(map[string]any); ok && c["finish_reason"] != nil && c["finish_reason"] != "" {
+				accumulator.terminal = true
+			}
+		}
 	}
 	changed := false
 	// OpenAI 形态。
@@ -89,6 +106,9 @@ func (accumulator *usageAccumulator) absorbOpenAIUsage(usage map[string]any) boo
 
 func (accumulator *usageAccumulator) absorbAnthropicUsage(usage map[string]any) bool {
 	changed := false
+	if usage["prompt_tokens"] == nil && (usage["cache_read_input_tokens"] != nil || usage["cache_creation_input_tokens"] != nil) {
+		accumulator.anthropic = true
+	}
 	changed = accumulator.maxInto(&accumulator.input, usage["input_tokens"]) || changed
 	changed = accumulator.maxInto(&accumulator.output, usage["output_tokens"]) || changed
 	changed = accumulator.maxInto(&accumulator.cached, usage["cache_read_input_tokens"]) || changed
@@ -123,7 +143,9 @@ func (accumulator *usageAccumulator) result() (inference.Usage, bool) {
 		return inference.Usage{}, false
 	}
 	input := accumulator.input
-	if cached := accumulator.cached + accumulator.cacheWrite; cached > input {
+	if cached := accumulator.cached + accumulator.cacheWrite; accumulator.anthropic {
+		input += cached
+	} else if cached > input {
 		input = cached
 	}
 	usage, err := inference.NewUsage(inference.UsageInput{
@@ -143,7 +165,7 @@ func (accumulator *usageAccumulator) result() (inference.Usage, bool) {
 type usageScanner struct {
 	mu          sync.Mutex
 	buffer      []byte
-	pending     []byte
+	sse         bool
 	accumulator usageAccumulator
 }
 
@@ -178,11 +200,20 @@ func (scanner *usageScanner) scanLines(flush bool) {
 }
 
 func (scanner *usageScanner) consumeLine(line []byte) {
-	if len(line) == 0 || bytes.Equal(line, []byte("data: [DONE]")) {
+	if bytes.HasPrefix(line, []byte("event:")) && bytes.Equal(bytes.TrimSpace(line[6:]), []byte("error")) {
+		scanner.accumulator.failed = true
+	}
+	if len(line) == 0 {
 		return
 	}
 	if bytes.HasPrefix(line, []byte("data:")) {
-		scanner.accumulator.observe(bytes.TrimSpace(line[len("data:"):]))
+		scanner.sse = true
+		data := bytes.TrimSpace(line[len("data:"):])
+		if bytes.Equal(data, []byte("[DONE]")) {
+			scanner.accumulator.terminal = true
+			return
+		}
+		scanner.accumulator.observe(data)
 		return
 	}
 	// 非 SSE 的整段 JSON（非流式响应）：整段喂给解析器。
@@ -209,6 +240,7 @@ type usageTee struct {
 	scanner *usageScanner
 	once    sync.Once
 	emit    func(inference.Usage)
+	failure func(string)
 }
 
 func newUsageTee(source io.ReadCloser, emit func(inference.Usage)) *usageTee {
@@ -222,6 +254,8 @@ func (tee *usageTee) Read(payload []byte) (int, error) {
 	}
 	if errors.Is(err, io.EOF) {
 		tee.settle()
+	} else if err != nil && tee.failure != nil {
+		tee.failure("upstream_read_failed")
 	}
 	return read, err
 }
@@ -234,7 +268,18 @@ func (tee *usageTee) Close() error {
 // settle 幂等：Read 到 EOF 与上层 Close 都会触发，重复结算会把同一笔用量记两次。
 func (tee *usageTee) settle() {
 	tee.once.Do(func() {
-		if usage, ok := tee.scanner.finish(); ok && tee.emit != nil {
+		usage, ok := tee.scanner.finish()
+		if tee.failure != nil {
+			tee.scanner.mu.Lock()
+			failed, interrupted := tee.scanner.accumulator.failed, tee.scanner.sse && !tee.scanner.accumulator.terminal
+			tee.scanner.mu.Unlock()
+			if failed {
+				tee.failure("upstream_error")
+			} else if interrupted {
+				tee.failure("upstream_stream_interrupted")
+			}
+		}
+		if ok && tee.emit != nil {
 			tee.emit(usage)
 		}
 	})

@@ -15,6 +15,7 @@ type metricsSnapshot = managementmetricsapi.Snapshot
 const maxMetricRoutes = 2048
 
 type metricsRecorder struct {
+	gateway                                                   gatewayMetrics
 	mu                                                        sync.Mutex
 	totalRequests, totalSuccess, totalFailures, totalTimeouts uint64
 	routeCounts                                               map[string]uint64

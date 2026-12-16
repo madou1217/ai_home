@@ -25,6 +25,7 @@ import (
 	"github.com/madou1217/ai_home/application/codexcontext"
 	"github.com/madou1217/ai_home/application/codexwebsocket"
 	"github.com/madou1217/ai_home/application/effortalign"
+	"github.com/madou1217/ai_home/application/gatewaytraffic"
 	"github.com/madou1217/ai_home/application/inferencegateway"
 	"github.com/madou1217/ai_home/application/upstreamretry"
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
@@ -284,6 +285,8 @@ func (handler *Handler) ServeHTTP(
 		_ = client.Close(websocket.StatusPolicyViolation, "invalid response.create")
 		return
 	}
+	opening := firstRequest.startGeneration(session.Context())
+	defer func() { gatewaytraffic.From(opening).Finish(0, "websocket", "upstream_connection_failed") }()
 	pinnedAccountRef := strings.TrimSpace(request.Header.Get("X-Account-Ref"))
 	// 显式 X-Account-Ref 优先；没有时按上一轮响应的账号归属钉选（仅亲和偏好，
 	// 账号不可用时 Selector 会按 Eligibility 回落到候选池）。
@@ -294,6 +297,7 @@ func (handler *Handler) ServeHTTP(
 	}
 	sessionID := strings.TrimSpace(request.Header.Get("Session-Id"))
 	upstream, selection, route, connected := handler.connectUpstreamForTurn(
+		gatewaytraffic.From(opening),
 		session,
 		firstRequest.Model,
 		pinnedAccountRef,
@@ -303,6 +307,7 @@ func (handler *Handler) ServeHTTP(
 	if !connected {
 		return
 	}
+	gatewaytraffic.From(opening).Routed("codex", selection.AccountRef().String(), route.ModelID().String())
 	if upstream == nil || !session.SetUpstream(upstream) {
 		if upstream != nil {
 			_ = upstream.CloseNow()
@@ -314,6 +319,7 @@ func (handler *Handler) ServeHTTP(
 	turn := &turnAdmission{}
 	lease, admitErr := handler.admitTurn(session.Context(), selection, route.ModelID().String())
 	if admitErr != nil {
+		gatewaytraffic.From(opening).Failed(admissionErrorCode(admitErr))
 		handler.writeAdmissionError(client, admitErr)
 		return
 	}
@@ -341,7 +347,7 @@ func (handler *Handler) ServeHTTP(
 		handler.responseAccounts,
 	)
 	observer.toolObserver = handler.toolObserver
-	if err := observer.Begin(sendFrame); err != nil {
+	if err := observer.begin(sendFrame, opening); err != nil {
 		writeWebSocketError(
 			client,
 			http.StatusBadRequest,
@@ -350,6 +356,8 @@ func (handler *Handler) ServeHTTP(
 		)
 		return
 	}
+	opening = nil // the observer owns this generation after Begin
+	defer observer.interrupt()
 	evidence := codexwire.NewToolEvidence(session.Context(), handler.toolObserver)
 	evidence.ObserveRequest(sendFrame)
 	evidence.Flush(session.Context())
@@ -408,6 +416,13 @@ func (handler *Handler) admitTurnForObserver(
 		AccountRef: route.AccountRef().String(),
 		Model:      route.ModelID().String(),
 	})
+}
+
+func admissionErrorCode(err error) string {
+	if _, ok := admission.AsRejection(err); ok {
+		return admission.CodeAccountTemporarilyUnavailable
+	}
+	return "no_available_account"
 }
 
 // writeAdmissionError 把并发准入拒绝写成 WS 错误帧；升级后无法再改 HTTP 状态。
@@ -476,6 +491,7 @@ func (handler *Handler) proxy(
 	sessionID string,
 	turn *turnAdmission,
 ) {
+	defer func() { observer.interrupt() }()
 	for {
 		results := make(chan pumpResult, 2)
 		go handler.pumpClientToUpstream(session, observer, turn, results)
@@ -552,7 +568,14 @@ func (handler *Handler) switchModel(
 	if handler == nil || session == nil || strings.TrimSpace(model) == "" {
 		return nil, false
 	}
+	requested, err := parseClientFrame(frame, model)
+	if err != nil {
+		return nil, false
+	}
+	opening := requested.startGeneration(session.Context())
+	defer func() { gatewaytraffic.From(opening).Finish(0, "websocket", "upstream_connection_failed") }()
 	upstream, selection, route, connected := handler.connectUpstreamForTurn(
+		gatewaytraffic.From(opening),
 		session,
 		model,
 		pinnedAccountRef,
@@ -562,6 +585,7 @@ func (handler *Handler) switchModel(
 	if !connected {
 		return nil, false
 	}
+	gatewaytraffic.From(opening).Routed("codex", selection.AccountRef().String(), route.ModelID().String())
 	if upstream == nil || !session.ReplaceUpstream(upstream) {
 		if upstream != nil {
 			_ = upstream.CloseNow()
@@ -572,6 +596,7 @@ func (handler *Handler) switchModel(
 	handler.observeRoute(clientHeader.Get("X-Session-Id"), selection.AccountRef(), selection.Route().EffectiveModel())
 	lease, admitErr := handler.admitTurn(session.Context(), selection, route.ModelID().String())
 	if admitErr != nil {
+		gatewaytraffic.From(opening).Failed(admissionErrorCode(admitErr))
 		_ = upstream.CloseNow()
 		handler.writeAdmissionError(session.Client(), admitErr)
 		return nil, false
@@ -595,11 +620,12 @@ func (handler *Handler) switchModel(
 		handler.responseAccounts,
 	)
 	observer.toolObserver = handler.toolObserver
-	if err := observer.Begin(sendFrame); err != nil {
+	if err := observer.begin(sendFrame, opening); err != nil {
 		_ = upstream.CloseNow()
 		writeWebSocketError(session.Client(), http.StatusBadRequest, "invalid_response_create", "首帧必须是有效的 response.create")
 		return nil, false
 	}
+	opening = nil
 	evidence := codexwire.NewToolEvidence(session.Context(), handler.toolObserver)
 	evidence.ObserveRequest(sendFrame)
 	evidence.Flush(session.Context())
@@ -609,6 +635,7 @@ func (handler *Handler) switchModel(
 		websocket.MessageText,
 		handler.prepareClientFrame(sendFrame, model, selection.Route().EffectiveModel(), selection.AccountRef().String(), !sameAccount),
 	); err != nil {
+		observer.interrupt()
 		handler.recordTransportFailure(route, selection.CredentialObservation(), err)
 		_ = upstream.CloseNow()
 		writeWebSocketError(session.Client(), http.StatusBadGateway, "upstream_write_failed", "Codex WebSocket 上游写入失败")
@@ -720,6 +747,7 @@ func (handler *Handler) recordTransportFailure(
 
 // writeSelectionError 把路由和账号不可用区分为稳定的 WS 内错误。
 func (handler *Handler) writeSelectionError(
+	exchange *gatewaytraffic.Exchange,
 	client responseswebsocket.Connection,
 	err error,
 ) {
@@ -754,6 +782,7 @@ func (handler *Handler) writeSelectionError(
 	// 选号阶段失败时把稳定码与错误文本写进服务端日志：WS 客户端只会看到
 	// 一帧错误，服务端过去没有对应记录，无法判断是“没有候选”还是候选被挡下。
 	log.Printf("codex responses ws selection failed code=%s err=%q", code, err.Error())
+	exchange.Failed(code)
 	writeWebSocketError(client, status, code, message)
 }
 
@@ -828,6 +857,13 @@ type clientRequestEnvelope struct {
 	Model              string `json:"model"`
 	PreviousResponseID string `json:"previous_response_id"`
 	Generate           *bool  `json:"generate"`
+}
+
+func (r clientRequestEnvelope) startGeneration(ctx context.Context) context.Context {
+	if r.Generate != nil && !*r.Generate {
+		return nil
+	}
+	return gatewaytraffic.StartTurn(ctx, r.Model)
 }
 
 // IsUpgradeRequest 判断 /v1/responses 请求是否明确要求 WebSocket Upgrade。

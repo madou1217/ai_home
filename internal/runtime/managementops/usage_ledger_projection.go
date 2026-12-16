@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/madou1217/ai_home/core/requestid"
 	"github.com/madou1217/ai_home/core/usageledger"
 )
 
@@ -33,6 +34,7 @@ func (s *UsageStore) PrepareGoLedgerProjection(
 	item, err := normalizeUsageRecordInput(UsageRecordInput{
 		EventKey: "go-ledger:v1:pending",
 		Provider: record.Provider(), AccountRef: record.AccountRef().String(),
+		RequestID: requestid.Sanitize(requestid.FromContext(ctx)),
 		SessionID: record.SessionID(), SourceKind: "server_go_gateway", Model: record.Model(),
 		InputTokens:              int64(usage.InputTokens() - usage.CachedInputTokens() - usage.CacheWriteInputTokens()),
 		OutputTokens:             int64(usage.OutputTokens() - usage.ReasoningTokens()),
@@ -53,8 +55,7 @@ func (s *UsageStore) PrepareGoLedgerProjection(
 		}
 		projected := *item
 		projected.EventKey = fmt.Sprintf("go-ledger:v1:%d", ledgerID)
-		// A ledger identifier is not a request/log identifier. Leave RequestID
-		// empty rather than fabricating an HTTP correlation that does not exist.
+		// A ledger key identifies a fact even when a request ID is absent or reused.
 		var matches int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM usage_ledger
 			WHERE usage_id = ? AND source_key = ? AND account_ref = ? AND provider_id = ?

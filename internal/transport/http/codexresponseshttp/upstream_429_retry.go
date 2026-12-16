@@ -166,6 +166,7 @@ func (handler *Handler) runCodex429RetryLoop(
 	transportBudget *int,
 	last **http.Response,
 	lastRef *accountcore.AccountRef,
+	lastFailure *string,
 ) (handled bool) {
 	if handler == nil || handler.Upstream429Retries == nil || tracker == nil || !tracker.HasCandidates() {
 		return false
@@ -331,7 +332,7 @@ func (handler *Handler) runCodex429RetryLoop(
 				if *last != nil {
 					_ = (*last).Body.Close()
 				}
-				*last, *lastRef = upstream, selection.AccountRef
+				*last, *lastRef, *lastFailure = upstream, selection.AccountRef, failure.ResponseFailure().Code()
 				reqState.ClearExplicitRetryAfter()
 				return false
 			}

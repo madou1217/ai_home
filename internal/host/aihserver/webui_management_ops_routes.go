@@ -281,17 +281,7 @@ func newManagementMetricsPort(recorder *metricsRecorder) managementops.MetricsSn
 func (a managementMetricsAdapter) SnapshotMetrics() managementops.MetricsResponse {
 	response := managementops.MetricsResponse{}
 	if a.recorder != nil {
-		snap := a.recorder.Snapshot()
-		response = managementops.MetricsResponse{
-			OK:            true,
-			TotalRequests: snap.TotalRequests,
-			TotalSuccess:  snap.TotalSuccess,
-			TotalFailures: snap.TotalFailures,
-			TotalTimeouts: snap.TotalTimeouts,
-			SuccessRate:   snap.SuccessRate,
-			TimeoutRate:   snap.TimeoutRate,
-			RouteCounts:   snap.RouteCounts,
-		}
+		response = a.recorder.gateway.snapshot()
 	}
 	// 并发准入队列快照：复用既有 /metrics 的 Queue 字段，不新建仪表盘。
 	if controller := admission.Current(); controller != nil {

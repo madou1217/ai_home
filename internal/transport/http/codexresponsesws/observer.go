@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/application/accountcredentials"
+	"github.com/madou1217/ai_home/application/gatewaytraffic"
 	"github.com/madou1217/ai_home/application/inferencegateway"
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
 	"github.com/madou1217/ai_home/core/requestid"
@@ -30,6 +31,7 @@ type turnObserver struct {
 	toolObserver     inferencegateway.GatewayToolObserver
 	mu               sync.Mutex
 	ctx              context.Context
+	turnContext      context.Context
 	model            string
 	route            runtimecore.ModelRoute
 	observation      accountcredentials.CredentialObservation
@@ -76,6 +78,10 @@ func newTurnObserver(
 
 // Begin 校验后续每轮仍使用同一模型，并拒绝同连接并行请求。
 func (observer *turnObserver) Begin(payload []byte) error {
+	return observer.begin(payload, nil)
+}
+
+func (observer *turnObserver) begin(payload []byte, opening context.Context) error {
 	if observer == nil {
 		return ErrInvalidObserverState
 	}
@@ -96,6 +102,13 @@ func (observer *turnObserver) Begin(payload []byte) error {
 	}
 	observer.active = true
 	observer.generate = request.Generate == nil || *request.Generate
+	if observer.generate {
+		if opening == nil {
+			opening = request.startGeneration(observer.ctx)
+		}
+		observer.turnContext = opening
+		gatewaytraffic.From(observer.turnContext).Routed("codex", observer.route.AccountRef().String(), observer.route.ModelID().String())
+	}
 	observer.committed = false
 	observer.retryableFailover = false
 	return nil
@@ -160,13 +173,14 @@ func (observer *turnObserver) ObserveUpstream(payload []byte) (bool, error) {
 		if observer.responseAccounts != nil && event.Response.ID != "" {
 			observer.responseAccounts.Bind(event.Response.ID, observer.route.AccountRef(), observer.route.ModelID().String(), observer.clock())
 		}
-		generate, err := observer.finishTurn()
+		generate, turn, err := observer.finishTurn()
 		if err != nil {
 			return false, err
 		}
 		if !generate {
 			return false, nil
 		}
+		defer gatewaytraffic.From(turn).Finish(0, "websocket", "")
 		success, successErr := inferencegateway.NewAttemptSuccess(observer.clock())
 		if successErr != nil {
 			return false, ErrInvalidObserverState
@@ -175,14 +189,14 @@ func (observer *turnObserver) ObserveUpstream(payload []byte) (bool, error) {
 			success = success.WithUsage(usage)
 		}
 		_, successErr = observer.attempts.RecordSuccess(
-			context.WithoutCancel(observer.ctx),
+			context.WithoutCancel(turn),
 			observer.route,
 			observer.observation,
 			success,
 		)
 		return false, successErr
 	case "response.failed", "error":
-		generate, err := observer.finishTurn()
+		generate, turn, err := observer.finishTurn()
 		if err != nil {
 			// 连接级 error 可以出现在两轮之间，例如 60 分钟连接寿命结束；
 			// 它没有可归属的账号请求，但仍必须结束这条上游连接。
@@ -194,6 +208,7 @@ func (observer *turnObserver) ObserveUpstream(payload []byte) (bool, error) {
 		if !generate {
 			return true, nil
 		}
+		defer gatewaytraffic.From(turn).Finish(0, "websocket", "upstream_error")
 		classification, observed, err := configured.ClassifySSEWithRules(
 			observer.rules,
 			string(observer.route.AccountRef()),
@@ -216,8 +231,9 @@ func (observer *turnObserver) ObserveUpstream(payload []byte) (bool, error) {
 		if err != nil {
 			return true, ErrInvalidObserverState
 		}
+		gatewaytraffic.From(turn).Failed(failure.ResponseFailure().Code())
 		recorded, err := recordCodexFailure(
-			context.Background(),
+			context.WithoutCancel(turn),
 			observer.attempts,
 			observer.modelRefreshes,
 			observer.route,
@@ -251,7 +267,8 @@ func (observer *turnObserver) ObserveUpstream(payload []byte) (bool, error) {
 		)
 		return true, nil
 	case "response.incomplete":
-		_, err := observer.finishTurn()
+		_, turn, err := observer.finishTurn()
+		gatewaytraffic.From(turn).Finish(0, "websocket", "response_incomplete")
 		return true, err
 	default:
 		return false, nil
@@ -263,10 +280,11 @@ func (observer *turnObserver) RecordMalformedUpstream() error {
 	if observer == nil {
 		return ErrInvalidObserverState
 	}
-	generate, err := observer.finishTurn()
+	generate, turn, err := observer.finishTurn()
 	if err != nil || !generate {
 		return err
 	}
+	defer gatewaytraffic.From(turn).Finish(0, "websocket", "invalid_upstream_response")
 	failure, err := attemptfailure.NewClassified(
 		runtimecore.FailureMalformedResponse,
 	)
@@ -274,7 +292,7 @@ func (observer *turnObserver) RecordMalformedUpstream() error {
 		return ErrInvalidObserverState
 	}
 	_, err = recordCodexFailure(
-		context.Background(),
+		context.WithoutCancel(turn),
 		observer.attempts,
 		observer.modelRefreshes,
 		observer.route,
@@ -357,17 +375,31 @@ func (observer *turnObserver) CredentialObservation() accountcredentials.Credent
 }
 
 // finishTurn 原子清除当前轮，并返回它是否是真实生成请求。
-func (observer *turnObserver) finishTurn() (bool, error) {
+func (observer *turnObserver) finishTurn() (bool, context.Context, error) {
 	observer.mu.Lock()
 	defer observer.mu.Unlock()
 	if !observer.active {
-		return false, ErrInvalidObserverState
+		return false, nil, ErrInvalidObserverState
 	}
 	generate := observer.generate
 	observer.active = false
 	observer.generate = false
 	observer.ended = true
-	return generate, nil
+	turn := observer.turnContext
+	observer.turnContext = nil
+	return generate, turn, nil
+}
+
+func (observer *turnObserver) rejectAdmission(err error) {
+	_, turn, _ := observer.finishTurn()
+	gatewaytraffic.From(turn).Finish(0, "websocket", admissionErrorCode(err))
+}
+
+// On disconnect only an in-flight generation is a failed request. Never
+// count an idle connection, a warm-up or an HTTP upgrade as a generation.
+func (observer *turnObserver) interrupt() {
+	_, turn, _ := observer.finishTurn()
+	gatewaytraffic.From(turn).Finish(0, "websocket", "websocket_interrupted")
 }
 
 // TakeTurnEnded 读取并清除「刚刚结束了一轮」标记；每轮只会为 true 一次。

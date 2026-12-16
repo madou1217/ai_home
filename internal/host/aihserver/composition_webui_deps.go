@@ -118,6 +118,10 @@ type webuiDependenciesInputs struct {
 // 从 newHandlers 拆出：这里只做字段归位与少量派生（登录作业、插槽包装、
 // 启动时间），不产生新语义。主流水线因此只保留一行构造调用。
 func newWebUIDependencies(inputs webuiDependenciesInputs) webuiRouteDependencies {
+	chatGateway := inputs.pluginBundle.Handlers.wrap("openai_chat", inputs.familyRelayHandler)
+	if inputs.metrics != nil && chatGateway != nil {
+		chatGateway = inputs.metrics.gateway.middleware(chatGateway)
+	}
 	return webuiRouteDependencies{
 		NativeTurns:        inputs.host.NativeTurnRecorder,
 		Authorizer:         inputs.authorizer,
@@ -187,7 +191,7 @@ func newWebUIDependencies(inputs webuiDependenciesInputs) webuiRouteDependencies
 		AccountImporter:        inputs.accountImporter,
 		ClientKey:              inputs.clientKey,
 		TranslationGateway:     inputs.host.TranslationGateway,
-		ChatGateway:            inputs.pluginBundle.Handlers.wrap("openai_chat", inputs.familyRelayHandler),
+		ChatGateway:            chatGateway,
 		ChatModels:             inputs.chatModels,
 		DesktopSettingsChanged: inputs.desktopChanged.changed,
 

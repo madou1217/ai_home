@@ -429,6 +429,7 @@ func (handler *Handler) pumpClientToUpstream(
 		lease, admitErr := handler.admitTurnForObserver(session.Context(), observer)
 		if admitErr != nil {
 			// 准入拒绝是瞬态容量事实，不是账号失败：不写冷却，只让客户端稍后重试。
+			observer.rejectAdmission(admitErr)
 			handler.writeAdmissionError(client, admitErr)
 			results <- pumpResult{
 				source:      pumpSourceClient,

@@ -12,6 +12,7 @@ import (
 	runtimeapp "github.com/madou1217/ai_home/application/accountruntime"
 	"github.com/madou1217/ai_home/application/accountusagefeed"
 	"github.com/madou1217/ai_home/application/clientkeystats"
+	"github.com/madou1217/ai_home/application/gatewaytraffic"
 	"github.com/madou1217/ai_home/application/inferencegateway"
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
@@ -93,6 +94,7 @@ func (runtime outcomeRecordingRuntime) RecordSuccess(
 	err := runtime.serverAccountRuntime.RecordSuccess(ctx, route, success)
 	runtime.outcomes.Record(route.AccountRef(), accountoutcomes.OutcomeSuccess)
 	statsProvider := runtime.statsProvider(ctx, route.AccountRef())
+	gatewaytraffic.From(ctx).Routed(statsProvider, route.AccountRef().String(), route.ModelID().String())
 	clientkeystats.RecordAttempt(ctx, statsProvider, route.AccountRef().String(), route.ModelID().String(), clientkeystats.OutcomeSuccess)
 	if usage, ok := success.Usage(); ok {
 		clientkeystats.RecordUsage(ctx, statsProvider, route.AccountRef().String(), route.ModelID().String(), usage)
@@ -171,7 +173,9 @@ func (runtime outcomeRecordingRuntime) RecordFailure(
 	err := runtime.serverAccountRuntime.RecordFailure(ctx, route, failure)
 	runtime.outcomes.Record(route.AccountRef(), string(failure.RuntimeKind()))
 	runtime.quotaRefresh.observe(route.AccountRef(), failure.RuntimeKind())
-	clientkeystats.RecordAttempt(ctx, runtime.statsProvider(ctx, route.AccountRef()), route.AccountRef().String(), route.ModelID().String(), clientkeystats.OutcomeFailure)
+	provider := runtime.statsProvider(ctx, route.AccountRef())
+	gatewaytraffic.From(ctx).Routed(provider, route.AccountRef().String(), route.ModelID().String())
+	clientkeystats.RecordAttempt(ctx, provider, route.AccountRef().String(), route.ModelID().String(), clientkeystats.OutcomeFailure)
 	return err
 }
 
@@ -194,7 +198,9 @@ func (runtime outcomeRecordingRuntime) RecordFailureWithReceipt(
 	}
 	runtime.outcomes.Record(route.AccountRef(), string(failure.RuntimeKind()))
 	runtime.quotaRefresh.observe(route.AccountRef(), failure.RuntimeKind())
-	clientkeystats.RecordAttempt(ctx, runtime.statsProvider(ctx, route.AccountRef()), route.AccountRef().String(), route.ModelID().String(), clientkeystats.OutcomeFailure)
+	provider := runtime.statsProvider(ctx, route.AccountRef())
+	gatewaytraffic.From(ctx).Routed(provider, route.AccountRef().String(), route.ModelID().String())
+	clientkeystats.RecordAttempt(ctx, provider, route.AccountRef().String(), route.ModelID().String(), clientkeystats.OutcomeFailure)
 	if err != nil {
 		return runtimecore.CooldownReceipt{}, err
 	}

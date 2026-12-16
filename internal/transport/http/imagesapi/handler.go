@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/application/admission"
+	"github.com/madou1217/ai_home/application/gatewaytraffic"
 	"github.com/madou1217/ai_home/application/inferencegateway"
 	"github.com/madou1217/ai_home/application/upstreamretry"
 	coreclientkeys "github.com/madou1217/ai_home/core/clientkeys"
@@ -262,6 +263,7 @@ func (handler *Handler) ServeHTTP(
 		return
 	}
 
+	gatewaytraffic.From(request.Context()).Requested(parsed.Model, "")
 	provider, providerErr := handler.providers.ResolveProvider(
 		request.Context(),
 		images.ProviderFromRequest(parsed),

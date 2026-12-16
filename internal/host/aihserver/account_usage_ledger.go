@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/madou1217/ai_home/application/gatewaytraffic"
 	"github.com/madou1217/ai_home/application/inferencegateway"
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
@@ -38,11 +39,15 @@ func buildUsageLedgerRecord(
 	if !account.IsValid() || account.Ref() != route.AccountRef() {
 		return usageledger.Record{}, errors.New("usage ledger account identity mismatch")
 	}
+	session := inferencegateway.RequestSessionKey(ctx)
+	if session == "" {
+		session = gatewaytraffic.From(ctx).Session()
+	}
 	return usageledger.NewRecord(usageledger.RecordInput{
 		AccountRef: route.AccountRef(),
 		Provider:   account.ProviderID(),
 		Model:      route.ModelID().String(),
-		SessionID:  inferencegateway.RequestSessionKey(ctx),
+		SessionID:  session,
 		OccurredAt: success.HappenedAt(),
 		Usage:      usage,
 		Bucket:     success.QuotaBucket(),

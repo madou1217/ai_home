@@ -12,6 +12,7 @@ import (
 	"github.com/madou1217/ai_home/application/accountrouting"
 	"github.com/madou1217/ai_home/application/admission"
 	"github.com/madou1217/ai_home/application/clientkeystats"
+	"github.com/madou1217/ai_home/application/gatewaytraffic"
 	"github.com/madou1217/ai_home/application/upstreamretry"
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
@@ -272,6 +273,18 @@ func (coordinator *Coordinator) Execute(
 	if err := coordinator.validateExecute(ctx, request, emit); err != nil {
 		return err
 	}
+	if exchange := gatewaytraffic.From(ctx); exchange != nil {
+		reasoning, _ := request.Reasoning()
+		exchange.Requested(request.Model(), string(reasoning.Effort()))
+		// Only events emitted to the client are terminal; hidden retries do not count.
+		downstream := emit
+		emit = func(event inference.StreamEvent) error {
+			if failed, ok := event.(inference.ResponseFailedEvent); ok {
+				exchange.Failed(failed.Failure().Code())
+			}
+			return downstream(event)
+		}
+	}
 	if hint := request.AccountHint(); hint != "" && coordinator.accountHints != nil {
 		accountRef, provider, resolveErr := coordinator.accountHints.ResolveAccountHint(ctx, hint, request.ProviderHint())
 		if resolveErr != nil {
@@ -299,6 +312,11 @@ func (coordinator *Coordinator) Execute(
 		return ErrInvalidRoutePlan
 	}
 	if err := coordinator.executePlan(ctx, request, plan, emit); err != nil {
+		code := "inference_failed"
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			code = "deadline_exceeded"
+		}
+		gatewaytraffic.From(ctx).Failed(code)
 		// 客户端主动断开（Canceled）不是网关失败：不写失败事件，避免刷屏；
 		// 服务端截止时间（DeadlineExceeded）仍然保留，属于可追查异常。
 		if !errors.Is(err, context.Canceled) {

@@ -22,6 +22,7 @@ import (
 	"github.com/madou1217/ai_home/application/clientkeystats"
 	"github.com/madou1217/ai_home/application/codexcontext"
 	"github.com/madou1217/ai_home/application/effortalign"
+	"github.com/madou1217/ai_home/application/gatewaytraffic"
 	"github.com/madou1217/ai_home/application/inferencegateway"
 	"github.com/madou1217/ai_home/application/upstreamretry"
 	"github.com/madou1217/ai_home/contracts/codex-relay"
@@ -259,6 +260,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	}
 	// 原样透传前先剥掉上游解析不了的引用（item id 前缀、store:false 的断点、
 	// 换号后无法解密的 reasoning）。见 sanitizeNativePayload 的说明。
+	gatewaytraffic.From(ctx).Requested(metadata.Model, "")
 	timing.markModel(metadata.Model, metadata.Stream)
 	payload = codexwire.SanitizeRequestPayload(payload)
 	payload = effortalign.AlignResponsesPayload(payload, inference.ProviderCodex, metadata.Model, handler.Ladders)
@@ -317,6 +319,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	defer cancel()
 	var last *http.Response
 	var lastRef accountcore.AccountRef
+	var lastFailure string
 	contacted := false
 	var selectionErr error
 	transportBudget := nativeTransportRetryBudget
@@ -415,7 +418,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 					trail.attempt(selection.AccountRef, "precommit_failure", failure, "", attemptStarted)
 					_ = upstream.Body.Close()
 					upstream.Body = io.NopCloser(bytes.NewReader(probed.buffered))
-					last, lastRef = upstream, selection.AccountRef
+					last, lastRef, lastFailure = upstream, selection.AccountRef, failure.ResponseFailure().Code()
 					reqState.ClearExplicitRetryAfter()
 					continue
 				}
@@ -539,6 +542,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 				&transportBudget,
 				&last,
 				&lastRef,
+				&lastFailure,
 			) {
 				return
 			}
@@ -548,6 +552,15 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		return
 	}
 	if last != nil {
+		exchange := gatewaytraffic.From(ctx)
+		exchange.Routed("codex", lastRef.String(), metadata.Model)
+		if last.StatusCode >= 200 && last.StatusCode < 300 {
+			// The retained 2xx body is a failed precommit probe, never a successful response.
+			if lastFailure == "" {
+				lastFailure = "upstream_error"
+			}
+			exchange.Failed(lastFailure)
+		}
 		copyHeaders(response.Header(), last.Header)
 		setAccountHeaders(response, lastRef)
 		applyCodex429ResponseHeaders(response.Header(), reqState, last.StatusCode == http.StatusTooManyRequests, handler.Clock())

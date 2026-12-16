@@ -2,7 +2,6 @@ package sqliteaccount
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -65,83 +64,15 @@ func (store *Store) applyModelSettings(ctx context.Context, document *modelsetti
 	if err := prepareModelSettingsKV(ctx, transaction); err != nil {
 		return modelsettingssync.Result{}, err
 	}
-	ownership, migrated, err := readModelSettingsOwnership(ctx, transaction)
+	check, err := store.checkModelSettings(ctx, transaction, document, mutate)
 	if err != nil {
 		return modelsettingssync.Result{}, err
 	}
-	snapshot, err := readModelSettingsSnapshot(ctx, transaction, !migrated)
-	if err != nil {
-		return modelsettingssync.Result{}, err
+	if store.settingsUnchanged(check) {
+		return modelsettingssync.Result{IgnoredStaleCount: check.plan.IgnoredStaleCount}, nil
 	}
-	if migrated {
-		snapshot.Managed = ownership.Keys
-	}
-	raw, found, err := readModelSettingsKV(ctx, transaction, modelcatalogsettings.DatabaseKey)
-	if err != nil {
-		return modelsettingssync.Result{}, err
-	}
-	if found {
-		var object map[string]json.RawMessage
-		if err := json.Unmarshal([]byte(raw), &object); err != nil || object == nil {
-			return modelsettingssync.Result{}, errors.New("model_settings_document_invalid")
-		}
-	}
-	if mutate != nil {
-		next, err := mutate(raw, found)
-		if err != nil {
-			return modelsettingssync.Result{}, err
-		}
-		if next.Value == "" || next.UpdatedAtMS <= 0 {
-			return modelsettingssync.Result{}, modelsettingssync.ErrInvalidSettings
-		}
-		document = &next
-	}
-	value := raw
-	if document != nil {
-		value = document.Value
-	} else if found {
-		encoded, err := json.Marshal(modelcatalogsettings.Normalize(raw))
-		if err != nil {
-			return modelsettingssync.Result{}, err
-		}
-		value = string(encoded)
-	}
-	var settings modelsettingssync.Settings
-	if found || document != nil {
-		settings, err = modelsettingssync.ReadSettings(value)
-		if err != nil {
-			return modelsettingssync.Result{}, err
-		}
-	}
-	plan, err := modelsettingssync.Build(settings, snapshot)
-	if err != nil {
-		return modelsettingssync.Result{}, err
-	}
-	routes, err := store.readModelSettingsRoutes(ctx, transaction)
-	if err != nil {
-		// A previous included snapshot is not safe after canonical facts become
-		// unreadable. Reset the digest so exact recovery must republish the routes.
-		store.routes.quarantineRoutingSnapshot()
-		store.modelSettingsDigest = [32]byte{}
-		return modelsettingssync.Result{}, err
-	}
-	routeFacts := make([]modelSettingsRouteFact, 0, len(routes))
-	for _, entry := range routes {
-		routeFacts = append(routeFacts, modelSettingsRouteFact{Ref: entry.account.Ref().String(), Provider: entry.account.ProviderID(), Alias: entry.account.CLIAccountID().Int64(), Enabled: entry.enabled, Excluded: entry.excluded, CredentialExcluded: entry.credentialExcluded, AuthKind: entry.authKind, Models: entry.models})
-	}
-	input, err := json.Marshal(struct {
-		Value     string
-		Snapshot  modelsettingssync.Snapshot
-		Ownership modelSettingsOwnership
-		Routes    []modelSettingsRouteFact
-	}{raw, snapshot, ownership, routeFacts})
-	if err != nil {
-		return modelsettingssync.Result{}, err
-	}
-	digest := sha256.Sum256(input)
-	if document == nil && migrated && len(plan.Writes) == 0 && store.modelSettingsDigest == digest {
-		return modelsettingssync.Result{IgnoredStaleCount: plan.IgnoredStaleCount}, nil
-	}
+	document, plan, routes := check.document, check.plan, check.routes
+	ownership, migrated := check.ownership, check.migrated
 	nowMS := time.Now().UnixMilli()
 	if document != nil {
 		nowMS = document.UpdatedAtMS
@@ -179,7 +110,7 @@ func (store *Store) applyModelSettings(ctx context.Context, document *modelsetti
 	// Keep the stable index object and observer: other processes' committed model
 	// writes must also publish here even when this process has no policy diff.
 	store.publishModelSettingsRoutes(routes)
-	store.modelSettingsDigest = digest
+	store.modelSettingsDigest = check.digest
 	if changed {
 		store.modelSettingsDigest = [32]byte{}
 	}
@@ -199,22 +130,27 @@ func sameModelSettingsKeys(left, right []string) bool {
 }
 
 func prepareModelSettingsKV(ctx context.Context, transaction *modelTransaction) error {
-	var kind string
-	err := transaction.QueryRowContext(ctx, "SELECT type FROM sqlite_master WHERE name = 'app_kv'").Scan(&kind)
-	if errors.Is(err, sql.ErrNoRows) {
-		_, err = transaction.ExecContext(ctx, "CREATE TABLE app_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)")
+	exists, err := modelSettingsKVExists(ctx, transaction)
+	if err != nil || exists {
 		return err
 	}
-	if err != nil {
-		return err
-	}
-	if kind != "table" {
-		return errors.New("model_settings_kv_invalid")
-	}
-	return nil
+	_, err = transaction.ExecContext(ctx, "CREATE TABLE app_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)")
+	return err
 }
 
-func readModelSettingsKV(ctx context.Context, transaction *modelTransaction, key string) (string, bool, error) {
+func modelSettingsKVExists(ctx context.Context, reader queryRowExecutor) (bool, error) {
+	var kind string
+	err := reader.QueryRowContext(ctx, "SELECT type FROM sqlite_master WHERE name = 'app_kv'").Scan(&kind)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err == nil && kind != "table" {
+		return false, errors.New("model_settings_kv_invalid")
+	}
+	return err == nil, err
+}
+
+func readModelSettingsKV(ctx context.Context, transaction queryRowExecutor, key string) (string, bool, error) {
 	var value string
 	err := transaction.QueryRowContext(ctx, "SELECT value FROM app_kv WHERE key = ?", key).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -232,7 +168,7 @@ func writeModelSettingsKV(ctx context.Context, transaction *modelTransaction, ke
 	return err
 }
 
-func readModelSettingsOwnership(ctx context.Context, transaction *modelTransaction) (modelSettingsOwnership, bool, error) {
+func readModelSettingsOwnership(ctx context.Context, transaction queryRowExecutor) (modelSettingsOwnership, bool, error) {
 	raw, found, err := readModelSettingsKV(ctx, transaction, modelSettingsManagedKey)
 	if err != nil || !found {
 		return modelSettingsOwnership{}, found, err
@@ -249,7 +185,7 @@ func readModelSettingsOwnership(ctx context.Context, transaction *modelTransacti
 	return ownership, true, nil
 }
 
-func readModelSettingsSnapshot(ctx context.Context, transaction *modelTransaction, inheritLegacy bool) (modelsettingssync.Snapshot, error) {
+func readModelSettingsSnapshot(ctx context.Context, transaction credentialRoutingReader, inheritLegacy bool) (modelsettingssync.Snapshot, error) {
 	snapshot := modelsettingssync.Snapshot{Accounts: map[string]string{}, Links: map[string]string{}, Current: map[string]accountapp.ModelManualPolicy{}}
 	raw, found, err := readModelSettingsKV(ctx, transaction, accountrefmap.SyncStateKey)
 	if err != nil {
@@ -358,7 +294,7 @@ type modelSettingsRouteFact struct {
 	Models             []runtimecore.ModelID
 }
 
-func (store *Store) readModelSettingsRoutes(ctx context.Context, transaction *modelTransaction) ([]indexedRoutingAccount, error) {
+func (store *Store) readModelSettingsRoutes(ctx context.Context, transaction queryExecutor) ([]indexedRoutingAccount, error) {
 	guards, err := store.readCredentialRoutingGuards(ctx, transaction)
 	if err != nil {
 		return nil, err
@@ -560,7 +496,7 @@ func (store *Store) startModelSettingsWatch(root string) error {
 					events = watcher.Events
 					failures = watcher.Errors
 				}
-				result, err := store.applyModelSettings(ctx, nil, nil)
+				result, err := store.reconcileWatchedSettings(ctx)
 				if err != nil {
 					if ctx.Err() != nil {
 						return

@@ -19,6 +19,10 @@ import (
 const (
 	// TargetServerHeader 指定当前 WebUI 请求要透明代理到的远端 AIH Server Profile ID。
 	TargetServerHeader = "X-Aih-Server-Id"
+	// A client can pin sensitive operations to the profile endpoint it displayed.
+	// A profile ID alone is mutable. Never forward the pin to the next server.
+	expectedEndpointHeader = "X-Aih-Expected-Endpoint"
+	endpointBoundHeader    = "X-Aih-Endpoint-Bound"
 	// targetServerQueryParam 兼容 URL 查询参数形式的远端目标标识。
 	targetServerQueryParam = "x-aih-server-id"
 	// ProxyHopHeader 标记跨 AIH Server 代理跳数，阻断配置环路。
@@ -26,10 +30,10 @@ const (
 	// ManagementKeyRotationPath 是远端密钥轮换接口路径；轮换成功后需原子回写本地 profile 凭据。
 	ManagementKeyRotationPath = "/v0/webui/server-config/management-key/rotate"
 
-	defaultMaxGetAttempts  = 3
-	defaultRetryBaseDelay  = 250 * time.Millisecond
-	maxProxyHops           = 2
-	maxRotationBodyBytes   = 64 * 1024
+	defaultMaxGetAttempts = 3
+	defaultRetryBaseDelay = 250 * time.Millisecond
+	maxProxyHops          = 2
+	maxRotationBodyBytes  = 64 * 1024
 )
 
 // RemoteProxyOptions 配置跨控制面节点的透明流式代理。
@@ -146,6 +150,11 @@ func (proxy *RemoteProxy) Wrap(next http.Handler) http.Handler {
 			})
 			return
 		}
+		pins := request.Header.Values(expectedEndpointHeader)
+		if len(pins) > 0 && (serverID == "" || len(pins) != 1 || pins[0] == "") {
+			writeTargetChanged(response)
+			return
+		}
 		if serverID == "" {
 			next.ServeHTTP(response, request)
 			return
@@ -195,9 +204,19 @@ func (proxy *RemoteProxy) Wrap(next http.Handler) http.Handler {
 			return
 		}
 		selfOrigin := inferSelfCompareOrigin(request)
+		if len(pins) == 1 {
+			// Compare the very same snapshot used by Rewrite, including the base
+			// path. Do not follow a changed binding even for a self target.
+			if !matchesExpectedEndpoint(pins[0], targetURL) || (targetOrigin == selfOrigin && targetURL.Path != "") {
+				writeTargetChanged(response)
+				return
+			}
+			response.Header().Set(endpointBoundHeader, "1")
+		}
 		if targetOrigin == selfOrigin {
 			localRequest := request.Clone(request.Context())
 			localRequest.Header.Del(TargetServerHeader)
+			localRequest.Header.Del(expectedEndpointHeader)
 			query := localRequest.URL.Query()
 			for key := range query {
 				if strings.EqualFold(key, targetServerQueryParam) {
@@ -242,6 +261,7 @@ func (proxy *RemoteProxy) rewriteProxyRequest(pr *httputil.ProxyRequest) {
 
 	// 剥离目标标识头与查询参数，避免远端再次代理或误判。
 	pr.Out.Header.Del(TargetServerHeader)
+	pr.Out.Header.Del(expectedEndpointHeader)
 	pr.Out.Header.Set(ProxyHopHeader, strconv.Itoa(resolved.nextHops))
 	if pr.Out.URL.RawQuery != "" {
 		query := pr.Out.URL.Query()
@@ -272,6 +292,7 @@ func (proxy *RemoteProxy) modifyProxyResponse(resp *http.Response) error {
 	if resp == nil || resp.Request == nil {
 		return nil
 	}
+	resp.Header.Del(endpointBoundHeader)
 	contentType := strings.ToLower(resp.Header.Get("Content-Type"))
 	if strings.Contains(contentType, "text/event-stream") {
 		resp.Header.Set("Cache-Control", "no-cache, no-transform")
@@ -445,6 +466,19 @@ func parseProxyHops(raw string) int {
 
 func isWebSocketUpgrade(request *http.Request) bool {
 	return request != nil && strings.EqualFold(strings.TrimSpace(request.Header.Get("Upgrade")), "websocket")
+}
+
+func writeTargetChanged(w http.ResponseWriter) {
+	writeProxyJSON(w, http.StatusConflict, map[string]any{
+		"ok": false, "error": "server_proxy_endpoint_changed", "message": "设备地址已变更，请刷新并重新确认操作设备",
+	})
+}
+
+func matchesExpectedEndpoint(pin string, target *url.URL) bool {
+	parsed, err := url.Parse(pin)
+	return err == nil && parsed.User == nil && target.User == nil && parsed.RawQuery == "" && parsed.Fragment == "" &&
+		strings.EqualFold(parsed.Hostname(), target.Hostname()) && normalizeCompareOrigin(parsed) == normalizeCompareOrigin(target) &&
+		strings.TrimRight(parsed.EscapedPath(), "/") == strings.TrimRight(target.EscapedPath(), "/")
 }
 
 func normalizeCompareOrigin(parsed *url.URL) string {

@@ -17,7 +17,7 @@ var eventLabels = map[string]string{"completed": "回合完成", "failed": "回�
 
 // Event deliberately excludes the native payload, prompt, output and paths.
 // Session and turn identifiers are only used locally for duplicate suppression.
-type Event struct{ Kind, Provider, Session, Turn, ID string }
+type Event struct{ Kind, Provider, Session, Turn, ID, Interaction string }
 
 type Message struct {
 	Revision  int64  `json:"revision"`
@@ -161,6 +161,9 @@ func (s *Service) Observe(e Event) {
 		e.Provider = "aih"
 	}
 	key := strings.Join([]string{"hook", e.Provider, e.Session, e.Kind, identity}, "\x00")
+	if e.Kind == "waiting" && e.Interaction != "" {
+		key = strings.Join([]string{"interaction", e.Session, e.Interaction}, "\x00")
+	}
 	t := Template{Subject: "AIH · {{event}}", Body: "{{provider}} · {{event}}\n{{time}}"}
 	for _, item := range c.Templates {
 		if item.ID == h.TemplateID {

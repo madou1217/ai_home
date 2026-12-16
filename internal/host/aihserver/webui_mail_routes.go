@@ -1,6 +1,7 @@
 package aihserver
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
@@ -68,7 +69,19 @@ func mailExtensions(p *mailplugin.Service) (*chatruntime.ExtensionPipeline, erro
 		turn, _ := raw["turnId"].(string)
 		src, _ := raw["source"].(map[string]any)
 		provider, _ := src["provider"].(string)
-		p.Observe(mailplugin.Event{Kind: kind, Provider: provider, Session: ctx.SessionID, Turn: turn, ID: id})
+		event := mailplugin.Event{Kind: kind, Provider: provider, Session: ctx.SessionID, Turn: turn, ID: id}
+		if kind == "waiting" {
+			// Both the repository and the provider bridge publish this request.
+			// The event, turn and source can differ even for the same revision.
+			payload, _ := raw["payload"].(map[string]any)
+			interaction, _ := payload["interaction"].(map[string]any)
+			key, _ := interaction["interactionId"].(string)
+			rev, _ := interaction["revision"].(float64) // JSON envelope
+			if key != "" && rev > 0 {
+				event.Interaction = key + ":" + strconv.FormatFloat(rev, 'f', -1, 64)
+			}
+		}
+		p.Observe(event)
 	}}
 	return chatruntime.NewExtensionPipeline(chatruntime.ExtensionPipelineOptions{Extensions: []*chatruntime.Extension{ext}})
 }

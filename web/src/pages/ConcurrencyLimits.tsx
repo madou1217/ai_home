@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Form, Input, InputNumber, Modal, Select, Space, Table } from 'antd';
 import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { Account, AccountConcurrencyLimit, ClientKeyRow, EffectiveConcurrency, GatewayConcurrencyConfig } from '@/types';
@@ -110,6 +111,10 @@ const ConcurrencyLimitsPanel: React.FC = () => {
   const [editorForm] = Form.useForm<LimitFormValues>();
   const [previewForm] = Form.useForm<{ provider: string; account: string; model: string; key: string }>();
 
+  const { isCurrent, confirm, target } = useDeviceOperationScope();
+  const generation = useRef(0);
+  const [ready, setReady] = useState(false);
+  const [complete, setComplete] = useState(false);
   const [loading, setLoading] = useState(false);
   const [savingGlobal, setSavingGlobal] = useState(false);
   const [globalFeedback, setGlobalFeedback] = useState<InlineFeedback | null>(null);
@@ -134,14 +139,20 @@ const ConcurrencyLimitsPanel: React.FC = () => {
   const editorProvider = Form.useWatch('provider', editorForm);
   const previewProvider = Form.useWatch('provider', previewForm);
 
-  const load = useCallback(async (quiet = true) => {
+  const load = useCallback(async (quiet = true, overridesOnly = false) => {
+    if (!isCurrent()) return;
+    const id = ++generation.current;
+    const current = () => id === generation.current && isCurrent();
+    setComplete(false);
+    if (!overridesOnly) setReady(false);
     setLoading(true);
     try {
       const [server, accountList, keyList] = await Promise.all([
-        configAPI.getServer(),
-        accountsAPI.list().then((result) => result.accounts || []).catch(() => [] as Account[]),
-        clientKeysAPI.list().catch(() => [] as ClientKeyRow[])
+        configAPI.getServer({ boundTarget: target }),
+        accountsAPI.list().then((result) => result.accounts || []),
+        clientKeysAPI.list()
       ]);
+      if (!current()) return;
       const config: GatewayConcurrencyConfig = {
         ...DEFAULT_CONCURRENCY,
         ...(server.concurrency || {}),
@@ -150,42 +161,51 @@ const ConcurrencyLimitsPanel: React.FC = () => {
           ...(server.concurrency?.providerDefaults || {})
         }
       };
-      setGlobalConfig(config);
-      globalForm.setFieldsValue(config);
+      if (!overridesOnly) {
+        setGlobalConfig(config);
+        globalForm.setFieldsValue(config);
+        setReady(true);
+        setGlobalFeedback(null);
+      }
       setAccounts(accountList);
       setKeys(keyList);
 
-      const groups = await Promise.all(
-        chunk(accountList, 6).map(async (group) => {
-          const loaded = await Promise.all(
-            group.map(async (account) => {
-              try {
-                const limits = await concurrencyAPI.listAccountLimits(account.provider, account.accountRef);
-                return limits.map((limit) => ({ ...limit, provider: account.provider }));
-              } catch {
-                return [] as AccountLimitRow[];
-              }
-            })
-          );
-          return loaded;
-        })
-      );
-      setRows(groups.flat(2));
+      const next: AccountLimitRow[] = [];
+      let failed = 0;
+      for (const group of chunk(accountList, 6)) {
+        if (!current()) return;
+        const results = await Promise.allSettled(group.map(async account => {
+          const limits = await concurrencyAPI.listAccountLimits(account.provider, account.accountRef);
+          return limits.map(limit => ({ ...limit, provider: account.provider }));
+        }));
+        results.forEach(result => {
+          if (result.status === 'fulfilled') next.push(...result.value);
+          else failed++;
+        });
+      }
+      if (!current()) return;
+      setRows(next);
+      setComplete(failed === 0);
+      if (failed) setOverridesFeedback({ tone: 'error', text: `${failed} 个账号读取失败，下方只显示已确认的覆盖。` });
+      else setOverridesFeedback(previous => previous?.tone === 'error' ? null : previous);
       if (!quiet) {
         setGlobalFeedback({ tone: 'success', text: '已重新读取服务端并发配置' });
       }
     } catch (error: unknown) {
+      if (!current()) return;
+      setRows([]);
       setGlobalFeedback({
         tone: 'error',
         text: (error as { message?: string })?.message || '读取限流配置失败'
       });
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
-  }, [globalForm]);
+  }, [globalForm, isCurrent, target]);
 
   useEffect(() => {
     void load(true);
+    return () => { generation.current++; };
   }, [load]);
 
   const providerOptions = useMemo(() => {
@@ -229,18 +249,19 @@ const ConcurrencyLimitsPanel: React.FC = () => {
     accountOptions.filter((option) => !provider || option.provider === provider);
 
   const saveGlobal = async () => {
-    if (!globalDirty) return;
+    if (!globalDirty || !ready || loading || savingGlobal) return;
     let values: GlobalFormValues;
     try {
       values = await globalForm.validateFields();
     } catch {
       return;
     }
+    if (!isCurrent()) return;
     setSavingGlobal(true);
     setGlobalFeedback(null);
     try {
       const payload = normalizeGlobalConfig(values, providerKeys);
-      await configAPI.updateServer({ concurrency: payload });
+      await configAPI.updateServer({ concurrency: payload }, { boundTarget: target });
       const nextPersisted: GatewayConcurrencyConfig = {
         ...DEFAULT_CONCURRENCY,
         ...payload,
@@ -330,6 +351,11 @@ const ConcurrencyLimitsPanel: React.FC = () => {
     } catch {
       return;
     }
+    if (!isCurrent() || !complete || savingLimit) return;
+    if (!accounts.some(item => item.provider === values.provider && item.accountRef === values.accountRef)) {
+      setEditorFeedback({ tone: 'error', text: '请选择当前供应商下的账号。' });
+      return;
+    }
     setSavingLimit(true);
     setEditorFeedback(null);
     try {
@@ -344,7 +370,7 @@ const ConcurrencyLimitsPanel: React.FC = () => {
         tone: 'success',
         text: `已保存 ${values.accountRef}${values.modelId ? ` / ${values.modelId}` : ''} 的并发覆盖并立即生效`
       });
-      await load(true);
+      await load(true, true);
     } catch (error: unknown) {
       setEditorFeedback({
         tone: 'error',
@@ -356,20 +382,21 @@ const ConcurrencyLimitsPanel: React.FC = () => {
   };
 
   const deleteLimit = (row: AccountLimitRow) => {
-    Modal.confirm({
+    confirm({
       title: `删除 ${row.accountRef}${row.modelId ? ` / ${row.modelId}` : ''} 的并发覆盖？`,
       content: '删除后该账号回落到 Provider 默认或全局账号默认。',
       okText: '删除',
       okButtonProps: { danger: true },
       cancelText: '取消',
       onOk: async () => {
+        if (!isCurrent()) return;
         try {
           await concurrencyAPI.deleteAccountLimit(row.provider, row.accountRef, row.modelId || '');
           setOverridesFeedback({
             tone: 'success',
             text: `已删除 ${row.accountRef}${row.modelId ? ` / ${row.modelId}` : ''} 的并发覆盖`
           });
-          await load(true);
+          await load(true, true);
         } catch (error: unknown) {
           setOverridesFeedback({
             tone: 'error',
@@ -442,6 +469,7 @@ const ConcurrencyLimitsPanel: React.FC = () => {
     <div className="settings-form gateway-settings-stack">
       <Form
         form={globalForm}
+        disabled={!ready || loading || savingGlobal}
         layout="vertical"
         onValuesChange={() => {
           if (globalFeedback) setGlobalFeedback(null);
@@ -452,13 +480,14 @@ const ConcurrencyLimitsPanel: React.FC = () => {
           description="配置网关并发上限、排队等待与 Provider 默认值；0 表示不限或回落到上级默认。"
           status={<SettingStatusTag status={globalStatus} compact />}
           extra={(
-            <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load(false)}>
+            <Button icon={<ReloadOutlined />} loading={loading} disabled={savingGlobal || (ready && globalDirty)} onClick={() => void load(false)}>
               刷新
             </Button>
           )}
           footer={(
             <SaveActionBar
               dirty={globalDirty}
+              disabled={!ready || loading}
               saving={savingGlobal}
               status={globalStatus}
               saveLabel="保存全局配置"
@@ -538,13 +567,13 @@ const ConcurrencyLimitsPanel: React.FC = () => {
         status={(
           <SettingStatusTag
             status={overridesFeedback?.tone === 'error' ? 'error' : rows.length > 0 ? 'applied' : 'unset'}
-            label={rows.length > 0 ? `已生效 · ${rows.length} 条覆盖` : '未配置覆盖'}
+            label={!complete ? (loading ? '读取中' : '数据不完整') : rows.length > 0 ? `已生效 · ${rows.length} 条覆盖` : '未配置覆盖'}
             compact
             live="off"
           />
         )}
         extra={(
-          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+          <Button type="primary" icon={<PlusOutlined />} disabled={!complete || !accounts.length} onClick={openCreate}>
             新增覆盖
           </Button>
         )}
@@ -574,7 +603,7 @@ const ConcurrencyLimitsPanel: React.FC = () => {
           scroll={{ x: 760 }}
         />
 
-        {rows.length === 0 && !loading ? (
+        {rows.length === 0 && !loading && complete ? (
           <p className="gateway-empty-note">暂无账号覆盖，当前全部账号按 Provider 默认或账号默认并发执行。</p>
         ) : null}
       </SettingSection>
@@ -593,7 +622,7 @@ const ConcurrencyLimitsPanel: React.FC = () => {
       >
         <Form form={previewForm} layout="vertical" className="gateway-preview-form">
           <Form.Item name="provider" label="Provider">
-            <Select allowClear style={{ width: 180 }} options={providerOptions} placeholder="全部" />
+            <Select allowClear onChange={() => previewForm.setFieldValue('account', undefined)} style={{ width: 180 }} options={providerOptions} placeholder="全部" />
           </Form.Item>
           <Form.Item name="account" label="账号">
             <Select allowClear showSearch optionFilterProp="label" style={{ width: 220 }} options={accountOptionsFor(previewProvider || '')} placeholder="任意账号" />
@@ -653,7 +682,7 @@ const ConcurrencyLimitsPanel: React.FC = () => {
           }}
         >
           <Form.Item name="provider" label="Provider" rules={[{ required: true, message: '请选择 Provider' }]}>
-            <Select disabled={Boolean(editingRow)} options={providerOptions} />
+            <Select disabled={Boolean(editingRow)} onChange={() => editorForm.setFieldValue('accountRef', undefined)} options={providerOptions} />
           </Form.Item>
           <Form.Item name="accountRef" label="账号" rules={[{ required: true, message: '请选择账号' }]}>
             <Select

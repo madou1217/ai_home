@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { InputNumber, Select, Space, Switch, Table, Tabs, Tag, message } from 'antd';
 import type { ProColumns } from '@ant-design/pro-components';
 import {
@@ -193,6 +194,7 @@ const PolicyTableSection: React.FC<PolicyTableSectionProps> = ({
         if (row.action !== 'model_cooldown') return <span className="aih-muted">—</span>;
         return (
           <InputNumber
+            disabled={saving || loading || !!loadError}
             aria-label={`${row.kind} 阈值`}
             min={1}
             max={10}
@@ -211,6 +213,7 @@ const PolicyTableSection: React.FC<PolicyTableSectionProps> = ({
         if (row.action !== 'model_cooldown') return <span className="aih-muted">—</span>;
         return (
           <InputNumber
+            disabled={saving || loading || !!loadError}
             aria-label={`${row.kind} 统计窗口`}
             min={0}
             step={1000}
@@ -229,6 +232,7 @@ const PolicyTableSection: React.FC<PolicyTableSectionProps> = ({
         if (row.action !== 'model_cooldown') return <span className="aih-muted">—</span>;
         return (
           <InputNumber
+            disabled={saving || loading || !!loadError}
             aria-label={`${row.kind} 默认冷却`}
             min={1000}
             step={1000}
@@ -258,7 +262,7 @@ const PolicyTableSection: React.FC<PolicyTableSectionProps> = ({
           : <SettingStatusTag status="unset" label="内置契约" compact />
       )
     }
-  ], [draft, onUpdateDraft, overrides.policies]);
+  ], [draft, onUpdateDraft, overrides.policies, saving, loading, loadError]);
 
   const sectionStatus = saving
     ? <SettingStatusTag status="saving" compact />
@@ -276,6 +280,7 @@ const PolicyTableSection: React.FC<PolicyTableSectionProps> = ({
       footer={(
         <SaveActionBar
           dirty={dirtyCount > 0}
+          disabled={loading || !!loadError}
           saving={saving}
           onSave={onSave}
           onReset={onReset}
@@ -532,6 +537,8 @@ const HitsTableSection: React.FC<HitsTableSectionProps> = ({
 };
 
 const FailureSemantics: React.FC = () => {
+  const { isCurrent, target } = useDeviceOperationScope();
+  const hitsGeneration = useRef(0);
   const [provider, setProvider] = useState('');
   const [tab, setTab] = useState('policies');
   const [policies, setPolicies] = useState<FailureSemanticPolicy[]>([]);
@@ -549,33 +556,40 @@ const FailureSemantics: React.FC = () => {
   const [hitsError, setHitsError] = useState('');
 
   const load = useCallback(async () => {
+    if (!isCurrent()) return;
     setLoading(true);
     setLoadError('');
     try {
-      const data = await failureSemanticsAPI.get(provider || undefined);
+      // Policies and signal overrides belong to the whole gateway. Filter the full snapshot locally.
+      const data = await failureSemanticsAPI.get();
+      if (!isCurrent()) return;
       setPolicies(data.policies || []);
       setSignals(data.signals || []);
       setOverrides(data.overrides || {});
-      setDraft({});
     } catch (error) {
       const text = error instanceof Error ? `读取失败语义失败：${error.message}` : '读取失败语义失败';
       setLoadError(text);
     } finally {
       setLoading(false);
     }
-  }, [provider]);
+  }, [isCurrent]);
 
   const loadHits = useCallback(async () => {
+    const id = ++hitsGeneration.current;
+    setHits([]);
+    setDropped(0);
     setHitsLoading(true);
     setHitsError('');
     try {
       const data = await failureSemanticsAPI.hits({ limit: 100, provider: provider || undefined });
+      if (id !== hitsGeneration.current) return;
       setHits(data.entries);
       setDropped(data.dropped);
     } catch {
+      if (id !== hitsGeneration.current) return;
       setHitsError('读取最近命中失败，请确认网关服务已启动。');
     } finally {
-      setHitsLoading(false);
+      if (id === hitsGeneration.current) setHitsLoading(false);
     }
   }, [provider]);
 
@@ -585,6 +599,7 @@ const FailureSemantics: React.FC = () => {
 
   useEffect(() => {
     if (tab === 'hits') void loadHits();
+    return () => { hitsGeneration.current++; };
   }, [tab, loadHits]);
 
   const providerOptions = useMemo(() => {
@@ -630,6 +645,7 @@ const FailureSemantics: React.FC = () => {
   }, [policies]);
 
   const savePolicies = async () => {
+    if (!isCurrent() || saving || loading || loadError) return;
     const nextPolicies: Record<string, OverridePolicy> = { ...(overrides.policies || {}) };
     Object.entries(draft).forEach(([kind, row]) => {
       const before = policies.find((policy) => policy.kind === kind);
@@ -649,7 +665,8 @@ const FailureSemantics: React.FC = () => {
       const next: OverrideShape = { ...overrides, policies: nextPolicies };
       await configAPI.updateServer({
         upstreamFailurePolicy: toServerFailurePolicy(next)
-      });
+      }, { boundTarget: target });
+      setDraft({});
       message.success('失败语义参数已保存并热生效');
       setPolicyFeedback({ tone: 'success', text: '已保存并热生效。' });
       await load();
@@ -662,6 +679,7 @@ const FailureSemantics: React.FC = () => {
   };
 
   const toggleSignal = useCallback(async (signal: FailureSemanticSignal, enabled: boolean) => {
+    if (!isCurrent() || saving || loading || loadError) return;
     const next: OverrideShape = {
       ...overrides,
       policies: { ...(overrides.policies || {}) },
@@ -680,7 +698,7 @@ const FailureSemantics: React.FC = () => {
     setSaving(true);
     setSignalFeedback(null);
     try {
-      await configAPI.updateServer({ upstreamFailurePolicy: toServerFailurePolicy(next) });
+      await configAPI.updateServer({ upstreamFailurePolicy: toServerFailurePolicy(next) }, { boundTarget: target });
       setSignalFeedback({ tone: 'success', text: `已${enabled ? '启用' : '停用'}信号 ${signal.id} 并热生效。` });
       await load();
     } catch (error) {
@@ -691,15 +709,15 @@ const FailureSemantics: React.FC = () => {
     } finally {
       setSaving(false);
     }
-  }, [load, overrides]);
+  }, [load, overrides, isCurrent, target, saving, loading, loadError]);
 
   return (
     <div className="failure-semantics-panel" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <SettingSection
         title="失败语义范围"
-        description="按 Provider 过滤失败语义、匹配信号与近期命中记录。"
+        description="筛选仅影响显示。策略与信号修改作用于当前 Server 的整个网关。"
         extra={(
-          <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
+          <Button icon={<ReloadOutlined />} loading={loading} disabled={saving || (dirtyCount > 0 && !loadError)} onClick={() => void load()}>
             刷新配置
           </Button>
         )}
@@ -744,7 +762,7 @@ const FailureSemantics: React.FC = () => {
                   setDraft({});
                   setPolicyFeedback(null);
                 }}
-                onReload={() => void load()}
+                onReload={() => { if (!saving) void load(); }}
               />
             )
           },

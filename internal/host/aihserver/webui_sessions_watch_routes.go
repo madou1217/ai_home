@@ -91,6 +91,7 @@ func buildWebUISessionsWatchRoutes(dependencies webuiRouteDependencies) ([]webui
 		OutcomeRecorder: sideEffects,
 		OwnerRecorder:   sideEffects,
 		NativeTurns:     dependencies.NativeTurns,
+		OnAccepted:      observeMailHook(dependencies.Mail),
 		// Hook 成功不证明凭据或阻塞代次，暂不接自动恢复。
 	})
 	if err != nil {

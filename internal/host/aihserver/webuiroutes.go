@@ -36,6 +36,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/codexhistoryscope"
 	"github.com/madou1217/ai_home/internal/runtime/collaboration"
 	"github.com/madou1217/ai_home/internal/runtime/imageexecution"
+	"github.com/madou1217/ai_home/internal/runtime/mailplugin"
 	"github.com/madou1217/ai_home/internal/runtime/pluginhost"
 	"github.com/madou1217/ai_home/internal/runtime/pricingcatalog"
 	"github.com/madou1217/ai_home/internal/runtime/providercliupgrade"
@@ -211,6 +212,7 @@ type webuiRouteDependencies struct {
 	SubAggregator *subaggregator.Service
 	// SessionEventBus 由组合根注入，让 Codex 通知队列桥接与 sessions/watch SSE 共用同一事件总线。
 	SessionEventBus *sessionevents.Bus
+	Mail            *mailplugin.Service
 	// CodexHooks 为运行中的 Codex Hook 与通知桥接守护句柄（用于诊断状态查询）。
 	CodexHooks *codexHooksRuntime
 	// PluginHostService 与 PricingService 由插件宿主、WebUI 插件管理与后台定价刷新共享。

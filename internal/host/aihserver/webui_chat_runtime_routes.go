@@ -45,6 +45,7 @@ type WebUIChatRuntimeBuildOptions struct {
 	ArtifactReader          chatruntime.ArtifactReader
 	ApprovalCallbackURL     string
 	OnSessionState          func(ctx context.Context, session *chatruntime.Session)
+	Extensions              *chatruntime.ExtensionPipeline
 }
 
 // BuildWebUIChatRuntimeService 构造并初始化供 WebUI 管理入口复用的 Canonical Chat Runtime Service。
@@ -112,6 +113,7 @@ func BuildWebUIChatRuntimeService(
 		ArtifactReader:         opts.ArtifactReader,
 		ApprovalCallbackURL:    strings.TrimSpace(opts.ApprovalCallbackURL),
 		OnSessionState:         opts.OnSessionState,
+		Extensions:             opts.Extensions,
 		GetAdoptedNativeRun:    legacyNative.GetOrAdopt,
 		CloseAdoptedNativeRuns: legacyNative.Close,
 	})
@@ -172,6 +174,10 @@ func AttachWebUIChatRuntime(
 			At:     now.UnixMilli(),
 		})
 	}
+	extensions, err := mailExtensions(dependencies.Mail)
+	if err != nil {
+		return nil, err
+	}
 	svc, err := BuildWebUIChatRuntimeService(ctx, WebUIChatRuntimeBuildOptions{
 		SettingsReader:       dependencies.SettingsReader,
 		WorkspaceSSH:         dependencies.WorkspaceSSH,
@@ -197,6 +203,7 @@ func AttachWebUIChatRuntime(
 		},
 		ApprovalCallbackURL: approvalCallbackURL,
 		OnSessionState:      onSessionState,
+		Extensions:          extensions,
 	})
 	if err != nil {
 		return nil, err

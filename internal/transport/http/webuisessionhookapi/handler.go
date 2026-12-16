@@ -54,6 +54,7 @@ type NativeTurnRecorder interface {
 }
 
 type Dependencies struct {
+	OnAccepted       func(string, NormalizeResult)
 	NativeTurns      NativeTurnRecorder
 	Authorizer       Authorizer
 	Bus              *sessionevents.Bus
@@ -69,6 +70,7 @@ type Dependencies struct {
 
 // Handler 处理 POST /v1/management/webui/session-events/provider-hook。
 type Handler struct {
+	onAccepted       func(string, NormalizeResult)
 	nativeTurns      NativeTurnRecorder
 	authorizer       Authorizer
 	bus              *sessionevents.Bus
@@ -92,6 +94,7 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		nowFn = time.Now
 	}
 	return &Handler{
+		onAccepted:       dependencies.OnAccepted,
 		nativeTurns:      dependencies.NativeTurns,
 		authorizer:       dependencies.Authorizer,
 		bus:              dependencies.Bus,
@@ -270,6 +273,9 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		}
 	}
 	handler.applyAccountSideEffects(request, normalized, accountRef, gateway)
+	if stateRes.Accepted && !gateway && handler.onAccepted != nil {
+		handler.onAccepted(eventID, normalized)
+	}
 
 	published := handler.bus.Publish(sessionevents.Session{
 		Provider:       normalized.Session.Provider,

@@ -58,6 +58,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/desktoptranslation"
 	runtimeegress "github.com/madou1217/ai_home/internal/runtime/egress"
 	"github.com/madou1217/ai_home/internal/runtime/failureprovenance"
+	"github.com/madou1217/ai_home/internal/runtime/mailplugin"
 	"github.com/madou1217/ai_home/internal/runtime/managementops"
 	"github.com/madou1217/ai_home/internal/runtime/outboundproxy"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
@@ -690,6 +691,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	var clipboardRuntimeService *clipboardRuntime
 	var chatPrewarmCloser io.Closer
 	var settingsReaderCloser io.Closer
+	var mail *mailplugin.Service
 	var watchWSCloser io.Closer
 	defer func() {
 		if resultErr != nil && watchWSCloser != nil {
@@ -736,6 +738,9 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		}
 		if resultErr != nil && chatRuntimeService != nil {
 			_ = chatRuntimeService.Close()
+		}
+		if resultErr != nil && mail != nil {
+			_ = mail.Close()
 		}
 		if resultErr != nil && settingsReaderCloser != nil {
 			_ = settingsReaderCloser.Close()
@@ -1602,6 +1607,8 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 			settingsReaderCloser = reader
 		}
 	}
+	mail = mailplugin.New(startupContext, aiHomeDir)
+	webuiDeps.Mail = mail
 	startupRuntime, err := newWebUIStartupRuntime(webuiStartupRuntimeInputs{
 		ctx:            ctx,
 		webuiDeps:      &webuiDeps,
@@ -1656,6 +1663,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	remoteDesktopRuntimeService, remoteDesktopRoutes := newRemoteDesktopRuntime(webuiDeps)
 	webuiRoutes = append(webuiRoutes, remoteDesktopRoutes...)
 	webuiRoutes = append(webuiRoutes, newCertManagerRoutes(webuiDeps)...)
+	webuiRoutes = append(webuiRoutes, newMailRoutes(webuiDeps)...)
 	launcherRuntimeService, launcherRoutes, launcherErr := newLauncherRuntime(ctx, webuiDeps)
 	if launcherErr != nil {
 		return serverHandlers{}, nil, fmt.Errorf("装配应用启动器服务失败: %w", launcherErr)
@@ -2035,6 +2043,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		if chatRuntimeService != nil {
 			closers = append(closers, chatRuntimeService)
 		}
+		closers = append(closers, mail)
 		// Catalog prewarm and turns can still read account links during shutdown.
 		if settingsReaderCloser != nil {
 			closers = append(closers, settingsReaderCloser)

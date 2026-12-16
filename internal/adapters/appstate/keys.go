@@ -11,6 +11,8 @@ const (
 	KeyServerConfig = "config:server"
 	// KeyUsageConfig 是用量阈值与统计配置的键，与 Node 同键。
 	KeyUsageConfig = "config:usage"
+	// KeyMailPlugin is private to the built-in SMTP plugin, not server config.
+	KeyMailPlugin = "plugin:aih.mail"
 
 	// KeyCodexProviderDefault / KeyCodexAccountDefault 是 codex 兼容默认态在
 	// app_kv 里的旧键（profile 与 legacy account 两槽），与 Node 同键。

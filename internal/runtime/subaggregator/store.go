@@ -110,38 +110,47 @@ func (s *Store) readProxyPoolUnlocked() (ProxyPoolStoreData, error) {
 		}
 		return out, err
 	}
-	var generic map[string]any
-	if err := json.Unmarshal(raw, &generic); err != nil {
+	// Decode each node once. Extra is for unrecognized top-level fields only,
+	// not a second copy of the catalog, subscriptions or their credentials.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
 		return out, err
 	}
 	for _, retired := range retiredDataKeys {
-		delete(generic, retired)
+		delete(fields, retired)
 	}
-	cleaned, _ := json.Marshal(generic)
-	if err := json.Unmarshal(cleaned, &out); err != nil {
-		return out, err
+	for key, dst := range map[string]any{"nodes": &out.Nodes, "version": &out.Version, "updatedAt": &out.UpdatedAt} {
+		if value, ok := fields[key]; ok {
+			if err := json.Unmarshal(value, dst); err != nil {
+				return out, err
+			}
+			delete(fields, key)
+		}
+	}
+	if rawSubs, ok := fields["subscriptions"]; ok {
+		var subs []json.RawMessage
+		if err := json.Unmarshal(rawSubs, &subs); err != nil {
+			return out, err
+		}
+		for _, value := range subs {
+			sub := Subscription{Enabled: true}
+			if err := json.Unmarshal(value, &sub); err != nil {
+				return out, err
+			}
+			out.Subscriptions = append(out.Subscriptions, sub)
+		}
+		delete(fields, "subscriptions")
 	}
 	if out.Version == 0 {
 		out.Version = 1
 	}
-	if out.Subscriptions == nil {
-		out.Subscriptions = []Subscription{}
-	}
-	if rawSubs, ok := generic["subscriptions"].([]any); ok {
-		for i := range out.Subscriptions {
-			if i < len(rawSubs) {
-				if m, ok := rawSubs[i].(map[string]any); ok {
-					if _, hasEnabled := m["enabled"]; !hasEnabled {
-						out.Subscriptions[i].Enabled = true
-					}
-				}
-			}
-		}
-	}
 	if out.Nodes == nil {
 		out.Nodes = []ProxyNode{}
 	}
-	out.Extra = generic
+	out.Extra = make(map[string]any, len(fields))
+	for key, value := range fields {
+		out.Extra[key] = value
+	}
 	return out, nil
 }
 

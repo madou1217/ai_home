@@ -115,10 +115,21 @@ func reconcileSubscriptionNodes(data *ProxyPoolStoreData, subID string, parsed [
 	if err != nil {
 		return 0, err
 	}
+	local := false
+	for _, sub := range data.Subscriptions {
+		if sub.ID == subID {
+			local = sub.Kind == "local"
+			break
+		}
+	}
 	var old, next []*nodeCandidate
 	for _, n := range pool {
 		if n.Str("subscriptionId") == subID {
-			old = append(old, candidate(n, previousSourceID(n)))
+			hint := previousSourceID(n)
+			if local && hint == "" {
+				hint = n.Str("id")
+			}
+			old = append(old, candidate(n, hint))
 		}
 	}
 	for _, raw := range parsed {

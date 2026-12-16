@@ -36,6 +36,7 @@ type RecentPull struct {
 
 // PublicSourceView 对外返回给管理面的订阅源脱敏视图。
 type PublicSourceView struct {
+	Revision     string                `json:"revision,omitempty"`
 	ID           string                `json:"id"`
 	Name         string                `json:"name"`
 	Kind         string                `json:"kind"`
@@ -307,6 +308,7 @@ func toPublicSource(s Subscription) PublicSourceView {
 		kind = "local"
 	}
 	v := PublicSourceView{
+		Revision:     sourceEditRevision(s),
 		ID:           s.ID,
 		Name:         s.Name,
 		Kind:         kind,
@@ -455,6 +457,12 @@ func (s *Service) SaveProfile(raw map[string]any) (AggregatorProfile, error) {
 			existing = &created
 		} else {
 			cp := data.Profiles[idx]
+			if rawVersion, present := raw["expectedUpdatedAt"]; present {
+				if version, ok := toInt64(rawVersion); !ok || version != cp.UpdatedAt {
+					return errInvalid("aggregator_profile_changed")
+				}
+			}
+			nowMs = max(nowMs, cp.UpdatedAt+1)
 			existing = &cp
 		}
 		norm, err := NormalizeProfileFromMap(raw, existing, nowMs)
@@ -510,7 +518,7 @@ func (s *Service) RotateToken(profileID string) (AggregatorProfile, error) {
 		for i := range data.Profiles {
 			if data.Profiles[i].ID == profileID {
 				data.Profiles[i].Token = GenerateProfileToken()
-				data.Profiles[i].UpdatedAt = nowMs
+				data.Profiles[i].UpdatedAt = max(nowMs, data.Profiles[i].UpdatedAt+1)
 				updated = data.Profiles[i]
 				return nil
 			}
@@ -799,6 +807,14 @@ func sourceSignatureKey(sub Subscription) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// Ignore probe results and refresh timestamps. Only concurrent edits to the
+// editable fields invalidate the form, not a background refresh of the nodes.
+func sourceEditRevision(sub Subscription) string {
+	raw, _ := json.Marshal([]any{sub.ID, sub.Name, sub.Kind, sub.URL, sub.UserAgent, sub.Content, sub.Enabled})
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
 // SaveSourceRecord 仅持久化订阅源元数据，不触发同步。
 func (s *Service) SaveSourceRecord(raw map[string]any) (Subscription, error) {
 	saved, _, err := s.saveSourceRecord(raw)
@@ -839,6 +855,11 @@ func (s *Service) saveSourceRecord(raw map[string]any) (Subscription, bool, erro
 
 		if existing != nil && isManagedSource(*existing) {
 			return errInvalid("managed_source_read_only")
+		}
+		if revision, present := raw["revision"]; present {
+			if existing == nil || revision != sourceEditRevision(*existing) {
+				return errInvalid("subscription_changed")
+			}
 		}
 		kind := rawKind
 		if kind == "" && existing != nil {
@@ -1245,7 +1266,11 @@ func (s *Service) SourceNodes(subID string) ([]map[string]any, error) {
 			if managed || isManagedSSHNode(n) {
 				out = append(out, managedNodeSummary(n, subID))
 			} else {
-				out = append(out, FormatNodeSummary(n, subID))
+				row := FormatNodeSummary(n, subID)
+				if hint := n.Str("sourceNodeId"); hint != "" {
+					row["sourceNodeId"] = hint
+				}
+				out = append(out, row)
 			}
 		}
 	}

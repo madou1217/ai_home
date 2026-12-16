@@ -28,7 +28,7 @@ func engineFingerprint(nodes []ProxyNode) string {
 		options := make(map[string]any, len(n.Raw))
 		for key, value := range n.Raw {
 			switch key {
-			case "name", "latencyAt", "latencyMs", "lastChecked", "countryCode", "countryFlag", "countryName", "updatedAt", "createdAt", "lastSyncedAt", "legacyNodeIds", "subscriptionId", "ownerPid", "lifecycle", "available":
+			case "name", "latencyAt", "latencyMs", "lastChecked", "countryCode", "countryFlag", "countryName", "updatedAt", "createdAt", "lastSyncedAt", "legacyNodeIds", "sourceNodeId", "subscriptionId", "ownerPid", "lifecycle", "available":
 				continue
 			}
 			options[key] = value

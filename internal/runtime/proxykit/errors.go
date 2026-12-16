@@ -59,6 +59,7 @@ func MapErrorStatus(code string) int {
 	}
 	switch c {
 	case "subscription_changed_during_sync",
+		"subscription_changed", "aggregator_profile_changed",
 		"proxy_store_busy",
 		"subscription_disabled",
 		"subscription_source_required":

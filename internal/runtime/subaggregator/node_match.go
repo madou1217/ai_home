@@ -96,6 +96,17 @@ func (h nodeHints) lookup(n *nodeCandidate, incoming nodeHints) *nodeCandidate {
 }
 
 func matchSubscriptionNodes(old, next []*nodeCandidate) {
+	// A unique, persistent source key survives a simultaneous rename/address
+	// change and even a swap of two addresses. Never match across sources.
+	previous, incoming := indexHints(old), indexHints(next)
+	for _, n := range next {
+		if n.sourceID == "" || incoming.byID[n.sourceID] != n {
+			continue
+		}
+		if m := previous.byID[n.sourceID]; m != nil {
+			n.match, m.match = m, n
+		}
+	}
 	// Reserve every exact connection before considering address changes. Prefer
 	// the same alias when several entries share one connection; FIFO breaks ties.
 	type matchKey struct{ connection, sourceID, name string }
@@ -130,7 +141,6 @@ func matchSubscriptionNodes(old, next []*nodeCandidate) {
 	matchExact(func(n *nodeCandidate) matchKey { return matchKey{connection: n.key, name: n.name} })
 	matchExact(func(n *nodeCandidate) matchKey { return matchKey{connection: n.key} })
 
-	previous, incoming := indexHints(old), indexHints(next)
 	for _, n := range next {
 		if n.match != nil {
 			continue

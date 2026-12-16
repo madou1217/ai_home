@@ -1177,6 +1177,14 @@
   min-width: 0;
 }
 
+.app-desk-catalog-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
 .app-desk-launch-label {
   color: var(--color-heading);
   font-size: var(--text-xs);

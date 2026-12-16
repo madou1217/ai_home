@@ -50,6 +50,15 @@ func openWithProxy(ctx context.Context, app launcher.App, mode ProxyMode, proxyU
 		return errors.New("应用缺少可启动路径")
 	}
 
+	if options.HoldFor != nil && NeedsWindowsShell(app) {
+		return errors.New("此 Windows 应用无法在启动前挂载严格隔离，未启动")
+	}
+	// A packaged ...!App is a generic activation ID, not an image name.
+	// COM cannot carry the launcher's proxy environment or startup guard.
+	if options.Activation != nil && proxyURL == "" && app.Kind == launcher.KindUWP &&
+		strings.HasPrefix(strings.ToLower(target), `shell:appsfolder\`) && strings.HasSuffix(strings.ToLower(target), "!app") {
+		return activatePackage(target, options.Activation)
+	}
 	arguments := []string{}
 	if mode == ProxyModeChromium && proxyURL != "" {
 		if err := ensureProfileDir(options.ProfileDir); err != nil {

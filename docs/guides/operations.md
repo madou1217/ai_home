@@ -37,6 +37,15 @@ Windows 可用 `aih winget search --source msstore --id 9P7VBBBC49RB --proxy` �
 
 更多用法见 `aih exec --help`。
 
+## Windows 商店与应用启动记忆
+
+在 Windows 桌面会话中，进入「应用看台 → 启动应用」，搜索「商店」或 `Microsoft Store`。打开后在商店中选择软件并获取。安装完成后，回到启动窗口点「刷新应用目录」，不用等缓存过期。也可以运行 `aih app 商店`、`aih app --list --refresh`。
+
+- 商店通过 **Windows 系统网络** 联网和安装，无需记住代理。AIH 不改变系统代理，也不把商店下载标成已走 AIH。需要代理查询或下载时，用上面的 `aih winget`。
+- 看台和 `aih app` 按应用共享网络设置，默认在成功启动后记住。取消勾选「记住本次网络设置」或加 `--no-remember` 只是不覆盖原设置；想临时直连，用 `aih app <应用> --network-mode direct --no-remember`。也可在看台「只保存设置」，不启动程序。
+- `aih app --profile <应用名、别名或 ID>` 查看，`aih app --profile <应用> --proxy=jp` 编辑，`aih app --forget-profile <应用>` 重置。只保存网络选择，不保存代理凭据；节点与地区会重新解析。严格隔离须从看台启动，CLI 不会自动降级。
+- `aih git`、`aih npm` 等外部命令仍是单次代理，不读取应用启动记忆。要给这些命令设默认出口，用 `AIH_COMMAND_PROXY`。
+
 ## 客户端 API Key
 
 ```sh

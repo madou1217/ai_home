@@ -32,6 +32,7 @@ import (
 type appOptions struct {
 	profile       bool
 	forgetProfile bool
+	noRemember    bool
 	accountRef    string
 	instanceSlot  string
 	networkMode   string
@@ -78,6 +79,8 @@ func runAppCommand(ctx context.Context, args []string, runtime commandRuntime) e
 			options.json = true
 		case arg == "--profile":
 			options.profile = true
+		case arg == "--no-remember":
+			options.noRemember = true
 		case arg == "--forget-profile":
 			options.forgetProfile = true
 		case arg == "--network-mode" && index+1 < len(args):
@@ -105,7 +108,8 @@ func runAppCommand(ctx context.Context, args []string, runtime commandRuntime) e
 			_, _ = fmt.Fprintln(runtime.stdout, "  --proxy 裸旗标走本机 6152；带值启动独立临时入口：")
 			_, _ = fmt.Fprintln(runtime.stdout, "    地区范围 us,sg / jp / us,jp,exclude:cn；或节点 ID、节点名、auto、pool。")
 			_, _ = fmt.Fprintln(runtime.stdout, "  无参数：运行中的实例看台；--history 查看已结束的历史。")
-			_, _ = fmt.Fprintln(runtime.stdout, "  --profile <应用>：查看记住的启动配置；--forget-profile <应用> 重置。")
+			_, _ = fmt.Fprintln(runtime.stdout, "  未指定网络时沿用该应用上次的设置；--no-remember 只用一次，不覆盖原设置。")
+			_, _ = fmt.Fprintln(runtime.stdout, "  --profile <应用名/别名/ID> 查看，--forget-profile <应用> 重置；严格隔离请从应用看台启动。")
 			_, _ = fmt.Fprintln(runtime.stdout, "    可用 --network-mode direct|cooperative|strict_proxy 与 --proxy/--proxy-url 编辑后保存。")
 			return nil
 		case strings.HasPrefix(arg, "-"):
@@ -135,7 +139,10 @@ func runAppCommand(ctx context.Context, args []string, runtime commandRuntime) e
 		return err
 	}
 	if options.profile || options.forgetProfile {
-		return runAppProfile(runtime, homeDir, options)
+		if options.noRemember || (options.profile && options.forgetProfile) {
+			return errors.New("--profile、--forget-profile、--no-remember 不能同时使用")
+		}
+		return runAppProfile(ctx, runtime, homeDir, options)
 	}
 	if options.list || options.query != "" {
 		store, err := launcherstore.New(homeDir)
@@ -193,97 +200,26 @@ func runAppCommand(ctx context.Context, args []string, runtime commandRuntime) e
 	return runAppDashboard(ctx, runtime, homeDir, options.status)
 }
 
-// runAppProfile shows, edits or resets the remembered LaunchProfile for one app
-// id (desktop surface). Editing is limited to the network policy the profile
-// actually stores (mode + proxy spec); credentials are never stored here.
-func runAppProfile(runtime commandRuntime, homeDir string, options appOptions) error {
-	provider := strings.TrimSpace(options.query)
-	if provider == "" {
-		return errors.New("--profile/--forget-profile 需要应用 ID，例如: aih app --profile chrome")
-	}
-	target := netguard.Target{
-		Provider:     provider,
-		Surface:      "desktop",
-		AccountRef:   strings.TrimSpace(options.accountRef),
-		InstanceSlot: strings.TrimSpace(options.instanceSlot),
-	}
-	store := launchprofile.New(homeDir)
-	if options.forgetProfile {
-		if err := store.Delete(target); err != nil {
-			return err
-		}
-		_, _ = fmt.Fprintf(runtime.stdout, "已重置 %s 的启动配置\n", provider)
-		return nil
-	}
-	profile, found, err := store.Get(target)
+// launchAppWithRecord starts one independent instance and records it for the desk.
+func launchAppWithRecord(ctx context.Context, runtime commandRuntime, homeDir string, app launcher.App, options appOptions) error {
+	target := options.desktopTarget(app.ID)
+	profiles := launchprofile.New(homeDir)
+	policy, version, err := profiles.ResolveDesktop(target, options.desktopSettings(), nil)
 	if err != nil {
 		return err
 	}
-	mode := netguard.Mode(strings.TrimSpace(options.networkMode))
-	edited := false
-	if mode != "" {
-		switch mode {
-		case netguard.ModeDirect, netguard.ModeCooperative, netguard.ModeStrict:
-			profile.Policy.Mode = mode
-			edited = true
-		default:
-			return fmt.Errorf("未知 network-mode %q（direct / cooperative / strict_proxy）", mode)
-		}
+	if applaunch.ProxyModeFor(app) == applaunch.ProxyModeSystem && policy.Mode != netguard.ModeDirect {
+		return applaunch.ErrSystemNetwork
 	}
-	if options.proxyURL != "" {
-		profile.Policy.Proxy = netguard.ProxySpec{Kind: netguard.ProxyURL, URL: strings.TrimSpace(options.proxyURL)}
-		edited = true
+	if policy.Mode == netguard.ModeStrict {
+		return errors.New("CLI 无法确认严格隔离，未启动；请从应用看台启动，或显式指定 --network-mode direct 或 cooperative")
 	}
-	if options.proxySelector != "" {
-		profile.Policy.Proxy = netguard.ProxySpec{Kind: netguard.ProxySelector, Selector: strings.TrimSpace(options.proxySelector)}
-		edited = true
-	}
-	if edited {
-		if !found {
-			profile.Target = target
-			profile.Policy.DNS = netguard.DNSProxy
-		}
-		profile.UpdatedAt = time.Now().UnixMilli()
-		if _, err := store.Put(profile); err != nil {
-			return err
-		}
-		_, _ = fmt.Fprintf(runtime.stdout, "已保存 %s 的启动配置\n", provider)
-		return nil
-	}
-	if !found {
-		_, _ = fmt.Fprintf(runtime.stdout, "%s 还没有记住的启动配置\n", provider)
-		return nil
-	}
-	if options.json {
-		encoded, _ := json.MarshalIndent(profile, "", "  ")
-		_, _ = fmt.Fprintln(runtime.stdout, string(encoded))
-		return nil
-	}
-	proxy := profile.Policy.Proxy
-	proxyText := string(proxy.Kind)
-	switch proxy.Kind {
-	case netguard.ProxyURL:
-		proxyText += " " + proxy.URL
-	case netguard.ProxySelector:
-		proxyText += " " + proxy.Selector
-	case netguard.ProxyLocal:
-		proxyText += " 本机入口"
-	}
-	_, _ = fmt.Fprintf(runtime.stdout, "应用: %s\n网络: %s\n代理: %s\n上次代理: %s\n上次出口: %s %s\n更新: %s\n",
-		provider, profile.Policy.Mode, proxyText,
-		strings.TrimSpace(profile.LastProxy), strings.TrimSpace(profile.LastRegion), strings.TrimSpace(profile.LastExitIP),
-		time.UnixMilli(profile.UpdatedAt).Format(time.RFC3339))
-	return nil
-}
-
-// launchAppWithRecord starts one independent instance and records it for the desk.
-func launchAppWithRecord(ctx context.Context, runtime commandRuntime, homeDir string, app launcher.App, options appOptions) error {
 	proxyURL := ""
 	entry := appproxyserve.Entry{}
 	var provider *appproxyserve.Provider
-	if options.proxy {
+	if policy.Proxy.Kind != netguard.ProxyDirect {
 		switch {
-		case options.proxySelector != "":
+		case policy.Proxy.Selector != "":
 			// 节点/地区选择需要独占上游：为本次启动拉起一个随机端口的临时入口，
 			// 不复用 6152（常驻入口的 selector 固定，多个 App 会互相改出口）。
 			key, _ := runtime.lookupEnv("AIH_SERVER_MANAGEMENT_KEY")
@@ -297,20 +233,28 @@ func launchAppWithRecord(ctx context.Context, runtime commandRuntime, homeDir st
 				ManagementKey: func() string { return key },
 				CLIPath:       executable,
 			})
-			ensured, ensureErr := provider.Ensure(ctx, options.proxySelector)
+			ensured, ensureErr := provider.Ensure(ctx, policy.Proxy.Selector)
 			if ensureErr != nil {
-				return fmt.Errorf("无法为「%s」启动临时入口: %w", options.proxySelector, ensureErr)
+				return fmt.Errorf("无法为「%s」启动临时入口: %w", policy.Proxy.Selector, ensureErr)
 			}
 			entry = ensured
 			proxyURL = entry.URL
-		case options.proxyURL != "":
-			proxyURL = options.proxyURL
+		case policy.Proxy.URL != "":
+			proxyURL = policy.Proxy.URL
 		default:
 			proxyURL = applaunch.DefaultProxyURL(homeDir)
 		}
 	}
-	profileDir := applaunch.ProfileDir(app, proxyURL, homeDir)
+	if err := launchprofile.ValidateResolved(policy, proxyURL); err != nil {
+		if provider != nil {
+			provider.Stop(policy.Proxy.Selector)
+		}
+		return err
+	}
+	profileDir := launchflow.ProfileDir(app, proxyURL, homeDir, target)
 	launchOptions := launchflow.Options{
+		Target:     target,
+		Activation: &applaunch.Activation{},
 		Home:       homeDir,
 		App:        app,
 		ProxyURL:   proxyURL,
@@ -326,27 +270,21 @@ func launchAppWithRecord(ctx context.Context, runtime commandRuntime, homeDir st
 	mode, err := launchflow.Open(ctx, launchOptions)
 	if err != nil {
 		if provider != nil {
-			provider.Stop(options.proxySelector)
+			provider.Stop(policy.Proxy.Selector)
 		}
 		return err
 	}
-	if _, recordErr := launchflow.Record(ctx, launchOptions, mode); recordErr != nil {
-		_, _ = fmt.Fprintf(runtime.stderr, "[aih] 未能记录本次启动: %v\n", recordErr)
+	instance, recordErr := launchflow.Record(ctx, launchOptions, mode)
+	if recordErr != nil {
+		return fmt.Errorf("应用已发起启动，但未能记录本次启动: %w", recordErr)
 	}
-	policy := netguard.Policy{Mode: netguard.ModeDirect, Proxy: netguard.ProxySpec{Kind: netguard.ProxyDirect}, DNS: netguard.DNSProxy}
-	if proxyURL != "" {
-		policy.Mode = netguard.ModeCooperative
-		switch {
-		case entry.Selector != "":
-			policy.Proxy = netguard.ProxySpec{Kind: netguard.ProxySelector, Selector: entry.Selector}
-		case options.proxyURL != "":
-			policy.Proxy = netguard.ProxySpec{Kind: netguard.ProxyURL, URL: options.proxyURL}
-		default:
-			policy.Proxy = netguard.ProxySpec{Kind: netguard.ProxyLocal}
+	if launchOptions.Activation.PID > 1 && !instance.Live {
+		return errors.New("Windows 应用已退出，未更新启动记忆")
+	}
+	if !options.noRemember {
+		if _, profileErr := profiles.Remember(target, policy, proxyURL, entry.Region, version); profileErr != nil {
+			_, _ = fmt.Fprintf(runtime.stderr, "[aih] 未能记住启动配置: %v\n", profileErr)
 		}
-	}
-	if _, profileErr := launchprofile.Remember(homeDir, netguard.Target{Provider: app.ID, Surface: "desktop"}, policy, proxyURL, entry.Region); profileErr != nil {
-		_, _ = fmt.Fprintf(runtime.stderr, "[aih] 未能记住启动配置: %v\n", profileErr)
 	}
 
 	if options.json {
@@ -361,6 +299,10 @@ func launchAppWithRecord(ctx context.Context, runtime commandRuntime, homeDir st
 			"proxyPid":      entry.PID,
 		}, "", "  ")
 		_, _ = fmt.Fprintln(runtime.stdout, string(payload))
+		return nil
+	}
+	if mode == applaunch.ProxyModeSystem {
+		_, _ = fmt.Fprintf(runtime.stdout, "已打开 %s（%s）\n", app.Name, mode.Label())
 		return nil
 	}
 	if proxyURL == "" {

@@ -11,15 +11,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/madou1217/ai_home/internal/runtime/configsnapshot"
 	"github.com/madou1217/ai_home/internal/runtime/netguard"
 )
+
+// ErrChanged means another client modified the selected app's profile.
+var ErrChanged = errors.New("启动配置已变更，请重新读取后再操作")
 
 // Profile is the durable launch configuration for one target.
 type Profile struct {
@@ -35,17 +37,12 @@ type Profile struct {
 // Store persists profiles under <aiHome>/run/launch-profiles.json.
 type Store struct {
 	path string
-
-	mu       sync.Mutex
-	loaded   bool
-	profiles map[string]Profile
 }
 
 // New creates a store rooted at the AIH home directory.
 func New(aiHomeDir string) *Store {
 	return &Store{
-		path:     filepath.Join(aiHomeDir, "run", "launch-profiles.json"),
-		profiles: make(map[string]Profile),
+		path: filepath.Join(aiHomeDir, "run", "launch-profiles.json"),
 	}
 }
 
@@ -64,6 +61,9 @@ func NormalizeTarget(target netguard.Target) (netguard.Target, error) {
 	target.Surface = strings.TrimSpace(target.Surface)
 	target.AccountRef = strings.TrimSpace(target.AccountRef)
 	target.InstanceSlot = strings.TrimSpace(target.InstanceSlot)
+	if strings.ContainsAny(target.Provider+target.Surface+target.AccountRef+target.InstanceSlot, "\x00\x1f\r\n") {
+		return netguard.Target{}, errors.New("启动配置标识包含非法字符")
+	}
 	if target.Provider == "" {
 		return netguard.Target{}, errors.New("launch profile 需要 provider")
 	}
@@ -73,31 +73,43 @@ func NormalizeTarget(target netguard.Target) (netguard.Target, error) {
 	return target, nil
 }
 
-func (store *Store) loadLocked() error {
-	if store.loaded {
-		return nil
-	}
-	data, err := os.ReadFile(store.path)
-	if errors.Is(err, os.ErrNotExist) {
-		store.loaded = true
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if len(data) == 0 {
-		store.loaded = true
-		return nil
-	}
+// CLI processes and the running server share this file. Never cache its
+// contents across operations or publish a map read before taking the lock.
+func decode(snapshot configsnapshot.Snapshot) (map[string]Profile, error) {
 	var profiles map[string]Profile
-	if err := json.Unmarshal(data, &profiles); err != nil {
-		return fmt.Errorf("解析 %s 失败: %w", store.path, err)
+	if len(snapshot.Content) != 0 {
+		if err := json.Unmarshal(snapshot.Content, &profiles); err != nil {
+			return nil, fmt.Errorf("解析 %s 失败: %w", snapshot.Path, err)
+		}
 	}
-	if profiles != nil {
-		store.profiles = profiles
+	if profiles == nil {
+		profiles = make(map[string]Profile)
 	}
-	store.loaded = true
-	return nil
+	return profiles, nil
+}
+
+func (store *Store) read() (map[string]Profile, error) {
+	snapshot, err := configsnapshot.Read(store.path)
+	if err != nil {
+		return nil, err
+	}
+	return decode(snapshot)
+}
+
+func (store *Store) update(target netguard.Target, expected *int64, change func(map[string]Profile)) error {
+	_, err := configsnapshot.Update(store.path, func(snapshot configsnapshot.Snapshot) ([]byte, bool, error) {
+		profiles, err := decode(snapshot)
+		if err != nil {
+			return nil, false, err
+		}
+		if expected != nil && profiles[key(target)].UpdatedAt != *expected {
+			return nil, false, ErrChanged
+		}
+		change(profiles)
+		data, err := json.MarshalIndent(profiles, "", "  ")
+		return data, false, err
+	})
+	return err
 }
 
 // Get returns the profile for a target.
@@ -106,127 +118,72 @@ func (store *Store) Get(target netguard.Target) (Profile, bool, error) {
 	if err != nil {
 		return Profile{}, false, err
 	}
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	if err := store.loadLocked(); err != nil {
+	profiles, err := store.read()
+	if err != nil {
 		return Profile{}, false, err
 	}
-	profile, ok := store.profiles[key(target)]
+	profile, ok := profiles[key(target)]
+	if err := safeProxy(profile.Policy.Proxy, profile.LastProxy); err != nil {
+		return Profile{}, false, fmt.Errorf("旧启动配置包含不安全的代理地址，请重置: %w", err)
+	}
 	return profile, ok, nil
 }
 
-// Remember records the network policy of a successful launch for one target.
-// Both the WebUI and the CLI use it so they read and write the same profile.
-func Remember(homeDir string, target netguard.Target, policy netguard.Policy, lastProxy, lastRegion string) (Profile, error) {
-	store := New(homeDir)
-	target, err := NormalizeTarget(target)
-	if err != nil {
-		return Profile{}, err
-	}
-	if policy.DNS == "" {
-		policy.DNS = netguard.DNSProxy
-	}
-	profile, _, err := store.Get(target)
-	if err != nil {
-		return Profile{}, err
-	}
-	profile.Target = target
-	profile.Policy = policy
-	profile.LastProxy = strings.TrimSpace(lastProxy)
-	profile.LastRegion = strings.TrimSpace(lastRegion)
-	profile.LastSuccess = time.Now().UnixMilli()
-	profile.UpdatedAt = profile.LastSuccess
-	return store.Put(profile)
+// Remember records only confirmed launches. The version from resolution
+// protects edits made while network preflight or application startup ran.
+func (store *Store) Remember(target netguard.Target, policy netguard.Policy, lastProxy, lastRegion string, version int64) (Profile, error) {
+	return store.Put(Profile{Target: target, Policy: policy, LastProxy: strings.TrimSpace(lastProxy), LastRegion: strings.TrimSpace(lastRegion), LastSuccess: time.Now().UnixMilli(), UpdatedAt: version})
 }
 
-// Put inserts or replaces a profile and persists the whole map atomically.
+// Put checks the version under the cross-process lock. Zero means the caller
+// observed no profile. Two edits in the same millisecond still get distinct versions.
 func (store *Store) Put(profile Profile) (Profile, error) {
 	target, err := NormalizeTarget(profile.Target)
 	if err != nil {
 		return Profile{}, err
 	}
 	profile.Target = target
-	now := time.Now().UnixMilli()
-	profile.UpdatedAt = now
-	if profile.LastSuccess == 0 {
-		profile.LastSuccess = now
-	}
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	if err := store.loadLocked(); err != nil {
+	if err := ValidateDesktopPolicy(profile.Policy); err != nil {
 		return Profile{}, err
 	}
-	store.profiles[key(target)] = profile
-	if err := store.saveLocked(); err != nil {
+	if err := safeProxy(profile.Policy.Proxy, profile.LastProxy); err != nil {
+		return Profile{}, err
+	}
+	version := profile.UpdatedAt
+	err = store.update(target, &version, func(profiles map[string]Profile) {
+		profile.UpdatedAt = max(time.Now().UnixMilli(), version+1)
+		profiles[key(target)] = profile
+	})
+	if err != nil {
 		return Profile{}, err
 	}
 	return profile, nil
 }
 
-// Delete removes one profile.
-func (store *Store) Delete(target netguard.Target) error {
+// Delete removes one profile. CLI resets deliberately target its current value.
+func (store *Store) Delete(target netguard.Target, expected *int64) error {
 	target, err := NormalizeTarget(target)
 	if err != nil {
 		return err
 	}
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	if err := store.loadLocked(); err != nil {
-		return err
-	}
-	delete(store.profiles, key(target))
-	return store.saveLocked()
+	return store.update(target, expected, func(profiles map[string]Profile) { delete(profiles, key(target)) })
 }
 
 // List returns all profiles ordered by most recent update first.
 func (store *Store) List() ([]Profile, error) {
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	if err := store.loadLocked(); err != nil {
+	rows, err := store.read()
+	if err != nil {
 		return nil, err
 	}
-	profiles := make([]Profile, 0, len(store.profiles))
-	for _, profile := range store.profiles {
+	profiles := make([]Profile, 0, len(rows))
+	for _, profile := range rows {
+		if err := safeProxy(profile.Policy.Proxy, profile.LastProxy); err != nil {
+			return nil, err
+		}
 		profiles = append(profiles, profile)
 	}
 	sort.Slice(profiles, func(i, j int) bool {
 		return profiles[i].UpdatedAt > profiles[j].UpdatedAt
 	})
 	return profiles, nil
-}
-
-func (store *Store) saveLocked() error {
-	if err := os.MkdirAll(filepath.Dir(store.path), 0o700); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(store.profiles, "", "  ")
-	if err != nil {
-		return err
-	}
-	temp, err := os.CreateTemp(filepath.Dir(store.path), ".launch-profiles-*.json")
-	if err != nil {
-		return err
-	}
-	tempPath := temp.Name()
-	cleanup := func() {
-		_ = temp.Close()
-		_ = os.Remove(tempPath)
-	}
-	if err := temp.Chmod(0o600); err != nil {
-		cleanup()
-		return err
-	}
-	if _, err := temp.Write(data); err != nil {
-		cleanup()
-		return err
-	}
-	if err := temp.Close(); err != nil {
-		_ = os.Remove(tempPath)
-		return err
-	}
-	if err := os.Rename(tempPath, store.path); err != nil {
-		_ = os.Remove(tempPath)
-		return err
-	}
-	return nil
 }

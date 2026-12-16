@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/madou1217/ai_home/internal/runtime/applaunch"
 	"github.com/madou1217/ai_home/internal/runtime/appproxyhealth"
 	"github.com/madou1217/ai_home/internal/runtime/appproxyregion"
 	"github.com/madou1217/ai_home/internal/runtime/appsessions"
@@ -526,6 +527,9 @@ func renderInstanceLine(instance appsessions.Instance, selected, marked bool) st
 		pid = strings.Join(parts, ",")
 	}
 	proxyText := "—"
+	if instance.ProxyMode == string(applaunch.ProxyModeSystem) {
+		proxyText = applaunch.ProxyModeSystem.Label()
+	}
 	if instance.Proxied {
 		proxyText = "6152"
 		port := proxyPort(instance.ProxyURL)
@@ -586,6 +590,9 @@ func renderAppDeskPlain(output io.Writer, state *appDeskState) {
 			pid = strings.Join(parts, ",")
 		}
 		proxyText := "—"
+		if instance.ProxyMode == string(applaunch.ProxyModeSystem) {
+			proxyText = applaunch.ProxyModeSystem.Label()
+		}
 		if instance.Proxied {
 			proxyText = "6152"
 			if port := proxyPort(instance.ProxyURL); port != "" {
@@ -657,6 +664,9 @@ func renderAppHistory(output io.Writer, history []appsessions.Instance, asJSON b
 	_, _ = fmt.Fprintf(output, "%-24s %-30s %-20s %s\n", "APP", "PROXY / 地区", "已结束", "运行时长")
 	for _, instance := range history {
 		proxyText := "直连"
+		if instance.ProxyMode == string(applaunch.ProxyModeSystem) {
+			proxyText = applaunch.ProxyModeSystem.Label()
+		}
 		if instance.Proxied {
 			proxyText = "代理"
 			if port := proxyPort(instance.ProxyURL); port != "" {

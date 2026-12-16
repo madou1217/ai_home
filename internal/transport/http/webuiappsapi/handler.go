@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -199,7 +200,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 }
 
 func (handler *Handler) list(response http.ResponseWriter, request *http.Request) {
-	result, err := handler.catalog.List(request.Context(), launcher.ListOptions{})
+	result, err := handler.catalog.List(request.Context(), launcher.ListOptions{Refresh: request.URL.Query().Get("refresh") == "1"})
 	if err != nil {
 		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "list_apps_failed", "message": err.Error()})
 		return
@@ -252,13 +253,15 @@ func (handler *Handler) updateProfile(response http.ResponseWriter, request *htt
 		return
 	}
 	var payload struct {
-		ID            string `json:"id"`
-		AppID         string `json:"appId"`
-		AccountRef    string `json:"accountRef"`
-		InstanceSlot  string `json:"instanceSlot"`
-		NetworkMode   string `json:"networkMode"`
-		ProxySelector string `json:"proxySelector"`
-		ProxyURL      string `json:"proxyUrl"`
+		ID             string `json:"id"`
+		AppID          string `json:"appId"`
+		AccountRef     string `json:"accountRef"`
+		InstanceSlot   string `json:"instanceSlot"`
+		NetworkMode    string `json:"networkMode"`
+		DNS            string `json:"dns"`
+		ProfileVersion *int64 `json:"profileVersion"`
+		ProxySelector  string `json:"proxySelector"`
+		ProxyURL       string `json:"proxyUrl"`
 	}
 	if err := json.NewDecoder(request.Body).Decode(&payload); err != nil {
 		writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "请求体不是合法 JSON"})
@@ -272,18 +275,25 @@ func (handler *Handler) updateProfile(response http.ResponseWriter, request *htt
 		writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "缺少 id/appId"})
 		return
 	}
-	mode := netguard.Mode(strings.TrimSpace(payload.NetworkMode))
-	switch mode {
-	case netguard.ModeDirect, netguard.ModeCooperative, netguard.ModeStrict:
-	default:
-		writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "networkMode 必须是 direct / cooperative / strict_proxy"})
+	if strings.TrimSpace(payload.NetworkMode) == "" {
+		writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "缺少 networkMode"})
 		return
 	}
-	selector := strings.TrimSpace(payload.ProxySelector)
-	customURL := strings.TrimSpace(payload.ProxyURL)
-	if selector != "" && customURL != "" {
-		writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "proxySelector 与 proxyUrl 只能指定一个"})
+	policy, err := launchprofile.DesktopPolicy(payload.NetworkMode, payload.DNS, false, payload.ProxySelector, payload.ProxyURL)
+	if err != nil {
+		writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": err.Error()})
 		return
+	}
+	if policy.Mode != netguard.ModeDirect {
+		result, listErr := handler.catalog.List(request.Context(), launcher.ListOptions{})
+		if listErr != nil {
+			writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "list_apps_failed", "message": listErr.Error()})
+			return
+		}
+		if app, err := resolveApp(result.Apps, provider, ""); err == nil && applaunch.ProxyModeFor(app) == applaunch.ProxyModeSystem {
+			writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "system_network_required", "message": applaunch.ErrSystemNetwork.Error()})
+			return
+		}
 	}
 	target := netguard.Target{Provider: provider, Surface: "desktop", AccountRef: strings.TrimSpace(payload.AccountRef), InstanceSlot: strings.TrimSpace(payload.InstanceSlot)}
 	profile, _, err := handler.profiles.Get(target)
@@ -291,21 +301,20 @@ func (handler *Handler) updateProfile(response http.ResponseWriter, request *htt
 		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "profile_read_failed", "message": err.Error()})
 		return
 	}
+	if payload.ProfileVersion != nil && profile.UpdatedAt != *payload.ProfileVersion {
+		writeJSON(response, http.StatusConflict, profileChanged().body)
+		return
+	}
 	profile.Target = target
-	profile.Policy.Mode = mode
-	switch {
-	case selector != "":
-		profile.Policy.Proxy = netguard.ProxySpec{Kind: netguard.ProxySelector, Selector: selector}
-	case customURL != "":
-		profile.Policy.Proxy = netguard.ProxySpec{Kind: netguard.ProxyURL, URL: customURL}
-	case mode == netguard.ModeDirect:
-		profile.Policy.Proxy = netguard.ProxySpec{Kind: netguard.ProxyDirect}
+	if payload.DNS == "" && profile.Policy.DNS == netguard.DNSBridge && policy.Mode == netguard.ModeStrict {
+		policy.DNS = netguard.DNSBridge
 	}
-	if profile.Policy.DNS == "" {
-		profile.Policy.DNS = netguard.DNSProxy
-	}
-	profile.UpdatedAt = time.Now().UnixMilli()
+	profile.Policy = policy
 	saved, err := handler.profiles.Put(profile)
+	if errors.Is(err, launchprofile.ErrChanged) {
+		writeJSON(response, http.StatusConflict, profileChanged().body)
+		return
+	}
 	if err != nil {
 		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "profile_write_failed", "message": err.Error()})
 		return
@@ -328,7 +337,19 @@ func (handler *Handler) deleteProfile(response http.ResponseWriter, request *htt
 		return
 	}
 	target := netguard.Target{Provider: appID, Surface: "desktop", AccountRef: strings.TrimSpace(request.URL.Query().Get("accountRef")), InstanceSlot: strings.TrimSpace(request.URL.Query().Get("instanceSlot"))}
-	if err := handler.profiles.Delete(target); err != nil {
+	var version *int64
+	if raw := request.URL.Query().Get("profileVersion"); raw != "" {
+		expected, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload"})
+			return
+		}
+		version = &expected
+	}
+	if err := handler.profiles.Delete(target, version); errors.Is(err, launchprofile.ErrChanged) {
+		writeJSON(response, http.StatusConflict, profileChanged().body)
+		return
+	} else if err != nil {
 		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "profile_delete_failed", "message": err.Error()})
 		return
 	}
@@ -446,20 +467,22 @@ func resolveApp(apps []launcher.App, id, query string) (launcher.App, error) {
 
 // appView 是 WebUI 需要的稳定投影；不返回内部 DesktopID/Exec。
 type appView struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Subtitle   string `json:"subtitle,omitempty"`
-	Path       string `json:"path"`
-	Kind       string `json:"kind"`
-	Icon       string `json:"icon,omitempty"`
-	Terminal   bool   `json:"terminal,omitempty"`
-	ProxyMode  string `json:"proxyMode"`
-	ProxyLabel string `json:"proxyLabel"`
+	Aliases    []string `json:"aliases,omitempty"`
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Subtitle   string   `json:"subtitle,omitempty"`
+	Path       string   `json:"path"`
+	Kind       string   `json:"kind"`
+	Icon       string   `json:"icon,omitempty"`
+	Terminal   bool     `json:"terminal,omitempty"`
+	ProxyMode  string   `json:"proxyMode"`
+	ProxyLabel string   `json:"proxyLabel"`
 }
 
 func viewFor(app launcher.App) appView {
 	mode := applaunch.ProxyModeFor(app)
 	return appView{
+		Aliases:    app.Aliases,
 		ID:         app.ID,
 		Name:       app.Name,
 		Subtitle:   app.Subtitle,

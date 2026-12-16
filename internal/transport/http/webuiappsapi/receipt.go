@@ -19,6 +19,9 @@ func (result commandResult) receipt() commandResult {
 			body[key] = v
 		}
 	}
+	if _, failed := src["profileError"]; failed {
+		body["profileError"] = "启动配置写入失败，请检查后重试保存"
+	}
 	if results, ok := src["results"].([]appsessions.KillResult); ok {
 		for i := range results {
 			switch results[i].Message {
@@ -53,7 +56,7 @@ func (result commandResult) receipt() commandResult {
 	}
 	switch src["error"] {
 	case nil:
-	case "invalid_payload", "app_single_instance", "app_not_found", "app_ambiguous", "preflight_failed", "instance_not_running", "strict_restart_unsupported", "restart_policy_unverified", "app_not_proxied", "proxy_entries_unavailable":
+	case "profile_changed", "system_network_required", "activation_exited", "invalid_payload", "app_single_instance", "app_not_found", "app_ambiguous", "preflight_failed", "instance_not_running", "strict_restart_unsupported", "restart_policy_unverified", "app_not_proxied", "proxy_entries_unavailable":
 		if text, ok := src["message"].(string); ok {
 			body["message"] = text
 		}

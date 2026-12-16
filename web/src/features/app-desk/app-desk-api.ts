@@ -75,6 +75,7 @@ export interface AppDeskView {
 
 /** 本机应用目录项（与 alt+space、aih app 同一目录）。 */
 export interface LocalApp {
+  aliases?: string[];
   id: string;
   name: string;
   subtitle?: string;
@@ -83,7 +84,7 @@ export interface LocalApp {
   icon?: string;
   terminal?: boolean;
   /** chromium = 浏览器参数；environment = 环境变量（应用可能忽略）。 */
-  proxyMode: 'chromium' | 'environment' | (string & {});
+  proxyMode: 'chromium' | 'environment' | 'system' | (string & {});
   proxyLabel: string;
 }
 
@@ -131,6 +132,8 @@ export interface AppDeskLaunchProfile {
 }
 
 export interface LocalAppLaunchInput {
+  profileVersion?: number;
+  remember?: boolean;
   id?: string;
   query?: string;
   proxy: boolean;
@@ -151,6 +154,7 @@ export interface AppDeskPreflightWarning {
 }
 
 export interface LocalAppLaunchResponse {
+  profileError?: string;
   app: LocalApp;
   proxyUrl: string;
   proxyMode?: string;
@@ -233,7 +237,8 @@ async function requestLocal<T>(
   if (method === 'POST') return runDeskCommand<T>(remote ? `/v0${url}` : url, payload);
   if (method === 'GET' && !remote) {
     return withDeskNetwork(async config => {
-      const response = await api.get<T>(url, { ...config, baseURL: '', timeout: 3000 });
+      const catalog = managementBase === MANAGEMENT_APPS_BASE && (!suffix || suffix.startsWith('?'));
+      const response = await api.get<T>(url, { ...config, baseURL: '', timeout: catalog ? 25000 : 3000 });
       return response.data;
     });
   }
@@ -464,34 +469,40 @@ export const appDeskAPI = {
     return data.capabilities ?? null;
   },
 
-  /** 本机应用目录（与 alt+space / aih app 同源）。 */
   async getProfile(id: string): Promise<AppDeskLaunchProfile | null> {
     const data = await requestApps<{ ok: boolean; profile?: AppDeskLaunchProfile | null }>(
       'GET',
       `/profile?id=${encodeURIComponent(id)}`
     );
-    return data.profile ?? null;
+    if (!data.ok || data.profile === undefined || (data.profile && data.profile.target?.provider !== id)) {
+      throw new Error('未返回当前应用的启动配置');
+    }
+    return data.profile;
   },
 
   /** 编辑记住的网络策略（不涉及凭据）；返回保存后的 profile。 */
   async updateProfile(
     id: string,
-    input: { networkMode: string; proxySelector?: string; proxyUrl?: string; accountRef?: string; instanceSlot?: string }
+    input: { networkMode: string; profileVersion?: number; dns?: string; proxySelector?: string; proxyUrl?: string; accountRef?: string; instanceSlot?: string }
   ): Promise<AppDeskLaunchProfile | null> {
     const data = await requestApps<{ ok: boolean; profile?: AppDeskLaunchProfile | null }>('PUT', '/profile', {
       id,
       ...input
     });
-    return data.profile ?? null;
+    if (!data.ok || data.profile?.target?.provider !== id) throw new Error('未确认启动配置已保存');
+    return data.profile;
   },
 
   /** 重置记住的启动配置。 */
-  async resetProfile(id: string): Promise<void> {
-    await requestApps<{ ok: boolean }>('DELETE', `/profile?id=${encodeURIComponent(id)}`);
+  async resetProfile(id: string, version: number): Promise<void> {
+    const query = new URLSearchParams({ id, profileVersion: String(version) });
+    const result = await requestApps<{ ok: boolean }>('DELETE', `/profile?${query}`);
+    if (!result.ok) throw new Error('未确认启动配置已重置');
   },
 
-  async listApps(): Promise<LocalApp[]> {
-    const data = await requestApps<{ ok: boolean; apps?: LocalApp[] }>('GET', '');
+  /** 本机应用目录（与 alt+space / aih app 同源）。 */
+  async listApps(refresh = false): Promise<LocalApp[]> {
+    const data = await requestApps<{ ok: boolean; apps?: LocalApp[] }>('GET', refresh ? '?refresh=1' : '');
     return Array.isArray(data.apps) ? data.apps : [];
   },
 
@@ -500,6 +511,7 @@ export const appDeskAPI = {
     const data = await requestApps<{
       ok: boolean;
       app: LocalApp;
+      profileError?: string;
       proxyUrl?: string;
       proxyMode?: string;
       proxyLabel?: string;
@@ -511,6 +523,7 @@ export const appDeskAPI = {
     if (!data.app?.id) throw new Error('缺少应用启动结果，请刷新看台核实');
     return {
       app: data.app,
+      profileError: data.profileError,
       proxyUrl: typeof data.proxyUrl === 'string' ? data.proxyUrl : '',
       proxyMode: data.proxyMode,
       proxyLabel: data.proxyLabel || data.app?.proxyLabel || '',

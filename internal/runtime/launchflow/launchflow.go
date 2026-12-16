@@ -6,12 +6,15 @@ package launchflow
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"strings"
 
 	"github.com/madou1217/ai_home/application/launcher"
 	"github.com/madou1217/ai_home/internal/runtime/applaunch"
 	"github.com/madou1217/ai_home/internal/runtime/appproxyregion"
 	"github.com/madou1217/ai_home/internal/runtime/appsessions"
+	"github.com/madou1217/ai_home/internal/runtime/netguard"
 )
 
 // Entry describes a selector-backed proxy entry for the recorded row.
@@ -25,6 +28,8 @@ type Entry struct {
 
 // Options is one launch attempt after the caller resolved the proxy.
 type Options struct {
+	Target     netguard.Target
+	Activation *applaunch.Activation
 	Home       string
 	App        launcher.App
 	ProxyURL   string
@@ -37,10 +42,23 @@ type Options struct {
 	Entry      Entry
 }
 
+// ProfileDir keeps Chromium from handing different account/slot launches
+// to one process even when both use the same proxy port. Never use a raw
+// account or user-supplied slot as a path component.
+func ProfileDir(app launcher.App, proxyURL, home string, target netguard.Target) string {
+	dir := applaunch.ProfileDir(app, proxyURL, home)
+	if dir == "" || (target.AccountRef == "" && target.InstanceSlot == "") {
+		return dir
+	}
+	scope := sha256.Sum256([]byte(app.ID + "\x00" + target.AccountRef + "\x00" + target.InstanceSlot))
+	return fmt.Sprintf("%s-%x", dir, scope[:12])
+}
+
 // Open starts the app with the resolved proxy, using the shared applaunch
 // options (independent instance, sandbox, Chromium extra args).
 func Open(ctx context.Context, options Options) (applaunch.ProxyMode, error) {
 	return applaunch.OpenWithProxy(ctx, options.App, applaunch.ProxyOptions{
+		Activation:  options.Activation,
 		URL:         strings.TrimSpace(options.ProxyURL),
 		AIHomeDir:   options.Home,
 		ProfileDir:  options.ProfileDir,
@@ -61,6 +79,14 @@ func Record(ctx context.Context, options Options, mode applaunch.ProxyMode) (app
 		strings.TrimSpace(options.ProxyURL),
 		string(mode),
 	)
+	if activation := options.Activation; activation != nil && activation.PID > 1 {
+		instance.PIDs = []int{activation.PID}
+		instance.PIDStarts = map[int]int64{activation.PID: activation.StartedMicro}
+		instance.Adopted = activation.Adopted
+		instance.Executable = activation.Image
+	}
+	instance.AccountRef = options.Target.AccountRef
+	instance.InstanceSlot = options.Target.InstanceSlot
 	instance.EgressIP = strings.TrimSpace(options.EgressIP)
 	if options.Strict {
 		// Fail closed on restart even when remembering was disabled or the

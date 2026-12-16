@@ -35,7 +35,7 @@ func (handler *Handler) restart(ctx context.Context, id string) commandResult {
 	if !current.Live || current.Manual {
 		return commandResult{http.StatusConflict, map[string]any{"ok": false, "error": "instance_not_running", "message": "只支持重启已核实的本机应用"}}
 	}
-	target := netguard.Target{Provider: current.AppID, Surface: "desktop"}
+	target := netguard.Target{Provider: current.AppID, Surface: "desktop", AccountRef: current.AccountRef, InstanceSlot: current.InstanceSlot}
 	// Get the last durable policy, not a cached profile from before a CLI
 	// launch or reset. A profile alone cannot disprove a guarded instance.
 	profile, found, readErr := launchprofile.New(handler.aiHomeDir).Get(target)
@@ -44,7 +44,7 @@ func (handler *Handler) restart(ctx context.Context, id string) commandResult {
 		return commandResult{http.StatusConflict, map[string]any{"ok": false, "error": "strict_restart_unsupported", "message": "严格模式实例请从启动表单重新启动（需要先挂 Guard）"}}
 	}
 	spec, specErr := policy.Proxy.Normalize()
-	if handler.profiles == nil || readErr != nil || !found || specErr != nil || policy.Validate("") != nil ||
+	if handler.profiles == nil || readErr != nil || !found || specErr != nil || launchprofile.ValidateDesktopPolicy(policy) != nil ||
 		(current.Proxied && spec.Kind == netguard.ProxyDirect) || (policy.Mode == netguard.ModeDirect && spec.Kind != netguard.ProxyDirect) {
 		return commandResult{http.StatusConflict, map[string]any{"ok": false, "error": "restart_policy_unverified", "message": "无法确认原实例的网络策略，未结束原实例，请从启动表单重新启动"}}
 	}
@@ -55,6 +55,9 @@ func (handler *Handler) restart(ctx context.Context, id string) commandResult {
 	app, resolveErr := resolveApp(result.Apps, current.AppID, "")
 	if resolveErr != nil {
 		return commandResult{http.StatusNotFound, map[string]any{"ok": false, "error": "app_not_found", "message": "应用不在当前目录"}}
+	}
+	if applaunch.ProxyModeFor(app) == applaunch.ProxyModeSystem && spec.Kind != netguard.ProxyDirect {
+		return commandResult{http.StatusConflict, map[string]any{"ok": false, "error": "system_network_required", "message": applaunch.ErrSystemNetwork.Error()}}
 	}
 	proxyURL := ""
 	var entry appproxyserve.Entry
@@ -74,7 +77,7 @@ func (handler *Handler) restart(ctx context.Context, id string) commandResult {
 		}
 		proxyURL = entry.URL
 	}
-	if ctx.Err() != nil || (spec.Kind != netguard.ProxyDirect && proxyURL == "") {
+	if ctx.Err() != nil || launchprofile.ValidateResolved(policy, proxyURL) != nil {
 		return commandResult{http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "restart_failed"}}
 	}
 	killed, killErr := appsessions.New(handler.aiHomeDir).Kill(ctx, []string{id})
@@ -93,13 +96,16 @@ func (handler *Handler) restart(ctx context.Context, id string) commandResult {
 		}
 		proxyURL = entry.URL
 	}
-	if ctx.Err() != nil || (spec.Kind != netguard.ProxyDirect && proxyURL == "") {
+	if ctx.Err() != nil || launchprofile.ValidateResolved(policy, proxyURL) != nil {
 		return commandResult{http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "restart_failed"}}
 	}
+	profileDir := launchflow.ProfileDir(app, proxyURL, handler.aiHomeDir, target)
+	activation := &applaunch.Activation{}
 	mode, launchErr := handler.launcher.OpenWithProxy(ctx, app, applaunch.ProxyOptions{
+		Activation:  activation,
 		URL:         proxyURL,
 		AIHomeDir:   handler.aiHomeDir,
-		ProfileDir:  applaunch.ProfileDir(app, proxyURL, handler.aiHomeDir),
+		ProfileDir:  profileDir,
 		Independent: true,
 	})
 	if launchErr != nil {
@@ -108,11 +114,19 @@ func (handler *Handler) restart(ctx context.Context, id string) commandResult {
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	instance, recordErr := launchflow.Record(finish, launchflow.Options{
-		Home: handler.aiHomeDir, App: app, ProxyURL: proxyURL, ProfileDir: applaunch.ProfileDir(app, proxyURL, handler.aiHomeDir),
-		Entry: launchflow.Entry{Selector: entry.Selector, Country: entry.Country, CityCode: entry.CityCode, Region: entry.Region, PID: entry.PID},
+		Target:     target,
+		Activation: activation,
+		Home:       handler.aiHomeDir,
+		App:        app,
+		ProxyURL:   proxyURL,
+		ProfileDir: profileDir,
+		Entry:      launchflow.Entry{Selector: entry.Selector, Country: entry.Country, CityCode: entry.CityCode, Region: entry.Region, PID: entry.PID},
 	}, mode)
 	if recordErr != nil {
 		return commandResult{http.StatusInternalServerError, map[string]any{"ok": false, "error": "record_failed", "message": recordErr.Error()}}
+	}
+	if activation.PID > 1 && !instance.Live {
+		return commandResult{http.StatusConflict, map[string]any{"ok": false, "error": "activation_exited", "message": "Windows 应用重启后已退出，请核对运行状态"}}
 	}
 	return commandResult{http.StatusOK, map[string]any{"ok": true, "instance": instance}}
 }

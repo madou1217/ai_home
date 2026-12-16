@@ -23,16 +23,19 @@ import (
 )
 
 type launchRequest struct {
-	ID            string   `json:"id"`
-	Query         string   `json:"query"`
-	Proxy         bool     `json:"proxy"`
-	ProxyURL      string   `json:"proxyUrl"`
-	ProxySelector string   `json:"proxySelector"`
-	NetworkMode   string   `json:"networkMode"`
-	DNS           string   `json:"dns"`
-	Remember      *bool    `json:"remember"`
-	Force         bool     `json:"force"`
-	Arguments     []string `json:"arguments"`
+	ProfileVersion *int64   `json:"profileVersion"`
+	ID             string   `json:"id"`
+	Query          string   `json:"query"`
+	Proxy          *bool    `json:"proxy"`
+	AccountRef     string   `json:"accountRef"`
+	InstanceSlot   string   `json:"instanceSlot"`
+	ProxyURL       string   `json:"proxyUrl"`
+	ProxySelector  string   `json:"proxySelector"`
+	NetworkMode    string   `json:"networkMode"`
+	DNS            string   `json:"dns"`
+	Remember       *bool    `json:"remember"`
+	Force          bool     `json:"force"`
+	Arguments      []string `json:"arguments"`
 }
 
 func (handler *Handler) launch(ctx context.Context, payload launchRequest) commandResult {
@@ -48,7 +51,23 @@ func (handler *Handler) launch(ctx context.Context, payload launchRequest) comma
 		}
 		return commandResult{http.StatusBadRequest, map[string]any{"ok": false, "error": code}}
 	}
-	if app.Kind == "uwp" {
+	target := netguard.Target{Provider: app.ID, Surface: "desktop", AccountRef: strings.TrimSpace(payload.AccountRef), InstanceSlot: strings.TrimSpace(payload.InstanceSlot)}
+	policy, version, err := handler.profiles.ResolveDesktop(target, launchprofile.DesktopSettings{
+		Mode: payload.NetworkMode, DNS: payload.DNS, Proxy: payload.Proxy, Selector: payload.ProxySelector, URL: payload.ProxyURL,
+	}, payload.ProfileVersion)
+	if errors.Is(err, launchprofile.ErrChanged) {
+		return profileChanged()
+	}
+	if err != nil {
+		return commandResult{http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": err.Error()}}
+	}
+	if applaunch.ProxyModeFor(app) == applaunch.ProxyModeSystem && policy.Mode != netguard.ModeDirect {
+		return commandResult{http.StatusBadRequest, map[string]any{"ok": false, "error": "system_network_required", "message": applaunch.ErrSystemNetwork.Error()}}
+	}
+	if policy.Mode == netguard.ModeStrict && runtime.GOOS == "windows" && applaunch.NeedsWindowsShell(app) {
+		return commandResult{http.StatusConflict, map[string]any{"ok": false, "error": "guard_unavailable", "message": "Windows Shell 无法在启动前挂载严格隔离，未启动应用", "canContinue": false}}
+	}
+	if app.Kind == launcher.KindUWP {
 		existing, listErr := appsessions.New(handler.aiHomeDir).List(ctx)
 		if listErr == nil {
 			for _, instance := range existing {
@@ -63,28 +82,11 @@ func (handler *Handler) launch(ctx context.Context, payload launchRequest) comma
 			}
 		}
 	}
-	selector := strings.TrimSpace(payload.ProxySelector)
-	customURL := strings.TrimSpace(payload.ProxyURL)
-	if selector != "" && customURL != "" {
-		return commandResult{http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "proxySelector 与 proxyUrl 只能指定一个"}}
-	}
-	networkMode := strings.TrimSpace(payload.NetworkMode)
-	switch netguard.Mode(networkMode) {
-	case "", netguard.ModeDirect, netguard.ModeCooperative, netguard.ModeStrict:
-	default:
-		return commandResult{http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "networkMode 必须是 direct / cooperative / strict_proxy"}}
-	}
-	dnsMode := netguard.DNSMode(strings.TrimSpace(payload.DNS))
-	switch dnsMode {
-	case netguard.DNSProxy, netguard.DNSBridge, netguard.DNSLocal:
-	case "":
-		dnsMode = netguard.DNSProxy
-	default:
-		return commandResult{http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "dns 必须是 proxy / doh_bridge / local"}}
-	}
+	dnsMode := policy.DNS
+	selector := policy.Proxy.Selector
 	entry := appproxyserve.Entry{}
 	proxyURL := ""
-	if payload.Proxy || selector != "" {
+	if policy.Proxy.Kind != netguard.ProxyDirect {
 		if selector != "" {
 			if handler.proxyEntries == nil {
 				return commandResult{http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "proxy_entries_unavailable", "message": "临时节点/地区入口不可用"}}
@@ -96,14 +98,17 @@ func (handler *Handler) launch(ctx context.Context, payload launchRequest) comma
 			entry = ensured
 			proxyURL = entry.URL
 		} else {
-			proxyURL = customURL
+			proxyURL = policy.Proxy.URL
 			if proxyURL == "" {
 				proxyURL = applaunch.DefaultProxyURL(handler.aiHomeDir)
 			}
 		}
 	}
+	if err := launchprofile.ValidateResolved(policy, proxyURL); err != nil {
+		return commandResult{http.StatusBadGateway, map[string]any{"ok": false, "error": "proxy_entry_failed", "message": err.Error()}}
+	}
 	preflightWarning := ""
-	strictMode := netguard.Mode(networkMode) == netguard.ModeStrict
+	strictMode := policy.Mode == netguard.ModeStrict
 	sandboxGUI := false
 	if strictMode {
 		if proxyURL == "" {
@@ -162,9 +167,10 @@ func (handler *Handler) launch(ctx context.Context, payload launchRequest) comma
 		extraArgs = append(extraArgs, argument)
 	}
 	launchOptions := applaunch.ProxyOptions{
+		Activation:  &applaunch.Activation{},
 		URL:         proxyURL,
 		AIHomeDir:   handler.aiHomeDir,
-		ProfileDir:  applaunch.ProfileDir(app, proxyURL, handler.aiHomeDir),
+		ProfileDir:  launchflow.ProfileDir(app, proxyURL, handler.aiHomeDir, target),
 		ExtraArgs:   extraArgs,
 		Independent: true,
 		Sandbox:     sandboxGUI,
@@ -216,6 +222,13 @@ func (handler *Handler) launch(ctx context.Context, payload launchRequest) comma
 	if err := ctx.Err(); err != nil {
 		return commandResult{http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "launch_cancelled"}}
 	}
+	// Preflight may have taken seconds. Do not start with a stale policy.
+	if handler.profiles != nil {
+		current, _, readErr := handler.profiles.Get(target)
+		if readErr != nil || current.UpdatedAt != version {
+			return profileChanged()
+		}
+	}
 	mode, err := handler.launcher.OpenWithProxy(ctx, app, launchOptions)
 	if err != nil {
 		if earlyGuardPID != 0 {
@@ -228,11 +241,13 @@ func (handler *Handler) launch(ctx context.Context, payload launchRequest) comma
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	instance, recordErr := launchflow.Record(finish, launchflow.Options{
+		Target:     target,
+		Activation: launchOptions.Activation,
 		Strict:     strictMode,
 		Home:       handler.aiHomeDir,
 		App:        app,
 		ProxyURL:   proxyURL,
-		ProfileDir: applaunch.ProfileDir(app, proxyURL, handler.aiHomeDir),
+		ProfileDir: launchOptions.ProfileDir,
 		EgressIP:   egressIP,
 		Entry: launchflow.Entry{
 			Selector: entry.Selector,
@@ -283,13 +298,15 @@ func (handler *Handler) launch(ctx context.Context, payload launchRequest) comma
 			instance, guardWarning = handler.startGuard(instance)
 		}
 	}
+	if launchOptions.Activation.PID > 1 && !instance.Live {
+		return commandResult{http.StatusConflict, map[string]any{"ok": false, "error": "activation_exited", "message": "Windows 应用已退出，未更新启动记忆"}}
+	}
 	if strictMode && (!instance.GuardActive || guardWarning != "") {
 		// Opening the app already happened. Don't report a verified strict launch,
 		// remember this as a success or automatically retry a side effect.
 		return commandResult{http.StatusConflict, map[string]any{"ok": false, "error": "guard_unverified", "instanceId": instance.ID, "message": "应用已发起启动，但严格隔离未确认，请检查看台：" + guardWarning}}
 	}
-	dnsName := string(dnsMode)
-	profile, profileErr := handler.rememberProfile(app, entry, proxyURL, selector, customURL, payload.Proxy, networkMode, dnsName, payload.Remember)
+	profile, profileErr := handler.rememberProfile(target, entry, proxyURL, policy, payload.Remember, version)
 	responsePayload := map[string]any{
 		"ok":            true,
 		"app":           viewFor(app),
@@ -394,49 +411,26 @@ func (handler *Handler) startGuard(instance appsessions.Instance) (appsessions.I
 }
 
 func (handler *Handler) rememberProfile(
-	app launcher.App,
+	target netguard.Target,
 	entry appproxyserve.Entry,
-	proxyURL, selector, customURL string,
-	proxyRequested bool,
-	networkMode string,
-	dns string,
+	proxyURL string,
+	policy netguard.Policy,
 	remember *bool,
+	version int64,
 ) (*launchprofile.Profile, error) {
 	if remember != nil && !*remember {
 		return nil, nil
 	}
 	if handler.profiles == nil {
-		return nil, nil
+		return nil, errors.New("启动配置存储不可用")
 	}
-	spec := netguard.ProxySpec{Kind: netguard.ProxyDirect}
-	switch {
-	case selector != "":
-		spec = netguard.ProxySpec{Kind: netguard.ProxySelector, Selector: selector}
-	case customURL != "":
-		spec = netguard.ProxySpec{Kind: netguard.ProxyURL, URL: customURL}
-	case proxyRequested:
-		spec = netguard.ProxySpec{Kind: netguard.ProxyLocal}
-	}
-	if _, err := spec.Normalize(); err != nil {
-		return nil, err
-	}
-	mode := netguard.Mode(networkMode)
-	if mode == "" {
-		if proxyURL != "" {
-			mode = netguard.ModeCooperative
-		} else {
-			mode = netguard.ModeDirect
-		}
-	}
-	profile, err := launchprofile.Remember(
-		handler.aiHomeDir,
-		netguard.Target{Provider: app.ID, Surface: "desktop"},
-		netguard.Policy{Mode: mode, Proxy: spec, DNS: netguard.DNSMode(dns)},
-		proxyURL,
-		entry.Region,
-	)
+	profile, err := handler.profiles.Remember(target, policy, proxyURL, entry.Region, version)
 	if err != nil {
 		return nil, err
 	}
 	return &profile, nil
+}
+
+func profileChanged() commandResult {
+	return commandResult{http.StatusConflict, map[string]any{"ok": false, "error": "profile_changed", "message": launchprofile.ErrChanged.Error()}}
 }

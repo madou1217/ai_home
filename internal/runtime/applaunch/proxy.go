@@ -3,6 +3,7 @@ package applaunch
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/url"
 	"os"
@@ -26,6 +27,8 @@ const (
 	ProxyModeChromium ProxyMode = "chromium"
 	// ProxyModeEnvironment 通过进程环境变量挂代理（尽力，应用可能忽略）。
 	ProxyModeEnvironment ProxyMode = "environment"
+	// Microsoft Store delegates acquisition and downloads to Windows.
+	ProxyModeSystem ProxyMode = "system"
 )
 
 // Label 返回给用户看的中文能力说明。
@@ -33,6 +36,8 @@ func (mode ProxyMode) Label() string {
 	switch mode {
 	case ProxyModeChromium:
 		return "浏览器参数"
+	case ProxyModeSystem:
+		return "Windows 系统网络"
 	case ProxyModeEnvironment:
 		return "环境变量（尽力）"
 	default:
@@ -40,8 +45,19 @@ func (mode ProxyMode) Label() string {
 	}
 }
 
+// Activation identifies the process returned by Windows package activation.
+type Activation struct {
+	PID          int
+	Adopted      bool
+	StartedMicro int64
+	Image        string
+}
+
+var ErrSystemNetwork = errors.New("Microsoft Store 由 Windows 管理联网和安装，不能指定单应用代理。请选择系统网络，或使用 aih winget 查询商店")
+
 // ProxyOptions 描述一次带代理的启动。
 type ProxyOptions struct {
+	Activation *Activation
 	// URL 是代理入口，例如 http://127.0.0.1:6152。
 	URL string
 	// AIHomeDir 决定 Chromium 独立 profile 的存放位置。
@@ -64,6 +80,9 @@ type ProxyOptions struct {
 
 // ProxyModeFor 判定应用的代理能力。
 func ProxyModeFor(app launcher.App) ProxyMode {
+	if strings.EqualFold(strings.TrimSpace(app.Path), `shell:AppsFolder\Microsoft.WindowsStore_8wekyb3d8bbwe!App`) {
+		return ProxyModeSystem
+	}
 	haystack := strings.ToLower(strings.Join([]string{
 		app.Name,
 		app.Path,
@@ -85,12 +104,22 @@ func ProxyModeFor(app launcher.App) ProxyMode {
 	return ProxyModeEnvironment
 }
 
+// NeedsWindowsShell reports whether Windows must hand off to the Shell.
+// Unlike a suspended child, the Shell cannot be held for pre-launch isolation.
+func NeedsWindowsShell(app launcher.App) bool {
+	path := strings.ToLower(strings.TrimSpace(app.Path))
+	return (strings.HasPrefix(path, `shell:appsfolder\`) || strings.HasSuffix(path, ".lnk")) && ProxyModeFor(app) != ProxyModeChromium
+}
+
 // OpenWithProxy 启动一个独立实例并注入本次进程的代理。
 //
 // URL 为空时退化为普通启动，返回应用自身的代理能力供调用方展示。
 func OpenWithProxy(ctx context.Context, app launcher.App, options ProxyOptions) (ProxyMode, error) {
 	mode := ProxyModeFor(app)
 	proxyURL := strings.TrimSpace(options.URL)
+	if mode == ProxyModeSystem && proxyURL != "" {
+		return mode, ErrSystemNetwork
+	}
 	if proxyURL == "" && !options.Independent {
 		return mode, New().Open(ctx, app)
 	}

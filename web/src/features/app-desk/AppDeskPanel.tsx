@@ -7,7 +7,7 @@ import {
   DeleteOutlined,
   DesktopOutlined,
   DisconnectOutlined,
-  EditOutlined,
+  SaveOutlined,
   ExclamationCircleOutlined,
   FileTextOutlined,
   HistoryOutlined,
@@ -30,12 +30,12 @@ import {
   sanitizeProxyUrl,
   type AppDeskCapabilities,
   type AppDeskInstance,
-  type AppDeskLaunchProfile,
   type AppDeskProxyStatus,
   type AppDeskView,
   type LocalApp
 } from './app-desk-api';
 import { cliTerminalHint, cliTerminalLabel, liveCliSummary } from './desk-cli';
+import { useLaunchProfile, type LaunchProxyMode } from './use-launch-profile';
 import './AppDeskPanel.css';
 
 const POLL_INTERVAL_MS = 1500;
@@ -82,7 +82,6 @@ const SAMPLE_COMMAND = 'aih app "Google Chrome" --proxy';
 const SAMPLE_PROXY_URL = 'http://127.0.0.1:6156';
 
 type ProxyVisualState = 'active' | 'reconnecting' | 'stopped';
-type LaunchProxyMode = 'direct' | 'default' | 'selector' | 'custom';
 type DeskListView = 'active' | 'history';
 
 interface ReconnectBanner {
@@ -265,19 +264,7 @@ function AppDeskWorkspace() {
   const [appCatalog, setAppCatalog] = useState<LocalApp[]>([]);
   const [appCatalogLoading, setAppCatalogLoading] = useState(false);
   const [launchAppId, setLaunchAppId] = useState('');
-  const [launchProxyMode, setLaunchProxyMode] = useState<LaunchProxyMode>('default');
-  const [launchProxyUrl, setLaunchProxyUrl] = useState('');
-  const [launchSelector, setLaunchSelector] = useState('');
   const [launching, setLaunching] = useState(false);
-  const [launchStrict, setLaunchStrict] = useState(false);
-  const [launchDNSStrict, setLaunchDNSStrict] = useState(false);
-  const [rememberedProfile, setRememberedProfile] = useState<AppDeskLaunchProfile | null>(null);
-  const [profileEditorOpen, setProfileEditorOpen] = useState(false);
-  const [profileMode, setProfileMode] = useState<'direct' | 'cooperative' | 'strict_proxy'>('strict_proxy');
-  const [profileProxyKind, setProfileProxyKind] = useState<'direct' | 'selector' | 'url'>('selector');
-  const [profileSelector, setProfileSelector] = useState('');
-  const [profileUrl, setProfileUrl] = useState('');
-  const [profileSaving, setProfileSaving] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
   const [logLoading, setLogLoading] = useState(false);
   const [logTitle, setLogTitle] = useState('');
@@ -452,65 +439,11 @@ function AppDeskWorkspace() {
     [appCatalog, launchAppId]
   );
 
-  useEffect(() => {
-    if (!launchOpen || !launchAppId) {
-      setRememberedProfile(null);
-      return;
-    }
-    let cancelled = false;
-    void appDeskAPI.getProfile(launchAppId)
-      .then((profile) => {
-        if (cancelled) return;
-        setRememberedProfile(profile);
-        const spec = profile?.policy?.proxy;
-        if (!spec) return;
-        switch (spec.kind) {
-          case 'selector':
-            if (spec.selector) {
-              setLaunchProxyMode('selector');
-              setLaunchSelector(spec.selector);
-            }
-            break;
-          case 'url':
-            if (spec.url) {
-              setLaunchProxyMode('custom');
-              setLaunchProxyUrl(spec.url);
-            }
-            break;
-          case 'local':
-            setLaunchProxyMode('default');
-            break;
-          case 'direct':
-            setLaunchProxyMode('direct');
-            break;
-          default:
-            break;
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setRememberedProfile(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [launchOpen, launchAppId]);
-
-  const launchCustomUrl = launchProxyUrl.trim();
-  const launchSelectorValue = launchSelector.trim();
-  const launchSelectorValid = launchProxyMode !== 'selector'
-    || (launchSelectorValue.length > 0 && !/[\r\n]/.test(launchSelectorValue));
-  const launchCustomValid = (() => {
-    if (launchProxyMode !== 'custom' || !launchCustomUrl) return false;
-    try {
-      const parsed = new URL(launchCustomUrl);
-      return ['http:', 'https:', 'socks5:', 'socks5h:', 'socks:'].includes(parsed.protocol) && Boolean(parsed.host);
-    } catch {
-      return false;
-    }
-  })();
-  const launchReady = canManage && Boolean(launchAppId)
-    && (launchProxyMode !== 'custom' || launchCustomValid)
-    && (launchProxyMode !== 'selector' || launchSelectorValid);
+  const profile = useLaunchProfile(launchOpen ? selectedApp : undefined);
+  const { mode: launchProxyMode, url: launchProxyUrl, strict: launchStrict,
+    selector: launchSelector, dnsStrict: launchDNSStrict } = profile.draft;
+  const rememberedProfile = profile.saved;
+  const launchReady = canManage && profile.ready && !appCatalogLoading;
   const selectedAppMode = selectedApp?.proxyMode === 'chromium'
     ? '浏览器参数（独立 profile + --proxy-server，可靠生效）'
     : selectedApp
@@ -692,11 +625,15 @@ function AppDeskWorkspace() {
     }
   };
 
-  const loadAppCatalog = useCallback(async () => {
+  const loadAppCatalog = useCallback(async (refresh = false) => {
     setAppCatalogLoading(true);
     try {
-      const apps = await appDeskAPI.listApps();
-      if (mountedRef.current) setAppCatalog(apps);
+      const apps = await appDeskAPI.listApps(refresh);
+      if (mountedRef.current) {
+        setAppCatalog(apps);
+        setLaunchAppId(id => apps.some(app => app.id === id) ? id : '');
+        if (refresh) message.success(`已刷新应用目录，共 ${apps.length} 个应用`);
+      }
     } catch (error: unknown) {
       if (mountedRef.current) {
         showFeedback('error', `读取应用列表失败：${describeAppDeskError(error, '应用列表读取失败')}`);
@@ -729,11 +666,7 @@ function AppDeskWorkspace() {
     try {
       const result = await appDeskAPI.launchApp({
         id: launchAppId,
-        proxy: launchProxyMode !== 'direct',
-        proxyUrl: launchProxyMode === 'custom' ? launchCustomUrl : undefined,
-        proxySelector: launchProxyMode === 'selector' ? launchSelectorValue : undefined,
-        networkMode: launchProxyMode === 'direct' ? 'direct' : launchStrict ? 'strict_proxy' : 'cooperative',
-        dns: launchStrict && launchDNSStrict ? 'doh_bridge' : 'proxy',
+        ...profile.launch,
         force
       });
       if (!mountedRef.current) return;
@@ -742,12 +675,13 @@ function AppDeskWorkspace() {
         ? `节点/地区 ${result.proxySelector}${result.proxyRegion ? ` · ${result.proxyRegion}` : ''}（代理 ${sanitizeProxyUrl(result.proxyUrl)}）`
         : result.proxyUrl
           ? `代理 ${sanitizeProxyUrl(result.proxyUrl)}（${result.proxyLabel || result.app.proxyLabel}）`
-          : '直连';
-      if (result.preflight?.warning) {
-        showFeedback('info', `已启动 ${result.app.name}`, result.preflight.warning);
-        message.warning(result.preflight.warning);
+          : result.proxyMode === 'system' ? 'Windows 系统网络' : '直连';
+      const warning = [result.preflight?.warning, result.profileError && `未记住网络设置：${result.profileError}`].filter(Boolean).join(' · ');
+      if (warning) {
+        showFeedback('info', `已启动 ${result.app.name}`, warning);
+        message.warning(warning);
       } else {
-        showFeedback('success', `已启动 ${result.app.name}`, `${proxyText} · 独立实例`);
+        showFeedback('success', `已启动 ${result.app.name}`, proxyText);
         message.success(`已启动 ${result.app.name}（${proxyText}）`);
       }
       setLaunchOpen(false);
@@ -756,7 +690,8 @@ function AppDeskWorkspace() {
     } catch (error: unknown) {
       if (!mountedRef.current) return;
       const info = extractAppDeskError(error, '启动应用失败');
-      if (info.code === 'guard_unverified' || info.code === 'record_failed') {
+      if (info.code === 'profile_changed') profile.retry();
+      if (info.code === 'guard_unverified' || info.code === 'record_failed' || info.code === 'activation_exited') {
         mutationEpochRef.current += 1;
         setLaunchOpen(false);
         setView('active');
@@ -768,7 +703,7 @@ function AppDeskWorkspace() {
           content: (
             <div>
               <p>{info.message}</p>
-              <p>继续启动后，应用只会走该代理；入口仍不可用时会直接失败，不会回退直连。</p>
+              <p>入口仍不可用时，联网可能失败。未启用严格隔离的应用也可能绕过代理。</p>
             </div>
           ),
           okText: '仍然启动',
@@ -1041,7 +976,7 @@ function AppDeskWorkspace() {
               </Tooltip>
             </div>
           ) : (
-            <span className="app-desk-muted">直连</span>
+            <span className="app-desk-muted">{instance.proxyMode === 'system' ? '系统网络' : '直连'}</span>
           )}
           {!readOnly && !historyMode && !instance.manual && !guarded ? (
             <Tooltip title="重启（非严格模式；严格模式请从启动表单重开）">
@@ -1510,7 +1445,7 @@ function AppDeskWorkspace() {
       <Modal
         title="启动应用"
         open={launchOpen}
-        onCancel={() => setLaunchOpen(false)}
+        onCancel={() => { if (!launching && !profile.saving) setLaunchOpen(false); }}
         onOk={() => void handleLaunch()}
         okText="启动"
         cancelText="取消"
@@ -1519,217 +1454,168 @@ function AppDeskWorkspace() {
         width={560}
       >
         <div className="app-desk-launch-form">
-          <label className="app-desk-launch-field">
-            <span className="app-desk-launch-label">应用</span>
+          <div className="app-desk-launch-field">
+            <div className="app-desk-catalog-label">
+              <span className="app-desk-launch-label">应用</span>
+              <Button size="small" type="text" icon={<ReloadOutlined />} loading={appCatalogLoading}
+                disabled={launching || profile.saving} onClick={() => void loadAppCatalog(true)}>
+                刷新应用目录
+              </Button>
+            </div>
             <Select
               showSearch
               allowClear
+              aria-label="搜索本机应用"
+              disabled={launching || profile.saving || appCatalogLoading}
               loading={appCatalogLoading}
               value={launchAppId || undefined}
               placeholder="搜索本机应用（与 alt+space / aih app 同源）"
-              optionFilterProp="label"
+              optionFilterProp="searchText"
               onChange={(value) => setLaunchAppId(value || '')}
               options={appCatalog.map((app) => ({
                 value: app.id,
+                searchText: [app.name, app.kind, ...(app.aliases || [])].join(' '),
                 label: `${app.name}${app.kind ? `（${app.kind}）` : ''}`
               }))}
               notFoundContent={appCatalogLoading ? <Spin size="small" /> : '没有匹配的应用'}
             />
-          </label>
+          </div>
           {selectedApp ? <p className="app-desk-launch-hint">{selectedApp.path}</p> : null}
-          {rememberedProfile?.policy?.proxy ? (
+          {selectedApp && !profile.loaded && !profile.problem ? <Spin size="small" /> : null}
+          {profile.problem ? (
+            <div className="app-desk-launch-hint" role="status">
+              {profile.problem}
+              <Button size="small" type="text" onClick={profile.retry} disabled={profile.saving}>重试</Button>
+            </div>
+          ) : null}
+          {rememberedProfile ? (
             <div className="app-desk-launch-hint">
-              已记住上次：
-              {rememberedProfile.policy.proxy.kind === 'selector'
-                ? `节点/地区 ${rememberedProfile.policy.proxy.selector || '—'}`
-                : rememberedProfile.policy.proxy.kind === 'url'
-                  ? `自定义 ${sanitizeProxyUrl(rememberedProfile.policy.proxy.url)}`
-                  : rememberedProfile.policy.proxy.kind === 'local'
-                    ? '本机代理'
-                    : '直连'}
-              {rememberedProfile.lastRegion ? ` · ${rememberedProfile.lastRegion}` : ''}
-              （启动成功后自动更新）
-              <Button
-                size="small"
-                type="text"
-                icon={<EditOutlined />}
-                aria-label="编辑记住的启动配置"
-                onClick={() => {
-                  setProfileMode((rememberedProfile.policy.mode as 'direct' | 'cooperative' | 'strict_proxy') || 'strict_proxy');
-                  const kind = rememberedProfile.policy.proxy.kind;
-                  setProfileProxyKind(kind === 'url' ? 'url' : kind === 'direct' ? 'direct' : 'selector');
-                  setProfileSelector(rememberedProfile.policy.proxy.selector || '');
-                  setProfileUrl(rememberedProfile.policy.proxy.url || '');
-                  setProfileEditorOpen(true);
-                }}
-              >
-                编辑
-              </Button>
-              <Popconfirm
-                title="重置记住的启动配置？"
-                okText="重置"
-                cancelText="取消"
-                onConfirm={() => {
-                  if (!launchAppId) return;
-                  void appDeskAPI.resetProfile(launchAppId).then(() => {
-                    setRememberedProfile(null);
-                    message.success('已重置启动配置');
-                  }).catch((error: unknown) => message.error(describeAppDeskError(error)));
-                }}
-              >
-                <Button size="small" type="text" icon={<DeleteOutlined />} aria-label="重置记住的启动配置">
-                  重置
-                </Button>
+              {!profile.problem ? (
+                <>已记住：{profile.system ? 'Windows 系统网络'
+                  : rememberedProfile.policy.proxy.kind === 'selector'
+                    ? `节点/地区 ${rememberedProfile.policy.proxy.selector || '—'}`
+                    : rememberedProfile.policy.proxy.kind === 'url'
+                      ? `自定义 ${sanitizeProxyUrl(rememberedProfile.policy.proxy.url)}`
+                      : rememberedProfile.policy.proxy.kind === 'local' ? '本机代理' : '直连'}
+                  {rememberedProfile.policy.mode === 'strict_proxy' ? ' · 严格隔离' : ''}
+                </>
+              ) : null}
+              <Popconfirm title="重置记住的启动配置？" okText="重置" cancelText="取消"
+                onConfirm={() => profile.persist(true)}>
+                <Button size="small" type="text" icon={<DeleteOutlined />} aria-label="重置记住的启动配置"
+                  disabled={launching || profile.saving}>重置</Button>
               </Popconfirm>
             </div>
           ) : null}
-          <Modal
-            open={profileEditorOpen}
-            title="编辑记住的启动配置"
-            okText="保存"
-            cancelText="取消"
-            confirmLoading={profileSaving}
-            onCancel={() => setProfileEditorOpen(false)}
-            onOk={() => {
-              if (!launchAppId) return;
-              setProfileSaving(true);
-              void appDeskAPI.updateProfile(launchAppId, {
-                networkMode: profileMode,
-                proxySelector: profileProxyKind === 'selector' ? profileSelector.trim() : undefined,
-                proxyUrl: profileProxyKind === 'url' ? profileUrl.trim() : undefined
-              }).then((saved) => {
-                setRememberedProfile(saved);
-                setProfileEditorOpen(false);
-                message.success('已保存启动配置');
-              }).catch((error: unknown) => message.error(describeAppDeskError(error))).finally(() => setProfileSaving(false));
-            }}
-          >
-            <div className="app-desk-launch-field">
-              <span className="app-desk-launch-label">网络策略</span>
-              <Segmented
-                block
-                value={profileMode}
-                onChange={(value) => setProfileMode(value as 'direct' | 'cooperative' | 'strict_proxy')}
-                options={[
-                  { value: 'direct', label: '直连' },
-                  { value: 'cooperative', label: '协作' },
-                  { value: 'strict_proxy', label: '严格代理' }
-                ]}
-              />
-            </div>
-            <div className="app-desk-launch-field">
-              <span className="app-desk-launch-label">代理来源</span>
-              <Segmented
-                block
-                value={profileProxyKind}
-                onChange={(value) => setProfileProxyKind(value as 'direct' | 'selector' | 'url')}
-                options={[
-                  { value: 'direct', label: '直连' },
-                  { value: 'selector', label: '节点/地区' },
-                  { value: 'url', label: '自定义 URL' }
-                ]}
-              />
-            </div>
-            {profileProxyKind === 'selector' ? (
-              <div className="app-desk-launch-field">
-                <span className="app-desk-launch-label">选择器</span>
-                <Input value={profileSelector} onChange={(event) => setProfileSelector(event.target.value)} placeholder="jp / us,sg / auto / 节点名" />
-              </div>
-            ) : null}
-            {profileProxyKind === 'url' ? (
-              <div className="app-desk-launch-field">
-                <span className="app-desk-launch-label">代理 URL</span>
-                <Input value={profileUrl} onChange={(event) => setProfileUrl(event.target.value)} placeholder="http://127.0.0.1:6152" />
-              </div>
-            ) : null}
-            <p className="app-desk-launch-hint">只保存网络策略，不保存凭据；下次启动生效。</p>
-          </Modal>
-
-          <div className="app-desk-launch-field">
-            <span className="app-desk-launch-label">代理参数</span>
-            <Segmented
-              block
-              value={launchProxyMode}
-              onChange={(value) => setLaunchProxyMode(value as LaunchProxyMode)}
-              options={[
-                { value: 'direct', label: '直连' },
-                { value: 'default', label: '本机' },
-                { value: 'selector', label: '节点/地区' },
-                { value: 'custom', label: '自定义' }
-              ]}
-            />
-          </div>
-
-          {launchProxyMode !== 'direct' ? (
-            <Checkbox checked={launchStrict} onChange={(event) => setLaunchStrict(event.target.checked)}>
-              严格隔离（实验）：Guard 只放行本机代理，直连流量全部阻断
-            </Checkbox>
-          ) : null}
-          {launchProxyMode !== 'direct' && launchStrict ? (
-            <Checkbox checked={launchDNSStrict} onChange={(event) => setLaunchDNSStrict(event.target.checked)}>
-              DNS 严格（系统级：Guard 活跃期间所有应用走 DoH；需在 VM/管理员会话验证）
-            </Checkbox>
-          ) : null}
-          {capabilities ? (
-            <p className="app-desk-launch-hint">
-              本机能力：{capabilities.backend}
-              {capabilities.transparentTcp ? ' · 透明 TCP' : ''}
-              {capabilities.ipv6Redirect ? ' · IPv6' : ''}
-              {capabilities.udpBlock ? ' · UDP 阻断' : ''}
-              {capabilities.dnsStrict ? ' · DNS 严格' : ''}
-            </p>
-          ) : null}
-
-          {launchProxyMode === 'default' ? (
+          {profile.loaded && !profile.problem && (profile.system ? (
             <div className="app-desk-launch-note">
-              {proxy?.running && !desk?.proxyError ? (
-                <>
-                  入口 HTTP :{httpPort || '—'} · 出口 {proxy.leaseName || '—'}
-                  {proxy.region ? ` · ${proxy.region}` : ''}（等价 <code>aih app ... --proxy</code>）
-                </>
-              ) : (
-                <InlineNote tone="warning">
-                  本机代理入口未运行，启动后应用无法经代理出网；可先在「网络 → 本机代理」启动。
-                </InlineNote>
+              <span className="app-desk-launch-capability">Windows 系统网络</span>
+              <span>Microsoft Store 由 Windows 联网和安装，不使用单应用代理。安装完成后可刷新应用目录。</span>
+              <span>通过代理查询商店：<code>aih winget search --source msstore 应用名 --proxy</code></span>
+            </div>
+          ) : (
+            <>
+              <div className="app-desk-launch-field">
+                <span className="app-desk-launch-label">代理参数</span>
+                <Segmented
+                  block
+                  value={launchProxyMode}
+                  onChange={(value) => profile.edit({ mode: value as LaunchProxyMode })}
+                  options={[
+                    { value: 'direct', label: '直连' },
+                    { value: 'default', label: '本机' },
+                    { value: 'selector', label: '节点/地区' },
+                    { value: 'custom', label: '自定义' }
+                  ]}
+                />
+              </div>
+
+              {launchProxyMode !== 'direct' ? (
+                <Checkbox checked={launchStrict} onChange={(event) => profile.edit({ strict: event.target.checked })}>
+                  严格隔离（实验）：Guard 只放行本机代理，直连流量全部阻断
+                </Checkbox>
+              ) : null}
+              {launchProxyMode !== 'direct' && launchStrict ? (
+                <Checkbox checked={launchDNSStrict} onChange={(event) => profile.edit({ dnsStrict: event.target.checked })}>
+                  DNS 严格（系统级：Guard 活跃期间所有应用走 DoH；需在 VM/管理员会话验证）
+                </Checkbox>
+              ) : null}
+              {capabilities ? (
+                <p className="app-desk-launch-hint">
+                  本机能力：{capabilities.backend}
+                  {capabilities.transparentTcp ? ' · 透明 TCP' : ''}
+                  {capabilities.ipv6Redirect ? ' · IPv6' : ''}
+                  {capabilities.udpBlock ? ' · UDP 阻断' : ''}
+                  {capabilities.dnsStrict ? ' · DNS 严格' : ''}
+                </p>
+              ) : null}
+
+              {launchProxyMode === 'default' ? (
+                <div className="app-desk-launch-note">
+                  {proxy?.running && !desk?.proxyError ? (
+                    <>
+                      入口 HTTP :{httpPort || '—'} · 出口 {proxy.leaseName || '—'}
+                      {proxy.region ? ` · ${proxy.region}` : ''}（等价 <code>aih app ... --proxy</code>）
+                    </>
+                  ) : (
+                    <InlineNote tone="warning">
+                      本机代理入口未运行，启动后应用无法经代理出网；可先在「网络 → 本机代理」启动。
+                    </InlineNote>
+                  )}
+                </div>
+              ) : null}
+
+              {launchProxyMode === 'selector' ? (
+                <label className="app-desk-launch-field">
+                  <span className="app-desk-launch-label">节点 / 地区选择器</span>
+                  <Input
+                    value={launchSelector}
+                    placeholder="us,jp,exclude:cn / node_a40e1afa297a / auto"
+                    onChange={(event) => profile.edit({ selector: event.target.value })}
+                    status={launchSelector && !profile.selectorValid ? 'error' : undefined}
+                  />
+                  <span className="app-desk-launch-hint">
+                    支持 2 字国家码（us）、3 字城市码（lax）、逗号多选与 exclude: 排除；也可写节点 ID/名称或 auto/pool。
+                    会为本次应用启动独立临时入口，不影响本机 6152。
+                  </span>
+                </label>
+              ) : null}
+
+              {launchProxyMode === 'custom' ? (
+                <label className="app-desk-launch-field">
+                  <span className="app-desk-launch-label">代理 URL</span>
+                  <Input
+                    value={launchProxyUrl}
+                    placeholder={SAMPLE_PROXY_URL}
+                    onChange={(event) => profile.edit({ url: event.target.value })}
+                    status={launchProxyUrl && !profile.customValid ? 'error' : undefined}
+                  />
+                  <span className="app-desk-launch-hint">
+                    仅限无凭据的 http/https/socks5 地址；等价 <code>aih app ... --proxy-url {SAMPLE_PROXY_URL}</code>。
+                  </span>
+                </label>
+              ) : null}
+
+              <div className="app-desk-launch-note">
+                <span className="app-desk-launch-capability">{selectedAppMode}</span>
+                <span className="app-desk-launch-hint">不修改系统代理。单实例应用可能复用已有进程。</span>
+              </div>
+            </>
+          ))}
+          {profile.loaded && !profile.problem && (
+            <div className="app-desk-catalog-label">
+              <Checkbox checked={profile.remember} disabled={launching || profile.saving}
+                onChange={event => profile.setRemember(event.target.checked)}>
+                记住本次网络设置
+              </Checkbox>
+              {!profile.system && (
+                <Button size="small" type="text" icon={<SaveOutlined />} disabled={!launchReady || launching}
+                  loading={profile.saving} onClick={() => void profile.persist(false)}>
+                  只保存设置
+                </Button>
               )}
             </div>
-          ) : null}
-
-          {launchProxyMode === 'selector' ? (
-            <label className="app-desk-launch-field">
-              <span className="app-desk-launch-label">节点 / 地区选择器</span>
-              <Input
-                value={launchSelector}
-                placeholder="us,jp,exclude:cn / node_a40e1afa297a / auto"
-                onChange={(event) => setLaunchSelector(event.target.value)}
-                status={launchSelector && !launchSelectorValid ? 'error' : undefined}
-              />
-              <span className="app-desk-launch-hint">
-                支持 2 字国家码（us）、3 字城市码（lax）、逗号多选与 exclude: 排除；也可写节点 ID/名称或 auto/pool。
-                会为本次应用启动独立临时入口，不影响本机 6152。
-              </span>
-            </label>
-          ) : null}
-
-          {launchProxyMode === 'custom' ? (
-            <label className="app-desk-launch-field">
-              <span className="app-desk-launch-label">代理 URL</span>
-              <Input
-                value={launchProxyUrl}
-                placeholder={SAMPLE_PROXY_URL}
-                onChange={(event) => setLaunchProxyUrl(event.target.value)}
-                status={launchCustomUrl && !launchCustomValid ? 'error' : undefined}
-              />
-              <span className="app-desk-launch-hint">
-                支持 http/https/socks5；等价 <code>aih app ... --proxy-url {SAMPLE_PROXY_URL}</code>。
-              </span>
-            </label>
-          ) : null}
-
-          <div className="app-desk-launch-note">
-            <span className="app-desk-launch-capability">{selectedAppMode}</span>
-            <span className="app-desk-launch-hint">始终启动独立实例，不修改系统代理或全局配置。</span>
-          </div>
+          )}
         </div>
       </Modal>
       <Modal

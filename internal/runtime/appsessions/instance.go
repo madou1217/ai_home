@@ -16,10 +16,13 @@ import (
 
 // Instance is one launch performed by `aih app` or the WebUI app API.
 type Instance struct {
-	ID    string `json:"id"`
-	AppID string `json:"appId"`
-	Name  string `json:"name"`
-	Path  string `json:"path"`
+	// Scope of the desktop policy used for restart (not account credentials).
+	AccountRef   string `json:"accountRef,omitempty"`
+	InstanceSlot string `json:"instanceSlot,omitempty"`
+	ID           string `json:"id"`
+	AppID        string `json:"appId"`
+	Name         string `json:"name"`
+	Path         string `json:"path"`
 	// Executable is the concrete binary/exec command used for PID matching.
 	Executable string `json:"executable,omitempty"`
 	Kind       string `json:"kind"`
@@ -171,7 +174,13 @@ func ExecutableFor(app launcher.App) string {
 		if strings.HasPrefix(strings.ToLower(path), "shell:appsfolder\\") {
 			aumid := path[len("shell:AppsFolder\\"):]
 			if index := strings.LastIndex(aumid, "!"); index >= 0 && index+1 < len(aumid) {
-				return strings.TrimSpace(aumid[index+1:])
+				suffix := strings.TrimSpace(aumid[index+1:])
+				// !App is a generic activation ID. An unrelated App.exe must never
+				// become a target for desk actions. Package activation supplies a PID.
+				if strings.EqualFold(suffix, "App") {
+					return ""
+				}
+				return suffix
 			}
 			if name := strings.TrimSpace(app.Name); name != "" {
 				return name

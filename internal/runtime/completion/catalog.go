@@ -84,7 +84,11 @@ func buildCommandCatalog() []commandNode {
 	claimOptions := []optionSpec{f("--dry-run", "只预览"), vf("--account", "指定账号", kindAccount), jsonFlag, f("--quiet", "安静模式")}
 	pluginOptions := []optionSpec{jsonFlag}
 	appOptions := []optionSpec{
-		f("--proxy", "只给本次实例挂代理；可带节点/地区选择器"),
+		f("--proxy", "按应用挂代理，可带节点/地区选择器"),
+		f("--no-remember", "本次启动不覆盖已记住的网络设置"),
+		f("--profile", "查看或编辑应用启动配置"),
+		f("--forget-profile", "重置应用启动配置"),
+		vf("--network-mode", "direct / cooperative / strict_proxy（严格模式须从看台启动）", kindFree),
 		vf("--proxy-selector", "临时入口选择器：auto/节点ID/地区范围 us,jp,exclude:cn", kindProxy),
 		vf("--proxy-url", "覆盖代理地址（默认 127.0.0.1:6152）", kindFree),
 		f("--list", "列出本机应用（与 alt+space 工作台同源）"),
@@ -228,7 +232,7 @@ func buildCommandCatalog() []commandNode {
 			n("stats", "查看 key 用量统计").withOptions(vf("--key", "key id", kindClientKey), vf("--granularity", "统计粒度", kindEnum, "minute", "hour"), f("--from-ms", ""), f("--to-ms", ""), jsonFlag),
 		),
 		n("zcode-url", "处理 zcode:// 登录回调（交给登录任务）").withPositionals(p(kindFree)),
-		n("app", "本机应用看台 / 按需启动；--proxy 只给本次实例挂代理，看台显示出口国家/城市").withOptions(appOptions...).withPositionals(p(kindFree)),
+		n("app", "本机应用看台 / 按需启动；按应用记住网络设置，看台显示出口国家/城市").withOptions(appOptions...).withPositionals(p(kindFree)),
 		n("exec", "通过代理运行外部命令；常用简写 aih git pull、aih brew install、aih apt update").withOptions(
 			vf("--proxy", "仅本次命令：auto、节点、地区或 HTTP(S) 地址", kindProxy),
 			f("--", "后面是外部命令与原生参数"),

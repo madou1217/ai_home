@@ -238,6 +238,7 @@ func moveQueueItemHandler(ctx context.Context, hctx CommandHandlerContext) (map[
 
 // SessionActorOptions 配置单个会话专属串行 Actor。
 type SessionActorOptions struct {
+	accountRef      string
 	registryCtx     context.Context
 	prepareTurn     turnPreparation
 	SessionID       string
@@ -252,6 +253,7 @@ type SessionActorOptions struct {
 
 // SessionActor 按会话维护单邮箱串行队列，协调命令幂等、扩展钩子、驱动执行及队列派发。
 type SessionActor struct {
+	accountRef      string // Immutable identity of the driver, independent of later session rebindings.
 	sessionID       string
 	store           *PublishingStore
 	driver          Driver
@@ -287,6 +289,7 @@ func NewSessionActor(opts SessionActorOptions) *SessionActor {
 		ext, _ = NewExtensionPipeline(ExtensionPipelineOptions{})
 	}
 	a := &SessionActor{
+		accountRef:      opts.accountRef,
 		sessionID:       opts.SessionID,
 		store:           opts.Store,
 		driver:          opts.Driver,
@@ -1301,6 +1304,7 @@ func (r *ActorRegistry) createActor(sess *Session, entry *DriverEntry) *SessionA
 		prepare = r.turnPreparationFor(sess)
 	}
 	return NewSessionActor(SessionActorOptions{
+		accountRef:      sess.ExecutionAccountRef,
 		registryCtx:     r.lifetime,
 		prepareTurn:     prepare,
 		SessionID:       sess.SessionID,

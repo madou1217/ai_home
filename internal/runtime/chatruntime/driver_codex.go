@@ -421,7 +421,9 @@ func (d *CodexSessionDriver) ReadComposerCatalog(ctx context.Context) (map[strin
 		return d.nativeCatalog.ReadComposerCatalog(ctx)
 	}
 	if d.modelCatalog != nil {
-		cat, err := d.modelCatalog.ReadComposerCatalog(ctx, d.currentSession(ctx))
+		// The actor owns this gateway scope. A concurrent rebind can already
+		// have changed the stored session before this catalog read runs.
+		cat, err := d.modelCatalog.ReadComposerCatalog(ctx, d.session)
 		if err != nil {
 			return nil, err
 		}

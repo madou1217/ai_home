@@ -98,11 +98,6 @@ type ServiceOptions struct {
 	OnSessionState func(ctx context.Context, session *Session)
 }
 
-type composerCacheEntry struct {
-	updatedAt time.Time
-	value     map[string]any
-}
-
 type ReadEventsResult struct {
 	Gap        bool            `json:"gap"`
 	Snapshot   *Snapshot       `json:"snapshot,omitempty"`
@@ -151,12 +146,6 @@ type Service struct {
 	surfacesBySession   map[string]*NativeApprovalSurface
 	standaloneApprovals *standaloneApprovalRegistry
 	cliConfirmations    *CLIInstallConfirmationRegistry
-}
-
-type composerFlight struct {
-	done chan struct{}
-	val  map[string]any
-	err  error
 }
 
 // NewService 创建并初始化 Canonical Chat Runtime Service。
@@ -924,74 +913,6 @@ func (s *Service) GetSessionCapabilities(ctx context.Context, sessionID string) 
 	return map[string]any{}, nil
 }
 
-// ReadComposerCatalog 读取（并短时缓存/去重）会话可用模型与推理强度目录。
-func (s *Service) ReadComposerCatalog(ctx context.Context, sessionID string) (map[string]any, error) {
-	if s.recovery != nil {
-		if err := s.recovery.WaitForSession(ctx, sessionID); err != nil {
-			return nil, err
-		}
-	}
-	sess, err := s.publisher.RequireSession(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-
-	s.composerMu.Lock()
-	if cached, ok := s.composerCache[sessionID]; ok && time.Since(cached.updatedAt) < composerCatalogCacheTTL {
-		s.composerMu.Unlock()
-		return CloneMap(cached.value), nil
-	}
-	if flight, ok := s.composerTasks[sessionID]; ok {
-		s.composerMu.Unlock()
-		select {
-		case <-flight.done:
-			return CloneMap(flight.val), flight.err
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-	flight := &composerFlight{done: make(chan struct{})}
-	s.composerTasks[sessionID] = flight
-	s.composerMu.Unlock()
-
-	val, err := func() (map[string]any, error) {
-		actor, aerr := s.actors.Acquire(ctx, sess, nil)
-		if aerr != nil {
-			return nil, aerr
-		}
-		cat, cerr := actor.ReadComposerCatalog(ctx)
-		if cerr != nil {
-			return nil, cerr
-		}
-		out := CloneMap(cat)
-		if out == nil {
-			out = map[string]any{}
-		}
-		out["sessionId"] = sess.SessionID
-		return out, nil
-	}()
-
-	s.composerMu.Lock()
-	if err == nil && !s.composerClosed && s.composerTasks[sessionID] == flight {
-		s.composerCache[sessionID] = composerCacheEntry{updatedAt: time.Now(), value: val}
-		if s.composerTimer == nil {
-			s.composerTimer = time.AfterFunc(composerCatalogCacheTTL, s.expireComposerCatalogs)
-		}
-	}
-	if s.composerTasks[sessionID] == flight {
-		delete(s.composerTasks, sessionID)
-	}
-	flight.val = val
-	flight.err = err
-	close(flight.done)
-	s.composerMu.Unlock()
-
-	if err != nil {
-		return nil, err
-	}
-	return CloneMap(val), nil
-}
-
 // PrewarmComposerCatalog 预热单条会话的模型目录缓存。
 func (s *Service) PrewarmComposerCatalog(ctx context.Context, sessionID string) (map[string]any, error) {
 	return s.ReadComposerCatalog(ctx, sessionID)
@@ -1188,21 +1109,13 @@ func (r *defaultDriverRegistry) Resolve(ctx context.Context, provider string, op
 
 func (r *defaultDriverRegistry) resolveChatDriver(_ context.Context, sess *Session, _ RuntimeDescriptor) (*DriverEntry, error) {
 	s := r.svc
-	composerCatalogFn := func(ctx context.Context) (map[string]any, error) {
-		cat, err := s.modelResolver.ReadComposerCatalog(ctx, sess)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{
-			"models":       cat.Models,
-			"defaultModel": cat.DefaultModel,
-		}, nil
-	}
 	return CreateGoChatDriverEntry(GoChatDriverOptions{
-		Session:         sess,
-		Store:           s.publisher,
-		Streamer:        s.opts.ChatStreamer,
-		ComposerCatalog: composerCatalogFn,
+		Session:  sess,
+		Store:    s.publisher,
+		Streamer: s.opts.ChatStreamer,
+		ComposerCatalog: func(ctx context.Context) (map[string]any, error) {
+			return s.readGatewayComposer(ctx, sess)
+		},
 		ResolveTurnSettings: func(ctx context.Context, model, effort string) (TurnModelSettings, error) {
 			return s.modelResolver.ResolveTurnSettings(ctx, sess, model, effort)
 		},
@@ -1290,6 +1203,9 @@ func (r *defaultDriverRegistry) resolveNativeEntry(sess *Session, rt RuntimeDesc
 			latest, err := s.publisher.RequireSession(ctx, sess.SessionID)
 			if err != nil {
 				return nil, err
+			}
+			if latest.ExecutionAccountRef != sess.ExecutionAccountRef {
+				return nil, NewError("chat_execution_credential_change_conflict", 409, nil)
 			}
 			catalog, observation, err := models.ReadComposerCatalogWithObservation(ctx, latest)
 			if err != nil {

@@ -22,8 +22,9 @@ import (
 // Keep business counters separate from the all-route operational latency/SLA
 // recorder. The same observer wraps the in-process Chat transport exactly once.
 type gatewayMetrics struct {
-	mu     sync.Mutex
-	totals managementops.MetricsResponse
+	mu      sync.Mutex
+	totals  managementops.MetricsResponse
+	history *managementops.GatewayHistory
 }
 
 func (m *gatewayMetrics) middleware(next http.Handler) http.Handler {
@@ -81,6 +82,7 @@ func usageSession(r *http.Request) string {
 }
 
 func (m *gatewayMetrics) record(r gatewaytraffic.Result) {
+	m.history.Record(r)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s := &m.totals
@@ -122,6 +124,7 @@ func (m *gatewayMetrics) snapshot() managementops.MetricsResponse {
 	defer m.mu.Unlock()
 	s := m.totals
 	s.OK = true
+	s.HistoryDropped = m.history.Dropped()
 	s.RouteCounts = maps.Clone(s.RouteCounts)
 	s.ProviderCounts = maps.Clone(s.ProviderCounts)
 	s.ProviderSuccess = maps.Clone(s.ProviderSuccess)

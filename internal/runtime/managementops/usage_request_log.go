@@ -2,16 +2,16 @@ package managementops
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"fmt"
 	"math"
 	"os"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/madou1217/ai_home/application/gatewaytraffic"
 )
 
 const requestContextKind = "model_usage_request_context"
@@ -96,8 +96,8 @@ func (r *requestLogReader) read() map[string]*requestLogRecord {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	stat, err := os.Stat(r.logFile)
-	if err != nil {
+	stat, err := os.Lstat(r.logFile)
+	if err != nil || !stat.Mode().IsRegular() {
 		r.cachedSig = ""
 		r.cachedRecords = make(map[string]*requestLogRecord)
 		return r.cachedRecords
@@ -113,6 +113,14 @@ func (r *requestLogReader) read() map[string]*requestLogRecord {
 		return r.cachedRecords
 	}
 	defer func() { _ = f.Close() }()
+	// Legacy Node logs are supplemental only. Never read an unbounded file or
+	// follow a non-regular input on the management request path.
+	const maxLegacyBytes = 2 << 20
+	if stat.Size() > maxLegacyBytes {
+		if _, err := f.Seek(stat.Size()-maxLegacyBytes, 0); err != nil {
+			return nil
+		}
+	}
 
 	records := projectRequestLogScanner(bufio.NewScanner(f))
 	r.cachedRecords = records
@@ -212,8 +220,8 @@ func normalizeLogEndpoint(value string) string {
 }
 
 func isGatewayEndpoint(endpoint string) bool {
-	ep := normalizeLogEndpoint(endpoint)
-	return ep == "/v1" || strings.HasPrefix(ep, "/v1/") || strings.HasPrefix(ep, "/v1beta/") || strings.HasPrefix(ep, "/anthropic/")
+	ep, _, _ := strings.Cut(normalizeLogEndpoint(endpoint), "?")
+	return gatewaytraffic.Endpoint(ep) != ""
 }
 
 func requestTypeFromLogEntry(entry *requestLogEntry) string {
@@ -331,166 +339,6 @@ func parseISOTimeMS(raw string) int64 {
 		}
 	}
 	return 0
-}
-
-// QueryRequestDetails 查询成功请求用量与日志失败请求明细。
-func (s *UsageStore) QueryRequestDetails(ctx context.Context, query UsageQuery) (UsageRequestDetailsPayload, error) {
-	if s == nil || s.db == nil {
-		return UsageRequestDetailsPayload{}, ErrUsageUnavailable
-	}
-	normalized := normalizeUsageQueryBounds(query)
-	clauses := []string{
-		"request_id != ''",
-		"source_kind GLOB 'server_*'",
-		"timestamp_ms BETWEEN ? AND ?",
-	}
-	args := []any{normalized.FromMS, normalized.ToMS}
-	if normalized.Provider != "" {
-		clauses = append(clauses, "provider = ?")
-		args = append(args, normalized.Provider)
-	}
-	if normalized.Model != "" {
-		clauses = append(clauses, "model = ?")
-		args = append(args, normalized.Model)
-	}
-	// 与 ROW_NUMBER()=1 语义严格等价：按 (timestamp_ms, id) 倒序扫描时，每个 request_id
-	// 首次出现的行即该请求的最新行；流式首见去重到 Limit 即可，无需窗口函数与临时 B 树。
-	sqlText := fmt.Sprintf(`
-		SELECT
-			request_id, provider, model,
-			input_tokens, output_tokens, cache_read_input_tokens,
-			cache_creation_input_tokens, reasoning_output_tokens,
-			total_tokens, cost_usd, timestamp_ms
-		FROM model_usage_records
-		WHERE %s
-		ORDER BY timestamp_ms DESC, id DESC`, strings.Join(clauses, " AND "))
-
-	rows, err := s.db.QueryContext(ctx, sqlText, args...)
-	if err != nil {
-		return UsageRequestDetailsPayload{}, fmt.Errorf("查询请求用量明细失败: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-
-	logRecords := s.reqReader.read()
-	usage := make([]UsageRequestRow, 0, normalized.Limit)
-	seenRequests := make(map[string]struct{}, normalized.Limit)
-	for rows.Next() {
-		var (
-			reqID, prov, model                            string
-			inTok, outTok, cacheRead, cacheCreate, reason int64
-			totalTok, tsMS                                int64
-			costUSD                                       float64
-		)
-		if scanErr := rows.Scan(
-			&reqID, &prov, &model,
-			&inTok, &outTok, &cacheRead, &cacheCreate, &reason,
-			&totalTok, &costUSD, &tsMS,
-		); scanErr != nil {
-			return UsageRequestDetailsPayload{}, fmt.Errorf("扫描请求用量明细行失败: %w", scanErr)
-		}
-		if _, dup := seenRequests[reqID]; dup {
-			continue
-		}
-		seenRequests[reqID] = struct{}{}
-		telemetry := logRecords[reqID]
-		item := UsageRequestRow{
-			RequestID:                reqID,
-			Provider:                 prov,
-			Model:                    model,
-			BillingMode:              "token",
-			InputTokens:              inTok,
-			OutputTokens:             outTok,
-			CacheReadInputTokens:     cacheRead,
-			CacheCreationInputTokens: cacheCreate,
-			ReasoningOutputTokens:    reason,
-			TotalTokens:              totalTok,
-			CostUSD:                  NormalizeUsageCostUSD(costUSD),
-			TimestampMS:              tsMS,
-			StatusCode:               200,
-		}
-		if telemetry != nil {
-			if item.Provider == "" {
-				item.Provider = telemetry.Provider
-			}
-			if item.Model == "" {
-				item.Model = telemetry.Model
-			}
-			item.ReasoningEffort = telemetry.ReasoningEffort
-			item.Endpoint = telemetry.Endpoint
-			item.ClientIP = telemetry.ClientIP
-			item.RequestType = telemetry.RequestType
-			item.DurationMS = telemetry.DurationMS
-			if item.TimestampMS == 0 {
-				item.TimestampMS = telemetry.TimestampMS
-			}
-			if telemetry.StatusCode != 0 {
-				item.StatusCode = telemetry.StatusCode
-			}
-		}
-		usage = append(usage, item)
-		if len(usage) >= normalized.Limit {
-			break
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return UsageRequestDetailsPayload{}, err
-	}
-
-	errRows := make([]*requestLogRecord, 0)
-	for _, rec := range logRecords {
-		if rec.StatusCode < 400 || !isGatewayEndpoint(rec.Endpoint) {
-			continue
-		}
-		if rec.TimestampMS < normalized.FromMS || rec.TimestampMS > normalized.ToMS {
-			continue
-		}
-		if normalized.Provider != "" && rec.Provider != normalized.Provider {
-			continue
-		}
-		if normalized.Model != "" && rec.Model != normalized.Model {
-			continue
-		}
-		errRows = append(errRows, rec)
-	}
-	sort.Slice(errRows, func(i, j int) bool {
-		if errRows[i].TimestampMS != errRows[j].TimestampMS {
-			return errRows[i].TimestampMS > errRows[j].TimestampMS
-		}
-		return errRows[i].RequestID < errRows[j].RequestID
-	})
-	if len(errRows) > normalized.Limit {
-		errRows = errRows[:normalized.Limit]
-	}
-	errsOut := make([]UsageRequestRow, 0, len(errRows))
-	for _, rec := range errRows {
-		errCode := rec.ErrorCode
-		if errCode == "" {
-			errCode = errorCodeFromLogEntry(&requestLogEntry{}, rec.StatusCode)
-		}
-		errMsg := rec.ErrorMessage
-		if errMsg == "" {
-			errMsg = fmt.Sprintf("HTTP %d", rec.StatusCode)
-		}
-		errsOut = append(errsOut, UsageRequestRow{
-			RequestID:       rec.RequestID,
-			Provider:        rec.Provider,
-			Model:           rec.Model,
-			ReasoningEffort: rec.ReasoningEffort,
-			Endpoint:        rec.Endpoint,
-			ClientIP:        rec.ClientIP,
-			RequestType:     rec.RequestType,
-			BillingMode:     "",
-			DurationMS:      rec.DurationMS,
-			TimestampMS:     rec.TimestampMS,
-			StatusCode:      rec.StatusCode,
-			ErrorCode:       errCode,
-			ErrorMessage:    errMsg,
-		})
-	}
-	return UsageRequestDetailsPayload{
-		Usage:  usage,
-		Errors: errsOut,
-	}, nil
 }
 
 func normalizeUsageQueryBounds(q UsageQuery) UsageQuery {

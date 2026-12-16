@@ -114,6 +114,7 @@ type StatusResponse struct {
 
 // MetricsResponse 是 /v0/management/metrics 的完整响应契约。
 type MetricsResponse struct {
+	HistoryDropped    uint64                   `json:"historyDropped,omitempty"`
 	OK                bool                     `json:"ok"`
 	TotalRequests     uint64                   `json:"totalRequests"`
 	TotalSuccess      uint64                   `json:"totalSuccess"`
@@ -413,8 +414,15 @@ type UsageSessionModelDetail struct {
 	CacheHitRate             *float64 `json:"cacheHitRate"`
 }
 
-// UsageRequestRow 表示请求明细列表中的单条请求（成功用量或日志错误）。
+// UsageRequestRow separates a metering fact from a confirmed delivery outcome.
+// A zero status is unknown or not applicable (for example a WebSocket turn).
 type UsageRequestRow struct {
+	RowKey                   string  `json:"rowKey"`
+	SourceKind               string  `json:"sourceKind"`
+	AccountRef               string  `json:"accountRef"`
+	SessionID                string  `json:"sessionId"`
+	Outcome                  string  `json:"outcome"`
+	HasUsage                 bool    `json:"hasUsage"`
 	RequestID                string  `json:"requestId"`
 	Provider                 string  `json:"provider"`
 	Model                    string  `json:"model"`
@@ -601,7 +609,7 @@ func ParseUsageQuery(fromRaw, toRaw, providerRaw, modelRaw, sessionIDRaw string,
 	}
 	fromMS := parseUsageTimeBound(from, false)
 	toMS := parseUsageTimeBound(to, true)
-	if fromMS <= 0 || toMS <= 0 {
+	if fromMS <= 0 || toMS < fromMS {
 		return UsageQuery{}, ErrInvalidUsageQuery
 	}
 	limit := limitRaw
@@ -631,7 +639,7 @@ func parseUsageTimeBound(raw string, endOfDay bool) int64 {
 	}
 	if parsedDate, err := time.ParseInLocation("2006-01-02", text, time.Local); err == nil {
 		if endOfDay {
-			return parsedDate.UnixMilli() + 24*60*60*1000 - 1
+			return parsedDate.AddDate(0, 0, 1).UnixMilli() - 1
 		}
 		return parsedDate.UnixMilli()
 	}

@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/coder/websocket"
+	"github.com/madou1217/ai_home/application/gatewaytraffic"
 	"github.com/madou1217/ai_home/core/requestid"
 	"github.com/madou1217/ai_home/internal/adapters/codex/responseswebsocket"
 	"github.com/madou1217/ai_home/internal/transport/http/codexwire"
@@ -494,7 +495,9 @@ func pumpUpstreamToClient(
 			return
 		}
 		generating := observer.ActiveGenerating()
-		terminal, err := observer.ObserveUpstream(payload)
+		var completed context.Context
+		terminal, err := observer.observeUpstream(payload, &completed)
+		delivery := gatewaytraffic.From(completed)
 		// 本轮结束即归还名额：response.completed 时连接仍可复用，必须在把终态
 		// 交给客户端之前释放，否则下一轮会挡住自己（账号上限为 1 时尤其明显）。
 		// 失败终态随后会关闭连接，defer 释放是幂等的。
@@ -503,11 +506,9 @@ func pumpUpstreamToClient(
 			turn.release()
 		}
 		if err != nil {
+			delivery.Finish(0, "websocket", "runtime_observation_failed")
 			results <- pumpResult{
-				source:      pumpSourceUpstream,
-				err:         err,
-				closeCode:   websocket.StatusInternalError,
-				closeReason: "runtime observation failed",
+				source: pumpSourceUpstream, err: err, closeCode: websocket.StatusInternalError, closeReason: "runtime observation failed",
 			}
 			return
 		}
@@ -534,13 +535,14 @@ func pumpUpstreamToClient(
 			// 已提交后只能原样转发上游终态帧；补上网关 id，客户端才可回查。
 			payload = codexwire.InjectStreamRequestID(payload, requestid.FromContext(session.Context()))
 		}
-		if !terminal && !observer.Committed() && codexwire.IsPreambleEvent(payload, "") &&
+		if !ended && !terminal && !observer.Committed() && codexwire.IsPreambleEvent(payload, "") &&
 			len(held) < maxHeldPreambleFrames {
 			held = append(held, payload)
 			continue
 		}
 		for _, frame := range held {
 			if err := writeMessage(session.Context(), client, websocket.MessageText, frame); err != nil {
+				delivery.Finish(0, "websocket", "delivery_failed")
 				results <- resultFromRead(pumpSourceClient, err, false)
 				return
 			}
@@ -553,9 +555,11 @@ func pumpUpstreamToClient(
 			messageType,
 			payload,
 		); err != nil {
+			delivery.Finish(0, "websocket", "delivery_failed")
 			results <- resultFromRead(pumpSourceClient, err, false)
 			return
 		}
+		delivery.Finish(0, "websocket", "")
 		if terminal {
 			// 官方 Codex 客户端在失败或 incomplete 终态后丢弃当前
 			// Responses WS；不能让客户端误以为还能安全复用这条连接。

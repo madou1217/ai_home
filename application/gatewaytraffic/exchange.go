@@ -16,6 +16,7 @@ type Result struct {
 	RequestID, Endpoint, SessionID      string
 	Provider, AccountRef, Model, Effort string
 	Transport, ErrorCode                string
+	LedgerID                            int64
 	Status                              int
 	TimedOut                            bool
 	At, Started                         time.Time
@@ -90,7 +91,29 @@ func (x *Exchange) Session() string {
 	if x == nil {
 		return ""
 	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
 	return x.result.SessionID
+}
+
+func (x *Exchange) BindSession(session string) {
+	if x == nil || session == "" {
+		return
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.result.SessionID = session
+}
+
+// Committed binds a fact only after its transaction has committed. A shared
+// client request ID is never sufficient evidence for joining the two tables.
+func (x *Exchange) Committed(id int64) {
+	if x == nil || id <= 0 {
+		return
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.result.LedgerID = id
 }
 
 func (x *Exchange) Failed(code string) {

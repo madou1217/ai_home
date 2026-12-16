@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 
+	"github.com/madou1217/ai_home/application/gatewaytraffic"
 	"github.com/madou1217/ai_home/core/usageledger"
 	"github.com/madou1217/ai_home/internal/runtime/managementops"
 )
@@ -28,9 +29,15 @@ func (ledger *projectedUsageLedger) AppendUsageRecord(ctx context.Context, recor
 	if err != nil {
 		return err
 	}
-	if err := ledger.facts.AppendUsageRecordWithProjection(ctx, record, project); err != nil {
+	var id int64
+	capture := func(ctx context.Context, tx *sql.Tx, ledgerID int64) error {
+		id = ledgerID
+		return project(ctx, tx, ledgerID)
+	}
+	if err := ledger.facts.AppendUsageRecordWithProjection(ctx, record, capture); err != nil {
 		return err
 	}
+	gatewaytraffic.From(ctx).Committed(id)
 	ledger.projection.InvalidateStatsCache()
 	return nil
 }

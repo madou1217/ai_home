@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/madou1217/ai_home/application/gatewaytraffic"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 )
 
@@ -101,6 +102,7 @@ func WithRequestSessionKey(ctx context.Context, sessionKey string) context.Conte
 	if ctx == nil || sessionKey == "" {
 		return ctx
 	}
+	gatewaytraffic.From(ctx).BindSession(sessionKey)
 	return context.WithValue(ctx, requestSessionKeyContextKey{}, sessionKey)
 }
 

@@ -152,6 +152,13 @@ func (observer *turnObserver) TakeRetryableFailover() bool {
 // 当前 WebSocket 连接。Codex 官方实现把 response.failed、response.incomplete
 // 和 error 都视为当前响应流的终态；只有 response.completed 可以复用连接。
 func (observer *turnObserver) ObserveUpstream(payload []byte) (bool, error) {
+	return observer.observeUpstream(payload, nil)
+}
+
+// A completed response may be billable even if its final client write fails.
+// Transfer that specific turn to the outbound pump, not to a mutable slot that
+// the next client generation could already have replaced.
+func (observer *turnObserver) observeUpstream(payload []byte, completed *context.Context) (bool, error) {
 	if observer == nil || observer.attempts == nil ||
 		!observer.observation.IsValid() ||
 		observer.modelRefreshes == nil || observer.clock == nil {
@@ -180,7 +187,9 @@ func (observer *turnObserver) ObserveUpstream(payload []byte) (bool, error) {
 		if !generate {
 			return false, nil
 		}
-		defer gatewaytraffic.From(turn).Finish(0, "websocket", "")
+		if completed != nil {
+			*completed = turn
+		}
 		success, successErr := inferencegateway.NewAttemptSuccess(observer.clock())
 		if successErr != nil {
 			return false, ErrInvalidObserverState

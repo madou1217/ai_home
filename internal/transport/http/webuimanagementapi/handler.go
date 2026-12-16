@@ -415,6 +415,10 @@ func (h *Handler) handleUsageRead(response http.ResponseWriter, request *http.Re
 	if !ok {
 		return
 	}
+	if request.URL.Path == UsageRequestsPath {
+		h.handleRequestDetails(response, request, store, query)
+		return
+	}
 	usage, err := reader.Prepare(request.Context(), query)
 	if err != nil {
 		writeServiceError(response, err, "model_usage_failed")
@@ -459,18 +463,6 @@ func (h *Handler) handleUsageRead(response http.ResponseWriter, request *http.Re
 			return
 		}
 		writeJSON(response, http.StatusOK, map[string]any{"ok": true, "range": rng, "sessions": sessions})
-	case UsageRequestsPath:
-		details, err := store.QueryRequestDetails(request.Context(), query)
-		if err != nil {
-			writeServiceError(response, err, "model_usage_failed")
-			return
-		}
-		writeJSON(response, http.StatusOK, map[string]any{
-			"ok":     true,
-			"range":  rng,
-			"usage":  details.Usage,
-			"errors": details.Errors,
-		})
 	case UsageBreakdownPath:
 		if query.SessionID == "" && query.Model == "" {
 			writeError(response, http.StatusBadRequest, "usage_breakdown_scope_required", "")
@@ -504,6 +496,36 @@ func (h *Handler) requireUsageJobs(response http.ResponseWriter) *managementops.
 		return nil
 	}
 	return h.service.UsageJobs()
+}
+
+// Reading the request journal never starts a native usage scan or a dashboard job.
+func (h *Handler) handleRequestDetails(w http.ResponseWriter, r *http.Request, store *managementops.UsageStore, query managementops.UsageQuery) {
+	q := r.URL.Query()
+	rng := managementops.UsageRange{From: query.From, To: query.To}
+	w.Header().Set("Cache-Control", "no-store")
+	if q.Get("view") == "" {
+		if q.Has("cursor") || q.Has("requestId") || q.Has("accountRef") {
+			writeError(w, http.StatusBadRequest, "invalid_usage_query", "分页和精确筛选需要指定明细类型")
+			return
+		}
+		details, err := store.QueryRequestDetails(r.Context(), query)
+		if err != nil {
+			writeServiceError(w, err, "model_usage_failed")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "range": rng, "usage": details.Usage, "errors": details.Errors})
+		return
+	}
+	page, err := store.RequestPage(r.Context(), query, managementops.RequestFilter{View: q.Get("view"), Cursor: q.Get("cursor"), RequestID: q.Get("requestId"), AccountRef: q.Get("accountRef")})
+	if errors.Is(err, managementops.ErrInvalidUsageQuery) {
+		writeError(w, http.StatusBadRequest, "invalid_usage_query", "请求明细筛选条件无效")
+		return
+	}
+	if err != nil {
+		writeServiceError(w, err, "model_usage_failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "range": rng, "rows": page.Rows, "nextCursor": page.NextCursor, "view": page.View, "droppedSinceStart": h.service.Metrics(r.Context()).HistoryDropped})
 }
 
 func (h *Handler) parseUsageQueryOrWriteError(response http.ResponseWriter, request *http.Request) (managementops.UsageQuery, bool) {

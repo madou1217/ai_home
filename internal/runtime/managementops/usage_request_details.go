@@ -1,0 +1,159 @@
+package managementops
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/madou1217/ai_home/application/gatewaytraffic"
+	"github.com/madou1217/ai_home/core/requestid"
+)
+
+// Metering and delivery are different populations, not two sets to add.
+// A failed generation can have partial usage, a successful one none at all.
+type RequestFilter struct{ View, Cursor, RequestID, AccountRef string }
+type RequestPage struct {
+	View       string
+	Rows       []UsageRequestRow
+	NextCursor string
+}
+
+func (filter RequestFilter) where(q UsageQuery) (string, []any, error) {
+	source := "g."
+	switch filter.View {
+	case "usage":
+		source = "u."
+	case "all", "failed", "succeeded":
+	default:
+		return "", nil, ErrInvalidUsageQuery
+	}
+	if filter.RequestID != "" && requestid.Sanitize(filter.RequestID) != filter.RequestID || filter.AccountRef != "" && !isValidAccountRef(filter.AccountRef) || len(q.SessionID) > 256 || len(q.Model) > 256 || len(q.Provider) > 64 {
+		return "", nil, ErrInvalidUsageQuery
+	}
+	terms := []string{source + "timestamp_ms BETWEEN ? AND ?"}
+	args := []any{q.FromMS, q.ToMS}
+	for _, pair := range [][2]string{{"provider", q.Provider}, {"model", q.Model}, {"session_id", q.SessionID}, {"account_ref", filter.AccountRef}, {"request_id", filter.RequestID}} {
+		if pair[1] != "" {
+			if source == "g." {
+				terms = append(terms, source+pair[0]+" <> ''")
+			}
+			terms = append(terms, source+pair[0]+" = ?")
+			args = append(args, pair[1])
+		}
+	}
+	if filter.Cursor != "" {
+		rawTime, rawID, ok := strings.Cut(filter.Cursor, ":")
+		at, e1 := strconv.ParseInt(rawTime, 10, 64)
+		id, e2 := strconv.ParseInt(rawID, 10, 64)
+		if !ok || e1 != nil || e2 != nil || at < q.FromMS || at > q.ToMS || id < 1 {
+			return "", nil, ErrInvalidUsageQuery
+		}
+		terms = append(terms, "("+source+"timestamp_ms,"+source+"id) < (?,?)")
+		args = append(args, at, id)
+	}
+	switch filter.View {
+	case "usage":
+		terms = append(terms, "u.source_kind GLOB 'server_*'")
+	case "failed":
+		terms = append(terms, "g.error_code <> ''")
+	case "succeeded":
+		terms = append(terms, "g.error_code = ''")
+	}
+	return strings.Join(terms, " AND ") + " ORDER BY " + source + "timestamp_ms DESC," + source + "id DESC LIMIT ?", append(args, q.Limit+1), nil
+}
+
+// Read one extra row rather than counting or sorting the entire history.
+// Always page by the source's own timestamp and immutable primary key. Do
+// not collapse distinct facts sharing an empty or reused request ID.
+func (s *UsageStore) RequestPage(ctx context.Context, query UsageQuery, filter RequestFilter) (RequestPage, error) {
+	if s == nil || s.db == nil {
+		return RequestPage{}, ErrUsageUnavailable
+	}
+	q := normalizeUsageQueryBounds(query)
+	where, args, err := filter.where(q)
+	if err != nil {
+		return RequestPage{}, err
+	}
+	prefix, source, join := "request:", "g.", `gateway_request_results g LEFT JOIN model_usage_records u ON u.event_key=g.event_key`
+	if filter.View == "usage" {
+		prefix, source, join = "usage:", "u.", `model_usage_records u LEFT JOIN gateway_request_results g ON g.event_key=u.event_key`
+	}
+	sqlText := fmt.Sprintf(`SELECT %[1]sid, %[1]stimestamp_ms, %[1]srequest_id, %[1]sprovider, %[1]saccount_ref,
+ %[1]ssession_id, %[1]smodel, coalesce(u.source_kind,'gateway_result'),u.id IS NOT NULL,
+ coalesce(u.input_tokens,0),coalesce(u.output_tokens,0),coalesce(u.cache_read_input_tokens,0),
+ coalesce(u.cache_creation_input_tokens,0),coalesce(u.reasoning_output_tokens,0),coalesce(u.total_tokens,0),coalesce(u.cost_usd,0),
+ coalesce(g.effort,''),coalesce(g.endpoint,''),coalesce(g.transport,''),coalesce(g.duration_ms,0),coalesce(g.status,0),coalesce(g.error_code,'')
+ FROM %[2]s WHERE %[3]s`, source, join, where)
+	rows, err := s.db.QueryContext(ctx, sqlText, args...)
+	if err != nil {
+		return RequestPage{}, err
+	}
+	defer rows.Close()
+	page := RequestPage{View: filter.View, Rows: make([]UsageRequestRow, 0, q.Limit)}
+	var cursor string
+	for rows.Next() {
+		if len(page.Rows) == q.Limit {
+			page.NextCursor = cursor
+			break
+		}
+		var item UsageRequestRow
+		var id int64
+		if err := rows.Scan(&id, &item.TimestampMS, &item.RequestID, &item.Provider, &item.AccountRef, &item.SessionID, &item.Model, &item.SourceKind, &item.HasUsage,
+			&item.InputTokens, &item.OutputTokens, &item.CacheReadInputTokens, &item.CacheCreationInputTokens, &item.ReasoningOutputTokens, &item.TotalTokens, &item.CostUSD,
+			&item.ReasoningEffort, &item.Endpoint, &item.RequestType, &item.DurationMS, &item.StatusCode, &item.ErrorCode); err != nil {
+			return RequestPage{}, err
+		}
+		item.RowKey = prefix + strconv.FormatInt(id, 10)
+		item.RequestID = historyLabel(item.RequestID)
+		item.SessionID = historyLabel(item.SessionID)
+		item.CostUSD = NormalizeUsageCostUSD(item.CostUSD)
+		switch {
+		case item.ErrorCode != "":
+			item.Outcome = "failed"
+			item.ErrorMessage = item.ErrorCode
+		case item.Endpoint != "":
+			item.Outcome = "succeeded"
+		default:
+			item.Outcome = "unobserved"
+		}
+		page.Rows = append(page.Rows, item)
+		cursor = fmt.Sprintf("%d:%d", item.TimestampMS, id)
+	}
+	return page, rows.Err()
+}
+
+// Compatibility response for older WebUIs. Only the legacy failure tab
+// additionally consumes the old bounded server.log. Its request IDs are
+// not reliable enough to infer status or cost on a billable row.
+func (s *UsageStore) QueryRequestDetails(ctx context.Context, query UsageQuery) (UsageRequestDetailsPayload, error) {
+	q := normalizeUsageQueryBounds(query)
+	usage, err := s.RequestPage(ctx, q, RequestFilter{View: "usage"})
+	if err != nil {
+		return UsageRequestDetailsPayload{}, err
+	}
+	failures, err := s.RequestPage(ctx, q, RequestFilter{View: "failed"})
+	if err != nil {
+		return UsageRequestDetailsPayload{}, err
+	}
+	out := UsageRequestDetailsPayload{Usage: usage.Rows, Errors: failures.Rows}
+	if q.SessionID != "" {
+		return out, nil
+	}
+	for _, rec := range s.reqReader.read() {
+		path, _, _ := strings.Cut(rec.Endpoint, "?")
+		endpoint := gatewaytraffic.Endpoint(path)
+		if rec.StatusCode < 400 || endpoint == "" || rec.TimestampMS < q.FromMS || rec.TimestampMS > q.ToMS || q.Provider != "" && q.Provider != rec.Provider || q.Model != "" && q.Model != rec.Model {
+			continue
+		}
+		message := rec.ErrorMessage
+		if message == "" {
+			message = fmt.Sprintf("HTTP %d", rec.StatusCode)
+		}
+		out.Errors = append(out.Errors, UsageRequestRow{RowKey: "log:" + historyLabel(rec.RequestID), SourceKind: "legacy_log", Outcome: "failed", RequestID: historyLabel(rec.RequestID), Provider: rec.Provider, Model: rec.Model, ReasoningEffort: rec.ReasoningEffort, Endpoint: endpoint, RequestType: rec.RequestType, DurationMS: rec.DurationMS, TimestampMS: rec.TimestampMS, StatusCode: rec.StatusCode, ErrorCode: rec.ErrorCode, ErrorMessage: message})
+	}
+	sort.SliceStable(out.Errors, func(i, j int) bool { return out.Errors[i].TimestampMS > out.Errors[j].TimestampMS })
+	out.Errors = out.Errors[:min(len(out.Errors), q.Limit)]
+	return out, nil
+}

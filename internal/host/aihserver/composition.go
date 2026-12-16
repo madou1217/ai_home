@@ -511,7 +511,9 @@ func New(ctx context.Context, options Options) (*Server, error) {
 	}
 	resources = append(resources, webuiAccountsSource)
 	handlers.webuiAccounts = webuiAccountsHandler
-	resources = append(resources, clientVersions, outcomeRecorder, usageProjection, store, writerLease)
+	history := managementops.NewGatewayHistory(usageProjection, options.ErrorLog)
+	handlers.metrics.gateway.history = history
+	resources = append(resources, clientVersions, outcomeRecorder, history, usageProjection, store, writerLease)
 	projectionTransferred = true
 	leaseTransferred = true
 	if fabric != nil {

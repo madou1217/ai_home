@@ -138,6 +138,8 @@ func ClassifyTransportError(err error) (Classification, error) {
 		return ClassifyTransport(TransportTimeout)
 	case errors.Is(err, syscall.ECONNRESET):
 		return ClassifyTransport(TransportConnectionReset)
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return ClassifyTransport(TransportConnectionClosed)
 	default:
 		return ClassifyTransport(TransportUnclassified)
 	}

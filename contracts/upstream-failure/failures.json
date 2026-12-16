@@ -30,6 +30,10 @@
       "default_cooldown_ms": 30000
     },
     {
+      "kind": "connection_closed",
+      "action": "no_state_change"
+    },
+    {
       "kind": "connection_reset",
       "action": "model_cooldown",
       "threshold": 2,

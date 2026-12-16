@@ -8,6 +8,22 @@ export function turnFailureMessage(failure: FailedTurn): string {
   if (failure.error.code === 'chat_upstream_rate_limited') {
     return '上游请求已达频率限制，请稍后重试。';
   }
+  switch (failure.error.code) {
+    case 'chat_upstream_connection_closed':
+      return '尚未收到上游响应，连接已断开。请检查网络出口后重试。';
+    case 'chat_upstream_connection_reset':
+      return '上游连接被重置，请稍后重试。';
+    case 'chat_upstream_stream_disconnected':
+    case 'chat_upstream_stream_incomplete':
+    case 'chat_upstream_stream_failed':
+      return '上游连接中断，回复可能不完整。';
+    case 'chat_upstream_request_timeout':
+      return '上游请求超时，请稍后重试。';
+    case 'chat_upstream_unavailable':
+      return '上游推理服务暂时不可用，请稍后重试。';
+    case 'chat_gateway_account_egress_unavailable':
+      return '账号绑定的网络出口不可用，请检查出口设置。';
+  }
   if (failure.error.code === 'chat_runtime_unavailable' && failure.error.message === 'Inference service is unavailable') {
     return '推理服务暂时不可用，请稍后重试。';
   }

@@ -32,6 +32,8 @@ type TransportKind string
 const (
 	// TransportTimeout 表示请求在传输层超时。
 	TransportTimeout TransportKind = "timeout"
+	// TransportConnectionClosed 表示尚未收到 HTTP 响应就断开连接。
+	TransportConnectionClosed TransportKind = "connection_closed"
 	// TransportConnectionReset 表示连接被对端或网络重置。
 	TransportConnectionReset TransportKind = "connection_reset"
 	// TransportStreamDisconnected 表示流在完成事件前断开。
@@ -183,6 +185,8 @@ func ClassifyTransport(kind TransportKind) (Classification, error) {
 	switch kind {
 	case TransportTimeout:
 		failureKind = runtimecore.FailureRequestTimeout
+	case TransportConnectionClosed:
+		failureKind = runtimecore.FailureConnectionClosed
 	case TransportConnectionReset:
 		failureKind = runtimecore.FailureConnectionReset
 	case TransportStreamDisconnected:

@@ -120,6 +120,7 @@ func (client *egressAwareInferenceClient) clientFor(proxyURL string, profile int
 			return client.transports[key]
 		}
 		transport.Proxy = http.ProxyURL(parsed)
+		roundTripper = accountHandshakeTransport{base: transport}
 		// 账号出口是显式选择：代理不可达必须失败关闭，不能沿用环境代理的
 		// 「连不上就直连」回退，否则请求会静默换出口 IP。与 newOAuthEgressClient 一致。
 	} else {

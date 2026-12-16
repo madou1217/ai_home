@@ -50,6 +50,8 @@ const (
 	FailurePoolExhausted FailureKind = "pool_exhausted"
 	// FailureRequestTimeout 表示请求在上游完成前超时。
 	FailureRequestTimeout FailureKind = "request_timeout"
+	// FailureConnectionClosed 表示收到 HTTP 响应前遇到 EOF。不能据此判断请求未送达或账号故障。
+	FailureConnectionClosed FailureKind = "connection_closed"
 	// FailureConnectionReset 表示连接被重置或等价网络断开。
 	FailureConnectionReset FailureKind = "connection_reset"
 	// FailureStreamDisconnected 表示流在协议完成事件前中断。

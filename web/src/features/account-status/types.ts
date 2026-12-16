@@ -7,6 +7,7 @@ export const FAILURE_KIND_LABELS = {
   model_overloaded: '模型过载',
   upstream_unavailable: '上游不可用',
   request_timeout: '超时',
+  connection_closed: '响应前连接断开',
   connection_reset: '连接重置',
   stream_disconnected: '流中途断开',
   credential_rejected: '凭据被拒',

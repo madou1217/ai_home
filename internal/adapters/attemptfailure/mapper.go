@@ -108,6 +108,8 @@ func SafeMessage(kind runtimecore.FailureKind) string {
 		return "远端账号池暂时没有可用账号"
 	case runtimecore.FailureRequestTimeout:
 		return "上游请求超时"
+	case runtimecore.FailureConnectionClosed:
+		return "尚未收到上游响应，连接已断开"
 	case runtimecore.FailureConnectionReset:
 		return "上游连接被重置"
 	case runtimecore.FailureStreamDisconnected:

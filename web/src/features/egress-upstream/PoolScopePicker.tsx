@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Empty, Input, Radio, Segmented, Select, Table, Tag, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { CheckCircleOutlined, CloseCircleOutlined, LoadingOutlined, SearchOutlined, ThunderboltOutlined } from '@ant-design/icons';
@@ -10,7 +10,9 @@ import {
   describeScopeSummary,
   describeVerdict,
   groupLabel,
-  nodeInScope,
+  isUsable,
+  poolScopeProblem,
+  resolvePoolScope,
   summarizeScope
 } from './egress-upstream-presentation';
 import type { EgressCatalogGroup, EgressPoolScope, EgressPoolStrategy, EgressUpstream, EgressUpstreamNode } from './types';
@@ -28,7 +30,7 @@ interface PoolScopePickerProps {
   value: PoolSelection;
   onChange: (next: PoolSelection) => void;
   probing: boolean;
-  onProbe: (nodeNames: string[]) => void;
+  onProbe: (nodeIds: string[]) => void;
 }
 
 const STRATEGY_HINTS: Record<string, string> = {
@@ -52,14 +54,17 @@ export default function PoolScopePicker({ upstream, groups, poolReady, value, on
   const [country, setCountry] = useState('');
   const [query, setQuery] = useState('');
   const nodes = upstream?.nodes || [];
-  const scope = value.scope;
-  const summary = useMemo(() => summarizeScope(nodes, scope), [nodes, scope]);
-  // 没有单一上游（批量设置跨了多个上游）：节点按每个账号各自的上游判定，这里不汇总。
+  const { scope, selected, missing, selectable, inScope } = useMemo(
+    () => resolvePoolScope(nodes, value.scope), [nodes, value.scope]
+  );
+  // 只在引用实际升级时回填；不操作选择器直接保存也提交稳定 ID。
+  useEffect(() => {
+    if (scope !== value.scope) onChange({ ...value, scope });
+  }, [scope, value, onChange]);
+  const problem = poolScopeProblem(scope);
   const summaryText = !upstream
-    ? { tone: 'success' as const, text: '所选账号属于不同上游：每个账号按自己上游的地区判定使用节点' }
-    : scope.kind === 'nodes' && scope.nodes.length === 0
-      ? { tone: 'warning' as const, text: '勾选要使用的节点（一个都不选时保存为全部节点）' }
-      : describeScopeSummary(summary);
+    ? { tone: 'success' as const, text: '没有单一上游：按每个账号所属上游的判定使用节点' }
+    : describeScopeSummary(summarizeScope(inScope));
   const countries = useMemo(() => countriesOf(nodes), [nodes]);
   const visible = useMemo(() => nodes.filter((node) => {
     if (country && node.geo?.country !== country) return false;
@@ -69,11 +74,21 @@ export default function PoolScopePicker({ upstream, groups, poolReady, value, on
   }), [nodes, country, query]);
 
   const setScope = (next: Partial<EgressPoolScope>) => onChange({ ...value, scope: { ...scope, ...next } });
-  const selectedIdentities = new Set(scope.nodes);
-  const inScopeNames = nodes.filter((node) => nodeInScope(node, scope)).map((node) => node.name);
-  const probeTargets = scope.kind === 'nodes'
-    ? inScopeNames
-    : nodes.filter((node) => nodeInScope(node, scope) && !node.evidence).map((node) => node.name);
+  // 只合并本次发生变化的行，搜索、翻页和未解析的旧引用不参与反选。
+  const toggleNodes = (rows: EgressUpstreamNode[], checked: boolean) => {
+    const next = new Set(scope.nodes);
+    for (const { nodeId } of rows) {
+      if (!selectable(nodeId)) continue;
+      if (checked) next.add(nodeId);
+      else next.delete(nodeId);
+    }
+    setScope({ nodes: [...next] });
+  };
+  const usable = visible.filter((node) => selectable(node.nodeId) && isUsable(node.verdict.status));
+  const probeTargets = inScope.filter((node) => selectable(node.nodeId) && (
+    scope.kind === 'nodes' || !node.evidence || node.evidence.expired
+  )).map((node) => node.nodeId);
+  const missingGroups = scope.groups.filter((id) => !groups.some((group) => group.id === id));
 
   const columns: ColumnsType<EgressUpstreamNode> = [
     {
@@ -87,7 +102,7 @@ export default function PoolScopePicker({ upstream, groups, poolReady, value, on
       width: 200,
       render: (_value, node) => node.geo?.country
         ? <span className="egress-up-geo">{countryFlag(node.geo.country)} {node.geo.country}{node.geo.city ? ` · ${node.geo.city}` : ''}</span>
-        : <span className="egress-muted">查询中</span>
+        : <span className="egress-muted">暂无位置</span>
     },
     {
       title: '判定',
@@ -108,7 +123,7 @@ export default function PoolScopePicker({ upstream, groups, poolReady, value, on
     <div className="egress-up-picker">
       {!poolReady ? (
         <InlineNote tone="info" description="保存后 AIH 会启动出口池并查询每个节点的真实位置，之后这里会显示每个节点能否访问该账号的上游。">
-          出口池还没运行
+          出口池尚未就绪
         </InlineNote>
       ) : null}
       <div className="egress-up-row">
@@ -118,8 +133,8 @@ export default function PoolScopePicker({ upstream, groups, poolReady, value, on
           onChange={(kind) => setScope({ kind: kind as EgressPoolScope['kind'] })}
           options={[
             { label: '全部节点', value: 'all' },
-            { label: `自建分组${groups.length ? ` ${groups.length}` : ''}`, value: 'groups', disabled: groups.length === 0 },
-            { label: '自选节点', value: 'nodes', disabled: nodes.length === 0 }
+            { label: `自建分组${groups.length ? ` ${groups.length}` : ''}`, value: 'groups', disabled: !groups.length && !scope.groups.length },
+            { label: '自选节点', value: 'nodes', disabled: !nodes.length && !scope.nodes.length }
           ]}
         />
       </div>
@@ -131,7 +146,10 @@ export default function PoolScopePicker({ upstream, groups, poolReady, value, on
           placeholder="选择一个或多个自建分组（订阅聚合里维护）"
           value={scope.groups}
           onChange={(next) => setScope({ groups: next })}
-          options={groups.map((group) => ({ value: group.id, label: groupLabel(group) }))}
+          options={[
+            ...groups.map((group) => ({ value: group.id, label: groupLabel(group) })),
+            ...missingGroups.map((id) => ({ value: id, label: `${id}（当前不可见，保留）` }))
+          ]}
           aria-label="自建分组"
         />
       ) : null}
@@ -158,15 +176,18 @@ export default function PoolScopePicker({ upstream, groups, poolReady, value, on
           </div>
           <Table
             size="small"
-            rowKey="identity"
+            rowKey={(node) => selectable(node.nodeId) ? node.nodeId : `unavailable:${node.name}`}
             className="egress-up-node-table"
             columns={columns}
             dataSource={visible}
             pagination={visible.length > 8 ? { pageSize: 8, showSizeChanger: false, size: 'small' } : false}
             rowSelection={scope.kind === 'nodes' ? {
-              selectedRowKeys: scope.nodes,
+              selectedRowKeys: [...selected],
               preserveSelectedRowKeys: true,
-              onChange: (keys) => setScope({ nodes: keys.map(String) })
+              getCheckboxProps: (node) => ({ disabled: !selectable(node.nodeId) }),
+              onSelect: (node, checked) => toggleNodes([node], checked),
+              onSelectAll: (checked, _rows, changed) => toggleNodes(changed, checked),
+              onSelectMultiple: (checked, _rows, changed) => toggleNodes(changed, checked)
             } : undefined}
             rowClassName={(node) => (node.verdict.status === 'denied' ? 'egress-up-row-denied' : '')}
             locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的节点" /> }}
@@ -176,17 +197,29 @@ export default function PoolScopePicker({ upstream, groups, poolReady, value, on
               <Button
                 size="small"
                 type="link"
-                onClick={() => setScope({ nodes: [...new Set([...scope.nodes, ...visible.filter((node) => node.verdict.status !== 'denied').map((node) => node.identity)])] })}
+                disabled={usable.every((node) => selected.has(node.nodeId))}
+                onClick={() => toggleNodes(usable, true)}
               >
                 选中当前筛选里可用的
               </Button>
-              <Button size="small" type="link" disabled={selectedIdentities.size === 0} onClick={() => setScope({ nodes: [] })}>
-                清空
+              <Button size="small" type="link" disabled={!visible.some((node) => selected.has(node.nodeId))} onClick={() => toggleNodes(visible, false)}>
+                取消当前筛选的勾选
               </Button>
             </div>
           ) : null}
         </div>
       ) : null}
+      {scope.kind === 'nodes' && (
+        <div className="egress-up-select-actions">
+          <Typography.Text type="secondary">已选 {scope.nodes.length} 个（含筛选外）</Typography.Text>
+          {missing.length > 0 && (
+            <>
+              <Typography.Text type="warning">{missing.length} 个引用不可见或不唯一，保存时保留</Typography.Text>
+              <Button size="small" type="link" onClick={() => setScope({ nodes: [...selected] })}>移除未定位引用</Button>
+            </>
+          )}
+        </div>
+      )}
       <div className="egress-up-row">
         <span className="egress-up-row-label">轮换策略</span>
         <Radio.Group
@@ -205,18 +238,18 @@ export default function PoolScopePicker({ upstream, groups, poolReady, value, on
           {STRATEGY_HINTS[value.strategy] || STRATEGY_HINTS.shared}
         </Typography.Text>
       </div>
-      <div className="egress-up-summary" data-tone={summaryText.tone} role="status">
-        <span className="egress-up-summary-icon" aria-hidden="true">{SUMMARY_ICON[summaryText.tone]}</span>
-        <span>{poolReady ? summaryText.text : '出口池启动后统计可用节点'}</span>
-        <Tooltip title={probeTargets.length ? `经这些节点不带凭据请求一次 ${upstream?.host || '上游'}，记录能否访问` : '范围内的节点都已有实测'}>
+      <div className="egress-up-summary" data-tone={problem ? 'warning' : summaryText.tone} role="status">
+        <span className="egress-up-summary-icon" aria-hidden="true">{SUMMARY_ICON[problem ? 'warning' : summaryText.tone]}</span>
+        <span>{problem || (poolReady ? summaryText.text : '出口池启动后统计可用节点')}</span>
+        <Tooltip title={probeTargets.length ? `经这些节点不带凭据请求一次 ${upstream?.host || '上游'}，记录能否访问` : '范围内没有待测节点'}>
           <Button
             size="small"
             icon={<ThunderboltOutlined />}
             loading={probing}
             disabled={!poolReady || !upstream || probeTargets.length === 0}
-            onClick={() => onProbe(probeTargets.slice(0, 12))}
+            onClick={() => onProbe(probeTargets.slice(0, 200))}
           >
-            {scope.kind === 'nodes' ? '测试所选' : '测试未测节点'}
+            {scope.kind === 'nodes' ? '测试所选' : '测试未测节点'}{probeTargets.length > 200 ? '（前 200 个）' : ''}
           </Button>
         </Tooltip>
       </div>

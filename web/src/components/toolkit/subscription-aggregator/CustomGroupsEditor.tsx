@@ -33,8 +33,13 @@ export default function CustomGroupsEditor({ form, catalog, sources, nodes, node
     if (group.members?.length) parts.push(`套用 ${group.members.length} 个组`);
     if (nodes) {
       const match = matchGroupNodes(group.nodes, nodes);
-      if (match.nodes.length) parts.push(`${match.nodes.length} 个节点`);
+      if (match.invalid) parts.push('正则表达式无效');
+      else if (match.nodes.length) parts.push(`${match.nodes.length} 个节点`);
+      if (match.missingIds.length) parts.push(`${match.missingIds.length} 个 ID 未定位`);
+    } else {
+      parts.push(nodesError || '正在读取节点…');
     }
+    if (group.nodes?.names?.length) parts.push(`${group.nodes.names.length} 个旧名称待确认`);
     return parts.length ? parts.join(' · ') : '还没有成员（会用直连占位）';
   };
 

@@ -31,7 +31,7 @@ export function useSourcePreview(content: string, enabled: boolean) {
       return undefined;
     }
     let cancelled = false;
-    setState((current) => ({ ...current, loading: true }));
+    setState({ preview: null, loading: true, error: '' });
     const timer = window.setTimeout(() => {
       void requestSourcePreview(content).then((next) => {
         if (!cancelled) setState(next);

@@ -10,12 +10,15 @@ export interface EgressPoolNodeProbe {
 }
 
 export interface EgressPoolNodeAccount {
+  /** 当前车道占用不等于已经发生请求。 */
+  active?: boolean;
   accountRef: string;
   uses: number;
   lastUsedAt: number;
 }
 
 export interface EgressPoolNode {
+  nodeId: string;
   name: string;
   identity: string;
   label: string;
@@ -45,7 +48,7 @@ export interface EgressPoolNode {
   accounts: EgressPoolNodeAccount[];
 }
 
-export type EgressPoolEventType = 'switch' | 'cooldown' | 'recovered' | 'probe_failed' | 'blocked' | 'unblocked';
+export type EgressPoolEventType = 'switch' | 'cooldown' | 'recovered' | 'probe_failed' | 'blocked' | 'unblocked' | 'node_blocked' | 'node_unblocked';
 
 export interface EgressPoolEvent {
   at: number;
@@ -114,6 +117,7 @@ export interface EgressPoolView {
 
 export interface EgressPoolActionResult {
   ok: boolean;
+  message?: string;
   error?: string;
   node?: string;
   blocked?: boolean;

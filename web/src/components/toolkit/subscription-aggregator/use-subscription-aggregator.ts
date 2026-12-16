@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { message } from 'antd';
+import { watchEgressUpstreams } from '@/services/api';
 import { aggregatorErrorText, responseErrorCode } from './aggregator-presentation';
 import { subscriptionAggregatorAPI } from './subscription-aggregator-api';
 import { useSourceSync } from './use-source-sync';
@@ -22,18 +23,21 @@ export function useSubscriptionAggregator() {
   const [error, setError] = useState('');
   const [scanning, setScanning] = useState(false);
   const mounted = useRef(true);
+  const request = useRef(0);
 
   const reload = useCallback(async () => {
+    const id = ++request.current;
     setLoading(true);
     try {
       const next = await subscriptionAggregatorAPI.overview();
-      if (!mounted.current) return;
+      if (!mounted.current || id !== request.current) return;
+      if (!next.ok) throw new Error('读取订阅聚合配置失败');
       setOverview(next);
       setError('');
     } catch (loadError) {
-      if (mounted.current) setError(aggregatorErrorText(responseErrorCode(loadError), '读取订阅聚合配置失败'));
+      if (mounted.current && id === request.current) setError(aggregatorErrorText(responseErrorCode(loadError), '读取订阅聚合配置失败'));
     } finally {
-      if (mounted.current) setLoading(false);
+      if (mounted.current && id === request.current) setLoading(false);
     }
   }, []);
 
@@ -42,14 +46,33 @@ export function useSubscriptionAggregator() {
   useEffect(() => {
     mounted.current = true;
     void reload();
+    // 源还可能在另一个窗口、CLI、SSH 或后台刷新中改变。只接收目录变更，
+    // 不为每次测速、账号调度都重读订阅，断线重连时补读当前快照。
+    const stream = watchEgressUpstreams();
+    let ready = false;
+    stream.onmessage = (event) => {
+      let change: { type?: string; reason?: string } | null;
+      try { change = JSON.parse(event.data); } catch { return; }
+      if (change?.type === 'ready') {
+        if (ready) void reload();
+        ready = true;
+      } else if (change?.reason === 'pool-sources') {
+        void reload();
+      }
+    };
     return () => {
+      request.current++;
+      stream.close();
       mounted.current = false;
     };
   }, [reload]);
 
   const run = useCallback(async <T,>(operation: () => Promise<T>, failure: string): Promise<T | null> => {
     try {
-      return await operation();
+      const result = await operation();
+      const response = result as { ok?: boolean; error?: string };
+      if (response?.ok === false) message.error(aggregatorErrorText(response.error?.trim(), failure));
+      return result;
     } catch (operationError) {
       message.error(aggregatorErrorText(responseErrorCode(operationError), failure));
       return null;
@@ -70,7 +93,8 @@ export function useSubscriptionAggregator() {
       message.success(`${result.subscription.name} 已保存`);
     }
     await reload();
-    return true;
+    // 已创建的源不能再以新建方式重复提交。编辑本地源失败则保留草稿。
+    return !(source.id && source.kind === 'local' && result.sync?.ok === false);
   }, [reload, run, sync]);
 
   /** 批量添加（多个订阅地址或多个文件）：逐个保存，全部结束后只重读一次。 */

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Drawer, List, Pagination, Popconfirm, Space, Tag, Tooltip, Typography } from 'antd';
 import { CopyOutlined, DeleteOutlined, EditOutlined, LinkOutlined, PlusOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
@@ -6,7 +6,7 @@ import { copyText } from '@/components/toolkit/proxy-pool/proxy-pool-utils';
 import { aggregatorErrorText, chainIssue, describeChain, isManagedSource, MANAGED_SOURCE_HELP, MANAGED_SOURCE_PATH, nameWithFlag, responseErrorCode, skipReasonText } from './aggregator-presentation';
 import ManualNodeModal from './ManualNodeModal';
 import NodeChainModal from './NodeChainModal';
-import { parseManualContent, removeManualNode, serializeManualNodes, upsertManualNode, type ManualNode } from './manual-nodes';
+import { matchManualNodes, parseManualContent, removeManualNode, serializeManualNodes, upsertManualNode, type ManualNode } from './manual-nodes';
 import { subscriptionAggregatorAPI } from './subscription-aggregator-api';
 import type { AggregatorLatency, AggregatorNodeOption, AggregatorProtocolForm, AggregatorSource, AggregatorSourceInput, AggregatorSourceNode } from './types';
 
@@ -41,10 +41,6 @@ interface Row extends Pick<AggregatorSourceNode, 'managedBy' | 'available' | 'li
 // 节点抽屉每页条数：订阅源可能有上万个节点，全量渲染会卡死（分页只渲染当前页）。
 const PAGE_SIZE = 50;
 
-const addressKey = (server: string, port: number) => `${String(server).toLowerCase()}:${Number(port)}`;
-// 本地展示用的地址键（协议|地址:端口）：只用于把表格行对上节点库，不是跨层引用键。
-const rowAddressKey = (protocol: string, server: string, port: number) => `${protocol}|${addressKey(server, port)}`;
-
 function latencyTag(latency: AggregatorLatency | undefined) {
   if (!latency) return null;
   if (latency.ms === null) return <Tag>{latency.error === 'ETIMEDOUT' ? '超时' : '连不上'}</Tag>;
@@ -68,77 +64,107 @@ export default function SourceNodesDrawer({ source, forms, width = 720, onClose,
   const [chainEditing, setChainEditing] = useState<{ id: string; name: string } | null>(null);
   const [page, setPage] = useState(1);
   const managed = Boolean(source && isManagedSource(source));
-  const manualNodes = useMemo(() => (source && !isManagedSource(source) && source.kind === 'local' ? parseManualContent(source.content) : null), [source]);
-
-  const measure = useCallback(async (sourceId: string, fresh: boolean) => {
+  const sourceId = source?.id;
+  const content = !managed && source?.kind === 'local' ? source.content : undefined;
+  const manualNodes = useMemo(() => parseManualContent(content), [content]);
+  const [saving, setSaving] = useState(false);
+  const [chainError, setChainError] = useState('');
+  const latencyRequest = useRef(0);
+  const chainRequest = useRef(0);
+  const measure = useCallback(async (id: string, fresh: boolean) => {
+    const request = ++latencyRequest.current;
     setMeasuring(true);
     try {
-      setLatency((await subscriptionAggregatorAPI.measureLatency(sourceId, fresh)).results);
+      const result = await subscriptionAggregatorAPI.measureLatency(id, fresh);
+      if (request !== latencyRequest.current) return;
+      if (!result.ok) throw new Error('测延迟失败');
+      setLatency(result.results || {});
+      setError('');
     } catch (measureError) {
-      setError(aggregatorErrorText(responseErrorCode(measureError), '测延迟失败'));
+      if (request === latencyRequest.current) setError(aggregatorErrorText(responseErrorCode(measureError), '测延迟失败'));
     } finally {
-      setMeasuring(false);
+      if (request === latencyRequest.current) setMeasuring(false);
     }
   }, []);
 
-  // 链路要在整库节点上算（前置可能来自别的订阅源），所以单独拉一份全量节点。
   const reloadChainNodes = useCallback(async () => {
+    const request = ++chainRequest.current;
+    setChainError('');
     try {
-      setChainNodes((await subscriptionAggregatorAPI.nodes()).nodes);
-    } catch (_chainError) {
-      // 拿不到全量节点只是配不了前置，不影响这个抽屉的其它功能。
+      const result = await subscriptionAggregatorAPI.nodes();
+      if (request !== chainRequest.current) return;
+      if (!result.ok) throw new Error('读取节点链路失败');
+      setChainNodes(result.nodes);
+    } catch {
+      if (request !== chainRequest.current) return;
       setChainNodes([]);
+      setChainError('读取节点链路失败');
     }
   }, []);
+  const chainIds = useMemo(() => {
+    const seen = new Set<string>();
+    const unique = new Set<string>();
+    for (const { id } of chainNodes) {
+      if (seen.has(id)) unique.delete(id);
+      else unique.add(id);
+      seen.add(id);
+    }
+    return unique;
+  }, [chainNodes]);
 
   useEffect(() => {
-    if (!source) return;
-    setError('');
-    setNodes([]);
-    setChainNodes([]);
     setEditing(null);
     setChainEditing(null);
     setPage(1);
+  }, [sourceId]);
+
+  useEffect(() => {
+    if (!sourceId) return;
+    setError('');
+    setChainError('');
+    setNodes([]);
+    setChainNodes([]);
     setLatency({});
+    setMeasuring(false);
     setLoading(true);
     let active = true;
-    subscriptionAggregatorAPI.sourceNodes(source.id)
+    subscriptionAggregatorAPI.sourceNodes(sourceId)
       .then((result) => {
         if (!active) return;
+        if (!result.ok) throw new Error('读取节点失败');
         setNodes(result.nodes);
-        if (!managed) void measure(source.id, false);
+        if (!managed && result.nodes.length) void measure(sourceId, false);
       })
       .catch((loadError) => { if (active) setError(aggregatorErrorText(responseErrorCode(loadError), '读取节点失败')); })
       .finally(() => { if (active) setLoading(false); });
     if (!managed) void reloadChainNodes();
-    return () => { active = false; };
-  }, [managed, measure, reloadChainNodes, source]);
+    return () => {
+      active = false;
+      latencyRequest.current++;
+      chainRequest.current++;
+    };
+  }, [managed, measure, reloadChainNodes, sourceId, content, source?.lastSyncedAt]);
 
-  // 延迟按节点 id 返回；手动节点行按地址对上同一个节点。
-  // 延迟结果由服务端按连接身份（nodeKey）返回：用 id 会因改名/重排对不上（见 lib/runtime/node-identity.js）。
-  const latencyByAddress = useMemo(() => new Map(nodes.map((node) => [addressKey(node.server, node.port), latency[node.nodeKey || node.id]])), [latency, nodes]);
-  const linkByAddress = useMemo(() => new Map(nodes.map((node) => [rowAddressKey(node.protocol, node.server, node.port), node.link])), [nodes]);
-  const idByAddress = useMemo(() => new Map(nodes.map((node) => [rowAddressKey(node.protocol, node.server, node.port), node.id])), [nodes]);
-  const rows: Row[] = manualNodes
-    ? manualNodes.map((node, index) => {
-      const server = String(node.server || '');
-      const port = Number(node.port);
-      const key = rowAddressKey(node.protocol, server, port);
+  const rows = useMemo<Row[]>(() => {
+    if (!manualNodes) return nodes.map((node) => ({ ...node, key: node.id, index: -1 }));
+    const matches = matchManualNodes(manualNodes, nodes);
+    return manualNodes.map((node, index) => {
+      const stored = matches[index];
       return {
-        key: `${index}`,
-        id: idByAddress.get(key) || '',
-        nodeKey: nodes.find((item) => rowAddressKey(item.protocol, item.server, item.port) === key)?.nodeKey || '',
+        key: stored?.id || `manual:${index}`,
+        id: stored?.id || '',
+        nodeKey: stored?.nodeKey || '',
         name: String(node.name || ''),
         protocol: node.protocol,
-        server,
-        port,
-        flag: '',
-        link: linkByAddress.get(key) || '',
-        chain: chainNodes.find((item) => item.id === idByAddress.get(key))?.chain || '',
+        server: String(node.server || ''),
+        port: Number(node.port),
+        flag: stored?.flag || '',
+        link: stored?.link || '',
+        chain: stored?.chain || '',
         index
       };
-    })
-    : nodes.map((node) => ({ ...node, key: node.id, index: -1 }));
+    });
+  }, [manualNodes, nodes]);
   const fakeIp = Object.values(latency).some((item) => item?.fakeIp);
   // 只渲染当前页：订阅源上万个节点时，全量渲染会明显卡顿（切页/重测都卡）。
   const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
@@ -149,27 +175,32 @@ export default function SourceNodesDrawer({ source, forms, width = 720, onClose,
   );
 
   const saveManual = async (next: ManualNode[]) => {
-    if (!source || managed) return false;
-    const saved = await onSaveSource({ id: source.id, name: source.name, kind: 'local', content: serializeManualNodes(next) });
-    // 重新读一遍：新节点要拿到节点库分配的 id 才能配前置，节点增删也可能改变链路。
-    if (saved) {
-      setNodes((await subscriptionAggregatorAPI.sourceNodes(source.id)).nodes);
-      await reloadChainNodes();
+    if (!source || managed || saving || !next.length) return false;
+    setSaving(true);
+    try {
+      // 概览回读会更新 content 和 lastSyncedAt，由上面的 effect 统一刷新节点。
+      return await onSaveSource({ id: source.id, revision: source.revision, name: source.name, kind: 'local', content: serializeManualNodes(next) });
+    } finally {
+      setSaving(false);
     }
-    return saved;
   };
 
   const saveChain = async (chain: string) => {
-    if (!chainEditing || managed) return false;
-    // 成环、前置不存在这类错误由服务端判定，抛出去让弹窗显示原文案。
-    await subscriptionAggregatorAPI.setNodeChain(chainEditing.id, chain);
+    if (!chainEditing || managed || !chainIds.has(chainEditing.id)) throw new Error('无法唯一定位节点，请重新打开');
+    const request = chainRequest.current;
+    const result = await subscriptionAggregatorAPI.setNodeChain(chainEditing.id, chain);
+    if (!result.ok || result.node?.id !== chainEditing.id || result.node.chain !== chain) {
+      throw new Error(result.error?.trim() || '未能确认前置节点已保存');
+    }
+    if (request !== chainRequest.current) return true;
     setNodes((current) => current.map((node) => (node.id === chainEditing.id ? { ...node, chain } : node)));
-    await reloadChainNodes();
+    setChainNodes((current) => current.map((node) => (node.id === chainEditing.id ? { ...node, chain } : node)));
     return true;
   };
 
   const chainTag = (row: Row) => {
     if (!row.id || !row.chain) return null;
+    if (!chainIds.has(row.id)) return <Tag>前置状态未知</Tag>;
     const path = describeChain(row.id, chainNodes);
     const issue = chainIssue(row.id, chainNodes);
     const label = path ? `前置 ${path}` : '前置节点已不存在';
@@ -186,11 +217,11 @@ export default function SourceNodesDrawer({ source, forms, width = 720, onClose,
       destroyOnHidden
       extra={(
         <Space>
-          {manualNodes ? <Button icon={<PlusOutlined />} onClick={() => setEditing({ index: -1, node: null })}>添加节点</Button> : null}
+          {manualNodes ? <Button disabled={saving} icon={<PlusOutlined />} onClick={() => setEditing({ index: -1, node: null })}>添加节点</Button> : null}
           {managed ? (
             <Button icon={<LinkOutlined />} href={MANAGED_SOURCE_PATH}>管理 SSH 主机</Button>
           ) : (
-            <Button icon={<ThunderboltOutlined />} loading={measuring} disabled={!source} onClick={() => source && void measure(source.id, true)}>测延迟</Button>
+            <Button icon={<ThunderboltOutlined />} loading={measuring} disabled={!source || loading || !nodes.length} onClick={() => source && void measure(source.id, true)}>测延迟</Button>
           )}
         </Space>
       )}
@@ -206,6 +237,8 @@ export default function SourceNodesDrawer({ source, forms, width = 720, onClose,
         )}
         {!managed && fakeIp ? <Text type="warning">本机代理接管了 DNS（fake-ip），延迟是到本机代理的，不代表节点。</Text> : null}
         {error ? <Text type="danger">{error}</Text> : null}
+        {chainError && <Text type="danger">{chainError} <Button type="link" size="small" onClick={() => void reloadChainNodes()}>重试</Button></Text>}
+        {manualNodes?.length === 1 && <Text type="secondary">如需移除最后一个节点，请在订阅源列表中删除该源。</Text>}
         <List
           loading={loading}
           dataSource={pagedRows}
@@ -222,17 +255,18 @@ export default function SourceNodesDrawer({ source, forms, width = 720, onClose,
                       type="text"
                       size="small"
                       icon={<LinkOutlined />}
+                      disabled={!chainIds.has(row.id) || saving}
                       aria-label={`配置 ${row.name} 的前置节点`}
                       onClick={() => setChainEditing({ id: row.id, name: row.name })}
                     />
                   </Tooltip>
                 ) : null,
                 row.index >= 0 && manualNodes ? (
-                  <Button key="edit" type="text" size="small" icon={<EditOutlined />} aria-label={`编辑 ${row.name}`} onClick={() => setEditing({ index: row.index, node: manualNodes[row.index] })} />
+                  <Button key="edit" disabled={saving || loading} type="text" size="small" icon={<EditOutlined />} aria-label={`编辑 ${row.name}`} onClick={() => setEditing({ index: row.index, node: manualNodes[row.index] })} />
                 ) : null,
-                row.index >= 0 && manualNodes ? (
-                  <Popconfirm key="delete" title={`删除「${row.name}」？`} okText="删除" okButtonProps={{ danger: true }} onConfirm={() => void saveManual(removeManualNode(manualNodes, row.index))}>
-                    <Button type="text" size="small" icon={<DeleteOutlined />} aria-label={`删除 ${row.name}`} />
+                row.index >= 0 && manualNodes && manualNodes.length > 1 ? (
+                  <Popconfirm key="delete" title={`删除「${row.name}」？`} okText="删除" okButtonProps={{ danger: true }} onConfirm={() => saveManual(removeManualNode(manualNodes, row.index))}>
+                    <Button type="text" size="small" disabled={saving} icon={<DeleteOutlined />} aria-label={`删除 ${row.name}`} />
                   </Popconfirm>
                 ) : null
               ].filter(Boolean)}
@@ -249,7 +283,8 @@ export default function SourceNodesDrawer({ source, forms, width = 720, onClose,
                       </>
                     ) : (
                       <>
-                        {latencyTag(latencyByAddress.get(addressKey(row.server, row.port)))}
+                        {!loading && !row.id ? <Tag>未唯一匹配节点库</Tag> : null}
+                        {latencyTag(latency[row.nodeKey || row.id])}
                         {chainTag(row)}
                       </>
                     )}
@@ -285,7 +320,12 @@ export default function SourceNodesDrawer({ source, forms, width = 720, onClose,
         initial={editing?.node || null}
         width={width === '100%' ? '100%' : 720}
         onClose={() => setEditing(null)}
-        onSubmit={async (node) => (manualNodes && editing ? saveManual(upsertManualNode(manualNodes, node, editing.index)) : false)}
+        onSubmit={async (node) => {
+          if (!manualNodes || !editing || (editing.index >= 0 && editing.node !== manualNodes[editing.index])) {
+            throw new Error('节点内容已变更，请重新打开编辑');
+          }
+          return saveManual(upsertManualNode(manualNodes, node, editing.index, rows[editing.index]?.id));
+        }}
       />
       <NodeChainModal
         open={Boolean(chainEditing)}

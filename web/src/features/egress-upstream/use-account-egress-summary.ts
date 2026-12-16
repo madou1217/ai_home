@@ -8,7 +8,7 @@ export interface AccountEgressEntry {
   upstream: Pick<EgressUpstream, 'id' | 'host' | 'official'>;
 }
 
-// 账号出口状态在账号列表里只是辅助信息：低频轮询即可，绑定改动后由调用方显式 reload。
+// 绑定改动后由调用方或服务端事件刷新，晚到的旧视图不能覆盖新绑定。
 
 /**
  * 账号列表的出口摘要：accountRef → 该账号的出口 / 车道 / 当前网络判定 + 所属上游。
@@ -16,17 +16,15 @@ export interface AccountEgressEntry {
  */
 export function useAccountEgressSummary() {
   const [view, setView] = useState<EgressUpstreamView | null>(null);
-  const inflight = useRef(false);
+  const request = useRef(0);
 
   const reload = useCallback(async () => {
-    if (inflight.current) return;
-    inflight.current = true;
+    const id = ++request.current;
     try {
-      setView(await egressUpstreamAPI.view());
+      const next = await egressUpstreamAPI.view();
+      if (id === request.current) setView(next);
     } catch {
       /* 可选信息：失败不打扰账号列表 */
-    } finally {
-      inflight.current = false;
     }
   }, []);
 
@@ -34,7 +32,7 @@ export function useAccountEgressSummary() {
     void reload();
     const source = watchEgressUpstreams();
     source.onmessage = () => { void reload(); };
-    return () => source.close();
+    return () => { request.current++; source.close(); };
   }, [reload]);
 
   const byAccount = useMemo(() => {

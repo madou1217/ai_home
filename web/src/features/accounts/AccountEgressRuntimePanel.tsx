@@ -20,13 +20,14 @@ export default function AccountEgressRuntimePanel({ runtime, loading = false }: 
           <Descriptions.Item label="池">{value(runtime.assignment?.poolId)}</Descriptions.Item>
           <Descriptions.Item label="策略">{value(runtime.assignment?.strategy)}</Descriptions.Item>
           <Descriptions.Item label="选择模式">{value(runtime.assignment?.selectionMode)}</Descriptions.Item>
-          <Descriptions.Item label="NodeEntity">{value(runtime.nodeId)}</Descriptions.Item>
-          <Descriptions.Item label="运行节点">{value(runtime.runtimeName)}</Descriptions.Item>
+          <Descriptions.Item label="节点 ID">{value(runtime.nodeId)}</Descriptions.Item>
+          <Descriptions.Item label="运行节点">{value(runtime.node?.label, value(runtime.runtimeName))}</Descriptions.Item>
+          {runtime.lane?.blocked ? <Descriptions.Item label="车道状态" span={2}>{value(runtime.lane.blocked)}</Descriptions.Item> : null}
           <Descriptions.Item label="出口地址">{value(runtime.proxyUrl)}</Descriptions.Item>
           <Descriptions.Item label="出口 IP">{value(runtime.exitIp)}</Descriptions.Item>
           <Descriptions.Item label="作用域判定">
             <Tag color={runtime.verdict?.status === 'denied' ? 'error' : runtime.verdict?.status === 'allowed' ? 'success' : 'default'}>
-              {value(runtime.verdict?.status, '暂无判定')}
+              {({ allowed: '允许', denied: '拒绝', pending: '待定位', unknown: '未知' } as Record<string, string>)[String(runtime.verdict?.status)] || '暂无判定'}
             </Tag>
           </Descriptions.Item>
         </Descriptions>

@@ -17,7 +17,7 @@ import {
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import ToolkitStatusTrack from '@/components/toolkit/ToolkitStatusTrack';
-import { accountsAPI } from '@/services/api';
+import { accountsAPI, watchEgressUpstreams } from '@/services/api';
 import { egressPoolAPI } from './egress-pool-api';
 import {
   COOLDOWN_RULES,
@@ -29,7 +29,7 @@ import {
   successRate,
   type NodeFilter
 } from './egress-pool-presentation';
-import type { EgressPoolEvent, EgressPoolNode, EgressPoolView } from './types';
+import type { EgressPoolActionResult, EgressPoolEvent, EgressPoolNode, EgressPoolView } from './types';
 import './EgressPoolPanel.css';
 
 // 节点表每页条数：2w 节点时表格不能吃全量数据（见 visibleNodes 的注释）。
@@ -40,6 +40,8 @@ const EVENT_ICON: Record<string, JSX.Element> = {
   cooldown: <ClockCircleOutlined />,
   recovered: <CheckCircleOutlined />,
   probe_failed: <WarningOutlined />,
+  node_blocked: <StopOutlined />,
+  node_unblocked: <CheckCircleOutlined />,
   blocked: <StopOutlined />,
   unblocked: <CheckCircleOutlined />
 };
@@ -54,6 +56,10 @@ function describeEvent(event: EgressPoolEvent): string {
       return `${event.node} 恢复 · ${eventReasonLabel(event.reason)}${event.latencyMs ? ` · ${event.latencyMs}ms` : ''}`;
     case 'probe_failed':
       return `${event.node} 探测失败`;
+    case 'node_blocked':
+      return `${event.node} 已手动关闭`;
+    case 'node_unblocked':
+      return `${event.node} 已取消手动关闭`;
     case 'blocked':
       return `${event.node} 被拦截 · ${eventReasonLabel(event.reason)}`;
     case 'unblocked':
@@ -79,62 +85,56 @@ export default function EgressPoolPanel() {
   const [filter, setFilter] = useState<NodeFilter>('all');
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState('');
+  const [latencyDraft, setLatencyDraft] = useState<number | null | undefined>();
   const [page, setPage] = useState(1);
   const [accountLabels, setAccountLabels] = useState<Record<string, string>>({});
   // 本地时钟：冷却倒计时按秒走，不必每秒请求服务端。
   const fetchedAtRef = useRef(Date.now());
   const [now, setNow] = useState(Date.now());
-  // 分页/筛选的当前值给 load 用（避免把它塞进 useCallback 依赖导致每次变化都重建定时器）。
-  const pageRef = useRef(1);
-  const filterRef = useRef<NodeFilter>('all');
-  const queryRef = useRef('');
+  const request = useRef(0);
+  const queryRef = useRef({ page, filter, query });
   const versionRef = useRef('');
 
-  const load = useCallback(async (overrides: { page?: number; filter?: NodeFilter; query?: string } = {}) => {
-    const targetPage = overrides.page ?? pageRef.current;
-    const targetFilter = overrides.filter ?? filterRef.current;
-    const targetQuery = overrides.query ?? queryRef.current;
+  const load = useCallback(async (force = false) => {
+    const id = ++request.current;
+    if (force) versionRef.current = '';
     try {
-      const next = await egressPoolAPI.view({
-        page: targetPage,
-        pageSize: PAGE_SIZE,
-        filter: targetFilter,
-        query: targetQuery,
-        // 只在同一页/同一筛选下用版本指纹换 304；换页或换筛选必须重新拿数据。
-        version: versionRef.current
-      });
-      fetchedAtRef.current = Date.now();
-      // null = 304：节点表没变，沿用上一份（省掉十几 MB 传输）。
+      const next = await egressPoolAPI.view({ ...queryRef.current, pageSize: PAGE_SIZE, version: versionRef.current });
+      if (id !== request.current) return;
+      // 304 沿用原快照，也要保留它的时间锚点，否则每次刷新都延长冷却。
       if (next) {
+        fetchedAtRef.current = Date.now();
         setView(next);
         versionRef.current = next.version || '';
       }
       setError('');
+      return next;
     } catch (loadError: unknown) {
-      setError((loadError as Error)?.message || '出口池状态读取失败');
+      if (id === request.current) setError((loadError as Error)?.message?.trim() || '出口池状态读取失败');
     } finally {
-      setLoading(false);
+      if (id === request.current) setLoading(false);
     }
   }, []);
 
-  // 唯一的取数 effect：挂载、换页、换筛选、改关键词都走它。
-  // **换页/换筛选要作废版本指纹**（必须重新取数据）；单纯轮询/重挂载则保留，好让服务端回 304。
   useEffect(() => {
-    const changed = pageRef.current !== page || filterRef.current !== filter || queryRef.current !== query;
-    pageRef.current = page;
-    filterRef.current = filter;
-    queryRef.current = query;
-    if (changed) versionRef.current = '';
-    void load({ page, filter, query });
+    queryRef.current = { page, filter, query };
+    setLoading(true);
+    void load(true);
+    return () => { request.current++; };
   }, [page, filter, query, load]);
-  // 周期轮询已删除：只在回到前台时补一次；其余由用户操作/页面挂载触发。
+  // 共享上游变更通知，不重启周期轮询。回到前台或重连时也补读一次。
   useEffect(() => {
-    if (!autoRefresh) return undefined;
-    const onVisibility = () => {
+    if (!autoRefresh) return;
+    const source = watchEgressUpstreams();
+    const refresh = () => {
       if (document.visibilityState === 'visible') void load();
     };
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
+    source.onmessage = refresh;
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      source.close();
+      document.removeEventListener('visibilitychange', refresh);
+    };
   }, [autoRefresh, load]);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -152,10 +152,10 @@ export default function EgressPoolPanel() {
       .catch(() => {});
   }, []);
 
-  const elapsed = now - fetchedAtRef.current;
+  const elapsed = Math.max(0, now - fetchedAtRef.current);
   const serverNow = (view?.serverTime || fetchedAtRef.current) + elapsed;
   const status = view?.status || null;
-  const activeNode = status?.activeNode || '';
+  const activeNode = status?.ready ? status.activeNode || '' : '';
   // 服务端返回的**当前页**（筛选/排序/分页都在服务端做，见 lib/runtime/egress-pool-node-view.js）。
   // 前端不再对全量做过滤或切片 —— 那会让「服务端给了 50 条、前端又筛掉几条」，页数对不上。
   const nodes = useMemo(() => view?.nodes || [], [view]);
@@ -185,18 +185,46 @@ export default function EgressPoolPanel() {
   const activeEntry = useMemo(() => nodes.find((node) => node.name === activeNode), [nodes, activeNode]);
   const accountLabel = (ref: string) => accountLabels[ref] || shortRef(ref);
 
-  const runAction = async (key: string, action: () => Promise<{ ok: boolean; error?: string }>, success: string) => {
+  const runAction = async (key: string, action: () => Promise<EgressPoolActionResult>, success: string) => {
+    if (busy) return false;
     setBusy(key);
     try {
       const result = await action();
-      if (result.ok) message.success(success);
-      else message.warning(result.error || '操作未完成');
-      await load();
+      if (!result.ok) {
+        message.warning(result.message?.trim() || result.error?.trim() || '操作未完成');
+      } else if (key.startsWith('probe:')) {
+        const results = result.results || [];
+        const failed = results.filter((item) => !item.ok);
+        if (!results.length) message.warning('没有返回节点探测结果');
+        else if (failed.length === 1 && results.length === 1) message.warning(failed[0].error?.trim() || '节点探测失败');
+        else if (failed.length) message.warning(`${results.length - failed.length} 个节点探测通过，${failed.length} 个失败`);
+        else message.success(`${results.length} 个节点探测通过`);
+      } else if (result.removed === 0) {
+        message.info('没有手动关闭的节点');
+      } else if (key !== 'lifecycle') {
+        message.success(success);
+      }
+      const latest = await load(true);
+      if (key === 'lifecycle' && result.ok) {
+        if (!latest?.status) message.warning('操作已返回，尚未确认出口池状态，请刷新');
+        else if (latest.status.ready === status?.ready) message.warning(latest.status.lastError?.trim() || '出口池状态尚未改变，请刷新确认');
+        else message.success(success);
+      }
+      return result.ok;
     } catch (actionError: unknown) {
-      message.error((actionError as Error)?.message || '操作失败');
+      message.error((actionError as Error)?.message?.trim() || '操作失败');
+      await load(true);
+      return false;
     } finally {
       setBusy('');
     }
+  };
+
+  const saveLatency = async () => {
+    const maxMs = latencyDraft;
+    if (maxMs == null || !Number.isInteger(maxMs) || maxMs < 100 || maxMs > 15000) return;
+    const saved = await runAction('policy:maxMs', () => egressPoolAPI.updatePolicy({ latency: { maxMs } }), `延迟阈值已设为 ${maxMs}ms`);
+    if (saved) setLatencyDraft(undefined);
   };
 
   const columns: ColumnsType<EgressPoolNode> = [
@@ -279,7 +307,7 @@ export default function EgressPoolPanel() {
         : <span className="egress-muted">无</span>
     },
     {
-      title: '使用账号',
+      title: '关联账号',
       key: 'accounts',
       width: 120,
       render: (_value, node) => node.accounts.length
@@ -288,12 +316,17 @@ export default function EgressPoolPanel() {
             title={(
               <div className="egress-account-tip">
                 {node.accounts.map((entry) => (
-                  <div key={entry.accountRef}>{accountLabel(entry.accountRef)} · {entry.uses} 次 · {formatAgo(entry.lastUsedAt, serverNow)}</div>
+                  <div key={entry.accountRef}>
+                    {accountLabel(entry.accountRef)}{entry.active ? ' · 当前车道' : ''}
+                    {entry.uses > 0 ? ` · ${entry.uses} 次 · ${formatAgo(entry.lastUsedAt, serverNow)}` : ' · 尚无请求'}
+                  </div>
                 ))}
               </div>
             )}
           >
-            <Tag className="egress-account-count">{node.accounts.length} 个账号</Tag>
+            <Tag className="egress-account-count">
+              当前 {node.accounts.filter((entry) => entry.active).length} · 用过 {node.accounts.filter((entry) => entry.uses > 0).length}
+            </Tag>
           </Tooltip>
         )
         : <span className="egress-muted">—</span>
@@ -304,28 +337,29 @@ export default function EgressPoolPanel() {
       width: 240,
       render: (_value, node) => (
         <div className="egress-actions">
-          <Tooltip title={node.blocked && node.blockedReason === 'node_blocked_manual' ? '放行：让它重新参与轮换' : '手动关闭：不再被选中出网（按出口身份记，重启后仍有效）'}>
+          <Tooltip title={node.blocked && node.blockedReason === 'node_blocked_manual' ? '取消手动关闭，仍受其它拦截策略限制' : '手动关闭：不再被选中出网（按节点 ID 记，重启后仍有效）'}>
             <Button
               size="small"
-              danger={!node.blocked}
+              danger={node.blockedReason !== 'node_blocked_manual'}
+              disabled={!node.nodeId || Boolean(busy) || loading}
               type={node.blocked && node.blockedReason === 'node_blocked_manual' ? 'primary' : 'default'}
               icon={<StopOutlined />}
-              loading={busy === `block:${node.name}`}
+              loading={busy === `block:${node.nodeId}`}
               onClick={() => void runAction(
-                `block:${node.name}`,
-                () => egressPoolAPI.setBlocked(node.name, !(node.blocked && node.blockedReason === 'node_blocked_manual')),
-                node.blocked && node.blockedReason === 'node_blocked_manual' ? `已放行 ${node.label}` : `已关闭 ${node.label}`
+                `block:${node.nodeId}`,
+                () => egressPoolAPI.setBlocked(node.nodeId, !(node.blocked && node.blockedReason === 'node_blocked_manual')),
+                node.blocked && node.blockedReason === 'node_blocked_manual' ? `已取消手动关闭 ${node.label}` : `已关闭 ${node.label}`
               )}
-              aria-label={`${node.blocked ? '放行' : '关闭'} ${node.label}`}
+              aria-label={`${node.blockedReason === 'node_blocked_manual' ? '取消手动关闭' : '手动关闭'} ${node.label}`}
             />
           </Tooltip>
           <Tooltip title="切到这个节点出网">
             <Button
               size="small"
               icon={<AimOutlined />}
-              disabled={node.name === activeNode}
-              loading={busy === `select:${node.name}`}
-              onClick={() => void runAction(`select:${node.name}`, () => egressPoolAPI.select(node.name), `已切到 ${node.label}`)}
+              disabled={!node.nodeId || Boolean(busy) || loading || !status?.ready || node.name === activeNode || node.blocked || node.cooling}
+              loading={busy === `select:${node.nodeId}`}
+              onClick={() => void runAction(`select:${node.nodeId}`, () => egressPoolAPI.select(node.nodeId), `已切到 ${node.label}`)}
               aria-label={`切换到 ${node.label}`}
             />
           </Tooltip>
@@ -333,8 +367,9 @@ export default function EgressPoolPanel() {
             <Button
               size="small"
               icon={<ThunderboltOutlined />}
-              loading={busy === `probe:${node.name}`}
-              onClick={() => void runAction(`probe:${node.name}`, () => egressPoolAPI.probe(node.name), '探测完成')}
+              disabled={!node.nodeId || Boolean(busy) || loading || !status?.ready}
+              loading={busy === `probe:${node.nodeId}`}
+              onClick={() => void runAction(`probe:${node.nodeId}`, () => egressPoolAPI.probe(node.nodeId), '探测完成')}
               aria-label={`探测 ${node.label}`}
             />
           </Tooltip>
@@ -343,8 +378,9 @@ export default function EgressPoolPanel() {
               <Button
                 size="small"
                 icon={<UnlockOutlined />}
-                loading={busy === `clear:${node.name}`}
-                onClick={() => void runAction(`clear:${node.name}`, () => egressPoolAPI.clearCooldown(node.name), '已解除冷却')}
+                disabled={!node.nodeId || Boolean(busy) || loading}
+                loading={busy === `clear:${node.nodeId}`}
+                onClick={() => void runAction(`clear:${node.nodeId}`, () => egressPoolAPI.clearCooldown(node.nodeId), '已解除冷却')}
                 aria-label={`解除 ${node.label} 冷却`}
               />
             </Tooltip>
@@ -354,8 +390,9 @@ export default function EgressPoolPanel() {
     }
   ];
 
-  const readyTone = status?.ready ? 'success' : status?.starting ? 'info' : 'warning';
-  const readyValue = status?.ready ? '运行中' : status?.starting ? '启动中' : '未运行';
+  const starting = status?.starting || (busy === 'lifecycle' && !status?.ready);
+  const readyTone = status?.ready ? 'success' : starting ? 'info' : 'warning';
+  const readyValue = status?.ready ? '运行中' : starting ? '启动中' : '未运行';
 
   return (
     <section className="toolkit-page toolkit-domain-panel egress-pool-panel" aria-labelledby="egress-pool-title">
@@ -373,6 +410,7 @@ export default function EgressPoolPanel() {
           <Button
             icon={status?.ready ? <StopOutlined /> : <ApiOutlined />}
             loading={busy === 'lifecycle'}
+            disabled={Boolean(busy) || loading || !view?.available || Boolean(starting)}
             onClick={() => void runAction(
               'lifecycle',
               () => status?.ready ? egressPoolAPI.stop() : egressPoolAPI.start(),
@@ -383,13 +421,13 @@ export default function EgressPoolPanel() {
           </Button>
           <Button
             icon={<ThunderboltOutlined />}
-            disabled={!status?.ready}
+            disabled={Boolean(busy) || !status?.ready || !nodeCounts.all}
             loading={busy === 'probe:all'}
             onClick={() => void runAction('probe:all', () => egressPoolAPI.probe(), '全部节点探测完成')}
           >
             全部探测
           </Button>
-          <Button icon={<ReloadOutlined />} onClick={() => { setLoading(true); void load(); }}>刷新</Button>
+          <Button icon={<ReloadOutlined />} loading={loading} disabled={Boolean(busy)} onClick={() => { setLoading(true); void load(true); }}>刷新</Button>
         </div>
       </header>
 
@@ -412,14 +450,14 @@ export default function EgressPoolPanel() {
               },
               {
                 label: '节点',
-                value: `${nodes.length - coolingCount - blockedCount} / ${nodes.length} 可用`,
-                detail: `${coolingCount} 个冷却中 · ${blockedCount} 个被拦截 · ${probedOk} 个探测通过`,
-                tone: blockedCount > 0 ? 'warning' : coolingCount > 0 ? 'warning' : 'success'
+                value: `${nodeCounts.healthy} / ${nodeCounts.all} 可用`,
+                detail: `${coolingCount} 个冷却中 · ${blockedCount} 个被拦截 · 本页 ${probedOk} 个探测通过`,
+                tone: !nodeCounts.all ? 'neutral' : nodeCounts.healthy < nodeCounts.all ? 'warning' : 'success'
               },
               {
                 label: '当前出口',
-                value: activeEntry ? activeEntry.label : '—',
-                detail: activeEntry ? `${activeEntry.name} · ${activeEntry.server}` : '内核未运行',
+                value: activeEntry?.label || activeNode || '—',
+                detail: activeEntry ? `${activeEntry.name} · ${activeEntry.server}` : activeNode ? '当前出口不在本页' : status?.ready ? '暂未选定出口' : readyValue,
                 tone: 'info'
               },
               {
@@ -452,7 +490,7 @@ export default function EgressPoolPanel() {
                   size="small"
                   checked={Boolean(policy?.latency.enabled)}
                   loading={busy === 'policy:latency'}
-                  disabled={!status?.ready}
+                  disabled={Boolean(busy) || !policy || !status?.ready}
                   onChange={(checked) => void runAction(
                     'policy:latency',
                     () => egressPoolAPI.updatePolicy({ latency: { enabled: checked } }),
@@ -466,16 +504,19 @@ export default function EgressPoolPanel() {
                     min={100}
                     max={15000}
                     step={500}
-                    value={policy?.latency.maxMs ?? 3000}
-                    disabled={!status?.ready || !policy?.latency.enabled}
-                    onChange={(value) => {
-                      const maxMs = Number(value);
-                      if (!Number.isFinite(maxMs)) return;
-                      void runAction('policy:latency', () => egressPoolAPI.updatePolicy({ latency: { maxMs } }), `延迟阈值已设为 ${maxMs}ms`);
-                    }}
+                    precision={0}
+                    value={latencyDraft === undefined ? policy?.latency.maxMs ?? 3000 : latencyDraft}
+                    disabled={Boolean(busy) || !status?.ready || !policy?.latency.enabled}
+                    onChange={setLatencyDraft}
                     addonAfter="ms"
                     aria-label="延迟阈值"
                   />
+                  <Button
+                    size="small"
+                    loading={busy === 'policy:maxMs'}
+                    disabled={Boolean(busy) || !status?.ready || !policy?.latency.enabled || latencyDraft == null || latencyDraft === policy.latency.maxMs || latencyDraft < 100 || latencyDraft > 15000}
+                    onClick={() => void saveLatency()}
+                  >保存阈值</Button>
                   <small>探测延迟超过它的节点不再被选中（默认 3000ms）</small>
                 </span>
               </label>
@@ -484,7 +525,7 @@ export default function EgressPoolPanel() {
                   size="small"
                   checked={Boolean(policy?.unreachable.enabled)}
                   loading={busy === 'policy:unreachable'}
-                  disabled={!status?.ready}
+                  disabled={Boolean(busy) || !policy || !status?.ready}
                   onChange={(checked) => void runAction(
                     'policy:unreachable',
                     () => egressPoolAPI.updatePolicy({ unreachable: { enabled: checked } }),
@@ -499,15 +540,15 @@ export default function EgressPoolPanel() {
               <label className="egress-policy-item">
                 <span>
                   手动关闭 <strong>{policy?.disabledCount ?? 0}</strong> 个
-                  <small>在节点行上点「关闭」；按出口身份记录，重启与节点重排后仍然有效</small>
+                  <small>在节点行上点「关闭」；按节点 ID 记录，重启与节点重排后仍然有效</small>
                 </span>
                 {Boolean(policy?.disabledCount) && (
                   <Button
                     size="small"
                     icon={<UnlockOutlined />}
                     loading={busy === 'policy:clear'}
-                    disabled={!status?.ready}
-                    onClick={() => void runAction('policy:clear', () => egressPoolAPI.clearDisabled(), '已放行全部手动关闭的节点')}
+                    disabled={Boolean(busy) || !policy || !status?.ready}
+                    onClick={() => void runAction('policy:clear', () => egressPoolAPI.clearDisabled(), '已清除全部手动关闭记录')}
                   >
                     全部放行
                   </Button>
@@ -541,7 +582,8 @@ export default function EgressPoolPanel() {
               </div>
               <Table
                 size="small"
-                rowKey="name"
+                rowKey={(node) => node.nodeId || node.name}
+                loading={loading}
                 className="egress-node-table"
                 columns={columns}
                 dataSource={visibleNodes}

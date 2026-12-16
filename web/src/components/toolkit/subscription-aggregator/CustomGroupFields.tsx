@@ -44,7 +44,7 @@ export default function CustomGroupFields({ form, field, group, groups, catalog,
     () => buildMemberOptions({ catalog, sources, groups, selfId: group.id, enabledRegions, includeSources: perSource, nodes }),
     [catalog, enabledRegions, group.id, groups, nodes, perSource, sources]
   );
-  const nodeOptions = useMemo(() => buildNodeOptions(nodes || [], group.nodes?.names || []), [group.nodes?.names, nodes]);
+  const nodeOptions = useMemo(() => buildNodeOptions(nodes || [], group.nodes?.nodeIds || []), [group.nodes?.nodeIds, nodes]);
   const match = useMemo(() => matchGroupNodes(group.nodes, nodes || []), [group.nodes, nodes]);
 
   const nameRules: Rule[] = [
@@ -61,7 +61,7 @@ export default function CustomGroupFields({ form, field, group, groups, catalog,
   const matchSummary = () => {
     if (nodes === null) return '正在读取节点…';
     if (match.invalid) return '正则表达式无效，暂时无法匹配';
-    const missing = match.missingNames.length ? `；${match.missingNames.length} 个勾选的节点已不在订阅里` : '';
+    const missing = match.missingIds.length ? `；${match.missingIds.length} 个已选 ID 当前无法定位，保存时保留` : '';
     return `选入 ${match.nodes.length} 个节点${missing}`;
   };
 
@@ -121,19 +121,28 @@ export default function CustomGroupFields({ form, field, group, groups, catalog,
           <Input allowClear placeholder="例如 倍率|x[2-9]" />
         </Form.Item>
       </div>
-      <Form.Item label="勾选节点" name={[field.name, 'nodes', 'names']}>
+      <Form.Item label="勾选节点" name={[field.name, 'nodes', 'nodeIds']}>
         <Select
           mode="multiple"
           allowClear
           showSearch
           optionFilterProp="label"
           maxTagCount="responsive"
-          loading={nodes === null}
+          loading={nodes === null && !nodesError}
+          disabled={nodes === null}
           options={nodeOptions}
           placeholder="搜索节点名"
           notFoundContent={nodesError || undefined}
           aria-label="勾选节点"
         />
+      </Form.Item>
+      <Form.Item
+        hidden={!group.nodes?.names?.length}
+        label="旧版节点名称"
+        name={[field.name, 'nodes', 'names']}
+        extra="未能唯一定位，保存时原样保留。确认不再需要时可逐项移除。"
+      >
+        <Select mode="multiple" open={false} showSearch={false} suffixIcon={null} aria-label="旧版节点名称" />
       </Form.Item>
       <div className={styles.groupMatch}>
         <Text type={match.invalid || nodesError ? 'danger' : 'secondary'}>{nodesError || matchSummary()}</Text>

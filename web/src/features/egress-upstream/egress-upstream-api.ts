@@ -19,7 +19,7 @@ async function call(method: 'post' | 'put', path: string, body?: unknown): Promi
     return (await api[method]<EgressActionResult>(path, body || {})).data;
   } catch (error: unknown) {
     const data = (error as { response?: { data?: EgressActionResult } }).response?.data;
-    if (data && typeof data === 'object') return data;
+    if (data && typeof data === 'object') return { ...data, ok: false };
     throw error;
   }
 }
@@ -29,7 +29,9 @@ const itemPath = (id: string) => `${BASE}/${encodeURIComponent(id)}`;
 export const egressUpstreamAPI = {
   async view(accountRef?: string): Promise<EgressUpstreamView> {
     const query = accountRef ? `?accountRef=${encodeURIComponent(accountRef)}` : '';
-    return (await api.get<EgressUpstreamView>(`${BASE}${query}`)).data;
+    const { data } = await api.get<EgressUpstreamView>(`${BASE}${query}`);
+    if (!data?.ok || !Array.isArray(data.upstreams)) throw new Error('上游策略读取失败');
+    return data;
   },
   savePolicy(id: string, body: { rules?: Partial<EgressRule>[]; evidenceTtlMs?: number; credentialedProbe?: boolean }) {
     return call('put', itemPath(id), body);
@@ -44,8 +46,10 @@ export const egressUpstreamAPI = {
   resetEvidence(id: string, exitKeys?: string[]) {
     return call('post', `${itemPath(id)}/evidence/reset`, exitKeys && exitKeys.length ? { exitKeys } : {});
   },
-  refreshNetwork() {
-    return call('post', `${BASE}/network/refresh`);
+  async refreshNetwork() {
+    const result = await call('post', `${BASE}/network/refresh`);
+    if (!result?.ok) throw new Error(result?.message?.trim() || '本机出口位置更新失败');
+    return result;
   },
   /** 只读冲突诊断：池端口/进程身份、外部代理内核、端口占用。 */
   async diagnostics(): Promise<EgressDiagnostics> {
@@ -67,6 +71,6 @@ export const egressUpstreamAPI = {
   /** 服务端策略目录 + 当前可用性。 */
   async strategies(): Promise<EgressStrategyStatus[]> {
     const response = await api.get<{ ok: boolean; strategies?: EgressStrategyStatus[] }>(`${BASE}/strategies`);
-    return Array.isArray(response.data.strategies) ? response.data.strategies : [];
+    return response.data.ok && Array.isArray(response.data.strategies) ? response.data.strategies : [];
   }
 };

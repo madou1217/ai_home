@@ -15,6 +15,8 @@ export const ACCOUNT_EGRESS_SOURCE_LABELS: Record<AccountEgressMode, string> = {
 };
 
 const EGRESS_ERROR_LABELS: Record<string, string> = {
+  invalid_ssh_proxy: 'SSH 出口引用无效，请在网络与出口中重新选择',
+  egress_binding_rollback_failed: '恢复原绑定失败',
   invalid_proxy_url: '代理地址无效',
   proxy_scheme_unsupported: '只支持 HTTP(S) 与 SOCKS5 代理地址',
   zcode_native_proxy_scheme_unsupported: '该客户端只支持 HTTP(S) 代理（原生代理字段或运行时不认 SOCKS），SOCKS5 请改用 HTTP 端口',
@@ -43,7 +45,7 @@ const EGRESS_ERROR_LABELS: Record<string, string> = {
 };
 
 export function describeEgressError(code?: string | null) {
-  const key = String(code || '').trim();
+  const key = typeof code === 'string' ? code.trim() : '';
   return EGRESS_ERROR_LABELS[key] || key || '未知错误';
 }
 
@@ -53,31 +55,32 @@ export function isRetiredEgressBinding(binding?: AccountEgressBinding | null) {
 
 export function describeApplyResult(apply: AccountEgressApplyResult | null) {
   if (!apply) return null;
-  if (!apply.ok) {
-    const detail = [describeEgressError(apply.error), apply.reason].filter(Boolean).join('：');
-    return apply.rolledBack
-      ? { color: 'warning', label: '已回退', text: `新出口不可用，已恢复原绑定（${detail}）` }
-      : { color: 'error', label: '失败', text: `应用失败：${detail}` };
+  if (!apply.ok || apply.applied === false) {
+    const detail = [apply.error && describeEgressError(apply.error), apply.reason].filter(Boolean).join('：') || '未返回失败原因';
+    if (apply.rolledBack) return { color: 'warning', label: '已回退', text: `应用失败，已恢复原绑定（${detail}）` };
+    if (apply.rolledBack === false || apply.rollbackError) {
+      const reason = apply.rollbackError ? describeEgressError(apply.rollbackError) : '请核对当前绑定';
+      return { color: 'error', label: '回滚失败', text: `应用失败：${detail}；回滚失败：${reason}` };
+    }
+    return { color: 'error', label: '未应用', text: `应用失败：${detail}` };
   }
   if (apply.status === 'restarted') {
-    return { color: 'success', label: '已重启', text: '已用新出口重启运行中的桌面实例。' };
+    return { color: 'success', label: '已重启', text: '已按当前设置重启桌面实例。' };
   }
   if (apply.status === 'cleared') {
-    return { color: 'success', label: '已解除', text: '网关请求立即恢复默认网络；桌面端与 CLI 下次启动生效。' };
+    return { color: 'success', label: '已解除', text: '已解除账号绑定，恢复默认网络设置。' };
   }
-  return { color: 'success', label: '已应用', text: '出口可用：网关请求立即生效；桌面端与 CLI 下次启动生效。' };
+  return { color: 'success', label: '已应用', text: '账号出口设置已应用；已启动的客户端可能需要重新启动。' };
 }
 
 export function describeRuntimeStatus(runtime?: AccountEgressRuntimeStatus | null) {
   const resolved = runtime?.resolved;
   if (!resolved) return { state: 'idle' as const, text: '未绑定出口' };
   if (!resolved.ok) return { state: 'error' as const, text: `出口不可用：${describeEgressError(resolved.error)}` };
-  // direct 目标有两种来源：外部 TUN（tun）与显式直连（direct）。两者都不注入代理，
-  // 但语义不同 —— TUN 是「交给外部 TUN」，直连是「明确不使用任何代理」。
   if (resolved.direct) {
-    return resolved.source === 'direct'
-      ? { state: 'ready' as const, text: '直连：该账号不使用任何代理' }
-      : { state: 'ready' as const, text: '外部 TUN 已激活，账号流量由 TUN 接管' };
+    return resolved.source === 'tun'
+      ? { state: 'ready' as const, text: '已检测到外部 TUN' }
+      : { state: 'ready' as const, text: '直连：不注入账号代理，仍受系统网络设置影响' };
   }
   const label = ACCOUNT_EGRESS_SOURCE_LABELS[resolved.source as AccountEgressMode] || '外部代理';
   return { state: 'ready' as const, text: `经${label}出口` };

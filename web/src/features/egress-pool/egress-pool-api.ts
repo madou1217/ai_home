@@ -9,7 +9,7 @@ async function postAction(path: string, body?: unknown): Promise<EgressPoolActio
     return (await api.post<EgressPoolActionResult>(path, body || {})).data;
   } catch (error: unknown) {
     const data = (error as { response?: { data?: EgressPoolActionResult } }).response?.data;
-    if (data && typeof data === 'object') return data;
+    if (data && typeof data === 'object') return { ...data, ok: false };
     throw error;
   }
 }
@@ -45,6 +45,7 @@ export const egressPoolAPI = {
       validateStatus: (status) => status === 304 || (status >= 200 && status < 300)
     });
     if (response.status === 304) return null;
+    if (!response.data?.ok) throw new Error('出口池状态读取失败');
     return response.data;
   },
   start() {
@@ -62,7 +63,7 @@ export const egressPoolAPI = {
   clearCooldown(node: string) {
     return postAction(`${BASE}/nodes/${encodeURIComponent(node)}/clear-cooldown`);
   },
-  /** 手动关闭 / 放行一个节点（按出口身份记，重启后仍有效）。 */
+  /** 手动关闭 / 放行一个节点（按节点 ID 记，重启后仍有效）。 */
   setBlocked(node: string, blocked: boolean) {
     return postAction(`${BASE}/nodes/${encodeURIComponent(node)}/${blocked ? 'block' : 'unblock'}`);
   },

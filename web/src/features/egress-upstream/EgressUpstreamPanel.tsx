@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Empty, InputNumber, Segmented, Spin, Table, Tag, Tooltip, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
@@ -22,11 +22,12 @@ import {
   countryFlag,
   describeAccountEgress,
   describeGeo,
+  describeProbeResult,
   describeVerdict,
   emptyMatch,
   formatTtl
 } from './egress-upstream-presentation';
-import type { EgressUpstream, EgressUpstreamAccount, EgressUpstreamNode, EgressUpstreamView, EgressVerdictStatus } from './types';
+import type { EgressActionResult, EgressUpstream, EgressUpstreamAccount, EgressUpstreamNode, EgressUpstreamView, EgressVerdictStatus } from './types';
 import './EgressUpstream.css';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -62,16 +63,19 @@ export default function EgressUpstreamPanel() {
   const [bulkOpen, setBulkOpen] = useState(false);
   const [ttlDays, setTtlDays] = useState<number | null>(null);
 
+  const request = useRef(0);
   const load = useCallback(async () => {
+    const id = ++request.current;
     try {
       const next = await egressUpstreamAPI.view();
+      if (id !== request.current) return;
       setView(next);
       setError('');
       setSelectedId((current) => (current && next.upstreams.some((item) => item.id === current) ? current : (next.upstreams[0]?.id || '')));
     } catch (loadError: unknown) {
-      setError((loadError as Error)?.message || '上游策略读取失败');
+      if (id === request.current) setError((loadError as Error)?.message?.trim() || '上游策略读取失败');
     } finally {
-      setLoading(false);
+      if (id === request.current) setLoading(false);
     }
   }, []);
 
@@ -79,7 +83,7 @@ export default function EgressUpstreamPanel() {
   useEffect(() => {
     const source = watchEgressUpstreams();
     source.onmessage = () => { void load(); };
-    return () => source.close();
+    return () => { request.current++; source.close(); };
   }, [load]);
 
   const upstream = useMemo<EgressUpstream | null>(
@@ -88,20 +92,37 @@ export default function EgressUpstreamPanel() {
   );
   useEffect(() => {
     setSelectedAccounts([]);
+    setBulkOpen(false);
+  }, [upstream?.id]);
+  useEffect(() => {
     setTtlDays(upstream && upstream.policy.evidenceTtlMs ? Math.round(upstream.policy.evidenceTtlMs / DAY_MS * 10) / 10 : null);
-  }, [upstream?.id, upstream?.policy.evidenceTtlMs]);  
+  }, [upstream?.id, upstream?.policy.evidenceTtlMs]);
 
   const now = view?.serverTime || Date.now();
 
-  const run = async (key: string, action: () => Promise<{ ok: boolean; error?: string; background?: boolean; count?: number }>, success: string) => {
+  const run = async (key: string, action: () => Promise<EgressActionResult>, success: string) => {
+    if (busy) {
+      message.info('上一个操作尚未结束，请稍后重试');
+      return false;
+    }
     setBusy(key);
     try {
       const result = await action();
-      if (result.ok) message.success(result.background ? `已在后台测试 ${result.count} 个节点，完成后自动刷新` : success);
-      else message.warning(result.error || '操作未完成');
+      if (key.startsWith('probe:')) {
+        const feedback = describeProbeResult(result);
+        message[feedback.tone](feedback.text);
+      } else if (!result.ok) {
+        message.warning(result.message?.trim() || result.error?.trim() || '操作未完成');
+      } else if (result.removed === 0) {
+        message.info('没有可重置的实测记录');
+      } else {
+        message.success(success);
+      }
       await load();
+      return result.ok;
     } catch (actionError: unknown) {
-      message.error((actionError as Error)?.message || '操作失败');
+      message.error((actionError as Error)?.message?.trim() || '操作失败');
+      return false;
     } finally {
       setBusy('');
     }
@@ -109,11 +130,11 @@ export default function EgressUpstreamPanel() {
 
   const probe = (nodes?: string[]) => upstream
     ? run(`probe:${nodes?.join(',') || 'all'}`, () => egressUpstreamAPI.probe(upstream.id, nodes), '测试完成')
-    : Promise.resolve();
+    : Promise.resolve(false);
 
   const saveRules = (rules: RuleDraft[]) => upstream
-    ? run('rules', () => egressUpstreamAPI.savePolicy(upstream.id, { rules }), '规则已保存，车道已按新规则重排')
-    : undefined;
+    ? run('rules', () => egressUpstreamAPI.savePolicy(upstream.id, { rules }), '规则已保存')
+    : Promise.resolve(false);
 
   const nodeColumns: ColumnsType<EgressUpstreamNode> = [
     { title: '节点', key: 'label', render: (_v, node) => <span className="egress-up-node-label">{node.label}</span> },
@@ -127,7 +148,7 @@ export default function EgressUpstreamPanel() {
             <span className="egress-up-geo">{describeGeo(node.geo)}</span>
           </Tooltip>
         )
-        : <span className="egress-muted">查询中</span>
+        : <span className="egress-muted">暂无位置</span>
     },
     {
       title: '判定',
@@ -159,12 +180,12 @@ export default function EgressUpstreamPanel() {
       render: (_v, node) => (
         <div className="egress-actions">
           <Tooltip title={`不带凭据经这个节点请求一次 ${upstream?.host}`}>
-            <Button size="small" icon={<ThunderboltOutlined />} loading={busy === `probe:${node.name}`} onClick={() => void probe([node.name])} aria-label={`测试 ${node.label}`} />
+            <Button size="small" icon={<ThunderboltOutlined />} disabled={!node.nodeId} loading={busy === `probe:${node.nodeId}`} onClick={() => void probe([node.nodeId])} aria-label={`测试 ${node.label}`} />
           </Tooltip>
           {node.evidence ? (
             <Tooltip title="重置这条实测（下次按规则 / 提示判定并重测）">
-              <Button size="small" icon={<UndoOutlined />} loading={busy === `reset:${node.identity}`}
-                onClick={() => upstream && void run(`reset:${node.identity}`, () => egressUpstreamAPI.resetEvidence(upstream.id, [`node:${node.identity}`]), '已重置')}
+              <Button size="small" icon={<UndoOutlined />} loading={busy === `reset:${node.nodeId}`}
+                onClick={() => upstream && void run(`reset:${node.nodeId}`, () => egressUpstreamAPI.resetEvidence(upstream.id, [node.evidence?.exitKey || `node:${node.identity}`]), '已重置')}
                 aria-label={`重置 ${node.label} 实测`} />
             </Tooltip>
           ) : null}
@@ -249,7 +270,7 @@ export default function EgressUpstreamPanel() {
             ariaLabel="上游策略状态"
             items={[
               { label: '本机出口', value: direct ? describeGeo(direct.geo) : '检测中', detail: direct ? `${direct.geo.ip || ''} · ${formatAgo(direct.at, now)}` : '未绑定出口的账号按它判定', tone: 'info' },
-              { label: '出口池', value: view.pool.ready ? `${view.pool.nodeCount} 个节点` : '未运行', detail: view.pool.ready ? `已查到 ${view.pool.geoKnown} 个节点的真实位置` : '有账号绑定出口池时自动启动', tone: view.pool.ready ? 'success' : 'neutral' },
+              { label: '出口池', value: view.pool.ready ? `${view.pool.nodeCount} 个节点` : view.pool.starting ? '启动中' : '未运行', detail: view.pool.ready ? `已查到 ${view.pool.geoKnown} 个节点的真实位置` : '有账号绑定出口池时自动启动', tone: view.pool.ready ? 'success' : 'neutral' },
               { label: '上游', value: `${view.upstreams.length} 个`, detail: deniedTotal ? `${deniedTotal} 个账号当前网络被拒` : '没有账号被当前网络拒绝', tone: deniedTotal ? 'danger' : 'success' }
             ]}
           />
@@ -287,8 +308,8 @@ export default function EgressUpstreamPanel() {
                     <div className="egress-up-section-head">
                       <strong>账号</strong>
                       <small>每个账号独立出口；同上游的账号共用这一份地区判定</small>
-                      <Button size="small" type="primary" disabled={selectedAccounts.length === 0} onClick={() => setBulkOpen(true)}>
-                        为所选 {selectedAccounts.length || ''} 个账号设置出口
+                      <Button size="small" type="primary" disabled={bulkTargets.length === 0} onClick={() => setBulkOpen(true)}>
+                        {bulkTargets.length ? `为所选 ${bulkTargets.length} 个账号设置出口` : '批量设置出口'}
                       </Button>
                     </div>
                     <Table
@@ -306,7 +327,7 @@ export default function EgressUpstreamPanel() {
                     <RegionRulesEditor
                       rules={upstream.policy.rules}
                       saving={busy === 'rules'}
-                      onSave={(rules) => void saveRules(rules)}
+                      onSave={saveRules}
                       seed={ruleSeed}
                       onSeedConsumed={() => setRuleSeed(null)}
                     />
@@ -365,9 +386,9 @@ export default function EgressUpstreamPanel() {
                         ]}
                       />
                       <span className="egress-up-section-actions">
-                        <Button size="small" icon={<ThunderboltOutlined />} disabled={!view.pool.ready || view.probing} loading={busy === 'probe:all' || view.probing}
+                        <Button size="small" icon={<ThunderboltOutlined />} disabled={!view.pool.ready || view.probing || !nodes.length} loading={busy === 'probe:all' || view.probing}
                           onClick={() => void probe()}>
-                          {view.probing ? '后台测试中' : '全部重测'}
+                          {view.probing ? '后台测试中' : nodes.length > 200 ? '重测前 200 个' : '全部重测'}
                         </Button>
                         <Button size="small" icon={<ClearOutlined />} disabled={upstream.evidence.length === 0} loading={busy === 'reset:all'}
                           onClick={() => void run('reset:all', () => egressUpstreamAPI.resetEvidence(upstream.id), '已重置全部实测')}>
@@ -376,11 +397,11 @@ export default function EgressUpstreamPanel() {
                       </span>
                     </div>
                     {!view.pool.ready ? (
-                      <InlineNote tone="info">出口池未运行：绑定任一账号到出口池后，这里显示每个节点对该上游的判定</InlineNote>
+                      <InlineNote tone="info">出口池尚未就绪：绑定任一账号到出口池后，这里显示每个节点对该上游的判定</InlineNote>
                     ) : (
                       <Table
                         size="small"
-                        rowKey="identity"
+                        rowKey={(node) => node.nodeId || node.name}
                         columns={nodeColumns}
                         dataSource={visibleNodes}
                         pagination={visibleNodes.length > 15 ? { pageSize: 15, showSizeChanger: false } : false}

@@ -19,7 +19,7 @@ import CustomGroupsEditor from './CustomGroupsEditor';
 import CustomRulesEditor from './CustomRulesEditor';
 import RouteTester from './RouteTester';
 import type { AggregatorCatalog, AggregatorCustomGroup, AggregatorProfileInput, AggregatorSource } from './types';
-import { useDraftNodes } from './use-draft-nodes';
+import { useDraftNodes, useLegacyGroupNames } from './use-draft-nodes';
 import styles from './SubscriptionAggregator.module.css';
 
 const { Text } = Typography;
@@ -64,7 +64,6 @@ export default function ProfileEditorDrawer({
   const allSources = Form.useWatch(['sources', 'all'], form);
   const perSource = Form.useWatch(['groups', 'perSource'], form);
   const customGroups = Form.useWatch(['groups', 'custom'], form) as AggregatorCustomGroup[] | undefined;
-  const draftNodes = useDraftNodes(form, open && activeTab === 'groups');
   const presetById = useMemo(() => new Map(catalog.presets.map((preset) => [preset.id, preset])), [catalog.presets]);
   const policyContext = { catalog, sources, groups: customGroups || [] };
   const groupPolicyOptions = buildPolicyOptions({ ...policyContext, includeSources: Boolean(perSource) });
@@ -79,11 +78,18 @@ export default function ProfileEditorDrawer({
     }
   }, [form, open, profile]);
 
+  const resolving = useLegacyGroupNames(form, open ? profile : null);
+  const draftNodes = useDraftNodes(form, open && !resolving && activeTab === 'groups', sources);
+
   const submit = async () => {
     try {
       const values = await form.validateFields();
       setSaving(true);
-      if (await onSave({ ...profile, ...values, id: profile?.id })) onClose();
+      const custom = (values.groups.custom || []).map((group) => ({
+        ...group,
+        nodes: { ...group.nodes, nodeIds: group.nodes?.nodeIds || [], names: group.nodes?.names || [] }
+      }));
+      if (await onSave({ ...values, groups: { ...values.groups, custom }, id: profile?.id, expectedUpdatedAt: profile?.id ? profile.updatedAt : undefined })) onClose();
     } catch (validationError) {
       // 校验错误就地显示在对应字段：先切到出错的页签，自建组出错时展开那个组。
       const name = (validationError as { errorFields?: Array<{ name: Array<string | number> }> })?.errorFields?.[0]?.name;
@@ -277,7 +283,7 @@ export default function ProfileEditorDrawer({
       extra={(
         <Space>
           <Button onClick={onClose}>取消</Button>
-          <Button type="primary" loading={saving} onClick={() => void submit()}>保存</Button>
+          <Button type="primary" loading={saving} disabled={resolving} onClick={() => void submit()}>保存</Button>
         </Space>
       )}
     >

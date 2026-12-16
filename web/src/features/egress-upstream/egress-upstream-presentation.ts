@@ -1,6 +1,7 @@
 // 上游地区策略的纯展示逻辑（被 PoolScopePicker / EgressUpstreamPanel / 账号出口弹窗共用）。
 
 import type {
+  EgressActionResult,
   EgressCatalogGroup,
   EgressGeo,
   EgressMatchField,
@@ -31,7 +32,7 @@ export type VerdictTone = 'success' | 'error' | 'processing' | 'default' | 'warn
 export function describeVerdict(verdict: Pick<EgressNodeVerdict, 'status' | 'source' | 'soft'> | null | undefined): { label: string; tone: VerdictTone } {
   if (!verdict) return { label: '未知', tone: 'default' };
   const { status, source } = verdict;
-  if (status === 'pending') return { label: '查询位置中', tone: 'processing' };
+  if (status === 'pending') return { label: '待定位', tone: 'processing' };
   if (status === 'denied') {
     if (source === 'rule') return { label: '规则拒绝', tone: 'error' };
     if (source === 'evidence') return { label: '实测被拒', tone: 'error' };
@@ -83,16 +84,60 @@ export function formatTtl(ms: number) {
   return `${Math.max(1, Math.round(value / 60000))} 分钟`;
 }
 
-/** 节点在范围内吗（scope.nodes 是出口身份，groups 是自建分组 id）。 */
-export function nodeInScope(node: Pick<EgressUpstreamNode, 'identity' | 'groups'>, scope: EgressPoolScope) {
-  if (scope.kind === 'nodes') return scope.nodes.includes(node.identity);
-  if (scope.kind === 'groups') return node.groups.some((group) => scope.groups.includes(group));
-  return true;
+/** HTTP 成功不代表每个节点可连通，后台任务也可能被已有任务占用。 */
+export function describeProbeResult(result: EgressActionResult) {
+  if (!result.ok) return { tone: 'warning' as const, text: result.message?.trim() || result.error?.trim() || '未能执行测试' };
+  if (result.alreadyRunning) return { tone: 'info' as const, text: '已有后台测试在运行，本次未启动新测试' };
+  if (result.background) return { tone: 'info' as const, text: `已启动后台测试${result.count ? `（${result.count} 个节点）` : ''}` };
+  const results = result.results || [];
+  if (!results.length) return { tone: 'warning' as const, text: '没有返回节点测试结果' };
+  const reachable = results.filter((item) => item.status === 'reachable').length;
+  const blocked = results.filter((item) => item.status === 'blocked').length;
+  const skipped = results.length - reachable - blocked;
+  return {
+    tone: blocked || skipped ? 'warning' as const : 'success' as const,
+    text: `测试结果：${reachable} 个可连通，${blocked} 个被拒，${skipped} 个跳过`
+  };
 }
 
-/** 范围 × 判定的汇总（弹窗里的「将使用 N 个节点」）。 */
-export function summarizeScope(nodes: EgressUpstreamNode[], scope: EgressPoolScope) {
-  const inScope = nodes.filter((node) => nodeInScope(node, scope));
+export function poolScopeProblem(scope: EgressPoolScope) {
+  if (scope.kind === 'nodes' && !scope.nodes?.some((id) => id.trim())) return '请至少选择一个节点，或切换为全部节点';
+  if (scope.kind === 'groups' && !scope.groups?.some((id) => id.trim())) return '请至少选择一个分组，或切换为全部节点';
+  return '';
+}
+
+/** 用完整上游候选解析旧 identity。新 ID 优先，重名、缺 ID 和未加载的引用原样保留，不代选。 */
+export function resolvePoolScope(nodes: EgressUpstreamNode[], input: EgressPoolScope) {
+  const ids = new Set<string>();
+  const duplicates = new Set<string>();
+  const legacy = new Map<string, string>();
+  for (const { nodeId, identity, legacyIdentityUnique } of nodes) {
+    if (nodeId?.trim()) {
+      if (ids.has(nodeId)) duplicates.add(nodeId);
+      ids.add(nodeId);
+    }
+    if (identity) legacy.set(identity, legacyIdentityUnique === false || legacy.has(identity) ? '' : nodeId);
+  }
+  const selectable = (id: string) => ids.has(id) && !duplicates.has(id);
+  const refs = [...new Set((input.nodes || []).map((ref) => {
+    const id = legacy.get(ref);
+    return !ids.has(ref) && id && selectable(id) ? id : ref;
+  }))];
+  const changed = !input.nodes || !input.groups || refs.length !== input.nodes.length || refs.some((ref, i) => ref !== input.nodes[i]);
+  const scope = changed ? { ...input, nodes: refs, groups: input.groups || [] } : input;
+  const selected = new Set(refs.filter(selectable));
+  const missing = refs.filter((ref) => !selectable(ref));
+  const groups = new Set(scope.groups);
+  const inScope = nodes.filter((node) => {
+    if (scope.kind === 'nodes') return selected.has(node.nodeId);
+    if (scope.kind === 'groups') return node.groups.some((id) => groups.has(id));
+    return true;
+  });
+  return { scope, selected, missing, selectable, inScope };
+}
+
+/** 范围 × 判定的汇总，和探测共用同一批解析后的节点。 */
+export function summarizeScope(inScope: EgressUpstreamNode[]) {
   const usable = inScope.filter((node) => isUsable(node.verdict.status));
   const denied = inScope.filter((node) => node.verdict.status === 'denied');
   const pending = inScope.filter((node) => node.verdict.status === 'pending');

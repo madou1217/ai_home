@@ -100,9 +100,13 @@ export default function SourceEditorModal({
         return;
       }
       const values = await form.validateFields();
+      if (mode === 'local' && (contentPreview.loading || !contentPreview.preview?.ok || !contentPreview.preview.nodes.length)) {
+        form.setFields([{ name: 'content', errors: [contentPreview.error || (contentPreview.loading ? '请等待解析完成' : '未解析出有效节点，未保存')] }]);
+        return;
+      }
       const input: AggregatorSourceInput = mode === 'local'
-        ? { id: source?.id, name: values.name.trim(), kind: 'local', content: values.content }
-        : { id: source?.id, name: values.name.trim(), kind: 'remote', url: values.url.trim(), userAgent: values.userAgent.trim() };
+        ? { id: source?.id, revision: source?.revision, name: values.name.trim(), kind: 'local', content: values.content }
+        : { id: source?.id, revision: source?.revision, name: values.name.trim(), kind: 'remote', url: values.url.trim(), userAgent: values.userAgent.trim() };
       if (await onSave(input)) onClose();
     } catch (_validationError) {
       // 表单校验信息已就地显示。
@@ -135,6 +139,7 @@ export default function SourceEditorModal({
       okText={okText}
       okButtonProps={{
         disabled: (mode === 'batch' && !batch.sources.length)
+          || (mode === 'local' && contentPreview.loading)
           || (mode === 'files' && !readyFiles.length)
           || (mode === 'scan' && (!scanSelected.size || scanning))
       }}

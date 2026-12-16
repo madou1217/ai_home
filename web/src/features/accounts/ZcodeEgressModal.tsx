@@ -1,14 +1,14 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Form, Input, Modal, Popover, Radio, Space, Spin, Tag, Typography, message } from 'antd';
 import InlineNote from '@/components/ui/InlineNote';
 import PoolScopePicker, { type PoolSelection } from '@/features/egress-upstream/PoolScopePicker';
 import { egressUpstreamAPI } from '@/features/egress-upstream/egress-upstream-api';
-import { applyEgressToAccounts } from '@/features/egress-upstream/bulk-egress';
-import { sameUpstreamUnbound } from '@/features/egress-upstream/egress-upstream-presentation';
-import type { EgressUpstreamView } from '@/features/egress-upstream/types';
+import { applyEgressToAccounts, egressErrorText, egressRequestError } from '@/features/egress-upstream/bulk-egress';
+import { describeProbeResult, poolScopeProblem, resolvePoolScope, sameUpstreamUnbound } from '@/features/egress-upstream/egress-upstream-presentation';
+import type { EgressUpstream, EgressUpstreamView } from '@/features/egress-upstream/types';
 import { ApiOutlined, InfoCircleOutlined } from '@ant-design/icons';
 import { history } from '@umijs/max';
-import { accountsAPI } from '@/services/api';
+import { accountsAPI, watchEgressUpstreams } from '@/services/api';
 import { getAccountPrimaryLabel } from '@/features/accounts/AccountBadges';
 import AccountEgressRuntimePanel from './AccountEgressRuntimePanel';
 import type {
@@ -105,9 +105,21 @@ function EgressHint({ title, children }: { title: string; children: ReactNode })
   );
 }
 
-export function AccountEgressModal({ account, onClose, embedded = false }: AccountEgressModalProps) {
+export function AccountEgressModal(props: AccountEgressModalProps) {
+  const { account } = props;
+  if (!account) return null;
+  // 只在切换账号或重新打开时初始化草稿；列表/SSE 刷新会替换同一账号的对象。
+  return <AccountEgressEditor key={`${account.provider}:${account.accountRef}`} {...props} account={account} />;
+}
+
+function AccountEgressEditor({ account, onClose, embedded = false }: AccountEgressModalProps & { account: Account }) {
+  const { provider, accountRef } = account;
+  const mounted = useRef(false);
+  const liveRequest = useRef(0);
   const [form] = Form.useForm<AccountEgressFormValues>();
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [bindingError, setBindingError] = useState('');
+  const [liveError, setLiveError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [binding, setBinding] = useState<AccountEgressBinding | null>(null);
   const [applyResult, setApplyResult] = useState<AccountEgressApplyResult | null>(null);
@@ -119,19 +131,19 @@ export function AccountEgressModal({ account, onClose, embedded = false }: Accou
   const [upstreamView, setUpstreamView] = useState<EgressUpstreamView | null>(null);
   const [poolSelection, setPoolSelection] = useState<PoolSelection>(DEFAULT_POOL_SELECTION);
   const [probing, setProbing] = useState(false);
-  const upstream = upstreamView?.upstreams[0] || null;
-  const upstreamAccount = upstream?.accounts.find((item) => item.accountRef === account?.accountRef) || null;
-  const usesNativeSettings = account?.provider === 'zcode';
+  const upstream = upstreamView?.upstreams.find((item) => item.accounts.some((entry) => entry.accountRef === accountRef)) || null;
+  const upstreamAccount = upstream?.accounts.find((item) => item.accountRef === accountRef) || null;
+  const usesNativeSettings = provider === 'zcode';
   const retired = isRetiredEgressBinding(binding);
+  const sshId = binding?.mode === 'ssh' ? binding.proxyUrl?.trim() || '' : '';
+  const invalidSsh = mode === 'ssh' && !/^ssh:\S+$/.test(sshId);
+  const scopeProblem = mode === 'pool' ? poolScopeProblem(poolSelection.scope) : '';
+  const saveDisabled = loading || Boolean(bindingError || scopeProblem) || invalidSsh;
 
   // 各来源的行为说明（按 provider 分叉：原生设置只认 HTTP(S) 代理）。
   const sourceHints: Record<AccountEgressMode, ReactNode> = {
     pool: (
-      <>
-        用你的代理池（订阅聚合的节点）作为出口：AIH 在本机开一个只监听回环的出站端口。
-        某个节点被上游限流或连不上时自动冷却并换下一个节点，冷却结束或探测通过后恢复使用。
-        绑定只记「用池」，池换端口或换节点都不用重新绑定。每个节点的使用情况在「开发工具 → 网络 → 出口池」查看。
-      </>
+      <>按所选范围和策略使用代理池节点。实际节点与可用性取决于账号车道、上游判定和池状态，可在「出口池」查看。</>
     ),
     url: usesNativeSettings ? (
       <>支持 http(s)://host:port 或 host:port。该客户端的原生代理字段只认 HTTP(S)，SOCKS5 请在本机代理客户端另开一个 HTTP 端口。</>
@@ -143,16 +155,8 @@ export function AccountEgressModal({ account, onClose, embedded = false }: Accou
     ) : (
       <>按 HTTPS、HTTP、SOCKS5 顺序读取当前系统代理（只认 HTTP(S) 的客户端，例如 opencode，跳过 SOCKS5）；都没有可用的时拒绝启动，不会修改系统设置。</>
     ),
-    tun: (
-      <>仅在检测到外部 TUN 已激活时使用：账号直连，由 TUN 接管；AIH 不创建、不启停，也不接管该 TUN。</>
-    ),
-    direct: (
-      <>
-        该账号不走任何代理：网关请求明确绕开服务端配置的全局上游代理，CLI 不注入代理变量，桌面端以 --no-proxy-server 启动
-        （该客户端原生设置里由 AIH 写入的托管代理会被清除）。与「未绑定出口」的区别是它会覆盖全局代理；
-        本机已开启的系统代理或 TUN 属于系统级网络，AIH 不改写它们。
-      </>
-    ),
+    tun: <>仅在检测到外部 TUN 时使用。AIH 不创建或启停 TUN，实际路由由系统决定。</>,
+    direct: <>不为该账号注入代理。系统代理、外部 TUN 和客户端自身的网络设置仍可能影响实际路径。</>,
     ssh: (
       <>
         使用 AIH 管理的 SSH 环回隧道（例如 AWS 服务器）作为出口，不需要安装 mihomo。
@@ -163,44 +167,50 @@ export function AccountEgressModal({ account, onClose, embedded = false }: Accou
 
   const showBinding = (response: AccountEgressResponse) => {
     setBinding(response.binding || null);
-    if (Object.prototype.hasOwnProperty.call(response, 'runtime')) setRuntime(response.runtime || null);
+    setRuntime(response.runtime || null);
     setRuntimeError(response.runtimeError || '');
   };
 
-  // 上游视图读失败不影响出口设置本身（只是少了节点判定与同上游提示）。
-  const loadUpstream = async (accountRef: string, isCancelled: () => boolean = () => false) => {
-    try {
-      const next = await egressUpstreamAPI.view(accountRef);
-      if (!isCancelled()) setUpstreamView(next);
-    } catch {
-      /* 可选信息 */
-    }
-  };
+  // 实时视图和编辑草稿分开。写入、探测和推送可能并发，旧响应不能覆盖新的车道或判定。
+  const refreshLive = useCallback(async () => {
+    const id = ++liveRequest.current;
+    const [view, detail] = await Promise.allSettled([
+      egressUpstreamAPI.view(accountRef),
+      accountsAPI.getAccountEgressRuntime(provider, accountRef)
+    ]);
+    if (!mounted.current || id !== liveRequest.current) return null;
+    setAccountRuntimeView(detail.status === 'fulfilled' ? detail.value.runtime : null);
+    setLiveError([
+      view.status === 'rejected' ? '上游判定刷新失败' : '',
+      detail.status === 'rejected' ? '车道运行态读取失败' : ''
+    ].filter(Boolean).join('；'));
+    if (view.status !== 'fulfilled') return null;
+    setUpstreamView(view.value);
+    return view.value.upstreams.find((item) => item.accounts.some((entry) => entry.accountRef === accountRef)) || null;
+  }, [accountRef, provider]);
 
   const probeNodes = async (nodes: string[]) => {
-    if (!upstream || nodes.length === 0) return;
+    if (!upstream || !nodes.length || probing) return;
     setProbing(true);
     try {
       const result = await egressUpstreamAPI.probe(upstream.id, nodes);
-      if (!result.ok) message.warning(describeEgressError(result.error));
-      else if (result.background) message.info(`已在后台测试 ${result.count} 个节点`);
-      else {
-        const blocked = (result.results || []).filter((item) => item.status === 'blocked').length;
-        message.success(`测试完成：${(result.results || []).length - blocked} 个可连通，${blocked} 个被拒`);
-      }
-      if (account) await loadUpstream(account.accountRef);
+      if (!mounted.current) return;
+      const feedback = describeProbeResult({ ...result, error: egressErrorText(result.error), message: egressErrorText(result.message) });
+      message[feedback.tone](feedback.text);
+      await refreshLive();
+    } catch (error) {
+      if (mounted.current) message.error(egressRequestError(error, '节点测试失败'));
     } finally {
-      setProbing(false);
+      if (mounted.current) setProbing(false);
     }
   };
 
   /** 保存成功后：同上游还有没设置出口的账号，提示一起设置同样的出口（每个账号仍是独立绑定）。 */
-  const offerSameUpstream = (input: AccountEgressBindingInput) => {
-    if (!account) return;
-    const others = sameUpstreamUnbound(upstream, account.accountRef);
+  const offerSameUpstream = (input: AccountEgressBindingInput, latest: EgressUpstream) => {
+    const others = sameUpstreamUnbound(latest, accountRef);
     if (others.length === 0) return;
     Modal.confirm({
-      title: `${upstream?.host} 还有 ${others.length} 个账号未设置出口`,
+      title: `${latest.host} 还有 ${others.length} 个账号未设置出口`,
       content: (
         <div className="egress-same-upstream">
           <p>它们与当前账号访问同一个上游，地区限制相同。要用同样的出口设置吗？之后每个账号仍可单独修改。</p>
@@ -215,120 +225,111 @@ export function AccountEgressModal({ account, onClose, embedded = false }: Accou
           input
         );
         if (result.failed.length === 0) message.success(`已为另外 ${result.applied} 个账号设置出口`);
-        else message.warning(`${result.applied} 个成功，${result.failed.length} 个失败（${result.failed.map((item) => item.label || item.accountRef).join('、')}）`);
-        await loadUpstream(account.accountRef);
+        else message.warning(`${result.applied} 个成功，${result.failed.length} 个失败（${result.failed.map((item) => `${item.label || item.accountRef}：${item.error}`).join('、')}）`);
+        if (mounted.current) await refreshLive();
       }
     });
   };
 
   useEffect(() => {
-    if (!account) return undefined;
     let cancelled = false;
-    setLoading(true);
-    setBinding(null);
-    setApplyResult(null);
-    setRuntime(null);
-    setRuntimeError('');
-    setAccountRuntimeView(null);
-    form.setFieldsValue({ mode: 'url', proxyUrl: '' });
-
-    setUpstreamView(null);
-    setPoolSelection(DEFAULT_POOL_SELECTION);
-    void loadUpstream(account.accountRef, () => cancelled);
-    accountsAPI.getAccountEgress(account.provider, account.accountRef)
+    mounted.current = true;
+    void refreshLive();
+    const source = watchEgressUpstreams();
+    source.onmessage = () => { void refreshLive(); };
+    accountsAPI.getAccountEgress(provider, accountRef)
       .then((response) => {
         if (cancelled) return;
+        if (!response.ok) throw new Error('读取账号出口绑定失败');
         showBinding(response);
-        void accountsAPI.getAccountEgressRuntime(account.provider, account.accountRef)
-          .then((result) => { if (!cancelled) setAccountRuntimeView(result.runtime || null); })
-          .catch(() => { if (!cancelled) setAccountRuntimeView(null); });
         const current = response.binding;
         if (current && !current.retired) {
-          form.setFieldsValue({ mode: current.mode as AccountEgressMode, proxyUrl: current.proxyUrl || '' });
+          form.setFieldsValue({ mode: current.mode as AccountEgressMode, proxyUrl: current.mode === 'url' ? current.proxyUrl : '' });
           if (current.mode === 'pool') {
-            setPoolSelection({
-              scope: current.scope || DEFAULT_POOL_SELECTION.scope,
-              strategy: current.strategy || 'shared'
-            });
+            setPoolSelection({ scope: current.scope || DEFAULT_POOL_SELECTION.scope, strategy: current.strategy || 'shared' });
           }
         }
       })
-      .catch(() => {
-        if (!cancelled) message.error('读取账号出口绑定失败');
+      .catch((error) => {
+        if (!cancelled) setBindingError(egressRequestError(error, '读取账号出口绑定失败'));
       })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-
+      .finally(() => { if (!cancelled) setLoading(false); });
     return () => {
       cancelled = true;
+      mounted.current = false;
+      liveRequest.current++;
+      source.close();
     };
-  }, [account, form]);
+  }, [accountRef, provider, form, refreshLive]);
 
-  const reportApplyResult = (apply: AccountEgressApplyResult | undefined, cleared = false) => {
-    setApplyResult(apply || null);
-    if (apply && !apply.ok) {
-      message.warning(apply.rolledBack ? '新出口不可用，已恢复原绑定' : '出口已保存，但当前不可用');
-      return;
+  const persistBinding = async (input: AccountEgressBindingInput | null) => {
+    if (!mounted.current || submitting || loading || bindingError) return;
+    setSubmitting(true);
+    setApplyResult(null);
+    try {
+      const response = await accountsAPI.saveAccountEgress(provider, accountRef, input);
+      if (!mounted.current) return;
+      const { apply } = response;
+      if (response.ok) showBinding(response);
+      const description = describeApplyResult(apply || null);
+      const matches = input ? response.binding?.mode === input.mode : response.binding === null;
+      const saved = response.ok && matches && (!apply || (apply.ok && apply.applied !== false));
+      if (!saved) {
+        if (apply && (!apply.ok || apply.applied === false)) setApplyResult(apply);
+        message.warning(description && description.color !== 'success' ? description.text : '出口设置未确认，请核对当前绑定');
+      } else {
+        setApplyResult(apply || null);
+        if (!input) {
+          form.setFieldsValue({ mode: 'url', proxyUrl: '' });
+          setPoolSelection(DEFAULT_POOL_SELECTION);
+        }
+        if (description) message.success(description.text);
+        else message.info(input ? '账号出口已保存，未返回应用结果' : '已解除绑定，未返回应用结果');
+      }
+      const latest = await refreshLive();
+      if (saved && input && latest) offerSameUpstream(input, latest);
+    } catch (error) {
+      if (mounted.current) message.error(describeEgressError(egressRequestError(error, input ? '保存账号出口失败' : '解除账号出口绑定失败')));
+    } finally {
+      if (mounted.current) setSubmitting(false);
     }
-    if (apply?.status === 'restarted') {
-      message.success('已用新出口重启运行中的桌面实例');
-      return;
-    }
-    message.success(cleared ? '已解除账号出口绑定' : '账号出口已应用');
   };
 
   const saveBinding = async () => {
-    if (!account || submitting) return;
+    if (submitting || loading || bindingError) return;
     let values: AccountEgressFormValues;
     try {
       values = await form.validateFields();
     } catch {
       return;
     }
-    setSubmitting(true);
-    try {
-      const input: AccountEgressBindingInput = {
-        mode: values.mode,
-        proxyUrl: values.mode === 'url' ? String(values.proxyUrl || '').trim() : '',
-        ...(values.mode === 'pool' ? { scope: poolSelection.scope, strategy: poolSelection.strategy } : {})
-      };
-      const response = await accountsAPI.saveAccountEgress(account.provider, account.accountRef, input);
-      showBinding(response);
-      reportApplyResult(response.apply);
-      await loadUpstream(account.accountRef);
-      if (!response.apply || response.apply.ok) offerSameUpstream(input);
-    } catch (error: any) {
-      const code = error?.response?.data?.error;
-      message.error(code ? describeEgressError(code) : error?.message || '保存账号出口失败');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const clearBinding = async () => {
-    if (!account || submitting) return;
-    setSubmitting(true);
-    try {
-      const response = await accountsAPI.saveAccountEgress(account.provider, account.accountRef, null);
-      showBinding(response);
-      form.setFieldsValue({ mode: 'url', proxyUrl: '' });
-      reportApplyResult(response.apply, true);
-    } catch (error: any) {
-      const code = error?.response?.data?.error;
-      message.error(code ? describeEgressError(code) : error?.message || '解除账号出口绑定失败');
-    } finally {
-      setSubmitting(false);
-    }
+    const selectedMode = values.mode;
+    if (!Object.prototype.hasOwnProperty.call(sourceHints, selectedMode)) return message.warning('请选择有效的出口来源');
+    const proxyUrl = selectedMode === 'ssh' ? sshId : selectedMode === 'url' ? values.proxyUrl?.trim() || '' : '';
+    if (selectedMode === 'ssh' && !/^ssh:\S+$/.test(proxyUrl)) return message.warning('SSH 出口引用无效，请重新选择出口');
+    if (selectedMode === 'url' && !proxyUrl) return message.warning('请输入代理地址');
+    if (selectedMode === 'url' && /(?:\*{3}|(?:%2a){3})[^/]*@/i.test(proxyUrl)) return message.warning('当前地址已脱敏，请重新填写完整代理地址');
+    const scope = selectedMode === 'pool' ? resolvePoolScope(upstream?.nodes || [], poolSelection.scope).scope : null;
+    const problem = scope && poolScopeProblem(scope);
+    if (problem) return message.warning(problem);
+    await persistBinding({ mode: selectedMode, proxyUrl, ...(scope ? { scope, strategy: poolSelection.strategy } : {}) });
   };
 
   const applyDescription = describeApplyResult(applyResult);
-  const runtimeDescription = describeRuntimeStatus(runtime);
+  const runtimeDescription = bindingError || runtimeError || (binding && !runtime?.resolved)
+    ? { state: 'idle' as const, text: '出口状态暂不可用' }
+    : describeRuntimeStatus(runtime);
   const resolvedEndpoint = runtime?.resolved?.ok ? runtime.resolved.proxyServer : '';
 
   const content = (
-    <Spin spinning={loading}>
-        {binding?.mode === 'pool' || mode === 'pool' ? <AccountEgressRuntimePanel runtime={accountRuntimeView} loading={loading} /> : null}
+    <Spin spinning={loading || submitting}>
+        {bindingError ? <InlineNote tone="error">读取账号出口绑定失败：{bindingError}，请重新打开。</InlineNote> : null}
+        {binding?.mode === 'pool' || mode === 'pool' ? (
+          <>
+            {liveError ? <Typography.Text type="warning">{liveError}</Typography.Text> : null}
+            <AccountEgressRuntimePanel runtime={accountRuntimeView} loading={loading} />
+          </>
+        ) : null}
         <div className="egress-runtime hud-panel hud-panel--sm">
           <span className={`egress-runtime-state egress-runtime-state--${runtimeDescription.state}`}>
             <span className={`hud-led${RUNTIME_LED_CLASS[runtimeDescription.state]}`} aria-hidden="true" />
@@ -355,7 +356,7 @@ export function AccountEgressModal({ account, onClose, embedded = false }: Accou
         </div>
         {upstreamAccount?.network?.status === 'denied' ? (
           <InlineNote tone="error" description={upstreamAccount.network.detail}>
-            当前网络（{upstreamAccount.network.geoText || '本机出口'}）被 {upstream?.host} 拒绝：该账号已被禁止使用，请设置出口
+            当前网络（{upstreamAccount.network.geoText || '本机出口'}）被 {upstream?.host} 拒绝：请检查该账号的出口设置
           </InlineNote>
         ) : null}
         {retired ? (
@@ -377,24 +378,15 @@ export function AccountEgressModal({ account, onClose, embedded = false }: Accou
             </Typography.Text>
           </div>
         ) : null}
-        <Form form={form} layout="vertical" initialValues={{ mode: 'url' }}>
+        <Form form={form} layout="vertical" disabled={loading || submitting || Boolean(bindingError)} initialValues={{ mode: 'url' }}>
           <Form.Item
             name="mode"
             label={(
               <span className="egress-source-label">
                 出口来源
                 <EgressHint title="出口设置说明">
-                  <p>当前仅支持 macOS。AIH 不会改写系统代理，也不创建、不接管 TUN；只有选择「AIH 出口池」时才会运行代理内核，并在本机开一个只监听回环的出站端口，其它来源都不开本地端口。</p>
-                  <p>
-                    保存时只访问中性连通性地址探测一次，不调用任何 provider 接口。出口不可用时阻止启动与请求并保留现有设置，
-                    不会回退到全局代理或直连；绑定记录无法读取或 marker 无法识别时同样阻止启动，用户手工设置不变。
-                  </p>
-                  <p>
-                    {usesNativeSettings
-                      ? '该客户端统一读取账号隔离的 setting.json（原生代理字段只支持 HTTP(S) 地址）；用户手工设置会安全合并。'
-                      : '在 CLI、桌面端与网关请求边界都直接使用该代理；外部 TUN 与直连模式下不注入代理。'}
-                    {' 桌面端正在运行时，保存后会以新出口重启该实例。'}
-                  </p>
+                  <p>账号出口设置不会改写系统代理，也不会创建或启停外部 TUN。可用方式取决于当前环境和客户端。</p>
+                  <p>保存后请核对应用结果。解除绑定将恢复默认网络设置，与显式选择直连不同。</p>
                 </EgressHint>
               </span>
             )}
@@ -402,22 +394,29 @@ export function AccountEgressModal({ account, onClose, embedded = false }: Accou
             <Radio.Group className="aih-choice-tiles">
               <Space direction="vertical">
                 {([
-                  ['pool', 'AIH 出口池（自动轮换代理池节点）'],
-                  ['url', '外部代理地址（HTTP(S) 或 SOCKS5）'],
+                  ['pool', 'AIH 出口池'],
+                  ['url', usesNativeSettings ? '外部代理地址（HTTP(S)）' : '外部代理地址（HTTP(S) 或 SOCKS5）'],
                   ['system', '现有系统代理（只读复用）'],
                   ['tun', '现有外部 TUN（只读复用）'],
-                  ['direct', '直连（绕过任何代理）']
+                  ['direct', '直连（不注入账号代理）']
                 ] as const).map(([value, label]) => (
                   <Radio key={value} value={value} className="egress-choice-tile">
                     <span className="aih-choice-tile-title">{label}</span>
                     <EgressHint title={label}>{sourceHints[value]}</EgressHint>
                   </Radio>
                 ))}
+                {binding?.mode === 'ssh' ? (
+                  <Radio value="ssh" className="egress-choice-tile">
+                    <span className="aih-choice-tile-title">SSH 出口（保留当前绑定）</span>
+                    <EgressHint title="SSH 出口">{sourceHints.ssh}</EgressHint>
+                  </Radio>
+                ) : null}
               </Space>
             </Radio.Group>
           </Form.Item>
           {/* 出口来源切换会换掉整块表单（池选择器 ↔ 代理地址）：按 mode 重挂一次再淡入。 */}
           <div key={mode} className="aih-fade-in">
+            {invalidSsh ? <Typography.Text type="warning">SSH 引用不可用，请在「网络与出口」重新选择，或改用其他来源。</Typography.Text> : null}
             {mode === 'pool' ? (
               <PoolScopePicker
                 upstream={upstream}
@@ -456,14 +455,14 @@ export function AccountEgressModal({ account, onClose, embedded = false }: Accou
             danger
             disabled={!binding || loading}
             loading={submitting}
-            onClick={() => void clearBinding()}
+            onClick={() => void persistBinding(null)}
           >
             解除绑定
           </Button>
           <Button
             type="primary"
             loading={submitting}
-            disabled={loading}
+            disabled={saveDisabled}
             onClick={() => void saveBinding()}
           >
             保存并应用
@@ -475,10 +474,12 @@ export function AccountEgressModal({ account, onClose, embedded = false }: Accou
 
   return (
     <Modal
-      open={Boolean(account)}
-      title={account ? `出口设置 · ${getAccountPrimaryLabel(account)}` : '账号出口设置'}
+      open
+      title={`出口设置 · ${getAccountPrimaryLabel(account)}`}
       width={mode === 'pool' ? 780 : 640}
       destroyOnHidden
+      closable={!submitting}
+      keyboard={!submitting}
       maskClosable={!submitting}
       onCancel={onClose}
       footer={[
@@ -487,7 +488,7 @@ export function AccountEgressModal({ account, onClose, embedded = false }: Accou
           danger
           disabled={!binding || loading}
           loading={submitting}
-          onClick={() => void clearBinding()}
+          onClick={() => void persistBinding(null)}
         >
           解除绑定
         </Button>,
@@ -498,7 +499,7 @@ export function AccountEgressModal({ account, onClose, embedded = false }: Accou
           key="save"
           type="primary"
           loading={submitting}
-          disabled={loading}
+          disabled={saveDisabled}
           onClick={() => void saveBinding()}
         >
           保存并应用

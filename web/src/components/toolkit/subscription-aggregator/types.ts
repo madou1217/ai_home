@@ -14,7 +14,8 @@ export interface AggregatorCustomGroup {
   name: string;
   type: AggregatorGroupType;
   members: AggregatorPolicy[];
-  nodes: { include: string; exclude: string; names: string[] };
+  /** 新勾选按稳定节点 ID 保存；names 只保留未能唯一解析的旧引用。 */
+  nodes: { include: string; exclude: string; nodeIds: string[]; names: string[] };
   /** 会测速的组：空串 / 0 表示沿用这份配置的测速地址与间隔 */
   testUrl?: string;
   interval?: number | null;
@@ -40,6 +41,7 @@ export interface AggregatorUserInfo {
 export type AggregatorSourceKind = 'remote' | 'local' | 'managed';
 
 export interface AggregatorSource {
+  revision?: string;
   id: string;
   name: string;
   kind: AggregatorSourceKind;
@@ -116,6 +118,7 @@ export interface AggregatorProtocolForm {
 
 /** 订阅源里的节点；普通来源的 link 含凭据，受管来源永远为空串。 */
 export interface AggregatorSourceNode {
+  sourceNodeId?: string;
   id: string;
   /** 连接身份（服务端下发，持久且改名不漂）：延迟结果等跨层数据都按它取。 */
   nodeKey: string;
@@ -178,6 +181,7 @@ export interface AggregatorProbeResult {
 
 /** 保存订阅源：远程带 url（可选 userAgent），本地带 content；id 只在更新时带上。 */
 export interface AggregatorSourceInput {
+  revision?: string;
   id?: string;
   name: string;
   kind: Exclude<AggregatorSourceKind, 'managed'>;
@@ -190,6 +194,8 @@ export interface AggregatorSourceInput {
 /** 可编辑字段（id 只在更新时带上，token/时间戳由服务端维护）。 */
 export type AggregatorProfileInput = Omit<AggregatorProfile, 'token' | 'subscriptionPath' | 'nodeCount' | 'createdAt' | 'updatedAt' | 'id'> & {
   id?: string;
+  updatedAt?: number;
+  expectedUpdatedAt?: number;
 };
 
 export interface AggregatorPresetInfo {

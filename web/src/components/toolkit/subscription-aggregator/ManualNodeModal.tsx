@@ -89,6 +89,10 @@ export default function ManualNodeModal({ open, title, forms, initial, width = 7
         setError(`保存不了：${skipReasonText(check.skippedNodes[0].reason)}`);
         return;
       }
+      if (!check.ok || check.nodes.length !== 1) {
+        setError('未能解析出一个有效节点，未保存');
+        return;
+      }
       if (await onSubmit(node)) onClose();
     } catch (submitError) {
       if ((submitError as { errorFields?: unknown })?.errorFields) return;
@@ -99,7 +103,7 @@ export default function ManualNodeModal({ open, title, forms, initial, width = 7
   };
 
   return (
-    <Modal title={title} open={open} onCancel={onClose} onOk={() => void submit()} okText="保存" confirmLoading={saving} width={width} destroyOnHidden>
+    <Modal title={title} open={open} onCancel={() => { if (!saving) onClose(); }} onOk={() => void submit()} okText="保存" okButtonProps={{ disabled: !current }} confirmLoading={saving} width={width} destroyOnHidden>
       <Space direction="vertical" size={12} style={{ width: '100%' }}>
         <Space.Compact style={{ width: '100%' }}>
           <Input

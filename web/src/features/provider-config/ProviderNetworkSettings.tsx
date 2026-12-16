@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Space, message } from 'antd';
 import { GlobalOutlined, ReloadOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
@@ -11,15 +11,14 @@ import ProviderNetworkDiagnostics from './ProviderNetworkDiagnostics';
 import ProviderNetworkTable from './ProviderNetworkTable';
 import ProviderNetworkUpstreams from './ProviderNetworkUpstreams';
 import { egressUpstreamAPI } from '@/features/egress-upstream/egress-upstream-api';
-import { describeGeo } from '@/features/egress-upstream/egress-upstream-presentation';
-import type { BulkEgressTarget } from '@/features/egress-upstream/bulk-egress';
+import { describeGeo, describeProbeResult } from '@/features/egress-upstream/egress-upstream-presentation';
+import { egressErrorText, egressRequestError as describeError, type BulkEgressTarget } from '@/features/egress-upstream/bulk-egress';
 import type {
   EgressAccountProbeResult,
   EgressDiagnostics,
   EgressRoutingPolicy,
   EgressRoutingTestResult,
   EgressStrategyStatus,
-  EgressUpstream,
   EgressUpstreamView
 } from '@/features/egress-upstream/types';
 import { accountsAPI, toolkitAPI, watchEgressUpstreams } from '@/services/api';
@@ -34,15 +33,10 @@ export interface ProviderNetworkSettingsProps {
 interface ConfiguringState {
   title: string;
   targets: BulkEgressTarget[];
-  upstream: EgressUpstream | null;
+  upstreamId?: string;
   initialMode?: AccountEgressMode;
   initialProxyUrl?: string;
   initialSshId?: string;
-}
-
-function describeError(error: unknown): string {
-  const response = (error as { response?: { data?: { message?: string; error?: string } } })?.response;
-  return response?.data?.message || response?.data?.error || (error instanceof Error ? error.message : '请求失败');
 }
 
 /**
@@ -75,23 +69,37 @@ export default function ProviderNetworkSettings({ provider }: ProviderNetworkSet
   const [routingStatusTone, setRoutingStatusTone] = useState<'info' | 'success' | 'error'>('info');
   const [sshNames, setSshNames] = useState<Record<string, string>>({});
 
+  const viewRequest = useRef(0);
+  const fullRequest = useRef(0);
+  const savedRouting = useRef<EgressRoutingPolicy | null>(null);
+
+  // 推送与探测只回读上游，不能重载路由表单，也不能让慢的初次请求覆盖新判定。
+  const refreshUpstreams = useCallback(async () => {
+    const id = ++viewRequest.current;
+    try {
+      const next = await egressUpstreamAPI.view();
+      if (id !== viewRequest.current) return;
+      setView(next);
+      setError('');
+    } catch (error) {
+      if (id === viewRequest.current) setError(describeError(error));
+    }
+  }, []);
+
   const load = useCallback(async () => {
-    const [viewResult, accountsResult, proxyResult, diagnosticsResult, candidatesResult, strategiesResult, routingResult] = await Promise.allSettled([
-      egressUpstreamAPI.view(),
+    const id = ++fullRequest.current;
+    const previous = savedRouting.current;
+    setLoading(true);
+    const [accountsResult, proxyResult, diagnosticsResult, candidatesResult, strategiesResult, routingResult] = await Promise.allSettled([
       accountsAPI.list(),
       toolkitAPI.getProxy(),
       egressUpstreamAPI.diagnostics(),
       toolkitAPI.listProxyCandidates(),
       egressUpstreamAPI.strategies(),
-      egressUpstreamAPI.routing()
+      egressUpstreamAPI.routing(),
+      refreshUpstreams()
     ]);
-    if (viewResult.status === 'fulfilled') {
-      setView(viewResult.value);
-      setError('');
-    } else {
-      setView(null);
-      setError(describeError(viewResult.reason));
-    }
+    if (id !== fullRequest.current) return;
     if (accountsResult.status === 'fulfilled') {
       setAccounts((accountsResult.value.accounts || []).filter(
         (account) => String(account.provider || '').trim().toLowerCase() === normalizedProvider
@@ -107,25 +115,28 @@ export default function ProviderNetworkSettings({ provider }: ProviderNetworkSet
       setSshNames(names);
     }
     setStrategies(strategiesResult.status === 'fulfilled' ? strategiesResult.value : []);
-    if (routingResult.status === 'fulfilled') {
-      setRouting(routingResult.value);
+    if (routingResult.status === 'fulfilled' && routingResult.value && savedRouting.current === previous) {
+      const next = routingResult.value;
+      savedRouting.current = next;
+      // 表单编辑始终创建新对象；手动刷新也只更新未修改的草稿。
+      setRouting((current) => current === previous ? next : current);
     }
     setLoading(false);
-  }, [normalizedProvider]);
+  }, [normalizedProvider, refreshUpstreams]);
 
   useEffect(() => {
-    setLoading(true);
+    setAccounts([]);
+    setConfiguring(null);
     setProbes({});
     void load();
-  }, [load]);
-
-  useEffect(() => {
     const source = watchEgressUpstreams();
-    source.onmessage = () => {
-      void load();
+    source.onmessage = () => { void refreshUpstreams(); };
+    return () => {
+      fullRequest.current++;
+      viewRequest.current++;
+      source.close();
     };
-    return () => source.close();
-  }, [load]);
+  }, [load, refreshUpstreams]);
 
   const providerUpstreams = useMemo(
     () => (view?.upstreams || []).filter(
@@ -140,6 +151,11 @@ export default function ProviderNetworkSettings({ provider }: ProviderNetworkSet
     () => buildProviderNetworkRows(accounts, providerUpstreams, provider),
     [accounts, provider, providerUpstreams]
   );
+
+  // 弹窗保存的是目标和初值，节点、证据与账号绑定始终取当前视图。
+  const configuringUpstream = configuring?.targets.length === 1
+    ? rows.find((row) => row.accountRef === configuring.targets[0].accountRef)?.upstream || null
+    : providerUpstreams.find((item) => item.id === configuring?.upstreamId) || null;
 
   const targetFor = useCallback((row: ProviderNetworkRow): BulkEgressTarget => ({
     provider: row.entry?.provider || normalizedProvider,
@@ -156,7 +172,7 @@ export default function ProviderNetworkSettings({ provider }: ProviderNetworkSet
     setConfiguring({
       title: `设置出口 · ${row.label}`,
       targets: [targetFor(row)],
-      upstream: row.upstream,
+      upstreamId: row.upstream?.id,
       initialMode: knownMode,
       initialProxyUrl: knownMode === 'url' ? currentValue : '',
       initialSshId: knownMode === 'ssh' ? currentValue : ''
@@ -168,7 +184,7 @@ export default function ProviderNetworkSettings({ provider }: ProviderNetworkSet
     setConfiguring({
       title: `为全部账号设置出口 · ${rows.length} 个账号`,
       targets: rows.map(targetFor),
-      upstream: providerUpstreams.length === 1 ? providerUpstreams[0] : null
+      upstreamId: providerUpstreams.length === 1 ? providerUpstreams[0].id : undefined
     });
   }, [providerUpstreams, rows, targetFor]);
 
@@ -177,7 +193,7 @@ export default function ProviderNetworkSettings({ provider }: ProviderNetworkSet
     setConfiguring({
       title: `${strategy.label} · 应用到全部账号`,
       targets: rows.map(targetFor),
-      upstream: providerUpstreams.length === 1 ? providerUpstreams[0] : null,
+      upstreamId: providerUpstreams.length === 1 ? providerUpstreams[0].id : undefined,
       initialMode: strategy.id as AccountEgressMode
     });
   }, [providerUpstreams, rows, targetFor]);
@@ -187,7 +203,7 @@ export default function ProviderNetworkSettings({ provider }: ProviderNetworkSet
     try {
       await egressUpstreamAPI.refreshNetwork();
       message.success('本机出口位置已更新');
-      await load();
+      await refreshUpstreams();
     } catch (refreshError) {
       message.error(describeError(refreshError));
     } finally {
@@ -198,8 +214,19 @@ export default function ProviderNetworkSettings({ provider }: ProviderNetworkSet
   const restoreDefault = async (row: ProviderNetworkRow) => {
     setBusy(`restore:${row.accountRef}`);
     try {
-      await accountsAPI.saveAccountEgress(row.entry?.provider || normalizedProvider, row.accountRef, null);
-      message.success('已恢复默认网络（OAuth 授权网络）');
+      const { ok, binding, apply } = await accountsAPI.saveAccountEgress(row.entry?.provider || normalizedProvider, row.accountRef, null);
+      if (!ok || binding !== null || (apply && (!apply.ok || apply.applied === false))) {
+        const detail = egressErrorText(apply?.error) || egressErrorText(apply?.reason) || '未能确认解除绑定';
+        const rollback = apply?.rolledBack ? '已恢复原绑定' : apply?.rolledBack === false || apply?.rollbackError ? '回滚失败' : '请核对绑定';
+        message.warning(`${detail}，${rollback}`);
+      } else {
+        message.success('已解除绑定，恢复默认网络设置');
+        setProbes((current) => {
+          const next = { ...current };
+          delete next[row.accountRef];
+          return next;
+        });
+      }
       await load();
     } catch (restoreError) {
       message.error(describeError(restoreError));
@@ -216,11 +243,13 @@ export default function ProviderNetworkSettings({ provider }: ProviderNetworkSet
     setBusy(`probe:${row.accountRef}`);
     try {
       const result = await egressUpstreamAPI.probeAccount(row.upstream.id, row.accountRef);
-      setProbes((current) => ({ ...current, [row.accountRef]: result }));
-      if (result.status === 'reachable') message.success('连接可用');
-      else if (result.status === 'blocked') message.warning(`连接不可用：${result.reason || result.error || '被拒绝'}`);
-      else message.info(result.reason || result.error || '本次未执行探测');
-      await load();
+      const detail = egressErrorText(result.reason) || egressErrorText(result.message) || egressErrorText(result.error);
+      const status = !result.ok && result.status !== 'blocked' ? 'skipped' : result.status;
+      setProbes((current) => ({ ...current, [row.accountRef]: { ...result, status, reason: detail } }));
+      if (status === 'reachable') message.success('连接可用');
+      else if (status === 'blocked') message.warning(`连接不可用：${detail || '被拒绝'}`);
+      else message.warning(detail || '本次未执行探测');
+      await refreshUpstreams();
     } catch (probeError) {
       message.error(describeError(probeError));
     } finally {
@@ -229,11 +258,13 @@ export default function ProviderNetworkSettings({ provider }: ProviderNetworkSet
   };
 
   const probeNodes = async (nodes: string[]) => {
-    const upstream = configuring?.upstream;
-    if (!upstream) return;
+    if (!configuringUpstream || !nodes.length || probingNodes) return;
     setProbingNodes(true);
     try {
-      await egressUpstreamAPI.probe(upstream.id, nodes);
+      const result = await egressUpstreamAPI.probe(configuringUpstream.id, nodes);
+      const feedback = describeProbeResult({ ...result, error: egressErrorText(result.error), message: egressErrorText(result.message) });
+      message[feedback.tone](feedback.text);
+      await refreshUpstreams();
     } catch (probeError) {
       message.error(describeError(probeError));
     } finally {
@@ -306,18 +337,21 @@ export default function ProviderNetworkSettings({ provider }: ProviderNetworkSet
         }
       };
       const result = await egressUpstreamAPI.saveRouting(payload, routingRestart);
-      if (result.policy) setRouting(result.policy);
+      if (!result.ok) throw new Error(egressErrorText(result.error) || '路由/DNS 保存失败');
+      const next = result.policy || payload;
+      savedRouting.current = next;
+      setRouting((current) => current === routing ? next : current);
       if (result.applied === false) {
         setRoutingStatusTone('error');
-        setRoutingStatus(result.error || '已保存，但出口池重启失败；下次池启动生效。');
+        setRoutingStatus(egressErrorText(result.error) || '已保存，但出口池重启失败；下次池启动生效。');
         message.warning('已保存，但出口池重启失败');
       } else {
         const suffix = routingRestart && view?.pool?.ready ? '，出口池已重启。' : '；下次池启动生效。';
         setRoutingStatusTone('success');
         setRoutingStatus(`路由/DNS 已保存${suffix}`);
         message.success('路由/DNS 已保存');
-        await load();
       }
+      await refreshUpstreams();
     } catch (error) {
       setRoutingStatusTone('error');
       setRoutingStatus(describeError(error));
@@ -340,9 +374,8 @@ export default function ProviderNetworkSettings({ provider }: ProviderNetworkSet
         <div>
           <strong>网络与出口</strong>
           <span>
-            官方账号需要可用网络。默认跟随 OAuth 授权时使用的服务端网络（直连或系统代理）；
-            应用层可选出口池（mihomo）、SSH 出口（AWS 等，无需 mihomo）、代理地址、系统代理、
-            外部 TUN 或直连；设置后网关请求与 CLI 启动都会使用它。
+            未绑定时使用默认网络。可按账号选择出口池、SSH 出口、代理地址、系统代理、外部 TUN 或直连。
+            直连不注入账号代理，实际网络路径仍受系统设置影响。
           </span>
         </div>
         <Space size={6}>
@@ -370,7 +403,7 @@ export default function ProviderNetworkSettings({ provider }: ProviderNetworkSet
         </span>
         <span>
           出口池：
-          <strong>{view?.pool?.ready ? `${view.pool.nodeCount} 个节点` : '未启动'}</strong>
+          <strong>{view?.pool?.ready ? `${view.pool.nodeCount} 个节点` : view?.pool?.starting ? '启动中' : view ? '未就绪' : '未知'}</strong>
           {view?.pool?.ready && view.pool.geoKnown < view.pool.nodeCount
             ? <small className="pn-muted"> · {view.pool.nodeCount - view.pool.geoKnown} 个待查位置</small>
             : null}
@@ -433,7 +466,7 @@ export default function ProviderNetworkSettings({ provider }: ProviderNetworkSet
         initialProxyUrl={configuring?.initialProxyUrl}
         initialSshId={configuring?.initialSshId}
         strategies={strategies}
-        upstream={configuring?.upstream || null}
+        upstream={configuringUpstream}
         groups={view?.groups || []}
         poolReady={Boolean(view?.pool?.ready)}
         targets={configuring?.targets || []}
@@ -441,7 +474,14 @@ export default function ProviderNetworkSettings({ provider }: ProviderNetworkSet
         onProbe={probeNodes}
         onClose={(changed) => {
           setConfiguring(null);
-          if (changed) void load();
+          if (changed) {
+            setProbes((current) => {
+              const next = { ...current };
+              for (const target of configuring?.targets || []) delete next[target.accountRef];
+              return next;
+            });
+            void load();
+          }
         }}
       />
     </section>

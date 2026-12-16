@@ -43,6 +43,9 @@ export function useSourceSync(onJobFinished: () => void) {
   const applyJob = useCallback((job: AggregatorSyncJob, { announce = true } = {}) => {
     if (!mounted.current || !job?.id) return;
     setJobs((current) => {
+      // SSE 结束帧可能早于 POST 的排队响应，不能把已完成任务重新置为同步中。
+      const previous = current.get(job.id);
+      if (previous?.finishedAt || (previous && previous.updatedAt > job.updatedAt && !job.finishedAt)) return current;
       const next = new Map(current);
       next.set(job.id, job);
       return next;

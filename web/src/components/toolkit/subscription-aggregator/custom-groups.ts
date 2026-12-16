@@ -36,7 +36,7 @@ export function createCustomGroup(existing: Array<Pick<AggregatorCustomGroup, 'i
     name: `策略组 ${index}`,
     type: 'url-test',
     members: [],
-    nodes: { include: '', exclude: '', names: [] },
+    nodes: { include: '', exclude: '', nodeIds: [], names: [] },
     testUrl: '',
     interval: null,
     tolerance: 50
@@ -70,12 +70,37 @@ export function memberCandidateGroups<T extends Pick<AggregatorCustomGroup, 'id'
   return groups.filter((group) => group.id !== selfId && !reaches(group, new Set()));
 }
 
+/** 重复或缺失的 ID 不能作为单个节点的勾选值。 */
+function selectableIds(nodes: AggregatorDraftNode[]) {
+  const counts = new Map<string, number>();
+  for (const { id } of nodes) {
+    if (id?.trim()) counts.set(id, (counts.get(id) || 0) + 1);
+  }
+  return new Set([...counts].filter(([, count]) => count === 1).map(([id]) => id));
+}
+
+/** 只用编辑前配置的完整预览升级旧名称，不在改名、筛选后的候选中猜测。 */
+export function resolveGroupNames(groups: AggregatorCustomGroup[], nodes: AggregatorDraftNode[]) {
+  const valid = selectableIds(nodes);
+  const byName = new Map<string, string>();
+  for (const { name, id } of nodes) {
+    byName.set(name, !byName.has(name) && valid.has(id) ? id : '');
+  }
+  return groups.map((group) => {
+    const ids = new Set(group.nodes?.nodeIds || []);
+    const names = (group.nodes?.names || []).filter((name) => {
+      const id = byName.get(name);
+      if (!id) return true;
+      ids.add(id);
+      return false;
+    });
+    return { ...group, nodes: { ...group.nodes, nodeIds: [...ids], names } };
+  });
+}
+
 export interface GroupNodeMatch {
-  /** 选入的节点（按节点列表顺序） */
   nodes: AggregatorDraftNode[];
-  /** 勾选了、但当前节点列表里已经没有的名称（订阅更新或改名后消失） */
-  missingNames: string[];
-  /** 正则写错的字段 */
+  missingIds: string[];
   invalid: '' | 'include' | 'exclude';
 }
 
@@ -92,29 +117,33 @@ function compilePattern(pattern: string | undefined) {
 export function matchGroupNodes(selection: Partial<AggregatorCustomGroup['nodes']> | undefined, nodes: AggregatorDraftNode[]): GroupNodeMatch {
   const include = compilePattern(selection?.include);
   const exclude = compilePattern(selection?.exclude);
-  if (include === undefined) return { nodes: [], missingNames: [], invalid: 'include' };
-  if (exclude === undefined) return { nodes: [], missingNames: [], invalid: 'exclude' };
-  const picked = new Set(selection?.names || []);
-  const available = new Set(nodes.map((node) => node.name));
+  const picked = new Set(selection?.nodeIds || []);
+  const available = selectableIds(nodes);
+  const missingIds = [...picked].filter((id) => !available.has(id));
+  if (include === undefined) return { nodes: [], missingIds, invalid: 'include' };
+  if (exclude === undefined) return { nodes: [], missingIds, invalid: 'exclude' };
   return {
-    nodes: nodes.filter((node) => (picked.has(node.name) || Boolean(include?.test(node.name))) && !exclude?.test(node.name)),
-    missingNames: [...picked].filter((name) => !available.has(name)),
+    nodes: nodes.filter((node) => (
+      (available.has(node.id) && picked.has(node.id)) || Boolean(include?.test(node.name))
+    ) && !exclude?.test(node.name)),
+    missingIds,
     invalid: ''
   };
 }
 
-/** 勾选节点的下拉选项：按订阅源分组；已经不在节点列表里的勾选项单独列出，方便去掉。 */
+/** 缺失的 ID 仍在选中值中，可以显式移除；不拿显示名当作 ID。 */
 export function buildNodeOptions(nodes: AggregatorDraftNode[], picked: string[] = []) {
+  const available = selectableIds(nodes);
   const bySource = new Map<string, Array<{ label: string; value: string }>>();
   for (const node of nodes) {
+    if (!available.has(node.id)) continue;
     if (!bySource.has(node.source)) bySource.set(node.source, []);
-    bySource.get(node.source)?.push({ label: node.name, value: node.name });
+    bySource.get(node.source)?.push({ label: node.name, value: node.id });
   }
   const options = [...bySource].map(([source, list]) => ({ label: source, options: list }));
-  const available = new Set(nodes.map((node) => node.name));
-  const missing = picked.filter((name) => !available.has(name));
+  const missing = picked.filter((id) => !available.has(id));
   if (missing.length) {
-    options.push({ label: '已不在订阅里', options: missing.map((name) => ({ label: `${name}（已失效）`, value: name })) });
+    options.push({ label: '当前无法定位', options: missing.map((id) => ({ label: `${id}（保留）`, value: id })) });
   }
   return options;
 }

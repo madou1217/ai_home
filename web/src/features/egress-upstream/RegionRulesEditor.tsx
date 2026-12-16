@@ -10,7 +10,7 @@ export type RuleDraft = Pick<EgressRule, 'effect' | 'match' | 'note'> & { id?: s
 interface RegionRulesEditorProps {
   rules: EgressRule[];
   saving: boolean;
-  onSave: (rules: RuleDraft[]) => void;
+  onSave: (rules: RuleDraft[]) => Promise<boolean>;
   /** 外部（例如「据此加规则」）预填的新规则；变化时打开编辑框。 */
   seed: RuleDraft | null;
   onSeedConsumed: () => void;
@@ -53,19 +53,25 @@ export default function RegionRulesEditor({ rules, saving, onSave, seed, onSeedC
   };
 
   const submit = async () => {
+    if (!editing || saving) return;
     const values = await form.validateFields();
-    const match = { ...emptyMatch(), ...(values.match || {}) };
-    const hasAny = EDITABLE_MATCH_FIELDS.some((field) => (match[field] || []).length > 0);
+    const index = editing.index < 0 ? -1 : rules.findIndex((rule) => rule.id === editing.draft.id);
+    if (editing.index >= 0 && index < 0) {
+      form.setFields([{ name: ['match', 'country'], errors: ['原规则已不存在，请重新打开规则列表'] }]);
+      return;
+    }
+    // 地区表单不展示 nodes/groups，修改地区不能顺带清掉这两个匹配条件。
+    const match = { ...emptyMatch(), ...rules[index]?.match, ...values.match };
+    const hasAny = Object.values(match).some((items) => items?.length);
     if (!hasAny) {
       form.setFields([{ name: ['match', 'country'], errors: ['至少填写一个匹配条件'] }]);
       return;
     }
     const draft: RuleDraft = { id: editing?.draft.id, effect: values.effect, note: values.note || '', match };
     const next: RuleDraft[] = rules.slice();
-    if (editing && editing.index >= 0) next[editing.index] = draft;
+    if (index >= 0) next[index] = draft;
     else next.unshift(draft);
-    commit(next);
-    setEditing(null);
+    if (await commit(next)) setEditing(null);
   };
 
   return (
@@ -104,10 +110,10 @@ export default function RegionRulesEditor({ rules, saving, onSave, seed, onSeedC
         okText="保存规则"
         confirmLoading={saving}
         onOk={() => void submit()}
-        onCancel={() => setEditing(null)}
+        onCancel={() => { if (!saving) setEditing(null); }}
         destroyOnHidden
       >
-        <Form form={form} layout="vertical">
+        <Form form={form} layout="vertical" disabled={saving}>
           <Form.Item name="effect" label="效果">
             <Radio.Group optionType="button" buttonStyle="solid" options={[{ value: 'deny', label: '拒绝' }, { value: 'allow', label: '允许' }]} />
           </Form.Item>

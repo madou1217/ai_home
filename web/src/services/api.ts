@@ -984,15 +984,29 @@ export const accountsAPI = {
     assignment: AccountEgressAssignment | null;
     runtime: AccountEgressRuntimeView;
   }> => {
-    const response = await api.get(buildAccountEgressRuntimePath(provider, accountRef));
-    return response.data;
+    // Go 将运行态字段平铺在顶层；旧服务则放在 runtime 下。统一给页面返回包装结构。
+    type RuntimeResponse = { ok: boolean; account: Account } & (
+      AccountEgressRuntimeView | { runtime: AccountEgressRuntimeView; assignment?: AccountEgressAssignment | null }
+    );
+    const { data } = await api.get<RuntimeResponse>(buildAccountEgressRuntimePath(provider, accountRef));
+    const runtime = 'runtime' in data ? data.runtime : data;
+    if (!data.ok || !runtime || (runtime.accountRef && runtime.accountRef !== accountRef)) {
+      throw new Error('账号出口运行态读取失败');
+    }
+    return { ok: data.ok, account: data.account, assignment: data.assignment ?? runtime.assignment, runtime };
   },
 
   saveAccountEgressAssignment: async (
     provider: string,
     accountRef: string,
     assignment: AccountEgressAssignment
-  ): Promise<{ ok: boolean; assignment: AccountEgressAssignment; runtime: AccountEgressRuntimeView }> => {
+  ): Promise<{
+    ok: boolean;
+    assignment: AccountEgressAssignment;
+    runtime: AccountEgressRuntimeView;
+    /** 顶层 ok 只表示已保存，车道是否生效看 apply。 */
+    apply: { ok: boolean; applied: boolean; status: 'applied' | 'saved_not_applied'; error?: string };
+  }> => {
     const response = await api.put(buildAccountEgressAssignmentPath(provider, accountRef), assignment);
     return response.data;
   },

@@ -64,14 +64,17 @@ export interface EgressNodeVerdict {
 }
 
 export interface EgressUpstreamNode {
+  /** 范围、探测和新实测使用节点库 ID；旧记录按服务端返回的 exitKey 重置。 */
+  nodeId: string;
   name: string;
   identity: string;
+  legacyIdentityUnique?: boolean;
   label: string;
   geo: EgressGeo | null;
   geoText: string;
   groups: string[];
   verdict: EgressNodeVerdict;
-  evidence: (Omit<EgressEvidence, 'exitKey' | 'node'>) | null;
+  evidence: (Omit<EgressEvidence, 'exitKey' | 'node'> & { exitKey?: string }) | null;
 }
 
 export interface EgressPoolScope {
@@ -140,7 +143,7 @@ export interface EgressUpstreamView {
   ok: boolean;
   upstreams: EgressUpstream[];
   groups: EgressCatalogGroup[];
-  pool: { ready: boolean; nodeCount: number; geoKnown: number; lanes: unknown[]; laneOverflow: string[] };
+  pool: { ready: boolean; starting?: boolean; nodeCount: number; geoKnown: number; lanes: unknown[]; laneOverflow: string[] };
   network: { direct: null | { geo: EgressGeo; geoText: string; at: number; stale: boolean } };
   probing: boolean;
   serverTime: number;
@@ -157,6 +160,8 @@ export interface EgressActionResult {
   ok: boolean;
   error?: string;
   background?: boolean;
+  alreadyRunning?: boolean;
+  message?: string;
   count?: number;
   removed?: number;
   results?: EgressProbeResult[];

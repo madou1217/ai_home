@@ -1,4 +1,4 @@
-import type { AggregatorProbePort, AggregatorProbeResult, AggregatorSource, AggregatorSourceInput } from './types';
+import type { AggregatorProbePort, AggregatorProbeResult, AggregatorSource, AggregatorSourceInput, AggregatorSourceNode } from './types';
 
 /** 手动节点：节点库字段原样保存（protocol / name / server / port / 各协议字段）。 */
 export type ManualNode = Record<string, unknown> & { protocol: string; name: string; server: string; port: number };
@@ -18,6 +18,40 @@ export function serializeManualNodes(nodes: ManualNode[]) {
   return `${JSON.stringify({ version: 1, nodes }, null, 2)}\n`;
 }
 
+type NodeAddress = Pick<ManualNode, 'protocol' | 'server' | 'port' | 'name'>;
+const address = (node: NodeAddress) => JSON.stringify([node.protocol, String(node.server).trim().toLowerCase(), Number(node.port)]);
+const namedAddress = (node: NodeAddress) => JSON.stringify([address(node), String(node.name || '').trim()]);
+const nodeId = (node: ManualNode | AggregatorSourceNode) => typeof node.id === 'string' ? node.id.trim() : '';
+
+function uniqueIndex<T>(nodes: T[], key: (node: T) => string) {
+  const index = new Map<string, T | null>();
+  for (const node of nodes) {
+    const value = key(node);
+    if (value) index.set(value, index.has(value) ? null : node);
+  }
+  return index;
+}
+
+/** 解析可能跳过部分手动行，不能按下标或地址的第一/最后一条认领节点库记录。 */
+export function matchManualNodes(manual: ManualNode[], stored: AggregatorSourceNode[]) {
+  const byId = uniqueIndex(stored, nodeId);
+  const bySourceId = uniqueIndex(stored, (node) => node.sourceNodeId || node.id);
+  const byAddress = uniqueIndex(stored, address);
+  const byName = uniqueIndex(stored, namedAddress);
+  const manualAddresses = uniqueIndex(manual, address);
+  const manualNames = uniqueIndex(manual, namedAddress);
+  const matches = manual.map((node) => {
+    const id = nodeId(node);
+    const key = address(node);
+    const named = namedAddress(node);
+    if (id) return bySourceId.get(id);
+    if (manualNames.get(named) && byName.get(named)) return byName.get(named);
+    return manualAddresses.get(key) && byAddress.get(key);
+  });
+  const claimed = uniqueIndex(matches.filter((item): item is AggregatorSourceNode => Boolean(item)), nodeId);
+  return matches.map((match) => match && byId.get(match.id) && claimed.get(match.id) ? match : null);
+}
+
 /** 去掉空值（空串、空数组、undefined / null），保存的 JSON 只留填了的字段。 */
 export function compactNode(node: Record<string, unknown>): ManualNode {
   const entries = Object.entries(node).filter(([, value]) => value !== undefined && value !== null && value !== ''
@@ -28,16 +62,21 @@ export function compactNode(node: Record<string, unknown>): ManualNode {
 export const MANUAL_SOURCE_NAME = '手动节点';
 
 /** 手动添加的节点追加到第一个手动节点源（内容是中立 JSON 的本地源）；还没有就新建一个。 */
-export function manualNodeSaveInput(sources: Array<Pick<AggregatorSource, 'id' | 'name' | 'kind' | 'content'>>, node: ManualNode): AggregatorSourceInput {
+export function manualNodeSaveInput(sources: Array<Pick<AggregatorSource, 'id' | 'name' | 'kind' | 'content' | 'revision'>>, node: ManualNode): AggregatorSourceInput {
   const target = sources.find((source) => source.kind === 'local' && parseManualContent(source.content) !== null);
   if (!target) return { name: MANUAL_SOURCE_NAME, kind: 'local', content: serializeManualNodes([node]) };
-  return { id: target.id, name: target.name, kind: 'local', content: serializeManualNodes([...(parseManualContent(target.content) || []), node]) };
+  return { id: target.id, revision: target.revision, name: target.name, kind: 'local', content: serializeManualNodes([...(parseManualContent(target.content) || []), node]) };
 }
 
 /** 新增（index 为 -1）或替换第 index 个节点。 */
-export function upsertManualNode(nodes: ManualNode[], node: ManualNode, index = -1) {
+export function upsertManualNode(nodes: ManualNode[], node: ManualNode, index = -1, storedId?: string) {
   if (index < 0 || index >= nodes.length) return [...nodes, node];
-  return nodes.map((item, position) => (position === index ? node : item));
+  return nodes.map((item, position) => {
+    if (position !== index) return item;
+    // 旧手动行没有源 ID。显式编辑时带回本源已匹配的 ID，名称和地址一起改也不换节点。
+    const id = item.id || storedId;
+    return id ? { ...node, id } : node;
+  });
 }
 
 export function removeManualNode(nodes: ManualNode[], index: number) {

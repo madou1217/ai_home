@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Checkbox, Empty, Modal, Tag, Typography } from 'antd';
+import { Checkbox, Empty, Modal, Tag, Typography, message } from 'antd';
 import Button from '@/components/ui/AppButton';
 import BulkEgressModal from './BulkEgressModal';
 import { egressUpstreamAPI } from './egress-upstream-api';
-import { commonUpstream, describeAccountEgress, quickSelectAccounts } from './egress-upstream-presentation';
+import { commonUpstream, describeAccountEgress, describeProbeResult, quickSelectAccounts } from './egress-upstream-presentation';
 import type { EgressUpstreamView } from './types';
 
 interface AccountEgressBulkPickerProps {
@@ -35,7 +35,7 @@ export default function AccountEgressBulkPicker({ open, view, providers = [], on
     setConfiguring(false);
     // 默认勾选「当前网络被拒」的账号：它们现在用不了，最需要先设置。
     setSelected(quickSelectAccounts(upstreams, 'denied'));
-  }, [open]);  
+  }, [open]);
 
   const shared = commonUpstream(upstreams, selected);
   const targets = upstreams.flatMap((upstream) => upstream.accounts)
@@ -50,7 +50,10 @@ export default function AccountEgressBulkPicker({ open, view, providers = [], on
     if (!shared) return;
     setProbing(true);
     try {
-      await egressUpstreamAPI.probe(shared.id, nodes);
+      const result = describeProbeResult(await egressUpstreamAPI.probe(shared.id, nodes));
+      message[result.tone](result.text);
+    } catch (error) {
+      message.error((error as Error)?.message?.trim() || '节点测试失败');
     } finally {
       setProbing(false);
     }
@@ -62,8 +65,8 @@ export default function AccountEgressBulkPicker({ open, view, providers = [], on
         open={open && !configuring}
         title="批量设置出口"
         width={720}
-        okText={`下一步：为 ${selected.length} 个账号设置`}
-        okButtonProps={{ disabled: selected.length === 0 }}
+        okText={`下一步：为 ${targets.length} 个账号设置`}
+        okButtonProps={{ disabled: targets.length === 0 }}
         onOk={() => setConfiguring(true)}
         onCancel={() => onClose(false)}
         destroyOnHidden

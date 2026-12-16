@@ -147,7 +147,15 @@ Plan、Review 的线程启动与恢复均显式请求 `web_search = "disabled"`�
 
 `scripts/requirements-evidence-audit.js` 接收从现有服务导出的普通或阶段需求快照、原始事件页及阶段运行记录。工具不连接服务、不读取凭据、不修改卡片、不生成事件。只使用可信服务导出，原始文件含执行内容和账号标识，应限制文件权限，不得提交或公开。
 
-快照是 `GET /v0/webui/requirements` 的原始 JSON 响应，也可直接提供其中的 `snapshot`。按以下顺序取得同一版本的证据：
+本机管理端可用独立的只读采集命令。仅从现有进程环境读取 `AIH_SERVER_MANAGEMENT_KEY`，仅向 `127.0.0.1:9527` 发 GET，不跟随重定向。以重复的 `--id` 指定卡片，或用 `--title-prefix` 选取同批卡片。自动附带所选卡的强制直接前置与迁树基线，不递归展开间接依赖。局部导出不能证明同路径不存在更早的候选或提交；核对首个基线时须补齐该路径相关历史。如需全项目归属审计，应选择整个批次；只审选中的卡时，在离线审计命令再次指定 `--id`。
+
+~~~sh
+node scripts/requirements-evidence-export.js --title-prefix 'meadeo-mcp · M'
+~~~
+
+输出目录为 `.test-artifacts/requirements-<随机后缀>/`。仅使用存在 `complete.json` 且 `snapshot.json`、`timeline.json` 摘要与其一致的采集结果。采集最多四轮，每轮回读卡片、最新事件及阶段记录，仅对发生变化的卡片重采完整历史。`pass` 为轮数，`reads` 为完整卡片读取次数。遇到范围变化、游标异常、超限或无法稳定读取则失败，不停调度、不发写请求。回读一致不等于事务快照、验收或发布；仍需执行离线审计。每次最多 200 卡、每卡 128 页、总计 2048 个请求、120 秒，单个响应上限 16 MiB，单个导出文件上限 64 MiB。
+
+手动采集时，快照是 `GET /v0/webui/requirements` 的原始 JSON 响应，也可直接提供其中的 `snapshot`。按以下顺序取得同一版本的证据：
 
 1. 对每张卡读取 `GET /v0/webui/requirements/{id}/events?view=raw&scope=all&stage=all&limit=500`。在响应上增加 `requirementId`，每个 ID 在 `pages` 中只出现一次。
 2. `page.hasMore` 为真时保持原筛选，增加 `&before=<上一页的 page.nextCursor>`；每次把该次请求的 `before` 和完整响应放入 `older`，按请求顺序追加，直到末页。不要改写游标、拼接 `events` 或手改 `hasMore`。

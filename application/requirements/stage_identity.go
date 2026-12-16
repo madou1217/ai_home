@@ -58,10 +58,15 @@ func (g *stageIdentityGap) Unwrap() error { return g.conflict }
 // Historical contributors own their frozen dispatch. A later revision may
 // legitimately use a different account; it cannot attest to the earlier one.
 func (r *StageRun) verifyIdentity() error {
-	a, resolved, observed := r.Requested, r.Resolved, r.Observed
 	if r.ID == "" || r.Revision < 1 || strings.TrimSpace(r.SessionID) == "" || strings.TrimSpace(r.TurnID) == "" || strings.TrimSpace(r.NativeThreadID) == "" || r.Unconfirmed != nil {
 		return fmt.Errorf("%w: 修订 %d %s 缺少已确认的会话、轮次或原生线程", ErrConflict, r.Revision, r.Stage)
 	}
+	return r.verifyDispatchIdentity()
+}
+
+// Matching the frozen settings alone never establishes a successful turn.
+func (r *StageRun) verifyDispatchIdentity() error {
+	a, resolved, observed := r.Requested, r.Resolved, r.Observed
 	// Report the first field, never the account, provider or model value.
 	gap := func(field string) error {
 		return &stageIdentityGap{runID: r.ID, field: field,

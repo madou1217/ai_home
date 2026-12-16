@@ -17,6 +17,7 @@ import (
 // ClosedProjection is evidence, not a successful stage result. Only IDs,
 // counts and a digest cross the reader boundary, never stdin or command data.
 type ClosedProjection struct {
+	Plan                                *PlanClosure
 	Thread, Turn, Previous, Cwd, Digest string
 	StartedAt, CompletedAt              int64
 	Items                               map[string]string
@@ -34,45 +35,64 @@ type projectionCalls struct {
 
 // Only single-workspace, successful execs and empty polls of these exact
 // processes are understood. A returned function_call_output is NOT an exit.
-func (c projectionCalls) response(p map[string]any, cwd string) bool {
+func (c projectionCalls) response(p map[string]any, cwd string) (map[string]any, bool) {
 	id, _ := p["call_id"].(string)
 	if id == "" || strings.TrimSpace(id) != id {
-		return false
+		return nil, false
 	}
 	switch p["type"] {
 	case "function_call_output":
 		if _, ok := p["output"].(string); !ok || !c.pending[id] {
-			return false
+			return nil, false
 		}
 		c.pending[id] = false
 	case "function_call":
 		if _, seen := c.pending[id]; seen || len(c.pending) >= maxTrackedTurns {
-			return false
+			return nil, false
 		}
 		raw, _ := p["arguments"].(string)
 		args, err := jsondocument.Object([]byte(raw))
 		if err != nil {
-			return false
+			return nil, false
 		}
 		switch p["name"] {
 		case "exec_command":
 			cmd, _ := args["cmd"].(string)
 			if dir, set := args["workdir"]; cmd == "" || strings.ContainsRune(cmd, 0) || set && dir != cwd || args["tty"] != nil && args["tty"] != false {
-				return false
+				return nil, false
 			}
 			c.commands[id] = cmd
 		case "write_stdin":
 			proc, ok := args["session_id"].(json.Number)
 			if !ok || !c.processes[proc.String()] || args["chars"] != "" {
-				return false
+				return nil, false
 			}
 		default:
-			return false
+			return nil, false
 		}
 		c.pending[id] = true
+		return args, true
 	default:
+		return nil, false
+	}
+	return nil, true
+}
+
+func (c projectionCalls) accepts(p map[string]any, cwd string) bool {
+	_, ok := c.response(p, cwd)
+	return ok
+}
+
+func (p *ClosedProjection) commandExit(id string, item map[string]any) bool {
+	if p.Plan == nil {
+		return item["status"] == "completed" && item["exit_code"] == json.Number("0")
+	}
+	n, ok := item["exit_code"].(json.Number)
+	code, err := n.Int64()
+	if !ok || err != nil || code < 0 || code > 255 || code == 0 && item["status"] != "completed" || code != 0 && item["status"] != "failed" {
 		return false
 	}
+	p.Plan.Exits[id] = code
 	return true
 }
 
@@ -90,7 +110,7 @@ func (c projectionCalls) item(p map[string]any, proof *ClosedProjection) bool {
 		argv, _ := item["command"].([]any)
 		dir := (&url.URL{Scheme: "file", Path: proof.Cwd}).String()
 		if pid == "" || c.processes[pid] || item["source"] != "unified_exec_startup" || item["cwd"] != dir ||
-			item["status"] != "completed" || item["exit_code"] != json.Number("0") || c.commands[id] == "" ||
+			!proof.commandExit(id, item) || c.commands[id] == "" ||
 			len(argv) != 3 || (argv[1] != "-lc" && argv[1] != "-c") || argv[2] != c.commands[id] {
 			return false
 		}
@@ -220,7 +240,7 @@ func (t HistoricalTurn) closedProjection(ctx context.Context, scan *bufio.Scanne
 			proof.CompletedAt = previous
 		case kind == "response_item" && (p["type"] == "message" || p["type"] == "reasoning"),
 			kind == "event_msg" && p["type"] == "token_count", kind == "world_state", kind == "token_usage_record":
-		case kind == "response_item" && contexts.ready() && calls.response(p, t.Cwd):
+		case kind == "response_item" && contexts.ready() && calls.accepts(p, t.Cwd):
 		default:
 			return nil
 		}

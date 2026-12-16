@@ -60,6 +60,10 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 	evidence := &stageShellEvidence{projection: p, commands: map[string]stageToolRecord{}}
 	records := map[string]stageToolRecord{}
 	queued, started, anchored := false, false, false
+	var plan *planPrefix
+	if p.Plan != nil {
+		plan = &planPrefix{messages: map[string]string{}, settled: map[string]bool{}}
+	}
 	commands := 0
 	for seq < held.Seq {
 		page, err := r.List(ctx, s.SessionID, seq, &held.Seq, 256)
@@ -85,13 +89,19 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 			if ev.Source != sessionEventSource(s) {
 				return nil, stageControlMismatch()
 			}
+			if plan != nil && !plan.permits(ev) {
+				return nil, stageControlMismatch()
+			}
 			if ev.TurnID == "" && ev.RunID == "" {
 				switch ev.Type {
 				case "session.policy.changed":
+					if plan != nil && !plan.policy(ev, s, queued, target) {
+						return nil, stageControlMismatch()
+					}
 					continue
 				case "session.runtime.bound", "session.runtime.rebound":
 					b, _ := ev.Payload["runtimeBinding"].(map[string]any)
-					if !started || anchored || b["nativeSessionId"] != target.thread || !CanonicalJSONEquals(b["requirementStageObserved"], s.RuntimeBinding["requirementStageObserved"]) {
+					if !started || anchored || plan == nil && b["nativeSessionId"] != target.thread || plan != nil && !plan.binding(b, s, target) || !CanonicalJSONEquals(b["requirementStageObserved"], s.RuntimeBinding["requirementStageObserved"]) {
 						return nil, stageControlMismatch()
 					}
 					if b["stageCanonicalTurnId"] == "" && b["stageNativeTurnId"] == "" {
@@ -123,17 +133,17 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 					return nil, stageControlMismatch()
 				}
 			case "timeline.item.started", "timeline.item.completed":
-				if !anchored || !evidence.recordProjection(ev, records) {
+				if !anchored || plan == nil && !evidence.recordProjection(ev, records) || plan != nil && !plan.item(ev, p, records) {
 					return nil, stageControlMismatch()
 				}
-				if ev.Type == "timeline.item.completed" && records[ev.ItemID].kind == "shell" {
+				if ev.Type == "timeline.item.completed" && records[ev.ItemID].kind == "shell" && records[ev.ItemID].status == "completed" {
 					if commands >= len(p.CommandOrder) || p.CommandOrder[commands] != ev.ItemID {
 						return nil, stageControlMismatch()
 					}
 					commands++
 				}
 			case "timeline.item.delta":
-				if !anchored || p.Items[ev.ItemID] == "" || ev.Payload["itemId"] != ev.ItemID {
+				if !anchored || p.Items[ev.ItemID] == "" || ev.Payload["itemId"] != ev.ItemID || plan != nil && !plan.delta(ev, records[ev.ItemID]) {
 					return nil, stageControlMismatch()
 				}
 			case "turn.phase.changed", "turn.metrics.updated":
@@ -145,7 +155,22 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 			}
 		}
 	}
+	if plan != nil {
+		if !plan.initialPolicy || !plan.bound || plan.settling != plan.finalPolicy {
+			return nil, stageControlMismatch()
+		}
+		for _, status := range plan.messages {
+			if status != "completed" {
+				return nil, stageControlMismatch()
+			}
+		}
+	}
 	for id, rec := range records {
+		if plan != nil && rec.status == "unknown" && plan.settled[id] {
+			// A verified native command, but not a persisted exit receipt.
+			evidence.unresolved++
+			continue
+		}
 		if rec.status != "completed" {
 			return nil, stageControlMismatch()
 		}
@@ -216,20 +241,37 @@ func (e *stageShellEvidence) verifyCompletedTurn(turn map[string]any, items []an
 	}
 	seen := make(map[string]bool, len(items))
 	commands := 0
-	for _, raw := range items {
+	for i, raw := range items {
 		item, _ := raw.(map[string]any)
 		id, _ := item["id"].(string)
 		kind, _ := item["type"].(string)
 		if id == "" || seen[id] || kind == "" || !strings.EqualFold(kind, p.Items[id]) || item["status"] == "inProgress" {
 			return stageControlMismatch()
 		}
+		if p.Plan != nil && (len(p.Plan.ItemOrder) != len(items) || p.Plan.ItemOrder[i] != id || item["pluginId"] != nil || item["scriptPath"] != nil) {
+			return stageControlMismatch()
+		}
 		seen[id] = true
 		if p.Items[id] != "CommandExecution" {
+			if p.Plan != nil && !planRPCItem(p.Plan, item, p.Items[id]) {
+				return stageControlMismatch()
+			}
 			continue
 		}
 		shell := stageShellFields(item)
 		exit, valid := asSafeInt64(item["exitCode"])
-		if kind != "commandExecution" || item["status"] != "completed" || item["source"] != "unifiedExecStartup" || !valid || exit != 0 ||
+		wantExit, status := int64(0), "completed"
+		if p.Plan != nil {
+			var ok bool
+			wantExit, ok = p.Plan.Exits[id]
+			if !ok {
+				return stageControlMismatch()
+			}
+			if wantExit != 0 {
+				status = "failed"
+			}
+		}
+		if kind != "commandExecution" || item["status"] != status || item["source"] != "unifiedExecStartup" || !valid || exit != wantExit ||
 			shell.cwd != p.Cwd || !p.MatchesCommand(id, shell.process, shell.command) || commands >= len(p.CommandOrder) || p.CommandOrder[commands] != id {
 			return stageControlMismatch()
 		}

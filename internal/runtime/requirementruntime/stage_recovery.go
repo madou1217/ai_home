@@ -41,6 +41,10 @@ func (d *WorkDispatcher) SupportsProjectionRecovery() bool {
 	return err == nil
 }
 
+func (d *WorkDispatcher) SupportsPlanRecovery() bool {
+	return d != nil && d.HostHomeDir != "" && d.SupportsProjectionRecovery()
+}
+
 // This does not make an unknown turn eligible for VerifyStageStopped. Check
 // the original session, model and held terminal again before inspecting it.
 func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.Requirement, r requirements.StageRun) (string, requirements.StageRecoveryEvidence, error) {
@@ -56,7 +60,7 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 		}
 		return "", empty, err
 	}
-	if sess == nil || cmd == nil || sess.State != "idle" || sess.ActiveTurn != nil || r.Stage != "do" || r.Status != requirements.StageOutcomeUnknown || r.Unconfirmed == nil || len(r.Subagents) > 0 {
+	if sess == nil || cmd == nil || sess.State != "idle" || sess.ActiveTurn != nil || r.Stage != "do" && r.Stage != "plan" || r.Status != requirements.StageOutcomeUnknown || r.Unconfirmed == nil || len(r.Subagents) > 0 {
 		return "", empty, fmt.Errorf("%w: 无法确认原会话归属或空闲状态", requirements.ErrConflict)
 	}
 	binding := sess.RuntimeBinding
@@ -81,7 +85,11 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 	}
 	claim := chatruntime.StageHold{EventEnvelope: event.EventEnvelope}
 	failure, _ := event.Payload["error"].(map[string]any)
-	if failure["code"] == "stage_projection_timeout" || failure["code"] == "stage_projection_busy" {
+	projection := failure["code"] == "stage_projection_timeout" || failure["code"] == "stage_projection_busy"
+	if r.Stage == "plan" && (!projection || r.Attempt != 1 || r.Generation != 1 || actual.Sandbox != "readOnly" || actual.ApprovalPolicy != "never" || actual.NetworkAccess == nil || *actual.NetworkAccess) {
+		return "", empty, requirements.ErrConflict
+	}
+	if projection {
 		if r.Generation > 1 {
 			// stageRecords has checked the entire continuation chain.
 			parent := item.StageRuns[len(item.StageRuns)-2]
@@ -100,7 +108,11 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 		}
 		defer file.Close()
 		target := codexrollout.HistoricalTurn{ThreadID: r.NativeThreadID, TurnID: native, Cwd: item.WorkspacePath, Terminal: event.Type, NotBefore: r.CreatedAt, NotAfter: time.Now().UnixMilli()}
-		claim.Projection, err = target.ReadClosedProjection(ctx, file, actual.Model, actual.ReasoningEffort, actual.ServiceTier, actual.ApprovalPolicy)
+		if r.Stage == "plan" {
+			claim.Projection, err = target.ReadClosedPlan(ctx, file, actual.Model, actual.ReasoningEffort, actual.ServiceTier, d.planDenialLookup(str(obs["codexHome"])))
+		} else {
+			claim.Projection, err = target.ReadClosedProjection(ctx, file, actual.Model, actual.ReasoningEffort, actual.ServiceTier, actual.ApprovalPolicy)
+		}
 		if err != nil && !errors.Is(err, codexrollout.ErrStageContext) {
 			return "", empty, requirements.ErrStageEvidenceUnavailable
 		}
@@ -118,9 +130,19 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 		return "", empty, heldInspectionError(err)
 	}
 	if p := claim.Projection; p != nil {
-		return native, requirements.StageRecoveryEvidence{Projection: &requirements.ProjectionRecovery{
+		receipt := requirements.ProjectionRecovery{
 			NativeCommands: len(p.Commands), NativeCalls: p.Calls, MissingCommands: n, CompletedAt: p.CompletedAt, Digest: p.Digest,
-		}}, nil
+		}
+		if plan := p.Plan; plan != nil {
+			discarded := &requirements.DiscardedPlan{ProjectionRecovery: receipt, SandboxDenials: plan.Denied, WebSearches: plan.Searches, Discoveries: plan.Discoveries}
+			for _, exit := range plan.Exits {
+				if exit != 0 {
+					discarded.NonzeroExits++
+				}
+			}
+			return native, requirements.StageRecoveryEvidence{DiscardedPlan: discarded}, nil
+		}
+		return native, requirements.StageRecoveryEvidence{Projection: &receipt}, nil
 	}
 	return native, requirements.StageRecoveryEvidence{FailedCommands: n}, nil
 }

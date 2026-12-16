@@ -92,17 +92,17 @@ function main() {
         result.checkpointObject = 'unavailable_or_mismatched';
         result.issues.push({ code: 'checkpoint_object_unverified', field: 'reviewSnapshot' });
       }
-      // A failed Do handoff is a separate object. It remains verifiable
+      // A failed handoff uses a Do exit or a read-only Plan input, verifiable
       // before a later revision has a candidate, but can never replace one.
       const runs = pages.get(item.id)?.runs;
       if (Array.isArray(runs)) runs.forEach((run, i) => {
         if (!run?.recovery) return;
         let verified = false;
-        try { verified = !!git && verifyRecoveryBoundary(run, git); }
+        try { verified = !!git && verifyRecoveryBoundary(run, git, item.id, runs.slice(0, i)); }
         catch (_error) { /* Missing workspace or object. */ }
         if (!result.recoveryObjects) result.recoveryObjects = [];
         result.recoveryObjects.push({ runIndex: i, verified });
-        if (!verified) result.issues.push({ code: 'recovery_object_unverified', field: `runs[${i}].boundarySha` });
+        if (!verified) result.issues.push({ code: 'recovery_object_unverified', field: `runs[${i}].${run.stage === 'plan' ? 'inputBoundarySha' : 'boundarySha'}` });
       });
       if (result.publication === 'recorded') {
         let verified = false;

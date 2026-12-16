@@ -43,6 +43,7 @@ func (h *Handler) stageRuns(w http.ResponseWriter, r *http.Request, path string)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok": true, "runs": runs,
 			"supportsStageProjectionRecovery": h.Service.SupportsStageProjectionRecovery(),
+			"supportsPlanRecovery":            h.Service.SupportsPlanRecovery(),
 		})
 		return
 	}

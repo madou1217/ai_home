@@ -38,7 +38,12 @@ func (r *EventRepository) unresolvedShells(ctx context.Context, session *Session
 	}
 	failure, _ := last.Payload["error"].(map[string]any)
 	seq := submit.AcceptedSeq
-	if session.State != "idle" || requirementStage(session)["stage"] != "do" || target.native == "" || last.Type != "turn.failed" || last.Payload["outcomeUnknown"] != true ||
+	stage := requirementStage(session)["stage"]
+	plan := held.Projection != nil && held.Projection.Plan != nil
+	if stage != "do" && stage != "plan" || (stage == "plan") != plan || plan && (seq != 1 || held.ParentTurn != "" || requirementStage(session)["approvalMode"] != "plan") {
+		return nil, stageControlMismatch()
+	}
+	if session.State != "idle" || target.native == "" || last.Type != "turn.failed" || last.Payload["outcomeUnknown"] != true ||
 		last.EventID == "" || last.EventID != held.EventID || last.SessionID != held.SessionID || last.RunID != held.RunID || last.TurnID != held.TurnID ||
 		last.Seq != held.Seq || last.At != held.At || last.Type != held.Type || last.Seq != session.LastEventSeq || seq < 0 || last.Seq <= seq || last.Seq-seq > 32768 {
 		return nil, stageControlMismatch()
@@ -166,7 +171,7 @@ func verifyHeldShells(ctx context.Context, c CodexRPCClient, target stageControl
 		return err
 	}
 	rows, _ := page["data"].([]any)
-	if len(rows) != 1 {
+	if len(rows) != 1 || evidence.projection != nil && evidence.projection.Plan != nil && page["nextCursor"] != nil {
 		return stageControlMismatch()
 	}
 	turn, _ := rows[0].(map[string]any)

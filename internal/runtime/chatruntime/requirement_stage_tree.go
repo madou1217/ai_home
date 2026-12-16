@@ -13,6 +13,7 @@ type stageThread struct {
 	terminals         []string
 	settingsMismatch  string
 	verifiedRoot      bool
+	planCwd           string
 }
 
 func stageRPCList(ctx context.Context, client CodexRPCClient, method string, params map[string]any) ([]map[string]any, error) {
@@ -86,6 +87,9 @@ func hydrateStageThread(ctx context.Context, client CodexRPCClient, node stageTh
 	}
 	sandbox, _ := result["sandbox"].(map[string]any)
 	mode, approval := asString(sandbox["type"]), asString(result["approvalPolicy"])
+	if node.planCwd != "" && (t["cwd"] != node.planCwd || sandbox["networkAccess"] != false) {
+		return node, stageControlMismatch()
+	}
 	readOnly := mode == "readOnly" && approval == "never" && sandbox["networkAccess"] != true
 	if phase["stage"] != "do" && !readOnly {
 		return node, fmt.Errorf("重新加载的线程没有保持阶段只读权限")
@@ -138,7 +142,8 @@ func stageDescendantIDs(ctx context.Context, c CodexRPCClient, root string) (map
 
 // Every thread affected by stop must have an independently verifiable ancestry
 // chain to this stage root. This also protects older servers that ignore a filter.
-func stageThreadTree(ctx context.Context, c CodexRPCClient, root string, known []string, phase, observed map[string]any, subscriptions *[]string, projectionOnly bool) ([]stageThread, error) {
+func stageThreadTree(ctx context.Context, c CodexRPCClient, root string, known []string, phase, observed map[string]any, subscriptions *[]string, evidence *stageShellEvidence) ([]stageThread, error) {
+	projectionOnly := evidence != nil && evidence.projection != nil
 	ids, err := stageDescendantIDs(ctx, c, root)
 	if err != nil {
 		return nil, err
@@ -170,6 +175,12 @@ func stageThreadTree(ctx context.Context, c CodexRPCClient, root string, known [
 		}
 		if projectionOnly && !node.verifiedRoot {
 			return nil, stageControlMismatch()
+		}
+		if projectionOnly && evidence.projection.Plan != nil {
+			node.planCwd = evidence.projection.Cwd
+			if node.planCwd == "" || t["cwd"] != node.planCwd {
+				return nil, stageControlMismatch()
+			}
 		}
 		branches[id] = node
 	}
@@ -442,7 +453,7 @@ func (s *Service) inspectStageTree(bounded context.Context, actor *SessionActor,
 			}
 		}
 	}()
-	tree, e := stageThreadTree(bounded, driver.client, root, known, stage, obs, &subscriptions, evidence != nil && evidence.projection != nil)
+	tree, e := stageThreadTree(bounded, driver.client, root, known, stage, obs, &subscriptions, evidence)
 	if e != nil {
 		return false, e
 	}
@@ -498,7 +509,7 @@ func (s *Service) inspectStageTree(bounded context.Context, actor *SessionActor,
 		if !quiet || len(tree) != 1 || tree[0].id != root || tree[0].state != "idle" || tree[0].parent != "" || !driver.canParkStage(root) {
 			return false, stageControlMismatch()
 		}
-		if evidence.projection != nil && !tree[0].verifiedRoot {
+		if evidence.projection != nil && (!tree[0].verifiedRoot || evidence.projection.Plan != nil && (obs["sandbox"] != "readOnly" || obs["approvalPolicy"] != "never" || obs["networkAccess"] != false)) {
 			return false, stageControlMismatch()
 		}
 		if err := verifyHeldShells(bounded, client, target, evidence); err != nil {

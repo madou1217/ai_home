@@ -49,6 +49,7 @@ type ProjectionRecovery struct {
 }
 
 type StageRecoveryEvidence struct {
+	DiscardedPlan  *DiscardedPlan      `json:"discardedPlan,omitempty"`
 	FailedCommands int                 `json:"failedCommands"`
 	Projection     *ProjectionRecovery `json:"projection,omitempty"`
 }
@@ -120,10 +121,17 @@ func (s *Service) verifyRecovery(ctx context.Context, item Requirement, old Stag
 	var empty StageRecoveryEvidence
 	proof := old.Unconfirmed
 	if item.Status != StatusWaiting || item.WorkspaceKind != WorkspaceKindLocal || item.WorkspacePath == "" || item.Workflow == nil || item.ReviewSnapshot != nil || item.Publication != nil ||
-		old.Status != StageOutcomeUnknown || old.Stage != "do" || old.ControlIntent != "" || old.Recovery != nil || old.BoundarySHA != "" || old.CandidateSHA != "" || old.InputBoundarySHA == "" || old.InputBoundaryParent == "" ||
-		old.SessionID == "" || old.TurnID == "" || old.SessionID != item.SessionID || old.TurnID != item.TurnID || old.NativeThreadID == "" || len(old.Subagents) != 0 ||
+		old.Status != StageOutcomeUnknown || old.ControlIntent != "" || old.Recovery != nil || old.BoundarySHA != "" || old.CandidateSHA != "" || old.InputBoundarySHA == "" || old.InputBoundaryParent == "" ||
+		old.SessionID == "" || old.TurnID == "" || old.NativeThreadID == "" || len(old.Subagents) != 0 ||
 		proof == nil || proof.Kind != "turn.failed" || proof.EventID == "" || proof.EventID != eventID || proof.NativeThreadID != old.NativeThreadID {
 		return "", empty, fmt.Errorf("%w: 未确认结果不符合失败核对条件", ErrConflict)
+	}
+	if old.Stage == "do" {
+		if old.SessionID != item.SessionID || old.TurnID != item.TurnID {
+			return "", empty, ErrConflict
+		}
+	} else if !eligiblePlanHold(item, old) || !s.SupportsPlanRecovery() {
+		return "", empty, ErrConflict
 	}
 	verifier, ok := s.stageRuntime.(heldStageVerifier)
 	if !ok {
@@ -137,7 +145,13 @@ func (s *Service) verifyRecovery(ctx context.Context, item Requirement, old Stag
 		return "", empty, err
 	}
 	p := evidence.Projection
-	if native == "" || p == nil && evidence.FailedCommands < 1 || p != nil && (evidence.FailedCommands != 0 ||
+	if old.Stage == "plan" {
+		if native == "" || p != nil || evidence.FailedCommands != 0 || !evidence.DiscardedPlan.valid(old) || evidence.DiscardedPlan.CompletedAt > s.Now() {
+			return "", empty, ErrConflict
+		}
+		return native, evidence, nil
+	}
+	if native == "" || evidence.DiscardedPlan != nil || p == nil && evidence.FailedCommands < 1 || p != nil && (evidence.FailedCommands != 0 ||
 		p.NativeCalls < p.NativeCommands || p.NativeCommands <= p.MissingCommands || p.MissingCommands <= 0 ||
 		p.CompletedAt <= proof.At || len(p.Digest) != 64 || !recoveryTree.MatchString(p.Digest)) {
 		return "", empty, ErrConflict
@@ -179,6 +193,11 @@ func (s *Service) InspectStageFailure(ctx context.Context, id, runID string, in 
 	if !recoveryTree.MatchString(tree) || changes < 0 {
 		return result, ErrConflict
 	}
+	if r.Stage == "plan" {
+		if _, err := s.planRecoveryInput(bounded, item, *r, tree, changes); err != nil {
+			return result, err
+		}
+	}
 	return StageRecoveryPreview{EventID: r.Unconfirmed.EventID, TreeSHA: tree, StageRecoveryEvidence: evidence, ChangedFiles: changes}, nil
 }
 
@@ -191,6 +210,11 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 		strings.TrimSpace(in.RequestID) == "" || in.Workflow != nil || in.ExpectedSnapshotSHA != "" || in.autoLoopID != "" || in.TargetStepIndex == nil || *in.TargetStepIndex != 0 {
 		return item, old, fmt.Errorf("%w: 请核对外部影响、提交现场树 SHA 并从首步重新规划，不可更改配置", ErrInvalid)
 	}
+	// saveReplan persists the trimmed instruction. Do not accept a new
+	// request whose digest cannot be reconstructed from its receipt.
+	if in.Instruction != instruction {
+		return item, old, fmt.Errorf("%w: 请去除纠偏指导首尾空白", ErrInvalid)
+	}
 	native, evidence, err := s.verifyRecovery(ctx, item, old, input.ExpectedEventID)
 	if err != nil {
 		return item, old, err
@@ -198,6 +222,8 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 	digest := ""
 	if p := evidence.Projection; p != nil {
 		digest = p.Digest
+	} else if evidence.DiscardedPlan != nil {
+		digest = evidence.DiscardedPlan.Digest
 	}
 	if digest != input.ExpectedProjectionDigest {
 		return item, old, fmt.Errorf("%w: 原生回执与核对时不符，请重新核对", ErrConflict)
@@ -208,7 +234,16 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 	}
 	bounded, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	boundary, err := freezer.FreezeRecoveryBoundary(bounded, item, old.InputBoundaryParent, input.ExpectedTreeSHA)
+	var boundary ReviewSnapshot
+	if old.Stage == "plan" {
+		tree, changes, e := freezer.InspectRecoveryTree(bounded, item, old.InputBoundarySHA)
+		if e != nil {
+			return item, old, recoveryReadError(e)
+		}
+		boundary, err = s.planRecoveryInput(bounded, item, old, tree, changes)
+	} else {
+		boundary, err = freezer.FreezeRecoveryBoundary(bounded, item, old.InputBoundaryParent, input.ExpectedTreeSHA)
+	}
 	if err != nil {
 		return item, old, recoveryReadError(err)
 	}
@@ -228,6 +263,9 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 	if !sameDispatchSnapshot(item, fresh) || r == nil || !reflect.DeepEqual(old, *r) {
 		return fresh, old, fmt.Errorf("%w: 核对期间阶段已变化", ErrConflict)
 	}
+	if old.Stage == "plan" && !eligiblePlanHold(fresh, *r) {
+		return fresh, old, ErrConflict
+	}
 	if err = s.checkRecoveryWorkspace(ctx, fresh, *r); err != nil {
 		return fresh, old, err
 	}
@@ -238,7 +276,11 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 		r.CurrentAction = "管理端时间线写入失败，已核对原生完成回执和外部影响，未验收"
 	}
 	r.Recovery = &StageRecovery{NativeTurnID: native, StageRecoveryEvidence: evidence, TreeSHA: boundary.TreeSHA, EffectsReviewed: true, At: s.Now()}
-	r.BoundarySHA, r.BoundaryParent, r.BoundaryTurnID = boundary.CommitSHA, boundary.BaseSHA, r.TurnID
+	if r.Stage == "plan" {
+		r.CurrentAction = "只读规划时间线写入失败，已核对现场；未采用该计划，未验收"
+	} else {
+		r.BoundarySHA, r.BoundaryParent, r.BoundaryTurnID = boundary.CommitSHA, boundary.BaseSHA, r.TurnID
+	}
 	if err = s.saveReplan(ctx, &fresh, r, in, instruction, 0); err != nil {
 		return fresh, *r, ErrStageRecoverySave
 	}

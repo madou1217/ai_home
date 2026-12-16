@@ -25,18 +25,32 @@ function recoveryReceipt(run, change) {
     || run.controlReceipts.some((r) => r !== receipt && r?.requestId === receipt.requestId)) return false;
   return receipt.digest === controlDigest({
     recovery: { expectedEventId: run.unconfirmed.eventId, expectedTreeSha: run.recovery.treeSha,
-      expectedProjectionDigest: run.recovery.projection?.digest, effectsReviewed: true },
+      expectedProjectionDigest: run.recovery.discardedPlan?.digest ?? run.recovery.projection?.digest, effectsReviewed: true },
     targetStepIndex: 0, expectedRevision: run.revision, instruction: change.message, requestId: change.requestId,
   });
 }
 
+// Discard is not adoption. A fresh read-only Plan contributes no step,
+// candidate, or checkpoint exit. Sandbox denials are not process receipts.
+function discardedPlan(run, change) {
+  const p = run.recovery.discardedPlan;
+  const bounded = (n) => Number.isSafeInteger(n) && n >= 0 && n <= 32768;
+  return p && run.recovery.projection === undefined && run.generation === 1 && run.attempt === 1
+    && !run.outputSummary && !run.boundarySha && !run.boundaryParent && !run.boundaryTurnId
+    && objectId(run.inputBoundarySha) && run.cursor > 0 && run.controlReceipts?.length === 1
+    && Array.isArray(change?.previousSteps) && change.previousSteps.every((step) => step?.status === 'pending'
+      && !step.startedAt && !step.completedAt && !step.outputSummary)
+    && bounded(p.webSearches) && bounded(p.discoveries) && bounded(p.nonzeroExits) && p.nonzeroExits <= p.missingCommands
+    && bounded(p.sandboxDenials) && p.sandboxDenials <= 1 && p.nativeCalls >= p.nativeCommands + p.sandboxDenials;
+}
+
 // holdUnknownStage closes the projection, NOT the native work. Only
-// replanHeldStage can subsequently account for this Do as failed. The
+// replanHeldStage can subsequently account for this run as failed. The
 // service emits a replan on the old revision, not a second terminal event.
 function reconciledFailure(run, entries, hold, change) {
   const { unconfirmed: proof, recovery, cursor = 0 } = run;
   const last = entries.at(-1);
-  if (run.stage !== 'do' || run.status !== 'failed' || run.candidateSha || run.verdict || run.controlIntent
+  if (!['plan', 'do'].includes(run.stage) || run.status !== 'failed' || run.candidateSha || run.verdict || run.controlIntent
     || !present(run.observed?.serviceTier)
     || run.deferredLoopId || run.subagents?.length || !objectId(run.inputBoundaryParent)
     || hold?.kind !== 'stage.outcome_unknown' || hold !== entries.at(-2) || last?.kind !== 'stage.replan'
@@ -50,7 +64,9 @@ function reconciledFailure(run, entries, hold, change) {
     || !positive(recovery.at) || recovery.at < proof.at || recovery.at > last.at) return false;
   // A projection timeout is not a failed native command. The request digest
   // binds the native suffix to this exact old event and workspace tree.
-  const p = recovery.projection;
+  const plan = run.stage === 'plan';
+  if (plan ? !discardedPlan(run, change) : recovery.discardedPlan !== undefined) return false;
+  const p = plan ? recovery.discardedPlan : recovery.projection;
   if (p === undefined) {
     if (!positive(recovery.failedCommands) || recovery.failedCommands > proof.seq) return false;
   } else if (!p || recovery.failedCommands !== 0 || !positive(p.nativeCalls) || p.nativeCalls > 32768
@@ -63,15 +79,24 @@ function reconciledFailure(run, entries, hold, change) {
 
 // SnapshotForRecovery may reuse a previous commit from the same session.
 // Check the direct ref and its contents, not a mutable label or current HEAD.
-function verifyRecoveryBoundary(run, git) {
-  const { boundarySha: sha, boundaryParent: parent, sessionId, recovery } = run;
+function verifyRecoveryBoundary(run, git, requirementId, prior) {
+  const { sessionId, recovery } = run;
+  const plan = run.stage === 'plan';
+  if (plan ? !recovery?.discardedPlan || recovery.projection !== undefined || run.boundarySha || run.boundaryParent || run.boundaryTurnId
+    : run.stage !== 'do' || recovery?.discardedPlan !== undefined) return false;
+  const sha = plan ? run.inputBoundarySha : run.boundarySha;
+  const parent = plan ? run.inputBoundaryParent : run.boundaryParent;
   if (!objectId(sha) || !objectId(parent) || !objectId(recovery?.treeSha)
     || !present(sessionId) || !/^session-[a-f0-9]{64}$/.test(sessionId)) return false;
-  const prefix = `refs/aih/checkpoints/${sessionId}/`;
-  const rows = git(['for-each-ref', '--format=%(refname) %(objecttype) %(objectname) %(symref)', prefix]);
+  // A Plan can only inherit an existing input from this card. It does
+  // not own a Do session, so never look for a new ref in its own name.
+  const owners = plan ? [requirementId, ...prior.filter((r) => r?.stage === 'do' && r.boundarySha === sha
+    && r.boundaryParent === parent && r.turnId && r.boundaryTurnId === r.turnId).map((r) => r.sessionId)] : [sessionId];
+  const rows = git(['for-each-ref', `--points-at=${sha}`, '--format=%(refname) %(objecttype) %(objectname) %(symref)', 'refs/aih/checkpoints/']);
   const direct = rows.split('\n').some((row) => {
     const [name, type, id, target] = row.split(' ');
-    return name.startsWith(prefix) && /^\d+$/.test(name.slice(prefix.length)) && type === 'commit' && id === sha && !target;
+    const match = /^refs\/aih\/checkpoints\/([a-zA-Z0-9_-]{1,96})\/\d+$/.exec(name);
+    return match && owners.includes(match[1]) && type === 'commit' && id === sha && !target;
   });
   if (!direct) return false;
   // Like DescribeReview, do not let shallow history hide a parent (%P).

@@ -42,7 +42,11 @@ func (s *Service) startNextStage(ctx context.Context, item Requirement, schedule
 			return Requirement{}, err
 		}
 	}
-	if stage != "review" {
+	if stage == "review" {
+		if err := s.checkReviewHistory(ctx, item); err != nil {
+			return Requirement{}, err
+		}
+	} else {
 		if previous != nil && parentSHA != "" {
 			all, readErr := s.store.ListRequirements(ctx)
 			if readErr != nil {
@@ -148,6 +152,7 @@ func (s *Service) startNextStage(ctx context.Context, item Requirement, schedule
 		}
 	}
 	if stage == "review" {
+		run.ReviewHistory = true
 		run.CandidateSHA = current.ReviewSnapshot.CommitSHA
 		run.BoundarySHA = run.CandidateSHA
 		run.BoundaryParent = parentVersion

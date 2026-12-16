@@ -25,7 +25,7 @@ func (item *Requirement) StageSessionOrigin(r StageRun) (string, error) {
 	if last.ID != r.ID || last.Revision != r.Revision || last.Stage != r.Stage || last.Requested != r.Requested ||
 		last.Generation != r.Generation || last.Attempt != r.Attempt || last.ParentRunID != r.ParentRunID ||
 		last.SessionID != r.SessionID || last.TurnID != r.TurnID || last.NativeThreadID != r.NativeThreadID ||
-		last.CandidateSHA != r.CandidateSHA || last.ControlIntent != r.ControlIntent || last.Status != r.Status ||
+		last.ReviewHistory != r.ReviewHistory || last.CandidateSHA != r.CandidateSHA || last.ControlIntent != r.ControlIntent || last.Status != r.Status ||
 		last.Cursor != r.Cursor || !slices.Equal(last.Subagents, r.Subagents) {
 		return "", fmt.Errorf("%w: 阶段记录与当前执行凭证不匹配", ErrConflict)
 	}
@@ -67,7 +67,7 @@ func (item *Requirement) sessionOriginAt(i int) (string, error) {
 		resume := parent.Status == "paused" && authorized("resume")
 		loop := item.Mode == ModeLoop && last.Stage == "do" && parent.Status == "completed" &&
 			parent.BoundaryTurnID == parent.TurnID && parent.BoundarySHA != "" && parent.BoundarySHA == last.InputBoundarySHA
-		if (!resume && !loop) || parent.SessionID != last.SessionID || parent.TurnID == last.TurnID {
+		if (!resume && !loop) || parent.ReviewHistory != last.ReviewHistory || parent.SessionID != last.SessionID || parent.TurnID == last.TurnID {
 			return "", fmt.Errorf("%w: 缺少原会话续跑的授权或独立轮次", ErrConflict)
 		}
 		last = parent

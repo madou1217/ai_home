@@ -47,8 +47,11 @@ type StageControlReceipt struct {
 	ResultRunID string `json:"resultRunId"`
 }
 type StageRun struct {
-	Recovery    *StageRecovery      `json:"recovery,omitempty"`
-	Unconfirmed *UnconfirmedOutcome `json:"unconfirmed,omitempty"`
+	// Only new review sessions get a history view. Resuming a legacy session
+	// must not change its frozen checkout, even across a server upgrade.
+	ReviewHistory bool                `json:"reviewHistory,omitempty"`
+	Recovery      *StageRecovery      `json:"recovery,omitempty"`
+	Unconfirmed   *UnconfirmedOutcome `json:"unconfirmed,omitempty"`
 	// A verified, live loop.continue decision persisted before any new claim.
 	DeferredLoopID      string                `json:"deferredLoopId,omitempty"`
 	ControlReceipts     []StageControlReceipt `json:"controlReceipts,omitempty"`

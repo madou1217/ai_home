@@ -210,7 +210,7 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 				o.Reason = "当前固定候选已变化"
 				break
 			}
-			if err := verifyStageReviewDirectory(ctx, s.ProjectPath, r.CandidateSHA, item.ReviewSnapshot.BaseSHA); err != nil {
+			if err := verifyStageReviewDirectory(ctx, s.ProjectPath, item, r); err != nil {
 				o.State = "blocked"
 				o.Reason = err.Error()
 				break

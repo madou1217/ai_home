@@ -91,6 +91,9 @@ func (d *WorkDispatcher) StartStage(ctx context.Context, item requirements.Requi
 			return out, e
 		}
 		prompt += "\n当前目录是固定候选的独立检出。可以使用只读 shell/git 读取完整文件；候选与比较基线分别为 refs/aih/candidate 与 refs/aih/base（如有）。"
+		for _, old := range item.PriorReviewCandidates(r) {
+			prompt += fmt.Sprintf("\n同卡历史退回候选 R%d：%s（%s），仅用于核对修订差异，不能替代当前候选或作为验收依据。", old.Revision, old.CommitSHA, historyRef(old.Revision))
+		}
 	}
 	sid := owner.sessionID
 	if r.SessionID == "" {
@@ -113,7 +116,7 @@ func (d *WorkDispatcher) StartStage(ctx context.Context, item requirements.Requi
 		return out, fmt.Errorf("%w: 无法确认续跑会话的原生线程与父轮次", requirements.ErrConflict)
 	}
 	if r.Stage == "review" {
-		if e = verifyStageReviewDirectory(ctx, sess.ProjectPath, r.CandidateSHA, item.ReviewSnapshot.BaseSHA); e != nil {
+		if e = verifyStageReviewDirectory(ctx, sess.ProjectPath, item, r); e != nil {
 			return out, e
 		}
 	}

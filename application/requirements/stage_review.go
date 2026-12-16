@@ -17,28 +17,40 @@ type stageSnapshotReader interface {
 // Walk only the current revision's review attempts, including pauses and retries.
 // Every attempt must lead back to the exact Do turn that supplied the outputs.
 func (item *Requirement) reviewSource() (*StageRun, error) {
-	parent := item.ActiveStageRunID
-	for i := len(item.StageRuns) - 1; i >= 0; i-- {
-		run := &item.StageRuns[i]
-		if parent == "" || run.ID != parent || run.Revision != item.ExecutionRevision ||
-			run.InputBoundaryParent != run.BoundaryParent || run.BoundaryParent != item.StageRuns[len(item.StageRuns)-1].BoundaryParent {
+	var candidate string
+	if item.ReviewSnapshot != nil {
+		candidate = item.ReviewSnapshot.CommitSHA
+	}
+	do := reviewDo(item.StageRuns, item.ActiveStageRunID, item.ExecutionRevision, candidate)
+	if do == nil || do.SessionID != item.SessionID || do.TurnID != item.TurnID {
+		return nil, fmt.Errorf("%w: 当前修订缺少与执行轮次匹配的 Do 出口快照", ErrConflict)
+	}
+	return do, nil
+}
+
+// Both live and historical reviews must trace to their own completed Do.
+// The current card's SessionID/TurnID only apply to the live revision.
+func reviewDo(runs []StageRun, parent string, revision int, candidate string) *StageRun {
+	for i := len(runs) - 1; i >= 0; i-- {
+		run := &runs[i]
+		if parent == "" || run.ID != parent || run.Revision != revision ||
+			run.InputBoundaryParent != run.BoundaryParent || run.BoundaryParent != runs[len(runs)-1].BoundaryParent {
 			break
 		}
 		if run.Stage == "do" {
-			if run.Status == "completed" && run.ControlIntent == "" && run.SessionID != "" && run.SessionID == item.SessionID &&
-				run.TurnID != "" && run.TurnID == item.TurnID && run.BoundaryTurnID == run.TurnID &&
-				publicationSHA.MatchString(run.BoundarySHA) {
-				return run, nil
+			if run.Status == "completed" && run.ControlIntent == "" && run.SessionID != "" &&
+				run.TurnID != "" && run.BoundaryTurnID == run.TurnID && publicationSHA.MatchString(run.BoundarySHA) {
+				return run
 			}
 			break
 		}
-		if run.Stage != "review" || item.ReviewSnapshot == nil || run.CandidateSHA != item.ReviewSnapshot.CommitSHA ||
-			run.InputBoundarySHA != run.CandidateSHA || run.BoundarySHA != run.CandidateSHA {
+		if run.Stage != "review" || candidate == "" || run.CandidateSHA != candidate ||
+			run.InputBoundarySHA != candidate || run.BoundarySHA != candidate {
 			break
 		}
 		parent = run.ParentRunID
 	}
-	return nil, fmt.Errorf("%w: 当前修订缺少与执行轮次匹配的 Do 出口快照", ErrConflict)
+	return nil
 }
 
 func (item *Requirement) checkReviewSource() error {

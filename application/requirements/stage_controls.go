@@ -176,6 +176,9 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 				return item, old, fmt.Errorf("%w: 执行器无法核实原审核轮次", ErrConflict)
 			}
 			err = verifier.VerifyReviewRetry(ctx, item, old)
+			if err == nil {
+				err = s.checkReviewHistory(ctx, item)
+			}
 		} else {
 			err = s.stageRuntime.VerifyStageStopped(ctx, item, old)
 		}
@@ -232,6 +235,7 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 		}
 		next.InputBoundarySHA, next.InputBoundaryParent = sha, parent
 		if old.Stage == "review" {
+			next.ReviewHistory = action == "retry-review" || old.ReviewHistory
 			next.BoundarySHA, next.BoundaryParent = sha, parent
 		}
 		prompt, e := s.stagePrompt(ctx, item, next)

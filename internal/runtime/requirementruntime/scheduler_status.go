@@ -44,15 +44,17 @@ func (scheduler *Scheduler) StatusFromSnapshot(snapshot requirements.Snapshot) r
 	}
 	settings := snapshot.Settings
 	status := requirements.SchedulerStatus{
-		Enabled:         settings.Enabled,
-		ServerProfileID: settings.ServerProfileID,
-		ServerLabel:     settings.ServerLabel,
-		Provider:        settings.Provider,
-		Model:           settings.Model,
-		AccountRef:      settings.AccountRef,
-		ReasoningEffort: settings.ReasoningEffort,
-		ServiceTier:     settings.ServiceTier,
-		MaxParallel:     settings.MaxParallel,
+		Enabled:           settings.Enabled,
+		ServerProfileID:   settings.ServerProfileID,
+		ServerLabel:       settings.ServerLabel,
+		Provider:          settings.Provider,
+		Model:             settings.Model,
+		AccountRef:        settings.AccountRef,
+		ReasoningEffort:   settings.ReasoningEffort,
+		ServiceTier:       settings.ServiceTier,
+		DynamicParallel:   settings.DynamicParallel,
+		EffectiveParallel: scheduler.service.EffectiveParallel(settings),
+		MaxParallel:       settings.MaxParallel,
 	}
 	for i := range snapshot.Requirements {
 		item := &snapshot.Requirements[i]

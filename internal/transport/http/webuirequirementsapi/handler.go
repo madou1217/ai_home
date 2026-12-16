@@ -364,6 +364,7 @@ func (handler *Handler) handleScheduler(response http.ResponseWriter, request *h
 			AccountRef      *string `json:"accountRef"`
 			ReasoningEffort *string `json:"reasoningEffort"`
 			ServiceTier     string  `json:"serviceTier"`
+			DynamicParallel *bool   `json:"dynamicParallel"`
 			MaxParallel     *int    `json:"maxParallel"`
 			UpdatedAt       *int64  `json:"updatedAt"`
 		}
@@ -379,10 +380,24 @@ func (handler *Handler) handleScheduler(response http.ResponseWriter, request *h
 			writeError(response, http.StatusUnprocessableEntity, "requirements_invalid", "请提交完整调度配置，自动选号须显式传空账号")
 			return
 		}
+		// Older clients can still edit fixed settings. Never silently turn an
+		// adaptive ceiling into fixed concurrency on an old form submission.
+		if input.DynamicParallel == nil {
+			current, err := handler.Service.Settings(request.Context())
+			if err != nil {
+				writeServiceError(response, err)
+				return
+			}
+			if current.DynamicParallel {
+				writeServiceError(response, requirements.ErrSchedulerConflict)
+				return
+			}
+			input.DynamicParallel = new(bool)
+		}
 		updated, err := handler.Service.UpdateSettings(request.Context(), requirements.SchedulerSettings{
 			Enabled: *input.Enabled, ServerProfileID: *input.ServerProfileID, ServerLabel: *input.ServerLabel,
 			Provider: *input.Provider, Model: *input.Model, AccountRef: *input.AccountRef, ReasoningEffort: *input.ReasoningEffort,
-			ServiceTier: input.ServiceTier, MaxParallel: *input.MaxParallel, UpdatedAt: *input.UpdatedAt,
+			ServiceTier: input.ServiceTier, DynamicParallel: *input.DynamicParallel, MaxParallel: *input.MaxParallel, UpdatedAt: *input.UpdatedAt,
 		})
 		if err != nil {
 			writeServiceError(response, err)
@@ -501,6 +516,7 @@ func (handler *Handler) readSnapshot(ctx context.Context) (map[string]any, error
 		"supportsVersionedEdits":        true,
 		"supportsVersionedDispatch":     true,
 		"supportsVersionedScheduler":    true,
+		"supportsDynamicParallel":       true,
 		"supportsAtomicReview":          true,
 
 		"requirements": snapshot.Requirements,

@@ -49,6 +49,8 @@ func (s *Service) holdUnknownStage(ctx context.Context, item *Requirement, r *St
 	if err := s.saveStage(ctx, item, r, StageOutcomeUnknown, fmt.Sprintf("%s（%s #%d）", obs.Reason, proof.Kind, proof.Seq)); err != nil {
 		return err
 	}
+	// Lower the admission limit before another claim can see the new hold.
+	s.backoffLocked()
 	s.liveStageTurns.Delete(r.ID)
 	return nil
 }

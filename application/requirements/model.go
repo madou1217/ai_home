@@ -260,6 +260,7 @@ type SchedulerSettings struct {
 	AccountRef      string `json:"accountRef"`
 	ReasoningEffort string `json:"reasoningEffort"`
 	ServiceTier     string `json:"serviceTier,omitempty"`
+	DynamicParallel bool   `json:"dynamicParallel"`
 	MaxParallel     int    `json:"maxParallel"`
 	UpdatedAt       int64  `json:"updatedAt"`
 }
@@ -300,9 +301,10 @@ func (settings SchedulerSettings) Normalized() SchedulerSettings {
 	if settings.MaxParallel <= 0 {
 		settings.MaxParallel = 2
 	}
-	if settings.MaxParallel > 8 {
-		settings.MaxParallel = 8
+	if settings.DynamicParallel {
+		settings.MaxParallel = max(dynamicFloor, settings.MaxParallel)
 	}
+	settings.MaxParallel = min(parallelCeiling, settings.MaxParallel)
 	return settings
 }
 

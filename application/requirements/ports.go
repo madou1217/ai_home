@@ -133,20 +133,22 @@ type DispatchSummary struct {
 
 // SchedulerStatus 是调度器对外状态。
 type SchedulerStatus struct {
-	Enabled         bool   `json:"enabled"`
-	ServerProfileID string `json:"serverProfileId"`
-	ServerLabel     string `json:"serverLabel"`
-	Provider        string `json:"provider"`
-	Model           string `json:"model"`
-	AccountRef      string `json:"accountRef"`
-	ReasoningEffort string `json:"reasoningEffort"`
-	ServiceTier     string `json:"serviceTier,omitempty"`
-	MaxParallel     int    `json:"maxParallel"`
-	Running         int    `json:"running"`
-	Unconfirmed     int    `json:"unconfirmed"`
-	Unavailable     bool   `json:"unavailable,omitempty"`
-	Queued          int    `json:"queued"`
-	Ready           int    `json:"ready"`
-	LastRun         int64  `json:"lastRun"`
-	LastError       string `json:"lastError"`
+	Enabled           bool   `json:"enabled"`
+	ServerProfileID   string `json:"serverProfileId"`
+	ServerLabel       string `json:"serverLabel"`
+	Provider          string `json:"provider"`
+	Model             string `json:"model"`
+	AccountRef        string `json:"accountRef"`
+	ReasoningEffort   string `json:"reasoningEffort"`
+	ServiceTier       string `json:"serviceTier,omitempty"`
+	DynamicParallel   bool   `json:"dynamicParallel"`
+	EffectiveParallel int    `json:"effectiveParallel"`
+	MaxParallel       int    `json:"maxParallel"`
+	Running           int    `json:"running"`
+	Unconfirmed       int    `json:"unconfirmed"`
+	Unavailable       bool   `json:"unavailable,omitempty"`
+	Queued            int    `json:"queued"`
+	Ready             int    `json:"ready"`
+	LastRun           int64  `json:"lastRun"`
+	LastError         string `json:"lastError"`
 }

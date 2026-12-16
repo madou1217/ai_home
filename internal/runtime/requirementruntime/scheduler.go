@@ -35,6 +35,7 @@ type Scheduler struct {
 	Inspector       SessionInspector
 	RemoteInspector func(ctx context.Context, profileID string) (SessionInspector, error)
 	lastReconcile   int64
+	loadVersion     int64             // last observed revision, protected by runMu
 	accountWaits    map[string]string // only accessed under runMu
 
 	mu        sync.Mutex
@@ -119,8 +120,12 @@ func (scheduler *Scheduler) RunOnce(ctx context.Context) (summary requirements.D
 		return summary, nil
 	}
 	defer scheduler.runMu.Unlock()
+	started := scheduler.clock()
+	var load requirements.Snapshot
 
 	defer func() {
+		unhealthy := err != nil || summary.LastError != "" || summary.Failed > 0 || scheduler.clock().Sub(started) >= 2*scheduler.interval
+		scheduler.service.ObserveSchedulerLoad(load, unhealthy)
 		scheduler.mu.Lock()
 		scheduler.lastRun = requirements.NowMillis(scheduler.clock)
 		previous := scheduler.lastError
@@ -140,8 +145,11 @@ func (scheduler *Scheduler) RunOnce(ctx context.Context) (summary requirements.D
 
 	snapshot, err := scheduler.service.List(ctx)
 	if err != nil {
+		scheduler.service.BackoffScheduler(scheduler.loadVersion)
 		return summary, err
 	}
+	load = snapshot
+	scheduler.loadVersion = snapshot.Settings.UpdatedAt
 	// Account changes have no requirement event. Wake the board only on a
 	// transition; the scheduler must also observe recovery while paused.
 	waits := make(map[string]string)
@@ -164,6 +172,7 @@ func (scheduler *Scheduler) RunOnce(ctx context.Context) (summary requirements.D
 			observed = true
 			if e := scheduler.service.ReconcileStage(ctx, item.ID, false); e != nil {
 				summary.LastError = e.Error()
+				scheduler.service.BackoffScheduler(snapshot.Settings.UpdatedAt)
 			}
 		}
 	}
@@ -176,10 +185,15 @@ func (scheduler *Scheduler) RunOnce(ctx context.Context) (summary requirements.D
 	if !snapshot.Settings.Enabled {
 		return summary, nil
 	}
+	if scheduler.clock().Sub(started) >= 2*scheduler.interval {
+		scheduler.service.BackoffScheduler(snapshot.Settings.UpdatedAt)
+	}
 	snapshot, err = scheduler.advanceStages(ctx, snapshot, &summary)
 	if err != nil || !snapshot.Settings.Enabled {
 		return summary, err
 	}
+	load = snapshot
+	scheduler.loadVersion = snapshot.Settings.UpdatedAt
 	settings := snapshot.Settings
 	summary.Scanned = len(snapshot.Requirements)
 	byWorkspace := map[string][]requirements.Requirement{}
@@ -197,7 +211,7 @@ func (scheduler *Scheduler) RunOnce(ctx context.Context) (summary requirements.D
 		paths = append(paths, path)
 	}
 	sort.Strings(paths)
-	capacity := settings.MaxParallel
+	capacity := scheduler.service.EffectiveParallel(settings)
 	// Service.Dispatch rechecks workspace reservations and capacity under its write lock.
 	for _, path := range paths {
 		ready := byWorkspace[path]
@@ -218,6 +232,7 @@ func (scheduler *Scheduler) RunOnce(ctx context.Context) (summary requirements.D
 			if dependencyErr != nil {
 				summary.Failed++
 				summary.LastError = dependencyErr.Error()
+				scheduler.service.BackoffScheduler(settings.UpdatedAt)
 				continue
 			}
 			if len(blockers) > 0 {
@@ -232,6 +247,7 @@ func (scheduler *Scheduler) RunOnce(ctx context.Context) (summary requirements.D
 				}
 				summary.Failed++
 				summary.LastError = dispatchErr.Error()
+				scheduler.service.BackoffScheduler(settings.UpdatedAt)
 				continue
 			}
 			if dispatched.Status == requirements.StatusRunning {
@@ -261,7 +277,7 @@ func activeSlots(snapshot requirements.Snapshot) int {
 // Give existing handoffs the first opportunity in board order. Do not poll
 // native evidence for a frozen candidate on every tick while the pool is full.
 func (scheduler *Scheduler) advanceStages(ctx context.Context, snapshot requirements.Snapshot, summary *requirements.DispatchSummary) (requirements.Snapshot, error) {
-	full := activeSlots(snapshot) >= snapshot.Settings.MaxParallel
+	full := activeSlots(snapshot) >= scheduler.service.EffectiveParallel(snapshot.Settings)
 	advanced := false
 	for i := range snapshot.Requirements {
 		item := &snapshot.Requirements[i]
@@ -280,6 +296,7 @@ func (scheduler *Scheduler) advanceStages(ctx context.Context, snapshot requirem
 			summary.Skipped++
 		case err != nil:
 			summary.LastError = err.Error()
+			scheduler.service.BackoffScheduler(snapshot.Settings.UpdatedAt)
 		}
 	}
 	if advanced {

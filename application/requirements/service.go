@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -21,6 +22,7 @@ type Service struct {
 	clock          func() time.Time
 	newID          func(prefix string) string
 	submitMu       sync.Mutex
+	budget         atomic.Pointer[parallelBudget]
 	executionLocks sync.Map
 
 	subscribersMu sync.Mutex
@@ -635,11 +637,15 @@ func (service *Service) UpdateSettings(ctx context.Context, settings SchedulerSe
 	if settings.UpdatedAt < 0 || settings.UpdatedAt != current.UpdatedAt {
 		return SchedulerSettings{}, ErrSchedulerConflict
 	}
+	if settings.MaxParallel < 1 || settings.MaxParallel > parallelCeiling || settings.DynamicParallel && settings.MaxParallel < dynamicFloor {
+		return SchedulerSettings{}, fmt.Errorf("%w: 固定并行数须为 1–10，动态上限须为 4–10", ErrInvalid)
+	}
 	settings = settings.Normalized()
 	settings.UpdatedAt = max(service.Now(), current.UpdatedAt+1)
 	if err := service.store.SaveSchedulerSettings(ctx, settings, current.UpdatedAt); err != nil {
 		return SchedulerSettings{}, err
 	}
+	service.budget.Store(&parallelBudget{version: settings.UpdatedAt, limit: dynamicFloor})
 	service.Notify()
 	return settings, nil
 }

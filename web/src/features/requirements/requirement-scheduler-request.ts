@@ -14,6 +14,7 @@ export async function updateScheduler(settings: RequirementSchedulerSettings, ta
   if (!Number.isSafeInteger(saved?.updatedAt) || saved.updatedAt <= settings.updatedAt
     || saved.enabled !== settings.enabled || saved.serverProfileId !== settings.serverProfileId
     || saved.provider !== settings.provider || saved.model !== settings.model || saved.accountRef !== settings.accountRef
+    || (settings.dynamicParallel === undefined ? saved.dynamicParallel === true : saved.dynamicParallel !== settings.dynamicParallel)
     || saved.maxParallel !== settings.maxParallel) throw new Error(unconfirmed);
 }
 

@@ -29,6 +29,7 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
   const [unconfirmed, setUnconfirmed] = useState(false);
   const [accountRequired, setAccountRequired] = useState(false);
   const supported = snapshot?.supportsVersionedScheduler === true;
+  const supportsDynamic = snapshot?.supportsDynamicParallel === true;
   const stale = Boolean(draft && (draft.updatedAt !== snapshot?.settings.updatedAt || unconfirmed));
   const catalogGeneration = useRef(0);
   const [schedulerProviders, setSchedulerProviders] = useState<string[]>([]);
@@ -38,7 +39,9 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
   const [schedulerOptionsLoading, setSchedulerOptionsLoading] = useState(false);
   const [schedulerOptionsError, setSchedulerOptionsError] = useState('');
   const [serverProfiles, setServerProfiles] = useState<ServerProfileView[]>([]);
-  const [schedulerForm] = Form.useForm<{ enabled: boolean; serverProfileId?: string; serverLabel?: string; provider: string; model: string; accountRef?: string; reasoningEffort?: string; serviceTier?: string; maxParallel?: number }>();
+  const [schedulerForm] = Form.useForm<{ enabled: boolean; serverProfileId?: string; serverLabel?: string; provider: string; model: string; accountRef?: string; reasoningEffort?: string; serviceTier?: string; dynamicParallel?: boolean; maxParallel?: number }>();
+  const limits = useRef({ fixed: 2, dynamic: 10 });
+  const dynamic = Form.useWatch('dynamicParallel', schedulerForm) && supportsDynamic;
   const schedulerProvider = Form.useWatch('provider', schedulerForm);
   const schedulerModel = Form.useWatch('model', schedulerForm);
   const schedulerAccountRef = Form.useWatch('accountRef', schedulerForm);
@@ -244,6 +247,9 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
   function openSchedulerSettings() {
     if (!snapshot || !isCurrent() || writing.current) return;
     const settings = snapshot.settings;
+    limits.current = settings.dynamicParallel
+      ? { fixed: 4, dynamic: settings.maxParallel }
+      : { fixed: settings.maxParallel, dynamic: 10 };
     setUnconfirmed(false);
     setAccountRequired(false);
     setDraft(settings);
@@ -258,7 +264,8 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
       accountRef: settings?.accountRef || '',
       reasoningEffort: effectiveSchedulerEffort(provider, model, settings?.reasoningEffort || ''),
       serviceTier: settings?.serviceTier || '',
-      maxParallel: settings?.maxParallel || 2
+      dynamicParallel: settings.dynamicParallel === true,
+      maxParallel: settings.maxParallel || 2
     });
     void loadSchedulerOptions(settings.serverProfileId);
   }
@@ -280,6 +287,7 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
           updatedAt: draft.updatedAt, enabled: values.enabled, serverProfileId: profile, serverLabel: selected?.label || '',
           provider: values.provider || '', model: values.model || '', accountRef: values.accountRef,
           reasoningEffort: values.reasoningEffort || '', serviceTier: values.provider === 'codex' ? values.serviceTier || '' : '',
+          dynamicParallel: supportsDynamic ? values.dynamicParallel === true : undefined,
           maxParallel: values.maxParallel ?? draft.maxParallel
         }, device);
       } catch (error) {
@@ -295,7 +303,14 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
     <div className={styles.schedulerCard}>
       <div className={styles.schedulerHead}><span className={styles.schedulerTitle}><RobotOutlined /> 调度器</span><Switch size="small" disabled={!supported || busy} checked={Boolean(snapshot?.settings?.enabled)} onChange={(checked) => void toggleScheduler(checked)} /></div>
       <div className={styles.schedulerMeta}><Tag color="purple">{scheduler?.serverLabel || '本地'}</Tag><Tag color="geekblue">{scheduler?.provider || '未配置'} / {scheduler?.model || '未配置'} / {scheduler?.reasoningEffort || '—'}</Tag>{scheduler?.serviceTier ? <Tag color="gold">{scheduler.serviceTier}</Tag> : null}<span className={styles.liveDot} data-live={live ? 'on' : 'off'}>{live ? '实时同步' : '连接断开'}</span></div>
-      <div className={styles.schedulerStats}><span>运行 {scheduler?.running ?? 0}</span>{scheduler?.unconfirmed ? <span>保留名额 {scheduler.unconfirmed}</span> : null}<span>并行 {scheduler?.maxParallel ?? 2}</span><span>上次 {scheduler?.lastRun ? new Date(scheduler.lastRun).toLocaleTimeString('zh-CN', { hour12: false }) : '—'}</span></div>
+      <div className={styles.schedulerStats}>
+        <span>运行 {scheduler?.running ?? 0}</span>
+        {scheduler?.unconfirmed ? <span>保留名额 {scheduler.unconfirmed}</span> : null}
+        {scheduler?.dynamicParallel
+          ? <span title="当前并行额度 / 配置上限">动态并行 {scheduler.effectiveParallel ?? '—'} / {scheduler.maxParallel}</span>
+          : <span>并行 {scheduler?.maxParallel ?? 2}</span>}
+        <span>上次 {scheduler?.lastRun ? new Date(scheduler.lastRun).toLocaleTimeString('zh-CN', { hour12: false }) : '—'}</span>
+      </div>
       <Space size={4} wrap><Button size="small" icon={<ThunderboltOutlined />} disabled={busy || !snapshot} onClick={() => void runScheduler()}>运行调度</Button><Button size="small" icon={<SettingOutlined />} disabled={busy || !snapshot} onClick={openSchedulerSettings}>配置</Button></Space>
     </div>
     <Modal open={Boolean(draft)} title="调度器配置" onCancel={() => { if (!writing.current) closeSettings(); }}
@@ -356,7 +371,21 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
         <Form.Item name="serviceTier" label="服务模式" extra="Codex 执行时传入此模式；保存后用于后续新调度，不改变正在运行的会话。">
           <Select disabled={schedulerProvider !== 'codex'} options={[{ label: '标准模式', value: '' }, { label: 'fast · 快速模式', value: 'fast' }]} />
         </Form.Item>
-        <Form.Item name="maxParallel" label="全局最大并行数"><InputNumber min={1} max={8} style={{ width: '100%' }} /></Form.Item>
+        <div className={styles.formRow}>
+          {supportsDynamic ? (
+            <Form.Item name="dynamicParallel" label="动态并行" valuePropName="checked" extra="从 4 个名额起，按可执行任务逐步扩容；空闲或异常时回落，不中断已有会话。">
+              <Switch onChange={(checked) => {
+                const value = schedulerForm.getFieldValue('maxParallel');
+                if (Number.isInteger(value)) limits.current[checked ? 'fixed' : 'dynamic'] = value;
+                schedulerForm.setFieldValue('maxParallel', limits.current[checked ? 'dynamic' : 'fixed']);
+              }} />
+            </Form.Item>
+          ) : null}
+          <Form.Item name="maxParallel" label={dynamic ? '动态上限（4–10）' : '全局最大并行数'}
+            rules={[{ required: true, type: 'integer', min: dynamic ? 4 : 1, max: supportsDynamic ? 10 : 8, message: '请输入范围内的整数' }]}>
+            <InputNumber min={dynamic ? 4 : 1} max={supportsDynamic ? 10 : 8} precision={0} style={{ width: '100%' }} />
+          </Form.Item>
+        </div>
         <div className={styles.muted}>Provider / 模型 / 执行账号均来自当前服务器的可用账号与模型目录；执行账号留空即自动选号。AGY 的思考强度编码在模型变体（如 -low / -high / -xhigh）中，选中模型即选中强度。</div>
       </Form>
     </Modal>

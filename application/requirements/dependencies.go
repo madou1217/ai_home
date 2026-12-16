@@ -11,6 +11,11 @@ import (
 // stop the operation, not look like a scheduler skip or an invalid edit.
 var errDependencyRead = fmt.Errorf("%w: 无法读取前置需求，请核对本机服务", ErrUnavailable)
 
+func (item *Requirement) reviewedDependency() bool {
+	return (item.Status == StatusDone || item.Status == StatusArchived) && item.CommitSHA != "" &&
+		item.ReviewedCommitSHA == item.CommitSHA && item.ReviewedAt != 0 && item.ReviewedRevision == item.ExecutionRevision
+}
+
 // DependencyBlockers returns concrete reasons why a requirement cannot start.
 // Only reviewed/submitted dependencies satisfy the gate.
 func (service *Service) DependencyBlockers(ctx context.Context, item Requirement) ([]string, error) {
@@ -24,7 +29,7 @@ func (service *Service) DependencyBlockers(ctx context.Context, item Requirement
 		if err != nil {
 			return nil, errDependencyRead
 		}
-		if (dependency.Status != StatusDone && dependency.Status != StatusArchived) || dependency.CommitSHA == "" || dependency.ReviewedCommitSHA != dependency.CommitSHA || dependency.ReviewedAt == 0 || dependency.ReviewedRevision != dependency.ExecutionRevision {
+		if !dependency.reviewedDependency() {
 			blockers = append(blockers, dependency.Title+"（"+dependency.Status+"，尚未验收提交）")
 		} else if item.RequirePublishedDeps && !hasSourceReceipt(dependency) {
 			blockers = append(blockers, dependency.Title+"（等待当前验收版本的源码分支回执）")
@@ -147,7 +152,7 @@ func (service *Service) checkExecutionCapacity(ctx context.Context, item Require
 			return fmt.Errorf("%w: 工作区正在处理「%s」，需先验收或归档", ErrConflict, other.Title)
 		}
 	}
-	if active >= settings.Normalized().MaxParallel {
+	if active >= service.EffectiveParallel(settings) {
 		return ErrCapacityFull
 	}
 	return nil

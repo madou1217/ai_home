@@ -160,7 +160,8 @@ export interface RequirementSchedulerSettings {
 	accountRef: string;
 	reasoningEffort: string;
   serviceTier?: string;
-	maxParallel: number;
+  dynamicParallel?: boolean;
+  maxParallel: number;
 	updatedAt: number;
 }
 
@@ -173,8 +174,10 @@ export interface RequirementSchedulerStatus {
 	accountRef: string;
 	reasoningEffort: string;
   serviceTier?: string;
-	maxParallel: number;
-	running: number;
+  dynamicParallel?: boolean;
+  maxParallel: number;
+  effectiveParallel?: number;
+  running: number;
   unconfirmed?: number;
   queued: number;
   ready: number;
@@ -194,6 +197,7 @@ export interface RequirementSnapshot {
   supportsVersionedEdits?: boolean;
   supportsVersionedDispatch?: boolean;
   supportsVersionedScheduler?: boolean;
+  supportsDynamicParallel?: boolean;
   supportsAtomicReview?: boolean;
   requirements: Requirement[];
   settings: RequirementSchedulerSettings;
@@ -276,6 +280,7 @@ function snapshotFrom(payload: any): RequirementSnapshot {
     supportsVersionedEdits: data.supportsVersionedEdits === true,
     supportsVersionedDispatch: data.supportsVersionedDispatch === true,
     supportsVersionedScheduler: data.supportsVersionedScheduler === true && Number.isSafeInteger(data.settings?.updatedAt) && data.settings.updatedAt >= 0,
+    supportsDynamicParallel: data.supportsDynamicParallel === true,
     supportsAtomicReview: data.supportsAtomicReview === true,
     requirements: Array.isArray(data.requirements) ? data.requirements : [],
 		settings: data.settings || { enabled: true, serverProfileId: '', serverLabel: '', provider: '', model: '', accountRef: '', reasoningEffort: '', maxParallel: 2, updatedAt: 0 },

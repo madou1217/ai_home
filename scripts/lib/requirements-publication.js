@@ -2,6 +2,8 @@
 
 const { createHash } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
+const { checkStageOwner, executionEvent } = require('./requirements-stage-ownership');
+const { auditReview } = require('./requirements-review');
 const { readTimeline } = require('./requirements-timeline');
 
 const digest = (value) => createHash('sha256').update(value).digest('hex');
@@ -37,10 +39,60 @@ function auditPublication(item, events, submitted, required, check) {
   return valid ? 'recorded' : 'mismatch';
 }
 
+// A receipt proves a specific approved source, not the upstream card's full
+// business history. Match the final Review to that source (stageApproval).
+function approvedSource(item, runs, timeline, snapshot, approval) {
+  if (!item.workflow) return !runs?.length && !item.activeStageRunId
+    && !timeline.some((e) => e.stageRunId || e.kind.startsWith('stage.'));
+  if (!Array.isArray(runs) || !runs.length) return false;
+  const byRun = new Map();
+  for (let i = timeline.length - 1; i >= 0; i--) {
+    const e = timeline[i];
+    if (e.stageRunId) {
+      if (!byRun.has(e.stageRunId)) byRun.set(e.stageRunId, []);
+      byRun.get(e.stageRunId).push(e);
+    } else if (e.kind.startsWith('stage.') || executionEvent(e.kind)) return false;
+  }
+  // Require full run coverage, but do not recursively require exports of the
+  // source's own dependencies to authenticate a direct receipt.
+  const ids = [...byRun.keys()];
+  if (ids.length !== runs.length || runs.some((run, i) => run?.id !== ids[i] || run.parentRunId !== ids[i - 1]
+    || byRun.get(run.id).some((e) => e.stage !== run.stage || e.revision !== run.revision))) return false;
+  const current = runs.filter((run) => run.revision === item.executionRevision);
+  const plan = current.findLast((run) => run.stage === 'plan');
+  const work = current.findLast((run) => run.stage === 'do');
+  const run = runs.at(-1);
+  if (plan?.status !== 'completed' || work?.status !== 'completed' || work.boundarySha !== item.commitSha
+    || (work.boundaryParent && work.boundaryParent !== item.reviewSnapshot.baseSha)
+    || !work.turnId || work.boundaryTurnId !== work.turnId || work.sessionId !== item.sessionId
+    || work.turnId !== item.turnId || current.indexOf(plan) >= current.indexOf(work)) return false;
+  const done = byRun.get(work.id).at(-1);
+  if (done.kind !== 'stage.completed' || done.actor !== 'runtime' || done.turnId !== work.turnId
+    || done.sequence >= snapshot.sequence) return false;
+  if (run.id !== item.activeStageRunId || run.stage !== 'review' || run.revision !== item.executionRevision
+    || item.activeStage !== 'review' || item.activeStageStatus !== 'completed' || run.status !== 'completed'
+    || run.verdict !== 'approve' || (item.reviewVerdict && item.reviewVerdict !== run.verdict) || run.controlIntent
+    || run.inputBoundarySha !== item.commitSha || run.candidateSha !== item.commitSha || run.boundarySha !== item.commitSha
+    || run.inputBoundaryParent !== run.boundaryParent || run.inputBoundaryParent !== work.boundaryParent
+    || !Number.isSafeInteger(run.createdAt)) return false;
+  const entries = byRun.get(run.id);
+  const starts = entries.filter((e) => ['stage.claimed', 'stage.resume', 'stage.retry-review'].includes(e.kind));
+  const ends = entries.filter((e) => e.kind === 'stage.completed');
+  const start = starts[0];
+  const end = ends[0];
+  if (starts.length !== 1 || ends.length !== 1 || start !== entries[0] || end !== entries.at(-1)) return false;
+  let owned = true;
+  checkStageOwner(run, start, end, entries, 'review', (ok) => { if (!ok) owned = false; });
+  return owned && start.actor === 'runtime' && end.actor === 'runtime' && end.at === run.updatedAt && end.turnId === run.turnId
+    && snapshot.sequence < start.sequence && start.sequence < end.sequence && end.sequence < approval.sequence
+    && snapshot.at <= run.createdAt && run.createdAt <= start.at && start.at <= end.at && end.at <= approval.at;
+}
+
 // The whole export, not only --id, supplies source attestations. Do not
 // infer a delivery from a branch, a candidate or the current checkout.
-function publicationIndex(items, pages) {
+function publicationIndex(items, pages, collisions) {
   const published = new Map();
+  const sequences = new Map();
   const reviewed = new Map();
   for (const item of items) {
     // A reviewed sibling need not itself be published. Only a later
@@ -50,21 +102,73 @@ function publicationIndex(items, pages) {
       if (!reviewed.has(item.workspacePath)) reviewed.set(item.workspacePath, []);
       reviewed.get(item.workspacePath).push(item);
     }
-    if (!item.publication || !['done', 'archived'].includes(item.status)
-      || !Number.isSafeInteger(item.submittedAt) || item.submittedAt <= 0
-      || !Number.isSafeInteger(item.reviewedAt) || item.reviewedAt <= 0 || item.reviewedAt > item.submittedAt
-      || !item.reviewSnapshot || item.reviewedRevision !== item.executionRevision || item.reviewSnapshot.revision !== item.executionRevision
-      || item.reviewedCommitSha !== item.commitSha || item.reviewSnapshot.commitSha !== item.commitSha
-      || typeof item.reviewSnapshot.treeSha !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(item.reviewSnapshot.treeSha)) continue;
+    if (!item.publication || collisions.has(item.id)) continue;
     let valid = true;
     const check = (ok) => { if (!ok) valid = false; };
-    const events = readTimeline(item.id, pages.get(item.id), check).filter((e) => e.revision === item.executionRevision);
-    const submissions = events.filter((e) => e.kind === 'submitted');
-    if (valid && submissions.length === 1 && submissions[0].at === item.submittedAt && submissions[0].actor === 'system'
-      && submissions[0].message === '验收快照已保存：' + item.commitSha
-      && auditPublication(item, events, submissions[0], true, check) === 'recorded') published.set(item.id, item);
+    const page = pages.get(item.id);
+    const timeline = readTimeline(item.id, page, check);
+    if (!valid || timeline.some((e) => e.revision > item.executionRevision)) continue;
+    const events = timeline.filter((e) => e.revision === item.executionRevision);
+    const { snapshot, approval, submitted } = auditReview(item, events, check);
+    if (!valid || !approvedSource(item, page.runs, timeline, snapshot, approval)
+      || auditPublication(item, events, submitted, true, check) !== 'recorded') continue;
+    published.set(item.id, item);
+    sequences.set(item.id, events.find((e) => e.kind === 'source.published').sequence);
   }
-  return { published, reviewed };
+  return { published, reviewed, sequences };
+}
+
+// Dependencies cannot be edited after dispatch. The one exception is an
+// untouched Plan moved to a new checkout: saveReplan enables the gate then.
+function sourceCutoff(item, runs, events, move) {
+  if (move) {
+    const changes = events.filter((e) => e.kind === 'stage.replan' && e.revision === move.fromRevision);
+    const e = changes[0];
+    const plan = Array.isArray(runs) && runs.find((r) => r?.id === e?.stageRunId);
+    if (!item.workflow || changes.length !== 1 || e.actor !== 'runtime' || e.stage !== 'plan'
+      || plan?.stage !== 'plan' || plan.revision !== move.fromRevision || plan.updatedAt !== e.at
+      || !Number.isSafeInteger(move.createdAt) || move.createdAt > e.at) return null;
+    return { at: move.createdAt, sequence: e.sequence };
+  }
+  const claim = events.findLast((e) => e.kind === (item.workflow ? 'stage.claimed' : 'queued'));
+  if (!claim) return null;
+  if (!item.workflow) return claim.actor === 'system' && !claim.stageRunId ? claim : null;
+  const first = Array.isArray(runs) && runs[0];
+  if (claim.actor !== 'runtime' || !first?.id || claim.stageRunId !== first.id || first.stage !== 'plan'
+    || claim.stage !== first.stage || claim.revision !== first.revision || !Number.isSafeInteger(first.createdAt)
+    || first.createdAt > claim.at) return null;
+  return { at: first.createdAt, sequence: claim.sequence };
+}
+
+function auditDependencySources(item, runs, events, sources, check) {
+  const required = item.requirePublishedDependencies;
+  if (required === undefined || required === false) return;
+  const gap = 'unavailable_or_mismatched';
+  if (required !== true || !Array.isArray(item.dependsOn) || !item.dependsOn.length) {
+    check(false, 'dependency_source_unverified', required !== true ? 'requirePublishedDependencies' : 'dependsOn');
+    return gap;
+  }
+  if (item.status === 'ready' && !item.assignedAt && !item.activeStageRunId && !runs?.length
+    && !events.some((e) => e.kind === 'queued' || e.kind === 'stage.claimed')) return;
+  const move = Array.isArray(item.interventions) && item.interventions.find((change) => change?.worktree);
+  const cutoff = sourceCutoff(item, runs, events, move);
+  const prior = (id) => cutoff && id !== item.id && sources.sequences.get(id) < cutoff.sequence
+    && sources.published.get(id)?.publication.publishedAt <= cutoff.at;
+  const seen = new Set();
+  let valid = true;
+  for (const [i, id] of item.dependsOn.entries()) {
+    if (seen.has(id) || !prior(id)) {
+      check(false, 'dependency_source_unverified', `dependsOn[${i}]`);
+      valid = false;
+    }
+    seen.add(id);
+  }
+  // A worktree's published base may not itself be a direct graph edge.
+  if (move && !prior(move.worktree.baseRequirementId)) {
+    check(false, 'dependency_source_unverified', 'interventions');
+    valid = false;
+  }
+  return valid ? 'recorded' : gap;
 }
 
 function verifyPublication(item, git) {
@@ -83,4 +187,4 @@ function verifyPublication(item, git) {
     && isDeepStrictEqual(JSON.parse(data.slice(split + 2)), { workspace: item.workspacePath, requirementId: item.id, ...plan });
 }
 
-module.exports = { auditPublication, publicationIndex, verifyPublication };
+module.exports = { auditPublication, auditDependencySources, publicationIndex, verifyPublication };

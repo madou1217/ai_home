@@ -17,7 +17,7 @@ const HELP = [
   '只读核对执行、Review、提交及真实事件链；可选核对本地 Git 对象。',
   '事件输入: {"pages":[{"requirementId":"...","events":[...],"page":{...}}]}',
   '按需求保留 raw/all/all 倒序首页；续页放入 older（含请求的 before）；阶段工作流附完整 runs。',
-  '跨卡归属核对使用全部已提供的阶段记录，--id 和 --workspace-prefix 只筛选报告。',
+  '跨卡归属和强制前置源码核对需一并导出上游卡片、事件及阶段记录，--id 和 --workspace-prefix 只筛选报告。',
   '--require-publication 要求源码发布回执。--verify-checkpoints 另行核对本地候选、失败交接快照、源码分支与已记录回执。',
   '退出码: 0=所选记录核对通过；1=证据缺口；2=输入或执行错误。',
 ].join('\n');
@@ -85,9 +85,13 @@ function main() {
     const verifiedSources = new Map();
     const verifySource = (source) => {
       if (!verifiedSources.has(source.id)) {
-        const git = workspaceGit(source);
-        verifyCheckpoint(source, git);
-        verifiedSources.set(source.id, verifyPublication(source, git));
+        let verified = false;
+        try {
+          const git = workspaceGit(source);
+          verifyCheckpoint(source, git);
+          verified = verifyPublication(source, git);
+        } catch (_error) { /* Missing workspace, candidate or receipt. */ }
+        verifiedSources.set(source.id, verified);
       }
       return verifiedSources.get(source.id);
     };
@@ -106,12 +110,24 @@ function main() {
       // before a later revision has a candidate, but can never replace one.
       const runs = pages.get(item.id)?.runs;
       const move = Array.isArray(item.interventions) && item.interventions.find((c) => c?.worktree);
+      if (result.dependencySources === 'recorded') {
+        result.dependencySources = 'verified';
+        item.dependsOn.forEach((id, i) => {
+          if (!verifySource(sources.published.get(id))) {
+            result.dependencySources = 'unavailable_or_mismatched';
+            result.issues.push({ code: 'dependency_source_unverified', field: `dependsOn[${i}]` });
+          }
+        });
+      }
       if (move) {
         let verified = false;
         try { verified = !!git && verifyWorktreeInput(item, move, runs, sources, git, verifySource); }
         catch (_error) { /* Missing workspace, linked checkout or attestation. */ }
         result.worktreeInput = verified ? 'verified' : 'unavailable_or_mismatched';
-        if (!verified) result.issues.push({ code: 'worktree_input_unverified', field: 'interventions' });
+        if (!verified) {
+          if (result.dependencySources === 'verified') result.dependencySources = 'unavailable_or_mismatched';
+          result.issues.push({ code: 'worktree_input_unverified', field: 'interventions' });
+        }
       }
       if (Array.isArray(runs)) runs.forEach((run, i) => {
         if (!run?.recovery) return;
@@ -146,6 +162,7 @@ function main() {
       '阶段按各自修订的配置核对，不证明历史任务使用当前调度账号。',
       '失败交接核对导出回执，不重查原生进程或外部影响。交接快照不是验收候选。',
       '只比对导出的阶段、线程及卡片分配；未导出的会话不可见，不能证明运行时或 MCP 对话隔离。',
+      '强制前置只核对直接源码回执和迁树基线，不代替上游业务验收，也不能证明历史分支从未变动。',
       '未启用 --verify-checkpoints 时，不证明 Git 对象存在。源码回执不代表合入主线、推送或上线。',
     ],
     results,

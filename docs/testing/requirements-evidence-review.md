@@ -186,6 +186,7 @@ node scripts/requirements-evidence-audit.js \
 `--id` 可重复；`--workspace-prefix` 按路径字符串前缀筛选历史批次。按验收目的选择以下开关：
 
 - 默认核对执行身份、步骤完成与后续产出更新、保留步骤的纠偏链、Loop 完成凭证、固定候选、批准和提交事件。长产出只核事件保留的预览。阶段卡还核对 Plan → Do → Review 及其重试、交接边界与独立身份；沿用旧步骤时按当时 Do 的配置验证实际身份，不能拿当前账号补齐历史记录。
+- 开启 `requirePublishedDependencies` 的已执行卡片须一并导出**所有直接前置**（及迁树基线）的卡片、完整事件和阶段记录；`--id` 与路径筛选只限制报告，不消除前置要求。即使不带 `--require-publication`，也按固定快照、批准、提交和源码发布事件逐一核对上游。阶段卡还核对运行记录覆盖、跨卡归属冲突、最终 Do 交接、Review 的候选及领取至批准顺序。发布时刻不得晚于首次领取，且全局事件序号必须严格在前；只读 Plan 迁树时以开启门禁的迁树纠偏为界。`dependencySources: recorded` 仅指这些记录相符，`--verify-checkpoints` 另核对这些工作区的实际 Git 对象和回执，成功才为 `verified`。缺失、重复、自依赖、迟到或不匹配报 `dependency_source_unverified`；本卡 `publication` 独立报告。未领取的待执行卡不宣称已核验。直接回执核对不递归代替上游全历史审计，不证明合入、部署或业务成功。
 - `--require-publication` 要求提交后有源码交付记录。即使未启用此开关，已有发布回执也需与工作区、修订、候选、引用和真实发布事件一致。`publication: recorded` 只表示导出记录相符。
 - `--verify-checkpoints` 另核对本机 Git 根目录、提交类型、tree、父版本和完整变更清单。已有发布记录时同时核对直接源码分支、回执引用、附注标签及正文，成功才报告 `publication: verified`。路径退役、对象缺失时报告缺口，不从远端恢复。省略时 `checkpointObject` 为 `not_checked`。
 

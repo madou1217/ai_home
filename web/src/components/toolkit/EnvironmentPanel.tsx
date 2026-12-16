@@ -1,3 +1,5 @@
+import { useActiveDeviceScope } from '@/hooks/use-device-operation-scope';
+import { useLocation } from 'react-router-dom';
 import { useMemo, useState } from 'react';
 import { Segmented, Select, Space, Tag } from 'antd';
 import { BookOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -19,7 +21,7 @@ import { resolveRuntimePlugins, runtimePluginIcon, runtimePluginName } from './r
 import ToolkitEmptyState from './ToolkitEmptyState';
 import ToolkitPanelHeader from './ToolkitPanelHeader';
 import ToolkitStatusTrack from './ToolkitStatusTrack';
-import { readToolkitTarget, writeToolkitTarget } from '@/pages/toolkit-url-state';
+import { toolkitInstallGuideRoute, readToolkitTarget, writeToolkitTarget } from '@/pages/toolkit-url-state';
 import { resolveOrderedDirection, useSurfaceSwitch } from '@/hooks/use-surface-switch';
 import { useEnvironmentResources, useToolkitTargets } from './use-environment-resources';
 
@@ -40,6 +42,12 @@ function resolveEnvironmentStatusBadge(
 }
 
 export default function EnvironmentPanel() {
+  const scope = useActiveDeviceScope();
+  const location = useLocation();
+  return <TargetEnvironment key={`${scope}:${location.key}`} />;
+}
+
+function TargetEnvironment() {
   const [runtime, setRuntime] = useState('node');
   const [target, setTarget] = useState(() => readToolkitTarget());
   const { surfaceRef: gridSurfaceRef, switchSurface: switchGridSurface } = useSurfaceSwitch<HTMLDivElement>();
@@ -80,7 +88,8 @@ export default function EnvironmentPanel() {
           <>
             <Select
               aria-label="执行目标"
-              value={target}
+              value={target === 'invalid' ? undefined : target}
+              placeholder="重新选择执行目标"
               onChange={changeTarget}
               popupMatchSelectWidth={false}
               style={{ minWidth: 180 }}
@@ -90,7 +99,7 @@ export default function EnvironmentPanel() {
                 title: item.host || item.label
               }))}
             />
-            <Button icon={<BookOutlined />} href={buildAppHref('/toolkit/install-guide')}>
+            <Button icon={<BookOutlined />} href={buildAppHref(toolkitInstallGuideRoute(target))}>
               安装指南
             </Button>
             <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load({ refresh: true })}>
@@ -266,7 +275,7 @@ export default function EnvironmentPanel() {
                   title={remote ? '该远端系统暂无可管理的运行环境工具' : '当前运行时暂无可管理项'}
                   description="可前往安装指南查看手动安装命令，或切换其它运行环境分类。"
                   action={(
-                    <Button type="primary" size="small" icon={<BookOutlined />} href={buildAppHref('/toolkit/install-guide')}>
+                    <Button type="primary" size="small" icon={<BookOutlined />} href={buildAppHref(toolkitInstallGuideRoute(target))}>
                       查看安装指南
                     </Button>
                   )}

@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { message, Modal } from 'antd';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { message } from 'antd';
+import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
+import { readToolkitTarget } from '@/pages/toolkit-url-state';
 import { toolkitAPI } from '@/services/api';
 import { useWebUiTaskQueue } from '@/services/webui-task-queue';
 import type {
@@ -41,6 +43,9 @@ function actionKey(resource: EnvironmentResourceItem, action: EnvironmentLifecyc
  * 同一套目录 / 计划 / 任务队列，只是执行位置不同；切换目标即重新探测该目标。
  */
 export function useEnvironmentResources(target = 'local') {
+  const { isCurrent, confirm } = useDeviceOperationScope();
+  const current = useCallback(() => isCurrent() && readToolkitTarget() === target, [target, isCurrent]);
+  const sequence = useRef(0);
   const [data, setData] = useState<EnvironmentsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -48,24 +53,31 @@ export function useEnvironmentResources(target = 'local') {
   const { tasks, recentTasks } = useWebUiTaskQueue();
 
   const load = useCallback(async (options: { showLoading?: boolean; refresh?: boolean } = {}) => {
+    if (!current()) return;
+    const id = ++sequence.current;
     if (options.showLoading !== false) setLoading(true);
     setError('');
     try {
+      if (target === 'invalid') throw new Error('执行目标格式错误，请重新选择，未回退到本机。');
       const response = await toolkitAPI.getEnvironments(target, { refresh: options.refresh });
-      if (!response.ok) throw new Error('环境接口未返回可用结果');
+      if (sequence.current !== id || !current()) return;
+      if (!response.ok || (response.target?.id || 'local') !== target) throw new Error('未能确认执行目标，请重新选择。');
       setData(response);
     } catch (requestFailure: unknown) {
+      if (sequence.current !== id || !current()) return;
+      setData(null);
       setError(requestError(requestFailure, '读取运行环境失败'));
     } finally {
-      setLoading(false);
+      if (sequence.current === id && current()) setLoading(false);
     }
-  }, [target]);
+  }, [target, current]);
 
   useEffect(() => {
     // 切换目标：先清空旧目标的数据，避免把本机结果当成远端显示。
     setData(null);
     setPendingActions({});
     void load();
+    return () => { sequence.current++; };
   }, [load]);
 
   useEffect(() => {
@@ -126,7 +138,9 @@ export function useEnvironmentResources(target = 'local') {
     key: string
   ) => {
     try {
+      if (!current()) return;
       const response = await toolkitAPI.executeEnvironmentToolAction(resource.id, action, target);
+      if (!current()) return;
       if (!response.ok || !response.job) throw new Error(response.error || '运行环境任务未创建');
       setPendingActions((current) => ({
         ...current,
@@ -134,6 +148,7 @@ export function useEnvironmentResources(target = 'local') {
       }));
       message.info(`${resource.name}${ACTION_LABELS[action]}任务已提交`);
     } catch (requestFailure: unknown) {
+      if (!current()) return;
       setPendingActions((current) => {
         const next = { ...current };
         delete next[key];
@@ -145,12 +160,13 @@ export function useEnvironmentResources(target = 'local') {
 
   const runAction = async (resource: EnvironmentResourceItem, action: EnvironmentLifecycleAction) => {
     const key = actionKey(resource, action);
-    if (busyActionFor(resource)) return;
+    if (!current() || !data || target === 'invalid' || busyActionFor(resource)) return;
     setPendingActions((current) => ({ ...current, [key]: { phase: 'planning' } }));
     try {
       const response = await toolkitAPI.planEnvironmentToolAction(resource.id, action, target);
       if (!response.ok) throw new Error(response.error || '无法生成运行环境计划');
-      Modal.confirm({
+      if (!current()) return;
+      confirm({
         title: `${ACTION_LABELS[action]} ${resource.name}`,
         content: (
           <AppActionConfirmContent
@@ -176,6 +192,7 @@ export function useEnvironmentResources(target = 'local') {
         })
       });
     } catch (requestFailure: unknown) {
+      if (!current()) return;
       setPendingActions((current) => {
         const next = { ...current };
         delete next[key];

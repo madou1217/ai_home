@@ -1,3 +1,4 @@
+import { accountReturnRoute } from '@/services/app-navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { Grid, Segmented, Select, Space, Tooltip, Typography } from 'antd';
 import { ArrowLeftOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -327,7 +328,7 @@ export default function AccountQuota() {
       )}
       extra={isMobile ? (
         <div className="m-header-actions">
-          <MobileBackButton className="m-icon-btn" title="返回账号" onClick={() => navigate('/accounts')} />
+          <MobileBackButton className="m-icon-btn" title="返回账号" onClick={() => navigate(accountReturnRoute(provider, accountRef))} />
           <button
             className="m-icon-btn primary"
             aria-label="刷新额度统计"
@@ -341,7 +342,7 @@ export default function AccountQuota() {
         <Space size={8} wrap>
           <SettingStatusTag status={quotaState.status} label={quotaState.label} detail={quotaState.detail} compact />
           <SettingStatusTag status={refreshStatus.status} label={refreshStatus.label} detail={refreshStatus.detail} compact />
-          <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/accounts')}>
+          <Button icon={<ArrowLeftOutlined />} onClick={() => navigate(accountReturnRoute(provider, accountRef))}>
             返回账号
           </Button>
           <Button
@@ -458,7 +459,7 @@ export default function AccountQuota() {
           ) : missingRouteParams ? (
             <InlineNote
               tone="warning"
-              action={<Button size="small" type="link" onClick={() => navigate('/accounts')}>返回账号列表</Button>}
+              action={<Button size="small" type="link" onClick={() => navigate(accountReturnRoute(provider, accountRef))}>返回账号列表</Button>}
             >
               未指定账号，无法加载额度统计。
             </InlineNote>

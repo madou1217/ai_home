@@ -1,3 +1,4 @@
+import { useLocation } from 'react-router-dom';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppstoreOutlined,
@@ -199,7 +200,9 @@ function DeviceRequirementsBoard() {
   const [workspaceProfile, setWorkspaceProfile] = useState<string | null>(null);
   const [form] = Form.useForm<RequirementFormValues>();
   const [importForm] = Form.useForm<{ format: string; workspacePath?: string; content: string }>();
-  const linkedId = useRef(typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('requirement'));
+  const location = useLocation();
+  const linkedId = new URLSearchParams(location.search).get('requirement');
+  const consumedLink = useRef('');
   const detailRef = useRef<string>('');
   const editorWorkspacePath = Form.useWatch('workspacePath', form);
   const editorDependencies = Form.useWatch('dependsOn', form);
@@ -399,12 +402,18 @@ function DeviceRequirementsBoard() {
 
   function openDetail(requirement: Requirement) { detailRef.current = requirement.id; setDetail(requirement); }
   useEffect(() => {
-    if (!snapshot || !linkedId.current) return;
-    const found = snapshot.requirements.find(item => item.id === linkedId.current);
-    linkedId.current = null;
+    if (!linkedId) { consumedLink.current = ''; return; }
+    const token = `${location.key}:${linkedId}`;
+    if (!snapshot || consumedLink.current === token) return;
+    consumedLink.current = token;
+    const found = snapshot.requirements.find(item => item.id === linkedId);
     if (found) openDetail(found);
-    else message.info('当前服务中找不到这条需求');
-  }, [snapshot]);
+    else {
+      setDetail(null);
+      detailRef.current = '';
+      message.info('当前服务中找不到这条需求');
+    }
+  }, [snapshot, linkedId, location.key]);
   const todoHref = detail && taskBacklink(detail.source, detail.id);
   function closeDetail() {
     setDetail(null); detailRef.current = '';

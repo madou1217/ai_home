@@ -1,3 +1,5 @@
+import { useActiveDeviceScope } from '@/hooks/use-device-operation-scope';
+import { accountReturnRoute } from '@/services/app-navigation';
 import { writeClipboardText } from '@/utils/clipboard';
 import ModelCapsuleCard from '@/components/models/ModelCapsuleCard';
 import { EndpointCapabilityTags } from '@/components/models/EndpointCapabilityTags';
@@ -69,6 +71,19 @@ import {
 
 
 export default function Models() {
+  const { provider, accountRef } = useParams<{ provider?: string; accountRef?: string }>();
+  const scope = useActiveDeviceScope();
+  const navigate = useNavigate();
+  if ((provider !== undefined || accountRef !== undefined) && (normalizeProvider(provider || null) === 'all' || !accountRef?.trim())) {
+    return <PageScaffold ghost title="账号模型管理" code="MODELS">
+      <span role="alert">账号或供应商无效，未加载全局目录。</span>
+      <Button onClick={() => navigate(accountReturnRoute())}>返回账号</Button>
+    </PageScaffold>;
+  }
+  return <ModelCatalog key={JSON.stringify([scope, provider, accountRef])} />;
+}
+
+function ModelCatalog() {
   const screens = Grid.useBreakpoint();
   const isMobile = !screens.md;
   const [searchParams] = useSearchParams();
@@ -597,7 +612,7 @@ export default function Models() {
       extra={isMobile ? (
         <div className="m-header-actions">
           {accountScoped ? (
-            <MobileBackButton className="m-icon-btn" title="返回账号" onClick={() => navigate('/accounts')} />
+            <MobileBackButton className="m-icon-btn" title="返回账号" onClick={() => navigate(accountReturnRoute(scopedProvider, scopedAccountRef))} />
           ) : null}
           {renderManualModelButton(true)}
           <button
@@ -611,7 +626,7 @@ export default function Models() {
         </div>
       ) : [
         accountScoped && (
-          <Button key="back" icon={<ArrowLeftOutlined />} onClick={() => navigate('/accounts')}>
+          <Button key="back" icon={<ArrowLeftOutlined />} onClick={() => navigate(accountReturnRoute(scopedProvider, scopedAccountRef))}>
             返回账号
           </Button>
         ),
@@ -773,7 +788,7 @@ export default function Models() {
                 onRefresh={() => void refreshModels()}
                 onResetFilters={resetFilters}
                 onAddManualModel={openManualModal}
-                onGoAccounts={() => navigate('/accounts')}
+                onGoAccounts={() => navigate(accountReturnRoute(scopedProvider, scopedAccountRef))}
               />
             ) : accountScoped ? (
               <PaginatedList<ManagedOpenAIModelItem>

@@ -429,7 +429,7 @@ export default function Accounts() {
 
   useEffect(() => {
     if (!accountRouteTarget || loading) return;
-    const row = document.querySelector<HTMLElement>(`[data-account-ref="${accountRouteTarget.accountRef}"]`);
+    const row = document.querySelector<HTMLElement>(`[data-account-ref="${CSS.escape(accountRouteTarget.accountRef)}"]`);
     row?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }, [accountRouteTarget, filteredAccounts, loading]);
 

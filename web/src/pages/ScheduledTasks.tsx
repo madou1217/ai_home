@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Input,
   Modal,
@@ -460,7 +460,9 @@ export default function ScheduledTasks({scopePluginId,scopeEventId,autoCreate=fa
   const { surfaceRef: recordsSurfaceRef, switchSurface: switchRecordsSurface } = useSurfaceSwitch<HTMLDivElement>();
   const { surfaceRef: scheduleSurfaceRef, switchSurface: switchScheduleSurface } = useSurfaceSwitch<HTMLDivElement>();
 
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const request = ++latest.current;
     setLoading(true);
     setLoadError('');
     try {
@@ -471,6 +473,7 @@ export default function ScheduledTasks({scopePluginId,scopeEventId,autoCreate=fa
           offset: (recordPage - 1) * recordPageSize
         })
       ]);
+      if (request !== latest.current) return;
       const nextEvents=(tasksResponse.events || []).filter(event=>!scopePluginId || (event.pluginId===scopePluginId && (!scopeEventId || event.id===scopeEventId)));
       const eventIds=new Set(nextEvents.map(event=>event.id));
       const nextTasks=(tasksResponse.tasks || []).filter(task=>!scopePluginId || eventIds.has(task.eventId));
@@ -480,14 +483,16 @@ export default function ScheduledTasks({scopePluginId,scopeEventId,autoCreate=fa
       setRecords(Array.isArray(recordsResponse.records) ? recordsResponse.records : []);
       setRecordTotal(Number(recordsResponse.total || 0));
     } catch (_error) {
+      if (request !== latest.current) return;
       setLoadError('读取计划任务失败，请确认网关服务正常运行后重试。');
     } finally {
-      setLoading(false);
+      if (request === latest.current) setLoading(false);
     }
   }, [recordDays, recordPage, recordPageSize,scopePluginId,scopeEventId]);
 
   useEffect(() => {
     void load();
+    return () => { latest.current++; };
   }, [load]);
 
   useEffect(() => {
@@ -497,10 +502,6 @@ export default function ScheduledTasks({scopePluginId,scopeEventId,autoCreate=fa
     window.addEventListener('aih:webui-task-completed', handleTaskCompleted);
     return () => window.removeEventListener('aih:webui-task-completed', handleTaskCompleted);
   }, [load]);
-
-  useEffect(() => {
-    setRecordPage(1);
-  }, [recordDays]);
 
   const eventOptions = useMemo(() => (
     events.map((event) => ({
@@ -648,25 +649,30 @@ export default function ScheduledTasks({scopePluginId,scopeEventId,autoCreate=fa
   const [taskRecordsPageSize, setTaskRecordsPageSize] = useState(10);
   const [taskRecordsTotal, setTaskRecordsTotal] = useState(0);
 
+  const detailRequest = useRef(0);
   const loadTaskRecords = useCallback(async (
     task: ScheduledTask,
     page: number,
     pageSize: number
   ) => {
+    const id = ++detailRequest.current;
+    setTaskRecords([]);
     setTaskRecordsLoading(true);
     try {
       const result = await listScheduledTaskRecords(recordDays, task.id, {
         limit: pageSize,
         offset: (page - 1) * pageSize
       });
+      if (detailRequest.current !== id) return;
       setTaskRecords(Array.isArray(result.records) ? result.records : []);
       setTaskRecordsTotal(Number(result.total || 0));
     } catch (_error) {
+      if (detailRequest.current !== id) return;
       setTaskRecords([]);
       setTaskRecordsTotal(0);
       message.error('读取该任务的执行记录失败');
     } finally {
-      setTaskRecordsLoading(false);
+      if (detailRequest.current === id) setTaskRecordsLoading(false);
     }
   }, [recordDays]);
 
@@ -1030,7 +1036,10 @@ export default function ScheduledTasks({scopePluginId,scopeEventId,autoCreate=fa
               onChange={(value) => {
                 const nextDays = Number(value);
                 const dayOrder = [1, 3, 7, 14] as const;
-                switchRecordsSurface(() => setRecordDays(nextDays), {
+                switchRecordsSurface(() => {
+                  setRecordDays(nextDays);
+                  setRecordPage(1);
+                }, {
                   slot: 'recordDays',
                   current: recordDays,
                   next: nextDays,

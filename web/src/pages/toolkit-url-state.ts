@@ -71,10 +71,12 @@ export function readToolkitTarget(search?: string): string {
   if (typeof window === 'undefined') return 'local';
   const source = typeof search === 'string' ? search : window.location.search;
   try {
-    const value = new URLSearchParams(source).get(TOOLKIT_TARGET_QUERY_KEY) || '';
-    return /^ssh:conn_[a-f0-9]{16}$/.test(value) ? value : 'local';
-  } catch (_error) {
-    return 'local';
+    const targets = new URLSearchParams(source).getAll(TOOLKIT_TARGET_QUERY_KEY);
+    if (!targets.length) return 'local';
+    const [value] = targets;
+    return targets.length === 1 && /^(local|ssh:conn_[a-f0-9]{16})$/.test(value) ? value : 'invalid';
+  } catch {
+    return 'invalid';
   }
 }
 
@@ -88,6 +90,10 @@ export function writeToolkitTarget(target: string): void {
   } catch (_error) {
     // URL 不可写时保持页面状态可用。
   }
+}
+
+export function toolkitInstallGuideRoute(target: string) {
+  return `/toolkit/install-guide?${new URLSearchParams({ target })}`;
 }
 
 export function buildToolkitEnvironmentHref(target: string): string {

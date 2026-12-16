@@ -1,3 +1,6 @@
+import { scopedRoute } from '@/services/app-navigation';
+import { useActiveDeviceScope } from '@/hooks/use-device-operation-scope';
+import { useLocation } from 'react-router-dom';
 import { useMemo, useState } from 'react';
 import { history } from '@umijs/max';
 import {
@@ -9,7 +12,7 @@ import {
 import { getEnvironmentCategoryLabel } from '@/components/toolkit/environment-presentation';
 import { CLIENT_PLATFORM_LABELS } from '@/components/toolkit/lifecycle-presentation';
 import { useEnvironmentResources } from '@/components/toolkit/use-environment-resources';
-import { readToolkitTarget } from '@/pages/toolkit-url-state';
+import { toolkitInstallGuideRoute, readToolkitTarget } from '@/pages/toolkit-url-state';
 import {
   resolveRuntimePlugins,
   runtimePluginIcon,
@@ -35,6 +38,12 @@ import styles from '../MobileToolkit.module.css';
 
 /** 运行环境：Node / Python / Rust / Go（插件化）工具链探测 + 生命周期（计划确认 → 后台任务队列），并链接安装指南。 */
 export default function EnvironmentPanel() {
+  const scope = useActiveDeviceScope();
+  const location = useLocation();
+  return <TargetEnvironment key={`${scope}:${location.key}`} />;
+}
+
+function TargetEnvironment() {
   const [runtime, setRuntime] = useState('node');
   const [detailId, setDetailId] = useState('');
   const { data, loading, error, load, activeTaskFor, busyActionFor, runAction } = useEnvironmentResources(readToolkitTarget());
@@ -78,7 +87,7 @@ export default function EnvironmentPanel() {
         refreshing={loading}
         onRefresh={() => void load({ refresh: true })}
       >
-        <HudIconButton icon={<BookOutlined />} label="安装指南与命令" onClick={() => history.push('/toolkit/install-guide')} />
+        <HudIconButton icon={<BookOutlined />} label="安装指南与命令" onClick={() => history.push(scopedRoute(toolkitInstallGuideRoute(readToolkitTarget())))} />
       </PanelToolbar>
       {error ? <InlineError title="运行环境读取失败" detail={error} onRetry={() => void load()} retrying={loading} /> : null}
 

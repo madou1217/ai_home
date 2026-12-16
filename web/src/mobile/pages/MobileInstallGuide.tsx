@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { scopedRoute } from '@/services/app-navigation';
+import { buildToolkitEnvironmentHref, readToolkitTarget } from '@/pages/toolkit-url-state';
+import { useMemo, useState } from 'react';
 import { history } from '@umijs/max';
 import { ArrowLeftOutlined, ReloadOutlined } from '@ant-design/icons';
 import { getEnvironmentCategoryLabel } from '@/components/toolkit/environment-presentation';
 import type { GuidedCommandTask } from '@/components/toolkit/guided-command';
 import { resolveRuntimePlugins, runtimePluginIcon } from '@/components/toolkit/runtime-plugin-presentation';
-import { toolkitRequestError } from '@/components/toolkit/request-error';
 import MobileBoot from '@/mobile/MobileBoot';
 import {
   DetailSheet,
@@ -17,8 +18,8 @@ import {
   MonoList,
   SwipeRow
 } from '@/mobile/ui';
-import { toolkitAPI } from '@/services/api';
-import type { ClientPlatform, EnvironmentGuideResponse, EnvironmentGuideTool } from '@/types';
+import { useInstallGuide } from '@/components/toolkit/use-install-guide';
+import type { ClientPlatform, EnvironmentGuideTool } from '@/types';
 import type { MobilePageProps } from '../mobile-routes';
 import GuidedCommand from './toolkit/GuidedCommand';
 import { InlineError, StatusText } from './toolkit/toolkit-parts';
@@ -41,31 +42,9 @@ function guideTasks(tool: EnvironmentGuideTool): GuidedCommandTask[] {
  * 点按工具在底部抽屉里生成命令并复制；命令只生成和复制，不会自动执行。
  */
 export default function MobileInstallGuide(_props: MobilePageProps) {
-  const [data, setData] = useState<EnvironmentGuideResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [platform, setPlatform] = useState<ClientPlatform | ''>('');
+  const { data, platform, error, loading, load } = useInstallGuide();
   const [runtime, setRuntime] = useState('node');
   const [openToolId, setOpenToolId] = useState('');
-
-  const load = useCallback(async (requestedPlatform?: ClientPlatform) => {
-    setLoading(true);
-    setError('');
-    try {
-      const response = await toolkitAPI.getEnvironmentGuide(requestedPlatform);
-      if (!response.ok) throw new Error('安装指南接口未返回可用结果');
-      setData(response);
-      setPlatform(response.platform);
-    } catch (requestFailure: unknown) {
-      setError(toolkitRequestError(requestFailure, '读取安装指南失败'));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   const runtimeItems = useMemo(
     () => resolveRuntimePlugins(undefined, data?.tools)
@@ -83,7 +62,7 @@ export default function MobileInstallGuide(_props: MobilePageProps) {
     <MobilePage
       toolbar={(
         <MobileToolbar
-          start={<HudIconButton icon={<ArrowLeftOutlined />} label="返回开发工具" showLabel onClick={() => history.push('/toolkit')} />}
+          start={<HudIconButton icon={<ArrowLeftOutlined />} label="返回开发工具" showLabel onClick={() => history.push(scopedRoute(buildToolkitEnvironmentHref(readToolkitTarget())))} />}
         >
           <HudIconButton icon={<ReloadOutlined />} label="重新读取" loading={loading} onClick={() => void load(platform || undefined)} />
         </MobileToolbar>

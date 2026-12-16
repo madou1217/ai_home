@@ -1,3 +1,4 @@
+import { accountReturnRoute } from '@/services/app-navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { Select, Spin } from 'antd';
 import { ArrowLeftOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -178,7 +179,7 @@ export default function MobileAccountQuota({ params }: MobilePageProps) {
     return formatTokens(value);
   };
 
-  const backToAccounts = () => navigate('/accounts');
+  const backToAccounts = () => navigate(accountReturnRoute(provider, accountRef));
   const providerLabel = providerNames[provider as keyof typeof providerNames] || provider || '账号';
   const subtitle = isUsageView
     ? `按自然${periodLabel}统计 Tokens、成本与请求数`

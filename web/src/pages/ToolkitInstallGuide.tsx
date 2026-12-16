@@ -1,3 +1,4 @@
+import { buildToolkitEnvironmentHref, readToolkitTarget } from '@/pages/toolkit-url-state';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeftOutlined, CheckOutlined, ReloadOutlined } from '@ant-design/icons';
 import PageScaffold from '@/components/ui/PageScaffold';
@@ -13,21 +14,12 @@ import { getEnvironmentCategoryLabel } from '@/components/toolkit/environment-pr
 import { resolveRuntimePlugins } from '@/components/toolkit/runtime-plugin-presentation';
 import ToolkitGuideSteps from '@/features/toolkit/ToolkitGuideSteps';
 import { buildAppHref } from '@/services/app-navigation';
-import { toolkitAPI } from '@/services/api';
+import { useInstallGuide } from '@/components/toolkit/use-install-guide';
 import type {
   ClientPlatform,
-  EnvironmentGuideResponse,
   EnvironmentGuideTool
 } from '@/types';
 import './Toolkit.css';
-
-function requestError(error: unknown, fallback: string) {
-  if (typeof error === 'object' && error) {
-    const candidate = error as { response?: { data?: { message?: string; error?: string } }; message?: string };
-    return candidate.response?.data?.message || candidate.response?.data?.error || candidate.message || fallback;
-  }
-  return fallback;
-}
 
 function guideTasks(tool: EnvironmentGuideTool): GuidedCommandTask[] {
   return tool.tasks.map((task) => ({
@@ -42,33 +34,11 @@ function guideTasks(tool: EnvironmentGuideTool): GuidedCommandTask[] {
 }
 
 export default function ToolkitInstallGuide() {
-  const [data, setData] = useState<EnvironmentGuideResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [platform, setPlatform] = useState<ClientPlatform | ''>('');
+  const { data, platform, error, loading, load } = useInstallGuide();
   const [runtime, setRuntime] = useState('node');
   const [selectedToolId, setSelectedToolId] = useState('');
   const { surfaceRef: workbenchRef, switchSurface: switchWorkbench } = useSurfaceSwitch<HTMLDivElement>();
   const { surfaceRef: detailRef, switchSurface: switchDetail } = useSurfaceSwitch<HTMLDivElement>();
-
-  const load = useCallback(async (requestedPlatform?: ClientPlatform) => {
-    setLoading(true);
-    setError('');
-    try {
-      const response = await toolkitAPI.getEnvironmentGuide(requestedPlatform);
-      if (!response.ok) throw new Error('安装指南接口未返回可用结果');
-      setData(response);
-      setPlatform(response.platform);
-    } catch (requestFailure: unknown) {
-      setError(requestError(requestFailure, '读取安装指南失败'));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   const runtimePlugins = useMemo(() => resolveRuntimePlugins(undefined, data?.tools), [data]);
   const tools = useMemo(
@@ -85,7 +55,6 @@ export default function ToolkitInstallGuide() {
     if (!data) return;
     const order = data.platforms.map((item) => item.id);
     switchWorkbench(() => {
-      setPlatform(nextPlatform);
       void load(nextPlatform);
     }, {
       slot: 'platform',
@@ -121,7 +90,7 @@ export default function ToolkitInstallGuide() {
           >
             刷新
           </Button>
-          <Button icon={<ArrowLeftOutlined />} href={buildAppHref('/toolkit')}>
+          <Button icon={<ArrowLeftOutlined />} href={buildAppHref(buildToolkitEnvironmentHref(readToolkitTarget()))}>
             返回开发工具
           </Button>
         </div>

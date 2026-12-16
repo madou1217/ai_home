@@ -24,12 +24,12 @@ export interface MobileMoreItem {
 
 /** 「更多」面板：低频页面入口（与 MOBILE_ROUTES 中 nav:'more' 的页面一一对应）。 */
 export const MOBILE_MORE_ITEMS: MobileMoreItem[] = [
-  { path: '/translation', code: '05', label: 'AI 翻译', desc: 'TRANSLATE' },
+  { path: '/studio/translation', code: '05', label: 'AI 翻译', desc: 'TRANSLATE' },
   { path: '/models', code: '06', label: '模型目录', desc: 'MODELS' },
   { path: '/toolkit', code: '07', label: '开发工具', desc: 'TOOLKIT' },
   { path: '/plugins', code: '07.1', label: '插件管理', desc: 'PLUGINS' },
   { path: '/studio/image', code: '08', label: '灵感工坊', desc: 'STUDIO' },
   { path: '/servers', code: '09', label: 'Server 管理', desc: 'SERVER' },
-  { path: '/ssh-hosts', code: '09', label: 'SSH 开发机', desc: 'SSH' },
+  { path: '/ssh-hosts', code: '09.1', label: 'SSH 开发机', desc: 'SSH' },
   { path: '/settings', code: '10', label: '设置', desc: 'CONFIG' },
 ];

@@ -1,3 +1,4 @@
+import { scopedRoute } from '@/services/app-navigation';
 import { memo, useEffect, useState, useMemo, useRef } from 'react';
 import { applyThemeModeAnimated } from '@/services/theme-transition';
 import { history } from '@umijs/max';
@@ -56,35 +57,35 @@ export const GlobalCommandPalette = memo(function GlobalCommandPalette({
       title: '前往 AI 会话 (Chat)',
       category: '导航',
       icon: <MessageOutlined />,
-      action: () => { history.push('/ui/chat'); onClose(); },
+      action: () => { history.push(scopedRoute('/chat')); onClose(); },
     },
     {
       id: 'nav-accounts',
       title: '前往 账号管理 (Accounts)',
       category: '导航',
       icon: <AppstoreOutlined />,
-      action: () => { history.push('/ui/accounts'); onClose(); },
+      action: () => { history.push(scopedRoute('/accounts')); onClose(); },
     },
     {
       id: 'nav-models',
       title: '前往 模型目录 (Models)',
       category: '导航',
       icon: <ControlOutlined />,
-      action: () => { history.push('/ui/models'); onClose(); },
+      action: () => { history.push(scopedRoute('/models')); onClose(); },
     },
     {
       id: 'nav-usage',
       title: '前往 用量监控 (Usage)',
       category: '导航',
       icon: <LineChartOutlined />,
-      action: () => { history.push('/ui/usage'); onClose(); },
+      action: () => { history.push(scopedRoute('/usage')); onClose(); },
     },
     {
       id: 'nav-settings',
       title: '前往 系统设置 (Settings)',
       category: '导航',
       icon: <SettingOutlined />,
-      action: () => { history.push('/ui/settings'); onClose(); },
+      action: () => { history.push(scopedRoute('/settings')); onClose(); },
     },
     {
       id: 'act-theme',

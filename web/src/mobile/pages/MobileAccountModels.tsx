@@ -1,3 +1,4 @@
+import { accountReturnRoute } from '@/services/app-navigation';
 import { writeClipboardText } from '@/utils/clipboard';
 import { useState } from 'react';
 import type { MouseEvent, PointerEvent } from 'react';
@@ -67,7 +68,7 @@ export default function MobileAccountModels({ params }: MobilePageProps) {
   const jobActive = state.catalogJobActive;
   const providerLabel = state.scopedProvider ? (providerNames[state.scopedProvider] || state.scopedProvider) : '';
 
-  const backToAccounts = () => navigate('/accounts');
+  const backToAccounts = () => navigate(accountReturnRoute(params.provider, params.accountRef));
 
   const openManual = () => {
     if (!state.canCreateManualModel) {

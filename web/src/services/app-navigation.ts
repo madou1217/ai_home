@@ -1,6 +1,5 @@
 import {
   buildServerScopedHref,
-  buildServerScopedSearch,
   getExplicitServerProfileId
 } from './server-selection-scope';
 
@@ -16,14 +15,23 @@ export function resolveAppRoutePathname(pathname: string) {
   return normalized;
 }
 
+export function scopedRoute(route: string) {
+  const id = getExplicitServerProfileId();
+  return id ? buildServerScopedHref(route, id) : route;
+}
+
+export function accountReturnRoute(provider?: string | null, accountRef?: string) {
+  const query = provider && accountRef ? `?${new URLSearchParams({ provider, accountRef })}` : '';
+  return scopedRoute(`/accounts${query}`);
+}
+
 export function buildAppHref(pathname: string, search = '') {
-  const path = String(pathname || '').startsWith('/') ? pathname : `/${pathname}`;
-  const rawQuery = search && !String(search).startsWith('?') ? `?${search}` : search;
-  const explicitProfileId = getExplicitServerProfileId();
-  const query = explicitProfileId
-    ? buildServerScopedSearch(rawQuery, explicitProfileId)
-    : rawQuery;
-  return `${BROWSER_APP_BASE_PATH}${path}${query || ''}`;
+  const path = pathname.startsWith('/') ? pathname : `/${pathname}`;
+  const [route, ...fragment] = path.split('#');
+  const suffix = fragment.length ? `#${fragment.join('#')}` : '';
+  const extra = search.replace(/^\?/, '');
+  const query = extra ? (route.includes('?') ? '&' : '?') + extra : '';
+  return scopedRoute(`${BROWSER_APP_BASE_PATH}${route}${query}${suffix}`);
 }
 
 export function buildServerScopedAppHref(pathname: string, profileId: string, search = '') {

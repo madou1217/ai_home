@@ -30,7 +30,7 @@ func (s *Store) ReadTimeline(ctx context.Context, sessionID, before string, limi
 	err := s.readSessionView(ctx, sessionID, func(tx *sql.Tx, current *Session) error {
 		session = current
 		var err error
-		events, hasMore, err = readTimelinePageTx(ctx, tx, session.SessionID, before, limit)
+		events, hasMore, err = readTimelinePageTx(ctx, tx, session.SessionID, before, limit, projectionMode(session))
 		return err
 	})
 	if err != nil {
@@ -70,8 +70,8 @@ func readInitialTimelineTx(ctx context.Context, tx *sql.Tx, session *Session) ([
 	const pages = (InitialTimelineItemCeiling + InitialTimelineItemLimit - 1) / InitialTimelineItemLimit
 	timeline := []TimelineItem{}
 	messages := 0
-	hasMore, err := scanTimelinePagesTx(ctx, tx, session.SessionID, "", InitialTimelineItemLimit, pages, func(events []EventEnvelope) bool {
-		// All events for a given item, including late deltas, are in the same page.
+	hasMore, err := scanTimelinePagesTx(ctx, tx, session.SessionID, "", InitialTimelineItemLimit, pages, projectionMode(session), func(events []EventEnvelope) bool {
+		// All items include late updates, even those after the page cursor.
 		items := projectSessionTimeline(session, events)
 		for _, item := range items {
 			if item.Kind == "message" {

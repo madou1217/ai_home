@@ -2,23 +2,14 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/subtle"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"net"
-	"net/http"
 	"os"
-	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
+	"github.com/madou1217/ai_home/internal/runtime/appsessions"
 	"github.com/madou1217/ai_home/internal/runtime/proxycontrol"
 )
-
-const controlFileVersion = 1
 
 type proxyControlAction struct {
 	kind  string
@@ -32,7 +23,6 @@ type proxyControlResult struct {
 
 // proxyControlHub relays dashboard/WebUI commands into the serve loop.
 type proxyControlHub struct {
-	home     string
 	commands chan proxyControlAction
 	inPlace  bool
 
@@ -40,9 +30,8 @@ type proxyControlHub struct {
 	status proxycontrol.Status
 }
 
-func newProxyControlHub(home string, inPlace bool) *proxyControlHub {
+func newProxyControlHub(inPlace bool) *proxyControlHub {
 	return &proxyControlHub{
-		home:     home,
 		commands: make(chan proxyControlAction, 4),
 		inPlace:  inPlace,
 		status: proxycontrol.Status{
@@ -95,160 +84,51 @@ func (hub *proxyControlHub) request(ctx context.Context, kind string) (proxycont
 		return result.status, result.err
 	case <-ctx.Done():
 		return hub.snapshot(), ctx.Err()
-	case <-time.After(25 * time.Second):
+	case <-time.After(30 * time.Second):
 		return hub.snapshot(), errors.New("代理操作超时")
 	}
-}
-
-// serve binds a loopback control endpoint and publishes its token to a 0600
-// file. Cleanup is idempotent and only removes the file written by this PID.
-func (hub *proxyControlHub) serve(ctx context.Context) (func(), error) {
-	if hub == nil || strings.TrimSpace(hub.home) == "" {
-		return func() {}, nil
-	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return nil, err
-	}
-	token, err := randomControlToken()
-	if err != nil {
-		_ = listener.Close()
-		return nil, err
-	}
-	server := &http.Server{
-		Handler:           hub.handler(token),
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-	go func() { _ = server.Serve(listener) }()
-
-	path := proxycontrol.ControlPath(hub.home)
-	var writeErr error
-	for attempt := 0; attempt < 15; attempt++ {
-		writeErr = writeControlFile(path, controlFileVersion, os.Getpid(), "http://"+listener.Addr().String(), token)
-		if writeErr == nil {
-			break
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	if writeErr != nil {
-		_ = server.Close()
-		return nil, writeErr
-	}
-	cleanup := func() {
-		_ = server.Close()
-		removeControlFile(path, os.Getpid())
-	}
-	go func() {
-		<-ctx.Done()
-		cleanup()
-	}()
-	return cleanup, nil
-}
-
-func (hub *proxyControlHub) handler(token string) http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/status", func(writer http.ResponseWriter, request *http.Request) {
-		if !validControlToken(request, token) {
-			writeControlJSON(writer, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
-			return
-		}
-		if request.Method != http.MethodGet {
-			writeControlJSON(writer, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method_not_allowed"})
-			return
-		}
-		writeControlJSON(writer, http.StatusOK, map[string]any{"ok": true, "status": hub.snapshot()})
-	})
-	mux.HandleFunc("/renew", func(writer http.ResponseWriter, request *http.Request) {
-		if !validControlToken(request, token) {
-			writeControlJSON(writer, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
-			return
-		}
-		if request.Method != http.MethodPost {
-			writeControlJSON(writer, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method_not_allowed"})
-			return
-		}
-		status, err := hub.request(request.Context(), "renew")
-		writeControlResult(writer, status, err)
-	})
-	return mux
-}
-
-func writeControlResult(writer http.ResponseWriter, status proxycontrol.Status, err error) {
-	if err != nil {
-		writeControlJSON(writer, http.StatusConflict, map[string]any{"ok": false, "error": "proxy_control_failed", "message": err.Error(), "status": status})
-		return
-	}
-	writeControlJSON(writer, http.StatusOK, map[string]any{"ok": true, "status": status})
-}
-
-func writeControlJSON(writer http.ResponseWriter, code int, payload any) {
-	writer.Header().Set("Content-Type", "application/json; charset=utf-8")
-	writer.Header().Set("Cache-Control", "no-store")
-	writer.WriteHeader(code)
-	_ = json.NewEncoder(writer).Encode(payload)
-}
-
-func validControlToken(request *http.Request, token string) bool {
-	if request == nil || token == "" {
-		return false
-	}
-	provided := request.Header.Get("X-AIH-Control")
-	if len(provided) != len(token) {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(provided), []byte(token)) == 1
-}
-
-func randomControlToken() (string, error) {
-	buffer := make([]byte, 24)
-	if _, err := rand.Read(buffer); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(buffer), nil
-}
-
-func writeControlFile(path string, version, pid int, url, token string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	// A second serve instance (temporary CLI on another port) must not steal the
-	// resident entry's control file. Only replace a file whose publisher is gone.
-	if raw, err := os.ReadFile(path); err == nil {
-		var existing struct {
-			PID int `json:"pid"`
-		}
-		if json.Unmarshal(raw, &existing) == nil && existing.PID > 0 &&
-			existing.PID != pid && processAlive(existing.PID) {
-			return errors.New("另一个代理入口正在使用控制端点")
-		}
-	}
-	raw, err := json.Marshal(map[string]any{"version": version, "pid": pid, "url": url, "token": token})
-	if err != nil {
-		return err
-	}
-	temporary := path + ".tmp"
-	if err := os.WriteFile(temporary, raw, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(temporary, path)
-}
-
-func removeControlFile(path string, pid int) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return
-	}
-	var file struct {
-		PID int `json:"pid"`
-	}
-	if json.Unmarshal(raw, &file) != nil || file.PID != pid {
-		return
-	}
-	_ = os.Remove(path)
 }
 
 func proxyInPlaceAvailable(options proxyServeOptions) bool {
 	// Authenticated client URLs embed the lease token; swapping it would leave
 	// existing clients presenting the old one. TUN owns its own upstream.
 	return options.anonymous && !options.tun
+}
+
+// The child can outlive a CLI or a server restart. Check only registered
+// processes; never enumerate the host on a timer. Give the initial launch,
+// and a fast relaunch after window close, time to register in the ledger.
+func watchAppConsumers(ctx context.Context, home string, stop context.CancelFunc) {
+	store := appsessions.New(home)
+	ticker := time.NewTicker(4 * time.Second)
+	defer ticker.Stop()
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			rows, err := store.Snapshot(ctx)
+			if err != nil {
+				continue
+			}
+			for _, row := range rows {
+				if row.ProxyPID != os.Getpid() {
+					continue
+				}
+				if !row.ActiveNow() {
+					if until := time.UnixMilli(row.ExitedAtMs).Add(10 * time.Second); until.Before(deadline) {
+						deadline = until
+					}
+					continue
+				}
+				deadline = now.Add(10 * time.Second)
+				break
+			}
+			if now.After(deadline) {
+				stop()
+				return
+			}
+		}
+	}
 }

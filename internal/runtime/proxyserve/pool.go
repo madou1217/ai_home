@@ -3,188 +3,177 @@ package proxyserve
 import (
 	"context"
 	"fmt"
-	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 )
 
-// Pool owns one single-entry Manager per selector. It lets the app desk run
-// several temporary entries side by side (for example one app on us,jp and
-// another on a specific node) while each Manager keeps the existing lifecycle,
-// JSON handshake, and cleanup semantics.
+// A temporary listener has one owner (port) and one durable selection. An app
+// can reuse any live port for its selection, but a restart must keep its port.
+// Keep references to the same manager in both indexes, never a copy of a node.
 type Pool struct {
-	options Options
-
-	mu      sync.Mutex
-	entries map[string]*Manager
+	options    Options
+	lifetime   sync.RWMutex
+	mu         sync.Mutex
+	busy       map[string]chan struct{}
+	byPort     map[int]*Manager
+	bySelector map[string]map[int]*Manager
 }
 
-// NewPool creates a pool with the same CLI/server/key options as Manager.
 func NewPool(options Options) *Pool {
-	return &Pool{options: options, entries: make(map[string]*Manager)}
+	return &Pool{options: options, busy: make(map[string]chan struct{}), byPort: make(map[int]*Manager), bySelector: make(map[string]map[int]*Manager)}
 }
 
-// Ensure returns a running entry for selector, starting one on a random local
-// port when needed. Calls are serialized: app launches are rare and a partially
-// started pool must not hand out two entries for the same selector.
 func (pool *Pool) Ensure(ctx context.Context, selector string) (View, error) {
-	selector = strings.TrimSpace(selector)
-	if selector == "" {
+	return pool.ensure(ctx, selector, 0, false)
+}
+
+func (pool *Pool) EnsureOnPort(ctx context.Context, selector string, port int) (View, error) {
+	return pool.ensure(ctx, selector, port, false)
+}
+
+func (pool *Pool) RestartOnPort(ctx context.Context, selector string, port int) (View, error) {
+	if port <= 0 {
 		return View{}, ErrSelectorInvalid
 	}
-	pool.mu.Lock()
-	defer pool.mu.Unlock()
-	// Reuse any live entry for this selector: two apps asking for the same
-	// region can share one upstream/port.
-	for key, manager := range pool.entries {
-		if !strings.HasPrefix(key, selector+"|") {
-			continue
-		}
-		view := manager.View()
-		if view.Running && view.HTTPURL != "" {
-			return view, nil
-		}
-		delete(pool.entries, key)
-		_ = manager.Stop(context.Background())
+	return pool.ensure(ctx, selector, port, true)
+}
+
+func (pool *Pool) removeLocked(selector string, port int) {
+	delete(pool.byPort, port)
+	delete(pool.bySelector[selector], port)
+	if len(pool.bySelector[selector]) == 0 {
+		delete(pool.bySelector, selector)
 	}
-	port, portErr := freePort()
-	if portErr != nil {
-		return View{}, portErr
+}
+
+// Serialize only equal selectors. A slow region probe must not hold the
+// index lock or block unrelated nodes. Context cancellation also applies to
+// callers waiting on another launch of the same selector.
+func (pool *Pool) acquire(ctx context.Context, selector string) (func(), error) {
+	for {
+		pool.mu.Lock()
+		ch := pool.busy[selector]
+		if ch == nil {
+			ch = make(chan struct{})
+			pool.busy[selector] = ch
+			pool.mu.Unlock()
+			return func() { pool.mu.Lock(); delete(pool.busy, selector); close(ch); pool.mu.Unlock() }, nil
+		}
+		pool.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-ch:
+		}
 	}
-	manager := NewManager(pool.options)
-	view, err := manager.Start(ctx, Request{
-		Selector: selector,
-		NoSocks:  true,
-		HTTPPort: port,
-	})
+}
+
+func (pool *Pool) ensure(ctx context.Context, raw string, port int, restart bool) (View, error) {
+	selector, err := pool.StableSelector(ctx, raw)
 	if err != nil {
 		return View{}, err
 	}
-	pool.entries[fmt.Sprintf("%s|%d", selector, port)] = manager
-	return view, nil
-}
-
-// freePort reserves an OS-assigned port. Passing the concrete port to the CLI
-// (instead of 0) keeps the listener stable across self-heal rebuilds: apps were
-// launched with --proxy-server=127.0.0.1:<port> and cannot follow a new one.
-func freePort() (int, error) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return 0, err
-	}
-	address, ok := listener.Addr().(*net.TCPAddr)
-	_ = listener.Close()
-	if !ok || address.Port <= 0 {
-		return 0, fmt.Errorf("无法分配本地代理端口")
-	}
-	return address.Port, nil
-}
-
-// RestartOnPort stops the pooled entry bound to port and starts a fresh one
-// with the same selector. Manual "reconnect" must force a new lease: a
-// listening port can still serve 502/403 when its lease went stale.
-func (pool *Pool) RestartOnPort(ctx context.Context, selector string, port int) (View, error) {
-	pool.mu.Lock()
-	managers := make([]*Manager, 0, 1)
-	for key, manager := range pool.entries {
-		view := manager.View()
-		if view.Running && portOf(view.HTTPURL) == port {
-			managers = append(managers, manager)
-			delete(pool.entries, key)
-		}
-	}
-	pool.mu.Unlock()
-	for _, manager := range managers {
-		_ = manager.Stop(context.Background())
-	}
-	return pool.EnsureOnPort(ctx, selector, port)
-}
-
-// EnsureOnPort restarts (or returns) the entry for selector on an existing
-// port. Manual reconnect must keep the port: an already-running browser was
-// launched with --proxy-server=127.0.0.1:<port>, and a new random port would
-// leave it pointing at a dead endpoint.
-func (pool *Pool) EnsureOnPort(ctx context.Context, selector string, port int) (View, error) {
-	if port <= 0 {
-		return pool.Ensure(ctx, selector)
-	}
-	selector = strings.TrimSpace(selector)
-	if selector == "" {
+	if selector == "" || port < 0 || port > 65535 {
 		return View{}, ErrSelectorInvalid
 	}
-	key := fmt.Sprintf("%s|%d", selector, port)
+	pool.lifetime.RLock()
+	defer pool.lifetime.RUnlock()
+	release, err := pool.acquire(ctx, selector)
+	if err != nil {
+		return View{}, err
+	}
+	defer release()
+	if err := ctx.Err(); err != nil {
+		return View{}, err
+	}
 	pool.mu.Lock()
-	defer pool.mu.Unlock()
-	for existingKey, manager := range pool.entries {
-		view := manager.View()
-		if view.Running && portOf(view.HTTPURL) == port {
-			if existingKey == key {
+	if port == 0 {
+		for existing, manager := range pool.bySelector[selector] {
+			if view := manager.View(); view.Running && view.HTTPURL != "" {
+				pool.mu.Unlock()
 				return view, nil
 			}
-			delete(pool.entries, existingKey)
-			_ = manager.Stop(context.Background())
+			pool.removeLocked(selector, existing)
 		}
 	}
-	if manager := pool.entries[key]; manager != nil {
-		view := manager.View()
-		if view.Running && view.HTTPURL != "" {
-			return view, nil
+	previous := pool.byPort[port]
+	pool.mu.Unlock()
+	if previous != nil {
+		view := previous.View()
+		if view.Running {
+			if view.Selector != selector {
+				return View{}, fmt.Errorf("端口 %d 属于其他代理入口，未重启", port)
+			}
+			if !restart {
+				return view, nil
+			}
+			if err := previous.Stop(ctx); err != nil {
+				return View{}, err
+			}
 		}
-		delete(pool.entries, key)
-		_ = manager.Stop(context.Background())
+		pool.mu.Lock()
+		if pool.byPort[port] == previous {
+			pool.removeLocked(view.Selector, port)
+		}
+		pool.mu.Unlock()
 	}
+	// Let the kernel select and bind the port atomically. Do not free a
+	// tentative port before the slow network probe or retry on a different
+	// port when restoring an explicitly requested one.
 	manager := NewManager(pool.options)
-	view, err := manager.Start(ctx, Request{
-		Selector:  selector,
-		NoSocks:   true,
-		HTTPPort:  port,
-		SocksPort: 0,
-	})
+	view, err := manager.Start(ctx, Request{appEntry: true, Selector: selector, NoSocks: true, HTTPPort: port, ForceRandomPort: port == 0})
 	if err != nil {
 		return View{}, err
 	}
-	pool.entries[key] = manager
+	actual := 0
+	if u, err := url.Parse(view.HTTPURL); err == nil && u.Hostname() == "127.0.0.1" && u.Scheme == "http" && u.User == nil {
+		actual, _ = strconv.Atoi(u.Port())
+	}
+	if !view.Running || view.Selector != selector || actual <= 0 || (port != 0 && actual != port) {
+		_ = manager.Stop(context.Background())
+		return View{}, ErrStartFailed
+	}
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+	if old := pool.byPort[actual]; old != nil {
+		pool.removeLocked(old.View().Selector, actual)
+	}
+	if pool.bySelector[selector] == nil {
+		pool.bySelector[selector] = make(map[int]*Manager)
+	}
+	pool.byPort[actual] = manager
+	pool.bySelector[selector][actual] = manager
 	return view, nil
 }
 
-func portOf(rawURL string) int {
-	parsed, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || parsed == nil || parsed.Port() == "" {
-		return 0
-	}
-	port := 0
-	_, _ = fmt.Sscanf(parsed.Port(), "%d", &port)
-	return port
-}
-
-// Stop terminates the entry for selector. Missing entries are a no-op.
 func (pool *Pool) Stop(selector string) {
 	selector = strings.TrimSpace(selector)
+	pool.lifetime.RLock()
+	defer pool.lifetime.RUnlock()
+	release, _ := pool.acquire(context.Background(), selector)
+	defer release()
+	pool.stop(selector)
+}
+
+func (pool *Pool) stop(selector string) {
 	pool.mu.Lock()
-	managers := make([]*Manager, 0, 1)
-	for key, manager := range pool.entries {
-		if key == selector || strings.HasPrefix(key, selector+"|") {
-			managers = append(managers, manager)
-			delete(pool.entries, key)
-		}
+	list := pool.bySelector[selector]
+	delete(pool.bySelector, selector)
+	for port := range list {
+		delete(pool.byPort, port)
 	}
 	pool.mu.Unlock()
-	for _, manager := range managers {
+	for _, manager := range list {
 		_ = manager.Stop(context.Background())
 	}
 }
 
-// StopAll terminates every temporary entry owned by the pool.
 func (pool *Pool) StopAll() {
-	pool.mu.Lock()
-	managers := make([]*Manager, 0, len(pool.entries))
-	for selector, manager := range pool.entries {
-		managers = append(managers, manager)
-		delete(pool.entries, selector)
-	}
-	pool.mu.Unlock()
-	for _, manager := range managers {
-		_ = manager.Stop(context.Background())
+	pool.lifetime.Lock()
+	defer pool.lifetime.Unlock()
+	for selector := range pool.bySelector {
+		pool.stop(selector)
 	}
 }

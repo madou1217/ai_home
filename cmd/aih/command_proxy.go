@@ -139,8 +139,14 @@ func runExternalCommand(ctx context.Context, args []string, runtime commandRunti
 		ctx, cancel = context.WithCancelCause(ctx)
 		defer cancel(nil)
 		stop := func(err error) { cancel(fmt.Errorf("代理租约中断，已停止命令: %w", err)) }
-		go lease.keepAlive(ctx, time.Minute, stop)
-		go lease.watchLeaseLoss(ctx, stop)
+		go lease.keepAlive(ctx, time.Minute, func(_ string, err error) { stop(err) })
+		go func() {
+			select {
+			case <-ctx.Done():
+			case loss := <-lease.lost:
+				stop(loss.err)
+			}
+		}()
 	}
 	cmd, err := commandproxy.Prepare(ctx, argv, base, endpoint)
 	if err != nil {
@@ -181,6 +187,6 @@ func acquireCommandLease(ctx context.Context, runtime commandRuntime, selection 
 	}
 	// A random loopback port, no published service or userinfo in child argv.
 	return startServeLease(ctx, client, proxyServeOptions{
-		selector: selection.proxy, privateHTTP: !anonymous, anonymous: anonymous, noSocks: true,
+		selector: selection.proxy, command: true, privateHTTP: !anonymous, anonymous: anonymous, noSocks: true,
 	}, raw)
 }

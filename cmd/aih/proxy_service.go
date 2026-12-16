@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/madou1217/ai_home/internal/adapters/managementproxy"
 	"github.com/madou1217/ai_home/internal/runtime/autostart"
 )
 
@@ -49,6 +50,24 @@ func runProxyServiceCommand(ctx context.Context, args []string, runtime commandR
 		keyFile = filepath.Join(home, "run", "proxy", "management.key")
 	}
 	if action == "install" {
+		key := readEnv(runtime.lookupEnv, "AIH_SERVER_MANAGEMENT_KEY")
+		if _, statErr := os.Stat(keyFile); statErr == nil {
+			key, err = readManagementKeyFile(keyFile)
+			if err != nil {
+				return err
+			}
+		}
+		base := options.server
+		if base == "" {
+			base = resolveManagementBaseURL(runtime)
+		}
+		if options.ssh != "" {
+			base = ""
+		} // no local catalog fallback for remote names
+		options.selector, err = managementproxy.StableSelector(ctx, options.selector, managementproxy.Config{BaseURL: base, ManagementKey: key, HTTPClient: runtime.managementAPI})
+		if err != nil {
+			return fmt.Errorf("请使用管理端稳定节点 ID 或地区范围，未安装服务: %w", err)
+		}
 		if _, statErr := os.Stat(keyFile); statErr != nil {
 			if keyErr := writeManagementKeyFile(keyFile, readEnv(runtime.lookupEnv, "AIH_SERVER_MANAGEMENT_KEY")); keyErr != nil {
 				return fmt.Errorf("无法准备 Management Key 文件: %w", keyErr)

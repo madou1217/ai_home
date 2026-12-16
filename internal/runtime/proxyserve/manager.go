@@ -22,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/runtime/proxycontrol"
 )
 
 var (
@@ -36,6 +38,7 @@ var (
 
 // Request 是本地入口的启动参数。
 type Request struct {
+	appEntry bool
 	Selector string `json:"selector"`
 	NoSocks  bool   `json:"noSocks,omitempty"`
 	// HTTPPort / SocksPort 是入口端口；0 使用 CLI 默认（6152/6153）。
@@ -88,6 +91,8 @@ type View struct {
 }
 
 type session struct {
+	appEntry bool
+	liveName func() string
 	cmd      *exec.Cmd
 	stopFn   func()
 	view     View
@@ -169,7 +174,11 @@ func (manager *Manager) View() View {
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
 	if manager.current != nil {
-		return manager.current.view
+		view := manager.current.view
+		if manager.current.liveName != nil {
+			view.Name = manager.current.liveName()
+		}
+		return view
 	}
 	return manager.last
 }
@@ -179,7 +188,7 @@ func LocateCLI() (string, error) {
 	executable, err := os.Executable()
 	if err == nil {
 		dir := filepath.Dir(executable)
-		for _, name := range []string{"aih-go", "aih-go.exe", "aih"} {
+		for _, name := range []string{"aih-go", "aih-go.exe", "aih", "aih.exe"} {
 			candidate := filepath.Join(dir, name)
 			if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() {
 				return candidate, nil
@@ -196,6 +205,9 @@ func LocateCLI() (string, error) {
 
 // Start 启动 `aih-go proxy serve --json` 并等待入口信息。
 func (manager *Manager) Start(ctx context.Context, request Request) (View, error) {
+	if request.HTTPPort < 0 || request.HTTPPort > 65535 || request.SocksPort < 0 || request.SocksPort > 65535 || (!request.NoSocks && request.HTTPPort > 0 && request.HTTPPort == request.SocksPort) {
+		return View{}, fmt.Errorf("%w: 端口无效或冲突", ErrStartFailed)
+	}
 	manager.mu.Lock()
 	if manager.current != nil || manager.starting {
 		manager.mu.Unlock()
@@ -234,7 +246,7 @@ func (manager *Manager) Start(ctx context.Context, request Request) (View, error
 	}
 	manager.starting = true
 	cliPath := manager.cliPath
-	useInProcess := manager.inProcess && peer == "" && fabric == ""
+	useInProcess := manager.inProcess && !request.appEntry && peer == "" && fabric == ""
 	manager.mu.Unlock()
 
 	if useInProcess {
@@ -255,6 +267,9 @@ func (manager *Manager) Start(ctx context.Context, request Request) (View, error
 		cliPath = resolved
 	}
 	args := []string{"proxy", "serve", "--json", "--selector", selector}
+	if request.appEntry {
+		args = append(args, "--app-entry")
+	}
 	transport := "server"
 	if fabric != "" {
 		transport = "fabric"
@@ -327,6 +342,9 @@ func (manager *Manager) Start(ctx context.Context, request Request) (View, error
 	}
 	command.Stderr = stderr
 	if err := command.Start(); err != nil {
+		if logFile != nil {
+			_ = logFile.Close()
+		}
 		finishStart()
 		return View{}, fmt.Errorf("%w: %v", ErrStartFailed, err)
 	}
@@ -334,7 +352,7 @@ func (manager *Manager) Start(ctx context.Context, request Request) (View, error
 	go readReady(stdout, ready)
 	manager.mu.Lock()
 	current := &session{
-		cmd: command,
+		cmd: command, appEntry: request.appEntry,
 		view: View{
 			Running:   true,
 			PID:       command.Process.Pid,
@@ -355,7 +373,7 @@ func (manager *Manager) Start(ctx context.Context, request Request) (View, error
 		if logFile != nil {
 			_ = logFile.Close()
 		}
-		close(current.exited)
+		defer close(current.exited)
 		manager.mu.Lock()
 		if manager.current == current {
 			manager.current = nil
@@ -378,6 +396,13 @@ func (manager *Manager) Start(ctx context.Context, request Request) (View, error
 			return View{}, startFailure(result.err, diagnostics.String(), managementKey)
 		}
 		manager.mu.Lock()
+		if manager.current != current || current.stopping {
+			manager.mu.Unlock()
+			return View{}, ErrStartFailed
+		}
+		if result.view.Selector != "" {
+			current.view.Selector = result.view.Selector
+		}
 		current.view.Name = result.view.Name
 		current.view.HTTPURL = result.view.HTTPURL
 		current.view.SOCKS5URL = result.view.SOCKS5URL
@@ -408,7 +433,9 @@ func (manager *Manager) Start(ctx context.Context, request Request) (View, error
 func (manager *Manager) Stop(ctx context.Context) error {
 	manager.mu.Lock()
 	current := manager.current
+	var view View
 	if current != nil {
+		view = current.view
 		current.stopping = true
 	}
 	manager.mu.Unlock()
@@ -421,7 +448,13 @@ func (manager *Manager) Stop(ctx context.Context) error {
 			return
 		}
 		// Windows 不支持 os.Interrupt；Signal 返回错误时直接 Kill。
-		if err := current.cmd.Process.Signal(os.Interrupt); err != nil {
+		graceful := false
+		if current.appEntry && view.HTTPURL != "" {
+			if client, err := proxycontrol.LoadApp(ctx, manager.aiHomeDir, view.PID, view.HTTPURL, view.Selector); err == nil {
+				graceful = client.StopApp(ctx) == nil
+			}
+		}
+		if !graceful && current.cmd.Process.Signal(os.Interrupt) != nil {
 			_ = current.cmd.Process.Kill()
 		}
 		select {
@@ -554,6 +587,7 @@ func readReady(stdout io.Reader, ready chan<- readyResult) {
 		HTTPURL        string        `json:"httpUrl"`
 		SOCKS5URL      string        `json:"socks5Url"`
 		Name           string        `json:"name"`
+		Selector       string        `json:"selector"`
 		Error          string        `json:"error"`
 		PathMode       string        `json:"pathMode"`
 		PathConfidence string        `json:"pathConfidence"`
@@ -579,7 +613,7 @@ func readReady(stdout io.Reader, ready chan<- readyResult) {
 			ready <- readyResult{err: fmt.Errorf("%w: %s", ErrStartFailed, message)}
 			continue
 		}
-		view := View{HTTPURL: payload.HTTPURL, SOCKS5URL: payload.SOCKS5URL, Name: payload.Name}
+		view := View{Selector: payload.Selector, HTTPURL: payload.HTTPURL, SOCKS5URL: payload.SOCKS5URL, Name: payload.Name}
 		if payload.PathMode != "" {
 			path := &PathEvidence{Mode: payload.PathMode, Confidence: payload.PathConfidence}
 			if payload.PathEvidence != nil {

@@ -162,6 +162,10 @@ func (manager *Manager) InstallService(ctx context.Context, request ServiceReque
 	if strings.TrimSpace(manager.serverURL) == "" {
 		return ServiceView{}, ErrServerURL
 	}
+	selector, err := (Options{ServerURL: manager.serverURL, ManagementKey: manager.managementKey}).StableSelector(ctx, selector)
+	if err != nil {
+		return ServiceView{}, err
+	}
 	args := []string{"proxy", "service", "install", "--json", "--selector", selector, "--server", manager.serverURL}
 	if request.NoSocks {
 		args = append(args, "--no-socks")

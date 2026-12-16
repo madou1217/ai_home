@@ -31,24 +31,24 @@ type serveLease struct {
 	ingress       *proxyingress.Ingress
 	systemIngress *proxyingress.Ingress
 	anonymous     bool
+	command       bool
 	dial          proxyingress.Dial
 	client        *managementproxy.Client
 	// inPlace means this entry can swap upstream credentials/dial without
 	// closing listeners; the failing dial waits for that swap and retries once.
 	inPlace bool
 	// lost 由 dial 在 Server 明确丢弃租约（404/410）时投递一次，主循环立即
-	// 换出口；否则要等到下一次 30 分钟续期，浏览器会持续看到 502。
-	lost chan error
+	// 换出口；否则要等到下一次定时续期，浏览器会持续看到 502。
+	lost chan leaseLoss
 	// 单条失败连接的重试协调：同一轮失效只触发一次换出口，所有等待者共享
 	// 同一个完成信号。
-	recoverMu  sync.Mutex
-	recoverCh  chan struct{}
-	recoverErr error
+	recoverMu sync.Mutex
+	recovery  *leaseRecovery
 
 	// 懒加载 / 空闲自动释放协调（锁序固定：ensureMu 始终在 mu 之前）。
 	ensureMu         sync.Mutex
-	ensureCh         chan struct{}
-	ensureErr        error
+	activation       *leaseRecovery
+	closed           bool
 	lastActivityNano atomic.Int64
 	onStateChange    func(active bool, name string)
 
@@ -103,8 +103,8 @@ func startServeLease(ctx context.Context, client *managementproxy.Client, option
 	}
 	lease := &serveLease{
 		selector: options.selector, id: raw.ID, name: raw.Name, username: username, password: password,
-		anonymous: options.anonymous, client: client, inPlace: options.inPlace,
-		lost: make(chan error, 1),
+		anonymous: options.anonymous, command: options.command, client: client, inPlace: options.inPlace,
+		lost: make(chan leaseLoss, 1),
 	}
 	lease.touchActivity()
 	lease.dial = func(dialCtx context.Context) (io.ReadWriteCloser, error) {
@@ -125,19 +125,17 @@ func startServeLease(ctx context.Context, client *managementproxy.Client, option
 			// The caller went away; this is not an upstream failure.
 			return nil, dialErr
 		}
-		// Any failure to establish the upstream stream means the bridge is
-		// down. Notify the main loop immediately: with hot swap off it closes
-		// the listeners (fail closed); with hot swap on it retries the same
-		// selector in place and this request waits once for that recovery.
-		select {
-		case lease.lost <- dialErr:
-		default:
+		// A temporary 503 or transport failure is not proof the lease was
+		// revoked. Keep the same upstream so the next request can recover.
+		if !options.command && !errors.Is(dialErr, managementproxy.ErrLeaseLost) {
+			return nil, dialErr
 		}
 		if !lease.inPlace {
+			lease.reportLoss(currentID, dialErr)
 			return nil, dialErr
 		}
-		if waitErr := lease.waitRecovered(dialCtx); waitErr != nil {
-			return nil, dialErr
+		if err := lease.waitRecovered(dialCtx, currentID, dialErr); err != nil {
+			return nil, err
 		}
 		lease.touchActivity()
 		return client.Connect(dialCtx, lease.leaseID())
@@ -146,6 +144,7 @@ func startServeLease(ctx context.Context, client *managementproxy.Client, option
 		return proxyingress.Start(ctx, proxyingress.Config{
 			Credentials:        proxyingress.Credentials{Username: username, Password: password},
 			HTTP:               true,
+			DialTimeout:        30 * time.Second,
 			SOCKS5:             !options.noSocks,
 			AllowAnonymous:     options.anonymous,
 			PrivateHTTP:        options.privateHTTP,
@@ -244,71 +243,37 @@ func (lease *serveLease) ensureActive(ctx context.Context) error {
 		return nil
 	}
 	lease.ensureMu.Lock()
+	if lease.closed {
+		lease.ensureMu.Unlock()
+		return context.Canceled
+	}
 	if lease.leaseID() != "" {
 		lease.ensureMu.Unlock()
 		return nil
 	}
-	if lease.ensureCh != nil {
-		ch := lease.ensureCh
+	if round := lease.activation; round != nil {
 		lease.ensureMu.Unlock()
 		select {
-		case <-ch:
-			lease.ensureMu.Lock()
-			err := lease.ensureErr
-			lease.ensureMu.Unlock()
-			return err
+		case <-round.done:
+			return round.err
 		case <-ctx.Done():
 			return ctx.Err()
 		}
 	}
-	ch := make(chan struct{})
-	lease.ensureCh = ch
-	lease.ensureErr = nil
+	round := &leaseRecovery{done: make(chan struct{})}
+	lease.activation = round
 	lease.ensureMu.Unlock()
 
-	acquireCtx := ctx
-	if acquireCtx == nil {
-		acquireCtx = context.Background()
-	}
-	raw, err := lease.client.LeaseWorking(acquireCtx, lease.selector, 8)
-	var name string
-	if err == nil {
-		username, password, credErr := credentialsFromProxyURL(raw.ProxyURL)
-		if credErr != nil {
-			lease.client.Release(raw.ID)
-			err = credErr
-		} else {
-			credentials := proxyingress.Credentials{Username: username, Password: password}
-			if upErr := lease.ingress.UpdateUpstream(credentials, lease.dial); upErr != nil {
-				lease.client.Release(raw.ID)
-				err = upErr
-			} else if lease.systemIngress != nil {
-				if upErr := lease.systemIngress.UpdateUpstream(credentials, lease.dial); upErr != nil {
-					lease.client.Release(raw.ID)
-					err = upErr
-				}
-			}
-			if err == nil {
-				lease.mu.Lock()
-				lease.id = raw.ID
-				lease.name = raw.Name
-				lease.username = username
-				lease.password = password
-				lease.mu.Unlock()
-				lease.touchActivity()
-				name = raw.Name
-			}
-		}
-	}
+	err := lease.refresh(ctx, lease.selector)
 
 	lease.ensureMu.Lock()
-	lease.ensureErr = err
-	lease.ensureCh = nil
-	close(ch)
+	round.err = err
+	lease.activation = nil
+	close(round.done)
 	lease.ensureMu.Unlock()
 
 	if err == nil {
-		lease.notifyStateChange(true, name)
+		lease.notifyStateChange(true, lease.leaseName())
 	}
 	return err
 }
@@ -342,7 +307,7 @@ func (lease *serveLease) watchIdle(ctx context.Context, idleTimeout time.Duratio
 				continue
 			}
 			lease.ensureMu.Lock()
-			if lease.ensureCh != nil || lease.activeConnections() > 0 ||
+			if lease.activation != nil || lease.activeConnections() > 0 ||
 				time.Since(time.Unix(0, lease.lastActivityNano.Load())) < idleTimeout {
 				lease.ensureMu.Unlock()
 				continue
@@ -369,7 +334,7 @@ func (lease *serveLease) refresh(ctx context.Context, selector string) error {
 	if lease == nil || lease.client == nil || lease.ingress == nil {
 		return errors.New("代理 lease 不可用")
 	}
-	raw, err := lease.client.Lease(ctx, selector)
+	raw, err := lease.client.LeaseWorking(ctx, selector, 8)
 	if err != nil {
 		return err
 	}
@@ -403,40 +368,43 @@ func (lease *serveLease) refresh(ctx context.Context, selector string) error {
 	return nil
 }
 
-// waitRecovered blocks until the current recovery round finishes. Concurrent
-// failing connections share one round, so a burst does not rotate repeatedly.
-func (lease *serveLease) waitRecovered(ctx context.Context) error {
+type leaseRecovery struct {
+	done chan struct{}
+	err  error
+}
+
+// Register before notifying the watcher. A fast recovery can otherwise close
+// the old round before the first waiter even has a channel to wait on.
+func (lease *serveLease) waitRecovered(ctx context.Context, failedID string, cause error) error {
 	lease.recoverMu.Lock()
-	if lease.recoverCh == nil {
-		lease.recoverCh = make(chan struct{})
-		lease.recoverErr = nil
+	if lease.leaseID() != failedID {
+		lease.recoverMu.Unlock()
+		return nil
 	}
-	done := lease.recoverCh
+	if lease.recovery == nil {
+		lease.recovery = &leaseRecovery{done: make(chan struct{})}
+		lease.reportLoss(failedID, cause)
+	}
+	round := lease.recovery
 	lease.recoverMu.Unlock()
 	select {
-	case <-done:
-		lease.recoverMu.Lock()
-		err := lease.recoverErr
-		lease.recoverMu.Unlock()
-		return err
+	case <-round.done:
+		return round.err
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-time.After(15 * time.Second):
+	case <-time.After(26 * time.Second):
 		return errors.New("上游切换超时")
 	}
 }
 
-// finishRecovery completes the current round. A nil error means the new
-// upstream is ready and waiting dials may retry.
 func (lease *serveLease) finishRecovery(err error) {
 	lease.recoverMu.Lock()
 	defer lease.recoverMu.Unlock()
-	if lease.recoverCh == nil {
-		return
+	if round := lease.recovery; round != nil {
+		lease.recovery = nil
+		round.err = err
+		close(round.done)
 	}
-	lease.recoverErr = err
-	close(lease.recoverCh)
-	lease.recoverCh = nil
 }
 
 func credentialsFromProxyURL(raw string) (string, string, error) {
@@ -453,7 +421,7 @@ func credentialsFromProxyURL(raw string) (string, string, error) {
 }
 
 // keepAlive 在租约到期前续租；失败时通过 onError 通知主命令退出。
-func (lease *serveLease) keepAlive(ctx context.Context, interval time.Duration, onError func(error)) {
+func (lease *serveLease) keepAlive(ctx context.Context, interval time.Duration, onError func(string, error)) {
 	if interval <= 0 {
 		interval = 30 * time.Minute
 	}
@@ -472,13 +440,8 @@ func (lease *serveLease) keepAlive(ctx context.Context, interval time.Duration, 
 			renewCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			err := lease.client.Renew(renewCtx, id)
 			cancel()
-			if err != nil {
-				// 并发空闲回收刚刚释放了租约时不误报错误。
-				if lease.leaseID() == "" {
-					continue
-				}
-				onError(err)
-				return
+			if err != nil && (lease.command || errors.Is(err, managementproxy.ErrLeaseLost)) && lease.leaseID() == id && ctx.Err() == nil {
+				onError(id, err)
 			}
 		}
 	}
@@ -491,17 +454,28 @@ func (lease *serveLease) HTTPAddress() string {
 	return lease.ingress.HTTPAddress()
 }
 
-// watchLeaseLoss forwards the first explicit lease-loss signal to the main
-// loop. It is independent of the renewal interval: a browser request can
-// discover the loss at any time.
-func (lease *serveLease) watchLeaseLoss(ctx context.Context, onError func(error)) {
-	select {
-	case <-ctx.Done():
+// Both the first failed dial and the keep-alive ticker report to the same
+// bounded channel. Only the current generation is actionable.
+type leaseLoss struct {
+	id  string
+	err error
+}
+
+func (lease *serveLease) reportLoss(id string, err error) {
+	lease.mu.Lock()
+	defer lease.mu.Unlock()
+	if lease.id != id {
 		return
-	case err := <-lease.lost:
-		if err != nil {
-			onError(err)
+	}
+	select {
+	case lease.lost <- leaseLoss{id, err}:
+	default:
+		// The queue may still have an event for the previous generation.
+		select {
+		case <-lease.lost:
+		default:
 		}
+		lease.lost <- leaseLoss{id, err}
 	}
 }
 
@@ -541,6 +515,7 @@ func (lease *serveLease) Close() error {
 		return nil
 	}
 	lease.once.Do(func() {
+		lease.finishRecovery(context.Canceled)
 		var errs []error
 		if lease.systemIngress != nil {
 			if err := lease.systemIngress.Close(); err != nil {
@@ -551,6 +526,13 @@ func (lease *serveLease) Close() error {
 			if err := lease.ingress.Close(); err != nil {
 				errs = append(errs, err)
 			}
+		}
+		lease.ensureMu.Lock()
+		lease.closed = true
+		pending := lease.activation
+		lease.ensureMu.Unlock()
+		if pending != nil {
+			<-pending.done
 		}
 		if err := lease.releaseRemote(); err != nil {
 			errs = append(errs, err)

@@ -2,26 +2,12 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"strings"
-	"time"
+	"net/url"
+	"strconv"
 
 	"github.com/madou1217/ai_home/internal/runtime/proxyendpoints"
-	"github.com/madou1217/ai_home/internal/runtime/proxyregion"
-	"github.com/madou1217/ai_home/internal/runtime/updateproxy"
 )
-
-// 长驻代理入口的自愈边界。
-//
-// `aih proxy serve` 的 loopback 端口在租约创建时确定，因此「换出口」不是
-// 换个上游那么轻：系统代理、TUN 路由和已发布的入口文件都指向这个端口。
-// 所以自愈的单位是「整套入口」重建，而不是只补一条连接。
-//
-// 何时允许自愈：
-//   - 只有 selector 是 auto/pool 时。用户点名某个节点等于选定出口，
-//     和 install --proxy 一样不能静默换到别的出口 IP。
-//   - 只有续期失败属于「出口没了」，而不是本机入口自身出错。
 
 // serveEntryUnit 是一个可重建的完整入口：租约 + 可选 TUN/系统代理 + 发布文件。
 // Close 必须幂等，且按与创建相反的顺序拆除，避免残留系统代理。
@@ -77,7 +63,7 @@ func newServeEntryUnit(ctx context.Context, runtime commandRuntime, options prox
 	// 所有 serve 进程（含临时前台入口）都发布自己的地区元数据；它不含凭据，
 	// 只让应用看台按端口显示国家/城市。
 	if home, homeErr := resolveAIHomeDir(runtime); homeErr == nil {
-		if cleanup, publishErr := proxyendpoints.Publish(home, lease.httpURL, lease.name, options.selector); publishErr != nil {
+		if cleanup, publishErr := proxyendpoints.Publish(home, lease.httpURL, lease.leaseName(), options.selector); publishErr != nil {
 			_, _ = fmt.Fprintf(runtime.stderr, "[aih] 未能发布代理入口地区信息: %v\n", publishErr)
 		} else {
 			unit.unpublishEndpoint = cleanup
@@ -120,123 +106,24 @@ func newServeEntryUnit(ctx context.Context, runtime commandRuntime, options prox
 	return unit, nil
 }
 
-// serveSelfHeal 判断 selector 是否允许自愈，并给出不该自愈时的原因。
-func serveSelfHeal(selector string) bool {
-	if _, scoped, err := proxyregion.Parse(selector); err == nil && scoped {
-		return true
-	}
-	switch strings.ToLower(strings.TrimSpace(selector)) {
-	case "", "auto", "pool":
-		return true
-	default:
-		return false
-	}
-}
-
-// serveRotation 用当前 selector 建立轮换器；不可自愈或没有凭据时返回 nil。
-//
-// 复用 updateproxy 的同一套状态机：候选顺序、跳过已试出口、释放租约都只有
-// 一份实现，不在这里另写一套「换下一个」。
-func serveRotation(ctx context.Context, runtime commandRuntime, selector string, notify func(string)) *updateproxy.EgressRotation {
-	if !serveSelfHeal(selector) {
-		return nil
-	}
-	client, err := managementProxyClient(runtime)
-	if err != nil {
-		return nil
-	}
-	_ = ctx
-	if filter, scoped, parseErr := proxyregion.Parse(selector); parseErr == nil && scoped {
-		return client.RotationWithFilter(filter, notify)
-	}
-	return client.Rotation(notify)
-}
-
-// isLeaseLossError 判断续期失败是否属于「这个出口已经不可用」。
-//
-// 管理面在租约过期时返回 404、出口断开时 Upgrade 失败；这两类换下一个出口
-// 有意义。认证/权限失败换多少出口都一样，必须如实失败而不是反复重建入口。
-func isLeaseLossError(err error) bool {
-	if err == nil {
-		return false
-	}
-	message := strings.ToLower(err.Error())
-	for _, marker := range []string{
-		"proxy_lease_lost", "404", "410", "proxy_lease_expired", "lease unavailable",
-		"upgrade", "连接失败", "不可用",
-		"econnrefused", "connection refused", "timeout", "超时",
-	} {
-		if strings.Contains(message, marker) {
-			return true
+// pinListeners freezes the actual addresses for authenticated and TUN rebuilds.
+func (o *proxyServeOptions) pinListeners(lease *serveLease) error {
+	port := func(raw string) (int, error) {
+		u, err := url.Parse(raw)
+		if err != nil || u.Port() == "" {
+			return 0, fmt.Errorf("代理入口缺少端口")
 		}
+		return strconv.Atoi(u.Port())
 	}
-	return false
-}
-
-// retryRecovery retries a transient management-plane recovery. A Server
-// restart makes the API unreachable for a few seconds; treating that as fatal
-// turned every temporary app entry into a dead port.
-func retryRecovery(ctx context.Context, attempts int, delay time.Duration, attempt func() error) error {
 	var err error
-	for index := 0; index < attempts; index++ {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
-		}
-		if err = attempt(); err == nil {
-			return nil
-		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
+	o.httpPort, err = port(lease.httpURL)
+	if err != nil {
+		return err
+	}
+	o.httpPortSet = true
+	if !o.noSocks {
+		o.socksPort, err = port(lease.socksURL)
+		o.socksPortSet = true
 	}
 	return err
-}
-
-// rotateServeEntry 在当前出口失效后换下一个候选并完整重建入口。
-//
-// 返回新 unit 与是否成功；失败时调用方应保留原失败语义退出，不做无限重试。
-func rotateServeEntry(
-	ctx context.Context,
-	runtime commandRuntime,
-	options proxyServeOptions,
-	rotation *updateproxy.EgressRotation,
-	cause string,
-) (*serveEntryUnit, string, error) {
-	if rotation == nil {
-		return nil, "", errors.New("此 selector 不允许自动换出口")
-	}
-	next, err := rotation.Next(ctx, cause)
-	if err != nil {
-		return nil, "", err
-	}
-	if next.Exhausted {
-		return nil, "", errors.New(next.Message)
-	}
-	// 用新出口的稳定 ID 重建整套入口；TUN/系统代理/发布文件都指向新端口。
-	rotated := options
-	rotated.selector = selectorForLease(next.Lease)
-	unit, buildErr := newServeEntryUnit(ctx, runtime, rotated)
-	if buildErr != nil {
-		rotation.Fail(cause)
-		return nil, next.Lease.Name, buildErr
-	}
-	return unit, next.Lease.Name, nil
-}
-
-// selectorForLease 从租约里取回可用于重建的选择器。
-//
-// managementproxy 的轮换器不对外暴露它用的是哪个候选 ID，而 serve 需要它来
-// 重新建立同名出口。租约名即候选显示名，管理面接受唯一名称。
-func selectorForLease(lease updateproxy.EgressLease) string {
-	if id := strings.TrimSpace(lease.ID); id != "" {
-		return id
-	}
-	if name := strings.TrimSpace(lease.Name); name != "" {
-		return name
-	}
-	return "auto"
 }

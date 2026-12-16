@@ -28,6 +28,7 @@ const (
 )
 
 type Candidate struct {
+	Selector  string `json:"selector,omitempty"` // Tagged only when a legacy ID can be mistaken for a name or region.
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	Source    string `json:"source"`

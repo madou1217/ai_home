@@ -33,7 +33,7 @@ func serveEntryPath(home string) string {
 // 删掉新实例刚发布的入口。
 func publishServeEntry(home string, lease *serveLease) (func(), error) {
 	noop := func() {}
-	if lease == nil || strings.TrimSpace(lease.socksURL) == "" {
+	if lease == nil || strings.TrimSpace(lease.httpURL) == "" {
 		return noop, nil
 	}
 	path := serveEntryPath(home)
@@ -43,7 +43,7 @@ func publishServeEntry(home string, lease *serveLease) (func(), error) {
 	entry := serveEntry{
 		Version:   1,
 		PID:       os.Getpid(),
-		Name:      lease.name,
+		Name:      lease.leaseName(),
 		HTTPURL:   lease.httpURL,
 		SOCKS5URL: lease.socksURL,
 		UpdatedAt: time.Now().UTC().Format(time.RFC3339),

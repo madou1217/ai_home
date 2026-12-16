@@ -136,6 +136,9 @@ func (m *LeaseManager) candidateSnapshot(ctx context.Context) ([]Candidate, map[
 	}
 	for i := range items {
 		item := &items[i]
+		if selector := proxyregion.IDSelector(item.ID); selector != item.ID {
+			item.Selector = selector
+		}
 		if item.Source != "ssh" {
 			continue
 		}

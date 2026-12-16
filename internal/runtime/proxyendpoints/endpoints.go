@@ -53,7 +53,14 @@ func Publish(aiHomeDir, httpURL, name, selector string) (func(), error) {
 	if home == "" || httpURL == "" {
 		return noop, nil
 	}
-	port := portOf(httpURL)
+	endpoint, err := url.Parse(httpURL)
+	if err != nil || endpoint.Hostname() != "127.0.0.1" || endpoint.Scheme != "http" {
+		return noop, errors.New("代理入口不是本机 HTTP 地址")
+	}
+	// This is a public label, not the private entry file. Never publish
+	// the username or lease token of an authenticated listener here.
+	httpURL = endpoint.Scheme + "://" + endpoint.Host
+	port := endpoint.Port()
 	if port == "" {
 		return noop, errors.New("代理入口缺少端口")
 	}

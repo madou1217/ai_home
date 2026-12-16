@@ -12,9 +12,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -28,6 +31,7 @@ const (
 
 // Status is the live view of the local proxy entry.
 type Status struct {
+	Selector  string `json:"selector,omitempty"`
 	Running   bool   `json:"running"`
 	PID       int    `json:"pid,omitempty"`
 	HTTPURL   string `json:"httpUrl,omitempty"`
@@ -49,9 +53,10 @@ type Status struct {
 
 // Client talks to one proxy serve control endpoint.
 type Client struct {
-	base  string
-	token string
-	http  *http.Client
+	appPID int
+	base   string
+	token  string
+	http   *http.Client
 }
 
 type controlFile struct {
@@ -68,7 +73,46 @@ func ControlPath(aiHomeDir string) string {
 
 // Load reads the control endpoint; a missing/stopped entry returns an error.
 func Load(aiHomeDir string) (*Client, error) {
-	raw, err := os.ReadFile(ControlPath(aiHomeDir))
+	return load(ControlPath(aiHomeDir), 0)
+}
+
+func appPath(home string, pid int) string {
+	return filepath.Join(filepath.Dir(ControlPath(home)), "apps", strconv.Itoa(pid)+".json")
+}
+
+// LoadApp binds control to one specific listener, not the global service.
+// Never trust a TCP accept, a display name or a PID alone as ownership.
+func LoadApp(ctx context.Context, home string, pid int, endpoint, selector string) (*Client, error) {
+	if pid <= 1 || pid == os.Getpid() || selector == "" || !loopback(endpoint) {
+		return nil, errors.New("临时代理身份无效")
+	}
+	client, err := load(appPath(home, pid), pid)
+	if err != nil {
+		return nil, err
+	}
+	probe, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	status, err := client.Status(probe)
+	if err != nil {
+		return nil, err
+	}
+	if !status.Running || !status.InPlace || status.PID != pid || status.HTTPURL != endpoint || status.Selector != selector {
+		return nil, errors.New("临时入口归属已变化")
+	}
+	return client, nil
+}
+
+func loopback(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() != "127.0.0.1" || raw != "http://"+u.Host {
+		return false
+	}
+	port, err := strconv.Atoi(u.Port())
+	return err == nil && port > 0 && port <= 65535
+}
+
+func load(path string, appPID int) (*Client, error) {
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("代理入口控制文件不可用: %w", err)
 	}
@@ -77,14 +121,27 @@ func Load(aiHomeDir string) (*Client, error) {
 		strings.TrimSpace(file.URL) == "" || strings.TrimSpace(file.Token) == "" {
 		return nil, errors.New("代理入口控制文件无效")
 	}
-	if !strings.HasPrefix(file.URL, "http://127.0.0.1:") {
+	if !loopback(file.URL) || file.PID <= 1 || (appPID != 0 && file.PID != appPID) {
 		return nil, errors.New("代理入口控制地址必须是 loopback")
 	}
 	return &Client{
-		base:  strings.TrimRight(file.URL, "/"),
+		base: file.URL, appPID: appPID,
 		token: file.Token,
-		http:  &http.Client{Timeout: 20 * time.Second},
+		http:  &http.Client{Timeout: 32 * time.Second, Transport: localTransport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}, nil
+}
+
+var localTransport = &http.Transport{Proxy: nil, DisableKeepAlives: true}
+
+// StopApp is unavailable on any client loaded from the resident control file.
+func (client *Client) StopApp(ctx context.Context) error {
+	if client.appPID <= 1 {
+		return errors.New("不是临时应用入口")
+	}
+	stop, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	_, err := client.call(stop, http.MethodPost, "/stop", nil)
+	return err
 }
 
 // Status reads the live proxy state.
@@ -127,10 +184,10 @@ func (client *Client) call(ctx context.Context, method, path string, payload any
 		Error   string `json:"error"`
 		Message string `json:"message"`
 	}
-	if err := json.NewDecoder(response.Body).Decode(&decoded); err != nil {
+	if err := json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(&decoded); err != nil {
 		return Status{}, fmt.Errorf("代理入口控制响应无效: HTTP %d", response.StatusCode)
 	}
-	if !decoded.OK {
+	if !decoded.OK || response.StatusCode != http.StatusOK || (client.appPID != 0 && decoded.Status.PID != client.appPID) {
 		message := decoded.Message
 		if message == "" {
 			message = decoded.Error

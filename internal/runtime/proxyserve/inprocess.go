@@ -34,6 +34,11 @@ func inProcessIdleTimeout() time.Duration {
 	return defaultInProcessIdleTimeout
 }
 
+type activation struct {
+	done chan struct{}
+	err  error
+}
+
 type inProcessLease struct {
 	client    *managementproxy.Client
 	selector  string
@@ -44,9 +49,10 @@ type inProcessLease struct {
 	name             string
 	ingress          *proxyingress.Ingress
 	ensureMu         sync.Mutex
-	ensureCh         chan struct{}
-	ensureErr        error
+	activation       *activation
+	closed           bool
 	lastActivityNano atomic.Int64
+	renewed          atomic.Int64
 }
 
 func (l *inProcessLease) leaseID() string {
@@ -71,26 +77,25 @@ func (l *inProcessLease) ensureActive(ctx context.Context) error {
 		return nil
 	}
 	l.ensureMu.Lock()
+	if l.closed {
+		l.ensureMu.Unlock()
+		return context.Canceled
+	}
 	if l.leaseID() != "" {
 		l.ensureMu.Unlock()
 		return nil
 	}
-	if l.ensureCh != nil {
-		ch := l.ensureCh
+	if round := l.activation; round != nil {
 		l.ensureMu.Unlock()
 		select {
-		case <-ch:
-			l.ensureMu.Lock()
-			err := l.ensureErr
-			l.ensureMu.Unlock()
-			return err
+		case <-round.done:
+			return round.err
 		case <-ctx.Done():
 			return ctx.Err()
 		}
 	}
-	ch := make(chan struct{})
-	l.ensureCh = ch
-	l.ensureErr = nil
+	round := &activation{done: make(chan struct{})}
+	l.activation = round
 	l.ensureMu.Unlock()
 
 	raw, err := l.client.LeaseWorking(ctx, l.selector, 8)
@@ -106,15 +111,16 @@ func (l *inProcessLease) ensureActive(ctx context.Context) error {
 			l.mu.Lock()
 			l.id = raw.ID
 			l.name = raw.Name
+			l.renewed.Store(time.Now().UnixMilli())
 			l.mu.Unlock()
 			l.touch()
 		}
 	}
 
 	l.ensureMu.Lock()
-	l.ensureErr = err
-	l.ensureCh = nil
-	close(ch)
+	round.err = err
+	l.activation = nil
+	close(round.done)
 	l.ensureMu.Unlock()
 	return err
 }
@@ -133,19 +139,13 @@ func (l *inProcessLease) dial(ctx context.Context) (io.ReadWriteCloser, error) {
 		l.touch()
 		return stream, nil
 	}
-	if ctx.Err() != nil || !l.anonymous {
+	if ctx.Err() != nil || !l.anonymous || !errors.Is(err, managementproxy.ErrLeaseLost) {
 		return nil, err
 	}
 	// 原地恢复一次失效租约，避免服务端重建或租约过期导致首包 502。
-	l.ensureMu.Lock()
-	l.mu.Lock()
-	if l.id == id {
-		l.id = ""
-	}
-	l.mu.Unlock()
-	l.ensureMu.Unlock()
+	l.invalidate(id)
 	if reacquireErr := l.ensureActive(ctx); reacquireErr != nil {
-		return nil, err
+		return nil, reacquireErr
 	}
 	l.touch()
 	return l.client.Connect(ctx, l.leaseID())
@@ -204,6 +204,10 @@ func (manager *Manager) startInProcess(ctx context.Context, request Request, sel
 		return View{}, fmt.Errorf("%w: %v", ErrStartFailed, err)
 	}
 	anonymous := request.Anonymous == nil || *request.Anonymous
+	selector, err = managementproxy.StableSelector(ctx, selector, managementproxy.Config{BaseURL: manager.serverURL, ManagementKey: managementKey, HTTPClient: directAPI})
+	if err != nil {
+		return View{}, err
+	}
 	raw, err := client.LeaseWorking(ctx, selector, 8)
 	if err != nil {
 		finishStart()
@@ -224,6 +228,7 @@ func (manager *Manager) startInProcess(ctx context.Context, request Request, sel
 		name:      raw.Name,
 	}
 	lease.touch()
+	lease.renewed.Store(time.Now().UnixMilli())
 
 	runCtx, cancel := context.WithCancel(context.Background())
 	httpPort := request.HTTPPort
@@ -253,6 +258,7 @@ func (manager *Manager) startInProcess(ctx context.Context, request Request, sel
 		return proxyingress.Start(runCtx, proxyingress.Config{
 			Credentials:        creds,
 			HTTP:               true,
+			DialTimeout:        30 * time.Second,
 			SOCKS5:             !request.NoSocks,
 			AllowAnonymous:     anonymous,
 			HTTPListenAddress:  httpListen,
@@ -296,10 +302,20 @@ func (manager *Manager) startInProcess(ctx context.Context, request Request, sel
 		StartedAt: time.Now().UnixMilli(),
 		Transport: "server",
 	}
+	var closeControl func()
+	if manager.aiHomeDir != "" && !request.ForceRandomPort {
+		// A resident CLI can already own control.json. Never replace it.
+		var err error
+		closeControl, err = lease.control(view).Start(manager.aiHomeDir)
+		if err != nil {
+			view.Error = "proxy_control_unavailable"
+		}
+	}
 	current := &session{
-		view:   view,
-		exited: make(chan struct{}),
-		stopFn: cancel,
+		liveName: lease.leaseName,
+		view:     view,
+		exited:   make(chan struct{}),
+		stopFn:   cancel,
 	}
 
 	manager.mu.Lock()
@@ -311,10 +327,20 @@ func (manager *Manager) startInProcess(ctx context.Context, request Request, sel
 	go func() {
 		defer close(current.exited)
 		defer func() {
+			if closeControl != nil {
+				closeControl()
+			}
 			if unpublish != nil {
 				unpublish()
 			}
 			_ = ingress.Close()
+			lease.ensureMu.Lock()
+			lease.closed = true
+			pending := lease.activation
+			lease.ensureMu.Unlock()
+			if pending != nil {
+				<-pending.done
+			}
 			if id := lease.leaseID(); id != "" {
 				client.Release(id)
 			}
@@ -353,25 +379,11 @@ func (manager *Manager) startInProcess(ctx context.Context, request Request, sel
 			case <-runCtx.Done():
 				return
 			case <-renewTicker.C:
-				id := lease.leaseID()
-				if id == "" {
-					continue
-				}
 				renewCtx, renewCancel := context.WithTimeout(runCtx, 10*time.Second)
-				renewErr := client.Renew(renewCtx, id)
+				err := lease.renew(renewCtx, false)
 				renewCancel()
-				if renewErr != nil && lease.leaseID() == id {
-					if anonymous {
-						lease.ensureMu.Lock()
-						lease.mu.Lock()
-						if lease.id == id {
-							lease.id = ""
-						}
-						lease.mu.Unlock()
-						lease.ensureMu.Unlock()
-					} else {
-						return
-					}
+				if !anonymous && errors.Is(err, managementproxy.ErrLeaseLost) {
+					return
 				}
 			case <-idleCh:
 				if lease.leaseID() == "" || ingress.ActiveConnections() > 0 {
@@ -381,7 +393,7 @@ func (manager *Manager) startInProcess(ctx context.Context, request Request, sel
 					continue
 				}
 				lease.ensureMu.Lock()
-				if lease.ensureCh != nil || ingress.ActiveConnections() > 0 ||
+				if lease.activation != nil || ingress.ActiveConnections() > 0 ||
 					time.Since(time.Unix(0, lease.lastActivityNano.Load())) < idleTimeout {
 					lease.ensureMu.Unlock()
 					continue

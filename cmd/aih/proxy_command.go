@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/core/network"
+	"github.com/madou1217/ai_home/internal/adapters/managementproxy"
 	"github.com/madou1217/ai_home/internal/runtime/proxycontrol"
 	"github.com/madou1217/ai_home/internal/runtime/proxyregion"
 	"github.com/madou1217/ai_home/internal/runtime/proxytransport"
@@ -38,6 +39,9 @@ func runProxyCommand(ctx context.Context, arguments []string, runtime commandRun
 				options, err := parseProxyServeOptions(arguments[2:])
 				if err != nil {
 					return err
+				}
+				if options.appEntry {
+					return errors.New("临时应用入口不能安装为服务")
 				}
 				if options.tunDryRun || options.systemDryRun {
 					return errors.New("proxy service 不支持 dry-run；请使用 aih proxy serve 预检，未执行服务操作")
@@ -95,6 +99,7 @@ type proxyServeOptions struct {
 	httpPort          int
 	socksPort         int
 	anonymous         bool
+	command           bool
 	privateHTTP       bool // only for a single child command, never a published endpoint
 	httpPortSet       bool
 	socksPortSet      bool
@@ -121,6 +126,7 @@ type proxyServeOptions struct {
 	exitOnStdinEOF bool
 	// exitWithParent 由 launchd/systemd 的包装器追加：监督进程消失时优雅退出。
 	exitWithParent bool
+	appEntry       bool
 	json           bool
 	// inPlace reports whether this entry can swap its upstream without
 	// rebinding listeners. When false, recovery falls back to a full rebuild.
@@ -168,6 +174,7 @@ func parseProxyServeOptions(args []string) (proxyServeOptions, error) {
 	flags.BoolVar(&options.json, "json", false, "以 JSON 输出入口信息")
 	// launchd/systemd 的 autostart 会追加该监督器参数：包装器被 SIGKILL 时
 	// 子进程要自行发现父进程已消失，走与 Ctrl+C 相同的优雅退出路径。
+	flags.BoolVar(&options.appEntry, "app-entry", false, "应用看台专用的临时匿名入口")
 	flags.BoolVar(&options.exitWithParent, "exit-with-parent", false, "父监督进程退出后优雅关闭并释放租约")
 	if err := flags.Parse(args); err != nil {
 		return options, err
@@ -201,7 +208,7 @@ func parseProxyServeOptions(args []string) (proxyServeOptions, error) {
 	if options.socksPort < 0 || options.socksPort > 65535 {
 		return options, errors.New("--socks-port 必须在 0-65535")
 	}
-	if options.httpPort > 0 && options.socksPort > 0 && options.httpPort == options.socksPort {
+	if !options.noSocks && options.httpPort > 0 && options.socksPort > 0 && options.httpPort == options.socksPort {
 		return options, errors.New("--http-port 与 --socks-port 不能相同")
 	}
 	options.managementKeyFile = strings.TrimSpace(options.managementKeyFile)
@@ -295,6 +302,9 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 		}
 		return err
 	}
+	if options.appEntry && (!options.json || !options.noSocks || !options.anonymous || options.tun || options.system || options.exitWithParent || options.peer != "" || options.fabric != "" || options.ssh != "" || options.server == "") {
+		return errors.New("临时应用入口仅支持管理面匿名 HTTP 代理")
+	}
 	var takeover serveTakeover
 	// A dry run must not enter the lease/SSH/listener/publication lifecycle.
 	if options.tun || options.system {
@@ -369,10 +379,17 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 			return original(key)
 		}
 	}
+	options.selector, err = managementproxy.StableSelector(ctx, options.selector, managementproxy.Config{
+		BaseURL: resolveManagementBaseURL(runtime), ManagementKey: readEnv(runtime.lookupEnv, "AIH_SERVER_MANAGEMENT_KEY"), HTTPClient: runtime.managementAPI,
+	})
+	if err != nil {
+		return err
+	}
 	homeDir, _ := resolveAIHomeDir(runtime)
 	inPlace := proxyInPlaceAvailable(options)
 	options.inPlace = inPlace
-	controlHub := newProxyControlHub(homeDir, inPlace)
+	publishResident := options.exitWithParent || options.httpPort == 6152
+	controlHub := newProxyControlHub(inPlace)
 
 	unit, err := newServeEntryUnit(ctx, runtime, options)
 	if err != nil {
@@ -390,6 +407,63 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 	case <-tunDone:
 		return errors.New("TUN 内核在入口发布前已退出，将关闭入口")
 	default:
+	}
+	// Rebuilds must reuse the actual bound ports (including an anonymous
+	// OS-assigned port), never fall back to a new address behind clients.
+	if err := options.pinListeners(lease); err != nil {
+		return err
+	}
+	var statusMu sync.Mutex
+	leaseActive := lease.leaseID() != ""
+	lastRenewAt := time.Now().UnixMilli()
+	lastErr := ""
+	reconnects := 0
+	statusFor := func() proxycontrol.Status {
+		statusMu.Lock()
+		active := leaseActive
+		renewAt := lastRenewAt
+		errText := lastErr
+		reconn := reconnects
+		cur := lease
+		statusMu.Unlock()
+		leaseName := cur.leaseName()
+		country, cityCode := proxyregion.ParseNodeLabel(leaseName)
+		return proxycontrol.Status{
+			Running:       true,
+			Selector:      options.selector,
+			PID:           os.Getpid(),
+			HTTPURL:       cur.httpURL,
+			SOCKS5URL:     cur.socksURL,
+			LeaseName:     leaseName,
+			Region:        proxyregion.RegionLabel(country, cityCode),
+			LeaseActive:   active,
+			InPlace:       inPlace,
+			LastRenewAtMs: renewAt,
+			LastError:     errText,
+			Reconnects:    reconn,
+		}
+	}
+	publishStatus := func() { controlHub.setStatus(statusFor()) }
+	publishStatus()
+	// Publish the control channel before reporting ready. A temporary entry
+	// never claims the resident control file, even on a restored default port.
+	if options.appEntry || publishResident {
+		server := proxycontrol.Server{Status: controlHub.snapshot, Renew: func(c context.Context) (proxycontrol.Status, error) { return controlHub.request(c, "renew") }}
+		if options.appEntry {
+			server.StopApp = stop
+		}
+		cleanup, controlErr := server.Start(homeDir)
+		if controlErr != nil {
+			if options.appEntry {
+				return controlErr
+			}
+			_, _ = fmt.Fprintf(runtime.stderr, "[aih] 代理控制通道不可用: %v\n", controlErr)
+		} else {
+			defer cleanup()
+		}
+	}
+	if options.appEntry {
+		go watchAppConsumers(ctx, homeDir, stop)
 	}
 	if options.json {
 		encoded, marshalErr := json.MarshalIndent(map[string]any{
@@ -410,81 +484,10 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 	} else {
 		writeServeEntrySummary(runtime, options, lease)
 	}
-	// 续期失败时，只有 auto/pool 允许自动换出口并重建整套入口；显式点名的
-	// 节点等于用户选定出口，换掉就是静默改变出口 IP。
-	rotation := serveRotation(ctx, runtime, options.selector, func(message string) {
-		_, _ = fmt.Fprintln(runtime.stderr, message)
-	})
-
-	leaseErr := make(chan error, 1)
-	// leaseLost is a failure discovered by a live request, not by the periodic
-	// renewal. It gets an in-place recovery when possible so the request that
-	// discovered the loss can retry instead of returning 502.
-	leaseLost := make(chan error, 1)
-	var statusMu sync.Mutex
-	leaseActive := lease.leaseID() != ""
-	lastRenewAt := time.Now().UnixMilli()
-	lastErr := ""
-	reconnects := 0
-	statusFor := func() proxycontrol.Status {
-		statusMu.Lock()
-		active := leaseActive
-		renewAt := lastRenewAt
-		errText := lastErr
-		reconn := reconnects
-		cur := lease
-		statusMu.Unlock()
-		leaseName := cur.leaseName()
-		country, cityCode := proxyregion.ParseNodeLabel(leaseName)
-		return proxycontrol.Status{
-			Running:       true,
-			PID:           os.Getpid(),
-			HTTPURL:       cur.httpURL,
-			SOCKS5URL:     cur.socksURL,
-			LeaseName:     leaseName,
-			Region:        proxyregion.RegionLabel(country, cityCode),
-			LeaseActive:   active,
-			InPlace:       inPlace,
-			LastRenewAtMs: renewAt,
-			LastError:     errText,
-			Reconnects:    reconn,
-		}
-	}
-	publishStatus := func() { controlHub.setStatus(statusFor()) }
-	publishStatus()
-	// One control file per AIH home: only the resident entry or the default
-	// 6152 entry publishes it. A temporary custom-port serve (e.g. 6156 for a
-	// specific app) must not steal the desk's control channel.
-	if options.exitWithParent || options.httpPort == 6152 {
-		if cleanup, controlErr := controlHub.serve(ctx); controlErr != nil {
-			_, _ = fmt.Fprintf(runtime.stderr, "[aih] 代理控制通道不可用: %v\n", controlErr)
-		} else {
-			defer cleanup()
-		}
-	}
-
 	var watcherCancel context.CancelFunc
 	startWatchers := func(current *serveLease) {
 		if watcherCancel != nil {
 			watcherCancel()
-		}
-		// Drain a loss reported by a concurrent request for the previous upstream;
-		// this round already handled it.
-		for {
-			select {
-			case <-current.lost:
-				continue
-			default:
-			}
-			break
-		}
-		for {
-			select {
-			case <-leaseLost:
-				continue
-			default:
-			}
-			break
 		}
 		watcherCtx, cancel := context.WithCancel(ctx)
 		watcherCancel = cancel
@@ -501,15 +504,6 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 				_, _ = fmt.Fprintf(runtime.stderr, "[aih] 按需激活代理出口：%s（空闲将自动释放内核）。\n", name)
 			}
 		})
-		go current.watchLeaseLoss(watcherCtx, func(lostErr error) {
-			// Dial failures are management-plane failures (the upstream stream is
-			// established by the local Server). Treat them as request-triggered
-			// recovery so the waiting request can retry instead of getting 502.
-			select {
-			case leaseLost <- lostErr:
-			default:
-			}
-		})
 		if idleTimeout := proxyLeaseIdleTimeout(); current.inPlace && idleTimeout > 0 {
 			go current.watchIdle(watcherCtx, idleTimeout, func() {
 				if !options.json {
@@ -518,12 +512,7 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 			})
 		}
 		if options.renewInterval > 0 {
-			go current.keepAlive(watcherCtx, options.renewInterval, func(renewErr error) {
-				select {
-				case leaseErr <- renewErr:
-				default:
-				}
-			})
+			go current.keepAlive(watcherCtx, options.renewInterval, current.reportLoss)
 		}
 	}
 	stopWatchers := func() {
@@ -535,11 +524,39 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 	defer stopWatchers()
 	startWatchers(lease)
 
-	refreshInPlace := func() error {
-		stopWatchers()
-		if refreshErr := lease.refresh(ctx, options.selector); refreshErr != nil {
+	// LeaseWorking already owns selection and probing. Going through a second
+	// rotation here would acquire two leases, lose the region scope, and
+	// give an explicit pool selection permission to switch to a single node.
+	recoverEntry := func() error {
+		if inPlace {
+			lease.touchActivity()
+			// Keep the listener even if the selected node is disabled. Never
+			// drop system takeover or change ports on a failed refresh.
+			err := lease.refresh(ctx, options.selector)
+			lease.finishRecovery(err)
+			if err != nil {
+				statusMu.Lock()
+				lastErr = err.Error()
+				statusMu.Unlock()
+				publishStatus()
+				return err
+			}
+		} else {
+			stopWatchers()
+			if err := unit.Close(); err != nil {
+				return err
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			next, err := newServeEntryUnit(ctx, runtime, options)
+			if err != nil {
+				return err
+			}
+			statusMu.Lock()
+			unit, lease, tunDone = next, next.lease, next.tunDone
+			statusMu.Unlock()
 			startWatchers(lease)
-			return refreshErr
 		}
 		statusMu.Lock()
 		leaseActive = true
@@ -547,57 +564,6 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 		lastRenewAt = time.Now().UnixMilli()
 		reconnects++
 		statusMu.Unlock()
-		startWatchers(lease)
-		publishStatus()
-		if !options.json {
-			_, _ = fmt.Fprintf(runtime.stderr, "[aih] 上游已原地恢复：出口 %s（入口保持）。\n", lease.leaseName())
-		}
-		return nil
-	}
-
-	rebuildEntry := func(cause string) (string, error) {
-		stopWatchers()
-		_ = unit.Close()
-		next, name, healErr := rotateServeEntry(ctx, runtime, options, rotation, cause)
-		if healErr != nil {
-			return "", healErr
-		}
-		statusMu.Lock()
-		unit, lease = next, next.lease
-		tunDone = next.tunDone
-		leaseActive = true
-		lastErr = ""
-		lastRenewAt = time.Now().UnixMilli()
-		reconnects++
-		statusMu.Unlock()
-		startWatchers(lease)
-		publishStatus()
-		if rotation != nil {
-			rotation.Reset()
-		}
-		return name, nil
-	}
-
-	// rebuildSameSelection is the fail-closed path for an explicit selector:
-	// close the local listeners first, then re-acquire the same selector and
-	// bind the same port again. While this runs, clients get connection refused,
-	// never a direct-network fallback.
-	rebuildSameSelection := func() error {
-		stopWatchers()
-		_ = unit.Close()
-		next, buildErr := newServeEntryUnit(ctx, runtime, options)
-		if buildErr != nil {
-			return buildErr
-		}
-		statusMu.Lock()
-		unit, lease = next, next.lease
-		tunDone = next.tunDone
-		leaseActive = true
-		lastErr = ""
-		lastRenewAt = time.Now().UnixMilli()
-		reconnects++
-		statusMu.Unlock()
-		startWatchers(lease)
 		publishStatus()
 		return nil
 	}
@@ -612,6 +578,7 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 		case action := <-controlHub.commands:
 			switch action.kind {
 			case "renew":
+				lease.touchActivity()
 				currentID := lease.leaseID()
 				if currentID == "" {
 					if ensureErr := lease.ensureActive(ctx); ensureErr != nil {
@@ -642,7 +609,7 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 					action.reply <- proxyControlResult{status: controlHub.snapshot()}
 					continue
 				}
-				if !isLeaseLossError(renewErr) {
+				if !errors.Is(renewErr, managementproxy.ErrLeaseLost) {
 					statusMu.Lock()
 					lastErr = renewErr.Error()
 					statusMu.Unlock()
@@ -655,109 +622,29 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 				lastErr = renewErr.Error()
 				statusMu.Unlock()
 				publishStatus()
-				if inPlace {
-					if refreshErr := refreshInPlace(); refreshErr == nil {
-						action.reply <- proxyControlResult{status: controlHub.snapshot()}
-						continue
-					}
+				healErr := recoverEntry()
+				action.reply <- proxyControlResult{status: controlHub.snapshot(), err: healErr}
+				if healErr != nil && !inPlace {
+					return healErr // listeners have already closed
 				}
-				// In-place recovery is unavailable or failed; rebuild the entry.
-				if rotation == nil {
-					if healErr := rebuildSameSelection(); healErr != nil {
-						action.reply <- proxyControlResult{status: controlHub.snapshot(), err: healErr}
-						continue
-					}
-					action.reply <- proxyControlResult{status: controlHub.snapshot()}
-					continue
-				}
-				rotation.Reset()
-				if _, healErr := rebuildEntry(renewErr.Error()); healErr != nil {
-					action.reply <- proxyControlResult{status: controlHub.snapshot(), err: healErr}
-					continue
-				}
-				action.reply <- proxyControlResult{status: controlHub.snapshot()}
 			default:
 				action.reply <- proxyControlResult{status: controlHub.snapshot(), err: errors.New("未知代理控制命令")}
 			}
-		case lostErr := <-leaseLost:
+		case loss := <-lease.lost:
+			if loss.id != lease.leaseID() {
+				continue // a concurrent renewal already replaced this generation
+			}
 			statusMu.Lock()
 			leaseActive = false
-			lastErr = lostErr.Error()
+			lastErr = loss.err.Error()
 			statusMu.Unlock()
 			publishStatus()
-			_, _ = fmt.Fprintf(runtime.stderr, "[aih] 请求发现上游失效（%v），正在恢复…\n", lostErr)
-			if inPlace {
-				// Keep the listener, swap the lease in place and let the failed
-				// request retry.
-				if refreshErr := retryRecovery(ctx, 15, time.Second, refreshInPlace); refreshErr == nil {
-					lease.finishRecovery(nil)
-					continue
-				} else {
-					lease.finishRecovery(refreshErr)
+			if healErr := recoverEntry(); healErr != nil {
+				if !inPlace {
+					return fmt.Errorf("出口恢复失败: %w", healErr)
 				}
-			} else {
-				lease.finishRecovery(errors.New("当前入口不支持原地恢复"))
-			}
-			// In-place recovery failed; fall back to a full rebuild so the entry
-			// does not stay dead until the next renewal.
-			stopWatchers()
-			_ = unit.Close()
-			var healErr error
-			if rotation != nil {
-				healErr = retryRecovery(ctx, 15, 2*time.Second, func() error {
-					_, rebuildErr := rebuildEntry(lostErr.Error())
-					return rebuildErr
-				})
-			} else {
-				healErr = retryRecovery(ctx, 15, 2*time.Second, rebuildSameSelection)
-			}
-			if healErr != nil {
-				return fmt.Errorf("出口恢复失败: %w", healErr)
-			}
-		case renewErr := <-leaseErr:
-			statusMu.Lock()
-			leaseActive = false
-			lastErr = renewErr.Error()
-			statusMu.Unlock()
-			publishStatus()
-			_, _ = fmt.Fprintf(runtime.stderr, "[aih] 代理租约续期失败（%v），正在恢复…\n", renewErr)
-			if inPlace {
-				// Seamless path: keep listeners, swap the upstream in place.
-				if refreshErr := retryRecovery(ctx, 15, 2*time.Second, refreshInPlace); refreshErr == nil {
-					lease.finishRecovery(nil)
-					if !options.json {
-						writeServeEntrySummary(runtime, options, lease)
-					}
-					continue
-				} else {
-					lease.finishRecovery(refreshErr)
-				}
-			} else {
-				lease.finishRecovery(errors.New("当前入口不支持原地恢复"))
-			}
-			// In-place unavailable or failed: close the listeners and rebuild on
-			// the same port. Recovery is fail closed, never direct.
-			stopWatchers()
-			_ = unit.Close()
-			lease.finishRecovery(errors.New("入口已断开，等待恢复"))
-			var healErr error
-			if rotation != nil {
-				healErr = retryRecovery(ctx, 15, 2*time.Second, func() error {
-					var name string
-					var rebuildErr error
-					name, rebuildErr = rebuildEntry(renewErr.Error())
-					if rebuildErr == nil && name != "" {
-						_, _ = fmt.Fprintf(runtime.stderr, "[aih] 已切换到出口 %s（入口已重建）。\n", name)
-					}
-					return rebuildErr
-				})
-			} else {
-				healErr = retryRecovery(ctx, 15, 2*time.Second, rebuildSameSelection)
-			}
-			if healErr != nil {
-				return fmt.Errorf("出口恢复失败: %w", healErr)
-			}
-			if !options.json {
+				_, _ = fmt.Fprintf(runtime.stderr, "[aih] 出口暂不可用，保留原入口，下次请求或续约时重试：%v\n", healErr)
+			} else if !options.json {
 				writeServeEntrySummary(runtime, options, lease)
 			}
 		}

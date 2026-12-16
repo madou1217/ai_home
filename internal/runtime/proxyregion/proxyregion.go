@@ -104,7 +104,7 @@ func Parse(value string) (filter Filter, isFilter bool, err error) {
 		return Filter{}, false, nil
 	}
 	lower := strings.ToLower(text)
-	if lower == "auto" || lower == "pool" || strings.HasPrefix(lower, "ssh:") || strings.Contains(text, "://") {
+	if lower == "auto" || lower == "pool" || strings.HasPrefix(text, "node_") || strings.HasPrefix(text, "id:") || strings.HasPrefix(lower, "ssh:") || strings.Contains(text, "://") {
 		return Filter{}, false, nil
 	}
 	parts := strings.Split(text, ",")

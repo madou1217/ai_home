@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	proxySnapshotMaxBytes = 256 * 1024
-	proxyCacheTTL         = 5000 * time.Millisecond
+	proxySnapshotMaxBytes = 8 << 20
+	proxyCacheTTL         = time.Second
 	proxyRequestTimeout   = 650 * time.Millisecond
 )
 
@@ -183,15 +183,18 @@ func publicProxyCandidates(snapshot proxySnapshot) []proxySnapshotCandidate {
 		return nil
 	}
 	candidates := snapshot.Candidates
-	if len(candidates) > 256 {
-		candidates = candidates[:256]
-	}
 	nameCounts := make(map[string]int, len(candidates))
 	for _, row := range candidates {
 		nameCounts[row.Name]++
+		if row.ID != row.Name {
+			nameCounts[row.ID]++
+		}
 	}
-	result := make([]proxySnapshotCandidate, 0, len(candidates))
+	result := make([]proxySnapshotCandidate, 0, min(256, len(candidates)))
 	for _, row := range candidates {
+		if len(result) == 256 {
+			break
+		}
 		if !row.Available || len(row.ID) > 256 || !isSafeProxyValue(row.ID) {
 			continue
 		}
@@ -234,7 +237,7 @@ func formatProxyCandidates(rows []proxySnapshotCandidate) []proxyChoice {
 		if description == "" {
 			description = row.ID
 		}
-		result = append(result, proxyChoice{Value: row.ID, Description: description})
+		result = append(result, proxyChoice{Value: proxyregion.IDSelector(row.ID), Description: description})
 	}
 	for _, row := range rows {
 		name := row.Name
@@ -244,7 +247,9 @@ func formatProxyCandidates(rows []proxySnapshotCandidate) []proxyChoice {
 		if !isSafeProxyLabel(name) || strings.HasPrefix(name, "-") || strings.Contains(name, "://") {
 			continue
 		}
-		if name == "auto" || name == "pool" {
+		_, pinned, _ := proxyregion.PinnedID(name)
+		_, region, parseErr := proxyregion.Parse(name)
+		if pinned || region || parseErr != nil || strings.EqualFold(name, "auto") || strings.EqualFold(name, "pool") {
 			continue
 		}
 		if _, exists := idSet[name]; exists {
@@ -403,7 +408,7 @@ func fetchProxySnapshot(config proxyManagementConfig) proxySnapshot {
 	return snapshot
 }
 
-// listProxyCandidates 读取管理面的公开代理候选（5 秒本地快照，绝不发起租约）。
+// listProxyCandidates 读取管理面的公开代理候选（1 秒本地快照，绝不发起租约）。
 func listProxyCandidates(environment Environment, aiHome string) []proxyChoice {
 	if strings.TrimSpace(aiHome) == "" {
 		return nil

@@ -28,11 +28,12 @@ import (
 )
 
 const (
-	candidatesPath = "/v1/management/proxy-candidates"
-	leasesPath     = "/v1/management/proxy-leases"
-	upgradeToken   = "aih-proxy"
-	callTimeout    = 10 * time.Second
-	maxBodyBytes   = 256 * 1024
+	candidatesPath  = "/v1/management/proxy-candidates"
+	leasesPath      = "/v1/management/proxy-leases"
+	upgradeToken    = "aih-proxy"
+	callTimeout     = 10 * time.Second
+	maxBodyBytes    = 256 * 1024
+	maxCatalogBytes = 8 << 20 // snapshots may describe thousands of nodes
 	// ProviderProxyUnavailableHint 用于把传输错误翻译成可操作的一句提示。
 	ProviderProxyUnavailableHint = "受管代理需要可达的 Server 地址与管理密钥"
 )
@@ -98,7 +99,7 @@ func New(config Config) (*Client, error) {
 	}
 	api := config.HTTPClient
 	if api == nil {
-		api = &http.Client{Timeout: callTimeout}
+		api = &http.Client{Timeout: callTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	var transport *http.Transport
 	if baseTransport, ok := http.DefaultTransport.(*http.Transport); ok && baseTransport != nil {
@@ -161,7 +162,7 @@ func (client *Client) AvailableIDs(ctx context.Context) ([]string, error) {
 	ids := make([]string, 0, len(candidates))
 	for _, candidate := range candidates {
 		if candidate.Available && candidate.ID != "" {
-			ids = append(ids, candidate.ID)
+			ids = append(ids, proxyregion.IDSelector(candidate.ID))
 		}
 	}
 	if len(ids) == 0 {
@@ -204,7 +205,7 @@ func (client *Client) AvailableIDsMatching(ctx context.Context, filter proxyregi
 	}
 	ids := make([]string, 0, len(candidates))
 	for _, candidate := range candidates {
-		ids = append(ids, candidate.ID)
+		ids = append(ids, proxyregion.IDSelector(candidate.ID))
 	}
 	if len(ids) == 0 {
 		return nil, ErrNoCandidates
@@ -227,12 +228,16 @@ func (client *Client) RotationWithFilter(filter proxyregion.Filter, notify updat
 //
 // 候选池里的节点可能“租约可建、数据面 403/502”；只按顺序拿第一个会让
 // 临时入口看起来健康但浏览器完全不通。这里最多试 maxCandidates 个候选，
-// 用一次很短的 HTTP 请求验证出口，失败立即释放并换下一个。
+// 用有时限的 HTTPS 请求验证出口，失败立即释放并换下一个。
 func (client *Client) LeaseWorking(ctx context.Context, selector string, maxCandidates int) (Lease, error) {
 	selector = strings.TrimSpace(selector)
 	if maxCandidates <= 0 {
 		maxCandidates = 6
 	}
+	// Leave headroom for the 30s child ready deadline. Divide the remaining
+	// budget across candidates, returning unused time to subsequent attempts.
+	ctx, cancel := context.WithTimeout(ctx, 24*time.Second)
+	defer cancel()
 	filter, scoped, parseErr := proxyregion.Parse(selector)
 	if parseErr != nil {
 		return Lease{}, parseErr
@@ -247,32 +252,22 @@ func (client *Client) LeaseWorking(ctx context.Context, selector string, maxCand
 		// Try one candidate from every requested country before a second node
 		// from the same country. `us,jp` must not burn the whole probe budget
 		// on unavailable JP nodes before it ever reaches US.
-		ordered := make([]Candidate, 0, len(candidates))
 		seenCountry := make(map[string]bool)
+		seenID := make(map[string]bool, len(candidates))
 		for _, candidate := range candidates {
 			key := strings.ToUpper(strings.TrimSpace(candidate.Country))
-			if key == "" || seenCountry[key] {
-				continue
+			if key != "" && !seenCountry[key] && !seenID[candidate.ID] {
+				seenCountry[key], seenID[candidate.ID] = true, true
+				ids = append(ids, candidate.ID)
 			}
-			seenCountry[key] = true
-			ordered = append(ordered, candidate)
 		}
 		for _, candidate := range candidates {
-			duplicate := false
-			for _, existing := range ordered {
-				if existing.ID == candidate.ID {
-					duplicate = true
-					break
-				}
-			}
-			if !duplicate {
-				ordered = append(ordered, candidate)
+			if !seenID[candidate.ID] {
+				seenID[candidate.ID] = true
+				ids = append(ids, candidate.ID)
 			}
 		}
-		for _, candidate := range ordered {
-			ids = append(ids, candidate.ID)
-		}
-	case selector == "" || strings.EqualFold(selector, "auto") || strings.EqualFold(selector, "pool"):
+	case selector == "" || strings.EqualFold(selector, "auto"):
 		candidates, err := client.Candidates(ctx)
 		if err != nil {
 			return Lease{}, err
@@ -292,22 +287,27 @@ func (client *Client) LeaseWorking(ctx context.Context, selector string, maxCand
 	if len(ids) == 0 {
 		return Lease{}, ErrNoCandidates
 	}
+	ids = ids[:min(len(ids), maxCandidates)]
+	deadline, _ := ctx.Deadline()
 	var lastErr error
 	for index, id := range ids {
-		if index >= maxCandidates {
-			break
+		if err := ctx.Err(); err != nil {
+			return Lease{}, err
 		}
-		lease, err := client.Lease(ctx, id)
-		if err != nil {
-			lastErr = err
-			continue
+		left := time.Until(deadline) / time.Duration(len(ids)-index)
+		attempt, finish := context.WithTimeout(ctx, left)
+		lease, err := client.leaseResolved(attempt, id)
+		if err == nil {
+			err = client.probeLeaseEgress(attempt, lease)
 		}
-		if probeErr := client.probeLeaseEgress(ctx, lease); probeErr == nil {
+		finish()
+		if err == nil && ctx.Err() == nil {
 			return lease, nil
-		} else {
-			lastErr = probeErr
 		}
-		client.Release(lease.ID)
+		if lease.ID != "" {
+			client.release(lease.ID, time.Second)
+		}
+		lastErr = err
 	}
 	if lastErr == nil {
 		lastErr = errors.New("没有可用的代理出口")
@@ -315,43 +315,52 @@ func (client *Client) LeaseWorking(ctx context.Context, selector string, maxCand
 	return Lease{}, fmt.Errorf("没有通过出网探测的代理出口: %w", lastErr)
 }
 
-// probeLeaseEgress requests a tiny HTTP target through the lease by tunneling
-// through client.Connect(ctx, lease.ID) (the authenticated management Upgrade
-// stream) rather than dialing 127.0.0.1:<remotePort> on the client's loopback.
-// It accepts any 2xx/3xx response; 403/407/5xx and transport errors mean the
-// node is not usable even though its lease exists.
+// Check actual HTTPS egress through the authenticated Upgrade stream. Do not
+// require plaintext port 80, follow redirects or expose lease URLs in errors.
 func (client *Client) probeLeaseEgress(ctx context.Context, lease Lease) error {
-	endpoint, err := url.Parse(strings.TrimSpace(lease.ProxyURL))
-	if err != nil || endpoint == nil || endpoint.Host == "" {
-		return errors.New("代理租约地址无效")
+	if _, err := lease.credentials(); err != nil {
+		return err
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	endpoint, _ := url.Parse(lease.ProxyURL)
+	probeCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
 	transport := &http.Transport{
-		Proxy:             http.ProxyURL(endpoint),
-		DisableKeepAlives: true,
-		DialContext: func(dialCtx context.Context, _, _ string) (net.Conn, error) {
-			stream, connectErr := client.Connect(dialCtx, lease.ID)
-			if connectErr != nil {
-				return nil, connectErr
+		Proxy: http.ProxyURL(endpoint), DisableKeepAlives: true,
+		DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+			stream, err := client.Connect(probeCtx, lease.ID)
+			if err != nil {
+				return nil, err
 			}
-			return newUpgradeStreamConn(dialCtx, stream, endpoint.Host), nil
+			return newUpgradeStreamConn(probeCtx, stream, endpoint.Host), nil
 		},
 	}
 	defer transport.CloseIdleConnections()
-	request, err := http.NewRequestWithContext(probeCtx, http.MethodGet, "http://www.gstatic.com/generate_204", nil)
-	if err != nil {
-		return err
+	probe := &http.Client{Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	var lastErr error
+	targets := []string{"https://www.gstatic.com/generate_204", "https://example.com/"}
+	deadline, _ := probeCtx.Deadline()
+	for i, target := range targets {
+		if err := probeCtx.Err(); err != nil {
+			return err
+		}
+		request, err := http.NewRequestWithContext(probeCtx, http.MethodGet, target, nil)
+		if err != nil {
+			return err
+		}
+		probe.Timeout = time.Until(deadline) / time.Duration(len(targets)-i)
+		response, err := probe.Do(request)
+		if err != nil {
+			lastErr = errors.New("代理出口 HTTPS 连接失败或超时")
+			continue
+		}
+		_ = response.Body.Close()
+		if response.StatusCode >= 200 && response.StatusCode < 300 {
+			return nil
+		}
+		lastErr = fmt.Errorf("出口探测返回 HTTP %d", response.StatusCode)
 	}
-	response, err := (&http.Client{Transport: transport, Timeout: 3 * time.Second}).Do(request)
-	if err != nil {
-		return err
-	}
-	defer response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode >= 400 {
-		return fmt.Errorf("出口探测返回 HTTP %d", response.StatusCode)
-	}
-	return nil
+	return lastErr
 }
 
 type upgradeStreamAddr string
@@ -375,7 +384,9 @@ type upgradeStreamConn struct {
 func newUpgradeStreamConn(ctx context.Context, stream io.ReadWriteCloser, remote string) *upgradeStreamConn {
 	c := &upgradeStreamConn{ReadWriteCloser: stream, remote: remote}
 	if ctx != nil {
+		c.mu.Lock()
 		c.stop = context.AfterFunc(ctx, func() { _ = c.Close() })
+		c.mu.Unlock()
 	}
 	return c
 }
@@ -454,8 +465,11 @@ func (c *upgradeStreamConn) SetWriteDeadline(t time.Time) error { return c.setDe
 // 名称歧义、地区范围内没有候选或不可用时明确失败，绝不静默换成另一个出口。
 func (client *Client) Resolve(ctx context.Context, selector string) (string, error) {
 	selector = strings.TrimSpace(selector)
-	if selector == "" || selector == "auto" || selector == "pool" {
-		return selector, nil
+	if selector == "" || strings.EqualFold(selector, "auto") || strings.EqualFold(selector, "pool") {
+		return strings.ToLower(selector), nil
+	}
+	if id, pinned, err := proxyregion.PinnedID(selector); pinned {
+		return id, err
 	}
 	if filter, isFilter, parseErr := proxyregion.Parse(selector); parseErr != nil {
 		return "", parseErr
@@ -497,6 +511,12 @@ func (client *Client) Lease(ctx context.Context, selector string) (Lease, error)
 	if err != nil {
 		return Lease{}, err
 	}
+	return client.leaseResolved(ctx, resolved)
+}
+
+// The server authoritatively revalidates this ID. Never re-resolve an ID from a
+// previous snapshot as the name of a different node.
+func (client *Client) leaseResolved(ctx context.Context, resolved string) (Lease, error) {
 	var response struct {
 		OK       bool   `json:"ok"`
 		ID       string `json:"id"`
@@ -516,7 +536,11 @@ func (client *Client) Lease(ctx context.Context, selector string) (Lease, error)
 //
 // 入口凭据沿用租约令牌；管理密钥不会进入安装器环境或代理数据。
 func (client *Client) Acquire(ctx context.Context, selector string) (updateproxy.EgressLease, error) {
-	lease, err := client.Lease(ctx, selector)
+	resolved, err := client.Resolve(ctx, selector)
+	if err != nil {
+		return updateproxy.EgressLease{}, err
+	}
+	lease, err := client.leaseResolved(ctx, resolved)
 	if err != nil {
 		return updateproxy.EgressLease{}, err
 	}
@@ -548,16 +572,11 @@ func (client *Client) Acquire(ctx context.Context, selector string) (updateproxy
 		client.Release(lease.ID)
 		return updateproxy.EgressLease{}, errors.New("无法建立本机匿名代理入口")
 	}
-	once := false
-	release := func() {
-		if once {
-			return
-		}
-		once = true
+	release := sync.OnceFunc(func() {
 		_ = ingress.Close()
 		_ = anonymous.Close()
 		client.Release(lease.ID)
-	}
+	})
 	return updateproxy.EgressLease{
 		URL: ingress.HTTPURL(),
 		// 匿名入口必须给**不带 userinfo** 的地址：winget 的 --proxy 会把
@@ -566,7 +585,7 @@ func (client *Client) Acquire(ctx context.Context, selector string) (updateproxy
 		// 让客户端误以为需要认证。用裸 host:port 最干净。
 		AnonymousURL: "http://" + anonymous.HTTPAddress(),
 		Name:         lease.Name,
-		ID:           selector,
+		ID:           proxyregion.IDSelector(resolved),
 		Release:      release,
 	}, nil
 }
@@ -590,7 +609,11 @@ func (lease Lease) credentials() (proxyingress.Credentials, error) {
 
 // Release 释放远端租约；任务上下文已取消时也要能完成。
 func (client *Client) Release(id string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	client.release(id, 5*time.Second)
+}
+
+func (client *Client) release(id string, timeout time.Duration) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	_ = client.call(ctx, http.MethodDelete, leasesPath+"/"+url.PathEscape(id), nil, nil)
 }
@@ -657,13 +680,20 @@ func (client *Client) call(ctx context.Context, method, path string, payload, re
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		if strings.HasSuffix(path, "/renew") && (response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone) {
+			return fmt.Errorf("%w: HTTP %d", ErrLeaseLost, response.StatusCode)
+		}
 		return fmt.Errorf("代理管理 API 返回 HTTP %d", response.StatusCode)
 	}
 	if result == nil {
 		return nil
 	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, maxBodyBytes+1))
-	if err != nil || len(data) > maxBodyBytes || json.Unmarshal(data, result) != nil {
+	limit := maxBodyBytes
+	if path == candidatesPath {
+		limit = maxCatalogBytes
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
+	if err != nil || len(data) > limit || json.Unmarshal(data, result) != nil {
 		return errors.New("代理管理响应无效或过大")
 	}
 	return nil

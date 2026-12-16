@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction, TouchEvent } from 'react';
 import type { AggregatedProject, Session } from '@/types';
 import { sessionsAPI } from '@/services/api';
@@ -46,26 +46,26 @@ export function useChatSessionRestore(input: {
   initialSelection: PersistedChatSelection;
   selectedSession: Session | null;
   setSelectedSession: Dispatch<SetStateAction<Session | null>>;
-}): () => void {
+}) {
   const { initialSelection, selectedSession, setSelectedSession } = input;
-  const cancelledRef = useRef(false);
-  const cancel = useCallback(() => { cancelledRef.current = true; }, []);
-  const attemptedRef = useRef(false);
+  const cancelled = useRef(false);
+  const cancelChatRestore = useCallback(() => { cancelled.current = true; }, []);
+  const [missed, setMissed] = useState(false);
+  const pathless = Boolean(initialSelection.sessionId && !initialSelection.projectPath && !selectedSession);
   useEffect(() => {
-    if (attemptedRef.current) return;
-    attemptedRef.current = true;
-    if (selectedSession) return;
-    if (!initialSelection.sessionId || initialSelection.projectPath) return;
-    sessionsAPI.getChatSessions()
-      .then((list) => {
-        if (cancelledRef.current) return;
-        const match = matchPersistedChatSession(list, initialSelection);
-        if (match) setSelectedSession(match);
-      })
-      .catch(() => {});
-    return cancel;
-  }, [cancel, initialSelection, selectedSession, setSelectedSession]);
-  return cancel;
+    if (!pathless || cancelled.current) return;
+    let disposed = false;
+    const lookup = async () => {
+      const list = await sessionsAPI.getChatSessions().catch(() => []);
+      if (disposed || cancelled.current) return;
+      const match = matchPersistedChatSession(list, initialSelection);
+      if (match) setSelectedSession(match);
+      else setMissed(true); // Legacy Work links can also lack a project path.
+    };
+    void lookup();
+    return () => { disposed = true; };
+  }, [initialSelection, pathless, setSelectedSession]);
+  return { cancelChatRestore, pendingChatRestore: pathless && !missed };
 }
 
 export function triggerHapticFeedback(pattern: number | number[] = 12): void {

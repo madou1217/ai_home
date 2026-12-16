@@ -24,6 +24,7 @@ export class ProjectionState {
   private runtimeBinding?: RuntimeBinding;
   private capabilitySnapshot?: CapabilitySnapshot;
   private activeTurn?: ActiveTurn;
+  private turnEndedSeq?: number;
   private failedTurn?: FailedTurn;
   private streamFailure?: StreamFailure;
   private policy: Readonly<Record<string, unknown>> = {};
@@ -96,6 +97,7 @@ export class ProjectionState {
       sessionId,
       state: this.state,
       throughSeq,
+      turnEndedSeq: this.turnEndedSeq,
       gap,
       streamFailure: this.streamFailure,
       runtimeBinding: this.runtimeBinding,
@@ -140,6 +142,10 @@ export class ProjectionState {
         this.activeTurn = { ...activeTurn, metrics: { ...activeTurn.metrics, ...event.payload.metrics } };
       }
       return true;
+    }
+    if (event.type === 'turn.completed' || event.type === 'turn.failed'
+      || event.type === 'turn.interrupted' || event.type === 'run.lost') {
+      this.turnEndedSeq = event.seq;
     }
     if (event.type === 'turn.failed' && event.turnId) {
       this.failedTurn = {

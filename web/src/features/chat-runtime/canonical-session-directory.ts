@@ -144,7 +144,7 @@ export function resolveCanonicalSessionDirectoryFocus(
   session: Session | null,
   persisted: CanonicalSessionDirectoryFocus,
 ): CanonicalSessionDirectoryFocus {
-  if (session?.draft) return {};
+  if (session && (session.draft || !session.projectPath)) return {};
   return {
     provider: session?.provider || persisted.provider,
     projectPath: session?.projectPath || persisted.projectPath,

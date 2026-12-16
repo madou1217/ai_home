@@ -77,7 +77,7 @@ export function useChatPageState(
   options: { readonly urlSelectionOnly?: boolean; readonly desktopSidebar?: boolean } = {},
 ) {
   // 桌面主站由路由决定模式；快捷小窗与移动端继续走 localStorage / 会话 projectPath 的既有逻辑。
-  const routeDrivenMode = !mobile && !launchMode && !options.urlSelectionOnly;
+  const routeDrivenMode = (!mobile || options.desktopSidebar === true) && !launchMode && !options.urlSelectionOnly;
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() => {
     // 快捷唤起指定了模式：本次打开用它，但不写回偏好（不改用户在主窗口的习惯）。
     if (launchMode) return launchMode;
@@ -134,7 +134,7 @@ export function useChatPageState(
   // 从 /work 进入时，若恢复出的是上次的纯聊天会话，原 effect 会立刻
   // handleModeChange('chat') 把 URL replace 回 /chat，表现为点 Work 后弹回 Chat。
   // 用 ref 跳过首次（含异步恢复）的会话回写；之后用户主动点选会话仍照常切模式。
-  const initialRouteModeRef = useRef(routeDrivenMode ? resolveExplicitRouteMode() : null);
+  const initialRouteModeRef = useRef(!mobile && routeDrivenMode ? resolveExplicitRouteMode() : null);
   const initialSessionKeyRef = useRef<string | undefined>(undefined);
   useEffect(() => {
     // 桌面主站的模式由路由决定（/chat vs /work），会话恢复不能反向改写路由，
@@ -147,14 +147,21 @@ export function useChatPageState(
     // 同一个会话重复触发（异步恢复 / StrictMode 二次执行）也不覆盖路由模式。
     if (initialRouteModeRef.current && key === initialSessionKeyRef.current) return;
     handleModeChange(session.projectPath ? 'work' : 'chat');
-  }, [projectCatalog.selectedSession?.id, projectCatalog.selectedSession?.projectPath, handleModeChange]);
+  }, [projectCatalog.selectedSession?.id, projectCatalog.selectedSession?.projectPath, handleModeChange, routeDrivenMode]);
+  // chat 模式会话(无 projectPath)不在 canonical/project 目录里,需单独从 chat-sessions 恢复
+  const { cancelChatRestore, pendingChatRestore } = useChatSessionRestore({
+    initialSelection: initialSelectionRef.current,
+    selectedSession: projectCatalog.selectedSession,
+    setSelectedSession: projectCatalog.setSelectedSession,
+  });
   const { workScope, handleWorkScopeChange, directoryProjects } = useWorkDirectory(
     projectCatalog,
-    workspaceMode === 'work' && Boolean(options.desktopSidebar),
+    workspaceMode,
+    Boolean(options.desktopSidebar),
     initialSelectionRef.current,
   );
   const canonicalDirectory = useCanonicalSessionDirectory(
-    directoryProjects,
+    pendingChatRestore ? [] : directoryProjects,
     resolveCanonicalSessionDirectoryFocus(projectCatalog.selectedSession, {
       provider: initialSelectionRef.current.provider,
       projectPath: initialSelectionRef.current.projectPath,
@@ -172,19 +179,13 @@ export function useChatPageState(
   const [mobileShowChat, setMobileShowChat] = useState(false);
   const cancelCanonicalRestore = useCanonicalSessionRestore({
     initialSelection: initialSelectionRef.current,
-    ready: canonicalDirectory.ready,
+    ready: !pendingChatRestore && canonicalDirectory.ready,
     directoryProjects: canonicalDirectory.projects,
     catalogProjects: projectCatalog.projects,
     selectedSession: projectCatalog.selectedSession,
     setSelectedProject: projectCatalog.setSelectedProject,
     setSelectedSession: projectCatalog.setSelectedSession,
     setExpandedProjects: projectCatalog.setExpandedProjects,
-  });
-  // chat 模式会话(无 projectPath)不在 canonical/project 目录里,需单独从 chat-sessions 恢复
-  const cancelChatRestore = useChatSessionRestore({
-    initialSelection: initialSelectionRef.current,
-    selectedSession: projectCatalog.selectedSession,
-    setSelectedSession: projectCatalog.setSelectedSession,
   });
   const cancelSelectionRestore = useCallback(() => {
     initialSelectionRef.current = {};

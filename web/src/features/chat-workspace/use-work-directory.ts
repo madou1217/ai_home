@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
+import type { WorkspaceMode } from '@/components/chat/ModeSelector';
 import type { ProjectCatalog } from './use-project-catalog';
 import type { PersistedChatSelection } from './runtime-types';
 
@@ -15,7 +16,8 @@ function savedScope(): WorkScope {
 
 export function useWorkDirectory(
   catalog: ProjectCatalog,
-  desktopWork: boolean,
+  mode: WorkspaceMode,
+  desktopSidebar: boolean,
   initial: PersistedChatSelection,
 ) {
   const [preference] = useState(savedScope);
@@ -24,6 +26,7 @@ export function useWorkDirectory(
     ? null : new URLSearchParams(window.location.search).get('projectPath'));
   // Trust the server's workspace descriptor, not a local path suffix. An explicit
   // tab click wins even when the project snapshot arrives after the click.
+  const desktopWork = mode === 'work' && desktopSidebar;
   const linked = linkedPath && catalog.displayProjects.find((project) => project.path === linkedPath);
   const workScope = choice ?? (desktopWork && linked ? (linked.remote ? 'remote' : 'local') : preference);
   const handleWorkScopeChange = useCallback((scope: WorkScope) => {
@@ -37,8 +40,16 @@ export function useWorkDirectory(
   const pendingLink = !choice && linkedPath && !linked && catalog.loadingProjects;
   const scoped = desktopWork && (workScope === 'remote' || pendingLink)
     && (Boolean(path) || !initial.sessionId);
-  const directoryProjects = useMemo(() => scoped
-    ? catalog.displayProjects.filter((project) => project.path === path)
-    : catalog.displayProjects, [catalog.displayProjects, path, scoped]);
+  const legacyLookup = Boolean(initial.sessionId && !initial.projectPath && !catalog.selectedSession);
+  const directoryProjects = useMemo(() => {
+    // Pure Chat has its own list. Only a missed pathless restore needs to
+    // search Work, or the open Work session needs to survive a mode change.
+    if (mode === 'chat' && !legacyLookup && !catalog.selectedSession?.projectPath && !initial.projectPath) return [];
+    if (scoped || (mode === 'chat' && !legacyLookup)) {
+      return catalog.displayProjects.filter((project) => project.path === path);
+    }
+    return catalog.displayProjects;
+  }, [catalog.displayProjects, catalog.selectedSession?.projectPath, initial.projectPath,
+    legacyLookup, mode, path, scoped]);
   return { workScope, handleWorkScopeChange, directoryProjects };
 }

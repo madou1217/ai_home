@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { buildAppHref } from '@/services/app-navigation';
 import { useSessionSelector } from '@/chat-runtime';
 import SettingStatusTag, { type SettingStatusState } from '@/components/ui/SettingStatusTag';
 import type {
@@ -26,7 +27,7 @@ import {
 } from './fresh-plan-implementation-workflow';
 import { PlanImplementationWorkflow } from './plan-implementation-workflow';
 import type { PlanImplementationRuntimePort } from './plan-implementation-workflow';
-import { sessionConnectionPresentation } from './session-connection-presentation';
+import { runtimeFailurePresentation, sessionConnectionPresentation } from './session-connection-presentation';
 import { SessionRuntimeActions } from './session-runtime-actions';
 import type { ApprovalMode, SessionRuntimeTarget } from './session-surface-policy';
 import { useRuntimeComposerCatalog } from './use-runtime-composer-catalog';
@@ -69,6 +70,11 @@ export default function SessionWorkspace(props: Props) {
     [firstTextPaintProbe, props.controller],
   );
   const composerCatalog = useRuntimeComposerCatalog(props.controller);
+  const accountError = composerCatalog.error === 'native_account_disabled'
+    || composerCatalog.error === 'native_account_not_found' ? composerCatalog.error : undefined;
+  const readOnly = Boolean(props.runtimeTarget.readOnly || accountError);
+  const verifyingAccount = workspaceMode === 'work' && composerCatalog.loading
+    && Boolean(props.runtimeTarget.sessionId || props.runtimeTarget.nativeSessionId);
   const connection = sessionConnectionPresentation(projection.connectionState);
   useEffect(() => () => firstTextPaintProbe.dispose(), [firstTextPaintProbe]);
   useNativeSessionReporter(projection.nativeSessionId, props.onNativeSessionBound);
@@ -89,8 +95,14 @@ export default function SessionWorkspace(props: Props) {
   );
   useEffect(() => () => freshPlanWorkflow.dispose(), [freshPlanWorkflow]);
   useTurnCompletionNotification(props.controller.store, props.runtimeTarget.provider as Provider);
+  // An initial idle snapshot is not a completion. Also handle a resync that
+  // skips the terminal event, without refreshing on a callback identity change.
+  const lastTurn = useRef({ controller: props.controller, state: projection.state, ended: projection.turnEndedSeq });
   useEffect(() => {
-    if (projection.state !== 'idle') return;
+    const previous = lastTurn.current;
+    lastTurn.current = { controller: props.controller, state: projection.state, ended: projection.turnEndedSeq };
+    if (previous.controller !== props.controller || projection.state !== 'idle'
+      || (previous.state === 'idle' && previous.ended === projection.turnEndedSeq)) return;
     if (workspaceMode === 'chat') {
       window.dispatchEvent(new Event('aih:chat-sessions-changed'));
       return;
@@ -100,7 +112,7 @@ export default function SessionWorkspace(props: Props) {
       provider: props.runtimeTarget.provider as Provider,
       projectPath: props.runtimeTarget.projectPath,
     });
-  }, [projection.state, props.controller.sessionId, props.onProjectsRefresh,
+  }, [projection.state, projection.turnEndedSeq, props.controller, props.onProjectsRefresh,
     workspaceMode, props.runtimeTarget.projectPath, props.runtimeTarget.provider]);
   const implementCurrent = useCallback(async (sourceTurnId: string): Promise<void> => {
     await currentPlanWorkflow.execute(sourceTurnId);
@@ -124,9 +136,18 @@ export default function SessionWorkspace(props: Props) {
         chat={workspaceMode === 'chat'} />
       {projection.parentSessionId ? <BranchParentLink parentSessionId={projection.parentSessionId}
         regenerated={projection.regenerated} target={props.runtimeTarget} /> : null}
-      {props.runtimeTarget.readOnly ? (
+      {readOnly ? (
         <div className={styles.runtimeNotice} role="status">
-          当前会话正在运行，此窗口仅提供实时预览；回复结束后可继续发送。
+          {accountError ? (
+            <>
+              {runtimeFailurePresentation({ code: accountError, message: accountError }).title}，当前仅可查看。
+              <a href={buildAppHref('/accounts', new URLSearchParams({
+                provider: props.runtimeTarget.provider, accountRef: props.accountRef,
+              }).toString())}>管理原账号</a>，或用其他账号新建会话。
+            </>
+          ) : projection.state === 'idle' || projection.state === 'closed'
+            ? '当前窗口为只读预览，发送需要会话绑定的账号。'
+            : '当前会话正在运行，此窗口仅提供实时预览。'}
         </div>
       ) : null}
       <ConversationTimeline
@@ -138,13 +159,13 @@ export default function SessionWorkspace(props: Props) {
         workspaceMode={workspaceMode}
         mobile={props.mobile}
         onBranchSession={props.onBranchSession}
-        readOnly={props.runtimeTarget.readOnly}
+        readOnly={readOnly || verifyingAccount}
       />
       <div className={styles.workspaceDock} data-runtime-workspace-dock="true">
         <fieldset
           className={styles.workspaceDockControls}
-          disabled={!connection.interactive || props.runtimeTarget.readOnly}
-          data-disabled={!connection.interactive || props.runtimeTarget.readOnly}
+          disabled={!connection.interactive || readOnly || verifyingAccount}
+          data-disabled={!connection.interactive || readOnly || verifyingAccount}
         >
           {workspaceMode !== 'chat' ? <PlanImplementationPrompt
             store={props.controller.store}
@@ -255,6 +276,7 @@ function selectWorkspaceProjection(projection: SessionProjection) {
     state: projection.state,
     connectionState: projection.connectionState,
     throughSeq: projection.throughSeq,
+    turnEndedSeq: projection.turnEndedSeq,
     nativeSessionId: projection.runtimeBinding?.nativeSessionId,
     failedTurnId: projection.failedTurn?.turnId,
     activeTurnStartedAt: projection.activeTurn?.startedAt,

@@ -33,6 +33,8 @@ export interface SessionProjection {
   readonly connectionState: SessionConnectionState;
   readonly state: SessionState;
   readonly throughSeq: number;
+  /** Last terminal event received live (even if a whole turn fits in one render frame). */
+  readonly turnEndedSeq?: number;
   readonly gap?: ProjectionGap;
   readonly streamFailure?: StreamFailure;
   readonly runtimeBinding?: RuntimeBinding;

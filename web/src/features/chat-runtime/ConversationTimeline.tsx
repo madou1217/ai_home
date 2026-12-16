@@ -83,12 +83,12 @@ export default function ConversationTimeline({
   useEffect(() => {
     let disposed = false;
     setCommands([]);
-    if (connection.interactive) void controller.getCommandCatalog().then(
+    if (connection.interactive && !readOnly) void controller.getCommandCatalog().then(
       (catalog) => { if (!disposed) setCommands(catalog); },
       () => { if (!disposed) setCommands([]); },
     );
     return () => { disposed = true; };
-  }, [controller, connection.interactive]);
+  }, [controller, connection.interactive, readOnly]);
   // 会话内检索(Cmd/Ctrl+F,事件源在 Chat.tsx;快捷键事实源见 chat-global-shortcuts)。
   // 消息序与 DOM 中 [data-chat-anchor-key] 行序一致:每条 message item 恰好渲染一行。
   const [searchOpen, setSearchOpen] = useState(false);

@@ -89,12 +89,15 @@ export function resolveNativeSessionAdoption(
       && current.accountRef === branch.accountRef && current.projectPath === branch.projectPath && !current.draft;
     return { nativeSessionId, session: unchanged ? null : branch };
   }
-  const unchanged = current.id === nativeSessionId && current.draft === false;
+  const unchanged = current.id === nativeSessionId && !current.draft
+    && current.runtimeSessionId === resolved.sessionId && current.accountRef === resolved.executionAccountRef;
   return {
     nativeSessionId,
     session: unchanged ? null : {
       ...current,
       id: nativeSessionId,
+      runtimeSessionId: resolved.sessionId,
+      accountRef: resolved.executionAccountRef,
       draft: false,
       updatedAt: Math.max(current.updatedAt, resolved.updatedAt),
       projectPath: resolved.projectPath || current.projectPath || fallbackProjectPath,

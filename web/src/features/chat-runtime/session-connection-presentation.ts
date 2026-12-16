@@ -34,6 +34,18 @@ const DEFAULT_FAILURE_PRESENTATION: RuntimeFailurePresentation = {
 };
 
 const FAILURE_PRESENTATION_BY_CODE: Readonly<Record<string, RuntimeFailurePresentation>> = {
+  native_account_disabled: {
+    title: '会话绑定的账号已停用',
+    description: '请在账号管理中启用原账号后重新打开，或用其他账号新建会话。',
+  },
+  native_account_not_found: {
+    title: '找不到会话绑定的账号',
+    description: '请检查原账号是否仍在当前服务器上，或用其他账号新建会话。',
+  },
+  provider_cli_not_found: {
+    title: '未找到运行会话所需的 CLI',
+    description: '请检查运行该会话的 AIH Server 是否可以启动对应的 CLI。',
+  },
   chat_session_identity_mismatch: {
     title: '会话与当前工作区或账号不匹配',
     description: '请从会话所属项目重新打开，或在当前工作区新建会话。',

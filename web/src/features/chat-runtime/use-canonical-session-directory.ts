@@ -138,7 +138,7 @@ export function useCanonicalSessionDirectory(
       () => mergeCanonicalSessionDirectory(projects, directory.sessions),
       [directory.sessions, projects],
     ),
-    ready: status === 'ready' && (!focusQuery || focusLoaded),
+    ready: status === 'ready' && (focusQuery ? focusLoaded : !baseQueries.length || base.key === baseKey),
     bindingLookup: !focusQuery ? 'unbound'
       : focusLoaded ? (focused.result.sessions.length ? 'bound' : 'unbound')
       : focused.status === 'failed' ? 'failed' : 'pending',

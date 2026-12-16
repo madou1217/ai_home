@@ -413,7 +413,7 @@ func (s *Service) PreviewNodes(raw map[string]any) ([]PreviewNodeItem, error) {
 	out := make([]PreviewNodeItem, 0, len(sel.Entries))
 	for _, e := range sel.Entries {
 		out = append(out, PreviewNodeItem{
-			ID:       e.Node.Str("id"),
+			ID:       e.ID,
 			Name:     e.Name,
 			Protocol: strings.ToLower(e.Node.Str("protocol")),
 			Region:   e.RegionID,
@@ -744,26 +744,44 @@ func (s *Service) SetSourceEnabled(subscriptionID string, enabled bool) (PublicS
 		return PublicSourceView{}, errInvalid("managed_source_read_only")
 	}
 	var updated Subscription
-	found := false
+	var refreshRemote bool
 	_, err := s.store.MutateProxyPool(func(data *ProxyPoolStoreData) error {
 		for i := range data.Subscriptions {
-			if data.Subscriptions[i].ID == subscriptionID {
-				if isManagedSource(data.Subscriptions[i]) {
-					return errInvalid("managed_source_read_only")
-				}
-				found = true
-				data.Subscriptions[i].Enabled = enabled
-				updated = data.Subscriptions[i]
-				return nil
+			sub := &data.Subscriptions[i]
+			if sub.ID != subscriptionID {
+				continue
 			}
+			if isManagedSource(*sub) {
+				return errInvalid("managed_source_read_only")
+			}
+			// Edits made while disabled have no successful sync for the new
+			// content. Do not re-enable stale local nodes, even momentarily.
+			if enabled && !sub.Enabled && sub.LastSyncedAt == nil {
+				if sub.Kind == "local" {
+					parsed, err := parseSourceNodes(sub.Content)
+					if err != nil {
+						return err
+					}
+					if _, err := reconcileSubscriptionNodes(data, subscriptionID, parsed, s.now().UnixMilli()); err != nil {
+						return err
+					}
+				} else {
+					refreshRemote = true
+				}
+			}
+			sub.Enabled = enabled
+			updated = *sub
+			return nil
 		}
 		return errInvalid("subscription_not_found")
 	})
 	if err != nil {
 		return PublicSourceView{}, err
 	}
-	if !found {
-		return PublicSourceView{}, errInvalid("subscription_not_found")
+	if refreshRemote {
+		if _, _, err := s.syncRunner.startOne(SyncJobEntry{ID: updated.ID, Name: updated.Name}, true); err != nil {
+			return PublicSourceView{}, err
+		}
 	}
 	return toPublicSource(updated), nil
 }
@@ -773,28 +791,28 @@ func deterministicSubID(rawURL, name string) string {
 	return "sub_" + hex.EncodeToString(sum[:])[:12]
 }
 
+// The signature is both the in-flight key and the compare-and-swap token for
+// this source. Never retain a subscription URL or local content as a map key.
 func sourceSignatureKey(sub Subscription) string {
-	u := ""
-	if sub.URL != nil {
-		u = *sub.URL
-	}
-	ua := ""
-	if sub.UserAgent != nil {
-		ua = *sub.UserAgent
-	}
-	raw, _ := json.Marshal([]any{sub.Kind, u, ua, sub.Content})
-	return string(raw)
+	raw, _ := json.Marshal([]any{sub.ID, sub.Kind, sub.URL, sub.UserAgent, sub.Content, sub.Enabled, sub.LastSyncedAt})
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
 
 // SaveSourceRecord 仅持久化订阅源元数据，不触发同步。
 func (s *Service) SaveSourceRecord(raw map[string]any) (Subscription, error) {
+	saved, _, err := s.saveSourceRecord(raw)
+	return saved, err
+}
+
+func (s *Service) saveSourceRecord(raw map[string]any) (Subscription, bool, error) {
 	if raw == nil {
-		return Subscription{}, errInvalid("invalid_subscription")
+		return Subscription{}, false, errInvalid("invalid_subscription")
 	}
 	reqID := strings.TrimSpace(stringField(raw, "id"))
 	rawKind := strings.TrimSpace(stringField(raw, "kind"))
 	if reqID == managedSSHSourceID || strings.EqualFold(rawKind, "managed") {
-		return Subscription{}, errInvalid("managed_source_read_only")
+		return Subscription{}, false, errInvalid("managed_source_read_only")
 	}
 	rawURL := strings.TrimSpace(stringField(raw, "url"))
 	rawContent, hasContent := raw["content"].(string)
@@ -802,6 +820,7 @@ func (s *Service) SaveSourceRecord(raw map[string]any) (Subscription, error) {
 	name := strings.TrimSpace(stringField(raw, "name"))
 
 	var saved Subscription
+	var changed bool
 	_, err := s.store.MutateProxyPool(func(data *ProxyPoolStoreData) error {
 		var existing *Subscription
 		existingIdx := -1
@@ -851,16 +870,6 @@ func (s *Service) SaveSourceRecord(raw map[string]any) (Subscription, error) {
 		if vErr != nil {
 			return vErr
 		}
-		enabled := true
-		if existing != nil {
-			enabled = existing.Enabled
-		}
-		if rawEnabled, hasEnabled := raw["enabled"]; hasEnabled {
-			if b, ok := toBool(rawEnabled); ok {
-				enabled = b
-			}
-		}
-
 		id := reqID
 		if id == "" {
 			if cleanKind == "local" {
@@ -868,6 +877,22 @@ func (s *Service) SaveSourceRecord(raw map[string]any) (Subscription, error) {
 			} else {
 				id = deterministicSubID(*cleanURL, name)
 			}
+			for i := range data.Subscriptions {
+				cur := &data.Subscriptions[i]
+				if cur.ID != id {
+					continue
+				}
+				// A previous edit may have changed the URL behind a deterministic ID.
+				if cleanURL == nil || cur.Kind != cleanKind || cur.URL == nil || *cur.URL != *cleanURL {
+					return errInvalid("duplicate_subscription_id")
+				}
+				existing, existingIdx = cur, i
+				break
+			}
+		}
+		enabled := existing == nil || existing.Enabled
+		if b, ok := toBool(raw["enabled"]); ok {
+			enabled = b
 		}
 		rec := Subscription{
 			ID:        id,
@@ -878,68 +903,42 @@ func (s *Service) SaveSourceRecord(raw map[string]any) (Subscription, error) {
 			UserAgent: cleanUA,
 			Enabled:   enabled,
 		}
+		changed = true
 		if existing != nil {
 			rec.NodeCount = existing.NodeCount
 			rec.LastSyncedAt = existing.LastSyncedAt
 			rec.UserInfo = existing.UserInfo
+			// Compare against the record we actually replace, under the write lock.
+			changed = sourceSignatureKey(*existing) != sourceSignatureKey(rec)
+			if changed {
+				rec.LastSyncedAt = nil
+				rec.UserInfo = nil
+			}
 			data.Subscriptions[existingIdx] = rec
 		} else {
-			matchIdx := -1
-			for i := range data.Subscriptions {
-				if data.Subscriptions[i].ID == id {
-					matchIdx = i
-					break
-				}
-			}
-			if matchIdx >= 0 {
-				rec.NodeCount = data.Subscriptions[matchIdx].NodeCount
-				rec.LastSyncedAt = data.Subscriptions[matchIdx].LastSyncedAt
-				rec.UserInfo = data.Subscriptions[matchIdx].UserInfo
-				data.Subscriptions[matchIdx] = rec
-			} else {
-				data.Subscriptions = append(data.Subscriptions, rec)
-			}
+			data.Subscriptions = append(data.Subscriptions, rec)
 		}
 		saved = rec
 		return nil
 	})
-	return saved, err
+	return saved, changed, err
 }
 
 // SaveSource 保存订阅源并根据类型触发本地解析或远端异步同步。
 func (s *Service) SaveSource(ctx context.Context, raw map[string]any) (map[string]any, error) {
-	if raw == nil {
-		return nil, errInvalid("invalid_subscription")
-	}
-	reqID := strings.TrimSpace(stringField(raw, "id"))
-	var previous *Subscription
-	if reqID != "" {
-		pool, err := s.store.ReadProxyPool()
-		if err != nil {
-			return nil, err
-		}
-		for i := range pool.Subscriptions {
-			if pool.Subscriptions[i].ID == reqID {
-				cp := pool.Subscriptions[i]
-				previous = &cp
-				break
-			}
-		}
-	}
-
-	saved, err := s.SaveSourceRecord(raw)
+	saved, changed, err := s.saveSourceRecord(raw)
 	if err != nil {
 		return nil, err
 	}
 	pub := toPublicSource(saved)
-	if previous != nil && sourceSignatureKey(*previous) == sourceSignatureKey(saved) {
+	if !saved.Enabled || (!changed && saved.LastSyncedAt != nil) {
 		return map[string]any{"ok": true, "applied": true, "subscription": pub}, nil
 	}
 	if saved.Kind == "local" {
-		syncRes := s.SyncSource(ctx, saved.ID)
+		syncRes := s.syncSnapshot(ctx, saved)
 		return map[string]any{"ok": true, "applied": true, "subscription": pub, "sync": syncRes}, nil
 	}
-	job, _, jErr := s.syncRunner.StartOne(SyncJobEntry{ID: saved.ID, Name: saved.Name})
+	job, _, jErr := s.syncRunner.startOne(SyncJobEntry{ID: saved.ID, Name: saved.Name}, changed)
 	if jErr != nil {
 		return map[string]any{
 			"ok":           true,
@@ -1040,27 +1039,6 @@ func (s *Service) SyncSource(ctx context.Context, subscriptionID string) SourceS
 	if subscriptionID == managedSSHSourceID {
 		return SourceSyncResult{OK: false, Error: "managed_source_read_only"}
 	}
-	s.mu.Lock()
-	if existing, ok := s.inFlightSyncs[subscriptionID]; ok {
-		s.mu.Unlock()
-		<-existing.done
-		return existing.res
-	}
-	call := &inFlightSyncCall{done: make(chan struct{})}
-	s.inFlightSyncs[subscriptionID] = call
-	s.mu.Unlock()
-
-	res := s.doSyncSource(ctx, subscriptionID)
-
-	s.mu.Lock()
-	delete(s.inFlightSyncs, subscriptionID)
-	call.res = res
-	close(call.done)
-	s.mu.Unlock()
-	return res
-}
-
-func (s *Service) doSyncSource(ctx context.Context, subscriptionID string) SourceSyncResult {
 	pool, err := s.store.ReadProxyPool()
 	if err != nil {
 		return SourceSyncResult{OK: false, Error: errorCodeOf(err)}
@@ -1083,8 +1061,47 @@ func (s *Service) doSyncSource(ctx context.Context, subscriptionID string) Sourc
 		return SourceSyncResult{OK: false, Error: "subscription_disabled"}
 	}
 
+	return s.syncSnapshot(ctx, *sub)
+}
+
+func (s *Service) syncSnapshot(ctx context.Context, sub Subscription) SourceSyncResult {
+	key := sourceSignatureKey(sub)
+	s.mu.Lock()
+	if existing := s.inFlightSyncs[key]; existing != nil {
+		s.mu.Unlock()
+		select {
+		case <-existing.done:
+			return existing.res
+		case <-ctx.Done():
+			return SourceSyncResult{Error: errorCodeOf(ctx.Err())}
+		}
+	}
+	call := &inFlightSyncCall{done: make(chan struct{})}
+	s.inFlightSyncs[key] = call
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.inFlightSyncs, key)
+		close(call.done)
+		s.mu.Unlock()
+	}()
+	call.res = s.doSyncSource(ctx, sub, key)
+	return call.res
+}
+
+func parseSourceNodes(content string) ([]ProxyNode, error) {
+	parsed, err := ParseImportContent(content)
+	if err != nil {
+		return nil, err
+	}
+	if len(parsed.Nodes) == 0 {
+		return nil, errInvalid("no_valid_proxy_nodes_found")
+	}
+	return parsed.Nodes, nil
+}
+
+func (s *Service) doSyncSource(ctx context.Context, sub Subscription, key string) SourceSyncResult {
 	var content string
-	var fetchedURL string
 	var userInfo *SubscriptionUserInfo
 	if sub.Kind == "local" {
 		content = sub.Content
@@ -1102,16 +1119,12 @@ func (s *Service) doSyncSource(ctx context.Context, subscriptionID string) Sourc
 			return SourceSyncResult{OK: false, Error: errorCodeOf(fErr), Message: fErr.Error()}
 		}
 		content = fetched.Content
-		fetchedURL = fetched.FinalURL
 		userInfo = fetched.UserInfo
 	}
 
-	parsed, pErr := ParseImportContent(content)
+	parsed, pErr := parseSourceNodes(content)
 	if pErr != nil {
 		return SourceSyncResult{OK: false, Error: errorCodeOf(pErr), Message: pErr.Error()}
-	}
-	if len(parsed.Nodes) == 0 {
-		return SourceSyncResult{OK: false, Error: "no_valid_proxy_nodes_found", Count: 0}
 	}
 
 	syncedAt := s.now().UnixMilli()
@@ -1127,25 +1140,20 @@ func (s *Service) doSyncSource(ctx context.Context, subscriptionID string) Sourc
 		if curIdx == -1 {
 			return errInvalid("subscription_not_found")
 		}
-		curURL := ""
-		if data.Subscriptions[curIdx].URL != nil {
-			curURL = *data.Subscriptions[curIdx].URL
-		}
-		prevURL := ""
-		if sub.URL != nil {
-			prevURL = *sub.URL
-		}
-		if curURL != prevURL {
+		cur := &data.Subscriptions[curIdx]
+		if isManagedSource(*cur) || !cur.Enabled || sourceSignatureKey(*cur) != key {
 			return errInvalid("subscription_changed_during_sync")
 		}
-		insertedCount = ReconcileSubscriptionNodes(data, sub.ID, parsed.Nodes, syncedAt)
-		if sub.Kind != "local" {
-			if fetchedURL != "" {
-				// 保留原订阅 URL 不篡改重定向后的地址（与 JS store.replaceSubscriptionNodes 行为一致），仅写 userInfo。
-			}
-			if userInfo != nil {
-				data.Subscriptions[curIdx].UserInfo = userInfo
-			}
+		if cur.LastSyncedAt != nil && syncedAt <= *cur.LastSyncedAt {
+			syncedAt = *cur.LastSyncedAt + 1
+		}
+		var err error
+		insertedCount, err = reconcileSubscriptionNodes(data, sub.ID, parsed, syncedAt)
+		if err != nil {
+			return err
+		}
+		if userInfo != nil {
+			cur.UserInfo = userInfo
 		}
 		return nil
 	})
@@ -1253,7 +1261,7 @@ func (s *Service) AllNodes() ([]map[string]any, error) {
 	out := make([]map[string]any, 0, len(pool.Nodes))
 	for _, n := range pool.Nodes {
 		out = append(out, map[string]any{
-			"id":       n.Str("id"),
+			"id":       DeterministicNodeID(n, n.Str("subscriptionId")),
 			"name":     n.Str("name"),
 			"protocol": NormalizeProtocolAlias(n.Str("protocol")),
 			"sourceId": n.Str("subscriptionId"),
@@ -1272,31 +1280,51 @@ func (s *Service) SetNodeChain(nodeID, chainRef string) (map[string]any, error) 
 	ref := strings.TrimSpace(chainRef)
 	var updated map[string]any
 	_, err := s.store.MutateProxyPool(func(data *ProxyPoolStoreData) error {
-		idx := -1
-		for i, n := range data.Nodes {
-			if n.Str("id") == id {
-				idx = i
-				break
+		byID := make(map[string]ProxyNode, len(data.Nodes))
+		refs := make(nodeReferences)
+		for _, n := range data.Nodes {
+			if n == nil {
+				continue
+			}
+			nodeID := DeterministicNodeID(n, n.Str("subscriptionId"))
+			refs.add(nodeID, nodeID)
+			refs.add(BuildProxyNodeConnectionKey(n), nodeID)
+			if _, duplicate := byID[nodeID]; duplicate {
+				byID[nodeID] = nil
+			} else {
+				byID[nodeID] = n
 			}
 		}
-		if idx == -1 {
+		node, exists := byID[id]
+		if !exists {
 			return errInvalid("proxy_node_not_found")
 		}
-		if isManagedSSHNode(data.Nodes[idx]) {
+		if node == nil {
+			return errInvalid("duplicate_proxy_node_id")
+		}
+		if isManagedSSHNode(node) {
 			return errInvalid("managed_source_read_only")
+		}
+		node["id"] = id
+		if target, ok := refs[ref]; ok {
+			if target == "" || byID[target] == nil {
+				return errInvalid("invalid_proxy_chain_ambiguous")
+			}
+			ref = target
+			byID[target]["id"] = target
 		}
 		if failCode := ValidateChainRef(data.Nodes, id, ref); failCode != "" {
 			return errInvalid(failCode)
 		}
 		if ref != "" {
-			data.Nodes[idx]["chain"] = ref
+			node["chain"] = ref
 		} else {
-			delete(data.Nodes[idx], "chain")
+			delete(node, "chain")
 		}
-		data.Nodes[idx]["updatedAt"] = s.now().UnixMilli()
+		node["updatedAt"] = s.now().UnixMilli()
 		updated = map[string]any{
 			"id":    id,
-			"name":  data.Nodes[idx].Str("name"),
+			"name":  node.Str("name"),
 			"chain": ref,
 		}
 		return nil
@@ -1341,36 +1369,29 @@ func (s *Service) MeasureLatency(ctx context.Context, subID string, fresh bool) 
 	}
 	results := s.latency.Measure(ctx, targets, fresh, nil)
 	if len(results) > 0 {
-		_, _ = s.store.MutateProxyPool(func(data *ProxyPoolStoreData) error {
-			byConn := make(map[string]int, len(data.Nodes))
-			byID := make(map[string]int, len(data.Nodes))
-			for i, n := range data.Nodes {
-				ck := BuildProxyNodeConnectionKey(n)
-				if _, ok := byConn[ck]; !ok && ck != "" {
-					byConn[ck] = i
+		_, err := s.store.MutateProxyPool(func(data *ProxyPoolStoreData) error {
+			for _, n := range data.Nodes {
+				if n.Str("subscriptionId") != subID {
+					continue
 				}
-				if id := n.Str("id"); id != "" {
-					byID[id] = i
-				}
-			}
-			for key, res := range results {
-				idx, ok := byConn[key]
-				if !ok {
-					idx, ok = byID[key]
-				}
-				if !ok {
+				key := firstNonEmpty(BuildProxyNodeConnectionKey(n), n.Str("id"))
+				res, ok := results[key]
+				if last, _ := toInt64(n["latencyAt"]); !ok || last > res.MeasuredAt {
 					continue
 				}
 				if res.MS != nil && *res.MS > 0 {
-					data.Nodes[idx]["latencyMs"] = *res.MS
+					n["latencyMs"] = *res.MS
 				} else {
-					data.Nodes[idx]["latencyMs"] = nil
+					n["latencyMs"] = nil
 				}
-				data.Nodes[idx]["latencyAt"] = res.MeasuredAt
-				data.Nodes[idx]["lastChecked"] = res.MeasuredAt
+				n["latencyAt"] = res.MeasuredAt
+				n["lastChecked"] = res.MeasuredAt
 			}
 			return nil
 		})
+		if err != nil {
+			return results, err
+		}
 	}
 	return results, nil
 }

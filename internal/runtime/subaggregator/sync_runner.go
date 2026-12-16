@@ -82,6 +82,7 @@ type syncJob struct {
 
 type activeSourceRun struct {
 	started bool
+	rerun   bool
 	done    chan SyncOutcome
 }
 
@@ -241,7 +242,7 @@ func (r *SourceSyncRunner) activeJobsForLocked(sourceID string) []*syncJob {
 		if j.finishedAt != nil {
 			continue
 		}
-		if _, ok := j.items[sourceID]; ok {
+		if it := j.items[sourceID]; it != nil && it.State != "succeeded" && it.State != "failed" {
 			out = append(out, j)
 		}
 	}
@@ -277,9 +278,6 @@ func (r *SourceSyncRunner) settleIfDoneLocked(job *syncJob, nowMs int64) {
 func (r *SourceSyncRunner) updateItemsLocked(sourceID string, patch SyncOutcome, nowMs int64, events *[]SyncEvent) {
 	for _, j := range r.activeJobsForLocked(sourceID) {
 		item := j.items[sourceID]
-		if item.State == "succeeded" || item.State == "failed" {
-			continue
-		}
 		item.State = patch.State
 		item.StartedAt = patch.StartedAt
 		item.FinishedAt = patch.FinishedAt
@@ -338,8 +336,18 @@ func (r *SourceSyncRunner) scheduleLocked(sourceID string) {
 
 		var outcome SyncOutcome
 		res := SourceSyncResult{OK: false, Error: "subscription_sync_failed"}
-		if r.syncFn != nil {
-			res = r.syncFn(sourceID)
+		for {
+			if r.syncFn != nil {
+				res = r.syncFn(sourceID)
+			}
+			// A save during the fetch needs one fresh read, not the result of
+			// the superseded run. Check and settle under the same lock.
+			r.mu.Lock()
+			if !run.rerun {
+				break
+			}
+			run.rerun = false
+			r.mu.Unlock()
 		}
 		finAt := r.nowMs()
 		if res.OK {
@@ -363,7 +371,6 @@ func (r *SourceSyncRunner) scheduleLocked(sourceID string) {
 			}
 		}
 
-		r.mu.Lock()
 		delete(r.runs, sourceID)
 		r.sourceStates[sourceID] = SyncSourceState{
 			State:      outcome.State,
@@ -457,12 +464,19 @@ func (r *SourceSyncRunner) Start(entries []SyncJobEntry, taskName string) (SyncJ
 
 // StartOne 对单个订阅源发起同步任务；若已在执行或排队中则复用现有任务。
 func (r *SourceSyncRunner) StartOne(entry SyncJobEntry) (SyncJobView, bool, error) {
+	return r.startOne(entry, false)
+}
+
+func (r *SourceSyncRunner) startOne(entry SyncJobEntry, changed bool) (SyncJobView, bool, error) {
 	if entry.ID == "" {
 		return SyncJobView{}, false, errInvalid("subscription_source_required")
 	}
 	r.mu.Lock()
 	active := r.activeJobsForLocked(entry.ID)
 	if len(active) > 0 {
+		if run := r.runs[entry.ID]; changed && run != nil && run.started {
+			run.rerun = true
+		}
 		view := r.serializeJobLocked(active[0])
 		r.mu.Unlock()
 		return view, true, nil

@@ -27,6 +27,7 @@ type RendererCapabilities struct {
 
 // PlannedGroup 表示编译前的规范化策略组。
 type PlannedGroup struct {
+	CustomID  string      `json:"-"`
 	Name      string      `json:"name"`
 	Type      string      `json:"type"`
 	Members   []TargetRef `json:"members"`
@@ -587,13 +588,17 @@ func BuildPlanFromEntries(profile AggregatorProfile, nodes []PlannedNode, stats 
 		if cg.Nodes.Exclude != "" {
 			excRe, _ = regexp.Compile("(?i:" + cg.Nodes.Exclude + ")")
 		}
+		pickedIDs := make(map[string]bool, len(cg.Nodes.NodeIDs))
+		for _, id := range cg.Nodes.NodeIDs {
+			pickedIDs[id] = true
+		}
 		picked := map[string]bool{}
 		for _, nn := range cg.Nodes.Names {
 			picked[nn] = true
 		}
 		var nodeMatched []TargetRef
 		for _, pn := range nodes {
-			if !(picked[pn.Name] || (incRe != nil && incRe.MatchString(pn.Name))) {
+			if !(pickedIDs[pn.ID] || picked[pn.Name] || (incRe != nil && incRe.MatchString(pn.Name))) {
 				continue
 			}
 			if excRe != nil && excRe.MatchString(pn.Name) {
@@ -611,9 +616,10 @@ func BuildPlanFromEntries(profile AggregatorProfile, nodes []PlannedNode, stats 
 			gType = "url-test"
 		}
 		pg := PlannedGroup{
-			Name:    outName,
-			Type:    gType,
-			Members: members,
+			CustomID: cg.ID,
+			Name:     outName,
+			Type:     gType,
+			Members:  members,
 		}
 		if gType != "select" {
 			pg.URL = cg.TestURL

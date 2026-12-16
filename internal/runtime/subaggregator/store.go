@@ -14,10 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
-
-	"github.com/madou1217/ai_home/internal/runtime/platform"
 )
 
 const (
@@ -44,7 +41,6 @@ type Store struct {
 	aiHomeDir string
 	poolPath  string
 	aggPath   string
-	mu        sync.Mutex
 }
 
 // NewStore 创建指向指定 aiHomeDir 的存储实例（为空时回退 AIH_HOME_DIR / ~/.ai_home）。
@@ -81,73 +77,19 @@ func writeFileAtomic0600(targetPath string, content []byte) error {
 		return err
 	}
 	tmpPath := tmp.Name()
-	if _, err := tmp.Write(content); err != nil {
-		_ = tmp.Close()
+	if _, err = tmp.Write(content); err == nil {
+		err = tmp.Chmod(0o600)
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(tmpPath, targetPath)
+	}
+	if err != nil {
 		_ = os.Remove(tmpPath)
-		return err
 	}
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return os.Rename(tmpPath, targetPath)
-}
-
-type fileLockInfo struct {
-	PID       int   `json:"pid"`
-	CreatedAt int64 `json:"createdAt"`
-}
-
-func isProcessAlive(pid int) bool {
-	return platform.ProcessAlive(pid)
-}
-
-func (s *Store) withFileLock(targetPath string, fn func() error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.ensureDir(); err != nil {
-		return err
-	}
-	lockPath := targetPath + ".lock"
-	deadline := time.Now().Add(DefaultLockTimeout)
-	for {
-		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err == nil {
-			info, _ := json.Marshal(fileLockInfo{
-				PID:       os.Getpid(),
-				CreatedAt: time.Now().UnixMilli(),
-			})
-			_, _ = f.Write(info)
-			_ = f.Close()
-			defer func() { _ = os.Remove(lockPath) }()
-			return fn()
-		}
-		if !os.IsExist(err) {
-			return err
-		}
-		if raw, rErr := os.ReadFile(lockPath); rErr == nil {
-			var info fileLockInfo
-			if json.Unmarshal(raw, &info) == nil {
-				age := time.Since(time.UnixMilli(info.CreatedAt))
-				if age > DefaultLockStaleAfter || !isProcessAlive(info.PID) {
-					_ = os.Remove(lockPath)
-					continue
-				}
-			}
-		} else if st, sErr := os.Stat(lockPath); sErr == nil && time.Since(st.ModTime()) > DefaultLockStaleAfter {
-			_ = os.Remove(lockPath)
-			continue
-		}
-		if !time.Now().Before(deadline) {
-			return errInvalid("proxy_store_busy")
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
+	return err
 }
 
 // ReadProxyPool 读取 proxy-pool.json（不存在时返回默认空结构）。
@@ -337,60 +279,10 @@ func DeterministicNodeID(node ProxyNode, subID string) string {
 	return "node_" + hex.EncodeToString(sum[:6])
 }
 
-// ReconcileSubscriptionNodes 用最新拉取的节点集合原地对账某订阅下的节点（保留既有 ID、chain、latency 等元数据）。
+// ReconcileSubscriptionNodes 保留旧版计数接口；链引用冲突时不改原池，服务层另取具体错误。
 func ReconcileSubscriptionNodes(data *ProxyPoolStoreData, subID string, parsedNodes []ProxyNode, syncedAt int64) int {
-	oldByKey := map[string][]ProxyNode{}
-	kept := make([]ProxyNode, 0, len(data.Nodes))
-	for _, n := range data.Nodes {
-		if n.Str("subscriptionId") == subID {
-			k := BuildProxyNodeConnectionKey(n)
-			oldByKey[k] = append(oldByKey[k], n)
-		} else {
-			kept = append(kept, n)
-		}
-	}
-
-	usedOldIDs := map[string]bool{}
-	reconciled := make([]ProxyNode, 0, len(parsedNodes))
-	for _, rawNode := range parsedNodes {
-		node := rawNode.Clone()
-		key := BuildProxyNodeConnectionKey(node)
-		var matched ProxyNode
-		if queue := oldByKey[key]; len(queue) > 0 {
-			matched = queue[0]
-			oldByKey[key] = queue[1:]
-		}
-		if matched != nil {
-			if oldID := matched.Str("id"); oldID != "" && !usedOldIDs[oldID] {
-				node["id"] = oldID
-				usedOldIDs[oldID] = true
-			}
-			if ch := matched.Str("chain"); ch != "" {
-				node["chain"] = ch
-			}
-			if lm, ok := matched["latencyMs"]; ok {
-				node["latencyMs"] = lm
-			}
-			if la, ok := matched["latencyAt"]; ok {
-				node["latencyAt"] = la
-			}
-		}
-		if strings.TrimSpace(node.Str("id")) == "" {
-			node["id"] = DeterministicNodeID(node, subID)
-		}
-		node["subscriptionId"] = subID
-		reconciled = append(reconciled, node)
-	}
-	data.Nodes = append(kept, reconciled...)
-	for i := range data.Subscriptions {
-		if data.Subscriptions[i].ID == subID {
-			data.Subscriptions[i].NodeCount = len(reconciled)
-			t := syncedAt
-			data.Subscriptions[i].LastSyncedAt = &t
-			break
-		}
-	}
-	return len(reconciled)
+	count, _ := reconcileSubscriptionNodes(data, subID, parsedNodes, syncedAt)
+	return count
 }
 
 // ValidateSubscriptionSourceInput 校验新建或更新订阅源入参。

@@ -86,8 +86,9 @@ type ProfileNaming struct {
 	Renames      []RenameRule `json:"renames"`
 }
 
-// CustomGroupNodes 描述自建策略组按名称筛选或勾选的节点。
+// CustomGroupNodes 以源节点 ID 保存手选成员，Names 仅读取未转换的老配置。
 type CustomGroupNodes struct {
+	NodeIDs []string `json:"nodeIds,omitempty"`
 	Include string   `json:"include"`
 	Exclude string   `json:"exclude"`
 	Names   []string `json:"names"`

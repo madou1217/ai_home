@@ -956,11 +956,12 @@ func normalizeCustomGroupsFromMapSlice(groupsMap map[string]any) ([]CustomGroup,
 		}
 		rawMembers := extractStringSlice(gm, "members")
 		nodesMap, _ := gm["nodes"].(map[string]any)
+		rawNodeIDs := extractStringSlice(nodesMap, "nodeIds")
 		rawNodeNames := extractStringSlice(nodesMap, "names")
 		if len(rawNodeNames) == 0 {
 			rawNodeNames = extractStringSlice(gm, "nodeNames")
 		}
-		if len(rawMembers) > limitGroupMembers || len(rawNodeNames) > limitGroupNodeNames {
+		if len(rawMembers) > limitGroupMembers || len(rawNodeIDs)+len(rawNodeNames) > limitGroupNodeNames {
 			return nil, errInvalid("too_many_aggregator_group_members")
 		}
 		members := make([]string, 0, len(rawMembers))
@@ -993,6 +994,7 @@ func normalizeCustomGroupsFromMapSlice(groupsMap map[string]any) ([]CustomGroup,
 				Include: nInc,
 				Exclude: nExc,
 				Names:   namesTrunc,
+				NodeIDs: rawNodeIDs,
 			},
 		}
 		if gType != "select" {

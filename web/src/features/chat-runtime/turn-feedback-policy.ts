@@ -1,9 +1,21 @@
 import type { FailedTurn, SessionProjection } from '@/chat-runtime';
 
-export function turnFailureMessage(failure: FailedTurn): string {
+export function capacityRetryAt(failure?: FailedTurn): number | undefined {
+  if (!failure || failure.outcomeUnknown || failure.error.code !== 'chat_upstream_model_overloaded') return;
+  const at = failure.error.retryAtMs;
+  if (at && at > failure.failedAt && at - failure.failedAt <= 86_400_000) return at;
+}
+
+export function turnFailureMessage(failure: FailedTurn, now = Date.now()): string {
   if (failure.outcomeUnknown) return '本轮结果未确认，待发消息已暂停；如涉及文件或外部操作，请先核对实际结果。';
   if (failure.error.code === 'chat_upstream_model_overloaded') {
-    return '当前模型暂时容量不足，请稍后重试。';
+    const retryAt = capacityRetryAt(failure);
+    if (!retryAt) return '当前模型暂时容量不足，请稍后重试或切换模型。';
+    if (retryAt <= now) return '上次请求时模型容量不足，现在可以重试。';
+    const when = new Date(retryAt);
+    const day = when.toDateString() === new Date(now).toDateString() ? '' : '明天 ';
+    const clock = when.toLocaleTimeString('zh-CN', { hour12: false });
+    return `当前模型暂时容量不足，建议在${day}${clock} 后重试，或切换模型。`;
   }
   if (failure.error.code === 'chat_upstream_rate_limited') {
     return '上游请求已达频率限制，请稍后重试。';

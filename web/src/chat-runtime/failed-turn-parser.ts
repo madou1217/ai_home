@@ -5,6 +5,9 @@ export function parseTurnError(value: unknown): FailedTurn['error'] {
   const source = record(value, 'chat_runtime_turn_error_invalid');
   return {
     code: text(source.code, 'chat_runtime_turn_error_code_invalid'),
+    // An optional hint must not break session recovery on an older/malformed snapshot.
+    ...(source.code === 'chat_upstream_model_overloaded' && typeof source.retryAtMs === 'number'
+      && Number.isSafeInteger(source.retryAtMs) && source.retryAtMs > 0 ? { retryAtMs: source.retryAtMs } : {}),
     ...(source.message === undefined ? {} : {
       message: optionalText(source.message, 'chat_runtime_turn_error_message_invalid'),
     }),

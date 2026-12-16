@@ -773,6 +773,9 @@ func (coordinator *Coordinator) executeRouteRound(
 		}
 		if err != nil {
 			if errors.Is(err, accountrouting.ErrNoRoutableAccount) {
+				if errors.Is(err, accountrouting.ErrModelCooldown) && route.EffectiveModel() == request.Model() {
+					reportChatCooldown(ctx, recruited.PinnedCooldown())
+				}
 				return routeExecution{
 					pendingFailure:       pendingFailure,
 					poolExhausted:        true,
@@ -847,6 +850,9 @@ func (coordinator *Coordinator) executeRouteRound(
 		}
 		if !outcome.retry {
 			return routeExecution{terminal: true}, nil
+		}
+		if outcome.capacityRejected && attempted < coordinator.upstreamAttemptLimit {
+			return routeExecution{terminal: true}, coordinator.retryChatCapacity(ctx, invocation, upstream, emit, accountFailures, outcome)
 		}
 		if !outcome.failure.DefersAccountFailureUntilRequestOutcome() {
 			onlyDeferred = false
@@ -1071,6 +1077,12 @@ func (coordinator *Coordinator) runUpstreamAttempt(
 	if err := coordinator.preflightCrossProtocol(ctx, invocation, upstream); err != nil {
 		return outcome, err
 	}
+	if invocation.capacityRetry {
+		invocation, err = coordinator.refreshCapacityRetry(ctx, invocation, upstream)
+		if err != nil {
+			return outcome, err
+		}
+	}
 	lease, err := coordinator.acquireAttemptSlots(ctx, invocation)
 	if err != nil {
 		return outcome, err
@@ -1086,7 +1098,7 @@ func (coordinator *Coordinator) runUpstreamAttempt(
 		aborted := ctx.Err() != nil || stream.Err() != nil
 		attemptScope.Finish(aborted)
 	}()
-	result, executeErr := upstream.Execute(ctx, invocation, stream.Accept)
+	result, executeErr := coordinator.executeChatAware(ctx, invocation, upstream, stream)
 	if stream.Err() != nil {
 		return outcome, stream.Err()
 	}
@@ -1136,13 +1148,15 @@ func (coordinator *Coordinator) runUpstreamAttempt(
 	if err != nil {
 		return outcome, err
 	}
-	return newFailedAttemptOutcomeWithReceipt(
+	outcome = newFailedAttemptOutcomeWithReceipt(
 		stream,
 		retry,
 		result.Failure(),
 		receipt,
 		invocation.CredentialObservation(),
-	), nil
+	)
+	outcome.capacityRejected = result.capacityRejected
+	return outcome, nil
 }
 
 // completeAttempt 先清理当前元组状态，再提交成功终态。
@@ -1208,6 +1222,7 @@ func (coordinator *Coordinator) failAttempt(
 			providerID,
 		)
 	}
+	reportChatCapacity(ctx, failure, receipt, coordinator.clock)
 	if !stream.Visible() && failure.retriesAnotherAccount() {
 		return true, receipt, nil
 	}

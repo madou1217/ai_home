@@ -408,6 +408,7 @@ type Result struct {
 	concurrencyBlocked int
 	// modelCooldownBlocked 统计仅因 (账号,模型) 软冷却被跳过的候选数。
 	modelCooldownBlocked int
+	pinnedCooldown       runtimecore.Eligibility
 	// otherBlocked 表示扫描中出现了并发/冷却以外的跳过，不能把整轮归因为可重试状态。
 	otherBlocked bool
 }
@@ -451,6 +452,9 @@ func (result Result) SourceExhausted() bool {
 func (result Result) ModelCooldownBlocked() int {
 	return result.modelCooldownBlocked
 }
+
+// PinnedCooldown 只保留指定账号实际被挡下的冷却，不从账号池推断单个账号状态。
+func (result Result) PinnedCooldown() runtimecore.Eligibility { return result.pinnedCooldown }
 
 // ConcurrencyBlocked 返回仅因并发上限被跳过的候选数。
 func (result Result) ConcurrencyBlocked() int {
@@ -741,6 +745,9 @@ func (session *RecruitmentSession) Next(ctx context.Context) (Result, error) {
 			switch {
 			case verdict.Reason == schedcore.ReasonModelCooldown:
 				progress.modelCooldownBlocked++
+				if session.pinned && !usage.Blocked && eligibility.Status() == runtimecore.EligibilityModelCooldown {
+					progress.pinnedCooldown = eligibility
+				}
 			case isConcurrencyReason(verdict.Reason):
 				progress.concurrencyBlocked++
 			default:

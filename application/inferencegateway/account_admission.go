@@ -24,7 +24,13 @@ func (coordinator *Coordinator) acquireAttemptSlots(
 	ctx context.Context,
 	invocation Invocation,
 ) (*admission.Lease, error) {
-	return admission.Acquire(ctx, admission.Request{
+	acquire := admission.Acquire
+	if invocation.capacityRetry {
+		// A best-effort retry must not queue behind fresh requests with a
+		// stale account snapshot. All concurrency and rate limits still apply.
+		acquire = admission.TryAcquire
+	}
+	return acquire(ctx, admission.Request{
 		Provider:   string(invocation.Route().ProviderID()),
 		AccountRef: invocation.Account().Ref().String(),
 		Model:      invocation.Route().EffectiveModel(),

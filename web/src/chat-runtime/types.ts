@@ -100,7 +100,7 @@ export interface ActiveTurn {
 export interface FailedTurn {
   readonly turnId: string;
   readonly failedAt: number;
-  readonly error: { readonly code: string; readonly message?: string };
+  readonly error: { readonly code: string; readonly message?: string; readonly retryAtMs?: number };
   readonly retryable: boolean;
   readonly outcomeUnknown?: boolean;
 }

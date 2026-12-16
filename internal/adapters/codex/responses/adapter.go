@@ -171,6 +171,7 @@ func (adapter *Adapter) Execute(
 		// 本 Adapter 固定发送 stream=true，因此缺失 Header 时仍按明确请求的 SSE 合同解析。
 		return adapter.executeEventStream(
 			response,
+			invocation.CheckCapacityRefusal(),
 			observedAt,
 			effectiveModel,
 			emit,
@@ -185,6 +186,7 @@ func (adapter *Adapter) Execute(
 	case "text/event-stream":
 		return adapter.executeEventStream(
 			response,
+			invocation.CheckCapacityRefusal(),
 			observedAt,
 			effectiveModel,
 			emit,
@@ -279,6 +281,7 @@ func (adapter *Adapter) validateInvocation(
 // executeEventStream 读取完整 SSE 事件并在明确终态后停止。
 func (adapter *Adapter) executeEventStream(
 	response *http.Response,
+	checkCapacity bool,
 	observedAt time.Time,
 	effectiveModel string,
 	emit inferencegateway.EventSink,
@@ -289,6 +292,8 @@ func (adapter *Adapter) executeEventStream(
 		return inferencegateway.AttemptResult{}, err
 	}
 	reader := newSSEReader(response.Body)
+	var prelude capacityPrelude
+	checkCapacity = checkCapacity && response.StatusCode == http.StatusOK
 	for {
 		event, readErr := reader.Next()
 		if readErr != nil {
@@ -316,13 +321,13 @@ func (adapter *Adapter) executeEventStream(
 		}
 		if wireEvent.Type == "response.failed" ||
 			wireEvent.Type == "error" {
-			return adapter.observeSSEFailure(
-				event,
-				response.Header,
-				observedAt,
-				accountRef,
-			)
+			result, err := adapter.observeSSEFailure(event, response.Header, observedAt, accountRef)
+			if err == nil && checkCapacity && wireEvent.Type == "error" && prelude.refused(result, event.data, response.Header) {
+				result = result.RejectedBeforeOutput()
+			}
+			return result, err
 		}
+		checkCapacity = checkCapacity && prelude.observe(wireEvent.Type, event.data)
 		if err := decoder.Apply(wireEvent); err != nil {
 			var sinkErr eventSinkError
 			if errors.As(err, &sinkErr) {

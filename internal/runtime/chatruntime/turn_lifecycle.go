@@ -298,6 +298,12 @@ func failedTerminalResult(payload map[string]any, err error) TerminalSettlement 
 	serialized := DiagnosticMap(SanitizeCanonicalDiagnostic(err, DiagnosticOptions{
 		FallbackCode: "chat_turn_failed",
 	}), false)
+	// Expose only the server-computed time, never the provider's raw details.
+	if failure, ok := AsRuntimeError(err); ok && failure.Code == "chat_upstream_model_overloaded" {
+		if retryAt, ok := failure.Details["retryAtMs"].(int64); ok && retryAt > 0 {
+			serialized["retryAtMs"] = retryAt
+		}
+	}
 	payload["error"] = serialized
 	return TerminalSettlement{
 		Type:        "turn.failed",

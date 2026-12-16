@@ -100,12 +100,14 @@ func (success AttemptSuccess) IsValid() bool {
 
 // Invocation 是交给单一上游 Adapter 的身份绑定调用。
 type Invocation struct {
-	request     inference.Request
-	route       Route
-	account     accountapp.RoutingAccount
-	credential  accountapp.Credential
-	observation accountcredentials.CredentialObservation
-	quotaBucket string
+	checkCapacityRefusal bool
+	capacityRetry        bool
+	request              inference.Request
+	route                Route
+	account              accountapp.RoutingAccount
+	credential           accountapp.Credential
+	observation          accountcredentials.CredentialObservation
+	quotaBucket          string
 }
 
 // QuotaBucket 返回调度策略为本次调用选定的额度档位。
@@ -387,8 +389,9 @@ const (
 
 // AttemptResult 保存一次上游调用的成功或失败终态。
 type AttemptResult struct {
-	kind    attemptResultKind
-	failure AttemptFailure
+	kind             attemptResultKind
+	failure          AttemptFailure
+	capacityRejected bool
 }
 
 // CompletedAttempt 创建成功上游结果。
@@ -402,6 +405,13 @@ func FailedAttempt(failure AttemptFailure) AttemptResult {
 		kind:    attemptFailed,
 		failure: failure,
 	}
+}
+
+// RejectedBeforeOutput 标记协议明确拒绝且没有任何输出或计费快照的容量错误。
+// 这只是上游证据；能否等待并重新征召仍由 Coordinator 决定。
+func (result AttemptResult) RejectedBeforeOutput() AttemptResult {
+	result.capacityRejected = result.Failed() && result.failure.RuntimeKind() == runtimecore.FailureModelOverloaded
+	return result
 }
 
 // Completed 判断 Adapter 是否明确完成。

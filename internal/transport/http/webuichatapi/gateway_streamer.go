@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/madou1217/ai_home/application/inferencegateway"
@@ -59,6 +60,7 @@ func (s *GatewayChatTurnStreamer) StreamTurn(ctx context.Context, input chatrunt
 	request.Header.Set("Accept", "text/event-stream")
 	request.Header.Set("Authorization", "Bearer "+s.ClientKey())
 	request.Header.Set("X-Session-Id", input.SessionID)
+	var retryAt atomic.Int64
 	if input.AccountRef != "" {
 		// Selecting one account in Chat is not the gateway's soft preference.
 		// A failure/cooldown must not send the conversation to a second account.
@@ -71,7 +73,11 @@ func (s *GatewayChatTurnStreamer) StreamTurn(ctx context.Context, input chatrunt
 		if err != nil {
 			return chatruntime.ErrInvalid("invalid_account_ref")
 		}
-		request = request.WithContext(strict)
+		// The in-process handler runs on a separate goroutine. No provider
+		// diagnostics or private headers are passed through the public API.
+		request = request.WithContext(inferencegateway.WithChatCapacityFeedback(strict, func(until time.Time) {
+			retryAt.Store(until.UnixMilli())
+		}))
 	}
 	response, err := s.Client.Do(request)
 	if err != nil {
@@ -86,7 +92,7 @@ func (s *GatewayChatTurnStreamer) StreamTurn(ctx context.Context, input chatrunt
 		}
 		raw, _ := io.ReadAll(io.LimitReader(response.Body, 1024*1024))
 		_ = json.Unmarshal(raw, &doc)
-		return gatewayFailure(doc.Error.Code, response.StatusCode, "chat_gateway_request_failed")
+		return gatewayFailure(doc.Error.Code, response.StatusCode, "chat_gateway_request_failed", retryAt.Load())
 	}
 	started := time.Now()
 	var firstToken time.Time
@@ -124,7 +130,7 @@ func (s *GatewayChatTurnStreamer) StreamTurn(ctx context.Context, input chatrunt
 					_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
 					timer.Stop()
 				}
-				return gatewayFailure(upstream.GatewayCode, http.StatusBadGateway, upstream.Code)
+				return gatewayFailure(upstream.GatewayCode, http.StatusBadGateway, upstream.Code, retryAt.Load())
 			}
 			failure := streamFailureDetail(err)
 			return chatruntime.NewErrorWithMessage(failure.Code, http.StatusBadGateway, failure.Message, nil)
@@ -175,8 +181,14 @@ func (s *GatewayChatTurnStreamer) StreamTurn(ctx context.Context, input chatrunt
 
 // gatewayFailure accepts only registered failure kinds as diagnostic codes.
 // HTTP errors and post-commit SSE errors must preserve the same safe reason.
-func gatewayFailure(code string, status int, fallback string) error {
+func gatewayFailure(code string, status int, fallback string, retryAt int64) error {
 	kind := runtimecore.FailureKind(code)
+	// A pinned account held back by this model's cooldown is not an empty
+	// account pool. Do not reinterpret auth, quota, transport or plugin errors.
+	if (kind == runtimecore.FailureModelOverloaded || code == "no_routable_account") && retryAt > time.Now().UnixMilli() {
+		return chatruntime.NewErrorWithMessage("chat_upstream_model_overloaded", status,
+			"目标模型暂时容量不足，请稍后重试或切换模型", map[string]any{"retryAtMs": retryAt})
+	}
 	if _, err := runtimecore.PolicyFor(kind); err == nil {
 		message := attemptfailure.SafeMessage(kind)
 		switch kind {

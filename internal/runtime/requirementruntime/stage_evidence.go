@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 	"time"
 
@@ -240,6 +241,11 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 	return o, nil
 }
 
+// An OAuth error quoted as a protocol label is not a presented credential.
+// Canonicalize only complete, code-formatted challenge names in stage reports.
+// Never whitelist a token prefix, raw header or arbitrary scheme/value pair.
+var challengeLabel = regexp.MustCompile("\\bBearer `(invalid_request|invalid_token|insufficient_scope)` challenge\\b")
+
 // Reports consist of one terminal JSON object. Reject duplicate, unknown or
 // non-string fields so a candidate hash or verdict cannot be reinterpreted.
 func parseStageReport(stage, candidate, content string) (string, string, error) {
@@ -293,6 +299,9 @@ func parseStageReport(stage, candidate, content string) (string, string, error) 
 	default:
 		return "", "", invalid
 	}
+	// Keep the normal full-text secret screen before any clipping. The raw
+	// native message remains untouched; only the handoff uses the public code.
+	summary = challengeLabel.ReplaceAllString(summary, "OAuth `$1` challenge")
 	if requirements.SensitiveSummary(summary) {
 		return "", "", fmt.Errorf("阶段报告包含敏感信息，无法作为交接证据，请提供脱敏结论")
 	}

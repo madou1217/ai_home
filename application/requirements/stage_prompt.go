@@ -25,6 +25,7 @@ func (s *Service) stagePrompt(ctx context.Context, item Requirement, run StageRu
 			fmt.Fprintf(&b, "步骤 %s：%s\n", step.ID, step.Text)
 		}
 		writeRevisionGuidance(&b, item)
+		b.WriteString("阶段报告只用脱敏结论；认证问题只写 HTTP 状态、公开错误码和核对结果，不复制请求头、挑战头、认证方案与值、登录链接或凭据。\n")
 	}
 	if run.Stage == "plan" || run.Stage == "do" {
 		if m := item.StageWorktree(); m != nil {

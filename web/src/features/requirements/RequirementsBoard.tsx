@@ -31,12 +31,12 @@ import { useActiveDeviceScope, useDeviceOperationScope } from '@/hooks/use-devic
 import type { AggregatedProject } from '@/types';
 import type { SshWorkspace } from '@/features/ssh-hosts/ssh-hosts-model';
 import type { WorkspaceConnector } from '@/features/workspace-connectors/workspace-connectors-model';
+import useRequirementBoard from './use-requirement-board';
 import RequirementScheduler from './requirement-scheduler';
 import {
   requirementsAPI,
   type Requirement,
   type RequirementMode,
-  type RequirementSnapshot,
   type RequirementStatus,
   type RequirementStep,
   type WorkWorkspaceOption
@@ -169,10 +169,7 @@ export default function RequirementsBoard() {
 
 function DeviceRequirementsBoard() {
   const { target, isCurrent, confirm } = useDeviceOperationScope();
-  const [snapshot, setSnapshot] = useState<RequirementSnapshot | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [live, setLive] = useState(false);
+  const { snapshot, loading, error, live, refresh } = useRequirementBoard(target, isCurrent);
   const [view, setView] = useState<ViewMode>('kanban');
   const [stageFilter, setStageFilter] = useState<StageFilter>('overview');
   const [collapsedStages, setCollapsedStages] = useState<Partial<Record<RequirementStatus, boolean>>>({ archived: true });
@@ -209,19 +206,6 @@ function DeviceRequirementsBoard() {
   const editorWorkflow = Form.useWatch('workflow', form);
   const activeServerProfileId = snapshot?.settings.serverProfileId || '';
 
-  const applySnapshot = useCallback((next: RequirementSnapshot) => {
-    setSnapshot(current => current && next.settings.updatedAt < current.settings.updatedAt ? current : next);
-    setError('');
-  }, []);
-  const refresh = useCallback(async (options?: { silent?: boolean }) => {
-    if (!isCurrent()) return;
-    if (!options?.silent) setLoading(true);
-    try {
-      const next = await requirementsAPI.load(target);
-      if (isCurrent()) applySnapshot(next);
-    } catch (loadError) { setError(loadError instanceof Error ? loadError.message : '需求数据加载失败'); }
-    finally { setLoading(false); }
-  }, [applySnapshot, isCurrent, target]);
   const loadWorkWorkspaces = useCallback(async (serverProfileId = '') => {
     const generation = ++workspaceGeneration.current;
     const current = () => generation === workspaceGeneration.current && isCurrent();
@@ -242,7 +226,6 @@ function DeviceRequirementsBoard() {
     } finally { if (current()) setWorkspacesLoading(false); }
   }, [isCurrent]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
     const url = new URL(window.location.href);
     if (workspaceFilter === 'all') url.searchParams.delete('workspace');
@@ -256,15 +239,8 @@ function DeviceRequirementsBoard() {
   }, []);
   useEffect(() => { void loadWorkWorkspaces(activeServerProfileId); }, [activeServerProfileId, loadWorkWorkspaces]);
   useEffect(() => {
-    const source = requirementsAPI.watch({
-      onSnapshot: (next) => { if (isCurrent()) { applySnapshot(next); setLive(true); } },
-      onConnected: () => setLive(true),
-      onError: () => setLive(false)
-    }, target);
-    return () => source.close();
-  }, [applySnapshot, isCurrent, target]);
-  useEffect(() => {
     const onFocus = () => {
+      if (document.visibilityState === 'hidden') return;
       void refresh({ silent: true }); void loadWorkWorkspaces(activeServerProfileId);
     };
     window.addEventListener('focus', onFocus);
@@ -274,7 +250,8 @@ function DeviceRequirementsBoard() {
   useEffect(() => {
     if (!snapshot || !detail) return;
     const found = snapshot.requirements.find((item) => item.id === detail.id);
-    if (found) setDetail(found);
+    if (found) updateOpenDetail(found);
+    else if (detailRef.current === detail.id) closeDetail();
   }, [snapshot, detail?.id]);
 
   const requirements = snapshot?.requirements || [];
@@ -370,19 +347,21 @@ function DeviceRequirementsBoard() {
     stageFilter === 'overview' ? filtered.filter((item) => item.status !== 'archived') : filtered.filter((item) => item.status === stageFilter)
   ), [filtered, stageFilter]);
   const workspaceSummary = useMemo(() => {
-    const items = requirements.filter((item) => item.status !== 'archived' && (workspaceFilter === 'all' || item.workspacePath === workspaceFilter));
+    const items = filtered.filter((item) => item.status !== 'archived');
     return {
       total: items.length,
       workspaceWaits: items.filter((item) => item.status === 'ready' && item.workspaceBlockedBy),
-      active: items.filter((item) => !outcomePending(item) && ['queued', 'running', 'waiting', 'paused'].includes(item.status)).length,
+      active: items.filter((item) => !outcomePending(item) && ['queued', 'running', 'waiting'].includes(item.status)).length,
+      paused: items.filter((item) => item.status === 'paused').length,
       held: items.filter(outcomePending).length,
-      review: items.filter((item) => item.status === 'review' || item.status === 'completed').length,
+      review: items.filter((item) => item.status === 'completed' || (item.status === 'review' && item.reviewVerdict !== 'changes_requested')).length,
+      rework: items.filter((item) => item.status === 'review' && item.reviewVerdict === 'changes_requested').length,
       done: items.filter(hasReviewedSubmission).length,
       source: items.filter(hasPublishedSource).length,
       historical: items.filter(needsHistoricalReview).length,
       blocked: items.filter((item) => item.status === 'blocked').length
     };
-  }, [requirements, workspaceFilter]);
+  }, [filtered]);
   const todoRows = useMemo<TodoRow[]>(() => {
     const rows: TodoRow[] = [];
     for (const requirement of visibleRequirements) {
@@ -400,17 +379,6 @@ function DeviceRequirementsBoard() {
     for (const item of filtered) result[item.status] = (result[item.status] || 0) + 1;
     return result;
   }, [filtered]);
-
-  const counts = useMemo(() => ({
-    idea: stageCounts.idea,
-    ready: stageCounts.ready,
-    running: stageCounts.queued + stageCounts.running + filtered.filter((item) => item.status === 'waiting' && !outcomePending(item)).length,
-    held: filtered.filter(outcomePending).length,
-    paused: stageCounts.paused,
-    completed: stageCounts.completed,
-    review: stageCounts.review,
-    done: filtered.filter(hasReviewedSubmission).length
-  }), [stageCounts, filtered]);
 
   const activeStage = useMemo<RequirementStatus>(() => {
     if (stageFilter !== 'overview') return stageFilter;
@@ -446,9 +414,12 @@ function DeviceRequirementsBoard() {
       window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
     }
   }
+  function updateOpenDetail(updated: Requirement) {
+    setDetail(current => current?.id === updated.id && current.updatedAt <= updated.updatedAt ? updated : current);
+  }
   async function onExecutionChanged(updated: Requirement) {
-    detailRef.current = updated.id;
-    setDetail(updated);
+    if (!isCurrent()) return;
+    updateOpenDetail(updated);
     await refresh({ silent: true });
   }
   function openSourcePublication(requirement: Requirement) {
@@ -542,7 +513,8 @@ function DeviceRequirementsBoard() {
           mode: values.mode || 'plan', parallel: Boolean(values.parallel), steps, dependsOn: values.dependsOn || [], workflow: values.workflow || null
         }, target);
         if (!isCurrent()) return;
-        setDetail(updated); message.success('需求已更新');
+        updateOpenDetail(updated);
+        message.success('需求已更新');
       } else {
         await requirementsAPI.create({
           ...sourceGate,
@@ -584,7 +556,8 @@ function DeviceRequirementsBoard() {
       setBusyId(requirement.id);
       try {
         const updated = await requirementsAPI.update(requirement, { status: 'archived' }, target);
-        if (detail?.id === requirement.id) setDetail(updated);
+        if (!isCurrent()) return;
+        updateOpenDetail(updated);
         message.success('需求已归档');
         await refresh({ silent: true });
       } catch (archiveError) { message.error(archiveError instanceof Error ? archiveError.message : '归档失败'); }
@@ -600,7 +573,8 @@ function DeviceRequirementsBoard() {
         // A legacy server ignores DELETE query parameters. Never send it an unconditional deletion.
         if (!snapshot?.supportsVersionedEdits) { message.warning('请先升级需求服务以支持版本校验'); return; }
         await requirementsAPI.remove(requirement, target);
-        if (detail?.id === requirement.id) closeDetail();
+        if (!isCurrent()) return;
+        if (detailRef.current === requirement.id) closeDetail();
         message.success('需求已删除'); await refresh({ silent: true });
       } catch (deleteError) { message.error(deleteError instanceof Error ? deleteError.message : '删除失败'); }
       finally { setBusyId(''); }
@@ -822,10 +796,10 @@ function DeviceRequirementsBoard() {
           <h1>需求管理</h1>
           <p>想法池、排期与 AI 执行进度在同一条流水线上。工作区直接复用 AI 会话 → Work 里的项目和远程工作区。</p>
           <div className={styles.metrics}>
-            <span><strong>{counts.idea}</strong><em>想法</em></span><span><strong>{counts.ready}</strong><em>待排期</em></span>
-            <span><strong>{counts.running}</strong><em>执行中</em></span><span><strong>{counts.paused}</strong><em>已暂停</em></span>
-            {counts.held ? <span><strong>{counts.held}</strong><em>结果待核对</em></span> : null}
-            <span><strong>{counts.completed}</strong><em>已完成</em></span><span><strong>{counts.review}</strong><em>Review</em></span><span><strong>{counts.done}</strong><em>已验收快照</em></span>
+            <span><strong>{stageCounts.idea}</strong><em>想法</em></span><span><strong>{stageCounts.ready}</strong><em>待排期</em></span>
+            <span><strong>{workspaceSummary.active}</strong><em>执行中</em></span><span><strong>{workspaceSummary.paused}</strong><em>已暂停</em></span>
+            {workspaceSummary.held ? <span><strong>{workspaceSummary.held}</strong><em>结果待核对</em></span> : null}
+            <span><strong>{stageCounts.completed}</strong><em>已完成</em></span><span><strong>{stageCounts.review}</strong><em>Review</em></span><span><strong>{workspaceSummary.done}</strong><em>已验收快照</em></span>
           </div>
         </div>
         <div className={styles.heroActions}>
@@ -848,10 +822,12 @@ function DeviceRequirementsBoard() {
           <code>{workspaceFilter === 'all' ? '选择 workspace，聚焦一个项目的需求、执行和验收' : workspaceFilter}</code>
         </div>
         <div className={styles.workspaceSummaryStats}>
-          <span><strong>{workspaceSummary.total}</strong>需求</span>
-          <span><strong>{workspaceSummary.active}</strong>执行 / 暂停</span>
+          <span><strong>{workspaceSummary.total}</strong>{query.trim() ? '匹配的活动需求' : '活动需求'}</span>
+          <span><strong>{workspaceSummary.active}</strong>执行中</span>
+          {workspaceSummary.paused ? <span><strong>{workspaceSummary.paused}</strong>已暂停</span> : null}
           {workspaceSummary.held ? <span><strong>{workspaceSummary.held}</strong>结果待核对</span> : null}
           <span><strong>{workspaceSummary.review}</strong>待验收</span>
+          {workspaceSummary.rework ? <span><strong>{workspaceSummary.rework}</strong>待纠偏</span> : null}
           <span><strong>{workspaceSummary.blocked}</strong>受阻</span>
           <WorkspaceWaits waiting={workspaceSummary.workspaceWaits} requirements={requirements} onOpen={openDetail} />
           <span><strong>{workspaceSummary.done}</strong>已验收快照</span>

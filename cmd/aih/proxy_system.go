@@ -67,7 +67,11 @@ func applySystemProxy(ctx context.Context, cmdRuntime commandRuntime, address, s
 	if err != nil || port <= 0 || port > 65535 {
 		return nil, errors.New("代理入口端口无效")
 	}
-	result, err := t.system.ApplyEndpoint(ctx, systemproxy.Endpoint{Host: host, Port: port})
+	home, err := resolveAIHomeDir(cmdRuntime)
+	if err != nil {
+		return nil, err
+	}
+	result, restore, err := t.system.ApplyTracked(ctx, home, systemproxy.Endpoint{Host: host, Port: port})
 	if err != nil {
 		return nil, fmt.Errorf("系统代理应用未确认: %w", err)
 	}
@@ -75,7 +79,7 @@ func applySystemProxy(ctx context.Context, cmdRuntime commandRuntime, address, s
 	return func() {
 		restoreCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		if _, err := t.system.Restore(restoreCtx); err != nil {
+		if err := restore(restoreCtx); err != nil {
 			t.cleanupFailed(fmt.Errorf("系统代理恢复未确认，请核对 %s %s 是否仍指向 %s: %w", result.Scope, service, address, err))
 			return
 		}

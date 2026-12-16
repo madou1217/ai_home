@@ -53,6 +53,13 @@ func PrepareTakeover(ctx context.Context, service string, endpoint Endpoint, for
 	if err != nil {
 		return nil, fmt.Errorf("无法确认系统代理原状态，未接管: %w", err)
 	}
+	return planTakeover(snapshot, endpoint, force)
+}
+
+func planTakeover(snapshot Snapshot, endpoint Endpoint, force bool) (*Takeover, error) {
+	if len(snapshot.Services) != 1 {
+		return nil, ErrServiceNotFound
+	}
 	if err := validateSnapshot(snapshot); err != nil {
 		return nil, err
 	}

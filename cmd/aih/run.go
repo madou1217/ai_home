@@ -89,6 +89,9 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 		return nil
 	}
 	providerID := arguments[0]
+	if providerID == "uninstall" {
+		return runUninstallCommand(ctx, arguments[1:], runtime)
+	}
 	// 发行包的 install.sh / deploy-server 都以 `aih install` 作为唯一安装入口。
 	if providerID == "install" {
 		return runInstallCommand(ctx, arguments[1:], runtime)

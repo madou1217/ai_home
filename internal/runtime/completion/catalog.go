@@ -167,6 +167,7 @@ func buildCommandCatalog() []commandNode {
 		).withPositionals(p(kindFree)),
 		n("md", "用 AIH Markdown 打开文档（默认预览，全部代码高亮）").withAliases("markdown").withPositionals(p(kindFile)),
 		n("update", "检查更新或通过 npm 更新 ai-home").withOptions(f("--check", "只检查是否有更新"), f("--dry-run", "只打印将要做的改动"), f("--force", "跳过确认强制执行")),
+		n("uninstall", "预览或卸载本机 AIH，保留账号与会话").withOptions(f("--yes", "确认执行"), f("--dry-run", "只预览"), jsonFlag),
 		n("install", "安装 / 升级 aih 发行包与托管服务").withOptions(
 			vf("--home", "AIH 数据目录", kindFile),
 			vf("--host-home", "宿主用户目录", kindFile),

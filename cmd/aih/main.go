@@ -45,7 +45,7 @@ func runMainArgs(args []string) int {
 	// 旧 Node 入口会为动作命令注入管理密钥；Go 命令直接读同一份 config:server，
 	// 显式环境变量优先，保证迁移后的命令不需要额外的宿主包装。
 	// 补全入口是最热的 shell 路径，必须在任何数据库访问之前分流。
-	if isCompletionEntry(args) {
+	if isCompletionEntry(args) || (len(args) > 0 && args[0] == "uninstall") {
 		return execute(args, defaultCommandRuntime())
 	}
 	// 外部注册表 MCP 的 stdio 前缀代理：与补全一样是热路径，不读数据库。

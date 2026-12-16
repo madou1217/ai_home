@@ -384,7 +384,7 @@ func suggestInsideArgv(tokens []string, universe []string, learned map[string][]
 	head := tokens[0]
 	target := tokens[1]
 	rest := append([]string(nil), tokens[2:]...)
-	if utf8.RuneCountInString(target) < minCorrectionLength {
+	if utf8.RuneCountInString(target) < minCorrectionLength || ExternalCommand(target) {
 		return nil
 	}
 	cleanUniverse := make([]string, 0, len(universe))

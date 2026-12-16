@@ -70,6 +70,7 @@ type proxyServeOptions struct {
 	httpPort          int
 	socksPort         int
 	anonymous         bool
+	privateHTTP       bool // only for a single child command, never a published endpoint
 	httpPortSet       bool
 	socksPortSet      bool
 	system            bool

@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/runtime/providercliupgrade"
-	"github.com/madou1217/ai_home/internal/runtime/proxyregion"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/apps"
 	"github.com/madou1217/ai_home/internal/runtime/updateproxy"
 )
@@ -18,48 +17,27 @@ func runProviderUpdate(ctx context.Context, provider string, arguments []string,
 }
 
 type providerLifecycleFlags struct {
-	proxy         string
-	explicitProxy bool
-	scope         proxyregion.Filter
-	scoped        bool
-	help          bool
+	proxySelection
+	help bool
 }
 
-// --proxy 的值是可选的：裸旗标选择 auto，且绝不会把下一个旗标当成值吃掉。
 // 原生命令的 `--` 逃生门在 run.go 更早的位置处理。
 func parseProviderLifecycleFlags(arguments []string) (providerLifecycleFlags, error) {
 	var options providerLifecycleFlags
-	for index := 0; index < len(arguments); index++ {
-		argument := arguments[index]
-		switch {
-		case argument == "--help" || argument == "-h":
+	for len(arguments) > 0 {
+		if isRootHelp(arguments[0]) {
 			options.help = true
-		case argument == "--proxy" || strings.HasPrefix(argument, "--proxy="):
-			if options.explicitProxy {
-				return options, fmt.Errorf("%w: --proxy 只能指定一次", errInvalidCommand)
-			}
-			options.explicitProxy = true
-			options.proxy = "auto"
-			if argument == "--proxy" {
-				if index+1 < len(arguments) && !strings.HasPrefix(arguments[index+1], "-") {
-					index++
-					options.proxy = arguments[index]
-				}
-			} else {
-				options.proxy = strings.TrimPrefix(argument, "--proxy=")
-			}
-			if options.proxy == "" || options.proxy != strings.TrimSpace(options.proxy) || strings.ContainsAny(options.proxy, "\r\n\x00") {
-				return options, fmt.Errorf("%w: --proxy 需要有效的选择器、地区范围或 HTTP(S) URL", errInvalidCommand)
-			}
-			scope, scoped, scopeErr := proxyregion.Parse(options.proxy)
-			if scopeErr != nil {
-				return options, fmt.Errorf("%w: %v", errInvalidCommand, scopeErr)
-			}
-			options.scope = scope
-			options.scoped = scoped
-		default:
+			arguments = arguments[1:]
+			continue
+		}
+		n, err := options.consume(arguments)
+		if err != nil {
+			return options, err
+		}
+		if n == 0 {
 			return options, fmt.Errorf("%w: install/update 仅接受 --proxy [选择器、地区范围或 HTTP(S) URL] 和 --help", errInvalidCommand)
 		}
+		arguments = arguments[n:]
 	}
 	return options, nil
 }

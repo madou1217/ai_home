@@ -11,6 +11,41 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/updateproxy"
 )
 
+// proxySelection is shared by external commands and provider install/update.
+// Only consume an optional value when the next token is not another option.
+type proxySelection struct {
+	proxy         string
+	explicitProxy bool
+	scope         proxyregion.Filter
+	scoped        bool
+}
+
+func (s *proxySelection) consume(args []string) (int, error) {
+	flag, value, inline := strings.Cut(args[0], "=")
+	if flag != "--proxy" {
+		return 0, nil
+	}
+	if s.explicitProxy {
+		return 0, fmt.Errorf("%w: --proxy 只能指定一次", errInvalidCommand)
+	}
+	consumed := 1
+	if !inline {
+		value = "auto"
+		if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
+			value, consumed = args[1], 2
+		}
+	}
+	if value == "" || value != strings.TrimSpace(value) || strings.ContainsAny(value, "\r\n\x00") {
+		return 0, fmt.Errorf("%w: --proxy 需要有效的选择器、地区范围或 HTTP(S) URL", errInvalidCommand)
+	}
+	scope, scoped, err := proxyregion.Parse(value)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %v", errInvalidCommand, err)
+	}
+	*s = proxySelection{proxy: value, explicitProxy: true, scope: scope, scoped: scoped}
+	return consumed, nil
+}
+
 // managementProxyClient 用命令运行时（环境变量里的 Server 地址与管理密钥）
 // 装配管理面客户端。凭据来源只有这一处：install/update、proxy serve 共用。
 func managementProxyClient(runtime commandRuntime) (*managementproxy.Client, error) {

@@ -288,14 +288,6 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 	if providerID == accountCommandName {
 		return runAccount(ctx, arguments[1:], runtime)
 	}
-	// Provider 限定的备份命令由 Go 执行：请求只带该 Provider，不从旧的
-	// CLI 规划器绕行。
-	if len(arguments) >= 2 && arguments[1] == "export" {
-		return runProviderExport(ctx, providerID, arguments[2:], runtime)
-	}
-	if len(arguments) >= 2 && arguments[1] == "import" {
-		return runProviderImport(ctx, providerID, arguments[2:], runtime)
-	}
 	// aih ls [id] [--scope ...]：全量账号列表。
 	if providerID == "ls" {
 		return runGlobalAccountList(ctx, arguments[1:], runtime)
@@ -306,6 +298,40 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 	}
 	if providerID == "__terminal-sessions" {
 		return runTerminalSessionsEntry(ctx, arguments[1:], runtime)
+	}
+	if providerID == "help" {
+		if len(arguments) == 2 && arguments[1] == "exec" {
+			_, _ = fmt.Fprint(runtime.stdout, commandProxyUsage)
+			return nil
+		}
+		// 只对“有专用帮助文本”的 Provider 展开：CLI 四支 + 纯桌面端（workbuddy）。
+		// 其它已注册 Provider（gemini / agy / qoder …）没有专用帮助，交给下面的非法命令分支。
+		if len(arguments) == 2 && providerHelpSupported(arguments[1]) {
+			writeProviderUsage(runtime.stdout, arguments[1])
+			return nil
+		}
+		if len(arguments) == 2 && arguments[1] == accountCommandName {
+			writeAccountUsage(runtime.stdout)
+			return nil
+		}
+		if len(arguments) != 1 {
+			return errInvalidCommand
+		}
+		writeUsage(runtime.stdout)
+		return nil
+	}
+	// 未知根命令不再回落 Node 入口：给出同一条黄色提示与根用法，退出码 2，
+	// 与 shell 拼写纠正集成保持同一契约。
+	if !isRegisteredProvider(providerID) {
+		return runUnknownRootCommand(providerID, runtime)
+	}
+	// Provider 限定的备份命令由 Go 执行：请求只带该 Provider，不从旧的
+	// CLI 规划器绕行。
+	if len(arguments) >= 2 && arguments[1] == "export" {
+		return runProviderExport(ctx, providerID, arguments[2:], runtime)
+	}
+	if len(arguments) >= 2 && arguments[1] == "import" {
+		return runProviderImport(ctx, providerID, arguments[2:], runtime)
 	}
 	// Preserve the native boundary before interpreting any provider action. The
 	// launch intent parses only the prefix and strips the marker at its boundary.
@@ -437,23 +463,6 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 			}
 		}
 	}
-	if providerID == "help" {
-		// 只对“有专用帮助文本”的 Provider 展开：CLI 四支 + 纯桌面端（workbuddy）。
-		// 其它已注册 Provider（gemini / agy / qoder …）没有专用帮助，交给下面的非法命令分支。
-		if len(arguments) == 2 && providerHelpSupported(arguments[1]) {
-			writeProviderUsage(runtime.stdout, arguments[1])
-			return nil
-		}
-		if len(arguments) == 2 && arguments[1] == accountCommandName {
-			writeAccountUsage(runtime.stdout)
-			return nil
-		}
-		if len(arguments) != 1 {
-			return errInvalidCommand
-		}
-		writeUsage(runtime.stdout)
-		return nil
-	}
 	if len(arguments) == 2 && isCLIProvider(providerID) &&
 		isRootHelp(arguments[1]) {
 		writeProviderUsage(runtime.stdout, providerID)
@@ -473,11 +482,6 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 				arguments = rewritten
 			}
 		}
-	}
-	// 未知根命令不再回落 Node 入口：给出同一条黄色提示与根用法，退出码 2，
-	// 与 shell 拼写纠正集成保持同一契约。
-	if !isRegisteredProvider(providerID) {
-		return runUnknownRootCommand(providerID, runtime)
 	}
 	return runProviderLaunch(ctx, providerID, arguments[1:], runtime)
 }
@@ -715,6 +719,8 @@ func writeUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output, "完整手册: aih man（可搜索；含子命令、旗标与示例）")
 	_, _ = fmt.Fprintln(output)
 	_, _ = fmt.Fprintln(output, "用法:")
+	_, _ = fmt.Fprintln(output, "  aih <外部命令> [参数...] [--proxy[=选择器]]              # 默认自动代理：git pull、brew install、apt update 等")
+	_, _ = fmt.Fprintln(output, "  aih exec [--proxy=选择器] -- <命令> [原生参数...]        # 同名命令或原样传递 --proxy；见 aih exec --help")
 	_, _ = fmt.Fprintln(output, "  aih <codex|claude> [provider_args...]                  # Gateway 账号池")
 	_, _ = fmt.Fprintln(output, "  aih <codex|claude> relay [account_id] [provider_args...] # Gateway 同 Provider 固定账号")
 	_, _ = fmt.Fprintln(output, "  aih <client> relay <provider> <account_id> [provider_args...] # Gateway 跨 Provider 固定账号")

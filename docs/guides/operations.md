@@ -14,6 +14,25 @@ Web 工作台从「模型用量」按页面支持的时间、Provider 和模型�
 
 Token 与成本取决于已采集记录、上游返回的 usage 以及价格表。缺少上游用量或价格时，不能把空值当成零费用；它不是上游账单。
 
+## 让一条外部命令走代理
+
+在已配置 AIH Server 和代理出口的主机上，直接在命令前加 `aih`。不带 `--proxy` 时自动选择可用出口；末尾加 `--proxy` 也表示自动选择。工具仍需安装在本机，权限与原命令相同。
+
+```sh
+aih git pull --proxy
+aih brew install wget
+aih apt update
+aih npm view react version --proxy=us,sg
+aih curl -I https://example.com --proxy http://127.0.0.1:7890
+```
+
+- `--proxy` 后按 Tab 选择节点、地区或当前代理池 `pool`，也可指定节点名称或稳定 ID。`AIH_COMMAND_PROXY` 可设置默认选择器；命令行参数优先。自有 HTTP(S) 代理地址不需要 Server；含密码时请用环境变量传入，避免写进命令历史。
+- 简写从 `PATH` 查找可执行程序，AIH 内置命令和 Provider 优先。遇到同名命令、路径或工具自身的 `--proxy` 参数，用 `aih exec --proxy=auto -- <命令> [参数...]`。也可用 `aih -- <命令> [参数...]`。简写中的 `--` 及其后续参数会保留给工具。
+- 代理只作用于本次进程及其子进程，不修改系统或 Git 配置。AIH 不自动提权、不重跑外部命令；需要管理员权限时在已获授权的环境中运行。指定出口失败不会由 AIH 改为直连。
+- 支持读取 HTTP(S) 代理环境的程序，并适配 Git HTTPS、Git SSH 和 OpenSSH。受管出口限公网 80/443；GitHub SSH 默认 22 端口会连接到其 443 端点。已有自定义 Git SSH 命令时不会静默覆盖。忽略代理变量、另有强制网络配置或交给独立守护进程下载的程序，不能保证流量经过代理。
+
+更多用法见 `aih exec --help`。
+
 ## 客户端 API Key
 
 ```sh

@@ -257,6 +257,10 @@ var docExamples = map[string]docExample{
 		Usage:   "aih client-keys stats [--key <id>] [--granularity minute|hour]",
 		Example: "aih client-keys stats --granularity hour",
 	},
+	"aih exec": {
+		Usage:   "aih exec [--proxy=选择器] -- <命令> [原生参数...]",
+		Example: "aih git pull --proxy",
+	},
 	"aih proxy serve": {
 		Usage:   "aih proxy serve [--selector auto|pool|ssh:<id>|地区范围 us,sg / lax / exclude:cn] [--http-port 6152] [--socks-port 6153] [--anonymous] [--no-socks]",
 		Example: "aih proxy serve --selector auto",
@@ -410,6 +414,11 @@ var docExamples = map[string]docExample{
 // docGroupNotes 是页面每个分组的解读；没登记的分组不显示解读。
 // docDetails 是按命令路径登记的详细说明，渲染在命令卡片描述之后。
 var docDetails = map[string][]string{
+	"aih exec": {
+		"直接输入 aih brew install wget、aih apt update 等即可。PATH 里的外部命令默认走自动代理；也可用 --proxy=us,sg、节点名、稳定 ID 或 HTTP(S) 地址。",
+		"内置命令优先；用 aih exec -- <命令> 原样透传参数，例如 aih exec -- ssh -p 443 user@host。",
+		"只配置本次进程及子进程，不改系统设置。忽略代理环境的工具和独立守护进程不保证生效；受管出口只允许公网 80/443。",
+	},
 	"aih app": {
 		"应用清单与 alt+space 工作台同源：同一个 appcatalog 扫描、同一套别名与排序，TAB 补全也是这份目录，不再另猜。",
 		"不带 --proxy 时按普通方式打开应用（已有实例会被复用）；带 --proxy 时启动一个独立实例，两个实例可以同时存在。",

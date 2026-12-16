@@ -48,17 +48,20 @@ type Dial func(ctx context.Context) (io.ReadWriteCloser, error)
 
 // Config configures an Ingress. At least one of HTTP or SOCKS5 must be true.
 type Config struct {
-	Dial        Dial
+	Dial Dial
 	// EnsureUpstream is an optional hook invoked before opening an upstream
 	// stream (and before HTTP Transport reads upstream Proxy-Authorization).
 	// Callers use it for lazy lease acquisition after cold start or idle release.
 	EnsureUpstream func(ctx context.Context) error
-	Credentials Credentials
-	HTTP        bool
-	SOCKS5      bool
+	Credentials    Credentials
+	HTTP           bool
+	SOCKS5         bool
 	// AllowAnonymous 让 loopback 客户端不携带凭据即可使用 HTTP 与 SOCKS5。
 	// 入口只监听 127.0.0.1；上游仍然使用 Credentials 生成租约认证。
 	AllowAnonymous bool
+	// PrivateHTTP gives the local HTTP client a one-use password independent
+	// of the upstream lease. Never pass the lease secret to external tools.
+	PrivateHTTP bool
 	// HTTPListenAddress / SOCKSListenAddress 是监听地址；空值监听 127.0.0.1:0。
 	HTTPListenAddress  string
 	SOCKSListenAddress string
@@ -74,6 +77,9 @@ func normalizeConfig(config Config) (Config, error) {
 	}
 	if !config.HTTP && !config.SOCKS5 {
 		return Config{}, errors.New("proxyingress: enable HTTP, SOCKS5, or both")
+	}
+	if config.PrivateHTTP && (!config.HTTP || config.AllowAnonymous) {
+		return Config{}, errors.New("proxyingress: private HTTP requires an authenticated listener")
 	}
 	if err := validateCredentials(config.Credentials); err != nil {
 		return Config{}, err

@@ -70,34 +70,40 @@ func proxyLeaseIdleTimeout() time.Duration {
 	return defaultProxyLeaseIdleTimeout
 }
 
-func acquireServeLease(ctx context.Context, runtime commandRuntime, selector string, socks5 bool, httpPort, socksPort int, anonymous, httpPortSet, socksPortSet bool, inPlace bool, lazy bool) (*serveLease, error) {
+func acquireServeLease(ctx context.Context, runtime commandRuntime, options proxyServeOptions, lazy bool) (*serveLease, error) {
 	client, err := managementProxyClient(runtime)
 	if err != nil {
 		return nil, err
 	}
-	var id, name, username, password string
-	if lazy && inPlace {
+	var raw managementproxy.Lease
+	if !lazy || !options.inPlace {
+		raw, err = client.LeaseWorking(ctx, options.selector, 8)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return startServeLease(ctx, client, options, raw)
+}
+
+// startServeLease owns the lease from here on, including cleanup if binding fails.
+func startServeLease(ctx context.Context, client *managementproxy.Client, options proxyServeOptions, raw managementproxy.Lease) (*serveLease, error) {
+	var username, password string
+	if raw.ID == "" && options.inPlace {
 		// 驻留服务模式默认零租约冷启动：立刻绑定 loopback 端口，首次流量到达时
 		// 透明按需申请租约，避免空闲主机/无代理主机常驻 sing-box。
 		username = "aih"
 		password = "standby-lazy-lease"
 	} else {
-		raw, leaseErr := client.LeaseWorking(ctx, selector, 8)
-		if leaseErr != nil {
-			return nil, leaseErr
-		}
 		var credErr error
 		username, password, credErr = credentialsFromProxyURL(raw.ProxyURL)
 		if credErr != nil {
 			client.Release(raw.ID)
 			return nil, credErr
 		}
-		id = raw.ID
-		name = raw.Name
 	}
 	lease := &serveLease{
-		selector: selector, id: id, name: name, username: username, password: password,
-		anonymous: anonymous, client: client, inPlace: inPlace,
+		selector: options.selector, id: raw.ID, name: raw.Name, username: username, password: password,
+		anonymous: options.anonymous, client: client, inPlace: options.inPlace,
 		lost: make(chan error, 1),
 	}
 	lease.touchActivity()
@@ -140,8 +146,9 @@ func acquireServeLease(ctx context.Context, runtime commandRuntime, selector str
 		return proxyingress.Start(ctx, proxyingress.Config{
 			Credentials:        proxyingress.Credentials{Username: username, Password: password},
 			HTTP:               true,
-			SOCKS5:             socks5,
-			AllowAnonymous:     anonymous,
+			SOCKS5:             !options.noSocks,
+			AllowAnonymous:     options.anonymous,
+			PrivateHTTP:        options.privateHTTP,
 			HTTPListenAddress:  httpListen,
 			SOCKSListenAddress: socksListen,
 			EnsureUpstream: func(reqCtx context.Context) error {
@@ -160,14 +167,13 @@ func acquireServeLease(ctx context.Context, runtime commandRuntime, selector str
 		}
 		return fmt.Sprintf("127.0.0.1:%d", port)
 	}
-	ingress, ingressErr := startIngress(listenAddress(httpPort), listenAddress(socksPort))
+	ingress, ingressErr := startIngress(listenAddress(options.httpPort), listenAddress(options.socksPort))
 	if ingressErr != nil {
 		// 默认端口被别的程序占用时回退随机端口；显式指定的端口必须让用户看到冲突。
-		if httpPortSet || socksPortSet {
+		if options.httpPortSet || options.socksPortSet {
 			_ = lease.releaseRemote()
 			return nil, fmt.Errorf("代理入口端口不可用（请换端口或停止占用进程）: %w", ingressErr)
 		}
-		httpPort, socksPort = 0, 0
 		ingress, ingressErr = startIngress("", "")
 	}
 	if ingressErr != nil {

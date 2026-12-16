@@ -69,7 +69,7 @@ func (unit *serveEntryUnit) Close() error {
 // newServeEntryUnit 按当前选择器完整建立一次入口。
 func newServeEntryUnit(ctx context.Context, runtime commandRuntime, options proxyServeOptions) (*serveEntryUnit, error) {
 	lazy := options.inPlace && options.exitWithParent && !options.json && !options.tun && !options.system
-	lease, err := acquireServeLease(ctx, runtime, options.selector, !options.noSocks, options.httpPort, options.socksPort, options.anonymous, options.httpPortSet, options.socksPortSet, options.inPlace, lazy)
+	lease, err := acquireServeLease(ctx, runtime, options, lazy)
 	if err != nil {
 		return nil, err
 	}

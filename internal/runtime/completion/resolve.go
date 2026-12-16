@@ -55,10 +55,8 @@ func isServerHead(head string) bool {
 // isManagedValueFlag 判断某个旗标的取值是否由 aih 自己解析。
 func isManagedValueFlag(flag string, prior []string) bool {
 	head := at(prior, 0)
-	if flag == "--proxy" && isProviderName(head) {
-		if action := at(prior, 1); action == "install" || action == "update" {
-			return true
-		}
+	if flag == "--proxy" {
+		return managesProxyFlag(prior)
 	}
 	switch flag {
 	case "--provider", "--scope", "--account", "--model", "-m", "--model-alias":
@@ -255,19 +253,17 @@ func resolveCompletion(words []string, context *resolverContext) []Candidate {
 		return target.items
 	}
 
-	// 唯一的代理目录 IO 位置：后续旗标属于生命周期解析器，不是 --proxy 的值。
-	if lastPrior == "--proxy" && isProviderName(head) &&
-		(at(prior, 1) == "install" || at(prior, 1) == "update") && !strings.HasPrefix(current, "-") {
-		if strings.Contains(current, "://") {
-			return target.items
+	// Only resolve proxy choices in a value position, never past a native --.
+	if lastPrior == "--proxy" && managesProxyFlag(prior) && !strings.HasPrefix(current, "-") {
+		if !strings.Contains(current, "://") {
+			emitTreeValues(target, context, nil, kindProxy, nil, current)
 		}
-		if context.proxyLister != nil {
-			for _, row := range context.proxyLister() {
-				if !proxyChoiceAllowed(row, current) {
-					continue
-				}
-				target.add(row.Value, row.Description, groupFlag, row.Description)
-			}
+		return target.items
+	}
+	if ExternalCommand(head) {
+		// Do not interpret --model, --account etc. from a foreign CLI as AIH flags.
+		if strings.HasPrefix(current, "-") && !containsString(prior, "--proxy") {
+			target.add("--proxy", "本次命令代理：auto、节点、地区或 HTTP(S) 地址", groupFlag, "")
 		}
 		return target.items
 	}

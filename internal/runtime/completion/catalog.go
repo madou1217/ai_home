@@ -229,6 +229,10 @@ func buildCommandCatalog() []commandNode {
 		),
 		n("zcode-url", "处理 zcode:// 登录回调（交给登录任务）").withPositionals(p(kindFree)),
 		n("app", "本机应用看台 / 按需启动；--proxy 只给本次实例挂代理，看台显示出口国家/城市").withOptions(appOptions...).withPositionals(p(kindFree)),
+		n("exec", "通过代理运行外部命令；常用简写 aih git pull、aih brew install、aih apt update").withOptions(
+			vf("--proxy", "仅本次命令：auto、节点、地区或 HTTP(S) 地址", kindProxy),
+			f("--", "后面是外部命令与原生参数"),
+		),
 		n("proxy", "把远端出口租约变成本机 HTTP / SOCKS5 代理").withOptions(proxyOptions...).withChildren(
 			n("serve", "建立代理入口（默认命令）").withOptions(proxyOptions...),
 			n("regions", "列出地区码与中文名（2 字国家 / 3 字城市）").withOptions(jsonFlag, f("--all", "展开全部城市码")),

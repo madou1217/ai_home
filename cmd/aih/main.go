@@ -57,6 +57,10 @@ func runMainArgs(args []string) int {
 	if len(args) > 0 && args[0] == "collab" {
 		return runLocalCollabEntry(args[1:])
 	}
+	// 外部命令不用账号启动链，尤其不能把本机管理密钥注入第三方工具。
+	if code, handled := externalCommandEntry(args); handled {
+		return code
+	}
 	adoptSudoUserHome(os.Getenv, os.Setenv)
 	ensureManagementKeyEnv()
 	if len(args) > 0 && (args[0] == "codex" || args[0] == "claude") {
@@ -311,6 +315,10 @@ func execute(args []string, runtime commandRuntime) int {
 			RunCLI: func(ctx context.Context, arguments []string) error { return runCLI(ctx, arguments, runtime) },
 		})
 	}
+	return executeWithSignals(args, runtime, runCLI)
+}
+
+func executeWithSignals(args []string, runtime commandRuntime, dispatch func(context.Context, []string, commandRuntime) error) int {
 	ctx, stop := signal.NotifyContext(
 		context.Background(),
 		os.Interrupt,
@@ -322,7 +330,7 @@ func execute(args []string, runtime commandRuntime) int {
 	signal.Notify(signalCh, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(signalCh)
 
-	err := runCLI(ctx, args, runtime)
+	err := dispatch(ctx, args, runtime)
 	select {
 	case received := <-signalCh:
 		// A managed clipboard owner joins workers and commits its final receipt.

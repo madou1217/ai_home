@@ -384,6 +384,11 @@ func addCommandPositionCandidates(target *collector, context *resolverContext, c
 			addHistoryHints(target, context, trimmed)
 			return
 		}
+		if ExternalCommand(trimmed) {
+			target.add(trimmed, "外部命令 · 通过临时代理运行", groupCommand, "")
+			target.addHint("默认自动选出口；--proxy <TAB> 选择节点或地区")
+			return
+		}
 		if knownProvider(trimmed) {
 			provider := normalizeProviderID(trimmed)
 			target.add(provider, describeProvider(provider), groupProvider, "")

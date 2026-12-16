@@ -2,6 +2,7 @@ package proxyingress
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net"
@@ -29,14 +30,15 @@ type Ingress struct {
 	dialTimeout        time.Duration
 	shutdownTimeout    time.Duration
 
-	httpTransport *http.Transport
-	httpServer    *http.Server
-	httpListener  net.Listener
-	socksListener net.Listener
-	httpAddress   string
-	socksAddress  string
-	httpURL       string
-	socksURL      string
+	privateHTTPAuth string
+	httpTransport   *http.Transport
+	httpServer      *http.Server
+	httpListener    net.Listener
+	socksListener   net.Listener
+	httpAddress     string
+	socksAddress    string
+	httpURL         string
+	socksURL        string
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -111,7 +113,12 @@ func Start(ctx context.Context, config Config) (*Ingress, error) {
 	ingress.socksListener = socksListener
 	if httpListener != nil {
 		ingress.httpAddress = httpListener.Addr().String()
-		ingress.httpURL = credentialURL("http", ingress.httpAddress, normalized.Credentials, normalized.AllowAnonymous)
+		local := normalized.Credentials
+		if normalized.PrivateHTTP {
+			local = Credentials{Username: "aih", Password: rand.Text()}
+			ingress.privateHTTPAuth = encodeBasic(local)
+		}
+		ingress.httpURL = credentialURL("http", ingress.httpAddress, local, normalized.AllowAnonymous)
 		ingress.httpServer = &http.Server{
 			Handler:           http.HandlerFunc(ingress.serveHTTP),
 			ReadHeaderTimeout: normalized.HandshakeTimeout,
@@ -198,6 +205,9 @@ func (i *Ingress) currentAuthorization() string {
 }
 
 func (i *Ingress) currentAuthorizationValue() string {
+	if i.privateHTTPAuth != "" {
+		return i.privateHTTPAuth
+	}
 	i.upstreamMu.RLock()
 	defer i.upstreamMu.RUnlock()
 	return i.authorizationValue

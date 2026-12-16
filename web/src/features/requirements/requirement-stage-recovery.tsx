@@ -20,7 +20,8 @@ function freshReadOnlyPlan(requirement: Requirement, run: RequirementStageRun) {
   return run.stage === 'plan' && run.generation === 1 && run.attempt === 1 && !run.outputSummary && !run.recovery
     && !run.boundarySha && !run.boundaryParent && !run.boundaryTurnId && !run.candidateSha && !run.controlIntent
     && run.sessionId && run.turnId && observed?.sandbox === 'readOnly' && observed.approvalPolicy === 'never' && observed.networkAccess === false
-    && !requirement.sessionId && !requirement.turnId && !requirement.progress && !requirement.currentStepIndex
+    && !requirement.sessionId && !requirement.turnId && !requirement.progress
+    && (requirement.currentStepIndex === 0 || (run.revision === 1 && requirement.currentStepIndex === -1))
     && requirement.steps.length > 0 && requirement.steps.every((s) => s.status === 'pending' && !s.startedAt && !s.completedAt && !s.outputSummary);
 }
 
@@ -33,10 +34,14 @@ export default function RequirementStageRecovery({ device, requirement, run, onC
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
   const request = useRef<{ key: string; id: string }>();
+  // A first dispatch in a new worktree can have a published Git parent but
+  // no local acceptance yet. Only the server can verify the actual objects.
+  const firstInput = run.revision === 1 && run.attempt === 1 && run.generation === 1
+    && requirement.requirePublishedDependencies && requirement.dependsOn?.length;
   if (requirement.status !== 'waiting' || requirement.activeStageStatus !== 'outcome_unknown' || run.status !== 'outcome_unknown'
     || requirement.activeStage !== run.stage || (run.stage !== 'do' && !freshReadOnlyPlan(requirement, run))
     || run.unconfirmed?.kind !== 'turn.failed' || !run.unconfirmed.eventId || !run.nativeThreadId
-    || run.nativeThreadId !== run.unconfirmed.nativeThreadId || !run.inputBoundarySha || !run.inputBoundaryParent || run.subagents?.length) return null;
+    || run.nativeThreadId !== run.unconfirmed.nativeThreadId || !run.inputBoundarySha || (!run.inputBoundaryParent && !firstInput) || run.subagents?.length) return null;
 
   const text = instruction.trim();
   const enabled = checked && text.length > 0 && Array.from(text).length <= 8000 && preview?.eventId === run.unconfirmed.eventId;

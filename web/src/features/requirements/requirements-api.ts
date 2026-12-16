@@ -298,13 +298,13 @@ function validFailureEvidence(fact: StageFailurePreview, run: RequirementStageRu
   if (run.stage === 'plan') {
     const bounded = (n: number) => Number.isSafeInteger(n) && n >= 0 && n <= 32768;
     if (!plan || fact.projection !== undefined || fact.changedFiles !== 0 || !run.cursor
-      || !bounded(plan.nonzeroExits) || plan.nonzeroExits > plan.missingCommands
+      || !bounded(plan.nonzeroExits) || plan.nonzeroExits > plan.nativeCommands
       || !bounded(plan.sandboxDenials) || plan.sandboxDenials > 1 || !bounded(plan.webSearches) || !bounded(plan.discoveries)
       || !bounded(plan.nativeCalls) || plan.nativeCalls < plan.nativeCommands + plan.sandboxDenials
       || plan.nativeCommands - plan.missingCommands > run.cursor) return false;
   } else if (run.stage !== 'do' || plan !== undefined) return false;
   const p = plan ?? fact.projection;
-  if (p === undefined) return fact.failedCommands > 0;
+  if (p === undefined) return Boolean(run.inputBoundaryParent) && fact.failedCommands > 0;
   const heldAt = run.unconfirmed?.at;
   if (!p || typeof p !== 'object' || !heldAt || !Number.isSafeInteger(heldAt) || heldAt <= 0) return false;
   if (plan?.draftSha256 !== undefined) {

@@ -70,6 +70,14 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 			if plan.draft == nil {
 				return nil, stageControlMismatch()
 			}
+		} else if p.Plan.Structured {
+			// In this format we can bind the entire persisted prefix to
+			// native item order, including failures. Every command's actual
+			// cwd must match the original dispatch again in the RPC receipt.
+			if len(p.Plan.ItemOrder) != len(p.Items) || p.Plan.Denied != 0 || p.Plan.Searches != 0 {
+				return nil, stageControlMismatch()
+			}
+			plan.ordered = p.Plan.ItemOrder
 		} else if p.Plan.ImplicitWorkdir {
 			return nil, stageControlMismatch()
 		}
@@ -156,7 +164,8 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 				if notices.settled && (seq != held.Seq-2 || ev.At > held.At) {
 					return nil, stageControlMismatch()
 				}
-				if ev.Type == "timeline.item.completed" && records[ev.ItemID].kind == "shell" && records[ev.ItemID].status == "completed" {
+				rec := records[ev.ItemID]
+				if ev.Type == "timeline.item.completed" && rec.kind == "shell" && (rec.status == "completed" || plan != nil && plan.ordered != nil && rec.status == "failed") {
 					if commands >= len(p.CommandOrder) || p.CommandOrder[commands] != ev.ItemID {
 						return nil, stageControlMismatch()
 					}
@@ -186,7 +195,7 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 			return nil, stageControlMismatch()
 		}
 		for _, status := range plan.messages {
-			if status != "completed" {
+			if status != "completed" && status != "settled" {
 				return nil, stageControlMismatch()
 			}
 		}
@@ -197,7 +206,7 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 			evidence.unresolved++
 			continue
 		}
-		if rec.status != "completed" {
+		if rec.status != "completed" && !(plan != nil && plan.ordered != nil && rec.status == "failed" && p.Plan.Exits[id] > 0) {
 			return nil, stageControlMismatch()
 		}
 		if rec.kind == "shell" {

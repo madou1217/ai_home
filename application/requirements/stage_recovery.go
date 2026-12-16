@@ -106,7 +106,7 @@ func (s *Service) checkRecoveryWorkspace(ctx context.Context, item Requirement, 
 		return recoveryReadError(err)
 	}
 	latest := latestReviewedWorkspaceVersion(all, item.WorkspacePath)
-	if latest == nil || latest.CommitSHA != r.InputBoundaryParent {
+	if latest == nil && !firstPublishedInput(item, r) || latest != nil && latest.CommitSHA != r.InputBoundaryParent {
 		return fmt.Errorf("%w: 工作区验收基线不匹配", ErrConflict)
 	}
 	for _, other := range all {
@@ -117,46 +117,52 @@ func (s *Service) checkRecoveryWorkspace(ctx context.Context, item Requirement, 
 	return nil
 }
 
-func (s *Service) verifyRecovery(ctx context.Context, item Requirement, old StageRun, eventID string) (string, StageRecoveryEvidence, error) {
+func (s *Service) verifyRecovery(ctx context.Context, item Requirement, old StageRun, eventID string) (string, StageRecoveryEvidence, recoveryBase, error) {
 	var empty StageRecoveryEvidence
 	proof := old.Unconfirmed
 	if item.Status != StatusWaiting || item.WorkspaceKind != WorkspaceKindLocal || item.WorkspacePath == "" || item.Workflow == nil || item.ReviewSnapshot != nil || item.Publication != nil ||
-		old.Status != StageOutcomeUnknown || old.ControlIntent != "" || old.Recovery != nil || old.BoundarySHA != "" || old.CandidateSHA != "" || old.InputBoundarySHA == "" || old.InputBoundaryParent == "" ||
+		old.Status != StageOutcomeUnknown || old.ControlIntent != "" || old.Recovery != nil || old.BoundarySHA != "" || old.CandidateSHA != "" || old.InputBoundarySHA == "" || old.InputBoundaryParent == "" && !firstPublishedInput(item, old) ||
 		old.SessionID == "" || old.TurnID == "" || old.NativeThreadID == "" || len(old.Subagents) != 0 ||
 		proof == nil || proof.Kind != "turn.failed" || proof.EventID == "" || proof.EventID != eventID || proof.NativeThreadID != old.NativeThreadID {
-		return "", empty, fmt.Errorf("%w: 未确认结果不符合失败核对条件", ErrConflict)
+		return "", empty, recoveryBase{}, fmt.Errorf("%w: 未确认结果不符合失败核对条件", ErrConflict)
 	}
 	if old.Stage == "do" {
 		if old.SessionID != item.SessionID || old.TurnID != item.TurnID {
-			return "", empty, ErrConflict
+			return "", empty, recoveryBase{}, ErrConflict
 		}
 	} else if !eligiblePlanHold(item, old) || !s.SupportsPlanRecovery() {
-		return "", empty, ErrConflict
+		return "", empty, recoveryBase{}, ErrConflict
 	}
 	verifier, ok := s.stageRuntime.(heldStageVerifier)
 	if !ok {
-		return "", empty, ErrUnavailable
+		return "", empty, recoveryBase{}, ErrUnavailable
 	}
 	if err := s.checkRecoveryWorkspace(ctx, item, old); err != nil {
-		return "", empty, err
+		return "", empty, recoveryBase{}, err
+	}
+	base, err := s.recoveryBase(ctx, item, old)
+	if err != nil {
+		return "", empty, recoveryBase{}, err
 	}
 	native, evidence, err := verifier.VerifyHeldStage(ctx, item, old)
 	if err != nil {
-		return "", empty, err
+		return "", empty, recoveryBase{}, err
 	}
 	p := evidence.Projection
 	if old.Stage == "plan" {
 		if native == "" || p != nil || evidence.FailedCommands != 0 || !evidence.DiscardedPlan.valid(old) || evidence.DiscardedPlan.CompletedAt > s.Now() {
-			return "", empty, ErrConflict
+			return "", empty, recoveryBase{}, ErrConflict
 		}
-		return native, evidence, nil
+		return native, evidence, base, nil
 	}
-	if native == "" || evidence.DiscardedPlan != nil || p == nil && evidence.FailedCommands < 1 || p != nil && (evidence.FailedCommands != 0 ||
+	// The historical failure-only ledger has no proof about stdin or
+	// intermediate process polls. Never use it to unlock a first checkout.
+	if native == "" || evidence.DiscardedPlan != nil || p == nil && (old.InputBoundaryParent == "" || evidence.FailedCommands < 1) || p != nil && (evidence.FailedCommands != 0 ||
 		p.NativeCalls < p.NativeCommands || p.NativeCommands <= p.MissingCommands || p.MissingCommands <= 0 ||
 		p.CompletedAt <= proof.At || len(p.Digest) != 64 || !recoveryTree.MatchString(p.Digest)) {
-		return "", empty, ErrConflict
+		return "", empty, recoveryBase{}, ErrConflict
 	}
-	return native, evidence, nil
+	return native, evidence, base, nil
 }
 
 // Inspection neither mints a capability nor records a decision. Replan must
@@ -176,7 +182,7 @@ func (s *Service) InspectStageFailure(ctx context.Context, id, runID string, in 
 	if r == nil || r.ID != runID || r.Revision != in.ExpectedRevision || r.Revision != item.ExecutionRevision {
 		return result, ErrConflict
 	}
-	_, evidence, err := s.verifyRecovery(ctx, item, *r, in.Recovery.ExpectedEventID)
+	_, evidence, base, err := s.verifyRecovery(ctx, item, *r, in.Recovery.ExpectedEventID)
 	if err != nil {
 		return result, err
 	}
@@ -194,7 +200,7 @@ func (s *Service) InspectStageFailure(ctx context.Context, id, runID string, in 
 		return result, ErrConflict
 	}
 	if r.Stage == "plan" {
-		if _, err := s.planRecoveryInput(bounded, item, *r, tree, changes); err != nil {
+		if _, err := s.planRecoveryInput(bounded, item, *r, base.gitParent, tree, changes); err != nil {
 			return result, err
 		}
 	}
@@ -215,7 +221,7 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 	if in.Instruction != instruction {
 		return item, old, fmt.Errorf("%w: 请去除纠偏指导首尾空白", ErrInvalid)
 	}
-	native, evidence, err := s.verifyRecovery(ctx, item, old, input.ExpectedEventID)
+	native, evidence, base, err := s.verifyRecovery(ctx, item, old, input.ExpectedEventID)
 	if err != nil {
 		return item, old, err
 	}
@@ -240,14 +246,14 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 		if e != nil {
 			return item, old, recoveryReadError(e)
 		}
-		boundary, err = s.planRecoveryInput(bounded, item, old, tree, changes)
+		boundary, err = s.planRecoveryInput(bounded, item, old, base.gitParent, tree, changes)
 	} else {
-		boundary, err = freezer.FreezeRecoveryBoundary(bounded, item, old.InputBoundaryParent, input.ExpectedTreeSHA)
+		boundary, err = freezer.FreezeRecoveryBoundary(bounded, item, base.gitParent, input.ExpectedTreeSHA)
 	}
 	if err != nil {
 		return item, old, recoveryReadError(err)
 	}
-	if boundary.CommitSHA == "" || boundary.TreeSHA != input.ExpectedTreeSHA || boundary.BaseSHA != old.InputBoundaryParent {
+	if boundary.CommitSHA == "" || boundary.TreeSHA != input.ExpectedTreeSHA || boundary.BaseSHA != base.gitParent {
 		return item, old, ErrConflict
 	}
 	if err = s.verifyStageBoundary(ctx, item, boundary.CommitSHA, old.InputBoundaryParent); err != nil {
@@ -269,6 +275,11 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 	if err = s.checkRecoveryWorkspace(ctx, fresh, *r); err != nil {
 		return fresh, old, err
 	}
+	if base.sources != nil {
+		if err = base.sources.verify(ctx, s, fresh); err != nil {
+			return fresh, old, recoveryReadError(err)
+		}
+	}
 	record(r, r.ID)
 	r.Status = "failed"
 	r.CurrentAction, r.NextAction = "原轮次失败，已核对迟到的失败回执和外部影响", ""
@@ -279,7 +290,7 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 	if r.Stage == "plan" {
 		r.CurrentAction = "只读规划时间线写入失败，已核对现场；未采用该计划，未验收"
 	} else {
-		r.BoundarySHA, r.BoundaryParent, r.BoundaryTurnID = boundary.CommitSHA, boundary.BaseSHA, r.TurnID
+		r.BoundarySHA, r.BoundaryParent, r.BoundaryTurnID = boundary.CommitSHA, old.InputBoundaryParent, r.TurnID
 	}
 	if err = s.saveReplan(ctx, &fresh, r, in, instruction, 0); err != nil {
 		return fresh, *r, ErrStageRecoverySave

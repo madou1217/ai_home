@@ -11,6 +11,7 @@ import (
 // a replacement thread nor a second anchor may enter this path.
 type planPrefix struct {
 	draft                                       *failedDraft
+	ordered                                     []string
 	initialPolicy, bound, settling, finalPolicy bool
 	messages                                    map[string]string
 	settled                                     map[string]bool
@@ -70,6 +71,12 @@ func (p *planPrefix) item(ev EventEnvelope, proof *codexrollout.ClosedProjection
 		p.settling = true
 		p.settled[id] = true
 	}
+	if p.ordered != nil && ev.Type == "timeline.item.completed" {
+		if len(p.ordered) == 0 || p.ordered[0] != id {
+			return false
+		}
+		p.ordered = p.ordered[1:]
+	}
 	if p.draft != nil && id == p.draft.id {
 		return p.draft.item(ev, item, detail, settled)
 	}
@@ -81,7 +88,16 @@ func (p *planPrefix) item(ev EventEnvelope, proof *codexrollout.ClosedProjection
 			return false
 		}
 		if settled {
-			return item["kind"] == "reasoning" && item["status"] == "failed" && detail["metrics"] != nil && p.messages[id] == "completed"
+			if item["kind"] != "reasoning" || item["status"] != "failed" || detail["metrics"] == nil {
+				return false
+			}
+			// A structured Plan can lose the timeline while a reasoning
+			// item is open. Its terminal settlement is not a tool receipt.
+			if p.ordered != nil && p.messages[id] == "running" {
+				p.messages[id] = "settled"
+				return true
+			}
+			return p.messages[id] == "completed"
 		}
 		if ev.Type == "timeline.item.started" {
 			if p.messages[id] != "" || item["status"] != "running" {
@@ -107,7 +123,11 @@ func (p *planPrefix) item(ev EventEnvelope, proof *codexrollout.ClosedProjection
 		return detail["exitCode"] == nil
 	}
 	exit, ok := asSafeInt64(detail["exitCode"])
-	return ok && exit == 0 && proof.Plan.Exits[id] == 0 && item["status"] == "completed"
+	want, known := proof.Plan.Exits[id]
+	if !ok || !known || exit != want {
+		return false
+	}
+	return exit == 0 && item["status"] == "completed" || p.ordered != nil && exit > 0 && item["status"] == "failed"
 }
 
 func (p *planPrefix) permits(ev EventEnvelope) bool {
@@ -138,6 +158,10 @@ func planRPCItem(closure *codexrollout.PlanClosure, item map[string]any, kind st
 	if kind == "WebSearch" {
 		id, _ := item["id"].(string)
 		return closure.MatchesSearch(id, item)
+	}
+	if kind == "AgentMessage" {
+		text, _ := item["text"].(string)
+		return closure.Structured && item["phase"] == "final_answer" && text != "" && sha256.Sum256([]byte(text)) == closure.Report
 	}
 	if kind == "Plan" {
 		text, _ := item["text"].(string)

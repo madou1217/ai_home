@@ -4,12 +4,32 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"strings"
+
+	"github.com/madou1217/ai_home/internal/runtime/jsondocument"
 )
 
 func planMode(p map[string]any, model, effort string) bool {
 	mode, _ := p["collaboration_mode"].(map[string]any)
 	settings, _ := mode["settings"].(map[string]any)
 	return mode["mode"] == "plan" && settings["model"] == model && settings["reasoning_effort"] == effort
+}
+
+// A structured-output Plan may arrive as a single final assistant item.
+// Keep no assistant text; the response, terminal and independent RPC item
+// must all attest to exactly the same structured report.
+func structuredPlan(item map[string]any) ([sha256.Size]byte, bool) {
+	content, _ := item["content"].([]any)
+	if item["phase"] != "final_answer" || len(content) != 1 {
+		return [sha256.Size]byte{}, false
+	}
+	part, _ := content[0].(map[string]any)
+	raw, _ := part["text"].(string)
+	object, err := jsondocument.Object([]byte(raw))
+	text, _ := object["summary"].(string)
+	body, start := strings.CutPrefix(text, "<proposed_plan>\n")
+	body, end := strings.CutSuffix(body, "\n</proposed_plan>")
+	return sha256.Sum256([]byte(raw)), err == nil && len(object) == 1 && part["type"] == "Text" && len(part) == 2 &&
+		start && end && strings.TrimSpace(body) != "" && !strings.Contains(body, "<proposed_plan>") && !strings.Contains(body, "</proposed_plan>")
 }
 
 // The rollout emits the Plan item and then its framed assistant message.
@@ -34,6 +54,11 @@ func (l *planLedger) message(p map[string]any, plan *PlanClosure) bool {
 	case "assistant":
 		entry, _ := content[0].(map[string]any)
 		raw, _ := entry["text"].(string)
+		if plan.Structured {
+			l.delivered = l.report && len(content) == 1 && entry["type"] == "output_text" && p["phase"] == "final_answer" &&
+				p["status"] == "completed" && p["id"] == plan.ItemOrder[len(plan.ItemOrder)-1] && sha256.Sum256([]byte(raw)) == plan.Report
+			return l.delivered
+		}
 		text, start := strings.CutPrefix(raw, "<proposed_plan>\n")
 		text, end := strings.CutSuffix(text, "</proposed_plan>")
 		l.delivered = l.report && len(content) == 1 && entry["type"] == "output_text" && start && end && sha256.Sum256([]byte(text)) == plan.Report

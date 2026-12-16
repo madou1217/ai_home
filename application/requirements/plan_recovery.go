@@ -29,7 +29,7 @@ func (p *DiscardedPlan) valid(r StageRun) bool {
 	}
 	return p.DraftSHA256 == "" && p.NativeCalls <= 32768 && p.NativeCalls >= p.NativeCommands+p.SandboxDenials &&
 		p.NativeCommands <= p.NativeCalls && p.NativeCommands > p.MissingCommands && p.MissingCommands > 0 && int64(p.NativeCommands-p.MissingCommands) <= r.Cursor &&
-		p.NonzeroExits >= 0 && p.NonzeroExits <= p.MissingCommands && p.SandboxDenials >= 0 && p.SandboxDenials <= 1 &&
+		p.NonzeroExits >= 0 && p.NonzeroExits <= p.NativeCommands && p.SandboxDenials >= 0 && p.SandboxDenials <= 1 &&
 		p.WebSearches >= 0 && p.WebSearches <= 32768 && p.Discoveries >= 0 && p.Discoveries <= 32768 &&
 		p.CompletedAt > r.Unconfirmed.At && len(p.Digest) == 64 && recoveryTree.MatchString(p.Digest)
 }
@@ -47,8 +47,9 @@ func (s *Service) SupportsPlanRecovery() bool {
 func eligiblePlanHold(item Requirement, r StageRun) bool {
 	if r.Stage != "plan" || r.Generation != 1 || r.Attempt != 1 || r.Unconfirmed == nil || r.Cursor < 1 || r.Cursor >= r.Unconfirmed.Seq ||
 		r.LastActivityAt != r.Unconfirmed.At || r.BoundaryTurnID != "" || r.BoundaryParent != "" || r.OutputSummary != "" || r.Verdict != "" ||
-		r.DeferredLoopID != "" || len(r.ControlReceipts) != 0 || item.SessionID != "" || item.TurnID != "" || item.Progress != 0 || item.CurrentStepIndex != 0 ||
-		len(item.Steps) == 0 || !recoveryTree.MatchString(r.InputBoundarySHA) || !recoveryTree.MatchString(r.InputBoundaryParent) || r.verifyDispatchIdentity() != nil {
+		r.DeferredLoopID != "" || len(r.ControlReceipts) != 0 || item.SessionID != "" || item.TurnID != "" || item.Progress != 0 ||
+		(item.CurrentStepIndex != 0 && !(item.CurrentStepIndex == -1 && r.Revision == 1 && len(item.StageRuns) == 1)) ||
+		len(item.Steps) == 0 || !recoveryTree.MatchString(r.InputBoundarySHA) || (!recoveryTree.MatchString(r.InputBoundaryParent) && !firstPublishedInput(item, r)) || r.verifyDispatchIdentity() != nil {
 		return false
 	}
 	origin, err := item.StageSessionOrigin(r)
@@ -76,7 +77,7 @@ func eligiblePlanHold(item Requirement, r StageRun) bool {
 
 // Verify the original commit's raw tree and parent as well as the current
 // workspace. Unlike a Do recovery, never write a ref or adopt new contents.
-func (s *Service) planRecoveryInput(ctx context.Context, item Requirement, r StageRun, tree string, changes int) (ReviewSnapshot, error) {
+func (s *Service) planRecoveryInput(ctx context.Context, item Requirement, r StageRun, gitParent, tree string, changes int) (ReviewSnapshot, error) {
 	reader, ok := s.submitter.(stageSnapshotReader)
 	if !ok {
 		return ReviewSnapshot{}, ErrUnavailable
@@ -84,11 +85,11 @@ func (s *Service) planRecoveryInput(ctx context.Context, item Requirement, r Sta
 	if changes != 0 || !recoveryTree.MatchString(tree) {
 		return ReviewSnapshot{}, fmt.Errorf("%w: 只读规划期间工作区已变化，不能交接", ErrConflict)
 	}
-	input, err := reader.DescribeReviewSnapshot(ctx, item, r.InputBoundarySHA, r.InputBoundaryParent)
+	input, err := reader.DescribeReviewSnapshot(ctx, item, r.InputBoundarySHA, gitParent)
 	if err != nil {
 		return ReviewSnapshot{}, recoveryReadError(err)
 	}
-	if input.CommitSHA != r.InputBoundarySHA || input.BaseSHA != r.InputBoundaryParent || input.TreeSHA != tree {
+	if input.CommitSHA != r.InputBoundarySHA || input.BaseSHA != gitParent || input.TreeSHA != tree {
 		return ReviewSnapshot{}, ErrConflict
 	}
 	return input, nil

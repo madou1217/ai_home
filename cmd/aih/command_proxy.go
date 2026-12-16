@@ -25,6 +25,8 @@ const commandProxyUsage = `用法：
   aih brew install wget
   aih apt update
   aih npm view react version --proxy=us,sg
+  aih winget search --source msstore --id 9P7VBBBC49RB --proxy
+  aih exec --proxy=auto -- ssh -T git@github.com
   aih exec --proxy=jp -- curl -I https://example.com
 
 默认自动选可用出口；--proxy 等同 auto，可指定 pool、节点 ID、名称、地区或 HTTP(S) URL。
@@ -115,7 +117,8 @@ func runExternalCommand(ctx context.Context, args []string, runtime commandRunti
 	if err != nil {
 		return err
 	}
-	if _, err := exec.LookPath(argv[0]); err != nil {
+	executable, err := exec.LookPath(argv[0])
+	if err != nil {
 		_, _ = fmt.Fprintln(runtime.stderr, "aih:", err)
 		return cliExitCode{code: 127}
 	}
@@ -125,7 +128,7 @@ func runExternalCommand(ctx context.Context, args []string, runtime commandRunti
 	endpoint, name := selection.proxy, "自定义代理"
 	if !strings.Contains(endpoint, "://") {
 		adoptSudoUserHome(os.Getenv, os.Setenv)
-		lease, err := acquireCommandLease(ctx, withLocalGatewayDefaults(ctx, runtime), selection)
+		lease, err := acquireCommandLease(ctx, withLocalGatewayDefaults(ctx, runtime), selection, commandproxy.IsWinGet(executable))
 		if err != nil {
 			return fmt.Errorf("代理不可用，未运行命令: %w", err)
 		}
@@ -162,7 +165,7 @@ func runExternalCommand(ctx context.Context, args []string, runtime commandRunti
 
 // Only automatic and regional selections can rotate before launch. A named
 // node or pool is pinned: never silently replace it with a different egress.
-func acquireCommandLease(ctx context.Context, runtime commandRuntime, selection proxySelection) (*serveLease, error) {
+func acquireCommandLease(ctx context.Context, runtime commandRuntime, selection proxySelection, anonymous bool) (*serveLease, error) {
 	client, err := managementProxyClient(runtime)
 	if err != nil {
 		return nil, err
@@ -178,6 +181,6 @@ func acquireCommandLease(ctx context.Context, runtime commandRuntime, selection 
 	}
 	// A random loopback port, no published service or userinfo in child argv.
 	return startServeLease(ctx, client, proxyServeOptions{
-		selector: selection.proxy, privateHTTP: true, noSocks: true,
+		selector: selection.proxy, privateHTTP: !anonymous, anonymous: anonymous, noSocks: true,
 	}, raw)
 }

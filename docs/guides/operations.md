@@ -31,6 +31,10 @@ aih curl -I https://example.com --proxy http://127.0.0.1:7890
 - 代理只作用于本次进程及其子进程，不修改系统或 Git 配置。AIH 不自动提权、不重跑外部命令；需要管理员权限时在已获授权的环境中运行。指定出口失败不会由 AIH 改为直连。
 - 支持读取 HTTP(S) 代理环境的程序，并适配 Git HTTPS、Git SSH 和 OpenSSH。受管出口限公网 80/443；GitHub SSH 默认 22 端口会连接到其 443 端点。已有自定义 Git SSH 命令时不会静默覆盖。忽略代理变量、另有强制网络配置或交给独立守护进程下载的程序，不能保证流量经过代理。
 
+Windows 可用 `aih winget search --source msstore --id 9P7VBBBC49RB --proxy` 查询商店。WinGet 不读取通用代理变量，AIH 自动传入它的 `--proxy`。使用受管节点时，仅 WinGet 使用短时、随机端口的匿名本机 HTTP 入口，存续期间其他本机进程也能连接；结束即关闭。不要同时传 `--no-proxy` 或含认证信息的代理 URL。AIH 不会为它修改机器级策略。商店授权、系统服务及外部安装器的网络不由这个参数保证。
+
+`aih ssh` 是内置剪贴板命令，使用原生 OpenSSH 代理时请写 `aih exec --proxy=auto -- ssh -T git@github.com`。使用带认证的 Git 代理时，请不要再通过 `-c` 覆盖 `credential.helper`，避免临时密码被保存。
+
 更多用法见 `aih exec --help`。
 
 ## 客户端 API Key

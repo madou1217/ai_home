@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -19,7 +20,12 @@ import (
 // credentials, config lookups or external netcat dependency are needed here.
 const ConnectCommand = "__proxy-connect"
 
-func sshOptions() []string {
+func sshOptions(env map[string]string) []string {
+	if runtime.GOOS == "windows" {
+		// Native Win32 OpenSSH launches the program without a POSIX shell.
+		// Use a validated, quoted absolute path accepted by it and MSYS ssh.
+		return []string{"-o", `ProxyCommand="` + env["AIH_PROXY_EXECUTABLE"] + `" ` + ConnectCommand + ` "%h" "%p"`, "-o", "ControlPath=none"}
+	}
 	// Do not attach to a multiplexed connection established outside this task.
 	return []string{"-o", `ProxyCommand="$AIH_PROXY_EXECUTABLE" ` + ConnectCommand + ` '%h' '%p'`, "-o", "ControlPath=none"}
 }

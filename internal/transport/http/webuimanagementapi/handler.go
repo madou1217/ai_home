@@ -553,6 +553,22 @@ func (h *Handler) parseUsageQueryOrWriteError(response http.ResponseWriter, requ
 		writeError(response, http.StatusBadRequest, "invalid_usage_query", err.Error())
 		return managementops.UsageQuery{}, false
 	}
+	switch q.Get("scope") {
+	case "", "combined":
+	case "gateway":
+		switch request.URL.Path {
+		case UsageStatsPath, UsagePath, UsageDashboardPath, UsageDashboardQueryPath, UsageBreakdownPath, UsageModelsPath, UsageSessionsPath, UsageRequestsPath:
+			if !scan {
+				parsed.GatewayOnly = true
+				return parsed, true
+			}
+		}
+		writeError(response, http.StatusBadRequest, "invalid_usage_query", "不支持对网关账本执行此操作")
+		return managementops.UsageQuery{}, false
+	default:
+		writeError(response, http.StatusBadRequest, "invalid_usage_query", "用量来源无效")
+		return managementops.UsageQuery{}, false
+	}
 	return parsed, true
 }
 

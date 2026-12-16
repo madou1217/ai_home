@@ -45,6 +45,13 @@ func (s *UsageStore) QueryBreakdown(ctx context.Context, query UsageQuery) (Usag
 		return UsageBreakdownResult{}, ErrUsageUnavailable
 	}
 	q := normalizeUsageQueryBounds(query)
+	if q.GatewayOnly {
+		groups, err := s.gatewayBreakdown(ctx, q)
+		if err != nil {
+			return UsageBreakdownResult{}, err
+		}
+		return assembleUsageBreakdown(groups), nil
+	}
 	groups, err := s.queryBreakdownGroups(ctx, q)
 	if err != nil {
 		return UsageBreakdownResult{}, err

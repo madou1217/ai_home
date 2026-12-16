@@ -24,6 +24,7 @@ type dashboardCacheKey struct {
 	Model        string
 	SessionID    string
 	Limit        int
+	GatewayOnly  bool
 }
 
 func makeDashboardCacheKey(storeID uint64, rev UsageProjectionRevision, query UsageQuery) dashboardCacheKey {
@@ -42,7 +43,7 @@ func makeDashboardCacheKey(storeID uint64, rev UsageProjectionRevision, query Us
 		Provider:     query.Provider,
 		Model:        query.Model,
 		SessionID:    query.SessionID,
-		Limit:        query.Limit,
+		Limit:        query.Limit, GatewayOnly: query.GatewayOnly,
 	}
 }
 

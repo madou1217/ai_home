@@ -598,6 +598,15 @@ func (m *UsageJobManager) runDashboardQueryJob(jobCtx context.Context, jobID str
 	m.broadcastDashboardQueryJob(snap)
 
 	store := m.service.usageStore
+	if normQ.GatewayOnly {
+		payload, err := store.QueryDashboard(jobCtx, normQ)
+		if err != nil {
+			m.finishDashboardQueryFailed(jobCtx, jobID, err)
+			return
+		}
+		m.finishDashboardQueryPayload(jobCtx, jobID, normQ, payload, 1)
+		return
+	}
 	shards := splitDashboardShardsReverseChronological(normQ, m.service.now().UnixMilli())
 	totalShards := len(shards)
 	originMS, bucketMS, _, _ := ResolveUsageTrend(normQ.FromMS, normQ.ToMS, 0, 0)

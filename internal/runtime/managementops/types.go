@@ -224,15 +224,16 @@ type UsageRange struct {
 
 // UsageQuery 表示归一后的用量查询条件。
 type UsageQuery struct {
-	From      string `json:"from"`
-	To        string `json:"to"`
-	FromMS    int64  `json:"fromMs"`
-	ToMS      int64  `json:"toMs"`
-	Provider  string `json:"provider"`
-	Model     string `json:"model"`
-	SessionID string `json:"sessionId"`
-	Limit     int    `json:"limit"`
-	Scan      bool   `json:"scan"`
+	GatewayOnly bool   `json:"gatewayOnly,omitempty"`
+	From        string `json:"from"`
+	To          string `json:"to"`
+	FromMS      int64  `json:"fromMs"`
+	ToMS        int64  `json:"toMs"`
+	Provider    string `json:"provider"`
+	Model       string `json:"model"`
+	SessionID   string `json:"sessionId"`
+	Limit       int    `json:"limit"`
+	Scan        bool   `json:"scan"`
 }
 
 // UsageStatsSummary 表示统计卡片聚合指标。

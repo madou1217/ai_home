@@ -39,7 +39,14 @@ func (filter RequestFilter) where(q UsageQuery) (string, []any, error) {
 			if source == "g." {
 				terms = append(terms, source+pair[0]+" <> ''")
 			}
-			terms = append(terms, source+pair[0]+" = ?")
+			column := source + pair[0]
+			if source == "u." && pair[0] == "model" {
+				column = gatewayModel
+			}
+			if source == "u." && pair[0] == "provider" {
+				column = "+" + column
+			}
+			terms = append(terms, column+" = ?")
 			args = append(args, pair[1])
 		}
 	}
@@ -55,7 +62,7 @@ func (filter RequestFilter) where(q UsageQuery) (string, []any, error) {
 	}
 	switch filter.View {
 	case "usage":
-		terms = append(terms, "u.source_kind GLOB 'server_*'")
+		terms = append(terms, gatewayFact)
 	case "failed":
 		terms = append(terms, "g.error_code <> ''")
 	case "succeeded":

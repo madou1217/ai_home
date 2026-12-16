@@ -144,6 +144,7 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 
 // ServeHTTP 处理列表与启动。
 func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request) {
+	started := time.Now()
 	if handler == nil || handler.authorizer == nil || !handler.authorizer.Authorized(request) {
 		writeJSON(response, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
 		return
@@ -159,20 +160,13 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 			return
 		}
 		handler.list(response, request)
-	case DeskPath, DeskHistoryPath:
+	case DeskPath, DeskHistoryPath, DeskAuditPath:
 		if request.Method != http.MethodGet {
 			response.Header().Set("Allow", http.MethodGet)
 			writeJSON(response, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method_not_allowed"})
 			return
 		}
-		handler.readDesk(response, request, path)
-	case DeskAuditPath:
-		if request.Method != http.MethodGet {
-			response.Header().Set("Allow", http.MethodGet)
-			writeJSON(response, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method_not_allowed"})
-			return
-		}
-		handler.auditExport(response, request)
+		handler.readDesk(response, request, path, started)
 	case DeskLogsPath:
 		if request.Method != http.MethodGet {
 			response.Header().Set("Allow", http.MethodGet)
@@ -350,52 +344,6 @@ func sanitizedProxyURL(raw string) string {
 	}
 	parsed.User = nil
 	return parsed.String()
-}
-
-// auditExport returns the durable facts the desk knows about instances, with
-// proxy credentials stripped. It is the evidence surface for a postmortem.
-func (handler *Handler) auditExport(response http.ResponseWriter, request *http.Request) {
-	id := strings.TrimSpace(request.URL.Query().Get("id"))
-	if id != "" && !validInstanceID(id) {
-		writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "id 无效"})
-		return
-	}
-	instances, err := handler.quickSnapshot(request.Context())
-	if err != nil {
-		writeSnapshotError(response, request, "audit_read_failed", err)
-		return
-	}
-	exported := make([]map[string]any, 0, len(instances))
-	for _, instance := range instances {
-		if id != "" && instance.ID != id {
-			continue
-		}
-		exported = append(exported, map[string]any{
-			"id":            instance.ID,
-			"appId":         instance.AppID,
-			"name":          instance.Name,
-			"status":        instance.Status,
-			"proxied":       instance.Proxied,
-			"proxyUrl":      sanitizedProxyURL(instance.ProxyURL),
-			"proxySelector": instance.ProxySelector,
-			"proxyRegion":   instance.ProxyRegion,
-			"egressIp":      instance.EgressIP,
-			"guardPid":      instance.GuardPID,
-			"guardBackend":  instance.GuardBackend,
-			"guardActive":   instance.GuardActive,
-			"guardError":    instance.GuardError,
-			"dnsMode":       instance.DNSMode,
-			"dnsAddr":       instance.DNSAddr,
-			"startedAtMs":   instance.StartedAtMs,
-			"exitedAtMs":    instance.ExitedAtMs,
-			"exitObserved":  instance.ExitObserved,
-		})
-	}
-	writeJSON(response, http.StatusOK, map[string]any{
-		"ok":           true,
-		"exportedAtMs": time.Now().UnixMilli(),
-		"instances":    exported,
-	})
 }
 
 // validInstanceID rejects anything that could leave the guard log directory.

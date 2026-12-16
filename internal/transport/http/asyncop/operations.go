@@ -44,13 +44,13 @@ func (j *Job[T]) ID() string { return j.id }
 // StartShared is for parameterless operations where concurrent callers want
 // the same observation. Never reuse a completed job to answer a new POST.
 func (g *Group[T]) StartShared(timeout time.Duration, run func(context.Context) (T, error)) (*Job[T], error) {
-	return g.start("", "", timeout, 1, true, run)
+	return g.start("", "", timeout, 1, true, time.Time{}, run)
 }
 
 // Start runs one independent operation per submission. Credential-bearing
 // probes must never join an in-flight request, even for the same endpoint.
 func (g *Group[T]) Start(timeout time.Duration, limit int, run func(context.Context) (T, error)) (*Job[T], error) {
-	return g.start("", "", timeout, limit, false, run)
+	return g.start("", "", timeout, limit, false, time.Time{}, run)
 }
 
 // StartScoped binds a command to its resource. Reject, rather than join or
@@ -59,16 +59,22 @@ func (g *Group[T]) StartScoped(scope string, timeout time.Duration, limit int, r
 	if scope == "" {
 		return nil, ErrExpired
 	}
-	return g.start(scope, scope, timeout, limit, false, run)
+	return g.start(scope, scope, timeout, limit, false, time.Time{}, run)
 }
 
 // StartRead binds the receipt, not the admission slot. Two tabs reading the
 // same path independently must neither reject each other nor share file data.
 func (g *Group[T]) StartRead(scope string, timeout time.Duration, limit int, run func(context.Context) (T, error)) (*Job[T], error) {
-	if scope == "" {
+	return g.StartReadUntil(scope, timeout, limit, time.Time{}, run)
+}
+
+// StartReadUntil also caps a read receipt's lifetime at an absolute freshness
+// deadline. Polling cannot extend it. A zero deadline keeps normal retention.
+func (g *Group[T]) StartReadUntil(scope string, timeout time.Duration, limit int, freshUntil time.Time, run func(context.Context) (T, error)) (*Job[T], error) {
+	if scope == "" || (!freshUntil.IsZero() && !time.Now().Before(freshUntil)) {
 		return nil, ErrExpired
 	}
-	return g.start(scope, "", timeout, limit, false, run)
+	return g.start(scope, "", timeout, limit, false, freshUntil, run)
 }
 
 // RunScoped shares admission and shutdown with deferred commands, but the
@@ -115,7 +121,7 @@ func (g *Group[T]) admit(scope string, limit int, cancel context.CancelFunc) err
 	return nil
 }
 
-func (g *Group[T]) start(scope, admission string, timeout time.Duration, limit int, shared bool, run func(context.Context) (T, error)) (*Job[T], error) {
+func (g *Group[T]) start(scope, admission string, timeout time.Duration, limit int, shared bool, freshUntil time.Time, run func(context.Context) (T, error)) (*Job[T], error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.closed {
@@ -158,10 +164,13 @@ func (g *Group[T]) start(scope, admission string, timeout time.Duration, limit i
 			delete(g.scopes, admission)
 			g.running--
 			j.expires = time.Now().Add(30 * time.Second)
+			if !freshUntil.IsZero() && freshUntil.Before(j.expires) {
+				j.expires = freshUntil
+			}
 			close(j.ready)
 			if g.jobs[j.id] == j {
 				id := j.id
-				time.AfterFunc(30*time.Second, func() {
+				time.AfterFunc(time.Until(j.expires), func() {
 					g.mu.Lock()
 					delete(g.jobs, id)
 					g.mu.Unlock()

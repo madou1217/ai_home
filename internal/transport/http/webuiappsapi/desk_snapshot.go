@@ -27,7 +27,7 @@ const (
 	deskProxyTimeout = "本次探测超时，等待下次刷新"
 )
 
-// A guard-log or audit request cannot follow a desk receipt. Bound its own
+// A guard-log request cannot follow a desk receipt. Bound its own
 // wait as well, even when the OS is slow to read a file or inspect a PID.
 func (handler *Handler) quickSnapshot(ctx context.Context) ([]appsessions.Instance, error) {
 	wait, cancel := context.WithTimeout(ctx, readview.Budget)

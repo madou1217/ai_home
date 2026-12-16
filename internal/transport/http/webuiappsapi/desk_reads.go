@@ -3,8 +3,10 @@ package webuiappsapi
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/appsessions"
@@ -12,34 +14,39 @@ import (
 	"github.com/madou1217/ai_home/internal/transport/http/readview"
 )
 
-const deskReadTimeout = 2 * time.Second
+const (
+	deskReadTimeout = 2 * time.Second
+	deskFreshness   = 3 * time.Second
+	// Allow one fast local observation. Leave scheduling and response headroom
+	// on both the first request and polls, including time spent authorizing.
+	deskInlineWait = 20 * time.Millisecond
+)
 
 type deskReads = asyncop.Group[deskReport]
 
-// Capture only the sanitized result, not request headers or the live ledger.
-// A receipt is specific to one endpoint, and never used by a new refresh.
-type deskReport struct {
-	view    *deskView
-	history []appsessions.Instance
-	started time.Time
-}
+// Published results are immutable. Each poll adds its own operationId to a copy.
+type deskReport map[string]any
 
-func (handler *Handler) readReport(ctx context.Context, path string) (deskReport, error) {
-	result := deskReport{started: time.Now()}
-	if path == DeskHistoryPath {
-		rows, err := handler.snapshot(ctx)
+func (handler *Handler) readReport(ctx context.Context, path, instanceID string) (deskReport, error) {
+	if path == DeskPath {
+		view, err := handler.deskView(ctx)
 		if err != nil {
-			return deskReport{}, err
+			return nil, err
 		}
-		_, result.history = appsessions.SplitActive(rows)
-		if result.history == nil {
-			result.history = []appsessions.Instance{}
-		}
-		return result, nil
+		return deskReport{"ok": true, "desk": view}, nil
 	}
-	view, err := handler.deskView(ctx)
-	result.view = &view
-	return result, err
+	rows, err := handler.snapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if path == DeskAuditPath {
+		return auditReport(rows, instanceID), nil
+	}
+	_, history := appsessions.SplitActive(rows)
+	if history == nil {
+		history = []appsessions.Instance{}
+	}
+	return deskReport{"ok": true, "instances": history}, nil
 }
 
 func (handler *Handler) quickDeskView(ctx context.Context) (deskView, error) {
@@ -48,7 +55,7 @@ func (handler *Handler) quickDeskView(ctx context.Context) (deskView, error) {
 	return handler.deskView(wait)
 }
 
-func (handler *Handler) readDesk(w http.ResponseWriter, r *http.Request, path string) {
+func (handler *Handler) readDesk(w http.ResponseWriter, r *http.Request, path string, started time.Time) {
 	w.Header().Set("Cache-Control", "no-store")
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	id, deferred := q.Get("operationId"), q.Get("async") == "1"
@@ -60,29 +67,42 @@ func (handler *Handler) readDesk(w http.ResponseWriter, r *http.Request, path st
 	if r.Context().Err() != nil {
 		return
 	}
-	code := "desk_failed"
-	if path == DeskHistoryPath {
+	// Detach values retained by the job from the request URI and its query.
+	path = strings.Clone(path)
+	code, scope, instanceID := "desk_failed", path, ""
+	switch path {
+	case DeskHistoryPath:
 		code = "history_failed"
+	case DeskAuditPath:
+		code = "audit_read_failed"
+		if q.Has("id") {
+			if len(q["id"]) != 1 || !validInstanceID(q.Get("id")) {
+				commandError(w, http.StatusBadRequest, "invalid_payload", "id 无效")
+				return
+			}
+			instanceID = strings.Clone(q.Get("id"))
+			scope += "?id=" + instanceID
+		}
 	}
 	var report deskReport
 	if !deferred && id == "" {
 		// A legacy reader cannot distinguish a pending response from zero rows.
-		wait, cancel := context.WithTimeout(r.Context(), readview.Budget)
+		wait, cancel := context.WithDeadline(r.Context(), started.Add(readview.Budget))
 		defer cancel()
-		report, err = handler.readReport(wait, path)
+		report, err = handler.readReport(wait, path, instanceID)
 	} else {
 		jobs := &handler.reads
 		var job *asyncop.Job[deskReport]
 		if deferred {
-			job, err = jobs.StartRead(path, deskReadTimeout, 8, func(ctx context.Context) (deskReport, error) {
-				return handler.readReport(ctx, path)
+			job, err = jobs.StartReadUntil(scope, deskReadTimeout, 8, started.Add(deskFreshness), func(ctx context.Context) (deskReport, error) {
+				return handler.readReport(ctx, path, instanceID)
 			})
 		} else {
-			job = jobs.LookupScoped(path, id)
+			job = jobs.LookupScoped(scope, id)
 		}
 		if err == nil {
 			var pending bool
-			report, pending, err = jobs.Wait(r.Context(), job, readview.Budget)
+			report, pending, err = jobs.Wait(r.Context(), job, deskInlineWait-time.Since(started))
 			if r.Context().Err() != nil {
 				return
 			}
@@ -95,26 +115,17 @@ func (handler *Handler) readDesk(w http.ResponseWriter, r *http.Request, path st
 			if deferred {
 				jobs.Forget(job)
 			}
-			// Even the original caller may not present a delayed receipt as live.
-			if err == nil && time.Since(report.started) > 3*time.Second {
-				err = asyncop.ErrExpired
-			}
 		}
 	}
 	if err != nil {
 		writeSnapshotError(w, r, code, err)
 		return
 	}
-	body := map[string]any{"ok": true}
 	if id != "" {
-		body["operationId"] = id
+		report = maps.Clone(report)
+		report["operationId"] = id
 	}
-	if path == DeskHistoryPath {
-		body["instances"] = report.history
-	} else {
-		body["desk"] = report.view
-	}
-	writeJSON(w, http.StatusOK, body)
+	writeJSON(w, http.StatusOK, report)
 }
 
 func writeSnapshotError(w http.ResponseWriter, r *http.Request, code string, err error) {

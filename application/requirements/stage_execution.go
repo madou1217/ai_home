@@ -202,6 +202,12 @@ func (item *Requirement) NeedsStageReconciliation(allowNext bool) bool {
 	return allowNext && (item.canResumeLoop(r) || r.Status == "completed" && item.Status == StatusReview)
 }
 
+// WaitingForStageSlot is a scan hint for work that would claim a new slot.
+// Snapshot capture and invalid handoff detection must still run at capacity.
+func (item *Requirement) WaitingForStageSlot() bool {
+	return item.canResumeLoop(item.activeRun()) || item.nextStage() == "review"
+}
+
 func (r *StageRun) needsObservation() bool {
 	return r.Status == "running" || r.Status == "queued" || r.ControlIntent != ""
 }
@@ -224,8 +230,13 @@ func (s *Service) ReconcileStage(ctx context.Context, id string, allowNext bool)
 	}
 	if r.Status == "completed" && allowNext && item.Status == StatusReview {
 		if r.Stage == "do" && item.ReviewSnapshot == nil {
-			_, err = s.PrepareReviewSnapshot(ctx, id, item.ExecutionRevision, "")
-			return s.blockReviewHandoff(ctx, item, err)
+			// Use the exact persisted candidate, not a later observation of the
+			// workspace. startNextStage still rechecks the claim under submitMu.
+			frozen, freezeErr := s.PrepareReviewSnapshotAt(ctx, id, item.ExecutionRevision, "", &item.UpdatedAt)
+			if freezeErr != nil {
+				return s.blockReviewHandoff(ctx, item, freezeErr)
+			}
+			item = frozen
 		}
 		if err := item.checkReviewSource(); err != nil {
 			return s.blockReviewHandoff(ctx, item, err)

@@ -154,41 +154,37 @@ func (scheduler *Scheduler) RunOnce(ctx context.Context) (summary requirements.D
 		scheduler.accountWaits = waits
 		scheduler.service.Notify()
 	}
-	// Use the settings read with these cards. Idle workflows, including
-	// manual pauses and holds, still reserve their normal slots/workspaces.
-	settings := snapshot.Settings
-	reconciledStages := false
+	// Settle every outstanding claim first, including when scheduling is off.
+	// A Do that just completed must be visible to the review queue before a
+	// different workspace can take its slot.
+	observed := false
 	for i := range snapshot.Requirements {
 		item := &snapshot.Requirements[i]
-		allowNext := settings.Enabled && item.StageAccountIssue == ""
-		if !item.NeedsStageReconciliation(allowNext) {
-			continue
-		}
-		reconciledStages = true
-		if e := scheduler.service.ReconcileStage(ctx, item.ID, allowNext); e != nil {
-			summary.LastError = e.Error()
+		if item.NeedsStageReconciliation(false) {
+			observed = true
+			if e := scheduler.service.ReconcileStage(ctx, item.ID, false); e != nil {
+				summary.LastError = e.Error()
+			}
 		}
 	}
-	// Reconciliation can finish a Plan or start a Review. Rank ready work and
-	// count occupied slots from the state those transitions actually saved.
-	if reconciledStages && settings.Enabled {
+	if observed && snapshot.Settings.Enabled {
 		snapshot, err = scheduler.service.List(ctx)
 		if err != nil {
 			return summary, err
 		}
-		settings = snapshot.Settings
 	}
-	if !settings.Enabled {
+	if !snapshot.Settings.Enabled {
 		return summary, nil
 	}
+	snapshot, err = scheduler.advanceStages(ctx, snapshot, &summary)
+	if err != nil || !snapshot.Settings.Enabled {
+		return summary, err
+	}
+	settings := snapshot.Settings
 	summary.Scanned = len(snapshot.Requirements)
 	byWorkspace := map[string][]requirements.Requirement{}
-	globalActive := 0
+	globalActive := activeSlots(snapshot)
 	for _, item := range snapshot.Requirements {
-		switch item.Status {
-		case requirements.StatusQueued, requirements.StatusRunning, requirements.StatusWaiting:
-			globalActive++
-		}
 		if item.WorkspacePath == "" {
 			continue
 		}
@@ -202,9 +198,6 @@ func (scheduler *Scheduler) RunOnce(ctx context.Context) (summary requirements.D
 	}
 	sort.Strings(paths)
 	capacity := settings.MaxParallel
-	if capacity <= 0 {
-		capacity = 2
-	}
 	// Service.Dispatch rechecks workspace reservations and capacity under its write lock.
 	for _, path := range paths {
 		ready := byWorkspace[path]
@@ -243,6 +236,8 @@ func (scheduler *Scheduler) RunOnce(ctx context.Context) (summary requirements.D
 			}
 			if dispatched.Status == requirements.StatusRunning {
 				summary.Started++
+			}
+			if dispatched.OccupiesExecutionSlot() {
 				globalActive++
 			}
 			if !item.Parallel {
@@ -251,6 +246,48 @@ func (scheduler *Scheduler) RunOnce(ctx context.Context) (summary requirements.D
 		}
 	}
 	return summary, nil
+}
+
+func activeSlots(snapshot requirements.Snapshot) int {
+	active := 0
+	for i := range snapshot.Requirements {
+		if snapshot.Requirements[i].OccupiesExecutionSlot() {
+			active++
+		}
+	}
+	return active
+}
+
+// Give existing handoffs the first opportunity in board order. Do not poll
+// native evidence for a frozen candidate on every tick while the pool is full.
+func (scheduler *Scheduler) advanceStages(ctx context.Context, snapshot requirements.Snapshot, summary *requirements.DispatchSummary) (requirements.Snapshot, error) {
+	full := activeSlots(snapshot) >= snapshot.Settings.MaxParallel
+	advanced := false
+	for i := range snapshot.Requirements {
+		item := &snapshot.Requirements[i]
+		if item.StageAccountIssue != "" || item.NeedsStageReconciliation(false) || !item.NeedsStageReconciliation(true) {
+			continue
+		}
+		if full && item.WaitingForStageSlot() {
+			summary.Skipped++
+			continue
+		}
+		advanced = true
+		err := scheduler.service.ReconcileStage(ctx, item.ID, true)
+		switch {
+		case errors.Is(err, requirements.ErrCapacityFull):
+			full = true
+			summary.Skipped++
+		case err != nil:
+			summary.LastError = err.Error()
+		}
+	}
+	if advanced {
+		// Claims and controls can race. Recount from persisted state, including
+		// queued or unconfirmed launches, before considering ready work.
+		return scheduler.service.List(ctx)
+	}
+	return snapshot, nil
 }
 
 // maybeReconcile 限制对账频率，避免每个 5s tick 都读取会话快照。

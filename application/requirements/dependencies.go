@@ -96,6 +96,16 @@ func normalizeDependencies(ids []string) []string {
 	return result
 }
 
+// ErrCapacityFull remains a conflict for manual actions, but scheduled work
+// should wait for a slot without reporting a failed run.
+var ErrCapacityFull = fmt.Errorf("%w: 全局执行容量已满", ErrConflict)
+
+// OccupiesExecutionSlot includes uncertain outcomes. A pause or frozen
+// candidate reserves its workspace, not a slot on the execution account.
+func (item *Requirement) OccupiesExecutionSlot() bool {
+	return item.Status == StatusQueued || item.Status == StatusRunning || item.Status == StatusWaiting
+}
+
 // ensureExecutionCapacity is called while holding submitMu, for automatic,
 // manual and resumed work alike. Paused work reserves its workspace but no CPU slot.
 func (service *Service) ensureExecutionCapacity(ctx context.Context, item Requirement, settings SchedulerSettings) error {
@@ -127,8 +137,7 @@ func (service *Service) checkExecutionCapacity(ctx context.Context, item Require
 		if other.ID == item.ID {
 			continue
 		}
-		running := other.Status == StatusQueued || other.Status == StatusRunning || other.Status == StatusWaiting
-		if running {
+		if other.OccupiesExecutionSlot() {
 			active++
 		}
 		if other.reservesWorkspace() && other.excludes(&item) {
@@ -139,7 +148,7 @@ func (service *Service) checkExecutionCapacity(ctx context.Context, item Require
 		}
 	}
 	if active >= settings.Normalized().MaxParallel {
-		return fmt.Errorf("%w: 全局执行容量已满", ErrConflict)
+		return ErrCapacityFull
 	}
 	return nil
 }

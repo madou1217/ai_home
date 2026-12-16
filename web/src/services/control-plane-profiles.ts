@@ -524,6 +524,21 @@ function writeProfiles(profiles: ControlPlaneProfile[], storage = getStorage(), 
   }, eventTarget);
 }
 
+/** A remote rotation already updated the proxy's profile. Do not re-publish
+ * a stale profile snapshot or change the selected/default Server here. */
+export function replaceProfileCredential(expected: ControlPlaneProfile, replacement: string) {
+  const profiles = readProfiles();
+  const index = profiles.findIndex(item => item.id === expected.id && item.endpoint === expected.endpoint);
+  if (index < 0) throw new Error('Server 连接已变更');
+  const current = profiles[index];
+  if (current.managementKey === replacement) return current;
+  if (current.managementKey !== expected.managementKey) throw new Error('Server 凭据已变更');
+  const next = { ...current, managementKey: replacement, managementKeyConfigured: true, updatedAt: Date.now() };
+  profiles[index] = next;
+  writeProfiles(profiles);
+  return next;
+}
+
 export function listControlPlaneProfiles(): ControlPlaneProfile[] {
   ensureCurrentControlPlaneProfile();
   return readProfiles();

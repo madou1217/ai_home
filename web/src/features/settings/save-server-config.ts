@@ -1,21 +1,23 @@
 import { configAPI } from '@/services/api';
 import { rotateManagementKey } from '@/services/management-key-rotation';
-import type { ControlPlaneProfile, ServerConfig } from '@/types';
+import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
+import type { ServerConfig } from '@/types';
 import { buildServerConfigPatch } from './settings-config';
 
-/**
- * 保存「服务配置」：先写监听 / 端口 / API Key（configAPI.updateServer），
- * 填了 Management Key 时再对当前默认 Server 走密钥轮换。
- * 返回保存后的配置与被轮换的 profile id（未轮换为空串），调用方据此刷新 profile 列表。
- */
-export async function saveServerConfig(values: Partial<ServerConfig>, activeProfile: ControlPlaneProfile | null) {
+/** Only write changed fields. A management-key rotation cannot be atomic with a listener update. */
+export async function saveServerConfig(values: ServerConfig, saved: ServerConfig, boundTarget: WebUiTransportTarget) {
   const { patch, managementKey } = buildServerConfigPatch(values);
-  if (managementKey && !activeProfile) throw new Error('请先选择 Server');
-  const saved = await configAPI.updateServer(patch);
-  if (managementKey) {
-    if (!activeProfile) throw new Error('请先选择 Server');
-    await rotateManagementKey(activeProfile, managementKey);
-    return { saved, rotatedProfileId: activeProfile.id };
+  if (patch.host === saved.host && patch.openNetwork === saved.openNetwork) {
+    delete patch.host;
+    delete patch.openNetwork;
   }
-  return { saved, rotatedProfileId: '' };
+  if (patch.port === saved.port) delete patch.port;
+  if (patch.proxyUrl === saved.proxyUrl) delete patch.proxyUrl;
+  const changed = Object.keys(patch).length > 0;
+  if (managementKey) {
+    if (changed) throw new Error('请单独保存 Management Key，避免其他修改只生效一部分。');
+    await rotateManagementKey(boundTarget, managementKey);
+    return { ...saved, managementKeyConfigured: true };
+  }
+  return changed ? configAPI.updateServer(patch, { boundTarget }) : saved;
 }

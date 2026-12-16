@@ -1,3 +1,4 @@
+import AccountScheduling from '@/features/accounts/AccountScheduling';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { message } from 'antd';
 import { useLocation } from 'react-router-dom';
@@ -356,6 +357,7 @@ export default function MobileAccounts(_props: MobilePageProps) {
         </span>
       )}
     >
+      <AccountScheduling mobile />
       <HudIconButton
         icon={<SyncOutlined spin={refreshing} />}
         label="刷新"

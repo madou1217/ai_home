@@ -26,7 +26,7 @@ import {
   resolveCatalogStorageKey
 } from "@/components/chat/account-model-catalog-cache";
 import { resolveActiveServer } from "@/services/api";
-import { bootstrapLocalControlPlaneProfile } from "@/services/control-plane-profiles";
+import { bootstrapLocalControlPlaneProfile, syncSharedControlPlaneProfiles } from "@/services/control-plane-profiles";
 import { installWebUiUpdateCheck } from "@/services/webui-update";
 import { configureWebUiWorker } from "@/services/webui-worker";
 
@@ -154,6 +154,14 @@ export async function getInitialState(): Promise<{
   // 必须在首次渲染前完成：Server 门禁读的是 localStorage，晚一步就会先闪「未连接」。
   if (!isGoAccountsPreview) {
     await bootstrapLocalControlPlaneProfile().catch(() => null);
+    // On a fresh browser the loopback bootstrap only knows the local Server. Resolve
+    // an explicit deep link before the gate can replace it with /server-setup.
+    const id = getExplicitServerProfileId();
+    if (id && !listControlPlaneProfiles().some(profile => profile.id === id && profile.managementKey)) {
+      await syncSharedControlPlaneProfiles({
+        fetchImpl: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(280) }),
+      }).catch(() => null);
+    }
   }
   installWebUiUpdateCheck();
   return {

@@ -9,14 +9,10 @@ import {
 } from '@/services/control-plane-profiles';
 import {
   addActiveControlPlaneProfileChangeListener,
-  getActiveControlPlaneProfileId,
   resolveCurrentControlPlaneProfile,
-  resolveStoredActiveControlPlaneProfile,
   selectCurrentControlPlaneProfile,
-  syncCurrentControlPlaneProfile,
-  syncStoredActiveControlPlaneProfile
+  syncCurrentControlPlaneProfile
 } from '@/services/control-plane-selection';
-import { buildServerRouteRows } from '@/services/server-route-presentation';
 import type { ControlPlaneProfile } from '@/types';
 
 // Go 账号 Preview 不初始化正式 Node Server profile 同步器（与 ControlPlaneProfileSelect 一致）。
@@ -46,15 +42,11 @@ export { isControlPlaneProfileReady };
 /**
  * 设置页的 Server 数据：
  * - current：本标签页当前连接的 Server（ControlPlaneProfileSelect 同一套 resolve / select 逻辑）；
- * - activeProfile：默认 Server 的逻辑行（保存 Management Key 时轮换的对象，与桌面 Settings 一致）。
  */
 export function useSettingsServers() {
   const [profiles, setProfiles] = useState<ControlPlaneProfile[]>(() => listControlPlaneProfiles());
   const [currentProfileId, setCurrentProfileId] = useState(() => (
     resolveCurrentControlPlaneProfile(listControlPlaneProfiles()).profileId
-  ));
-  const [activeProfileId, setActiveProfileId] = useState(() => (
-    resolveStoredActiveControlPlaneProfile(listControlPlaneProfiles(), getActiveControlPlaneProfileId()).profileId
   ));
   const [switchingId, setSwitchingId] = useState('');
 
@@ -62,7 +54,6 @@ export function useSettingsServers() {
     const next = listControlPlaneProfiles();
     setProfiles(next);
     setCurrentProfileId(syncCurrentControlPlaneProfile(next).profileId);
-    setActiveProfileId(syncStoredActiveControlPlaneProfile(next).profileId);
   }, []);
 
   useEffect(() => {
@@ -98,16 +89,10 @@ export function useSettingsServers() {
     () => profiles.find((profile) => profile.id === currentProfileId) || null,
     [currentProfileId, profiles]
   );
-  const activeProfile = useMemo(
-    () => buildServerRouteRows(profiles).map((row) => row.profile).find((profile) => profile.id === activeProfileId) || null,
-    [activeProfileId, profiles]
-  );
-
   return {
     profiles,
     currentProfile,
     currentProfileId,
-    activeProfile,
     canSwitch: profiles.length >= 2,
     switchingId,
     selectCurrent,

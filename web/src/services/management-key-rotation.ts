@@ -1,9 +1,13 @@
 import type { ControlPlaneProfile } from '@/types';
-import { configAPI } from './api';
-import { saveControlPlaneProfile } from './control-plane-profiles';
+import {
+  buildAuthorizedWebUiHeaders, isSameServerOrigin, isTransportTargetStillValid,
+  resolveActiveTransportTarget, resolveWebUiManagementKey, type WebUiTransportTarget
+} from './webui-auth-transport';
+import { listControlPlaneProfiles, replaceProfileCredential, saveControlPlaneProfile } from './control-plane-profiles';
 
 export const MIN_MANAGEMENT_KEY_LENGTH = 32;
-export const MAX_MANAGEMENT_KEY_LENGTH = 8192;
+// Profile storage and the remote proxy can persist at most 4096 characters.
+export const MAX_MANAGEMENT_KEY_LENGTH = 4096;
 
 function createRotationError(code: string, message: string, cause?: unknown) {
   const error = new Error(message) as Error & { code?: string; cause?: unknown };
@@ -84,39 +88,46 @@ export async function updateSavedManagementKey(
   return saveControlPlaneProfile(profileWithManagementKey(profile, managementKey));
 }
 
-export async function rotateManagementKey(
-  profile: ControlPlaneProfile,
-  value: unknown
-) {
-  const managementKey = normalizeReplacementManagementKey(value);
-  if (!profile || !profile.id) {
-    throw createRotationError('missing_active_server_profile', '请先选择要轮换的 Server。');
+async function sendRotation(target: WebUiTransportTarget, managementKey: string, localOverride?: string) {
+  if (!isTransportTargetStillValid(target)) throw new Error('Server 地址已变更，请重新读取。');
+  const headers = buildAuthorizedWebUiHeaders({ 'Content-Type': 'application/json' }, target);
+  if (!target.isRemote && localOverride) headers.set('Authorization', `Bearer ${localOverride}`);
+  const response = await fetch('/v0/webui/server-config/management-key/rotate', {
+    method: 'POST', credentials: 'same-origin', redirect: 'error', headers, body: JSON.stringify({ managementKey })
+  });
+  const result = await response.json();
+  if (!response.ok || !result?.ok || result.managementKey !== managementKey) {
+    throw new Error(result?.message || '未能确认 Management Key 轮换结果');
   }
+}
 
-  const previousManagementKey = String(profile.managementKey || '').trim();
-  if (!previousManagementKey) {
-    throw createRotationError('missing_management_key', '当前客户端没有保存该 Server 的 Management Key。');
+export async function rotateManagementKey(target: WebUiTransportTarget, value: unknown) {
+  const replacement = normalizeReplacementManagementKey(value);
+  const live = resolveActiveTransportTarget();
+  const profile = listControlPlaneProfiles().find(item => target.serverId
+    ? item.id === target.serverId : isSameServerOrigin(item.endpoint, target.targetOrigin));
+  if (!profile || !target.targetOrigin || !isSameServerOrigin(profile.endpoint, target.targetOrigin)
+    || live.scopeKey !== target.scopeKey || live.serverId !== target.serverId) {
+    throw new Error('当前 Server 已变更或未配置，请重新选择。');
   }
-
-  await configAPI.rotateManagementKey(managementKey);
+  const previous = String(profile.managementKey || '').trim();
+  if (!previous || (!target.isRemote && previous !== resolveWebUiManagementKey())) {
+    throw new Error('请先更新当前 Server 的客户端凭据。');
+  }
+  // Once dispatched, finish saving to the captured profile even if the tab switches.
+  await sendRotation(target, replacement);
   try {
-    return await saveControlPlaneProfile(
-      profileWithManagementKey(profile, managementKey)
-    );
+    return replaceProfileCredential(profile, replacement);
   } catch (saveError) {
     try {
-      await configAPI.rotateManagementKey(previousManagementKey, managementKey);
+      const current = listControlPlaneProfiles().find(item => item.id === profile.id);
+      if (!current || current.endpoint !== profile.endpoint || current.managementKey !== previous) throw saveError;
+      await sendRotation(target, previous, replacement);
     } catch (rollbackError) {
-      throw createRotationError(
-        'management_key_rotation_recovery_required',
-        'Server 已使用新 Management Key，但当前客户端保存失败。请保留窗口中的新 Key，并使用“更新本客户端 Key”重试。',
-        rollbackError
-      );
+      throw createRotationError('management_key_rotation_recovery_required',
+        'Server 已轮换，但客户端保存失败。请保留新 Key，并更新该 Server 的客户端凭据。', rollbackError);
     }
-    throw createRotationError(
-      'management_key_client_save_failed',
-      '当前客户端保存新 Management Key 失败；Server 已恢复原 Key。',
-      saveError
-    );
+    throw createRotationError('management_key_client_save_failed',
+      '当前客户端保存新 Management Key 失败；Server 已恢复原 Key。', saveError);
   }
 }

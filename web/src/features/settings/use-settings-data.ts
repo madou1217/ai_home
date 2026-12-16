@@ -20,13 +20,8 @@ import {
   syncStoredActiveControlPlaneProfile
 } from '@/services/control-plane-selection';
 import { buildServerRouteRows } from '@/services/server-route-presentation';
-import {
-  SERVER_FORM_DEFAULTS,
-  USAGE_FORM_DEFAULTS,
-  toUsageConfig,
-  toUsageFormValues,
-  type UsageFormValues
-} from './settings-config';
+import { SERVER_FORM_DEFAULTS } from './settings-config';
+import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import { saveServerConfig } from './save-server-config';
 import { rotateManagementKey } from '@/services/management-key-rotation';
 
@@ -55,20 +50,10 @@ export function normalizeServerSnapshot(config: Partial<ServerConfig> | null | u
     openNetwork,
     apiKey: '',
     managementKey: '',
+    apiKeyConfigured: Boolean(config?.apiKeyConfigured),
+    managementKeyConfigured: Boolean(config?.managementKeyConfigured),
     proxyUrl: String(config?.proxyUrl || '').trim()
   };
-}
-
-export function isUsageFormDirty(
-  draft: Partial<UsageFormValues> | null | undefined,
-  saved: UsageFormValues | null
-): boolean {
-  if (!saved || !draft) return false;
-  return (
-    Number(draft.threshold_pct) !== saved.threshold_pct
-    || Number(draft.active_refresh_interval) !== saved.active_refresh_interval
-    || Number(draft.background_refresh_interval) !== saved.background_refresh_interval
-  );
 }
 
 export function isServerFormDirty(
@@ -143,8 +128,8 @@ export function useControlPlaneProfilesState() {
   }, []);
 
   useEffect(() => addControlPlaneProfilesChangeListener(() => {
-    syncSavedProfiles(activeId);
-  }), [activeId, syncSavedProfiles]);
+    syncSavedProfiles();
+  }), [syncSavedProfiles]);
 
   const saveProfile = useCallback(async (
     values: { endpoint?: string; name?: string; managementKey?: string },
@@ -276,17 +261,12 @@ export function useControlPlaneProfilesState() {
   };
 }
 
-export function useServiceConfigState(
-  activeProfile: ControlPlaneProfile | null,
-  onRotatedProfile: (profileId: string) => void
-) {
-  const [loading, setLoading] = useState(false);
+export function useServiceConfigState() {
+  const { target, isCurrent } = useDeviceOperationScope();
+  const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [savedUsage, setSavedUsage] = useState<UsageFormValues>(USAGE_FORM_DEFAULTS);
   const [savedServer, setSavedServer] = useState<ServerConfig>(SERVER_FORM_DEFAULTS);
-  const [usageSaving, setUsageSaving] = useState(false);
   const [serverSaving, setServerSaving] = useState(false);
-  const [usageFeedback, setUsageFeedback] = useState<FormSaveFeedback | null>(null);
   const [serverFeedback, setServerFeedback] = useState<FormSaveFeedback | null>(null);
   const [restartRequired, setRestartRequired] = useState(false);
 
@@ -294,123 +274,65 @@ export function useServiceConfigState(
     setLoading(true);
     setLoadError(null);
     try {
-      const [config, serverConfig] = await Promise.all([
-        configAPI.get(),
-        configAPI.getServer()
-      ]);
-      const nextUsage = toUsageFormValues(config);
-      const nextServer = normalizeServerSnapshot(serverConfig);
-      setSavedUsage(nextUsage);
-      setSavedServer(nextServer);
-      return { usage: nextUsage, server: nextServer };
-    } catch (_error) {
-      const errText = '读取服务端配置失败';
-      setLoadError(errText);
-      message.error(errText);
-      return null;
+      const config = await configAPI.getServer({ boundTarget: target });
+      if (!config.host || !Number.isInteger(config.port)) throw new Error('invalid_server_config');
+      if (isCurrent()) setSavedServer(normalizeServerSnapshot(config));
+    } catch {
+      if (isCurrent()) setLoadError('未能读取当前 Server 配置，已暂停修改。');
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  }, []);
+  }, [target, isCurrent]);
 
-  const saveUsage = useCallback(async (values: UsageFormValues) => {
-    setUsageSaving(true);
-    setUsageFeedback(null);
-    try {
-      await configAPI.update(toUsageConfig(values));
-      setSavedUsage(values);
-      setUsageFeedback({
-        tone: 'success',
-        text: `已应用：阈值 ${values.threshold_pct}%，活跃 ${values.active_refresh_interval}s，后台 ${values.background_refresh_interval}s`
-      });
-      return values;
-    } catch (error: unknown) {
-      const errMsg = error instanceof Error ? error.message : '保存额度配置失败';
-      setUsageFeedback({ tone: 'error', text: errMsg });
-      message.error(errMsg);
-      throw error;
-    } finally {
-      setUsageSaving(false);
-    }
-  }, []);
+  const ensureWritable = () => {
+    if (loading || loadError || serverSaving || !isCurrent()) throw new Error('请重新读取当前 Server 配置');
+  };
 
-  const saveServer = useCallback(async (values: ServerConfig) => {
+  const saveServer = async (values: ServerConfig) => {
+    ensureWritable();
     setServerSaving(true);
     setServerFeedback(null);
-    // API Key 在进程启动时载入鉴权器，保存后需要重启才对客户端生效。
-    const needsRestart = hasListenerChanges(values, savedServer) || Boolean(String(values.apiKey || '').trim());
+    const needsRestart = hasListenerChanges(values, savedServer) || Boolean(values.apiKey);
     try {
-      const { saved, rotatedProfileId } = await saveServerConfig(values, activeProfile);
-      if (rotatedProfileId) {
-        onRotatedProfile(rotatedProfileId);
-      }
+      const saved = await saveServerConfig(values, savedServer, target);
       const nextSnapshot = normalizeServerSnapshot(saved);
-      setSavedServer(nextSnapshot);
-      if (needsRestart) {
-        setRestartRequired(true);
+      if (isCurrent()) {
+        setSavedServer(nextSnapshot);
+        if (needsRestart) setRestartRequired(true);
+        setServerFeedback({ tone: 'success', text: needsRestart ? '已保存，需重启服务后生效' : '服务配置已保存' });
       }
-      setServerFeedback({
-        tone: 'success',
-        text: needsRestart
-          ? `已保存监听 ${nextSnapshot.host}:${nextSnapshot.port}，需重启服务后生效`
-          : '服务配置已保存并生效'
-      });
       return nextSnapshot;
-    } catch (error: unknown) {
-      const errMsg = error instanceof Error ? error.message : '保存服务配置失败';
-      setServerFeedback({ tone: 'error', text: errMsg });
-      message.error(errMsg);
+    } catch (error) {
+      setServerFeedback({ tone: 'error', text: error instanceof Error ? error.message : '保存服务配置失败' });
       throw error;
     } finally {
       setServerSaving(false);
     }
-  }, [activeProfile, onRotatedProfile, savedServer]);
+  };
 
-  // 一键轮换：只写这一把密钥，不提交表单里其它未保存草稿。
-  // apiKey 走 server-config 补丁；managementKey 走专用轮换并同步默认 Server 凭据。
-  const applyServerSecret = useCallback(async (field: 'apiKey' | 'managementKey', value: string) => {
+  const applyServerSecret = async (field: 'apiKey' | 'managementKey', value: string) => {
+    ensureWritable();
     setServerSaving(true);
     setServerFeedback(null);
     try {
       if (field === 'apiKey') {
-        await configAPI.updateServer({ apiKey: value });
+        await configAPI.updateServer({ apiKey: value }, { boundTarget: target });
         setRestartRequired(true);
         setServerFeedback({ tone: 'success', text: 'API Key 已轮换；重启服务后对外生效' });
       } else {
-        if (!activeProfile) throw new Error('请先选择要轮换的 Server');
-        await rotateManagementKey(activeProfile, value);
-        onRotatedProfile(activeProfile.id);
-        setServerFeedback({ tone: 'success', text: 'Management Key 已轮换，并同步更新当前默认 Server 凭据' });
+        await rotateManagementKey(target, value);
       }
-    } catch (error: unknown) {
-      const errMsg = error instanceof Error ? error.message : '轮换密钥失败';
-      setServerFeedback({ tone: 'error', text: errMsg });
+    } catch (error) {
+      setServerFeedback({ tone: 'error', text: error instanceof Error ? error.message : '轮换密钥失败' });
       throw error;
     } finally {
       setServerSaving(false);
     }
-  }, [activeProfile, onRotatedProfile]);
+  };
 
-  const markRestarted = useCallback(() => {
-    setRestartRequired(false);
-  }, []);
-
+  const markRestarted = useCallback(() => setRestartRequired(false), []);
   return {
-    loading,
-    loadError,
-    savedUsage,
-    savedServer,
-    usageSaving,
-    serverSaving,
-    usageFeedback,
-    serverFeedback,
-    restartRequired,
-    setUsageFeedback,
-    setServerFeedback,
-    loadConfig,
-    saveUsage,
-    saveServer,
-    applyServerSecret,
-    markRestarted
+    target, isCurrent, loading, loadError, savedServer, serverSaving, serverFeedback,
+    restartRequired, setServerFeedback, loadConfig, saveServer, applyServerSecret, markRestarted
   };
 }

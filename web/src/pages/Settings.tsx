@@ -12,11 +12,8 @@ import PageHeaderActions from '@/components/ui/PageHeaderActions';
 import BasicSettingsSection from '@/features/settings/BasicSettingsSection';
 import ServiceSettingsSection from '@/features/settings/ServiceSettingsSection';
 import ControlPlaneSettingsSection from '@/features/settings/ControlPlaneSettingsSection';
-import { useManagementRestart } from '@/features/settings/use-management-restart';
-import {
-  useControlPlaneProfilesState,
-  useServiceConfigState
-} from '@/features/settings/use-settings-data';
+import { useSettingsScope } from '@/features/settings/use-upstream-429-settings-scope';
+import { useControlPlaneProfilesState } from '@/features/settings/use-settings-data';
 import ModelAliases from './ModelAliases';
 import UpstreamErrorMappings from './UpstreamErrorMappings';
 import SshHostsPanel from './SshHostsPanel';
@@ -61,27 +58,27 @@ const SETTINGS_PAGE_META = {
   },
   service: {
     code: 'SERVICE',
-    title: '服务与调度',
-    description: '管理账号调度、429 重试与本地服务监听参数。'
+    title: '网关服务',
+    description: '管理当前 Server 的监听、凭据、上游代理与 429 重试。'
   },
   aliases: {
     code: 'CONFIG',
-    title: '模型别名',
+    title: '网关模型别名',
     description: '管理模型展示名称与路由别名。'
   },
   'upstream-errors': {
     code: 'ROUTE',
-    title: '上游异常映射',
+    title: '上游错误映射',
     description: '将 Provider 错误响应映射为标准运行状态。'
   },
   'failure-semantics': {
     code: 'ROUTE',
-    title: '失败语义',
+    title: '失败与冷却',
     description: '查看状态码到失败语义与冷却策略的映射。'
   },
   'api-keys': {
     code: 'AUTH',
-    title: 'API Keys',
+    title: '客户端密钥',
     description: '管理客户端 API Key 与调用统计。'
   },
   concurrency: {
@@ -111,35 +108,24 @@ const SETTINGS_TAB_KEYS: ReadonlyArray<SettingsSectionKey> = [
   'concurrency'
 ];
 
-const Settings = ({ section }: SettingsProps) => {
+const Settings = (props: SettingsProps) => {
+  const { scope } = useSettingsScope();
+  return <DeviceSettings key={scope.generation} {...props} />;
+};
+
+const DeviceSettings = ({ section }: SettingsProps) => {
   const [activeTab, selectTab] = useUrlTab(SETTINGS_TAB_KEYS, 'basic');
   const [controlPlaneAddModalOpen, setControlPlaneAddModalOpen] = useState(false);
   const [authorizingControlPlaneId, setAuthorizingControlPlaneId] = useState('');
   const [extraActions, setExtraActions] = useState<ReactNode>(null);
 
   const controlPlanes = useControlPlaneProfilesState();
-  const serviceConfig = useServiceConfigState(
-    controlPlanes.activeProfile,
-    controlPlanes.syncSavedProfiles
-  );
-  const {
-    restarting,
-    restartEvent,
-    restartNote: restartAlert,
-    restartServer: handleRestartServer
-  } = useManagementRestart();
-
   useEffect(() => {
-    if (restartEvent?.status === 'started') {
-      serviceConfig.markRestarted();
+    if (section === 'control-planes') {
+      void controlPlanes.loadEndpointHints();
+      controlPlanes.syncSavedProfiles();
     }
-  }, [restartEvent?.status, serviceConfig.markRestarted]);
-
-  useEffect(() => {
-    void serviceConfig.loadConfig();
-    void controlPlanes.loadEndpointHints();
-    controlPlanes.syncSavedProfiles();
-  }, [section]);
+  }, [section, controlPlanes.loadEndpointHints, controlPlanes.syncSavedProfiles]);
 
   const openAddControlPlaneModal = () => {
     setAuthorizingControlPlaneId('');
@@ -184,61 +170,37 @@ const Settings = ({ section }: SettingsProps) => {
     {
       key: 'basic',
       label: '基础设置',
-      forceRender: true,
       children: <BasicSettingsSection />
     },
     {
       key: 'service',
-      label: '服务与调度',
-      children: (
-        <ServiceSettingsSection
-          loading={serviceConfig.loading}
-          loadError={serviceConfig.loadError}
-          savedUsage={serviceConfig.savedUsage}
-          savedServer={serviceConfig.savedServer}
-          usageSaving={serviceConfig.usageSaving}
-          serverSaving={serviceConfig.serverSaving}
-          usageFeedback={serviceConfig.usageFeedback}
-          serverFeedback={serviceConfig.serverFeedback}
-          restartRequired={serviceConfig.restartRequired}
-          restarting={restarting}
-          restartAlert={restartAlert}
-          onReload={() => { void serviceConfig.loadConfig(); }}
-          onSaveUsage={serviceConfig.saveUsage}
-          onSaveServer={serviceConfig.saveServer}
-          onApplyServerSecret={serviceConfig.applyServerSecret}
-          onClearUsageFeedback={() => serviceConfig.setUsageFeedback(null)}
-          onClearServerFeedback={() => serviceConfig.setServerFeedback(null)}
-          onRestartServer={() => { void handleRestartServer(); }}
-        />
-      )
-    },
-    {
-      key: 'aliases',
-      label: '模型别名',
-      children: <ModelAliases setActions={setExtraActions} />,
-      actions: extraActions
-    },
-    {
-      key: 'upstream-errors',
-      label: '上游异常映射',
-      children: <UpstreamErrorMappings setActions={setExtraActions} />,
-      actions: extraActions
-    },
-    {
-      key: 'failure-semantics',
-      label: '失败语义',
-      children: <FailureSemantics />
+      label: '网关服务',
+      children: <ServiceSettingsSection />
     },
     {
       key: 'api-keys',
-      label: 'API Keys',
+      label: '客户端密钥',
       children: <ClientKeysPanel />
     },
     {
       key: 'concurrency',
       label: '限流与并发',
       children: <ConcurrencyLimitsPanel />
+    },
+    {
+      key: 'aliases',
+      label: '网关模型别名',
+      children: <ModelAliases />
+    },
+    {
+      key: 'upstream-errors',
+      label: '上游错误映射',
+      children: <UpstreamErrorMappings />
+    },
+    {
+      key: 'failure-semantics',
+      label: '失败与冷却',
+      children: <FailureSemantics />
     },
     {
       key: 'control-planes',
@@ -305,7 +267,6 @@ const Settings = ({ section }: SettingsProps) => {
       code={SETTINGS_PAGE_META.settings.code}
       title={SETTINGS_PAGE_META.settings.title}
       subTitle={SETTINGS_PAGE_META.settings.description}
-      extra={extraActions}
       ghost
       className="animate__animated animate__fadeIn animate__faster"
     >
@@ -313,6 +274,7 @@ const Settings = ({ section }: SettingsProps) => {
       <Tabs
         className="settings-tabs"
         activeKey={activeTab}
+        destroyOnHidden
         onChange={(key) => selectTab(key as SettingsSectionKey)}
         animated={{ inkBar: true, tabPane: true }}
         items={sectionItems.filter((item) => item.key !== 'control-planes' && item.key !== 'ssh-hosts')}

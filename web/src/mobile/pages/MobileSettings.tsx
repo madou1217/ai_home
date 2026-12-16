@@ -1,3 +1,10 @@
+import '@/components/settings/settings-shared.css';
+import '@/pages/Settings.css';
+import { useSettingsScope } from '@/features/settings/use-upstream-429-settings-scope';
+import ServiceSettingsSection from '@/features/settings/ServiceSettingsSection';
+import ClientKeys from '@/pages/ClientKeys';
+import FailureSemantics from '@/pages/FailureSemantics';
+import ConcurrencyLimits from '@/pages/ConcurrencyLimits';
 import { useRef } from 'react';
 import type { MobilePageProps } from '@/mobile/mobile-routes';
 import { HudChips, MobilePage } from '@/mobile/ui';
@@ -8,13 +15,17 @@ import BasicSettingsPanel from './settings/BasicSettingsPanel';
 import UpstreamErrorMappingsPanel from './settings/UpstreamErrorMappingsPanel';
 import styles from './settings/MobileSettings.module.css';
 
-const SETTINGS_TAB_KEYS = ['basic', 'aliases', 'upstream-errors'] as const;
+const SETTINGS_TAB_KEYS = ['basic', 'service', 'api-keys', 'concurrency', 'aliases', 'upstream-errors', 'failure-semantics'] as const;
 type SettingsTab = typeof SETTINGS_TAB_KEYS[number];
 
 const TABS = [
   { key: 'basic', label: '基础设置' },
-  { key: 'aliases', label: '模型别名' },
-  { key: 'upstream-errors', label: '上游异常映射' }
+  { key: 'service', label: '网关服务' },
+  { key: 'api-keys', label: '客户端密钥' },
+  { key: 'concurrency', label: '限流与并发' },
+  { key: 'aliases', label: '网关模型别名' },
+  { key: 'upstream-errors', label: '上游错误映射' },
+  { key: 'failure-semantics', label: '失败与冷却' }
 ];
 
 /**
@@ -23,28 +34,20 @@ const TABS = [
  */
 export default function MobileSettings(_props: MobilePageProps) {
   const [tab, setTab] = useUrlTab(SETTINGS_TAB_KEYS, 'basic');
-  // 基础设置是 hidden 常驻、其余分区按需挂载：切换时整块面板淡入一次（只碰 opacity）。
+  const { scope } = useSettingsScope();
   const panelBodyRef = useRef<HTMLDivElement | null>(null);
   useSwitchFade(panelBodyRef, tab, { scope: 'mobile-settings-tab' });
-
+  const panels = {
+    basic: BasicSettingsPanel, service: ServiceSettingsSection, aliases: AliasesPanel,
+    'api-keys': ClientKeys, concurrency: ConcurrencyLimits, 'upstream-errors': UpstreamErrorMappingsPanel,
+    'failure-semantics': FailureSemantics
+  };
+  const Panel = panels[tab];
   return (
-    <MobilePage lead="管理基础配置、模型别名与上游异常映射。">
+    <MobilePage lead="管理当前 Server 的网关策略与本机偏好。">
       <HudChips ariaLabel="设置分区" items={TABS} value={tab} onChange={(key) => setTab(key as SettingsTab)} />
-      <div ref={panelBodyRef}>
-      {/* 基础设置常驻挂载：切换分区不丢未保存的表单输入（桌面同为 forceRender）；别名分区按需挂载 */}
-      <div hidden={tab !== 'basic'} role="tabpanel" aria-label="基础设置" className={styles.panel}>
-        <BasicSettingsPanel />
-      </div>
-      {tab === 'aliases' ? (
-        <div role="tabpanel" aria-label="模型别名" className={styles.panel}>
-          <AliasesPanel />
-        </div>
-      ) : null}
-      {tab === 'upstream-errors' ? (
-        <div role="tabpanel" aria-label="上游异常映射" className={styles.panel}>
-          <UpstreamErrorMappingsPanel />
-        </div>
-      ) : null}
+      <div ref={panelBodyRef} className={styles.panel} role="tabpanel" aria-label={TABS.find(item => item.key === tab)?.label}>
+        <Panel key={scope.generation} />
       </div>
     </MobilePage>
   );

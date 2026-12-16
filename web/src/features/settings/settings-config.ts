@@ -1,24 +1,5 @@
 import type { Rule } from 'antd/es/form';
-import type { ManagementRestartEvent, ServerConfig, UsageConfig } from '@/types';
-
-/**
- * 设置页（/settings 基础设置）的纯数据层：表单默认值、校验规则、刷新间隔换算、
- * 服务配置提交载荷、重启状态文案。桌面 Settings.tsx 与移动端 MobileSettings 共用。
- */
-
-export interface UsageFormValues {
-  threshold_pct: number;
-  /** 秒 */
-  active_refresh_interval: number;
-  /** 秒 */
-  background_refresh_interval: number;
-}
-
-export const USAGE_FORM_DEFAULTS: UsageFormValues = {
-  threshold_pct: 95,
-  active_refresh_interval: 60,
-  background_refresh_interval: 3600
-};
+import type { ManagementRestartEvent, ServerConfig } from '@/types';
 
 export const SERVER_FORM_DEFAULTS: ServerConfig = {
   host: '127.0.0.1',
@@ -29,62 +10,10 @@ export const SERVER_FORM_DEFAULTS: ServerConfig = {
   proxyUrl: ''
 };
 
-export const USAGE_FIELD_RULES: Record<keyof UsageFormValues, Rule[]> = {
-  threshold_pct: [
-    { required: true, message: '请输入阈值' },
-    { type: 'number', min: 0, max: 100, message: '阈值必须在 0-100 之间' }
-  ],
-  active_refresh_interval: [
-    { required: true, message: '请输入刷新间隔' },
-    { type: 'number', min: 10, message: '间隔不能小于 10 秒' }
-  ],
-  background_refresh_interval: [
-    { required: true, message: '请输入刷新间隔' },
-    { type: 'number', min: 60, message: '间隔不能小于 60 秒' }
-  ]
-};
-
 export const SERVER_PORT_RULES: Rule[] = [
   { required: true, message: '请输入端口' },
   { type: 'number', min: 1, max: 65535, message: '端口必须在 1-65535 之间' }
 ];
-
-/** "90s" / "5m" / "1h" → 秒；无法识别时回落 60。 */
-export function parseRefreshInterval(interval: string): number {
-  const match = String(interval || '').match(/^(\d+)([smh])$/);
-  if (!match) return 60;
-  const [, value, unit] = match;
-  const num = parseInt(value, 10);
-  switch (unit) {
-    case 's': return num;
-    case 'm': return num * 60;
-    case 'h': return num * 3600;
-    default: return num;
-  }
-}
-
-/** 秒 → "Ns" / "Nm" / "Nh"（向下取整到最大单位）。 */
-export function formatRefreshInterval(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
-  return `${Math.floor(seconds / 3600)}h`;
-}
-
-export function toUsageFormValues(config: UsageConfig): UsageFormValues {
-  return {
-    threshold_pct: config.threshold_pct,
-    active_refresh_interval: parseRefreshInterval(config.active_refresh_interval),
-    background_refresh_interval: parseRefreshInterval(config.background_refresh_interval)
-  };
-}
-
-export function toUsageConfig(values: UsageFormValues): UsageConfig {
-  return {
-    threshold_pct: values.threshold_pct,
-    active_refresh_interval: formatRefreshInterval(values.active_refresh_interval),
-    background_refresh_interval: formatRefreshInterval(values.background_refresh_interval)
-  };
-}
 
 /**
  * 服务配置提交载荷：开放网络强制 0.0.0.0；API Key 留空不提交（保留当前配置）；

@@ -62,7 +62,7 @@ export function readUpstream429TargetSnapshot(): Upstream429TargetSnapshot {
   const target = resolveActiveTransportTarget();
   const localKeyHash = digestNonSecret(resolveWebUiManagementKey());
   const profileRevision = readStoredActiveProfileRevision(target.serverId);
-  const fingerprint = `${target.scopeKey}|lk:${localKeyHash}|pr:${profileRevision}`;
+  const fingerprint = `${target.scopeKey}|${target.serverId}|lk:${localKeyHash}|pr:${profileRevision}`;
   return { target, fingerprint };
 }
 
@@ -70,7 +70,7 @@ export function readUpstream429TargetSnapshot(): Upstream429TargetSnapshot {
  * Tracks the active WebUI transport target (including endpoint & credential revisions)
  * with a strictly monotonic generation across same-tab profile edits and cross-tab storage updates.
  */
-export function useUpstream429TransportScope() {
+export function useSettingsScope() {
   const [scope, setScope] = useState<Upstream429TransportScope>(() => {
     const snapshot = readUpstream429TargetSnapshot();
     return { ...snapshot, generation: nextScopeGeneration() };
@@ -111,6 +111,8 @@ export function useUpstream429TransportScope() {
 
   return { scope, isScopeCurrent };
 }
+
+export const useUpstream429TransportScope = useSettingsScope;
 
 export function isValidBackoffSecondsArray(value: unknown): value is number[] {
   if (!Array.isArray(value) || value.length < UPSTREAM_429_RETRY_LIMITS.minSteps || value.length > UPSTREAM_429_RETRY_LIMITS.maxSteps) {

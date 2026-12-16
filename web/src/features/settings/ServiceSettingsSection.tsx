@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ComponentProps, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Form, Input, InputNumber, Switch, Tooltip, message } from 'antd';
 import type { Rule } from 'antd/es/form';
 import { CopyOutlined, ReloadOutlined, SwapOutlined } from '@ant-design/icons';
@@ -14,51 +14,15 @@ import {
   MIN_MANAGEMENT_KEY_LENGTH,
   generateSecureToken
 } from '@/services/management-key-rotation';
+import { useManagementRestart } from './use-management-restart';
+import { confirmAction } from '@/utils/confirm-action';
 import Upstream429RetrySettingCard from './Upstream429RetrySettingCard';
 import {
   SERVER_FORM_DEFAULTS,
-  SERVER_PORT_RULES,
-  USAGE_FIELD_RULES,
-  USAGE_FORM_DEFAULTS,
-  type RestartStateNote,
-  type UsageFormValues
+  SERVER_PORT_RULES
 } from './settings-config';
-import {
-  hasListenerChanges,
-  isServerFormDirty,
-  isUsageFormDirty,
-  type FormSaveFeedback
-} from './use-settings-data';
+import { hasListenerChanges, isServerFormDirty, useServiceConfigState } from './use-settings-data';
 import type { ServerConfig } from '@/types';
-
-type NumericAddonInputProps = ComponentProps<typeof InputNumber> & {
-  addonAfter: ReactNode;
-};
-
-const NumericAddonInput = ({ addonAfter, style, ...props }: NumericAddonInputProps) => (
-  <InputNumber {...props} addonAfter={addonAfter} style={{ width: '100%', maxWidth: 200, ...style }} />
-);
-
-export interface ServiceSettingsSectionProps {
-  loading: boolean;
-  loadError: string | null;
-  savedUsage: UsageFormValues;
-  savedServer: ServerConfig;
-  usageSaving: boolean;
-  serverSaving: boolean;
-  usageFeedback: FormSaveFeedback | null;
-  serverFeedback: FormSaveFeedback | null;
-  restartRequired: boolean;
-  restarting: boolean;
-  restartAlert: RestartStateNote | null;
-  onReload: () => void;
-  onSaveUsage: (values: UsageFormValues) => Promise<UsageFormValues>;
-  onSaveServer: (values: ServerConfig) => Promise<ServerConfig>;
-  onApplyServerSecret: (field: SecretField, value: string) => Promise<void>;
-  onClearUsageFeedback: () => void;
-  onClearServerFeedback: () => void;
-  onRestartServer: () => void;
-}
 
 type SecretField = 'apiKey' | 'managementKey';
 
@@ -109,7 +73,7 @@ function SecretInput({
               className="hos-secret-icon"
               icon={<CopyOutlined />}
               aria-label="复制密钥"
-              disabled={!value}
+              disabled={disabled || !value}
               onClick={() => { if (value) onCopy(value); }}
             />
           </Tooltip>
@@ -131,25 +95,9 @@ function SecretInput({
   );
 }
 
-function secretPlaceholder(configured: boolean, value: string): string {
-  if (value) return '输入新值后保存即完成轮换';
-  return configured
-    ? '当前值由环境变量提供，无法在此回显；输入新值可覆盖'
-    : '尚未设置；输入新值后保存即可启用';
-}
-
-function apiKeyCaveat(configured: boolean, value: string): string {
-  if (value) return '点击眼睛图标查看明文；输入框内图标可复制或一键轮换。填写新值或轮换后保存，重启服务即对外生效。';
-  return configured
-    ? '当前值由环境变量提供，无法在界面回显；填写新值保存后会写入配置，重启后生效。'
-    : '暂未设置；填写新值保存并重启即可启用。';
-}
-
-function managementKeyCaveat(configured: boolean, value: string): string {
-  if (value) return '点击眼睛图标查看明文；输入框内图标可复制或一键轮换。填写新值或轮换即完成轮换，并同步更新当前默认 Server 凭据。';
-  return configured
-    ? '当前值由环境变量提供，无法在界面回显；填写新值保存后会写入配置并同步更新当前默认 Server 凭据。'
-    : '暂未设置；填写新值保存即可启用，并同步更新当前默认 Server 凭据。';
+function secretPlaceholder(configured: boolean, value: string) {
+  if (value) return '输入新值后保存即可轮换';
+  return configured ? '已配置，留空保持原值' : '输入新值后保存';
 }
 
 function summarizeProxyPool(proxyUrl: string | undefined): string {
@@ -159,34 +107,26 @@ function summarizeProxyPool(proxyUrl: string | undefined): string {
   return `已配置 ${count} 个上游代理`;
 }
 
-/**
- * 「服务与调度」区块：上游 429 重试、账号调度阈值与刷新间隔、本地服务监听与代理配置。
- * 每个表单均清晰区分草稿与已保存值，并在底部 SaveActionBar 明确说明生效方式。
- */
-export default function ServiceSettingsSection({
-  loading,
-  loadError,
-  savedUsage,
-  savedServer,
-  usageSaving,
-  serverSaving,
-  usageFeedback,
-  serverFeedback,
-  restartRequired,
-  restarting,
-  restartAlert,
-  onReload,
-  onSaveUsage,
-  onSaveServer,
-  onApplyServerSecret,
-  onClearUsageFeedback,
-  onClearServerFeedback,
-  onRestartServer
-}: ServiceSettingsSectionProps) {
-  const [usageForm] = Form.useForm<UsageFormValues>();
+export default function ServiceSettingsSection() {
+  const {
+    loading, loadError, savedServer, serverSaving, serverFeedback, restartRequired, target, isCurrent,
+    loadConfig, saveServer: onSaveServer, applyServerSecret: onApplyServerSecret, setServerFeedback, markRestarted
+  } = useServiceConfigState();
+  const { restartNote: restartAlert, restartEvent, restarting, restartServer } = useManagementRestart();
+  const onClearServerFeedback = () => setServerFeedback(null);
+  const disabled = loading || Boolean(loadError) || serverSaving;
+  useEffect(() => { void loadConfig(); }, [loadConfig]);
+  useEffect(() => {
+    if (restartEvent?.status === 'started') markRestarted();
+  }, [restartEvent?.status, markRestarted]);
+
+  const onRestartServer = async () => {
+    if (await confirmAction({ title: '重启当前 Server？', content: '重启期间连接将短暂中断。', okText: '重启' }) && isCurrent()) {
+      await restartServer();
+    }
+  };
   const [serverForm] = Form.useForm<ServerConfig>();
 
-  const usageDraft = Form.useWatch([], usageForm);
   const serverDraft = Form.useWatch([], serverForm);
 
   const [serverSecrets, setServerSecrets] = useState({
@@ -199,18 +139,20 @@ export default function ServiceSettingsSection({
   // 记录已经写进表单的密钥明文，避免刷新时覆盖用户正在输入的新值。
   const appliedSecretRef = useRef({ apiKey: '', managementKey: '' });
 
-  // 明文只在显式请求时取回；用于当前值的眼睛回显与复制，不进入普通配置快照。
-  const loadServerSecrets = useCallback(async () => {
+  const [revealing, setRevealing] = useState(false);
+  const loadServerSecrets = async () => {
+    setRevealing(true);
     try {
-      setServerSecrets(await configAPI.getSecrets());
+      const secrets = await configAPI.getSecrets(target);
+      if (!isCurrent()) return;
+      setServerSecrets(secrets);
+      if (!secrets.apiKey && !secrets.managementKey) message.info('当前密钥无法回显，留空即可保持原值。');
     } catch {
-      // 回显失败不阻塞配置读写，输入框保持占位提示。
+      if (isCurrent()) message.error('读取密钥失败');
+    } finally {
+      setRevealing(false);
     }
-  }, []);
-
-  useEffect(() => {
-    void loadServerSecrets();
-  }, [loadServerSecrets, savedServer.apiKeyConfigured, savedServer.managementKeyConfigured]);
+  };
 
   const copyServerSecret = async (label: string, value: string) => {
     if (!value) return;
@@ -221,10 +163,6 @@ export default function ServiceSettingsSection({
       message.error('复制失败，请点击眼睛图标后手动复制');
     }
   };
-
-  useEffect(() => {
-    usageForm.setFieldsValue(savedUsage);
-  }, [savedUsage, usageForm]);
 
   // 非密钥字段跟随已保存配置；密钥字段由下面的明文快照同步，避免保存后被清空。
   useEffect(() => {
@@ -249,19 +187,10 @@ export default function ServiceSettingsSection({
     };
   }, [serverSecrets, serverForm]);
 
-  const usageDirty = isUsageFormDirty(usageDraft, savedUsage);
   const serverDirty = isServerFormDirty(serverDraft, savedServer, serverSecrets);
   const draftOpenNetwork = Boolean(serverDraft?.openNetwork ?? savedServer.openNetwork);
   const listenerDraftChanged = serverDirty && hasListenerChanges(serverDraft || {}, savedServer);
   const hasSavedProxy = Boolean(String(savedServer.proxyUrl || '').trim());
-
-  const usageStatus = usageSaving
-    ? 'saving'
-    : usageFeedback?.tone === 'error'
-      ? 'error'
-      : usageDirty
-        ? 'dirty'
-        : 'applied';
 
   const serverStatus = serverSaving
     ? 'saving'
@@ -272,11 +201,6 @@ export default function ServiceSettingsSection({
         : restartRequired
           ? 'pending_restart'
           : 'applied';
-
-  const handleResetUsage = () => {
-    usageForm.setFieldsValue(savedUsage);
-    onClearUsageFeedback();
-  };
 
   const handleResetServer = () => {
     appliedSecretRef.current = {
@@ -318,25 +242,22 @@ export default function ServiceSettingsSection({
       apiKeyConfigured: Boolean(apiKey) || current.apiKeyConfigured,
       managementKeyConfigured: Boolean(managementKey) || current.managementKeyConfigured
     }));
-    void loadServerSecrets();
     return saved;
   };
 
-  const handleClearProxy = async () => {
-    try {
-      const values = await serverForm.validateFields();
-      await submitServerValues({ ...values, proxyUrl: '' });
-    } catch (_error) {
-      // 表单校验会自行提示
-    }
+  const clearProxyDraft = () => {
+    serverForm.setFieldValue('proxyUrl', '');
+    onClearServerFeedback();
   };
 
   // 一键轮换：生成随机密钥并立即写入，不触碰表单里其它未保存草稿。
   const rotateSecret = async (field: SecretField) => {
     const label = field === 'apiKey' ? 'API Key' : 'Management Key';
+    if (!await confirmAction({ title: `轮换 ${label}？`, content: '使用旧密钥的客户端需要更新凭据。', okText: '确认轮换' }) || !isCurrent()) return;
     setRotatingSecret(field);
+    let generated = '';
     try {
-      const generated = generateSecureToken();
+      generated = generateSecureToken();
       await onApplyServerSecret(field, generated);
       appliedSecretRef.current = { ...appliedSecretRef.current, [field]: generated };
       setServerSecrets((current) => (
@@ -346,8 +267,11 @@ export default function ServiceSettingsSection({
       ));
       serverForm.setFieldValue(field, generated);
       message.success(`${label} 已轮换`);
-    } catch {
-      // 失败反馈由 onApplyServerSecret 写入 serverFeedback。
+    } catch (err) {
+      if (isCurrent() && (err as { code?: string })?.code === 'management_key_rotation_recovery_required') {
+        serverForm.setFieldValue(field, generated);
+      }
+      if (!generated) message.error('当前环境无法安全生成密钥');
     } finally {
       setRotatingSecret('');
     }
@@ -382,100 +306,24 @@ export default function ServiceSettingsSection({
       <Upstream429RetrySettingCard />
 
       <Form
-        form={usageForm}
-        disabled={loading}
-        layout="vertical"
-        onFinish={(values) => { void onSaveUsage(values); }}
-        onValuesChange={() => { if (usageFeedback) onClearUsageFeedback(); }}
-        initialValues={USAGE_FORM_DEFAULTS}
-        className="settings-section-form"
-      >
-        <SettingSection
-          title="账号调度"
-          description="控制自动切号阈值与后台用量刷新周期。"
-          status={<SettingStatusTag status={usageStatus} compact />}
-          footer={
-            <SaveActionBar
-              dirty={usageDirty}
-              saving={usageSaving}
-              disabled={loading}
-              htmlType="submit"
-              onReset={handleResetUsage}
-              status={usageStatus}
-              saveLabel="保存调度配置"
-              cleanSaveLabel="已应用"
-              effectSummary="保存后立即应用到当前 Server 调度器"
-              feedback={usageFeedback?.text}
-              feedbackTone={usageFeedback?.tone ?? 'muted'}
-            />
-          }
-        >
-          {loadError ? (
-            <InlineNote
-              tone="error"
-              className="settings-inline-alert"
-              action={<Button size="small" onClick={onReload}>重试读取</Button>}
-            >
-              {loadError}
-            </InlineNote>
-          ) : null}
-
-          <SettingRow
-            title="自动切换阈值"
-            htmlFor="usage-threshold-pct"
-            description="已用额度达到此比例时自动切到其他账号，恢复后重新参与调度。"
-            persistedValue={`已应用：${savedUsage.threshold_pct}%`}
-            control={
-              <Form.Item name="threshold_pct" rules={USAGE_FIELD_RULES.threshold_pct}>
-                <NumericAddonInput id="usage-threshold-pct" min={0} max={100} addonAfter="%" />
-              </Form.Item>
-            }
-          />
-
-          <SettingRow
-            title="活跃刷新间隔"
-            htmlFor="usage-active-refresh"
-            description="正在处理请求的账号额度查询周期。"
-            persistedValue={`已应用：${savedUsage.active_refresh_interval} 秒`}
-            control={
-              <Form.Item name="active_refresh_interval" rules={USAGE_FIELD_RULES.active_refresh_interval}>
-                <NumericAddonInput id="usage-active-refresh" min={10} addonAfter="秒" />
-              </Form.Item>
-            }
-          />
-
-          <SettingRow
-            title="后台刷新间隔"
-            htmlFor="usage-bg-refresh"
-            description="空闲账号的后台额度巡检周期。"
-            persistedValue={`已应用：${savedUsage.background_refresh_interval} 秒`}
-            control={
-              <Form.Item name="background_refresh_interval" rules={USAGE_FIELD_RULES.background_refresh_interval}>
-                <NumericAddonInput id="usage-bg-refresh" min={60} addonAfter="秒" />
-              </Form.Item>
-            }
-          />
-        </SettingSection>
-      </Form>
-
-      <Form
         form={serverForm}
-        disabled={loading}
+        disabled={disabled}
         layout="vertical"
-        onFinish={(values) => { void submitServerValues(values); }}
+        onFinish={(values) => { void submitServerValues(values).catch(() => {}); }}
         onValuesChange={() => { if (serverFeedback) onClearServerFeedback(); }}
         initialValues={SERVER_FORM_DEFAULTS}
         className="settings-section-form"
       >
         <SettingSection
           title="服务配置"
-          description="管理本地监听地址、接口密钥与上游代理池。"
-          status={<SettingStatusTag status={serverStatus} compact />}
+          description="管理当前 Server 的监听地址、接口密钥与上游代理池。"
+          status={loading || loadError ? null : <SettingStatusTag status={serverStatus} compact />}
+          extra={<Button size="small" disabled={disabled || serverDirty} loading={revealing} onClick={loadServerSecrets}>读取当前密钥</Button>}
           footer={
             <SaveActionBar
               dirty={serverDirty}
               saving={serverSaving}
-              disabled={loading}
+              disabled={disabled}
               htmlType="submit"
               onReset={handleResetServer}
               status={serverStatus}
@@ -487,13 +335,14 @@ export default function ServiceSettingsSection({
               extraActions={
                 <>
                   {hasSavedProxy ? (
-                    <Button onClick={() => void handleClearProxy()} loading={serverSaving}>
-                      清除代理
+                    <Button onClick={clearProxyDraft} disabled={disabled}>
+                      清空代理输入
                     </Button>
                   ) : null}
                   <Button
                     type={restartRequired ? 'primary' : 'default'}
                     icon={<ReloadOutlined />}
+                    disabled={disabled}
                     onClick={onRestartServer}
                     loading={restarting}
                   >
@@ -504,6 +353,7 @@ export default function ServiceSettingsSection({
             />
           }
         >
+          {loadError && <InlineNote tone="error" action={<Button disabled={false} onClick={loadConfig}>重新读取</Button>}>{loadError}</InlineNote>}
           {restartAlert ? (
             <InlineNote
               tone={restartAlert.type}
@@ -533,7 +383,7 @@ export default function ServiceSettingsSection({
             persistedValue={`已保存：${savedServer.host}`}
             control={
               <Form.Item name="host">
-                <Input id="server-host" disabled={draftOpenNetwork} placeholder="127.0.0.1" />
+                <Input id="server-host" disabled={disabled || draftOpenNetwork} placeholder="127.0.0.1" />
               </Form.Item>
             }
           />
@@ -541,7 +391,7 @@ export default function ServiceSettingsSection({
           <SettingRow
             title="监听端口"
             htmlFor="server-port"
-            description="本地网关 HTTP 监听端口。"
+            description="当前网关 HTTP 监听端口。"
             persistedValue={`已保存：${savedServer.port}`}
             control={
               <Form.Item name="port" rules={SERVER_PORT_RULES}>
@@ -554,18 +404,19 @@ export default function ServiceSettingsSection({
             title="API Key"
             htmlFor="server-api-key"
             description="客户端调用 /v1 接口时使用的密钥。"
-            caveat={apiKeyCaveat(serverSecrets.apiKeyConfigured, serverSecrets.apiKey)}
+            caveat="留空不变。修改后需重启服务才生效。"
             layout="stacked"
             control={
               <Form.Item name="apiKey" className="hos-secret-control-field">
                 <SecretInput
                   id="server-api-key"
+                  disabled={disabled || revealing}
                   autoComplete="new-password"
-                  placeholder={secretPlaceholder(serverSecrets.apiKeyConfigured, serverSecrets.apiKey)}
+                  placeholder={secretPlaceholder(Boolean(savedServer.apiKeyConfigured || serverSecrets.apiKeyConfigured), serverSecrets.apiKey)}
                   onCopy={(value) => void copyServerSecret('API Key', value)}
                   onRotate={() => void rotateSecret('apiKey')}
                   rotating={rotatingSecret === 'apiKey'}
-                  rotateDisabled={loading || serverSaving}
+                  rotateDisabled={disabled || revealing}
                 />
               </Form.Item>
             }
@@ -575,18 +426,19 @@ export default function ServiceSettingsSection({
             title="Management Key"
             htmlFor="server-management-key"
             description="管理端连接当前 Server 所需的密钥。"
-            caveat={managementKeyCaveat(serverSecrets.managementKeyConfigured, serverSecrets.managementKey)}
+            caveat="留空不变。请单独保存此项；轮换后立即生效，并同步本客户端当前 Server 凭据。"
             layout="stacked"
             control={
               <Form.Item name="managementKey" className="hos-secret-control-field" rules={managementKeyRules}>
                 <SecretInput
                   id="server-management-key"
+                  disabled={disabled || revealing}
                   autoComplete="new-password"
-                  placeholder={secretPlaceholder(serverSecrets.managementKeyConfigured, serverSecrets.managementKey)}
+                  placeholder={secretPlaceholder(Boolean(savedServer.managementKeyConfigured || serverSecrets.managementKeyConfigured), serverSecrets.managementKey)}
                   onCopy={(value) => void copyServerSecret('Management Key', value)}
                   onRotate={() => void rotateSecret('managementKey')}
                   rotating={rotatingSecret === 'managementKey'}
-                  rotateDisabled={loading || serverSaving}
+                  rotateDisabled={disabled || revealing}
                 />
               </Form.Item>
             }

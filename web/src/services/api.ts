@@ -1849,16 +1849,21 @@ export const systemAPI = {
 };
 
 export const configAPI = {
-  // 获取配置
-  get: async (): Promise<UsageConfig> => {
-    const response = await api.get<{ ok: boolean; config: UsageConfig }>('/webui/config');
-    return response.data.config;
+  getThreshold: async (boundTarget: WebUiTransportTarget): Promise<number> => {
+    const data = await requestBoundWebUiJson<{ ok: boolean; partialUpdate?: boolean; config: UsageConfig }>(
+      'GET', '/webui/config', undefined, { boundTarget }
+    );
+    if (!data.partialUpdate) throw new Error('当前 Server 不支持单独保存调度阈值，请先升级，避免覆盖自动换号配置。');
+    const value = data.config?.threshold_pct;
+    if (!data.ok || !Number.isInteger(value) || value < 1 || value > 100) throw new Error('调度阈值无效');
+    return value;
   },
 
-  // 更新配置
-  update: async (config: UsageConfig) => {
-    const response = await api.post('/webui/config', { config });
-    return response.data;
+  updateThreshold: async (boundTarget: WebUiTransportTarget, expectedThresholdPct: number, threshold: number) => {
+    const data = await requestBoundWebUiJson<{ ok: boolean; config: UsageConfig }>(
+      'POST', '/webui/config', { config: { threshold_pct: threshold }, expectedThresholdPct }, { boundTarget }
+    );
+    if (!data.ok || data.config?.threshold_pct !== threshold) throw new Error('未能确认调度阈值，请重新读取。');
   },
 
   getServer: async (options?: Upstream429RequestOptions): Promise<ServerConfig> => {
@@ -1900,38 +1905,17 @@ export const configAPI = {
   },
 
   // 当前生效的 apiKey / managementKey 明文：仅用于设置页的眼睛回显与复制。
-  getSecrets: async (): Promise<{
-    apiKey: string;
-    managementKey: string;
-    apiKeyConfigured: boolean;
-    managementKeyConfigured: boolean;
-  }> => {
-    const response = await api.get<{
-      ok: boolean;
-      apiKey: string;
-      managementKey: string;
-      apiKeyConfigured: boolean;
-      managementKeyConfigured: boolean;
-    }>('/webui/server-config/secrets');
+  getSecrets: async (boundTarget: WebUiTransportTarget) => {
+    const data = await requestBoundWebUiJson<ServerConfig & { ok: boolean }>(
+      'GET', '/webui/server-config/secrets', undefined, { boundTarget }
+    );
+    if (!data.ok) throw new Error('读取密钥失败');
     return {
-      apiKey: String(response.data.apiKey || ''),
-      managementKey: String(response.data.managementKey || ''),
-      apiKeyConfigured: Boolean(response.data.apiKeyConfigured),
-      managementKeyConfigured: Boolean(response.data.managementKeyConfigured)
+      apiKey: String(data.apiKey || ''),
+      managementKey: String(data.managementKey || ''),
+      apiKeyConfigured: Boolean(data.apiKeyConfigured),
+      managementKeyConfigured: Boolean(data.managementKeyConfigured)
     };
-  },
-
-  rotateManagementKey: async (managementKey: string, authorizationKey = '') => {
-    const response = await api.post<{
-      ok: boolean;
-      managementKeyConfigured: boolean;
-      rotatedAt: number;
-    }>('/webui/server-config/management-key/rotate', { managementKey }, {
-      ...(authorizationKey
-        ? { headers: { Authorization: `Bearer ${authorizationKey}` } }
-        : {})
-    });
-    return response.data;
   }
 };
 

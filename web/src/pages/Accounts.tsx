@@ -1,3 +1,4 @@
+import AccountScheduling from '@/features/accounts/AccountScheduling';
 import AccountCardGrid from '@/components/account/AccountCardGrid';
 import RoutingWeightsDrawer from '@/components/account/RoutingWeightsDrawer';
 import './Accounts.css';
@@ -1223,6 +1224,7 @@ export default function Accounts() {
         // 列表自动订阅快照；账号刷新统一由行首 Logo 触发。
         extra={
           <Space size={8}>
+            <AccountScheduling />
             <Button icon={<BarChartOutlined />} onClick={() => setRoutingWeightsOpen(true)}>
               路由权重
             </Button>

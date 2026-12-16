@@ -214,44 +214,47 @@ func detectDialect(ctx context.Context, runner SessionRunner) (string, error) {
 	return dialect, nil
 }
 
-// Stat 查询工作区相对路径的文件/目录元数据。
-func (session *Session) Stat(ctx context.Context, relPath string) (StatInfo, error) {
+// runRead uses one exec on verified POSIX links. Other dialects and custom
+// runners retain the separate resolve/execute contract, never a retry.
+func (session *Session) runRead(ctx context.Context, rel string, limit int, posix string, build func(string, string) string) (sshremote.Result, error) {
 	dialect, err := session.Dialect(ctx)
 	if err != nil {
-		return StatInfo{}, err
+		return sshremote.Result{}, err
 	}
-	resolved, err := remotepath.Resolve(ctx, session.runner, dialect, session.workspace.RemoteRoot, relPath, remotepath.Read)
-	if err != nil {
-		return StatInfo{}, translateSSHError(err)
+	root := session.workspace.RemoteRoot
+	var result sshremote.Result
+	if _, pooled := session.runner.(*channelLease); pooled && dialect == DialectPOSIX {
+		result, err = remotepath.ReadPOSIX(ctx, session.runner, root, rel, posix, limit)
+	} else {
+		resolved, resolveErr := remotepath.Resolve(ctx, session.runner, dialect, root, rel, remotepath.Read)
+		if resolveErr != nil {
+			return sshremote.Result{}, translateSSHError(resolveErr)
+		}
+		result, err = session.runner.Run(ctx, build(dialect, resolved.IO), limit)
 	}
-	absPath := resolved.IO
-	result, err := session.runner.Run(ctx, BuildStatCommand(dialect, absPath), DefaultCommandLimit)
 	if err != nil {
-		return StatInfo{}, translateSSHError(err)
+		return sshremote.Result{}, translateSSHError(err)
 	}
 	if result.Code != 0 {
-		return StatInfo{}, classifyExecFailure(result, absPath)
+		return sshremote.Result{}, classifyExecFailure(result, JoinRemotePath(dialect, root, rel))
+	}
+	return result, nil
+}
+
+// Stat 查询工作区相对路径的文件/目录元数据。
+func (session *Session) Stat(ctx context.Context, relPath string) (StatInfo, error) {
+	result, err := session.runRead(ctx, relPath, DefaultCommandLimit, statPOSIX, BuildStatCommand)
+	if err != nil {
+		return StatInfo{}, err
 	}
 	return ParseStatOutput(string(result.Stdout))
 }
 
 // ListDir 列出工作区相对目录下的所有条目。
 func (session *Session) ListDir(ctx context.Context, relPath string) ([]Entry, error) {
-	dialect, err := session.Dialect(ctx)
+	result, err := session.runRead(ctx, relPath, DefaultCommandLimit, listDirPOSIX, BuildListDirCommand)
 	if err != nil {
 		return nil, err
-	}
-	resolved, err := remotepath.Resolve(ctx, session.runner, dialect, session.workspace.RemoteRoot, relPath, remotepath.Read)
-	if err != nil {
-		return nil, translateSSHError(err)
-	}
-	absPath := resolved.IO
-	result, err := session.runner.Run(ctx, BuildListDirCommand(dialect, absPath), DefaultCommandLimit)
-	if err != nil {
-		return nil, translateSSHError(err)
-	}
-	if result.Code != 0 {
-		return nil, classifyExecFailure(result, absPath)
 	}
 	if result.Truncated {
 		return nil, &RemoteError{Status: http.StatusRequestEntityTooLarge, Code: "remote_tree_too_large", Message: "远端目录过大，无法列出完整内容"}
@@ -261,25 +264,15 @@ func (session *Session) ListDir(ctx context.Context, relPath string) ([]Entry, e
 
 // ReadFile 读取远端文件字节内容（base64 传输并按 maxBytes 限流）。
 func (session *Session) ReadFile(ctx context.Context, relPath string, maxBytes int64) ([]byte, int64, int64, error) {
-	dialect, err := session.Dialect(ctx)
-	if err != nil {
-		return nil, 0, 0, err
-	}
-	resolved, err := remotepath.Resolve(ctx, session.runner, dialect, session.workspace.RemoteRoot, relPath, remotepath.Read)
-	if err != nil {
-		return nil, 0, 0, translateSSHError(err)
-	}
-	absPath := resolved.IO
-	limit := int((maxBytes*4)/3) + 1024
+	// Allow two line separators per 64 encoded bytes for wrapped POSIX base64.
+	encoded := int((maxBytes * 4) / 3)
+	limit := encoded + encoded/32 + 1024
 	if maxBytes <= 0 || limit < DefaultCommandLimit {
 		limit = DefaultCommandLimit
 	}
-	result, err := session.runner.Run(ctx, BuildReadFileCommand(dialect, absPath), limit)
+	result, err := session.runRead(ctx, relPath, limit, readFilePOSIX(maxBytes), BuildReadFileCommand)
 	if err != nil {
-		return nil, 0, 0, translateSSHError(err)
-	}
-	if result.Code != 0 {
-		return nil, 0, 0, classifyExecFailure(result, absPath)
+		return nil, 0, 0, err
 	}
 	return ParseReadFileOutput(string(result.Stdout), result.Truncated, maxBytes)
 }

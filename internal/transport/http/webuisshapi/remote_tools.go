@@ -63,7 +63,11 @@ func CallRemoteTool(ctx context.Context, options RemoteToolOptions, name string,
 }
 
 func (host *remoteToolHost) call(ctx context.Context, name string, args map[string]any) map[string]any {
-	if name != "run_command" {
+	// A POSIX read resolves both root and target within one checked command.
+	// Writes/edits still bind their canonical root before the first read,
+	// including when the file does not exist yet.
+	singleRead := host.dialect == "posix" && (name == "read_file" || name == "list_directory")
+	if name != "run_command" && !singleRead {
 		resolved, resolveErr := remotepath.Resolve(ctx, host.client, host.dialect, host.root, "", remotepath.Read)
 		if resolveErr != nil {
 			return remoteToolFailure(resolveErr)
@@ -256,7 +260,13 @@ func (host *remoteToolHost) readFile(ctx context.Context, args map[string]any) m
 	if err != nil {
 		return remoteToolFailure(err)
 	}
-	content, version, err := host.readContent(ctx, rel)
+	var content []byte
+	var version string
+	if host.dialect == "posix" {
+		content, version, err = parsePOSIXContent(remotepath.ReadPOSIX(ctx, host.client, host.root, rel, posixContentCommand(), remoteReadMaxBytes+8192))
+	} else {
+		content, version, err = host.readContent(ctx, rel)
+	}
 	if err != nil {
 		if errors.Is(err, errRemoteNotFound) {
 			return remoteToolError("not_found", "远端文件不存在："+rel)
@@ -310,19 +320,24 @@ func (host *remoteToolHost) readContent(ctx context.Context, rel string) ([]byte
 	if host.dialect == "windows" {
 		return host.windowsReadContent(ctx, resolved.IO)
 	}
-	return host.readContentPosix(ctx, resolved.IO)
+	command := "sh -c " + sshhost.ShellQuote(posixContentCommand()) + " aih-read " + sshhost.ShellQuote(resolved.IO)
+	return parsePOSIXContent(host.client.Run(ctx, command, remoteReadMaxBytes+8192))
 }
 
-func (host *remoteToolHost) readContentPosix(ctx context.Context, absolute string) ([]byte, string, error) {
-	command := "test -f " + sshhost.ShellQuote(absolute) +
-		" && head -c " + strconv.Itoa(remoteReadMaxBytes+1) + " -- " + sshhost.ShellQuote(absolute)
-	result, err := host.client.Run(ctx, command, remoteReadMaxBytes+8192)
+func posixContentCommand() string {
+	return `test -f "$1" || { echo 'not a regular file' >&2; exit 1; }; head -c ` + strconv.Itoa(remoteReadMaxBytes+1) + ` -- "$1"`
+}
+
+func parsePOSIXContent(result sshremote.Result, err error) ([]byte, string, error) {
 	if err != nil {
+		var pathErr *remotepath.Error
+		if errors.As(err, &pathErr) && pathErr.Code == "not_found" {
+			return nil, "", errRemoteNotFound
+		}
 		return nil, "", err
 	}
-	if result.Code == 1 && len(result.Stdout) == 0 {
-		return nil, "", errRemoteNotFound
-	}
+	// Only an explicit not_found from path resolution may authorize creation.
+	// A failed head (including permission denied) is never proof of absence.
 	if result.Code != 0 {
 		return nil, "", fmt.Errorf("读取远端文件失败: %s", strings.TrimSpace(string(result.Stderr)))
 	}
@@ -425,12 +440,12 @@ func (host *remoteToolHost) listDirectory(ctx context.Context, args map[string]a
 	if err != nil {
 		return remoteToolFailure(err)
 	}
-	resolved, err := remotepath.Resolve(ctx, host.client, host.dialect, host.root, rel, remotepath.Read, host.root)
-	if err != nil {
-		return remoteToolFailure(err)
-	}
 	var raw []byte
 	if host.dialect == "windows" {
+		resolved, err := remotepath.Resolve(ctx, host.client, host.dialect, host.root, rel, remotepath.Read, host.root)
+		if err != nil {
+			return remoteToolFailure(err)
+		}
 		listed, listErr := host.windowsListRaw(ctx, resolved.IO)
 		if listErr != nil {
 			if errors.Is(listErr, errRemoteNotFound) {
@@ -440,18 +455,20 @@ func (host *remoteToolHost) listDirectory(ctx context.Context, args map[string]a
 		}
 		raw = listed
 	} else {
-		abs := resolved.IO
-		command := "cd " + sshhost.ShellQuote(abs) + " && for f in * .[!.]* ..?*; do " +
+		command := `cd "$1" && for f in * .[!.]* ..?*; do ` +
 			"if [ -e \"$f\" ] || [ -L \"$f\" ]; then " +
 			"if [ -L \"$f\" ]; then t=l; elif [ -d \"$f\" ]; then t=d; else t=-; fi; " +
 			"s=$(stat -c %s -- \"$f\" 2>/dev/null || stat -f %z -- \"$f\"); " +
 			"printf '%s\\t%s\\t%s\\n' \"$t\" \"$s\" \"$f\"; fi; done"
-		result, runErr := host.client.Run(ctx, "sh -c "+sshhost.ShellQuote(command), 4*1024*1024)
+		result, runErr := remotepath.ReadPOSIX(ctx, host.client, host.root, rel, command, 4*1024*1024)
 		if runErr != nil {
 			return remoteToolFailure(runErr)
 		}
 		if result.Code != 0 {
 			return remoteToolError("list_failed", strings.TrimSpace(string(result.Stderr)))
+		}
+		if result.Truncated {
+			return remoteToolError("remote_tree_too_large", "远端目录过大，无法列出完整内容")
 		}
 		raw = result.Stdout
 	}

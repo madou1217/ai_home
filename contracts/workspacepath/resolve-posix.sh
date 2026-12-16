@@ -74,22 +74,25 @@ inside() {
 }
 if [ -z "$rel" ]; then
   [ "$mode" = read ] || fail invalid_path
-  printf '%s\000%s\000%s\000' "$root_real" "$root_real" "$root_real"
-  exit 0
+  target=$root_real
+  io_path=$root_real
+else
+  case $rel in */*) parent=${rel%/*}; leaf=${rel##*/};; *) parent=; leaf=$rel;; esac
+  [ -n "$leaf" ] || fail invalid_path
+  allow=0; [ "$mode" != replace ] || allow=1
+  parent_real=$(canonical "$parent" "$allow" "$root_real"; r=$?; printf .; exit "$r") || exit 73
+  parent_real=${parent_real%.}; inside "$parent_real"
+  entry=${parent_real%/}/$leaf
+  target=$entry
+  if [ "$mode" != remove ]; then
+    target=$(canonical "$rel" "$allow" "$root_real"; r=$?; printf .; exit "$r") || exit 73
+    target=${target%.}; inside "$target"
+  fi
+  io_path=$target
+  # Preserve rename/unlink semantics: a replacement validates the referent but
+  # replaces the leaf directory entry, just like the original POSIX/SFTP writer.
+  [ "$mode" = read ] || io_path=$entry
 fi
-case $rel in */*) parent=${rel%/*}; leaf=${rel##*/};; *) parent=; leaf=$rel;; esac
-[ -n "$leaf" ] || fail invalid_path
-allow=0; [ "$mode" != replace ] || allow=1
-parent_real=$(canonical "$parent" "$allow" "$root_real"; r=$?; printf .; exit "$r") || exit 73
-parent_real=${parent_real%.}; inside "$parent_real"
-entry=${parent_real%/}/$leaf
-target=$entry
-if [ "$mode" != remove ]; then
-  target=$(canonical "$rel" "$allow" "$root_real"; r=$?; printf .; exit "$r") || exit 73
-  target=${target%.}; inside "$target"
-fi
-io_path=$target
-# Preserve rename/unlink semantics: a replacement validates the referent but
-# replaces the leaf directory entry, just like the original POSIX/SFTP writer.
-[ "$mode" = read ] || io_path=$entry
-printf '%s\000%s\000%s\000' "$root_real" "$target" "$io_path"
+# A caller may append a fixed read operation using io_path. Always emit the
+# same checked frame first, including for the root directory.
+printf '%s\000%s\000%s\000' "$root_real" "$target" "$io_path" || exit 73

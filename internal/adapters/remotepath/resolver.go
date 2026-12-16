@@ -80,7 +80,7 @@ func Resolve(ctx context.Context, runner Runner, dialect, root, rel string, mode
 	if dialect == "windows" || dialect == "powershell" {
 		command = PowerShellCommand("$root=" + psQuote(root) + ";$rel=" + psQuote(normalized) + ";$mode=" + psQuote(string(mode)) + ";$expected=" + psQuote(expected) + ";" + workspacepath.PowerShell)
 	} else if dialect == "posix" {
-		command = "sh -c " + sshhost.ShellQuote(workspacepath.POSIX) + " aih-workspace-path " + sshhost.ShellQuote(root) + " " + sshhost.ShellQuote(normalized) + " " + sshhost.ShellQuote(string(mode)) + " " + sshhost.ShellQuote(expected)
+		command = posixCommand(workspacepath.POSIX, root, normalized, mode, expected)
 	} else {
 		return out, &Error{"path_resolution_unsupported"}
 	}
@@ -99,6 +99,49 @@ func Resolve(ctx context.Context, runner Runner, dialect, root, rel string, mode
 		return out, &Error{"path_query_failed"}
 	}
 	return Path{Root: fields[0], Target: fields[1], IO: fields[2]}, nil
+}
+
+func posixCommand(script, root, rel string, mode Mode, expected string) string {
+	return "sh -c " + sshhost.ShellQuote(script) + " aih-workspace-path " + sshhost.ShellQuote(root) + " " + sshhost.ShellQuote(rel) + " " + sshhost.ShellQuote(string(mode)) + " " + sshhost.ShellQuote(expected)
+}
+
+// ReadPOSIX runs one fixed read after the shared path check in the same sh.
+// The script is application code, never request data. Its only argument is the
+// checked I/O path. Never use this for a write or to infer permission to create.
+func ReadPOSIX(ctx context.Context, runner Runner, root, rel, script string, limit int) (sshremote.Result, error) {
+	normalized, err := Relative(rel, "posix")
+	if err != nil {
+		return sshremote.Result{}, err
+	}
+	if strings.ContainsRune(root, 0) || limit <= 0 {
+		return sshremote.Result{}, &Error{"invalid_path"}
+	}
+	const frameLimit = 64 * 1024
+	command := posixCommand(workspacepath.POSIX+"\n"+`set -- "$io_path"`+"\n"+script, root, normalized, Read, "")
+	result, err := runner.Run(ctx, command, limit+frameLimit)
+	if err != nil {
+		return sshremote.Result{}, err
+	}
+	if result.Code == 73 {
+		return sshremote.Result{}, Failure(result.Stderr)
+	}
+	// Split exactly three fields. The payload can contain arbitrary bytes,
+	// including NULs. Neither a missing frame nor a banner is file data.
+	frame := result.Stdout[:min(frameLimit, len(result.Stdout))]
+	fields := bytes.SplitN(frame, []byte{0}, 4)
+	if len(fields) != 4 || !bytes.HasPrefix(fields[0], []byte("/")) || !bytes.HasPrefix(fields[1], []byte("/")) || !bytes.Equal(fields[1], fields[2]) {
+		return sshremote.Result{}, &Error{"path_query_failed"}
+	}
+	result.Stdout = result.Stdout[len(frame)-len(fields[3]):]
+	if len(result.Stderr) > limit {
+		result.Stderr = result.Stderr[:limit]
+		result.Truncated = true
+	}
+	if len(result.Stdout) > limit {
+		result.Stdout = result.Stdout[:limit]
+		result.Truncated = true
+	}
+	return result, nil
 }
 
 func Failure(stderr []byte) error {

@@ -148,6 +148,10 @@ func EncodePowerShell(script string) string {
 	return "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + base64.StdEncoding.EncodeToString(raw)
 }
 
+const statPOSIX = `f=$1; [ -e "$f" ] || { echo NOENT >&2; exit 3; }; ` +
+	`if [ -d "$f" ]; then t=d; else t=f; fi; ` +
+	`s=$(stat -c '%s %Y' "$f" 2>/dev/null || stat -f '%z %m' "$f") || exit 1; printf '%s %s' "$t" "$s"`
+
 // BuildStatCommand 构造远端 stat 命令。
 func BuildStatCommand(dialect, absPath string) string {
 	if dialect == DialectPowerShell {
@@ -160,13 +164,12 @@ func BuildStatCommand(dialect, absPath string) string {
 		)
 		return EncodePowerShell(script)
 	}
-	return fmt.Sprintf(
-		`f=%s; [ -e "$f" ] || { echo NOENT >&2; exit 3; }; `+
-			`if [ -d "$f" ]; then t=d; else t=f; fi; `+
-			`s=$(stat -c '%%s %%Y' "$f" 2>/dev/null || stat -f '%%z %%m' "$f"); printf '%%s %%s' "$t" "$s"`,
-		QuotePOSIX(absPath),
-	)
+	return "set -- " + QuotePOSIX(absPath) + "; " + statPOSIX
 }
+
+const listDirPOSIX = `export LC_ALL=C; d=$1; [ -d "$d" ] || { echo NOENT >&2; exit 3; }; cd "$d" || exit 3; ` +
+	`set --; for n in * .[!.]* ..?*; do { [ -e "$n" ] || [ -L "$n" ]; } && set -- "$@" "$n"; done; [ $# -eq 0 ] && exit 0; ` +
+	`if stat -c %s . >/dev/null 2>&1; then stat --printf '%F\t%s\t%Y\t%n\n' -- "$@"; else stat -f '%HT%t%z%t%m%t%N' -- "$@"; fi 2>/dev/null`
 
 // BuildListDirCommand 构造远端列目录命令。
 func BuildListDirCommand(dialect, absPath string) string {
@@ -182,12 +185,19 @@ func BuildListDirCommand(dialect, absPath string) string {
 		)
 		return EncodePowerShell(script)
 	}
-	return fmt.Sprintf(
-		`export LC_ALL=C; d=%s; [ -d "$d" ] || { echo NOENT >&2; exit 3; }; cd "$d" || exit 3; `+
-			`set --; for n in * .[!.]* ..?*; do { [ -e "$n" ] || [ -L "$n" ]; } && set -- "$@" "$n"; done; [ $# -eq 0 ] && exit 0; `+
-			`if stat -c %%s . >/dev/null 2>&1; then stat --printf '%%F\t%%s\t%%Y\t%%n\n' -- "$@"; else stat -f '%%HT%%t%%z%%t%%m%%t%%N' -- "$@"; fi 2>/dev/null; exit 0`,
-		QuotePOSIX(absPath),
-	)
+	return "set -- " + QuotePOSIX(absPath) + "; " + listDirPOSIX
+}
+
+// Refuse oversized files before encoding or transferring them. The receiver
+// still enforces its byte limit in case the file changes during the read.
+func readFilePOSIX(maxBytes int64) string {
+	command := `f=$1; [ -f "$f" ] || { echo NOENT >&2; exit 3; }; ` +
+		`s=$(stat -c '%s %Y' "$f" 2>/dev/null || stat -f '%z %m' "$f") || exit 1; echo "$s"; `
+	if maxBytes > 0 {
+		command += `size=${s%% *}; case $size in ''|*[!0-9]*) exit 1;; esac; ` +
+			`if [ "$size" -gt ` + strconv.FormatInt(maxBytes, 10) + ` ]; then exit 0; fi; `
+	}
+	return command + `base64 < "$f"`
 }
 
 // BuildReadFileCommand 构造远端 base64 读文件命令（第一行输出 size mtime）。
@@ -202,11 +212,7 @@ func BuildReadFileCommand(dialect, absPath string) string {
 		)
 		return EncodePowerShell(script)
 	}
-	return fmt.Sprintf(
-		`f=%s; [ -f "$f" ] || { echo NOENT >&2; exit 3; }; `+
-			`(stat -c '%%s %%Y' "$f" 2>/dev/null || stat -f '%%z %%m' "$f"); base64 < "$f" | tr -d '\n'`,
-		QuotePOSIX(absPath),
-	)
+	return "set -- " + QuotePOSIX(absPath) + "; " + readFilePOSIX(0)
 }
 
 // BuildGitCommand 构造在远端工作区根目录执行 git 参数向量的命令。
@@ -312,12 +318,13 @@ func ParseReadFileOutput(stdout string, truncated bool, maxBytes int64) ([]byte,
 		return nil, 0, 0, &RemoteError{Status: http.StatusBadGateway, Code: "remote_io_error", Message: "远端文件响应格式异常"}
 	}
 	headerFields := strings.Fields(normalized[:newline])
-	var size, mtime int64
-	if len(headerFields) >= 1 {
-		size, _ = strconv.ParseInt(headerFields[0], 10, 64)
+	if len(headerFields) != 2 {
+		return nil, 0, 0, &RemoteError{Status: http.StatusBadGateway, Code: "remote_io_error", Message: "远端文件元数据异常"}
 	}
-	if len(headerFields) >= 2 {
-		mtime, _ = strconv.ParseInt(headerFields[1], 10, 64)
+	size, sizeErr := strconv.ParseInt(headerFields[0], 10, 64)
+	mtime, timeErr := strconv.ParseInt(headerFields[1], 10, 64)
+	if sizeErr != nil || size < 0 || timeErr != nil {
+		return nil, 0, 0, &RemoteError{Status: http.StatusBadGateway, Code: "remote_io_error", Message: "远端文件元数据异常"}
 	}
 	if maxBytes > 0 && size > maxBytes {
 		return nil, size, mtime, &RemoteError{
@@ -338,8 +345,8 @@ func ParseReadFileOutput(stdout string, truncated bool, maxBytes int64) ([]byte,
 			Message: fmt.Sprintf("文件过大（%d 字节）", len(raw)),
 		}
 	}
-	if size == 0 {
-		size = int64(len(raw))
+	if int64(len(raw)) != size {
+		return nil, size, mtime, &RemoteError{Status: http.StatusBadGateway, Code: "remote_io_error", Message: "远端文件大小已变化，请重新读取"}
 	}
 	return raw, size, mtime, nil
 }

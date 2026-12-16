@@ -11,6 +11,7 @@ type stageProjectionTiming struct {
 	started, since, failedAt time.Time
 	step, slowest            string
 	longest                  time.Duration
+	busy                     int
 }
 
 func newStageProjectionTiming() stageProjectionTiming {
@@ -37,6 +38,9 @@ func (t stageProjectionTiming) summary() string {
 	previous := ""
 	if t.slowest != "" {
 		previous = fmt.Sprintf("，此前最长 %s %d ms", t.slowest, t.longest.Milliseconds())
+	}
+	if t.busy > 0 {
+		previous += fmt.Sprintf("，BEGIN 忙退避 %d 次", t.busy)
 	}
 	return fmt.Sprintf("%s %d ms%s，总计 %d ms", t.step, t.failedAt.Sub(t.since).Milliseconds(), previous, now.Sub(t.started).Milliseconds())
 }

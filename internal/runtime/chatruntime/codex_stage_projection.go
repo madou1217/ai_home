@@ -91,8 +91,9 @@ func (p *PublishingStore) appendStageProjection(ctx context.Context, sid string,
 		deadline, _ := wait.Deadline()
 		var generation uint64
 		var busy error
-		timing.enter("database")
+		backoff := 10 * time.Millisecond
 		for {
+			timing.enter("database")
 			if err := lockStageProjection(wait, &db.mu); err != nil {
 				return err
 			}
@@ -106,23 +107,20 @@ func (p *PublishingStore) appendStageProjection(ctx context.Context, sid string,
 				db.mu.Unlock()
 				return busy
 			}
-			var entered bool
+			var retry bool
 			var err error
-			q, entered, err = p.writeStageProjectionLocked(ctx, sid, draft, w, &timing, busy)
-			// withTxLocked enters its callback immediately after BEGIN succeeds.
-			// Never repeat a statement, commit, publication or native command.
-			const backoff = 20 * time.Millisecond
-			if entered || busy != nil || !stageDatabaseBusy(err) || time.Until(deadline) <= backoff || !w.sameDelivery(ctx) {
+			q, retry, err = p.writeStageProjectionLocked(ctx, sid, draft, w, &timing, busy)
+			if !retry || time.Until(deadline) <= backoff || !w.sameDelivery(ctx) {
 				return err
 			}
 			busy = err
 			w.registration.owners.Store(nil)
+			timing.busy++
 			timing.enter("reacquire")
-			select {
-			case <-wait.Done():
+			if !waitStageWriter(wait, backoff) {
 				return err
-			case <-time.After(backoff):
 			}
+			backoff = min(2*backoff, 100*time.Millisecond)
 		}
 	}()
 	if err != nil {
@@ -156,13 +154,11 @@ func (w *stageProjection) checkWriter(ctx context.Context, limit time.Time, busy
 func (p *PublishingStore) writeStageProjectionLocked(ctx context.Context, sid string, draft EventDraft, w *stageProjection, timing *stageProjectionTiming, busy error) (*sessionDeliveryQueue, bool, error) {
 	db := p.store.db
 	defer db.mu.Unlock()
-	timing.enter("begin")
 	// BeginTx owns its context through Commit. A slow successful BEGIN must
 	// not hand an already cancelled transaction to the identity read.
 	txn, cancel := context.WithDeadline(ctx, timing.started.Add(stageLockBudget+stageWriteBudget))
 	defer cancel()
-	priorLimit := timing.since.Add(stageWriteBudget)
-	entered := false
+	priorLimit := time.Now().Add(stageWriteBudget)
 	write := txn
 	var release func()
 	defer func() {
@@ -172,9 +168,8 @@ func (p *PublishingStore) writeStageProjectionLocked(ctx context.Context, sid st
 	}()
 	receipt := appendReceipt{timing: timing}
 	var next *stageToolOwners
-	err := db.withTxLocked(txn, func(tx *sql.Tx) (err error) {
-		entered = true
-		// Freeze before withTxLocked unwinds a failed callback. Time spent
+	retry, err := db.withStageWriterLocked(txn, timing, func(tx *sql.Tx) (err error) {
+		// Freeze before withStageWriterLocked unwinds a failed callback. Time spent
 		// rolling back must not be attributed to the last operation.
 		defer func() {
 			if err != nil {
@@ -182,7 +177,7 @@ func (p *PublishingStore) writeStageProjectionLocked(ctx context.Context, sid st
 			}
 		}()
 		// Keep the tighter deadline through Commit, not just through the
-		// callback. Cancelling txn before withTxLocked returns would roll back.
+		// callback. Cancelling txn before withStageWriterLocked returns would roll back.
 		var stop context.CancelFunc
 		write, stop = context.WithTimeout(txn, stageWriteBudget)
 		disarm := context.AfterFunc(write, cancel)
@@ -231,12 +226,12 @@ func (p *PublishingStore) writeStageProjectionLocked(ctx context.Context, sid st
 		if (errors.Is(err, sql.ErrTxDone) || errors.Is(err, context.Canceled)) && write.Err() != nil {
 			err = write.Err()
 		}
-		return nil, entered, err
+		return nil, retry, err
 	}
 	if next != nil && w.registration.active.Load() {
 		w.registration.owners.Store(next)
 	}
-	return p.enqueueCommitted(sid, receipt.events), true, nil
+	return p.enqueueCommitted(sid, receipt.events), false, nil
 }
 
 // Busy can be immediate or an extended result, not necessarily a deadline.

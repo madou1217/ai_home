@@ -27,7 +27,7 @@ import { useProjectDialogs } from '@/features/chat-workspace/use-project-dialogs
 import { useProjectCatalog } from '@/features/chat-workspace/use-project-catalog';
 import { useWorkDirectory } from '@/features/chat-workspace/use-work-directory';
 import type { PersistedChatSelection } from '@/features/chat-workspace/runtime-types';
-import { carryComposerDraftToNextSession } from '@/features/chat-runtime/composer-draft-store';
+import { createRuntimeInstanceIdentity } from '@/features/chat-runtime/runtime-instance-identity';
 import {
   readPersistedSelection,
 } from './chat-selection-state.js';
@@ -422,7 +422,7 @@ export function ChatConversationContent({
             selectedModel={selectedModel}
             approvalMode={approvalMode.mode}
             approvalModeReady={approvalMode.ready}
-            onAccountChange={(account) => {
+            onAccountChange={(account, carryDraft) => {
               const action = resolveChatAccountChange({
                 projectPath: session.projectPath, provider: session.provider, accountRef: session.accountRef,
                 draft: session.draft, runtimeSessionId: session.runtimeSessionId, account,
@@ -439,24 +439,16 @@ export function ChatConversationContent({
                 });
                 return;
               }
-              if (!session.projectPath) {
-                // 跨 provider 换账号 = 新会话；用户已输入的内容跟着走。
-                carryComposerDraftToNextSession();
-                projectCatalog.setSelectedSession({
-                  id: `draft-${Date.now()}`, title: '新对话', updatedAt: Date.now(),
-                  provider: account.provider, draft: true,
-                });
-                setSelectedModel('');
-                return;
-              }
-              // Work 草稿换到另一个 provider 的账号：按新 provider 重建草稿（项目不变），
-              // 否则草稿仍是旧 provider，运行目标会被判成 provider_mismatch。
-              if (session.draft && session.provider !== account.provider) {
-                carryComposerDraftToNextSession();
-                projectCatalog.setSelectedSession({
-                  id: `draft-${Date.now()}`, title: session.title || '新会话', updatedAt: Date.now(),
-                  provider: account.provider, projectPath: session.projectPath, draft: true,
-                });
+              if (!session.projectPath || (session.draft && session.provider !== account.provider)) {
+                // A provider switch may carry only this session's own input.
+                const next: Session = {
+                  id: `draft-${Date.now()}`, updatedAt: Date.now(), provider: account.provider, draft: true,
+                  ...(session.projectPath
+                    ? { title: session.title || '新会话', projectPath: session.projectPath }
+                    : { title: '新对话' }),
+                };
+                carryDraft(createRuntimeInstanceIdentity(next).key);
+                projectCatalog.setSelectedSession(next);
                 setSelectedModel('');
               }
             }}

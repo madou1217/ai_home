@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { message as toast } from 'antd';
 import { useSessionSelector } from '@/chat-runtime';
@@ -17,13 +17,8 @@ import {
 } from './composer-model-policy';
 import { useComposerAttachments } from './use-composer-attachments';
 import type { PendingComposerAttachment, PendingComposerAttachmentStatus } from './use-composer-attachments';
-import {
-  clearComposerDraft,
-  composerDraftKey,
-  readComposerDraft,
-  writeComposerDraft,
-  type ComposerDraftIdentity,
-} from './composer-draft-store';
+import type { CarryDraft } from './composer-draft-store';
+import { useComposerDraft } from './use-composer-draft';
 
 export interface ComposerController {
   readonly policy: ComposerPolicy;
@@ -51,7 +46,8 @@ export interface ComposerController {
   /** 每种审批模式在当前 provider 上是否可用（来自服务端能力快照；不可用时带原因）。 */
   readonly approvalAvailability: ApprovalAvailability;
   readonly handleKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
-  readonly draftIdentity: ComposerDraftIdentity;
+  readonly carryDraft: CarryDraft;
+  readonly restoreDraft?: () => void;
 }
 
 export function useComposerController(props: ComposerProps): ComposerController {
@@ -77,29 +73,9 @@ function useComposerViewState(props: ComposerProps) {
     ),
     [projection, props.workspaceMode],
   );
-  // 草稿只跟会话走：换账号/换 provider 不换槽位（见 composer-draft-store）。
-  const draftIdentity = useMemo<ComposerDraftIdentity>(() => ({
-    sessionId: projection.sessionId,
-    draft: props.draft,
-    projectPath: props.projectPath,
-  }), [projection.sessionId, props.draft, props.projectPath]);
-  const draftKey = composerDraftKey(draftIdentity);
-  const hydratedDraftKey = useRef('');
-  const [input, setInputState] = useState('');
-  const setInput = useCallback((value: string): void => setInputState(value), []);
-  useEffect(() => {
-    if (hydratedDraftKey.current === draftKey) return;
-    hydratedDraftKey.current = draftKey;
-    setInputState(readComposerDraft(draftIdentity));
-  }, [draftIdentity, draftKey]);
-  useEffect(() => {
-    if (hydratedDraftKey.current !== draftKey) return;
-    const timer = window.setTimeout(() => writeComposerDraft(draftIdentity, input), 180);
-    return () => {
-      window.clearTimeout(timer);
-      writeComposerDraft(draftIdentity, input);
-    };
-  }, [draftIdentity, draftKey, input]);
+  const { input, setInput, captureSubmission, carryDraft, restoreDraft } = useComposerDraft(
+    projection.sessionId, props.draft, props.projectPath, props.draftInstance,
+  );
   const [requestedDelivery, setDelivery] = useState<ComposerDelivery>(props.workspaceMode === 'chat' ? 'after_turn' : 'turn');
   const [effortChoice, setEffortChoice] = useState<{ sessionId: string; value: string }>();
   const reasoningEffort = effortChoice?.sessionId === projection.sessionId
@@ -169,7 +145,7 @@ function useComposerViewState(props: ComposerProps) {
     && attachments.items.every((item) => item.status === 'ready' || item.status === 'uploaded')
     && canSubmitComposerInput(input, delivery, busy, attachments.items.length);
   return {
-    policy, input, setInput, delivery, setDelivery, draftIdentity,
+    policy, input, setInput, delivery, setDelivery, carryDraft, restoreDraft,
     model: selection.model, reasoningEffort: selection.effort,
     setReasoningEffort, selectModel,
     busy, setBusy, canSend, canAttach, pendingSlash,
@@ -179,7 +155,7 @@ function useComposerViewState(props: ComposerProps) {
     retryAttachment: attachments.retry,
     setAttachmentStatus: attachments.setStatus,
     markAttachmentsUploaded: attachments.markUploaded,
-    clearAttachments: attachments.clear,
+    captureSubmission,
     slashMatches: slashSuggestions(input, policy.slashCommands),
     approvalAvailability: approvalAvailabilityFrom(projection.capabilities),
   };
@@ -188,27 +164,39 @@ function useComposerViewState(props: ComposerProps) {
 type ComposerViewState = ReturnType<typeof useComposerViewState>;
 
 function useComposerCommands(props: ComposerProps, view: ComposerViewState) {
+  const sending = useRef(false);
+  const active = useRef<ComposerProps['store']>();
+  useLayoutEffect(() => {
+    active.current = props.store;
+    return () => { active.current = undefined; };
+  }, [props.store]);
   const send = useCallback(async (): Promise<void> => {
-    if (!view.canSend || !view.delivery) return;
+    if (active.current !== props.store || sending.current || !view.canSend || !view.delivery) return;
+    sending.current = true;
     view.setBusy(true);
+    const clearSentText = view.captureSubmission();
     try {
       await dispatchComposerInput(props, view);
-      view.setInput('');
-      clearComposerDraft(view.draftIdentity);
-      view.clearAttachments();
-    } catch (error) { toast.error(errorText(error, '命令提交失败')); }
-    finally { view.setBusy(false); }
+      clearSentText();
+      if (active.current !== props.store) return;
+      for (const attachment of view.attachments) view.removeAttachment(attachment.key);
+    } catch (error) {
+      if (active.current === props.store) toast.error(errorText(error, '命令提交失败'));
+    } finally {
+      sending.current = false;
+      if (active.current === props.store) view.setBusy(false);
+    }
   }, [props, view]);
   const interrupt = useCallback(async (): Promise<void> => {
     try { await props.actions.interrupt(); }
-    catch (error) { toast.error(errorText(error, '停止失败')); }
-  }, [props.actions]);
+    catch (error) { if (active.current === props.store) toast.error(errorText(error, '停止失败')); }
+  }, [props.actions, props.store]);
   const changeApprovalMode = useCallback(async (mode: ApprovalMode): Promise<void> => {
     try {
       await props.actions.setPolicy('approvalMode', mode);
-      props.onApprovalModeChange(mode);
-    } catch (error) { toast.error(errorText(error, '审批模式更新失败')); }
-  }, [props.actions, props.onApprovalModeChange]);
+      if (active.current === props.store) props.onApprovalModeChange(mode);
+    } catch (error) { if (active.current === props.store) toast.error(errorText(error, '审批模式更新失败')); }
+  }, [props.actions, props.store, props.onApprovalModeChange]);
   // 手选模型同时写会话策略：/snapshot 的能力快照按 policy.model 求值（见
   // capability-routed-driver 的 routeForCapabilities），只随 turn.submit 逐轮下发的话，
   // 没发送前与刷新后快照仍按上一个模型算，relay 会话会继续显示 tools / approval / plan。

@@ -1,3 +1,4 @@
+import type { CarryDraft } from './composer-draft-store';
 import { Spin } from 'antd';
 import { ExclamationCircleOutlined, ReloadOutlined, UserSwitchOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
@@ -23,7 +24,7 @@ interface Props {
   readonly accounts: readonly ChatAccount[];
   readonly selectedModel: string;
   readonly approvalMode: ApprovalMode;
-  readonly onAccountChange: (account: ChatAccount) => void;
+  readonly onAccountChange: (account: ChatAccount, carryDraft: CarryDraft) => void;
   readonly onModelChange: (model: string) => void;
   readonly onApprovalModeChange: (mode: ApprovalMode) => void;
   readonly onWorkDraftFailed?: (sessionId: string, accountRef: string, title?: string) => void;
@@ -47,6 +48,7 @@ export default function SessionRuntimeSurface(props: Props) {
     return (
       <SessionWorkspace
         controller={connection.controller}
+        draftInstance={props.runtimeInstanceKey}
         runtimeTarget={{ ...runtimeTarget, ...(connection.readOnly ? { readOnly: true } : {}) }}
         title={props.title}
         mobile={props.mobile}
@@ -133,6 +135,7 @@ function RuntimeConnectionState({
     );
   }
   if (connection.phase === 'error') {
+    if (connection.failure.code === 'chat_device_changed') return <div role="status">{connection.failure.message}</div>;
     const presentation = runtimeFailurePresentation(connection.failure);
     return (
       <RuntimeState

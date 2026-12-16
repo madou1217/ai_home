@@ -1,3 +1,4 @@
+import type { CarryDraft } from './composer-draft-store';
 import { useLayoutEffect, useRef } from 'react';
 import type { ChatAccount, Provider, Session } from '@/types';
 import SessionRuntimeSurface from './SessionRuntimeSurface';
@@ -26,7 +27,7 @@ interface Props {
   readonly approvalModeReady: boolean;
   readonly title: string;
   readonly mobile?: boolean;
-  readonly onAccountChange: (account: ChatAccount) => void;
+  readonly onAccountChange: (account: ChatAccount, carryDraft: CarryDraft) => void;
   readonly onModelChange: (model: string) => void;
   readonly onApprovalModeChange: (mode: ApprovalMode) => void;
   readonly onSessionChange: (session: Session) => void;

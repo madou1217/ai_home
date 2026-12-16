@@ -21,8 +21,8 @@ export class SessionOpenCoordinator {
    * 取会话：有 sessionId/nativeSessionId 时按 id 解析，否则创建。
    * 相同 key 的并发调用共享同一个在途 Promise。
    */
-  open(target: SessionRuntimeTarget, api: SessionOpenApi): Promise<ChatRuntimeSession> {
-    const key = sessionOpenKey(target);
+  open(target: SessionRuntimeTarget, api: SessionOpenApi, scope = ''): Promise<ChatRuntimeSession> {
+    const key = `${scope}\u0000${sessionOpenKey(target)}`;
     const pending = this.inFlight.get(key);
     if (pending) return pending;
     const request = target.nativeSessionId || target.sessionId

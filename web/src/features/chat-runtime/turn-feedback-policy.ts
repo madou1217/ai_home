@@ -2,6 +2,15 @@ import type { FailedTurn, SessionProjection } from '@/chat-runtime';
 
 export function turnFailureMessage(failure: FailedTurn): string {
   if (failure.outcomeUnknown) return '本轮结果未确认，待发消息已暂停；如涉及文件或外部操作，请先核对实际结果。';
+  if (failure.error.code === 'chat_upstream_model_overloaded') {
+    return '当前模型暂时容量不足，请稍后重试。';
+  }
+  if (failure.error.code === 'chat_upstream_rate_limited') {
+    return '上游请求已达频率限制，请稍后重试。';
+  }
+  if (failure.error.code === 'chat_runtime_unavailable' && failure.error.message === 'Inference service is unavailable') {
+    return '推理服务暂时不可用，请稍后重试。';
+  }
   if (failure.error.code === 'provider_cli_not_found') {
     return '运行 AIH Server 的主机未找到所选 CLI，请检查该主机的安装路径后重试。';
   }

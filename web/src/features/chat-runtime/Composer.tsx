@@ -1,5 +1,7 @@
+import type { CarryDraft } from './composer-draft-store';
 import { useCallback, useEffect, useRef, type ClipboardEvent } from 'react';
 import { Input, message } from 'antd';
+import Button from '@/components/ui/AppButton';
 import { useSessionSelector } from '@/chat-runtime';
 import type { ChatAccount } from '@/types';
 import type { SessionProjectionStore, SessionRuntimeController } from '@/chat-runtime';
@@ -32,10 +34,11 @@ export interface ComposerProps {
   readonly projectPath?: string;
   /** 会话尚未绑定原生/运行时会话（新会话草稿）。 */
   readonly draft?: boolean;
+  readonly draftInstance?: string;
   readonly catalog: RuntimeComposerCatalogState;
   readonly selectedModel: string;
   readonly approvalMode: ApprovalMode;
-  readonly onAccountChange: (account: ChatAccount) => void;
+  readonly onAccountChange: (account: ChatAccount, carryDraft: CarryDraft) => void;
   readonly onModelChange: (model: string) => void;
   readonly onApprovalModeChange: (mode: ApprovalMode) => void;
   readonly uploadAttachments: SessionRuntimeController['uploadAttachments'];
@@ -138,6 +141,12 @@ export default function Composer(props: ComposerProps) {
         onHoverIndex={fileRefs.setSelectedIndex}
         visible={fileRefs.open}
       />
+      {controller.restoreDraft && !controller.busy ? (
+        <Button type="link" size="small" onClick={controller.restoreDraft}
+          title="旧草稿没有记录设备地址，请确认当前设备后再恢复。仅填入输入框，不会发送。">
+          恢复旧版远程草稿
+        </Button>
+      ) : null}
       <Input.TextArea
         ref={(instance) => { textareaRef.current = instance?.resizableTextArea?.textArea || null; }}
         value={controller.input}

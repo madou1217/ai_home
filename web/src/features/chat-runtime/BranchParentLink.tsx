@@ -5,8 +5,6 @@ import { resolveBranchParentHref } from './branch-navigation';
 import type { SessionRuntimeTarget } from './session-surface-policy';
 import styles from './session-runtime.module.css';
 
-const api = createBrowserChatRuntimeApiClient();
-
 export default function BranchParentLink({ parentSessionId, regenerated, target }: {
   parentSessionId: string; regenerated: boolean; target: SessionRuntimeTarget;
 }) {
@@ -20,7 +18,7 @@ export default function BranchParentLink({ parentSessionId, regenerated, target 
     setFailed(false);
     void resolveBranchParentHref(parentSessionId, {
       provider, executionAccountRef, projectPath, policy: { approvalMode: 'confirm' },
-    }, api).then(
+    }, createBrowserChatRuntimeApiClient()).then(
       (url) => { if (!disposed) setHref(url); },
       () => { if (!disposed) setFailed(true); },
     );

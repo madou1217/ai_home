@@ -129,6 +129,7 @@ export interface ChatRuntimeEventStream {
 }
 
 export interface ChatRuntimeTransport {
+  submitTurn?(path: string, command: ChatRuntimeCommand): Promise<Record<string, unknown>>;
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
   fetchBlob(input: RequestInfo | URL, init?: RequestInit): Promise<Blob>;
   openEvents(path: string): ChatRuntimeEventStream;

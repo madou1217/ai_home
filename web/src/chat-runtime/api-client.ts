@@ -85,7 +85,11 @@ export class ChatRuntimeApiClient implements ChatRuntimeApi {
   ): Promise<ChatRuntimeCommandResult> {
     const id = requiredIdentity(sessionId, 'chat_runtime_session_id_invalid');
     assertSessionId(command.sessionId, id);
-    const response = await this.requestJson(sessionPath(id, '/commands'), jsonRequest('POST', command));
+    const path = sessionPath(id, '/commands');
+    const turn = command.type === 'turn.submit' || command.type === 'turn.retry';
+    const response = turn && this.transport.submitTurn
+      ? await this.transport.submitTurn(path, command)
+      : await this.requestJson(path, jsonRequest('POST', command));
     return parseCommandResponse(response, id, command.commandId);
   }
 
@@ -170,8 +174,9 @@ export class ChatRuntimeApiError extends Error {
     readonly code: string,
     readonly statusCode: number,
     readonly details?: unknown,
+    message = code,
   ) {
-    super(code);
+    super(message);
     this.name = 'ChatRuntimeApiError';
   }
 }

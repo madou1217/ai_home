@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ChatRuntimeApiError,
   SessionRuntimeController,
@@ -10,6 +10,7 @@ import type {
   SessionRuntimeTargetResolution,
   RuntimeTargetBlockReason,
 } from './session-surface-policy';
+import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
 import { sessionOpenCoordinator } from './session-open-coordinator';
 
 export interface RuntimeFailure {
@@ -24,7 +25,10 @@ export type SessionRuntimeConnection =
   | { readonly phase: 'ready'; readonly controller: SessionRuntimeController; readonly readOnly?: boolean }
   | { readonly phase: 'error'; readonly failure: RuntimeFailure };
 
-const browserApi = createBrowserChatRuntimeApiClient();
+function activeDeviceKey(): string {
+  const target = resolveActiveTransportTarget();
+  return JSON.stringify([target.scopeKey, target.serverId]);
+}
 
 export function useSessionRuntime(
   resolution: SessionRuntimeTargetResolution,
@@ -32,23 +36,34 @@ export function useSessionRuntime(
   onSessionResolved?: (session: ChatRuntimeSession) => void,
 ): SessionRuntimeConnection & { readonly retry: () => void } {
   const [attempt, setAttempt] = useState(0);
-  const resolutionKey = useMemo(
-    () => targetKey(resolution, runtimeInstanceKey),
-    [resolution, runtimeInstanceKey],
-  );
+  const deviceKey = useSyncExternalStore(subscribeTransportTargetChange, activeDeviceKey, activeDeviceKey);
+  // The runtime surface is keyed by selection. A storage event in another
+  // tab must not be interpreted as selecting this project/account on B.
+  const [owner] = useState(resolveActiveTransportTarget);
+  const browserApi = useMemo(() => createBrowserChatRuntimeApiClient(owner), [owner]);
+  const switched = deviceKey !== JSON.stringify([owner.scopeKey, owner.serverId]);
+  const resolutionKey = `${deviceKey}\u0000${targetKey(resolution, runtimeInstanceKey)}`;
   const resolutionRef = useRef(resolution);
   const onSessionResolvedRef = useRef(onSessionResolved);
   resolutionRef.current = resolution;
   onSessionResolvedRef.current = onSessionResolved;
-  const [connection, setConnection] = useState<SessionRuntimeConnection>({ phase: 'pending' });
+  const [connected, publish] = useState<{ key: string; connection: SessionRuntimeConnection }>();
   const retry = useCallback(() => setAttempt((current) => current + 1), []);
   const autoRetriesRef = useRef(0);
   // 本轮目标已经创建过的服务端会话：自动重试必须复用它，不能每重试一次就 POST
   // 创建一个新的空会话（外网代理抖动时会连出好几条，且这些空会话谁都不会再引用）。
   const createdSessionRef = useRef<{ key: string; session: ChatRuntimeSession } | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const activeResolution = resolutionRef.current;
+    const setConnection = (connection: SessionRuntimeConnection) => publish({ key: resolutionKey, connection });
+    if (switched) {
+      createdSessionRef.current = null;
+      setConnection({ phase: 'error', failure: {
+        code: 'chat_device_changed', message: '设备已切换，请在当前设备重新选择会话，或切回原设备。',
+      } });
+      return;
+    }
     if (activeResolution.status === 'pending') {
       setConnection({ phase: 'pending' });
       return;
@@ -76,9 +91,11 @@ export function useSessionRuntime(
     // 没有 chatSessionId 的创建不是幂等操作，重试再建只会得到更多谁也不引用的空会话。
     const cached = createdSessionRef.current;
     void openSessionRuntime(activeResolution.target, browserApi, {
+      deviceKey: !activeResolution.target.sessionId && !activeResolution.target.chatSessionId
+        && !activeResolution.target.nativeSessionId ? resolutionKey : deviceKey,
       existingSession: cached && cached.key === resolutionKey ? cached.session : undefined,
       onSessionAcquired: (session) => {
-        createdSessionRef.current = { key: resolutionKey, session };
+        if (!disposed) createdSessionRef.current = { key: resolutionKey, session };
       },
       onSessionResolved: (session) => {
         if (!disposed) onSessionResolvedRef.current?.(session);
@@ -128,12 +145,14 @@ export function useSessionRuntime(
       stopWatching?.();
       controller?.dispose();
     };
-  }, [attempt, resolutionKey, retry]);
+  }, [attempt, resolutionKey, retry, deviceKey, browserApi, switched]);
 
-  return { ...connection, retry };
+  if (connected?.key !== resolutionKey) return { phase: 'pending', retry };
+  return { ...connected.connection, retry };
 }
 
 export interface OpenSessionRuntimeOptions {
+  readonly deviceKey?: string;
   readonly onSessionResolved?: (session: ChatRuntimeSession) => void;
   readonly onStartError?: (error: unknown) => void;
   /** 会话刚创建（或解析）出来就回调，供调用方在失败重试时复用。 */
@@ -151,7 +170,7 @@ export async function openSessionRuntime(
   let readOnly = Boolean(target.readOnly);
   if (!session) {
     try {
-      session = await sessionOpenCoordinator.open(target, api);
+      session = await sessionOpenCoordinator.open(target, api, options.deviceKey);
       options.onSessionAcquired?.(session);
     } catch (error) {
       // A running session may be observed by another WebUI surface. Retry as a
@@ -160,7 +179,7 @@ export async function openSessionRuntime(
         || error.code !== 'chat_execution_credential_change_conflict') throw error;
       readOnly = true;
       const observerTarget = { ...target, readOnly: true };
-      session = await sessionOpenCoordinator.open(observerTarget, api);
+      session = await sessionOpenCoordinator.open(observerTarget, api, options.deviceKey);
       options.onSessionAcquired?.(session);
     }
   }
@@ -200,6 +219,8 @@ function targetKey(
   const target = resolution.target;
   return [
     target.provider, target.executionAccountRef, target.projectPath,
+    // RuntimeInstanceIdentity is scoped to the real session id and is stable
+    // only for an expected draft -> native adoption, not unrelated sessions.
     runtimeInstanceKey,
     // A bound account may arrive after a read-only deep link was attached.
     target.readOnly ? 'observer' : 'owner',

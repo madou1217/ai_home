@@ -85,7 +85,7 @@ export default function ComposerToolbar({ props, controller, onSelectImages }: P
       <div className={styles.composerTarget} aria-label="运行目标">
         <ComposerAccountMenu
           value={props.accountRef}
-          disabled={!canSwitchComposerAccount(controller.policy)}
+          disabled={controller.busy || !canSwitchComposerAccount(controller.policy)}
           grouped={props.workspaceMode === 'chat'}
           selectionHint={props.workspaceMode === 'chat' ? '切换后新建会话' : undefined}
           options={props.accounts.map((account) => ({
@@ -98,7 +98,7 @@ export default function ComposerToolbar({ props, controller, onSelectImages }: P
           }))}
           onChange={(identity) => {
             const account = props.accounts.find((candidate) => chatAccountIdentity(candidate) === identity);
-            if (account) props.onAccountChange(account);
+            if (account) props.onAccountChange(account, controller.carryDraft);
           }}
         />
         {props.workspaceMode !== 'chat' ? <ComposerApprovalMenu

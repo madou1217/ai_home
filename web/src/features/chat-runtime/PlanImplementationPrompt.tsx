@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { message as toast } from 'antd';
 import Button from '@/components/ui/AppButton';
 import { useSessionSelector } from '@/chat-runtime';
@@ -30,6 +30,11 @@ export default function PlanImplementationPrompt(props: Props) {
   const prompt = useSessionSelector(props.store, resolvePlanImplementationPrompt);
   const [busy, setBusy] = useState<Action>();
   const [freshRecovery, setFreshRecovery] = useState<FreshRecoveryState>();
+  const active = useRef<SessionProjectionStore>();
+  useLayoutEffect(() => {
+    active.current = props.store;
+    return () => { active.current = undefined; };
+  }, [props.store]);
   if (!prompt) return null;
   const currentRecovery = freshRecovery?.sourceTurnId === prompt.turnId
     ? freshRecovery
@@ -47,6 +52,7 @@ export default function PlanImplementationPrompt(props: Props) {
         await props.onImplementCurrent(prompt.turnId);
       }
     } catch (error) {
+      if (active.current !== props.store) return;
       if (action === 'fresh' && error instanceof FreshPlanImplementationError) {
         setFreshRecovery({
           sourceTurnId: prompt.turnId,
@@ -56,7 +62,7 @@ export default function PlanImplementationPrompt(props: Props) {
       }
       toast.error(errorText(error));
     } finally {
-      setBusy(undefined);
+      if (active.current === props.store) setBusy(undefined);
     }
   };
 

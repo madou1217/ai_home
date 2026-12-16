@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { CarryDraft } from './composer-draft-store';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { buildAppHref } from '@/services/app-navigation';
 import { useSessionSelector } from '@/chat-runtime';
 import SettingStatusTag, { type SettingStatusState } from '@/components/ui/SettingStatusTag';
@@ -36,6 +37,7 @@ import styles from './session-runtime.module.css';
 
 interface Props {
   readonly controller: SessionRuntimeController;
+  readonly draftInstance?: string;
   readonly runtimeTarget: SessionRuntimeTarget;
   readonly title: string;
   readonly mobile?: boolean;
@@ -43,7 +45,7 @@ interface Props {
   readonly accountRef: string;
   readonly selectedModel: string;
   readonly approvalMode: ApprovalMode;
-  readonly onAccountChange: (account: ChatAccount) => void;
+  readonly onAccountChange: (account: ChatAccount, carryDraft: CarryDraft) => void;
   readonly onModelChange: (model: string) => void;
   readonly onApprovalModeChange: (mode: ApprovalMode) => void;
   readonly onFreshNativeSessionBound: (nativeSessionId: string) => void;
@@ -65,6 +67,11 @@ export default function SessionWorkspace(props: Props) {
     () => new BrowserFirstTextPaintProbe(props.controller.sessionId),
     [props.controller],
   );
+  const active = useRef<SessionRuntimeController>();
+  useLayoutEffect(() => {
+    active.current = props.controller;
+    return () => { active.current = undefined; };
+  }, [props.controller]);
   const actions = useMemo(
     () => new SessionRuntimeActions(props.controller, undefined, firstTextPaintProbe),
     [firstTextPaintProbe, props.controller],
@@ -90,7 +97,7 @@ export default function SessionWorkspace(props: Props) {
     [props.controller],
   );
   const freshPlanWorkflow = useMemo(
-    () => new FreshPlanImplementationWorkflow(freshPlanRuntimePort),
+    () => new FreshPlanImplementationWorkflow(new BrowserFreshPlanRuntimePort()),
     [props.controller],
   );
   useEffect(() => () => freshPlanWorkflow.dispose(), [freshPlanWorkflow]);
@@ -116,8 +123,8 @@ export default function SessionWorkspace(props: Props) {
     workspaceMode, props.runtimeTarget.projectPath, props.runtimeTarget.provider]);
   const implementCurrent = useCallback(async (sourceTurnId: string): Promise<void> => {
     await currentPlanWorkflow.execute(sourceTurnId);
-    props.onApprovalModeChange('confirm');
-  }, [currentPlanWorkflow, props.onApprovalModeChange]);
+    if (active.current === props.controller) props.onApprovalModeChange('confirm');
+  }, [currentPlanWorkflow, props.controller, props.onApprovalModeChange]);
   const implementFresh = useCallback(async (
     sourceTurnId: string,
     planMarkdown: string,
@@ -127,8 +134,8 @@ export default function SessionWorkspace(props: Props) {
       sourceTurnId,
       planMarkdown,
     );
-    props.onFreshNativeSessionBound(result.nativeSessionId);
-  }, [freshPlanWorkflow, props.onFreshNativeSessionBound, props.runtimeTarget]);
+    if (active.current === props.controller) props.onFreshNativeSessionBound(result.nativeSessionId);
+  }, [freshPlanWorkflow, props.controller, props.onFreshNativeSessionBound, props.runtimeTarget]);
 
   return (
     <main className={styles.workspace} data-runtime-workspace="true">
@@ -178,6 +185,8 @@ export default function SessionWorkspace(props: Props) {
           <ActiveChecklistDock store={props.controller.store} />
           <QueueDock store={props.controller.store} actions={actions} />
           <Composer
+            key={props.controller.sessionId}
+            draftInstance={props.draftInstance}
             workspaceMode={workspaceMode}
             store={props.controller.store}
             actions={actions}
@@ -291,8 +300,6 @@ function selectWorkspaceProjection(projection: SessionProjection) {
 function canonicalApprovalMode(value: unknown): ApprovalMode | undefined {
   return value === 'bypass' || value === 'confirm' || value === 'plan' ? value : undefined;
 }
-
-const freshPlanRuntimePort = new BrowserFreshPlanRuntimePort();
 
 function currentPlanRuntimePort(
   controller: SessionRuntimeController,

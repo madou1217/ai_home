@@ -1,4 +1,4 @@
-import { resolveActiveServer } from '@/services/webui-auth-transport';
+import { resolveActiveTransportTarget, type WebUiTransportTarget } from '@/services/webui-auth-transport';
 
 const STORAGE_KEY = 'aih:composer-drafts:v1';
 const MAX_DRAFTS = 80;
@@ -13,95 +13,141 @@ const CARRY_WINDOW_MS = 5000;
  * Chat / Work 由 projectPath 区分（空 = chat），不再单独存一份模式。
  */
 export interface ComposerDraftIdentity {
+  readonly device?: WebUiTransportTarget;
   readonly sessionId?: string;
   /** 尚未绑定原生/运行时会话的新会话：所有 provider 共用同一个草稿槽位。 */
   readonly draft?: boolean;
   readonly projectPath?: string;
 }
 
-let lastWrittenKey = '';
-let pendingCarry: { readonly at: number } | null = null;
+interface DraftVersion {
+  readonly value: string;
+  readonly revision: string;
+}
 
-function draftKey(identity: ComposerDraftIdentity): string {
-  const server = resolveActiveServer();
+interface DraftStore {
+  values: Record<string, string>;
+  revisions: Record<string, string>;
+}
+
+export type CarryDraft = (instance: string) => void;
+let pendingCarry: { from: string; target: string; instance: string; at: number; version: DraftVersion } | undefined;
+
+export function composerDraftKey(identity: ComposerDraftIdentity): string {
+  const server = identity.device ?? resolveActiveTransportTarget();
   return [
     server.serverId || 'local',
-    server.isRemote ? 'remote' : 'same-origin',
+    server.isRemote ? server.scopeKey : 'same-origin',
     identity.draft ? 'new' : (identity.sessionId || 'new'),
     identity.projectPath || '',
   ].map((part) => encodeURIComponent(String(part))).join('|');
 }
 
-function readAll(): Record<string, string> {
-  if (typeof window === 'undefined') return {};
-  try {
-    const parsed = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || '{}');
-    if (!parsed || typeof parsed !== 'object') return {};
-    return Object.fromEntries(Object.entries(parsed as Record<string, unknown>)
-      .filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
-  } catch {
-    return {};
-  }
+// Keep v1 text values readable by older windows. Revisions live in the same
+// localStorage record so a write cannot leave the old revision on new text.
+function readAll(): DraftStore {
+  const raw = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || '{}');
+  const strings = (obj: unknown): Record<string, string> => Object.fromEntries(
+    Object.entries(obj && typeof obj === 'object' ? obj : {})
+      .filter((pair): pair is [string, string] => typeof pair[1] === 'string'),
+  );
+  return { values: strings(raw), revisions: strings(raw?.revisions) };
 }
 
-function writeAll(all: Record<string, string>): void {
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(Object.entries(all).slice(-MAX_DRAFTS))));
+function save({ values, revisions }: DraftStore): void {
+  const kept = Object.entries(values).slice(-MAX_DRAFTS);
+  window.localStorage.setItem(STORAGE_KEY, JSON.stringify({
+    ...Object.fromEntries(kept),
+    revisions: Object.fromEntries(kept.map(([key]) => [key, revisions[key] || ''])),
+  }));
 }
 
-/**
- * 读取草稿。若刚刚发生过「换 provider 导致换会话」（{@link carryComposerDraftToNextSession}），
- * 且目标槽位为空，就把上一个槽位里的输入搬过来 —— 输入跟着用户走，而不是留在旧会话里。
- *
- * 时序依赖 React 的提交顺序：旧槽位的 effect 清理（或卸载清理）会先把最新输入写入
- * `lastWrittenKey`，然后新槽位才执行读取。
- */
-export function readComposerDraft(identity: ComposerDraftIdentity): string {
-  const key = draftKey(identity);
-  const all = readAll();
+function matches(all: DraftStore, key: string, version: DraftVersion): boolean {
+  return all.values[key] === version.value && (all.revisions[key] || '') === version.revision;
+}
+
+// Never guess which chat a provider change came from by looking at the most
+// recent edit. The caller knows the exact source and the new draft instance.
+export function carryComposerDraftToNextSession(source: ComposerDraftIdentity, instance: string, version: DraftVersion): void {
+  const from = composerDraftKey(source);
+  const target = composerDraftKey({ ...source, draft: true });
+  pendingCarry = from === target || !version.value ? undefined : { from, target, instance, version, at: Date.now() };
   const carry = pendingCarry;
-  pendingCarry = null;
-  const own = all[key] || '';
-  if (own || !carry || Date.now() - carry.at > CARRY_WINDOW_MS) return own;
-  const from = lastWrittenKey;
-  const carried = from && from !== key ? all[from] || '' : '';
-  if (!carried || typeof window === 'undefined') return own;
-  try {
-    all[key] = carried;
-    delete all[from];
-    writeAll(all);
-    lastWrittenKey = key;
-  } catch {
-    // 存储失败时仍把内容交给输入框，至少当前页面不丢。
-  }
-  return carried;
+  if (carry) window.setTimeout(() => {
+    if (pendingCarry === carry) pendingCarry = undefined;
+  }, CARRY_WINDOW_MS);
 }
 
-export function writeComposerDraft(identity: ComposerDraftIdentity, value: string): void {
-  if (typeof window === 'undefined') return;
+export function readComposerDraft(key: string, instance?: string): DraftVersion {
+  const empty = { value: '', revision: '' };
   try {
-    const key = draftKey(identity);
     const all = readAll();
-    if (value) all[key] = value;
-    else delete all[key];
-    writeAll(all);
-    lastWrittenKey = key;
+    const carry = pendingCarry;
+    if (carry && carry.target === key && carry.instance === instance) {
+      pendingCarry = undefined;
+      if (!all.values[key] && matches(all, carry.from, carry.version) && Date.now() - carry.at <= CARRY_WINDOW_MS) {
+        move(all, carry.from, key);
+      }
+    }
+    return { value: all.values[key] || '', revision: all.revisions[key] || '' };
   } catch {
-    // Storage failures must never interrupt typing.
+    return empty;
   }
 }
 
-export function clearComposerDraft(identity: ComposerDraftIdentity): void {
-  writeComposerDraft(identity, '');
+function move(all: DraftStore, from: string, to: string): void {
+  all.values[to] = all.values[from];
+  all.revisions[to] = all.revisions[from] || '';
+  delete all.values[from];
+  delete all.revisions[from];
+  save(all);
 }
 
-/**
- * 声明「接下来要切到另一个会话，但用户的输入应该跟过去」—— 用于跨 provider 切换账号时
- * 由页面新建草稿会话的那一刻。只影响紧接着的一次读取，且有时间窗兜底。
- */
-export function carryComposerDraftToNextSession(): void {
-  pendingCarry = { at: Date.now() };
+// A draft receiving its first native id stays mounted. Keep both unsaved
+// input and its version when promoting the provisional storage slot.
+export function adoptComposerDraft(from: string, to: string, version: DraftVersion): void {
+  try {
+    const all = readAll();
+    if (!all.values[to] && matches(all, from, version)) move(all, from, to);
+  } catch { /* Preserve the in-memory text if storage is unavailable. */ }
 }
 
-export function composerDraftKey(identity: ComposerDraftIdentity): string {
-  return draftKey(identity);
+export function writeComposerDraft(key: string, version: DraftVersion): void {
+  try {
+    const all = readAll();
+    delete all.values[key];
+    if (version.value) {
+      all.values[key] = version.value;
+      all.revisions[key] = version.revision;
+    }
+    save(all);
+  } catch { /* Storage failures must never interrupt typing. */ }
+}
+
+export function clearSubmittedDraft(key: string, version: DraftVersion): void {
+  try {
+    const all = readAll();
+    if (!matches(all, key, version)) return;
+    delete all.values[key];
+    save(all);
+  } catch { /* A receipt is still valid without local storage. */ }
+}
+
+// Legacy remote keys did not include the endpoint. Never auto-load that text
+// on a potentially reassigned profile. Recovery is local and explicitly opted in.
+export function legacyRemoteDraft(identity: ComposerDraftIdentity, restore = false): string {
+  if (!identity.device?.isRemote || !identity.device.targetOrigin) return '';
+  const target = composerDraftKey(identity);
+  const parts = target.split('|');
+  parts[1] = 'remote';
+  const from = parts.join('|');
+  try {
+    const all = readAll();
+    if (!all.values[from] || all.values[target]) return '';
+    const text = all.values[from];
+    if (restore) move(all, from, target);
+    return text;
+  } catch {
+    return '';
+  }
 }

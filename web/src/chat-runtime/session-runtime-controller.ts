@@ -70,7 +70,9 @@ export class SessionRuntimeController {
   ): Promise<ChatRuntimeCommandResult> {
     // 首屏连接（快照 + 事件流）期间允许用户先发送：等 startTask 完成再下发，
     // 避免把「正在连接」变成输入禁用。重连/重同步仍等回到 connected，避免用旧状态写。
+    if (this.disposed) throw new Error('chat_runtime_controller_disposed');
     await this.waitUntilDispatchReady();
+    if (this.disposed) throw new Error('chat_runtime_controller_disposed');
     const command = { ...input, sessionId: this.sessionId } as ChatRuntimeCommand;
     return this.api.dispatchCommand(this.sessionId, command);
   }
@@ -108,6 +110,7 @@ export class SessionRuntimeController {
   uploadAttachments(
     attachments: readonly ChatRuntimeAttachmentUpload[],
   ): Promise<readonly ChatRuntimeAttachment[]> {
+    if (this.disposed) return Promise.reject(new Error('chat_runtime_controller_disposed'));
     return this.api.uploadAttachments(this.sessionId, attachments);
   }
 

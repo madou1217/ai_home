@@ -186,7 +186,7 @@ func (s *Service) verifyRecovery(ctx context.Context, item Requirement, old Stag
 // independently repeat the same checks and match this tree before freezing it.
 func (s *Service) InspectStageFailure(ctx context.Context, id, runID string, in StageControlInput) (StageRecoveryPreview, error) {
 	var result StageRecoveryPreview
-	if in.Recovery == nil || in.Recovery.EffectsReviewed || in.Recovery.ExpectedTreeSHA != "" || in.Recovery.ExpectedProjectionDigest != "" || in.Instruction != "" || in.Workflow != nil || in.TargetStepIndex != nil || in.ExpectedSnapshotSHA != "" || strings.TrimSpace(in.RequestID) == "" || len(in.RequestID) > 160 {
+	if in.Worktree != nil || in.Recovery == nil || in.Recovery.EffectsReviewed || in.Recovery.ExpectedTreeSHA != "" || in.Recovery.ExpectedProjectionDigest != "" || in.Instruction != "" || in.Workflow != nil || in.TargetStepIndex != nil || in.ExpectedSnapshotSHA != "" || strings.TrimSpace(in.RequestID) == "" || len(in.RequestID) > 160 {
 		return result, ErrInvalid
 	}
 	unlock := s.lockExecution(id)
@@ -259,6 +259,9 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 	}
 	bounded, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
+	if err = s.checkLinkedBoundary(bounded, item, base.gitParent); err != nil {
+		return item, old, recoveryReadError(err)
+	}
 	var boundary ReviewSnapshot
 	if old.Stage == "plan" {
 		tree, changes, e := freezer.InspectRecoveryTree(bounded, item, old.InputBoundarySHA)
@@ -274,6 +277,9 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 	}
 	if boundary.CommitSHA == "" || boundary.TreeSHA != input.ExpectedTreeSHA || boundary.BaseSHA != base.gitParent {
 		return item, old, ErrConflict
+	}
+	if err = s.checkLinkedBoundary(bounded, item, base.gitParent); err != nil {
+		return item, old, recoveryReadError(err)
 	}
 	if err = s.verifyStageBoundary(ctx, item, boundary.CommitSHA, old.InputBoundaryParent); err != nil {
 		return item, old, recoveryReadError(err)

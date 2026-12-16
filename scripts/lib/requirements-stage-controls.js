@@ -159,4 +159,21 @@ function verifyRecoveryBoundary(run, git, item, prior, index, verifySource) {
     && git(['cat-file', '-t', recovery.treeSha]) === 'tree' && git(['cat-file', '-t', parent]) === 'commit';
 }
 
-module.exports = { controlDigest, reconciledFailure, verifyRecoveryBoundary };
+// Recheck the original immutable input, not the now-edited live checkout.
+function verifyWorktreeInput(item, move, runs, sources, git, verifySource) {
+  const { expectedInputSha: sha, expectedBaseSha: parent, baseRequirementId } = move.worktree;
+  const base = sources.published.get(baseRequirementId);
+  if (!base || base.workspacePath !== move.worktree.originalPath || base.commitSha !== parent
+    || !verifySource(base) || !Array.isArray(item.dependsOn) || !item.dependsOn.every((id) =>
+      sources.published.has(id) && verifySource(sources.published.get(id)))) return false;
+  const owners = [item.id, ...runs.filter((r) => r?.revision < move.fromRevision && r.stage === 'do'
+    && r.turnId && r.boundaryTurnId === r.turnId && r.boundarySha === sha && r.boundaryParent === parent)
+    .map((r) => r.sessionId)];
+  if (!directCheckpoint(git, sha, owners)) return false;
+  const header = checkpointHeader(git, sha);
+  return header?.parent === parent && header.tree === base.publication.sourceTree
+    && git(['cat-file', '-t', header.tree]) === 'tree' && git(['cat-file', '-t', parent]) === 'commit'
+    && git(['cat-file', 'commit', parent]).split('\n', 1)[0] === `tree ${header.tree}`;
+}
+
+module.exports = { controlDigest, reconciledFailure, verifyRecoveryBoundary, verifyWorktreeInput };

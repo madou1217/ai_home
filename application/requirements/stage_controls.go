@@ -19,6 +19,7 @@ type StageControlInput struct {
 	ExpectedSnapshotSHA string              `json:"expectedSnapshotSha,omitempty"`
 	Instruction         string              `json:"instruction,omitempty"`
 	RequestID           string              `json:"requestId,omitempty"`
+	Worktree            *StageWorktree      `json:"worktree,omitempty"`
 }
 
 func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in StageControlInput) (Requirement, StageRun, error) {
@@ -47,7 +48,7 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 		requestID = action + "_" + digest
 	}
 	r := item.activeRun()
-	if in.Recovery != nil && action != "replan" {
+	if (in.Recovery != nil || in.Worktree != nil) && action != "replan" {
 		s.submitMu.Unlock()
 		return item, StageRun{}, ErrInvalid
 	}
@@ -102,6 +103,10 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 		}
 		if target < 0 || target >= len(item.Steps) {
 			return fail("纠偏目标步骤不存在")
+		}
+		if in.Worktree != nil {
+			s.submitMu.Unlock()
+			return s.replanInWorktree(ctx, item, *r, in, record)
 		}
 		if in.Recovery != nil {
 			s.submitMu.Unlock()
@@ -343,7 +348,7 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 // Called under submitMu. Preserve the previous revision for audit and handoff.
 func (s *Service) saveReplan(ctx context.Context, item *Requirement, r *StageRun, in StageControlInput, instruction string, target int) error {
 	r.DeferredLoopID = ""
-	item.Interventions = append(item.Interventions, Intervention{ID: s.newID("guidance"), RequestID: in.RequestID, Type: "rework", Message: instruction, TargetStepIndex: target, Status: "pending", PreviousSteps: append([]Step(nil), item.Steps...), CreatedAt: s.Now(), FromRevision: item.ExecutionRevision, ToRevision: item.ExecutionRevision + 1, Author: "user"})
+	item.Interventions = append(item.Interventions, Intervention{Worktree: in.Worktree, ID: s.newID("guidance"), RequestID: in.RequestID, Type: "rework", Message: instruction, TargetStepIndex: target, Status: "pending", PreviousSteps: append([]Step(nil), item.Steps...), CreatedAt: s.Now(), FromRevision: item.ExecutionRevision, ToRevision: item.ExecutionRevision + 1, Author: "user"})
 	if in.Workflow != nil {
 		item.Workflow = in.Workflow
 	}
@@ -370,6 +375,16 @@ func (s *Service) saveReplan(ctx context.Context, item *Requirement, r *StageRun
 		} else if r.Recovery.Projection != nil || r.Recovery.Interactive != nil {
 			note = "已核对原生完成回执和现场，保留管理端写入失败记录；仅重新规划，未验收"
 		}
+	}
+	if move := in.Worktree; move != nil {
+		item.WorkspacePath, item.RequirePublishedDeps = move.TargetPath, true
+		note = fmt.Sprintf("同仓库独立工作树重新规划，基线 %s，原工作区及会话保留", move.ExpectedBaseSHA)
+		event := s.stageEvent(item, r, "replan", note)
+		if err := s.store.SaveRequirementEdit(ctx, *item, move.ExpectedUpdatedAt, event); err != nil {
+			return ErrStageRecoverySave
+		}
+		s.Notify()
+		return nil
 	}
 	return s.saveStage(ctx, item, r, "replan", note)
 }

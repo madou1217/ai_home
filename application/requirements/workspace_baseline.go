@@ -33,6 +33,17 @@ func latestReviewedWorkspaceVersion(all []Requirement, path string) *Requirement
 			latest = other
 		}
 	}
+	if latest == nil {
+		// A linked checkout inherits the pinned delivery, not future changes
+		// to the original workspace. Never manufacture a reviewed version.
+		for i := range all {
+			if all[i].WorkspacePath == path {
+				if move := all[i].StageWorktree(); move != nil {
+					return move.publishedBase(all)
+				}
+			}
+		}
+	}
 	return latest
 }
 

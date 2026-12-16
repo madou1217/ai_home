@@ -204,7 +204,13 @@ function auditStages(item, runs, events, evidence, check) {
     if (run.revision === item.executionRevision) current.set(run.stage, prior);
   }
   check([...entries.keys()].every((id) => windows.has(id)), 'stage_runs_incomplete', 'runs');
-  auditReplans(item, [...windows.values()], entries, evidence.changes, check);
+  auditReplans(item, [...windows.values()], entries, evidence.changes, check, evidence.sources);
+  for (const change of evidence.changes) {
+    if (!change.worktree) continue;
+    const before = runs.filter((run) => run.revision === change.fromRevision);
+    check(before.length && before.every((run) => run.stage === 'plan') && !identityGap(before.at(-1)) && permissionsMatch(before.at(-1)),
+      'stage_worktree_invalid', 'interventions');
+  }
   const { snapshot, approval, loop, steps } = evidence;
   for (const [e, { field, completedAt }] of steps) {
     const w = windows.get(e.stageRunId);

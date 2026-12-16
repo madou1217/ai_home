@@ -9,7 +9,7 @@ const { spawnSync } = require('node:child_process');
 const { parseArgs } = require('node:util');
 const { auditSnapshot } = require('./lib/requirements-evidence');
 const { verifyPublication } = require('./lib/requirements-publication');
-const { verifyRecoveryBoundary } = require('./lib/requirements-stage-controls');
+const { verifyRecoveryBoundary, verifyWorktreeInput } = require('./lib/requirements-stage-controls');
 
 const HELP = [
   '用法: node scripts/requirements-evidence-audit.js --snapshot <JSON> --events <JSON>',
@@ -105,6 +105,14 @@ function main() {
       // A failed handoff uses a Do exit or a read-only Plan input, verifiable
       // before a later revision has a candidate, but can never replace one.
       const runs = pages.get(item.id)?.runs;
+      const move = Array.isArray(item.interventions) && item.interventions.find((c) => c?.worktree);
+      if (move) {
+        let verified = false;
+        try { verified = !!git && verifyWorktreeInput(item, move, runs, sources, git, verifySource); }
+        catch (_error) { /* Missing workspace, linked checkout or attestation. */ }
+        result.worktreeInput = verified ? 'verified' : 'unavailable_or_mismatched';
+        if (!verified) result.issues.push({ code: 'worktree_input_unverified', field: 'interventions' });
+      }
       if (Array.isArray(runs)) runs.forEach((run, i) => {
         if (!run?.recovery) return;
         let verified = false;

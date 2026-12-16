@@ -149,6 +149,9 @@ func (service *Service) CreateRequirement(ctx context.Context, requirement Requi
 	if err != nil {
 		return Requirement{}, err
 	}
+	if err := checkWorktreeReservation(existing, requirement.WorkspacePath); err != nil {
+		return Requirement{}, err
+	}
 	maxPosition := 0
 	for _, item := range existing {
 		if item.Position > maxPosition {
@@ -286,6 +289,9 @@ func (service *Service) UpdateRequirement(ctx context.Context, id string, patch 
 		next.Mode = mode
 	}
 	if patch.Parallel != nil {
+		if current.StageWorktree() != nil && *patch.Parallel {
+			return Requirement{}, fmt.Errorf("%w: 独立工作树不接受共享执行", ErrConflict)
+		}
 		if current.OutcomePending() && *patch.Parallel != current.Parallel {
 			return Requirement{}, fmt.Errorf("%w: 阶段结果待核对，不能变更并行设置", ErrConflict)
 		}
@@ -308,6 +314,9 @@ func (service *Service) UpdateRequirement(ctx context.Context, id string, patch 
 		}
 		if current.IsActive() && workspacePath != current.WorkspacePath {
 			return Requirement{}, fmt.Errorf("%w: 执行中的需求不能切换工作区", ErrConflict)
+		}
+		if err := service.checkWorktreePath(ctx, current.WorkspacePath, workspacePath); err != nil {
+			return Requirement{}, err
 		}
 		next.WorkspacePath = workspacePath
 	}
@@ -532,6 +541,9 @@ func (service *Service) Refine(ctx context.Context, id, workspacePath, workspace
 	}
 	if current.SessionID != "" || (current.Status != StatusIdea && current.Status != StatusReady) || current.ExecutionRevision != requirement.ExecutionRevision {
 		return Requirement{}, fmt.Errorf("%w: 需求已执行或已被修改，请通过纠偏调整", ErrConflict)
+	}
+	if err := service.checkWorktreePath(ctx, current.WorkspacePath, requirement.WorkspacePath); err != nil {
+		return Requirement{}, err
 	}
 	current.WorkspacePath = requirement.WorkspacePath
 	current.WorkspaceLabel = requirement.WorkspaceLabel

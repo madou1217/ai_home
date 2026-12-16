@@ -22,11 +22,32 @@ function spec({ name, description, developerInstructions, provider, accountRef, 
     provider, accountRef, model, reasoningEffort, serviceTier };
 }
 
-function ordinaryReceipt(run, change, receipt, workflow) {
+function ordinaryReceipt(run, change, receipt, workflow, item, sources) {
   const { requestId = '', message, targetStepIndex } = change;
   if (typeof requestId !== 'string' || Buffer.byteLength(requestId) > 160
     || receipt.resultRunId !== run.id || receipt.requestId !== (requestId.trim() || 'replan_' + receipt.digest)
     || run.controlReceipts.some((r) => r !== receipt && r?.requestId === receipt.requestId)) return null;
+  if (change.worktree !== undefined) {
+    const { expectedUpdatedAt, originalPath, targetPath, baseRequirementId, expectedBaseSha, expectedInputSha } = change.worktree || {};
+    const { published, reviewed } = sources;
+    const base = published.get(baseRequirementId);
+    const siblings = reviewed.get(originalPath) || [];
+    const worktree = { expectedUpdatedAt, originalPath, targetPath, baseRequirementId, expectedBaseSha, expectedInputSha };
+    if (run.stage !== 'plan' || run.status !== 'completed' || !present(run.outputSummary) || !present(requestId)
+      || targetStepIndex !== 0 || !positive(expectedUpdatedAt) || expectedUpdatedAt >= run.updatedAt
+      || !present(originalPath) || originalPath === targetPath || targetPath !== item.workspacePath
+      || item.workspaceKind !== 'local' || item.parallel || !item.requirePublishedDependencies
+      || !Array.isArray(item.dependsOn) || !item.dependsOn.length
+      || !item.dependsOn.every((id) => published.get(id)?.publication.publishedAt <= change.createdAt)
+      || base?.workspacePath !== originalPath || base.commitSha !== expectedBaseSha || base.publication.publishedAt > change.createdAt
+      || siblings.some((s) => !positive(s.submittedAt) || (s.submittedAt <= change.createdAt
+        && (s.submittedAt > base.submittedAt || (s.submittedAt === base.submittedAt && s.id > base.id))))
+      || run.inputBoundarySha !== expectedInputSha || run.inputBoundaryParent !== expectedBaseSha
+      || !change.previousSteps.every((step) => step.status === 'pending' && !step.startedAt && !step.completedAt && !step.outputSummary)
+      || !isDeepStrictEqual(worktree, change.worktree)) return null;
+    return receipt.digest === controlDigest({ targetStepIndex, expectedRevision: run.revision, instruction: message, requestId, worktree })
+      ? 'inherit' : null;
+  }
   // A nil target and an explicit zero both reset all steps, but hash differently.
   const matches = (config) => (targetStepIndex === 0 ? [0, undefined] : [targetStepIndex]).some((target) =>
     receipt.digest === controlDigest({ workflow: config, targetStepIndex: target, expectedRevision: run.revision,
@@ -74,7 +95,8 @@ function auditDelivery(windows, changes, check) {
   }
 }
 
-function auditReplans(item, windows, entries, changes, check) {
+function auditReplans(item, windows, entries, changes, check, sources) {
+  check(changes.filter((c) => c.worktree !== undefined).length <= 1, 'stage_worktree_invalid', 'interventions');
   check((!item.workspaceKind || item.workspaceKind === 'local') && ['plan', 'do', 'review'].every((k) => validSpec(item.workflow[k])),
     'stage_request_mismatch', 'workflow');
   check(windows[0].run.revision === 1 && changes.length === item.executionRevision - 1
@@ -99,7 +121,7 @@ function auditReplans(item, windows, entries, changes, check) {
         && validChange(change, run, item.steps);
       // reconciledFailure separately verifies the strict recovery-only digest.
       recovery = !!run.recovery;
-      const mode = linked && (recovery ? 'inherit' : ordinaryReceipt(run, change, receipts[0], expected));
+      const mode = linked && (recovery ? !change.worktree && 'inherit' : ordinaryReceipt(run, change, receipts[0], expected, item, sources));
       check(mode, 'stage_replan_unverified', field + '.controlReceipts');
       if (mode !== 'inherit') expected = {};
       revision = run.revision;

@@ -28,12 +28,18 @@ func (s *Service) freezeStageBoundary(ctx context.Context, item Requirement, par
 	}
 	bounded, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
+	if err := s.checkLinkedBoundary(bounded, item, parent); err != nil {
+		return ReviewSnapshot{}, err
+	}
 	checkpoint, err := freezer.PrepareReviewSnapshot(bounded, item, "阶段工作区交接 "+item.ID, parent)
 	if err != nil {
 		return ReviewSnapshot{}, err
 	}
 	if checkpoint.CommitSHA == "" || checkpoint.TreeSHA == "" {
 		return ReviewSnapshot{}, fmt.Errorf("%w: 缺少持久工作区交接快照", ErrConflict)
+	}
+	if err := s.checkLinkedBoundary(bounded, item, parent); err != nil {
+		return ReviewSnapshot{}, err
 	}
 	return checkpoint, nil
 }
@@ -74,11 +80,15 @@ func (s *Service) planBoundaryAfterSibling(ctx context.Context, item Requirement
 // session and actual disk tree before rebasing the read-only Plan.
 func canRebasePlan(item *Requirement, plan *StageRun, sibling *Requirement) bool {
 	local := func(kind string) bool { return kind == "" || kind == WorkspaceKindLocal }
+	return local(item.WorkspaceKind) && local(sibling.WorkspaceKind) && sibling.WorkspacePath == item.WorkspacePath &&
+		sibling.ID != item.ID && sibling.SubmittedAt > plan.CreatedAt && sibling.Workflow != nil && untouchedPlan(item, plan)
+}
+
+func untouchedPlan(item *Requirement, plan *StageRun) bool {
 	if item.Status != StatusReady || item.ActiveStageRunID != plan.ID || plan.Revision != item.ExecutionRevision ||
 		plan.Stage != "plan" || plan.Status != "completed" || plan.ControlIntent != "" ||
 		plan.CreatedAt <= 0 || plan.SessionID == "" || plan.TurnID == "" || plan.NativeThreadID == "" || plan.OutputSummary == "" ||
-		!local(item.WorkspaceKind) || !local(sibling.WorkspaceKind) || item.WorkspacePath == "" || sibling.WorkspacePath != item.WorkspacePath ||
-		sibling.ID == item.ID || sibling.SubmittedAt <= plan.CreatedAt || sibling.Workflow == nil ||
+		item.WorkspacePath == "" ||
 		item.SessionID != "" || item.TurnID != "" || item.ReviewSnapshot != nil || len(item.Steps) == 0 {
 		return false
 	}

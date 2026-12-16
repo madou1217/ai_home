@@ -17,6 +17,14 @@ func (d *WorkDispatcher) ReadHistoricalTools(ctx context.Context, item requireme
 		return empty, err
 	}
 	store := c.UnderlyingStore()
+	// A linked replan changes future dispatches only. Older commands and
+	// rollout files remain owned by the original workspace and account.
+	for _, change := range item.Interventions {
+		if change.Worktree != nil && r.Revision <= change.FromRevision {
+			item.WorkspacePath = change.Worktree.OriginalPath
+			break
+		}
+	}
 	owner := d.frozenStageOwner(item, r, r.SessionID)
 	mismatch := fmt.Errorf("%w: 缺少与该次执行匹配的完整原生回执", requirements.ErrConflict)
 	sess, err := store.GetSession(ctx, owner.sessionID)

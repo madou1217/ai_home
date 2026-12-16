@@ -28,6 +28,9 @@ func hasSourceReceipt(item Requirement) bool {
 type dependencySources map[string]SourcePublication
 
 func (s *Service) inspectDependencySources(ctx context.Context, item Requirement) (dependencySources, error) {
+	if m := item.StageWorktree(); m != nil && (item.WorkspacePath != m.TargetPath || !item.RequirePublishedDeps || item.Parallel) {
+		return nil, fmt.Errorf("%w: 独立工作树绑定已变化", ErrConflict)
+	}
 	if !item.RequirePublishedDeps {
 		return nil, nil
 	}
@@ -41,8 +44,16 @@ func (s *Service) inspectDependencySources(ctx context.Context, item Requirement
 	}
 	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	sources := make(dependencySources, len(item.DependsOn))
-	for _, id := range item.DependsOn {
+	if move := item.StageWorktree(); move != nil {
+		// Ignore superseded Do attempts; only a post-move Do can own edits.
+		clean := item.needsCleanCheckout()
+		if err := s.verifyLinkedWorktree(bounded, *move, clean); err != nil {
+			return nil, err
+		}
+	}
+	ids := item.sourceIDs()
+	sources := make(dependencySources, len(ids))
+	for _, id := range ids {
 		p, err := s.PlanPublication(bounded, id)
 		if err != nil {
 			return nil, fmt.Errorf("%w（%s）：%w", ErrDependencySource, id, err)
@@ -61,13 +72,17 @@ func (sources dependencySources) verify(ctx context.Context, s *Service, item Re
 	if !item.RequirePublishedDeps && sources == nil {
 		return nil
 	}
-	if !item.RequirePublishedDeps || len(sources) == 0 || len(sources) != len(item.DependsOn) {
+	ids := item.sourceIDs()
+	if !item.RequirePublishedDeps || len(sources) == 0 || len(sources) != len(ids) {
 		return fmt.Errorf("%w: 源码分支依赖已变化，请重试", ErrConflict)
 	}
-	for _, id := range item.DependsOn {
+	for _, id := range ids {
 		d, err := s.store.GetRequirement(ctx, id)
 		if err != nil {
 			return err
+		}
+		if move := item.StageWorktree(); move != nil && id == move.BaseRequirementID && !move.matches(d) {
+			return fmt.Errorf("%w: 独立工作树基线已变化", ErrConflict)
 		}
 		if !hasSourceReceipt(d) || sources[id] != *d.Publication {
 			return fmt.Errorf("%w: 前置需求 %s 源码分支回执已变化，请重试", ErrConflict, id)

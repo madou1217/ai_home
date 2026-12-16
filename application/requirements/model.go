@@ -87,6 +87,8 @@ type Step struct {
 // Intervention 是用户在暂停、等待输入或 Review 阶段补充的指导/纠偏记录。
 // 它是需求上下文的一部分，会随原会话继续或新 revision 执行，并保留审计链。
 type Intervention struct {
+	Worktree *StageWorktree `json:"worktree,omitempty"`
+
 	RequestID       string `json:"requestId,omitempty"`
 	ID              string `json:"id"`
 	Type            string `json:"type"`

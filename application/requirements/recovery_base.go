@@ -38,6 +38,16 @@ type recoveryBase struct {
 
 func (s *Service) recoveryBase(ctx context.Context, item Requirement, r StageRun) (recoveryBase, error) {
 	if r.InputBoundaryParent != "" {
+		if move := item.StageWorktree(); move != nil {
+			sources, err := s.inspectDependencySources(ctx, item)
+			if err != nil {
+				return recoveryBase{}, recoveryReadError(err)
+			}
+			if move.ExpectedBaseSHA != r.InputBoundaryParent || sources[move.BaseRequirementID].SourceCommit != r.InputBoundaryParent {
+				return recoveryBase{}, ErrConflict
+			}
+			return recoveryBase{gitParent: r.InputBoundaryParent, sources: sources}, nil
+		}
 		return recoveryBase{gitParent: r.InputBoundaryParent}, nil
 	}
 	reader, ok := s.submitter.(stageSnapshotReader)

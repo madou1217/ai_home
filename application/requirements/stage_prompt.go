@@ -27,6 +27,9 @@ func (s *Service) stagePrompt(ctx context.Context, item Requirement, run StageRu
 		writeRevisionGuidance(&b, item)
 	}
 	if run.Stage == "plan" || run.Stage == "do" {
+		if m := item.StageWorktree(); m != nil {
+			fmt.Fprintf(&b, "本修订已显式隔离工作树：仅在 %s 规划或实施，取代旧目录指示。原目录和其他会话不是实施现场。固定验收基线来自 %s，不代表其他分支已合入。\n", m.TargetPath, m.BaseRequirementID)
+		}
 		writeStageHandoff(&b, run)
 	}
 	switch run.Stage {

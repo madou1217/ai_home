@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { message } from 'antd';
-import { useSearchParams } from 'react-router-dom';
-import { parseGatewayWindow } from './gateway-request-window';
+import { useUsageFilters } from './use-usage-filters';
 import type { Dayjs } from 'dayjs';
 import { providerNames } from '@/components/chat/provider-registry';
 import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
@@ -42,7 +41,6 @@ function getErrorMessage(error: unknown, fallback: string) {
   return requestError?.response?.data?.message || requestError?.message || fallback;
 }
 
-const sections = ['overview', 'requests', 'runs'] as const;
 const activeScope = () => resolveActiveTransportTarget().scopeKey;
 
 // Remount both the dashboard jobs and the page cursor when the target changes.
@@ -51,26 +49,12 @@ export function useUsageScope() {
 }
 
 export function useModelUsageDashboard() {
-  const [section, selectSection] = useUrlTab(sections, 'overview');
+  const { section, selectSection, rangeMode, range, provider, model, filterError,
+    changeRange, changeProvider, changeModel, openLedger, resetFilters } = useUsageFilters();
   const overview = section === 'overview';
   const [source, selectSource] = useUrlTab(['gateway', 'combined'] as const, 'gateway', 'scope');
   const gatewayOnly = !overview || source === 'gateway';
   const scope = useRef(activeScope()).current;
-  const [params, setParams] = useSearchParams();
-  const token = params.get('gatewayWindow');
-  const pinned = useMemo(() => parseGatewayWindow(token), [token]);
-  const [selectedMode, setRangeMode] = useState<UsageRangeMode>('today');
-  const [selectedRange, setRange] = useState<[Dayjs, Dayjs]>(() => buildUsageRangeByMode('today'));
-  const rangeMode = pinned ? 'custom' : selectedMode;
-  const range = pinned?.range ?? selectedRange;
-  const releaseWindow = () => {
-    if (!params.has('gatewayWindow')) return;
-    const next = new URLSearchParams(params);
-    next.delete('gatewayWindow');
-    setParams(next, { replace: true });
-  };
-  const [provider, setProvider] = useState<UsageProviderFilter>('');
-  const [model, setModel] = useState('');
   const [modelOptions, setModelOptions] = useState<ModelUsageModelRow[]>([]);
   const [stats, setStats] = useState<ModelUsageStats>(EMPTY_USAGE_STATS);
   const [models, setModels] = useState<ModelUsageModelRow[]>([]);
@@ -99,8 +83,8 @@ export function useModelUsageDashboard() {
   const breakdownSequenceRef = useRef(0);
 
   const query = useMemo(() => ({
-    ...buildUsageQuery(range, rangeMode, provider, model, 50), gatewayOnly
-  }), [model, provider, range, rangeMode, gatewayOnly]);
+    ...buildUsageQuery(range, provider, model), gatewayOnly
+  }), [model, provider, range, gatewayOnly]);
 
   const beginUsageTransition = useCallback((quiet = false) => {
     quietNextLoadRef.current = quiet;
@@ -123,7 +107,9 @@ export function useModelUsageDashboard() {
     setDashboardQueryJob(job);
     if (job.dashboard && job.status === 'succeeded') {
       setStats(job.dashboard.stats || EMPTY_USAGE_STATS);
-      setModels(job.dashboard.models || []);
+      // A partial price catalogue must not push the most-used model below
+      // priced single calls. Match the default token chart on both layouts.
+      setModels([...(job.dashboard.models || [])].sort((a, b) => b.totalTokens - a.totalTokens));
       setSessions(job.dashboard.sessions || []);
       setModelOptions(job.dashboard.modelOptions || []);
       setTrend(job.dashboard.trend || EMPTY_USAGE_TREND);
@@ -169,7 +155,7 @@ export function useModelUsageDashboard() {
   }, [applyDashboardQueryJob]);
 
   useEffect(() => {
-    if (!overview) return;
+    if (!overview || filterError) return;
     const watcher = modelUsageAPI.watchDashboardQueries({
       onJob: handleDashboardQueryJob,
       onSnapshot: (jobs) => {
@@ -185,7 +171,7 @@ export function useModelUsageDashboard() {
       activeDashboardQueryIdRef.current = '';
       cancelDashboardQuery(activeJobId);
     };
-  }, [applyDashboardQueryJob, cancelDashboardQuery, handleDashboardQueryJob, overview]);
+  }, [applyDashboardQueryJob, cancelDashboardQuery, handleDashboardQueryJob, overview, filterError]);
 
   const loadUsage = useCallback(async (
     nextQuery: ModelUsageQuery,
@@ -244,10 +230,15 @@ export function useModelUsageDashboard() {
     setModels([]);
     setSessions([]);
     setTrend(EMPTY_USAGE_TREND);
+    if (filterError) {
+      setLoading(false);
+      setDashboardLoadError(filterError);
+      return;
+    }
     const quiet = quietNextLoadRef.current;
     quietNextLoadRef.current = true;
     loadUsage(query, { quiet });
-  }, [loadUsage, query, refreshRevision, overview]);
+  }, [loadUsage, query, refreshRevision, overview, filterError]);
 
   // The stream may disconnect between the accepted response and the terminal
   // event. Read the same job, never start a duplicate aggregation on reconnect.
@@ -280,43 +271,38 @@ export function useModelUsageDashboard() {
 
   const handleRangeChange = (value: null | [Dayjs | null, Dayjs | null]) => {
     if (!value || !value[0] || !value[1]) return;
+    if (!filterError && !model && value[0].isSame(range[0]) && value[1].isSame(range[1])) return;
     beginUsageTransition();
-    releaseWindow();
-    setRangeMode('custom');
-    setRange([value[0], value[1]]);
-    setModel('');
+    changeRange('custom', [value[0], value[1]]);
   };
 
   const handleRangeModeChange = (value: UsageRangeMode) => {
-    beginUsageTransition();
-    releaseWindow();
-    setRangeMode(value);
-    setModel('');
-    setRange(value === 'custom' ? range : buildUsageRangeByMode(value));
+    if (value !== 'custom' || model) beginUsageTransition();
+    changeRange(value, value === 'custom' ? range : buildUsageRangeByMode(value));
   };
 
   const handleProviderChange = (value: UsageProviderFilter) => {
-    if (value === provider && !model) return;
+    if (value === provider && !model && !filterError) return;
     beginUsageTransition();
-    setProvider(value);
     setModelOptions([]);
-    setModel('');
+    changeProvider(value);
   };
 
   const handleModelChange = (value: string | undefined) => {
     const next = String(value || '').trim();
     if (next === model) return;
     beginUsageTransition();
-    setModel(next);
+    changeModel(next);
   };
 
-  const requestUsageRefresh = useCallback((quiet: boolean) => {
+  const requestUsageRefresh = (quiet: boolean) => {
+    if (filterError) return;
     beginUsageTransition(quiet);
-    if (rangeMode !== 'custom') setRange(buildUsageRangeByMode(rangeMode));
-    setRefreshRevision((current) => current + 1);
-  }, [beginUsageTransition, rangeMode]);
+    if (rangeMode !== 'custom') changeRange(rangeMode, buildUsageRangeByMode(rangeMode), false);
+    else setRefreshRevision((current) => current + 1);
+  };
 
-  const handleRefreshUsage = () => requestUsageRefresh(false);
+  const handleRefreshUsage = () => filterError ? resetFilters() : requestUsageRefresh(false);
 
   refreshAfterScanRef.current = () => requestUsageRefresh(true);
 
@@ -445,6 +431,8 @@ export function useModelUsageDashboard() {
     source,
     selectSource,
     refreshRevision,
+    filterError,
+    openLedger,
     rangeMode,
     range,
     provider,

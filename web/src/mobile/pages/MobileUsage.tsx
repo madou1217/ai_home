@@ -75,6 +75,7 @@ function UsageWorkspace() {
   const rankListRef = useRef<HTMLDivElement | null>(null);
   useSwitchFade(rankListRef, view, { scope: 'mobile-usage-rank' });
   const {
+    breakdownTarget,
     rangeMode,
     range,
     provider,
@@ -216,7 +217,7 @@ function UsageWorkspace() {
       </div>
 
       {usage.section === 'requests' ? (
-        <UsageRequestDetails key={provider} query={usage.query} accounts={usage.accountsByRef} revision={usage.refreshRevision} />
+        <UsageRequestDetails key={provider} filterError={usage.filterError} query={usage.query} accounts={usage.accountsByRef} revision={usage.refreshRevision} />
       ) : <div className={`${styles.body}${loading && hasDashboardSnapshot ? ` ${styles.bodyRefreshing}` : ''}`} aria-busy={loading}>
         {dashboardLoadError && !loading && !hasDashboardSnapshot ? (
           <EmptySignal
@@ -252,7 +253,7 @@ function UsageWorkspace() {
           />
           <TelemetryTile wide label="估算成本" tone="ok" value={stats.totalCostUsd > 0 ? formatCost(stats.totalCostUsd) : '—'} sub={usageCostLabel(stats)} />
         </TelemetryGrid>}
-        {hasDashboardSnapshot && usage.source === 'gateway' && <GatewayCoverage stats={stats} />}
+        {hasDashboardSnapshot && usage.source === 'gateway' && <GatewayCoverage stats={stats} open={usage.openLedger} />}
 
         {hasDashboardSnapshot && <>
         <HudSection title="时间趋势" code="TREND">
@@ -341,7 +342,9 @@ function UsageWorkspace() {
       </>}
 
       <UsageBreakdownSheet
-        target={usage.breakdownTarget}
+        target={breakdownTarget}
+        onLedger={usage.source === 'gateway' && breakdownTarget
+          ? ref => usage.openLedger('usage', breakdownTarget, ref) : undefined}
         data={usage.breakdown}
         loading={usage.breakdownLoading}
         error={usage.breakdownError}

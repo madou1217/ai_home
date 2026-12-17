@@ -65,15 +65,13 @@ export function buildUsageRangeByMode(mode: UsageRangeMode): [Dayjs, Dayjs] {
 // 两端都传浏览器的实际偏移量，不能让远程 Server 用自己的时区解释自然日。
 export function buildUsageQuery(
   range: [Dayjs, Dayjs],
-  rangeMode: UsageRangeMode,
   provider: UsageProviderFilter,
   model: string,
   limit = 50,
   scan = false
 ): ModelUsageQuery {
-  const start = rangeMode === 'hour' || rangeMode === 'custom' ? range[0] : range[0].startOf('day');
   return {
-    from: formatUsageDateTime(start),
+    from: formatUsageDateTime(range[0]),
     to: formatUsageDateTime(range[1]),
     provider,
     model: model.trim(),

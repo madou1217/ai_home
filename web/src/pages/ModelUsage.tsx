@@ -104,7 +104,7 @@ export default function ModelUsage() {
 function UsageWorkspace() {
   const [usageTab, setUsageTab] = useState<'model' | 'session'>('model');
   const {
-    section, selectSection, source, selectSource, refreshRevision, rangeMode, range, provider, model, query,
+    section, selectSection, source, selectSource, refreshRevision, filterError, openLedger, rangeMode, range, provider, model, query,
     stats, models, sessions, trend, accountsByRef, loading, hasDashboardSnapshot,
     dashboardLoadError, dashboardStatusText, modelSelectOptions, totalCacheTokens,
     overallCacheHitRate, canScan, scanActive, breakdownTarget, breakdown, breakdownLoading, breakdownError,
@@ -153,10 +153,11 @@ function UsageWorkspace() {
       render: (_, row) => renderAccountScope(row.accountCount, row.unattributedCalls)
     },
     {
-      title: '调用',
-      dataIndex: 'calls',
-      width: 78,
-      align: 'right'
+      title: '调用', dataIndex: 'calls', width: 86, align: 'right',
+      render: (_, row) => source === 'gateway' ? (
+        <Button type="link" size="small" aria-label={`核对该模型 ${row.calls} 条入账`}
+          onClick={() => openLedger('usage', { kind: 'model', row })}>{row.calls}</Button>
+      ) : row.calls
     },
     {
       title: '普通输入',
@@ -261,10 +262,11 @@ function UsageWorkspace() {
       render: (_, row) => renderAccountScope(row.accountCount, row.unattributedCalls)
     },
     {
-      title: '调用',
-      dataIndex: 'calls',
-      width: 78,
-      align: 'right'
+      title: '调用', dataIndex: 'calls', width: 86, align: 'right',
+      render: (_, row) => source === 'gateway' ? (
+        <Button type="link" size="small" aria-label={`核对该会话 ${row.calls} 条入账`}
+          onClick={() => openLedger('usage', { kind: 'session', row })}>{row.calls}</Button>
+      ) : row.calls
     },
     {
       title: '普通输入',
@@ -425,10 +427,10 @@ function UsageWorkspace() {
       </SectionCard>
 
       {section === 'requests' ? (
-        <RequestDetailsSection key={provider} query={query} accounts={accountsByRef} revision={refreshRevision} />
+        <RequestDetailsSection key={provider} filterError={filterError} query={query} accounts={accountsByRef} revision={refreshRevision} />
       ) : <>
       {hasDashboardSnapshot && <UsageKpiRow stats={stats} totalCacheTokens={totalCacheTokens} overallCacheHitRate={overallCacheHitRate} />}
-      {hasDashboardSnapshot && source === 'gateway' && <GatewayCoverage stats={stats} />}
+      {hasDashboardSnapshot && source === 'gateway' && <GatewayCoverage stats={stats} open={openLedger} />}
       <div>
         {!hasUsageData ? (
           <SectionCard className="usage-insights-card usage-insights-card--empty">
@@ -500,6 +502,7 @@ function UsageWorkspace() {
 
       <UsageBreakdownDrawer
         target={breakdownTarget}
+        onLedger={source === 'gateway' && breakdownTarget ? ref => openLedger('usage', breakdownTarget, ref) : undefined}
         data={breakdown}
         loading={breakdownLoading}
         error={breakdownError}

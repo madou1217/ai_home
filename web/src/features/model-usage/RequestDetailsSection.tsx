@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Drawer, Input, Select, Typography } from 'antd';
+import { Drawer, Input, Select, Typography, message } from 'antd';
 import { LeftOutlined, RightOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import Button from '@/components/ui/AppButton';
-import { useUrlTab } from '@/hooks/use-url-tab';
 import type { Account, ModelUsageQuery } from '@/types';
 import { parseGatewayWindow } from './gateway-request-window';
 import { accountName, outcomeLabel, sourceLabel, timingLabel, viewCaptions, viewLabels } from './request-details-presentation';
@@ -16,6 +15,7 @@ export interface RequestDetailsProps {
   accounts: Map<string, Account>;
   revision: number;
   compact?: boolean;
+  filterError: string;
 }
 
 const date = (ms: number) => dayjs(ms).format('MM-DD HH:mm:ss');
@@ -48,38 +48,45 @@ function Detail({ row, accounts, close }: { row: RequestRow; accounts: Map<strin
 
 export default function RequestDetailsSection(props: RequestDetailsProps) {
   const { query, accounts, revision, compact } = props;
-  const [view, setView] = useUrlTab(requestViews, 'all', 'view');
   const [params, setParams] = useSearchParams();
+  const view = requestViews.find(key => key === params.get('view')) ?? 'all';
   const token = params.get('gatewayWindow');
   const delivery = deliveryViews.some(item => item === view);
   const endpoint = delivery ? params.get('endpoint') || undefined : undefined;
-  const removeEndpoint = (nextView?: RequestPage['view']) => {
+  const accountRef = params.get('accountRef') || undefined;
+  const sessionId = view === 'without-session' ? undefined : params.get('sessionId') || undefined;
+  const requestId = sessionId ? undefined : params.get('requestId') || undefined;
+  const searchSession = view !== 'without-session' && (sessionId || params.get('searchBy') === 'sessionId');
+  const kind = searchSession ? 'sessionId' : 'requestId';
+  const update = (patch: DetailFilter & { view?: RequestPage['view']; endpoint?: string; searchBy?: string }) => {
+    if ([patch.sessionId, patch.requestId].some(id => id && /^(?:sk-|bearer\s)|[\r\n\0]/i.test(id))) {
+      message.error('请输入有效的请求或会话 ID');
+      return;
+    }
     const next = new URLSearchParams(params);
-    next.delete('endpoint');
-    if (nextView) next.set('view', nextView);
+    for (const [name, value] of Object.entries(patch)) {
+      if (value) next.set(name, value);
+      else next.delete(name);
+    }
+    if (token === null && !params.has('usageWindow') && query.from && query.to) {
+      next.set('usageWindow', `${dayjs(query.from).valueOf()}.${dayjs(query.to).valueOf()}`);
+      next.set('range', 'today');
+    }
     setParams(next, { replace: true });
   };
-  const [kind, setKind] = useState<keyof DetailFilter>('requestId');
-  const [draft, setDraft] = useState('');
-  const [filters, setFilters] = useState<DetailFilter>({});
   const chooseView = (next: RequestPage['view']) => {
-    if (next === 'without-session' && kind === 'sessionId') {
-      setKind('requestId');
-      setDraft('');
-      setFilters({ accountRef: filters.accountRef });
-    }
-    // Ledger-only facts may have no delivery or recorded endpoint at all.
-    if (endpoint && ledgerViews.some(item => item === next)) removeEndpoint(next);
-    else setView(next);
+    update({ view: next, endpoint: ledgerViews.some(item => item === next) ? undefined : endpoint,
+      sessionId: next === 'without-session' ? undefined : sessionId,
+      searchBy: next !== 'without-session' && searchSession ? 'sessionId' : undefined });
   };
   const options = [...accounts.values()].filter(account => !query.provider || account.provider === query.provider)
     .map(account => ({ value: account.accountRef, label: `${account.provider} · ${accountName(accounts, account.accountRef)}` }));
   const pinned = useMemo(() => parseGatewayWindow(token), [token]);
   const applied = useMemo(() => ({
-    ...filters, endpoint,
+    accountRef, sessionId, requestId, endpoint,
     firstId: delivery ? pinned?.firstId : undefined,
     lastId: delivery ? pinned?.lastId : undefined
-  }), [filters, endpoint, delivery, pinned]);
+  }), [accountRef, sessionId, requestId, endpoint, delivery, pinned]);
   const key = JSON.stringify([query, revision, applied, view]);
   return (
     <section className={`request-journal${compact ? ' request-journal--compact' : ''}`} aria-label="网关请求明细">
@@ -93,28 +100,30 @@ export default function RequestDetailsSection(props: RequestDetailsProps) {
           ))}
         </div>
         <Select aria-label="筛选账号" allowClear showSearch optionFilterProp="label" placeholder="全部账号"
-          value={filters.accountRef} options={options} className="request-account"
-          onChange={accountRef => setFilters(prev => ({ ...prev, accountRef }))} />
+          value={accountRef} options={options} className="request-account"
+          onChange={value => update({ accountRef: value })} />
         <div className="request-search">
           <Select aria-label="精确查询字段" value={kind} options={[
             { value: 'requestId', label: '请求 ID' }, { value: 'sessionId', label: '会话 ID', disabled: view === 'without-session' }
-          ]} onChange={value => { setKind(value); setDraft(''); setFilters({ accountRef: filters.accountRef }); }} />
-          <Input.Search aria-label="精确查询" placeholder="输入完整 ID" allowClear maxLength={kind === 'requestId' ? 128 : 256}
-            value={draft} onChange={e => setDraft(e.target.value)}
-            onSearch={text => setFilters({ accountRef: filters.accountRef, [kind]: text.trim() || undefined })} />
+          ]} onChange={value => update({ requestId: undefined, sessionId: undefined, searchBy: value })} />
+          <Input.Search key={JSON.stringify([kind, sessionId, requestId])} aria-label="精确查询" placeholder="输入完整 ID"
+            allowClear maxLength={kind === 'requestId' ? 128 : 256} defaultValue={sessionId || requestId || ''}
+            onSearch={text => update({ requestId: undefined, sessionId: undefined, [kind]: text.trim() })} />
         </div>
-        {Object.values(filters).some(Boolean) && <Button type="link" onClick={() => { setFilters({}); setDraft(''); if (endpoint) removeEndpoint(); }}>清除筛选</Button>}
+        {(accountRef || sessionId || requestId) && <Button type="link" onClick={() => update({
+          accountRef: undefined, sessionId: undefined, requestId: undefined, endpoint: undefined
+        })}>清除筛选</Button>}
       </div>
       {delivery && (endpoint || pinned) && <div className="request-scope">
         {pinned && <span>首页快照 · 筛选前共 {pinned.lastId - pinned.firstId + 1} 条请求</span>}
-        {endpoint && <Button size="small" onClick={() => removeEndpoint()} aria-label="清除接口筛选">{endpoint} ×</Button>}
+        {endpoint && <Button size="small" onClick={() => update({ endpoint: undefined })} aria-label="清除接口筛选">{endpoint} ×</Button>}
       </div>}
       <div className="request-caption">
         <span>{viewCaptions[view]}</span>
         <span>{dayjs(query.from).format('MM-DD HH:mm:ss')} 至 {dayjs(query.to).format('MM-DD HH:mm:ss Z')}</span>
       </div>
-      {token !== null && !pinned
-        ? <div role="status">首页快照范围无效，请重新选择时间范围。</div>
+      {props.filterError
+        ? <div role="status">{props.filterError}</div>
         : <Results key={key} {...props} view={view} filters={applied} />}
     </section>
   );

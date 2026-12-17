@@ -22,6 +22,7 @@ interface Props {
   loading: boolean;
   error: string;
   onRetry: () => void;
+  onLedger?: (accountRef?: string) => void;
   accountsByRef: Map<string, Account>;
   onClose: () => void;
   onCopySessionId: (sessionId: string) => void;
@@ -37,7 +38,7 @@ const providerLabel = (provider: string) => providerNames[provider as keyof type
  * 用量分量抽屉（点按模型 / 会话行展开）：modelUsageAPI.breakdown 的账号分量与模型分量，
  * 字段与桌面 UsageBreakdownDrawer 一致（账号范围、总 Tokens、Input、Output、Cache、缓存率、成本）。
  */
-export default function UsageBreakdownSheet({ target, data, loading, error, onRetry, accountsByRef, onClose, onCopySessionId }: Props) {
+export default function UsageBreakdownSheet({ target, data, loading, error, onRetry, onLedger, accountsByRef, onClose, onCopySessionId }: Props) {
   const [tab, setTab] = useState<'accounts' | 'models'>('accounts');
   // 关闭动画期间保留最后一次内容，避免抽屉收起时闪空
   const lastRef = useRef<{ target: UsageBreakdownTarget; data: ModelUsageBreakdownResponse | null } | null>(null);
@@ -71,6 +72,7 @@ export default function UsageBreakdownSheet({ target, data, loading, error, onRe
         <Button icon={<CopyOutlined />} onClick={() => onCopySessionId(shown.row.sessionId)}>复制会话 ID</Button>
       ) : undefined}
     >
+      {onLedger && <Button block onClick={() => onLedger()}>核对 {shown.row.calls.toLocaleString()} 条入账</Button>}
       {shown.kind === 'session' ? (
         <div className={styles.sessionContext}>
           <span className={styles.sessionId}>{shown.row.sessionId}</span>
@@ -118,7 +120,9 @@ export default function UsageBreakdownSheet({ target, data, loading, error, onRe
                   const fullModelNames = row.models.map((item) => item.model).filter(Boolean);
                   const modelsText = fullModelNames.map(formatModelShortName).join(' · ') || '-';
                   return (
-                    <SwipeRow key={row.accountRef || '__unattributed__'}>
+                    <SwipeRow key={row.accountRef || '__unattributed__'}
+                      ariaLabel={onLedger && row.accountRef ? `核对${label} ${row.calls} 条入账` : undefined}
+                      onTap={onLedger && row.accountRef ? () => onLedger(row.accountRef) : undefined}>
                       <span className="mhud-row__icon">
                         {provider ? <ProviderIcon provider={provider} size={18} /> : <QuestionCircleOutlined />}
                       </span>

@@ -36,6 +36,7 @@ interface UsageBreakdownDrawerProps {
   loading: boolean;
   error: string;
   onRetry: () => void;
+  onLedger?: (accountRef?: string) => void;
   accountsByRef: Map<string, Account>;
   onClose: () => void;
 }
@@ -71,6 +72,7 @@ export default function UsageBreakdownDrawer({
   loading,
   error,
   onRetry,
+  onLedger,
   accountsByRef,
   onClose
 }: UsageBreakdownDrawerProps) {
@@ -134,7 +136,14 @@ export default function UsageBreakdownDrawer({
       ellipsis: true,
       render: (_, row) => renderModelNames(row.models.map((model) => model.model))
     },
-    { title: '调用', dataIndex: 'calls', width: 78, align: 'right' },
+    {
+      title: '调用', dataIndex: 'calls', width: 86, align: 'right',
+      render: (_, row) => onLedger && row.accountRef ? (
+        <Button type="link" size="small" aria-label={`核对该账号 ${row.calls} 条入账`} onClick={() => onLedger(row.accountRef)}>
+          {row.calls}
+        </Button>
+      ) : row.calls
+    },
     {
       title: '普通输入',
       dataIndex: 'inputTokens',
@@ -263,6 +272,7 @@ export default function UsageBreakdownDrawer({
   return (
     <Drawer
       title={title}
+      extra={onLedger && target && <Button onClick={() => onLedger()}>核对 {target.row.calls.toLocaleString()} 条入账</Button>}
       open={Boolean(target)}
       onClose={onClose}
       width={1040}

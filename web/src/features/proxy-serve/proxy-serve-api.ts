@@ -1,8 +1,7 @@
 import { appDeskAPI } from '@/features/app-desk/app-desk-api';
-import api from '@/services/api';
 import { requestPluginControlJson } from '@/services/plugin-control-client';
 import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
-import { fetchAuthorizedWebUiResource, resolveActiveTransportTarget } from '@/services/webui-auth-transport';
+import { fetchAuthorizedWebUiResource } from '@/services/webui-auth-transport';
 
 /** 本机代理入口会话状态；URL 含租约凭据，只在管理面展示。 */
 export interface ProxyServeSession {
@@ -46,7 +45,7 @@ export interface ProxyServeStartInput {
   selector: string;
   transport?: 'server' | 'ssh-peer' | 'fabric';
   noSocks?: boolean;
-  /** 入口端口；0 表示随机。默认 6152/6153。 */
+  /** 入口端口；0 使用默认值 6152/6153。 */
   httpPort?: number;
   socksPort?: number;
   /** 匿名 loopback 入口（默认 true）；false 时恢复 Basic 认证。 */
@@ -104,61 +103,49 @@ export interface ProxyServeService {
   error?: string;
 }
 
-const BASE = '/webui/proxy-serve';
+const BASE = '/v1/management/webui/proxy-serve';
+
+function post<T>(suffix: string, body: object, target?: WebUiTransportTarget) {
+  return requestPluginControlJson<T>(BASE + suffix, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  }, target);
+}
+
+type SessionResponse = Pick<ProxyServeView, 'ok' | 'session'>;
+type ServiceResponse = { service: ProxyServeService };
 
 export const proxyServeAPI = {
   async view(target?: WebUiTransportTarget): Promise<ProxyServeView> {
-    return requestPluginControlJson('/v1/management' + BASE, {}, target);
+    return requestPluginControlJson(BASE, {}, target);
   },
   async start(input: ProxyServeStartInput, target?: WebUiTransportTarget): Promise<ProxyServeView> {
-    const response = await requestPluginControlJson<{ ok: boolean; session: ProxyServeSession }>(
-      '/v1/management' + BASE + '/start', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input)
-      }, target
-    );
+    const response = await post<SessionResponse>('/start', input, target);
     return { ...response, cliAvailable: true };
   },
-  async stop(): Promise<ProxyServeView> {
-    const response = await api.post<{
-      ok: boolean;
-      session: ProxyServeSession;
-    }>(`${BASE}/stop`, {});
-    return {
-      ok: response.data.ok,
-      session: response.data.session,
-      cliAvailable: true
-    };
+  async stop(target: WebUiTransportTarget): Promise<ProxyServeView> {
+    const response = await post<SessionResponse>('/stop', {}, target);
+    return { ...response, cliAvailable: true };
   },
-  async serviceStatus(): Promise<ProxyServeService> {
-    const response = await api.get<{ ok: boolean; service: ProxyServeService }>(`${BASE}/service`);
-    return response.data.service;
+  async serviceStatus(target: WebUiTransportTarget): Promise<ProxyServeService> {
+    return (await requestPluginControlJson<ServiceResponse>(`${BASE}/service`, {}, target)).service;
   },
-  async installService(input: ProxyServeStartInput): Promise<ProxyServeService> {
-    const response = await api.post<{
-      ok: boolean;
-      service: ProxyServeService;
-    }>(`${BASE}/service/install`, input);
-    return response.data.service;
+  async installService(input: ProxyServeStartInput, target: WebUiTransportTarget): Promise<ProxyServeService> {
+    return (await post<ServiceResponse>('/service/install', input, target)).service;
   },
-  async uninstallService(): Promise<ProxyServeService> {
-    const response = await api.post<{
-      ok: boolean;
-      service: ProxyServeService;
-    }>(`${BASE}/service/uninstall`, {});
-    return response.data.service;
+  async uninstallService(target: WebUiTransportTarget): Promise<ProxyServeService> {
+    return (await post<ServiceResponse>('/service/uninstall', {}, target)).service;
   },
-  async listSSHConnections(): Promise<ProxyServeSSHConnection[]> {
-    const response = await api.get<{
-      ok: boolean;
-      connections?: ProxyServeSSHConnection[];
-    }>('/webui/ssh-connections');
-    return Array.isArray(response.data.connections) ? response.data.connections : [];
+  async listSSHConnections(target: WebUiTransportTarget): Promise<ProxyServeSSHConnection[]> {
+    const response = await requestPluginControlJson<{ connections?: ProxyServeSSHConnection[] }>(
+      '/v1/management/webui/ssh-connections', {}, target
+    );
+    return Array.isArray(response.connections) ? response.connections : [];
   },
-  async listFabricSnapshot(): Promise<ProxyServeFabricSnapshot> {
+  async listFabricSnapshot(target: WebUiTransportTarget): Promise<ProxyServeFabricSnapshot> {
     const response = await fetchAuthorizedWebUiResource(
       '/v1/management/network-fabric/snapshot',
       { method: 'GET', cache: 'no-store', credentials: 'omit', redirect: 'error' },
-      resolveActiveTransportTarget()
+      target
     );
     if (!response.ok) {
       throw new Error(`Fabric 拓扑不可用（HTTP ${response.status}）`);

@@ -21,7 +21,7 @@ function incompatible(profile: AppDeskLaunchProfile | null, system: boolean) {
   if (!profile) return '';
   const mode = profile.policy?.mode;
   const spec = profile.policy?.proxy;
-  if (system && (mode !== 'direct' || spec?.kind !== 'direct')) return '商店无法使用原代理设置，请先重置。';
+  if (system && (mode !== 'direct' || spec?.kind !== 'direct')) return '此 Windows 应用无法使用原代理设置，请先重置。';
   if (!spec || !['direct', 'cooperative', 'strict_proxy'].includes(mode)
       || !['direct', 'local', 'selector', 'url'].includes(spec.kind)
       || (mode === 'direct') !== (spec.kind === 'direct')

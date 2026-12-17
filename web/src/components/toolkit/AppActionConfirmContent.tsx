@@ -1,25 +1,17 @@
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { Input, Select } from 'antd';
 import { CodeOutlined, EyeInvisibleOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import Reveal from '@/components/ui/Reveal';
+import { useProxyCandidates } from '@/features/proxy-serve/use-proxy-candidates';
 import {
   formatAppActionPlan,
   type AppActionPlanPresentation
 } from '@/features/app-install/app-install-presentation';
 import './AppActionConfirmContent.css';
 
-export interface AppActionProxyOption {
-  value: string;
-  label: string;
-  disabled?: boolean;
-}
-
-export interface AppActionProxySelection {
-  options: AppActionProxyOption[];
-  value: string;
-  onChange: (value: string) => void;
-}
+// Undefined is an incomplete explicit choice, not permission to inherit.
+export type AppActionProxySelection = (value: string | undefined) => void;
 
 interface AppActionConfirmContentProps {
   summary: string;
@@ -30,6 +22,59 @@ interface AppActionConfirmContentProps {
 
 const CUSTOM_PROXY_VALUE = '__custom_proxy__';
 
+function validInstallProxy(value: string) {
+  if (!/^https?:\/\//i.test(value) || /[\s?#\\]/.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return Boolean(url.hostname) && url.port !== '0' && url.pathname === '/' && !value.replace(/\/$/, '').endsWith(':');
+  } catch {
+    return false;
+  }
+}
+
+// Only a mounted install/update confirmation watches the live catalog. The
+// in-process installation resolver takes raw IDs, not the CLI selector syntax.
+function InstallProxyPicker({ onChange }: { onChange: AppActionProxySelection }) {
+  const [choice, setChoice] = useState('');
+  const [custom, setCustom] = useState('');
+  const candidates = useProxyCandidates();
+  const isCustom = choice === CUSTOM_PROXY_VALUE;
+  const value = isCustom ? custom.trim() : candidates.bySelector.get(choice)?.id ?? choice;
+  const issue = isCustom ? (validInstallProxy(value) ? '' : '请填写有效的 HTTP(S) 代理地址')
+    : value.includes('://') ? '该节点 ID 不能作为安装代理，请重新选择' : candidates.issue(choice);
+  useLayoutEffect(() => {
+    onChange(issue ? undefined : value);
+  }, [onChange, issue, value]);
+
+  return (
+    <div className="app-action-confirm-content__proxy">
+      <span className="app-action-confirm-content__proxy-label">安装 / 更新代理</span>
+      <Select
+        showSearch optionFilterProp="label" aria-label="安装 / 更新代理"
+        value={choice} onChange={setChoice}
+        options={[
+          { value: '', label: '继承当前环境（不指定）' },
+          ...candidates.options,
+          { value: CUSTOM_PROXY_VALUE, label: '自定义 HTTP(S) 代理…' }
+        ]}
+      />
+      {isCustom ? (
+        <Input.Password
+          aria-label="自定义安装代理" autoComplete="off" value={custom}
+          placeholder="http://127.0.0.1:8080" status={issue ? 'error' : undefined}
+          onChange={(event) => setCustom(event.target.value)}
+        />
+      ) : null}
+      <span className="app-action-confirm-content__proxy-hint" role="status">
+        {issue || '仅本次任务使用；不会修改服务端全局代理池或系统代理。'}
+        {candidates.problem && !isCustom ? (
+          <Button size="small" type="link" onClick={() => void candidates.refresh()}>刷新出口</Button>
+        ) : null}
+      </span>
+    </div>
+  );
+}
+
 /** 安装确认默认只展示意图，命令详情按需展开，避免长脚本淹没关键操作。 */
 export default function AppActionConfirmContent({
   summary,
@@ -38,29 +83,6 @@ export default function AppActionConfirmContent({
   proxy
 }: AppActionConfirmContentProps) {
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [proxyChoice, setProxyChoice] = useState(() => {
-    const initial = proxy?.value || '';
-    return initial.includes('://') ? CUSTOM_PROXY_VALUE : initial;
-  });
-  const [customProxy, setCustomProxy] = useState(() => {
-    const initial = proxy?.value || '';
-    return initial.includes('://') ? initial : '';
-  });
-
-  const selectProxy = (value: string) => {
-    setProxyChoice(value);
-    proxy?.onChange(value);
-  };
-  const changeCustomProxy = (value: string) => {
-    setCustomProxy(value);
-    if (proxyChoice === CUSTOM_PROXY_VALUE) proxy?.onChange(value);
-  };
-  const proxyOptions = [
-    { value: '', label: '继承当前环境（不指定）' },
-    { value: 'auto', label: '自动选择可用代理（auto）' },
-    ...(proxy?.options || []),
-    { value: CUSTOM_PROXY_VALUE, label: '自定义 HTTP(S) 代理…' }
-  ];
 
   return (
     <div className="app-action-confirm-content">
@@ -75,32 +97,7 @@ export default function AppActionConfirmContent({
           ))}
         </dl>
       ) : null}
-      {proxy ? (
-        <div className="app-action-confirm-content__proxy">
-          <span className="app-action-confirm-content__proxy-label">安装 / 更新代理</span>
-          <Select
-            value={proxyChoice}
-            options={proxyOptions}
-            onChange={(value) => {
-              if (value === CUSTOM_PROXY_VALUE) {
-                selectProxy(customProxy);
-              } else {
-                selectProxy(value);
-              }
-            }}
-          />
-          {proxyChoice === CUSTOM_PROXY_VALUE ? (
-            <Input
-              value={customProxy}
-              placeholder="http://user:pass@127.0.0.1:8080"
-              onChange={(event) => changeCustomProxy(event.target.value)}
-            />
-          ) : null}
-          <span className="app-action-confirm-content__proxy-hint">
-            仅本次任务使用；不会修改服务端全局代理池或系统代理。
-          </span>
-        </div>
-      ) : null}
+      {proxy ? <InstallProxyPicker onChange={proxy} /> : null}
       <Button
         type="text"
         size="small"

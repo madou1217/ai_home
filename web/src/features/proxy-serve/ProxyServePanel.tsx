@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Card, Input, InputNumber, Segmented, Select, Space, Switch, Tag, Typography, message } from 'antd';
 import {
   CheckCircleOutlined,
@@ -11,7 +11,8 @@ import {
 } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
-import { toolkitAPI, type ToolkitProxyCandidate } from '@/services/api';
+import { useActiveDeviceScope, useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
+import { useProxyCandidates } from './use-proxy-candidates';
 import {
   appsAPI,
   describeProxyServeError,
@@ -27,17 +28,14 @@ import './ProxyServePanel.css';
 
 const POLL_INTERVAL_MS = 5000;
 
-const SOURCE_LABELS: Record<string, string> = {
-  ssh: 'SSH 主机',
-  pool: '出口池'
-};
-
 type ProxyTransport = 'server' | 'ssh-peer' | 'fabric';
 
-function candidateLabel(candidate: ToolkitProxyCandidate) {
-  const source = SOURCE_LABELS[candidate.source] || candidate.source;
-  const suffix = candidate.available ? '' : `（不可用${candidate.error ? `：${candidate.error}` : ''}）`;
-  return `${candidate.name || candidate.id} · ${source}${suffix}`;
+function anonymousHTTP(value?: string) {
+  return value && /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(value) ? value : '';
+}
+
+function maskedURL(value: string) {
+  return value.replace(/^(\w+:\/\/)[^/]*@/, '$1***@');
 }
 
 function formatStartedAt(value?: number) {
@@ -52,14 +50,19 @@ function formatStartedAt(value?: number) {
 /**
  * 本机代理入口面板。
  *
- * 核心持有唯一会话：WebUI 只启停 aih-go 的子进程，租约、健康与续期都在
- * 子进程内完成。SSH 对等模式在远端启动远端自己的代理入口，只把入口端口
+ * WebUI 启停本机 Server 的入口，租约与健康检查由入口持有。SSH 对等模式在远端启动远端自己的代理入口，只把入口端口
  * 转发回来；远端 Management Key 不出对端。系统代理 / TUN 需要提权，
  * 页面只给可复制命令，不在管理面静默改系统网络或创建 TUN。
  */
 export default function ProxyServePanel() {
+  return <ProxyServeWorkspace key={useActiveDeviceScope()} />;
+}
+
+function ProxyServeWorkspace() {
+  const { isCurrent, target } = useDeviceOperationScope();
+  const viewGeneration = useRef(0);
+  const candidates = useProxyCandidates();
   const [view, setView] = useState<ProxyServeView | null>(null);
-  const [candidates, setCandidates] = useState<ToolkitProxyCandidate[]>([]);
   const [sshConnections, setSSHConnections] = useState<ProxyServeSSHConnection[]>([]);
   const [fabricPeers, setFabricPeers] = useState<ProxyServeFabricPeer[]>([]);
   const [fabricPaths, setFabricPaths] = useState<ProxyServeFabricPath[]>([]);
@@ -71,6 +74,7 @@ export default function ProxyServePanel() {
   const [peerVia, setPeerVia] = useState('');
   const [peerAih, setPeerAih] = useState('');
   const [selector, setSelector] = useState('auto');
+  const [remoteSelector, setRemoteSelector] = useState('auto');
   const [socks5, setSocks5] = useState(true);
   const [httpPort, setHttpPort] = useState(6152);
   const [socksPort, setSocksPort] = useState(6153);
@@ -81,8 +85,8 @@ export default function ProxyServePanel() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const [candidateError, setCandidateError] = useState('');
   const [service, setService] = useState<ProxyServeService | null>(null);
+  const [serviceDraft, setServiceDraft] = useState<{ selector: string; socks5: boolean }>();
   const [serviceError, setServiceError] = useState('');
   const [sshError, setSSHError] = useState('');
 
@@ -92,37 +96,55 @@ export default function ProxyServePanel() {
   const fabricMode = transport === 'fabric';
   const remoteMode = peerMode || fabricMode;
 
+  const runningPeer = session?.transport === 'ssh-peer';
+  const runningFabric = session?.transport === 'fabric';
+  const activeProblem = running && !runningPeer && !runningFabric && session?.selector
+    ? candidates.issue(session.selector, true) : '';
+  const localProblem = candidates.issue(selector);
+  // A saved login task is independent of the one-shot entry. Never overwrite
+  // its pinned node or SOCKS setting when editing the temporary listener.
+  const serviceOptions = serviceDraft || (service?.installed
+    ? { selector: service.selector || '', socks5: !service.noSocks } : { selector, socks5 });
+  const serviceProblem = serviceOptions.selector ? candidates.issue(serviceOptions.selector) : '请选择常驻出口';
+  const startProblem = remoteMode ? (!remoteSelector.trim() ? '请输入远端选择器' : '') : localProblem;
+  const portConflict = socks5 && (httpPort || 6152) === (socksPort || 6153);
+  const selectedApp = apps.find(item => item.id === appID);
+  const launchURL = running ? anonymousHTTP(session?.httpUrl) : '';
+  const appProblem = selectedApp?.proxyMode === 'system' ? '此应用使用 Windows 系统网络，不能指定单应用代理。'
+    : !running ? '带代理启动前，请先启动入口。' : !launchURL ? '带代理启动需要匿名 HTTP 入口。' : activeProblem;
+
   const refreshView = useCallback(async () => {
+    const token = ++viewGeneration.current;
     try {
-      setView(await proxyServeAPI.view());
+      const next = await proxyServeAPI.view(target);
+      if (token !== viewGeneration.current || !isCurrent()) return;
+      setView(next);
       setError('');
     } catch (loadError) {
-      setError(describeProxyServeError(loadError));
+      if (token === viewGeneration.current && isCurrent()) setError(describeProxyServeError(loadError));
     }
-  }, []);
+  }, [target, isCurrent]);
 
   const load = useCallback(async () => {
+    const token = ++viewGeneration.current;
     setLoading(true);
-    const [viewResult, candidatesResult, serviceResult, sshResult, appsResult, fabricResult] = await Promise.allSettled([
-      proxyServeAPI.view(),
-      toolkitAPI.listProxyCandidates(),
-      proxyServeAPI.serviceStatus(),
-      proxyServeAPI.listSSHConnections(),
+    const [viewResult, serviceResult, sshResult, appsResult, fabricResult] = await Promise.allSettled([
+      proxyServeAPI.view(target),
+      proxyServeAPI.serviceStatus(target),
+      proxyServeAPI.listSSHConnections(target),
       appsAPI.list(),
-      proxyServeAPI.listFabricSnapshot()
+      proxyServeAPI.listFabricSnapshot(target)
     ]);
+    if (!isCurrent()) return;
+    if (token !== viewGeneration.current) {
+      setLoading(false);
+      return;
+    }
     if (viewResult.status === 'fulfilled') {
       setView(viewResult.value);
       setError('');
     } else {
       setError(describeProxyServeError(viewResult.reason));
-    }
-    if (candidatesResult.status === 'fulfilled') {
-      setCandidates(candidatesResult.value);
-      setCandidateError('');
-    } else {
-      setCandidates([]);
-      setCandidateError(describeProxyServeError(candidatesResult.reason));
     }
     if (serviceResult.status === 'fulfilled') {
       setService(serviceResult.value);
@@ -149,7 +171,7 @@ export default function ProxyServePanel() {
     }
     setApps(appsResult.status === 'fulfilled' ? appsResult.value : []);
     setLoading(false);
-  }, []);
+  }, [target, isCurrent]);
 
   useEffect(() => {
     void load();
@@ -158,24 +180,17 @@ export default function ProxyServePanel() {
   // 子进程可能自行退出（租约续期失败/出口不可用）；页面可见时轻量轮询状态。
   useEffect(() => {
     const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && !busy) void refreshView();
+      if (document.visibilityState === 'visible' && !busy && !loading) void refreshView();
     }, POLL_INTERVAL_MS);
     const onVisibility = () => {
-      if (document.visibilityState === 'visible' && !busy) void refreshView();
+      if (document.visibilityState === 'visible' && !busy && !loading) void refreshView();
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [busy, refreshView]);
-
-  // 本机 Server 模式下，选中的候选消失或不可用时回到自动选择。
-  useEffect(() => {
-    if (remoteMode || selector === 'auto' || selector === 'pool') return;
-    const candidate = candidates.find((item) => item.id === selector);
-    if (!candidate || !candidate.available) setSelector('auto');
-  }, [candidates, remoteMode, selector]);
+  }, [busy, loading, refreshView]);
 
   // 已保存的 SSH 连接被删除时清空对等选择，避免提交已知无效连接。
   useEffect(() => {
@@ -195,18 +210,6 @@ export default function ProxyServePanel() {
       return connection?.label || connectionID;
     },
     [sshConnections]
-  );
-
-  const candidateOptions = useMemo(
-    () => [
-      { value: 'auto', label: '自动选择 · 首个可用出口' },
-      ...candidates.map((candidate) => ({
-        value: candidate.id,
-        label: candidateLabel(candidate),
-        disabled: !candidate.available
-      }))
-    ],
-    [candidates]
   );
 
   const peerOptions = useMemo(
@@ -254,11 +257,11 @@ export default function ProxyServePanel() {
 
   const changeTransport = (value: ProxyTransport) => {
     setTransport(value);
-    // 本地候选的节点 ID 不一定存在于远端，切换时回到远端自动选择。
-    if (value !== 'server' && selector !== 'auto' && selector !== 'pool') setSelector('auto');
+    setRemoteSelector('auto');
   };
 
   const start = async () => {
+    if (!isCurrent() || startProblem || portConflict || busy || loading || running || service?.loaded) return;
     if (peerMode && !peer) {
       message.warning('请选择 SSH 对等节点');
       return;
@@ -267,11 +270,12 @@ export default function ProxyServePanel() {
       message.warning('请选择已信任的 Fabric 节点');
       return;
     }
+    ++viewGeneration.current;
     setBusy('start');
     setError('');
     try {
       const next = await proxyServeAPI.start({
-        selector,
+        selector: remoteMode ? remoteSelector.trim() : selector,
         noSocks: !socks5,
         httpPort,
         socksPort,
@@ -281,7 +285,8 @@ export default function ProxyServePanel() {
         peerAih: peerMode && peerAih.trim() ? peerAih.trim() : undefined,
         fabric: fabricMode ? fabricPeer : undefined,
         fabricPath: fabricMode && (fabricPathId || selectedFabricPath?.id) ? (fabricPathId || selectedFabricPath?.id) : undefined,
-      });
+      }, target);
+      if (!isCurrent()) return;
       setView((current) => ({
         ...next,
         cliAvailable: current?.cliAvailable ?? true
@@ -294,6 +299,7 @@ export default function ProxyServePanel() {
             : '本机代理入口已开启'
       );
     } catch (startError) {
+      if (!isCurrent()) return;
       const text = describeProxyServeError(startError);
       setError(text);
       message.error(text);
@@ -303,15 +309,19 @@ export default function ProxyServePanel() {
   };
 
   const stop = async () => {
+    if (!isCurrent() || busy || loading) return;
+    ++viewGeneration.current;
     setBusy('stop');
     try {
-      const next = await proxyServeAPI.stop();
+      const next = await proxyServeAPI.stop(target);
+      if (!isCurrent()) return;
       setView((current) => ({
         ...next,
         cliAvailable: current?.cliAvailable ?? true
       }));
       message.success('本机代理入口已停止');
     } catch (stopError) {
+      if (!isCurrent()) return;
       message.error(describeProxyServeError(stopError));
     } finally {
       setBusy('');
@@ -319,11 +329,13 @@ export default function ProxyServePanel() {
   };
 
   const refreshService = async () => {
+    if (!isCurrent() || busy || loading) return;
     setBusy('service-refresh');
     try {
-      setService(await proxyServeAPI.serviceStatus());
+      setService(await proxyServeAPI.serviceStatus(target));
       setServiceError('');
     } catch (serviceLoadError) {
+      if (!isCurrent()) return;
       const text = describeProxyServeError(serviceLoadError);
       setServiceError(text);
       message.error(text);
@@ -333,6 +345,7 @@ export default function ProxyServePanel() {
   };
 
   const installService = async () => {
+    if (!isCurrent() || serviceProblem || !service || running || busy || loading) return;
     if (remoteMode) {
       message.warning('常驻服务只支持本机 Server 来源');
       return;
@@ -340,9 +353,13 @@ export default function ProxyServePanel() {
     setBusy('service-install');
     setServiceError('');
     try {
-      setService(await proxyServeAPI.installService({ selector, noSocks: !socks5 }));
+      const next = await proxyServeAPI.installService({ selector: serviceOptions.selector, noSocks: !serviceOptions.socks5 }, target);
+      if (!isCurrent()) return;
+      setService(next);
+      setServiceDraft(undefined);
       message.success(service?.installed ? '常驻服务配置已更新' : '常驻服务已安装');
     } catch (serviceInstallError) {
+      if (!isCurrent()) return;
       const text = describeProxyServeError(serviceInstallError);
       setServiceError(text);
       message.error(text);
@@ -352,12 +369,17 @@ export default function ProxyServePanel() {
   };
 
   const uninstallService = async () => {
+    if (!isCurrent() || busy || loading) return;
     setBusy('service-uninstall');
     setServiceError('');
     try {
-      setService(await proxyServeAPI.uninstallService());
+      const next = await proxyServeAPI.uninstallService(target);
+      if (!isCurrent()) return;
+      setService(next);
+      setServiceDraft(undefined);
       message.success('常驻服务已移除');
     } catch (serviceUninstallError) {
+      if (!isCurrent()) return;
       const text = describeProxyServeError(serviceUninstallError);
       setServiceError(text);
       message.error(text);
@@ -367,10 +389,11 @@ export default function ProxyServePanel() {
   };
 
   const launchApp = async (proxy: boolean) => {
-    if (!appID) return;
+    if (!isCurrent() || !selectedApp || busy || appBusy || (proxy && appProblem)) return;
     setAppBusy(proxy ? 'proxy' : 'plain');
     try {
-      const result = await appsAPI.launch({ id: appID, proxy });
+      const result = await appsAPI.launch({ id: appID, proxy, remember: false, proxyUrl: proxy ? launchURL : undefined });
+      if (!isCurrent()) return;
       message.success(
         proxy
           ? `已启动 ${result.app.name}（独立实例，代理 ${result.proxyUrl}，${result.proxyLabel}）`
@@ -380,16 +403,18 @@ export default function ProxyServePanel() {
         message.info('该应用通过环境变量读取代理；若它忽略 HTTP(S)_PROXY，代理不会生效。');
       }
     } catch (launchError) {
+      if (!isCurrent()) return;
       message.error(describeProxyServeError(launchError));
     } finally {
       setAppBusy('');
     }
   };
 
-  const systemCommand = `sudo aih proxy serve --selector ${selector} --system --system-service "Wi-Fi"`;
-  const tunCommand = `sudo aih proxy serve --selector ${selector} --tun`;
-  const runningPeer = session?.transport === 'ssh-peer';
-  const runningFabric = session?.transport === 'fabric';
+  // Never interpolate a display name or remote free text into a command.
+  const commandSelector = !remoteMode && !localProblem && /^(auto|pool|node_[a-zA-Z0-9_-]+|(?:ssh|id):[a-zA-Z0-9_-]+)$/.test(selector)
+    ? `--selector ${selector}` : '';
+  const systemCommand = `aih proxy serve ${commandSelector} --system --system-dry-run`;
+  const tunCommand = `aih proxy serve ${commandSelector} --tun --tun-dry-run`;
 
   return (
     <section className="toolkit-page toolkit-domain-panel proxy-serve" aria-labelledby="toolkit-proxy-serve">
@@ -398,12 +423,12 @@ export default function ProxyServePanel() {
           <div className="toolkit-panel-kicker">LOCAL PROXY INGRESS</div>
           <h2 id="toolkit-proxy-serve">本机代理入口</h2>
           <Typography.Text type="secondary">
-            借用出口（SSH 主机 / 出口池 / 节点），在本机开一个带租约认证的 HTTP 与 SOCKS5 入口； 也可以经已保存的 SSH
+            借用出口（SSH 主机 / 出口池 / 节点），在本机开启 HTTP 和 SOCKS5 入口，可选租约认证。也可以经已保存的 SSH
             连接，在远端 AIH 上启动入口并只把端口转发回来。
           </Typography.Text>
         </div>
         <Space size={6}>
-          <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
+          <Button icon={<ReloadOutlined />} loading={loading} disabled={Boolean(busy)} onClick={() => { void load(); void candidates.refresh(); }}>
             刷新
           </Button>
         </Space>
@@ -413,7 +438,10 @@ export default function ProxyServePanel() {
       {view && !view.cliAvailable ? (
         <InlineNote tone="warning">{view.cliReason || '未找到与 Server 同目录的 aih-go 可执行文件'}</InlineNote>
       ) : null}
-      {candidateError && !remoteMode ? <InlineNote tone="warning">代理候选读取失败：{candidateError}</InlineNote> : null}
+      {!running && startProblem ? <InlineNote tone="warning">{startProblem}。未更改原选择。</InlineNote> : null}
+      {running && activeProblem ? <InlineNote tone="warning">入口仍在监听。{activeProblem}。</InlineNote> : null}
+      {!running && service?.loaded ? <InlineNote tone="warning">常驻服务已加载，请先移除常驻服务再启动临时入口。</InlineNote> : null}
+      {session?.error === 'proxy_control_unavailable' && running ? <InlineNote tone="warning">常驻控制通道不可用，看台可能显示另一个入口。</InlineNote> : null}
       {sshError && peerMode ? <InlineNote tone="warning">SSH 连接读取失败：{sshError}</InlineNote> : null}
       {fabricError && fabricMode ? <InlineNote tone="warning">Fabric 拓扑读取失败：{fabricError}</InlineNote> : null}
 
@@ -440,7 +468,7 @@ export default function ProxyServePanel() {
             <>
               <div className="proxy-serve-meta">
                 <span>
-                  出口：<strong>{session?.name || '解析中'}</strong>
+                  出口：<strong>{(!runningPeer && !runningFabric && candidates.bySelector.get(session?.selector || '')?.name) || session?.name || '解析中'}</strong>
                 </span>
                 {runningFabric ? (
                   <span>
@@ -495,7 +523,7 @@ export default function ProxyServePanel() {
                   <div className="proxy-serve-url">
                     <span>HTTP</span>
                     <Typography.Text code copyable={{ text: session.httpUrl }}>
-                      {session.httpUrl}
+                      {maskedURL(session.httpUrl)}
                     </Typography.Text>
                   </div>
                 ) : null}
@@ -503,12 +531,12 @@ export default function ProxyServePanel() {
                   <div className="proxy-serve-url">
                     <span>SOCKS5</span>
                     <Typography.Text code copyable={{ text: session.socks5Url }}>
-                      {session.socks5Url}
+                      {maskedURL(session.socks5Url)}
                     </Typography.Text>
                   </div>
                 ) : null}
               </div>
-              <InlineNote tone="info" description="URL 自带租约凭据，只在本管理面展示；泄漏等同于该入口的访问权。">
+              <InlineNote tone="info" description={launchURL ? '本机应用无需凭据即可连接。' : '复制的完整 URL 包含凭据，请勿分享。'}>
                 入口只监听本机回环地址。
               </InlineNote>
               <Space>
@@ -516,7 +544,7 @@ export default function ProxyServePanel() {
                   danger
                   icon={<StopOutlined />}
                   loading={busy === 'stop'}
-                  disabled={Boolean(busy)}
+                  disabled={Boolean(busy || loading || appBusy)}
                   onClick={() => void stop()}
                 >
                   停止入口
@@ -552,6 +580,7 @@ export default function ProxyServePanel() {
                         options={fabricPeerOptions}
                         onChange={(value: string) => {
                           setFabricPeer(value);
+                          setRemoteSelector('auto');
                           setFabricPathId('');
                         }}
                         popupMatchSelectWidth={false}
@@ -601,7 +630,7 @@ export default function ProxyServePanel() {
                       value={peer || undefined}
                       placeholder="选择已保存的 SSH 连接"
                       options={peerOptions}
-                      onChange={setPeer}
+                      onChange={(value) => { setPeer(value); if (peerVia === value) setPeerVia(''); setRemoteSelector('auto'); }}
                       popupMatchSelectWidth={false}
                     />
                   </label>
@@ -612,7 +641,7 @@ export default function ProxyServePanel() {
                       value={peerVia || undefined}
                       placeholder="直连对等节点"
                       options={viaOptions}
-                      onChange={setPeerVia}
+                      onChange={(value) => setPeerVia(value || '')}
                       allowClear
                       popupMatchSelectWidth={false}
                     />
@@ -625,15 +654,15 @@ export default function ProxyServePanel() {
                   {remoteMode ? (
                     <Input
                       style={{ width: 320, maxWidth: '100%' }}
-                      value={selector}
+                      value={remoteSelector}
                       placeholder="auto / pool / 远端节点 ID"
-                      onChange={(event) => setSelector(event.target.value)}
+                      onChange={(event) => setRemoteSelector(event.target.value)}
                     />
                   ) : (
                     <Select
                       style={{ minWidth: 320, maxWidth: '100%' }}
                       value={selector}
-                      options={candidateOptions}
+                      options={candidates.options} showSearch optionFilterProp="label"
                       onChange={setSelector}
                       popupMatchSelectWidth={false}
                     />
@@ -646,12 +675,12 @@ export default function ProxyServePanel() {
               </div>
               <div className="proxy-serve-controls">
                 <label className="proxy-serve-field">
-                  <span>HTTP 端口</span>
-                  <InputNumber min={0} max={65535} value={httpPort} onChange={(value) => setHttpPort(Number(value) || 0)} />
+                  <span>HTTP 端口（0 使用默认）</span>
+                  <InputNumber precision={0} min={0} max={65535} value={httpPort} onChange={(value) => setHttpPort(Number(value) || 0)} />
                 </label>
                 <label className="proxy-serve-field">
-                  <span>SOCKS5 端口</span>
-                  <InputNumber min={0} max={65535} value={socksPort} onChange={(value) => setSocksPort(Number(value) || 0)} />
+                  <span>SOCKS5 端口（0 使用默认）</span>
+                  <InputNumber precision={0} min={0} max={65535} value={socksPort} onChange={(value) => setSocksPort(Number(value) || 0)} />
                 </label>
                 <label className="proxy-serve-field proxy-serve-switch">
                   <span>匿名入口（无需 aih:password）</span>
@@ -679,12 +708,13 @@ export default function ProxyServePanel() {
                   远端运行它自己的 aih proxy serve，远端 Management Key 不出对端。
                 </InlineNote>
               ) : null}
+              {portConflict ? <InlineNote tone="warning">HTTP 和 SOCKS5 不能使用同一端口。</InlineNote> : null}
               <Space>
                 <Button
                   type="primary"
                   icon={<PlayCircleOutlined />}
                   loading={busy === 'start'}
-                  disabled={Boolean(busy) || (view ? !view.cliAvailable : false) || (peerMode && !peer) || (fabricMode && !fabricPeer)}
+                  disabled={Boolean(busy || startProblem || portConflict || loading || service?.loaded || !view || (remoteMode && !view.cliAvailable) || (peerMode && !peer) || (fabricMode && !fabricPeer))}
                   onClick={() => void start()}
                 >
                   启动入口
@@ -706,8 +736,7 @@ export default function ProxyServePanel() {
       >
         <Space direction="vertical" size={12} style={{ width: '100%' }}>
           <Typography.Text type="secondary">
-            应用清单与 alt+space 工作台同源；代理只注入本次启动的进程。Chromium
-            系使用独立 profile 与 --proxy-server，其它应用注入 HTTP(S)_PROXY（应用若不读取则不生效）。
+            快捷启动不修改已记住的网络设置。带代理启动使用上方正在运行的入口，环境变量方式是否生效取决于应用。
           </Typography.Text>
           <Space wrap>
             <Select
@@ -723,17 +752,18 @@ export default function ProxyServePanel() {
               onChange={setAppID}
               popupMatchSelectWidth={false}
             />
-            <Button disabled={!appID || Boolean(appBusy)} loading={appBusy === 'plain'} onClick={() => void launchApp(false)}>
+            <Button disabled={!selectedApp || Boolean(appBusy || busy)} loading={appBusy === 'plain'} onClick={() => void launchApp(false)}>
               普通启动
             </Button>
             <Button
               type="primary"
-              disabled={!appID || Boolean(appBusy)}
+              disabled={!selectedApp || Boolean(appBusy || busy || appProblem)}
               loading={appBusy === 'proxy'}
               onClick={() => void launchApp(true)}
             >
               带代理启动
             </Button>
+            {appProblem ? <Typography.Text type="secondary">{appProblem}</Typography.Text> : null}
           </Space>
         </Space>
       </Card>
@@ -782,24 +812,25 @@ export default function ProxyServePanel() {
               <span>常驻出口选择器</span>
               <Select
                 style={{ minWidth: 320, maxWidth: '100%' }}
-                value={selector}
-                options={candidateOptions}
-                onChange={setSelector}
+                value={serviceOptions.selector || undefined}
+                options={candidates.options} showSearch optionFilterProp="label"
+                onChange={(value) => setServiceDraft({ ...serviceOptions, selector: value })}
                 popupMatchSelectWidth={false}
                 disabled={remoteMode}
               />
             </label>
             <label className="proxy-serve-field proxy-serve-switch">
               <span>同时提供 SOCKS5</span>
-              <Switch checked={socks5} onChange={setSocks5} />
+              <Switch checked={serviceOptions.socks5} disabled={remoteMode} onChange={(value) => setServiceDraft({ ...serviceOptions, socks5: value })} />
             </label>
           </div>
+          {serviceProblem && (running || serviceProblem !== startProblem) ? <InlineNote tone="warning">常驻出口：{serviceProblem}</InlineNote> : null}
           <Space>
             <Button
               type="primary"
               icon={<CloudServerOutlined />}
               loading={busy === 'service-install'}
-              disabled={Boolean(busy) || remoteMode || (view ? !view.cliAvailable : false)}
+              disabled={Boolean(busy || loading || running || !service || serviceProblem || remoteMode || !view?.cliAvailable)}
               onClick={() => void installService()}
             >
               {service?.installed ? '更新常驻配置' : '安装常驻服务'}
@@ -809,7 +840,7 @@ export default function ProxyServePanel() {
                 danger
                 icon={<StopOutlined />}
                 loading={busy === 'service-uninstall'}
-                disabled={Boolean(busy)}
+                disabled={Boolean(busy || loading)}
                 onClick={() => void uninstallService()}
               >
                 移除常驻服务
@@ -818,7 +849,7 @@ export default function ProxyServePanel() {
             <Button
               icon={<ReloadOutlined />}
               loading={busy === 'service-refresh'}
-              disabled={Boolean(busy)}
+              disabled={Boolean(busy || loading)}
               onClick={() => void refreshService()}
             >
               刷新状态
@@ -832,30 +863,24 @@ export default function ProxyServePanel() {
         </Space>
       </Card>
 
-      <Card size="small" title="需要提权的模式">
-        <Space direction="vertical" size={8} style={{ width: '100%' }}>
-          <Typography.Text type="secondary">
-            系统代理与 TUN 会修改操作系统网络，管理面不会自动提权执行。请在 Server 主机的终端里运行 （macOS 的
-            --system-service 换成实际的网络服务名；Windows 用管理员 PowerShell，且不需要 sudo）。
-          </Typography.Text>
-          <div className="proxy-serve-command">
-            <span>系统代理</span>
-            <Typography.Text code copyable={{ text: systemCommand }}>
-              {systemCommand}
+      {commandSelector ? (
+        <Card size="small" title="系统网络预检">
+          <Space direction="vertical" size={8} style={{ width: '100%' }}>
+            <Typography.Text type="secondary">
+              在 Server 主机终端运行，不会修改系统。如果已有 VPN、TUN 或系统代理，请先核对路由和代理归属，避免重复接管。
             </Typography.Text>
-          </div>
-          <div className="proxy-serve-command">
-            <span>TUN 全局接管</span>
-            <Typography.Text code copyable={{ text: tunCommand }}>
-              {tunCommand}
+            {[['Windows 系统代理', systemCommand], ['macOS 系统代理', `${systemCommand} --system-service "Wi-Fi"`], ['TUN', tunCommand]].map(([title, command]) => (
+              <div className="proxy-serve-command" key={title}>
+                <span>{title}</span>
+                <Typography.Text code copyable={{ text: command }}>{command}</Typography.Text>
+              </div>
+            ))}
+            <Typography.Text type="secondary">
+              macOS 请替换为实际网络服务名。TUN 的 DNS 直连，HTTP 上游不承载其他 UDP。预检成功不代表已接管。
             </Typography.Text>
-          </div>
-          <Typography.Text type="secondary">
-            长期运行可在同一终端执行 <code>aih proxy service install</code>
-            ；退出与恢复由该 CLI 自己负责。
-          </Typography.Text>
-        </Space>
-      </Card>
+          </Space>
+        </Card>
+      ) : null}
     </section>
   );
 }

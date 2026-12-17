@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Checkbox, Input, Modal, Popconfirm, Segmented, Select, Spin, Tooltip, message } from 'antd';
+import { AutoComplete, Checkbox, Input, Modal, Popconfirm, Segmented, Select, Spin, Tooltip, message } from 'antd';
 import {
   CheckOutlined,
   CloseOutlined,
@@ -21,6 +21,7 @@ import {
 import Button from '@/components/ui/AppButton';
 import { useActiveDeviceScope, useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import InlineNote from '@/components/ui/InlineNote';
+import { useProxyCandidates } from '@/features/proxy-serve/use-proxy-candidates';
 import {
   appDeskAPI,
   describeAppDeskError,
@@ -439,11 +440,18 @@ function AppDeskWorkspace() {
     [appCatalog, launchAppId]
   );
 
+  const candidates = useProxyCandidates();
+  const storeApp = /^shell:AppsFolder\\Microsoft\.WindowsStore_[^!]+!/i.test(selectedApp?.path || '');
   const profile = useLaunchProfile(launchOpen ? selectedApp : undefined);
   const { mode: launchProxyMode, url: launchProxyUrl, strict: launchStrict,
     selector: launchSelector, dnsStrict: launchDNSStrict } = profile.draft;
   const rememberedProfile = profile.saved;
-  const launchReady = canManage && profile.ready && !appCatalogLoading;
+  const selectorIssue = launchProxyMode === 'selector' ? candidates.issue(launchSelector, true) : '';
+  const residentIssue = proxy?.running && proxy.selector ? candidates.issue(proxy.selector, true) : '';
+  const localUnavailable = launchProxyMode === 'default' && (!proxy?.running || Boolean(desk?.proxyError || residentIssue));
+  const policyReady = canManage && profile.ready && !appCatalogLoading && !selectorIssue;
+  const launchReady = policyReady && !localUnavailable;
+  const residentName = candidates.bySelector.get(proxy?.selector || '')?.name || proxy?.leaseName || '—';
   const selectedAppMode = selectedApp?.proxyMode === 'chromium'
     ? '浏览器参数（独立 profile + --proxy-server，可靠生效）'
     : selectedApp
@@ -548,12 +556,17 @@ function AppDeskWorkspace() {
       else void fetchDesk();
       setSelectedIds(current => current.filter(id => !ids.includes(id)));
       const killed = result.results.filter(item => item.killed).length;
+      const pending = result.results.filter(item => item.killed && item.message);
       const unconfirmed = result.results.filter(item => !item.killed && item.message !== '进程已退出');
       if (unconfirmed.length) {
         const reason = unconfirmed.map(item => `${item.name}: ${item.message || '未确认结果'}`).join('；');
         const summary = `已结束 ${killed} 个实例，${unconfirmed.length} 个未确认结束`;
         showFeedback('error', summary, reason);
         message.warning(`${summary}：${reason}`);
+      } else if (pending.length) {
+        const warning = pending.map(item => `${item.name}：${item.message}`).join('；');
+        showFeedback('info', warning);
+        message.warning(warning);
       } else {
         const summary = killed === ids.length ? `已结束 ${killed} 个实例` : `已结束 ${killed} 个实例，另有 ${ids.length - killed} 个已退出`;
         showFeedback('success', summary);
@@ -672,7 +685,7 @@ function AppDeskWorkspace() {
       if (!mountedRef.current) return;
       mutationEpochRef.current += 1;
       const proxyText = result.proxySelector
-        ? `节点/地区 ${result.proxySelector}${result.proxyRegion ? ` · ${result.proxyRegion}` : ''}（代理 ${sanitizeProxyUrl(result.proxyUrl)}）`
+        ? `节点/地区 ${candidates.label(result.proxySelector)}${result.proxyRegion ? ` · ${result.proxyRegion}` : ''}（代理 ${sanitizeProxyUrl(result.proxyUrl)}）`
         : result.proxyUrl
           ? `代理 ${sanitizeProxyUrl(result.proxyUrl)}（${result.proxyLabel || result.app.proxyLabel}）`
           : result.proxyMode === 'system' ? 'Windows 系统网络' : '直连';
@@ -697,7 +710,7 @@ function AppDeskWorkspace() {
         setView('active');
         void fetchDesk();
       }
-      if (info.code === 'preflight_failed' && !force) {
+      if (info.code === 'preflight_failed' && !force && !launchStrict) {
         confirm({
           title: '代理入口预检未通过',
           content: (
@@ -888,7 +901,7 @@ function AppDeskWorkspace() {
               </Tooltip>
               {instance.proxySelector ? (
                 <Tooltip title={`节点/地区选择器：${instance.proxySelector}`}>
-                  <span className="app-desk-selector-chip">{instance.proxySelector}</span>
+                  <span className="app-desk-selector-chip">{candidates.label(instance.proxySelector)}</span>
                 </Tooltip>
               ) : null}
               {instance.guardActive ? (
@@ -1134,8 +1147,8 @@ function AppDeskWorkspace() {
                   {proxyUnknown ? '待核实' : proxy?.running ? '运行中' : '未运行'}
                 </span>
                 {proxy?.running && !desk?.proxyError ? (
-                  <span className="app-desk-state-pill" data-tone={proxy.leaseActive ? 'active' : 'reconnecting'}>
-                    {proxy.leaseActive ? '租约活跃' : '正在重连'}
+                  <span className="app-desk-state-pill" data-tone={proxy.leaseActive && !residentIssue ? 'active' : 'reconnecting'}>
+                    {residentIssue || (proxy.leaseActive ? '租约活跃' : '正在重连')}
                   </span>
                 ) : null}
                 {renewing ? (
@@ -1181,8 +1194,8 @@ function AppDeskWorkspace() {
         <dl className="app-desk-proxy-metrics">
           <div className="app-desk-metric">
             <dt>出口名称</dt>
-            <dd title={proxy?.leaseName || undefined}>
-              <strong className="app-desk-metric-value">{proxy?.leaseName || '—'}</strong>
+            <dd title={proxy?.selector || proxy?.leaseName || undefined}>
+              <strong className="app-desk-metric-value">{residentName}</strong>
               {proxy?.region ? <span className="app-desk-metric-sub">{proxy.region}</span> : null}
             </dd>
           </div>
@@ -1493,7 +1506,7 @@ function AppDeskWorkspace() {
               {!profile.problem ? (
                 <>已记住：{profile.system ? 'Windows 系统网络'
                   : rememberedProfile.policy.proxy.kind === 'selector'
-                    ? `节点/地区 ${rememberedProfile.policy.proxy.selector || '—'}`
+                    ? `节点/地区 ${candidates.label(rememberedProfile.policy.proxy.selector) || '—'}`
                     : rememberedProfile.policy.proxy.kind === 'url'
                       ? `自定义 ${sanitizeProxyUrl(rememberedProfile.policy.proxy.url)}`
                       : rememberedProfile.policy.proxy.kind === 'local' ? '本机代理' : '直连'}
@@ -1510,8 +1523,12 @@ function AppDeskWorkspace() {
           {profile.loaded && !profile.problem && (profile.system ? (
             <div className="app-desk-launch-note">
               <span className="app-desk-launch-capability">Windows 系统网络</span>
-              <span>Microsoft Store 由 Windows 联网和安装，不使用单应用代理。安装完成后可刷新应用目录。</span>
-              <span>通过代理查询商店：<code>aih winget search --source msstore 应用名 --proxy</code></span>
+              {storeApp ? (
+                <>
+                  <span>Microsoft Store 由 Windows 联网和安装，不使用单应用代理。安装完成后请刷新应用目录。</span>
+                  <span>仅记住本次网络设置，不保存商店账号。代理查询：<code>aih winget search --source msstore 应用名 --proxy</code></span>
+                </>
+              ) : <span>此应用由 Windows 启动，无法为它单独指定代理或严格隔离。</span>}
             </div>
           ) : (
             <>
@@ -1552,14 +1569,14 @@ function AppDeskWorkspace() {
 
               {launchProxyMode === 'default' ? (
                 <div className="app-desk-launch-note">
-                  {proxy?.running && !desk?.proxyError ? (
+                  {!localUnavailable && proxy?.running ? (
                     <>
-                      入口 HTTP :{httpPort || '—'} · 出口 {proxy.leaseName || '—'}
+                      入口 HTTP :{httpPort || '—'} · 出口 {residentName}
                       {proxy.region ? ` · ${proxy.region}` : ''}（等价 <code>aih app ... --proxy</code>）
                     </>
                   ) : (
                     <InlineNote tone="warning">
-                      本机代理入口未运行，启动后应用无法经代理出网；可先在「网络 → 本机代理」启动。
+                      {residentIssue || '本机代理入口未就绪。请先在「网络 → 本机代理」启动，或选择节点 / 地区。'}
                     </InlineNote>
                   )}
                 </div>
@@ -1568,15 +1585,22 @@ function AppDeskWorkspace() {
               {launchProxyMode === 'selector' ? (
                 <label className="app-desk-launch-field">
                   <span className="app-desk-launch-label">节点 / 地区选择器</span>
-                  <Input
+                  <AutoComplete
+                    style={{ width: '100%' }}
                     value={launchSelector}
-                    placeholder="us,jp,exclude:cn / node_a40e1afa297a / auto"
-                    onChange={(event) => profile.edit({ selector: event.target.value })}
-                    status={launchSelector && !profile.selectorValid ? 'error' : undefined}
+                    placeholder="选择节点，或输入 us,jp,exclude:cn"
+                    options={candidates.options}
+                    filterOption={(input, option) => String(option?.label || '').toLowerCase().includes(input.toLowerCase())}
+                    onChange={(selector: string) => profile.edit({ selector })}
+                    allowClear
+                    disabled={launching || profile.saving}
+                    status={selectorIssue || (launchSelector && !profile.selectorValid) ? 'error' : undefined}
                   />
-                  <span className="app-desk-launch-hint">
-                    支持 2 字国家码（us）、3 字城市码（lax）、逗号多选与 exclude: 排除；也可写节点 ID/名称或 auto/pool。
-                    会为本次应用启动独立临时入口，不影响本机 6152。
+                  <span className="app-desk-launch-hint" role="status">
+                    {selectorIssue || (candidates.bySelector.has(launchSelector)
+                      ? `当前出口：${candidates.label(launchSelector)}。记住的是选择器，改名不会换节点。`
+                      : '支持国家码 us、城市码 lax、逗号多选、exclude: 排除、节点 ID、auto 或 pool。')}
+                    {selectorIssue ? <Button size="small" type="link" onClick={() => void candidates.refresh()}>刷新出口</Button> : null}
                   </span>
                 </label>
               ) : null}
@@ -1609,7 +1633,7 @@ function AppDeskWorkspace() {
                 记住本次网络设置
               </Checkbox>
               {!profile.system && (
-                <Button size="small" type="text" icon={<SaveOutlined />} disabled={!launchReady || launching}
+                <Button size="small" type="text" icon={<SaveOutlined />} disabled={!policyReady || launching}
                   loading={profile.saving} onClick={() => void profile.persist(false)}>
                   只保存设置
                 </Button>

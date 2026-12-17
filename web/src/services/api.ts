@@ -3346,6 +3346,7 @@ export const sshHostsAPI = {
 
 export interface ToolkitProxyCandidate {
   id: string;
+  selector?: string;
   name: string;
   source: string;
   available: boolean;

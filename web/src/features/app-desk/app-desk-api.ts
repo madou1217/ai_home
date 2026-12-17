@@ -47,6 +47,7 @@ export interface AppDeskInstance {
 
 /** 本机代理入口实时状态（来自 proxycontrol.Status）。 */
 export interface AppDeskProxyStatus {
+  selector?: string;
   running: boolean;
   pid?: number;
   httpUrl?: string;
@@ -265,6 +266,7 @@ function normalizeProxyStatus(raw?: Partial<AppDeskProxyStatus> | null): AppDesk
   }
   return {
     running: Boolean(raw.running),
+    selector: typeof raw.selector === 'string' ? raw.selector.trim() : undefined,
     pid: typeof raw.pid === 'number' && raw.pid > 0 ? raw.pid : undefined,
     httpUrl: typeof raw.httpUrl === 'string' && raw.httpUrl ? raw.httpUrl : undefined,
     socks5Url: typeof raw.socks5Url === 'string' && raw.socks5Url ? raw.socks5Url : undefined,
@@ -347,7 +349,7 @@ export function sanitizeProxyUrl(rawUrl?: string): string {
     parsed.password = '';
     return parsed.toString().replace(/\/$/, '');
   } catch {
-    return trimmed;
+    return '地址无效';
   }
 }
 
@@ -527,7 +529,7 @@ export const appDeskAPI = {
       proxyUrl: typeof data.proxyUrl === 'string' ? data.proxyUrl : '',
       proxyMode: data.proxyMode,
       proxyLabel: data.proxyLabel || data.app?.proxyLabel || '',
-      proxySelector: typeof data.proxySelector === 'string' ? data.proxySelector : input.proxySelector,
+      proxySelector: typeof data.proxySelector === 'string' ? data.proxySelector : undefined,
       proxyRegion: typeof data.proxyRegion === 'string' ? data.proxyRegion : undefined,
       preflight: data.preflight,
       proxyPid: typeof data.proxyPid === 'number' ? data.proxyPid : undefined

@@ -11,7 +11,7 @@ import type {
   WebUiTask
 } from '@/types';
 import { getAppUpdateActionPresentation } from '@/features/app-install/app-install-presentation';
-import AppActionConfirmContent, { type AppActionProxyOption } from './AppActionConfirmContent';
+import AppActionConfirmContent from './AppActionConfirmContent';
 import { LIFECYCLE_ACTION_LABELS } from './lifecycle-presentation';
 import { toolkitRequestError as requestError } from './request-error';
 
@@ -40,10 +40,19 @@ function sourceMetadata(app: ManagedAppItem, plan: { installMethod?: string; ins
   return rows;
 }
 
-/** 候选来源只影响展示文案；选择器值始终是管理面稳定 ID。 */
-function proxyOptionLabel(candidate: { name: string; source: string; available: boolean }) {
-  const source = candidate.source === 'ssh' ? 'SSH' : candidate.source === 'pool' ? '代理池' : candidate.source;
-  return candidate.name + ' · ' + source + (candidate.available ? '' : '（不可用）');
+// Ant's static confirmation owns the submit button outside the picker.
+// Keep an invalid selection distinct from the explicit inherit option ('').
+function installProxyChoice() {
+  const choice = {
+    value: '' as string | undefined,
+    dialog: undefined as ReturnType<ReturnType<typeof useDeviceOperationScope>['confirm']>,
+    update(value: string | undefined) {
+      const changed = (value === undefined) !== (choice.value === undefined);
+      choice.value = value;
+      if (changed) choice.dialog?.update({ okButtonProps: { disabled: value === undefined } });
+    }
+  };
+  return choice;
 }
 
 /**
@@ -214,29 +223,25 @@ export function useManagedApps() {
         return;
       }
       const key = actionKey(app, 'update');
-      const [plan, proxyOptions] = await Promise.all([
-        toolkitAPI.planAppAction(app.id, 'update', lifecycleKind(app), undefined, target),
-        loadProxyOptions()
-      ]);
+      const plan = await toolkitAPI.planAppAction(app.id, 'update', lifecycleKind(app), undefined, target);
       if (!plan.ok) throw new Error(plan.message || plan.error || '无法生成更新计划');
-      const proxyChoice = { value: '' };
-      confirm({
+      const proxyChoice = installProxyChoice();
+      proxyChoice.dialog = confirm({
         title: presentation.title,
         content: (
           <AppActionConfirmContent
             summary={presentation.summary}
             plans={plan.plans || []}
             metadata={[...sourceMetadata(app, plan), ...presentation.metadata]}
-            proxy={{
-              options: proxyOptions,
-              value: '',
-              onChange: (value) => { proxyChoice.value = value; }
-            }}
+            proxy={proxyChoice.update}
           />
         ),
         okText: '确认更新',
         cancelText: '稍后',
-        onOk: () => { void submitAppAction(app, 'update', key, proxyChoice.value, plan); }
+        onOk: () => {
+          if (proxyChoice.value === undefined || !isCurrent()) return Promise.reject();
+          void submitAppAction(app, 'update', key, proxyChoice.value, plan);
+        }
       });
     } catch (requestFailure: unknown) {
       if (!isCurrent()) return;
@@ -250,49 +255,31 @@ export function useManagedApps() {
     }
   };
 
-  const loadProxyOptions = useCallback(async (): Promise<AppActionProxyOption[]> => {
-    try {
-      const candidates = await toolkitAPI.listProxyCandidates(target);
-      return candidates.map((candidate) => ({
-        value: candidate.id,
-        label: proxyOptionLabel(candidate),
-        disabled: !candidate.available
-      }));
-    } catch (_error) {
-      // 候选读取失败不阻断安装：至少保留继承环境与自定义 URL。
-      return [];
-    }
-  }, []);
-
   const runAppAction = async (app: ManagedAppItem, action: AppAction) => {
     const key = actionKey(app, action);
     if (activeTaskFor(app) || pendingActions[key]) return;
     setPendingActions((current) => ({ ...current, [key]: { phase: 'planning' } }));
     try {
-      const [plan, proxyOptions] = await Promise.all([
-        toolkitAPI.planAppAction(app.id, action, lifecycleKind(app), undefined, target),
-        loadProxyOptions()
-      ]);
+      const plan = await toolkitAPI.planAppAction(app.id, action, lifecycleKind(app), undefined, target);
       if (!plan.ok) throw new Error(plan.message || plan.error || '无法生成应用操作计划');
-      const proxyChoice = { value: '' };
-      confirm({
+      const proxyChoice = installProxyChoice();
+      proxyChoice.dialog = confirm({
         title: `${actionLabel(action)} ${app.name}`,
         content: (
           <AppActionConfirmContent
             summary={`确认后将创建 ${app.name}${actionLabel(action)}任务，进度显示在后台任务队列。`}
             plans={plan.plans || []}
             metadata={sourceMetadata(app, plan)}
-            proxy={action === 'uninstall' ? undefined : {
-              options: proxyOptions,
-              value: '',
-              onChange: (value) => { proxyChoice.value = value; }
-            }}
+            proxy={action === 'uninstall' ? undefined : proxyChoice.update}
           />
         ),
         okText: '确认执行',
         cancelText: '取消',
         okButtonProps: action === 'uninstall' ? { danger: true } : undefined,
-        onOk: () => { void submitAppAction(app, action, key, proxyChoice.value, plan); },
+        onOk: () => {
+          if (proxyChoice.value === undefined || !isCurrent()) return Promise.reject();
+          void submitAppAction(app, action, key, proxyChoice.value, plan);
+        },
         onCancel: () => setPendingActions((current) => {
           const next = { ...current };
           delete next[key];

@@ -7,6 +7,8 @@ import (
 
 // The journal and the gateway panels must use the same facts, even when a
 // matching local session has been imported. Never join by a client request ID.
+const gatewayMissingSession = `u.session_id = ''`
+const gatewayMissingCost = `u.cost_usd <= 0`
 const gatewayFact = `u.source_kind GLOB 'server_*'`
 const gatewayModel = `coalesce(nullif(trim(u.model),''),'` + legacyUnknownModel + `')`
 
@@ -66,21 +68,29 @@ func (s *UsageStore) gatewayPanels(ctx context.Context, q UsageQuery, policy col
 	}
 	where, args := gatewayWhere(q, !opts.needModelOptions)
 	rows, err := conn.QueryContext(ctx, `SELECT (timestamp_ms-?)/?,provider,`+gatewayModel+`,account_ref,session_id,
- `+gatewaySums+`,min(timestamp_ms),max(timestamp_ms),max(project),max(cwd),max(git_branch)
+ `+gatewaySums+`,count(*) FILTER (WHERE `+gatewayMissingCost+`),min(timestamp_ms),max(timestamp_ms),max(project),max(cwd),max(git_branch)
  FROM model_usage_records u WHERE `+where+` GROUP BY 1,2,3,4,5`, append([]any{origin, bucket}, args...)...)
 	if err != nil {
 		return sh, false, err
 	}
 	defer rows.Close()
+	var coverage GatewayCoverage
 	for rows.Next() {
 		var g usageBreakdownGroup
 		var slot, first, last int64
+		var withoutCost int
 		var session, project, cwd, branch string
-		if err := rows.Scan(&slot, &g.provider, &g.model, &g.accountRef, &session, &g.calls, &g.inputTokens, &g.outputTokens, &g.cacheReadInputTokens, &g.cacheCreationInputTokens, &g.reasoningOutputTokens, &g.totalTokens, &g.costUSD, &first, &last, &project, &cwd, &branch); err != nil {
+		if err := rows.Scan(&slot, &g.provider, &g.model, &g.accountRef, &session, &g.calls, &g.inputTokens, &g.outputTokens, &g.cacheReadInputTokens, &g.cacheCreationInputTokens, &g.reasoningOutputTokens, &g.totalTokens, &g.costUSD, &withoutCost, &first, &last, &project, &cwd, &branch); err != nil {
 			return sh, false, err
 		}
 		acc.addRollupModelRow(origin+slot*bucket, g.provider, g.model, g.accountRef, g.calls, g.inputTokens, g.outputTokens, g.cacheReadInputTokens, g.cacheCreationInputTokens, g.reasoningOutputTokens, g.totalTokens, g.costUSD, policy.needTrend)
 		if q.Model == "" || g.model == q.Model {
+			// Model options include other models; the coverage counters must not.
+			if session == "" {
+				coverage.CallsWithoutSession += g.calls
+				coverage.TokensWithoutSession += g.totalTokens
+			}
+			coverage.CallsWithoutCost += withoutCost
 			acc.addSessionAggregate(g.provider, session, g.accountRef, g.calls, g.inputTokens, g.outputTokens, g.cacheReadInputTokens, g.cacheCreationInputTokens, g.reasoningOutputTokens, g.totalTokens, g.costUSD, first, last, project, cwd, branch)
 		}
 	}
@@ -88,6 +98,9 @@ func (s *UsageStore) gatewayPanels(ctx context.Context, q UsageQuery, policy col
 		return sh, false, err
 	}
 	sh.Stats = acc.finalizeStats()
+	if q.GatewayOnly && policy.needStats {
+		sh.Stats.GatewayCoverage = &coverage
+	}
 	sh.Models = acc.finalizeModels(false)
 	sh.ModelOptions = sh.Models
 	if opts.needModelOptions {

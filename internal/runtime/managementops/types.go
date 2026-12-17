@@ -238,8 +238,19 @@ type UsageQuery struct {
 	Scan        bool   `json:"scan"`
 }
 
+// GatewayCoverage counts gaps on the exact same ledger rows as the totals.
+// A zero amount can be either free or unpriced in old records. It does not
+// establish that a price was available. Combined projections omit this field.
+type GatewayCoverage struct {
+	CallsWithoutSession  int   `json:"callsWithoutSession"`
+	TokensWithoutSession int64 `json:"tokensWithoutSession"`
+	CallsWithoutCost     int   `json:"callsWithoutCost"`
+}
+
 // UsageStatsSummary 表示统计卡片聚合指标。
 type UsageStatsSummary struct {
+	GatewayCoverage *GatewayCoverage `json:"gatewayCoverage,omitempty"`
+
 	TotalCalls               int     `json:"totalCalls"`
 	TotalSessions            int     `json:"totalSessions"`
 	TotalPrompts             int     `json:"totalPrompts"`

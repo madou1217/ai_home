@@ -19,14 +19,16 @@ type RequestPage struct {
 	NextCursor string
 }
 
+// Keep the ordering key, exact filters and join direction bound to the same
+// population. The gap views are subsets of usage, not of delivery results.
+func (filter RequestFilter) ledgerView() bool {
+	return filter.View == "usage" || filter.View == "without-session" || filter.View == "without-cost"
+}
+
 func (filter RequestFilter) where(q UsageQuery) (string, []any, error) {
 	source := "g."
-	switch filter.View {
-	case "usage":
+	if filter.ledgerView() {
 		source = "u."
-	case "all", "failed", "succeeded":
-	default:
-		return "", nil, ErrInvalidUsageQuery
 	}
 	if historyLabel(filter.RequestID) != filter.RequestID || filter.AccountRef != "" && !isValidAccountRef(filter.AccountRef) || len(q.SessionID) > 256 || len(q.Model) > 256 || len(q.Provider) > 64 {
 		return "", nil, ErrInvalidUsageQuery
@@ -59,13 +61,21 @@ func (filter RequestFilter) where(q UsageQuery) (string, []any, error) {
 		terms = append(terms, "("+source+"timestamp_ms,"+source+"id) < (?,?)")
 		args = append(args, at, id)
 	}
-	switch filter.View {
-	case "usage":
+	if filter.ledgerView() {
 		terms = append(terms, gatewayFact)
+	}
+	switch filter.View {
+	case "all", "usage":
+	case "without-session":
+		terms = append(terms, gatewayMissingSession)
+	case "without-cost":
+		terms = append(terms, gatewayMissingCost)
 	case "failed":
 		terms = append(terms, "g.error_code <> ''")
 	case "succeeded":
 		terms = append(terms, "g.error_code = ''")
+	default:
+		return "", nil, ErrInvalidUsageQuery
 	}
 	return strings.Join(terms, " AND ") + " ORDER BY " + source + "timestamp_ms DESC," + source + "id DESC LIMIT ?", append(args, q.Limit+1), nil
 }
@@ -83,7 +93,7 @@ func (s *UsageStore) RequestPage(ctx context.Context, query UsageQuery, filter R
 		return RequestPage{}, err
 	}
 	prefix, source, join := "request:", "g.", `gateway_request_results g LEFT JOIN model_usage_records u ON u.event_key=g.event_key`
-	if filter.View == "usage" {
+	if filter.ledgerView() {
 		prefix, source, join = "usage:", "u.", `model_usage_records u LEFT JOIN gateway_request_results g ON g.event_key=u.event_key`
 	}
 	sqlText := fmt.Sprintf(`SELECT %[1]sid, %[1]stimestamp_ms, %[1]srequest_id, %[1]sprovider, %[1]saccount_ref,

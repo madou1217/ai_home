@@ -68,16 +68,24 @@ func (s *UsageStore) tryGatewayStats(ctx context.Context, q UsageQuery) (UsageSt
 func (s *UsageStore) readGatewayStats(ctx context.Context, conn *sql.Conn, q UsageQuery) (UsageStatsSummary, error) {
 	var stats UsageStatsSummary
 	where, args := gatewayWhere(q, true)
+	var coverage GatewayCoverage
 	err := conn.QueryRowContext(ctx, `
 		SELECT COUNT(*), COUNT(DISTINCT CASE WHEN session_id <> '' THEN provider || char(0) || session_id END),
 			COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),
 			COALESCE(SUM(cache_read_input_tokens), 0), COALESCE(SUM(cache_creation_input_tokens), 0),
-			COALESCE(SUM(reasoning_output_tokens), 0), COALESCE(SUM(total_tokens), 0), COALESCE(SUM(cost_usd), 0)
+			COALESCE(SUM(reasoning_output_tokens), 0), COALESCE(SUM(total_tokens), 0), COALESCE(SUM(cost_usd), 0),
+			COUNT(*) FILTER (WHERE `+gatewayMissingSession+`),
+			COALESCE(SUM(total_tokens) FILTER (WHERE `+gatewayMissingSession+`), 0),
+			COUNT(*) FILTER (WHERE `+gatewayMissingCost+`)
 		FROM model_usage_records u WHERE `+where, args...).Scan(&stats.TotalCalls, &stats.TotalSessions,
 		&stats.InputTokens, &stats.OutputTokens, &stats.CacheReadInputTokens, &stats.CacheCreationInputTokens,
-		&stats.ReasoningOutputTokens, &stats.TotalTokens, &stats.TotalCostUSD)
+		&stats.ReasoningOutputTokens, &stats.TotalTokens, &stats.TotalCostUSD,
+		&coverage.CallsWithoutSession, &coverage.TokensWithoutSession, &coverage.CallsWithoutCost)
 	if err != nil {
 		return UsageStatsSummary{}, err
+	}
+	if q.GatewayOnly {
+		stats.GatewayCoverage = &coverage
 	}
 	stats.TotalCostUSD = NormalizeUsageCostUSD(stats.TotalCostUSD)
 	return stats, nil

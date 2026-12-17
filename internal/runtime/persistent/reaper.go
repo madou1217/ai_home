@@ -84,6 +84,8 @@ type SessionRow struct {
 	WindowName string
 	Command    string
 	PanePID    int
+	// Pane is a server-side capability from CollectLiveSessions, never from a saved row.
+	Pane *LivePane `json:"-"`
 	// PaneDead 表示 tmux pane 已退出但 session 记录还在；它不是空闲可进入，
 	// 而是只能 resume 的已结束会话。
 	PaneDead         bool

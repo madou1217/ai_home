@@ -26,7 +26,7 @@ function recoveryReceipt(run, change) {
     || run.controlReceipts.some((r) => r !== receipt && r?.requestId === receipt.requestId)) return false;
   return receipt.digest === controlDigest({
     recovery: { expectedEventId: run.unconfirmed.eventId, expectedTreeSha: run.recovery.treeSha,
-      expectedProjectionDigest: run.recovery.discardedPlan?.digest ?? run.recovery.interactive?.digest ?? run.recovery.projection?.digest, effectsReviewed: true },
+      expectedProjectionDigest: run.recovery.discardedPlan?.digest ?? run.recovery.interactive?.digest ?? run.recovery.mixedExit?.digest ?? run.recovery.projection?.digest, effectsReviewed: true },
     targetStepIndex: 0, expectedRevision: run.revision, instruction: change.message, requestId: change.requestId,
   });
 }
@@ -139,7 +139,11 @@ function reconciledFailure(run, entries, hold, change, firstInput) {
   if (a !== undefined && (!a || plan || recovery.projection !== undefined || run.generation !== 1 || run.attempt !== 1
     || a.failedHooks !== 1 || !positive(a.terminalWrites) || a.terminalWrites > a.nativeCalls - a.nativeCommands
     || !Number.isSafeInteger(a.nonzeroExits) || a.nonzeroExits < 0 || a.nonzeroExits >= a.nativeCommands)) return false;
-  const p = plan ? recovery.discardedPlan : a ?? recovery.projection;
+  const mixed = recovery.mixedExit;
+  if (mixed !== undefined && (!mixed || plan || recovery.projection !== undefined || a !== undefined
+    || run.attempt < 2 || run.attempt !== run.generation || !present(run.parentRunId) || !objectId(run.inputBoundaryParent)
+    || !positive(mixed.nonzeroExits) || mixed.nonzeroExits >= mixed.nativeCommands)) return false;
+  const p = plan ? recovery.discardedPlan : a ?? mixed ?? recovery.projection;
   const draft = plan && p?.draftSha256 !== undefined;
   if (draft) {
     if (typeof p.draftSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(p.draftSha256)
@@ -181,7 +185,7 @@ function checkpointHeader(git, sha) {
 function verifyRecoveryBoundary(run, git, item, prior, index, verifySource) {
   const { sessionId, recovery } = run;
   const plan = run.stage === 'plan';
-  if (plan ? !recovery?.discardedPlan || recovery.projection !== undefined || recovery.interactive !== undefined
+  if (plan ? !recovery?.discardedPlan || recovery.projection !== undefined || recovery.interactive !== undefined || recovery.mixedExit !== undefined
     || run.boundarySha || run.boundaryParent || run.boundaryTurnId
     : run.stage !== 'do' || recovery?.discardedPlan !== undefined || !run.turnId || run.boundaryTurnId !== run.turnId
       || run.inputBoundaryParent !== run.boundaryParent) return false;

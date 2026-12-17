@@ -171,7 +171,10 @@ func verifyHeldShells(ctx context.Context, c CodexRPCClient, target stageControl
 		return err
 	}
 	rows, _ := page["data"].([]any)
-	if len(rows) != 1 || evidence.projection != nil && (evidence.projection.Plan != nil || evidence.projection.Interactive != nil) && page["nextCursor"] != nil {
+	if len(rows) != 1 {
+		return stageControlMismatch()
+	}
+	if p := evidence.projection; p != nil && (p.Plan != nil || p.DoLedger != nil) && (page["nextCursor"] != nil) != (p.Previous != "") {
 		return stageControlMismatch()
 	}
 	turn, _ := rows[0].(map[string]any)

@@ -26,7 +26,7 @@ type executionCalls struct {
 func newExecutionCalls() executionCalls {
 	return executionCalls{
 		projectionCalls: projectionCalls{map[string]bool{}, map[string]string{}, map[string]bool{}},
-		trace:           &interactiveTrace{InteractiveClosure: InteractiveClosure{messages: map[string][sha256.Size]byte{}}},
+		trace:           &interactiveTrace{login: map[string]bool{}, DoLedger: DoLedger{messages: map[string][sha256.Size]byte{}}},
 		available:       map[string]string{}, handles: map[string]string{}, polling: map[string]string{}, exits: map[string]int64{},
 	}
 }
@@ -111,11 +111,27 @@ func (c executionCalls) closed(p *ClosedProjection) bool {
 		}
 	}
 	l := c.trace
-	if l.Terminal == "" {
-		return l.Nonzero == 0
+	if l.Terminal == "" && l.Nonzero == 0 {
+		return true
 	}
-	if l.unsupported || p.Previous != "" || l.Writes == 0 || l.answer == "" || l.delivered != len(l.messages) || p.exits[l.Terminal] != 0 || c.handles[l.Terminal] == "" {
+	if l.unsupported || l.answer == "" || l.delivered != len(l.messages) || l.summaryBytes != 0 || p.Items[l.summaryID] != "" || len(c.exits) != len(p.exits) {
 		return false
+	}
+	if l.Terminal == "" {
+		// Only empty polls. Each positive exit has already matched both the
+		// function output and its native command item; RPC must still agree.
+		if l.Writes != 0 || l.Nonzero >= len(p.Commands) || p.Previous == "" {
+			return false
+		}
+	} else {
+		if p.Previous != "" || l.Writes == 0 || p.exits[l.Terminal] != 0 || c.handles[l.Terminal] == "" || len(p.Compactions) != 0 || l.summaryID != "" {
+			return false
+		}
+		for _, login := range l.login {
+			if login {
+				return false
+			}
+		}
 	}
 	for id := range c.pending {
 		if c.commands[id] == "" && p.Items[id] != "" {
@@ -123,7 +139,7 @@ func (c executionCalls) closed(p *ClosedProjection) bool {
 		}
 	}
 	l.Exits = p.exits
-	p.Interactive = &l.InteractiveClosure
+	p.DoLedger = &l.DoLedger
 	return true
 }
 

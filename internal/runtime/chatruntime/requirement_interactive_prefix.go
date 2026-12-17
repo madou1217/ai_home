@@ -2,7 +2,7 @@ package chatruntime
 
 import "github.com/madou1217/ai_home/internal/runtime/codexrollout"
 
-// A fresh Do can lose its projection with a terminal still open. Its start
+// A Do can lose its projection with a shell still open. For a terminal, its start
 // belongs to the persisted prefix, but its exit can be much later than the
 // first missing command. Never treat a derived settlement as that exit.
 type interactivePrefix struct {
@@ -13,11 +13,12 @@ type interactivePrefix struct {
 	preTool           map[string]any
 	failedHook        string
 	failedSeq         int64
-	terminalSettled   bool
+	settledShell      string
+	notices           projectionNotices
 }
 
 func newInteractivePrefix(p *codexrollout.ClosedProjection) *interactivePrefix {
-	return &interactivePrefix{proof: p, starts: p.Interactive.Starts, remaining: p.Interactive.Items, messages: map[string]string{}, hooks: map[string]map[string]any{}}
+	return &interactivePrefix{notices: projectionNotices{started: map[string]map[string]any{}, closed: map[string]bool{}}, proof: p, starts: p.DoLedger.Starts, remaining: p.DoLedger.Items, messages: map[string]string{}, hooks: map[string]map[string]any{}}
 }
 
 func (a *interactivePrefix) hook(ev EventEnvelope, item, detail map[string]any, records map[string]stageToolRecord) bool {
@@ -59,7 +60,7 @@ func (a *interactivePrefix) hook(ev EventEnvelope, item, detail map[string]any, 
 	}
 	// Only a recorded slow, failed synchronous pre-tool hook paired with
 	// the actual terminal launch is inspectable. Preserve it as a failure.
-	if name != "Hook: preToolUse" || item["status"] != "failed" || ms < 10000 || a.failedHook != "" || !CanonicalJSONEquals(a.preTool, input) {
+	if a.proof.DoLedger.Terminal == "" || name != "Hook: preToolUse" || item["status"] != "failed" || ms < 10000 || a.failedHook != "" || !CanonicalJSONEquals(a.preTool, input) {
 		return false
 	}
 	a.failedHook, a.failedSeq = id, ev.Seq
@@ -71,7 +72,7 @@ func (a *interactivePrefix) item(ev EventEnvelope, records map[string]stageToolR
 	detail, _ := item["detail"].(map[string]any)
 	id := ev.ItemID
 	kind := a.proof.Items[id]
-	if id == "" || item["id"] != id || item["turnId"] != ev.TurnID || a.terminalSettled {
+	if id == "" || item["id"] != id || item["turnId"] != ev.TurnID || a.settledShell != "" {
 		return false
 	}
 	if item["kind"] == "tool" {
@@ -80,16 +81,19 @@ func (a *interactivePrefix) item(ev EventEnvelope, records map[string]stageToolR
 	if !projectionKind(kind, item["kind"]) {
 		return false
 	}
-	l := a.proof.Interactive
+	l := a.proof.DoLedger
 	if ev.Type == "timeline.item.completed" {
 		if len(a.remaining) == 0 || a.remaining[0] != id {
 			return false
 		}
 		a.remaining = a.remaining[1:]
 	}
+	if kind == "ContextCompaction" {
+		return l.Terminal == "" && a.notices.record(ev, a.proof, item, detail) && !a.notices.settled
+	}
 	if kind == "CommandExecution" {
 		shell := stageShellFields(detail)
-		if shell.cwd != a.proof.Cwd || !a.proof.MatchesCommand(id, shell.process, shell.command) || !collectStageTool(ev, records) {
+		if shell.cwd != a.proof.Cwd || !a.proof.MatchesPersistedCommand(id, shell.process, shell.command) || !collectStageTool(ev, records) {
 			return false
 		}
 		if ev.Type == "timeline.item.started" {
@@ -132,20 +136,31 @@ func (a *interactivePrefix) settle(ev EventEnvelope, records map[string]stageToo
 	item, _ := ev.Payload["item"].(map[string]any)
 	detail, _ := item["detail"].(map[string]any)
 	id := ev.ItemID
-	if ev.Type != "timeline.item.completed" || ev.Payload["stageSettlement"] != true || id == "" || item["id"] != id || item["turnId"] != ev.TurnID || a.terminalSettled {
+	if ev.Type != "timeline.item.completed" || ev.Payload["stageSettlement"] != true || id == "" || item["id"] != id || item["turnId"] != ev.TurnID || a.settledShell != "" {
 		return false
 	}
 	// A completed commentary can be re-emitted as failed by UI cleanup.
 	// Bind it to the exact previously completed message, not just its ID.
 	if item["kind"] == "message" {
-		if a.messages[id] != "completed" || item["status"] != "failed" || detail["metrics"] == nil || detail["role"] != "assistant" || detail["phase"] != "commentary" || !a.proof.Interactive.MatchesMessage(id, asString(item["content"])) {
+		if a.messages[id] != "completed" || item["status"] != "failed" || detail["metrics"] == nil || detail["role"] != "assistant" || detail["phase"] != "commentary" || !a.proof.DoLedger.MatchesMessage(id, asString(item["content"])) {
 			return false
 		}
 		a.messages[id] = "settled"
 		return true
 	}
-	a.terminalSettled = id == a.proof.Interactive.Terminal && item["kind"] == "shell" && item["status"] == "unknown" && detail["exitCode"] == nil && collectStageTool(ev, records)
-	return a.terminalSettled
+	if terminal := a.proof.DoLedger.Terminal; terminal == "" {
+		if len(a.remaining) == 0 || a.remaining[0] != id {
+			return false
+		}
+	} else if terminal != id {
+		return false
+	}
+	shell := stageShellFields(detail)
+	if !a.proof.MatchesCommand(id, shell.process, shell.command) || item["kind"] != "shell" || item["status"] != "unknown" || detail["exitCode"] != nil || !collectStageTool(ev, records) {
+		return false
+	}
+	a.settledShell = id
+	return true
 }
 
 func (a *interactivePrefix) delta(ev EventEnvelope, rec stageToolRecord) bool {

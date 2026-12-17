@@ -3,21 +3,23 @@ package codexrollout
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"strings"
 )
 
-// InteractiveClosure is a failure ledger, never a successful Do. It is only
-// available for a fresh, single-thread turn with one fully closed terminal.
+// DoLedger is evidence for a failed projection, not a successful Do. A
+// terminal ledger and a non-interactive mixed-exit ledger are disjoint.
 // Command start order can differ from the completion order used by RPC.
-type InteractiveClosure struct {
+type DoLedger struct {
 	Terminal                       string
 	TerminalStarted, TerminalEnded int64
 	Writes, Nonzero                int
 	Exits                          map[string]int64
 	Starts, Items                  []string
 	messages                       map[string][sha256.Size]byte
+	masked                         map[string]projectionCommand
 }
 
-func (l *InteractiveClosure) MatchesMessage(id, text string) bool {
+func (l *DoLedger) MatchesMessage(id, text string) bool {
 	h, ok := l.messages[id]
 	return ok && text != "" && sha256.Sum256([]byte(text)) == h
 }
@@ -25,10 +27,14 @@ func (l *InteractiveClosure) MatchesMessage(id, text string) bool {
 // Track the extra constraints without changing which pre-existing non-tty
 // ledgers can be inspected. Never retain command output or terminal input.
 type interactiveTrace struct {
-	InteractiveClosure
-	unsupported bool
-	answer      string
-	delivered   int
+	DoLedger
+	unsupported   bool
+	login         map[string]bool
+	summaryID     string
+	summaryBytes  int
+	summaryDigest [sha256.Size]byte
+	answer        string
+	delivered     int
 }
 
 func (l *interactiveTrace) call(id string, args map[string]any, poll bool, at int64) {
@@ -50,9 +56,13 @@ func (l *interactiveTrace) call(id string, args map[string]any, poll bool, at in
 		return
 	}
 	l.Starts = append(l.Starts, id)
-	if args["login"] != false {
+	if login, ok := args["login"]; ok && login != true && login != false {
 		l.unsupported = true
 	}
+	if tty, ok := args["tty"]; ok && tty != true && tty != false {
+		l.unsupported = true
+	}
+	l.login[id] = args["login"] != false
 	if args["tty"] == true {
 		if l.Terminal != "" {
 			l.unsupported = true
@@ -82,10 +92,16 @@ func (l *interactiveTrace) item(event, item map[string]any, at int64) {
 			l.TerminalStarted, l.TerminalEnded = a, b
 		}
 		argv, _ := item["command"].([]any)
-		if len(argv) != 3 || argv[1] != "-c" {
-			l.unsupported = true
+		flag := "-c"
+		if l.login[id] {
+			flag = "-lc"
 		}
-	case "Reasoning", "UserMessage":
+		if len(argv) != 3 || argv[1] != flag {
+			l.unsupported = true
+		} else {
+			l.recordMaskedDisplay(id, argv, item)
+		}
+	case "Reasoning", "UserMessage", "ContextCompaction":
 	case "AgentMessage":
 		parts, _ := item["content"].([]any)
 		if len(parts) != 1 {
@@ -129,8 +145,30 @@ func (l *interactiveTrace) frame(p map[string]any) {
 	id := l.Items[len(l.Items)-1]
 	part, _ := parts[0].(map[string]any)
 	text, _ := part["text"].(string)
+	// The native summarizer emits a final_answer frame with no timeline
+	// item. It is not a user-visible reply. Bind it to the next actual
+	// compaction, never to a tool or the eventual answer.
+	if p["id"] != id && l.answer == "" && p["phase"] == "final_answer" && part["type"] == "output_text" && text != "" {
+		key, _ := p["id"].(string)
+		if !strings.HasPrefix(key, "msg_") || l.summaryID != "" || l.delivered != len(l.messages) {
+			l.unsupported = true
+		}
+		l.summaryID, l.summaryBytes, l.summaryDigest = key, len(text), sha256.Sum256([]byte(text))
+		return
+	}
 	if p["id"] != id || p["phase"] != "final_answer" && p["phase"] != "commentary" || part["type"] != "output_text" || !l.MatchesMessage(id, text) || (l.answer == id) != (p["phase"] == "final_answer") {
 		l.unsupported = true
 	}
 	l.delivered++
+}
+
+func (l *interactiveTrace) observeSummary(kind string, payload map[string]any) {
+	if l.summaryBytes == 0 || kind == "token_usage_record" || kind == "event_msg" && payload["type"] == "token_count" {
+		return
+	}
+	msg, _ := payload["message"].(string)
+	if kind != "compacted" || len(msg) < l.summaryBytes || sha256.Sum256([]byte(msg[len(msg)-l.summaryBytes:])) != l.summaryDigest {
+		l.unsupported = true
+	}
+	l.summaryBytes = 0
 }

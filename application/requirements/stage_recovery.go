@@ -57,7 +57,15 @@ type InteractiveRecovery struct {
 	FailedHooks    int `json:"failedHooks"`
 }
 
+// An older reader describes Projection as all-success. A non-interactive
+// continuation with failed commands must never be projected into that field.
+type MixedExitRecovery struct {
+	ProjectionRecovery
+	NonzeroExits int `json:"nonzeroExits"`
+}
+
 type StageRecoveryEvidence struct {
+	MixedExit      *MixedExitRecovery   `json:"mixedExit,omitempty"`
 	Interactive    *InteractiveRecovery `json:"interactive,omitempty"`
 	DiscardedPlan  *DiscardedPlan       `json:"discardedPlan,omitempty"`
 	FailedCommands int                  `json:"failedCommands"`
@@ -160,10 +168,17 @@ func (s *Service) verifyRecovery(ctx context.Context, item Requirement, old Stag
 	}
 	p := evidence.Projection
 	if old.Stage == "plan" {
-		if native == "" || p != nil || evidence.Interactive != nil || evidence.FailedCommands != 0 || !evidence.DiscardedPlan.valid(old) || evidence.DiscardedPlan.CompletedAt > s.Now() {
+		if native == "" || p != nil || evidence.Interactive != nil || evidence.MixedExit != nil || evidence.FailedCommands != 0 || !evidence.DiscardedPlan.valid(old) || evidence.DiscardedPlan.CompletedAt > s.Now() {
 			return "", empty, recoveryBase{}, ErrConflict
 		}
 		return native, evidence, base, nil
+	}
+	if m := evidence.MixedExit; m != nil {
+		if p != nil || evidence.Interactive != nil || old.Attempt < 2 || old.Generation != old.Attempt || old.InputBoundaryParent == "" || old.ParentRunID == "" ||
+			m.NativeCalls > 32768 || m.NonzeroExits < 1 || m.NonzeroExits >= m.NativeCommands || int64(m.NativeCommands-m.MissingCommands) > old.Cursor || m.CompletedAt > s.Now() {
+			return "", empty, recoveryBase{}, ErrConflict
+		}
+		p = &m.ProjectionRecovery
 	}
 	if a := evidence.Interactive; a != nil {
 		if p != nil || old.Generation != 1 || old.Attempt != 1 || a.FailedHooks != 1 || a.NativeCalls > 32768 || a.TerminalWrites < 1 ||
@@ -245,6 +260,8 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 	digest := ""
 	if p := evidence.Projection; p != nil {
 		digest = p.Digest
+	} else if evidence.MixedExit != nil {
+		digest = evidence.MixedExit.Digest
 	} else if evidence.Interactive != nil {
 		digest = evidence.Interactive.Digest
 	} else if evidence.DiscardedPlan != nil {
@@ -308,7 +325,7 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 	record(r, r.ID)
 	r.Status = "failed"
 	r.CurrentAction, r.NextAction = "原轮次失败，已核对迟到的失败回执和外部影响", ""
-	if evidence.Projection != nil || evidence.Interactive != nil {
+	if evidence.Projection != nil || evidence.Interactive != nil || evidence.MixedExit != nil {
 		r.CurrentAction = "管理端时间线写入失败，已核对原生完成回执和外部影响，未验收"
 	}
 	r.Recovery = &StageRecovery{NativeTurnID: native, StageRecoveryEvidence: evidence, TreeSHA: boundary.TreeSHA, EffectsReviewed: true, At: s.Now()}

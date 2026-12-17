@@ -17,7 +17,7 @@ type StageHold struct {
 
 // Resuming a thread may import the previous turn between turn.started and
 // the new native anchor. Verify its actual owner before skipping any import.
-func (r *EventRepository) projectionParent(ctx context.Context, sid string, seq int64, held StageHold) error {
+func (r *EventRepository) projectionParent(ctx context.Context, sid string, seq int64, held StageHold, previousRun *string) error {
 	if held.ParentTurn == "" {
 		if held.Projection.Previous != "" {
 			return stageControlMismatch()
@@ -30,16 +30,16 @@ func (r *EventRepository) projectionParent(ctx context.Context, sid string, seq 
 	}
 	return r.db.withRead(ctx, func(db *sql.DB) error {
 		var n int
-		err := db.QueryRowContext(ctx, `SELECT count(*) FROM chat_runtime_events a JOIN chat_runtime_events e ON a.session_id=e.session_id
+		err := db.QueryRowContext(ctx, `SELECT count(*), COALESCE(MAX(e.run_id), '') FROM chat_runtime_events a JOIN chat_runtime_events e ON a.session_id=e.session_id
 			WHERE e.session_id=? AND e.seq=? AND e.type='turn.completed' AND e.turn_id=? AND a.seq<e.seq
 			AND a.type IN ('session.runtime.bound','session.runtime.rebound')
 			AND json_extract(a.payload_json,'$.runtimeBinding.stageCanonicalTurnId')=e.turn_id
 			AND json_extract(a.payload_json,'$.runtimeBinding.nativeSessionId')=?
-			AND json_extract(a.payload_json,'$.runtimeBinding.stageNativeTurnId')=?`, sid, seq, held.ParentTurn, p.Thread, p.Previous).Scan(&n)
+			AND json_extract(a.payload_json,'$.runtimeBinding.stageNativeTurnId')=?`, sid, seq, held.ParentTurn, p.Thread, p.Previous).Scan(&n, previousRun)
 		if err != nil {
 			return err
 		}
-		if n != 1 {
+		if n != 1 || *previousRun == "" {
 			return stageControlMismatch()
 		}
 		return nil
@@ -54,7 +54,8 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 	if p.Turn != target.native || p.Thread != target.thread || p.Cwd != s.ProjectPath || p.CompletedAt == held.At || p.CompletedAt < held.At && p.Plan == nil {
 		return nil, stageControlMismatch()
 	}
-	if err := r.projectionParent(ctx, s.SessionID, seq, held); err != nil {
+	var previousRun string
+	if err := r.projectionParent(ctx, s.SessionID, seq, held, &previousRun); err != nil {
 		return nil, err
 	}
 	evidence := &stageShellEvidence{projection: p, commands: map[string]stageToolRecord{}}
@@ -66,13 +67,19 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 	var interactive *interactivePrefix
 	var life *projectionLifecycle
 	mode := "plan"
-	if p.Interactive != nil {
-		if seq != 1 || held.ParentTurn != "" || p.Plan != nil || requirementStage(s)["approvalMode"] != "bypass" ||
-			p.Interactive.TerminalStarted >= held.At || p.Interactive.TerminalEnded <= held.At {
+	if p.DoLedger != nil {
+		if p.Plan != nil || requirementStage(s)["approvalMode"] != "bypass" {
+			return nil, stageControlMismatch()
+		}
+		if p.DoLedger.Terminal == "" {
+			if previousRun == "" || previousRun == target.run || seq <= 1 {
+				return nil, stageControlMismatch()
+			}
+		} else if seq != 1 || held.ParentTurn != "" || p.DoLedger.TerminalStarted >= held.At || p.DoLedger.TerminalEnded <= held.At {
 			return nil, stageControlMismatch()
 		}
 		interactive = newInteractivePrefix(p)
-		life = &projectionLifecycle{messages: interactive.messages}
+		life = &projectionLifecycle{messages: interactive.messages, previousRun: previousRun}
 		mode = "bypass"
 	}
 	if p.Plan != nil {
@@ -233,7 +240,7 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 			}
 		}
 	}
-	if interactive != nil && (!interactive.terminalSettled || len(interactive.hooks) != 0 || interactive.failedHook == "" || !life.finalPolicy || commands+1 != len(p.Interactive.Starts)-len(interactive.starts)) {
+	if interactive != nil && (interactive.settledShell == "" || len(interactive.hooks) != 0 || len(interactive.notices.started) != 0 || (interactive.failedHook == "") != (p.DoLedger.Terminal == "") || !life.finalPolicy || commands+1 != len(p.DoLedger.Starts)-len(interactive.starts)) {
 		return nil, stageControlMismatch()
 	}
 	for id, rec := range records {
@@ -241,11 +248,11 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 			if id == interactive.failedHook {
 				continue
 			}
-			if id == p.Interactive.Terminal {
+			if id == interactive.settledShell {
 				evidence.unresolved++
 				continue
 			}
-			if rec.kind == "shell" && rec.status == "failed" && p.Interactive.Exits[id] > 0 {
+			if rec.kind == "shell" && rec.status == "failed" && p.DoLedger.Exits[id] > 0 {
 				evidence.commands[id] = rec
 				continue
 			}
@@ -341,7 +348,7 @@ func (e *stageShellEvidence) verifyCompletedTurn(turn map[string]any, items []an
 		if p.Plan != nil && (len(p.Plan.ItemOrder) != len(items) || p.Plan.ItemOrder[i] != id || item["pluginId"] != nil || item["scriptPath"] != nil) {
 			return stageControlMismatch()
 		}
-		if l := p.Interactive; l != nil {
+		if l := p.DoLedger; l != nil {
 			if len(l.Items) != len(items) || l.Items[i] != id || item["pluginId"] != nil || item["scriptPath"] != nil || p.Items[id] != "CommandExecution" && item["status"] != nil {
 				return stageControlMismatch()
 			}
@@ -375,12 +382,12 @@ func (e *stageShellEvidence) verifyCompletedTurn(turn map[string]any, items []an
 		shell := stageShellFields(item)
 		exit, valid := asSafeInt64(item["exitCode"])
 		wantExit, status := int64(0), "completed"
-		if p.Plan != nil || p.Interactive != nil {
+		if p.Plan != nil || p.DoLedger != nil {
 			var exits map[string]int64
 			if p.Plan != nil {
 				exits = p.Plan.Exits
 			} else {
-				exits = p.Interactive.Exits
+				exits = p.DoLedger.Exits
 			}
 			var ok bool
 			wantExit, ok = exits[id]
@@ -392,10 +399,12 @@ func (e *stageShellEvidence) verifyCompletedTurn(turn map[string]any, items []an
 			}
 		}
 		if kind != "commandExecution" || item["status"] != status || item["source"] != "unifiedExecStartup" || !valid || exit != wantExit ||
-			shell.cwd != p.Cwd || !p.MatchesCommand(id, shell.process, shell.command) || commands >= len(p.CommandOrder) || p.CommandOrder[commands] != id {
+			shell.cwd != p.Cwd || commands >= len(p.CommandOrder) || p.CommandOrder[commands] != id {
 			return stageControlMismatch()
 		}
-		if want, known := e.commands[id]; known != (commands < len(e.commands)) || known && shell != want.shell {
+		want, known := e.commands[id]
+		if known != (commands < len(e.commands)) || known && (shell != want.shell || !p.MatchesPersistedCommand(id, shell.process, shell.command)) ||
+			!known && !p.MatchesCommand(id, shell.process, shell.command) {
 			return stageControlMismatch()
 		}
 		commands++

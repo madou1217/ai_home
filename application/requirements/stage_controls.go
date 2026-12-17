@@ -378,7 +378,7 @@ func (s *Service) saveReplan(ctx context.Context, item *Requirement, r *StageRun
 		note = "已核对迟到的失败回执与现场，原轮次仍为失败；从新修订重新规划"
 		if r.Recovery.DiscardedPlan != nil {
 			note = "已核对只读规划失败和外部影响，保留失败记录，不采用原计划；从原输入重新规划"
-		} else if r.Recovery.Projection != nil || r.Recovery.Interactive != nil {
+		} else if r.Recovery.Projection != nil || r.Recovery.Interactive != nil || r.Recovery.MixedExit != nil {
 			note = "已核对原生完成回执和现场，保留管理端写入失败记录；仅重新规划，未验收"
 		}
 	}

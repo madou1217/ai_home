@@ -17,6 +17,7 @@ type planPrefix struct {
 
 type projectionLifecycle struct {
 	initialPolicy, bound, settling, finalPolicy bool
+	previousRun                                 string
 	messages                                    map[string]string
 	settled                                     map[string]bool
 }
@@ -45,7 +46,11 @@ func (p *projectionLifecycle) policy(ev EventEnvelope, s *Session, queued bool, 
 			return false
 		}
 		initial := CloneMap(s.Policy)
-		delete(initial, "queueControl")
+		if p.previousRun == "" {
+			delete(initial, "queueControl")
+		} else {
+			initial["queueControl"] = map[string]any{"paused": false, "reason": "completed", "lastRunId": p.previousRun}
+		}
 		p.initialPolicy = CanonicalJSONEquals(v, initial)
 		return p.initialPolicy
 	}

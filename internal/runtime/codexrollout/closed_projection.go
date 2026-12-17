@@ -17,7 +17,7 @@ import (
 // ClosedProjection is evidence, not a successful stage result. Only IDs,
 // counts and a digest cross the reader boundary, never stdin or command data.
 type ClosedProjection struct {
-	Interactive                         *InteractiveClosure
+	DoLedger                            *DoLedger
 	exits                               map[string]int64
 	Plan                                *PlanClosure
 	Thread, Turn, Previous, Cwd, Digest string
@@ -219,6 +219,7 @@ func (t HistoricalTurn) closedProjection(ctx context.Context, scan *bufio.Scanne
 		if !t.ownsStageRecord(p) {
 			return nil
 		}
+		calls.trace.observeSummary(kind, p)
 		digest.Write(scan.Bytes())
 		digest.Write([]byte{'\n'})
 		switch {

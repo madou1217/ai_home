@@ -3,7 +3,7 @@ package main
 // `aih limits`：并发/速率上限的离线查看、写入与生效值预览。
 //
 // 全局配置写入 config:server 的 concurrency 对象（与 WebUI 同源）；账号覆盖
-// 写入 aih.db 的 account_concurrency_limits。本轮只存储与预览，不执行拦截。
+// 写入 aih.db 的 account_concurrency_limits。离线读取不代表 Server 已加载。
 
 import (
 	"context"
@@ -37,7 +37,7 @@ func showLimitsUsage(runtime commandRuntime) {
 		"",
 		"说明:",
 		"  全局配置写入 config:server.concurrency；账号覆盖写入 account_concurrency_limits。",
-		"  并发上限已执行拦截；RPM/TPM 只存储与预览。",
+		"  账号与模型并发同时受限；RPM/TPM 仅针对账号总量。离线配置由运行中网关定期读取。",
 	}
 	for _, line := range lines {
 		_, _ = fmt.Fprintln(runtime.stdout, line)
@@ -88,10 +88,10 @@ func limitsShow(ctx context.Context, home string, runtime commandRuntime, args [
 	}
 	if *asJSON {
 		return json.NewEncoder(runtime.stdout).Encode(map[string]any{
-			"ok": true, "concurrency": config, "enforced": false,
+			"ok": true, "concurrency": config, "enforced": false, "source": "stored",
 		})
 	}
-	_, _ = fmt.Fprintln(runtime.stdout, "CONCURRENCY（并发与 RPM/TPM/每日 token 准入已启用）")
+	_, _ = fmt.Fprintln(runtime.stdout, "CONCURRENCY（离线配置，实际生效值请在网关查看）")
 	_, _ = fmt.Fprintf(runtime.stdout, "systemMax:          %d\n", config.SystemMax)
 	_, _ = fmt.Fprintf(runtime.stdout, "queueLimit:         %d\n", config.QueueLimit)
 	_, _ = fmt.Fprintf(runtime.stdout, "queueWaitTimeoutMs: %d\n", config.QueueWaitTimeoutMS)
@@ -171,9 +171,9 @@ func limitsSetProvider(ctx context.Context, home string, runtime commandRuntime,
 		return err
 	}
 	if *asJSON {
-		return json.NewEncoder(runtime.stdout).Encode(map[string]any{"ok": true, "provider": provider, "max": saved.ProviderDefaults[provider], "enforced": false})
+		return json.NewEncoder(runtime.stdout).Encode(map[string]any{"ok": true, "provider": provider, "max": saved.ProviderDefaults[provider], "enforced": false, "source": "stored"})
 	}
-	_, _ = fmt.Fprintf(runtime.stdout, "已设置 %s 默认并发 = %d（已生效）\n", provider, saved.ProviderDefaults[provider])
+	_, _ = fmt.Fprintf(runtime.stdout, "已设置 %s 默认并发 = %d（等待网关同步）\n", provider, saved.ProviderDefaults[provider])
 	return nil
 }
 
@@ -214,6 +214,9 @@ func limitsSetAccount(ctx context.Context, home string, runtime commandRuntime, 
 	if err := flags.Parse(flagArgs); err != nil || len(positional) != 1 || *maxConcurrency < 0 {
 		return errors.New("limits set-account <accountRef> [--model <model>] --max N [--rpm N] [--tpm N]")
 	}
+	if strings.TrimSpace(*model) != "" && (*rpm > 0 || *tpm > 0) {
+		return errors.New("RPM/TPM 仅支持账号总量，请移除 --model 或速率参数")
+	}
 	accountRef := strings.TrimSpace(positional[0])
 	if accountRef == "" {
 		return errors.New("accountRef 不能为空")
@@ -248,9 +251,9 @@ func limitsSetAccount(ctx context.Context, home string, runtime commandRuntime, 
 		return err
 	}
 	if *asJSON {
-		return json.NewEncoder(runtime.stdout).Encode(map[string]any{"ok": true, "limit": limit, "enforced": false})
+		return json.NewEncoder(runtime.stdout).Encode(map[string]any{"ok": true, "limit": limit, "enforced": false, "source": "stored"})
 	}
-	_, _ = fmt.Fprintf(runtime.stdout, "已设置账号覆盖: account=%s model=%s max=%d rpm=%d tpm=%d（并发与 RPM/TPM 已生效）\n",
+	_, _ = fmt.Fprintf(runtime.stdout, "已设置账号覆盖: account=%s model=%s max=%d rpm=%d tpm=%d（等待网关同步；速率仅作用于账号总量）\n",
 		limit.AccountRef, displayOrAll(limit.ModelID), limit.MaxConcurrency, limit.RPMLimit, limit.TPMLimit)
 	return nil
 }
@@ -310,7 +313,8 @@ func limitsPreview(ctx context.Context, home string, runtime commandRuntime, arg
 	if err != nil {
 		return err
 	}
-	accountMax := config.AccountConcurrency(*provider, *accountRef, *model, limits)
+	accountMax := config.AccountTotal(*provider, *accountRef, limits)
+	modelMax := config.AccountModelConcurrency(*accountRef, *model, limits)
 	keyMax := 0
 	key := strings.TrimSpace(*keyID)
 	if key != "" && key != coreclientkeys.MasterKeyID {
@@ -322,21 +326,23 @@ func limitsPreview(ctx context.Context, home string, runtime commandRuntime, arg
 		if getErr != nil {
 			return getErr
 		}
+		if !loaded.Active() {
+			return errors.New("客户端 Key 已停用")
+		}
 		keyMax = config.KeyConcurrency(loaded.Limits.MaxConcurrency)
 	}
-	effective := config.ClampToSystem(accountMax)
-	if keyMax > 0 && (effective <= 0 || keyMax < effective) {
-		effective = keyMax
-	}
+	effective := concurrency.TightestLimit(config.SystemMax, accountMax, modelMax, keyMax)
 	result := map[string]any{
 		"ok":                 true,
 		"enforced":           false,
+		"source":             "stored",
 		"provider":           strings.TrimSpace(*provider),
 		"account":            strings.TrimSpace(*accountRef),
 		"model":              strings.TrimSpace(*model),
 		"key":                key,
 		"systemMax":          config.SystemMax,
 		"accountMax":         accountMax,
+		"modelMax":           modelMax,
 		"keyMax":             keyMax,
 		"providerDefault":    config.ProviderDefaults[strings.ToLower(strings.TrimSpace(*provider))],
 		"accountDefault":     config.AccountDefault,
@@ -351,8 +357,8 @@ func limitsPreview(ctx context.Context, home string, runtime commandRuntime, arg
 	_, _ = fmt.Fprintf(runtime.stdout, "PROVIDER=%s ACCOUNT=%s MODEL=%s KEY=%s\n",
 		displayOrAll(result["provider"].(string)), displayOrAll(result["account"].(string)),
 		displayOrAll(result["model"].(string)), displayOrAll(key))
-	_, _ = fmt.Fprintf(runtime.stdout, "systemMax=%d accountMax=%d keyMax=%d effective=%d\n", config.SystemMax, accountMax, keyMax, effective)
-	_, _ = fmt.Fprintf(runtime.stdout, "providerDefault=%d accountDefault=%d (not enforced)\n",
+	_, _ = fmt.Fprintf(runtime.stdout, "systemMax=%d accountMax=%d modelMax=%d keyMax=%d effective=%d\n", config.SystemMax, accountMax, modelMax, keyMax, effective)
+	_, _ = fmt.Fprintf(runtime.stdout, "providerDefault=%d accountDefault=%d (offline preview)\n",
 		result["providerDefault"].(int), config.AccountDefault)
 	return nil
 }
@@ -395,9 +401,9 @@ func openLimitsStore(ctx context.Context, home string) (*sqliteaccount.Store, er
 
 func printLimitsConfig(runtime commandRuntime, config concurrency.Config, asJSON bool) error {
 	if asJSON {
-		return json.NewEncoder(runtime.stdout).Encode(map[string]any{"ok": true, "concurrency": config, "enforced": false})
+		return json.NewEncoder(runtime.stdout).Encode(map[string]any{"ok": true, "concurrency": config, "enforced": false, "source": "stored"})
 	}
-	_, _ = fmt.Fprintf(runtime.stdout, "已保存并热生效: systemMax=%d queueLimit=%d queueWaitTimeoutMs=%d retryAfterSeconds=%d accountDefault=%d\n",
+	_, _ = fmt.Fprintf(runtime.stdout, "已保存，等待网关同步: systemMax=%d queueLimit=%d queueWaitTimeoutMs=%d retryAfterSeconds=%d accountDefault=%d\n",
 		config.SystemMax, config.QueueLimit, config.QueueWaitTimeoutMS, config.RetryAfterSeconds, config.AccountDefault)
 	return nil
 }

@@ -21,7 +21,7 @@ type Config struct {
 	ProviderDefaults   map[string]int `json:"providerDefaults"`
 }
 
-// AccountLimit 是单个账号或账号+模型的覆盖值；0 表示未配置。
+// AccountLimit 是单个账号或账号+模型的覆盖值；存在覆盖且值为 0 表示该层不限。
 type AccountLimit struct {
 	AccountRef     string
 	ModelID        string // "" = 账号总量
@@ -76,20 +76,21 @@ func ParseConfig(raw any) (Config, error) {
 	return config, nil
 }
 
-// AccountConcurrency 按层级解析某账号/模型的并发上限。
-//
-// 显式覆盖行存在就以它为准（0 表示不限），不再回落到 Provider 默认：
-// UI 与 CLI 里「0 = 不限」是用户明确取消该层天花板，而不是"未配置"。
-func (config Config) AccountConcurrency(
-	provider string,
-	accountRef string,
-	model string,
-	limits []AccountLimit,
-) int {
-	if value, ok := config.accountModelLimit(accountRef, model, limits); ok {
-		return value
+// TightestLimit returns the smallest positive ceiling. An unlimited layer
+// cannot cancel a stricter system, key, account or model cap.
+func TightestLimit(limits ...int) int {
+	var result int
+	for _, limit := range limits {
+		if limit > 0 && (result == 0 || limit < result) {
+			result = limit
+		}
 	}
-	return config.AccountTotal(provider, accountRef, limits)
+	return result
+}
+
+// AccountConcurrency is the combined ceiling, not the model override alone.
+func (config Config) AccountConcurrency(provider, accountRef, model string, limits []AccountLimit) int {
+	return TightestLimit(config.AccountTotal(provider, accountRef, limits), config.AccountModelConcurrency(accountRef, model, limits))
 }
 
 // AccountTotal 返回账号总量的并发上限：显式账号总量 → Provider 默认 → 全局账号默认。

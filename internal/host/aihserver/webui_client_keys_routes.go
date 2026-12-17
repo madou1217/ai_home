@@ -21,7 +21,6 @@ func buildWebUIClientKeyRoutes(dependencies webuiRouteDependencies) ([]webuiRout
 		Authorizer: dependencies.Authorizer,
 		Keys:       keys,
 		Stats:      clientkeystats.Current(),
-		AIHomeDir:  dependencies.AIHomeDir,
 		Limits:     dependencies.Store,
 	})
 	if err != nil {

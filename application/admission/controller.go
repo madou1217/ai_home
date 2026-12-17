@@ -41,22 +41,24 @@ type KeyLimitSource func(keyID string) (KeyLimits, bool)
 
 // resolved 是一次准入在某一时刻解析出的全部天花板。
 type resolved struct {
-	provider     string
-	accountRef   string
-	model        string
-	keyID        string
-	keyLimit     int
-	accountLimit int
-	modelLimit   int
-	systemMax    int
-	queueLimit   int
-	keyRPM       int
-	keyTPM       int
-	keyDaily     int
-	accountRPM   int
-	accountTPM   int
-	retryAfter   time.Duration
-	waitTimeout  time.Duration
+	provider      string
+	accountRef    string
+	model         string
+	keyID         string
+	keyLimit      int
+	keyConfigured int
+	keyKnown      bool
+	accountLimit  int
+	modelLimit    int
+	systemMax     int
+	queueLimit    int
+	keyRPM        int
+	keyTPM        int
+	keyDaily      int
+	accountRPM    int
+	accountTPM    int
+	retryAfter    time.Duration
+	waitTimeout   time.Duration
 }
 
 func (item resolved) accountModelKey() string {
@@ -95,6 +97,7 @@ func (item *waiter) outcome() (*Lease, error) {
 
 // Controller 持有配置快照、运行态计数和有界 FIFO 队列。
 type Controller struct {
+	refreshMu  sync.Mutex // serialize account-limit reads, never hold the admission lock during I/O
 	mu         sync.Mutex
 	config     concurrency.Config
 	limits     []concurrency.AccountLimit

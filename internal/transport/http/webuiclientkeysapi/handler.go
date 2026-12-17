@@ -22,6 +22,7 @@ import (
 
 	clientkeysapp "github.com/madou1217/ai_home/application/clientkeys"
 	"github.com/madou1217/ai_home/application/clientkeystats"
+	accountcore "github.com/madou1217/ai_home/core/accounts"
 	coreclientkeys "github.com/madou1217/ai_home/core/clientkeys"
 	"github.com/madou1217/ai_home/core/concurrency"
 )
@@ -45,6 +46,7 @@ type Authorizer interface {
 
 // LimitStore 是账号并发覆盖的读写端口。
 type LimitStore interface {
+	GetByRef(context.Context, accountcore.AccountRef) (accountcore.Account, error)
 	ListAccountConcurrencyLimits(ctx context.Context) ([]concurrency.AccountLimit, error)
 	SetAccountConcurrencyLimit(ctx context.Context, limit concurrency.AccountLimit) error
 	DeleteAccountConcurrencyLimit(ctx context.Context, accountRef, modelID string) (bool, error)
@@ -55,7 +57,6 @@ type Dependencies struct {
 	Authorizer Authorizer
 	Keys       *clientkeysapp.Service
 	Stats      *clientkeystats.Tracker
-	AIHomeDir  string
 	Limits     LimitStore
 }
 
@@ -64,7 +65,6 @@ type Handler struct {
 	authorizer Authorizer
 	keys       *clientkeysapp.Service
 	stats      *clientkeystats.Tracker
-	aiHomeDir  string
 	limits     LimitStore
 }
 
@@ -77,7 +77,6 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		authorizer: dependencies.Authorizer,
 		keys:       dependencies.Keys,
 		stats:      dependencies.Stats,
-		aiHomeDir:  dependencies.AIHomeDir,
 		limits:     dependencies.Limits,
 	}, nil
 }

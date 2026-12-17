@@ -90,6 +90,8 @@ func (controller *Controller) RefreshAccountLimits(ctx context.Context, source A
 	if controller == nil || source == nil {
 		return nil
 	}
+	controller.refreshMu.Lock()
+	defer controller.refreshMu.Unlock()
 	limits, err := source.ListAccountConcurrencyLimits(ctx)
 	if err != nil {
 		return err

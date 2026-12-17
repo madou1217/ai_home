@@ -7,13 +7,15 @@ package webuiclientkeysapi
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
+	accountapp "github.com/madou1217/ai_home/application/accounts"
 	"github.com/madou1217/ai_home/application/admission"
+	accountcore "github.com/madou1217/ai_home/core/accounts"
 	coreclientkeys "github.com/madou1217/ai_home/core/clientkeys"
 	"github.com/madou1217/ai_home/core/concurrency"
-	"github.com/madou1217/ai_home/internal/transport/http/webuiserverconfigapi"
 )
 
 // ServeEffectiveConcurrency 返回某个 provider/账号/模型/Key 组合的生效值预览。
@@ -26,57 +28,45 @@ func (handler *Handler) ServeEffectiveConcurrency(response http.ResponseWriter, 
 		writeError(response, http.StatusMethodNotAllowed, "method_not_allowed")
 		return
 	}
-	config, err := handler.loadConcurrencyConfig(request)
-	if err != nil {
-		writeError(response, http.StatusInternalServerError, "concurrency_config_unavailable")
+	controller := admission.Current()
+	if controller == nil {
+		writeError(response, http.StatusServiceUnavailable, "admission_unavailable")
 		return
 	}
-	limits := []concurrency.AccountLimit{}
-	if handler.limits != nil {
-		if loaded, loadErr := handler.limits.ListAccountConcurrencyLimits(request.Context()); loadErr == nil {
-			limits = loaded
-		}
-	}
 	query := request.URL.Query()
-	provider := strings.TrimSpace(query.Get("provider"))
+	provider := strings.ToLower(strings.TrimSpace(query.Get("provider")))
 	accountRef := strings.TrimSpace(query.Get("account"))
-	model := strings.TrimSpace(query.Get("model"))
-	accountMax := config.AccountConcurrency(provider, accountRef, model, limits)
-	accountRPM := config.AccountRPM(accountRef, limits)
-	accountTPM := config.AccountTPM(accountRef, limits)
-	keyMax := 0
-	keyRPM := 0
-	keyTPM := 0
-	keyDaily := 0
-	if keyID := strings.TrimSpace(query.Get("key")); keyID != "" && keyID != coreclientkeys.MasterKeyID {
-		if key, getErr := handler.keys.Get(request.Context(), keyID); getErr == nil {
-			keyMax = config.KeyConcurrency(key.Limits.MaxConcurrency)
-			keyRPM = key.Limits.RPMLimit
-			keyTPM = key.Limits.TPMLimit
-			keyDaily = key.Limits.DailyTokenLimit
+	if accountRef != "" {
+		var ok bool
+		provider, ok = handler.accountProvider(response, request, provider, accountRef)
+		if !ok {
+			return
 		}
 	}
-	effective := config.ClampToSystem(accountMax)
-	if keyMax > 0 && (effective <= 0 || keyMax < effective) {
-		effective = keyMax
+	keyID := strings.TrimSpace(query.Get("key"))
+	live := controller.Preview(admission.Request{Provider: provider, AccountRef: accountRef, Model: query.Get("model"), KeyID: keyID})
+	if keyID != "" && keyID != coreclientkeys.MasterKeyID && !live.KeyKnown {
+		writeError(response, http.StatusNotFound, "active_key_not_found")
+		return
 	}
-	providerDefault := config.ProviderDefaults[strings.ToLower(provider)]
-	live := admission.Observe(provider, accountRef, model)
+	config, key := live.Config, live.Key
 	writeJSON(response, http.StatusOK, map[string]any{
 		"ok":                 true,
 		"enforced":           true,
+		"config":             config,
+		"modelMax":           live.ModelLimit,
 		"rateLimitsEnforced": true,
 		"systemMax":          config.SystemMax,
-		"accountMax":         accountMax,
-		"keyMax":             keyMax,
-		"accountRpmLimit":    accountRPM,
-		"accountTpmLimit":    accountTPM,
-		"keyRpmLimit":        keyRPM,
-		"keyTpmLimit":        keyTPM,
-		"keyDailyTokenLimit": keyDaily,
-		"providerDefault":    providerDefault,
+		"accountMax":         live.AccountLimit,
+		"keyMax":             key.MaxConcurrency,
+		"accountRpmLimit":    live.AccountRPM,
+		"accountTpmLimit":    live.AccountTPM,
+		"keyRpmLimit":        key.RPMLimit,
+		"keyTpmLimit":        key.TPMLimit,
+		"keyDailyTokenLimit": key.DailyTokenLimit,
+		"providerDefault":    config.ProviderDefaults[provider],
 		"accountDefault":     config.AccountDefault,
-		"effective":          effective,
+		"effective":          live.Effective,
 		"queueLimit":         config.QueueLimit,
 		"queueWaitTimeoutMs": config.QueueWaitTimeoutMS,
 		"retryAfterSeconds":  config.RetryAfterSeconds,
@@ -84,6 +74,7 @@ func (handler *Handler) ServeEffectiveConcurrency(response http.ResponseWriter, 
 			"system":  live.SystemInFlight,
 			"account": live.AccountInFlight,
 			"model":   live.ModelInFlight,
+			"key":     live.KeyInFlight,
 		},
 	})
 }
@@ -100,6 +91,9 @@ func (handler *Handler) ServeAccountConcurrency(response http.ResponseWriter, re
 	accountRef := strings.TrimSpace(request.PathValue("accountRef"))
 	if accountRef == "" {
 		writeError(response, http.StatusBadRequest, "invalid_account")
+		return
+	}
+	if _, ok := handler.accountProvider(response, request, request.PathValue("provider"), accountRef); !ok {
 		return
 	}
 	switch request.Method {
@@ -128,12 +122,13 @@ func (handler *Handler) ServeAccountConcurrency(response http.ResponseWriter, re
 			writeError(response, http.StatusBadRequest, "invalid_payload")
 			return
 		}
+		payload.ModelID = strings.TrimSpace(payload.ModelID)
 		if payload.Delete {
 			if _, err := handler.limits.DeleteAccountConcurrencyLimit(request.Context(), accountRef, payload.ModelID); err != nil {
 				writeError(response, http.StatusInternalServerError, "limits_write_failed")
 				return
 			}
-			writeJSON(response, http.StatusOK, map[string]any{"ok": true, "deleted": true})
+			writeJSON(response, http.StatusOK, map[string]any{"ok": true, "deleted": true, "applied": handler.refreshLimits(request)})
 			return
 		}
 		if payload.MaxConcurrency < 0 || payload.RPMLimit < 0 || payload.TPMLimit < 0 {
@@ -142,7 +137,7 @@ func (handler *Handler) ServeAccountConcurrency(response http.ResponseWriter, re
 		}
 		limit := concurrency.AccountLimit{
 			AccountRef:     accountRef,
-			ModelID:        strings.TrimSpace(payload.ModelID),
+			ModelID:        payload.ModelID,
 			MaxConcurrency: payload.MaxConcurrency,
 			RPMLimit:       payload.RPMLimit,
 			TPMLimit:       payload.TPMLimit,
@@ -151,20 +146,37 @@ func (handler *Handler) ServeAccountConcurrency(response http.ResponseWriter, re
 			writeError(response, http.StatusInternalServerError, "limits_write_failed")
 			return
 		}
-		writeJSON(response, http.StatusOK, map[string]any{"ok": true, "limit": limit})
+		writeJSON(response, http.StatusOK, map[string]any{"ok": true, "limit": limit, "applied": handler.refreshLimits(request)})
 	default:
 		response.Header().Set("Allow", "GET, PUT")
 		writeError(response, http.StatusMethodNotAllowed, "method_not_allowed")
 	}
 }
 
-func (handler *Handler) loadConcurrencyConfig(request *http.Request) (concurrency.Config, error) {
-	if strings.TrimSpace(handler.aiHomeDir) == "" {
-		return concurrency.Default(), nil
+// Resolve the account on the selected server before reading or writing an override.
+func (handler *Handler) accountProvider(w http.ResponseWriter, r *http.Request, provider, raw string) (string, bool) {
+	if handler.limits == nil {
+		writeError(w, http.StatusServiceUnavailable, "limits_unavailable")
+		return "", false
 	}
-	view, err := webuiserverconfigapi.ReadFullConfig(request.Context(), handler.aiHomeDir)
+	ref, err := accountcore.ParseAccountRef(raw)
 	if err != nil {
-		return concurrency.Config{}, err
+		writeError(w, http.StatusBadRequest, "invalid_account")
+		return "", false
 	}
-	return concurrency.ParseConfig(view.Concurrency)
+	account, err := handler.limits.GetByRef(r.Context(), ref)
+	if err != nil && !errors.Is(err, accountapp.ErrAccountNotFound) {
+		writeError(w, http.StatusInternalServerError, "account_read_failed")
+		return "", false
+	}
+	if err != nil || account.Ref() != ref || provider != "" && account.ProviderID() != provider {
+		writeError(w, http.StatusNotFound, "account_not_found")
+		return "", false
+	}
+	return account.ProviderID(), true
+}
+
+func (handler *Handler) refreshLimits(request *http.Request) bool {
+	controller := admission.Current()
+	return controller != nil && controller.RefreshAccountLimits(request.Context(), handler.limits) == nil
 }

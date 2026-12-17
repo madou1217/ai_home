@@ -15,10 +15,12 @@ func (controller *Controller) resolveLocked(request Request, keyID string) resol
 	config := controller.config
 	accountLimit := config.AccountTotal(request.Provider, request.AccountRef, controller.limits)
 	modelLimit := config.AccountModelConcurrency(request.AccountRef, request.Model, controller.limits)
-	keyLimit := 0
+	var keyLimit, keyConfigured int
+	keyKnown := false
 	var keyRPM, keyTPM, keyDaily int
 	if controller.keyLimits != nil && keyID != "" {
 		if limits, ok := controller.keyLimits(keyID); ok {
+			keyConfigured, keyKnown = limits.MaxConcurrency, true
 			keyLimit = config.ClampToSystem(limits.MaxConcurrency)
 			keyRPM = limits.RPMLimit
 			keyTPM = limits.TPMLimit
@@ -26,22 +28,24 @@ func (controller *Controller) resolveLocked(request Request, keyID string) resol
 		}
 	}
 	return resolved{
-		provider:     request.Provider,
-		accountRef:   request.AccountRef,
-		model:        request.Model,
-		keyID:        keyID,
-		keyLimit:     keyLimit,
-		accountLimit: accountLimit,
-		modelLimit:   modelLimit,
-		systemMax:    config.SystemMax,
-		queueLimit:   config.QueueLimit,
-		keyRPM:       keyRPM,
-		keyTPM:       keyTPM,
-		keyDaily:     keyDaily,
-		accountRPM:   config.AccountRPM(request.AccountRef, controller.limits),
-		accountTPM:   config.AccountTPM(request.AccountRef, controller.limits),
-		retryAfter:   time.Duration(config.RetryAfterSeconds) * time.Second,
-		waitTimeout:  time.Duration(config.QueueWaitTimeoutMS) * time.Millisecond,
+		provider:      request.Provider,
+		accountRef:    request.AccountRef,
+		model:         request.Model,
+		keyID:         keyID,
+		keyLimit:      keyLimit,
+		keyConfigured: keyConfigured,
+		keyKnown:      keyKnown,
+		accountLimit:  accountLimit,
+		modelLimit:    modelLimit,
+		systemMax:     config.SystemMax,
+		queueLimit:    config.QueueLimit,
+		keyRPM:        keyRPM,
+		keyTPM:        keyTPM,
+		keyDaily:      keyDaily,
+		accountRPM:    config.AccountRPM(request.AccountRef, controller.limits),
+		accountTPM:    config.AccountTPM(request.AccountRef, controller.limits),
+		retryAfter:    time.Duration(config.RetryAfterSeconds) * time.Second,
+		waitTimeout:   time.Duration(config.QueueWaitTimeoutMS) * time.Millisecond,
 	}
 }
 
@@ -65,9 +69,41 @@ func (controller *Controller) Observe(provider, accountRef, model string) Observ
 	request := normalizeRequest(Request{Provider: provider, AccountRef: accountRef, Model: model})
 	controller.mu.Lock()
 	defer controller.mu.Unlock()
-	item := controller.resolveLocked(request, "")
+	return controller.observeLocked(controller.resolveLocked(request, ""))
+}
+
+// Preview reports the controller's current ceilings, not a second interpretation
+// of settings on disk. Counters and limits are read under the same lock.
+type Preview struct {
+	Observation
+	Config                 concurrency.Config
+	Key                    KeyLimits
+	KeyKnown               bool
+	AccountRPM, AccountTPM int
+	Effective              int
+}
+
+func (controller *Controller) Preview(request Request) Preview {
+	request = normalizeRequest(request)
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	item := controller.resolveLocked(request, request.KeyID)
+	return Preview{
+		Observation: controller.observeLocked(item),
+		Config:      controller.config,
+		KeyKnown:    item.keyKnown,
+		Key:         KeyLimits{MaxConcurrency: item.keyConfigured, RPMLimit: item.keyRPM, TPMLimit: item.keyTPM, DailyTokenLimit: item.keyDaily},
+		AccountRPM:  item.accountRPM,
+		AccountTPM:  item.accountTPM,
+		Effective:   concurrency.TightestLimit(item.systemMax, item.keyLimit, item.accountLimit, item.modelLimit),
+	}
+}
+
+func (controller *Controller) observeLocked(item resolved) Observation {
 	observation := Observation{
 		AccountInFlight: controller.byAccount[item.accountRef],
+		KeyLimit:        item.keyLimit,
+		KeyInFlight:     controller.byKey[item.keyID],
 		AccountLimit:    item.accountLimit,
 		ModelLimit:      item.modelLimit,
 		SystemInFlight:  controller.running,

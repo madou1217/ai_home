@@ -43,9 +43,19 @@ func startLocalAppServer(ctx context.Context, upstream string, cliArgs []string,
 		AuthToken: token,
 		InjectCwd: true,
 	}
-	if strings.TrimSpace(environmentSliceMap(env)[clilaunch.RemoteSessionEnv]) != "" {
+	envMap := environmentSliceMap(env)
+	if strings.TrimSpace(envMap[clilaunch.RemoteSessionEnv]) != "" {
 		// The Connector grant and MCP context belong to this one execution.
 		// Its stdio backend must exit with the TUI's connection.
+		pooled := false
+		config.Pooled = &pooled
+	}
+	if strings.TrimSpace(envMap["AIH_TMUX_WRAPPED"]) == "1" && strings.TrimSpace(envMap["TMUX_PANE"]) != "" {
+		// Window collaboration proves a CLI command belongs to its pane by
+		// walking the kernel process ancestry back to that pane. A pooled
+		// app-server is shared across terminals and inherits the first
+		// launcher's environment, so an AIH-managed tmux window must keep
+		// its own app-server process instead of borrowing a shared backend.
 		pooled := false
 		config.Pooled = &pooled
 	}

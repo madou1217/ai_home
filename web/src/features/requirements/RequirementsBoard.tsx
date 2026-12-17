@@ -963,7 +963,7 @@ function DeviceRequirementsBoard() {
           </Space>
         ) : null}>
         {detail ? (
-          <div className={styles.detail}>
+          <div key={detail.id} className={styles.detail}>
             <div className={styles.detailTags}>
               {needsHistoricalReview(detail) ? <Tag color="orange">历史记录 · 待复核</Tag> : statusTag(detail)}{modeTag(detail.mode)}<Tag icon={<FolderOpenOutlined />}>{workspaceName(detail)}</Tag>
               <Tag color={detail.parallel ? 'green' : 'default'}>{detail.parallel ? '可并行' : '顺序执行'}</Tag>
@@ -999,7 +999,7 @@ function DeviceRequirementsBoard() {
               </section>
             ) : null}
             <SourcePublicationReceipt requirement={detail} />
-            <RequirementStageRuns key={detail.id} device={target} requirement={detail} onChanged={() => refresh({ silent: true })} />
+            <RequirementStageRuns device={target} requirement={detail} onChanged={() => refresh({ silent: true })} />
             <details className={styles.detailSection}>
               <summary>{detail.workflow ? 'Do 调度请求记录' : '调度请求记录'}{detail.assignedAt ? <span className={styles.muted}> · {detail.assignedProvider} · {detail.assignedAccountRef || '自动选号'}</span> : null}</summary>
               {detail.assignedAt ? (
@@ -1019,7 +1019,7 @@ function DeviceRequirementsBoard() {
             </details>
             <details className={styles.detailSection} open={!detail.sessionId}><summary>需求说明与验收标准</summary><pre className={styles.description}>{detail.description || '暂无描述'}</pre></details>
             <RequirementDependencies requirement={detail} requirements={requirements} onOpen={openDetail} />
-            <RequirementExecutionDetail key={detail.id}
+            <RequirementExecutionDetail
               device={target}
               requirement={detail}
               onChanged={onExecutionChanged}
@@ -1048,7 +1048,7 @@ function DeviceRequirementsBoard() {
         okButtonProps={{ disabled: Boolean(staleEdit || validateStageWorkflow(editorWorkflow, stageCatalog, stageUnsupportedReason)) }} width={editorWorkflow ? 860 : 640} destroyOnClose>
         {staleEdit && !savingEditor ? <p role="status">需求已更新、删除或进入执行，未保存。草稿仍在此处，请先复制改动，再重新打开核对。</p> : null}
         <Form form={form} layout="vertical" className={styles.form}>
-          <Form.Item name="title" label="标题" rules={[{ required: true, message: '请输入需求标题' }]}><Input placeholder="例如：把需求管理接入项目办公室" /></Form.Item>
+          <Form.Item name="title" label="标题" rules={[{ required: true, message: '请输入需求标题' }]}><Input placeholder="例如：从需求卡打开执行窗口" /></Form.Item>
           <Form.Item name="description" label="描述"><Input.TextArea rows={5} placeholder={editorWorkflow ? '说明目标、范围、约束与验收标准，并在下方填写验收步骤；Plan 将据此制定实施方案。' : '说明目标、范围、约束与验收标准；执行前可用 AI 协助拆解步骤。'} /></Form.Item>
           <div className={styles.formRow}>
             <Form.Item name="status" label="状态" initialValue="idea"><Select options={[{ label: '想法（未确认）', value: 'idea' }, { label: '待排期（已确认）', value: 'ready' }]} disabled={Boolean(editing)} /></Form.Item>

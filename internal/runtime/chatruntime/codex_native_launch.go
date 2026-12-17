@@ -3,10 +3,14 @@ package chatruntime
 import (
 	"context"
 	"errors"
+	"net/http"
+	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/madou1217/ai_home/internal/runtime/codexgateway"
 	"github.com/madou1217/ai_home/internal/runtime/providercli"
 	"github.com/madou1217/ai_home/internal/runtime/providercli/sessionchat"
 )
@@ -47,9 +51,104 @@ func (s *Service) prepareCodexAccountLaunch(ctx context.Context, opts *CodexDriv
 	opts.Pool = nil
 	opts.ReleaseLaunch = plan.Release
 	opts.captures = &s.codexCaptures
+	if err = s.applyRequirementLocalRelay(ctx, opts); err != nil {
+		return err
+	}
 	opts.privateStage = requirementStage(opts.Session) != nil && IsPublicAccountRef(plan.Target.AccountRef) &&
 		opts.Runtime.RuntimeScope == plan.Target.AccountRef && opts.Session.ExecutionAccountRef == plan.Target.AccountRef
 	prepared = true
+	return nil
+}
+
+// Requirement stages for relay models (for example deepseek-v4.1-flash-*
+// served by Claude relay accounts) execute through the local AIH gateway.
+// The account projection and native thread still belong to the fixed stage
+// account, while x-account-ref selects the matching local relay account and
+// keeps native Codex routing from sending the model to a Codex-only endpoint.
+func (s *Service) applyRequirementLocalRelay(ctx context.Context, opts *CodexDriverOptions) error {
+	stage := requirementStage(opts.Session)
+	if stage == nil || opts.Session == nil || s.opts.AccountStore == nil {
+		return nil
+	}
+	model := strings.TrimSpace(asString(stage["model"]))
+	if model == "" || strings.TrimSpace(s.opts.AIHomeDir) == "" {
+		return nil
+	}
+	all, err := s.opts.AccountStore.ListAllAccountModels(ctx)
+	if err != nil {
+		return NewError("requirement_relay_catalog_unavailable", http.StatusServiceUnavailable, nil)
+	}
+	refs := make([]string, 0, 4)
+	for _, set := range all.Sets {
+		if set.ProviderID != "claude" {
+			continue
+		}
+		for _, item := range set.Models {
+			if item.ModelID().String() == model && item.Effective() {
+				refs = append(refs, set.AccountRef.String())
+				break
+			}
+		}
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	sort.Strings(refs)
+	connection, err := codexgateway.Read(ctx, s.opts.AIHomeDir, os.LookupEnv)
+	if err != nil || strings.TrimSpace(connection.BaseURL) == "" || strings.TrimSpace(connection.APIKey()) == "" {
+		return NewError("requirement_local_relay_unavailable", http.StatusServiceUnavailable, nil)
+	}
+	provider := "aih_server"
+	for _, arg := range opts.Args {
+		if strings.HasPrefix(arg, "model_provider=") {
+			if value := strings.Trim(strings.TrimPrefix(arg, "model_provider="), "\""); value != "" {
+				provider = value
+			}
+		}
+	}
+	headerKey := "model_providers." + provider + ".http_headers.X-Account-Ref"
+	args := make([]string, 0, len(opts.Args)+2)
+	headerSet := false
+	for _, arg := range opts.Args {
+		switch {
+		case strings.HasPrefix(arg, "model_providers."+provider+".base_url="):
+			arg = "model_providers." + provider + ".base_url=" + connection.BaseURL
+		case strings.HasPrefix(arg, "openai_base_url="):
+			arg = "openai_base_url=" + connection.BaseURL
+		case strings.HasPrefix(arg, headerKey+"="):
+			arg = headerKey + "=" + refs[0]
+			headerSet = true
+		}
+		args = append(args, arg)
+	}
+	if !headerSet {
+		extra := []string{"-c", headerKey + "=" + refs[0]}
+		at := len(args)
+		for i, arg := range args {
+			if arg == "--listen" {
+				at = i
+				break
+			}
+		}
+		args = append(append(append([]string(nil), args[:at]...), extra...), args[at:]...)
+	}
+	opts.Args = args
+	env := make([]string, 0, len(opts.Env)+1)
+	keySet := false
+	for _, entry := range opts.Env {
+		switch {
+		case strings.HasPrefix(entry, "OPENAI_API_KEY="):
+			entry = "OPENAI_API_KEY=" + connection.APIKey()
+			keySet = true
+		case strings.HasPrefix(entry, "OPENAI_BASE_URL="):
+			entry = "OPENAI_BASE_URL=" + connection.BaseURL
+		}
+		env = append(env, entry)
+	}
+	if !keySet {
+		env = append(env, "OPENAI_API_KEY="+connection.APIKey())
+	}
+	opts.Env = env
 	return nil
 }
 

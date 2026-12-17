@@ -481,6 +481,13 @@ func (d *WorkDispatcher) verifyStageStopped(ctx context.Context, item requiremen
 	if terminal.Type == "" || terminal.StageOutcomeUnknown(sess) || (reviewRetry && terminal.Type != "turn.completed" && terminal.Type != "turn.failed") {
 		return fmt.Errorf("%w: 本轮原生终态尚未确认", requirements.ErrConflict)
 	}
+	// A launch or pre-binding verification failure can end the turn before a
+	// native thread identity exists. The session is idle with a terminal
+	// failure and has no bound native turn, so no native subtree can be live.
+	if r.NativeThreadID == "" && strings.TrimSpace(str(sess.RuntimeBinding["nativeSessionId"])) == "" &&
+		strings.TrimSpace(str(sess.RuntimeBinding["stageNativeTurnId"])) == "" {
+		return nil
+	}
 	r.Subagents = stageSubagents(terminal.Items, turn, r.NativeThreadID, r.Subagents)
 	quiet, e := c.RequirementStageQuiescent(ctx, sess, cmd, stageChildIDs(r), false)
 	if e != nil {

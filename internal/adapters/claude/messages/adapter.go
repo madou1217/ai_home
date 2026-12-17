@@ -295,6 +295,18 @@ func (adapter *Adapter) encodeInvocation(
 	}
 	effectiveModel := invocation.Route().EffectiveModel()
 	unsigned := inferencegateway.UnsignedDeepSeekThinking(ctx)
+	if !unsigned {
+		// Responses clients (for example Codex) replay visible reasoning summaries
+		// as history items without encrypted content. DeepSeek-compatible relay
+		// endpoints return unsigned thinking blocks and accept them back in history.
+		// Allow that compatibility only for a request pinned to one account; the
+		// endpoint/model guard below still rejects official Anthropic hosts and
+		// non-DeepSeek models, so official signature validation is never weakened.
+		if _, pinned := inferencegateway.PinnedAccount(ctx); pinned &&
+			strings.HasPrefix(strings.ToLower(strings.TrimSpace(effectiveModel)), "deepseek-") {
+			unsigned = true
+		}
+	}
 	if unsigned {
 		endpoint, e := url.Parse(auth.endpoint)
 		if e != nil || auth.officialClient || endpoint.Hostname() == "" || endpoint.User != nil {

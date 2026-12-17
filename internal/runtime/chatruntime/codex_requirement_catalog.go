@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	accountapp "github.com/madou1217/ai_home/application/accounts"
+	"github.com/madou1217/ai_home/application/modelmetadata"
 )
 
 // RequirementStageCatalog reads model/list from the exact native WORK account.
@@ -51,12 +52,53 @@ func (s *Service) RequirementStageCatalog(ctx context.Context, ref string) ([]Co
 	}
 	models, _ := catalog["models"].([]ComposerModelEntry)
 	out := make([]ComposerModelEntry, 0, len(models))
+	seen := make(map[string]bool, len(models))
 	for _, model := range models {
 		if policy, found := policies[model.ID]; found && policy.ManualPolicy() == accountapp.ModelPolicyForceDisable {
 			continue
 		}
 		if resolver.supportsNativeText("codex", model.ID) {
 			out = append(out, model)
+			seen[model.ID] = true
+		}
+	}
+	// Custom account endpoints can expose models outside Codex app-server's
+	// built-in catalog (for example deepseek/claude relay models). The account
+	// launch already binds the endpoint credentials and allows requested models;
+	// merge its effective account directory so requirement stages can select them.
+	if s.opts.AccountStore != nil {
+		if all, err := s.opts.AccountStore.ListAllAccountModels(ctx); err == nil {
+			for _, set := range all.Sets {
+				if set.AccountRef.String() != ref || set.ProviderID != "codex" {
+					continue
+				}
+				for _, model := range set.Models {
+					id := model.ModelID().String()
+					if seen[id] || !model.Effective() {
+						continue
+					}
+					if policy, found := policies[id]; found && policy.ManualPolicy() == accountapp.ModelPolicyForceDisable {
+						continue
+					}
+					if !resolver.supportsNativeText("codex", id) {
+						continue
+					}
+					efforts := modelmetadata.ResolveReasoningEfforts(s.opts.MetadataIndex, "codex", id)
+					if len(efforts) == 0 {
+						efforts = modelmetadata.ResolveReasoningEfforts(s.opts.MetadataIndex, "claude", id)
+					}
+					if len(efforts) == 0 {
+						efforts = []string{"low", "medium", "high", "xhigh"}
+					}
+					out = append(out, ComposerModelEntry{
+						ID:               id,
+						Label:            id,
+						SupportedEfforts: efforts,
+						DefaultEffort:    efforts[0],
+					})
+					seen[id] = true
+				}
+			}
 		}
 	}
 	return out, nil

@@ -124,7 +124,7 @@ func (s *Service) checkRecoveryWorkspace(ctx context.Context, item Requirement, 
 		return recoveryReadError(err)
 	}
 	latest := latestReviewedWorkspaceVersion(all, item.WorkspacePath)
-	if latest == nil && !publishedRecoveryInput(item, r) || latest != nil && latest.CommitSHA != r.InputBoundaryParent {
+	if latest == nil && r.InputBoundaryParent != "" && !publishedRecoveryInput(item, r) || latest != nil && latest.CommitSHA != r.InputBoundaryParent {
 		return fmt.Errorf("%w: 工作区验收基线不匹配", ErrConflict)
 	}
 	for _, other := range all {
@@ -139,7 +139,7 @@ func (s *Service) verifyRecovery(ctx context.Context, item Requirement, old Stag
 	var empty StageRecoveryEvidence
 	proof := old.Unconfirmed
 	if item.Status != StatusWaiting || item.WorkspaceKind != WorkspaceKindLocal || item.WorkspacePath == "" || item.Workflow == nil || item.ReviewSnapshot != nil || item.Publication != nil ||
-		old.Status != StageOutcomeUnknown || old.ControlIntent != "" || old.Recovery != nil || old.BoundarySHA != "" || old.CandidateSHA != "" || old.InputBoundarySHA == "" || old.InputBoundaryParent == "" && !publishedRecoveryInput(item, old) ||
+		old.Status != StageOutcomeUnknown || old.ControlIntent != "" || old.Recovery != nil || old.BoundarySHA != "" || old.CandidateSHA != "" || old.InputBoundarySHA == "" ||
 		old.SessionID == "" || old.TurnID == "" || old.NativeThreadID == "" || len(old.Subagents) != 0 ||
 		proof == nil || proof.Kind != "turn.failed" || proof.EventID == "" || proof.EventID != eventID || proof.NativeThreadID != old.NativeThreadID {
 		return "", empty, recoveryBase{}, fmt.Errorf("%w: 未确认结果不符合失败核对条件", ErrConflict)

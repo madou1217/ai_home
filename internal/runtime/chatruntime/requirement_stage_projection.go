@@ -145,7 +145,8 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 					continue
 				case "session.runtime.bound", "session.runtime.rebound":
 					b, _ := ev.Payload["runtimeBinding"].(map[string]any)
-					if !started || anchored || life == nil && b["nativeSessionId"] != target.thread || life != nil && !life.binding(b, s, target) || !CanonicalJSONEquals(b["requirementStageObserved"], s.RuntimeBinding["requirementStageObserved"]) {
+					bindThread := b["nativeSessionId"] == nil || b["nativeSessionId"] == "" || b["nativeSessionId"] == target.thread
+					if !started || anchored || life == nil && !bindThread || life != nil && !life.binding(b, s, target) || !CanonicalJSONEquals(b["requirementStageObserved"], s.RuntimeBinding["requirementStageObserved"]) {
 						return nil, stageControlMismatch()
 					}
 					if b["stageCanonicalTurnId"] == "" && b["stageNativeTurnId"] == "" {
@@ -275,7 +276,7 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 		}
 		return evidence, nil
 	}
-	if len(evidence.commands) == 0 || len(evidence.commands) >= len(p.Commands) {
+	if len(evidence.commands) == 0 || len(evidence.commands) > len(p.Commands) || len(evidence.commands) == len(p.Commands) && !(plan != nil && p.Plan.Structured) {
 		return nil, stageControlMismatch()
 	}
 	return evidence, nil
@@ -333,7 +334,8 @@ func (e *stageShellEvidence) verifyCompletedTurn(turn map[string]any, items []an
 	p := e.projection
 	start, _ := asSafeInt64(turn["startedAt"])
 	end, _ := asSafeInt64(turn["completedAt"])
-	if turn["rootTurnId"] != p.Turn || turn["status"] != "completed" || turn["error"] != nil || start != p.StartedAt/1000 || end != p.CompletedAt/1000 || len(items) != len(p.Items) {
+	nativeFailedWithProjection := p.Plan == nil && p.DoLedger == nil && turn["status"] == "failed" && turn["error"] != nil
+	if turn["rootTurnId"] != p.Turn || (turn["status"] != "completed" || turn["error"] != nil) && !nativeFailedWithProjection || start != p.StartedAt/1000 || end != p.CompletedAt/1000 || len(items) != len(p.Items) {
 		return stageControlMismatch()
 	}
 	seen := make(map[string]bool, len(items))

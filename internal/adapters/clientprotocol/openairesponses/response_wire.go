@@ -391,8 +391,21 @@ func (state *responseState) buildResponseWireWithOutputCount(
 		if item.completed {
 			itemStatus = "completed"
 		}
+		marshaled := item
+		if item.kind == inference.OutputItemMessage && item.phase == "" && item.completed {
+			// Codex clients treat the last assistant message as the final answer
+			// and earlier messages as commentary. Cross-protocol providers do not
+			// send a phase, so inherit that standard distinction here.
+			copyItem := *item
+			if index == outputCount-1 {
+				copyItem.phase = inference.MessagePhaseFinalAnswer
+			} else {
+				copyItem.phase = inference.MessagePhaseCommentary
+			}
+			marshaled = &copyItem
+		}
 		encoded, err := marshalOutputItem(
-			item,
+			marshaled,
 			itemStatus,
 			state.request.IncludeEncryptedReasoning(),
 		)

@@ -110,7 +110,7 @@ func (c projectionCalls) item(p map[string]any, proof *ClosedProjection) bool {
 		pid, _ := item["process_id"].(string)
 		argv, _ := item["command"].([]any)
 		dir := (&url.URL{Scheme: "file", Path: proof.Cwd}).String()
-		if pid == "" || c.processes[pid] || item["source"] != "unified_exec_startup" || item["cwd"] != dir ||
+		if pid == "" || proof.Plan == nil && c.processes[pid] || item["source"] != "unified_exec_startup" || item["cwd"] != dir ||
 			!proof.commandExit(id, item) || c.commands[id] == "" ||
 			len(argv) != 3 || (argv[1] != "-lc" && argv[1] != "-c") || argv[2] != c.commands[id] {
 			return false

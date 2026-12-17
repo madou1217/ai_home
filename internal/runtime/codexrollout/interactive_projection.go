@@ -114,9 +114,10 @@ func (l *interactiveTrace) item(event, item map[string]any, at int64) {
 			l.unsupported = true
 		}
 		l.messages[id] = sha256.Sum256([]byte(text))
-		if item["phase"] == "final_answer" {
+		phase, _ := item["phase"].(string)
+		if phase == "final_answer" {
 			l.answer = id
-		} else if item["phase"] != "commentary" {
+		} else if phase != "commentary" && phase != "" {
 			l.unsupported = true
 		}
 	default:
@@ -156,7 +157,8 @@ func (l *interactiveTrace) frame(p map[string]any) {
 		l.summaryID, l.summaryBytes, l.summaryDigest = key, len(text), sha256.Sum256([]byte(text))
 		return
 	}
-	if p["id"] != id || p["phase"] != "final_answer" && p["phase"] != "commentary" || part["type"] != "output_text" || !l.MatchesMessage(id, text) || (l.answer == id) != (p["phase"] == "final_answer") {
+	phase, _ := p["phase"].(string)
+	if p["id"] != id || phase != "final_answer" && phase != "commentary" && phase != "" || part["type"] != "output_text" || !l.MatchesMessage(id, text) || phase != "" && (l.answer == id) != (phase == "final_answer") {
 		l.unsupported = true
 	}
 	l.delivered++

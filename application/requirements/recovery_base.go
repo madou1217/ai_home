@@ -51,8 +51,32 @@ func (s *Service) recoveryBase(ctx context.Context, item Requirement, r StageRun
 		return recoveryBase{gitParent: r.InputBoundaryParent}, nil
 	}
 	reader, ok := s.submitter.(stageSnapshotReader)
-	if !ok || !publishedRecoveryInput(item, r) {
+	if !ok {
 		return recoveryBase{}, ErrConflict
+	}
+	if !publishedRecoveryInput(item, r) {
+		// A legacy workspace without a reviewed baseline can still recover when
+		// its immutable input checkpoint is directly based on a published
+		// dependency commit; the base comes from that checkpoint commit itself.
+		bounded, cancel := context.WithTimeout(ctx, 45*time.Second)
+		defer cancel()
+		input, err := reader.DescribeReviewSnapshot(bounded, item, r.InputBoundarySHA, "")
+		if err != nil {
+			return recoveryBase{}, recoveryReadError(err)
+		}
+		if input.CommitSHA != r.InputBoundarySHA || input.Mode != "local" || !recoveryTree.MatchString(input.BaseSHA) || !recoveryTree.MatchString(input.TreeSHA) {
+			return recoveryBase{}, ErrConflict
+		}
+		sources, err := s.inspectDependencySources(bounded, item)
+		if err != nil {
+			return recoveryBase{}, recoveryReadError(err)
+		}
+		for _, source := range sources {
+			if source.SourceCommit == input.BaseSHA {
+				return recoveryBase{gitParent: input.BaseSHA, sources: sources}, nil
+			}
+		}
+		return recoveryBase{}, fmt.Errorf("%w: 恢复输入与已发布前置源码不符", ErrConflict)
 	}
 	bounded, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()

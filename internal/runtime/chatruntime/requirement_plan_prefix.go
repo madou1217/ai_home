@@ -170,7 +170,8 @@ func planRPCItem(closure *codexrollout.PlanClosure, item map[string]any, kind st
 	}
 	if kind == "AgentMessage" {
 		text, _ := item["text"].(string)
-		return closure.Structured && item["phase"] == "final_answer" && text != "" && sha256.Sum256([]byte(text)) == closure.Report
+		phase, _ := item["phase"].(string)
+		return closure.Structured && (phase == "" || phase == "final_answer") && text != "" && sha256.Sum256([]byte(text)) == closure.Report
 	}
 	if kind == "Plan" {
 		text, _ := item["text"].(string)

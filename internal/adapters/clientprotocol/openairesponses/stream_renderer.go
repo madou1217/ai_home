@@ -20,6 +20,12 @@ type StreamRenderer struct {
 	nextSequence          uint64
 	addedItems            map[uint32]struct{}
 	addedReasoningSummary map[streamPosition]struct{}
+	// pendingMessage holds a completed assistant message item until the next
+	// output item or the terminal event reveals whether it was commentary or
+	// the final answer. Cross-protocol providers do not supply Codex message
+	// phases, so the gateway derives the standard commentary/final_answer
+	// distinction from the response structure.
+	pendingMessage *uint32
 }
 
 // NewStreamRenderer 创建固定响应创建时间的流式 Renderer。
@@ -58,6 +64,19 @@ func (renderer *StreamRenderer) Render(
 	if err := validateSupportedResponseEvent(event); err != nil {
 		return nil, err
 	}
+	var pre []RenderedEvent
+	var err error
+	switch event.(type) {
+	case inference.OutputItemStartedEvent:
+		pre, err = renderer.flushPendingMessage(inference.MessagePhaseCommentary)
+	case inference.ResponseCompletedEvent:
+		pre, err = renderer.flushPendingMessage(inference.MessagePhaseFinalAnswer)
+	case inference.ResponseFailedEvent:
+		pre, err = renderer.flushPendingMessage(inference.MessagePhaseCommentary)
+	}
+	if err != nil {
+		return nil, err
+	}
 	frames, err := renderer.prepareFrames(event)
 	if err != nil {
 		return nil, err
@@ -65,7 +84,14 @@ func (renderer *StreamRenderer) Render(
 	if err := renderer.state.apply(event); err != nil {
 		return nil, err
 	}
-	return renderer.renderPreparedFrames(event, frames)
+	rendered, err := renderer.renderPreparedFrames(event, frames)
+	if err != nil {
+		return nil, err
+	}
+	if len(pre) == 0 {
+		return rendered, nil
+	}
+	return append(pre, rendered...), nil
 }
 
 // validateSupportedResponseEvent 在修改状态前拒绝 Responses 没有原生 carrier 的
@@ -252,6 +278,40 @@ func (renderer *StreamRenderer) renderOutputItemCompleted(
 	if err != nil {
 		return nil, err
 	}
+	if item.kind == inference.OutputItemMessage && item.phase == "" {
+		index := event.OutputIndex()
+		renderer.pendingMessage = &index
+		return nil, nil
+	}
+	return renderer.renderOutputItemDoneAt(event.OutputIndex())
+}
+
+// flushPendingMessage 在知道后续输出项或终态后为消息补齐 phase 并交付 done。
+func (renderer *StreamRenderer) flushPendingMessage(
+	phase inference.MessagePhase,
+) ([]RenderedEvent, error) {
+	if renderer.pendingMessage == nil {
+		return nil, nil
+	}
+	index := *renderer.pendingMessage
+	renderer.pendingMessage = nil
+	item, err := renderer.state.item(index)
+	if err != nil {
+		return nil, err
+	}
+	if item.phase == "" {
+		item.phase = phase
+	}
+	return renderer.renderOutputItemDoneAt(index)
+}
+
+func (renderer *StreamRenderer) renderOutputItemDoneAt(
+	outputIndex uint32,
+) ([]RenderedEvent, error) {
+	item, err := renderer.state.item(outputIndex)
+	if err != nil {
+		return nil, err
+	}
 	encoded, err := marshalOutputItem(
 		item,
 		"completed",
@@ -262,7 +322,7 @@ func (renderer *StreamRenderer) renderOutputItemCompleted(
 	}
 	return renderer.renderMany(streamEventWireDTO{
 		Type:        "response.output_item.done",
-		OutputIndex: uint32Pointer(event.OutputIndex()),
+		OutputIndex: uint32Pointer(outputIndex),
 		Item:        encoded,
 	})
 }

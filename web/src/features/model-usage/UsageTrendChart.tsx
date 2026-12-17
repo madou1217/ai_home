@@ -82,9 +82,9 @@ export default function UsageTrendChart({ trend }: UsageTrendChartProps) {
         series: [{
           name: '估算成本',
           type: 'line',
-          data: slots.map((point) => point?.costUsd ?? null),
-          showSymbol: false,
-          smooth: 0.18,
+          data: slots.map((point) => point && point.costUsd > 0 ? point.costUsd : null),
+          showSymbol: true,
+          smooth: false,
           lineStyle: { width: 2.2, color: palette.success, shadowBlur: palette.glow, shadowColor: palette.success },
           areaStyle: { color: palette.success, opacity: 0.14 },
           connectNulls: false
@@ -167,6 +167,8 @@ export default function UsageTrendChart({ trend }: UsageTrendChartProps) {
       <div ref={surfaceRef} className="usage-chart-scroll">
         {slots.length === 0 || isEmpty ? (
           <HudStateView compact code="NO_TREND" title="当前区间没有用量" />
+        ) : mode === 'cost' && !slots.some(point => point && point.costUsd > 0) ? (
+          <HudStateView compact code="NO_COST" title="暂无可汇总的成本金额" />
         ) : (
           <EChartCanvas ariaLabel="模型用量时间趋势" buildOption={buildOption} />
         )}

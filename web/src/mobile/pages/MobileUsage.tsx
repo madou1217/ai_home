@@ -11,7 +11,9 @@ import {
   formatCacheRate,
   formatCost,
   formatModelShortName,
-  formatTokens
+  formatTokens,
+  usageCountLabel,
+  usageCostLabel
 } from '@/features/model-usage/model-usage-presentation';
 import {
   USAGE_RANGE_OPTIONS,
@@ -39,6 +41,7 @@ import {
 } from '@/mobile/ui';
 import UsageBreakdownSheet from './usage/UsageBreakdownSheet';
 import UsageRequestDetails from './usage/UsageRequestDetails';
+import GatewayCoverage from '@/features/model-usage/GatewayCoverage';
 import UsageTrendStrip from './usage/UsageTrendStrip';
 import styles from './MobileUsage.module.css';
 
@@ -230,7 +233,7 @@ function UsageWorkspace() {
             led={loading ? 'live' : true}
             tone="info"
             value={formatTokens(stats.totalTokens)}
-            sub={`${stats.totalCalls} 次调用 · ${stats.totalSessions} 个会话`}
+            sub={usageCountLabel(stats)}
           />
           <TelemetryTile label="输入" tone="info" value={formatTokens(stats.inputTokens)} sub="不含缓存读写" />
           <TelemetryTile label="普通输出" tone="info" value={formatTokens(stats.outputTokens)} sub={`推理 ${formatTokens(stats.reasoningOutputTokens)}`} />
@@ -247,9 +250,11 @@ function UsageWorkspace() {
             track={overallCacheHitRate == null ? null : overallCacheHitRate * 100}
             sub="缓存读取占比"
           />
-          <TelemetryTile wide label="估算成本" tone="ok" value={stats.totalCostUsd > 0 ? formatCost(stats.totalCostUsd) : '—'} sub="仅汇总有定价的记录" />
+          <TelemetryTile wide label="估算成本" tone="ok" value={stats.totalCostUsd > 0 ? formatCost(stats.totalCostUsd) : '—'} sub={usageCostLabel(stats)} />
         </TelemetryGrid>}
+        {hasDashboardSnapshot && usage.source === 'gateway' && <GatewayCoverage stats={stats} />}
 
+        {hasDashboardSnapshot && <>
         <HudSection title="时间趋势" code="TREND">
           <UsageTrendStrip trend={trend} />
         </HudSection>
@@ -267,6 +272,8 @@ function UsageWorkspace() {
           <div ref={rankListRef}>
           {loading && listRows.length === 0 ? (
             <div className={styles.listLoading}><Spin /></div>
+          ) : view === 'session' && stats.totalCalls > 0 && !sessions.length ? (
+            <span role="status">该范围的记录没有会话 ID，已计入模型用量。</span>
           ) : listRows.length === 0 ? (
             <EmptySignal
               description={canScan ? '当前范围内暂无用量记录，可执行扫描同步本地用量。' : '当前范围内暂无用量记录，用量随请求自动记录。'}
@@ -329,7 +336,7 @@ function UsageWorkspace() {
           )}
           </div>
         </HudSection>
-
+        </>}
       </div>}
       </>}
 
@@ -337,6 +344,8 @@ function UsageWorkspace() {
         target={usage.breakdownTarget}
         data={usage.breakdown}
         loading={usage.breakdownLoading}
+        error={usage.breakdownError}
+        onRetry={() => usage.breakdownTarget && openBreakdown(usage.breakdownTarget)}
         accountsByRef={usage.accountsByRef}
         onClose={usage.closeBreakdown}
         onCopySessionId={(sessionId) => void copySessionId(sessionId)}

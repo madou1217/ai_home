@@ -29,6 +29,7 @@ import SettingStatusTag, { type SettingStatusState } from '@/components/ui/Setti
 import ListTable from '@/components/ui/ListTable';
 import UsageTrendChart from '@/features/model-usage/UsageTrendChart';
 import UsageModelMixChart from '@/features/model-usage/UsageModelMixChart';
+import GatewayCoverage from '@/features/model-usage/GatewayCoverage';
 import UsageKpiRow from '@/features/model-usage/UsageKpiRow';
 import UsageFilterToolbar from '@/features/model-usage/UsageFilterToolbar';
 import UsageEmptyState from '@/features/model-usage/UsageEmptyState';
@@ -106,7 +107,7 @@ function UsageWorkspace() {
     section, selectSection, source, selectSource, refreshRevision, rangeMode, range, provider, model, query,
     stats, models, sessions, trend, accountsByRef, loading, hasDashboardSnapshot,
     dashboardLoadError, dashboardStatusText, modelSelectOptions, totalCacheTokens,
-    overallCacheHitRate, canScan, scanActive, breakdownTarget, breakdown, breakdownLoading,
+    overallCacheHitRate, canScan, scanActive, breakdownTarget, breakdown, breakdownLoading, breakdownError,
     handleRangeChange, handleRangeModeChange, handleProviderChange, handleModelChange,
     handleRefreshUsage, handleScan, openBreakdown, closeBreakdown
   } = useModelUsageDashboard();
@@ -427,6 +428,7 @@ function UsageWorkspace() {
         <RequestDetailsSection key={provider} query={query} accounts={accountsByRef} revision={refreshRevision} />
       ) : <>
       {hasDashboardSnapshot && <UsageKpiRow stats={stats} totalCacheTokens={totalCacheTokens} overallCacheHitRate={overallCacheHitRate} />}
+      {hasDashboardSnapshot && source === 'gateway' && <GatewayCoverage stats={stats} />}
       <div>
         {!hasUsageData ? (
           <SectionCard className="usage-insights-card usage-insights-card--empty">
@@ -477,7 +479,9 @@ function UsageWorkspace() {
                   {
                     key: 'session',
                     label: `按会话 (${sessions.length}${stats.totalSessions > sessions.length ? ` / ${stats.totalSessions}` : ''})`,
-                    children: (
+                    children: !sessions.length && stats.totalCalls > 0 ? (
+                      <span role="status">该范围的记录没有会话 ID，已计入模型用量。</span>
+                    ) : (
                       <ListTable<ModelUsageSessionRow>
                         loading={loading && sessions.length === 0}
                         rowKey={getSessionKey}
@@ -498,6 +502,8 @@ function UsageWorkspace() {
         target={breakdownTarget}
         data={breakdown}
         loading={breakdownLoading}
+        error={breakdownError}
+        onRetry={() => breakdownTarget && void openBreakdown(breakdownTarget)}
         accountsByRef={accountsByRef}
         onClose={closeBreakdown}
       />

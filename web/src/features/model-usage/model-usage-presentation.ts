@@ -1,4 +1,4 @@
-import type { ModelUsageModelRow } from '@/types';
+import type { ModelUsageModelRow, ModelUsageStats } from '@/types';
 
 export type ModelMixMetric = 'tokens' | 'cost';
 
@@ -30,9 +30,21 @@ export function formatTokens(value: number) {
   return String(number);
 }
 
+export function usageCountLabel(stats: ModelUsageStats) {
+  const sessions = stats.totalSessions > 0 ? `已识别 ${stats.totalSessions.toLocaleString()} 个会话` : '未记录会话 ID';
+  return stats.totalCalls ? `${stats.totalCalls.toLocaleString()} 次调用 · ${sessions}` : '暂无调用';
+}
+
+export function usageCostLabel(stats: ModelUsageStats) {
+  const gaps = stats.gatewayCoverage?.callsWithoutCost;
+  if (gaps === undefined || !stats.totalCalls) return '仅汇总已记录的金额';
+  return `${(stats.totalCalls - gaps).toLocaleString()} / ${stats.totalCalls.toLocaleString()} 条有成本金额`;
+}
+
 export function formatCost(value: number) {
   const number = Number(value) || 0;
   if (number <= 0) return '$0.0000';
+  if (number < 0.0001) return '<$0.0001';
   if (number < 0.01) return `$${number.toFixed(4)}`;
   return `$${number.toFixed(2)}`;
 }

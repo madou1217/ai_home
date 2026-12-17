@@ -72,6 +72,7 @@ export function useModelUsageDashboard() {
   const [scanJob, setScanJob] = useState<ModelUsageScanJob | null>(null);
   const [breakdownTarget, setBreakdownTarget] = useState<UsageBreakdownTarget | null>(null);
   const [breakdown, setBreakdown] = useState<ModelUsageBreakdownResponse | null>(null);
+  const [breakdownError, setBreakdownError] = useState('');
   const [breakdownLoading, setBreakdownLoading] = useState(false);
   const [refreshRevision, setRefreshRevision] = useState(0);
   const completedScanJobIdsRef = useRef<Set<string>>(new Set());
@@ -216,6 +217,7 @@ export function useModelUsageDashboard() {
   }, [applyDashboardQueryJob, cancelDashboardQuery]);
 
   useEffect(() => {
+    breakdownSequenceRef.current += 1;
     setBreakdownTarget(null);
     setDashboardLoadError('');
     setDashboardQueryJob(null);
@@ -361,6 +363,7 @@ export function useModelUsageDashboard() {
     if (loading) return;
     const sequence = breakdownSequenceRef.current + 1;
     breakdownSequenceRef.current = sequence;
+    setBreakdownError('');
     setBreakdownTarget(target);
     setBreakdown(null);
     setBreakdownLoading(true);
@@ -375,7 +378,7 @@ export function useModelUsageDashboard() {
       if (sequence === breakdownSequenceRef.current) setBreakdown(response);
     } catch (error: unknown) {
       if (sequence === breakdownSequenceRef.current) {
-        message.error(getErrorMessage(error, '加载用量分量失败'));
+        setBreakdownError(getErrorMessage(error, '加载用量分量失败'));
       }
     } finally {
       if (sequence === breakdownSequenceRef.current) setBreakdownLoading(false);
@@ -452,6 +455,7 @@ export function useModelUsageDashboard() {
     breakdownTarget,
     breakdown,
     breakdownLoading,
+    breakdownError,
     handleRangeChange,
     handleRangeModeChange,
     handleProviderChange,

@@ -5,7 +5,25 @@
   flex-wrap: wrap;
   gap: 8px;
 }
-.request-views { gap: 4px; margin-right: auto; }
+.request-views { gap: 12px; margin-right: auto; }
+.request-views > div, .usage-coverage { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.usage-coverage, .request-page-total {
+  margin: 0 0 12px;
+  color: var(--color-muted);
+  font-size: var(--hos-text-body-sm);
+  font-variant-numeric: tabular-nums;
+}
+.usage-coverage button {
+  max-width: 100%;
+  padding: 4px 6px;
+  color: var(--color-accent);
+  font: inherit;
+  text-align: start;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.usage-coverage button:hover { text-decoration: underline; }
 .request-account { width: min(220px, 100%); }
 .request-search { width: min(340px, 100%); flex-wrap: nowrap; }
 .request-search .ant-input-search { flex: 1; min-width: 0; }

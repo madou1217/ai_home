@@ -34,6 +34,8 @@ interface UsageBreakdownDrawerProps {
   target: UsageBreakdownTarget | null;
   data: ModelUsageBreakdownResponse | null;
   loading: boolean;
+  error: string;
+  onRetry: () => void;
   accountsByRef: Map<string, Account>;
   onClose: () => void;
 }
@@ -67,6 +69,8 @@ export default function UsageBreakdownDrawer({
   target,
   data,
   loading,
+  error,
+  onRetry,
   accountsByRef,
   onClose
 }: UsageBreakdownDrawerProps) {
@@ -132,21 +136,25 @@ export default function UsageBreakdownDrawer({
     },
     { title: '调用', dataIndex: 'calls', width: 78, align: 'right' },
     {
-      title: 'Input',
+      title: '普通输入',
       dataIndex: 'inputTokens',
       width: 96,
       align: 'right',
       render: (_, row) => formatTokens(row.inputTokens)
     },
     {
-      title: 'Output',
+      title: '普通输出',
       dataIndex: 'outputTokens',
       width: 96,
       align: 'right',
       render: (_, row) => formatTokens(row.outputTokens)
     },
     {
-      title: 'Cache',
+      title: '推理', dataIndex: 'reasoningOutputTokens', width: 90, align: 'right',
+      render: (_, row) => formatTokens(row.reasoningOutputTokens)
+    },
+    {
+      title: '缓存',
       key: 'cache',
       width: 96,
       align: 'right',
@@ -168,7 +176,7 @@ export default function UsageBreakdownDrawer({
       dataIndex: 'totalTokens',
       width: 100,
       align: 'right',
-      render: (_, row) => formatTokens(row.totalTokens)
+      render: (_, row) => row.totalTokens.toLocaleString()
     },
     {
       title: '成本',
@@ -205,21 +213,25 @@ export default function UsageBreakdownDrawer({
     },
     { title: '调用', dataIndex: 'calls', width: 78, align: 'right' },
     {
-      title: 'Input',
+      title: '普通输入',
       dataIndex: 'inputTokens',
       width: 96,
       align: 'right',
       render: (_, row) => formatTokens(row.inputTokens)
     },
     {
-      title: 'Output',
+      title: '普通输出',
       dataIndex: 'outputTokens',
       width: 96,
       align: 'right',
       render: (_, row) => formatTokens(row.outputTokens)
     },
     {
-      title: 'Cache',
+      title: '推理', dataIndex: 'reasoningOutputTokens', width: 90, align: 'right',
+      render: (_, row) => formatTokens(row.reasoningOutputTokens)
+    },
+    {
+      title: '缓存',
       key: 'cache',
       width: 96,
       align: 'right',
@@ -237,7 +249,7 @@ export default function UsageBreakdownDrawer({
       dataIndex: 'totalTokens',
       width: 100,
       align: 'right',
-      render: (_, row) => formatTokens(row.totalTokens)
+      render: (_, row) => row.totalTokens.toLocaleString()
     },
     {
       title: '成本',
@@ -270,16 +282,19 @@ export default function UsageBreakdownDrawer({
         <div className="usage-breakdown-loading">
           <HudStateView variant="loading" compact code="SYS // BREAKDOWN" title="正在聚合用量分量…" />
         </div>
+      ) : error ? (
+        <div role="status">{error} <Button onClick={onRetry}>重试</Button></div>
       ) : data && summary ? (
         <>
           <div className="usage-breakdown-summary">
             <div><span>账号范围</span><strong>{formatAccountScope(summary.accountCount, summary.unattributedCalls)}</strong></div>
-            <div><span>总 Tokens</span><strong>{formatTokens(summary.totalTokens)}</strong></div>
-            <div><span>Input</span><strong>{formatTokens(summary.inputTokens)}</strong></div>
-            <div><span>Output</span><strong>{formatTokens(summary.outputTokens)}</strong></div>
-            <div><span>Cache</span><strong>{formatTokens(getCacheTokens(summary))}</strong></div>
+            <div><span>总 Tokens</span><strong title={summary.totalTokens.toLocaleString()}>{formatTokens(summary.totalTokens)}</strong></div>
+            <div><span>普通输入</span><strong>{formatTokens(summary.inputTokens)}</strong></div>
+            <div><span>普通输出</span><strong>{formatTokens(summary.outputTokens)}</strong></div>
+            <div><span>推理</span><strong>{formatTokens(summary.reasoningOutputTokens)}</strong></div>
+            <div><span>缓存</span><strong>{formatTokens(getCacheTokens(summary))}</strong></div>
             <div><span>缓存率</span><strong>{formatCacheRate(summary.cacheHitRate)}</strong></div>
-            <div className="usage-breakdown-summary-cost"><span>成本</span><strong>{formatCost(summary.costUsd)}</strong></div>
+            <div className="usage-breakdown-summary-cost"><span>估算成本</span><strong>{summary.costUsd > 0 ? formatCost(summary.costUsd) : '—'}</strong></div>
           </div>
           <Tabs
             animated={{ inkBar: true, tabPane: true }}
@@ -292,7 +307,7 @@ export default function UsageBreakdownDrawer({
                     rowKey={(row) => row.accountRef || '__unattributed__'}
                     columns={accountColumns}
                     dataSource={data.accounts}
-                    scroll={{ x: 1090 }}
+                    scroll={{ x: 1180 }}
                   />
                 ) : <HudStateView compact code="NO_ACCOUNTS" title="暂无账号分量" />
               },
@@ -304,7 +319,7 @@ export default function UsageBreakdownDrawer({
                     rowKey={(row) => `${row.provider}:${row.model}`}
                     columns={modelColumns}
                     dataSource={data.models}
-                    scroll={{ x: 960 }}
+                    scroll={{ x: 1050 }}
                   />
                 ) : <HudStateView compact code="NO_MODELS" title="暂无模型分量" />
               }

@@ -1,7 +1,10 @@
 import api from '@/services/api';
 import type { ModelUsageQuery, ModelUsageRequestRow } from '@/types';
 
-export const requestViews = ['usage', 'all', 'failed', 'succeeded'] as const;
+export const ledgerViews = ['usage', 'without-session', 'without-cost'] as const;
+export const deliveryViews = ['all', 'failed', 'succeeded'] as const;
+export const requestViews = [...ledgerViews, ...deliveryViews] as const;
+export type LedgerView = typeof ledgerViews[number];
 export type RequestView = typeof requestViews[number];
 export type RequestRow = Omit<ModelUsageRequestRow, 'requestType'> & {
   requestType: ModelUsageRequestRow['requestType'] | 'websocket';

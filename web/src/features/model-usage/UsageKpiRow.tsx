@@ -2,7 +2,9 @@ import { memo } from 'react';
 import {
   formatCacheRate,
   formatCost,
-  formatTokens
+  formatTokens,
+  usageCostLabel,
+  usageCountLabel
 } from './model-usage-presentation';
 import type { ModelUsageStats } from '@/types';
 
@@ -29,7 +31,7 @@ export const UsageKpiRow = memo(function UsageKpiRow({
           {formatTokens(stats.totalTokens)}
         </strong>
         <small className="usage-kpi-sub">
-          {stats.totalCalls.toLocaleString()} 次调用 · {stats.totalSessions} 个会话
+          {usageCountLabel(stats)}
         </small>
       </div>
       <div className="usage-kpi-item">
@@ -67,7 +69,7 @@ export const UsageKpiRow = memo(function UsageKpiRow({
         <strong className="usage-kpi-value" title={stats.totalCostUsd > 0 ? String(stats.totalCostUsd) : undefined}>
           {stats.totalCostUsd > 0 ? formatCost(stats.totalCostUsd) : '—'}
         </strong>
-        <small className="usage-kpi-sub">仅汇总有定价的记录</small>
+        <small className="usage-kpi-sub">{usageCostLabel(stats)}</small>
       </div>
     </section>
   );

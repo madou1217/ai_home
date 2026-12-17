@@ -17,7 +17,7 @@ const METRICS: Array<{ key: TrendMetric; label: string; tone: HudTone }> = [
 
 function valueOf(point: ModelUsageTrendPoint | null, metric: TrendMetric): number | null {
   if (!point) return null;
-  if (metric === 'cost') return Number(point.costUsd) || 0;
+  if (metric === 'cost') return point.costUsd > 0 ? point.costUsd : null;
   if (metric === 'cache') return point.cacheHitRate == null ? null : Number(point.cacheHitRate) * 100;
   return Number(point.totalTokens) || 0;
 }
@@ -86,6 +86,9 @@ export default function UsageTrendStrip({ trend }: { trend: ModelUsageTrend }) {
         onChange={(key) => setMetric(key as TrendMetric)}
         items={METRICS.map((item) => ({ key: item.key, label: item.label }))}
       />
+      {metric === 'cost' && peakIndex < 0 ? (
+        <span role="status">暂无可汇总的成本金额</span>
+      ) : <>
       <div className={styles.trendReadout} aria-live="polite">
         <span className="hud-label">{readoutLabel} · {formatTrendAxisTime(slotTime(readoutIndex), trend.bucketMs)}</span>
         <span className={`${styles.trendValue} mhud-tone--${tone}`}>{formatValue(values[readoutIndex] ?? null, metric)}</span>
@@ -111,7 +114,7 @@ export default function UsageTrendStrip({ trend }: { trend: ModelUsageTrend }) {
         onKeyDown={onKeyDown}
       >
         {values.map((value, index) => {
-          const height = value == null || scale <= 0 ? 0 : Math.max(2, Math.round((value / scale) * 100));
+          const height = value == null || value <= 0 || scale <= 0 ? 0 : Math.max(2, Math.round((value / scale) * 100));
           return (
             <span
               key={index}
@@ -131,6 +134,7 @@ export default function UsageTrendStrip({ trend }: { trend: ModelUsageTrend }) {
         <span>{formatTrendAxisTime(slotTime(0), trend.bucketMs)}</span>
         <span>{formatTrendAxisTime(slotTime(slots.length - 1), trend.bucketMs)}</span>
       </div>
+      </>}
     </div>
   );
 }

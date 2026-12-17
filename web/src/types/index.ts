@@ -3990,6 +3990,11 @@ export interface ModelUsageQuery {
 }
 
 export interface ModelUsageStats {
+  gatewayCoverage?: {
+    callsWithoutSession: number;
+    tokensWithoutSession: number;
+    callsWithoutCost: number;
+  };
   totalCalls: number;
   totalSessions: number;
   totalPrompts: number;

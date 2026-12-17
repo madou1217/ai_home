@@ -37,7 +37,7 @@ function buildModelMixTooltipFormatter(data: ModelMixDatum[], metric: ModelMixMe
           ? datum.label
           : [provider, datum.model].filter(Boolean).join(' · ');
         const value = metric === 'cost' ? formatCost(datum.value) : formatTokens(datum.value);
-        return `${title}<br/>${value}`;
+        return `${title.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}<br/>${value}`;
       })
       .filter(Boolean)
       .join('<br/>');
@@ -136,7 +136,7 @@ export default function UsageModelMixChart({ models, onSelectModel }: UsageModel
       </div>
       <div ref={surfaceRef} className="usage-chart-scroll">
         {data.length === 0 ? (
-          <HudStateView compact code="NO_MIX" title="暂无模型分量" />
+          <HudStateView compact code="NO_MIX" title={metric === 'cost' ? '暂无可汇总的成本金额' : '暂无模型分量'} />
         ) : (
           <EChartCanvas
             ariaLabel="模型用量排名"

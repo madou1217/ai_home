@@ -544,7 +544,7 @@
   --hud-cut: var(--hud-chamfer-sm);
   position: relative;
   display: grid;
-  grid-template-columns: 1.15fr repeat(6, minmax(0, 1fr));
+  grid-template-columns: 1.15fr repeat(7, minmax(0, 1fr));
   gap: 1px;
   margin-bottom: var(--hos-space-4);
   border: 1px solid var(--color-border);
@@ -684,10 +684,6 @@
 
   .usage-breakdown-summary {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .usage-breakdown-summary > div:last-child {
-    grid-column: span 2;
   }
 }
 

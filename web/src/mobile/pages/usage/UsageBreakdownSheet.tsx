@@ -20,6 +20,8 @@ interface Props {
   target: UsageBreakdownTarget | null;
   data: ModelUsageBreakdownResponse | null;
   loading: boolean;
+  error: string;
+  onRetry: () => void;
   accountsByRef: Map<string, Account>;
   onClose: () => void;
   onCopySessionId: (sessionId: string) => void;
@@ -35,7 +37,7 @@ const providerLabel = (provider: string) => providerNames[provider as keyof type
  * 用量分量抽屉（点按模型 / 会话行展开）：modelUsageAPI.breakdown 的账号分量与模型分量，
  * 字段与桌面 UsageBreakdownDrawer 一致（账号范围、总 Tokens、Input、Output、Cache、缓存率、成本）。
  */
-export default function UsageBreakdownSheet({ target, data, loading, accountsByRef, onClose, onCopySessionId }: Props) {
+export default function UsageBreakdownSheet({ target, data, loading, error, onRetry, accountsByRef, onClose, onCopySessionId }: Props) {
   const [tab, setTab] = useState<'accounts' | 'models'>('accounts');
   // 关闭动画期间保留最后一次内容，避免抽屉收起时闪空
   const lastRef = useRef<{ target: UsageBreakdownTarget; data: ModelUsageBreakdownResponse | null } | null>(null);
@@ -78,17 +80,20 @@ export default function UsageBreakdownSheet({ target, data, loading, accountsByR
 
       {loading ? (
         <div className={styles.sheetLoading}><Spin /></div>
+      ) : error ? (
+        <div role="status">{error} <Button onClick={onRetry}>重试</Button></div>
       ) : shownData && summary ? (
         <div className={`${styles.sheetStack} aih-fade-in`}>
           <KeyValue
             rows={[
               { key: 'scope', label: '账号范围', value: formatAccountScope(summary.accountCount, summary.unattributedCalls) },
-              { key: 'total', label: '总 Tokens', value: formatTokens(summary.totalTokens), tone: 'info' },
-              { key: 'input', label: 'Input', value: formatTokens(summary.inputTokens) },
-              { key: 'output', label: 'Output', value: formatTokens(summary.outputTokens) },
-              { key: 'cache', label: 'Cache', value: `${formatTokens(getCacheTokens(summary))}（读 ${formatTokens(summary.cacheReadInputTokens)} · 写 ${formatTokens(summary.cacheCreationInputTokens)}）` },
+              { key: 'total', label: '总 Tokens', value: summary.totalTokens.toLocaleString(), tone: 'info' },
+              { key: 'input', label: '普通输入', value: formatTokens(summary.inputTokens) },
+              { key: 'output', label: '普通输出', value: formatTokens(summary.outputTokens) },
+              { key: 'reasoning', label: '推理', value: formatTokens(summary.reasoningOutputTokens) },
+              { key: 'cache', label: '缓存', value: `${formatTokens(getCacheTokens(summary))}（读 ${formatTokens(summary.cacheReadInputTokens)} · 写 ${formatTokens(summary.cacheCreationInputTokens)}）` },
               { key: 'rate', label: '缓存率', value: formatCacheRate(summary.cacheHitRate) },
-              { key: 'cost', label: '成本', value: formatCost(summary.costUsd), tone: 'ok' }
+              { key: 'cost', label: '估算成本', value: summary.costUsd > 0 ? formatCost(summary.costUsd) : '—', tone: 'ok' }
             ]}
           />
           <HudChips
@@ -128,7 +133,7 @@ export default function UsageBreakdownSheet({ target, data, loading, accountsByR
                       </span>
                       <span className="mhud-row__side">
                         <span className="mhud-tone--info">{formatTokens(row.totalTokens)}</span>
-                        <span className={styles.cost}>{formatCost(row.costUsd)}</span>
+                        <span className={styles.cost}>{row.costUsd > 0 ? formatCost(row.costUsd) : '—'}</span>
                       </span>
                     </SwipeRow>
                   );
@@ -152,7 +157,7 @@ export default function UsageBreakdownSheet({ target, data, loading, accountsByR
                   </span>
                   <span className="mhud-row__side">
                     <span className="mhud-tone--info">{formatTokens(row.totalTokens)}</span>
-                    <span className={styles.cost}>{formatCost(row.costUsd)}</span>
+                    <span className={styles.cost}>{row.costUsd > 0 ? formatCost(row.costUsd) : '—'}</span>
                   </span>
                 </SwipeRow>
               ))}

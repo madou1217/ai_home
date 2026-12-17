@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/runtime/accountwriterlease"
+	"github.com/madou1217/ai_home/internal/runtime/autostart"
 )
 
 type UninstallOptions struct {
@@ -32,6 +33,8 @@ type removalPlan struct {
 	Options
 	nativeDir    string
 	releaseProof func()
+	proxyProof   string
+	managedProxy autostart.Registration
 	writerAt     int // the live server alone may own the writer until its removal
 	result       *UninstallResult
 	run          []func() error
@@ -106,6 +109,19 @@ func Uninstall(ctx context.Context, opts UninstallOptions) (result UninstallResu
 	if !opts.Apply {
 		result.Message = "仅预览，未执行。确认后运行 aih uninstall --yes；请先关闭依赖 AIH 代理的应用。"
 		return result, nil
+	}
+	// Fence both proxy protocols before stopping their upstream. Keep the
+	// proof until the proxy itself is stopped, including on a failed uninstall.
+	if p.managedProxy.Loaded && p.managedProxy.PID > 0 {
+		name, cleanup, e := p.reserveFile()
+		if e != nil {
+			return result, e
+		}
+		defer cleanup()
+		p.proxyProof = name
+		if err = p.proxyIdle(ctx, name); err != nil {
+			return result, err
+		}
 	}
 	for i, run := range p.run {
 		if err = ctx.Err(); err != nil {

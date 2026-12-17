@@ -21,9 +21,11 @@ import (
 // Server shares the same private, loopback-only protocol across CLI and
 // in-process listeners. Only disposable application entries expose StopApp.
 type Server struct {
-	Status  func() Status
-	Renew   func(context.Context) (Status, error)
-	StopApp context.CancelFunc
+	Status      func() Status
+	Renew       func(context.Context) (Status, error)
+	StopApp     context.CancelFunc
+	ReserveIdle func(bool) (func(), bool)
+	reservation *reservationState
 }
 
 func (s Server) Start(home string) (func(), error) {
@@ -44,7 +46,8 @@ func (s Server) Start(home string) (func(), error) {
 		return nil, err
 	}
 	file := controlFile{Version: 1, PID: os.Getpid(), URL: "http://" + listener.Addr().String(), Token: hex.EncodeToString(secret[:])}
-	server := &http.Server{Handler: s.handler(file.Token), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
+	s.reservation = &reservationState{}
+	server := &http.Server{Handler: s.handler(home, file.Token), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
 	go func() { _ = server.Serve(listener) }()
 	if err := publish(path, file); err != nil {
 		_ = server.Close()
@@ -100,12 +103,16 @@ func publish(path string, file controlFile) error {
 	return os.Link(temp.Name(), path)
 }
 
-func (s Server) handler(token string) http.Handler {
+func (s Server) handler(home, token string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		if subtle.ConstantTimeCompare([]byte(r.Header.Get(tokenHeader)), []byte(token)) != 1 {
 			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Path == guardPath {
+			s.uninstall(home, w, r)
 			return
 		}
 		var status Status

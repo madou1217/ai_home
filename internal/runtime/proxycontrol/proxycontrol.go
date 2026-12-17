@@ -53,10 +53,11 @@ type Status struct {
 
 // Client talks to one proxy serve control endpoint.
 type Client struct {
-	appPID int
-	base   string
-	token  string
-	http   *http.Client
+	appPID    int
+	publisher int
+	base      string
+	token     string
+	http      *http.Client
 }
 
 type controlFile struct {
@@ -125,7 +126,7 @@ func load(path string, appPID int) (*Client, error) {
 		return nil, errors.New("代理入口控制地址必须是 loopback")
 	}
 	return &Client{
-		base: file.URL, appPID: appPID,
+		base: file.URL, appPID: appPID, publisher: file.PID,
 		token: file.Token,
 		http:  &http.Client{Timeout: 32 * time.Second, Transport: localTransport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}, nil

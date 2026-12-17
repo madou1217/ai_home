@@ -3,6 +3,7 @@ package aihserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"os"
@@ -120,7 +121,7 @@ func (g *uninstallGuard) serve(w http.ResponseWriter, r *http.Request) {
 		status.Busy = busy
 	case reserve:
 		status.OK, status.Held = true, true
-		go g.watch(name, proof, release)
+		go serveridentity.WatchReservation(g.home, name, proof, release)
 	default:
 		status.OK = true
 	}
@@ -129,29 +130,10 @@ func (g *uninstallGuard) serve(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(status)
 }
 
-// Closing the response must not hold up http.Server.Shutdown. Watch the
-// CLI-owned file instead; losing the CLI, a timeout or a failed stop unblocks
-// the schedulers and admission without requiring a second management call.
-func (g *uninstallGuard) watch(name string, proof os.FileInfo, release func()) {
-	defer release()
-	timer := time.NewTimer(serveridentity.ReservationTTL)
-	defer timer.Stop()
-	tick := time.NewTicker(100 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		select {
-		case <-timer.C:
-			return
-		case <-tick.C:
-			current, ok := serveridentity.Reservation(g.home, name)
-			if !ok || !os.SameFile(current, proof) {
-				return
-			}
-		}
-	}
-}
-
 func (g *uninstallGuard) inspect(ctx context.Context, reserve bool) (release func(), busy string, err error) {
+	if g.chat == nil || g.scheduled == nil || g.requirements == nil || g.requirements.scheduler == nil || g.requirements.store == nil || g.mail == nil || g.admission == nil || g.hub == nil {
+		return nil, "", errors.New("uninstall guard unavailable")
+	}
 	g.mu.Lock()
 	if g.active != 0 || g.held {
 		g.mu.Unlock()

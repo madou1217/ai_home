@@ -9,7 +9,7 @@ import (
 
 func (i *Ingress) trackClient(connection net.Conn) (*trackedConn, bool) {
 	i.mu.Lock()
-	if i.closed {
+	if i.closed || i.reserved {
 		i.mu.Unlock()
 		_ = connection.Close()
 		return nil, false
@@ -96,15 +96,19 @@ type trackingListener struct {
 }
 
 func (listener *trackingListener) Accept() (net.Conn, error) {
-	connection, err := listener.Listener.Accept()
-	if err != nil {
-		return nil, err
+	for {
+		connection, err := listener.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		if tracked, ok := listener.ingress.trackClient(connection); ok {
+			return tracked, nil
+		}
+		// Refusing one client during uninstall is not a permanent listener error.
+		if listener.ingress.isClosed() {
+			return nil, net.ErrClosed
+		}
 	}
-	tracked, ok := listener.ingress.trackClient(connection)
-	if !ok {
-		return nil, net.ErrClosed
-	}
-	return tracked, nil
 }
 
 // streamConn adapts an opaque lease stream to net.Conn for net/http. Deadlines

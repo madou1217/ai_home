@@ -2,9 +2,12 @@ package appsessions
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/runtime/configsnapshot"
 )
 
 // Snapshot reconciles a complete, atomically published ledger without waiting
@@ -43,4 +46,26 @@ func (store *Store) Snapshot(ctx context.Context) ([]Instance, error) {
 		}
 	}
 	return newestFirst(document), nil
+}
+
+// HasProxyConsumers is a strict read-only preflight. Unlike Snapshot it
+// neither prunes stale rows nor treats a damaged launch ledger as empty.
+func (store *Store) HasProxyConsumers(ctx context.Context) (bool, error) {
+	s, err := configsnapshot.Read(store.path)
+	if err != nil || !s.Exists {
+		return false, err
+	}
+	var d storeDocument
+	if s.Path != store.path || json.Unmarshal(s.Content, &d) != nil || d.Version != storeVersion {
+		return false, errors.New("invalid launch ledger")
+	}
+	if _, err = store.refresh(ctx, &d, time.Now(), false); err != nil {
+		return false, err
+	}
+	for _, row := range d.Instances {
+		if (row.Proxied || row.ProxyPID > 0 || row.GuardActive) && (row.ActiveNow() || row.pending) {
+			return true, nil
+		}
+	}
+	return false, nil
 }

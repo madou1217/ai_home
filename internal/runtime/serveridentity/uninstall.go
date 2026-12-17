@@ -20,7 +20,7 @@ type UninstallStatus struct {
 	Busy string `json:"busy,omitempty"`
 }
 
-var reservationName = regexp.MustCompile(`^uninstall-[a-z2-7]{26}$`)
+var reservationName = regexp.MustCompile(`^uninstall-[a-z2-7]{26,64}$`)
 
 // A management request alone must never suffice to freeze a remote host.
 // The CLI also proves access to this specific home's private run directory.
@@ -34,4 +34,26 @@ func Reservation(home, name string) (os.FileInfo, bool) {
 	}
 	age := time.Since(info.ModTime())
 	return info, age >= 0 && age < ReservationTTL
+}
+
+// WatchReservation keeps the HTTP response out of http.Server.Shutdown. Watch the
+// CLI-owned file instead; losing the CLI, a timeout or a failed stop unblocks
+// the schedulers and admission without requiring a second management call.
+func WatchReservation(home, name string, proof os.FileInfo, release func()) {
+	defer release()
+	timer := time.NewTimer(ReservationTTL)
+	defer timer.Stop()
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-timer.C:
+			return
+		case <-tick.C:
+			current, ok := Reservation(home, name)
+			if !ok || !os.SameFile(current, proof) {
+				return
+			}
+		}
+	}
 }

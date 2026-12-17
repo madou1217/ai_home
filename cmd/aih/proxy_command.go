@@ -455,6 +455,10 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 		server := proxycontrol.Server{Status: controlHub.snapshot, Renew: func(c context.Context) (proxycontrol.Status, error) { return controlHub.request(c, "renew") }}
 		if options.appEntry {
 			server.StopApp = stop
+		} else if inPlace {
+			// Anonymous non-TUN services reuse one stable ingress for HTTP, SOCKS
+			// and system takeover. A rebuilding or external listener cannot be fenced.
+			server.ReserveIdle = lease.ingress.ReserveIdle
 		}
 		cleanup, controlErr := server.Start(homeDir)
 		if controlErr != nil {

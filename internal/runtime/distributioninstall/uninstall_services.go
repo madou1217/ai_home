@@ -70,6 +70,7 @@ func (p *removalPlan) services(ctx context.Context) error {
 			}
 		case autostart.DefaultLabel + ".proxy":
 			proxy = status
+			p.managedProxy = status
 		}
 		var afterStop func() error
 		detail := "停用并核对自启服务 " + label
@@ -85,7 +86,14 @@ func (p *removalPlan) services(ctx context.Context) error {
 						p.releaseProof()
 					}
 				}()
-				beforeStop = func() error { return p.idle(ctx, server, true) }
+				beforeStop = func() error {
+					if err := p.checkProxyHold(ctx); err != nil {
+						return err
+					}
+					return p.idle(ctx, server, true)
+				}
+			} else if label == autostart.DefaultLabel+".proxy" {
+				beforeStop = func() error { return p.checkProxyHold(ctx) }
 			}
 			return status.Remove(ctx, o, beforeStop, afterStop)
 		})
@@ -94,6 +102,9 @@ func (p *removalPlan) services(ctx context.Context) error {
 		return err
 	}
 	if err := p.proxyProcesses(ctx, proxy); err != nil {
+		return err
+	}
+	if err := p.proxyIdle(ctx, ""); err != nil {
 		return err
 	}
 	verify := func(pid int) bool { return proxy.OwnsProcess(ctx, pid) }

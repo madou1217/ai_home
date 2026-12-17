@@ -44,11 +44,12 @@ type Ingress struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 
-	mu      sync.Mutex
-	closed  bool
-	clients map[*trackedConn]struct{}
-	streams map[*trackedStream]struct{}
-	wg      sync.WaitGroup
+	mu       sync.Mutex
+	closed   bool
+	reserved bool
+	clients  map[*trackedConn]struct{}
+	streams  map[*trackedStream]struct{}
+	wg       sync.WaitGroup
 
 	active    atomic.Int64
 	closeOnce sync.Once
@@ -247,6 +248,21 @@ func (i *Ingress) SOCKS5URL() string {
 		return ""
 	}
 	return i.socksURL
+}
+
+// ReserveIdle serializes the last connection check with HTTP and SOCKS5
+// admission. Resuming leaves both original listener addresses intact.
+func (i *Ingress) ReserveIdle(hold bool) (resume func(), ok bool) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.closed || i.reserved || len(i.clients) != 0 {
+		return nil, false
+	}
+	if !hold {
+		return nil, true
+	}
+	i.reserved = true
+	return func() { i.mu.Lock(); i.reserved = false; i.mu.Unlock() }, true
 }
 
 // ActiveConnections reports the number of live client proxy connections.

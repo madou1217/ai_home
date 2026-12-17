@@ -63,13 +63,7 @@ func (s *UsageStore) gatewayPanels(ctx context.Context, q UsageQuery, policy col
 		needModelOptions: policy.needModelOptions && q.Model != "", needSessions: policy.needSessions, needTrend: policy.needTrend,
 		trendOriginMS: origin, trendBucketMS: bucket, trendFromMS: from, trendToMS: to}
 	acc := newUsagePanelAccumulator(opts)
-	if !policy.needTrend {
-		bucket = to - from + 1
-	}
-	where, args := gatewayWhere(q, !opts.needModelOptions)
-	rows, err := conn.QueryContext(ctx, `SELECT (timestamp_ms-?)/?,provider,`+gatewayModel+`,account_ref,session_id,
- `+gatewaySums+`,count(*) FILTER (WHERE `+gatewayMissingCost+`),min(timestamp_ms),max(timestamp_ms),max(project),max(cwd),max(git_branch)
- FROM model_usage_records u WHERE `+where+` GROUP BY 1,2,3,4,5`, append([]any{origin, bucket}, args...)...)
+	rows, err := gatewayPanelRows(ctx, conn, q, opts)
 	if err != nil {
 		return sh, false, err
 	}
@@ -77,13 +71,13 @@ func (s *UsageStore) gatewayPanels(ctx context.Context, q UsageQuery, policy col
 	var coverage GatewayCoverage
 	for rows.Next() {
 		var g usageBreakdownGroup
-		var slot, first, last int64
+		var first, last int64
 		var withoutCost int
 		var session, project, cwd, branch string
-		if err := rows.Scan(&slot, &g.provider, &g.model, &g.accountRef, &session, &g.calls, &g.inputTokens, &g.outputTokens, &g.cacheReadInputTokens, &g.cacheCreationInputTokens, &g.reasoningOutputTokens, &g.totalTokens, &g.costUSD, &withoutCost, &first, &last, &project, &cwd, &branch); err != nil {
+		if err := rows.Scan(&g.provider, &g.model, &g.accountRef, &session, &g.calls, &g.inputTokens, &g.outputTokens, &g.cacheReadInputTokens, &g.cacheCreationInputTokens, &g.reasoningOutputTokens, &g.totalTokens, &g.costUSD, &withoutCost, &first, &last, &project, &cwd, &branch); err != nil {
 			return sh, false, err
 		}
-		acc.addRollupModelRow(origin+slot*bucket, g.provider, g.model, g.accountRef, g.calls, g.inputTokens, g.outputTokens, g.cacheReadInputTokens, g.cacheCreationInputTokens, g.reasoningOutputTokens, g.totalTokens, g.costUSD, policy.needTrend)
+		acc.addRollupModelRow(first, g.provider, g.model, g.accountRef, g.calls, g.inputTokens, g.outputTokens, g.cacheReadInputTokens, g.cacheCreationInputTokens, g.reasoningOutputTokens, g.totalTokens, g.costUSD, policy.needTrend)
 		if q.Model == "" || g.model == q.Model {
 			// Model options include other models; the coverage counters must not.
 			if session == "" {
@@ -114,9 +108,7 @@ func (s *UsageStore) gatewayPanels(ctx context.Context, q UsageQuery, policy col
 }
 
 func (s *UsageStore) gatewayBreakdown(ctx context.Context, q UsageQuery) ([]usageBreakdownGroup, error) {
-	where, args := gatewayWhere(q, true)
-	rows, err := s.db.QueryContext(ctx, `SELECT provider,account_ref,`+gatewayModel+`,`+gatewaySums+`
- FROM model_usage_records u WHERE `+where+` GROUP BY 1,2,3`, args...)
+	rows, err := gatewayBreakdownRows(ctx, s.db, q)
 	if err != nil {
 		return nil, err
 	}

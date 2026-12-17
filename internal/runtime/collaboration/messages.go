@@ -11,7 +11,10 @@ import (
 
 const maxBody = 32768
 
+var ErrRequestConflict = errors.New("request_id already used with different content")
+
 type Message struct {
+	RequestID      string `json:"requestId,omitempty"`
 	ID             string `json:"id"`
 	From           string `json:"from"`
 	To             string `json:"to"`
@@ -21,14 +24,16 @@ type Message struct {
 	AcknowledgedAt string `json:"acknowledgedAt,omitempty"`
 }
 
-const messageSelect = `SELECT m.id,a.name,b.name,m.body,COALESCE(m.reply_to,''),m.created_at,COALESCE(m.acknowledged_at,'')
-FROM messages m JOIN members a ON a.id=m.sender JOIN members b ON b.id=m.recipient`
+const messageColumns = `m.id,a.name,b.name,m.body,COALESCE(m.reply_to,''),m.created_at,COALESCE(m.acknowledged_at,'')`
+const messageJoin = ` FROM messages m JOIN members a ON a.id=m.sender JOIN members b ON b.id=m.recipient`
+const messageSelect = `SELECT ` + messageColumns + messageJoin
 
 type scanner interface{ Scan(...any) error }
 
-func scanMessage(row scanner) (Message, error) {
+func scanMessage(row scanner, extra ...any) (Message, error) {
 	var m Message
-	err := row.Scan(&m.ID, &m.From, &m.To, &m.Body, &m.ReplyTo, &m.CreatedAt, &m.AcknowledgedAt)
+	fields := []any{&m.ID, &m.From, &m.To, &m.Body, &m.ReplyTo, &m.CreatedAt, &m.AcknowledgedAt}
+	err := row.Scan(append(fields, extra...)...)
 	return m, err
 }
 
@@ -67,7 +72,7 @@ func (s *Store) Send(ctx context.Context, from Member, to, body, request, reply 
 		return Message{}, err
 	}
 	if m.Body != body || m.ReplyTo != reply || (reply == "" && m.To != to) {
-		return Message{}, errors.New("request_id already used with different content")
+		return Message{}, ErrRequestConflict
 	}
 	return m, nil
 }

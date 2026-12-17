@@ -79,7 +79,7 @@ func Init(ctx context.Context, room string) error {
 	if err = f.Close(); err != nil {
 		return err
 	}
-	s, err := open(ctx, room, false)
+	s, err := open(ctx, room, initStore)
 	if err != nil {
 		return err
 	}
@@ -95,8 +95,16 @@ func Init(ctx context.Context, room string) error {
 	return tx.Commit()
 }
 
-func Open(ctx context.Context, room string) (*Store, error) { return open(ctx, room, true) }
-func open(ctx context.Context, room string, checkVersion bool) (*Store, error) {
+type storeMode int
+
+const (
+	initStore storeMode = iota
+	readWriteStore
+	readOnlyStore
+)
+
+func Open(ctx context.Context, room string) (*Store, error) { return open(ctx, room, readWriteStore) }
+func open(ctx context.Context, room string, mode storeMode) (*Store, error) {
 	if err := checkPlatform(); err != nil {
 		return nil, err
 	}
@@ -125,8 +133,12 @@ func open(ctx context.Context, room string, checkVersion bool) (*Store, error) {
 	}
 	u := url.URL{Scheme: "file", Path: uriPath}
 	params := u.Query()
-	params.Set("mode", "rw")
-	params.Set("_txlock", "immediate")
+	if mode == readOnlyStore {
+		params.Set("mode", "ro")
+	} else {
+		params.Set("mode", "rw")
+		params.Set("_txlock", "immediate")
+	}
 	params.Add("_pragma", "busy_timeout(5000)")
 	params.Add("_pragma", "foreign_keys(1)")
 	u.RawQuery = params.Encode()
@@ -139,12 +151,12 @@ func open(ctx context.Context, room string, checkVersion bool) (*Store, error) {
 	if err = db.PingContext(ctx); err != nil {
 		return fail(err)
 	}
-	if checkVersion {
+	if mode != initStore {
 		var version int
 		if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 			return fail(err)
 		}
-		if version == 1 {
+		if version == 1 && mode == readWriteStore {
 			if err = migrateNativeBindings(ctx, db); err != nil {
 				return fail(err)
 			}

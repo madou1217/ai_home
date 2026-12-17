@@ -278,9 +278,10 @@ func readAggregatorCatalogGroups(home string, data ProxyPoolData, usable []Proxy
 				byID[group.CustomID] = group
 			}
 		}
+		flatten := subaggregator.NewGroupFlattener(plan.Groups)
 		for _, custom := range profile.Groups.Custom {
 			group := CatalogGroup{ID: profile.ID + ":" + custom.ID, ProfileID: profile.ID, ProfileName: profile.Name, GroupID: custom.ID, Name: custom.Name}
-			for _, ref := range subaggregator.FlattenGroupMembers(plan.Groups, byID[custom.ID]) {
+			for _, ref := range flatten(byID[custom.ID]) {
 				id := ids[ref.Name]
 				if _, ok := available.byID[id]; ok && ref.Kind == "node" {
 					group.Identities = append(group.Identities, id)

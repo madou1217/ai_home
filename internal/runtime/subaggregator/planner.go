@@ -3,6 +3,7 @@ package subaggregator
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -103,6 +104,10 @@ type AggregationPlan struct {
 
 // SelectAggregatedNodes 按配置文件筛选、去重并命名参与输出的节点列表。
 func SelectAggregatedNodes(profile AggregatorProfile, subs []Subscription, rawNodes []ProxyNode) SelectionResult {
+	return selectAggregatedNodes(profile, subs, rawNodes, nil)
+}
+
+func selectAggregatedNodes(profile AggregatorProfile, subs []Subscription, rawNodes []ProxyNode, ambiguous map[string]bool) SelectionResult {
 	subByID := make(map[string]Subscription, len(subs))
 	for _, s := range subs {
 		subByID[s.ID] = s
@@ -183,7 +188,7 @@ func SelectAggregatedNodes(profile AggregatorProfile, subs []Subscription, rawNo
 
 	seenKeys := map[string]bool{}
 	duplicates := 0
-	usedNames := map[string]bool{}
+	usedNames := make(map[string]int, len(filteredNodes))
 	plannedNodes := make([]PlannedNode, 0, len(filteredNodes))
 
 	for _, n := range filteredNodes {
@@ -218,7 +223,13 @@ func SelectAggregatedNodes(profile AggregatorProfile, subs []Subscription, rawNo
 			displayName = "[" + subName + "] " + displayName
 		}
 
-		displayName = allocateUniqueName(displayName, usedNames)
+		baseName := displayName
+		displayName = allocateUniqueName(baseName, usedNames)
+		if ambiguous != nil && displayName != baseName {
+			// 保存旧配置时不能拿重名后的序号（包括排第一的无后缀项）猜测身份。
+			ambiguous[baseName] = true
+			ambiguous[displayName] = true
+		}
 
 		clone := n.Clone()
 		clone["name"] = displayName
@@ -258,19 +269,22 @@ func SelectAggregatedNodes(profile AggregatorProfile, subs []Subscription, rawNo
 	}
 }
 
-func allocateUniqueName(base string, used map[string]bool) string {
+// nextSuffix 同时记录名称占用和下次起始序号。字面名称和生成的名称均占位，已试过的序号不会再空出。
+func allocateUniqueName(base string, nextSuffix map[string]int) string {
 	candidate := strings.TrimSpace(base)
 	if candidate == "" {
 		candidate = "节点"
 	}
-	if !used[candidate] {
-		used[candidate] = true
+	counter := nextSuffix[candidate]
+	if counter == 0 {
+		nextSuffix[candidate] = 2
 		return candidate
 	}
-	for counter := 2; ; counter++ {
-		next := fmt.Sprintf("%s %d", candidate, counter)
-		if !used[next] {
-			used[next] = true
+	for ; ; counter++ {
+		next := candidate + " " + strconv.Itoa(counter)
+		if nextSuffix[next] == 0 {
+			nextSuffix[candidate] = counter + 1
+			nextSuffix[next] = 2
 			return next
 		}
 	}
@@ -281,7 +295,7 @@ func SanitizeEntriesForRenderer(entries []PlannedNode, sanitize func(string) str
 	if sanitize == nil {
 		return entries
 	}
-	used := make(map[string]bool, len(entries))
+	used := make(map[string]int, len(entries))
 	out := make([]PlannedNode, 0, len(entries))
 	for _, entry := range entries {
 		cleaned := sanitize(entry.Name)
@@ -309,6 +323,57 @@ func BuildPlanWithCapabilities(profile AggregatorProfile, store ProxyPoolStoreDa
 	sel := SelectAggregatedNodes(profile, store.Subscriptions, store.Nodes)
 	entries := SanitizeEntriesForRenderer(sel.Entries, caps.SanitizeName)
 	return BuildPlanFromEntries(profile, entries, sel.Stats, caps)
+}
+
+func (selection CustomGroupNodes) requiresScan() bool {
+	return len(selection.Names) != 0 || selection.Include != "" || selection.Exclude != ""
+}
+
+// 纯勾选组反向索引到组下标；同一组重复勾选只登记一次。
+func indexPickedGroups(groups []CustomGroup) map[string][]int {
+	byID := make(map[string][]int)
+	for i, group := range groups {
+		if group.Nodes.requiresScan() {
+			continue
+		}
+		for _, id := range group.Nodes.NodeIDs {
+			indices := byID[id]
+			if len(indices) == 0 || indices[len(indices)-1] != i {
+				byID[id] = append(indices, i)
+			}
+		}
+	}
+	return byID
+}
+
+// 动态选择保留 ID、旧名称、选入正则取并集后再排除的语义。
+func matchGroupNodes(selection CustomGroupNodes, nodes []PlannedNode) []TargetRef {
+	var incRe, excRe *regexp.Regexp
+	if selection.Include != "" {
+		incRe, _ = regexp.Compile("(?i:" + selection.Include + ")")
+	}
+	if selection.Exclude != "" {
+		excRe, _ = regexp.Compile("(?i:" + selection.Exclude + ")")
+	}
+	pickedIDs := make(map[string]bool, len(selection.NodeIDs))
+	for _, id := range selection.NodeIDs {
+		pickedIDs[id] = true
+	}
+	picked := map[string]bool{}
+	for _, nn := range selection.Names {
+		picked[nn] = true
+	}
+	var nodeMatched []TargetRef
+	for _, pn := range nodes {
+		if !(pickedIDs[pn.ID] || picked[pn.Name] || (incRe != nil && incRe.MatchString(pn.Name))) {
+			continue
+		}
+		if excRe != nil && excRe.MatchString(pn.Name) {
+			continue
+		}
+		nodeMatched = append(nodeMatched, TargetRef{Kind: "node", Name: pn.Name})
+	}
+	return nodeMatched
 }
 
 // BuildPlanFromEntries 基于已完成编译筛选的节点列表构建策略组与分流规则。
@@ -339,10 +404,16 @@ func BuildPlanFromEntries(profile AggregatorProfile, nodes []PlannedNode, stats 
 	nodesBySource := map[string][]TargetRef{}
 	sourceNames := map[string]string{}
 	sourceOrder := []string{}
+	pickedGroups := indexPickedGroups(profile.Groups.Custom)
+	pickedNodes := make([][]TargetRef, len(profile.Groups.Custom))
 
 	for _, pn := range nodes {
 		ref := TargetRef{Kind: "node", Name: pn.Name}
 		nodeRefs = append(nodeRefs, ref)
+		// 按渲染器最终节点顺序分发，不能用勾选顺序，也不能覆盖同 ID 的旧节点。
+		for _, i := range pickedGroups[pn.ID] {
+			pickedNodes[i] = append(pickedNodes[i], ref)
+		}
 		if pn.RegionID != "" {
 			nodesByRegion[pn.RegionID] = append(nodesByRegion[pn.RegionID], ref)
 		}
@@ -570,7 +641,7 @@ func BuildPlanFromEntries(profile AggregatorProfile, nodes []PlannedNode, stats 
 	}
 
 	customGroupPlans := make([]PlannedGroup, 0, len(profile.Groups.Custom))
-	for _, cg := range profile.Groups.Custom {
+	for i, cg := range profile.Groups.Custom {
 		outName := customOutputNames[cg.Name]
 		if cg.ID != "" {
 			outName = customOutputNames[cg.ID]
@@ -581,30 +652,9 @@ func BuildPlanFromEntries(profile AggregatorProfile, nodes []PlannedNode, stats 
 				resolved = append(resolved, *ref)
 			}
 		}
-		var incRe, excRe *regexp.Regexp
-		if cg.Nodes.Include != "" {
-			incRe, _ = regexp.Compile("(?i:" + cg.Nodes.Include + ")")
-		}
-		if cg.Nodes.Exclude != "" {
-			excRe, _ = regexp.Compile("(?i:" + cg.Nodes.Exclude + ")")
-		}
-		pickedIDs := make(map[string]bool, len(cg.Nodes.NodeIDs))
-		for _, id := range cg.Nodes.NodeIDs {
-			pickedIDs[id] = true
-		}
-		picked := map[string]bool{}
-		for _, nn := range cg.Nodes.Names {
-			picked[nn] = true
-		}
-		var nodeMatched []TargetRef
-		for _, pn := range nodes {
-			if !(pickedIDs[pn.ID] || picked[pn.Name] || (incRe != nil && incRe.MatchString(pn.Name))) {
-				continue
-			}
-			if excRe != nil && excRe.MatchString(pn.Name) {
-				continue
-			}
-			nodeMatched = append(nodeMatched, TargetRef{Kind: "node", Name: pn.Name})
+		nodeMatched := pickedNodes[i]
+		if cg.Nodes.requiresScan() {
+			nodeMatched = matchGroupNodes(cg.Nodes, nodes)
 		}
 		members := uniqueTargetRefs(append(resolved, nodeMatched...))
 		if len(members) == 0 {
@@ -851,34 +901,41 @@ func uniqueTargetRefs(refs []TargetRef) []TargetRef {
 
 // FlattenGroupMembers 将嵌套策略组展开为去重后的直接节点 / BUILTIN 引用（供 Surge / Loon / QX 测速组使用）。
 func FlattenGroupMembers(groups []PlannedGroup, target PlannedGroup) []TargetRef {
+	return NewGroupFlattener(groups)(target)
+}
+
+// NewGroupFlattener 为同一份规划复用组名索引；遍历与去重状态仅属于本次展开。
+func NewGroupFlattener(groups []PlannedGroup) func(PlannedGroup) []TargetRef {
 	byName := make(map[string]PlannedGroup, len(groups))
 	for _, g := range groups {
 		byName[g.Name] = g
 	}
-	seenRefs := map[TargetRef]bool{}
-	seenGroups := map[string]bool{}
-	var out []TargetRef
-	var visit func(PlannedGroup)
-	visit = func(g PlannedGroup) {
-		if seenGroups[g.Name] {
-			return
-		}
-		seenGroups[g.Name] = true
-		for _, m := range g.Members {
-			if m.Kind == "group" {
-				if sub, ok := byName[m.Name]; ok {
-					visit(sub)
+	return func(target PlannedGroup) []TargetRef {
+		seenRefs := map[TargetRef]bool{}
+		seenGroups := map[string]bool{}
+		var out []TargetRef
+		var visit func(PlannedGroup)
+		visit = func(g PlannedGroup) {
+			if seenGroups[g.Name] {
+				return
+			}
+			seenGroups[g.Name] = true
+			for _, m := range g.Members {
+				if m.Kind == "group" {
+					if sub, ok := byName[m.Name]; ok {
+						visit(sub)
+					}
+					continue
 				}
-				continue
-			}
-			if !seenRefs[m] {
-				seenRefs[m] = true
-				out = append(out, m)
+				if !seenRefs[m] {
+					seenRefs[m] = true
+					out = append(out, m)
+				}
 			}
 		}
+		visit(target)
+		return out
 	}
-	visit(target)
-	return out
 }
 
 // PruneGroupsForClient 根据被客户端丢弃或修改的成员裁剪策略组，保持非空且安全引用。

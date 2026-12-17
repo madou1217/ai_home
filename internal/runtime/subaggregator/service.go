@@ -469,6 +469,14 @@ func (s *Service) SaveProfile(raw map[string]any) (AggregatorProfile, error) {
 		if err != nil {
 			return err
 		}
+		// 更新时按编辑前的完整预览解析，避免本次改名或筛选将旧名称绑定到另一节点。
+		before := norm
+		if idx >= 0 {
+			before = *existing
+		}
+		if err := s.resolveProfileNodeRefs(norm.Groups.Custom, before); err != nil {
+			return err
+		}
 		if idx == -1 {
 			data.Profiles = append(data.Profiles, norm)
 		} else {

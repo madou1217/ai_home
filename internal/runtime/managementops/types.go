@@ -113,9 +113,19 @@ type StatusResponse struct {
 	UptimeSec              int64                     `json:"uptimeSec"`
 }
 
+// GatewayWindow pins both the time filter and the committed journal rows.
+// Timestamps alone cannot distinguish two completions in one millisecond.
+type GatewayWindow struct {
+	FromMS  int64 `json:"fromMs"`
+	ToMS    int64 `json:"toMs"`
+	FirstID int64 `json:"firstId"`
+	LastID  int64 `json:"lastId"`
+}
+
 // MetricsResponse 是 /v0/management/metrics 的完整响应契约。
 type MetricsResponse struct {
 	RequestScope      string                   `json:"requestScope,omitempty"`
+	RequestWindow     *GatewayWindow           `json:"requestWindow,omitempty"`
 	HistoryDropped    uint64                   `json:"historyDropped,omitempty"`
 	OK                bool                     `json:"ok"`
 	TotalRequests     uint64                   `json:"totalRequests"`

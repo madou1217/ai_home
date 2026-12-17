@@ -25,6 +25,7 @@ var gatewayHistorySchema = []string{
    status INTEGER NOT NULL, error_code TEXT NOT NULL, event_key TEXT
  )`,
 	`CREATE INDEX IF NOT EXISTS idx_gateway_result_time ON gateway_request_results(timestamp_ms)`,
+	`CREATE INDEX IF NOT EXISTS idx_gateway_result_endpoint_time ON gateway_request_results(endpoint,timestamp_ms)`,
 	`CREATE INDEX IF NOT EXISTS idx_gateway_result_failed ON gateway_request_results(timestamp_ms) WHERE error_code <> ''`,
 	`CREATE INDEX IF NOT EXISTS idx_gateway_result_request ON gateway_request_results(request_id,timestamp_ms) WHERE request_id <> ''`,
 	`CREATE INDEX IF NOT EXISTS idx_gateway_result_account ON gateway_request_results(account_ref,timestamp_ms) WHERE account_ref <> ''`,
@@ -42,6 +43,8 @@ type GatewayHistory struct {
 	pending chan gatewaytraffic.Result
 	done    chan struct{}
 	lost    atomic.Uint64
+	written uint64
+	window  GatewayWindow
 }
 
 func NewGatewayHistory(store *UsageStore, logger *log.Logger) *GatewayHistory {
@@ -84,6 +87,21 @@ func (h *GatewayHistory) Dropped() uint64 {
 	return h.lost.Load()
 }
 
+// The server owns the single journal writer. Publish a snapshot only after
+// all counted results are committed. Never block a model response on SQLite.
+func (h *GatewayHistory) Window(total uint64) *GatewayWindow {
+	if h == nil || total == 0 {
+		return nil
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.written != total || uint64(h.window.LastID-h.window.FirstID+1) != total {
+		return nil
+	}
+	window := h.window
+	return &window
+}
+
 func (h *GatewayHistory) drop(n int) {
 	lost := h.lost.Add(uint64(n))
 	if h.logger != nil && (lost == uint64(n) || lost/1000 != (lost-uint64(n))/1000) {
@@ -116,7 +134,8 @@ func historyLabel(s string) string {
 func (h *GatewayHistory) write(batch []gatewaytraffic.Result) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	return h.store.runImmediateTx(ctx, func(tx *sql.Tx) error {
+	var batchWindow GatewayWindow
+	err := h.store.runImmediateTx(ctx, func(tx *sql.Tx) error {
 		stmt, err := tx.PrepareContext(ctx, `INSERT INTO gateway_request_results
  (timestamp_ms, request_id, provider, account_ref, session_id, model, effort, endpoint, transport, duration_ms, status, error_code, event_key)
  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,CASE WHEN ?>0 THEN 'go-ledger:v1:'||? END)`)
@@ -125,12 +144,37 @@ func (h *GatewayHistory) write(batch []gatewaytraffic.Result) error {
 		}
 		defer stmt.Close()
 		for _, r := range batch {
-			_, err = stmt.ExecContext(ctx, r.At.UnixMilli(), historyLabel(requestid.Sanitize(r.RequestID)), r.Provider, r.AccountRef,
+			result, err := stmt.ExecContext(ctx, r.At.UnixMilli(), historyLabel(requestid.Sanitize(r.RequestID)), r.Provider, r.AccountRef,
 				historyLabel(r.SessionID), historyLabel(r.Model), requestid.Sanitize(r.Effort), r.Endpoint, r.Transport, max(0, r.At.Sub(r.Started).Milliseconds()), r.Status, r.ErrorCode, r.LedgerID, r.LedgerID)
 			if err != nil {
 				return err
 			}
+			id, err := result.LastInsertId()
+			if err != nil {
+				return err
+			}
+			if batchWindow.FirstID == 0 {
+				batchWindow.FirstID = id
+				batchWindow.FromMS = r.At.UnixMilli()
+			}
+			batchWindow.FromMS = min(batchWindow.FromMS, r.At.UnixMilli())
+			batchWindow.LastID = id
+			batchWindow.ToMS = max(batchWindow.ToMS, r.At.UnixMilli())
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.window.FirstID == 0 {
+		h.window.FirstID = batchWindow.FirstID
+		h.window.FromMS = batchWindow.FromMS
+	}
+	h.window.FromMS = min(h.window.FromMS, batchWindow.FromMS)
+	h.window.LastID = batchWindow.LastID
+	h.window.ToMS = max(h.window.ToMS, batchWindow.ToMS)
+	h.written += uint64(len(batch))
+	return nil
 }

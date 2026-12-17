@@ -504,7 +504,7 @@ func (h *Handler) handleRequestDetails(w http.ResponseWriter, r *http.Request, s
 	rng := managementops.UsageRange{From: query.From, To: query.To}
 	w.Header().Set("Cache-Control", "no-store")
 	if q.Get("view") == "" {
-		if q.Has("cursor") || q.Has("requestId") || q.Has("accountRef") {
+		if q.Has("cursor") || q.Has("requestId") || q.Has("accountRef") || q.Has("endpoint") || q.Has("firstId") || q.Has("lastId") {
 			writeError(w, http.StatusBadRequest, "invalid_usage_query", "分页和精确筛选需要指定明细类型")
 			return
 		}
@@ -516,7 +516,20 @@ func (h *Handler) handleRequestDetails(w http.ResponseWriter, r *http.Request, s
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "range": rng, "usage": details.Usage, "errors": details.Errors})
 		return
 	}
-	page, err := store.RequestPage(r.Context(), query, managementops.RequestFilter{View: q.Get("view"), Cursor: q.Get("cursor"), RequestID: q.Get("requestId"), AccountRef: q.Get("accountRef")})
+	filter := managementops.RequestFilter{
+		View: q.Get("view"), Cursor: q.Get("cursor"), RequestID: q.Get("requestId"),
+		AccountRef: q.Get("accountRef"), Endpoint: q.Get("endpoint"),
+	}
+	if q.Has("firstId") || q.Has("lastId") {
+		first, err1 := strconv.ParseInt(q.Get("firstId"), 10, 64)
+		last, err2 := strconv.ParseInt(q.Get("lastId"), 10, 64)
+		if err1 != nil || err2 != nil || first < 1 || last < first || q.Get("from") == "" || q.Get("to") == "" {
+			writeError(w, http.StatusBadRequest, "invalid_usage_query", "首页请求快照范围无效")
+			return
+		}
+		filter.FirstID, filter.LastID = first, last
+	}
+	page, err := store.RequestPage(r.Context(), query, filter)
 	if errors.Is(err, managementops.ErrInvalidUsageQuery) {
 		writeError(w, http.StatusBadRequest, "invalid_usage_query", "请求明细筛选条件无效")
 		return
@@ -525,7 +538,11 @@ func (h *Handler) handleRequestDetails(w http.ResponseWriter, r *http.Request, s
 		writeServiceError(w, err, "model_usage_failed")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "range": rng, "rows": page.Rows, "nextCursor": page.NextCursor, "view": page.View, "droppedSinceStart": h.service.Metrics(r.Context()).HistoryDropped})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": true, "range": rng, "rows": page.Rows, "nextCursor": page.NextCursor, "view": page.View,
+		"endpoint": filter.Endpoint, "firstId": filter.FirstID, "lastId": filter.LastID,
+		"droppedSinceStart": h.service.Metrics(r.Context()).HistoryDropped,
+	})
 }
 
 func (h *Handler) parseUsageQueryOrWriteError(response http.ResponseWriter, request *http.Request) (managementops.UsageQuery, bool) {

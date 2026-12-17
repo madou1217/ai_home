@@ -12,7 +12,10 @@ import (
 
 // Metering and delivery are different populations, not two sets to add.
 // A failed generation can have partial usage, a successful one none at all.
-type RequestFilter struct{ View, Cursor, RequestID, AccountRef string }
+type RequestFilter struct {
+	View, Cursor, RequestID, AccountRef, Endpoint string
+	FirstID, LastID                               int64
+}
 type RequestPage struct {
 	View       string
 	Rows       []UsageRequestRow
@@ -35,6 +38,20 @@ func (filter RequestFilter) where(q UsageQuery) (string, []any, error) {
 	}
 	terms := []string{source + "timestamp_ms BETWEEN ? AND ?"}
 	args := []any{q.FromMS, q.ToMS}
+	if filter.Endpoint != "" {
+		if filter.ledgerView() || gatewaytraffic.Endpoint(filter.Endpoint) != filter.Endpoint {
+			return "", nil, ErrInvalidUsageQuery
+		}
+		terms = append(terms, "g.endpoint = ?")
+		args = append(args, filter.Endpoint)
+	}
+	if filter.FirstID != 0 || filter.LastID != 0 {
+		if filter.ledgerView() || filter.FirstID < 1 || filter.LastID < filter.FirstID {
+			return "", nil, ErrInvalidUsageQuery
+		}
+		terms = append(terms, "g.id BETWEEN ? AND ?")
+		args = append(args, filter.FirstID, filter.LastID)
+	}
 	for _, pair := range [][2]string{{"provider", q.Provider}, {"model", q.Model}, {"session_id", q.SessionID}, {"account_ref", filter.AccountRef}, {"request_id", filter.RequestID}} {
 		if pair[1] != "" {
 			if source == "g." {

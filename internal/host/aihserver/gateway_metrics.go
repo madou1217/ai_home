@@ -90,9 +90,10 @@ func usageSession(r *http.Request) string {
 }
 
 func (m *gatewayMetrics) record(r gatewaytraffic.Result) {
-	m.history.Record(r)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// Enqueue in counter order, so a committed prefix matches one snapshot.
+	m.history.Record(r)
 	s := &m.totals
 	if s.RouteCounts == nil {
 		s.RouteCounts = map[string]uint64{}
@@ -135,6 +136,7 @@ func (m *gatewayMetrics) snapshot() managementops.MetricsResponse {
 	// Only this collector counts finished generations, not every HTTP request.
 	s.RequestScope = "gateway"
 	s.HistoryDropped = m.history.Dropped()
+	s.RequestWindow = m.history.Window(s.TotalRequests)
 	s.RouteCounts = maps.Clone(s.RouteCounts)
 	s.ProviderCounts = maps.Clone(s.ProviderCounts)
 	s.ProviderSuccess = maps.Clone(s.ProviderSuccess)

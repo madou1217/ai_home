@@ -272,6 +272,11 @@ func (s *ManagementService) Metrics(ctx context.Context) MetricsResponse {
 		snap := s.metrics.SnapshotMetrics()
 		base.RequestScope = snap.RequestScope
 		base.HistoryDropped = snap.HistoryDropped
+		if snap.RequestWindow != nil {
+			window := *snap.RequestWindow
+			window.FromMS = min(window.FromMS, s.startedAt.UnixMilli())
+			base.RequestWindow = &window
+		}
 		base.TotalRequests = snap.TotalRequests
 		base.TotalSuccess = snap.TotalSuccess
 		base.TotalFailures = snap.TotalFailures

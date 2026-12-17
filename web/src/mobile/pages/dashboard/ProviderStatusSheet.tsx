@@ -44,9 +44,9 @@ export default function ProviderStatusSheet({ open, row, onClose }: Props) {
           { key: 'running', label: '队列运行中', value: running },
           { key: 'queued', label: '队列排队', value: queued },
           { key: 'conc', label: '并发上限', value: conc },
-          { key: 'requests', label: '请求', value: row.requests },
-          { key: 'success', label: '成功', value: row.success, tone: row.success > 0 ? 'ok' : undefined },
-          { key: 'failures', label: '失败', value: row.failures, tone: row.failures > 0 ? 'err' : undefined },
+          { key: 'requests', label: '请求', value: row.requests ?? '—' },
+          { key: 'success', label: '成功', value: row.requests === null ? '—' : row.success, tone: row.success > 0 ? 'ok' : undefined },
+          { key: 'failures', label: '失败', value: row.requests === null ? '—' : row.failures, tone: row.failures > 0 ? 'err' : undefined },
           ...statusEntries.map(([status, count]) => {
             const meta = getRuntimeStatusMeta(status);
             return {

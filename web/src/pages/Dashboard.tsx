@@ -1,3 +1,5 @@
+import { useActiveDeviceScope } from '@/hooks/use-device-operation-scope';
+import { scopedRoute } from '@/services/app-navigation';
 import { useMemo, type CSSProperties } from 'react';
 import { ReloadOutlined } from '@ant-design/icons';
 import { buildServerScopedSearch, getExplicitServerProfileId } from '@/services/server-selection-scope';
@@ -26,10 +28,16 @@ import './Dashboard.css';
 
 // 移动端（< 768px）由 web/src/mobile/pages/MobileDashboard.tsx 独立渲染，本页只承担桌面布局。
 export default function Dashboard() {
+  return <DeviceDashboard key={useActiveDeviceScope()} />;
+}
+
+function DeviceDashboard() {
   const navigate = useNavigate();
   const {
     status,
     metrics,
+    needsGatewayUpdate,
+    loadError,
     accountByRef,
     webuiAccountsLoaded,
     accountHealth,
@@ -87,7 +95,7 @@ export default function Dashboard() {
       code="DASHBOARD"
       className="dash-page"
       title="网关仪表盘"
-      subTitle="本地网关运行态、Provider 调度与队列概览。"
+      subTitle="当前 Server 的模型请求、账号健康与队列。"
       extra={[
         <Button key="clear" onClick={handleClearCooldown} loading={cooldownClearing}>
           清空冷却
@@ -103,6 +111,7 @@ export default function Dashboard() {
         </Button>
       ]}
     >
+      {loadError && <span role="status">刷新失败 · {loadError}</span>}
       <DashboardHealthSummary
         overallHealth={overallHealth}
         healthLabel={health.label}
@@ -110,13 +119,13 @@ export default function Dashboard() {
         healthyAccounts={healthyAccounts}
         totalAccounts={totalAccounts}
         healthPct={healthPct}
-        timeoutRate={status?.timeoutRate}
+        timeoutRate={metrics?.timeoutRate}
         backendName={status?.backend}
         displayedUptimeSec={displayedUptimeSec}
         nextAction={nextAction}
         cooldownClearing={cooldownClearing}
         onClearCooldown={handleClearCooldown}
-        onOpenAccounts={() => navigate('/accounts')}
+        onOpenAccounts={() => navigate(scopedRoute('/accounts'))}
       />
 
       <div className="dash-kpi">
@@ -124,19 +133,19 @@ export default function Dashboard() {
           widgets={[
             {
               title: '健康账号',
-              value: `${healthyAccounts}/${totalAccounts}`,
-              subtitle: totalAccounts > 0 ? `占比 ${healthPct}%` : '暂无账号',
-              status: overallHealth === 'critical' ? 'error' : overallHealth === 'degraded' ? 'warning' : 'healthy',
-              statusLabel: overallHealth === 'critical' ? '无可用' : overallHealth === 'degraded' ? '部分降级' : '正常',
-              onClick: () => navigate('/accounts')
+              value: webuiAccountsLoaded ? `${healthyAccounts}/${totalAccounts}` : '—',
+              subtitle: !webuiAccountsLoaded ? '等待读取账号' : totalAccounts > 0 ? `占比 ${healthPct}%` : '暂无账号',
+              status: !webuiAccountsLoaded ? 'neutral' : overallHealth === 'critical' ? 'error' : overallHealth === 'degraded' ? 'warning' : 'healthy',
+              statusLabel: !webuiAccountsLoaded ? '未同步' : overallHealth === 'critical' ? '无可用' : overallHealth === 'degraded' ? '部分降级' : '正常',
+              onClick: () => navigate(scopedRoute('/accounts'))
             },
             {
               title: '网关成功率',
               onClick: () => navigate({ pathname: '/usage', search: buildServerScopedSearch('?tab=requests&view=all', getExplicitServerProfileId()) }),
               value: totalRequestsCount > 0 ? formatPercent(metrics?.successRate) : '—',
-              subtitle: totalRequestsCount > 0 ? `本次启动后 ${totalRequestsCount.toLocaleString()} 次` : '暂无请求',
+              subtitle: needsGatewayUpdate ? '旧版混入了管理请求' : !metrics ? '等待同步' : totalRequestsCount > 0 ? `本次启动后 ${totalRequestsCount.toLocaleString()} 次` : '暂无请求',
               status: successRateStatus,
-              statusLabel: successRateStatus === 'neutral' ? '暂无数据' : successRateStatus === 'healthy' ? '达标' : '偏低'
+              statusLabel: needsGatewayUpdate ? '请更新 Server' : successRateStatus === 'neutral' ? '暂无数据' : successRateStatus === 'healthy' ? '达标' : '偏低'
             },
             {
               title: '活跃队列',

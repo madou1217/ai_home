@@ -41,10 +41,10 @@ function renderProviderCard(row: ProviderRow, attention: boolean) {
       </div>
       <div className="dash-pcard-stats">
         <span>队列 {running}/{queued}<i>并发 {conc}</i></span>
-        <span>
+        {row.requests !== null && <span>
           请求 {row.requests} · <b className="ok">成功 {row.success}</b>
           {row.failures > 0 ? <> · <b className="bad">失败 {row.failures}</b></> : null}
-        </span>
+        </span>}
       </div>
       {statusEntries.length > 0 ? (
         <div className="dash-pcard-tags">

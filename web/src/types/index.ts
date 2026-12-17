@@ -3850,6 +3850,7 @@ export interface ManagementProviderStatus {
 }
 
 export interface ManagementStatus {
+  requestScope?: string;
   ok: boolean;
   backend: string;
   host: string;
@@ -3895,6 +3896,7 @@ export interface ManagementAccountActivity {
 }
 
 export interface ManagementMetrics {
+  requestScope?: string;
   ok: boolean;
   totalRequests: number;
   totalSuccess: number;

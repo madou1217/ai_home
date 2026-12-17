@@ -1,3 +1,5 @@
+import { scopedRoute } from '@/services/app-navigation';
+import { useActiveDeviceScope } from '@/hooks/use-device-operation-scope';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button, message } from 'antd';
@@ -56,10 +58,15 @@ const LIVE_STATE: Record<DashboardLiveState, { text: string; tone: HudTone }> = 
  * managementAPI.watch / status / metrics / accounts / requestSnapshot / clearCooldown + accountsAPI.list。
  */
 export default function MobileDashboard(_props: MobilePageProps) {
+  return <DeviceDashboard key={useActiveDeviceScope()} />;
+}
+
+function DeviceDashboard() {
   const navigate = useNavigate();
   const {
     status,
     metrics,
+    needsGatewayUpdate,
     accountByRef,
     webuiAccountsLoaded,
     accountHealth,
@@ -95,7 +102,6 @@ export default function MobileDashboard(_props: MobilePageProps) {
   });
   const health = getOverallHealthMeta(overallHealth, degradedCount);
   const healthTone = HEALTH_TONE[overallHealth];
-  const heroTone = SUCCESS_TONE[getSuccessTone(status?.totalRequests, status?.successRate)];
   const totalRequestsCount = Number(metrics?.totalRequests || 0);
   const throughputTone = SUCCESS_TONE[getSuccessTone(totalRequestsCount, metrics?.successRate)];
   const totalQueueRunning = sumRunningQueue(status);
@@ -210,23 +216,24 @@ export default function MobileDashboard(_props: MobilePageProps) {
       toolbar={toolbar}
       lead="查看网关吞吐、账号健康与异常请求。"
     >
+      {loadError && <span role="status" className="mhud-tone--err">刷新失败 · {loadError}</span>}
       <TelemetryGrid>
         <TelemetryTile
           wide
-          label="请求成功率"
+          label="网关成功率"
           led
-          tone={heroTone}
-          value={Number(status.totalRequests || 0) > 0 ? formatPercent(status.successRate) : '—'}
-          sub={Number(status.totalRequests || 0) > 0
-            ? `${status.totalRequests} 请求 · 超时 ${formatPercent(status.timeoutRate)}`
+          tone={throughputTone}
+          value={totalRequestsCount > 0 ? formatPercent(metrics?.successRate) : '—'}
+          sub={needsGatewayUpdate ? '请更新 Server，旧版混入了管理请求' : totalRequestsCount > 0
+            ? `成功 ${metrics?.totalSuccess} · 失败 ${metrics?.totalFailures} · 超时 ${formatPercent(metrics?.timeoutRate)}`
             : '暂无请求'}
         />
         <TelemetryTile
           label="健康账号"
           led={overallHealth === 'loading' ? 'live' : true}
           tone={healthTone}
-          value={healthyAccounts}
-          unit={`/ ${totalAccounts}`}
+          value={webuiAccountsLoaded ? healthyAccounts : '—'}
+          unit={webuiAccountsLoaded ? `/ ${totalAccounts}` : undefined}
           track={healthPct}
           sub={health.label}
         />
@@ -238,10 +245,10 @@ export default function MobileDashboard(_props: MobilePageProps) {
           sub={cooldownAccounts > 0 ? '调度层临时摘除' : '无冷却账号'}
         />
         <TelemetryTile
-          label="累计请求"
+          label="网关请求"
           tone={throughputTone === 'muted' ? 'info' : throughputTone}
-          value={totalRequestsCount.toLocaleString()}
-          sub={totalRequestsCount > 0 ? `成功率 ${formatPercent(metrics?.successRate)}` : '暂无请求'}
+          value={metrics ? totalRequestsCount.toLocaleString() : '—'}
+          sub="本次启动后"
         />
         <TelemetryTile
           label="并发运行中"
@@ -254,7 +261,7 @@ export default function MobileDashboard(_props: MobilePageProps) {
           label="运行时长"
           tone="info"
           value={formatUptime(displayedUptimeSec)}
-          sub={`后端 ${status.backend || 'Node'}`}
+          sub={`后端 ${status.backend || '—'}`}
         />
         <TelemetryTile
           label="调度策略"
@@ -272,7 +279,7 @@ export default function MobileDashboard(_props: MobilePageProps) {
         onToggleIdleProviders={() => setShowIdleProviders((value) => !value)}
         entries={providerPresence.render}
         onOpenProvider={openProvider}
-        onGoAccounts={() => navigate('/accounts')}
+        onGoAccounts={() => navigate(scopedRoute('/accounts'))}
       />
 
       <DashboardRecentErrorsSection

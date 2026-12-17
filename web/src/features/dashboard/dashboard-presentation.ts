@@ -22,7 +22,7 @@ export type ProviderRow = {
   active: number;
   statuses: Record<string, number>;
   queue: ManagementQueueSnapshot | undefined;
-  requests: number;
+  requests: number | null;
   success: number;
   failures: number;
 };
@@ -58,7 +58,7 @@ export function groupProviderRows(rows: ProviderRow[]): ProviderRowGroups {
     if (bDegraded !== aDegraded) return bDegraded - aDegraded;
     return b.failures - a.failures;
   });
-  groups.healthy.sort((a, b) => b.requests - a.requests || b.total - a.total);
+  groups.healthy.sort((a, b) => (b.requests ?? 0) - (a.requests ?? 0) || b.total - a.total);
   return groups;
 }
 
@@ -230,17 +230,16 @@ export function buildProviderRows(status: ManagementStatus | null, metrics: Mana
       active: providerStatus?.active || 0,
       statuses: providerStatus?.statuses || {},
       queue: providerQueue,
-      requests: metrics?.providerCounts?.[provider] || 0,
+      requests: metrics ? metrics.providerCounts?.[provider] || 0 : null,
       success: metrics?.providerSuccess?.[provider] || 0,
       failures: metrics?.providerFailures?.[provider] || 0
     };
   });
 }
 
-export function buildRouteRows(metrics: ManagementMetrics | null, limit = 8): RouteRow[] {
+export function buildRouteRows(metrics: ManagementMetrics | null): RouteRow[] {
   return Object.entries(metrics?.routeCounts || {})
     .sort((left, right) => Number(right[1]) - Number(left[1]))
-    .slice(0, limit)
     .map(([route, count]) => ({
       key: route,
       route,

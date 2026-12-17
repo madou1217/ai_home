@@ -1,3 +1,4 @@
+import { useActiveDeviceScope } from '@/hooks/use-device-operation-scope';
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useThemeMode } from '@/hooks/use-theme-mode';
@@ -58,7 +59,10 @@ export function HudBrand({ onActivate }: { logo?: string; onActivate?: () => voi
 export function HudTelemetryBar({ enabled: requested }: { enabled: boolean }) {
   // 手机视口由移动端 HUD 顶栏自己轮询；桌面顶栏被隐藏时不再重复请求
   const mobile = useMobileMode();
-  const enabled = requested && !mobile;
+  return <DeviceTelemetry key={useActiveDeviceScope()} enabled={requested && !mobile} />;
+}
+
+function DeviceTelemetry({ enabled }: { enabled: boolean }) {
   const { state, status, receivedAt, reconnecting } = useHudTelemetry(enabled);
   const [now, setNow] = useState(() => Date.now());
 
@@ -72,7 +76,8 @@ export function HudTelemetryBar({ enabled: requested }: { enabled: boolean }) {
 
   const gateway = GATEWAY_LABEL[state];
   const uptimeSec = status && receivedAt ? status.uptimeSec + Math.max(0, (now - receivedAt) / 1000) : null;
-  const hasRequests = Number(status?.totalRequests || 0) > 0;
+  const gatewayStatus = status?.requestScope === 'gateway' ? status : null;
+  const hasRequests = Boolean(gatewayStatus?.totalRequests);
   const cooldown = Number(status?.cooldownAccounts || 0);
 
   return (
@@ -115,7 +120,7 @@ export function HudTelemetryBar({ enabled: requested }: { enabled: boolean }) {
       <div className={`${styles.cell} ${styles.optional}`}>
         <span className="hud-label">REQUESTS</span>
         <span className={styles.value}>
-          {status ? <AnimatedValue changeKey={status.totalRequests}>{formatHudCount(status.totalRequests)}</AnimatedValue> : '—'}
+          {gatewayStatus ? <AnimatedValue changeKey={gatewayStatus.totalRequests}>{formatHudCount(gatewayStatus.totalRequests)}</AnimatedValue> : '—'}
         </span>
       </div>
       <span className={`${styles.divider} ${styles.optional}`} />

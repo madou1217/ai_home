@@ -89,7 +89,7 @@ export function DashboardProviderSection({
                 <span className={`mhud-row__main${offline ? ` ${styles.idle}` : ''}`}>
                   <span className="mhud-row__title">{providerLabel(row.provider)}</span>
                   <span className="mhud-row__meta">
-                    {offline ? '未接入账号' : `队列 ${running}/${queued} · 并发 ${conc} · 请求 ${row.requests}`}
+                    {offline ? '未接入账号' : `队列 ${running}/${queued} · 并发 ${conc}${row.requests === null ? '' : ` · 请求 ${row.requests}`}`}
                   </span>
                 </span>
                 <span className="mhud-row__side">
@@ -97,10 +97,10 @@ export function DashboardProviderSection({
                     <span className={`hud-led${offline ? '' : ` hud-led--${ratioTone}`}`} aria-hidden="true" />
                     {statusText} {row.active}/{row.total}
                   </span>
-                  <span className={styles.counts}>
+                  {row.requests !== null && <span className={styles.counts}>
                     <span className="mhud-tone--ok">成 {row.success}</span>
                     <span className={row.failures > 0 ? 'mhud-tone--err' : styles.dim}>败 {row.failures}</span>
-                  </span>
+                  </span>}
                 </span>
               </SwipeRow>
             );
@@ -186,7 +186,7 @@ export function DashboardHotRoutesSection({ routeRows }: HotRoutesSectionProps) 
   if (routeRows.length === 0) return null;
   const routeTotalMax = Math.max(routeRows[0]?.count || 0, 1);
   return (
-    <HudSection title="热点路由" code="ROUTE" count={routeRows.length} className="aih-fade-in">
+    <HudSection title="模型网关接口" code="ROUTE" count={routeRows.length} className="aih-fade-in">
       <HudCard>
         <div className={styles.routeList}>
           {routeRows.map((row) => (

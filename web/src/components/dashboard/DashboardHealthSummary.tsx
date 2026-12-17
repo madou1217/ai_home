@@ -73,13 +73,13 @@ export const DashboardHealthSummary = memo(function DashboardHealthSummary({
           <SettingStatusTag status={resolveHealthStatus(overallHealth)} label={healthLabel} />
           <SettingStatusTag status={liveTag.status} label={liveTag.label} compact live="off" />
           <span className="dash-summary-meta">
-            {backendName || 'Node'} · 运行 {formatUptime(displayedUptimeSec)}
+            {backendName || '—'} · 运行 {formatUptime(displayedUptimeSec)}
           </span>
         </div>
 
         <p className="dash-summary-guidance">{nextAction.summary}</p>
 
-        <div className="dash-summary-progress">
+        {overallHealth !== 'loading' && <div className="dash-summary-progress">
           <div className="dash-summary-progress-row">
             <span>健康账号占比</span>
             <span>
@@ -93,7 +93,7 @@ export const DashboardHealthSummary = memo(function DashboardHealthSummary({
               style={{ '--aih-fill': totalAccounts > 0 ? healthPct / 100 : 0 } as CSSProperties}
             />
           </div>
-        </div>
+        </div>}
       </div>
 
       {nextAction.kind !== 'none' && nextAction.actionLabel ? (

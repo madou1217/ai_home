@@ -19,12 +19,19 @@ export type DashboardLiveState = 'connecting' | 'live' | 'degraded';
  */
 export function useGatewayDashboard() {
   const [status, setStatus] = useState<ManagementStatus | null>(null);
-  const [metrics, setMetrics] = useState<ManagementMetrics | null>(null);
+  // Old servers count all HTTP traffic, including the dashboard's own reads.
+  // A path filter cannot recover generation-level success, retries or WS turns.
+  const [snapshot, setSnapshot] = useState<ManagementMetrics | null>(null);
+  const metrics = snapshot?.requestScope === 'gateway' ? snapshot : null;
+  const needsGatewayUpdate = Boolean(snapshot && !metrics);
   const [accounts, setAccounts] = useState<ManagementAccount[]>([]);
   // 账号健康口径与账号页一致：全部持久化账号（/v0/webui/accounts）+ getAccountDisplayState。
   const [webuiAccounts, setWebuiAccounts] = useState<Account[]>([]);
   const [webuiAccountsLoaded, setWebuiAccountsLoaded] = useState(false);
   const webuiAccountsFetchedAtRef = useRef(0);
+  const accountsSequence = useRef(0);
+  const snapshotSequence = useRef(0);
+  const [accountError, setAccountError] = useState('');
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [cooldownClearing, setCooldownClearing] = useState(false);
@@ -44,12 +51,20 @@ export function useGatewayDashboard() {
     const now = Date.now();
     if (!options.force && now - webuiAccountsFetchedAtRef.current < WEBUI_ACCOUNTS_MIN_INTERVAL_MS) return;
     webuiAccountsFetchedAtRef.current = now;
+    const sequence = ++accountsSequence.current;
     try {
       const result = await accountsAPI.list();
-      setWebuiAccounts(Array.isArray(result.accounts) ? result.accounts : []);
+      if (sequence !== accountsSequence.current) return;
+      if (!Array.isArray(result.accounts)) throw new Error('未收到账号列表');
+      setAccountError('');
+      setWebuiAccounts(result.accounts);
       setWebuiAccountsLoaded(true);
     } catch (_error) {
-      // 静默失败：保留上一次账号口径，等待下一轮刷新。
+      if (sequence === accountsSequence.current) {
+        setAccountError('账号状态读取失败，请刷新');
+        setWebuiAccountsLoaded(false);
+        setWebuiAccounts([]);
+      }
     }
   }, []);
 
@@ -58,10 +73,11 @@ export function useGatewayDashboard() {
     nextMetrics: ManagementMetrics,
     nextAccounts: ManagementAccount[]
   ) {
+    snapshotSequence.current += 1;
     const receivedAt = Date.now();
     snapshotReceivedAtRef.current = receivedAt;
     setStatus(nextStatus);
-    setMetrics(nextMetrics);
+    setSnapshot(nextMetrics);
     setAccounts(nextAccounts || []);
     setStatusReceivedAt(receivedAt);
     setLiveState('live');
@@ -74,6 +90,7 @@ export function useGatewayDashboard() {
   const loadDashboard = useCallback(async (options: { showLoading?: boolean; quietError?: boolean } = {}) => {
     const showLoading = Boolean(options.showLoading);
     const quietError = Boolean(options.quietError);
+    const sequence = ++snapshotSequence.current;
     if (showLoading) {
       setLoading(true);
     }
@@ -83,23 +100,25 @@ export function useGatewayDashboard() {
         managementAPI.metrics(),
         managementAPI.accounts()
       ]);
+      if (sequence !== snapshotSequence.current) return;
       const receivedAt = Date.now();
       snapshotReceivedAtRef.current = receivedAt;
       setStatus(nextStatus);
-      setMetrics(nextMetrics);
+      setSnapshot(nextMetrics);
       setAccounts(nextAccounts.accounts || []);
       setStatusReceivedAt(receivedAt);
       setLiveState('degraded');
       setLoadError('');
-      void refreshWebuiAccounts({ force: true });
+      void refreshWebuiAccounts();
     } catch (error: any) {
+      if (sequence !== snapshotSequence.current) return;
       const errorMessage = error?.response?.data?.message || error?.message || '加载管理面板失败';
       setLoadError(errorMessage);
       if (!quietError) {
         message.error(errorMessage);
       }
     } finally {
-      if (showLoading) {
+      if (sequence === snapshotSequence.current) {
         setLoading(false);
       }
     }
@@ -132,6 +151,8 @@ export function useGatewayDashboard() {
     return () => {
       window.clearTimeout(initialFallbackTimer);
       clearRefreshFallbackTimer();
+      snapshotSequence.current += 1;
+      accountsSequence.current += 1;
       watcher.close();
     };
     // applyDashboardSnapshot 只读 setter / ref 与稳定的 refreshWebuiAccounts，与原页面一致不列入依赖。
@@ -202,12 +223,13 @@ export function useGatewayDashboard() {
   return {
     status,
     metrics,
+    needsGatewayUpdate,
     accounts,
     accountByRef,
     webuiAccountsLoaded,
     accountHealth,
     loading,
-    loadError,
+    loadError: loadError || accountError,
     cooldownClearing,
     liveState,
     displayedUptimeSec,

@@ -14,7 +14,8 @@ import {
   ReloadOutlined
 } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
-import { accountsAPI, listScheduledTasks, toolkitAPI } from '@/services/api';
+import { toolkitAPI } from '@/services/api';
+import { scheduledTasksAPI } from '@/services/scheduled-tasks';
 import { isPluginTargetCurrent } from '@/services/plugin-control-client';
 import { history, useLocation } from '@umijs/max';
 import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
@@ -47,7 +48,7 @@ function compareVersion(left: string, right: string): number {
 export default function PluginWorkspace({ target, openMail }: { target: WebUiTransportTarget; openMail: () => void }) {
   const location = useLocation();
   const server = useActiveServerContext();
-  const { confirm } = useDeviceOperationScope(target);
+  const { confirm, target: boundTarget } = useDeviceOperationScope(target);
   const [report, setReport] = useState<AihPluginReport | null>(null);
   const [doctor, setDoctor] = useState<AihPluginDoctorReport | null>(null);
   const [busy, setBusy] = useState('');
@@ -75,7 +76,8 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
   const loadActivities = useCallback(async()=>{
     setActivityLoading(true);setActivityError('');
     try {
-      const [accounts,tasks] = await Promise.all([accountsAPI.list(),listScheduledTasks()]);
+      const api = scheduledTasksAPI(boundTarget);
+      const [accounts,tasks] = await Promise.all([api.accounts(),api.list()]);
       setActivityAccounts(accounts.accounts || []);
       setActivityEvents(tasks.events || []);
       setActivityTasks(tasks.tasks || []);
@@ -83,7 +85,7 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
       setActivityAccounts([]);setActivityEvents([]);setActivityTasks([]);
       setActivityError(error instanceof Error?error.message:'读取插件操作失败');
     } finally {setActivityLoading(false);}
-  },[]);
+  },[boundTarget]);
 
 
   const load = useCallback(async () => {
@@ -326,7 +328,7 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
                   key={selected.pluginId}
                   pluginId={selected.pluginId}
                   contributions={selectedContributions}
-                  activity={<>{activityError?<div className="apw-error">{activityError}</div>:null}<PluginAccountActions pluginId={selected.pluginId} actions={activeActions} loading={activityLoading} onRefresh={()=>void loadActivities()}/></>}
+                  activity={<>{activityError?<div className="apw-error">{activityError}</div>:null}<PluginAccountActions key={selected.pluginId} target={boundTarget} pluginId={selected.pluginId} actions={activeActions} loading={activityLoading} onRefresh={()=>void loadActivities()}/></>}
                   onDiagnostics={()=>setDetailTab('diagnostics')}
                 />}
               </div>},

@@ -34,20 +34,12 @@ import { SettingRow, SettingSection } from '@/components/ui/SettingSection';
 import SettingStatusTag from '@/components/ui/SettingStatusTag';
 import HudStateView from '@/components/hud/HudStateView';
 import { resolveOrderedDirection, useSurfaceSwitch } from '@/hooks/use-surface-switch';
-import {
-  accountsAPI,
-  deleteScheduledTask,
-  listScheduledTaskRecords,
-  listScheduledTasks,
-  previewScheduledTaskSchedule,
-  runScheduledTask,
-  saveScheduledTask,
-  toggleScheduledTask
-} from '@/services/api';
+import { scheduledTasksAPI } from '@/services/scheduled-tasks';
+import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
+import { useSettingsScope } from '@/features/settings/use-upstream-429-settings-scope';
 import { ActivityParamFields } from '@/features/accounts/ActivityParamFields';
 import { getAccountPrimaryLabel, getAccountSecondaryLabel } from '@/features/accounts/AccountBadges';
 import type {
-  Account,
   ActivityParamField,
   ActivityParamOption,
   ActivityProbeResult,
@@ -198,7 +190,7 @@ function TaskEditorModal({
   onCancel,
   onSubmit
 }: TaskEditorModalProps) {
-  const canSave = Boolean(editor.eventId) && selectedEvent?.available !== false && !previewError;
+  const canSave = Boolean(selectedEvent && selectedEvent.available !== false && preview && !previewError);
 
   return (
     <Modal
@@ -206,7 +198,7 @@ function TaskEditorModal({
       title={editor.editing ? '编辑计划任务' : '新建计划任务'}
       width="min(760px, calc(100vw - 24px))"
       footer={null}
-      onCancel={onCancel}
+      onCancel={saving ? undefined : onCancel}
       destroyOnClose
     >
       <div className="scheduled-tasks-modal-body">
@@ -336,7 +328,7 @@ function TaskEditorModal({
               disabled={!canSave}
               onSave={onSubmit}
               saveLabel={editor.editing ? '保存任务' : '创建任务'}
-              cleanSaveLabel={previewError ? '调度无效' : '请选择事件'}
+              cleanSaveLabel={!selectedEvent ? '请选择事件' : previewError ? '暂不可保存' : '正在核对'}
               effectSummary="保存后立即同步到调度器"
               feedback={submitError || undefined}
               feedbackTone={submitError ? 'error' : 'muted'}
@@ -424,7 +416,7 @@ function TaskEditorModal({
                   </div>
                 </Space>
                 {previewError ? (
-                  <InlineNote tone="error">无法识别该调度：{previewError}</InlineNote>
+                  <InlineNote tone="error">{previewError}</InlineNote>
                 ) : preview ? (
                   <div className="scheduled-tasks-preview">
                     {preview.label} · 下次运行 {formatTime(preview.nextRunAt)}
@@ -439,9 +431,23 @@ function TaskEditorModal({
   );
 }
 
-export default function ScheduledTasks({scopePluginId,scopeEventId,autoCreate=false}:{scopePluginId?:string;scopeEventId?:string;autoCreate?:boolean} = {}) {
+interface TaskScope {
+  scopePluginId?: string;
+  scopeEventId?: string;
+  autoCreate?: boolean;
+}
+
+export default function ScheduledTasks(props: TaskScope = {}) {
+  const { scope } = useSettingsScope();
+  return <DeviceTasks key={JSON.stringify([scope.generation, props.scopePluginId, props.scopeEventId])} {...props} />;
+}
+
+function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskScope) {
+  const { target, isCurrent } = useDeviceOperationScope();
+  const api = useMemo(() => scheduledTasksAPI(target), [target]);
+  const [versionedEdits, setVersionedEdits] = useState(false);
   const [autoOpened,setAutoOpened]=useState(false);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [tasks, setTasks] = useState<ScheduledTask[]>([]);
   const [events, setEvents] = useState<ScheduledTaskEvent[]>([]);
   const [records, setRecords] = useState<ScheduledTaskRecord[]>([]);
@@ -462,18 +468,23 @@ export default function ScheduledTasks({scopePluginId,scopeEventId,autoCreate=fa
 
   const latest = useRef(0);
   const load = useCallback(async () => {
+    if (!isCurrent()) return;
     const request = ++latest.current;
     setLoading(true);
     setLoadError('');
     try {
       const [tasksResponse, recordsResponse] = await Promise.all([
-        listScheduledTasks(),
-        scopePluginId ? Promise.resolve({records:[],total:0}) : listScheduledTaskRecords(recordDays, '', {
+        api.list(),
+        scopePluginId ? Promise.resolve({records:[],total:0}) : api.records(recordDays, '', {
           limit: recordPageSize,
           offset: (recordPage - 1) * recordPageSize
         })
       ]);
-      if (request !== latest.current) return;
+      if (request !== latest.current || !isCurrent()) return;
+      if (!Array.isArray(tasksResponse.tasks) || !Array.isArray(tasksResponse.events) || !Array.isArray(recordsResponse.records)) {
+        throw new Error('计划任务或记录不完整，请重新读取。');
+      }
+      setVersionedEdits(tasksResponse.versionedEdits === true);
       const nextEvents=(tasksResponse.events || []).filter(event=>!scopePluginId || (event.pluginId===scopePluginId && (!scopeEventId || event.id===scopeEventId)));
       const eventIds=new Set(nextEvents.map(event=>event.id));
       const nextTasks=(tasksResponse.tasks || []).filter(task=>!scopePluginId || eventIds.has(task.eventId));
@@ -483,12 +494,12 @@ export default function ScheduledTasks({scopePluginId,scopeEventId,autoCreate=fa
       setRecords(Array.isArray(recordsResponse.records) ? recordsResponse.records : []);
       setRecordTotal(Number(recordsResponse.total || 0));
     } catch (_error) {
-      if (request !== latest.current) return;
-      setLoadError('读取计划任务失败，请确认网关服务正常运行后重试。');
+      if (request !== latest.current || !isCurrent()) return;
+      setLoadError(_error instanceof Error ? _error.message : '读取计划任务失败，请重新读取。');
     } finally {
       if (request === latest.current) setLoading(false);
     }
-  }, [recordDays, recordPage, recordPageSize,scopePluginId,scopeEventId]);
+  }, [api, isCurrent, recordDays, recordPage, recordPageSize, scopePluginId, scopeEventId]);
 
   useEffect(() => {
     void load();
@@ -502,6 +513,12 @@ export default function ScheduledTasks({scopePluginId,scopeEventId,autoCreate=fa
     window.addEventListener('aih:webui-task-completed', handleTaskCompleted);
     return () => window.removeEventListener('aih:webui-task-completed', handleTaskCompleted);
   }, [load]);
+
+  useEffect(() => {
+    if (!tasks.some(task => task.running) || loading || loadError) return;
+    const timer = window.setTimeout(() => void load(), 2000);
+    return () => window.clearTimeout(timer);
+  }, [tasks, loading, loadError, load]);
 
   const eventOptions = useMemo(() => (
     events.map((event) => ({
@@ -542,105 +559,82 @@ export default function ScheduledTasks({scopePluginId,scopeEventId,autoCreate=fa
     });
   }, [tasks, taskFilter, searchText]);
 
-  const [accountOptions, setAccountOptions] = useState<ActivityParamOption[]>([]);
-  const [paramFields, setParamFields] = useState<ActivityParamField[]>([]);
   const [probe, setProbe] = useState<ActivityProbeResult | null>(null);
   const [probing, setProbing] = useState(false);
-
-  const isActivityEvent = selectedEvent?.kind === 'activity';
-
+  const probeRequest = useRef(0);
+  const [activity, setActivity] = useState<{
+    event: string; fields: ActivityParamField[]; accounts: ActivityParamOption[]; error?: string;
+  }>();
+  const activityEvent = editor.open && selectedEvent?.kind === 'activity' ? selectedEvent : null;
+  const provider = activityEvent?.provider;
+  const actionId = activityEvent?.actionId;
   useEffect(() => {
-    if (!editor.open || !isActivityEvent) return undefined;
-    setAccountOptions([]);
+    setActivity(undefined);
+    probeRequest.current++;
+    setProbing(false);
+    if (!provider || !actionId) return;
     let cancelled = false;
-    void accountsAPI.list()
-      .then((result) => {
-        if (cancelled) return;
-        const provider = selectedEvent?.provider || '';
-        const options = (result.accounts || [])
-          .filter((account: Account) => !provider || account.provider === provider)
-          .map((account: Account) => ({
-            value: account.accountRef,
-            label: getAccountPrimaryLabel(account),
-            description: getAccountSecondaryLabel(account)
-          }))
-          .filter((option) => option.value);
-        setAccountOptions(options);
-      })
-      .catch(() => { /* 账号列表拉不到时仍可留空 = 全部账号 */ });
+    void Promise.all([api.accounts(), api.params(provider, actionId)]).then(([list, result]) => {
+      if (cancelled || !isCurrent()) return;
+      if (!Array.isArray(list.accounts) || !Array.isArray(result.params) || (list.hydrating && !list.accounts.length)) {
+        throw new Error('账号目录或参数未就绪');
+      }
+      const accounts = list.accounts.filter(row => row.provider === provider && row.accountRef).map(row => ({
+        value: row.accountRef, label: getAccountPrimaryLabel(row), description: getAccountSecondaryLabel(row)
+      }));
+      setActivity({ event: editor.eventId, fields: result.params, accounts });
+    }).catch(() => {
+      if (!cancelled && isCurrent()) setActivity({ event: editor.eventId, accounts: [], fields: [], error: '账号范围读取失败，未默认选择全部，请重新打开任务。' });
+    });
     return () => { cancelled = true; };
-  }, [editor.open, isActivityEvent, selectedEvent?.provider]);
+  }, [api, isCurrent, editor.eventId, provider, actionId]);
 
-  useEffect(() => {
-    if (!editor.open || !isActivityEvent || !selectedEvent?.provider || !selectedEvent.actionId) {
-      setParamFields([]);
-      return undefined;
-    }
-    let cancelled = false;
-    void accountsAPI.listActivityParamOptions({
-      provider: selectedEvent.provider,
-      actionId: selectedEvent.actionId
-    })
-      .then((result) => {
-        if (cancelled) return;
-        setParamFields(result.ok && result.params.length > 0 ? result.params : (selectedEvent.params || []));
-      })
-      .catch(() => {
-        if (!cancelled) setParamFields(selectedEvent.params || []);
-      });
-    return () => { cancelled = true; };
-  }, [editor.open, isActivityEvent, selectedEvent?.provider, selectedEvent?.actionId, selectedEvent?.params]);
-
-  const handleProbe = useCallback(async () => {
-    if (!selectedEvent?.provider || !selectedEvent.actionId) return;
+  const handleProbe = async () => {
+    if (!provider || !actionId || !isCurrent() || probing) return;
+    const id = ++probeRequest.current;
     setProbing(true);
     try {
-      const result = await accountsAPI.probeAccountActivity({
-        providers: [selectedEvent.provider],
-        actionId: selectedEvent.actionId
-      });
+      const result = await api.probe(provider, actionId);
+      if (id !== probeRequest.current || !isCurrent()) return;
       setProbe(result);
-      if (!result.ok) message.error(`探测失败：${result.error || 'unknown'}`);
-      else if ((result.kinds || []).length === 0) message.info('探测完成：当前没有可领类型');
-    } catch (_error) {
-      message.error('探测失败：请求异常');
+      if (!result.kinds?.length) message.info('探测完成：当前没有可领类型');
+    } catch (error) {
+      if (id === probeRequest.current && isCurrent()) message.error(error instanceof Error ? error.message : '探测失败');
     } finally {
-      setProbing(false);
+      if (id === probeRequest.current && isCurrent()) setProbing(false);
     }
-  }, [selectedEvent?.provider, selectedEvent?.actionId]);
+  };
 
-  const [preview, setPreview] = useState<{ label: string; nextRunAt: number } | null>(null);
-  const [previewError, setPreviewError] = useState('');
+  const schedule = useMemo<ScheduledTaskSchedule>(() => editor.scheduleKind === 'interval'
+    ? { kind: 'interval', hours: Number(editor.hours) || 0, minutes: Number(editor.minutes) || 0 }
+    : editor.scheduleKind === 'weekly'
+      ? { kind: 'weekly', weekday: Number(editor.weekday), at: editor.at }
+      : editor.scheduleKind === 'cron'
+        ? { kind: 'cron', expression: editor.expression.trim() }
+        : { kind: 'daily', at: editor.at },
+  [editor.scheduleKind, editor.hours, editor.minutes, editor.weekday, editor.at, editor.expression]);
+  const [checked, setChecked] = useState<{
+    schedule: ScheduledTaskSchedule; preview?: { label: string; nextRunAt: number }; error?: string;
+  }>();
   useEffect(() => {
-    if (!editor.open) return undefined;
-    const schedule: ScheduledTaskSchedule = editor.scheduleKind === 'interval'
-      ? { kind: 'interval', hours: Number(editor.hours) || 0, minutes: Number(editor.minutes) || 0 }
-      : editor.scheduleKind === 'weekly'
-        ? { kind: 'weekly', weekday: Number(editor.weekday), at: editor.at }
-        : editor.scheduleKind === 'cron'
-          ? { kind: 'cron', expression: editor.expression.trim() }
-          : { kind: 'daily', at: editor.at };
+    setChecked(undefined);
+    if (!editor.open) return;
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       try {
-        const result = await previewScheduledTaskSchedule(schedule);
-        if (cancelled) return;
-        if (result.ok) {
-          setPreview({ label: result.label || '', nextRunAt: Number(result.nextRunAt || 0) });
-          setPreviewError('');
-        } else {
-          setPreview(null);
-          setPreviewError(result.error || 'schedule_invalid');
-        }
-      } catch (_error) {
-        if (!cancelled) setPreviewError('preview_failed');
+        const result = await api.preview(schedule);
+        if (cancelled || !isCurrent()) return;
+        if (!result.nextRunAt || !result.label) throw new Error('未收到有效的下次运行时间。');
+        setChecked({ schedule, preview: { label: result.label, nextRunAt: result.nextRunAt } });
+      } catch (error) {
+        if (!cancelled && isCurrent()) setChecked({ schedule, error: error instanceof Error ? error.message : '调度校验失败' });
       }
-    }, 400);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [editor.open, editor.scheduleKind, editor.at, editor.weekday, editor.hours, editor.minutes, editor.expression]);
+    }, 200);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [api, isCurrent, editor.open, schedule]);
+  const options = activity?.event === editor.eventId ? activity : undefined;
+  const preview = checked?.schedule === schedule && (!activityEvent || options) ? checked.preview ?? null : null;
+  const previewError = options?.error || (checked?.schedule === schedule && checked.error) || '';
 
   const [recordsTask, setRecordsTask] = useState<ScheduledTask | null>(null);
   const [taskRecords, setTaskRecords] = useState<ScheduledTaskRecord[]>([]);
@@ -659,22 +653,22 @@ export default function ScheduledTasks({scopePluginId,scopeEventId,autoCreate=fa
     setTaskRecords([]);
     setTaskRecordsLoading(true);
     try {
-      const result = await listScheduledTaskRecords(recordDays, task.id, {
+      const result = await api.records(recordDays, task.id, {
         limit: pageSize,
         offset: (page - 1) * pageSize
       });
-      if (detailRequest.current !== id) return;
+      if (detailRequest.current !== id || !isCurrent()) return;
       setTaskRecords(Array.isArray(result.records) ? result.records : []);
       setTaskRecordsTotal(Number(result.total || 0));
     } catch (_error) {
-      if (detailRequest.current !== id) return;
+      if (detailRequest.current !== id || !isCurrent()) return;
       setTaskRecords([]);
       setTaskRecordsTotal(0);
       message.error('读取该任务的执行记录失败');
     } finally {
       if (detailRequest.current === id) setTaskRecordsLoading(false);
     }
-  }, [recordDays]);
+  }, [api, isCurrent, recordDays]);
 
   const openTaskRecords = useCallback(async (task: ScheduledTask) => {
     setRecordsTask(task);
@@ -745,17 +739,11 @@ export default function ScheduledTasks({scopePluginId,scopeEventId,autoCreate=fa
   };
 
   const submitEditor = async () => {
-    if (!editor.eventId) {
-      setEditorError('请选择要定时执行的事件');
+    if (!isCurrent() || savingEditor || !selectedEvent || selectedEvent.available === false || !preview || previewError) return;
+    if (editor.editing && !versionedEdits) {
+      setEditorError('请先更新 Server，旧版本无法防止已删除的任务被重新创建。');
       return;
     }
-    const schedule: ScheduledTaskSchedule = editor.scheduleKind === 'interval'
-      ? { kind: 'interval', hours: Number(editor.hours) || 0, minutes: Number(editor.minutes) || 0 }
-      : editor.scheduleKind === 'weekly'
-        ? { kind: 'weekly', weekday: Number(editor.weekday), at: editor.at }
-        : editor.scheduleKind === 'cron'
-          ? { kind: 'cron', expression: editor.expression.trim() }
-          : { kind: 'daily', at: editor.at };
     const eventParams = selectedEvent?.kind === 'custom'
       ? { command: editor.command.trim(), ...(editor.cwd.trim() ? { cwd: editor.cwd.trim() } : {}) }
       : selectedEvent?.kind === 'activity' || selectedEvent?.kind === 'plugin'
@@ -764,57 +752,36 @@ export default function ScheduledTasks({scopePluginId,scopeEventId,autoCreate=fa
     setSavingEditor(true);
     setEditorError('');
     try {
-      const result = await saveScheduledTask({
-        ...(editor.editing ? { id: editor.editing.id } : {}),
+      await api.save({
+        ...(editor.editing ? { id: editor.editing.id, expectedUpdatedAt: editor.editing.updatedAt } : {}),
         name: editor.name.trim() || (selectedEvent ? selectedEvent.label : ''),
         eventId: editor.eventId,
         eventParams,
         schedule,
         enabled: editor.enabled
-      } as Partial<ScheduledTask> & { eventId: string; schedule: ScheduledTaskSchedule });
-      if (!result.ok) {
-        setEditorError(`保存失败：${result.error || 'unknown'}`);
-        return;
-      }
+      });
+      if (!isCurrent()) return;
       setEditor(EMPTY_EDITOR);
       message.success('计划任务已保存');
       void load();
     } catch (error) {
-      setEditorError(error instanceof Error ? `保存失败：${error.message}` : '保存失败');
+      if (isCurrent()) setEditorError(error instanceof Error ? `保存失败：${error.message}` : '保存失败');
     } finally {
       setSavingEditor(false);
     }
   };
 
-  const handleRun = async (task: ScheduledTask) => {
+  const mutate = async (task: ScheduledTask, operation: () => Promise<unknown>, feedback?: string) => {
+    if (busyId || !isCurrent()) return;
     setBusyId(task.id);
     try {
-      const result = await runScheduledTask(task.id);
-      if (!result.ok) message.error(`执行失败：${result.error || 'unknown'}`);
-      else message.success('已触发执行，进度可在任务队列查看');
-      void load();
+      await operation();
+      if (feedback && isCurrent()) message.success(feedback);
+    } catch (error) {
+      if (isCurrent()) message.error(error instanceof Error ? error.message : '操作失败，请重新读取。');
     } finally {
-      setBusyId('');
+      if (isCurrent()) { await load(); setBusyId(''); }
     }
-  };
-
-  const handleToggle = async (task: ScheduledTask, enabled: boolean) => {
-    const result = await toggleScheduledTask(task.id, enabled);
-    if (!result.ok) {
-      message.error(`操作失败：${result.error || 'unknown'}`);
-      return;
-    }
-    void load();
-  };
-
-  const handleDelete = async (task: ScheduledTask) => {
-    const result = await deleteScheduledTask(task.id);
-    if (!result.ok) {
-      message.error(`删除失败：${result.error || 'unknown'}`);
-      return;
-    }
-    message.success('已删除');
-    void load();
   };
 
   const taskColumns: ColumnsType<ScheduledTask> = [
@@ -844,7 +811,8 @@ export default function ScheduledTasks({scopePluginId,scopeEventId,autoCreate=fa
             checked={task.enabled !== false}
             checkedChildren="启用"
             unCheckedChildren="暂停"
-            onChange={(checked) => void handleToggle(task, checked)}
+            disabled={!!busyId}
+            onChange={(checked) => void mutate(task, () => api.toggle(task.id, checked))}
           />
           {taskStateTag(task)}
         </Space>
@@ -876,16 +844,15 @@ export default function ScheduledTasks({scopePluginId,scopeEventId,autoCreate=fa
           <Button
             size="small"
             title="立即执行"
-            loading={busyId === task.id}
-            disabled={task.running}
-            onClick={() => void handleRun(task)}
+            disabled={task.running || !!busyId}
+            onClick={() => void mutate(task, () => api.run(task.id), '已受理，请在运行记录中查看结果。')}
           >
             执行
           </Button>
           <Button size="small" onClick={() => void openTaskRecords(task)}>记录</Button>
-          <Button size="small" onClick={() => openEdit(task)}>编辑</Button>
-          <Popconfirm title="删除该计划任务？" onConfirm={() => void handleDelete(task)}>
-            <Button size="small" danger>删除</Button>
+          <Button size="small" disabled={task.running || !!busyId || !versionedEdits} onClick={() => openEdit(task)}>编辑</Button>
+          <Popconfirm title="删除该计划任务？" onConfirm={() => mutate(task, () => api.remove(task.id), '已删除')}>
+            <Button size="small" disabled={task.running || !!busyId} danger>删除</Button>
           </Popconfirm>
         </Space>
       )
@@ -923,10 +890,11 @@ export default function ScheduledTasks({scopePluginId,scopeEventId,autoCreate=fa
             compact
           />
           <Button icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>刷新</Button>
-          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新建计划任务</Button>
+          <Button type="primary" icon={<PlusOutlined />} disabled={loading || !!loadError || !eventOptions.some(row => !row.disabled)} onClick={openCreate}>新建计划任务</Button>
         </Space>
       )}
     >
+      {!loading && !loadError && !versionedEdits && tasks.length > 0 && <InlineNote>旧版 Server 无法核对任务变更，请更新后再编辑。</InlineNote>}
       <div className="scheduled-tasks-kpi-bar" aria-label="计划任务概览">
         <div className="scheduled-tasks-kpi-cell">
           <span>全部任务</span>
@@ -987,13 +955,12 @@ export default function ScheduledTasks({scopePluginId,scopeEventId,autoCreate=fa
           </div>
         )}
       >
-        {tasks.length === 0 ? (
+        {loadError ? null : loading && tasks.length === 0 ? <span role="status">正在读取计划任务…</span> : tasks.length === 0 ? (
           <HudStateView
             compact
             code="NO_SCHEDULES"
             title="还没有计划任务"
             description="配置按日、按周、固定间隔或 Cron 触发的自动作业。"
-            extra={<Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新建计划任务</Button>}
           />
         ) : filteredTasks.length === 0 ? (
           <HudStateView
@@ -1028,14 +995,14 @@ export default function ScheduledTasks({scopePluginId,scopeEventId,autoCreate=fa
         title="运行记录"
         extra={(
           <Space size={8} wrap>
-            <span className="scheduled-tasks-hint">实时进度见右下角队列 · 窗口</span>
+            <span className="scheduled-tasks-hint">最多保留 7 天 · 800 条</span>
             <Select
               size="small"
               value={recordDays}
               style={{ width: 92 }}
               onChange={(value) => {
                 const nextDays = Number(value);
-                const dayOrder = [1, 3, 7, 14] as const;
+                const dayOrder = [1, 3, 7] as const;
                 switchRecordsSurface(() => {
                   setRecordDays(nextDays);
                   setRecordPage(1);
@@ -1043,21 +1010,20 @@ export default function ScheduledTasks({scopePluginId,scopeEventId,autoCreate=fa
                   slot: 'recordDays',
                   current: recordDays,
                   next: nextDays,
-                  direction: resolveOrderedDirection(dayOrder, recordDays as 1 | 3 | 7 | 14, nextDays as 1 | 3 | 7 | 14)
+                  direction: resolveOrderedDirection(dayOrder, recordDays as 1 | 3 | 7, nextDays as 1 | 3 | 7)
                 });
               }}
               options={[
                 { value: 1, label: '最近 1 天' },
                 { value: 3, label: '最近 3 天' },
-                { value: 7, label: '最近 7 天' },
-                { value: 14, label: '最近 14 天' }
+                { value: 7, label: '最近 7 天' }
               ]}
             />
           </Space>
         )}
       >
         <div ref={recordsSurfaceRef}>
-          {records.length === 0 ? (
+          {loadError ? null : loading ? <span role="status">正在读取运行记录…</span> : records.length === 0 ? (
             <HudStateView compact code="NO_LOGS" title={`最近 ${recordDays} 天暂无运行记录`} />
           ) : (
             <ListTable<ScheduledTaskRecord>
@@ -1091,8 +1057,8 @@ export default function ScheduledTasks({scopePluginId,scopeEventId,autoCreate=fa
         events={events}
         eventOptions={eventOptions}
         selectedEvent={selectedEvent}
-        paramFields={paramFields}
-        accountOptions={accountOptions}
+        paramFields={options?.fields.length ? options.fields : selectedEvent?.params || []}
+        accountOptions={options?.accounts || []}
         probe={probe}
         probing={probing}
         preview={preview}
@@ -1116,7 +1082,7 @@ export default function ScheduledTasks({scopePluginId,scopeEventId,autoCreate=fa
         title={recordsTask ? `执行记录 · ${recordsTask.name}` : '执行记录'}
         footer={null}
         width="min(760px, calc(100vw - 24px))"
-        onCancel={() => setRecordsTask(null)}
+        onCancel={() => { detailRequest.current++; setRecordsTask(null); }}
       >
         {taskRecords.length === 0 ? (
           <HudStateView

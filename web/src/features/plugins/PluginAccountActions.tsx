@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Checkbox, Drawer, Empty, Form, Input, Modal, Progress, Space, Tag, Typography } from 'antd';
 import { ClockCircleOutlined, PlayCircleOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
-import { accountsAPI } from '@/services/api';
+import { scheduledTasksAPI } from '@/services/scheduled-tasks';
+import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
 import { ActivityParamFields } from '@/features/accounts/ActivityParamFields';
 import { getAccountPrimaryLabel, getAccountSecondaryLabel } from '@/features/accounts/AccountBadges';
 import ScheduledTasks from '@/pages/ScheduledTasks';
@@ -48,7 +49,8 @@ function errorText(error: unknown) {
   return e?.response?.data?.message || e?.response?.data?.error || e?.message || '请求失败';
 }
 
-function ExecuteActivity({item,onClose}:{item:PluginAction;onClose:()=>void}) {
+function ExecuteActivity({item,onClose,target}:{item:PluginAction;onClose:()=>void;target:WebUiTransportTarget}) {
+  const api = useMemo(() => scheduledTasksAPI(target), [target]);
   const [selected,setSelected] = useState<string[]>([]);
   const [search,setSearch] = useState('');
   const [maxAccounts,setMaxAccounts] = useState<number>(Infinity);
@@ -69,9 +71,8 @@ function ExecuteActivity({item,onClose}:{item:PluginAction;onClose:()=>void}) {
   };
   useEffect(()=>{
     let cancelled=false;
-    accountsAPI.listActivityParamOptions({provider:item.provider,actionId:item.action.id}).then(result=>{
+    api.params(item.provider,item.action.id).then(result=>{
       if(cancelled)return;
-      if(!result.ok){setError(result.error || '读取动作参数失败');return;}
       const schema=result.params || [];
       const limit=schema.find(field=>field.type==='account-refs')?.maxItems;
       if(limit && limit>0){setMaxAccounts(limit);setSelected(previous=>previous.slice(0,limit));}
@@ -80,28 +81,28 @@ function ExecuteActivity({item,onClose}:{item:PluginAction;onClose:()=>void}) {
       setReady(true);
     }).catch(e=>{if(!cancelled)setError(errorText(e));});
     return ()=>{cancelled=true};
-  },[item.provider,item.action.id]);
+  },[api,item.provider,item.action.id]);
   useEffect(()=>{
     if(!job?.id || terminal(job))return;
     let cancelled=false; let timer:ReturnType<typeof setTimeout>;
     const poll=async()=>{
       try{
-        const result=await accountsAPI.getAccountActivityJob(job.id);
+        const result=await api.progress(job.id);
         if(cancelled)return;
-        if(!result.ok || !result.job)throw Error('执行任务不可用');
+        if(!result.job || result.job.id !== job.id)throw Error('执行任务不可用');
         setJob(result.job);setError('');
         if(!terminal(result.job))timer=setTimeout(poll,1000);
       }catch(e){if(!cancelled){setError('进度读取失败：'+errorText(e)+'；将继续查询。');timer=setTimeout(poll,3000);}}
     };
     timer=setTimeout(poll,800);
     return ()=>{cancelled=true;clearTimeout(timer)};
-  },[job?.id,job?.status]);
+  },[api,job?.id,job?.status]);
   const run=async()=>{
     if(!selected.length||!ready||running||requiredMissing)return;
     setStarting(true);setError('');setJob(null);
     try{
-      const response=await accountsAPI.startAccountActivityJob({providers:[item.provider],actionId:item.action.id,params:{...params,accountRefs:[...selected]}});
-      if(!response.ok||!response.job)throw Error('服务端未返回任务');
+      const response=await api.start(item.provider,item.action.id,{...params,accountRefs:[...selected]});
+      if(!response.job?.id)throw Error('服务端未返回任务');
       setJob(response.job);
     }catch(e){setError(errorText(e));}finally{setStarting(false);}
   };
@@ -162,7 +163,7 @@ function ExecuteActivity({item,onClose}:{item:PluginAction;onClose:()=>void}) {
   </Modal>;
 }
 
-export default function PluginAccountActions({pluginId,actions,loading,onRefresh}:{pluginId:string;actions:PluginAction[];loading:boolean;onRefresh:()=>void}) {
+export default function PluginAccountActions({target,pluginId,actions,loading,onRefresh}:{target:WebUiTransportTarget;pluginId:string;actions:PluginAction[];loading:boolean;onRefresh:()=>void}) {
   const [execute,setExecute]=useState<PluginAction|null>(null);
   const [schedule,setSchedule]=useState<PluginAction|null>(null);
   const scheduleInfo=(item:PluginAction)=>{
@@ -189,7 +190,7 @@ export default function PluginAccountActions({pluginId,actions,loading,onRefresh
         </div>)}
       </div>
     </div>
-    {execute?<ExecuteActivity key={execute.provider+':'+execute.action.id} item={execute} onClose={()=>setExecute(null)}/>:null}
+    {execute?<ExecuteActivity target={target} key={execute.provider+':'+execute.action.id} item={execute} onClose={()=>setExecute(null)}/>:null}
     <Drawer title={schedule?schedule.provider.toUpperCase()+' · 定时'+schedule.action.label:'定时设置'} open={Boolean(schedule)} width="min(1060px, 100vw)" onClose={()=>{setSchedule(null);onRefresh();}} destroyOnClose>
       {schedule?.event?<ScheduledTasks key={schedule.event.id} scopePluginId={pluginId} scopeEventId={schedule.event.id} autoCreate />:null}
     </Drawer>

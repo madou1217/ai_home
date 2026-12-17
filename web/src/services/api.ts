@@ -26,8 +26,6 @@ import type {
   Account,
   AccountActivityJob,
   AccountActivityResult,
-  ActivityParamField,
-  ActivityProbeResult,
   UpstreamErrorRule,
   UpstreamErrorMappingGroup,
   AccountRefreshJob,
@@ -152,11 +150,6 @@ import type {
   SshHostTestResult,
   InteractivePrompt,
   CustomPricing,
-  ScheduledTask,
-  ScheduledTaskSchedule,
-  ScheduledTaskSchedulePreview,
-  ScheduledTaskRecordsPage,
-  ScheduledTasksResponse,
   Session,
   FailureSemanticPolicy,
   FailureSemanticSignal,
@@ -1301,34 +1294,6 @@ export const accountsAPI = {
     return response.data;
   },
 
-  /**
-   * 只读探测：先发现「有什么可领、是什么类型」。
-   * 服务端逐账号串行打上游，账号多时会比较慢，给足超时。
-   */
-  probeAccountActivity: async (input: {
-    providers: string[];
-    actionId: string;
-  }): Promise<ActivityProbeResult> => {
-    const response = await api.post<ActivityProbeResult>(
-      '/webui/accounts/activity/probe',
-      input,
-      { timeout: 150000 }
-    );
-    return response.data;
-  },
-
-  /** 活动参数的候选值（账号来自凭据库，类型来自描述符声明）。 */
-  listActivityParamOptions: async (input: {
-    provider: string;
-    actionId: string;
-  }): Promise<{ ok: boolean; params: ActivityParamField[]; error?: string }> => {
-    const response = await api.get<{ ok: boolean; params: ActivityParamField[]; error?: string }>(
-      '/webui/accounts/activity/params',
-      { params: input }
-    );
-    return response.data;
-  },
-
   /** 查询异步领取任务的进度与结果。 */
   getAccountActivityJob: async (jobId: string): Promise<{
     ok: boolean;
@@ -1459,77 +1424,6 @@ export async function getAppInstallJob(jobId: string): Promise<AppInstallJob> {
 export async function listActiveWebUiTasks(): Promise<WebUiTask[]> {
   const response = await api.get<{ ok: boolean; tasks?: WebUiTask[] }>('/webui/tasks');
   return Array.isArray(response.data.tasks) ? response.data.tasks : [];
-}
-
-// ── 计划任务（含账号活动定时触发：签到 / 领臭鸡蛋）──
-export async function listScheduledTasks(): Promise<ScheduledTasksResponse> {
-  const response = await api.get<ScheduledTasksResponse>('/webui/scheduled-tasks');
-  return response.data;
-}
-
-export async function saveScheduledTask(
-  input: Partial<ScheduledTask> & { eventId: string; schedule: ScheduledTaskSchedule }
-): Promise<{ ok: boolean; task?: ScheduledTask; error?: string }> {
-  const response = await api.post<{ ok: boolean; task?: ScheduledTask; error?: string }>(
-    '/webui/scheduled-tasks',
-    input
-  );
-  return response.data;
-}
-
-export async function runScheduledTask(taskId: string): Promise<{ ok: boolean; error?: string }> {
-  const response = await api.post<{ ok: boolean; error?: string }>(
-    `/webui/scheduled-tasks/${encodeURIComponent(taskId)}/run`
-  );
-  return response.data;
-}
-
-export async function toggleScheduledTask(
-  taskId: string,
-  enabled: boolean
-): Promise<{ ok: boolean; task?: ScheduledTask; error?: string }> {
-  const response = await api.post<{ ok: boolean; task?: ScheduledTask; error?: string }>(
-    `/webui/scheduled-tasks/${encodeURIComponent(taskId)}/toggle`,
-    { enabled }
-  );
-  return response.data;
-}
-
-export async function deleteScheduledTask(taskId: string): Promise<{ ok: boolean; error?: string }> {
-  const response = await api.post<{ ok: boolean; error?: string }>(
-    `/webui/scheduled-tasks/${encodeURIComponent(taskId)}/delete`
-  );
-  return response.data;
-}
-
-export async function listScheduledTaskRecords(
-  days = 7,
-  taskId = '',
-  page: { limit?: number; offset?: number } = {}
-): Promise<ScheduledTaskRecordsPage> {
-  const response = await api.get<ScheduledTaskRecordsPage>(
-    '/webui/scheduled-tasks/records',
-    {
-      params: {
-        days,
-        ...(taskId ? { taskId } : {}),
-        ...(page.limit ? { limit: page.limit } : {}),
-        ...(page.offset ? { offset: page.offset } : {})
-      }
-    }
-  );
-  return response.data;
-}
-
-// 调度预览（校验 + 下次运行时间 + 中文解读）：解读逻辑只在服务端一处。
-export async function previewScheduledTaskSchedule(
-  schedule: ScheduledTaskSchedule
-): Promise<ScheduledTaskSchedulePreview> {
-  const response = await api.post<ScheduledTaskSchedulePreview>(
-    '/webui/scheduled-tasks/preview',
-    { schedule }
-  );
-  return response.data;
 }
 
 export function watchWebUiTasks(): EventSource {

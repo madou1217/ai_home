@@ -50,6 +50,7 @@ type AccountModel struct {
 	DefaultModel  bool           `json:"defaultModel"`
 	Description   string         `json:"description"`
 	CustomPricing *CustomPricing `json:"customPricing,omitempty"`
+	RelayEfforts  *[]string      `json:"relayEfforts,omitempty"`
 	CreatedAtMS   int64          `json:"createdAt"`
 	UpdatedAtMS   int64          `json:"updatedAt"`
 }
@@ -194,6 +195,7 @@ func normalizeAccountModel(item any, nowMS int64) (AccountModel, bool) {
 		DefaultModel:  defaultFlag(source),
 		Description:   strings.TrimSpace(textField(source, "description")),
 		CustomPricing: normalizeCustomPricing(field(source, "customPricing")),
+		RelayEfforts:  normalizeRelayEfforts(field(source, "relayEfforts")),
 		CreatedAtMS:   recordTimestamp(source, "createdAt", nowMS),
 		UpdatedAtMS:   recordTimestamp(source, "updatedAt", nowMS),
 	}, true

@@ -49,6 +49,7 @@ func newClaudeNativeRelay(inputs claudeNativeRelayInputs) (*claudenativerelay.Ha
 	}
 	nativeRelayHandler, err := claudenativerelay.NewHandler(
 		claudenativerelay.Dependencies{
+			EffortPolicies:     inputs.recruiter,
 			Authorizer:         inputs.authorizer,
 			Accounts:           relayAccounts,
 			Fallback:           inputs.fallback,

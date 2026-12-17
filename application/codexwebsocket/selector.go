@@ -541,10 +541,13 @@ func (selector *Selector) pinnedAccountUsable(
 	accountRef accountcore.AccountRef,
 	modelID string,
 ) (bool, error) {
+	route, err := runtimecore.NewModelRoute(accountRef, modelID)
+	if err == nil && !selector.RelayEffortAllowed(accountRef, route.ModelID(), accountrouting.RelayEffort(ctx)) {
+		return false, nil
+	}
 	if selector.eligibility == nil {
 		return true, nil
 	}
-	route, err := runtimecore.NewModelRoute(accountRef, modelID)
 	if err != nil {
 		return false, errors.Join(ErrInvalidPinnedAccount, err)
 	}
@@ -559,4 +562,15 @@ func (selector *Selector) pinnedAccountUsable(
 		return false, ErrInvalidSelection
 	}
 	return eligibility.Status() != runtimecore.EligibilityModelCooldown, nil
+}
+
+// RelayEffortAllowed is shared with the WebSocket transport's idle connection reuse gate.
+func (selector *Selector) RelayEffortAllowed(ref accountcore.AccountRef, model runtimecore.ModelID, effort inference.ReasoningEffort) bool {
+	if selector == nil {
+		return false
+	}
+	if policies, ok := selector.recruiter.(accountrouting.RelayEffortPolicySource); ok {
+		return policies.RelayEffortAllowed(ref, model, effort)
+	}
+	return true
 }

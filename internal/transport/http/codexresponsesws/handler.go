@@ -285,6 +285,7 @@ func (handler *Handler) ServeHTTP(
 		_ = client.Close(websocket.StatusPolicyViolation, "invalid response.create")
 		return
 	}
+	session.setRelayEffort(firstFrame)
 	opening := firstRequest.startGeneration(session.Context())
 	defer func() { gatewaytraffic.From(opening).Finish(0, "websocket", "upstream_connection_failed") }()
 	pinnedAccountRef := strings.TrimSpace(request.Header.Get("X-Account-Ref"))
@@ -572,6 +573,7 @@ func (handler *Handler) switchModel(
 	if err != nil {
 		return nil, false
 	}
+	session.setRelayEffort(frame)
 	opening := requested.startGeneration(session.Context())
 	defer func() { gatewaytraffic.From(opening).Finish(0, "websocket", "upstream_connection_failed") }()
 	upstream, selection, route, connected := handler.connectUpstreamForTurn(

@@ -192,7 +192,7 @@ func buildWS429Evidence(
 }
 
 func watchSessionWaitContext(session *managedSession) (context.Context, func()) {
-	waitCtx, cancel := context.WithCancel(session.Context())
+	waitCtx, cancel := context.WithCancel(session.relayContext())
 	clientClosed := session.ClientClosed()
 	if clientClosed == nil {
 		return waitCtx, cancel
@@ -419,7 +419,7 @@ func (handler *Handler) connectUpstreamLegacy(
 	clientHeader http.Header,
 	localAuthority string,
 ) (responseswebsocket.Connection, codexwebsocket.Selection, runtimecore.ModelRoute, bool) {
-	selection, err := handler.selector.Select(session.Context(), selectReq)
+	selection, err := handler.selector.Select(session.relayContext(), selectReq)
 	if err != nil {
 		handler.writeSelectionError(exchange, session.Client(), err)
 		return nil, codexwebsocket.Selection{}, runtimecore.ModelRoute{}, false

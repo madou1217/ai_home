@@ -65,12 +65,13 @@ func (store *Store) watchedSettingsUnchanged(ctx context.Context) (modelsettings
 }
 
 type settingsCheck struct {
-	ownership modelSettingsOwnership
-	migrated  bool
-	document  *modelsettingssync.Document
-	plan      modelsettingssync.Plan
-	routes    []indexedRoutingAccount
-	digest    [sha256.Size]byte
+	ownership    modelSettingsOwnership
+	migrated     bool
+	document     *modelsettingssync.Document
+	plan         modelsettingssync.Plan
+	routes       []indexedRoutingAccount
+	digest       [sha256.Size]byte
+	relayEfforts *relayEffortSnapshot
 }
 
 // Both callers hold routingWrites. A writable mutation is evaluated once,
@@ -154,5 +155,5 @@ func (store *Store) checkModelSettings(ctx context.Context, transaction credenti
 		return settingsCheck{}, err
 	}
 	digest := sha256.Sum256(input)
-	return settingsCheck{ownership: ownership, migrated: migrated, document: document, plan: plan, routes: routes, digest: digest}, nil
+	return settingsCheck{ownership: ownership, migrated: migrated, document: document, plan: plan, routes: routes, digest: digest, relayEfforts: buildRelayEffortSnapshot(modelcatalogsettings.Normalize(value))}, nil
 }

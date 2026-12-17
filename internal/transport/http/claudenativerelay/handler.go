@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/madou1217/ai_home/application/accountrouting"
 	"github.com/madou1217/ai_home/internal/transport/http/inferenceapi"
 	"github.com/madou1217/ai_home/internal/transport/http/relayegress"
 	"io"
@@ -87,7 +88,8 @@ type AccountEgress = relayegress.AccountEgress
 
 // Dependencies 集中声明 Native Relay 的鉴权、凭据、传输和运行态端口。
 type Dependencies struct {
-	Authorizer Authorizer
+	EffortPolicies accountrouting.RelayEffortPolicySource
+	Authorizer     Authorizer
 	// Accounts 在没有租约时按调度顺序提供账号；为空表示只服务租约调用方。
 	Accounts AccountSource
 	// Fallback 承接透传服务不了的请求，通常是 Canonical 推理入口。
@@ -120,6 +122,7 @@ type Dependencies struct {
 
 // Handler 编排可信账号绑定、原始请求透传和响应流回写。
 type Handler struct {
+	effortPolicies     accountrouting.RelayEffortPolicySource
 	authorizer         Authorizer
 	accounts           AccountSource
 	fallback           http.Handler
@@ -159,6 +162,7 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		return nil, ErrInvalidDependencies
 	}
 	return &Handler{
+		effortPolicies:     dependencies.EffortPolicies,
 		authorizer:         dependencies.Authorizer,
 		accounts:           dependencies.Accounts,
 		fallback:           dependencies.Fallback,
@@ -256,6 +260,7 @@ func (handler *Handler) ServeHTTP(
 	if !hasNativeClaudeHeaders(request.Header) {
 		body = ensureOfficialIdentityBody(body)
 	}
+	request = request.WithContext(accountrouting.WithRelayPayloadEffort(request.Context(), canonicalBody))
 	cursor, err := source.Accounts(request.Context(), modelID)
 	if err != nil || cursor == nil {
 		if !leased {
@@ -292,6 +297,9 @@ func (handler *Handler) ServeHTTP(
 		accountRef, found, nextErr := cursor.Next(request.Context())
 		if nextErr != nil || !found {
 			break
+		}
+		if handler.effortPolicies != nil && !handler.effortPolicies.RelayEffortAllowed(accountRef, modelID, accountrouting.RelayEffort(request.Context())) {
+			continue
 		}
 		attempted = true
 		next, retry := handler.attemptRelay(request, accountRef, modelID, body)

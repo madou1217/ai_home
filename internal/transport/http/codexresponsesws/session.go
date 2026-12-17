@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/madou1217/ai_home/application/accountrouting"
+	"github.com/madou1217/ai_home/core/inference"
 	"log"
 	"net"
 	"strings"
@@ -35,6 +37,7 @@ type managedSession struct {
 	closed   bool
 	// stripForeignReasoning：本会话上次由另一个账号服务，完整上下文里的加密推理需剥离。
 	stripForeignReasoning bool
+	relayEffort           inference.ReasoningEffort
 	// clientReaderStarted 在首次进入 429 握手等待时惰性启动唯一客户端读泵，
 	// 以便在不取消 coder/websocket.Read 上下文的前提下即时感知客户端断开，同时
 	// 保持正常 200 快路径零额外 goroutine 开销。
@@ -64,6 +67,20 @@ func newManagedSession(
 // Context 返回不依赖被 hijack HTTP Request 的连接生命周期。
 func (session *managedSession) Context() context.Context {
 	return session.ctx
+}
+
+// setRelayEffort is called before selecting a connection for a response.create.
+func (session *managedSession) setRelayEffort(frame []byte) {
+	effort := accountrouting.RelayEffort(accountrouting.WithRelayPayloadEffort(session.Context(), frame))
+	session.mu.Lock()
+	session.relayEffort = effort
+	session.mu.Unlock()
+}
+func (session *managedSession) relayContext() context.Context {
+	session.mu.Lock()
+	effort := session.relayEffort
+	session.mu.Unlock()
+	return accountrouting.WithRelayEffort(session.Context(), effort)
 }
 
 // SetUpstream 只允许设置一次，并处理 Server.Close 与建连完成的竞态。
@@ -374,7 +391,24 @@ func (handler *Handler) pumpClientToUpstream(
 			}
 			continue
 		}
-		if err := observer.Begin(payload); err != nil {
+		// Check the current policy atomically with the observer's turn admission.
+		route := observer.Route()
+		effort := accountrouting.RelayEffort(accountrouting.WithRelayPayloadEffort(session.Context(), payload))
+		if err := observer.beginWithGate(payload, nil, func() bool {
+			policies, ok := handler.selector.(accountrouting.RelayEffortPolicySource)
+			return !ok || policies.RelayEffortAllowed(route.AccountRef(), route.ModelID(), effort)
+		}); err != nil {
+			if errors.Is(err, ErrRelayEffortNotAllowed) {
+				request, parseErr := parseClientFrame(payload, observer.model)
+				if parseErr == nil && request.PreviousResponseID == "" {
+					results <- pumpResult{source: pumpSourceClient, modelSwitch: append([]byte(nil), payload...), model: request.Model}
+					return
+				}
+				// Incremental requests cannot be replayed on a different upstream account.
+				writeWebSocketError(client, 400, "relay_effort_not_allowed", "当前账号不支持此 Relay Effort，请使用完整上下文重新连接")
+				results <- pumpResult{source: pumpSourceClient, err: err, closeCode: websocket.StatusPolicyViolation, closeReason: "relay effort not allowed"}
+				return
+			}
 			if errors.Is(err, ErrModelChanged) {
 				request, parseErr := parseClientFrame(payload)
 				if parseErr == nil && request.Model != "" {

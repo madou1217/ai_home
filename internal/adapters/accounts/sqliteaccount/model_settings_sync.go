@@ -109,6 +109,7 @@ func (store *Store) applyModelSettings(ctx context.Context, document *modelsetti
 	}
 	// Keep the stable index object and observer: other processes' committed model
 	// writes must also publish here even when this process has no policy diff.
+	store.relayEffortPolicies.Store(check.relayEfforts)
 	store.publishModelSettingsRoutes(routes)
 	store.modelSettingsDigest = check.digest
 	if changed {

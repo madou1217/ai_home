@@ -42,6 +42,7 @@ type OpenOptions struct {
 
 // Store 是账号应用端口的 SQLite 实现。
 type Store struct {
+	relayEffortPolicies atomic.Pointer[relayEffortSnapshot]
 	modelSettingsDigest [32]byte // guarded by routingWrites
 	modelSettingsWatch  *modelSettingsWatch
 	modelSettingsLogf   func(string, ...any)

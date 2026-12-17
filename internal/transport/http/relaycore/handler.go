@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/madou1217/ai_home/application/accountrouting"
 	"io"
 	"net/http"
 	"net/textproto"
@@ -96,6 +97,7 @@ type QuotaBucketSource interface {
 //
 // Provider 是唯一必需的业务依赖：它提供差异面（端点、凭据取法、改写、头、失败分类）。
 type Dependencies struct {
+	EffortPolicies accountrouting.RelayEffortPolicySource
 	// Provider 是本通道服务的 Provider 差异面（必需）。
 	Provider Provider
 	// Path 是本通道挂载的客户端入口路径（必需，如 "/v1/chat/completions"）。
@@ -138,6 +140,7 @@ type Dependencies struct {
 //
 // 这些步骤对所有同协议透传通道完全一致，因此只有一份实现；Provider 只提供差异面。
 type Handler struct {
+	effortPolicies      accountrouting.RelayEffortPolicySource
 	provider            Provider
 	path                string
 	aliases             AliasResolver
@@ -182,6 +185,7 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		message = "透传通道当前不可用"
 	}
 	return &Handler{
+		effortPolicies:      dependencies.EffortPolicies,
 		provider:            dependencies.Provider,
 		path:                strings.TrimSpace(dependencies.Path),
 		aliases:             dependencies.Aliases,
@@ -329,6 +333,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		handler.delegate(response, request, body)
 		return
 	}
+	request = request.WithContext(accountrouting.WithRelayPayloadEffort(request.Context(), body))
 	cursor, err := source.Accounts(request.Context(), modelID)
 	if err != nil || cursor == nil {
 		// 该模型没有可透传的账号（例如它只由别的 Provider 提供）：交回 Canonical 选路。
@@ -354,6 +359,9 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		accountRef, found, nextErr := cursor.Next(request.Context())
 		if nextErr != nil || !found {
 			break
+		}
+		if handler.effortPolicies != nil && !handler.effortPolicies.RelayEffortAllowed(accountRef, modelID, accountrouting.RelayEffort(request.Context())) {
+			continue
 		}
 		attempted = true
 		next, retry := handler.attemptRelay(request, accountRef, modelID, body, stream)
@@ -757,6 +765,9 @@ func (handler *Handler) attemptRelay(
 	body []byte,
 	stream bool,
 ) (attemptOutcome, bool) {
+	if handler.effortPolicies != nil && !handler.effortPolicies.RelayEffortAllowed(accountRef, modelID, accountrouting.RelayEffort(request.Context())) {
+		return attemptOutcome{retryAccount: true, failure: relayFailure{status: http.StatusServiceUnavailable, code: "relay_effort_not_allowed", message: "账号不允许此推理档位"}}, true
+	}
 	route, err := runtimecore.NewModelRoute(accountRef, modelID.String())
 	if err != nil {
 		return attemptOutcome{failure: relayFailure{

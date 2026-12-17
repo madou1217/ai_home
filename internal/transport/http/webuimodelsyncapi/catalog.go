@@ -61,6 +61,7 @@ type ManagedModelItem struct {
 	Providers           []string                            `json:"providers"`
 	Description         string                              `json:"description"`
 	CustomPricing       *modelcatalogsettings.CustomPricing `json:"customPricing,omitempty"`
+	RelayEfforts        *[]string                           `json:"relayEfforts,omitempty"`
 	UpdatedAt           int64                               `json:"updatedAt"`
 }
 
@@ -439,6 +440,7 @@ func (handler *Handler) buildCatalog(ctx context.Context, scopedAccountRef strin
 			defaultModel  bool
 			description   string
 			customPricing *modelcatalogsettings.CustomPricing
+			relayEfforts  *[]string
 			updatedAt     int64
 		)
 		source := entry.source
@@ -446,6 +448,7 @@ func (handler *Handler) buildCatalog(ctx context.Context, scopedAccountRef strin
 			defaultModel = entry.setting.DefaultModel
 			description = entry.setting.Description
 			customPricing = entry.setting.CustomPricing
+			relayEfforts = entry.setting.RelayEfforts
 			updatedAt = entry.setting.UpdatedAtMS
 			if entry.setting.Manual {
 				source = "manual"
@@ -476,6 +479,7 @@ func (handler *Handler) buildCatalog(ctx context.Context, scopedAccountRef strin
 			Providers:           providersField,
 			Description:         description,
 			CustomPricing:       customPricing,
+			RelayEfforts:        relayEfforts,
 			UpdatedAt:           updatedAt,
 		})
 	}

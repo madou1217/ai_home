@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -618,6 +619,31 @@ func TestHandlerCreatePatchDeleteAndCustomPricing(t *testing.T) {
 	patchedModel := decodeMap(t, patchDesc)["model"].(map[string]any)
 	if patchedModel["defaultModel"] != false || patchedModel["description"] != "新备注" || patchedModel["customPricing"] == nil {
 		t.Fatalf("PATCH should clear old defaultModel on same account and preserve customPricing: %+v", patchedModel)
+	}
+
+	// Relay Effort policy is independent from model pricing/default and survives subsequent patches.
+	effortPatch := doReq(h, http.MethodPatch, BasePath, `{"id":"gpt-5.3-codex","provider":"codex","accountRef":"`+testRefCodex+`","relayEfforts":["xhigh","max"]}`)
+	if effortPatch.Code != http.StatusOK {
+		t.Fatalf("effort PATCH %d %s", effortPatch.Code, effortPatch.Body.String())
+	}
+	if got := decodeMap(t, effortPatch)["model"].(map[string]any)["relayEfforts"]; !reflect.DeepEqual(got, []any{"xhigh", "max"}) {
+		t.Fatalf("effort PATCH response = %v", got)
+	}
+	effortKeep := doReq(h, http.MethodPatch, BasePath, `{"id":"gpt-5.3-codex","provider":"codex","accountRef":"`+testRefCodex+`","description":"effort retained"}`)
+	if effortKeep.Code != http.StatusOK || !reflect.DeepEqual(decodeMap(t, effortKeep)["model"].(map[string]any)["relayEfforts"], []any{"xhigh", "max"}) {
+		t.Fatal("unrelated PATCH lost effort policy")
+	}
+	effortCatalog := doReq(h, http.MethodGet, CatalogPath+"?accountRef="+testRefCodex, "")
+	if effortCatalog.Code != http.StatusOK || !strings.Contains(effortCatalog.Body.String(), `"relayEfforts":["xhigh","max"]`) {
+		t.Fatalf("catalog missing effort policy: %d %s", effortCatalog.Code, effortCatalog.Body.String())
+	}
+	effortInvalid := doReq(h, http.MethodPatch, BasePath, `{"id":"gpt-5.3-codex","provider":"codex","accountRef":"`+testRefCodex+`","relayEfforts":["bogus"]}`)
+	if effortInvalid.Code != http.StatusBadRequest {
+		t.Fatalf("invalid effort status %d", effortInvalid.Code)
+	}
+	effortReset := doReq(h, http.MethodPatch, BasePath, `{"id":"gpt-5.3-codex","provider":"codex","accountRef":"`+testRefCodex+`","relayEfforts":null}`)
+	if effortReset.Code != http.StatusOK || decodeMap(t, effortReset)["model"].(map[string]any)["relayEfforts"] != nil {
+		t.Fatalf("effort reset failed %d", effortReset.Code)
 	}
 
 	// PATCH 显式提交 customPricing:null -> 清空自定义价

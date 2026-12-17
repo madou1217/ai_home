@@ -273,6 +273,9 @@ func (coordinator *Coordinator) Execute(
 	if err := coordinator.validateExecute(ctx, request, emit); err != nil {
 		return err
 	}
+	if reasoning, ok := request.Reasoning(); ok && accountrouting.RelayEffort(ctx) == "" {
+		ctx = accountrouting.WithRelayEffort(ctx, reasoning.Effort())
+	}
 	if exchange := gatewaytraffic.From(ctx); exchange != nil {
 		reasoning, _ := request.Reasoning()
 		exchange.Requested(request.Model(), string(reasoning.Effort()))

@@ -43,6 +43,7 @@ import {
 import { getModelRowKey, type ModelGroupFilter } from '@/features/models/account-models';
 import { useAccountModels } from '@/features/models/use-account-models';
 import AccountModelSheet from './accounts/AccountModelSheet';
+import { RelayEffortSelect } from '@/features/models/RelayEffortSelect';
 import { EditModelPricingModal } from '@/features/models/EditModelPricingModal';
 import AccountManualModelSheet from './accounts/AccountManualModelSheet';
 import styles from './MobileAccountModels.module.css';
@@ -319,6 +320,9 @@ export default function MobileAccountModels({ params }: MobilePageProps) {
                   <span className={`mhud-row__main${enabled ? '' : ` ${styles.disabledRow}`}`}>
                     <span className="mhud-row__title">{displayLabel || model.id}</span>
                     {flags ? <span className="mhud-row__meta">{flags}</span> : null}
+                  </span>
+                  <span onClick={stopRowGesture} onPointerDown={stopRowGesture}>
+                    <RelayEffortSelect model={model} onSaved={() => state.loadModels({ quiet: true })} />
                   </span>
                   <span
                     className={styles.switchSlot}

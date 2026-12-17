@@ -19,6 +19,7 @@ import type {
   WebUiOpenAIModelsJob,
   WebUiOpenAIModelsResponse
 } from '@/types';
+import { RelayEffortSelect } from '@/features/models/RelayEffortSelect';
 import { EditModelPricingModal } from '@/features/models/EditModelPricingModal';
 import ModelsFilterToolbar from '@/features/models/ModelsFilterToolbar';
 import ModelsEmptyState from '@/features/models/ModelsEmptyState';
@@ -550,6 +551,7 @@ function ModelCatalog() {
           }}
           pricingMeta={model.metadata?.pricing}
           customPricing={model.customPricing}
+          effortControl={<RelayEffortSelect model={model} onSaved={() => loadModels({ quiet: true })} />}
           onEditPricing={() => openPricingEditor(model)}
           onToggleEnabled={(checked) => updateModelEnabled(model, checked)}
           onSetDefault={!model.defaultModel && enabled ? () => updateModelDefault(model, true) : undefined}

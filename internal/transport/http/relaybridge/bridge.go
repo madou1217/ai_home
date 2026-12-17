@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/madou1217/ai_home/application/accountrouting"
 	"github.com/madou1217/ai_home/application/inferencegateway"
 	"github.com/madou1217/ai_home/core/inference"
 	"github.com/madou1217/ai_home/internal/adapters/clientprotocol"
@@ -156,6 +157,7 @@ func (bridge *Bridge) ServeHTTP(response http.ResponseWriter, request *http.Requ
 		bridge.delegate(response, request, body)
 		return
 	}
+	request = request.WithContext(accountrouting.WithRelayPayloadEffort(request.Context(), body))
 	var relayPath string
 	var decoded Decoded
 	if requestSurface, ok := bridge.surface.(RequestSurface); ok {

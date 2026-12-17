@@ -569,6 +569,7 @@ type modelMutationPayload struct {
 	DefaultModel  *bool           `json:"defaultModel"`
 	Description   *string         `json:"description"`
 	CustomPricing json.RawMessage `json:"customPricing"`
+	RelayEfforts  json.RawMessage `json:"relayEfforts"`
 }
 
 func (handler *Handler) handleCreateManual(response http.ResponseWriter, request *http.Request) {
@@ -579,6 +580,11 @@ func (handler *Handler) handleCreateManual(response http.ResponseWriter, request
 	modelID, runtimeID, providerID, accountRef, valid := handler.parseModelTarget(request.Context(), payload)
 	if !valid {
 		writeError(response, http.StatusBadRequest, "missing_account_model", "缺少账号或模型参数")
+		return
+	}
+	relayEfforts, effortErr := modelcatalogsettings.ParseRelayEfforts(payload.RelayEfforts)
+	if effortErr != nil {
+		writeError(response, http.StatusBadRequest, "invalid_relay_efforts", "Relay 推理档位无效")
 		return
 	}
 	hasPricing, customPricing, err := parseOptionalCustomPricing(payload.CustomPricing)
@@ -624,6 +630,9 @@ func (handler *Handler) handleCreateManual(response http.ResponseWriter, request
 			}
 			nextModels = append(nextModels, item)
 		}
+		if len(payload.RelayEfforts) == 0 && existing != nil {
+			relayEfforts = existing.RelayEfforts
+		}
 		pricingToUse := (*modelcatalogsettings.CustomPricing)(nil)
 		if hasPricing {
 			pricingToUse = customPricing
@@ -643,6 +652,7 @@ func (handler *Handler) handleCreateManual(response http.ResponseWriter, request
 			DefaultModel:  enabled && isDefault,
 			Description:   description,
 			CustomPricing: pricingToUse,
+			RelayEfforts:  relayEfforts,
 			CreatedAtMS:   createdAt,
 			UpdatedAtMS:   nowMS,
 		}
@@ -682,6 +692,11 @@ func (handler *Handler) handlePatchModel(response http.ResponseWriter, request *
 	modelID, runtimeID, providerID, accountRef, valid := handler.parseModelTarget(request.Context(), payload)
 	if !valid {
 		writeError(response, http.StatusBadRequest, "missing_account_model", "缺少账号或模型参数")
+		return
+	}
+	relayEfforts, effortErr := modelcatalogsettings.ParseRelayEfforts(payload.RelayEfforts)
+	if effortErr != nil {
+		writeError(response, http.StatusBadRequest, "invalid_relay_efforts", "Relay 推理档位无效")
 		return
 	}
 	hasPricing, customPricing, err := parseOptionalCustomPricing(payload.CustomPricing)
@@ -743,6 +758,9 @@ func (handler *Handler) handlePatchModel(response http.ResponseWriter, request *
 		} else if existing != nil {
 			nextDescription = existing.Description
 		}
+		if len(payload.RelayEfforts) == 0 && existing != nil {
+			relayEfforts = existing.RelayEfforts
+		}
 		nextPricing := (*modelcatalogsettings.CustomPricing)(nil)
 		if hasPricing {
 			nextPricing = customPricing
@@ -778,6 +796,7 @@ func (handler *Handler) handlePatchModel(response http.ResponseWriter, request *
 			DefaultModel:  nextDefault,
 			Description:   nextDescription,
 			CustomPricing: nextPricing,
+			RelayEfforts:  relayEfforts,
 			CreatedAtMS:   createdAt,
 			UpdatedAtMS:   nowMS,
 		}

@@ -722,6 +722,10 @@ func (session *RecruitmentSession) Next(ctx context.Context) (Result, error) {
 		if !validCandidate(candidate, session.request.ProviderID()) {
 			return progress, ErrInvalidCandidateSnapshot
 		}
+		if !session.recruiter.RelayEffortAllowed(candidate.Ref(), session.request.ModelID(), RelayEffort(ctx)) {
+			progress.otherBlocked = true
+			continue
+		}
 		if session.request.excludes(candidate.Ref()) {
 			progress.otherBlocked = true
 			continue

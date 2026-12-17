@@ -23,7 +23,8 @@ import (
 
 var (
 	// ErrInvalidObserverState 表示上游终态与当前串行请求状态不一致。
-	ErrInvalidObserverState = errors.New("Codex Responses WebSocket 观察状态无效")
+	ErrInvalidObserverState  = errors.New("Codex Responses WebSocket 观察状态无效")
+	ErrRelayEffortNotAllowed = errors.New("Relay effort not allowed")
 )
 
 // turnObserver 只观察请求是否在途、是否预热和上游终态，不保存帧正文。
@@ -84,6 +85,10 @@ func (observer *turnObserver) Begin(payload []byte) error {
 }
 
 func (observer *turnObserver) begin(payload []byte, opening context.Context) error {
+	return observer.beginWithGate(payload, opening, nil)
+}
+
+func (observer *turnObserver) beginWithGate(payload []byte, opening context.Context, allowed func() bool) error {
 	if observer == nil {
 		return ErrInvalidObserverState
 	}
@@ -98,6 +103,9 @@ func (observer *turnObserver) begin(payload []byte, opening context.Context) err
 	}
 	if request.Model != observer.model {
 		return ErrModelChanged
+	}
+	if allowed != nil && !allowed() {
+		return ErrRelayEffortNotAllowed
 	}
 	observer.active = true
 	observer.generate = request.Generate == nil || *request.Generate

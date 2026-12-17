@@ -2202,6 +2202,8 @@ export const modelsAPI = {
     description?: string;
     // undefined = 不修改；null = 清空自定义价。
     customPricing?: CustomPricing | null;
+    // undefined = 不修改；null = 恢复默认；[] = 禁止所有档位。
+    relayEfforts?: string[] | null;
   }) => {
     const response = await api.patch('/webui/openai-models', payload);
     return response.data;

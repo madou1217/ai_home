@@ -213,6 +213,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		writeError(response, "invalid_request_body")
 		return
 	}
+	ctx = accountrouting.WithRelayPayloadEffort(ctx, payload)
 	// payload 已解码：原生上游与交还 Canonical 的请求都不能再带客户端编码头，
 	// 否则上游会把纯 JSON 再解压一次（invalid_request_body / 415）。
 	request.Header.Del("Content-Encoding")

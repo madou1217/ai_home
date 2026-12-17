@@ -2,6 +2,7 @@ package claudenativerelay
 
 import (
 	"bytes"
+	"github.com/madou1217/ai_home/application/accountrouting"
 	"io"
 	"net/http"
 
@@ -68,6 +69,9 @@ func (handler *Handler) attemptRelay(
 	modelID runtimecore.ModelID,
 	body []byte,
 ) (attemptOutcome, bool) {
+	if handler.effortPolicies != nil && !handler.effortPolicies.RelayEffortAllowed(accountRef, modelID, accountrouting.RelayEffort(request.Context())) {
+		return attemptOutcome{retryAccount: true, failure: relayFailure{status: http.StatusServiceUnavailable, code: "relay_effort_not_allowed", message: "账号不允许此推理档位"}}, true
+	}
 	route, err := runtimecore.NewModelRoute(accountRef, modelID.String())
 	if err != nil {
 		return attemptOutcome{failure: relayFailure{

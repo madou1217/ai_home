@@ -103,8 +103,9 @@ func newFamilyRelayRuntime(inputs familyRelayInputs) (*familyRelayRuntime, error
 	// Path / Fallback 由每个入口各自声明：chat 入口交回 Canonical，跨协议入口
 	// 交回该入口原有的原生 relay / Canonical 处理器。其余依赖完全共享。
 	relayDependencies := relaycore.Dependencies{
-		Provider: relaycore.NewProviderChain(familyMembers...),
-		Aliases:  newChatAliasResolver(inputs.aliases, inputs.store),
+		EffortPolicies: inputs.recruiter,
+		Provider:       relaycore.NewProviderChain(familyMembers...),
+		Aliases:        newChatAliasResolver(inputs.aliases, inputs.store),
 		// 别名拥有最高解释权；未命中别名时才解析 Provider 显式声明的
 		// `provider/model` 前缀，并把 Provider 钉死（与 Node 前门同一顺序）。
 		ModelPrefixes: newRelayModelPrefixResolver(inputs.catalog, inputs.store),

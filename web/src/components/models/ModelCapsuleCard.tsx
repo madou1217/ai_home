@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, type ReactNode } from 'react';
 import { Button, Switch, Tooltip, Popconfirm } from 'antd';
 import {
   ThunderboltFilled,
@@ -111,6 +111,7 @@ export interface ModelCapsuleCardProps {
   pricingMeta?: ModelPricingMeta;
   /** 账号自定义价覆盖（同单位）；有值的维度显示为生效价，原价划线。 */
   customPricing?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
+  effortControl?: ReactNode;
   onEditPricing?: () => void;
   onToggleEnabled?: (enabled: boolean) => void;
   onSetDefault?: () => void;
@@ -144,6 +145,7 @@ export const ModelCapsuleCard = memo(function ModelCapsuleCard({
   catalogMeta,
   pricingMeta,
   customPricing,
+  effortControl,
   onEditPricing,
   onToggleEnabled,
   onSetDefault,
@@ -283,6 +285,7 @@ export const ModelCapsuleCard = memo(function ModelCapsuleCard({
             </Tooltip>
           ) : null}
           {pricingRow}
+          {effortControl}
         </div>
       </div>
 

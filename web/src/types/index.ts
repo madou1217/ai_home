@@ -1036,6 +1036,9 @@ export interface ManagedOpenAIModelItem extends OpenAIModelItem {
   metadata?: ModelMetadata;
   // 账号自定义价格（每百万 token 美元）；undefined = 未设置，展示 models.dev 原价。
   customPricing?: CustomPricing;
+  aih_reasoning_efforts?: string[];
+  /** Undefined inherits all supported effort levels; [] blocks every explicit effort. */
+  relayEfforts?: string[];
 }
 
 export interface CustomPricing {

@@ -161,3 +161,16 @@ func (handler *Handler) replyTurn(w http.ResponseWriter, r *http.Request, job *a
 		writeJSONResponse(w, http.StatusOK, body)
 	}
 }
+
+// HasActiveWork also covers the gap between an HTTP 202 and durable dispatch.
+func (handler *Handler) HasActiveWork(ctx context.Context) (bool, error) {
+	handler.runtimeMu.RLock()
+	defer handler.runtimeMu.RUnlock()
+	if handler.runtime == nil {
+		return false, errors.New("chat runtime unavailable")
+	}
+	if handler.turnReceipts.Running() {
+		return true, nil
+	}
+	return handler.runtime.HasActiveWork(ctx)
+}

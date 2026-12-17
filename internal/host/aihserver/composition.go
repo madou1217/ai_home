@@ -540,6 +540,7 @@ func New(ctx context.Context, options Options) (*Server, error) {
 		resources = append(resources, codeBuddyModels)
 		rootHandler = withCodeBuddyModelsTrigger(rootHandler, codeBuddyModels.Trigger)
 	}
+	rootHandler = handlers.warmupDeps.uninstall.wrap(rootHandler)
 	deferredGateway.set(rootHandler)
 	resources = append(resources, startServerWarmups(ctx, rootHandler, handlers.warmupDeps, options.ManagementKey))
 	server := newServer(rootHandler, resources, options, streams)
@@ -1613,6 +1614,11 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	}
 	mail = mailplugin.New(startupContext, aiHomeDir)
 	webuiDeps.Mail = mail
+	guard := &uninstallGuard{home: aiHomeDir, authorizer: authorizer, admission: admissionController, mail: mail, plugins: webuiDeps.PluginHostService}
+	webuiDeps.uninstall = guard
+	if webuiDeps.ChatGateway != nil {
+		webuiDeps.ChatGateway = guard.wrap(webuiDeps.ChatGateway)
+	}
 	startupRuntime, err := newWebUIStartupRuntime(webuiStartupRuntimeInputs{
 		ctx:            ctx,
 		webuiDeps:      &webuiDeps,
@@ -1658,6 +1664,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		_ = chatRuntimeService.Close()
 		return serverHandlers{}, nil, fmt.Errorf("装配需求管理调度器失败: %w", requirementErr)
 	}
+	guard.attach(chatRuntime.handler, requirementsRuntimeService)
 	webuiRoutes = append(webuiRoutes, requirementRoutes...)
 	clipboardRuntimeService, clipboardRoutes, clipboardErr := newClipboardRuntime(ctx, webuiDeps)
 	if clipboardErr != nil {

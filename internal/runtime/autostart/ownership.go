@@ -209,13 +209,20 @@ func OwnedRegistration(ctx context.Context, o Options) (Registration, error) {
 	return result, nil
 }
 
-func (r Registration) Remove(ctx context.Context, o Options, afterStop func() error) error {
+func (r Registration) Remove(ctx context.Context, o Options, beforeStop, afterStop func() error) error {
 	current, err := OwnedRegistration(ctx, o)
 	if err != nil {
 		return err
 	}
 	if current.digest != r.digest || current.Loaded != r.Loaded || current.PID != r.PID || current.File != r.File {
 		return errors.New("服务身份发生变化，请重新预览")
+	}
+	// Take any short-lived work reservation only after the potentially slow
+	// service manager lookups. No external changes precede this callback.
+	if beforeStop != nil {
+		if err = beforeStop(); err != nil {
+			return err
+		}
 	}
 	if current.Loaded {
 		if err = StopWithMode(ctx, o, false); err != nil {

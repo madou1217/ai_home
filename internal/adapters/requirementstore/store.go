@@ -522,3 +522,10 @@ func (store *Store) SaveSchedulerSettings(ctx context.Context, settings requirem
 	}
 	return err
 }
+
+// HasActiveWork includes requirements waiting for a user, not just running turns.
+func (store *Store) HasActiveWork(ctx context.Context) (bool, error) {
+	var busy bool
+	err := store.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM requirements WHERE status IN ('queued','running','waiting'))`).Scan(&busy)
+	return busy, err
+}

@@ -22,6 +22,9 @@ func (s *Service) reserveRun(id, trigger string) (Task, int64, string) {
 	}
 	s.runMu.Lock()
 	defer s.runMu.Unlock()
+	if s.paused {
+		return Task{}, 0, "task_service_paused"
+	}
 	if _, busy := s.running[target.ID]; busy {
 		return Task{}, 0, "task_running"
 	}
@@ -49,4 +52,22 @@ func (s *Service) RunTask(ctx context.Context, id, trigger string) RunTaskResult
 		return RunTaskResult{Error: code}
 	}
 	return s.executeReserved(ctx, task, trigger, start)
+}
+
+// TryPause closes both ticker and manual admission, without holding runMu
+// while the service manager shuts down or an operator reads task status.
+func (s *Service) TryPause() (resume func(), ok bool) {
+	s.runMu.Lock()
+	defer s.runMu.Unlock()
+	if s.paused || s.ticking || len(s.running) != 0 {
+		return nil, false
+	}
+	s.paused = true
+	return func() { s.runMu.Lock(); s.paused = false; s.runMu.Unlock() }, true
+}
+
+func (s *Service) Busy() bool {
+	s.runMu.Lock()
+	defer s.runMu.Unlock()
+	return s.paused || s.ticking || len(s.running) > 0
 }

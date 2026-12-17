@@ -952,3 +952,11 @@ func (dispatcher *WorkDispatcher) syncMirror(workspaceID, mirrorID string) (Mirr
 	defer cancel()
 	return dispatcher.MirrorClient.Sync(ctx, workspaceID, mirrorID)
 }
+
+// TryPause excludes RunOnce without waiting behind an active dispatch.
+func (scheduler *Scheduler) TryPause() (resume func(), ok bool) {
+	if !scheduler.runMu.TryLock() {
+		return nil, false
+	}
+	return scheduler.runMu.Unlock, true
+}

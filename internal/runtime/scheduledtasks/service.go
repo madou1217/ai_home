@@ -124,6 +124,7 @@ type Service struct {
 	tickDone   chan struct{}
 	lastTickAt int64
 	ticking    bool
+	paused     bool
 }
 
 // NewService 创建计划任务服务，并清理上次进程异常退出留下的 running=true 残影。
@@ -883,7 +884,7 @@ func (s *Service) finalizeTaskExecution(fallback Task, trigger string, startedAt
 // Tick 扫描并顺序补跑所有已到期的启用任务。
 func (s *Service) Tick(ctx context.Context) {
 	s.runMu.Lock()
-	if s.ticking {
+	if s.ticking || s.paused {
 		s.runMu.Unlock()
 		return
 	}

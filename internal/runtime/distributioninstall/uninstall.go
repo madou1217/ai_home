@@ -30,9 +30,11 @@ type UninstallResult struct {
 }
 type removalPlan struct {
 	Options
-	nativeDir string
-	result    *UninstallResult
-	run       []func() error
+	nativeDir    string
+	releaseProof func()
+	writerAt     int // the live server alone may own the writer until its removal
+	result       *UninstallResult
+	run          []func() error
 }
 
 func (p *removalPlan) add(detail string, run func() error) {
@@ -93,7 +95,6 @@ func Uninstall(ctx context.Context, opts UninstallOptions) (result UninstallResu
 	if err = p.services(ctx); err != nil {
 		return result, err
 	}
-	serviceCount := len(p.run)
 	if home == filepath.Join(host, ".ai_home") {
 		if err = p.integrations(); err != nil {
 			return result, err
@@ -110,7 +111,7 @@ func Uninstall(ctx context.Context, opts UninstallOptions) (result UninstallResu
 		if err = ctx.Err(); err != nil {
 			return result, err
 		}
-		if i == serviceCount && fileExists(home) {
+		if i == p.writerAt && fileExists(home) {
 			writer, e := accountwriterlease.Acquire(home)
 			if e != nil {
 				return result, errors.New("仍有 AIH 数据写入者，请停止后重试")

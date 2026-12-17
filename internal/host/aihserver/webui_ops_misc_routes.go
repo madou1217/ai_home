@@ -233,6 +233,10 @@ func buildWebUIOpsMiscRoutesWithPorts(
 		}
 		scheduledSvc = createdScheduledSvc
 	}
+	if dependencies.uninstall != nil {
+		dependencies.uninstall.hub = hub
+		dependencies.uninstall.scheduled = scheduledSvc
+	}
 	if scheduledSvc != nil {
 		scheduledHandler, schedHandlerErr := webuischeduledtasksapi.NewHandler(webuischeduledtasksapi.Dependencies{
 			Authorizer: dependencies.Authorizer,

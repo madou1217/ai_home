@@ -253,3 +253,10 @@ func (g *Group[T]) Close() {
 	g.Clear()
 	g.wg.Wait()
 }
+
+// Running includes workers whose receipts have been forgotten or invalidated.
+func (g *Group[T]) Running() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.running != 0
+}

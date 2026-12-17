@@ -142,6 +142,7 @@ type webuiRoute struct {
 // 这里刻意只收「跨切片共享」的依赖：新增一个 WebUI 能力时，在 buildWebUIRoutes
 // 里加一个 constructor + 路由条目即可，composition/router 不再逐切片增长。
 type webuiRouteDependencies struct {
+	uninstall              *uninstallGuard
 	DesktopSettingsChanged func()
 	Authorizer             interface{ Authorized(*http.Request) bool }
 	// CodexVersion / ClaudeVersion 是进程内客户端版本解析器的最新值，供账号指纹展示。

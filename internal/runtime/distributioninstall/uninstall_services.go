@@ -22,9 +22,10 @@ import (
 func (p *removalPlan) services(ctx context.Context) error {
 	// The service manager is user-wide even if HOME points at a staging area.
 	// Never touch a registration without its matching, verified definition.
-	labels := []string{autostart.DefaultLabel + ".proxy", autostart.ConnectorLabel, autostart.ClipboardLabel, serviceName(p.Options)}
+	// Never dismantle egress before verifying that its consumer has stopped.
+	labels := []string{serviceName(p.Options), autostart.DefaultLabel + ".proxy", autostart.ConnectorLabel, autostart.ClipboardLabel}
 	if p.Home != filepath.Join(p.HostHome, ".ai_home") {
-		labels = labels[3:]
+		labels = labels[:1]
 	}
 	var proxy, server autostart.Registration
 	for _, label := range labels {
@@ -64,6 +65,9 @@ func (p *removalPlan) services(ctx context.Context) error {
 		switch label {
 		case serviceName(p.Options):
 			server = status
+			if status.PID > 0 {
+				p.writerAt = 1
+			}
 		case autostart.DefaultLabel + ".proxy":
 			proxy = status
 		}
@@ -74,15 +78,19 @@ func (p *removalPlan) services(ctx context.Context) error {
 			detail = "停止代理、核对并恢复系统代理后移除注册 " + label
 		}
 		p.add(detail, func() error {
+			var beforeStop func() error
 			if label == serviceName(p.Options) {
-				if err := p.idle(ctx, server); err != nil {
-					return err
-				}
+				defer func() {
+					if p.releaseProof != nil {
+						p.releaseProof()
+					}
+				}()
+				beforeStop = func() error { return p.idle(ctx, server, true) }
 			}
-			return status.Remove(ctx, o, afterStop)
+			return status.Remove(ctx, o, beforeStop, afterStop)
 		})
 	}
-	if err := p.idle(ctx, server); err != nil {
+	if err := p.idle(ctx, server, false); err != nil {
 		return err
 	}
 	if err := p.proxyProcesses(ctx, proxy); err != nil {
@@ -106,37 +114,29 @@ func (p *removalPlan) services(ctx context.Context) error {
 
 // Running the installer against an inactive or legacy server is safe only if
 // it is provably idle. A missing identity, 404 or malformed reply isn't idle.
-func (p *removalPlan) idle(ctx context.Context, server autostart.Registration) error {
+func (p *removalPlan) idle(ctx context.Context, server autostart.Registration, reserve bool) error {
+	stopped := !server.Loaded || (runtime.GOOS == "darwin" && server.PID == 0)
 	id, err := serveridentity.Read(p.Home)
-	if os.IsNotExist(err) && !server.Loaded {
+	if os.IsNotExist(err) && stopped {
 		return nil
 	}
 	if err != nil {
 		return errors.New("无法确认运行中 Server 的身份，请先安全停止")
 	}
 	live, known := platform.ProcessState(id.PID)
-	if known && !live && !server.Loaded {
+	if known && !live && stopped {
 		return nil
 	}
 	if !known || !live || !server.OwnsProcess(ctx, id.PID) || id.Verify(ctx, p.Home) != nil || !sameInstallPath(id.Executable, server.Binary) {
-		return errors.New("Server 与受管服务不匹配，请先用 aih server stop 安全停止对应实例")
+		return errors.New("Server 与受管服务不匹配，请确认空闲后用 aih server stop --graceful 停止对应实例")
 	}
 	c := readConfig(p.Home)
 	if c.readError != nil || c.Port != id.Port {
 		return errors.New("无法核对本机 Server 配置和端口")
 	}
-	for _, endpoint := range []struct{ path, key string }{{"/v1/management/webui/tasks", "tasks"}, {"/v1/management/webui/chat/runs", "runs"}} {
-		payload, status, err := getLocal(ctx, c, endpoint.path)
-		rows, ok := payload[endpoint.key].([]any)
-		if err != nil || status != 200 || payload["ok"] != true || !ok {
-			return errors.New("无法核对活跃任务，请先安全停止 Server")
-		}
-		if len(rows) != 0 {
-			return errors.New("仍有活跃任务或会话，请等待结束再卸载")
-		}
-	}
-	return nil
+	return p.checkServer(ctx, c, id.PID, reserve)
 }
+
 func waitStopped(ctx context.Context, pid int) bool {
 	deadline := time.Now().Add(4 * time.Second)
 	for {

@@ -46,16 +46,18 @@ type ServiceDependencies struct {
 
 // UpsertInput 表示新建或更新计划任务的请求体。
 type UpsertInput struct {
-	ID          string         `json:"id"`
-	Name        string         `json:"name"`
-	EventID     string         `json:"eventId"`
-	EventParams map[string]any `json:"eventParams"`
-	Schedule    *ScheduleInput `json:"schedule"`
-	Enabled     *bool          `json:"enabled"`
+	ExpectedUpdatedAt *int64         `json:"expectedUpdatedAt,omitempty"`
+	ID                string         `json:"id"`
+	Name              string         `json:"name"`
+	EventID           string         `json:"eventId"`
+	EventParams       map[string]any `json:"eventParams"`
+	Schedule          *ScheduleInput `json:"schedule"`
+	Enabled           *bool          `json:"enabled"`
 }
 
 // ListResult 表示计划任务列表接口响应数据。
 type ListResult struct {
+	ReadError           bool              `json:"-"`
 	Tasks               []TaskView        `json:"tasks"`
 	Events              []EventDescriptor `json:"events"`
 	TickIntervalMS      int64             `json:"tickIntervalMs"`
@@ -74,12 +76,13 @@ type RecordsQuery struct {
 
 // RecordsResult 表示运行记录分页响应数据。
 type RecordsResult struct {
-	Records []Record `json:"records"`
-	Days    int      `json:"days"`
-	Total   int      `json:"total"`
-	Limit   int      `json:"limit"`
-	Offset  int      `json:"offset"`
-	HasMore bool     `json:"hasMore"`
+	ReadError bool     `json:"-"`
+	Records   []Record `json:"records"`
+	Days      int      `json:"days"`
+	Total     int      `json:"total"`
+	Limit     int      `json:"limit"`
+	Offset    int      `json:"offset"`
+	HasMore   bool     `json:"hasMore"`
 }
 
 // PreviewResult 表示调度表达式预览结果。
@@ -265,11 +268,15 @@ func (s *Service) TaskExists(taskID string) bool {
 func (s *Service) List() ListResult {
 	s.stateMu.Lock()
 	nowMS := s.now().UnixMilli()
-	state := readStateFile(s.aiHomeDir, nowMS)
+	state, err := loadStateFile(s.aiHomeDir, nowMS)
 	s.stateMu.Unlock()
+	if err != nil {
+		return ListResult{ReadError: true}
+	}
 
 	tasks := make([]TaskView, 0, len(state.Tasks))
 	for _, task := range state.Tasks {
+		task.Running = s.IsRunning(task.ID)
 		tasks = append(tasks, SerializeTask(task))
 	}
 	events := s.listEvents()
@@ -377,10 +384,26 @@ func (s *Service) Upsert(input UpsertInput) (TaskView, string) {
 	defer s.stateMu.Unlock()
 
 	nowMS := s.now().UnixMilli()
-	state := readStateFile(s.aiHomeDir, nowMS)
+	state, err := loadStateFile(s.aiHomeDir, nowMS)
+	if err != nil {
+		return TaskView{}, "scheduled_task_read_failed"
+	}
 	idx := -1
-	if trimmedID := strings.TrimSpace(input.ID); trimmedID != "" {
-		idx = findTaskIndex(state.Tasks, trimmedID)
+	// A stale edit, including one submitted on another device, must never
+	// turn into a second scheduled command. Check under the same lock as save.
+	if input.ID != "" || input.ExpectedUpdatedAt != nil {
+		idx = findTaskIndex(state.Tasks, strings.TrimSpace(input.ID))
+		if idx < 0 {
+			return TaskView{}, "task_not_found"
+		}
+		if s.IsRunning(state.Tasks[idx].ID) {
+			return TaskView{}, "task_running"
+		}
+		if input.ExpectedUpdatedAt != nil && state.Tasks[idx].UpdatedAt != *input.ExpectedUpdatedAt {
+			return TaskView{}, "task_changed"
+		}
+	} else if len(state.Tasks) >= MaxTasks {
+		return TaskView{}, "task_limit_reached"
 	}
 
 	var next Task
@@ -397,7 +420,7 @@ func (s *Service) Upsert(input UpsertInput) (TaskView, string) {
 		next.EventParams = eventParams
 		next.Schedule = schedule
 		next.Enabled = enabled
-		next.UpdatedAt = nowMS
+		next.UpdatedAt = max(nowMS, existing.UpdatedAt+1)
 	} else {
 		enabled := true
 		if input.Enabled != nil {
@@ -421,6 +444,9 @@ func (s *Service) Upsert(input UpsertInput) (TaskView, string) {
 	}
 	if next.Enabled {
 		next.NextRunAt = ComputeNextRunAt(next.Schedule, nowMS, anchor, s.loc)
+		if next.NextRunAt <= 0 {
+			return TaskView{}, "schedule_never_runs"
+		}
 	} else {
 		next.NextRunAt = 0
 	}
@@ -442,15 +468,11 @@ func (s *Service) Remove(taskID string) (bool, string) {
 	if id == "" {
 		return false, "task_not_found"
 	}
-	s.runMu.Lock()
-	_, busy := s.running[id]
-	s.runMu.Unlock()
-	if busy {
-		return false, "task_running"
-	}
-
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
+	if s.IsRunning(id) {
+		return false, "task_running"
+	}
 	nowMS := s.now().UnixMilli()
 	state := readStateFile(s.aiHomeDir, nowMS)
 	idx := findTaskIndex(state.Tasks, id)
@@ -478,13 +500,16 @@ func (s *Service) SetEnabled(taskID string, enabled bool) (TaskView, string) {
 	}
 	next := state.Tasks[idx]
 	next.Enabled = enabled
-	next.UpdatedAt = nowMS
+	next.UpdatedAt = max(nowMS, next.UpdatedAt+1)
 	if next.Enabled {
 		anchor := next.LastRunAt
 		if anchor <= 0 {
 			anchor = next.CreatedAt
 		}
 		next.NextRunAt = ComputeNextRunAt(next.Schedule, nowMS, anchor, s.loc)
+		if next.NextRunAt <= 0 {
+			return TaskView{}, "schedule_never_runs"
+		}
 	} else {
 		next.NextRunAt = 0
 	}
@@ -498,7 +523,7 @@ func (s *Service) SetEnabled(taskID string, enabled bool) (TaskView, string) {
 // Records 按时间窗、taskId 和偏移量返回分页运行记录。
 func (s *Service) Records(query RecordsQuery) RecordsResult {
 	days := query.Days
-	if days < 1 {
+	if days < 1 || days > DefaultRecordRetentionDays {
 		days = DefaultRecordRetentionDays
 	}
 	limit := query.Limit
@@ -515,8 +540,11 @@ func (s *Service) Records(query RecordsQuery) RecordsResult {
 
 	s.stateMu.Lock()
 	nowMS := s.now().UnixMilli()
-	state := readStateFile(s.aiHomeDir, nowMS)
+	state, err := loadStateFile(s.aiHomeDir, nowMS)
 	s.stateMu.Unlock()
+	if err != nil {
+		return RecordsResult{ReadError: true}
+	}
 
 	cutoff := nowMS - int64(days)*24*60*60*1000
 	filterTaskID := strings.TrimSpace(query.TaskID)
@@ -560,53 +588,19 @@ func (s *Service) Records(query RecordsQuery) RecordsResult {
 	}
 }
 
-// RunTask 立即执行一条计划任务（支持手动与定时触发），含并发防抖与记录落盘。
-func (s *Service) RunTask(ctx context.Context, taskID string, trigger string) RunTaskResult {
-	id := strings.TrimSpace(taskID)
-	normalizedTrigger := TriggerManual
-	if trigger == TriggerSchedule {
-		normalizedTrigger = TriggerSchedule
-	}
-
-	var target Task
-	s.stateMu.Lock()
-	state := readStateFile(s.aiHomeDir, s.now().UnixMilli())
-	idx := findTaskIndex(state.Tasks, id)
-	if idx < 0 {
-		s.stateMu.Unlock()
-		return RunTaskResult{OK: false, Error: "task_not_found"}
-	}
-	target = state.Tasks[idx]
-	if normalizedTrigger == TriggerSchedule && (!target.Enabled || target.NextRunAt <= 0 || target.NextRunAt > s.now().UnixMilli()) {
-		s.stateMu.Unlock()
-		return RunTaskResult{OK: true, Skipped: true, Reason: "task_not_due"}
-	}
-	s.stateMu.Unlock()
-
-	s.runMu.Lock()
-	if _, busy := s.running[target.ID]; busy {
-		s.runMu.Unlock()
-		return RunTaskResult{OK: false, Error: "task_running"}
-	}
-	startedAt := s.now().UnixMilli()
-	s.running[target.ID] = startedAt
-	s.runMu.Unlock()
-
-	releaseRunning := func() {
+func (s *Service) executeReserved(ctx context.Context, target Task, normalizedTrigger string, startedAt int64) RunTaskResult {
+	defer func() {
 		s.runMu.Lock()
 		delete(s.running, target.ID)
 		s.runMu.Unlock()
-	}
-
+	}()
 	parsed := ParseEventID(target.EventID)
 	if parsed == nil {
-		releaseRunning()
 		rec := s.finalizeTaskExecution(target, normalizedTrigger, startedAt, EventResult{Status: "error", Error: "event_unknown"})
 		return RunTaskResult{OK: true, Record: &rec}
 	}
 
 	if parsed.Kind == "plugin" {
-		defer releaseRunning()
 		return s.runPluginTask(ctx, target, normalizedTrigger, startedAt)
 	}
 
@@ -614,7 +608,6 @@ func (s *Service) RunTask(ctx context.Context, taskID string, trigger string) Ru
 		guardKey := accountactivity.RunKey(CustomCommandEventID, target.EventParams)
 		releaseGuard, denied := s.guard.Acquire(guardKey, 0)
 		if denied != nil {
-			releaseRunning()
 			return s.recordSkippedByGuard(target.ID, normalizedTrigger, string(denied.Reason))
 		}
 
@@ -625,7 +618,6 @@ func (s *Service) RunTask(ctx context.Context, taskID string, trigger string) Ru
 		outcome := s.customRunner(runCtx, command, cwd)
 		cancel()
 		releaseGuard()
-		releaseRunning()
 
 		rec := s.finalizeTaskExecution(target, normalizedTrigger, startedAt, outcome)
 		return RunTaskResult{OK: true, Record: &rec}
@@ -633,12 +625,10 @@ func (s *Service) RunTask(ctx context.Context, taskID string, trigger string) Ru
 
 	// activity 事件：委托给统一的 accountactivity.Service（共享护栏 + 队列进度）。
 	if avail, reason := DescribeEventAvailability(s.catalog, target.EventID); !avail {
-		releaseRunning()
 		rec := s.finalizeTaskExecution(target, normalizedTrigger, startedAt, EventResult{Status: "error", Error: reason})
 		return RunTaskResult{OK: true, Record: &rec}
 	}
 	if s.activity == nil {
-		releaseRunning()
 		rec := s.finalizeTaskExecution(target, normalizedTrigger, startedAt, EventResult{Status: "error", Error: "activity_executor_unavailable"})
 		return RunTaskResult{OK: true, Record: &rec}
 	}
@@ -649,7 +639,6 @@ func (s *Service) RunTask(ctx context.Context, taskID string, trigger string) Ru
 		Params:    target.EventParams,
 	})
 	if runOutcome.Status == 409 {
-		releaseRunning()
 		errCode := stringValue(runOutcome.Payload["error"])
 		guardReason := errCode
 		switch errCode {
@@ -663,7 +652,6 @@ func (s *Service) RunTask(ctx context.Context, taskID string, trigger string) Ru
 		return s.recordSkippedByGuard(target.ID, normalizedTrigger, guardReason)
 	}
 	if runOutcome.Status == 400 && stringValue(runOutcome.Payload["error"]) == "activity_no_accounts" {
-		releaseRunning()
 		summary := s.classifyEmptyTargetsSummary(ctx, parsed.Provider)
 		rec := s.finalizeTaskExecution(target, normalizedTrigger, startedAt, EventResult{
 			Status:  "skipped",
@@ -672,7 +660,6 @@ func (s *Service) RunTask(ctx context.Context, taskID string, trigger string) Ru
 		return RunTaskResult{OK: true, Record: &rec}
 	}
 	if runOutcome.Status != 202 {
-		releaseRunning()
 		errCode := stringValue(runOutcome.Payload["error"])
 		if errCode == "" {
 			errCode = "activity_start_failed"
@@ -686,7 +673,6 @@ func (s *Service) RunTask(ctx context.Context, taskID string, trigger string) Ru
 
 	jobID := extractJobID(runOutcome.Payload["job"])
 	if jobID == "" {
-		releaseRunning()
 		rec := s.finalizeTaskExecution(target, normalizedTrigger, startedAt, EventResult{
 			Status: "error",
 			Error:  "activity_job_lost",
@@ -698,7 +684,6 @@ func (s *Service) RunTask(ctx context.Context, taskID string, trigger string) Ru
 	runCtx, cancel := context.WithTimeout(ctx, MaxRunDuration)
 	outcome := s.waitActivityJob(runCtx, jobID)
 	cancel()
-	releaseRunning()
 
 	rec := s.finalizeTaskExecution(target, normalizedTrigger, startedAt, outcome)
 	return RunTaskResult{OK: true, Record: &rec}

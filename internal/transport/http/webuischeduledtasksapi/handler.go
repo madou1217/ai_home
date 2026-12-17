@@ -2,7 +2,6 @@
 package webuischeduledtasksapi
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -77,9 +76,14 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 		switch request.Method {
 		case http.MethodGet:
 			list := h.service.List()
+			if list.ReadError {
+				writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "scheduled_task_read_failed"})
+				return
+			}
 			writeJSON(response, http.StatusOK, map[string]any{
 				"ok":                  true,
 				"tasks":               list.Tasks,
+				"versionedEdits":      true,
 				"events":              list.Events,
 				"tickIntervalMs":      list.TickIntervalMS,
 				"recordRetentionDays": list.RecordRetentionDays,
@@ -94,7 +98,16 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 			}
 			task, errCode := h.service.Upsert(input)
 			if errCode != "" {
-				writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": errCode})
+				status := http.StatusBadRequest
+				switch errCode {
+				case "task_not_found":
+					status = http.StatusNotFound
+				case "task_changed", "task_running", "task_limit_reached":
+					status = http.StatusConflict
+				case "scheduled_task_read_failed", "scheduled_task_write_failed":
+					status = http.StatusInternalServerError
+				}
+				writeJSON(response, status, map[string]any{"ok": false, "error": errCode})
 				return
 			}
 			writeJSON(response, http.StatusOK, map[string]any{"ok": true, "task": task})
@@ -118,6 +131,10 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 			Limit:  limit,
 			Offset: offset,
 		})
+		if res.ReadError {
+			writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "scheduled_task_read_failed"})
+			return
+		}
 		writeJSON(response, http.StatusOK, map[string]any{
 			"ok":      true,
 			"records": res.Records,
@@ -176,28 +193,25 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 					writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_body"})
 					return
 				}
-				enabled := true
-				if payload.Enabled != nil {
-					enabled = *payload.Enabled
+				if payload.Enabled == nil {
+					writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "enabled_required"})
+					return
 				}
-				task, errCode := h.service.SetEnabled(taskID, enabled)
+				task, errCode := h.service.SetEnabled(taskID, *payload.Enabled)
 				if errCode != "" {
 					writeJSON(response, http.StatusNotFound, map[string]any{"ok": false, "error": errCode})
 					return
 				}
 				writeJSON(response, http.StatusOK, map[string]any{"ok": true, "task": task})
 			case "run":
-				if !h.service.TaskExists(taskID) {
-					writeJSON(response, http.StatusNotFound, map[string]any{"ok": false, "error": "task_not_found"})
+				if errCode := h.service.StartManual(taskID); errCode != "" {
+					status := http.StatusConflict
+					if errCode == "task_not_found" {
+						status = http.StatusNotFound
+					}
+					writeJSON(response, status, map[string]any{"ok": false, "error": errCode})
 					return
 				}
-				if h.service.IsRunning(taskID) {
-					writeJSON(response, http.StatusConflict, map[string]any{"ok": false, "error": "task_running"})
-					return
-				}
-				go func() {
-					_ = h.service.RunTask(context.Background(), taskID, scheduledtasks.TriggerManual)
-				}()
 				writeJSON(response, http.StatusAccepted, map[string]any{"ok": true, "accepted": true})
 			}
 			return

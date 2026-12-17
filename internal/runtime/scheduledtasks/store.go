@@ -165,16 +165,27 @@ func PruneState(state State, nowMS int64, retentionDays int) State {
 }
 
 func readStateFile(aiHomeDir string, nowMS int64) State {
-	file := resolveStatePath(aiHomeDir)
-	raw, err := os.ReadFile(file)
+	state, _ := loadStateFile(aiHomeDir, nowMS)
+	return state
+}
+
+// On a read failure never let a create overwrite the original task file.
+func loadStateFile(aiHomeDir string, nowMS int64) (State, error) {
+	raw, err := os.ReadFile(resolveStatePath(aiHomeDir))
+	if os.IsNotExist(err) {
+		return emptyState(), nil
+	}
 	if err != nil {
-		return emptyState()
+		return emptyState(), err
 	}
 	var parsed State
 	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return emptyState()
+		return emptyState(), err
 	}
-	return PruneState(parsed, nowMS, DefaultRecordRetentionDays)
+	if parsed.Tasks == nil || parsed.Version > StateVersion || len(parsed.Tasks) > MaxTasks {
+		return emptyState(), fmt.Errorf("invalid scheduled task state")
+	}
+	return PruneState(parsed, nowMS, DefaultRecordRetentionDays), nil
 }
 
 func writeStateFile(aiHomeDir string, state State, nowMS int64) (State, error) {

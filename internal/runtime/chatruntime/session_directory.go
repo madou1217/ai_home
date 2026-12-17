@@ -65,6 +65,11 @@ func (d *Database) withDirectoryTx(ctx context.Context, fn func(*sql.Tx) error) 
 	d.directoryReads.Add(1)
 	d.mu.Unlock()
 	defer d.directoryReads.Done()
+	return readRegisteredSnapshot(ctx, reader, fn)
+}
+
+// The caller must register under d.mu and release d.mu before waiting.
+func readRegisteredSnapshot(ctx context.Context, reader *sql.DB, fn func(*sql.Tx) error) error {
 	// On cancellation database/sql can roll the transaction back in a
 	// separate goroutine. Keep this read registered until Conn.Close has
 	// waited for the driver to finish, even if Rollback returns ErrTxDone.

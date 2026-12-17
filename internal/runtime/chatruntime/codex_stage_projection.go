@@ -88,6 +88,10 @@ func (p *PublishingStore) appendStageProjection(ctx context.Context, sid string,
 		}
 		defer mu.Unlock()
 		db := p.store.db
+		prepared, err := w.prepareToolOwners(wait, db, sid, draft, &timing)
+		if err != nil {
+			return err
+		}
 		deadline, _ := wait.Deadline()
 		var generation uint64
 		var busy error
@@ -109,12 +113,12 @@ func (p *PublishingStore) appendStageProjection(ctx context.Context, sid string,
 			}
 			var retry bool
 			var err error
-			q, retry, err = p.writeStageProjectionLocked(ctx, sid, draft, w, &timing, busy)
+			q, retry, err = p.writeStageProjectionLocked(ctx, sid, draft, w, &timing, busy, prepared)
 			if !retry || time.Until(deadline) <= backoff || !w.sameDelivery(ctx) {
 				return err
 			}
 			busy = err
-			w.registration.owners.Store(nil)
+			prepared = nil
 			timing.busy++
 			timing.enter("reacquire")
 			if !waitStageWriter(wait, backoff) {
@@ -151,7 +155,7 @@ func (w *stageProjection) checkWriter(ctx context.Context, limit time.Time, busy
 
 // Take ownership of db.mu and release it before any backoff. Keep the session
 // lock across attempts so no subsequent frame can overtake this one.
-func (p *PublishingStore) writeStageProjectionLocked(ctx context.Context, sid string, draft EventDraft, w *stageProjection, timing *stageProjectionTiming, busy error) (*sessionDeliveryQueue, bool, error) {
+func (p *PublishingStore) writeStageProjectionLocked(ctx context.Context, sid string, draft EventDraft, w *stageProjection, timing *stageProjectionTiming, busy error, prepared *stageToolOwners) (*sessionDeliveryQueue, bool, error) {
 	db := p.store.db
 	defer db.mu.Unlock()
 	// BeginTx owns its context through Commit. A slow successful BEGIN must
@@ -198,7 +202,7 @@ func (p *PublishingStore) writeStageProjectionLocked(ctx context.Context, sid st
 		}
 		receipt.verifiedStage = true
 		timing.enter("ownership")
-		owners, err := w.takeToolOwners(write, tx, db, current, draft)
+		owners, err := w.takeToolOwners(write, tx, db, current, draft, prepared)
 		if err != nil {
 			return err
 		}

@@ -12,7 +12,11 @@ import (
 // each INSERT, under the database writer lock. Keep only the bidirectional
 // ownership index, not permission to append or any command/output content.
 // A new delivery, even on the same native thread, must start cold.
-const maxStageToolPairs = 4096
+const (
+	maxStageToolPairs   = 4096
+	minStageOwnerEvents = 128
+	stageOwnerMarker    = `CREATE TEMP TABLE IF NOT EXISTS aih_stage_owner_connection AS SELECT hex(randomblob(16)) AS nonce`
+)
 
 type stageToolOwners struct {
 	guard                              *ToolHistoryIntegrityGuard
@@ -34,7 +38,7 @@ type stageOwnerStamp struct {
 // and disappears with the physical connection. No permanent schema change.
 // Do not swallow an SQL error as a cache miss: SQLite may already have
 // rolled the transaction back. No more statements may execute on that Tx.
-func readStageOwnerStamp(ctx context.Context, tx *sql.Tx) (s stageOwnerStamp, err error) {
+func readStageOwnerStamp(ctx context.Context, tx rowQuerier) (s stageOwnerStamp, err error) {
 	if err = tx.QueryRowContext(ctx, `PRAGMA main.data_version`).Scan(&s.dataVersion); err != nil {
 		return s, err
 	}
@@ -45,19 +49,12 @@ func readStageOwnerStamp(ctx context.Context, tx *sql.Tx) (s stageOwnerStamp, er
 // Called only after the original account and both turn generations have
 // been authenticated inside BEGIN IMMEDIATE. Take exclusive ownership, never
 // mutate a published map. Any miss simply uses the original full guard.
-func (w *stageProjection) takeToolOwners(ctx context.Context, tx *sql.Tx, db *Database, current *Session, draft EventDraft) (*stageToolOwners, error) {
-	old := w.registration.owners.Swap(nil)
-	pipe, _ := ctx.Value(codexRPCConnectionKey{}).(*exec.Cmd)
-	item, _ := draft.Payload["item"].(map[string]any)
-	if _, tool := toolIntegrityKinds[asString(item["kind"])]; !tool || pipe == nil || current.LastEventSeq < 128 {
+func (w *stageProjection) takeToolOwners(ctx context.Context, tx *sql.Tx, db *Database, current *Session, draft EventDraft, old *stageToolOwners) (*stageToolOwners, error) {
+	pipe := stageOwnerPipe(ctx, draft)
+	if pipe == nil || current.LastEventSeq < minStageOwnerEvents {
 		return nil, nil
 	}
-	switch draft.Type {
-	case "timeline.item.started", "timeline.item.updated", "timeline.item.completed":
-	default:
-		return nil, nil
-	}
-	if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS aih_stage_owner_connection AS SELECT hex(randomblob(16)) AS nonce`); err != nil {
+	if _, err := tx.ExecContext(ctx, stageOwnerMarker); err != nil {
 		return nil, err
 	}
 	stamp, err := readStageOwnerStamp(ctx, tx)
@@ -67,9 +64,7 @@ func (w *stageProjection) takeToolOwners(ctx context.Context, tx *sql.Tx, db *Da
 	if len(stamp.connection) != 32 || stamp.changes < 0 {
 		return nil, nil
 	}
-	if old != nil && old.guard.db == db && old.guard.sessionID == current.SessionID && old.pipe == pipe &&
-		old.account == current.ExecutionAccountRef && old.thread == w.thread && old.native == w.native &&
-		old.turn == draft.TurnID && old.run == draft.RunID && old.seq == current.LastEventSeq && old.stamp == stamp {
+	if old.matches(db, current.SessionID, current.ExecutionAccountRef, pipe, w, draft, current.LastEventSeq, stamp) {
 		return old, nil
 	}
 	return &stageToolOwners{

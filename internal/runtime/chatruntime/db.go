@@ -46,8 +46,8 @@ type Database struct {
 	session    *DatabaseSession
 	closeErr   error
 
-	// Only the batched Work sidebar uses this reader. Exact identity lookups,
-	// writes and ordered actor snapshots keep the original connection.
+	// Shared WAL reader for the Work sidebar and speculative tool history.
+	// Identity checks and ordered writes keep the original connection.
 	directory      *sql.DB
 	directoryReads sync.WaitGroup
 }

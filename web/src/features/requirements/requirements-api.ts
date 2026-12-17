@@ -314,7 +314,15 @@ function validFailureEvidence(fact: StageFailurePreview, run: RequirementStageRu
     || !Number.isSafeInteger(terminal.nonzeroExits) || terminal.nonzeroExits < 0 || terminal.nonzeroExits >= terminal.nativeCommands
     || terminal.nativeCalls > 32768 || terminal.terminalWrites > terminal.nativeCalls - terminal.nativeCommands
     || terminal.nativeCommands - terminal.missingCommands > run.cursor)) return false;
-  const p = plan ?? terminal ?? fact.projection;
+  const mixed = fact.mixedExit;
+  if (mixed !== undefined && (!mixed || plan !== undefined || terminal !== undefined || fact.projection !== undefined
+    || !Number.isSafeInteger(run.attempt) || run.attempt < 2 || run.generation !== run.attempt
+    || typeof run.parentRunId !== 'string' || !run.parentRunId.trim()
+    || typeof run.inputBoundaryParent !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(run.inputBoundaryParent)
+    || !run.cursor || !Number.isSafeInteger(run.cursor) || mixed.nativeCommands - mixed.missingCommands > run.cursor
+    || mixed.nativeCalls > 32768 || mixed.completedAt > Date.now()
+    || !Number.isSafeInteger(mixed.nonzeroExits) || mixed.nonzeroExits < 1 || mixed.nonzeroExits >= mixed.nativeCommands)) return false;
+  const p = plan ?? terminal ?? mixed ?? fact.projection;
   if (p === undefined) return Boolean(run.inputBoundaryParent) && fact.failedCommands > 0;
   const heldAt = run.unconfirmed?.at;
   if (!p || typeof p !== 'object' || !heldAt || !Number.isSafeInteger(heldAt) || heldAt <= 0) return false;

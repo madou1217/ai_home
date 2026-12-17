@@ -205,6 +205,27 @@ func sameLiveHome(home, launched string) bool {
 	return err == nil && canonical == home
 }
 
+// The Go tmux launcher writes created_at (RFC3339) before new-session. A
+// later CLI binding rewrites it with the original whole session_created second.
+// Native-terminal uses createdAt (Unix milliseconds). Never substitute update
+// time or mtime, and never let a newer alias mask a conflicting creation time.
+func matchesLiveCreation(row *SessionRow, created *time.Time, createdAt *int64) bool {
+	var ms int64
+	if created != nil {
+		ms = created.UnixMilli()
+	}
+	if createdAt != nil {
+		if created != nil && ms != *createdAt {
+			return false
+		}
+		ms = *createdAt
+	}
+	// tmux truncates to seconds. Allow the existing two seconds of launch
+	// latency, but no registration from a later second or an unknown epoch.
+	paneSec := CreatedAtMillis(*row) / 1000
+	return ms > 0 && paneSec > 0 && ms/1000 >= paneSec-2 && ms/1000 <= paneSec
+}
+
 // Consult only the exact live address. No registry scans, forward arguments,
 // or account projections on the POSIX hot path. The Go launcher writes just
 // before creating a session, and may update the entry long after it starts.
@@ -217,24 +238,40 @@ func readLiveMetadata(home string, row *SessionRow) {
 	var meta struct {
 		Provider, CLIName, Socket, Session, Label string
 		Gateway                                   bool
-		Scope                                     string    `json:"runtime_scope"`
-		Account                                   string    `json:"account_ref"`
-		ID                                        string    `json:"native_id"`
-		SessionID                                 string    `json:"native_session_id"`
-		Created                                   time.Time `json:"created_at"`
+		Scope                                     string     `json:"runtime_scope"`
+		Account                                   string     `json:"account_ref"`
+		ID                                        string     `json:"native_id"`
+		SessionID                                 string     `json:"native_session_id"`
+		Created                                   *time.Time `json:"created_at"`
+		CreatedAt                                 *int64     `json:"createdAt"`
+		PanePID                                   *int       `json:"pane_pid"`
+		PanePIDCamel                              *int       `json:"panePid"`
+		SupervisorPID                             *int       `json:"supervisorPid"`
 		RuntimeScope, AccountRef, NativeSessionID string
-		CreatedAt                                 int64
 	}
 	if json.Unmarshal(data, &meta) != nil || meta.Socket != row.Socket || meta.Session != row.Name ||
-		firstNonEmptyStr(meta.Provider, meta.CLIName) != row.Provider {
+		firstNonEmptyStr(meta.Provider, meta.CLIName) != row.Provider ||
+		!matchesLiveCreation(row, meta.Created, meta.CreatedAt) {
 		return
 	}
-	created := max(meta.Created.Unix(), meta.CreatedAt/1000)
-	if created > 0 && created+2 < row.CreatedAtMS {
-		return
+	// A shared provider socket carries no account proof. Reject the entire
+	// record (including its label and native ID) on any instance mismatch.
+	for _, pid := range []*int{meta.PanePID, meta.PanePIDCamel, meta.SupervisorPID} {
+		if pid != nil && (*pid <= 0 || *pid != row.PanePID) {
+			return
+		}
 	}
 	account := firstNonEmptyStr(meta.Account, meta.AccountRef)
-	scope := firstNonEmptyStr(meta.Scope, meta.RuntimeScope, account)
+	scope := firstNonEmptyStr(meta.Scope, meta.RuntimeScope)
+	if (meta.CLIName != "" && meta.CLIName != row.Provider) ||
+		(meta.AccountRef != "" && meta.AccountRef != account) ||
+		(meta.RuntimeScope != "" && meta.RuntimeScope != scope) {
+		return
+	}
+	if scope == "" && row.AccountRef != "" {
+		// Only an account-specific launch already proved its scope via argv.
+		scope = row.RuntimeScope
+	}
 	if meta.Gateway {
 		if account != "" || scope != gatewayRuntimeScope {
 			return

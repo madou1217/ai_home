@@ -63,8 +63,21 @@ func (l *planLedger) message(p map[string]any, plan *PlanClosure) bool {
 	case "assistant":
 		entry, _ := content[0].(map[string]any)
 		raw, _ := entry["text"].(string)
+		id, _ := p["id"].(string)
+		phase, _ := p["phase"].(string)
+		if phase == "commentary" && !l.report {
+			if l.commentaryFrames == nil {
+				l.commentaryFrames = map[string]bool{}
+			}
+			hash := sha256.Sum256([]byte(raw))
+			if len(content) != 1 || entry["type"] != "output_text" || raw == "" || p["status"] != "completed" || id == "" ||
+				l.commentaryFrames[id] || plan.Comments[id] != hash {
+				return false
+			}
+			l.commentaryFrames[id] = true
+			return true
+		}
 		if plan.Structured {
-			phase, _ := p["phase"].(string)
 			l.delivered = l.report && len(content) == 1 && entry["type"] == "output_text" && (phase == "" || phase == "final_answer") &&
 				p["status"] == "completed" && p["id"] == plan.ItemOrder[len(plan.ItemOrder)-1] && sha256.Sum256([]byte(raw)) == plan.Report
 			return l.delivered

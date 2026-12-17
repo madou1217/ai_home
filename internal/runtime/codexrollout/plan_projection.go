@@ -32,6 +32,7 @@ type PlanClosure struct {
 	ReportAt                      int64
 	ImplicitWorkdir, Structured   bool
 	ItemOrder                     []string
+	Comments                      map[string][sha256.Size]byte
 	searchDigests                 map[string][sha256.Size]byte
 }
 
@@ -49,6 +50,7 @@ type planLedger struct {
 	available               map[string]*planCall
 	searches                map[string]map[string]any
 	discovery               map[string]bool
+	commentaryFrames        map[string]bool
 	user, report, delivered bool
 }
 
@@ -178,6 +180,23 @@ func (l *planLedger) item(p map[string]any, proof *ClosedProjection) bool {
 		proof.Plan.Report = sha256.Sum256([]byte(text))
 		l.report = true
 	case "AgentMessage":
+		if phase, _ := item["phase"].(string); phase == "commentary" && !l.report {
+			parts, _ := item["content"].([]any)
+			if len(parts) != 1 {
+				return false
+			}
+			part, _ := parts[0].(map[string]any)
+			text, _ := part["text"].(string)
+			if part["type"] != "Text" || len(part) != 2 || text == "" {
+				return false
+			}
+			if proof.Plan.Comments == nil {
+				proof.Plan.Comments = map[string][sha256.Size]byte{}
+			}
+			proof.Plan.Comments[id] = sha256.Sum256([]byte(text))
+			proof.Items[id] = kind
+			return true
+		}
 		report, ok := structuredPlan(item)
 		if !ok {
 			return false
@@ -213,7 +232,7 @@ func (l *planLedger) item(p map[string]any, proof *ClosedProjection) bool {
 // Every async startup must have a matching empty poll with the actual exit,
 // and every process receipt must agree with the final function output.
 func (l *planLedger) close(proof *ClosedProjection) (*PlanDenial, bool) {
-	if !l.user || !l.report || !l.delivered || len(l.searches) != 0 || len(proof.Commands) == 0 {
+	if !l.user || !l.report || !l.delivered || len(l.searches) != 0 || len(proof.Commands) == 0 || len(l.commentaryFrames) != len(proof.Plan.Comments) {
 		return nil, false
 	}
 	for id, open := range l.discovery {

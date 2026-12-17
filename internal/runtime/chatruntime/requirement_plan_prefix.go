@@ -93,7 +93,8 @@ func (p *planPrefix) item(ev EventEnvelope, proof *codexrollout.ClosedProjection
 		return false
 	}
 	if item["kind"] != "shell" {
-		if item["kind"] != "reasoning" && (item["kind"] != "message" || detail["role"] != "user") {
+		assistantCommentary := item["kind"] == "message" && detail["role"] == "assistant" && detail["phase"] == "commentary"
+		if item["kind"] != "reasoning" && (item["kind"] != "message" || detail["role"] != "user") && !assistantCommentary {
 			return false
 		}
 		if settled {
@@ -171,6 +172,10 @@ func planRPCItem(closure *codexrollout.PlanClosure, item map[string]any, kind st
 	if kind == "AgentMessage" {
 		text, _ := item["text"].(string)
 		phase, _ := item["phase"].(string)
+		if phase == "commentary" {
+			digest, known := closure.Comments[asString(item["id"])]
+			return text != "" && known && sha256.Sum256([]byte(text)) == digest
+		}
 		return closure.Structured && (phase == "" || phase == "final_answer") && text != "" && sha256.Sum256([]byte(text)) == closure.Report
 	}
 	if kind == "Plan" {

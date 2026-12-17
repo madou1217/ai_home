@@ -58,11 +58,25 @@ function resumeReceipt(parent, run) {
   const receipts = parent.controlReceipts.filter((r) => r?.action === 'resume');
   const receipt = receipts[0];
   if (receipts.length !== 1 || receipt.resultRunId !== run.id || !present(receipt.requestId)) return false;
-  const input = { expectedRevision: parent.revision };
-  if (run.instruction) input.instruction = run.instruction;
+  const { instruction = '' } = run;
+  if (typeof instruction !== 'string' || instruction.length > 16000 || Buffer.byteLength(receipt.requestId) > 160
+    || parent.controlReceipts.some((r) => r !== receipt && r?.requestId === receipt.requestId)) return false;
+  const length = Array.from(instruction).length;
+  if (length > 8000) return false;
   // When omitted, the service generates requestId AFTER hashing the body.
-  if (receipt.requestId !== 'resume_' + receipt.digest) input.requestId = receipt.requestId;
-  return controlDigest(input) === receipt.digest;
+  const requestId = receipt.requestId === 'resume_' + receipt.digest ? undefined : receipt.requestId;
+  const matches = (text) => controlDigest({ expectedRevision: parent.revision,
+    instruction: text || undefined, requestId }) === receipt.digest;
+  if (receipt.instructionFormat !== undefined) {
+    return receipt.instructionFormat === 'raw-v1' && matches(instruction);
+  }
+  if (matches(instruction)) return true;
+  // Older ControlStage stored strings.TrimSpace(in.Instruction) after hashing
+  // the original input. Only reconstruct a single final LF/CRLF on a possible
+  // legacy projection; the complete original digest must still match exactly.
+  if (/^\p{White_Space}|\p{White_Space}$/u.test(instruction)) return false;
+  return (length < 8000 && matches(instruction + '\n'))
+    || (length <= 7998 && matches(instruction + '\r\n'));
 }
 
 // Each dispatch appends a run. Resuming a paused turn keeps its session;

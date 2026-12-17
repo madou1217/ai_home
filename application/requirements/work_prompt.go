@@ -88,7 +88,7 @@ func writeRevisionGuidance(b *strings.Builder, item Requirement) {
 	for _, r := range item.StageRuns {
 		if r.Revision <= item.ExecutionRevision && strings.TrimSpace(r.Instruction) != "" {
 			source := fmt.Sprintf("type=resume stage=%s runId=%s attempt=%d revision=%d", r.Stage, r.ID, r.Attempt, r.Revision)
-			entries = append(entries, entry{r.Revision, r.CreatedAt, source, r.Instruction})
+			entries = append(entries, entry{r.Revision, r.CreatedAt, source, strings.TrimSpace(r.Instruction)})
 		}
 	}
 	if len(entries) == 0 {

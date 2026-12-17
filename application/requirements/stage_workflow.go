@@ -41,10 +41,12 @@ type StageSubagent struct {
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`
 }
 type StageControlReceipt struct {
-	RequestID   string `json:"requestId"`
-	Action      string `json:"action"`
-	Digest      string `json:"digest"`
-	ResultRunID string `json:"resultRunId"`
+	// Absent on legacy resumes, which persisted only the trimmed projection.
+	InstructionFormat string `json:"instructionFormat,omitempty"`
+	RequestID         string `json:"requestId"`
+	Action            string `json:"action"`
+	Digest            string `json:"digest"`
+	ResultRunID       string `json:"resultRunId"`
 }
 type StageRun struct {
 	// Only new review sessions get a history view. Resuming a legacy session

@@ -80,7 +80,11 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 		}
 	}
 	record := func(source *StageRun, result string) {
-		source.ControlReceipts = append(source.ControlReceipts, StageControlReceipt{RequestID: requestID, Action: action, Digest: digest, ResultRunID: result})
+		receipt := StageControlReceipt{RequestID: requestID, Action: action, Digest: digest, ResultRunID: result}
+		if action == "resume" {
+			receipt.InstructionFormat = "raw-v1"
+		}
+		source.ControlReceipts = append(source.ControlReceipts, receipt)
 	}
 	if r == nil || r.ID != runID || r.Revision != in.ExpectedRevision || r.Revision != item.ExecutionRevision || item.Status == StatusDone || item.Status == StatusArchived {
 		s.submitMu.Unlock()
@@ -232,7 +236,9 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 			s.submitMu.Unlock()
 			return item, *r, e
 		}
-		next := StageRun{ID: s.newID("stage"), Stage: r.Stage, Revision: r.Revision, Requested: r.Requested, CandidateSHA: r.CandidateSHA, ParentRunID: r.ID, Attempt: r.Attempt + 1, Generation: r.Generation + 1, Instruction: strings.TrimSpace(in.Instruction), Status: "queued", CreatedAt: s.Now()}
+		// Preserve the exact instruction covered by the receipt digest. Trim
+		// only in the prompt; the auditor cannot infer stripped whitespace.
+		next := StageRun{ID: s.newID("stage"), Stage: r.Stage, Revision: r.Revision, Requested: r.Requested, CandidateSHA: r.CandidateSHA, ParentRunID: r.ID, Attempt: r.Attempt + 1, Generation: r.Generation + 1, Instruction: in.Instruction, Status: "queued", CreatedAt: s.Now()}
 		note := "为同一固定候选创建新的独立审核"
 		if action == "resume" {
 			next.SessionID, next.Cursor = r.SessionID, r.Cursor
@@ -422,6 +428,11 @@ func (s *Service) validateStageRestart(ctx context.Context, item Requirement, ru
 		}
 	}
 	if action == "resume" {
+		// Resume has no slot for a workflow, a target step or a snapshot.
+		// Do not hash fields we would silently discard from new dispatches.
+		if in.RequestID != strings.TrimSpace(in.RequestID) || in.Workflow != nil || in.TargetStepIndex != nil || in.ExpectedSnapshotSHA != "" {
+			return ErrInvalid
+		}
 		if len([]rune(in.Instruction)) > 8000 {
 			return fmt.Errorf("%w: 补充指导过长", ErrConflict)
 		}

@@ -70,6 +70,13 @@ export const ServiceWidget = memo(function ServiceWidget({
     <div
       className={`${styles.widgetCard} ${span === 2 ? styles.spanTwo : ''} ${onClick ? styles.clickable : ''}`}
       onClick={onClick}
+      role={onClick ? 'button' : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={onClick ? event => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        onClick();
+      } : undefined}
     >
       <div className={styles.widgetHeader}>
         <span className={`${styles.widgetTitle} hud-label`}>{title}</span>

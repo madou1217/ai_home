@@ -2,7 +2,6 @@ import { useActiveDeviceScope } from '@/hooks/use-device-operation-scope';
 import { scopedRoute } from '@/services/app-navigation';
 import { useMemo, type CSSProperties } from 'react';
 import { ReloadOutlined } from '@ant-design/icons';
-import { buildServerScopedSearch, getExplicitServerProfileId } from '@/services/server-selection-scope';
 import { useNavigate } from 'react-router-dom';
 import Button from '@/components/ui/AppButton';
 import PageScaffold from '@/components/ui/PageScaffold';
@@ -47,6 +46,7 @@ function DeviceDashboard() {
     displayedUptimeSec,
     providerRows,
     routeRows,
+    requestLink,
     recentErrors,
     handleClearCooldown,
     handleRefreshDashboard
@@ -141,7 +141,7 @@ function DeviceDashboard() {
             },
             {
               title: '网关成功率',
-              onClick: () => navigate({ pathname: '/usage', search: buildServerScopedSearch('?tab=requests&view=all', getExplicitServerProfileId()) }),
+              onClick: requestLink ? () => navigate(requestLink()) : undefined,
               value: totalRequestsCount > 0 ? formatPercent(metrics?.successRate) : '—',
               subtitle: needsGatewayUpdate ? '旧版混入了管理请求' : !metrics ? '等待同步' : totalRequestsCount > 0 ? `本次启动后 ${totalRequestsCount.toLocaleString()} 次` : '暂无请求',
               status: successRateStatus,
@@ -166,6 +166,9 @@ function DeviceDashboard() {
         />
       </div>
 
+      {totalRequestsCount > 0 && !requestLink && <span role="status">
+        {metrics?.historyDropped ? `${metrics.historyDropped} 条请求未写入，无法完整核对。` : 'Server 尚未提供完整的请求明细快照。'}
+      </span>}
       <DashboardProviderGroups groups={providerGroups} />
 
       <DashboardRecentErrors
@@ -179,18 +182,19 @@ function DeviceDashboard() {
           <div className="dash-block-title">模型网关接口</div>
           <div className="dash-route-list hud-panel">
             {routeRows.map((r) => (
-              <div className="dash-route-item" key={r.key}>
-                <div className="dash-route-line">
+              <button type="button" className="dash-route-item" key={r.key} disabled={!requestLink}
+                aria-label={`查看 ${r.route} 的 ${r.count} 条请求`} onClick={() => requestLink && navigate(requestLink(r.route))}>
+                <span className="dash-route-line">
                   <span className="dash-route-name" title={r.route}>{r.route}</span>
                   <span className="dash-route-count"><AnimatedValue>{r.count}</AnimatedValue></span>
-                </div>
-                <div className="dash-bar dash-bar--slim">
+                </span>
+                <span className="dash-bar dash-bar--slim" aria-hidden>
                   <span
                     className="dash-bar-fill acc"
                     style={{ '--aih-fill': routeTotalMax > 0 ? r.count / routeTotalMax : 0 } as CSSProperties}
                   />
-                </div>
-              </div>
+                </span>
+              </button>
             ))}
           </div>
         </section>

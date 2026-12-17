@@ -3903,6 +3903,8 @@ export interface ManagementAccountActivity {
 }
 
 export interface ManagementMetrics {
+  requestWindow?: { fromMs: number; toMs: number; firstId: number; lastId: number };
+  historyDropped?: number;
   requestScope?: string;
   ok: boolean;
   totalRequests: number;

@@ -615,13 +615,20 @@
 }
 
 .dash-route-item {
+  text-align: start;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
   padding: var(--space-2, 4px) var(--space-3, 6px);
   margin: 0 calc(var(--space-3, 6px) * -1);
   border-radius: 2px;
   transition: background-color var(--motion-fast, 120ms) var(--ease-standard);
 }
 
-.dash-route-item:hover {
+.dash-route-item .dash-bar { display: block; }
+.dash-route-item:enabled { cursor: pointer; }
+.dash-route-item:enabled:hover {
   background: var(--color-overlay-subtle);
 }
 

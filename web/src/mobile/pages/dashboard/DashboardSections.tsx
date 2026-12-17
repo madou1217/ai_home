@@ -180,9 +180,10 @@ export function DashboardRecentErrorsSection({
 
 interface HotRoutesSectionProps {
   routeRows: RouteRow[];
+  onOpen?: (endpoint: string) => void;
 }
 
-export function DashboardHotRoutesSection({ routeRows }: HotRoutesSectionProps) {
+export function DashboardHotRoutesSection({ routeRows, onOpen }: HotRoutesSectionProps) {
   if (routeRows.length === 0) return null;
   const routeTotalMax = Math.max(routeRows[0]?.count || 0, 1);
   return (
@@ -190,15 +191,16 @@ export function DashboardHotRoutesSection({ routeRows }: HotRoutesSectionProps) 
       <HudCard>
         <div className={styles.routeList}>
           {routeRows.map((row) => (
-            <div className={styles.routeItem} key={row.key}>
-              <div className={styles.routeLine}>
+            <button type="button" className={styles.routeItem} key={row.key} disabled={!onOpen}
+              aria-label={`查看 ${row.route} 的 ${row.count} 条请求`} onClick={() => onOpen?.(row.route)}>
+              <span className={styles.routeLine}>
                 <span className={styles.routeName}>{row.route}</span>
                 <span className={styles.routeCount}>{row.count}</span>
-              </div>
+              </span>
               <span className="mhud-track" aria-hidden="true">
                 <span className="mhud-track__fill mhud-bg--info" style={{ width: `${Math.round((row.count / routeTotalMax) * 100)}%` }} />
               </span>
-            </div>
+            </button>
           ))}
         </div>
       </HudCard>

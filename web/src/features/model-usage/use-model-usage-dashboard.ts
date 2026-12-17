@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { message } from 'antd';
+import { useSearchParams } from 'react-router-dom';
+import { parseGatewayWindow } from './gateway-request-window';
 import type { Dayjs } from 'dayjs';
 import { providerNames } from '@/components/chat/provider-registry';
 import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
@@ -54,8 +56,19 @@ export function useModelUsageDashboard() {
   const [source, selectSource] = useUrlTab(['gateway', 'combined'] as const, 'gateway', 'scope');
   const gatewayOnly = !overview || source === 'gateway';
   const scope = useRef(activeScope()).current;
-  const [rangeMode, setRangeMode] = useState<UsageRangeMode>('today');
-  const [range, setRange] = useState<[Dayjs, Dayjs]>(() => buildUsageRangeByMode('today'));
+  const [params, setParams] = useSearchParams();
+  const token = params.get('gatewayWindow');
+  const pinned = useMemo(() => parseGatewayWindow(token), [token]);
+  const [selectedMode, setRangeMode] = useState<UsageRangeMode>('today');
+  const [selectedRange, setRange] = useState<[Dayjs, Dayjs]>(() => buildUsageRangeByMode('today'));
+  const rangeMode = pinned ? 'custom' : selectedMode;
+  const range = pinned?.range ?? selectedRange;
+  const releaseWindow = () => {
+    if (!params.has('gatewayWindow')) return;
+    const next = new URLSearchParams(params);
+    next.delete('gatewayWindow');
+    setParams(next, { replace: true });
+  };
   const [provider, setProvider] = useState<UsageProviderFilter>('');
   const [model, setModel] = useState('');
   const [modelOptions, setModelOptions] = useState<ModelUsageModelRow[]>([]);
@@ -268,6 +281,7 @@ export function useModelUsageDashboard() {
   const handleRangeChange = (value: null | [Dayjs | null, Dayjs | null]) => {
     if (!value || !value[0] || !value[1]) return;
     beginUsageTransition();
+    releaseWindow();
     setRangeMode('custom');
     setRange([value[0], value[1]]);
     setModel('');
@@ -275,11 +289,10 @@ export function useModelUsageDashboard() {
 
   const handleRangeModeChange = (value: UsageRangeMode) => {
     beginUsageTransition();
+    releaseWindow();
     setRangeMode(value);
     setModel('');
-    if (value !== 'custom') {
-      setRange(buildUsageRangeByMode(value));
-    }
+    setRange(value === 'custom' ? range : buildUsageRangeByMode(value));
   };
 
   const handleProviderChange = (value: UsageProviderFilter) => {

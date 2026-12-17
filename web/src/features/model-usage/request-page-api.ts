@@ -20,6 +20,15 @@ export interface RequestPage {
   rows: RequestRow[];
   nextCursor: string;
   droppedSinceStart: number;
+  endpoint?: string;
+  firstId?: number;
+  lastId?: number;
+}
+
+export interface DeliveryFilter {
+  endpoint?: string;
+  firstId?: number;
+  lastId?: number;
 }
 
 export interface DetailFilter {
@@ -29,7 +38,7 @@ export interface DetailFilter {
 }
 
 export async function readRequestPage(
-  query: ModelUsageQuery, view: RequestView, filters: DetailFilter, cursor: string, signal: AbortSignal
+  query: ModelUsageQuery, view: RequestView, filters: DetailFilter & DeliveryFilter, cursor: string, signal: AbortSignal
 ) {
   const { data } = await api.get<RequestPage>('/webui/management/usage/requests', {
     signal,
@@ -39,6 +48,10 @@ export async function readRequestPage(
   // An older server ignores the new parameters and returns a different population.
   if (data?.view !== view || !Array.isArray(data.rows) || typeof data.nextCursor !== 'string') {
     throw new Error('当前 Server 尚不支持分页请求明细，请先更新 Server。');
+  }
+  if ((filters.endpoint && data.endpoint !== filters.endpoint) ||
+      (filters.firstId && (data.firstId !== filters.firstId || data.lastId !== filters.lastId))) {
+    throw new Error('当前 Server 未确认首页范围或接口筛选，请先更新 Server。');
   }
   return data;
 }

@@ -77,6 +77,7 @@ function DeviceDashboard() {
     displayedUptimeSec,
     providerRows,
     routeRows,
+    requestLink,
     recentErrors,
     handleClearCooldown,
     handleRefreshDashboard
@@ -221,6 +222,7 @@ function DeviceDashboard() {
         <TelemetryTile
           wide
           label="网关成功率"
+          onClick={requestLink ? () => navigate(requestLink()) : undefined}
           led
           tone={throughputTone}
           value={totalRequestsCount > 0 ? formatPercent(metrics?.successRate) : '—'}
@@ -246,9 +248,10 @@ function DeviceDashboard() {
         />
         <TelemetryTile
           label="网关请求"
+          onClick={requestLink ? () => navigate(requestLink()) : undefined}
           tone={throughputTone === 'muted' ? 'info' : throughputTone}
           value={metrics ? totalRequestsCount.toLocaleString() : '—'}
-          sub="本次启动后"
+          sub={totalRequestsCount > 0 && !requestLink ? '本次启动后 · 明细未同步' : '本次启动后'}
         />
         <TelemetryTile
           label="并发运行中"
@@ -289,7 +292,8 @@ function DeviceDashboard() {
         onOpenChat={openChat}
       />
 
-      <DashboardHotRoutesSection routeRows={routeRows} />
+      <DashboardHotRoutesSection routeRows={routeRows}
+        onOpen={requestLink ? endpoint => navigate(requestLink(endpoint)) : undefined} />
 
       <HudCard
         code="RUNTIME"

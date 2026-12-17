@@ -1,12 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Drawer, Input, Select, Typography } from 'antd';
 import { LeftOutlined, RightOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import Button from '@/components/ui/AppButton';
 import { useUrlTab } from '@/hooks/use-url-tab';
 import type { Account, ModelUsageQuery } from '@/types';
+import { parseGatewayWindow } from './gateway-request-window';
 import { accountName, outcomeLabel, sourceLabel, timingLabel, viewCaptions, viewLabels } from './request-details-presentation';
-import { deliveryViews, ledgerViews, readRequestPage, requestViews, type DetailFilter, type RequestPage, type RequestRow } from './request-page-api';
+import { deliveryViews, ledgerViews, readRequestPage, requestViews, type DeliveryFilter, type DetailFilter, type RequestPage, type RequestRow } from './request-page-api';
 import './RequestDetailsSection.css';
 
 export interface RequestDetailsProps {
@@ -46,7 +48,17 @@ function Detail({ row, accounts, close }: { row: RequestRow; accounts: Map<strin
 
 export default function RequestDetailsSection(props: RequestDetailsProps) {
   const { query, accounts, revision, compact } = props;
-  const [view, setView] = useUrlTab(requestViews, 'usage', 'view');
+  const [view, setView] = useUrlTab(requestViews, 'all', 'view');
+  const [params, setParams] = useSearchParams();
+  const token = params.get('gatewayWindow');
+  const delivery = deliveryViews.some(item => item === view);
+  const endpoint = delivery ? params.get('endpoint') || undefined : undefined;
+  const removeEndpoint = (nextView?: RequestPage['view']) => {
+    const next = new URLSearchParams(params);
+    next.delete('endpoint');
+    if (nextView) next.set('view', nextView);
+    setParams(next, { replace: true });
+  };
   const [kind, setKind] = useState<keyof DetailFilter>('requestId');
   const [draft, setDraft] = useState('');
   const [filters, setFilters] = useState<DetailFilter>({});
@@ -56,16 +68,24 @@ export default function RequestDetailsSection(props: RequestDetailsProps) {
       setDraft('');
       setFilters({ accountRef: filters.accountRef });
     }
-    setView(next);
+    // Ledger-only facts may have no delivery or recorded endpoint at all.
+    if (endpoint && ledgerViews.some(item => item === next)) removeEndpoint(next);
+    else setView(next);
   };
   const options = [...accounts.values()].filter(account => !query.provider || account.provider === query.provider)
     .map(account => ({ value: account.accountRef, label: `${account.provider} · ${accountName(accounts, account.accountRef)}` }));
-  const key = JSON.stringify([query, revision, filters, view]);
+  const pinned = useMemo(() => parseGatewayWindow(token), [token]);
+  const applied = useMemo(() => ({
+    ...filters, endpoint,
+    firstId: delivery ? pinned?.firstId : undefined,
+    lastId: delivery ? pinned?.lastId : undefined
+  }), [filters, endpoint, delivery, pinned]);
+  const key = JSON.stringify([query, revision, applied, view]);
   return (
     <section className={`request-journal${compact ? ' request-journal--compact' : ''}`} aria-label="网关请求明细">
       <div className="request-filters">
         <div className="request-views" role="group" aria-label="请求类型">
-          {[ledgerViews, deliveryViews].map(group => (
+          {[deliveryViews, ledgerViews].map(group => (
             <div key={group[0]} role="group" aria-label={group === ledgerViews ? '按入账记录' : '按交付结果'}>
               {group.map(item => <Button key={item} size="small" aria-pressed={item === view}
                 type={item === view ? 'primary' : 'default'} onClick={() => chooseView(item)}>{viewLabels[item]}</Button>)}
@@ -83,18 +103,24 @@ export default function RequestDetailsSection(props: RequestDetailsProps) {
             value={draft} onChange={e => setDraft(e.target.value)}
             onSearch={text => setFilters({ accountRef: filters.accountRef, [kind]: text.trim() || undefined })} />
         </div>
-        {Object.values(filters).some(Boolean) && <Button type="link" onClick={() => { setFilters({}); setDraft(''); }}>清除筛选</Button>}
+        {Object.values(filters).some(Boolean) && <Button type="link" onClick={() => { setFilters({}); setDraft(''); if (endpoint) removeEndpoint(); }}>清除筛选</Button>}
       </div>
+      {delivery && (endpoint || pinned) && <div className="request-scope">
+        {pinned && <span>首页快照 · 筛选前共 {pinned.lastId - pinned.firstId + 1} 条请求</span>}
+        {endpoint && <Button size="small" onClick={() => removeEndpoint()} aria-label="清除接口筛选">{endpoint} ×</Button>}
+      </div>}
       <div className="request-caption">
         <span>{viewCaptions[view]}</span>
-        <span>{dayjs(query.from).format('MM-DD HH:mm')} 至 {dayjs(query.to).format('MM-DD HH:mm Z')}</span>
+        <span>{dayjs(query.from).format('MM-DD HH:mm:ss')} 至 {dayjs(query.to).format('MM-DD HH:mm:ss Z')}</span>
       </div>
-      <Results key={key} {...props} view={view} filters={filters} />
+      {token !== null && !pinned
+        ? <div role="status">首页快照范围无效，请重新选择时间范围。</div>
+        : <Results key={key} {...props} view={view} filters={applied} />}
     </section>
   );
 }
 
-function Results({ query, accounts, filters, view }: RequestDetailsProps & { filters: DetailFilter; view: RequestPage['view'] }) {
+function Results({ query, accounts, filters, view }: RequestDetailsProps & { filters: DetailFilter & DeliveryFilter; view: RequestPage['view'] }) {
   const [cursors, setCursors] = useState(['']);
   const [page, setPage] = useState<RequestPage>();
   const [error, setError] = useState('');
@@ -115,11 +141,13 @@ function Results({ query, accounts, filters, view }: RequestDetailsProps & { fil
   if (error) return <div role="status">{error} <Button onClick={() => retry(attempt + 1)}>重试</Button></div>;
   if (!page) return <div role="status">正在读取明细…</div>;
   const linked = page.rows.filter(item => item.hasUsage);
+  const failed = page.rows.filter(item => item.outcome === 'failed').length;
   const total = linked.reduce((sum, item) => sum + item.totalTokens, 0);
   return <>
     {page.droppedSinceStart > 0 && <div role="status">本次启动后有 {page.droppedSinceStart} 条请求结果未写入，入账数据独立保存。</div>}
     {page.rows.length > 0 && <div className="request-page-total">
-      本页 {page.rows.length} 条 · 关联用量 {linked.length} 条 · 合计 {linked.length ? total.toLocaleString() : '—'} Tokens
+      本页 {page.rows.length} 条{view === 'all' && ` · 成功 ${page.rows.length - failed} · 失败 ${failed}`}
+      {linked.length ? ` · 关联用量 ${linked.length} 条 · 合计 ${total.toLocaleString()} Tokens` : ' · 未关联用量'}
     </div>}
     <div className="request-list">
       <div className="request-line request-heading" aria-hidden>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { message } from 'antd';
 import { accountsAPI, managementAPI } from '@/services/api';
 import type { Account, ManagementAccount, ManagementMetrics, ManagementStatus } from '@/types';
+import { gatewayRequestLink } from '@/features/model-usage/gateway-request-window';
 import { countHealthyAccounts } from '@/features/accounts/account-state';
 import { buildProviderRows, buildRouteRows } from './dashboard-presentation';
 
@@ -235,6 +236,7 @@ export function useGatewayDashboard() {
     displayedUptimeSec,
     providerRows,
     routeRows,
+    requestLink: gatewayRequestLink(metrics),
     recentErrors: metrics?.lastErrors || [],
     handleClearCooldown,
     handleRefreshDashboard

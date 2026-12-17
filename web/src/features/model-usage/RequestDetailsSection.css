@@ -5,6 +5,8 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+.request-scope { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.request-scope button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .request-views { gap: 12px; margin-right: auto; }
 .request-views > div, .usage-coverage { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .usage-coverage, .request-page-total {

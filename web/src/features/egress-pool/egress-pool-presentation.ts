@@ -1,9 +1,16 @@
 // 出口池面板的纯展示逻辑（无 React / 无 @ 别名依赖，可直接用 node --experimental-strip-types 测试）。
 
+import type { EgressPoolSummary } from './types';
+
 export type NodeHealthTone = 'success' | 'warning' | 'danger' | 'neutral' | 'info';
 
 export interface NodeHealthLike {
+  nodeId?: string;
   name: string;
+  label?: string;
+  protocol?: string;
+  server?: string;
+  port?: number;
   uses: number;
   successes: number;
   failures: number;
@@ -15,6 +22,31 @@ export interface NodeHealthLike {
   blockedReason?: string;
   blockedDetail?: string;
   probe: { ok: boolean; latencyMs: number } | null;
+}
+
+/** 选择器和归属提示共用名称。仅重名时补组名，同组仍重名时再补池 ID。 */
+export function poolDirectory(pools: EgressPoolSummary[]) {
+  const names = new Map<string, number>();
+  const paths = new Map<string, number>();
+  const entries = pools.map((pool) => {
+    const name = pool.name || pool.poolId;
+    const path = `${pool.groupName || pool.poolGroupId || '未分组'} / ${name}`;
+    names.set(name, (names.get(name) || 0) + 1);
+    paths.set(path, (paths.get(path) || 0) + 1);
+    return { pool, name, path };
+  });
+  const labels = new Map<string, string>();
+  const options = entries.map(({ pool, name, path }) => {
+    const display = names.get(name) === 1 ? name : paths.get(path) === 1 ? path : `${path} · ${pool.poolId}`;
+    const label = pool.enabled ? display : `${display} · 已停用`;
+    labels.set(pool.poolId, label);
+    return {
+      value: pool.poolId,
+      label: `${label} (${pool.nodeCount})`,
+      title: `${path} · ${pool.poolId}`
+    };
+  });
+  return { labels, options };
 }
 
 const FAILURE_KIND_LABELS: Record<string, string> = {
@@ -88,13 +120,18 @@ export function successRate(node: Pick<NodeHealthLike, 'uses' | 'successes'>): n
   return Math.round((node.successes / node.uses) * 100);
 }
 
+/** 有全局 ID 就只按 ID 匹配，旧服务端才回退到运行名。 */
+export function isActiveNode(node: NodeHealthLike, activeNode: string, activeNodeId?: string): boolean {
+  return activeNodeId ? node.nodeId === activeNodeId : Boolean(activeNode) && node.name === activeNode;
+}
+
 /** 节点健康状态：冷却 > 探测失败 > 正常 > 未知。 */
-export function nodeHealth(node: NodeHealthLike, activeNode: string): { tone: NodeHealthTone; label: string } {
+export function nodeHealth(node: NodeHealthLike, activeNode: string, activeNodeId?: string): { tone: NodeHealthTone; label: string } {
   // 被拦截优先显示：这类节点不会被选中，比「冷却中」更能解释「为什么没用它」。
   if (node.blocked) return { tone: 'danger', label: `已拦截 · ${blockReasonLabel(node.blockedReason || '')}` };
   if (node.cooling) return { tone: 'warning', label: `冷却 · ${eventReasonLabel(node.cooldownKind) || failureKindLabel(node.cooldownKind)}` };
   if (node.probe && !node.probe.ok) return { tone: 'danger', label: '探测失败' };
-  if (node.name === activeNode) return { tone: 'info', label: '当前出口' };
+  if (isActiveNode(node, activeNode, activeNodeId)) return { tone: 'info', label: '全局出口' };
   if (node.probe && node.probe.ok) return { tone: 'success', label: '可用' };
   if (node.uses > 0 && node.failures === 0) return { tone: 'success', label: '可用' };
   return { tone: 'neutral', label: '未探测' };
@@ -110,16 +147,16 @@ export function filterNodes<T extends NodeHealthLike>(nodes: T[], filter: NodeFi
     if (filter === 'healthy' && (node.blocked || node.cooling || (node.probe && !node.probe.ok))) return false;
     if (filter === 'used' && !node.uses) return false;
     if (!needle) return true;
-    const haystack = `${node.name} ${(node as unknown as { label?: string }).label || ''} ${(node as unknown as { server?: string }).server || ''}`.toLowerCase();
-    return haystack.includes(needle);
+    const endpoint = node.port ? `${node.server || ''}:${node.port}` : node.server;
+    return [node.nodeId, node.name, node.label, node.protocol, endpoint].some((field) => field?.toLowerCase().includes(needle));
   });
 }
 
 /** 排序：当前出口置顶，其次冷却中（剩余时间短的先），再按最近使用。 */
-export function sortNodes<T extends NodeHealthLike & { lastUsedAt?: number }>(nodes: T[], activeNode: string): T[] {
+export function sortNodes<T extends NodeHealthLike & { lastUsedAt?: number }>(nodes: T[], activeNode: string, activeNodeId?: string): T[] {
   return nodes.slice().sort((a, b) => {
-    if (a.name === activeNode) return -1;
-    if (b.name === activeNode) return 1;
+    const activeOrder = Number(isActiveNode(b, activeNode, activeNodeId)) - Number(isActiveNode(a, activeNode, activeNodeId));
+    if (activeOrder) return activeOrder;
     if (a.cooling !== b.cooling) return a.cooling ? -1 : 1;
     if (a.cooling && b.cooling) return a.cooldownRemainingMs - b.cooldownRemainingMs;
     return (b.lastUsedAt || 0) - (a.lastUsedAt || 0);
@@ -129,7 +166,7 @@ export function sortNodes<T extends NodeHealthLike & { lastUsedAt?: number }>(no
 /** 冷却策略说明（与后端常量同值；用于面板的「冷却规则」一行说明）。 */
 export const COOLDOWN_RULES: Array<{ kind: string; label: string; detail: string }> = [
   { kind: 'free_limit', label: '免费额度受限（429）', detail: '跳过 15 分钟，连续受限翻倍，最长 30 分钟' },
-  { kind: 'gate', label: '免费档门禁（403）', detail: '跳过 2 分钟，门禁随出口 IP 几分钟内翻转' },
-  { kind: 'network', label: '节点不可达', detail: '跳过 1 分钟起；每分钟自动探测，探测通过立即恢复' },
-  { kind: 'ip_blocked', label: '出口 IP 被拉黑（403 abusive traffic）', detail: '跳过 6 小时；可在节点上手动解除' }
+  { kind: 'gate', label: '免费档门禁（403）', detail: '跳过 2 分钟起，连续失败翻倍，最长 30 分钟' },
+  { kind: 'network', label: '节点不可达', detail: '跳过 1 分钟起，连续失败翻倍，最长 30 分钟；探测通过可提前恢复' },
+  { kind: 'ip_blocked', label: '出口 IP 被拉黑（403 abusive traffic）', detail: '仅在匹配的账号、服务和上游范围内判定，不全局封禁' }
 ];

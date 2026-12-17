@@ -16,37 +16,17 @@
   font-size: var(--text-xs);
 }
 
-/* 冷却规则：一行紧凑的规则芯片，不是提示块 */
+.egress-pool-panel .toolkit-status-track > li {
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+
 .egress-rules {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.egress-rules > li {
-  display: inline-flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--hos-radius-pill);
-  font-size: var(--text-xs);
+  margin-inline-start: auto;
+  white-space: nowrap;
   color: var(--color-muted-strong);
-  background: var(--color-surface);
-  transition: border-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
-}
-
-.egress-rules > li:hover {
-  border-color: var(--color-border-strong);
-  color: var(--color-heading);
-}
-
-.egress-rules strong {
-  color: var(--color-heading);
-  font-weight: 600;
+  font-size: var(--text-xs);
+  cursor: help;
 }
 
 .egress-pool-grid {
@@ -63,17 +43,50 @@
   }
 }
 
+.egress-nodes {
+  min-width: 0;
+}
+
 .egress-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
+  gap: var(--space-2);
   margin-bottom: var(--space-3);
 }
 
-.egress-toolbar .ant-input-affix-wrapper {
-  max-width: 280px;
+.egress-toolbar .egress-pool-select {
+  flex: 1 1 220px;
+  min-width: 0;
+  max-width: 320px;
+}
+
+.egress-node-filters {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.egress-toolbar .egress-node-search {
+  flex: 1 1 300px;
+  min-width: 0;
+  max-width: 380px;
+  margin-inline-start: auto;
+}
+
+.egress-node-search .egress-muted {
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .egress-toolbar .egress-pool-select,
+  .egress-toolbar .egress-node-search {
+    max-width: none;
+  }
+
+  .egress-node-filters {
+    order: 1;
+  }
 }
 
 /* 节点表格 */
@@ -92,33 +105,74 @@
   min-width: 0;
 }
 
-.egress-node-label {
-  color: var(--color-heading);
-  font-weight: 500;
+.egress-node-heading,
+.egress-node-id,
+.egress-node-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.egress-node-label,
+.egress-node-id code,
+.egress-node-meta > * {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+.egress-node-label {
+  color: var(--color-heading);
+  font-weight: 500;
+}
+
+.egress-memberships {
+  flex: none;
+  color: var(--color-muted-strong);
+  background: var(--color-surface-muted);
+  border-radius: var(--hos-radius-xs);
+  padding-inline: var(--space-1);
+  font-size: var(--text-xs);
+  cursor: help;
+}
+
+.egress-pool-list {
+  pointer-events: auto;
+  max-height: 40vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: var(--text-xs);
+}
+
+.egress-node-id,
 .egress-node-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  white-space: nowrap;
   color: var(--color-muted);
   font-size: var(--text-xs);
   font-family: var(--font-mono);
 }
 
-.egress-node-meta code {
+.egress-node-id {
   align-self: flex-start;
-  padding: 0 var(--space-1);
-  border-radius: var(--hos-radius-xs);
-  background: var(--color-surface-muted);
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
   color: var(--color-muted-strong);
+  cursor: copy;
+}
+
+.egress-node-id:hover,
+.egress-node-id:focus-visible {
+  color: var(--color-accent);
+}
+
+.egress-node-meta code {
+  max-width: 35%;
 }
 
 .egress-status-cell {
+  max-width: 100%;
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
@@ -339,6 +393,7 @@
 
 .egress-policy-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -349,7 +404,7 @@
 
 .egress-policy-controls {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
   gap: 12px;
 }
 
@@ -361,16 +416,24 @@
 
 .egress-policy-item > span {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.egress-policy-item .ant-input-number-group-wrapper {
+  width: 114px;
 }
 
 .egress-policy-item small {
+  flex-basis: 100%;
   color: var(--color-muted, #8c8c8c);
   line-height: 1.4;
 }
 
 .egress-block-detail {
+  white-space: normal;
+  overflow-wrap: anywhere;
   color: var(--color-muted, #8c8c8c);
   font-size: 11px;
 }

@@ -1,4 +1,4 @@
-// 出口池面板的数据形状 —— 与 lib/server/webui-egress-pool-routes.js 的 GET /v0/webui/egress-pool 对齐。
+// 出口池面板的数据形状 —— 与 GET /v0/webui/egress-pool 对齐。
 
 export type EgressNodeFailureKind = 'free_limit' | 'gate' | 'network' | 'ip_blocked';
 
@@ -17,8 +17,19 @@ export interface EgressPoolNodeAccount {
   lastUsedAt: number;
 }
 
+export interface EgressPoolSummary {
+  poolId: string;
+  name: string;
+  poolGroupId: string;
+  groupName: string;
+  enabled: boolean;
+  nodeCount: number;
+}
+
 export interface EgressPoolNode {
   nodeId: string;
+  /** 节点的全部归属，不限于当前筛选池。 */
+  poolIds?: string[];
   name: string;
   identity: string;
   label: string;
@@ -71,6 +82,8 @@ export interface EgressPoolStatus {
   nodeCount: number;
   activeNodeIndex?: number;
   activeNode?: string;
+  activeNodeId?: string;
+  activeNodeLabel?: string;
   coolingCount?: number;
   probeIntervalMs?: number;
   lastError?: string;
@@ -100,7 +113,10 @@ export interface EgressPoolPagination {
 export interface EgressPoolView {
   ok: boolean;
   available: boolean;
+  /** 运行状态与当前出口始终是全局的。 */
   status: EgressPoolStatus | null;
+  /** 分页视图返回完整的筛选目录，未归属节点也可以出现在全局列表。 */
+  pools?: EgressPoolSummary[];
   nodes: EgressPoolNode[];
   events: EgressPoolEvent[];
   boundAccounts: EgressPoolBoundAccount[];
@@ -108,7 +124,7 @@ export interface EgressPoolView {
   nodePolicy: EgressPoolNodePolicy | null;
   /** 服务端分页信息（带 page 参数请求时才有；全量请求时为 undefined）。 */
   pagination?: EgressPoolPagination;
-  /** 各筛选类别下的总条数（服务端算，分页时前端不用再遍历全量）。 */
+  /** 所选池内、关键词搜索前的各类别总数。 */
   nodeCounts?: Record<string, number>;
   /** 节点表版本指纹：没变时服务端回 304，前端沿用上一份数据。 */
   version?: string;

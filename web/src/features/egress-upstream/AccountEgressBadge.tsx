@@ -6,7 +6,7 @@ import type { AccountEgressEntry } from './use-account-egress-summary';
 
 interface AccountEgressBadgeProps {
   entry: AccountEgressEntry | undefined;
-  onOpen: () => void;
+  onOpen?: () => void;
 }
 
 /**
@@ -24,7 +24,7 @@ export const AccountEgressBadge = memo(function AccountEgressBadge({ entry, onOp
     badge.label,
     badge.detail,
     `上游 ${upstream.host}`,
-    denied ? '点击设置出口' : '点击修改出口'
+    !onOpen ? '需重新登录后修改出口' : denied ? '点击设置出口' : '点击修改出口'
   ].filter(Boolean).join(' · ');
   return (
     <Tooltip title={tip}>
@@ -32,11 +32,12 @@ export const AccountEgressBadge = memo(function AccountEgressBadge({ entry, onOp
         color={color}
         icon={denied ? <StopOutlined /> : <GlobalOutlined />}
         className="account-egress-badge"
-        role="button"
-        tabIndex={0}
-        aria-label={`出口：${badge.label}，${denied ? '设置' : '修改'}出口`}
-        onClick={(event) => { event.stopPropagation(); onOpen(); }}
-        onKeyDown={(event) => {
+        role={onOpen ? 'button' : undefined}
+        style={onOpen ? undefined : { cursor: 'default' }}
+        tabIndex={onOpen ? 0 : undefined}
+        aria-label={!onOpen ? `出口：${badge.label}` : `出口：${badge.label}，${denied ? '设置' : '修改'}出口`}
+        onClick={!onOpen ? undefined : (event) => { event.stopPropagation(); onOpen(); }}
+        onKeyDown={!onOpen ? undefined : (event) => {
           if (event.key !== 'Enter' && event.key !== ' ') return;
           event.preventDefault();
           event.stopPropagation();

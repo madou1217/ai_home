@@ -355,7 +355,7 @@ interface BoundWebUiRequestOptions {
 export type Upstream429RequestOptions = BoundWebUiRequestOptions;
 
 async function requestBoundWebUiJson<T>(
-  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
   body: unknown,
   options: BoundWebUiRequestOptions
@@ -3963,44 +3963,51 @@ export const clientKeysAPI = {
   },
   rotate: async (id: string) => (await clientKeyRequest<{ secret: string }>('POST', `/${encodeURIComponent(id)}/rotate`)).secret,
   secret: async (id: string) => (await clientKeyRequest<{ secret: string }>('GET', `/${encodeURIComponent(id)}/secret`)).secret,
-  effectiveConcurrency: async (params: { provider?: string; account?: string; model?: string; key?: string }): Promise<EffectiveConcurrency> => {
-    const response = await api.get<EffectiveConcurrency>('/webui/client-keys/effective-concurrency', { params });
-    return response.data;
+  effectiveConcurrency: async (params: Record<string, string>, boundTarget: WebUiTransportTarget) => {
+    const data = await requestBoundWebUiJson<EffectiveConcurrency>(
+      'GET', `/webui/client-keys/effective-concurrency?${new URLSearchParams(params)}`, undefined,
+      { boundTarget, signal: AbortSignal.timeout(10000) }
+    );
+    if (!data.enforced || !data.config?.providerDefaults || typeof data.modelMax !== 'number') {
+      throw new Error('当前 Server 无法核对运行中网关的上限，请先更新 Server。');
+    }
+    return data;
   }
 };
 
-/** 账号覆盖在 Go 端由无 json tag 的结构体编码，这里统一收口为前端小驼峰。 */
-const normalizeAccountLimit = (raw: Record<string, unknown> | undefined | null): AccountConcurrencyLimit => ({
-  accountRef: String(raw?.accountRef ?? raw?.AccountRef ?? ''),
-  modelId: String(raw?.modelId ?? raw?.ModelID ?? ''),
-  maxConcurrency: Number(raw?.maxConcurrency ?? raw?.MaxConcurrency ?? 0),
-  rpmLimit: Number(raw?.rpmLimit ?? raw?.RPMLimit ?? 0),
-  tpmLimit: Number(raw?.tpmLimit ?? raw?.TPMLimit ?? 0)
-});
+const accountLimitPath = ({ provider, accountRef }: Pick<Account, 'provider' | 'accountRef'>) =>
+  `/webui/accounts/${encodeURIComponent(provider)}/${encodeURIComponent(accountRef)}/concurrency`;
 
-/** 并发限流：账号覆盖读写与生效值预览（本轮只存储/预览，尚未拦截）。 */
+/** 老版 Go 使用导出的字段名。缺失数据不是显式的“不限”。 */
+function normalizeAccountLimit(raw: Record<string, unknown>, account: Pick<Account, 'provider' | 'accountRef'>): AccountConcurrencyLimit {
+  const limit = {
+    accountRef: String(raw.accountRef ?? raw.AccountRef),
+    modelId: String(raw.modelId ?? raw.ModelID ?? ''),
+    maxConcurrency: Number(raw.maxConcurrency ?? raw.MaxConcurrency),
+    rpmLimit: Number(raw.rpmLimit ?? raw.RPMLimit),
+    tpmLimit: Number(raw.tpmLimit ?? raw.TPMLimit)
+  };
+  if (limit.accountRef !== account.accountRef || ![limit.maxConcurrency, limit.rpmLimit, limit.tpmLimit]
+    .every(n => Number.isSafeInteger(n) && n >= 0)) throw new Error('账号限流数据不完整，请重新读取。');
+  return limit;
+}
+
 export const concurrencyAPI = {
-  listAccountLimits: async (provider: string, accountRef: string): Promise<AccountConcurrencyLimit[]> => {
-    const response = await api.get<{ ok: boolean; limits: Array<Record<string, unknown>> }>(
-      `/webui/accounts/${encodeURIComponent(provider)}/${encodeURIComponent(accountRef)}/concurrency`
+  list: async (account: Pick<Account, 'provider' | 'accountRef'>, boundTarget: WebUiTransportTarget) => {
+    const data = await requestBoundWebUiJson<{ ok: boolean; limits: Record<string, unknown>[] }>(
+      'GET', accountLimitPath(account), undefined, { boundTarget, signal: AbortSignal.timeout(10000) }
     );
-    return (response.data.limits || []).map(normalizeAccountLimit);
+    if (!data.ok || !Array.isArray(data.limits)) throw new Error('未收到完整的账号限流数据。');
+    return data.limits.map(row => normalizeAccountLimit(row, account));
   },
-  setAccountLimit: async (
-    provider: string,
-    accountRef: string,
-    payload: { modelId?: string; maxConcurrency: number; rpmLimit: number; tpmLimit: number }
-  ): Promise<AccountConcurrencyLimit | null> => {
-    const response = await api.put<{ ok: boolean; limit?: Record<string, unknown> }>(
-      `/webui/accounts/${encodeURIComponent(provider)}/${encodeURIComponent(accountRef)}/concurrency`,
-      { modelId: payload.modelId || '', maxConcurrency: payload.maxConcurrency, rpmLimit: payload.rpmLimit, tpmLimit: payload.tpmLimit }
+  write: async (account: Pick<Account, 'provider' | 'accountRef'>, boundTarget: WebUiTransportTarget, payload: Omit<AccountConcurrencyLimit, 'accountRef'> | { modelId: string; delete: true }) => {
+    const result = await requestBoundWebUiJson<{ ok: boolean; applied?: boolean; deleted?: boolean; limit?: Record<string, unknown> }>(
+      'PUT', accountLimitPath(account), payload, { boundTarget, signal: AbortSignal.timeout(10000) }
     );
-    return response.data.limit ? normalizeAccountLimit(response.data.limit) : null;
-  },
-  deleteAccountLimit: async (provider: string, accountRef: string, modelId: string): Promise<void> => {
-    await api.put(
-      `/webui/accounts/${encodeURIComponent(provider)}/${encodeURIComponent(accountRef)}/concurrency`,
-      { modelId: modelId || '', delete: true }
-    );
+    if (!result.ok || ('delete' in payload ? !result.deleted
+      : !result.limit || normalizeAccountLimit(result.limit, account).modelId !== payload.modelId)) {
+      throw new Error('无法确认写入结果，请重新读取后核对。');
+    }
+    return result.applied === true;
   }
 };

@@ -9,7 +9,7 @@ interface AccountFingerprintBadgeProps {
   accountRef: string;
   policy: ProviderFingerprintPolicy | undefined;
   entry: AccountEgressEntry | undefined;
-  onOpen: () => void;
+  onOpen?: () => void;
 }
 
 interface FingerprintFactor {
@@ -102,9 +102,9 @@ export const AccountFingerprintBadge = memo(function AccountFingerprintBadge({
           </div>
         ))}
       </div>
-      <Button type="link" size="small" style={{ padding: '6px 0 0' }} onClick={onOpen}>
+      {onOpen && <Button type="link" size="small" style={{ padding: '6px 0 0' }} onClick={onOpen}>
         设置账号出口
-      </Button>
+      </Button>}
     </div>
   );
   return (

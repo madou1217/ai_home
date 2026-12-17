@@ -1,3 +1,5 @@
+import { useSettingsScope } from '@/features/settings/use-upstream-429-settings-scope';
+import { useAccountRuntimeSelection } from '@/features/accounts/use-account-runtime-selection';
 import AccountScheduling from '@/features/accounts/AccountScheduling';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { message } from 'antd';
@@ -93,6 +95,11 @@ import styles from './MobileAccounts.module.css';
  * 数据与动作全部来自 features/accounts（与桌面 Accounts.tsx 同一套 hook / 业务弹窗）。
  */
 export default function MobileAccounts(_props: MobilePageProps) {
+  const { scope } = useSettingsScope();
+  return <DeviceAccounts key={scope.generation} />;
+}
+
+function DeviceAccounts() {
   const location = useLocation();
   const handlersRef = React.useRef<UseAccountsSnapshotHandlers>({});
   const snapshot = useAccountsSnapshot(handlersRef);
@@ -138,9 +145,10 @@ export default function MobileAccounts(_props: MobilePageProps) {
   const [filterStatus, setFilterStatus] = useState<AccountFilterValue>('all');
   const [selectedRef, setSelectedRef] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
-  const [runtimeSettingsAccount, setRuntimeSettingsAccount] = useState<Account | null>(null);
   const routeTarget = useMemo(() => parseAccountRouteTarget(location.search), [location.search]);
-  const handledRouteTargetRef = useRef('');
+  const { runtimeSettingsAccount, initialTab, setRuntimeSettingsAccount } = useAccountRuntimeSelection(
+    accounts, routeTarget, loaded && !loading && !hydratingDetails, location.search, setSelectedRef
+  );
 
   useEffect(() => {
     persistActiveProviderTab(activeProvider);
@@ -152,17 +160,6 @@ export default function MobileAccounts(_props: MobilePageProps) {
     setActiveProvider(getProviderFamily(routeTarget.provider));
     setFilterStatus('all');
   }, [routeTarget]);
-
-  useEffect(() => {
-    if (!routeTarget || loading) return;
-    const key = `${routeTarget.provider}:${routeTarget.accountRef}`;
-    if (handledRouteTargetRef.current === key) return;
-    if (!accounts.some((account) => getAccountRef(account) === routeTarget.accountRef)) return;
-    handledRouteTargetRef.current = key;
-    document.querySelector<HTMLElement>(`[data-account-ref="${routeTarget.accountRef}"]`)
-      ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    setSelectedRef(routeTarget.accountRef);
-  }, [accounts, loading, routeTarget]);
 
   const providerStats = useMemo(() => buildProviderStats(accounts), [accounts]);
   const activeStats = providerStats[activeProvider] || providerStats.all;
@@ -527,6 +524,7 @@ export default function MobileAccounts(_props: MobilePageProps) {
       <AccountFlowModals actions={actions} />
       <AccountRuntimeSettingsModal
         account={runtimeSettingsAccount}
+        initialTab={initialTab}
         models={runtimeSettingsAccount ? getAccountModelProbe(runtimeSettingsAccount, modelCatalog).models : []}
         onClose={() => setRuntimeSettingsAccount(null)}
       />

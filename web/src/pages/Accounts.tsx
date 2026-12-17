@@ -1,3 +1,5 @@
+import { useSettingsScope } from '@/features/settings/use-upstream-429-settings-scope';
+import { useAccountRuntimeSelection } from '@/features/accounts/use-account-runtime-selection';
 import AccountScheduling from '@/features/accounts/AccountScheduling';
 import AccountCardGrid from '@/components/account/AccountCardGrid';
 import RoutingWeightsDrawer from '@/components/account/RoutingWeightsDrawer';
@@ -48,6 +50,7 @@ import {
   SettingOutlined,
   FileSearchOutlined,
   BarChartOutlined,
+  ApiOutlined,
 } from '@ant-design/icons';
 import { accountsAPI } from '@/services/api';
 import { formatTimeCell } from '@/utils/datetime';
@@ -181,6 +184,11 @@ function isActivityJobTerminal(status: string): boolean {
 }
 
 export default function Accounts() {
+  const { scope } = useSettingsScope();
+  return <DeviceAccounts key={scope.generation} />;
+}
+
+function DeviceAccounts() {
   const [viewMode, setViewMode] = useState<'card' | 'list'>(readStoredAccountsViewMode);
   const { surfaceRef: viewBodyRef, switchSurface: switchViewSurface } = useSurfaceSwitch<HTMLDivElement>();
   const location = useLocation();
@@ -285,13 +293,16 @@ export default function Accounts() {
   const rewardsPollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // 记下最近一次批量动作，安装客户端后按同一动作 + 同 provider 组合重试。
   const rewardsActionRef = useRef<AccountActivityAction | null>(null);
-  const [configFilesAccount, setConfigFilesAccount] = useState<Account | null>(null);
-  const [runtimeSettingsAccount, setRuntimeSettingsAccount] = useState<Account | null>(null);
+  const [configRef, setConfigRef] = useState('');
+  const configFilesAccount = accounts.find(item => item.accountRef === configRef) || null;
+  const { runtimeSettingsAccount, initialTab, setRuntimeSettingsAccount } = useAccountRuntimeSelection(
+    accounts, accountRouteTarget, loaded && !loading && !hydratingDetails, location.search
+  );
 
   const renderEgressBadge = (record: Account) => (
     <AccountEgressBadge
       entry={egressSummary.byAccount.get(getAccountRef(record))}
-      onOpen={() => setRuntimeSettingsAccount(record)}
+      onOpen={requiresAccountReauth(record) ? undefined : () => setRuntimeSettingsAccount(record)}
     />
   );
 
@@ -300,7 +311,7 @@ export default function Accounts() {
       accountRef={getAccountRef(record)}
       policy={fingerprints.byProvider.get(record.provider)}
       entry={egressSummary.byAccount.get(getAccountRef(record))}
-      onOpen={() => setRuntimeSettingsAccount(record)}
+      onOpen={requiresAccountReauth(record) ? undefined : () => setRuntimeSettingsAccount(record)}
     />
   );
 
@@ -426,12 +437,6 @@ export default function Accounts() {
     setActiveProvider(getProviderFamily(accountRouteTarget.provider));
     setFilterStatus('all');
   }, [accountRouteTarget]);
-
-  useEffect(() => {
-    if (!accountRouteTarget || loading) return;
-    const row = document.querySelector<HTMLElement>(`[data-account-ref="${CSS.escape(accountRouteTarget.accountRef)}"]`);
-    row?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  }, [accountRouteTarget, filteredAccounts, loading]);
 
   const handleOpenAddAccountModal = () => {
     // 弹窗内 provider 下拉默认跟随当前选中的 tab（族 → 其国际站成员），
@@ -657,6 +662,7 @@ export default function Accounts() {
       });
     }
     // 额度统计对所有账号可见：API Key / 积分型账号没有窗口期，页面展示最新快照的当前额度。
+    menuItems.push({ key: 'models', label: '模型管理', icon: <ApiOutlined /> });
     menuItems.push({
       key: 'quota-stats',
       label: '额度统计',
@@ -701,6 +707,7 @@ export default function Accounts() {
       setResetCenterAccount(record);
       return;
     }
+    if (key === 'models') { openModelManagement(record); return; }
     if (key === 'quota-stats') {
       openQuotaStats(record);
       return;
@@ -709,7 +716,7 @@ export default function Accounts() {
     if (key === 'account-config') {
       // 需重新登录的账号只允许只读查看，不能进编辑表单。
       if (!requiresAccountReauth(record) && canEditAccountConfig(record)) handleEdit(record);
-      else setConfigFilesAccount(record);
+      else setConfigRef(record.accountRef);
       return;
     }
     if (key === 'restore-scheduling') { handleRestoreScheduling(record); return; }
@@ -1369,7 +1376,7 @@ export default function Accounts() {
               columns={columns}
               rowKey={(record) => record.accountRef}
               rowClassName={(record) => [
-                accountRouteTarget?.accountRef === getAccountRef(record) ? 'accounts-row-target' : '',
+                accountRouteTarget?.provider === record.provider && accountRouteTarget.accountRef === getAccountRef(record) ? 'accounts-row-target' : '',
                 getAccountExitClassName(record)
               ].filter(Boolean).join(' ')}
               onRow={(record) => ({
@@ -1406,12 +1413,13 @@ export default function Accounts() {
       />
       <AccountConfigFilesModal
         account={configFilesAccount}
-        onClose={() => setConfigFilesAccount(null)}
-        onExport={configFilesAccount ? () => void handleExport({ accountRef: configFilesAccount.accountRef }) : undefined}
+        onClose={() => setConfigRef('')}
+        onExport={configFilesAccount && !requiresAccountReauth(configFilesAccount) ? () => void handleExport({ accountRef: configFilesAccount.accountRef }) : undefined}
         exporting={exportingAccounts}
       />
       <AccountRuntimeSettingsModal
         account={runtimeSettingsAccount}
+        initialTab={initialTab}
         models={runtimeSettingsAccount ? getAccountModelProbe(runtimeSettingsAccount, modelCatalog).models : []}
         showUpstream429Retry
         showMCPPolicy

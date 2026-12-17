@@ -3,6 +3,7 @@ import { Button, Modal, Tabs } from 'antd';
 import type { Account } from '@/types';
 import { getAccountPrimaryLabel } from './AccountBadges';
 import { canConfigureWindowActivation } from './account-state';
+import AccountConcurrency from './AccountConcurrency';
 import { AccountEgressModal } from './ZcodeEgressModal';
 import { AccountWindowActivationModal } from './AccountWindowActivationModal';
 import { AccountAliasPoolModal } from './AccountAliasPoolModal';
@@ -14,6 +15,7 @@ import './account-overlays.css';
 
 interface AccountRuntimeSettingsModalProps {
   account: Account | null;
+  initialTab?: 'limits' | 'egress';
   /** 该账号当前可服务的模型 id（来自账号模型目录），供上下文窗口面板使用。 */
   models?: readonly string[];
   /** 仅桌面端账号页显式开启 429 重试 Tab，保持移动端界面范围不变。 */
@@ -29,6 +31,7 @@ interface AccountRuntimeSettingsModalProps {
  */
 export function AccountRuntimeSettingsModal({
   account,
+  initialTab = 'egress',
   models = [],
   showUpstream429Retry = false,
   showMCPPolicy = false,
@@ -41,6 +44,11 @@ export function AccountRuntimeSettingsModal({
       label: '出口设置',
       children: <AccountEgressModal account={account} onClose={onClose} embedded />
     },
+    ...(account ? [{
+      key: 'limits',
+      label: '限流与并发',
+      children: <AccountConcurrency account={account} models={models} />
+    }] : []),
     ...(account && canConfigureWindowActivation(account) ? [{
       key: 'window',
       label: '窗口激活',
@@ -77,7 +85,7 @@ export function AccountRuntimeSettingsModal({
       onCancel={onClose}
       footer={<Button onClick={onClose}>关闭</Button>}
     >
-      <Tabs animated={{ inkBar: true, tabPane: true }} items={tabs} />
+      <Tabs key={`${account?.provider}:${account?.accountRef}:${initialTab}`} defaultActiveKey={initialTab} animated={{ inkBar: true, tabPane: true }} items={tabs} />
     </Modal>
   );
 }

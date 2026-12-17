@@ -1329,8 +1329,15 @@ export interface AccountConcurrencyLimit {
   tpmLimit: number;
 }
 
-/** 并发生效值预览；enforced=false 表示本轮尚未真正拦截。 */
+/** 网关准入控制器的当前值，不含未保存的设置草稿。 */
 export interface EffectiveConcurrency {
+  config: GatewayConcurrencyConfig;
+  modelMax: number;
+  accountRpmLimit: number;
+  accountTpmLimit: number;
+  keyRpmLimit: number;
+  keyTpmLimit: number;
+  keyDailyTokenLimit: number;
   enforced: boolean;
   systemMax: number;
   accountMax: number;

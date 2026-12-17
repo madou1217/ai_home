@@ -133,7 +133,7 @@ func (m *Manager) compilePlan(ctx context.Context, snap *runtimeSnapshot) error 
 		}
 	}
 	laneSlots := DefaultLaneSlots
-	if snap.cfg != nil && len(snap.cfg.LanePorts) > 0 {
+	if snap.cfg != nil {
 		laneSlots = len(snap.cfg.LanePorts)
 	}
 	snap.plannedAt = m.nowMS()
@@ -143,7 +143,7 @@ func (m *Manager) compilePlan(ctx context.Context, snap *runtimeSnapshot) error 
 		Blocked: blocked, LaneSlots: laneSlots, Bindings: snap.bindings,
 		Assignments: snap.assignments, Evidence: m.evidence, NowMS: snap.plannedAt,
 	})
-	return nil
+	return snap.assignLaneSlots(m.aiHomeDir)
 }
 
 func (m *Manager) computeCurrentPlan(ctx context.Context) PlannedEgressResult {

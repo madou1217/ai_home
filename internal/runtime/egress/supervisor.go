@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -144,8 +143,9 @@ type ProbeDueOptions struct {
 }
 
 type startCall struct {
-	done   chan struct{}
-	result PoolStartResult
+	generation uint64
+	done       chan struct{}
+	result     PoolStartResult
 }
 
 type maintenanceCall struct {
@@ -413,35 +413,57 @@ func (s *PoolSupervisor) start(ctx context.Context, expectedGen *uint64) PoolSta
 	}
 
 	s.mu.Lock()
-	if expectedGen != nil && s.generation != *expectedGen {
-		s.mu.Unlock()
-		return PoolStartResult{Error: "egress_pool_stopped_during_start"}
+	requested := s.generation
+	if expectedGen != nil {
+		requested = *expectedGen
 	}
-	if s.started && s.childAlive {
-		url := fmt.Sprintf("http://%s:%d", PoolBindHost, s.mixedPort)
-		cnt := len(s.nodeNames)
-		s.mu.Unlock()
-		return PoolStartResult{OK: true, ProxyURL: url, NodeCount: cnt}
-	}
-	if s.startInFlight != nil {
+	for {
+		if s.generation != requested {
+			s.mu.Unlock()
+			return PoolStartResult{Error: "egress_pool_stopped_during_start"}
+		}
+		if s.started && s.childAlive {
+			url := fmt.Sprintf("http://%s:%d", PoolBindHost, s.mixedPort)
+			cnt := len(s.nodeNames)
+			s.mu.Unlock()
+			return PoolStartResult{OK: true, ProxyURL: url, NodeCount: cnt}
+		}
 		call := s.startInFlight
+		if call == nil {
+			break
+		}
 		s.mu.Unlock()
 		select {
 		case <-call.done:
-			return call.result
+			if call.generation == requested {
+				return call.result
+			}
+			// An earlier generation was still unwinding when we arrived.
+			// Its result belongs to that core, not to this restart.
+			s.mu.Lock()
 		case <-ctx.Done():
-			return PoolStartResult{OK: false, Error: "egress_pool_start_canceled"}
+			return PoolStartResult{Error: "egress_pool_start_canceled"}
 		}
 	}
-	call := &startCall{done: make(chan struct{})}
+	call := &startCall{generation: requested, done: make(chan struct{})}
 	s.startInFlight = call
 	s.retryGeneration = false
 	gen := s.generation
 	s.mu.Unlock()
 
 	result := s.startOnce(ctx, gen)
+	if result.Error == errLaneRebind.Error() && s.currentGen() == gen+1 && ctx.Err() == nil {
+		gen++
+		result = s.startOnce(ctx, gen)
+	}
 
 	s.mu.Lock()
+	if result.OK && (gen != s.generation || !s.started || !s.childAlive) {
+		result = PoolStartResult{Error: "egress_pool_stopped_during_start"}
+	}
+	if result.OK {
+		s.retryGeneration = false
+	}
 	if result.OK || s.retryGeneration {
 		s.lastFailedStartAt = 0
 	} else {
@@ -502,6 +524,9 @@ func (s *PoolSupervisor) setErrorResult(errCode string) PoolStartResult {
 }
 
 func (s *PoolSupervisor) startOnce(ctx context.Context, gen uint64) PoolStartResult {
+	if ctx.Err() != nil || s.currentGen() != gen {
+		return PoolStartResult{Error: "egress_pool_stopped_during_start"}
+	}
 	data, err := ReadProxyPoolData(s.aiHomeDir)
 	if err != nil {
 		return s.setErrorResult(err.Error())
@@ -548,13 +573,17 @@ func (s *PoolSupervisor) startOnce(ctx context.Context, gen uint64) PoolStartRes
 	}
 	secret := hex.EncodeToString(secretBuf)
 
+	lanePorts, err := s.listenerPorts()
+	if err != nil {
+		return s.setErrorResult(err.Error())
+	}
 	built, err := core.BuildConfig(ctx, PoolConfigInput{
 		MixedPort:      s.mixedPort,
 		ControllerPort: s.controllerPort,
 		Secret:         secret,
 		InterfacesFunc: s.interfacesFunc,
 		ProbePort:      s.probePort,
-		LanePorts:      s.lanePorts,
+		LanePorts:      lanePorts,
 		Routing:        ReadRoutingPolicy(ctx, s.aiHomeDir),
 	}, nodes)
 	if err != nil {
@@ -685,25 +714,7 @@ func (s *PoolSupervisor) startOnce(ctx context.Context, gen uint64) PoolStartRes
 		Lanes:          map[string]string{},
 		SessionLanes:   map[string][]string{},
 	}
-	if err := s.publishInitialPoolState(gen, initialState, built.NodeNames, activeIndex); err != nil {
-		s.stopGeneration(0, 0, initialState, false)
-		return s.setErrorResult(err.Error())
-	}
-
-	// 清掉另一种内核的陈旧配置，避免后续读取把旧节点表当成当前池。
-	for _, inactive := range []string{"config.json", "sing-box.json"} {
-		if inactive != core.ConfigFileName {
-			_ = os.Remove(filepath.Join(workDir, inactive))
-		}
-	}
-	// 必须在对外声明 started=true 之前先完成首轮 ReconcileLanes：
-	// 否则并发调用方会在 LANE-0 仍停在默认节点（如 HK）且 state.Lanes 为空的窗口里读到脏状态。
-	err = s.mgr.ReconcileLanes(ctx)
-	if err == nil {
-		err = s.markPoolReady(gen, initialState)
-	}
-	if err != nil {
-		s.stopGeneration(0, 0, initialState, errors.Is(err, errPoolGenerationChanged))
+	if err := s.activatePool(ctx, gen, initialState, built.NodeNames, activeIndex, core.ConfigFileName, workDir); err != nil {
 		return s.setErrorResult(err.Error())
 	}
 
@@ -1457,7 +1468,7 @@ func (m *Manager) RotateAccountLane(ctx context.Context, accountRef string, from
 		for _, a := range spec.Accounts {
 			if a == ref {
 				if spec.SessionSlot <= 0 {
-					laneIdx = idx
+					laneIdx = snap.laneSlots[idx]
 					matchedSpec = spec
 					break
 				}
@@ -1472,7 +1483,7 @@ func (m *Manager) RotateAccountLane(ctx context.Context, accountRef string, from
 	}
 
 	state, cfg := snap.state, snap.cfg
-	if laneIdx >= len(cfg.LanePorts) || state.Lanes[ref] != fmt.Sprintf("http://127.0.0.1:%d", cfg.LanePorts[laneIdx]) {
+	if laneIdx >= len(cfg.LanePorts) || snap.grantedLane(matchedSpec, laneIdx) == "" {
 		return "" // no permission to rotate an unassigned or reallocated port
 	}
 	ctrl := NewControllerClient(state.ControllerPort, state.Secret, m.httpClient)
@@ -1493,7 +1504,8 @@ func (m *Manager) RotateAccountLane(ctx context.Context, accountRef string, from
 	}
 	avoidSet := make(map[string]bool)
 	if matchedSpec.AvoidGroup != "" {
-		for idx, spec := range computed.Plan {
+		for pos, spec := range computed.Plan {
+			idx := snap.laneSlots[pos]
 			if idx != laneIdx && spec.AvoidGroup == matchedSpec.AvoidGroup {
 				if otherNow := strings.TrimSpace(proxies[LaneGroupName(idx)].Now); otherNow != "" {
 					avoidSet[otherNow] = true
@@ -1525,41 +1537,20 @@ func (m *Manager) RotateAccountLane(ctx context.Context, accountRef string, from
 
 // CurrentAccountPoolNode 返回指定账号当前车道（或全局组）的节点名。
 func (m *Manager) CurrentAccountPoolNode(ctx context.Context, accountRef string) string {
-	state, _ := ReadLivePoolState(m.aiHomeDir, m.pidAlive)
-	if state == nil || state.ControllerPort <= 0 || state.Secret == "" {
-		return ""
-	}
-	ctrl := NewControllerClient(state.ControllerPort, state.Secret, m.httpClient)
-	proxies, err := ctrl.GetProxies(ctx)
-	if err != nil {
+	snap, err := m.loadRuntimeSnapshot(ctx)
+	if err != nil || !snap.ready {
 		return ""
 	}
 	ref := strings.TrimSpace(accountRef)
-	if ref != "" {
-		computed := m.computeCurrentPlan(ctx)
-		for idx, spec := range computed.Plan {
-			if spec.SessionSlot > 0 {
-				continue
-			}
-			for _, a := range spec.Accounts {
-				if a == ref {
-					active := strings.TrimSpace(proxies[LaneGroupName(idx)].Now)
-					if state.Lanes[ref] == "" || !slices.Contains(spec.Allowed, active) {
-						return ""
-					}
-					return active
-				}
-			}
+	if ref == "" {
+		return snap.activeNode
+	}
+	for _, lane := range snap.lanes {
+		if lane.ProxyURL != "" && (lane.SessionSlot == nil || *lane.SessionSlot == 0) && slices.Contains(lane.Accounts, ref) {
+			return lane.ActiveNode
 		}
-		// 账号不在计划里时没有“当前节点”：返回全局节点的当前值会误导展示，
-		// 也让调用方以为账号已有车道。
-		return ""
 	}
-	active := strings.TrimSpace(proxies[poolGlobalGroup(state)].Now)
-	if isRejectTarget(active) {
-		return ""
-	}
-	return active
+	return ""
 }
 
 // CurrentAccountProxyURL 返回账号当前应使用的本地出口池回环地址（blocked/overflow/未就绪返回空串，绝不回落）。
@@ -1611,7 +1602,7 @@ func (m *Manager) DescribePoolUnavailable(ctx context.Context, accountRef string
 				return info.BlockedReason
 			}
 			laneSlots := DefaultLaneSlots
-			if cfg, ok := ReadPoolRuntimeConfig(m.aiHomeDir); ok && cfg != nil && len(cfg.LanePorts) > 0 {
+			if cfg, ok := runtimeConfigForState(m.aiHomeDir, state); ok {
 				laneSlots = len(cfg.LanePorts)
 			}
 			for idx, spec := range computed.Plan {
@@ -1642,13 +1633,7 @@ func (m *Manager) RecordNodeOutcome(ctx context.Context, nodeName string, ok boo
 	if m.health.RecordFailure(node, failureKind, accountRef, model, retryAfterMS) <= 0 {
 		return
 	}
-	_ = m.RotatePoolNode(ctx, node, failureKind)
-	computed := m.computeCurrentPlan(ctx)
-	for _, spec := range computed.Plan {
-		for _, ref := range spec.Accounts {
-			if m.CurrentAccountPoolNode(ctx, ref) == node {
-				_ = m.RotateAccountLane(ctx, ref, node, failureKind)
-			}
-		}
-	}
+	// A single plan updates GLOBAL and every affected lane, including
+	// selectors whose only node is now on cooldown (must switch to REJECT).
+	_ = m.ReconcileLanes(ctx)
 }

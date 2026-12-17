@@ -1,8 +1,11 @@
 package egress
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 
 	"github.com/madou1217/ai_home/internal/runtime/egresssource"
 )
@@ -95,4 +98,34 @@ func (s *PoolSupervisor) markPoolReady(gen uint64, initial *PoolStateFile) error
 	}
 	s.started = true
 	return nil
+}
+
+// Keep the first publication, lane grant and ready transition in one planning
+// turn. A concurrent policy write must not reserve a different port layout
+// between the initial reconcile and markPoolReady.
+func (s *PoolSupervisor) activatePool(ctx context.Context, gen uint64, initial *PoolStateFile, names []string, index int, configName, workDir string) error {
+	m := s.mgr
+	m.reconcileMu.Lock()
+	defer m.reconcileMu.Unlock()
+	if err := s.publishInitialPoolState(gen, initial, names, index); err != nil {
+		s.stopGeneration(0, 0, initial, false)
+		return err
+	}
+	for _, inactive := range []string{"config.json", "sing-box.json"} {
+		if inactive != configName {
+			_ = os.Remove(filepath.Join(workDir, inactive))
+		}
+	}
+	err := m.reconcileLanesLocked(ctx, &runtimeSnapshot{})
+	if err == nil {
+		err = s.markPoolReady(gen, initial)
+	}
+	if err != nil {
+		retry := errors.Is(err, errPoolGenerationChanged) || errors.Is(err, errLaneRebind)
+		if !s.stopGeneration(0, 0, initial, retry) {
+			// A user Stop, not this call, advanced the generation. No retry.
+			return errors.New("egress_pool_stopped_during_start")
+		}
+	}
+	return err
 }

@@ -477,6 +477,9 @@ func (m *Manager) EmitChanged(reason string) {
 }
 
 type runtimeSnapshot struct {
+	laneSlots    []int
+	pendingLanes *laneReservations
+
 	membership  membershipIndex
 	stamps      egresssource.Revision
 	refs        nodeIndex
@@ -547,7 +550,7 @@ func (m *Manager) loadRuntimeSnapshot(ctx context.Context) (*runtimeSnapshot, er
 
 func buildLaneViews(snap *runtimeSnapshot) ([]LaneView, []string) {
 	laneSlots := DefaultLaneSlots
-	if snap.cfg != nil && len(snap.cfg.LanePorts) > 0 {
+	if snap.cfg != nil {
 		laneSlots = len(snap.cfg.LanePorts)
 	}
 	nodeIDByName := make(map[string]string, len(snap.snapshots))
@@ -555,30 +558,25 @@ func buildLaneViews(snap *runtimeSnapshot) ([]LaneView, []string) {
 		nodeIDByName[s.Name] = s.NodeID
 	}
 
-	current := snap.ready && snap.state != nil && snap.cfg != nil && (snap.state.SourceRevision == "" || snap.state.SourceRevision == snap.stamps.String())
+	choices := snapshotChoices(snap.snapshots)
 	views := make([]LaneView, 0, len(snap.plan.Plan))
 	var overflow []string
-	for idx, spec := range snap.plan.Plan {
+	for pos, spec := range snap.plan.Plan {
+		idx := snap.laneSlots[pos]
 		if idx >= laneSlots {
 			overflow = append(overflow, spec.Key)
 			continue
 		}
 		active := ""
-		groupName := fmt.Sprintf("LANE-%d", idx)
+		groupName := LaneGroupName(idx)
 		if snap.proxies != nil {
 			if pInfo, ok := snap.proxies[groupName]; ok {
 				active = strings.TrimSpace(pInfo.Now)
 			}
 		}
 		proxyURL := ""
-		if current && active != "" && slices.Contains(spec.Allowed, active) && idx < len(snap.cfg.LanePorts) && snap.cfg.LanePorts[idx] > 0 {
-			expected := fmt.Sprintf("http://127.0.0.1:%d", snap.cfg.LanePorts[idx])
-			for _, ref := range spec.Accounts {
-				if (spec.SessionSlot < 0 && snap.state.Lanes[ref] == expected) || (spec.SessionSlot >= 0 && slices.Contains(snap.state.SessionLanes[ref], expected)) {
-					proxyURL = expected
-					break
-				}
-			}
+		if snap.ready && choices.available(active) && slices.Contains(spec.Allowed, active) {
+			proxyURL = snap.grantedLane(spec, idx)
 		}
 		if proxyURL == "" {
 			active = ""
@@ -816,24 +814,35 @@ func (m *Manager) BuildDiagnosticView(ctx context.Context, query AccountDiagnost
 }
 
 // ReconcileLanes 根据最新绑定与策略重新计算车道；若本地 mihomo 控制面存活，则即时同步各车道选择与 state.json。
-func (m *Manager) ReconcileLanes(ctx context.Context) (result error) {
-	m.reconcileMu.Lock()
-	defer m.reconcileMu.Unlock()
-	// A disconnected editor must not abort a committed policy update. Bound
-	// the operation independently and only fail closed on the affected core.
+func (m *Manager) ReconcileLanes(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	snap := &runtimeSnapshot{}
+	m.reconcileMu.Lock()
+	err := m.reconcileLanesLocked(ctx, snap)
+	m.reconcileMu.Unlock()
+	if !errors.Is(err, errLaneRebind) {
+		return err
+	}
+	// Startup itself reconciles lanes. Never hold the controller lock across
+	// the restart, and do not spend its timeout waiting in the planning queue.
+	restart, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	return m.restartReservedLanes(restart, snap.state)
+}
+
+func (m *Manager) reconcileLanesLocked(ctx context.Context, snap *runtimeSnapshot) (result error) {
+	// A disconnected editor must not abort a committed policy update.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
-	snap := &runtimeSnapshot{}
 	err := m.captureRuntimeSource(ctx, snap, true)
 	state, cfg := snap.state, snap.cfg
 	if state == nil {
 		return err
 	}
 	defer func() {
-		if result != nil && !errors.Is(result, errPoolGenerationChanged) && state.CorePID > 0 && m.supervisor != nil && m.supervisor.stopOwned(state.CorePID) {
+		if result != nil && !errors.Is(result, errLaneRebind) && !errors.Is(result, errPoolGenerationChanged) && state.CorePID > 0 && m.supervisor != nil && m.supervisor.stopOwned(state.CorePID) {
 			m.EmitChanged("pool-stopped")
 		}
 	}()
@@ -846,6 +855,12 @@ func (m *Manager) ReconcileLanes(ctx context.Context) (result error) {
 		return errors.New("egress_pool_controller_unavailable")
 	}
 	if err := m.compilePlan(ctx, snap); err != nil {
+		return err
+	}
+	if err := m.checkSelectionSource(snap); err != nil {
+		return err
+	}
+	if err := m.reserveLaneSlots(snap); err != nil {
 		return err
 	}
 	choices := snapshotChoices(snap.snapshots)
@@ -864,7 +879,8 @@ func (m *Manager) ReconcileLanes(ctx context.Context) (result error) {
 	nextSessionLanes := make(map[string][]string)
 	selectedByAvoid := make(map[string]map[string]bool)
 
-	for idx, spec := range snap.plan.Plan {
+	for pos, spec := range snap.plan.Plan {
+		idx := snap.laneSlots[pos]
 		if idx >= laneSlots {
 			for _, ref := range spec.Accounts {
 				if _, ok := nextLanes[ref]; !ok {
@@ -899,7 +915,7 @@ func (m *Manager) ReconcileLanes(ctx context.Context) (result error) {
 				if spec.SessionSlot == 0 {
 					nextLanes[ref] = laneURL
 				}
-				if laneURL != "" {
+				if laneURL != "" && len(nextSessionLanes[ref]) == spec.SessionSlot {
 					nextSessionLanes[ref] = append(nextSessionLanes[ref], laneURL)
 				}
 			}
@@ -966,8 +982,12 @@ func equalSessionLaneMaps(a, b map[string][]string) bool {
 }
 
 func writeStateFileAtomic(aiHomeDir string, data []byte) error {
-	p := filepath.Join(strings.TrimSpace(aiHomeDir), "run", "egress-pool", "state.json")
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	return writePoolFileAtomic(aiHomeDir, "state.json", data)
+}
+
+func writePoolFileAtomic(aiHomeDir, name string, data []byte) error {
+	p := filepath.Join(strings.TrimSpace(aiHomeDir), "run", "egress-pool", name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
 	tmp := fmt.Sprintf("%s.tmp.%d.%s", p, os.Getpid(), strconv.FormatInt(time.Now().UnixNano(), 36))

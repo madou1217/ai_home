@@ -1,6 +1,7 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
+const { isDeepStrictEqual } = require('node:util');
 
 const present = (s) => typeof s === 'string' && s.trim() !== '';
 const positive = (n) => Number.isSafeInteger(n) && n > 0;
@@ -44,18 +45,64 @@ function discardedPlan(run, change) {
     && bounded(p.sandboxDenials) && p.sandboxDenials <= 1 && p.nativeCalls >= p.nativeCommands + p.sandboxDenials;
 }
 
-// Reconstruct the prefix when the hold happened, not today's active run.
-// Only the initial checkout can lack a local reviewed parent. A projection
-// or discarded Plan is required: a failure-only ledger cannot establish it.
-function firstPublishedInput(run, { item, prior, sources }) {
+// Before the first local acceptance, a rejected candidate is not a local
+// parent. Reconstruct the same uninterrupted chain as reworkPlanInput. Later
+// workflow changes must not be used to attest to these original dispatches.
+function reworkPlanInput(run, item, prior) {
+  if (item.parallel || !run.recovery?.discardedPlan || run.stage !== 'plan' || !Array.isArray(item.interventions)
+    || !positive(run.revision) || run.revision < 2 || prior.length !== 3 * (run.revision - 1)) return false;
+  const seen = new Set();
+  const specs = new Map([['plan', run.requested]]);
+  let parent;
+  let input = prior[0]?.inputBoundarySha;
+  if (!objectId(input)) return false;
+  for (const [i, r] of prior.entries()) {
+    const revision = Math.floor(i / 3) + 1;
+    if (!r || r.stage !== ['plan', 'do', 'review'][i % 3] || r.status !== 'completed' || r.revision !== revision
+      || r.parentRunId !== parent || r.inputBoundarySha !== input || r.inputBoundaryParent !== undefined
+      || r.boundaryParent !== undefined || r.attempt !== 1 || r.generation !== 1 || r.controlIntent || r.recovery
+      || r.deferredLoopId || r.subagents?.length || r.unconfirmed || !r.requested
+      || (specs.has(r.stage) && !isDeepStrictEqual(specs.get(r.stage), r.requested))
+      || r.sessionId !== 'session-' + createHash('sha256').update('requirement-stage:' + r.id).digest('hex')) return false;
+    specs.set(r.stage, r.requested);
+    for (const id of [r.id, r.sessionId, r.turnId, r.nativeThreadId]) {
+      if (!present(id) || seen.has(id)) return false;
+      seen.add(id);
+    }
+    parent = r.id;
+    if (r.stage === 'review') {
+      const change = item.interventions[revision - 1];
+      const receipt = r.controlReceipts?.[0];
+      if (r.boundarySha !== input || r.candidateSha !== input || r.boundaryTurnId || r.verdict !== 'changes_requested'
+        || change?.type !== 'rework' || change.author !== 'user' || change.targetStepIndex !== 0 || change.worktree
+        || change.fromRevision !== revision || change.toRevision !== revision + 1 || !present(change.requestId)
+        || !present(change.message) || !positive(change.createdAt) || change.createdAt < r.createdAt || change.createdAt > r.updatedAt
+        || r.controlReceipts?.length !== 1 || receipt?.action !== 'replan' || receipt.requestId !== change.requestId.trim()
+        || receipt.resultRunId !== r.id || ![0, undefined].some((targetStepIndex) => receipt.digest === controlDigest({
+          targetStepIndex, expectedRevision: revision, instruction: change.message, requestId: change.requestId }))) return false;
+    } else {
+      if (r.controlReceipts?.length || r.candidateSha || r.verdict) return false;
+      if (r.stage === 'plan' && (r.boundarySha || r.boundaryTurnId)) return false;
+      if (r.stage === 'do') {
+        if (!objectId(r.boundarySha) || r.boundaryTurnId !== r.turnId) return false;
+        input = r.boundarySha;
+      }
+    }
+  }
+  return run.parentRunId === parent && run.inputBoundarySha === input
+    && [run.id, run.sessionId, run.turnId, run.nativeThreadId].every((id) => present(id) && !seen.has(id));
+}
+
+function publishedRecoveryInput(run, { item, prior, sources }) {
   const { published, reviewed } = sources;
   if (reviewed.get(item.workspacePath)?.some((other) => other.id !== item.id
     && (!positive(other.submittedAt) || other.submittedAt <= run.recovery?.at))) return false;
   if (item.workspaceKind !== 'local' || item.requirePublishedDependencies !== true
     || !Array.isArray(item.dependsOn) || !item.dependsOn.length || new Set(item.dependsOn).size !== item.dependsOn.length
-    || run.revision !== 1 || run.generation !== 1 || run.attempt !== 1 || !objectId(run.inputBoundarySha)
+    || run.generation !== 1 || run.attempt !== 1 || !objectId(run.inputBoundarySha)
     || run.inputBoundaryParent !== undefined || run.boundaryParent !== undefined || !positive(run.createdAt)
-    || !item.dependsOn.every((id) => id !== item.id && published.get(id)?.publication.publishedAt <= run.createdAt)) return false;
+    || !item.dependsOn.every((id) => id !== item.id && published.get(id)?.publication.publishedAt <= (prior[0] || run).createdAt)) return false;
+  if (run.revision !== 1) return reworkPlanInput(run, item, prior);
   if (run.stage === 'plan') return !prior.length && !run.parentRunId && !!run.recovery?.discardedPlan;
   const [plan] = prior;
   return run.stage === 'do' && !!(run.recovery?.projection || run.recovery?.interactive)
@@ -74,7 +121,7 @@ function reconciledFailure(run, entries, hold, change, firstInput) {
   const last = entries.at(-1);
   if (!['plan', 'do'].includes(run.stage) || run.status !== 'failed' || run.candidateSha || run.verdict || run.controlIntent
     || !present(run.observed?.serviceTier)
-    || run.deferredLoopId || run.subagents?.length || (!objectId(run.inputBoundaryParent) && !(firstInput?.planIdentity && firstPublishedInput(run, firstInput)))
+    || run.deferredLoopId || run.subagents?.length || (!objectId(run.inputBoundaryParent) && !(firstInput?.planIdentity && publishedRecoveryInput(run, firstInput)))
     || hold?.kind !== 'stage.outcome_unknown' || hold !== entries.at(-2) || last?.kind !== 'stage.replan'
     || entries.some((e) => e !== last && e.kind === 'stage.replan')
     || last.actor !== 'runtime' || last.turnId !== run.turnId || last.at !== run.updatedAt) return false;
@@ -141,9 +188,11 @@ function verifyRecoveryBoundary(run, git, item, prior, index, verifySource) {
   const sha = plan ? run.inputBoundarySha : run.boundarySha;
   let parent = run.inputBoundaryParent;
   if (!objectId(recovery?.treeSha) || !present(sessionId) || !/^session-[a-f0-9]{64}$/.test(sessionId)) return false;
+  const rework = !parent && run.revision > 1;
   if (!parent) {
-    if (!firstPublishedInput(run, { item, prior, sources: index }) || !directCheckpoint(git, run.inputBoundarySha, [item.id])) return false;
-    const input = checkpointHeader(git, run.inputBoundarySha);
+    const initial = (prior[0] || run).inputBoundarySha;
+    if (!publishedRecoveryInput(run, { item, prior, sources: index }) || !directCheckpoint(git, initial, [item.id])) return false;
+    const input = checkpointHeader(git, initial);
     const sources = item.dependsOn.map((id) => index.published.get(id));
     if (!input || !sources.every(verifySource) || !sources.some(({ publication: p }) =>
       p.sourceCommit === input.parent && p.sourceTree === input.tree)
@@ -151,7 +200,7 @@ function verifyRecoveryBoundary(run, git, item, prior, index, verifySource) {
       || git(['cat-file', '-t', input.tree]) !== 'tree') return false;
     parent = input.parent;
   }
-  const owners = plan ? [item.id, ...prior.filter((r) => r?.stage === 'do' && r.boundarySha === sha
+  const owners = rework ? [prior.at(-2).sessionId] : plan ? [item.id, ...prior.filter((r) => r?.stage === 'do' && r.boundarySha === sha
     && r.boundaryParent === parent && r.turnId && r.boundaryTurnId === r.turnId).map((r) => r.sessionId)] : [sessionId];
   if (!objectId(parent) || !directCheckpoint(git, sha, owners)) return false;
   const header = checkpointHeader(git, sha);

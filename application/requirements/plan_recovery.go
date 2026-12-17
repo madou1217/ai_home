@@ -49,7 +49,7 @@ func eligiblePlanHold(item Requirement, r StageRun) bool {
 		r.LastActivityAt != r.Unconfirmed.At || r.BoundaryTurnID != "" || r.BoundaryParent != "" || r.OutputSummary != "" || r.Verdict != "" ||
 		r.DeferredLoopID != "" || len(r.ControlReceipts) != 0 || item.SessionID != "" || item.TurnID != "" || item.Progress != 0 ||
 		(item.CurrentStepIndex != 0 && !(item.CurrentStepIndex == -1 && r.Revision == 1 && len(item.StageRuns) == 1)) ||
-		len(item.Steps) == 0 || !recoveryTree.MatchString(r.InputBoundarySHA) || (!recoveryTree.MatchString(r.InputBoundaryParent) && !firstPublishedInput(item, r)) || r.verifyDispatchIdentity() != nil {
+		len(item.Steps) == 0 || !recoveryTree.MatchString(r.InputBoundarySHA) || (!recoveryTree.MatchString(r.InputBoundaryParent) && !publishedRecoveryInput(item, r)) || r.verifyDispatchIdentity() != nil {
 		return false
 	}
 	origin, err := item.StageSessionOrigin(r)

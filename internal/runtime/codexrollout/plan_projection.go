@@ -111,6 +111,9 @@ func (l *planLedger) response(p map[string]any, cwd string, at int64) bool {
 			c.implicitDir = !explicit
 		}
 		for k := range args {
+			if k == "tty" && c.poll == "" && args[k] == false {
+				continue
+			}
 			if k == "login" && c.poll == "" && args[k] == false {
 				c.noLogin = true
 				continue

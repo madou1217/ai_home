@@ -51,22 +51,37 @@ func (s *Service) recoveryBase(ctx context.Context, item Requirement, r StageRun
 		return recoveryBase{gitParent: r.InputBoundaryParent}, nil
 	}
 	reader, ok := s.submitter.(stageSnapshotReader)
-	if !ok || !firstPublishedInput(item, r) {
+	if !ok || !publishedRecoveryInput(item, r) {
 		return recoveryBase{}, ErrConflict
 	}
 	bounded, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	input, err := reader.DescribeReviewSnapshot(bounded, item, r.InputBoundarySHA, "")
+	initial := item.StageRuns[0]
+	if r.Revision > 1 {
+		refs, ok := s.submitter.(reworkCheckpointReader)
+		do := item.StageRuns[len(item.StageRuns)-3]
+		if !ok || refs.VerifyReworkCheckpoint(bounded, item, item.ID, initial.InputBoundarySHA) != nil || refs.VerifyReworkCheckpoint(bounded, item, do.SessionID, r.InputBoundarySHA) != nil {
+			return recoveryBase{}, fmt.Errorf("%w: 缺少原始输入或退回版本的直接检查点", ErrConflict)
+		}
+	}
+	input, err := reader.DescribeReviewSnapshot(bounded, item, initial.InputBoundarySHA, "")
 	if err != nil {
 		return recoveryBase{}, recoveryReadError(err)
 	}
-	if input.CommitSHA != r.InputBoundarySHA || input.Mode != "local" || !recoveryTree.MatchString(input.BaseSHA) ||
+	if input.CommitSHA != initial.InputBoundarySHA || input.Mode != "local" || !recoveryTree.MatchString(input.BaseSHA) ||
 		!recoveryTree.MatchString(input.TreeSHA) || input.TotalFiles != 0 {
 		return recoveryBase{}, fmt.Errorf("%w: 首次交接输入不是未改动的源码基线", ErrConflict)
 	}
 	sources, err := s.inspectDependencySources(bounded, item)
 	if err != nil {
 		return recoveryBase{}, recoveryReadError(err)
+	}
+	if r.Revision > 1 {
+		for _, src := range sources {
+			if src.PublishedAt > initial.CreatedAt {
+				return recoveryBase{}, ErrConflict
+			}
+		}
 	}
 	for _, source := range sources {
 		if source.SourceCommit == input.BaseSHA && source.SourceTree == input.TreeSHA {

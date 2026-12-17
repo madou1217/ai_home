@@ -84,7 +84,7 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 			if plan.draft == nil {
 				return nil, stageControlMismatch()
 			}
-		} else if p.Plan.Structured {
+		} else if p.Plan.Structured || p.Plan.ImplicitWorkdir {
 			// In this format we can bind the entire persisted prefix to
 			// native item order, including failures. Every command's actual
 			// cwd must match the original dispatch again in the RPC receipt.
@@ -92,8 +92,6 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 				return nil, stageControlMismatch()
 			}
 			plan.ordered = p.Plan.ItemOrder
-		} else if p.Plan.ImplicitWorkdir {
-			return nil, stageControlMismatch()
 		}
 	}
 	commands := 0

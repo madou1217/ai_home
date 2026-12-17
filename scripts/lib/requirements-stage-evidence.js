@@ -208,9 +208,9 @@ function auditStages(item, runs, events, evidence, check) {
       check(false, 'stage_run_invalid', field);
       return;
     }
-    const firstInput = run.recovery && !run.inputBoundaryParent && i <= 1 && {
+    const firstInput = run.recovery && !run.inputBoundaryParent && (i <= 1 || run.stage === 'plan') && {
       item, prior: runs.slice(0, i), sources: evidence.sources,
-      planIdentity: !i || (runs[0].status === 'completed' && !identityGap(runs[0]) && permissionsMatch(runs[0])),
+      planIdentity: runs.slice(0, i).every((r) => r.status === 'completed' && !identityGap(r) && permissionsMatch(r)),
     };
     prior = stageWindow(run, entries.get(run.id) || [], prior, field, check, changes.get(run.revision + 1), firstInput);
     windows.set(run.id, prior);

@@ -65,6 +65,12 @@ async function fetchControlJson(
     const detail = typeof payload?.error === 'string' ? payload.error : payload?.error?.message;
     throw new Error(payload?.message || detail || `请求失败（HTTP ${response.status}）`);
   }
+  // On an older entry server a remote read might succeed without checking
+  // the binding. Do not unlock the editor on such an unverified response.
+  if (init.headers && new Headers(init.headers).has('x-aih-expected-endpoint')
+      && response.headers.get('x-aih-endpoint-bound') !== '1') {
+    throw new Error('入口 Server 尚不能核对远端设备地址，请先更新入口 Server');
+  }
   if (!payload || typeof payload !== 'object') throw new Error('插件返回了无效响应');
   return { payload, status: response.status };
 }

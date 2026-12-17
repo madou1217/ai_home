@@ -6,6 +6,7 @@ import {
   SafetyCertificateOutlined,
   SearchOutlined,
   InfoCircleOutlined,
+  MailOutlined,
   ThunderboltOutlined,
   PauseCircleOutlined,
   PlayCircleOutlined,
@@ -43,7 +44,7 @@ function compareVersion(left: string, right: string): number {
   return right.localeCompare(left, undefined, { numeric: true, sensitivity: 'base' });
 }
 
-export default function PluginWorkspace({ target }: { target: WebUiTransportTarget }) {
+export default function PluginWorkspace({ target, openMail }: { target: WebUiTransportTarget; openMail: () => void }) {
   const location = useLocation();
   const server = useActiveServerContext();
   const { confirm } = useDeviceOperationScope(target);
@@ -277,6 +278,7 @@ export default function PluginWorkspace({ target }: { target: WebUiTransportTarg
       <header className="apw-header">
         <div><h2 id="toolkit-aih-plugins">插件管理</h2><p>操作设备：<strong>{server.displayName}</strong> · {server.endpoint || target.targetOrigin}</p></div>
         <Space wrap size={8}>
+          <Button icon={<MailOutlined />} onClick={openMail}>邮箱通知</Button>
           <Button icon={<ReloadOutlined />} loading={busy==='load'} onClick={()=>{void load();if(hasActivity)void loadActivities();}}>刷新</Button>
           <Button icon={<PlusOutlined/>} type="primary" onClick={()=>setInstallOpen(true)}>安装插件</Button>
         </Space>

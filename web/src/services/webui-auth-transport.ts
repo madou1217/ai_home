@@ -34,6 +34,8 @@ export interface WebUiTransportTarget {
   readonly isRemote: boolean;
   /** Normalized endpoint origin (local page origin or remote profile origin). */
   readonly targetOrigin: string;
+  /** Credential-free full URL, including the remote reverse-proxy base path. */
+  readonly remoteEndpoint?: string;
   /** Credential-free routing scope incorporating local/remote, serverId, and origin. */
   readonly scopeKey: string;
 }
@@ -53,6 +55,17 @@ function normalizeEndpointOrigin(raw: string): string {
     const parsed = new URL(String(raw || ''));
     return `${parsed.protocol}//${normalizeHost(parsed.hostname)}:${effectivePort(parsed)}`;
   } catch (_error) {
+    return '';
+  }
+}
+
+function pinnedEndpoint(endpoint: string | null): string {
+  if (!endpoint) return '';
+  try {
+    const url = new URL(endpoint);
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return '';
+    return url.origin + url.pathname.replace(/\/+$/, '');
+  } catch {
     return '';
   }
 }
@@ -153,7 +166,12 @@ export function resolveActiveServerOrigin(): string {
 /** Resolve a credential-free, bound transport target for the active server scope. */
 export function resolveActiveTransportTarget(): WebUiTransportTarget {
   const active = resolveActiveServer();
-  if (!active.isRemote) {
+  const endpoint = findStoredProfileEndpoint(active.serverId);
+  const remoteEndpoint = pinnedEndpoint(endpoint);
+  // A second server behind the same origin but another path is not the
+  // local root. Keep it out of the local, unbound operation scope.
+  const localRoot = !endpoint || (remoteEndpoint && new URL(remoteEndpoint).pathname === '/');
+  if (!active.isRemote && localRoot) {
     const localOrigin = typeof window !== 'undefined' ? normalizeEndpointOrigin(window.location.origin) : '';
     return {
       serverId: active.serverId,
@@ -162,13 +180,13 @@ export function resolveActiveTransportTarget(): WebUiTransportTarget {
       scopeKey: 'local',
     };
   }
-  const endpoint = findStoredProfileEndpoint(active.serverId);
   const targetOrigin = endpoint ? normalizeEndpointOrigin(endpoint) : '';
   return {
     serverId: active.serverId,
     isRemote: true,
     targetOrigin,
-    scopeKey: `remote:${encodeURIComponent(active.serverId)}@${encodeURIComponent(targetOrigin)}`,
+    remoteEndpoint,
+    scopeKey: `remote:${encodeURIComponent(active.serverId)}@${encodeURIComponent(remoteEndpoint || targetOrigin)}`,
   };
 }
 
@@ -178,6 +196,7 @@ export function isTransportTargetStillValid(target: WebUiTransportTarget): boole
     return typeof window === 'undefined' || normalizeEndpointOrigin(window.location.origin) === target.targetOrigin;
   }
   const endpoint = findStoredProfileEndpoint(target.serverId);
+  if (target.remoteEndpoint !== undefined && pinnedEndpoint(endpoint) !== target.remoteEndpoint) return false;
   if (!target.targetOrigin) return !endpoint;
   return endpoint !== null && normalizeEndpointOrigin(endpoint) === target.targetOrigin;
 }

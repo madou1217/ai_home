@@ -1,3 +1,4 @@
+import { useActiveDeviceScope } from '@/hooks/use-device-operation-scope';
 import { accountReturnRoute } from '@/services/app-navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { Select, Spin } from 'antd';
@@ -62,7 +63,12 @@ function shortenAccountRef(accountRef: string) {
  * /accounts/:provider/:accountRef/quota 移动端：账号头卡 + 额度遥测 + 筛选芯片 + 柱带 + 明细列表。
  * 数据层 useQuotaStats 与桌面 AccountQuota 同一套 API；窗口语义全部由服务端派生，前端只渲染。
  */
-export default function MobileAccountQuota({ params }: MobilePageProps) {
+export default function MobileAccountQuota(props: MobilePageProps) {
+  const { provider, accountRef } = props.params;
+  return <DeviceQuota key={JSON.stringify([useActiveDeviceScope(), provider, accountRef])} {...props} />;
+}
+
+function DeviceQuota({ params }: MobilePageProps) {
   const navigate = useNavigate();
   const provider = String(params.provider || '').trim().toLowerCase();
   const accountRef = String(params.accountRef || '').trim();
@@ -94,20 +100,14 @@ export default function MobileAccountQuota({ params }: MobilePageProps) {
     const selected = data.dimensions.find((dimension) => dimension.windowMinutes === windowMinutes);
     if (selected?.available) return;
     const fallback = data.dimensions.find((dimension) => dimension.available);
-    if (fallback) setWindowMinutes(fallback.windowMinutes);
+    if (fallback) {
+      setScopeKey('');
+      setWindowMinutes(fallback.windowMinutes);
+    }
   }, [data, windowMinutes]);
 
-  // 服务端选了 scope 就同步过来；切维度后旧 scope 不属于新维度时清空重选。
-  useEffect(() => {
-    if (!data) return;
-    const nextKey = data.scope?.quotaKey || '';
-    if (nextKey && nextKey !== scopeKey) {
-      setScopeKey(nextKey);
-      return;
-    }
-    const selected = data.dimensions.find((dimension) => dimension.windowMinutes === activeWindowMinutes);
-    if (!nextKey && scopeKey && selected?.available) setScopeKey('');
-  }, [activeWindowMinutes, data, scopeKey]);
+  // Show the server default without writing it back as another query.
+  const selectedScope = data?.scope?.quotaKey || scopeKey;
 
   const dimensionOptions = useMemo(() => (data?.dimensions || []).map((dimension) => ({
     key: String(dimension.windowMinutes),
@@ -155,21 +155,23 @@ export default function MobileAccountQuota({ params }: MobilePageProps) {
         : (window.costKnown ? window.costUsd : null)
   })), [data, windowMetric]);
 
+  const hasCost = data?.usageBuckets.some(row => row.costKnown && row.costUsd != null);
+  const bucketMetric = usageMetric === 'cost' && !hasCost ? 'tokens' : usageMetric;
   const usagePoints = useMemo<QuotaBarPoint[]>(() => (data?.usageBuckets || []).map((bucket) => ({
     key: String(bucket.index),
     axisLabel: formatUsageBucketAxis(bucket.bucketStartMs, activeGranularity),
     title: formatUsageBucketRange(bucket, activeGranularity),
-    value: usageMetric === 'tokens'
+    value: bucketMetric === 'tokens'
       ? bucket.tokens
-      : usageMetric === 'requests'
+      : bucketMetric === 'requests'
         ? bucket.requestCount
         : (bucket.costKnown ? bucket.costUsd : null)
-  })), [activeGranularity, data, usageMetric]);
+  })), [activeGranularity, data, bucketMetric]);
 
   const windowRows: QuotaStatsWindowRow[] = data?.windows || [];
   const usageRows: QuotaUsageBucket[] = data?.usageBuckets || [];
   const rowCount = isUsageView ? usageRows.length : windowRows.length;
-  const metric = isUsageView ? usageMetric : windowMetric;
+  const metric = isUsageView ? bucketMetric : windowMetric;
   const metricTone = METRIC_TONES[metric] || 'info';
   const formatMetricValue = (value: number | null) => {
     if (value == null) return '—';
@@ -182,7 +184,7 @@ export default function MobileAccountQuota({ params }: MobilePageProps) {
   const backToAccounts = () => navigate(accountReturnRoute(provider, accountRef));
   const providerLabel = providerNames[provider as keyof typeof providerNames] || provider || '账号';
   const subtitle = isUsageView
-    ? `按自然${periodLabel}统计 Tokens、成本与请求数`
+    ? `按自然${periodLabel}统计 Tokens 与请求数`
     : (data?.emptyReason === 'snapshot_only'
       ? '无窗口期，仅显示最新快照剩余额度'
       : '按窗口期统计额度消耗、Tokens 与成本');
@@ -216,13 +218,10 @@ export default function MobileAccountQuota({ params }: MobilePageProps) {
   if (error) {
     return (
       <MobilePage toolbar={toolbar}>
-        <HudCard code="ERR" title="额度统计加载失败" tone="err">
-          <p className={styles.errorText} role="alert">{error}</p>
-          <div className={styles.errorActions}>
-            <HudIconButton icon={<ArrowLeftOutlined />} label="返回账号" showLabel onClick={backToAccounts} />
-            <HudIconButton icon={<RefreshIcon spinning={false} />} label="重试" showLabel tone="primary" onClick={() => { void reload(); }} />
-          </div>
-        </HudCard>
+        <p className={styles.errorText} role="alert">额度统计加载失败 · {error}</p>
+        <div className={styles.errorActions}>
+          <HudIconButton icon={<RefreshIcon spinning={false} />} label="重试" showLabel tone="primary" onClick={() => { void reload(); }} />
+        </div>
       </MobilePage>
     );
   }
@@ -240,13 +239,13 @@ export default function MobileAccountQuota({ params }: MobilePageProps) {
           <ProviderIcon provider={data?.provider || provider} size={22} />
           <span className={styles.accountDesc} title={accountRef}>
             {isUsageView
-              ? `按服务器本地时区切分自然${periodLabel}，统计本账号归属的网关用量。`
+              ? `按 UTC 自然${periodLabel}汇总；首尾仅含所选时段。`
               : '窗口由关闭后首个请求锚定，已剔除空闲期重置。'}
           </span>
         </div>
       </HudCard>
 
-      {!data && loading ? (
+      {!data ? (
         <div className={styles.loading}><Spin /></div>
       ) : (
         <>
@@ -254,8 +253,8 @@ export default function MobileAccountQuota({ params }: MobilePageProps) {
             <TelemetryTile
               label="当前剩余"
               value={formatQuotaPct(current?.remainingPct)}
-              tone={current?.remainingPct == null ? 'muted' : 'ok'}
-              led={current?.remainingPct == null ? undefined : 'live'}
+              tone={current?.remainingPct == null ? 'muted' : current.remainingPct <= 0 ? 'err' : 'ok'}
+              led={current?.remainingPct == null ? undefined : current.remainingPct > 0 ? 'live' : true}
               track={current?.remainingPct}
               sub={current?.resetAtMs
                 ? `下次关窗 ${formatQuotaClock(current.resetAtMs)}`
@@ -332,7 +331,7 @@ export default function MobileAccountQuota({ params }: MobilePageProps) {
             {!isUsageView && scopeOptions.length > 1 && distinctScopeLabels > 1 ? (
               <Select
                 className={styles.scopeSelect}
-                value={scopeKey || undefined}
+                value={selectedScope || undefined}
                 options={scopeOptions}
                 onChange={(value) => setScopeKey(value || '')}
                 placeholder="额度范围"
@@ -342,7 +341,7 @@ export default function MobileAccountQuota({ params }: MobilePageProps) {
           </HudSection>
 
           <HudSection title={isUsageView ? `${periodLabel}用量` : '窗口消耗'} code="CHART" count={rowCount}>
-            {rowCount === 0 ? (
+            {rowCount === 0 || (isUsageView && data.emptyReason === 'no_usage_in_range') ? (
               <EmptySignal
                 title="暂无统计"
                 description={(
@@ -371,7 +370,7 @@ export default function MobileAccountQuota({ params }: MobilePageProps) {
                     else setWindowMetric(key as QuotaWindowMetric);
                   }}
                   items={isUsageView
-                    ? [{ key: 'tokens', label: 'Tokens' }, { key: 'cost', label: '成本' }, { key: 'requests', label: '请求' }]
+                    ? [{ key: 'tokens', label: 'Tokens' }, { key: 'cost', label: '成本' }, { key: 'requests', label: '请求' }].filter(item => item.key !== 'cost' || hasCost)
                     : [{ key: 'percent', label: '额度' }, { key: 'tokens', label: 'Tokens' }, { key: 'cost', label: '成本' }]}
                 />
                 <QuotaBarStrip
@@ -384,7 +383,7 @@ export default function MobileAccountQuota({ params }: MobilePageProps) {
             )}
           </HudSection>
 
-          {rowCount > 0 ? (
+          {rowCount > 0 && data.emptyReason !== 'no_usage_in_range' ? (
             <HudSection title="明细" code="ROWS" count={rowCount}>
               {isUsageView ? (
                 <MonoList ariaLabel={`${periodLabel}用量明细`}>
@@ -426,7 +425,7 @@ export default function MobileAccountQuota({ params }: MobilePageProps) {
           ) : null}
 
           <p className={styles.footnote}>
-            只统计能归属到本账号的网关用量；未归属的历史会话不计入。成本按当前价格快照估算。
+            只统计能归属到本账号的网关用量；未归属的历史会话不计入。未提供成本时显示「—」。
             {isUsageView ? '' : ' 标注「仅重置事件 / 重建」的窗口为估算值。'}
           </p>
         </>

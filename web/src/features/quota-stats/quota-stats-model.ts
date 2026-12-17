@@ -42,20 +42,22 @@ export function getUsageBucketMetricValue(
   return bucket.costKnown ? bucket.costUsd : null;
 }
 
+// The ledger cuts buckets at UTC midnight (Monday for weeks), not at
+// browser midnight. The first and last buckets can be partial periods.
+function utcDate(ms: number) {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
 export function formatUsageBucketAxis(ms: number, granularity: QuotaStatsGranularity) {
-  const value = Number(ms);
-  if (!Number.isFinite(value) || value <= 0) return '';
-  return granularity === 'week'
-    ? `${dayjs(value).format('MM-DD')} 周`
-    : dayjs(value).format('MM-DD');
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  const date = utcDate(ms).slice(5);
+  return granularity === 'week' ? `${date} 周` : date;
 }
 
 export function formatUsageBucketRange(bucket: QuotaUsageBucket, granularity: QuotaStatsGranularity) {
-  const start = dayjs(bucket.bucketStartMs);
-  if (granularity === 'week') {
-    return `${start.format('MM-DD')} → ${start.add(6, 'day').format('MM-DD')}`;
-  }
-  return start.format('YYYY-MM-DD');
+  const start = utcDate(bucket.startMs);
+  const end = utcDate(Math.max(bucket.startMs, bucket.endMs - 1));
+  return granularity === 'week' && start !== end ? `${start.slice(5)} → ${end.slice(5)}` : start;
 }
 
 export function getUsageBucketPeriodLabel(granularity: QuotaStatsGranularity) {
@@ -77,6 +79,7 @@ export function formatQuotaAxisTime(ms: number, windowMinutes: number) {
 }
 
 export function formatQuotaPct(value: number | null | undefined, digits = 1) {
+  if (value == null) return '—';
   const number = Number(value);
   if (!Number.isFinite(number)) return '—';
   return `${number.toFixed(digits)}%`;

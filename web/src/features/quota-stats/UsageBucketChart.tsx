@@ -44,7 +44,10 @@ function formatMetricValue(metric: UsageBucketMetric, value: number | null) {
  * 与窗口图不同，这里不表达额度消耗，只表达 tokens / 成本 / 请求数。
  */
 export default function UsageBucketChart({ buckets, granularity, emptyReason }: UsageBucketChartProps) {
-  const [metric, setMetric] = useState<UsageBucketMetric>('tokens');
+  const [selection, setMetric] = useState<UsageBucketMetric>('tokens');
+  const hasCost = buckets.some(bucket => bucket.costKnown && bucket.costUsd != null);
+  const options = USAGE_METRIC_OPTIONS.filter(item => item.value !== 'cost' || hasCost);
+  const metric = selection === 'cost' && !hasCost ? 'tokens' : selection;
   const { surfaceRef, switchSurface } = useSurfaceSwitch<HTMLDivElement>();
   const labels = useMemo(() => buckets.map((bucket) => (
     formatUsageBucketAxis(bucket.bucketStartMs, granularity)
@@ -79,7 +82,7 @@ export default function UsageBucketChart({ buckets, granularity, emptyReason }: 
             formatUsageBucketRange(bucket, granularity),
             `${getMetricLabel(metric)}：${formatMetricValue(metric, getUsageBucketMetricValue(bucket, metric))}`,
             `Tokens：${formatTokens(bucket.tokens)} · 请求 ${bucket.requestCount}`,
-            `成本：${bucket.costKnown ? formatCost(bucket.costUsd ?? 0) : '成本未知（部分模型缺定价）'}`
+            `成本：${bucket.costKnown ? formatCost(bucket.costUsd ?? 0) : '未提供'}`
           ].join('<br/>');
         }
       },
@@ -117,22 +120,22 @@ export default function UsageBucketChart({ buckets, granularity, emptyReason }: 
     };
   }, [buckets, granularity, labels, metric]);
 
-  const hasData = buckets.some((bucket) => (getUsageBucketMetricValue(bucket, metric) ?? 0) > 0);
+  const hasData = buckets.some(bucket => bucket.requestCount > 0 || bucket.tokens > 0);
 
   return (
     <div className="usage-chart-shell">
       <div className="usage-chart-heading">
         <div>
           <strong>{getUsageBucketPeriodLabel(granularity)}用量</strong>
-          <span>每个柱子是一个自然{getUsageBucketPeriodLabel(granularity)}，按网关调用记录聚合</span>
+          <span>每个柱子是一个 UTC 自然{getUsageBucketPeriodLabel(granularity)}，按网关调用记录聚合</span>
         </div>
         <Segmented
           size="small"
           value={metric}
-          options={USAGE_METRIC_OPTIONS}
+          options={options}
           onChange={(value) => {
             const next = value as UsageBucketMetric;
-            const order = USAGE_METRIC_OPTIONS.map((item) => item.value);
+            const order = options.map((item) => item.value);
             switchSurface(() => setMetric(next), {
               current: metric,
               next,

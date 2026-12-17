@@ -1,3 +1,4 @@
+import { useActiveDeviceScope } from '@/hooks/use-device-operation-scope';
 import { accountReturnRoute } from '@/services/app-navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { Grid, Segmented, Select, Space, Tooltip, Typography } from 'antd';
@@ -41,7 +42,7 @@ function shortenAccountRef(accountRef: string) {
 
 type QuotaAccountState = {
   status: SettingStatusState;
-  label: '已配置' | '未配置' | '获取失败' | '无额度';
+  label: '有数据' | '未指定' | '未采样' | '读取中' | '获取失败' | '无额度';
   detail: string;
 };
 
@@ -52,13 +53,13 @@ function resolveQuotaAccountState(
   error: string | null
 ): QuotaAccountState {
   if (!provider || !accountRef) {
-    return { status: 'unset', label: '未配置', detail: '缺少账号参数，无法定位额度配置' };
+    return { status: 'unset', label: '未指定', detail: '缺少账号参数' };
   }
   if (error) {
     return { status: 'error', label: '获取失败', detail: error };
   }
   if (!data) {
-    return { status: 'unset', label: '未配置', detail: '尚未获取到额度数据' };
+    return { status: 'saving', label: '读取中', detail: '正在读取额度数据' };
   }
   const remaining = data.current?.remainingPct;
   if (remaining !== null && remaining !== undefined && remaining <= 0) {
@@ -66,13 +67,13 @@ function resolveQuotaAccountState(
   }
   const hasAnyDimension = data.dimensions.some((item) => item.available);
   const hasSnapshot = remaining !== null && remaining !== undefined;
-  const hasUsage = (data.usageBuckets || []).length > 0;
+  const hasUsage = data.usageBuckets.some(bucket => bucket.tokens > 0 || bucket.requestCount > 0);
   if (!hasAnyDimension && !hasSnapshot && !hasUsage) {
-    return { status: 'unset', label: '未配置', detail: '该账号尚未产生额度快照或用量记录' };
+    return { status: 'unset', label: '未采样', detail: '该账号尚未产生额度快照或用量记录' };
   }
   return {
     status: 'applied',
-    label: '已配置',
+    label: '有数据',
     detail: hasSnapshot ? `当前剩余 ${formatQuotaPct(remaining)}` : '按网关调用记录统计'
   };
 }
@@ -151,7 +152,7 @@ function QuotaKpiStrip({
         <div className="usage-kpi-item usage-kpi-item--cost">
           <span>估算成本</span>
           <strong><AnimatedValue>{costText}</AnimatedValue></strong>
-          <small>USD · 按当前价格快照</small>
+          <small>{costText === '—' ? '未提供成本' : 'USD · 按当前价格快照'}</small>
         </div>
         <div className="usage-kpi-item">
           <span>请求数</span>
@@ -197,7 +198,7 @@ function QuotaKpiStrip({
       <div className="usage-kpi-item usage-kpi-item--cost">
         <span>估算成本</span>
         <strong><AnimatedValue>{costText}</AnimatedValue></strong>
-        <small>USD · 按当前价格快照</small>
+        <small>{costText === '—' ? '未提供成本' : 'USD · 按当前价格快照'}</small>
       </div>
       <div className="usage-kpi-item">
         <span>请求数</span>
@@ -213,6 +214,11 @@ function QuotaKpiStrip({
 }
 
 export default function AccountQuota() {
+  const { provider, accountRef } = useParams();
+  return <DeviceQuota key={JSON.stringify([useActiveDeviceScope(), provider, accountRef])} />;
+}
+
+function DeviceQuota() {
   const screens = Grid.useBreakpoint();
   const isMobile = !screens.md;
   const navigate = useNavigate();
@@ -244,19 +250,14 @@ export default function AccountQuota() {
     const selected = data.dimensions.find((dimension) => dimension.windowMinutes === windowMinutes);
     if (selected?.available) return;
     const fallback = data.dimensions.find((dimension) => dimension.available);
-    if (fallback) setWindowMinutes(fallback.windowMinutes);
+    if (fallback) {
+      setScopeKey('');
+      setWindowMinutes(fallback.windowMinutes);
+    }
   }, [data, windowMinutes]);
 
-  useEffect(() => {
-    if (!data) return;
-    const nextKey = data.scope?.quotaKey || '';
-    if (nextKey && nextKey !== scopeKey) {
-      setScopeKey(nextKey);
-      return;
-    }
-    const selected = data.dimensions.find((dimension) => dimension.windowMinutes === activeWindowMinutes);
-    if (!nextKey && scopeKey && selected?.available) setScopeKey('');
-  }, [activeWindowMinutes, data, scopeKey]);
+  // Show the server default without writing it back as another query.
+  const selectedScope = data?.scope?.quotaKey || scopeKey;
 
   const dimensionOptions = useMemo(() => (data?.dimensions || []).map((dimension) => ({
     label: dimension.label,
@@ -340,7 +341,7 @@ export default function AccountQuota() {
         </div>
       ) : (
         <Space size={8} wrap>
-          <SettingStatusTag status={quotaState.status} label={quotaState.label} detail={quotaState.detail} compact />
+          {data && <SettingStatusTag status={quotaState.status} label={quotaState.label} detail={quotaState.detail} compact />}
           <SettingStatusTag status={refreshStatus.status} label={refreshStatus.label} detail={refreshStatus.detail} compact />
           <Button icon={<ArrowLeftOutlined />} onClick={() => navigate(accountReturnRoute(provider, accountRef))}>
             返回账号
@@ -357,7 +358,7 @@ export default function AccountQuota() {
         </Space>
       )}
     >
-      <QuotaKpiStrip
+      {data && <QuotaKpiStrip
         isUsageView={isUsageView}
         data={data}
         periodLabel={periodLabel}
@@ -366,7 +367,7 @@ export default function AccountQuota() {
         peakBucket={peakBucket}
         activeGranularity={activeGranularity}
         quotaState={quotaState}
-      />
+      />}
 
       <SectionCard bordered>
         <div className="quota-stats-toolbar-wrap">
@@ -420,12 +421,12 @@ export default function AccountQuota() {
             />
             {!isUsageView && scopeOptions.length > 1 && distinctScopeLabels > 1 ? (
               <Select
-                value={scopeKey || undefined}
+                value={selectedScope || undefined}
                 options={scopeOptions}
                 onChange={(value) => {
                   switchQuotaSurface(() => setScopeKey(value), {
                     slot: 'scopeKey',
-                    current: scopeKey,
+                    current: selectedScope,
                     next: value
                   });
                 }}
@@ -436,13 +437,13 @@ export default function AccountQuota() {
             <div className="quota-stats-status-inline">
               {isMobile ? (
                 <>
-                  <SettingStatusTag status={quotaState.status} label={quotaState.label} detail={quotaState.detail} compact />
+                  {data && <SettingStatusTag status={quotaState.status} label={quotaState.label} detail={quotaState.detail} compact />}
                   <SettingStatusTag status={refreshStatus.status} label={refreshStatus.label} detail={refreshStatus.detail} compact />
                 </>
               ) : null}
               <Typography.Text type="secondary" className="quota-stats-note">
                 {isUsageView
-                  ? `按服务器时区聚合自然${periodLabel}归属调用。`
+                  ? `按 UTC 自然${periodLabel}汇总；首尾仅含所选时段。`
                   : '窗口由重置后的首个请求锚定，仅统计归属到本账号的调用。'}
               </Typography.Text>
             </div>
@@ -471,52 +472,54 @@ export default function AccountQuota() {
         </div>
       </SectionCard>
 
-      <div ref={quotaSurfaceRef}>
-        <SectionCard className="usage-insights-card" bodyStyle={{ padding: 0 }}>
-          {isUsageView ? (
-            <UsageBucketChart
-              buckets={data?.usageBuckets || []}
-              granularity={activeGranularity}
-              emptyReason={data?.emptyReason || null}
-            />
-          ) : (
-            <QuotaWindowChart
-              windows={data?.windows || []}
-              windowMinutes={activeWindowMinutes}
-              emptyReason={data?.emptyReason || null}
-            />
-          )}
-        </SectionCard>
-
-        {isUsageView ? (
-          <SectionCard
-            title={`${periodLabel}明细`}
-            extra={<SettingStatusTag status={refreshStatus.status} label={loading ? '刷新中' : `${(data?.usageBuckets || []).length} 行`} compact />}
-          >
-            <div className="quota-table-scroll">
-              <UsageBucketTable
+      <div ref={quotaSurfaceRef} aria-busy={loading}>
+        {data && <>
+          <SectionCard className="usage-insights-card" bodyStyle={{ padding: 0 }}>
+            {isUsageView ? (
+              <UsageBucketChart
                 buckets={data?.usageBuckets || []}
                 granularity={activeGranularity}
-                loading={loading}
+                emptyReason={data?.emptyReason || null}
               />
-            </div>
-            <Typography.Text type="secondary" className="quota-stats-footnote">
-              成本按当前价格快照估算，未归属的历史会话不计入。
-            </Typography.Text>
+            ) : (
+              <QuotaWindowChart
+                windows={data?.windows || []}
+                windowMinutes={activeWindowMinutes}
+                emptyReason={data?.emptyReason || null}
+              />
+            )}
           </SectionCard>
-        ) : hasWindowDetails ? (
-          <SectionCard
-            title="窗口明细"
-            extra={<SettingStatusTag status={refreshStatus.status} label={loading ? '刷新中' : `${(data?.windows || []).length} 个窗口`} compact />}
-          >
-            <div className="quota-table-scroll">
-              <QuotaWindowTable windows={data?.windows || []} loading={loading} />
-            </div>
-            <Typography.Text type="secondary" className="quota-stats-footnote">
-              标注「仅重置事件 / 重建」的行由历史记录估算，仅供参考。
-            </Typography.Text>
-          </SectionCard>
-        ) : null}
+
+          {isUsageView && data.emptyReason !== 'no_usage_in_range' ? (
+            <SectionCard
+              title={`${periodLabel}明细`}
+              extra={<SettingStatusTag status={refreshStatus.status} label={loading ? '刷新中' : `${(data?.usageBuckets || []).length} 行`} compact />}
+            >
+              <div className="quota-table-scroll">
+                <UsageBucketTable
+                  buckets={data?.usageBuckets || []}
+                  granularity={activeGranularity}
+                  loading={loading}
+                />
+              </div>
+              <Typography.Text type="secondary" className="quota-stats-footnote">
+                只统计归属到本账号的网关用量。未提供成本时显示「—」。
+              </Typography.Text>
+            </SectionCard>
+          ) : !isUsageView && hasWindowDetails ? (
+            <SectionCard
+              title="窗口明细"
+              extra={<SettingStatusTag status={refreshStatus.status} label={loading ? '刷新中' : `${(data?.windows || []).length} 个窗口`} compact />}
+            >
+              <div className="quota-table-scroll">
+                <QuotaWindowTable windows={data?.windows || []} loading={loading} />
+              </div>
+              <Typography.Text type="secondary" className="quota-stats-footnote">
+                标注「仅重置事件 / 重建」的行由历史记录估算，仅供参考。
+              </Typography.Text>
+            </SectionCard>
+          ) : null}
+        </>}
       </div>
     </PageScaffold>
   );

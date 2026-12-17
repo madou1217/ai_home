@@ -13,6 +13,9 @@ import (
 )
 
 func (p *removalPlan) integrations() error {
+	if err := p.codexHooks(); err != nil {
+		return err
+	}
 	cat, err := providers.NewCatalog(providers.BuiltinManifest())
 	if err != nil {
 		return err

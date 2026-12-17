@@ -52,21 +52,34 @@ func runAppCommand(ctx context.Context, args []string, runtime commandRuntime) e
 	var positional []string
 	for index := 0; index < len(args); index++ {
 		arg := args[index]
-		switch {
-		case arg == "--proxy":
-			options.proxy = true
-			if index+1 < len(args) && !strings.HasPrefix(args[index+1], "-") {
-				index++
-				options.proxySelector = args[index]
+		// Omitted proxy and network flags restore the saved policy. An
+		// explicit empty value must not accidentally take that path.
+		flag, value, inline := strings.Cut(arg, "=")
+		switch flag {
+		case "--proxy", "--proxy-url", "--proxy-selector", "--network-mode":
+			if !inline && flag == "--proxy" && (index+1 == len(args) || strings.HasPrefix(args[index+1], "-")) {
+				options.proxy = true // bare --proxy selects the local entry
+				continue
 			}
-		case strings.HasPrefix(arg, "--proxy="):
-			options.proxy = true
-			options.proxySelector = strings.TrimPrefix(arg, "--proxy=")
-		case arg == "--proxy-selector" && index+1 < len(args):
-			index++
-			options.proxySelector = args[index]
-		case strings.HasPrefix(arg, "--proxy-selector="):
-			options.proxySelector = strings.TrimPrefix(arg, "--proxy-selector=")
+			if !inline && index+1 < len(args) {
+				index++
+				value = args[index]
+			}
+			value = strings.TrimSpace(value)
+			if value == "" || strings.HasPrefix(value, "--") {
+				return fmt.Errorf("%s 需要非空参数", flag)
+			}
+			switch flag {
+			case "--network-mode":
+				options.networkMode = value
+			case "--proxy-url":
+				options.proxyURL = value
+			default:
+				options.proxySelector = value
+			}
+			continue
+		}
+		switch {
 		case arg == "--list":
 			options.list = true
 		case arg == "--history":
@@ -83,11 +96,6 @@ func runAppCommand(ctx context.Context, args []string, runtime commandRuntime) e
 			options.noRemember = true
 		case arg == "--forget-profile":
 			options.forgetProfile = true
-		case arg == "--network-mode" && index+1 < len(args):
-			index++
-			options.networkMode = args[index]
-		case strings.HasPrefix(arg, "--network-mode="):
-			options.networkMode = strings.TrimPrefix(arg, "--network-mode=")
 		case arg == "--account" && index+1 < len(args):
 			index++
 			options.accountRef = args[index]
@@ -98,11 +106,6 @@ func runAppCommand(ctx context.Context, args []string, runtime commandRuntime) e
 			options.instanceSlot = args[index]
 		case strings.HasPrefix(arg, "--instance-slot="):
 			options.instanceSlot = strings.TrimPrefix(arg, "--instance-slot=")
-		case strings.HasPrefix(arg, "--proxy-url="):
-			options.proxyURL = strings.TrimPrefix(arg, "--proxy-url=")
-		case arg == "--proxy-url" && index+1 < len(args):
-			index++
-			options.proxyURL = args[index]
 		case arg == "-h" || arg == "--help":
 			_, _ = fmt.Fprintln(runtime.stdout, "用法: aih app [<应用名或前缀>] [--proxy[=<选择器|地区范围>]] [--proxy-url <url>] [--list] [--history] [--status] [--refresh] [--json]")
 			_, _ = fmt.Fprintln(runtime.stdout, "  --proxy 裸旗标走本机 6152；带值启动独立临时入口：")
@@ -119,14 +122,7 @@ func runAppCommand(ctx context.Context, args []string, runtime commandRuntime) e
 		}
 	}
 	options.query = strings.TrimSpace(strings.Join(positional, " "))
-	options.proxyURL = strings.TrimSpace(options.proxyURL)
-	options.proxySelector = strings.TrimSpace(options.proxySelector)
-	if options.proxyURL != "" {
-		options.proxy = true
-	}
-	if options.proxySelector != "" {
-		options.proxy = true
-	}
+	options.proxy = options.proxy || options.proxyURL != "" || options.proxySelector != ""
 	if options.proxyURL != "" && options.proxySelector != "" {
 		return fmt.Errorf("--proxy 选择器与 --proxy-url 只能指定一个")
 	}

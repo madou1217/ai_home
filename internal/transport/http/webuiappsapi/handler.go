@@ -95,7 +95,7 @@ type ProxyLauncher interface {
 // ProxyEntries starts/reuses temporary per-selector entries for app launches
 // and manual reconnects.
 type ProxyEntries interface {
-	StableSelector(context.Context, string) (string, error)
+	ProfileSelector(context.Context, string) (string, error)
 	Ensure(ctx context.Context, selector string) (appproxyserve.Entry, error)
 	EnsureOnPort(ctx context.Context, selector string, port int) (appproxyserve.Entry, error)
 	RestartOnPort(ctx context.Context, selector string, port int) (appproxyserve.Entry, error)
@@ -235,6 +235,11 @@ func (handler *Handler) profile(response http.ResponseWriter, request *http.Requ
 		InstanceSlot: strings.TrimSpace(request.URL.Query().Get("instanceSlot")),
 	}
 	profile, found, err := handler.profiles.Get(target)
+	var invalid *launchprofile.InvalidProfileError
+	if errors.As(err, &invalid) {
+		writeJSON(response, http.StatusConflict, map[string]any{"ok": false, "error": "profile_invalid", "message": invalid.Error(), "profileVersion": invalid.Version})
+		return
+	}
 	if err != nil {
 		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "profile_read_failed", "message": err.Error()})
 		return
@@ -291,9 +296,15 @@ func (handler *Handler) updateProfile(response http.ResponseWriter, request *htt
 			writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "list_apps_failed", "message": listErr.Error()})
 			return
 		}
-		if app, err := resolveApp(result.Apps, provider, ""); err == nil && applaunch.ProxyModeFor(app) == applaunch.ProxyModeSystem {
-			writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "system_network_required", "message": applaunch.ErrSystemNetwork.Error()})
-			return
+		if app, err := resolveApp(result.Apps, provider, ""); err == nil {
+			if applaunch.ProxyModeFor(app) == applaunch.ProxyModeSystem {
+				writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "system_network_required", "message": applaunch.ErrSystemNetwork.Error()})
+				return
+			}
+			if reason := applaunch.StrictUnavailable(app); policy.Mode == netguard.ModeStrict && reason != "" {
+				writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "guard_unavailable", "message": reason})
+				return
+			}
 		}
 	}
 	target := netguard.Target{Provider: provider, Surface: "desktop", AccountRef: strings.TrimSpace(payload.AccountRef), InstanceSlot: strings.TrimSpace(payload.InstanceSlot)}
@@ -309,13 +320,17 @@ func (handler *Handler) updateProfile(response http.ResponseWriter, request *htt
 	profile.Target = target
 	if payload.DNS == "" && profile.Policy.DNS == netguard.DNSBridge && policy.Mode == netguard.ModeStrict {
 		policy.DNS = netguard.DNSBridge
+		if err := launchprofile.ValidateDesktopPolicy(policy); err != nil {
+			writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": err.Error()})
+			return
+		}
 	}
 	if policy.Proxy.Kind == netguard.ProxySelector {
 		if handler.proxyEntries == nil {
 			writeJSON(response, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "proxy_entries_unavailable"})
 			return
 		}
-		policy.Proxy.Selector, err = handler.proxyEntries.StableSelector(request.Context(), policy.Proxy.Selector)
+		policy.Proxy.Selector, err = handler.proxyEntries.ProfileSelector(request.Context(), policy.Proxy.Selector)
 		if err != nil {
 			writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_proxy_selector", "message": err.Error()})
 			return
@@ -479,31 +494,33 @@ func resolveApp(apps []launcher.App, id, query string) (launcher.App, error) {
 
 // appView 是 WebUI 需要的稳定投影；不返回内部 DesktopID/Exec。
 type appView struct {
-	Aliases    []string `json:"aliases,omitempty"`
-	ID         string   `json:"id"`
-	Name       string   `json:"name"`
-	Subtitle   string   `json:"subtitle,omitempty"`
-	Path       string   `json:"path"`
-	Kind       string   `json:"kind"`
-	Icon       string   `json:"icon,omitempty"`
-	Terminal   bool     `json:"terminal,omitempty"`
-	ProxyMode  string   `json:"proxyMode"`
-	ProxyLabel string   `json:"proxyLabel"`
+	StrictUnavailable string   `json:"strictUnavailable,omitempty"`
+	Aliases           []string `json:"aliases,omitempty"`
+	ID                string   `json:"id"`
+	Name              string   `json:"name"`
+	Subtitle          string   `json:"subtitle,omitempty"`
+	Path              string   `json:"path"`
+	Kind              string   `json:"kind"`
+	Icon              string   `json:"icon,omitempty"`
+	Terminal          bool     `json:"terminal,omitempty"`
+	ProxyMode         string   `json:"proxyMode"`
+	ProxyLabel        string   `json:"proxyLabel"`
 }
 
 func viewFor(app launcher.App) appView {
 	mode := applaunch.ProxyModeFor(app)
 	return appView{
-		Aliases:    app.Aliases,
-		ID:         app.ID,
-		Name:       app.Name,
-		Subtitle:   app.Subtitle,
-		Path:       app.Path,
-		Kind:       string(app.Kind),
-		Icon:       app.Icon,
-		Terminal:   app.Terminal,
-		ProxyMode:  string(mode),
-		ProxyLabel: mode.Label(),
+		StrictUnavailable: applaunch.StrictUnavailable(app),
+		Aliases:           app.Aliases,
+		ID:                app.ID,
+		Name:              app.Name,
+		Subtitle:          app.Subtitle,
+		Path:              app.Path,
+		Kind:              string(app.Kind),
+		Icon:              app.Icon,
+		Terminal:          app.Terminal,
+		ProxyMode:         string(mode),
+		ProxyLabel:        mode.Label(),
 	}
 }
 

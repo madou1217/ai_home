@@ -87,6 +87,7 @@ export interface LocalApp {
   /** chromium = 浏览器参数；environment = 环境变量（应用可能忽略）。 */
   proxyMode: 'chromium' | 'environment' | 'system' | (string & {});
   proxyLabel: string;
+  strictUnavailable?: string;
 }
 
 /** 平台严格能力（GET /v1/management/webui/apps/capabilities）。 */
@@ -197,6 +198,7 @@ export interface AppDeskPreflightFailure {
 }
 
 export interface AppDeskErrorInfo {
+  resetVersion?: number;
   code?: string;
   message: string;
   status?: number;
@@ -299,6 +301,7 @@ export function extractAppDeskError(error: unknown, fallback = '请求失败'): 
       data?: {
         error?: string;
         message?: string;
+        profileVersion?: number;
         proxy?: Partial<AppDeskProxyStatus>;
         preflight?: AppDeskPreflightFailure;
       };
@@ -312,9 +315,11 @@ export function extractAppDeskError(error: unknown, fallback = '请求失败'): 
     : error instanceof Error && error.message ? error.message : fallback;
   const message = rawMessage || mappedCode || code || fallbackMessage;
   const proxy = response?.data?.proxy ? normalizeProxyStatus(response.data.proxy) : undefined;
+  const version = response?.data?.profileVersion;
   return {
     code,
     message,
+    resetVersion: code === 'profile_invalid' && typeof version === 'number' && Number.isSafeInteger(version) && version >= 0 ? version : undefined,
     status: response?.status,
     proxy,
     preflight: response?.data?.preflight

@@ -112,6 +112,14 @@ func (store *Store) update(target netguard.Target, expected *int64, change func(
 	return err
 }
 
+// InvalidProfileError exposes only the version needed for a guarded reset.
+// Never send a rejected URL, credentials or launch parameters back to the UI.
+type InvalidProfileError struct{ Version int64 }
+
+func (*InvalidProfileError) Error() string {
+	return "原启动配置无效，请重置后重新选择网络设置"
+}
+
 // Get returns the profile for a target.
 func (store *Store) Get(target netguard.Target) (Profile, bool, error) {
 	target, err := NormalizeTarget(target)
@@ -124,7 +132,7 @@ func (store *Store) Get(target netguard.Target) (Profile, bool, error) {
 	}
 	profile, ok := profiles[key(target)]
 	if err := safeProxy(profile.Policy.Proxy, profile.LastProxy); err != nil {
-		return Profile{}, false, fmt.Errorf("旧启动配置包含不安全的代理地址，请重置: %w", err)
+		return Profile{}, false, &InvalidProfileError{Version: profile.UpdatedAt}
 	}
 	return profile, ok, nil
 }

@@ -442,7 +442,7 @@ function AppDeskWorkspace() {
 
   const candidates = useProxyCandidates();
   const storeApp = /^shell:AppsFolder\\Microsoft\.WindowsStore_[^!]+!/i.test(selectedApp?.path || '');
-  const profile = useLaunchProfile(launchOpen ? selectedApp : undefined);
+  const profile = useLaunchProfile(launchOpen ? selectedApp : undefined, capabilities);
   const { mode: launchProxyMode, url: launchProxyUrl, strict: launchStrict,
     selector: launchSelector, dnsStrict: launchDNSStrict } = profile.draft;
   const rememberedProfile = profile.saved;
@@ -1501,9 +1501,9 @@ function AppDeskWorkspace() {
               <Button size="small" type="text" onClick={profile.retry} disabled={profile.saving}>重试</Button>
             </div>
           ) : null}
-          {rememberedProfile ? (
+          {profile.canReset ? (
             <div className="app-desk-launch-hint">
-              {!profile.problem ? (
+              {rememberedProfile && !profile.problem ? (
                 <>已记住：{profile.system ? 'Windows 系统网络'
                   : rememberedProfile.policy.proxy.kind === 'selector'
                     ? `节点/地区 ${candidates.label(rememberedProfile.policy.proxy.selector) || '—'}`
@@ -1548,13 +1548,17 @@ function AppDeskWorkspace() {
               </div>
 
               {launchProxyMode !== 'direct' ? (
-                <Checkbox checked={launchStrict} onChange={(event) => profile.edit({ strict: event.target.checked })}>
-                  严格隔离（实验）：Guard 只放行本机代理，直连流量全部阻断
-                </Checkbox>
+                <div className="app-desk-launch-field">
+                  <Checkbox checked={launchStrict} disabled={!launchStrict && Boolean(profile.strictReason)}
+                    onChange={(event) => profile.edit({ strict: event.target.checked })}>
+                    严格隔离（实验）：仅允许经本机入口联网
+                  </Checkbox>
+                  {profile.strictReason && <span className="app-desk-launch-hint" role="status">{profile.strictReason}</span>}
+                </div>
               ) : null}
-              {launchProxyMode !== 'direct' && launchStrict ? (
+              {launchProxyMode !== 'direct' && launchStrict && (profile.canBridge || launchDNSStrict) ? (
                 <Checkbox checked={launchDNSStrict} onChange={(event) => profile.edit({ dnsStrict: event.target.checked })}>
-                  DNS 严格（系统级：Guard 活跃期间所有应用走 DoH；需在 VM/管理员会话验证）
+                  {profile.canBridge ? '仅为此实例启用 DoH 桥接' : '当前无法启用 DoH 桥接，请取消勾选或重置配置'}
                 </Checkbox>
               ) : null}
               {capabilities ? (
@@ -1615,7 +1619,8 @@ function AppDeskWorkspace() {
                     status={launchProxyUrl && !profile.customValid ? 'error' : undefined}
                   />
                   <span className="app-desk-launch-hint">
-                    仅限无凭据的 http/https/socks5 地址；等价 <code>aih app ... --proxy-url {SAMPLE_PROXY_URL}</code>。
+                    {launchStrict ? '严格隔离请填写本机 HTTP 入口和端口，如 http://127.0.0.1:6152。'
+                      : '仅限无凭据的 HTTP(S) 或 SOCKS 地址，端口范围 1–65535。'}
                   </span>
                 </label>
               ) : null}

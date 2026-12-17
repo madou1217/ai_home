@@ -2,7 +2,10 @@ package launchprofile
 
 import (
 	"errors"
+	"net/netip"
 	"net/url"
+	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/runtime/netguard"
@@ -66,6 +69,9 @@ func (input DesktopSettings) Apply(previous netguard.Policy) (netguard.Policy, e
 		if previous.Proxy.Kind != netguard.ProxyDirect {
 			if dns == "" {
 				dns = string(previous.DNS)
+				if mode != string(netguard.ModeStrict) && previous.DNS == netguard.DNSBridge {
+					dns = string(netguard.DNSProxy)
+				}
 			}
 			previous.Mode, previous.DNS = netguard.Mode(mode), netguard.DNSMode(dns)
 			return previous, ValidateDesktopPolicy(previous)
@@ -122,7 +128,16 @@ func ValidateDesktopPolicy(policy netguard.Policy) error {
 	if policy.DNS != netguard.DNSProxy && policy.DNS != netguard.DNSBridge && !(policy.DNS == netguard.DNSLocal && policy.Mode != netguard.ModeStrict) {
 		return errors.New("DNS 策略无效，严格隔离只支持 proxy / doh_bridge")
 	}
-	return safeProxy(spec, "")
+	if policy.DNS == netguard.DNSBridge && (policy.Mode != netguard.ModeStrict || runtime.GOOS != "linux") {
+		return errors.New("按实例 DoH 桥仅支持 Linux 严格隔离，请明确选择代理 DNS")
+	}
+	if err := safeProxy(spec, ""); err != nil {
+		return err
+	}
+	if policy.Mode == netguard.ModeStrict && spec.Kind == netguard.ProxyURL {
+		return strictEndpoint(spec.URL)
+	}
+	return nil
 }
 
 // ValidateResolved checks the actual endpoint, including local entry files
@@ -131,7 +146,27 @@ func ValidateResolved(policy netguard.Policy, endpoint string) error {
 	if (policy.Proxy.Kind == netguard.ProxyDirect) != (strings.TrimSpace(endpoint) == "") {
 		return errors.New("未能确认应用代理入口，已取消启动")
 	}
-	return safeProxy(policy.Proxy, endpoint)
+	if err := safeProxy(policy.Proxy, endpoint); err != nil {
+		return err
+	}
+	if policy.Mode == netguard.ModeStrict {
+		return strictEndpoint(endpoint)
+	}
+	return nil
+}
+
+// The transparent relays speak HTTP CONNECT, not TLS or SOCKS. A remote
+// endpoint would also be blocked by the guard itself. Check before spawning.
+func strictEndpoint(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Port() == "" || u.Scheme != "http" {
+		return errors.New("严格隔离需要带端口的本机 HTTP 入口，可改选节点或地区")
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "127.0.0.1" && host != "localhost" && !(host == "::1" && runtime.GOOS != "windows") {
+		return errors.New("严格隔离请使用本机 127.0.0.1 或 localhost 入口")
+	}
+	return nil
 }
 
 // Endpoints can be copied into the session ledger, argv and profile. Accept
@@ -145,8 +180,21 @@ func safeProxy(spec netguard.ProxySpec, last string) error {
 			continue
 		}
 		u, err := url.Parse(raw)
-		if err != nil || u.User != nil || u.Hostname() == "" || strings.ContainsAny(raw, "?#") || (u.Path != "" && u.Path != "/") {
+		if err != nil || u.User != nil || u.Hostname() == "" || strings.ContainsAny(raw, "?#@%\\") || (u.EscapedPath() != "" && u.EscapedPath() != "/") {
 			return errors.New("代理地址只允许协议、主机和端口，不得包含凭据、路径或查询参数")
+		}
+		// net/url accepts a trailing colon, port zero, overflow and even
+		// unbracketed IPv6 with a numeric last component. Do not persist them.
+		if strings.ContainsAny(u.Hostname(), "[]:") || strings.HasPrefix(u.Host, "[") {
+			ip, err := netip.ParseAddr(u.Hostname())
+			if err != nil || !ip.Is6() || !strings.HasPrefix(u.Host, "[") {
+				return errors.New("代理 IPv6 地址无效，请用方括号包裹")
+			}
+		}
+		if u.Port() != "" || strings.HasSuffix(u.Host, ":") {
+			if port, err := strconv.ParseUint(u.Port(), 10, 16); err != nil || port == 0 {
+				return errors.New("代理端口必须在 1 到 65535 之间")
+			}
 		}
 		switch u.Scheme {
 		case "http", "https", "socks", "socks5", "socks5h":

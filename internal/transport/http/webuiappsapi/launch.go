@@ -64,9 +64,6 @@ func (handler *Handler) launch(ctx context.Context, payload launchRequest) comma
 	if applaunch.ProxyModeFor(app) == applaunch.ProxyModeSystem && policy.Mode != netguard.ModeDirect {
 		return commandResult{http.StatusBadRequest, map[string]any{"ok": false, "error": "system_network_required", "message": applaunch.ErrSystemNetwork.Error()}}
 	}
-	if policy.Mode == netguard.ModeStrict && runtime.GOOS == "windows" && applaunch.NeedsWindowsShell(app) {
-		return commandResult{http.StatusConflict, map[string]any{"ok": false, "error": "guard_unavailable", "message": "Windows Shell 无法在启动前挂载严格隔离，未启动应用", "canContinue": false}}
-	}
 	if app.Kind == launcher.KindUWP {
 		existing, listErr := appsessions.New(handler.aiHomeDir).List(ctx)
 		if listErr == nil {
@@ -96,22 +93,10 @@ func (handler *Handler) launch(ctx context.Context, payload launchRequest) comma
 	strictMode := policy.Mode == netguard.ModeStrict
 	sandboxGUI := false
 	if strictMode {
-		if policy.Proxy.Kind == netguard.ProxyDirect {
-			return commandResult{http.StatusConflict, map[string]any{
-				"ok":      false,
-				"error":   "preflight_failed",
-				"message": "严格隔离需要先选择代理；直连模式不能开启严格隔离",
-			}}
+		if reason := applaunch.StrictUnavailable(app); reason != "" {
+			return commandResult{http.StatusConflict, map[string]any{"ok": false, "error": "guard_unavailable", "message": reason, "canContinue": false}}
 		}
 		if runtime.GOOS == "darwin" {
-			if applaunch.ProxyModeFor(app) != applaunch.ProxyModeChromium {
-				return commandResult{http.StatusConflict, map[string]any{
-					"ok":          false,
-					"error":       "guard_unavailable",
-					"message":     "macOS 严格隔离目前只支持 Chromium/Electron 应用（sandbox-exec）",
-					"canContinue": false,
-				}}
-			}
 			sandboxGUI = true
 		} else if err := appguard.Available(appguard.Spec{AIHomeDir: handler.aiHomeDir}); err != nil {
 			return commandResult{http.StatusConflict, map[string]any{

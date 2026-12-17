@@ -49,12 +49,12 @@ func NewWithPool(pool *proxyserve.Pool, aiHomeDir string) *Provider {
 	return &Provider{pool: pool, aiHomeDir: aiHomeDir}
 }
 
-// StableSelector resolves a profile choice without starting an entry.
-func (provider *Provider) StableSelector(ctx context.Context, raw string) (string, error) {
+// ProfileSelector resolves a profile choice without starting an entry.
+func (provider *Provider) ProfileSelector(ctx context.Context, raw string) (string, error) {
 	if provider == nil || provider.pool == nil {
 		return "", proxyserve.ErrStartFailed
 	}
-	return provider.pool.StableSelector(ctx, raw)
+	return provider.pool.ProfileSelector(ctx, raw)
 }
 
 // Ensure returns a live entry for selector, starting it on a random port if

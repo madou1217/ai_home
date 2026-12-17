@@ -68,9 +68,12 @@ func runAppProfile(ctx context.Context, runtime commandRuntime, homeDir string, 
 		if system && policy.Mode != netguard.ModeDirect {
 			return applaunch.ErrSystemNetwork
 		}
+		if reason := applaunch.StrictUnavailable(app); policy.Mode == netguard.ModeStrict && reason != "" && app.Path != "" {
+			return errors.New(reason)
+		}
 		if policy.Proxy.Kind == netguard.ProxySelector {
 			opts := proxyserve.Options{ServerURL: resolveManagementBaseURL(runtime), ManagementKey: func() string { return readEnv(runtime.lookupEnv, "AIH_SERVER_MANAGEMENT_KEY") }}
-			policy.Proxy.Selector, err = opts.StableSelector(ctx, policy.Proxy.Selector)
+			policy.Proxy.Selector, err = opts.ProfileSelector(ctx, policy.Proxy.Selector)
 			if err != nil {
 				return err
 			}

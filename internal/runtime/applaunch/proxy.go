@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 	"unicode"
@@ -114,6 +115,18 @@ func ProxyModeFor(app launcher.App) ProxyMode {
 func NeedsWindowsShell(app launcher.App) bool {
 	path := strings.ToLower(strings.TrimSpace(app.Path))
 	return (strings.HasPrefix(path, `shell:appsfolder\`) || strings.HasSuffix(path, ".lnk")) && ProxyModeFor(app) != ProxyModeChromium
+}
+
+// StrictUnavailable reports static launch constraints only. The concrete
+// guard and permissions must still be checked immediately before activation.
+func StrictUnavailable(app launcher.App) string {
+	if runtime.GOOS == "darwin" && (ProxyModeFor(app) != ProxyModeChromium || !strings.HasSuffix(strings.TrimSpace(app.Path), ".app")) {
+		return "macOS 严格隔离仅支持可独立启动的 Chromium 应用包"
+	}
+	if runtime.GOOS == "windows" && NeedsWindowsShell(app) {
+		return "Windows Shell 无法在启动前挂载严格隔离"
+	}
+	return ""
 }
 
 // OpenWithProxy 启动一个独立实例并注入本次进程的代理。

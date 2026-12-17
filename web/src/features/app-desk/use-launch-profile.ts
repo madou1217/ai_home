@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { message } from 'antd';
-import { appDeskAPI, describeAppDeskError, extractAppDeskError, type AppDeskLaunchProfile, type LocalApp } from './app-desk-api';
+import { appDeskAPI, describeAppDeskError, extractAppDeskError, type AppDeskCapabilities, type AppDeskLaunchProfile, type LocalApp } from './app-desk-api';
 
 export type LaunchProxyMode = 'direct' | 'default' | 'selector' | 'custom';
 
@@ -31,12 +31,16 @@ function incompatible(profile: AppDeskLaunchProfile | null, system: boolean) {
   return '';
 }
 
-function validEndpoint(raw: string) {
+function validEndpoint(raw: string, strict: boolean, os?: string) {
+  // Check the literal origin before URL normalizes empty ports, paths and
+  // backslashes. The server rejects those even if the browser rewrites them.
+  if (!/^(?:https?|socks5h?|socks):\/\/[^/\s@?#%\\]+\/?$/i.test(raw) || /:\/?$/.test(raw)) return false;
   try {
     const url = new URL(raw);
-    return ['http:', 'https:', 'socks5:', 'socks5h:', 'socks:'].includes(url.protocol)
-      && Boolean(url.hostname) && !url.username && !url.password && !/[?#@]/.test(raw)
-      && (!url.pathname || url.pathname === '/');
+    if (!url.hostname || url.port === '0') return false;
+    if (!strict) return true;
+    return /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+\/?$/i.test(raw)
+      && (os !== 'windows' || url.hostname !== '[::1]');
   } catch {
     return false;
   }
@@ -45,11 +49,12 @@ function validEndpoint(raw: string) {
 // Bind each read, edit and reset to the app that initiated it. Only an
 // explicit "no profile" response may load defaults; an error must not turn
 // a remembered strict launch into an unguarded one.
-export function useLaunchProfile(app?: LocalApp) {
+export function useLaunchProfile(app?: LocalApp, capabilities?: AppDeskCapabilities | null) {
   const id = app?.id;
   const system = app?.proxyMode === 'system';
   const [loadedId, setLoadedId] = useState<string>();
   const [saved, setSaved] = useState<AppDeskLaunchProfile | null>(null);
+  const [invalidVersion, setInvalidVersion] = useState<number>();
   const [problem, setProblem] = useState('');
   const [draft, setDraft] = useState(() => settings(null, false));
   const [remember, setRemember] = useState(true);
@@ -60,6 +65,7 @@ export function useLaunchProfile(app?: LocalApp) {
   useEffect(() => {
     const token = ++generation.current;
     setLoadedId(undefined);
+    setInvalidVersion(undefined);
     setProblem('');
     setSaved(null);
     setDraft(settings(null, system));
@@ -73,7 +79,13 @@ export function useLaunchProfile(app?: LocalApp) {
         setProblem(incompatible(profile, system));
         setLoadedId(id);
       }).catch((error: unknown) => {
-        if (generation.current === token) setProblem(`读取启动配置失败：${describeAppDeskError(error)}`);
+        if (generation.current !== token) return;
+        const info = extractAppDeskError(error);
+        setProblem(`读取启动配置失败：${info.message}`);
+        if (info.resetVersion !== undefined) {
+          setInvalidVersion(info.resetVersion);
+          setLoadedId(id);
+        }
       });
     }
     return () => { generation.current++; };
@@ -84,11 +96,16 @@ export function useLaunchProfile(app?: LocalApp) {
   const selector = draft.selector.trim();
   const endpoint = draft.url.trim();
   const selectorValid = Boolean(selector && !/[\r\n@?#]|:\/\//.test(selector));
-  const customValid = validEndpoint(endpoint);
+  const strict = !direct && draft.strict;
+  const canBridge = capabilities?.os === 'linux';
+  const strictReason = app?.strictUnavailable || (capabilities?.backend === 'unavailable' ? '本机隔离后端不可用' : '');
+  const customValid = validEndpoint(endpoint, strict, capabilities?.os);
+  const canReset = loaded && (Boolean(saved) || invalidVersion !== undefined);
   const ready = loaded && !problem && !saving && (!system || direct)
+    && (!strict || (!strictReason && (!draft.dnsStrict || canBridge)))
     && (draft.mode !== 'custom' || customValid) && (draft.mode !== 'selector' || selectorValid);
   const policy = {
-    profileVersion: saved?.updatedAt ?? 0,
+    profileVersion: saved?.updatedAt ?? invalidVersion ?? 0,
     proxySelector: draft.mode === 'selector' ? selector : undefined,
     proxyUrl: draft.mode === 'custom' ? endpoint : undefined,
     networkMode: direct ? 'direct' : draft.strict ? 'strict_proxy' : 'cooperative',
@@ -96,7 +113,7 @@ export function useLaunchProfile(app?: LocalApp) {
   };
 
   const persist = async (reset: boolean) => {
-    if (!id || !loaded || saving || (reset ? !saved : !ready)) return;
+    if (!id || !loaded || saving || (reset ? !canReset : !ready)) return;
     const token = ++generation.current;
     setSaving(true);
     try {
@@ -104,6 +121,7 @@ export function useLaunchProfile(app?: LocalApp) {
       if (reset) await appDeskAPI.resetProfile(id, policy.profileVersion);
       else profile = await appDeskAPI.updateProfile(id, policy);
       if (generation.current !== token) return;
+      setInvalidVersion(undefined);
       setSaved(profile);
       setDraft(settings(profile, system));
       setLoadedId(id);
@@ -119,7 +137,7 @@ export function useLaunchProfile(app?: LocalApp) {
   };
 
   return {
-    loaded, ready, saving, problem, saved: loaded ? saved : null, system, remember, setRemember,
+    loaded, ready, saving, problem, canReset, canBridge, strictReason, saved: loaded ? saved : null, system, remember, setRemember,
     draft, edit: (patch: Partial<typeof draft>) => setDraft(current => ({ ...current, ...patch })),
     selectorValid, customValid, persist, retry: () => setReload(value => value + 1),
     launch: { ...policy, proxy: !direct, remember }

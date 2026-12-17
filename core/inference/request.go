@@ -913,8 +913,10 @@ func validateRequestOptions(input RequestInput, tools []ToolDefinition) error {
 		if !input.ToolChoice.IsValid() {
 			return ErrInvalidRequest
 		}
+		// An automatic/default choice without declared tools is a harmless
+		// constraint (Codex compaction requests omit tools but keep "auto").
 		if len(tools) == 0 && input.WebSearch == nil &&
-			input.ToolChoice.mode != ToolChoiceNone {
+			input.ToolChoice.mode != ToolChoiceNone && input.ToolChoice.mode != ToolChoiceAuto {
 			return ErrInvalidRequest
 		}
 		if input.ToolChoice.mode == ToolChoiceNamed &&
@@ -922,11 +924,9 @@ func validateRequestOptions(input RequestInput, tools []ToolDefinition) error {
 			return ErrInvalidRequest
 		}
 	}
-	if input.ParallelToolCalls != nil && len(tools) == 0 {
-		if input.WebSearch == nil {
-			return ErrInvalidRequest
-		}
-	}
+	// parallel_tool_calls has no effect when no tools are declared; keep accepting
+	// it so tool-less compaction requests are not rejected as malformed.
+	_ = input.ParallelToolCalls
 	if input.WebSearch != nil && !input.WebSearch.IsValid() {
 		return ErrInvalidRequest
 	}

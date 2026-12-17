@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/madou1217/ai_home/internal/runtime/egresssource"
 	"github.com/madou1217/ai_home/internal/runtime/platform"
 )
 
@@ -188,7 +189,9 @@ type PoolSupervisor struct {
 	proc              CoreProcess
 	spawnedCorePID    int
 	taskLeases        int
-	stateFileWritten  bool
+	publishedState    *PoolStateFile
+	retryGeneration   bool
+	reloadInFlight    bool
 	controllerSecret  string
 	workDir           string
 	lastError         string
@@ -199,7 +202,7 @@ type PoolSupervisor struct {
 	lastFailedStartAt int64
 	lastStartResult   *PoolStartResult
 	probeLoopCancel   context.CancelFunc
-	probeLoopWG       sync.WaitGroup
+	probeLoopDone     chan struct{}
 	ensureWG          sync.WaitGroup
 }
 
@@ -397,6 +400,11 @@ func (s *PoolSupervisor) LastError() string {
 
 // Start 同步启动出口池（并发调用复用同一次启动结果）。
 func (s *PoolSupervisor) Start(ctx context.Context) PoolStartResult {
+	return s.start(ctx, nil)
+}
+
+// A queued reload cannot undo a later explicit Stop.
+func (s *PoolSupervisor) start(ctx context.Context, expectedGen *uint64) PoolStartResult {
 	if s == nil || !s.enabled {
 		return PoolStartResult{OK: false, Error: "egress_pool_disabled"}
 	}
@@ -405,6 +413,10 @@ func (s *PoolSupervisor) Start(ctx context.Context) PoolStartResult {
 	}
 
 	s.mu.Lock()
+	if expectedGen != nil && s.generation != *expectedGen {
+		s.mu.Unlock()
+		return PoolStartResult{Error: "egress_pool_stopped_during_start"}
+	}
 	if s.started && s.childAlive {
 		url := fmt.Sprintf("http://%s:%d", PoolBindHost, s.mixedPort)
 		cnt := len(s.nodeNames)
@@ -423,12 +435,14 @@ func (s *PoolSupervisor) Start(ctx context.Context) PoolStartResult {
 	}
 	call := &startCall{done: make(chan struct{})}
 	s.startInFlight = call
+	s.retryGeneration = false
+	gen := s.generation
 	s.mu.Unlock()
 
-	result := s.startOnce(ctx)
+	result := s.startOnce(ctx, gen)
 
 	s.mu.Lock()
-	if result.OK {
+	if result.OK || s.retryGeneration {
 		s.lastFailedStartAt = 0
 	} else {
 		s.lastFailedStartAt = s.mgr.nowMS()
@@ -487,7 +501,7 @@ func (s *PoolSupervisor) setErrorResult(errCode string) PoolStartResult {
 	return PoolStartResult{OK: false, Error: errCode}
 }
 
-func (s *PoolSupervisor) startOnce(ctx context.Context) PoolStartResult {
+func (s *PoolSupervisor) startOnce(ctx context.Context, gen uint64) PoolStartResult {
 	data, err := ReadProxyPoolData(s.aiHomeDir)
 	if err != nil {
 		return s.setErrorResult(err.Error())
@@ -512,7 +526,6 @@ func (s *PoolSupervisor) startOnce(ctx context.Context) PoolStartResult {
 		core = resolved
 	}
 
-	gen := s.currentGen()
 	stoppedMeanwhile := func() bool {
 		return ctx.Err() != nil || s.currentGen() != gen
 	}
@@ -598,12 +611,10 @@ func (s *PoolSupervisor) startOnce(ctx context.Context) PoolStartResult {
 		if s.proc == proc {
 			s.childAlive = false
 			s.started = false
-			wasWritten := s.stateFileWritten
-			s.stateFileWritten = false
+			published := s.publishedState
+			s.publishedState = nil
 			s.mu.Unlock()
-			if wasWritten {
-				_ = RemovePoolStateFile(s.aiHomeDir)
-			}
+			s.mgr.removePoolGeneration(published)
 			return
 		}
 		s.mu.Unlock()
@@ -638,14 +649,16 @@ func (s *PoolSupervisor) startOnce(ctx context.Context) PoolStartResult {
 	}
 
 	proxyURL := fmt.Sprintf("http://%s:%d", PoolBindHost, s.mixedPort)
-	s.mgr.health.bindSourceEntries(built.NodeEntries, indexSourceNodes(data.Nodes))
-
 	policy, err := ReadNodePolicyStrict(ctx, s.aiHomeDir)
 	if err != nil {
 		s.Stop()
 		return s.setErrorResult(err.Error())
 	}
+	source := indexSourceNodes(data.Nodes)
+	s.mgr.syncMu.Lock()
+	s.mgr.health.bindSourceEntries(built.NodeEntries, source)
 	activeIndex := s.mgr.health.PickBest(nil, &policy, s.mgr.nowMS())
+	s.mgr.syncMu.Unlock()
 	if activeIndex >= 0 && activeIndex < len(built.NodeNames) {
 		if err := ctrl.SelectProxy(ctx, s.globalGroup, built.NodeNames[activeIndex]); err != nil {
 			s.Stop()
@@ -672,28 +685,10 @@ func (s *PoolSupervisor) startOnce(ctx context.Context) PoolStartResult {
 		Lanes:          map[string]string{},
 		SessionLanes:   map[string][]string{},
 	}
-	stateWritten := false
-	if stateBytes, err := json.MarshalIndent(initialState, "", "  "); err == nil {
-		if writeErr := writeStateFileAtomic(s.aiHomeDir, append(stateBytes, '\n')); writeErr == nil {
-			stateWritten = true
-		}
+	if err := s.publishInitialPoolState(gen, initialState, built.NodeNames, activeIndex); err != nil {
+		s.stopGeneration(0, 0, initialState, false)
+		return s.setErrorResult(err.Error())
 	}
-
-	s.mu.Lock()
-	if s.generation != gen || !s.childAlive {
-		s.mu.Unlock()
-		s.Stop()
-		return s.setErrorResult("egress_pool_stopped_during_start")
-	}
-	if !stateWritten {
-		s.mu.Unlock()
-		s.Stop()
-		return s.setErrorResult("egress_pool_state_write_failed")
-	}
-	s.stateFileWritten = stateWritten
-	s.nodeNames = append([]string(nil), built.NodeNames...)
-	s.activeNodeIndex = activeIndex
-	s.mu.Unlock()
 
 	// 清掉另一种内核的陈旧配置，避免后续读取把旧节点表当成当前池。
 	for _, inactive := range []string{"config.json", "sing-box.json"} {
@@ -703,21 +698,16 @@ func (s *PoolSupervisor) startOnce(ctx context.Context) PoolStartResult {
 	}
 	// 必须在对外声明 started=true 之前先完成首轮 ReconcileLanes：
 	// 否则并发调用方会在 LANE-0 仍停在默认节点（如 HK）且 state.Lanes 为空的窗口里读到脏状态。
-	if err := s.mgr.ReconcileLanes(ctx); err != nil {
-		s.Stop()
+	err = s.mgr.ReconcileLanes(ctx)
+	if err == nil {
+		err = s.markPoolReady(gen, initialState)
+	}
+	if err != nil {
+		s.stopGeneration(0, 0, initialState, errors.Is(err, errPoolGenerationChanged))
 		return s.setErrorResult(err.Error())
 	}
 
-	s.mu.Lock()
-	if s.generation != gen || !s.childAlive {
-		s.mu.Unlock()
-		s.Stop()
-		return s.setErrorResult("egress_pool_stopped_during_start")
-	}
-	s.started = true
-	s.mu.Unlock()
-
-	s.startProbeLoop()
+	s.startProbeLoop(gen)
 	s.mgr.triggerInitialMaintenance()
 	s.mgr.EmitChanged("pool-ready")
 
@@ -822,7 +812,7 @@ func (s *PoolSupervisor) reapOwnOrphan(ctx context.Context) string {
 		return ""
 	}
 	if !s.pidAlive(state.CorePID) {
-		_ = RemovePoolStateFile(s.aiHomeDir)
+		s.mgr.removePoolGeneration(state)
 		return ""
 	}
 	// PID 可能被系统复用给别的代理内核（例如 Clash Verge 的 mihomo）。只有能读到
@@ -830,7 +820,7 @@ func (s *PoolSupervisor) reapOwnOrphan(ctx context.Context) string {
 	// 不符时只清掉陈旧状态，绝不向外部进程发信号。读不到命令行（旧平台/权限）
 	// 时保留原有 secret 校验路径，避免误伤受支持的环境。
 	if coreCommand := processCommand(ctx, state.CorePID); coreCommand != "" && !looksLikeAIHPoolCore(coreCommand) {
-		_ = RemovePoolStateFile(s.aiHomeDir)
+		s.mgr.removePoolGeneration(state)
 		s.logger(fmt.Sprintf("egress-pool ignored stale state: pid %d is not an AIH core", state.CorePID))
 		return "stale_identity"
 	}
@@ -857,24 +847,30 @@ func (s *PoolSupervisor) reapOwnOrphan(ctx context.Context) string {
 		case <-timer.C:
 		}
 	}
-	_ = RemovePoolStateFile(s.aiHomeDir)
+	s.mgr.removePoolGeneration(state)
 	s.logger(fmt.Sprintf("egress-pool reaped orphaned core pid %d", state.CorePID))
 	return "reaped"
 }
 
-func (s *PoolSupervisor) startProbeLoop() {
+func (s *PoolSupervisor) startProbeLoop(gen uint64) {
 	s.stopProbeLoop()
 	if s.probeInterval <= 0 {
 		return
 	}
 	loopCtx, cancel := context.WithCancel(context.Background())
 	s.mu.Lock()
+	if s.generation != gen || !s.started || !s.childAlive {
+		s.mu.Unlock()
+		cancel()
+		return
+	}
+	done := make(chan struct{})
 	s.probeLoopCancel = cancel
-	s.probeLoopWG.Add(1)
+	s.probeLoopDone = done
 	s.mu.Unlock()
 
 	go func() {
-		defer s.probeLoopWG.Done()
+		defer close(done)
 		ticker := time.NewTicker(s.probeInterval)
 		defer ticker.Stop()
 		for {
@@ -890,12 +886,12 @@ func (s *PoolSupervisor) startProbeLoop() {
 
 func (s *PoolSupervisor) stopProbeLoop() {
 	s.mu.Lock()
-	cancel := s.probeLoopCancel
-	s.probeLoopCancel = nil
+	cancel, done := s.probeLoopCancel, s.probeLoopDone
+	s.probeLoopCancel, s.probeLoopDone = nil, nil
 	s.mu.Unlock()
 	if cancel != nil {
 		cancel()
-		s.probeLoopWG.Wait()
+		<-done
 	}
 }
 
@@ -913,6 +909,10 @@ func (s *PoolSupervisor) stopOwned(pid int) bool {
 // Recheck the idle observation after the session and account lookups, under
 // the same lock that pins a generation for a newly issued task lease.
 func (s *PoolSupervisor) stopMatching(pid int, idleSince int64) bool {
+	return s.stopGeneration(pid, idleSince, nil, false)
+}
+
+func (s *PoolSupervisor) stopGeneration(pid int, idleSince int64, expected *PoolStateFile, retry bool) bool {
 	if s == nil {
 		return false
 	}
@@ -925,30 +925,34 @@ func (s *PoolSupervisor) stopMatching(pid int, idleSince int64) bool {
 		s.mu.Unlock()
 		return false
 	}
+	if expected != nil && s.publishedState != expected {
+		s.mu.Unlock()
+		return false
+	}
+	s.retryGeneration = retry
 	s.generation++
 	wasStarted := s.started
-	wasWritten := s.stateFileWritten
+	published := s.publishedState
 	proc := s.proc
-	cancelProbe := s.probeLoopCancel
-	s.probeLoopCancel = nil
+	// Wait only for this generation, never a successor's probe loop.
+	cancelProbe, probeDone := s.probeLoopCancel, s.probeLoopDone
+	s.probeLoopCancel, s.probeLoopDone = nil, nil
 	s.started = false
 	s.childAlive = false
-	s.stateFileWritten = false
+	s.publishedState = nil
 	s.proc = nil
 	s.spawnedCorePID = 0
 	s.nodeNames = nil
 	s.mu.Unlock()
+	s.mgr.removePoolGeneration(published)
 
 	if cancelProbe != nil {
 		cancelProbe()
+		<-probeDone
 	}
-	s.probeLoopWG.Wait()
 
 	if wasStarted && s.mgr != nil && s.mgr.health != nil {
 		_ = s.mgr.health.Save()
-	}
-	if wasWritten {
-		_ = RemovePoolStateFile(s.aiHomeDir)
 	}
 	if proc != nil {
 		terminateCoreProcess(proc)
@@ -993,11 +997,9 @@ func (m *Manager) Start(ctx context.Context) error {
 	daemonCtx, cancel := context.WithCancel(baseCtx)
 	m.daemonActive = true
 	m.daemonCancel = cancel
-	sourceStamps := poolSources(m.aiHomeDir)
+	sourceStamps := egresssource.Read(m.aiHomeDir)
 	// 记录启动时的池节点指纹；维护循环据此发现订阅/节点变化并重建配置。
-	m.poolMu.Lock()
-	m.poolFingerprint = PoolFingerprint(m.aiHomeDir)
-	m.poolMu.Unlock()
+	m.cachePoolFingerprint(PoolFingerprint(m.aiHomeDir))
 
 	// 有账号绑定了出口池（如 sticky 车道）时，服务启动后异步拉起内核：
 	// 不阻塞服务主启动，同时保证 WebUI 与长驻 CLI 会话立即可用。
@@ -1146,46 +1148,6 @@ func (m *Manager) StopPool() {
 	}
 }
 
-func (m *Manager) computeCurrentPlan(ctx context.Context) PlannedEgressResult {
-	_ = m.syncHealthBindingsLocked()
-	policy := ReadNodePolicy(ctx, m.aiHomeDir)
-	snapshots, _, refs := m.health.snapshotWithIndex(&policy)
-	laneSlots := DefaultLaneSlots
-	if cfg, ok := ReadPoolRuntimeConfig(m.aiHomeDir); ok && len(cfg.LanePorts) > 0 {
-		laneSlots = len(cfg.LanePorts)
-	}
-	return m.planSnapshot(ctx, snapshots, refs, laneSlots)
-}
-
-func (m *Manager) planSnapshot(ctx context.Context, snapshots []NodeSnapshotView, refs nodeIndex, laneSlots int) PlannedEgressResult {
-	blocked := make(map[string]bool, len(snapshots))
-	for _, s := range snapshots {
-		if s.Blocked {
-			blocked[s.Name] = true
-		}
-	}
-	cat, _ := ReadEgressPoolCatalog(m.aiHomeDir)
-	pNodes := plannerNodes(snapshots, cat.Groups)
-	accounts, _ := ListKnownAccounts(ctx, m.aiHomeDir)
-	bindings, _ := readBindingsForAccounts(ctx, m.aiHomeDir, accounts)
-	assignments := m.assignments.listAssignments(ctx, bindings)
-	overrides := ReadServerUpstreamOverrides(ctx, m.aiHomeDir)
-	return ComputeEgressPlan(ctx, PlanInput{
-		AIHomeDir:   m.aiHomeDir,
-		Accounts:    accounts,
-		Overrides:   overrides,
-		Nodes:       pNodes,
-		refs:        refs,
-		Catalog:     cat.Groups,
-		Blocked:     blocked,
-		LaneSlots:   laneSlots,
-		Bindings:    bindings,
-		Assignments: assignments,
-		Evidence:    m.evidence,
-		NowMS:       m.nowMS(),
-	})
-}
-
 // ProbeDueNodes 探测一批到期（冷却中/被拦截/未探测过）的节点。
 func (m *Manager) ProbeDueNodes(ctx context.Context, opts ProbeDueOptions) []NodeProbeOutcome {
 	if !m.IsPoolReady() {
@@ -1204,68 +1166,26 @@ func (m *Manager) ProbeDueNodes(ctx context.Context, opts ProbeDueOptions) []Nod
 		m.probeJobMu.Unlock()
 	}()
 
-	_ = m.syncHealthBindingsLocked()
-	policy := ReadNodePolicy(ctx, m.aiHomeDir)
-	var names []string
-	if opts.All {
-		for _, n := range m.health.Nodes() {
-			names = append(names, n.Name)
-		}
-	} else {
-		limit := opts.Limit
-		if limit <= 0 {
-			limit = defaultProbeBatchSize
-		}
-		names = m.health.DueForProbe(limit, &policy, m.nowMS())
-	}
-	if len(names) == 0 {
-		return nil
-	}
-
-	concurrency := 1
-	if opts.All || len(names) > defaultProbeBatchSize {
+	concurrency, limit := 1, opts.Limit
+	if opts.All || limit > defaultProbeBatchSize {
 		concurrency = DefaultProbeConcurrency
 		if m.supervisor != nil && m.supervisor.probeConcurrency > 0 {
 			concurrency = m.supervisor.probeConcurrency
 		}
 	}
-	if concurrency > len(names) {
-		concurrency = len(names)
+	if opts.All {
+		limit = 0
+	} else if limit <= 0 {
+		limit = defaultProbeBatchSize
 	}
-
-	ctrl, _, err := m.resolveProbeEndpoint(ctx)
+	batch, err := m.prepareProbes(ctx, "", limit)
 	if err != nil {
 		return nil
 	}
-	timeoutMS := EffectiveProbeTimeoutMS(policy, m.probeTimeoutMS)
-	entries := make([]RuntimeNodeEntry, len(names))
-	for i, name := range names {
-		entries[i], _ = m.health.NodeInfo(name)
+	results, err := m.runProbes(ctx, batch, concurrency)
+	if err != nil || len(results) == 0 {
+		return nil
 	}
-	results := make([]NodeProbeOutcome, len(names))
-	jobs := make(chan int, len(names))
-	for i := range names {
-		jobs <- i
-	}
-	close(jobs)
-
-	var wg sync.WaitGroup
-	wg.Add(concurrency)
-	for w := 0; w < concurrency; w++ {
-		go func() {
-			defer wg.Done()
-			for idx := range jobs {
-				if ctx.Err() != nil || !m.IsPoolReady() {
-					return
-				}
-				if entries[idx].Name != "" {
-					results[idx] = m.probeBoundNode(ctx, ctrl, entries[idx], timeoutMS)
-				}
-			}
-		}()
-	}
-	wg.Wait()
-	_ = m.health.Save()
 	m.EmitChanged("probe")
 	return results
 }
@@ -1483,15 +1403,11 @@ func (m *Manager) RotatePoolNode(ctx context.Context, fromNode string, reason st
 
 	m.reconcileMu.Lock()
 	defer m.reconcileMu.Unlock()
-	state, _ := ReadLivePoolState(m.aiHomeDir, m.pidAlive)
-	if state == nil || state.ControllerPort <= 0 || state.Secret == "" {
+	snap := &runtimeSnapshot{}
+	if err := m.captureRuntimeSource(ctx, snap, false); err != nil || snap.state == nil {
 		return ""
 	}
-	_ = m.syncHealthBindingsLocked()
-	nodes := m.health.Nodes()
-	if len(nodes) == 0 {
-		return ""
-	}
+	state := snap.state
 	ctrl := NewControllerClient(state.ControllerPort, state.Secret, m.httpClient)
 	proxies, err := ctrl.GetProxies(ctx)
 	if err != nil {
@@ -1502,23 +1418,8 @@ func (m *Manager) RotatePoolNode(ctx context.Context, fromNode string, reason st
 	if expected != "" && active != "" && expected != active {
 		return active
 	}
-	activeIdx := -1
-	for i, n := range nodes {
-		if n.Name == active {
-			activeIdx = i
-			break
-		}
-	}
-	policy, err := ReadNodePolicyStrict(ctx, m.aiHomeDir)
-	if err != nil {
-		return ""
-	}
-	picked := m.health.PickNext(activeIdx, nil, nil, &policy, m.nowMS())
-	if picked < 0 || picked >= len(nodes) {
-		return ""
-	}
-	nextName := nodes[picked].Name
-	if nextName == active {
+	nextName := snapshotChoices(snap.snapshots).next(active, nil, nil)
+	if nextName == "" || nextName == active || m.checkSelectionSource(snap) != nil {
 		return ""
 	}
 	if _, err := applySelections(ctx, ctrl, proxies, map[string]string{poolGlobalGroup(state): nextName}); err != nil {
@@ -1545,7 +1446,11 @@ func (m *Manager) RotateAccountLane(ctx context.Context, accountRef string, from
 	}
 	m.reconcileMu.Lock()
 	defer m.reconcileMu.Unlock()
-	computed := m.computeCurrentPlan(ctx)
+	snap := &runtimeSnapshot{}
+	if err := m.captureRuntimeSource(ctx, snap, true); err != nil || snap.state == nil || m.compilePlan(ctx, snap) != nil {
+		return ""
+	}
+	computed := snap.plan
 	laneIdx := -1
 	var matchedSpec LanePlanSpec
 	for idx, spec := range computed.Plan {
@@ -1566,12 +1471,8 @@ func (m *Manager) RotateAccountLane(ctx context.Context, accountRef string, from
 		return ""
 	}
 
-	state, _ := ReadLivePoolState(m.aiHomeDir, m.pidAlive)
-	if state == nil || state.ControllerPort <= 0 || state.Secret == "" {
-		return ""
-	}
-	cfg, ok := ReadPoolRuntimeConfig(m.aiHomeDir)
-	if !ok || cfg == nil || laneIdx >= len(cfg.LanePorts) || state.Lanes[ref] != fmt.Sprintf("http://127.0.0.1:%d", cfg.LanePorts[laneIdx]) {
+	state, cfg := snap.state, snap.cfg
+	if laneIdx >= len(cfg.LanePorts) || state.Lanes[ref] != fmt.Sprintf("http://127.0.0.1:%d", cfg.LanePorts[laneIdx]) {
 		return "" // no permission to rotate an unassigned or reallocated port
 	}
 	ctrl := NewControllerClient(state.ControllerPort, state.Secret, m.httpClient)
@@ -1586,17 +1487,6 @@ func (m *Manager) RotateAccountLane(ctx context.Context, accountRef string, from
 		return active
 	}
 
-	nodes := m.health.Nodes()
-	if len(nodes) == 0 {
-		return ""
-	}
-	fromIdx := -1
-	for i, n := range nodes {
-		if n.Name == active {
-			fromIdx = i
-			break
-		}
-	}
 	allowedSet := make(map[string]bool, len(matchedSpec.Allowed))
 	for _, n := range matchedSpec.Allowed {
 		allowedSet[n] = true
@@ -1611,16 +1501,8 @@ func (m *Manager) RotateAccountLane(ctx context.Context, accountRef string, from
 			}
 		}
 	}
-	policy, err := ReadNodePolicyStrict(ctx, m.aiHomeDir)
-	if err != nil {
-		return ""
-	}
-	picked := m.health.PickNext(fromIdx, allowedSet, avoidSet, &policy, m.nowMS())
-	if picked < 0 || picked >= len(nodes) {
-		return ""
-	}
-	nextName := nodes[picked].Name
-	if nextName == active {
+	nextName := snapshotChoices(snap.snapshots).next(active, allowedSet, avoidSet)
+	if nextName == "" || nextName == active || m.checkSelectionSource(snap) != nil {
 		return ""
 	}
 	if _, err := applySelections(ctx, ctrl, proxies, map[string]string{groupName: nextName}); err != nil {
@@ -1686,29 +1568,15 @@ func (m *Manager) CurrentAccountProxyURL(ctx context.Context, accountRef string,
 	if state == nil {
 		return ""
 	}
-	ref := strings.TrimSpace(accountRef)
-	if ref != "" {
-		if session && len(state.SessionLanes[ref]) > 0 {
-			pid := os.Getpid()
-			if m.ownerPID > 0 {
-				pid = m.ownerPID
-			}
-			if alloc := AcquireSessionLane(m.aiHomeDir, ref, state.SessionLanes[ref], pid, m.pidAlive, m.nowMS()); alloc != nil && alloc.URL != "" {
-				m.touchPoolActivity()
-				return alloc.URL
-			}
+	if ref := strings.TrimSpace(accountRef); ref != "" {
+		lane, err := poolLaneFromState(state, m.aiHomeDir, ref, session, m.ownerPID, m.pidAlive, m.nowMS())
+		if err != nil || lane == "" {
+			return ""
 		}
-		if laneURL, exists := state.Lanes[ref]; exists {
-			// state.Lanes 显式记为空串时表示车道无可用节点/被拦截，必须 fail-closed。
-			trimmed := strings.TrimSpace(laneURL)
-			if trimmed != "" {
-				m.touchPoolActivity()
-			}
-			return trimmed
-		}
-		// 账号没有车道（不在当前计划里，或计划尚未生成）时不能借用全局池出口：
-		// 全局 scope 与账号绑定不同，静默替换会改变出口 IP。调用方会继续尝试
-		// 端点池或返回明确错误，而不是把流量悄悄送上共享节点。
+		m.touchPoolActivity()
+		return lane
+	}
+	if !poolLanesCurrent(m.aiHomeDir, state) {
 		return ""
 	}
 	trimmed := strings.TrimSpace(state.ProxyURL)

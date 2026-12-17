@@ -59,91 +59,19 @@ func ProbeURLFor(upstream *UpstreamInfo) string {
 	return fmt.Sprintf("%s://%s/v1/models", parsed.Scheme, parsed.Host)
 }
 
-func (m *Manager) resolveProbeEndpoint(ctx context.Context) (*ControllerClient, int, error) {
-	state, _ := ReadLivePoolState(m.aiHomeDir, m.pidAlive)
-	cfg, cfgOK := ReadPoolRuntimeConfig(m.aiHomeDir)
-
-	port := 0
-	secret := ""
-	probePort := 0
-	if state != nil && state.ControllerPort > 0 && state.Secret != "" {
-		port = state.ControllerPort
-		secret = state.Secret
-	} else if cfgOK && cfg != nil && cfg.ControllerPort > 0 && cfg.Secret != "" {
-		port = cfg.ControllerPort
-		secret = cfg.Secret
-	}
-	if cfgOK && cfg != nil && cfg.ProbePort > 0 {
-		probePort = cfg.ProbePort
-	}
-	if port <= 0 || secret == "" {
-		return nil, 0, fmt.Errorf("egress_pool_not_ready")
-	}
-	client := NewControllerClient(port, secret, m.httpClient)
-	if state == nil {
-		ok, err := client.Version(ctx)
-		if err != nil || !ok {
-			return nil, 0, fmt.Errorf("egress_pool_not_ready")
-		}
-	}
-	return client, probePort, nil
-}
-
-// ProbeNode 经 mihomo 控制面探测单个节点的延迟并写回节点健康账本。
-func (m *Manager) ProbeNode(ctx context.Context, name string) NodeProbeOutcome {
-	nodeName := strings.TrimSpace(name)
-	if nodeName == "" {
-		return NodeProbeOutcome{Name: nodeName, OK: false, Error: "egress_pool_node_unknown"}
-	}
-	if err := m.syncHealthBindingsLocked(); err != nil {
-		return NodeProbeOutcome{Name: nodeName, OK: false, Error: "egress_pool_not_ready"}
-	}
-	entry, ok := m.health.NodeInfo(nodeName)
-	if !ok {
-		return NodeProbeOutcome{Name: nodeName, OK: false, Error: "egress_pool_node_unknown"}
-	}
-	ctrl, _, err := m.resolveProbeEndpoint(ctx)
-	if err != nil {
-		return NodeProbeOutcome{Name: nodeName, OK: false, Error: "egress_pool_not_ready"}
-	}
-	timeout := EffectiveProbeTimeoutMS(ReadNodePolicy(ctx, m.aiHomeDir), m.probeTimeoutMS)
-	result := m.probeBoundNode(ctx, ctrl, entry, timeout)
-	_ = m.health.Save()
-	return result
-}
-
-func (m *Manager) probeBoundNode(ctx context.Context, ctrl *ControllerClient, entry RuntimeNodeEntry, timeout int) NodeProbeOutcome {
-	out := NodeProbeOutcome{Name: entry.Name}
-	delayMS, err := ctrl.ProbeDelay(ctx, entry.Name, m.probeURL, timeout)
-	if ctx.Err() != nil {
-		out.Error = "probe_cancelled"
-		return out
-	}
-	if err == nil && delayMS > 0 {
-		out.OK, out.LatencyMS = true, delayMS
-	} else {
-		out.Error = "probe_unreachable"
-	}
-	cooling := m.health.IsCooling(entry.Name, m.nowMS())
-	if !m.health.recordProbe(entry.Name, &entry, out.OK, out.LatencyMS, out.Error, cooling) {
-		return NodeProbeOutcome{Name: entry.Name, Error: "egress_pool_generation_changed"}
-	}
-	return out
-}
-
 func (m *Manager) withProbeNode(ctx context.Context, nodeName string, fn func(client *http.Client) error) error {
 	m.probeMu.Lock()
 	defer m.probeMu.Unlock()
 
 	target := strings.TrimSpace(nodeName)
-	ctrl, probePort, err := m.resolveProbeEndpoint(ctx)
-	if err != nil || probePort <= 0 {
-		return fmt.Errorf("egress_pool_probe_unavailable")
-	}
-	entry, ok := m.health.NodeInfo(target)
-	if !ok {
+	if target == "" {
 		return fmt.Errorf("egress_pool_node_unknown")
 	}
+	batch, err := m.prepareProbes(ctx, target, 0)
+	if err != nil || batch.source.cfg.ProbePort <= 0 {
+		return fmt.Errorf("egress_pool_probe_unavailable")
+	}
+	ctrl, probePort, entry := batch.ctrl, batch.source.cfg.ProbePort, batch.entries[0]
 	if err := ctrl.SelectProxy(ctx, ProbeGroupName, entry.Name); err != nil {
 		return fmt.Errorf("egress_pool_probe_select_failed")
 	}
@@ -152,7 +80,13 @@ func (m *Manager) withProbeNode(ctx context.Context, nodeName string, fn func(cl
 	if err != nil {
 		return fmt.Errorf("probe_client_failed")
 	}
-	return fn(client)
+	if err := fn(client); err != nil {
+		return err
+	}
+	if m.checkSelectionSource(&batch.source) != nil {
+		return fmt.Errorf("egress_pool_probe_unavailable")
+	}
+	return nil
 }
 
 func (m *Manager) fetchUpstreamViaNode(ctx context.Context, nodeName string, targetURL string) (reached bool, statusCode int, bodyText string, fetchErr string) {
@@ -219,7 +153,7 @@ func (m *Manager) LookupNodeGeo(ctx context.Context, name string, force bool) (*
 	}
 	var geo GeoLocation
 	var lookupErr error
-	err := m.withProbeNode(ctx, nodeName, func(client *http.Client) error {
+	err := m.withProbeNode(ctx, entry.NodeID, func(client *http.Client) error {
 		g, gErr := LookupIPGeoWithFallback(ctx, m.aiHomeDir, m.homeDir, "", client, m.nowMS())
 		if gErr != nil {
 			lookupErr = gErr
@@ -260,7 +194,7 @@ func (m *Manager) ProbeUpstreamViaNode(ctx context.Context, upstream *UpstreamIn
 		return UpstreamProbeResult{Status: "skipped", Reason: "node_unreachable", Node: target}
 	}
 
-	reached, statusCode, bodyText, netErr := m.fetchUpstreamViaNode(ctx, target, probeURL)
+	reached, statusCode, bodyText, netErr := m.fetchUpstreamViaNode(ctx, entry.NodeID, probeURL)
 	if !reached && (netErr == "egress_pool_probe_unavailable" || netErr == "egress_pool_node_unknown" || netErr == "egress_pool_probe_select_failed" || netErr == "probe_client_failed") {
 		return UpstreamProbeResult{Status: "skipped", Reason: netErr, Node: target}
 	}

@@ -5,9 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"os"
-	"path/filepath"
+	"errors"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/runtime/egresssource"
 )
 
 // PoolFingerprint covers the ordered inputs to the engine. A tag depends on
@@ -43,22 +44,7 @@ func engineFingerprint(nodes []ProxyNode) string {
 
 // Cross-process writes use atomic renames. Poll only metadata on the fast
 // path; the normal maintenance tick also checks content for missed changes.
-type sourceStamp struct {
-	mtime int64
-	size  int64
-}
-
-func poolSources(home string) [3]sourceStamp {
-	var stamps [3]sourceStamp
-	for i, path := range []string{"proxy-pool.json", "subscription-aggregator.json", "run/ssh-proxy-endpoints.json"} {
-		if info, err := os.Stat(filepath.Join(home, path)); err == nil {
-			stamps[i] = sourceStamp{info.ModTime().UnixNano(), info.Size()}
-		}
-	}
-	return stamps
-}
-
-func (m *Manager) watchPoolSources(ctx context.Context, stamps [3]sourceStamp) {
+func (m *Manager) watchPoolSources(ctx context.Context, stamps egresssource.Revision) {
 	defer m.daemonWG.Done()
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
@@ -67,52 +53,108 @@ func (m *Manager) watchPoolSources(ctx context.Context, stamps [3]sourceStamp) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			next := poolSources(m.aiHomeDir)
-			if next == stamps || m.supervisor.IsStarting() {
+			next := egresssource.Read(m.aiHomeDir)
+			// A rejected first reconcile has no ready core to compare against.
+			// Retry even if the new stamps were already seen during startup.
+			if next == stamps && !m.supervisor.generationRetryPending() {
 				continue
 			}
-			stamps = next
-			if !m.reloadPoolIfChanged(ctx) && m.supervisor.Ready() {
+			reloaded, busy := m.tryReloadPool(ctx)
+			if busy {
+				continue // Never consume an edit while another start/reload owns it.
+			}
+			if !reloaded && m.supervisor.Ready() {
 				// A rename or profile edit may change the allowed set without changing the engine.
-				if err := m.ReconcileLanes(ctx); err != nil && m.logger != nil {
+				if err := m.ReconcileLanes(ctx); errors.Is(err, errPoolGenerationChanged) {
+					continue
+				} else if err != nil && m.logger != nil {
 					m.logger("egress pool replan failed: " + err.Error())
 				}
 			}
+			stamps = next
 			m.EmitChanged("pool-sources")
 		}
 	}
 }
 
-func (m *Manager) reloadPoolIfChanged(ctx context.Context) bool {
-	if m == nil || m.supervisor == nil || ctx.Err() != nil {
-		return false
-	}
+func (s *PoolSupervisor) generationRetryPending() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.retryGeneration
+}
+
+func (m *Manager) cachePoolFingerprint(fingerprint string) {
 	m.poolMu.Lock()
-	defer m.poolMu.Unlock()
-	if m.supervisor.IsStarting() {
-		return false
+	m.poolFingerprint = fingerprint
+	m.poolMu.Unlock()
+}
+
+func (m *Manager) reloadPoolIfChanged(ctx context.Context) bool {
+	reloaded, _ := m.tryReloadPool(ctx)
+	return reloaded
+}
+
+func (m *Manager) tryReloadPool(ctx context.Context) (reloaded, busy bool) {
+	if m == nil || m.supervisor == nil || ctx.Err() != nil {
+		return false, false
 	}
+	// Reserve the reload, not a mutex: Start can re-enter maintenance and
+	// needs daemonMu. No pool or generation lock spans controller I/O.
+	s := m.supervisor
+	s.mu.Lock()
+	if s.startInFlight != nil || s.reloadInFlight {
+		s.mu.Unlock()
+		return false, true
+	}
+	s.reloadInFlight = true
+	active, gen, retry := s.publishedState, s.generation, s.retryGeneration
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.reloadInFlight = false
+		s.mu.Unlock()
+	}()
+
 	fingerprint := PoolFingerprint(m.aiHomeDir)
-	if fingerprint == "" || fingerprint == m.poolFingerprint {
-		return false
-	}
-	if !m.supervisor.Ready() && !HasAnyEgressPoolBinding(ctx, m.aiHomeDir) {
-		m.poolFingerprint = fingerprint
-		return false
-	}
-	if m.supervisor.Ready() {
-		if state, err := ReadPoolStateFile(m.aiHomeDir); err == nil && state.EngineFingerprint == fingerprint {
-			m.poolFingerprint = fingerprint
-			return false
+	if active != nil {
+		// Compare with the actual build, never a sample taken before Start.
+		if fingerprint != "" && active.EngineFingerprint == fingerprint && m.checkPoolGeneration(active) == nil {
+			m.cachePoolFingerprint(fingerprint)
+			return false, false
 		}
-		m.StopPool()
+		if !s.stopGeneration(active.CorePID, 0, active, false) {
+			return false, true
+		}
+		gen++ // stopGeneration advanced exactly once; any later Stop cancels our start.
+		m.EmitChanged("pool-stopped")
+		m.cachePoolFingerprint("")
+	} else if !retry {
+		m.poolMu.Lock()
+		unchanged := fingerprint == m.poolFingerprint
+		m.poolMu.Unlock()
+		if fingerprint == "" || unchanged {
+			return false, false
+		}
+		if !HasAnyEgressPoolBinding(ctx, m.aiHomeDir) {
+			m.cachePoolFingerprint(fingerprint)
+			return false, false
+		}
 	}
-	if result := m.StartPool(ctx); !result.OK {
+	if fingerprint == "" || ctx.Err() != nil {
+		return false, false
+	}
+	if result := s.start(ctx, &gen); !result.OK {
 		if m.logger != nil {
 			m.logger("egress pool reload failed: " + result.Error)
 		}
-		return false
+		return false, false
 	}
-	m.poolFingerprint = fingerprint
-	return true
+	m.touchPoolActivity()
+	s.mu.Lock()
+	built := s.publishedState
+	s.mu.Unlock()
+	if built != nil {
+		m.cachePoolFingerprint(built.EngineFingerprint)
+	}
+	return true, false
 }

@@ -31,6 +31,7 @@ const (
 
 // PoolStateFile 对应 <aiHomeDir>/run/egress-pool/state.json。
 type PoolStateFile struct {
+	SourceRevision    string              `json:"sourceRevision,omitempty"`
 	NodeIDs           map[string]string   `json:"nodeIds,omitempty"`
 	EngineFingerprint string              `json:"engineFingerprint,omitempty"`
 	Version           int                 `json:"version"`
@@ -143,7 +144,8 @@ func ReadPoolStateFile(aiHomeDir string) (*PoolStateFile, error) {
 		}
 	}
 	return &PoolStateFile{
-		NodeIDs: nodeIDs, EngineFingerprint: stringField(doc["engineFingerprint"]),
+		SourceRevision: stringField(doc["sourceRevision"]),
+		NodeIDs:        nodeIDs, EngineFingerprint: stringField(doc["engineFingerprint"]),
 		Version:        stateFileVersion,
 		OwnerPID:       ownerPID,
 		CorePID:        corePID,
@@ -186,24 +188,33 @@ func ReadPoolRuntimeConfig(aiHomeDir string) (*PoolRuntimeConfig, bool) {
 	if trimmed == "" {
 		return nil, false
 	}
-	// 先按 state.json 的 coreKind 读对应的配置文件，避免旧内核的
-	// config.json / sing-box.json 残留导致节点名与车道映射错位。
 	if state, err := ReadPoolStateFile(trimmed); err == nil && state != nil {
-		switch strings.TrimPrefix(strings.ToLower(strings.TrimSpace(state.CoreKind)), "plugin:") {
-		case "sing-box":
-			if cfg, ok := readSingBoxPoolRuntimeConfig(trimmed); ok {
-				return cfg, true
-			}
-		case "mihomo", "":
-			if cfg, ok := readMihomoPoolRuntimeConfig(trimmed); ok {
-				return cfg, true
-			}
-		}
+		return runtimeConfigForState(trimmed, state)
 	}
 	if cfg, ok := readMihomoPoolRuntimeConfig(trimmed); ok {
 		return cfg, true
 	}
 	return readSingBoxPoolRuntimeConfig(trimmed)
+}
+
+func runtimeConfigForState(home string, state *PoolStateFile) (*PoolRuntimeConfig, bool) {
+	var cfg *PoolRuntimeConfig
+	switch strings.TrimPrefix(strings.ToLower(strings.TrimSpace(state.CoreKind)), "plugin:") {
+	case "sing-box":
+		cfg, _ = readSingBoxPoolRuntimeConfig(home)
+	case "mihomo":
+		cfg, _ = readMihomoPoolRuntimeConfig(home)
+	default:
+		// Legacy state and third-party engines may not identify their format.
+		cfg, _ = readMihomoPoolRuntimeConfig(home)
+		if cfg == nil || cfg.Secret != state.Secret || cfg.ControllerPort != state.ControllerPort {
+			cfg, _ = readSingBoxPoolRuntimeConfig(home)
+		}
+	}
+	if cfg == nil || state.Secret == "" || cfg.Secret != state.Secret || state.ControllerPort <= 0 || cfg.ControllerPort != state.ControllerPort {
+		return nil, false
+	}
+	return cfg, true
 }
 
 func readMihomoPoolRuntimeConfig(aiHomeDir string) (*PoolRuntimeConfig, bool) {

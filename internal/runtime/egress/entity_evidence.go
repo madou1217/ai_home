@@ -106,6 +106,7 @@ type ResourceReferenceCounts struct {
 
 // ResourceNodeView 是出口资源树里的节点展示行（不携带任何账号级证据）。
 type ResourceNodeView struct {
+	PoolIDs         []string                 `json:"poolIds,omitempty"`
 	NodeID          string                   `json:"nodeId"`
 	Name            string                   `json:"name"`
 	Protocol        string                   `json:"protocol"`
@@ -125,6 +126,7 @@ type ResourceNodeView struct {
 
 // ResourcePoolView 是资源树中的单池视图。
 type ResourcePoolView struct {
+	NodeIDs                     []string           `json:"nodeIds"`
 	PoolID                      string             `json:"poolId"`
 	PoolGroupID                 string             `json:"poolGroupId"`
 	Name                        string             `json:"name"`
@@ -138,6 +140,7 @@ type ResourcePoolView struct {
 
 // ResourceGroupView 是资源树中的池分组视图。
 type ResourceGroupView struct {
+	PoolIDs     []string           `json:"poolIds"`
 	PoolGroupID string             `json:"poolGroupId"`
 	Name        string             `json:"name"`
 	Description string             `json:"description,omitempty"`
@@ -537,44 +540,14 @@ func (s *EntityStore) ListNodes(ctx context.Context) []NodeEntity {
 
 // ListPools 读取 egress:entity:pool:* 下的有效池实体。
 func (s *EntityStore) ListPools(ctx context.Context) []ProxyPoolEntity {
-	kv, err := readKVPrefix(ctx, s.aiHomeDir, entityPoolPrefix)
-	if err != nil {
-		return nil
-	}
-	var out []ProxyPoolEntity
-	for key, val := range kv {
-		id := strings.TrimPrefix(key, entityPoolPrefix)
-		var m map[string]any
-		if json.Unmarshal([]byte(val), &m) != nil {
-			continue
-		}
-		if ent, err := NormalizeProxyPool(m); err == nil && ent.PoolID == id {
-			out = append(out, ent)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].PoolID < out[j].PoolID })
-	return out
+	pools, _, _ := s.readPoolEntities(ctx)
+	return pools
 }
 
 // ListPoolGroups 读取 egress:entity:pool-group:* 下的有效池分组实体。
 func (s *EntityStore) ListPoolGroups(ctx context.Context) []PoolGroupEntity {
-	kv, err := readKVPrefix(ctx, s.aiHomeDir, entityPoolGroupPrefix)
-	if err != nil {
-		return nil
-	}
-	var out []PoolGroupEntity
-	for key, val := range kv {
-		id := strings.TrimPrefix(key, entityPoolGroupPrefix)
-		var m map[string]any
-		if json.Unmarshal([]byte(val), &m) != nil {
-			continue
-		}
-		if ent, err := NormalizePoolGroup(m); err == nil && ent.PoolGroupID == id {
-			out = append(out, ent)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].PoolGroupID < out[j].PoolGroupID })
-	return out
+	_, groups, _ := s.readPoolEntities(ctx)
+	return groups
 }
 
 // GetAssignment 读取单账号分配投影。
@@ -891,6 +864,81 @@ func (s *EvidenceStore) trimExcess(ctx context.Context) {
 	for _, victim := range items[:len(items)-s.maxRecords] {
 		_ = deleteKV(ctx, s.aiHomeDir, victim.key)
 	}
+}
+
+// The key survives a damaged JSON value. Recover the narrowest trustworthy
+// owner instead of treating an account failure as a provider-wide denial.
+type evidenceOwner struct {
+	host, provider, account string
+}
+
+func scopedKeyOwner(key string) (evidenceOwner, bool) {
+	key = strings.TrimPrefix(key, scopedEvidencePrefix)
+	var owner evidenceOwner
+	if rest, ok := strings.CutPrefix(key, "account|"); ok {
+		account, tail, ok := strings.Cut(rest, "|")
+		ref, err := url.PathUnescape(account)
+		if !ok || err != nil || strings.TrimSpace(ref) == "" {
+			return owner, false
+		}
+		owner.account = strings.TrimSpace(ref)
+		key = tail
+	}
+	parts := strings.SplitN(key, "|", 5)
+	if len(parts) < 4 || parts[0] != "provider" || parts[2] != "upstream" {
+		return owner, false
+	}
+	provider, err := url.PathUnescape(parts[1])
+	if err != nil {
+		return owner, false
+	}
+	host, err := url.PathUnescape(parts[3])
+	owner.provider = strings.ToLower(strings.TrimSpace(provider))
+	owner.host = NormalizeUpstreamID(host)
+	return owner, err == nil && owner.provider != "" && owner.host != ""
+}
+
+// Decode each record once. A failed scan or an unattributable corrupt record
+// cannot be safely interpreted as an empty set of restrictions.
+func (s *upstreamSnapshot) indexScopedEvidence(kv map[string]string) bool {
+	for key, raw := range kv {
+		if strings.HasPrefix(key, scopedEvidencePrefix+"legacy:") {
+			continue // Legacy-only facts have no authority over a lane.
+		}
+		owner, keyed := scopedKeyOwner(key)
+		var parsed UpstreamEvidenceEntry
+		decoded := json.Unmarshal([]byte(raw), &parsed) == nil
+		entry, ok := normalizeScopedEvidenceEntry(parsed)
+		if !keyed && decoded && entry.Scope == ScopeLegacy && entry.Status != "" &&
+			(parsed.Scope == "" || parsed.Scope == ScopeLegacy) {
+			continue
+		}
+		valid := decoded && ok && entry.Scope != ScopeLegacy && entry.At > 0 &&
+			(entry.Status == "ok" || entry.Status == "blocked" || entry.Status == "reachable")
+		if keyed && (owner.host != entry.UpstreamID || owner.provider != entry.Provider || owner.account != entry.AccountRef ||
+			(owner.account != "") != (entry.Scope == ScopeAccountUpstream)) {
+			valid = false
+		}
+		if !valid {
+			if !keyed {
+				// Older keys may not encode a scope. A readable document can
+				// still identify the upstream without trusting its verdict.
+				if !decoded || NormalizeUpstreamID(parsed.UpstreamID) == "" {
+					return false
+				}
+				owner = evidenceOwner{host: NormalizeUpstreamID(parsed.UpstreamID), provider: strings.ToLower(strings.TrimSpace(parsed.Provider)), account: strings.TrimSpace(parsed.AccountRef)}
+			}
+			if s.invalid == nil {
+				s.invalid = make(map[evidenceOwner]bool)
+			}
+			s.invalid[owner] = true
+			continue
+		}
+		if bucket := s.hosts[entry.UpstreamID]; bucket != nil {
+			bucket.scoped = append(bucket.scoped, entry)
+		}
+	}
+	return true
 }
 
 // ListEvidence 读取并按多维过滤条件检索实测记录。

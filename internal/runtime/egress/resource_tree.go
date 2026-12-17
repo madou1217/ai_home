@@ -7,63 +7,58 @@ import (
 
 // BuildResourceTreeView is the compatibility entry for callers without a live controller.
 func BuildResourceTreeView(ctx context.Context, store *EntityStore, assignments []AccountEgressAssignment, snapshots []NodeSnapshotView) []ResourceGroupView {
-	return resourceTree(ctx, store, &runtimeSnapshot{assignments: assignments, snapshots: snapshots, plannerNode: plannerNodes(snapshots, nil)})
+	return resourceTree(ctx, store, &runtimeSnapshot{assignments: assignments, snapshots: snapshots})
 }
 
-// Read facts once, join memberships by ID, and project only safe fields.
-// A profile's saved custom groups are also usable as pools. These are derived
-// references, not a second copy of the subscription or account state.
+// Build the flat resource projection once. Only tree/list endpoints expand
+// the edges, never node details or the paginated picker.
+type resourceProjection struct {
+	directory  *poolDirectory
+	rows       map[string]ResourceNodeView
+	unassigned []string
+}
+
 func resourceTree(ctx context.Context, store *EntityStore, snap *runtimeSnapshot) []ResourceGroupView {
-	var pools []ProxyPoolEntity
-	var groups []PoolGroupEntity
+	r := projectResources(ctx, store, snap)
+	if r == nil {
+		return []ResourceGroupView{}
+	}
+	return r.tree()
+}
+
+func projectResources(ctx context.Context, store *EntityStore, snap *runtimeSnapshot) *resourceProjection {
 	var persisted []NodeEntity
 	if store != nil {
-		pools = store.ListPools(ctx)
-		groups = store.ListPoolGroups(ctx)
 		persisted = store.ListNodes(ctx)
 	}
 	snapshots := snap.snapshots
 	nodes := entitiesFromSnapshots(snapshots)
-	ix := newMembershipIndex(snap.plannerNode, snap.refs, snap.catalog, pools, groups)
-	byID := make(map[string]NodeEntity, len(nodes))
-	for _, n := range nodes {
-		if !snap.ready {
-			n.RuntimeName = ""
-			n.Lifecycle = "configured"
+	ix := snap.membership
+	if ix.directory == nil || (len(snapshots) == 0 && len(persisted) != 0) {
+		// Compatibility entry point and migration-only records. Never add such
+		// records to a live controller index or make them routable.
+		var pools []ProxyPoolEntity
+		var groups []PoolGroupEntity
+		if store != nil {
+			var err error
+			pools, groups, err = store.readPoolEntities(ctx)
+			if err != nil {
+				return nil
+			}
 		}
-		byID[n.NodeID] = n
-	}
-	if len(snapshots) == 0 {
-		ix.nodes = newNodeIndex(len(persisted)) // don't mutate the ledger's shared snapshot
-	}
-	for _, n := range persisted {
-		if id := ix.nodes.resolve(n.NodeID); id != "" {
-			current := byID[id]
-			current.Tags = n.Tags
-			current.Source = n.Source
-			byID[id] = current
-		} else if len(snapshots) == 0 && store != nil {
-			// A migration-only record is not proof of a running node.
-			n.RuntimeName = ""
-			n.Lifecycle = "unavailable"
-			byID[n.NodeID] = n
-			nodes = append(nodes, n)
-			ix.nodes.add(len(nodes)-1, n.NodeID, n.ExitIdentity)
+		if len(snapshots) == 0 {
+			nodes = persisted
 		}
-	}
-	if len(pools) == 0 {
-		ids := make([]string, 0, len(nodes))
-		for _, n := range nodes {
-			ids = append(ids, n.NodeID)
+		pn := make([]PlannerNode, len(nodes))
+		for i, n := range nodes {
+			pn[i] = PlannerNode{NodeID: n.NodeID, Identity: n.ExitIdentity, legacyID: BuildNodeEntityID(n.Protocol, n.Server, n.Port)}
 		}
-		pools = []ProxyPoolEntity{{PoolID: "default", PoolGroupID: "default", Name: "出口池", NodeIDs: ids, Enabled: true}}
+		ix = newMembershipIndex(pn, nodeIndex{}, snap.catalog, pools, groups)
 	}
-	pools = appendCatalogPools(pools, snap.catalog)
-	// Count distinct pool memberships once. Assignments are unique by account;
-	// use their effective scope, not every member of every pool.
+	r := &resourceProjection{directory: ix.directory, rows: make(map[string]ResourceNodeView, len(nodes))}
 	counts := make(map[string]*ResourceReferenceCounts, len(nodes))
 	for _, n := range nodes {
-		counts[n.NodeID] = &ResourceReferenceCounts{}
+		counts[n.NodeID] = &ResourceReferenceCounts{Pools: len(ix.directory.byNode[n.NodeID])}
 	}
 	seenAccounts := make(map[string]bool)
 	all := 0
@@ -95,7 +90,7 @@ func resourceTree(ctx context.Context, store *EntityStore, snap *runtimeSnapshot
 		}
 		for ref, urls := range snap.state.SessionLanes {
 			for _, lease := range DescribeSessionLeases(store.aiHomeDir, ref, len(urls), nil) {
-				if lease.Alive {
+				if lease.Alive && lease.Slot >= 0 && lease.Slot < len(urls) {
 					if count := counts[byURL[urls[lease.Slot]]]; count != nil {
 						count.Sessions++
 					}
@@ -104,87 +99,101 @@ func resourceTree(ctx context.Context, store *EntityStore, snap *runtimeSnapshot
 		}
 	}
 	health, policy := deriveSharedHealthAndPolicy(snapshots)
-	rowFor := func(id string) ResourceNodeView {
-		row := safeResourceNodeView(byID[id])
-		row.RuntimeName = byID[id].RuntimeName
+	for _, n := range nodes {
+		id := n.NodeID
+		row := safeResourceNodeView(n)
+		if snap.ready {
+			row.RuntimeName = n.RuntimeName
+		} else if len(snapshots) == 0 {
+			row.Lifecycle = "unavailable"
+		} else {
+			row.Lifecycle = "configured"
+		}
 		row.ReferenceCounts = counts[id]
 		row.NodeHealth = health[id]
 		row.NodePolicy = policy[id]
-		return row
+		r.rows[id] = row
+		if counts[id].Pools == 0 {
+			r.unassigned = append(r.unassigned, id)
+		}
 	}
-	byPool := make(map[string]ResourcePoolView, len(pools))
-	groupIndex := make(map[string]int, len(groups))
-	for i, g := range groups {
-		groupIndex[g.PoolGroupID] = i
+	for _, n := range persisted {
+		if id := ix.nodes.resolve(n.NodeID); id != "" {
+			row := r.rows[id]
+			row.Tags = n.Tags
+			row.Source = n.Source
+			r.rows[id] = row
+		}
 	}
-	for _, p := range pools {
-		if _, exists := byPool[p.PoolID]; exists {
-			continue
-		}
-		view := ResourcePoolView{PoolID: p.PoolID, PoolGroupID: p.PoolGroupID, Name: firstNonEmpty(p.Name, p.PoolID), SelectionModeDefault: p.SelectionModeDefault, RotationPolicy: p.RotationPolicy, HealthPolicy: p.HealthPolicy, UpstreamCompatibilityPolicy: p.UpstreamCompatibilityPolicy, Enabled: p.Enabled, Nodes: []ResourceNodeView{}}
-		seen := make(map[string]bool, len(p.NodeIDs))
-		for _, ref := range p.NodeIDs {
-			id := ix.nodes.resolve(ref)
-			if id == "" || seen[id] {
-				continue
-			}
-			seen[id] = true
-			counts[id].Pools++
-			row := rowFor(id)
-			row.Membership = &ResourceMembership{PoolID: p.PoolID, NodeID: id, Enabled: p.Enabled}
-			view.Nodes = append(view.Nodes, row)
-		}
-		byPool[p.PoolID] = view
-		gid := p.PoolGroupID
-		if gid == "" {
-			continue
-		}
-		i, ok := groupIndex[gid]
-		if !ok {
-			name := gid
-			for _, cg := range snap.catalog {
-				if cg.ProfileID == gid {
-					name = cg.ProfileName
-					break
-				}
-			}
-			i = len(groups)
-			groupIndex[gid] = i
-			groups = append(groups, PoolGroupEntity{PoolGroupID: gid, Name: name, Enabled: true})
-		}
-		groups[i].PoolIDs = append(groups[i].PoolIDs, p.PoolID)
+	return r
+}
+
+func (r *resourceProjection) node(id string) (*ResourceNodeView, bool) {
+	row, ok := r.rows[id]
+	if !ok {
+		return nil, false
 	}
-	result := make([]ResourceGroupView, 0, len(groups)+2)
-	assigned := make(map[string]bool, len(pools))
-	for _, g := range groups {
-		view := ResourceGroupView{PoolGroupID: g.PoolGroupID, Name: firstNonEmpty(g.Name, g.PoolGroupID), Description: g.Description, Enabled: g.Enabled, Pools: []ResourcePoolView{}}
-		seen := map[string]bool{}
+	row.PoolIDs = r.directory.byNode[id]
+	if len(row.PoolIDs) == 1 {
+		pid := row.PoolIDs[0]
+		row.Membership = &ResourceMembership{PoolID: pid, NodeID: id, Enabled: r.directory.summaries[r.directory.byPool[pid]].Enabled}
+	}
+	return &row, true
+}
+
+func (r *resourceProjection) pool(id string) (*ResourcePoolView, bool) {
+	var p ProxyPoolEntity
+	if i, ok := r.directory.byPool[id]; ok {
+		p = r.directory.pools[i]
+	} else if id == "unassigned" && len(r.unassigned) != 0 {
+		p = ProxyPoolEntity{PoolID: id, PoolGroupID: id, Name: "未分配节点", Enabled: true, NodeIDs: r.unassigned}
+	} else {
+		return nil, false
+	}
+	view := &ResourcePoolView{
+		PoolID: p.PoolID, PoolGroupID: p.PoolGroupID, Name: p.Name, Enabled: p.Enabled,
+		SelectionModeDefault: p.SelectionModeDefault, RotationPolicy: p.RotationPolicy,
+		HealthPolicy: p.HealthPolicy, UpstreamCompatibilityPolicy: p.UpstreamCompatibilityPolicy,
+		NodeIDs: p.NodeIDs, Nodes: make([]ResourceNodeView, 0, len(p.NodeIDs)),
+	}
+	for _, nodeID := range p.NodeIDs {
+		row := r.rows[nodeID]
+		if i, ok := r.directory.byPool[id]; ok {
+			row.Membership = &ResourceMembership{PoolID: id, NodeID: nodeID, Enabled: r.directory.summaries[i].Enabled}
+		}
+		view.Nodes = append(view.Nodes, row)
+	}
+	return view, true
+}
+
+func (r *resourceProjection) tree() []ResourceGroupView {
+	d := r.directory
+	byPool := make(map[string]*ResourcePoolView, len(d.pools))
+	result := make([]ResourceGroupView, 0, len(d.groups)+2)
+	for _, g := range d.groups {
+		view := ResourceGroupView{PoolGroupID: g.PoolGroupID, Name: firstNonEmpty(g.Name, g.PoolGroupID), Description: g.Description, Enabled: g.Enabled, PoolIDs: append([]string{}, g.PoolIDs...), Pools: []ResourcePoolView{}}
 		for _, id := range g.PoolIDs {
-			if p, ok := byPool[id]; ok && !seen[id] {
-				view.Pools = append(view.Pools, p)
-				seen[id] = true
-				assigned[id] = true
+			if byPool[id] == nil {
+				byPool[id], _ = r.pool(id)
 			}
+			view.Pools = append(view.Pools, *byPool[id])
 		}
 		result = append(result, view)
 	}
-	var other []ResourcePoolView
-	for _, p := range pools {
-		if !assigned[p.PoolID] {
-			other = append(other, byPool[p.PoolID])
+	other := ResourceGroupView{PoolGroupID: "ungrouped", Name: "未分组池", Enabled: true}
+	for _, p := range d.pools {
+		if byPool[p.PoolID] == nil {
+			pool, _ := r.pool(p.PoolID)
+			other.PoolIDs = append(other.PoolIDs, p.PoolID)
+			other.Pools = append(other.Pools, *pool)
 		}
 	}
-	if len(other) > 0 {
-		result = append(result, ResourceGroupView{PoolGroupID: "ungrouped", Name: "未分组池", Enabled: true, Pools: other})
+	if len(other.Pools) > 0 {
+		result = append(result, other)
 	}
-	var unassigned []ResourceNodeView
-	for _, n := range nodes {
-		if counts[n.NodeID].Pools == 0 {
-			unassigned = append(unassigned, rowFor(n.NodeID))
-		}
-	}
-	if len(unassigned) > 0 {
-		result = append(result, ResourceGroupView{PoolGroupID: "unassigned", Name: "未分配节点", Enabled: true, Pools: []ResourcePoolView{{PoolID: "unassigned", PoolGroupID: "unassigned", Name: "未分配节点", Enabled: true, Nodes: unassigned}}})
+	if _, exists := d.byPool["unassigned"]; !exists && len(r.unassigned) > 0 {
+		pool, _ := r.pool("unassigned")
+		result = append(result, ResourceGroupView{PoolGroupID: pool.PoolGroupID, Name: pool.Name, Enabled: true, PoolIDs: []string{pool.PoolID}, Pools: []ResourcePoolView{*pool}})
 	}
 	return result
 }

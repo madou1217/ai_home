@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/madou1217/ai_home/internal/runtime/egresssource"
 	"github.com/madou1217/ai_home/internal/runtime/platform"
 )
 
@@ -61,6 +62,9 @@ func readPoolStateFile(aiHomeDir string) (poolState, bool) {
 	// Node: parsed.version !== 1 即视为损坏（字符串 "1" 也不接受）。
 	version, isNumber := object["version"].(float64)
 	if !isNumber || version != poolStateFileVersion {
+		return poolState{}, false
+	}
+	if rev, present := object["sourceRevision"]; present && rev != egresssource.Read(root).String() {
 		return poolState{}, false
 	}
 	state := poolState{

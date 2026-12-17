@@ -317,9 +317,6 @@ func (handler *Handler) handleNodeAction(responseWriter http.ResponseWriter, req
 
 func parsePoolQuery(request *http.Request) runtimeegress.PoolQueryOptions {
 	values := request.URL.Query()
-	if !values.Has("page") {
-		return runtimeegress.PoolQueryOptions{HasPage: false, Filter: "all"}
-	}
 	page, _ := strconv.Atoi(strings.TrimSpace(values.Get("page")))
 	if page <= 0 {
 		page = 1
@@ -333,7 +330,8 @@ func parsePoolQuery(request *http.Request) runtimeegress.PoolQueryOptions {
 		filter = "all"
 	}
 	return runtimeegress.PoolQueryOptions{
-		HasPage:  true,
+		HasPage:  values.Has("page"),
+		PoolID:   strings.TrimSpace(values.Get("poolId")),
 		Page:     page,
 		PageSize: pageSize,
 		Filter:   filter,

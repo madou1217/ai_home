@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 
 	agyegress "github.com/madou1217/ai_home/internal/adapters/agy/egress"
+	"github.com/madou1217/ai_home/internal/runtime/egresssource"
 )
 
 // EndpointPoolProxy 是“无内核直连池”选出的一个可直接使用的代理出口。
@@ -81,6 +82,7 @@ func selectEndpointPoolProxy(
 	if err != nil {
 		return nil, err
 	}
+	revision := egresssource.Read(aiHomeDir)
 	candidates, err := endpointPoolCandidates(ctx, aiHomeDir, provider, account, assignment)
 	if err != nil {
 		return nil, err
@@ -106,6 +108,9 @@ func selectEndpointPoolProxy(
 		// 读取目录和证据期间规划器可能刚刚发布了拒绝结果。
 		if state, _ := ReadLivePoolState(aiHomeDir, pidAlive); poolLaneBlocked(state, ref) {
 			return nil, errPoolLaneBlocked
+		}
+		if revision != egresssource.Read(aiHomeDir) {
+			return nil, errPoolGenerationChanged
 		}
 		return &EndpointPoolProxy{
 			ProxyURL: proxyURL,
@@ -246,24 +251,11 @@ func endpointDecisionContext(ctx context.Context, home string, account AccountRe
 	if upstream == nil {
 		return nil, errors.New("egress_pool_upstream_unknown")
 	}
-	read := func(key string, dst any) bool {
-		if err != nil {
-			return false
-		}
-		var found bool
-		found, err = readJSONKV(ctx, home, key, dst)
-		return found && err == nil
+	snapshot := loadUpstreamSnapshot(ctx, home, []*UpstreamInfo{upstream}, nil)
+	if reason := snapshot.problem(upstream, account.AccountRef); reason != "" {
+		return nil, errors.New(reason)
 	}
-	dc := upstreamDecision(upstream, ReadServerConfigEgress(ctx, home), read)
-	if err != nil {
-		return nil, errors.New("egress_pool_upstream_policy_read_failed")
-	}
-	kv, err := readKVPrefix(ctx, home, scopedEvidencePrefix)
-	if err != nil {
-		return nil, errors.New("egress_pool_evidence_read_failed")
-	}
-	dc.ScopedEvidence = filterScopedEvidence(kv, ScopedEvidenceQuery{UpstreamID: upstream.ID, Provider: upstream.Provider})
-	return dc, nil
+	return snapshot.decision(upstream), nil
 }
 
 // EndpointPoolNodeCount 返回可直连的池节点数（忽略账号范围）。

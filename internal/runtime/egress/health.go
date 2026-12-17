@@ -98,6 +98,8 @@ type RuntimeNodeEntry struct {
 
 // NodeSnapshotView 是提供给 WebUI 出口池面板的完整单节点视图。
 type NodeSnapshotView struct {
+	PoolIDs             []string `json:"poolIds,omitempty"`
+	score               int
 	legacyIDs           []string
 	Name                string                `json:"name"`
 	NodeID              string                `json:"nodeId"`
@@ -621,6 +623,7 @@ func (l *NodeHealthLedger) snapshotWithIndex(policy *NodePolicy) ([]NodeSnapshot
 			return accounts[i].AccountRef < accounts[j].AccountRef
 		})
 		nodes = append(nodes, NodeSnapshotView{
+			score:               l.preferenceScoreLocked(entry, at),
 			legacyIDs:           entry.legacyIDs,
 			Name:                entry.Name,
 			NodeID:              entry.NodeID,

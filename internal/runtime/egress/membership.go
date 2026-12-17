@@ -11,6 +11,7 @@ import (
 // A nil set means unconstrained, a non-nil empty set means deny everything.
 type nodeSet map[string]struct{}
 type membershipIndex struct {
+	directory   *poolDirectory
 	nodes       nodeIndex
 	groups      map[string]nodeSet
 	pools       map[string]nodeSet
@@ -48,59 +49,18 @@ func newMembershipIndex(nodes []PlannerNode, refs nodeIndex, catalog []CatalogGr
 	if refs.byID == nil {
 		refs = indexPlannerNodes(nodes)
 	}
-	ix := membershipIndex{refs, make(map[string]nodeSet), make(map[string]nodeSet), make(map[string]nodeSet), make(map[string]map[string]bool)}
+	ix := membershipIndex{nodes: refs, groups: make(map[string]nodeSet), pools: make(map[string]nodeSet), poolGroups: make(map[string]nodeSet), poolParents: make(map[string]map[string]bool)}
+	// An explicit stored pool can shadow a generated ID. In that case a
+	// group scope must not silently inherit the explicit pool's members.
+	explicit := make(map[string]bool, len(pools))
+	for _, p := range pools {
+		explicit[p.PoolID] = true
+	}
+	ix.indexPools(nodes, catalog, pools, groups)
 	for _, g := range catalog {
-		ix.groups[g.ID] = ix.nodes.ids(g.Identities)
-	}
-	if len(pools) == 0 {
-		all := make(nodeSet, len(nodes))
-		for _, n := range nodes {
-			all[n.NodeID] = struct{}{}
-		}
-		ix.pools["default"] = all
-		ix.poolGroups["default"] = all
-		ix.poolParents["default"] = map[string]bool{"default": true}
-	}
-	pools = appendCatalogPools(pools, catalog)
-	enabled := make(map[string]bool)
-	for _, g := range groups {
-		enabled[g.PoolGroupID] = g.Enabled
-	}
-	link := func(groupID, poolID string) {
-		if groupID == "" {
-			return
-		}
-		if ok, exists := enabled[groupID]; exists && !ok {
-			return
-		}
-		members, ok := ix.pools[poolID]
-		if !ok {
-			return
-		}
-		if ix.poolParents[poolID] == nil {
-			ix.poolParents[poolID] = map[string]bool{}
-		}
-		ix.poolParents[poolID][groupID] = true
-		if ix.poolGroups[groupID] == nil {
-			ix.poolGroups[groupID] = nodeSet{}
-		}
-		for id := range members {
-			ix.poolGroups[groupID][id] = struct{}{}
-		}
-	}
-	for _, pool := range pools {
-		if !pool.Enabled {
-			continue
-		}
-		if ok, exists := enabled[pool.PoolGroupID]; exists && !ok {
-			continue
-		}
-		ix.pools[pool.PoolID] = ix.nodes.ids(pool.NodeIDs)
-		link(pool.PoolGroupID, pool.PoolID)
-	}
-	for _, g := range groups {
-		for _, id := range g.PoolIDs {
-			link(g.PoolGroupID, id)
+		// A disabled pool or profile cannot be re-enabled through a group selector.
+		if members, ok := ix.pools[g.ID]; ok && !explicit[g.ID] {
+			ix.groups[g.ID] = members
 		}
 	}
 	return ix
@@ -156,17 +116,23 @@ func (ix membershipIndex) allowed(scope agyegress.PoolScope, poolID, groupID, pi
 }
 
 func planMembership(ctx context.Context, input PlanInput) membershipIndex {
+	if input.membership != nil {
+		return *input.membership
+	}
 	var pools []ProxyPoolEntity
 	var groups []PoolGroupEntity
 	for _, a := range input.Assignments {
-		if strings.TrimSpace(a.PoolID) != "" || strings.TrimSpace(a.PoolGroupID) != "" {
+		if a.Scope.Kind == "groups" || strings.TrimSpace(a.PoolID) != "" || strings.TrimSpace(a.PoolGroupID) != "" {
 			store := NewEntityStore(input.AIHomeDir, nil)
-			pools = store.ListPools(ctx)
-			groups = store.ListPoolGroups(ctx)
+			var err error
+			pools, groups, err = store.readPoolEntities(ctx)
+			if err != nil {
+				return membershipIndex{nodes: indexPlannerNodes(input.Nodes)}
+			}
 			break
 		}
 	}
-	return newMembershipIndex(input.Nodes, input.refs, input.Catalog, pools, groups)
+	return newMembershipIndex(input.Nodes, nodeIndex{}, input.Catalog, pools, groups)
 }
 
 // Account usage is historical. Overlay confirmed live lanes separately without

@@ -202,7 +202,7 @@ func EvaluateNodesForUpstream(
 
 // PlanInput 描述一次车道规划所需的全部只读输入。
 type PlanInput struct {
-	refs        nodeIndex
+	membership  *membershipIndex
 	AIHomeDir   string
 	Accounts    []AccountRecord
 	Overrides   ServerUpstreamOverrides
@@ -303,33 +303,41 @@ func ComputeEgressPlan(ctx context.Context, input PlanInput) PlannedEgressResult
 	var laneOrder []string
 	upstreams := make(map[string]*UpstreamInfo)
 
-	readContext := func(upstream *UpstreamInfo) *UpstreamDecisionContext {
-		if upstream == nil {
-			return nil
-		}
-		if cached, ok := contexts[upstream.decisionKey()]; ok {
-			return cached
-		}
-		dc := ReadUpstreamDecisionContext(ctx, input.AIHomeDir, upstream)
-		if input.Evidence != nil {
-			dc.ScopedEvidence = input.Evidence.ListEvidence(ctx, ScopedEvidenceQuery{
-				UpstreamID:    upstream.ID,
-				IncludeLegacy: false,
-			})
-		}
-		resolveDecisionNodeRefs(dc, membership.nodes)
-		contexts[upstream.decisionKey()] = dc
-		return dc
-	}
-
-	for _, entry := range effectiveBindings {
+	// Resolve bindings once, then release the read transaction before evaluating nodes.
+	targets := make([]*UpstreamInfo, len(effectiveBindings))
+	for i, entry := range effectiveBindings {
 		acc, ok := byRef[entry.accountRef]
 		if !ok {
 			acc = AccountRecord{AccountRef: entry.accountRef, Provider: entry.provider}
 		} else if acc.Provider == "" {
 			acc.Provider = entry.provider
 		}
-		upstream := ResolveAccountUpstream(input.Overrides, acc)
+		effectiveBindings[i].provider = acc.Provider
+		targets[i] = ResolveAccountUpstream(input.Overrides, acc)
+	}
+	home := input.AIHomeDir
+	if home == "" && input.Evidence != nil {
+		home = input.Evidence.aiHomeDir
+	}
+	batch := loadUpstreamSnapshot(ctx, home, targets, nil)
+	readContext := func(upstream *UpstreamInfo, ref string) (*UpstreamDecisionContext, string) {
+		if upstream == nil {
+			return nil, ""
+		}
+		if reason := batch.problem(upstream, ref); reason != "" {
+			return nil, reason
+		}
+		key := upstream.decisionKey()
+		if contexts[key] == nil {
+			dc := batch.decision(upstream)
+			resolveDecisionNodeRefs(dc, membership.nodes)
+			contexts[key] = dc
+		}
+		return contexts[key], ""
+	}
+
+	for i, entry := range effectiveBindings {
+		upstream := targets[i]
 		upstreamID := "unknown"
 		if upstream != nil {
 			upstreamID = upstream.ID
@@ -350,7 +358,11 @@ func ComputeEgressPlan(ctx context.Context, input PlanInput) PlannedEgressResult
 				inScope = append(inScope, input.Nodes[i])
 			}
 		}
-		verdicts := EvaluateNodesForUpstream(readContext(upstream), upstream, acc.Provider, entry.accountRef, inScope, nowMS)
+		dc, readFailure := readContext(upstream, entry.accountRef)
+		var verdicts map[string]ExitVerdict
+		if readFailure == "" {
+			verdicts = EvaluateNodesForUpstream(dc, upstream, entry.provider, entry.accountRef, inScope, nowMS)
+		}
 
 		allowed := make([]string, 0, len(inScope))
 		scopeNames := make([]string, 0, len(inScope))
@@ -361,6 +373,10 @@ func ComputeEgressPlan(ctx context.Context, input PlanInput) PlannedEgressResult
 			scopeNames = append(scopeNames, node.Name)
 			if input.Blocked[node.Name] {
 				blockedCount++
+				continue
+			}
+			if readFailure != "" {
+				denied++
 				continue
 			}
 			v, hasV := verdicts[node.Name]
@@ -379,7 +395,11 @@ func ComputeEgressPlan(ctx context.Context, input PlanInput) PlannedEgressResult
 		if entry.strategy == "sticky" || entry.strategy == "session" {
 			strategy = entry.strategy
 		}
-		sharedKey := SharedLaneKey(upstreamID, acc.Provider, entry.scope, allowed)
+		sharedKey := SharedLaneKey(upstreamID, entry.provider, entry.scope, allowed)
+		if readFailure != "" {
+			// Do not merge a failed read into an unrelated empty/denied shared lane.
+			sharedKey += ":" + readFailure
+		}
 		key := sharedKey
 		switch strategy {
 		case "sticky":
@@ -388,10 +408,10 @@ func ComputeEgressPlan(ctx context.Context, input PlanInput) PlannedEgressResult
 			key = SessionLaneKey(entry.accountRef, 0)
 		}
 
-		blockedReason := ""
-		if len(inScope) == 0 {
+		blockedReason := readFailure
+		if blockedReason == "" && len(inScope) == 0 {
 			blockedReason = "egress_pool_scope_empty"
-		} else if len(allowed) == 0 {
+		} else if blockedReason == "" && len(allowed) == 0 {
 			if blockedCount == len(inScope) {
 				blockedReason = "egress_pool_all_nodes_blocked"
 			} else if pending > 0 {

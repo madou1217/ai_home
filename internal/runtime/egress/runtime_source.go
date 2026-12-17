@@ -1,0 +1,155 @@
+package egress
+
+import (
+	"context"
+	"errors"
+
+	"github.com/madou1217/ai_home/internal/runtime/egresssource"
+)
+
+var errPoolGenerationChanged = errors.New("egress_pool_generation_changed")
+
+// Read the registry once. Tags, endpoint aliases and the group exporter must
+// all refer to these exact nodes. Never borrow config from a previous core.
+func (m *Manager) bindRuntimeSource(snap *runtimeSnapshot) (ProxyPoolData, []ProxyNode, error) {
+	snap.stamps = egresssource.Read(m.aiHomeDir)
+	snap.state, snap.lastError = ReadLivePoolState(m.aiHomeDir, m.pidAlive)
+	data, err := ReadProxyPoolData(m.aiHomeDir)
+	if err != nil {
+		return data, nil, err
+	}
+	nodes := usablePoolNodes(data)
+	source := indexSourceNodes(data.Nodes)
+	entries := make([]RuntimeNodeEntry, 0, len(nodes))
+	if state := snap.state; state == nil {
+		for _, n := range nodes {
+			entries = append(entries, runtimeEntryFromProxy(n.ID, n, true))
+		}
+	} else {
+		if state.EngineFingerprint != "" && state.EngineFingerprint != engineFingerprint(nodes) {
+			return data, nil, errPoolGenerationChanged
+		}
+		cfg, ok := runtimeConfigForState(m.aiHomeDir, state)
+		if !ok {
+			return data, nil, errors.New("egress_pool_config_unavailable")
+		}
+		snap.cfg = cfg
+		usable := make(map[string]int, len(nodes))
+		for i, node := range nodes {
+			usable[NodeEntityID(node)] = i
+		}
+		for _, p := range cfg.Proxies {
+			id := state.NodeIDs[p.Name]
+			if len(state.NodeIDs) == 0 {
+				id = source.resolve(BuildExitIdentity(p.Type, p.Server, p.Port))
+			}
+			i, ok := usable[id]
+			if !ok {
+				continue
+			}
+			node := nodes[i]
+			if NormalizeServer(node.Server) != NormalizeServer(p.Server) || node.Port != p.Port {
+				continue
+			}
+			entry := runtimeEntryFromProxy(p.Name, node, true)
+			entry.generation = state.StartedAt
+			entries = append(entries, entry)
+		}
+	}
+	m.health.bindSourceEntries(entries, source)
+	return data, nodes, nil
+}
+
+func (m *Manager) syncHealthBindingsLocked() error {
+	m.syncMu.Lock()
+	defer m.syncMu.Unlock()
+	_, _, err := m.bindRuntimeSource(&runtimeSnapshot{})
+	return err
+}
+
+// Capture the immutable health index and preference scores under the same
+// binding lock. No controller I/O, account reads or planning under this lock.
+func (m *Manager) captureRuntimeSource(ctx context.Context, snap *runtimeSnapshot, catalog bool) error {
+	m.syncMu.Lock()
+	data, usable, err := m.bindRuntimeSource(snap)
+	if err == nil {
+		snap.policy, err = ReadNodePolicyStrict(ctx, m.aiHomeDir)
+	}
+	if err == nil {
+		snap.snapshots, snap.events, snap.refs = m.health.snapshotWithIndex(&snap.policy)
+	}
+	m.syncMu.Unlock()
+	if err != nil {
+		return err
+	}
+	if catalog {
+		snap.catalog = readAggregatorCatalogGroups(m.aiHomeDir, data, usable)
+		snap.plannerNode = plannerNodes(snap.snapshots, snap.catalog)
+	}
+	if snap.stamps != egresssource.Read(m.aiHomeDir) {
+		return errPoolGenerationChanged
+	}
+	return nil
+}
+
+func poolLanesCurrent(home string, state *PoolStateFile) bool {
+	if state.SourceRevision != "" {
+		return state.SourceRevision == egresssource.Read(home).String()
+	}
+	return state.EngineFingerprint == "" || state.EngineFingerprint == PoolFingerprint(home)
+}
+
+func (m *Manager) checkSelectionSource(snap *runtimeSnapshot) error {
+	if snap.state == nil || snap.stamps != egresssource.Read(m.aiHomeDir) {
+		return errPoolGenerationChanged
+	}
+	return m.checkPoolGeneration(snap.state)
+}
+
+func (m *Manager) compilePlan(ctx context.Context, snap *runtimeSnapshot) error {
+	var err error
+	snap.accounts, err = ListKnownAccounts(ctx, m.aiHomeDir)
+	if err != nil {
+		return err
+	}
+	snap.bindings, err = readBindingsForAccounts(ctx, m.aiHomeDir, snap.accounts)
+	if err != nil {
+		return errors.New("egress_pool_bindings_read_failed")
+	}
+	pools, groups, err := m.entities.readPoolEntities(ctx)
+	if err != nil {
+		return err
+	}
+	snap.membership = newMembershipIndex(snap.plannerNode, snap.refs, snap.catalog, pools, groups)
+	snap.assignments = m.assignments.listAssignments(ctx, snap.bindings)
+	snap.overrides, err = readServerUpstreamOverrides(ctx, m.aiHomeDir)
+	if err != nil {
+		return errors.New("egress_pool_server_config_read_failed")
+	}
+	blocked := make(map[string]bool)
+	for _, s := range snap.snapshots {
+		if s.Blocked {
+			blocked[s.Name] = true
+		}
+	}
+	laneSlots := DefaultLaneSlots
+	if snap.cfg != nil && len(snap.cfg.LanePorts) > 0 {
+		laneSlots = len(snap.cfg.LanePorts)
+	}
+	snap.plannedAt = m.nowMS()
+	snap.plan = ComputeEgressPlan(ctx, PlanInput{
+		AIHomeDir: m.aiHomeDir, Accounts: snap.accounts, Overrides: snap.overrides,
+		Nodes: snap.plannerNode, membership: &snap.membership,
+		Blocked: blocked, LaneSlots: laneSlots, Bindings: snap.bindings,
+		Assignments: snap.assignments, Evidence: m.evidence, NowMS: snap.plannedAt,
+	})
+	return nil
+}
+
+func (m *Manager) computeCurrentPlan(ctx context.Context) PlannedEgressResult {
+	snap := &runtimeSnapshot{}
+	if m.captureRuntimeSource(ctx, snap, true) != nil || m.compilePlan(ctx, snap) != nil {
+		return PlannedEgressResult{}
+	}
+	return snap.plan
+}

@@ -79,6 +79,9 @@ func poolLaneFromState(state *PoolStateFile, home, ref string, session bool, pid
 	if state == nil || ref == "" {
 		return "", nil
 	}
+	if !poolLanesCurrent(home, state) {
+		return "", errPoolGenerationChanged
+	}
 	if poolLaneBlocked(state, ref) {
 		return "", errPoolLaneBlocked
 	}
@@ -104,7 +107,7 @@ func launchPoolStrategy(ctx context.Context, aiHomeDir, provider, accountRef str
 		}
 		state, unavailable := ReadLivePoolState(aiHomeDir, nil)
 		lane, err := poolLaneFromState(state, aiHomeDir, ref, bindingUsesSessionLanes(binding), os.Getpid(), nil, 0)
-		if err != nil {
+		if err != nil && !errors.Is(err, errPoolGenerationChanged) {
 			return LaunchEgress{}, err
 		}
 		if lane != "" {

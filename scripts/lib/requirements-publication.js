@@ -177,8 +177,20 @@ function verifyPublication(item, git) {
     plan.sourceRef, plan.receiptRef]).split('\n');
   const direct = (ref, type, sha) => rows.some((row) => row.trimEnd() === `${ref} ${type} ${sha}`);
   const tag = git(['show-ref', '--verify', '--hash', plan.receiptRef]);
-  if (!direct(plan.sourceRef, 'commit', plan.sourceCommit) || !direct(plan.receiptRef, 'tag', tag)
+  if ((git.receiptOid && tag !== git.receiptOid) || !direct(plan.sourceRef, 'commit', plan.sourceCommit) || !direct(plan.receiptRef, 'tag', tag)
     || Number(git(['cat-file', '-s', tag])) > 32768) return false;
+  if (git.receiptOid) {
+    // Preserve the Go receipt field order and JSON escaping. Include the final
+    // newline in the object hash; git() trims it from display output.
+    const { sourceRef, sourceCommit, sourceTree, candidateSha, revision, operationId, receiptRef, publishedAt } = plan;
+    const body = JSON.stringify({ workspace: item.workspacePath, requirementId: item.id,
+      sourceRef, sourceCommit, sourceTree, candidateSha, revision, operationId, receiptRef, publishedAt })
+      .replace(/[<>&\u2028\u2029]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+    const raw = `object ${sourceCommit}\ntype commit\ntag ${operationId}\ntagger AI Home <aih@localhost> ${Math.floor(publishedAt / 1000)} +0000\n\n${body}\n`;
+    const oid = createHash(sourceCommit.length === 40 ? 'sha1' : 'sha256')
+      .update(`tag ${Buffer.byteLength(raw)}\0${raw}`).digest('hex');
+    if (oid !== tag) return false;
+  }
   const data = git(['cat-file', 'tag', tag]);
   const split = data.indexOf('\n\n');
   const head = data.slice(0, split).split('\n');
@@ -187,4 +199,4 @@ function verifyPublication(item, git) {
     && isDeepStrictEqual(JSON.parse(data.slice(split + 2)), { workspace: item.workspacePath, requirementId: item.id, ...plan });
 }
 
-module.exports = { auditPublication, auditDependencySources, publicationIndex, verifyPublication };
+module.exports = { auditPublication, auditDependencySources, publicationIndex, expectedPublication, verifyPublication };

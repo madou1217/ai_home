@@ -13,13 +13,16 @@ import (
 // 它不会移动当前分支，也不会绕过用户的 Git 工作区；返回的 SHA 可用于
 // 审计、Review 差异与恢复。
 type CheckpointSubmitter struct {
-	open chatruntime.WorkspaceCheckpointsOpener
+	verifiedPublication func(repository, receiptOID string)
+	open                chatruntime.WorkspaceCheckpointsOpener
+	aiHomeDir           string
 }
 
 // NewCheckpointSubmitter 创建本机/SSH 工作区提交适配器。
 func NewCheckpointSubmitter(aiHomeDir, hostHomeDir string) *CheckpointSubmitter {
 	return &CheckpointSubmitter{
-		open: chatruntime.DefaultWorkspaceCheckpointsOpener(aiHomeDir, hostHomeDir, nil),
+		open:      chatruntime.DefaultWorkspaceCheckpointsOpener(aiHomeDir, hostHomeDir, nil),
+		aiHomeDir: strings.TrimSpace(aiHomeDir),
 	}
 }
 
@@ -75,4 +78,11 @@ func (submitter *CheckpointSubmitter) submitCheckpoint(ctx context.Context, requ
 		Mode:    checkpoints.Kind(),
 		Message: label,
 	}, nil
+}
+
+// ObservePublicationReads creates a separate inspector for a maintenance command.
+// Report the repository only after the real Git transaction has been verified.
+func (submitter CheckpointSubmitter) ObservePublicationReads(verified func(repository, receiptOID string)) *CheckpointSubmitter {
+	submitter.verifiedPublication = verified
+	return &submitter
 }

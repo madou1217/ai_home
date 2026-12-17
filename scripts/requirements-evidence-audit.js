@@ -5,7 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { spawnSync } = require('node:child_process');
+const { workspaceGit } = require('./lib/requirements-publication-git');
 const { parseArgs } = require('node:util');
 const { auditSnapshot } = require('./lib/requirements-evidence');
 const { verifyPublication } = require('./lib/requirements-publication');
@@ -19,6 +19,7 @@ const HELP = [
   '按需求保留 raw/all/all 倒序首页；续页放入 older（含请求的 before）；阶段工作流附完整 runs。',
   '跨卡归属和强制前置源码核对需一并导出上游卡片、事件及阶段记录，--id 和 --workspace-prefix 只筛选报告。',
   '--require-publication 要求源码发布回执。--verify-checkpoints 另行核对本地候选、失败交接快照、源码分支与已记录回执。',
+  '已保留的本机发布只从本机 AIH 私有记录解析原仓库，仍验证原工作区绑定、分支和原始回执对象。',
   '导出时附带的 historicalTools 仅诊断历史缺项，不替代原始观测或修改通过条件。',
   '退出码: 0=所选记录核对通过；1=证据缺口；2=输入或执行错误。',
 ].join('\n');
@@ -32,27 +33,6 @@ function readJSON(filename) {
   catch (_error) { throw new Error('输入不是有效 JSON: ' + resolved); }
   if (value?.ok === false) throw new Error('输入包含服务失败响应: ' + resolved);
   return { value, path: resolved, sha256: crypto.createHash('sha256').update(bytes).digest('hex') };
-}
-
-function workspaceGit(item) {
-  if (!path.isAbsolute(item.workspacePath) || (item.workspaceKind && item.workspaceKind !== 'local')) {
-    throw new Error('只能核对本机工作区');
-  }
-  const root = fs.realpathSync(item.workspacePath);
-  const git = (args) => {
-    const result = spawnSync('git', ['-C', root, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args], {
-      encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024,
-      env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
-        GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
-    });
-    if (result.error || result.status !== 0) throw new Error('本地 Git 对象不可读');
-    return result.stdout.trim();
-  };
-  const canonical = (value) => process.platform === 'win32' ? value.toLowerCase() : value;
-  if (canonical(fs.realpathSync(git(['rev-parse', '--show-toplevel']))) !== canonical(root)) {
-    throw new Error('工作区不是 Git 根目录');
-  }
-  return git;
 }
 
 function verifyCheckpoint(item, git) {
@@ -103,6 +83,7 @@ function main() {
         git = workspaceGit(item);
         verifyCheckpoint(item, git);
         result.checkpointObject = 'verified';
+        if (git.receiptOid) result.publicationRepository = 'retained';
       } catch (_error) {
         result.checkpointObject = 'unavailable_or_mismatched';
         result.issues.push({ code: 'checkpoint_object_unverified', field: 'reviewSnapshot' });

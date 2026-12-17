@@ -1,41 +1,14 @@
-import { useSyncExternalStore } from 'react';
-import { history } from '@umijs/max';
-import { resolveAppRoutePathname } from '@/services/app-navigation';
+import { useCallback, useRef, useState } from 'react';
 
-export function isOfficeTerminalRoute(): boolean {
-  if (typeof window === 'undefined') return false;
-  const { pathname, hash } = window.location;
-  const route = resolveAppRoutePathname(hash.startsWith('#/') ? hash.slice(1) : pathname);
-  return route === '/terminals';
-}
-
-function getOfficeRouteOwnership(): boolean {
-  return isOfficeTerminalRoute();
-}
-
-function subscribeOfficeRouteOwnership(listener: () => void): () => void {
-  if (typeof window === 'undefined') return () => {};
-  const unlisten = history?.listen(listener);
-  window.addEventListener('popstate', listener);
-  window.addEventListener('hashchange', listener);
-  return () => {
-    unlisten?.();
-    window.removeEventListener('popstate', listener);
-    window.removeEventListener('hashchange', listener);
-  };
-}
-
-function getServerOfficeRouteOwnership(): boolean {
-  return false;
-}
-
-// The global host is outside Router context and can render before the lazy
-// office page. Route ownership must precede its layout-effect handoff so a
-// saved shell cannot be recreated by the generic terminal during that gap.
-export function useOfficeTerminalRouteOwnership(): boolean {
-  return useSyncExternalStore(
-    subscribeOfficeRouteOwnership,
-    getOfficeRouteOwnership,
-    getServerOfficeRouteOwnership,
-  );
+// 会话窗口及其历史入口都只渲染卡片，不再自带终端。仅由实际挂载的内嵌
+// 视图接管浮窗。异步打开回调也须同步看到刚发生的接管/释放，不能仅凭路径判断。
+export function useTerminalOverviewOwnership() {
+  const [overviewVisible, setVisible] = useState(false);
+  const visible = useRef(false);
+  const setOverviewVisible = useCallback((value: boolean) => {
+    visible.current = value;
+    setVisible(value);
+  }, []);
+  const isOverviewVisible = useCallback(() => visible.current, []);
+  return { overviewVisible, setOverviewVisible, isOverviewVisible };
 }

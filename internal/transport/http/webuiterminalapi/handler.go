@@ -79,7 +79,7 @@ type ShellPicker func() Shell
 type Dependencies struct {
 	Authorizer     Authorizer
 	Sessions       SessionService
-	NativeSessions persistent.SessionCollector
+	NativeSessions LiveSessionCollector
 	// Durable 管理 sessionKey 对应的 tmux 外层；为空时按「tmux 不可用」处理，
 	// 终端仍可打开，只是返回 durable=false（与 Node 在 tmux 缺失时的行为一致）。
 	Durable DurableStore
@@ -101,7 +101,7 @@ type Dependencies struct {
 type Handler struct {
 	authorizer     Authorizer
 	sessions       SessionService
-	nativeSessions persistent.SessionCollector
+	nativeSessions LiveSessionCollector
 	connectors     ConnectorTerminalLifecycle
 	durable        DurableStore
 	pickShell      ShellPicker
@@ -114,10 +114,9 @@ type Handler struct {
 	shimOnce sync.Once
 	shimDir  string
 
-	mu       sync.Mutex
-	nativeMu sync.Mutex
-	muxes    map[string]*muxStream
-	meta     map[string]*sessionMeta
+	mu    sync.Mutex
+	muxes map[string]*muxStream
+	meta  map[string]*sessionMeta
 
 	rows readview.View[[]persistent.SessionRow]
 
@@ -129,11 +128,10 @@ type Handler struct {
 // muxID 决定输出分发到哪条面板流；shell 是用户请求的 shell（durable 会话底层
 // 跑的是 tmux attach，不能拿 Snapshot.Path 当 shell 回报）。
 type sessionMeta struct {
-	muxID         string
-	muxIDs        map[string]bool
-	shell         string
-	nativeSocket  string
-	nativeSession string
+	muxID  string
+	muxIDs map[string]bool
+	shell  string
+	native *nativeViewer
 }
 
 // ErrInvalidDependencies 表示 handler 缺少必需依赖。
@@ -278,9 +276,19 @@ func (handler *Handler) Close() error {
 		muxes = append(muxes, stream)
 		delete(handler.muxes, id)
 	}
+	var borrowed []*nativeViewer
+	for _, meta := range handler.meta {
+		if meta.native != nil {
+			meta.native.cancel()
+			borrowed = append(borrowed, meta.native)
+		}
+	}
 	handler.mu.Unlock()
 	for _, stream := range muxes {
 		stream.shutdown()
+	}
+	for _, viewer := range borrowed {
+		viewer.release()
 	}
 	return nil
 }

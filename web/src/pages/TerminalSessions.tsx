@@ -1,9 +1,10 @@
 import { useSearchParams } from 'react-router-dom';
-import SessionOffice from '@/features/session-office/SessionOffice';
+import SessionWindows from '@/features/session-windows/SessionWindows';
+import { useActiveDeviceScope } from '@/hooks/use-device-operation-scope';
 
 export default function TerminalSessions() {
   const [params] = useSearchParams();
-  const room = params.get('room')?.trim();
+  const scope = useActiveDeviceScope();
   const session = params.get('session')?.trim();
-  return <SessionOffice key={JSON.stringify([room, session])} defaultRoomKey={room} defaultSessionKey={session} />;
+  return <SessionWindows key={JSON.stringify([scope, session])} focusSessionKey={session} />;
 }

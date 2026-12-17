@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,8 +18,9 @@ import (
 // JSON 字段完全不变，只在 --preview 时多出 Preview/PreviewSource。
 type globalSessionJSONRow struct {
 	persistent.SessionRow
-	Preview       []sessionPreviewEntry `json:"Preview,omitempty"`
-	PreviewSource string                `json:"PreviewSource,omitempty"`
+	TerminalSessionKey string                `json:"TerminalSessionKey,omitempty"`
+	Preview            []sessionPreviewEntry `json:"Preview,omitempty"`
+	PreviewSource      string                `json:"PreviewSource,omitempty"`
 }
 
 const (
@@ -55,16 +57,30 @@ func (r *Reader) cards(
 	tmux := findTmuxCommand()
 	forRows(ctx, len(rows), func(index int) {
 		row := rows[index]
-		item := globalSessionJSONRow{SessionRow: row}
+		item := globalSessionJSONRow{SessionRow: row, TerminalSessionKey: persistent.NativeSessionKey(row)}
 		// tmux 行展示真实终端画面；原生 CLI（Warp 等持有 PTY）无法读取屏幕，
 		// 退化为实时 transcript 内容，避免伪造画面。
-		if socket := strings.TrimSpace(row.Socket); socket != "" && !row.PaneDead {
+		if row.Pane != nil {
+			// Revalidate even a cached directory entry. If the pane closed or was
+			// replaced, omit its entire card, including its transcript and actions.
+			if item.TerminalSessionKey == "" {
+				return
+			}
+			probe, cancel := context.WithTimeout(ctx, tmuxCaptureTimeout)
+			screen, verified := row.Pane.Capture(probe)
+			cancel()
+			if !verified {
+				return
+			}
+			item.Preview = screenEntries(screen, screenPreviewLines)
+			item.PreviewSource = "tmux"
+		} else if socket := strings.TrimSpace(row.Socket); socket != "" && !row.PaneDead {
 			if entries := captureTmuxPreview(ctx, tmux, socket, row.Name, screenPreviewLines); len(entries) > 0 {
 				item.Preview = entries
 				item.PreviewSource = "tmux"
 			}
 		}
-		if strings.TrimSpace(row.NativeID) != "" {
+		if row.Pane == nil && strings.TrimSpace(row.NativeID) != "" {
 			entries := r.transcripts.transcriptEntriesForSession(ctx, options, row.Provider, row.NativeID)
 			applyLatestMessage(&item.SessionRow, entries)
 			if len(item.Preview) == 0 && len(entries) > 0 {
@@ -74,7 +90,9 @@ func (r *Reader) cards(
 		}
 		result[index] = item
 	})
-	return result
+	return slices.DeleteFunc(result, func(item globalSessionJSONRow) bool {
+		return item.Name == "" && item.Provider == ""
+	})
 }
 
 func captureTmuxPreview(
@@ -91,7 +109,11 @@ func captureTmuxPreview(
 	if err != nil {
 		return nil
 	}
-	raw := strings.Split(strings.ReplaceAll(string(output), "\r", ""), "\n")
+	return screenEntries(string(output), maxLines)
+}
+
+func screenEntries(screen string, maxLines int) []sessionPreviewEntry {
+	raw := strings.Split(strings.ReplaceAll(screen, "\r", ""), "\n")
 	for len(raw) > 0 && strings.TrimSpace(raw[len(raw)-1]) == "" {
 		raw = raw[:len(raw)-1]
 	}

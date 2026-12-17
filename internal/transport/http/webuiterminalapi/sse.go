@@ -71,6 +71,9 @@ func (watcher *muxWatcher) stop() {
 // 「连接中」），所以同一 mux 的所有会话只在这条流上按 termId 分发。
 type muxStream struct {
 	id string
+	// Serialize native attaches within one incarnation of a mux only.
+	nativeMu sync.Mutex
+	nativeID string
 
 	mu       sync.Mutex
 	closed   bool
@@ -114,22 +117,36 @@ func (stream *muxStream) removeWatcher(watcher *muxWatcher) int {
 // subscribe 为该 mux 订阅一个会话：先回放挂载前缓冲，再持续接收实时输出。
 // 同一 termId 重复绑定只保留一个订阅（对应 Node mux.replayedTermIds 的幂等语义）。
 func (stream *muxStream) subscribe(sessions SessionService, termID string) {
+	stream.subscribeViewer(sessions, termID, nil)
+}
+
+func (stream *muxStream) subscribeViewer(sessions SessionService, termID string, viewer *nativeViewer) bool {
 	if termID == "" {
-		return
+		return false
 	}
 	stream.mu.Lock()
 	if stream.closed || stream.subs[termID] != nil {
 		stream.mu.Unlock()
-		return
+		return false
 	}
+	stream.mu.Unlock()
+
+	// Subscribe builds the replay buffer under the service lock. Don't
+	// hold the mux lock while doing that or waiting for a PTY operation.
 	subscription, err := sessions.Subscribe(termID, subscriptionQueueSize)
 	if err != nil {
+		return false
+	}
+	stream.mu.Lock()
+	if stream.closed || stream.subs[termID] != nil || (viewer != nil && viewer.ctx.Err() != nil) {
 		stream.mu.Unlock()
-		return
+		subscription.Close()
+		return false
 	}
 	stream.subs[termID] = subscription
 	stream.mu.Unlock()
-	go stream.forward(termID, subscription)
+	go stream.forward(termID, subscription, viewer)
+	return true
 }
 
 func (stream *muxStream) unsubscribe(termID string) {
@@ -142,26 +159,45 @@ func (stream *muxStream) unsubscribe(termID string) {
 	}
 }
 
-func (stream *muxStream) forward(termID string, subscription *terminalsession.Subscription) {
+func (stream *muxStream) publish(termID string, frame terminalsession.Frame, viewer *nativeViewer) bool {
+	payload := encodeMuxFrame(termID, frame)
+	stream.mu.Lock()
+	defer stream.mu.Unlock()
+	if stream.closed || (viewer != nil && frame.Type == terminalsession.FrameOutput && viewer.ctx.Err() != nil) {
+		return false
+	}
+	for watcher := range stream.watchers {
+		select {
+		case watcher.frames <- payload:
+		default:
+			delete(stream.watchers, watcher)
+			watcher.stop()
+		}
+	}
+	return true
+}
+
+func (stream *muxStream) forward(termID string, subscription *terminalsession.Subscription, viewer *nativeViewer) {
+	output := nativeOutput{viewer: viewer}
 	sawExit := false
 	for frame := range subscription.C {
+		if viewer != nil && frame.Type == terminalsession.FrameOutput && !output.allow(viewer.ctx, subscription.C) {
+			break
+		}
+		if !stream.publish(termID, frame, viewer) {
+			break
+		}
 		if frame.Type == terminalsession.FrameExit {
 			sawExit = true
 		}
-		payload := encodeMuxFrame(termID, frame)
-		stream.mu.Lock()
-		for watcher := range stream.watchers {
-			select {
-			case watcher.frames <- payload:
-			default:
-				delete(stream.watchers, watcher)
-				watcher.stop()
-			}
-		}
-		closed := stream.closed
-		stream.mu.Unlock()
-		if closed {
-			return
+	}
+	if viewer != nil {
+		viewer.release()
+		// A revoked viewer can have queued output before its exit, or
+		// a full subscription with no room for the exit. End only its tab.
+		if !sawExit {
+			stream.publish(termID, terminalsession.Frame{Type: terminalsession.FrameExit, ExitCode: -1}, viewer)
+			sawExit = true
 		}
 	}
 	stream.mu.Lock()
@@ -286,26 +322,28 @@ func (handler *Handler) releaseMux(stream *muxStream, watcher *muxWatcher) {
 	if stream == nil {
 		return
 	}
-	handler.nativeMu.Lock()
-	defer handler.nativeMu.Unlock()
 	handler.mu.Lock()
 	remaining := stream.removeWatcher(watcher)
 	if remaining == 0 && handler.muxes[stream.id] == stream {
 		delete(handler.muxes, stream.id)
+		var borrowed []*nativeViewer
 		for _, meta := range handler.meta {
 			delete(meta.muxIDs, stream.id)
-			if meta.muxID == stream.id {
-				meta.muxID = ""
+			if meta.muxID != stream.id {
+				continue
 			}
-		}
-		for termID, meta := range handler.meta {
-			if meta.nativeSocket != "" && len(meta.muxIDs) == 0 {
-				_ = handler.sessions.Kill(termID)
-				delete(handler.meta, termID)
+			if meta.native != nil {
+				meta.native.cancel()
+				borrowed = append(borrowed, meta.native)
+			} else {
+				meta.muxID = ""
 			}
 		}
 		handler.mu.Unlock()
 		stream.shutdown()
+		for _, viewer := range borrowed {
+			viewer.release()
+		}
 		return
 	}
 	handler.mu.Unlock()
@@ -384,11 +422,29 @@ func (handler *Handler) handleMux(response http.ResponseWriter, request *http.Re
 // 帧形状保持 Node 旧实现：输出帧不带 termId。
 func (handler *Handler) handleStream(response http.ResponseWriter, request *http.Request) {
 	termID := strings.TrimSpace(request.URL.Query().Get("termId"))
-	if termID == "" {
+	if termID == "" || strings.HasPrefix(termID, nativeSessionPrefix) {
 		writeTerminalError(response, http.StatusNotFound, errTerminalNotFound)
 		return
 	}
-	subscription, err := handler.sessions.Subscribe(termID, subscriptionQueueSize)
+	// Include exited ordinary terminals (legacy replay), but never let an
+	// exited or not-yet-published native client replay without its guard.
+	target := handler.findSnapshot(termID)
+	if target == nil {
+		target = handler.findSnapshotByKey(termID)
+	}
+	if target == nil {
+		writeTerminalError(response, http.StatusNotFound, errTerminalNotFound)
+		return
+	}
+	var output nativeOutput
+	if strings.HasPrefix(target.Key, nativeSessionPrefix) {
+		output.viewer = handler.viewerFor(*target)
+		if target.ID != termID || output.viewer == nil || output.viewer.ctx.Err() != nil {
+			writeTerminalError(response, http.StatusNotFound, errTerminalNotFound)
+			return
+		}
+	}
+	subscription, err := handler.sessions.Subscribe(target.ID, subscriptionQueueSize)
 	if err != nil {
 		writeTerminalError(response, http.StatusNotFound, errTerminalNotFound)
 		return
@@ -422,6 +478,10 @@ func (handler *Handler) handleStream(response http.ResponseWriter, request *http
 			}
 			switch frame.Type {
 			case terminalsession.FrameOutput:
+				if !output.allow(request.Context(), subscription.C) {
+					_ = writeSSEJSON(response, flusher, streamExitReasonFrame{Type: "exit", Reason: "client_close"})
+					return
+				}
 				err = writeSSEJSON(response, flusher, streamOutputFrame{
 					Type: "output",
 					Data: base64.StdEncoding.EncodeToString(frame.Data),

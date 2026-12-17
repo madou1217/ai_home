@@ -9,11 +9,10 @@ export interface WebTerminalTabIdentity {
  * Normalizes tab provenance across persisted v1 records.
  *
  * Legacy v1 tabs without an explicit `origin` field were historically populated
- * by office directory adoption (`adoptSessions`), so they default to `'adopted'`
+ * by directory adoption (`adoptSessions`), so they default to `'adopted'`
  * rather than re-waking the global floating overlay. Existing session identities
- * remain intact in manager state for `/terminals` and are
- * promoted to `'explicit'` whenever the user actively opens or selects them
- * outside the office routes.
+ * remain intact in manager state and are promoted to `'explicit'` whenever
+ * the user actively opens or selects them in the global viewer.
  */
 export function normalizeTabOrigin(rawOrigin: unknown): WebTerminalTabOrigin {
   return rawOrigin === 'explicit' ? 'explicit' : 'adopted';
@@ -33,11 +32,10 @@ export function isFloatingHostTab(tab: Pick<WebTerminalTabIdentity, 'origin'>): 
 
 export function shouldPollTerminalDirectory(options: {
   overviewVisible: boolean;
-  officeRouteOwned: boolean;
   floatingOpen: boolean;
   tabs: ReadonlyArray<WebTerminalTabIdentity>;
 }): boolean {
-  if (options.overviewVisible || options.officeRouteOwned) return true;
+  if (options.overviewVisible) return true;
   if (!options.floatingOpen) return false;
   return options.tabs.some((tab) => isFloatingHostTab(tab) && tab.sessionKey.startsWith('native:'));
 }
@@ -49,7 +47,6 @@ export function isFloatingViewerVisible(options: {
   currentServerId: string;
   currentServerGeneration: number;
   overviewVisible: boolean;
-  officeRouteOwned: boolean;
   hasFloatingTabs: boolean;
 }): boolean {
   return Boolean(
@@ -59,7 +56,6 @@ export function isFloatingViewerVisible(options: {
     && options.floatingServerGeneration > 0
     && options.floatingServerGeneration === options.currentServerGeneration
     && !options.overviewVisible
-    && !options.officeRouteOwned
     && options.hasFloatingTabs,
   );
 }

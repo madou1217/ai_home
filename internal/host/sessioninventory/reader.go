@@ -62,8 +62,9 @@ func (r *Reader) options() sessionread.Options {
 	return sessionread.Options{AIHomeDir: r.Store.AIHomeDir, HostHomeDir: r.HostHome}
 }
 
-// ReadAllJSON is the read-only equivalent of aih ss --list --all --json --preview.
-func ReadAllJSON(ctx context.Context, home, hostHome string) ([]byte, error) {
+// ReadWindowsJSON shares the terminal directory with Web Terminal. CLI
+// pickers retain their history, but a saved row is never a live window.
+func ReadWindowsJSON(ctx context.Context, home, hostHome string, directory func(context.Context) ([]persistent.SessionRow, error)) ([]byte, error) {
 	store, err := NewStore(home)
 	if err != nil {
 		return nil, err
@@ -74,10 +75,13 @@ func ReadAllJSON(ctx context.Context, home, hostHome string) ([]byte, error) {
 			return nil, err
 		}
 	}
+	if directory == nil {
+		directory = store.CollectLiveSessions
+	}
 	reader := Reader{Store: store, HostHome: hostHome}
 	// Preview encoding adds latest-message metadata from the very same
 	// transcript tail. Avoid a separate pass over every file for HTTP.
-	rows, err := reader.readRows(ctx, Query{})
+	rows, err := reader.readRows(ctx, Query{liveWindows: directory})
 	if err != nil {
 		return nil, err
 	}
@@ -91,6 +95,7 @@ func ReadAllJSON(ctx context.Context, home, hostHome string) ([]byte, error) {
 // Query selects global listing (the zero value) or the provider picker. Scope
 // runs after live projection but before adding historical rows; nil means all.
 type Query struct {
+	liveWindows   func(context.Context) ([]persistent.SessionRow, error)
 	ProviderList  bool
 	RefreshTitles bool
 	Scope         func([]persistent.SessionRow) (bool, error)
@@ -126,7 +131,12 @@ func (r *Reader) readRows(ctx context.Context, q Query) ([]persistent.SessionRow
 		var panes map[int]int
 		var probes probeGroup
 		probes.goProbe(func() {
-			rows, tmuxErr = store.CollectSessions(ctx)
+			if q.liveWindows != nil {
+				snapshot, err := q.liveWindows(ctx)
+				rows, tmuxErr = slices.Clone(snapshot), err
+			} else {
+				rows, tmuxErr = store.CollectSessions(ctx)
+			}
 			if tmuxErr == nil {
 				panes = codexPaneProcesses(ctx, rows)
 			}
@@ -139,7 +149,9 @@ func (r *Reader) readRows(ctx context.Context, q Query) ([]persistent.SessionRow
 	})
 	reads.goProbe(func() { inv.owners = sessionownership.LoadAllContext(ctx, home) })
 	reads.goProbe(func() { inv.states = readNativeStateSessions(ctx, home) })
-	reads.goProbe(func() { inv.cache = persistent.ReadSessionCache(home, time.Now()) })
+	if q.liveWindows == nil {
+		reads.goProbe(func() { inv.cache = persistent.ReadSessionCache(home, time.Now()) })
+	}
 	if hostHome != "" {
 		reads.goProbe(func() { inv.codex = sessionread.ListCodexStateSessionsAcrossAccounts(ctx, home, hostHome) })
 	}
@@ -151,7 +163,7 @@ func (r *Reader) readRows(ctx context.Context, q Query) ([]persistent.SessionRow
 		return nil, err
 	}
 	now := time.Now()
-	if !q.ProviderList {
+	if !q.ProviderList && q.liveWindows == nil {
 		if q.RefreshTitles {
 			resolveSessionTitles(ctx, home, hostHome, rows)
 		} else {
@@ -166,10 +178,20 @@ func (r *Reader) readRows(ctx context.Context, q Query) ([]persistent.SessionRow
 	})
 	// Bind tmux first, then project native processes and only then fill gaps
 	// from locks. A held lock by itself never counts as a running terminal.
-	bindTmuxNativeStates(r.OnBind, inv.states, rows, paneLocks)
+	if q.liveWindows != nil {
+		// Neither a previous thread cached under the same tmux name nor the
+		// latest hook in a shared project identifies this particular pane.
+		bindTmuxNativeStates(nil, nil, rows, paneLocks)
+	} else {
+		bindTmuxNativeStates(r.OnBind, inv.states, rows, paneLocks)
+	}
 	inv.applyBoundNativeTitles(ctx, rows)
-	inv.appendNativeProviderRows(ctx, processes, &rows)
-	inv.appendNativeCodexRows(ctx, &rows)
+	if processes.available || q.liveWindows == nil {
+		inv.appendNativeProviderRows(ctx, processes, &rows)
+	}
+	if q.liveWindows == nil {
+		inv.appendNativeCodexRows(ctx, &rows)
+	}
 	all := true
 	if q.Scope != nil {
 		var err error
@@ -178,12 +200,16 @@ func (r *Reader) readRows(ctx context.Context, q Query) ([]persistent.SessionRow
 			return nil, err
 		}
 	}
-	inv.appendRecentNativeSessionRows(ctx, &rows, all)
+	if q.liveWindows == nil {
+		inv.appendRecentNativeSessionRows(ctx, &rows, all)
+	}
 	inv.applyNativeTurnStates(rows)
 	if !q.ProviderList {
 		rows = FilterExternal(rows)
 	}
-	rows = filterDismissedSessionRows(rows, readSSDismissed(home, now))
+	if q.liveWindows == nil {
+		rows = filterDismissedSessionRows(rows, readSSDismissed(home, now))
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

@@ -1,12 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { resolveActiveServer } from '@/services/webui-auth-transport';
-import { useTerminalDirectory } from './use-terminal-directory';
+import type { TerminalDirectorySession } from '@/services/api';
+import { resolveLiveActiveServerId } from './live-server-scope';
+import { isRunningNativeTmux, useTerminalDirectory } from './use-terminal-directory';
 import type { WebTerminalTab } from './web-terminal-context';
-
-function activeServerId() {
-  try { return String(resolveActiveServer().serverId || 'local').trim() || 'local'; }
-  catch { return 'local'; }
-}
 
 // Discovery is read-only. A saved identity is never an instruction to attach,
 // create a viewer PTY, or forget the original task when discovery is uncertain.
@@ -15,8 +11,9 @@ export function useTerminalAvailability(
   tabs: WebTerminalTab[],
   directoryEnabled: boolean,
   serverGeneration = 0,
+  viewerKeys?: ReadonlySet<string>,
 ) {
-  const directory = useTerminalDirectory(serverId, directoryEnabled);
+  const directory = useTerminalDirectory(serverId, directoryEnabled, serverGeneration);
   const scopeSeqRef = useRef(0);
   const scopeKey = `${serverId}:${serverGeneration}`;
   const lastScopeKeyRef = useRef(scopeKey);
@@ -31,12 +28,10 @@ export function useTerminalAvailability(
     admitted: new Set<string>()
   }));
 
-  useEffect(() => {
-    if (!directory.enabled || directory.loading || directory.error || activeServerId() !== serverId) return;
-    const live = directory.sessions.filter((item) => item.source === 'native' && item.status === 'running');
-    // Empty or partial discovery cannot prove task death. Only positive evidence
-    // admits a restored viewer; an already admitted viewer stays mounted even if
-    // a later directory snapshot omits it. Switching server scopes requires fresh facts.
+  // A card can supply fresh positive evidence even when background polling is off.
+  const admitNativeSessions = useCallback((sessions: TerminalDirectorySession[]) => {
+    if (serverScopeSeq !== scopeSeqRef.current || resolveLiveActiveServerId() !== serverId) return;
+    const live = sessions.filter(isRunningNativeTmux);
     if (!live.length) return;
     setObservation((current) => {
       const admitted = new Set(current.serverScopeSeq === serverScopeSeq ? current.admitted : []);
@@ -44,7 +39,26 @@ export function useTerminalAvailability(
       if (current.serverScopeSeq === serverScopeSeq && admitted.size === current.admitted.size) return current;
       return { serverScopeSeq, admitted };
     });
-  }, [directory.enabled, directory.error, directory.loading, directory.sessions, serverId, serverScopeSeq]);
+  }, [serverId, serverScopeSeq]);
+
+  // Admission belongs to the current viewer, not to the persisted layout.
+  // A missing row (even in a successful list) is not an exit. Only an explicit
+  // exit revokes a mounted viewer; dormant/closed tabs need fresh admission.
+  useEffect(() => {
+    const keys = new Set(tabs.filter((tab) => directory.enabled && tab.serverId === serverId
+      && (!viewerKeys || viewerKeys.has(tab.sessionKey))).map((tab) => tab.sessionKey));
+    const settled = directory.enabled && !directory.loading && !directory.error;
+    const sessions = settled ? directory.sessions.filter((item) => keys.has(item.sessionKey)) : [];
+    for (const item of sessions) {
+      if (item.source === 'native' && item.status === 'exited') keys.delete(item.sessionKey);
+    }
+    setObservation((current) => {
+      if (current.serverScopeSeq !== serverScopeSeq) return current;
+      const admitted = new Set([...current.admitted].filter((key) => keys.has(key)));
+      return admitted.size === current.admitted.size ? current : { serverScopeSeq, admitted };
+    });
+    if (settled) admitNativeSessions(sessions);
+  }, [admitNativeSessions, directory.enabled, directory.error, directory.loading, directory.sessions, serverId, serverScopeSeq, tabs, viewerKeys]);
 
   const admitted = observation.serverScopeSeq === serverScopeSeq ? observation.admitted : undefined;
   const unavailableKeys = useMemo(() => new Set(tabs.filter((tab) => tab.serverId === serverId
@@ -57,38 +71,34 @@ export function useTerminalAvailability(
   const isUnavailable = useCallback((key: string) => unavailableRef.current.has(key), []);
 
   // 项目 shell（非 native 身份）没有「任务」可保：目录成功返回且连续两次快照都查不到它，
-  // 就说明服务端该会话确实不存在，保留它只会留下无法接入的幽灵工位。
+  // 就说明服务端该会话确实不存在，保留它只会留下无法接入的失效标签。
   const settledDirectory = directory.enabled && !directory.loading && !directory.error;
   const directoryKeys = useMemo(
     () => new Set(directory.sessions.map((item) => item.sessionKey)),
     [directory.sessions],
   );
-  const missingStrikesRef = useRef(new Map<string, number>());
+  // Opening another viewer can change tabs without a new directory snapshot.
+  const firstMissingRef = useRef(new Map<string, ReadonlySet<string>>());
   const goneShellKeys = useMemo(() => {
     const gone = new Set<string>();
     if (!settledDirectory) {
-      missingStrikesRef.current.clear();
+      firstMissingRef.current.clear();
       return gone;
     }
     const shellTabs = tabs.filter(
-      (tab) => tab.serverId === serverId && !tab.sessionKey.startsWith('native:'),
+      (tab) => tab.serverId === serverId && !tab.sessionKey.startsWith('native:') && (!viewerKeys || viewerKeys.has(tab.sessionKey)),
     );
-    const present = new Set<string>();
-    for (const tab of shellTabs) {
-      if (directoryKeys.has(tab.sessionKey)) {
-        present.add(tab.sessionKey);
-        missingStrikesRef.current.delete(tab.sessionKey);
-        continue;
-      }
-      const strikes = (missingStrikesRef.current.get(tab.sessionKey) || 0) + 1;
-      missingStrikesRef.current.set(tab.sessionKey, strikes);
-      if (strikes >= 2) gone.add(tab.sessionKey);
+    const missing = new Set(shellTabs.map((tab) => tab.sessionKey).filter((key) => !directoryKeys.has(key)));
+    for (const key of firstMissingRef.current.keys()) {
+      if (!missing.has(key)) firstMissingRef.current.delete(key);
     }
-    for (const key of Array.from(missingStrikesRef.current.keys())) {
-      if (!shellTabs.some((tab) => tab.sessionKey === key)) missingStrikesRef.current.delete(key);
+    for (const key of missing) {
+      const first = firstMissingRef.current.get(key);
+      if (!first) firstMissingRef.current.set(key, directoryKeys);
+      else if (first !== directoryKeys) gone.add(key);
     }
     return gone;
-  }, [directoryKeys, serverId, settledDirectory, tabs]);
+  }, [directoryKeys, serverId, settledDirectory, tabs, viewerKeys]);
 
-  return { directory, interactiveTabs, unavailableTabs, isUnavailable, goneShellKeys };
+  return { directory, interactiveTabs, unavailableTabs, isUnavailable, goneShellKeys, admitNativeSessions };
 }

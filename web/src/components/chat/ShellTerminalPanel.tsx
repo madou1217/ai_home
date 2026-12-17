@@ -103,6 +103,7 @@ interface PendingCloseOp {
 const HEIGHT_STORAGE_KEY = 'aih:webui-terminal-height:v1';
 const MIN_HEIGHT = 120;
 const DEFAULT_HEIGHT = 300;
+const NATIVE_ATTACH_RETRIES = 3;
 const CONNECTION_STOP_ERRORS = new Set([
   'terminal_not_found',
   'too_many_terminals',
@@ -332,6 +333,22 @@ function ShellTerminalPanel({
     };
   }, [minimized]);
 
+  // Only the viewer is known to be missing, not the underlying task. Forget
+  // the old client so X is local-only and a manual retry uses the opaque key.
+  const retireNativeClient = useCallback((id: string, inst: TermInstance) => {
+    pendingOutput.retire(inst.termId);
+    byTermIdRef.current.delete(inst.termId);
+    inst.termId = '';
+    inst.inputReady = false;
+    inst.inputQueue = [];
+    inst.exited = true;
+    inst.term.options.disableStdin = true;
+    inst.resizeSender.clear();
+    inst.focusSender.dispose('');
+    inst.term.writeln('\r\n原终端视图不可用，可重新连接或关闭本地标签。');
+    setTabs((prev) => prev.map((tab) => tab.id === id ? { ...tab, termId: '', status: 'error' } : tab));
+  }, [pendingOutput]);
+
   // 应用一帧（output/exit）到某个 tab 的 xterm。
   const applyFrame = useCallback((tabId: string, inst: TermInstance, msg: any) => {
     if (msg.type === 'output' && typeof msg.data === 'string') {
@@ -342,6 +359,7 @@ function ShellTerminalPanel({
       inst.inputReady = false;
       inst.resizeSender.clear();
       if (inst.durable && inst.sessionKey) {
+        if (inst.sessionKey.startsWith('native:')) inst.focusSender.dispose('');
         // The exit belongs to the borrowed tmux client, not necessarily the
         // underlying task. Reattach the same session before declaring it dead.
         setTabs((prev) => prev.map((tab) => tab.id === tabId ? { ...tab, status: 'connecting' } : tab));
@@ -362,6 +380,17 @@ function ShellTerminalPanel({
 
   // 建立 termId→tab 映射，并回放这段时间内早到被缓存的帧（prompt 等）。
   const registerTermId = useCallback((tabId: string, termId: string, inst: TermInstance) => {
+    if (inst.sessionKey.startsWith('native:')) {
+      // A just-exited client may still be returned as reused. Never spin on it.
+      if (inst.exitedTermId === termId) {
+        retireNativeClient(tabId, inst);
+        return;
+      }
+      if (inst.termId !== termId) {
+        inst.focusSender.dispose('');
+        inst.focusSender = createTerminalFocusSender(terminalAPI.focus);
+      }
+    }
     if (inst.termId !== termId) discardTerminalProtocolInput(inst);
     inst.termId = termId;
     inst.exited = false;
@@ -379,9 +408,9 @@ function ShellTerminalPanel({
         inst.term.options.disableStdin = true;
       }
     }
-    if (inst.opened && activeIdRef.current === tabId) inst.resizeSender.enqueue(termId, inst.term.cols, inst.term.rows);
+    if (inst.opened && inst.exitedTermId !== termId && activeIdRef.current === tabId) inst.resizeSender.enqueue(termId, inst.term.cols, inst.term.rows);
     flushInput(inst);
-  }, [applyFrame, flushInput, pendingOutput]);
+  }, [applyFrame, flushInput, pendingOutput, retireNativeClient]);
 
   const readClipboardImageDataUrl = useCallback((file: File): Promise<string> => new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -465,7 +494,7 @@ function ShellTerminalPanel({
       flushInput(inst);
     });
     term.onResize(({ cols, rows }) => {
-      if (inst.termId && activeIdRef.current === id) inst.resizeSender.enqueue(inst.termId, cols, rows);
+      if (inst.termId && inst.termId !== inst.exitedTermId && activeIdRef.current === id) inst.resizeSender.enqueue(inst.termId, cols, rows);
     });
 
     setTabs((prev) => [...prev.filter((tab) => tab.id !== id), { id, termId: '', label, status: 'connecting' }]);
@@ -527,6 +556,7 @@ function ShellTerminalPanel({
       // Retrying an attach/keyed open is idempotent. An unkeyed open with a
       // lost response is ambiguous even if the stream changed in parallel.
       while (!CONNECTION_STOP_ERRORS.has(res.error || '') && Boolean(tabSessionKey || previousResultId || (res.ok && res.termId)) && (requestEpoch !== connectionEpochRef.current || !res.ok) && isAttachmentAlive()) {
+        if (tabSessionKey.startsWith('native:') && attempts >= NATIVE_ATTACH_RETRIES) break;
         if (res.ok && res.termId) previousResultId = res.termId;
         await new Promise((resolve) => setTimeout(resolve, Math.min(4000, 500 * 2 ** attempts++)));
         if (!isAttachmentAlive()) {
@@ -539,9 +569,15 @@ function ShellTerminalPanel({
         releaseLateAttachment(res, tabSessionKey, id, openingMux);
         return;
       }
-      if (requestEpoch !== connectionEpochRef.current && !CONNECTION_STOP_ERRORS.has(res.error || '')) res = { ok: false, error: 'terminal_connection_changed' };
+      if (requestEpoch !== connectionEpochRef.current && (tabSessionKey.startsWith('native:') || !CONNECTION_STOP_ERRORS.has(res.error || ''))) {
+        res = { ok: false, error: 'terminal_connection_changed' };
+      }
       if (!res.ok || !res.termId) {
-        const ended = tabSessionKey.startsWith('connector-ai:') && res.error === 'terminal_not_found';
+        if (tabSessionKey.startsWith('native:') && res.error === 'terminal_not_found') {
+          retireNativeClient(id, inst);
+          return;
+        }
+        const ended = (strictExistingSession || tabSessionKey.startsWith('connector-ai:')) && res.error === 'terminal_not_found';
         if (ended) {
           inst.exited = true;
           inst.inputQueue = [];
@@ -557,6 +593,7 @@ function ShellTerminalPanel({
       inst.durable = res.durable === true;
       if (tabSessionKey.startsWith('native:') && res.cols && res.rows) term.resize(res.cols, res.rows);
       registerTermId(id, res.termId, inst);
+      if (!inst.termId) return;
       setTabs((prev) => prev.map((t) => (
         t.id === id
           ? { ...t, termId: res.termId!, status: inst.exited ? 'closed' : inst.inputReady ? 'ready' : 'connecting' }
@@ -576,7 +613,7 @@ function ShellTerminalPanel({
       term.writeln(`\x1b[31m终端连接失败: ${String((error as Error)?.message || error)}\x1b[0m`);
       setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, status: 'error' } : t)));
     } finally { finishOpening(); }
-  }, [flushInput, isClosingInstance, pendingOutput, persistent, registerTermId, releaseLateAttachment, sessionKey, setOutputBlocked, strictExistingSession]);
+  }, [flushInput, isClosingInstance, pendingOutput, persistent, registerTermId, releaseLateAttachment, retireNativeClient, sessionKey, setOutputBlocked, strictExistingSession]);
 
   // ── 面板生命周期：建立 mux SSE + 首个 tab；卸载/关闭时全部回收 ──
   useEffect(() => {
@@ -632,8 +669,15 @@ function ShellTerminalPanel({
           && !isClosingInstance(tabId, inst, inst.closeToken)
           && (!isSessionCurrentRef.current || isSessionCurrentRef.current(tabId, inst.closeToken))
         );
+        let retries = 0;
         const retry = () => {
           if (!isRecoveryCurrent()) {
+            finishRecovery();
+            return;
+          }
+          if (key.startsWith('native:') && retries++ >= NATIVE_ATTACH_RETRIES) {
+            // A temporary transport/probe failure is not a task exit.
+            setTabs((prev) => prev.map((tab) => tab.id === tabId ? { ...tab, status: 'error' } : tab));
             finishRecovery();
             return;
           }
@@ -654,7 +698,10 @@ function ShellTerminalPanel({
               return;
             }
             if (!attached.ok || !attached.termId) {
-              if (CONNECTION_STOP_ERRORS.has(attached.error || '')) {
+              if (key.startsWith('native:') && attached.error === 'terminal_not_found') {
+                retireNativeClient(tabId, inst);
+                finishRecovery();
+              } else if (CONNECTION_STOP_ERRORS.has(attached.error || '')) {
                 inst.exited = attached.error === 'terminal_not_found';
                 if (inst.exited) inst.inputQueue = [];
                 inst.term.options.disableStdin = true;
@@ -673,10 +720,11 @@ function ShellTerminalPanel({
             }
             inst.durable = attached.durable === true;
             registerTermId(tabId, attached.termId, inst);
+            finishRecovery();
+            if (!inst.termId) return;
             setTabs((prev) => prev.map((tab) => tab.id === tabId
               ? { ...tab, termId: attached.termId!, status: inst.exited ? 'closed' : inst.inputReady ? 'ready' : 'connecting' }
               : tab));
-            finishRecovery();
           }).catch(retry).finally(finishAttaching);
         };
         attach();
@@ -684,6 +732,7 @@ function ShellTerminalPanel({
     };
     recoverRef.current = reattachPersistentTabs;
     es.onerror = () => {
+      if (disposed || esRef.current !== es) return;
       connectionEpochRef.current += 1;
       panelReadyRef.current = false;
       pendingOutput.clearFrames();
@@ -692,9 +741,11 @@ function ShellTerminalPanel({
       setTabs((prev) => prev.map((tab) => tab.status === 'ready' ? { ...tab, status: 'connecting' } : tab));
     };
     es.onmessage = (ev) => {
+      if (disposed || esRef.current !== es) return;
       let msg: any;
       try { msg = JSON.parse(ev.data); } catch { return; }
       if (msg.type === 'connected') {
+        if (msg.muxId !== muxId) return;
         if (connectedOnce) connectionEpochRef.current += 1;
         connectedOnce = true;
         panelReadyRef.current = true;
@@ -715,12 +766,9 @@ function ShellTerminalPanel({
     };
 
     setHeight(readStoredHeight());
-    const definitions = sessionTabsRef.current;
-    if (definitions?.length) {
-      for (const definition of definitions) void createTab(definition);
-    } else {
-      void createTab();
-    }
+    // Controlled tabs are reconciled below, only after the server confirms
+    // this mux. In particular, a native attach cannot precede acquireMux.
+    if (!sessionTabsRef.current) void createTab();
 
     return () => {
       disposed = true;
@@ -734,7 +782,7 @@ function ShellTerminalPanel({
         inst.inputQueue = [];
         if (inst.termId && !persistent) terminalAPI.close(inst.termId).catch(() => {});
         inst.resizeSender.dispose();
-        inst.focusSender.dispose(inst.sessionKey.startsWith('native:') ? inst.termId : '');
+        inst.focusSender.dispose('');
         inst.output.dispose();
         inst.restoreRenderStyles?.();
         try { inst.term.dispose(); } catch { /* ignore */ }
@@ -753,7 +801,7 @@ function ShellTerminalPanel({
       setActiveId('');
       tabSeqRef.current = 0;
     };
-  }, [createTab, flushInput, isClosingInstance, pendingOutput, persistent, releaseLateAttachment, sessionKey, visible]);
+  }, [createTab, flushInput, isClosingInstance, pendingOutput, persistent, releaseLateAttachment, retireNativeClient, sessionKey, visible]);
 
   useEffect(() => {
     if (controlledActiveTabId && controlledActiveTabId !== activeId && tabs.some((tab) => tab.id === controlledActiveTabId)) {
@@ -838,6 +886,9 @@ function ShellTerminalPanel({
     const raf = requestAnimationFrame(() => {
       if (minimizedRef.current || document.hidden || activeIdRef.current !== activeId) return;
       fitActiveTerminal(instancesRef.current, activeId);
+      // A card can request focus before its new tab has mounted. Never let
+      // the previous viewer consume the request (or receive the next keys).
+      if (controlledActiveTabId && controlledActiveTabId !== activeId) return;
       const explicitSeq = Boolean(
         focusRequestSeq !== undefined
         && focusRequestSeq > 0
@@ -853,7 +904,7 @@ function ShellTerminalPanel({
       }
     });
     return () => cancelAnimationFrame(raf);
-  }, [activeId, autoFocus, focusRequestSeq, layout, minimized, openOrAttachInstanceDom, tabs]);
+  }, [activeId, autoFocus, controlledActiveTabId, focusRequestSeq, layout, minimized, openOrAttachInstanceDom, tabs]);
 
   useEffect(() => {
     const resume = () => {
@@ -951,13 +1002,15 @@ function ShellTerminalPanel({
       && (!inst || capturedCloseToken === undefined || inst.closeToken === capturedCloseToken)
       && (!isSessionCurrentRef.current || isSessionCurrentRef.current(id, capturedCloseToken))
     );
-    if (inst?.termId || (key && !key.startsWith('native:'))) {
+    const native = key.startsWith('native:');
+    const localOnly = native ? !inst?.termId || inst.termId === inst.exitedTermId : strictExistingSession && inst?.exited;
+    if (!localOnly && (inst?.termId || key)) {
       const result = await terminalAPI.close(inst?.termId || '', key);
       if (!isCloseStillAuthorized()) {
         releaseOwnCloseOp(id, opId);
         return false;
       }
-      if (!result.ok) {
+      if (!result.ok && !(native && result.error === 'terminal_not_found')) {
         releaseOwnCloseOp(id, opId);
         message.error(`关闭终端失败: ${result.error || 'unknown'}`);
         return false;
@@ -978,7 +1031,7 @@ function ShellTerminalPanel({
         byTermIdRef.current.delete(inst.termId);
       }
       inst.resizeSender.dispose();
-      inst.focusSender.dispose(inst.sessionKey.startsWith('native:') ? inst.termId : '');
+      inst.focusSender.dispose('');
       inst.output.dispose();
       inst.restoreRenderStyles?.();
       try { inst.term.dispose(); } catch { /* ignore */ }
@@ -1000,7 +1053,7 @@ function ShellTerminalPanel({
     }
     releaseOwnCloseOp(id, opId);
     return true;
-  }, [isClosingInstance, pendingOutput, releaseOwnCloseOp]);
+  }, [isClosingInstance, pendingOutput, releaseOwnCloseOp, strictExistingSession]);
 
   // Detach a controlled persistent tab locally when the parent removes it from
   // sessionTabs or advances its closeToken (for example virtual power-off,
@@ -1092,13 +1145,14 @@ function ShellTerminalPanel({
         });
       }
       if (
-        !instancesRef.current.has(definition.id)
+        panelReadyRef.current && panelStatus === 'ready'
+        && !instancesRef.current.has(definition.id)
         && !isClosingInstance(definition.id, undefined, definition.closeToken)
       ) {
         void createTab(definition);
       }
     }
-  }, [closeTab, closingCount, createTab, creatingTab, detachTabLocally, isClosingInstance, persistent, sessionKey, sessionTabs, tabs, visible]);
+  }, [closeTab, closingCount, createTab, creatingTab, detachTabLocally, isClosingInstance, panelStatus, persistent, sessionKey, sessionTabs, tabs, visible]);
 
   // 关闭面板：先确认所有 PTY 关闭成功，再播一次收起动画（高度归零 + 淡出）并通知父级卸载。
   // 浮窗宿主自己有更完整的 FLIP 收起（GlobalWebTerminalHost），这里只覆盖停靠在输入框上的形态。
@@ -1170,7 +1224,10 @@ function ShellTerminalPanel({
           inst.restarting = false;
           inst.durable = result.durable === true;
           registerTermId(id, result.termId, inst);
+          if (!inst.termId) return;
           setTabs((current) => current.map((tab) => tab.id === id ? { ...tab, termId: result.termId!, status: inst.exited ? 'closed' : inst.inputReady ? 'ready' : 'connecting' } : tab));
+        } else if (inst.sessionKey.startsWith('native:') && result.error === 'terminal_not_found') {
+          retireNativeClient(id, inst);
         } else if (inst.sessionKey.startsWith('connector-ai:') && result.error === 'terminal_not_found') {
           inst.exited = true;
           inst.inputQueue = [];
@@ -1231,7 +1288,19 @@ function ShellTerminalPanel({
       inst.restarting = false;
       finishReloading();
     }
-  }, [activeId, pendingOutput, registerTermId, releaseLateAttachment, sessionKey]);
+  }, [activeId, pendingOutput, registerTermId, releaseLateAttachment, retireNativeClient, sessionKey]);
+
+  // A fresh explicit open can revive a failed viewer, but background renders
+  // and directory polling must never restart a retired client.
+  const lastRetrySeq = useRef(focusRequestSeq);
+  useEffect(() => {
+    if (focusRequestSeq === undefined || lastRetrySeq.current === focusRequestSeq || controlledActiveTabId !== activeId) return;
+    lastRetrySeq.current = focusRequestSeq;
+    const inst = instancesRef.current.get(activeId);
+    if (inst?.sessionKey.startsWith('native:') && tabs.some((tab) => tab.id === activeId && tab.status === 'error')) {
+      void reloadActiveTab();
+    }
+  }, [activeId, controlledActiveTabId, focusRequestSeq, reloadActiveTab, tabs]);
 
   const panelStyleHeight = minimized ? '38px' : (panelHeight !== undefined ? '100%' : `${height}px`);
   const commitDockHeight = useCallback((next: number) => {

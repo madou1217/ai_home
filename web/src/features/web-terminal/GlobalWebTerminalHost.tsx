@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { CodeOutlined, LoadingOutlined } from '@ant-design/icons';
-import { message } from 'antd';
+import { Button, message } from 'antd';
 import ShellTerminalPanel from '@/components/chat/ShellTerminalPanel';
 import { resolveLiveActiveServerId } from './live-server-scope';
 import { terminalAPI } from '@/services/api';
@@ -13,9 +13,9 @@ import {
   type TabIncarnation,
   type ViewerIdentityTuple,
 } from './web-terminal-authority';
+import { isRunningNativeTmux } from './use-terminal-directory';
 import { useTerminalWindowGesture } from './use-terminal-window-gesture';
 import { moveTerminalWindow } from './terminal-window-geometry';
-import { useOfficeTerminalRouteOwnership } from './web-terminal-route-ownership';
 import './global-web-terminal.css';
 
 function subscribeLiveServerScope(listener: () => void): () => void {
@@ -116,7 +116,6 @@ function flipVars(rect: RectLike): Record<string, string> {
 }
 
 export default function GlobalWebTerminalHost() {
-  const officeRouteOwnsTerminal = useOfficeTerminalRouteOwnership();
   const manager = useWebTerminalManager();
   const { closeTab, openTab, setMinimized, setPosition } = manager;
   const liveServerScope = useSyncExternalStore(
@@ -128,14 +127,15 @@ export default function GlobalWebTerminalHost() {
   const normalizedManagerServerId = String(manager.serverId || '').trim();
   const serverAdmitted = Boolean(
     normalizedManagerServerId
+    && manager.isScopeLive()
     && normalizedManagerServerId === liveServerScope
     && resolveLiveActiveServerId() === normalizedManagerServerId,
   );
   const admittedServerId = serverAdmitted ? normalizedManagerServerId : '';
 
   const poweredOnTabs = useMemo(
-    () => filterAdmittedPoweredOnTabs(normalizedManagerServerId, liveServerScope, manager.tabs),
-    [liveServerScope, manager.tabs, normalizedManagerServerId],
+    () => filterAdmittedPoweredOnTabs(normalizedManagerServerId, liveServerScope, manager.floatingTabs),
+    [liveServerScope, manager.floatingTabs, normalizedManagerServerId],
   );
   // Explicit powered-ON native tabs whose server-side availability has not yet
   // been observed while the floating viewer is dormant. Used only to render the
@@ -172,8 +172,8 @@ export default function GlobalWebTerminalHost() {
   } = viewerAuthority.reconcile(serverAdmitted, admittedServerId, exactViewerTuples);
 
   const isSessionCurrent = useCallback(
-    (id: string, closeToken?: string) => viewerAuthority.isSessionCurrent(id, closeToken),
-    [viewerAuthority],
+    (id: string, closeToken?: string) => manager.isScopeLive() && viewerAuthority.isSessionCurrent(id, closeToken),
+    [manager.isScopeLive, viewerAuthority],
   );
 
   const [creatingTab, setCreatingTab] = useState(false);
@@ -182,8 +182,7 @@ export default function GlobalWebTerminalHost() {
   const hasInteractiveTabs = serverAdmitted && poweredOnTabs.length > 0;
   const hasRestorableTabs = serverAdmitted && dockTabCount > 0;
   const restoringNative = Boolean(
-    !officeRouteOwnsTerminal
-    && !manager.overviewVisible
+    !manager.overviewVisible
     && serverAdmitted
     && manager.floatingOpen
     && !hasInteractiveTabs
@@ -198,18 +197,24 @@ export default function GlobalWebTerminalHost() {
     if (!restoringNative) return;
     if (!manager.directory.enabled || manager.directory.loading) return;
     const hasMatchingRunningNative = !manager.directory.error && manager.directory.sessions.some(
-      (item) => item.source === 'native'
-        && item.status === 'running'
+      (item) => isRunningNativeTmux(item)
         && dormantExplicitNativeTabs.some((tab) => tab.sessionKey === item.sessionKey),
     );
     if (hasMatchingRunningNative) return;
     if (manager.directory.error) {
       message.warning(`终端会话检查失败: ${manager.directory.error}`);
     } else {
-      message.info('已保存的终端会话当前未运行，暂无法恢复');
+      const notice = message.info(<>
+        暂未找到可接入的原会话，稍后可重试。
+        <Button type="link" size="small" onClick={() => {
+          for (const tab of dormantExplicitNativeTabs) closeTab(tab.id, tab);
+          notice();
+        }}>仅移除这 {dormantExplicitNativeTabs.length} 个本地标签</Button>
+      </>, 8);
     }
     setMinimized(true);
   }, [
+    closeTab,
     dormantExplicitNativeTabs,
     manager.directory.enabled,
     manager.directory.error,
@@ -256,6 +261,13 @@ export default function GlobalWebTerminalHost() {
   }, []);
 
   useEffect(() => clearMotionTimer, [clearMotionTimer]);
+
+  // A new explicit focus takes precedence over an unfinished minimize/restore.
+  useLayoutEffect(() => {
+    if (!activeMotionRef.current) return;
+    clearMotionTimer();
+    setMotion(null);
+  }, [clearMotionTimer, manager.focusRequestSeq]);
 
   const isMotionFenceValid = useCallback((fence: ActiveMotionFence): boolean => (
     viewerAuthority.isMotionScopeCurrent(fence.originServerId, fence.originServerGeneration)
@@ -539,7 +551,7 @@ export default function GlobalWebTerminalHost() {
   }, [setPosition]);
 
   const closings = serverAdmitted && motion?.phase === 'closing';
-  if (officeRouteOwnsTerminal || manager.overviewVisible || (!hasRestorableTabs && !closings)) return null;
+  if (manager.overviewVisible || (!hasRestorableTabs && !closings)) return null;
   const activeTab = poweredOnTabs.find((tab) => tab.id === manager.activeTabId) || poweredOnTabs[0];
   const availableWidth = typeof window === 'undefined' ? manager.position.width : Math.max(1, window.innerWidth - 16);
   const availableHeight = typeof window === 'undefined' ? manager.position.height : Math.max(1, window.innerHeight - 16);
@@ -585,6 +597,7 @@ export default function GlobalWebTerminalHost() {
               key={admittedServerId}
               visible
               persistent
+              strictExistingSession
               autoFocus={false}
               focusRequestSeq={manager.focusRequestSeq}
               title="Web Terminal"

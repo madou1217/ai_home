@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { terminalAPI, type TerminalDirectorySession } from '@/services/api';
+import { checkWebUiAuthFailure, type terminalAPI, type TerminalDirectorySession } from '@/services/api';
+import { readHostInventory } from '@/services/plugin-control-client';
 import {
   resolveActiveTransportTarget,
   subscribeTransportTargetChange,
@@ -43,13 +44,35 @@ function isValidDirectorySession(value: unknown): value is TerminalDirectorySess
   return true;
 }
 
+// The public key is opaque: never derive it from socket/name, CWD or a provider ID.
+export function isNativeTerminalKey(key: unknown): key is string {
+  return typeof key === 'string' && key.startsWith('native:') && key.length > 'native:'.length && key === key.trim();
+}
+
+export function isRunningNativeTmux(item: unknown): item is TerminalDirectorySession {
+  return isValidDirectorySession(item) && isNativeTerminalKey(item.sessionKey)
+    && item.source === 'native' && item.status === 'running'
+    && (item.attachMode === undefined || item.attachMode === 'tmux');
+}
+
+// Pin the transport before sending. Both explicit opens and background polls
+// must read the issuing device, not whichever profile a later interceptor sees.
+export async function readTerminalDirectory(signal: AbortSignal, timeoutMs = 30_000) {
+  const result = await readHostInventory<Awaited<ReturnType<typeof terminalAPI.listSessions>>>(
+    '/v0/webui/terminal/sessions', resolveActiveTransportTarget(), timeoutMs,
+    { signal, onResponseError: checkWebUiAuthFailure },
+  );
+  if (result.ok !== true || !Array.isArray(result.sessions)) throw new Error('会话清单暂时不可用');
+  return result.sessions;
+}
+
 function readValidTimestamp(value: unknown, now: number): number | null {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null;
   if (value > now + DIRECTORY_MAX_CLOCK_SKEW_MS) return null;
   return value;
 }
 
-export function useTerminalDirectory(serverId: string, enabled = true) {
+export function useTerminalDirectory(serverId: string, enabled = true, serverGeneration = 0) {
   const transportScopeKey = useSyncExternalStore(
     subscribeTransportTargetChange,
     getTransportScopeKeySnapshot,
@@ -59,14 +82,13 @@ export function useTerminalDirectory(serverId: string, enabled = true) {
   // re-enabling discovery starts a new observation lifecycle so stale requests
   // and old-endpoint BroadcastChannel snapshots are rejected immediately.
   const lifecycle = useMemo(
-    () => ({ serverId, enabled, scopeKey: transportScopeKey }),
-    [serverId, enabled, transportScopeKey],
+    () => ({ serverId, serverGeneration, enabled, scopeKey: transportScopeKey }),
+    [serverId, serverGeneration, enabled, transportScopeKey],
   );
   const latest = useRef(lifecycle);
   latest.current = lifecycle;
   const active = useRef<typeof lifecycle | null>(null);
-  const generation = useRef(0);
-  const pending = useRef<number | null>(null);
+  const pending = useRef<AbortController | null>(null);
   const failureCountRef = useRef(0);
   // Unified request-start watermark shared between local listSessions() and
   // BroadcastChannel snapshots so a slow older local R1 never overwrites or
@@ -90,39 +112,41 @@ export function useTerminalDirectory(serverId: string, enabled = true) {
     return Math.min(DIRECTORY_ERROR_MAX_MS, DIRECTORY_ERROR_BASE_MS * 2 ** Math.min(failures - 1, 2));
   }, []);
 
+  const isScopeLive = useCallback(() => {
+    const target = resolveActiveTransportTarget();
+    return (target.serverId.trim() || 'local') === serverId && target.scopeKey === transportScopeKey;
+  }, [serverId, transportScopeKey]);
+
   const refresh = useCallback(async () => {
     if (!enabled || latest.current !== lifecycle || active.current !== lifecycle || pending.current !== null) return;
-    const requestScopeKey = lifecycle.scopeKey;
-    const isScopeLive = () => resolveActiveTransportTarget().scopeKey === requestScopeKey;
     if (!isScopeLive()) return;
-    const request = ++generation.current;
+    const request = new AbortController();
     pending.current = request;
     const startedAt = Date.now();
     const isCurrent = () => latest.current === lifecycle && active.current === lifecycle
-      && request === generation.current;
+      && !request.signal.aborted;
     const isSupersededByNewerSnapshot = () => (
       startedAt < latestAcceptedStartAtRef.current
       || (startedAt === latestAcceptedStartAtRef.current && latestAcceptedFromBcRef.current)
     );
     try {
-      const result = await terminalAPI.listSessions();
+      const sessions = await readTerminalDirectory(request.signal);
       if (!isCurrent() || !isScopeLive() || isSupersededByNewerSnapshot()) return;
-      if (!result.ok || !Array.isArray(result.sessions)) throw new Error('会话清单暂时不可用');
       const fetchedAt = Date.now();
       failureCountRef.current = 0;
       latestAcceptedStartAtRef.current = startedAt;
       latestAcceptedFromBcRef.current = false;
       lastFreshReceivedAtRef.current = fetchedAt;
-      setState({ lifecycle, sessions: result.sessions, loading: false, error: '' });
-      if (result.sessions.every(isValidDirectorySession)) {
+      setState({ lifecycle, sessions, loading: false, error: '' });
+      if (sessions.every(isValidDirectorySession)) {
         try {
           channelRef.current?.postMessage({
             type: 'sessions',
             serverId,
-            scopeKey: requestScopeKey,
+            scopeKey: lifecycle.scopeKey,
             startedAt,
             fetchedAt,
-            sessions: result.sessions,
+            sessions,
           });
         } catch (_error) {
           // Cross-tab sharing is best-effort; never fail local directory updates.
@@ -147,7 +171,7 @@ export function useTerminalDirectory(serverId: string, enabled = true) {
         scheduleNextRef.current(delayMs);
       }
     }
-  }, [enabled, lifecycle, nextPollDelayMs, serverId]);
+  }, [enabled, isScopeLive, lifecycle, nextPollDelayMs, serverId]);
 
   useEffect(() => {
     active.current = lifecycle;
@@ -157,7 +181,6 @@ export function useTerminalDirectory(serverId: string, enabled = true) {
     lastFreshReceivedAtRef.current = 0;
     lifecycleStartedAtRef.current = Date.now();
     const expectedScopeKey = lifecycle.scopeKey;
-    const isScopeLive = () => resolveActiveTransportTarget().scopeKey === expectedScopeKey;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const clearTimer = () => {
       if (timer !== null) {
@@ -192,7 +215,7 @@ export function useTerminalDirectory(serverId: string, enabled = true) {
       }
       if (active.current === lifecycle) {
         active.current = null;
-        generation.current += 1;
+        pending.current?.abort();
         pending.current = null;
       }
     };
@@ -256,7 +279,7 @@ export function useTerminalDirectory(serverId: string, enabled = true) {
       invalidate();
       document.removeEventListener('visibilitychange', resume);
     };
-  }, [enabled, lifecycle, refresh, serverId]);
+  }, [enabled, isScopeLive, lifecycle, refresh, serverId]);
 
   const snapshot = enabled && state.lifecycle === lifecycle
     ? state : { sessions: EMPTY_SESSIONS, loading: enabled, error: '' };

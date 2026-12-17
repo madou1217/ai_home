@@ -187,6 +187,11 @@ func (handler *Handler) writeOpenResult(
 // openSession 复刻 Node openTerminalSession 的完整语义：
 // 同 key 存活会话复用 → 探测/创建 tmux 外层 → 启动 PTY → 绑定 mux。
 func (handler *Handler) openSession(ctx context.Context, input openInput) (*openResult, *terminalError) {
+	// Native keys (including private viewer keys) are attach-only. Never
+	// allow /launch, an in-process launcher or an invalid key to create a shell.
+	if strings.HasPrefix(strings.TrimSpace(input.sessionKey), nativeSessionPrefix) {
+		return nil, errTerminalNotFound
+	}
 	connector := isConnectorTerminalKey(strings.TrimSpace(input.sessionKey))
 	if connector && !input.completeEnv {
 		return nil, errTerminalNotFound
@@ -194,10 +199,16 @@ func (handler *Handler) openSession(ctx context.Context, input openInput) (*open
 	handler.sessions.Reap()
 	handler.forgetStaleMeta(handler.sessions.List())
 	key := normalizeSessionKey(input.sessionKey)
+	if input.attachOnly && key == "" {
+		return nil, errTerminalNotFound
+	}
 
 	// 1) 同 key 存活会话直接复用（Node 在探测 tmux 之前就返回）。
 	if key != "" {
 		if existing, err := handler.sessions.Attach(key); err == nil {
+			if strings.HasPrefix(existing.Key, nativeSessionPrefix) {
+				return nil, errTerminalNotFound
+			}
 			if input.remote != nil && (!existing.Remote || existing.RemoteBinding != input.remote.Binding) {
 				return nil, &terminalError{code: "ssh_target_changed", message: "工作区目标已变更，请先确认旧终端或另开独立 Shell"}
 			}
@@ -343,6 +354,12 @@ func (handler *Handler) handleAttach(response http.ResponseWriter, request *http
 		return
 	}
 	if existing, err := handler.sessions.Attach(key); err == nil {
+		// Attach accepts term IDs too, but a private native client belongs
+		// to exactly one viewer. Its ID must never bypass the pane guard.
+		if strings.HasPrefix(existing.Key, nativeSessionPrefix) {
+			writeTerminalError(response, http.StatusNotFound, errTerminalNotFound)
+			return
+		}
 		shell := handler.shellForSnapshot(existing)
 		handler.bind(existing.ID, body.MuxID, shell)
 		handler.writeOpenResult(response, &openResult{
@@ -392,7 +409,7 @@ func (handler *Handler) handleInput(response http.ResponseWriter, request *http.
 	}
 	handler.readJSON(request, handler.maxBody, &body)
 	termID := strings.TrimSpace(body.TermID)
-	if _, err := handler.sessions.Attach(termID); err != nil {
+	if _, ok := handler.actionViewer(request.Context(), termID); !ok {
 		writeTerminalError(response, http.StatusNotFound, errTerminalNotFound)
 		return
 	}
@@ -423,7 +440,7 @@ func (handler *Handler) handleResize(response http.ResponseWriter, request *http
 	}
 	cols = clamp(cols, 2, 500)
 	rows = clamp(rows, 1, 200)
-	if _, err := handler.sessions.Attach(termID); err != nil {
+	if _, ok := handler.actionViewer(request.Context(), termID); !ok {
 		writeTerminalError(response, http.StatusNotFound, errTerminalNotFound)
 		return
 	}
@@ -498,7 +515,11 @@ func (handler *Handler) handleClose(response http.ResponseWriter, request *http.
 		}
 	}
 	if target != nil {
-		_ = handler.sessions.Kill(target.ID)
+		if viewer := handler.viewerFor(*target); viewer != nil {
+			viewer.release()
+		} else if !strings.HasPrefix(target.Key, nativeSessionPrefix) {
+			_ = handler.sessions.Kill(target.ID)
+		}
 	}
 	writeJSON(response, http.StatusOK, struct {
 		OK bool `json:"ok"`
@@ -511,7 +532,12 @@ func (handler *Handler) handleProbe(response http.ResponseWriter, request *http.
 		writeJSON(response, http.StatusBadRequest, errorView{OK: false, Error: "session_key_required"})
 		return
 	}
-	probe := handler.durable.Probe(key)
+	var probe DurableProbe
+	if strings.HasPrefix(key, nativeSessionPrefix) {
+		probe = handler.probeNative(request.Context(), key)
+	} else {
+		probe = handler.durable.Probe(key)
+	}
 	state := string(probe.State)
 	writeJSON(response, http.StatusOK, struct {
 		OK      bool   `json:"ok"`
@@ -573,6 +599,10 @@ func (handler *Handler) bind(termID string, muxID string, shell string) {
 	}
 	handler.mu.Lock()
 	meta := handler.meta[termID]
+	if meta != nil && meta.native != nil {
+		handler.mu.Unlock()
+		return
+	}
 	if meta == nil {
 		meta = &sessionMeta{}
 		handler.meta[termID] = meta
@@ -607,7 +637,9 @@ func (handler *Handler) boundToMux(termID, muxID string) bool {
 	handler.mu.Lock()
 	defer handler.mu.Unlock()
 	meta := handler.meta[termID]
-	return meta != nil && (meta.muxID == muxID || meta.muxIDs[muxID])
+	// Native clients live exactly as long as their mux. Only borrowNative
+	// can install their guarded subscription, never generic SSE/WS replay.
+	return meta != nil && meta.native == nil && (meta.muxID == muxID || meta.muxIDs[muxID])
 }
 
 func (handler *Handler) muxIDFor(termID string) string {
@@ -627,8 +659,10 @@ func (handler *Handler) forgetStaleMeta(snapshots []terminalsession.Snapshot) {
 	}
 	handler.mu.Lock()
 	defer handler.mu.Unlock()
-	for termID := range handler.meta {
-		if _, ok := alive[termID]; !ok {
+	for termID, meta := range handler.meta {
+		// A possibly stale List must not drop a native owner. Its own
+		// subscription and identity watcher both release it on exit.
+		if _, ok := alive[termID]; !ok && meta.native == nil {
 			delete(handler.meta, termID)
 		}
 	}

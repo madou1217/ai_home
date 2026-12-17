@@ -1,8 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { resolveActiveServer } from '@/services/webui-auth-transport';
-import { addActiveControlPlaneProfileChangeListener } from '@/services/control-plane-selection';
+import type { TerminalDirectorySession } from '@/services/api';
+import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
 import { updateTerminalScope } from './web-terminal-scope';
-import { useTerminalDirectory } from './use-terminal-directory';
+import { isRunningNativeTmux, type useTerminalDirectory } from './use-terminal-directory';
 import { useTerminalAvailability } from './use-terminal-availability';
 import {
   isFloatingHostTab,
@@ -12,7 +12,7 @@ import {
   shouldPollTerminalDirectory,
   type WebTerminalTabOrigin,
 } from './web-terminal-lifecycle';
-import { isOfficeTerminalRoute, useOfficeTerminalRouteOwnership } from './web-terminal-route-ownership';
+import { useTerminalOverviewOwnership } from './web-terminal-route-ownership';
 
 export type WebTerminalTabKind = 'account-cli' | 'shell';
 
@@ -59,15 +59,18 @@ interface WebTerminalManagerValue extends WebTerminalLayoutState {
   serverId: string;
   overviewVisible: boolean;
   floatingOpen: boolean;
+  floatingTabs: WebTerminalTab[];
   focusRequestSeq: number;
   setOverviewVisible: (visible: boolean) => void;
   openTab: (input: OpenWebTerminalTabInput) => void;
+  isScopeLive: () => boolean;
+  openVerifiedNativeTab: (session: TerminalDirectorySession) => boolean;
   adoptSessions: (inputs: OpenWebTerminalTabInput[]) => void;
   unavailableTabs: WebTerminalTab[];
   /** 连续两次目录快照都确认服务端已不存在的 project-shell 会话键。 */
   goneShellKeys: ReadonlySet<string>;
   directory: ReturnType<typeof useTerminalDirectory>;
-  closeTab: (id: string) => void;
+  closeTab: (id: string, dormantTab?: WebTerminalTab) => void;
   closeAll: () => void;
   setActiveTab: (id: string) => void;
   setMinimized: (value: boolean) => void;
@@ -87,12 +90,9 @@ const DEFAULT_STATE: WebTerminalLayoutState = {
 
 const WebTerminalManagerContext = createContext<WebTerminalManagerValue | null>(null);
 
-function currentServerId(): string {
-  try {
-    return String(resolveActiveServer().serverId || 'local').trim() || 'local';
-  } catch (_error) {
-    return 'local';
-  }
+function currentTerminalScope() {
+  const { serverId, scopeKey } = resolveActiveTransportTarget();
+  return { serverId: serverId.trim() || 'local', scopeKey };
 }
 
 function normalizeTab(value: unknown, serverId: string): WebTerminalTab | null {
@@ -181,11 +181,10 @@ function makeTabId(sessionKey: string): string {
 }
 
 export function WebTerminalManagerProvider({ children }: { children: React.ReactNode }) {
-  const [overviewVisible, setOverviewVisible] = useState(false);
-  const officeRouteOwned = useOfficeTerminalRouteOwnership();
-  const [{ serverId, serverGeneration, state }, setScopedState] = useState(() => {
-    const id = currentServerId();
-    return { serverId: id, serverGeneration: 1, state: readStoredState(id) };
+  const { overviewVisible, setOverviewVisible, isOverviewVisible } = useTerminalOverviewOwnership();
+  const [{ serverId, scopeKey, serverGeneration, state }, setScopedState] = useState(() => {
+    const scope = currentTerminalScope();
+    return { ...scope, serverGeneration: 1, state: readStoredState(scope.serverId) };
   });
   // Transient explicit user intent for the global floating viewer, fenced by
   // both serverId and monotonic serverGeneration (rejects stale A -> B and A -> B -> A).
@@ -194,58 +193,58 @@ export function WebTerminalManagerProvider({ children }: { children: React.React
     serverId: string;
     serverGeneration: number;
     focusSeq: number;
+    // A window card wakes only its own viewer, not the entire saved layout.
+    viewerKeys?: ReadonlySet<string>;
   }>({ open: false, serverId: '', serverGeneration: 0, focusSeq: 0 });
 
-  const inOffice = overviewVisible || officeRouteOwned;
-  const inOfficeRef = useRef(inOffice);
-  inOfficeRef.current = inOffice;
-  const liveServerScopeRef = useRef({ serverId, generation: serverGeneration });
-  if (liveServerScopeRef.current.serverId !== serverId && serverGeneration > liveServerScopeRef.current.generation) {
-    liveServerScopeRef.current = { serverId, generation: serverGeneration };
-  }
-
-  const isIssuedScopeLive = useCallback((issuedServerId: string, issuedGeneration: number): boolean => (
-    liveServerScopeRef.current.serverId === issuedServerId
-    && liveServerScopeRef.current.generation === issuedGeneration
-    && currentServerId() === issuedServerId
-  ), []);
+  const liveServerScopeRef = useRef({ serverId, scopeKey, generation: serverGeneration });
+  // Close over the issuing generation, not just the active profile ID. A profile
+  // can change endpoint in place or switch away and back before React renders.
+  const isScopeLive = useCallback(() => {
+    const current = currentTerminalScope();
+    return liveServerScopeRef.current.generation === serverGeneration
+      && current.serverId === serverId && current.scopeKey === scopeKey;
+  }, [scopeKey, serverGeneration, serverId]);
 
   const floatingOpenForServer = (
     floatingIntent.open
     && floatingIntent.serverId === serverId
     && floatingIntent.serverGeneration === serverGeneration
   );
+  const viewerKeys = floatingOpenForServer ? floatingIntent.viewerKeys : undefined;
+  const viewerTabs = useMemo(() => viewerKeys
+    ? state.tabs.filter((tab) => viewerKeys.has(tab.sessionKey))
+    : state.tabs, [state.tabs, viewerKeys]);
   const directoryEnabled = shouldPollTerminalDirectory({
     overviewVisible,
-    officeRouteOwned,
     floatingOpen: floatingOpenForServer,
-    tabs: state.tabs,
+    tabs: viewerTabs,
   });
 
-  const { directory, interactiveTabs, unavailableTabs, isUnavailable, goneShellKeys } = useTerminalAvailability(
+  const { directory, interactiveTabs, unavailableTabs, isUnavailable, goneShellKeys, admitNativeSessions } = useTerminalAvailability(
     serverId,
     state.tabs,
     directoryEnabled,
     serverGeneration,
+    viewerKeys,
   );
 
-  const hasStoredFloatingTabs = useMemo(
-    () => state.tabs.some((tab) => tab.serverId === serverId && isFloatingHostTab(tab)),
-    [serverId, state.tabs],
-  );
-  const hasInteractiveFloatingTabs = useMemo(
-    () => interactiveTabs.some((tab) => tab.serverId === serverId && isFloatingHostTab(tab)),
-    [interactiveTabs, serverId],
-  );
+  const floatingTabs = useMemo(() => viewerKeys
+    ? interactiveTabs.filter((tab) => viewerKeys.has(tab.sessionKey))
+    : interactiveTabs, [interactiveTabs, viewerKeys]);
+  const mountedTabsRef = useRef(floatingTabs);
+  mountedTabsRef.current = floatingTabs;
+  const hasStoredFloatingTabs = viewerTabs.some((tab) => tab.serverId === serverId && isFloatingHostTab(tab));
+  const hasInteractiveFloatingTabs = floatingTabs.some((tab) => tab.serverId === serverId && isFloatingHostTab(tab));
 
-  // Entering an office route, switching servers, or closing the last explicit
+  // Showing an embedded viewer, switching servers, or closing the last explicit
   // floating tab clears transient floating viewer intent so navigating away
   // never wakes the global host unprompted.
   useEffect(() => {
     setFloatingIntent((prev) => {
       if (!prev.open) return prev;
       if (
-        inOffice
+        overviewVisible
         || prev.serverId !== serverId
         || prev.serverGeneration !== serverGeneration
         || !hasStoredFloatingTabs
@@ -254,30 +253,28 @@ export function WebTerminalManagerProvider({ children }: { children: React.React
       }
       return prev;
     });
-  }, [hasStoredFloatingTabs, inOffice, serverGeneration, serverId]);
+  }, [hasStoredFloatingTabs, overviewVisible, serverGeneration, serverId]);
 
   // Server selection can change without remounting the application shell. Swap
   // to that server's persisted terminal layout and bump monotonic serverGeneration
   // synchronously so stale async callbacks from A (even after A -> B -> A) are fenced.
   useEffect(() => {
     const syncScope = () => {
-      const nextServerId = currentServerId();
-      if (liveServerScopeRef.current.serverId !== nextServerId) {
-        liveServerScopeRef.current = {
-          serverId: nextServerId,
-          generation: liveServerScopeRef.current.generation + 1,
-        };
-      }
-      const nextGeneration = liveServerScopeRef.current.generation;
+      const next = currentTerminalScope();
+      const previous = liveServerScopeRef.current;
+      if (previous.serverId === next.serverId && previous.scopeKey === next.scopeKey) return;
+      const nextServerId = next.serverId;
+      const nextGeneration = previous.generation + 1;
+      liveServerScopeRef.current = { ...next, generation: nextGeneration };
       setScopedState((current) => (current.serverId === nextServerId && current.serverGeneration === nextGeneration
         ? current
-        : { serverId: nextServerId, serverGeneration: nextGeneration, state: readStoredState(nextServerId) }));
+        : { ...next, serverGeneration: nextGeneration, state: readStoredState(nextServerId) }));
       setFloatingIntent((prev) => (prev.open && (prev.serverId !== nextServerId || prev.serverGeneration !== nextGeneration)
         ? { ...prev, open: false, serverId: '', serverGeneration: 0 }
         : prev));
     };
     syncScope();
-    return addActiveControlPlaneProfileChangeListener(syncScope);
+    return subscribeTransportTargetChange(syncScope);
   }, []);
 
   const update = useCallback((next: WebTerminalLayoutState | ((current: WebTerminalLayoutState) => WebTerminalLayoutState)) => {
@@ -288,19 +285,21 @@ export function WebTerminalManagerProvider({ children }: { children: React.React
     });
   }, [serverId]);
 
-  const openTab = useCallback((input: OpenWebTerminalTabInput) => {
+  const openTab = useCallback((input: OpenWebTerminalTabInput, fromWindow = false) => {
     const sessionKey = String(input.sessionKey || '').trim();
     if (!sessionKey) return;
     const issuedServerId = serverId;
     const issuedGeneration = serverGeneration;
     const targetServerId = String(input.serverId || issuedServerId).trim() || issuedServerId;
-    const openingInOffice = inOfficeRef.current || isOfficeTerminalRoute();
-    const requestedOrigin: WebTerminalTabOrigin = input.origin || (openingInOffice ? 'adopted' : 'explicit');
+    const native = sessionKey.startsWith('native:');
+    if (native && (targetServerId !== issuedServerId || !isScopeLive())) return;
+    const openingInOverview = isOverviewVisible();
+    const requestedOrigin: WebTerminalTabOrigin = input.origin || (openingInOverview ? 'adopted' : 'explicit');
     const canActivateFloating = (
-      !openingInOffice
+      !openingInOverview
       && requestedOrigin === 'explicit'
       && targetServerId === issuedServerId
-      && isIssuedScopeLive(issuedServerId, issuedGeneration)
+      && isScopeLive()
     );
     const tab: WebTerminalTab = {
       id: makeTabId(sessionKey),
@@ -308,60 +307,90 @@ export function WebTerminalManagerProvider({ children }: { children: React.React
       label: String(input.label || 'Web Terminal').trim() || 'Web Terminal',
       cwd: String(input.cwd || ''),
       serverId: targetServerId,
-      kind: input.kind || 'account-cli',
+      kind: native ? 'account-cli' : input.kind || 'account-cli',
       origin: requestedOrigin,
       harness: String(input.harness || '').trim() || undefined,
       model: String(input.model || '').trim() || undefined,
       nativeSessionId: String(input.nativeSessionId || '').trim() || undefined,
-      initialCommand: String(input.initialCommand || '').trim() || undefined
+      initialCommand: native ? undefined : String(input.initialCommand || '').trim() || undefined
     };
     setScopedState((current) => {
-      // A launch may finish after the user switches servers. Preserve it in
-      // the originating server's layout instead of attaching it to this one.
+      // A verified viewer is not a background launch. Never persist a late
+      // result into either device's layout, even on a batched A -> B -> A.
+      if (native && (current.serverGeneration !== issuedGeneration || !isScopeLive())) return current;
+      // Other launches may finish after a switch; preserve the originating layout.
       const updated = updateTerminalScope(current, targetServerId, (targetState) => {
-        const existing = targetState.tabs.findIndex((item) => item.id === tab.id);
-        const tabs = targetState.tabs.slice();
-        if (existing >= 0) {
-          tabs[existing] = {
-            ...tabs[existing],
-            ...tab,
-            origin: promoteTabOrigin(tabs[existing].origin, requestedOrigin),
-          };
-        } else {
-          tabs.push(tab);
+        // Include dormant/adopted tabs and keep their original (possibly legacy) IDs.
+        const existing = targetState.tabs.findIndex((item) => native
+          ? item.serverId === targetServerId && item.sessionKey === sessionKey
+          : item.id === tab.id);
+        const previous = targetState.tabs[existing];
+        const origin = promoteTabOrigin(previous?.origin, requestedOrigin);
+        let tabs = targetState.tabs;
+        if (!previous) {
+          tabs = [...tabs, tab];
+        } else if (!native || previous.origin !== origin || previous.kind !== 'account-cli' || previous.initialCommand) {
+          // Focusing an existing tmux viewer must not overwrite its label/model
+          // or replay a legacy shell command. Keep the tab list stable on refocus.
+          tabs = tabs.slice();
+          tabs[existing] = native
+            ? { ...previous, origin, kind: 'account-cli', initialCommand: undefined }
+            : { ...previous, ...tab, origin };
         }
-        return {
-          ...targetState,
-          tabs,
-          activeTabId: tab.id,
-          minimized: canActivateFloating ? false : targetState.minimized,
-        };
+        const activeTabId = previous?.id ?? tab.id;
+        const minimized = canActivateFloating ? false : targetState.minimized;
+        if (tabs === targetState.tabs && activeTabId === targetState.activeTabId && minimized === targetState.minimized) {
+          return targetState;
+        }
+        return { ...targetState, tabs, activeTabId, minimized };
       }, readStoredState, persistState);
       return updated === current ? current : { ...current, state: updated.state };
     });
     if (canActivateFloating) {
-      setFloatingIntent((prev) => ({
-        open: true,
-        serverId: issuedServerId,
-        serverGeneration: issuedGeneration,
-        focusSeq: prev.focusSeq + 1,
-      }));
+      // Keep existing viewers, but do not wake a dormant sibling on the next poll.
+      const mounted = mountedTabsRef.current;
+      setFloatingIntent((prev) => {
+        const alreadyOpen = prev.open && prev.serverId === issuedServerId && prev.serverGeneration === issuedGeneration;
+        let keys = alreadyOpen ? prev.viewerKeys : undefined;
+        if (fromWindow && !keys) {
+          keys = new Set(alreadyOpen ? mounted.filter(isFloatingHostTab).map((item) => item.sessionKey) : []);
+        }
+        return {
+          open: true,
+          serverId: issuedServerId,
+          serverGeneration: issuedGeneration,
+          focusSeq: prev.focusSeq + 1,
+          viewerKeys: keys && !keys.has(sessionKey) ? new Set(keys).add(sessionKey) : keys,
+        };
+      });
     }
-  }, [isIssuedScopeLive, serverGeneration, serverId]);
+  }, [isOverviewVisible, isScopeLive, serverGeneration, serverId]);
 
-  const closeTab = useCallback((id: string) => {
+  const openVerifiedNativeTab = useCallback((session: TerminalDirectorySession): boolean => {
+    if (!isScopeLive() || isOverviewVisible() || !isRunningNativeTmux(session)) return false;
+    // Admit and activate in the same render. Otherwise a dormant tab can miss
+    // its focus request while the next directory poll is still pending.
+    admitNativeSessions([session]);
+    openTab({
+      serverId, sessionKey: session.sessionKey, kind: 'account-cli', origin: 'explicit',
+      label: session.label, cwd: session.cwd, harness: session.provider, nativeSessionId: session.nativeSessionId,
+    }, true);
+    return true;
+  }, [admitNativeSessions, isOverviewVisible, isScopeLive, openTab, serverId]);
+
+  const closeTab = useCallback((id: string, dormantTab?: WebTerminalTab) => {
+    if (!isScopeLive()) return;
     update((current) => {
       const selected = current.tabs.find((tab) => tab.id === id);
-      // Removing an unavailable viewer is not a request to forget its task.
-      // 项目 shell 没有可保的任务：它的 PTY 已不存在，保留只会留下幽灵工位。
-      const shellWithoutTask = Boolean(selected) && !selected!.sessionKey.startsWith('native:');
-      if (selected && isUnavailable(selected.sessionKey) && !shellWithoutTask) return current;
+      if (!selected || selected.serverId !== serverId || !isScopeLive()) return current;
+      // A delayed local-only dismissal must never remove a restored/replaced tab.
+      if (dormantTab ? selected !== dormantTab || !isUnavailable(selected.sessionKey) : isUnavailable(selected.sessionKey)) return current;
       const tabs = current.tabs.filter((tab) => tab.id !== id);
       return { ...current, tabs, activeTabId: current.activeTabId === id ? (tabs[tabs.length - 1]?.id || '') : current.activeTabId };
     });
-  }, [isUnavailable, update]);
+  }, [isScopeLive, isUnavailable, serverId, update]);
 
-  // 连续两次目录快照都确认服务端已不存在该 shell：直接移除，不留幽灵工位。
+  // 连续两次目录快照都确认服务端已不存在该 shell：直接移除，不留失效标签。
   useEffect(() => {
     if (!goneShellKeys.size) return;
     update((current) => {
@@ -417,38 +446,39 @@ export function WebTerminalManagerProvider({ children }: { children: React.React
   const setActiveTab = useCallback((id: string) => {
     const issuedServerId = serverId;
     const issuedGeneration = serverGeneration;
-    if (!isIssuedScopeLive(issuedServerId, issuedGeneration)) return;
-    const outsideOffice = !inOfficeRef.current && !isOfficeTerminalRoute();
+    if (!isScopeLive()) return;
+    const outsideOverview = !isOverviewVisible();
     update((current) => {
       const idx = current.tabs.findIndex((tab) => tab.id === id);
       if (idx < 0) return current;
       const targetTab = current.tabs[idx];
-      if (!outsideOffice || targetTab.origin === 'explicit') {
+      if (!outsideOverview || targetTab.origin === 'explicit') {
         return current.activeTabId === id ? current : { ...current, activeTabId: id };
       }
       const tabs = current.tabs.slice();
       tabs[idx] = { ...targetTab, origin: 'explicit' };
       return { ...current, tabs, activeTabId: id };
     });
-    if (outsideOffice) {
-      setFloatingIntent((prev) => (
-        prev.open && prev.serverId === issuedServerId && prev.serverGeneration === issuedGeneration
-          ? { ...prev, focusSeq: prev.focusSeq + 1 }
-          : prev
-      ));
+    if (outsideOverview) {
+      const key = state.tabs.find((tab) => tab.id === id)?.sessionKey;
+      setFloatingIntent((prev) => {
+        if (!prev.open || prev.serverId !== issuedServerId || prev.serverGeneration !== issuedGeneration) return prev;
+        const keys = prev.viewerKeys;
+        return { ...prev, focusSeq: prev.focusSeq + 1, viewerKeys: keys && key && !keys.has(key) ? new Set(keys).add(key) : keys };
+      });
     }
-  }, [isIssuedScopeLive, serverGeneration, serverId, update]);
+  }, [isOverviewVisible, isScopeLive, serverGeneration, serverId, state.tabs, update]);
 
   const setMinimized = useCallback((value: boolean) => {
     const issuedServerId = serverId;
     const issuedGeneration = serverGeneration;
-    if (!isIssuedScopeLive(issuedServerId, issuedGeneration)) return;
+    if (!isScopeLive()) return;
     update((current) => (current.minimized === value ? current : { ...current, minimized: value }));
     if (value) {
       setFloatingIntent((prev) => (prev.open ? { ...prev, open: false, serverId: '', serverGeneration: 0 } : prev));
       return;
     }
-    if (!inOfficeRef.current && !isOfficeTerminalRoute()) {
+    if (!isOverviewVisible()) {
       setFloatingIntent((prev) => ({
         open: true,
         serverId: issuedServerId,
@@ -456,7 +486,7 @@ export function WebTerminalManagerProvider({ children }: { children: React.React
         focusSeq: prev.focusSeq + 1,
       }));
     }
-  }, [isIssuedScopeLive, serverGeneration, serverId, update]);
+  }, [isOverviewVisible, isScopeLive, serverGeneration, serverId, update]);
 
   const setLayout = useCallback((layout: WebTerminalLayoutState['layout']) => update((current) => ({ ...current, layout })), [update]);
   const setPosition = useCallback((position: Partial<WebTerminalLayoutState['position']>) => update((current) => ({
@@ -471,7 +501,6 @@ export function WebTerminalManagerProvider({ children }: { children: React.React
     currentServerId: serverId,
     currentServerGeneration: serverGeneration,
     overviewVisible,
-    officeRouteOwned,
     hasFloatingTabs: hasInteractiveFloatingTabs,
   });
 
@@ -479,15 +508,18 @@ export function WebTerminalManagerProvider({ children }: { children: React.React
     ...state,
     minimized: !floatingVisible,
     tabs: interactiveTabs,
-    unavailableTabs,
+    unavailableTabs: viewerKeys ? unavailableTabs.filter((tab) => viewerKeys.has(tab.sessionKey)) : unavailableTabs,
     goneShellKeys,
     activeTabId: interactiveTabs.some((tab) => tab.id === state.activeTabId) ? state.activeTabId : interactiveTabs[0]?.id || '',
     serverId,
     overviewVisible,
     floatingOpen: floatingOpenForServer,
+    floatingTabs,
     focusRequestSeq: floatingIntent.focusSeq,
     setOverviewVisible,
     openTab,
+    isScopeLive,
+    openVerifiedNativeTab,
     adoptSessions,
     directory,
     closeTab,
@@ -496,7 +528,7 @@ export function WebTerminalManagerProvider({ children }: { children: React.React
     setMinimized,
     setLayout,
     setPosition
-  }), [adoptSessions, closeAll, closeTab, directory, floatingIntent.focusSeq, floatingOpenForServer, floatingVisible, interactiveTabs, openTab, overviewVisible, serverId, setActiveTab, setLayout, setMinimized, setPosition, state, unavailableTabs]);
+  }), [adoptSessions, closeAll, closeTab, directory, floatingIntent.focusSeq, floatingOpenForServer, floatingTabs, floatingVisible, goneShellKeys, interactiveTabs, isScopeLive, openTab, openVerifiedNativeTab, overviewVisible, serverId, setActiveTab, setLayout, setMinimized, setOverviewVisible, setPosition, state, unavailableTabs, viewerKeys]);
   return <WebTerminalManagerContext.Provider value={value}>{children}</WebTerminalManagerContext.Provider>;
 }
 

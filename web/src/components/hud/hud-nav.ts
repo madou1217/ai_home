@@ -24,10 +24,11 @@ const NAV_CODES: Record<string, HudNavCode> = {
   // 历史链接（/chat/work 会跳到 /work）：保留同一编号，避免跳转瞬间序号闪成一级。
   '/chat/work': { no: '03.02', code: 'WORK', parentPath: '/chat', order: 3.02 },
   '/projects': { no: '04', code: 'PROJECT', order: 4 },
-  '/projects/office': { no: '04.01', code: 'OFFICE', parentPath: '/projects', order: 4.01 },
+  '/projects/windows': { no: '04.01', code: 'WINDOWS', parentPath: '/projects', order: 4.01 },
   '/projects/requirements': { no: '04.02', code: 'REQUIRE', parentPath: '/projects', order: 4.02 },
-  // 历史深链：项目办公室迁移后仍映射到 04.01，避免旧链接失去序号/顺序。
-  '/terminals': { no: '04.01', code: 'OFFICE', parentPath: '/projects', order: 4.01 },
+  // 旧深链沿用会话窗口的菜单编号。
+  '/projects/office': { no: '04.01', code: 'WINDOWS', parentPath: '/projects', order: 4.01 },
+  '/terminals': { no: '04.01', code: 'WINDOWS', parentPath: '/projects', order: 4.01 },
   '/usage': { no: '05', code: 'USAGE', order: 5 },
   '/models': { no: '06', code: 'MODELS', order: 6 },
   '/scheduled-tasks': { no: '07', code: 'SCHEDULE', order: 7 },

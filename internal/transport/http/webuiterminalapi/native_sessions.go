@@ -2,15 +2,10 @@ package webuiterminalapi
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"crypto/rand"
 	"errors"
-	"fmt"
 	"net/http"
-	"os/exec"
 	"path/filepath"
-	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
@@ -32,49 +27,65 @@ type directorySession struct {
 	Status          string `json:"status"`
 }
 
-func nativeSessionKey(row persistent.SessionRow) string {
-	digest := sha256.Sum256([]byte(row.Socket + "\x00" + row.Name))
-	return nativeSessionPrefix + hex.EncodeToString(digest[:20])
+// LiveSessionCollector excludes historical and non-attachable tmux rows.
+type LiveSessionCollector interface {
+	CollectLiveSessions(context.Context) ([]persistent.SessionRow, error)
 }
 
-// 浏览器和管理入口合并同一轮 tmux 探测。保留原有的 1s 有效期，过期后
-// 必须等新结果，不能拿旧快照去连接终端。
-const nativeRowsCacheTTL = time.Second
-
-func (handler *Handler) nativeRows(ctx context.Context) ([]persistent.SessionRow, error) {
-	if handler.nativeSessions == nil {
+// NativeRows shares a single, immutable per-host directory read with the WebUI
+// window inventory. Clone before enriching or sorting. Never attach on the
+// authority of the snapshot alone; recheck the pinned pane first.
+func (handler *Handler) NativeRows(ctx context.Context) ([]persistent.SessionRow, error) {
+	if handler == nil || handler.nativeSessions == nil {
 		return nil, nil
 	}
-	return handler.rows.Get(ctx, nativeRowsCacheTTL, 8*time.Second, handler.nativeSessions.CollectSessions)
+	return handler.rows.Get(ctx, time.Second, 8*time.Second, handler.nativeSessions.CollectLiveSessions)
+}
+
+// A project directory (or the default provider label) cannot distinguish two
+// live windows. Keep the unique end of AIH's p-<project>-<stamp> names.
+func nativeDirectoryLabel(row persistent.SessionRow) string {
+	project := filepath.Base(row.StartPath)
+	if project == "." || project == string(filepath.Separator) {
+		project = filepath.Base(row.Path)
+	}
+	name := strings.TrimPrefix(row.Name, "p-")
+	if suffix, ok := strings.CutPrefix(name, project+"-"); ok && len(suffix) > 8 {
+		name = project + "-" + suffix[len(suffix)-8:]
+	}
+	if len(name) > 20 { // Probed session names contain only safe ASCII.
+		name = name[:9] + "…" + name[len(name)-8:]
+	}
+	parts := []string{row.Provider}
+	if label := strings.TrimSpace(row.Label); label != "" && !strings.EqualFold(label, row.Provider) && label != row.Name && label != name && label != project {
+		parts = append(parts, label)
+	}
+	parts = append(parts, name)
+	if project != "." && project != string(filepath.Separator) && project != name && !strings.HasPrefix(strings.TrimPrefix(row.Name, "p-"), project+"-") {
+		parts = append(parts, project)
+	}
+	return strings.Join(parts, " · ")
 }
 
 func (handler *Handler) handleSessions(response http.ResponseWriter, request *http.Request) {
-	rows, err := handler.nativeRows(request.Context())
+	response.Header().Set("Cache-Control", "no-store")
+	rows, err := handler.NativeRows(request.Context())
 	if err != nil {
 		writeError(response, http.StatusServiceUnavailable, "terminal_directory_unavailable", "会话清单读取失败，请重试")
 		return
 	}
 	items := make([]directorySession, 0, len(rows))
 	for _, row := range rows {
-		if row.Name == "" || row.PanePID <= 0 {
+		key := persistent.NativeSessionKey(row)
+		if key == "" {
 			continue
 		}
-		label := row.Label
-		if label == "" {
-			label = filepath.Base(row.Path)
-		}
-		if label == "" {
-			label = row.Provider + " · " + row.Name
-		}
-		label = row.Provider + " · " + label
-		if row.NativeID != "" {
-			label += " · " + row.NativeID[:min(8, len(row.NativeID))]
-		}
-		items = append(items, directorySession{SessionKey: nativeSessionKey(row), Label: label,
+		items = append(items, directorySession{SessionKey: key, Label: nativeDirectoryLabel(row),
 			Provider: row.Provider, Cwd: row.Path, NativeSessionID: row.NativeID, Source: "native", Status: "running"})
 	}
 	for _, snapshot := range handler.sessions.List() {
-		if snapshot.Key == "" || strings.HasPrefix(snapshot.Key, nativeSessionPrefix) {
+		if snapshot.Status != terminalsession.StatusRunning || snapshot.ID == "" || snapshot.Key == "" ||
+			normalizeSessionKey(snapshot.Key) != snapshot.Key || strings.HasPrefix(snapshot.Key, nativeSessionPrefix) {
 			continue
 		}
 		items = append(items, directorySession{SessionKey: snapshot.Key, TermID: snapshot.ID,
@@ -83,90 +94,157 @@ func (handler *Handler) handleSessions(response http.ResponseWriter, request *ht
 	writeJSON(response, http.StatusOK, map[string]any{"ok": true, "sessions": items})
 }
 
-func nativeMuxCommand() string {
-	if runtime.GOOS == "windows" {
-		if path, err := exec.LookPath("psmux"); err == nil {
-			return path
+// resolveNative can only return a server-discovered target, never a socket,
+// command or argument supplied by the viewer. A key is not proof of liveness.
+func (handler *Handler) resolveNative(ctx context.Context, key string) (persistent.SessionRow, error) {
+	rows, err := handler.NativeRows(ctx)
+	if err != nil {
+		return persistent.SessionRow{}, err
+	}
+	for _, row := range rows {
+		if persistent.NativeSessionKey(row) == key {
+			return row, nil
 		}
 	}
-	return "tmux"
+	return persistent.SessionRow{}, nil
 }
 
-// Resolve the opaque key against a fresh server-side inventory. A browser can
-// never select an arbitrary socket, session, executable or argument list.
+func (handler *Handler) probeNative(ctx context.Context, key string) DurableProbe {
+	row, err := handler.resolveNative(ctx, key)
+	if err != nil {
+		return DurableProbe{State: DurableUnavailable}
+	}
+	if row.Pane != nil {
+		if _, _, ok := row.Pane.Size(ctx); ok {
+			return DurableProbe{State: DurableAlive}
+		}
+	}
+	return DurableProbe{State: DurableMissing}
+}
+
 func (handler *Handler) attachNative(response http.ResponseWriter, request *http.Request, key, muxID string) {
-	if muxID == "" {
+	if !isValidMuxWSID(muxID) || strings.TrimSpace(muxID) == "" {
 		writeError(response, http.StatusBadRequest, "mux_id_required", "缺少终端视图标识")
 		return
 	}
-	rows, err := handler.nativeRows(request.Context())
+	row, err := handler.resolveNative(request.Context(), key)
 	if err != nil {
 		writeError(response, http.StatusServiceUnavailable, "terminal_directory_unavailable", "会话清单读取失败")
 		return
 	}
-	var selected *persistent.SessionRow
-	for _, row := range rows {
-		if nativeSessionKey(row) == key && row.PanePID > 0 {
-			copied := row
-			selected = &copied
-			break
-		}
-	}
-	if selected == nil {
+	if row.Pane == nil {
 		writeTerminalError(response, http.StatusNotFound, errTerminalNotFound)
 		return
 	}
 	ctx, cancel := context.WithTimeout(request.Context(), 3*time.Second)
 	defer cancel()
-	cols, rowsCount := 120, 36
-	if output, err := exec.CommandContext(ctx, nativeMuxCommand(), "-L", selected.Socket, "display-message", "-p", "-t", "="+selected.Name+":", "#{window_width} #{window_height} #{status}").Output(); err == nil {
-		status := "off"
-		if n, _ := fmt.Sscanf(string(output), "%d %d %s", &cols, &rowsCount, &status); n >= 2 && status != "off" && status != "0" {
-			statusRows, parseErr := strconv.Atoi(status)
-			if parseErr != nil {
-				statusRows = 1
-			}
-			rowsCount += statusRows
-		}
+	cols, lines, ok := row.Pane.Size(ctx)
+	if !ok {
+		writeTerminalError(response, http.StatusNotFound, errTerminalNotFound)
+		return
 	}
-	cols, rowsCount = normalizeSize(cols, rowsCount)
-	// This is only a tmux *client*. Killing or disconnecting this PTY leaves the
-	// original provider and all its children alive. Previews cannot shrink it.
-	// Each browser mux owns its own tmux client. Other viewers can neither
-	// resize nor disconnect this client by leaving or closing their own view.
-	viewer := sha256.Sum256([]byte(muxID))
-	clientKey := key + "@" + hex.EncodeToString(viewer[:8])
-	handler.nativeMu.Lock()
-	defer handler.nativeMu.Unlock()
+	cols, lines = normalizeSize(cols, lines)
 	handler.mu.Lock()
 	stream := handler.muxes[muxID]
 	handler.mu.Unlock()
-	if stream == nil || !stream.hasWatchers() {
+	if stream == nil {
 		writeError(response, http.StatusServiceUnavailable, "terminal_mux_unavailable", "终端视图正在连接，请重试")
 		return
 	}
-	snapshot, err := handler.sessions.Create(context.Background(), terminalsession.Spec{
-		Key: clientKey, Path: nativeMuxCommand(), Args: []string{"-u", "-L", selected.Socket, "attach-session", "-f", "ignore-size", "-t", "=" + selected.Name},
-		Dir: handler.resolveCwd(selected.Path), Env: handler.buildTerminalEnv(nil),
-		Size: pty.Size{Cols: uint16(cols), Rows: uint16(rowsCount)}, Persistent: true, Durable: true,
-	})
-	if err != nil {
-		if errors.Is(err, terminalsession.ErrTooManySessions) {
-			writeError(response, http.StatusTooManyRequests, "too_many_terminals", "终端连接已达上限，请关闭部分视图后重试")
-			return
-		}
-		writeError(response, http.StatusServiceUnavailable, "native_terminal_attach_failed", "无法接入原会话")
-		return
+	result, failure := handler.borrowNative(ctx, stream, row, pty.Size{Cols: uint16(cols), Rows: uint16(lines)})
+	handler.writeOpenResult(response, result, failure, statusForAttach)
+}
+
+// Only this viewer's tmux client runs under the PTY service. No durable
+// create/close operation owns the provider, its shell or any of its children.
+func (handler *Handler) borrowNative(ctx context.Context, stream *muxStream, row persistent.SessionRow, size pty.Size) (*openResult, *terminalError) {
+	stream.nativeMu.Lock()
+	defer stream.nativeMu.Unlock()
+	if ctx.Err() != nil || !stream.hasWatchers() || handler.isClosed() {
+		return nil, &terminalError{code: "terminal_mux_unavailable", message: "终端视图正在连接，请重试"}
 	}
-	handler.bind(snapshot.ID, muxID, "native")
+	key := persistent.NativeSessionKey(row)
+	// A reconnect can reuse the public mux ID while the old client's Kill
+	// is still in flight. Reuse only within this exact stream lifetime.
+	if stream.nativeID == "" {
+		stream.nativeID = rand.Text()
+	}
+	clientKey := key + "@" + stream.nativeID
+	command, args := row.Pane.AttachCommand()
+	snapshot, err := handler.sessions.Create(ctx, terminalsession.Spec{
+		Key: clientKey, Path: command, Args: args, Dir: handler.resolveCwd(row.Path),
+		// The client already has an executable and an exact -S target. Never
+		// inherit server credentials or a parent TMUX/TMUX_PANE environment.
+		Env: []string{"TERM=xterm-256color", "LANG=C.UTF-8"}, CompleteEnv: true,
+		Size: size, Persistent: true, Durable: true,
+	})
+	if errors.Is(err, terminalsession.ErrTooManySessions) {
+		return nil, errTooManyTerminals
+	}
+	if err != nil {
+		return nil, &terminalError{code: "native_terminal_attach_failed", message: "无法接入原会话"}
+	}
+	if snapshot.Reused {
+		// The first attach already owns the guarded subscription. Never
+		// resurrect a revoked viewer, even while its PTY is still running.
+		viewer := handler.viewerFor(snapshot)
+		if snapshot.Key != clientKey || viewer == nil || !viewer.confirm(ctx, time.Now()) {
+			return nil, errTerminalNotFound
+		}
+		snapshot.Key = key
+		return &openResult{snapshot: snapshot, shell: "native", muxID: stream.id, durable: true, reused: true}, nil
+	}
+	// A successful PTY spawn does not imply a successful tmux attach. Wait
+	// for this PID on the exact pane before publishing output or its term ID.
+	started := time.Now()
+	if snapshot.Key != clientKey || !handler.nativeClientReady(ctx, row.Pane, snapshot) {
+		_ = handler.sessions.Kill(snapshot.ID)
+		return nil, errTerminalNotFound
+	}
+	viewer := newNativeViewer(handler, row.Pane, snapshot, started)
 	handler.mu.Lock()
-	if meta := handler.meta[snapshot.ID]; meta != nil {
-		meta.nativeSocket = selected.Socket
-		meta.nativeSession = selected.Name
+	ready := ctx.Err() == nil && !handler.isClosed() && handler.muxes[stream.id] == stream
+	if ready {
+		handler.meta[snapshot.ID] = &sessionMeta{muxID: stream.id, shell: "native", native: viewer}
 	}
 	handler.mu.Unlock()
-	snapshot.Key = key // Public address is stable across viewer reconnects.
-	handler.writeOpenResult(response, &openResult{snapshot: snapshot, shell: "native", muxID: muxID, durable: true}, nil, statusForAttach)
+	if !ready {
+		viewer.cancel()
+		_ = handler.sessions.Kill(snapshot.ID)
+		return nil, errTerminalNotFound
+	}
+	go viewer.watch()
+	if !stream.subscribeViewer(handler.sessions, snapshot.ID, viewer) {
+		viewer.release()
+		return nil, errTerminalNotFound
+	}
+	snapshot.Key = key
+	return &openResult{snapshot: snapshot, shell: "native", muxID: stream.id, durable: true}, nil
+}
+
+func (handler *Handler) nativeClientReady(ctx context.Context, pane *persistent.LivePane, snapshot terminalsession.Snapshot) bool {
+	if snapshot.ProcessID <= 0 {
+		return false
+	}
+	for delay := 10 * time.Millisecond; ; delay *= 2 {
+		if ctx.Err() != nil {
+			return false
+		}
+		if _, err := handler.sessions.Attach(snapshot.ID); err != nil {
+			return false
+		}
+		if pane.ClientName(ctx, snapshot.ProcessID) != "" {
+			return true
+		}
+		if delay > 320*time.Millisecond {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(delay):
+		}
+	}
 }
 
 func (handler *Handler) handleFocus(response http.ResponseWriter, request *http.Request) {
@@ -175,55 +253,28 @@ func (handler *Handler) handleFocus(response http.ResponseWriter, request *http.
 		Active bool   `json:"active"`
 	}
 	handler.readJSON(request, handler.maxBody, &body)
-	snapshot, err := handler.sessions.Attach(body.TermID)
-	if err != nil {
+	viewer, ok := handler.actionViewer(request.Context(), strings.TrimSpace(body.TermID))
+	if !ok {
 		writeTerminalError(response, http.StatusNotFound, errTerminalNotFound)
 		return
 	}
-	if !strings.HasPrefix(snapshot.Key, nativeSessionPrefix) {
-		writeJSON(response, http.StatusOK, map[string]bool{"ok": true})
-		return
-	}
-	handler.mu.Lock()
-	meta := handler.meta[snapshot.ID]
-	socket, session := "", ""
-	if meta != nil {
-		socket, session = meta.nativeSocket, meta.nativeSession
-	}
-	handler.mu.Unlock()
-	if socket == "" || snapshot.ProcessID == 0 {
-		writeNativeClientUnavailable(response, "client_identity_pending")
-		return
-	}
-	ctx, cancel := context.WithTimeout(request.Context(), 3*time.Second)
-	defer cancel()
-	// launchd can run with the C locale. tmux replaces control separators with
-	// underscores there, so use an ASCII delimiter to keep client lookup stable.
-	output, err := exec.CommandContext(ctx, nativeMuxCommand(), "-L", socket, "list-clients", "-t", "="+session, "-F", "#{client_pid}|#{client_name}").Output()
-	if err != nil {
-		writeNativeClientUnavailable(response, "client_lookup_failed")
-		return
-	}
-	if err == nil {
-		for _, line := range strings.Split(string(output), "\n") {
-			parts := strings.SplitN(line, "|", 2)
-			if len(parts) != 2 || parts[0] != strconv.Itoa(snapshot.ProcessID) {
-				continue
-			}
-			flag := "ignore-size"
-			if body.Active {
-				flag = "!ignore-size"
-			}
-			err = exec.CommandContext(ctx, nativeMuxCommand(), "-L", socket, "refresh-client", "-t", parts[1], "-f", flag).Run()
-			if err == nil {
-				writeJSON(response, http.StatusOK, map[string]bool{"ok": true})
+	if viewer != nil {
+		ctx, cancel := context.WithTimeout(request.Context(), 3*time.Second)
+		defer cancel()
+		stop := context.AfterFunc(viewer.ctx, cancel)
+		defer stop()
+		if !viewer.pane.RefreshClient(ctx, viewer.pid, body.Active) {
+			// Unsupported flags need not retire a healthy client. Recheck
+			// the pinned identity rather than assuming the cause of failure.
+			if !viewer.confirm(ctx, time.Now()) {
+				writeTerminalError(response, http.StatusNotFound, errTerminalNotFound)
 				return
 			}
-			writeNativeClientUnavailable(response, "client_refresh_failed")
+			writeNativeClientUnavailable(response, "client_not_found")
 			return
 		}
 	}
-	writeNativeClientUnavailable(response, "client_not_found")
+	writeJSON(response, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func writeNativeClientUnavailable(response http.ResponseWriter, reason string) {

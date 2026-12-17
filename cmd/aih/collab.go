@@ -38,6 +38,18 @@ func runCollab(ctx context.Context, args []string, rt commandRuntime) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" || args[0] == "-h" {
 		_, err := fmt.Fprintln(rt.stdout, `AIH Collaboration — local Agent session messaging
 
+Local windows (JSON; run inside a managed tmux pane):
+  aih collab windows
+  aih collab inbox
+  aih collab status <message-id>
+  aih collab ack <message-id>
+  aih collab reply <message-id> <text> [request-id]
+  aih collab send <native:key> <text> [request-id]
+
+Use a full key from windows to send. Reply also acknowledges the original
+message and can reach webui. Status checks receipt without acknowledging.
+
+Room and bridge commands:
   aih collab catalog
   aih collab init <room-directory>
   aih collab enroll <room-directory> <name> <harness> <session-label>
@@ -54,6 +66,8 @@ The canonical bridge is operator-only; it never grants peer-message approval.`)
 		return err
 	}
 	switch args[0] {
+	case "windows", "inbox", "status", "ack", "reply", "send":
+		return runCollabWindow(ctx, args, rt)
 	case "codex-bridge":
 		return runCollabCodex(ctx, args[1:], rt)
 	case "claude-bridge":

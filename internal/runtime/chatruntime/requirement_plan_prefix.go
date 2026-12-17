@@ -74,8 +74,17 @@ func (p *planPrefix) item(ev EventEnvelope, proof *codexrollout.ClosedProjection
 	}
 	settled := ev.Payload["stageSettlement"] == true
 	if settled {
-		if ev.Type != "timeline.item.completed" || p.finalPolicy {
+		if ev.Type != "timeline.item.completed" || p.finalPolicy || p.settled[id] {
 			return false
+		}
+		// A derived settlement may repeat an item already closed in the
+		// persisted prefix (for example a commentary message); it adds no
+		// new work and must not advance the native item order again.
+		if p.messages[id] == "completed" {
+			p.settling = true
+			p.settled[id] = true
+			p.messages[id] = "settled"
+			return true
 		}
 		p.settling = true
 		p.settled[id] = true
@@ -93,19 +102,27 @@ func (p *planPrefix) item(ev EventEnvelope, proof *codexrollout.ClosedProjection
 		return false
 	}
 	if item["kind"] != "shell" {
-		assistantCommentary := item["kind"] == "message" && detail["role"] == "assistant" && detail["phase"] == "commentary"
+		_, assistantCommentary := proof.Plan.Comments[id]
+		assistantCommentary = assistantCommentary && item["kind"] == "message"
 		if item["kind"] != "reasoning" && (item["kind"] != "message" || detail["role"] != "user") && !assistantCommentary {
 			return false
 		}
 		if settled {
-			if item["kind"] != "reasoning" || item["status"] != "failed" || detail["metrics"] == nil {
+			if item["kind"] != "reasoning" || item["status"] != "failed" {
 				return false
 			}
 			// A structured Plan can lose the timeline while a reasoning
-			// item is open. Its terminal settlement is not a tool receipt.
+			// item is open. Its terminal settlement is not a tool receipt;
+			// an empty detail only describes that still-open reasoning item.
 			if p.ordered != nil && p.messages[id] == "running" {
+				if detail["metrics"] == nil && len(detail) != 0 {
+					return false
+				}
 				p.messages[id] = "settled"
 				return true
+			}
+			if detail["metrics"] == nil {
+				return false
 			}
 			return p.messages[id] == "completed"
 		}
@@ -158,7 +175,10 @@ func (p *planPrefix) delta(ev EventEnvelope, rec stageToolRecord) bool {
 	if rec.kind == "shell" {
 		return rec.status == "" && detail["channel"] == "output"
 	}
-	return p.messages[ev.ItemID] == "running" && detail["channel"] == "summary"
+	if p.messages[ev.ItemID] != "running" {
+		return false
+	}
+	return detail["channel"] == "summary" || len(detail) == 0 && ev.Type == "timeline.item.delta"
 }
 
 func planRPCItem(closure *codexrollout.PlanClosure, item map[string]any, kind string) bool {

@@ -187,6 +187,7 @@ type PoolSupervisor struct {
 	childAlive        bool
 	proc              CoreProcess
 	spawnedCorePID    int
+	taskLeases        int
 	stateFileWritten  bool
 	controllerSecret  string
 	workDir           string
@@ -584,6 +585,7 @@ func (s *PoolSupervisor) startOnce(ctx context.Context) PoolStartResult {
 	s.globalGroup = core.GlobalGroup
 	s.proc = proc
 	s.spawnedCorePID = corePID
+	s.taskLeases = 0
 	s.childAlive = true
 	s.lastError = ""
 	s.mu.Unlock()
@@ -905,10 +907,20 @@ func (s *PoolSupervisor) Stop() {
 // A stale controller failure must never stop its successor. Initial startup
 // handles its own errors; only a ready, matching generation is eligible here.
 func (s *PoolSupervisor) stopOwned(pid int) bool {
+	return s.stopMatching(pid, 0)
+}
+
+// Recheck the idle observation after the session and account lookups, under
+// the same lock that pins a generation for a newly issued task lease.
+func (s *PoolSupervisor) stopMatching(pid int, idleSince int64) bool {
 	if s == nil {
 		return false
 	}
 	s.mu.Lock()
+	if idleSince > 0 && (!s.started || !s.childAlive || s.taskLeases != 0 || s.mgr.lastPoolActivityMS.Load() != idleSince) {
+		s.mu.Unlock()
+		return false
+	}
 	if pid != 0 && (!s.started || !s.childAlive || s.spawnedCorePID != pid) {
 		s.mu.Unlock()
 		return false
@@ -1028,11 +1040,11 @@ func (m *Manager) Start(ctx context.Context) error {
 						// 停核会直接中断活跃会话并导致 WebUI 报 egress_pool_lane_not_ready。
 						if last > 0 && time.Duration(m.nowMS()-last)*time.Millisecond >= m.idleTimeout &&
 							!hasLiveSessionLease(m.aiHomeDir, m.pidAlive) &&
-							!HasAnyEgressPoolBinding(daemonCtx, m.aiHomeDir) {
+							!HasAnyEgressPoolBinding(daemonCtx, m.aiHomeDir) && m.supervisor.stopMatching(0, last) {
 							if m.logger != nil {
-								m.logger("egress pool idle timeout reached; stopping core")
+								m.logger("egress pool idle timeout reached; core stopped")
 							}
-							m.StopPool()
+							m.EmitChanged("pool-stopped")
 							continue
 						}
 					}

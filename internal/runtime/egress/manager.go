@@ -340,6 +340,7 @@ func NewManager(opts ManagerOptions) *Manager {
 		desktopOpMap:          make(map[string]*sync.Mutex),
 	}
 
+	m.health.onCooldownChange = func() { m.EmitChanged("cooldown") }
 	m.supervisor = newPoolSupervisor(m, opts)
 	if rawPIDAlive != nil {
 		m.pidAlive = rawPIDAlive

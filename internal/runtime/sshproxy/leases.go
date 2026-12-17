@@ -77,6 +77,13 @@ func NewLeaseManager(ssh *Supervisor, home string, pool *egress.Manager) *LeaseM
 	root, cancel := context.WithCancel(context.Background())
 	manager := &LeaseManager{ssh: ssh, home: home, pool: pool, leases: map[string]*lease{}, root: root, cancel: cancel, pending: map[uint64]context.CancelFunc{}, pendingSSH: map[uint64]sshLeaseIdentity{}}
 	if ssh != nil {
+		// Outlets can finish connecting before runtime composition reaches the
+		// pool. Read this binding under the supervisor lock on every check.
+		if pool != nil {
+			ssh.mu.Lock()
+			ssh.pool = pool
+			ssh.mu.Unlock()
+		}
 		ssh.onOutletClose(manager.releaseSSHConnection)
 		ssh.onClose(manager.Close)
 	}

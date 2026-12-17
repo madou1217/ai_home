@@ -100,10 +100,47 @@ func decideRuntimeNode(policy NodePolicy, entry RuntimeNodeEntry, probe *ProbeFa
 	if !entry.Enabled {
 		return NodeDecision{Status: "blocked", Reason: "node_disabled", Detail: "来源已停用或节点已移除"}
 	}
-	if _, ok := policy.Disabled[entry.NodeID]; ok {
-		return DecideNode(policy, entry.NodeID, probe)
+	if len(policy.Disabled) != 0 {
+		if _, ok := policy.Disabled[entry.NodeID]; !ok {
+			for _, ref := range entry.policyAliases() {
+				if _, ok := policy.Disabled[ref]; ok && ref != "" {
+					return DecideNode(policy, ref, probe)
+				}
+			}
+		}
 	}
-	return DecideNode(policy, entry.Identity, probe)
+	return DecideNode(policy, entry.NodeID, probe)
+}
+
+func (entry RuntimeNodeEntry) policyAliases() []string {
+	refs := []string{entry.Identity, BuildNodeEntityID(entry.Protocol, entry.Server, entry.Port)}
+	if strings.HasPrefix(entry.NodeID, "ssh:") {
+		refs = append(refs, BuildExitIdentity(entry.Protocol, entry.Server, entry.Port))
+	}
+	return refs
+}
+
+// Task leases use the same deny policy as the account lanes. A stale runtime
+// tag or a previous endpoint's probe must never override the current source.
+func (m *Manager) TaskNodeBlocked(policy NodePolicy, node ProxyNode) bool {
+	entry := runtimeEntryFromProxy(node.ID, node, true)
+	probe := entry.LibraryProbe
+	if m != nil && m.health != nil {
+		ledger := m.health
+		ledger.mu.Lock()
+		if stats := ledger.byIdentity[entry.NodeID]; stats != nil && stats.Endpoint == entry.Identity {
+			if stats.CooldownKind != legacyIPBlockedKind && stats.CooldownUntil > ledger.now() {
+				ledger.mu.Unlock()
+				return true
+			}
+			if latest := entry.latestProbe(stats); latest != nil {
+				fact := *latest
+				probe = &fact
+			}
+		}
+		ledger.mu.Unlock()
+	}
+	return decideRuntimeNode(policy, entry, probe).Status == "blocked"
 }
 
 func (n ProxyNode) legacyIDs() []string {

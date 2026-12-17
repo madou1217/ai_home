@@ -177,35 +177,23 @@ func ReadNodePolicyStrict(ctx context.Context, aiHomeDir string) (NodePolicy, er
 
 // WriteNodePolicy 局部更新并持久化节点拦截策略，返回归一化后的完整策略。
 func WriteNodePolicy(ctx context.Context, aiHomeDir string, patch NodePolicyPatch, nowMS int64) (NodePolicy, error) {
-	current, err := ReadNodePolicyStrict(ctx, aiHomeDir)
-	if err != nil {
-		return NodePolicy{}, err
-	}
-	next := current
-	if patch.Latency != nil {
-		if patch.Latency.Enabled != nil {
-			next.Latency.Enabled = *patch.Latency.Enabled
+	return mutateNodePolicy(ctx, aiHomeDir, nowMS, func(next *NodePolicy) error {
+		if patch.Latency != nil {
+			if patch.Latency.Enabled != nil {
+				next.Latency.Enabled = *patch.Latency.Enabled
+			}
+			if patch.Latency.MaxMS != nil {
+				next.Latency.MaxMS = NormalizeLatencyMaxMS(*patch.Latency.MaxMS)
+			}
 		}
-		if patch.Latency.MaxMS != nil {
-			next.Latency.MaxMS = NormalizeLatencyMaxMS(*patch.Latency.MaxMS)
+		if patch.Unreachable != nil && patch.Unreachable.Enabled != nil {
+			next.Unreachable.Enabled = *patch.Unreachable.Enabled
 		}
-	}
-	if patch.Unreachable != nil && patch.Unreachable.Enabled != nil {
-		next.Unreachable.Enabled = *patch.Unreachable.Enabled
-	}
-	if patch.Disabled != nil {
-		if len(patch.Disabled) > MaxDisabledNodes && len(patch.Disabled) > len(current.Disabled) {
-			return NodePolicy{}, fmt.Errorf("egress_pool_disabled_limit")
+		if patch.Disabled != nil {
+			next.Disabled = patch.Disabled
 		}
-		next.Disabled = patch.Disabled
-	}
-	next.UpdatedAt = nowMS
-	normalized := NormalizeNodePolicy(next)
-	normalized.UpdatedAt = nowMS
-	if err := writeJSONKV(ctx, aiHomeDir, PolicyKey, normalized, nowMS); err != nil {
-		return NodePolicy{}, fmt.Errorf("node_policy_write_failed: %w", err)
-	}
-	return normalized, nil
+		return nil
+	})
 }
 
 // SetNodeDisabled 手动关闭或放行一个按出口身份标识的节点。
@@ -219,53 +207,58 @@ func setRuntimeNodeDisabled(ctx context.Context, aiHomeDir string, node RuntimeN
 	if key == "" {
 		return NodePolicy{}, fmt.Errorf("invalid_node_identity")
 	}
-	current, err := ReadNodePolicyStrict(ctx, aiHomeDir)
-	if err != nil {
-		return NodePolicy{}, err
-	}
-	nextDisabled := make(map[string]DisabledNodeEntry, len(current.Disabled)+1)
-	for k, v := range current.Disabled {
-		nextDisabled[k] = v
-	}
-	if disabled {
-		trimmedReason := truncateString(strings.TrimSpace(reason), 200)
-		if trimmedReason == "" {
-			trimmedReason = "manual"
+	return mutateNodePolicy(ctx, aiHomeDir, nowMS, func(current *NodePolicy) error {
+		if disabled {
+			trimmedReason := truncateString(strings.TrimSpace(reason), 200)
+			if trimmedReason == "" {
+				trimmedReason = "manual"
+			}
+			current.Disabled[key] = DisabledNodeEntry{At: nowMS, Label: truncateString(strings.TrimSpace(label), 120), Reason: trimmedReason}
+			return nil
 		}
-		nextDisabled[key] = DisabledNodeEntry{
-			At:     nowMS,
-			Label:  truncateString(strings.TrimSpace(label), 120),
-			Reason: trimmedReason,
-		}
-	} else {
-		delete(nextDisabled, key)
-		if legacy, ok := nextDisabled[node.Identity]; ok {
-			data, err := ReadProxyPoolData(aiHomeDir)
-			if err != nil {
-				return NodePolicy{}, err
+		delete(current.Disabled, key)
+		// An old endpoint ban applies to all credentials behind it. Unblocking one
+		// ID must leave its neighbours disabled, including paused subscriptions.
+		var data *ProxyPoolData
+		for _, alias := range node.policyAliases() {
+			legacy, ok := current.Disabled[alias]
+			if !ok || alias == "" {
+				continue
+			}
+			if data == nil {
+				snapshot, err := ReadProxyPoolData(aiHomeDir)
+				if err != nil {
+					return err
+				}
+				data = &snapshot
 			}
 			for _, other := range data.Nodes {
-				if NodeExitIdentity(other) == node.Identity && other.ID != key {
-					if _, present := nextDisabled[other.ID]; !present {
-						nextDisabled[other.ID] = legacy
+				if other.ID == key {
+					continue
+				}
+				for _, ref := range runtimeEntryFromProxy(other.ID, other, true).policyAliases() {
+					if ref == alias {
+						if _, present := current.Disabled[other.ID]; !present {
+							current.Disabled[other.ID] = legacy
+						}
+						break
 					}
 				}
 			}
-			delete(nextDisabled, node.Identity)
+			delete(current.Disabled, alias)
 		}
-	}
-	return WriteNodePolicy(ctx, aiHomeDir, NodePolicyPatch{Disabled: nextDisabled}, nowMS)
+		return nil
+	})
 }
 
 // ClearDisabledNodes 清空全部手动关闭记录，返回移除数量。
 func ClearDisabledNodes(ctx context.Context, aiHomeDir string, nowMS int64) (int, NodePolicy, error) {
-	current, err := ReadNodePolicyStrict(ctx, aiHomeDir)
-	if err != nil {
-		return 0, NodePolicy{}, err
-	}
-	removed := len(current.Disabled)
-	empty := map[string]DisabledNodeEntry{}
-	updated, err := WriteNodePolicy(ctx, aiHomeDir, NodePolicyPatch{Disabled: empty}, nowMS)
+	removed := 0
+	updated, err := mutateNodePolicy(ctx, aiHomeDir, nowMS, func(current *NodePolicy) error {
+		removed = len(current.Disabled)
+		clear(current.Disabled)
+		return nil
+	})
 	if err != nil {
 		return 0, NodePolicy{}, err
 	}

@@ -85,7 +85,7 @@ func (m *Manager) fillStrategyAvailability(ctx context.Context, status *Strategy
 		status.Status = "degraded"
 		status.Reason = "保存时需要填写代理地址"
 	case agyegress.ModeSSH:
-		if count, err := m.managedSSHOutletCount(); err == nil && count > 0 {
+		if count, err := m.managedSSHOutletCount(ctx); err == nil && count > 0 {
 			status.Status = "ready"
 			status.Reason = "可用 SSH 出口 " + strconv.Itoa(count) + " 个"
 		} else {
@@ -208,20 +208,18 @@ func (m *Manager) pluginEngineLabels() []string {
 	return labels
 }
 
-func (m *Manager) managedSSHOutletCount() (int, error) {
+func (m *Manager) managedSSHOutletCount(ctx context.Context) (int, error) {
 	data, err := ReadProxyPoolData(m.aiHomeDir)
 	if err != nil {
 		return 0, err
 	}
+	policy, err := ReadNodePolicyStrict(ctx, m.aiHomeDir)
+	if err != nil {
+		return 0, err
+	}
 	count := 0
-	for _, node := range data.Nodes {
-		if data.DisabledSubs[node.SubscriptionID] {
-			continue
-		}
-		if node.Raw["managedBy"] != "sshproxy" {
-			continue
-		}
-		if verifiedManagedSSH(m.aiHomeDir, node) {
+	for _, node := range usablePoolNodes(data) {
+		if node.managedVerified && !m.TaskNodeBlocked(policy, node) {
 			count++
 		}
 	}

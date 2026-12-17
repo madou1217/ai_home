@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync/atomic"
 
 	"github.com/madou1217/ai_home/internal/runtime/loginprobe"
 	"github.com/madou1217/ai_home/internal/runtime/sshproxy"
@@ -15,18 +16,11 @@ import (
 // 判定与 CLI 登录一致：授权根地址能用 2xx/3xx 访问即视为直连可用；否则申请
 // 一个任务级出口租约，验证通过才把 ProxyURL 交给换码请求，作业结束即释放。
 type loginEgress struct {
-	leases *sshproxy.LeaseManager
-}
-
-func newLoginEgress(leases *sshproxy.LeaseManager) *loginEgress {
-	if leases == nil {
-		return nil
-	}
-	return &loginEgress{leases: leases}
+	leases atomic.Pointer[sshproxy.LeaseManager]
 }
 
 func (egress *loginEgress) Acquire(ctx context.Context, providerID string, probeURL string) (string, func(), error) {
-	if egress == nil || egress.leases == nil {
+	if egress == nil {
 		return "", func() {}, nil
 	}
 	probe := strings.TrimSpace(probeURL)
@@ -38,14 +32,18 @@ func (egress *loginEgress) Acquire(ctx context.Context, providerID string, probe
 		return "", func() {}, nil
 	}
 	status := direct.Status
-	lease, err := egress.leases.Acquire(ctx, "auto")
+	leases := egress.leases.Load()
+	if leases == nil {
+		return "", nil, fmt.Errorf("受管出口尚未就绪")
+	}
+	lease, err := leases.Acquire(ctx, "auto")
 	if err != nil {
 		return "", nil, fmt.Errorf("直连 %s 不可用（%s），受管出口申请失败: %w", probe, status, err)
 	}
 	if proxied := loginprobe.Check(ctx, probe, lease.ProxyURL); !proxied.Reachable {
-		egress.leases.Release(lease.ID)
+		leases.Release(lease.ID)
 		return "", nil, fmt.Errorf("受管出口「%s」仍无法访问 %s（%s）", lease.Name, probe, proxied.Status)
 	}
 	log.Printf("accountauth: 直连 %s 不可用（%s）；换码临时使用受管出口 %s", probe, status, lease.Name)
-	return lease.ProxyURL, func() { egress.leases.Release(lease.ID) }, nil
+	return lease.ProxyURL, func() { leases.Release(lease.ID) }, nil
 }

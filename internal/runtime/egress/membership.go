@@ -176,22 +176,26 @@ func projectLaneAccounts(snapshots []NodeSnapshotView, lanes []LaneView) {
 	for i, n := range snapshots {
 		positions[n.NodeID] = i
 	}
+	accounts := make(map[int]map[string]int)
 	for _, lane := range lanes {
 		i, ok := positions[lane.ActiveNodeID]
 		if !ok || lane.ProxyURL == "" {
 			continue
 		}
 		s := &snapshots[i]
-		for _, ref := range lane.Accounts {
-			found := false
-			for j := range s.Accounts {
-				if s.Accounts[j].AccountRef == ref {
-					s.Accounts[j].Active = true
-					found = true
-					break
-				}
+		index := accounts[i]
+		if index == nil {
+			index = make(map[string]int, len(s.Accounts)+len(lane.Accounts))
+			for j, account := range s.Accounts {
+				index[account.AccountRef] = j
 			}
-			if !found {
+			accounts[i] = index
+		}
+		for _, ref := range lane.Accounts {
+			if j, found := index[ref]; found {
+				s.Accounts[j].Active = true
+			} else {
+				index[ref] = len(s.Accounts)
 				s.Accounts = append(s.Accounts, AccountUsageSummary{AccountRef: ref, Active: true})
 			}
 		}

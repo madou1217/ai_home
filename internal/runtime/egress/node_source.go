@@ -97,6 +97,7 @@ func ReadProxyPoolData(aiHomeDir string) (ProxyPoolData, error) {
 			disabled[sub.ID] = true
 		}
 	}
+	var registry *managedSSHRegistry
 	nodes := make([]ProxyNode, 0, len(doc.Nodes))
 	for _, item := range doc.Nodes {
 		node, ok := decodeProxyNode(item)
@@ -106,7 +107,10 @@ func ReadProxyPoolData(aiHomeDir string) (ProxyPoolData, error) {
 				node.ID = subaggregator.DeterministicNodeID(subaggregator.ProxyNode(node.Raw), node.SubscriptionID)
 			}
 			if node.Raw["managedBy"] == "sshproxy" {
-				if !verifiedManagedSSH(trimmedHome, node) {
+				if registry == nil {
+					registry = readManagedSSHRegistry(trimmedHome)
+				}
+				if !registry.verified(node) {
 					continue
 				}
 				node.managedVerified = true

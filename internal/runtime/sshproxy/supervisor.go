@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/sshremote"
+	"github.com/madou1217/ai_home/internal/runtime/egress"
 	"github.com/madou1217/ai_home/internal/runtime/managedproxy"
 	"golang.org/x/crypto/ssh"
 )
@@ -66,6 +67,7 @@ type Supervisor struct {
 	hostKeyPolicy    ssh.HostKeyCallback
 	mu               sync.Mutex
 	entries          map[string]*outlet
+	pool             *egress.Manager
 	closed           bool
 	publishMu        sync.Mutex
 	closeHooks       []func()
@@ -110,6 +112,10 @@ func (s *Supervisor) Reconcile(raw []byte) error {
 		if !ok || !sameSpec(current.spec, next) {
 			closing = append(closing, current)
 			delete(s.entries, id)
+		} else {
+			// Display labels are not part of the transport identity. Renaming a
+			// host must not close its live sockets or rotate its credentials.
+			current.spec.Name = next.Name
 		}
 	}
 	for id, item := range wanted {
@@ -141,13 +147,13 @@ func (s *Supervisor) Reconcile(raw []byte) error {
 }
 func sameSpec(a, b spec) bool {
 	aRaw, _ := json.Marshal(struct {
-		ID, Name, Error string
-		Config          any
-	}{a.ID, a.Name, a.Error, configIdentity(a.Config)})
+		ID, Error string
+		Config    any
+	}{a.ID, a.Error, configIdentity(a.Config)})
 	bRaw, _ := json.Marshal(struct {
-		ID, Name, Error string
-		Config          any
-	}{b.ID, b.Name, b.Error, configIdentity(b.Config)})
+		ID, Error string
+		Config    any
+	}{b.ID, b.Error, configIdentity(b.Config)})
 	return string(aRaw) == string(bRaw)
 }
 func configIdentity(c sshremote.Config) any {
@@ -436,12 +442,12 @@ func (s *Supervisor) checkSource(ctx context.Context, id string, generation uint
 		s.mu.Unlock()
 		return errRevoked
 	}
-	guard, ready := entry.source, entry.ready()
+	guard, ready, pool := entry.source, entry.ready(), s.pool
 	s.mu.Unlock()
 	if !ready || guard == nil {
 		return ErrOutletUnavailable
 	}
-	err := guard.check(ctx, s.aiHome, refresh)
+	err := guard.check(ctx, s.aiHome, pool, nil, refresh)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.entries[id] != entry {

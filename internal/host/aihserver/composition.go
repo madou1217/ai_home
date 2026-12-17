@@ -1053,6 +1053,9 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	if err != nil {
 		return serverHandlers{}, nil, fmt.Errorf("创建额度统计服务失败: %w", err)
 	}
+	// Auth is composed before the egress runtime. Attach its real lease
+	// manager below instead of capturing a permanently nil pool here.
+	loginProxy := &loginEgress{}
 	accountAuth, err := newAccountAuthRuntime(accountAuthInputs{
 		ctx:                ctx,
 		aiHomeDir:          aiHomeDir,
@@ -1079,7 +1082,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		jobRegistrar:       scheduledRegistrar,
 		reauth:             scheduledReauthenticator,
 		tokenEvents:        dependencies.TokenEvents,
-		loginEgress:        newLoginEgress(sshproxy.NewLeaseManager(sshProxySupervisor, aiHomeDir, egressManager)),
+		loginEgress:        loginProxy,
 	})
 	if err != nil {
 		return serverHandlers{}, nil, err
@@ -1548,6 +1551,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		return egressManager
 	})
 	fabricProxyLeases := sshproxy.NewLeaseManager(sshProxySupervisor, aiHomeDir, egressManager)
+	loginProxy.leases.Store(fabricProxyLeases)
 	webuiDeps := newWebUIDependencies(webuiDependenciesInputs{
 		host:                      dependencies,
 		authorizer:                authorizer,

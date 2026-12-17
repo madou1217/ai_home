@@ -107,10 +107,21 @@ func (m *LeaseManager) dialCandidate(ctx context.Context, item Candidate, node e
 			return nil, errRevoked
 		}
 		proxy, _ = url.Parse(state.ProxyURL)
+		if proxy == nil || !loopback(proxy.Hostname()) {
+			return nil, errRevoked
+		}
+		guard := &sourceGuard{id: item.ID}
+		t.cleanup = m.pool.RetainPoolLease(state)
+		if t.cleanup == nil {
+			return nil, errRevoked
+		}
 		t.check = func(ctx context.Context, mode validationMode) error {
 			live := m.livePool()
 			if live == nil || live.OwnerPID != state.OwnerPID || live.CorePID != state.CorePID || live.StartedAt != state.StartedAt || live.ProxyURL != state.ProxyURL {
 				return errRevoked
+			}
+			if err := guard.check(ctx, m.home, m.pool, live, mode == validateRefresh); err != nil {
+				return err
 			}
 			if mode != validateDial {
 				return checkListener(ctx, proxy)
@@ -138,7 +149,7 @@ func (m *LeaseManager) dialCandidate(ctx context.Context, item Candidate, node e
 			if core != nil && core.ProxyURL() == "" {
 				return errRevoked
 			}
-			if err := guard.check(ctx, m.home, mode == validateRefresh); err != nil {
+			if err := guard.check(ctx, m.home, m.pool, nil, mode == validateRefresh); err != nil {
 				return err
 			}
 			if mode != validateDial && loopback(proxy.Hostname()) {
@@ -185,6 +196,9 @@ func connectionKey(node egress.ProxyNode) string {
 
 type sourceGuard struct {
 	id, connection string
+	pool           *egress.Manager
+	revision       uint64
+	generation     uint64
 	mu             sync.Mutex
 	file           os.FileInfo
 	checked        time.Time
@@ -192,7 +206,7 @@ type sourceGuard struct {
 
 // Pool updates are atomic replacements. Recheck changes immediately; coalesce
 // the DB / JSON reads for a burst of Upgrade, DoH and actual proxy dials.
-func (g *sourceGuard) check(ctx context.Context, home string, refresh bool) error {
+func (g *sourceGuard) check(ctx context.Context, home string, pool *egress.Manager, state *egress.PoolStateFile, refresh bool) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -205,7 +219,16 @@ func (g *sourceGuard) check(ctx context.Context, home string, refresh bool) erro
 		}
 		return ErrOutletUnavailable
 	}
-	if !refresh && g.file != nil && time.Since(g.checked) < time.Second && os.SameFile(g.file, info) && info.Size() == g.file.Size() && info.ModTime().Equal(g.file.ModTime()) {
+	// Policy lives in SQLite, not proxy-pool.json. A committed disable
+	// must invalidate the fast path before the very next CONNECT.
+	revision := egress.NodePolicyRevision()
+	var generation uint64
+	if pool != nil {
+		generation = pool.ViewGeneration()
+	}
+	if !refresh && g.file != nil && g.pool == pool && g.revision == revision && g.generation == generation &&
+		time.Since(g.checked) < time.Second && os.SameFile(g.file, info) &&
+		info.Size() == g.file.Size() && info.ModTime().Equal(g.file.ModTime()) {
 		return nil
 	}
 	g.file = nil // A failed revalidation must invalidate the last positive check.
@@ -213,8 +236,18 @@ func (g *sourceGuard) check(ctx context.Context, home string, refresh bool) erro
 	if err != nil && err.Error() != "egress_pool_no_nodes" {
 		return ErrOutletUnavailable
 	}
+	id := g.id
+	if state != nil {
+		id, err = pool.TaskPoolNodeID(ctx, state, nodes)
+		if err != nil {
+			return ErrOutletUnavailable
+		}
+		if id == "" {
+			return errRevoked
+		}
+	}
 	for _, node := range nodes {
-		if node.ID != g.id {
+		if node.ID != id {
 			continue
 		}
 		policy, policyErr := egress.ReadNodePolicyStrict(ctx, home)
@@ -224,18 +257,19 @@ func (g *sourceGuard) check(ctx context.Context, home string, refresh bool) erro
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if !nodeAvailable(node) || disabled(policy, node) {
+		if !nodeAvailable(node) || pool.TaskNodeBlocked(policy, node) {
 			return errRevoked
 		}
-		if g.connection == "" {
+		if state == nil && g.connection == "" {
 			// The SSH listener may rotate, but the managed source may not.
 			if node.SubscriptionID != managedSourceID || node.Raw["managedBy"] != "sshproxy" {
 				return errRevoked
 			}
-		} else if connectionKey(node) != g.connection {
+		} else if state == nil && connectionKey(node) != g.connection {
 			return errRevoked
 		}
-		g.file, g.checked = info, time.Now()
+		g.file, g.checked, g.pool = info, time.Now(), pool
+		g.revision, g.generation = revision, generation
 		return nil
 	}
 	return errRevoked

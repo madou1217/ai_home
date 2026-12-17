@@ -138,17 +138,18 @@ type nodeHealthDocument struct {
 
 // NodeHealthLedger 管理 <aiHomeDir>/run/egress-pool/node-health.json 账本读写与状态推演。
 type NodeHealthLedger struct {
-	probeCursor int
-	saveMu      sync.Mutex
-	byName      map[string]int
-	index       nodeIndex
-	mu          sync.Mutex
-	aiHomeDir   string
-	eventLimit  int
-	now         func() int64
-	byIdentity  map[string]*NodeHealthStats
-	nodes       []RuntimeNodeEntry
-	events      []HealthEvent
+	onCooldownChange func()
+	probeCursor      int
+	saveMu           sync.Mutex
+	byName           map[string]int
+	index            nodeIndex
+	mu               sync.Mutex
+	aiHomeDir        string
+	eventLimit       int
+	now              func() int64
+	byIdentity       map[string]*NodeHealthStats
+	nodes            []RuntimeNodeEntry
+	events           []HealthEvent
 }
 
 // NodeHealthFilePath 返回节点健康账本文件路径。
@@ -741,12 +742,8 @@ func boolDigitInt(v bool) int {
 	return 0
 }
 
-// RecordOutcomeByIdentity 按稳定出口身份记录一次任务级成功/失败。
-//
-// 为什么需要它：账本条目的名字由绑定方式决定（池内节点被绑成 node-<index>，
-// SSH 出口是 ssh|conn_xxx），而自动代理手上只有候选的显示名。按名字查会
-// 全部落空、结果被静默丢弃——自动代理就记不住上次用了哪个出口。
-// 身份（protocol|server|port 或 ssh|connId）才是候选与账本的共同键。
+// RecordOutcomeByIdentity keeps the canonical ID across the lock boundary.
+// A runtime tag can be reassigned by a concurrent controller reload.
 func (l *NodeHealthLedger) RecordOutcomeByIdentity(identity string, ok bool, failureKind string) {
 	identity = strings.TrimSpace(identity)
 	if identity == "" {
@@ -758,13 +755,13 @@ func (l *NodeHealthLedger) RecordOutcomeByIdentity(identity string, ok bool, fai
 		l.mu.Unlock()
 		return
 	}
-	name := entry.Name
+	id := entry.NodeID
 	l.mu.Unlock()
 	if ok {
-		l.RecordSuccess(name, "")
+		l.RecordSuccess(id, "")
 		return
 	}
-	l.RecordFailure(name, failureKind, "", "", 0)
+	l.RecordFailure(id, failureKind, "", "", 0)
 }
 
 // entryByIdentityLocked 按出口身份查找绑定条目。
@@ -795,12 +792,16 @@ func (l *NodeHealthLedger) RecordSuccess(name string, accountRef string) {
 	stats.LastUsedAt = at
 	stats.LastSuccessAt = at
 	noteAccountUsageLocked(stats, accountRef, at)
-	if stats.CooldownUntil > at && stats.CooldownKind == "network" {
+	recovered := stats.CooldownUntil > at && stats.CooldownKind == "network"
+	if recovered {
 		stats.CooldownUntil = 0
 		stats.CooldownKind = ""
 		l.pushEventLocked(HealthEvent{Type: "recovered", Node: name, Reason: "request_succeeded"})
 	}
 	l.mu.Unlock()
+	if recovered && l.onCooldownChange != nil {
+		l.onCooldownChange()
+	}
 	_ = l.Save()
 }
 
@@ -865,6 +866,9 @@ func (l *NodeHealthLedger) RecordFailure(name string, kind string, accountRef st
 		Model:      strings.TrimSpace(model),
 	})
 	l.mu.Unlock()
+	if l.onCooldownChange != nil {
+		l.onCooldownChange()
+	}
 	_ = l.Save()
 	return cooldownMS
 }

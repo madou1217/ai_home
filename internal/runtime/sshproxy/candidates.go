@@ -24,24 +24,6 @@ func (m *LeaseManager) CandidatesContext(ctx context.Context) []Candidate {
 	return items
 }
 
-// Use the source ID for selection, geo, scoring and feedback. The legacy
-// endpoint is a deny-list alias only; it never joins two source nodes.
-func disabled(policy egress.NodePolicy, node egress.ProxyNode) bool {
-	if len(policy.Disabled) == 0 {
-		return false
-	}
-	for _, key := range []string{
-		node.ID, egress.NodeExitIdentity(node),
-		egress.BuildExitIdentity(node.Protocol, node.Server, node.Port),
-		egress.BuildNodeEntityID(node.Protocol, node.Server, node.Port),
-	} {
-		if _, ok := policy.Disabled[key]; key != "" && ok {
-			return true
-		}
-	}
-	return false
-}
-
 func directProtocol(protocol string) bool {
 	switch protocol {
 	case "http", "https", "socks5", "socks5h":
@@ -91,7 +73,10 @@ func (m *LeaseManager) candidateSnapshot(ctx context.Context) ([]Candidate, map[
 	if m.ssh != nil {
 		items = m.ssh.Candidates()
 	}
-	nodes, _ := egress.ReadProxyPoolNodes(m.home)
+	nodes, err := egress.ReadProxyPoolNodes(m.home)
+	if err != nil && err.Error() != "egress_pool_no_nodes" {
+		return nil, nil
+	}
 	byID := make(map[string]egress.ProxyNode, len(nodes))
 	policy, policyErr := egress.ReadNodePolicyStrict(ctx, m.home)
 	if policyErr != nil {
@@ -102,7 +87,9 @@ func (m *LeaseManager) candidateSnapshot(ctx context.Context) ([]Candidate, map[
 	// across all local listeners; never start a core to build the list.
 	local, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
 	defer cancel()
-	if state := m.livePool(); state != nil {
+	state := m.livePool()
+	poolIndex := len(items)
+	if state != nil {
 		proxy, err := url.Parse(state.ProxyURL)
 		item := Candidate{ID: "pool", Name: "当前代理池", Source: "pool"}
 		item.Available = err == nil && loopback(proxy.Hostname()) && listening(local, proxy.Hostname(), proxy.Port())
@@ -122,7 +109,7 @@ func (m *LeaseManager) candidateSnapshot(ctx context.Context) ([]Candidate, map[
 		item := Candidate{ID: node.ID, Identity: node.ID, Name: node.Name, Source: "pool"}
 		host := egress.NormalizeServer(node.Server)
 		switch {
-		case disabled(policy, node) || !nodeAvailable(node):
+		case m.pool.TaskNodeBlocked(policy, node) || !nodeAvailable(node):
 			item.Error = "节点已禁用或未就绪"
 		case !directProtocol(node.Protocol) && !hasEngine:
 			item.Error = "此协议需要已安装的代理内核"
@@ -145,10 +132,26 @@ func (m *LeaseManager) candidateSnapshot(ctx context.Context) ([]Candidate, map[
 		// A ready in-memory transport cannot override a disabled source,
 		// an unpublished listener, or a different owner/generation.
 		node, ok := byID[item.ID]
-		if item.Available && (!ok || !nodeAvailable(node) || disabled(policy, node) || !m.ssh.matchesOutlet(node, item.Generation)) {
+		if item.Available && (!ok || !nodeAvailable(node) || m.pool.TaskNodeBlocked(policy, node) || !m.ssh.matchesOutlet(node, item.Generation)) {
 			item.Available, item.Error = false, "SSH 来源已停用或入口未就绪"
 		}
 		m.enrichCandidateGeo(item, "", "", "", "")
+	}
+	// A listening port with only reject routes is not an available pool.
+	if state != nil && items[poolIndex].Available {
+		active, err := m.pool.TaskPoolNodeID(local, state, nodes)
+		usable := false
+		for _, item := range items {
+			if active != "" && item.ID == active && item.ID != "pool" && item.Available {
+				usable = true
+				break
+			}
+		}
+		if err != nil {
+			items[poolIndex].Available, items[poolIndex].Error = false, "无法核实代理池当前出口"
+		} else if !usable {
+			items[poolIndex].Available, items[poolIndex].Error = false, "代理池当前出口不可用"
+		}
 	}
 	m.sortByPreference(items)
 	return items, byID

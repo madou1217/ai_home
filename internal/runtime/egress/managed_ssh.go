@@ -1,6 +1,7 @@
 package egress
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -29,11 +30,16 @@ func ManagedSSHProxyURL(aiHome string, reference string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for _, node := range data.Nodes {
+	policy, err := ReadNodePolicyStrict(context.Background(), aiHome)
+	if err != nil {
+		return "", err
+	}
+	for _, node := range usablePoolNodes(data) {
 		if node.ID != "ssh:"+connectionID {
 			continue
 		}
-		if data.DisabledSubs[node.SubscriptionID] || !verifiedManagedSSH(aiHome, node) {
+		entry := runtimeEntryFromProxy(node.ID, node, true)
+		if !node.managedVerified || decideRuntimeNode(policy, entry, entry.LibraryProbe).Status == "blocked" {
 			return "", errors.New("ssh_proxy_not_ready")
 		}
 		server := strings.TrimSpace(node.Server)
@@ -57,9 +63,28 @@ func ManagedSSHProxyURL(aiHome string, reference string) (string, error) {
 	return "", errors.New("ssh_proxy_not_found")
 }
 
-// Only current-process-owned, authenticated loopback endpoints are admitted.
-// A hand-edited/imported node merely claiming source=ssh does not qualify.
-func verifiedManagedSSH(aiHome string, node ProxyNode) bool {
+// One registry snapshot per catalog read. Re-reading and decoding the entire
+// file for every SSH node is quadratic and can mix different generations.
+type managedSSHRegistry struct {
+	OwnerPID  int `json:"ownerPid"`
+	Endpoints map[string]struct {
+		Port      int    `json:"port"`
+		TokenHash string `json:"tokenHash"`
+		OwnerPID  int    `json:"ownerPid"`
+		NodeID    string `json:"nodeId"`
+	} `json:"endpoints"`
+}
+
+func readManagedSSHRegistry(home string) *managedSSHRegistry {
+	raw, err := os.ReadFile(filepath.Join(home, "run", "ssh-proxy-endpoints.json"))
+	var registry managedSSHRegistry
+	if err != nil || json.Unmarshal(raw, &registry) != nil || registry.OwnerPID <= 0 || !platform.ProcessAlive(registry.OwnerPID) {
+		return &managedSSHRegistry{}
+	}
+	return &registry
+}
+
+func (registry *managedSSHRegistry) verified(node ProxyNode) bool {
 	if node.Raw["managedBy"] != "sshproxy" || node.Raw["source"] != "ssh" || node.Server != "127.0.0.1" || node.Port < 1 || node.Password == "" {
 		return false
 	}
@@ -67,26 +92,11 @@ func verifiedManagedSSH(aiHome string, node ProxyNode) bool {
 	if connection == "" || node.ID != "ssh:"+connection {
 		return false
 	}
-	raw, err := os.ReadFile(filepath.Join(aiHome, "run", "ssh-proxy-endpoints.json"))
-	if err != nil {
-		return false
-	}
-	var registry struct {
-		OwnerPID  int `json:"ownerPid"`
-		Endpoints map[string]struct {
-			Port      int    `json:"port"`
-			TokenHash string `json:"tokenHash"`
-			OwnerPID  int    `json:"ownerPid"`
-			NodeID    string `json:"nodeId"`
-		} `json:"endpoints"`
-	}
-	if json.Unmarshal(raw, &registry) != nil || !platform.ProcessAlive(registry.OwnerPID) {
-		return false
-	}
 	entry, ok := registry.Endpoints[connection]
 	sum := sha256.Sum256([]byte(node.Password))
 	return ok && entry.OwnerPID == registry.OwnerPID && entry.Port == node.Port && entry.NodeID == node.ID && entry.TokenHash == hex.EncodeToString(sum[:])
 }
+
 func NodeExitIdentity(node ProxyNode) string {
 	if strings.HasPrefix(node.ID, "ssh:") && node.Raw["managedBy"] == "sshproxy" {
 		return "ssh|" + strings.TrimPrefix(node.ID, "ssh:")

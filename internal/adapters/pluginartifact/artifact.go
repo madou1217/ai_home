@@ -242,7 +242,8 @@ func inspectArtifact(file string, aiHomeDir string, options AcceptOptions) (insp
 	}
 	// Network capabilities execute with host authority; new artifacts must be trusted.
 	// Global AIH_REQUIRE_SIGNED_PLUGINS=1 enforces signed-only policy for ALL plugins.
-	requireSigned := options.RequireSigned || RequiresTrustedNetworkSignature(normalizedManifest) || GlobalRequireSignedPlugins()
+	requireSigned := options.RequireSigned || RequiresTrustedNetworkSignature(normalizedManifest) ||
+		hasUIBundle(normalizedManifest, recordsValue) || GlobalRequireSignedPlugins()
 	signature, signatureErr := resolveSignature(metadataObject, signatureOptions{
 		AIHomeDir:      aiHomeDir,
 		TrustedKeys:    options.TrustedKeys,

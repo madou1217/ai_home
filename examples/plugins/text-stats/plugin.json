@@ -1,0 +1,11 @@
+{
+  "manifestVersion": 1,
+  "protocolVersion": 1,
+  "kind": "capability",
+  "pluginId": "example.text-stats",
+  "version": "1.0.0",
+  "engines": { "aih": ">=1.0.0" },
+  "runtime": "node",
+  "entry": "index.js",
+  "contributes": [{"id":"example.text-stats.editor", "capability":"ui", "version":1}]
+}

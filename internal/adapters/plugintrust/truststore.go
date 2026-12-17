@@ -127,6 +127,15 @@ func Fingerprint(publicKeyPEM string) string {
 	return hex.EncodeToString(digest[:])[:24]
 }
 
+// Grant identifies one active trust grant. Removing or replacing a key creates
+// a new grant, so previously opened UI sessions and tickets can never revive.
+func Grant(record KeyRecord) string {
+	if !record.Active || record.Fingerprint == "" {
+		return ""
+	}
+	return record.AddedAt + "\x00" + record.ExpiresAt + "\x00" + record.Fingerprint
+}
+
 // KeyRecord exposes full lifecycle metadata for a key entry in trusted-keys.json.
 type KeyRecord struct {
 	KeyID        string `json:"keyId"`
@@ -274,6 +283,9 @@ func (store *TrustStore) Write(keys map[string]string) (string, error) {
 	for keyID, publicKeyPEM := range keys {
 		rec := trustRecord{PublicKeyPEM: publicKeyPEM, AddedAt: addedAt}
 		if prev, ok := existing[keyID]; ok && prev.PublicKeyPEM == publicKeyPEM {
+			if prev.AddedAt != "" {
+				rec.AddedAt = prev.AddedAt
+			}
 			rec.ExpiresAt = prev.ExpiresAt
 			rec.RevokedAt = prev.RevokedAt
 		}
@@ -370,16 +382,29 @@ func (store *TrustStore) Add(input AddInput) (AddResult, error) {
 	addedAt := store.now().UTC().Format("2006-01-02T15:04:05.000Z")
 	records := make(map[string]trustRecord, len(existing)+1)
 	for id, rec := range existing {
+		preserved := rec.AddedAt
+		if preserved == "" {
+			preserved = addedAt
+		}
 		records[id] = trustRecord{
 			PublicKeyPEM: rec.PublicKeyPEM,
-			AddedAt:      addedAt,
+			AddedAt:      preserved,
 			ExpiresAt:    rec.ExpiresAt,
 			RevokedAt:    rec.RevokedAt,
 		}
 	}
+	targetAddedAt := addedAt
+	if prev, found := existing[keyID]; found && prev.PublicKeyPEM == publicKeyPEM && !prev.Revoked {
+		if prev.AddedAt != "" {
+			targetAddedAt = prev.AddedAt
+		}
+		if prev.ExpiresAt != "" && expiresAt == "" {
+			expiresAt = prev.ExpiresAt
+		}
+	}
 	records[keyID] = trustRecord{
 		PublicKeyPEM: publicKeyPEM,
-		AddedAt:      addedAt,
+		AddedAt:      targetAddedAt,
 		ExpiresAt:    expiresAt,
 	}
 	file, err := store.writeRecords(records)
@@ -462,15 +487,19 @@ func (store *TrustStore) Remove(keyID string) (RemoveResult, error) {
 	}
 	_, removed := existing[id]
 	if removed {
-		addedAt := store.now().UTC().Format("2006-01-02T15:04:05.000Z")
+		nowStr := store.now().UTC().Format("2006-01-02T15:04:05.000Z")
 		records := make(map[string]trustRecord, len(existing)-1)
 		for k, rec := range existing {
 			if k == id {
 				continue
 			}
+			preserved := rec.AddedAt
+			if preserved == "" {
+				preserved = nowStr
+			}
 			records[k] = trustRecord{
 				PublicKeyPEM: rec.PublicKeyPEM,
-				AddedAt:      addedAt,
+				AddedAt:      preserved,
 				ExpiresAt:    rec.ExpiresAt,
 				RevokedAt:    rec.RevokedAt,
 			}

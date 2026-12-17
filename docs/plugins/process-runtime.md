@@ -35,7 +35,7 @@
 - `exec.env`: 只允许引用 `permissions.environment` 中声明的变量。
 - process 插件只允许控制面能力：`account.*`、`pricing.*`、`model.catalog`、
   `model.metadata`、`quota.probe`、`usage.scan`、`provider.descriptor` 等；
-  `gateway.*` / `chat.*` / `tool` / `approval` / `ui` / `observe` 仍只支持 Node 后端。
+  `ui@1` 的签名自带界面与 Node 使用[同一套视图契约](ui.md)。
 
 ## 线协议
 
@@ -53,7 +53,8 @@ stdin/stdout 行分隔 JSON，一行一个请求/响应：
 - 方法：`prepare` / `activate` / `invoke` / `dispose` / `status` / `ping` / `shutdown`。
 - 错误：`{"id":"2","error":{"code":"account_login_failed","message":"..."}}`。
 - 日志只能写 stderr；stdout 只放协议 JSON。
-- 插件进程按 `(generation, instanceId)` 启动；`dispose` 后宿主会结束进程。
+- 插件进程按 `(generation, instanceId)` 启动；宿主销毁代次时可能直接结束进程，不保证收到 `dispose`。
+- 已验签且读写 `state` 都获准的进程在 `prepare.plugins[0].stateDir` 收到独立状态路径。勿写入制品目录。若 `prepare` 回执含 `lifecycleVersion: 1`，必须支持发布后的 `published` 与退役时的 `retiring`，分别在 5 秒内返回 `{ "ok": true }`。准备或激活时不能开始后台工作；退役时停止派发、持久化检查点并释放写锁后才确认。崩溃、超时或强制退出可能没有退役通知。
 - 没有沙箱：安装并启用插件等于以服务端用户身份执行任意代码；权限声明只用于
   安装确认，不是执行隔离。
 

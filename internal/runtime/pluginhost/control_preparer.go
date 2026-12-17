@@ -702,6 +702,9 @@ func buildHostPluginsFromDoc(doc rawControlDoc) ([]PluginSpec, error) {
 			return nil, err
 		}
 		manifest, _ := installed["manifest"].(map[string]any)
+		if stringField(manifest, "pluginId") != pluginID || stringField(manifest, "version") != version {
+			return nil, pluginerr.New("plugin_package_metadata_invalid", "安装记录与已签名清单的插件身份或版本不一致")
+		}
 		directory := stringField(installed, "directory")
 		cfg, _ := inst["configuration"].(map[string]any)
 		spec := NewPluginSpec(

@@ -47,6 +47,15 @@ func (p *ControlPreparer) verifiedHostPlugins(doc rawControlDoc, strictInstance 
 				continue
 			}
 		}
+		if err := p.prepareViewInstance(doc, &spec, probe); err != nil {
+			if spec.InstanceID == strictInstance {
+				return nil, err
+			}
+			if p.onAudit != nil {
+				p.onAudit("plugin-instance-quarantined", map[string]any{"pluginId": spec.PluginID, "instanceId": spec.InstanceID, "code": firstNonEmpty(errorCode(err), "plugin_verification_failed")})
+			}
+			continue
+		}
 		verified = append(verified, spec)
 	}
 	return verified, nil

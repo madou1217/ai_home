@@ -50,6 +50,9 @@ func (s *Service) InvokeContribution(
 	}
 	defer lease.Release()
 
+	if _, protected := lease.Snapshot.views[id]; protected {
+		return InvokeContributionResult{}, pluginerr.New("plugin_ui_session_required", "请从插件界面调用该贡献项")
+	}
 	raw, payload, err := s.runtime.InvokeWithPayload(ctx, lease.Generation, id, value, timeout)
 	if err != nil {
 		return InvokeContributionResult{}, err

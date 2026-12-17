@@ -24,6 +24,7 @@ import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
 import PluginAccountActions, { collectPluginActions } from './PluginAccountActions';
 import AihPluginInstallModal from './AihPluginInstallModal';
 import PluginBusinessFeatures from './PluginBusinessFeatures';
+import { retirementInfo } from './plugin-view-retirement';
 import './AihPluginWorkspace.css';
 import type {
   AihPluginDoctorContribution,
@@ -129,7 +130,28 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
     }
   };
 
-  const confirmEnable = (plugin: AihPluginInstalled, instance?: AihPluginInstance) => {
+  const beforeRetirement = async (instance: AihPluginInstance) => {
+    if (!instance.enabled || !contributionsFor(instance.pluginId).some(c => c.capability === 'ui' || c.capability === 'ui@1')) return null;
+    setBusy('retireInfo');
+    try {
+      const active = report?.installed?.find(item => item.pluginId === instance.pluginId && item.version === instance.version);
+      return await retirementInfo(boundTarget, instance.instanceId, active?.digest);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const confirmDisable = async (instance: AihPluginInstance) => {
+    const details = await beforeRetirement(instance);
+    confirm({
+      title: '停用此插件？',
+      content: <>{details}将停止加载该插件的业务能力。网络连接的启停请使用功能页中的连接控制。</>,
+      okText: '停用插件', cancelText: '取消',
+      onOk: () => operate('disable', { instanceId: instance.instanceId, expectedRevision: report?.revision })
+    });
+  };
+
+  const confirmEnable = async (plugin: AihPluginInstalled, instance?: AihPluginInstance) => {
     const upgrade = Boolean(instance && instance.version !== plugin.version);
     const inspected = doctor?.installed?.find(item => item.pluginId === plugin.pluginId && item.version === plugin.version && item.digest === plugin.digest);
     const permissions = plugin.permissions ?? inspected?.permissions ?? null;
@@ -137,11 +159,13 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
       message.warning('无法核对插件权限，请重新探测后再启用。');
       return;
     }
+    const details = upgrade && instance ? await beforeRetirement(instance) : null;
     confirm({
       title: upgrade ? '确认切换插件版本' : '确认启用插件',
       content: (
         <Space direction="vertical" size={8} style={{ width: '100%' }}>
           <Typography.Text strong>{plugin.pluginId}@{plugin.version}</Typography.Text>
+          {details}
           {plugin.signature?.status !== 'signed' ? <Typography.Text type="warning">此制品未验证发布者签名，请确认来源可信。</Typography.Text> : null}
           {permissions?.accountRequest === true ? <Typography.Text>账号请求：允许该插件通过宿主使用当前账号的认证请求能力。</Typography.Text> : null}
           <Typography.Text type="secondary">完整权限声明（不包含凭据值）</Typography.Text>
@@ -202,7 +226,7 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
     });
   }, [doctor]);
   const contributionsFor = (pluginId: string) => (doctor?.contributions || []).filter((item) => item.pluginId === pluginId);
-  const directContributions = (pluginId: string) => contributionsFor(pluginId).filter(item => item.active && item.capability !== 'account.activity');
+  const directContributions = (pluginId: string) => contributionsFor(pluginId).filter(item => item.active && !['account.activity', 'ui', 'ui@1'].includes(item.capability));
   const openInvoke = (pluginId: string) => {
     const list = directContributions(pluginId);
     setInvokePluginId(pluginId);
@@ -211,7 +235,7 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
     setInvokeResult('');
   };
   const runInvoke = async () => {
-    if (!invokeContributionId) return;
+    if (!invokeContributionId || !directContributions(invokePluginId).some(item => item.contributionId === invokeContributionId)) return;
     let parsed: unknown = {};
     try {
       parsed = invokeValue.trim() ? JSON.parse(invokeValue) : {};
@@ -272,7 +296,7 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
   const selectedIssues = (doctor?.issues||[]).filter(item=>item.pluginId===selected?.pluginId);
   const selectedWarnings = (doctor?.warnings||[]).filter(item=>item.pluginId===selected?.pluginId);
   const confirmRemove = (item:AihPluginInstalled) => confirm({
-    title:'卸载 '+displayName(item.pluginId)+'？', content:'仅移除此插件的 '+item.version+' 版本。', okText:'卸载',okButtonProps:{danger:true},cancelText:'取消',
+    title:'卸载 '+displayName(item.pluginId)+'？', content:<>仅移除此插件的 {item.version} 版本。若有私有数据，将保留在目标设备的 <code>{'<AIH_HOME_DIR>/plugins/state/'}</code> 下。卸载不会释放外部资源。</>, okText:'卸载',okButtonProps:{danger:true},cancelText:'取消',
     onOk:()=>operate('uninstall',{pluginId:item.pluginId,version:item.version,expectedRevision:report?.revision})
   });
   return (
@@ -327,6 +351,13 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
                 {!enabled?<div className="apw-empty"><AppstoreOutlined/><h4>启用后使用插件功能</h4><p>启用时会显示插件的权限声明，确认后才会加载。</p></div>:<PluginBusinessFeatures
                   key={selected.pluginId}
                   pluginId={selected.pluginId}
+                  pluginName={displayName(selected.pluginId)}
+                  target={boundTarget}
+                  targetName={server.displayName}
+                  instanceId={instance?.instanceId}
+                  digest={plugin?.digest}
+                  viewActive={detailTab === 'features'}
+                  generation={doctor?.runtime?.activeGeneration}
                   contributions={selectedContributions}
                   activity={<>{activityError?<div className="apw-error">{activityError}</div>:null}<PluginAccountActions key={selected.pluginId} target={boundTarget} pluginId={selected.pluginId} actions={activeActions} loading={activityLoading} onRefresh={()=>void loadActivities()}/></>}
                   onDiagnostics={()=>setDetailTab('diagnostics')}
@@ -334,7 +365,7 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
               </div>},
               {key:'settings',label:'管理与权限',children:<div className="apw-content">
                 <h4>基本信息</h4>
-                {enabled&&instance?<p><Button icon={<PauseCircleOutlined/>} disabled={Boolean(busy)} onClick={()=>confirm({title:'停用此插件？',content:'将停止加载该插件的业务能力。网络连接的启停请使用功能页中的连接控制。',okText:'停用插件',cancelText:'取消',onOk:()=>operate('disable',{instanceId:instance.instanceId,expectedRevision:report?.revision})})}>停用插件</Button></p>:null}
+                {enabled&&instance?<p><Button icon={<PauseCircleOutlined/>} disabled={Boolean(busy)} onClick={() => void confirmDisable(instance)}>停用插件</Button></p>:null}
                 <dl className="apw-definition"><dt>插件标识</dt><dd className="apw-code">{selected.pluginId}</dd><dt>当前版本</dt><dd>{plugin?.version||'—'}</dd><dt>发布者签名</dt><dd>{signatureLabel(plugin)}</dd><dt>授权状态</dt><dd>{instance?.permissionsAcceptedAt?'已确认权限':'尚无授权记录'}</dd></dl>
                 <h4>权限声明</h4>
                 <p className="apw-muted">以下权限来自已安装制品；未展示任何凭据值。</p>

@@ -1,18 +1,23 @@
 import type { Context } from '@deepseek-ai/cordis';
 export * from './wire.generated';
 export * from './account-activity';
+export * from './ui';
 import type { AccountActivityAccount } from './account-activity';
 
 export interface ContributionScope { providers?: string[]; hosts?: string[]; models?: string[]; }
 export interface Contribution { id: string; capability: string; version: number; order?: number; failurePolicy?: 'deny' | 'delegate'; scope?: ContributionScope; }
-export interface Manifest {
+export interface ManifestBase {
   manifestVersion: 1; kind?: 'capability'; protocolVersion: 1; pluginId: string; version: string;
-  engines: { aih: string; node?: string }; runtime: 'node'; entry: string; targets?: string[];
+  engines: { aih: string; node?: string }; entry: string; targets?: string[];
   contributes: Contribution[]; requires?: { name: string; versionRange: string }[];
   provides?: { name: string; version: string }[];
   configSchema?: object; secretsSchema?: object; stateSchemaVersion?: number;
   permissions?: { network: string[]; filesystem: {read:string[];write:string[]}; secrets:string[]; environment?:string[]; installers?:boolean; translationEndpoint?:boolean; accountRequest?:boolean };
 }
+/** Node plugins keep the original runtime convention; process plugins require a non-empty argv. */
+export interface NodeManifest extends ManifestBase { runtime?: 'node'; exec?: { argv: string[]; env?: string[] }; }
+export interface ProcessManifest extends ManifestBase { runtime: 'process'; exec: { argv: [string, ...string[]]; env?: string[] }; }
+export type Manifest = NodeManifest | ProcessManifest;
 /** scheduled.task v1: one contribution exposes one executable task. */
 export type ScheduledTaskParam = {
   key: string; label: string; description?: string; required?: boolean;

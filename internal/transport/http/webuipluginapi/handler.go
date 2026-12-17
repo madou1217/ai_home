@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/madou1217/ai_home/internal/pluginerr"
 	"github.com/madou1217/ai_home/internal/runtime/pluginhost"
@@ -98,6 +99,8 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 	switch request.URL.Path {
 	case DoctorPath:
 		h.handleDoctor(response, request)
+	case UIPath:
+		h.handleUI(response, request)
 	case InvokePath:
 		h.handleInvoke(response, request)
 	case PricingRefreshPath:
@@ -550,7 +553,7 @@ func writePluginDomainError(response http.ResponseWriter, err error) {
 	switch code {
 	case "plugin_runtime_unavailable", "plugin_runtime_inactive", "plugin_contribution_unavailable", "pricing_service_unavailable":
 		status = http.StatusServiceUnavailable
-	case "plugin_revision_conflict", "plugin_in_use", "plugin_version_conflict":
+	case "plugin_ui_expired", "plugin_ui_confirmation_invalid", "plugin_revision_conflict", "plugin_in_use", "plugin_version_conflict":
 		status = http.StatusConflict
 	case "plugin_contribution_unknown", "plugin_not_installed", "plugin_instance_unknown", "network_connector_unknown":
 		status = http.StatusNotFound
@@ -587,9 +590,15 @@ func extractErrorCode(err error) string {
 	if pe, ok := pluginerr.From(err); ok {
 		return strings.TrimSpace(pe.Code)
 	}
-	var coded interface{ Code() string }
+	var coded interface{ ErrorCode() string }
 	if errors.As(err, &coded) {
-		return strings.TrimSpace(coded.Code())
+		if code := strings.TrimSpace(coded.ErrorCode()); code != "" {
+			return code
+		}
+	}
+	var legacy interface{ Code() string }
+	if errors.As(err, &legacy) {
+		return strings.TrimSpace(legacy.Code())
 	}
 	return ""
 }
@@ -601,6 +610,13 @@ func writePluginErrorJSON(response http.ResponseWriter, status int, code string,
 func writePluginErrorJSONWithDiags(response http.ResponseWriter, status int, code string, message string, diags []any) {
 	if strings.TrimSpace(message) == "" {
 		message = code
+	}
+	if len(message) > 2048 {
+		cut := 2048
+		for cut > 0 && !utf8.ValidString(message[:cut]) {
+			cut--
+		}
+		message = message[:cut] + "…"
 	}
 	if diags == nil {
 		diags = []any{}

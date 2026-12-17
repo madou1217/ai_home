@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -41,16 +42,18 @@ type processGeneration struct {
 }
 
 type processPlugin struct {
-	cmd      *exec.Cmd
-	stdin    io.WriteCloser
-	reader   *bufio.Reader
-	stderr   *tailBuffer
-	writeMu  sync.Mutex
-	stateMu  sync.Mutex
-	nextID   int64
-	pending  map[string]*processPending
-	stopOnce sync.Once
-	closed   bool
+	lifecycle bool
+	cmd       *exec.Cmd
+	stdin     io.WriteCloser
+	reader    *bufio.Reader
+	stderr    *tailBuffer
+	writeSlot chan struct{}
+	retiring  bool
+	stateMu   sync.Mutex
+	nextID    int64
+	pending   map[string]*processPending
+	stopOnce  sync.Once
+	closed    bool
 }
 
 type processPending struct {
@@ -189,8 +192,9 @@ func (host *ProcessHost) startPlugin(ctx context.Context, generation int64, spec
 	}
 	proc := &processPlugin{
 		cmd: cmd, stdin: stdin, reader: bufio.NewReader(stdout),
-		stderr:  &tailBuffer{limit: 8192},
-		pending: map[string]*processPending{},
+		stderr:    &tailBuffer{limit: 8192},
+		pending:   map[string]*processPending{},
+		writeSlot: make(chan struct{}, 1),
 	}
 	cmd.Stderr = proc.stderr
 	cmd.WaitDelay = time.Second
@@ -217,6 +221,12 @@ func (host *ProcessHost) startPlugin(ctx context.Context, generation int64, spec
 	if !processAccepted(response, "prepared") {
 		proc.stop()
 		return nil, pluginerr.New(CodeCandidateRejected, "process 插件拒绝准备："+spec.InstanceID)
+	}
+	var caps struct {
+		Lifecycle int `json:"lifecycleVersion"`
+	}
+	if json.Unmarshal(response, &caps) == nil {
+		proc.lifecycle = caps.Lifecycle == 1
 	}
 	host.log("process plugin ready: " + spec.InstanceID)
 	return proc, nil
@@ -413,10 +423,10 @@ func (proc *processPlugin) callWith(ctx context.Context, method string, params a
 	}()
 
 	request, _ := json.Marshal(map[string]any{"id": id, "method": method, "params": params})
-	proc.writeMu.Lock()
-	_, err := proc.stdin.Write(append(request, '\n'))
-	proc.writeMu.Unlock()
-	if err != nil {
+	if err := proc.writeLine(ctx, method, request); err != nil {
+		if ctx.Err() != nil {
+			return nil, pluginerr.New("plugin_rpc_timeout", "process 插件写入超时")
+		}
 		return nil, pluginerr.New("plugin_rpc_closed", "process 插件写入失败："+err.Error())
 	}
 	select {
@@ -432,11 +442,30 @@ func (proc *processPlugin) callWith(ctx context.Context, method string, params a
 	}
 }
 
+const maxProcessLineBytes = 4 << 20
+
+var errProcessLineTooLong = errors.New("process 插件响应超过上限")
+
+func readBoundedLine(reader *bufio.Reader, limit int) ([]byte, error) {
+	var line []byte
+	for {
+		part, err := reader.ReadSlice('\n')
+		if len(line)+len(part) > limit+1 {
+			return nil, errProcessLineTooLong
+		}
+		line = append(line, part...)
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		return line, err
+	}
+}
+
 // readLoop returns true on spontaneous EOF, false on explicit disposal.
 func (proc *processPlugin) readLoop() bool {
 	defer proc.stop()
 	for {
-		line, err := proc.reader.ReadBytes('\n')
+		line, err := readBoundedLine(proc.reader, maxProcessLineBytes)
 		if len(line) > 0 {
 			proc.handleLine(line)
 		}
@@ -520,9 +549,7 @@ func (proc *processPlugin) writeResponse(id string, result any, callErr error) {
 		payload["result"] = result
 	}
 	encoded, _ := json.Marshal(payload)
-	proc.writeMu.Lock()
-	_, _ = proc.stdin.Write(append(encoded, '\n'))
-	proc.writeMu.Unlock()
+	_ = proc.writeLine(context.Background(), "response", encoded)
 }
 
 // InvokeReverse 允许 process 插件在 invoke 中通过 call 帧反向调用网关。
@@ -545,8 +572,8 @@ func (proc *processPlugin) stop() {
 		proc.stateMu.Lock()
 		proc.closed = true
 		proc.stateMu.Unlock()
-		_ = proc.stdin.Close()
 		_ = proc.cmd.Process.Kill()
+		_ = proc.stdin.Close()
 		_ = proc.cmd.Wait()
 	})
 }

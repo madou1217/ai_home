@@ -13,12 +13,15 @@ import (
 
 	"github.com/madou1217/ai_home/internal/adapters/accountmaintenance"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
+	"github.com/madou1217/ai_home/internal/adapters/pluginartifact"
 	"github.com/madou1217/ai_home/internal/adapters/pluginstatestore"
 	"github.com/madou1217/ai_home/internal/pluginerr"
 )
 
 // PluginSpec 描述一次候选代次里待加载的单个插件实例规格。
 type PluginSpec struct {
+	views              pluginartifact.VerifiedViews
+	StateDir           string `json:"stateDir,omitempty"`
 	InstanceID         string `json:"instanceId"`
 	PluginID           string `json:"-"`
 	Version            string `json:"-"`

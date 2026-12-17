@@ -38,7 +38,7 @@ func RunFullApp(ctx context.Context, home string, build func(context.Context) (d
 		if runtime.GOOS == "windows" {
 			socket = pluginhost.ResolvePluginSocket(ipcDir, runtime.GOOS)
 		}
-		host, err := pluginhost.NewService(pluginhost.ServiceOptions{AIHomeDir: home, SocketPath: socket, NodePath: strings.TrimSpace(os.Getenv("AIH_NODE_BIN")), BundledTranslation: true})
+		host, err := pluginhost.NewService(pluginhost.ServiceOptions{AIHomeDir: home, SocketPath: socket, NodePath: strings.TrimSpace(os.Getenv("AIH_NODE_BIN")), BundledTranslation: true, TranslationOnly: true})
 		if err != nil {
 			return err
 		}

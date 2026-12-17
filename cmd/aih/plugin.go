@@ -29,7 +29,7 @@ import (
 const pluginUsage = `Usage: aih plugin <command> [options]
 
   validate <dir> [--load]          校验 plugin.json 或 canonical 包；--load 在一次性宿主里试加载
-  pack <dir> [out.aih-plugin]      打包成离线插件包（--signing-key <pem> --key-id <id>）
+  pack <dir> [out.aih-plugin]      打包成离线插件包（--target <platform-arch> --signing-key <pem> --key-id <id>）
   keygen [--out <dir>]             生成 Ed25519 发布密钥对（private.pem / public.pem）
   trust <public.pem> [--key-id <id>]   把发布公钥加入本机信任根
   untrust <keyId>                  从本机信任根移除发布公钥
@@ -182,7 +182,7 @@ func pluginPositional(args []string, index int) string {
 	for position := 0; position < len(args); position++ {
 		item := args[position]
 		if strings.HasPrefix(item, "--") {
-			if !pluginBooleanFlags[item] {
+			if !pluginBooleanFlags[item] && !strings.Contains(item, "=") {
 				position++
 			}
 			continue
@@ -409,6 +409,7 @@ func pluginPack(args []string) (map[string]any, error) {
 	}
 	result, err := pluginartifact.BuildArtifact(dir, output, pluginartifact.BuildOptions{
 		SigningKey:       signingKey,
+		Target:           pluginOption(args, "--target"),
 		KeyID:            pluginOption(args, "--key-id"),
 		ProbeNodeVersion: pluginNodeVersion,
 	})

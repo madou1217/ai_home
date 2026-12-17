@@ -18,6 +18,7 @@ import (
 // ServiceOptions 配置统一的 Go 插件宿主组合根。
 type ServiceOptions struct {
 	BundledTranslation      bool
+	TranslationOnly         bool
 	AIHomeDir               string
 	RepoRoot                string
 	HostVersion             string
@@ -49,6 +50,7 @@ type ServiceOptions struct {
 // Service 对外提供 Go 侧插件宿主的完整生命周期与各域门面：
 // Runtime、ControlPreparer（plugincontrol.RuntimePreparer）、Registry、HostInvoker、Observer 与 PricingSync。
 type Service struct {
+	viewSessions       viewSessions
 	bundledTranslation bool
 	aiHomeDir          string
 	auditLog           *AuditLog
@@ -157,7 +159,13 @@ func NewService(options ServiceOptions) (*Service, error) {
 		return nil, err
 	}
 
-	rt.SetDesiredPluginsFunc(preparer.DesiredPlugins)
+	if options.TranslationOnly {
+		// Auxiliary translation hosts own only the bundled translation plugins;
+		// they must never start or publish backend plugins sharing the data root.
+		rt.SetDesiredPluginsFunc(func(context.Context) ([]PluginSpec, error) { return []PluginSpec{}, nil })
+	} else {
+		rt.SetDesiredPluginsFunc(preparer.DesiredPlugins)
+	}
 	var pricingSync *PricingSync
 	if pricingSvc != nil {
 		pricingSync, err = NewPricingSync(PricingSyncOptions{

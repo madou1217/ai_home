@@ -67,6 +67,8 @@ type RuntimeTicket struct {
 
 // GenerationSnapshot 保存单个存活代次的不可变贡献投影与已收集目录元数据。
 type GenerationSnapshot struct {
+	views           map[string]viewBinding
+	ready           bool       // published and allowed to receive external calls
 	host            HostClient // pinned together with this generation, including across recycling
 	emptyPublished  bool       // an activated empty inventory, not a missing or failed generation
 	ArtifactDigests map[string]bool
@@ -274,6 +276,7 @@ func (r *Runtime) Stop(ctx context.Context) error {
 		r.restartTimer.Stop()
 		r.restartTimer = nil
 	}
+	active := r.activeSnapshot
 	hosts := r.ownedHostsLocked()
 	if r.pending != nil {
 		if r.pending.timer != nil {
@@ -294,6 +297,7 @@ func (r *Runtime) Stop(ctx context.Context) error {
 	r.host = nil
 	r.mu.Unlock()
 
+	_ = notifyProcesses(active, "retiring")
 	for _, host := range hosts {
 		_ = host.Stop(ctx)
 	}
@@ -408,6 +412,13 @@ func (r *Runtime) prepareLocked(ctx context.Context, plugins []PluginSpec) (Runt
 	}
 
 	draft := buildProjectionSnapshot(candidateGen, plugins)
+	views, err := collectViews(ctx, plugins, candidateGen, host)
+	if err != nil {
+		code := errorCodeOr(err, CodeCandidateRejected)
+		r.recordFailure(code, err.Error(), "describe", nil)
+		r.markDegradedIfInactive(code, err.Error())
+		return RuntimeTicket{}, err
+	}
 	aliases, err := CollectCatalogAliases(ctx, draft, host.Invoke)
 	if err != nil {
 		var diags []PrepareDiagnostic
@@ -478,6 +489,7 @@ func (r *Runtime) prepareLocked(ctx context.Context, plugins []PluginSpec) (Runt
 		processContributions[contributionID] = true
 	}
 	snap := GenerationSnapshot{
+		views:                   views,
 		host:                    host,
 		ArtifactDigests:         generationArtifactDigests(plugins),
 		Generation:              candidateGen,
@@ -533,19 +545,40 @@ func (r *Runtime) activateLocked(ctx context.Context, ticketID string) (RuntimeS
 	if ticket.empty {
 		r.mu.Lock()
 		prevGen := r.activeSnapshot.Generation
-		r.activeSnapshot = GenerationSnapshot{emptyPublished: true}
+		// Close the previous generation's entry before asking it to retire.
+		r.activeSnapshot = GenerationSnapshot{}
+		r.state = StateStarting
+		r.mu.Unlock()
+		r.syncRegistry()
+		var retireErr error
+		if prevGen > 0 {
+			retireErr = r.retireLocked(ctx, prevGen)
+		} else {
+			r.stopIfIdleLocked(ctx)
+		}
+		if retireErr != nil {
+			r.mu.Lock()
+			r.activeSnapshot = GenerationSnapshot{}
+			r.state = StateDegraded
+			r.consecutiveFailures = r.consecutiveFailures + 1
+			r.mu.Unlock()
+			r.recordFailure(errorCode(retireErr), retireErr.Error(), "retiring", nil)
+			r.syncRegistry()
+			if r.options.OnProviderDescriptors != nil {
+				r.options.OnProviderDescriptors(DescriptorCollectResult{})
+			}
+			r.notifyChange()
+			r.scheduleRecovery()
+			return RuntimeStatus{}, retireErr
+		}
+		r.mu.Lock()
+		r.activeSnapshot = GenerationSnapshot{emptyPublished: true, ready: true}
 		r.diagnostics = nil
+		r.lastError = nil
 		r.consecutiveFailures = 0
 		r.lastRecovery = time.Time{}
 		r.state = StateIdle
 		r.mu.Unlock()
-		// Other generations can still have active leases even when the most
-		// recent one has none. Each one must retire independently.
-		if prevGen > 0 {
-			r.retireLocked(ctx, prevGen)
-		} else {
-			r.stopIfIdleLocked(ctx)
-		}
 		r.syncRegistry()
 		if r.options.OnProviderDescriptors != nil {
 			r.options.OnProviderDescriptors(DescriptorCollectResult{})
@@ -578,18 +611,55 @@ func (r *Runtime) activateLocked(ctx context.Context, ticketID string) (RuntimeS
 		r.host = host
 		r.generationsOnHost = 1
 	}
-	r.activeSnapshot = ticket.snapshot
-	r.liveSnapshots[ticket.generation] = ticket.snapshot
+	previousFailures := r.consecutiveFailures
+	candidate := ticket.snapshot
+	candidate.ready = false
+	r.activeSnapshot = candidate
+	r.liveSnapshots[ticket.generation] = candidate
+	r.consecutiveFailures = 0
+	r.state = StateStarting
+	r.mu.Unlock()
+	// Close the old generation's new-call entry immediately. The new snapshot
+	// is internal until the old writer is retired and published is confirmed.
+	r.syncRegistry()
+
+	var publishErr error
+	if prevGen > 0 && prevGen != ticket.generation {
+		publishErr = r.retireLocked(ctx, prevGen)
+	}
+	if publishErr == nil {
+		publishErr = notifyProcesses(ticket.snapshot, "published")
+	}
+	if publishErr != nil {
+		// Failure after the publication point cannot roll back external work.
+		// Remove every derived availability state before bounded recovery.
+		r.mu.Lock()
+		if r.activeSnapshot.Generation == ticket.generation {
+			r.activeSnapshot = GenerationSnapshot{}
+		}
+		r.state = StateDegraded
+		r.consecutiveFailures = previousFailures + 1
+		r.mu.Unlock()
+		r.retireLocked(ctx, ticket.generation)
+		r.recordFailure(errorCode(publishErr), publishErr.Error(), "published", nil)
+		r.syncRegistry()
+		if r.options.OnProviderDescriptors != nil {
+			r.options.OnProviderDescriptors(DescriptorCollectResult{})
+		}
+		r.notifyChange()
+		r.scheduleRecovery()
+		return RuntimeStatus{}, publishErr
+	}
+	r.mu.Lock()
+	if r.activeSnapshot.Generation == ticket.generation {
+		r.activeSnapshot.ready = true
+		r.liveSnapshots[ticket.generation] = r.activeSnapshot
+	}
 	r.diagnostics = nil
 	r.lastError = nil
-	r.consecutiveFailures = 0
 	r.lastRecovery = time.Time{}
 	r.state = StateActive
 	r.mu.Unlock()
-
-	if prevGen > 0 && prevGen != ticket.generation {
-		r.retireLocked(ctx, prevGen)
-	}
 	r.syncRegistry()
 	if r.options.OnProviderDescriptors != nil {
 		r.options.OnProviderDescriptors(ticket.snapshot.Descriptors)
@@ -669,6 +739,9 @@ func (r *Runtime) acquireCurrent() (lease *Lease, empty bool) {
 	gen := r.activeSnapshot.Generation
 	if gen <= 0 || r.stopped {
 		return nil, !r.stopped && r.state == StateIdle && r.activeSnapshot.emptyPublished
+	}
+	if !r.activeSnapshot.ready {
+		return nil, false
 	}
 	r.leases[gen]++
 	return &Lease{
@@ -855,7 +928,7 @@ func (r *Runtime) acquireForGeneration(generation int64) *Lease {
 		return nil
 	}
 	snap, ok := r.liveSnapshots[gen]
-	if !ok || (gen != r.activeSnapshot.Generation && r.leases[gen] == 0) {
+	if !ok || !snap.ready || (gen != r.activeSnapshot.Generation && r.leases[gen] == 0) {
 		return nil
 	}
 	r.leases[gen]++
@@ -911,9 +984,16 @@ func (r *Runtime) Status(ctx context.Context) RuntimeStatus {
 	return out
 }
 
-func (r *Runtime) retireLocked(ctx context.Context, prevGen int64) {
+func (r *Runtime) retireLocked(ctx context.Context, prevGen int64) error {
 	if prevGen <= 0 {
-		return
+		return nil
+	}
+	r.mu.Lock()
+	previous := r.liveSnapshots[prevGen]
+	r.mu.Unlock()
+	err := notifyProcesses(previous, "retiring")
+	if err != nil {
+		r.recordFailure(errorCode(err), err.Error(), "retiring", nil)
 	}
 	r.mu.Lock()
 	hasLeases := r.leases[prevGen] > 0
@@ -935,10 +1015,11 @@ func (r *Runtime) retireLocked(ctx context.Context, prevGen int64) {
 			})
 		}
 		r.mu.Unlock()
-		return
+		return err
 	}
 	r.mu.Unlock()
 	r.disposeGenerationLocked(ctx, prevGen)
+	return err
 }
 
 func (r *Runtime) disposeGenerationLocked(ctx context.Context, gen int64) {
@@ -962,8 +1043,6 @@ func (r *Runtime) disposeGenerationLocked(ctx context.Context, gen int64) {
 	}
 	r.releaseHostGenerationLocked(ctx, snap.host, gen)
 	r.stopIfIdleLocked(ctx)
-	r.syncRegistry()
-	r.notifyChange()
 }
 
 func (r *Runtime) scheduleRecovery() {
@@ -1007,16 +1086,25 @@ func (r *Runtime) scheduleRecovery() {
 		if desiredFn == nil {
 			return
 		}
+		r.mu.Lock()
+		beforeFailures := r.consecutiveFailures
+		beforeErr := r.lastError
+		r.mu.Unlock()
 		plugins, err := desiredFn(context.Background())
 		if err == nil {
 			_, err = r.publishLocked(context.Background(), plugins, nil)
 		}
 		if err != nil {
 			r.mu.Lock()
-			r.consecutiveFailures++
+			if r.consecutiveFailures == beforeFailures {
+				r.consecutiveFailures++
+			}
+			recorded := r.lastError != beforeErr
 			r.state = StateDegraded
 			r.mu.Unlock()
-			r.recordFailure(errorCodeOr(err, CodeHostStartFailed), err.Error(), "recover", nil)
+			if !recorded {
+				r.recordFailure(errorCodeOr(err, CodeHostStartFailed), err.Error(), "recover", nil)
+			}
 			r.scheduleRecovery()
 			return
 		}
@@ -1089,33 +1177,24 @@ func (r *Runtime) recordExpiredTicketLocked(id string) {
 func (r *Runtime) syncRegistry() {
 	r.mu.Lock()
 	host := r.host
-	hasActive := r.activeSnapshot.Generation > 0
-	projections := make([]appplugins.Projection, 0, len(r.liveSnapshots))
+	active := r.activeSnapshot
+	ready := !r.stopped && active.Generation > 0 && active.ready && host != nil
+	r.mu.Unlock()
+
+	// Only the published, active snapshot is discoverable and dispatchable.
+	// Draining generations keep their in-flight leases but accept no new calls.
 	processContributions := map[string]bool{}
-	for _, snap := range r.liveSnapshots {
-		if snap.host != host {
-			// The shared socket now belongs to the replacement. Old leases still
-			// route through the host pinned to their snapshot, including JS calls.
-			for _, item := range snap.Projection.Contributions {
-				processContributions[item.ID] = true
-			}
-		}
-		if snap.Projection.Generation > 0 {
-			projections = append(projections, snap.Projection)
-		}
-		for contributionID := range snap.ProcessContributions {
+	var projections []appplugins.Projection
+	if ready {
+		projections = append(projections, active.Projection)
+		for contributionID := range active.ProcessContributions {
 			processContributions[contributionID] = true
 		}
 	}
-	r.mu.Unlock()
-
-	sort.Slice(projections, func(i, j int) bool {
-		return projections[i].Generation < projections[j].Generation
-	})
 	// process-only 代次没有本机 socket：数据面走 Runtime 的内嵌路由。
 	r.registry.SetEmbeddedInvoker(r)
 	r.registry.SetEmbeddedContributions(processContributions)
-	if len(projections) == 0 || host == nil || !hasActive {
+	if !ready {
 		_, _ = r.registry.Replace(appplugins.HostAccess{}, nil, nil)
 		return
 	}

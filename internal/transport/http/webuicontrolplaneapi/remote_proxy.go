@@ -49,6 +49,7 @@ type RemoteProxyOptions struct {
 //   - 请求体、SSE 事件流、二进制附件与 WebSocket 升级全程流式透传（FlushInterval = -1），零整包缓冲；
 //   - 远端执行 Management Key 轮换成功后自动把新密钥写回本地 app-state.db 与内存缓存。
 type RemoteProxy struct {
+	pluginKey      pluginScopeKey
 	cache          *profileCache
 	transport      http.RoundTripper
 	maxGetAttempts int
@@ -116,6 +117,7 @@ func newRemoteProxyWithCache(cache *profileCache, options RemoteProxyOptions) *R
 		}
 	}
 	return &RemoteProxy{
+		pluginKey:      newPluginScopeKey(),
 		cache:          cache,
 		transport:      &retryingRoundTripper{base: baseTransport, maxGetAttempts: maxAttempts, baseDelay: baseDelay},
 		maxGetAttempts: maxAttempts,
@@ -139,6 +141,11 @@ func (proxy *RemoteProxy) Wrap(next http.Handler) http.Handler {
 		ErrorHandler:   proxy.handleProxyError,
 	}
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		// The caller scope is reserved to this proxy, never a client input.
+		if len(request.Header.Values(pluginCallerScopeHeader)) != 0 {
+			request = request.Clone(request.Context())
+			request.Header.Del(pluginCallerScopeHeader)
+		}
 		if isAlwaysLocalControlPlanePath(request.URL.Path) {
 			next.ServeHTTP(response, request)
 			return
@@ -204,6 +211,11 @@ func (proxy *RemoteProxy) Wrap(next http.Handler) http.Handler {
 			return
 		}
 		selfOrigin := inferSelfCompareOrigin(request)
+		pluginUI := isPluginUIPath(request.URL.Path)
+		if pluginUI && (len(pins) != 1 || profile.ID != serverID) {
+			writeTargetChanged(response)
+			return
+		}
 		if len(pins) == 1 {
 			// Compare the very same snapshot used by Rewrite, including the base
 			// path. Do not follow a changed binding even for a self target.
@@ -212,6 +224,9 @@ func (proxy *RemoteProxy) Wrap(next http.Handler) http.Handler {
 				return
 			}
 			response.Header().Set(endpointBoundHeader, "1")
+		}
+		if pluginUI {
+			request = proxy.bindPluginCaller(request, serverID, targetURL, targetOrigin == selfOrigin)
 		}
 		if targetOrigin == selfOrigin {
 			localRequest := request.Clone(request.Context())
@@ -293,6 +308,7 @@ func (proxy *RemoteProxy) modifyProxyResponse(resp *http.Response) error {
 		return nil
 	}
 	resp.Header.Del(endpointBoundHeader)
+	resp.Header.Del(pluginCallerScopeHeader)
 	contentType := strings.ToLower(resp.Header.Get("Content-Type"))
 	if strings.Contains(contentType, "text/event-stream") {
 		resp.Header.Set("Cache-Control", "no-cache, no-transform")

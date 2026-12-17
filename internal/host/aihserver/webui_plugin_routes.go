@@ -60,6 +60,7 @@ func buildWebUIPluginRoutesWithHostService(
 	routes := []webuiRoute{
 		{Pattern: "GET " + webuipluginapi.DoctorPath, Handler: handler},
 		{Pattern: "POST " + webuipluginapi.InvokePath, Handler: handler},
+		{Pattern: "POST " + webuipluginapi.UIPath, Handler: handler},
 		{Pattern: "POST " + webuipluginapi.PricingRefreshPath, Handler: handler},
 		{Pattern: "POST " + webuipluginapi.PricingQuotePath, Handler: handler},
 		{Pattern: "GET " + webuipluginapi.AccountsSourcesPath, Handler: handler},

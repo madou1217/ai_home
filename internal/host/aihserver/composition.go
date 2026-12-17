@@ -1914,6 +1914,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		_ = inference.Close()
 		return serverHandlers{}, nil, fmt.Errorf("启动账号模型探测到期重试 worker 失败: %w", err)
 	}
+	runStorage := usagestatsapi.NewRunStorageHandler(authorizer, dependencies.AIHomeDir)
 	return serverHandlers{
 		plugins:               pluginBundle.Handlers,
 		fabricPlugins:         pluginBundle.HostService,
@@ -1944,7 +1945,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		usageNativeSessions:   usageNativeSessionsHandler,
 		usageNativeRuns:       usagestatsapi.NewNativeRunsHandler(authorizer, dependencies.AIHomeDir, dependencies.NativeTurnUsage),
 		usageRunHistory:       usagestatsapi.NewRunHistoryHandler(authorizer, store, dependencies.AIHomeDir),
-		usageRunStorage:       usagestatsapi.NewRunStorageHandler(authorizer, dependencies.AIHomeDir),
+		usageRunStorage:       runStorage,
 		usageImport:           usageImportHandler,
 		usageBuckets:          usageBucketsHandler,
 		usageQuotaBuckets:     usageQuotaBucketsHandler,
@@ -1981,6 +1982,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		},
 	}, func() []io.Closer {
 		closers := []io.Closer{
+			runStorage,
 			webuiDeps.SSHOpens,
 			webuiDeps.SSHProbes,
 			webuiDeps.CodexInventory,

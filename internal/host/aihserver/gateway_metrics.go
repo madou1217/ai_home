@@ -132,6 +132,8 @@ func (m *gatewayMetrics) snapshot() managementops.MetricsResponse {
 	defer m.mu.Unlock()
 	s := m.totals
 	s.OK = true
+	// Only this collector counts finished generations, not every HTTP request.
+	s.RequestScope = "gateway"
 	s.HistoryDropped = m.history.Dropped()
 	s.RouteCounts = maps.Clone(s.RouteCounts)
 	s.ProviderCounts = maps.Clone(s.ProviderCounts)

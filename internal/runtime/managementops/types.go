@@ -89,6 +89,7 @@ type QueueSnapshot struct {
 
 // StatusResponse 是 /v0/management/status 的完整响应契约。
 type StatusResponse struct {
+	RequestScope           string                    `json:"requestScope,omitempty"`
 	OK                     bool                      `json:"ok"`
 	Backend                string                    `json:"backend"`
 	Host                   string                    `json:"host"`
@@ -114,6 +115,7 @@ type StatusResponse struct {
 
 // MetricsResponse 是 /v0/management/metrics 的完整响应契约。
 type MetricsResponse struct {
+	RequestScope      string                   `json:"requestScope,omitempty"`
 	HistoryDropped    uint64                   `json:"historyDropped,omitempty"`
 	OK                bool                     `json:"ok"`
 	TotalRequests     uint64                   `json:"totalRequests"`

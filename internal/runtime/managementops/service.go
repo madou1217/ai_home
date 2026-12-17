@@ -270,6 +270,7 @@ func (s *ManagementService) Metrics(ctx context.Context) MetricsResponse {
 	}
 	if s != nil && s.metrics != nil {
 		snap := s.metrics.SnapshotMetrics()
+		base.RequestScope = snap.RequestScope
 		base.HistoryDropped = snap.HistoryDropped
 		base.TotalRequests = snap.TotalRequests
 		base.TotalSuccess = snap.TotalSuccess

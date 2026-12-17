@@ -119,6 +119,7 @@ func (s *ManagementService) statusFrom(ctx context.Context, rows []ManagementAcc
 		ModelsCached:           modelsCached,
 		ModelsUpdatedAt:        modelsUpdatedAt,
 		ModelRegistryUpdatedAt: registryUpdatedAt,
+		RequestScope:           metrics.RequestScope,
 		SuccessRate:            metrics.SuccessRate,
 		TimeoutRate:            metrics.TimeoutRate,
 		TotalRequests:          metrics.TotalRequests,

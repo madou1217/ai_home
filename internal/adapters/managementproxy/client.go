@@ -689,7 +689,7 @@ func (client *Client) call(ctx context.Context, method, path string, payload, re
 		return nil
 	}
 	limit := maxBodyBytes
-	if path == candidatesPath {
+	if path == candidatesPath || strings.HasPrefix(path, poolPath+"?") {
 		limit = maxCatalogBytes
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))

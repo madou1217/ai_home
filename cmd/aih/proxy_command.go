@@ -59,11 +59,14 @@ func runProxyCommand(ctx context.Context, arguments []string, runtime commandRun
 		}
 		return runProxyServiceCommand(ctx, arguments[1:], runtime)
 	}
+	if arguments[0] == "pool" {
+		return runProxyPool(ctx, arguments[1:], runtime)
+	}
 	if arguments[0] == "regions" {
 		return runProxyRegions(ctx, arguments[1:], runtime)
 	}
 	if arguments[0] != "serve" {
-		return errors.New("用法: aih proxy serve [...]、aih proxy service <install|uninstall|status> 或 aih proxy regions")
+		return errors.New("用法: aih proxy serve [...]、aih proxy service <install|uninstall|status>、aih proxy pool 或 aih proxy regions")
 	}
 	return runProxyServe(arguments[1:], runtime)
 }
@@ -78,6 +81,7 @@ func writeProxyCommandUsage(runtime commandRuntime) {
 	_, _ = fmt.Fprintln(runtime.stdout, "--system 显式写入系统 HTTP/HTTPS 代理，退出时恢复；macOS 必须指定 --system-service。")
 	_, _ = fmt.Fprintln(runtime.stdout, "--tun 需要管理员权限；--tun-no-auto-route 仅创建接口。DNS 直连，HTTP 上游不承载非 DNS UDP。")
 	_, _ = fmt.Fprintln(runtime.stdout, "--tun-dry-run / --system-dry-run 仅做本地预检；不取租约、不监听、不改系统，不能混用真实接管。")
+	_, _ = fmt.Fprintln(runtime.stdout, proxyPoolUsage+" 查看节点和所有所属池（只读）。")
 	_, _ = fmt.Fprintln(runtime.stdout, "aih proxy regions [--all] [--json] 查看 2 字国家码 / 3 字城市码及中文名。")
 	_, _ = fmt.Fprintln(runtime.stdout, "命令持续运行，Ctrl+C 释放租约；不会修改系统代理，除非指定 --system。")
 }

@@ -240,6 +240,7 @@ func buildCommandCatalog() []commandNode {
 		),
 		n("proxy", "把远端出口租约变成本机 HTTP / SOCKS5 代理").withOptions(proxyOptions...).withChildren(
 			n("serve", "建立代理入口（默认命令）").withOptions(proxyOptions...),
+			n("pool", "只读查看全局出口、节点 ID 和所属池").withOptions(jsonFlag, vf("--pool-id", "按池 ID 筛选", kindFree), vf("--query", "节点 ID、名称、协议或地址", kindFree), vf("--page", "页码", kindFree)),
 			n("regions", "列出地区码与中文名（2 字国家 / 3 字城市）").withOptions(jsonFlag, f("--all", "展开全部城市码")),
 			n("service", "代理入口的托管服务").withChildren(
 				n("install", "安装代理守护服务"),

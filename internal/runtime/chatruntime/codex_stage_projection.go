@@ -65,11 +65,29 @@ type stageDispatchKey struct{}
 // Never wait for the RPC mutex while holding the writer or session lock.
 func (w *stageProjection) sameDelivery(ctx context.Context) bool {
 	d, _ := ctx.Value(stageDispatchKey{}).(*codexRPCDispatch)
-	if d == nil || d.client == nil || d.cmd == nil || ctx.Value(codexRPCConnectionKey{}) != d.cmd || !d.client.mu.TryLock() {
+	if d == nil || d.client == nil || d.cmd == nil || ctx.Value(codexRPCConnectionKey{}) != d.cmd {
 		return false
 	}
-	defer d.client.mu.Unlock()
 	c := d.client
+	// The delivery owner may briefly hold the client mutex while reading or
+	// writing another notification. A transient contention is not a changed
+	// delivery: wait a bounded moment instead of abandoning a busy retry.
+	if !c.mu.TryLock() {
+		deadline := time.Now().Add(100 * time.Millisecond)
+		tick := time.NewTicker(time.Millisecond)
+		defer tick.Stop()
+		for !c.mu.TryLock() {
+			select {
+			case <-ctx.Done():
+				return false
+			case <-tick.C:
+				if time.Now().After(deadline) {
+					return false
+				}
+			}
+		}
+	}
+	defer c.mu.Unlock()
 	return c.dispatch == d && c.cmd == d.cmd && c.connected && c.ready && !c.closed && !c.retiring && c.recovery == nil &&
 		c.bindings[w.thread] == w.registration && w.registration.active.Load() && w.registration.cmd == d.cmd
 }

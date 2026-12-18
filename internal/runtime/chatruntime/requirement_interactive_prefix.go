@@ -42,16 +42,24 @@ func (a *interactivePrefix) hook(ev EventEnvelope, item, detail map[string]any, 
 		return false
 	}
 	if ev.Type == "timeline.item.started" {
+		if len(detail) != 3 || a.hooks[id] != nil {
+			return false
+		}
 		a.hooks[id] = detail
-		return len(detail) == 3
+		return true
 	}
-	start := a.hooks[id]
+	start, started := a.hooks[id]
 	result, _ := detail["result"].(map[string]any)
 	ms, ok := asSafeInt64(result["durationMs"])
-	if start["name"] != name || !CanonicalJSONEquals(input, start["input"]) || !ok || ms < 0 || len(detail) != 4 || len(result) != 2 || result["status"] != item["status"] {
+	if !ok || ms < 0 || len(detail) != 4 || len(result) != 2 || result["status"] != item["status"] {
 		return false
 	}
-	delete(a.hooks, id)
+	if started {
+		if start["name"] != name || !CanonicalJSONEquals(input, start["input"]) {
+			return false
+		}
+		delete(a.hooks, id)
+	}
 	if item["status"] == "completed" {
 		if name == "Hook: preToolUse" {
 			a.preTool = input
@@ -60,7 +68,7 @@ func (a *interactivePrefix) hook(ev EventEnvelope, item, detail map[string]any, 
 	}
 	// Only a recorded slow, failed synchronous pre-tool hook paired with
 	// the actual terminal launch is inspectable. Preserve it as a failure.
-	if a.proof.DoLedger.Terminal == "" || name != "Hook: preToolUse" || item["status"] != "failed" || ms < 10000 || a.failedHook != "" || !CanonicalJSONEquals(a.preTool, input) {
+	if !started || a.proof.DoLedger.Terminal == "" || name != "Hook: preToolUse" || item["status"] != "failed" || ms < 10000 || a.failedHook != "" || !CanonicalJSONEquals(a.preTool, input) {
 		return false
 	}
 	a.failedHook, a.failedSeq = id, ev.Seq
@@ -115,7 +123,17 @@ func (a *interactivePrefix) item(ev EventEnvelope, records map[string]stageToolR
 		want, known := l.Exits[id]
 		return ok && known && exit == want && (exit == 0 && item["status"] == "completed" || exit > 0 && item["status"] == "failed")
 	}
-	if kind == "AgentMessage" && (detail["role"] != "assistant" || detail["phase"] != "commentary") || kind == "UserMessage" && detail["role"] != "user" {
+	if kind == "FileChange" {
+		if detail["callId"] != id || !collectStageTool(ev, records) {
+			return false
+		}
+		if ev.Type == "timeline.item.started" {
+			return item["status"] == "running"
+		}
+		return item["status"] == "completed"
+	}
+	missingStartPhase := ev.Type == "timeline.item.started" && (detail["phase"] == nil || detail["phase"] == "")
+	if kind == "AgentMessage" && (detail["role"] != "assistant" || detail["phase"] != "commentary" && !missingStartPhase) || kind == "UserMessage" && detail["role"] != "user" {
 		return false
 	}
 	if ev.Type == "timeline.item.started" {
@@ -146,6 +164,33 @@ func (a *interactivePrefix) settle(ev EventEnvelope, records map[string]stageToo
 			return false
 		}
 		a.messages[id] = "settled"
+		return true
+	}
+	if item["kind"] == "reasoning" {
+		if item["status"] != "failed" {
+			return false
+		}
+		if a.messages[id] == "running" {
+			if detail["metrics"] == nil && len(detail) != 0 {
+				return false
+			}
+			a.messages[id] = "settled"
+			return true
+		}
+		return a.messages[id] == "completed"
+	}
+	if item["kind"] == "tool" {
+		start, ok := a.hooks[id]
+		if !ok || item["status"] != "unknown" || detail["callId"] != id || detail["name"] != start["name"] || !CanonicalJSONEquals(detail["input"], start["input"]) {
+			return false
+		}
+		delete(a.hooks, id)
+		if rec, ok := records[id]; ok {
+			rec.kind, rec.status = "tool", "unknown"
+			records[id] = rec
+		} else {
+			records[id] = stageToolRecord{kind: "tool", status: "unknown"}
+		}
 		return true
 	}
 	if terminal := a.proof.DoLedger.Terminal; terminal == "" {

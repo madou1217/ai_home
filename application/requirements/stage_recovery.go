@@ -64,12 +64,20 @@ type MixedExitRecovery struct {
 	NonzeroExits int `json:"nonzeroExits"`
 }
 
+// A first Do attempt that lost its timeline to a write failure can finish
+// natively after the hold with failed probe commands and without a prior turn.
+type DoCompletionRecovery struct {
+	ProjectionRecovery
+	NonzeroExits int `json:"nonzeroExits"`
+}
+
 type StageRecoveryEvidence struct {
-	MixedExit      *MixedExitRecovery   `json:"mixedExit,omitempty"`
-	Interactive    *InteractiveRecovery `json:"interactive,omitempty"`
-	DiscardedPlan  *DiscardedPlan       `json:"discardedPlan,omitempty"`
-	FailedCommands int                  `json:"failedCommands"`
-	Projection     *ProjectionRecovery  `json:"projection,omitempty"`
+	MixedExit      *MixedExitRecovery    `json:"mixedExit,omitempty"`
+	Interactive    *InteractiveRecovery  `json:"interactive,omitempty"`
+	DoCompletion   *DoCompletionRecovery `json:"doCompletion,omitempty"`
+	DiscardedPlan  *DiscardedPlan        `json:"discardedPlan,omitempty"`
+	FailedCommands int                   `json:"failedCommands"`
+	Projection     *ProjectionRecovery   `json:"projection,omitempty"`
 }
 
 type StageRecovery struct {
@@ -187,6 +195,13 @@ func (s *Service) verifyRecovery(ctx context.Context, item Requirement, old Stag
 		}
 		p = &a.ProjectionRecovery
 	}
+	if d := evidence.DoCompletion; d != nil {
+		if p != nil || evidence.Interactive != nil || evidence.MixedExit != nil || d.NativeCalls > 32768 || d.NonzeroExits < 0 ||
+			d.NonzeroExits >= d.NativeCommands || int64(d.NativeCommands-d.MissingCommands) > old.Cursor || d.CompletedAt > s.Now() {
+			return "", empty, recoveryBase{}, ErrConflict
+		}
+		p = &d.ProjectionRecovery
+	}
 	// The historical failure-only ledger has no proof about stdin or
 	// intermediate process polls. Never use it to unlock a first checkout.
 	if native == "" || evidence.DiscardedPlan != nil || p == nil && (old.InputBoundaryParent == "" || evidence.FailedCommands < 1) || p != nil && (evidence.FailedCommands != 0 ||
@@ -260,6 +275,8 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 	digest := ""
 	if p := evidence.Projection; p != nil {
 		digest = p.Digest
+	} else if evidence.DoCompletion != nil {
+		digest = evidence.DoCompletion.Digest
 	} else if evidence.MixedExit != nil {
 		digest = evidence.MixedExit.Digest
 	} else if evidence.Interactive != nil {

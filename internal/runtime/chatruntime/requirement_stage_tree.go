@@ -328,7 +328,9 @@ func (s *Service) inspectOwnedStage(ctx context.Context, original *Session, subm
 			if e != nil {
 				return nil, heldStageReadError(e)
 			}
-			if latest.State != "idle" || latest.ActiveTurn != nil || latest.LastEventSeq != held.Seq || actor.turn.IsActive() || matchStageClaim(latest, original) != nil || !CanonicalJSONEquals(latest.RuntimeBinding["requirementStageObserved"], original.RuntimeBinding["requirementStageObserved"]) {
+			if latest.State != "idle" || latest.ActiveTurn != nil || latest.LastEventSeq < held.Seq ||
+				latest.LastEventSeq > held.Seq && !s.store.Events.trailingHeldRuntime(bounded, original.SessionID, held.Seq, latest.LastEventSeq) ||
+				actor.turn.IsActive() || matchStageClaim(latest, original) != nil || !CanonicalJSONEquals(latest.RuntimeBinding["requirementStageObserved"], original.RuntimeBinding["requirementStageObserved"]) {
 				return nil, stageControlMismatch()
 			}
 			if actual, e := stageControlFor(latest, stored); e != nil || actual != target {

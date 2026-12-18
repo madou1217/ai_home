@@ -148,6 +148,11 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 		}
 		if interactive := p.DoLedger; interactive != nil {
 			if interactive.Terminal == "" {
+				if r.Attempt == 1 && r.Generation == 1 && r.Unconfirmed != nil && receipt.CompletedAt > r.Unconfirmed.At {
+					return native, requirements.StageRecoveryEvidence{DoCompletion: &requirements.DoCompletionRecovery{
+						ProjectionRecovery: receipt, NonzeroExits: interactive.Nonzero,
+					}}, nil
+				}
 				return native, requirements.StageRecoveryEvidence{MixedExit: &requirements.MixedExitRecovery{
 					ProjectionRecovery: receipt, NonzeroExits: interactive.Nonzero,
 				}}, nil

@@ -41,6 +41,12 @@ func literalScript(text string) (string, bool) {
 	var out strings.Builder
 	for len(text) > 0 {
 		quote := text[0]
+		if quote == '\\' && len(text) >= 2 && text[1] == '\'' {
+			// Shell-escaped single quote between adjacent literal fragments.
+			out.WriteByte('\'')
+			text = text[2:]
+			continue
+		}
 		if quote != '\'' && quote != '"' {
 			return "", false
 		}

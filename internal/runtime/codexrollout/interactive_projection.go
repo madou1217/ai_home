@@ -3,7 +3,6 @@ package codexrollout
 import (
 	"crypto/sha256"
 	"encoding/json"
-	"strings"
 )
 
 // DoLedger is evidence for a failed projection, not a successful Do. A
@@ -48,6 +47,22 @@ func (l *interactiveTrace) call(id string, args map[string]any, poll bool, at in
 			}
 		case poll && (k == "session_id" || k == "chars"):
 		case !poll && (k == "cmd" || k == "workdir" || k == "login" || k == "tty"):
+		case !poll && k == "justification":
+			if _, ok := v.(string); !ok {
+				l.unsupported = true
+			}
+		case !poll && k == "prefix_rule":
+			if _, ok := v.([]any); !ok {
+				l.unsupported = true
+			}
+		case !poll && k == "sandbox_permissions":
+			if v != "use_default" {
+				l.unsupported = true
+			}
+		case !poll && k == "shell":
+			if shell, ok := v.(string); !ok || shell == "" || len(shell) > 128 {
+				l.unsupported = true
+			}
 		default:
 			l.unsupported = true
 		}
@@ -101,6 +116,10 @@ func (l *interactiveTrace) item(event, item map[string]any, at int64) {
 		} else {
 			l.recordMaskedDisplay(id, argv, item)
 		}
+	case "FileChange":
+		if item["status"] != "completed" {
+			l.unsupported = true
+		}
 	case "Reasoning", "UserMessage", "ContextCompaction":
 	case "AgentMessage":
 		parts, _ := item["content"].([]any)
@@ -151,7 +170,9 @@ func (l *interactiveTrace) frame(p map[string]any) {
 	// compaction, never to a tool or the eventual answer.
 	if p["id"] != id && l.answer == "" && p["phase"] == "final_answer" && part["type"] == "output_text" && text != "" {
 		key, _ := p["id"].(string)
-		if !strings.HasPrefix(key, "msg_") || l.summaryID != "" || l.delivered != len(l.messages) {
+		// Cross-protocol providers name the summarizer frame with their own
+		// assistant item id instead of msg_; the compaction digest binds it.
+		if key == "" || l.summaryID != "" || l.delivered != len(l.messages) {
 			l.unsupported = true
 		}
 		l.summaryID, l.summaryBytes, l.summaryDigest = key, len(text), sha256.Sum256([]byte(text))
@@ -173,4 +194,5 @@ func (l *interactiveTrace) observeSummary(kind string, payload map[string]any) {
 		l.unsupported = true
 	}
 	l.summaryBytes = 0
+	l.summaryID = ""
 }

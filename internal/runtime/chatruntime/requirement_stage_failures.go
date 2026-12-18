@@ -45,7 +45,12 @@ func (r *EventRepository) unresolvedShells(ctx context.Context, session *Session
 	}
 	if session.State != "idle" || target.native == "" || last.Type != "turn.failed" || last.Payload["outcomeUnknown"] != true ||
 		last.EventID == "" || last.EventID != held.EventID || last.SessionID != held.SessionID || last.RunID != held.RunID || last.TurnID != held.TurnID ||
-		last.Seq != held.Seq || last.At != held.At || last.Type != held.Type || last.Seq != session.LastEventSeq || seq < 0 || last.Seq <= seq || last.Seq-seq > 32768 {
+		last.Seq != held.Seq || last.At != held.At || last.Type != held.Type || last.Seq > session.LastEventSeq || seq < 0 || last.Seq <= seq || last.Seq-seq > 32768 {
+		return nil, stageControlMismatch()
+	}
+	// A server restart may rebind the idle session after the held failure.
+	// Only turn-less runtime binding records may follow the failed terminal.
+	if last.Seq < session.LastEventSeq && !r.trailingHeldRuntime(ctx, session.SessionID, last.Seq, session.LastEventSeq) {
 		return nil, stageControlMismatch()
 	}
 	if held.Projection != nil {
@@ -121,6 +126,27 @@ func (r *EventRepository) unresolvedShells(ctx context.Context, session *Session
 	return evidence, nil
 }
 
+func (r *EventRepository) trailingHeldRuntime(ctx context.Context, sid string, heldSeq, lastSeq int64) bool {
+	if lastSeq <= heldSeq || lastSeq-heldSeq > 64 {
+		return false
+	}
+	tail := heldSeq
+	for tail < lastSeq {
+		page, err := r.List(ctx, sid, tail, &lastSeq, 64)
+		if err != nil || len(page) == 0 {
+			return false
+		}
+		for _, ev := range page {
+			tail++
+			if ev.Seq != tail || ev.SessionID != sid || ev.TurnID != "" || ev.RunID != "" ||
+				(ev.Type != "session.runtime.bound" && ev.Type != "session.runtime.rebound" && ev.Type != "session.policy.changed") {
+				return false
+			}
+		}
+	}
+	return tail == lastSeq
+}
+
 func collectStageTool(ev EventEnvelope, records map[string]stageToolRecord) bool {
 	item, _ := ev.Payload["item"].(map[string]any)
 	kind, _ := item["kind"].(string)
@@ -132,7 +158,7 @@ func collectStageTool(ev EventEnvelope, records map[string]stageToolRecord) bool
 	if kind == "message" || kind == "reasoning" {
 		return status != "unknown"
 	}
-	if kind != "tool" && kind != "shell" {
+	if kind != "tool" && kind != "shell" && kind != "file_change" {
 		return false
 	}
 	prior, seen := records[id]
@@ -147,11 +173,22 @@ func collectStageTool(ev EventEnvelope, records map[string]stageToolRecord) bool
 				return false
 			}
 			record.shell = stageShellFields(detail)
+		} else if kind == "file_change" && detail["callId"] != id {
+			return false
 		}
 		records[id] = record
 		return true
 	}
-	if !seen || prior.status != "" || prior.kind != kind {
+	if !seen {
+		// Codex can persist a hook completion without a matching started
+		// notification; the hook validator still checks its full detail.
+		if kind == "tool" && (status == "completed" || status == "failed") {
+			records[id] = stageToolRecord{kind: kind, status: status}
+			return true
+		}
+		return false
+	}
+	if prior.status != "" || prior.kind != kind {
 		return false
 	}
 	if kind == "shell" {
@@ -159,6 +196,8 @@ func collectStageTool(ev EventEnvelope, records map[string]stageToolRecord) bool
 		if detail["callId"] != id || shell.command == "" || shell.cwd == "" || shell.process == "" || shell != stageShellFields(detail) {
 			return false
 		}
+	} else if kind == "file_change" && detail["callId"] != id {
+		return false
 	}
 	prior.status = status
 	records[id] = prior

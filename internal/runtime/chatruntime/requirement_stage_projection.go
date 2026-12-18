@@ -72,7 +72,10 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 			return nil, stageControlMismatch()
 		}
 		if p.DoLedger.Terminal == "" {
-			if previousRun == "" || previousRun == target.run || seq <= 1 {
+			// A first Do attempt may also finish natively after the hold
+			// without a prior complete turn; its projection binds the wait.
+			lateCompleted := held.ParentTurn == "" && p.Previous == "" && p.CompletedAt > held.At
+			if !lateCompleted && (previousRun == "" || previousRun == target.run || seq <= 1) {
 				return nil, stageControlMismatch()
 			}
 		} else if seq != 1 || held.ParentTurn != "" || p.DoLedger.TerminalStarted >= held.At || p.DoLedger.TerminalEnded <= held.At {
@@ -212,6 +215,16 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 					}
 					commands++
 				}
+			case "timeline.item.updated":
+				// Synthetic Codex diff display update for FileChange, not a
+				// native execution item; it must not enter the item ledger.
+				item, _ := ev.Payload["item"].(map[string]any)
+				detail, _ := item["detail"].(map[string]any)
+				patch, _ := detail["patch"].(string)
+				if !anchored || ev.ItemID != "codex-diff:"+target.native || item["id"] != ev.ItemID || item["kind"] != "diff" ||
+					item["status"] != "completed" || item["turnId"] != target.turn || patch == "" {
+					return nil, stageControlMismatch()
+				}
 			case "timeline.item.delta":
 				if !anchored || p.Items[ev.ItemID] == "" || ev.Payload["itemId"] != ev.ItemID || plan != nil && !plan.delta(ev, records[ev.ItemID]) || interactive != nil && !interactive.delta(ev, records[ev.ItemID]) {
 					return nil, stageControlMismatch()
@@ -241,12 +254,20 @@ func (r *EventRepository) checkProjectionPrefix(ctx context.Context, s *Session,
 			}
 		}
 	}
-	if interactive != nil && (interactive.settledShell == "" || len(interactive.hooks) != 0 || len(interactive.notices.started) != 0 || (interactive.failedHook == "") != (p.DoLedger.Terminal == "") || !life.finalPolicy || commands+1 != len(p.DoLedger.Starts)-len(interactive.starts)) {
+	expectedStarts := commands
+	if p.DoLedger != nil && p.DoLedger.Terminal != "" {
+		expectedStarts++
+	}
+	if interactive != nil && (p.DoLedger.Terminal != "" && interactive.settledShell == "" || len(interactive.hooks) != 0 || len(interactive.notices.started) != 0 || (interactive.failedHook == "") != (p.DoLedger.Terminal == "") || !life.finalPolicy || expectedStarts != len(p.DoLedger.Starts)-len(interactive.starts)) {
 		return nil, stageControlMismatch()
 	}
 	for id, rec := range records {
 		if interactive != nil {
 			if id == interactive.failedHook {
+				continue
+			}
+			if rec.kind == "tool" && rec.status == "unknown" {
+				evidence.unresolved++
 				continue
 			}
 			if id == interactive.settledShell {
@@ -292,6 +313,8 @@ func projectionKind(native string, kind any) bool {
 		return kind == "notice"
 	case "CommandExecution":
 		return kind == "shell"
+	case "FileChange":
+		return kind == "file_change"
 	}
 	return false
 }
@@ -351,7 +374,7 @@ func (e *stageShellEvidence) verifyCompletedTurn(turn map[string]any, items []an
 			return stageControlMismatch()
 		}
 		if l := p.DoLedger; l != nil {
-			if len(l.Items) != len(items) || l.Items[i] != id || item["pluginId"] != nil || item["scriptPath"] != nil || p.Items[id] != "CommandExecution" && item["status"] != nil {
+			if len(l.Items) != len(items) || l.Items[i] != id || item["pluginId"] != nil || item["scriptPath"] != nil || p.Items[id] != "CommandExecution" && p.Items[id] != "FileChange" && item["status"] != nil {
 				return stageControlMismatch()
 			}
 			if id == l.Terminal {
@@ -406,7 +429,7 @@ func (e *stageShellEvidence) verifyCompletedTurn(turn map[string]any, items []an
 		}
 		want, known := e.commands[id]
 		if known != (commands < len(e.commands)) || known && (shell != want.shell || !p.MatchesPersistedCommand(id, shell.process, shell.command)) ||
-			!known && !p.MatchesCommand(id, shell.process, shell.command) {
+			!known && !p.MatchesPersistedCommand(id, shell.process, shell.command) {
 			return stageControlMismatch()
 		}
 		commands++

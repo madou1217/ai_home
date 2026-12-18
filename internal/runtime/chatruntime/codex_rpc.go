@@ -118,30 +118,30 @@ type CodexAppServerClient struct {
 	opts           CodexAppServerClientOptions
 	requestTimeout time.Duration
 
-	mu             sync.Mutex
-	connected      bool
-	ready          bool
-	connecting     *codexConnectFlight
-	recovery       *codexReconnectFlight
-	dispatch       *codexRPCDispatch
-	dispatchers    int
-	releases       map[string]*codexThreadRelease
-	onIdle         func()
-	closed         bool
-	retiring       bool
-	cmd            *exec.Cmd
-	waitDone       chan struct{}
-	stdin          io.WriteCloser
-	stdout         io.ReadCloser
-	stderr         io.ReadCloser
-	writeMu        sync.Mutex
-	nextID         atomic.Int64
-	pending        map[string]chan codexRPCResult
-	bindings       map[string]*codexTurnRegistration
-	identity       *CodexVerifiedIdentity
-	runtimeHome    CodexRuntimeHome
-	hasHome        bool
-	stderrTail     bytes.Buffer
+	mu          sync.Mutex
+	connected   bool
+	ready       bool
+	connecting  *codexConnectFlight
+	recovery    *codexReconnectFlight
+	dispatch    *codexRPCDispatch
+	dispatchers int
+	releases    map[string]*codexThreadRelease
+	onIdle      func()
+	closed      bool
+	retiring    bool
+	cmd         *exec.Cmd
+	waitDone    chan struct{}
+	stdin       io.WriteCloser
+	stdout      io.ReadCloser
+	stderr      io.ReadCloser
+	writeMu     sync.Mutex
+	nextID      atomic.Int64
+	pending     map[string]chan codexRPCResult
+	bindings    map[string]*codexTurnRegistration
+	identity    *CodexVerifiedIdentity
+	runtimeHome CodexRuntimeHome
+	hasHome     bool
+	stderrTail  bytes.Buffer
 }
 
 type codexRPCResult struct {

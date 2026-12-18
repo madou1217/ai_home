@@ -106,11 +106,26 @@ func (c projectionCalls) item(p map[string]any, proof *ClosedProjection) bool {
 	kind, _ := item["type"].(string)
 	switch kind {
 	case "UserMessage", "AgentMessage", "Reasoning", "ContextCompaction":
+	case "FileChange":
+		changes, ok := item["changes"].(map[string]any)
+		if item["status"] != "completed" || !strings.HasPrefix(c.commands[id], "apply_patch ") || !ok || len(changes) == 0 {
+			return false
+		}
+		prefix := proof.Cwd + "/"
+		for path, raw := range changes {
+			change, valid := raw.(map[string]any)
+			kind, _ := change["type"].(string)
+			if !valid || !strings.HasPrefix(path, prefix) || len(path) <= len(prefix) ||
+				(kind != "add" && kind != "update" && kind != "delete") {
+				return false
+			}
+		}
+		proof.Commands[id] = projectionCommand{}
 	case "CommandExecution":
 		pid, _ := item["process_id"].(string)
 		argv, _ := item["command"].([]any)
 		dir := (&url.URL{Scheme: "file", Path: proof.Cwd}).String()
-		if pid == "" || proof.Plan == nil && c.processes[pid] || item["source"] != "unified_exec_startup" || item["cwd"] != dir ||
+		if pid == "" || item["source"] != "unified_exec_startup" || item["cwd"] != dir ||
 			!proof.commandExit(id, item) || c.commands[id] == "" ||
 			len(argv) != 3 || (argv[1] != "-lc" && argv[1] != "-c") || argv[2] != c.commands[id] {
 			return false

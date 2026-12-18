@@ -10,6 +10,7 @@ import (
 )
 
 var processOutputHeader = regexp.MustCompile(`^Chunk ID: [0-9a-f]+\nWall time: [0-9.]+ seconds\nProcess (?:exited with code ([0-9]{1,3})|running with session ID ([1-9][0-9]*))\n`)
+var patchOutputHeader = regexp.MustCompile(`^Wall time: [0-9.]+ seconds\nOutput:\nExit code: 0\nWall time: [0-9.]+ seconds\nOutput:\nSuccess\. Updated the following files:\n(?:[AMD] [^\n]+\n)+$`)
 
 // An exec may first return a handle, then one or more writes/polls BEFORE
 // CommandExecution arrives. A handle only permits the next poll, not a
@@ -21,13 +22,14 @@ type executionCalls struct {
 	available map[string]string // handle -> original exec call
 	handles   map[string]string // original exec call -> unique handle
 	polling   map[string]string // outstanding poll call -> original exec call
+	rejected  map[string]bool   // exec_command refused before process creation
 }
 
 func newExecutionCalls() executionCalls {
 	return executionCalls{
 		projectionCalls: projectionCalls{map[string]bool{}, map[string]string{}, map[string]bool{}},
 		trace:           &interactiveTrace{login: map[string]bool{}, DoLedger: DoLedger{messages: map[string][sha256.Size]byte{}}},
-		available:       map[string]string{}, handles: map[string]string{}, polling: map[string]string{}, exits: map[string]int64{},
+		available:       map[string]string{}, handles: map[string]string{}, polling: map[string]string{}, exits: map[string]int64{}, rejected: map[string]bool{},
 	}
 }
 
@@ -63,15 +65,26 @@ func (c executionCalls) accepts(p map[string]any, cwd string, at int64) bool {
 		return true
 	}
 	out, _ := p["output"].(string)
-	m := processOutputHeader.FindStringSubmatch(out)
-	if m == nil {
-		return false
-	}
 	owner, poll := c.polling[id]
 	if poll {
 		delete(c.polling, id)
 	} else {
 		owner = id
+	}
+	if strings.HasPrefix(out, "exec_command failed: ") {
+		if poll || c.commands[id] == "" || c.rejected[id] {
+			return false
+		}
+		c.rejected[id] = true
+		delete(c.commands, id)
+		return true
+	}
+	if patchOutputHeader.MatchString(out) {
+		return !poll && c.commands[id] != "" && strings.HasPrefix(c.commands[id], "apply_patch ")
+	}
+	m := processOutputHeader.FindStringSubmatch(out)
+	if m == nil {
+		return false
 	}
 	if m[2] == "" {
 		code, err := strconv.ParseInt(m[1], 10, 16)
@@ -111,6 +124,13 @@ func (c executionCalls) closed(p *ClosedProjection) bool {
 		}
 	}
 	l := c.trace
+	starts := make([]string, 0, len(l.Starts))
+	for _, id := range l.Starts {
+		if p.Items[id] == "CommandExecution" {
+			starts = append(starts, id)
+		}
+	}
+	l.Starts = starts
 	if l.Terminal == "" && l.Nonzero == 0 {
 		return true
 	}
@@ -120,7 +140,8 @@ func (c executionCalls) closed(p *ClosedProjection) bool {
 	if l.Terminal == "" {
 		// Only empty polls. Each positive exit has already matched both the
 		// function output and its native command item; RPC must still agree.
-		if l.Writes != 0 || l.Nonzero >= len(p.Commands) || p.Previous == "" {
+		// A first Do turn can legitimately contain failed probe commands.
+		if l.Writes != 0 || l.Nonzero >= len(p.Commands) {
 			return false
 		}
 	} else {

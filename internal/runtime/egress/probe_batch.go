@@ -274,12 +274,35 @@ func (m *Manager) measureHandshakeMS(ctx context.Context, entry RuntimeNodeEntry
 	if timeoutMS <= 0 {
 		timeoutMS = 2000
 	}
+	address := net.JoinHostPort(server, strconv.Itoa(entry.Port))
 	dialer := net.Dialer{Timeout: time.Duration(timeoutMS) * time.Millisecond}
-	started := time.Now()
-	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(server, strconv.Itoa(entry.Port)))
-	if err != nil {
-		return 0
+	dial := func() int64 {
+		started := time.Now()
+		conn, err := dialer.DialContext(ctx, "tcp", address)
+		if err != nil {
+			return 0
+		}
+		_ = conn.Close()
+		return time.Since(started).Milliseconds()
 	}
-	_ = conn.Close()
-	return time.Since(started).Milliseconds()
+	// 一次 SYN 排队就可能把 160ms 的链路记成 800ms；握手取最小值才代表路径 RTT。
+	// 首个样本正常就不再补测，只有明显偏慢时才多试两次（ping 的最小值口径）。
+	best := dial()
+	if best > 0 && best <= handshakeSpikeThresholdMS {
+		return best
+	}
+	for attempt := 1; attempt < handshakeSamples && ctx.Err() == nil; attempt++ {
+		next := dial()
+		if next > 0 && (best <= 0 || next < best) {
+			best = next
+		}
+	}
+	return best
 }
+
+const (
+	// handshakeSpikeThresholdMS 之上视为可能需要复测的握手毛刺。
+	handshakeSpikeThresholdMS = 300
+	// handshakeSamples 是握手明显偏慢时的最大拨号次数（取最小值）。
+	handshakeSamples = 3
+)

@@ -64,15 +64,19 @@ func TestServiceCreateFallsBackToAllScope(t *testing.T) {
 	}
 }
 
-// 同作用域重名必须拒绝：重名会让「谁生效」取决于插入顺序。
+// 同一别名的候选目标允许多条，只有作用域/别名/目标供应商/目标模型完全相同才算重名。
 func TestServiceRejectsDuplicateAliasInSameScope(t *testing.T) {
 	service := newTestService(t, &fakeRepository{})
 	if _, _, err := service.Create(context.Background(), CreateInput{Alias: "fast", Target: "a", Provider: "codex"}); err != nil {
 		t.Fatalf("first Create() error = %v", err)
 	}
-	_, _, err := service.Create(context.Background(), CreateInput{Alias: "fast", Target: "b", Provider: "codex"})
+	_, _, err := service.Create(context.Background(), CreateInput{Alias: "fast", Target: "a", Provider: "codex"})
 	if !errors.Is(err, ErrDuplicateAlias) {
 		t.Fatalf("error = %v, want ErrDuplicateAlias", err)
+	}
+	// 同一别名挂不同目标 = 候选，允许保存。
+	if _, _, err := service.Create(context.Background(), CreateInput{Alias: "fast", Target: "b", Provider: "codex"}); err != nil {
+		t.Fatalf("同一别名的不同目标应允许: %v", err)
 	}
 	// 不同作用域允许同名：两个 Provider 各自有自己的 fast。
 	if _, _, err := service.Create(context.Background(), CreateInput{Alias: "fast", Target: "b", Provider: "claude"}); err != nil {
@@ -96,9 +100,10 @@ func TestServiceUpdatePartialAndDuplicate(t *testing.T) {
 		t.Fatalf("局部更新影响到其它字段: %+v", updated)
 	}
 
-	// 改成已存在的别名要拒绝。
+	// 改成与另一条完全相同的记录（别名 + 目标）要拒绝。
 	conflict := "b"
-	if _, _, err := service.Update(context.Background(), first.ID, UpdateInput{Alias: &conflict}); !errors.Is(err, ErrDuplicateAlias) {
+	conflictTarget := "y"
+	if _, _, err := service.Update(context.Background(), first.ID, UpdateInput{Alias: &conflict, Target: &conflictTarget}); !errors.Is(err, ErrDuplicateAlias) {
 		t.Fatalf("error = %v, want ErrDuplicateAlias", err)
 	}
 	// 改成自己原来的名字不算冲突。
@@ -229,14 +234,14 @@ func TestServiceReplaceGroupWithNoRecordsDeletes(t *testing.T) {
 	}
 }
 
-// 新建记录与「保留下来的记录」重名要整体拒绝：逐条校验看不出跨组的冲突。
+// 新建记录与「保留下来的记录」完全相同要整体拒绝：逐条校验看不出跨组的冲突。
 func TestServiceReplaceGroupRejectsDuplicateAcrossGroups(t *testing.T) {
 	service := newTestService(t, &fakeRepository{})
 	keep, _, _ := service.Create(context.Background(), CreateInput{Alias: "dup", Target: "x", Provider: "codex"})
 	drop, _, _ := service.Create(context.Background(), CreateInput{Alias: "other", Target: "y", Provider: "codex"})
 	_, _, _, err := service.ReplaceGroup(context.Background(), ReplaceGroupInput{
 		ReplaceIDs: []string{drop.ID},
-		Records:    []CreateInput{{Alias: "dup", Target: "z", Provider: "codex"}},
+		Records:    []CreateInput{{Alias: "dup", Target: "x", Provider: "codex"}},
 	})
 	if !errors.Is(err, ErrDuplicateAlias) {
 		t.Fatalf("error = %v, want ErrDuplicateAlias", err)

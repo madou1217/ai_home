@@ -77,6 +77,18 @@ func (record Record) ResolvedTargetProvider() string {
 	return record.TargetProvider
 }
 
+// IdentityKey 是别名记录在路由上的唯一身份：作用域 + 别名 + 目标供应商 + 目标模型。
+//
+// 一个别名允许多条记录（WebUI 的多选目标按「目标 × 供应商」展开成多条，
+// 路由侧把它们当作同优先级候选），但四元组完全相同的两条记录没有意义，
+// 会让「谁生效」取决于插入顺序，因此只有它算重复。
+func (record Record) IdentityKey() string {
+	return record.ScopeProvider() + "\x00" +
+		record.Alias + "\x00" +
+		record.ResolvedTargetProvider() + "\x00" +
+		record.Target
+}
+
 // IsValid 校验跨层传递后的记录不变量。
 func (record Record) IsValid() bool {
 	return record.Alias != "" && record.Target != ""

@@ -107,7 +107,7 @@ func (service *Service) Create(ctx context.Context, input CreateInput) (Record, 
 	if err := service.validateTarget(records, record, ""); err != nil {
 		return Record{}, 0, err
 	}
-	if err := service.assertUnique(records, record.Alias, record.ScopeProvider(), ""); err != nil {
+	if err := service.assertUnique(records, record, ""); err != nil {
 		return Record{}, 0, err
 	}
 	record, err := service.withDisplayModels(ctx, record)
@@ -173,7 +173,7 @@ func (service *Service) Update(ctx context.Context, id string, input UpdateInput
 	if err := service.validateTarget(records, updated, id); err != nil {
 		return Record{}, 0, err
 	}
-	if err := service.assertUnique(records, updated.Alias, updated.ScopeProvider(), id); err != nil {
+	if err := service.assertUnique(records, updated, id); err != nil {
 		return Record{}, 0, err
 	}
 	updated, err := service.withDisplayModels(ctx, updated)
@@ -231,13 +231,17 @@ func (service *Service) normalizeScope(value string) string {
 	return normalized
 }
 
-// assertUnique 检查同一作用域下是否已有同名别名；skipID 用于更新时跳过自身。
-func (service *Service) assertUnique(records []Record, alias, provider, skipID string) error {
+// assertUnique 检查是否已有完全相同的别名记录；skipID 用于更新时跳过自身。
+//
+// 比较的是 IdentityKey（作用域 + 别名 + 目标供应商 + 目标模型），不是别名本身：
+// 同一个别名可以挂多个候选目标，只有完全重复的那条才拒绝。
+func (service *Service) assertUnique(records []Record, candidate Record, skipID string) error {
+	key := candidate.IdentityKey()
 	for _, record := range records {
 		if record.ID == skipID {
 			continue
 		}
-		if record.Alias == alias && record.ScopeProvider() == provider {
+		if record.IdentityKey() == key {
 			return ErrDuplicateAlias
 		}
 	}
@@ -333,7 +337,7 @@ func (service *Service) ReplaceGroup(
 	combined := append(append([]Record(nil), kept...), created...)
 	seen := make(map[string]struct{}, len(combined))
 	for _, record := range combined {
-		key := record.ScopeProvider() + "\u0000" + record.Alias
+		key := record.IdentityKey()
 		if _, duplicate := seen[key]; duplicate {
 			return nil, 0, 0, ErrDuplicateAlias
 		}

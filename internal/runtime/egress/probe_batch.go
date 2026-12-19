@@ -14,6 +14,11 @@ type probeBatch struct {
 	ctrl    *ControllerClient
 	entries []RuntimeNodeEntry
 	timeout int
+	// samples 是每个节点允许的最大采样次数；1 表示单次测量（后台维护）。
+	// 显式测试只在首个样本离群时补采，避免为抖动付出每次都 3 倍的等待。
+	samples int
+	// baselines 是显式测试的补采参照；后台维护不填。
+	baselines probeBaselineSource
 }
 
 func (m *Manager) prepareProbes(ctx context.Context, target string, dueLimit int) (*probeBatch, error) {
@@ -32,6 +37,7 @@ func (m *Manager) prepareProbes(ctx context.Context, target string, dueLimit int
 		return nil, err
 	}
 	batch.timeout = EffectiveProbeTimeoutMS(policy, m.probeTimeoutMS)
+	batch.samples = 1
 	batch.ctrl = NewControllerClient(source.state.ControllerPort, source.state.Secret, m.httpClient)
 	if target != "" {
 		entry, ok := m.health.NodeInfo(target)
@@ -79,9 +85,25 @@ func (m *Manager) runProbes(ctx context.Context, batch *probeBatch, concurrency 
 				}
 				entry := batch.entries[idx]
 				out := NodeProbeOutcome{Name: entry.Name}
-				delay, err := batch.ctrl.ProbeDelay(ctx, entry.Name, m.probeURL, batch.timeout)
-				if err == nil && delay > 0 {
-					out.OK, out.LatencyMS = true, delay
+				latencies := make([]int64, 0, batch.samples)
+				for sample := 0; sample < batch.samples; sample++ {
+					if ctx.Err() != nil {
+						break
+					}
+					delay, err := batch.ctrl.ProbeDelay(ctx, entry.Name, m.probeURL, batch.timeout)
+					if err != nil || delay <= 0 {
+						// 一次失败即可判定不可达：不在用户的等待时间里重复超时。
+						break
+					}
+					latencies = append(latencies, delay)
+					// 首个样本正常就到此为止：补采只用来识别抖动的假慢，
+					// 不能把每一次用户测试都变成 3 倍等待。
+					if sample == 0 && !batch.baselines.outlier(entry.Name, delay) {
+						break
+					}
+				}
+				if len(latencies) > 0 {
+					out.OK, out.LatencyMS = true, medianLatency(latencies)
 				} else {
 					out.Error = "probe_unreachable"
 				}
@@ -140,12 +162,59 @@ func (m *Manager) ProbePoolNodes(ctx context.Context, nodeName string) PoolActio
 	return PoolActionResult{OK: true, Results: results}
 }
 
+// explicitProbeSamples 是用户点「测试」时允许的最大采样次数。
+//
+// 每次探测都是一条全新的 TCP+TLS+anytls 连接（控制器 delay 接口不复用连接），
+// 单次结果带着随机握手/排队抖动。对每次结果都采 3 次会把一次点击拖到
+// 6–13 秒，所以只在首个结果明显偏离该节点历史水平时才补采，
+// 用中位数区分「线路变慢」和「这一次握手的运气」。
+const explicitProbeSamples = 3
+
 func (m *Manager) probePoolNodesOnce(ctx context.Context, nodeName string) ([]NodeProbeOutcome, error) {
 	batch, err := m.prepareProbes(ctx, strings.TrimSpace(nodeName), 0)
 	if err != nil {
 		return nil, err
 	}
+	batch.samples = explicitProbeSamples
+	batch.baselines = m.probeBaselines()
 	return m.runProbes(ctx, batch, DefaultProbeConcurrency)
+}
+
+// probeBaselines 返回每个节点最近一次探测延迟与全池中位延迟，用于识别离群样本。
+func (m *Manager) probeBaselines() probeBaselineSource {
+	views, _, _ := m.health.snapshotWithIndex(nil)
+	source := probeBaselineSource{byName: make(map[string]int64, len(views))}
+	latencies := make([]int64, 0, len(views))
+	for _, view := range views {
+		if view.Probe == nil || !view.Probe.OK || view.Probe.LatencyMS <= 0 {
+			continue
+		}
+		source.byName[view.Name] = view.Probe.LatencyMS
+		latencies = append(latencies, view.Probe.LatencyMS)
+	}
+	if len(latencies) > 0 {
+		source.poolMedian = medianLatency(latencies)
+	}
+	return source
+}
+
+// probeBaselineSource 是补采判断使用的历史参照。
+type probeBaselineSource struct {
+	byName     map[string]int64
+	poolMedian int64
+}
+
+// outlier 报告一次延迟是否明显高于参照值（2 倍且多出 300ms 以上）。
+func (b probeBaselineSource) outlier(name string, latencyMS int64) bool {
+	reference := b.byName[name]
+	if reference <= 0 {
+		reference = b.poolMedian
+	}
+	if reference <= 0 {
+		// 全池都没有历史（例如冷启动后第一次测试）：只用绝对阈值兜底。
+		return latencyMS > 1500
+	}
+	return latencyMS > reference*2 && latencyMS-reference > 300
 }
 
 // ProbeNode is also used as a neutral control in upstream probes.
@@ -174,4 +243,15 @@ func (m *Manager) probeNodeOnce(ctx context.Context, target string) (NodeProbeOu
 		return NodeProbeOutcome{}, err
 	}
 	return results[0], nil
+}
+
+// medianLatency 返回采样中位数（采样已过滤失败，至少一个元素）。
+func medianLatency(values []int64) int64 {
+	sorted := append([]int64(nil), values...)
+	for i := 1; i < len(sorted); i++ {
+		for j := i; j > 0 && sorted[j] < sorted[j-1]; j-- {
+			sorted[j], sorted[j-1] = sorted[j-1], sorted[j]
+		}
+	}
+	return sorted[len(sorted)/2]
 }

@@ -60,9 +60,6 @@ func (filter RequestFilter) where(q UsageQuery) (string, []any, error) {
 		args = append(args, filter.Endpoint)
 	}
 	if filter.ledgerView() {
-		// A linked delivery result carries the canonical endpoint. Preserve
-		// usage-only rows with no delivery result, while excluding historical
-		// image/provider-specific rows that predate the dashboard population fix.
 		terms = append(terms, "(g.id IS NULL OR "+conversationEndpointSQL+")")
 	} else {
 		terms = append(terms, conversationEndpointSQL)
@@ -153,7 +150,6 @@ func (s *UsageStore) RequestPage(ctx context.Context, query UsageQuery, filter R
  coalesce(u.input_tokens,0),coalesce(u.output_tokens,0),coalesce(u.cache_read_input_tokens,0),
  coalesce(u.cache_creation_input_tokens,0),coalesce(u.reasoning_output_tokens,0),coalesce(u.total_tokens,0),coalesce(u.cost_usd,0),
  coalesce(g.effort,''),coalesce(g.endpoint,''),coalesce(g.transport,''),coalesce(g.duration_ms,0),coalesce(g.status,0),coalesce(g.error_code,'')
-
  FROM %[2]s WHERE %[3]s ORDER BY %[1]stimestamp_ms DESC,%[1]sid DESC LIMIT ?`, source, join, whereSQL)
 	rows, err := s.db.QueryContext(ctx, sqlText, append(whereArgs, q.Limit+1)...)
 	if err != nil {

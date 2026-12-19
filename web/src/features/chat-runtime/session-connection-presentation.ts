@@ -25,7 +25,27 @@ export function sessionConnectionPresentation(
 export function runtimeFailurePresentation(
   failure: RuntimeFailureDiagnostic,
 ): RuntimeFailurePresentation {
-  return FAILURE_PRESENTATION_BY_CODE[failure.code] || DEFAULT_FAILURE_PRESENTATION;
+  const known = FAILURE_PRESENTATION_BY_CODE[failure.code];
+  if (known) return known;
+  const message = failure.message.trim();
+  if (/^(failed to fetch|network error|networkerror when attempting to fetch resource\.?)$/i.test(message)) {
+    return {
+      title: '无法连接当前 AIH Server',
+      description: '请检查当前设备的网络和 Server 地址，连接恢复后重试。',
+    };
+  }
+  if (message === 'Inference service is unavailable') {
+    return {
+      title: '推理服务暂时不可用',
+      description: '当前运行时未能连接推理服务，请检查所选账号和网络出口后重试。',
+    };
+  }
+  return {
+    ...DEFAULT_FAILURE_PRESENTATION,
+    description: message && message !== failure.code
+      ? message.slice(0, 512)
+      : `故障代码：${failure.code}。请检查当前 Server 后重试。`,
+  };
 }
 
 const DEFAULT_FAILURE_PRESENTATION: RuntimeFailurePresentation = {
@@ -41,6 +61,18 @@ const FAILURE_PRESENTATION_BY_CODE: Readonly<Record<string, RuntimeFailurePresen
   native_account_not_found: {
     title: '找不到会话绑定的账号',
     description: '请检查原账号是否仍在当前服务器上，或用其他账号新建会话。',
+  },
+  chat_runtime_unauthorized: {
+    title: '当前 Server 的管理凭据无效',
+    description: '请在 Server 管理中更新当前设备的管理密钥后重试。',
+  },
+  chat_runtime_http_401: {
+    title: '当前 Server 的管理凭据无效',
+    description: '请在 Server 管理中更新当前设备的管理密钥后重试。',
+  },
+  chat_runtime_http_403: {
+    title: '当前 Server 拒绝了会话访问',
+    description: '请检查当前设备的管理凭据和会话访问权限后重试。',
   },
   provider_cli_not_found: {
     title: '未找到运行会话所需的 CLI',

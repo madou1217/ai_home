@@ -216,11 +216,13 @@ function normalizeResolutionInput(input: ResolveSessionInput): ResolveSessionInp
 
 async function httpError(response: Response): Promise<Error> {
   let code = `chat_runtime_http_${response.status}`;
+  let message: string | undefined;
   let details: unknown;
   try {
     const payload = record(await response.json(), 'chat_runtime_error_response_invalid');
     code = typeof payload.error === 'string' && payload.error ? payload.error : code;
+    message = typeof payload.message === 'string' ? payload.message.trim() : undefined;
     details = payload.details;
   } catch (_error) {}
-  return new ChatRuntimeApiError(code, response.status, details);
+  return new ChatRuntimeApiError(code, response.status, details, message || code);
 }

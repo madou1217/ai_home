@@ -132,15 +132,23 @@ func (s *UsageStore) RequestPage(ctx context.Context, query UsageQuery, filter R
 	if err != nil {
 		return RequestPage{}, err
 	}
+	// A cursor selects the next rows, never a smaller population for the
+	// summary. Keep all other filters, including the pinned home window.
+	totalFilter := filter
+	totalFilter.Cursor = ""
+	totalWhere, totalArgs, err := totalFilter.where(q)
+	if err != nil {
+		return RequestPage{}, err
+	}
 	countSQL := fmt.Sprintf(`SELECT COUNT(*),
  COALESCE(SUM(CASE WHEN g.error_code <> '' THEN 1 ELSE 0 END),0),
  COALESCE(SUM(CASE WHEN g.error_code = '' AND g.endpoint <> '' THEN 1 ELSE 0 END),0),
  COALESCE(SUM(CASE WHEN g.id IS NULL OR (g.error_code = '' AND g.endpoint = '') THEN 1 ELSE 0 END),0),
  COALESCE(SUM(CASE WHEN u.id IS NOT NULL THEN 1 ELSE 0 END),0),
  COALESCE(SUM(CASE WHEN u.id IS NOT NULL THEN u.total_tokens ELSE 0 END),0)
- FROM %[1]s WHERE %[2]s`, join, whereSQL)
+ FROM %[1]s WHERE %[2]s`, join, totalWhere)
 	var totals RequestPageTotals
-	if err := s.db.QueryRowContext(ctx, countSQL, whereArgs...).Scan(
+	if err := s.db.QueryRowContext(ctx, countSQL, totalArgs...).Scan(
 		&totals.Total, &totals.Failed, &totals.Succeeded, &totals.Unobserved, &totals.WithUsage, &totals.TotalTokens,
 	); err != nil {
 		return RequestPage{}, err

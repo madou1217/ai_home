@@ -175,6 +175,9 @@ func (m *Manager) LookupNodeGeo(ctx context.Context, name string, force bool) (*
 }
 
 // ProbeUpstreamViaNode 对单个节点执行「中性延迟探测 → 无凭据上游探测 → 实测入账」。
+//
+// 探测窗口内出口池换代（重建内核 / 重载配置）时，旧结果不能记到新路线上；
+// 这里对新绑定重做一次，而不是把并发保护当成用户可见的失败。
 func (m *Manager) ProbeUpstreamViaNode(ctx context.Context, upstream *UpstreamInfo, nodeName string) UpstreamProbeResult {
 	target := strings.TrimSpace(nodeName)
 	if upstream == nil || target == "" {
@@ -184,19 +187,35 @@ func (m *Manager) ProbeUpstreamViaNode(ctx context.Context, upstream *UpstreamIn
 	if probeURL == "" {
 		return UpstreamProbeResult{Status: "skipped", Reason: "probe_url_invalid", Node: target}
 	}
+	result, retry := m.probeUpstreamViaNodeOnce(ctx, upstream, target, probeURL)
+	for attempt := 0; retry && attempt < probeGenerationRetries && ctx.Err() == nil; attempt++ {
+		result, retry = m.probeUpstreamViaNodeOnce(ctx, upstream, target, probeURL)
+	}
+	return result
+}
 
+// probeUpstreamViaNodeOnce 执行一次完整探测；retry 表示结果因换代作废、可重做。
+func (m *Manager) probeUpstreamViaNodeOnce(
+	ctx context.Context,
+	upstream *UpstreamInfo,
+	target string,
+	probeURL string,
+) (UpstreamProbeResult, bool) {
 	entry, found := m.health.NodeInfo(target)
 	if !found {
-		return UpstreamProbeResult{Status: "skipped", Reason: "egress_pool_node_unknown", Node: target}
+		return UpstreamProbeResult{Status: "skipped", Reason: "egress_pool_node_unknown", Node: target}, false
 	}
 	neutral := m.ProbeNode(ctx, entry.NodeID)
 	if !neutral.OK {
-		return UpstreamProbeResult{Status: "skipped", Reason: "node_unreachable", Node: target}
+		if neutral.Error == errPoolGenerationChanged.Error() {
+			return UpstreamProbeResult{Status: "skipped", Reason: errPoolGenerationChanged.Error(), Node: target}, true
+		}
+		return UpstreamProbeResult{Status: "skipped", Reason: "node_unreachable", Node: target}, false
 	}
 
 	reached, statusCode, bodyText, netErr := m.fetchUpstreamViaNode(ctx, entry.NodeID, probeURL)
 	if !reached && (netErr == "egress_pool_probe_unavailable" || netErr == "egress_pool_node_unknown" || netErr == "egress_pool_probe_select_failed" || netErr == "probe_client_failed") {
-		return UpstreamProbeResult{Status: "skipped", Reason: netErr, Node: target}
+		return UpstreamProbeResult{Status: "skipped", Reason: netErr, Node: target}, false
 	}
 
 	status := "reachable"
@@ -209,8 +228,15 @@ func (m *Manager) ProbeUpstreamViaNode(ctx context.Context, upstream *UpstreamIn
 		reason = "region_denied:" + sig
 	}
 
-	if latest, ok := m.health.NodeInfo(entry.NodeID); ctx.Err() != nil || !ok || !entry.sameRoute(latest) {
-		return UpstreamProbeResult{Status: "skipped", Reason: "egress_pool_generation_changed", Node: target}
+	latest, ok := m.health.NodeInfo(entry.NodeID)
+	switch {
+	case ctx.Err() != nil:
+		// 客户端超时/断开不是池换代；归错因会把一次超时伪装成并发冲突。
+		return UpstreamProbeResult{Status: "skipped", Reason: "probe_cancelled", Node: target}, false
+	case !ok:
+		return UpstreamProbeResult{Status: "skipped", Reason: "egress_pool_node_unknown", Node: target}, false
+	case !entry.sameRoute(latest):
+		return UpstreamProbeResult{Status: "skipped", Reason: errPoolGenerationChanged.Error(), Node: target}, true
 	}
 	exitKey := NodeExitKey(entry.NodeID)
 	if exitKey != "" && m.aiHomeDir != "" {
@@ -218,7 +244,7 @@ func (m *Manager) ProbeUpstreamViaNode(ctx context.Context, upstream *UpstreamIn
 			Status: status, Reason: reason, Source: "probe", NodeID: entry.NodeID,
 			UpstreamID: upstream.ID, Endpoint: entry.Identity,
 		}, m.nowMS()) {
-			return UpstreamProbeResult{Status: "skipped", Reason: "egress_pool_evidence_write_failed", Node: target}
+			return UpstreamProbeResult{Status: "skipped", Reason: "egress_pool_evidence_write_failed", Node: target}, false
 		}
 	}
 	return UpstreamProbeResult{
@@ -226,5 +252,5 @@ func (m *Manager) ProbeUpstreamViaNode(ctx context.Context, upstream *UpstreamIn
 		Reason:  reason,
 		Node:    target,
 		ExitKey: exitKey,
-	}
+	}, false
 }

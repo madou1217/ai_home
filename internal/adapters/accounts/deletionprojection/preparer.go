@@ -256,7 +256,37 @@ func removeProjectionRoot(root string) error {
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("投影根形态发生变化")
 	}
+	// 投影里的共享运行时工件（electron-user-data/artifact-sessions/runtime-generations）
+	// 以只读目录固化：父目录没有写位时 RemoveAll 无法 unlink 条目，会报 permission denied。
+	// 删除前只对投影根内部的目录补属主写位；不跟随软链，不改任何文件内容。
+	if err := makeTreeDirectoriesWritable(root); err != nil {
+		return err
+	}
 	return os.RemoveAll(root)
+}
+
+// makeTreeDirectoriesWritable 为投影根内部的目录补上属主写位。
+// filepath.WalkDir 不跟随符号链接，软链目录不会被 chmod。
+//
+// 投影根自身不在此列：根目录不可写属于投影形态异常，删除必须失败关闭，
+// 不能靠改权限把一个来路不明的根「修」成可删。
+func makeTreeDirectoriesWritable(root string) error {
+	return filepath.WalkDir(root, func(current string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if current == root || !entry.IsDir() {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if info.Mode().Perm()&0o200 != 0 {
+			return nil
+		}
+		return os.Chmod(current, info.Mode().Perm()|0o200)
+	})
 }
 
 func assertPlainDirectory(directoryPath string) error {

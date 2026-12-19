@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 )
@@ -358,6 +359,9 @@ func (deleter *Deleter) DeleteAccountWithOptions(
 		}
 	}
 	if err := deleter.prepare.PrepareAccountDeletion(ctx, account); err != nil {
+		// 响应体只给稳定错误码；具体是哪一段收敛失败（凭据/资源/投影删除）
+		// 必须留在服务端日志里，否则无法定位「账号删不掉」的原因。
+		log.Printf("账号删除准备失败 provider=%s account=%s cause=%v", account.ProviderID(), account.Ref(), err)
 		return outcome, err
 	}
 	if err := deleter.store.DeleteAccount(ctx, accountRef); err != nil {

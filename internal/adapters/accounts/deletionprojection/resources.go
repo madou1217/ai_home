@@ -186,6 +186,10 @@ func codexAccountPrivatePaths() []privateProjectionPath {
 		{segments: providerroot.ConfigPath("codex", "config.toml"), backups: true},
 		{segments: append(providerroot.ConfigRoot("codex"), "tmp"), subtree: true},
 		{segments: []string{"Library", "Keychains"}, subtree: true},
+		// Codex Desktop 在投影里的 Electron profile（Cookies/WebStorage、Cache）：
+		// providers 事实同样把它声明为 home 私有资产，属于账号自身，不向宿主迁移。
+		// 漏掉这一条会让整个投影以「未注册的 Provider 资源」fail-closed，账号删不掉。
+		{segments: []string{"electron-user-data"}, subtree: true},
 	}
 }
 

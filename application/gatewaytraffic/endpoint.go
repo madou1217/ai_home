@@ -3,6 +3,20 @@ package gatewaytraffic
 
 import "strings"
 
+// ConversationEndpoint returns the canonical HTTP population used by the
+// WebUI home dashboard. It deliberately excludes image generations and
+// provider-specific model RPCs: the dashboard success rate and hot-route
+// counts must describe the same model conversation/response requests.
+func ConversationEndpoint(path string) string {
+	endpoint := Endpoint(path)
+	switch endpoint {
+	case "/v1/responses", "/v1/messages", "/v1/chat/completions":
+		return endpoint
+	default:
+		return ""
+	}
+}
+
 // Endpoint returns only bounded labels. In particular a model lookup, a local
 // countTokens operation and a management route are not generation requests.
 func Endpoint(path string) string {

@@ -90,6 +90,14 @@ func usageSession(r *http.Request) string {
 }
 
 func (m *gatewayMetrics) record(r gatewaytraffic.Result) {
+	// The dashboard is one population: model conversation/response turns.
+	// Keep image and provider-specific model RPC traffic out of both the
+	// numerator/denominator and the hot-route/request-window projection.
+	endpoint := gatewaytraffic.ConversationEndpoint(r.Endpoint)
+	if endpoint == "" {
+		return
+	}
+	r.Endpoint = endpoint
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	// Enqueue in counter order, so a committed prefix matches one snapshot.

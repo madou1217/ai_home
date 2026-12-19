@@ -180,15 +180,12 @@ func (s *Service) verifyRecovery(ctx context.Context, item Requirement, old Stag
 	if err != nil {
 		return "", empty, recoveryBase{}, err
 	}
-	if proof.Kind == "run.lost" {
+	if proof.Kind == "run.lost" || evidence.LostRun != nil {
 		if native == "" || old.Stage != "do" || evidence.LostRun == nil || evidence.Projection != nil || evidence.Interactive != nil ||
 			evidence.MixedExit != nil || evidence.DoCompletion != nil || evidence.DiscardedPlan != nil || evidence.FailedCommands != 0 {
 			return "", empty, recoveryBase{}, ErrConflict
 		}
 		return native, evidence, base, nil
-	}
-	if evidence.LostRun != nil {
-		return "", empty, recoveryBase{}, ErrConflict
 	}
 	p := evidence.Projection
 	if old.Stage == "plan" {
@@ -259,7 +256,7 @@ func (s *Service) InspectStageFailure(ctx context.Context, id, runID string, in 
 	if err != nil {
 		return result, recoveryReadError(err)
 	}
-	if !recoveryTree.MatchString(tree) || changes < 0 || evidence.LostRun != nil && changes != 0 {
+	if !recoveryTree.MatchString(tree) || changes < 0 {
 		return result, ErrConflict
 	}
 	if r.Stage == "plan" {
@@ -321,11 +318,11 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 		boundary, err = s.planRecoveryInput(bounded, item, old, base.gitParent, tree, changes)
 	} else {
 		if evidence.LostRun != nil {
-			tree, changes, e := freezer.InspectRecoveryTree(bounded, item, old.InputBoundarySHA)
+			tree, _, e := freezer.InspectRecoveryTree(bounded, item, old.InputBoundarySHA)
 			if e != nil {
 				return item, old, recoveryReadError(e)
 			}
-			if changes != 0 || tree != input.ExpectedTreeSHA {
+			if tree != input.ExpectedTreeSHA {
 				return item, old, ErrConflict
 			}
 		}

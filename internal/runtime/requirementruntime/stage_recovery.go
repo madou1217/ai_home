@@ -127,6 +127,13 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 			return "", empty, requirements.ErrStageEvidenceUnavailable
 		}
 		if err != nil || claim.Projection == nil || claim.Projection.CompletedAt == event.At || r.Stage != "plan" && claim.Projection.CompletedAt < event.At {
+			// A writing Do run can lose its native terminal during a server-side
+			// projection timeout/restart. Native history is incomplete, so keep
+			// the workspace as an explicitly operator-reviewed lost run instead
+			// of claiming a verified projection.
+			if projection && r.Stage == "do" {
+				return native, requirements.StageRecoveryEvidence{LostRun: &requirements.LostRunRecovery{}}, nil
+			}
 			return "", empty, fmt.Errorf("%w: 未核实写入失败对应的完整原生轮次和命令回执", requirements.ErrConflict)
 		}
 	} else if _, err := d.closedStageModel(ctx, sess, r, event.EventEnvelope); err != nil {

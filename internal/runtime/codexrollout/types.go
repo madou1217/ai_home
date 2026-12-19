@@ -16,7 +16,10 @@ const (
 	defaultInitialBytes = 2 << 20
 	defaultMaxBytes     = 8 << 20
 	hardMaxBytes        = 32 << 20
-	maxTrackedTurns     = 32768
+	// Stage evidence readers stream line by line and hash only the matched
+	// markers; a long native turn can legitimately exceed the history budget.
+	stageSnapshotMaxBytes = 256 << 20
+	maxTrackedTurns       = 32768
 )
 
 var ErrReadBudget = errors.New("codex_rollout_read_budget_exceeded")

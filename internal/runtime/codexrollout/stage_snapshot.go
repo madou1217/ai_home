@@ -22,7 +22,7 @@ func (t HistoricalTurn) readStageSnapshot(ctx context.Context, file *os.File, pa
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > hardMaxBytes {
+	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > stageSnapshotMaxBytes {
 		return ErrStageContext
 	}
 	var last [1]byte

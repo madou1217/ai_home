@@ -16,7 +16,7 @@ import (
 // A function_call, its output or even task_complete is not a command receipt.
 func (t HistoricalTurn) CompletedCommands(ctx context.Context, file *os.File, model, effort string) map[string]int64 {
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > hardMaxBytes || t.Terminal != "turn.failed" ||
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > stageSnapshotMaxBytes || t.Terminal != "turn.failed" ||
 		t.ThreadID == "" || t.TurnID == "" || t.Cwd == "" || t.NotBefore <= 0 || t.NotAfter < t.NotBefore ||
 		model == "" || strings.EqualFold(model, "<synthetic>") || effort == "" {
 		return nil

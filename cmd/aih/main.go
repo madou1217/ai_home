@@ -57,17 +57,21 @@ func runMainArgs(args []string) int {
 	if len(args) > 0 && args[0] == "collab" {
 		return runLocalCollabEntry(args[1:])
 	}
+	// 外部命令不用账号启动链，尤其不能把本机管理密钥注入第三方工具。
 	// `aih agy session ...` is an AIH management command. Route it before the
 	// generic external-command shorthand, which also recognizes `agy` as a
 	// provider executable and would otherwise consume the session subcommand.
-	if handled, err := runAGYCommand(context.Background(), args, defaultCommandRuntime()); handled {
-		if err != nil {
-			_, _ = fmt.Fprintln(os.Stderr, "aih:", err)
-			return 1
+	if len(args) > 1 && args[0] == "agy" && args[1] == "session" {
+		adoptSudoUserHome(os.Getenv, os.Setenv)
+		ensureManagementKeyEnv()
+		if handled, err := runAGYCommand(context.Background(), args, defaultCommandRuntime()); handled {
+			if err != nil {
+				_, _ = fmt.Fprintln(os.Stderr, "aih:", err)
+				return 1
+			}
+			return 0
 		}
-		return 0
 	}
-	// 外部命令不用账号启动链，尤其不能把本机管理密钥注入第三方工具。
 	if code, handled := externalCommandEntry(args); handled {
 		return code
 	}

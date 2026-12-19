@@ -4,6 +4,7 @@ import SettingStatusTag from '@/components/ui/SettingStatusTag';
 import ControlPlaneProfileSelect from '@/components/control-plane/ControlPlaneProfileSelect';
 import LargePasteSettingCard from '@/features/chat-runtime/LargePasteSettingCard';
 import AttachmentStorageCard from './AttachmentStorageCard';
+import SwapSettingsCard from './SwapSettingsCard';
 import { useAppearanceSettings } from './use-appearance-settings';
 
 /**
@@ -91,6 +92,7 @@ export default function BasicSettingsSection() {
         />
       </SettingSection>
       <AttachmentStorageCard />
+      <SwapSettingsCard />
     </div>
   );
 }

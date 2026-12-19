@@ -8,6 +8,9 @@ import { history } from '@umijs/max';
 import { Switch } from 'antd';
 import { useState } from 'react';
 import { useAppearanceSettings } from '@/features/settings/use-appearance-settings';
+import LargePasteSettingCard from '@/features/chat-runtime/LargePasteSettingCard';
+import AttachmentStorageCard from '@/features/settings/AttachmentStorageCard';
+import SwapSettingsCard from '@/features/settings/SwapSettingsCard';
 import { HudCard, HudIconButton, HudSection } from '@/mobile/ui';
 import SettingRow from './SettingRow';
 import ServerPickerSheet from './ServerPickerSheet';
@@ -68,6 +71,12 @@ export default function BasicSettingsPanel() {
           )}
         </HudSection>
       ) : null}
+
+      <div className={styles.desktopSettingCards}>
+        <LargePasteSettingCard />
+        <AttachmentStorageCard />
+        <SwapSettingsCard />
+      </div>
 
       <HudSection title="外观个性化" code="DISPLAY">
         <p className={styles.groupDesc}>HUD 显示效果与主题。</p>

@@ -20,7 +20,6 @@ import SshHostsPanel from './SshHostsPanel';
 import FailureSemantics from './FailureSemantics';
 import ClientKeysPanel from './ClientKeys';
 import ConcurrencyLimitsPanel from './ConcurrencyLimits';
-import SwapSettingsCard from '@/features/settings/SwapSettingsCard';
 
 export type SettingsSectionKey =
   | 'basic'
@@ -229,7 +228,6 @@ const DeviceSettings = ({ section }: SettingsProps) => {
           onSelectProfile={controlPlanes.selectProfile}
         />
       
-        <SwapSettingsCard />
         </>
         ),
       actions: controlPlanesActions

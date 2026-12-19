@@ -242,3 +242,9 @@
 .panel[hidden] {
   display: none;
 }
+
+.desktopSettingCards {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}

@@ -66,6 +66,10 @@
     align-items: stretch;
   }
 
+  .hos-save-action-bar-info {
+    flex: 0 1 auto;
+  }
+
   .hos-save-action-bar-actions {
     width: 100%;
     justify-content: flex-end;

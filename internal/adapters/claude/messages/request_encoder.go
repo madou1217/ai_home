@@ -233,7 +233,11 @@ func (encoder *requestEncoder) encodeMessages() (
 				system = append(system, contents...)
 				continue
 			}
-			if role != inference.RoleSystem {
+			// Responses can place developer instructions after the conversation
+			// has started (for example Codex command-session notices). They carry
+			// the same authority as system instructions and use the existing
+			// Claude Code system-message form after the opening system block.
+			if role != inference.RoleSystem && role != inference.RoleDeveloper {
 				return nil, nil, ErrUnsupportedRequest
 			}
 			outputConfig, err := encoder.encodeTurnEffort(message.TurnEffort())

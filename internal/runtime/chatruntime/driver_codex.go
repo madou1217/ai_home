@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"os/exec"
 	"regexp"
@@ -23,7 +22,7 @@ const (
 var codexContextOverflowPattern = regexp.MustCompile(`(?i)(context_length_exceeded|maximum context length|context window|input token count exceeds|prompt is too long|too many tokens)`)
 
 // CodexRemoteToolExecutor 执行远程工作区动态工具调用（item/tool/call）。
-type CodexRemoteToolExecutor func(ctx context.Context, workspaceID, toolName string, arguments any) ([]map[string]any, bool)
+type CodexRemoteToolExecutor func(ctx context.Context, workspaceID, workspaceKey, accountRef, toolName string, arguments map[string]any) ([]map[string]any, bool)
 
 // CodexDriverOptions 配置 Codex app-server 驱动实例。
 type CodexDriverOptions struct {
@@ -75,6 +74,7 @@ type codexActiveTurn struct {
 	submissionStarted         bool
 	submissionUncertain       bool
 	stageDispatch             stageDispatchState // monotonic across thread replacement; guarded by mu
+	remoteCalls               map[string]struct{}
 	cancelRequested           bool
 	cancelledBeforeSubmission bool
 	nativeTerminal            bool
@@ -161,6 +161,9 @@ type CodexSessionDriver struct {
 	cleanupTimeout     time.Duration
 	reconnectGraceWait time.Duration
 	remoteTools        CodexRemoteToolExecutor
+	remoteApprovals    *NativeApprovalSurface
+	remoteQueue        chan struct{}
+	remoteToolMu       sync.Mutex
 	releaseFailureSink func(map[string]any)
 
 	bridge   *CodexSessionEventBridge
@@ -241,6 +244,8 @@ func NewCodexSessionDriver(opts CodexDriverOptions) (*CodexSessionDriver, error)
 		cleanupTimeout:      cleanupTimeout,
 		reconnectGraceWait:  opts.ReconnectGraceWait,
 		remoteTools:         opts.RemoteTools,
+		remoteApprovals:     NewNativeApprovalSurface(opts.Store, opts.Session.SessionID, "codex", opts.Runtime.RuntimeScope),
+		remoteQueue:         make(chan struct{}, 8),
 		releaseFailureSink:  opts.ReleaseFailureSink,
 		nativeThreadID:      nativeThreadID,
 		injectedDocumentRun: make(map[string]struct{}),
@@ -343,6 +348,9 @@ func CreateCodexDriverEntry(opts CodexDriverOptions) (*DriverEntry, error) {
 			return drv.resolveThenRespond(ctx, hctx, "question")
 		},
 		"approval.decide": func(ctx context.Context, hctx CommandHandlerContext) (map[string]any, error) {
+			if drv.remoteApprovals.HasPending(asString(hctx.Command.Payload["interactionId"])) {
+				return drv.remoteApprovals.Resolve(ctx, hctx.Command)
+			}
 			return drv.resolveThenRespond(ctx, hctx, "approval")
 		},
 		"slash.execute": func(ctx context.Context, hctx CommandHandlerContext) (map[string]any, error) {
@@ -382,6 +390,7 @@ func (d *CodexSessionDriver) Dispose() bool {
 	if active != nil {
 		active.settle(map[string]any{"status": "interrupted"}, nil)
 	}
+	d.remoteApprovals.Dispose()
 	if rel != nil {
 		rel()
 	}
@@ -1428,7 +1437,7 @@ func (d *CodexSessionDriver) observe(active *codexActiveTurn, msg CodexJSONRPCMe
 		return
 	}
 	if serverRequest && msg.Method == "item/tool/call" {
-		if d.handleDynamicToolCall(msg) {
+		if d.handleDynamicToolCall(active, msg) {
 			return
 		}
 	}
@@ -1809,38 +1818,6 @@ func (d *CodexSessionDriver) finishCleanup(active *codexActiveTurn) {
 	d.mu.Unlock()
 }
 
-func (d *CodexSessionDriver) handleDynamicToolCall(msg CodexJSONRPCMessage) bool {
-	ctx := msg.Context
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	wsID := webuiremoteworkspace.WorkspaceIDFromProjectPath(d.aiHomeDir, d.session.ProjectPath)
-	if wsID == "" {
-		_ = d.client.Respond(ctx, msg.ID, map[string]any{
-			"contentItems": []map[string]any{{"type": "inputText", "text": fmt.Sprintf("[unknown_tool] %s", asString(msg.Params["tool"]))}},
-			"success":      false,
-		})
-		return true
-	}
-	if d.remoteTools == nil {
-		return false
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(ctx, defaultCodexRPCTimeout)
-		defer cancel()
-		items, isErr := d.remoteTools(ctx, wsID, asString(msg.Params["tool"]), msg.Params["arguments"])
-		contentItems := make([]map[string]any, 0, len(items))
-		for _, item := range items {
-			contentItems = append(contentItems, map[string]any{"type": "inputText", "text": asString(item["text"])})
-		}
-		_ = d.client.Respond(ctx, msg.ID, map[string]any{
-			"contentItems": contentItems,
-			"success":      !isErr,
-		})
-	}()
-	return true
-}
-
 func (d *CodexSessionDriver) acceptsNotification(msg CodexJSONRPCMessage) bool {
 	if msg.Method != "item/started" && msg.Method != "item/completed" {
 		return true
@@ -1918,6 +1895,8 @@ func CodexRemoteThreadParams(params map[string]any, aiHomeDir, projectPath strin
 	}
 	cfg["features.shell_tool"] = false
 	cfg["features.unified_exec"] = false
+	cfg["features.apply_patch_freeform"] = false
+	cfg["features.mcp"] = false
 	cfg["project_doc_max_bytes"] = 0
 	out["config"] = cfg
 	if !resume {
@@ -1927,14 +1906,11 @@ func CodexRemoteThreadParams(params map[string]any, aiHomeDir, projectPath strin
 }
 
 func codexRemoteDynamicToolDefinitions() []map[string]any {
-	return []map[string]any{
-		{"type": "function", "name": "read_file", "description": "读取远程工作区文本文件"},
-		{"type": "function", "name": "write_file", "description": "写入远程工作区文件"},
-		{"type": "function", "name": "edit_file", "description": "精确替换远程工作区文本"},
-		{"type": "function", "name": "list_directory", "description": "列出远程工作区目录"},
-		{"type": "function", "name": "search", "description": "搜索远程工作区文件"},
-		{"type": "function", "name": "run_command", "description": "在远程工作区执行命令"},
+	definitions := webuiremoteworkspace.ToolDefinitions()
+	for _, definition := range definitions {
+		definition["type"] = "function"
 	}
+	return definitions
 }
 
 func (d *CodexSessionDriver) resolveTurnParts(ctx context.Context, payload map[string]any) (TurnAttachmentInput, bool, error) {

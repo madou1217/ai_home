@@ -243,4 +243,7 @@ var requiredCoreTriggerNames = []string{
 	"guard_owned_default_update",
 	"guard_owned_default_delete",
 	"release_deleted_default_owner",
+	// 删除墓碑在存储边界的执行点：缺它时既有库必须走一次结构收敛，
+	// 否则把账号行直接写回（备份回放/脚本）就会绕过墓碑。
+	"guard_tombstoned_account_insert",
 }

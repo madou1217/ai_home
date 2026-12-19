@@ -99,6 +99,20 @@ BEGIN
   DELETE FROM account_defaults WHERE account_ref = NEW.account_ref;
 END;
 
+-- 已删除账号的稳定 ref 不允许被任何写入方复活。
+-- 墓碑是用户删除意图的唯一事实：API、插件注册、原生探测在 Go 层已各自检查，
+-- 这里守住存储边界，让直接 SQL（备份回放、脚本、其他 agent）也无法绕过。
+CREATE TRIGGER IF NOT EXISTS guard_tombstoned_account_insert
+BEFORE INSERT ON accounts
+FOR EACH ROW
+WHEN EXISTS (
+  SELECT 1 FROM account_tombstones
+  WHERE kind = 'account' AND account_ref = NEW.account_ref
+)
+BEGIN
+  SELECT RAISE(ABORT, 'account_tombstoned');
+END;
+
 CREATE TRIGGER IF NOT EXISTS guard_owned_default_insert BEFORE INSERT ON account_defaults
 WHEN EXISTS (SELECT 1 FROM account_default_ownership o
   WHERE o.provider_id = NEW.provider_id

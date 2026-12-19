@@ -1,4 +1,5 @@
 import { fetchAuthorizedWebUiResource, isTransportTargetStillValid, resolveActiveTransportTarget, type WebUiTransportTarget } from '@/services/webui-auth-transport';
+import { awaitControlOperation } from '@/services/control-operation';
 
 export type FileTotals = { files: number; logicalBytes: number };
 export type QueueSummary = { pending: number; due: number; blocked: number; otherHost: number; unknown: number; reasons: Record<string, number> };
@@ -76,11 +77,33 @@ export async function readAttachmentStorage(target: WebUiTransportTarget, signal
   if (!target.targetOrigin || !isTransportTargetStillValid(target) || !sameAttachmentServer(target, resolveActiveTransportTarget())) {
     throw new Error('当前 Server 已变化，请重新检查。');
   }
-  const response = await fetchAuthorizedWebUiResource('/v0/webui/chat/sessions/storage/attachments', { method: 'GET', cache: 'no-store', signal }, target);
-  if (response.status === 401 || response.status === 403) throw new Error('当前 Server 管理鉴权失败，请检查连接配置。');
-  if (response.status === 404 || response.status === 405) throw new Error('当前 Server 尚未支持附件存储检查，请升级服务。');
-  if (!response.ok) throw new Error('附件存储检查失败（HTTP ' + response.status + '），请重试。');
-  const result = parse(await response.json());
+  const body = await awaitControlOperation<Record<string, unknown>>(
+    '/v0/webui/chat/sessions/storage/attachments', 'workspace', { method: 'GET', cache: 'no-store', signal }, 35000,
+    async (url, init) => {
+      if (!isTransportTargetStillValid(target) || !sameAttachmentServer(target, resolveActiveTransportTarget())) {
+        throw new Error('当前 Server 已变化，请重新检查。');
+      }
+      let response = await fetchAuthorizedWebUiResource(url, { ...init, cache: 'no-store' }, target);
+      // A saved Server may still reject receipt parameters. Only that
+      // explicit rejection permits one legacy, read-only inspection.
+      if (response.status === 400 && new URL(url, window.location.origin).searchParams.get('async') === '1') {
+        const failure = await response.json().catch(() => null);
+        if (failure?.error === 'attachment_inspection_query_invalid') {
+          if (!isTransportTargetStillValid(target) || !sameAttachmentServer(target, resolveActiveTransportTarget())) {
+            throw new Error('当前 Server 已变化，请重新检查。');
+          }
+          const legacy = new URL(url, window.location.origin);
+          legacy.searchParams.delete('async');
+          response = await fetchAuthorizedWebUiResource(legacy.pathname + legacy.search, { ...init, cache: 'no-store' }, target);
+        }
+      }
+      if (response.status === 401 || response.status === 403) throw new Error('当前 Server 管理鉴权失败，请检查连接配置。');
+      if (response.status === 404 || response.status === 405) throw new Error('当前 Server 尚未支持附件存储检查，请升级服务。');
+      if (!response.ok) throw new Error('附件存储检查失败（HTTP ' + response.status + '），请重试。');
+      return { status: response.status, payload: await response.json() };
+    },
+  );
+  const result = parse(body);
   if (!isTransportTargetStillValid(target) || !sameAttachmentServer(target, resolveActiveTransportTarget())) throw new Error('当前 Server 已变化，请重新检查。');
   return result;
 }

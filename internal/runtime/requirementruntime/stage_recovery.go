@@ -81,7 +81,16 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 		return "", empty, err
 	}
 	held, err := unconfirmedStage(sess, event.EventEnvelope)
-	if err != nil || event.Type != "turn.failed" || event.Payload["outcomeUnknown"] != true || held.Unconfirmed == nil || *held.Unconfirmed != *r.Unconfirmed {
+	if err != nil || held.Unconfirmed == nil || *held.Unconfirmed != *r.Unconfirmed {
+		return "", empty, fmt.Errorf("%w: 待核对事件与原生终态不匹配", requirements.ErrConflict)
+	}
+	if r.Unconfirmed.Kind == "run.lost" {
+		if r.Stage != "do" || event.Type != "run.lost" {
+			return "", empty, fmt.Errorf("%w: 待核对事件与原生终态不匹配", requirements.ErrConflict)
+		}
+		return native, requirements.StageRecoveryEvidence{LostRun: &requirements.LostRunRecovery{}}, nil
+	}
+	if event.Type != "turn.failed" || event.Payload["outcomeUnknown"] != true {
 		return "", empty, fmt.Errorf("%w: 待核对事件与原生终态不匹配", requirements.ErrConflict)
 	}
 	claim := chatruntime.StageHold{EventEnvelope: event.EventEnvelope}

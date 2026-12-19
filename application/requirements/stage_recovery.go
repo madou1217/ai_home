@@ -71,10 +71,16 @@ type DoCompletionRecovery struct {
 	NonzeroExits int `json:"nonzeroExits"`
 }
 
+// A run lost to a server restart has no native terminal proof. Recovery is
+// only allowed when the whole workspace tree is still identical to the input
+// boundary; external effects remain an explicit operator decision.
+type LostRunRecovery struct{}
+
 type StageRecoveryEvidence struct {
 	MixedExit      *MixedExitRecovery    `json:"mixedExit,omitempty"`
 	Interactive    *InteractiveRecovery  `json:"interactive,omitempty"`
 	DoCompletion   *DoCompletionRecovery `json:"doCompletion,omitempty"`
+	LostRun        *LostRunRecovery      `json:"lostRun,omitempty"`
 	DiscardedPlan  *DiscardedPlan        `json:"discardedPlan,omitempty"`
 	FailedCommands int                   `json:"failedCommands"`
 	Projection     *ProjectionRecovery   `json:"projection,omitempty"`
@@ -149,7 +155,7 @@ func (s *Service) verifyRecovery(ctx context.Context, item Requirement, old Stag
 	if item.Status != StatusWaiting || item.WorkspaceKind != WorkspaceKindLocal || item.WorkspacePath == "" || item.Workflow == nil || item.ReviewSnapshot != nil || item.Publication != nil ||
 		old.Status != StageOutcomeUnknown || old.ControlIntent != "" || old.Recovery != nil || old.BoundarySHA != "" || old.CandidateSHA != "" || old.InputBoundarySHA == "" ||
 		old.SessionID == "" || old.TurnID == "" || old.NativeThreadID == "" || len(old.Subagents) != 0 ||
-		proof == nil || proof.Kind != "turn.failed" || proof.EventID == "" || proof.EventID != eventID || proof.NativeThreadID != old.NativeThreadID {
+		proof == nil || (proof.Kind != "turn.failed" && !(proof.Kind == "run.lost" && old.Stage == "do")) || proof.EventID == "" || proof.EventID != eventID || proof.NativeThreadID != old.NativeThreadID {
 		return "", empty, recoveryBase{}, fmt.Errorf("%w: 未确认结果不符合失败核对条件", ErrConflict)
 	}
 	if old.Stage == "do" {
@@ -173,6 +179,16 @@ func (s *Service) verifyRecovery(ctx context.Context, item Requirement, old Stag
 	native, evidence, err := verifier.VerifyHeldStage(ctx, item, old)
 	if err != nil {
 		return "", empty, recoveryBase{}, err
+	}
+	if proof.Kind == "run.lost" {
+		if native == "" || old.Stage != "do" || evidence.LostRun == nil || evidence.Projection != nil || evidence.Interactive != nil ||
+			evidence.MixedExit != nil || evidence.DoCompletion != nil || evidence.DiscardedPlan != nil || evidence.FailedCommands != 0 {
+			return "", empty, recoveryBase{}, ErrConflict
+		}
+		return native, evidence, base, nil
+	}
+	if evidence.LostRun != nil {
+		return "", empty, recoveryBase{}, ErrConflict
 	}
 	p := evidence.Projection
 	if old.Stage == "plan" {
@@ -243,7 +259,7 @@ func (s *Service) InspectStageFailure(ctx context.Context, id, runID string, in 
 	if err != nil {
 		return result, recoveryReadError(err)
 	}
-	if !recoveryTree.MatchString(tree) || changes < 0 {
+	if !recoveryTree.MatchString(tree) || changes < 0 || evidence.LostRun != nil && changes != 0 {
 		return result, ErrConflict
 	}
 	if r.Stage == "plan" {
@@ -304,6 +320,15 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 		}
 		boundary, err = s.planRecoveryInput(bounded, item, old, base.gitParent, tree, changes)
 	} else {
+		if evidence.LostRun != nil {
+			tree, changes, e := freezer.InspectRecoveryTree(bounded, item, old.InputBoundarySHA)
+			if e != nil {
+				return item, old, recoveryReadError(e)
+			}
+			if changes != 0 || tree != input.ExpectedTreeSHA {
+				return item, old, ErrConflict
+			}
+		}
 		boundary, err = freezer.FreezeRecoveryBoundary(bounded, item, base.gitParent, input.ExpectedTreeSHA)
 	}
 	if err != nil {
@@ -344,6 +369,9 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 	r.CurrentAction, r.NextAction = "原轮次失败，已核对迟到的失败回执和外部影响", ""
 	if evidence.Projection != nil || evidence.Interactive != nil || evidence.MixedExit != nil {
 		r.CurrentAction = "管理端时间线写入失败，已核对原生完成回执和外部影响，未验收"
+	}
+	if evidence.LostRun != nil {
+		r.CurrentAction = "原生轮次因服务重启失联，已核对工作区无变更与外部影响，未验收"
 	}
 	r.Recovery = &StageRecovery{NativeTurnID: native, StageRecoveryEvidence: evidence, TreeSHA: boundary.TreeSHA, EffectsReviewed: true, At: s.Now()}
 	if r.Stage == "plan" {

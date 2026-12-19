@@ -16,6 +16,10 @@ const (
 func claudeCodeDefaultMaxOutputTokens(model string) uint64 {
 	normalized := strings.ToLower(strings.TrimSpace(model))
 	switch {
+	case strings.Contains(normalized, "deepseek"):
+		// DeepSeek-compatible Claude endpoints support long compaction/output
+		// budgets; the generic 32k default truncates context compaction.
+		return claudeCodeCurrentDefaultMaxOutputTokens
 	case strings.Contains(normalized, "opus-5"),
 		strings.Contains(normalized, "sonnet-5"),
 		strings.Contains(normalized, "fable-5"),

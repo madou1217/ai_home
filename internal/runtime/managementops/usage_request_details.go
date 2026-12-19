@@ -20,7 +20,21 @@ type RequestPage struct {
 	View       string
 	Rows       []UsageRequestRow
 	NextCursor string
+	Totals     RequestPageTotals
 }
+
+// RequestPageTotals describes the complete filtered population. Rows are only
+// one cursor page and must never be used to derive the range totals in the UI.
+type RequestPageTotals struct {
+	Total       int   `json:"total"`
+	Succeeded   int   `json:"succeeded"`
+	Failed      int   `json:"failed"`
+	Unobserved  int   `json:"unobserved"`
+	WithUsage   int   `json:"withUsage"`
+	TotalTokens int64 `json:"totalTokens"`
+}
+
+const conversationEndpointSQL = `g.endpoint IN ('/v1/responses','/v1/messages','/v1/chat/completions')`
 
 // Keep the ordering key, exact filters and join direction bound to the same
 // population. The gap views are subsets of usage, not of delivery results.
@@ -39,11 +53,19 @@ func (filter RequestFilter) where(q UsageQuery) (string, []any, error) {
 	terms := []string{source + "timestamp_ms BETWEEN ? AND ?"}
 	args := []any{q.FromMS, q.ToMS}
 	if filter.Endpoint != "" {
-		if filter.ledgerView() || gatewaytraffic.Endpoint(filter.Endpoint) != filter.Endpoint {
+		if filter.ledgerView() || gatewaytraffic.ConversationEndpoint(filter.Endpoint) != filter.Endpoint {
 			return "", nil, ErrInvalidUsageQuery
 		}
 		terms = append(terms, "g.endpoint = ?")
 		args = append(args, filter.Endpoint)
+	}
+	if filter.ledgerView() {
+		// A linked delivery result carries the canonical endpoint. Preserve
+		// usage-only rows with no delivery result, while excluding historical
+		// image/provider-specific rows that predate the dashboard population fix.
+		terms = append(terms, "(g.id IS NULL OR "+conversationEndpointSQL+")")
+	} else {
+		terms = append(terms, conversationEndpointSQL)
 	}
 	if filter.FirstID != 0 || filter.LastID != 0 {
 		if filter.ledgerView() || filter.FirstID < 1 || filter.LastID < filter.FirstID {
@@ -94,7 +116,7 @@ func (filter RequestFilter) where(q UsageQuery) (string, []any, error) {
 	default:
 		return "", nil, ErrInvalidUsageQuery
 	}
-	return strings.Join(terms, " AND ") + " ORDER BY " + source + "timestamp_ms DESC," + source + "id DESC LIMIT ?", append(args, q.Limit+1), nil
+	return strings.Join(terms, " AND "), args, nil
 }
 
 // Read one extra row rather than counting or sorting the entire history.
@@ -105,26 +127,40 @@ func (s *UsageStore) RequestPage(ctx context.Context, query UsageQuery, filter R
 		return RequestPage{}, ErrUsageUnavailable
 	}
 	q := normalizeUsageQueryBounds(query)
-	where, args, err := filter.where(q)
-	if err != nil {
-		return RequestPage{}, err
-	}
 	prefix, source, join := "request:", "g.", `gateway_request_results g LEFT JOIN model_usage_records u ON u.event_key=g.event_key`
 	if filter.ledgerView() {
 		prefix, source, join = "usage:", "u.", `model_usage_records u LEFT JOIN gateway_request_results g ON g.event_key=u.event_key`
+	}
+	whereSQL, whereArgs, err := filter.where(q)
+	if err != nil {
+		return RequestPage{}, err
+	}
+	countSQL := fmt.Sprintf(`SELECT COUNT(*),
+ COALESCE(SUM(CASE WHEN g.error_code <> '' THEN 1 ELSE 0 END),0),
+ COALESCE(SUM(CASE WHEN g.error_code = '' AND g.endpoint <> '' THEN 1 ELSE 0 END),0),
+ COALESCE(SUM(CASE WHEN g.id IS NULL OR (g.error_code = '' AND g.endpoint = '') THEN 1 ELSE 0 END),0),
+ COALESCE(SUM(CASE WHEN u.id IS NOT NULL THEN 1 ELSE 0 END),0),
+ COALESCE(SUM(CASE WHEN u.id IS NOT NULL THEN u.total_tokens ELSE 0 END),0)
+ FROM %[1]s WHERE %[2]s`, join, whereSQL)
+	var totals RequestPageTotals
+	if err := s.db.QueryRowContext(ctx, countSQL, whereArgs...).Scan(
+		&totals.Total, &totals.Failed, &totals.Succeeded, &totals.Unobserved, &totals.WithUsage, &totals.TotalTokens,
+	); err != nil {
+		return RequestPage{}, err
 	}
 	sqlText := fmt.Sprintf(`SELECT %[1]sid, %[1]stimestamp_ms, %[1]srequest_id, %[1]sprovider, %[1]saccount_ref,
  %[1]ssession_id, %[1]smodel, coalesce(u.source_kind,'gateway_result'),u.id IS NOT NULL,
  coalesce(u.input_tokens,0),coalesce(u.output_tokens,0),coalesce(u.cache_read_input_tokens,0),
  coalesce(u.cache_creation_input_tokens,0),coalesce(u.reasoning_output_tokens,0),coalesce(u.total_tokens,0),coalesce(u.cost_usd,0),
  coalesce(g.effort,''),coalesce(g.endpoint,''),coalesce(g.transport,''),coalesce(g.duration_ms,0),coalesce(g.status,0),coalesce(g.error_code,'')
- FROM %[2]s WHERE %[3]s`, source, join, where)
-	rows, err := s.db.QueryContext(ctx, sqlText, args...)
+
+ FROM %[2]s WHERE %[3]s ORDER BY %[1]stimestamp_ms DESC,%[1]sid DESC LIMIT ?`, source, join, whereSQL)
+	rows, err := s.db.QueryContext(ctx, sqlText, append(whereArgs, q.Limit+1)...)
 	if err != nil {
 		return RequestPage{}, err
 	}
 	defer rows.Close()
-	page := RequestPage{View: filter.View, Rows: make([]UsageRequestRow, 0, q.Limit)}
+	page := RequestPage{View: filter.View, Rows: make([]UsageRequestRow, 0, q.Limit), Totals: totals}
 	var cursor string
 	for rows.Next() {
 		if len(page.Rows) == q.Limit {

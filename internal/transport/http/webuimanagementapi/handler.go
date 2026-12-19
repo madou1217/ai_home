@@ -540,6 +540,7 @@ func (h *Handler) handleRequestDetails(w http.ResponseWriter, r *http.Request, s
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "range": rng, "rows": page.Rows, "nextCursor": page.NextCursor, "view": page.View,
+		"totals":   page.Totals,
 		"endpoint": filter.Endpoint, "firstId": filter.FirstID, "lastId": filter.LastID,
 		"droppedSinceStart": h.service.Metrics(r.Context()).HistoryDropped,
 	})

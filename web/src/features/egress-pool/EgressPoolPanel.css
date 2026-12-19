@@ -226,6 +226,13 @@
   color: var(--color-success);
 }
 
+/* 链路（TCP 握手）是诊断信息，弱于端到端延迟的强调。 */
+.egress-handshake {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-muted);
+}
+
 .egress-muted {
   color: var(--color-muted);
 }

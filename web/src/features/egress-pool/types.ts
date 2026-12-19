@@ -5,6 +5,8 @@ export type EgressNodeFailureKind = 'free_limit' | 'gate' | 'network' | 'ip_bloc
 export interface EgressPoolNodeProbe {
   ok: boolean;
   latencyMs: number;
+  /** 到节点入口的 TCP 握手耗时（不含 TLS/代理协议），端到端延迟包含它。 */
+  handshakeMs?: number;
   at: number;
   error?: string;
 }
@@ -85,6 +87,11 @@ export interface EgressPoolStatus {
   activeNodeId?: string;
   activeNodeLabel?: string;
   coolingCount?: number;
+  laneSlots?: number;
+  laneCount?: number;
+  laneOverflowAccounts?: string[];
+  reducedSessionAccounts?: string[];
+  sharedFallbackAccounts?: string[];
   probeIntervalMs?: number;
   lastError?: string;
 }
@@ -139,5 +146,5 @@ export interface EgressPoolActionResult {
   blocked?: boolean;
   removed?: number;
   nodePolicy?: EgressPoolNodePolicy;
-  results?: Array<{ name: string; ok: boolean; latencyMs?: number; error?: string }>;
+  results?: Array<{ name: string; ok: boolean; latencyMs?: number; handshakeMs?: number; error?: string }>;
 }

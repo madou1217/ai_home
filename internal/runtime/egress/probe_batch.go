@@ -3,8 +3,11 @@ package egress
 import (
 	"context"
 	"errors"
+	"net"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Resolve the controller, tags and target IDs under a single binding. No
@@ -85,6 +88,8 @@ func (m *Manager) runProbes(ctx context.Context, batch *probeBatch, concurrency 
 				}
 				entry := batch.entries[idx]
 				out := NodeProbeOutcome{Name: entry.Name}
+				// 握手只测一次：它与采样次数无关，也用来解释端到端延迟的下限。
+				out.HandshakeMS = m.measureHandshakeMS(ctx, entry)
 				latencies := make([]int64, 0, batch.samples)
 				for sample := 0; sample < batch.samples; sample++ {
 					if ctx.Err() != nil {
@@ -129,7 +134,7 @@ func (m *Manager) runProbes(ctx context.Context, batch *probeBatch, concurrency 
 		return nil, err
 	}
 	for i, out := range results {
-		if !m.health.recordProbe(out.Name, &batch.entries[i], out.OK, out.LatencyMS, out.Error, m.health.IsCooling(out.Name, m.nowMS())) {
+		if !m.health.recordProbe(out.Name, &batch.entries[i], out.OK, out.LatencyMS, out.HandshakeMS, out.Error, m.health.IsCooling(out.Name, m.nowMS())) {
 			return nil, errPoolGenerationChanged
 		}
 	}
@@ -254,4 +259,27 @@ func medianLatency(values []int64) int64 {
 		}
 	}
 	return sorted[len(sorted)/2]
+}
+
+// measureHandshakeMS 返回到节点入口的 TCP 握手耗时；不可达返回 0。
+//
+// 只做 TCP connect：不含 TLS、anytls 与出口请求，和只看「TCP ping」的工具同口径。
+// 池出站绑定 en1 直连，这里走宿主默认路由，当前环境下是同一条路径。
+func (m *Manager) measureHandshakeMS(ctx context.Context, entry RuntimeNodeEntry) int64 {
+	server := strings.TrimSpace(entry.Server)
+	if server == "" || entry.Port <= 0 || ctx.Err() != nil {
+		return 0
+	}
+	timeoutMS := min(m.probeTimeoutMS, 2000)
+	if timeoutMS <= 0 {
+		timeoutMS = 2000
+	}
+	dialer := net.Dialer{Timeout: time.Duration(timeoutMS) * time.Millisecond}
+	started := time.Now()
+	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(server, strconv.Itoa(entry.Port)))
+	if err != nil {
+		return 0
+	}
+	_ = conn.Close()
+	return time.Since(started).Milliseconds()
 }

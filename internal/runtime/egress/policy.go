@@ -95,6 +95,9 @@ type ProbeFact struct {
 	At        int64  `json:"at"`
 	Error     string `json:"error"`
 	Source    string `json:"source,omitempty"`
+	// HandshakeMS 是到节点入口的 TCP 握手耗时（不含 TLS 与代理协议）。
+	// 端到端延迟天然包含它；单独记录是为了和只看握手的工具对齐口径。
+	HandshakeMS int64 `json:"handshakeMs,omitempty"`
 }
 
 // DefaultNodePolicy 返回全部不拦截的默认策略。

@@ -173,6 +173,12 @@ function EgressPoolContent() {
   const activeDetail = activeNodeId || activeEntry?.nodeId || activeNode;
   const actionsDisabled = Boolean(busy || loading || error || !pageView);
   const accountLabel = (ref: string) => accountLabels[ref] || shortRef(ref);
+  const laneIssues = [
+    { refs: status?.laneOverflowAccounts, label: '等待车道' },
+    { refs: status?.reducedSessionAccounts, label: '会话车道减少' },
+    { refs: status?.sharedFallbackAccounts, label: '临时共享' }
+  ].filter(({ refs }) => refs?.length);
+  const hasLaneCount = status?.ready && status.laneCount != null && status.laneSlots != null;
 
   const runAction = async (key: string, action: () => Promise<EgressPoolActionResult>, success: string) => {
     if (actionsDisabled) return false;
@@ -248,13 +254,30 @@ function EgressPoolContent() {
       width: 86,
       render: (_value, node) => node.probe
         ? (
-          <Tooltip title={`探测于 ${formatAgo(node.probe.at, serverNow)}`}>
+          <Tooltip title={`端到端实测：TCP + TLS + 代理协议 + 出口请求。探测于 ${formatAgo(node.probe.at, serverNow)}`}>
             <span className="egress-latency" data-ok={node.probe.ok || undefined}>
               {node.probe.ok ? `${node.probe.latencyMs}ms` : '超时'}
             </span>
           </Tooltip>
         )
         : <span className="egress-muted">—</span>
+    },
+    {
+      // 链路只含到节点入口的 TCP 握手，和只看 TCP ping 的代理工具同口径；
+      // 端到端延迟天然包含它，两者放在一起才能解释「为什么几百 ms」。
+      title: '链路',
+      key: 'handshake',
+      width: 80,
+      render: (_value, node) => {
+        const handshake = node.probe?.handshakeMs;
+        return handshake
+          ? (
+            <Tooltip title="到节点入口的 TCP 握手耗时（不含 TLS 与代理协议）">
+              <span className="egress-handshake">{handshake}ms</span>
+            </Tooltip>
+          )
+          : <span className="egress-muted">—</span>;
+      }
     },
     {
       title: '请求',
@@ -348,11 +371,11 @@ function EgressPoolContent() {
                 aria-label={`全局出口切换到 ${node.label}`}
               />
             </Tooltip>
-            <Tooltip title="立即探测这个节点">
+            <Tooltip title={manual ? '已全局关闭，请先放行' : '立即探测这个节点'}>
               <Button
                 size="small"
                 icon={<ThunderboltOutlined />}
-                disabled={!node.nodeId || actionsDisabled || !status?.ready}
+                disabled={manual || !node.nodeId || actionsDisabled || !status?.ready}
                 loading={busy === `probe:${node.nodeId}`}
                 onClick={() => void runAction(`probe:${node.nodeId}`, () => egressPoolAPI.probe(node.nodeId), '探测完成')}
                 aria-label={`探测 ${node.label}`}
@@ -386,7 +409,7 @@ function EgressPoolContent() {
         <div>
           <div className="toolkit-panel-kicker">EGRESS POOL</div>
           <h2 id="egress-pool-title">出口池</h2>
-          <p>按池筛选只改变节点列表，不切换全局出口。手动关闭节点会影响全部池。</p>
+          <p>按池筛选只改变节点列表，不切换全局出口。手动关闭后，全部池都不再使用或探测该节点。</p>
         </div>
         <div className="toolkit-header-actions">
           <span className="egress-auto-refresh">
@@ -449,8 +472,20 @@ function EgressPoolContent() {
               {
                 label: '全局绑定账号',
                 value: `${view.boundAccounts.length} 个`,
-                detail: view.boundAccounts.slice(0, 3).map((entry) => accountLabel(entry.accountRef)).join('、') || '还没有账号绑定出口池',
-                tone: view.boundAccounts.length ? 'info' : 'neutral'
+                detail: hasLaneCount ? (
+                  <Tooltip trigger={['hover', 'focus']} title={laneIssues.length ? (
+                    <div className="egress-pool-list">
+                      {laneIssues.map(({ label, refs }) => <div key={label}>{label}：{refs?.map(accountLabel).join('、')}</div>)}
+                      <div>释放车道后自动重试；也可将同范围账号改为共享轮换。</div>
+                    </div>
+                  ) : view.boundAccounts.map((entry) => accountLabel(entry.accountRef)).join('、')}>
+                    <span tabIndex={0}>
+                      车道 {status.laneCount}/{status.laneSlots}
+                      {laneIssues.map(({ label, refs }) => ` · ${refs?.length} 个${label}`)}
+                    </span>
+                  </Tooltip>
+                ) : view.boundAccounts.slice(0, 3).map((entry) => accountLabel(entry.accountRef)).join('、') || '还没有账号绑定出口池',
+                tone: hasLaneCount && laneIssues.length ? 'warning' : view.boundAccounts.length ? 'info' : 'neutral'
               }
             ]}
           />

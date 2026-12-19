@@ -399,8 +399,8 @@ func (l *NodeHealthLedger) NodeInfo(name string) (RuntimeNodeEntry, bool) {
 }
 
 // RecordProbe 写入单次探测结果，若网络类冷却中的节点恢复成功则自动解除冷却并写盘。
-func (l *NodeHealthLedger) RecordProbe(name string, ok bool, latencyMS int64, probeErr string, reportFailure bool) {
-	if l.recordProbe(name, nil, ok, latencyMS, probeErr, reportFailure) {
+func (l *NodeHealthLedger) RecordProbe(name string, ok bool, latencyMS int64, handshakeMS int64, probeErr string, reportFailure bool) {
+	if l.recordProbe(name, nil, ok, latencyMS, handshakeMS, probeErr, reportFailure) {
 		_ = l.Save()
 	}
 }
@@ -411,7 +411,7 @@ func (entry RuntimeNodeEntry) sameRoute(other RuntimeNodeEntry) bool {
 
 // Batch probes share one snapshot and flush once. Never charge an old result
 // to a new controller generation that reused the same runtime tag.
-func (l *NodeHealthLedger) recordProbe(name string, expected *RuntimeNodeEntry, ok bool, latencyMS int64, probeErr string, reportFailure bool) bool {
+func (l *NodeHealthLedger) recordProbe(name string, expected *RuntimeNodeEntry, ok bool, latencyMS int64, handshakeMS int64, probeErr string, reportFailure bool) bool {
 	l.mu.Lock()
 	entry, found := l.entryByNameLocked(name)
 	if !found || (expected != nil && !entry.sameRoute(*expected)) {
@@ -432,10 +432,11 @@ func (l *NodeHealthLedger) recordProbe(name string, expected *RuntimeNodeEntry, 
 		lat = 0
 	}
 	stats.Probe = &ProbeFact{
-		OK:        ok,
-		LatencyMS: lat,
-		At:        at,
-		Error:     errText,
+		OK:          ok,
+		LatencyMS:   lat,
+		HandshakeMS: handshakeMS,
+		At:          at,
+		Error:       errText,
 	}
 	if ok && stats.CooldownUntil > at && stats.CooldownKind == "network" {
 		stats.CooldownUntil = 0

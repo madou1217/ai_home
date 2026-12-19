@@ -37,6 +37,8 @@ type NodeProbeOutcome struct {
 	OK        bool   `json:"ok"`
 	LatencyMS int64  `json:"latencyMs,omitempty"`
 	Error     string `json:"error,omitempty"`
+	// HandshakeMS 是到节点入口的 TCP 握手耗时，端到端延迟包含它。
+	HandshakeMS int64 `json:"handshakeMs,omitempty"`
 }
 
 // ProbeURLFor 返回上游被动探测使用的无凭据端点 URL（<origin>/v1/models）。

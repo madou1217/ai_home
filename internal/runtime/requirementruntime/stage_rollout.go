@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/madou1217/ai_home/application/requirements"
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
@@ -215,11 +216,14 @@ func (d *WorkDispatcher) closedStageModel(ctx context.Context, s *chatruntime.Se
 			target.Terminal = "turn.completed"
 		case "codex_tool_order_capacity":
 			// A bounded presentation-order failure is raised by this runtime,
-			// not by the model. The settled provider run is aborted by the
-			// runtime, so only a matching native turn_aborted proves the model
-			// context. The stage remains outcome_unknown until an operator
-			// inspects the original session and reviews external effects.
+			// not by the model. The provider may stay alive until the service
+			// restart aborts it, so its native turn_aborted can be later than
+			// the held runtime failure. Read through now, but still require the
+			// same bound native turn, model settings and native abort marker.
 			target.Terminal = "turn.interrupted"
+			if now := time.Now().UnixMilli(); now > target.NotAfter {
+				target.NotAfter = now
+			}
 		default:
 			return "", codexrollout.ErrStageContext
 		}

@@ -168,7 +168,9 @@ func collectStageTool(ev EventEnvelope, records map[string]stageToolRecord) bool
 	if id == "" || item["id"] != id || item["turnId"] != ev.TurnID {
 		return false
 	}
-	if kind == "message" || kind == "reasoning" {
+	if kind == "message" || kind == "reasoning" || kind == "notice" {
+		// Notices are presentation-only adapter notices, not executable tools.
+		// They never contribute to command resolution or failure counting.
 		return status != "unknown"
 	}
 	if kind != "tool" && kind != "shell" && kind != "file_change" {

@@ -44,9 +44,16 @@ func (r *EventRepository) unresolvedShells(ctx context.Context, session *Session
 	if stage != "do" && stage != "plan" || (stage == "plan") != plan || plan && (seq != 1 || held.ParentTurn != "" || requirementStage(session)["approvalMode"] != "plan") {
 		return nil, stageControlMismatch()
 	}
+	spanLimit := int64(32768)
+	if held.RuntimeAbort {
+		// A long native turn can emit far more than 32k streaming deltas. The
+		// runtime-abort inspection still reads the complete bounded interval;
+		// its upper bound is larger but finite.
+		spanLimit = 262144
+	}
 	if session.State != "idle" || target.native == "" || last.Type != "turn.failed" || last.Payload["outcomeUnknown"] != true ||
 		last.EventID == "" || last.EventID != held.EventID || last.SessionID != held.SessionID || last.RunID != held.RunID || last.TurnID != held.TurnID ||
-		last.Seq != held.Seq || last.At != held.At || last.Type != held.Type || last.Seq > session.LastEventSeq || seq < 0 || last.Seq <= seq || last.Seq-seq > 32768 {
+		last.Seq != held.Seq || last.At != held.At || last.Type != held.Type || last.Seq > session.LastEventSeq || seq < 0 || last.Seq <= seq || last.Seq-seq > spanLimit {
 		return nil, stageControlMismatch()
 	}
 	// A server restart may rebind the idle session after the held failure.

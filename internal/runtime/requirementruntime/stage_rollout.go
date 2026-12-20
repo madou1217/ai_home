@@ -207,6 +207,7 @@ func (d *WorkDispatcher) closedStageModel(ctx context.Context, s *chatruntime.Se
 		return "", codexrollout.ErrStageContext
 	}
 	target := codexrollout.HistoricalTurn{ThreadID: thread, TurnID: native, Cwd: s.ProjectPath, Terminal: end.Type, NotBefore: r.CreatedAt, NotAfter: end.At}
+	runtimeKilled := false
 	if end.Type == "turn.failed" {
 		failure, _ := end.Payload["error"].(map[string]any)
 		switch failure["code"] {
@@ -214,13 +215,21 @@ func (d *WorkDispatcher) closedStageModel(ctx context.Context, s *chatruntime.Se
 			// The provider reported its own terminal failure; the native rollout
 			// still records the completed turn and proves its model settings.
 			target.Terminal = "turn.completed"
-		case "codex_tool_order_capacity", "codex_app_server_notification_overflow":
-			// A bounded presentation-order or notification-queue failure is raised by this runtime,
+		case "codex_tool_order_capacity":
+			// A bounded presentation-order failure is raised by this runtime,
 			// not by the model. The provider may stay alive until the service
 			// restart aborts it, so its native turn_aborted can be later than
 			// the held runtime failure. Read through now, but still require the
 			// same bound native turn, model settings and native abort marker.
 			target.Terminal = "turn.interrupted"
+			if now := time.Now().UnixMilli(); now > target.NotAfter {
+				target.NotAfter = now
+			}
+		case "codex_app_server_notification_overflow":
+			// The dispatcher deliberately killed its own app-server for a full
+			// bounded notification queue. No native terminal can be appended
+			// after SIGKILL; verify the complete stable prefix and settings echo.
+			runtimeKilled = true
 			if now := time.Now().UnixMilli(); now > target.NotAfter {
 				target.NotAfter = now
 			}
@@ -233,7 +242,12 @@ func (d *WorkDispatcher) closedStageModel(ctx context.Context, s *chatruntime.Se
 		return "", err
 	}
 	defer file.Close()
-	proof, err := target.ReadStageContext(ctx, file)
+	var proof codexrollout.StageContext
+	if runtimeKilled {
+		proof, err = target.ReadKilledStageContext(ctx, file)
+	} else {
+		proof, err = target.ReadStageContext(ctx, file)
+	}
 	if err != nil && !errors.Is(err, codexrollout.ErrStageContext) {
 		return "", requirements.ErrStageEvidenceUnavailable
 	}

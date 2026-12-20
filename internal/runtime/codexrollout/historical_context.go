@@ -117,7 +117,7 @@ func (t HistoricalTurn) ReadStageContext(ctx context.Context, file *os.File) (St
 	}
 	var proof *StageContext
 	err := t.readStageSnapshot(ctx, file, func(scan *bufio.Scanner) bool {
-		proof = t.readStageWindow(ctx, scan, end)
+		proof = t.readStageWindow(ctx, scan, end, false)
 		return proof != nil
 	})
 	if err != nil {
@@ -126,7 +126,26 @@ func (t HistoricalTurn) ReadStageContext(ctx context.Context, file *os.File) (St
 	return *proof, nil
 }
 
-func (t HistoricalTurn) readStageWindow(ctx context.Context, scan *bufio.Scanner, end string) *StageContext {
+// ReadKilledStageContext proves the bound turn's settings when this runtime
+// deliberately killed its own app-server for a bounded-queue overflow. The
+// child cannot append turn_aborted after SIGKILL. This is only for a stable,
+// already closed file and still requires the managed session header, exact
+// turn ownership, ordered contexts/compactions and a complete settings echo.
+// Callers must separately establish that the session is idle and effects were
+// reviewed by an operator. It never authorizes retry or acceptance.
+func (t HistoricalTurn) ReadKilledStageContext(ctx context.Context, file *os.File) (StageContext, error) {
+	var proof *StageContext
+	err := t.readStageSnapshot(ctx, file, func(scan *bufio.Scanner) bool {
+		proof = t.readStageWindow(ctx, scan, "", true)
+		return proof != nil
+	})
+	if err != nil {
+		return StageContext{}, err
+	}
+	return *proof, nil
+}
+
+func (t HistoricalTurn) readStageWindow(ctx context.Context, scan *bufio.Scanner, end string, allowUnclosed bool) *StageContext {
 	var header, started, closed bool
 	var contexts stageContexts
 	previous := t.NotBefore
@@ -176,11 +195,17 @@ func (t HistoricalTurn) readStageWindow(ctx context.Context, scan *bufio.Scanner
 		case kind == "compacted" && contexts.compact(p):
 		case kind == "turn_context" && contexts.observe(t, p):
 		case settings && contexts.settings(t, p):
-		case kind == "event_msg" && event == end && contexts.ready():
+		case kind == "event_msg" && (allowUnclosed && (event == "turn_aborted" || event == "task_complete") || event == end) && contexts.ready():
 			closed = true
 		default:
 			return nil
 		}
+	}
+	if allowUnclosed {
+		if !header || !started || !contexts.ready() {
+			return nil
+		}
+		return &contexts.proof
 	}
 	if !closed {
 		return nil

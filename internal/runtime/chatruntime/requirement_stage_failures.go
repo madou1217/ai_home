@@ -109,6 +109,14 @@ func (r *EventRepository) unresolvedShells(ctx context.Context, session *Session
 					return nil, stageControlMismatch()
 				}
 			case "timeline.item.delta", "turn.phase.changed", "turn.metrics.updated":
+			case "timeline.item.updated":
+				// Patch previews only enrich an in-progress card. They do not
+				// create or settle a command and are safe to ignore only for a
+				// verified runtime abort whose native command tree is checked
+				// separately by verifyHeldShells.
+				if !held.RuntimeAbort {
+					return nil, stageControlMismatch()
+				}
 			default:
 				return nil, stageControlMismatch()
 			}

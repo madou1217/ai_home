@@ -229,7 +229,21 @@ func stageApproval(item *Requirement, sha string) error {
 	return item.checkReviewSource()
 }
 
+// A Do launch can be blocked before the provider creates any native turn
+// (for example, its resume frame exceeded the runtime bound). That attempt
+// had no workspace exit snapshot; its input boundary is still the exact
+// tree, so replanning may verify and reuse it without inventing a turn.
+func (r StageRun) preNativeNotStarted() bool {
+	if r.Status != "blocked" || r.Stage != "do" || r.InputBoundarySHA == "" || r.BoundarySHA != "" {
+		return false
+	}
+	return r.BlockedReason == "阶段在建立原生线程之前失败" || r.BlockedReason == "原生历史帧超过上限，尚未建立本轮原生轮次"
+}
+
 func (r StageRun) continuationBoundary() (string, string, error) {
+	if r.preNativeNotStarted() {
+		return r.InputBoundarySHA, r.InputBoundaryParent, nil
+	}
 	if r.BoundarySHA != "" && (r.Stage != "do" || r.TurnID != "" && r.BoundaryTurnID == r.TurnID) {
 		return r.BoundarySHA, r.BoundaryParent, nil
 	}

@@ -16,7 +16,10 @@ import (
 
 const (
 	// 协议帧与在途请求有明确上限；历史读取用分页，不用无限内存吸收任意 stdout。
-	maxCodexRPCFrameBytes   = 32 << 20
+	// Resuming a long-lived native thread can return one large history/context
+	// frame; 32 MiB rejected an actual 91 MiB session before its new turn. Keep
+	// a finite 256 MiB ceiling for this trusted local child process.
+	maxCodexRPCFrameBytes   = 256 << 20
 	maxCodexPendingRequests = 256
 )
 

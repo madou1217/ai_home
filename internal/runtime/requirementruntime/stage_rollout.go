@@ -208,10 +208,21 @@ func (d *WorkDispatcher) closedStageModel(ctx context.Context, s *chatruntime.Se
 	target := codexrollout.HistoricalTurn{ThreadID: thread, TurnID: native, Cwd: s.ProjectPath, Terminal: end.Type, NotBefore: r.CreatedAt, NotAfter: end.At}
 	if end.Type == "turn.failed" {
 		failure, _ := end.Payload["error"].(map[string]any)
-		if failure["code"] != "codex_turn_failed" {
+		switch failure["code"] {
+		case "codex_turn_failed":
+			// The provider reported its own terminal failure; the native rollout
+			// still records the completed turn and proves its model settings.
+			target.Terminal = "turn.completed"
+		case "codex_tool_order_capacity":
+			// A bounded presentation-order failure is raised by this runtime,
+			// not by the model. The settled provider run is aborted by the
+			// runtime, so only a matching native turn_aborted proves the model
+			// context. The stage remains outcome_unknown until an operator
+			// inspects the original session and reviews external effects.
+			target.Terminal = "turn.interrupted"
+		default:
 			return "", codexrollout.ErrStageContext
 		}
-		target.Terminal = "turn.completed"
 	}
 	file, err := d.boundStageFile(spec.AccountRef, obs)
 	if err != nil {

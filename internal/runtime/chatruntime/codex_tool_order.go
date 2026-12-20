@@ -360,7 +360,14 @@ func codexRawToolIdentity(item map[string]any) (string, []string, string) {
 		}
 		return "call", aliases, sourceID
 	case "function_call_output", "custom_tool_call_output", "tool_search_output":
-		return "output", []string{asString(item["call_id"]), sourceID}, sourceID
+		// Only the originating call_id can match a tool call. The output record's
+		// own id (for example fco_...) is unique to the output item; treating it as
+		// a call alias leaks every output into outputsBeforeCalls on long turns.
+		callID := asString(item["call_id"])
+		if callID == "" {
+			return "output", []string{sourceID}, sourceID
+		}
+		return "output", []string{callID}, sourceID
 	default:
 		return "", nil, ""
 	}

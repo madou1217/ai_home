@@ -1471,6 +1471,19 @@ func (d *CodexSessionDriver) observe(active *codexActiveTurn, msg CodexJSONRPCMe
 	if obs.Compaction {
 		if obs.Err != nil {
 			active.settle(nil, obs.Err)
+			return
+		}
+		// Automatic compaction discards tool calls emitted at the end of the
+		// preceding attempt; they never receive typed lifecycle events or raw
+		// outputs. Release those empty slots now, otherwise the first phantom
+		// call pins the head of the ordering queue and every later tool event
+		// accumulates until codex_tool_order_capacity fails an otherwise live
+		// turn. Flush still writes all already queued events in order.
+		if active.toolOrder != nil {
+			if err := active.toolOrder.Flush(); err != nil {
+				active.settle(nil, err)
+				return
+			}
 		}
 		return
 	}

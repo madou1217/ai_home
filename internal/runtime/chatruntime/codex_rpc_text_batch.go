@@ -22,7 +22,8 @@ type codexTextBatch struct {
 func codexBatchableText(method string, raw json.RawMessage) *codexTextBatch {
 	var indexField string
 	switch method {
-	case "item/agentMessage/delta", "item/plan/delta":
+	case "item/agentMessage/delta", "item/plan/delta",
+		"item/commandExecution/outputDelta", "item/fileChange/outputDelta":
 	case "item/reasoning/textDelta":
 		indexField = "contentIndex"
 	case "item/reasoning/summaryTextDelta":

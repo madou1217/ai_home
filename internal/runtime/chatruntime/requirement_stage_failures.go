@@ -68,7 +68,7 @@ func (r *EventRepository) unresolvedShells(ctx context.Context, session *Session
 		return r.checkProjectionPrefix(ctx, session, submit, target, held)
 	}
 	if held.RuntimeAbort {
-		if failure["code"] != "codex_tool_order_capacity" {
+		if failure["code"] != "codex_tool_order_capacity" && failure["code"] != "codex_app_server_notification_overflow" {
 			return nil, stageControlMismatch()
 		}
 	} else if failure["code"] != "codex_turn_failed" {

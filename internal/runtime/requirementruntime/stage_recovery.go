@@ -95,7 +95,7 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 	}
 	claim := chatruntime.StageHold{EventEnvelope: event.EventEnvelope}
 	failure, _ := event.Payload["error"].(map[string]any)
-	runtimeAbort := failure["code"] == "codex_tool_order_capacity"
+	runtimeAbort := failure["code"] == "codex_tool_order_capacity" || failure["code"] == "codex_app_server_notification_overflow"
 	claim.RuntimeAbort = runtimeAbort
 	projection := failure["code"] == "stage_projection_timeout" || failure["code"] == "stage_projection_busy"
 	if r.Stage == "plan" && (!projection || r.Attempt != 1 || r.Generation != 1 || actual.Sandbox != "readOnly" || actual.ApprovalPolicy != "never" || actual.NetworkAccess == nil || *actual.NetworkAccess) {

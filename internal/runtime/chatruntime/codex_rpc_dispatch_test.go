@@ -140,7 +140,7 @@ func TestCodexDispatchTextBoundaries(t *testing.T) {
 		{name: "future field", method: "item/plan/delta", first: map[string]any{"metadata": "keep"}},
 		{name: "missing turn", method: "item/plan/delta", first: map[string]any{"turnId": ""}},
 		{name: "wrong delta type", method: "item/plan/delta", first: map[string]any{"delta": false}},
-		{name: "tool output", method: "item/commandExecution/outputDelta"},
+		{name: "tool output", method: "item/commandExecution/outputDelta", merge: true},
 		{name: "server request", method: "item/plan/delta", request: true},
 		{name: "item completion", method: "item/plan/delta", nextMethod: "item/completed"},
 	} {

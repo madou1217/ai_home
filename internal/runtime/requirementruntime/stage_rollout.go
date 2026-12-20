@@ -214,8 +214,8 @@ func (d *WorkDispatcher) closedStageModel(ctx context.Context, s *chatruntime.Se
 			// The provider reported its own terminal failure; the native rollout
 			// still records the completed turn and proves its model settings.
 			target.Terminal = "turn.completed"
-		case "codex_tool_order_capacity":
-			// A bounded presentation-order failure is raised by this runtime,
+		case "codex_tool_order_capacity", "codex_app_server_notification_overflow":
+			// A bounded presentation-order or notification-queue failure is raised by this runtime,
 			// not by the model. The provider may stay alive until the service
 			// restart aborts it, so its native turn_aborted can be later than
 			// the held runtime failure. Read through now, but still require the

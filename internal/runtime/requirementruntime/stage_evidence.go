@@ -162,9 +162,15 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 	}
 	o.Subagents = stageSubagents(items, o.TurnID, o.NativeThreadID, r.Subagents)
 	if terminal != "" {
-		if o.NativeThreadID == "" && terminal == "turn.failed" && str(s.RuntimeBinding["nativeSessionId"]) == "" {
+		failure, _ := last.Payload["error"].(map[string]any)
+		preNativeFrameFailure := r.NativeThreadID == "" && terminal == "turn.failed" &&
+			(failure["code"] == "codex_app_server_frame_too_large" || failure["code"] == "codex_app_server_disconnected" && failure["message"] == "codex_app_server_frame_too_large")
+		if o.NativeThreadID == "" && terminal == "turn.failed" && (str(s.RuntimeBinding["nativeSessionId"]) == "" || preNativeFrameFailure) {
 			o.State = "not_started"
 			o.Reason = "阶段在建立原生线程之前失败"
+			if preNativeFrameFailure {
+				o.Reason = "原生历史帧超过上限，尚未建立本轮原生轮次"
+			}
 			return o, nil
 		}
 		if o.Subagents != nil {

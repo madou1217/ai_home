@@ -162,9 +162,7 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 	}
 	o.Subagents = stageSubagents(items, o.TurnID, o.NativeThreadID, r.Subagents)
 	if terminal != "" {
-		failure, _ := last.Payload["error"].(map[string]any)
-		preNativeFrameFailure := r.NativeThreadID == "" && terminal == "turn.failed" &&
-			(failure["code"] == "codex_app_server_frame_too_large" || failure["code"] == "codex_app_server_disconnected" && failure["message"] == "codex_app_server_frame_too_large")
+		preNativeFrameFailure := r.NativeThreadID == "" && preNativeStageFrameFailure(last.EventEnvelope)
 		if o.NativeThreadID == "" && terminal == "turn.failed" && (str(s.RuntimeBinding["nativeSessionId"]) == "" || preNativeFrameFailure) {
 			o.State = "not_started"
 			o.Reason = "阶段在建立原生线程之前失败"
@@ -426,6 +424,17 @@ func (d *WorkDispatcher) StopStage(ctx context.Context, item requirements.Requir
 	}
 }
 
+// A large history frame can fail while resuming an existing thread, before
+// turn/start creates and anchors a native turn for this stage attempt.
+func preNativeStageFrameFailure(ev chatruntime.EventEnvelope) bool {
+	if ev.Type != "turn.failed" || ev.Payload["outcomeUnknown"] == true {
+		return false
+	}
+	failure, _ := ev.Payload["error"].(map[string]any)
+	return failure["code"] == "codex_app_server_frame_too_large" ||
+		failure["code"] == "codex_app_server_disconnected" && failure["message"] == "codex_app_server_frame_too_large"
+}
+
 func (d *WorkDispatcher) VerifyStageStopped(ctx context.Context, item requirements.Requirement, r requirements.StageRun) error {
 	return d.verifyStageStopped(ctx, item, r, false)
 }
@@ -490,6 +499,11 @@ func (d *WorkDispatcher) verifyStageStopped(ctx context.Context, item requiremen
 	// A launch or pre-binding verification failure can end the turn before a
 	// native thread identity exists. The session is idle with a terminal
 	// failure and has no bound native turn, so no native subtree can be live.
+	if r.NativeThreadID == "" && preNativeStageFrameFailure(terminal.EventEnvelope) {
+		// The oversized frame occurred before a new native turn was anchored.
+		// The prior thread is not the target of this attempt; do not inspect it.
+		return nil
+	}
 	if r.NativeThreadID == "" && strings.TrimSpace(str(sess.RuntimeBinding["nativeSessionId"])) == "" &&
 		strings.TrimSpace(str(sess.RuntimeBinding["stageNativeTurnId"])) == "" {
 		return nil

@@ -24,9 +24,10 @@ type stageToolRecord struct {
 }
 
 type stageShellEvidence struct {
-	projection *codexrollout.ClosedProjection
-	commands   map[string]stageToolRecord
-	unresolved int
+	projection   *codexrollout.ClosedProjection
+	commands     map[string]stageToolRecord
+	unresolved   int
+	runtimeAbort bool
 }
 
 // Require an intact, bounded submission. Only known, paired tool records are
@@ -59,11 +60,15 @@ func (r *EventRepository) unresolvedShells(ctx context.Context, session *Session
 		}
 		return r.checkProjectionPrefix(ctx, session, submit, target, held)
 	}
-	if failure["code"] != "codex_turn_failed" {
+	if held.RuntimeAbort {
+		if failure["code"] != "codex_tool_order_capacity" {
+			return nil, stageControlMismatch()
+		}
+	} else if failure["code"] != "codex_turn_failed" {
 		return nil, stageControlMismatch()
 	}
 	records := map[string]stageToolRecord{}
-	evidence := &stageShellEvidence{commands: map[string]stageToolRecord{}}
+	evidence := &stageShellEvidence{commands: map[string]stageToolRecord{}, runtimeAbort: held.RuntimeAbort}
 	queued, started := false, false
 	for seq < last.Seq {
 		page, err := r.List(ctx, session.SessionID, seq, &last.Seq, 512)
@@ -120,7 +125,7 @@ func (r *EventRepository) unresolvedShells(ctx context.Context, session *Session
 			}
 		}
 	}
-	if !started || evidence.unresolved == 0 {
+	if !started || evidence.unresolved == 0 && !evidence.runtimeAbort {
 		return nil, stageControlMismatch()
 	}
 	return evidence, nil
@@ -223,6 +228,33 @@ func verifyHeldShells(ctx context.Context, c CodexRPCClient, target stageControl
 	}
 	if evidence.projection != nil {
 		return evidence.verifyCompletedTurn(turn, items)
+	}
+	if evidence.runtimeAbort {
+		// The runtime failed the stage, not the provider. It may abort a native
+		// turn whose canonical projection is incomplete because the bounded
+		// presentation queue stopped first. Recovery still requires a native
+		// interrupted turn and every native command already terminal; it never
+		// accepts in-progress work, an unknown exit, or a running child.
+		if turn["status"] != "interrupted" {
+			return stageControlMismatch()
+		}
+		for _, raw := range items {
+			item, ok := raw.(map[string]any)
+			if !ok || item["id"] == "" {
+				return stageControlMismatch()
+			}
+			status, _ := item["status"].(string)
+			if status == "inProgress" {
+				return stageControlMismatch()
+			}
+			if item["type"] == "commandExecution" {
+				exit, valid := asSafeInt64(item["exitCode"])
+				if !valid || status != "completed" && status != "failed" || (exit == 0) != (status == "completed") {
+					return stageControlMismatch()
+				}
+			}
+		}
+		return nil
 	}
 	if turn["status"] != "failed" {
 		return stageControlMismatch()

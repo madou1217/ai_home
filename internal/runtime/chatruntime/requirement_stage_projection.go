@@ -11,8 +11,9 @@ import (
 // StageHold is built from the stored submission, never from an HTTP body.
 type StageHold struct {
 	EventEnvelope
-	Projection *codexrollout.ClosedProjection
-	ParentTurn string
+	Projection   *codexrollout.ClosedProjection
+	ParentTurn   string
+	RuntimeAbort bool
 }
 
 // Resuming a thread may import the previous turn between turn.started and

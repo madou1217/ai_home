@@ -95,6 +95,8 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 	}
 	claim := chatruntime.StageHold{EventEnvelope: event.EventEnvelope}
 	failure, _ := event.Payload["error"].(map[string]any)
+	runtimeAbort := failure["code"] == "codex_tool_order_capacity"
+	claim.RuntimeAbort = runtimeAbort
 	projection := failure["code"] == "stage_projection_timeout" || failure["code"] == "stage_projection_busy"
 	if r.Stage == "plan" && (!projection || r.Attempt != 1 || r.Generation != 1 || actual.Sandbox != "readOnly" || actual.ApprovalPolicy != "never" || actual.NetworkAccess == nil || *actual.NetworkAccess) {
 		return "", empty, requirements.ErrConflict
@@ -143,8 +145,11 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 		return "", empty, fmt.Errorf("%w: 原生失败轮次的模型凭证缺失或不匹配", requirements.ErrConflict)
 	}
 	n, err := c.InspectHeldStage(ctx, sess, cmd, claim)
-	if err != nil || n < 0 || n == 0 && r.Stage != "plan" {
+	if err != nil || n < 0 || n == 0 && r.Stage != "plan" && !runtimeAbort {
 		return "", empty, heldInspectionError(err)
+	}
+	if runtimeAbort {
+		return native, requirements.StageRecoveryEvidence{RuntimeAbort: &requirements.RuntimeAbortRecovery{UnresolvedCommands: n}}, nil
 	}
 	if p := claim.Projection; p != nil {
 		receipt := requirements.ProjectionRecovery{

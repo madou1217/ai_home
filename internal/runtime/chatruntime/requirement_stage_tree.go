@@ -256,7 +256,7 @@ func (s *Service) InspectHeldStage(ctx context.Context, original *Session, submi
 	// Zero is meaningful only after checkProjectionPrefix verified a full
 	// failed draft and all its commands, and the actor confirmed quiescence.
 	structuredPlanComplete := held.Projection != nil && held.Projection.Plan != nil && held.Projection.Plan.Structured
-	if !quiet || count < 0 || count == 0 && !held.finishedPlan() && !structuredPlanComplete {
+	if !quiet || count < 0 || count == 0 && !held.RuntimeAbort && !held.finishedPlan() && !structuredPlanComplete {
 		return 0, stageControlMismatch()
 	}
 	return count, nil

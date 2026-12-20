@@ -76,7 +76,15 @@ type DoCompletionRecovery struct {
 // boundary; external effects remain an explicit operator decision.
 type LostRunRecovery struct{}
 
+// RuntimeAbortRecovery records a runtime-owned failure (not a model verdict)
+// that left the native turn aborted. The native provider context and the
+// quiescent thread are verified separately; this is never acceptance evidence.
+type RuntimeAbortRecovery struct {
+	UnresolvedCommands int `json:"unresolvedCommands"`
+}
+
 type StageRecoveryEvidence struct {
+	RuntimeAbort   *RuntimeAbortRecovery `json:"runtimeAbort,omitempty"`
 	MixedExit      *MixedExitRecovery    `json:"mixedExit,omitempty"`
 	Interactive    *InteractiveRecovery  `json:"interactive,omitempty"`
 	DoCompletion   *DoCompletionRecovery `json:"doCompletion,omitempty"`
@@ -181,8 +189,16 @@ func (s *Service) verifyRecovery(ctx context.Context, item Requirement, old Stag
 		return "", empty, recoveryBase{}, err
 	}
 	if proof.Kind == "run.lost" || evidence.LostRun != nil {
-		if native == "" || old.Stage != "do" || evidence.LostRun == nil || evidence.Projection != nil || evidence.Interactive != nil ||
+		if native == "" || old.Stage != "do" || evidence.LostRun == nil || evidence.RuntimeAbort != nil || evidence.Projection != nil || evidence.Interactive != nil ||
 			evidence.MixedExit != nil || evidence.DoCompletion != nil || evidence.DiscardedPlan != nil || evidence.FailedCommands != 0 {
+			return "", empty, recoveryBase{}, ErrConflict
+		}
+		return native, evidence, base, nil
+	}
+	if a := evidence.RuntimeAbort; a != nil {
+		if native == "" || old.Stage != "do" || proof.Kind != "turn.failed" || evidence.Projection != nil || evidence.Interactive != nil ||
+			evidence.MixedExit != nil || evidence.DoCompletion != nil || evidence.LostRun != nil || evidence.DiscardedPlan != nil || evidence.FailedCommands != 0 ||
+			a.UnresolvedCommands < 0 || a.UnresolvedCommands > 32768 {
 			return "", empty, recoveryBase{}, ErrConflict
 		}
 		return native, evidence, base, nil

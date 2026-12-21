@@ -402,8 +402,8 @@ func (r *SessionRepository) UpdateRuntimeBinding(ctx context.Context, sessionID 
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `
-			UPDATE chat_runtime_sessions SET runtime_binding_json = ?, updated_at = ? WHERE session_id = ?
-		`, bindingText, r.db.clock(), sess.SessionID); err != nil {
+			UPDATE chat_runtime_sessions SET runtime_binding_json = ? WHERE session_id = ?
+		`, bindingText, sess.SessionID); err != nil {
 			return err
 		}
 		evType := "session.runtime.bound"
@@ -474,9 +474,9 @@ func (r *SessionRepository) UpdateExecutionContext(ctx context.Context, sessionI
 		}
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE chat_runtime_sessions
-			SET execution_account_ref = ?, runtime_binding_json = ?, capability_snapshot_json = ?, updated_at = ?
+			SET execution_account_ref = ?, runtime_binding_json = ?, capability_snapshot_json = ?
 			WHERE session_id = ?
-		`, ref, bText, cText, r.db.clock(), sess.SessionID); err != nil {
+		`, ref, bText, cText, sess.SessionID); err != nil {
 			return err
 		}
 		if _, err := r.events.appendInTx(ctx, tx, sess.SessionID, EventDraft{
@@ -513,6 +513,27 @@ func (r *SessionRepository) UpdateCapabilitySnapshot(ctx context.Context, sessio
 	return updated, err
 }
 
+// SetActivityAt 用原生会话载体的最后写入时间初始化新建会话的活动时间。
+// 只改 updated_at、不追加事件：它描述「这条原生对话最后一次活动」，
+// 而不是 canonical 记录自身被创建。缺失活动时间（at<=0）时保持原值。
+func (r *SessionRepository) SetActivityAt(ctx context.Context, sessionID string, at int64) error {
+	if at <= 0 {
+		return nil
+	}
+	return r.db.withTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `
+			UPDATE chat_runtime_sessions SET updated_at = ? WHERE session_id = ?
+		`, at, sessionID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return NewError("chat_session_not_found", http.StatusNotFound, nil)
+		}
+		return nil
+	})
+}
+
 func (r *SessionRepository) UpdatePolicy(ctx context.Context, sessionID string, patch map[string]any) (*Session, error) {
 	var updated *Session
 	err := r.db.withTx(ctx, func(tx *sql.Tx) error {
@@ -540,8 +561,8 @@ func (r *SessionRepository) updatePolicyInTx(ctx context.Context, tx *sql.Tx, se
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE chat_runtime_sessions SET policy_json = ?, updated_at = ? WHERE session_id = ?
-	`, policyText, r.db.clock(), sess.SessionID); err != nil {
+		UPDATE chat_runtime_sessions SET policy_json = ? WHERE session_id = ?
+	`, policyText, sess.SessionID); err != nil {
 		return nil, err
 	}
 	if _, err := r.events.appendInTx(ctx, tx, sess.SessionID, EventDraft{

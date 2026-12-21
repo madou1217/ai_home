@@ -9,6 +9,21 @@ import (
 
 const PrewarmRetainedEventWindow int64 = 1000
 
+// sessionRecordEventTypes 是「只是记录本身被建立或改写」的事件类型。
+// 它们不是对话活动：打开会话、物化原生会话、重绑定执行账号或改策略都不该
+// 把会话的 updated_at 推到当前时间，否则列表会按浏览顺序重排。
+var sessionRecordEventTypes = map[string]bool{
+	"session.created":         true,
+	"session.runtime.bound":   true,
+	"session.runtime.rebound": true,
+	"session.policy.changed":  true,
+}
+
+// isSessionActivityEvent 判断事件是否代表真实的对话活动（会推进 updated_at）。
+func isSessionActivityEvent(eventType string) bool {
+	return !sessionRecordEventTypes[eventType]
+}
+
 // EventBounds 描述会话持久化事件序列上下界与计数。
 type EventBounds struct {
 	FirstSeq *int64 `json:"firstSeq"`
@@ -228,8 +243,13 @@ func (r *EventRepository) appendRecordingInTx(ctx context.Context, tx *sql.Tx, s
 		`, sessionID, seq-PrewarmRetainedEventWindow); err != nil {
 			return EventEnvelope{}, err
 		}
+	} else if isSessionActivityEvent(env.Type) {
+		// 活动时间只向前推进：补导历史事件带着原生旧时间，不能把「最后活动」倒拨。
+		if _, err := tx.ExecContext(ctx, `UPDATE chat_runtime_sessions SET last_event_seq = ?, updated_at = MAX(updated_at, ?) WHERE session_id = ?`, seq, env.At, sessionID); err != nil {
+			return EventEnvelope{}, err
+		}
 	} else {
-		if _, err := tx.ExecContext(ctx, `UPDATE chat_runtime_sessions SET last_event_seq = ?, updated_at = ? WHERE session_id = ?`, seq, env.At, sessionID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE chat_runtime_sessions SET last_event_seq = ? WHERE session_id = ?`, seq, sessionID); err != nil {
 			return EventEnvelope{}, err
 		}
 	}

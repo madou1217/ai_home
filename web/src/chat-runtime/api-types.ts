@@ -49,7 +49,7 @@ export interface SessionResolution {
 
 /** Directory reads intentionally omit capability snapshots and execution details. */
 export type DirectorySession = Pick<ChatRuntimeSession,
-  'sessionId' | 'provider' | 'executionAccountRef' | 'projectPath' | 'state' | 'updatedAt'
+  'sessionId' | 'provider' | 'executionAccountRef' | 'projectPath' | 'state' | 'createdAt' | 'updatedAt'
   | 'policy' | 'runtimeBinding' | 'unboundFailure' | 'activeTurn'>;
 
 export interface SessionDirectoryPage {

@@ -54,6 +54,7 @@ export function parseSessionDirectory(
     return {
       projectPath, sessionId: text(row.sessionId, code), provider: text(row.provider, code),
       executionAccountRef: text(row.executionAccountRef, code), state: sessionState(row.state),
+      createdAt: nonNegativeInteger(row.createdAt, code),
       updatedAt: nonNegativeInteger(row.updatedAt, code), unboundFailure: row.unboundFailure === true,
       runtimeBinding: { nativeSessionId },
       policy: { title: row.title, model: row.model, lineage: row.branch === true },

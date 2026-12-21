@@ -4248,6 +4248,8 @@ export interface Session {
   id: string;
   runtimeSessionId?: string;
   title: string;
+  /** canonical 记录被创建的时间；与 updatedAt 相同说明它还没有过对话活动。 */
+  createdAt?: number;
   updatedAt: number;
   provider: Provider;
   accountRef?: string;

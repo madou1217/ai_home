@@ -941,6 +941,15 @@ func ProjectCodexSessionHistory(resp map[string]any, threadID, runtimeID string)
 		}
 		tid := strings.TrimSpace(asString(turn["id"]))
 		turnStatus := asString(turn["status"])
+		// Turn 级时间只有秒；item 自带毫秒，缺 item 时间时用它兜底。
+		turnStartedMs, _ := coerceInt64(turn["startedAt"])
+		turnCompletedMs, _ := coerceInt64(turn["completedAt"])
+		if turnStartedMs > 0 && turnStartedMs < 1e12 {
+			turnStartedMs *= 1000
+		}
+		if turnCompletedMs > 0 && turnCompletedMs < 1e12 {
+			turnCompletedMs *= 1000
+		}
 		items, _ := turn["items"].([]any)
 		for _, rawItem := range items {
 			im, okI := rawItem.(map[string]any)
@@ -952,7 +961,24 @@ func ProjectCodexSessionHistory(resp map[string]any, threadID, runtimeID string)
 				continue
 			}
 			completed := turnStatus != "inProgress" || asString(im["status"]) != "inProgress"
-			tlItem := BuildCodexTimelineItem(im, map[string]any{}, completed)
+			// 导入的历史必须保留原生时间：item 的 createdAt 来自原生事件，会话活动
+			// 时间也由这些事件推进，否则每次导入都会把「最后活动」写成导入时刻。
+			startedAtMs, okStarted := coerceInt64(im["startedAtMs"])
+			completedAtMs, okCompleted := coerceInt64(im["completedAtMs"])
+			if !okStarted || startedAtMs <= 0 {
+				startedAtMs = turnStartedMs
+			}
+			if !okCompleted || completedAtMs <= 0 {
+				completedAtMs = turnCompletedMs
+			}
+			params := map[string]any{}
+			if startedAtMs > 0 {
+				params["startedAtMs"] = startedAtMs
+			}
+			if completedAtMs > 0 {
+				params["completedAtMs"] = completedAtMs
+			}
+			tlItem := BuildCodexTimelineItem(im, params, completed)
 			if tid != "" {
 				tlItem["turnId"] = tid
 			}
@@ -960,7 +986,7 @@ func ProjectCodexSessionHistory(resp map[string]any, threadID, runtimeID string)
 			if completed {
 				evType = "timeline.item.completed"
 			}
-			drafts = append(drafts, EventDraft{
+			draft := EventDraft{
 				EventID: codexHistoryEventID(threadID, tid, itemID),
 				Type:    evType,
 				TurnID:  tid,
@@ -970,7 +996,15 @@ func ProjectCodexSessionHistory(resp map[string]any, threadID, runtimeID string)
 					RuntimeID: firstNonEmptyStr(runtimeID, "codex:history"),
 				},
 				Payload: map[string]any{"item": tlItem},
-			})
+			}
+			at := completedAtMs
+			if at <= 0 {
+				at = startedAtMs
+			}
+			if at > 0 {
+				draft.At = &at
+			}
+			drafts = append(drafts, draft)
 		}
 	}
 	return drafts, nil

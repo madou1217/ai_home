@@ -347,6 +347,7 @@ function projectRuntimeSession(
     // runtime surface rejects the existing session as an account mismatch.
     runtimeSessionId: session.sessionId,
     title: sessionTitle(session.policy.title),
+    createdAt: session.createdAt,
     updatedAt: session.updatedAt,
     provider: session.provider as Provider,
     accountRef: session.executionAccountRef,
@@ -393,9 +394,19 @@ function mergeProjectSessions(
   };
 }
 
+// 记录被创建/物化不是对话活动：打开一个原生会话会新建 canonical 记录并写入
+// 当前时间，但它并不代表这条会话刚有过消息。只有 updatedAt 明显晚于 createdAt
+// 才能说明该记录真的被对话事件推进过；否则以原生历史的活动时间为准。
+// 容差覆盖旧版本把 session.created 自身的写入时间算进 updated_at 的偏移。
+const RECORD_TOUCH_WINDOW_MS = 10_000;
+
 function mergeSessionHistory(history: Session, canonical: Session): Session {
   const canonicalTitle = sessionTitle(canonical.title);
   const historyTitle = sessionTitle(history.title);
+  const canonicalActivityAt = canonical.createdAt !== undefined
+    && canonical.updatedAt - canonical.createdAt < RECORD_TOUCH_WINDOW_MS
+    ? 0
+    : canonical.updatedAt;
   return {
     ...canonical,
     ...history,
@@ -408,7 +419,7 @@ function mergeSessionHistory(history: Session, canonical: Session): Session {
       title: isPlaceholderTitle(canonicalTitle) && !isPlaceholderTitle(historyTitle)
         ? history.title : canonical.title,
     } : {}),
-    updatedAt: Math.max(history.updatedAt, canonical.updatedAt),
+    updatedAt: Math.max(history.updatedAt, canonicalActivityAt),
     status: canonical.status,
   };
 }

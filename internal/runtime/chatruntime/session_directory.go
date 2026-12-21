@@ -15,6 +15,7 @@ type DirectorySession struct {
 	ExecutionAccountRef string `json:"executionAccountRef"`
 	ProjectPath         string `json:"projectPath"`
 	State               string `json:"state"`
+	CreatedAt           int64  `json:"createdAt"`
 	UpdatedAt           int64  `json:"updatedAt"`
 	NativeSessionID     string `json:"nativeSessionId,omitempty"`
 	Title               string `json:"title"`
@@ -42,7 +43,7 @@ func (s *Service) ListSessionDirectory(ctx context.Context, paths []string) ([]D
 // One prepared, index-ordered LIMIT per project, in one read snapshot. A
 // global LIMIT would let one busy project hide every other project's history.
 // Filter invisible prewarms *after* LIMIT, just like the single-project list.
-const directorySessionsSQL = `SELECT session_id, provider, execution_account_ref, state, updated_at,
+const directorySessionsSQL = `SELECT session_id, provider, execution_account_ref, state, created_at, updated_at,
 	CASE WHEN json_type(runtime_binding_json, '$.nativeSessionId') = 'text'
 		THEN json_extract(runtime_binding_json, '$.nativeSessionId') ELSE '' END,
 	COALESCE(json_extract(policy_json, '$.title'), ''),
@@ -107,7 +108,7 @@ func (r *SessionRepository) listDirectory(ctx context.Context, paths []string) (
 			for rows.Next() {
 				var stage bool
 				s := DirectorySession{ProjectPath: path}
-				if err := rows.Scan(&s.SessionID, &s.Provider, &s.ExecutionAccountRef, &s.State, &s.UpdatedAt,
+				if err := rows.Scan(&s.SessionID, &s.Provider, &s.ExecutionAccountRef, &s.State, &s.CreatedAt, &s.UpdatedAt,
 					&s.NativeSessionID, &s.Title, &s.Model, &s.Branch, &stage, &s.UnboundFailure); err != nil {
 					rows.Close()
 					return err

@@ -16,6 +16,7 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/runtime/providercli"
 	"github.com/madou1217/ai_home/internal/runtime/providercli/sessionchat"
+	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
 )
 
 const (
@@ -459,7 +460,35 @@ func (s *Service) CreateSession(ctx context.Context, in CreateSessionInput) (*Se
 		return nil, err
 	}
 	_, _ = s.actors.Register(created, prepared)
+	created = s.seedNativeActivityAt(ctx, created)
 	return created, nil
+}
+
+// seedNativeActivityAt 给刚物化出来的原生会话补上「最后对话活动时间」。
+// 新建 canonical 记录本身不是活动：打开一个原生会话不应该让它在列表里跳到顶部。
+// 拿不到原生载体时间时保持记录创建时间，由后续真实事件推进。
+func (s *Service) seedNativeActivityAt(ctx context.Context, sess *Session) *Session {
+	if sess == nil {
+		return sess
+	}
+	nativeID := strings.TrimSpace(asString(sess.RuntimeBinding["nativeSessionId"]))
+	if nativeID == "" {
+		return sess
+	}
+	projectDirName := strings.TrimSpace(asString(sess.Policy["projectDirName"]))
+	at := sessionread.ResolveSessionActivityAt(ctx, sessionread.Options{
+		HostHomeDir: s.opts.HostHomeDir,
+		AIHomeDir:   s.opts.AIHomeDir,
+	}, sess.Provider, nativeID, projectDirName)
+	if at <= 0 {
+		return sess
+	}
+	if err := s.store.Sessions.SetActivityAt(ctx, sess.SessionID, at); err != nil {
+		return sess
+	}
+	seeded := *sess
+	seeded.UpdatedAt = at
+	return &seeded
 }
 
 // ResolveSession 按 ID 或 nativeSessionId 领养/重绑定或新建 Work 会话。
@@ -470,6 +499,9 @@ func (s *Service) ResolveSession(ctx context.Context, in CreateSessionInput) (*R
 	}
 	if res == nil || res.Session == nil || (in.ReadOnly && stageOwnedSession(res.Session)) {
 		return res, nil
+	}
+	if res.Status == "created" {
+		res = &ResolveSessionResult{Status: res.Status, Session: s.seedNativeActivityAt(ctx, res.Session)}
 	}
 	refreshed, changed := RefreshSlashCapabilities(res.Session, func(provider string) ([]string, bool) {
 		cmds := ProviderSlashCommandNames(s.opts.HostHomeDir, provider)

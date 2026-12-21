@@ -221,6 +221,27 @@ func GetSessionFileCursor(ctx context.Context, opts Options, provider, sessionID
 	return size
 }
 
+// ResolveSessionActivityAt 返回原生会话载体最后一次写入时间（毫秒）；无法定位时为 0。
+// 它只用于给新建的 canonical 会话初始化「最后对话活动时间」，不解析会话内容。
+func ResolveSessionActivityAt(ctx context.Context, opts Options, provider, sessionID, projectDirName string) int64 {
+	norm := NormalizeProvider(provider)
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" || !IsKnownProvider(norm) {
+		return 0
+	}
+	if err := ValidateSessionRef(norm, sid, projectDirName); err != nil {
+		return 0
+	}
+	filePath := ResolveSessionFilePath(ctx, opts, norm, sid, projectDirName)
+	if filePath == "" {
+		return 0
+	}
+	if _, mtimeMs, ok := fileSizeAndMtimeMs(filePath); ok {
+		return mtimeMs
+	}
+	return 0
+}
+
 // ReadEventsNonCodex 为非 Codex Provider 生成与 Node readSessionEvents 一致的轻量光标探测响应。
 func ReadEventsNonCodex(ctx context.Context, opts Options, provider, sessionID, projectDirName string, requestedCursor int64) (NonCodexEventsResult, error) {
 	norm := NormalizeProvider(provider)

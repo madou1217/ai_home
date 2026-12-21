@@ -966,6 +966,11 @@ func (s *Service) PrewarmComposerCatalog(ctx context.Context, sessionID string) 
 	return s.ReadComposerCatalog(ctx, sessionID)
 }
 
+// defaultSessionPrewarmTimeout 覆盖原生会话首次历史导入的完整耗时。
+// Codex 的长会话（数百 MB rollout、上万条 item）实测需要十余秒到数分钟，
+// 5s 只够连上 app-server，导入会被截断在提交前（时间线仍为空）。
+const defaultSessionPrewarmTimeout = 3 * time.Minute
+
 // ScheduleSessionPrewarm 异步触发单条会话的目录或运行时预热，并在 Service.Close 时等待收尾。
 func (s *Service) ScheduleSessionPrewarm(session *Session) {
 	if s == nil || session == nil || strings.TrimSpace(session.SessionID) == "" || s.prewarmCtx == nil {
@@ -978,7 +983,7 @@ func (s *Service) ScheduleSessionPrewarm(session *Session) {
 	s.prewarmWG.Add(1)
 	go func() {
 		defer s.prewarmWG.Done()
-		ctx, cancel := context.WithTimeout(s.prewarmCtx, 5*time.Second)
+		ctx, cancel := context.WithTimeout(s.prewarmCtx, defaultSessionPrewarmTimeout)
 		defer cancel()
 		if IsChatSession(&copied) {
 			_, _ = s.PrewarmComposerCatalog(ctx, copied.SessionID)

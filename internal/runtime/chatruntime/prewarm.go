@@ -4,7 +4,13 @@ import (
 	"context"
 	"maps"
 	"strings"
+	"time"
 )
+
+// prewarmOutcomeWriteTimeout 限定结果投影自身的写入时间。
+// 结果事件必须用脱离 effect ctx 的上下文写：effect 因超时或取消失败时，
+// 同一个 ctx 已经过期，BeginTx 会直接失败，failed 事件就被静默吞掉。
+const prewarmOutcomeWriteTimeout = 5 * time.Second
 
 // WithRuntimePrewarmLifecycle 为 DriverEntry 的 "runtime.prewarm" 处理器包装 started/ready/failed 事件投影。
 func WithRuntimePrewarmLifecycle(entry DriverEntry) DriverEntry {
@@ -40,11 +46,15 @@ func CreateRuntimePrewarmHandler(providerEffect CommandHandler) CommandHandler {
 			return nil, err
 		}
 		res, effectErr := providerEffect(ctx, hctx)
+		// 结果投影与 effect 解耦：effect 的 ctx 可能因为超时/取消而失效，
+		// 但 started 已经落库，必须留下对应的 ready 或 failed 终态。
+		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), prewarmOutcomeWriteTimeout)
+		defer cancel()
 		if effectErr != nil {
-			_ = appendPrewarmFailure(ctx, hctx.Store, sess, effectErr)
+			_ = appendPrewarmFailure(writeCtx, hctx.Store, sess, effectErr)
 			return nil, effectErr
 		}
-		if err := appendPrewarmProjection(ctx, hctx.Store, sess, "runtime.prewarm.ready"); err != nil {
+		if err := appendPrewarmProjection(writeCtx, hctx.Store, sess, "runtime.prewarm.ready"); err != nil {
 			return nil, err
 		}
 		return res, nil

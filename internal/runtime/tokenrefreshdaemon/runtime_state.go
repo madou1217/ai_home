@@ -44,10 +44,10 @@ type AccountStateApplier interface {
 	ApplyAccountState(ctx context.Context, state runtimecore.AccountState) error
 }
 
-// MarkAccountAuthInvalid 在模型发现等非令牌路径明确收到认证拒绝后标记账号需要
-// 重新授权：写入 auth_invalid/冷却并投影到内存调度门禁。
-//
-// marked=false 表示账号已处于 auth_invalid，调用方不必重复记录同一条日志。
+// MarkAccountAuthInvalid 用 30s 猜测冷却标记一次认证拒绝，只适合令牌刷新这类
+// 短时间内可能自动复核的路径。已经确认「凭据被拒绝、必须重新登录」的场景
+// （额度/模型目录明确 401/403）应使用 MarkAccountReauthRequired，否则账号
+// 30 秒后又会显示为可调度。
 func MarkAccountAuthInvalid(
 	ctx context.Context,
 	store AccountStore,
@@ -59,7 +59,8 @@ func MarkAccountAuthInvalid(
 	return markAccountAuthInvalid(ctx, store, applier, accountRef, reason, now, defaultAuthInvalidBlockDuration)
 }
 
-// MarkAccountReauthRequired 把额度接口 401/403 标记为需要重新登录。
+// MarkAccountReauthRequired 把额度接口/模型目录明确返回的 401/403 标记为需要
+// 重新登录：保持 30 天，直到凭据更新或同账号刷新成功。
 //
 // 与 MarkAccountAuthInvalid 的区别只有冷却时长：这里是账号凭据被拒绝的
 // 确定性事实，不是 30s 后可以自动复核的猜测冷却。

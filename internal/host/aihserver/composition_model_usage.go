@@ -108,7 +108,7 @@ func newModelUsageRuntime(
 			Observer: newModelRefreshObserver(errorLog, func(accountRef accountcore.AccountRef, _ error) bool {
 				markCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
-				marked, markErr := tokenrefreshdaemon.MarkAccountAuthInvalid(
+				marked, markErr := tokenrefreshdaemon.MarkAccountReauthRequired(
 					markCtx,
 					store,
 					accountRuntime,

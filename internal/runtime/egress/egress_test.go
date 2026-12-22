@@ -286,13 +286,13 @@ func TestComputeEgressPlanStickyAndDowngrade(t *testing.T) {
 		Nodes:     nodes,
 		LaneSlots: 1,
 		Assignments: []AccountEgressAssignment{
-			{AccountRef: acc1, Strategy: "sticky", Scope: agyegress.PoolScope{Kind: "all", Groups: []string{}, Nodes: []string{}}},
-			{AccountRef: acc2, Strategy: "sticky", Scope: agyegress.PoolScope{Kind: "all", Groups: []string{}, Nodes: []string{}}},
+			{AccountRef: acc1, Strategy: "sticky", FallbackPolicy: "shared", Scope: agyegress.PoolScope{Kind: "all", Groups: []string{}, Nodes: []string{}}},
+			{AccountRef: acc2, Strategy: "sticky", FallbackPolicy: "shared", Scope: agyegress.PoolScope{Kind: "all", Groups: []string{}, Nodes: []string{}}},
 		},
 		NowMS: 1_700_000_000_000,
 	})
 	if len(plan.Plan) != 1 || plan.Plan[0].Strategy != "shared" {
-		t.Fatalf("槽位只有 1 个时两个 sticky 应降级合并为 1 条 shared 车道: %+v", plan.Plan)
+		t.Fatalf("sticky 声明 shared 回落且槽位只有 1 个时应合并为 1 条 shared 车道: %+v", plan.Plan)
 	}
 	if !plan.Accounts[acc1].Downgraded || !plan.Accounts[acc2].Downgraded {
 		t.Fatalf("两个账号都应标记 Downgraded")

@@ -183,11 +183,11 @@ func (s *upstreamSnapshot) decision(u *UpstreamInfo) *UpstreamDecisionContext {
 	}
 }
 
-func (m *Manager) viewDecisions(ctx context.Context, upstreams []*UpstreamInfo, cfg ServerConfigEgress) (map[string]*UpstreamDecisionContext, error) {
+func (m *Manager) viewDecisions(ctx context.Context, upstreams []*UpstreamInfo, cfg ServerConfigEgress, accountRef string) (map[string]*UpstreamDecisionContext, error) {
 	s := loadUpstreamSnapshot(ctx, m.aiHomeDir, upstreams, &cfg)
 	out := make(map[string]*UpstreamDecisionContext, len(upstreams))
 	for _, u := range upstreams {
-		if reason := s.problem(u, ""); reason != "" {
+		if reason := s.problem(u, accountRef); reason != "" {
 			return nil, errors.New(reason)
 		}
 		out[u.ID] = s.decision(u)

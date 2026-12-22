@@ -1,7 +1,7 @@
 // 上游地区策略视图（GET /v0/webui/egress-upstreams，见 lib/server/egress-upstream-view.js）。
 
 export type EgressVerdictStatus = 'allowed' | 'denied' | 'pending' | 'unknown';
-export type EgressVerdictSource = 'rule' | 'evidence' | 'hint' | 'geo' | 'none';
+export type EgressVerdictSource = 'rule' | 'evidence' | 'hint' | 'geo' | 'none' | 'manual' | 'policy' | 'cooldown';
 export type EgressRuleEffect = 'deny' | 'allow';
 export type EgressMatchField = 'country' | 'region' | 'city' | 'asn' | 'cidr' | 'nodes' | 'groups';
 

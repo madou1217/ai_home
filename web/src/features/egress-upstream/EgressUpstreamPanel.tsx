@@ -180,7 +180,7 @@ export default function EgressUpstreamPanel() {
       render: (_v, node) => (
         <div className="egress-actions">
           <Tooltip title={`不带凭据经这个节点请求一次 ${upstream?.host}`}>
-            <Button size="small" icon={<ThunderboltOutlined />} disabled={!node.nodeId} loading={busy === `probe:${node.nodeId}`} onClick={() => void probe([node.nodeId])} aria-label={`测试 ${node.label}`} />
+            <Button size="small" icon={<ThunderboltOutlined />} disabled={!node.nodeId || node.verdict.source === 'manual'} loading={busy === `probe:${node.nodeId}`} onClick={() => void probe([node.nodeId])} aria-label={`测试 ${node.label}`} />
           </Tooltip>
           {node.evidence ? (
             <Tooltip title="重置这条实测（下次按规则 / 提示判定并重测）">
@@ -237,6 +237,7 @@ export default function EgressUpstreamPanel() {
   ];
 
   const nodes = upstream?.nodes || [];
+  const probeCount = nodes.filter((node) => node.verdict.source !== 'manual').length;
   const visibleNodes = filter === 'all' ? nodes : nodes.filter((node) => node.verdict.status === filter);
   const deniedTotal = view?.upstreams.reduce((sum, item) => sum + item.deniedAccounts, 0) || 0;
   const direct = view?.network.direct || null;
@@ -269,8 +270,8 @@ export default function EgressUpstreamPanel() {
           <ToolkitStatusTrack
             ariaLabel="上游策略状态"
             items={[
-              { label: '本机出口', value: direct ? describeGeo(direct.geo) : '检测中', detail: direct ? `${direct.geo.ip || ''} · ${formatAgo(direct.at, now)}` : '未绑定出口的账号按它判定', tone: 'info' },
-              { label: '出口池', value: view.pool.ready ? `${view.pool.nodeCount} 个节点` : view.pool.starting ? '启动中' : '未运行', detail: view.pool.ready ? `已查到 ${view.pool.geoKnown} 个节点的真实位置` : '有账号绑定出口池时自动启动', tone: view.pool.ready ? 'success' : 'neutral' },
+              { label: '本机出口', value: direct ? describeGeo(direct.geo) : '未检测', detail: direct ? `${direct.geo.ip || ''} · ${formatAgo(direct.at, now)}` : '点击「重新检测本机出口」查询位置', tone: 'info' },
+              { label: '出口池', value: view.pool.ready ? `${view.pool.nodeCount} 个节点` : view.pool.starting ? '启动中' : '未运行', detail: view.pool.ready ? `已查到 ${view.pool.geoKnown} 个节点的真实位置` : '可在出口池面板全局启动', tone: view.pool.ready ? 'success' : 'neutral' },
               { label: '上游', value: `${view.upstreams.length} 个`, detail: deniedTotal ? `${deniedTotal} 个账号当前网络被拒` : '没有账号被当前网络拒绝', tone: deniedTotal ? 'danger' : 'success' }
             ]}
           />
@@ -386,9 +387,9 @@ export default function EgressUpstreamPanel() {
                         ]}
                       />
                       <span className="egress-up-section-actions">
-                        <Button size="small" icon={<ThunderboltOutlined />} disabled={!view.pool.ready || view.probing || !nodes.length} loading={busy === 'probe:all' || view.probing}
+                        <Button size="small" icon={<ThunderboltOutlined />} disabled={!view.pool.ready || view.probing || !probeCount} loading={busy === 'probe:all' || view.probing}
                           onClick={() => void probe()}>
-                          {view.probing ? '后台测试中' : nodes.length > 200 ? '重测前 200 个' : '全部重测'}
+                          {view.probing ? '后台测试中' : probeCount > 200 ? '重测前 200 个' : probeCount < nodes.length ? `重测 ${probeCount} 个未关闭节点` : '全部重测'}
                         </Button>
                         <Button size="small" icon={<ClearOutlined />} disabled={upstream.evidence.length === 0} loading={busy === 'reset:all'}
                           onClick={() => void run('reset:all', () => egressUpstreamAPI.resetEvidence(upstream.id), '已重置全部实测')}>
@@ -397,7 +398,7 @@ export default function EgressUpstreamPanel() {
                       </span>
                     </div>
                     {!view.pool.ready ? (
-                      <InlineNote tone="info">出口池尚未就绪：绑定任一账号到出口池后，这里显示每个节点对该上游的判定</InlineNote>
+                      <InlineNote tone="info">出口池尚未就绪。请在出口池面板全局启动，或保存账号绑定时尝试启动。</InlineNote>
                     ) : (
                       <Table
                         size="small"

@@ -17,9 +17,14 @@ type PoolPage struct {
 	OK        bool `json:"ok"`
 	Available bool `json:"available"`
 	Status    *struct {
-		Ready           bool   `json:"ready"`
-		ActiveNodeID    string `json:"activeNodeId"`
-		ActiveNodeLabel string `json:"activeNodeLabel"`
+		Ready                  bool     `json:"ready"`
+		LaneSlots              *int     `json:"laneSlots,omitempty"`
+		LaneCount              *int     `json:"laneCount,omitempty"`
+		LaneOverflowAccounts   []string `json:"laneOverflowAccounts,omitempty"`
+		ReducedSessionAccounts []string `json:"reducedSessionAccounts,omitempty"`
+		SharedFallbackAccounts []string `json:"sharedFallbackAccounts,omitempty"`
+		ActiveNodeID           string   `json:"activeNodeId"`
+		ActiveNodeLabel        string   `json:"activeNodeLabel"`
 	} `json:"status"`
 	Pools []struct {
 		ID        string `json:"poolId"`

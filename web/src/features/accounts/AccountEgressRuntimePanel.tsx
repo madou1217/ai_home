@@ -1,4 +1,5 @@
 import { Descriptions, Empty, Space, Tag, Typography } from 'antd';
+import { describeEgressError } from './zcode-egress-presentation';
 import type { AccountEgressRuntimeView } from '@/types';
 
 interface Props { runtime: AccountEgressRuntimeView | null; loading?: boolean }
@@ -22,7 +23,7 @@ export default function AccountEgressRuntimePanel({ runtime, loading = false }: 
           <Descriptions.Item label="选择模式">{value(runtime.assignment?.selectionMode)}</Descriptions.Item>
           <Descriptions.Item label="节点 ID">{value(runtime.nodeId)}</Descriptions.Item>
           <Descriptions.Item label="运行节点">{value(runtime.node?.label, value(runtime.runtimeName))}</Descriptions.Item>
-          {runtime.lane?.blocked ? <Descriptions.Item label="车道状态" span={2}>{value(runtime.lane.blocked)}</Descriptions.Item> : null}
+          {runtime.lane?.blocked ? <Descriptions.Item label="车道状态" span={2}>{describeEgressError(value(runtime.lane.blocked))}</Descriptions.Item> : null}
           <Descriptions.Item label="出口地址">{value(runtime.proxyUrl)}</Descriptions.Item>
           <Descriptions.Item label="出口 IP">{value(runtime.exitIp)}</Descriptions.Item>
           <Descriptions.Item label="作用域判定">

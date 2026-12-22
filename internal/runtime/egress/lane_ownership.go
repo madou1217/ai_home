@@ -148,8 +148,19 @@ func (snap *runtimeSnapshot) assignLaneSlots(home string) error {
 	snap.laneSlots = make([]int, len(plan))
 	for i := range plan {
 		snap.laneSlots[i] = i
+		if len(plan[i].Allowed) == 0 {
+			// An explicit denial has no listener and is not capacity overflow.
+			snap.laneSlots[i] = DefaultLaneSlots
+			if snap.cfg != nil {
+				snap.laneSlots[i] = len(snap.cfg.LanePorts)
+			}
+		}
 	}
-	if snap.cfg == nil || len(snap.cfg.LanePorts) == 0 {
+	if snap.cfg == nil {
+		return nil
+	}
+	if len(snap.cfg.LanePorts) == 0 {
+		snap.prioritizeGrants(nil, 0)
 		return nil
 	}
 	r, err := readLaneReservations(home)
@@ -168,8 +179,9 @@ func (snap *runtimeSnapshot) assignLaneSlots(home string) error {
 			free = append(free, i)
 		}
 	}
+	count := snap.prioritizeGrants(byOwner, len(r.Ports))
 	used := make([]bool, len(r.Ports))
-	for i, spec := range plan[:min(len(plan), len(used))] {
+	for i, spec := range plan[:count] {
 		snap.laneSlots[i] = -1
 		if slot, ok := byOwner[laneOwner(spec)]; ok && !used[slot] {
 			snap.laneSlots[i] = slot

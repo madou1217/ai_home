@@ -35,10 +35,11 @@ const (
 //
 // 账号车道必须存在且有效。混合端口不是账号授权，不能用于兜底。
 type poolState struct {
-	OwnerPID int
-	CorePID  int
-	ProxyURL string
-	Lanes    map[string]string
+	OwnerPID     int
+	CorePID      int
+	ProxyURL     string
+	Lanes        map[string]string
+	LaneOverflow map[string]bool
 }
 
 // readPoolStateFile 读取并做形状校验；不存在/损坏/版本不符返回 false（Node 永不抛）。
@@ -86,6 +87,7 @@ func readPoolStateFile(aiHomeDir string) (poolState, bool) {
 			state.Lanes[accountRef] = laneURL
 		}
 	}
+	state.LaneOverflow = egresssource.ReadLaneOverflow(object, state.Lanes)
 	// Node 要求 owner/core 两个 pid 都存在，否则整份状态作废。
 	if state.OwnerPID == 0 || state.CorePID == 0 {
 		return poolState{}, false
@@ -127,6 +129,9 @@ func (resolver *Resolver) readLivePoolState(accountRef string) (string, string) 
 		return "", "egress_pool_lane_not_ready"
 	}
 	if laneURL == "" {
+		if state.LaneOverflow[accountRef] {
+			return "", egresssource.LaneOverflowReason
+		}
 		return "", "egress_pool_lane_blocked"
 	}
 	return laneURL, ""

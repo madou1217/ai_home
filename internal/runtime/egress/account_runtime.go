@@ -134,6 +134,7 @@ type ApplyEgressResult struct {
 
 // ResolveAccountEgressOptions 配置单账号出口解析与连通性探测。
 type ResolveAccountEgressOptions struct {
+	preview         bool // 只读投影，不启动内核、续活、认领会话或推进轮换。
 	Provider        string
 	AccountRef      string
 	HasExplicit     bool
@@ -380,16 +381,20 @@ func (m *Manager) resolveEgressTarget(ctx context.Context, binding *agyegress.Bi
 	return runtime.Resolve(m, ctx, binding, opts)
 }
 
-// resolvePoolTarget 解析出口池绑定：mihomo 车道优先，没有内核/车道时回落
-// HTTP/SOCKS/SSH 直连节点池；两类都失败才 fail-closed。
-// bindingUsesSessionLanes 判断出口池绑定是否声明了 session 策略。
-//
-// session 车道由池运行时按账号写进 state.SessionLanes；解析侧必须从绑定
-// 自己识别策略，不能再要求调用方额外传 Session=true，否则该策略永远不生效。
+// Only the foreground CLI owns a process-scoped session. Server requests,
+// probes and desktop launches use slot zero even for a session binding.
 func bindingUsesSessionLanes(binding *agyegress.Binding) bool {
-	return binding != nil &&
-		binding.Mode == agyegress.ModePool &&
-		strings.EqualFold(strings.TrimSpace(binding.PoolStrategy), "session")
+	return binding != nil && binding.Mode == agyegress.ModePool && strings.EqualFold(strings.TrimSpace(binding.PoolStrategy), "session")
+}
+
+// A stopped core is not a live direct endpoint. Only preview endpoint mode
+// when there is no core backend, without launching a plugin to discover one.
+func (m *Manager) endpointOnly() bool {
+	s := m.supervisor
+	if s == nil || !s.enabled || s.LastError() == "egress_pool_core_not_found" {
+		return true
+	}
+	return s.corePath == "" && len(m.enginePlugins) == 0 && (m.disableBuiltinEngines || len(poolKernelLabels(m.aiHomeDir, m.platform)) == 0)
 }
 
 func (m *Manager) resolvePoolTarget(ctx context.Context, binding *agyegress.Binding, opts ResolveAccountEgressOptions) EgressResolveResult {
@@ -398,6 +403,9 @@ func (m *Manager) resolvePoolTarget(ctx context.Context, binding *agyegress.Bind
 	}
 	ref := strings.TrimSpace(opts.AccountRef)
 	failed := func(reason string) EgressResolveResult {
+		if reason == laneOverflowReason {
+			return EgressResolveResult{Bound: true, Error: laneOverflowReason}
+		}
 		return EgressResolveResult{Bound: true, Error: agyegress.ErrorPoolNotReady, Reason: reason}
 	}
 	resolved := func(proxyURL string) EgressResolveResult {
@@ -408,14 +416,16 @@ func (m *Manager) resolvePoolTarget(ctx context.Context, binding *agyegress.Bind
 			return failed(err.Error()), true
 		}
 		state, _ := ReadLivePoolState(m.aiHomeDir, m.pidAlive)
-		lane, err := poolLaneFromState(state, m.aiHomeDir, ref, opts.Session || bindingUsesSessionLanes(binding), m.ownerPID, m.pidAlive, m.nowMS())
+		lane, err := poolLaneFromState(state, m.aiHomeDir, ref, opts.Session && !opts.preview, m.ownerPID, m.pidAlive, m.nowMS())
 		if err != nil {
 			return failed(err.Error()), true
 		}
 		if lane == "" {
 			return EgressResolveResult{}, false
 		}
-		m.touchPoolActivity()
+		if !opts.preview {
+			m.touchPoolActivity()
+		}
 		return resolved(lane), true
 	}
 	if result, settled := resolveLane(); settled {
@@ -429,7 +439,10 @@ func (m *Manager) resolvePoolTarget(ctx context.Context, binding *agyegress.Bind
 		core, err := m.resolvePoolCore(ctx, nodes)
 		return err == nil && core != nil && core.UsableNodes > 0
 	}
-	if !opts.NoAutoStart && canStart() {
+	if opts.preview && !m.endpointOnly() {
+		return failed("egress_pool_lane_not_ready")
+	}
+	if !opts.preview && !opts.NoAutoStart && canStart() {
 		started := m.StartPool(ctx)
 		if result, settled := resolveLane(); settled {
 			return result
@@ -442,11 +455,11 @@ func (m *Manager) resolvePoolTarget(ctx context.Context, binding *agyegress.Bind
 			}
 		}
 	}
-	endpoint, err := selectEndpointPoolProxy(ctx, m.aiHomeDir, ref, opts.Provider, binding, true, m.pidAlive)
+	endpoint, err := selectEndpointPoolProxy(ctx, m.aiHomeDir, ref, opts.Provider, binding, !opts.preview, m.pidAlive)
 	if err == nil {
 		return resolved(endpoint.ProxyURL)
 	}
-	if errors.Is(err, errPoolLaneBlocked) || ctx.Err() != nil {
+	if errors.Is(err, errPoolLaneBlocked) || errors.Is(err, errPoolLaneOverflow) || ctx.Err() != nil {
 		return failed(err.Error())
 	}
 	return failed(m.DescribePoolUnavailable(ctx, ref) + "；直连节点池: " + err.Error())
@@ -598,9 +611,6 @@ func (m *Manager) ResolveAccountEgress(ctx context.Context, opts ResolveAccountE
 	}
 	if binding == nil {
 		return EgressResolveResult{OK: true, Bound: false}, nil
-	}
-	if bindingUsesSessionLanes(binding) {
-		opts.Session = true
 	}
 
 	resolved := m.resolveEgressTarget(ctx, binding, opts)
@@ -819,14 +829,14 @@ func (m *Manager) GetAccountEgressRuntimeStatus(ctx context.Context, opts Runtim
 		target := m.resolveEgressTarget(ctx, binding, ResolveAccountEgressOptions{
 			Provider:   provider,
 			AccountRef: ref,
-			Session:    opts.Session || bindingUsesSessionLanes(binding),
+			preview:    true,
 			Platform:   opts.Platform,
 		})
 		if target.OK {
 			resolvedView = &AccountEgressRuntimeResolved{
 				OK:          true,
 				Source:      target.Source,
-				ProxyServer: target.ProxyServer,
+				ProxyServer: RedactProxyURL(target.ProxyServer),
 				Direct:      target.Direct,
 			}
 		} else {

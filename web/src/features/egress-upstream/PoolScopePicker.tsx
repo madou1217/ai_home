@@ -35,8 +35,8 @@ interface PoolScopePickerProps {
 
 const STRATEGY_HINTS: Record<string, string> = {
   shared: '同上游、同范围的账号共用一条轮换',
-  sticky: '同上游的账号尽量分到不同出口 IP（降低关联风险）',
-  session: '该账号每开一个本地 CLI 会话就认领一个不同的出口（最多 4 个，更多会话复用）；网关请求走第一个'
+  sticky: '每个账号独占一条车道，尽量分配不同节点，不保证 IP 不同。车道已满时等待空位。',
+  session: '本地 CLI 会话优先使用不同节点，最多 4 条车道；容量不足时复用。网关走第一条，不占会话名额。'
 };
 
 const SUMMARY_ICON = {
@@ -70,7 +70,7 @@ export default function PoolScopePicker({ upstream, groups, poolReady, value, on
     if (country && node.geo?.country !== country) return false;
     if (!query) return true;
     const needle = query.toLowerCase();
-    return node.label.toLowerCase().includes(needle) || (node.geoText || '').toLowerCase().includes(needle);
+    return node.nodeId?.toLowerCase().includes(needle) || node.label.toLowerCase().includes(needle) || (node.geoText || '').toLowerCase().includes(needle);
   }), [nodes, country, query]);
 
   const setScope = (next: Partial<EgressPoolScope>) => onChange({ ...value, scope: { ...scope, ...next } });
@@ -85,7 +85,7 @@ export default function PoolScopePicker({ upstream, groups, poolReady, value, on
     setScope({ nodes: [...next] });
   };
   const usable = visible.filter((node) => selectable(node.nodeId) && isUsable(node.verdict.status));
-  const probeTargets = inScope.filter((node) => selectable(node.nodeId) && (
+  const probeTargets = inScope.filter((node) => selectable(node.nodeId) && node.verdict.source !== 'manual' && (
     scope.kind === 'nodes' || !node.evidence || node.evidence.expired
   )).map((node) => node.nodeId);
   const missingGroups = scope.groups.filter((id) => !groups.some((group) => group.id === id));
@@ -122,7 +122,7 @@ export default function PoolScopePicker({ upstream, groups, poolReady, value, on
   return (
     <div className="egress-up-picker">
       {!poolReady ? (
-        <InlineNote tone="info" description="保存后 AIH 会启动出口池并查询每个节点的真实位置，之后这里会显示每个节点能否访问该账号的上游。">
+        <InlineNote tone="info" description="可在出口池面板全局启动，或保存绑定时尝试启动。无内核时仅支持可直接使用的 HTTP/SOCKS/SSH 节点。">
           出口池尚未就绪
         </InlineNote>
       ) : null}
@@ -168,7 +168,7 @@ export default function PoolScopePicker({ upstream, groups, poolReady, value, on
               size="small"
               allowClear
               prefix={<SearchOutlined />}
-              placeholder="搜索节点"
+              placeholder="搜索节点 ID、名称或位置"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               aria-label="搜索节点"

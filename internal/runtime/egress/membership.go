@@ -31,7 +31,7 @@ func plannerNodes(snapshots []NodeSnapshotView, groups []CatalogGroup) []Planner
 	}
 	result := make([]PlannerNode, 0, len(snapshots))
 	for _, s := range snapshots {
-		result = append(result, PlannerNode{Name: s.Name, NodeID: s.NodeID, Identity: s.Identity, Label: s.Label, Geo: s.Geo, Groups: byNode[s.NodeID], legacyIDs: s.legacyIDs, legacyID: BuildNodeEntityID(s.Protocol, s.Server, s.Port)})
+		result = append(result, PlannerNode{manualOff: s.BlockedReason == BlockReasonManual, Name: s.Name, NodeID: s.NodeID, Identity: s.Identity, Label: s.Label, Geo: s.Geo, Groups: byNode[s.NodeID], legacyIDs: s.legacyIDs, legacyID: BuildNodeEntityID(s.Protocol, s.Server, s.Port)})
 	}
 	return result
 }

@@ -57,9 +57,7 @@ func (m *Manager) DescribePool(ctx context.Context, query PoolQueryOptions) (*Po
 		if snap.cfg.ProbePort > 0 {
 			probePort = snap.cfg.ProbePort
 		}
-		if len(snap.cfg.LanePorts) > 0 {
-			laneSlots = len(snap.cfg.LanePorts)
-		}
+		laneSlots = len(snap.cfg.LanePorts)
 		if proxyURL == "" && snap.ready && snap.cfg.MixedPort > 0 {
 			proxyURL = fmt.Sprintf("http://127.0.0.1:%d", snap.cfg.MixedPort)
 		}
@@ -82,6 +80,7 @@ func (m *Manager) DescribePool(ctx context.Context, query PoolQueryOptions) (*Po
 		LaneOverflow:    snap.overflow,
 	}
 
+	status.describeCapacity(snap)
 	if activeIndex >= 0 {
 		status.ActiveNodeID = snap.snapshots[activeIndex].NodeID
 		status.ActiveNodeLabel = snap.snapshots[activeIndex].Label

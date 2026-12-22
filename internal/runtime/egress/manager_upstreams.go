@@ -219,11 +219,9 @@ func (m *Manager) BuildUpstreamsView(ctx context.Context, accountRefFilter strin
 	}
 	nowMS := snap.plannedAt
 	accountsList, bindingsList := snap.accounts, snap.bindings
-	starting := false
-	if !snap.ready && m.supervisor != nil && hasActivePoolBinding(bindingsList) {
-		// 只展示本次读取的状态。复用已有后台启动与退避，不在 GET 等待内核或重新规划。
-		starting = m.EnsurePoolStarted(ctx) || m.supervisor.IsStarting()
-	}
+	// A GET observes the running generation; it must not undo Stop or idle reap.
+	starting := !snap.ready && m.supervisor.IsStarting()
+	endpointOnly := snap.state == nil && !starting && m.endpointOnly()
 	srvCfg := ReadServerConfigEgress(ctx, m.aiHomeDir)
 
 	accountsByRef := make(map[string]AccountRecord, len(accountsList))
@@ -263,19 +261,21 @@ func (m *Manager) BuildUpstreamsView(ctx context.Context, accountRefFilter strin
 	upstreams := ListUpstreams(snap.overrides, accountsList)
 	filterRef := strings.TrimSpace(accountRefFilter)
 	if filterRef != "" {
-		filtered := make([]*UpstreamInfo, 0, len(upstreams))
-		for _, u := range upstreams {
-			for _, ref := range u.Accounts {
-				if ref == filterRef {
-					filtered = append(filtered, u)
-					break
-				}
+		// Preserve the sibling account list, but evaluate the matrix using the
+		// requested account's provider, presets and scoped evidence.
+		target := ResolveAccountUpstream(snap.overrides, accountsByRef[filterRef])
+		all := upstreams
+		upstreams = nil
+		for _, u := range all {
+			if target != nil && target.ID == u.ID {
+				target.Accounts, target.Providers = u.Accounts, u.Providers
+				upstreams = []*UpstreamInfo{target}
+				break
 			}
 		}
-		upstreams = filtered
 	}
 
-	decisions, err := m.viewDecisions(ctx, upstreams, srvCfg)
+	decisions, err := m.viewDecisions(ctx, upstreams, srvCfg, filterRef)
 	if err != nil {
 		return nil, err
 	}
@@ -288,22 +288,12 @@ func (m *Manager) BuildUpstreamsView(ctx context.Context, accountRefFilter strin
 		if ttlMS <= 0 {
 			ttlMS = DefaultEvidenceTTLMS
 		}
-		verdicts := EvaluateNodesForUpstream(dc, upstream, upstream.Provider, "", snap.plannerNode, nowMS)
+		verdicts := EvaluateNodesForUpstream(dc, upstream, upstream.Provider, filterRef, snap.plannerNode, nowMS)
 		nodeRows := make([]UpstreamNodeRowView, 0, len(snap.plannerNode))
 		summary := UpstreamVerdictSummary{}
 
-		for _, node := range snap.plannerNode {
-			v, ok := verdicts[node.Name]
-			if !ok {
-				v = ExitVerdict{Status: "unknown", Source: "none"}
-			}
-			// 位置已知且未命中拒绝规则/实测否定：界面与规划统一显示为「允许（未实测）」。
-			if v.Status == "unknown" && !v.GeoPending && node.Geo != nil && strings.TrimSpace(node.Geo.Country) != "" {
-				v.Status = "allowed"
-				v.Source = "geo"
-				v.Soft = true
-				v.Detail = "位置未命中拒绝规则（未实测）"
-			}
+		for i, node := range snap.plannerNode {
+			v := snap.snapshots[i].upstreamVerdict(verdicts[node.Name])
 			var evCopy *UpstreamEvidenceEntry
 			key := NodeExitKey(node.NodeID)
 			rawEv, hasEv := dc.Evidence[key]
@@ -318,13 +308,7 @@ func (m *Manager) BuildUpstreamsView(ctx context.Context, accountRefFilter strin
 				c.Expired = rawEv.At+ttlMS <= nowMS
 				evCopy = &c
 			}
-			displayStatus := v.Status
-			detail := v.Detail
-			if v.GeoPending {
-				displayStatus = "pending"
-				detail = "等待查询出口位置"
-			}
-			switch displayStatus {
+			switch v.Status {
 			case "allowed":
 				summary.Allowed++
 			case "denied":
@@ -334,10 +318,11 @@ func (m *Manager) BuildUpstreamsView(ctx context.Context, accountRefFilter strin
 			default:
 				summary.Unknown++
 			}
-			soft := v.Soft || (v.Evidence != nil && v.Evidence.Status == "reachable")
 			groupsList := make([]string, 0, len(node.Groups))
 			for gid := range node.Groups {
-				groupsList = append(groupsList, gid)
+				if _, allowed := snap.membership.groups[gid][node.NodeID]; allowed {
+					groupsList = append(groupsList, gid)
+				}
 			}
 			sort.Strings(groupsList)
 			nodeRows = append(nodeRows, UpstreamNodeRowView{
@@ -349,14 +334,8 @@ func (m *Manager) BuildUpstreamsView(ctx context.Context, accountRefFilter strin
 				Geo:                  node.Geo,
 				GeoText:              DescribeGeo(node.Geo),
 				Groups:               groupsList,
-				Verdict: UpstreamVerdictView{
-					Status: displayStatus,
-					Source: v.Source,
-					Detail: detail,
-					Soft:   soft,
-					RuleID: v.RuleID,
-				},
-				Evidence: evCopy,
+				Verdict:              v,
+				Evidence:             evCopy,
 			})
 		}
 
@@ -397,6 +376,9 @@ func (m *Manager) BuildUpstreamsView(ctx context.Context, accountRefFilter strin
 				blocked := planInfo.BlockedReason
 				if blocked == "" {
 					blocked = "egress_pool_lane_not_ready"
+					if !snap.ready {
+						blocked = agyegress.ErrorPoolNotReady
+					}
 				}
 				laneView = &UpstreamAccountLaneView{
 					ActiveNode:   "",
@@ -410,7 +392,7 @@ func (m *Manager) BuildUpstreamsView(ctx context.Context, accountRefFilter strin
 			exitKind, proxyURL, include := networkExitFor(ctx, m, bindingPtr, upstream, srvCfg)
 			// 没有 mihomo 车道时，展示 HTTP/SOCKS/SSH 直连池选出的节点；
 			// 这样账号行不会误显示“出口池无可用节点”。
-			if bindingPtr != nil && bindingPtr.Mode == agyegress.ModePool && (laneView == nil || laneView.ActiveNode == "") {
+			if endpointOnly && bindingPtr != nil && bindingPtr.Mode == agyegress.ModePool {
 				if endpoint, endpointErr := SelectEndpointPoolProxyStable(ctx, m.aiHomeDir, ref, bindingPtr); endpointErr == nil && endpoint != nil {
 					laneView = nil
 					exitKind, proxyURL, include = agyegress.ModePool, endpoint.ProxyURL, true
@@ -518,11 +500,15 @@ func (m *Manager) BuildUpstreamsView(ctx context.Context, accountRefFilter strin
 
 	groupSummaries := make([]UpstreamGroupSummary, 0, len(snap.catalog))
 	for _, g := range snap.catalog {
+		members, enabled := snap.membership.groups[g.ID]
+		if !enabled {
+			continue
+		}
 		groupSummaries = append(groupSummaries, UpstreamGroupSummary{
 			ID:          g.ID,
 			Name:        g.Name,
 			ProfileName: g.ProfileName,
-			Size:        len(g.Identities),
+			Size:        len(members),
 		})
 	}
 
@@ -543,14 +529,6 @@ func (m *Manager) BuildUpstreamsView(ctx context.Context, accountRefFilter strin
 			Stale:   directEntry.Stale,
 		}
 	}
-	if !m.disableAutoDirectGeo && (directEntry == nil || directEntry.Stale) {
-		go func() {
-			bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			_, _ = m.geoCache.RefreshExitGeo(bgCtx, "")
-		}()
-	}
-
 	m.probeJobMu.Lock()
 	probing := m.backgroundProbe
 	m.probeJobMu.Unlock()
@@ -667,6 +645,9 @@ func (m *Manager) StartUpstreamProbe(ctx context.Context, upstreamID string, req
 	knownSet := make(map[string]string, len(snap.snapshots)*2)
 	allNames := make([]string, 0, len(snap.snapshots))
 	for _, s := range snap.snapshots {
+		if s.BlockedReason == BlockReasonManual {
+			continue
+		}
 		knownSet[s.Name] = s.NodeID
 		knownSet[s.NodeID] = s.NodeID
 		allNames = append(allNames, s.NodeID)
@@ -836,6 +817,14 @@ func (m *Manager) BuildAccountEgressRuntimeView(ctx context.Context, account Acc
 			laneMap["sessionSlot"] = *matchedLane.SessionSlot
 		}
 		lanePayload = laneMap
+	} else if snap != nil {
+		if info := snap.plan.Accounts[account.AccountRef]; info != nil && info.BlockedReason != "" {
+			lanePayload = map[string]any{
+				"index": -1, "key": info.Key, "strategy": info.Strategy, "upstream": info.Upstream,
+				"blocked": info.BlockedReason, "allowedCount": info.Allowed, "accountRef": account.AccountRef,
+				"proxyUrl": "", "activeNode": "", "activeNodeId": "", "nodeId": "",
+			}
+		}
 	}
 
 	evidence := m.evidence.ListEvidence(ctx, ScopedEvidenceQuery{
@@ -948,13 +937,4 @@ func (m *Manager) PutAccountEgressAssignment(ctx context.Context, account Accoun
 		apply["error"] = reason
 	}
 	return map[string]any{"ok": true, "assignment": assignment, "runtime": runtime, "apply": apply}, http.StatusOK, ""
-}
-
-func hasActivePoolBinding(bindings []AccountBindingRecord) bool {
-	for _, rec := range bindings {
-		if !rec.Binding.Retired && rec.Binding.Mode == agyegress.ModePool {
-			return true
-		}
-	}
-	return false
 }

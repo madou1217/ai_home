@@ -71,8 +71,9 @@ func selectEndpointPoolProxy(
 		return nil, errors.New("egress_pool_binding_required")
 	}
 	// 探测和展示也会直接调用本选择器，不只经过 Manager / CLI。
-	if state, _ := ReadLivePoolState(aiHomeDir, pidAlive); poolLaneBlocked(state, ref) {
-		return nil, errPoolLaneBlocked
+	state, _ := ReadLivePoolState(aiHomeDir, pidAlive)
+	if err := poolLaneDenial(state, ref); err != nil {
+		return nil, err
 	}
 	account, found, err := ResolveAccount(ctx, aiHomeDir, ref)
 	if err != nil || !found || strings.TrimSpace(account.Provider) == "" {
@@ -106,8 +107,9 @@ func selectEndpointPoolProxy(
 			continue
 		}
 		// 读取目录和证据期间规划器可能刚刚发布了拒绝结果。
-		if state, _ := ReadLivePoolState(aiHomeDir, pidAlive); poolLaneBlocked(state, ref) {
-			return nil, errPoolLaneBlocked
+		state, _ := ReadLivePoolState(aiHomeDir, pidAlive)
+		if err := poolLaneDenial(state, ref); err != nil {
+			return nil, err
 		}
 		if revision != egresssource.Read(aiHomeDir) {
 			return nil, errPoolGenerationChanged

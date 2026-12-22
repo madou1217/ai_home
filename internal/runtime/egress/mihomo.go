@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/madou1217/ai_home/internal/runtime/egresssource"
 	"github.com/madou1217/ai_home/internal/runtime/platform"
 )
 
@@ -46,6 +47,7 @@ type PoolStateFile struct {
 	GlobalGroup       string              `json:"globalGroup,omitempty"`
 	Lanes             map[string]string   `json:"lanes"`
 	SessionLanes      map[string][]string `json:"sessionLanes"`
+	LaneOverflow      map[string]bool     `json:"laneOverflow,omitempty"`
 }
 
 // PoolConfigListener 描述 config.json 中的 listeners 条目。
@@ -158,6 +160,7 @@ func ReadPoolStateFile(aiHomeDir string) (*PoolStateFile, error) {
 		GlobalGroup:    strings.TrimSpace(stringField(doc["globalGroup"])),
 		Lanes:          lanes,
 		SessionLanes:   sessionLanes,
+		LaneOverflow:   egresssource.ReadLaneOverflow(doc, lanes),
 	}, nil
 }
 

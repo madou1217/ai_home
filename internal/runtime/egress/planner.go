@@ -24,6 +24,7 @@ var plannerGeoFields = []string{"country", "region", "city", "asn", "cidr"}
 
 // PlannerNode 是规划器与上游视图共用的节点视图（含位置与自建分组）。
 type PlannerNode struct {
+	manualOff bool
 	legacyIDs []string
 	legacyID  string
 	Name      string
@@ -217,6 +218,7 @@ type PlanInput struct {
 }
 
 type planBindingEntry struct {
+	allowSharedFallback bool
 	poolID, poolGroupID string
 	accountRef          string
 	provider            string
@@ -270,12 +272,13 @@ func ComputeEgressPlan(ctx context.Context, input PlanInput) PlannedEgressResult
 			scope = agyegress.PoolScope{Kind: "all", Groups: []string{}, Nodes: []string{}}
 		}
 		effectiveBindings = append(effectiveBindings, planBindingEntry{
-			accountRef:   ref,
-			provider:     provider,
-			scope:        scope,
-			strategy:     a.Strategy,
-			pinnedNodeID: strings.TrimSpace(a.PinnedNodeID),
-			poolID:       a.PoolID, poolGroupID: a.PoolGroupID,
+			accountRef:          ref,
+			allowSharedFallback: a.FallbackPolicy == "shared",
+			provider:            provider,
+			scope:               scope,
+			strategy:            a.Strategy,
+			pinnedNodeID:        strings.TrimSpace(a.PinnedNodeID),
+			poolID:              a.PoolID, poolGroupID: a.PoolGroupID,
 		})
 	}
 	for _, rec := range legacyOrder {
@@ -395,10 +398,13 @@ func ComputeEgressPlan(ctx context.Context, input PlanInput) PlannedEgressResult
 		if entry.strategy == "sticky" || entry.strategy == "session" {
 			strategy = entry.strategy
 		}
-		sharedKey := SharedLaneKey(upstreamID, entry.provider, entry.scope, allowed)
-		if readFailure != "" {
-			// Do not merge a failed read into an unrelated empty/denied shared lane.
-			sharedKey += ":" + readFailure
+		// Sticky bindings never share by default, including legacy assignments.
+		sharedKey := ""
+		if strategy == "shared" || (strategy == "sticky" && entry.allowSharedFallback) {
+			sharedKey = SharedLaneKey(upstreamID, entry.provider, entry.scope, allowed)
+			if readFailure != "" {
+				sharedKey += ":" + readFailure
+			}
 		}
 		key := sharedKey
 		switch strategy {
@@ -450,8 +456,8 @@ func ComputeEgressPlan(ctx context.Context, input PlanInput) PlannedEgressResult
 				lanesMap[slotKey] = &LanePlanSpec{
 					Key:           slotKey,
 					Accounts:      []string{entry.accountRef},
-					Allowed:       append([]string(nil), allowed...),
-					ScopeNames:    append([]string(nil), scopeNames...),
+					Allowed:       allowed,
+					ScopeNames:    scopeNames,
 					AvoidGroup:    "session:" + entry.accountRef,
 					Strategy:      strategy,
 					Upstream:      upstreamID,
@@ -472,8 +478,8 @@ func ComputeEgressPlan(ctx context.Context, input PlanInput) PlannedEgressResult
 			lane = &LanePlanSpec{
 				Key:           key,
 				Accounts:      nil,
-				Allowed:       append([]string(nil), allowed...),
-				ScopeNames:    append([]string(nil), scopeNames...),
+				Allowed:       allowed,
+				ScopeNames:    scopeNames,
 				AvoidGroup:    avoidGroup,
 				Strategy:      strategy,
 				Upstream:      upstreamID,
@@ -486,79 +492,7 @@ func ComputeEgressPlan(ctx context.Context, input PlanInput) PlannedEgressResult
 		lane.Accounts = append(lane.Accounts, entry.accountRef)
 	}
 
-	slots := input.LaneSlots
-	if slots > 0 && len(lanesMap) > slots {
-		var extraSession []*LanePlanSpec
-		for _, k := range laneOrder {
-			if l, ok := lanesMap[k]; ok && l.Strategy == "session" && l.SessionSlot > 0 {
-				extraSession = append(extraSession, l)
-			}
-		}
-		sort.Slice(extraSession, func(i, j int) bool {
-			return extraSession[i].SessionSlot > extraSession[j].SessionSlot
-		})
-		for _, l := range extraSession {
-			if len(lanesMap) <= slots {
-				break
-			}
-			delete(lanesMap, l.Key)
-			if len(l.Accounts) > 0 {
-				if info := perAccount[l.Accounts[0]]; info != nil {
-					info.SessionLanesReduced = true
-				}
-			}
-		}
-	}
-
-	if slots > 0 && len(lanesMap) > slots {
-		for _, k := range laneOrder {
-			if len(lanesMap) <= slots {
-				break
-			}
-			l, ok := lanesMap[k]
-			if !ok || l.Strategy != "sticky" {
-				continue
-			}
-			delete(lanesMap, l.Key)
-			for _, accountRef := range l.Accounts {
-				info := perAccount[accountRef]
-				if info == nil {
-					continue
-				}
-				shared, exists := lanesMap[info.SharedKey]
-				if !exists {
-					shared = &LanePlanSpec{
-						Key:           info.SharedKey,
-						Accounts:      nil,
-						Allowed:       append([]string(nil), l.Allowed...),
-						ScopeNames:    append([]string(nil), l.ScopeNames...),
-						AvoidGroup:    "",
-						Strategy:      "shared",
-						Upstream:      l.Upstream,
-						BlockedReason: l.BlockedReason,
-						SessionSlot:   -1,
-					}
-					lanesMap[info.SharedKey] = shared
-					laneOrder = append(laneOrder, info.SharedKey)
-				}
-				shared.Accounts = append(shared.Accounts, accountRef)
-				info.Key = info.SharedKey
-				info.Downgraded = true
-			}
-		}
-	}
-
-	plan := make([]LanePlanSpec, 0, len(lanesMap))
-	seenKeys := make(map[string]bool, len(lanesMap))
-	for _, k := range laneOrder {
-		if seenKeys[k] {
-			continue
-		}
-		if l, ok := lanesMap[k]; ok {
-			seenKeys[k] = true
-			plan = append(plan, *l)
-		}
-	}
+	plan := fitLaneCapacity(input.LaneSlots, lanesMap, laneOrder, perAccount)
 
 	return PlannedEgressResult{
 		Plan:      plan,

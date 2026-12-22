@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -111,21 +112,25 @@ type LaneView struct {
 
 // PoolStatusView 是出口池服务的运行时状态快照。
 type PoolStatusView struct {
-	ActiveNodeID    string     `json:"activeNodeId,omitempty"`
-	ActiveNodeLabel string     `json:"activeNodeLabel,omitempty"`
-	Ready           bool       `json:"ready"`
-	ProxyURL        string     `json:"proxyUrl"`
-	NodeCount       int        `json:"nodeCount"`
-	ActiveNodeIndex int        `json:"activeNodeIndex"`
-	ActiveNode      string     `json:"activeNode"`
-	WorkDir         string     `json:"workDir,omitempty"`
-	LastError       string     `json:"lastError"`
-	CoolingCount    int        `json:"coolingCount"`
-	ProbeIntervalMS int64      `json:"probeIntervalMs"`
-	ProbePort       int        `json:"probePort"`
-	LaneSlots       int        `json:"laneSlots"`
-	Lanes           []LaneView `json:"lanes"`
-	LaneOverflow    []string   `json:"laneOverflow"`
+	ActiveNodeID           string     `json:"activeNodeId,omitempty"`
+	ActiveNodeLabel        string     `json:"activeNodeLabel,omitempty"`
+	Ready                  bool       `json:"ready"`
+	ProxyURL               string     `json:"proxyUrl"`
+	NodeCount              int        `json:"nodeCount"`
+	ActiveNodeIndex        int        `json:"activeNodeIndex"`
+	ActiveNode             string     `json:"activeNode"`
+	WorkDir                string     `json:"workDir,omitempty"`
+	LastError              string     `json:"lastError"`
+	CoolingCount           int        `json:"coolingCount"`
+	ProbeIntervalMS        int64      `json:"probeIntervalMs"`
+	ProbePort              int        `json:"probePort"`
+	LaneSlots              int        `json:"laneSlots"`
+	LaneCount              int        `json:"laneCount"`
+	LaneOverflowAccounts   []string   `json:"laneOverflowAccounts,omitempty"`
+	ReducedSessionAccounts []string   `json:"reducedSessionAccounts,omitempty"`
+	SharedFallbackAccounts []string   `json:"sharedFallbackAccounts,omitempty"`
+	Lanes                  []LaneView `json:"lanes"`
+	LaneOverflow           []string   `json:"laneOverflow"`
 }
 
 // PoolNodeCounts 统计各类筛选标签的节点数量。
@@ -564,7 +569,9 @@ func buildLaneViews(snap *runtimeSnapshot) ([]LaneView, []string) {
 	for pos, spec := range snap.plan.Plan {
 		idx := snap.laneSlots[pos]
 		if idx >= laneSlots {
-			overflow = append(overflow, spec.Key)
+			if len(spec.Allowed) > 0 {
+				overflow = append(overflow, spec.Key)
+			}
 			continue
 		}
 		active := ""
@@ -876,6 +883,7 @@ func (m *Manager) reconcileLanesLocked(ctx context.Context, snap *runtimeSnapsho
 		desired[global] = choices.best(nil, nil, false)
 	}
 	nextLanes := make(map[string]string)
+	var overflow map[string]bool
 	nextSessionLanes := make(map[string][]string)
 	selectedByAvoid := make(map[string]map[string]bool)
 
@@ -883,8 +891,12 @@ func (m *Manager) reconcileLanesLocked(ctx context.Context, snap *runtimeSnapsho
 		idx := snap.laneSlots[pos]
 		if idx >= laneSlots {
 			for _, ref := range spec.Accounts {
-				if _, ok := nextLanes[ref]; !ok {
-					nextLanes[ref] = ""
+				nextLanes[ref] = ""
+				if len(spec.Allowed) > 0 {
+					if overflow == nil {
+						overflow = make(map[string]bool)
+					}
+					overflow[ref] = true
 				}
 			}
 			continue
@@ -934,9 +946,11 @@ func (m *Manager) reconcileLanesLocked(ctx context.Context, snap *runtimeSnapsho
 		return err
 	}
 	revision := snap.stamps.String()
-	lanesChanged := state.SourceRevision != revision || !equalLaneMaps(state.Lanes, nextLanes) || !equalSessionLaneMaps(state.SessionLanes, nextSessionLanes)
+	lanesChanged := state.SourceRevision != revision || !maps.Equal(state.Lanes, nextLanes) ||
+		!maps.Equal(state.LaneOverflow, overflow) || !maps.EqualFunc(state.SessionLanes, nextSessionLanes, slices.Equal[[]string])
 	state.SourceRevision = revision
 	state.Lanes = nextLanes
+	state.LaneOverflow = overflow
 	state.SessionLanes = nextSessionLanes
 	if lanesChanged {
 		if err := m.publishPoolLanes(state); err != nil {
@@ -949,36 +963,6 @@ func (m *Manager) reconcileLanesLocked(ctx context.Context, snap *runtimeSnapsho
 		m.EmitChanged("reconcile-lanes")
 	}
 	return nil
-}
-
-func equalLaneMaps(a, b map[string]string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, v := range a {
-		if other, ok := b[k]; !ok || other != v {
-			return false
-		}
-	}
-	return true
-}
-
-func equalSessionLaneMaps(a, b map[string][]string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, va := range a {
-		vb, ok := b[k]
-		if !ok || len(va) != len(vb) {
-			return false
-		}
-		for i := range va {
-			if va[i] != vb[i] {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 func writeStateFileAtomic(aiHomeDir string, data []byte) error {

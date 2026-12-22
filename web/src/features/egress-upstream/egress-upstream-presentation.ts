@@ -1,5 +1,6 @@
 // 上游地区策略的纯展示逻辑（被 PoolScopePicker / EgressUpstreamPanel / 账号出口弹窗共用）。
 
+import { describeEgressError } from '@/features/accounts/zcode-egress-presentation';
 import type {
   EgressActionResult,
   EgressCatalogGroup,
@@ -34,6 +35,9 @@ export function describeVerdict(verdict: Pick<EgressNodeVerdict, 'status' | 'sou
   const { status, source } = verdict;
   if (status === 'pending') return { label: '待定位', tone: 'processing' };
   if (status === 'denied') {
+    if (source === 'manual') return { label: '全局已关闭', tone: 'error' };
+    if (source === 'policy') return { label: '全局拦截', tone: 'error' };
+    if (source === 'cooldown') return { label: '冷却中', tone: 'warning' };
     if (source === 'rule') return { label: '规则拒绝', tone: 'error' };
     if (source === 'evidence') return { label: '实测被拒', tone: 'error' };
     return { label: '提示拒绝', tone: 'warning' };
@@ -149,13 +153,13 @@ export function describeScopeSummary(summary: ReturnType<typeof summarizeScope>)
   if (summary.usable === 0) {
     return summary.pending > 0
       ? { tone: 'warning' as const, text: `正在查询 ${summary.pending} 个节点的位置，查到后才会放行` }
-      : { tone: 'error' as const, text: `所选 ${summary.inScope} 个节点都被该上游拒绝，账号将无法出网` };
+      : { tone: 'error' as const, text: `所选 ${summary.inScope} 个节点当前均不可用，请检查全局状态和上游判定` };
   }
   const extra = [
     summary.denied ? `排除 ${summary.denied} 个被拒` : '',
     summary.pending ? `${summary.pending} 个待查位置` : ''
   ].filter(Boolean).join('，');
-  return { tone: 'success' as const, text: `将使用 ${summary.usable} 个节点${extra ? `（${extra}）` : ''}` };
+  return { tone: 'success' as const, text: `当前可用 ${summary.usable} 个节点${extra ? `（${extra}）` : ''}` };
 }
 
 /** 节点里出现过的国家（地区筛选芯片），按数量降序。 */
@@ -185,7 +189,13 @@ export function describeAccountEgress(account: EgressUpstreamAccount) {
   }
   if (!account.egress) return { tone: 'default' as const, label: '未设置', detail: '使用默认网络' };
   if (account.egress.mode === 'pool') {
-    if (account.lane && account.lane.blocked) return { tone: 'error' as const, label: '出口池无可用节点', detail: account.lane.blocked };
+    if (account.lane?.blocked === 'egress_pool_lane_overflow') {
+      return { tone: 'error' as const, label: '车道已满', detail: '已保存，尚未分配出口。释放车道后自动重试，或改用共享轮换。' };
+    }
+    if (account.lane?.blocked === 'egress_pool_not_ready') {
+      return { tone: 'default' as const, label: '出口池未就绪', detail: '查看状态不会启动内核，可在出口池面板全局启动。' };
+    }
+    if (account.lane?.blocked) return { tone: 'error' as const, label: '出口池无可用节点', detail: describeEgressError(account.lane.blocked) };
     if (account.network) {
       return {
         tone: 'success' as const,
@@ -193,7 +203,9 @@ export function describeAccountEgress(account: EgressUpstreamAccount) {
         detail: account.network.geoText || 'HTTP/SOCKS/SSH 直连节点'
       };
     }
-    const strategy = account.egress.strategy === 'sticky' ? '独占' : account.egress.strategy === 'session' ? '会话独占' : '共享';
+    const actual = account.lane?.strategy || account.egress.strategy;
+    const strategy = actual === 'sticky' ? '独占' : actual === 'session' ? '会话独占'
+      : account.egress.strategy === 'sticky' ? '临时共享' : '共享';
     return {
       tone: 'success' as const,
       label: `出口池 · ${strategy}`,

@@ -7,11 +7,37 @@ type routeChoices struct {
 	nodes     []NodeSnapshotView
 }
 
+func (n *NodeSnapshotView) routable() bool {
+	return n.Enabled && !n.Blocked && !n.Cooling
+}
+
+// Overlay the global routing gate on this view only. Never store it as
+// evidence for an upstream or promote an account verdict to global policy.
+func (n *NodeSnapshotView) upstreamVerdict(v ExitVerdict) UpstreamVerdictView {
+	if !n.routable() {
+		source, detail := "policy", n.BlockedDetail
+		if n.BlockedReason == BlockReasonManual {
+			source = "manual"
+		} else if !n.Blocked && n.Cooling {
+			source, detail = "cooldown", "节点正在冷却，暂不参与调度"
+		}
+		return UpstreamVerdictView{Status: "denied", Source: source, Detail: detail}
+	}
+	if v.GeoPending {
+		return UpstreamVerdictView{Status: "pending", Source: v.Source, Detail: "等待查询出口位置"}
+	}
+	if v.Status == "unknown" && n.Geo != nil && n.Geo.Country != "" {
+		return UpstreamVerdictView{Status: "allowed", Source: "geo", Soft: true, Detail: "位置未命中拒绝规则（未实测）"}
+	}
+	return UpstreamVerdictView{Status: firstNonEmpty(v.Status, "unknown"), Source: firstNonEmpty(v.Source, "none"),
+		Detail: v.Detail, RuleID: v.RuleID, Soft: v.Soft || (v.Evidence != nil && v.Evidence.Status == "reachable")}
+}
+
 func snapshotChoices(nodes []NodeSnapshotView) routeChoices {
 	c := routeChoices{positions: make(map[string]int, len(nodes)), nodes: nodes}
 	for i := range nodes {
 		n := &nodes[i]
-		if n.Enabled && !n.Blocked && !n.Cooling {
+		if n.routable() {
 			c.positions[n.Name] = i
 		}
 	}

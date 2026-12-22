@@ -66,12 +66,23 @@ func launchNonPoolStrategy(ctx context.Context, aiHomeDir, provider, accountRef 
 
 var errPoolLaneBlocked = errors.New("egress_pool_lane_blocked")
 
-func poolLaneBlocked(state *PoolStateFile, ref string) bool {
+var errPoolLaneOverflow = errors.New(laneOverflowReason)
+
+func poolLaneDenial(state *PoolStateFile, ref string) error {
 	if state == nil {
-		return false
+		return nil
 	}
 	lane, exists := state.Lanes[ref]
-	return exists && strings.TrimSpace(lane) == ""
+	if !exists {
+		return nil
+	}
+	if state.LaneOverflow[ref] {
+		return errPoolLaneOverflow
+	}
+	if strings.TrimSpace(lane) == "" || lane == state.ProxyURL {
+		return errPoolLaneBlocked
+	}
+	return nil
 }
 
 // 只在车道缺失时返回 ("", nil)。显式空值是规划器拒绝，优先于尚未清理的会话车道。
@@ -82,10 +93,10 @@ func poolLaneFromState(state *PoolStateFile, home, ref string, session bool, pid
 	if !poolLanesCurrent(home, state) {
 		return "", errPoolGenerationChanged
 	}
-	if poolLaneBlocked(state, ref) {
-		return "", errPoolLaneBlocked
+	if err := poolLaneDenial(state, ref); err != nil {
+		return "", err
 	}
-	if session {
+	if session && state.Lanes[ref] != "" {
 		if alloc := AcquireSessionLane(home, ref, state.SessionLanes[ref], pid, pidAlive, nowMS); alloc != nil && alloc.URL != "" {
 			return alloc.URL, nil
 		}

@@ -86,6 +86,9 @@ func (m *Manager) probePoolAccountUpstream(
 		return fallback("egress_pool_not_ready")
 	}
 	lookupLane := func(s *runtimeSnapshot) (string, string) {
+		if info := s.plan.Accounts[accountRef]; info != nil && info.BlockedReason != "" {
+			return "", info.BlockedReason
+		}
 		for _, lane := range s.lanes {
 			for _, ref := range lane.Accounts {
 				if ref != accountRef {
@@ -104,12 +107,11 @@ func (m *Manager) probePoolAccountUpstream(
 			node, blocked = lookupLane(snap)
 		}
 	}
+	if blocked != "" {
+		return AccountUpstreamProbeResult{OK: false, Status: "skipped", Reason: blocked, Exit: "pool"}
+	}
 	if node == "" {
-		reason := blocked
-		if reason == "" {
-			reason = "egress_pool_lane_not_ready"
-		}
-		return fallback(reason)
+		return fallback("egress_pool_lane_not_ready")
 	}
 	geo, _ := m.LookupNodeGeo(ctx, node, false)
 	result := m.ProbeUpstreamViaNode(ctx, upstream, node)

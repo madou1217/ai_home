@@ -128,7 +128,7 @@ func (m *Manager) compilePlan(ctx context.Context, snap *runtimeSnapshot) error 
 	}
 	blocked := make(map[string]bool)
 	for _, s := range snap.snapshots {
-		if s.Blocked {
+		if !s.routable() {
 			blocked[s.Name] = true
 		}
 	}

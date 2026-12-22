@@ -55,6 +55,25 @@ func runProxyPool(ctx context.Context, args []string, runtime commandRuntime) er
 	} else {
 		fmt.Fprintf(out, "全局出口：%s · %s\n", displayEgressName(view.Status.ActiveNodeLabel), displayEgressName(view.Status.ActiveNodeID))
 	}
+	if s := view.Status; s != nil && s.Ready && s.LaneCount != nil && s.LaneSlots != nil {
+		fmt.Fprintf(out, "全局车道：%d/%d\n", *s.LaneCount, *s.LaneSlots)
+		for _, issue := range []struct {
+			label string
+			refs  []string
+		}{
+			{"等待车道（已保存，未生效）", s.LaneOverflowAccounts},
+			{"会话车道减少", s.ReducedSessionAccounts},
+			{"临时共享", s.SharedFallbackAccounts},
+		} {
+			if len(issue.refs) > 0 {
+				fmt.Fprintf(out, "%s：%d 个账号", issue.label, len(issue.refs))
+				for _, ref := range issue.refs {
+					fmt.Fprintf(out, " · %s", displayEgressName(ref))
+				}
+				fmt.Fprintln(out)
+			}
+		}
+	}
 	labels := make(map[string]string, len(view.Pools))
 	for _, p := range view.Pools {
 		label := displayEgressName(p.Name)

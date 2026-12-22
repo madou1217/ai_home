@@ -1284,15 +1284,15 @@ func (m *Manager) refreshMaintenanceGeos(ctx context.Context, computed PlannedEg
 	var ordered []string
 	if hasPending {
 		for _, node := range computed.Nodes {
-			if node.Geo == nil || strings.TrimSpace(node.Geo.Country) == "" {
-				priority[node.Name] = true
-				ordered = append(ordered, node.Name)
+			if !node.manualOff && (node.Geo == nil || strings.TrimSpace(node.Geo.Country) == "") {
+				priority[node.NodeID] = true
+				ordered = append(ordered, node.NodeID)
 			}
 		}
 	}
 	for _, node := range computed.Nodes {
-		if !priority[node.Name] {
-			ordered = append(ordered, node.Name)
+		if !node.manualOff && !priority[node.NodeID] {
+			ordered = append(ordered, node.NodeID)
 		}
 	}
 
@@ -1329,6 +1329,12 @@ func (m *Manager) refreshMaintenanceEvidence(ctx context.Context, computed Plann
 		return 0
 	}
 	byUpstream := make(map[string]map[string]bool)
+	byName := make(map[string]string, len(computed.Nodes))
+	for _, node := range computed.Nodes {
+		if !node.manualOff {
+			byName[node.Name] = node.NodeID
+		}
+	}
 	for _, lane := range computed.Plan {
 		uid := strings.TrimSpace(lane.Upstream)
 		if uid == "" || uid == "unknown" {
@@ -1344,8 +1350,8 @@ func (m *Manager) refreshMaintenanceEvidence(ctx context.Context, computed Plann
 			names = lane.Allowed
 		}
 		for _, n := range names {
-			if strings.TrimSpace(n) != "" {
-				set[n] = true
+			if id := byName[n]; id != "" {
+				set[id] = true
 			}
 		}
 	}
@@ -1600,17 +1606,6 @@ func (m *Manager) DescribePoolUnavailable(ctx context.Context, accountRef string
 		if info := computed.Accounts[ref]; info != nil {
 			if info.BlockedReason != "" {
 				return info.BlockedReason
-			}
-			laneSlots := DefaultLaneSlots
-			if cfg, ok := runtimeConfigForState(m.aiHomeDir, state); ok {
-				laneSlots = len(cfg.LanePorts)
-			}
-			for idx, spec := range computed.Plan {
-				for _, a := range spec.Accounts {
-					if a == ref && idx >= laneSlots {
-						return "egress_pool_lane_overflow"
-					}
-				}
 			}
 			if _, exists := state.Lanes[ref]; !exists || state.Lanes[ref] == "" {
 				return "egress_pool_lane_not_ready"

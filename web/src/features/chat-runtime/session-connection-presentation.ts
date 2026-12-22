@@ -54,6 +54,22 @@ const DEFAULT_FAILURE_PRESENTATION: RuntimeFailurePresentation = {
 };
 
 const FAILURE_PRESENTATION_BY_CODE: Readonly<Record<string, RuntimeFailurePresentation>> = {
+  native_account_reauth_required: {
+    title: '账号需要重新登录',
+    description: '会话要用的账号凭据已过期且无法自动刷新。请在账号管理中重新登录该账号，或用其他账号新建/重绑会话。',
+  },
+  native_account_refresh_unavailable: {
+    title: '账号凭据刷新暂不可用',
+    description: '账号 OAuth 刷新暂时失败（网络或上游不可用）。请稍后重试，或临时改用其他账号。',
+  },
+  native_account_identity_changed: {
+    title: '账号凭据已变化',
+    description: '账号凭据刚被并发刷新或迁移，请重新打开该会话。',
+  },
+  native_credential_invalid: {
+    title: '账号凭据无效',
+    description: '账号凭据不完整或格式不受支持，请重新导入或登录该账号。',
+  },
   native_account_disabled: {
     title: '会话绑定的账号已停用',
     description: '请在账号管理中启用原账号后重新打开，或用其他账号新建会话。',

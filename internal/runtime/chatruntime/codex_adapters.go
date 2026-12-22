@@ -381,11 +381,18 @@ func codexItemDetail(item map[string]any, kind string, completed bool, userInput
 		return detail
 	case "subagent":
 		agentID := firstNonNil(item["agentId"], item["id"])
-		return map[string]any{
-			"agentId":        agentID,
-			"state":          item["status"],
-			"senderThreadId": item["senderThreadId"], "receiverThreadIds": cloneSliceValue(item["receiverThreadIds"]), "agentsStates": item["agentsStates"], "tool": item["tool"],
+		// 可选字段缺省时必须省略而不是写 null：协议里 state 只允许字符串，
+		// 写 null 会让时间线解析器把整条会话判为协议错误。
+		detail := map[string]any{"agentId": agentID}
+		if state := asString(item["status"]); state != "" {
+			detail["state"] = state
 		}
+		for _, key := range []string{"senderThreadId", "receiverThreadIds", "agentsStates", "tool"} {
+			if value := item[key]; value != nil {
+				detail[key] = value
+			}
+		}
+		return detail
 	case "notice":
 		return map[string]any{
 			"level": "info",

@@ -13,9 +13,16 @@ const PLAN_STEP_STATUSES = new Set<PlanStepStatus>([
 export function parsePlanDetail(value: unknown): TimelineDetailByKind['plan'] {
   const source = record(value, 'chat_runtime_timeline_detail_invalid');
   return {
-    ...(source.state === undefined ? {} : { state: planState(source.state) }),
-    ...(source.steps === undefined ? {} : { steps: planSteps(source.steps) }),
+    ...(source.state === undefined || source.state === null ? {} : optionalState(source.state)),
+    ...(source.steps === undefined || source.steps === null ? {} : { steps: planSteps(source.steps) }),
   };
+}
+
+// state 是展示用的可选字段：旧数据/异构 Provider 可能给出别的取值，
+// 丢弃它即可，不能让整个会话因为一个可选字段打不开。
+function optionalState(value: unknown): Partial<TimelineDetailByKind['plan']> {
+  if (typeof value !== 'string' || !PLAN_STATES.has(value as never)) return {};
+  return { state: value as NonNullable<TimelineDetailByKind['plan']['state']> };
 }
 
 function planSteps(value: unknown): readonly PlanStep[] {
@@ -27,12 +34,6 @@ function planSteps(value: unknown): readonly PlanStep[] {
       status: planStepStatus(source.status),
     };
   });
-}
-
-function planState(value: unknown): TimelineDetailByKind['plan']['state'] {
-  const state = text(value, code('state')) as NonNullable<TimelineDetailByKind['plan']['state']>;
-  if (!PLAN_STATES.has(state)) protocolFailure(code('state'));
-  return state;
 }
 
 function planStepStatus(value: unknown): PlanStepStatus {

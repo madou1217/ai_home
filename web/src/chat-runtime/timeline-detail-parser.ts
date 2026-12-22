@@ -146,25 +146,31 @@ function choice<const T extends string>(value: unknown, values: ReadonlySet<T>, 
   return result;
 }
 
+// 可选字段的缺省判定：null 与缺省等价。服务端旧数据曾把 "state": null 写进
+// subagent 详情，整条会话不能因为它被判定为协议错误而打不开。
+function absent(value: unknown): boolean {
+  return value === undefined || value === null;
+}
+
 function optionalChoice<const T extends string>(
   source: Record<string, unknown>, field: string, values: ReadonlySet<T>,
 ): Partial<Record<typeof field, T>> {
-  return source[field] === undefined ? {} : { [field]: choice(source[field], values, field) };
+  return absent(source[field]) ? {} : { [field]: choice(source[field], values, field) };
 }
 
 function optionalText(source: Record<string, unknown>, field: string): Partial<Record<string, string>> {
-  return source[field] === undefined ? {} : { [field]: required(source, field) };
+  return absent(source[field]) ? {} : { [field]: required(source, field) };
 }
 
 function optionalString(source: Record<string, unknown>, field: string): Partial<Record<string, string>> {
   const value = source[field];
-  if (value === undefined) return {};
+  if (absent(value)) return {};
   if (typeof value !== 'string') protocolFailure(code(field));
   return { [field]: value };
 }
 
 function optionalStrings(source: Record<string, unknown>, field: string) {
-  return source[field] === undefined ? {} : { [field]: strings(source[field], field) };
+  return absent(source[field]) ? {} : { [field]: strings(source[field], field) };
 }
 
 function strings(value: unknown, field: string): readonly string[] {
@@ -177,7 +183,7 @@ function array(value: unknown, field: string): readonly unknown[] {
 }
 
 function optionalArray(source: Record<string, unknown>, field: string) {
-  return source[field] === undefined ? {} : { [field]: array(source[field], field) };
+  return absent(source[field]) ? {} : { [field]: array(source[field], field) };
 }
 
 function integer(value: unknown, field: string): number {
@@ -186,18 +192,18 @@ function integer(value: unknown, field: string): number {
 }
 
 function optionalInteger(source: Record<string, unknown>, field: string) {
-  return source[field] === undefined ? {} : { [field]: integer(source[field], field) };
+  return absent(source[field]) ? {} : { [field]: integer(source[field], field) };
 }
 
 function optionalNonNegativeInteger(source: Record<string, unknown>, field: string) {
-  return source[field] === undefined
+  return absent(source[field])
     ? {} : { [field]: nonNegativeInteger(source[field], code(field)) };
 }
 
 function optionalBoolean(source: Record<string, unknown>, field: string) {
-  return source[field] === undefined ? {} : { [field]: booleanValue(source[field], code(field)) };
+  return absent(source[field]) ? {} : { [field]: booleanValue(source[field], code(field)) };
 }
 
 function optionalUnknown(source: Record<string, unknown>, field: string) {
-  return source[field] === undefined ? {} : { [field]: source[field] };
+  return absent(source[field]) ? {} : { [field]: source[field] };
 }

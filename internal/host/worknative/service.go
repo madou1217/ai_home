@@ -4,11 +4,13 @@ package worknative
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"runtime"
 	"strings"
 
 	appprojection "github.com/madou1217/ai_home/application/accountprojection"
+	"github.com/madou1217/ai_home/application/accountcredentials"
 	accountapp "github.com/madou1217/ai_home/application/accounts"
 	"github.com/madou1217/ai_home/application/providerlaunch"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
@@ -43,6 +45,27 @@ type Service struct {
 }
 
 var _ chatruntime.NativeLaunchPreparer = (*Service)(nil)
+
+// launchPlanError 把凭据解析/规划失败映射成可区分的运行时错误。
+// 不能一律压成 native_launch_preparer_unavailable：那会让「账号需要重新登录」
+// 看起来像 Server 故障，并且触发前端无意义的重试与页面闪动。
+func launchPlanError(err error) error {
+	switch {
+	case errors.Is(err, accountcredentials.ErrReauthenticationRequired),
+		errors.Is(err, accountcredentials.ErrRefreshRejected):
+		return chatruntime.NewError("native_account_reauth_required", http.StatusConflict, nil)
+	case errors.Is(err, accountcredentials.ErrRefreshUnavailable):
+		return chatruntime.NewError("native_account_refresh_unavailable", http.StatusServiceUnavailable, nil)
+	case errors.Is(err, accountcredentials.ErrCredentialIdentityChanged):
+		return chatruntime.NewError("native_account_identity_changed", http.StatusConflict, nil)
+	case errors.Is(err, accountcredentials.ErrInvalidRefreshResult):
+		return chatruntime.NewError("native_credential_invalid", http.StatusUnprocessableEntity, nil)
+	case errors.Is(err, accountapp.ErrAccountNotFound):
+		return chatruntime.NewError("native_account_not_found", http.StatusNotFound, nil)
+	default:
+		return unavailable()
+	}
+}
 
 func New(opts Options) (*Service, error) {
 	if opts.Catalog == nil || opts.Store == nil || opts.Credentials == nil || strings.TrimSpace(opts.HostHomeDir) == "" {
@@ -140,7 +163,7 @@ func (s *Service) Prepare(ctx context.Context, req chatruntime.NativeLaunchReque
 	parsed, _ := accountcore.ParseAccountRef(current.AccountRef)
 	spec, err := s.planner.Build(ctx, accountapp.LaunchSelectionRequest{ProviderID: current.Provider, AccountRef: parsed})
 	if err != nil {
-		return chatruntime.NativeLaunchPlan{}, unavailable()
+		return chatruntime.NativeLaunchPlan{}, launchPlanError(err)
 	}
 	if spec.Runtime().Kind() != providerlaunch.RuntimeKindDirectProcess || !validWorkCommand(current.Provider, req.CommandName, spec.Binary()) || spec.AccountRef() != parsed {
 		return chatruntime.NativeLaunchPlan{}, chatruntime.NewError("native_launch_binding_invalid", http.StatusConflict, nil)

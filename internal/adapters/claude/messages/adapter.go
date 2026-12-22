@@ -299,11 +299,15 @@ func (adapter *Adapter) encodeInvocation(
 		// Responses clients (for example Codex) replay visible reasoning summaries
 		// as history items without encrypted content. DeepSeek-compatible relay
 		// endpoints return unsigned thinking blocks and accept them back in history.
-		// Allow that compatibility only for a request pinned to one account; the
-		// endpoint/model guard below still rejects official Anthropic hosts and
+		// Allow that compatibility only for a request pinned to one account (or a
+		// non-strict pin's fallback phase, which keeps the original pin's intent);
+		// the endpoint/model guard below still rejects official Anthropic hosts and
 		// non-DeepSeek models, so official signature validation is never weakened.
-		if _, pinned := inferencegateway.PinnedAccount(ctx); pinned &&
-			strings.HasPrefix(strings.ToLower(strings.TrimSpace(effectiveModel)), "deepseek-") {
+		_, pinned := inferencegateway.PinnedAccount(ctx)
+		if !pinned {
+			_, pinned = inferencegateway.FallbackPinnedAccount(ctx)
+		}
+		if pinned && strings.HasPrefix(strings.ToLower(strings.TrimSpace(effectiveModel)), "deepseek-") {
 			unsigned = true
 		}
 	}

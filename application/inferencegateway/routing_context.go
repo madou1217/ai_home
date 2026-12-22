@@ -94,6 +94,13 @@ func excludedFallbackAccount(ctx context.Context) (accountcore.AccountRef, bool)
 	return accountRef, ok && accountRef.IsValid()
 }
 
+// FallbackPinnedAccount reports the original pinned account while a non-strict
+// pin runs its fallback phase. The account remains excluded from recruitment;
+// this is only evidence that the request originated from an explicit pin.
+func FallbackPinnedAccount(ctx context.Context) (accountcore.AccountRef, bool) {
+	return excludedFallbackAccount(ctx)
+}
+
 // requestSessionKeyContextKey 隔离请求级会话标识，用于账号会话亲和。
 type requestSessionKeyContextKey struct{}
 

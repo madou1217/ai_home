@@ -17,6 +17,7 @@ import type { ProColumns } from '@ant-design/pro-components';
 import {
   CheckCircleOutlined,
   CloseCircleOutlined,
+  ExclamationCircleOutlined,
   LoadingOutlined,
   MinusCircleOutlined,
   PauseCircleOutlined,
@@ -53,7 +54,7 @@ import './ScheduledTasks.css';
 
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
-type TaskFilter = 'all' | 'enabled' | 'paused' | 'running' | 'failed';
+type TaskFilter = 'all' | 'enabled' | 'paused' | 'running' | 'failed' | 'partial';
 
 type EditorState = {
   open: boolean;
@@ -106,10 +107,26 @@ function isFailedStatus(status?: string) {
   return value === 'error' || value === 'failed';
 }
 
+function isPartialStatus(status?: string) {
+  return String(status || '').toLowerCase() === 'partial';
+}
+
+function recordSummaryText(row: ScheduledTaskRecord) {
+  const summary = String(row.summary || '').trim();
+  const errorSummary = String(row.errorSummary || '').trim();
+  const error = String(row.error || '').trim();
+  // 部分成功时 failure-only 的 errorSummary 会掩盖成功账号数，优先展示完整摘要。
+  if (isPartialStatus(row.status)) return summary || errorSummary || error || '—';
+  return errorSummary || error || summary || '—';
+}
+
 function recordStatusTag(status: string) {
   const value = String(status || '').toLowerCase();
   if (value === 'ok' || value === 'succeeded') {
     return <Tag color="green" icon={<CheckCircleOutlined />}>成功</Tag>;
+  }
+  if (value === 'partial') {
+    return <Tag color="orange" icon={<ExclamationCircleOutlined />}>部分成功</Tag>;
   }
   if (value === 'skipped') {
     return <Tag icon={<MinusCircleOutlined />}>跳过</Tag>;
@@ -129,6 +146,9 @@ function taskStateTag(task: ScheduledTask) {
   }
   if (isFailedStatus(task.lastStatus)) {
     return <Tag color="red" icon={<CloseCircleOutlined />}>失败</Tag>;
+  }
+  if (isPartialStatus(task.lastStatus)) {
+    return <Tag color="orange" icon={<ExclamationCircleOutlined />}>部分成功</Tag>;
   }
   if (task.enabled === false) {
     return <Tag icon={<PauseCircleOutlined />}>暂停</Tag>;
@@ -538,13 +558,15 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
     let paused = 0;
     let running = 0;
     let failed = 0;
+    let partial = 0;
     for (const task of tasks) {
       if (task.enabled === false) paused += 1;
       else enabled += 1;
       if (task.running) running += 1;
       if (isFailedStatus(task.lastStatus)) failed += 1;
+      if (isPartialStatus(task.lastStatus)) partial += 1;
     }
-    return { total: tasks.length, enabled, paused, running, failed };
+    return { total: tasks.length, enabled, paused, running, failed, partial };
   }, [tasks]);
 
   const filteredTasks = useMemo(() => {
@@ -554,6 +576,7 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
       if (taskFilter === 'paused' && task.enabled !== false) return false;
       if (taskFilter === 'running' && !task.running) return false;
       if (taskFilter === 'failed' && !isFailedStatus(task.lastStatus)) return false;
+      if (taskFilter === 'partial' && !isPartialStatus(task.lastStatus)) return false;
       if (!keyword) return true;
       return `${task.name} ${task.eventLabel} ${describeSchedule(task.schedule)}`.toLowerCase().includes(keyword);
     });
@@ -869,7 +892,7 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
       title: '摘要',
       render: (_value, row) => (
         <span className="scheduled-tasks-summary">
-          {row.errorSummary || row.error || row.summary || '—'}
+          {recordSummaryText(row)}
         </span>
       )
     }
@@ -913,6 +936,10 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
           <strong>{taskStats.running}</strong>
         </div>
         <div className="scheduled-tasks-kpi-cell">
+          <span>部分成功</span>
+          <strong>{taskStats.partial}</strong>
+        </div>
+        <div className="scheduled-tasks-kpi-cell">
           <span>最近失败</span>
           <strong>{taskStats.failed}</strong>
         </div>
@@ -941,6 +968,7 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
                 { label: `启用 ${taskStats.enabled}`, value: 'enabled' },
                 { label: `暂停 ${taskStats.paused}`, value: 'paused' },
                 { label: `运行中 ${taskStats.running}`, value: 'running' },
+                { label: `部分成功 ${taskStats.partial}`, value: 'partial' },
                 { label: `失败 ${taskStats.failed}`, value: 'failed' }
               ]}
             />
@@ -1104,7 +1132,7 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
                 title: '摘要',
                 render: (_value: unknown, row: ScheduledTaskRecord) => (
                   <span className="scheduled-tasks-summary">
-                    {row.errorSummary || row.error || row.summary || '—'}
+                    {recordSummaryText(row)}
                   </span>
                 )
               }

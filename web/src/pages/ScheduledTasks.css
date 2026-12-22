@@ -5,7 +5,7 @@
 
 .scheduled-tasks-kpi-bar {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 1px;
   margin-bottom: var(--space-6);
   border: 1px solid var(--color-border);

@@ -731,9 +731,14 @@ func (s *Service) waitActivityJob(ctx context.Context, jobID string) EventResult
 			} else {
 				sum = accountactivity.Summarize(view.Results)
 			}
+			// 部分账号失败不是整次任务失败：保留独立终态，避免页面把
+			// 「4/12 成功」的签到记录显示成一次全红失败。
 			status := "error"
-			if view.Status == accountactivity.JobSucceeded {
+			switch view.Status {
+			case accountactivity.JobSucceeded:
 				status = "ok"
+			case accountactivity.JobPartial:
+				status = "partial"
 			}
 			errorSummary := strings.TrimSpace(view.ErrorSummary)
 			if errorSummary == "" {

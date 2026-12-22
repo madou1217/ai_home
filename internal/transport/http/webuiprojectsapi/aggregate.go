@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/sessionhints"
+	"github.com/madou1217/ai_home/internal/sessionscan/titlenorm"
 )
 
 // base64StdEncoding 是 Node Buffer 默认的 base64 字母表（codex / opencode 项目 id 用）。
@@ -97,8 +98,10 @@ func aggregateProjects(raw []rawProject, pathExists func(string) bool, options a
 				dirName = project.ID
 			}
 			incoming := sessionView{
-				ID:             sessionID,
-				Title:          session.Title,
+				ID: sessionID,
+				// 展示层最后兜底：Provider 扫描或第三方 DB 里仍可能带着
+				// <command-name> / <local-command-stdout> 这类协议包裹。
+				Title:          titlenorm.Normalize(session.Title),
 				UpdatedAt:      session.UpdatedAt,
 				Provider:       project.Provider,
 				ProjectDirName: dirName,

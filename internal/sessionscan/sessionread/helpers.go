@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/sessionscan/titlenorm"
 )
 
 var (
@@ -414,6 +416,9 @@ func sanitizeProjects(projects []Project) []Project {
 			if strings.TrimSpace(sess.ID) == "" {
 				continue
 			}
+			// 统一标题口径：CLI 的 <command-name> / <local-command-stdout>
+			// 包裹只能作为解析线索，不能原样下发成会话标题。
+			sess.Title = titlenorm.Normalize(sess.Title)
 			sessions = append(sessions, sess)
 		}
 		if len(sessions) == 0 {

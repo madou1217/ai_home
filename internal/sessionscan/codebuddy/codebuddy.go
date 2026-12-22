@@ -25,6 +25,7 @@ import (
 
 	"github.com/madou1217/ai_home/core/providers"
 	codebuddyfamilystorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/codebuddyfamily"
+	"github.com/madou1217/ai_home/internal/sessionscan/titlenorm"
 )
 
 const (
@@ -78,12 +79,6 @@ type Project struct {
 // timestampedProjectDir 匹配 WorkBuddy 无项目任务使用的日期目录名。
 var timestampedProjectDir = regexp.MustCompile("^\\d{4}-\\d{2}-\\d{2}-\\d{2}-\\d{2}-\\d{2}$")
 
-// systemReminderPattern 剥掉每轮注入的 <system-reminder> 前导块。
-var systemReminderPattern = regexp.MustCompile("(?s)<system-reminder.*?</system-reminder>")
-
-// userQueryPattern 解开 <user_query> 包裹。
-var userQueryPattern = regexp.MustCompile("(?is)^\\s*<user_query>\\s*(.*?)\\s*</user_query>\\s*$")
-
 // record 是会话 JSONL 里本包关心的字段。
 type record struct {
 	Type        string          `json:"type"`
@@ -101,10 +96,12 @@ type sessionFacts struct {
 	customTitle   string
 	aiTitle       string
 	firstUserText string
+	// fallbackTitle 是只有本地命令/命令输出时提炼出的兜底标题（/clear、change session …）。
+	fallbackTitle string
 	updatedAt     int64
 }
 
-// title 复刻 Node 的优先级：自定义标题 → AI 标题 → 首条用户消息。
+// title 复刻 Node 的优先级：自定义标题 → AI 标题 → 首条用户消息 → 本地命令兜底。
 func (facts sessionFacts) title() string {
 	if facts.customTitle != "" {
 		return facts.customTitle
@@ -112,7 +109,10 @@ func (facts sessionFacts) title() string {
 	if facts.aiTitle != "" {
 		return facts.aiTitle
 	}
-	return facts.firstUserText
+	if facts.firstUserText != "" {
+		return facts.firstUserText
+	}
+	return facts.fallbackTitle
 }
 
 // ReadProjects 读取该 Provider 所属地区的全部项目与会话。
@@ -329,8 +329,23 @@ func (facts *sessionFacts) absorb(entry record) {
 			facts.customTitle = title
 		}
 	case "message":
-		if facts.firstUserText == "" && entry.Role == "user" {
-			facts.firstUserText = stripSystemReminder(collectBlockText(entry.Content))
+		if entry.Role != "user" {
+			return
+		}
+		// CLI 会把斜杠命令与本地命令输出写成用户消息。它们可以是标题的兜底，
+		// 但不能挡住后面真正的用户输入：/clear 之后的实际需求才是这条会话的标题。
+		title, meaningful := titlenorm.FromUserMessage(collectBlockText(entry.Content))
+		if title == "" {
+			return
+		}
+		if meaningful {
+			if facts.firstUserText == "" {
+				facts.firstUserText = title
+			}
+			return
+		}
+		if facts.fallbackTitle == "" {
+			facts.fallbackTitle = title
 		}
 	}
 }
@@ -442,15 +457,6 @@ func timestampMillis(raw json.RawMessage) int64 {
 		}
 	}
 	return 0
-}
-
-// stripSystemReminder 剥掉系统提醒块并解开 <user_query> 包裹。
-func stripSystemReminder(text string) string {
-	cleaned := systemReminderPattern.ReplaceAllString(text, "")
-	if match := userQueryPattern.FindStringSubmatch(cleaned); len(match) == 2 {
-		cleaned = match[1]
-	}
-	return trimSpace(cleaned)
 }
 
 // collectBlockText 把 content（字符串或分片数组）拍平成文本。

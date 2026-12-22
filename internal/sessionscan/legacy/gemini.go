@@ -11,6 +11,7 @@ import (
 
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"github.com/madou1217/ai_home/internal/runtime/regularnativefile"
+	"github.com/madou1217/ai_home/internal/sessionscan/titlenorm"
 )
 
 const (
@@ -166,8 +167,12 @@ func readGeminiJSONSession(chatPath, projectDirName string) (Session, bool) {
 			if message.Type != "user" {
 				continue
 			}
-			title = truncateTitle(geminiContentText(message.Content))
-			break
+			// <session_context> 之类是 CLI 注入的上下文，不是用户输入；
+			// 取不到可展示标题时继续看下一条用户消息。
+			title = titlenorm.Normalize(geminiContentText(message.Content))
+			if title != "" {
+				break
+			}
 		}
 	}
 	if title == "" || title == warmupTitle {
@@ -217,7 +222,8 @@ func readGeminiJSONLSession(ctx context.Context, chatPath, projectDirName string
 		if json.Unmarshal(line, &record) != nil || record.Type != "user" {
 			return true
 		}
-		title = truncateTitle(strings.TrimSpace(geminiContentText(record.Content)))
+		// 系统上下文消息（<session_context> 等）规范后为空：继续找真正的用户输入。
+		title = titlenorm.Normalize(geminiContentText(record.Content))
 		return title == ""
 	})
 	if title == "" || title == warmupTitle {

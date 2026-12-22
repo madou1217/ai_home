@@ -18,17 +18,22 @@ function projectLastActivityAt(project: AggregatedProject): number {
 }
 
 export function sortSessionsByUpdatedAtDesc(sessions: Session[]): Session[] {
-  return [...sessions].sort(
-    (left, right) => (Number(right.updatedAt) || 0) - (Number(left.updatedAt) || 0),
-  );
+  return [...sessions].sort((left, right) => {
+    const delta = (Number(right.updatedAt) || 0) - (Number(left.updatedAt) || 0);
+    if (delta !== 0) return delta;
+    // 同一活动的会话必须有确定顺序：快照刷新时不能按输入顺序互换。
+    return `${left.provider}\u0000${left.id}`.localeCompare(`${right.provider}\u0000${right.id}`);
+  });
 }
 
 export function sortProjectsByLastActivityDesc(
   projects: AggregatedProject[],
 ): AggregatedProject[] {
-  return [...projects].sort(
-    (left, right) => projectLastActivityAt(right) - projectLastActivityAt(left),
-  );
+  return [...projects].sort((left, right) => {
+    const delta = projectLastActivityAt(right) - projectLastActivityAt(left);
+    if (delta !== 0) return delta;
+    return String(left.path || left.id).localeCompare(String(right.path || right.id));
+  });
 }
 
 export function normalizeProjectCatalog(projects: AggregatedProject[]): AggregatedProject[] {

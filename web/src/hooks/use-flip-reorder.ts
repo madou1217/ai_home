@@ -95,6 +95,13 @@ export function useFlipReorder<T extends HTMLElement = HTMLDivElement>(
     const reduce = prefersReducedMotion();
     const useFade = mode === 'fade' || nodes.length > MAX_FLIP_ITEMS;
 
+    // 顺序没变就不做任何测量或动画：快照每 2s 刷新一次时，逐项
+    // getBoundingClientRect 会让整个侧栏反复强制布局，表现为列表抖动。
+    // 行高固定（单行标题 + 时间），位置只在顺序变化时才需要重新校准。
+    if (!orderChanged) {
+      return undefined;
+    }
+
     if (useFade) {
       // 逐项坐标不再维护（下次可能从小列表切回来，按首屏处理）
       previous.current.clear();

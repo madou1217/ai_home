@@ -446,11 +446,21 @@ function directoryQueryIdentity(query: CanonicalSessionDirectoryQuery): string {
 }
 
 function sortSessionsByActivity(sessions: Session[]): Session[] {
-  return [...sessions].sort((left, right) => right.updatedAt - left.updatedAt);
+  return [...sessions].sort((left, right) => {
+    const delta = (Number(right.updatedAt) || 0) - (Number(left.updatedAt) || 0);
+    if (delta !== 0) return delta;
+    // 时间相同（旧会话 updatedAt=0、同一批次物化）时必须有确定顺序，
+    // 否则每次快照合并都会按输入顺序重排，列表行会来回跳。
+    return sessionIdentity(left).localeCompare(sessionIdentity(right));
+  });
 }
 
 function sortProjectsByActivity(projects: readonly AggregatedProject[]): AggregatedProject[] {
-  return [...projects].sort((left, right) => projectActivity(right) - projectActivity(left));
+  return [...projects].sort((left, right) => {
+    const delta = projectActivity(right) - projectActivity(left);
+    if (delta !== 0) return delta;
+    return String(left.path || left.id).localeCompare(String(right.path || right.id));
+  });
 }
 
 function projectActivity(project: AggregatedProject): number {

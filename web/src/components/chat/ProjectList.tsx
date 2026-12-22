@@ -129,7 +129,10 @@ function sortSessionSliceStably(
       return aRank - bRank;
     }
 
-    return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
+    const delta = (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
+    if (delta !== 0) return delta;
+    // 同更新时间必须有确定顺序，否则每次快照合并都可能把两行互换。
+    return getSessionStableKey(a).localeCompare(getSessionStableKey(b));
   });
 }
 
@@ -859,11 +862,13 @@ const ProjectList = ({
 
                       {/* 会话列表 */}
                       <Reveal open={isExpanded}>
-                        <div className={styles.sessionList}>
-                          {displaySessions.length === 0 && (
+                        <div className={styles.sessionList} aria-busy={isHydratingSessions || undefined}>
+                          {/* 加载提示只在还没有任何会话时出现：有缓存会话时后台补齐，
+                              插入/移除一行提示会让所有会话行上下跳动。 */}
+                          {displaySessions.length === 0 && !isHydratingSessions && (
                             <div className={styles.sessionMore}>暂无会话，点击上方 + 新建</div>
                           )}
-                          {isHydratingSessions && (
+                          {isHydratingSessions && displaySessions.length === 0 && (
                             <div className={styles.sessionMore}>
                               <LoadingOutlined spin /> 加载完整会话列表
                             </div>

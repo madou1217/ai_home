@@ -138,7 +138,7 @@ func newMockMihomoRig(t *testing.T, aiHomeDir string, startListeningNow bool) *m
 	rig := &mockMihomoRig{
 		port:         port,
 		aiHomeDir:    aiHomeDir,
-		selected:     map[string]string{"GLOBAL": "", "AIH-PROBE": "", "LANE-0": ""},
+		selected:     map[string]string{"GLOBAL": "", "AIH-PROBE": "", "LANE-0": "", "LANE-1": ""},
 		dnsOverride:  map[string]string{},
 		failDelayFor: map[string]bool{},
 		versionOK:    true,
@@ -238,7 +238,7 @@ func (r *mockMihomoRig) serve(w http.ResponseWriter, req *http.Request) {
 		r.mu.Lock()
 		proxies := make(map[string]any, len(r.selected))
 		for g, now := range r.selected {
-			proxies[g] = map[string]any{"name": g, "now": now}
+			proxies[g] = map[string]any{"name": g, "now": now, "all": []string{"block", "node-0", "node-1"}}
 		}
 		r.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]any{"proxies": proxies})
@@ -540,6 +540,9 @@ func TestPoolSupervisorStartupErrorsOrphanReapAndLifecycle(t *testing.T) {
 		DisableAutoDirectGeo: true,
 		OwnerPID:             os.Getpid(),
 		PIDAlive: func(pid int) bool {
+			if pid == os.Getpid() {
+				return true
+			}
 			pidMu.Lock()
 			defer pidMu.Unlock()
 			return alivePIDs[pid]
@@ -593,8 +596,8 @@ func TestPoolSupervisorStartupErrorsOrphanReapAndLifecycle(t *testing.T) {
 
 	// 3. 恢复正常 DNS 解析，并且把节点 0 置冷却：启动后应自动选到 JP-Beta。
 	mgr.health.BindNamedEntries([]RuntimeNodeEntry{
-		{Name: "node-0", Protocol: "trojan", Server: "us-alpha.example.com", Port: 443},
-		{Name: "node-1", Protocol: "trojan", Server: "jp-beta.example.com", Port: 443},
+		{Name: "node-0", NodeID: "n1", Protocol: "trojan", Server: "us-alpha.example.com", Port: 443},
+		{Name: "node-1", NodeID: "n2", Protocol: "trojan", Server: "jp-beta.example.com", Port: 443},
 	})
 	if cd := mgr.health.RecordFailure("node-0", "network", "", "", 0); cd <= 0 {
 		t.Fatalf("RecordFailure(node-0, network) 应返回正冷却时间，实际 %d", cd)
@@ -898,7 +901,7 @@ func TestMaintenanceTickRotationCooldownAndProxyURLFailClosed(t *testing.T) {
 	}
 
 	// Overflow / 阻断场景（不同上游触发第 2 条共享车道 > LaneSlots=1）必须 fail-closed 返回空代理地址与原因描述。
-	otherRef := "acct_overflow_0000000001"
+	otherRef := "acct_0ff10000000000000001"
 	seedTestAccountRef(t, ctx, dir, otherRef, "codex", nowMS)
 	_, _ = agyegress.NewStore(dir).Replace(ctx, otherRef, agyegress.ModePool, "", nil, "auto")
 	_ = mgrRef.ReconcileLanes(ctx)

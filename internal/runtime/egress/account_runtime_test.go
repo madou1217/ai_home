@@ -147,7 +147,7 @@ func TestResolveAccountEgressModesAndSchemeNarrowing(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	ctx := context.Background()
-	accRef := "acct_zcode_resolve_0001"
+	accRef := "acct_0123456789abcdef0001"
 	nowMS := time.Now().UnixMilli()
 	seedTestAccountRef(t, ctx, dir, accRef, "zcode", nowMS)
 
@@ -196,14 +196,14 @@ func TestResolveAccountEgressModesAndSchemeNarrowing(t *testing.T) {
 		t.Fatalf("已退役模式必须拦截: %+v", resRetired)
 	}
 
-	// 3. 非 macOS 平台拒绝 pool/system/tun。
+	// 3. 非 macOS 平台：pool 不依赖平台探测器；池未运行时 fail-closed。
 	resLinuxPool, _ := mgr.ResolveAccountEgress(ctx, ResolveAccountEgressOptions{
 		Provider: "zcode", AccountRef: accRef, HasExplicit: true,
 		Platform:        "linux",
 		ExplicitBinding: &agyegress.Binding{Mode: agyegress.ModePool},
 	})
-	if resLinuxPool.OK || resLinuxPool.Error != agyegress.ErrorNotSupported {
-		t.Fatalf("Linux 上 pool 模式应拒绝: %+v", resLinuxPool)
+	if resLinuxPool.OK || !resLinuxPool.Bound || resLinuxPool.Error != agyegress.ErrorPoolNotReady {
+		t.Fatalf("Linux 上 pool 应尝试解析并在池未就绪时 fail-closed: %+v", resLinuxPool)
 	}
 
 	// 4. direct 直连免探测。
@@ -318,7 +318,9 @@ func TestResolveAccountEgressModesAndSchemeNarrowing(t *testing.T) {
 		t.Fatalf("StartPool failed: %+v", startRes)
 	}
 	poolMgr.health.RecordGeo("node-0", GeoLocation{Country: "US", IP: "1.1.1.1", At: nowMS})
-	_ = poolMgr.ReconcileLanes(ctx)
+	if err := poolMgr.ReconcileLanes(ctx); err != nil {
+		t.Fatalf("ReconcileLanes failed: %v", err)
+	}
 
 	resPoolUp, _ := poolMgr.ResolveAccountEgress(ctx, ResolveAccountEgressOptions{
 		Provider: "zcode", AccountRef: accRef,

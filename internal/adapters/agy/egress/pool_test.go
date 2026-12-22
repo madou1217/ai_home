@@ -36,7 +36,7 @@ func poolBindingResolver(t *testing.T, aiHomeDir string, alive func(int) bool) *
 }
 
 // TestResolverPoolSelectsAccountLane 覆盖池的「选节点」：账号车道优先，
-// 没有车道的账号用默认出口，非回环车道地址被丢弃。
+// 没有车道的账号 fail-closed（绝不借用全局出口），非回环车道地址被丢弃。
 func TestResolverPoolSelectsAccountLane(t *testing.T) {
 	t.Parallel()
 	aiHomeDir := t.TempDir()
@@ -60,13 +60,21 @@ func TestResolverPoolSelectsAccountLane(t *testing.T) {
 	cases := []struct {
 		accountRef string
 		wantProxy  string
+		wantReason string
 	}{
 		{accountRef: "acct_00000000000000000001", wantProxy: "http://127.0.0.1:7901"},
-		{accountRef: "acct_00000000000000000002", wantProxy: "http://127.0.0.1:7899"},
-		{accountRef: "acct_00000000000000000003", wantProxy: "http://127.0.0.1:7899"},
+		{accountRef: "acct_00000000000000000002", wantReason: "egress_pool_lane_not_ready"},
+		{accountRef: "acct_00000000000000000003", wantReason: "egress_pool_lane_not_ready"},
 	}
 	for _, testCase := range cases {
 		decision, err := resolver.Resolve(ctx, mustAccountRef(t, testCase.accountRef))
+		if testCase.wantReason != "" {
+			var failure *Error
+			if !errors.As(err, &failure) || failure.Code != ErrorPoolNotReady || failure.Reason != testCase.wantReason {
+				t.Fatalf("Resolve(%s) error = %v，期望 not_ready/%s", testCase.accountRef, err, testCase.wantReason)
+			}
+			continue
+		}
 		if err != nil {
 			t.Fatalf("Resolve(%s) error = %v", testCase.accountRef, err)
 		}
@@ -198,13 +206,14 @@ func TestReadPoolStateAcceptsNumericStringPIDs(t *testing.T) {
 	}
 }
 
-// TestResolverPoolInvalidProxyPort 验证文件里出现 0 端口时给出明确原因：
+// TestResolverPoolInvalidProxyPort 验证车道地址出现 0 端口时给出明确原因：
 // 池读到了，但地址不能作为出站端口使用。
 func TestResolverPoolInvalidProxyPort(t *testing.T) {
 	t.Parallel()
 	aiHomeDir := t.TempDir()
 	writePoolState(t, aiHomeDir, map[string]any{
-		"version": 1, "ownerPid": 111, "corePid": 222, "proxyUrl": "http://127.0.0.1:0",
+		"version": 1, "ownerPid": 111, "corePid": 222, "proxyUrl": "http://127.0.0.1:7899",
+		"lanes": map[string]any{"acct_00000000000000000001": "http://127.0.0.1:0"},
 	})
 	resolver := poolBindingResolver(t, aiHomeDir, func(int) bool { return true })
 	_, err := resolver.Resolve(context.Background(), testAccountRef(t, 1))
@@ -223,19 +232,21 @@ func TestPoolStateFileIsReadPerCall(t *testing.T) {
 	aiHomeDir := t.TempDir()
 	writePoolState(t, aiHomeDir, map[string]any{
 		"version": 1, "ownerPid": 111, "corePid": 222, "proxyUrl": "http://127.0.0.1:7899",
+		"lanes": map[string]any{"acct_00000000000000000001": "http://127.0.0.1:7901"},
 	})
 	resolver := poolBindingResolver(t, aiHomeDir, func(int) bool { return true })
 	accountRef := testAccountRef(t, 1)
 
 	decision, err := resolver.Resolve(context.Background(), accountRef)
-	if err != nil || decision.Target.ProxyURL != "http://127.0.0.1:7899" {
+	if err != nil || decision.Target.ProxyURL != "http://127.0.0.1:7901" {
 		t.Fatalf("首次 Resolve() = %#v, %v", decision, err)
 	}
 	writePoolState(t, aiHomeDir, map[string]any{
-		"version": 1, "ownerPid": 111, "corePid": 222, "proxyUrl": "http://127.0.0.1:7900",
+		"version": 1, "ownerPid": 111, "corePid": 222, "proxyUrl": "http://127.0.0.1:7899",
+		"lanes": map[string]any{"acct_00000000000000000001": "http://127.0.0.1:7900"},
 	})
 	decision, err = resolver.Resolve(context.Background(), accountRef)
 	if err != nil || decision.Target.ProxyURL != "http://127.0.0.1:7900" {
-		t.Fatalf("二次 Resolve() = %#v, %v，期望读到新出口", decision, err)
+		t.Fatalf("二次 Resolve() = %#v, %v，期望读到新车道的出口", decision, err)
 	}
 }

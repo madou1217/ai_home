@@ -135,10 +135,10 @@ func TestReadEgressPoolCatalogAndAggregator(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadEgressPoolCatalog error = %v", err)
 	}
-	if len(res.Nodes) != 2 {
-		t.Fatalf("去重且过滤停用订阅后节点数 = %d，期望 2", len(res.Nodes))
+	if len(res.Nodes) != 3 {
+		t.Fatalf("过滤停用订阅与信息节点后节点数 = %d，期望 3（不同 ID 即使同端点也保留）", len(res.Nodes))
 	}
-	if len(res.Groups) != 1 || res.Groups[0].Name != "USGroup" || len(res.Groups[0].Identities) != 1 {
+	if len(res.Groups) != 1 || res.Groups[0].Name != "USGroup" || len(res.Groups[0].Identities) != 2 {
 		t.Fatalf("聚合分组展开结果异常: %+v", res.Groups)
 	}
 }
@@ -367,9 +367,9 @@ func TestManagerWithMockMihomoAndAccountAssignment(t *testing.T) {
 			mu.Lock()
 			payload := map[string]any{
 				"proxies": map[string]any{
-					"GLOBAL":    map[string]any{"name": "GLOBAL", "now": selectedByGroup["GLOBAL"]},
-					"AIH-PROBE": map[string]any{"name": "AIH-PROBE", "now": selectedByGroup["AIH-PROBE"]},
-					"LANE-0":    map[string]any{"name": "LANE-0", "now": selectedByGroup["LANE-0"]},
+					"GLOBAL":    map[string]any{"name": "GLOBAL", "now": selectedByGroup["GLOBAL"], "all": []string{"block", "US-01", "HK-01"}},
+					"AIH-PROBE": map[string]any{"name": "AIH-PROBE", "now": selectedByGroup["AIH-PROBE"], "all": []string{"block", "US-01", "HK-01"}},
+					"LANE-0":    map[string]any{"name": "LANE-0", "now": selectedByGroup["LANE-0"], "all": []string{"block", "US-01", "HK-01"}},
 				},
 			}
 			mu.Unlock()
@@ -431,8 +431,17 @@ func TestManagerWithMockMihomoAndAccountAssignment(t *testing.T) {
 		"controllerPort": ctrlPort,
 		"secret":         "test-secret",
 		"lanes":          map[string]string{},
+		"nodeIds":        map[string]string{"US-01": "n1", "HK-01": "n2"},
 	})
 	_ = os.WriteFile(filepath.Join(runDir, "state.json"), stateJSON, 0o600)
+
+	// 车道监听端口的所有权登记必须与 config 的 lane 端口一致（缺失按注册表损坏 fail-closed）。
+	laneRegistry, _ := json.Marshal(map[string]any{
+		"base":   20001,
+		"ports":  []int{20001},
+		"owners": map[string]string{},
+	})
+	_ = os.WriteFile(filepath.Join(runDir, "lane-owners.json"), laneRegistry, 0o600)
 
 	// 在 app-state.db account_refs 表写入账号，并在 KV 写入 config:server
 	accRef := "acct_1234567890abcdef1234"

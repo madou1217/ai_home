@@ -162,10 +162,9 @@ func TestParseBindingPoolSelection(t *testing.T) {
 			wantScopeKind: "nodes",
 		},
 		{
-			name:          "显式 kind 但空白名单按全部节点",
-			document:      map[string]any{"mode": "pool", "scope": map[string]any{"kind": "groups", "groups": []any{}}},
-			wantStrategy:  "shared",
-			wantScopeKind: "all",
+			name:     "显式 kind 但空白名单必须拒绝",
+			document: map[string]any{"mode": "pool", "scope": map[string]any{"kind": "groups", "groups": []any{}}},
+			wantErr:  true,
 		},
 		{
 			name:          "未知策略回落 shared",

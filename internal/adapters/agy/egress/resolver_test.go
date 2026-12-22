@@ -202,27 +202,39 @@ func TestResolverReadBindingError(t *testing.T) {
 	}
 }
 
-// TestResolverPlatformGate 对应 Node resolveEgressTarget 的平台检查：非 macOS 一律
-// not_supported，连 direct 也不例外。
+// TestResolverPlatformGate 覆盖平台检查：direct/url/pool/ssh 不依赖 macOS；
+// system/tun 在没有平台探测器时必须 not_supported。
 func TestResolverPlatformGate(t *testing.T) {
 	t.Parallel()
 	for _, platform := range []string{"windows", "linux"} {
 		platform := platform
 		t.Run(platform, func(t *testing.T) {
 			t.Parallel()
-			resolver := newTestResolver(t, Options{
+			direct := NewResolver(Options{
 				Platform: platform,
 				ReadBinding: func(context.Context, string) (string, bool, error) {
 					return bindingJSON(t, map[string]any{"mode": "direct"}), true, nil
 				},
 			})
-			_, err := resolver.Resolve(context.Background(), testAccountRef(t, 1))
-			var failure *Error
-			if !errors.As(err, &failure) || failure.Code != ErrorNotSupported {
-				t.Fatalf("Resolve() error = %v，期望 not_supported", err)
+			decision, err := direct.Resolve(context.Background(), testAccountRef(t, 1))
+			if err != nil || !decision.Target.Direct || decision.Target.Source != ModeDirect {
+				t.Fatalf("非 macOS 的 direct 应放行: decision=%+v err=%v", decision, err)
 			}
-			if failure.Platform != platform {
-				t.Errorf("platform = %q，期望 %q", failure.Platform, platform)
+			for _, mode := range []string{"system", "tun"} {
+				resolver := NewResolver(Options{
+					Platform: platform,
+					ReadBinding: func(context.Context, string) (string, bool, error) {
+						return bindingJSON(t, map[string]any{"mode": mode}), true, nil
+					},
+				})
+				_, err := resolver.Resolve(context.Background(), testAccountRef(t, 1))
+				var failure *Error
+				if !errors.As(err, &failure) || failure.Code != ErrorNotSupported {
+					t.Fatalf("%s 模式的 Resolve() error = %v，期望 not_supported", mode, err)
+				}
+				if failure.Platform != platform {
+					t.Errorf("platform = %q，期望 %q", failure.Platform, platform)
+				}
 			}
 		})
 	}

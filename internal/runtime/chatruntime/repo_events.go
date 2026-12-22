@@ -44,6 +44,27 @@ func newEventRepository(db *Database, idFactory func(string) string) *EventRepos
 	return repo
 }
 
+// NativeHistoryStatus 报告会话是否已有时间线条目，以及最后一条事件的类型与时间。
+// 打开会话时用它判断是否需要补导原生历史，并识别仍在进行中的预热（避免重复导入）。
+func (r *EventRepository) NativeHistoryStatus(ctx context.Context, sessionID string) (hasItems bool, lastType string, lastAt int64, err error) {
+	err = r.db.withReadTx(ctx, func(tx *sql.Tx) error {
+		var exists int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS(SELECT 1 FROM chat_runtime_events WHERE session_id = ? AND type LIKE 'timeline.item.%')`,
+			sessionID).Scan(&exists); err != nil {
+			return err
+		}
+		hasItems = exists == 1
+		row := tx.QueryRowContext(ctx,
+			`SELECT type, at FROM chat_runtime_events WHERE session_id = ? ORDER BY seq DESC LIMIT 1`, sessionID)
+		if err := row.Scan(&lastType, &lastAt); err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		return nil
+	})
+	return hasItems, lastType, lastAt, err
+}
+
 // latestStageTerminal reads the latest lifecycle record, not the last N activity
 // events. A later submission invalidates an old turn even in the same session.
 // A matching record is evidence for reporting, NOT permission to resume/stop.

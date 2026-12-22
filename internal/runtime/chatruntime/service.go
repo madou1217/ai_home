@@ -491,6 +491,30 @@ func (s *Service) seedNativeActivityAt(ctx context.Context, sess *Session) *Sess
 	return &seeded
 }
 
+// ensureNativeHistory 在打开已有原生会话时补齐缺失的时间线。
+// 历史导入只发生在创建时的预热和轮次结束；在这之前就已经物化的空记录
+// （例如旧版本 5 秒预热超时留下的）否则永远不会自愈。预热是幂等且单飞的，
+// 已经导入过或刚发起过预热的会话不会被重复排队。
+func (s *Service) ensureNativeHistory(ctx context.Context, sess *Session) {
+	if sess == nil || IsChatSession(sess) {
+		return
+	}
+	if strings.TrimSpace(asString(sess.RuntimeBinding["nativeSessionId"])) == "" {
+		return
+	}
+	hasItems, lastType, lastAt, err := s.store.Events.NativeHistoryStatus(ctx, sess.SessionID)
+	if err != nil || hasItems {
+		return
+	}
+	// 最近的 started 可能仍在导入（大会话需要数分钟）；超过预算的标记视为
+	// 进程重启遗留的孤儿，允许重试。
+	if lastType == "runtime.prewarm.started" && lastAt > 0 &&
+		s.opts.Clock()-lastAt < defaultSessionPrewarmTimeout.Milliseconds() {
+		return
+	}
+	s.ScheduleSessionPrewarm(sess)
+}
+
 // ResolveSession 按 ID 或 nativeSessionId 领养/重绑定或新建 Work 会话。
 func (s *Service) ResolveSession(ctx context.Context, in CreateSessionInput) (*ResolveSessionResult, error) {
 	res, err := s.sessionResolver.Resolve(ctx, in)
@@ -502,6 +526,8 @@ func (s *Service) ResolveSession(ctx context.Context, in CreateSessionInput) (*R
 	}
 	if res.Status == "created" {
 		res = &ResolveSessionResult{Status: res.Status, Session: s.seedNativeActivityAt(ctx, res.Session)}
+	} else {
+		s.ensureNativeHistory(ctx, res.Session)
 	}
 	refreshed, changed := RefreshSlashCapabilities(res.Session, func(provider string) ([]string, bool) {
 		cmds := ProviderSlashCommandNames(s.opts.HostHomeDir, provider)

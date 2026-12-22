@@ -63,7 +63,9 @@ type Action struct {
 	Handler        string
 	Description    string
 	Schedulable    bool
-	// ScheduleDebounce 是同一动作两次触发之间的最小间隔（描述符 scheduleDebounceMs）。
+	// BatchAccounts 是插件声明的单次调用账号上限；0 表示仍按单账号协议调用。
+	// 只有 execute 支持批量，probe 始终逐账号执行。
+	BatchAccounts    int
 	ScheduleDebounce time.Duration
 	SupportsProbe    bool
 	Params           []ParamField

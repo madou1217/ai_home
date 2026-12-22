@@ -1,6 +1,9 @@
 package providers
 
-import "strings"
+import (
+	"net/url"
+	"strings"
+)
 
 // CodeBuddy 家族的身份域事实。
 //
@@ -41,4 +44,41 @@ func IsCodeBuddyIssuerForProvider(issuer, providerID string) bool {
 		}
 	}
 	return false
+}
+
+// CodeBuddyAccountOrigins 返回家族账号允许发起已声明账号请求的官方 origin。
+//
+// 账号的身份域（issuer）就是它的 Web 产品域：国内站两支共用
+// www.codebuddy.cn / www.workbuddy.cn / copilot.tencent.com。插件只能在这些
+// 已授权的官方 origin 上调用固定路径，不能自选主机。
+func CodeBuddyAccountOrigins(providerID string) []string {
+	trimmed := strings.ToLower(strings.TrimSpace(providerID))
+	if trimmed == "" {
+		return nil
+	}
+	seen := map[string]struct{}{}
+	origins := make([]string, 0, 4)
+	for _, entry := range codeBuddyFamilyIssuers {
+		matched := false
+		for _, provider := range entry.providers {
+			if provider == trimmed {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		parsed, err := url.Parse(entry.url)
+		if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+			continue
+		}
+		origin := parsed.Scheme + "://" + parsed.Host
+		if _, exists := seen[origin]; exists {
+			continue
+		}
+		seen[origin] = struct{}{}
+		origins = append(origins, origin)
+	}
+	return origins
 }

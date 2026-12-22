@@ -14,6 +14,7 @@ import (
 	"github.com/madou1217/ai_home/internal/host/sessioninventory"
 	"github.com/madou1217/ai_home/internal/runtime/codexresetcredit"
 	runtimeegress "github.com/madou1217/ai_home/internal/runtime/egress"
+	"github.com/madou1217/ai_home/internal/runtime/pluginhost"
 	"github.com/madou1217/ai_home/internal/runtime/scheduledtasks"
 	"github.com/madou1217/ai_home/internal/runtime/taskhub"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
@@ -47,13 +48,25 @@ func activityCatalogFor(dependencies webuiRouteDependencies) *accountactivity.Ca
 	return catalog
 }
 
+// pluginActivityExecutor 把 account.activity 的单账号与批量协议接到插件宿主。
+type pluginActivityExecutor struct {
+	host   *pluginhost.Service
+	broker accountactivity.AccountRequester
+}
+
+func (executor pluginActivityExecutor) Execute(ctx context.Context, req accountactivity.ExecutionRequest) (map[string]any, error) {
+	return executor.host.RunAccountActivity(ctx, req, executor.broker)
+}
+
+func (executor pluginActivityExecutor) ExecuteBatch(ctx context.Context, req accountactivity.BatchExecutionRequest) ([]map[string]any, error) {
+	return executor.host.RunAccountActivityBatch(ctx, req, executor.broker)
+}
+
 func newNativeActivityExecutor(dependencies webuiRouteDependencies) accountactivity.Executor {
 	broker := accountactivity.NewAccountRequestBroker(dependencies.AIHomeDir, dependencies.HostHomeDir, runtimeegress.NewAccountResolver(dependencies.AIHomeDir))
 	var pluginExecutor accountactivity.Executor
 	if host := dependencies.PluginHostService; host != nil {
-		pluginExecutor = accountactivity.ExecutorFunc(func(ctx context.Context, req accountactivity.ExecutionRequest) (map[string]any, error) {
-			return host.RunAccountActivity(ctx, req, broker)
-		})
+		pluginExecutor = pluginActivityExecutor{host: host, broker: broker}
 	}
 	return accountactivity.NewNativeExecutor(accountactivity.NativeExecutorOptions{
 		AIHomeDir:      dependencies.AIHomeDir,

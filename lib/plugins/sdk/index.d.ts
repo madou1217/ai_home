@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis';
 export * from './wire.generated';
 export * from './account-activity';
 export * from './ui';
-import type { AccountActivityAccount } from './account-activity';
+import type { AccountActivityAccount, AccountActivityAccounts } from './account-activity';
 
 export interface ContributionScope { providers?: string[]; hosts?: string[]; models?: string[]; }
 export interface Contribution { id: string; capability: string; version: number; order?: number; failurePolicy?: 'deny' | 'delegate'; scope?: ContributionScope; }
@@ -37,6 +37,8 @@ export interface InvocationContext {
   payload: Uint8Array;
   /** account.activity only: bound to the current account and invocation. */
   account?: AccountActivityAccount;
+  /** account.activity batch only: fixed account set for this invocation. */
+  accounts?: AccountActivityAccounts;
   /** 仅 gateway.attempt：让网关执行本次尝试（或内层中间件），在提交点返回摘要；至多调用一次。 */
   next?: (value?: unknown) => Promise<AttemptSummary>;
   /** translation.provider 流式翻译专用。必须按上游顺序 await；禁止伪造增量。 */

@@ -35,7 +35,7 @@ type AccountRequester interface {
 
 // ProviderAccountAuth prepares provider-owned authentication. Business routes,
 // response interpretation and operation definitions are not part of this port.
-type ProviderAccountAuth func(context.Context, ExecutionRequest, AccountRecord) (string, map[string]string, error)
+type ProviderAccountAuth func(context.Context, ExecutionRequest, AccountRecord) (map[string]string, error)
 
 type AccountRequestBroker struct {
 	home, hostHome   string
@@ -59,12 +59,12 @@ func NewAccountRequestBrokerWithOptions(options AccountRequestOptions) *AccountR
 	home, hostHome, resolver := options.AIHomeDir, options.HostHomeDir, options.EgressResolver
 	b := &AccountRequestBroker{clientForAccount: options.HTTPClientForAccount, home: home, hostHome: hostHome, resolver: resolver, auth: map[string]ProviderAccountAuth{}}
 	for _, provider := range []string{"codebuddycn", "workbuddycn", "codebuddy", "workbuddy"} {
-		b.auth[provider] = func(ctx context.Context, req ExecutionRequest, record AccountRecord) (string, map[string]string, error) {
+		b.auth[provider] = func(ctx context.Context, req ExecutionRequest, record AccountRecord) (map[string]string, error) {
 			cred := ReadCodebuddySharedCredential(home, hostHome, req.Provider, req.AccountRef, record, time.Now().UnixMilli(), nil)
 			if cred == nil || cred.AccessToken == "" {
-				return "", nil, errors.New("account_auth_unavailable")
+				return nil, errors.New("account_auth_unavailable")
 			}
-			return codebuddyBillingEndpoints[req.Provider], buildCodebuddyAccountHeaders(cred, record), nil
+			return buildCodebuddyAccountHeaders(cred, record), nil
 		}
 	}
 	return b
@@ -78,16 +78,18 @@ func (b *AccountRequestBroker) Request(ctx context.Context, req ExecutionRequest
 	if err != nil || !found {
 		return AccountHTTPResult{}, errors.New("account_not_found")
 	}
-	base, headers, err := b.auth[req.Provider](ctx, req, record)
+	headers, err := b.auth[req.Provider](ctx, req, record)
 	if err != nil {
 		return AccountHTTPResult{}, err
 	}
 	endpoint, parseErr := url.Parse(op.URL)
-	official, baseErr := url.Parse(base)
-	if parseErr != nil || baseErr != nil || endpoint.Scheme != "https" || endpoint.User != nil || endpoint.Fragment != "" || endpoint.Host != official.Host || endpoint.Scheme != official.Scheme {
+	if parseErr != nil || endpoint.Scheme != "https" || endpoint.User != nil || endpoint.Fragment != "" || endpoint.Host == "" {
 		return AccountHTTPResult{}, errors.New("account_request_target_denied")
 	}
 	// Binding is checked again here, independent of plugin manifest validation.
+	if !AccountRequestOriginAllowed(req.Provider, endpoint.Scheme+"://"+endpoint.Host) {
+		return AccountHTTPResult{}, errors.New("account_request_target_denied")
+	}
 	if req.DryRun && !op.ReadOnly {
 		return AccountHTTPResult{}, errors.New("account_request_probe_write_denied")
 	}
@@ -123,17 +125,25 @@ func (b *AccountRequestBroker) Request(ctx context.Context, req ExecutionRequest
 	return result, nil
 }
 
-// AccountRequestOrigin returns the currently supported official authentication
-// origin. New provider adapters extend this boundary, not the activity catalog.
-func AccountRequestOrigin(provider string) string {
-	switch strings.ToLower(provider) {
-	case "codebuddycn", "workbuddycn":
-		return providers.TencentCopilotBaseURL
-	case "codebuddy":
-		return providers.CodeBuddyBaseURL
-	case "workbuddy":
-		return providers.WorkBuddyBaseURL
+// AccountRequestOrigins returns the official origins a provider's account may be
+// called at. CodeBuddy family providers use their identity/issuer domains, which
+// cover both the desktop API host and the CN web products.
+func AccountRequestOrigins(provider string) []string {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "codebuddycn", "workbuddycn", "codebuddy", "workbuddy":
+		return providers.CodeBuddyAccountOrigins(provider)
 	default:
-		return ""
+		return nil
 	}
+}
+
+// AccountRequestOriginAllowed 判断 origin 是否在 Provider 的官方账号请求域内。
+func AccountRequestOriginAllowed(provider, origin string) bool {
+	trimmed := strings.TrimSuffix(strings.TrimSpace(origin), "/")
+	for _, allowed := range AccountRequestOrigins(provider) {
+		if allowed == trimmed {
+			return true
+		}
+	}
+	return false
 }

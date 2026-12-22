@@ -17,6 +17,24 @@
 - 结果：`{schemaVersion:1,status,message?,error?,auth?,credits?,activity?,claimable?,metadata?}`。新增 `completed` 表达不涉及领取的普通成功，保留既有 claimed/already_claimed/nothing_claimable/not_applicable/dry_run/skipped/error。宿主重建结果的 provider/accountRef/actionId。
 - 当前认证请求适配覆盖 CodeBuddy/WorkBuddy 家族；其他 Provider 可以声明非网络活动，接入认证请求前须增加宿主认证适配器。插件可执行权限不等同 OS 沙箱，不应声称此接口隔离恶意插件。
 
+## 批量调用（v1 兼容扩展）
+
+动作可在 describe 结果里声明 `batch: {maxAccounts}`（2–200）。声明后，宿主在一次
+execute 里最多传入 `maxAccounts` 个同 Provider 账号；probe 与未声明 batch 的动作
+仍逐账号调用。`readOnly` 动作不能声明 batch。
+
+- 输入：`{schemaVersion:1, kind:"batch", provider, actionId, accountRefs:[...], params}`。
+  账号集合、Provider 与参数都由宿主固定，插件不能扩大或改写。
+- 反向请求：`context.accounts.request(accountRef, {operation, body})`；`accountRef`
+  必须属于本次 `accountRefs`，宿主再次复核，越界拒绝。单账号调用仍是
+  `context.account.request({operation, body})`，不能点名账号。
+- 结果：`{schemaVersion:1, status:"batch", results:[{accountRef, status, ...}]}`。
+  每项字段与单账号结果相同；必须恰好覆盖请求账号，重复、越界或缺失都按插件结果
+  无效处理（缺失项由宿主记为 `activity_batch_result_missing` 失败）。序列化上限
+  256 KiB。
+- 批量调用整次占用一个 ExecutionGate 槽位；插件内部的逐账号请求由插件按顺序发起，
+  宿主不再为其中单个请求排队。
+
 ## 迁移与发布门禁
 
 CodeBuddyCN 既有 `activity:codebuddycn:daily_checkin` 保持稳定。当前 worktree 已移除内置活动目录条目，并阻断 NativeExecutor 的 CodeBuddyCN 旧别名回退；WorkBuddyCN 内置业务保留。独立插件同时贡献 daily_checkin 和 checkin_status。停用后目录消失，已有计划任务保留并显示不可用。

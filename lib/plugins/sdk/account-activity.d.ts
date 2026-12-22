@@ -23,6 +23,8 @@ export interface AccountActivityDescriptor {
   scheduleDebounceMs?: number;
   params?: ActivityParameter[];
   requests?: AccountActivityOperation[];
+  /** 声明 execute 支持批量；probe 仍逐账号。readOnly 动作不能声明。 */
+  batch?: { maxAccounts: number };
 }
 export type AccountActivityInvocation = { schemaVersion: 1; kind: 'describe' } | {
   schemaVersion: 1;
@@ -30,6 +32,13 @@ export type AccountActivityInvocation = { schemaVersion: 1; kind: 'describe' } |
   provider: string;
   actionId: string;
   accountRef: string;
+  params: Record<string, string | boolean>;
+} | {
+  schemaVersion: 1;
+  kind: 'batch';
+  provider: string;
+  actionId: string;
+  accountRefs: string[];
   params: Record<string, string | boolean>;
 };
 export interface AccountActivityHTTPResponse {
@@ -42,6 +51,11 @@ export interface AccountActivityAccount {
   readonly ref: string;
   readonly provider: string;
   request(input: { operation: string; body?: unknown }): Promise<AccountActivityHTTPResponse>;
+}
+/** 批量调用：只能对批次内账号发起已声明操作。 */
+export interface AccountActivityAccounts {
+  readonly refs: readonly string[];
+  request(accountRef: string, input: { operation: string; body?: unknown }): Promise<AccountActivityHTTPResponse>;
 }
 export interface AccountActivityResult {
   schemaVersion: 1;
@@ -56,6 +70,12 @@ export interface AccountActivityResult {
   claimable?: Record<string, unknown>[];
   metadata?: Record<string, unknown>;
 }
+/** 批量结果：每项必须点名批次内账号，一次调用返回全部账号。 */
+export interface AccountActivityBatchResult {
+  schemaVersion: 1;
+  status: 'batch';
+  results: Array<Omit<AccountActivityResult, 'schemaVersion'> & { accountRef: string }>;
+}
 export interface AccountActivityContext {
   invocationId: string;
   instanceId: string;
@@ -65,6 +85,8 @@ export interface AccountActivityContext {
   payload: Uint8Array;
   /** Only available during probe/execute, never describe. */
   account?: AccountActivityAccount;
+  /** Only available during a batch invocation. */
+  accounts?: AccountActivityAccounts;
 }
 export type AccountActivityHandler = (input: AccountActivityInvocation, context: AccountActivityContext) =>
-  AccountActivityDescriptor | AccountActivityResult | Promise<AccountActivityDescriptor | AccountActivityResult>;
+  AccountActivityDescriptor | AccountActivityResult | AccountActivityBatchResult | Promise<AccountActivityDescriptor | AccountActivityResult | AccountActivityBatchResult>;

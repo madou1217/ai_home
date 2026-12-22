@@ -170,6 +170,21 @@ func (e *NativeExecutor) Execute(ctx context.Context, request ExecutionRequest) 
 	return result, nil
 }
 
+// ExecuteBatch 把批量请求委托给支持 account.activity 批量协议的插件执行器。
+func (e *NativeExecutor) ExecuteBatch(ctx context.Context, request BatchExecutionRequest) ([]map[string]any, error) {
+	if e == nil {
+		return nil, ErrExecutorUnavailable
+	}
+	batch, ok := e.options.PluginExecutor.(BatchExecutor)
+	if !ok {
+		return nil, ErrBatchUnsupported
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return batch.ExecuteBatch(ctx, request)
+}
+
 func (e *NativeExecutor) timeoutOr(fallback time.Duration) time.Duration {
 	if e.options.Timeout > 0 {
 		return e.options.Timeout
@@ -198,3 +213,4 @@ func itoa(n int) string {
 }
 
 var _ Executor = (*NativeExecutor)(nil)
+var _ BatchExecutor = (*NativeExecutor)(nil)

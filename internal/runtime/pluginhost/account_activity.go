@@ -3,14 +3,11 @@ package pluginhost
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"net/url"
 	"regexp"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	appplugins "github.com/madou1217/ai_home/application/pluginruntime"
@@ -22,6 +19,10 @@ const AccountActivityCapability = "account.activity"
 var activityAccountRefPattern = regexp.MustCompile(`^acct_[a-f0-9]{20}$`)
 
 var activityIDPattern = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,63}$`)
+
+type accountActivityBatchDescriptor struct {
+	MaxAccounts int `json:"maxAccounts"`
+}
 
 type accountActivityDescriptor struct {
 	SchemaVersion      int                                `json:"schemaVersion"`
@@ -36,6 +37,7 @@ type accountActivityDescriptor struct {
 	TimeoutMS          int64                              `json:"timeoutMs"`
 	Params             []accountactivity.ParamField       `json:"params"`
 	Requests           []accountactivity.AccountOperation `json:"requests"`
+	Batch              *accountActivityBatchDescriptor    `json:"batch"`
 }
 
 type accountActivityBinding struct {
@@ -85,6 +87,13 @@ func collectAccountActivityBindings(ctx context.Context, projection appplugins.P
 		}
 		if d.TimeoutMS < 1000 || d.TimeoutMS > accountactivity.JobExecutionTimeout.Milliseconds() || d.ScheduleDebounceMS < 0 || d.ScheduleDebounceMS > 86400000 || len(d.Params) > 32 || len(d.Requests) > 16 {
 			return nil, fmt.Errorf("activity limits invalid: %s", key)
+		}
+		batchAccounts := 0
+		if d.Batch != nil {
+			if d.Batch.MaxAccounts < 2 || d.Batch.MaxAccounts > 200 || d.ReadOnly || len(d.Requests) == 0 {
+				return nil, fmt.Errorf("activity batch limits invalid: %s", key)
+			}
+			batchAccounts = d.Batch.MaxAccounts
 		}
 		seen := map[string]bool{}
 		for _, f := range d.Params {
@@ -150,7 +159,7 @@ func collectAccountActivityBindings(ctx context.Context, projection appplugins.P
 					permitted = true
 				}
 			}
-			if !permitted || origin != accountactivity.AccountRequestOrigin(d.Provider) || (d.ReadOnly && !op.ReadOnly) || ((op.Method == "GET" || op.Method == "HEAD") && !op.ReadOnly) {
+			if !permitted || !accountactivity.AccountRequestOriginAllowed(d.Provider, origin) || (d.ReadOnly && !op.ReadOnly) || ((op.Method == "GET" || op.Method == "HEAD") && !op.ReadOnly) {
 				return nil, fmt.Errorf("activity request outside account scope: %s", key)
 			}
 			ops[op.ID] = op
@@ -162,7 +171,7 @@ func collectAccountActivityBindings(ctx context.Context, projection appplugins.P
 		if owner == "" {
 			return nil, fmt.Errorf("activity owner missing: %s", key)
 		}
-		out[key] = accountActivityBinding{Provider: d.Provider, InstanceID: item.InstanceID, Timeout: time.Duration(d.TimeoutMS) * time.Millisecond, Requests: ops, Action: accountactivity.Action{ID: d.ActionID, Label: d.Label, Description: d.Description, PluginID: owner, ContributionID: item.ID, ReadOnly: d.ReadOnly, Schedulable: d.Schedulable, SupportsProbe: d.SupportsProbe, ScheduleDebounce: time.Duration(d.ScheduleDebounceMS) * time.Millisecond, Params: d.Params}}
+		out[key] = accountActivityBinding{Provider: d.Provider, InstanceID: item.InstanceID, Timeout: time.Duration(d.TimeoutMS) * time.Millisecond, Requests: ops, Action: accountactivity.Action{ID: d.ActionID, Label: d.Label, Description: d.Description, PluginID: owner, ContributionID: item.ID, ReadOnly: d.ReadOnly, Schedulable: d.Schedulable, SupportsProbe: d.SupportsProbe, BatchAccounts: batchAccounts, ScheduleDebounce: time.Duration(d.ScheduleDebounceMS) * time.Millisecond, Params: d.Params}}
 	}
 	return out, nil
 }
@@ -229,33 +238,18 @@ func (s *Service) RunAccountActivity(ctx context.Context, req accountactivity.Ex
 	if req.DryRun {
 		kind = "probe"
 	}
+	call := &activityCallContext{
+		maxCalls: maxActivityCallsPerAccount,
+		broker:   broker,
+		requests: b.Requests,
+		base:     req,
+		dryRun:   req.DryRun,
+		readOnly: b.Action.ReadOnly,
+		fixedRef: req.AccountRef,
+	}
 	runCtx, cancel := context.WithTimeout(ctx, b.Timeout)
 	defer cancel()
-	var mu sync.Mutex
-	calls := 0
-	raw, err := s.runtime.InvokeEmbeddedReverse(runCtx, lease.Generation, b.Action.ContributionID, map[string]any{"schemaVersion": 1, "kind": kind, "provider": req.Provider, "accountRef": req.AccountRef, "actionId": req.ActionID, "params": params}, b.Timeout, func(callCtx context.Context, method string, value json.RawMessage) (any, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		calls++
-		if method != "account.activity.request" || broker == nil || calls > 16 {
-			return nil, errors.New("account_request_denied")
-		}
-		var request struct {
-			Operation string          `json:"operation"`
-			Body      json.RawMessage `json:"body"`
-		}
-		dec := json.NewDecoder(strings.NewReader(string(value)))
-		dec.DisallowUnknownFields()
-		var extra any
-		if dec.Decode(&request) != nil || dec.Decode(&extra) != io.EOF {
-			return nil, errors.New("account_request_invalid")
-		}
-		op, ok := b.Requests[request.Operation]
-		if !ok || ((req.DryRun || b.Action.ReadOnly) && !op.ReadOnly) {
-			return nil, errors.New("account_request_operation_denied")
-		}
-		return broker.Request(callCtx, req, op, request.Body)
-	})
+	raw, err := s.runtime.InvokeEmbeddedReverse(runCtx, lease.Generation, b.Action.ContributionID, map[string]any{"schemaVersion": 1, "kind": kind, "provider": req.Provider, "accountRef": req.AccountRef, "actionId": req.ActionID, "params": params}, b.Timeout, call.handle)
 	if runCtx.Err() == context.DeadlineExceeded || errorCode(err) == "plugin_rpc_timeout" {
 		return failed("activity_plugin_timeout")
 	}
@@ -267,9 +261,7 @@ func (s *Service) RunAccountActivity(ctx context.Context, req accountactivity.Ex
 		return failed("activity_plugin_result_invalid")
 	}
 	status, _ := result["status"].(string)
-	switch status {
-	case "completed", "claimed", "already_claimed", "nothing_claimable", "not_applicable", "dry_run", "skipped", "error":
-	default:
+	if !validActivityStatus(status) {
 		return failed("activity_plugin_result_invalid")
 	}
 	if (req.DryRun || b.Action.ReadOnly) && status == "claimed" {
@@ -277,39 +269,8 @@ func (s *Service) RunAccountActivity(ctx context.Context, req accountactivity.Ex
 	}
 	// Never trust result identity or arbitrary top-level fields.
 	out := map[string]any{"status": status, "provider": req.Provider, "accountRef": req.AccountRef, "actionId": req.ActionID}
-	for _, key := range []string{"message", "error", "auth", "credits", "streakDays", "isStreakDay", "activity", "claimable", "metadata"} {
-		if v, ok := result[key]; ok {
-			out[key] = v
-		}
-	}
-	if msg, ok := out["message"].(string); ok {
-		out["message"] = boundedTaskText(msg, 1024)
-	} else {
-		delete(out, "message")
-	}
-	if code, ok := out["error"].(string); ok {
-		out["error"] = boundedTaskText(code, 128)
-	} else {
-		delete(out, "error")
-	}
-	if _, ok := out["auth"].(bool); !ok {
-		delete(out, "auth")
-	}
-	for _, key := range []string{"credits", "streakDays"} {
-		if n, ok := out[key].(float64); !ok || n < 0 {
-			delete(out, key)
-		}
-	}
-	if _, ok := out["isStreakDay"].(bool); !ok {
-		delete(out, "isStreakDay")
-	}
-	for _, key := range []string{"activity", "metadata"} {
-		if _, ok := out[key].(map[string]any); !ok {
-			delete(out, key)
-		}
-	}
-	if _, ok := out["claimable"].([]any); !ok {
-		delete(out, "claimable")
+	for key, value := range activityResultView(result) {
+		out[key] = value
 	}
 	if status == "error" && (out["error"] == nil || out["error"] == "") {
 		out["error"] = "activity_plugin_failed"

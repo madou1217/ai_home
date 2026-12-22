@@ -43,6 +43,17 @@ type Target struct {
 	Missing    bool
 }
 
+// TargetGroup 是一段按同一方式执行的账号目标。
+//
+// BatchSize>1 时由 ExecuteBatch 按块执行；否则逐账号执行。目标必须互不重复。
+type TargetGroup struct {
+	Targets   []Target
+	BatchSize int
+}
+
+// BatchExecuteFunc 执行一段账号并返回与 targets 一一对应的结果。
+type BatchExecuteFunc func(ctx context.Context, targets []Target) []map[string]any
+
 // ExecuteFunc 执行单个目标并返回结构化结果。
 type ExecuteFunc func(ctx context.Context, target Target) map[string]any
 
@@ -76,7 +87,9 @@ type Job struct {
 
 	targetKey string
 	targets   []Target
+	groups    []TargetGroup
 	execute   ExecuteFunc
+	batch     BatchExecuteFunc
 	onSettled func(*Job)
 }
 
@@ -166,7 +179,11 @@ type StartRequest struct {
 	ActionLabel string
 	Params      map[string]any
 	Targets     []Target
-	Execute     ExecuteFunc
+	// Groups 为空时等价于一个逐账号执行的目标组。
+	Groups []TargetGroup
+	// Execute 与 ExecuteBatch 分别对应逐账号与批量执行；批量组必须在 ExecuteBatch 非空时启用。
+	Execute      ExecuteFunc
+	ExecuteBatch BatchExecuteFunc
 	// OnSettled 在任务结算后调用，用来释放跨路径运行权。
 	OnSettled func(*Job)
 }
@@ -214,7 +231,15 @@ func (manager *JobManager) change(job JobView) {
 func (manager *JobManager) Start(request StartRequest) (StartResult, string) {
 	providers := normalizeProviders(request.Providers)
 	actionID := strings.ToLower(strings.TrimSpace(request.ActionID))
-	if len(providers) == 0 || actionID == "" || len(request.Targets) == 0 {
+	groups := request.Groups
+	if len(groups) == 0 && len(request.Targets) > 0 {
+		groups = []TargetGroup{{Targets: append([]Target(nil), request.Targets...)}}
+	}
+	total := 0
+	for _, group := range groups {
+		total += len(group.Targets)
+	}
+	if len(providers) == 0 || actionID == "" || total == 0 {
 		return StartResult{}, "activity_selection_empty"
 	}
 	params := copyParams(request.Params)
@@ -240,13 +265,15 @@ func (manager *JobManager) Start(request StartRequest) (StartResult, string) {
 		Params:      params,
 		Status:      JobQueued,
 		Phase:       JobQueued,
-		Progress:    Progress{Total: len(request.Targets)},
+		Progress:    Progress{Total: total},
 		Results:     []map[string]any{},
 		CreatedAt:   timestamp,
 		UpdatedAt:   timestamp,
 		targetKey:   targetKey,
 		targets:     append([]Target(nil), request.Targets...),
+		groups:      append([]TargetGroup(nil), groups...),
 		execute:     request.Execute,
+		batch:       request.ExecuteBatch,
 		onSettled:   request.OnSettled,
 	}
 	if job.ActionLabel == "" {
@@ -336,7 +363,9 @@ func (manager *JobManager) run(job *Job) {
 		job.UpdatedAt = manager.now().UnixMilli()
 		job.FinishedAt = job.UpdatedAt
 		job.execute = nil
+		job.batch = nil
 		job.targets = nil
+		job.groups = nil
 		settled := job.onSettled
 		job.onSettled = nil
 		resultView := job.View()
@@ -350,30 +379,15 @@ func (manager *JobManager) run(job *Job) {
 		}
 	}()
 
-	executed := make([]map[string]any, 0, len(job.targets))
-	for _, target := range job.targets {
-		manager.mu.Lock()
-		job.Progress.CurrentProvider = target.Provider
-		job.Progress.CurrentAccountRef = target.AccountRef
-		job.UpdatedAt = manager.now().UnixMilli()
-		progressView := job.View()
-		manager.mu.Unlock()
-		manager.change(progressView)
-
-		result := manager.executeTarget(job, target)
-		errorCode := ErrorCodeOf(result)
-		if errorCode != "" {
-			result["errorCode"] = errorCode
+	executed := make([]map[string]any, 0, job.Progress.Total)
+	for _, group := range job.groups {
+		if group.BatchSize > 1 && job.batch != nil {
+			manager.runBatchGroup(job, group, &executed)
+			continue
 		}
-		executed = append(executed, result)
-
-		manager.mu.Lock()
-		job.Results = append(job.Results, result)
-		job.Progress.Completed++
-		job.UpdatedAt = manager.now().UnixMilli()
-		stepView := job.View()
-		manager.mu.Unlock()
-		manager.change(stepView)
+		for _, target := range group.Targets {
+			manager.runSingleTarget(job, target, &executed)
+		}
 	}
 
 	summary := Summarize(executed)
@@ -399,6 +413,92 @@ func (manager *JobManager) run(job *Job) {
 	summaryView := job.View()
 	manager.mu.Unlock()
 	manager.change(summaryView)
+}
+
+func (manager *JobManager) runSingleTarget(job *Job, target Target, executed *[]map[string]any) {
+	manager.markProgress(job, target)
+	manager.appendResult(job, executed, manager.executeTarget(job, target))
+}
+
+// runBatchGroup 按 BatchSize 切块调用批量执行器；块内账号由插件一次处理。
+func (manager *JobManager) runBatchGroup(job *Job, group TargetGroup, executed *[]map[string]any) {
+	size := group.BatchSize
+	if size < 1 {
+		size = 1
+	}
+	for start := 0; start < len(group.Targets); start += size {
+		end := start + size
+		if end > len(group.Targets) {
+			end = len(group.Targets)
+		}
+		chunk := group.Targets[start:end]
+		manager.markProgress(job, chunk[0])
+		for _, result := range manager.executeBatch(job, chunk) {
+			manager.appendResult(job, executed, result)
+		}
+	}
+}
+
+func (manager *JobManager) markProgress(job *Job, target Target) {
+	manager.mu.Lock()
+	job.Progress.CurrentProvider = target.Provider
+	job.Progress.CurrentAccountRef = target.AccountRef
+	job.UpdatedAt = manager.now().UnixMilli()
+	progressView := job.View()
+	manager.mu.Unlock()
+	manager.change(progressView)
+}
+
+func (manager *JobManager) appendResult(job *Job, executed *[]map[string]any, result map[string]any) {
+	errorCode := ErrorCodeOf(result)
+	if errorCode != "" {
+		result["errorCode"] = errorCode
+	}
+	*executed = append(*executed, result)
+
+	manager.mu.Lock()
+	job.Results = append(job.Results, result)
+	job.Progress.Completed++
+	job.UpdatedAt = manager.now().UnixMilli()
+	stepView := job.View()
+	manager.mu.Unlock()
+	manager.change(stepView)
+}
+
+// executeBatch 调用批量执行器并按 chunk 顺序对齐结果；缺项一律计为失败。
+func (manager *JobManager) executeBatch(job *Job, chunk []Target) (results []map[string]any) {
+	executeBatch := job.batch
+	if executeBatch == nil {
+		for _, target := range chunk {
+			results = append(results, manager.executeTarget(job, target))
+		}
+		return results
+	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			results = make([]map[string]any, 0, len(chunk))
+			for _, target := range chunk {
+				results = append(results, failureResult(target, job.ActionID, "activity_failed:panic"))
+			}
+		}
+	}()
+	produced := executeBatch(context.Background(), chunk)
+	results = make([]map[string]any, 0, len(chunk))
+	for index, target := range chunk {
+		var item map[string]any
+		if index < len(produced) {
+			item = produced[index]
+		}
+		if item == nil {
+			item = failureResult(target, job.ActionID, "activity_batch_result_missing")
+		}
+		normalized := normalizeResult(target, job.ActionID, item)
+		// 批量结果按请求顺序对齐；身份始终以目标为准，插件不能改写。
+		normalized["provider"] = target.Provider
+		normalized["accountRef"] = target.AccountRef
+		results = append(results, normalized)
+	}
+	return results
 }
 
 func (manager *JobManager) executeTarget(job *Job, target Target) (result map[string]any) {

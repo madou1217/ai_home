@@ -131,6 +131,8 @@ func (service *Service) Run(ctx context.Context, selection Selection) Outcome {
 
 	paramsByProvider := make(map[string]map[string]any, len(providers))
 	targets := make([]Target, 0, 16)
+	groups := make([]TargetGroup, 0, len(providers))
+	batchExecutor, supportsBatch := service.executor.(BatchExecutor)
 	for _, provider := range providers {
 		refs, err := service.accounts.ListByProvider(ctx, provider)
 		if err != nil {
@@ -143,12 +145,28 @@ func (service *Service) Run(ctx context.Context, selection Selection) Outcome {
 		}
 		paramsByProvider[provider] = providerParams
 		resolved, unknown := ResolveTargets(action, providerParams, refs)
+		resolvedTargets := make([]Target, 0, len(resolved))
 		for _, accountRef := range resolved {
-			targets = append(targets, Target{Provider: provider, AccountRef: accountRef})
+			target := Target{Provider: provider, AccountRef: accountRef}
+			targets = append(targets, target)
+			resolvedTargets = append(resolvedTargets, target)
 		}
 		// 被选中的账号已不存在：写成失败结果（fail-loud），而不是静默少跑一个。
+		missingTargets := make([]Target, 0, len(unknown))
 		for _, accountRef := range unknown {
-			targets = append(targets, Target{Provider: provider, AccountRef: accountRef, Missing: true})
+			target := Target{Provider: provider, AccountRef: accountRef, Missing: true}
+			targets = append(targets, target)
+			missingTargets = append(missingTargets, target)
+		}
+		batchSize := 0
+		if supportsBatch && !selection.DryRun && action.BatchAccounts > 1 {
+			batchSize = action.BatchAccounts
+		}
+		if len(resolvedTargets) > 0 {
+			groups = append(groups, TargetGroup{Targets: resolvedTargets, BatchSize: batchSize})
+		}
+		if len(missingTargets) > 0 {
+			groups = append(groups, TargetGroup{Targets: missingTargets})
 		}
 	}
 	if len(targets) == 0 {
@@ -198,10 +216,14 @@ func (service *Service) Run(ctx context.Context, selection Selection) Outcome {
 		ActionLabel: actionLabel,
 		Params:      params,
 		Targets:     targets,
+		Groups:      groups,
 		Execute: func(jobContext context.Context, target Target) map[string]any {
 			callContext, cancel := context.WithTimeout(jobContext, JobExecutionTimeout)
 			defer cancel()
 			return service.execute(callContext, target, actionID, paramsByProvider[target.Provider], selection.DryRun)
+		},
+		ExecuteBatch: func(jobContext context.Context, batchTargets []Target) []map[string]any {
+			return service.executeBatchTargets(jobContext, batchExecutor, actionID, paramsByProvider, batchTargets, selection.DryRun)
 		},
 		OnSettled: func(settled *Job) {
 			release()
@@ -553,6 +575,91 @@ func (service *Service) RunForAccountWithParams(ctx context.Context, provider st
 		payload[key] = value
 	}
 	return Outcome{Status: 200, Payload: payload}
+}
+
+// executeBatchTargets 通过插件批量协议执行一段账号，并按 AccountRefs 顺序返回结果。
+//
+// 批量调用整段只占一个 ExecutionGate 槽位；插件内部的逐账号请求由插件按顺序发起。
+// 执行器不支持批量时回退为逐账号；批量结果缺项或调用失败一律按账号失败处理。
+func (service *Service) executeBatchTargets(
+	ctx context.Context,
+	executor BatchExecutor,
+	actionID string,
+	paramsByProvider map[string]map[string]any,
+	targets []Target,
+	dryRun bool,
+) []map[string]any {
+	if len(targets) == 0 {
+		return nil
+	}
+	if executor == nil {
+		return service.executeEach(ctx, actionID, paramsByProvider, targets, dryRun)
+	}
+	provider := targets[0].Provider
+	refs := make([]string, 0, len(targets))
+	for _, target := range targets {
+		if !target.Missing {
+			refs = append(refs, target.AccountRef)
+		}
+	}
+	callContext, cancel := context.WithTimeout(ctx, JobExecutionTimeout)
+	defer cancel()
+	var produced []map[string]any
+	err := service.gate.Run(callContext, provider, actionID, func() error {
+		var callErr error
+		produced, callErr = executor.ExecuteBatch(callContext, BatchExecutionRequest{
+			Provider:    provider,
+			AccountRefs: refs,
+			ActionID:    actionID,
+			Params:      paramsByProvider[provider],
+		})
+		return callErr
+	})
+	if errors.Is(err, ErrBatchUnsupported) {
+		return service.executeEach(ctx, actionID, paramsByProvider, targets, dryRun)
+	}
+	if err != nil {
+		code := "activity_failed:" + errorText(err)
+		if errors.Is(err, ErrExecutorUnavailable) {
+			code = "activity_executor_unavailable"
+		}
+		results := make([]map[string]any, 0, len(targets))
+		for _, target := range targets {
+			results = append(results, failureResult(target, actionID, code))
+		}
+		return results
+	}
+	byRef := make(map[string]map[string]any, len(produced))
+	for _, result := range produced {
+		if ref := strings.TrimSpace(textOf(result["accountRef"])); ref != "" {
+			byRef[ref] = result
+		}
+	}
+	results := make([]map[string]any, 0, len(targets))
+	for _, target := range targets {
+		item := byRef[target.AccountRef]
+		if item == nil {
+			item = failureResult(target, actionID, "activity_batch_result_missing")
+		}
+		results = append(results, normalizeResult(target, actionID, item))
+	}
+	return results
+}
+
+func (service *Service) executeEach(
+	ctx context.Context,
+	actionID string,
+	paramsByProvider map[string]map[string]any,
+	targets []Target,
+	dryRun bool,
+) []map[string]any {
+	results := make([]map[string]any, 0, len(targets))
+	for _, target := range targets {
+		callContext, cancel := context.WithTimeout(ctx, JobExecutionTimeout)
+		results = append(results, service.execute(callContext, target, actionID, paramsByProvider[target.Provider], dryRun))
+		cancel()
+	}
+	return results
 }
 
 func (service *Service) execute(

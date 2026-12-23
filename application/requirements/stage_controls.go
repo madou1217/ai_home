@@ -421,6 +421,20 @@ func (s *Service) validateStageReplan(ctx context.Context, item *Requirement, ru
 	return s.verifyContributors(ctx, item, target)
 }
 
+// An interrupted or protocol-blocked stage keeps its native session and work
+// context. Continuing that session is safer and cheaper than restarting a new
+// revision from Plan. Other blocked states keep their explicit recovery gates.
+func resumableBlockedStage(run *StageRun) bool {
+	if run == nil || run.Stage == "review" || run.Status != "blocked" || run.ControlIntent != "" || run.SessionID == "" {
+		return false
+	}
+	switch strings.TrimSpace(run.BlockedReason) {
+	case "原生阶段中断或无法继续", "原生最终输出缺少有效结构化方案、结论或匹配的固定 SHA":
+		return true
+	}
+	return false
+}
+
 func (s *Service) validateStageRestart(ctx context.Context, item Requirement, run *StageRun, action string, in StageControlInput) error {
 	if run.Stage == "review" {
 		if err := item.checkReviewSource(); err != nil {
@@ -436,8 +450,9 @@ func (s *Service) validateStageRestart(ctx context.Context, item Requirement, ru
 		if len([]rune(in.Instruction)) > 8000 {
 			return fmt.Errorf("%w: 补充指导过长", ErrConflict)
 		}
-		if run.Status != "paused" || run.ControlIntent != "" || run.SessionID == "" {
-			return fmt.Errorf("%w: 仅可继续已确认暂停的原生会话", ErrConflict)
+		if run.ControlIntent != "" || run.SessionID == "" ||
+			(run.Status != "paused" && !resumableBlockedStage(run)) {
+			return fmt.Errorf("%w: 仅可继续已确认暂停或可续接中断的原生会话", ErrConflict)
 		}
 		return s.verifyStageEvidence(ctx, &item, false)
 	}

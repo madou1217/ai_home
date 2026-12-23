@@ -43,7 +43,9 @@ export default function RequirementStageControls({ device, requirement, run, onC
   const editable = active && !['done', 'archived'].includes(requirement.status);
   const deferred = Boolean(run.deferredLoopId && run.status === 'paused');
   const canPause = editable && (deferred || ['queued', 'running'].includes(run.status));
-  const canResume = editable && run.status === 'paused';
+  const resumableBlocked = run.status === 'blocked' && run.stage !== 'review' && !run.controlIntent && Boolean(run.sessionId)
+    && ['原生阶段中断或无法继续', '原生最终输出缺少有效结构化方案、结论或匹配的固定 SHA'].includes(run.blockedReason || '');
+  const canResume = editable && (run.status === 'paused' || resumableBlocked);
   const canCancel = editable && ['queued', 'running', 'paused'].includes(run.status);
   const candidate = requirement.reviewSnapshot;
   const retryTierMatches = run.observed?.serviceTier === run.requested.serviceTier

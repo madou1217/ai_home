@@ -112,7 +112,10 @@ function validHandoff(run, prior, start) {
   if (!isDeepStrictEqual(run.requested, parent.requested) || run.candidateSha !== parent.candidateSha
     || (run.turnId && run.turnId === parent.turnId)) return false;
   if (start === 'stage.retry-review') return reviewRetry(parent, run);
-  const resume = start === 'stage.resume' && parent.status === 'paused' && resumeReceipt(parent, run);
+  const resumableBlocked = parent?.status === 'blocked' && parent.stage !== 'review'
+    && !parent.controlIntent && present(parent.sessionId)
+    && ['原生阶段中断或无法继续', '原生最终输出缺少有效结构化方案、结论或匹配的固定 SHA'].includes(parent.blockedReason);
+  const resume = start === 'stage.resume' && (parent?.status === 'paused' || resumableBlocked) && resumeReceipt(parent, run);
   const auto = start === 'loop.continue' && parent.status === 'completed' && parent.stage === 'do';
   if (!resume && !auto) return false;
   return present(parent.sessionId) && run.sessionId === parent.sessionId

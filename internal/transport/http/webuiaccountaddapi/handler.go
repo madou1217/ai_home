@@ -231,7 +231,9 @@ type jobResponse struct {
 
 // JobSnapshot 是作业的公开快照：状态使用 Node 的词汇，goStatus 保留 Go 原始状态。
 //
-// 不含授权码、state、PKCE 或 Token；AuthorizationURL 只在创建响应交付一次。
+// 不含授权码、state、PKCE 或 Token；AuthorizationURL / UserCode 只对仍在内存中的
+// 活跃作业有值，用于从冲突响应恢复到同一个授权流程。终态作业和重启后的持久化
+// 快照无法继续原流程，这两个字段为空。
 type JobSnapshot struct {
 	ID                string `json:"id"`
 	Provider          string `json:"provider"`
@@ -257,11 +259,15 @@ type JobSnapshot struct {
 }
 
 // errorResponse 与 Node 的同名失败形状一致：error 是稳定错误族，code 是具体原因。
+//
+// JobID 只用于「同 Provider 已有进行中作业」：客户端据此打开现有进度继续授权，
+// 而不是把 409 当成不可恢复的失败。
 type errorResponse struct {
 	OK      bool         `json:"ok"`
 	Error   string       `json:"error"`
 	Code    string       `json:"code,omitempty"`
 	Message string       `json:"message,omitempty"`
+	JobID   string       `json:"jobId,omitempty"`
 	Job     *JobSnapshot `json:"job,omitempty"`
 }
 
@@ -772,6 +778,8 @@ func NewJobView(job accountauth.Job) JobSnapshot {
 		AuthMode:          job.AuthMode(),
 		AuthStrategy:      job.AuthStrategy(),
 		AuthProgressState: progressState(job.Status(), job.AuthMode()),
+		AuthorizationURL:  job.AuthorizationURL(),
+		UserCode:          job.UserCode(),
 		AccountRef:        job.AccountRef().String(),
 		CLIAccountID:      job.CLIAccountID().Int64(),
 		FailureCode:       job.FailureCode(),
@@ -868,10 +876,19 @@ func decodeJSON[T any](request *http.Request) (T, error) {
 func (handler *Handler) writeActiveJobConflict(response http.ResponseWriter, request *http.Request, provider string) {
 	if finder, ok := handler.jobs.(interface{ ActiveJobForProvider(string) (string, bool) }); ok {
 		if activeID, active := finder.ActiveJobForProvider(provider); active {
-			if job, getErr := handler.jobs.GetJob(request.Context(), activeID); getErr == nil {
-				writeError(response, http.StatusConflict, "oauth_job_already_running", "该 Provider 已有进行中的登录任务", &job)
-				return
+			var job *JobSnapshot
+			if snapshot, getErr := handler.jobs.GetJob(request.Context(), activeID); getErr == nil {
+				job = &snapshot
 			}
+			writeJSON(response, http.StatusConflict, errorResponse{
+				OK:      false,
+				Error:   "oauth_job_already_running",
+				Code:    "oauth_job_already_running",
+				Message: "该 Provider 已有进行中的登录任务",
+				JobID:   activeID,
+				Job:     job,
+			})
+			return
 		}
 	}
 	writeError(response, http.StatusConflict, "oauth_job_already_running", "该 Provider 已有进行中的登录任务", nil)

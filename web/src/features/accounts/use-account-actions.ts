@@ -1367,30 +1367,33 @@ export function useAccountActions({
       }
     } catch (error: any) {
       const code = error?.response?.data?.code;
-      const existingJobId = error?.response?.data?.jobId;
+      const existingJobId = error?.response?.data?.jobId || error?.response?.data?.job?.id;
       if (code === 'oauth_job_already_running' && existingJobId) {
+        // 已有任务不是失败：先把用户带回那条进度，链接与回调监听仍在，可以直接继续。
         try {
-          const retry = await accountsAPI.add({
-            ...requestPayload,
-            replaceExisting: true
-          });
           setModalVisible(false);
           form.resetFields();
-          if (retry.jobId) {
-            openAuthProgressFromResult(retry, 'add', 'OAuth 授权');
-          }
-          message.warning('检测到上一次未完成授权，已自动替换旧作业并重新开始');
+          await openExistingAuthProgress(
+            existingJobId,
+            '该 Provider 已有进行中的登录任务，已为你打开当前进度；可继续完成授权，或关闭并取消该任务后再添加。',
+            'add'
+          );
           return;
-        } catch (_retryError) {
+        } catch (_resumeError) {
+          // 原任务已无法读取（结束/被清理）：才允许替换，且明确告知旧任务已废弃。
           try {
+            const retry = await accountsAPI.add({
+              ...requestPayload,
+              replaceExisting: true
+            });
             setModalVisible(false);
-            await openExistingAuthProgress(
-              existingJobId,
-              '检测到当前仍有未完成授权，已为你打开当前进度',
-              'add'
-            );
+            form.resetFields();
+            if (retry.jobId) {
+              openAuthProgressFromResult(retry, 'add', 'OAuth 授权');
+            }
+            message.warning('原登录任务已失效，已替换旧作业并重新开始');
             return;
-          } catch (_innerError) {
+          } catch (_retryError) {
             // fall through
           }
         }

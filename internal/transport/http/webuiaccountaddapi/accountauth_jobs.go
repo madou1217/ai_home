@@ -32,6 +32,23 @@ type accountAuthAdapter struct {
 	jobs AccountAuthJobs
 }
 
+// activeJobFinder is the optional capability used by the browser's
+// "replace existing login" path and by the conflict response, which must hand
+// the caller the running job so it can be resumed instead of blocking.
+type activeJobFinder interface {
+	ActiveJobForProvider(providerID string) (string, bool)
+}
+
+// ActiveJobForProvider delegates to the application service when it exposes
+// the active-job lookup; the narrow AccountAuthJobs port keeps tests and
+// alternative implementations free of this capability.
+func (adapter accountAuthAdapter) ActiveJobForProvider(providerID string) (string, bool) {
+	if finder, ok := adapter.jobs.(activeJobFinder); ok {
+		return finder.ActiveJobForProvider(providerID)
+	}
+	return "", false
+}
+
 // NewAccountAuthJobs 创建作业适配器。
 //
 // 返回的端口只暴露开始、查询、完成与取消：授权 URL、设备码与状态迁移都由

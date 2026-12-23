@@ -78,6 +78,29 @@ func (s *Service) Fingerprint(ctx context.Context, profileDir, browserID string)
 	return browserfingerprint.LoadOrCreate(profileDir, identity)
 }
 
+// UpdateFingerprint applies explicit editor choices. The profile must be idle;
+// the next start applies them without changing the seed again.
+func (s *Service) UpdateFingerprint(ctx context.Context, profileDir, browserID string, patch browserfingerprint.UpdatePatch) (browserfingerprint.Fingerprint, error) {
+	if !filepath.IsAbs(profileDir) {
+		return browserfingerprint.Fingerprint{}, surfaceFailure("browser_storage_unavailable")
+	}
+	s.mu.Lock()
+	active := s.active[profileDir]
+	s.mu.Unlock()
+	if active {
+		return browserfingerprint.Fingerprint{}, ErrBusy
+	}
+	preferred := strings.TrimSpace(patch.BrowserID)
+	if preferred == "" {
+		preferred = browserID
+	}
+	identity, err := installedBrowserIdentity(ctx, preferred)
+	if err != nil {
+		return browserfingerprint.Fingerprint{}, err
+	}
+	return browserfingerprint.Update(profileDir, identity, patch)
+}
+
 // ResetFingerprint discards the seed. A running profile keeps its applied
 // values, so reset is rejected while that profile is active.
 func (s *Service) ResetFingerprint(ctx context.Context, profileDir string) error {

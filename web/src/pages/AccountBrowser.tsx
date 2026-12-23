@@ -12,6 +12,7 @@ export default function AccountBrowserPage() {
   const provider = String(params.get('provider') || '').trim();
   const accountRef = String(params.get('accountRef') || '').trim();
   const authJob = String(params.get('authJob') || '').trim();
+  const instance = String(params.get('instance') || '').trim();
   const requestedScope = String(params.get('scope') || '').trim();
   const initialUrl = useMemo(() => {
     if (!authJob || typeof window === 'undefined') return undefined;
@@ -23,7 +24,9 @@ export default function AccountBrowserPage() {
     ? { scope: 'account' as const, provider, accountRef }
     : requestedScope === 'job' && authJob
       ? { scope: 'job' as const, authJob }
-      : undefined;
+      : instance
+        ? { scope: 'task' as const, instance }
+        : undefined;
 
   const openDetachedWindow = () => {
     const query = new URLSearchParams({ auto: '1' });
@@ -31,6 +34,7 @@ export default function AccountBrowserPage() {
     if (provider) query.set('provider', provider);
     if (accountRef) query.set('accountRef', accountRef);
     if (authJob) query.set('authJob', authJob);
+    if (instance) query.set('instance', instance);
     if (initialUrl) query.set('url', initialUrl);
     const popup = window.open(
       `/ui/browser-window?${query.toString()}`,
@@ -54,6 +58,7 @@ export default function AccountBrowserPage() {
       initialUrl={initialUrl}
       onOpenFloat={openFloat}
       onDetachWindow={openDetachedWindow}
+      onOpenSessions={() => navigate('/browser-sessions')}
     />
   );
 }

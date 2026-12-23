@@ -33,6 +33,24 @@ func (h *Handler) serveSources(w http.ResponseWriter, r *http.Request) {
 	}{OK: true, BrowserSources: sources})
 }
 
+// serveSessions lists isolated browser profiles for the session window page.
+func (h *Handler) serveSessions(w http.ResponseWriter, r *http.Request) {
+	if !h.authorizeHTTP(w, r) {
+		return
+	}
+	provider, ok := h.runtime.(interface {
+		ListSessions(ctx context.Context) []accountbrowserview.BrowserSession
+	})
+	if !ok {
+		writeError(w, http.StatusNotImplemented, "browser_sessions_unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		OK       bool                                `json:"ok"`
+		Sessions []accountbrowserview.BrowserSession `json:"sessions"`
+	}{OK: true, Sessions: provider.ListSessions(r.Context())})
+}
+
 // serveTabs lists pages of a running source browser. It is fetched only when
 // the user opens the import picker, so it never runs on page load.
 func (h *Handler) serveTabs(w http.ResponseWriter, r *http.Request) {

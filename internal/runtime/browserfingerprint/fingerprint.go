@@ -42,6 +42,10 @@ type Fingerprint struct {
 	WebGLVendor         string `json:"webglVendor"`
 	WebGLRenderer       string `json:"webglRenderer"`
 	Vendor              string `json:"vendor"`
+	// BrowserID/ProxyMode are user preferences shown by the editor; they do not
+	// change the fingerprint's actual identity facts.
+	BrowserID string `json:"browserId,omitempty"`
+	ProxyMode string `json:"proxyMode,omitempty"`
 }
 
 // LoadOrCreate returns the profile's fingerprint, creating it once. The
@@ -67,6 +71,98 @@ func LoadOrCreate(profileDir string, browser accountbrowserhost.BrowserIdentity)
 		return Fingerprint{}, err
 	}
 	return fp, nil
+}
+
+// UpdatePatch is the editable, closed set of fingerprint choices.
+type UpdatePatch struct {
+	Locale              string `json:"locale"`
+	Timezone            string `json:"timezone"`
+	HardwareConcurrency int    `json:"hardwareConcurrency"`
+	DeviceMemory        int    `json:"deviceMemory"`
+	WebGLRenderer       string `json:"webglRenderer"`
+	BrowserID           string `json:"browserId"`
+	ProxyMode           string `json:"proxyMode"`
+}
+
+var allowedLocales = map[string]string{
+	"en-US": "America/New_York",
+	"en-GB": "Europe/London",
+	"zh-CN": "Asia/Shanghai",
+	"ja-JP": "Asia/Tokyo",
+	"de-DE": "Europe/Berlin",
+	"fr-FR": "Europe/Paris",
+}
+
+var allowedRenderers = map[string]bool{
+	"ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)":     true,
+	"ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)":     true,
+	"ANGLE (Apple, ANGLE Metal Renderer: Apple M3, Unspecified Version)":     true,
+	"ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)": true,
+	"ANGLE (Intel, Mesa Intel(R) UHD Graphics 630, OpenGL 4.6)":              true,
+}
+
+// Update applies an explicit editor choice; the seed and user-entered values
+// are persisted, so the next start does not change them randomly.
+func Update(profileDir string, browser accountbrowserhost.BrowserIdentity, patch UpdatePatch) (Fingerprint, error) {
+	fp, err := LoadOrCreate(profileDir, browser)
+	if err != nil {
+		return Fingerprint{}, err
+	}
+	if patch.Locale != "" {
+		timezone, ok := allowedLocales[strings.TrimSpace(patch.Locale)]
+		if !ok {
+			return Fingerprint{}, errors.New("unsupported locale")
+		}
+		fp.Locale = strings.TrimSpace(patch.Locale)
+		if patch.Timezone == "" {
+			fp.Timezone = timezone
+		}
+	}
+	if patch.Timezone != "" {
+		fp.Timezone = strings.TrimSpace(patch.Timezone)
+	}
+	if patch.HardwareConcurrency != 0 {
+		if patch.HardwareConcurrency < 4 || patch.HardwareConcurrency > 32 {
+			return Fingerprint{}, errors.New("unsupported hardware concurrency")
+		}
+		fp.HardwareConcurrency = patch.HardwareConcurrency
+	}
+	if patch.DeviceMemory != 0 {
+		if patch.DeviceMemory < 4 || patch.DeviceMemory > 64 {
+			return Fingerprint{}, errors.New("unsupported device memory")
+		}
+		fp.DeviceMemory = patch.DeviceMemory
+	}
+	if patch.WebGLRenderer != "" {
+		if !allowedRenderers[strings.TrimSpace(patch.WebGLRenderer)] {
+			return Fingerprint{}, errors.New("unsupported renderer")
+		}
+		fp.WebGLRenderer = strings.TrimSpace(patch.WebGLRenderer)
+	}
+	switch strings.ToLower(strings.TrimSpace(patch.BrowserID)) {
+	case "", "edge", "chrome":
+		fp.BrowserID = strings.ToLower(strings.TrimSpace(patch.BrowserID))
+	default:
+		return Fingerprint{}, errors.New("unsupported browser")
+	}
+	switch strings.ToLower(strings.TrimSpace(patch.ProxyMode)) {
+	case "", "direct", "server":
+		fp.ProxyMode = strings.ToLower(strings.TrimSpace(patch.ProxyMode))
+	default:
+		return Fingerprint{}, errors.New("unsupported proxy mode")
+	}
+	if err := write(profileDir, fp); err != nil {
+		return Fingerprint{}, err
+	}
+	return fp, nil
+}
+
+// Read returns the stored fingerprint without creating one.
+func Read(profileDir string) (Fingerprint, bool) {
+	if !filepath.IsAbs(profileDir) {
+		return Fingerprint{}, false
+	}
+	return read(profileDir)
 }
 
 // Reset removes the stored fingerprint. The caller must ensure no browser is
@@ -140,6 +236,8 @@ func reconcile(fp Fingerprint, browser accountbrowserhost.BrowserIdentity) (Fing
 	updated.DeviceMemory = fp.DeviceMemory
 	updated.WebGLVendor = fp.WebGLVendor
 	updated.WebGLRenderer = fp.WebGLRenderer
+	updated.BrowserID = fp.BrowserID
+	updated.ProxyMode = fp.ProxyMode
 	changed := updated.UserAgent != fp.UserAgent ||
 		updated.BrowserName != fp.BrowserName ||
 		updated.BrowserVersion != fp.BrowserVersion ||
@@ -207,6 +305,8 @@ func generate(seed string, browser accountbrowserhost.BrowserIdentity) Fingerpri
 		WebGLVendor:         "Google Inc. (Apple)",
 		WebGLRenderer:       renderer,
 		Vendor:              "Google Inc.",
+		BrowserID:           strings.ToLower(strings.TrimSpace(browser.ID)),
+		ProxyMode:           "direct",
 	}
 }
 

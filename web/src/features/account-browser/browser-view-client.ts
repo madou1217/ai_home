@@ -91,6 +91,23 @@ export type BrowserSurfaceScope = {
   initialUrl?: string;
 };
 
+export interface BrowserSessionSummary {
+  id: string;
+  kind: 'task' | 'job' | 'account';
+  title: string;
+  provider?: string;
+  accountRef?: string;
+  authJob?: string;
+  browser?: string;
+  browserVersion?: string;
+  running: boolean;
+  lastUrl?: string;
+  updatedAtMs?: number;
+  locale?: string;
+  timezone?: string;
+  hardwareConcurrency?: number;
+}
+
 export interface BrowserTab {
   title: string;
   url: string;
@@ -135,6 +152,18 @@ export interface BrowserFingerprint {
   deviceMemory: number;
   webglVendor: string;
   webglRenderer: string;
+  browserId?: string;
+  proxyMode?: string;
+}
+
+export interface BrowserFingerprintPatch {
+  locale?: string;
+  timezone?: string;
+  hardwareConcurrency?: number;
+  deviceMemory?: number;
+  webglRenderer?: string;
+  browserId?: string;
+  proxyMode?: string;
 }
 
 export interface BrowserFileImportResult {
@@ -186,6 +215,17 @@ export async function readBrowserSources(signal?: AbortSignal): Promise<BrowserS
   return value;
 }
 
+export async function readBrowserSessions(signal?: AbortSignal): Promise<BrowserSessionSummary[]> {
+  const target = resolveActiveTransportTarget();
+  const response = await fetchAuthorizedWebUiResource(`${basePath}/sessions`, {
+    cache: 'no-store', signal,
+  }, target);
+  if (!response.ok) throw new Error(await serverFailureCode(response, `browser_sessions_http_${response.status}`));
+  const value = await response.json() as { sessions?: BrowserSessionSummary[] };
+  if (!isCurrent(target)) throw new Error('browser_server_changed');
+  return Array.isArray(value?.sessions) ? value.sessions : [];
+}
+
 // Open pages of a running source browser. Fetched only when the user opens the
 // import picker; the server never launches that browser for this.
 export async function readBrowserTabs(browser: string, signal?: AbortSignal): Promise<BrowserTab[]> {
@@ -219,6 +259,23 @@ export async function readBrowserFingerprint(
   if (!value?.fingerprint || typeof value.fingerprint.userAgent !== 'string') {
     throw new Error('browser_fingerprint_invalid');
   }
+  return value.fingerprint;
+}
+
+export async function updateBrowserFingerprint(
+  requestedScope: BrowserSurfaceScope,
+  update: BrowserFingerprintPatch,
+): Promise<BrowserFingerprint> {
+  const target = resolveActiveTransportTarget();
+  const response = await fetchAuthorizedWebUiResource(`${basePath}/fingerprint/update`, {
+    method: 'POST',
+    body: JSON.stringify({ ...scopeBodyFor(requestedScope), update }),
+    headers: { 'content-type': 'application/json' },
+    cache: 'no-store',
+  }, target);
+  if (!response.ok) throw new Error(await serverFailureCode(response, `browser_fingerprint_http_${response.status}`));
+  const value = await response.json() as { fingerprint?: BrowserFingerprint };
+  if (!value?.fingerprint) throw new Error('browser_fingerprint_invalid');
   return value.fingerprint;
 }
 

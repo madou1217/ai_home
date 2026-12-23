@@ -166,12 +166,18 @@ const nodeRoutes = [
     icon: "desktop",
   },
   {
-    // The browser is a first-class surface: accounts, workbench and direct
-    // links all reuse this route and the same floating viewer.
+    // Session window page: list, create and open isolated fingerprint browsers.
+    name: "指纹浏览器",
+    path: "/browser-sessions",
+    component: "./BrowserSessions",
+    icon: "global",
+  },
+  {
+    // The live surface; opened from a session card, auth flow or a float.
     name: "指纹浏览器",
     path: "/browser",
     component: "./AccountBrowser",
-    icon: "global",
+    hideInMenu: true,
   },
   {
     // Detached OS window for the same surface; the in-app float opens this.

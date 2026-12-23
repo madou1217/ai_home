@@ -11,7 +11,13 @@ import (
 
 type fingerprintProvider interface {
 	Fingerprint(ctx context.Context, profileDir, browser string) (browserfingerprint.Fingerprint, error)
+	UpdateFingerprint(ctx context.Context, profileDir, browser string, patch browserfingerprint.UpdatePatch) (browserfingerprint.Fingerprint, error)
 	ResetFingerprint(ctx context.Context, profileDir string) error
+}
+
+type fingerprintUpdateRequest struct {
+	ScopeRequest
+	Update browserfingerprint.UpdatePatch `json:"update"`
 }
 
 func profileDirForScope(scope Scope) string {
@@ -46,6 +52,42 @@ func (h *Handler) serveFingerprint(w http.ResponseWriter, r *http.Request) {
 	fingerprint, err := provider.Fingerprint(r.Context(), profileDirForScope(scope), scope.Browser)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "browser_fingerprint_unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		OK          bool                           `json:"ok"`
+		Fingerprint browserfingerprint.Fingerprint `json:"fingerprint"`
+	}{OK: true, Fingerprint: fingerprint})
+}
+
+// serveFingerprintUpdate applies visual preset choices to an idle profile.
+func (h *Handler) serveFingerprintUpdate(w http.ResponseWriter, r *http.Request) {
+	if !h.authorizeHTTP(w, r) {
+		return
+	}
+	var body fingerprintUpdateRequest
+	raw, err := readCommandBody(w, r)
+	if err != nil || decodeStrictSingleJSON(raw, &body) != nil {
+		writeError(w, http.StatusBadRequest, "invalid_browser_scope")
+		return
+	}
+	scope, err := resolveScope(r.Context(), h.scopeResolver, body.ScopeRequest)
+	if err != nil {
+		writeScopeError(w, err)
+		return
+	}
+	provider, ok := h.runtime.(fingerprintProvider)
+	if !ok {
+		writeError(w, http.StatusNotImplemented, "browser_fingerprint_unavailable")
+		return
+	}
+	fingerprint, err := provider.UpdateFingerprint(r.Context(), profileDirForScope(scope), scope.Browser, body.Update)
+	if err != nil {
+		if errors.Is(err, accountbrowserview.ErrBusy) {
+			writeError(w, http.StatusConflict, "browser_fingerprint_busy")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "invalid_browser_fingerprint")
 		return
 	}
 	writeJSON(w, http.StatusOK, struct {

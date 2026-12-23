@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Input, Modal, Select } from 'antd';
 import {
+  AppstoreOutlined,
   ArrowLeftOutlined,
   ArrowRightOutlined,
   CloseCircleOutlined,
@@ -20,13 +21,30 @@ import AppButton from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import SettingStatusTag, { type SettingStatusState } from '@/components/ui/SettingStatusTag';
 import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
-import { connectBrowserSurface, importBrowserTab, readBrowserCapabilities, readBrowserFingerprint, readBrowserResume, readBrowserSources, readBrowserTabs, resetBrowserFingerprint, type BrowserCapabilities, type BrowserFingerprint, type BrowserResume, type BrowserSources, type BrowserSurfaceEvent, type BrowserSurfaceScope, type BrowserTab } from './browser-view-client';
+import { connectBrowserSurface, importBrowserTab, readBrowserCapabilities, readBrowserFingerprint, readBrowserResume, readBrowserSources, readBrowserTabs, resetBrowserFingerprint, updateBrowserFingerprint, type BrowserCapabilities, type BrowserFingerprint, type BrowserResume, type BrowserSources, type BrowserSurfaceEvent, type BrowserSurfaceScope, type BrowserTab } from './browser-view-client';
 import BrowserTextComposer from './BrowserTextComposer';
 import { useBrowserViewInput } from './browser-view-input';
 import { browserViewErrorMessage } from './browser-view-errors';
 import styles from './browser-view.module.css';
 
 const defaultUrl = 'https://www.google.com';
+const fingerprintMachines = [
+  { key: 'm1-air', label: 'MacBook Air M1 · 8 核 / 8 GB', cores: 8, memory: 8, renderer: 'ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)' },
+  { key: 'm1-pro', label: 'MacBook Pro 13 M1 · 10 核 / 16 GB', cores: 10, memory: 16, renderer: 'ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)' },
+  { key: 'm2-pro', label: 'MacBook Pro 14 M2 · 10 核 / 16 GB', cores: 10, memory: 16, renderer: 'ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)' },
+  { key: 'm3', label: 'MacBook Pro 14 M3 · 12 核 / 16 GB', cores: 12, memory: 16, renderer: 'ANGLE (Apple, ANGLE Metal Renderer: Apple M3, Unspecified Version)' },
+  { key: 'm3-pro', label: 'MacBook Pro 16 M3 Pro · 12 核 / 16 GB', cores: 12, memory: 16, renderer: 'ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)' },
+];
+
+const fingerprintRegions = [
+  { key: 'us', label: '美国 · en-US · America/New_York', locale: 'en-US', timezone: 'America/New_York' },
+  { key: 'uk', label: '英国 · en-GB · Europe/London', locale: 'en-GB', timezone: 'Europe/London' },
+  { key: 'cn', label: '中国 · zh-CN · Asia/Shanghai', locale: 'zh-CN', timezone: 'Asia/Shanghai' },
+  { key: 'jp', label: '日本 · ja-JP · Asia/Tokyo', locale: 'ja-JP', timezone: 'Asia/Tokyo' },
+  { key: 'de', label: '德国 · de-DE · Europe/Berlin', locale: 'de-DE', timezone: 'Europe/Berlin' },
+  { key: 'fr', label: '法国 · fr-FR · Europe/Paris', locale: 'fr-FR', timezone: 'Europe/Paris' },
+];
+
 const launchSizePresets: Array<{ value: string; label: string; width?: number; height?: number }> = [
   { value: 'auto', label: '随窗口' },
   { value: '1280x800', label: '1280 × 800', width: 1280, height: 800 },
@@ -72,6 +90,7 @@ export interface BrowserViewProps {
   /** Present only on the full page; the float and detached window omit them. */
   onOpenFloat?: () => void;
   onDetachWindow?: () => void;
+  onOpenSessions?: () => void;
 }
 
 function targetMatches(target: Target, requiredServerId?: string) {
@@ -240,6 +259,7 @@ interface BrowserStatusBarProps {
   onImport: () => void;
   onOpenFloat?: () => void;
   onDetachWindow?: () => void;
+  onOpenSessions?: () => void;
   onRetryCapabilities: () => void;
 }
 
@@ -258,6 +278,7 @@ function BrowserStatusBar({
   onImport,
   onOpenFloat,
   onDetachWindow,
+  onOpenSessions,
   onRetryCapabilities,
 }: BrowserStatusBarProps) {
   const statusTagState: SettingStatusState = capabilityLoading && idle
@@ -285,6 +306,11 @@ function BrowserStatusBar({
       </div>
 
       <div className={styles.statusActions}>
+        {onOpenSessions ? (
+          <AppButton size="small" type="text" icon={<AppstoreOutlined />} title="浏览器会话列表" onClick={onOpenSessions}>
+            会话
+          </AppButton>
+        ) : null}
         {onOpenFloat ? (
           <AppButton size="small" type="text" icon={<CompressOutlined />} title="在 WebUI 浮窗中打开" onClick={onOpenFloat}>
             浮窗
@@ -435,7 +461,7 @@ function BrowserSurfacePlaceholder({
   );
 }
 
-export default function BrowserView({ requiredServerId, embedded = false, active: visible = true, scope, initialUrl, autoStart = false, onOpenFloat, onDetachWindow }: BrowserViewProps) {
+export default function BrowserView({ requiredServerId, embedded = false, active: visible = true, scope, initialUrl, autoStart = false, onOpenFloat, onDetachWindow, onOpenSessions }: BrowserViewProps) {
   const boundServerId = requiredServerId?.trim();
   const requestedScopeKey = scope?.scope === 'account'
     ? `account:${scope.provider || ''}:${scope.accountRef || ''}`
@@ -476,6 +502,12 @@ export default function BrowserView({ requiredServerId, embedded = false, active
   const [fingerprintBusy, setFingerprintBusy] = useState(false);
   const [fingerprintError, setFingerprintError] = useState('');
   const browserTouchedRef = useRef(false);
+  const proxyTouchedRef = useRef(false);
+  const [fingerprintEditorOpen, setFingerprintEditorOpen] = useState(false);
+  const [fingerprintMachine, setFingerprintMachine] = useState(fingerprintMachines[0].key);
+  const [fingerprintRegion, setFingerprintRegion] = useState(fingerprintRegions[0].key);
+  const [fingerprintBrowser, setFingerprintBrowser] = useState('');
+  const [fingerprintProxy, setFingerprintProxy] = useState('direct');
   const surfaceRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const connectionRef = useRef<Connection | null>(null);
@@ -638,6 +670,8 @@ export default function BrowserView({ requiredServerId, embedded = false, active
       if (!alive) return;
       setFingerprint(value);
       setFingerprintError('');
+      if (!browserTouchedRef.current && value.browserId) setBrowserChoice(value.browserId);
+      if (!proxyTouchedRef.current) setUseProxy(value.proxyMode === 'server');
     }).catch((failure: unknown) => {
       if (!alive) return;
       setFingerprint(null);
@@ -645,6 +679,44 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     });
     return () => { alive = false; controller.abort(); };
   }, [requestedScopeKey, target.scopeKey]);
+
+  const openFingerprintEditor = useCallback(() => {
+    if (!fingerprint) return;
+    const machine = fingerprintMachines.find((item) => item.renderer === fingerprint.webglRenderer) || fingerprintMachines[0];
+    const region = fingerprintRegions.find((item) => item.locale === fingerprint.locale) || fingerprintRegions[0];
+    setFingerprintMachine(machine.key);
+    setFingerprintRegion(region.key);
+    setFingerprintBrowser(fingerprint.browserId || browserChoice || sources?.runtimes[0]?.id || 'edge');
+    setFingerprintProxy(fingerprint.proxyMode || (useProxy ? 'server' : 'direct'));
+    setFingerprintEditorOpen(true);
+  }, [fingerprint, browserChoice, sources, useProxy]);
+
+  const saveFingerprint = useCallback(() => {
+    const machine = fingerprintMachines.find((item) => item.key === fingerprintMachine);
+    const region = fingerprintRegions.find((item) => item.key === fingerprintRegion);
+    if (!machine || !region) return;
+    setFingerprintBusy(true);
+    setFingerprintError('');
+    void updateBrowserFingerprint(scopeRef.current || {}, {
+      locale: region.locale,
+      timezone: region.timezone,
+      hardwareConcurrency: machine.cores,
+      deviceMemory: machine.memory,
+      webglRenderer: machine.renderer,
+      browserId: fingerprintBrowser,
+      proxyMode: fingerprintProxy,
+    }).then((value) => {
+      setFingerprint(value);
+      setBrowserChoice(fingerprintBrowser);
+      setUseProxy(fingerprintProxy === 'server');
+      setFingerprintEditorOpen(false);
+      setImportNotice('指纹预设已保存，下次启动生效。');
+    }).catch((failure: unknown) => {
+      setFingerprintError(browserViewErrorMessage(failure));
+    }).finally(() => {
+      setFingerprintBusy(false);
+    });
+  }, [fingerprintMachine, fingerprintRegion, fingerprintBrowser, fingerprintProxy]);
 
   const resetFingerprint = useCallback(() => {
     if (fingerprintBusy) return;
@@ -1111,7 +1183,7 @@ export default function BrowserView({ requiredServerId, embedded = false, active
                 { value: 'direct', label: '直连' },
                 { value: 'proxy', label: 'Server 出口代理' },
               ]}
-              onChange={(value) => setUseProxy(String(value) === 'proxy')}
+              onChange={(value) => { proxyTouchedRef.current = true; setUseProxy(String(value) === 'proxy'); }}
             />
           </label>
         ) : null}
@@ -1137,9 +1209,9 @@ export default function BrowserView({ requiredServerId, embedded = false, active
             type="link"
             loading={fingerprintBusy}
             disabled={!idle || fingerprintBusy}
-            onClick={resetFingerprint}
+            onClick={openFingerprintEditor}
           >
-            重置指纹
+            编辑指纹
           </AppButton>
         </p>
       ) : fingerprintError ? (
@@ -1191,6 +1263,7 @@ export default function BrowserView({ requiredServerId, embedded = false, active
           onImport={openImportModal}
           onOpenFloat={onOpenFloat}
           onDetachWindow={onDetachWindow}
+          onOpenSessions={onOpenSessions}
           onRetryCapabilities={() => retryCapabilitiesRef.current?.()}
         />
 
@@ -1316,6 +1389,71 @@ export default function BrowserView({ requiredServerId, embedded = false, active
           <p className={styles.optionNote}>
             选择标签页后会自动备份该浏览器的资料 Cookie 并注入当前浏览器；首次可能短暂打开 Terminal 完成读取，窗口会自动关闭。
             Cookie 不会上传到其他设备。
+          </p>
+        </div>
+      </Modal>
+
+      <Modal
+        title="编辑指纹"
+        open={fingerprintEditorOpen}
+        onCancel={() => setFingerprintEditorOpen(false)}
+        footer={[
+          <AppButton key="cancel" size="small" onClick={() => setFingerprintEditorOpen(false)}>取消</AppButton>,
+          <AppButton key="random" size="small" loading={fingerprintBusy} onClick={() => { setFingerprintEditorOpen(false); resetFingerprint(); }}>
+            随机生成
+          </AppButton>,
+          <AppButton key="save" size="small" type="primary" loading={fingerprintBusy} onClick={saveFingerprint}>
+            保存
+          </AppButton>,
+        ]}
+      >
+        <div className={styles.importForm}>
+          <label className={styles.optionField}>
+            <span className={styles.optionLabel}>机型</span>
+            <Select
+              style={{ minWidth: 280 }}
+              value={fingerprintMachine}
+              options={fingerprintMachines.map((machine) => ({ value: machine.key, label: machine.label }))}
+              onChange={(value) => setFingerprintMachine(String(value))}
+            />
+          </label>
+          <label className={styles.optionField}>
+            <span className={styles.optionLabel}>地区</span>
+            <Select
+              style={{ minWidth: 280 }}
+              value={fingerprintRegion}
+              options={fingerprintRegions.map((region) => ({ value: region.key, label: region.label }))}
+              onChange={(value) => setFingerprintRegion(String(value))}
+            />
+          </label>
+          <label className={styles.optionField}>
+            <span className={styles.optionLabel}>执行浏览器</span>
+            <Select
+              style={{ minWidth: 220 }}
+              value={fingerprintBrowser || undefined}
+              options={(sources?.runtimes || []).map((runtime) => ({ value: runtime.id, label: runtime.label }))}
+              onChange={(value) => setFingerprintBrowser(String(value))}
+            />
+          </label>
+          <label className={styles.optionField}>
+            <span className={styles.optionLabel}>代理</span>
+            <Select
+              style={{ minWidth: 220 }}
+              value={fingerprintProxy}
+              options={[
+                { value: 'direct', label: '直连' },
+                {
+                  value: 'server',
+                  label: sources?.serverProxyAvailable ? 'Server 出口代理' : 'Server 出口代理（当前不可用）',
+                  disabled: !sources?.serverProxyAvailable,
+                },
+              ]}
+              onChange={(value) => setFingerprintProxy(String(value))}
+            />
+          </label>
+          {fingerprintError ? <p className={styles.optionNote}>{fingerprintError}</p> : null}
+          <p className={styles.optionNote}>
+            保存后下次启动生效；运行中的会话不能修改。执行浏览器版本跟随 Server 已安装版本。
           </p>
         </div>
       </Modal>

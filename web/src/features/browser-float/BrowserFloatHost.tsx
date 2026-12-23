@@ -142,24 +142,28 @@ function BrowserFloatWindow({ manager }: { manager: Manager }) {
 
   if (!isOpen) return null;
 
-  if (minimized) {
-    return (
-      <div className="browser-float-dock">
-        <button type="button" className="browser-float-restore" onClick={() => minimize(false)} title="恢复指纹浏览器浮窗">
-          <GlobalOutlined aria-hidden="true" />
-          <span>指纹</span>
-        </button>
-      </div>
-    );
-  }
-
   return (
-    <div
-      ref={panelRef}
-      className="browser-float-window"
-      style={{ left: position.x, top: position.y, width: position.width, height: position.height }}
-      aria-label="指纹浏览器浮窗"
-    >
+    <>
+      {minimized ? (
+        <div className="browser-float-dock">
+          <button type="button" className="browser-float-restore" onClick={() => minimize(false)} title="恢复指纹浏览器浮窗">
+            <GlobalOutlined aria-hidden="true" />
+            <span>指纹</span>
+          </button>
+        </div>
+      ) : null}
+      <div
+        ref={panelRef}
+        className="browser-float-window"
+        style={{
+          left: position.x,
+          top: position.y,
+          width: position.width,
+          height: position.height,
+          display: minimized ? 'none' : 'flex',
+        }}
+        aria-label="指纹浏览器浮窗"
+      >
       <div
         className="browser-float-header"
         onPointerDown={onHeaderPointerDown}
@@ -218,7 +222,7 @@ function BrowserFloatWindow({ manager }: { manager: Manager }) {
               scope={tab.scope}
               initialUrl={tab.scope.initialUrl}
               embedded
-              active={tab.id === activeTab?.id}
+              active={!minimized && tab.id === activeTab?.id}
             />
           </div>
         ))}
@@ -232,7 +236,8 @@ function BrowserFloatWindow({ manager }: { manager: Manager }) {
         onPointerUp={onResizePointerUp}
         onPointerCancel={onResizePointerUp}
       />
-    </div>
+      </div>
+    </>
   );
 }
 

@@ -189,9 +189,24 @@ export default function BrowserSessionsPage() {
         {filtered.map((session) => (
           <article
             key={`${session.kind}:${session.id || 'default'}`}
-            className={styles.card}
+            className={`${styles.card} ${session.running ? styles.cardRunning : styles.cardIdle}`}
             onClick={() => navigate(openPath(session))}
           >
+            <div className={styles.preview}>
+              {session.preview ? (
+                <img
+                  className={styles.previewImage}
+                  src={`data:image/jpeg;base64,${session.preview}`}
+                  alt=""
+                  loading="lazy"
+                />
+              ) : (
+                <span className={styles.previewEmpty}>
+                  <GlobalOutlined aria-hidden="true" />
+                  {session.running ? '正在连接画面' : '休眠中'}
+                </span>
+              )}
+            </div>
             <div className={styles.cardHead}>
               <div className={styles.cardTitleBlock}>
                 <span className={styles.cardTitle}>{session.title}</span>
@@ -214,6 +229,7 @@ export default function BrowserSessionsPage() {
               {session.locale ? <Tag>{session.locale}</Tag> : null}
               {session.timezone ? <Tag>{session.timezone}</Tag> : null}
               {session.hardwareConcurrency ? <Tag>{session.hardwareConcurrency} 核</Tag> : null}
+              {session.proxyLabel || session.proxySelector ? <Tag>{session.proxyLabel || session.proxySelector}</Tag> : null}
             </div>
             <div className={styles.cardActions} onClick={(event) => event.stopPropagation()}>
               <AppButton size="small" type="primary" onClick={() => navigate(openPath(session))}>打开</AppButton>

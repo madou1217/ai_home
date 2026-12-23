@@ -28,6 +28,10 @@ type BrowserSession struct {
 	Locale              string `json:"locale,omitempty"`
 	Timezone            string `json:"timezone,omitempty"`
 	HardwareConcurrency int    `json:"hardwareConcurrency,omitempty"`
+	Preview             string `json:"preview,omitempty"`
+	ProxyMode           string `json:"proxyMode,omitempty"`
+	ProxySelector       string `json:"proxySelector,omitempty"`
+	ProxyLabel          string `json:"proxyLabel,omitempty"`
 }
 
 // ListSessions reports isolated browser profiles, their wake URL, fingerprint
@@ -62,6 +66,10 @@ func (s *Service) ListSessions(_ context.Context) []BrowserSession {
 			Locale:              fingerprint.Locale,
 			Timezone:            fingerprint.Timezone,
 			HardwareConcurrency: fingerprint.HardwareConcurrency,
+			Preview:             s.preview(dir),
+			ProxyMode:           fingerprint.ProxyMode,
+			ProxySelector:       fingerprint.ProxySelector,
+			ProxyLabel:          fingerprint.ProxyLabel,
 		}
 		if session.Browser == "" {
 			session.Browser = fingerprint.BrowserName
@@ -141,4 +149,19 @@ func shortSessionID(id string) string {
 		return "default"
 	}
 	return value
+}
+
+func (s *Service) setPreview(dir, data string) {
+	if data == "" || len(data) > 1_900_000 || !filepath.IsAbs(dir) {
+		return
+	}
+	s.previewMu.Lock()
+	s.previews[dir] = data
+	s.previewMu.Unlock()
+}
+
+func (s *Service) preview(dir string) string {
+	s.previewMu.Lock()
+	defer s.previewMu.Unlock()
+	return s.previews[dir]
 }

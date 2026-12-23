@@ -44,8 +44,10 @@ type Fingerprint struct {
 	Vendor              string `json:"vendor"`
 	// BrowserID/ProxyMode are user preferences shown by the editor; they do not
 	// change the fingerprint's actual identity facts.
-	BrowserID string `json:"browserId,omitempty"`
-	ProxyMode string `json:"proxyMode,omitempty"`
+	BrowserID     string `json:"browserId,omitempty"`
+	ProxyMode     string `json:"proxyMode,omitempty"`
+	ProxySelector string `json:"proxySelector,omitempty"`
+	ProxyLabel    string `json:"proxyLabel,omitempty"`
 }
 
 // LoadOrCreate returns the profile's fingerprint, creating it once. The
@@ -82,6 +84,8 @@ type UpdatePatch struct {
 	WebGLRenderer       string `json:"webglRenderer"`
 	BrowserID           string `json:"browserId"`
 	ProxyMode           string `json:"proxyMode"`
+	ProxySelector       string `json:"proxySelector"`
+	ProxyLabel          string `json:"proxyLabel"`
 }
 
 var allowedLocales = map[string]string{
@@ -145,9 +149,35 @@ func Update(profileDir string, browser accountbrowserhost.BrowserIdentity, patch
 	default:
 		return Fingerprint{}, errors.New("unsupported browser")
 	}
-	switch strings.ToLower(strings.TrimSpace(patch.ProxyMode)) {
-	case "", "direct", "server":
-		fp.ProxyMode = strings.ToLower(strings.TrimSpace(patch.ProxyMode))
+	mode := strings.ToLower(strings.TrimSpace(patch.ProxyMode))
+	selector := strings.TrimSpace(patch.ProxySelector)
+	label := strings.TrimSpace(patch.ProxyLabel)
+	switch mode {
+	case "":
+		// Keep the existing selection.
+	case "default":
+		fp.ProxyMode = ""
+		fp.ProxySelector = ""
+		fp.ProxyLabel = ""
+	case "direct", "server":
+		fp.ProxyMode = mode
+		fp.ProxySelector = ""
+		fp.ProxyLabel = ""
+	case "selector":
+		if selector == "" || len(selector) > 256 || strings.ContainsAny(selector, "\r\n\x00") {
+			return Fingerprint{}, errors.New("unsupported proxy selector")
+		}
+		for _, r := range selector {
+			if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("_:.,|- /", r) {
+				return Fingerprint{}, errors.New("unsupported proxy selector")
+			}
+		}
+		if len(label) > 128 || strings.ContainsAny(label, "\r\n\x00") {
+			return Fingerprint{}, errors.New("unsupported proxy label")
+		}
+		fp.ProxyMode = "selector"
+		fp.ProxySelector = selector
+		fp.ProxyLabel = label
 	default:
 		return Fingerprint{}, errors.New("unsupported proxy mode")
 	}
@@ -238,6 +268,8 @@ func reconcile(fp Fingerprint, browser accountbrowserhost.BrowserIdentity) (Fing
 	updated.WebGLRenderer = fp.WebGLRenderer
 	updated.BrowserID = fp.BrowserID
 	updated.ProxyMode = fp.ProxyMode
+	updated.ProxySelector = fp.ProxySelector
+	updated.ProxyLabel = fp.ProxyLabel
 	changed := updated.UserAgent != fp.UserAgent ||
 		updated.BrowserName != fp.BrowserName ||
 		updated.BrowserVersion != fp.BrowserVersion ||
@@ -306,7 +338,7 @@ func generate(seed string, browser accountbrowserhost.BrowserIdentity) Fingerpri
 		WebGLRenderer:       renderer,
 		Vendor:              "Google Inc.",
 		BrowserID:           strings.ToLower(strings.TrimSpace(browser.ID)),
-		ProxyMode:           "direct",
+		ProxyMode:           "",
 	}
 }
 

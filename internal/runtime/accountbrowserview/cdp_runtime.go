@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/runtime/browserfingerprint"
 )
 
 const (
@@ -41,7 +43,7 @@ func (v *cdpViewport) set(width, height int) {
 // only the page viewport (no tab strip or address bar), and pointer/keyboard
 // input goes to the page directly. The browser window remains a real, visible
 // Chromium window.
-func serveCDP(ctx context.Context, transport Transport, targetURL string, width, height int, commands <-chan Command) error {
+func serveCDP(ctx context.Context, transport Transport, targetURL string, width, height int, commands <-chan Command, fingerprint browserfingerprint.Fingerprint, onFrame func(string)) error {
 	client, err := dialCDPClient(ctx, targetURL)
 	if err != nil {
 		return surfaceFailure("browser_stream_unavailable")
@@ -49,6 +51,23 @@ func serveCDP(ctx context.Context, transport Transport, targetURL string, width,
 	defer client.close()
 	if _, err := client.call(ctx, "Page.enable", nil); err != nil {
 		return surfaceFailure("browser_stream_unavailable")
+	}
+	// Apply the fingerprint on the session that navigates and captures. CDP
+	// emulation is session-scoped: applying it on another connection would
+	// leave this session's requests and page on the real locale/UA.
+	if fingerprint.UserAgent != "" {
+		_, _ = client.call(ctx, "Network.enable", nil)
+		_, _ = client.call(ctx, "Network.setUserAgentOverride", map[string]any{
+			"userAgent":         fingerprint.UserAgent,
+			"acceptLanguage":    fingerprint.Locale,
+			"platform":          fingerprint.Platform,
+			"userAgentMetadata": browserfingerprint.UserAgentMetadata(fingerprint),
+		})
+		_, _ = client.call(ctx, "Emulation.setLocaleOverride", map[string]any{"locale": fingerprint.Locale})
+		_, _ = client.call(ctx, "Emulation.setTimezoneOverride", map[string]any{"timezoneId": fingerprint.Timezone})
+		_, _ = client.call(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{
+			"source": browserfingerprint.Script(fingerprint),
+		})
 	}
 	viewport := &cdpViewport{}
 	if err := applyViewport(ctx, client, viewport, width, height); err != nil {
@@ -70,6 +89,9 @@ func serveCDP(ctx context.Context, transport Transport, targetURL string, width,
 				return nil
 			}
 			last = data
+			if onFrame != nil {
+				onFrame(data)
+			}
 			width, height := viewport.size()
 			frameNumber := atomic.AddInt64(&sequence, 1)
 			return transport.Send(ctx, Event{

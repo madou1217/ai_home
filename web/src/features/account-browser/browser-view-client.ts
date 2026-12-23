@@ -106,6 +106,10 @@ export interface BrowserSessionSummary {
   locale?: string;
   timezone?: string;
   hardwareConcurrency?: number;
+  preview?: string;
+  proxyMode?: string;
+  proxySelector?: string;
+  proxyLabel?: string;
 }
 
 export interface BrowserTab {
@@ -154,6 +158,8 @@ export interface BrowserFingerprint {
   webglRenderer: string;
   browserId?: string;
   proxyMode?: string;
+  proxySelector?: string;
+  proxyLabel?: string;
 }
 
 export interface BrowserFingerprintPatch {
@@ -164,6 +170,8 @@ export interface BrowserFingerprintPatch {
   webglRenderer?: string;
   browserId?: string;
   proxyMode?: string;
+  proxySelector?: string;
+  proxyLabel?: string;
 }
 
 export interface BrowserFileImportResult {

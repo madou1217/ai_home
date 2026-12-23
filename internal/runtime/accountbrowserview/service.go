@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/accountbrowserhost"
+	"github.com/madou1217/ai_home/internal/runtime/browserfingerprint"
 )
 
 var errPermission = surfaceFailure("browser_system_permission_required")
@@ -45,13 +46,16 @@ type Service struct {
 	active    map[string]bool
 	blocked   map[string]*accountbrowserhost.Supervisor
 	importing sync.Map
+	previewMu sync.Mutex
+	previews  map[string]string
 }
 
 func New(options Options) *Service {
 	return &Service{
-		home:    options.AIHomeDir,
-		active:  make(map[string]bool),
-		blocked: make(map[string]*accountbrowserhost.Supervisor),
+		home:     options.AIHomeDir,
+		active:   make(map[string]bool),
+		blocked:  make(map[string]*accountbrowserhost.Supervisor),
+		previews: make(map[string]string),
 	}
 }
 func (s *Service) Supported() bool { return s != nil && platformSupported() && filepath.IsAbs(s.home) }
@@ -185,12 +189,10 @@ func (s *Service) serve(ctx context.Context, t Transport, options ScopedOptions)
 	if err != nil {
 		return surfaceFailure("browser_window_unavailable")
 	}
-	if _, attachment, fpErr := attachFingerprint(ctx, dir, targetURL, status.Browser); fpErr != nil {
+	fingerprint, fpErr := browserfingerprint.LoadOrCreate(dir, status.Browser)
+	if fpErr != nil {
 		// A fingerprint failure must not take down an otherwise usable browser.
 		_ = t.Send(ctx, Event{Type: "fingerprint_error", Error: "browser_fingerprint_apply_failed"})
-	} else {
-		// The DevTools session owns the emulation; keep it until the surface ends.
-		defer attachment.Close()
 	}
 	if options.Import != nil {
 		// Keep the client's idle watchdog fresh while the browser initializes its
@@ -203,5 +205,7 @@ func (s *Service) serve(ctx context.Context, t Transport, options ScopedOptions)
 			_ = t.Send(ctx, Event{Type: "imported", Imported: imported, Skipped: skipped})
 		}
 	}
-	return serveCDP(ctx, t, targetURL, options.Width, options.Height, commands)
+	return serveCDP(ctx, t, targetURL, options.Width, options.Height, commands, fingerprint, func(data string) {
+		s.setPreview(dir, data)
+	})
 }

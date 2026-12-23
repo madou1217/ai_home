@@ -21,6 +21,7 @@ import AppButton from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import SettingStatusTag, { type SettingStatusState } from '@/components/ui/SettingStatusTag';
 import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
+import { useProxyCandidates } from '@/features/proxy-serve/use-proxy-candidates';
 import { connectBrowserSurface, importBrowserTab, readBrowserCapabilities, readBrowserFingerprint, readBrowserResume, readBrowserSources, readBrowserTabs, resetBrowserFingerprint, updateBrowserFingerprint, type BrowserCapabilities, type BrowserFingerprint, type BrowserResume, type BrowserSources, type BrowserSurfaceEvent, type BrowserSurfaceScope, type BrowserTab } from './browser-view-client';
 import BrowserTextComposer from './BrowserTextComposer';
 import { useBrowserViewInput } from './browser-view-input';
@@ -462,6 +463,7 @@ function BrowserSurfacePlaceholder({
 }
 
 export default function BrowserView({ requiredServerId, embedded = false, active: visible = true, scope, initialUrl, autoStart = false, onOpenFloat, onDetachWindow, onOpenSessions }: BrowserViewProps) {
+  const proxyCandidates = useProxyCandidates();
   const boundServerId = requiredServerId?.trim();
   const requestedScopeKey = scope?.scope === 'account'
     ? `account:${scope.provider || ''}:${scope.accountRef || ''}`
@@ -490,7 +492,6 @@ export default function BrowserView({ requiredServerId, embedded = false, active
   const [resume, setResume] = useState<BrowserResume | null>(null);
   const [importNotice, setImportNotice] = useState('');
   const [sizePreset, setSizePreset] = useState('auto');
-  const [useProxy, setUseProxy] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [importTabs, setImportTabs] = useState<BrowserTab[]>([]);
   const [tabSourceBrowser, setTabSourceBrowser] = useState('');
@@ -502,7 +503,6 @@ export default function BrowserView({ requiredServerId, embedded = false, active
   const [fingerprintBusy, setFingerprintBusy] = useState(false);
   const [fingerprintError, setFingerprintError] = useState('');
   const browserTouchedRef = useRef(false);
-  const proxyTouchedRef = useRef(false);
   const [fingerprintEditorOpen, setFingerprintEditorOpen] = useState(false);
   const [fingerprintMachine, setFingerprintMachine] = useState(fingerprintMachines[0].key);
   const [fingerprintRegion, setFingerprintRegion] = useState(fingerprintRegions[0].key);
@@ -671,7 +671,6 @@ export default function BrowserView({ requiredServerId, embedded = false, active
       setFingerprint(value);
       setFingerprintError('');
       if (!browserTouchedRef.current && value.browserId) setBrowserChoice(value.browserId);
-      if (!proxyTouchedRef.current) setUseProxy(value.proxyMode === 'server');
     }).catch((failure: unknown) => {
       if (!alive) return;
       setFingerprint(null);
@@ -687,9 +686,9 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     setFingerprintMachine(machine.key);
     setFingerprintRegion(region.key);
     setFingerprintBrowser(fingerprint.browserId || browserChoice || sources?.runtimes[0]?.id || 'edge');
-    setFingerprintProxy(fingerprint.proxyMode || (useProxy ? 'server' : 'direct'));
+    setFingerprintProxy(fingerprint.proxySelector || (fingerprint.proxyMode === 'direct' ? '__direct' : ''));
     setFingerprintEditorOpen(true);
-  }, [fingerprint, browserChoice, sources, useProxy]);
+  }, [fingerprint, browserChoice, sources]);
 
   const saveFingerprint = useCallback(() => {
     const machine = fingerprintMachines.find((item) => item.key === fingerprintMachine);
@@ -697,6 +696,8 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     if (!machine || !region) return;
     setFingerprintBusy(true);
     setFingerprintError('');
+    const selector = fingerprintProxy && fingerprintProxy !== '__direct' ? fingerprintProxy : '';
+    const proxyLabel = selector ? (proxyCandidates.label(selector) || selector) : '';
     void updateBrowserFingerprint(scopeRef.current || {}, {
       locale: region.locale,
       timezone: region.timezone,
@@ -704,11 +705,12 @@ export default function BrowserView({ requiredServerId, embedded = false, active
       deviceMemory: machine.memory,
       webglRenderer: machine.renderer,
       browserId: fingerprintBrowser,
-      proxyMode: fingerprintProxy,
+      proxyMode: fingerprintProxy === '__direct' ? 'direct' : selector ? 'selector' : 'default',
+      proxySelector: selector,
+      proxyLabel,
     }).then((value) => {
       setFingerprint(value);
       setBrowserChoice(fingerprintBrowser);
-      setUseProxy(fingerprintProxy === 'server');
       setFingerprintEditorOpen(false);
       setImportNotice('指纹预设已保存，下次启动生效。');
     }).catch((failure: unknown) => {
@@ -716,7 +718,7 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     }).finally(() => {
       setFingerprintBusy(false);
     });
-  }, [fingerprintMachine, fingerprintRegion, fingerprintBrowser, fingerprintProxy]);
+  }, [fingerprintMachine, fingerprintRegion, fingerprintBrowser, fingerprintProxy, proxyCandidates]);
 
   const resetFingerprint = useCallback(() => {
     if (fingerprintBusy) return;
@@ -911,7 +913,7 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     changePhase('connecting');
 
     const renderFrame = (frame: PendingFrame) => {
-      if (!current() || !ownerRef.current.active || Date.now() - frame.receivedAt > frameExpiry || (frame.event.frame || 0) <= lastRenderedFrameRef.current) return;
+      if (!current() || Date.now() - frame.receivedAt > frameExpiry || (frame.event.frame || 0) <= lastRenderedFrameRef.current) return;
       imageBusyRef.current = true;
       const image = new Image();
       imageRef.current = image;
@@ -929,7 +931,6 @@ export default function BrowserView({ requiredServerId, embedded = false, active
       image.onload = () => {
         if (!current() || imageRef.current !== image) return;
         try {
-          if (!ownerRef.current.active) return;
           const canvas = canvasRef.current;
           if (!canvas || !image.naturalWidth || !image.naturalHeight || Date.now() - frame.receivedAt > frameExpiry) return;
           const context = canvas.getContext('2d');
@@ -1021,7 +1022,6 @@ export default function BrowserView({ requiredServerId, embedded = false, active
         ...(scope || {}),
         width: size.width,
         height: size.height,
-        ...(useProxy ? { useProxy: true } : {}),
         ...(browserChoice ? { browser: browserChoice } : {}),
         ...(importBrowser && importProfile ? {
           importBrowser,
@@ -1173,20 +1173,6 @@ export default function BrowserView({ requiredServerId, embedded = false, active
             onChange={(value) => setSizePreset(String(value))}
           />
         </label>
-        {sources?.serverProxyAvailable ? (
-          <label className={styles.optionField}>
-            <span className={styles.optionLabel}>网络出口</span>
-            <Select
-              size="small"
-              value={useProxy ? 'proxy' : 'direct'}
-              options={[
-                { value: 'direct', label: '直连' },
-                { value: 'proxy', label: 'Server 出口代理' },
-              ]}
-              onChange={(value) => { proxyTouchedRef.current = true; setUseProxy(String(value) === 'proxy'); }}
-            />
-          </label>
-        ) : null}
         {importChoice ? (
           <label className={styles.optionField}>
             <span className={styles.optionLabel}>仅导入站点</span>
@@ -1203,6 +1189,9 @@ export default function BrowserView({ requiredServerId, embedded = false, active
       {fingerprintSummary ? (
         <p className={styles.optionNote}>
           指纹：{fingerprintSummary}
+          {fingerprint?.proxyLabel || fingerprint?.proxySelector
+            ? ` · 代理 ${fingerprint.proxyLabel || fingerprint.proxySelector}`
+            : fingerprint?.proxyMode === 'direct' ? ' · 代理直连' : ''}
           {' '}
           <AppButton
             size="small"
@@ -1438,19 +1427,24 @@ export default function BrowserView({ requiredServerId, embedded = false, active
           <label className={styles.optionField}>
             <span className={styles.optionLabel}>代理</span>
             <Select
-              style={{ minWidth: 220 }}
+              style={{ minWidth: 260 }}
               value={fingerprintProxy}
               options={[
-                { value: 'direct', label: '直连' },
-                {
-                  value: 'server',
-                  label: sources?.serverProxyAvailable ? 'Server 出口代理' : 'Server 出口代理（当前不可用）',
-                  disabled: !sources?.serverProxyAvailable,
-                },
+                { value: '', label: '跟随 Server 默认' },
+                { value: '__direct', label: '直连' },
+                ...proxyCandidates.options.map((option) => ({
+                  value: option.value,
+                  label: option.label,
+                  disabled: option.disabled,
+                })),
               ]}
               onChange={(value) => setFingerprintProxy(String(value))}
             />
           </label>
+          {fingerprintProxy && fingerprintProxy !== '__direct'
+            ? (() => { const issue = proxyCandidates.issue(fingerprintProxy); return issue ? <p className={styles.optionNote}>{issue}</p> : null; })()
+            : null}
+          {proxyCandidates.problem ? <p className={styles.optionNote}>{proxyCandidates.problem}</p> : null}
           {fingerprintError ? <p className={styles.optionNote}>{fingerprintError}</p> : null}
           <p className={styles.optionNote}>
             保存后下次启动生效；运行中的会话不能修改。执行浏览器版本跟随 Server 已安装版本。

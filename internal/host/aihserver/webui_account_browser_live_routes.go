@@ -10,8 +10,11 @@ import (
 	"github.com/madou1217/ai_home/application/accountauth"
 	"github.com/madou1217/ai_home/internal/runtime/accountbrowser"
 	"github.com/madou1217/ai_home/internal/runtime/accountbrowserview"
+	"github.com/madou1217/ai_home/internal/runtime/appproxyserve"
+	"github.com/madou1217/ai_home/internal/runtime/browserfingerprint"
 	runtimeegress "github.com/madou1217/ai_home/internal/runtime/egress"
 	"github.com/madou1217/ai_home/internal/runtime/outboundproxy"
+	"github.com/madou1217/ai_home/internal/runtime/proxyserve"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountbrowserapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountbrowserliveapi"
 )
@@ -22,6 +25,7 @@ type accountBrowserLiveScopeResolver struct {
 	egress    *runtimeegress.Manager
 	jobs      *accountauth.Service
 	proxyPool *outboundproxy.Manager
+	proxies   *appproxyserve.Provider
 	homeDir   string
 }
 
@@ -44,15 +48,16 @@ func (r accountBrowserLiveScopeResolver) ServerProxyURL() string {
 // ResolveTask returns the project-studio scope. An instance ID selects a
 // separate private profile so multiple browser tabs can run concurrently;
 // without one the historical live-host profile is kept.
-func (r accountBrowserLiveScopeResolver) ResolveTask(_ context.Context, instance string) (webuiaccountbrowserliveapi.Scope, error) {
+func (r accountBrowserLiveScopeResolver) ResolveTask(ctx context.Context, instance string) (webuiaccountbrowserliveapi.Scope, error) {
 	if r.homeDir == "" {
 		return webuiaccountbrowserliveapi.Scope{}, webuiaccountbrowserliveapi.ErrScopeUnavailable
 	}
 	if instance == "" {
-		return webuiaccountbrowserliveapi.Scope{
+		liveHost := filepath.Join(r.homeDir, "run", "account-browser", "live-host")
+		return r.withProfileProxy(ctx, webuiaccountbrowserliveapi.Scope{
 			Kind:         webuiaccountbrowserliveapi.ScopeTask,
-			TombstoneDir: filepath.Join(r.homeDir, "run", "account-browser", "live-host"),
-		}, nil
+			TombstoneDir: liveHost,
+		}, liveHost), nil
 	}
 	base := filepath.Join(r.homeDir, "run", "account-browser", "instances")
 	if err := os.MkdirAll(base, 0o700); err != nil {
@@ -70,11 +75,40 @@ func (r accountBrowserLiveScopeResolver) ResolveTask(_ context.Context, instance
 	if err != nil || !dirInfo.IsDir() || dirInfo.Mode()&os.ModeSymlink != 0 || dirInfo.Mode().Perm()&0o077 != 0 {
 		return webuiaccountbrowserliveapi.Scope{}, webuiaccountbrowserliveapi.ErrScopeUnavailable
 	}
-	return webuiaccountbrowserliveapi.Scope{
+	return r.withProfileProxy(ctx, webuiaccountbrowserliveapi.Scope{
 		Kind:         webuiaccountbrowserliveapi.ScopeTask,
 		DataDir:      dir,
 		TombstoneDir: dir,
-	}, nil
+	}, dir), nil
+}
+
+// withProfileProxy applies the profile's explicit proxy preset. An unset mode
+// keeps the scope's existing default (job pool / account egress).
+func (r accountBrowserLiveScopeResolver) withProfileProxy(ctx context.Context, scope webuiaccountbrowserliveapi.Scope, dir string) webuiaccountbrowserliveapi.Scope {
+	fp, ok := browserfingerprint.Read(dir)
+	if !ok {
+		return scope
+	}
+	if selector := strings.TrimSpace(fp.ProxySelector); selector != "" && r.proxies != nil {
+		if entry, err := r.proxies.Ensure(ctx, selector); err == nil && strings.TrimSpace(entry.URL) != "" {
+			scope.ProxyURL = entry.URL
+			scope.ProxyRequired = true
+			return scope
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(fp.ProxyMode)) {
+	case "direct":
+		scope.ProxyURL = ""
+		scope.ProxyRequired = false
+	case "server":
+		if r.proxyPool != nil {
+			if proxyURL := strings.TrimSpace(r.proxyPool.Status().ProxyURL); proxyURL != "" {
+				scope.ProxyURL = proxyURL
+				scope.ProxyRequired = true
+			}
+		}
+	}
+	return scope
 }
 
 func (r accountBrowserLiveScopeResolver) resolveJob(ctx context.Context, jobID string) (webuiaccountbrowserliveapi.Scope, error) {
@@ -120,7 +154,7 @@ func (r accountBrowserLiveScopeResolver) resolveJob(ctx context.Context, jobID s
 			scope.ProxyURL = proxyURL
 		}
 	}
-	return scope, nil
+	return r.withProfileProxy(ctx, scope, dir), nil
 }
 
 func (r accountBrowserLiveScopeResolver) Resolve(ctx context.Context, request webuiaccountbrowserliveapi.ScopeRequest) (webuiaccountbrowserliveapi.Scope, error) {
@@ -167,7 +201,7 @@ func (r accountBrowserLiveScopeResolver) Resolve(ctx context.Context, request we
 		return webuiaccountbrowserliveapi.Scope{}, webuiaccountbrowserliveapi.ErrScopeUnavailable
 	}
 	scope.ProxyURL = resolved.ProxyServer
-	return scope, nil
+	return r.withProfileProxy(ctx, scope, dataDir), nil
 }
 
 // Live surfaces keep task scope for the studio, while account scope is selected
@@ -182,6 +216,12 @@ func buildWebUIAccountBrowserLiveRoutes(deps webuiRouteDependencies) ([]webuiRou
 	if err != nil {
 		return nil, err
 	}
+	proxyEntries := appproxyserve.New(proxyserve.Options{
+		AIHomeDir:     deps.AIHomeDir,
+		ServerURL:     deps.SelfBaseURL,
+		ManagementKey: deps.ManagementKey,
+		LogDir:        filepath.Join(deps.AIHomeDir, "logs", "browser-proxy"),
+	})
 	var scopeResolver webuiaccountbrowserliveapi.ScopeResolver
 	if deps.Store != nil {
 		authority := webuiaccountbrowserapi.AccountAuthority{
@@ -190,7 +230,7 @@ func buildWebUIAccountBrowserLiveRoutes(deps webuiRouteDependencies) ([]webuiRou
 				return webuiaccountbrowserapi.ReadServerID(ctx, deps.AIHomeDir)
 			},
 		}
-		scopeResolver = accountBrowserLiveScopeResolver{authority: authority, runtime: profileRuntime, egress: deps.EgressManager, jobs: deps.AuthJobs, proxyPool: deps.ProxyPool, homeDir: deps.AIHomeDir}
+		scopeResolver = accountBrowserLiveScopeResolver{authority: authority, runtime: profileRuntime, egress: deps.EgressManager, jobs: deps.AuthJobs, proxyPool: deps.ProxyPool, proxies: proxyEntries, homeDir: deps.AIHomeDir}
 	}
 	handler, err := webuiaccountbrowserliveapi.NewHandler(webuiaccountbrowserliveapi.Dependencies{
 		Authorizer:    deps.Authorizer,

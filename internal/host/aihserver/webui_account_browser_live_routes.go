@@ -206,6 +206,9 @@ func buildWebUIAccountBrowserLiveRoutes(deps webuiRouteDependencies) ([]webuiRou
 		{Pattern: "GET " + webuiaccountbrowserliveapi.BasePath + "/sources", Handler: handler},
 		{Pattern: "GET " + webuiaccountbrowserliveapi.BasePath + "/tabs", Handler: handler},
 		{Pattern: "POST " + webuiaccountbrowserliveapi.BasePath + "/resume", Handler: handler},
+		{Pattern: "POST " + webuiaccountbrowserliveapi.BasePath + "/fingerprint", Handler: handler},
+		{Pattern: "POST " + webuiaccountbrowserliveapi.BasePath + "/fingerprint/reset", Handler: handler},
+		{Pattern: "POST " + webuiaccountbrowserliveapi.BasePath + "/import-file", Handler: handler},
 		{Pattern: "POST " + webuiaccountbrowserliveapi.BasePath + "/stream", Handler: handler},
 		{Pattern: "POST " + webuiaccountbrowserliveapi.BasePath + "/command", Handler: handler},
 	}, nil

@@ -190,6 +190,18 @@ func (s *Service) serve(ctx context.Context, t Transport, options ScopedOptions)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	userDataDir := accountbrowserhost.UserDataDir(dir)
+	targetURL, err := ensurePageWindow(ctx, userDataDir, options.Width, options.Height)
+	if err != nil {
+		return surfaceFailure("browser_window_unavailable")
+	}
+	if _, attachment, fpErr := attachFingerprint(ctx, dir, targetURL, status.Browser); fpErr != nil {
+		// A fingerprint failure must not take down an otherwise usable browser.
+		_ = t.Send(ctx, Event{Type: "fingerprint_error", Error: "browser_fingerprint_apply_failed"})
+	} else {
+		// The DevTools session owns the emulation; keep it until the surface ends.
+		defer attachment.Close()
+	}
 	if options.Import != nil {
 		// Keep the client's idle watchdog fresh while the browser initializes its
 		// profile and cookies are restored through DevTools.

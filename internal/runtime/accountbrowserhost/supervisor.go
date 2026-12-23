@@ -205,11 +205,9 @@ func (s *Supervisor) Start(ctx context.Context) (Status, error) {
 		args = append(args, "--proxy-server="+s.proxyURL, "--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
 	}
 	args = append(args, fmt.Sprintf("--window-size=%d,%d", s.width, s.height))
-	if s.interactive {
-		args = append(args, "--new-window", "about:blank")
-	} else {
-		args = append(args, "--no-startup-window")
-	}
+	// The live surface creates its page target over DevTools after start, so
+	// startup windows/targets cannot race the fingerprint and first navigation.
+	args = append(args, "--no-startup-window")
 	command := exec.Command(installed.executable, args...)
 	prepareCommand(command)
 	if err := ctx.Err(); err != nil {

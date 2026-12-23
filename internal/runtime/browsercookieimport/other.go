@@ -11,3 +11,7 @@ func sources() ([]Source, bool, string) {
 func read(context.Context, string, string, string) ([]Cookie, Stats, error) {
 	return nil, Stats{}, ErrUnsupported
 }
+
+func readFile(context.Context, string, string, string) ([]Cookie, Stats, error) {
+	return nil, Stats{}, ErrUnsupported
+}

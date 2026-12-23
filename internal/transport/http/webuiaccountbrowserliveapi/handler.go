@@ -180,6 +180,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveTabs(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == BasePath+"/resume":
 		h.serveResume(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == BasePath+"/fingerprint":
+		h.serveFingerprint(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == BasePath+"/fingerprint/reset":
+		h.serveFingerprintReset(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == BasePath+"/import-file":
+		h.serveImportFile(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == BasePath+"/stream":
 		h.serveHTTPStream(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == BasePath+"/command":

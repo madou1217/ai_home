@@ -52,17 +52,23 @@ func importCookiesIntoProfile(ctx context.Context, profileDir string, options Co
 	if len(cookies) == 0 {
 		return 0, stats.Skipped, nil
 	}
+	return setCookiesViaCDP(ctx, profileDir, cookies, stats.Skipped)
+}
+
+// setCookiesViaCDP writes decrypted cookies through the browser itself. The
+// target profile never receives a raw database write from the host.
+func setCookiesViaCDP(ctx context.Context, profileDir string, cookies []browsercookieimport.Cookie, initialSkipped int) (int, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, importTimeout)
 	defer cancel()
 	session, closeSession, err := openCDPPage(ctx, profileDir)
 	if err != nil {
-		return 0, stats.Skipped, err
+		return 0, initialSkipped, err
 	}
 	defer closeSession()
 	if err := session.call(ctx, "Network.enable", nil); err != nil {
-		return 0, stats.Skipped, err
+		return 0, initialSkipped, err
 	}
-	imported, skipped := 0, stats.Skipped
+	imported, skipped := 0, initialSkipped
 	for _, cookie := range cookies {
 		if strings.TrimSpace(cookie.Name) == "" {
 			skipped++
@@ -86,6 +92,35 @@ func importCookiesIntoProfile(ctx context.Context, profileDir string, options Co
 			continue
 		}
 		imported++
+	}
+	return imported, skipped, nil
+}
+
+// ImportCookiesFile imports a browser-provided Cookies database into a running
+// profile. It exists for macOS hosts where App Data protection blocks the
+// service from reading another browser's profile directly.
+func (s *Service) ImportCookiesFile(ctx context.Context, profileDir, databasePath, browserID, domain, openURL string) (int, int, error) {
+	if !filepath.IsAbs(profileDir) || !filepath.IsAbs(databasePath) {
+		return 0, 0, surfaceFailure("browser_storage_unavailable")
+	}
+	if _, loaded := s.importing.LoadOrStore(profileDir, struct{}{}); loaded {
+		return 0, 0, ErrImportBusy
+	}
+	defer s.importing.Delete(profileDir)
+	ctx, cancel := context.WithTimeout(ctx, importTimeout)
+	defer cancel()
+	cookies, stats, err := browsercookieimport.ReadFile(ctx, browserID, databasePath, domain)
+	if err != nil {
+		return 0, stats.Skipped, err
+	}
+	imported, skipped, err := setCookiesViaCDP(ctx, accountbrowserhost.UserDataDir(profileDir), cookies, stats.Skipped)
+	if err != nil {
+		return imported, skipped, err
+	}
+	if openURL != "" {
+		if navErr := navigateRunningBrowser(ctx, accountbrowserhost.UserDataDir(profileDir), openURL); navErr != nil {
+			return imported, skipped, navErr
+		}
 	}
 	return imported, skipped, nil
 }
@@ -148,6 +183,12 @@ func openCDPPage(ctx context.Context, profileDir string) (*cdpSession, func(), e
 	if err != nil {
 		return nil, nil, err
 	}
+	return dialCDP(ctx, target)
+}
+
+// dialCDP connects to an explicit DevTools target. Callers that create the page
+// target themselves use this so no discovery race can pick another target.
+func dialCDP(ctx context.Context, target string) (*cdpSession, func(), error) {
 	client := &http.Client{Transport: &http.Transport{Proxy: nil}}
 	conn, _, err := websocket.Dial(ctx, target, &websocket.DialOptions{
 		HTTPClient:      client,
@@ -306,3 +347,7 @@ func (s *cdpSession) callWithResult(ctx context.Context, method string, params a
 		return envelope.Result, nil
 	}
 }
+
+// PublicImportErrorCode exposes only the closed import error vocabulary so the
+// transport can return a stable code without leaking keychain or path details.
+func PublicImportErrorCode(err error) string { return publicImportError(err) }

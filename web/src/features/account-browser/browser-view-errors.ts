@@ -75,13 +75,22 @@ const messages = new Map<string, string>([
   ['browser_session_limit', '同时打开的浏览器实例已达上限，请先关闭一个标签页或窗口。'],
   ['browser_window_resize_failed', '执行 Server 无法调整浏览器窗口大小，已保留当前画面。'],
   ['invalid_browser_resize', '请求的浏览器窗口尺寸无效，已保留当前画面。'],
+  ['browser_fingerprint_busy', '浏览器正在运行，无法重置指纹；请先休眠该标签页。'],
+  ['browser_fingerprint_unavailable', '执行 Server 暂不支持读取或重置指纹。'],
+  ['browser_fingerprint_invalid', '执行 Server 返回的指纹信息无效。'],
+  ['browser_fingerprint_apply_failed', '指纹未能应用到浏览器，已使用该资料的真实指纹继续运行。'],
+  ['browser_fingerprint_http_409', '浏览器正在运行，无法重置指纹；请先休眠该标签页。'],
+  ['browser_import_file_too_large', 'Cookie 文件过大（上限 32MB）。'],
+  ['invalid_browser_import_file', '所选文件不是有效的 Cookies 数据库。'],
+  ['invalid_browser_url', '所选页面地址无效。'],
+  ['browser_import_unavailable', '执行 Server 当前没有可注入 Cookie 的浏览器，请先启动浏览器。'],
 ]);
 
 // Status-only failures keep the HTTP status transport detail but must never
 // degrade to the "Server unavailable" fallback when the cause is a local lease
 // conflict, an expired login job or an outdated Server.
 function httpStatusMessage(code: string): string | undefined {
-  const match = /^browser_(capabilities|stream|command|sources|resume|tabs)_http_(\d{3})$/.exec(code);
+  const match = /^browser_(capabilities|stream|command|sources|resume|tabs|fingerprint|import)_http_(\d{3})$/.exec(code);
   if (!match) return undefined;
   const scope = match[1];
   const status = Number(match[2]);
@@ -95,7 +104,11 @@ function httpStatusMessage(code: string): string | undefined {
           ? '会话恢复查询'
           : scope === 'tabs'
             ? '标签页查询'
-            : '画面连接';
+            : scope === 'fingerprint'
+              ? '指纹查询'
+              : scope === 'import'
+                ? '资料导入'
+                : '画面连接';
   if (status === 401) return `执行 Server 的${service}未通过身份认证，请检查 Server 凭据后重试。`;
   if (status === 403) return `无权使用所选 Server 的${service}，请检查 Server 授权后重试。`;
   if (status === 404 || status === 501) {

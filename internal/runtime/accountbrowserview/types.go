@@ -10,6 +10,7 @@ import (
 
 var ErrBusy = errors.New("browser_surface_already_controlled")
 var ErrUnsupported = errors.New("browser_surface_platform_unsupported")
+var ErrImportBusy = errors.New("browser_import_busy")
 
 type Options struct{ AIHomeDir string }
 type Command struct {

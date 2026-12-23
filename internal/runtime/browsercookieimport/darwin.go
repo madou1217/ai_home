@@ -189,6 +189,13 @@ func read(ctx context.Context, browserID, profileID, domain string) ([]Cookie, S
 		}
 		return nil, Stats{}, nil
 	}
+	return readDatabase(ctx, browser, sourcePath, domain)
+}
+
+// readDatabase decrypts an explicit Cookies file. It exists so the WebUI can
+// upload a user-selected database when macOS App Data protection blocks the
+// service from reading another app's profile directly.
+func readDatabase(ctx context.Context, browser chromiumBrowser, sourcePath, domain string) ([]Cookie, Stats, error) {
 	copyDir, err := os.MkdirTemp("", "aih-cookie-import-")
 	if err != nil {
 		return nil, Stats{}, ErrProfileBusy
@@ -262,6 +269,20 @@ func read(ctx context.Context, browserID, profileID, domain string) ([]Cookie, S
 		})
 	}
 	return cookies, stats, nil
+}
+
+// readFile wraps an explicit database path with the same identity and size
+// checks as a profile-owned database.
+func readFile(ctx context.Context, browserID, databasePath, domain string) ([]Cookie, Stats, error) {
+	browser, ok := browserByID(browserID)
+	if !ok {
+		return nil, Stats{}, ErrProfileNotFound
+	}
+	info, err := os.Stat(databasePath)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxCookieDatabaseBytes {
+		return nil, Stats{}, ErrProfileBusy
+	}
+	return readDatabase(ctx, browser, databasePath, domain)
 }
 
 func normalizeDomain(raw string) string {

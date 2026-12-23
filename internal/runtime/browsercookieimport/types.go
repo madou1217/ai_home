@@ -78,6 +78,12 @@ func Read(ctx context.Context, browserID, profileID, domain string) ([]Cookie, S
 	return read(ctx, browserID, profileID, domain)
 }
 
+// ReadFile decrypts cookies from an explicit database file, for example one the
+// user selected in the WebUI when macOS blocks direct profile access.
+func ReadFile(ctx context.Context, browserID, databasePath, domain string) ([]Cookie, Stats, error) {
+	return readFile(ctx, browserID, databasePath, domain)
+}
+
 // Tabs lists open pages of a running source browser. It never launches the
 // browser and never reads a profile that is not already open.
 func Tabs(ctx context.Context, browserID string) ([]Tab, error) {

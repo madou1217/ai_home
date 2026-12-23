@@ -19,8 +19,8 @@ import {
 import AppButton from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import SettingStatusTag, { type SettingStatusState } from '@/components/ui/SettingStatusTag';
-import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
-import { connectBrowserSurface, readBrowserCapabilities, readBrowserResume, readBrowserSources, readBrowserTabs, type BrowserCapabilities, type BrowserResume, type BrowserSources, type BrowserSurfaceEvent, type BrowserSurfaceScope, type BrowserTab } from './browser-view-client';
+import { resolveActiveServer, resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
+import { connectBrowserSurface, importBrowserFile, readBrowserCapabilities, readBrowserFingerprint, readBrowserResume, readBrowserSources, readBrowserTabs, resetBrowserFingerprint, type BrowserCapabilities, type BrowserFingerprint, type BrowserResume, type BrowserSources, type BrowserSurfaceEvent, type BrowserSurfaceScope, type BrowserTab } from './browser-view-client';
 import BrowserTextComposer from './BrowserTextComposer';
 import { useBrowserViewInput } from './browser-view-input';
 import { browserViewErrorMessage } from './browser-view-errors';
@@ -471,6 +471,12 @@ export default function BrowserView({ requiredServerId, embedded = false, active
   const [importTabsError, setImportTabsError] = useState('');
   const [importTabUrl, setImportTabUrl] = useState('');
   const [importBusy, setImportBusy] = useState(false);
+  const [fingerprint, setFingerprint] = useState<BrowserFingerprint | null>(null);
+  const [fingerprintBusy, setFingerprintBusy] = useState(false);
+  const [fingerprintError, setFingerprintError] = useState('');
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importFileBusy, setImportFileBusy] = useState(false);
+  const [importFileError, setImportFileError] = useState('');
   const browserTouchedRef = useRef(false);
   const surfaceRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -625,6 +631,36 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     return () => { alive = false; controller.abort(); };
   }, [target.scopeKey]);
 
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    let alive = true;
+    void readBrowserFingerprint(scopeRef.current || {}, controller.signal).then((value) => {
+      if (!alive) return;
+      setFingerprint(value);
+      setFingerprintError('');
+    }).catch((failure: unknown) => {
+      if (!alive) return;
+      setFingerprint(null);
+      setFingerprintError(browserViewErrorMessage(failure));
+    });
+    return () => { alive = false; controller.abort(); };
+  }, [requestedScopeKey, target.scopeKey]);
+
+  const resetFingerprint = useCallback(() => {
+    if (fingerprintBusy) return;
+    setFingerprintBusy(true);
+    setFingerprintError('');
+    void resetBrowserFingerprint(scopeRef.current || {}).then(() => (
+      readBrowserFingerprint(scopeRef.current || {})
+    )).then((value) => {
+      setFingerprint(value);
+    }).catch((failure: unknown) => {
+      setFingerprintError(browserViewErrorMessage(failure));
+    }).finally(() => {
+      setFingerprintBusy(false);
+    });
+  }, [fingerprintBusy]);
+
   // The tombstone only matters before a session exists; refetch after sleep so
   // the wake card can show the page the server remembered.
   useLayoutEffect(() => {
@@ -719,6 +755,36 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     });
     if (!accepted) setImportBusy(false);
     else if (url) setUrl(url);
+  };
+
+  const runFileImport = async () => {
+    if (!importFile || importFileBusy) return;
+    const [sourceBrowser] = (importChoice || '').split('|');
+    if (!sourceBrowser) {
+      setImportFileError('请选择来源浏览器。');
+      return;
+    }
+    let domain = importDomain.trim();
+    if (!domain && importTabUrl) {
+      try { domain = new URL(importTabUrl).hostname; } catch (_) { /* keep empty */ }
+    }
+    setImportFileBusy(true);
+    setImportFileError('');
+    try {
+      const result = await importBrowserFile(scopeRef.current || {}, {
+        browser: sourceBrowser,
+        domain,
+        url: importTabUrl || undefined,
+        file: importFile,
+      });
+      setImportOpen(false);
+      setImportNotice(`已从文件导入 ${result.imported} 条登录信息${result.skipped > 0 ? `，跳过 ${result.skipped} 条` : ''}。`);
+      if (importTabUrl) setUrl(importTabUrl);
+    } catch (failure) {
+      setImportFileError(browserViewErrorMessage(failure));
+    } finally {
+      setImportFileBusy(false);
+    }
   };
 
   useLayoutEffect(() => {
@@ -875,6 +941,10 @@ export default function BrowserView({ requiredServerId, embedded = false, active
         setError(browserViewErrorMessage(event.error));
         return;
       }
+      if (event.type === 'fingerprint_error') {
+        setError(browserViewErrorMessage(event.error));
+        return;
+      }
       if (event.type === 'starting') changePhase('starting');
       if (event.type === 'ready') changePhase('ready');
       if (event.type === 'error') {
@@ -1016,6 +1086,16 @@ export default function BrowserView({ requiredServerId, embedded = false, active
   const importNoticeText = selectedImport
     ? `会从 ${selectedImport.source.label} · ${selectedImport.profile.name} 读取 Cookie 写入本次独立资料；不复制密码、不上传，macOS 可能请求钥匙串权限。`
     : '';
+  const fingerprintSummary = fingerprint
+    ? [
+        `${fingerprint.browserName} ${String(fingerprint.browserVersion).split('.')[0]}`,
+        fingerprint.locale,
+        fingerprint.timezone,
+        `${fingerprint.hardwareConcurrency} 核`,
+        `${fingerprint.deviceMemory} GB`,
+      ].filter(Boolean).join(' · ')
+    : '';
+  const remoteServer = resolveActiveServer().isRemote;
   const launchOptions = idle ? (
     <div className={styles.launchOptions}>
       <div className={styles.launchOptionGrid}>
@@ -1076,6 +1156,23 @@ export default function BrowserView({ requiredServerId, embedded = false, active
         ) : null}
       </div>
       {importNoticeText ? <p className={styles.optionNote}>{importNoticeText}</p> : null}
+      {fingerprintSummary ? (
+        <p className={styles.optionNote}>
+          指纹：{fingerprintSummary}
+          {' '}
+          <AppButton
+            size="small"
+            type="link"
+            loading={fingerprintBusy}
+            disabled={!idle || fingerprintBusy}
+            onClick={resetFingerprint}
+          >
+            重置指纹
+          </AppButton>
+        </p>
+      ) : fingerprintError ? (
+        <p className={styles.optionNote}>{fingerprintError}</p>
+      ) : null}
       {sources?.reason ? (
         <p className={styles.optionNote}>
           {browserViewErrorMessage(sources.reason, 'capability')}
@@ -1228,7 +1325,7 @@ export default function BrowserView({ requiredServerId, embedded = false, active
               }}
             />
           </label>
-          {hasImportProfile ? (
+          {hasImportProfile || importFile ? (
             <label className={styles.optionField}>
               <span className={styles.optionLabel}>仅导入站点</span>
               <Input
@@ -1238,6 +1335,30 @@ export default function BrowserView({ requiredServerId, embedded = false, active
                 onChange={(event) => setImportDomain(event.target.value)}
               />
             </label>
+          ) : null}
+          {!remoteServer ? (
+            <>
+              <div className={styles.importFileRow}>
+                <span className={styles.optionLabel}>或选择 Cookies 文件</span>
+                <input
+                  type="file"
+                  onChange={(event) => { setImportFile(event.target.files?.[0] || null); setImportFileError(''); }}
+                />
+                <AppButton
+                  size="small"
+                  loading={importFileBusy}
+                  disabled={!importFile || importFileBusy}
+                  onClick={() => { void runFileImport(); }}
+                >
+                  导入文件
+                </AppButton>
+              </div>
+              <p className={styles.optionNote}>
+                路径示例：~/Library/Application Support/Microsoft Edge/&lt;资料&gt;/Cookies，或 Google Chrome 对应目录。
+                文件由当前浏览器读取并上传到本机 Server，不经过“完全磁盘访问”限制。
+              </p>
+              {importFileError ? <p className={styles.optionNote}>{importFileError}</p> : null}
+            </>
           ) : null}
           {importTabsError ? <p className={styles.optionNote}>{importTabsError}</p> : null}
           {sources?.reason ? (

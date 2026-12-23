@@ -124,6 +124,36 @@ export interface BrowserSources {
   cookieSources: BrowserCookieSource[];
 }
 
+export interface BrowserFingerprint {
+  browserName: string;
+  browserVersion: string;
+  userAgent: string;
+  platform: string;
+  locale: string;
+  timezone: string;
+  hardwareConcurrency: number;
+  deviceMemory: number;
+  webglVendor: string;
+  webglRenderer: string;
+}
+
+export interface BrowserFileImportResult {
+  imported: number;
+  skipped: number;
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return file.arrayBuffer().then((buffer) => {
+    const bytes = new Uint8Array(buffer);
+    const chunk = 0x8000;
+    let binary = '';
+    for (let offset = 0; offset < bytes.length; offset += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + chunk));
+    }
+    return btoa(binary);
+  });
+}
+
 export interface BrowserResume {
   available: boolean;
   url?: string;
@@ -180,6 +210,65 @@ export async function readBrowserTabs(browser: string, signal?: AbortSignal): Pr
   const value = await response.json() as { tabs?: BrowserTab[] };
   if (!isCurrent(target)) throw new Error('browser_server_changed');
   return Array.isArray(value?.tabs) ? value.tabs : [];
+}
+
+// Per-profile stable fingerprint used by the startup summary. Reading may
+// create the seed on first use; it never launches the browser.
+export async function readBrowserFingerprint(
+  requestedScope: BrowserSurfaceScope = {},
+  signal?: AbortSignal,
+): Promise<BrowserFingerprint> {
+  const target = resolveActiveTransportTarget();
+  const response = await fetchAuthorizedWebUiResource(`${basePath}/fingerprint`, {
+    method: 'POST',
+    body: JSON.stringify(scopeBodyFor(requestedScope)),
+    headers: { 'content-type': 'application/json' },
+    cache: 'no-store',
+    signal,
+  }, target);
+  if (!response.ok) throw new Error(await serverFailureCode(response, `browser_fingerprint_http_${response.status}`));
+  const value = await response.json() as { fingerprint?: BrowserFingerprint };
+  if (!value?.fingerprint || typeof value.fingerprint.userAgent !== 'string') {
+    throw new Error('browser_fingerprint_invalid');
+  }
+  return value.fingerprint;
+}
+
+export async function resetBrowserFingerprint(requestedScope: BrowserSurfaceScope = {}): Promise<void> {
+  const target = resolveActiveTransportTarget();
+  const response = await fetchAuthorizedWebUiResource(`${basePath}/fingerprint/reset`, {
+    method: 'POST',
+    body: JSON.stringify(scopeBodyFor(requestedScope)),
+    headers: { 'content-type': 'application/json' },
+    cache: 'no-store',
+  }, target);
+  if (!response.ok) throw new Error(await serverFailureCode(response, `browser_fingerprint_http_${response.status}`));
+}
+
+// Upload a user-selected Cookies database. The browser selected the file, so
+// macOS App Data protection does not apply; decryption stays on the host.
+export async function importBrowserFile(
+  requestedScope: BrowserSurfaceScope,
+  input: { browser: string; domain?: string; url?: string; file: File },
+): Promise<BrowserFileImportResult> {
+  if (input.file.size > 32 * 1024 * 1024) throw new Error('browser_import_file_too_large');
+  const target = resolveActiveTransportTarget();
+  const data = await fileToBase64(input.file);
+  const response = await fetchAuthorizedWebUiResource(`${basePath}/import-file`, {
+    method: 'POST',
+    body: JSON.stringify({
+      ...scopeBodyFor(requestedScope),
+      browser: input.browser,
+      ...(input.domain ? { domain: input.domain } : {}),
+      ...(input.url ? { url: input.url } : {}),
+      data,
+    }),
+    headers: { 'content-type': 'application/json' },
+    cache: 'no-store',
+  }, target);
+  if (!response.ok) throw new Error(await serverFailureCode(response, `browser_import_http_${response.status}`));
+  const value = await response.json() as BrowserFileImportResult;
+  return { imported: Number(value.imported) || 0, skipped: Number(value.skipped) || 0 };
 }
 
 // The tombstone hint restores the last page without keeping a browser process.

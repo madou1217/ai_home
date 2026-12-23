@@ -37,6 +37,20 @@ export interface BrowserCapabilities {
 const basePath = '/v0/webui/account-browser/live';
 const maxEventBytes = 2 * 1024 * 1024;
 const maxCommandBytes = 8 * 1024;
+// Server failures are a closed vocabulary ({ok:false,error:<code>}). Only that
+// code may cross into the UI; the body is never displayed or trusted further.
+const failureCodePattern = /^[a-z][a-z0-9_]{2,63}$/;
+
+async function serverFailureCode(response: Response, fallback: string): Promise<string> {
+  try {
+    const body = await response.json() as { error?: unknown };
+    const code = typeof body?.error === 'string' ? body.error.trim() : '';
+    if (failureCodePattern.test(code)) return code;
+  } catch (_error) {
+    // An error response may have no JSON body; keep the status-based fallback.
+  }
+  return fallback;
+}
 
 // A bound transport never follows a changed selection to another execution
 // host. Endpoints/keys are resolved by existing authenticated server routing.
@@ -50,7 +64,7 @@ export async function readBrowserCapabilities(signal?: AbortSignal): Promise<Bro
   const response = await fetchAuthorizedWebUiResource(`${basePath}/capabilities`, {
     cache: 'no-store', signal,
   }, target);
-  if (!response.ok) throw new Error(`browser_capabilities_http_${response.status}`);
+  if (!response.ok) throw new Error(await serverFailureCode(response, `browser_capabilities_http_${response.status}`));
   const caps = await response.json();
   if (!isCurrent(target)) throw new Error('browser_server_changed');
   if (typeof caps?.supported !== 'boolean') throw new Error('browser_capabilities_invalid');
@@ -125,8 +139,10 @@ export function connectBrowserSurface(
             signal: commandController.signal,
             cache: 'no-store',
           }, target);
+          if (!response.ok) {
+            throw new Error(await serverFailureCode(response, `browser_command_http_${response.status}`));
+          }
           void response.body?.cancel().catch(() => {});
-          if (!response.ok) throw new Error(`browser_command_http_${response.status}`);
           if (!isCurrent(target)) close();
         } finally {
           inFlight = false;
@@ -173,7 +189,9 @@ export function connectBrowserSurface(
         cache: 'no-store', signal: controller.signal,
       }, target);
       if (closed || !isCurrent(target)) { void response.body?.cancel().catch(() => {}); close(); return; }
-      if (!response.ok || !response.body) throw new Error(`browser_stream_http_${response.status}`);
+      if (!response.ok || !response.body) {
+        throw new Error(await serverFailureCode(response, `browser_stream_http_${response.status}`));
+      }
       reader = response.body.getReader();
       const decoder = new TextDecoder('utf-8', { fatal: true });
       let line = '';

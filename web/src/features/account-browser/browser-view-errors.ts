@@ -33,11 +33,64 @@ const messages = new Map<string, string>([
   ['browser_capabilities_invalid', '所选 Server 返回的能力信息无效，请检查 Server 版本后重新读取。'],
   ['browser_connection_failed', '无法连接所选 Server 的任务浏览器，请检查该 Server 后手动重试。'],
   ['browser_stream_timeout', '与执行 Server 的画面连接已超时，请检查网络后手动重新连接。'],
+  ['browser_stream_unavailable', '执行 Server 的画面流不可用，请检查该 Server 后手动重试。'],
+  ['browser_stream_deadline_unavailable', '执行 Server 的画面流不支持写入超时，已拒绝远程控制；请检查该 Server 版本。'],
+  ['browser_account_scope_unavailable', '本次登录任务已结束或不可用，无法打开授权浏览器；请重新发起登录。'],
+  ['browser_account_scope_required', '当前登录任务缺少账号绑定，无法打开账号资料浏览器；请重新发起登录。'],
+  ['invalid_browser_scope', '浏览器请求范围无效，请重新打开授权页面。'],
+  ['browser_account_not_found', '所选账号在 Server 上不存在，请刷新账号列表后重试。'],
+  ['browser_surface_unavailable', '执行 Server 的浏览器运行时不可用，未返回具体原因；请查看该 Server 日志后重试。'],
+  ['browser_native_helper_unavailable', '执行 Server 无法启动原生窗口桥，请检查该 Server 的原生组件后重试。'],
+  ['browser_event_unavailable', '执行 Server 的浏览器事件通道不可用，请手动重新连接。'],
+  ['browser_screen_permission_required', '执行 Server 缺少录屏权限；本功能不会自动申请或修改系统权限。'],
+  ['browser_input_unavailable', '执行 Server 未提供输入能力，操作未发送。'],
+  ['browser_start_required', '浏览器尚未启动，请先发送启动命令。'],
+  ['browser_already_started', '浏览器已经启动，请勿重复启动。'],
+  ['invalid_browser_command', '浏览器命令无效，操作未发送。'],
+  ['browser_control_lease_expired', '浏览器控制会话已结束，请手动重新启动。'],
+  ['browser_control_lease_invalid', '浏览器控制凭据无效，请手动重新连接。'],
+  ['browser_control_lease_missing', '浏览器控制会话尚未建立，请手动重新连接。'],
+  ['browser_server_changed', '执行 Server 已切换，浏览器连接已关闭。'],
+  ['browser_event_invalid', '执行 Server 返回了无效的浏览器事件，已停止连接。'],
+  ['browser_event_truncated', '执行 Server 的浏览器事件不完整，已停止连接。'],
+  ['invalid_browser_pointer', '浏览器拒绝了指针操作，操作未发送。'],
+  ['invalid_browser_scroll', '浏览器拒绝了滚动操作，操作未发送。'],
+  ['invalid_browser_text', '浏览器拒绝了文字输入，操作未发送。'],
+  ['invalid_browser_url', '浏览器拒绝了该网址，操作未发送。'],
+  ['unsupported_browser_command', '执行 Server 不支持该浏览器命令。'],
+  ['unsupported_browser_key', '执行 Server 不支持该浏览器按键。'],
 ]);
+
+// Status-only failures keep the HTTP status transport detail but must never
+// degrade to the "Server unavailable" fallback when the cause is a local lease
+// conflict, an expired login job or an outdated Server.
+function httpStatusMessage(code: string): string | undefined {
+  const match = /^browser_(capabilities|stream|command)_http_(\d{3})$/.exec(code);
+  if (!match) return undefined;
+  const scope = match[1];
+  const status = Number(match[2]);
+  const service = scope === 'capabilities' ? '能力查询' : scope === 'command' ? '控制命令' : '画面连接';
+  if (status === 401) return `执行 Server 的${service}未通过身份认证，请检查 Server 凭据后重试。`;
+  if (status === 403) return `无权使用所选 Server 的${service}，请检查 Server 授权后重试。`;
+  if (status === 404 || status === 501) {
+    return `所选 Server 尚未升级以支持${service}，请升级该 Server 后重试；不会回退到本机。`;
+  }
+  if (status === 409) {
+    return scope === 'stream'
+      ? '已有窗口正在控制这个浏览器，请先关闭原连接后再启动。'
+      : '浏览器状态与请求冲突，请关闭原连接后手动重试。';
+  }
+  if (status === 410) return '浏览器控制会话已结束，请手动重新启动。';
+  if (status === 429) return '浏览器控制链路繁忙，请稍后手动重试。';
+  if (status === 502 || status === 503 || status === 504) {
+    return `执行 Server 的${service}暂时不可用（HTTP ${status}），请稍后手动重试。`;
+  }
+  return `执行 Server 的${service}失败（HTTP ${status}），请检查该 Server 后手动重试。`;
+}
 
 export function browserViewErrorMessage(failure: unknown, context: ErrorContext = 'runtime'): string {
   const code = typeof failure === 'string' ? failure : failure instanceof Error ? failure.message : '';
-  return messages.get(code) || (context === 'capability'
+  return messages.get(code) || httpStatusMessage(code) || (context === 'capability'
     ? '无法读取所选 Server 的浏览器能力，请检查连接后重新读取；不会回退到本机。'
     : '执行 Server 的任务浏览器暂不可用，请检查该 Server 后手动重试。');
 }

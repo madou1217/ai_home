@@ -82,6 +82,6 @@ func preflight(ctx context.Context, binary string) error {
 	return nil
 }
 
-func nativeArgs(pid int, started uint64) []string {
+func nativeArgs(pid int, started uint64, _, _ string) []string {
 	return []string{strconv.Itoa(pid), strconv.FormatUint(started, 10)}
 }

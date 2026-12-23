@@ -16,12 +16,12 @@ const nativeShutdownTimeout = 12 * time.Second
 // serveNative owns its stdout pipe instead of using Cmd.StdoutPipe: concurrent
 // Wait closes StdoutPipe before a slow reader can consume the final error. It
 // joins all producers before returning so no old input/output outlives cleanup.
-func serveNative(ctx context.Context, binary string, pid int, started uint64, commands <-chan Command, transport Transport) error {
+func serveNative(ctx context.Context, binary string, pid int, started uint64, executable, bundleID string, commands <-chan Command, transport Transport) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// Not CommandContext: cancellation must first close the helper's stdin so it
 	// can close the browser window and let Chromium flush profile data.
-	command := exec.Command(binary, nativeArgs(pid, started)...)
+	command := exec.Command(binary, nativeArgs(pid, started, executable, bundleID)...)
 	prepareBrowserCommand(command)
 	output, writer, err := os.Pipe()
 	if err != nil {

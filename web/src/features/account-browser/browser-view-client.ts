@@ -14,6 +14,8 @@ export interface BrowserSurfaceEvent {
   width?: number;
   height?: number;
   controlToken?: string;
+  imported?: number;
+  skipped?: number;
 }
 
 export interface BrowserCapabilities {
@@ -76,7 +78,97 @@ export type BrowserSurfaceScope = {
   provider?: string;
   accountRef?: string;
   authJob?: string;
+  browser?: string;
+  importBrowser?: string;
+  importProfile?: string;
+  importDomain?: string;
 };
+
+export interface BrowserRuntimeOption {
+  id: string;
+  label: string;
+  version?: string;
+  default?: boolean;
+}
+
+export interface BrowserCookieProfile {
+  id: string;
+  name: string;
+  hasCookies: boolean;
+}
+
+export interface BrowserCookieSource {
+  id: string;
+  label: string;
+  profiles: BrowserCookieProfile[];
+}
+
+export interface BrowserSources {
+  cookieImportSupported: boolean;
+  reason?: string;
+  permissionHint?: string;
+  runtimes: BrowserRuntimeOption[];
+  cookieSources: BrowserCookieSource[];
+}
+
+export interface BrowserResume {
+  available: boolean;
+  url?: string;
+  updatedAtMs?: number;
+  browser?: string;
+}
+
+function scopeBodyFor(scopeBody: BrowserSurfaceScope): Record<string, unknown> {
+  const body: Record<string, unknown> = scopeBody.scope === 'account'
+    ? { scope: 'account', provider: scopeBody.provider, accountRef: scopeBody.accountRef }
+    : scopeBody.scope === 'job'
+      ? { scope: 'job', authJob: scopeBody.authJob }
+      : { scope: 'task' };
+  if (scopeBody.browser) body.browser = scopeBody.browser;
+  if (scopeBody.importBrowser && scopeBody.importProfile) {
+    body.importBrowser = scopeBody.importBrowser;
+    body.importProfile = scopeBody.importProfile;
+    if (scopeBody.importDomain) body.importDomain = scopeBody.importDomain;
+  }
+  return body;
+}
+
+// Inventory of installed runtimes and readable cookie profiles. No browser is
+// launched and no cookie value crosses this endpoint.
+export async function readBrowserSources(signal?: AbortSignal): Promise<BrowserSources> {
+  const target = resolveActiveTransportTarget();
+  const response = await fetchAuthorizedWebUiResource(`${basePath}/sources`, {
+    cache: 'no-store', signal,
+  }, target);
+  if (!response.ok) throw new Error(await serverFailureCode(response, `browser_sources_http_${response.status}`));
+  const value = await response.json() as BrowserSources;
+  if (!isCurrent(target)) throw new Error('browser_server_changed');
+  if (!Array.isArray(value?.runtimes) || !Array.isArray(value?.cookieSources)) {
+    throw new Error('browser_sources_invalid');
+  }
+  return value;
+}
+
+// The tombstone hint restores the last page without keeping a browser process.
+export async function readBrowserResume(
+  requestedScope: BrowserSurfaceScope = {},
+  signal?: AbortSignal,
+): Promise<BrowserResume> {
+  const target = resolveActiveTransportTarget();
+  const response = await fetchAuthorizedWebUiResource(`${basePath}/resume`, {
+    method: 'POST',
+    body: JSON.stringify(scopeBodyFor(requestedScope)),
+    headers: { 'content-type': 'application/json' },
+    cache: 'no-store',
+    signal,
+  }, target);
+  if (!response.ok) {
+    throw new Error(await serverFailureCode(response, `browser_resume_http_${response.status}`));
+  }
+  const value = await response.json() as BrowserResume;
+  if (!isCurrent(target)) throw new Error('browser_server_changed');
+  return value;
+}
 
 export function connectBrowserSurface(
   onEvent: (event: BrowserSurfaceEvent) => void,
@@ -178,11 +270,7 @@ export function connectBrowserSurface(
     refreshIdle();
     try {
       if (!isCurrent(target)) { close(); return; }
-      const scopeBody: BrowserSurfaceScope = requestedScope.scope === 'account'
-        ? { scope: 'account', provider: requestedScope.provider, accountRef: requestedScope.accountRef }
-        : requestedScope.scope === 'job'
-          ? { scope: 'job', authJob: requestedScope.authJob }
-          : { scope: 'task' };
+      const scopeBody = scopeBodyFor(requestedScope);
       const response = await fetchAuthorizedWebUiResource(`${basePath}/stream`, {
         method: 'POST', body: JSON.stringify(scopeBody),
         headers: { 'content-type': 'application/json' },

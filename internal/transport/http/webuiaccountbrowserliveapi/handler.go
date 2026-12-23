@@ -68,6 +68,20 @@ type ScopeRequest struct {
 	Provider   string `json:"provider,omitempty"`
 	AccountRef string `json:"accountRef,omitempty"`
 	AuthJob    string `json:"authJob,omitempty"`
+	// Browser selects the installed Chromium runtime for this session.
+	Browser string `json:"browser,omitempty"`
+	// Import* selects a local browser profile whose cookies are restored into
+	// the isolated profile before the first frame.
+	ImportBrowser string `json:"importBrowser,omitempty"`
+	ImportProfile string `json:"importProfile,omitempty"`
+	ImportDomain  string `json:"importDomain,omitempty"`
+}
+
+// ImportOptions is the server-validated cookie import selection.
+type ImportOptions struct {
+	Browser string
+	Profile string
+	Domain  string
 }
 
 // Scope is server-owned runtime selection. DataDir never enters an HTTP
@@ -77,6 +91,11 @@ type Scope struct {
 	DataDir       string
 	ProxyURL      string
 	ProxyRequired bool
+	// TombstoneDir holds the last navigated URL for wake-on-demand. It is a
+	// server-owned directory inside the same isolation boundary as DataDir.
+	TombstoneDir string
+	Browser      string
+	Import       *ImportOptions
 }
 
 // ScopeResolver validates an account identity and returns its private profile
@@ -140,6 +159,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == capabilitiesPath:
 		h.serveCapabilities(w, r)
+	case r.Method == http.MethodGet && r.URL.Path == BasePath+"/sources":
+		h.serveSources(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == BasePath+"/resume":
+		h.serveResume(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == BasePath+"/stream":
 		h.serveHTTPStream(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == BasePath+"/command":

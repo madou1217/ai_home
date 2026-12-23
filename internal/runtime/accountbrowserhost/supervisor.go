@@ -15,6 +15,8 @@ type Supervisor struct {
 	dir         string
 	interactive bool
 	proxyURL    string
+	vendor      string
+	debugging   bool
 	gate        chan struct{}
 	mu          sync.Mutex
 	status      Status
@@ -43,7 +45,11 @@ func New(options Options) (*Supervisor, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Supervisor{dir: options.SessionDir, interactive: options.Interactive, proxyURL: proxyURL, gate: make(chan struct{}, 1), status: Status{State: "stopped"}}, nil
+	vendor := NormalizeVendor(options.Vendor)
+	if vendor == "" {
+		return nil, ErrUnsupported
+	}
+	return &Supervisor{dir: options.SessionDir, interactive: options.Interactive, proxyURL: proxyURL, vendor: vendor, debugging: options.RemoteDebugging, gate: make(chan struct{}, 1), status: Status{State: "stopped"}}, nil
 }
 
 func (s *Supervisor) enter(ctx context.Context) error {
@@ -143,7 +149,7 @@ func (s *Supervisor) Start(ctx context.Context) (Status, error) {
 		return s.Status(), ErrRecoveryRequired
 	}
 	s.state("starting", 0, BrowserIdentity{})
-	installed, err := discover(ctx)
+	installed, err := discover(ctx, s.vendor)
 	if err != nil {
 		s.state("failed", 0, BrowserIdentity{})
 		return s.Status(), err
@@ -168,6 +174,11 @@ func (s *Supervisor) Start(ctx context.Context) (Status, error) {
 		return s.Status(), err
 	}
 	args := []string{"--user-data-dir=" + dataDir, "--no-first-run", "--no-default-browser-check"}
+	if s.debugging {
+		// The endpoint is loopback-only and reads/writes nothing until the
+		// service imports cookies through the browser's own storage layer.
+		args = append(args, "--remote-debugging-port=0")
+	}
 	if s.proxyURL != "" {
 		// A required account egress must not be bypassed by QUIC or non-proxied
 		// WebRTC UDP. These are ordinary network-policy flags, not developer tooling.

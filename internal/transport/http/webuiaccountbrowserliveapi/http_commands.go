@@ -89,6 +89,53 @@ func (session *httpSession) enqueue(command accountbrowserview.Command) (int, st
 	}
 }
 
+type TaskScopeResolver interface {
+	ResolveTask(context.Context) (Scope, error)
+}
+
+func normalizeBrowserChoice(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "":
+		return "", true
+	case "edge", "microsoft edge", "msedge":
+		return "edge", true
+	case "chrome", "google chrome", "google-chrome":
+		return "chrome", true
+	default:
+		return "", false
+	}
+}
+
+func validImportProfile(id string) bool {
+	id = strings.TrimSpace(id)
+	if id == "" || len(id) > 64 || id == "." || id == ".." {
+		return false
+	}
+	for _, r := range id {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != ' ' && r != '-' && r != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+func normalizeImportDomain(raw string) (string, bool) {
+	value := strings.ToLower(strings.TrimSpace(raw))
+	if value == "" {
+		return "", true
+	}
+	value = strings.TrimPrefix(value, ".")
+	if len(value) > 253 || !strings.Contains(value, ".") {
+		return "", false
+	}
+	for _, r := range value {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '.' && r != '-' {
+			return "", false
+		}
+	}
+	return value, true
+}
+
 func resolveScope(ctx context.Context, resolver ScopeResolver, request ScopeRequest) (Scope, error) {
 	request.Scope = strings.TrimSpace(request.Scope)
 	request.Provider = strings.TrimSpace(request.Provider)
@@ -97,12 +144,37 @@ func resolveScope(ctx context.Context, resolver ScopeResolver, request ScopeRequ
 	if request.Scope == "" {
 		request.Scope = ScopeTask
 	}
+	browser, ok := normalizeBrowserChoice(request.Browser)
+	if !ok {
+		return Scope{}, ErrInvalidScope
+	}
+	var importOptions *ImportOptions
+	importBrowser := strings.TrimSpace(request.ImportBrowser)
+	importProfile := strings.TrimSpace(request.ImportProfile)
+	if importBrowser != "" || importProfile != "" {
+		normalized, valid := normalizeBrowserChoice(importBrowser)
+		if !valid || normalized == "" || !validImportProfile(importProfile) {
+			return Scope{}, ErrInvalidScope
+		}
+		domain, domainOK := normalizeImportDomain(request.ImportDomain)
+		if !domainOK {
+			return Scope{}, ErrInvalidScope
+		}
+		importOptions = &ImportOptions{Browser: normalized, Profile: importProfile, Domain: domain}
+	}
+	var scope Scope
 	switch request.Scope {
 	case ScopeTask:
 		if request.Provider != "" || request.AccountRef != "" {
 			return Scope{}, ErrInvalidScope
 		}
-		return Scope{Kind: ScopeTask}, nil
+		scope = Scope{Kind: ScopeTask}
+		if taskResolver, ok := resolver.(TaskScopeResolver); ok {
+			resolved, err := taskResolver.ResolveTask(ctx)
+			if err == nil && resolved.TombstoneDir != "" {
+				scope = resolved
+			}
+		}
 	case ScopeJob:
 		if request.AuthJob == "" || request.Provider != "" || request.AccountRef != "" || resolver == nil {
 			return Scope{}, ErrInvalidScope
@@ -114,7 +186,7 @@ func resolveScope(ctx context.Context, resolver ScopeResolver, request ScopeRequ
 		if resolved.Kind != ScopeJob || strings.TrimSpace(resolved.DataDir) == "" {
 			return Scope{}, ErrScopeUnavailable
 		}
-		return resolved, nil
+		scope = resolved
 	case ScopeAccount:
 		if request.Provider == "" || request.AccountRef == "" || resolver == nil {
 			return Scope{}, ErrAccountScopeRequired
@@ -126,10 +198,13 @@ func resolveScope(ctx context.Context, resolver ScopeResolver, request ScopeRequ
 		if resolved.Kind != ScopeAccount || strings.TrimSpace(resolved.DataDir) == "" {
 			return Scope{}, ErrScopeUnavailable
 		}
-		return resolved, nil
+		scope = resolved
 	default:
 		return Scope{}, ErrInvalidScope
 	}
+	scope.Browser = browser
+	scope.Import = importOptions
+	return scope, nil
 }
 
 func writeScopeError(w http.ResponseWriter, err error) {

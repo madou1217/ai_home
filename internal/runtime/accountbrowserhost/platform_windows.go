@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -56,7 +57,23 @@ func prepareCommand(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_SUSPENDED}
 }
 
-func discover(ctx context.Context) (installation, error) {
+// NormalizeVendor maps client spellings to the closed browser IDs. Windows
+// currently has a verified Edge host only; Chrome is rejected by discover.
+func NormalizeVendor(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "edge", "microsoft edge", "msedge":
+		return "edge"
+	case "chrome", "google chrome", "google-chrome", "googlechrome":
+		return "chrome"
+	default:
+		return ""
+	}
+}
+
+func discover(ctx context.Context, vendor string) (installation, error) {
+	if NormalizeVendor(vendor) != "edge" {
+		return installation{}, ErrUnsupported
+	}
 	candidates := []string{}
 	for _, root := range []string{os.Getenv("PROGRAMFILES(X86)"), os.Getenv("PROGRAMFILES"), os.Getenv("LOCALAPPDATA")} {
 		if root != "" {
@@ -80,6 +97,16 @@ func discover(ctx context.Context) (installation, error) {
 		}
 	}
 	return installation{}, ErrUnavailable
+}
+
+// AvailableBrowsers lists the signed browsers this host can launch. It never
+// launches a process; callers use it for the startup picker only.
+func AvailableBrowsers(ctx context.Context) []BrowserIdentity {
+	installed, err := discover(ctx, "edge")
+	if err != nil {
+		return nil
+	}
+	return []BrowserIdentity{installed.identity}
 }
 
 func processStarted(pid int) (uint64, error) {

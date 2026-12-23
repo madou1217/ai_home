@@ -32,6 +32,19 @@ func (r accountBrowserLiveScopeResolver) SupportsJobScope() bool {
 	return r.jobs != nil && r.homeDir != ""
 }
 
+// ResolveTask returns the project-studio scope. The profile directory stays
+// empty so the view keeps using its fixed live-host directory; only the wake
+// hint lives beside it.
+func (r accountBrowserLiveScopeResolver) ResolveTask(context.Context) (webuiaccountbrowserliveapi.Scope, error) {
+	if r.homeDir == "" {
+		return webuiaccountbrowserliveapi.Scope{}, webuiaccountbrowserliveapi.ErrScopeUnavailable
+	}
+	return webuiaccountbrowserliveapi.Scope{
+		Kind:         webuiaccountbrowserliveapi.ScopeTask,
+		TombstoneDir: filepath.Join(r.homeDir, "run", "account-browser", "live-host"),
+	}, nil
+}
+
 func (r accountBrowserLiveScopeResolver) resolveJob(ctx context.Context, jobID string) (webuiaccountbrowserliveapi.Scope, error) {
 	jobID = strings.TrimSpace(jobID)
 	if len(jobID) < 8 || len(jobID) > 80 {
@@ -66,7 +79,7 @@ func (r accountBrowserLiveScopeResolver) resolveJob(ctx context.Context, jobID s
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return webuiaccountbrowserliveapi.Scope{}, webuiaccountbrowserliveapi.ErrScopeUnavailable
 	}
-	scope := webuiaccountbrowserliveapi.Scope{Kind: webuiaccountbrowserliveapi.ScopeJob, DataDir: dir}
+	scope := webuiaccountbrowserliveapi.Scope{Kind: webuiaccountbrowserliveapi.ScopeJob, DataDir: dir, TombstoneDir: dir}
 	// A new account has no egress binding yet, but the authorize page may only
 	// be reachable through the server's configured outbound proxy. Use the same
 	// proxy pool the server uses for upstream calls; an empty pool stays direct.
@@ -104,7 +117,7 @@ func (r accountBrowserLiveScopeResolver) Resolve(ctx context.Context, request we
 			dataDir = pending
 		}
 	}
-	scope := webuiaccountbrowserliveapi.Scope{Kind: webuiaccountbrowserliveapi.ScopeAccount, DataDir: dataDir}
+	scope := webuiaccountbrowserliveapi.Scope{Kind: webuiaccountbrowserliveapi.ScopeAccount, DataDir: dataDir, TombstoneDir: dataDir}
 	if r.egress == nil {
 		return scope, nil
 	}
@@ -158,6 +171,8 @@ func buildWebUIAccountBrowserLiveRoutes(deps webuiRouteDependencies) ([]webuiRou
 	return []webuiRoute{
 		{Pattern: "GET " + webuiaccountbrowserliveapi.BasePath, Handler: handler},
 		{Pattern: "GET " + webuiaccountbrowserliveapi.BasePath + "/capabilities", Handler: handler},
+		{Pattern: "GET " + webuiaccountbrowserliveapi.BasePath + "/sources", Handler: handler},
+		{Pattern: "POST " + webuiaccountbrowserliveapi.BasePath + "/resume", Handler: handler},
 		{Pattern: "POST " + webuiaccountbrowserliveapi.BasePath + "/stream", Handler: handler},
 		{Pattern: "POST " + webuiaccountbrowserliveapi.BasePath + "/command", Handler: handler},
 	}, nil

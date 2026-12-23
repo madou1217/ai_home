@@ -18,10 +18,13 @@ if CommandLine.arguments.contains("--preflight") {
   let data=try! JSONSerialization.data(withJSONObject:["type":"preflight","screenCapture":CGPreflightScreenCaptureAccess(),"eventPosting":CGPreflightPostEventAccess()],options:.sortedKeys)
   FileHandle.standardOutput.write(data);FileHandle.standardOutput.write(Data([10]));exit(0)
 }
-guard CommandLine.arguments.count == 2, let pid=Int32(CommandLine.arguments[1]), pid>1 else { exit(2) }
+guard CommandLine.arguments.count == 4, let pid=Int32(CommandLine.arguments[1]), pid>1 else { exit(2) }
+let executable=CommandLine.arguments[2]
+let bundleID=CommandLine.arguments[3]
+guard !executable.isEmpty, !bundleID.isEmpty else { exit(2) }
 guard CGPreflightScreenCaptureAccess(),CGPreflightPostEventAccess() else {emit(["type":"error","error":"browser_system_permission_required"]);output.flush();exit(3)}
 let input:BrowserInput
-do {input=try BrowserInput(pid:pid)} catch {emit(["type":"error","error":"browser_identity_unavailable"]);output.flush();exit(4)}
+do {input=try BrowserInput(pid:pid, executable:executable, bundleID:bundleID)} catch {emit(["type":"error","error":"browser_identity_unavailable"]);output.flush();exit(4)}
 let capture=BrowserCapture(pid:pid,input:input,emit:emit)
 Task { @MainActor in
   do {try await capture.start()} catch {

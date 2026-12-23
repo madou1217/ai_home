@@ -25,12 +25,14 @@ type Command struct {
 	Button int     `json:"button,omitempty"`
 }
 type Event struct {
-	Frame  int64  `json:"frame,omitempty"`
-	Type   string `json:"type"`
-	Data   string `json:"data,omitempty"`
-	Error  string `json:"error,omitempty"`
-	Width  int    `json:"width,omitempty"`
-	Height int    `json:"height,omitempty"`
+	Frame    int64  `json:"frame,omitempty"`
+	Type     string `json:"type"`
+	Data     string `json:"data,omitempty"`
+	Error    string `json:"error,omitempty"`
+	Width    int    `json:"width,omitempty"`
+	Height   int    `json:"height,omitempty"`
+	Imported int    `json:"imported,omitempty"`
+	Skipped  int    `json:"skipped,omitempty"`
 }
 
 // Transport keeps authorization and WebSocket mechanics outside runtime.

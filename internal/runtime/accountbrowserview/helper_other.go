@@ -13,4 +13,4 @@ func buildHelper(context.Context, string) (string, func(), error) {
 }
 func preflight(context.Context, string) error { return ErrUnsupported }
 
-func nativeArgs(pid int, _ uint64) []string { return []string{strconv.Itoa(pid)} }
+func nativeArgs(pid int, _ uint64, _, _ string) []string { return []string{strconv.Itoa(pid)} }

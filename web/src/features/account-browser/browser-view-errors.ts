@@ -59,17 +59,34 @@ const messages = new Map<string, string>([
   ['invalid_browser_url', '浏览器拒绝了该网址，操作未发送。'],
   ['unsupported_browser_command', '执行 Server 不支持该浏览器命令。'],
   ['unsupported_browser_key', '执行 Server 不支持该浏览器按键。'],
+  ['browser_sources_unavailable', '执行 Server 尚未提供浏览器与登录信息导入清单，请升级该 Server。'],
+  ['browser_sources_invalid', '执行 Server 返回的浏览器清单无效，请检查该 Server 版本。'],
+  ['browser_cookie_import_platform_unavailable', '当前执行 Server 不支持导入其他浏览器的登录信息（目前仅 macOS）。'],
+  ['browser_cookie_import_permission_required', 'macOS 限制了执行 Server 读取其他浏览器的数据；请在“系统设置 → 隐私与安全性 → 完全磁盘访问权限”中允许 aih-launch，然后重启 Server。'],
+  ['browser_cookie_profiles_unavailable', '执行 Server 上没有可导入的浏览器资料。'],
+  ['browser_cookie_profile_unavailable', '所选浏览器资料已不存在，请重新选择要导入的资料。'],
+  ['browser_cookie_source_busy', '无法读取所选浏览器的 Cookie 数据库，请关闭该浏览器后重试。'],
+  ['browser_cookie_keychain_denied', 'macOS 拒绝提供所选浏览器的钥匙串密钥；请在系统提示中允许后重试。'],
+  ['browser_cookie_import_failed', '导入登录信息失败，浏览器已启动但未恢复登录状态。'],
 ]);
 
 // Status-only failures keep the HTTP status transport detail but must never
 // degrade to the "Server unavailable" fallback when the cause is a local lease
 // conflict, an expired login job or an outdated Server.
 function httpStatusMessage(code: string): string | undefined {
-  const match = /^browser_(capabilities|stream|command)_http_(\d{3})$/.exec(code);
+  const match = /^browser_(capabilities|stream|command|sources|resume)_http_(\d{3})$/.exec(code);
   if (!match) return undefined;
   const scope = match[1];
   const status = Number(match[2]);
-  const service = scope === 'capabilities' ? '能力查询' : scope === 'command' ? '控制命令' : '画面连接';
+  const service = scope === 'capabilities'
+    ? '能力查询'
+    : scope === 'command'
+      ? '控制命令'
+      : scope === 'sources'
+        ? '浏览器清单查询'
+        : scope === 'resume'
+          ? '会话恢复查询'
+          : '画面连接';
   if (status === 401) return `执行 Server 的${service}未通过身份认证，请检查 Server 凭据后重试。`;
   if (status === 403) return `无权使用所选 Server 的${service}，请检查 Server 授权后重试。`;
   if (status === 404 || status === 501) {

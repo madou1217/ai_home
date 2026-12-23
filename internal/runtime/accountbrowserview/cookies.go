@@ -1,0 +1,249 @@
+package accountbrowserview
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/madou1217/ai_home/internal/runtime/browsercookieimport"
+)
+
+const (
+	devToolsActivePortFile = "DevToolsActivePort"
+	importTimeout          = 2 * time.Minute
+)
+
+// publicImportError keeps browser/profile/keychain details off the wire.
+func publicImportError(err error) string {
+	switch {
+	case errors.Is(err, browsercookieimport.ErrKeychainDenied):
+		return "browser_cookie_keychain_denied"
+	case errors.Is(err, browsercookieimport.ErrProfileNotFound):
+		return "browser_cookie_profile_unavailable"
+	case errors.Is(err, browsercookieimport.ErrProfileBusy):
+		return "browser_cookie_source_busy"
+	case errors.Is(err, browsercookieimport.ErrUnsupported):
+		return "browser_cookie_import_platform_unavailable"
+	default:
+		return "browser_cookie_import_failed"
+	}
+}
+
+// importCookiesIntoProfile restores cookies through the embedded browser's own
+// DevTools endpoint. The browser encrypts and commits them itself, so the host
+// never touches the target profile's key or database.
+func importCookiesIntoProfile(ctx context.Context, profileDir string, options CookieImportOptions) (int, int, error) {
+	cookies, stats, err := browsercookieimport.Read(ctx, options.Browser, options.Profile, options.Domain)
+	if err != nil {
+		return 0, stats.Skipped, err
+	}
+	if len(cookies) == 0 {
+		return 0, stats.Skipped, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, importTimeout)
+	defer cancel()
+	port, err := waitDevToolsPort(ctx, profileDir)
+	if err != nil {
+		return 0, stats.Skipped, err
+	}
+	target, err := firstPageTarget(ctx, port)
+	if err != nil {
+		return 0, stats.Skipped, err
+	}
+	client := &http.Client{Transport: &http.Transport{Proxy: nil}}
+	conn, _, err := websocket.Dial(ctx, target, &websocket.DialOptions{
+		HTTPClient:      client,
+		CompressionMode: websocket.CompressionDisabled,
+	})
+	if err != nil {
+		return 0, stats.Skipped, errors.New("devtools connection failed")
+	}
+	defer conn.CloseNow()
+	session := &cdpSession{conn: conn}
+	if err := session.call(ctx, "Network.enable", nil); err != nil {
+		return 0, stats.Skipped, err
+	}
+	imported, skipped := 0, stats.Skipped
+	for _, cookie := range cookies {
+		if strings.TrimSpace(cookie.Name) == "" {
+			skipped++
+			continue
+		}
+		params, ok := cookieCommandParams(cookie)
+		if !ok {
+			skipped++
+			continue
+		}
+		result, err := session.callWithResult(ctx, "Network.setCookie", params)
+		if err != nil {
+			skipped++
+			continue
+		}
+		var outcome struct {
+			Success bool `json:"success"`
+		}
+		if json.Unmarshal(result, &outcome) != nil || !outcome.Success {
+			skipped++
+			continue
+		}
+		imported++
+	}
+	return imported, skipped, nil
+}
+
+// waitDevToolsPort reads the loopback port the browser wrote into its private
+// profile after start. It never scans ports or reads another process's files.
+func waitDevToolsPort(ctx context.Context, profileDir string) (int, error) {
+	path := filepath.Join(profileDir, devToolsActivePortFile)
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		raw, err := os.ReadFile(path)
+		if err == nil {
+			line := strings.SplitN(strings.TrimSpace(string(raw)), "\n", 2)[0]
+			if port, parseErr := strconv.Atoi(strings.TrimSpace(line)); parseErr == nil && port > 0 && port < 65536 {
+				return port, nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return 0, errors.New("devtools endpoint did not start")
+}
+
+func firstPageTarget(ctx context.Context, port int) (string, error) {
+	client := &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: 2 * time.Second}
+	url := fmt.Sprintf("http://127.0.0.1:%d/json/list", port)
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err == nil {
+			response, requestErr := client.Do(request)
+			if requestErr == nil {
+				var targets []struct {
+					Type                 string `json:"type"`
+					URL                  string `json:"url"`
+					WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
+				}
+				decodeErr := json.NewDecoder(response.Body).Decode(&targets)
+				_ = response.Body.Close()
+				if decodeErr == nil {
+					var fallback string
+					for _, target := range targets {
+						if target.Type != "page" || target.WebSocketDebuggerURL == "" {
+							continue
+						}
+						if target.URL == "about:blank" {
+							return target.WebSocketDebuggerURL, nil
+						}
+						if fallback == "" {
+							fallback = target.WebSocketDebuggerURL
+						}
+					}
+					if fallback != "" {
+						return fallback, nil
+					}
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+	return "", errors.New("no page target available")
+}
+
+func cookieCommandParams(cookie browsercookieimport.Cookie) (map[string]any, bool) {
+	path := strings.TrimSpace(cookie.Path)
+	if path == "" {
+		path = "/"
+	}
+	params := map[string]any{
+		"name":     cookie.Name,
+		"value":    cookie.Value,
+		"path":     path,
+		"secure":   cookie.Secure,
+		"httpOnly": cookie.HTTPOnly,
+	}
+	host := strings.TrimSpace(cookie.Domain)
+	if host == "" {
+		return nil, false
+	}
+	if strings.HasPrefix(host, ".") {
+		params["domain"] = strings.TrimPrefix(host, ".")
+	} else {
+		scheme := "http"
+		if cookie.Secure {
+			scheme = "https"
+		}
+		params["url"] = scheme + "://" + host + "/"
+	}
+	if cookie.ExpiresSec > 0 {
+		params["expires"] = cookie.ExpiresSec
+	}
+	switch cookie.SameSite {
+	case 1:
+		params["sameSite"] = "None"
+	case 2:
+		params["sameSite"] = "Lax"
+	case 3:
+		params["sameSite"] = "Strict"
+	}
+	return params, true
+}
+
+type cdpSession struct {
+	conn *websocket.Conn
+	id   int64
+}
+
+func (s *cdpSession) call(ctx context.Context, method string, params any) error {
+	_, err := s.callWithResult(ctx, method, params)
+	return err
+}
+
+func (s *cdpSession) callWithResult(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	s.id++
+	request := map[string]any{"id": s.id, "method": method}
+	if params != nil {
+		request["params"] = params
+	}
+	raw, err := json.Marshal(request)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.conn.Write(ctx, websocket.MessageText, raw); err != nil {
+		return nil, err
+	}
+	for {
+		_, message, err := s.conn.Read(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var envelope struct {
+			ID     int64           `json:"id"`
+			Result json.RawMessage `json:"result"`
+			Error  json.RawMessage `json:"error"`
+		}
+		if json.Unmarshal(message, &envelope) != nil || envelope.ID != s.id {
+			continue
+		}
+		if len(envelope.Error) > 0 && string(envelope.Error) != "null" {
+			return nil, errors.New("devtools command rejected")
+		}
+		return envelope.Result, nil
+	}
+}

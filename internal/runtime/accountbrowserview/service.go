@@ -12,9 +12,26 @@ import (
 
 var errPermission = surfaceFailure("browser_system_permission_required")
 
+// CookieImportOptions selects a local Chromium profile whose cookies are
+// restored into the isolated profile before the first frame is exposed.
+type CookieImportOptions struct {
+	Browser string
+	Profile string
+	Domain  string
+}
+
 type ScopedOptions struct {
-	DataDir  string
-	ProxyURL string
+	// Task keeps the project-studio profile when DataDir is empty.
+	Task bool
+	// DataDir is a server-validated private profile directory.
+	DataDir string
+	// TombstoneDir records the last URL so the next wake can restore it.
+	TombstoneDir string
+	ProxyURL     string
+	// Browser selects the installed Chromium runtime ("edge" or "chrome").
+	Browser string
+	// Import, when non-nil, restores cookies from a local browser profile.
+	Import *CookieImportOptions
 }
 
 type Service struct {
@@ -31,7 +48,7 @@ func (s *Service) Supported() bool { return s != nil && platformSupported() && f
 // Serve owns one controller and never accepts a client-supplied native PID.
 // The explicit start command is the user consent boundary for foreground UI.
 func (s *Service) Serve(ctx context.Context, t Transport) (resultErr error) {
-	return s.serve(ctx, t, "", "")
+	return s.serve(ctx, t, ScopedOptions{Task: true})
 }
 
 // ServeScoped uses a server-validated durable account profile directory. The
@@ -42,13 +59,13 @@ func (s *Service) ServeScoped(ctx context.Context, t Transport, dataDir string) 
 }
 
 func (s *Service) ServeScopedWithOptions(ctx context.Context, t Transport, options ScopedOptions) (resultErr error) {
-	if options.DataDir == "" {
+	if !options.Task && options.DataDir == "" {
 		return surfaceFailure("browser_storage_unavailable")
 	}
-	return s.serve(ctx, t, options.DataDir, options.ProxyURL)
+	return s.serve(ctx, t, options)
 }
 
-func (s *Service) serve(ctx context.Context, t Transport, dataDir string, proxyURL string) (resultErr error) {
+func (s *Service) serve(ctx context.Context, t Transport, options ScopedOptions) (resultErr error) {
 	if !s.Supported() {
 		return ErrUnsupported
 	}
@@ -72,6 +89,17 @@ func (s *Service) serve(ctx context.Context, t Transport, dataDir string, proxyU
 	if first.Type != "start" {
 		return errors.New("browser_start_required")
 	}
+	dir := options.DataDir
+	if dir == "" {
+		dir, err = s.sessionDir()
+		if err != nil {
+			return err
+		}
+	}
+	tombstoneDir := options.TombstoneDir
+	if tombstoneDir == "" {
+		tombstoneDir = dir
+	}
 	// Continue reading as soon as Start is received: leaving the page or close
 	// must cancel compilation/startup, not wait until a native helper exists.
 	commands := make(chan Command, 8)
@@ -89,6 +117,9 @@ func (s *Service) serve(ctx context.Context, t Transport, dataDir string, proxyU
 			}
 			if c.Type == "start" {
 				continue
+			}
+			if c.Type == "navigate" {
+				recordTombstone(options.TombstoneDir, c.URL, options.Browser)
 			}
 			select {
 			case commands <- c:
@@ -111,14 +142,13 @@ func (s *Service) serve(ctx context.Context, t Transport, dataDir string, proxyU
 		_ = t.Send(ctx, Event{Type: "error", Error: "browser_system_permission_required"})
 		return errPermission
 	}
-	dir := dataDir
-	if dir == "" {
-		dir, err = s.sessionDir()
-		if err != nil {
-			return err
-		}
-	}
-	host, err := accountbrowserhost.New(accountbrowserhost.Options{SessionDir: dir, Interactive: true, ProxyURL: proxyURL})
+	host, err := accountbrowserhost.New(accountbrowserhost.Options{
+		SessionDir:      dir,
+		Interactive:     true,
+		ProxyURL:        options.ProxyURL,
+		Vendor:          options.Browser,
+		RemoteDebugging: options.Import != nil,
+	})
 	if err != nil {
 		return err
 	}
@@ -141,5 +171,16 @@ func (s *Service) serve(ctx context.Context, t Transport, dataDir string, proxyU
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return serveNative(ctx, binary, status.PID, status.Started, commands, t)
+	if options.Import != nil {
+		// Keep the client's idle watchdog fresh while the browser initializes its
+		// profile and cookies are restored through DevTools.
+		_ = t.Send(ctx, Event{Type: "importing"})
+		imported, skipped, importErr := importCookiesIntoProfile(ctx, accountbrowserhost.UserDataDir(dir), *options.Import)
+		if importErr != nil {
+			_ = t.Send(ctx, Event{Type: "import_error", Error: publicImportError(importErr)})
+		} else {
+			_ = t.Send(ctx, Event{Type: "imported", Imported: imported, Skipped: skipped})
+		}
+	}
+	return serveNative(ctx, binary, status.PID, status.Started, status.Browser.Executable, status.Browser.BundleID, commands, t)
 }

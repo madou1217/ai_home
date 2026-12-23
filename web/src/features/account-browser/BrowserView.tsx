@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Input, Modal } from 'antd';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Input, Modal, Select } from 'antd';
 import {
   ArrowLeftOutlined,
   ArrowRightOutlined,
@@ -17,7 +17,7 @@ import AppButton from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import SettingStatusTag, { type SettingStatusState } from '@/components/ui/SettingStatusTag';
 import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
-import { connectBrowserSurface, readBrowserCapabilities, type BrowserCapabilities, type BrowserSurfaceEvent, type BrowserSurfaceScope } from './browser-view-client';
+import { connectBrowserSurface, readBrowserCapabilities, readBrowserResume, readBrowserSources, type BrowserCapabilities, type BrowserResume, type BrowserSources, type BrowserSurfaceEvent, type BrowserSurfaceScope } from './browser-view-client';
 import BrowserTextComposer from './BrowserTextComposer';
 import { useBrowserViewInput } from './browser-view-input';
 import { browserViewErrorMessage } from './browser-view-errors';
@@ -199,9 +199,10 @@ function BrowserToolbar({
             size="small"
             danger
             icon={<StopOutlined />}
+            title="关闭浏览器进程并保留登录资料，下次可随时唤醒"
             onClick={onStop}
           >
-            停止
+            休眠
           </AppButton>
         )}
       </div>
@@ -213,6 +214,7 @@ interface BrowserStatusBarProps {
   state: Phase;
   serverName: string;
   capabilities: BrowserCapabilities | null;
+  browserLabel: string;
   capabilityLoading: boolean;
   scopeLabel: string;
   idle: boolean;
@@ -225,6 +227,7 @@ function BrowserStatusBar({
   state,
   serverName,
   capabilities,
+  browserLabel,
   capabilityLoading,
   scopeLabel,
   idle,
@@ -250,10 +253,8 @@ function BrowserStatusBar({
         <span className={styles.metaChip}>
           {serverName} · {hostLabel(capabilities)}
         </span>
-        {capabilities?.browser ? (
-          <span className={`${styles.metaChip} ${styles.metaChipMuted}`}>
-            {capabilities.browser.vendor} / {capabilities.browser.channel}
-          </span>
+        {browserLabel ? (
+          <span className={`${styles.metaChip} ${styles.metaChipMuted}`}>{browserLabel}</span>
         ) : null}
         <span className={`${styles.metaChip} ${styles.metaChipMuted}`}>{scopeLabel}</span>
       </div>
@@ -282,6 +283,8 @@ interface BrowserSurfacePlaceholderProps {
   unavailable: string;
   canStart: boolean;
   scopeNote: string;
+  resume: BrowserResume | null;
+  launchOptions: ReactNode;
   onStart: () => void;
   onRetryCapabilities: () => void;
   onStop: () => void;
@@ -294,6 +297,8 @@ function BrowserSurfacePlaceholder({
   unavailable,
   canStart,
   scopeNote,
+  resume,
+  launchOptions,
   onStart,
   onRetryCapabilities,
   onStop,
@@ -352,7 +357,11 @@ function BrowserSurfacePlaceholder({
         <DesktopOutlined />
       </span>
       <h3 className={styles.stateTitle}>
-        {embedded ? '虚拟电脑浏览器未启动' : '任务浏览器未启动'}
+        {resume?.url
+          ? '上次浏览器已休眠'
+          : embedded
+            ? '虚拟电脑浏览器未启动'
+            : '任务浏览器未启动'}
       </h3>
       <p className={styles.stateDesc}>
         {embedded
@@ -360,6 +369,12 @@ function BrowserSurfacePlaceholder({
           : '浏览器运行在所选执行 Server，本端仅查看实时画面并发送交互。'}
       </p>
       <p className={styles.stateDesc}>{scopeNote}</p>
+      {resume?.url ? (
+        <p className={styles.stateDesc}>
+          唤醒后会恢复上次页面：<span className={styles.resumeUrl}>{resume.url}</span>
+        </p>
+      ) : null}
+      {launchOptions}
       <div className={styles.stateActions}>
         <AppButton
           type="primary"
@@ -367,7 +382,7 @@ function BrowserSurfacePlaceholder({
           disabled={!canStart}
           onClick={onStart}
         >
-          在此 Server 启动浏览器
+          {resume?.url ? '唤醒浏览器' : '在此 Server 启动浏览器'}
         </AppButton>
       </div>
     </div>
@@ -383,6 +398,8 @@ export default function BrowserView({ requiredServerId, embedded = false, active
       : 'task';
   const ownerRef = useRef({ serverId: boundServerId, active: visible });
   ownerRef.current = { serverId: boundServerId, active: visible };
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
   const targetIsCurrent = useCallback((selected: Target) => targetMatches(selected, ownerRef.current.serverId), []);
   const [state, setState] = useState<Phase>('disconnected');
   const [error, setError] = useState('');
@@ -393,6 +410,14 @@ export default function BrowserView({ requiredServerId, embedded = false, active
   const [capabilityError, setCapabilityError] = useState('');
   const [frameFresh, setFrameFresh] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
+  const [sources, setSources] = useState<BrowserSources | null>(null);
+  const [sourcesError, setSourcesError] = useState('');
+  const [browserChoice, setBrowserChoice] = useState('');
+  const [importChoice, setImportChoice] = useState('');
+  const [importDomain, setImportDomain] = useState('');
+  const [resume, setResume] = useState<BrowserResume | null>(null);
+  const [importNotice, setImportNotice] = useState('');
+  const browserTouchedRef = useRef(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const connectionRef = useRef<Connection | null>(null);
   const phaseRef = useRef<Phase>('disconnected');
@@ -434,6 +459,8 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     text: visible && capabilities?.text !== false,
   });
   const resetInput = input.reset;
+  const resumeUrlRef = useRef('');
+  resumeUrlRef.current = resume?.url || '';
 
   const resetSession = useCallback((next: Phase = 'disconnected', updateView = true) => {
     // Invalidate callbacks BEFORE closing transport or releasing pointer capture.
@@ -461,7 +488,8 @@ export default function BrowserView({ requiredServerId, embedded = false, active
       setFrameFresh(false);
       setComposerOpen(false); // Unmounting also discards the draft and active composition.
       setError('');
-      setUrl(initialUrl || defaultUrl);
+      setImportNotice('');
+      setUrl(initialUrl || resumeUrlRef.current || defaultUrl);
     }
   }, [initialUrl, resetInput]);
 
@@ -521,6 +549,43 @@ export default function BrowserView({ requiredServerId, embedded = false, active
       resetSession('disconnected', false);
     };
   }, [boundServerId, initialUrl, requestedScopeKey, resetSession, targetIsCurrent]);
+
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    let alive = true;
+    void readBrowserSources(controller.signal).then((value) => {
+      if (!alive) return;
+      setSources(value);
+      setSourcesError('');
+      setBrowserChoice((previous) => previous
+        || value.runtimes.find((runtime) => runtime.default)?.id
+        || value.runtimes[0]?.id
+        || '');
+    }).catch((failure: unknown) => {
+      if (!alive) return;
+      setSources(null);
+      setSourcesError(browserViewErrorMessage(failure, 'capability'));
+    });
+    return () => { alive = false; controller.abort(); };
+  }, [target.scopeKey]);
+
+  // The tombstone only matters before a session exists; refetch after sleep so
+  // the wake card can show the page the server remembered.
+  useLayoutEffect(() => {
+    if (state !== 'disconnected' && state !== 'failed') return;
+    const controller = new AbortController();
+    let alive = true;
+    void readBrowserResume(scopeRef.current || {}, controller.signal).then((value) => {
+      if (!alive) return;
+      const available = Boolean(value.available && value.url);
+      setResume(available ? value : null);
+      // Wake the same runtime that was hibernated unless the user picked one.
+      if (available && value.browser && !browserTouchedRef.current) {
+        setBrowserChoice(value.browser);
+      }
+    }).catch(() => { if (alive) setResume(null); });
+    return () => { alive = false; controller.abort(); };
+  }, [requestedScopeKey, target.scopeKey, state]);
 
   useLayoutEffect(() => {
     if (visible) return;
@@ -588,9 +653,10 @@ export default function BrowserView({ requiredServerId, embedded = false, active
           lastRenderedFrameRef.current = frame.event.frame || 0;
           setFrameFresh(true);
           setError((previous) => (previous === staleFrameMessage ? '' : previous));
-          if (!initialNavigationSent && initialUrl) {
+          const restoreUrl = initialUrl || resumeUrlRef.current;
+          if (!initialNavigationSent && restoreUrl) {
             try {
-              const parsed = new URL(initialUrl);
+              const parsed = new URL(restoreUrl);
               if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
                 initialNavigationSent = send({ type: 'navigate', url: parsed.href });
               } else {
@@ -618,6 +684,16 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     const receive = (event: BrowserSurfaceEvent) => {
       if (!current()) return;
       if (event.type === 'waiting-for-start') { waitingForStart = true; sendStart(); }
+      if (event.type === 'imported') {
+        const imported = Number(event.imported) || 0;
+        const skipped = Number(event.skipped) || 0;
+        setImportNotice(`已导入 ${imported} 条登录信息${skipped > 0 ? `，跳过 ${skipped} 条` : ''}。`);
+        return;
+      }
+      if (event.type === 'import_error') {
+        setImportNotice(browserViewErrorMessage(event.error));
+        return;
+      }
       if (event.type === 'starting') changePhase('starting');
       if (event.type === 'ready') changePhase('ready');
       if (event.type === 'error') {
@@ -634,11 +710,20 @@ export default function BrowserView({ requiredServerId, embedded = false, active
       } else renderFrame(frame);
     };
     try {
+      const [importBrowser, importProfile] = importChoice ? importChoice.split('|') : ['', ''];
       const connection = connectBrowserSurface(receive, () => {
         if (!current()) return;
         resetSession();
         setError('与执行 Server 的连接已断开，请手动重新启动。');
-      }, scope);
+      }, {
+        ...(scope || {}),
+        ...(browserChoice ? { browser: browserChoice } : {}),
+        ...(importBrowser && importProfile ? {
+          importBrowser,
+          importProfile,
+          ...(importDomain.trim() ? { importDomain: importDomain.trim() } : {}),
+        } : {}),
+      });
       if (!current()) { connection.close(); return; }
       connectionRef.current = connection;
       if (waitingForStart) sendStart();
@@ -697,6 +782,76 @@ export default function BrowserView({ requiredServerId, embedded = false, active
   const scopeInfo = scopeSummary(scope);
   // Avoid duplicating unavailable error when idle surface already displays it prominently.
   const headerFeedback = error || (!idle && unavailable ? unavailable : '');
+  const runtimeOptions = (sources?.runtimes || []).map((runtime) => ({
+    value: runtime.id,
+    label: runtime.version ? `${runtime.label} ${runtime.version}` : runtime.label,
+  }));
+  const selectedRuntime = (sources?.runtimes || []).find((runtime) => runtime.id === browserChoice);
+  const browserLabel = selectedRuntime
+    ? `${selectedRuntime.label}${selectedRuntime.version ? ` / ${selectedRuntime.version}` : ''}`
+    : capabilities?.browser
+      ? `${capabilities.browser.vendor} / ${capabilities.browser.channel}`
+      : '';
+  const importOptions = [
+    { value: '', label: '不导入' },
+    ...(sources?.cookieSources || []).flatMap((source) => source.profiles
+      .filter((profile) => profile.hasCookies)
+      .map((profile) => ({ value: `${source.id}|${profile.id}`, label: `${source.label} · ${profile.name}` }))),
+  ];
+  const selectedImport = importChoice
+    ? (sources?.cookieSources || [])
+        .flatMap((source) => source.profiles.map((profile) => ({ source, profile })))
+        .find((entry) => `${entry.source.id}|${entry.profile.id}` === importChoice)
+    : null;
+  const importNoticeText = selectedImport
+    ? `会从 ${selectedImport.source.label} · ${selectedImport.profile.name} 读取 Cookie 写入本次独立资料；不复制密码、不上传，macOS 可能请求钥匙串权限。`
+    : '';
+  const launchOptions = idle ? (
+    <div className={styles.launchOptions}>
+      <div className={styles.launchOptionGrid}>
+        <label className={styles.optionField}>
+          <span className={styles.optionLabel}>执行浏览器</span>
+          <Select
+            size="small"
+            value={browserChoice || undefined}
+            placeholder="默认"
+            options={runtimeOptions}
+            disabled={runtimeOptions.length === 0}
+            onChange={(value) => { browserTouchedRef.current = true; setBrowserChoice(String(value)); }}
+          />
+        </label>
+        <label className={styles.optionField}>
+          <span className={styles.optionLabel}>导入登录信息</span>
+          <Select
+            size="small"
+            value={importChoice}
+            options={importOptions}
+            disabled={!sources?.cookieImportSupported || importOptions.length <= 1}
+            onChange={(value) => setImportChoice(String(value))}
+          />
+        </label>
+        {importChoice ? (
+          <label className={styles.optionField}>
+            <span className={styles.optionLabel}>仅导入站点</span>
+            <Input
+              size="small"
+              value={importDomain}
+              placeholder="留空表示全部 Cookie"
+              onChange={(event) => setImportDomain(event.target.value)}
+            />
+          </label>
+        ) : null}
+      </div>
+      {importNoticeText ? <p className={styles.optionNote}>{importNoticeText}</p> : null}
+      {sources?.reason ? (
+        <p className={styles.optionNote}>
+          {browserViewErrorMessage(sources.reason, 'capability')}
+          {sources.permissionHint ? `（${sources.permissionHint}）` : ''}
+        </p>
+      ) : null}
+      {sourcesError ? <p className={styles.optionNote}>{sourcesError}</p> : null}
+    </div>
+  ) : null;
 
   return (
     <section
@@ -723,6 +878,7 @@ export default function BrowserView({ requiredServerId, embedded = false, active
           state={state}
           serverName={serverName}
           capabilities={capabilities}
+          browserLabel={browserLabel}
           capabilityLoading={capabilityLoading}
           scopeLabel={scopeInfo.label}
           idle={idle}
@@ -747,6 +903,11 @@ export default function BrowserView({ requiredServerId, embedded = false, active
             </InlineNote>
           </div>
         ) : null}
+        {importNotice ? (
+          <div className={styles.feedbackRow}>
+            <InlineNote tone="info">{importNotice}</InlineNote>
+          </div>
+        ) : null}
       </div>
 
       <div className={styles.surface} aria-busy={state === 'connecting' || state === 'starting' || (idle && capabilityLoading)}>
@@ -758,6 +919,8 @@ export default function BrowserView({ requiredServerId, embedded = false, active
             unavailable={unavailable}
             canStart={canStart}
             scopeNote={scopeInfo.note}
+            resume={resume}
+            launchOptions={launchOptions}
             onStart={start}
             onRetryCapabilities={() => retryCapabilitiesRef.current?.()}
             onStop={stop}

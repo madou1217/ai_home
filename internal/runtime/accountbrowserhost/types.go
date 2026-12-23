@@ -1,6 +1,9 @@
 package accountbrowserhost
 
-import "errors"
+import (
+	"errors"
+	"path/filepath"
+)
 
 var (
 	ErrUnsupported      = errors.New("stable browser host is unsupported on this platform")
@@ -21,14 +24,26 @@ type Options struct {
 	// Interactive opens one ordinary about:blank window. Call only after an
 	// explicit user action: the OS/browser can bring it to the foreground.
 	Interactive bool
+	// Vendor selects an installed, signed Chromium browser ("edge" or
+	// "chrome"). Empty keeps the historical Edge default.
+	Vendor string
+	// RemoteDebugging opens a loopback-only DevTools endpoint. It exists so the
+	// host can restore cookies into the isolated profile through the browser's
+	// own storage layer instead of writing its encrypted database.
+	RemoteDebugging bool
 }
 
 // BrowserIdentity describes the verified installed application, not a page,
 // account or login state. Filesystem paths remain internal to the runtime.
 type BrowserIdentity struct {
+	ID      string `json:"id,omitempty"`
 	Vendor  string `json:"vendor"`
 	Channel string `json:"channel"`
 	Version string `json:"version"`
+	// Executable and BundleID are the host-verified launch identity passed to
+	// the native surface helper. They never enter an HTTP response.
+	Executable string `json:"-"`
+	BundleID   string `json:"-"`
 }
 
 // Status reports process lifecycle only. Running never implies that a view,
@@ -43,4 +58,11 @@ type Status struct {
 type installation struct {
 	identity   BrowserIdentity
 	executable string
+}
+
+// UserDataDir returns the Chromium profile directory inside a session root.
+// Callers that need a browser-owned file (for example DevToolsActivePort) must
+// use this instead of re-deriving the layout.
+func UserDataDir(sessionDir string) string {
+	return filepath.Join(sessionDir, "user-data")
 }

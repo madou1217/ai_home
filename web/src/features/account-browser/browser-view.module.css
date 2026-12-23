@@ -343,3 +343,58 @@
     align-items: flex-start;
   }
 }
+
+/* Wake hint and compact launch options. No alert blocks or accent bars. */
+.resumeUrl {
+  display: inline;
+  margin-left: 2px;
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--hos-text-micro, 11px);
+  overflow-wrap: anywhere;
+}
+
+.launchOptions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  max-width: 560px;
+  gap: var(--space-2, 4px);
+  text-align: left;
+}
+
+.launchOptionGrid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2, 4px) var(--space-4, 8px);
+}
+
+.optionField {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  gap: var(--space-2, 4px);
+  color: var(--color-muted);
+  font-size: var(--hos-text-micro, 11px);
+}
+
+.optionField > :global(.ant-select),
+.optionField > :global(.ant-input) {
+  min-width: 156px;
+}
+
+.optionLabel {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.optionNote {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--hos-text-micro, 11px);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}

@@ -28,6 +28,8 @@ final class BrowserInput {
   let pid: pid_t
   private let identity: TaskBrowserIdentity
   private let parent: pid_t
+  private let executable: String
+  private let bundleID: String
   private let mouse = TaskWindowMouseEvents()
   var frame: CGRect = .zero
   var windowID: CGWindowID = 0
@@ -36,15 +38,17 @@ final class BrowserInput {
   var history: [Int64:Date] = [:]
   var enabled = false
 
-  init(pid: pid_t) throws {
+  init(pid: pid_t, executable: String, bundleID: String) throws {
     let parent = getppid()
-    identity = try TaskBrowserIdentity.read(pid, parent: parent)
+    identity = try TaskBrowserIdentity.read(pid, parent: parent, executable: executable, bundleID: bundleID)
     self.parent = parent
     self.pid = pid
+    self.executable = executable
+    self.bundleID = bundleID
   }
 
   func verifyWindow() throws {
-    guard CGPreflightPostEventAccess(), (try? TaskBrowserIdentity.read(pid, parent: parent)) == identity else { throw SurfaceFailure("browser_input_permission_or_identity_lost") }
+    guard CGPreflightPostEventAccess(), (try? TaskBrowserIdentity.read(pid, parent: parent, executable: executable, bundleID: bundleID)) == identity else { throw SurfaceFailure("browser_input_permission_or_identity_lost") }
     guard enabled, windowID != 0, Date().timeIntervalSince(lastFrame) < 3 else { throw SurfaceFailure("browser_frame_stale") }
     guard let rows = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String:Any]], let row = rows.first, (row[kCGWindowOwnerPID as String] as? Int) == Int(pid), (row[kCGWindowIsOnscreen as String] as? Bool) == true, let bounds = row[kCGWindowBounds as String] as? [String:Any], let actual = CGRect(dictionaryRepresentation: bounds as CFDictionary), actual.width > 0, actual.height > 0 else { throw SurfaceFailure("browser_window_unavailable") }
     guard abs(actual.width-frame.width)<2, abs(actual.height-frame.height)<2 else { throw SurfaceFailure("browser_window_resized_reconnect") }

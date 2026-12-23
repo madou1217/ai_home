@@ -320,4 +320,8 @@ func preflight(ctx context.Context, binary string) error {
 	}
 }
 
-func nativeArgs(pid int, _ uint64) []string { return []string{strconv.Itoa(pid)} }
+// nativeArgs passes the host-verified executable path and bundle identifier so
+// the helper can bind input to the selected browser instead of assuming Edge.
+func nativeArgs(pid int, _ uint64, executable, bundleID string) []string {
+	return []string{strconv.Itoa(pid), executable, bundleID}
+}

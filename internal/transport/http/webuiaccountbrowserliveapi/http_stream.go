@@ -149,20 +149,31 @@ func (h *Handler) serveHTTPStream(w http.ResponseWriter, r *http.Request) {
 	defer session.startTimer.Stop()
 	done := make(chan error, 1)
 	go func() {
-		var serveErr error
-		if scope.Kind == ScopeAccount || scope.Kind == ScopeJob {
-			if scope.ProxyURL != "" || scope.ProxyRequired {
-				proxyScoped, ok := h.runtime.(ProxyScopedRuntime)
-				if !ok {
-					serveErr = ErrScopeUnavailable
-				} else {
-					serveErr = proxyScoped.ServeScopedWithOptions(ctx, session, accountbrowserview.ScopedOptions{DataDir: scope.DataDir, ProxyURL: scope.ProxyURL})
-				}
-			} else if scoped, ok := h.runtime.(ScopedRuntime); !ok {
-				serveErr = ErrScopeUnavailable
-			} else {
-				serveErr = scoped.ServeScoped(ctx, session, scope.DataDir)
+		options := accountbrowserview.ScopedOptions{
+			Task:         scope.Kind == ScopeTask,
+			DataDir:      scope.DataDir,
+			TombstoneDir: scope.TombstoneDir,
+			ProxyURL:     scope.ProxyURL,
+			Browser:      scope.Browser,
+		}
+		if scope.Import != nil {
+			options.Import = &accountbrowserview.CookieImportOptions{
+				Browser: scope.Import.Browser,
+				Profile: scope.Import.Profile,
+				Domain:  scope.Import.Domain,
 			}
+		}
+		var serveErr error
+		if scoped, ok := h.runtime.(ProxyScopedRuntime); ok {
+			serveErr = scoped.ServeScopedWithOptions(ctx, session, options)
+		} else if scope.Kind == ScopeAccount || scope.Kind == ScopeJob {
+			if legacy, ok := h.runtime.(ScopedRuntime); ok && scope.Import == nil && scope.Browser == "" {
+				serveErr = legacy.ServeScoped(ctx, session, scope.DataDir)
+			} else {
+				serveErr = ErrScopeUnavailable
+			}
+		} else if scope.Import != nil || scope.Browser != "" {
+			serveErr = ErrScopeUnavailable
 		} else {
 			serveErr = h.runtime.Serve(ctx, session)
 		}

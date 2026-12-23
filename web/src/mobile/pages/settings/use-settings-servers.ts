@@ -14,6 +14,7 @@ import {
   syncCurrentControlPlaneProfile
 } from '@/services/control-plane-selection';
 import type { ControlPlaneProfile } from '@/types';
+import { buildServerRouteRows } from '@/services/server-route-presentation';
 
 // Go 账号 Preview 不初始化正式 Node Server profile 同步器（与 ControlPlaneProfileSelect 一致）。
 export const SERVER_SWITCH_AVAILABLE = process.env.AIH_GO_ACCOUNTS_PREVIEW !== '1';
@@ -25,10 +26,10 @@ export function isLocalProfileEndpoint(endpoint?: string) {
 }
 
 /** 远端使用已配置的设备名，与桌面切换器及 CurrentServerBadge 一致。 */
-export function getProfileShortName(profile: ControlPlaneProfile | null) {
+export function getProfileShortName(profile: ControlPlaneProfile | null, logicalName?: string) {
   if (!profile) return '未连接';
   if (isLocalProfileEndpoint(profile.endpoint)) return '本机';
-  return `远端 · ${String(profile.name || profile.endpoint || profile.id)}`;
+  return `远端 · ${String(logicalName || profile.name || profile.endpoint || profile.id)}`;
 }
 
 /** Server 状态短文案：ready 之外只区分异常 / 离线（与桌面切换器菜单一致）。 */
@@ -85,15 +86,25 @@ export function useSettingsServers() {
     }
   }, [profiles]);
 
+  const serverRows = useMemo(
+    () => buildServerRouteRows(profiles, currentProfileId),
+    [profiles, currentProfileId]
+  );
   const currentProfile = useMemo(
     () => profiles.find((profile) => profile.id === currentProfileId) || null,
     [currentProfileId, profiles]
   );
+  const currentRow = useMemo(
+    () => serverRows.find((row) => row.profileIds.includes(currentProfileId)) || null,
+    [serverRows, currentProfileId]
+  );
   return {
     profiles,
+    serverRows,
     currentProfile,
+    currentRow,
     currentProfileId,
-    canSwitch: profiles.length >= 2,
+    canSwitch: serverRows.length >= 2,
     switchingId,
     selectCurrent,
     refresh

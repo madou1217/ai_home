@@ -64,7 +64,7 @@ function RouteChip({ route }: { route: ServerRouteView }) {
         className={`cp-route-dot cp-route-dot--${route.healthColor} hud-led ${ROUTE_HEALTH_LED[route.healthColor] || ''}`}
         aria-hidden="true"
       />
-      <span className="cp-route-kind">{route.kindLabel}</span>
+      <span className="cp-route-kind">{route.channelLabel || route.kindLabel}</span>
       <span className="cp-route-endpoint">{route.endpointLabel}</span>
       <span className="cp-route-rtt">{route.rttLabel}</span>
     </span>
@@ -154,13 +154,14 @@ export default function ControlPlaneServerList({
     <div className="cp-server-list">
       {rows.map((row) => {
         const { profile, authorizationPending } = row;
-        const active = activeControlPlaneId === profile.id;
+        const active = row.profileIds.includes(activeControlPlaneId);
+        const checking = row.profileIds.includes(checkingControlPlaneId);
         const lifecycle = resolveProfileLifecycle(profile, {
           active,
-          probing: checkingControlPlaneId === profile.id,
+          probing: checking,
           authorizationPending
         });
-        const name = profile.name || profile.endpoint;
+        const name = row.logicalName || profile.name || profile.endpoint;
         return (
           <Card
             key={row.stableServerId}
@@ -184,6 +185,7 @@ export default function ControlPlaneServerList({
                 </Space>
                 <div className="cp-server-meta">
                   <span>{row.stableServerId}</span>
+                  {row.profiles.length > 1 ? <span>{row.profiles.length} 条通道</span> : null}
                   <span title="显式 Server 参数">server={profile.id}</span>
                   {profile.lastError && <span className="cp-server-error">{profile.lastError}</span>}
                 </div>
@@ -192,7 +194,7 @@ export default function ControlPlaneServerList({
                 <ServerCardActions
                   row={row}
                   active={active}
-                  checking={checkingControlPlaneId === profile.id}
+                  checking={checking}
                   onSelect={onSelect}
                   onRefresh={onRefresh}
                   onRemove={onRemove}

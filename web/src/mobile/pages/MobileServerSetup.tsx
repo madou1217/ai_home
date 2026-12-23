@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Button, Form, Input } from 'antd';
 import {
@@ -35,6 +35,7 @@ import {
   type ServerSetupFormValues
 } from '@/components/control-plane/use-server-setup-profiles';
 import { isControlPlaneManagementKeyConfigured, isControlPlaneProfileReady } from '@/services/control-plane-profiles';
+import { buildServerRouteRows, type ServerRouteRow } from '@/services/server-route-presentation';
 import { getBrowserControlEndpoint } from '@/services/control-plane-endpoints';
 import {
   CLOSED_SERVER_SETUP_DIALOG,
@@ -106,11 +107,19 @@ export default function MobileServerSetup(_props: MobilePageProps) {
   const navigate = useNavigate();
   const [form] = Form.useForm<ServerSetupFormValues>();
   const setup = useServerSetupProfiles();
-  const { profiles, activeProfileId, activeProfile, readyProfiles, hasReadyServer, checkingId } = setup;
+  const { profiles, activeProfileId, activeProfile, hasReadyServer, checkingId } = setup;
   const [setupDialog, setSetupDialog] = useState<ServerSetupDialogState>(
     () => resolveRequiredServerSetupDialog(profiles, activeProfileId) || CLOSED_SERVER_SETUP_DIALOG
   );
   const [detailId, setDetailId] = useState('');
+  const logicalRows = useMemo(
+    () => buildServerRouteRows(profiles, activeProfileId),
+    [profiles, activeProfileId]
+  );
+  const readyRows = useMemo(
+    () => logicalRows.filter((row) => row.profiles.some(isControlPlaneProfileReady)),
+    [logicalRows]
+  );
   const location = useLocation();
   const autoAuthorizeOpened = useRef(false);
   useEffect(() => {
@@ -135,7 +144,11 @@ export default function MobileServerSetup(_props: MobilePageProps) {
   });
   // 默认值变化（共享 Server 列表同步回来 / 切换弹窗模式）时重建表单，与桌面「打开即回填」一致
   const formKey = `${effectiveDialog.mode}:${effectiveDialog.profileId}:${dialogDefaults.endpoint}:${dialogDefaults.name}`;
-  const detailProfile = profiles.find((profile) => profile.id === detailId) || null;
+  const detailRow = useMemo(
+    () => logicalRows.find((row) => row.stableServerId === detailId || row.profileIds.includes(detailId)) || null,
+    [logicalRows, detailId]
+  );
+  const detailProfile = detailRow?.profile || null;
 
   const handleSaveServer = async (values: ServerSetupFormValues) => {
     const completingInitialSetup = !hasReadyServer;
@@ -220,8 +233,10 @@ export default function MobileServerSetup(_props: MobilePageProps) {
     );
   }
 
-  const rowActions = (profile: ControlPlaneProfile): SwipeAction[] => {
-    const active = profile.id === activeProfileId;
+  const rowActions = (row: ServerRouteRow): SwipeAction[] => {
+    const { profile } = row;
+    const active = row.profileIds.includes(activeProfileId);
+    const hasKey = row.profiles.some(isControlPlaneManagementKeyConfigured);
     return [
       {
         key: 'select',
@@ -231,12 +246,12 @@ export default function MobileServerSetup(_props: MobilePageProps) {
         disabled: active,
         onAction: () => setup.selectProfile(profile.id)
       },
-      isControlPlaneManagementKeyConfigured(profile)
+      hasKey
         ? {
             key: 'refresh',
             label: '同步',
             icon: <ReloadOutlined />,
-            disabled: checkingId === profile.id,
+            disabled: row.profileIds.includes(checkingId),
             onAction: () => setup.refreshProfile(profile)
           }
         : { key: 'authorize', label: '授权', icon: <KeyOutlined />, onAction: () => openServerAuthorization(profile) },
@@ -270,16 +285,16 @@ export default function MobileServerSetup(_props: MobilePageProps) {
       <TelemetryGrid>
         <TelemetryTile
           label="就绪 Server"
-          value={readyProfiles.length}
+          value={readyRows.length}
           unit="个"
           led
-          tone={readyProfiles.length > 0 ? 'ok' : 'warn'}
+          tone={readyRows.length > 0 ? 'ok' : 'warn'}
         />
-        <TelemetryTile label="已保存配置" value={profiles.length} unit="个" tone="info" />
+        <TelemetryTile label="已保存 Server" value={logicalRows.length} unit="个" tone="info" />
       </TelemetryGrid>
 
-      <HudSection title="已保存 Server" code="SERVERS" count={profiles.length}>
-        {profiles.length === 0 ? (
+      <HudSection title="已保存 Server" code="SERVERS" count={logicalRows.length}>
+        {logicalRows.length === 0 ? (
           <EmptySignal
             title="NO SERVER"
             description="暂无已保存 Server"
@@ -287,21 +302,26 @@ export default function MobileServerSetup(_props: MobilePageProps) {
           />
         ) : (
           <MonoList ariaLabel="已保存 Server">
-            {profiles.map((profile) => {
+            {logicalRows.map((row) => {
+              const { profile } = row;
               const status = getServerSetupProfileStatus(profile);
-              const active = profile.id === activeProfileId;
+              const active = row.profileIds.includes(activeProfileId);
+              const name = row.logicalName || profile.name || profile.endpoint;
               return (
                 <SwipeRow
-                  key={profile.id}
-                  actions={rowActions(profile)}
-                  onTap={() => setDetailId(profile.id)}
-                  ariaLabel={`${profile.name || profile.endpoint}，${status.label}${active ? '，当前' : ''}`}
+                  key={row.stableServerId}
+                  actions={rowActions(row)}
+                  onTap={() => setDetailId(row.stableServerId)}
+                  ariaLabel={`${name}，${status.label}${active ? '，当前' : ''}`}
                 >
                   <span className={`mhud-row__icon mhud-tone--${status.tone}`} aria-hidden="true"><CloudServerOutlined /></span>
                   <span className="mhud-row__main">
-                    <span className="mhud-row__title">{profile.name || profile.endpoint}</span>
+                    <span className="mhud-row__title">{name}</span>
                     <span className="mhud-row__meta">{profile.endpoint}</span>
-                    <span className="mhud-row__meta">{formatServerSetupProfileDetail(profile)}</span>
+                    <span className="mhud-row__meta">
+                      {row.profiles.length > 1 ? `${row.profiles.length} 条通道 · ` : ''}
+                      {formatServerSetupProfileDetail(profile)}
+                    </span>
                   </span>
                   <span className="mhud-row__side">
                     <span className={`mhud-status mhud-tone--${status.tone}`}>
@@ -326,13 +346,13 @@ export default function MobileServerSetup(_props: MobilePageProps) {
         open={Boolean(detailProfile)}
         onClose={() => setDetailId('')}
         code="SERVER"
-        title={detailProfile ? detailProfile.name || detailProfile.endpoint : ''}
+        title={detailRow ? detailRow.logicalName || detailProfile?.name || detailProfile?.endpoint || '' : ''}
         footer={detailProfile ? (
           <>
-            {isControlPlaneManagementKeyConfigured(detailProfile) ? (
+            {detailRow?.profiles.some(isControlPlaneManagementKeyConfigured) ? (
               <Button
                 icon={<ReloadOutlined />}
-                loading={checkingId === detailProfile.id}
+                loading={Boolean(detailRow?.profileIds.includes(checkingId))}
                 onClick={() => setup.refreshProfile(detailProfile)}
               >
                 同步
@@ -343,7 +363,7 @@ export default function MobileServerSetup(_props: MobilePageProps) {
             <Button
               type="primary"
               icon={<StarOutlined />}
-              disabled={detailProfile.id === activeProfileId}
+              disabled={Boolean(detailRow?.profileIds.includes(activeProfileId))}
               onClick={() => setup.selectProfile(detailProfile.id)}
             >
               设为当前
@@ -362,8 +382,17 @@ export default function MobileServerSetup(_props: MobilePageProps) {
                   tone: getServerSetupProfileStatus(detailProfile).tone
                 },
                 { key: 'endpoint', label: 'Server 地址', value: detailProfile.endpoint },
+                ...(detailRow && detailRow.profiles.length > 1
+                  ? [{
+                      key: 'channels',
+                      label: '通道',
+                      value: detailRow.routes
+                        .map((route) => `${route.channelLabel || route.kindLabel} · ${route.endpoint} · ${route.healthLabel}`)
+                        .join('\n')
+                    }]
+                  : []),
                 { key: 'summary', label: '摘要', value: formatServerSetupProfileDetail(detailProfile) },
-                ...(detailProfile.id === activeProfileId ? [{ key: 'current', label: '当前', value: '是', tone: 'info' as const }] : []),
+                ...(detailRow?.profileIds.includes(activeProfileId) ? [{ key: 'current', label: '当前', value: '是', tone: 'info' as const }] : []),
                 ...(detailProfile.lastError
                   ? [{ key: 'error', label: '错误', value: detailProfile.lastError, tone: 'err' as const }]
                   : [])

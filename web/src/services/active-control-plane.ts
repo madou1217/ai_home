@@ -108,8 +108,12 @@ function saveActiveControlPlaneProfileSuccess(
   patch: ActiveControlPlaneProfileSuccessPatch = {}
 ) {
   return saveControlPlaneProfile({
+    id: profile.id,
     name: profile.name,
+    stableServerId: profile.stableServerId,
     endpoint: profile.endpoint,
+    routes: profile.routes,
+    activeRouteId: profile.activeRouteId,
     descriptor: profile.descriptor,
     state: 'ready',
     managementKey: profile.managementKey,
@@ -197,8 +201,12 @@ export function markActiveControlPlaneProfileDegraded(
   error: unknown
 ): ControlPlaneProfile {
   return saveControlPlaneProfile({
+    id: profile.id,
     name: profile.name,
+    stableServerId: profile.stableServerId,
     endpoint: profile.endpoint,
+    routes: profile.routes,
+    activeRouteId: profile.activeRouteId,
     descriptor: profile.descriptor,
     state: 'degraded',
     managementKey: profile.managementKey,

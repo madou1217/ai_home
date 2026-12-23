@@ -4,12 +4,12 @@ import { message } from 'antd';
 import { serverProfilesAPI } from '@/services/api';
 import {
   addControlPlaneProfilesChangeListener,
-  isControlPlaneManagementKeyConfigured,
   isControlPlaneProfileRefreshable,
   listControlPlaneProfiles,
   refreshControlPlaneDeviceState,
   refreshControlPlaneProfileStates,
-  removeControlPlaneProfile,
+  refreshControlPlaneServerProfiles,
+  removeControlPlaneServer,
   saveControlPlaneProfile,
   summarizeControlPlaneProfiles,
   syncSharedControlPlaneProfiles
@@ -129,7 +129,10 @@ export function useControlPlaneServers() {
       } catch (error) {
         await saveControlPlaneProfile({
           name: profile.name,
+          stableServerId: profile.stableServerId,
           endpoint: profile.endpoint,
+          routes: profile.routes,
+          activeRouteId: profile.activeRouteId,
           descriptor: profile.descriptor,
           state: 'degraded',
           managementKey: profile.managementKey,
@@ -155,20 +158,32 @@ export function useControlPlaneServers() {
   const refreshControlPlane = async (profile: ControlPlaneProfile) => {
     setCheckingControlPlaneId(profile.id);
     try {
-      if (!isControlPlaneManagementKeyConfigured(profile)) throw new Error('missing_management_key');
-      await refreshControlPlaneDeviceState(profile);
-      syncSavedControlPlaneProfiles();
-      message.success('Server 已同步');
+      const result = await refreshControlPlaneServerProfiles(profile, { profiles });
+      const activeInGroup = activeControlPlaneId
+        ? profiles.find((item) => item.id === activeControlPlaneId
+          && item.stableServerId === profile.stableServerId)
+        : null;
+      const switchTargetId = activeInGroup && !result.succeededProfileIds.includes(activeControlPlaneId)
+        ? result.succeededProfileIds[0] || ''
+        : '';
+      if (switchTargetId) {
+        const nextProfiles = result.profiles.length > 0 ? result.profiles : listControlPlaneProfiles();
+        syncControlPlaneProfiles(nextProfiles, switchTargetId);
+      } else {
+        syncSavedControlPlaneProfiles();
+      }
+      if (result.refreshed > 0) {
+        if (result.failed > 0) {
+          message.warning(`Server 已同步 ${result.refreshed} 条通道，${result.failed} 条失败`);
+        } else {
+          message.success('Server 已同步');
+        }
+      } else if (result.skipped > 0 && result.failed === 0) {
+        message.error('missing_management_key');
+      } else {
+        message.error(errorMessage(result.lastError) || result.lastError || 'Server 探测失败');
+      }
     } catch (error) {
-      await saveControlPlaneProfile({
-        name: profile.name,
-        endpoint: profile.endpoint,
-        descriptor: profile.descriptor,
-        state: isControlPlaneManagementKeyConfigured(profile) ? 'degraded' : 'offline',
-        managementKey: profile.managementKey,
-        managementKeyConfigured: profile.managementKeyConfigured,
-        lastError: errorMessage(error) || 'descriptor_failed'
-      });
       syncSavedControlPlaneProfiles();
       message.error(errorMessage(error) || 'Server 探测失败');
     } finally {
@@ -197,7 +212,8 @@ export function useControlPlaneServers() {
 
   const removeControlPlane = async (profileId: string) => {
     try {
-      syncControlPlaneProfiles(await removeControlPlaneProfile(profileId));
+      removeControlPlaneServer(profileId);
+      syncSavedControlPlaneProfiles();
       message.success('已移除 Server');
     } catch (error) {
       message.error(errorMessage(error) || '移除 Server 失败');
@@ -224,7 +240,7 @@ export function useControlPlaneServers() {
     }
   };
 
-  const serverRouteRows = buildServerRouteRows(profiles);
+  const serverRouteRows = buildServerRouteRows(profiles, activeControlPlaneId);
   const logicalProfiles = serverRouteRows.map((row) => row.profile);
   const overview = summarizeControlPlaneProfiles(logicalProfiles);
   const refreshableCount = logicalProfiles.filter(isControlPlaneProfileRefreshable).length;

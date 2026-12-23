@@ -31,6 +31,10 @@ import {
   isControlPlaneManagementKeyConfigured,
   isControlPlaneProfileReady
 } from '@/services/control-plane-profiles';
+import {
+  buildServerRouteRows,
+  type ServerRouteRow
+} from '@/services/server-route-presentation';
 import { getBrowserControlEndpoint } from '@/services/control-plane-endpoints';
 import {
   CLOSED_SERVER_SETUP_DIALOG,
@@ -43,7 +47,7 @@ import type { ControlPlaneProfile } from '@/types';
 import '@/components/settings/settings-shared.css';
 import '@/components/ui/kpi-strip.css';
 
-type ProfileRow = ControlPlaneProfile & { __key: string };
+type ProfileRow = ServerRouteRow & { __key: string };
 
 export default function ServerSetup() {
   const navigate = useNavigate();
@@ -52,7 +56,6 @@ export default function ServerSetup() {
     profiles,
     activeProfileId,
     activeProfile,
-    readyProfiles,
     hasReadyServer,
     checkingId,
     saving,
@@ -126,50 +129,91 @@ export default function ServerSetup() {
     probing: Boolean(activeProfile && checkingId === activeProfile.id)
   });
 
+  const logicalRows = useMemo(
+    () => buildServerRouteRows(profiles, activeProfileId),
+    [profiles, activeProfileId]
+  );
+  const readyRows = useMemo(
+    () => logicalRows.filter((row) => row.profiles.some(isControlPlaneProfileReady)),
+    [logicalRows]
+  );
   const profileRows: ProfileRow[] = useMemo(
-    () => profiles.map((profile) => ({ ...profile, __key: profile.id })),
-    [profiles]
+    () => logicalRows.map((row) => ({ ...row, __key: row.stableServerId })),
+    [logicalRows]
   );
 
   const profileColumns: ProColumns<ProfileRow>[] = useMemo(() => [
     {
       title: 'Server',
-      dataIndex: 'name',
-      width: 240,
+      dataIndex: 'logicalName',
+      width: 320,
       ellipsis: true,
-      render: (_, record) => (
-        <Space direction="vertical" size={2} className="server-setup-cell">
-          <strong className="server-setup-name">
-            {record.name || record.endpoint}
-          </strong>
-          <Typography.Text type="secondary" className="server-setup-endpoint">{record.endpoint}</Typography.Text>
-          {record.lastError ? (
-            <Typography.Text type="danger" className="server-setup-error">{record.lastError}</Typography.Text>
-          ) : null}
-        </Space>
-      )
+      render: (_, record) => {
+        const channelRoutes = record.routes.filter((route) => Boolean(route.channelLabel));
+        const routes = channelRoutes.length > 0 ? channelRoutes : record.routes;
+        return (
+          <Space direction="vertical" size={4} className="server-setup-cell">
+            <strong className="server-setup-name">
+              {record.logicalName || record.profile.name || record.profile.endpoint}
+            </strong>
+            {routes.length > 0 ? (
+              <div className="server-setup-channels">
+                {routes.map((route) => {
+                  const tone = route.healthColor === 'green'
+                    ? 'ok'
+                    : route.healthColor === 'orange'
+                      ? 'warn'
+                      : route.healthColor === 'red' ? 'err' : 'info';
+                  const owner = record.profiles.find((profile) => profile.id === route.profileId);
+                  return (
+                    <div key={route.id} className="server-setup-channel" title={route.endpoint}>
+                      <span className={`hud-led hud-led--${tone}`} aria-hidden="true" />
+                      <span className="server-setup-channel-label">
+                        {route.channelLabel || route.kindLabel}
+                      </span>
+                      <Typography.Text type="secondary" className="server-setup-endpoint">
+                        {route.endpoint}
+                      </Typography.Text>
+                      <span className="server-setup-channel-health">{route.healthLabel}</span>
+                      {owner?.lastError ? (
+                        <Typography.Text type="danger" className="server-setup-error">
+                          {owner.lastError}
+                        </Typography.Text>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <Typography.Text type="secondary" className="server-setup-endpoint">
+                {record.profile.endpoint}
+              </Typography.Text>
+            )}
+          </Space>
+        );
+      }
     },
     {
       title: '生效状态 / 摘要',
       width: 340,
       render: (_, record) => {
-        const active = record.id === activeProfileId;
-        const lifecycle = resolveProfileLifecycle(record, {
-          active,
-          probing: checkingId === record.id
-        });
+        const active = record.profileIds.includes(activeProfileId);
+        const probing = record.profileIds.includes(checkingId);
+        const lifecycle = resolveProfileLifecycle(record.profile, { active, probing });
+        const hasKey = record.profiles.some(isControlPlaneManagementKeyConfigured);
         return (
           <Space wrap size={[6, 6]}>
             <SettingStatusTag
               status={lifecycle.tagStatus}
               label={lifecycle.label}
-              detail={record.lastError || undefined}
+              detail={record.profile.lastError || undefined}
               compact
             />
-            <Tag className="server-setup-detail-tag">
-              {isControlPlaneManagementKeyConfigured(record) ? 'Key 已保存' : '未配置 Key'}
-            </Tag>
-            <Tag className="server-setup-detail-tag">{formatProfileDetail(record)}</Tag>
+            <Tag className="server-setup-detail-tag">{hasKey ? 'Key 已保存' : '未配置 Key'}</Tag>
+            {record.profiles.length > 1 ? (
+              <Tag className="server-setup-detail-tag">{record.profiles.length} 条通道</Tag>
+            ) : null}
+            <Tag className="server-setup-detail-tag">{formatProfileDetail(record.profile)}</Tag>
           </Space>
         );
       }
@@ -178,23 +222,28 @@ export default function ServerSetup() {
       title: '操作',
       width: 220,
       render: (_, record) => {
-        const active = record.id === activeProfileId;
+        const active = record.profileIds.includes(activeProfileId);
+        const hasKey = record.profiles.some(isControlPlaneManagementKeyConfigured);
         return (
           <Space size={6} wrap>
-            <Button size="small" disabled={active} onClick={() => handleSelectProfile(record.id)}>
+            <Button
+              size="small"
+              disabled={active}
+              onClick={() => handleSelectProfile(record.profile.id)}
+            >
               {active ? '当前生效' : '设为当前'}
             </Button>
-            {isControlPlaneManagementKeyConfigured(record) ? (
+            {hasKey ? (
               <Button
                 size="small"
                 icon={<ReloadOutlined />}
-                loading={checkingId === record.id}
-                onClick={() => handleRefreshProfile(record)}
+                loading={record.profileIds.includes(checkingId)}
+                onClick={() => handleRefreshProfile(record.profile)}
               >
                 探测同步
               </Button>
             ) : (
-              <Button size="small" type="primary" onClick={() => openServerAuthorization(record)}>
+              <Button size="small" type="primary" onClick={() => openServerAuthorization(record.profile)}>
                 授权
               </Button>
             )}
@@ -202,7 +251,8 @@ export default function ServerSetup() {
               size="small"
               danger
               icon={<DeleteOutlined />}
-              onClick={() => handleRemoveProfile(record.id)}
+              title="移除该 Server 及其全部通道"
+              onClick={() => handleRemoveProfile(record.profile.id)}
             >
               移除
             </Button>
@@ -294,16 +344,16 @@ export default function ServerSetup() {
         <StatisticCard
           statistic={{
             title: '可用 Server',
-            value: readyProfiles.length,
+            value: readyRows.length,
             suffix: '个',
-            status: readyProfiles.length > 0 ? 'success' : 'warning',
-            valueStyle: { color: readyProfiles.length > 0 ? 'var(--color-success)' : 'var(--color-warning)' }
+            status: readyRows.length > 0 ? 'success' : 'warning',
+            valueStyle: { color: readyRows.length > 0 ? 'var(--color-success)' : 'var(--color-warning)' }
           }}
         />
         <StatisticCard
           statistic={{
-            title: '已保存配置',
-            value: profiles.length,
+            title: '已保存 Server',
+            value: logicalRows.length,
             suffix: '个'
           }}
         />

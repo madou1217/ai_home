@@ -140,6 +140,23 @@ func endpointKey(value any) string {
 	return host + ":" + port
 }
 
+func normalizeStableServerID(value any) string {
+	raw := strings.ToLower(strings.TrimSpace(text(value, 64)))
+	if len(raw) < 2 {
+		return ""
+	}
+	for index, char := range raw {
+		valid := (char >= 'a' && char <= 'z') || (char >= '0' && char <= '9') || char == '_' || char == '.' || char == '-'
+		if !valid {
+			return ""
+		}
+		if index == 0 && !((char >= 'a' && char <= 'z') || (char >= '0' && char <= '9')) {
+			return ""
+		}
+	}
+	return raw
+}
+
 func stableProfileID(endpoint string) string {
 	hash := uint32(2166136261)
 	for _, char := range endpoint {
@@ -289,8 +306,9 @@ func normalizeProfile(value any, previous map[string]any) (map[string]any, bool)
 	if name == "" {
 		name = endpoint
 	}
+	stableServerID := normalizeStableServerID(firstNonEmpty(source["stableServerId"], prior["stableServerId"]))
 	record := map[string]any{
-		"id": id, "name": name, "endpoint": endpoint,
+		"id": id, "stableServerId": stableServerID, "name": name, "endpoint": endpoint,
 		"connectionMode":          mode,
 		"state":                   state,
 		"managementKey":           text(firstNonEmpty(source["managementKey"], prior["managementKey"]), 4096),

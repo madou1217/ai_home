@@ -4,11 +4,11 @@ import { configAPI, serverProfilesAPI } from '@/services/api';
 import type { ControlPlaneEndpointHint, ControlPlaneProfile, ServerConfig } from '@/types';
 import {
   addControlPlaneProfilesChangeListener,
-  isControlPlaneManagementKeyConfigured,
   listControlPlaneProfiles,
   refreshControlPlaneDeviceState,
   refreshControlPlaneProfileStates,
-  removeControlPlaneProfile,
+  refreshControlPlaneServerProfiles,
+  removeControlPlaneServer,
   saveControlPlaneProfile
 } from '@/services/control-plane-profiles';
 import { normalizeEndpointHintWarnings } from '@/services/control-plane-endpoints';
@@ -149,7 +149,10 @@ export function useControlPlaneProfilesState() {
       } catch (error) {
         await saveControlPlaneProfile({
           name: profile.name,
+          stableServerId: profile.stableServerId,
           endpoint: profile.endpoint,
+          routes: profile.routes,
+          activeRouteId: profile.activeRouteId,
           descriptor: profile.descriptor,
           state: 'degraded',
           managementKey: profile.managementKey,
@@ -176,27 +179,38 @@ export function useControlPlaneProfilesState() {
   const refreshProfile = useCallback(async (profile: ControlPlaneProfile) => {
     setCheckingId(profile.id);
     try {
-      if (!isControlPlaneManagementKeyConfigured(profile)) throw new Error('missing_management_key');
-      await refreshControlPlaneDeviceState(profile);
-      syncSavedProfiles();
-      message.success('Server 已同步');
+      const result = await refreshControlPlaneServerProfiles(profile, { profiles });
+      const activeInGroup = activeId
+        ? profiles.find((item) => item.id === activeId
+          && item.stableServerId === profile.stableServerId)
+        : null;
+      const switchTargetId = activeInGroup && !result.succeededProfileIds.includes(activeId)
+        ? result.succeededProfileIds[0] || ''
+        : '';
+      if (switchTargetId) {
+        const nextProfiles = result.profiles.length > 0 ? result.profiles : listControlPlaneProfiles();
+        syncProfiles(nextProfiles, switchTargetId);
+      } else {
+        syncSavedProfiles();
+      }
+      if (result.refreshed > 0) {
+        if (result.failed > 0) {
+          message.warning(`Server 已同步 ${result.refreshed} 条通道，${result.failed} 条失败`);
+        } else {
+          message.success('Server 已同步');
+        }
+      } else if (result.skipped > 0 && result.failed === 0) {
+        message.error('missing_management_key');
+      } else {
+        message.error(result.lastError || 'Server 探测失败');
+      }
     } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : 'descriptor_failed';
-      await saveControlPlaneProfile({
-        name: profile.name,
-        endpoint: profile.endpoint,
-        descriptor: profile.descriptor,
-        state: isControlPlaneManagementKeyConfigured(profile) ? 'degraded' : 'offline',
-        managementKey: profile.managementKey,
-        managementKeyConfigured: profile.managementKeyConfigured,
-        lastError: msg
-      });
       syncSavedProfiles();
-      message.error(msg || 'Server 探测失败');
+      message.error((error instanceof Error ? error.message : '') || 'Server 探测失败');
     } finally {
       setCheckingId('');
     }
-  }, [syncSavedProfiles]);
+  }, [profiles, activeId, syncSavedProfiles, syncProfiles]);
 
   const refreshAllProfiles = useCallback(async () => {
     setRefreshingAll(true);
@@ -219,12 +233,13 @@ export function useControlPlaneProfilesState() {
 
   const removeProfile = useCallback(async (profileId: string) => {
     try {
-      syncProfiles(await removeControlPlaneProfile(profileId));
+      removeControlPlaneServer(profileId);
+      syncSavedProfiles();
       message.success('已移除 Server');
     } catch (error: unknown) {
       message.error(error instanceof Error ? error.message : '移除 Server 失败');
     }
-  }, [syncProfiles]);
+  }, [syncSavedProfiles]);
 
   const selectProfile = useCallback(async (profileId: string) => {
     try {
@@ -236,7 +251,7 @@ export function useControlPlaneProfilesState() {
     }
   }, [profiles]);
 
-  const serverRouteRows = buildServerRouteRows(profiles);
+  const serverRouteRows = buildServerRouteRows(profiles, activeId);
   const logicalProfiles = serverRouteRows.map((row) => row.profile);
   const activeProfile = logicalProfiles.find((profile) => profile.id === activeId) || null;
 

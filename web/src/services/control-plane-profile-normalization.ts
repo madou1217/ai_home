@@ -7,6 +7,7 @@ import {
 import {
   migrateLegacyServerRoutes,
   normalizeStableServerId,
+  stableServerIdentityFromCredential,
 } from './server-routes/server-route-service';
 
 import {
@@ -723,7 +724,17 @@ export function normalizeProfile(value: unknown): ControlPlaneProfile | null {
   const nodes = normalizeProfileNodes(source.nodes);
   const connectionMode = normalizeProfileConnectionMode(source.connectionMode, legacyEndpoint);
   const broker = null;
-  const stableServerId = normalizeStableServerId(source.stableServerId, legacyEndpoint);
+  // 旧版本把 stableServerId 按 endpoint 派生；这种值不是真正的逻辑 Server 身份，
+  // 不能阻止同一台机器的不同通道归并。显式/探测到的身份优先，其次按凭据归并。
+  const endpointDerivedStableServerId = normalizeStableServerId('', legacyEndpoint);
+  const suppliedStableServerId = normalizeStableServerId(source.stableServerId);
+  const explicitStableServerId = suppliedStableServerId && suppliedStableServerId !== endpointDerivedStableServerId
+    ? suppliedStableServerId
+    : '';
+  const stableServerId = explicitStableServerId
+    || stableServerIdentityFromCredential(managementKey)
+    || suppliedStableServerId
+    || endpointDerivedStableServerId;
   const routes = migrateLegacyServerRoutes({
     endpoint: legacyEndpoint,
     connectionMode,

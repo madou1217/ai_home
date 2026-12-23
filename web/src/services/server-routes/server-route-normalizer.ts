@@ -61,6 +61,16 @@ export function normalizeStableServerId(value: unknown, fallbackSeed = ''): stri
   return seed ? `server-${stableHash(seed)}` : '';
 }
 
+/**
+ * 同一 Management Key 属于同一台 AIH Server。旧数据没有持久化逻辑 Server 身份时，
+ * 用凭据哈希兜底，让同一台机器的多个通道（Cloudflare / Tailscale / SSH 隧道）
+ * 归并为一个逻辑 Server，而不是按 endpoint 拆成多台。
+ */
+export function stableServerIdentityFromCredential(managementKey: unknown): string {
+  const key = normalizeText(managementKey, 4096);
+  return key ? `key-${stableHash(key)}` : '';
+}
+
 function normalizeRouteKind(value: unknown): ServerRouteKind | '' {
   const raw = normalizeText(value, 32).toLowerCase();
   // 'direct-lan' came from the removed desktop LAN discovery; the LAN label

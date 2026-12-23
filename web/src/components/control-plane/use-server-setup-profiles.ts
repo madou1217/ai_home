@@ -4,11 +4,11 @@ import {
   addControlPlaneBootstrapIssueListener,
   clearControlPlaneBootstrapIssue,
   getLastControlPlaneBootstrapIssue,
-  isControlPlaneManagementKeyConfigured,
   isControlPlaneProfileReady,
   listControlPlaneProfiles,
   refreshControlPlaneDeviceState,
-  removeControlPlaneProfile,
+  refreshControlPlaneServerProfiles,
+  removeControlPlaneServer,
   saveControlPlaneProfile,
   syncSharedControlPlaneProfiles,
   type ControlPlaneBootstrapIssue
@@ -215,20 +215,34 @@ export function useServerSetupProfiles() {
   const refreshProfile = async (profile: ControlPlaneProfile) => {
     setCheckingId(profile.id);
     try {
-      if (!isControlPlaneManagementKeyConfigured(profile)) throw new Error('missing_management_key');
-      await refreshControlPlaneDeviceState(profile);
-      message.success('Server 已同步');
-      syncProfiles();
+      const result = await refreshControlPlaneServerProfiles(profile, { profiles });
+      const activeInGroup = activeProfileId
+        ? profiles.find((item) => item.id === activeProfileId
+          && item.stableServerId === profile.stableServerId)
+        : null;
+      const switchTargetId = activeInGroup && !result.succeededProfileIds.includes(activeProfileId)
+        ? result.succeededProfileIds[0] || ''
+        : '';
+      if (switchTargetId) {
+        const nextProfiles = result.profiles.length > 0 ? result.profiles : listControlPlaneProfiles();
+        const resolution = selectActiveControlPlaneProfile(nextProfiles, switchTargetId);
+        setProfiles(nextProfiles);
+        setActiveProfileId(resolution.profileId);
+      } else {
+        syncProfiles();
+      }
+      if (result.refreshed > 0) {
+        if (result.failed > 0) {
+          message.warning(`Server 已同步 ${result.refreshed} 条通道，${result.failed} 条失败`);
+        } else {
+          message.success('Server 已同步');
+        }
+      } else if (result.skipped > 0 && result.failed === 0) {
+        message.error(normalizeServerSetupError('missing_management_key'));
+      } else {
+        message.error(normalizeServerSetupError(result.lastError || 'Server 探测失败'));
+      }
     } catch (error) {
-      await saveControlPlaneProfile({
-        name: profile.name,
-        endpoint: profile.endpoint,
-        descriptor: profile.descriptor,
-        state: isControlPlaneManagementKeyConfigured(profile) ? 'degraded' : 'offline',
-        managementKey: profile.managementKey,
-        managementKeyConfigured: profile.managementKeyConfigured,
-        lastError: normalizeServerSetupError(error)
-      });
       syncProfiles();
       message.error(normalizeServerSetupError(error));
     } finally {
@@ -238,7 +252,7 @@ export function useServerSetupProfiles() {
 
   const removeProfile = async (profileId: string) => {
     try {
-      await removeControlPlaneProfile(profileId);
+      removeControlPlaneServer(profileId);
       syncProfiles();
     } catch (error) {
       message.error(normalizeServerSetupError(error));

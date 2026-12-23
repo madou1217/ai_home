@@ -49,7 +49,7 @@ export default function BasicSettingsPanel() {
           ) : (
             <HudCard
               code="CURRENT"
-              title={getProfileShortName(current)}
+              title={getProfileShortName(current, servers.currentRow?.logicalName)}
               tone={currentReady ? 'ok' : 'warn'}
               onClick={servers.canSwitch ? () => setPickerOpen(true) : () => history.push('/servers')}
               ariaLabel={servers.canSwitch ? '切换 Server' : '配置服务器'}
@@ -128,7 +128,7 @@ export default function BasicSettingsPanel() {
         <ServerPickerSheet
           open={pickerOpen}
           onClose={() => setPickerOpen(false)}
-          profiles={servers.profiles}
+          rows={servers.serverRows}
           currentProfileId={servers.currentProfileId}
           switchingId={servers.switchingId}
           onSelect={servers.selectCurrent}

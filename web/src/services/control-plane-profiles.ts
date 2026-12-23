@@ -22,7 +22,8 @@ import {
 import {
   mergeServerRoutes,
   migrateLegacyServerRoutes,
-  normalizeStableServerId
+  normalizeStableServerId,
+  stableServerIdentityFromCredential
 } from './server-routes/server-route-service';
 
 export { normalizeControlPlaneEndpoint };
@@ -81,6 +82,33 @@ export function serverEndpointKey(endpoint: string): string {
     return String(endpoint || '').trim().toLowerCase();
   }
 }
+function isLearnedServerIdentity(value: string) {
+  return /^node-/u.test(value);
+}
+
+/** 同一 Management Key 下已探测到真实节点身份时，让同一台机器的其他通道复用该身份。 */
+function reconcileLogicalServerIdentities(profiles: ControlPlaneProfile[]): ControlPlaneProfile[] {
+  const learnedByKey = new Map<string, string>();
+  profiles.forEach((profile) => {
+    const key = normalizeText(profile.managementKey, 4096);
+    if (key && isLearnedServerIdentity(profile.stableServerId) && !learnedByKey.has(key)) {
+      learnedByKey.set(key, profile.stableServerId);
+    }
+  });
+  if (learnedByKey.size === 0) return profiles;
+  let changed = false;
+  const next = profiles.map((profile) => {
+    const key = normalizeText(profile.managementKey, 4096);
+    const learned = key ? learnedByKey.get(key) : '';
+    if (!learned || profile.stableServerId === learned || isLearnedServerIdentity(profile.stableServerId)) {
+      return profile;
+    }
+    changed = true;
+    return { ...profile, stableServerId: learned };
+  });
+  return changed ? next : profiles;
+}
+
 export const CONTROL_PLANE_PROFILES_CHANGED_EVENT = 'aih:control-plane-profiles-changed';
 const SHARED_PROFILE_API_PATH = '/v0/webui/control-plane/profiles';
 
@@ -153,7 +181,11 @@ function mergeLogicalServerProfiles(
   return {
     ...secondary,
     ...preferred,
-    stableServerId: preferred.stableServerId || secondary.stableServerId,
+    stableServerId: isLearnedServerIdentity(preferred.stableServerId)
+      ? preferred.stableServerId
+      : isLearnedServerIdentity(secondary.stableServerId)
+        ? secondary.stableServerId
+        : preferred.stableServerId || secondary.stableServerId,
     endpoint: activeRoute?.endpoint || preferred.endpoint,
     routes,
     activeRouteId: activeRoute?.id || '',
@@ -168,9 +200,11 @@ function readProfiles(storage = getStorage()): ControlPlaneProfile[] {
   try {
     const parsed = JSON.parse(storage.getItem(STORAGE_KEY) || '[]');
     const source = Array.isArray(parsed) ? parsed : [];
-    const normalizedProfiles = source
-      .map(normalizeProfile)
-      .filter((item): item is ControlPlaneProfile => Boolean(item));
+    const normalizedProfiles = reconcileLogicalServerIdentities(
+      source
+        .map(normalizeProfile)
+        .filter((item): item is ControlPlaneProfile => Boolean(item))
+    );
     const byEndpointKey = new Map<string, ControlPlaneProfile>();
     normalizedProfiles.forEach((profile) => {
       const key = serverEndpointKey(profile.endpoint);
@@ -245,7 +279,7 @@ function mergeControlPlaneProfiles(
   localProfiles.forEach((profile) => mergeProfile(profile, false));
   sharedProfiles.forEach((profile) => mergeProfile(profile, true));
   const sharedKeys = new Set(sharedProfiles.map((profile) => serverEndpointKey(profile.endpoint)));
-  const merged = Array.from(byEndpointKey.values()).filter((profile) => (
+  const merged = reconcileLogicalServerIdentities(Array.from(byEndpointKey.values())).filter((profile) => (
     sharedKeys.size === 0
       || sharedKeys.has(serverEndpointKey(profile.endpoint))
       || isAutoCurrentControlPlaneProfile(profile)
@@ -344,7 +378,10 @@ export async function syncSharedControlPlaneProfiles(options: { fetchImpl?: type
   }
   // 只回写合并/去重后的列表。用 local 会把已从共享库删除的陈旧 profile 重新复活。
   merged
-    .filter(isReadyProfileCandidate)
+    .filter((profile) => (
+      isReadyProfileCandidate(profile)
+        || (isLearnedServerIdentity(profile.stableServerId) && Boolean(profile.managementKey))
+    ))
     .filter((profile) => shared.saved.get(profile.id) !== sharedProfileSnapshot(profile))
     .forEach((profile) => persistSharedControlPlaneProfile(profile, { fetchImpl: options.fetchImpl }));
   if (merged.some(isReadyProfileCandidate)) {
@@ -762,6 +799,7 @@ export function summarizeControlPlaneClientReadiness(
 }
 
 export interface ControlPlaneProfileSaveInput {
+  id?: string;
   name?: string;
   stableServerId?: string;
   endpoint?: string;
@@ -802,16 +840,39 @@ export function saveControlPlaneProfile(input: ControlPlaneProfileSaveInput): Co
   const now = Date.now();
   const profiles = readProfiles();
   const suppliedStableServerId = normalizeStableServerId(input.stableServerId);
+  const suppliedManagementKey = normalizeText(input.managementKey, 4096);
   const requestedKey = serverEndpointKey(requestedEndpoint);
+  const requestedId = normalizeText(input.id, 96);
   const existing = profiles.find((profile) => (
-    (suppliedStableServerId && profile.stableServerId === suppliedStableServerId)
+    (requestedId && profile.id === requestedId)
       || profile.endpoint === requestedEndpoint
       || serverEndpointKey(profile.endpoint) === requestedKey
       || profile.routes.some((route) => route.endpoint === requestedEndpoint)
   )) || null;
-  const stableServerId = suppliedStableServerId
-    || existing?.stableServerId
-    || normalizeStableServerId('', requestedEndpoint);
+  const effectiveManagementKey = suppliedManagementKey || existing?.managementKey || '';
+  const endpointDerivedStableServerId = normalizeStableServerId('', requestedEndpoint);
+  const explicitSuppliedStableServerId = suppliedStableServerId
+    && suppliedStableServerId !== endpointDerivedStableServerId
+    ? suppliedStableServerId
+    : '';
+  const existingStableServerId = existing?.stableServerId
+    && existing.stableServerId !== endpointDerivedStableServerId
+    ? existing.stableServerId
+    : '';
+  const peerLearnedStableServerId = effectiveManagementKey
+    ? profiles.find((profile) => (
+      profile.managementKey === effectiveManagementKey
+        && isLearnedServerIdentity(profile.stableServerId)
+    ))?.stableServerId || ''
+    : '';
+  const stableServerId = isLearnedServerIdentity(explicitSuppliedStableServerId)
+    ? explicitSuppliedStableServerId
+    : peerLearnedStableServerId
+      || explicitSuppliedStableServerId
+      || (existingStableServerId && isLearnedServerIdentity(existingStableServerId) ? existingStableServerId : '')
+      || stableServerIdentityFromCredential(effectiveManagementKey)
+      || existingStableServerId
+      || endpointDerivedStableServerId;
   const descriptor = normalizeAnyDescriptor(input.descriptor) || existing?.descriptor || null;
   const lastError = normalizeText(input.lastError || '', 512);
   const nodes = input.nodes === undefined ? (existing?.nodes || []) : normalizeProfileNodes(input.nodes);
@@ -840,8 +901,7 @@ export function saveControlPlaneProfile(input: ControlPlaneProfileSaveInput): Co
     endpoint
   );
   const broker = null;
-  const suppliedManagementKey = normalizeText(input.managementKey, 4096);
-  const managementKey = suppliedManagementKey || existing?.managementKey || '';
+  const managementKey = effectiveManagementKey;
   const managementKeyConfigured = Boolean(
     input.managementKeyConfigured === true
       || suppliedManagementKey
@@ -887,11 +947,24 @@ export function saveControlPlaneProfile(input: ControlPlaneProfileSaveInput): Co
   const profileKey = serverEndpointKey(profile.endpoint);
   const next = profiles.filter((item) => (
     item.id !== profile.id
-      && item.stableServerId !== profile.stableServerId
       && serverEndpointKey(item.endpoint) !== profileKey
   ));
   next.unshift(profile);
-  writeProfiles(next);
+  // 通道是同一逻辑 Server 的不同入口：只按 id/endpoint 去重，绝不因为
+  // stableServerId 相同而删掉其他通道。探测到真实节点身份后，把身份同步给
+  // 同一 Management Key 的其他通道，避免它们继续停留在凭据哈希身份而重新拆开。
+  const reconciled = isLearnedServerIdentity(profile.stableServerId) && profile.managementKey
+    ? next.map((item) => {
+      if (item.id === profile.id) return item;
+      if (item.managementKey !== profile.managementKey) return item;
+      if (item.stableServerId === profile.stableServerId) return item;
+      if (isLearnedServerIdentity(item.stableServerId)) return item;
+      const updated = { ...item, stableServerId: profile.stableServerId };
+      persistSharedControlPlaneProfile(updated);
+      return updated;
+    })
+    : next;
+  writeProfiles(reconciled);
   persistSharedControlPlaneProfile(profile);
   return profile;
 }
@@ -1319,10 +1392,22 @@ export async function refreshControlPlaneDeviceState(profile: ControlPlaneProfil
     accounts = [];
   }
   const schedulableCount = accounts.filter((account) => account.schedulableStatus === 'schedulable').length;
+  let stableServerId = profile.stableServerId;
+  try {
+    const nodes = await fetchControlPlaneDeviceNodes(profile, options);
+    const serverNode = nodes.find((node) => node.role === 'server' && (node.fingerprint || node.id))
+      || nodes.find((node) => node.fingerprint || node.id)
+      || null;
+    const candidate = normalizeStableServerId(serverNode?.fingerprint)
+      || normalizeStableServerId(serverNode?.id);
+    if (candidate) stableServerId = candidate;
+  } catch (_error) {
+    // 节点身份是增强信息；旧服务或节点接口不可用时保持现有身份。
+  }
   const now = Date.now();
   return saveControlPlaneProfile({
     name: profile.name,
-    stableServerId: profile.stableServerId,
+    stableServerId,
     endpoint,
     routes: profile.routes,
     activeRouteId: profile.activeRouteId,
@@ -1384,9 +1469,12 @@ export async function refreshControlPlaneProfileStates(profiles: ControlPlanePro
     } catch (error) {
       const failedProfile = saveControlPlaneProfile({
         name: profile.name,
+        stableServerId: profile.stableServerId,
         endpoint: profile.endpoint,
+        routes: profile.routes,
+        activeRouteId: profile.activeRouteId,
         descriptor: profile.descriptor,
-        state: 'degraded',
+        state: isControlPlaneManagementKeyConfigured(profile) ? 'degraded' : 'offline',
         managementKey: profile.managementKey,
         managementKeyConfigured: profile.managementKeyConfigured,
         lastError: normalizeRefreshError(error),
@@ -1410,11 +1498,116 @@ export async function refreshControlPlaneProfileStates(profiles: ControlPlanePro
   };
 }
 
+export interface ControlPlaneServerRefreshResult {
+  profiles: ControlPlaneProfile[];
+  refreshed: number;
+  failed: number;
+  skipped: number;
+  succeededProfileIds: string[];
+  failedProfileIds: string[];
+  lastError: string;
+}
+
+/**
+ * 刷新一台逻辑 Server：依次探测它的所有通道（同一 stableServerId 的 profile），
+ * 任一通道可用即保持该 Server 就绪，并把真实节点身份同步到同凭据的其他通道。
+ */
+export async function refreshControlPlaneServerProfiles(
+  target: Pick<ControlPlaneProfile, 'id' | 'stableServerId'> | string,
+  options: {
+    timeoutMs?: number;
+    fetchImpl?: typeof fetch;
+    profiles?: ControlPlaneProfile[];
+  } = {}
+): Promise<ControlPlaneServerRefreshResult> {
+  const source = Array.isArray(options.profiles) && options.profiles.length > 0
+    ? options.profiles
+    : listControlPlaneProfiles();
+  const targetId = typeof target === 'string' ? normalizeText(target, 96) : normalizeText(target.id, 96);
+  const targetStable = typeof target === 'string' ? '' : normalizeText(target.stableServerId, 96);
+  const targetProfile = source.find((profile) => profile.id === targetId)
+    || source.find((profile) => targetStable && profile.stableServerId === targetStable)
+    || null;
+  if (!targetProfile) {
+    return {
+      profiles: source,
+      refreshed: 0,
+      failed: 0,
+      skipped: 0,
+      succeededProfileIds: [],
+      failedProfileIds: [],
+      lastError: 'server_not_found'
+    };
+  }
+  const grouped = source.filter((profile) => profile.stableServerId === targetProfile.stableServerId);
+  const members = grouped.length > 0 ? grouped : [targetProfile];
+  let refreshed = 0;
+  let failed = 0;
+  let skipped = 0;
+  let lastError = '';
+  const succeededProfileIds: string[] = [];
+  const failedProfileIds: string[] = [];
+  for (const member of members) {
+    if (!isControlPlaneProfileRefreshable(member)) {
+      skipped += 1;
+      continue;
+    }
+    try {
+      await refreshControlPlaneDeviceState(member, options);
+      refreshed += 1;
+      succeededProfileIds.push(member.id);
+    } catch (error) {
+      const message = normalizeRefreshError(error);
+      saveControlPlaneProfile({
+        name: member.name,
+        stableServerId: member.stableServerId,
+        endpoint: member.endpoint,
+        routes: member.routes,
+        activeRouteId: member.activeRouteId,
+        descriptor: member.descriptor,
+        state: isControlPlaneManagementKeyConfigured(member) ? 'degraded' : 'offline',
+        managementKey: member.managementKey,
+        managementKeyConfigured: member.managementKeyConfigured,
+        lastError: message
+      });
+      failed += 1;
+      failedProfileIds.push(member.id);
+      lastError = message;
+    }
+  }
+  return {
+    profiles: listControlPlaneProfiles(),
+    refreshed,
+    failed,
+    skipped,
+    succeededProfileIds,
+    failedProfileIds,
+    lastError
+  };
+}
+
 export function removeControlPlaneProfile(profileId: string): ControlPlaneProfile[] {
   const id = normalizeText(profileId, 96);
   const next = readProfiles().filter((profile) => profile.id !== id);
   writeProfiles(next);
   removeSharedControlPlaneProfile(id);
+  return next;
+}
+
+/** 移除一台逻辑 Server（它的所有通道），而不是只删掉其中一个通道。 */
+export function removeControlPlaneServer(profileId: string): ControlPlaneProfile[] {
+  const id = normalizeText(profileId, 96);
+  const profiles = readProfiles();
+  const target = profiles.find((profile) => profile.id === id) || null;
+  if (!target) return profiles;
+  const ids = new Set(
+    profiles
+      .filter((profile) => profile.stableServerId === target.stableServerId)
+      .map((profile) => profile.id)
+  );
+  const next = profiles.filter((profile) => !ids.has(profile.id));
+  writeProfiles(next);
+  ids.forEach((profileIdToRemove) => removeSharedControlPlaneProfile(profileIdToRemove));
   return next;
 }
 

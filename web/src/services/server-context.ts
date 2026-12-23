@@ -10,6 +10,7 @@ import {
   resolveCurrentControlPlaneProfile
 } from './control-plane-selection';
 import { isSameServerOrigin } from './webui-auth-transport';
+import { buildServerRouteRows } from './server-route-presentation';
 
 /* ── Server 上下文（R1）：当前激活的 server 是哪个，数据该从哪取 ──
  * 单一真相：激活 profile → { profile, endpoint, managementKey, isLocal }。
@@ -37,11 +38,16 @@ export function resolveServerContext(): ServerContext {
   const profile = active.profile;
   const endpoint = String(profile?.endpoint || '');
   const isLocal = isSameOriginEndpoint(endpoint);
+  const logicalRow = profile
+    ? buildServerRouteRows(profiles, active.profileId).find((row) => row.profileIds.includes(profile.id)) || null
+    : null;
   return {
     profile: profile || null,
     profileId: active.profileId || '',
     // 本机不显示 127.0.0.1，显示「本机」（可读性）。
-    displayName: profile ? (isLocal ? '本机' : String(profile.name || endpoint || profile.id)) : '本机',
+    displayName: profile
+      ? (isLocal ? '本机' : String(logicalRow?.logicalName || profile.name || endpoint || profile.id))
+      : '本机',
     endpoint,
     managementKey: String(profile?.managementKey || ''),
     isLocal,

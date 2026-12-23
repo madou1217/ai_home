@@ -198,8 +198,10 @@ export default function ControlPlaneSettingsSection({
               options={serverRouteRows.map((row) => ({
                 value: row.profile.id,
                 label: row.authorizationPending
-                  ? `${row.profile.name || row.profile.endpoint}（待授权）`
-                  : row.profile.name || row.profile.endpoint || row.profile.id,
+                  ? `${row.logicalName || row.profile.name || row.profile.endpoint}（待授权）`
+                  : row.profiles.length > 1
+                    ? `${row.logicalName || row.profile.name || row.profile.endpoint}（${row.profiles.length} 条通道）`
+                    : row.logicalName || row.profile.name || row.profile.endpoint || row.profile.id,
                 disabled: row.authorizationPending
               }))}
             />

@@ -100,7 +100,7 @@ export default function MobileServers(_props: MobilePageProps) {
   const [formSeed, setFormSeed] = useState<ServerFormSeed | null>(null);
 
   const detailRow = useMemo(
-    () => serverRouteRows.find((row) => row.profile.id === detailId) || null,
+    () => serverRouteRows.find((row) => row.stableServerId === detailId || row.profileIds.includes(detailId)) || null,
     [serverRouteRows, detailId]
   );
 
@@ -137,12 +137,13 @@ export default function MobileServers(_props: MobilePageProps) {
       danger: true
     });
     if (!confirmed) return;
-    if (detailId === profile.id) setDetailId('');
+    if (detailRow?.profileIds.includes(profile.id) || detailId === profile.id) setDetailId('');
     await servers.removeControlPlane(profile.id);
   };
 
   const rowActions = (row: ServerRouteRow): SwipeAction[] => {
     const { profile } = row;
+    const active = row.profileIds.includes(activeControlPlaneId);
     const remove: SwipeAction = {
       key: 'remove',
       label: '移除',
@@ -162,21 +163,21 @@ export default function MobileServers(_props: MobilePageProps) {
         label: '设为默认',
         icon: <StarOutlined />,
         tone: 'primary',
-        disabled: profile.id === activeControlPlaneId,
+        disabled: active,
         onAction: () => servers.selectControlPlane(profile.id)
       },
       {
         key: 'refresh',
         label: '同步',
         icon: <ReloadOutlined />,
-        disabled: checkingControlPlaneId === profile.id,
+        disabled: row.profileIds.includes(checkingControlPlaneId),
         onAction: () => servers.refreshControlPlane(profile)
       },
       remove
     ];
   };
 
-  const activeRow = serverRouteRows.find((row) => row.profile.id === activeControlPlaneId) || null;
+  const activeRow = serverRouteRows.find((row) => row.profileIds.includes(activeControlPlaneId)) || null;
   const activeStatus = activeRow ? rowStatus(activeRow) : null;
 
   const toolbar = (
@@ -255,13 +256,14 @@ export default function MobileServers(_props: MobilePageProps) {
             {serverRouteRows.map((row) => {
               const { profile } = row;
               const status = rowStatus(row);
-              const active = profile.id === activeControlPlaneId;
-              const name = profile.name || profile.endpoint;
+              const active = row.profileIds.includes(activeControlPlaneId);
+              const checking = row.profileIds.includes(checkingControlPlaneId);
+              const name = row.logicalName || profile.name || profile.endpoint;
               return (
                 <SwipeRow
                   key={row.stableServerId}
                   actions={rowActions(row)}
-                  onTap={() => setDetailId(profile.id)}
+                  onTap={() => setDetailId(row.stableServerId)}
                   ariaLabel={`${name}，${status.label}${active ? '，默认' : ''}`}
                 >
                   <span className={`mhud-row__icon mhud-tone--${status.tone}`} aria-hidden="true">
@@ -269,13 +271,16 @@ export default function MobileServers(_props: MobilePageProps) {
                   </span>
                   <span className="mhud-row__main">
                     <span className="mhud-row__title">{name}</span>
-                    <span className="mhud-row__meta">{profile.endpoint}</span>
+                    <span className="mhud-row__meta">
+                      {row.profiles.length > 1 ? `${row.profiles.length} 条通道 · ` : ''}
+                      {profile.endpoint}
+                    </span>
                     <span className="mhud-row__meta">
                       {row.authorizationPending ? '输入 Management Key 后即可连接' : metricsText(profile) || '尚未同步'}
                     </span>
                   </span>
                   <span className="mhud-row__side">
-                    <StatusText tone={status.tone} label={checkingControlPlaneId === profile.id ? '同步中' : status.label} />
+                    <StatusText tone={status.tone} label={checking ? '同步中' : status.label} />
                     {active ? <span className={remote.badge}>默认</span> : null}
                   </span>
                 </SwipeRow>
@@ -289,7 +294,7 @@ export default function MobileServers(_props: MobilePageProps) {
         open={Boolean(detailRow)}
         onClose={() => setDetailId('')}
         code="SERVER"
-        title={detailRow ? detailRow.profile.name || detailRow.profile.endpoint : ''}
+        title={detailRow ? detailRow.logicalName || detailRow.profile.name || detailRow.profile.endpoint : ''}
         footer={detailRow ? (
           detailRow.authorizationPending ? (
             <>
@@ -300,7 +305,7 @@ export default function MobileServers(_props: MobilePageProps) {
             <>
               <Button
                 icon={<ReloadOutlined />}
-                loading={checkingControlPlaneId === detailRow.profile.id}
+                loading={detailRow.profileIds.includes(checkingControlPlaneId)}
                 onClick={() => servers.refreshControlPlane(detailRow.profile)}
               >
                 同步
@@ -308,10 +313,10 @@ export default function MobileServers(_props: MobilePageProps) {
               <Button
                 type="primary"
                 icon={<StarOutlined />}
-                disabled={detailRow.profile.id === activeControlPlaneId}
+                disabled={detailRow.profileIds.includes(activeControlPlaneId)}
                 onClick={() => servers.selectControlPlane(detailRow.profile.id)}
               >
-                {detailRow.profile.id === activeControlPlaneId ? '已是默认' : '设为默认'}
+                {detailRow.profileIds.includes(activeControlPlaneId) ? '已是默认' : '设为默认'}
               </Button>
             </>
           )
@@ -452,7 +457,7 @@ function ServerDetail({
                   <span className={`hud-led hud-led--${tone === 'muted' ? 'info' : tone}`} aria-hidden="true" />
                   <span className={styles.routeMain}>
                     <span className={styles.routeKind}>
-                      {route.kindLabel}
+                      {route.channelLabel || route.kindLabel}
                       {route.primary ? <span className={remote.badge}>{route.roleLabel}</span> : null}
                     </span>
                     <code className={styles.routeEndpoint}>{route.endpointLabel}</code>

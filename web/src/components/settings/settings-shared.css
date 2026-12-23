@@ -89,6 +89,36 @@
 .server-setup-error.ant-typography {
   overflow-wrap: anywhere;
 }
+.server-setup-channels {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.server-setup-channel {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--hos-text-caption);
+  line-height: 1.4;
+}
+.server-setup-channel-label {
+  color: var(--color-text);
+  font-weight: 600;
+}
+.server-setup-channel-health {
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--hos-text-caption);
+}
+.server-setup-channel .server-setup-endpoint.ant-typography {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
 .ant-tag.server-setup-detail-tag {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums slashed-zero;

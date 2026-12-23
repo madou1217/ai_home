@@ -97,6 +97,7 @@ export async function connectControlPlaneProfile(input: ConnectControlPlaneProfi
   // 直接传空串会把已存的 key 清掉，等于把这条 server 弄废。
   // 上面的校验已保证：留空只在 existing 已配置 key 时允许。
   const saveInput: ControlPlaneProfileSaveInput = {
+    id: existing?.id,
     name: String(input.name || '').trim(),
     stableServerId: existing?.stableServerId,
     endpoint,

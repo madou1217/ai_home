@@ -16,6 +16,7 @@ import {
   syncSharedControlPlaneProfiles
 } from '@/services/control-plane-profiles';
 import type { ControlPlaneProfile } from '@/types';
+import { buildServerRouteRows } from '@/services/server-route-presentation';
 import { buildAppHref } from '@/services/app-navigation';
 import styles from './ControlPlaneProfileSelect.module.css';
 
@@ -54,8 +55,8 @@ function getWindowEventTarget() {
   return window;
 }
 
-function getProfileLabel(profile: ControlPlaneProfile) {
-  const name = String(profile.name || profile.endpoint || profile.id).trim();
+function getProfileLabel(profile: ControlPlaneProfile, logicalName?: string) {
+  const name = String(logicalName || profile.name || profile.endpoint || profile.id).trim();
   if (profile.state === 'ready') return name;
   const state = profile.state === 'degraded'
     ? '异常'
@@ -69,10 +70,10 @@ function isLocalProfileEndpoint(endpoint?: string) {
 }
 
 // 显示已配置的设备名，回环隧道不能按主机名误标为本机。
-function getProfileShortName(profile: ControlPlaneProfile | null) {
+function getProfileShortName(profile: ControlPlaneProfile | null, logicalName?: string) {
   if (!profile) return '未连接';
   if (isLocalProfileEndpoint(profile.endpoint)) return '本机';
-  return `远端 · ${String(profile.name || profile.endpoint || profile.id)}`;
+  return `远端 · ${String(logicalName || profile.name || profile.endpoint || profile.id)}`;
 }
 
 function resolveProfileSelection(profiles: ControlPlaneProfile[], activeProfileId?: string) {
@@ -107,6 +108,14 @@ function ControlPlaneProfileSelectBody({
   const selectedProfile = useMemo(() => (
     profiles.find((profile) => profile.id === selectedProfileId) || null
   ), [profiles, selectedProfileId]);
+  const serverRows = useMemo(
+    () => buildServerRouteRows(profiles, selectedProfileId),
+    [profiles, selectedProfileId]
+  );
+  const selectedRow = useMemo(
+    () => serverRows.find((row) => row.profileIds.includes(selectedProfileId)) || null,
+    [serverRows, selectedProfileId]
+  );
 
   useEffect(() => {
     setSelectedProfileId((current) => {
@@ -169,12 +178,12 @@ function ControlPlaneProfileSelectBody({
     );
   }
 
-  const isLocal = isLocalProfileEndpoint(selectedProfile?.endpoint);
-  const canSwitch = !disabled && profiles.length >= 2;
-  const menuItems = profiles.map((profile) => ({
-    key: profile.id,
-    icon: isLocalProfileEndpoint(profile.endpoint) ? <DesktopOutlined /> : <CloudServerOutlined />,
-    label: getProfileLabel(profile)
+  const isLocal = isLocalProfileEndpoint(selectedRow?.profile.endpoint || selectedProfile?.endpoint);
+  const canSwitch = !disabled && serverRows.length >= 2;
+  const menuItems = serverRows.map((row) => ({
+    key: row.profile.id,
+    icon: isLocalProfileEndpoint(row.profile.endpoint) ? <DesktopOutlined /> : <CloudServerOutlined />,
+    label: getProfileLabel(row.profile, row.logicalName)
   }));
 
   const handleSelect = async (nextId: string) => {
@@ -221,7 +230,7 @@ function ControlPlaneProfileSelectBody({
           ) : (
             <CloudServerOutlined className={styles.serverIcon} />
           )}
-          <span className={styles.serverName}>{getProfileShortName(selectedProfile)}</span>
+          <span className={styles.serverName}>{getProfileShortName(selectedProfile, selectedRow?.logicalName)}</span>
           {canSwitch ? <DownOutlined className={styles.caret} /> : null}
         </button>
       </Dropdown>

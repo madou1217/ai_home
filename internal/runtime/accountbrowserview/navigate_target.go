@@ -54,13 +54,22 @@ func ValidateNavigateTarget(raw string) error {
 	if err != nil || len(addresses) == 0 {
 		return errNavigateTargetBlocked
 	}
+	// A transparent proxy in fake-IP mode answers every name with a benchmark
+	// address (and often a synthetic IPv6 companion). Once any answer is in that
+	// range, none of them describe the real destination: the proxy resolves the
+	// name upstream, so per-address private checks would only produce false
+	// blocks (observed: 198.18.x + fd12:: ULA for public names).
+	fakeIP := false
 	for _, address := range addresses {
-		// Transparent proxies with fake-IP DNS map every name into 198.18.0.0/15.
-		// Those answers do not describe the real destination, so they cannot be
-		// used to prove that a name is public or private.
 		if v4 := address.IP.To4(); v4 != nil && benchmarkRange.Contains(v4) {
-			continue
+			fakeIP = true
+			break
 		}
+	}
+	if fakeIP {
+		return nil
+	}
+	for _, address := range addresses {
 		if !isPublicAddress(address.IP) {
 			return errNavigateTargetBlocked
 		}

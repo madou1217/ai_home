@@ -64,7 +64,7 @@ func (item *Requirement) sessionOriginAt(i int) (string, error) {
 		if last.Stage == "review" && (parent.Status == "failed" || parent.Status == "blocked") && authorized("retry-review") {
 			break
 		}
-		resume := parent.Status == "paused" && authorized("resume")
+		resume := (parent.Status == "paused" || resumableBlockedStage(parent)) && authorized("resume")
 		loop := item.Mode == ModeLoop && last.Stage == "do" && parent.Status == "completed" &&
 			parent.BoundaryTurnID == parent.TurnID && parent.BoundarySHA != "" && parent.BoundarySHA == last.InputBoundarySHA
 		if (!resume && !loop) || parent.ReviewHistory != last.ReviewHistory || parent.SessionID != last.SessionID || parent.TurnID == last.TurnID {

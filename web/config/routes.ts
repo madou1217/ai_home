@@ -174,6 +174,13 @@ const nodeRoutes = [
     icon: "global",
   },
   {
+    // Detached OS window for the same surface; the in-app float opens this.
+    path: "/browser-window",
+    component: "./BrowserWindow",
+    layout: false,
+    hideInMenu: true,
+  },
+  {
     name: "设置",
     path: "/settings",
     component: "./Settings",

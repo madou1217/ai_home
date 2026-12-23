@@ -7,6 +7,7 @@ import dayjs from 'dayjs';
 import { providerNames } from '@/components/chat/ProviderIcon';
 import { InlineNote } from '@/components/ui/InlineNote';
 import { openExternalUrl } from '@/services/open-external-url';
+import { useBrowserFloat } from '@/features/browser-float/browser-float-context';
 import type { AccountAddJob } from '@/types';
 import type { ProviderAuthMethodSources } from '@/services/api';
 import './account-overlays.css';
@@ -249,6 +250,7 @@ export function AuthProgressModal({
 }: AuthProgressModalProps) {
   // 服务端中介流程（zcode server-flow）：没有本机回调，界面只展示授权链接并等待上游轮询结果。
   const navigate = useNavigate();
+  const browserFloat = useBrowserFloat();
   const sessionFlow = Boolean(
     addJob?.sessionFlow || /:server-flow$/.test(String(addJob?.authStrategy || ''))
   );
@@ -258,9 +260,17 @@ export function AuthProgressModal({
     if (!text || !jobId) return;
     try {
       window.sessionStorage.setItem(`aih:account-browser:oauth:${jobId}`, text);
-      const query = new URLSearchParams({ authJob: jobId });
       const provider = String(addJob?.provider || '').trim();
       const accountRef = String(addJob?.accountRef || '').trim();
+      // The app-shell floating browser keeps authorization in the WebUI; the
+      // route remains the fallback outside the shell (detached/tests).
+      if (browserFloat) {
+        browserFloat.open(provider && accountRef
+          ? { scope: 'account', provider, accountRef, initialUrl: text }
+          : { scope: 'job', authJob: jobId, initialUrl: text });
+        return;
+      }
+      const query = new URLSearchParams({ authJob: jobId });
       if (provider && accountRef) {
         query.set('provider', provider);
         query.set('accountRef', accountRef);

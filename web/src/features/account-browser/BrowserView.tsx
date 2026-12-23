@@ -4,7 +4,9 @@ import {
   ArrowLeftOutlined,
   ArrowRightOutlined,
   CloseCircleOutlined,
+  CompressOutlined,
   DesktopOutlined,
+  ExportOutlined,
   FormOutlined,
   GlobalOutlined,
   ImportOutlined,
@@ -65,6 +67,11 @@ export interface BrowserViewProps {
   /** Optional server-validated account scope; absent keeps the studio task scope. */
   scope?: BrowserSurfaceScope;
   initialUrl?: string;
+  /** Detached windows start without the confirmation dialog; opening them was the consent. */
+  autoStart?: boolean;
+  /** Present only on the full page; the float and detached window omit them. */
+  onOpenFloat?: () => void;
+  onDetachWindow?: () => void;
 }
 
 function targetMatches(target: Target, requiredServerId?: string) {
@@ -231,6 +238,8 @@ interface BrowserStatusBarProps {
   importEnabled: boolean;
   importBusy: boolean;
   onImport: () => void;
+  onOpenFloat?: () => void;
+  onDetachWindow?: () => void;
   onRetryCapabilities: () => void;
 }
 
@@ -247,6 +256,8 @@ function BrowserStatusBar({
   importEnabled,
   importBusy,
   onImport,
+  onOpenFloat,
+  onDetachWindow,
   onRetryCapabilities,
 }: BrowserStatusBarProps) {
   const statusTagState: SettingStatusState = capabilityLoading && idle
@@ -274,6 +285,16 @@ function BrowserStatusBar({
       </div>
 
       <div className={styles.statusActions}>
+        {onOpenFloat ? (
+          <AppButton size="small" type="text" icon={<CompressOutlined />} title="在 WebUI 浮窗中打开" onClick={onOpenFloat}>
+            浮窗
+          </AppButton>
+        ) : null}
+        {onDetachWindow ? (
+          <AppButton size="small" type="text" icon={<ExportOutlined />} title="分离为独立窗口" onClick={onDetachWindow}>
+            分离
+          </AppButton>
+        ) : null}
         <AppButton
           size="small"
           type="text"
@@ -414,7 +435,7 @@ function BrowserSurfacePlaceholder({
   );
 }
 
-export default function BrowserView({ requiredServerId, embedded = false, active: visible = true, scope, initialUrl }: BrowserViewProps) {
+export default function BrowserView({ requiredServerId, embedded = false, active: visible = true, scope, initialUrl, autoStart = false, onOpenFloat, onDetachWindow }: BrowserViewProps) {
   const boundServerId = requiredServerId?.trim();
   const requestedScopeKey = scope?.scope === 'account'
     ? `account:${scope.provider || ''}:${scope.accountRef || ''}`
@@ -860,6 +881,22 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     } catch (failure) { fail(browserViewErrorMessage(failure)); }
   };
 
+  const autoStartedRef = useRef(false);
+  useEffect(() => {
+    if (!autoStart || autoStartedRef.current) return;
+    if (state !== 'disconnected' || capabilityLoading || !capabilities?.supported) return;
+    const snapshot = capabilityRef.current;
+    if (!snapshot || !targetIsCurrent(snapshot.target)
+      || !snapshot.value.transports?.includes('http-stream-v1')) return;
+    // Opening the detached window is the explicit user action; do not ask again.
+    autoStartedRef.current = true;
+    // Give the page we were detached from a moment to release the single
+    // server-side control lease before claiming it. This timer is intentionally
+    // not tied to effect cleanup: dependency changes would otherwise cancel it
+    // before it fires, and the ref already prevents a second run.
+    window.setTimeout(() => { startConnection(snapshot); }, 800);
+  }, [autoStart, state, capabilityLoading, capabilities, targetIsCurrent, startConnection]);
+
   const start = () => {
     const snapshot = capabilityRef.current;
     if (!ownerRef.current.active || !snapshot?.value.supported || !snapshot.value.transports?.includes('http-stream-v1') || !targetIsCurrent(snapshot.target) || confirmationRef.current) return;
@@ -1048,6 +1085,8 @@ export default function BrowserView({ requiredServerId, embedded = false, active
           importEnabled={active}
           importBusy={importBusy}
           onImport={openImportModal}
+          onOpenFloat={onOpenFloat}
+          onDetachWindow={onDetachWindow}
           onRetryCapabilities={() => retryCapabilitiesRef.current?.()}
         />
 

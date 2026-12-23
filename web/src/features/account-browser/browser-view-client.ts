@@ -85,6 +85,8 @@ export type BrowserSurfaceScope = {
   width?: number;
   height?: number;
   useProxy?: boolean;
+  /** First page for the surface; not part of the server scope body. */
+  initialUrl?: string;
 };
 
 export interface BrowserTab {

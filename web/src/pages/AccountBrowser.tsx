@@ -1,11 +1,14 @@
 import { useMemo } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import BrowserView from '@/features/account-browser/BrowserView';
+import { useBrowserFloat } from '@/features/browser-float/browser-float-context';
 
 const authStoragePrefix = 'aih:account-browser:oauth:';
 
 export default function AccountBrowserPage() {
   const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const browserFloat = useBrowserFloat();
   const provider = String(params.get('provider') || '').trim();
   const accountRef = String(params.get('accountRef') || '').trim();
   const authJob = String(params.get('authJob') || '').trim();
@@ -21,5 +24,36 @@ export default function AccountBrowserPage() {
     : requestedScope === 'job' && authJob
       ? { scope: 'job' as const, authJob }
       : undefined;
-  return <BrowserView scope={browserScope} initialUrl={initialUrl} />;
+
+  const openDetachedWindow = () => {
+    const query = new URLSearchParams({ auto: '1' });
+    if (browserScope?.scope) query.set('scope', browserScope.scope);
+    if (provider) query.set('provider', provider);
+    if (accountRef) query.set('accountRef', accountRef);
+    if (authJob) query.set('authJob', authJob);
+    if (initialUrl) query.set('url', initialUrl);
+    const popup = window.open(
+      `/ui/browser-window?${query.toString()}`,
+      'aih-browser-window',
+      'popup=yes,width=1100,height=800',
+    );
+    // Leaving this page unmounts the in-page surface and releases the server slot.
+    if (popup) navigate('/dashboard');
+  };
+
+  const openFloat = browserFloat
+    ? () => {
+        browserFloat.open({ ...(browserScope || { scope: 'task' }), ...(initialUrl ? { initialUrl } : {}) });
+        navigate('/dashboard');
+      }
+    : undefined;
+
+  return (
+    <BrowserView
+      scope={browserScope}
+      initialUrl={initialUrl}
+      onOpenFloat={openFloat}
+      onDetachWindow={openDetachedWindow}
+    />
+  );
 }

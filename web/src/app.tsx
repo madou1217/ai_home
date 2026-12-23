@@ -9,6 +9,8 @@ import { MarkdownWorkspaceProvider } from "@/features/markdown-editor/MarkdownWo
 import { legacyMarkdownLocation } from "@/features/markdown-editor/markdown-route";
 import AppInstallTaskQueue from "@/components/task-queue/AppInstallTaskQueue";
 import ChatMiniWindow from "@/features/chat-runtime/ChatMiniWindow";
+import { BrowserFloatProvider } from "@/features/browser-float/browser-float-context";
+import BrowserFloatHost from "@/features/browser-float/BrowserFloatHost";
 import HudEffects from "@/components/hud/HudEffects";
 import { HudBrand, HudTelemetryBar, HudToggles } from "@/components/hud/HudHeader";
 import HudRouteStage from "@/components/hud/HudRouteStage";
@@ -319,7 +321,7 @@ export const layout = ({ initialState }: any) => {
       );
       const canRenderDataPlane = isGoAccountsPreview || profileGate.ready;
       return (
-        <>
+        <BrowserFloatProvider>
           {/* 页面级渲染兜底：单页 render 抛错不再整树卸载成白屏 */}
           <AppErrorBoundary>
             {/* 手机视口：MobileApp 按路由渲染独立的移动端 HUD 页面（web/src/mobile），桌面页不挂载 */}
@@ -334,7 +336,13 @@ export const layout = ({ initialState }: any) => {
               <ChatMiniWindow />
             </AppErrorBoundary>
           )}
-        </>
+          {/* 浏览器浮窗与终端浮窗并列挂在壳层，切换路由不丢。 */}
+          {canRenderDataPlane && (
+            <AppErrorBoundary>
+              <BrowserFloatHost />
+            </AppErrorBoundary>
+          )}
+        </BrowserFloatProvider>
       );
     },
     ...initialState?.settings,

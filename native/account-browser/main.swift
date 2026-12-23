@@ -59,6 +59,9 @@ DispatchQueue.global(qos:.userInitiated).async {
           if isStopped(){return}
           do {
             try input.resizeWindow(width: CGFloat(width), height: CGFloat(height))
+            // ScreenCaptureKit snapshots the window frame when the stream starts;
+            // give the window server a moment to publish the new geometry.
+            try? await Task.sleep(nanoseconds: 350_000_000)
             await capture.restart()
           } catch {
             emit(["type":"resize_error","error":(error as? SurfaceFailure)?.code ?? "browser_window_resize_failed"])

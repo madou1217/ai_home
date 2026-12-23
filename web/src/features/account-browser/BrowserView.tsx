@@ -764,20 +764,40 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     const node = surfaceRef.current;
     if (!node || typeof ResizeObserver === 'undefined') return undefined;
     let timer: number | null = null;
-    const observer = new ResizeObserver(() => {
-      if (timer !== null) window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        const width = Math.min(2560, Math.max(320, Math.round(node.clientWidth)));
-        const height = Math.min(1600, Math.max(240, Math.round(node.clientHeight)));
-        // Hidden float tabs report zero-sized surfaces; never shrink the
-        // native window just because another tab is active.
-        if (width < 100 || height < 100) return;
-        const key = `${width}x${height}`;
-        if (lastResizeRef.current === key) return;
+    let desired: { width: number; height: number } | null = null;
+    let attempts = 0;
+    const attempt = () => {
+      timer = null;
+      if (!desired) return;
+      const { width, height } = desired;
+      // Hidden float tabs report zero-sized surfaces; never shrink the
+      // native window just because another tab is active.
+      if (width < 100 || height < 100) { desired = null; return; }
+      const key = `${width}x${height}`;
+      if (lastResizeRef.current === key) { desired = null; return; }
+      // A capture restart makes the last frame briefly stale. Retry instead of
+      // marking the size as applied, otherwise the native window stays at the
+      // old geometry and the surface shows black bars forever.
+      if (!lastFrameRef.current || Date.now() - lastFrameRef.current > frameExpiry) {
+        if (attempts++ < 20) timer = window.setTimeout(attempt, 400);
+        return;
+      }
+      if (send({ type: 'resize', width, height })) {
         lastResizeRef.current = key;
-        if (!lastFrameRef.current || Date.now() - lastFrameRef.current > frameExpiry) return;
-        send({ type: 'resize', width, height });
-      }, 300);
+        desired = null;
+        attempts = 0;
+      } else if (attempts++ < 20) {
+        timer = window.setTimeout(attempt, 400);
+      }
+    };
+    const observer = new ResizeObserver(() => {
+      desired = {
+        width: Math.min(2560, Math.max(320, Math.round(node.clientWidth))),
+        height: Math.min(1600, Math.max(240, Math.round(node.clientHeight))),
+      };
+      attempts = 0;
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(attempt, 250);
     });
     observer.observe(node);
     return () => {

@@ -103,15 +103,22 @@ final class BrowserInput {
     let element = AXUIElementCreateApplication(pid)
     var target: AXUIElement?
     var value: CFTypeRef?
-    if AXUIElementCopyAttributeValue(element, kAXMainWindowAttribute as CFString, &value) == .success,
-      let raw = value, CFGetTypeID(raw) == AXUIElementGetTypeID() {
-      target = (raw as! AXUIElement)
-    } else if AXUIElementCopyAttributeValue(element, kAXFocusedWindowAttribute as CFString, &value) == .success,
-      let raw = value, CFGetTypeID(raw) == AXUIElementGetTypeID() {
-      target = (raw as! AXUIElement)
-    } else if AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value) == .success,
+    // Prefer the window the capture is bound to. The main/focused window may be
+    // an auxiliary browser window, and resizing that would leave the captured
+    // window at its old size.
+    if AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value) == .success,
       let windows = value as? [AXUIElement] {
       target = windows.first(where: windowMatchesCapture) ?? windows.first
+    }
+    if target == nil,
+      AXUIElementCopyAttributeValue(element, kAXMainWindowAttribute as CFString, &value) == .success,
+      let raw = value, CFGetTypeID(raw) == AXUIElementGetTypeID() {
+      target = (raw as! AXUIElement)
+    }
+    if target == nil,
+      AXUIElementCopyAttributeValue(element, kAXFocusedWindowAttribute as CFString, &value) == .success,
+      let raw = value, CFGetTypeID(raw) == AXUIElementGetTypeID() {
+      target = (raw as! AXUIElement)
     }
     guard let window = target else { throw SurfaceFailure("browser_window_unavailable") }
     var size = CGSize(width: width, height: height)

@@ -25,6 +25,8 @@ export interface ControlPlaneApiClientOptions {
   managementKey?: string;
   /** 远程 profile 走当前 Server 的同源代理时使用。 */
   serverId?: string;
+  /** 同源代理按 Server 已登记的路由通道转发（仅限 profile.routes 内的 endpoint）。 */
+  routeEndpoint?: string;
   timeoutMs?: number;
   fetchImpl?: FetchLike;
 }
@@ -135,7 +137,9 @@ function resolveEventStreamFetch(options: { fetchImpl?: ControlPlaneEventStreamF
   return fetcher as ControlPlaneEventStreamFetch;
 }
 
-function buildJsonHeaders(managementKey: string, hasBody: boolean, serverId = '') {
+export const CONTROL_PLANE_ROUTE_ENDPOINT_HEADER = 'x-aih-route-endpoint';
+
+function buildJsonHeaders(managementKey: string, hasBody: boolean, serverId = '', routeEndpoint = '') {
   const headers: Record<string, string> = {
     accept: 'application/json'
   };
@@ -148,10 +152,13 @@ function buildJsonHeaders(managementKey: string, hasBody: boolean, serverId = ''
   if (serverId) {
     headers['x-aih-server-id'] = serverId;
   }
+  if (routeEndpoint) {
+    headers[CONTROL_PLANE_ROUTE_ENDPOINT_HEADER] = routeEndpoint;
+  }
   return headers;
 }
 
-function buildEventStreamHeaders(managementKey: string, serverId = '') {
+function buildEventStreamHeaders(managementKey: string, serverId = '', routeEndpoint = '') {
   const headers: Record<string, string> = {
     accept: 'text/event-stream'
   };
@@ -160,6 +167,9 @@ function buildEventStreamHeaders(managementKey: string, serverId = '') {
   }
   if (serverId) {
     headers['x-aih-server-id'] = serverId;
+  }
+  if (routeEndpoint) {
+    headers[CONTROL_PLANE_ROUTE_ENDPOINT_HEADER] = routeEndpoint;
   }
   return headers;
 }
@@ -249,6 +259,7 @@ export class ControlPlaneApiClient {
   readonly endpoint: string;
   private readonly managementKey: string;
   private readonly serverId: string;
+  private readonly routeEndpoint: string;
   private readonly timeoutMs: number;
   private readonly fetchImpl?: FetchLike;
 
@@ -256,6 +267,7 @@ export class ControlPlaneApiClient {
     this.endpoint = normalizeControlPlaneEndpoint(options.endpoint);
     this.managementKey = normalizeText(options.managementKey, 4096);
     this.serverId = normalizeText(options.serverId, 96);
+    this.routeEndpoint = normalizeControlPlaneEndpoint(normalizeText(options.routeEndpoint, 2048));
     this.timeoutMs = Math.max(1000, Number(options.timeoutMs) || DEFAULT_CONTROL_PLANE_TIMEOUT_MS);
     this.fetchImpl = options.fetchImpl;
     if (!this.endpoint) {
@@ -285,7 +297,7 @@ export class ControlPlaneApiClient {
     }
     return {
       url: this.buildEventSourceUrl(path),
-      headers: buildEventStreamHeaders(managementKey, this.serverId)
+      headers: buildEventStreamHeaders(managementKey, this.serverId, this.routeEndpoint)
     };
   }
 
@@ -321,7 +333,7 @@ export class ControlPlaneApiClient {
     try {
       const response = await resolveFetch({ fetchImpl: options.fetchImpl || this.fetchImpl })(this.buildHttpUrl(path), {
         method,
-        headers: buildJsonHeaders(managementKey, body !== undefined, this.serverId),
+        headers: buildJsonHeaders(managementKey, body !== undefined, this.serverId, this.routeEndpoint),
         credentials: 'omit',
         signal: controller.signal,
         body: body === undefined ? null : JSON.stringify(body)

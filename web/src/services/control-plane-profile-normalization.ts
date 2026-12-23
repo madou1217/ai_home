@@ -704,6 +704,20 @@ export function normalizeProfileNodes(value: unknown): ControlPlaneNodeSummary[]
     .slice(0, MAX_PROFILE_NODE_CACHE);
 }
 
+export function profileChannelLabel(name: string): string {
+  const trimmed = String(name || '').trim();
+  if (!trimmed) return '';
+  const match = trimmed.match(/[（(]([^（）()]*)[）)]\s*$/u);
+  return match && match[1].trim() ? match[1].trim() : trimmed;
+}
+
+export function logicalProfileName(name: string): string {
+  const trimmed = String(name || '').trim();
+  if (!trimmed) return '';
+  const stripped = trimmed.replace(/\s*[（(][^（）()]*[）)]\s*$/u, '').trim();
+  return stripped || trimmed;
+}
+
 export function normalizeProfile(value: unknown): ControlPlaneProfile | null {
   const source = value && typeof value === 'object' ? value as Partial<ControlPlaneProfile> : null;
   if (!source) return null;
@@ -735,12 +749,16 @@ export function normalizeProfile(value: unknown): ControlPlaneProfile | null {
     || stableServerIdentityFromCredential(managementKey)
     || suppliedStableServerId
     || endpointDerivedStableServerId;
+  const profileName = normalizeText(source.name, 120) || descriptor?.endpoint || legacyEndpoint;
+  const lastError = normalizeText(source.lastError, 512);
   const routes = migrateLegacyServerRoutes({
     endpoint: legacyEndpoint,
     connectionMode,
     broker,
     state,
-    routes: source.routes
+    routes: source.routes,
+    label: profileChannelLabel(profileName),
+    lastError
   });
   const activeRoute = selectProfileRoute(routes, source.activeRouteId, legacyEndpoint);
   const endpoint = activeRoute?.endpoint || legacyEndpoint;
@@ -748,7 +766,7 @@ export function normalizeProfile(value: unknown): ControlPlaneProfile | null {
   return {
     id,
     stableServerId,
-    name: normalizeText(source.name, 120) || descriptor?.endpoint || endpoint,
+    name: profileName,
     endpoint,
     routes,
     activeRouteId: activeRoute?.id || '',
@@ -770,7 +788,7 @@ export function normalizeProfile(value: unknown): ControlPlaneProfile | null {
     lastSessionsSyncAt: Math.max(0, Number(source.lastSessionsSyncAt) || 0),
     descriptor,
     lastCheckedAt: Math.max(0, Number(source.lastCheckedAt) || 0),
-    lastError: normalizeText(source.lastError, 512),
+    lastError,
     createdAt: Math.max(0, Number(source.createdAt) || now),
     updatedAt: Math.max(0, Number(source.updatedAt) || now)
   };

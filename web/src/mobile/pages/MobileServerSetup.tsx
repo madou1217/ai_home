@@ -319,7 +319,7 @@ export default function MobileServerSetup(_props: MobilePageProps) {
                     <span className="mhud-row__title">{name}</span>
                     <span className="mhud-row__meta">{profile.endpoint}</span>
                     <span className="mhud-row__meta">
-                      {row.profiles.length > 1 ? `${row.profiles.length} 条通道 · ` : ''}
+                      {row.routes.length > 1 ? `${row.routes.length} 条通道 · ` : ''}
                       {formatServerSetupProfileDetail(profile)}
                     </span>
                   </span>
@@ -382,7 +382,7 @@ export default function MobileServerSetup(_props: MobilePageProps) {
                   tone: getServerSetupProfileStatus(detailProfile).tone
                 },
                 { key: 'endpoint', label: 'Server 地址', value: detailProfile.endpoint },
-                ...(detailRow && detailRow.profiles.length > 1
+                ...(detailRow && detailRow.routes.length > 1
                   ? [{
                       key: 'channels',
                       label: '通道',

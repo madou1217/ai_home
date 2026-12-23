@@ -1716,6 +1716,8 @@ export type ServerRouteHealth = 'healthy' | 'degraded' | 'offline' | 'unknown';
 export interface ServerRoute {
   id: string;
   kind: ServerRouteKind;
+  /** 通道显示名（如 Cloudflare HTTPS / Tailscale / SSH Tunnel）；属于路由数据，不从展示层猜。 */
+  label: string;
   endpoint: string;
   viaServerId: string;
   health: ServerRouteHealth;
@@ -1725,6 +1727,7 @@ export interface ServerRoute {
   lastCheckedAt: number;
   lastSuccessAt: number;
   lastFailureAt: number;
+  lastError: string;
   updatedAt: number;
 }
 

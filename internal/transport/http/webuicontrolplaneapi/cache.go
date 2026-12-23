@@ -11,11 +11,12 @@ import (
 
 // RemoteProfile 是缓存索引中的控制面远端节点快照。
 type RemoteProfile struct {
-	ID            string
-	Name          string
-	Endpoint      string
-	ManagementKey string
-	Raw           map[string]any
+	ID             string
+	Name           string
+	Endpoint       string
+	ManagementKey  string
+	RouteEndpoints map[string]bool
+	Raw            map[string]any
 }
 
 type dbFileFingerprint struct {
@@ -97,12 +98,19 @@ func buildProfileIndex(store map[string]any) map[string]RemoteProfile {
 		if id == "" || endpoint == "" {
 			continue
 		}
+		routeEndpoints := map[string]bool{endpoint: true}
+		for _, item := range asAnyList(entry["routes"]) {
+			if routeEndpoint := normalizeEndpoint(object(item)["endpoint"]); routeEndpoint != "" {
+				routeEndpoints[routeEndpoint] = true
+			}
+		}
 		index[id] = RemoteProfile{
-			ID:            id,
-			Name:          text(entry["name"], 120),
-			Endpoint:      endpoint,
-			ManagementKey: text(entry["managementKey"], 4096),
-			Raw:           cloneMapShallowOrJSON(entry),
+			ID:             id,
+			Name:           text(entry["name"], 120),
+			Endpoint:       endpoint,
+			ManagementKey:  text(entry["managementKey"], 4096),
+			RouteEndpoints: routeEndpoints,
+			Raw:            cloneMapShallowOrJSON(entry),
 		}
 	}
 	return index

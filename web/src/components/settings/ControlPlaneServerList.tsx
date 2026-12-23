@@ -10,14 +10,9 @@ import {
   resolveProfileLifecycle,
   summarizeControlPlaneServerMetrics
 } from '@/components/control-plane/server-list-presentation';
-import type { ServerRouteRow, ServerRouteView } from '@/services/server-route-presentation';
+import type { ServerRouteRow } from '@/services/server-route-presentation';
+import ServerRouteChip from '@/components/control-plane/ServerRouteChip';
 import './ControlPlaneServerList.css';
-
-const ROUTE_HEALTH_LED: Record<string, string> = {
-  green: 'hud-led--ok',
-  orange: 'hud-led--warn',
-  red: 'hud-led--err'
-};
 
 interface ControlPlaneServerListProps {
   rows: ServerRouteRow[];
@@ -52,23 +47,6 @@ function buildMetricsNodes(profile: ControlPlaneProfile): ReactNode[] {
       <span key="sessions">会话 <b>{sessions}</b></span>
     )
   ].filter(Boolean);
-}
-
-function RouteChip({ route }: { route: ServerRouteView }) {
-  return (
-    <span
-      className={`cp-route-chip cp-route-chip--health-${route.healthColor}${route.primary ? ' cp-route-chip--primary' : ''}`}
-      title={route.endpoint}
-    >
-      <span
-        className={`cp-route-dot cp-route-dot--${route.healthColor} hud-led ${ROUTE_HEALTH_LED[route.healthColor] || ''}`}
-        aria-hidden="true"
-      />
-      <span className="cp-route-kind">{route.channelLabel || route.kindLabel}</span>
-      <span className="cp-route-endpoint">{route.endpointLabel}</span>
-      <span className="cp-route-rtt">{route.rttLabel}</span>
-    </span>
-  );
 }
 
 function ServerCardActions({
@@ -185,7 +163,7 @@ export default function ControlPlaneServerList({
                 </Space>
                 <div className="cp-server-meta">
                   <span>{row.stableServerId}</span>
-                  {row.profiles.length > 1 ? <span>{row.profiles.length} 条通道</span> : null}
+                  {row.routes.length > 1 ? <span>{row.routes.length} 条通道</span> : null}
                   <span title="显式 Server 参数">server={profile.id}</span>
                   {profile.lastError && <span className="cp-server-error">{profile.lastError}</span>}
                 </div>
@@ -205,7 +183,7 @@ export default function ControlPlaneServerList({
 
             {row.routes.length > 0 && (
               <div className="cp-route-row">
-                {row.routes.map((route) => <RouteChip key={route.id} route={route} />)}
+                {row.routes.map((route) => <ServerRouteChip key={route.id} route={route} />)}
               </div>
             )}
 

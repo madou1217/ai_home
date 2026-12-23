@@ -199,8 +199,8 @@ export default function ControlPlaneSettingsSection({
                 value: row.profile.id,
                 label: row.authorizationPending
                   ? `${row.logicalName || row.profile.name || row.profile.endpoint}（待授权）`
-                  : row.profiles.length > 1
-                    ? `${row.logicalName || row.profile.name || row.profile.endpoint}（${row.profiles.length} 条通道）`
+                  : row.routes.length > 1
+                    ? `${row.logicalName || row.profile.name || row.profile.endpoint}（${row.routes.length} 条通道）`
                     : row.logicalName || row.profile.name || row.profile.endpoint || row.profile.id,
                 disabled: row.authorizationPending
               }))}

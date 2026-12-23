@@ -167,6 +167,219 @@ func stableProfileID(endpoint string) string {
 	return "cp-" + strings.ToLower(strconv.FormatUint(uint64(hash), 36))
 }
 
+// credentialServerIdentity mirrors web/src/services/server-routes/server-route-normalizer.ts:
+// 旧数据缺少节点指纹时，同一 Management Key 仍归并为同一台逻辑 Server。
+func credentialServerIdentity(key string) string {
+	trimmed := strings.TrimSpace(key)
+	if trimmed == "" {
+		return ""
+	}
+	hash := uint32(2166136261)
+	for _, b := range []byte(trimmed) {
+		hash ^= uint32(b)
+		hash *= 16777619
+	}
+	return "key-" + strings.ToLower(strconv.FormatUint(uint64(hash), 36))
+}
+
+func isLearnedServerIdentity(value string) bool {
+	return strings.HasPrefix(strings.TrimSpace(value), "node-")
+}
+
+func logicalProfileName(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return ""
+	}
+	for _, pair := range [][2]string{{"(", ")"}, {"（", "）"}} {
+		if !strings.HasSuffix(trimmed, pair[1]) {
+			continue
+		}
+		index := strings.LastIndex(trimmed, pair[0])
+		if index < 0 {
+			continue
+		}
+		inner := trimmed[index+len(pair[0]) : len(trimmed)-len(pair[1])]
+		if strings.TrimSpace(inner) == "" || strings.ContainsAny(inner, "()（）") {
+			continue
+		}
+		stripped := strings.TrimSpace(trimmed[:index])
+		if stripped != "" {
+			return stripped
+		}
+	}
+	return trimmed
+}
+
+func profileChannelLabel(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return ""
+	}
+	for _, pair := range [][2]string{{"(", ")"}, {"（", "）"}} {
+		if !strings.HasSuffix(trimmed, pair[1]) {
+			continue
+		}
+		index := strings.LastIndex(trimmed, pair[0])
+		if index < 0 {
+			continue
+		}
+		inner := strings.TrimSpace(trimmed[index+len(pair[0]) : len(trimmed)-len(pair[1])])
+		if inner != "" && !strings.ContainsAny(inner, "()（）") {
+			return inner
+		}
+	}
+	return trimmed
+}
+
+func normalizeRouteKind(value any) string {
+	switch strings.ToLower(text(value, 32)) {
+	case "direct", "direct-lan":
+		return "direct"
+	case "relay", "relay-via-server":
+		return "relay-via-server"
+	default:
+		return ""
+	}
+}
+
+func normalizeRouteHealth(value any) string {
+	switch strings.ToLower(text(value, 32)) {
+	case "healthy", "degraded", "offline", "unknown":
+		return strings.ToLower(text(value, 32))
+	default:
+		return "unknown"
+	}
+}
+
+func legacyHealthFromState(state string) string {
+	switch state {
+	case "ready":
+		return "healthy"
+	case "degraded":
+		return "degraded"
+	case "offline":
+		return "offline"
+	default:
+		return "unknown"
+	}
+}
+
+func floatValue(value any) float64 {
+	switch typed := value.(type) {
+	case float64:
+		if math.IsNaN(typed) || math.IsInf(typed, 0) {
+			return 0
+		}
+		return typed
+	case int64:
+		return float64(typed)
+	case int:
+		return float64(typed)
+	case string:
+		parsed, err := strconv.ParseFloat(strings.TrimSpace(typed), 64)
+		if err == nil && !math.IsNaN(parsed) && !math.IsInf(parsed, 0) {
+			return parsed
+		}
+	}
+	return 0
+}
+
+func normalizeRoute(value any) map[string]any {
+	source := object(value)
+	endpoint := normalizeEndpoint(source["endpoint"])
+	kind := normalizeRouteKind(source["kind"])
+	if endpoint == "" || kind == "" {
+		return nil
+	}
+	viaServerID := normalizeStableServerID(source["viaServerId"])
+	id := text(source["id"], 128)
+	if id == "" {
+		identity := kind + "|" + endpoint + "|" + viaServerID
+		hash := uint32(2166136261)
+		for _, b := range []byte(identity) {
+			hash ^= uint32(b)
+			hash *= 16777619
+		}
+		id = "route-" + strings.ToLower(strconv.FormatUint(uint64(hash), 36))
+	}
+	return map[string]any{
+		"id":                  id,
+		"kind":                kind,
+		"label":               text(source["label"], 120),
+		"endpoint":            endpoint,
+		"viaServerId":         viaServerID,
+		"health":              normalizeRouteHealth(source["health"]),
+		"rttMs":               number(source["rttMs"]),
+		"failureRate":         math.Max(0, math.Min(1, floatValue(source["failureRate"]))),
+		"consecutiveFailures": number(source["consecutiveFailures"]),
+		"lastCheckedAt":       number(source["lastCheckedAt"]),
+		"lastSuccessAt":       number(source["lastSuccessAt"]),
+		"lastFailureAt":       number(source["lastFailureAt"]),
+		"lastError":           text(source["lastError"], 512),
+		"updatedAt":           number(source["updatedAt"]),
+	}
+}
+
+func routeIdentity(route map[string]any) string {
+	return text(route["kind"], 32) + "|" + text(route["endpoint"], 2048) + "|" + text(route["viaServerId"], 64)
+}
+
+func mergeRouteRecords(existing, incoming map[string]any) map[string]any {
+	merged := cloneMapShallowOrJSON(existing)
+	merged["id"] = existing["id"]
+	if label := text(incoming["label"], 120); label != "" {
+		merged["label"] = label
+	}
+	if via := text(incoming["viaServerId"], 64); via != "" {
+		merged["viaServerId"] = via
+	}
+	useIncoming := number(incoming["updatedAt"]) >= number(existing["updatedAt"])
+	if useIncoming {
+		if health := text(incoming["health"], 32); health != "" && health != "unknown" {
+			merged["health"] = health
+		}
+		for _, key := range []string{"rttMs", "failureRate", "consecutiveFailures", "lastError"} {
+			merged[key] = incoming[key]
+		}
+		merged["updatedAt"] = number(incoming["updatedAt"])
+	} else if text(merged["lastError"], 512) == "" {
+		merged["lastError"] = text(incoming["lastError"], 512)
+	}
+	for _, key := range []string{"lastCheckedAt", "lastSuccessAt", "lastFailureAt"} {
+		merged[key] = math.Max(float64(number(existing[key])), float64(number(incoming[key])))
+	}
+	return merged
+}
+
+func mergeRoutes(groups ...[]any) []map[string]any {
+	merged := []map[string]any{}
+	byID := map[string]int{}
+	byIdentity := map[string]int{}
+	for _, group := range groups {
+		for _, item := range group {
+			route := normalizeRoute(item)
+			if route == nil {
+				continue
+			}
+			identity := routeIdentity(route)
+			index, ok := byID[text(route["id"], 128)]
+			if !ok {
+				index, ok = byIdentity[identity]
+			}
+			if !ok {
+				index = len(merged)
+				merged = append(merged, route)
+			} else {
+				merged[index] = mergeRouteRecords(merged[index], route)
+			}
+			byID[text(merged[index]["id"], 128)] = index
+			byIdentity[routeIdentity(merged[index])] = index
+		}
+	}
+	return merged
+}
+
 func normalizeBroker(value any) map[string]any {
 	source := object(value)
 	brokerEndpoint := normalizeEndpoint(source["brokerEndpoint"])
@@ -306,12 +519,70 @@ func normalizeProfile(value any, previous map[string]any) (map[string]any, bool)
 	if name == "" {
 		name = endpoint
 	}
+	managementKey := text(firstNonEmpty(source["managementKey"], prior["managementKey"]), 4096)
 	stableServerID := normalizeStableServerID(firstNonEmpty(source["stableServerId"], prior["stableServerId"]))
+	if stableServerID == "" {
+		stableServerID = credentialServerIdentity(managementKey)
+	}
+	routeGroups := [][]any{}
+	if routes := asAnyList(source["routes"]); len(routes) > 0 {
+		routeGroups = append(routeGroups, routes)
+	}
+	if routes := asAnyList(prior["routes"]); len(routes) > 0 {
+		routeGroups = append(routeGroups, routes)
+	}
+	routes := mergeRoutes(routeGroups...)
+	hasEndpointRoute := false
+	for _, route := range routes {
+		if route["endpoint"] == endpoint {
+			hasEndpointRoute = true
+			break
+		}
+	}
+	if !hasEndpointRoute {
+		legacy := normalizeRoute(map[string]any{
+			"kind":      "direct",
+			"endpoint":  endpoint,
+			"label":     profileChannelLabel(name),
+			"health":    legacyHealthFromState(state),
+			"lastError": text(source["lastError"], 512),
+		})
+		if legacy != nil {
+			routes = mergeRoutes(asAnyList(routes), []any{legacy})
+		}
+	}
+	activeRouteID := text(firstNonEmpty(source["activeRouteId"], prior["activeRouteId"]), 128)
+	var activeRoute map[string]any
+	for _, route := range routes {
+		if activeRouteID != "" && route["id"] == activeRouteID {
+			activeRoute = route
+			break
+		}
+	}
+	if activeRoute == nil {
+		for _, route := range routes {
+			if route["endpoint"] == endpoint {
+				activeRoute = route
+				break
+			}
+		}
+	}
+	if activeRoute == nil && len(routes) > 0 {
+		activeRoute = routes[0]
+	}
+	if activeRoute != nil {
+		activeRouteID = text(activeRoute["id"], 128)
+		if activeEndpoint := text(activeRoute["endpoint"], 0); activeEndpoint != "" {
+			endpoint = activeEndpoint
+		}
+	}
 	record := map[string]any{
 		"id": id, "stableServerId": stableServerID, "name": name, "endpoint": endpoint,
+		"routes":                  routes,
+		"activeRouteId":           activeRouteID,
 		"connectionMode":          mode,
 		"state":                   state,
-		"managementKey":           text(firstNonEmpty(source["managementKey"], prior["managementKey"]), 4096),
+		"managementKey":           managementKey,
 		"nodes":                   nodes,
 		"nodeCount":               int(math.Max(float64(len(nodes)), float64(number(firstNonEmpty(source["nodeCount"], prior["nodeCount"]))))),
 		"accountCount":            number(firstNonEmpty(source["accountCount"], prior["accountCount"])),
@@ -365,39 +636,206 @@ func firstNonEmpty(values ...any) any {
 	return nil
 }
 
+func profilePreferenceScore(profile map[string]any) int {
+	score := 0
+	if text(profile["state"], 32) == "ready" {
+		score += 2
+	}
+	if text(profile["managementKey"], 4096) != "" {
+		score += 4
+	}
+	return score
+}
+
+func choosePreferredProfile(left, right map[string]any) (map[string]any, map[string]any) {
+	leftScore := profilePreferenceScore(left)
+	rightScore := profilePreferenceScore(right)
+	if leftScore != rightScore {
+		if leftScore > rightScore {
+			return left, right
+		}
+		return right, left
+	}
+	leftUpdated := number(left["updatedAt"])
+	rightUpdated := number(right["updatedAt"])
+	if leftUpdated != rightUpdated {
+		if leftUpdated > rightUpdated {
+			return left, right
+		}
+		return right, left
+	}
+	if text(left["id"], 96) <= text(right["id"], 96) {
+		return left, right
+	}
+	return right, left
+}
+
+func findRouteForProfile(routes []map[string]any, activeRouteID, endpoint string) map[string]any {
+	for _, route := range routes {
+		if activeRouteID != "" && text(route["id"], 128) == activeRouteID {
+			return route
+		}
+	}
+	for _, route := range routes {
+		if endpoint != "" && text(route["endpoint"], 2048) == endpoint {
+			return route
+		}
+	}
+	if len(routes) > 0 {
+		return routes[0]
+	}
+	return nil
+}
+
+func mergeProfileRecords(left, right map[string]any) map[string]any {
+	preferred, secondary := choosePreferredProfile(left, right)
+	routes := mergeRoutes(asAnyList(left["routes"]), asAnyList(right["routes"]))
+	stableServerID := text(preferred["stableServerId"], 96)
+	if !isLearnedServerIdentity(stableServerID) && isLearnedServerIdentity(text(secondary["stableServerId"], 96)) {
+		stableServerID = text(secondary["stableServerId"], 96)
+	}
+	name := text(preferred["name"], 120)
+	preferredBase := logicalProfileName(name)
+	secondaryName := text(secondary["name"], 120)
+	leftRouteCount := len(asAnyList(left["routes"]))
+	rightRouteCount := len(asAnyList(right["routes"]))
+	maxRouteCount := leftRouteCount
+	if rightRouteCount > maxRouteCount {
+		maxRouteCount = rightRouteCount
+	}
+	mergingDistinctChannels := name != secondaryName || len(routes) > maxRouteCount
+	if mergingDistinctChannels && preferredBase != "" {
+		name = preferredBase
+	}
+	managementKey := text(preferred["managementKey"], 4096)
+	if managementKey == "" {
+		managementKey = text(secondary["managementKey"], 4096)
+	}
+	state := text(preferred["state"], 32)
+	if state == "" {
+		state = text(secondary["state"], 32)
+	}
+	endpoint := text(preferred["endpoint"], 2048)
+	activeRouteID := text(preferred["activeRouteId"], 128)
+	activeRoute := findRouteForProfile(routes, activeRouteID, endpoint)
+	if activeRoute != nil {
+		activeRouteID = text(activeRoute["id"], 128)
+		endpoint = text(activeRoute["endpoint"], 2048)
+	}
+	merged := cloneMapShallowOrJSON(preferred)
+	merged["stableServerId"] = stableServerID
+	merged["name"] = name
+	merged["managementKey"] = managementKey
+	merged["state"] = state
+	merged["routes"] = routes
+	merged["activeRouteId"] = activeRouteID
+	merged["endpoint"] = endpoint
+	createdAt := number(left["createdAt"])
+	if secondaryCreated := number(right["createdAt"]); secondaryCreated > 0 && (createdAt == 0 || secondaryCreated < createdAt) {
+		createdAt = secondaryCreated
+	}
+	merged["createdAt"] = createdAt
+	merged["updatedAt"] = math.Max(float64(number(left["updatedAt"])), float64(number(right["updatedAt"])))
+	return merged
+}
+
+func profilesOverlap(left, right map[string]any) bool {
+	leftID := text(left["id"], 96)
+	if leftID != "" && leftID == text(right["id"], 96) {
+		return true
+	}
+	leftStable := text(left["stableServerId"], 96)
+	if leftStable != "" && leftStable == text(right["stableServerId"], 96) {
+		return true
+	}
+	leftEndpoint := endpointKey(left["endpoint"])
+	rightEndpoint := endpointKey(right["endpoint"])
+	if leftEndpoint != "" && leftEndpoint == rightEndpoint {
+		return true
+	}
+	rightRaw := text(right["endpoint"], 2048)
+	for _, route := range asAnyList(left["routes"]) {
+		if text(object(route)["endpoint"], 2048) == rightRaw {
+			return true
+		}
+	}
+	leftRaw := text(left["endpoint"], 2048)
+	leftRoutes := map[string]bool{}
+	for _, route := range asAnyList(left["routes"]) {
+		if endpoint := text(object(route)["endpoint"], 2048); endpoint != "" {
+			leftRoutes[endpoint] = true
+		}
+	}
+	for _, route := range asAnyList(right["routes"]) {
+		endpoint := text(object(route)["endpoint"], 2048)
+		if endpoint == leftRaw || (endpoint != "" && leftRoutes[endpoint]) {
+			return true
+		}
+	}
+	return false
+}
+
+func reconcileServerIdentities(profiles []map[string]any) {
+	learnedByKey := map[string]string{}
+	for _, profile := range profiles {
+		key := text(profile["managementKey"], 4096)
+		stable := text(profile["stableServerId"], 96)
+		if key != "" && isLearnedServerIdentity(stable) {
+			if _, exists := learnedByKey[key]; !exists {
+				learnedByKey[key] = stable
+			}
+		}
+	}
+	for _, profile := range profiles {
+		key := text(profile["managementKey"], 4096)
+		stable := text(profile["stableServerId"], 96)
+		if key == "" || isLearnedServerIdentity(stable) {
+			continue
+		}
+		if learned := learnedByKey[key]; learned != "" {
+			profile["stableServerId"] = learned
+		}
+	}
+}
+
 func normalizeStore(input any) map[string]any {
 	source := object(input)
 	profiles := []map[string]any{}
+	remap := map[string]string{}
 	if list := asAnyList(source["profiles"]); list != nil {
-		indexByID := map[string]int{}
-		indexByKey := map[string]int{}
+		normalizedList := make([]map[string]any, 0, len(list))
 		for _, item := range list {
-			normalized, ok := normalizeProfile(item, nil)
-			if !ok {
-				continue
+			if normalized, ok := normalizeProfile(item, nil); ok {
+				normalizedList = append(normalizedList, normalized)
 			}
-			id := text(normalized["id"], 96)
-			key := endpointKey(normalized["endpoint"])
+		}
+		reconcileServerIdentities(normalizedList)
+		for _, normalized := range normalizedList {
+			normalizedID := text(normalized["id"], 96)
 			replaceAt := -1
-			if index, exists := indexByID[id]; exists {
-				replaceAt = index
-			} else if index, exists := indexByKey[key]; exists {
-				replaceAt = index
+			for index, existing := range profiles {
+				if profilesOverlap(existing, normalized) {
+					replaceAt = index
+					break
+				}
 			}
 			if replaceAt >= 0 {
 				existing := profiles[replaceAt]
-				if number(normalized["updatedAt"]) >= number(existing["updatedAt"]) {
-					delete(indexByID, text(existing["id"], 96))
-					delete(indexByKey, endpointKey(existing["endpoint"]))
-					profiles[replaceAt] = normalized
-					indexByID[id] = replaceAt
-					indexByKey[key] = replaceAt
+				merged := mergeProfileRecords(existing, normalized)
+				profiles[replaceAt] = merged
+				mergedID := text(merged["id"], 96)
+				if existingID := text(existing["id"], 96); existingID != "" {
+					remap[existingID] = mergedID
+				}
+				if normalizedID != "" {
+					remap[normalizedID] = mergedID
 				}
 				continue
 			}
 			profiles = append(profiles, normalized)
-			indexByID[id] = len(profiles) - 1
-			indexByKey[key] = len(profiles) - 1
+			if normalizedID != "" {
+				remap[normalizedID] = normalizedID
+			}
 		}
 	}
 	sort.SliceStable(profiles, func(left, right int) bool {
@@ -409,6 +847,9 @@ func normalizeStore(input any) map[string]any {
 		return text(profiles[left]["name"], 0) < text(profiles[right]["name"], 0)
 	})
 	activeProfileID := text(source["activeProfileId"], 96)
+	if mapped, ok := remap[activeProfileID]; ok {
+		activeProfileID = mapped
+	}
 	active := ""
 	for _, profile := range profiles {
 		if profile["id"] == activeProfileID {
@@ -433,17 +874,24 @@ func decodeStore(raw string, found bool) (map[string]any, error) {
 func saveProfileInStore(store map[string]any, value any, options map[string]any) (map[string]any, map[string]any, error) {
 	profiles := store["profiles"].([]map[string]any)
 	probe := object(value)
-	probeKey := endpointKey(probe["endpoint"])
+	probeID := text(probe["id"], 96)
+	probeEndpoint := normalizeEndpoint(probe["endpoint"])
+	probeKey := endpointKey(probeEndpoint)
+	probeStable := normalizeStableServerID(probe["stableServerId"])
+	if probeStable == "" {
+		probeStable = credentialServerIdentity(text(probe["managementKey"], 4096))
+	}
 	previous := map[string]any(nil)
 	for _, profile := range profiles {
-		if profile["id"] == text(probe["id"], 96) ||
-			profile["endpoint"] == normalizeEndpoint(probe["endpoint"]) ||
+		if (probeID != "" && profile["id"] == probeID) ||
+			(probeStable != "" && text(profile["stableServerId"], 96) == probeStable) ||
+			(probeEndpoint != "" && profile["endpoint"] == probeEndpoint) ||
 			(probeKey != "" && endpointKey(profile["endpoint"]) == probeKey) {
 			previous = profile
 			break
 		}
 	}
-	// 同一 host:port 的重复添加一律更新已有记录，不生成第二个 id。
+	// 同一台逻辑 Server（同指纹/同 Key）或同一 host:port 的重复添加一律更新已有记录。
 	if previous != nil {
 		cloned := make(map[string]any, len(probe))
 		for key, item := range probe {
@@ -458,9 +906,20 @@ func saveProfileInStore(store map[string]any, value any, options map[string]any)
 	}
 	nextProfiles := make([]map[string]any, 0, len(profiles)+1)
 	nextProfiles = append(nextProfiles, normalized)
+	normalizedID := text(normalized["id"], 96)
 	normalizedKey := endpointKey(normalized["endpoint"])
+	normalizedStable := text(normalized["stableServerId"], 96)
+	routeEndpoints := map[string]bool{}
+	for _, route := range asAnyList(normalized["routes"]) {
+		if endpoint := endpointKey(object(route)["endpoint"]); endpoint != "" {
+			routeEndpoints[endpoint] = true
+		}
+	}
 	for _, profile := range profiles {
-		if profile["id"] == normalized["id"] || endpointKey(profile["endpoint"]) == normalizedKey {
+		if profile["id"] == normalizedID ||
+			(normalizedKey != "" && endpointKey(profile["endpoint"]) == normalizedKey) ||
+			(normalizedStable != "" && text(profile["stableServerId"], 96) == normalizedStable) ||
+			routeEndpoints[endpointKey(profile["endpoint"])] {
 			continue
 		}
 		nextProfiles = append(nextProfiles, profile)

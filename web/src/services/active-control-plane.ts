@@ -12,6 +12,7 @@ import {
   fetchControlPlaneDeviceSessions,
   isControlPlaneManagementKeyConfigured,
   listControlPlaneProfiles,
+  markControlPlaneProfileFailure,
   refreshControlPlaneDeviceState,
   saveControlPlaneProfile,
   sendControlPlaneDeviceNodeSessionInput,
@@ -61,11 +62,6 @@ function createActiveControlPlaneError(reason: ActiveControlPlaneUnavailableReas
   const error = new Error(errorCode);
   (error as Error & { code?: string }).code = errorCode;
   return error;
-}
-
-function normalizeSyncError(error: unknown) {
-  const source = error as { code?: string; message?: string };
-  return normalizeText(source?.code || source?.message || error || 'control_plane_sync_failed');
 }
 
 function schedulableAccountCount(summary: { bySchedulableStatus?: Record<string, number> }) {
@@ -200,19 +196,7 @@ export function markActiveControlPlaneProfileDegraded(
   profile: ControlPlaneProfile,
   error: unknown
 ): ControlPlaneProfile {
-  return saveControlPlaneProfile({
-    id: profile.id,
-    name: profile.name,
-    stableServerId: profile.stableServerId,
-    endpoint: profile.endpoint,
-    routes: profile.routes,
-    activeRouteId: profile.activeRouteId,
-    descriptor: profile.descriptor,
-    state: 'degraded',
-    managementKey: profile.managementKey,
-    managementKeyConfigured: profile.managementKeyConfigured,
-    lastError: normalizeSyncError(error)
-  });
+  return markControlPlaneProfileFailure(profile, error);
 }
 
 export async function refreshActiveControlPlaneDeviceState(options: {

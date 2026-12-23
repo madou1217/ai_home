@@ -8,7 +8,7 @@ import {
   refreshControlPlaneDeviceState,
   refreshControlPlaneProfileStates,
   refreshControlPlaneServerProfiles,
-  removeControlPlaneServer,
+  removeControlPlaneProfile,
   saveControlPlaneProfile
 } from '@/services/control-plane-profiles';
 import { normalizeEndpointHintWarnings } from '@/services/control-plane-endpoints';
@@ -180,25 +180,9 @@ export function useControlPlaneProfilesState() {
     setCheckingId(profile.id);
     try {
       const result = await refreshControlPlaneServerProfiles(profile, { profiles });
-      const activeInGroup = activeId
-        ? profiles.find((item) => item.id === activeId
-          && item.stableServerId === profile.stableServerId)
-        : null;
-      const switchTargetId = activeInGroup && !result.succeededProfileIds.includes(activeId)
-        ? result.succeededProfileIds[0] || ''
-        : '';
-      if (switchTargetId) {
-        const nextProfiles = result.profiles.length > 0 ? result.profiles : listControlPlaneProfiles();
-        syncProfiles(nextProfiles, switchTargetId);
-      } else {
-        syncSavedProfiles();
-      }
+      syncSavedProfiles();
       if (result.refreshed > 0) {
-        if (result.failed > 0) {
-          message.warning(`Server 已同步 ${result.refreshed} 条通道，${result.failed} 条失败`);
-        } else {
-          message.success('Server 已同步');
-        }
+        message.success('Server 已同步');
       } else if (result.skipped > 0 && result.failed === 0) {
         message.error('missing_management_key');
       } else {
@@ -210,29 +194,19 @@ export function useControlPlaneProfilesState() {
     } finally {
       setCheckingId('');
     }
-  }, [profiles, activeId, syncSavedProfiles, syncProfiles]);
+  }, [profiles, syncSavedProfiles]);
 
   const refreshAllProfiles = useCallback(async () => {
     setRefreshingAll(true);
     try {
       const result = await refreshControlPlaneProfileStates(profiles);
       syncProfiles(result.profiles, activeId);
-      const refreshedServers = new Set(
-        result.results
-          .filter((item) => item.status === 'refreshed')
-          .map((item) => item.profile.stableServerId)
-      ).size;
-      const failedServers = new Set(
-        result.results
-          .filter((item) => item.status === 'failed')
-          .map((item) => item.profile.stableServerId)
-      ).size;
-      if (refreshedServers === 0 && failedServers === 0) {
+      if (result.refreshed === 0 && result.failed === 0) {
         message.info('没有可同步的 Server');
-      } else if (failedServers > 0) {
-        message.warning(`已同步 ${refreshedServers} 个 Server，${failedServers} 个失败`);
+      } else if (result.failed > 0) {
+        message.warning(`已同步 ${result.refreshed} 个 Server，${result.failed} 个失败`);
       } else {
-        message.success(`已同步 ${refreshedServers} 个 Server`);
+        message.success(`已同步 ${result.refreshed} 个 Server`);
       }
     } catch (error: unknown) {
       message.error(error instanceof Error ? error.message : '同步 Server 失败');
@@ -243,7 +217,7 @@ export function useControlPlaneProfilesState() {
 
   const removeProfile = useCallback(async (profileId: string) => {
     try {
-      removeControlPlaneServer(profileId);
+      removeControlPlaneProfile(profileId);
       syncSavedProfiles();
       message.success('已移除 Server');
     } catch (error: unknown) {

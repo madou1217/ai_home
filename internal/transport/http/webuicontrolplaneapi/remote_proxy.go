@@ -19,6 +19,8 @@ import (
 const (
 	// TargetServerHeader 指定当前 WebUI 请求要透明代理到的远端 AIH Server Profile ID。
 	TargetServerHeader = "X-Aih-Server-Id"
+	// TargetRouteHeader 指定同一 Server 已登记的路由通道 endpoint；只允许 profile.routes 内的地址。
+	TargetRouteHeader = "X-Aih-Route-Endpoint"
 	// A client can pin sensitive operations to the profile endpoint it displayed.
 	// A profile ID alone is mutable. Never forward the pin to the next server.
 	expectedEndpointHeader = "X-Aih-Expected-Endpoint"
@@ -194,7 +196,18 @@ func (proxy *RemoteProxy) Wrap(next http.Handler) http.Handler {
 			return
 		}
 
-		targetURL, err := url.Parse(strings.TrimRight(profile.Endpoint, "/"))
+		targetEndpoint := profile.Endpoint
+		if requestedRoute := strings.TrimSpace(request.Header.Get(TargetRouteHeader)); requestedRoute != "" {
+			normalizedRoute := normalizeEndpoint(requestedRoute)
+			if normalizedRoute == "" || !profile.RouteEndpoints[normalizedRoute] {
+				writeProxyJSON(response, http.StatusNotFound, map[string]any{
+					"ok": false, "error": "server_proxy_route_not_found", "profileId": serverID,
+				})
+				return
+			}
+			targetEndpoint = normalizedRoute
+		}
+		targetURL, err := url.Parse(strings.TrimRight(targetEndpoint, "/"))
 		if err != nil || targetURL == nil || targetURL.Host == "" {
 			writeProxyJSON(response, http.StatusNotFound, map[string]any{
 				"ok":        false,
@@ -231,6 +244,7 @@ func (proxy *RemoteProxy) Wrap(next http.Handler) http.Handler {
 		if targetOrigin == selfOrigin {
 			localRequest := request.Clone(request.Context())
 			localRequest.Header.Del(TargetServerHeader)
+			localRequest.Header.Del(TargetRouteHeader)
 			localRequest.Header.Del(expectedEndpointHeader)
 			query := localRequest.URL.Query()
 			for key := range query {
@@ -276,6 +290,7 @@ func (proxy *RemoteProxy) rewriteProxyRequest(pr *httputil.ProxyRequest) {
 
 	// 剥离目标标识头与查询参数，避免远端再次代理或误判。
 	pr.Out.Header.Del(TargetServerHeader)
+	pr.Out.Header.Del(TargetRouteHeader)
 	pr.Out.Header.Del(expectedEndpointHeader)
 	pr.Out.Header.Set(ProxyHopHeader, strconv.Itoa(resolved.nextHops))
 	if pr.Out.URL.RawQuery != "" {

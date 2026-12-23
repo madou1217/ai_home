@@ -102,7 +102,7 @@ function routeIdentity(route: Pick<ServerRoute, 'kind' | 'endpoint'>) {
 
 export function normalizeServerRoute(
   value: unknown,
-  defaults: Partial<Pick<ServerRoute, 'kind' | 'viaServerId' | 'health'>> = {}
+  defaults: Partial<Pick<ServerRoute, 'kind' | 'label' | 'viaServerId' | 'health' | 'lastError'>> = {}
 ): ServerRoute | null {
   const source = value && typeof value === 'object'
     ? value as Partial<ServerRoute>
@@ -116,6 +116,7 @@ export function normalizeServerRoute(
   return {
     id: normalizeText(source.id, 128) || `route-${stableHash(identity)}`,
     kind,
+    label: normalizeText(source.label, 120) || normalizeText(defaults.label, 120),
     endpoint,
     viaServerId,
     health: normalizeRouteHealth(source.health || defaults.health),
@@ -125,6 +126,7 @@ export function normalizeServerRoute(
     lastCheckedAt: normalizeTimestamp(source.lastCheckedAt),
     lastSuccessAt: normalizeTimestamp(source.lastSuccessAt),
     lastFailureAt: normalizeTimestamp(source.lastFailureAt),
+    lastError: normalizeText(source.lastError, 512) || normalizeText(defaults.lastError, 512),
     updatedAt: normalizeTimestamp(source.updatedAt)
   };
 }
@@ -150,12 +152,14 @@ export function mergeServerRoutes(...routeGroups: unknown[]): ServerRoute[] {
       ...existing,
       ...route,
       id: existing.id,
+      label: route.label || existing.label,
       viaServerId: route.viaServerId || existing.viaServerId,
       health: route.health === 'unknown' ? existing.health : route.health,
       rttMs: route.rttMs || existing.rttMs,
       lastCheckedAt: Math.max(existing.lastCheckedAt, route.lastCheckedAt),
       lastSuccessAt: Math.max(existing.lastSuccessAt, route.lastSuccessAt),
       lastFailureAt: Math.max(existing.lastFailureAt, route.lastFailureAt),
+      lastError: route.lastError || existing.lastError,
       updatedAt: Math.max(existing.updatedAt, route.updatedAt)
     };
     merged[existingIndex] = next;
@@ -175,6 +179,8 @@ export interface LegacyServerRouteInput {
   } | null;
   state?: unknown;
   routes?: unknown;
+  label?: unknown;
+  lastError?: unknown;
 }
 
 function legacyStateToHealth(value: unknown): ServerRouteHealth {
@@ -187,17 +193,29 @@ function legacyStateToHealth(value: unknown): ServerRouteHealth {
 
 export function migrateLegacyServerRoutes(input: LegacyServerRouteInput): ServerRoute[] {
   const current = Array.isArray(input.routes) ? input.routes : [];
-  const normalizedCurrent = mergeServerRoutes(current);
   const endpoint = normalizeControlPlaneEndpoint(String(
     input.endpoint || input.broker?.proxyEndpoint || ''
+  ));
+  const label = normalizeText(input.label, 120);
+  const lastError = normalizeText(input.lastError, 512);
+  const normalizedCurrent = mergeServerRoutes(current).map((route) => (
+    route.endpoint === endpoint
+      ? {
+        ...route,
+        label: route.label || label,
+        lastError: route.lastError || lastError
+      }
+      : route
   ));
   if (!endpoint || normalizedCurrent.some((route) => route.endpoint === endpoint)) {
     return normalizedCurrent;
   }
   const legacyRoute = normalizeServerRoute({
     kind: 'direct',
+    label,
     endpoint,
-    health: legacyStateToHealth(input.state)
+    health: legacyStateToHealth(input.state),
+    lastError
   });
   return mergeServerRoutes(normalizedCurrent, legacyRoute ? [legacyRoute] : []);
 }

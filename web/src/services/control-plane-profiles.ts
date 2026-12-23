@@ -23,6 +23,7 @@ import {
   mergeServerRoutes,
   migrateLegacyServerRoutes,
   normalizeStableServerId,
+  selectServerRoute,
   stableServerIdentityFromCredential
 } from './server-routes/server-route-service';
 
@@ -44,6 +45,7 @@ import {
   normalizeDeviceSessionStreamFrame,
   normalizeDeviceSessions,
   normalizeDeviceStatus,
+  logicalProfileName,
   normalizeProfile,
   normalizeProfileConnectionMode,
   normalizeProfileNodes,
@@ -158,6 +160,10 @@ function getSharedProfileFetch(): typeof fetch | null {
 }
 
 
+/**
+ * 合并同一台逻辑 Server 的多条通道记录为一个 profile：
+ * 路由（通道）进入 routes，只保留一个稳定身份、一份凭据和一个当前通道。
+ */
 function mergeLogicalServerProfiles(
   left: ControlPlaneProfile | null,
   right: ControlPlaneProfile | null
@@ -178,9 +184,16 @@ function mergeLogicalServerProfiles(
       || secondary.managementKeyConfigured
       || managementKey
   );
+  const preferredBase = logicalProfileName(preferred.name);
+  const mergedChannels = routes.length > Math.max(left.routes.length, right.routes.length);
+  const mergingDistinctChannels = preferred.name !== secondary.name || mergedChannels;
+  const mergedName = mergingDistinctChannels && preferredBase
+    ? preferredBase
+    : preferred.name;
   return {
     ...secondary,
     ...preferred,
+    name: mergedName || preferred.name || secondary.name,
     stableServerId: isLearnedServerIdentity(preferred.stableServerId)
       ? preferred.stableServerId
       : isLearnedServerIdentity(secondary.stableServerId)
@@ -191,8 +204,20 @@ function mergeLogicalServerProfiles(
     activeRouteId: activeRoute?.id || '',
     managementKey,
     managementKeyConfigured,
-    authorizationState: resolveServerAuthorizationState(managementKeyConfigured)
+    authorizationState: resolveServerAuthorizationState(managementKeyConfigured),
+    createdAt: Math.min(left.createdAt || right.createdAt, right.createdAt || left.createdAt),
+    updatedAt: Math.max(left.updatedAt, right.updatedAt)
   };
+}
+
+function mergeProfilesByServer(profiles: ControlPlaneProfile[]): ControlPlaneProfile[] {
+  const byServer = new Map<string, ControlPlaneProfile>();
+  profiles.forEach((profile) => {
+    const key = profile.stableServerId || serverEndpointKey(profile.endpoint);
+    const merged = mergeLogicalServerProfiles(byServer.get(key) || null, profile);
+    if (merged) byServer.set(merged.stableServerId || key, merged);
+  });
+  return Array.from(byServer.values());
 }
 
 function readProfiles(storage = getStorage()): ControlPlaneProfile[] {
@@ -205,16 +230,7 @@ function readProfiles(storage = getStorage()): ControlPlaneProfile[] {
         .map(normalizeProfile)
         .filter((item): item is ControlPlaneProfile => Boolean(item))
     );
-    const byEndpointKey = new Map<string, ControlPlaneProfile>();
-    normalizedProfiles.forEach((profile) => {
-      const key = serverEndpointKey(profile.endpoint);
-      const merged = mergeLogicalServerProfiles(
-        byEndpointKey.get(key) || null,
-        profile
-      );
-      if (merged) byEndpointKey.set(key, merged);
-    });
-    const profiles = Array.from(byEndpointKey.values())
+    const profiles = mergeProfilesByServer(normalizedProfiles)
       .sort((left, right) => right.updatedAt - left.updatedAt || left.name.localeCompare(right.name));
     const normalized = JSON.stringify(profiles);
     if (normalized !== JSON.stringify(source)) {
@@ -260,10 +276,30 @@ function mergeControlPlaneProfiles(
   localProfiles: ControlPlaneProfile[],
   sharedProfiles: ControlPlaneProfile[]
 ): ControlPlaneProfile[] {
-  const byEndpointKey = new Map<string, ControlPlaneProfile>();
+  const reconciled = reconcileLogicalServerIdentities([...localProfiles, ...sharedProfiles]);
+  const locals = reconciled.slice(0, localProfiles.length);
+  const shareds = reconciled.slice(localProfiles.length);
+  const byServer = new Map<string, ControlPlaneProfile>();
+  const findExistingKey = (profile: ControlPlaneProfile): string => {
+    if (profile.stableServerId && byServer.has(profile.stableServerId)) return profile.stableServerId;
+    const endpointKey = serverEndpointKey(profile.endpoint);
+    for (const [key, candidate] of byServer) {
+      if (
+        candidate.stableServerId === profile.stableServerId
+        || serverEndpointKey(candidate.endpoint) === endpointKey
+        || candidate.routes.some((route) => route.endpoint === profile.endpoint)
+        || profile.routes.some((route) => route.endpoint === candidate.endpoint)
+      ) {
+        return key;
+      }
+    }
+    return '';
+  };
   const mergeProfile = (profile: ControlPlaneProfile, preferSharedKey: boolean) => {
-    const key = serverEndpointKey(profile.endpoint);
-    const merged = mergeLogicalServerProfiles(byEndpointKey.get(key) || null, profile);
+    const existingKey = findExistingKey(profile);
+    const existing = existingKey ? byServer.get(existingKey) || null : null;
+    if (existingKey) byServer.delete(existingKey);
+    const merged = mergeLogicalServerProfiles(existing, profile);
     if (!merged) return;
     if (preferSharedKey && profile.managementKey) {
       merged.managementKey = profile.managementKey;
@@ -274,14 +310,19 @@ function mergeControlPlaneProfiles(
         merged.lastError = '';
       }
     }
-    byEndpointKey.set(key, merged);
+    byServer.set(merged.stableServerId || serverEndpointKey(merged.endpoint), merged);
   };
-  localProfiles.forEach((profile) => mergeProfile(profile, false));
-  sharedProfiles.forEach((profile) => mergeProfile(profile, true));
-  const sharedKeys = new Set(sharedProfiles.map((profile) => serverEndpointKey(profile.endpoint)));
-  const merged = reconcileLogicalServerIdentities(Array.from(byEndpointKey.values())).filter((profile) => (
-    sharedKeys.size === 0
-      || sharedKeys.has(serverEndpointKey(profile.endpoint))
+  locals.forEach((profile) => mergeProfile(profile, false));
+  shareds.forEach((profile) => mergeProfile(profile, true));
+  const sharedEndpoints = new Set<string>();
+  shareds.forEach((profile) => {
+    sharedEndpoints.add(serverEndpointKey(profile.endpoint));
+    profile.routes.forEach((route) => sharedEndpoints.add(serverEndpointKey(route.endpoint)));
+  });
+  const merged = Array.from(byServer.values()).filter((profile) => (
+    sharedEndpoints.size === 0
+      || sharedEndpoints.has(serverEndpointKey(profile.endpoint))
+      || profile.routes.some((route) => sharedEndpoints.has(serverEndpointKey(route.endpoint)))
       || isAutoCurrentControlPlaneProfile(profile)
   ));
   const currentEndpoint = getCurrentWebUiControlPlaneEndpoint();
@@ -298,10 +339,9 @@ function mergeControlPlaneProfiles(
     .sort((left, right) => right.updatedAt - left.updatedAt || left.name.localeCompare(right.name));
 }
 
-// The browser can merge additional local routes into a server profile. The Go
-// store persists the selected endpoint, not the route list or its local ID.
+// The Go store persists the logical server with its route list and active route.
 function sharedProfileSnapshot(profile: ControlPlaneProfile) {
-  return JSON.stringify({ ...profile, routes: undefined, activeRouteId: undefined });
+  return JSON.stringify(profile);
 }
 
 function normalizeSharedProfilesPayload(payload: SharedControlPlaneProfilesResponse) {
@@ -336,14 +376,14 @@ async function readSharedControlPlaneProfiles(options: { fetchImpl?: typeof fetc
   return normalizeSharedProfilesPayload(await response.json() as SharedControlPlaneProfilesResponse);
 }
 
-function persistSharedControlPlaneProfile(
+function persistSharedControlPlaneProfileRequest(
   profile: ControlPlaneProfile,
   options: { active?: boolean; fetchImpl?: typeof fetch } = {}
 ) {
   const fetcher = options.fetchImpl || getSharedProfileFetch();
-  if (!fetcher || !profile || !resolveWebUiManagementKey()) return;
-  if (isAutoCurrentControlPlaneProfile(profile)) return;
-  fetcher(SHARED_PROFILE_API_PATH, {
+  if (!fetcher || !profile || !resolveWebUiManagementKey()) return null;
+  if (isAutoCurrentControlPlaneProfile(profile)) return null;
+  return fetcher(SHARED_PROFILE_API_PATH, {
     method: 'POST',
     headers: {
       accept: 'application/json',
@@ -355,7 +395,26 @@ function persistSharedControlPlaneProfile(
       profile,
       active: options.active === true
     })
-  }).catch(() => {});
+  });
+}
+
+function persistSharedControlPlaneProfile(
+  profile: ControlPlaneProfile,
+  options: { active?: boolean; fetchImpl?: typeof fetch } = {}
+) {
+  persistSharedControlPlaneProfileRequest(profile, options)?.catch(() => {});
+}
+
+/** 等待共享 profile 写入完成（用于刚新增通道后立即经同源代理探测该通道）。 */
+export async function persistSharedControlPlaneProfileNow(
+  profile: ControlPlaneProfile,
+  options: { active?: boolean; fetchImpl?: typeof fetch } = {}
+) {
+  try {
+    await persistSharedControlPlaneProfileRequest(profile, options);
+  } catch (_error) {
+    // 共享存储写入失败不阻塞本地操作；后续同步会重试。
+  }
 }
 
 function removeSharedControlPlaneProfile(profileId: string, options: { fetchImpl?: typeof fetch } = {}) {
@@ -804,6 +863,7 @@ export interface ControlPlaneProfileSaveInput {
   stableServerId?: string;
   endpoint?: string;
   routes?: Array<Partial<ServerRoute> & Pick<ServerRoute, 'kind' | 'endpoint'>>;
+  routeLabel?: string;
   activeRouteId?: string;
   authorizationState?: ServerAuthorizationState;
   connectionMode?: ControlPlaneProfileConnectionMode;
@@ -843,18 +903,19 @@ export function saveControlPlaneProfile(input: ControlPlaneProfileSaveInput): Co
   const suppliedManagementKey = normalizeText(input.managementKey, 4096);
   const requestedKey = serverEndpointKey(requestedEndpoint);
   const requestedId = normalizeText(input.id, 96);
-  const existing = profiles.find((profile) => (
-    (requestedId && profile.id === requestedId)
-      || profile.endpoint === requestedEndpoint
-      || serverEndpointKey(profile.endpoint) === requestedKey
-      || profile.routes.some((route) => route.endpoint === requestedEndpoint)
-  )) || null;
-  const effectiveManagementKey = suppliedManagementKey || existing?.managementKey || '';
   const endpointDerivedStableServerId = normalizeStableServerId('', requestedEndpoint);
   const explicitSuppliedStableServerId = suppliedStableServerId
     && suppliedStableServerId !== endpointDerivedStableServerId
     ? suppliedStableServerId
     : '';
+  const existing = profiles.find((profile) => (
+    (requestedId && profile.id === requestedId)
+      || (explicitSuppliedStableServerId && profile.stableServerId === explicitSuppliedStableServerId)
+      || profile.endpoint === requestedEndpoint
+      || serverEndpointKey(profile.endpoint) === requestedKey
+      || profile.routes.some((route) => route.endpoint === requestedEndpoint)
+  )) || null;
+  const effectiveManagementKey = suppliedManagementKey || existing?.managementKey || '';
   const existingStableServerId = existing?.stableServerId
     && existing.stableServerId !== endpointDerivedStableServerId
     ? existing.stableServerId
@@ -876,6 +937,9 @@ export function saveControlPlaneProfile(input: ControlPlaneProfileSaveInput): Co
   const descriptor = normalizeAnyDescriptor(input.descriptor) || existing?.descriptor || null;
   const lastError = normalizeText(input.lastError || '', 512);
   const nodes = input.nodes === undefined ? (existing?.nodes || []) : normalizeProfileNodes(input.nodes);
+  const routeLabel = normalizeText(input.routeLabel, 120)
+    || existing?.routes.find((route) => route.endpoint === requestedEndpoint)?.label
+    || '';
   const routes = mergeServerRoutes(
     existing?.routes,
     requestedRoutes,
@@ -884,7 +948,9 @@ export function saveControlPlaneProfile(input: ControlPlaneProfileSaveInput): Co
       connectionMode: input.connectionMode || endpointResolution.connectionMode,
       broker: null,
       state: input.state,
-      routes: requestedRoutes
+      routes: requestedRoutes,
+      label: routeLabel,
+      lastError
     })
   );
   const activeRoute = selectProfileRoute(
@@ -948,42 +1014,50 @@ export function saveControlPlaneProfile(input: ControlPlaneProfileSaveInput): Co
   const next = profiles.filter((item) => (
     item.id !== profile.id
       && serverEndpointKey(item.endpoint) !== profileKey
+      && (!profile.stableServerId || item.stableServerId !== profile.stableServerId)
   ));
   next.unshift(profile);
-  // 通道是同一逻辑 Server 的不同入口：只按 id/endpoint 去重，绝不因为
-  // stableServerId 相同而删掉其他通道。探测到真实节点身份后，把身份同步给
-  // 同一 Management Key 的其他通道，避免它们继续停留在凭据哈希身份而重新拆开。
-  const reconciled = isLearnedServerIdentity(profile.stableServerId) && profile.managementKey
-    ? next.map((item) => {
-      if (item.id === profile.id) return item;
-      if (item.managementKey !== profile.managementKey) return item;
-      if (item.stableServerId === profile.stableServerId) return item;
-      if (isLearnedServerIdentity(item.stableServerId)) return item;
-      const updated = { ...item, stableServerId: profile.stableServerId };
-      persistSharedControlPlaneProfile(updated);
-      return updated;
-    })
+  // 探测到真实节点指纹后，把同凭据旧记录归并到同一个逻辑 Server（routes 合并），
+  // 不再把每条通道保存成一台独立 Server。
+  const adopted = isLearnedServerIdentity(profile.stableServerId) && profile.managementKey
+    ? next.map((item) => (
+      item.id !== profile.id
+        && item.managementKey === profile.managementKey
+        && !isLearnedServerIdentity(item.stableServerId)
+        ? { ...item, stableServerId: profile.stableServerId }
+        : item
+    ))
     : next;
-  writeProfiles(reconciled);
-  persistSharedControlPlaneProfile(profile);
-  return profile;
+  const mergedList = mergeProfilesByServer(adopted);
+  const saved = mergedList.find((item) => item.id === profile.id)
+    || mergedList.find((item) => item.stableServerId === profile.stableServerId)
+    || profile;
+  writeProfiles(mergedList);
+  persistSharedControlPlaneProfile(saved);
+  return saved;
 }
 
-function createProfileApiClient(profile: ControlPlaneRequestProfile, options: {
+interface ControlPlaneRequestOptions {
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
-} = {}) {
+  routeEndpoint?: string;
+}
+
+function createProfileApiClient(profile: ControlPlaneRequestProfile, options: ControlPlaneRequestOptions = {}) {
   const endpoint = normalizeControlPlaneEndpoint(profile.endpoint);
+  const routeEndpoint = normalizeControlPlaneEndpoint(options.routeEndpoint || '');
+  const targetEndpoint = routeEndpoint || endpoint;
   const currentOrigin = typeof window !== 'undefined'
     ? normalizeControlPlaneEndpoint(window.location.origin)
     : '';
-  const remote = Boolean(currentOrigin && endpoint && endpoint !== currentOrigin && profile.id);
+  const remote = Boolean(currentOrigin && targetEndpoint && targetEndpoint !== currentOrigin && profile.id);
   return createControlPlaneApiClient({
     // 远程 profile 走当前 Server 的同源 /v0 代理，避免浏览器 CORS 预检失败；
     // 代理用本地 Management Key 鉴权，再用 profile 里保存的远端 Key 转发。
-    endpoint: remote ? currentOrigin : profile.endpoint,
+    endpoint: remote ? currentOrigin : targetEndpoint,
     managementKey: remote ? resolveWebUiManagementKey() : profile.managementKey,
     serverId: remote ? profile.id : undefined,
+    routeEndpoint: remote && routeEndpoint ? routeEndpoint : undefined,
     timeoutMs: options.timeoutMs || DEFAULT_DEVICE_REQUEST_TIMEOUT_MS,
     fetchImpl: options.fetchImpl
   });
@@ -992,38 +1066,26 @@ function createProfileApiClient(profile: ControlPlaneRequestProfile, options: {
 type ControlPlaneRequestProfile = Pick<ControlPlaneProfile, 'endpoint' | 'managementKey'>
   & Partial<Pick<ControlPlaneProfile, 'id' | 'managementKeyConfigured'>>;
 
-async function fetchDeviceJson(profile: ControlPlaneRequestProfile, path: string, options: {
-  timeoutMs?: number;
-  fetchImpl?: typeof fetch;
-} = {}) {
+async function fetchDeviceJson(profile: ControlPlaneRequestProfile, path: string, options: ControlPlaneRequestOptions = {}) {
   return createProfileApiClient(profile, options).getJson(path, {
     requireManagementKey: true,
     httpErrorPrefix: 'control_plane_device_http'
   });
 }
 
-async function postDeviceJson(profile: ControlPlaneRequestProfile, path: string, body: unknown, options: {
-  timeoutMs?: number;
-  fetchImpl?: typeof fetch;
-} = {}) {
+async function postDeviceJson(profile: ControlPlaneRequestProfile, path: string, body: unknown, options: ControlPlaneRequestOptions = {}) {
   return createProfileApiClient(profile, options).postJson(path, body, {
     requireManagementKey: true,
     httpErrorPrefix: 'control_plane_device_http'
   });
 }
 
-export async function fetchControlPlaneDeviceNodes(profile: Pick<ControlPlaneProfile, 'endpoint' | 'managementKey'>, options: {
-  timeoutMs?: number;
-  fetchImpl?: typeof fetch;
-} = {}): Promise<ControlPlaneNodeSummary[]> {
+export async function fetchControlPlaneDeviceNodes(profile: Pick<ControlPlaneProfile, 'endpoint' | 'managementKey'> & Partial<Pick<ControlPlaneProfile, 'id'>>, options: ControlPlaneRequestOptions = {}): Promise<ControlPlaneNodeSummary[]> {
   const payload = await fetchDeviceJson(profile, '/v0/node-rpc/device-nodes', options);
   return normalizeDeviceNodes(payload);
 }
 
-export async function fetchControlPlaneDeviceStatus(profile: Pick<ControlPlaneProfile, 'endpoint' | 'managementKey'>, options: {
-  timeoutMs?: number;
-  fetchImpl?: typeof fetch;
-} = {}): Promise<ControlPlaneDeviceStatus> {
+export async function fetchControlPlaneDeviceStatus(profile: Pick<ControlPlaneProfile, 'endpoint' | 'managementKey'> & Partial<Pick<ControlPlaneProfile, 'id'>>, options: ControlPlaneRequestOptions = {}): Promise<ControlPlaneDeviceStatus> {
   const payload = await fetchDeviceJson(profile, '/v0/node-rpc/device-status', options);
   const status = normalizeDeviceStatus(payload);
   if (!status) {
@@ -1032,10 +1094,7 @@ export async function fetchControlPlaneDeviceStatus(profile: Pick<ControlPlanePr
   return status;
 }
 
-export async function fetchControlPlaneDeviceAccounts(profile: Pick<ControlPlaneProfile, 'endpoint' | 'managementKey'>, options: {
-  timeoutMs?: number;
-  fetchImpl?: typeof fetch;
-} = {}) {
+export async function fetchControlPlaneDeviceAccounts(profile: Pick<ControlPlaneProfile, 'endpoint' | 'managementKey'> & Partial<Pick<ControlPlaneProfile, 'id'>>, options: ControlPlaneRequestOptions = {}): Promise<ReturnType<typeof normalizeDeviceAccounts>> {
   const payload = await fetchDeviceJson(profile, '/v0/node-rpc/device-accounts', options);
   return normalizeDeviceAccounts(payload);
 }
@@ -1370,31 +1429,141 @@ export function streamControlPlaneDeviceNodeSessionEvents(
   });
 }
 
+interface ControlPlaneRouteProbe {
+  route: ServerRoute;
+  metrics: {
+    totalAccounts: number;
+    activeAccounts: number;
+    schedulableAccounts: number;
+  } | null;
+  error: string;
+}
+
+async function probeControlPlaneRoute(
+  profile: ControlPlaneProfile,
+  route: ServerRoute,
+  options: ControlPlaneRequestOptions,
+  now: number
+): Promise<ControlPlaneRouteProbe> {
+  const startedAt = Date.now();
+  const client = createProfileApiClient(profile, { ...options, routeEndpoint: route.endpoint });
+  try {
+    const status = await client.getJson('/v0/management/status', {
+      requireManagementKey: true,
+      httpErrorPrefix: 'control_plane_status_http'
+    }) as { totalAccounts?: number; activeAccounts?: number };
+    const rttMs = Math.max(1, Date.now() - startedAt);
+    let accounts: Array<{ schedulableStatus?: string }> = [];
+    try {
+      const payload = await client.getJson('/v0/management/accounts', {
+        requireManagementKey: true,
+        httpErrorPrefix: 'control_plane_accounts_http'
+      }) as { accounts?: Array<{ schedulableStatus?: string }> };
+      accounts = Array.isArray(payload?.accounts) ? payload.accounts : [];
+    } catch (_error) {
+      accounts = [];
+    }
+    return {
+      route: {
+        ...route,
+        health: 'healthy',
+        rttMs,
+        failureRate: Math.max(0, route.failureRate * 0.5),
+        consecutiveFailures: 0,
+        lastCheckedAt: now,
+        lastSuccessAt: now,
+        lastError: '',
+        updatedAt: now
+      },
+      metrics: {
+        totalAccounts: Number(status?.totalAccounts) || accounts.length,
+        activeAccounts: Number(status?.activeAccounts) || 0,
+        schedulableAccounts: accounts.filter((account) => account.schedulableStatus === 'schedulable').length
+      },
+      error: ''
+    };
+  } catch (error) {
+    const message = normalizeRefreshError(error);
+    const consecutiveFailures = route.consecutiveFailures + 1;
+    return {
+      route: {
+        ...route,
+        health: consecutiveFailures >= 3 ? 'offline' : 'degraded',
+        failureRate: Math.min(1, route.failureRate + 0.5),
+        consecutiveFailures,
+        lastCheckedAt: now,
+        lastFailureAt: now,
+        lastError: message,
+        updatedAt: now
+      },
+      metrics: null,
+      error: message
+    };
+  }
+}
+
+/**
+ * 刷新一台逻辑 Server：逐条通道探测并写回路由健康，复用 server-route-selector
+ * 选择当前通道；任一通道可用即保持 Server 就绪，真实节点指纹写回 stableServerId。
+ */
 export async function refreshControlPlaneDeviceState(profile: ControlPlaneProfile, options: {
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
-} = {}) {
+} = {}): Promise<ControlPlaneProfile> {
   const endpoint = normalizeControlPlaneEndpoint(profile.endpoint);
   if (!endpoint) throw new Error('invalid_control_plane_endpoint');
-  const client = createProfileApiClient(profile, options);
-  const status = await client.getJson('/v0/management/status', {
-    requireManagementKey: true,
-    httpErrorPrefix: 'control_plane_status_http'
-  }) as { totalAccounts?: number; activeAccounts?: number };
-  let accounts: Array<{ schedulableStatus?: string }> = [];
-  try {
-    const payload = await client.getJson('/v0/management/accounts', {
-      requireManagementKey: true,
-      httpErrorPrefix: 'control_plane_accounts_http'
-    }) as { accounts?: Array<{ schedulableStatus?: string }> };
-    accounts = Array.isArray(payload?.accounts) ? payload.accounts : [];
-  } catch (_error) {
-    accounts = [];
+  const now = Date.now();
+  const baseRoutes = mergeServerRoutes(
+    profile.routes,
+    migrateLegacyServerRoutes({
+      endpoint,
+      state: profile.state,
+      routes: profile.routes,
+      label: profile.routes.length === 0 ? profile.name : '',
+      lastError: profile.lastError
+    })
+  );
+  const probes = await Promise.all(
+    baseRoutes.map((route) => probeControlPlaneRoute(profile, route, options, now))
+  );
+  const routes = mergeServerRoutes(...probes.map((probe) => [probe.route]));
+  const succeeded = probes.filter((probe) => probe.metrics !== null);
+  if (succeeded.length === 0) {
+    const failure = probes.find((probe) => probe.error)?.error || 'control_plane_refresh_failed';
+    saveControlPlaneProfile({
+      id: profile.id,
+      name: profile.name,
+      stableServerId: profile.stableServerId,
+      endpoint: profile.endpoint,
+      routes,
+      activeRouteId: profile.activeRouteId,
+      descriptor: profile.descriptor,
+      state: isControlPlaneManagementKeyConfigured(profile) ? 'degraded' : 'offline',
+      managementKey: profile.managementKey,
+      managementKeyConfigured: profile.managementKeyConfigured,
+      lastError: failure
+    });
+    throw new Error(failure);
   }
-  const schedulableCount = accounts.filter((account) => account.schedulableStatus === 'schedulable').length;
+  const selection = selectServerRoute(routes, {
+    operation: 'read',
+    now,
+    previous: {
+      selectedRouteId: profile.activeRouteId,
+      selectedAt: 0,
+      challengerRouteId: '',
+      challengerSince: 0
+    }
+  });
+  const activeRoute = selection.route || succeeded[0].route;
+  const metrics = succeeded.find((probe) => probe.route.id === activeRoute.id)?.metrics
+    || succeeded[0].metrics;
   let stableServerId = profile.stableServerId;
   try {
-    const nodes = await fetchControlPlaneDeviceNodes(profile, options);
+    const nodes = await fetchControlPlaneDeviceNodes(
+      { ...profile, endpoint: activeRoute.endpoint },
+      { ...options, routeEndpoint: activeRoute.endpoint }
+    );
     const serverNode = nodes.find((node) => node.role === 'server' && (node.fingerprint || node.id))
       || nodes.find((node) => node.fingerprint || node.id)
       || null;
@@ -1402,24 +1571,24 @@ export async function refreshControlPlaneDeviceState(profile: ControlPlaneProfil
       || normalizeStableServerId(serverNode?.id);
     if (candidate) stableServerId = candidate;
   } catch (_error) {
-    // 节点身份是增强信息；旧服务或节点接口不可用时保持现有身份。
+    // 节点指纹是增强信息；旧服务或节点接口不可用时保持现有身份。
   }
-  const now = Date.now();
   return saveControlPlaneProfile({
+    id: profile.id,
     name: profile.name,
     stableServerId,
-    endpoint,
-    routes: profile.routes,
-    activeRouteId: profile.activeRouteId,
+    endpoint: activeRoute.endpoint,
+    routes,
+    activeRouteId: activeRoute.id,
     descriptor: profile.descriptor,
     state: 'ready',
     managementKey: profile.managementKey,
     managementKeyConfigured: profile.managementKeyConfigured,
     nodes: [],
     nodeCount: 0,
-    accountCount: Number(status?.totalAccounts) || accounts.length,
-    activeAccountCount: Number(status?.activeAccounts) || 0,
-    schedulableAccountCount: schedulableCount,
+    accountCount: metrics?.totalAccounts ?? 0,
+    activeAccountCount: metrics?.activeAccounts ?? 0,
+    schedulableAccountCount: metrics?.schedulableAccounts ?? 0,
     sessionCount: 0,
     lastNodeSyncAt: 0,
     lastStatusSyncAt: now,
@@ -1439,6 +1608,24 @@ function normalizeRefreshError(error: unknown) {
     source?.code || source?.message || error || 'control_plane_refresh_failed',
     200
   );
+}
+
+/** 统一把刷新/同步失败写回 profile，保留最新路由健康与节点指纹。 */
+export function markControlPlaneProfileFailure(profile: ControlPlaneProfile, error: unknown): ControlPlaneProfile {
+  const current = listControlPlaneProfiles().find((item) => item.id === profile.id) || profile;
+  return saveControlPlaneProfile({
+    id: current.id,
+    name: current.name,
+    stableServerId: current.stableServerId,
+    endpoint: current.endpoint,
+    routes: current.routes,
+    activeRouteId: current.activeRouteId,
+    descriptor: current.descriptor,
+    state: isControlPlaneManagementKeyConfigured(current) ? 'degraded' : 'offline',
+    managementKey: current.managementKey,
+    managementKeyConfigured: current.managementKeyConfigured,
+    lastError: normalizeRefreshError(error)
+  });
 }
 
 export async function refreshControlPlaneProfileStates(profiles: ControlPlaneProfile[] = [], options: {
@@ -1467,18 +1654,7 @@ export async function refreshControlPlaneProfileStates(profiles: ControlPlanePro
         profile: refreshed
       };
     } catch (error) {
-      const failedProfile = saveControlPlaneProfile({
-        name: profile.name,
-        stableServerId: profile.stableServerId,
-        endpoint: profile.endpoint,
-        routes: profile.routes,
-        activeRouteId: profile.activeRouteId,
-        descriptor: profile.descriptor,
-        state: isControlPlaneManagementKeyConfigured(profile) ? 'degraded' : 'offline',
-        managementKey: profile.managementKey,
-        managementKeyConfigured: profile.managementKeyConfigured,
-        lastError: normalizeRefreshError(error),
-      });
+      const failedProfile = markControlPlaneProfileFailure(profile, error);
       return {
         profileId: profile.id,
         endpoint: profile.endpoint,
@@ -1509,8 +1685,8 @@ export interface ControlPlaneServerRefreshResult {
 }
 
 /**
- * 刷新一台逻辑 Server：依次探测它的所有通道（同一 stableServerId 的 profile），
- * 任一通道可用即保持该 Server 就绪，并把真实节点身份同步到同凭据的其他通道。
+ * 刷新一台逻辑 Server：该 profile 的 routes 内每条通道都会被探测，成功通道中
+ * 由 route-selector 选出当前通道；结果写回同一个 profile，不产生新的 Server。
  */
 export async function refreshControlPlaneServerProfiles(
   target: Pick<ControlPlaneProfile, 'id' | 'stableServerId'> | string,
@@ -1525,10 +1701,10 @@ export async function refreshControlPlaneServerProfiles(
     : listControlPlaneProfiles();
   const targetId = typeof target === 'string' ? normalizeText(target, 96) : normalizeText(target.id, 96);
   const targetStable = typeof target === 'string' ? '' : normalizeText(target.stableServerId, 96);
-  const targetProfile = source.find((profile) => profile.id === targetId)
-    || source.find((profile) => targetStable && profile.stableServerId === targetStable)
+  const profile = source.find((item) => item.id === targetId)
+    || source.find((item) => targetStable && item.stableServerId === targetStable)
     || null;
-  if (!targetProfile) {
+  if (!profile) {
     return {
       profiles: source,
       refreshed: 0,
@@ -1539,51 +1715,41 @@ export async function refreshControlPlaneServerProfiles(
       lastError: 'server_not_found'
     };
   }
-  const grouped = source.filter((profile) => profile.stableServerId === targetProfile.stableServerId);
-  const members = grouped.length > 0 ? grouped : [targetProfile];
-  let refreshed = 0;
-  let failed = 0;
-  let skipped = 0;
-  let lastError = '';
-  const succeededProfileIds: string[] = [];
-  const failedProfileIds: string[] = [];
-  for (const member of members) {
-    if (!isControlPlaneProfileRefreshable(member)) {
-      skipped += 1;
-      continue;
-    }
-    try {
-      await refreshControlPlaneDeviceState(member, options);
-      refreshed += 1;
-      succeededProfileIds.push(member.id);
-    } catch (error) {
-      const message = normalizeRefreshError(error);
-      saveControlPlaneProfile({
-        name: member.name,
-        stableServerId: member.stableServerId,
-        endpoint: member.endpoint,
-        routes: member.routes,
-        activeRouteId: member.activeRouteId,
-        descriptor: member.descriptor,
-        state: isControlPlaneManagementKeyConfigured(member) ? 'degraded' : 'offline',
-        managementKey: member.managementKey,
-        managementKeyConfigured: member.managementKeyConfigured,
-        lastError: message
-      });
-      failed += 1;
-      failedProfileIds.push(member.id);
-      lastError = message;
-    }
+  if (!isControlPlaneProfileRefreshable(profile)) {
+    return {
+      profiles: source,
+      refreshed: 0,
+      failed: 0,
+      skipped: 1,
+      succeededProfileIds: [],
+      failedProfileIds: [],
+      lastError: ''
+    };
   }
-  return {
-    profiles: listControlPlaneProfiles(),
-    refreshed,
-    failed,
-    skipped,
-    succeededProfileIds,
-    failedProfileIds,
-    lastError
-  };
+  try {
+    const refreshed = await refreshControlPlaneDeviceState(profile, options);
+    return {
+      profiles: listControlPlaneProfiles(),
+      refreshed: 1,
+      failed: 0,
+      skipped: 0,
+      succeededProfileIds: [refreshed.id],
+      failedProfileIds: [],
+      lastError: ''
+    };
+  } catch (error) {
+    const message = normalizeRefreshError(error);
+    markControlPlaneProfileFailure(profile, error);
+    return {
+      profiles: listControlPlaneProfiles(),
+      refreshed: 0,
+      failed: 1,
+      skipped: 0,
+      succeededProfileIds: [],
+      failedProfileIds: [profile.id],
+      lastError: message
+    };
+  }
 }
 
 export function removeControlPlaneProfile(profileId: string): ControlPlaneProfile[] {
@@ -1591,23 +1757,6 @@ export function removeControlPlaneProfile(profileId: string): ControlPlaneProfil
   const next = readProfiles().filter((profile) => profile.id !== id);
   writeProfiles(next);
   removeSharedControlPlaneProfile(id);
-  return next;
-}
-
-/** 移除一台逻辑 Server（它的所有通道），而不是只删掉其中一个通道。 */
-export function removeControlPlaneServer(profileId: string): ControlPlaneProfile[] {
-  const id = normalizeText(profileId, 96);
-  const profiles = readProfiles();
-  const target = profiles.find((profile) => profile.id === id) || null;
-  if (!target) return profiles;
-  const ids = new Set(
-    profiles
-      .filter((profile) => profile.stableServerId === target.stableServerId)
-      .map((profile) => profile.id)
-  );
-  const next = profiles.filter((profile) => !ids.has(profile.id));
-  writeProfiles(next);
-  ids.forEach((profileIdToRemove) => removeSharedControlPlaneProfile(profileIdToRemove));
   return next;
 }
 

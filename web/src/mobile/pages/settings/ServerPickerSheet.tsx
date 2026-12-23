@@ -58,7 +58,7 @@ export default function ServerPickerSheet({ open, onClose, rows, currentProfileI
               <span className="mhud-row__main">
                 <span className="mhud-row__title">{name}</span>
                 <span className="mhud-row__meta">
-                  {row.profiles.length > 1 ? `${row.profiles.length} 条通道 · ` : ''}
+                  {row.routes.length > 1 ? `${row.routes.length} 条通道 · ` : ''}
                   {profile.endpoint}
                 </span>
               </span>

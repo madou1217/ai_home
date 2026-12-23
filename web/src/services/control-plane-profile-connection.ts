@@ -3,9 +3,11 @@ import {
   isControlPlaneManagementKeyConfigured,
   fetchControlPlaneDeviceStatus,
   normalizeControlPlaneEndpoint,
+  persistSharedControlPlaneProfileNow,
   saveControlPlaneProfile,
   type ControlPlaneProfileSaveInput
 } from './control-plane-profiles';
+import { profileChannelLabel } from './control-plane-profile-normalization';
 
 export interface ConnectControlPlaneProfileInput {
   profiles: ControlPlaneProfile[];
@@ -93,20 +95,47 @@ export async function connectControlPlaneProfile(input: ConnectControlPlaneProfi
     await fetchControlPlaneDeviceStatus({ endpoint, managementKey });
   }
 
+  const inputName = String(input.name || '').trim();
+  const keyForMatch = managementKey || existing?.managementKey || '';
+  const serverProfile = existing
+    || (keyForMatch
+      ? profiles.find((profile) => profile.managementKey === keyForMatch) || null
+      : null);
+  const addingChannel = Boolean(serverProfile && !serverProfile.routes.some((route) => route.endpoint === endpoint));
+  let endpointHost = endpoint;
+  try {
+    endpointHost = new URL(endpoint).host || endpoint;
+  } catch (_error) {
+    endpointHost = endpoint;
+  }
+  const routeLabel = addingChannel && serverProfile
+    ? (inputName && inputName !== serverProfile.name
+      ? profileChannelLabel(inputName)
+      : endpointHost)
+    : serverProfile?.routes.find((route) => route.endpoint === endpoint)?.label || '';
   // 编辑已保存的 server 时，managementKey 留空表示「不改动」——
   // 直接传空串会把已存的 key 清掉，等于把这条 server 弄废。
   // 上面的校验已保证：留空只在 existing 已配置 key 时允许。
   const saveInput: ControlPlaneProfileSaveInput = {
-    id: existing?.id,
-    name: String(input.name || '').trim(),
-    stableServerId: existing?.stableServerId,
+    id: serverProfile?.id || existing?.id,
+    name: addingChannel && serverProfile
+      ? serverProfile.name
+      : inputName || serverProfile?.name || existing?.name || 'AIH Server',
+    stableServerId: serverProfile?.stableServerId || existing?.stableServerId,
     endpoint,
-    routes: existing?.routes,
-    activeRouteId: existing?.endpoint === endpoint ? existing.activeRouteId : '',
-    authorizationState: existing?.authorizationState,
+    routes: serverProfile?.routes || existing?.routes,
+    routeLabel,
+    activeRouteId: serverProfile && serverProfile.endpoint === endpoint ? serverProfile.activeRouteId : '',
+    authorizationState: serverProfile?.authorizationState || existing?.authorizationState,
     state: 'offline',
     ...(managementKey ? { managementKey } : {}),
-    managementKeyConfigured: Boolean(managementKey) || existing?.managementKeyConfigured
+    managementKeyConfigured: Boolean(managementKey)
+      || Boolean(serverProfile?.managementKeyConfigured)
+      || Boolean(existing?.managementKeyConfigured)
+      || Boolean(serverProfile?.managementKey)
+      || Boolean(existing?.managementKey)
   };
-  return saveControlPlaneProfile(saveInput);
+  const saved = saveControlPlaneProfile(saveInput);
+  await persistSharedControlPlaneProfileNow(saved);
+  return saved;
 }

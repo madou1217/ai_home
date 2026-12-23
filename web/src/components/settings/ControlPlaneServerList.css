@@ -179,6 +179,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.cp-route-health {
+  flex: 0 0 auto;
+  color: var(--cp-ink-2);
+}
 .cp-route-rtt {
   flex: 0 0 auto;
   color: var(--cp-ink-3);

@@ -8,7 +8,7 @@ import {
   listControlPlaneProfiles,
   refreshControlPlaneDeviceState,
   refreshControlPlaneServerProfiles,
-  removeControlPlaneServer,
+  removeControlPlaneProfile,
   saveControlPlaneProfile,
   syncSharedControlPlaneProfiles,
   type ControlPlaneBootstrapIssue
@@ -216,27 +216,9 @@ export function useServerSetupProfiles() {
     setCheckingId(profile.id);
     try {
       const result = await refreshControlPlaneServerProfiles(profile, { profiles });
-      const activeInGroup = activeProfileId
-        ? profiles.find((item) => item.id === activeProfileId
-          && item.stableServerId === profile.stableServerId)
-        : null;
-      const switchTargetId = activeInGroup && !result.succeededProfileIds.includes(activeProfileId)
-        ? result.succeededProfileIds[0] || ''
-        : '';
-      if (switchTargetId) {
-        const nextProfiles = result.profiles.length > 0 ? result.profiles : listControlPlaneProfiles();
-        const resolution = selectActiveControlPlaneProfile(nextProfiles, switchTargetId);
-        setProfiles(nextProfiles);
-        setActiveProfileId(resolution.profileId);
-      } else {
-        syncProfiles();
-      }
+      syncProfiles();
       if (result.refreshed > 0) {
-        if (result.failed > 0) {
-          message.warning(`Server 已同步 ${result.refreshed} 条通道，${result.failed} 条失败`);
-        } else {
-          message.success('Server 已同步');
-        }
+        message.success('Server 已同步');
       } else if (result.skipped > 0 && result.failed === 0) {
         message.error(normalizeServerSetupError('missing_management_key'));
       } else {
@@ -252,7 +234,7 @@ export function useServerSetupProfiles() {
 
   const removeProfile = async (profileId: string) => {
     try {
-      removeControlPlaneServer(profileId);
+      removeControlPlaneProfile(profileId);
       syncProfiles();
     } catch (error) {
       message.error(normalizeServerSetupError(error));

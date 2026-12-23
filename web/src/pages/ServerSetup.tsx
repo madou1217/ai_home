@@ -18,6 +18,7 @@ import ListTable from '@/components/ui/ListTable';
 import DistributionUpdatePanel from '@/components/settings/DistributionUpdatePanel';
 import ServerConnectionFlow from '@/components/control-plane/ServerConnectionFlow';
 import ServerSetupModal from '@/components/control-plane/ServerSetupModal';
+import ServerRouteChip from '@/components/control-plane/ServerRouteChip';
 import {
   formatServerKeyPersistenceLabel,
   resolveProfileLifecycle
@@ -149,8 +150,7 @@ export default function ServerSetup() {
       width: 320,
       ellipsis: true,
       render: (_, record) => {
-        const channelRoutes = record.routes.filter((route) => Boolean(route.channelLabel));
-        const routes = channelRoutes.length > 0 ? channelRoutes : record.routes;
+        const routes = record.routes;
         return (
           <Space direction="vertical" size={4} className="server-setup-cell">
             <strong className="server-setup-name">
@@ -158,31 +158,9 @@ export default function ServerSetup() {
             </strong>
             {routes.length > 0 ? (
               <div className="server-setup-channels">
-                {routes.map((route) => {
-                  const tone = route.healthColor === 'green'
-                    ? 'ok'
-                    : route.healthColor === 'orange'
-                      ? 'warn'
-                      : route.healthColor === 'red' ? 'err' : 'info';
-                  const owner = record.profiles.find((profile) => profile.id === route.profileId);
-                  return (
-                    <div key={route.id} className="server-setup-channel" title={route.endpoint}>
-                      <span className={`hud-led hud-led--${tone}`} aria-hidden="true" />
-                      <span className="server-setup-channel-label">
-                        {route.channelLabel || route.kindLabel}
-                      </span>
-                      <Typography.Text type="secondary" className="server-setup-endpoint">
-                        {route.endpoint}
-                      </Typography.Text>
-                      <span className="server-setup-channel-health">{route.healthLabel}</span>
-                      {owner?.lastError ? (
-                        <Typography.Text type="danger" className="server-setup-error">
-                          {owner.lastError}
-                        </Typography.Text>
-                      ) : null}
-                    </div>
-                  );
-                })}
+                {routes.map((route) => (
+                  <ServerRouteChip key={route.id} route={route} showHealth />
+                ))}
               </div>
             ) : (
               <Typography.Text type="secondary" className="server-setup-endpoint">
@@ -210,8 +188,8 @@ export default function ServerSetup() {
               compact
             />
             <Tag className="server-setup-detail-tag">{hasKey ? 'Key 已保存' : '未配置 Key'}</Tag>
-            {record.profiles.length > 1 ? (
-              <Tag className="server-setup-detail-tag">{record.profiles.length} 条通道</Tag>
+            {record.routes.length > 1 ? (
+              <Tag className="server-setup-detail-tag">{record.routes.length} 条通道</Tag>
             ) : null}
             <Tag className="server-setup-detail-tag">{formatProfileDetail(record.profile)}</Tag>
           </Space>

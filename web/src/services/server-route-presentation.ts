@@ -26,14 +26,15 @@ export interface ServerRouteView {
   healthLabel: string;
   healthColor: string;
   rttLabel: string;
+  detail: string;
 }
 
 export interface ServerRouteRow {
   stableServerId: string;
   logicalName: string;
-  /** 代表通道（优先当前生效 / 就绪 / 有 Key / 最近更新）。 */
+  /** 代表 profile（优先当前生效 / 就绪 / 有 Key / 最近更新）。 */
   profile: ControlPlaneProfile;
-  /** 这台逻辑 Server 的所有通道（同一 stableServerId 的 profile）。 */
+  /** 兼容旧调用：逻辑 Server 对应的 profile 列表（正常只有一台）。 */
   profiles: ControlPlaneProfile[];
   profileIds: string[];
   authorizationPending: boolean;
@@ -70,22 +71,9 @@ function routeEndpointLabel(route: ServerRoute) {
   }
 }
 
-function stripChannelSuffix(name: string): string {
-  const trimmed = String(name || '').trim();
-  if (!trimmed) return '';
-  const stripped = trimmed.replace(/\s*[（(][^（）()]*[）)]\s*$/u, '').trim();
-  return stripped || trimmed;
-}
-
-function channelSuffix(name: string): string {
-  const match = String(name || '').trim().match(/[（(]([^（）()]*)[）)]\s*$/u);
-  return match ? match[1].trim() : '';
-}
-
 function endpointHostLabel(endpoint: string): string {
   try {
-    const parsed = new URL(endpoint);
-    return parsed.host || endpoint;
+    return new URL(endpoint).host || endpoint;
   } catch (_error) {
     return endpoint;
   }
@@ -95,10 +83,8 @@ function hasConfiguredKey(profile: ControlPlaneProfile): boolean {
   return Boolean(profile.managementKey || profile.managementKeyConfigured);
 }
 
-function profileHealth(profile: ControlPlaneProfile): ServerRouteHealth {
-  if (profile.state === 'ready' && hasConfiguredKey(profile)) return 'healthy';
-  if (profile.state === 'degraded' || Boolean(profile.lastError)) return 'degraded';
-  return 'offline';
+function isReadyProfile(profile: ControlPlaneProfile): boolean {
+  return profile.state === 'ready' && hasConfiguredKey(profile);
 }
 
 function selectRepresentativeProfile(
@@ -109,7 +95,7 @@ function selectRepresentativeProfile(
     ? profiles.find((profile) => profile.id === activeProfileId)
     : null;
   if (active) return active;
-  const ready = profiles.filter((profile) => profileHealth(profile) === 'healthy');
+  const ready = profiles.filter(isReadyProfile);
   const configured = profiles.filter(hasConfiguredKey);
   const pool = ready.length > 0 ? ready : configured.length > 0 ? configured : profiles;
   return [...pool].sort((left, right) => (
@@ -117,42 +103,10 @@ function selectRepresentativeProfile(
   ))[0] || profiles[0];
 }
 
-function deriveLogicalName(
-  profiles: ControlPlaneProfile[],
-  preferred: ControlPlaneProfile
-): string {
-  const preferredBase = stripChannelSuffix(preferred.name || preferred.endpoint)
-    || preferred.name || preferred.endpoint;
-  const counts = new Map<string, number>();
-  profiles.forEach((profile) => {
-    const base = stripChannelSuffix(profile.name || profile.endpoint);
-    if (base) counts.set(base, (counts.get(base) || 0) + 1);
-  });
-  let best = preferredBase;
-  let bestCount = counts.get(preferredBase) || 0;
-  counts.forEach((count, base) => {
-    if (count > bestCount || (count === bestCount && base.length < best.length)) {
-      best = base;
-      bestCount = count;
-    }
-  });
-  return best || preferred.name || preferred.endpoint;
-}
-
-function deriveChannelLabel(profile: ControlPlaneProfile, logicalName: string): string {
-  const name = String(profile.name || '').trim();
-  const suffix = channelSuffix(name);
-  if (suffix) return suffix;
-  if (name && name !== logicalName) return name;
-  return endpointHostLabel(profile.endpoint);
-}
-
 function toRouteViews(
   routes: ServerRoute[],
   primaryRouteId: string,
-  serverNames: Map<string, string>,
-  ownerForRoute: (route: ServerRoute) => ControlPlaneProfile | null,
-  logicalName: string
+  serverNames: Map<string, string>
 ): ServerRouteView[] {
   return [...routes]
     .sort((left, right) => {
@@ -162,12 +116,11 @@ function toRouteViews(
     .map((route) => {
       const primary = route.id === primaryRouteId;
       const health = ROUTE_HEALTH_VIEW[route.health];
-      const owner = ownerForRoute(route);
       const kindLabel = routeKindLabel(route.kind, route.endpoint, route.viaServerId, serverNames);
       return {
         id: route.id,
-        profileId: owner?.id || '',
-        channelLabel: owner ? deriveChannelLabel(owner, logicalName) : kindLabel,
+        profileId: '',
+        channelLabel: route.label || kindLabel,
         endpoint: route.endpoint,
         endpointLabel: routeEndpointLabel(route),
         primary,
@@ -175,7 +128,8 @@ function toRouteViews(
         kindLabel,
         healthLabel: health.label,
         healthColor: health.color,
-        rttLabel: routeRttLabel(route.rttMs)
+        rttLabel: routeRttLabel(route.rttMs),
+        detail: route.lastError || endpointHostLabel(route.endpoint)
       };
     });
 }
@@ -199,26 +153,10 @@ export function buildServerRouteRows(
   return Array.from(grouped.entries())
     .map(([stableServerId, members]) => {
       const representative = selectRepresentativeProfile(members, activeProfileId);
-      const logicalName = deriveLogicalName(members, representative);
-      const routeOwnerById = new Map<string, ControlPlaneProfile>();
-      const routeOwnerByEndpoint = new Map<string, ControlPlaneProfile>();
-      const healthByProfileId = new Map<string, ServerRouteHealth>();
-      members.forEach((profile) => {
-        healthByProfileId.set(profile.id, profileHealth(profile));
-        profile.routes.forEach((route) => {
-          routeOwnerById.set(route.id, profile);
-          routeOwnerByEndpoint.set(route.endpoint, profile);
-        });
-      });
-      const routes = mergeServerRoutes(
-        ...members.map((profile) => profile.routes.map((route) => ({
-          ...route,
-          health: healthByProfileId.get(profile.id) || route.health
-        })))
-      );
-      const primaryEndpoint = representative.endpoint;
-      const activeRoute = routes.find((route) => route.endpoint === primaryEndpoint)
-        || routes.find((route) => route.id === representative.activeRouteId)
+      const logicalName = representative.name || representative.endpoint;
+      const routes = mergeServerRoutes(...members.map((profile) => profile.routes));
+      const activeRoute = routes.find((route) => route.id === representative.activeRouteId)
+        || routes.find((route) => route.endpoint === representative.endpoint)
         || routes[0]
         || null;
       const profile: ControlPlaneProfile = {
@@ -227,11 +165,15 @@ export function buildServerRouteRows(
         activeRouteId: activeRoute?.id || '',
         endpoint: activeRoute?.endpoint || representative.endpoint
       };
-      const hasConfiguredKey = members.some((member) => member.managementKey || member.managementKeyConfigured);
-      const authorizationPending = !hasConfiguredKey;
+      const hasKey = members.some(hasConfiguredKey);
+      const authorizationPending = !hasKey;
       const authorizationLabel: ServerRouteRow['authorizationLabel'] = authorizationPending
         ? '已发现，待授权'
         : '已授权';
+      const routeViews = toRouteViews(routes, profile.activeRouteId, serverNames);
+      routeViews.forEach((route) => {
+        route.profileId = profile.id;
+      });
       return {
         stableServerId,
         logicalName,
@@ -240,13 +182,7 @@ export function buildServerRouteRows(
         profileIds: members.map((member) => member.id),
         authorizationPending,
         authorizationLabel,
-        routes: toRouteViews(
-          routes,
-          profile.activeRouteId,
-          serverNames,
-          (route) => routeOwnerById.get(route.id) || routeOwnerByEndpoint.get(route.endpoint) || null,
-          logicalName
-        )
+        routes: routeViews
       };
     })
     .sort((left, right) => (

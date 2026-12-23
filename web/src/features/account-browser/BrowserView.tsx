@@ -467,6 +467,7 @@ export default function BrowserView({ requiredServerId, embedded = false, active
   const [useProxy, setUseProxy] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [importTabs, setImportTabs] = useState<BrowserTab[]>([]);
+  const [tabSourceBrowser, setTabSourceBrowser] = useState('');
   const [importTabsLoading, setImportTabsLoading] = useState(false);
   const [importTabsError, setImportTabsError] = useState('');
   const [importTabUrl, setImportTabUrl] = useState('');
@@ -678,7 +679,7 @@ export default function BrowserView({ requiredServerId, embedded = false, active
 
   useEffect(() => {
     if (!importOpen) return;
-    const [browser] = (importChoice || '').split('|');
+    const browser = tabSourceBrowser;
     if (!browser) {
       setImportTabs([]);
       setImportTabsError('');
@@ -698,26 +699,19 @@ export default function BrowserView({ requiredServerId, embedded = false, active
       if (!controller.signal.aborted) setImportTabsLoading(false);
     });
     return () => controller.abort();
-  }, [importOpen, importChoice]);
+  }, [importOpen, tabSourceBrowser]);
 
   const openImportModal = useCallback(() => {
-    if (!importChoice) {
-      const firstProfile = (sources?.cookieSources || [])
-        .flatMap((source) => source.profiles.filter((profile) => profile.hasCookies)
-          .map((profile) => `${source.id}|${profile.id}`))[0];
-      // Tabs do not require a cookie profile; stay useful when macOS denies
-      // profile enumeration by offering the browser itself as the source.
-      const firstRuntime = sources?.runtimes[0]?.id || browserChoice;
-      if (firstProfile) setImportChoice(firstProfile);
-      else if (firstRuntime) setImportChoice(firstRuntime);
-    }
+    const runtimes = sources?.runtimes || [];
+    const current = runtimes.some((runtime) => runtime.id === tabSourceBrowser) ? tabSourceBrowser : '';
+    const fallback = runtimes[0]?.id || browserChoice;
+    setTabSourceBrowser(current || fallback || 'edge');
     setImportTabUrl('');
     setImportOpen(true);
-  }, [importChoice, sources, browserChoice]);
+  }, [tabSourceBrowser, sources, browserChoice]);
 
   const submitImport = (url?: string) => {
-    const [sourceBrowser] = (importChoice || '').split('|');
-    const browser = sourceBrowser || browserChoice;
+    const browser = tabSourceBrowser || browserChoice;
     if (!browser) {
       setError('请选择来源浏览器。');
       return;
@@ -1030,13 +1024,10 @@ export default function BrowserView({ requiredServerId, embedded = false, active
         .flatMap((source) => source.profiles.map((profile) => ({ source, profile })))
         .find((entry) => `${entry.source.id}|${entry.profile.id}` === importChoice)
     : null;
-  const importSourceOptions = [
-    ...(sources?.runtimes || []).map((runtime) => ({
-      value: runtime.id,
-      label: `${runtime.label} · 全部资料`,
-    })),
-    ...importOptions.filter((option) => option.value),
-  ];
+  const importSourceOptions = (sources?.runtimes || []).map((runtime) => ({
+    value: runtime.id,
+    label: runtime.label,
+  }));
   const importNoticeText = selectedImport
     ? `会从 ${selectedImport.source.label} · ${selectedImport.profile.name} 读取 Cookie 写入本次独立资料；不复制密码、不上传，macOS 可能请求钥匙串权限。`
     : '';
@@ -1253,10 +1244,10 @@ export default function BrowserView({ requiredServerId, embedded = false, active
             <span className={styles.optionLabel}>来源浏览器</span>
             <Select
               style={{ minWidth: 240 }}
-              value={importChoice || undefined}
-              placeholder="选择浏览器或浏览器资料"
+              value={tabSourceBrowser || undefined}
+              placeholder="选择来源浏览器"
               options={importSourceOptions}
-              onChange={(value) => { setImportChoice(String(value)); setImportTabUrl(''); }}
+              onChange={(value) => { setTabSourceBrowser(String(value)); setImportTabUrl(''); }}
             />
           </label>
           <label className={styles.optionField}>

@@ -88,7 +88,12 @@ func (r *StageRun) verifyDispatchIdentity() error {
 		case id.AccountRef != a.AccountRef:
 			return gap(source.name + ".accountRef")
 		case id.Model != a.Model:
-			return gap(source.name + ".model")
+			// A server restart can cut the live rollout model read while the
+			// rest of the interrupted turn identity is already confirmed. The
+			// resumed attempt re-verifies the model from its own terminal context.
+			if !(source.name == "observed" && id.Model == "" && resumableBlockedStage(r)) {
+				return gap(source.name + ".model")
+			}
 		case id.ReasoningEffort != a.ReasoningEffort:
 			return gap(source.name + ".reasoningEffort")
 		}

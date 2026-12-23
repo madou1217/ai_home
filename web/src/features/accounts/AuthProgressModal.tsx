@@ -2,10 +2,11 @@ import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { writeClipboardText } from '@/utils/clipboard';
 import { Button, Card, Collapse, Input, Modal, Space, Tooltip, Typography, message } from 'antd';
-import { CopyOutlined, GlobalOutlined } from '@ant-design/icons';
+import { CopyOutlined, ExportOutlined, GlobalOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { providerNames } from '@/components/chat/ProviderIcon';
 import { InlineNote } from '@/components/ui/InlineNote';
+import { openExternalUrl } from '@/services/open-external-url';
 import type { AccountAddJob } from '@/types';
 import type { ProviderAuthMethodSources } from '@/services/api';
 import './account-overlays.css';
@@ -334,6 +335,14 @@ export function AuthProgressModal({
     }
   };
 
+  const openExternalBrowser = async (value: string) => {
+    try {
+      await openExternalUrl(value);
+    } catch (_error) {
+      message.error('当前浏览器拦截了新窗口，请允许弹窗后重试');
+    }
+  };
+
   const renderAuthDetail = (
     label: string,
     value: string,
@@ -356,14 +365,27 @@ export function AuthProgressModal({
               />
             </Tooltip>
             {options.openable ? (
-              <Tooltip title="在内置浏览器打开">
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<GlobalOutlined />}
-                  onClick={() => openEmbeddedBrowser(text)}
-                />
-              </Tooltip>
+              <>
+                {/* Two explicit destinations: the isolated server browser and the
+                    browser the user is already using. Neither is hidden behind
+                    the other. */}
+                <Tooltip title="在内置浏览器打开">
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<GlobalOutlined />}
+                    onClick={() => openEmbeddedBrowser(text)}
+                  />
+                </Tooltip>
+                <Tooltip title="在当前浏览器打开">
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<ExportOutlined />}
+                    onClick={() => { void openExternalBrowser(text); }}
+                  />
+                </Tooltip>
+              </>
             ) : null}
           </Space>
         </div>

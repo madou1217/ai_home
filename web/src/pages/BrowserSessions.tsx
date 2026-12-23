@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Input, Select, Tag } from 'antd';
-import { GlobalOutlined, ExportOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { Input, Popconfirm, Select, Tag } from 'antd';
+import { DeleteOutlined, GlobalOutlined, ExportOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import AppButton from '@/components/ui/AppButton';
 import SettingStatusTag from '@/components/ui/SettingStatusTag';
 import { useBrowserFloat } from '@/features/browser-float/browser-float-context';
-import { readBrowserSessions, type BrowserSessionSummary, type BrowserSurfaceScope } from '@/features/account-browser/browser-view-client';
+import { deleteBrowserSession, readBrowserSessions, type BrowserSessionSummary, type BrowserSurfaceScope } from '@/features/account-browser/browser-view-client';
+import { browserViewErrorMessage } from '@/features/account-browser/browser-view-errors';
 import styles from './browser-sessions.module.css';
 
 const POLL_MS = 4000;
@@ -47,6 +48,10 @@ function openPath(session: BrowserSessionSummary) {
   return suffix ? `/browser?${suffix}` : '/browser';
 }
 
+function sessionKey(session: BrowserSessionSummary) {
+  return `${session.kind}:${session.id || 'default'}`;
+}
+
 function kindLabel(kind: BrowserSessionSummary['kind']) {
   if (kind === 'job') return '授权任务';
   if (kind === 'account') return '账号资料';
@@ -61,6 +66,7 @@ export default function BrowserSessionsPage() {
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState('');
+  const [deleting, setDeleting] = useState('');
   const inFlight = useRef<AbortController | null>(null);
 
   const load = useCallback(async (manual = false) => {
@@ -126,6 +132,20 @@ export default function BrowserSessionsPage() {
     navigate(openPath(session));
   };
 
+  const removeSession = async (session: BrowserSessionSummary) => {
+    const key = sessionKey(session);
+    setDeleting(key);
+    setError('');
+    try {
+      await deleteBrowserSession(session.kind, session.id || '');
+      setSessions((rows) => rows.filter((row) => sessionKey(row) !== key));
+    } catch (failure) {
+      setError(browserViewErrorMessage(failure));
+    } finally {
+      setDeleting('');
+    }
+  };
+
   const detach = (session: BrowserSessionSummary) => {
     const query = new URLSearchParams({ auto: '1' });
     const scope = sessionScope(session);
@@ -188,7 +208,7 @@ export default function BrowserSessionsPage() {
         ) : null}
         {filtered.map((session) => (
           <article
-            key={`${session.kind}:${session.id || 'default'}`}
+            key={sessionKey(session)}
             className={`${styles.card} ${session.running ? styles.cardRunning : styles.cardIdle}`}
             onClick={() => navigate(openPath(session))}
           >
@@ -235,6 +255,27 @@ export default function BrowserSessionsPage() {
               <AppButton size="small" type="primary" onClick={() => navigate(openPath(session))}>打开</AppButton>
               <AppButton size="small" icon={<GlobalOutlined />} onClick={() => openFloat(session)}>浮窗</AppButton>
               <AppButton size="small" icon={<ExportOutlined />} onClick={() => detach(session)}>分离</AppButton>
+              <Popconfirm
+                title={session.running ? '关闭并删除这个会话？' : '删除这个会话？'}
+                description={session.kind === 'account'
+                  ? '该账号的浏览器 Cookie、指纹与页面记录会被删除，账号本身不受影响。'
+                  : '浏览器 Cookie、指纹与页面记录会被一并删除。'}
+                okText="删除"
+                cancelText="取消"
+                okButtonProps={{ danger: true }}
+                onConfirm={() => removeSession(session)}
+              >
+                <AppButton
+                  size="small"
+                  danger
+                  disableDebounce
+                  icon={<DeleteOutlined />}
+                  loading={deleting === sessionKey(session)}
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  释放
+                </AppButton>
+              </Popconfirm>
             </div>
           </article>
         ))}

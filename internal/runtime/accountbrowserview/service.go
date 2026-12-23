@@ -44,6 +44,7 @@ type Service struct {
 	// active/blocked are keyed by profile directory: different profiles can run
 	// concurrently, while a second controller for one profile is rejected.
 	active    map[string]bool
+	running   map[string]context.CancelFunc
 	blocked   map[string]*accountbrowserhost.Supervisor
 	importing sync.Map
 	previewMu sync.Mutex
@@ -54,6 +55,7 @@ func New(options Options) *Service {
 	return &Service{
 		home:     options.AIHomeDir,
 		active:   make(map[string]bool),
+		running:  make(map[string]context.CancelFunc),
 		blocked:  make(map[string]*accountbrowserhost.Supervisor),
 		previews: make(map[string]string),
 	}
@@ -109,10 +111,15 @@ func (s *Service) serve(ctx context.Context, t Transport, options ScopedOptions)
 		return ErrBusy
 	}
 	s.active[dir] = true
+	// DeleteSession owns the same cancel func: it can stop a running profile
+	// through the normal lifecycle instead of killing a browser behind the
+	// stream's back.
+	s.running[dir] = cancel
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		delete(s.active, dir)
+		delete(s.running, dir)
 		s.mu.Unlock()
 	}()
 	tombstoneDir := options.TombstoneDir

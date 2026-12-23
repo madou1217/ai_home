@@ -234,6 +234,19 @@ export async function readBrowserSessions(signal?: AbortSignal): Promise<Browser
   return Array.isArray(value?.sessions) ? value.sessions : [];
 }
 
+// Release a listed session: the server stops its browser and removes the
+// private profile (cookies, fingerprint and last-page state).
+export async function deleteBrowserSession(kind: BrowserSessionSummary['kind'], id: string): Promise<void> {
+  const target = resolveActiveTransportTarget();
+  const response = await fetchAuthorizedWebUiResource(`${basePath}/sessions/delete`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind, id }),
+  }, target);
+  if (!response.ok) throw new Error(await serverFailureCode(response, `browser_session_delete_http_${response.status}`));
+  if (!isCurrent(target)) throw new Error('browser_server_changed');
+}
+
 // Open pages of a running source browser. Fetched only when the user opens the
 // import picker; the server never launches that browser for this.
 export async function readBrowserTabs(browser: string, signal?: AbortSignal): Promise<BrowserTab[]> {

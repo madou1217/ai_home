@@ -351,11 +351,9 @@ function BrowserStatusBar({
 
 interface BrowserSurfacePlaceholderProps {
   state: Phase;
-  embedded: boolean;
   capabilityLoading: boolean;
   unavailable: string;
   canStart: boolean;
-  scopeNote: string;
   resume: BrowserResume | null;
   launchOptions: ReactNode;
   onStart: () => void;
@@ -365,11 +363,9 @@ interface BrowserSurfacePlaceholderProps {
 
 function BrowserSurfacePlaceholder({
   state,
-  embedded,
   capabilityLoading,
   unavailable,
   canStart,
-  scopeNote,
   resume,
   launchOptions,
   onStart,
@@ -430,21 +426,11 @@ function BrowserSurfacePlaceholder({
         <DesktopOutlined />
       </span>
       <h3 className={styles.stateTitle}>
-        {resume?.url
-          ? '上次浏览器已休眠'
-          : embedded
-            ? '虚拟电脑浏览器未启动'
-            : '浏览器未启动'}
+        {resume?.url ? '上次浏览器已休眠' : '浏览器未启动'}
       </h3>
-      <p className={styles.stateDesc}>
-        {embedded
-          ? '网页将在当前虚拟电脑所属 Server 执行，画面与操作保留在本窗口内。'
-          : '浏览器运行在所选执行 Server，本端仅查看实时画面并发送交互。'}
-      </p>
-      <p className={styles.stateDesc}>{scopeNote}</p>
       {resume?.url ? (
         <p className={styles.stateDesc}>
-          唤醒后会恢复上次页面：<span className={styles.resumeUrl}>{resume.url}</span>
+          上次页面：<span className={styles.resumeUrl}>{resume.url}</span>
         </p>
       ) : null}
       {launchOptions}
@@ -455,7 +441,7 @@ function BrowserSurfacePlaceholder({
           disabled={!canStart}
           onClick={onStart}
         >
-          {resume?.url ? '唤醒浏览器' : '在此 Server 启动浏览器'}
+          {resume?.url ? '唤醒' : '启动浏览器'}
         </AppButton>
       </div>
     </div>
@@ -485,7 +471,7 @@ export default function BrowserView({ requiredServerId, embedded = false, active
   const [frameFresh, setFrameFresh] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
   const [sources, setSources] = useState<BrowserSources | null>(null);
-  const [sourcesError, setSourcesError] = useState('');
+  const [, setSourcesError] = useState('');
   const [browserChoice, setBrowserChoice] = useState('');
   const [importChoice, setImportChoice] = useState('');
   const [importDomain, setImportDomain] = useState('');
@@ -680,13 +666,14 @@ export default function BrowserView({ requiredServerId, embedded = false, active
   }, [requestedScopeKey, target.scopeKey]);
 
   const openFingerprintEditor = useCallback(() => {
-    if (!fingerprint) return;
-    const machine = fingerprintMachines.find((item) => item.renderer === fingerprint.webglRenderer) || fingerprintMachines[0];
-    const region = fingerprintRegions.find((item) => item.locale === fingerprint.locale) || fingerprintRegions[0];
+    // The editor stays reachable even when the read failed: defaults are a
+    // valid explicit choice and saving repairs the profile.
+    const machine = fingerprintMachines.find((item) => item.renderer === fingerprint?.webglRenderer) || fingerprintMachines[0];
+    const region = fingerprintRegions.find((item) => item.locale === fingerprint?.locale) || fingerprintRegions[0];
     setFingerprintMachine(machine.key);
     setFingerprintRegion(region.key);
-    setFingerprintBrowser(fingerprint.browserId || browserChoice || sources?.runtimes[0]?.id || 'edge');
-    setFingerprintProxy(fingerprint.proxySelector || (fingerprint.proxyMode === 'direct' ? '__direct' : ''));
+    setFingerprintBrowser(fingerprint?.browserId || browserChoice || sources?.runtimes[0]?.id || 'edge');
+    setFingerprintProxy(fingerprint?.proxySelector || (fingerprint?.proxyMode === 'direct' ? '__direct' : ''));
     setFingerprintEditorOpen(true);
   }, [fingerprint, browserChoice, sources]);
 
@@ -1055,9 +1042,10 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     const snapshot = capabilityRef.current;
     if (!ownerRef.current.active || !snapshot?.value.supported || !snapshot.value.transports?.includes('http-stream-v1') || !targetIsCurrent(snapshot.target) || confirmationRef.current) return;
     confirmationRef.current = Modal.confirm({
-      title: embedded ? '在这台虚拟电脑所属 Server 启动浏览器？' : '在当前选中的执行 Server 启动浏览器？',
-      content: `执行 Server：${snapshot.target.serverId || '当前 Server'}（${hostLabel(snapshot.value)}）。启动和操作可能激活该 Server 的原生浏览器窗口，使用独立浏览器资料，不读取日常浏览器数据。`,
-      okText: '在此 Server 启动',
+      zIndex: 1400,
+      title: '启动浏览器？',
+      content: `${snapshot.target.serverId || '当前 Server'} · ${hostLabel(snapshot.value)}。使用独立浏览器资料，不读取日常浏览器数据。`,
+      okText: '启动',
       cancelText: '取消',
       onOk: () => startConnection(snapshot),
       onCancel: () => { confirmationRef.current = null; },
@@ -1186,33 +1174,23 @@ export default function BrowserView({ requiredServerId, embedded = false, active
         ) : null}
       </div>
       {importNoticeText ? <p className={styles.optionNote}>{importNoticeText}</p> : null}
-      {fingerprintSummary ? (
-        <p className={styles.optionNote}>
-          指纹：{fingerprintSummary}
-          {fingerprint?.proxyLabel || fingerprint?.proxySelector
-            ? ` · 代理 ${fingerprint.proxyLabel || fingerprint.proxySelector}`
-            : fingerprint?.proxyMode === 'direct' ? ' · 代理直连' : ''}
-          {' '}
-          <AppButton
-            size="small"
-            type="link"
-            loading={fingerprintBusy}
-            disabled={!idle || fingerprintBusy}
-            onClick={openFingerprintEditor}
-          >
-            编辑指纹
-          </AppButton>
-        </p>
-      ) : fingerprintError ? (
-        <p className={styles.optionNote}>{fingerprintError}</p>
-      ) : null}
-      {sources?.reason ? (
-        <p className={styles.optionNote}>
-          {browserViewErrorMessage(sources.reason, 'capability')}
-          {sources.permissionHint ? `（${sources.permissionHint}）` : ''}
-        </p>
-      ) : null}
-      {sourcesError ? <p className={styles.optionNote}>{sourcesError}</p> : null}
+      <p className={styles.optionNote}>
+        {fingerprintSummary ? `指纹：${fingerprintSummary}` : '指纹：读取中'}
+        {fingerprint?.proxyLabel || fingerprint?.proxySelector
+          ? ` · 代理 ${fingerprint.proxyLabel || fingerprint.proxySelector}`
+          : fingerprint?.proxyMode === 'direct' ? ' · 代理直连' : ''}
+        {' '}
+        <AppButton
+          size="small"
+          type="link"
+          loading={fingerprintBusy}
+          disabled={!idle || fingerprintBusy}
+          title={fingerprintError || '选择机型、地区与代理出口'}
+          onClick={openFingerprintEditor}
+        >
+          编辑指纹
+        </AppButton>
+      </p>
     </div>
   ) : null;
 
@@ -1283,11 +1261,9 @@ export default function BrowserView({ requiredServerId, embedded = false, active
         {!active ? (
           <BrowserSurfacePlaceholder
             state={state}
-            embedded={embedded}
             capabilityLoading={capabilityLoading}
             unavailable={unavailable}
             canStart={canStart}
-            scopeNote={scopeInfo.note}
             resume={resume}
             launchOptions={launchOptions}
             onStart={start}
@@ -1319,6 +1295,7 @@ export default function BrowserView({ requiredServerId, embedded = false, active
 
       <Modal
         title="从其他浏览器导入"
+        zIndex={1400}
         open={importOpen}
         onCancel={() => setImportOpen(false)}
         footer={[
@@ -1384,6 +1361,7 @@ export default function BrowserView({ requiredServerId, embedded = false, active
 
       <Modal
         title="编辑指纹"
+        zIndex={1400}
         open={fingerprintEditorOpen}
         onCancel={() => setFingerprintEditorOpen(false)}
         footer={[

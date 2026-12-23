@@ -403,7 +403,9 @@ export function connectBrowserSurface(
           token = event.controlToken!;
         } else {
           if (!token) throw new Error('browser_control_lease_missing');
-          if (event.type !== 'heartbeat') onEvent(event);
+          // Heartbeats reach the view too: a CDP screencast sends no frames for
+          // a static page, and liveness must not look like a stale picture.
+          onEvent(event);
         }
       };
       while (!closed) {

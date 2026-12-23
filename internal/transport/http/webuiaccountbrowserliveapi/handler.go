@@ -324,6 +324,9 @@ func validateCommand(cmd accountbrowserview.Command) bool {
 	if cmd.Button < 0 || cmd.Button > maxPointerButton {
 		return false
 	}
+	if cmd.Type == "pointer" && (cmd.X < 0 || cmd.X > 1 || cmd.Y < 0 || cmd.Y > 1) {
+		return false
+	}
 	return isFinite(cmd.X) && isFinite(cmd.Y) && isFinite(cmd.DeltaX) && isFinite(cmd.DeltaY)
 }
 

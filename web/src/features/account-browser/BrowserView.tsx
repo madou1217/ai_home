@@ -483,6 +483,7 @@ export default function BrowserView({ requiredServerId, embedded = false, active
   const capabilityRef = useRef<CapabilitySnapshot | null>(null);
   const generationRef = useRef(0);
   const lastFrameRef = useRef(0);
+  const lastAliveRef = useRef(0);
   const lastRenderedFrameRef = useRef(0);
   const imageBusyRef = useRef(false);
   const imageRef = useRef<HTMLImageElement | null>(null);
@@ -495,8 +496,9 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     const snapshot = capabilityRef.current;
     // Obsolete handlers must not put an error into a newly selected Server's UI.
     if (!ownerRef.current.active || !snapshot || !targetIsCurrent(snapshot.target)) return false;
+    const alive = Date.now() - lastAliveRef.current <= frameExpiry * 3;
     if (phaseRef.current !== 'ready' || !lastFrameRef.current
-      || Date.now() - lastFrameRef.current > frameExpiry || !lastRenderedFrameRef.current) {
+      || (!alive && Date.now() - lastFrameRef.current > frameExpiry) || !lastRenderedFrameRef.current) {
       setError('画面尚未就绪或已过期，操作未发送。');
       return false;
     }
@@ -750,7 +752,11 @@ export default function BrowserView({ requiredServerId, embedded = false, active
   useEffect(() => {
     if (state !== 'ready') return;
     const timer = setInterval(() => {
-      const fresh = lastFrameRef.current > 0 && Date.now() - lastFrameRef.current <= frameExpiry;
+      // A static CDP page produces no new frames; a recent heartbeat keeps the
+      // existing picture usable.
+      const alive = Date.now() - lastAliveRef.current <= frameExpiry * 3;
+      const fresh = lastFrameRef.current > 0
+        && (Date.now() - lastFrameRef.current <= frameExpiry || alive);
       setFrameFresh(fresh);
       if (!fresh) resetInput();
     }, 250);
@@ -893,6 +899,8 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     };
     const receive = (event: BrowserSurfaceEvent) => {
       if (!current()) return;
+      lastAliveRef.current = Date.now();
+      if (event.type === 'heartbeat') return;
       if (event.type === 'waiting-for-start') { waitingForStart = true; sendStart(); }
       if (event.type === 'imported') {
         const imported = Number(event.imported) || 0;

@@ -151,16 +151,6 @@ func (s *Service) serve(ctx context.Context, t Transport, options ScopedOptions)
 	if err = t.Send(ctx, Event{Type: "starting"}); err != nil {
 		return err
 	}
-	binary, cleanup, err := buildHelper(ctx, s.home)
-	if err != nil {
-		_ = t.Send(ctx, Event{Type: "error", Error: "browser_native_build_unavailable"})
-		return surfaceFailure("browser_native_build_unavailable")
-	}
-	defer cleanup()
-	if err = preflight(ctx, binary); err != nil {
-		_ = t.Send(ctx, Event{Type: "error", Error: "browser_system_permission_required"})
-		return errPermission
-	}
 	host, err := accountbrowserhost.New(accountbrowserhost.Options{
 		SessionDir:      dir,
 		Interactive:     true,
@@ -213,5 +203,5 @@ func (s *Service) serve(ctx context.Context, t Transport, options ScopedOptions)
 			_ = t.Send(ctx, Event{Type: "imported", Imported: imported, Skipped: skipped})
 		}
 	}
-	return serveNative(ctx, binary, status.PID, status.Started, status.Browser.Executable, status.Browser.BundleID, commands, t)
+	return serveCDP(ctx, t, targetURL, options.Width, options.Height, commands)
 }

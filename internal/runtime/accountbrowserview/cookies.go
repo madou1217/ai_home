@@ -197,6 +197,7 @@ func dialCDP(ctx context.Context, target string) (*cdpSession, func(), error) {
 	if err != nil {
 		return nil, nil, errors.New("devtools connection failed")
 	}
+	conn.SetReadLimit(8 * 1024 * 1024)
 	return &cdpSession{conn: conn}, func() { conn.CloseNow() }, nil
 }
 

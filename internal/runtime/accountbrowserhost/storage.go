@@ -68,8 +68,21 @@ func acquireStorage(dir string) (*hostStorage, error) {
 		return nil, err
 	}
 	if err := checkNoActiveMarker(root); err != nil {
-		_ = s.closeHandles()
-		return nil, err
+		if !errors.Is(err, ErrRecoveryRequired) || profileHasLiveProcess(dir) {
+			_ = s.closeHandles()
+			return nil, err
+		}
+		// The lock is ours and no process still uses this profile: the marker is
+		// a tombstone from a supervisor that died before cleanup. Recover it
+		// instead of stranding the browser until a manual operator step.
+		if removeErr := root.Remove(activeMarkerFileName); removeErr != nil {
+			_ = s.closeHandles()
+			return nil, stripPathErr("remove stale active marker", removeErr)
+		}
+		if syncErr := syncRoot(root); syncErr != nil {
+			_ = s.closeHandles()
+			return nil, syncErr
+		}
 	}
 	return s, nil
 }

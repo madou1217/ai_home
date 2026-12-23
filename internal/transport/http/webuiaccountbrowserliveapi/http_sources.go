@@ -2,9 +2,12 @@ package webuiaccountbrowserliveapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/madou1217/ai_home/internal/runtime/accountbrowserview"
+	"github.com/madou1217/ai_home/internal/runtime/browsercookieimport"
 )
 
 // serveSources lists signed runtimes and readable cookie profiles. It is a
@@ -20,10 +23,50 @@ func (h *Handler) serveSources(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotImplemented, "browser_sources_unavailable")
 		return
 	}
+	sources := provider.Sources(r.Context())
+	if proxy, ok := h.scopeResolver.(interface{ ServerProxyURL() string }); ok {
+		sources.ServerProxyAvailable = strings.TrimSpace(proxy.ServerProxyURL()) != ""
+	}
 	writeJSON(w, http.StatusOK, struct {
 		OK bool `json:"ok"`
 		accountbrowserview.BrowserSources
-	}{OK: true, BrowserSources: provider.Sources(r.Context())})
+	}{OK: true, BrowserSources: sources})
+}
+
+// serveTabs lists pages of a running source browser. It is fetched only when
+// the user opens the import picker, so it never runs on page load.
+func (h *Handler) serveTabs(w http.ResponseWriter, r *http.Request) {
+	if !h.authorizeHTTP(w, r) {
+		return
+	}
+	browser, ok := normalizeBrowserChoice(r.URL.Query().Get("browser"))
+	if !ok || strings.TrimSpace(browser) == "" {
+		writeError(w, http.StatusBadRequest, "invalid_browser_scope")
+		return
+	}
+	provider, ok := h.runtime.(interface {
+		Tabs(ctx context.Context, browser string) ([]accountbrowserview.BrowserTab, error)
+	})
+	if !ok {
+		writeError(w, http.StatusNotImplemented, "browser_tabs_unavailable")
+		return
+	}
+	tabs, err := provider.Tabs(r.Context(), browser)
+	if err != nil {
+		switch {
+		case errors.Is(err, browsercookieimport.ErrTabsPermission):
+			writeError(w, http.StatusForbidden, "browser_tabs_permission_required")
+		case errors.Is(err, browsercookieimport.ErrTabsUnavailable):
+			writeError(w, http.StatusServiceUnavailable, "browser_tabs_unavailable")
+		default:
+			writeError(w, http.StatusInternalServerError, "browser_tabs_unavailable")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		OK   bool                            `json:"ok"`
+		Tabs []accountbrowserview.BrowserTab `json:"tabs"`
+	}{OK: true, Tabs: tabs})
 }
 
 // serveResume returns the tombstone hint for a scope. It never starts a

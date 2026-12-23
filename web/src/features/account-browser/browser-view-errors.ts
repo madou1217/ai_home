@@ -6,20 +6,20 @@ const messages = new Map<string, string>([
   ['browser_host_requires_macos14', '执行 Server 的浏览器适配器要求 macOS 14 或以上版本；不会切换到其他 Server。'],
   ['browser_host_os_version_unavailable', '无法确认执行 Server 的系统版本，请检查该 Server 后重新读取能力。'],
   ['browser_native_build_unavailable', '执行 Server 的原生窗口桥无法构建，请检查该 Server 的构建环境。'],
-  ['browser_home_requires_absolute_path', '执行 Server 的任务资料目录配置无效，请由管理员检查目录配置。'],
+  ['browser_home_requires_absolute_path', '执行 Server 的浏览器资料目录配置无效，请由管理员检查目录配置。'],
   ['browser_capture_unavailable', '执行 Server 无法获取任务窗口画面，请检查窗口及录屏权限；本功能不会自动申请权限。'],
   ['browser_capture_stopped', '执行 Server 的画面采集已停止，请检查任务窗口后手动重新连接。'],
   ['browser_window_unavailable', '执行 Server 的任务窗口不可用，请检查窗口后手动重新连接。'],
   ['browser_input_permission_or_identity_lost', '执行 Server 的输入权限或任务窗口身份已失效，已停止控制；请检查后手动重新连接。'],
   ['browser_window_resized_reconnect', '执行 Server 的任务窗口尺寸已改变，请手动重新连接后继续操作。'],
-  ['browser_identity_unavailable', '无法确认执行 Server 的任务浏览器身份，已停止操作；请检查浏览器后手动重试。'],
+  ['browser_identity_unavailable', '无法确认执行 Server 的浏览器身份，已停止操作；请检查浏览器后手动重试。'],
   ['browser_native_helper_stopped', '执行 Server 的原生窗口桥已停止，请检查该 Server 后手动重新连接。'],
   ['browser_native_event_invalid', '执行 Server 返回了无效的原生事件，已停止连接；请检查该 Server 版本。'],
   ['browser_native_event_too_large', '执行 Server 的原生事件超过大小限制，已停止连接；请检查该 Server。'],
   ['browser_native_protocol_invalid', '执行 Server 的原生窗口桥协议无效，已停止连接；请检查该 Server 版本。'],
   ['browser_browser_unavailable', '执行 Server 上的目标浏览器不可用，请检查是否已安装受支持的浏览器。'],
-  ['browser_storage_unavailable', '执行 Server 无法使用任务资料目录，请由管理员检查目录及访问权限。'],
-  ['browser_storage_unsafe', '执行 Server 的任务资料目录未通过安全检查，已拒绝启动；请由管理员检查目录配置。'],
+  ['browser_storage_unavailable', '执行 Server 无法使用浏览器资料目录，请由管理员检查目录及访问权限。'],
+  ['browser_storage_unsafe', '执行 Server 的浏览器资料目录未通过安全检查，已拒绝启动；请由管理员检查目录配置。'],
   ['browser_cleanup_required', '执行 Server 的浏览器清理尚未完成，请先检查原生进程；不要重复启动。'],
   ['browser_system_permission_required', '执行 Server 缺少录屏或事件发送权限；本功能不会自动申请或修改系统权限。'],
   ['browser_surface_already_controlled', '已有窗口正在控制这个浏览器，请先关闭原连接。'],
@@ -31,7 +31,7 @@ const messages = new Map<string, string>([
   ['browser_capabilities_http_401', '所选 Server 的能力查询未通过身份认证，请检查 Server 凭据后重新读取。'],
   ['browser_capabilities_http_403', '无权读取所选 Server 的浏览器能力，请检查 Server 授权后重新读取。'],
   ['browser_capabilities_invalid', '所选 Server 返回的能力信息无效，请检查 Server 版本后重新读取。'],
-  ['browser_connection_failed', '无法连接所选 Server 的任务浏览器，请检查该 Server 后手动重试。'],
+  ['browser_connection_failed', '无法连接所选 Server 的浏览器，请检查该 Server 后手动重试。'],
   ['browser_stream_timeout', '与执行 Server 的画面连接已超时，请检查网络后手动重新连接。'],
   ['browser_stream_unavailable', '执行 Server 的画面流不可用，请检查该 Server 后手动重试。'],
   ['browser_stream_deadline_unavailable', '执行 Server 的画面流不支持写入超时，已拒绝远程控制；请检查该 Server 版本。'],
@@ -68,13 +68,17 @@ const messages = new Map<string, string>([
   ['browser_cookie_source_busy', '无法读取所选浏览器的 Cookie 数据库，请关闭该浏览器后重试。'],
   ['browser_cookie_keychain_denied', 'macOS 拒绝提供所选浏览器的钥匙串密钥；请在系统提示中允许后重试。'],
   ['browser_cookie_import_failed', '导入登录信息失败，浏览器已启动但未恢复登录状态。'],
+  ['browser_tabs_permission_required', 'macOS 限制了执行 Server 读取其他浏览器的标签页；请在“系统设置 → 隐私与安全性 → 自动化”中允许 aih-launch 控制 Chrome / Edge，然后重试。'],
+  ['browser_tabs_unavailable', '无法读取所选浏览器的标签页；请确认该浏览器正在运行。'],
+  ['browser_import_busy', '已有一次导入正在进行，请稍候再试。'],
+  ['browser_import_navigation_failed', '登录信息已导入，但所选页面未能打开；请手动输入网址。'],
 ]);
 
 // Status-only failures keep the HTTP status transport detail but must never
 // degrade to the "Server unavailable" fallback when the cause is a local lease
 // conflict, an expired login job or an outdated Server.
 function httpStatusMessage(code: string): string | undefined {
-  const match = /^browser_(capabilities|stream|command|sources|resume)_http_(\d{3})$/.exec(code);
+  const match = /^browser_(capabilities|stream|command|sources|resume|tabs)_http_(\d{3})$/.exec(code);
   if (!match) return undefined;
   const scope = match[1];
   const status = Number(match[2]);
@@ -86,7 +90,9 @@ function httpStatusMessage(code: string): string | undefined {
         ? '浏览器清单查询'
         : scope === 'resume'
           ? '会话恢复查询'
-          : '画面连接';
+          : scope === 'tabs'
+            ? '标签页查询'
+            : '画面连接';
   if (status === 401) return `执行 Server 的${service}未通过身份认证，请检查 Server 凭据后重试。`;
   if (status === 403) return `无权使用所选 Server 的${service}，请检查 Server 授权后重试。`;
   if (status === 404 || status === 501) {
@@ -109,5 +115,5 @@ export function browserViewErrorMessage(failure: unknown, context: ErrorContext 
   const code = typeof failure === 'string' ? failure : failure instanceof Error ? failure.message : '';
   return messages.get(code) || httpStatusMessage(code) || (context === 'capability'
     ? '无法读取所选 Server 的浏览器能力，请检查连接后重新读取；不会回退到本机。'
-    : '执行 Server 的任务浏览器暂不可用，请检查该 Server 后手动重试。');
+    : '执行 Server 的浏览器暂不可用，请检查该 Server 后手动重试。');
 }

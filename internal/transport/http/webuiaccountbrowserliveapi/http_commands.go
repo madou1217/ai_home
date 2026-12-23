@@ -148,6 +148,11 @@ func resolveScope(ctx context.Context, resolver ScopeResolver, request ScopeRequ
 	if !ok {
 		return Scope{}, ErrInvalidScope
 	}
+	if request.Width != 0 || request.Height != 0 {
+		if request.Width < 320 || request.Width > 2560 || request.Height < 240 || request.Height > 1600 {
+			return Scope{}, ErrInvalidScope
+		}
+	}
 	var importOptions *ImportOptions
 	importBrowser := strings.TrimSpace(request.ImportBrowser)
 	importProfile := strings.TrimSpace(request.ImportProfile)
@@ -173,6 +178,11 @@ func resolveScope(ctx context.Context, resolver ScopeResolver, request ScopeRequ
 			resolved, err := taskResolver.ResolveTask(ctx)
 			if err == nil && resolved.TombstoneDir != "" {
 				scope = resolved
+			}
+		}
+		if request.UseProxy {
+			if proxy, ok := resolver.(interface{ ServerProxyURL() string }); ok {
+				scope.ProxyURL = proxy.ServerProxyURL()
 			}
 		}
 	case ScopeJob:
@@ -204,6 +214,8 @@ func resolveScope(ctx context.Context, resolver ScopeResolver, request ScopeRequ
 	}
 	scope.Browser = browser
 	scope.Import = importOptions
+	scope.Width = request.Width
+	scope.Height = request.Height
 	return scope, nil
 }
 

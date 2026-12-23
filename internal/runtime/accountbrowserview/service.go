@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/accountbrowserhost"
@@ -30,16 +31,20 @@ type ScopedOptions struct {
 	ProxyURL     string
 	// Browser selects the installed Chromium runtime ("edge" or "chrome").
 	Browser string
+	// Width/Height size the browser window and captured frame.
+	Width  int
+	Height int
 	// Import, when non-nil, restores cookies from a local browser profile.
 	Import *CookieImportOptions
 }
 
 type Service struct {
-	home    string
-	mu      sync.Mutex
-	active  bool
-	blocked bool
-	pending *accountbrowserhost.Supervisor
+	home      string
+	mu        sync.Mutex
+	active    bool
+	blocked   bool
+	pending   *accountbrowserhost.Supervisor
+	importing atomic.Bool
 }
 
 func New(options Options) *Service { return &Service{home: options.AIHomeDir} }
@@ -119,7 +124,11 @@ func (s *Service) serve(ctx context.Context, t Transport, options ScopedOptions)
 				continue
 			}
 			if c.Type == "navigate" {
-				recordTombstone(options.TombstoneDir, c.URL, options.Browser)
+				recordTombstone(tombstoneDir, c.URL, options.Browser)
+			}
+			if c.Type == "import" {
+				go s.importIntoRunning(dir, t, c)
+				continue
 			}
 			select {
 			case commands <- c:
@@ -147,7 +156,9 @@ func (s *Service) serve(ctx context.Context, t Transport, options ScopedOptions)
 		Interactive:     true,
 		ProxyURL:        options.ProxyURL,
 		Vendor:          options.Browser,
-		RemoteDebugging: options.Import != nil,
+		RemoteDebugging: true,
+		Width:           options.Width,
+		Height:          options.Height,
 	})
 	if err != nil {
 		return err

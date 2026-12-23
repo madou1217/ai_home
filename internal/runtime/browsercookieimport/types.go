@@ -19,9 +19,21 @@ var (
 	ErrProfileNotFound = errors.New("browser profile not found")
 	// ErrProfileBusy means the source cookie database could not be read.
 	ErrProfileBusy = errors.New("browser cookie database is busy")
+	// ErrFilePermission means the OS denied access to the source profile.
+	ErrFilePermission = errors.New("browser profile access denied")
 	// ErrKeychainDenied means macOS refused the browser's Safe Storage key.
 	ErrKeychainDenied = errors.New("browser safe storage key is unavailable")
+	// ErrTabsPermission means macOS Automation permission was not granted.
+	ErrTabsPermission = errors.New("browser tabs permission is unavailable")
+	// ErrTabsUnavailable means the source browser could not enumerate tabs.
+	ErrTabsUnavailable = errors.New("browser tabs are unavailable")
 )
+
+// Tab is one open page in a running source browser.
+type Tab struct {
+	Title string `json:"title"`
+	URL   string `json:"url"`
+}
 
 // Profile is one selectable profile of an installed browser.
 type Profile struct {
@@ -64,4 +76,10 @@ func Sources() ([]Source, bool, string) {
 // only cookies for that host and its subdomains.
 func Read(ctx context.Context, browserID, profileID, domain string) ([]Cookie, Stats, error) {
 	return read(ctx, browserID, profileID, domain)
+}
+
+// Tabs lists open pages of a running source browser. It never launches the
+// browser and never reads a profile that is not already open.
+func Tabs(ctx context.Context, browserID string) ([]Tab, error) {
+	return tabs(ctx, browserID)
 }

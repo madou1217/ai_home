@@ -32,6 +32,15 @@ func (r accountBrowserLiveScopeResolver) SupportsJobScope() bool {
 	return r.jobs != nil && r.homeDir != ""
 }
 
+// ServerProxyURL is the credential-free endpoint of the host's egress pool.
+// The browser start picker uses it only to offer "route through this Server".
+func (r accountBrowserLiveScopeResolver) ServerProxyURL() string {
+	if r.proxyPool == nil {
+		return ""
+	}
+	return strings.TrimSpace(r.proxyPool.Status().ProxyURL)
+}
+
 // ResolveTask returns the project-studio scope. The profile directory stays
 // empty so the view keeps using its fixed live-host directory; only the wake
 // hint lives beside it.
@@ -172,6 +181,7 @@ func buildWebUIAccountBrowserLiveRoutes(deps webuiRouteDependencies) ([]webuiRou
 		{Pattern: "GET " + webuiaccountbrowserliveapi.BasePath, Handler: handler},
 		{Pattern: "GET " + webuiaccountbrowserliveapi.BasePath + "/capabilities", Handler: handler},
 		{Pattern: "GET " + webuiaccountbrowserliveapi.BasePath + "/sources", Handler: handler},
+		{Pattern: "GET " + webuiaccountbrowserliveapi.BasePath + "/tabs", Handler: handler},
 		{Pattern: "POST " + webuiaccountbrowserliveapi.BasePath + "/resume", Handler: handler},
 		{Pattern: "POST " + webuiaccountbrowserliveapi.BasePath + "/stream", Handler: handler},
 		{Pattern: "POST " + webuiaccountbrowserliveapi.BasePath + "/command", Handler: handler},

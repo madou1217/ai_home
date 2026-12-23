@@ -7,6 +7,7 @@ import {
   DesktopOutlined,
   FormOutlined,
   GlobalOutlined,
+  ImportOutlined,
   LoadingOutlined,
   PlayCircleOutlined,
   ReloadOutlined,
@@ -17,13 +18,20 @@ import AppButton from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import SettingStatusTag, { type SettingStatusState } from '@/components/ui/SettingStatusTag';
 import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
-import { connectBrowserSurface, readBrowserCapabilities, readBrowserResume, readBrowserSources, type BrowserCapabilities, type BrowserResume, type BrowserSources, type BrowserSurfaceEvent, type BrowserSurfaceScope } from './browser-view-client';
+import { connectBrowserSurface, readBrowserCapabilities, readBrowserResume, readBrowserSources, readBrowserTabs, type BrowserCapabilities, type BrowserResume, type BrowserSources, type BrowserSurfaceEvent, type BrowserSurfaceScope, type BrowserTab } from './browser-view-client';
 import BrowserTextComposer from './BrowserTextComposer';
 import { useBrowserViewInput } from './browser-view-input';
 import { browserViewErrorMessage } from './browser-view-errors';
 import styles from './browser-view.module.css';
 
 const defaultUrl = 'https://www.google.com';
+const launchSizePresets: Array<{ value: string; label: string; width?: number; height?: number }> = [
+  { value: 'auto', label: '随窗口' },
+  { value: '1280x800', label: '1280 × 800', width: 1280, height: 800 },
+  { value: '1440x900', label: '1440 × 900', width: 1440, height: 900 },
+  { value: '1024x768', label: '1024 × 768', width: 1024, height: 768 },
+  { value: '390x844', label: '手机 390 × 844', width: 390, height: 844 },
+];
 const frameExpiry = 2500;
 const staleFrameMessage = browserViewErrorMessage('browser_frame_stale');
 type Connection = ReturnType<typeof connectBrowserSurface>;
@@ -89,8 +97,8 @@ function scopeSummary(scope?: BrowserSurfaceScope): { label: string; note: strin
     };
   }
   return {
-    label: '任务资料',
-    note: '使用独立任务资料，不读取日常浏览器数据，也不会回退到本机。',
+    label: '浏览器资料',
+    note: '使用独立浏览器资料，不读取日常浏览器数据，也不会回退到本机。',
   };
 }
 
@@ -220,6 +228,9 @@ interface BrowserStatusBarProps {
   idle: boolean;
   active: boolean;
   frameFresh: boolean;
+  importEnabled: boolean;
+  importBusy: boolean;
+  onImport: () => void;
   onRetryCapabilities: () => void;
 }
 
@@ -233,6 +244,9 @@ function BrowserStatusBar({
   idle,
   active,
   frameFresh,
+  importEnabled,
+  importBusy,
+  onImport,
   onRetryCapabilities,
 }: BrowserStatusBarProps) {
   const statusTagState: SettingStatusState = capabilityLoading && idle
@@ -260,6 +274,17 @@ function BrowserStatusBar({
       </div>
 
       <div className={styles.statusActions}>
+        <AppButton
+          size="small"
+          type="text"
+          icon={<ImportOutlined />}
+          loading={importBusy}
+          disabled={!importEnabled || importBusy}
+          title="从其他浏览器导入 Cookie，或打开它的一个标签页"
+          onClick={onImport}
+        >
+          导入资料
+        </AppButton>
         <AppButton
           size="small"
           type="text"
@@ -361,7 +386,7 @@ function BrowserSurfacePlaceholder({
           ? '上次浏览器已休眠'
           : embedded
             ? '虚拟电脑浏览器未启动'
-            : '任务浏览器未启动'}
+            : '浏览器未启动'}
       </h3>
       <p className={styles.stateDesc}>
         {embedded
@@ -417,7 +442,16 @@ export default function BrowserView({ requiredServerId, embedded = false, active
   const [importDomain, setImportDomain] = useState('');
   const [resume, setResume] = useState<BrowserResume | null>(null);
   const [importNotice, setImportNotice] = useState('');
+  const [sizePreset, setSizePreset] = useState('auto');
+  const [useProxy, setUseProxy] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importTabs, setImportTabs] = useState<BrowserTab[]>([]);
+  const [importTabsLoading, setImportTabsLoading] = useState(false);
+  const [importTabsError, setImportTabsError] = useState('');
+  const [importTabUrl, setImportTabUrl] = useState('');
+  const [importBusy, setImportBusy] = useState(false);
   const browserTouchedRef = useRef(false);
+  const surfaceRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const connectionRef = useRef<Connection | null>(null);
   const phaseRef = useRef<Phase>('disconnected');
@@ -587,6 +621,84 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     return () => { alive = false; controller.abort(); };
   }, [requestedScopeKey, target.scopeKey, state]);
 
+  useEffect(() => {
+    if (!importOpen) return;
+    const [browser] = (importChoice || '').split('|');
+    if (!browser) {
+      setImportTabs([]);
+      setImportTabsError('');
+      return;
+    }
+    const controller = new AbortController();
+    setImportTabs([]);
+    setImportTabsError('');
+    setImportTabsLoading(true);
+    void readBrowserTabs(browser, controller.signal).then((tabs) => {
+      if (controller.signal.aborted) return;
+      setImportTabs(tabs);
+    }).catch((failure: unknown) => {
+      if (controller.signal.aborted) return;
+      setImportTabsError(browserViewErrorMessage(failure));
+    }).finally(() => {
+      if (!controller.signal.aborted) setImportTabsLoading(false);
+    });
+    return () => controller.abort();
+  }, [importOpen, importChoice]);
+
+  const openImportModal = useCallback(() => {
+    if (!importChoice) {
+      const firstProfile = (sources?.cookieSources || [])
+        .flatMap((source) => source.profiles.filter((profile) => profile.hasCookies)
+          .map((profile) => `${source.id}|${profile.id}`))[0];
+      // Tabs do not require a cookie profile; stay useful when macOS denies
+      // profile enumeration by offering the browser itself as the source.
+      const firstRuntime = sources?.runtimes[0]?.id || browserChoice;
+      if (firstProfile) setImportChoice(firstProfile);
+      else if (firstRuntime) setImportChoice(firstRuntime);
+    }
+    setImportTabUrl('');
+    setImportOpen(true);
+  }, [importChoice, sources, browserChoice]);
+
+  const submitImport = (url?: string) => {
+    const [importBrowser, importProfile] = (importChoice || '').split('|');
+    if (!importBrowser) {
+      setError('请选择来源浏览器。');
+      return;
+    }
+    let domain = importDomain.trim();
+    if (url) {
+      try {
+        domain = new URL(url).hostname || domain;
+      } catch (_) {
+        setError('所选标签页地址无效。');
+        return;
+      }
+    }
+    if (!importProfile) {
+      // Browser-only source: open the selected page without touching cookies.
+      if (!url) {
+        setError('请选择浏览器资料后再导入 Cookie。');
+        return;
+      }
+      setImportOpen(false);
+      if (!send({ type: 'navigate', url })) setError('页面打开失败，请手动重试。');
+      else setUrl(url);
+      return;
+    }
+    setImportBusy(true);
+    setImportOpen(false);
+    const accepted = send({
+      type: 'import',
+      importBrowser,
+      importProfile,
+      ...(domain ? { importDomain: domain } : {}),
+      ...(url ? { url } : {}),
+    });
+    if (!accepted) setImportBusy(false);
+    else if (url) setUrl(url);
+  };
+
   useLayoutEffect(() => {
     if (visible) return;
     confirmationRef.current?.destroy();
@@ -607,6 +719,18 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     }, 250);
     return () => clearInterval(timer);
   }, [state, resetInput]);
+
+  const startSize = useCallback(() => {
+    const preset = launchSizePresets.find((item) => item.value === sizePreset);
+    if (preset?.width && preset.height) return { width: preset.width, height: preset.height };
+    const element = surfaceRef.current;
+    const width = Math.round(element?.clientWidth || 0);
+    const height = Math.round(element?.clientHeight || 0);
+    return {
+      width: Math.min(2560, Math.max(320, width || 1280)),
+      height: Math.min(1600, Math.max(240, height || 800)),
+    };
+  }, [sizePreset]);
 
   const startConnection = (snapshot: CapabilitySnapshot) => {
     if (!ownerRef.current.active || capabilityRef.current !== snapshot || !targetIsCurrent(snapshot.target)) return;
@@ -687,10 +811,12 @@ export default function BrowserView({ requiredServerId, embedded = false, active
       if (event.type === 'imported') {
         const imported = Number(event.imported) || 0;
         const skipped = Number(event.skipped) || 0;
+        setImportBusy(false);
         setImportNotice(`已导入 ${imported} 条登录信息${skipped > 0 ? `，跳过 ${skipped} 条` : ''}。`);
         return;
       }
       if (event.type === 'import_error') {
+        setImportBusy(false);
         setImportNotice(browserViewErrorMessage(event.error));
         return;
       }
@@ -711,12 +837,16 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     };
     try {
       const [importBrowser, importProfile] = importChoice ? importChoice.split('|') : ['', ''];
+      const size = startSize();
       const connection = connectBrowserSurface(receive, () => {
         if (!current()) return;
         resetSession();
         setError('与执行 Server 的连接已断开，请手动重新启动。');
       }, {
         ...(scope || {}),
+        width: size.width,
+        height: size.height,
+        ...(useProxy ? { useProxy: true } : {}),
         ...(browserChoice ? { browser: browserChoice } : {}),
         ...(importBrowser && importProfile ? {
           importBrowser,
@@ -735,7 +865,7 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     if (!ownerRef.current.active || !snapshot?.value.supported || !snapshot.value.transports?.includes('http-stream-v1') || !targetIsCurrent(snapshot.target) || confirmationRef.current) return;
     confirmationRef.current = Modal.confirm({
       title: embedded ? '在这台虚拟电脑所属 Server 启动浏览器？' : '在当前选中的执行 Server 启动浏览器？',
-      content: `执行 Server：${snapshot.target.serverId || '当前 Server'}（${hostLabel(snapshot.value)}）。启动和操作可能激活该 Server 的原生浏览器窗口，使用独立任务资料，不读取日常浏览器数据。`,
+      content: `执行 Server：${snapshot.target.serverId || '当前 Server'}（${hostLabel(snapshot.value)}）。启动和操作可能激活该 Server 的原生浏览器窗口，使用独立浏览器资料，不读取日常浏览器数据。`,
       okText: '在此 Server 启动',
       cancelText: '取消',
       onOk: () => startConnection(snapshot),
@@ -773,7 +903,7 @@ export default function BrowserView({ requiredServerId, embedded = false, active
   const unavailable = capabilityError || (capabilities && !capabilities.supported
     ? browserViewErrorMessage(capabilities.reason, 'capability')
     : capabilities && scope?.scope === 'account' && !requestedScopeSupported
-      ? '当前 Server 未提供账号级持久浏览器资料，未回退到任务资料。'
+      ? '当前 Server 未提供账号级持久浏览器资料，未回退到浏览器资料。'
       : capabilities && !capabilities.transports?.includes('http-stream-v1')
         ? '执行 Server 未提供 http-stream-v1，无法从此 WebUI 连接。'
         : '');
@@ -803,6 +933,14 @@ export default function BrowserView({ requiredServerId, embedded = false, active
         .flatMap((source) => source.profiles.map((profile) => ({ source, profile })))
         .find((entry) => `${entry.source.id}|${entry.profile.id}` === importChoice)
     : null;
+  const hasImportProfile = Boolean(selectedImport);
+  const importSourceOptions = [
+    ...(sources?.runtimes || []).map((runtime) => ({
+      value: runtime.id,
+      label: `${runtime.label} · 仅标签页`,
+    })),
+    ...importOptions.filter((option) => option.value),
+  ];
   const importNoticeText = selectedImport
     ? `会从 ${selectedImport.source.label} · ${selectedImport.profile.name} 读取 Cookie 写入本次独立资料；不复制密码、不上传，macOS 可能请求钥匙串权限。`
     : '';
@@ -821,7 +959,7 @@ export default function BrowserView({ requiredServerId, embedded = false, active
           />
         </label>
         <label className={styles.optionField}>
-          <span className={styles.optionLabel}>导入登录信息</span>
+          <span className={styles.optionLabel}>启动时导入</span>
           <Select
             size="small"
             value={importChoice}
@@ -830,6 +968,29 @@ export default function BrowserView({ requiredServerId, embedded = false, active
             onChange={(value) => setImportChoice(String(value))}
           />
         </label>
+        <label className={styles.optionField}>
+          <span className={styles.optionLabel}>画面尺寸</span>
+          <Select
+            size="small"
+            value={sizePreset}
+            options={launchSizePresets.map((preset) => ({ value: preset.value, label: preset.label }))}
+            onChange={(value) => setSizePreset(String(value))}
+          />
+        </label>
+        {sources?.serverProxyAvailable ? (
+          <label className={styles.optionField}>
+            <span className={styles.optionLabel}>网络出口</span>
+            <Select
+              size="small"
+              value={useProxy ? 'proxy' : 'direct'}
+              options={[
+                { value: 'direct', label: '直连' },
+                { value: 'proxy', label: 'Server 出口代理' },
+              ]}
+              onChange={(value) => setUseProxy(String(value) === 'proxy')}
+            />
+          </label>
+        ) : null}
         {importChoice ? (
           <label className={styles.optionField}>
             <span className={styles.optionLabel}>仅导入站点</span>
@@ -856,7 +1017,7 @@ export default function BrowserView({ requiredServerId, embedded = false, active
   return (
     <section
       className={`${styles.root}${embedded ? ` ${styles.embedded}` : ''}`}
-      aria-label={embedded ? '虚拟电脑内部浏览器' : '所选 Server 的任务浏览器'}
+      aria-label={embedded ? '虚拟电脑内部浏览器' : '所选 Server 的浏览器'}
     >
       <div className={styles.header}>
         <BrowserToolbar
@@ -884,6 +1045,9 @@ export default function BrowserView({ requiredServerId, embedded = false, active
           idle={idle}
           active={active}
           frameFresh={frameFresh}
+          importEnabled={active}
+          importBusy={importBusy}
+          onImport={openImportModal}
           onRetryCapabilities={() => retryCapabilitiesRef.current?.()}
         />
 
@@ -910,7 +1074,7 @@ export default function BrowserView({ requiredServerId, embedded = false, active
         ) : null}
       </div>
 
-      <div className={styles.surface} aria-busy={state === 'connecting' || state === 'starting' || (idle && capabilityLoading)}>
+      <div ref={surfaceRef} className={styles.surface} aria-busy={state === 'connecting' || state === 'starting' || (idle && capabilityLoading)}>
         {!active ? (
           <BrowserSurfacePlaceholder
             state={state}
@@ -947,6 +1111,72 @@ export default function BrowserView({ requiredServerId, embedded = false, active
       </div>
 
       {composerOpen ? <BrowserTextComposer disabled={!textEnabled} send={send} /> : null}
+
+      <Modal
+        title="从其他浏览器导入"
+        open={importOpen}
+        onCancel={() => setImportOpen(false)}
+        footer={[
+          <AppButton key="cancel" size="small" onClick={() => setImportOpen(false)}>取消</AppButton>,
+          <AppButton key="cookies" size="small" disabled={!hasImportProfile} onClick={() => submitImport()}>仅导入 Cookie</AppButton>,
+          <AppButton key="open" size="small" type="primary" disabled={!importTabUrl} onClick={() => submitImport(importTabUrl)}>
+            {hasImportProfile ? '导入并打开此页' : '打开此页'}
+          </AppButton>,
+        ]}
+      >
+        <div className={styles.importForm}>
+          <label className={styles.optionField}>
+            <span className={styles.optionLabel}>来源浏览器</span>
+            <Select
+              style={{ minWidth: 240 }}
+              value={importChoice || undefined}
+              placeholder="选择浏览器或浏览器资料"
+              options={importSourceOptions}
+              onChange={(value) => { setImportChoice(String(value)); setImportTabUrl(''); }}
+            />
+          </label>
+          <label className={styles.optionField}>
+            <span className={styles.optionLabel}>打开标签页</span>
+            <Select
+              style={{ minWidth: 320 }}
+              value={importTabUrl || undefined}
+              loading={importTabsLoading}
+              placeholder={importTabs.length ? '选择一个正在打开的页面' : '未发现运行中的标签页'}
+              options={importTabs.map((tab) => {
+                let host = '';
+                try { host = new URL(tab.url).hostname; } catch (_) { /* keep the title */ }
+                return { value: tab.url, label: host ? `${tab.title || tab.url} · ${host}` : (tab.title || tab.url) };
+              })}
+              onChange={(value) => {
+                const next = String(value);
+                setImportTabUrl(next);
+                try { setImportDomain(new URL(next).hostname); } catch (_) { /* keep the domain */ }
+              }}
+            />
+          </label>
+          {hasImportProfile ? (
+            <label className={styles.optionField}>
+              <span className={styles.optionLabel}>仅导入站点</span>
+              <Input
+                size="small"
+                value={importDomain}
+                placeholder="留空表示全部 Cookie"
+                onChange={(event) => setImportDomain(event.target.value)}
+              />
+            </label>
+          ) : null}
+          {importTabsError ? <p className={styles.optionNote}>{importTabsError}</p> : null}
+          {sources?.reason ? (
+            <p className={styles.optionNote}>
+              {browserViewErrorMessage(sources.reason, 'capability')}
+              {sources.permissionHint ? `（${sources.permissionHint}）` : ''}
+            </p>
+          ) : null}
+          <p className={styles.optionNote}>
+            导入只会在执行 Server 本机读取所选资料；Cookie 不经过 WebUI，不会上传到其他设备。
+          </p>
+        </div>
+      </Modal>
     </section>
   );
 }

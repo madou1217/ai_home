@@ -196,6 +196,9 @@ func read(ctx context.Context, browserID, profileID, domain string) ([]Cookie, S
 	defer os.RemoveAll(copyDir)
 	copied, err := copyCookieDatabase(sourcePath, copyDir)
 	if err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			return nil, Stats{}, ErrFilePermission
+		}
 		return nil, Stats{}, ErrProfileBusy
 	}
 	rows, stats, err := readRows(ctx, copied)
@@ -380,7 +383,13 @@ func hasColumn(ctx context.Context, db *sql.DB, table, column string) (bool, err
 // running source browser cannot change the rows while they are read.
 func copyCookieDatabase(source, dir string) (string, error) {
 	info, err := os.Stat(source)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxCookieDatabaseBytes {
+	if err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			return "", os.ErrPermission
+		}
+		return "", ErrProfileBusy
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxCookieDatabaseBytes {
 		return "", ErrProfileBusy
 	}
 	target := filepath.Join(dir, "Cookies")

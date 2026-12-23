@@ -75,6 +75,12 @@ type ScopeRequest struct {
 	ImportBrowser string `json:"importBrowser,omitempty"`
 	ImportProfile string `json:"importProfile,omitempty"`
 	ImportDomain  string `json:"importDomain,omitempty"`
+	// Width/Height size the browser viewport for this session.
+	Width  int `json:"width,omitempty"`
+	Height int `json:"height,omitempty"`
+	// UseProxy asks the execution host to route this browser through its own
+	// configured egress. It is only honored where no account binding overrides it.
+	UseProxy bool `json:"useProxy,omitempty"`
 }
 
 // ImportOptions is the server-validated cookie import selection.
@@ -96,6 +102,8 @@ type Scope struct {
 	TombstoneDir string
 	Browser      string
 	Import       *ImportOptions
+	Width        int
+	Height       int
 }
 
 // ScopeResolver validates an account identity and returns its private profile
@@ -161,6 +169,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveCapabilities(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == BasePath+"/sources":
 		h.serveSources(w, r)
+	case r.Method == http.MethodGet && r.URL.Path == BasePath+"/tabs":
+		h.serveTabs(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == BasePath+"/resume":
 		h.serveResume(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == BasePath+"/stream":
@@ -260,9 +270,26 @@ func validateCommand(cmd accountbrowserview.Command) bool {
 		return false
 	}
 	switch cmd.Type {
-	case "start", "navigate", "key", "text", "pointer", "scroll", "close":
+	case "start", "navigate", "key", "text", "pointer", "scroll", "close", "import":
 	default:
 		return false
+	}
+	if cmd.Width != 0 || cmd.Height != 0 {
+		if cmd.Width < 320 || cmd.Width > 2560 || cmd.Height < 240 || cmd.Height > 1600 {
+			return false
+		}
+	}
+	if cmd.Type == "import" {
+		browser, ok := normalizeBrowserChoice(cmd.ImportBrowser)
+		if !ok || browser == "" || !validImportProfile(cmd.ImportProfile) {
+			return false
+		}
+		if _, ok := normalizeImportDomain(cmd.ImportDomain); !ok {
+			return false
+		}
+		if cmd.URL != "" && accountbrowserview.ValidateNavigateTarget(cmd.URL) != nil {
+			return false
+		}
 	}
 	if len(cmd.URL) > maxCommandURLBytes || strings.ContainsAny(cmd.URL, "\r\n\x00") {
 		return false

@@ -3,6 +3,7 @@ package accountbrowserhost
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"sync"
@@ -17,6 +18,8 @@ type Supervisor struct {
 	proxyURL    string
 	vendor      string
 	debugging   bool
+	width       int
+	height      int
 	gate        chan struct{}
 	mu          sync.Mutex
 	status      Status
@@ -49,7 +52,24 @@ func New(options Options) (*Supervisor, error) {
 	if vendor == "" {
 		return nil, ErrUnsupported
 	}
-	return &Supervisor{dir: options.SessionDir, interactive: options.Interactive, proxyURL: proxyURL, vendor: vendor, debugging: options.RemoteDebugging, gate: make(chan struct{}, 1), status: Status{State: "stopped"}}, nil
+	width, height := options.Width, options.Height
+	if width == 0 || height == 0 {
+		width, height = 1200, 900
+	}
+	if width < 320 || width > 2560 || height < 240 || height > 1600 {
+		return nil, ErrUnsupported
+	}
+	return &Supervisor{
+		dir:         options.SessionDir,
+		interactive: options.Interactive,
+		proxyURL:    proxyURL,
+		vendor:      vendor,
+		debugging:   options.RemoteDebugging,
+		width:       width,
+		height:      height,
+		gate:        make(chan struct{}, 1),
+		status:      Status{State: "stopped"},
+	}, nil
 }
 
 func (s *Supervisor) enter(ctx context.Context) error {
@@ -184,8 +204,9 @@ func (s *Supervisor) Start(ctx context.Context) (Status, error) {
 		// WebRTC UDP. These are ordinary network-policy flags, not developer tooling.
 		args = append(args, "--proxy-server="+s.proxyURL, "--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
 	}
+	args = append(args, fmt.Sprintf("--window-size=%d,%d", s.width, s.height))
 	if s.interactive {
-		args = append(args, "--new-window", "--window-size=1200,900", "about:blank")
+		args = append(args, "--new-window", "about:blank")
 	} else {
 		args = append(args, "--no-startup-window")
 	}

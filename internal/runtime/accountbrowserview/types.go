@@ -23,6 +23,13 @@ type Command struct {
 	DeltaX float64 `json:"deltaX,omitempty"`
 	DeltaY float64 `json:"deltaY,omitempty"`
 	Button int     `json:"button,omitempty"`
+	// Width/Height size the browser viewport for start and resize commands.
+	Width  int `json:"width,omitempty"`
+	Height int `json:"height,omitempty"`
+	// Import* select a local browser profile for an in-session import.
+	ImportBrowser string `json:"importBrowser,omitempty"`
+	ImportProfile string `json:"importProfile,omitempty"`
+	ImportDomain  string `json:"importDomain,omitempty"`
 }
 type Event struct {
 	Frame    int64  `json:"frame,omitempty"`

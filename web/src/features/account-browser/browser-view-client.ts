@@ -82,7 +82,15 @@ export type BrowserSurfaceScope = {
   importBrowser?: string;
   importProfile?: string;
   importDomain?: string;
+  width?: number;
+  height?: number;
+  useProxy?: boolean;
 };
+
+export interface BrowserTab {
+  title: string;
+  url: string;
+}
 
 export interface BrowserRuntimeOption {
   id: string;
@@ -105,6 +113,7 @@ export interface BrowserCookieSource {
 
 export interface BrowserSources {
   cookieImportSupported: boolean;
+  serverProxyAvailable: boolean;
   reason?: string;
   permissionHint?: string;
   runtimes: BrowserRuntimeOption[];
@@ -125,6 +134,11 @@ function scopeBodyFor(scopeBody: BrowserSurfaceScope): Record<string, unknown> {
       ? { scope: 'job', authJob: scopeBody.authJob }
       : { scope: 'task' };
   if (scopeBody.browser) body.browser = scopeBody.browser;
+  if (scopeBody.width && scopeBody.height) {
+    body.width = scopeBody.width;
+    body.height = scopeBody.height;
+  }
+  if (scopeBody.useProxy) body.useProxy = true;
   if (scopeBody.importBrowser && scopeBody.importProfile) {
     body.importBrowser = scopeBody.importBrowser;
     body.importProfile = scopeBody.importProfile;
@@ -147,6 +161,20 @@ export async function readBrowserSources(signal?: AbortSignal): Promise<BrowserS
     throw new Error('browser_sources_invalid');
   }
   return value;
+}
+
+// Open pages of a running source browser. Fetched only when the user opens the
+// import picker; the server never launches that browser for this.
+export async function readBrowserTabs(browser: string, signal?: AbortSignal): Promise<BrowserTab[]> {
+  const target = resolveActiveTransportTarget();
+  const query = new URLSearchParams({ browser });
+  const response = await fetchAuthorizedWebUiResource(`${basePath}/tabs?${query.toString()}`, {
+    cache: 'no-store', signal,
+  }, target);
+  if (!response.ok) throw new Error(await serverFailureCode(response, `browser_tabs_http_${response.status}`));
+  const value = await response.json() as { tabs?: BrowserTab[] };
+  if (!isCurrent(target)) throw new Error('browser_server_changed');
+  return Array.isArray(value?.tabs) ? value.tabs : [];
 }
 
 // The tombstone hint restores the last page without keeping a browser process.

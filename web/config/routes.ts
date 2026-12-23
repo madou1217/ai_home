@@ -166,6 +166,14 @@ const nodeRoutes = [
     icon: "desktop",
   },
   {
+    // The browser is a first-class surface: accounts, workbench and direct
+    // links all reuse this route and the same floating viewer.
+    name: "浏览器",
+    path: "/browser",
+    component: "./AccountBrowser",
+    icon: "global",
+  },
+  {
     name: "设置",
     path: "/settings",
     component: "./Settings",
@@ -190,11 +198,6 @@ const nodeRoutes = [
     // 账号额度统计：按窗口期（5h / 7天 / 30天）看额度消耗与用量。
     path: "/accounts/:provider/:accountRef/quota",
     component: "./AccountQuota",
-    hideInMenu: true,
-  },
-  {
-    path: "/browser",
-    component: "./AccountBrowser",
     hideInMenu: true,
   },
   {

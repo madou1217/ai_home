@@ -7,8 +7,8 @@ struct CaptureWindowCandidate {
   let onScreen: Bool
 }
 
-let captureMinimumWidth: CGFloat = 700
-let captureMinimumHeight: CGFloat = 400
+let captureMinimumWidth: CGFloat = 320
+let captureMinimumHeight: CGFloat = 240
 let capturePreferredWidth: CGFloat = 1200
 let capturePreferredHeight: CGFloat = 900
 

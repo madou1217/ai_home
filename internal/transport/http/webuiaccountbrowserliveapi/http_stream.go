@@ -155,6 +155,8 @@ func (h *Handler) serveHTTPStream(w http.ResponseWriter, r *http.Request) {
 			TombstoneDir: scope.TombstoneDir,
 			ProxyURL:     scope.ProxyURL,
 			Browser:      scope.Browser,
+			Width:        scope.Width,
+			Height:       scope.Height,
 		}
 		if scope.Import != nil {
 			options.Import = &accountbrowserview.CookieImportOptions{

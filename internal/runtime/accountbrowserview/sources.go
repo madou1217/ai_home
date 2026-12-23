@@ -34,10 +34,30 @@ type CookieSource struct {
 // on hosts without a verified implementation, and the UI must not offer it.
 type BrowserSources struct {
 	CookieImportSupported bool             `json:"cookieImportSupported"`
+	ServerProxyAvailable  bool             `json:"serverProxyAvailable"`
 	Reason                string           `json:"reason,omitempty"`
 	PermissionHint        string           `json:"permissionHint,omitempty"`
 	Runtimes              []BrowserRuntime `json:"runtimes"`
 	CookieSources         []CookieSource   `json:"cookieSources"`
+}
+
+// BrowserTab is one open page in a running source browser.
+type BrowserTab struct {
+	Title string `json:"title"`
+	URL   string `json:"url"`
+}
+
+// Tabs lists pages from a running source browser without launching it.
+func (s *Service) Tabs(ctx context.Context, browser string) ([]BrowserTab, error) {
+	tabs, err := browsercookieimport.Tabs(ctx, browser)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]BrowserTab, 0, len(tabs))
+	for _, tab := range tabs {
+		result = append(result, BrowserTab{Title: tab.Title, URL: tab.URL})
+	}
+	return result, nil
 }
 
 // Sources never launches a browser and never returns cookie values.

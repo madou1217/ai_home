@@ -31,6 +31,10 @@ type Options struct {
 	// host can restore cookies into the isolated profile through the browser's
 	// own storage layer instead of writing its encrypted database.
 	RemoteDebugging bool
+	// Width/Height size the browser window (and therefore the captured frame).
+	// Zero keeps the historical 1200x900 default.
+	Width  int
+	Height int
 }
 
 // BrowserIdentity describes the verified installed application, not a page,

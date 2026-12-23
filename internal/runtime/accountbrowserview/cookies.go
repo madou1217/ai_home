@@ -14,6 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/madou1217/ai_home/internal/runtime/accountbrowserhost"
 	"github.com/madou1217/ai_home/internal/runtime/browsercookieimport"
 )
 
@@ -31,6 +32,8 @@ func publicImportError(err error) string {
 		return "browser_cookie_profile_unavailable"
 	case errors.Is(err, browsercookieimport.ErrProfileBusy):
 		return "browser_cookie_source_busy"
+	case errors.Is(err, browsercookieimport.ErrFilePermission):
+		return "browser_cookie_import_permission_required"
 	case errors.Is(err, browsercookieimport.ErrUnsupported):
 		return "browser_cookie_import_platform_unavailable"
 	default:
@@ -51,24 +54,11 @@ func importCookiesIntoProfile(ctx context.Context, profileDir string, options Co
 	}
 	ctx, cancel := context.WithTimeout(ctx, importTimeout)
 	defer cancel()
-	port, err := waitDevToolsPort(ctx, profileDir)
+	session, closeSession, err := openCDPPage(ctx, profileDir)
 	if err != nil {
 		return 0, stats.Skipped, err
 	}
-	target, err := firstPageTarget(ctx, port)
-	if err != nil {
-		return 0, stats.Skipped, err
-	}
-	client := &http.Client{Transport: &http.Transport{Proxy: nil}}
-	conn, _, err := websocket.Dial(ctx, target, &websocket.DialOptions{
-		HTTPClient:      client,
-		CompressionMode: websocket.CompressionDisabled,
-	})
-	if err != nil {
-		return 0, stats.Skipped, errors.New("devtools connection failed")
-	}
-	defer conn.CloseNow()
-	session := &cdpSession{conn: conn}
+	defer closeSession()
 	if err := session.call(ctx, "Network.enable", nil); err != nil {
 		return 0, stats.Skipped, err
 	}
@@ -98,6 +88,75 @@ func importCookiesIntoProfile(ctx context.Context, profileDir string, options Co
 		imported++
 	}
 	return imported, skipped, nil
+}
+
+// importIntoRunning restores cookies into an already running session and can
+// open one page from the source browser in the same step.
+func (s *Service) importIntoRunning(profileDir string, t Transport, command Command) {
+	if !s.importing.CompareAndSwap(false, true) {
+		_ = t.Send(context.Background(), Event{Type: "import_error", Error: "browser_import_busy"})
+		return
+	}
+	defer s.importing.Store(false)
+	ctx, cancel := context.WithTimeout(context.Background(), importTimeout)
+	defer cancel()
+	dataDir := accountbrowserhost.UserDataDir(profileDir)
+	imported, skipped, importErr := importCookiesIntoProfile(ctx, dataDir, CookieImportOptions{
+		Browser: command.ImportBrowser,
+		Profile: command.ImportProfile,
+		Domain:  command.ImportDomain,
+	})
+	if importErr != nil {
+		_ = t.Send(ctx, Event{Type: "import_error", Error: publicImportError(importErr)})
+		return
+	}
+	if command.URL != "" {
+		if navErr := navigateRunningBrowser(ctx, dataDir, command.URL); navErr != nil {
+			_ = t.Send(ctx, Event{Type: "import_error", Error: "browser_import_navigation_failed"})
+			return
+		}
+	}
+	_ = t.Send(ctx, Event{Type: "imported", Imported: imported, Skipped: skipped})
+}
+
+// navigateRunningBrowser uses the same DevTools page as the cookie import, so
+// an imported session can continue on the page the user selected.
+func navigateRunningBrowser(ctx context.Context, profileDir, targetURL string) error {
+	if _, err := validateNavigateURL(targetURL); err != nil {
+		return err
+	}
+	session, closeSession, err := openCDPPage(ctx, profileDir)
+	if err != nil {
+		return err
+	}
+	defer closeSession()
+	if err := session.call(ctx, "Page.enable", nil); err != nil {
+		return err
+	}
+	_, err = session.callWithResult(ctx, "Page.navigate", map[string]any{"url": targetURL})
+	return err
+}
+
+// openCDPPage connects to the page target inside the private profile. It never
+// scans ports: the browser writes its loopback endpoint into DevToolsActivePort.
+func openCDPPage(ctx context.Context, profileDir string) (*cdpSession, func(), error) {
+	port, err := waitDevToolsPort(ctx, profileDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	target, err := firstPageTarget(ctx, port)
+	if err != nil {
+		return nil, nil, err
+	}
+	client := &http.Client{Transport: &http.Transport{Proxy: nil}}
+	conn, _, err := websocket.Dial(ctx, target, &websocket.DialOptions{
+		HTTPClient:      client,
+		CompressionMode: websocket.CompressionDisabled,
+	})
+	if err != nil {
+		return nil, nil, errors.New("devtools connection failed")
+	}
+	return &cdpSession{conn: conn}, func() { conn.CloseNow() }, nil
 }
 
 // waitDevToolsPort reads the loopback port the browser wrote into its private

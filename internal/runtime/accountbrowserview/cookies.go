@@ -351,3 +351,53 @@ func (s *cdpSession) callWithResult(ctx context.Context, method string, params a
 // PublicImportErrorCode exposes only the closed import error vocabulary so the
 // transport can return a stable code without leaking keychain or path details.
 func PublicImportErrorCode(err error) string { return publicImportError(err) }
+
+// ImportTabCookies reads the selected source browser's profiles through the
+// user's Terminal (macOS App Data protection blocks launchd), merges cookies
+// for the requested site and injects them into the running profile. This is
+// the tab-driven path: choose a page, get that site's login.
+func (s *Service) ImportTabCookies(ctx context.Context, profileDir, browserID, domain, openURL string) (int, int, error) {
+	if !filepath.IsAbs(profileDir) {
+		return 0, 0, surfaceFailure("browser_storage_unavailable")
+	}
+	if _, loaded := s.importing.LoadOrStore(profileDir, struct{}{}); loaded {
+		return 0, 0, ErrImportBusy
+	}
+	defer s.importing.Delete(profileDir)
+	ctx, cancel := context.WithTimeout(ctx, importTimeout)
+	defer cancel()
+	paths, cleanup, err := browsercookieimport.CopyProfilesViaTerminal(ctx, browserID)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer cleanup()
+	merged := make(map[string]browsercookieimport.Cookie)
+	skipped := 0
+	for _, path := range paths {
+		cookies, stats, readErr := browsercookieimport.ReadFile(ctx, browserID, path, domain)
+		skipped += stats.Skipped
+		if readErr != nil {
+			continue
+		}
+		for _, cookie := range cookies {
+			merged[cookie.Domain+"\x1f"+cookie.Name+"\x1f"+cookie.Path] = cookie
+		}
+	}
+	list := make([]browsercookieimport.Cookie, 0, len(merged))
+	for _, cookie := range merged {
+		list = append(list, cookie)
+	}
+	if len(list) == 0 {
+		return 0, skipped, nil
+	}
+	imported, setSkipped, setErr := setCookiesViaCDP(ctx, accountbrowserhost.UserDataDir(profileDir), list, skipped)
+	if setErr != nil {
+		return imported, setSkipped, setErr
+	}
+	if openURL != "" {
+		if navErr := navigateRunningBrowser(ctx, accountbrowserhost.UserDataDir(profileDir), openURL); navErr != nil {
+			return imported, setSkipped, navErr
+		}
+	}
+	return imported, setSkipped, nil
+}

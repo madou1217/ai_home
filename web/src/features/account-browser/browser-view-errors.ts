@@ -62,7 +62,7 @@ const messages = new Map<string, string>([
   ['browser_sources_unavailable', '执行 Server 尚未提供浏览器与登录信息导入清单，请升级该 Server。'],
   ['browser_sources_invalid', '执行 Server 返回的浏览器清单无效，请检查该 Server 版本。'],
   ['browser_cookie_import_platform_unavailable', '当前执行 Server 不支持导入其他浏览器的登录信息（目前仅 macOS）。'],
-  ['browser_cookie_import_permission_required', 'macOS 限制了执行 Server 读取其他浏览器的数据；请在“系统设置 → 隐私与安全性 → 完全磁盘访问权限”中允许 aih-launch，然后重启 Server。'],
+  ['browser_cookie_import_permission_required', 'macOS 阻止了读取所选浏览器的资料；请确认本机 Terminal 可访问该浏览器数据（或在“完全磁盘访问权限”中允许 aih-launch）后重试。'],
   ['browser_cookie_profiles_unavailable', '执行 Server 上没有可导入的浏览器资料。'],
   ['browser_cookie_profile_unavailable', '所选浏览器资料已不存在，请重新选择要导入的资料。'],
   ['browser_cookie_source_busy', '无法读取所选浏览器的 Cookie 数据库，请关闭该浏览器后重试。'],

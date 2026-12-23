@@ -142,18 +142,6 @@ export interface BrowserFileImportResult {
   skipped: number;
 }
 
-function fileToBase64(file: File): Promise<string> {
-  return file.arrayBuffer().then((buffer) => {
-    const bytes = new Uint8Array(buffer);
-    const chunk = 0x8000;
-    let binary = '';
-    for (let offset = 0; offset < bytes.length; offset += chunk) {
-      binary += String.fromCharCode(...bytes.subarray(offset, offset + chunk));
-    }
-    return btoa(binary);
-  });
-}
-
 export interface BrowserResume {
   available: boolean;
   url?: string;
@@ -245,23 +233,20 @@ export async function resetBrowserFingerprint(requestedScope: BrowserSurfaceScop
   if (!response.ok) throw new Error(await serverFailureCode(response, `browser_fingerprint_http_${response.status}`));
 }
 
-// Upload a user-selected Cookies database. The browser selected the file, so
-// macOS App Data protection does not apply; decryption stays on the host.
-export async function importBrowserFile(
+// Tab-driven automatic import: the host backs up the selected browser's
+// profiles through the user's Terminal and injects the site cookies.
+export async function importBrowserTab(
   requestedScope: BrowserSurfaceScope,
-  input: { browser: string; domain?: string; url?: string; file: File },
+  input: { browser: string; domain?: string; url?: string },
 ): Promise<BrowserFileImportResult> {
-  if (input.file.size > 32 * 1024 * 1024) throw new Error('browser_import_file_too_large');
   const target = resolveActiveTransportTarget();
-  const data = await fileToBase64(input.file);
-  const response = await fetchAuthorizedWebUiResource(`${basePath}/import-file`, {
+  const response = await fetchAuthorizedWebUiResource(`${basePath}/import-tab`, {
     method: 'POST',
     body: JSON.stringify({
       ...scopeBodyFor(requestedScope),
       browser: input.browser,
       ...(input.domain ? { domain: input.domain } : {}),
       ...(input.url ? { url: input.url } : {}),
-      data,
     }),
     headers: { 'content-type': 'application/json' },
     cache: 'no-store',

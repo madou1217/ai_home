@@ -84,6 +84,13 @@ func ReadFile(ctx context.Context, browserID, databasePath, domain string) ([]Co
 	return readFile(ctx, browserID, databasePath, domain)
 }
 
+// CopyProfilesViaTerminal returns server-readable copies of every profile's
+// cookie database for one browser, using the user's Terminal app to bypass
+// macOS App Data protection. The cleanup function removes the copies.
+func CopyProfilesViaTerminal(ctx context.Context, browserID string) ([]string, func(), error) {
+	return copyProfilesViaTerminal(ctx, browserID)
+}
+
 // Tabs lists open pages of a running source browser. It never launches the
 // browser and never reads a profile that is not already open.
 func Tabs(ctx context.Context, browserID string) ([]Tab, error) {

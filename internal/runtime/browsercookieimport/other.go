@@ -15,3 +15,7 @@ func read(context.Context, string, string, string) ([]Cookie, Stats, error) {
 func readFile(context.Context, string, string, string) ([]Cookie, Stats, error) {
 	return nil, Stats{}, ErrUnsupported
 }
+
+func copyProfilesViaTerminal(context.Context, string) ([]string, func(), error) {
+	return nil, nil, ErrUnsupported
+}

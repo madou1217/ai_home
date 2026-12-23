@@ -417,19 +417,3 @@
   flex: 1 1 240px;
   min-width: 0;
 }
-
-.importFileRow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2, 4px) var(--space-3, 6px);
-  font-size: var(--hos-text-micro, 11px);
-  color: var(--color-muted);
-}
-
-.importFileRow input[type='file'] {
-  flex: 1 1 220px;
-  min-width: 0;
-  font-size: var(--hos-text-micro, 11px);
-  color: var(--color-text);
-}

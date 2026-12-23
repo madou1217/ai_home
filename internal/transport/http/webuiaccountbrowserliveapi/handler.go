@@ -186,6 +186,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveFingerprintReset(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == BasePath+"/import-file":
 		h.serveImportFile(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == BasePath+"/import-tab":
+		h.serveImportTab(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == BasePath+"/stream":
 		h.serveHTTPStream(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == BasePath+"/command":

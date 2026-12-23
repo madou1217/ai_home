@@ -72,6 +72,9 @@ const messages = new Map<string, string>([
   ['browser_tabs_unavailable', '无法读取所选浏览器的标签页；请确认该浏览器正在运行。'],
   ['browser_import_busy', '已有一次导入正在进行，请稍候再试。'],
   ['browser_import_navigation_failed', '登录信息已导入，但所选页面未能打开；请手动输入网址。'],
+  ['browser_session_limit', '同时打开的浏览器实例已达上限，请先关闭一个标签页或窗口。'],
+  ['browser_window_resize_failed', '执行 Server 无法调整浏览器窗口大小，已保留当前画面。'],
+  ['invalid_browser_resize', '请求的浏览器窗口尺寸无效，已保留当前画面。'],
 ]);
 
 // Status-only failures keep the HTTP status transport detail but must never

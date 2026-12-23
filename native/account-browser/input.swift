@@ -94,6 +94,41 @@ final class BrowserInput {
     return abs(size.width - frame.width) < 8 && abs(size.height - frame.height) < 8
   }
 
+  // resizeWindow changes the real browser window, so the next ScreenCaptureKit
+  // stream can follow the WebUI panel's aspect ratio instead of a fixed size.
+  func resizeWindow(width: CGFloat, height: CGFloat) throws {
+    guard width.isFinite, height.isFinite, width >= 320, width <= 2560, height >= 240, height <= 1600 else {
+      throw SurfaceFailure("invalid_browser_resize")
+    }
+    let element = AXUIElementCreateApplication(pid)
+    var target: AXUIElement?
+    var value: CFTypeRef?
+    if AXUIElementCopyAttributeValue(element, kAXMainWindowAttribute as CFString, &value) == .success,
+      let raw = value, CFGetTypeID(raw) == AXUIElementGetTypeID() {
+      target = (raw as! AXUIElement)
+    } else if AXUIElementCopyAttributeValue(element, kAXFocusedWindowAttribute as CFString, &value) == .success,
+      let raw = value, CFGetTypeID(raw) == AXUIElementGetTypeID() {
+      target = (raw as! AXUIElement)
+    } else if AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value) == .success,
+      let windows = value as? [AXUIElement] {
+      target = windows.first(where: windowMatchesCapture) ?? windows.first
+    }
+    guard let window = target else { throw SurfaceFailure("browser_window_unavailable") }
+    var size = CGSize(width: width, height: height)
+    guard let axSize = AXValueCreate(.cgSize, &size) else { throw SurfaceFailure("browser_window_resize_failed") }
+    guard AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, axSize) == .success else {
+      throw SurfaceFailure("browser_window_resize_failed")
+    }
+    // Record the geometry the window actually accepted (the OS may clamp the
+    // minimum width) so the next input does not look like a user resize.
+    var after: CFTypeRef?
+    if AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &after) == .success,
+      let raw = after, CFGetTypeID(raw) == AXValueGetTypeID() {
+      var actual = CGSize.zero
+      if AXValueGetValue(raw as! AXValue, .cgSize, &actual) { frame.size = actual }
+    }
+  }
+
   private func key(_ code: CGKeyCode, flags: CGEventFlags = []) {
     for down in [true, false] {
       guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { continue }

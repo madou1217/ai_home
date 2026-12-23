@@ -50,6 +50,22 @@ DispatchQueue.global(qos:.userInitiated).async {
     DispatchQueue.main.async {
       defer {pending.signal()}
       if isStopped(){return}
+      // Resizing the native window is a server-side operation: apply the AX
+      // size, then restart the capture stream so frames use the new geometry.
+      if command["type"] as? String == "resize" {
+        let width = command["width"] as? Double ?? 0
+        let height = command["height"] as? Double ?? 0
+        Task { @MainActor in
+          if isStopped(){return}
+          do {
+            try input.resizeWindow(width: CGFloat(width), height: CGFloat(height))
+            await capture.restart()
+          } catch {
+            emit(["type":"resize_error","error":(error as? SurfaceFailure)?.code ?? "browser_window_resize_failed"])
+          }
+        }
+        return
+      }
       do {try input.apply(command)} catch {
         let code=(error as? SurfaceFailure)?.code ?? "browser_input_unavailable"
         if code != "browser_frame_stale" {stopImmediately();input.enabled=false}

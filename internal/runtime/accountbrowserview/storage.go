@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/madou1217/ai_home/internal/runtime/accountbrowserhost"
 )
 
 func (s *Service) sessionDir() (string, error) {
@@ -38,21 +40,23 @@ func (s *Service) sessionDir() (string, error) {
 	return filepath.Join(s.home, "run", "account-browser", "live-host"), nil
 }
 
-// RetryCleanup only retries a positively owned host; it never clears dirty
+// RetryCleanup only retries positively owned hosts; it never clears dirty
 // markers or adopts a PID. It is an internal operator action, not HTTP input.
 func (s *Service) RetryCleanup(ctx context.Context) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.active {
-		return ErrBusy
+	pending := s.blocked
+	s.blocked = make(map[string]*accountbrowserhost.Supervisor)
+	s.mu.Unlock()
+	var firstErr error
+	for dir, host := range pending {
+		if err := host.Shutdown(ctx); err != nil {
+			s.mu.Lock()
+			s.blocked[dir] = host
+			s.mu.Unlock()
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
 	}
-	if s.pending == nil {
-		return nil
-	}
-	if err := s.pending.Shutdown(ctx); err != nil {
-		return err
-	}
-	s.pending = nil
-	s.blocked = false
-	return nil
+	return firstErr
 }

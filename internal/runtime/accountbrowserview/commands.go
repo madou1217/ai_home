@@ -12,6 +12,8 @@ func validCommand(c Command) bool {
 	switch c.Type {
 	case "start", "close":
 		return validDimensions(c.Width, c.Height, true)
+	case "resize":
+		return validDimensions(c.Width, c.Height, false)
 	case "import":
 		if !validDimensions(c.Width, c.Height, true) {
 			return false

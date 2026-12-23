@@ -85,6 +85,8 @@ export type BrowserSurfaceScope = {
   width?: number;
   height?: number;
   useProxy?: boolean;
+  /** Isolates concurrent task tabs; job/account scopes derive a profile instead. */
+  instance?: string;
   /** First page for the surface; not part of the server scope body. */
   initialUrl?: string;
 };
@@ -141,6 +143,7 @@ function scopeBodyFor(scopeBody: BrowserSurfaceScope): Record<string, unknown> {
     body.height = scopeBody.height;
   }
   if (scopeBody.useProxy) body.useProxy = true;
+  if (scopeBody.instance) body.instance = scopeBody.instance;
   if (scopeBody.importBrowser && scopeBody.importProfile) {
     body.importBrowser = scopeBody.importBrowser;
     body.importProfile = scopeBody.importProfile;

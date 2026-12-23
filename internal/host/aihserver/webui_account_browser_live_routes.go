@@ -41,16 +41,39 @@ func (r accountBrowserLiveScopeResolver) ServerProxyURL() string {
 	return strings.TrimSpace(r.proxyPool.Status().ProxyURL)
 }
 
-// ResolveTask returns the project-studio scope. The profile directory stays
-// empty so the view keeps using its fixed live-host directory; only the wake
-// hint lives beside it.
-func (r accountBrowserLiveScopeResolver) ResolveTask(context.Context) (webuiaccountbrowserliveapi.Scope, error) {
+// ResolveTask returns the project-studio scope. An instance ID selects a
+// separate private profile so multiple browser tabs can run concurrently;
+// without one the historical live-host profile is kept.
+func (r accountBrowserLiveScopeResolver) ResolveTask(_ context.Context, instance string) (webuiaccountbrowserliveapi.Scope, error) {
 	if r.homeDir == "" {
+		return webuiaccountbrowserliveapi.Scope{}, webuiaccountbrowserliveapi.ErrScopeUnavailable
+	}
+	if instance == "" {
+		return webuiaccountbrowserliveapi.Scope{
+			Kind:         webuiaccountbrowserliveapi.ScopeTask,
+			TombstoneDir: filepath.Join(r.homeDir, "run", "account-browser", "live-host"),
+		}, nil
+	}
+	base := filepath.Join(r.homeDir, "run", "account-browser", "instances")
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return webuiaccountbrowserliveapi.Scope{}, webuiaccountbrowserliveapi.ErrScopeUnavailable
+	}
+	info, err := os.Lstat(base)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+		return webuiaccountbrowserliveapi.Scope{}, webuiaccountbrowserliveapi.ErrScopeUnavailable
+	}
+	dir := filepath.Join(base, instance)
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return webuiaccountbrowserliveapi.Scope{}, webuiaccountbrowserliveapi.ErrScopeUnavailable
+	}
+	dirInfo, err := os.Lstat(dir)
+	if err != nil || !dirInfo.IsDir() || dirInfo.Mode()&os.ModeSymlink != 0 || dirInfo.Mode().Perm()&0o077 != 0 {
 		return webuiaccountbrowserliveapi.Scope{}, webuiaccountbrowserliveapi.ErrScopeUnavailable
 	}
 	return webuiaccountbrowserliveapi.Scope{
 		Kind:         webuiaccountbrowserliveapi.ScopeTask,
-		TombstoneDir: filepath.Join(r.homeDir, "run", "account-browser", "live-host"),
+		DataDir:      dir,
+		TombstoneDir: dir,
 	}, nil
 }
 

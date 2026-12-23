@@ -62,6 +62,21 @@ final class BrowserCapture: NSObject, SCStreamOutput, SCStreamDelegate {
 
   func stop() async { invalidate();input.enabled=false;input.history.removeAll();try? await stream?.stopCapture();stream=nil }
 
+  // restart applies a new window size: ScreenCaptureKit snapshots the window
+  // dimensions when the stream starts, so the old stream would keep the old
+  // frame geometry.
+  func restart() async {
+    input.enabled = false
+    try? await stream?.stopCapture()
+    stream = nil
+    frameSize = .zero
+    do {
+      try await start()
+    } catch {
+      emit(["type":"resize_error","error":(error as? SurfaceFailure)?.code ?? "browser_capture_unavailable"])
+    }
+  }
+
   func stream(_ stream: SCStream, didStopWithError error: Error) {
     invalidate()
     emit(["type":"error","error":"browser_capture_stopped"])

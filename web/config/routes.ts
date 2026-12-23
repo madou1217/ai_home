@@ -168,7 +168,7 @@ const nodeRoutes = [
   {
     // The browser is a first-class surface: accounts, workbench and direct
     // links all reuse this route and the same floating viewer.
-    name: "浏览器",
+    name: "指纹浏览器",
     path: "/browser",
     component: "./AccountBrowser",
     icon: "global",

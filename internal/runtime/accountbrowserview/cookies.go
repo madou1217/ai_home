@@ -93,11 +93,11 @@ func importCookiesIntoProfile(ctx context.Context, profileDir string, options Co
 // importIntoRunning restores cookies into an already running session and can
 // open one page from the source browser in the same step.
 func (s *Service) importIntoRunning(profileDir string, t Transport, command Command) {
-	if !s.importing.CompareAndSwap(false, true) {
+	if _, loaded := s.importing.LoadOrStore(profileDir, struct{}{}); loaded {
 		_ = t.Send(context.Background(), Event{Type: "import_error", Error: "browser_import_busy"})
 		return
 	}
-	defer s.importing.Store(false)
+	defer s.importing.Delete(profileDir)
 	ctx, cancel := context.WithTimeout(context.Background(), importTimeout)
 	defer cancel()
 	dataDir := accountbrowserhost.UserDataDir(profileDir)

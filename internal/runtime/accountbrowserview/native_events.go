@@ -32,8 +32,18 @@ func readNativeEvents(ctx context.Context, output io.Reader, controls chan<- Eve
 				return ctx.Err()
 			case controls <- event:
 			}
+		case "resize_error":
+			// A resize failure leaves the existing stream usable; report it as a
+			// warning instead of tearing down the surface.
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case controls <- Event{Type: "resize_error", Error: PublicErrorCode(nativeError(event.Error))}:
+			}
 		case "ready":
-			if ready || event.Width <= 0 || event.Height <= 0 || event.Width > 4096 || event.Height > 4096 {
+			// A native resize restarts ScreenCaptureKit and re-announces the new
+			// frame geometry, so repeated readiness is part of the protocol.
+			if event.Width <= 0 || event.Height <= 0 || event.Width > 4096 || event.Height > 4096 {
 				return surfaceFailure("browser_native_protocol_invalid")
 			}
 			ready = true

@@ -81,6 +81,9 @@ type ScopeRequest struct {
 	// UseProxy asks the execution host to route this browser through its own
 	// configured egress. It is only honored where no account binding overrides it.
 	UseProxy bool `json:"useProxy,omitempty"`
+	// Instance selects an isolated task profile for concurrent browser tabs.
+	// Job/account scopes derive their profile from their identity instead.
+	Instance string `json:"instance,omitempty"`
 }
 
 // ImportOptions is the server-validated cookie import selection.
@@ -142,7 +145,10 @@ type Handler struct {
 	runtime       Runtime
 	scopeResolver ScopeResolver
 	streamMu      sync.Mutex
-	stream        *httpSession
+	// streams is keyed by the per-session control token. Different profiles can
+	// run at once; the host lock still rejects a second controller for the same
+	// profile.
+	streams map[string]*httpSession
 }
 
 // NewHandler validates dependencies and returns a fail-closed Handler.
@@ -154,6 +160,7 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		authorizer:    dependencies.Authorizer,
 		runtime:       dependencies.Runtime,
 		scopeResolver: dependencies.ScopeResolver,
+		streams:       make(map[string]*httpSession),
 	}, nil
 }
 
@@ -270,7 +277,7 @@ func validateCommand(cmd accountbrowserview.Command) bool {
 		return false
 	}
 	switch cmd.Type {
-	case "start", "navigate", "key", "text", "pointer", "scroll", "close", "import":
+	case "start", "navigate", "key", "text", "pointer", "scroll", "close", "import", "resize":
 	default:
 		return false
 	}
@@ -278,6 +285,9 @@ func validateCommand(cmd accountbrowserview.Command) bool {
 		if cmd.Width < 320 || cmd.Width > 2560 || cmd.Height < 240 || cmd.Height > 1600 {
 			return false
 		}
+	}
+	if cmd.Type == "resize" && (cmd.Width == 0 || cmd.Height == 0) {
+		return false
 	}
 	if cmd.Type == "import" {
 		browser, ok := normalizeBrowserChoice(cmd.ImportBrowser)

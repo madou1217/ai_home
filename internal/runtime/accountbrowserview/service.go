@@ -5,7 +5,6 @@ import (
 	"errors"
 	"path/filepath"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/accountbrowserhost"
@@ -39,15 +38,22 @@ type ScopedOptions struct {
 }
 
 type Service struct {
-	home      string
-	mu        sync.Mutex
-	active    bool
-	blocked   bool
-	pending   *accountbrowserhost.Supervisor
-	importing atomic.Bool
+	home string
+	mu   sync.Mutex
+	// active/blocked are keyed by profile directory: different profiles can run
+	// concurrently, while a second controller for one profile is rejected.
+	active    map[string]bool
+	blocked   map[string]*accountbrowserhost.Supervisor
+	importing sync.Map
 }
 
-func New(options Options) *Service { return &Service{home: options.AIHomeDir} }
+func New(options Options) *Service {
+	return &Service{
+		home:    options.AIHomeDir,
+		active:  make(map[string]bool),
+		blocked: make(map[string]*accountbrowserhost.Supervisor),
+	}
+}
 func (s *Service) Supported() bool { return s != nil && platformSupported() && filepath.IsAbs(s.home) }
 
 // Serve owns one controller and never accepts a client-supplied native PID.
@@ -74,14 +80,6 @@ func (s *Service) serve(ctx context.Context, t Transport, options ScopedOptions)
 	if !s.Supported() {
 		return ErrUnsupported
 	}
-	s.mu.Lock()
-	if s.active || s.blocked || s.pending != nil {
-		s.mu.Unlock()
-		return ErrBusy
-	}
-	s.active = true
-	s.mu.Unlock()
-	defer func() { s.mu.Lock(); s.active = false; s.mu.Unlock() }()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if err := t.Send(ctx, Event{Type: "waiting-for-start"}); err != nil {
@@ -101,6 +99,18 @@ func (s *Service) serve(ctx context.Context, t Transport, options ScopedOptions)
 			return err
 		}
 	}
+	s.mu.Lock()
+	if s.active[dir] {
+		s.mu.Unlock()
+		return ErrBusy
+	}
+	s.active[dir] = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.active, dir)
+		s.mu.Unlock()
+	}()
 	tombstoneDir := options.TombstoneDir
 	if tombstoneDir == "" {
 		tombstoneDir = dir
@@ -167,11 +177,9 @@ func (s *Service) serve(ctx context.Context, t Transport, options ScopedOptions)
 		stop, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if e := host.Shutdown(stop); e != nil {
-			s.mu.Lock()
-			s.blocked = true
-			s.pending = host
+			// Keep the marker; the next start checks whether any process still
+			// owns this profile and recovers or fails closed there.
 			resultErr = surfaceFailure("browser_cleanup_required")
-			s.mu.Unlock()
 			_ = t.Send(ctx, Event{Type: "error", Error: "browser_cleanup_required"})
 		}
 	}()

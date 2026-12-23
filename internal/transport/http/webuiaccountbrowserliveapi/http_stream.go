@@ -15,6 +15,11 @@ import (
 
 const controllerHeader = "X-AIH-Browser-Session"
 
+// maxBrowserStreams bounds concurrent surfaces. Each stream owns one isolated
+// profile and one browser process; the host lock still rejects two controllers
+// for the same profile.
+const maxBrowserStreams = 8
+
 // httpSession is a single, non-resumable control lease. It is not an account
 // profile. The slot stays owned until Serve has finished native cleanup.
 type httpSession struct {
@@ -136,14 +141,14 @@ func (h *Handler) serveHTTPStream(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	session := &httpSession{ctx: ctx, cancel: cancel, token: hex.EncodeToString(tokenBytes), scope: scope, commands: make(chan accountbrowserview.Command, 8), frames: make(chan accountbrowserview.Event, 1), events: make(chan accountbrowserview.Event, 8)}
 	h.streamMu.Lock()
-	if h.stream != nil {
+	if len(h.streams) >= maxBrowserStreams {
 		h.streamMu.Unlock()
 		cancel()
-		writeError(w, http.StatusConflict, "browser_surface_already_controlled")
+		writeError(w, http.StatusTooManyRequests, "browser_session_limit")
 		return
 	}
 	session.startTimer = time.AfterFunc(15*time.Second, cancel)
-	h.stream = session
+	h.streams[session.token] = session
 	h.streamMu.Unlock()
 	defer cancel()
 	defer session.startTimer.Stop()
@@ -184,8 +189,8 @@ func (h *Handler) serveHTTPStream(w http.ResponseWriter, r *http.Request) {
 		session.ended = true
 		session.commandMu.Unlock()
 		h.streamMu.Lock()
-		if h.stream == session {
-			h.stream = nil
+		if h.streams[session.token] == session {
+			delete(h.streams, session.token)
 		}
 		h.streamMu.Unlock()
 		done <- err

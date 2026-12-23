@@ -485,6 +485,7 @@ export default function BrowserView({ requiredServerId, embedded = false, active
   const pendingFrameRef = useRef<PendingFrame | null>(null);
   const confirmationRef = useRef<ReturnType<typeof Modal.confirm> | null>(null);
   const retryCapabilitiesRef = useRef<(() => void) | null>(null);
+  const lastResizeRef = useRef('');
 
   const send = useCallback((command: Record<string, unknown>) => {
     const snapshot = capabilityRef.current;
@@ -741,6 +742,35 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     return () => clearInterval(timer);
   }, [state, resetInput]);
 
+  // "随窗口" keeps the native browser window in step with the WebUI surface
+  // (float or detached window). A preset deliberately pins the aspect ratio.
+  useEffect(() => {
+    if (state !== 'ready' || sizePreset !== 'auto' || !visible) return undefined;
+    const node = surfaceRef.current;
+    if (!node || typeof ResizeObserver === 'undefined') return undefined;
+    let timer: number | null = null;
+    const observer = new ResizeObserver(() => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const width = Math.min(2560, Math.max(320, Math.round(node.clientWidth)));
+        const height = Math.min(1600, Math.max(240, Math.round(node.clientHeight)));
+        // Hidden float tabs report zero-sized surfaces; never shrink the
+        // native window just because another tab is active.
+        if (width < 100 || height < 100) return;
+        const key = `${width}x${height}`;
+        if (lastResizeRef.current === key) return;
+        lastResizeRef.current = key;
+        if (!lastFrameRef.current || Date.now() - lastFrameRef.current > frameExpiry) return;
+        send({ type: 'resize', width, height });
+      }, 300);
+    });
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [state, sizePreset, send, visible]);
+
   const startSize = useCallback(() => {
     const preset = launchSizePresets.find((item) => item.value === sizePreset);
     if (preset?.width && preset.height) return { width: preset.width, height: preset.height };
@@ -841,6 +871,10 @@ export default function BrowserView({ requiredServerId, embedded = false, active
         setImportNotice(browserViewErrorMessage(event.error));
         return;
       }
+      if (event.type === 'resize_error') {
+        setError(browserViewErrorMessage(event.error));
+        return;
+      }
       if (event.type === 'starting') changePhase('starting');
       if (event.type === 'ready') changePhase('ready');
       if (event.type === 'error') {
@@ -859,6 +893,7 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     try {
       const [importBrowser, importProfile] = importChoice ? importChoice.split('|') : ['', ''];
       const size = startSize();
+      lastResizeRef.current = `${size.width}x${size.height}`;
       const connection = connectBrowserSurface(receive, () => {
         if (!current()) return;
         resetSession();

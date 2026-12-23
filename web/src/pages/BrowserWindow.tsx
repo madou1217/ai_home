@@ -16,12 +16,15 @@ export default function BrowserWindowPage() {
   const provider = String(params.get('provider') || '').trim();
   const accountRef = String(params.get('accountRef') || '').trim();
   const authJob = String(params.get('authJob') || '').trim();
+  const instance = String(params.get('instance') || '').trim();
   const auto = params.get('auto') === '1';
   const browserScope = provider && accountRef
     ? { scope: 'account' as const, provider, accountRef }
     : scopeParam === 'job' && authJob
       ? { scope: 'job' as const, authJob }
-      : undefined;
+      : instance
+        ? { scope: 'task' as const, instance }
+        : undefined;
   const initialUrl = useMemo(() => {
     const explicit = String(params.get('url') || '').trim();
     if (explicit) return explicit;

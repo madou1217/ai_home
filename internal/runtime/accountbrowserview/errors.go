@@ -46,6 +46,7 @@ func nativeError(code string) error {
 		"browser_system_permission_required", "browser_screen_permission_required",
 		"browser_identity_unavailable", "browser_input_permission_or_identity_lost",
 		"browser_window_unavailable", "browser_window_resized_reconnect",
+		"browser_window_resize_failed", "invalid_browser_resize",
 		"browser_multiple_windows_not_supported", "browser_event_unavailable",
 		"browser_input_unavailable", "invalid_browser_pointer", "invalid_browser_scroll",
 		"invalid_browser_text", "invalid_browser_url", "unsupported_browser_command",

@@ -36,7 +36,7 @@ func (h *Handler) serveHTTPCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.streamMu.Lock()
-	session := h.stream
+	session := h.streams[token]
 	h.streamMu.Unlock()
 	if session == nil || subtle.ConstantTimeCompare([]byte(token), []byte(session.token)) != 1 || session.ctx.Err() != nil {
 		writeError(w, http.StatusGone, "browser_control_lease_expired")
@@ -90,7 +90,19 @@ func (session *httpSession) enqueue(command accountbrowserview.Command) (int, st
 }
 
 type TaskScopeResolver interface {
-	ResolveTask(context.Context) (Scope, error)
+	ResolveTask(context.Context, string) (Scope, error)
+}
+
+func validInstanceID(id string) bool {
+	if len(id) < 4 || len(id) > 64 {
+		return false
+	}
+	for _, r := range id {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' && r != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 func normalizeBrowserChoice(raw string) (string, bool) {
@@ -141,6 +153,10 @@ func resolveScope(ctx context.Context, resolver ScopeResolver, request ScopeRequ
 	request.Provider = strings.TrimSpace(request.Provider)
 	request.AccountRef = strings.TrimSpace(request.AccountRef)
 	request.AuthJob = strings.TrimSpace(request.AuthJob)
+	request.Instance = strings.TrimSpace(request.Instance)
+	if request.Instance != "" && !validInstanceID(request.Instance) {
+		return Scope{}, ErrInvalidScope
+	}
 	if request.Scope == "" {
 		request.Scope = ScopeTask
 	}
@@ -175,7 +191,7 @@ func resolveScope(ctx context.Context, resolver ScopeResolver, request ScopeRequ
 		}
 		scope = Scope{Kind: ScopeTask}
 		if taskResolver, ok := resolver.(TaskScopeResolver); ok {
-			resolved, err := taskResolver.ResolveTask(ctx)
+			resolved, err := taskResolver.ResolveTask(ctx, request.Instance)
 			if err == nil && resolved.TombstoneDir != "" {
 				scope = resolved
 			}
@@ -186,6 +202,9 @@ func resolveScope(ctx context.Context, resolver ScopeResolver, request ScopeRequ
 			}
 		}
 	case ScopeJob:
+		if request.Instance != "" {
+			return Scope{}, ErrInvalidScope
+		}
 		if request.AuthJob == "" || request.Provider != "" || request.AccountRef != "" || resolver == nil {
 			return Scope{}, ErrInvalidScope
 		}
@@ -198,6 +217,9 @@ func resolveScope(ctx context.Context, resolver ScopeResolver, request ScopeRequ
 		}
 		scope = resolved
 	case ScopeAccount:
+		if request.Instance != "" {
+			return Scope{}, ErrInvalidScope
+		}
 		if request.Provider == "" || request.AccountRef == "" || resolver == nil {
 			return Scope{}, ErrAccountScopeRequired
 		}

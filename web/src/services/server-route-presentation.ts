@@ -71,14 +71,6 @@ function routeEndpointLabel(route: ServerRoute) {
   }
 }
 
-function endpointHostLabel(endpoint: string): string {
-  try {
-    return new URL(endpoint).host || endpoint;
-  } catch (_error) {
-    return endpoint;
-  }
-}
-
 function hasConfiguredKey(profile: ControlPlaneProfile): boolean {
   return Boolean(profile.managementKey || profile.managementKeyConfigured);
 }
@@ -129,7 +121,7 @@ function toRouteViews(
         healthLabel: health.label,
         healthColor: health.color,
         rttLabel: routeRttLabel(route.rttMs),
-        detail: route.lastError || endpointHostLabel(route.endpoint)
+        detail: route.lastError
       };
     });
 }

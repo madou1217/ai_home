@@ -192,11 +192,18 @@ func resolveScope(ctx context.Context, resolver ScopeResolver, request ScopeRequ
 		scope = Scope{Kind: ScopeTask}
 		if taskResolver, ok := resolver.(TaskScopeResolver); ok {
 			resolved, err := taskResolver.ResolveTask(ctx, request.Instance)
-			if err == nil && resolved.TombstoneDir != "" {
-				scope = resolved
+			if err != nil {
+				return Scope{}, err
 			}
+			if resolved.TombstoneDir == "" {
+				return Scope{}, ErrScopeUnavailable
+			}
+			scope = resolved
 		}
 		if request.UseProxy {
+			// An explicit "route through this Server" request must never
+			// degrade to a direct connection.
+			scope.ProxyRequired = true
 			if proxy, ok := resolver.(interface{ ServerProxyURL() string }); ok {
 				scope.ProxyURL = proxy.ServerProxyURL()
 			}
@@ -247,6 +254,8 @@ func writeScopeError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "invalid_browser_scope")
 	case errors.Is(err, ErrAccountScopeRequired):
 		writeError(w, http.StatusBadRequest, "browser_account_scope_required")
+	case errors.Is(err, ErrProxyUnavailable):
+		writeError(w, http.StatusServiceUnavailable, "browser_proxy_unavailable")
 	case errors.Is(err, ErrScopeUnavailable):
 		writeError(w, http.StatusServiceUnavailable, "browser_account_scope_unavailable")
 	default:

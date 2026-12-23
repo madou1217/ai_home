@@ -123,7 +123,11 @@ func (pool *Pool) ensure(ctx context.Context, raw string, port int, restart bool
 	// tentative port before the slow network probe or retry on a different
 	// port when restoring an explicitly requested one.
 	manager := NewManager(pool.options)
-	view, err := manager.Start(ctx, Request{appEntry: true, Selector: selector, NoSocks: true, HTTPPort: port, ForceRandomPort: port == 0})
+	view, err := manager.Start(ctx, Request{
+		appEntry: true, Selector: selector, NoSocks: true,
+		HTTPPort: port, ForceRandomPort: port == 0,
+		KeepAlive: pool.options.PersistentAppEntries,
+	})
 	if err != nil {
 		return View{}, err
 	}

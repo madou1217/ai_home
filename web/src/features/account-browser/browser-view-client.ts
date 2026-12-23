@@ -389,7 +389,9 @@ export function connectBrowserSurface(
   };
   const refreshIdle = () => {
     if (idleTimer) clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => fail(new Error('browser_stream_timeout')), 20000);
+    // Proxy binding runs before the first event and may retry a slow exit;
+    // keep the watchdog above that window, not just the heartbeat interval.
+    idleTimer = setTimeout(() => fail(new Error('browser_stream_timeout')), 35000);
   };
 
   unsubscribe = subscribeTransportTargetChange(() => { if (!isCurrent(target)) close(); });

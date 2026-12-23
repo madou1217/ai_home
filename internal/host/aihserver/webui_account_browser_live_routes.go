@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/madou1217/ai_home/application/accountauth"
 	"github.com/madou1217/ai_home/internal/runtime/accountbrowser"
@@ -57,7 +58,7 @@ func (r accountBrowserLiveScopeResolver) ResolveTask(ctx context.Context, instan
 		return r.withProfileProxy(ctx, webuiaccountbrowserliveapi.Scope{
 			Kind:         webuiaccountbrowserliveapi.ScopeTask,
 			TombstoneDir: liveHost,
-		}, liveHost), nil
+		}, liveHost)
 	}
 	base := filepath.Join(r.homeDir, "run", "account-browser", "instances")
 	if err := os.MkdirAll(base, 0o700); err != nil {
@@ -79,36 +80,82 @@ func (r accountBrowserLiveScopeResolver) ResolveTask(ctx context.Context, instan
 		Kind:         webuiaccountbrowserliveapi.ScopeTask,
 		DataDir:      dir,
 		TombstoneDir: dir,
-	}, dir), nil
+	}, dir)
 }
 
-// withProfileProxy applies the profile's explicit proxy preset. An unset mode
-// keeps the scope's existing default (job pool / account egress).
-func (r accountBrowserLiveScopeResolver) withProfileProxy(ctx context.Context, scope webuiaccountbrowserliveapi.Scope, dir string) webuiaccountbrowserliveapi.Scope {
+// withProfileProxy applies the profile's explicit proxy preset as hints. It
+// never starts an entry: fingerprint/resume reads must stay usable even when
+// the selected exit is temporarily unreachable. BindProxy resolves the hints
+// on the launch path and fails closed if the exit cannot be established.
+func (r accountBrowserLiveScopeResolver) withProfileProxy(_ context.Context, scope webuiaccountbrowserliveapi.Scope, dir string) (webuiaccountbrowserliveapi.Scope, error) {
 	fp, ok := browserfingerprint.Read(dir)
 	if !ok {
-		return scope
+		return scope, nil
 	}
-	if selector := strings.TrimSpace(fp.ProxySelector); selector != "" && r.proxies != nil {
-		if entry, err := r.proxies.Ensure(ctx, selector); err == nil && strings.TrimSpace(entry.URL) != "" {
-			scope.ProxyURL = entry.URL
-			scope.ProxyRequired = true
-			return scope
-		}
+	if selector := strings.TrimSpace(fp.ProxySelector); selector != "" {
+		scope.ProxyURL = ""
+		scope.ProxyRequired = true
+		scope.ProxySelector = selector
+		scope.ProxyMode = "selector"
+		return scope, nil
 	}
 	switch strings.ToLower(strings.TrimSpace(fp.ProxyMode)) {
 	case "direct":
 		scope.ProxyURL = ""
 		scope.ProxyRequired = false
+		scope.ProxySelector = ""
+		scope.ProxyMode = "direct"
 	case "server":
-		if r.proxyPool != nil {
-			if proxyURL := strings.TrimSpace(r.proxyPool.Status().ProxyURL); proxyURL != "" {
-				scope.ProxyURL = proxyURL
+		scope.ProxyURL = ""
+		scope.ProxyRequired = true
+		scope.ProxySelector = ""
+		scope.ProxyMode = "server"
+	}
+	return scope, nil
+}
+
+// BindProxy resolves a profile's proxy hint to a live local entry. It runs
+// only when a browser is about to launch.
+func (r accountBrowserLiveScopeResolver) BindProxy(ctx context.Context, scope webuiaccountbrowserliveapi.Scope) (webuiaccountbrowserliveapi.Scope, error) {
+	if strings.TrimSpace(scope.ProxyURL) != "" {
+		scope.ProxyRequired = true
+		return scope, nil
+	}
+	if selector := strings.TrimSpace(scope.ProxySelector); selector != "" {
+		if r.proxies == nil {
+			return webuiaccountbrowserliveapi.Scope{}, webuiaccountbrowserliveapi.ErrProxyUnavailable
+		}
+		// The exit probe can fail transiently (a slow node or a lease handoff);
+		// retry once before refusing the session.
+		for attempt := 0; attempt < 2; attempt++ {
+			entry, err := r.proxies.Ensure(ctx, selector)
+			if err == nil && strings.TrimSpace(entry.URL) != "" {
+				scope.ProxyURL = entry.URL
 				scope.ProxyRequired = true
+				return scope, nil
+			}
+			if attempt == 0 {
+				select {
+				case <-ctx.Done():
+					return webuiaccountbrowserliveapi.Scope{}, ctx.Err()
+				case <-time.After(700 * time.Millisecond):
+				}
 			}
 		}
+		return webuiaccountbrowserliveapi.Scope{}, webuiaccountbrowserliveapi.ErrProxyUnavailable
 	}
-	return scope
+	if strings.EqualFold(scope.ProxyMode, "server") {
+		if r.proxyPool == nil {
+			return webuiaccountbrowserliveapi.Scope{}, webuiaccountbrowserliveapi.ErrProxyUnavailable
+		}
+		proxyURL := strings.TrimSpace(r.proxyPool.Status().ProxyURL)
+		if proxyURL == "" {
+			return webuiaccountbrowserliveapi.Scope{}, webuiaccountbrowserliveapi.ErrProxyUnavailable
+		}
+		scope.ProxyURL = proxyURL
+		scope.ProxyRequired = true
+	}
+	return scope, nil
 }
 
 func (r accountBrowserLiveScopeResolver) resolveJob(ctx context.Context, jobID string) (webuiaccountbrowserliveapi.Scope, error) {
@@ -154,7 +201,7 @@ func (r accountBrowserLiveScopeResolver) resolveJob(ctx context.Context, jobID s
 			scope.ProxyURL = proxyURL
 		}
 	}
-	return r.withProfileProxy(ctx, scope, dir), nil
+	return r.withProfileProxy(ctx, scope, dir)
 }
 
 func (r accountBrowserLiveScopeResolver) Resolve(ctx context.Context, request webuiaccountbrowserliveapi.ScopeRequest) (webuiaccountbrowserliveapi.Scope, error) {
@@ -194,14 +241,16 @@ func (r accountBrowserLiveScopeResolver) Resolve(ctx context.Context, request we
 		return webuiaccountbrowserliveapi.Scope{}, resolveErr
 	}
 	if !resolved.Bound || resolved.Direct {
-		return scope, nil
+		// The account has no egress binding, but the profile may still carry
+		// an explicit proxy preset that must not be dropped.
+		return r.withProfileProxy(ctx, scope, dataDir)
 	}
 	scope.ProxyRequired = true
 	if !resolved.OK || resolved.ProxyServer == "" {
 		return webuiaccountbrowserliveapi.Scope{}, webuiaccountbrowserliveapi.ErrScopeUnavailable
 	}
 	scope.ProxyURL = resolved.ProxyServer
-	return r.withProfileProxy(ctx, scope, dataDir), nil
+	return r.withProfileProxy(ctx, scope, dataDir)
 }
 
 // Live surfaces keep task scope for the studio, while account scope is selected
@@ -221,6 +270,9 @@ func buildWebUIAccountBrowserLiveRoutes(deps webuiRouteDependencies) ([]webuiRou
 		ServerURL:     deps.SelfBaseURL,
 		ManagementKey: deps.ManagementKey,
 		LogDir:        filepath.Join(deps.AIHomeDir, "logs", "browser-proxy"),
+		// The browser owns long-lived sessions but has no app-desk consumer
+		// row; keep its entry until the server restarts.
+		PersistentAppEntries: true,
 	})
 	var scopeResolver webuiaccountbrowserliveapi.ScopeResolver
 	if deps.Store != nil {

@@ -80,6 +80,7 @@ const messages = new Map<string, string>([
   ['browser_window_resize_failed', '执行 Server 无法调整浏览器窗口大小，已保留当前画面。'],
   ['invalid_browser_resize', '请求的浏览器窗口尺寸无效，已保留当前画面。'],
   ['browser_fingerprint_busy', '浏览器正在运行，无法重置指纹；请先休眠该标签页。'],
+  ['browser_proxy_unavailable', '所选代理出口当前不可用，已拒绝以直连启动；请重试或换一个节点。'],
   ['browser_fingerprint_unavailable', '执行 Server 暂不支持读取或重置指纹。'],
   ['browser_fingerprint_invalid', '执行 Server 返回的指纹信息无效。'],
   ['browser_fingerprint_apply_failed', '指纹未能应用到浏览器，已使用该资料的真实指纹继续运行。'],

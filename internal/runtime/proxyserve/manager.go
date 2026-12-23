@@ -48,6 +48,10 @@ type Request struct {
 	// 6152 default. Used by per-app temporary entries so many regions can run
 	// side by side.
 	ForceRandomPort bool `json:"-"`
+	// KeepAlive marks an entry owned by a long-lived server feature (the
+	// fingerprint browser) rather than an `aih app` launch. It must not be
+	// reaped by the app-consumer watchdog, which has no row for that owner.
+	KeepAlive bool `json:"-"`
 	// Anonymous 允许 loopback 客户端不带代理凭据；nil 使用默认（匿名）。
 	Anonymous *bool `json:"anonymous,omitempty"`
 	// Peer 非空时通过已保存的 SSH 连接借用远端 AIH 的入口；PeerVia 是可选跳板。
@@ -128,6 +132,11 @@ type Options struct {
 	// InProcess runs local server-mode entries inside the host process as a
 	// goroutine instead of spawning an extra `aih-go proxy serve` OS process.
 	InProcess bool
+	// PersistentAppEntries keeps temporary entries alive for the server
+	// lifetime. The fingerprint browser owns its entry and is not registered
+	// in the app desk, so the app-consumer watchdog would otherwise stop the
+	// proxy two minutes after launch and silently cut the browser's network.
+	PersistentAppEntries bool
 }
 
 func NewManager(options Options) *Manager {
@@ -269,6 +278,9 @@ func (manager *Manager) Start(ctx context.Context, request Request) (View, error
 	args := []string{"proxy", "serve", "--json", "--selector", selector}
 	if request.appEntry {
 		args = append(args, "--app-entry")
+		if request.KeepAlive {
+			args = append(args, "--persistent-entry")
+		}
 	}
 	transport := "server"
 	if fabric != "" {
@@ -315,6 +327,11 @@ func (manager *Manager) Start(ctx context.Context, request Request) (View, error
 	overrides := map[string]string{"AIH_HOME_DIR": manager.aiHomeDir}
 	if managementKey != "" {
 		overrides["AIH_SERVER_MANAGEMENT_KEY"] = managementKey
+	}
+	if request.KeepAlive {
+		// A persistent entry must exit with the server that owns it instead of
+		// leaking a detached listener across restarts.
+		overrides["AIH_PROXY_OWNER_PID"] = strconv.Itoa(os.Getpid())
 	}
 	command.Env = envWithOverrides(overrides)
 	stdout, err := command.StdoutPipe()

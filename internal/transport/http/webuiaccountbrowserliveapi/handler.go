@@ -59,6 +59,10 @@ var (
 	ErrInvalidScope         = errors.New("invalid browser scope")
 	ErrScopeUnavailable     = errors.New("browser scope unavailable")
 	ErrAccountScopeRequired = errors.New("account browser scope requires a durable profile")
+	// ErrProxyUnavailable means the profile explicitly selected a proxy exit
+	// that could not be established. Starting the browser direct would leak
+	// the host address, so the stream must fail closed instead.
+	ErrProxyUnavailable = errors.New("browser proxy unavailable")
 )
 
 // ScopeRequest is the only scope data accepted from the WebUI. It contains
@@ -100,6 +104,11 @@ type Scope struct {
 	DataDir       string
 	ProxyURL      string
 	ProxyRequired bool
+	// ProxySelector/ProxyMode are profile hints. They are resolved to a live
+	// ProxyURL only when a browser is about to launch (ProxyBinder), so reading
+	// or editing a fingerprint never depends on an exit being reachable.
+	ProxySelector string
+	ProxyMode     string
 	// TombstoneDir holds the last navigated URL for wake-on-demand. It is a
 	// server-owned directory inside the same isolation boundary as DataDir.
 	TombstoneDir string
@@ -113,6 +122,13 @@ type Scope struct {
 // directory. Implementations must fail closed and must not trust a client path.
 type ScopeResolver interface {
 	Resolve(context.Context, ScopeRequest) (Scope, error)
+}
+
+// ProxyBinder turns a scope's proxy hint into a live local entry. It runs only
+// on the launch path; fingerprint and resume reads must not depend on an exit
+// being reachable.
+type ProxyBinder interface {
+	BindProxy(context.Context, Scope) (Scope, error)
 }
 
 // Runtime is the transport-facing port implemented by the browser view runtime.

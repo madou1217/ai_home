@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -105,6 +106,19 @@ func (h *Handler) serveHTTPStream(w http.ResponseWriter, r *http.Request) {
 	scope, err := resolveScope(r.Context(), h.scopeResolver, body)
 	if err != nil {
 		writeScopeError(w, err)
+		return
+	}
+	if binder, ok := h.scopeResolver.(ProxyBinder); ok {
+		scope, err = binder.BindProxy(r.Context(), scope)
+		if err != nil {
+			writeScopeError(w, err)
+			return
+		}
+	}
+	// Second line of defense: an explicit proxy that failed to resolve must
+	// never become a direct connection.
+	if scope.ProxyRequired && strings.TrimSpace(scope.ProxyURL) == "" {
+		writeError(w, http.StatusServiceUnavailable, "browser_proxy_unavailable")
 		return
 	}
 	supported := h.runtime.Supported()

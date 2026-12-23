@@ -131,7 +131,10 @@ type proxyServeOptions struct {
 	// exitWithParent 由 launchd/systemd 的包装器追加：监督进程消失时优雅退出。
 	exitWithParent bool
 	appEntry       bool
-	json           bool
+	// persistentEntry keeps a server-owned entry alive without an app-desk
+	// consumer row (the fingerprint browser owns it).
+	persistentEntry bool
+	json            bool
 	// inPlace reports whether this entry can swap its upstream without
 	// rebinding listeners. When false, recovery falls back to a full rebuild.
 	inPlace bool
@@ -179,6 +182,7 @@ func parseProxyServeOptions(args []string) (proxyServeOptions, error) {
 	// launchd/systemd 的 autostart 会追加该监督器参数：包装器被 SIGKILL 时
 	// 子进程要自行发现父进程已消失，走与 Ctrl+C 相同的优雅退出路径。
 	flags.BoolVar(&options.appEntry, "app-entry", false, "应用看台专用的临时匿名入口")
+	flags.BoolVar(&options.persistentEntry, "persistent-entry", false, "入口由长驻服务持有，不因缺少应用看台消费者而退出")
 	flags.BoolVar(&options.exitWithParent, "exit-with-parent", false, "父监督进程退出后优雅关闭并释放租约")
 	if err := flags.Parse(args); err != nil {
 		return options, err
@@ -471,7 +475,13 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 		}
 	}
 	if options.appEntry {
-		go watchAppConsumers(ctx, homeDir, stop)
+		if options.persistentEntry {
+			if pid := proxyOwnerPID(); pid > 0 {
+				go watchOwnerProcess(ctx, pid, stop)
+			}
+		} else {
+			go watchAppConsumers(ctx, homeDir, stop)
+		}
 	}
 	if options.json {
 		encoded, marshalErr := json.MarshalIndent(map[string]any{

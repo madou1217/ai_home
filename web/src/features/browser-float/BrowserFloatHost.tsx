@@ -100,6 +100,46 @@ function BrowserFloatWindow({ manager }: { manager: Manager }) {
     close();
   }, [close, position.height, position.width, scope]);
 
+  const resizeRef = useRef<{ pointerId: number; startX: number; startY: number; width: number; height: number } | null>(null);
+  const onResizePointerDown = useCallback((event: React.PointerEvent<HTMLSpanElement>) => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    event.preventDefault();
+    event.stopPropagation();
+    resizeRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      width: position.width,
+      height: position.height,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }, [position.height, position.width]);
+  const onResizePointerMove = useCallback((event: React.PointerEvent<HTMLSpanElement>) => {
+    const drag = resizeRef.current;
+    const node = panelRef.current;
+    if (!drag || drag.pointerId !== event.pointerId || !node) return;
+    const next = moveFloatingWindow(
+      { x: position.x, y: position.y, width: drag.width, height: drag.height },
+      'se',
+      event.clientX - drag.startX,
+      event.clientY - drag.startY,
+      window.innerWidth,
+      window.innerHeight,
+    );
+    node.style.width = `${next.width}px`;
+    node.style.height = `${next.height}px`;
+  }, [position.x, position.y]);
+  const onResizePointerUp = useCallback((event: React.PointerEvent<HTMLSpanElement>) => {
+    const drag = resizeRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    resizeRef.current = null;
+    const node = panelRef.current;
+    if (node) {
+      const rect = node.getBoundingClientRect();
+      setPosition({ width: Math.round(rect.width), height: Math.round(rect.height) });
+    }
+  }, [setPosition]);
+
   if (!open) return null;
 
   if (minimized) {
@@ -140,6 +180,15 @@ function BrowserFloatWindow({ manager }: { manager: Manager }) {
       <div className="browser-float-content">
         <BrowserView scope={scope} initialUrl={scope.initialUrl} embedded active />
       </div>
+      <span
+        className="browser-float-resize"
+        role="separator"
+        aria-label="调整浏览器浮窗大小"
+        onPointerDown={onResizePointerDown}
+        onPointerMove={onResizePointerMove}
+        onPointerUp={onResizePointerUp}
+        onPointerCancel={onResizePointerUp}
+      />
     </div>
   );
 }

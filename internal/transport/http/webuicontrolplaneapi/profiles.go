@@ -182,6 +182,21 @@ func credentialServerIdentity(key string) string {
 	return "key-" + strings.ToLower(strconv.FormatUint(uint64(hash), 36))
 }
 
+// endpointServerIdentity mirrors the legacy endpoint-derived stableServerId from
+// web/src/services/server-routes/server-route-normalizer.ts. Such a value is not
+// a logical server identity and must not block merging channels by credential.
+func endpointServerIdentity(endpoint string) string {
+	if strings.TrimSpace(endpoint) == "" {
+		return ""
+	}
+	hash := uint32(2166136261)
+	for _, char := range endpoint {
+		hash ^= uint32(char)
+		hash *= 16777619
+	}
+	return "server-" + strings.ToLower(strconv.FormatUint(uint64(hash), 36))
+}
+
 func isLearnedServerIdentity(value string) bool {
 	return strings.HasPrefix(strings.TrimSpace(value), "node-")
 }
@@ -521,8 +536,15 @@ func normalizeProfile(value any, previous map[string]any) (map[string]any, bool)
 	}
 	managementKey := text(firstNonEmpty(source["managementKey"], prior["managementKey"]), 4096)
 	stableServerID := normalizeStableServerID(firstNonEmpty(source["stableServerId"], prior["stableServerId"]))
+	endpointDerived := endpointServerIdentity(endpoint)
+	if stableServerID != "" && stableServerID == endpointDerived {
+		stableServerID = ""
+	}
 	if stableServerID == "" {
 		stableServerID = credentialServerIdentity(managementKey)
+	}
+	if stableServerID == "" {
+		stableServerID = endpointDerived
 	}
 	routeGroups := [][]any{}
 	if routes := asAnyList(source["routes"]); len(routes) > 0 {
@@ -824,11 +846,18 @@ func normalizeStore(input any) map[string]any {
 				merged := mergeProfileRecords(existing, normalized)
 				profiles[replaceAt] = merged
 				mergedID := text(merged["id"], 96)
-				if existingID := text(existing["id"], 96); existingID != "" {
+				existingID := text(existing["id"], 96)
+				if existingID != "" {
 					remap[existingID] = mergedID
 				}
 				if normalizedID != "" {
 					remap[normalizedID] = mergedID
+				}
+				// 多次归并时旧 ID 的映射要跟随最终代表 ID，否则 activeProfileId 会指向已消失的中间 ID。
+				for key, value := range remap {
+					if value == existingID || value == normalizedID {
+						remap[key] = mergedID
+					}
 				}
 				continue
 			}

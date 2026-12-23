@@ -1,4 +1,8 @@
 import { resolveWebUiManagementKey, isSameServerOrigin } from './webui-auth-transport';
+import {
+  getActiveControlPlaneProfileId,
+  setActiveControlPlaneProfileId
+} from './control-plane-selection';
 import type {
   ControlPlaneDescriptor,
   ControlPlaneDeviceStatus,
@@ -210,14 +214,45 @@ function mergeLogicalServerProfiles(
   };
 }
 
-function mergeProfilesByServer(profiles: ControlPlaneProfile[]): ControlPlaneProfile[] {
-  const byServer = new Map<string, ControlPlaneProfile>();
+function mergeProfilesByServerWithRemap(profiles: ControlPlaneProfile[]): {
+  profiles: ControlPlaneProfile[];
+  idRemap: Map<string, string>;
+} {
+  const byServer = new Map<string, { profile: ControlPlaneProfile; ids: Set<string> }>();
   profiles.forEach((profile) => {
     const key = profile.stableServerId || serverEndpointKey(profile.endpoint);
-    const merged = mergeLogicalServerProfiles(byServer.get(key) || null, profile);
-    if (merged) byServer.set(merged.stableServerId || key, merged);
+    const entry = byServer.get(key);
+    if (!entry) {
+      byServer.set(key, { profile, ids: new Set([profile.id]) });
+      return;
+    }
+    const merged = mergeLogicalServerProfiles(entry.profile, profile);
+    if (!merged) return;
+    entry.profile = merged;
+    entry.ids.add(profile.id);
+    const nextKey = merged.stableServerId || key;
+    if (nextKey !== key) {
+      byServer.delete(key);
+      byServer.set(nextKey, entry);
+    }
   });
-  return Array.from(byServer.values());
+  const idRemap = new Map<string, string>();
+  const merged = Array.from(byServer.values()).map(({ profile, ids }) => {
+    ids.forEach((id) => idRemap.set(id, profile.id));
+    idRemap.set(profile.id, profile.id);
+    return profile;
+  });
+  return { profiles: merged, idRemap };
+}
+
+/** 旧 profile 合并后把本地当前选择跟随到代表 profile，避免当前 Server 意外回退。 */
+function applyActiveProfileRemap(idRemap: Map<string, string>) {
+  if (idRemap.size === 0) return;
+  const current = getActiveControlPlaneProfileId();
+  const mapped = current ? idRemap.get(current) : '';
+  if (mapped && mapped !== current) {
+    setActiveControlPlaneProfileId(mapped);
+  }
 }
 
 function readProfiles(storage = getStorage()): ControlPlaneProfile[] {
@@ -230,7 +265,9 @@ function readProfiles(storage = getStorage()): ControlPlaneProfile[] {
         .map(normalizeProfile)
         .filter((item): item is ControlPlaneProfile => Boolean(item))
     );
-    const profiles = mergeProfilesByServer(normalizedProfiles)
+    const merged = mergeProfilesByServerWithRemap(normalizedProfiles);
+    applyActiveProfileRemap(merged.idRemap);
+    const profiles = merged.profiles
       .sort((left, right) => right.updatedAt - left.updatedAt || left.name.localeCompare(right.name));
     const normalized = JSON.stringify(profiles);
     if (normalized !== JSON.stringify(source)) {
@@ -428,10 +465,32 @@ function removeSharedControlPlaneProfile(profileId: string, options: { fetchImpl
   }).catch(() => {});
 }
 
+function findMergedProfileForSource(
+  merged: ControlPlaneProfile[],
+  source: ControlPlaneProfile
+): ControlPlaneProfile | null {
+  const sourceEndpoints = new Set([source.endpoint, ...source.routes.map((route) => route.endpoint)]);
+  return merged.find((profile) => (
+    profile.stableServerId === source.stableServerId
+      || profile.endpoint === source.endpoint
+      || profile.routes.some((route) => sourceEndpoints.has(route.endpoint))
+  )) || null;
+}
+
 export async function syncSharedControlPlaneProfiles(options: { fetchImpl?: typeof fetch } = {}) {
   const shared = await readSharedControlPlaneProfiles(options);
   const local = readProfiles();
   const merged = mergeControlPlaneProfiles(local, shared.profiles);
+  const activeBefore = getActiveControlPlaneProfileId();
+  if (activeBefore && !merged.some((profile) => profile.id === activeBefore)) {
+    const activeSource = local.find((profile) => profile.id === activeBefore)
+      || shared.profiles.find((profile) => profile.id === activeBefore)
+      || null;
+    const activeTarget = activeSource ? findMergedProfileForSource(merged, activeSource) : null;
+    if (activeTarget && activeTarget.id !== activeBefore) {
+      setActiveControlPlaneProfileId(activeTarget.id);
+    }
+  }
   if (JSON.stringify(merged) !== JSON.stringify(local)) {
     writeProfiles(merged);
   }
@@ -1028,7 +1087,9 @@ export function saveControlPlaneProfile(input: ControlPlaneProfileSaveInput): Co
         : item
     ))
     : next;
-  const mergedList = mergeProfilesByServer(adopted);
+  const mergedResult = mergeProfilesByServerWithRemap(adopted);
+  applyActiveProfileRemap(mergedResult.idRemap);
+  const mergedList = mergedResult.profiles;
   const saved = mergedList.find((item) => item.id === profile.id)
     || mergedList.find((item) => item.stableServerId === profile.stableServerId)
     || profile;

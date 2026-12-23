@@ -196,12 +196,22 @@ export function useControlPlaneServers() {
     try {
       const result = await refreshControlPlaneProfileStates(profiles);
       syncControlPlaneProfiles(result.profiles, activeControlPlaneId);
-      if (result.refreshed === 0 && result.failed === 0) {
+      const refreshedServers = new Set(
+        result.results
+          .filter((item) => item.status === 'refreshed')
+          .map((item) => item.profile.stableServerId)
+      ).size;
+      const failedServers = new Set(
+        result.results
+          .filter((item) => item.status === 'failed')
+          .map((item) => item.profile.stableServerId)
+      ).size;
+      if (refreshedServers === 0 && failedServers === 0) {
         message.info('没有可同步的 Server');
-      } else if (result.failed > 0) {
-        message.warning(`已同步 ${result.refreshed} 个 Server，${result.failed} 个失败`);
+      } else if (failedServers > 0) {
+        message.warning(`已同步 ${refreshedServers} 个 Server，${failedServers} 个失败`);
       } else {
-        message.success(`已同步 ${result.refreshed} 个 Server`);
+        message.success(`已同步 ${refreshedServers} 个 Server`);
       }
     } catch (error) {
       message.error(errorMessage(error) || '同步 Server 失败');

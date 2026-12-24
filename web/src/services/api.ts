@@ -2860,11 +2860,14 @@ function buildModelUsageParams(query: ModelUsageQuery = {}) {
 }
 
 export const modelUsageAPI = {
-  startDashboardQuery: async (query: ModelUsageQuery = {}): Promise<ModelUsageDashboardQueryResponse> => {
+  startDashboardQuery: async (
+    query: ModelUsageQuery = {},
+    options: { signal?: AbortSignal } = {}
+  ): Promise<ModelUsageDashboardQueryResponse> => {
     const response = await api.post<ModelUsageDashboardQueryResponse>(
       '/webui/management/usage/dashboard/query',
       null,
-      { params: buildModelUsageParams(query) }
+      { params: buildModelUsageParams(query), signal: options.signal }
     );
     return response.data;
   },

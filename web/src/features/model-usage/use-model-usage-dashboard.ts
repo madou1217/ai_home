@@ -35,11 +35,18 @@ import {
   type UsageProviderFilter,
   type UsageRangeMode
 } from './model-usage-query';
+import {
+  formatUsageErrorMessage,
+  isRetryableUsageError,
+  isUsageDashboardJobNotFoundError,
+  isUsageRequestCanceled,
+  waitWithAbort
+} from './usage-network-error';
 
-function getErrorMessage(error: unknown, fallback: string) {
-  const requestError = error as { message?: string; response?: { data?: { message?: string } } };
-  return requestError?.response?.data?.message || requestError?.message || fallback;
-}
+const START_RETRY_DELAYS_MS = [500, 1500, 3000] as const;
+const POLL_RETRY_DELAYS_MS = [2000, 3000, 5000] as const;
+const MAX_AUTO_RECOVERIES = 3;
+const AUTO_RECOVERY_COOLDOWN_MS = 2000;
 
 const activeScope = () => resolveActiveTransportTarget().scopeKey;
 
@@ -62,6 +69,7 @@ export function useModelUsageDashboard() {
   const [trend, setTrend] = useState<ModelUsageTrend>(EMPTY_USAGE_TREND);
   const [accountsByRef, setAccountsByRef] = useState<Map<string, Account>>(() => new Map());
   const [loading, setLoading] = useState(false);
+  const [retryingConnection, setRetryingConnection] = useState(false);
   const [hasDashboardSnapshot, setHasDashboardSnapshot] = useState(false);
   const [dashboardLoadError, setDashboardLoadError] = useState('');
   const [dashboardQueryJob, setDashboardQueryJob] = useState<ModelUsageDashboardQueryJob | null>(null);
@@ -81,21 +89,66 @@ export function useModelUsageDashboard() {
   const quietNextLoadRef = useRef(true);
   const refreshAfterScanRef = useRef<() => void>(() => {});
   const breakdownSequenceRef = useRef(0);
+  const startAbortRef = useRef<AbortController | null>(null);
+  const recoverableLoadErrorRef = useRef(false);
+  const lastRecoverableFailureAtRef = useRef(0);
+  const autoRecoveryCountRef = useRef(0);
+  const lostJobRestartedRef = useRef(false);
+  const loadingRef = useRef(false);
+  const accountsLoadedRef = useRef(false);
+  const accountsLoadingRef = useRef(false);
+  const mountedRef = useRef(true);
 
   const query = useMemo(() => ({
     ...buildUsageQuery(range, provider, model), gatewayOnly
   }), [model, provider, range, gatewayOnly]);
 
+  const latestQueryRef = useRef(query);
+  latestQueryRef.current = query;
+  const overviewRef = useRef(overview);
+  overviewRef.current = overview;
+  const filterErrorRef = useRef(filterError);
+  filterErrorRef.current = filterError;
+
+  const updateLoading = useCallback((next: boolean) => {
+    loadingRef.current = next;
+    setLoading(next);
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const loadAccountsIfNeeded = useCallback(() => {
+    if (accountsLoadedRef.current || accountsLoadingRef.current || activeScope() !== scope) return;
+    accountsLoadingRef.current = true;
+    accountsAPI.list()
+      .then((response) => {
+        if (!mountedRef.current || activeScope() !== scope) return;
+        accountsLoadedRef.current = true;
+        setAccountsByRef(new Map(response.accounts.map((account) => [account.accountRef, account])));
+      })
+      .catch(() => {})
+      .finally(() => {
+        accountsLoadingRef.current = false;
+      });
+  }, [scope]);
+
   const beginUsageTransition = useCallback((quiet = false) => {
     quietNextLoadRef.current = quiet;
-    setLoading(overview);
+    updateLoading(overview);
+    setRetryingConnection(false);
+    recoverableLoadErrorRef.current = false;
     setDashboardLoadError('');
     setDashboardQueryJob(null);
     breakdownSequenceRef.current += 1;
     setBreakdownTarget(null);
     setBreakdown(null);
     setBreakdownLoading(false);
-  }, [overview]);
+  }, [overview, updateLoading]);
 
   const cancelDashboardQuery = useCallback((jobId: string) => {
     if (!jobId || activeScope() !== scope) return;
@@ -115,12 +168,17 @@ export function useModelUsageDashboard() {
       setTrend(job.dashboard.trend || EMPTY_USAGE_TREND);
       setHasDashboardSnapshot(true);
       setDashboardLoadError('');
+      setRetryingConnection(false);
+      recoverableLoadErrorRef.current = false;
+      autoRecoveryCountRef.current = 0;
+      lostJobRestartedRef.current = false;
     }
     if (isUsageDashboardQueryActive(job)) {
-      setLoading(true);
+      updateLoading(true);
       return;
     }
-    setLoading(false);
+    updateLoading(false);
+    setRetryingConnection(false);
     if (job.status === 'succeeded' && job.dashboard) {
       setDashboardLoadError('');
       return;
@@ -132,19 +190,12 @@ export function useModelUsageDashboard() {
     if (!activeDashboardQueryQuietRef.current) {
       message.error(errorMessage);
     }
-  }, []);
+  }, [updateLoading]);
 
   useEffect(() => {
     if (section === 'runs') return;
-    let active = true;
-    accountsAPI.list()
-      .then((response) => {
-        if (!active) return;
-        setAccountsByRef(new Map(response.accounts.map((account) => [account.accountRef, account])));
-      })
-      .catch(() => {});
-    return () => { active = false; };
-  }, [section === 'runs']);
+    loadAccountsIfNeeded();
+  }, [loadAccountsIfNeeded, section]);
 
   const handleDashboardQueryJob = useCallback((job: ModelUsageDashboardQueryJob) => {
     if (!job.id) return;
@@ -154,6 +205,127 @@ export function useModelUsageDashboard() {
     applyDashboardQueryJob(job);
   }, [applyDashboardQueryJob]);
 
+  const loadUsage = useCallback(async (
+    nextQuery: ModelUsageQuery,
+    options: {
+      quiet?: boolean;
+      preserveAutoRecoveryCount?: boolean;
+      preserveRestartGuard?: boolean;
+    } = {}
+  ) => {
+    startAbortRef.current?.abort();
+    const controller = new AbortController();
+    startAbortRef.current = controller;
+
+    const loadSequence = loadSequenceRef.current + 1;
+    loadSequenceRef.current = loadSequence;
+    const previousJobId = activeDashboardQueryIdRef.current;
+    activeDashboardQueryIdRef.current = '';
+    cancelDashboardQuery(previousJobId);
+    activeDashboardQueryQuietRef.current = options.quiet !== false;
+    recoverableLoadErrorRef.current = false;
+    if (!options.preserveAutoRecoveryCount) {
+      autoRecoveryCountRef.current = 0;
+    }
+    if (!options.preserveRestartGuard) {
+      lostJobRestartedRef.current = false;
+    }
+    setRetryingConnection(false);
+    setDashboardQueryJob(null);
+    setDashboardLoadError('');
+    setBreakdownTarget(null);
+    setBreakdown(null);
+    updateLoading(true);
+
+    for (let attempt = 0; attempt <= START_RETRY_DELAYS_MS.length; attempt += 1) {
+      try {
+        const response = await modelUsageAPI.startDashboardQuery(
+          { ...nextQuery, scan: false },
+          { signal: controller.signal }
+        );
+        if (
+          controller.signal.aborted
+          || loadSequence !== loadSequenceRef.current
+          || activeScope() !== scope
+        ) {
+          cancelDashboardQuery(response.job?.id || '');
+          return;
+        }
+        const jobId = response.job?.id || '';
+        if (!jobId) throw new Error('未取得用量查询任务');
+        if (nextQuery.gatewayOnly && !response.job.query?.gatewayOnly) {
+          cancelDashboardQuery(jobId);
+          throw new Error('当前 Server 不支持单独统计网关，请更新 Server 或切换到「含本地会话」。');
+        }
+        setRetryingConnection(false);
+        autoRecoveryCountRef.current = 0;
+        activeDashboardQueryIdRef.current = jobId;
+        const latestJob = dashboardQueryJobsRef.current.get(jobId) || response.job;
+        if (latestJob) {
+          dashboardQueryJobsRef.current.set(jobId, latestJob);
+          applyDashboardQueryJob(latestJob);
+        }
+        if (!accountsLoadedRef.current) {
+          loadAccountsIfNeeded();
+        }
+        return;
+      } catch (error: unknown) {
+        if (
+          controller.signal.aborted
+          || isUsageRequestCanceled(error)
+          || loadSequence !== loadSequenceRef.current
+          || activeScope() !== scope
+        ) {
+          return;
+        }
+        if (isRetryableUsageError(error)) {
+          if (attempt < START_RETRY_DELAYS_MS.length) {
+            setRetryingConnection(true);
+            const stillActive = await waitWithAbort(START_RETRY_DELAYS_MS[attempt], controller.signal);
+            if (
+              !stillActive
+              || loadSequence !== loadSequenceRef.current
+              || activeScope() !== scope
+            ) {
+              return;
+            }
+            continue;
+          }
+          setRetryingConnection(false);
+          updateLoading(false);
+          recoverableLoadErrorRef.current = true;
+          lastRecoverableFailureAtRef.current = Date.now();
+          const errorMessage = formatUsageErrorMessage(error, '加载模型用量失败', { autoRecovering: true });
+          setDashboardLoadError(errorMessage);
+          if (!options.quiet) message.error(errorMessage);
+          return;
+        }
+        setRetryingConnection(false);
+        updateLoading(false);
+        recoverableLoadErrorRef.current = false;
+        const errorMessage = formatUsageErrorMessage(error, '加载模型用量失败');
+        setDashboardLoadError(errorMessage);
+        if (!options.quiet) message.error(errorMessage);
+        return;
+      }
+    }
+  }, [applyDashboardQueryJob, cancelDashboardQuery, loadAccountsIfNeeded, scope, updateLoading]);
+
+  const tryAutoRecover = useCallback((reason: 'watch' | 'online' | 'visible') => {
+    if (!overviewRef.current || filterErrorRef.current || !recoverableLoadErrorRef.current || loadingRef.current || activeScope() !== scope) {
+      return;
+    }
+    if (autoRecoveryCountRef.current >= MAX_AUTO_RECOVERIES) {
+      return;
+    }
+    if (reason !== 'watch' && Date.now() - lastRecoverableFailureAtRef.current < AUTO_RECOVERY_COOLDOWN_MS) {
+      return;
+    }
+    recoverableLoadErrorRef.current = false;
+    autoRecoveryCountRef.current += 1;
+    void loadUsage(latestQueryRef.current, { quiet: true, preserveAutoRecoveryCount: true });
+  }, [loadUsage, scope]);
+
   useEffect(() => {
     if (!overview || filterError) return;
     const watcher = modelUsageAPI.watchDashboardQueries({
@@ -162,58 +334,35 @@ export function useModelUsageDashboard() {
         dashboardQueryJobsRef.current = new Map(jobs.slice(-32).map(job => [job.id, job]));
         const activeJob = dashboardQueryJobsRef.current.get(activeDashboardQueryIdRef.current);
         if (activeJob) applyDashboardQueryJob(activeJob);
+        tryAutoRecover('watch');
       }
     });
     return () => {
       watcher.close();
       loadSequenceRef.current += 1;
+      startAbortRef.current?.abort();
+      startAbortRef.current = null;
       const activeJobId = activeDashboardQueryIdRef.current;
       activeDashboardQueryIdRef.current = '';
       cancelDashboardQuery(activeJobId);
     };
-  }, [applyDashboardQueryJob, cancelDashboardQuery, handleDashboardQueryJob, overview, filterError]);
+  }, [applyDashboardQueryJob, cancelDashboardQuery, handleDashboardQueryJob, overview, filterError, tryAutoRecover]);
 
-  const loadUsage = useCallback(async (
-    nextQuery: ModelUsageQuery,
-    options: { quiet?: boolean } = {}
-  ) => {
-    const loadSequence = loadSequenceRef.current + 1;
-    loadSequenceRef.current = loadSequence;
-    const previousJobId = activeDashboardQueryIdRef.current;
-    activeDashboardQueryIdRef.current = '';
-    cancelDashboardQuery(previousJobId);
-    activeDashboardQueryQuietRef.current = options.quiet !== false;
-    setDashboardQueryJob(null);
-    setDashboardLoadError('');
-    setBreakdownTarget(null);
-    setBreakdown(null);
-    setLoading(true);
-    try {
-      const response = await modelUsageAPI.startDashboardQuery({ ...nextQuery, scan: false });
-      if (loadSequence !== loadSequenceRef.current) {
-        cancelDashboardQuery(response.job?.id || '');
-        return;
+  useEffect(() => {
+    if (!overview || filterError || typeof window === 'undefined') return;
+    const onOnline = () => tryAutoRecover('online');
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        tryAutoRecover('visible');
       }
-      const jobId = response.job?.id || '';
-      if (!jobId) throw new Error('未取得用量查询任务');
-      if (nextQuery.gatewayOnly && !response.job.query?.gatewayOnly) {
-        cancelDashboardQuery(jobId);
-        throw new Error('当前 Server 不支持单独统计网关，请更新 Server 或切换到「含本地会话」。');
-      }
-      activeDashboardQueryIdRef.current = jobId;
-      const latestJob = dashboardQueryJobsRef.current.get(jobId) || response.job;
-      if (latestJob) {
-        dashboardQueryJobsRef.current.set(jobId, latestJob);
-        applyDashboardQueryJob(latestJob);
-      }
-    } catch (error: unknown) {
-      if (loadSequence !== loadSequenceRef.current) return;
-      const errorMessage = getErrorMessage(error, '加载模型用量失败');
-      setDashboardLoadError(errorMessage);
-      if (!options.quiet) message.error(errorMessage);
-      setLoading(false);
-    }
-  }, [applyDashboardQueryJob, cancelDashboardQuery]);
+    };
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [overview, filterError, tryAutoRecover]);
 
   useEffect(() => {
     breakdownSequenceRef.current += 1;
@@ -221,7 +370,11 @@ export function useModelUsageDashboard() {
     setDashboardLoadError('');
     setDashboardQueryJob(null);
     if (!overview) {
-      setLoading(false);
+      startAbortRef.current?.abort();
+      startAbortRef.current = null;
+      updateLoading(false);
+      setRetryingConnection(false);
+      recoverableLoadErrorRef.current = false;
       return;
     }
     // Do not label another filter's totals as the current query, even on failure.
@@ -231,14 +384,21 @@ export function useModelUsageDashboard() {
     setSessions([]);
     setTrend(EMPTY_USAGE_TREND);
     if (filterError) {
-      setLoading(false);
+      startAbortRef.current?.abort();
+      startAbortRef.current = null;
+      updateLoading(false);
+      setRetryingConnection(false);
+      recoverableLoadErrorRef.current = false;
       setDashboardLoadError(filterError);
       return;
     }
     const quiet = quietNextLoadRef.current;
     quietNextLoadRef.current = true;
     loadUsage(query, { quiet });
-  }, [loadUsage, query, refreshRevision, overview, filterError]);
+    return () => {
+      startAbortRef.current?.abort();
+    };
+  }, [loadUsage, query, refreshRevision, overview, filterError, updateLoading]);
 
   // The stream may disconnect between the accepted response and the terminal
   // event. Read the same job, never start a duplicate aggregation on reconnect.
@@ -247,27 +407,76 @@ export function useModelUsageDashboard() {
     const id = dashboardQueryJob.id;
     const controller = new AbortController();
     let timer: number;
+    let consecutiveErrors = 0;
     const check = async () => {
       if (controller.signal.aborted || id !== activeDashboardQueryIdRef.current || activeScope() !== scope) return;
       try {
         const { data } = await api.get<{ job: ModelUsageDashboardQueryJob }>(
           `/webui/management/usage/dashboard/query/${encodeURIComponent(id)}`, { signal: controller.signal }
         );
-        if (!controller.signal.aborted && data.job?.id === id && !isUsageDashboardQueryActive(data.job)) {
-          applyDashboardQueryJob(data.job);
-          return;
+        consecutiveErrors = 0;
+        setRetryingConnection(false);
+        if (!controller.signal.aborted && data.job?.id === id) {
+          const prev = dashboardQueryJobsRef.current.get(id);
+          if (
+            !isUsageDashboardQueryActive(data.job)
+            || !prev
+            || prev.status !== data.job.status
+            || prev.completedShards !== data.job.completedShards
+          ) {
+            dashboardQueryJobsRef.current.set(id, data.job);
+            applyDashboardQueryJob(data.job);
+          }
+          if (!isUsageDashboardQueryActive(data.job)) {
+            return;
+          }
         }
       } catch (error) {
-        if (controller.signal.aborted || id !== activeDashboardQueryIdRef.current) return;
-        setLoading(false);
-        setDashboardLoadError(getErrorMessage(error, '查询连接中断，请刷新'));
+        if (
+          controller.signal.aborted
+          || isUsageRequestCanceled(error)
+          || id !== activeDashboardQueryIdRef.current
+          || activeScope() !== scope
+        ) {
+          return;
+        }
+        if (isUsageDashboardJobNotFoundError(error)) {
+          if (!lostJobRestartedRef.current) {
+            lostJobRestartedRef.current = true;
+            void loadUsage(latestQueryRef.current, { quiet: true, preserveRestartGuard: true });
+            return;
+          }
+          setRetryingConnection(false);
+          updateLoading(false);
+          recoverableLoadErrorRef.current = false;
+          setDashboardLoadError(formatUsageErrorMessage(error, '查询任务已失效，请重新加载'));
+          return;
+        }
+        if (isRetryableUsageError(error)) {
+          if (consecutiveErrors < POLL_RETRY_DELAYS_MS.length) {
+            const delay = POLL_RETRY_DELAYS_MS[consecutiveErrors++];
+            setRetryingConnection(true);
+            timer = window.setTimeout(check, delay);
+            return;
+          }
+          setRetryingConnection(false);
+          updateLoading(false);
+          recoverableLoadErrorRef.current = true;
+          lastRecoverableFailureAtRef.current = Date.now();
+          setDashboardLoadError(formatUsageErrorMessage(error, '查询连接中断，请刷新', { autoRecovering: true }));
+          return;
+        }
+        setRetryingConnection(false);
+        updateLoading(false);
+        recoverableLoadErrorRef.current = false;
+        setDashboardLoadError(formatUsageErrorMessage(error, '查询连接中断，请刷新'));
         return;
       }
       timer = window.setTimeout(check, 2500);
     };
     timer = window.setTimeout(check, 1500);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [overview, loading, dashboardQueryJob?.id, applyDashboardQueryJob, scope]);
+  }, [overview, loading, dashboardQueryJob?.id, applyDashboardQueryJob, loadUsage, scope, updateLoading]);
 
   const handleRangeChange = (value: null | [Dayjs | null, Dayjs | null]) => {
     if (!value || !value[0] || !value[1]) return;
@@ -352,7 +561,7 @@ export function useModelUsageDashboard() {
       }
       message.info(response.alreadyRunning ? '扫描已在进行' : '扫描已开始');
     } catch (error: unknown) {
-      message.error(getErrorMessage(error, '扫描模型用量失败'));
+      message.error(formatUsageErrorMessage(error, '扫描模型用量失败'));
     } finally {
       setScanning(false);
     }
@@ -377,7 +586,7 @@ export function useModelUsageDashboard() {
       if (sequence === breakdownSequenceRef.current) setBreakdown(response);
     } catch (error: unknown) {
       if (sequence === breakdownSequenceRef.current) {
-        setBreakdownError(getErrorMessage(error, '加载用量分量失败'));
+        setBreakdownError(formatUsageErrorMessage(error, '加载用量分量失败'));
       }
     } finally {
       if (sequence === breakdownSequenceRef.current) setBreakdownLoading(false);
@@ -417,10 +626,12 @@ export function useModelUsageDashboard() {
     ? `${dashboardQueryJob.completedShards}/${dashboardQueryJob.totalShards}`
     : '';
   const dashboardStatusText = loading
-    ? [
-      hasDashboardSnapshot ? '正在切换数据范围' : '正在加载模型用量',
-      dashboardProgress ? `已汇总 ${dashboardProgress}` : ''
-    ].filter(Boolean).join(' · ')
+    ? retryingConnection
+      ? '服务连接中断，正在重试'
+      : [
+        hasDashboardSnapshot ? '正在切换数据范围' : '正在加载模型用量',
+        dashboardProgress ? `已汇总 ${dashboardProgress}` : ''
+      ].filter(Boolean).join(' · ')
     : dashboardLoadError
       ? hasDashboardSnapshot ? '刷新失败，请重试' : dashboardLoadError
       : '';

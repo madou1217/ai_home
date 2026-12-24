@@ -8,7 +8,15 @@ import type { Account, ModelUsageQuery } from '@/types';
 import { parseGatewayWindow } from './gateway-request-window';
 import { accountName, outcomeLabel, sourceLabel, timingLabel, viewCaptions, viewLabels } from './request-details-presentation';
 import { deliveryViews, ledgerViews, readRequestPage, requestViews, type DeliveryFilter, type DetailFilter, type RequestPage, type RequestRow } from './request-page-api';
+import {
+  formatUsageErrorMessage,
+  isRetryableUsageError,
+  isUsageRequestCanceled,
+  waitWithAbort
+} from './usage-network-error';
 import './RequestDetailsSection.css';
+
+const REQUEST_RETRY_DELAYS_MS = [500, 1500] as const;
 
 export interface RequestDetailsProps {
   query: ModelUsageQuery;
@@ -140,11 +148,27 @@ function Results({ query, accounts, filters, view }: RequestDetailsProps & { fil
     const controller = new AbortController();
     setError('');
     setPage(undefined);
-    readRequestPage(query, view, filters, cursor, controller.signal).then(data => {
-      if (!controller.signal.aborted) setPage(data);
-    }).catch(reason => {
-      if (!controller.signal.aborted) setError(reason?.response?.data?.message || reason?.message || '请求明细读取失败');
-    });
+    const loadPage = async () => {
+      for (let retryIndex = 0; retryIndex <= REQUEST_RETRY_DELAYS_MS.length; retryIndex += 1) {
+        try {
+          const data = await readRequestPage(query, view, filters, cursor, controller.signal);
+          if (!controller.signal.aborted) setPage(data);
+          return;
+        } catch (reason) {
+          if (controller.signal.aborted || isUsageRequestCanceled(reason)) return;
+          if (isRetryableUsageError(reason) && retryIndex < REQUEST_RETRY_DELAYS_MS.length) {
+            const stillActive = await waitWithAbort(REQUEST_RETRY_DELAYS_MS[retryIndex], controller.signal);
+            if (!stillActive || controller.signal.aborted) return;
+            continue;
+          }
+          if (!controller.signal.aborted) {
+            setError(formatUsageErrorMessage(reason, '请求明细读取失败'));
+          }
+          return;
+        }
+      }
+    };
+    void loadPage();
     return () => controller.abort();
   }, [query, view, filters, cursor, attempt]);
   if (error) return <div role="status">{error} <Button onClick={() => retry(attempt + 1)}>重试</Button></div>;

@@ -14,6 +14,7 @@ import (
 
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	codebuddyfamilystorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/codebuddyfamily"
+	"github.com/madou1217/ai_home/internal/host/aihcli"
 	"github.com/madou1217/ai_home/internal/host/aihlogin"
 	"github.com/madou1217/ai_home/internal/host/clilogin"
 )
@@ -44,7 +45,8 @@ func runProviderLoginAccount(
 		}
 	}
 	family := codebuddyfamilystorage.IsFamilyProvider(providerID)
-	if !family && !clilogin.Supported(providerID) {
+	direct := supportsDirectGoLogin(providerID)
+	if !family && !clilogin.Supported(providerID) && !direct {
 		return accountcore.Account{}, fmt.Errorf("%w: %s 的 CLI 登录尚未迁移到 Go", errInvalidCommand, providerID)
 	}
 	aiHomeDir, err := resolveAIHomeDir(runtime)
@@ -72,9 +74,13 @@ func runProviderLoginAccount(
 		_ = recoveryClient.ClearAccountRuntimeState(clearCtx, recovered.Ref())
 		_ = recoveryClient.PublishAccountsSnapshot(clearCtx)
 	}
-	loginEnv, releaseEgress, err := ensureLoginNetworkEnv(ctx, providerID, providerLoginProbe(providerID), runtime, runtime.stderr)
-	if err != nil {
-		return accountcore.Account{}, err
+	var loginEnv map[string]string
+	releaseEgress := func() {}
+	if !strings.EqualFold(strings.TrimSpace(providerID), "gemini") {
+		loginEnv, releaseEgress, err = ensureLoginNetworkEnv(ctx, providerID, providerLoginProbe(providerID), runtime, runtime.stderr)
+		if err != nil {
+			return accountcore.Account{}, err
+		}
 	}
 	defer releaseEgress()
 	if family {
@@ -88,6 +94,11 @@ func runProviderLoginAccount(
 			ExtraEnv:     loginEnv,
 			OnRegistered: recoverAccount,
 		})
+	} else if direct {
+		account, err = runDirectGoLogin(ctx, providerID, aiHomeDir, loginEnv, runtime)
+		if errors.Is(err, aihcli.ErrLoginCancelled) {
+			return accountcore.Account{}, aihcli.ErrLoginCancelled
+		}
 	} else {
 		account, err = clilogin.Run(ctx, clilogin.Options{
 			AIHomeDir:   aiHomeDir,
@@ -127,6 +138,10 @@ func runProviderLoginAccount(
 // runProviderLogin 保留只返回 error 的命令入口。
 func runProviderLogin(ctx context.Context, providerID string, arguments []string, runtime commandRuntime) error {
 	_, err := runProviderLoginAccount(ctx, providerID, arguments, runtime)
+	if errors.Is(err, aihcli.ErrLoginCancelled) {
+		_, _ = fmt.Fprintln(runtime.stderr, "[aih] 已取消登录。")
+		return nil
+	}
 	return err
 }
 
@@ -135,7 +150,9 @@ func providerLaunchLoginHook(
 	providerID string,
 	runtime commandRuntime,
 ) func(context.Context, string) (accountcore.Account, error) {
-	if !codebuddyfamilystorage.IsFamilyProvider(providerID) && !clilogin.Supported(providerID) {
+	if !codebuddyfamilystorage.IsFamilyProvider(providerID) &&
+		!clilogin.Supported(providerID) &&
+		!supportsDirectGoLogin(providerID) {
 		return nil
 	}
 	return func(ctx context.Context, target string) (accountcore.Account, error) {
@@ -201,6 +218,9 @@ func ensureLoginNetworkEnv(
 func providerLoginProbe(providerID string) string {
 	if probe := clilogin.ProbeURL(providerID); probe != "" {
 		return probe
+	}
+	if providerruntime.NormalizeProvider(providerID) == "claude" {
+		return "https://platform.claude.com/v1/oauth/token"
 	}
 	catalog, err := providers.NewCatalog(providers.BuiltinManifest())
 	if err != nil {

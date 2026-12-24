@@ -659,6 +659,14 @@ func (app *App) run(
 	var endpoint providerlaunch.GatewayEndpoint
 	if intent.Mode() == providerlaunch.LaunchModeGatewayRelay {
 		if !supportedGatewayCLIProvider(intent.RelayProviderID()) {
+			if allowAccountRecovery && (len(arguments) == 0 || arguments[0] != "relay") {
+				if next, handled, recoverErr := app.recoverMissingBareLaunchAccount(ctx, providerID, arguments); handled {
+					if recoverErr != nil || next == nil {
+						return recoverErr
+					}
+					return app.run(ctx, providerID, next, gateway, false)
+				}
+			}
 			return fmt.Errorf("%w: %s 没有可用账号（健康账号与默认账号均不可用）", ErrInvalidRunRequest, providerID)
 		}
 		endpoint, err = providerlaunch.NewGatewayEndpoint(gateway.BaseURL, gateway.ClientKey)

@@ -19,6 +19,9 @@ const (
 	maxAccountSelectAttempts   = 3
 )
 
+// ErrLoginCancelled 表示用户在登录提示阶段主动取消，命令应以退出码 0 结束。
+var ErrLoginCancelled = errors.New("login_cancelled")
+
 // launchAccountMissingExit 表示已完成缺少账号引导并取消启动，命令入口不再重复打印。
 type launchAccountMissingExit struct{}
 
@@ -60,9 +63,32 @@ func (app *App) recoverMissingLaunchAccount(
 
 	available := app.listLaunchableAccounts(ctx, normalizedProvider)
 	if len(available) > 0 {
-		return app.promptSelectExistingLaunchAccount(ctx, stderr, normalizedProvider, label, arguments, available)
+		return app.promptSelectExistingLaunchAccount(ctx, stderr, normalizedProvider, label, arguments, available, true)
 	}
-	return app.promptCreateMissingLaunchAccount(ctx, stderr, normalizedProvider, label, arguments)
+	return app.promptCreateMissingLaunchAccount(ctx, stderr, normalizedProvider, label, arguments, true)
+}
+
+// recoverMissingBareLaunchAccount 处理非 Gateway Provider 裸启动（无账号编号）时的缺号引导：
+// 有账号时让用户选号或登录，无账号时在交互终端直接进入登录流程。
+func (app *App) recoverMissingBareLaunchAccount(
+	ctx context.Context,
+	providerID string,
+	arguments []string,
+) ([]string, bool, error) {
+	if app == nil || app.accountStore == nil {
+		return nil, false, nil
+	}
+	normalizedProvider := strings.ToLower(strings.TrimSpace(providerID))
+	label := app.providerCLILabel(normalizedProvider)
+	stderr := app.stderr
+	if stderr == nil {
+		stderr = io.Discard
+	}
+	available := app.listLaunchableAccounts(ctx, normalizedProvider)
+	if len(available) > 0 {
+		return app.promptSelectExistingLaunchAccount(ctx, stderr, normalizedProvider, label, arguments, available, false)
+	}
+	return app.promptCreateMissingLaunchAccount(ctx, stderr, normalizedProvider, label, arguments, false)
 }
 
 func (app *App) listLaunchableAccounts(ctx context.Context, providerID string) []accountapp.AccountOverview {
@@ -101,6 +127,7 @@ func (app *App) promptSelectExistingLaunchAccount(
 	label string,
 	arguments []string,
 	available []accountapp.AccountOverview,
+	replaceFirst bool,
 ) ([]string, bool, error) {
 	displayCount := min(len(available), maxDisplayedLaunchAccounts)
 	parts := make([]string, 0, displayCount)
@@ -143,14 +170,14 @@ func (app *App) promptSelectExistingLaunchAccount(
 			return nil, true, nil
 		case "l", "login", "登录":
 			if app.loginAccount != nil {
-				return app.runMissingAccountLogin(ctx, stderr, providerID, label, arguments)
+				return app.runMissingAccountLogin(ctx, stderr, providerID, label, arguments, replaceFirst)
 			}
 		}
 		candidate := strings.TrimPrefix(trimmed, "#")
 		if selectedID, parseErr := accountcore.ParseCLIAccountID(candidate); parseErr == nil {
 			if _, exists := availableIDs[selectedID]; exists {
 				_, _ = fmt.Fprintf(stderr, "[aih] 改用 %s 账号 #%d 启动。\n", label, selectedID.Int64())
-				return replaceAccountArgument(selectedID, arguments), true, nil
+				return applyLaunchAccountArgument(selectedID, arguments, replaceFirst), true, nil
 			}
 		}
 		_, _ = fmt.Fprintf(stderr, "[aih] #%s 不是可用账号编号。\n", candidate)
@@ -164,9 +191,10 @@ func (app *App) promptCreateMissingLaunchAccount(
 	providerID string,
 	label string,
 	arguments []string,
+	replaceFirst bool,
 ) ([]string, bool, error) {
-	_, _ = fmt.Fprintf(stderr, "[aih] 还没有可用的 %s 账号。\n", label)
 	if app.loginAccount == nil {
+		_, _ = fmt.Fprintf(stderr, "[aih] 还没有可用的 %s 账号。\n", label)
 		_, _ = fmt.Fprintf(
 			stderr,
 			"[aih] 添加账号：在 AIH Web 管理页添加 %s 账号，或运行 aih %s import <备份文件>；查看账号：aih %s ls\n",
@@ -177,6 +205,7 @@ func (app *App) promptCreateMissingLaunchAccount(
 		return nil, true, launchAccountMissingExit{}
 	}
 	if !app.interactive {
+		_, _ = fmt.Fprintf(stderr, "[aih] 还没有可用的 %s 账号。\n", label)
 		_, _ = fmt.Fprintf(
 			stderr,
 			"[aih] 添加账号：aih %s login；之后重试：aih %s <编号>\n",
@@ -185,21 +214,8 @@ func (app *App) promptCreateMissingLaunchAccount(
 		)
 		return nil, true, launchAccountMissingExit{}
 	}
-	_, _ = fmt.Fprintf(stderr, "[aih] 现在登录一个 %s 账号吗？[Y/n] ", label)
-	answer, readErr := readConfirmation(app.stdin)
-	if errors.Is(readErr, io.EOF) && strings.TrimSpace(answer) == "" {
-		_, _ = fmt.Fprintln(stderr)
-		_, _ = fmt.Fprintln(stderr, "[aih] 未读取到输入，已取消启动。")
-		return nil, true, launchAccountMissingExit{}
-	}
-	if readErr != nil && !errors.Is(readErr, io.EOF) {
-		return nil, true, fmt.Errorf("读取登录确认失败: %w", readErr)
-	}
-	if !confirmedInstall(answer) {
-		_, _ = fmt.Fprintln(stderr, "[aih] 已取消启动。")
-		return nil, true, nil
-	}
-	return app.runMissingAccountLogin(ctx, stderr, providerID, label, arguments)
+	_, _ = fmt.Fprintf(stderr, "[aih] 还没有可用的 %s 账号，直接进入登录流程…\n", label)
+	return app.runMissingAccountLogin(ctx, stderr, providerID, label, arguments, replaceFirst)
 }
 
 func (app *App) runMissingAccountLogin(
@@ -208,16 +224,24 @@ func (app *App) runMissingAccountLogin(
 	providerID string,
 	label string,
 	arguments []string,
+	replaceFirst bool,
 ) ([]string, bool, error) {
 	account, err := app.loginAccount(ctx, providerID)
 	if err != nil {
+		if errors.Is(err, ErrLoginCancelled) {
+			_, _ = fmt.Fprintln(stderr, "[aih] 已取消启动。")
+			return nil, true, nil
+		}
+		if errors.Is(err, context.Canceled) {
+			return nil, true, err
+		}
 		return nil, true, fmt.Errorf("登录 %s 账号失败: %w", label, err)
 	}
 	if !account.CLIAccountID().IsValid() || account.ProviderID() != providerID {
 		return nil, true, fmt.Errorf("登录未返回可用的 %s 账号", label)
 	}
 	_, _ = fmt.Fprintf(stderr, "[aih] 已登录 %s 账号 #%d，继续启动。\n", label, account.CLIAccountID().Int64())
-	return replaceAccountArgument(account.CLIAccountID(), arguments), true, nil
+	return applyLaunchAccountArgument(account.CLIAccountID(), arguments, replaceFirst), true, nil
 }
 
 func formatLaunchableAccountLabel(overview accountapp.AccountOverview) string {
@@ -232,11 +256,17 @@ func formatLaunchableAccountLabel(overview accountapp.AccountOverview) string {
 	return fmt.Sprintf("#%d %s", id, name)
 }
 
-func replaceAccountArgument(id accountcore.CLIAccountID, arguments []string) []string {
-	next := make([]string, 0, len(arguments))
-	next = append(next, id.String())
-	if len(arguments) > 1 {
-		next = append(next, arguments[1:]...)
+func applyLaunchAccountArgument(
+	id accountcore.CLIAccountID,
+	arguments []string,
+	replaceFirst bool,
+) []string {
+	rest := arguments
+	if replaceFirst && len(arguments) > 0 {
+		rest = arguments[1:]
 	}
+	next := make([]string, 0, 1+len(rest))
+	next = append(next, id.String())
+	next = append(next, rest...)
 	return next
 }

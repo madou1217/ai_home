@@ -128,12 +128,11 @@ func buildKimiModelProvider(context modelProviderContext) ([]accountapp.Provider
 
 func buildGrokModelProvider(context modelProviderContext) ([]accountapp.ProviderModelDiscoverer, error) {
 	source, err := openaicompatmodelcatalog.New(context.client, openaicompatmodelcatalog.Options{
-		ProviderID: grokrelay.ProviderID,
-		Endpoint:   grokrelay.DefaultBaseURL + openaicompatmodelcatalog.ModelsPath,
-		Token:      grokrelay.AccessTokenFromCredential,
-		// grok 的 GET /models 只认 API Key：OAuth 账号会被 403，因此明确跳过
-		// （那些账号的目录只能靠本地 CLI，Go 服务端没有 —— 这是能力边界，不是缺陷）。
-		SupportsCredential: grokrelay.SupportsHTTPModelDiscovery,
+		ProviderID:  grokrelay.ProviderID,
+		EndpointFor: grokrelay.ModelDiscoveryEndpoint,
+		Token:       grokrelay.AccessTokenFromCredential,
+		// OAuth 登录态必须带 CLI 身份头；API Key 形态返回空 map。
+		ExtraHeaders: grokrelay.ModelDiscoveryHeaders,
 	})
 	if err != nil {
 		return nil, err

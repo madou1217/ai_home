@@ -51,9 +51,8 @@ type TokenFunc func(credential accountapp.Credential) (string, error)
 
 // ErrUnsupportedCredentialKind 表示该账号的凭据形态不支持 HTTP 模型发现。
 //
-// 典型是 grok：`GET /models` 只认 API Key，OAuth 登录态会被上游 403。这类账号的目录
-// 只能靠本地 CLI（Node 侧就是这么做的），因此这里**明确拒绝**而不是发一个必被 403 的
-// 请求 —— 拒绝让刷新保持旧目录（last-known-good），403 会让它反复重试。
+// 少数 Provider 只对部分凭据开放模型清单接口；这类账号在发起请求前就明确拒绝，
+// 让刷新保持旧目录（last-known-good），而不是反复发一个必失败的上游请求。
 var ErrUnsupportedCredentialKind = errors.New("该凭据形态不支持 HTTP 模型发现")
 
 // Source 是一个 Provider 的模型目录源。
@@ -61,7 +60,9 @@ type Source struct {
 	client     HTTPClient
 	providerID string
 	endpoint   string
-	token      TokenFunc
+	// endpointFor 按凭据形态解析模型清单 URL；非 nil 时优先于 endpoint。
+	endpointFor func(accountapp.Credential) (string, error)
+	token       TokenFunc
 	// extraHeaders 是该 Provider 要求的额外头（如 kimi 的设备指纹）。
 	extraHeaders func(credential accountapp.Credential) map[string]string
 	// supportsCredential 判定凭据形态是否支持 HTTP 发现；nil 表示全部支持。
@@ -76,15 +77,18 @@ var _ accountapp.ProviderModelDiscoverer = (*Source)(nil)
 type Options struct {
 	// ProviderID 是本源服务的 Provider。
 	ProviderID string
-	// Endpoint 是完整的模型清单 URL（含 /models）。
+	// Endpoint 是完整的模型清单 URL（含 /models）。静态端点时必填；
+	// 若提供 EndpointFor，可以留空。
 	Endpoint string
+	// EndpointFor 按凭据形态解析模型清单 URL（含 /models）。
+	//
+	// 用于同一 Provider 的 API Key 与 OAuth 登录态使用不同上游端点的场景（如 grok）。
+	EndpointFor func(credential accountapp.Credential) (string, error)
 	// Token 从凭据取鉴权令牌。
 	Token TokenFunc
 	// ExtraHeaders 返回该 Provider 要求的额外请求头（可为 nil）。
 	ExtraHeaders func(credential accountapp.Credential) map[string]string
 	// SupportsCredential 判定该凭据形态能否走 HTTP 发现；nil 表示全部支持。
-	//
-	// grok 需要它：`GET /models` 只认 API Key，OAuth 账号会被 403。
 	SupportsCredential func(credential accountapp.Credential) bool
 	// Descriptors 是可选的运行时能力覆盖接收端；为空时只刷新模型 ID。
 	Descriptors modelmetadata.ModelDescriptorRegistrar
@@ -93,13 +97,14 @@ type Options struct {
 // New 创建目录源。
 func New(client HTTPClient, options Options) (*Source, error) {
 	if client == nil || strings.TrimSpace(options.ProviderID) == "" ||
-		strings.TrimSpace(options.Endpoint) == "" || options.Token == nil {
+		(strings.TrimSpace(options.Endpoint) == "" && options.EndpointFor == nil) || options.Token == nil {
 		return nil, ErrInvalidDependencies
 	}
 	return &Source{
 		client:             client,
 		providerID:         strings.TrimSpace(options.ProviderID),
 		endpoint:           strings.TrimSpace(options.Endpoint),
+		endpointFor:        options.EndpointFor,
 		token:              options.Token,
 		extraHeaders:       options.ExtraHeaders,
 		supportsCredential: options.SupportsCredential,
@@ -131,7 +136,18 @@ func (source *Source) DiscoverModels(
 	if err != nil {
 		return nil, err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source.endpoint, nil)
+	endpoint := source.endpoint
+	if source.endpointFor != nil {
+		resolved, resolveErr := source.endpointFor(credential)
+		if resolveErr != nil {
+			return nil, resolveErr
+		}
+		endpoint = strings.TrimSpace(resolved)
+		if endpoint == "" {
+			return nil, ErrUnsupportedCredentialKind
+		}
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
 	}

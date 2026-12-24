@@ -15,6 +15,7 @@ import (
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/adapters/accounts/accountlistread"
 	"github.com/madou1217/ai_home/internal/adapters/accounts/managementapi"
+	"github.com/madou1217/ai_home/internal/adapters/codebuddyfamily/accountscope"
 )
 
 // lsOptions 是 `aih ls` / `aih <provider> ls` 的查询条件。
@@ -76,6 +77,9 @@ func buildLSDataFromSnapshot(
 	now time.Time,
 ) (*lsData, error) {
 	accounts := buildLSAccounts(snapshot, readLSMobileRef(aiHomeDir), now)
+	// 国内站同一真实账号的两个客户端先折叠成一行，再按 scope 过滤；过滤后
+	// 主账号不在结果里时（例如 `aih workbuddycn ls`）再展开绑定行。
+	foldLSSharedAccounts(accounts)
 
 	scope := make(map[string]bool)
 	for _, provider := range options.Providers {
@@ -93,10 +97,6 @@ func buildLSDataFromSnapshot(
 		}
 		accounts = filtered
 	}
-	providerCounts := make(map[string]int)
-	for _, account := range accounts {
-		providerCounts[account.Account.Provider]++
-	}
 	if options.FilterID > 0 {
 		filtered := accounts[:0]
 		for _, account := range accounts {
@@ -105,12 +105,16 @@ func buildLSDataFromSnapshot(
 			}
 		}
 		accounts = filtered
-		if len(scope) == 0 && !options.ProviderExplicit {
-			providerCounts = make(map[string]int)
-			for _, account := range accounts {
-				providerCounts[account.Account.Provider]++
-			}
+	}
+	// 过滤后主账号可能不在结果里（指定了绑定 id 或只看 workbuddycn）：展开，
+	// 避免正在查看的账号被折叠规则吃掉。
+	unfoldLSOrphans(accounts)
+	providerCounts := make(map[string]int)
+	for _, account := range accounts {
+		if account.Folded {
+			continue
 		}
+		providerCounts[account.Account.Provider]++
 	}
 
 	order := lsProviderOrder()
@@ -226,6 +230,10 @@ func sortLSAccounts(accounts []*lsAccount, order []string) {
 func assignLSRotationSlots(accounts []*lsAccount) {
 	rotating := 0
 	for _, account := range accounts {
+		if account.Folded || account.Hidden {
+			account.rotationSlot = -1
+			continue
+		}
 		multi := len(account.UsageVariants) > 1 || len(account.IdentityVariants) > 1 || len(account.Throttle) > 1
 		if multi {
 			account.rotationSlot = rotating
@@ -236,6 +244,72 @@ func assignLSRotationSlots(accounts []*lsAccount) {
 	}
 	for _, account := range accounts {
 		account.rotatingCount = rotating
+	}
+}
+
+// foldLSSharedAccounts 把国内站同一真实账号的客户端绑定折进主账号一行。
+//
+// codebuddycn 是主身份（CLI/模型目录最完整），workbuddycn 只作为绑定入口。
+// 绑定行保留在 accounts 里（scope 过滤与指定 id 查询还要用），渲染时按
+// Folded 跳过；过滤后主账号不在结果里时由 unfoldLSOrphans 展开。
+func foldLSSharedAccounts(accounts []*lsAccount) {
+	groups := make(map[string][]*lsAccount)
+	for _, account := range accounts {
+		if account == nil {
+			continue
+		}
+		key := accountscope.Shared(account.Account.Provider, account.Account.CredentialJSON)
+		if key == "" {
+			continue
+		}
+		account.SharedAccountKey = key
+		groups[key] = append(groups[key], account)
+	}
+	for _, group := range groups {
+		if len(group) < 2 {
+			continue
+		}
+		var canonical *lsAccount
+		for _, account := range group {
+			if account.Account.Provider == "codebuddycn" {
+				canonical = account
+				break
+			}
+		}
+		if canonical == nil {
+			continue
+		}
+		for _, account := range group {
+			if account == canonical {
+				continue
+			}
+			account.Folded = true
+			account.bindingOf = canonical
+			canonical.ClientBindings = append(canonical.ClientBindings, lsClientBinding{
+				Provider:     account.Account.Provider,
+				CLIAccountID: account.Account.CLIAccountID,
+			})
+		}
+	}
+}
+
+// unfoldLSOrphans 在过滤后主账号不在结果里时展开绑定行。
+func unfoldLSOrphans(accounts []*lsAccount) {
+	present := make(map[*lsAccount]bool, len(accounts))
+	for _, account := range accounts {
+		if account != nil {
+			present[account] = true
+		}
+	}
+	for _, account := range accounts {
+		if account == nil || !account.Folded {
+			continue
+		}
+		if account.bindingOf != nil && present[account.bindingOf] {
+			continue
+		}
+		account.Folded = false
+		account.bindingOf = nil
 	}
 }
 

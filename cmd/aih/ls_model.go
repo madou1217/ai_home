@@ -43,8 +43,21 @@ type lsAccount struct {
 	DuplicateOf int64
 	Hidden      bool
 
+	// SharedAccountKey 是国内站同一真实账号（codebuddycn / workbuddycn 同一 uid）。
+	// 非空时，绑定侧会被折叠进主账号一张卡；ClientBindings 列出被折叠的客户端。
+	SharedAccountKey string
+	ClientBindings   []lsClientBinding
+	Folded           bool
+	bindingOf        *lsAccount
+
 	rotationSlot  int
 	rotatingCount int
+}
+
+// lsClientBinding 是折叠进同一张卡的另一个客户端入口。
+type lsClientBinding struct {
+	Provider     string
+	CLIAccountID int64
 }
 
 // lsRuntimeStatus 是账号级运行态结论。

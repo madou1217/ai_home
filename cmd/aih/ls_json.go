@@ -44,6 +44,15 @@ type lsJSONItem struct {
 	IsMobile      bool     `json:"isMobile"`
 	IdentityKey   string   `json:"identityKey,omitempty"`
 	Throttle      []string `json:"throttle,omitempty"`
+	// SharedAccountKey 是国内站共享账号身份；ClientBindings 是折叠进本行的
+	// 另一个客户端（provider + 该 Provider 下的 CLI 编号）。
+	SharedAccountKey string                `json:"sharedAccountKey,omitempty"`
+	ClientBindings   []lsJSONClientBinding `json:"clientBindings,omitempty"`
+}
+
+type lsJSONClientBinding struct {
+	Provider string `json:"provider"`
+	ID       int64  `json:"id"`
 }
 
 func writeLSJSON(output io.Writer, data *lsData) error {
@@ -54,7 +63,7 @@ func writeLSJSON(output io.Writer, data *lsData) error {
 	providerIDs := lsProviderIDsWithCounts(data.ProviderOrder, data.ProviderCounts, data.ProviderScope)
 	byProvider := make(map[string][]*lsAccount)
 	for _, account := range data.Accounts {
-		if account == nil || account.Hidden {
+		if account == nil || account.Hidden || account.Folded {
 			continue
 		}
 		byProvider[account.Account.Provider] = append(byProvider[account.Account.Provider], account)
@@ -92,6 +101,13 @@ func lsJSONItemFromAccount(account *lsAccount) lsJSONItem {
 		IsMobile:      account.IsMobile,
 		IdentityKey:   strings.TrimSpace(account.IdentityKey),
 		Throttle:      append([]string(nil), account.Throttle...),
+	}
+	item.SharedAccountKey = strings.TrimSpace(account.SharedAccountKey)
+	for _, binding := range account.ClientBindings {
+		item.ClientBindings = append(item.ClientBindings, lsJSONClientBinding{
+			Provider: binding.Provider,
+			ID:       binding.CLIAccountID,
+		})
 	}
 	if !account.Runtime.Until.IsZero() {
 		item.RuntimeUntil = account.Runtime.Until.UnixMilli()

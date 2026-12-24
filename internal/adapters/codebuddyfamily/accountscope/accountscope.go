@@ -34,6 +34,21 @@ func Shared(providerID string, payload []byte) string {
 	if json.Unmarshal(payload, &envelope) != nil || envelope == nil {
 		return ""
 	}
+	// 账号库的 credential_json 外层是 {"native_auth_json": <原生文档>}；
+	// NativeCredential.Payload() 直接就是 <原生文档>。两种形态都接受。
+	if wrapped, exists := envelope["native_auth_json"]; exists {
+		switch value := wrapped.(type) {
+		case map[string]any:
+			if value != nil {
+				envelope = value
+			}
+		case string:
+			var parsed map[string]any
+			if json.Unmarshal([]byte(value), &parsed) == nil && parsed != nil {
+				envelope = parsed
+			}
+		}
+	}
 	value, _ := envelope["credentials"].(map[string]any)
 	if value == nil {
 		value = envelope

@@ -84,7 +84,7 @@ func buildLSRows(
 			continue
 		}
 		for _, account := range group {
-			if account.Hidden {
+			if account.Hidden || account.Folded {
 				continue
 			}
 			current := account
@@ -272,6 +272,13 @@ func formatLSAccountRow(
 	}
 
 	line := prefix + planPrefix + "Account ID: " + palette.cyan(strconv.FormatInt(account.Account.CLIAccountID, 10)) + badgeText + " " + identityText + " " + lsUsageLabel(account, tty, rotation, palette)
+	if len(account.ClientBindings) > 0 {
+		labels := make([]string, 0, len(account.ClientBindings))
+		for _, binding := range account.ClientBindings {
+			labels = append(labels, fmt.Sprintf("%s #%d", binding.Provider, binding.CLIAccountID))
+		}
+		line = strings.TrimRight(line, " ") + palette.gray(" · 绑定: " + strings.Join(labels, ", "))
+	}
 	if account.DuplicateOf > 0 {
 		line += palette.paint(ansiRed, fmt.Sprintf(" [⚠️ Duplicate of ID %d]", account.DuplicateOf))
 	}

@@ -38,6 +38,7 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	claudecli "github.com/madou1217/ai_home/internal/adapters/claude/clilaunch"
 	codebuddyfamilycli "github.com/madou1217/ai_home/internal/adapters/codebuddyfamily/clilaunch"
+	"github.com/madou1217/ai_home/internal/adapters/codebuddyfamily/sharedbinding"
 	codexcli "github.com/madou1217/ai_home/internal/adapters/codex/clilaunch"
 	geminicli "github.com/madou1217/ai_home/internal/adapters/gemini/clilaunch"
 	opencodecli "github.com/madou1217/ai_home/internal/adapters/opencode/clilaunch"
@@ -191,6 +192,8 @@ func New(ctx context.Context, options Options) (*App, error) {
 		if err != nil {
 			return nil, fmt.Errorf("打开账号数据库失败: %w", err)
 		}
+		// 投影 Capture / 重新认证换到的新 token 同步到另一个客户端绑定。
+		store.SetCredentialMirror(sharedbinding.New(store).Apply)
 	}
 	fail := func(message string, cause error) (*App, error) {
 		if store != nil {

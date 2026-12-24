@@ -180,7 +180,21 @@ type credentialRecord struct {
 }
 
 // ReplaceCredential 使用 updated_at_ms compare-and-swap 原子替换凭据文档。
+//
+// 写事务与路由发布在 replaceCredential 内完成并释放写锁后再通知观察者，
+// 避免观察者的二次凭据写入与本次事务的 routingWrites 锁互相等待。
 func (store *Store) ReplaceCredential(
+	ctx context.Context,
+	replacement accountapp.CredentialReplacement,
+) error {
+	if err := store.replaceCredential(ctx, replacement); err != nil {
+		return err
+	}
+	store.notifyCredentialChanged(ctx, replacement.AccountRef(), replacement.Credential())
+	return nil
+}
+
+func (store *Store) replaceCredential(
 	ctx context.Context,
 	replacement accountapp.CredentialReplacement,
 ) error {

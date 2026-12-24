@@ -52,7 +52,22 @@ func (store *Store) GetReauthenticationTarget(
 }
 
 // Reauthenticate 在立即事务中原子替换凭据、公开资料、账号时间并清除旧额度。
+//
+// 凭据变更观察者在写事务释放 routingWrites 之后才通知，避免与二次绑定写入
+// 互相等待。
 func (store *Store) Reauthenticate(
+	ctx context.Context,
+	reauthentication accountapp.Reauthentication,
+) (accountcore.Account, error) {
+	account, err := store.reauthenticate(ctx, reauthentication)
+	if err != nil {
+		return accountcore.Account{}, err
+	}
+	store.notifyCredentialChanged(ctx, reauthentication.AccountRef(), reauthentication.Credential())
+	return account, nil
+}
+
+func (store *Store) reauthenticate(
 	ctx context.Context,
 	reauthentication accountapp.Reauthentication,
 ) (result accountcore.Account, resultErr error) {

@@ -69,6 +69,8 @@ type Store struct {
 	ruleWrites sync.Mutex
 	// quotaPruneAtMS 是上一次额度采样清理的时刻，限频用，不需要严格精确。
 	quotaPruneAtMS atomic.Int64
+	// credentialMirror 是组合根注入的凭据变更观察者（见 credential_mirror.go）。
+	credentialMirror CredentialChangeHook
 }
 
 // Open 创建或校验 aih.db，并返回可并发使用的账号 Store。

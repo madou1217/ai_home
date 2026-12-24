@@ -38,6 +38,7 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/adapters/claude/transportpolicy"
 	"github.com/madou1217/ai_home/internal/adapters/clientversion"
+	"github.com/madou1217/ai_home/internal/adapters/codebuddyfamily/sharedbinding"
 	"github.com/madou1217/ai_home/internal/adapters/codex/responseswebsocket"
 	"github.com/madou1217/ai_home/internal/adapters/codexresponsecontext"
 	"github.com/madou1217/ai_home/internal/adapters/imageblob"
@@ -287,6 +288,8 @@ func New(ctx context.Context, options Options) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("打开账号数据库失败: %w", err)
 	}
+	// 国内站主账号凭据刷新后同步到另一个客户端绑定（同 uid 的真实账号）。
+	store.SetCredentialMirror(sharedbinding.New(store).Apply)
 	// 身份事实按当前凭据重新解析并写入 account_identities；不读取任何历史展示名，
 	// 也不回退兼容表。启动时同步跑一次，新账号在注册/改凭据/重新认证路径即时刷新。
 	if changed, identityErr := store.ReparseAccountIdentities(ctx); identityErr != nil {

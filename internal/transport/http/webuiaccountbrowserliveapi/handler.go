@@ -335,7 +335,7 @@ func validateCommand(cmd accountbrowserview.Command) bool {
 		return false
 	}
 	switch cmd.Type {
-	case "start", "navigate", "key", "text", "pointer", "scroll", "close", "import", "resize":
+	case "start", "navigate", "key", "text", "pointer", "scroll", "mouse", "touch", "close", "import", "resize":
 	default:
 		return false
 	}
@@ -375,6 +375,9 @@ func validateCommand(cmd accountbrowserview.Command) bool {
 		return false
 	}
 	if cmd.Type == "pointer" && (cmd.X < 0 || cmd.X > 1 || cmd.Y < 0 || cmd.Y > 1) {
+		return false
+	}
+	if (cmd.Type == "mouse" || cmd.Type == "touch") && !accountbrowserview.ValidInputCommand(cmd) {
 		return false
 	}
 	return isFinite(cmd.X) && isFinite(cmd.Y) && isFinite(cmd.DeltaX) && isFinite(cmd.DeltaY)

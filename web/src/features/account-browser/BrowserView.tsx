@@ -555,7 +555,10 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     }
     if ((command.type === 'pointer' && snapshot.value.pointer === false)
       || (command.type === 'scroll' && snapshot.value.scroll === false)
-      || ((command.type === 'text' || command.type === 'key') && snapshot.value.text === false)) {
+      || ((command.type === 'text' || command.type === 'key') && snapshot.value.text === false)
+      || ((command.type === 'mouse' || command.type === 'touch')
+        && (snapshot.value.pointer === false || (snapshot.value.inputProtocol || 0) < 2))
+      || (command.type === 'mouse' && command.action === 'wheel' && snapshot.value.scroll === false)) {
       setError('执行 Server 未提供此输入能力，操作未发送。');
       return false;
     }
@@ -570,6 +573,7 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     pointer: visible && capabilities?.pointer !== false,
     scroll: visible && capabilities?.scroll !== false,
     text: visible && capabilities?.text !== false,
+    v2: visible && capabilities?.pointer !== false && (capabilities?.inputProtocol || 0) >= 2,
   });
   const resetInput = input.reset;
   const resumeUrlRef = useRef('');

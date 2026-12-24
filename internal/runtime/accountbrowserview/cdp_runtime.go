@@ -236,9 +236,144 @@ func dispatchCDPCommand(ctx context.Context, client *cdpClient, viewport *cdpVie
 			"deltaY": command.DeltaY,
 		})
 		return nil
+	case "mouse":
+		dispatchCDPMouse(ctx, client, viewport, command)
+		return nil
+	case "touch":
+		dispatchCDPTouch(ctx, client, viewport, command)
+		return nil
 	default:
 		return nil
 	}
+}
+
+func cdpMouseButton(button int) string {
+	switch button {
+	case 0:
+		return "left"
+	case 1:
+		return "middle"
+	case 2:
+		return "right"
+	case 3:
+		return "back"
+	case 4:
+		return "forward"
+	default:
+		return "none"
+	}
+}
+
+func cdpMouseButtonMask(button int) int {
+	switch button {
+	case 0:
+		return 1
+	case 2:
+		return 2
+	case 1:
+		return 4
+	case 3:
+		return 8
+	case 4:
+		return 16
+	default:
+		return 0
+	}
+}
+
+func cdpMouseClickCount(clickCount int) int {
+	if clickCount < 1 {
+		return 1
+	}
+	if clickCount > maxMouseClickCount {
+		return maxMouseClickCount
+	}
+	return clickCount
+}
+
+func dispatchCDPMouse(ctx context.Context, client *cdpClient, viewport *cdpViewport, command Command) {
+	width, height := viewport.size()
+	if width <= 0 || height <= 0 {
+		return
+	}
+	params := map[string]any{
+		"x":         command.X * float64(width),
+		"y":         command.Y * float64(height),
+		"modifiers": command.Modifiers,
+	}
+	switch command.Action {
+	case "move":
+		params["type"] = "mouseMoved"
+		params["buttons"] = command.Buttons
+	case "down":
+		params["type"] = "mousePressed"
+		params["button"] = cdpMouseButton(command.Button)
+		buttons := command.Buttons
+		if buttons == 0 {
+			buttons = cdpMouseButtonMask(command.Button)
+		}
+		params["buttons"] = buttons
+		params["clickCount"] = cdpMouseClickCount(command.ClickCount)
+	case "up":
+		params["type"] = "mouseReleased"
+		params["button"] = cdpMouseButton(command.Button)
+		params["buttons"] = command.Buttons
+		params["clickCount"] = cdpMouseClickCount(command.ClickCount)
+	case "wheel":
+		params["type"] = "mouseWheel"
+		params["buttons"] = command.Buttons
+		params["deltaX"] = command.DeltaX
+		params["deltaY"] = command.DeltaY
+	default:
+		return
+	}
+	_, _ = client.call(ctx, "Input.dispatchMouseEvent", params)
+}
+
+func dispatchCDPTouch(ctx context.Context, client *cdpClient, viewport *cdpViewport, command Command) {
+	width, height := viewport.size()
+	if width <= 0 || height <= 0 {
+		return
+	}
+	eventType := ""
+	switch command.Action {
+	case "start":
+		eventType = "touchStart"
+	case "move":
+		eventType = "touchMove"
+	case "end":
+		eventType = "touchEnd"
+	case "cancel":
+		eventType = "touchCancel"
+	default:
+		return
+	}
+	points := make([]map[string]any, 0, len(command.Touches))
+	for _, touch := range command.Touches {
+		point := map[string]any{
+			"id": touch.ID,
+			"x":  touch.X * float64(width),
+			"y":  touch.Y * float64(height),
+		}
+		if touch.RadiusX > 0 {
+			point["radiusX"] = touch.RadiusX
+		}
+		if touch.RadiusY > 0 {
+			point["radiusY"] = touch.RadiusY
+		}
+		if touch.RotationAngle != 0 {
+			point["rotationAngle"] = touch.RotationAngle
+		}
+		if touch.Force > 0 {
+			point["force"] = touch.Force
+		}
+		points = append(points, point)
+	}
+	_, _ = client.call(ctx, "Input.dispatchTouchEvent", map[string]any{
+		"type":        eventType,
+		"touchPoints": points,
+		"modifiers":   command.Modifiers,
+	})
 }
 
 func dispatchCDPKey(ctx context.Context, client *cdpClient, key string) error {

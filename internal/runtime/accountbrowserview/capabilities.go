@@ -19,6 +19,7 @@ type Capabilities struct {
 	Pointer                 bool                `json:"pointer"`
 	Scroll                  bool                `json:"scroll"`
 	Text                    bool                `json:"text"`
+	InputProtocol           int                 `json:"inputProtocol,omitempty"`
 	RequiresUserStart       bool                `json:"requiresUserStart"`
 	MayActivateNativeWindow bool                `json:"mayActivateNativeWindow"`
 	Permissions             string              `json:"permissions"`
@@ -58,5 +59,6 @@ func (s *Service) Capabilities(ctx context.Context) Capabilities {
 	capabilities.Pointer = true
 	capabilities.Scroll = true
 	capabilities.Text = true
+	capabilities.InputProtocol = 2
 	return capabilities
 }

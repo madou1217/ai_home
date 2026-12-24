@@ -29,6 +29,7 @@ export interface BrowserCapabilities {
   pointer?: boolean;
   scroll?: boolean;
   text?: boolean;
+  inputProtocol?: number;
   requiresUserStart?: boolean;
   mayActivateNativeWindow?: boolean;
   permissions?: string;
@@ -42,6 +43,47 @@ const maxCommandBytes = 8 * 1024;
 // Server failures are a closed vocabulary ({ok:false,error:<code>}). Only that
 // code may cross into the UI; the body is never displayed or trusted further.
 const failureCodePattern = /^[a-z][a-z0-9_]{2,63}$/;
+const clampPointerDelta = (value: unknown) => Math.max(-2000, Math.min(2000, Number(value) || 0));
+
+// Merge only adjacent same-gesture intents. Button/key/text boundaries and
+// other commands stay in order; this keeps a 60Hz pointer stream to one
+// in-flight command plus one latest pending position.
+function coalesceBrowserCommand(tail: Record<string, unknown> | undefined, command: Record<string, unknown>): boolean {
+  if (!tail) return false;
+  if (tail.type === 'scroll' && command.type === 'scroll') {
+    tail.deltaX = clampPointerDelta(Number(tail.deltaX || 0) + Number(command.deltaX || 0));
+    tail.deltaY = clampPointerDelta(Number(tail.deltaY || 0) + Number(command.deltaY || 0));
+    tail.frame = command.frame;
+    return true;
+  }
+  if (tail.type === 'mouse' && command.type === 'mouse') {
+    if (tail.action === 'move' && command.action === 'move') {
+      tail.x = command.x;
+      tail.y = command.y;
+      tail.buttons = command.buttons;
+      tail.modifiers = command.modifiers;
+      tail.frame = command.frame;
+      return true;
+    }
+    if (tail.action === 'wheel' && command.action === 'wheel') {
+      tail.x = command.x;
+      tail.y = command.y;
+      tail.buttons = command.buttons;
+      tail.modifiers = command.modifiers;
+      tail.deltaX = clampPointerDelta(Number(tail.deltaX || 0) + Number(command.deltaX || 0));
+      tail.deltaY = clampPointerDelta(Number(tail.deltaY || 0) + Number(command.deltaY || 0));
+      tail.frame = command.frame;
+      return true;
+    }
+  }
+  if (tail.type === 'touch' && command.type === 'touch' && tail.action === 'move' && command.action === 'move') {
+    tail.touches = command.touches;
+    tail.modifiers = command.modifiers;
+    tail.frame = command.frame;
+    return true;
+  }
+  return false;
+}
 
 async function serverFailureCode(response: Response, fallback: string): Promise<string> {
   try {
@@ -478,15 +520,11 @@ export function connectBrowserSurface(
     if (closed || !token || !isCurrent(target)) { if (!closed && !isCurrent(target)) close(); return false; }
     const body = JSON.stringify(command);
     if (new TextEncoder().encode(body).byteLength > maxCommandBytes) return false;
-    // Adjacent unsent scroll movements may be coalesced, never clicks/text or
-    // anything across an intervening command. Keep a bounded latest intent.
+    // Adjacent unsent movements and wheel deltas may be coalesced, never
+    // clicks/text or anything across an intervening command. Keep one bounded
+    // latest intent so pointer/touch streams cannot fill the command queue.
     const tail = queue[queue.length - 1];
-    if (command.type === 'scroll' && tail?.type === 'scroll') {
-      const clamp = (value: number) => Math.max(-2000, Math.min(2000, value));
-      tail.deltaX = clamp(Number(tail.deltaX || 0) + Number(command.deltaX || 0));
-      tail.deltaY = clamp(Number(tail.deltaY || 0) + Number(command.deltaY || 0));
-      tail.frame = command.frame;
-    } else {
+    if (!coalesceBrowserCommand(tail, command)) {
       if (queue.length + Number(inFlight) >= 8) { fail(new Error('browser_control_backpressure')); return false; }
       queue.push({ ...command });
     }

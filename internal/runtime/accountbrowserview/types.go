@@ -13,6 +13,19 @@ var ErrUnsupported = errors.New("browser_surface_platform_unsupported")
 var ErrImportBusy = errors.New("browser_import_busy")
 
 type Options struct{ AIHomeDir string }
+
+// TouchPoint is one active contact in an Input protocol v2 touch command.
+// Coordinates are viewport-normalized so they remain valid across resizes.
+type TouchPoint struct {
+	ID            int     `json:"id"`
+	X             float64 `json:"x"`
+	Y             float64 `json:"y"`
+	RadiusX       float64 `json:"radiusX,omitempty"`
+	RadiusY       float64 `json:"radiusY,omitempty"`
+	RotationAngle float64 `json:"rotationAngle,omitempty"`
+	Force         float64 `json:"force,omitempty"`
+}
+
 type Command struct {
 	Frame  int64   `json:"frame,omitempty"`
 	Type   string  `json:"type"`
@@ -31,6 +44,14 @@ type Command struct {
 	ImportBrowser string `json:"importBrowser,omitempty"`
 	ImportProfile string `json:"importProfile,omitempty"`
 	ImportDomain  string `json:"importDomain,omitempty"`
+	// Input protocol v2 events. Mouse uses Action move/down/up/wheel and
+	// Button/Buttons/ClickCount/Modifiers; touch uses Action start/move/end/
+	// cancel and Touches. Coordinates stay viewport-normalized.
+	Action     string       `json:"action,omitempty"`
+	Buttons    int          `json:"buttons,omitempty"`
+	ClickCount int          `json:"clickCount,omitempty"`
+	Modifiers  int          `json:"modifiers,omitempty"`
+	Touches    []TouchPoint `json:"touches,omitempty"`
 }
 type Event struct {
 	Frame    int64  `json:"frame,omitempty"`

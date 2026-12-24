@@ -390,7 +390,7 @@ export default function SshConfigPanel() {
               <Card
                 key={key}
                 bordered={false}
-                className={`ssh-list-card ssh-config-card hud-panel hud-panel--sm${ruleHost ? ' ssh-config-card--rule' : ''}`}
+                className={`ssh-list-card ssh-config-card hud-panel hud-panel--sm hud-card-lift${ruleHost ? ' ssh-config-card--rule' : ''}`}
               >
                 <div className="ssh-config-card-head">
                   <div className="ssh-config-card-identity">

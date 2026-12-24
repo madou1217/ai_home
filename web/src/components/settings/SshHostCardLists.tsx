@@ -193,7 +193,7 @@ export function SshConnectionCardList({
           : '';
 
         return (
-          <Card key={connection.id} bordered={false} className="ssh-list-card hud-panel hud-panel--sm">
+          <Card key={connection.id} bordered={false} className="ssh-list-card hud-panel hud-panel--sm hud-card-lift">
             <div className="ssh-list-card-head">
               <div className="ssh-list-card-title">
                 <div className="ssh-list-card-name-row">
@@ -356,7 +356,7 @@ export function SshWorkspaceCardList({ workspaces, connections, loading, onEdit,
       {workspaces.map((workspace) => {
         const connection = connections.find((item) => item.id === workspace.connectionId);
         return (
-          <Card key={workspace.id} bordered={false} className="ssh-list-card hud-panel hud-panel--sm">
+          <Card key={workspace.id} bordered={false} className="ssh-list-card hud-panel hud-panel--sm hud-card-lift">
             <div className="ssh-list-card-head">
               <div className="ssh-list-card-title">
                 <div className="ssh-list-card-name-row">

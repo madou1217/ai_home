@@ -1,17 +1,21 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { Button, Input, Select, Switch, Tooltip } from 'antd';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Button, Input, Select, Switch, Tooltip, message } from 'antd';
 import {
   CheckCircleOutlined,
   CloudServerOutlined,
+  CodeOutlined,
+  CopyOutlined,
   DeploymentUnitOutlined,
   ExclamationCircleOutlined,
+  InfoCircleOutlined,
   LeftOutlined,
   ReloadOutlined,
   RightOutlined,
   SearchOutlined,
   StopOutlined
 } from '@ant-design/icons';
-import { remoteTargetsAPI } from '@/services/api';
+import { remoteTargetsAPI, workspaceConnectorsAPI } from '@/services/api';
+import { useWebTerminalManager } from '@/features/web-terminal/web-terminal-context';
 import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
 import { useTargetPreflight } from './use-target-preflight';
 import type {
@@ -110,6 +114,9 @@ function TargetDirectory({ scope, workspaceId }: RemoteTargetPanelProps & { scop
   const [refresh, setRefresh] = useState(0);
   const [search, setSearch] = useState('');
   const [loadedSearch, setLoadedSearch] = useState('');
+  const [openingTarget, setOpeningTarget] = useState(false);
+  const detailRef = useRef<HTMLDivElement | null>(null);
+  const manager = useWebTerminalManager();
   const preflight = useTargetPreflight(scope, serverId, workspaceId);
 
   useEffect(() => {
@@ -186,13 +193,97 @@ function TargetDirectory({ scope, workspaceId }: RemoteTargetPanelProps & { scop
   const report = moved ? undefined : preflight.report;
   const selectionError = moved ? '工作区位置已变更，请重新选择执行目标' : preflight.error;
   const retryPreflight = preflight.retry;
+  const selectedAgent = preflight.selected?.selector.harness || '';
+  const selectedConnector = Boolean(
+    visibleSelection
+    && visibleSelection.workspace.transport === 'connector'
+    && visibleSelection.workspace.connectorId
+  );
+  const connectorAgentSupported = ['codex', 'claude', 'codebuddy', 'codebuddycn'].includes(selectedAgent);
+  const canOpenConnectorTerminal = Boolean(selectedConnector && connectorAgentSupported && report?.ready && !openingTarget);
+  const connectorActionTip = !visibleSelection
+    ? '当前候选不在本页结果中，请调整筛选或刷新'
+    : !selectedConnector
+      ? 'SSH 工作区的 AI 终端入口在「项目工作空间」或 Work'
+      : !connectorAgentSupported
+        ? '该 Harness 暂不支持从执行目标直接打开 AI 终端'
+        : !report?.ready
+          ? '目标尚未通过全部预检，无法打开 AI 终端'
+          : '按所选工作区、Agent、账号与模型打开 AI 终端';
   useEffect(() => {
     if (moved) retryPreflight();
   }, [moved, retryPreflight]);
+  useEffect(() => {
+    if (!preflight.selected) return;
+    detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [preflight.selected?.id]);
 
   function refreshDirectory() {
     preflight.retry();
     setRefresh((value) => value + 1);
+  }
+
+  async function copySelectedCommand() {
+    if (!preflight.selected) return;
+    const selector = preflight.selected.selector;
+    const quote = (value: string) => /^[A-Za-z0-9_./:@-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
+    const parts = ['aih', 'remote', 'target', 'doctor'];
+    parts.push('--workspace', quote(selector.workspaceId));
+    if (selector.workspaceBinding) parts.push('--workspace-binding', quote(selector.workspaceBinding));
+    if (selector.connectionId) parts.push('--connection', quote(selector.connectionId));
+    parts.push(
+      '--harness', quote(selector.harness),
+      '--provider', quote(selector.provider),
+      '--account', quote(selector.accountRef),
+      '--model', quote(selector.model)
+    );
+    try {
+      await navigator.clipboard.writeText(parts.join(' '));
+      message.success('已复制 CLI 预检命令');
+    } catch {
+      message.error('复制失败，请检查剪贴板权限');
+    }
+  }
+
+  async function openSelectedConnectorAgent() {
+    if (!preflight.selected || !visibleSelection || !canOpenConnectorTerminal) return;
+    const workspace = visibleSelection.workspace;
+    if (workspace.transport !== 'connector' || !workspace.connectorId) return;
+    const agent = preflight.selected.selector.harness as 'codex' | 'claude' | 'codebuddy' | 'codebuddycn';
+    const selector = preflight.selected.selector;
+    setOpeningTarget(true);
+    try {
+      const result = await workspaceConnectorsAPI.openAgentTerminal(workspace.id, agent, {
+        account: selector.accountRef,
+        model: selector.model,
+        connectorId: workspace.connectorId,
+        serverId: selector.serverId,
+        scope
+      });
+      if (
+        !result.ok || !result.sessionKey
+        || result.workspaceId !== workspace.id
+        || result.connectorId !== workspace.connectorId
+        || result.agent !== agent
+        || result.account !== selector.accountRef
+        || result.model !== selector.model
+      ) {
+        throw new Error('Server 返回的终端与所选执行目标不一致');
+      }
+      manager.openTab({
+        sessionKey: result.sessionKey,
+        serverId: manager.serverId,
+        label: result.label || `${workspace.label} · ${agent}`,
+        cwd: result.rootLabel || workspace.rootLabel || '',
+        kind: 'shell'
+      });
+      if (manager.minimized) manager.setMinimized(false);
+    } catch (openError) {
+      const source = openError as { response?: { data?: { message?: string; error?: string } }; message?: string } | null;
+      message.error(`打开 AI 终端失败：${source?.response?.data?.message || source?.response?.data?.error || source?.message || '未知错误'}`);
+    } finally {
+      setOpeningTarget(false);
+    }
   }
 
   return (
@@ -206,11 +297,23 @@ function TargetDirectory({ scope, workspaceId }: RemoteTargetPanelProps & { scop
               <span className="remote-targets-count">
                 {totalCandidates > candidates.length ? `${candidates.length}/${totalCandidates}` : totalCandidates}
               </span>
+              <Tooltip
+                title={(
+                  <div className="remote-targets-help-tooltip">
+                    <strong>执行目标是什么？</strong>
+                    <p>把「工作区目录 × Harness（Agent）× 账号 × 模型」组合成一个可远程执行的目标。</p>
+                    <p>列表展示静态预检结果；点击「选择并预检」会真实检查 SSH / Connector 连通性、账号状态与工具能力。</p>
+                    <p>预检就绪后：本地工作区（connector）可直接打开 AI 终端；也可复制 CLI 命令在终端复现同一目标。</p>
+                  </div>
+                )}
+              >
+                <InfoCircleOutlined className="remote-targets-info" aria-label="执行目标说明" />
+              </Tooltip>
             </div>
             <div className="remote-targets-origin">
               <CloudServerOutlined aria-hidden="true" />
               <span>{serverId ? `Server ${serverId}` : '当前 Server'}</span>
-              <span className="remote-targets-origin-note">候选来自当前 Server 的工作区、Harness、账号与模型目录</span>
+              <span className="remote-targets-origin-note">工作区目录 × Harness（Agent）× 账号 × 模型 → 可执行候选；选择后做真实连通性与账号健康预检</span>
             </div>
           </div>
         </div>
@@ -257,6 +360,89 @@ function TargetDirectory({ scope, workspaceId }: RemoteTargetPanelProps & { scop
         </label>
       </div>
 
+      {preflight.selected ? (
+        <div ref={detailRef} className="remote-target-detail hud-panel hud-panel--sm" aria-live="polite">
+          <div className="remote-target-detail-head">
+            <div className="remote-target-detail-title">
+              <span className="remote-target-detail-kicker">当前目标</span>
+              <strong>{visibleSelection?.workspace.label || preflight.selected.id}</strong>
+              {report ? (
+                <span className="remote-target-detail-summary" data-status={preflightStatus(report)}>
+                  {statusLabel(preflightStatus(report))}
+                </span>
+              ) : null}
+            </div>
+            <span className="remote-target-detail-actions">
+              <Tooltip title="复制可在 CLI 复现同一目标的 aih remote target doctor 命令">
+                <Button size="small" type="text" icon={<CopyOutlined />} onClick={() => void copySelectedCommand()}>
+                  复制 CLI 命令
+                </Button>
+              </Tooltip>
+              <Button size="small" type="text" icon={<ReloadOutlined />} onClick={preflight.retry} loading={preflight.loading}>
+                重新预检
+              </Button>
+              <Button size="small" type="text" onClick={() => preflight.choose(null)}>清除选择</Button>
+            </span>
+          </div>
+          <div className="remote-target-detail-grid">
+            <div className="remote-target-detail-field">
+              <em>工作区</em>
+              <strong title={visibleSelection?.workspace.remoteRoot || visibleSelection?.workspace.rootLabel || preflight.selected.selector.workspaceId}>
+                {visibleSelection?.workspace.label || preflight.selected.selector.workspaceId}
+              </strong>
+            </div>
+            <div className="remote-target-detail-field">
+              <em>Harness / Agent</em>
+              <strong>{preflight.selected.selector.harness}</strong>
+            </div>
+            <div className="remote-target-detail-field">
+              <em>账号</em>
+              <strong title={preflight.selected.selector.accountRef}>{preflight.selected.selector.accountRef}</strong>
+            </div>
+            <div className="remote-target-detail-field">
+              <em>模型</em>
+              <strong title={visibleSelection ? modelLabel(visibleSelection.model) : preflight.selected.selector.model}>
+                {visibleSelection ? modelLabel(visibleSelection.model) : preflight.selected.selector.model}
+              </strong>
+            </div>
+          </div>
+          <div className="remote-target-detail-summary-row">
+            <span className="remote-target-detail-hint">
+              {selectedConnector
+                ? '该组合属于本地工作区（Connector），可直接按所选 Agent / 账号 / 模型打开 AI 终端。'
+                : visibleSelection
+                  ? '该组合属于 SSH 工作区；AI 终端入口在「项目工作空间」或 Work。'
+                  : '当前候选不在本页结果中，请调整筛选或刷新后再操作。'}
+            </span>
+            <span className="remote-target-detail-actions">
+              {selectedConnector ? (
+                <Tooltip title={connectorActionTip}>
+                  <span className="remote-target-action-tooltip">
+                    <Button
+                      size="small"
+                      type="primary"
+                      icon={<CodeOutlined />}
+                      loading={openingTarget}
+                      disabled={!canOpenConnectorTerminal}
+                      onClick={() => void openSelectedConnectorAgent()}
+                    >
+                      打开 AI 终端
+                    </Button>
+                  </span>
+                </Tooltip>
+              ) : null}
+            </span>
+          </div>
+          {!preflight.selected.selector.workspaceBinding ? (
+            <div className="remote-target-detail-note">当前 Server 仅支持本次选择，刷新后请重新选择。</div>
+          ) : null}
+          {selectionError ? (
+            <div className="remote-targets-inline-status" data-status="blocked" role="status">{selectionError}</div>
+          ) : null}
+          {report ? <PreflightStages report={report} /> : null}
+        </div>
+      ) : null}
+
       {state === 'error' ? (
         <div className="remote-targets-inline-status" data-status="blocked" role="status">
           <ExclamationCircleOutlined aria-hidden="true" />
@@ -301,7 +487,7 @@ function TargetDirectory({ scope, workspaceId }: RemoteTargetPanelProps & { scop
             return (
               <li
                 key={candidate.id}
-                className="remote-target-card hud-panel hud-panel--sm"
+                className="remote-target-card hud-panel hud-panel--sm hud-card-lift"
                 data-selected={selected || undefined}
               >
                 <div className="remote-target-card-head">
@@ -334,14 +520,15 @@ function TargetDirectory({ scope, workspaceId }: RemoteTargetPanelProps & { scop
                 </div>
                 <div className="remote-target-card-footer">
                   <code className="remote-target-card-id" title={candidate.id}>{candidate.id}</code>
-                  <Tooltip title="执行实时连通性与账号健康预检">
+                  <Tooltip title={selected ? '重新执行实时连通性与账号健康预检' : '执行实时连通性与账号健康预检'}> 
                     <Button
                       size="small"
+                      type={selected ? 'primary' : 'default'}
                       icon={<DeploymentUnitOutlined />}
                       loading={preflight.loading && preflight.selected?.id === candidate.id}
                       onClick={() => preflight.choose(candidate)}
                     >
-                      选择并预检
+                      {selected ? '已选定 · 重新预检' : '选择并预检'}
                     </Button>
                   </Tooltip>
                 </div>
@@ -376,39 +563,6 @@ function TargetDirectory({ scope, workspaceId }: RemoteTargetPanelProps & { scop
               下一页
             </Button>
           </span>
-        </div>
-      ) : null}
-
-      {preflight.selected ? (
-        <div className="remote-target-detail hud-panel hud-panel--sm" aria-live="polite">
-          <div className="remote-target-detail-head">
-            <div className="remote-target-detail-title">
-              <span className="remote-target-detail-kicker">当前目标</span>
-              <strong>{visibleSelection?.workspace.label || preflight.selected.id}</strong>
-              {report ? (
-                <span className="remote-target-detail-summary" data-status={preflightStatus(report)}>
-                  {statusLabel(preflightStatus(report))}
-                </span>
-              ) : null}
-            </div>
-            <span className="remote-target-detail-actions">
-              <Button size="small" type="text" onClick={preflight.retry} loading={preflight.loading}>重新预检</Button>
-              <Button size="small" type="text" onClick={() => preflight.choose(null)}>清除选择</Button>
-            </span>
-          </div>
-          <div className="remote-target-detail-meta">
-            <span className="remote-target-chip">{preflight.selected.selector.harness}</span>
-            <span className="remote-target-chip">{preflight.selected.selector.model}</span>
-            <code title={preflight.selected.selector.workspaceId}>{preflight.selected.selector.workspaceId}</code>
-            <code title={preflight.selected.selector.accountRef}>{preflight.selected.selector.accountRef}</code>
-          </div>
-          {!preflight.selected.selector.workspaceBinding ? (
-            <div className="remote-target-detail-note">当前 Server 仅支持本次选择，刷新后请重新选择。</div>
-          ) : null}
-          {selectionError ? (
-            <div className="remote-targets-inline-status" data-status="blocked" role="status">{selectionError}</div>
-          ) : null}
-          {report ? <PreflightStages report={report} /> : null}
         </div>
       ) : null}
     </section>

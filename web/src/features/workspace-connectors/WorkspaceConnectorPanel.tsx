@@ -25,8 +25,10 @@ import type {
   WorkspaceDirectoryEntry
 } from './workspace-connectors-model';
 import {
+  approvalModeLabel,
   connectorLocation,
   connectorStateLabel,
+  executionSessionStatusLabel,
   joinWorkspacePath,
   parentWorkspacePath
 } from './workspace-connectors-model';
@@ -43,6 +45,19 @@ function errorMessage(error: unknown): string {
 function formatMoment(value?: number): string {
   if (!value) return '';
   try { return new Date(value).toLocaleString(); } catch { return ''; }
+}
+
+function formatShortMoment(value?: number): string {
+  if (!value) return '';
+  try {
+    return new Date(value).toLocaleString([], {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    });
+  } catch { return ''; }
 }
 
 function formatTokens(value?: number): string {
@@ -455,26 +470,33 @@ function ConnectorDirectory({ scope }: { scope: string }) {
             <span className="ws-connector-section-count">{sessions.length}</span>
           </div>
           <div className="ws-connector-sessions">
-            {sessions.slice(0, 6).map((session) => (
-              <div className="ws-connector-session" key={session.id}>
-                <span className="ws-connector-session-main">
-                  <span className="ws-connector-session-title">
-                    <span className="ws-connector-session-agent">{session.agent}</span>
-                    {session.account ? ` · ${session.account}` : ''}
-                    {session.model ? ` · ${session.model}` : ''}
+            {sessions.slice(0, 6).map((session) => {
+              const workspaceLabel = workspaces.find((workspace) => workspace.id === session.workspaceId)?.label
+                || session.workspaceId;
+              const tokens = formatTokens(session.usage?.totalTokens);
+              const lastEvent = session.events?.[session.events.length - 1]?.type;
+              return (
+                <div className="ws-connector-session" key={session.id}>
+                  <span className="ws-connector-session-main">
+                    <span className="ws-connector-session-title">
+                      <span className="ws-connector-session-agent">{session.agent}</span>
+                      {session.account ? ` · ${session.account}` : ''}
+                      {session.model ? ` · ${session.model}` : ''}
+                    </span>
+                    <span className="ws-connector-meta" title={[session.workspaceId, lastEvent].filter(Boolean).join(' · ')}>
+                      {executionSessionStatusLabel(session.status)} · {workspaceLabel}
+                      {formatShortMoment(session.createdAt) ? ` · ${formatShortMoment(session.createdAt)}` : ''}
+                      {tokens ? ` · ${tokens}` : ''}
+                    </span>
                   </span>
-                  <span className="ws-connector-meta">
-                    {session.status} · {session.events?.[session.events.length - 1]?.type || '-'} · {session.workspaceId} · {formatMoment(session.createdAt)}
-                    {formatTokens(session.usage?.totalTokens) ? ` · ${formatTokens(session.usage?.totalTokens)}` : ''}
-                  </span>
-                </span>
-                {session.status === 'running' || session.status === 'unknown' ? (
-                  <Button size="small" loading={stoppingSession === session.id} onClick={() => void stopSession(session.id)}>
-                    停止
-                  </Button>
-                ) : null}
-              </div>
-            ))}
+                  {session.status === 'running' || session.status === 'unknown' ? (
+                    <Button size="small" loading={stoppingSession === session.id} onClick={() => void stopSession(session.id)}>
+                      停止
+                    </Button>
+                  ) : null}
+                </div>
+              );
+            })}
           </div>
         </div>
       ) : null}
@@ -546,7 +568,7 @@ function ConnectorDirectory({ scope }: { scope: string }) {
       {workspaces.length > 0 ? (
         <ul className="ws-connector-list">
           {workspaces.map((workspace) => (
-            <li key={workspace.id} className="ws-connector-card hud-panel hud-panel--sm" data-state={workspace.state}>
+            <li key={workspace.id} className="ws-connector-card hud-panel hud-panel--sm hud-card-lift" data-state={workspace.state}>
               <div className="ws-connector-card-head">
                 <div className="ws-connector-card-title">
                   <span className="ws-connector-state" data-state={workspace.state}>
@@ -674,17 +696,20 @@ function ConnectorDirectory({ scope }: { scope: string }) {
               </div>
 
               <code className="ws-connector-location" title={connectorLocation(workspace)}>
-                {connectorLocation(workspace)}
+                {workspace.rootLabel || '未上报目录'}
               </code>
 
               <div className="ws-connector-card-meta">
+                {workspace.platform ? (
+                  <span className="ws-connector-meta-chip">{workspace.platform}</span>
+                ) : null}
                 {workspace.state === 'online' ? (
                   <span className="ws-connector-meta-chip">
                     命令执行 {workspace.capabilities?.runCommand ? '已开启' : '已关闭'}
                   </span>
                 ) : null}
                 {approvalModes[workspace.id] ? (
-                  <span className="ws-connector-meta-chip">审批 {approvalModes[workspace.id]}</span>
+                  <span className="ws-connector-meta-chip">审批 {approvalModeLabel(approvalModes[workspace.id])}</span>
                 ) : null}
                 {workspace.liveLastSeenAt || workspace.lastSeenAt ? (
                   <span className="ws-connector-meta-chip">

@@ -83,6 +83,42 @@ body {
   box-shadow: var(--hud-glow-panel-hover, inset 0 1px 0 var(--hud-glass-specular, transparent)) !important;
 }
 
+/* 统一可交互卡片悬停动效：SSH 连接 / 工作空间 / .ssh/config / 执行目标 / 本地工作区共用同一时序。 */
+.hud-card-lift {
+  transition:
+    transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 0.22s ease,
+    box-shadow 0.22s ease,
+    background-color 0.22s ease;
+  will-change: transform;
+}
+
+.hud-card-lift:hover,
+.hud-card-lift:focus-within {
+  transform: translateY(-3px);
+}
+
+.hud-card-lift:hover {
+  border-color: var(--hud-border-glass-hover, color-mix(in srgb, var(--color-accent) 48%, var(--color-border))) !important;
+  box-shadow:
+    inset 0 1px 0 var(--hud-glass-specular, transparent),
+    inset 0 0 28px color-mix(in srgb, var(--color-accent) 11%, transparent) !important;
+}
+
+.hud-card-lift:active {
+  transform: translateY(-1px);
+  transition-duration: 0.08s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-card-lift,
+  .hud-card-lift:hover,
+  .hud-card-lift:focus-within,
+  .hud-card-lift:active {
+    transform: none;
+  }
+}
+
 .hud-panel::before,
 .hud-panel::after,
 .ant-pro-card.unified-section-card::before,

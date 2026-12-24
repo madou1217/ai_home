@@ -1507,10 +1507,13 @@ export default function BrowserView({ requiredServerId, embedded = false, active
               <span className={styles.probeResult}>
                 <SettingStatusTag
                   compact
-                  status={!proxyProbe.available || proxyProbe.challenged ? 'error' : 'applied'}
-                  label={!proxyProbe.available ? '出口不可用' : proxyProbe.challenged ? 'Google 高风险' : '出口正常'}
+                  status={!proxyProbe.available || proxyProbe.challenged ? 'error' : proxyProbe.ipv6 ? 'dirty' : 'applied'}
+                  label={!proxyProbe.available
+                    ? '出口不可用'
+                    : proxyProbe.challenged ? 'Google 高风险' : proxyProbe.ipv6 ? '可达（含 IPv6）' : '出口可达'}
                 />
-                {proxyProbe.ip ? <span className={styles.probeMeta}>{proxyProbe.ip}</span> : null}
+                {proxyProbe.ip ? <span className={styles.probeMeta}>IPv4 {proxyProbe.ip}</span> : null}
+                {proxyProbe.ipv6 ? <span className={styles.probeMeta}>IPv6 {proxyProbe.ipv6}</span> : null}
                 {typeof proxyProbe.elapsedMs === 'number' ? <span className={styles.probeMeta}>{proxyProbe.elapsedMs} ms</span> : null}
                 {proxyProbe.error && proxyProbe.error !== 'proxy_unavailable' ? <span className={styles.probeMeta}>{proxyProbe.error}</span> : null}
               </span>
@@ -1518,7 +1521,7 @@ export default function BrowserView({ requiredServerId, embedded = false, active
             {proxyProbeError ? <span className={styles.probeError}>{proxyProbeError}</span> : null}
           </div>
           <p className={styles.optionNote}>
-            预检会通过该出口请求一次 Google，只判断该出口当前是否已被标记；不保证之后不出现验证码。
+            预检走 Server 的 HTTP 路径（优先 IPv4）；若同时列出 IPv6，浏览器仍可能经 IPv6 触发验证码。结果只是一次采样，不保证之后不出现验证码。
           </p>
           {fingerprintError ? <p className={styles.optionNote}>{fingerprintError}</p> : null}
           <p className={styles.optionNote}>

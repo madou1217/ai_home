@@ -198,6 +198,18 @@ func (r accountBrowserLiveScopeResolver) ProbeProxy(ctx context.Context, selecto
 		_ = response.Body.Close()
 		out.IP = strings.TrimSpace(string(raw))
 	}
+	// The browser's page load may use the exit's IPv6 path, which has a
+	// different reputation. Report it so the UI does not imply more than the
+	// IPv4 sample proves. A missing IPv6 is normal, not an error.
+	ipv6Ctx, cancelIPv6 := context.WithTimeout(ctx, 6*time.Second)
+	if request, reqErr := http.NewRequestWithContext(ipv6Ctx, http.MethodGet, "https://api6.ipify.org", nil); reqErr == nil {
+		if response, ipErr := client.Do(request); ipErr == nil {
+			raw, _ := io.ReadAll(io.LimitReader(response.Body, 128))
+			_ = response.Body.Close()
+			out.IPv6 = strings.TrimSpace(string(raw))
+		}
+	}
+	cancelIPv6()
 
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://www.google.com/search?q=aih+exit+check&hl=en&gl=us", nil)
 	if err != nil {

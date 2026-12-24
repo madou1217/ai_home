@@ -216,28 +216,22 @@ func (p *segmentAuthorityPair) loadRuntimeRuns(ctx context.Context, root string,
 		}
 	}()
 	expected := p.record.Counts
-	first, _, e := p.loadGeneration(ctx, w, h.ChainDigest, h.basePrevious(), durable, p.remainingPins(p))
-	if e != nil {
-		return nil, e
-	}
-	run, e := buildGenerationRun(ctx, root, first)
+	run, _, e := p.loadStreamingGeneration(ctx, root, w, h.ChainDigest, h.basePrevious(), durable, p.remainingPins(p))
 	if e != nil {
 		return nil, e
 	}
 	runs = append(runs, run)
-	first = nil
 	for _, g := range log {
 		if g.Source.Revision > w.record.Revision {
 			return nil, ErrHistorySegments
 		}
 		child := p.child(g.Source)
-		part, actual, e := child.loadGeneration(ctx, w, g.Digest, g.PreviousDigest, durable, p.remainingPins(child))
-		if e != nil || actual != g {
-			return nil, ErrHistorySegments
-		}
-		run, e := buildGenerationRun(ctx, root, part)
+		run, actual, e := child.loadStreamingGeneration(ctx, root, w, g.Digest, g.PreviousDigest, durable, p.remainingPins(child))
 		if e != nil {
 			return nil, e
+		}
+		if actual != g {
+			return nil, errors.Join(ErrHistorySegments, run.close())
 		}
 		runs = append(runs, run)
 		for i, n := range g.Source.Counts {

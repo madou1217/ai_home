@@ -341,14 +341,43 @@ func (p *segmentAuthorityPair) loadGeneration(ctx context.Context, w *witnessOwn
 	return p.loadGenerationRows(ctx, w, expected, previous, durable, maxPins, nil)
 }
 func (p *segmentAuthorityPair) loadGenerationRows(ctx context.Context, w *witnessOwner, expected, previous string, durable bool, maxPins [2]int, sink func(int, []any, []byte) error) (*receiptIndex, wire.HistorySegmentGeneration, error) {
+	return p.loadGenerationWithSink(ctx, w, expected, previous, durable, maxPins, "", sink)
+}
 
+// A nonempty scratchRoot keeps parser joins and uniqueness checks on private
+// disposable disk indexes. The legacy typed-map callers remain unchanged.
+// Nothing produced by sink is admitted until both replicas and commitments pass.
+func (p *segmentAuthorityPair) loadGenerationWithSink(ctx context.Context, w *witnessOwner, expected, previous string, durable bool, maxPins [2]int, scratchRoot string, sink func(int, []any, []byte) error) (idx *receiptIndex, generation wire.HistorySegmentGeneration, err error) {
 	r := p.record
-	idx := &receiptIndex{entries: make(map[receiptIndexKey]receiptIndexEntry), digest: expected}
+	idx = &receiptIndex{digest: expected}
+	if scratchRoot == "" {
+		idx.entries = make(map[receiptIndexKey]receiptIndexEntry)
+	}
+	var scratch [2]*segmentDiskIndex
+	defer func() {
+		for _, disk := range scratch {
+			if disk != nil {
+				err = errors.Join(err, disk.file.Close())
+			}
+		}
+		err = errors.Join(err, ctx.Err())
+		if err != nil {
+			idx = nil
+			generation = wire.HistorySegmentGeneration{}
+		}
+	}()
 	var first []byte
-	var generation wire.HistorySegmentGeneration
 	for i, d := range p.dirs {
 		delta := newSegmentChainDelta(nil, [5]int64{}, 0)
 		parser := &archiveLookupParser{ctx: ctx, binding: w.binding, record: r, key: archiveLookupKey{kind: 3}, rowSink: delta.row}
+		if scratchRoot != "" {
+			var e error
+			scratch[i], e = newSegmentDiskIndex(ctx, scratchRoot, r)
+			if e != nil {
+				return nil, wire.HistorySegmentGeneration{}, e
+			}
+			parser.diskIndex = scratch[i]
+		}
 		if i == 0 {
 			if sink != nil {
 				parser.rowSink = func(kind int, v []any, raw []byte) error {
@@ -358,17 +387,19 @@ func (p *segmentAuthorityPair) loadGenerationRows(ctx context.Context, w *witnes
 					return sink(kind, v, raw)
 				}
 			}
-			parser.historySink = idx.history.collect
-			parser.receiptSink = func(sender, id string, digest []byte, expiry int64) error {
-				k := receiptIndexKey{sender, id}
-				if _, found := idx.entries[k]; found {
-					return ErrHistorySegments
+			if scratchRoot == "" {
+				parser.historySink = idx.history.collect
+				parser.receiptSink = func(sender, id string, digest []byte, expiry int64) error {
+					k := receiptIndexKey{sender, id}
+					if _, found := idx.entries[k]; found {
+						return ErrHistorySegments
+					}
+					var v receiptIndexEntry
+					copy(v.digest[:], digest)
+					v.expiry = expiry
+					idx.entries[k] = v
+					return nil
 				}
-				var v receiptIndexEntry
-				copy(v.digest[:], digest)
-				v.expiry = expiry
-				idx.entries[k] = v
-				return nil
 			}
 		}
 		reader := segmentMemberReader(readSegmentMember)
@@ -411,7 +442,9 @@ func (p *segmentAuthorityPair) loadGenerationRows(ctx context.Context, w *witnes
 		}
 		if i == 0 {
 			first = raw
-			idx.history.exchange = parser.exchange
+			if scratchRoot == "" {
+				idx.history.exchange = parser.exchange
+			}
 		} else if !bytes.Equal(first, raw) {
 			return nil, wire.HistorySegmentGeneration{}, ErrHistorySegments
 		}
@@ -438,7 +471,7 @@ func (p *segmentAuthorityPair) loadGenerationRows(ctx context.Context, w *witnes
 			}
 		}
 	}
-	if int64(len(idx.entries)) != r.Counts[3] {
+	if scratchRoot == "" && int64(len(idx.entries)) != r.Counts[3] {
 		return nil, wire.HistorySegmentGeneration{}, ErrHistorySegments
 	}
 	if e := ctx.Err(); e != nil {

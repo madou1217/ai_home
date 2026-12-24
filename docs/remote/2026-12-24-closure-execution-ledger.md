@@ -1,0 +1,46 @@
+# 2026-12-24 远程开发与网络系统顺序闭环执行台账
+
+用户目标：按12-24审计建议依次完成原handoff；RemoteFS是核心业务链，不以剪贴板或构建专项替代。完整范围仍是R01–R18、98子项、W1–W9及六条最终门禁。
+
+## 本阶段owner与边界
+
+- owner：本Codex执行会话 `01a2a883-391b-7241-8b80-a81cd6cc89d4`。
+- 基点：`294402af6bbf531a6dbf25341ef05b235740a1b7`。临时branch：`fix/remote-network-closure-20261224`；worktree：`/private/tmp/aih-remote-closure-20261224.tuJENB`。
+- 不触碰主工作区账号/登录/UI同伴改动，不写测试用例。证据仅放主工作区`.test-artifacts/remote-network-closure-20261224/`，不提交证据或凭据。
+- W6允许源码：`internal/adapters/networkidentity/clipboard_segment_authority.go`、`clipboard_runtime_generation_runs.go`、新增`clipboard_runtime_streaming_generation.go`；必需依赖只在独立审查确认后显式扩展。文档允许本台账、Clipboard指南第44/45节和R15索引的本人hunk。
+- 交付：固定diff/版本，真实CLI与真实设备验证，独立review，显式pathspec scoped commit；核对同伴索引与main后再集成推送。未通过review不提交为已完成，不用本地构建冒称业务验收。
+
+## 顺序与退出门禁
+
+| 阶段 | 范围 | 退出门禁 | 当前状态 |
+|---|---|---|---|
+| 1 / W6 | R15/C08单代流式化 | 来源追溯；两副本/原始行及既有认证语义不变；2048行有界run；真实Mac/Windows/AWS专项及RSS/磁盘/句柄；独立review；scoped提交/推送 | 恢复调查/实现准备，未闭环 |
+| 2 / W7 | 长期累计容量与产品接入 | 先ADR/独立设计审查；不简单放大常数；完整永久历史/迁移/旧版拒绝/前后像与回退；宿主自动采集与证书 | 待W6通过后顺序推进 |
+| 3 / RemoteFS联验 | W1–W4/R01–R14及R17 | 非Mirror AWS Agent→真实权威项目；文件/命令/PTY/Watch；六写者/原子保存/同FD与mutation恢复；平台/Harness矩阵按实际边界 | 后续限定报告已有，当前候选待复验 |
+| 4 / R16 | G01–G08 | 同项目链路A/B、独立故障域多出口、p50/p95/p99/资源/丢包/QoS与对照 | 未闭环 |
+| 5 / R17 | I01–I06 | 真跨机故障矩阵及按真实时钟完整24/48h、盘面/回执独立核验；不得用短跑折算 | 未闭环 |
+| 6 / R18 | H/J/K生产门禁 | 固定候选跨平台制品、独立评审、签名/OS/证书门禁、授权部署/迁移回滚/开机恢复、最终文档清理 | 未闭环 |
+
+## 2026-12-24当前事实
+
+- 旧C03树及指定新文件/四日志当前缺失；原源码恢复尚未成功，不把新实现冒充已恢复原稿。Git只读fsck发现既有`.DS_Store`无效ref与commit-graph缺对象，已保存原始输出；本任务不修改/修复共享Git元数据。
+- 独立reviewer_subagent首次调用终态为503：`No available Codex account`。此为显式可观察review能力失败，不是审查通过；恢复独立审查或取得人工认可前不关闭W6审查门禁。
+- 生产/全局状态仍未闭环；阶段完成须按上述门禁逐项追加真实证据与提交。
+
+## W6候选实现与首批真实链路（2026-12-24，未签收）
+
+- 新实现只在本任务worktree修改上述三文件。`loadGenerationWithSink`为两个副本分别使用现有private scratch，旧map入口保留；每2048输入行编码至最多6144固定记录，二路有界归并，最终复用既有全代/跨代计数、父项与outbox二级索引验证。既有格式/算法/密钥/配额不变。
+- 来源恢复：30,346棵不可达tree及18,622个大小受限候选blob检索没有原新文件/helper；不是“原稿已恢复”。旧稿hash未知，不声称新候选与旧稿等价。
+- 静态边界：focused `go build ./internal/adapters/networkidentity`、`go vet ./internal/adapters/networkidentity`通过；Mac CLI构建、Linux ARM64/Windows AMD64交叉构建通过。这不是生产或真机全验；全仓build正在独立收集。
+- 真实CLI：两个新私有安装，原生loopback key stage/confirm/commit完成3代，真实exchange/confirmed归档；原生CLI依次完成v2/v3/v4/v5/v6/v7/v8/v9/v10屏障/迁移、双副本stage与chain-preview、v10正式bind和capacity对账。没有SQL注入历史，也没有伪造用户审批或已有数据。
+- 长批次：专属操作进程正在真实生成第4–1103代key轮换，以生成超过2048行的单代可归档历史；执行回执逐条写入`.test-artifacts/remote-network-closure-20261224/runtime-rotation-events.jsonl`，终态/进度见`runtime-rotation-state.json`。该过程失败即停止、不重放未知结果，不是48h soak。
+- Review能力：reviewer_subagent首次503；固定Claude账号22原生无工具审查在180秒终止，没有输出审查意见（launcher报告签名/SIGKILL、模型告警）。随后固定Codex账号44的native_review已实际启动；须读取其终态和具体意见，不把启动或超时计为APPROVE。
+- 当前阶段仍不满足独立审查、跨设备全矩阵与资源门禁，尚未提交/推送。
+
+## W6源码checkpoint前的最新进展（限定，不关闭完整W6）
+
+- 独立native_review同一Codex会话续接退出0，APPROVE；其静态范围不代表真机验收。全仓`go build ./...`也已退出0。
+- Mac真实1100次轮换形成2200行delta，跨2048批次；随后真实填满32代，超额拒绝不改checkpoint，32→1换代、下次追加与启动对账通过。缺一副本清单拒绝/恢复、离线SIGINT取消的checkpoint不变均有原始证据。
+- Windows owner错误定位为操作脚本提供的非private见证目录；现有root与文件owner校验没有放宽。精确阶段续接后，同源码制品已在Windows真机完成v2→v10、双副本绑定和4条历史启动对账。Windows大容量/32代仍待验。
+- 2266行五轮基线/候选对照中位66.2/105.4ms、峰值RSS约52.8/53.6MB；样本显示小数据启动开销增加，不能声称性能改善或关闭R16。
+- 将上述已审查逻辑实现及必要文档做scoped源码checkpoint；不是完整W6签收，不推进安全格式改动或生产升级。后续真机/容量门禁保持打开。

@@ -275,6 +275,19 @@ export async function probeBrowserProxy(selector: string, signal?: AbortSignal):
   return value.probe;
 }
 
+// Start the stored exit's local entry ahead of the first precheck. Best
+// effort: failures are silent and surface through the probe itself.
+export async function warmBrowserProxy(selector: string): Promise<void> {
+  const target = resolveActiveTransportTarget();
+  const response = await fetchAuthorizedWebUiResource(`${basePath}/proxy-warm`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ selector }),
+    cache: 'no-store',
+  }, target);
+  void response.body?.cancel().catch(() => {});
+}
+
 // Open pages of a running source browser. Fetched only when the user opens the
 // import picker; the server never launches that browser for this.
 export async function readBrowserTabs(browser: string, signal?: AbortSignal): Promise<BrowserTab[]> {

@@ -149,6 +149,12 @@ type ProxyProbe interface {
 	ProbeProxy(context.Context, string) (ProxyProbeResult, error)
 }
 
+// ProxyWarmer starts an exit entry ahead of the first precheck. It performs no
+// network probe and never launches a browser.
+type ProxyWarmer interface {
+	WarmProxy(context.Context, string) error
+}
+
 // Runtime is the transport-facing port implemented by the browser view runtime.
 type Runtime interface {
 	Supported() bool
@@ -218,6 +224,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveSessionDelete(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == BasePath+"/proxy-probe":
 		h.serveProxyProbe(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == BasePath+"/proxy-warm":
+		h.serveProxyWarm(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == BasePath+"/resume":
 		h.serveResume(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == BasePath+"/fingerprint":

@@ -162,6 +162,19 @@ func (r accountBrowserLiveScopeResolver) BindProxy(ctx context.Context, scope we
 	return scope, nil
 }
 
+// WarmProxy starts the selected exit's local entry so the first precheck only
+// pays the network sample, not the entry/lease startup.
+func (r accountBrowserLiveScopeResolver) WarmProxy(ctx context.Context, selector string) error {
+	if r.proxies == nil || strings.TrimSpace(selector) == "" {
+		return webuiaccountbrowserliveapi.ErrProxyUnavailable
+	}
+	entry, err := r.proxies.Ensure(ctx, selector)
+	if err != nil || strings.TrimSpace(entry.URL) == "" {
+		return webuiaccountbrowserliveapi.ErrProxyUnavailable
+	}
+	return nil
+}
+
 // ProbeProxy checks one exit through its own local entry. It never falls back
 // to the host's direct route and never launches a browser.
 func (r accountBrowserLiveScopeResolver) ProbeProxy(ctx context.Context, selector string) (webuiaccountbrowserliveapi.ProxyProbeResult, error) {
@@ -402,6 +415,7 @@ func buildWebUIAccountBrowserLiveRoutes(deps webuiRouteDependencies) ([]webuiRou
 		{Pattern: "GET " + webuiaccountbrowserliveapi.BasePath + "/sessions", Handler: handler},
 		{Pattern: "POST " + webuiaccountbrowserliveapi.BasePath + "/sessions/delete", Handler: handler},
 		{Pattern: "POST " + webuiaccountbrowserliveapi.BasePath + "/proxy-probe", Handler: handler},
+		{Pattern: "POST " + webuiaccountbrowserliveapi.BasePath + "/proxy-warm", Handler: handler},
 		{Pattern: "POST " + webuiaccountbrowserliveapi.BasePath + "/resume", Handler: handler},
 		{Pattern: "POST " + webuiaccountbrowserliveapi.BasePath + "/fingerprint", Handler: handler},
 		{Pattern: "POST " + webuiaccountbrowserliveapi.BasePath + "/fingerprint/update", Handler: handler},

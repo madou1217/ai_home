@@ -23,7 +23,7 @@ import InlineNote from '@/components/ui/InlineNote';
 import SettingStatusTag, { type SettingStatusState } from '@/components/ui/SettingStatusTag';
 import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
 import { useProxyCandidates } from '@/features/proxy-serve/use-proxy-candidates';
-import { connectBrowserSurface, importBrowserTab, probeBrowserProxy, readBrowserCapabilities, readBrowserFingerprint, readBrowserResume, readBrowserSources, readBrowserTabs, resetBrowserFingerprint, updateBrowserFingerprint, type BrowserCapabilities, type BrowserFingerprint, type BrowserProxyProbe, type BrowserResume, type BrowserSources, type BrowserSurfaceEvent, type BrowserSurfaceScope, type BrowserTab } from './browser-view-client';
+import { connectBrowserSurface, importBrowserTab, probeBrowserProxy, warmBrowserProxy, readBrowserCapabilities, readBrowserFingerprint, readBrowserResume, readBrowserSources, readBrowserTabs, resetBrowserFingerprint, updateBrowserFingerprint, type BrowserCapabilities, type BrowserFingerprint, type BrowserProxyProbe, type BrowserResume, type BrowserSources, type BrowserSurfaceEvent, type BrowserSurfaceScope, type BrowserTab } from './browser-view-client';
 import BrowserTextComposer from './BrowserTextComposer';
 import { useBrowserViewInput } from './browser-view-input';
 import { browserViewErrorMessage } from './browser-view-errors';
@@ -541,6 +541,7 @@ export default function BrowserView({ requiredServerId, embedded = false, active
   const confirmationRef = useRef<ReturnType<typeof Modal.confirm> | null>(null);
   const retryCapabilitiesRef = useRef<(() => void) | null>(null);
   const lastResizeRef = useRef('');
+  const warmedProxyRef = useRef<{ selector: string; at: number }>({ selector: '', at: 0 });
 
   const send = useCallback((command: Record<string, unknown>) => {
     const snapshot = capabilityRef.current;
@@ -696,6 +697,20 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     });
     return () => { alive = false; controller.abort(); };
   }, [requestedScopeKey, target.scopeKey]);
+
+  // Start the stored exit entry while the page is open, so opening the
+  // fingerprint editor or running the precheck does not pay the cold startup.
+  // The request is intentionally not aborted on unmount: the server should
+  // finish warming even if the user navigates within the app.
+  useEffect(() => {
+    if (!visible) return;
+    const selector = String(fingerprint?.proxySelector || '').trim();
+    if (!selector || fingerprint?.proxyMode === 'direct') return;
+    const now = Date.now();
+    if (warmedProxyRef.current.selector === selector && now - warmedProxyRef.current.at < 60_000) return;
+    warmedProxyRef.current = { selector, at: now };
+    void warmBrowserProxy(selector).catch(() => {});
+  }, [fingerprint?.proxySelector, fingerprint?.proxyMode, visible]);
 
   const openFingerprintEditor = useCallback(() => {
     // The editor stays reachable even when the read failed: defaults are a

@@ -903,4 +903,4 @@ aih network clipboard-e2ee history-segment-authority-repack-recover RUNNING_REVI
 
 2026-12-24隔离真实CLI已完成：两新身份原生key stage/confirm/commit、v2→v10迁移、2200行新增历史跨2048边界、32代限制拒绝及32→1换代后继续追加；独立副本清单暂缺时拒绝、恢复后完整对账通过。Windows 11真机同源码制品完成两私有身份的原生协议及v2→v10绑定、启动与容量对账（4条历史，非Windows大容量结果）。三文件独立native review为APPROVE，仅限静态源码。未注入SQL、未新增或执行测试用例。
 
-当前2266条真实历史的五轮交替离线capacity对照中，新候选中位约105ms、基线约66ms，峰值RSS分别约53.6/52.8MB；这是小数据范围的实测开销，不是最高容量、冷启动或性能改善证明。Windows大容量/32代、AWS真机、其余三类历史及更广故障/资源上限仍需继续；本节不关闭W6/R15、R16–R18或生产门禁。完整范围与证据见[本阶段记录](2026-12-24-clipboard-streaming-generation.md)。
+当前2266条真实历史的五轮交替离线capacity对照中，新候选中位约105ms、基线约66ms，峰值RSS分别约53.6/52.8MB；这是小数据范围的实测开销，不是最高容量、冷启动或性能改善证明。2026-12-25 Windows/WSL已补验真实1100次轮换的大批次、32代、32→1换代及下次追加；最终均为2266行`[0,1133,1133,0,0]`，并用d7固定CLI在Mac/Windows/WSL重开、保持NodeID与checkpoint。AWS真机、其余三类非空历史及更广故障/最大配额资源仍需继续；Disposition归档还需真实24h老化且cursor已被取代，不能用改时钟/SQL造旧数据。本节不关闭W6/R15、R16–R18或生产门禁。完整范围、资源误差注记和证据见[本阶段记录](2026-12-24-clipboard-streaming-generation.md)及[12-25固定候选实测](2026-12-25-fixed-candidate-real-closure.md)。

@@ -41,7 +41,7 @@ reviewer_subagent首次返回503，随后走native_review。固定Codex账号44�
 | 一副本清单暂不可用 | capacity安全拒绝；恢复同一原文件后成功，文件哈希及源checkpoint不变 |
 | 操作员SIGINT取消离线capacity | exit 130，源checkpoint不变；仅证明进程取消，不冒称所有库内取消/close失败路径已实测 |
 
-## Windows真机
+## Windows真机（12-24首批）
 
 Windows 11 `10.0.26300.0` AMD64，通过既有Windows SSH认证连接，专属Temp目录接收同源码交叉制品；本机/远端SHA256均为`283339c915c44df1aa180014b3e7e8fc7158e12210be14eecb1e5eca546609b0`。
 
@@ -71,6 +71,16 @@ Windows 11 `10.0.26300.0` AMD64，通过既有Windows SSH认证连接，专属Te
 - `w6-live-failure-recovery-events.json`、`w6-real-capacity-resource-comparison.json`：拒绝/恢复/取消与实测资源。
 - `w6-windows-live-operations-v5.stdout`及各失败版本stderr：真实Windows边界。
 
-仍需：Windows大容量和32代、AWS当前可达入口/完整真机、receipt/outbox/disposition三类更广覆盖、资源上界/取消/写入与close失败矩阵，以及固定最终候选的跨平台回归。现有SSH记录的AWS悉尼节点连接失败；registry还存在日本节点线索，必须继续刷新，不把旧失败直接当作永久外部阻塞。
+本首批记录时仍需：Windows大容量和32代、AWS当前可达入口/完整真机、receipt/outbox/disposition三类更广覆盖、资源上界/取消/写入与close失败矩阵，以及固定最终候选的跨平台回归。现有SSH记录的AWS悉尼节点连接失败；registry还存在日本节点线索，必须继续刷新，不把旧失败直接当作永久外部阻塞。
 
 长期归档上限仍是32代/64MiB/262144行；W7必须先设计及独立评审，不能简单放大常数。RemoteFS全平台/六写者/同FD/在途mutation恢复、性能对照、24/48h与生产门禁尚未完成，不在本阶段关闭。
+
+## 2026-12-25后续实证更新
+
+本节补充当前结果，不抹掉12-24首批及失败原始回执。Windows和WSL的大批次、32代、正式repack及下次追加已通过；最终均2266行，五类计数`[0,1133,1133,0,0]`，其余三类仍为空。两端真实缺副本拒绝/原样恢复也已完成，checkpoint不变。三份W6源码在原审查、c2源码checkpoint和d7构建前置之间SHA256完全相同。
+
+完整Server交叉构建另发现公共代码引用Darwin-only浏览器ID常量，已以两文件恒值移动修复并独立审查、提交和推送`d7f4e5f14`。该固定候选的八个CLI/Server制品保留clean VCS身份；Mac/Windows/WSL又各用新CLI重开同一真实历史，NodeID/checkpoint保持且reconciled。真实历史生成的原制品与新候选重开分别记录，不把它们混成一轮重新轮换。
+
+Windows五轮容量命令采样最大working set 42,881,024B、句柄215、spool apparent 2,359,296B；WSL `wait4`最大RSS 54,218,752B，FD高水位因内核进程隐私限制未完整观察。不是最大配额/RSS上限或跨OS性能对比。旧Mac五轮基线/候选对照结论不变，不能声称性能改善。
+
+AWS、非空receipt/outbox/disposition更广覆盖、最大配额与完整故障矩阵仍未完成；不能关闭W6/R15。Disposition归档真实24h老化未开始，不能通过时钟或SQL造旧数据。RemoteFS核心链的独立实证、退出码和watch失败计数亦保持限定边界，见[12-25记录](2026-12-25-fixed-candidate-real-closure.md)及执行台账。

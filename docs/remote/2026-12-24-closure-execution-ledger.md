@@ -14,9 +14,9 @@
 
 | 阶段 | 范围 | 退出门禁 | 当前状态 |
 |---|---|---|---|
-| 1 / W6 | R15/C08单代流式化 | 来源追溯；两副本/原始行及既有认证语义不变；2048行有界run；真实Mac/Windows/AWS专项及RSS/磁盘/句柄；独立review；scoped提交/推送 | 恢复调查/实现准备，未闭环 |
+| 1 / W6 | R15/C08单代流式化 | 来源追溯；两副本/原始行及既有认证语义不变；2048行有界run；真实Mac/Windows/AWS专项及RSS/磁盘/句柄；独立review；scoped提交/推送 | 源码c2cec391d与跨平台构建前置d7f4e5f14已审查、提交和推送；Mac/Windows/WSL限定真实链已补验，完整W6仍未闭环 |
 | 2 / W7 | 长期累计容量与产品接入 | 先ADR/独立设计审查；不简单放大常数；完整永久历史/迁移/旧版拒绝/前后像与回退；宿主自动采集与证书 | 待W6通过后顺序推进 |
-| 3 / RemoteFS联验 | W1–W4/R01–R14及R17 | 非Mirror AWS Agent→真实权威项目；文件/命令/PTY/Watch；六写者/原子保存/同FD与mutation恢复；平台/Harness矩阵按实际边界 | 后续限定报告已有，当前候选待复验 |
+| 3 / RemoteFS联验 | W1–W4/R01–R14及R17 | 非Mirror AWS Agent→真实权威项目；文件/命令/PTY/Watch；六写者/原子保存/同FD与mutation恢复；平台/Harness矩阵按实际边界 | d7f4e5f14的Mac APFS→WSL FUSE核心文件链限定复验通过；AWS Agent、全部Harness/平台、命令/PTY及在途mutation矩阵仍未签收 |
 | 4 / R16 | G01–G08 | 同项目链路A/B、独立故障域多出口、p50/p95/p99/资源/丢包/QoS与对照 | 未闭环 |
 | 5 / R17 | I01–I06 | 真跨机故障矩阵及按真实时钟完整24/48h、盘面/回执独立核验；不得用短跑折算 | 未闭环 |
 | 6 / R18 | H/J/K生产门禁 | 固定候选跨平台制品、独立评审、签名/OS/证书门禁、授权部署/迁移回滚/开机恢复、最终文档清理 | 未闭环 |
@@ -44,3 +44,16 @@
 - Windows owner错误定位为操作脚本提供的非private见证目录；现有root与文件owner校验没有放宽。精确阶段续接后，同源码制品已在Windows真机完成v2→v10、双副本绑定和4条历史启动对账。Windows大容量/32代仍待验。
 - 2266行五轮基线/候选对照中位66.2/105.4ms、峰值RSS约52.8/53.6MB；样本显示小数据启动开销增加，不能声称性能改善或关闭R16。
 - 将上述已审查逻辑实现及必要文档做scoped源码checkpoint；不是完整W6签收，不推进安全格式改动或生产升级。后续真机/容量门禁保持打开。
+
+## 2026-12-25固定候选补验与真实RemoteFS（不关闭全局门禁）
+
+- owner不变。本轮新增必要前置经同一独立native reviewer先`APPROVE_SCOPE`、再核对实际diff `APPROVE`：把原Darwin专有的两个不变浏览器ID常量移到公共`types.go`，解决Linux/Windows完整Server构建引用缺符号；仅`internal/runtime/accountbrowserhost/{identity_darwin.go,types.go}`，提交`d7f4e5f14`。没有启用Linux浏览器、放宽签名/ACL或修改同伴账号/登录源码。
+- W6源码checkpoint `c2cec391d`和前置`d7f4e5f14`均已推到远端main并读取refs复核；AWS受管租约仍409。推送只使用已启用代理池的本次443租约，明确不是AWS出口，用完已释放，没有放开CONNECT 22或改全局配置。同伴非本任务index、tracked diff和untracked内容前后哈希一致。
+- 固定源码候选`d7f4e5f14d0b6b76cc9444d70d35f4a4549b39b8`，归档SHA256 `41f0e6759983718dd6ae99b1a791271da809a2f162702746779691feac37a30f`。Darwin ARM64/Linux AMD64/Windows AMD64全仓build及相关browser包vet退出0；另有Linux ARM64 CLI/Server构建。八个制品均记录clean VCS身份；不把交叉构建当AWS/Windows Server生产实测。
+- Windows与WSL均完成1100次真实原生key轮换、2200行delta跨2048批次、填满32代、32→1 repack和下次追加。最终五类计数均`[0,1133,1133,0,0]`。本轮还用d7固定CLI在Mac/Windows/WSL各重开原真实历史，NodeID、checkpoint均不变且capacity reconciled。历史生成与新候选重开分开记账，不重放协议、不复制identity跨设备、不注入SQL。
+- Windows、WSL分别缺一真实副本manifest时拒绝，原文件恢复后对账成功且同hash、同checkpoint。仅Mac原批次已额外实证满32代的第33代拒绝；不能补称Windows/WSL也做过该拒绝。资源仅小样本；Linux进程隐私使FD观察不完整，没有关闭保护。
+- RemoteFS为新的私有Mac APFS权威项目，经原生Connector、已有Windows SSH回环转发、隔离WSL Hub和`fuse.aih-remotefs`，非Mirror。6写者×200=1200条唯一追加、30次原子保存、真实Hub SIGKILL后原读/写FD续传、7文件Mac盘面独立hash一致、相对链接/逃逸拒绝、原生外部Watch事件通过。未运行AWS Agent、Provider、RemoteExec或PTY，未模拟人工批准。
+- 本任务FUSE/Hub/转发已停止；Mac Connector受控SIGTERM退出130，不冒称0。离线`recovery inspect`与`writers`均为空，journal 1314/1314 terminal、uncertain=0，未ack或重放。mount统计仍有watchFailures=4/watchResets=3，未逐次归因，不能关闭无失败Watch/全恢复门禁。
+- 仍待：其余三类非空历史与更广负例、真实AWS、最大配额资源/取消/写入/close矩阵、W7设计实施、全平台/Harness/命令/PTY/在途mutation、R16、按真实时钟完整24/48h和R18授权生产门禁。Disposition归档要求retired_at自然老化至少24h且cursor已被取代；不能改时钟或改SQL补历史。本轮未启动该老化批次或合格24/48h soak。
+
+完整方法、证据误差注记、原始文件索引与剩余边界见[12-25固定候选实测记录](2026-12-25-fixed-candidate-real-closure.md)。这些是限定checkpoint，不是全W6/W7或R01–R18签收。工作树commits均已进入main，删除临时worktree/branch仍须另行授权；未擅自清理。

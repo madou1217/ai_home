@@ -247,6 +247,15 @@ func (d *WorkDispatcher) closedStageModel(ctx context.Context, s *chatruntime.Se
 		proof, err = target.ReadKilledStageContext(ctx, file)
 	} else {
 		proof, err = target.ReadStageContext(ctx, file)
+		if err != nil && end.Type == "turn.failed" {
+			failure, _ := end.Payload["error"].(map[string]any)
+			if failure["code"] == "codex_tool_order_capacity" {
+				// The provider may not append a native abort marker after the runtime
+				// reports a bounded tool-order failure. Accept the same stable,
+				// idle-session settings proof that the overflow path uses.
+				proof, err = target.ReadKilledStageContext(ctx, file)
+			}
+		}
 	}
 	if err != nil && !errors.Is(err, codexrollout.ErrStageContext) {
 		return "", requirements.ErrStageEvidenceUnavailable

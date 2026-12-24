@@ -48,7 +48,7 @@ export function useProxyCandidates() {
     { value: 'auto', label: '自动选择 · 可用出口', disabled: !candidates.some(item => item.available) },
     ...Array.from(bySelector, ([value, item]) => ({
       value,
-      label: `${item.name || item.id} · ${item.source === 'ssh' ? 'SSH' : '出口池'} · ${item.id}${item.available ? '' : '（不可用）'}`,
+      label: `${item.name || item.id} · ${item.source === 'ssh' ? 'SSH' : '出口池'} · ${item.id}${item.available ? '' : `（${item.error || '不可用'}）`}`,
       disabled: !item.available
     }))
   ], [bySelector, candidates]);
@@ -61,7 +61,8 @@ export function useProxyCandidates() {
     if (!loaded) return '正在核实出口';
     if (key === 'auto') return options[0].disabled ? '没有可用出口' : '';
     if (!item) return '所选出口已不存在或尚未启动，请重新选择';
-    return item.available ? '' : '所选出口暂不可用，请恢复或重新选择';
+    if (item.available) return '';
+    return item.error ? `所选出口暂不可用：${item.error}` : '所选出口暂不可用，请恢复或重新选择';
   };
   const label = (value?: string) => value && (bySelector.get(value)?.name || value);
   return { options, bySelector, issue, label, refresh, problem };

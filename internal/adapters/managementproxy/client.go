@@ -302,10 +302,18 @@ func (client *Client) LeaseWorking(ctx context.Context, selector string, maxCand
 		}
 		finish()
 		if err == nil && ctx.Err() == nil {
+			client.RecordOutcome(id, true, "")
 			return lease, nil
 		}
 		if lease.ID != "" {
 			client.release(lease.ID, time.Second)
+		}
+		if ctx.Err() == nil {
+			reason := "代理出口不可用"
+			if err != nil {
+				reason = err.Error()
+			}
+			client.RecordOutcome(id, false, reason)
 		}
 		lastErr = err
 	}
@@ -313,6 +321,22 @@ func (client *Client) LeaseWorking(ctx context.Context, selector string, maxCand
 		lastErr = errors.New("没有可用的代理出口")
 	}
 	return Lease{}, fmt.Errorf("没有通过出网探测的代理出口: %w", lastErr)
+}
+
+// RecordOutcome 把一次候选节点的启动探测结果回写服务端健康账本，供候选列表
+// 冷却过滤与自动选择跳过坏节点；失败不影响当前请求。
+func (client *Client) RecordOutcome(selector string, ok bool, reason string) {
+	selector = strings.TrimSpace(selector)
+	if client == nil || selector == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	payload := map[string]any{"selector": selector, "ok": ok}
+	if trimmed := strings.TrimSpace(reason); trimmed != "" {
+		payload["reason"] = trimmed
+	}
+	_ = client.call(ctx, http.MethodPost, leasesPath+"/outcome", payload, nil)
 }
 
 // Check actual HTTPS egress through the authenticated Upgrade stream. Do not

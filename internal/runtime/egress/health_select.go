@@ -44,6 +44,29 @@ func (l *NodeHealthLedger) isCoolingLocked(name string, at int64) bool {
 	return stats.CooldownKind != legacyIPBlockedKind && stats.CooldownUntil > at
 }
 
+// CoolingUntilByIdentity 返回指定出口身份的冷却截止时间；未冷却返回 0,false。
+func (l *NodeHealthLedger) CoolingUntilByIdentity(identity string, atMS int64) (int64, bool) {
+	identity = strings.TrimSpace(identity)
+	if identity == "" {
+		return 0, false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	entry, found := l.entryByIdentityLocked(identity)
+	if !found {
+		return 0, false
+	}
+	stats := l.byIdentity[entry.healthKey()]
+	if stats == nil {
+		return 0, false
+	}
+	at := l.effectiveAtLocked(atMS)
+	if stats.CooldownKind == legacyIPBlockedKind || stats.CooldownUntil <= at {
+		return 0, false
+	}
+	return stats.CooldownUntil, true
+}
+
 // CoolingCount 统计当前处于冷却状态的节点数。
 func (l *NodeHealthLedger) CoolingCount(atMS int64) int {
 	l.mu.Lock()

@@ -108,7 +108,15 @@ func (m *LeaseManager) candidateSnapshot(ctx context.Context) ([]Candidate, map[
 		}
 		item := Candidate{ID: node.ID, Identity: node.ID, Name: node.Name, Source: "pool"}
 		host := egress.NormalizeServer(node.Server)
+		coolingUntil, cooling := int64(0), false
+		if m.pool != nil {
+			coolingUntil, cooling = m.pool.NodeCoolingByIdentity(node.ID)
+		}
 		switch {
+		case cooling:
+			item.Health = "cooling"
+			item.CooldownUntil = coolingUntil
+			item.Error = "节点出网探测失败，冷却中"
 		case m.pool.TaskNodeBlocked(policy, node) || !nodeAvailable(node):
 			item.Error = "节点已禁用或未就绪"
 		case !directProtocol(node.Protocol) && !hasEngine:

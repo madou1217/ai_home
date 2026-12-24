@@ -14,6 +14,7 @@ import (
 
 const CandidatesPath = "/v1/management/proxy-candidates"
 const LeasesPath = "/v1/management/proxy-leases"
+const OutcomePath = LeasesPath + "/outcome"
 
 type Authorizer interface{ Authorized(*http.Request) bool }
 type Handler struct {
@@ -49,6 +50,24 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		write(w, 201, map[string]any{"ok": true, "id": lease.ID, "name": lease.Name, "proxyUrl": lease.ProxyURL})
+		return
+	}
+	if path == OutcomePath && r.Method == http.MethodPost {
+		var body struct {
+			Selector string `json:"selector"`
+			OK       bool   `json:"ok"`
+			Reason   string `json:"reason"`
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&body) != nil || strings.TrimSpace(body.Selector) == "" {
+			write(w, 400, map[string]any{"ok": false, "error": "invalid_proxy_outcome"})
+			return
+		}
+		reason := strings.TrimSpace(body.Reason)
+		if len(reason) > 512 {
+			reason = reason[:512]
+		}
+		h.Runtime.RecordOutcome("", strings.TrimSpace(body.Selector), body.OK, reason)
+		write(w, 200, map[string]any{"ok": true})
 		return
 	}
 	id := strings.TrimPrefix(path, LeasesPath+"/")

@@ -3152,6 +3152,8 @@ export interface ToolkitProxyCandidate {
   source: string;
   available: boolean;
   error?: string;
+  health?: string;
+  cooldownUntil?: number;
   country?: string;
   city?: string;
   cityCode?: string;

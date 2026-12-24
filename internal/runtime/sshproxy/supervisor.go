@@ -29,12 +29,14 @@ const (
 )
 
 type Candidate struct {
-	Selector  string `json:"selector,omitempty"` // Tagged only when a legacy ID can be mistaken for a name or region.
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Source    string `json:"source"`
-	Available bool   `json:"available"`
-	Error     string `json:"error,omitempty"`
+	Selector      string `json:"selector,omitempty"` // Tagged only when a legacy ID can be mistaken for a name or region.
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Source        string `json:"source"`
+	Available     bool   `json:"available"`
+	Error         string `json:"error,omitempty"`
+	Health        string `json:"health,omitempty"`
+	CooldownUntil int64  `json:"cooldownUntil,omitempty"`
 	// Country/City/CityCode 是代理解析出的地区，供 --proxy 范围筛选与补全。
 	// Country 为 ISO alpha-2；CityCode 为 IATA 3 字码；未知时为空。
 	Country   string `json:"country,omitempty"`

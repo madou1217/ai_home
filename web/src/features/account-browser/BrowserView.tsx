@@ -712,23 +712,36 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     setFingerprintEditorOpen(true);
   }, [fingerprint, browserChoice, sources]);
 
-  const runProxyProbe = useCallback(() => {
-    const selector = fingerprintProxy;
-    if (!selector || selector === '__direct' || proxyProbeBusy) return;
+  const startProxyProbe = useCallback((selector: string) => {
+    const value = selector.trim();
+    if (!value || value === '__direct') return;
     const generation = ++proxyProbeGeneration.current;
     setProxyProbeBusy(true);
     setProxyProbe(null);
     setProxyProbeError('');
-    void probeBrowserProxy(selector).then((value) => {
+    void probeBrowserProxy(value).then((result) => {
       if (generation !== proxyProbeGeneration.current) return;
-      setProxyProbe(value);
+      setProxyProbe(result);
     }).catch((failure: unknown) => {
       if (generation !== proxyProbeGeneration.current) return;
       setProxyProbeError(browserViewErrorMessage(failure));
     }).finally(() => {
       if (generation === proxyProbeGeneration.current) setProxyProbeBusy(false);
     });
-  }, [fingerprintProxy, proxyProbeBusy]);
+  }, []);
+
+  // Probe automatically when the editor opens and whenever the node changes;
+  // the manual button only re-runs the same check.
+  useEffect(() => {
+    if (!fingerprintEditorOpen) return undefined;
+    if (!fingerprintProxy || fingerprintProxy === '__direct') {
+      proxyProbeGeneration.current += 1;
+      setProxyProbeBusy(false);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => startProxyProbe(fingerprintProxy), 400);
+    return () => window.clearTimeout(timer);
+  }, [fingerprintEditorOpen, fingerprintProxy, startProxyProbe]);
 
   const saveFingerprint = useCallback(() => {
     const machine = fingerprintMachines.find((item) => item.key === fingerprintMachine);
@@ -1498,31 +1511,36 @@ export default function BrowserView({ requiredServerId, embedded = false, active
               size="small"
               icon={<ThunderboltOutlined />}
               loading={proxyProbeBusy}
-              disabled={!fingerprintProxy || fingerprintProxy === '__direct' || proxyProbeBusy}
-              onClick={runProxyProbe}
+              disabled={!fingerprintProxy || fingerprintProxy === '__direct'}
+              onClick={() => startProxyProbe(fingerprintProxy)}
             >
-              出口预检
+              {proxyProbe || proxyProbeError ? '重新检测' : '出口预检'}
             </AppButton>
             {proxyProbe ? (
               <span className={styles.probeResult}>
                 <SettingStatusTag
                   compact
-                  status={!proxyProbe.available || proxyProbe.challenged ? 'error' : proxyProbe.ipv6 ? 'dirty' : 'applied'}
-                  label={!proxyProbe.available
-                    ? '出口不可用'
-                    : proxyProbe.challenged ? 'Google 高风险' : proxyProbe.ipv6 ? '可达（含 IPv6）' : '出口可达'}
+                  status={!proxyProbe.available || proxyProbe.challenged ? 'error' : 'applied'}
+                  label={!proxyProbe.available ? '出口不可用' : proxyProbe.challenged ? 'Google 高风险' : '出口正常'}
                 />
-                {proxyProbe.ip ? <span className={styles.probeMeta}>IPv4 {proxyProbe.ip}</span> : null}
-                {proxyProbe.ipv6 ? <span className={styles.probeMeta}>IPv6 {proxyProbe.ipv6}</span> : null}
+                {proxyProbe.ip ? (
+                  <span className={styles.probeMeta} title={proxyProbe.ipv6 ? `IPv6 ${proxyProbe.ipv6}` : undefined}>
+                    {proxyProbe.ip}
+                  </span>
+                ) : null}
                 {typeof proxyProbe.elapsedMs === 'number' ? <span className={styles.probeMeta}>{proxyProbe.elapsedMs} ms</span> : null}
-                {proxyProbe.error && proxyProbe.error !== 'proxy_unavailable' ? <span className={styles.probeMeta}>{proxyProbe.error}</span> : null}
               </span>
+            ) : null}
+            {!proxyProbe && !proxyProbeError && (!fingerprintProxy || fingerprintProxy === '__direct') ? (
+              <span className={styles.probeMeta}>{fingerprintProxy === '__direct' ? '直连出口，无需检测' : '跟随 Server 默认出口'}</span>
             ) : null}
             {proxyProbeError ? <span className={styles.probeError}>{proxyProbeError}</span> : null}
           </div>
-          <p className={styles.optionNote}>
-            预检走 Server 的 HTTP 路径（优先 IPv4）；若同时列出 IPv6，浏览器仍可能经 IPv6 触发验证码。结果只是一次采样，不保证之后不出现验证码。
-          </p>
+          {proxyProbe?.challenged ? (
+            <p className={styles.optionNote}>该出口当前被 Google 标记，建议换一个节点。</p>
+          ) : proxyProbe && !proxyProbe.available ? (
+            <p className={styles.optionNote}>出口没有启动成功，可重试或换一个节点。</p>
+          ) : null}
           {fingerprintError ? <p className={styles.optionNote}>{fingerprintError}</p> : null}
           <p className={styles.optionNote}>
             保存后下次启动生效；运行中的会话不能修改。执行浏览器版本跟随 Server 已安装版本。

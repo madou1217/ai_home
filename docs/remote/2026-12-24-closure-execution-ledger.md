@@ -57,3 +57,12 @@
 - 仍待：其余三类非空历史与更广负例、真实AWS、最大配额资源/取消/写入/close矩阵、W7设计实施、全平台/Harness/命令/PTY/在途mutation、R16、按真实时钟完整24/48h和R18授权生产门禁。Disposition归档要求retired_at自然老化至少24h且cursor已被取代；不能改时钟或改SQL补历史。本轮未启动该老化批次或合格24/48h soak。
 
 完整方法、证据误差注记、原始文件索引与剩余边界见[12-25固定候选实测记录](2026-12-25-fixed-candidate-real-closure.md)。这些是限定checkpoint，不是全W6/W7或R01–R18签收。工作树commits均已进入main，删除临时worktree/branch仍须另行授权；未擅自清理。
+
+
+## 2026-12-25五类历史、自然老化与实际写入失败续验（完整W6仍开）
+
+- owner与冻结源码d7f4e5f14不变，不改同伴源码、测试用例、生产配置或原容量常数。详细原始范围及终态见[W6五类历史续验](2026-12-25-five-history-natural-expiry.md)。
+- 两端各2100条真实enqueue遇Relay每收件人128个未过期信封门禁；当前A→B 128条、B→A 125条accepted且认证入箱，原发送角色以outbox_blocked结束。原全部送达目标未通过，不重发或把后续expired算成送达。
+- 原生创建/逐条退役3条任务自有旧代消息，非真实人工确认；被取代disposition的保守24h年龄阈值为12-26 01:33:39.660667 +08:00，只读时钟观察已启动，非R17长跑，仍须到点原生命令确认。
+- 同一d7制品在原WSL真实2266行历史上，经独立批准后做私有命名空间真实tmpfs写满：parser 144B写ENOSPC、streamer 232B写发生208B短写后剩24B ENOSPC，原生capacity两次exit 1。退出后原文件hash/inode和checkpoint不变、capacity重开成功、见证clean；没有复制identity、全局挂载或关闭隐私。close失败、nil-error短写、最高配额与AWS并未由此通过。
+- 12-25 02:17受管AWS仍available=false/409 proxy_unavailable，无直接fallback或全局配置变更。真实到期后A/B原生prune分别使1972/1975条过期、125/128份inbox密文清除；A append475成功，累计[0,3,3,125,2100]/2231行。随后旧catalog-only历史查询拒绝475，原操作停止且未重跑；另以同一checkpoint的原生capacity和独立witness锚定原始行核对两副本各2225条完整元数据，不能冒称原生逐条查询通过。B随后按独立批准的窄续接完成1批receipt和9批outbox归档，分别128/2103条完整元数据保持，A checkpoint不变且三方见证clean。W7/RemoteFS全矩阵/R16/R17/R18继续按既定退出门禁保留未签收。

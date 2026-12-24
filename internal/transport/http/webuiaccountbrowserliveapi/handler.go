@@ -138,7 +138,6 @@ type ProxyProbeResult struct {
 	Available  bool   `json:"available"`
 	Challenged bool   `json:"challenged"`
 	IP         string `json:"ip,omitempty"`
-	IPv6       string `json:"ipv6,omitempty"`
 	HTTPStatus int    `json:"httpStatus,omitempty"`
 	ElapsedMs  int64  `json:"elapsedMs,omitempty"`
 	Error      string `json:"error,omitempty"`

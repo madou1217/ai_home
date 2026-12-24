@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/madou1217/ai_home/application/accountauth"
@@ -186,52 +187,76 @@ func (r accountBrowserLiveScopeResolver) ProbeProxy(ctx context.Context, selecto
 	}
 	transport := &http.Transport{
 		Proxy:                 http.ProxyURL(proxyURL),
-		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: 15 * time.Second,
+		TLSHandshakeTimeout:   6 * time.Second,
+		ResponseHeaderTimeout: 6 * time.Second,
 	}
-	client := &http.Client{Transport: transport, Timeout: 30 * time.Second}
+	client := &http.Client{Transport: transport, Timeout: 8 * time.Second}
 	defer transport.CloseIdleConnections()
 
-	// ipify confirms that the entry itself works and reveals the exit address.
-	if response, ipErr := client.Get("https://api.ipify.org"); ipErr == nil {
-		raw, _ := io.ReadAll(io.LimitReader(response.Body, 128))
+	// The address lookup and the Google request are independent; run them in
+	// parallel so a warm entry answers in roughly one request's time.
+	var (
+		ip         string
+		available  bool
+		challenged bool
+		status     int
+		googleErr  string
+		wg         sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		ipCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		defer cancel()
+		request, reqErr := http.NewRequestWithContext(ipCtx, http.MethodGet, "https://api.ipify.org", nil)
+		if reqErr != nil {
+			return
+		}
+		response, reqErr := client.Do(request)
+		if reqErr != nil {
+			return
+		}
+		raw, _ := io.ReadAll(io.LimitReader(response.Body, 64))
 		_ = response.Body.Close()
-		out.IP = strings.TrimSpace(string(raw))
-	}
-	// The browser's page load may use the exit's IPv6 path, which has a
-	// different reputation. Report it so the UI does not imply more than the
-	// IPv4 sample proves. A missing IPv6 is normal, not an error.
-	ipv6Ctx, cancelIPv6 := context.WithTimeout(ctx, 6*time.Second)
-	if request, reqErr := http.NewRequestWithContext(ipv6Ctx, http.MethodGet, "https://api6.ipify.org", nil); reqErr == nil {
-		if response, ipErr := client.Do(request); ipErr == nil {
-			raw, _ := io.ReadAll(io.LimitReader(response.Body, 128))
-			_ = response.Body.Close()
-			out.IPv6 = strings.TrimSpace(string(raw))
+		ip = strings.TrimSpace(string(raw))
+	}()
+	go func() {
+		defer wg.Done()
+		googleCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+		defer cancel()
+		request, reqErr := http.NewRequestWithContext(googleCtx, http.MethodGet,
+			"https://www.google.com/search?q=aih+exit+check&hl=en&gl=us&num=1", nil)
+		if reqErr != nil {
+			googleErr = "google_unreachable"
+			return
+		}
+		request.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+		request.Header.Set("Accept-Language", "en-US,en;q=0.9")
+		response, reqErr := client.Do(request)
+		if reqErr != nil {
+			googleErr = "google_unreachable"
+			// A completed ipify request still proves the exit is alive.
+			return
+		}
+		// A challenge is a redirect to /sorry or a rate limit; the final URL is
+		// enough, so the (large) result page body is never read.
+		available = true
+		status = response.StatusCode
+		challenged = strings.Contains(response.Request.URL.Path, "/sorry") ||
+			response.StatusCode == http.StatusTooManyRequests
+		_ = response.Body.Close()
+	}()
+	wg.Wait()
+	out.IP = ip
+	out.Available = available
+	out.Challenged = challenged
+	out.HTTPStatus = status
+	if !available {
+		out.Error = googleErr
+		if out.Error == "" {
+			out.Error = "google_unreachable"
 		}
 	}
-	cancelIPv6()
-
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://www.google.com/search?q=aih+exit+check&hl=en&gl=us", nil)
-	if err != nil {
-		out.Error = "google_unreachable"
-		return finish(), nil
-	}
-	request.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-	request.Header.Set("Accept-Language", "en-US,en;q=0.9")
-	response, err := client.Do(request)
-	if err != nil {
-		out.Available = out.IP != ""
-		out.Error = "google_unreachable"
-		return finish(), nil
-	}
-	defer response.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(response.Body, 512*1024))
-	lower := strings.ToLower(string(body))
-	out.Available = true
-	out.HTTPStatus = response.StatusCode
-	out.Challenged = strings.Contains(response.Request.URL.Path, "/sorry") ||
-		strings.Contains(lower, "unusual traffic") ||
-		response.StatusCode == http.StatusTooManyRequests
 	return finish(), nil
 }
 

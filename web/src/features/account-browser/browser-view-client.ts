@@ -252,7 +252,6 @@ export interface BrowserProxyProbe {
   available: boolean;
   challenged: boolean;
   ip?: string;
-  ipv6?: string;
   httpStatus?: number;
   elapsedMs?: number;
   error?: string;

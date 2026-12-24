@@ -1521,13 +1521,11 @@ export default function BrowserView({ requiredServerId, embedded = false, active
                 <SettingStatusTag
                   compact
                   status={!proxyProbe.available || proxyProbe.challenged ? 'error' : 'applied'}
-                  label={!proxyProbe.available ? '出口不可用' : proxyProbe.challenged ? 'Google 高风险' : '出口正常'}
+                  label={!proxyProbe.available
+                    ? proxyProbe.error === 'proxy_unavailable' ? '出口不可用' : '检测失败'
+                    : proxyProbe.challenged ? 'Google 高风险' : '出口正常'}
                 />
-                {proxyProbe.ip ? (
-                  <span className={styles.probeMeta} title={proxyProbe.ipv6 ? `IPv6 ${proxyProbe.ipv6}` : undefined}>
-                    {proxyProbe.ip}
-                  </span>
-                ) : null}
+                {proxyProbe.ip ? <span className={styles.probeMeta}>{proxyProbe.ip}</span> : null}
                 {typeof proxyProbe.elapsedMs === 'number' ? <span className={styles.probeMeta}>{proxyProbe.elapsedMs} ms</span> : null}
               </span>
             ) : null}
@@ -1539,7 +1537,11 @@ export default function BrowserView({ requiredServerId, embedded = false, active
           {proxyProbe?.challenged ? (
             <p className={styles.optionNote}>该出口当前被 Google 标记，建议换一个节点。</p>
           ) : proxyProbe && !proxyProbe.available ? (
-            <p className={styles.optionNote}>出口没有启动成功，可重试或换一个节点。</p>
+            <p className={styles.optionNote}>
+              {proxyProbe.error === 'proxy_unavailable'
+                ? '出口没有启动成功，可重试或换一个节点。'
+                : 'Google 检测没有完成，可重试。'}
+            </p>
           ) : null}
           {fingerprintError ? <p className={styles.optionNote}>{fingerprintError}</p> : null}
           <p className={styles.optionNote}>

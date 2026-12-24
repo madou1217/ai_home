@@ -152,6 +152,25 @@ func buildModelCatalog(
 		}
 	}
 
+	routableKeys := make(map[string]bool, len(acc))
+	agyStemEfforts := make(map[string]map[string]struct{})
+	for key, item := range acc {
+		if !item.routable {
+			continue
+		}
+		routableKeys[key] = true
+		if hasProvider(item, "agy") || (item.isAlias && item.effortProvider == "agy") {
+			if stem, eff, ok := codexagents.SplitVariantEffortSuffix(item.id); ok {
+				set := agyStemEfforts[stem]
+				if set == nil {
+					set = make(map[string]struct{})
+					agyStemEfforts[stem] = set
+				}
+				set[eff] = struct{}{}
+			}
+		}
+	}
+
 	aihServerModels := make([]ModelOption, 0, len(acc))
 	oauthModels := make([]ModelOption, 0, 32)
 	accountModels := make([]ModelOption, 0, len(accountModelSet))
@@ -182,7 +201,7 @@ func buildModelCatalog(
 			IsAlias:          item.isAlias,
 			SupportedEfforts: efforts,
 			EffortDeclared:   len(efforts) > 0,
-			EmbeddedEffort:   codexagents.ExtractEmbeddedEffort(item.id),
+			EmbeddedEffort:   detectCatalogEmbeddedEffort(item, routableKeys, agyStemEfforts),
 		}
 		aihServerModels = append(aihServerModels, option)
 		if item.codexOAuthNative && !codexagents.IsCrossProviderModelForOAuth(item.id) {
@@ -199,6 +218,58 @@ func buildModelCatalog(
 		AccountModels:   accountModels,
 		AllEfforts:      allCanonicalEfforts(),
 	}
+}
+
+func hasProvider(item *modelAccumulator, target string) bool {
+	if item == nil {
+		return false
+	}
+	_, ok := item.providers[target]
+	return ok
+}
+
+// detectCatalogEmbeddedEffort 只在 AGY（Antigravity）目录且同一基础模型存在兄弟变体或基座模型时，
+// 判定 -xhigh/-medium/-high/-low 为目录自带推理强度，避免误判 qwen4-max 等普通模型名。
+func detectCatalogEmbeddedEffort(
+	item *modelAccumulator,
+	routableKeys map[string]bool,
+	agyStemEfforts map[string]map[string]struct{},
+) string {
+	if item == nil {
+		return ""
+	}
+	isAGY := hasProvider(item, "agy") || (item.isAlias && item.effortProvider == "agy")
+	if !isAGY {
+		return ""
+	}
+	stem, eff, ok := codexagents.SplitVariantEffortSuffix(item.id)
+	if !ok {
+		return ""
+	}
+	if routableKeys[stem] || len(agyStemEfforts[stem]) >= 2 {
+		return eff
+	}
+	return ""
+}
+
+// EmbeddedEffortMap 返回目录确认为自带推理强度的模型映射（小写模型 ID -> 推理强度）。
+func (c ModelCatalog) EmbeddedEffortMap() map[string]string {
+	out := make(map[string]string)
+	collect := func(options []ModelOption) {
+		for _, opt := range options {
+			if opt.EmbeddedEffort == "" {
+				continue
+			}
+			key := strings.ToLower(strings.TrimSpace(opt.ID))
+			if key != "" {
+				out[key] = opt.EmbeddedEffort
+			}
+		}
+	}
+	collect(c.AIHServerModels)
+	collect(c.OAuthModels)
+	collect(c.AccountModels)
+	return out
 }
 
 func resolveEfforts(

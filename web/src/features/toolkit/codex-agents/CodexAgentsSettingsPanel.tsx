@@ -15,7 +15,7 @@ import type {
   CodexAgentsProfile
 } from '@/types';
 import CodexAgentsProfileEditor from './CodexAgentsProfileEditor';
-import { cloneProfile, validateProfileClient } from './codex-agents-utils';
+import { buildEmbeddedEffortMap, cloneProfile, validateProfileClient } from './codex-agents-utils';
 
 function describeRequestError(err: unknown, fallback: string): string {
   const resp = (err as { response?: { data?: { message?: string } } })?.response;
@@ -60,13 +60,15 @@ export default function CodexAgentsSettingsPanel() {
     void load();
   }, [load]);
 
+  const embeddedEffortMap = useMemo(() => buildEmbeddedEffortMap(data?.catalog), [data?.catalog]);
+
   const allIssues = useMemo(() => {
     if (!draft) return [];
     return [
-      ...validateProfileClient(draft.profiles.aih_server, 'aih_server', false),
-      ...validateProfileClient(draft.profiles.oauth, 'oauth', false)
+      ...validateProfileClient(draft.profiles.aih_server, 'aih_server', false, embeddedEffortMap),
+      ...validateProfileClient(draft.profiles.oauth, 'oauth', false, embeddedEffortMap)
     ];
-  }, [draft]);
+  }, [draft, embeddedEffortMap]);
 
   const dirty = useMemo(() => {
     if (!data || !draft) return false;

@@ -134,7 +134,10 @@ func (h *Handler) ServeGlobal(w http.ResponseWriter, r *http.Request) {
 		if !decodeJSONBody(w, r, &body) {
 			return
 		}
-		_, issues, err := h.store.SaveGlobal(r.Context(), body)
+		catalog := buildModelCatalog(r.Context(), h.store.AIHomeDir(), "", h.ladders, h.aliases, h.models)
+		_, issues, err := h.store.SaveGlobal(r.Context(), body, codexagents.ValidateOptions{
+			EmbeddedEffortModels: catalog.EmbeddedEffortMap(),
+		})
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "save_codex_agents_failed", err.Error(), nil)
 			return
@@ -172,8 +175,10 @@ func (h *Handler) ServeAccount(w http.ResponseWriter, r *http.Request) {
 		if !decodeJSONBody(w, r, &body) {
 			return
 		}
+		catalog := buildModelCatalog(r.Context(), h.store.AIHomeDir(), accountRef, h.ladders, h.aliases, h.models)
 		_, issues, saveErr := h.store.SaveAccount(r.Context(), accountRef, body, codexagents.ValidateOptions{
 			AllowCustomOAuthModels: identity.AuthKind == "api_key",
+			EmbeddedEffortModels:   catalog.EmbeddedEffortMap(),
 		})
 		if saveErr != nil {
 			writeError(w, http.StatusInternalServerError, "save_codex_agents_failed", saveErr.Error(), nil)
@@ -215,7 +220,7 @@ func (h *Handler) respondGlobal(w http.ResponseWriter, r *http.Request) {
 		Resolution:       resolutionPair{AIHServer: resAIH, OAuth: resOAuth},
 		Catalog:          catalog,
 		Presets:          buildPresetsPayload(),
-		Preview:          buildPreviewPair(h.store.AIHomeDir(), resAIH, resOAuth),
+		Preview:          buildPreviewPair(h.store.AIHomeDir(), resAIH, resOAuth, catalog.EmbeddedEffortMap()),
 		AccountSummaries: summaries,
 	})
 }
@@ -253,7 +258,7 @@ func (h *Handler) respondAccount(w http.ResponseWriter, r *http.Request, identit
 		Resolution: resolutionPair{AIHServer: resAIH, OAuth: resOAuth},
 		Catalog:    catalog,
 		Presets:    buildPresetsPayload(),
-		Preview:    buildPreviewPair(h.store.AIHomeDir(), resAIH, resOAuth),
+		Preview:    buildPreviewPair(h.store.AIHomeDir(), resAIH, resOAuth, catalog.EmbeddedEffortMap()),
 	})
 }
 
@@ -269,17 +274,19 @@ func buildPresetsPayload() presetsPayload {
 	}
 }
 
-func buildPreviewPair(aiHomeDir string, resAIH, resOAuth codexagents.Resolution) previewPair {
+func buildPreviewPair(aiHomeDir string, resAIH, resOAuth codexagents.Resolution, embedded map[string]string) previewPair {
 	return previewPair{
 		AIHServer: codexagents.RenderPreview(
 			resAIH.Effective,
 			codexagents.DriveModeAIHServer,
 			codexagents.RoleDirectory(aiHomeDir, resAIH),
+			embedded,
 		),
 		OAuth: codexagents.RenderPreview(
 			resOAuth.Effective,
 			codexagents.DriveModeOAuth,
 			codexagents.RoleDirectory(aiHomeDir, resOAuth),
+			embedded,
 		),
 	}
 }

@@ -491,16 +491,16 @@ func (pair ProfilePair) ProfileFor(mode DriveMode) Profile {
 	return pair.AIHServer
 }
 
-// ExtractEmbeddedEffort 从模型 ID 尾缀提取自带推理强度（如 -high、-xhigh、-medium、-low）；
-// 无后缀返回空串。按最长后缀优先匹配，避免 -xhigh 被 -high 截断。
-func ExtractEmbeddedEffort(model string) string {
+// SplitVariantEffortSuffix 仅解析 AGY 等目录使用的 4 档思考强度变体尾缀（xhigh/medium/high/low），
+// 不把 -max/-ultra/-minimal 等常见模型规格名（如 qwen4-max、codex-max）误判为 effort。
+func SplitVariantEffortSuffix(model string) (stem, effort string, ok bool) {
 	lower := strings.ToLower(strings.TrimSpace(model))
-	for _, suffix := range []string{"xhigh", "minimal", "medium", "ultra", "high", "low", "max"} {
+	for _, suffix := range []string{"xhigh", "medium", "high", "low"} {
 		if strings.HasSuffix(lower, "-"+suffix) && len(lower) > len(suffix)+1 {
-			return suffix
+			return lower[:len(lower)-len(suffix)-1], suffix, true
 		}
 	}
-	return ""
+	return "", "", false
 }
 
 // Normalize 填充缺失的 Agent 条目、调度器默认项与动态升级矩阵。
@@ -519,9 +519,7 @@ func (profile Profile) Normalize(mode DriveMode) Profile {
 			model = def.Model
 		}
 		effort := strings.ToLower(strings.TrimSpace(raw.Effort))
-		if embedded := ExtractEmbeddedEffort(model); embedded != "" {
-			effort = embedded
-		} else if effort == "" {
+		if effort == "" {
 			effort = def.Effort
 		}
 		desc := strings.TrimSpace(raw.Description)
@@ -594,9 +592,26 @@ func (profile Profile) Normalize(mode DriveMode) Profile {
 	}
 }
 
-// ValidateOptions 控制校验行为（例如 API Key 自定义端点账号可放宽 OAuth 跨模型拦截）。
+// ApplyEmbeddedEfforts 对目录确认为模型自带推理强度的角色强制同步其自带档位。
+func (profile Profile) ApplyEmbeddedEfforts(embedded map[string]string) Profile {
+	if len(embedded) == 0 {
+		return profile
+	}
+	nextAgents := make(map[RoleID]AgentEntry, len(profile.Agents))
+	for role, entry := range profile.Agents {
+		if emb := strings.ToLower(strings.TrimSpace(embedded[strings.ToLower(strings.TrimSpace(entry.Model))])); emb != "" {
+			entry.Effort = emb
+		}
+		nextAgents[role] = entry
+	}
+	profile.Agents = nextAgents
+	return profile
+}
+
+// ValidateOptions 控制校验行为（例如 API Key 自定义端点账号可放宽 OAuth 跨模型拦截，或传入目录认定的模型自带 effort 映射）。
 type ValidateOptions struct {
 	AllowCustomOAuthModels bool
+	EmbeddedEffortModels   map[string]string
 }
 
 // Validate 对归一化后的 Profile 执行区间与跨 Provider 校验。
@@ -674,7 +689,7 @@ func (profile Profile) Validate(mode DriveMode, options ValidateOptions) []Valid
 		} else if mode == DriveModeOAuth && !options.AllowCustomOAuthModels && IsCrossProviderModelForOAuth(entry.Model) {
 			add("agents."+string(role)+".model", role, fmt.Sprintf("OAuth 直连驱动不支持跨 Provider 模型 %q，请切换 AIH Server 驱动或选择 Codex 原生模型", entry.Model))
 		}
-		if ExtractEmbeddedEffort(entry.Model) == "" {
+		if _, hasEmbedded := options.EmbeddedEffortModels[strings.ToLower(strings.TrimSpace(entry.Model))]; !hasEmbedded {
 			checkEffort("agents."+string(role)+".effort", role, entry.Effort, false)
 		}
 	}
@@ -691,11 +706,11 @@ func (profile Profile) Validate(mode DriveMode, options ValidateOptions) []Valid
 }
 
 // ValidateGlobal 校验全局配置的两套驱动 Profile。
-func (cfg GlobalConfig) Validate() []ValidationIssue {
+func (cfg GlobalConfig) Validate(options ValidateOptions) []ValidationIssue {
 	normalized := cfg.Normalize()
 	var issues []ValidationIssue
-	issues = append(issues, normalized.Profiles.AIHServer.Validate(DriveModeAIHServer, ValidateOptions{})...)
-	issues = append(issues, normalized.Profiles.OAuth.Validate(DriveModeOAuth, ValidateOptions{})...)
+	issues = append(issues, normalized.Profiles.AIHServer.Validate(DriveModeAIHServer, options)...)
+	issues = append(issues, normalized.Profiles.OAuth.Validate(DriveModeOAuth, options)...)
 	return issues
 }
 

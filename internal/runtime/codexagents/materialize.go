@@ -468,10 +468,13 @@ func stripRootKeys(content string, keys map[string]bool) string {
 }
 
 // RenderPreview 生成 WebUI 展示用的 Codex 原生 TOML 片段与 Harness YAML 策略。
-func RenderPreview(profile Profile, mode DriveMode, roleDir string) PreviewOutput {
+func RenderPreview(profile Profile, mode DriveMode, roleDir string, embeddedEfforts map[string]string) PreviewOutput {
 	p := profile.Normalize(mode)
 	if roleDir == "" {
 		roleDir = "~/.ai_home/run/codex-agents/global/" + string(mode)
+	}
+	isEmbedded := func(model string) bool {
+		return len(embeddedEfforts) > 0 && embeddedEfforts[strings.ToLower(strings.TrimSpace(model))] != ""
 	}
 
 	var tomlBuf strings.Builder
@@ -518,7 +521,7 @@ func RenderPreview(profile Profile, mode DriveMode, roleDir string) PreviewOutpu
 				tomlBuf.WriteString("\n[agents." + string(role) + "]\n")
 				tomlBuf.WriteString("description = " + strconv.Quote(desc) + "\n")
 				tomlBuf.WriteString("config_file = " + strconv.Quote(cfgPath) + "\n")
-				if ExtractEmbeddedEffort(entry.Model) != "" {
+				if isEmbedded(entry.Model) {
 					tomlBuf.WriteString("# -> model = " + strconv.Quote(entry.Model) + ", model_reasoning_effort = " + strconv.Quote(entry.Effort) + " (模型自带)\n")
 				} else {
 					tomlBuf.WriteString("# -> model = " + strconv.Quote(entry.Model) + ", model_reasoning_effort = " + strconv.Quote(entry.Effort) + "\n")
@@ -534,7 +537,7 @@ func RenderPreview(profile Profile, mode DriveMode, roleDir string) PreviewOutpu
 		yamlBuf.WriteString("orchestrator:\n")
 		yamlBuf.WriteString("  enabled: true\n")
 		yamlBuf.WriteString("  model: " + orch.Model + "\n")
-		if ExtractEmbeddedEffort(orch.Model) != "" {
+		if isEmbedded(orch.Model) {
 			yamlBuf.WriteString("  effort: " + orch.Effort + " # 模型自带\n\n")
 		} else {
 			yamlBuf.WriteString("  effort: " + orch.Effort + "\n\n")
@@ -552,7 +555,7 @@ func RenderPreview(profile Profile, mode DriveMode, roleDir string) PreviewOutpu
 		}
 		yamlBuf.WriteString("    enabled: true\n")
 		yamlBuf.WriteString("    model: " + entry.Model + "\n")
-		if ExtractEmbeddedEffort(entry.Model) != "" {
+		if isEmbedded(entry.Model) {
 			yamlBuf.WriteString("    effort: " + entry.Effort + " # 模型自带\n")
 		} else {
 			yamlBuf.WriteString("    effort: " + entry.Effort + "\n")

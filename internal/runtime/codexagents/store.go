@@ -78,9 +78,13 @@ func (s *Store) Global(ctx context.Context) (GlobalConfig, error) {
 }
 
 // SaveGlobal 校验并持久化全局 Codex Agents 配置。
-func (s *Store) SaveGlobal(ctx context.Context, cfg GlobalConfig) (GlobalConfig, []ValidationIssue, error) {
+func (s *Store) SaveGlobal(ctx context.Context, cfg GlobalConfig, options ValidateOptions) (GlobalConfig, []ValidationIssue, error) {
 	normalized := cfg.Normalize()
-	if issues := normalized.Validate(); len(issues) > 0 {
+	if len(options.EmbeddedEffortModels) > 0 {
+		normalized.Profiles.AIHServer = normalized.Profiles.AIHServer.ApplyEmbeddedEfforts(options.EmbeddedEffortModels)
+		normalized.Profiles.OAuth = normalized.Profiles.OAuth.ApplyEmbeddedEfforts(options.EmbeddedEffortModels)
+	}
+	if issues := normalized.Validate(options); len(issues) > 0 {
 		return GlobalConfig{}, issues, nil
 	}
 	normalized.UpdatedAt = time.Now().UnixMilli()
@@ -133,6 +137,10 @@ func (s *Store) SaveAccount(
 			return AccountConfig{}, nil, err
 		}
 		return DefaultAccountConfig(globalCfg), nil, nil
+	}
+	if len(options.EmbeddedEffortModels) > 0 {
+		normalized.Profiles.AIHServer = normalized.Profiles.AIHServer.ApplyEmbeddedEfforts(options.EmbeddedEffortModels)
+		normalized.Profiles.OAuth = normalized.Profiles.OAuth.ApplyEmbeddedEfforts(options.EmbeddedEffortModels)
 	}
 	if issues := normalized.Validate(options); len(issues) > 0 {
 		return AccountConfig{}, issues, nil

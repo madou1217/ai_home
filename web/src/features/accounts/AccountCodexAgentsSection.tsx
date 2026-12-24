@@ -4,7 +4,7 @@ import { CheckCircleOutlined, ReloadOutlined, SaveOutlined, UndoOutlined, UserOu
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import CodexAgentsProfileEditor from '@/features/toolkit/codex-agents/CodexAgentsProfileEditor';
-import { cloneProfile, validateProfileClient } from '@/features/toolkit/codex-agents/codex-agents-utils';
+import { buildEmbeddedEffortMap, cloneProfile, validateProfileClient } from '@/features/toolkit/codex-agents/codex-agents-utils';
 import { codexAgentsAPI } from '@/services/api';
 import type {
   CodexAgentDriveMode,
@@ -81,14 +81,15 @@ export function AccountCodexAgentsSection({ account, onSaved }: AccountCodexAgen
   }, [load]);
 
   const allowCustomOAuthModels = data?.account.authKind === 'api_key';
+  const embeddedEffortMap = useMemo(() => buildEmbeddedEffortMap(data?.catalog), [data?.catalog]);
 
   const allIssues = useMemo(() => {
     if (!draft || draft.mode !== 'custom') return [];
     return [
-      ...validateProfileClient(draft.profiles.aih_server, 'aih_server', allowCustomOAuthModels),
-      ...validateProfileClient(draft.profiles.oauth, 'oauth', allowCustomOAuthModels)
+      ...validateProfileClient(draft.profiles.aih_server, 'aih_server', allowCustomOAuthModels, embeddedEffortMap),
+      ...validateProfileClient(draft.profiles.oauth, 'oauth', allowCustomOAuthModels, embeddedEffortMap)
     ];
-  }, [allowCustomOAuthModels, draft]);
+  }, [allowCustomOAuthModels, draft, embeddedEffortMap]);
 
   if (!account) return null;
 

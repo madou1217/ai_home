@@ -38,9 +38,9 @@ import {
   CODEX_AGENT_ROLES,
   EFFORT_LABELS,
   EFFORT_ORDER,
+  buildEmbeddedEffortMap,
   cloneProfile,
   computeModelDistribution,
-  extractEmbeddedEffort,
   getAvailableEffortOptions,
   getCatalogModelsForMode,
   isEffortAllowed,
@@ -94,9 +94,11 @@ export default function CodexAgentsProfileEditor({
     [catalogModels]
   );
 
+  const embeddedEffortMap = useMemo(() => buildEmbeddedEffortMap(catalog), [catalog]);
+
   const issues = useMemo(
-    () => validateProfileClient(profile, driveMode, allowCustomOAuthModels),
-    [allowCustomOAuthModels, driveMode, profile]
+    () => validateProfileClient(profile, driveMode, allowCustomOAuthModels, embeddedEffortMap),
+    [allowCustomOAuthModels, driveMode, embeddedEffortMap, profile]
   );
 
   const issuesByRole = useMemo(() => {
@@ -117,8 +119,8 @@ export default function CodexAgentsProfileEditor({
 
   const distribution = useMemo(() => computeModelDistribution(profile), [profile]);
   const preview = useMemo(
-    () => renderClientPreview(profile, driveMode, presets?.roles || []),
-    [driveMode, presets?.roles, profile]
+    () => renderClientPreview(profile, driveMode, presets?.roles || [], embeddedEffortMap),
+    [driveMode, embeddedEffortMap, presets?.roles, profile]
   );
 
   const updateAgent = (role: CodexAgentRoleId, patch: Partial<CodexAgentEntry>) => {
@@ -178,7 +180,7 @@ export default function CodexAgentsProfileEditor({
       (item) => item.routable !== false && isModelAllowed(item.id, driveMode, allowCustomOAuthModels).ok
     );
     const options = selectableModels.map((item) => {
-      const embedded = item.embeddedEffort || extractEmbeddedEffort(item.id);
+      const embedded = item.embeddedEffort || '';
       return {
         value: item.id,
         label: (
@@ -206,17 +208,11 @@ export default function CodexAgentsProfileEditor({
       const m = profile.agents[role]?.model?.trim();
       if (m && !known.has(m.toLowerCase())) {
         known.add(m.toLowerCase());
-        const embedded = extractEmbeddedEffort(m);
         options.unshift({
           value: m,
           label: (
             <Space size={6}>
               <span>{m}</span>
-              {embedded ? (
-                <Tag bordered={false} color="cyan" style={{ margin: 0, fontSize: 11 }}>
-                  自带 {EFFORT_LABELS[embedded] || embedded}
-                </Tag>
-              ) : null}
               <Tag bordered={false} style={{ margin: 0, fontSize: 11 }}>
                 暂不可用
               </Tag>
@@ -312,7 +308,7 @@ export default function CodexAgentsProfileEditor({
           const meta = roleMetaMap.get(role);
           const entry = profile.agents[role] || { enabled: false, model: '', effort: 'high' };
           const modelOpt = modelOptionMap.get((entry.model || '').trim().toLowerCase());
-          const embeddedEffort = modelOpt?.embeddedEffort || extractEmbeddedEffort(entry.model || '');
+          const embeddedEffort = modelOpt?.embeddedEffort || '';
           const effortOptions = getAvailableEffortOptions(modelOpt, profile, allEfforts);
           const roleIssues = issuesByRole.get(role) || [];
           const showAdvanced = Boolean(expandedInstructions[role]);
@@ -367,7 +363,7 @@ export default function CodexAgentsProfileEditor({
                     onChange={(nextModel) => {
                       const nextID = String(nextModel);
                       const nextOpt = modelOptionMap.get(nextID.toLowerCase());
-                      const nextEmbedded = nextOpt?.embeddedEffort || extractEmbeddedEffort(nextID);
+                      const nextEmbedded = nextOpt?.embeddedEffort || '';
                       if (nextEmbedded) {
                         updateAgent(role, { model: nextID, effort: nextEmbedded });
                         return;

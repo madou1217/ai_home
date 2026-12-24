@@ -64,16 +64,20 @@ const CROSS_PROVIDER_PREFIXES = [
   'grok-'
 ];
 
-const EMBEDDED_EFFORT_SUFFIXES = ['xhigh', 'minimal', 'medium', 'ultra', 'high', 'low', 'max'] as const;
-
-export function extractEmbeddedEffort(model: string): string {
-  const lower = model.trim().toLowerCase();
-  for (const suffix of EMBEDDED_EFFORT_SUFFIXES) {
-    if (lower.endsWith('-' + suffix) && lower.length > suffix.length + 1) {
-      return suffix;
+export function buildEmbeddedEffortMap(catalog?: CodexAgentsModelCatalog): Map<string, string> {
+  const map = new Map<string, string>();
+  if (!catalog) return map;
+  const collect = (items?: CodexAgentsModelOption[]) => {
+    for (const item of items || []) {
+      const emb = item.embeddedEffort?.trim();
+      const id = item.id?.trim().toLowerCase();
+      if (id && emb) map.set(id, emb);
     }
-  }
-  return '';
+  };
+  collect(catalog.aihServerModels);
+  collect(catalog.oauthModels);
+  collect(catalog.accountModels);
+  return map;
 }
 
 export function cloneProfile(profile: CodexAgentsProfile): CodexAgentsProfile {
@@ -120,7 +124,8 @@ export function isEffortAllowed(effort: string, profile: CodexAgentsProfile): { 
 export function validateProfileClient(
   profile: CodexAgentsProfile,
   driveMode: CodexAgentDriveMode,
-  allowCustomOAuthModels = false
+  allowCustomOAuthModels = false,
+  embeddedEfforts?: ReadonlyMap<string, string>
 ): CodexAgentsValidationIssue[] {
   const issues: CodexAgentsValidationIssue[] = [];
   const { scheduler, dynamicEffortMatrix } = profile;
@@ -153,7 +158,7 @@ export function validateProfileClient(
         message: modelCheck.reason || '模型不符合约束'
       });
     }
-    if (!extractEmbeddedEffort(entry.model)) {
+    if (!embeddedEfforts?.get(entry.model.trim().toLowerCase())) {
       const effortCheck = isEffortAllowed(entry.effort, profile);
       if (!effortCheck.ok) {
         issues.push({
@@ -263,13 +268,15 @@ export function computeModelDistribution(profile: CodexAgentsProfile): ModelDist
 export function renderClientPreview(
   profile: CodexAgentsProfile,
   driveMode: CodexAgentDriveMode,
-  roleMetaList: readonly CodexAgentsRoleMeta[]
+  roleMetaList: readonly CodexAgentsRoleMeta[],
+  embeddedEfforts?: ReadonlyMap<string, string>
 ): { toml: string; yaml: string } {
   const metaMap = new Map(roleMetaList.map((item) => [item.id, item]));
   const enabledRoles = CODEX_AGENT_ROLES.filter((role) => profile.agents[role]?.enabled);
   const subagents = enabledRoles.filter((role) => role !== 'orchestrator');
   const orch = profile.agents.orchestrator;
   const speedTier = profile.scheduler.speed === 'fast' ? 'fast' : 'default';
+  const hasEmbedded = (model?: string) => Boolean(model && embeddedEfforts?.get(model.trim().toLowerCase()));
 
   let toml = '';
   if (enabledRoles.length === 0) {
@@ -277,7 +284,7 @@ export function renderClientPreview(
   } else {
     const parts: string[] = [];
     if (orch?.enabled) {
-      const orchNote = extractEmbeddedEffort(orch.model) ? ' # 模型自带' : '';
+      const orchNote = hasEmbedded(orch.model) ? ' # 模型自带' : '';
       parts.push(
         `# Orchestrator（主控会话）\nmodel = ${JSON.stringify(orch.model)}\nmodel_reasoning_effort = ${JSON.stringify(orch.effort)}${orchNote}\nservice_tier = ${JSON.stringify(speedTier)}`
       );
@@ -291,7 +298,7 @@ export function renderClientPreview(
       for (const role of subagents) {
         const entry = profile.agents[role];
         const desc = entry.description?.trim() || metaMap.get(role)?.defaultDescription || '';
-        const roleNote = extractEmbeddedEffort(entry.model) ? ' (模型自带)' : '';
+        const roleNote = hasEmbedded(entry.model) ? ' (模型自带)' : '';
         subLines.push(
           `\n[agents.${role}]\ndescription = ${JSON.stringify(desc)}\nconfig_file = "~/.ai_home/run/codex-agents/.../${driveMode}/${role}.toml"\n# -> model = ${JSON.stringify(entry.model)}, model_reasoning_effort = ${JSON.stringify(entry.effort)}${roleNote}`
         );
@@ -303,7 +310,7 @@ export function renderClientPreview(
 
   const yamlLines = [`# Drive Mode: ${driveMode}`];
   if (orch?.enabled) {
-    const orchNote = extractEmbeddedEffort(orch.model) ? ' # 模型自带' : '';
+    const orchNote = hasEmbedded(orch.model) ? ' # 模型自带' : '';
     yamlLines.push(`orchestrator:\n  enabled: true\n  model: ${orch.model}\n  effort: ${orch.effort}${orchNote}\n`);
   } else {
     yamlLines.push('orchestrator:\n  enabled: false # Codex Harness 默认\n');
@@ -315,7 +322,7 @@ export function renderClientPreview(
     if (!entry?.enabled) {
       yamlLines.push('    enabled: false # Codex Harness 默认');
     } else {
-      const roleNote = extractEmbeddedEffort(entry.model) ? ' # 模型自带' : '';
+      const roleNote = hasEmbedded(entry.model) ? ' # 模型自带' : '';
       yamlLines.push(`    enabled: true\n    model: ${entry.model}\n    effort: ${entry.effort}${roleNote}`);
     }
   }

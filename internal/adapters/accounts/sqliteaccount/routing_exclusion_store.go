@@ -134,6 +134,26 @@ func (store *Store) RoutingExclusionState(ctx context.Context, ref accountcore.A
 	return manuals[ref.String()], reason != "", reason, transaction.Commit()
 }
 
+// RoutingManualExclusion 返回用户/系统写入的手动排除事实与原因。
+//
+// RoutingExclusionState 的 reason 是凭据/能力派生原因，不能用来识别手动标记；
+// 需要判断「这条排除是不是本系统写的绑定标记」时必须读这张表。
+func (store *Store) RoutingManualExclusion(ctx context.Context, ref accountcore.AccountRef) (excluded bool, reason string, err error) {
+	if store == nil || store.db == nil || ctx == nil || !ref.IsValid() {
+		return false, "", accountcore.ErrInvalidAccountRef
+	}
+	row := store.db.QueryRowContext(ctx,
+		`SELECT excluded, reason FROM account_routing_exclusions WHERE account_ref = ?`, ref.String())
+	var flag int
+	if scanErr := row.Scan(&flag, &reason); scanErr != nil {
+		if errors.Is(scanErr, sql.ErrNoRows) {
+			return false, "", nil
+		}
+		return false, "", scanErr
+	}
+	return flag == 1, strings.TrimSpace(reason), nil
+}
+
 // LoadRoutingExclusions is the same manual OR typed/capability fact used by the
 // routing index. Errors must propagate to directory consumers, never mean empty.
 func (store *Store) LoadRoutingExclusions(ctx context.Context) (map[string]bool, error) {

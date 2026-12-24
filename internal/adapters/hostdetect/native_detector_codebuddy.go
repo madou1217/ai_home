@@ -22,6 +22,7 @@ import (
 	accountapp "github.com/madou1217/ai_home/application/accounts"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/core/providers"
+	"github.com/madou1217/ai_home/internal/adapters/codebuddyfamily/sharedrouting"
 	"github.com/madou1217/ai_home/internal/adapters/sqlitefile"
 	"golang.org/x/crypto/pbkdf2"
 	_ "modernc.org/sqlite"
@@ -201,26 +202,6 @@ func (s *detectSession) detectCodebuddyFamily() bool {
 			s.addSkip("credential_source_mismatch", targetProvider, label, "")
 			continue
 		}
-		// 国内站同一 uid 只入库一个 Provider：另一个客户端只是同一账号的入口，
-		// 不应在账号页多出一张卡片（更不应要求用户为同一账号再登录一次）。
-		if inspection.sharedScope != "" {
-			sameProvider := false
-			var sibling *scopeRecord
-			for index := range existingSharedScopes[inspection.sharedScope] {
-				match := &existingSharedScopes[inspection.sharedScope][index]
-				if match.provider == targetProvider {
-					sameProvider = true
-					continue
-				}
-				if sibling == nil {
-					sibling = match
-				}
-			}
-			if !sameProvider && sibling != nil {
-				s.addSkipDetail("shared_account_exists", sibling.provider+" "+sibling.accountRef.String(), targetProvider, label, sibling.accountRef.String())
-				continue
-			}
-		}
 
 		type familyTarget struct {
 			provider   string
@@ -232,7 +213,32 @@ func (s *detectSession) detectCodebuddyFamily() bool {
 				targets = append(targets, familyTarget{provider: match.provider, accountRef: match.accountRef})
 			}
 		}
+		// 国内站同一 uid 的两个客户端共享凭据：把同一份凭据同时收进另一个
+		// Provider 的绑定，任一客户端登录后另一个都能直接使用。账号页由实时
+		// 视图折叠成一张卡片，不会出现重复卡片。
+		if inspection.sharedScope != "" {
+			if sibling := sharedSiblingProvider(targetProvider); sibling != "" {
+				present := false
+				for _, target := range targets {
+					if target.provider == sibling {
+						present = true
+						break
+					}
+				}
+				if !present {
+					accountRef := accountcore.AccountRef("")
+					for _, match := range existingSharedScopes[inspection.sharedScope] {
+						if match.provider == sibling {
+							accountRef = match.accountRef
+							break
+						}
+					}
+					targets = append(targets, familyTarget{provider: sibling, accountRef: accountRef})
+				}
+			}
+		}
 
+		adoptedMembers := make([]sharedrouting.Member, 0, len(targets))
 		for _, target := range targets {
 			envelope, envErr := marshalNativeAuthEnvelope(map[string]any{"credentials": inspection.cred})
 			if envErr != nil {
@@ -245,7 +251,15 @@ func (s *detectSession) detectCodebuddyFamily() bool {
 				s.addSkip("identity_unverifiable", target.provider, label, target.accountRef.String())
 				continue
 			}
+			if accountRef, refErr := accountcore.DeriveAccountRef(cred); refErr == nil {
+				adoptedMembers = append(adoptedMembers, sharedrouting.Member{Provider: target.provider, Ref: accountRef})
+			}
 			s.adoptNewOrNewer(target.provider, label, cred, profile, inspection.displayName, target.accountRef)
+		}
+		if inspection.sharedScope != "" && len(adoptedMembers) > 0 {
+			if err := sharedrouting.Apply(s.ctx, s.store, adoptedMembers...); err != nil {
+				s.addSkipDetail("codebuddy_credential_sync_failed", "shared routing role: "+err.Error(), targetProvider, label, "")
+			}
 		}
 	}
 	return true
@@ -254,6 +268,18 @@ func (s *detectSession) detectCodebuddyFamily() bool {
 type scopeRecord struct {
 	provider   string
 	accountRef accountcore.AccountRef
+}
+
+// sharedSiblingProvider 返回国内站同一账号的另一个客户端 Provider。
+func sharedSiblingProvider(providerID string) string {
+	switch strings.ToLower(strings.TrimSpace(providerID)) {
+	case "codebuddycn":
+		return "workbuddycn"
+	case "workbuddycn":
+		return "codebuddycn"
+	default:
+		return ""
+	}
 }
 
 func (s *detectSession) loadExistingFamilyScopes(overviews []accountapp.AccountOverview) (map[string][]scopeRecord, map[string][]scopeRecord) {

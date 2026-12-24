@@ -454,6 +454,16 @@ func buildRowStatement(available map[string]bool, query Query) (string, []any) {
 			`COALESCE((SELECT CASE WHEN json_valid(c.credential_json)`+
 				` THEN json_extract(c.credential_json, '$."native_auth_json"."credentials"."oauth:active_provider"') END`+
 				` FROM account_credentials AS c WHERE c.account_ref = a.account_ref), '')`, "''"),
+		// 国内站共享账号身份：同一 uid 在 codebuddycn / workbuddycn 下是同一个
+		// 真实账号。实时视图按这个键把两个 Provider 绑定折成一张卡片。
+		optionalColumn(available, tableCredentials,
+			`COALESCE((SELECT CASE WHEN a.provider_id IN ('codebuddycn','workbuddycn')`+
+				` AND json_valid(c.credential_json)`+
+				` AND lower(COALESCE(json_extract(c.credential_json, '$."native_auth_json"."credentials"."auth"."domain"'), ''))`+
+				` IN ('www.codebuddy.cn','www.workbuddy.cn','copilot.tencent.com')`+
+				` AND COALESCE(json_extract(c.credential_json, '$."native_auth_json"."credentials"."account"."uid"'), '') <> ''`+
+				` THEN 'codebuddy-cn:' || json_extract(c.credential_json, '$."native_auth_json"."credentials"."account"."uid"') END`+
+				` FROM account_credentials AS c WHERE c.account_ref = a.account_ref), '')`, "''"),
 	}
 	conditions := []string{"a.account_ref > ?"}
 	arguments := []any{query.AfterRef}
@@ -572,6 +582,7 @@ func scanAccountFact(rows *sql.Rows) (accountFact, error) {
 		&fact.IsDefault,
 		&fact.ModelCount,
 		&fact.ZcodeRegion,
+		&fact.SharedAccountKey,
 	)
 	if err != nil {
 		return accountFact{}, fmt.Errorf("读取账号页行失败: %w", err)

@@ -536,6 +536,13 @@ export interface AccountDisplayName {
   value: string;
 }
 
+export interface AccountClientBinding {
+  provider: Provider;
+  accountRef: string;
+  displayId?: string;
+  displayName?: string;
+}
+
 export interface Account {
   provider: Provider;
   accountRef: string;
@@ -606,6 +613,16 @@ export interface Account {
    * 前端据此决定是否显示入口（不维护 provider 清单）。
    */
   activityActions?: AccountActivityAction[];
+  /**
+   * 国内站共享账号身份（codebuddycn / workbuddycn 同一 uid）。实时视图用它
+   * 判断两行是否属于同一真实账号；管理列表不折叠。
+   */
+  sharedAccountKey?: string;
+  /**
+   * 折叠进本卡片的另一个客户端绑定。仅实时视图下发；每项都可直接用
+   * provider + accountRef 走 open-app / 管理接口。
+   */
+  clientBindings?: AccountClientBinding[];
   /**
    * 服务端判定：该 provider 能否由**网关**服务（HTTP relay，不依赖本机 CLI）。
    * 判定唯一来源是 provider 描述符的 relay 能力（transport=http 且 clientDependent=false），

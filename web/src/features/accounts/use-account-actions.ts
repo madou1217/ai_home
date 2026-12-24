@@ -1451,6 +1451,18 @@ export function useAccountActions({
 
 
   // 所有视图（桌面列表 / 卡片、移动端）共用的删除确认，保证删除行为一致。
+  // 国内站共享账号会折叠成一张卡片；删除卡片必须同时删掉另一个客户端绑定，
+  // 否则绑定行会立刻以另一张卡片的形式出现。
+  const bindingAccountRecords = (record: Account): Account[] =>
+    (record.clientBindings || []).map((binding) => ({
+      ...record,
+      provider: binding.provider,
+      accountRef: binding.accountRef,
+      displayId: binding.displayId || record.displayId,
+      displayName: binding.displayName || record.displayName,
+      clientBindings: undefined
+    }));
+
   const confirmDeleteAccount = (record: Account) => {
     Modal.confirm({
       title: '确认删除？',
@@ -1458,7 +1470,21 @@ export function useAccountActions({
       okText: '确认',
       cancelText: '取消',
       okButtonProps: { danger: true },
-      onOk: () => handleDelete(record.provider, record.accountRef)
+      onOk: async () => {
+        await handleDelete(record.provider, record.accountRef);
+        const failures: string[] = [];
+        for (const binding of bindingAccountRecords(record)) {
+          try {
+            await accountsAPI.delete(binding.provider, binding.accountRef);
+            stageAccountRemoval({ accountRef: binding.accountRef });
+          } catch (error: any) {
+            failures.push(error?.response?.data?.message || error?.message || binding.accountRef);
+          }
+        }
+        if (failures.length > 0) {
+          message.error(`客户端绑定删除失败：${failures.slice(0, 3).join('；')}`);
+        }
+      }
     });
   };
 
@@ -1480,7 +1506,10 @@ export function useAccountActions({
   };
 
   const confirmBatchDeleteAccounts = (records: Account[], options?: { onSettled?: () => void }) => {
-    const targets = records.filter((record) => getAccountRef(record));
+    // 共享账号卡片代表整个真实账号：批量删除同样要带上折叠的客户端绑定。
+    const targets = records
+      .flatMap((record) => [record, ...bindingAccountRecords(record)])
+      .filter((record) => getAccountRef(record));
     if (targets.length === 0) return;
     const names = targets.slice(0, 5).map((record) => getAccountPrimaryLabel(record)).join('、');
     const suffix = targets.length > 5 ? ` 等 ${targets.length} 个账号` : '';

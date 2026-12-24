@@ -67,6 +67,13 @@ type Row struct {
 	ActivityActions           []any             `json:"activityActions"`
 	GatewayTargetSupported    bool              `json:"gatewayTargetSupported"`
 
+	// SharedAccountKey 是国内站同一真实账号（codebuddycn / workbuddycn 共用
+	// 腾讯 Copilot realm）的跨客户端身份。实时视图据此把多个 Provider 绑定
+	// 折成一张卡片；管理列表保持逐账号行，供实际启动使用。
+	SharedAccountKey string `json:"sharedAccountKey,omitempty"`
+	// ClientBindings 是折叠到本行的其他客户端绑定（仅实时视图填充）。
+	ClientBindings []ClientBinding `json:"clientBindings,omitempty"`
+
 	QuotaStatus string `json:"quotaStatus"`
 	QuotaReason string `json:"quotaReason,omitempty"`
 
@@ -83,6 +90,16 @@ type Row struct {
 	// ModelCount 是 Go 的有效模型数（account_models 里 inherit+可用或 force_enable 的行）。
 	// Node 行没有这个键：它是本读模型给下一轮的附加事实，对拍时归为 extra。
 	ModelCount int `json:"modelCount"`
+}
+
+// ClientBinding 是折叠到同一张卡片里的另一个客户端绑定。
+//
+// 它是真实账号（同一 uid）在另一个 Provider 下的投影入口，不含任何凭据。
+type ClientBinding struct {
+	Provider    string `json:"provider"`
+	AccountRef  string `json:"accountRef"`
+	DisplayID   string `json:"displayId,omitempty"`
+	DisplayName string `json:"displayName,omitempty"`
 }
 
 // accountFact 是 SQL 读出的原始列，只在本包内流转。
@@ -123,6 +140,8 @@ type accountFact struct {
 	ModelCount      int64
 	// ZcodeRegion 是 zcode 凭据声明的服务区域（zai / bigmodel）；其它 Provider 为空。
 	ZcodeRegion string
+	// SharedAccountKey 是国内站共享账号身份；非国内站家族为空。
+	SharedAccountKey string
 }
 
 // filledRowFields 是 Go 独占事实派生的字段：调用方可以无条件采用。
@@ -301,6 +320,7 @@ func newRow(fact accountFact) Row {
 		row.RemainingPct = &remaining
 	}
 	row.ZcodeRegion = resolveZcodeRegion(fact.Provider, fact.ZcodeRegion)
+	row.SharedAccountKey = strings.TrimSpace(fact.SharedAccountKey)
 	row.Vendor = resolveVendorCapability(baseURL)
 	row.SchedulableStatus, row.SchedulableReason = resolveSchedulableStatus(
 		configured,

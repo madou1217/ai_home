@@ -736,6 +736,27 @@ function DeviceAccounts() {
     } else if (activityItems.length > 1) {
       menuItems.push({ key: 'activities', label: '账号活动', icon: <GiftOutlined />, children: activityItems });
     }
+    // 国内站共享账号折叠进来的另一个客户端：直接从同一张卡片打开它，
+    // 不需要用户理解「同一个账号有两个 Provider 行」。
+    for (const binding of record.clientBindings || []) {
+      const label = providerNames[binding.provider] || binding.provider;
+      const capability = appCapabilities[binding.provider];
+      if (!capability) continue;
+      if (capability.desktop) {
+        menuItems.push({
+          key: `binding-desktop:${binding.provider}`,
+          label: `打开 ${label} 桌面端`,
+          icon: <DesktopOutlined />
+        });
+      }
+      if (capability.cli) {
+        menuItems.push({
+          key: `binding-cli:${binding.provider}`,
+          label: `用 ${label} CLI 打开`,
+          icon: <CodeOutlined />
+        });
+      }
+    }
     menuItems.push({ type: 'divider' });
     menuItems.push({ key: 'delete', label: '删除账号', danger: true, icon: <DeleteOutlined /> });
     return menuItems;
@@ -762,6 +783,26 @@ function DeviceAccounts() {
       return;
     }
     if (key === 'restore-scheduling') { handleRestoreScheduling(record); return; }
+    if (key.startsWith('binding-desktop:') || key.startsWith('binding-cli:')) {
+      const separator = key.indexOf(':');
+      const kind = key.slice(0, separator) === 'binding-desktop' ? 'desktop' : 'cli';
+      const binding = (record.clientBindings || []).find(
+        (item) => item.provider === key.slice(separator + 1)
+      );
+      if (!binding) return;
+      const target: Account = {
+        ...record,
+        provider: binding.provider,
+        accountRef: binding.accountRef,
+        displayId: binding.displayId || record.displayId,
+        displayName: binding.displayName || record.displayName,
+        clientBindings: undefined
+      };
+      if (guardAccountLaunch(target, kind === 'desktop' ? 'Desktop' : 'CLI')) {
+        void handleOpenApp(target, kind);
+      }
+      return;
+    }
     if (key.startsWith('activity:')) {
       void runOneReward(record, key.slice('activity:'.length));
       return;
@@ -1400,7 +1441,17 @@ function DeviceAccounts() {
                   drops={tokenDrops}
                 />
               )}
-              renderExtraTags={(account) => (<>{renderEgressBadge(account)}{renderFingerprintBadge(account)}</>)}
+              renderExtraTags={(account) => (
+                <>
+                  {renderEgressBadge(account)}
+                  {renderFingerprintBadge(account)}
+                  {(account.clientBindings || []).map((binding) => (
+                    <Tag key={`binding-${binding.provider}`} color="default">
+                      {providerNames[binding.provider] || binding.provider}
+                    </Tag>
+                  ))}
+                </>
+              )}
               getMenuItems={buildAccountMenuItems}
               onMenuClick={handleAccountMenuClick}
               onConfirmSubscription={handleRefreshUsage}

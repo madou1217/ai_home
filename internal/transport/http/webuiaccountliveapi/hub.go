@@ -674,7 +674,7 @@ func (hub *Hub) loadRows(ctx context.Context) ([]webuiaccountsapi.Row, error) {
 		afterRef = last
 	}
 	hub.enrichRows(ctx, rows)
-	return rows, nil
+	return foldSharedAccountRows(rows), nil
 }
 
 func rowsEqual(left, right webuiaccountsapi.Row) bool {

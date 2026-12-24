@@ -127,6 +127,10 @@ import type {
   AccountMCPPolicyResponse,
   CodexHistoryScopeMode,
   CodexHistoryScopeResponse,
+  CodexAgentsGlobalConfig,
+  CodexAgentsAccountConfig,
+  CodexAgentsGlobalResponse,
+  CodexAgentsAccountResponse,
   AppInstallJob,
   WebUiTask,
   ClientTerminalsResponse,
@@ -1097,6 +1101,32 @@ export const accountsAPI = {
 
   saveCodexGlobalHistoryScope: async (mode: CodexHistoryScopeMode): Promise<CodexHistoryScopeResponse> => {
     const response = await api.post<CodexHistoryScopeResponse>('/webui/codex/history-scope', { mode });
+    return response.data;
+  },
+
+  /** Codex Agents 全局通用与账号级独立配置（AIH Server 网关 / OAuth 直连双驱动）。 */
+  getCodexAgentsGlobal: async (): Promise<CodexAgentsGlobalResponse> => {
+    const response = await api.get<CodexAgentsGlobalResponse>('/webui/codex/agents');
+    return response.data;
+  },
+
+  saveCodexAgentsGlobal: async (config: CodexAgentsGlobalConfig): Promise<CodexAgentsGlobalResponse> => {
+    const response = await api.post<CodexAgentsGlobalResponse>('/webui/codex/agents', config);
+    return response.data;
+  },
+
+  getAccountCodexAgents: async (accountRef: string): Promise<CodexAgentsAccountResponse> => {
+    const path = '/webui/accounts/codex/' + encodeURIComponent(accountRef) + '/codex-agents';
+    const response = await api.get<CodexAgentsAccountResponse>(path);
+    return response.data;
+  },
+
+  saveAccountCodexAgents: async (
+    accountRef: string,
+    config: CodexAgentsAccountConfig
+  ): Promise<CodexAgentsAccountResponse> => {
+    const path = '/webui/accounts/codex/' + encodeURIComponent(accountRef) + '/codex-agents';
+    const response = await api.post<CodexAgentsAccountResponse>(path, config);
     return response.data;
   },
 
@@ -3801,6 +3831,14 @@ function normalizeAccountLimit(raw: Record<string, unknown>, account: Pick<Accou
     .every(n => Number.isSafeInteger(n) && n >= 0)) throw new Error('账号限流数据不完整，请重新读取。');
   return limit;
 }
+
+export const codexAgentsAPI = {
+  getGlobal: () => accountsAPI.getCodexAgentsGlobal(),
+  saveGlobal: (config: CodexAgentsGlobalConfig) => accountsAPI.saveCodexAgentsGlobal(config),
+  getAccount: (accountRef: string) => accountsAPI.getAccountCodexAgents(accountRef),
+  saveAccount: (accountRef: string, config: CodexAgentsAccountConfig) =>
+    accountsAPI.saveAccountCodexAgents(accountRef, config)
+};
 
 export const concurrencyAPI = {
   list: async (account: Pick<Account, 'provider' | 'accountRef'>, boundTarget: WebUiTransportTarget) => {

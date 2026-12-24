@@ -23,6 +23,7 @@ import (
 	"github.com/madou1217/ai_home/application/providerlaunch"
 	"github.com/madou1217/ai_home/application/providerruntime"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
+	"github.com/madou1217/ai_home/core/accounts/codex"
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/adapters/accountauth/agyoauth"
 	"github.com/madou1217/ai_home/internal/adapters/accountauth/claudeoauth"
@@ -46,6 +47,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/accountadmission"
 	runtimeprojection "github.com/madou1217/ai_home/internal/runtime/accountprojection"
 	"github.com/madou1217/ai_home/internal/runtime/codebuddymodels"
+	"github.com/madou1217/ai_home/internal/runtime/codexagents"
 	"github.com/madou1217/ai_home/internal/runtime/codexexecintent"
 	"github.com/madou1217/ai_home/internal/runtime/codexhostauth"
 	"github.com/madou1217/ai_home/internal/runtime/codexstatepage"
@@ -456,6 +458,7 @@ func New(ctx context.Context, options Options) (*App, error) {
 		if err != nil {
 			return nil, err
 		}
+		app.aiHomeDir = options.AIHomeDir
 		app.hostHomeDir = hostHomeDir
 		app.codexHomeDir = codexHomeDir
 		app.accountSettings = accountSettings
@@ -736,6 +739,12 @@ func (app *App) run(
 	} else if containsLaunchArgument(launchArguments, "--standalone") {
 		accountOverrides.Args = removeLaunchArgument(accountOverrides.Args, "--standalone")
 	}
+	if !explicitServer && strings.EqualFold(strings.TrimSpace(providerID), "codex") {
+		agentArgs := app.resolveCodexAgentsOverrides(ctx, plan, launchArguments, accountOverrides.Args)
+		if len(agentArgs) > 0 {
+			accountOverrides.Args = append(accountOverrides.Args, agentArgs...)
+		}
+	}
 	for _, warning := range accountOverrides.Warnings {
 		if app.stderr != nil && strings.TrimSpace(warning) != "" {
 			_, _ = fmt.Fprintln(app.stderr, "[aih] "+warning)
@@ -830,6 +839,50 @@ func (app *App) resolveAccountLaunchOverrides(
 		return overrides, fmt.Sprintf("[aih] %s 的账号级设置已保存，但该 CLI 暂未接入启动注入；本次使用公共配置。", provider)
 	}
 	return overrides, ""
+}
+
+func (app *App) resolveCodexAgentsOverrides(
+	ctx context.Context,
+	plan providerlaunch.LaunchPlan,
+	launchArguments []string,
+	existingOverrides []string,
+) []string {
+	if app == nil || strings.TrimSpace(app.aiHomeDir) == "" {
+		return nil
+	}
+	accountRef := ""
+	driveMode := codexagents.DriveModeAIHServer
+	if gateway, ok := plan.Gateway(); ok {
+		if !strings.EqualFold(gateway.ClientProviderID(), "codex") {
+			return nil
+		}
+		if ref, pinned := gateway.PinnedAccount(); pinned {
+			accountRef = ref.String()
+		}
+		driveMode = codexagents.DriveModeAIHServer
+	} else if native, ok := plan.Native(); ok {
+		if !strings.EqualFold(native.ProviderID(), "codex") {
+			return nil
+		}
+		accountRef = native.AccountRef().String()
+		driveMode = codexagents.DriveModeOAuth
+		if apiKey, isAPI := native.RevealCredential().(*codex.APIKeyAuth); isAPI && apiKey != nil {
+			driveMode = codexagents.DriveModeForBaseURL(apiKey.BaseURL())
+		}
+	} else {
+		return nil
+	}
+	existing := make([]string, 0, len(launchArguments)+len(existingOverrides))
+	existing = append(existing, launchArguments...)
+	existing = append(existing, existingOverrides...)
+	args, err := codexagents.ResolveCLIArgs(ctx, app.aiHomeDir, accountRef, driveMode, existing)
+	if err != nil {
+		if app.stderr != nil {
+			_, _ = fmt.Fprintf(app.stderr, "[aih] 读取 Codex Agents 配置失败，本次使用 Harness 默认调度: %v\n", err)
+		}
+		return nil
+	}
+	return args
 }
 
 // resolveLaunchEgress 解析本次 Native Direct 启动的账号出口并翻译成环境变更。

@@ -24,6 +24,7 @@ import ProviderNetworkSettings from '@/features/provider-config/ProviderNetworkS
 import { supportsClaudePreflight } from '@/components/toolkit/managed-app-capabilities';
 import { toolkitRequestError as requestError } from '@/components/toolkit/request-error';
 import ClaudePreflightSettings from './ClaudePreflightSettings';
+import CodexAgentsSettingsPanel from './codex-agents/CodexAgentsSettingsPanel';
 import MCPBridgeSettings from './MCPBridgeSettings';
 import Upstream429SettingsPanel from './Upstream429SettingsPanel';
 import {
@@ -97,6 +98,7 @@ export default function AppAdvancedSettingsModal({
   const showPreflightTab = supportsClaudePreflight(app);
   // 共享桥是服务器级设置；按用户约定只挂在 Codex 的应用高级设置里。
   const showMCPBridgeTab = provider === 'codex';
+  const showCodexAgentsTab = provider === 'codex';
   const showConfigTab = Boolean(provider && (app?.configFileCount || 0) > 0);
   const tabs = useMemo(() => {
     const items = [];
@@ -110,6 +112,9 @@ export default function AppAdvancedSettingsModal({
       items.push({ key: 'config', label: '配置文件' });
       items.push({ key: 'inspector', label: '参数解读' });
     }
+    if (showCodexAgentsTab) {
+      items.push({ key: 'agents', label: 'Agents' });
+    }
     // 网络对所有 agent/harness 都可用：官方账号需要验证网络或设置代理，
     // 默认出口跟随 OAuth 授权网络，账号可独立覆盖。
     items.push({ key: 'network', label: '网络' });
@@ -120,7 +125,7 @@ export default function AppAdvancedSettingsModal({
       items.push({ key: 'mcp', label: 'MCP' });
     }
     return items;
-  }, [provider, showConfigTab, showMCPBridgeTab, showPermissionTab, showPreflightTab]);
+  }, [provider, showCodexAgentsTab, showConfigTab, showMCPBridgeTab, showPermissionTab, showPreflightTab]);
 
   useEffect(() => {
     if (!open) return;
@@ -630,6 +635,8 @@ export default function AppAdvancedSettingsModal({
             <div className="aas-config-pane">
               <ProviderConfigPanel providerId={provider} embedded view="reference" />
             </div>
+          ) : activeTab === 'agents' && showCodexAgentsTab ? (
+            <CodexAgentsSettingsPanel />
           ) : activeTab === 'network' ? (
             <div className="aas-config-pane">
               <ProviderNetworkSettings provider={provider} />

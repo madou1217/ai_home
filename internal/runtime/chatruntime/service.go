@@ -14,6 +14,7 @@ import (
 	"github.com/madou1217/ai_home/application/modelmetadata"
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
+	"github.com/madou1217/ai_home/internal/runtime/codexagents"
 	"github.com/madou1217/ai_home/internal/runtime/providercli"
 	"github.com/madou1217/ai_home/internal/runtime/providercli/sessionchat"
 	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
@@ -1221,6 +1222,9 @@ func (r *defaultDriverRegistry) resolveCodexEntry(ctx context.Context, sess *Ses
 		if args, env, gatewayErr := s.opts.CodexGatewayAppServer(); gatewayErr == nil {
 			opts.Args = args
 			opts.Env = env
+		}
+		if requirementStage(sess) == nil {
+			s.applyCodexAgentsArgs(ctx, &opts, "", codexagents.DriveModeAIHServer)
 		}
 	}
 	if !IsGatewayRuntimeScope(rt.RuntimeScope) && opts.Client == nil && s.opts.CodexDriverFactory == nil {

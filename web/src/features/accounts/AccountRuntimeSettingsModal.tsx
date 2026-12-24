@@ -10,6 +10,7 @@ import { AccountAliasPoolModal } from './AccountAliasPoolModal';
 import { AccountModelContextModal } from './AccountModelContextModal';
 import { AccountUpstream429RetryModal } from './AccountUpstream429RetryModal';
 import { AccountMCPPolicySection } from './AccountMCPPolicySection';
+import { AccountCodexAgentsSection } from './AccountCodexAgentsSection';
 import { AccountCodexHistoryScopeSection } from './AccountCodexHistoryScopeSection';
 import './account-overlays.css';
 
@@ -71,6 +72,10 @@ export function AccountRuntimeSettingsModal({
     }] : []),
     ...(showMCPPolicy ? [{ key: 'mcp', label: 'MCP', children: <AccountMCPPolicySection account={account} /> }] : []),
     ...(account?.provider === 'codex' ? [{
+      key: 'codexAgents',
+      label: 'Agents',
+      children: <AccountCodexAgentsSection account={account} />
+    }, {
       key: 'codexHistoryScope',
       label: '会话范围',
       children: <AccountCodexHistoryScopeSection account={account} />
@@ -80,7 +85,7 @@ export function AccountRuntimeSettingsModal({
     <Modal
       title={account ? `运行设置 · ${getAccountPrimaryLabel(account)}` : '运行设置'}
       open={open}
-      width={880}
+      width={account?.provider === 'codex' ? 980 : 880}
       destroyOnHidden
       onCancel={onClose}
       footer={<Button onClick={onClose}>关闭</Button>}

@@ -26,6 +26,7 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/kimi/desktopsession"
 	codebuddyfamilystorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/codebuddyfamily"
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
+	"github.com/madou1217/ai_home/internal/runtime/codexagents"
 	"github.com/madou1217/ai_home/internal/runtime/codexhooks"
 	"github.com/madou1217/ai_home/internal/runtime/sharedcache"
 	"github.com/madou1217/ai_home/internal/runtime/storagepolicy"
@@ -805,6 +806,22 @@ func (p *desktopPrepContext) prepareCodexProfile() *Result {
 		}
 	}
 
+	var agentsMat *codexagents.MaterializedResult
+	if p.aiHomeDir != "" {
+		driveMode := codexagents.DriveModeOAuth
+		switch mode {
+		case codexDesktopModeRelay:
+			driveMode = codexagents.DriveModeAIHServer
+		case codexDesktopModeAPIKey:
+			driveMode = codexagents.DriveModeForBaseURL(baseURL)
+		}
+		if mat, matErr := codexagents.ResolveAndMaterialize(p.ctx, p.aiHomeDir, p.snapshot.AccountRef.String(), driveMode); matErr == nil {
+			agentsMat = &mat
+		} else {
+			p.warn("resolve codex agents failed: " + matErr.Error())
+		}
+	}
+
 	configText := buildCodexDesktopConfig(codexDesktopConfigInput{
 		HostConfig:          hostConfig,
 		Mode:                mode,
@@ -815,6 +832,7 @@ func (p *desktopPrepContext) prepareCodexProfile() *Result {
 		SQLiteHome:          sqliteHome,
 		Model:               model,
 		DropHostModelTuning: dropModelTuning,
+		Agents:              agentsMat,
 	})
 	if err := writeBytesAtomic(configPath, []byte(configText), 0o600); err != nil {
 		return &Result{

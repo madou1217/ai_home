@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/madou1217/ai_home/internal/runtime/codexagents"
 	"github.com/madou1217/ai_home/internal/runtime/codexgateway"
 	"github.com/madou1217/ai_home/internal/runtime/providercli"
 	"github.com/madou1217/ai_home/internal/runtime/providercli/sessionchat"
@@ -53,6 +54,9 @@ func (s *Service) prepareCodexAccountLaunch(ctx context.Context, opts *CodexDriv
 	opts.captures = &s.codexCaptures
 	if err = s.applyRequirementLocalRelay(ctx, opts); err != nil {
 		return err
+	}
+	if requirementStage(opts.Session) == nil {
+		s.applyCodexAgentsArgs(ctx, opts, opts.Session.ExecutionAccountRef, detectCodexAppServerDriveMode(opts.Args))
 	}
 	opts.privateStage = requirementStage(opts.Session) != nil && IsPublicAccountRef(plan.Target.AccountRef) &&
 		opts.Runtime.RuntimeScope == plan.Target.AccountRef && opts.Session.ExecutionAccountRef == plan.Target.AccountRef
@@ -150,6 +154,37 @@ func (s *Service) applyRequirementLocalRelay(ctx context.Context, opts *CodexDri
 	}
 	opts.Env = env
 	return nil
+}
+
+func detectCodexAppServerDriveMode(args []string) codexagents.DriveMode {
+	for _, arg := range args {
+		if strings.Contains(arg, "model_provider=aih_server") || strings.Contains(arg, `model_provider="aih_server"`) {
+			return codexagents.DriveModeAIHServer
+		}
+	}
+	return codexagents.DriveModeOAuth
+}
+
+func (s *Service) applyCodexAgentsArgs(ctx context.Context, opts *CodexDriverOptions, accountRef string, driveMode codexagents.DriveMode) {
+	if s == nil || opts == nil || strings.TrimSpace(s.opts.AIHomeDir) == "" {
+		return
+	}
+	agentArgs, err := codexagents.ResolveCLIArgs(ctx, s.opts.AIHomeDir, accountRef, driveMode, opts.Args)
+	if err != nil || len(agentArgs) == 0 {
+		return
+	}
+	at := len(opts.Args)
+	for i, arg := range opts.Args {
+		if arg == "--listen" {
+			at = i
+			break
+		}
+	}
+	next := make([]string, 0, len(opts.Args)+len(agentArgs))
+	next = append(next, opts.Args[:at]...)
+	next = append(next, agentArgs...)
+	next = append(next, opts.Args[at:]...)
+	opts.Args = next
 }
 
 // A slow exit can outlive actor disposal, but Capture still needs the store.

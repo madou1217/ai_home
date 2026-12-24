@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
+	"github.com/madou1217/ai_home/internal/runtime/codexagents"
 	"github.com/madou1217/ai_home/internal/runtime/codexappconfig"
 	"github.com/madou1217/ai_home/internal/runtime/codexappserverws"
 	"github.com/madou1217/ai_home/internal/runtime/codexexecintent"
@@ -105,6 +106,16 @@ func runCodexDefaultCLI(ctx context.Context, args []string, runtime commandRunti
 	}
 	if !hasStartupPolicyArg(forwardArgs) {
 		forwardArgs = append(codexappconfig.BuildStartupPolicyArgs(), forwardArgs...)
+	}
+	if aiHome != "" {
+		accountRef := ""
+		if accounts, openErr := codexappconfig.OpenAccountStore(aiHome); openErr == nil {
+			accountRef = accounts.DefaultCodexAccountRef(ctx)
+		}
+		driveMode := resolveCodexDefaultDriveMode(spawnMap, configPath, forwardArgs)
+		if agentArgs, agentErr := codexagents.ResolveCLIArgs(ctx, aiHome, accountRef, driveMode, forwardArgs); agentErr == nil && len(agentArgs) > 0 {
+			forwardArgs = codexagents.InsertSubcommandArgs(forwardArgs, agentArgs)
+		}
 	}
 	// 显式 --remote 表示调用方（例如 TUI 断线提示）要接回既有 app-server：
 	// 不再启动新的本地 app-server，并按 URL 补上 per-launch token。
@@ -244,6 +255,38 @@ func repairProjectedRollouts(ctx context.Context, codexHome string) {
 		return
 	}
 	_, _ = codexstatepage.RepairProjectedRollouts(ctx, request)
+}
+
+func resolveCodexDefaultDriveMode(spawnMap map[string]string, configPath string, args []string) codexagents.DriveMode {
+	if baseURL := strings.TrimSpace(spawnMap["OPENAI_BASE_URL"]); baseURL != "" {
+		return codexagents.DriveModeForBaseURL(baseURL)
+	}
+	for index, arg := range args {
+		if strings.Contains(arg, "model_provider=aih_server") || strings.Contains(arg, `model_provider="aih_server"`) {
+			return codexagents.DriveModeAIHServer
+		}
+		if (arg == "-c" || arg == "--config") && index+1 < len(args) {
+			next := strings.TrimSpace(args[index+1])
+			if next == "model_provider=aih_server" || next == `model_provider="aih_server"` {
+				return codexagents.DriveModeAIHServer
+			}
+		}
+	}
+	if raw, err := os.ReadFile(configPath); err == nil {
+		for _, line := range strings.Split(string(raw), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "[") {
+				break
+			}
+			if key, val, ok := strings.Cut(trimmed, "="); ok && strings.TrimSpace(key) == "model_provider" {
+				cleaned := strings.Trim(strings.TrimSpace(val), `"'`)
+				if cleaned == codexappconfig.AIHProviderKey {
+					return codexagents.DriveModeAIHServer
+				}
+			}
+		}
+	}
+	return codexagents.DriveModeOAuth
 }
 
 func environmentSliceMap(entries []string) map[string]string {

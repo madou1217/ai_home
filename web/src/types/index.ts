@@ -4868,3 +4868,184 @@ export interface PluginRuntimeConfig {
   configuration: Record<string, unknown>;
   permissions?: Record<string, unknown> | null;
 }
+
+export type CodexAgentRoleId =
+  | 'orchestrator'
+  | 'planner'
+  | 'backend'
+  | 'executor'
+  | 'frontend'
+  | 'reviewer'
+  | 'tester'
+  | 'explorer';
+
+export type CodexAgentDriveMode = 'aih_server' | 'oauth';
+
+export type CodexAgentOverrideMode = 'inherit' | 'custom' | 'harness_default';
+
+export type CodexAgentsComplexityId =
+  | 'simple'
+  | 'standard'
+  | 'complex'
+  | 'cross_module_refactor'
+  | 'distributed_concurrency'
+  | 'critical_race_deadlock';
+
+export interface CodexAgentEntry {
+  enabled: boolean;
+  model: string;
+  effort: string;
+  description?: string;
+  instructions?: string;
+}
+
+export interface CodexAgentsScheduler {
+  minEffort: string;
+  maxEffort: string;
+  defaultEffort: string;
+  maxParallelAgents: number;
+  dynamicEffort: boolean;
+  skipPlannerForSimpleTasks: boolean;
+  requireReviewForCriticalTasks: boolean;
+  requireTests: boolean;
+  speed: 'standard' | 'fast';
+}
+
+export interface CodexAgentsDynamicEffortRule {
+  complexity: CodexAgentsComplexityId;
+  label: string;
+  planner: string;
+  executor: string;
+  reviewer: string;
+}
+
+export interface CodexAgentsConstraints {
+  allowedModels: string[];
+  blockedModelPatterns: string[];
+  allowedEfforts: string[];
+  blockedEfforts: string[];
+  requireReviewerForConcurrency: boolean;
+}
+
+export interface CodexAgentsProfile {
+  agents: Record<CodexAgentRoleId, CodexAgentEntry>;
+  scheduler: CodexAgentsScheduler;
+  dynamicEffortMatrix: CodexAgentsDynamicEffortRule[];
+  constraints: CodexAgentsConstraints;
+}
+
+export interface CodexAgentsProfilePair {
+  aih_server: CodexAgentsProfile;
+  oauth: CodexAgentsProfile;
+}
+
+export interface CodexAgentsGlobalConfig {
+  defaultDriveMode: CodexAgentDriveMode;
+  profiles: CodexAgentsProfilePair;
+  updatedAt?: number;
+}
+
+export interface CodexAgentsAccountConfig {
+  mode: CodexAgentOverrideMode;
+  profiles: CodexAgentsProfilePair;
+  updatedAt?: number;
+}
+
+export interface CodexAgentsResolution {
+  driveMode: CodexAgentDriveMode;
+  source: 'account' | 'global' | 'default';
+  accountMode: CodexAgentOverrideMode;
+  accountRef?: string;
+  active: boolean;
+  enabledRoles: CodexAgentRoleId[];
+  effective: CodexAgentsProfile;
+}
+
+export interface CodexAgentsRoleMeta {
+  id: CodexAgentRoleId;
+  label: string;
+  title: string;
+  duty: string;
+  isPrimary: boolean;
+  defaultDescription: string;
+  defaultInstructions: string;
+}
+
+export interface CodexAgentsModelOption {
+  id: string;
+  providers: string[];
+  routable: boolean;
+  codexOAuthNative: boolean;
+  isAlias?: boolean;
+  supportedEfforts: string[];
+  effortDeclared: boolean;
+}
+
+export interface CodexAgentsModelCatalog {
+  aihServerModels: CodexAgentsModelOption[];
+  oauthModels: CodexAgentsModelOption[];
+  accountModels?: CodexAgentsModelOption[];
+  allEfforts: string[];
+}
+
+export interface CodexAgentsPreviewOutput {
+  toml: string;
+  yaml: string;
+}
+
+export interface CodexAgentsAccountIdentity {
+  accountRef: string;
+  providerId: string;
+  authKind: string;
+  displayName: string;
+  email?: string;
+  enabled: boolean;
+}
+
+export interface CodexAgentsAccountSummary {
+  accountRef: string;
+  displayName: string;
+  email?: string;
+  authKind: string;
+  enabled: boolean;
+  overrideMode: CodexAgentOverrideMode;
+  enabledCounts: Record<CodexAgentDriveMode, number>;
+  enabledRoles: Record<CodexAgentDriveMode, CodexAgentRoleId[]>;
+  updatedAt: number;
+}
+
+export interface CodexAgentsPresets {
+  aih_server: CodexAgentsProfile;
+  oauth: CodexAgentsProfile;
+  harnessDefault: CodexAgentsProfilePair;
+  roles: CodexAgentsRoleMeta[];
+}
+
+export interface CodexAgentsValidationIssue {
+  driveMode: CodexAgentDriveMode;
+  field: string;
+  role?: CodexAgentRoleId;
+  message: string;
+}
+
+export interface CodexAgentsGlobalResponse {
+  ok: boolean;
+  config: CodexAgentsGlobalConfig;
+  resolution: Record<CodexAgentDriveMode, CodexAgentsResolution>;
+  catalog: CodexAgentsModelCatalog;
+  presets: CodexAgentsPresets;
+  preview: Record<CodexAgentDriveMode, CodexAgentsPreviewOutput>;
+  accountSummaries: CodexAgentsAccountSummary[];
+}
+
+export interface CodexAgentsAccountResponse {
+  ok: boolean;
+  accountRef: string;
+  account: CodexAgentsAccountIdentity;
+  config: CodexAgentsAccountConfig;
+  global: CodexAgentsGlobalConfig;
+  resolution: Record<CodexAgentDriveMode, CodexAgentsResolution>;
+  catalog: CodexAgentsModelCatalog;
+  presets: CodexAgentsPresets;
+  preview: Record<CodexAgentDriveMode, CodexAgentsPreviewOutput>;
+}

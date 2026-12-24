@@ -34,6 +34,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/accountmcps"
 	"github.com/madou1217/ai_home/internal/runtime/agysession"
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
+	"github.com/madou1217/ai_home/internal/runtime/codexagents"
 	"github.com/madou1217/ai_home/internal/runtime/codexhistoryscope"
 	"github.com/madou1217/ai_home/internal/runtime/collaboration"
 	"github.com/madou1217/ai_home/internal/runtime/imageexecution"
@@ -78,6 +79,7 @@ import (
 	"github.com/madou1217/ai_home/internal/transport/http/webuiarchivedsessionsapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuichatpasteapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiclaudepreflightapi"
+	"github.com/madou1217/ai_home/internal/transport/http/webuicodexagentsapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuicodexhistoryscopeapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuicodexresetcreditapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuicollaborationapi"
@@ -563,6 +565,19 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 	codexHistoryScope, err := webuicodexhistoryscopeapi.NewHandler(authorizer, codexHistoryScopeStore)
 	if err != nil {
 		return nil, fmt.Errorf("创建 Codex 会话范围接口失败: %w", err)
+	}
+	codexAgentsStore, err := codexagents.NewStore(dependencies.AIHomeDir)
+	if err != nil {
+		return nil, fmt.Errorf("创建 Codex Agents 存储失败: %w", err)
+	}
+	codexAgents, err := webuicodexagentsapi.NewHandler(webuicodexagentsapi.Dependencies{
+		Authorizer: authorizer,
+		Store:      codexAgentsStore,
+		Ladders:    dependencies.ModelModalities,
+		Aliases:    dependencies.ModelAliasDisplay,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("创建 Codex Agents 接口失败: %w", err)
 	}
 
 	toolkitTargets, err := webuitoolkittargetsapi.NewHandler(webuitoolkittargetsapi.Dependencies{Authorizer: authorizer, Store: sshSource})
@@ -1325,6 +1340,16 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		},
 		webuiRoute{Pattern: "GET " + webuicodexhistoryscopeapi.GlobalPath, Handler: http.HandlerFunc(codexHistoryScope.ServeGlobal)},
 		webuiRoute{Pattern: "POST " + webuicodexhistoryscopeapi.GlobalPath, Handler: http.HandlerFunc(codexHistoryScope.ServeGlobal)},
+		webuiRoute{
+			Pattern: "GET " + webuicodexagentsapi.AccountPath + "/{provider}/{accountRef}" + webuicodexagentsapi.AccountRouteSuffix,
+			Handler: http.HandlerFunc(codexAgents.ServeAccount),
+		},
+		webuiRoute{
+			Pattern: "POST " + webuicodexagentsapi.AccountPath + "/{provider}/{accountRef}" + webuicodexagentsapi.AccountRouteSuffix,
+			Handler: http.HandlerFunc(codexAgents.ServeAccount),
+		},
+		webuiRoute{Pattern: "GET " + webuicodexagentsapi.GlobalPath, Handler: http.HandlerFunc(codexAgents.ServeGlobal)},
+		webuiRoute{Pattern: "POST " + webuicodexagentsapi.GlobalPath, Handler: http.HandlerFunc(codexAgents.ServeGlobal)},
 	)
 	if restoreScheduling != nil {
 		routes = append(routes, webuiRoute{

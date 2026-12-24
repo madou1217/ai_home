@@ -1,6 +1,10 @@
 package webuiopenappapi
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/madou1217/ai_home/internal/runtime/codexagents"
+)
 
 // Codex Desktop 的账号投影形态。前两种来自账号凭据，第三种是 OAuth 账号的显式选择：
 //
@@ -63,6 +67,8 @@ type codexDesktopConfigInput struct {
 	// DropHostModelTuning 表示模型已偏离宿主值，宿主的推理强度/verbosity 等
 	// 模型专属设置不能再沿用到账号上游。
 	DropHostModelTuning bool
+	// Agents 携带已解析并物化好的 Codex Agents 配置；nil 或未激活时不注入。
+	Agents *codexagents.MaterializedResult
 }
 
 // buildCodexDesktopConfig 由宿主 config.toml 生成账号投影配置。
@@ -151,6 +157,9 @@ func buildCodexDesktopConfig(input codexDesktopConfigInput) string {
 		// 固定账号，避免中转把请求分到账号池里的其它账号。
 		builder.WriteString(`http_headers = { "X-Account-Ref" = "` + escapeTomlBasicString(strings.TrimSpace(input.AccountRef)) + `" }` + "\n")
 		builder.WriteString(`wire_api = "responses"` + "\n")
+	}
+	if input.Agents != nil && input.Agents.Resolution.Active {
+		return codexagents.ApplyDesktopTOML(builder.String(), *input.Agents)
 	}
 	return builder.String()
 }

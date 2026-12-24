@@ -183,7 +183,7 @@ func writeDeleteError(response http.ResponseWriter, err error) {
 			response,
 			http.StatusServiceUnavailable,
 			"account_runtime_unverifiable",
-			"无法确认账号的运行时状态，账号未被删除。",
+			"无法确认账号的运行环境状态，账号未被删除。",
 		)
 	case errors.Is(err, accountapp.ErrAccountDeletionPreparationFailed):
 		writeError(

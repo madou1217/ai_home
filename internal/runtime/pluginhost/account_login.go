@@ -218,7 +218,7 @@ func (s *Service) StartAccountLogin(ctx context.Context, req AccountLoginStartRe
 		return AccountLoginJob{}, pluginerr.New("account_source_id_required", "sourceId 不能为空")
 	}
 	if s == nil || s.runtime == nil {
-		return AccountLoginJob{}, pluginerr.New("plugin_runtime_inactive", "插件运行时未启动")
+		return AccountLoginJob{}, pluginerr.New("plugin_runtime_inactive", "插件运行环境未启动")
 	}
 	listing, err := s.ListAccountSources(ctx, provider, AccountListOptions{})
 	if err != nil {
@@ -240,7 +240,7 @@ func (s *Service) StartAccountLogin(ctx context.Context, req AccountLoginStartRe
 
 	lease := s.runtime.Acquire()
 	if lease == nil {
-		return AccountLoginJob{}, pluginerr.New("plugin_runtime_inactive", "插件运行时未启动")
+		return AccountLoginJob{}, pluginerr.New("plugin_runtime_inactive", "插件运行环境未启动")
 	}
 	defer lease.Release()
 
@@ -343,11 +343,11 @@ func (s *Service) PollAccountLogin(ctx context.Context, jobID string) (AccountLo
 	store.mu.Unlock()
 
 	if s == nil || s.runtime == nil {
-		return AccountLoginJob{}, pluginerr.New("plugin_runtime_inactive", "插件运行时未启动")
+		return AccountLoginJob{}, pluginerr.New("plugin_runtime_inactive", "插件运行环境未启动")
 	}
 	lease := s.runtime.Acquire()
 	if lease == nil {
-		return AccountLoginJob{}, pluginerr.New("plugin_runtime_inactive", "插件运行时未启动")
+		return AccountLoginJob{}, pluginerr.New("plugin_runtime_inactive", "插件运行环境未启动")
 	}
 	defer lease.Release()
 	raw, err := s.runtime.Invoke(ctx, lease.Generation, snapshot.ContributionID, map[string]any{
@@ -407,11 +407,11 @@ func (s *Service) SubmitAccountLogin(ctx context.Context, jobID, value string) (
 	store.mu.Unlock()
 
 	if s == nil || s.runtime == nil {
-		return AccountLoginJob{}, pluginerr.New("plugin_runtime_inactive", "插件运行时未启动")
+		return AccountLoginJob{}, pluginerr.New("plugin_runtime_inactive", "插件运行环境未启动")
 	}
 	lease := s.runtime.Acquire()
 	if lease == nil {
-		return AccountLoginJob{}, pluginerr.New("plugin_runtime_inactive", "插件运行时未启动")
+		return AccountLoginJob{}, pluginerr.New("plugin_runtime_inactive", "插件运行环境未启动")
 	}
 	defer lease.Release()
 	raw, err := s.runtime.Invoke(ctx, lease.Generation, snapshot.ContributionID, map[string]any{

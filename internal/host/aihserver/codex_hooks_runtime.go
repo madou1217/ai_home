@@ -192,7 +192,7 @@ func isRegularNonDirFile(path string) bool {
 func startCodexHooksDaemons(opts codexHooksDaemonOptions) (*codexHooksRuntime, error) {
 	aiHomeDir := strings.TrimSpace(opts.AIHomeDir)
 	if aiHomeDir == "" {
-		return nil, fmt.Errorf("启动 Codex Hook 运行时失败: AIHomeDir 不能为空")
+		return nil, fmt.Errorf("启动 Codex Hook 运行环境失败: AIHomeDir 不能为空")
 	}
 	hostHomeDir := strings.TrimSpace(opts.HostHomeDir)
 	if hostHomeDir == "" {

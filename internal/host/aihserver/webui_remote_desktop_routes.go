@@ -252,7 +252,7 @@ func (r *remoteDesktopRuntime) handleLaunch(w http.ResponseWriter, req *http.Req
 // launchMoonlightPlugin keeps lifecycle operations under the enabled app.install provider.
 func (r *remoteDesktopRuntime) launchMoonlightPlugin(ctx context.Context, host, appName string, bitrateKbps int) error {
 	if r.apps == nil {
-		return errors.New("remote-desktop.apps 插件运行时不可用")
+		return errors.New("remote-desktop.apps 插件运行环境不可用")
 	}
 	if err := r.apps.Refresh(ctx); err != nil && len(r.apps.Apps()) == 0 {
 		return err
@@ -312,7 +312,7 @@ func (r *remoteDesktopRuntime) handleStopClient(w http.ResponseWriter, req *http
 		return
 	}
 	if r.apps == nil {
-		writeRDJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": map[string]any{"code": "remote_desktop_plugin_unavailable", "message": "remote-desktop.apps 插件运行时不可用"}})
+		writeRDJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": map[string]any{"code": "remote_desktop_plugin_unavailable", "message": "remote-desktop.apps 插件运行环境不可用"}})
 		return
 	}
 	result, err := r.apps.Operate(req.Context(), appinstall.OperateRequest{AppID: "moonlight", Action: "close"})

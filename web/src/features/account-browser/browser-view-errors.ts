@@ -43,7 +43,7 @@ const messages = new Map<string, string>([
   ['browser_account_scope_required', '当前登录任务缺少账号绑定，无法打开账号资料浏览器；请重新发起登录。'],
   ['invalid_browser_scope', '浏览器请求范围无效，请重新打开授权页面。'],
   ['browser_account_not_found', '所选账号在 Server 上不存在，请刷新账号列表后重试。'],
-  ['browser_surface_unavailable', '执行 Server 的浏览器运行时不可用，未返回具体原因；请查看该 Server 日志后重试。'],
+  ['browser_surface_unavailable', '执行 Server 的浏览器运行环境不可用，未返回具体原因；请查看该 Server 日志后重试。'],
   ['browser_native_helper_unavailable', '执行 Server 无法启动原生窗口桥，请检查该 Server 的原生组件后重试。'],
   ['browser_event_unavailable', '执行 Server 的浏览器事件通道不可用，请手动重新连接。'],
   ['browser_screen_permission_required', '执行 Server 缺少录屏权限；本功能不会自动申请或修改系统权限。'],

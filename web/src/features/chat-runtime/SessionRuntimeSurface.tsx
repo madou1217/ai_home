@@ -73,7 +73,7 @@ export default function SessionRuntimeSurface(props: Props) {
         title={props.title}
         mobile={props.mobile}
         chat={!runtimeTarget?.projectPath}
-        label={connection.phase === 'pending' ? '正在读取会话策略' : '正在连接运行时'}
+        label={connection.phase === 'pending' ? '正在读取会话策略' : '正在连接运行环境'}
       />
     );
   }
@@ -142,7 +142,7 @@ function RuntimeConnectionState({
         tone="error"
         title={presentation.title}
         description={presentation.description}
-        hint="运行时未就绪，发送暂不可用。"
+        hint="运行环境未就绪，发送暂不可用。"
         retry={connection.retry}
       />
     );
@@ -150,7 +150,7 @@ function RuntimeConnectionState({
   return (
     <div className={runtimeStyles.runtimeState} role="status" aria-live="polite">
       <Spin size="small" />
-      <strong>{connection.phase === 'pending' ? '正在读取会话策略…' : '正在连接运行时…'}</strong>
+      <strong>{connection.phase === 'pending' ? '正在读取会话策略…' : '正在连接运行环境…'}</strong>
     </div>
   );
 }

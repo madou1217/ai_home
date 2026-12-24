@@ -570,7 +570,7 @@ func (handler *Handler) HandleLocalImport(response http.ResponseWriter, request 
 			SourceID: sourceID,
 		}, handler.pluginRegistrar)
 		if importErr != nil {
-			writeAuthRouteError(response, http.StatusServiceUnavailable, "plugin_runtime_inactive", "插件运行时不可用。")
+			writeAuthRouteError(response, http.StatusServiceUnavailable, "plugin_runtime_inactive", "插件运行环境不可用。")
 			return
 		}
 		if result.OK {

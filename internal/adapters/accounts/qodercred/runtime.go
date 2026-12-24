@@ -18,7 +18,7 @@ type PreparedRequest struct {
 }
 
 // ErrRuntimeClosed 表示签名运行时已关闭。
-var ErrRuntimeClosed = errors.New("qoder 签名运行时已关闭")
+var ErrRuntimeClosed = errors.New("qoder 签名运行环境已关闭")
 
 // SigningRuntime 是 qoder 客户端的「完整运行时」：newContext / prepareRequest /
 // decryptServerResponse / model_cache_decrypt。

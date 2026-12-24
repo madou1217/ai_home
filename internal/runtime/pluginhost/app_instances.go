@@ -137,7 +137,7 @@ func (s *Service) RuntimeInventoryKey(filter string) (int64, bool) {
 // parallel; retain projection order for warnings and global actions.
 func (s *Service) ListRuntimeInstancesFor(ctx context.Context, filter string) (RuntimeInstanceList, error) {
 	if s == nil || s.runtime == nil {
-		return RuntimeInstanceList{}, pluginerr.New(CodeRuntimeUnavailable, "插件运行时不可用")
+		return RuntimeInstanceList{}, pluginerr.New(CodeRuntimeUnavailable, "插件运行环境不可用")
 	}
 	lease, empty := s.runtime.acquireCurrent()
 	if empty {
@@ -411,7 +411,7 @@ func (s *Service) RuntimeInstanceLogs(ctx context.Context, contributionID, insta
 
 func (s *Service) invokeCapability(ctx context.Context, contributionID, capability string, value any, timeout time.Duration) (json.RawMessage, error) {
 	if s == nil || s.runtime == nil {
-		return nil, pluginerr.New(CodeRuntimeUnavailable, "插件运行时不可用")
+		return nil, pluginerr.New(CodeRuntimeUnavailable, "插件运行环境不可用")
 	}
 	lease := s.runtime.Acquire()
 	if lease == nil {

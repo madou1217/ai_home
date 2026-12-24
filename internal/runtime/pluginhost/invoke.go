@@ -42,7 +42,7 @@ func (s *Service) InvokeContribution(
 		return InvokeContributionResult{}, pluginerr.New("plugin_contribution_required", "contributionId 不能为空")
 	}
 	if s == nil || s.runtime == nil {
-		return InvokeContributionResult{}, pluginerr.New(CodeRuntimeUnavailable, "插件运行时不可用")
+		return InvokeContributionResult{}, pluginerr.New(CodeRuntimeUnavailable, "插件运行环境不可用")
 	}
 	lease := s.runtime.Acquire()
 	if lease == nil {
@@ -72,7 +72,7 @@ func (s *Service) QuotePricing(ctx context.Context, req PricingQuoteRequest) (pr
 		return pricingcatalog.MergeQuotesResult{}, pluginerr.New("invalid_payload", "provider 和 model 必填")
 	}
 	if s == nil || s.runtime == nil {
-		return pricingcatalog.MergeQuotesResult{}, pluginerr.New(CodeRuntimeUnavailable, "插件运行时不可用")
+		return pricingcatalog.MergeQuotesResult{}, pluginerr.New(CodeRuntimeUnavailable, "插件运行环境不可用")
 	}
 	if s.pricingService == nil {
 		return pricingcatalog.MergeQuotesResult{}, pluginerr.New("pricing_service_unavailable", "价格目录服务未装配")

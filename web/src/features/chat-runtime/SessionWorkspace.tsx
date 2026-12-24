@@ -261,7 +261,7 @@ function WorkspaceHeader({
     projection.activeTurnStartedAt,
     now,
   );
-  const meta = `${connection.label} · ${projection.version || '默认运行时'} · seq ${projection.throughSeq}`;
+  const meta = `${connection.label} · ${projection.version || '默认运行环境'} · seq ${projection.throughSeq}`;
   // 连接状态优先于会话状态：connecting 现在也允许输入，但徽标仍要告诉用户数据还在路上。
   const connectionPending = projection.connectionState !== 'connected';
   const statusTagState: SettingStatusState = connectionPending

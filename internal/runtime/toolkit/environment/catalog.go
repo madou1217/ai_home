@@ -161,7 +161,7 @@ var environmentTools = []ToolSpec{
 	}),
 	tool(ToolSpec{
 		ID: "bun", Name: "Bun", Runtime: "node", Category: "runtime",
-		Description: "JavaScript 运行时与包管理", Platforms: AllPlatforms,
+		Description: "JavaScript 运行环境与包管理", Platforms: AllPlatforms,
 		Command: "bun", Args: []string{"--version"},
 		Tasks: tasks(
 			Task{ID: "install-dependencies", Label: "安装项目依赖", Template: "bun install", Category: "use"},

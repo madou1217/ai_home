@@ -50,7 +50,7 @@ func (handler *Handler) archiveCodexThread(ctx context.Context, sessionID string
 		return &lifecycleError{
 			status:  503,
 			code:    codeProviderRuntimeNotFound,
-			message: "Codex 运行时未接线，无法归档",
+			message: "Codex 运行环境未接线，无法归档",
 		}
 	}
 	client, err := handler.codex(ctx)
@@ -58,7 +58,7 @@ func (handler *Handler) archiveCodexThread(ctx context.Context, sessionID string
 		return &lifecycleError{
 			status:  503,
 			code:    codeProviderRuntimeNotFound,
-			message: "Codex 运行时不可用，无法归档",
+			message: "Codex 运行环境不可用，无法归档",
 		}
 	}
 	defer func() { _ = client.Close() }()

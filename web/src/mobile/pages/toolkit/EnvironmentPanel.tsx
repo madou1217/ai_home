@@ -107,7 +107,7 @@ function TargetEnvironment() {
               value={runtimeSummary?.currentVersion || '未检测到'}
               tone={runtimeSummary?.currentVersion ? 'ok' : 'warn'}
               led
-              sub={runtimeSummary?.activePath || '当前 PATH 未发现运行时'}
+              sub={runtimeSummary?.activePath || '当前 PATH 未发现运行环境'}
             />
             <TelemetryTile
               wide

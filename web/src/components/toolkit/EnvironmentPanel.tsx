@@ -83,7 +83,7 @@ function TargetEnvironment() {
       <ToolkitPanelHeader
         titleId="toolkit-environment-title"
         title="运行环境"
-        subtitle="查看本机或 SSH 远端的语言运行时与版本管理器，并执行安装更新。"
+        subtitle="查看本机或 SSH 远端的语言运行环境与版本管理器，并执行安装更新。"
         extra={(
           <>
             <Select
@@ -140,7 +140,7 @@ function TargetEnvironment() {
               {
                 label: runtimePluginName(runtimePlugins, runtime),
                 value: runtimeSummary?.currentVersion || '未安装',
-                detail: runtimeSummary?.activePath || '当前 PATH 未检测到运行时',
+                detail: runtimeSummary?.activePath || '当前 PATH 未检测到运行环境',
                 tone: runtimeSummary?.currentVersion ? 'success' : 'warning'
               },
               {
@@ -153,7 +153,7 @@ function TargetEnvironment() {
           />
 
           <SettingSection
-            title="受管运行时工具"
+            title="受管运行环境工具"
             description="按语言切换查看已探测工具与受管版本。"
             status={(
               <SettingStatusTag
@@ -272,7 +272,7 @@ function TargetEnvironment() {
                 </div>
               ) : (
                 <ToolkitEmptyState
-                  title={remote ? '该远端系统暂无可管理的运行环境工具' : '当前运行时暂无可管理项'}
+                  title={remote ? '该远端系统暂无可管理的运行环境工具' : '当前运行环境暂无可管理项'}
                   description="可前往安装指南查看手动安装命令，或切换其它运行环境分类。"
                   action={(
                     <Button type="primary" size="small" icon={<BookOutlined />} href={buildAppHref(toolkitInstallGuideRoute(target))}>

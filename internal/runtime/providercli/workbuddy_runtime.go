@@ -16,7 +16,7 @@ import (
 // WorkBuddy 没有独立发行的 CLI：官方运行时只随桌面 App 分发在
 // Contents/Resources/app.asar.unpacked/cli，通用 codebuddy 二进制读不到它的
 // workbuddy-desktop(-ai).info，启动后只会提示重新登录。
-var ErrWorkbuddyRuntimeMissing = errors.New("WorkBuddy 原生运行时缺失")
+var ErrWorkbuddyRuntimeMissing = errors.New("WorkBuddy 原生运行环境缺失")
 
 // LaunchBinary 是原生 CLI 的最终启动命令。
 type LaunchBinary struct {

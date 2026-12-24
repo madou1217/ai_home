@@ -15,17 +15,17 @@ type ErrorEvent = Extract<ChatRuntimeEvent, {
  * 文案与服务端保持一致，避免同一故障两种说法。
  */
 const HARNESS_FAILURE_FALLBACK: Readonly<Record<string, string>> = {
-  codex_app_server_rpc_error: '会话运行时（Codex harness）通信失败，本轮未开始',
-  codex_app_server_closed: '会话运行时（Codex harness）进程已退出，本轮未开始',
-  codex_app_server_spawn_failed: '无法启动会话运行时（Codex harness）',
-  codex_app_server_ready_timeout: '会话运行时（Codex harness）启动超时',
-  runtime_prewarm_failed: '会话运行时启动失败，本轮未开始',
+  codex_app_server_rpc_error: '会话运行环境（Codex harness）通信失败，本轮未开始',
+  codex_app_server_closed: '会话运行环境（Codex harness）进程已退出，本轮未开始',
+  codex_app_server_spawn_failed: '无法启动会话运行环境（Codex harness）',
+  codex_app_server_ready_timeout: '会话运行环境（Codex harness）启动超时',
+  runtime_prewarm_failed: '会话运行环境启动失败，本轮未开始',
 };
 
 function describeRuntimeFailure(code: string, provider: string): string {
   const copy = HARNESS_FAILURE_FALLBACK[code];
   if (!copy) return code;
-  return provider ? `${copy}（${provider} 会话，运行时与账号无关）` : copy;
+  return provider ? `${copy}（${provider} 会话，运行环境与账号无关）` : copy;
 }
 
 export function createProjectionErrorItem(event: ErrorEvent): TimelineItem {

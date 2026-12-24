@@ -161,7 +161,7 @@ func (s *Service) ListNetworkConnectors(ctx context.Context) ([]NetworkConnector
 // unavailable sibling plugin must not block the selected plugin's workspace.
 func (s *Service) ListNetworkConnectorsFor(ctx context.Context, contributions []string) ([]NetworkConnectorView, error) {
 	if s == nil || s.runtime == nil {
-		return nil, pluginerr.New(CodeRuntimeUnavailable, "插件运行时不可用")
+		return nil, pluginerr.New(CodeRuntimeUnavailable, "插件运行环境不可用")
 	}
 	lease := s.runtime.Acquire()
 	if lease == nil {
@@ -222,7 +222,7 @@ func (s *Service) operateNetworkConnector(ctx context.Context, connectorID, acti
 		return NetworkConnectorOperationResult{}, pluginerr.New("network_connector_operation_invalid", "action 超过长度限制")
 	}
 	if s == nil || s.runtime == nil {
-		return NetworkConnectorOperationResult{}, pluginerr.New(CodeRuntimeUnavailable, "插件运行时不可用")
+		return NetworkConnectorOperationResult{}, pluginerr.New(CodeRuntimeUnavailable, "插件运行环境不可用")
 	}
 	lease := s.runtime.Acquire()
 	if lease == nil {

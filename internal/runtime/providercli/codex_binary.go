@@ -151,7 +151,7 @@ func (resolver binaryResolver) discoverCodex(binary, hostHomeDir, override strin
 	// A successfully activated managed install is authoritative. Legacy PATH
 	// wrappers must not shadow a newer version selected by application management.
 	if managed, receipt, err := codexruntime.Current(hostHomeDir); err != nil {
-		return "", &CodexBinaryError{Code: CodeCodexManagedRuntimeInvalid, Message: "Codex 运行时需要修复；请在应用管理中点击安装并修复（保留配置及旧版本）",
+		return "", &CodexBinaryError{Code: CodeCodexManagedRuntimeInvalid, Message: "Codex 运行环境需要修复；请在应用管理中点击安装并修复（保留配置及旧版本）",
 			Path: codexruntime.Root(hostHomeDir), Action: "repair_managed_runtime", cause: err}
 	} else if receipt != nil && receipt.Disabled && !receipt.Retired {
 		return "", codexOfficialCLIMissing("")

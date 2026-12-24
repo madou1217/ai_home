@@ -255,7 +255,7 @@ func (handler *Handler) ServeSessionsCollection(response http.ResponseWriter, re
 	rt, _ := handler.currentRuntime()
 	if rt == nil {
 		writeRouteError(response, newRouteError(
-			http.StatusServiceUnavailable, "chat_runtime_unavailable", "聊天运行时尚未就绪", nil,
+			http.StatusServiceUnavailable, "chat_runtime_unavailable", "聊天运行环境尚未就绪", nil,
 		))
 		return
 	}
@@ -352,7 +352,7 @@ func (handler *Handler) ServeArtifact(response http.ResponseWriter, request *htt
 	rt, _ := handler.currentRuntime()
 	if rt == nil {
 		writeRouteError(response, newRouteError(
-			http.StatusServiceUnavailable, "chat_runtime_unavailable", "聊天运行时尚未就绪", nil,
+			http.StatusServiceUnavailable, "chat_runtime_unavailable", "聊天运行环境尚未就绪", nil,
 		))
 		return
 	}

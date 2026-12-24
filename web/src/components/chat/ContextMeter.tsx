@@ -65,7 +65,7 @@ export const ContextMeter = memo(function ContextMeter({
       </div> : null}
       {compacting ? <div className={styles.contextMeterNumbers}>正在压缩当前上下文…</div>
         : stale ? <div className={styles.contextMeterNumbers}>上下文已压缩，下一轮收到用量后更新占用</div>
-        : unknown ? <div className={styles.contextMeterNumbers}>运行时尚未返回上下文用量</div> : <div className={styles.contextMeterNumbers}>
+        : unknown ? <div className={styles.contextMeterNumbers}>运行环境尚未返回上下文用量</div> : <div className={styles.contextMeterNumbers}>
         <span>已用 {approximate}{stats.usedTokens > 1000 ? `${(stats.usedTokens / 1000).toFixed(1)}k` : stats.usedTokens} tok</span>
         <span>总量 {stats.contextWindow > 1000 ? `${Math.round(stats.contextWindow / 1000)}k` : stats.contextWindow} tok</span>
       </div>}

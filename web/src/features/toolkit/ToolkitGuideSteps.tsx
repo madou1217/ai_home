@@ -74,7 +74,7 @@ export const ToolkitGuideSteps = memo(function ToolkitGuideSteps({
       />
       <SettingRow
         title="2. 选择语言工具链"
-        description="切换到需要配置的语言运行时，筛选对应安装工具。"
+        description="切换到需要配置的语言运行环境，筛选对应安装工具。"
         status={(
           <SettingStatusTag
             compact

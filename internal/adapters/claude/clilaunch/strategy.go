@@ -106,7 +106,7 @@ func (*Strategy) Build(
 		return providerlaunch.StrategyResult{}, ErrUnsupportedCredential
 	}
 	if err != nil {
-		return providerlaunch.StrategyResult{}, fmt.Errorf("%w: 原生认证运行时编码失败", ErrBuildLaunchContext)
+		return providerlaunch.StrategyResult{}, fmt.Errorf("%w: 原生认证运行环境编码失败", ErrBuildLaunchContext)
 	}
 	patch, err := providerlaunch.NewEnvironmentPatch(
 		values,

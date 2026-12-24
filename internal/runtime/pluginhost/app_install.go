@@ -445,7 +445,7 @@ func normalizeAppInstallExecutable(raw string) (string, bool) {
 // Operate 执行 app.install 生命周期动作。
 func (s *Service) Operate(ctx context.Context, request appinstall.OperateRequest) (appinstall.OperateResult, error) {
 	if s == nil || s.runtime == nil {
-		return appinstall.OperateResult{}, pluginerr.New("plugin_runtime_inactive", "插件运行时不可用")
+		return appinstall.OperateResult{}, pluginerr.New("plugin_runtime_inactive", "插件运行环境不可用")
 	}
 	if ctx == nil {
 		ctx = context.Background()

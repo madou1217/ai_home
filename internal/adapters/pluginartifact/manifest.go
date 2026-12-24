@@ -134,7 +134,7 @@ func validateManifest(input any, options ManifestOptions, deferNodeCheck bool) (
 		runtimeKind = "node"
 	}
 	if runtimeKind != "node" && runtimeKind != "process" {
-		return nil, pluginerr.New(codeManifestInvalid, "插件运行时必须是 node 或 process")
+		return nil, pluginerr.New(codeManifestInvalid, "插件运行环境必须是 node 或 process")
 	}
 	if runtimeKind == "process" {
 		exec, _ := manifest["exec"].(map[string]any)

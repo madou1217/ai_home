@@ -250,7 +250,7 @@ export function getAccountStatusDetailLines(record: Account): string[] {
   } else if (state === 'healthy' && getRuntimeModelLines(record).length > 0) {
     lines.push(...getRuntimeModelLines(record));
   } else if (state === 'healthy' && record.apiKeyMode) {
-    lines.push('密钥已配置且当前没有运行时阻塞；网络和模型接口可达性请看模型探测。');
+    lines.push('密钥已配置且当前没有运行环境阻塞；网络和模型接口可达性请看模型探测。');
   }
   return lines;
 }
@@ -306,7 +306,7 @@ export function renderAccountDisplayBadge(record: Account) {
   }
   if (record.apiKeyMode) {
     return (
-      <Tooltip title="密钥已配置且当前没有运行时阻塞；网络和模型接口可达性请看模型探测。">
+      <Tooltip title="密钥已配置且当前没有运行环境阻塞；网络和模型接口可达性请看模型探测。">
         <span>
           <Badge
             status="success"

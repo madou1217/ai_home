@@ -55,7 +55,7 @@ export const MANAGED_TOOL_MANAGEMENT_LABELS: Readonly<Record<string, string>> = 
 });
 
 export function managedToolRuntimeSummary(tool: ManagedToolItem) {
-  if (!tool.runtimeInspectable) return '无需运行时探测';
+  if (!tool.runtimeInspectable) return '无需运行环境探测';
   if (tool.running) return `运行中${tool.runningCount > 1 ? `（${tool.runningCount} 个）` : ''}`;
   return tool.installed ? '当前未运行' : '未发现程序';
 }

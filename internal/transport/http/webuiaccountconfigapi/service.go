@@ -239,7 +239,7 @@ func (handler *Handler) projectionFiles(provider string, runtimeDir string, mode
 			ID:        "projection:" + relativePath,
 			Label:     relativePath,
 			Source:    "projection",
-			Location:  "运行时投影 · " + relativePath,
+			Location:  "运行环境投影 · " + relativePath,
 			UpdatedAt: stat.ModTime().UnixMilli(),
 			Size:      &size,
 		}

@@ -523,7 +523,7 @@ func writeNetworkConnectorDomainError(response http.ResponseWriter, err error) {
 		status = http.StatusInternalServerError
 	}
 	messages := map[string]string{
-		"plugin_runtime_unavailable":              "插件运行时不可用",
+		"plugin_runtime_unavailable":              "插件运行环境不可用",
 		"plugin_runtime_inactive":                 "当前没有已发布的插件代次",
 		"plugin_contribution_unavailable":         "插件连接器不可用",
 		"network_connector_unknown":               "未知网络连接器",

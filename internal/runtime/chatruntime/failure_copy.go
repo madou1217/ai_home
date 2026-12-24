@@ -5,14 +5,14 @@ import (
 	"strings"
 )
 
-const genericRuntimeFailureCopy = "会话运行时启动失败，本轮未开始"
+const genericRuntimeFailureCopy = "会话运行环境启动失败，本轮未开始"
 
 // RuntimeFailureCopy maps internal harness startup/transport codes to user-facing copy.
 var RuntimeFailureCopy = map[string]string{
-	"codex_app_server_rpc_error":     "会话运行时（Codex harness）通信失败，本轮未开始",
-	"codex_app_server_closed":        "会话运行时（Codex harness）进程已退出，本轮未开始",
-	"codex_app_server_spawn_failed":  "无法启动会话运行时（Codex harness）",
-	"codex_app_server_ready_timeout": "会话运行时（Codex harness）启动超时",
+	"codex_app_server_rpc_error":     "会话运行环境（Codex harness）通信失败，本轮未开始",
+	"codex_app_server_closed":        "会话运行环境（Codex harness）进程已退出，本轮未开始",
+	"codex_app_server_spawn_failed":  "无法启动会话运行环境（Codex harness）",
+	"codex_app_server_ready_timeout": "会话运行环境（Codex harness）启动超时",
 	"runtime_prewarm_failed":         genericRuntimeFailureCopy,
 	// 账号侧失败：文案必须指向账号，不能挂到「harness 与账号无关」的说明上。
 	"native_account_reauth_required":     "会话绑定的账号需要重新登录：凭据已过期且无法自动刷新",
@@ -34,7 +34,7 @@ func DescribeRuntimeFailure(code, provider string) string {
 		return base
 	}
 	if prov != "" {
-		return fmt.Sprintf("%s（%s 会话，运行时与账号无关）", base, prov)
+		return fmt.Sprintf("%s（%s 会话，运行环境与账号无关）", base, prov)
 	}
 	return base
 }

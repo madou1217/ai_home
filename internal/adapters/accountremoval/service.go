@@ -32,7 +32,7 @@ var (
 	// ErrInvalidRequest 表示 Provider、账号引用或 Context 不满足删除合同。
 	ErrInvalidRequest = errors.New("账号删除宿主清理请求无效")
 	// ErrRuntimeProjectionUnsafe 表示固定投影路径越界或路径中出现 symlink。
-	ErrRuntimeProjectionUnsafe = errors.New("账号运行时投影路径不受信任")
+	ErrRuntimeProjectionUnsafe = errors.New("账号运行环境投影路径不受信任")
 )
 
 const (

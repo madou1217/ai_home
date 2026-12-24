@@ -293,7 +293,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		// 运行时的会话附件接口处理，明确拒绝好过悄悄丢掉用户上传的文件。
 		writeRouteError(response, newRouteError(
 			http.StatusServiceUnavailable, "chat_attachment_store_unavailable",
-			"无会话直连不支持附件；请使用已挂载运行时的会话附件接口", nil,
+			"无会话直连不支持附件；请使用已挂载运行环境的会话附件接口", nil,
 		))
 		return
 	}

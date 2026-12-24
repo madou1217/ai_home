@@ -32,7 +32,7 @@ var (
 	// ErrInvalidKey 表示 machineId 太短，无法作为 wasm 密钥。
 	ErrInvalidKey = errors.New("qoder machineId 无效")
 	// ErrRuntimeMissing 表示本机找不到可用的 qoder CLI 二进制。
-	ErrRuntimeMissing = errors.New("qoder CLI 运行时不存")
+	ErrRuntimeMissing = errors.New("qoder CLI 运行环境不存")
 	// ErrWasmMissing 表示二进制里没有导出 credential_storage_decrypt 的 wasm。
 	ErrWasmMissing = errors.New("qoder 凭据 wasm 缺失")
 	// ErrDecryptFailed 表示 wasm 解密失败（密钥不匹配或密文损坏）。

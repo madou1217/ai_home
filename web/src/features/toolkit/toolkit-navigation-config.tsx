@@ -51,7 +51,7 @@ export const TOOLKIT_SECTION_ITEMS: Record<ToolkitSection, ToolkitSecondaryItem[
     { id: 'native-resources', label: '原生资源', icon: <CodeOutlined /> }
   ],
   runtime: [
-    { id: 'environment', label: '语言运行时', icon: <CodeOutlined /> },
+    { id: 'environment', label: '语言运行环境', icon: <CodeOutlined /> },
     { id: 'mirrors', label: '软件源与镜像', icon: <CloudSyncOutlined /> }
   ],
   network: [

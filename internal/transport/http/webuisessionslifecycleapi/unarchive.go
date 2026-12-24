@@ -85,7 +85,7 @@ func (handler *Handler) unarchiveCodexThread(ctx context.Context, sessionID stri
 		return &lifecycleError{
 			status:  http.StatusServiceUnavailable,
 			code:    codeProviderRuntimeNotFound,
-			message: "Codex 运行时未接线，无法恢复归档",
+			message: "Codex 运行环境未接线，无法恢复归档",
 		}
 	}
 	client, err := handler.codex(ctx)
@@ -93,7 +93,7 @@ func (handler *Handler) unarchiveCodexThread(ctx context.Context, sessionID stri
 		return &lifecycleError{
 			status:  http.StatusServiceUnavailable,
 			code:    codeProviderRuntimeNotFound,
-			message: "Codex 运行时不可用，无法恢复归档",
+			message: "Codex 运行环境不可用，无法恢复归档",
 		}
 	}
 	defer func() { _ = client.Close() }()

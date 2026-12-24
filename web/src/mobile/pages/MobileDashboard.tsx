@@ -133,7 +133,7 @@ function DeviceDashboard() {
   const onClearCooldown = async () => {
     const confirmed = await confirmAction({
       title: '清空冷却',
-      content: '清空所有账号的冷却与运行时阻断状态，被调度层临时摘除的账号将重新参与调度。',
+      content: '清空所有账号的冷却与运行环境阻断状态，被调度层临时摘除的账号将重新参与调度。',
       okText: '清空',
       danger: true
     });

@@ -23,7 +23,7 @@ type preparedInstallManager struct {
 func sourceManagerPrerequisite(plan LifecyclePlan) string {
 	switch installMethodForPlan(plan) {
 	case "npm", "pnpm", "yarn":
-		return "需要 Node.js 运行时；安装任务可临时准备所选包管理器。"
+		return "需要 Node.js 运行环境；安装任务可临时准备所选包管理器。"
 	case "bun":
 		return "安装任务可临时准备当前平台的 Bun 可执行程序。"
 	case "brew":

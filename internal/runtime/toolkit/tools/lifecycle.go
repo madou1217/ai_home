@@ -477,7 +477,7 @@ func resolveHerdrPlans(tool ToolView, action string, o Options) PlanResponse {
 			ID:        "herdr_uninstall_managed_cleanup",
 			Label:     "移除 herdr 程序文件",
 			Method:    "AIH 清理器",
-			Effect:    "移除 Herdr 程序与 Windows 运行时 sidecar，保留配置与会话数据",
+			Effect:    "移除 Herdr 程序与 Windows 运行环境 sidecar，保留配置与会话数据",
 			TimeoutMS: 5 * 60 * 1000,
 		})
 		plan.Preview = "cleanup " + target

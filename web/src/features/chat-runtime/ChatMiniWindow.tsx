@@ -388,14 +388,14 @@ function MiniRuntime({
       <MiniStatusView
         kind="error"
         title="连接失败"
-        description={connection.failure.message || '暂时无法连接到对话运行时。'}
+        description={connection.failure.message || '暂时无法连接到对话运行环境。'}
         actionLabel="重试连接"
         onAction={connection.retry}
       />
     );
   }
   if (connection.phase !== 'ready') {
-    return <MiniStatusView kind="loading" title="正在连接运行时" description="连接完成后即可输入消息。" />;
+    return <MiniStatusView kind="loading" title="正在连接运行环境" description="连接完成后即可输入消息。" />;
   }
   return (
     <MiniRuntimeReady
@@ -462,7 +462,7 @@ function MiniRuntimeReady({
           {statusTag}
         </div>
         <div className={styles.runtimeActions}>
-          <button type="button" onClick={onReconnect} aria-label="重新连接运行时"><DisconnectOutlined /> 重连</button>
+          <button type="button" onClick={onReconnect} aria-label="重新连接运行环境"><DisconnectOutlined /> 重连</button>
           <button type="button" onClick={() => void stop()} disabled={!canStop} aria-label="停止当前生成"><StopOutlined /> 停止</button>
         </div>
       </div>

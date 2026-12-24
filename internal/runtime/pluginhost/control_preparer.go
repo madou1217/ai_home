@@ -332,7 +332,7 @@ func (p *ControlPreparer) Doctor(ctx context.Context) DoctorReport {
 					report.Warnings = append(report.Warnings, DoctorIssue{
 						Code:     "plugin_capability_reserved",
 						PluginID: pluginID,
-						Detail:   capName + " 是预留能力，当前运行时不会调用",
+						Detail:   capName + " 是预留能力，当前运行环境不会调用",
 					})
 				}
 				report.Contributions = append(report.Contributions, DoctorContribution{

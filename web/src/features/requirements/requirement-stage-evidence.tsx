@@ -23,7 +23,7 @@ export default function RequirementStageEvidence({ run }: { run: RequirementStag
     <div className={styles.evidenceColumns}>
       {[
         { title: '用户配置', identity: run.requested as StageIdentity, empty: '未配置', source: '本次运行冻结的请求' },
-        { title: '运行时解析', identity: run.resolved, empty: '尚未解析', source: run.resolved?.evidenceSource || '运行时回执尚未提供来源' },
+        { title: '运行环境解析', identity: run.resolved, empty: '尚未解析', source: run.resolved?.evidenceSource || '运行环境回执尚未提供来源' },
         { title: 'Codex 本轮观测', identity: observed, empty: '尚无原生观测', source: observed?.evidenceSource || '尚无可核实的原生证据来源' }
       ].map((column) => <section key={column.title} className={styles.identity}>
         <h5>{column.title}</h5>

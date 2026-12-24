@@ -395,7 +395,7 @@ function renderAccountDisplayBadge(record: Account) {
   }
   if (record.apiKeyMode) {
     return (
-      <Tooltip title="密钥已配置且当前没有运行时阻塞；网络和模型接口可达性请看模型探测。">
+      <Tooltip title="密钥已配置且当前没有运行环境阻塞；网络和模型接口可达性请看模型探测。">
         <span>
           <Badge
             status="success"

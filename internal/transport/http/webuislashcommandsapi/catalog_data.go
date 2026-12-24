@@ -19,7 +19,7 @@ var claudeBuiltinCommands = []Command{
 	{Command: "/config", Description: "查看 / 修改配置", Source: "claude-builtin"},
 	{Command: "/context", Description: "查看上下文用量分布", Source: "claude-builtin"},
 	{Command: "/copy", Description: "复制最近一条回复", Source: "claude-builtin"},
-	{Command: "/debug", Description: "诊断运行时问题", Source: "claude-builtin"},
+	{Command: "/debug", Description: "诊断运行环境问题", Source: "claude-builtin"},
 	{Command: "/design-login", Description: "授权 design-system 访问", Source: "claude-builtin"},
 	{Command: "/design-sync", Description: "同步设计系统", Source: "claude-builtin"},
 	{Command: "/desktop", Description: "在 Claude Code 桌面 App 里继续本会话", Aliases: []string{"/app"}, Source: "claude-builtin"},

@@ -37,7 +37,7 @@ export function runtimeFailurePresentation(
   if (message === 'Inference service is unavailable') {
     return {
       title: '推理服务暂时不可用',
-      description: '当前运行时未能连接推理服务，请检查所选账号和网络出口后重试。',
+      description: '当前运行环境未能连接推理服务，请检查所选账号和网络出口后重试。',
     };
   }
   return {
@@ -50,7 +50,7 @@ export function runtimeFailurePresentation(
 
 const DEFAULT_FAILURE_PRESENTATION: RuntimeFailurePresentation = {
   title: 'AIH Chat Runtime 暂时不可用',
-  description: '连接运行时失败，请稍后重试。',
+  description: '连接运行环境失败，请稍后重试。',
 };
 
 const FAILURE_PRESENTATION_BY_CODE: Readonly<Record<string, RuntimeFailurePresentation>> = {
@@ -136,7 +136,7 @@ const FAILURE_PRESENTATION_BY_CODE: Readonly<Record<string, RuntimeFailurePresen
   },
   codex_app_server_not_ready: {
     title: 'Codex Runtime 启动超时',
-    description: 'Codex 原生运行时未能及时就绪，请重试。',
+    description: 'Codex 原生运行环境未能及时就绪，请重试。',
   },
   codex_app_server_process_exited: {
     title: 'Codex CLI 无法启动',

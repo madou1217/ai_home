@@ -228,7 +228,7 @@ export default function SourceNodesDrawer({ source, forms, width = 720, onClose,
     >
       <Space direction="vertical" size={8} style={{ width: '100%' }}>
         {managed ? (
-          <Text type="secondary">{MANAGED_SOURCE_HELP}；可用性由当前服务器的 SSH 运行时报告。</Text>
+          <Text type="secondary">{MANAGED_SOURCE_HELP}；可用性由当前服务器的 SSH 运行环境报告。</Text>
         ) : (
           <>
             <Text type="secondary">延迟是从服务器到节点地址的 TCP 建连耗时，不经过节点，不代表代理一定可用。</Text>

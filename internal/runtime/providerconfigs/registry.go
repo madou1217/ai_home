@@ -547,7 +547,7 @@ var builtinFileDefinitions = []FileDefinition{
 		Location:    FileLocation{Kind: "provider-root", Parts: []string{"v2", "config.json"}},
 		Format:      "json",
 		Editable:    true,
-		Description: "ZCode 运行时配置（Provider、模型与工作区）。",
+		Description: "ZCode 运行环境配置（Provider、模型与工作区）。",
 		DocsURL:     "https://z.ai/docs",
 	},
 	{
@@ -570,7 +570,7 @@ var builtinFileDefinitions = []FileDefinition{
 		Location:    FileLocation{Kind: "provider-root", Parts: []string{"settings.json"}},
 		Format:      "json",
 		Editable:    true,
-		Description: "CodeBuddy CLI 设置：插件、MCP 与运行时开关。",
+		Description: "CodeBuddy CLI 设置：插件、MCP 与运行环境开关。",
 		DocsURL:     "https://www.codebuddy.ai/docs",
 	},
 	{

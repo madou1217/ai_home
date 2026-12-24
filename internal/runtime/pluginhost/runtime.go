@@ -339,7 +339,7 @@ func (r *Runtime) prepareLocked(ctx context.Context, plugins []PluginSpec) (Runt
 	r.mu.Lock()
 	if r.stopped {
 		r.mu.Unlock()
-		return RuntimeTicket{}, pluginerr.New(CodeRuntimeUnavailable, "插件运行时已停止")
+		return RuntimeTicket{}, pluginerr.New(CodeRuntimeUnavailable, "插件运行环境已停止")
 	}
 	if r.pending != nil {
 		r.mu.Unlock()

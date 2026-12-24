@@ -89,7 +89,7 @@ func (r *viewSessions) open(principal [32]byte, b viewBinding) (any, error) {
 
 func (s *Service) HandleUI(ctx context.Context, principal [32]byte, req UIRequest) (any, error) {
 	if s == nil || s.runtime == nil {
-		return nil, pluginerr.New(CodeRuntimeUnavailable, "插件运行时不可用")
+		return nil, pluginerr.New(CodeRuntimeUnavailable, "插件运行环境不可用")
 	}
 	if req.Kind == "list" {
 		return map[string]any{"views": s.listViews()}, nil

@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/madou1217/ai_home/core/providers"
 )
 
 // recentWindowMillis 是"刚被选过就让开"的时间窗。
@@ -28,6 +30,7 @@ var ErrNoHealthyAccount = errors.New("launchselection: no healthy account")
 
 // Candidate 是管理面返回的账号候选。
 type Candidate struct {
+	Provider     string   `json:"provider"`
 	AccountRef   string   `json:"accountRef"`
 	DisplayID    string   `json:"displayId"`
 	DisplayName  string   `json:"displayName"`
@@ -63,10 +66,65 @@ type Options struct {
 	BaseURL       string
 	ManagementKey string
 	Provider      string
+	// Providers optionally overrides the account pool; empty keeps Provider only.
+	// Bare launch passes the shared CLI family pool; resume stays provider-scoped.
+	Providers []string
 	// Model 是本次要启动的模型；为空时保守地把任何模型级冷却都视为不健康。
 	Model      string
 	HTTPClient *http.Client
 	Now        func() time.Time
+}
+
+// ProviderPool 返回共享会话的 CLI 家族账号池：CodeBuddy 国际站与国内站可
+// 互相续接同一会话，路由/预演必须看到两个站点的账号，只按单站点会误判
+// “没有健康账号”。纯桌面端与其它 Provider 保持单池。
+func ProviderPool(provider string) []string {
+	requested := strings.ToLower(strings.TrimSpace(provider))
+	if requested == "" {
+		return nil
+	}
+	catalog, err := providers.NewCatalog(providers.BuiltinManifest())
+	if err != nil || catalog == nil {
+		return []string{requested}
+	}
+	definition, found := catalog.Get(requested)
+	if !found || definition.CLI == nil || !definition.Clients.CLI || strings.ToLower(strings.TrimSpace(definition.Family)) != "codebuddy" {
+		return []string{requested}
+	}
+	pool := []string{requested}
+	for _, member := range catalog.List() {
+		memberID := strings.ToLower(strings.TrimSpace(member.ID))
+		if memberID == "" || memberID == requested || strings.ToLower(strings.TrimSpace(member.Family)) != "codebuddy" {
+			continue
+		}
+		if member.CLI == nil || !member.Clients.CLI {
+			continue
+		}
+		pool = append(pool, memberID)
+	}
+	return pool
+}
+
+func candidateProviders(options Options) []string {
+	if len(options.Providers) > 0 {
+		pool := make([]string, 0, len(options.Providers))
+		seen := make(map[string]bool, len(options.Providers))
+		for _, provider := range options.Providers {
+			normalized := strings.ToLower(strings.TrimSpace(provider))
+			if normalized == "" || seen[normalized] {
+				continue
+			}
+			seen[normalized] = true
+			pool = append(pool, normalized)
+		}
+		if len(pool) > 0 {
+			return pool
+		}
+	}
+	if normalized := strings.ToLower(strings.TrimSpace(options.Provider)); normalized != "" {
+		return []string{normalized}
+	}
+	return nil
 }
 
 // Pick 返回当前最该用的账号；所有候选概率都为 0 时返回 ErrNoHealthyAccount。
@@ -111,7 +169,8 @@ func Pick(ctx context.Context, options Options) (Candidate, bool, error) {
 func fetchCandidates(ctx context.Context, options Options) ([]Candidate, error) {
 	baseURL := strings.TrimSpace(options.BaseURL)
 	key := strings.TrimSpace(options.ManagementKey)
-	if baseURL == "" || key == "" || strings.TrimSpace(options.Provider) == "" {
+	pool := candidateProviders(options)
+	if baseURL == "" || key == "" || len(pool) == 0 {
 		return nil, fmt.Errorf("launchselection: 缺少 server 地址、管理密钥或 provider")
 	}
 	client := options.HTTPClient
@@ -119,48 +178,55 @@ func fetchCandidates(ctx context.Context, options Options) ([]Candidate, error) 
 		client = &http.Client{Timeout: 4 * time.Second}
 	}
 	candidates := make([]Candidate, 0)
-	afterRef := ""
-	for page := 0; page < 20; page++ {
-		query := url.Values{}
-		query.Set("provider", options.Provider)
-		query.Set("limit", "200")
-		if afterRef != "" {
-			query.Set("after_ref", afterRef)
+	for _, provider := range pool {
+		afterRef := ""
+		for page := 0; page < 20; page++ {
+			query := url.Values{}
+			query.Set("provider", provider)
+			query.Set("limit", "200")
+			if afterRef != "" {
+				query.Set("after_ref", afterRef)
+			}
+			endpoint := strings.TrimSuffix(baseURL, "/") + "/v1/management/webui/accounts?" + query.Encode()
+			request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+			if err != nil {
+				return nil, err
+			}
+			request.Header.Set("Authorization", "Bearer "+key)
+			response, err := client.Do(request)
+			if err != nil {
+				return nil, err
+			}
+			var payload struct {
+				Accounts []Candidate `json:"accounts"`
+				Page     struct {
+					HasMore      bool   `json:"has_more"`
+					NextAfterRef string `json:"next_after_ref"`
+				} `json:"page"`
+			}
+			var decodeErr error
+			if response.StatusCode == http.StatusOK {
+				decodeErr = json.NewDecoder(response.Body).Decode(&payload)
+			}
+			statusCode := response.StatusCode
+			_ = response.Body.Close()
+			if statusCode != http.StatusOK {
+				return nil, fmt.Errorf("launchselection: accounts http %d", statusCode)
+			}
+			if decodeErr != nil {
+				return nil, decodeErr
+			}
+			for index := range payload.Accounts {
+				if strings.TrimSpace(payload.Accounts[index].Provider) == "" {
+					payload.Accounts[index].Provider = provider
+				}
+			}
+			candidates = append(candidates, payload.Accounts...)
+			if !payload.Page.HasMore || payload.Page.NextAfterRef == "" || payload.Page.NextAfterRef == afterRef {
+				break
+			}
+			afterRef = payload.Page.NextAfterRef
 		}
-		endpoint := strings.TrimSuffix(baseURL, "/") + "/v1/management/webui/accounts?" + query.Encode()
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-		if err != nil {
-			return nil, err
-		}
-		request.Header.Set("Authorization", "Bearer "+key)
-		response, err := client.Do(request)
-		if err != nil {
-			return nil, err
-		}
-		var payload struct {
-			Accounts []Candidate `json:"accounts"`
-			Page     struct {
-				HasMore      bool   `json:"has_more"`
-				NextAfterRef string `json:"next_after_ref"`
-			} `json:"page"`
-		}
-		var decodeErr error
-		if response.StatusCode == http.StatusOK {
-			decodeErr = json.NewDecoder(response.Body).Decode(&payload)
-		}
-		statusCode := response.StatusCode
-		_ = response.Body.Close()
-		if statusCode != http.StatusOK {
-			return nil, fmt.Errorf("launchselection: accounts http %d", statusCode)
-		}
-		if decodeErr != nil {
-			return nil, decodeErr
-		}
-		candidates = append(candidates, payload.Accounts...)
-		if !payload.Page.HasMore || payload.Page.NextAfterRef == "" || payload.Page.NextAfterRef == afterRef {
-			break
-		}
-		afterRef = payload.Page.NextAfterRef
 	}
 	return candidates, nil
 }

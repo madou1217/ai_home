@@ -850,7 +850,7 @@ func writeProviderUsage(output io.Writer, providerID string) {
 		_, _ = fmt.Fprintln(output, "说明:")
 		_, _ = fmt.Fprintln(output, "  家族四支共用 codebuddy 二进制；账号边界由投影后的 HOME / CODEBUDDY_CONFIG_DIR 决定。")
 		_, _ = fmt.Fprintln(output, "  裸 `aih "+providerID+"` 未指定账号时按健康度自动选一个账号（Native Direct）；")
-		_, _ = fmt.Fprintln(output, "  `--dry-run` 只预演各账号概率与降级原因（运行中会话/429 降级，指定模型时该模型 429 概率为 0）。")
+		_, _ = fmt.Fprintln(output, "  `--dry-run` 只预演各账号概率与降级原因（运行中会话/429 降级，指定模型时该模型 429 概率为 0）；CodeBuddy 国际/国内站共享会话，合并同一预演池。")
 		_, _ = fmt.Fprintln(output, "  只有显式 resume 才自动续聊：resume <id> 续指定会话；resume 不带 id 续最近一段。")
 		_, _ = fmt.Fprintln(output, "  `relay` 是独立的网关档：不注入任何 CodeBuddy 账号凭据，模型目录来自 AIH Server 的")
 		_, _ = fmt.Fprintln(output, "  models.json 投影（<aiHome>/run/codebuddy-gateway），与账号档互不影响。")

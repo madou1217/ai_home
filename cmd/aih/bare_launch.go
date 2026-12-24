@@ -55,12 +55,16 @@ func resolveBareLaunchArgs(args []string) ([]string, bool, error) {
 	if candidate.RemainingPct != nil {
 		remaining = fmt.Sprintf("%.1f%%", *candidate.RemainingPct)
 	}
-	if model != "" {
-		_, _ = fmt.Fprintf(os.Stderr, "[aih] 未指定账号，按健康度选用 %s #%s（剩余 %s，模型 %s）\n", provider, candidate.DisplayID, remaining, model)
-	} else {
-		_, _ = fmt.Fprintf(os.Stderr, "[aih] 未指定账号，按健康度选用 %s #%s（剩余 %s）\n", provider, candidate.DisplayID, remaining)
+	chosenProvider := strings.TrimSpace(candidate.Provider)
+	if chosenProvider == "" {
+		chosenProvider = provider
 	}
-	return append([]string{provider, candidate.DisplayID}, rest...), true, nil
+	if model != "" {
+		_, _ = fmt.Fprintf(os.Stderr, "[aih] 未指定账号，按健康度选用 %s #%s（剩余 %s，模型 %s）\n", chosenProvider, candidate.DisplayID, remaining, model)
+	} else {
+		_, _ = fmt.Fprintf(os.Stderr, "[aih] 未指定账号，按健康度选用 %s #%s（剩余 %s）\n", chosenProvider, candidate.DisplayID, remaining)
+	}
+	return append([]string{chosenProvider, candidate.DisplayID}, rest...), true, nil
 }
 
 // bareLaunchNeedsSelection 判断无账号启动是否应走健康选号。
@@ -129,6 +133,7 @@ func rankLaunchAccounts(provider, model string) ([]launchselection.RankedCandida
 		BaseURL:       resolveServerBaseURL(),
 		ManagementKey: key,
 		Provider:      provider,
+		Providers:     launchselection.ProviderPool(provider),
 		Model:         model,
 	})
 }
@@ -139,6 +144,9 @@ func launchCandidateLabel(candidate launchselection.Candidate) string {
 		name = strings.TrimSpace(candidate.Email)
 	}
 	label := "#" + strings.TrimSpace(candidate.DisplayID)
+	if provider := strings.TrimSpace(candidate.Provider); provider != "" {
+		label = provider + " " + label
+	}
 	if name != "" {
 		label += " " + name
 	}
@@ -146,7 +154,12 @@ func launchCandidateLabel(candidate launchselection.Candidate) string {
 }
 
 func writeBareLaunchPreview(out io.Writer, provider, model string, ranked []launchselection.RankedCandidate) {
-	_, _ = fmt.Fprintf(out, "\n[aih] %s 自动选号预演（不启动会话，不写入选择记录）\n", provider)
+	pool := launchselection.ProviderPool(provider)
+	poolLabel := strings.Join(pool, ", ")
+	if poolLabel == "" {
+		poolLabel = provider
+	}
+	_, _ = fmt.Fprintf(out, "\n[aih] %s 自动选号预演（账号池: %s；不启动会话，不写入选择记录）\n", provider, poolLabel)
 	if model != "" {
 		_, _ = fmt.Fprintf(out, "模型: %s（该模型 429/受限的账号概率为 0）\n", model)
 	} else {
@@ -156,7 +169,7 @@ func writeBareLaunchPreview(out io.Writer, provider, model string, ranked []laun
 		_, _ = fmt.Fprintln(out, "没有候选账号。")
 		return
 	}
-	_, _ = fmt.Fprintln(out, "  概率     账号                     剩余       状态 / 降级原因")
+	_, _ = fmt.Fprintln(out, "  概率     账号                               剩余       状态 / 降级原因")
 	selected := -1
 	for index, item := range ranked {
 		marker := " "
@@ -171,7 +184,7 @@ func writeBareLaunchPreview(out io.Writer, provider, model string, ranked []laun
 		reasons := strings.Join(item.Reasons, "；")
 		_, _ = fmt.Fprintf(
 			out,
-			"%s %5.1f%%  %-24s %-9s  %s\n",
+			"%s %5.1f%%  %-34s %-9s  %s\n",
 			marker,
 			item.Probability*100,
 			launchCandidateLabel(item.Candidate),
@@ -225,6 +238,10 @@ func ensureManagementKeyEnv() {
 // 其次最久未用。挑不到（无 server/无密钥/无可用候选）时返回 false，调用方
 // 各自保留原有兜底，不因选号失败阻断启动。
 func pickHealthyAccount(provider, model string) (launchselection.Candidate, bool, error) {
+	return pickHealthyAccountInPool(provider, model, launchselection.ProviderPool(provider))
+}
+
+func pickHealthyAccountInPool(provider, model string, pool []string) (launchselection.Candidate, bool, error) {
 	if strings.TrimSpace(provider) == "" {
 		return launchselection.Candidate{}, false, nil
 	}
@@ -240,6 +257,7 @@ func pickHealthyAccount(provider, model string) (launchselection.Candidate, bool
 		BaseURL:       resolveServerBaseURL(),
 		ManagementKey: key,
 		Provider:      provider,
+		Providers:     pool,
 		Model:         model,
 	})
 	if err != nil {
@@ -251,9 +269,10 @@ func pickHealthyAccount(provider, model string) (launchselection.Candidate, bool
 	return candidate, true, nil
 }
 
-// pickHealthyAccountDisplayID 返回裸启动口径下最该用的账号别名。
+// pickHealthyAccountDisplayID 返回单个 Provider 口径下最该用的账号别名。
+// resume 的账号列表按请求的 Provider 过滤，因此这里不能跨站返回别站编号。
 func pickHealthyAccountDisplayID(provider string) (string, bool) {
-	candidate, found, err := pickHealthyAccount(provider, "")
+	candidate, found, err := pickHealthyAccountInPool(provider, "", []string{strings.TrimSpace(provider)})
 	if err != nil || !found {
 		return "", false
 	}

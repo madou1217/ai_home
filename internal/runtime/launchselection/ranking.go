@@ -50,9 +50,13 @@ func readUsageState(aiHomeDir string) *usageState {
 func activeCandidates(options Options, candidates []Candidate) map[string]bool {
 	active := make(map[string]bool, len(candidates))
 	for _, candidate := range candidates {
+		provider := strings.TrimSpace(candidate.Provider)
+		if provider == "" {
+			provider = options.Provider
+		}
 		active[candidate.AccountRef] = accountadmission.Active(
 			options.AIHomeDir,
-			options.Provider,
+			provider,
 			candidate.AccountRef,
 		)
 	}

@@ -141,13 +141,3 @@ func (report PreflightReport) Status() string {
 	}
 	return status
 }
-
-func (report PreflightReport) FailedStages() []string {
-	result := make([]string, 0)
-	for _, stage := range report.Stages {
-		if stage.Status != StatusOK {
-			result = append(result, strings.TrimSpace(stage.Name))
-		}
-	}
-	return result
-}

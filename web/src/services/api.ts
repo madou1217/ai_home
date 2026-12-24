@@ -164,7 +164,6 @@ import type {
   EffectiveConcurrency
 } from '@/types';
 import type { AccountOutcomesResponse } from '@/features/account-status/types';
-import { listRemoteTargets } from '@/features/remote-targets/list-remote-targets';
 import type {
   RemoteTargetListResponse,
   RemoteTargetQuery,
@@ -3040,10 +3039,9 @@ function readRemoteTarget<T>(suffix: string, query: RemoteTargetQuery, boundTarg
 }
 
 export const remoteTargetsAPI = {
-  list: (query: RemoteTargetQuery = {}) => {
-    const target = resolveActiveTransportTarget();
-    return listRemoteTargets(query, (page) => readRemoteTarget<RemoteTargetListResponse>('', page, target));
-  },
+  /** 读取执行事实清单（工作区 / Harness / 账号 / 模型）；后端不生成候选笛卡尔积。 */
+  inventory: (query: RemoteTargetQuery = {}) =>
+    readRemoteTarget<RemoteTargetListResponse>('', query, resolveActiveTransportTarget()),
   resolve: (query: RemoteTargetQuery = {}) =>
     readRemoteTarget<RemoteTargetResolutionResponse>('/resolve', query, resolveActiveTransportTarget()),
   preflight: (query: RemoteTargetQuery = {}) =>

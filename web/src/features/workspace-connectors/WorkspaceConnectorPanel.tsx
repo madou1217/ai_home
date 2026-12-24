@@ -346,7 +346,7 @@ function ConnectorDirectory({ scope }: { scope: string }) {
     if (catalog) { applyPickerDefaults(catalog, pickerAgent); return; }
     setCatalogLoading(true);
     try {
-      const response = await remoteTargetsAPI.list({ includeCandidates: false });
+      const response = await remoteTargetsAPI.inventory();
       if (!directoryServerId || response.serverId !== directoryServerId || currentServerId.current !== directoryServerId) {
         throw new Error('Server 已切换，请刷新工作区');
       }

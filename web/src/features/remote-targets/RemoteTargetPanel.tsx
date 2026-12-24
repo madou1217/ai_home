@@ -164,7 +164,7 @@ function TargetSelector({ scope, workspaceId }: TargetSelectorProps) {
     const controller = new AbortController();
     setState('loading');
     setError('');
-    remoteTargetsAPI.list({ includeCandidates: false, signal: controller.signal }).then((response) => {
+    remoteTargetsAPI.inventory({ signal: controller.signal }).then((response) => {
       if (controller.signal.aborted) return;
       if (!response.serverId?.trim()) throw new Error('目标目录的 Server 身份缺失');
       setServerId(response.serverId);

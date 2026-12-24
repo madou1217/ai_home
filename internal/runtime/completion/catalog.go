@@ -250,7 +250,7 @@ func buildCommandCatalog() []commandNode {
 		),
 		n("remote", "远程执行目标、Server/Workspace/Harness/Model 选择与预检").withChildren(
 			n("target", "解析远程执行目标").withChildren(
-				n("ls", "列出远程目标候选").withAliases("list").withOptions(remoteTargetOptions...),
+				n("ls", "列出远端执行事实（工作区 / Harness / 账号 / 模型）").withAliases("list").withOptions(remoteTargetOptions...),
 				n("resolve", "解析一个远程目标").withOptions(remoteTargetOptions...).withPositionals(p(kindFree)),
 				n("doctor", "预检远程目标能力").withOptions(remoteTargetOptions...).withPositionals(p(kindFree)),
 			),

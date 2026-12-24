@@ -61,16 +61,6 @@ export interface RemotePreflightReport {
   liveChecks?: RemotePreflightStage[];
 }
 
-export interface RemoteTargetCandidate {
-  id: string;
-  serverId: string;
-  workspace: RemoteWorkspaceFact;
-  runner: RemoteRunnerFact;
-  account: RemoteAccountFact;
-  model: RemoteModelFact;
-  preflight: RemotePreflightReport;
-}
-
 export interface RemoteExecutionTarget {
   id: string;
   serverId: string;
@@ -109,12 +99,6 @@ export interface RemoteTargetListResponse {
   ok: boolean;
   serverId: string;
   inventory: RemoteTargetInventory;
-  candidates: RemoteTargetCandidate[];
-  totalCandidates?: number;
-  limit?: number;
-  offset?: number;
-  truncated?: boolean;
-  warnings?: string[];
 }
 
 export interface RemoteTargetResolutionResponse {
@@ -135,12 +119,6 @@ export interface RemoteTargetSelector {
 }
 
 export interface RemoteTargetQuery extends RemoteTargetSelector {
-  search?: string;
-  limit?: number;
-  offset?: number;
-  readyOnly?: boolean;
-  includeCandidates?: boolean;
-  includeInventory?: boolean;
   signal?: AbortSignal;
 }
 

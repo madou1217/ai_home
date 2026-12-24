@@ -7,14 +7,14 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/remoteexecutionapi"
-	"github.com/madou1217/ai_home/internal/remoteexecution"
 	"github.com/madou1217/ai_home/internal/transport/http/webuicontrolplaneapi"
 )
 
 const remoteCompletionTimeout = 2 * time.Second
 
 // listRemoteTargetCandidates is deliberately fail-closed. A remote catalog
-// outage yields no candidates; it never substitutes local model/account facts.
+// outage yields no choices; it never substitutes local model/account facts.
+// The Server returns execution facts only; choices are filtered locally.
 func listRemoteTargetCandidates(aiHome string, request remoteTargetRequest) []remoteTargetChoice {
 	store, err := webuicontrolplaneapi.ListProfiles(context.Background(), aiHome)
 	if err != nil {
@@ -34,28 +34,21 @@ func listRemoteTargetCandidates(aiHome string, request remoteTargetRequest) []re
 	if err != nil {
 		return nil
 	}
-	selector := remoteexecution.TargetSelector{
-		ServerProfileID: textValue(profile["id"]),
-		ServerID:        request.ServerID,
-		WorkspaceID:     request.Workspace,
-		ConnectionID:    request.Connection,
-		Harness:         request.Harness,
-		Provider:        request.Provider,
-		AccountRef:      request.Account,
-		Model:           request.Model,
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), remoteCompletionTimeout)
 	defer cancel()
-	response, err := client.List(ctx, selector)
+	response, err := client.List(ctx)
 	if err != nil {
 		return nil
 	}
-	choices := remoteTargetChoices(response.Candidates, request.Field, request.Current)
-	choices = appendRemoteTargetChoices(choices, remoteInventoryChoices(response.Inventory, request.Field, request.Current))
-	if request.Field == "server-id" {
-		choices = appendRemoteTargetChoices(choices, []remoteTargetChoice{{
-			Value: response.ServerID, Description: "远端 AIH Server", Group: "远程 Server",
-		}})
+	if serverID := strings.TrimSpace(request.ServerID); serverID != "" && serverID != strings.TrimSpace(response.ServerID) {
+		return nil
+	}
+	choices := remoteInventoryChoices(response.Inventory, request)
+	if request.Field == "server-id" && strings.TrimSpace(response.ServerID) != "" {
+		value := strings.TrimSpace(response.ServerID)
+		if matchesPrefix(value, request.Current) || matchesContains("远端 AIH Server", request.Current) {
+			choices = append(choices, remoteTargetChoice{Value: value, Description: "远端 AIH Server", Group: "远程 Server"})
+		}
 	}
 	return choices
 }
@@ -73,100 +66,134 @@ func selectCompletionProfile(store map[string]any, requested string) map[string]
 	return nil
 }
 
-func remoteTargetChoices(candidates []remoteexecution.TargetCandidate, field, current string) []remoteTargetChoice {
-	choices := make([]remoteTargetChoice, 0, len(candidates))
-	seen := map[string]struct{}{}
-	add := func(value, description, group string) {
-		value = strings.TrimSpace(value)
-		if value == "" {
-			return
-		}
-		if _, ok := seen[value]; ok {
-			return
-		}
-		if !matchesPrefix(value, current) && !matchesContains(description, current) {
-			return
-		}
-		seen[value] = struct{}{}
-		choices = append(choices, remoteTargetChoice{Value: value, Description: description, Group: group})
-	}
-	for _, candidate := range candidates {
-		switch field {
-		case "workspace":
-			add(candidate.Workspace.ID, candidate.Workspace.Label, "远程 Workspace")
-		case "server-id":
-			add(candidate.ServerID, "远端 AIH Server", "远程 Server")
-		case "connection":
-			add(candidate.Workspace.ConnectionID, candidate.Workspace.ConnectionLabel, "远程 SSH Connection")
-		case "harness":
-			add(candidate.Runner.ID, "远程 Harness", "远程 Harness")
-		case "provider":
-			add(candidate.Model.Provider, "远程 Provider", "远程 Provider")
-		case "account":
-			add(candidate.Account.AccountRef, "远程 Account", "远程 Account")
-		case "model":
-			add(candidate.Model.CatalogModelID, "远程 Catalog Model", "远程 Model")
-			add(candidate.Model.CLIModelName, "远程 CLI Model", "远程 Model")
-		default:
-			add(candidate.ID, candidate.Workspace.Label, "远程 Target")
-		}
-	}
-	return choices
-}
-
-func appendRemoteTargetChoices(existing, additions []remoteTargetChoice) []remoteTargetChoice {
-	seen := make(map[string]struct{}, len(existing)+len(additions))
-	for _, choice := range existing {
-		seen[choice.Value] = struct{}{}
-	}
-	for _, choice := range additions {
-		if strings.TrimSpace(choice.Value) == "" {
-			continue
-		}
-		if _, found := seen[choice.Value]; found {
-			continue
-		}
-		seen[choice.Value] = struct{}{}
-		existing = append(existing, choice)
-	}
-	return existing
-}
-
-func remoteInventoryChoices(inventory remoteexecutionapi.InventorySummary, field, current string) []remoteTargetChoice {
+// remoteInventoryChoices derives completion values from the Server fact
+// inventory without expanding workspace x harness x account x model candidates.
+func remoteInventoryChoices(inventory remoteexecutionapi.InventorySummary, request remoteTargetRequest) []remoteTargetChoice {
 	choices := make([]remoteTargetChoice, 0)
 	add := func(value, description, group string) {
 		value = strings.TrimSpace(value)
-		if value == "" || (!matchesPrefix(value, current) && !matchesContains(description, current)) {
+		if value == "" || (!matchesPrefix(value, request.Current) && !matchesContains(description, request.Current)) {
 			return
+		}
+		for _, existing := range choices {
+			if existing.Value == value {
+				return
+			}
 		}
 		choices = append(choices, remoteTargetChoice{Value: value, Description: description, Group: group})
 	}
-	switch field {
+	normalized := func(value string) string { return strings.ToLower(strings.TrimSpace(value)) }
+	requestedProvider := normalized(request.Provider)
+	requestedHarness := normalized(request.Harness)
+	requestedModel := normalized(request.Model)
+	requestedAccount := strings.TrimSpace(request.Account)
+	runnerProvider := ""
+	if requestedHarness != "" {
+		for _, runner := range inventory.Runners {
+			if normalized(runner.ID) == requestedHarness && strings.TrimSpace(runner.Provider) != "" {
+				runnerProvider = normalized(runner.Provider)
+				break
+			}
+		}
+	}
+	modelProvider := ""
+	if requestedModel != "" {
+		for _, model := range inventory.Models {
+			if model.Effective && (normalized(model.CatalogModelID) == requestedModel || normalized(model.CLIModelName) == requestedModel) {
+				modelProvider = normalized(model.Provider)
+				break
+			}
+		}
+	}
+	providerConstraints := make([]string, 0, 3)
+	for _, value := range []string{requestedProvider, runnerProvider, modelProvider} {
+		if value != "" {
+			providerConstraints = append(providerConstraints, value)
+		}
+	}
+	providerAllowed := func(provider string) bool {
+		normalizedProvider := normalized(provider)
+		if normalizedProvider == "" {
+			return false
+		}
+		for _, constraint := range providerConstraints {
+			if normalizedProvider != constraint {
+				return false
+			}
+		}
+		return true
+	}
+	accountHasModel := func(accountRef, provider string) bool {
+		if requestedModel == "" {
+			return true
+		}
+		for _, model := range inventory.Models {
+			if model.Effective && model.AccountRef == accountRef && normalized(model.Provider) == normalized(provider) &&
+				(normalized(model.CatalogModelID) == requestedModel || normalized(model.CLIModelName) == requestedModel) {
+				return true
+			}
+		}
+		return false
+	}
+	switch request.Field {
 	case "workspace":
 		for _, item := range inventory.Workspaces {
+			if strings.TrimSpace(request.Connection) != "" && item.ConnectionID != request.Connection {
+				continue
+			}
 			add(item.ID, item.Label, "远程 Workspace")
 		}
 	case "connection":
 		for _, item := range inventory.Workspaces {
+			if strings.TrimSpace(request.Workspace) != "" && item.ID != request.Workspace {
+				continue
+			}
 			add(item.ConnectionID, item.ConnectionLabel, "远程 SSH Connection")
 		}
 	case "harness":
 		for _, item := range inventory.Runners {
+			if strings.TrimSpace(item.Provider) != "" && !providerAllowed(item.Provider) {
+				continue
+			}
 			add(item.ID, "远程 Harness", "远程 Harness")
 		}
 	case "provider":
 		for _, item := range inventory.Runners {
-			add(item.Provider, "远程 Provider", "远程 Provider")
+			if providerAllowed(item.Provider) {
+				add(item.Provider, "远程 Provider", "远程 Provider")
+			}
 		}
 		for _, item := range inventory.Accounts {
-			add(item.Provider, "远程 Provider", "远程 Provider")
+			if providerAllowed(item.Provider) {
+				add(item.Provider, "远程 Provider", "远程 Provider")
+			}
+		}
+		for _, item := range inventory.Models {
+			if item.Effective && providerAllowed(item.Provider) {
+				add(item.Provider, "远程 Provider", "远程 Provider")
+			}
 		}
 	case "account":
 		for _, item := range inventory.Accounts {
+			if len(providerConstraints) > 0 && !providerAllowed(item.Provider) {
+				continue
+			}
+			if !accountHasModel(item.AccountRef, item.Provider) {
+				continue
+			}
 			add(item.AccountRef, "远程 Account", "远程 Account")
 		}
 	case "model":
 		for _, item := range inventory.Models {
+			if !item.Effective {
+				continue
+			}
+			if requestedAccount != "" && item.AccountRef != requestedAccount {
+				continue
+			}
+			if len(providerConstraints) > 0 && !providerAllowed(item.Provider) {
+				continue
+			}
 			add(item.CatalogModelID, "远程 Catalog Model", "远程 Model")
 			add(item.CLIModelName, "远程 CLI Model", "远程 Model")
 		}

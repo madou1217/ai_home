@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/madou1217/ai_home/core/network"
@@ -69,31 +68,16 @@ func (err RemoteError) Error() string {
 // TargetSelector is re-exported for callers that only need the adapter.
 type TargetSelector = remoteexecution.TargetSelector
 
-// ListOptions configures server-side filtering and pagination on ListWithOptions.
-type ListOptions struct {
-	Search            string
-	Limit             *int
-	Offset            int
-	ReadyOnly         bool
-	IncludeCandidates *bool
-	IncludeInventory  *bool
-}
-
-// ListResponse is the stable list response shared by CLI and completion.
+// ListResponse is the Server's sanitized execution facts (workspaces, runners,
+// accounts, models). It intentionally contains no Cartesian candidate list.
 type ListResponse struct {
-	OK              bool                              `json:"ok"`
-	ServerID        string                            `json:"serverId"`
-	Inventory       InventorySummary                  `json:"inventory"`
-	Candidates      []remoteexecution.TargetCandidate `json:"candidates"`
-	TotalCandidates int                               `json:"totalCandidates"`
-	Limit           int                               `json:"limit"`
-	Offset          int                               `json:"offset"`
-	Truncated       bool                              `json:"truncated"`
-	Warnings        []string                          `json:"warnings,omitempty"`
+	OK        bool             `json:"ok"`
+	ServerID  string           `json:"serverId"`
+	Inventory InventorySummary `json:"inventory"`
 }
 
-// InventorySummary keeps an empty candidate list diagnosable without exposing
-// credentials or raw account records.
+// InventorySummary keeps empty facts diagnosable without exposing credentials
+// or raw account records.
 type InventorySummary struct {
 	WorkspaceCount int                             `json:"workspaceCount"`
 	RunnerCount    int                             `json:"runnerCount"`
@@ -147,122 +131,39 @@ func NewWithHTTPClient(httpClient HTTPClient, config Config) (*Client, error) {
 	return &Client{httpClient: httpClient, baseURL: baseURL, managementKey: key}, nil
 }
 
-// List returns safe target candidates. It never attempts local discovery.
-func (client *Client) List(ctx context.Context, selector TargetSelector) (ListResponse, error) {
-	return client.ListWithOptions(ctx, selector, ListOptions{})
-}
-
-// ListWithOptions returns paginated/filtered target candidates using server-side query options.
-// Against older servers that reject pagination query parameters with 400 invalid_query,
-// it transparently falls back to an unpaginated fetch and applies local slicing.
-func (client *Client) ListWithOptions(ctx context.Context, selector TargetSelector, options ListOptions) (ListResponse, error) {
+// List returns the current Server's execution facts. It never generates
+// Cartesian candidate combinations.
+func (client *Client) List(ctx context.Context) (ListResponse, error) {
 	var response ListResponse
-	err := client.getJSON(ctx, "/v1/management/webui/remote-targets", selector, &options, &response)
-	if !hasListOptions(options) || !isLegacyUnknownQueryParamError(err) {
-		return response, err
-	}
-	// Servers with pagination but without search default to their first page.
-	// Fetch the complete filtered directory before applying a local search.
-	unlimited := 0
-	err = client.getJSON(ctx, "/v1/management/webui/remote-targets", selector, &ListOptions{Limit: &unlimited}, &response)
-	if isLegacyUnknownQueryParamError(err) {
-		err = client.getJSON(ctx, "/v1/management/webui/remote-targets", selector, nil, &response)
-	}
-	if err != nil {
-		return ListResponse{}, err
-	}
-	if response.Truncated {
-		return ListResponse{}, ErrInvalidResponse
-	}
-	return applyClientSideListOptions(response, options), nil
-}
-
-func hasListOptions(options ListOptions) bool {
-	return options.Search != "" || options.Limit != nil || options.Offset > 0 || options.ReadyOnly || options.IncludeCandidates != nil || options.IncludeInventory != nil
-}
-
-func isLegacyUnknownQueryParamError(err error) bool {
-	var remoteErr RemoteError
-	if !errors.As(err, &remoteErr) {
-		return false
-	}
-	return remoteErr.StatusCode == http.StatusBadRequest &&
-		strings.EqualFold(strings.TrimSpace(remoteErr.Code), "invalid_query") &&
-		strings.Contains(strings.ToLower(remoteErr.Message), "unknown query parameter")
-}
-
-func applyClientSideListOptions(resp ListResponse, options ListOptions) ListResponse {
-	if options.IncludeInventory != nil && !*options.IncludeInventory {
-		resp.Inventory.Workspaces = []remoteexecution.WorkspaceFact{}
-		resp.Inventory.Runners = []remoteexecution.RunnerFact{}
-		resp.Inventory.Accounts = []remoteexecution.AccountFact{}
-		resp.Inventory.Models = []remoteexecution.ModelFact{}
-	}
-	if options.IncludeCandidates != nil && !*options.IncludeCandidates {
-		resp.Candidates = []remoteexecution.TargetCandidate{}
-		resp.TotalCandidates = 0
-		resp.Limit = 0
-		resp.Offset = options.Offset
-		resp.Truncated = false
-		return resp
-	}
-	candidates := resp.Candidates
-	search := strings.Fields(strings.ToLower(options.Search))
-	if options.ReadyOnly || len(search) > 0 {
-		filtered := make([]remoteexecution.TargetCandidate, 0, len(candidates))
-		for _, c := range candidates {
-			if (!options.ReadyOnly || c.Preflight.Ready) && c.MatchesSearch(search) {
-				filtered = append(filtered, c)
-			}
-		}
-		candidates = filtered
-	}
-	total := len(candidates)
-	resp.TotalCandidates = total
-	offset := options.Offset
-	if offset < 0 {
-		offset = 0
-	}
-	sliced := candidates[min(offset, total):]
-	limit := 0
-	if options.Limit != nil && *options.Limit > 0 {
-		limit = *options.Limit
-		if len(sliced) > limit {
-			sliced = sliced[:limit]
-		}
-	}
-	resp.Candidates = sliced
-	resp.Offset = offset
-	resp.Limit = limit
-	resp.Truncated = offset+len(sliced) < total
-	return resp
+	err := client.getJSON(ctx, "/v1/management/webui/remote-targets", TargetSelector{}, &response)
+	return response, err
 }
 
 // Resolve resolves one explicit or unambiguous target.
 func (client *Client) Resolve(ctx context.Context, selector TargetSelector) (ResolutionResponse, error) {
 	var response ResolutionResponse
-	err := client.getJSON(ctx, "/v1/management/webui/remote-targets/resolve", selector, nil, &response)
+	err := client.getJSON(ctx, "/v1/management/webui/remote-targets/resolve", selector, &response)
 	return response, err
 }
 
 // Preflight returns the same resolved target plus its observable stage report.
 func (client *Client) Preflight(ctx context.Context, selector TargetSelector) (ResolutionResponse, error) {
 	var response ResolutionResponse
-	err := client.getJSON(ctx, "/v1/management/webui/remote-targets/preflight", selector, nil, &response)
+	err := client.getJSON(ctx, "/v1/management/webui/remote-targets/preflight", selector, &response)
 	if err == nil {
 		response.Resolution.Preflight.RequireLiveChecks(response.Resolution.Target.Transport)
 	}
 	return response, err
 }
 
-func (client *Client) getJSON(ctx context.Context, path string, selector TargetSelector, listOptions *ListOptions, destination any) error {
+func (client *Client) getJSON(ctx context.Context, path string, selector TargetSelector, destination any) error {
 	if client == nil || client.httpClient == nil || strings.TrimSpace(client.baseURL) == "" || strings.TrimSpace(client.managementKey) == "" {
 		return ErrInvalidConfig
 	}
 	if ctx == nil {
 		return ErrInvalidResponse
 	}
-	requestURL, err := client.requestURL(path, selector, listOptions)
+	requestURL, err := client.requestURL(path, selector)
 	if err != nil {
 		return err
 	}
@@ -296,7 +197,7 @@ func (client *Client) getJSON(ctx context.Context, path string, selector TargetS
 	return nil
 }
 
-func (client *Client) requestURL(path string, selector TargetSelector, listOptions *ListOptions) (string, error) {
+func (client *Client) requestURL(path string, selector TargetSelector) (string, error) {
 	parsed, err := url.Parse(client.baseURL + path)
 	if err != nil {
 		return "", fmt.Errorf("build remote target URL: %w", err)
@@ -311,24 +212,6 @@ func (client *Client) requestURL(path string, selector TargetSelector, listOptio
 	setQuery(query, "provider", selector.Provider)
 	setQuery(query, "accountRef", selector.AccountRef)
 	setQuery(query, "model", selector.Model)
-	if listOptions != nil {
-		setQuery(query, "search", listOptions.Search)
-		if listOptions.Limit != nil {
-			query.Set("limit", strconv.Itoa(*listOptions.Limit))
-		}
-		if listOptions.Offset > 0 {
-			query.Set("offset", strconv.Itoa(listOptions.Offset))
-		}
-		if listOptions.ReadyOnly {
-			query.Set("readyOnly", "1")
-		}
-		if listOptions.IncludeCandidates != nil {
-			query.Set("includeCandidates", strconv.FormatBool(*listOptions.IncludeCandidates))
-		}
-		if listOptions.IncludeInventory != nil {
-			query.Set("includeInventory", strconv.FormatBool(*listOptions.IncludeInventory))
-		}
-	}
 	parsed.RawQuery = query.Encode()
 	return parsed.String(), nil
 }

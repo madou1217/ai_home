@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/adapters/remoteexecutionapi"
@@ -45,9 +44,6 @@ func runRemoteCommand(ctx context.Context, arguments []string, runtime commandRu
 		writeRemoteUsage(runtime.stdout)
 		return true, nil
 	}
-	if options.search != "" && action != "ls" && action != "list" {
-		return true, errors.New("--search is only supported by remote target ls")
-	}
 	client, selector, err := newRemoteTargetClient(ctx, runtime, options)
 	if err != nil {
 		return true, err
@@ -64,10 +60,7 @@ func runRemoteCommand(ctx context.Context, arguments []string, runtime commandRu
 	}
 }
 
-const defaultCLIRemoteTargetLimit = 200
-
 type remoteTargetOptions struct {
-	search           string
 	server           string
 	workspace        string
 	workspaceBinding string
@@ -77,11 +70,6 @@ type remoteTargetOptions struct {
 	account          string
 	model            string
 	serverID         string
-	limit            int
-	limitSet         bool
-	offset           int
-	readyOnly        bool
-	all              bool
 	jsonOutput       bool
 	help             bool
 }
@@ -93,10 +81,6 @@ func parseRemoteTargetOptions(args []string) (remoteTargetOptions, error) {
 		switch {
 		case token == "--json":
 			options.jsonOutput = true
-		case token == "--ready-only":
-			options.readyOnly = true
-		case token == "--all":
-			options.all = true
 		case token == "--help" || token == "-h":
 			options.help = true
 		case strings.HasPrefix(token, "--"):
@@ -106,8 +90,6 @@ func parseRemoteTargetOptions(args []string) (remoteTargetOptions, error) {
 			}
 			index += consumed - 1
 			switch name {
-			case "--search":
-				options.search = value
 			case "--server":
 				options.server = value
 			case "--workspace":
@@ -126,19 +108,6 @@ func parseRemoteTargetOptions(args []string) (remoteTargetOptions, error) {
 				options.model = value
 			case "--server-id":
 				options.serverID = value
-			case "--limit":
-				parsed, convErr := strconv.Atoi(value)
-				if convErr != nil || parsed < 0 {
-					return remoteTargetOptions{}, fmt.Errorf("invalid --limit value: %s", value)
-				}
-				options.limit = parsed
-				options.limitSet = true
-			case "--offset":
-				parsed, convErr := strconv.Atoi(value)
-				if convErr != nil || parsed < 0 {
-					return remoteTargetOptions{}, fmt.Errorf("invalid --offset value: %s", value)
-				}
-				options.offset = parsed
 			default:
 				return remoteTargetOptions{}, fmt.Errorf("unknown option: %s", name)
 			}
@@ -220,45 +189,99 @@ func selectRemoteProfile(store map[string]any, requested string) (map[string]any
 }
 
 func runRemoteTargetList(ctx context.Context, client *remoteexecutionapi.Client, selector remoteexecution.TargetSelector, options remoteTargetOptions, runtime commandRuntime) error {
-	limit := defaultCLIRemoteTargetLimit
-	if options.all {
-		limit = 0
-	} else if options.limitSet {
-		limit = options.limit
-	}
-	response, err := client.ListWithOptions(ctx, selector, remoteexecutionapi.ListOptions{
-		Search:    options.search,
-		Limit:     &limit,
-		Offset:    options.offset,
-		ReadyOnly: options.readyOnly,
-	})
+	response, err := client.List(ctx)
 	if err != nil {
 		return remoteTargetCLIError(err)
 	}
+	inventory := filterRemoteInventory(response.Inventory, selector)
 	if options.jsonOutput {
-		return writeRemoteJSON(runtime, response)
+		return writeRemoteJSON(runtime, remoteexecutionapi.ListResponse{OK: response.OK, ServerID: response.ServerID, Inventory: inventory})
 	}
-	if len(response.Candidates) == 0 {
-		_, _ = fmt.Fprintf(runtime.stdout, "[aih] no executable remote target candidates; inventory workspace=%d runner=%d account=%d model=%d\n",
-			response.Inventory.WorkspaceCount, response.Inventory.RunnerCount,
-			response.Inventory.AccountCount, response.Inventory.ModelCount)
-		return nil
-	}
-	for _, candidate := range response.Candidates {
-		status := candidate.Preflight.Status()
-		failed := strings.Join(candidate.Preflight.FailedStages(), ",")
-		if failed != "" {
-			failed = " blocked=" + failed
+	effectiveModels := 0
+	for _, model := range inventory.Models {
+		if model.Effective {
+			effectiveModels++
 		}
-		_, _ = fmt.Fprintf(runtime.stdout, "%s  workspace=%s  harness=%s  provider=%s  account=%s  model=%s  status=%s%s\n",
-			candidate.ID, candidate.Workspace.ID, candidate.Runner.ID, candidate.Model.Provider,
-			candidate.Account.AccountRef, displayRemoteModel(candidate.Model), status, failed)
 	}
-	if response.Truncated {
-		_, _ = fmt.Fprintf(runtime.stdout, "[aih] showing %d of %d candidates (offset=%d, limit=%d); pass --offset/--limit, filters, or --all to view more\n",
-			len(response.Candidates), response.TotalCandidates, response.Offset, response.Limit)
+	_, _ = fmt.Fprintf(runtime.stdout, "remote target facts: server=%s workspace=%d runner=%d account=%d model=%d effective_model=%d\n",
+		response.ServerID, len(inventory.Workspaces), len(inventory.Runners), len(inventory.Accounts), len(inventory.Models), effectiveModels)
+	for _, workspace := range inventory.Workspaces {
+		root := strings.TrimSpace(workspace.RemoteRoot)
+		if root == "" {
+			root = strings.TrimSpace(workspace.RootLabel)
+		}
+		transport := strings.TrimSpace(workspace.Transport)
+		if transport == "" {
+			transport = remoteexecution.TransportSSH
+		}
+		_, _ = fmt.Fprintf(runtime.stdout, "workspace  id=%s transport=%s state=%s label=%s root=%s\n",
+			workspace.ID, transport, workspace.State, workspace.Label, root)
 	}
+	for _, runner := range inventory.Runners {
+		_, _ = fmt.Fprintf(runtime.stdout, "runner     id=%s provider=%s kind=%s status=%s remote_tools=%t\n",
+			runner.ID, runner.Provider, runner.Kind, runner.Status, runner.SupportsRemoteTools)
+	}
+	for _, account := range inventory.Accounts {
+		_, _ = fmt.Fprintf(runtime.stdout, "account    ref=%s provider=%s enabled=%t credential=%t effective_models=%d\n",
+			account.AccountRef, account.Provider, account.Enabled, account.CredentialKnown, account.EffectiveModels)
+	}
+	_, _ = fmt.Fprintln(runtime.stdout, "models     使用 --json 查看完整模型事实；不再平铺工作区 × Harness × 账号 × 模型 的候选")
 	return nil
+}
+
+func filterRemoteInventory(inventory remoteexecutionapi.InventorySummary, selector remoteexecution.TargetSelector) remoteexecutionapi.InventorySummary {
+	filtered := inventory
+	filtered.Workspaces = make([]remoteexecution.WorkspaceFact, 0, len(inventory.Workspaces))
+	for _, workspace := range inventory.Workspaces {
+		if selector.WorkspaceID != "" && workspace.ID != selector.WorkspaceID {
+			continue
+		}
+		if selector.WorkspaceBinding != "" && workspace.Binding != selector.WorkspaceBinding {
+			continue
+		}
+		if selector.ConnectionID != "" && workspace.ConnectionID != selector.ConnectionID {
+			continue
+		}
+		filtered.Workspaces = append(filtered.Workspaces, workspace)
+	}
+	filtered.Runners = make([]remoteexecution.RunnerFact, 0, len(inventory.Runners))
+	for _, runner := range inventory.Runners {
+		if selector.Harness != "" && !strings.EqualFold(strings.TrimSpace(runner.ID), selector.Harness) {
+			continue
+		}
+		if selector.Provider != "" && strings.TrimSpace(runner.Provider) != "" && !strings.EqualFold(strings.TrimSpace(runner.Provider), selector.Provider) {
+			continue
+		}
+		filtered.Runners = append(filtered.Runners, runner)
+	}
+	filtered.Accounts = make([]remoteexecution.AccountFact, 0, len(inventory.Accounts))
+	for _, account := range inventory.Accounts {
+		if selector.Provider != "" && !strings.EqualFold(strings.TrimSpace(account.Provider), selector.Provider) {
+			continue
+		}
+		if selector.AccountRef != "" && account.AccountRef != selector.AccountRef {
+			continue
+		}
+		filtered.Accounts = append(filtered.Accounts, account)
+	}
+	filtered.Models = make([]remoteexecution.ModelFact, 0, len(inventory.Models))
+	for _, model := range inventory.Models {
+		if selector.Provider != "" && !strings.EqualFold(strings.TrimSpace(model.Provider), selector.Provider) {
+			continue
+		}
+		if selector.AccountRef != "" && model.AccountRef != selector.AccountRef {
+			continue
+		}
+		if selector.Model != "" && !strings.EqualFold(strings.TrimSpace(model.CatalogModelID), selector.Model) && !strings.EqualFold(strings.TrimSpace(model.CLIModelName), selector.Model) {
+			continue
+		}
+		filtered.Models = append(filtered.Models, model)
+	}
+	filtered.WorkspaceCount = len(filtered.Workspaces)
+	filtered.RunnerCount = len(filtered.Runners)
+	filtered.AccountCount = len(filtered.Accounts)
+	filtered.ModelCount = len(filtered.Models)
+	return filtered
 }
 
 func runRemoteTargetResolve(ctx context.Context, client *remoteexecutionapi.Client, selector remoteexecution.TargetSelector, options remoteTargetOptions, runtime commandRuntime, preflight bool) error {
@@ -312,13 +335,6 @@ func writeRemoteJSON(runtime commandRuntime, payload any) error {
 	return nil
 }
 
-func displayRemoteModel(model remoteexecution.ModelFact) string {
-	if model.CLIModelName != "" && model.CLIModelName != model.CatalogModelID {
-		return model.CatalogModelID + " (cli=" + model.CLIModelName + ")"
-	}
-	return model.CatalogModelID
-}
-
 func displayTargetModel(target remoteexecution.ExecutionTarget) string {
 	if target.CLIModelName != "" && target.CLIModelName != target.CatalogModelID {
 		return target.CatalogModelID + " (cli=" + target.CLIModelName + ")"
@@ -328,7 +344,7 @@ func displayTargetModel(target remoteexecution.ExecutionTarget) string {
 
 func writeRemoteUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output, "用法:")
-	_, _ = fmt.Fprintln(output, "  aih remote target ls [--server <profile>] [--json]")
+	_, _ = fmt.Fprintln(output, "  aih remote target ls [selectors] [--json]  # 列出执行事实，不生成笛卡尔积候选")
 	_, _ = fmt.Fprintln(output, "  aih remote target resolve [selectors]")
 	_, _ = fmt.Fprintln(output, "  aih remote target doctor [selectors]")
 	_, _ = fmt.Fprintln(output, "选择器:")
@@ -341,10 +357,5 @@ func writeRemoteUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output, "  --provider <id>         远端 Provider")
 	_, _ = fmt.Fprintln(output, "  --account <ref>         远端 account ref")
 	_, _ = fmt.Fprintln(output, "  --model <id|cli-name>   远端 catalog/runtime model")
-	_, _ = fmt.Fprintln(output, "  --search <text>         在整个目标目录中搜索工作区、Harness、账号或模型")
-	_, _ = fmt.Fprintln(output, "  --limit <n>             列表最多返回的候选数（默认 200，0 表示不限）")
-	_, _ = fmt.Fprintln(output, "  --offset <n>            列表分页偏移量")
-	_, _ = fmt.Fprintln(output, "  --ready-only            仅显示就绪候选")
-	_, _ = fmt.Fprintln(output, "  --all                   返回全部匹配候选（等同于 --limit 0）")
 	_, _ = fmt.Fprintln(output, "  --json                  输出机器可读 JSON")
 }

@@ -151,37 +151,6 @@ type ExecutionTarget struct {
 	PermissionMode string `json:"permissionMode,omitempty"`
 }
 
-// TargetCandidate is the safe list representation before all selectors have
-// been resolved. It is intentionally not executable by itself.
-type TargetCandidate struct {
-	ID        string          `json:"id"`
-	ServerID  string          `json:"serverId"`
-	Workspace WorkspaceFact   `json:"workspace"`
-	Runner    RunnerFact      `json:"runner"`
-	Account   AccountFact     `json:"account"`
-	Model     ModelFact       `json:"model"`
-	Preflight PreflightReport `json:"preflight"`
-}
-
-// MatchesSearch matches every normalized search word against the visible target fields.
-func (candidate TargetCandidate) MatchesSearch(words []string) bool {
-	if len(words) == 0 {
-		return true
-	}
-	fields := strings.ToLower(strings.Join([]string{
-		candidate.ID, candidate.Workspace.ID, candidate.Workspace.Label, candidate.Workspace.Host,
-		candidate.Workspace.RemoteRoot, candidate.Workspace.RootLabel, candidate.Workspace.State,
-		candidate.Runner.ID, candidate.Model.Provider, candidate.Account.AccountRef,
-		candidate.Model.CatalogModelID, candidate.Model.CLIModelName,
-	}, " "))
-	for _, word := range words {
-		if !strings.Contains(fields, word) {
-			return false
-		}
-	}
-	return true
-}
-
 // Resolution is returned by both CLI and HTTP adapters so they can render the
 // same target and diagnostic data.
 type Resolution struct {

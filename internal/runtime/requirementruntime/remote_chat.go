@@ -194,19 +194,7 @@ func (remote *RemoteChatSession) ResolveAccount(ctx context.Context, provider, m
 	if remote == nil {
 		return "", fmt.Errorf("remote_chat_unavailable")
 	}
-	query := url.Values{}
-	query.Set("includeInventory", "false")
-	query.Set("limit", "50")
-	if value := strings.TrimSpace(provider); value != "" {
-		query.Set("provider", value)
-	}
-	if value := strings.TrimSpace(model); value != "" {
-		query.Set("model", value)
-	}
 	requestURL := remote.baseURL + "/v1/management/webui/remote-targets"
-	if encoded := query.Encode(); encoded != "" {
-		requestURL += "?" + encoded
-	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
 	if err != nil {
 		return "", err
@@ -226,19 +214,54 @@ func (remote *RemoteChatSession) ResolveAccount(ctx context.Context, provider, m
 		return "", decodeRemoteChatError(response.StatusCode, raw)
 	}
 	var payload struct {
-		Candidates []struct {
-			Account struct {
-				AccountRef string `json:"accountRef"`
-			} `json:"account"`
-		} `json:"candidates"`
+		Inventory struct {
+			Accounts []struct {
+				AccountRef      string `json:"accountRef"`
+				Provider        string `json:"provider"`
+				Enabled         bool   `json:"enabled"`
+				CredentialKnown bool   `json:"credentialKnown"`
+			} `json:"accounts"`
+			Models []struct {
+				AccountRef     string `json:"accountRef"`
+				Provider       string `json:"provider"`
+				CatalogModelID string `json:"catalogModelId"`
+				CLIModelName   string `json:"cliModelName"`
+				Effective      bool   `json:"effective"`
+			} `json:"models"`
+		} `json:"inventory"`
 	}
 	if json.Unmarshal(raw, &payload) != nil {
 		return "", fmt.Errorf("remote_targets_invalid_response")
 	}
-	for _, candidate := range payload.Candidates {
-		if value := strings.TrimSpace(candidate.Account.AccountRef); value != "" {
-			return value, nil
+	provider = strings.TrimSpace(provider)
+	model = strings.TrimSpace(model)
+	accountHasModel := func(accountRef, accountProvider string) bool {
+		if model == "" {
+			return true
 		}
+		for _, item := range payload.Inventory.Models {
+			if !item.Effective || item.AccountRef != accountRef || !strings.EqualFold(strings.TrimSpace(item.Provider), strings.TrimSpace(accountProvider)) {
+				continue
+			}
+			if strings.EqualFold(strings.TrimSpace(item.CatalogModelID), model) ||
+				(strings.TrimSpace(item.CLIModelName) != "" && strings.EqualFold(strings.TrimSpace(item.CLIModelName), model)) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, account := range payload.Inventory.Accounts {
+		ref := strings.TrimSpace(account.AccountRef)
+		if ref == "" || !account.Enabled || !account.CredentialKnown {
+			continue
+		}
+		if provider != "" && !strings.EqualFold(strings.TrimSpace(account.Provider), provider) {
+			continue
+		}
+		if !accountHasModel(ref, account.Provider) {
+			continue
+		}
+		return ref, nil
 	}
 	return "", fmt.Errorf("远程 Server 没有支持 %s / %s 的可用账号", provider, model)
 }

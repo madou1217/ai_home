@@ -3,6 +3,8 @@
  * 字段与 /webui/ssh-connections、/webui/ssh-workspaces 返回结构一致。
  */
 
+import type { SshHostTestResult } from '@/types';
+
 export type SshAuthType = 'key' | 'key-file' | 'password' | 'agent';
 
 export interface SshConnection {
@@ -54,6 +56,47 @@ export function sshConnectionPayload(values: Record<string, unknown>): Record<st
   }
   const port = Number(reverseTunnelPort) || 0;
   return { ...rest, reverseTunnel: port ? { remotePort: port } : null };
+}
+
+/** 可视化维护 ~/.ssh/config：一个 Host 块及其被原样保留的其它指令。 */
+export interface SshConfigDirective {
+  key: string;
+  value: string;
+}
+
+export interface SshConfigHost {
+  id?: string;
+  aliases: string[];
+  hostName: string;
+  user: string;
+  port: number;
+  identityFiles: string[];
+  proxyJump: string[];
+  other?: SshConfigDirective[];
+}
+
+export interface SshConfigSnapshot {
+  ok: boolean;
+  path: string;
+  exists: boolean;
+  revision: string;
+  hosts: SshConfigHost[];
+  preservedSections: number;
+}
+
+export interface SshConfigChainHop {
+  alias: string;
+  host: string;
+  user: string;
+  port: number;
+  identityFile?: string;
+  target?: boolean;
+}
+
+export interface SshConfigProbeResponse {
+  ok: boolean;
+  result: SshHostTestResult;
+  chain: SshConfigChainHop[];
 }
 
 export interface SshWorkspace {

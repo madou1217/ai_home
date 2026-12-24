@@ -3178,6 +3178,28 @@ export const sshHostsAPI = {
   }
 };
 
+export const sshConfigAPI = {
+  get: async (): Promise<import('@/features/ssh-hosts/ssh-hosts-model').SshConfigSnapshot> => {
+    const response = await api.get('/webui/ssh/config', { timeout: 10000 });
+    return response.data;
+  },
+  save: async (payload: {
+    revision: string;
+    hosts: Array<import('@/features/ssh-hosts/ssh-hosts-model').SshConfigHost>;
+  }): Promise<import('@/features/ssh-hosts/ssh-hosts-model').SshConfigSnapshot> => {
+    const response = await api.put('/webui/ssh/config', payload, { timeout: 15000 });
+    return response.data;
+  },
+  probe: async (payload: {
+    alias?: string;
+    host?: import('@/features/ssh-hosts/ssh-hosts-model').SshConfigHost;
+    timeoutMs?: number;
+  }): Promise<import('@/features/ssh-hosts/ssh-hosts-model').SshConfigProbeResponse> => {
+    const response = await api.post('/webui/ssh/config/probe', payload, { timeout: 65000 });
+    return response.data;
+  }
+};
+
 export interface ToolkitProxyCandidate {
   id: string;
   selector?: string;

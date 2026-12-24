@@ -14,6 +14,7 @@ import SshDiagnosticDrawer from '@/features/ssh-hosts/SshDiagnosticDrawer';
 import RemoteTargetPanel from '@/features/remote-targets/RemoteTargetPanel';
 import WorkspaceConnectorPanel from '@/features/workspace-connectors/WorkspaceConnectorPanel';
 import SshDirectoryBrowserModal from '@/features/ssh-hosts/SshDirectoryBrowserModal';
+import SshConfigPanel from '@/features/ssh-hosts/SshConfigPanel';
 import type { SshAuthType, SshConnection, SshWorkspace } from '@/features/ssh-hosts/ssh-hosts-model';
 import {
   SSH_AUTH_OPTIONS,
@@ -227,6 +228,11 @@ export default function SshHostsPanel({ setActions }: { setActions?: (actions: R
                 />
               </>
             )
+          },
+          {
+            key: 'ssh-config',
+            label: '~/.ssh/config',
+            children: <SshConfigPanel />
           },
           {
             key: 'targets',

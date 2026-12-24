@@ -114,6 +114,12 @@ func appendWebUIFeatureRoutes(routes []webuiRoute, dependencies webuiRouteDepend
 		return nil, err
 	}
 	routes = append(routes, sshExtraRoutes...)
+	// ~/.ssh/config 可视化维护（Host/ProxyJump 多跳）与链路探测。
+	sshConfigRoutes, err := buildWebUISSHPConfigRoutes(dependencies)
+	if err != nil {
+		return nil, err
+	}
+	routes = append(routes, sshConfigRoutes...)
 	// node-rpc、聊天附件与 legacy 聊天会话全量切 Go。
 	nodeRPCChatLegacyRoutes, err := buildWebUINodeRPCChatLegacyRoutes(dependencies)
 	if err != nil {

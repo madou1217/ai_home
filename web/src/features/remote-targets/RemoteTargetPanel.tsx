@@ -22,6 +22,7 @@ import type {
   RemotePreflightReport,
   RemoteTargetCandidate,
   RemoteTargetInventory,
+  RemoteTargetOverallStatus,
   RemoteTargetQuery,
   RemoteTargetStageStatus
 } from './remote-targets-model';
@@ -29,7 +30,10 @@ import {
   modelLabel,
   preflightStatus,
   stageLabel,
+  stageReasonLabel,
+  stageStatusDescription,
   stageStatusLabel,
+  statusDescription,
   statusLabel,
   workspaceLocation
 } from './remote-targets-model';
@@ -63,21 +67,39 @@ function isLiveStage(name: string): boolean {
 
 function PreflightStages({ report }: { report: RemotePreflightReport }) {
   return (
-    <ul className="remote-target-preflight" aria-label="远程目标预检阶段">
-      {report.stages.map((stage) => (
-        <li key={stage.name} className="remote-target-stage" data-status={stage.status}>
-          <span className="remote-target-stage-icon" aria-hidden="true">{stageIcon(stage.status)}</span>
-          <span className="remote-target-stage-name">{stageLabel(stage.name)}</span>
-          {isLiveStage(stage.name) ? <span className="remote-target-chip">live</span> : null}
-          <span className="remote-target-stage-status">{stageStatusLabel(stage.status)}</span>
-          {stage.detail ? (
-            <span className="remote-target-stage-detail" title={stage.detail}>{stage.detail}</span>
-          ) : null}
-        </li>
-      ))}
-    </ul>
+    <div className="remote-target-preflight-wrap">
+      <div className="remote-target-preflight-head">
+        <span className="remote-target-preflight-title">预检阶段</span>
+        <span className="remote-target-preflight-note">静态检查来自 Server 能力目录；live 标记来自点击后的实时探测</span>
+      </div>
+      <ul className="remote-target-preflight" aria-label="远程目标预检阶段">
+        {report.stages.map((stage) => {
+          const reason = stageReasonLabel(stage);
+          return (
+            <li
+              key={stage.name}
+              className="remote-target-stage"
+              data-status={stage.status}
+              title={stage.detail ? `${stageStatusDescription(stage.status)}\n${reason}\n原始信息：${stage.detail}` : stageStatusDescription(stage.status)}
+            >
+              <span className="remote-target-stage-icon" aria-hidden="true">{stageIcon(stage.status)}</span>
+              <span className="remote-target-stage-name">{stageLabel(stage.name)}</span>
+              {isLiveStage(stage.name) ? (
+                <Tooltip title="实时探测阶段：来自点击「选择并预检 / 重新预检」后的 Server 实时检查">
+                  <span className="remote-target-chip">live</span>
+                </Tooltip>
+              ) : null}
+              <span className="remote-target-stage-status">{stageStatusLabel(stage.status)}</span>
+              <span className="remote-target-stage-detail">{reason}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
+
+const STATUS_ORDER: RemoteTargetOverallStatus[] = ['ok', 'blocked', 'unsupported', 'unknown'];
 
 const EMPTY_INVENTORY: RemoteTargetInventory = {
   workspaceCount: 0,
@@ -183,6 +205,10 @@ function TargetDirectory({ scope, workspaceId }: RemoteTargetPanelProps & { scop
   const pageStart = totalCandidates === 0 ? 0 : offset + 1;
   const pageEnd = offset + candidates.length;
   const showResults = state === 'ready' && loadedSearch === searchText.trim();
+  const statusCounts: Record<RemoteTargetOverallStatus, number> = { ok: 0, blocked: 0, unsupported: 0, unknown: 0 };
+  for (const candidate of candidates) {
+    statusCounts[preflightStatus(candidate.preflight)] += 1;
+  }
   const selection = preflight.selected;
   const visibleSelection = selection && candidates.find((item) => item.id === selection.id);
   const location = visibleSelection?.workspace;
@@ -360,6 +386,21 @@ function TargetDirectory({ scope, workspaceId }: RemoteTargetPanelProps & { scop
         </label>
       </div>
 
+      {showResults && candidates.length > 0 ? (
+        <div className="remote-targets-legend" aria-label="状态说明">
+          {STATUS_ORDER.map((status) => (
+            <Tooltip key={status} title={statusDescription(status)}>
+              <span className="remote-targets-legend-item" data-status={status}>
+                <span className="remote-targets-legend-dot" aria-hidden="true" />
+                <span>{statusLabel(status)}</span>
+                <em>{statusCounts[status]}</em>
+              </span>
+            </Tooltip>
+          ))}
+          <span className="remote-targets-legend-note">悬停查看状态含义 · 状态由所有预检阶段共同决定</span>
+        </div>
+      ) : null}
+
       {preflight.selected ? (
         <div ref={detailRef} className="remote-target-detail hud-panel hud-panel--sm" aria-live="polite">
           <div className="remote-target-detail-head">
@@ -384,6 +425,17 @@ function TargetDirectory({ scope, workspaceId }: RemoteTargetPanelProps & { scop
               <Button size="small" type="text" onClick={() => preflight.choose(null)}>清除选择</Button>
             </span>
           </div>
+          {report ? (
+            <div className="remote-target-detail-verdict" data-status={preflightStatus(report)}>
+              <strong>{statusLabel(preflightStatus(report))}</strong>
+              <span>{statusDescription(preflightStatus(report))}</span>
+            </div>
+          ) : (
+            <div className="remote-target-detail-verdict" data-status="unknown">
+              <strong>{preflight.loading ? '预检中' : '尚未完成预检'}</strong>
+              <span>{preflight.loading ? '正在执行实时连通性与账号健康检查…' : '正在等待预检结果，请稍候或点击「重新预检」。'}</span>
+            </div>
+          )}
           <div className="remote-target-detail-grid">
             <div className="remote-target-detail-field">
               <em>工作区</em>
@@ -482,8 +534,22 @@ function TargetDirectory({ scope, workspaceId }: RemoteTargetPanelProps & { scop
       {showResults && candidates.length > 0 ? (
         <ul className="remote-targets-list">
           {candidates.map((candidate) => {
-            const status = preflightStatus(candidate.preflight);
             const selected = selection?.id === candidate.id && !moved;
+            const effectiveReport = selected && report ? report : candidate.preflight;
+            const status = preflightStatus(effectiveReport);
+            const failingStages = effectiveReport.stages.filter((stage) => stage.status !== 'ok');
+            const statusTooltip = (
+              <div className="remote-target-status-tooltip">
+                <strong>{statusLabel(status)}</strong>
+                <span>{statusDescription(status)}</span>
+                {failingStages.length > 0 ? (
+                  <span>
+                    主要原因：{failingStages.slice(0, 3).map((stage) => `${stageLabel(stage.name)}（${stageReasonLabel(stage)}）`).join('；')}
+                    {failingStages.length > 3 ? ` 等 ${failingStages.length} 项` : ''}
+                  </span>
+                ) : null}
+              </div>
+            );
             return (
               <li
                 key={candidate.id}
@@ -502,7 +568,9 @@ function TargetDirectory({ scope, workspaceId }: RemoteTargetPanelProps & { scop
                       ) : null}
                     </div>
                   </div>
-                  <span className="remote-target-status" data-status={status}>{statusLabel(status)}</span>
+                  <Tooltip title={statusTooltip}>
+                    <span className="remote-target-status" data-status={status}>{statusLabel(status)}</span>
+                  </Tooltip>
                 </div>
                 <div className="remote-target-card-meta">
                   <div className="remote-target-card-meta-row">
@@ -517,6 +585,28 @@ function TargetDirectory({ scope, workspaceId }: RemoteTargetPanelProps & { scop
                     <span className="remote-target-meta-label">位置</span>
                     <span className="remote-target-meta-value" title={workspaceLocation(candidate.workspace)}>{workspaceLocation(candidate.workspace)}</span>
                   </div>
+                </div>
+                <div className="remote-target-card-reasons">
+                  {failingStages.length > 0 ? failingStages.slice(0, 3).map((stage, index) => (
+                    <Tooltip
+                      key={`${stage.name}-${index}`}
+                      title={`${stageStatusDescription(stage.status)}\n${stageReasonLabel(stage)}${stage.detail ? `\n原始信息：${stage.detail}` : ''}`}
+                    >
+                      <span className="remote-target-reason" data-status={stage.status}>
+                        <span className="remote-target-reason-dot" aria-hidden="true" />
+                        <span className="remote-target-reason-status">{stageStatusLabel(stage.status)}</span>
+                        <span className="remote-target-reason-name">{stageLabel(stage.name)}</span>
+                      </span>
+                    </Tooltip>
+                  )) : (
+                    <span className="remote-target-reason" data-status="ok">
+                      <span className="remote-target-reason-dot" aria-hidden="true" />
+                      全部 {effectiveReport.stages.length} 项预检通过
+                    </span>
+                  )}
+                  {failingStages.length > 3 ? (
+                    <span className="remote-target-reason-more">+{failingStages.length - 3} 项</span>
+                  ) : null}
                 </div>
                 <div className="remote-target-card-footer">
                   <code className="remote-target-card-id" title={candidate.id}>{candidate.id}</code>

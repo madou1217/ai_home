@@ -232,15 +232,15 @@ export function SshConnectionCardList({
                 <strong>{testing ? '探测中…' : formatSshProbeTime(probeTimestamp)}</strong>
               </span>
               <span className="ssh-fact-item">
+                <em>工作空间</em>
+                <strong>{wsCount} 个</strong>
+              </span>
+              <span className="ssh-fact-item ssh-fact-item--wide">
                 <em>出网角色</em>
                 <strong>
                   {connection.proxyEnabled ? '托管代理出口' : '普通开发机'}
                   {egressHost ? ` · 经由 ${egressHost}` : ' · 直连'}
                 </strong>
-              </span>
-              <span className="ssh-fact-item">
-                <em>工作空间</em>
-                <strong>{wsCount} 个</strong>
               </span>
               {tunnelText ? (
                 <span className="ssh-fact-item ssh-fact-item--wide" title={tunnel?.error || undefined}>
@@ -257,7 +257,7 @@ export function SshConnectionCardList({
             </div>
 
             <div className="ssh-list-card-footer">
-              <Space size={6} wrap>
+              <Space size={4} wrap>
                 <Button
                   size="small"
                   icon={<ApiOutlined />}
@@ -273,19 +273,23 @@ export function SshConnectionCardList({
                 >
                   工作区 ({wsCount})
                 </Button>
+              </Space>
+
+              <Space size={4} wrap>
                 <Button
                   size="small"
                   icon={<ToolOutlined />}
                   href={buildAppHref(buildToolkitEnvironmentHref(`ssh:${connection.id}`))}
-                >
-                  环境与工具
-                </Button>
-              </Space>
-
-              <Space size={6} wrap>
-                <Button size="small" icon={<EditOutlined />} onClick={() => onEdit(connection)}>
-                  编辑
-                </Button>
+                  aria-label="环境与工具"
+                  title="环境与工具"
+                />
+                <Button
+                  size="small"
+                  icon={<EditOutlined />}
+                  onClick={() => onEdit(connection)}
+                  aria-label="编辑连接"
+                  title="编辑连接"
+                />
                 <Dropdown
                   trigger={['click']}
                   menu={{
@@ -301,7 +305,7 @@ export function SshConnectionCardList({
                     }
                   }}
                 >
-                  <Button size="small" icon={<MoreOutlined />} aria-label="更多操作" />
+                  <Button size="small" icon={<MoreOutlined />} aria-label="更多操作" title="更多操作" />
                 </Dropdown>
                 <Popconfirm
                   title={SSH_DELETE_CONNECTION_CONFIRM}
@@ -309,7 +313,13 @@ export function SshConnectionCardList({
                   okText="确认"
                   cancelText="取消"
                 >
-                  <Button size="small" danger icon={<DeleteOutlined />}>删除</Button>
+                  <Button
+                    size="small"
+                    danger
+                    icon={<DeleteOutlined />}
+                    aria-label="删除连接"
+                    title="删除连接"
+                  />
                 </Popconfirm>
               </Space>
             </div>

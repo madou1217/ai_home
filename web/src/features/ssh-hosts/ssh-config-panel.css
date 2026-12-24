@@ -80,18 +80,40 @@
 
 /* 紧凑卡片：一行身份 + 一行元数据，动作收在右侧 */
 .ssh-config-card-list {
-  gap: 8px;
+  gap: 12px;
 }
 
 .ssh-config-card.ant-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   border: 1px solid var(--color-border);
   background: var(--color-surface);
-  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+  transition:
+    transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 0.18s ease,
+    box-shadow 0.18s ease,
+    background-color 0.18s ease;
+  will-change: transform;
+}
+
+.ssh-config-card.ant-card > .ant-card-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ssh-config-card.ant-card:hover,
+.ssh-config-card.ant-card:focus-within {
+  transform: translateY(-2px);
 }
 
 .ssh-config-card.ant-card:hover {
-  border-color: color-mix(in srgb, var(--color-accent) 42%, var(--color-border));
-  box-shadow: 0 2px 10px color-mix(in srgb, var(--color-accent) 10%, transparent);
+  border-color: color-mix(in srgb, var(--color-accent) 48%, var(--color-border)) !important;
+  box-shadow:
+    inset 0 1px 0 var(--hud-glass-specular, transparent),
+    inset 0 0 24px color-mix(in srgb, var(--color-accent) 10%, transparent) !important;
 }
 
 .ssh-config-card.ant-card > .ant-card-body {
@@ -109,23 +131,23 @@
 .ssh-config-card-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 6px 10px;
+  gap: 6px 8px;
   min-width: 0;
 }
 
 .ssh-config-card-identity {
   display: flex;
-  flex: 1 1 280px;
+  flex: 1 1 150px;
   flex-wrap: wrap;
   align-items: center;
-  gap: 5px 8px;
+  gap: 4px 6px;
   min-width: 0;
 }
 
 .ssh-config-card-alias {
-  max-width: 240px;
+  max-width: 200px;
   overflow: hidden;
   color: var(--color-heading);
   font-family: var(--font-mono);
@@ -135,10 +157,15 @@
   line-height: 1.25;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: color 0.18s ease;
+}
+
+.ssh-config-card.ant-card:hover .ssh-config-card-alias {
+  color: var(--color-accent);
 }
 
 .ssh-config-card-target {
-  max-width: min(340px, 48vw);
+  max-width: 100%;
   overflow: hidden;
   color: var(--color-muted-strong);
   font-family: var(--font-mono);
@@ -146,6 +173,11 @@
   line-height: 1.4;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: color 0.18s ease;
+}
+
+.ssh-config-card.ant-card:hover .ssh-config-card-target {
+  color: var(--color-heading);
 }
 
 .ssh-config-mode-pill {
@@ -181,6 +213,7 @@
 
 .ssh-config-card-actions .ant-btn {
   color: var(--color-muted-strong);
+  transition: color 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
 }
 
 .ssh-config-card-actions .ant-btn:hover {
@@ -218,9 +251,16 @@
 }
 
 .ssh-config-meta-chip--chain {
+  max-width: 100%;
   padding: 2px 7px;
   border: 1px solid color-mix(in srgb, var(--color-accent) 18%, var(--color-border));
   background: color-mix(in srgb, var(--color-accent) 4%, var(--color-surface-sunken));
+  transition: border-color 0.18s ease, background-color 0.18s ease;
+}
+
+.ssh-config-card.ant-card:hover .ssh-config-meta-chip--chain {
+  border-color: color-mix(in srgb, var(--color-accent) 38%, var(--color-border));
+  background: color-mix(in srgb, var(--color-accent) 8%, var(--color-surface-sunken));
 }
 
 .ssh-config-meta-chip--clickable {
@@ -262,7 +302,7 @@
 }
 
 .ssh-config-chain-text {
-  max-width: min(560px, 64vw);
+  max-width: 100%;
   color: var(--color-heading);
 }
 
@@ -402,6 +442,14 @@
   font-family: var(--font-mono);
   font-size: var(--hos-text-micro);
   overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ssh-config-card.ant-card,
+  .ssh-config-card.ant-card:hover,
+  .ssh-config-card.ant-card:focus-within {
+    transform: none;
+  }
 }
 
 @media (max-width: 767.98px) {

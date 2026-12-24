@@ -367,27 +367,35 @@ function ConnectorDirectory({ scope }: { scope: string }) {
     (item) => item.provider === (pickerAccountFact?.provider || pickerAgent) && item.accountRef === pickerAccountFact?.accountRef && item.effective
   );
 
+  const onlineCount = workspaces.filter((workspace) => workspace.state === 'online').length;
+
   return (
     <section className="ws-connector" aria-label="本地工作区 Connector">
-      <div className="ws-connector-head">
-        <div className="ws-connector-title">
-          <LaptopOutlined aria-hidden="true" />
-          <span>本地工作区</span>
-          <span className="ws-connector-count">{workspaces.length}</span>
+      <div className="ws-connector-toolbar">
+        <div className="ws-connector-heading">
+          <span className="ws-connector-heading-icon" aria-hidden="true"><LaptopOutlined /></span>
+          <div className="ws-connector-heading-copy">
+            <div className="ws-connector-title">
+              <span>本地工作区</span>
+              <span className="ws-connector-count">{workspaces.length}</span>
+              {onlineCount > 0 ? <span className="ws-connector-online">{onlineCount} 在线</span> : null}
+            </div>
+            <span className="ws-connector-subtitle">目录在本机，模型与 Agent 在 Server；Connector 不持有 Provider 凭据</span>
+          </div>
         </div>
         <span className="ws-connector-actions">
           <Tooltip title="生成一次性 code，在本地目录运行 aih workspace connect">
             <Button
-              type="text"
               size="small"
+              type={enrollOpen ? 'default' : 'primary'}
               icon={<PlusOutlined />}
-              aria-label="登记本地目录"
               onClick={() => setEnrollOpen((value) => !value)}
-            />
+            >
+              登记目录
+            </Button>
           </Tooltip>
           <Tooltip title="刷新本地工作区状态">
             <Button
-              type="text"
               size="small"
               icon={<ReloadOutlined />}
               aria-label="刷新本地工作区"
@@ -397,10 +405,6 @@ function ConnectorDirectory({ scope }: { scope: string }) {
           </Tooltip>
         </span>
       </div>
-
-      <p className="ws-connector-note">
-        目录在本机，模型和 Agent 在 Server；Connector 不持有 Provider 凭据。AI 终端经 Connector 通道调用工作区工具。
-      </p>
 
       {enrollOpen ? (
         <div className="ws-connector-enroll">
@@ -420,7 +424,7 @@ function ConnectorDirectory({ scope }: { scope: string }) {
 
       {enrollment ? (
         <div className="ws-connector-code" role="status">
-          <CodeOutlined aria-hidden="true" />
+          <span className="ws-connector-code-label"><CodeOutlined aria-hidden="true" /> 一次性登记码</span>
           <code title={enrollment.code}>{enrollment.code}</code>
           <Tooltip title={copied ? '已复制' : '复制 code'}>
             <Button
@@ -432,7 +436,7 @@ function ConnectorDirectory({ scope }: { scope: string }) {
             />
           </Tooltip>
           <span className="ws-connector-code-note">
-            一次性，{formatMoment(enrollment.expiresAt)} 前有效
+            在目标目录运行 <code>aih workspace connect --root . --code &lt;code&gt;</code> · {formatMoment(enrollment.expiresAt)} 前有效
           </span>
         </div>
       ) : null}
@@ -445,27 +449,33 @@ function ConnectorDirectory({ scope }: { scope: string }) {
       ) : null}
 
       {sessions.length > 0 ? (
-        <div className="ws-connector-sessions">
-          {sessions.slice(0, 6).map((session) => (
-            <div className="ws-connector-session" key={session.id}>
-              <span className="ws-connector-session-main">
-                <span className="ws-connector-session-title">
-                  {session.agent}
-                  {session.account ? ` · ${session.account}` : ''}
-                  {session.model ? ` · ${session.model}` : ''}
+        <div className="ws-connector-section">
+          <div className="ws-connector-section-head">
+            <span className="ws-connector-section-title">执行会话</span>
+            <span className="ws-connector-section-count">{sessions.length}</span>
+          </div>
+          <div className="ws-connector-sessions">
+            {sessions.slice(0, 6).map((session) => (
+              <div className="ws-connector-session" key={session.id}>
+                <span className="ws-connector-session-main">
+                  <span className="ws-connector-session-title">
+                    <span className="ws-connector-session-agent">{session.agent}</span>
+                    {session.account ? ` · ${session.account}` : ''}
+                    {session.model ? ` · ${session.model}` : ''}
+                  </span>
+                  <span className="ws-connector-meta">
+                    {session.status} · {session.events?.[session.events.length - 1]?.type || '-'} · {session.workspaceId} · {formatMoment(session.createdAt)}
+                    {formatTokens(session.usage?.totalTokens) ? ` · ${formatTokens(session.usage?.totalTokens)}` : ''}
+                  </span>
                 </span>
-                <span className="ws-connector-meta">
-                  {session.status} · {session.events?.[session.events.length - 1]?.type || '-'} · {session.workspaceId} · {formatMoment(session.createdAt)}
-                  {formatTokens(session.usage?.totalTokens) ? ` · ${formatTokens(session.usage?.totalTokens)}` : ''}
-                </span>
-              </span>
-              {session.status === 'running' || session.status === 'unknown' ? (
-                <Button size="small" loading={stoppingSession === session.id} onClick={() => void stopSession(session.id)}>
-                  停止
-                </Button>
-              ) : null}
-            </div>
-          ))}
+                {session.status === 'running' || session.status === 'unknown' ? (
+                  <Button size="small" loading={stoppingSession === session.id} onClick={() => void stopSession(session.id)}>
+                    停止
+                  </Button>
+                ) : null}
+              </div>
+            ))}
+          </div>
         </div>
       ) : null}
 
@@ -507,34 +517,44 @@ function ConnectorDirectory({ scope }: { scope: string }) {
         </div>
       ) : null}
 
+      {workspaces.length === 0 && loading ? (
+        <div className="ws-connector-list" aria-hidden="true">
+          {[0, 1, 2].map((item) => (
+            <div className="ws-connector-card ws-connector-card--skeleton" key={item}>
+              <span className="ws-connector-skeleton-line ws-connector-skeleton-line--title" />
+              <span className="ws-connector-skeleton-line" />
+              <span className="ws-connector-skeleton-line ws-connector-skeleton-line--short" />
+            </div>
+          ))}
+        </div>
+      ) : null}
+
       {workspaces.length === 0 && !loading ? (
-        <p className="ws-connector-empty">
-          还没有本地工作区。在目标目录运行 aih workspace connect --root .，或先生成一次性 code。
-        </p>
-      ) : (
+        <div className="ws-connector-empty-state hud-panel hud-panel--sm">
+          <span className="ws-connector-empty-icon" aria-hidden="true"><LaptopOutlined /></span>
+          <div className="ws-connector-empty-copy">
+            <strong>还没有本地工作区</strong>
+            <span>登记一个本机项目目录后，AI 终端会通过 Connector 访问它的文件与命令；Provider 凭据始终留在 Server。</span>
+            <code className="ws-connector-empty-command">aih workspace connect --root .</code>
+          </div>
+          <Button size="small" type="primary" icon={<PlusOutlined />} onClick={() => setEnrollOpen(true)}>
+            登记目录
+          </Button>
+        </div>
+      ) : null}
+
+      {workspaces.length > 0 ? (
         <ul className="ws-connector-list">
           {workspaces.map((workspace) => (
-            <li key={workspace.id} className="ws-connector-row" data-state={workspace.state}>
-              <div
-                className="ws-connector-row-main"
-                title={`${workspace.label} · ${connectorLocation(workspace)}`}
-              >
-                <span className="ws-connector-copy">
-                  <span className="ws-connector-line">
-                    <span className="ws-connector-state" data-state={workspace.state}>{connectorStateLabel(workspace.state)}</span>
-                    <span className="ws-connector-label">{workspace.label}</span>
+            <li key={workspace.id} className="ws-connector-card hud-panel hud-panel--sm" data-state={workspace.state}>
+              <div className="ws-connector-card-head">
+                <div className="ws-connector-card-title">
+                  <span className="ws-connector-state" data-state={workspace.state}>
+                    <span className="ws-connector-state-dot" aria-hidden="true" />
+                    {connectorStateLabel(workspace.state)}
                   </span>
-                  <span className="ws-connector-meta">{connectorLocation(workspace)}</span>
-                  {workspace.state === 'online' ? (
-                    <span className="ws-connector-meta">
-                      命令执行 {workspace.capabilities?.runCommand ? '已开启' : '已关闭'}
-                      {approvalModes[workspace.id] ? ` · 审批 ${approvalModes[workspace.id]}` : ''}
-                    </span>
-                  ) : null}
-                  {workspace.liveLastSeenAt || workspace.lastSeenAt ? (
-                    <span className="ws-connector-meta">最近心跳 {formatMoment(workspace.liveLastSeenAt || workspace.lastSeenAt)}</span>
-                  ) : null}
-                </span>
+                  <span className="ws-connector-label" title={workspace.label}>{workspace.label}</span>
+                </div>
                 <span className="ws-connector-row-actions">
                   <Tooltip title="浏览该目录（只读）">
                     <Button
@@ -653,6 +673,26 @@ function ConnectorDirectory({ scope }: { scope: string }) {
                 </span>
               </div>
 
+              <code className="ws-connector-location" title={connectorLocation(workspace)}>
+                {connectorLocation(workspace)}
+              </code>
+
+              <div className="ws-connector-card-meta">
+                {workspace.state === 'online' ? (
+                  <span className="ws-connector-meta-chip">
+                    命令执行 {workspace.capabilities?.runCommand ? '已开启' : '已关闭'}
+                  </span>
+                ) : null}
+                {approvalModes[workspace.id] ? (
+                  <span className="ws-connector-meta-chip">审批 {approvalModes[workspace.id]}</span>
+                ) : null}
+                {workspace.liveLastSeenAt || workspace.lastSeenAt ? (
+                  <span className="ws-connector-meta-chip">
+                    心跳 {formatMoment(workspace.liveLastSeenAt || workspace.lastSeenAt)}
+                  </span>
+                ) : null}
+              </div>
+
               {selectedId === workspace.id ? (
                 <div className="ws-connector-entries" aria-label="本地目录内容">
                   <div className="ws-connector-entries-head">
@@ -707,7 +747,7 @@ function ConnectorDirectory({ scope }: { scope: string }) {
             </li>
           ))}
         </ul>
-      )}
+      ) : null}
     </section>
   );
 }

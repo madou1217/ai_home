@@ -8,6 +8,7 @@ import {
   LeftOutlined,
   ReloadOutlined,
   RightOutlined,
+  SearchOutlined,
   StopOutlined
 } from '@ant-design/icons';
 import { remoteTargetsAPI } from '@/services/api';
@@ -196,34 +197,38 @@ function TargetDirectory({ scope, workspaceId }: RemoteTargetPanelProps & { scop
 
   return (
     <section className="remote-targets" aria-label="远程执行目标">
-      <div className="remote-targets-head">
-        <div className="remote-targets-title">
-          <DeploymentUnitOutlined aria-hidden="true" />
-          <span>远程执行目标</span>
-          <span className="remote-targets-count">
-            {totalCandidates > candidates.length ? `${candidates.length}/${totalCandidates}` : totalCandidates}
-          </span>
+      <div className="remote-targets-toolbar">
+        <div className="remote-targets-heading">
+          <span className="remote-targets-heading-icon" aria-hidden="true"><DeploymentUnitOutlined /></span>
+          <div className="remote-targets-heading-copy">
+            <div className="remote-targets-title">
+              <span>执行目标</span>
+              <span className="remote-targets-count">
+                {totalCandidates > candidates.length ? `${candidates.length}/${totalCandidates}` : totalCandidates}
+              </span>
+            </div>
+            <div className="remote-targets-origin">
+              <CloudServerOutlined aria-hidden="true" />
+              <span>{serverId ? `Server ${serverId}` : '当前 Server'}</span>
+              <span className="remote-targets-origin-note">候选来自当前 Server 的工作区、Harness、账号与模型目录</span>
+            </div>
+          </div>
         </div>
         <Button
-          type="text"
           size="small"
           icon={<ReloadOutlined />}
-          aria-label="刷新远程执行目标"
-          title="从当前 AIH Server 刷新"
           loading={state === 'loading'}
           onClick={refreshDirectory}
-        />
-      </div>
-      <div className="remote-targets-origin">
-        <CloudServerOutlined aria-hidden="true" />
-        <span>{serverId ? `Server ${serverId}` : '当前 Server'}</span>
-        <span className="remote-targets-origin-note">目录状态来自当前 Server</span>
+        >
+          刷新
+        </Button>
       </div>
 
       <div className="remote-targets-filters">
         <Input
           size="small"
           allowClear
+          prefix={<SearchOutlined />}
           aria-label="搜索远程目标"
           placeholder="搜索模型 / 账号 / 工作区"
           value={searchText}
@@ -260,11 +265,31 @@ function TargetDirectory({ scope, workspaceId }: RemoteTargetPanelProps & { scop
         </div>
       ) : null}
 
+      {state === 'loading' && candidates.length === 0 ? (
+        <div className="remote-targets-list" aria-hidden="true">
+          {[0, 1, 2].map((item) => (
+            <div className="remote-target-card remote-targets-skeleton" key={item}>
+              <span className="remote-targets-skeleton-line remote-targets-skeleton-line--title" />
+              <span className="remote-targets-skeleton-line" />
+              <span className="remote-targets-skeleton-line remote-targets-skeleton-line--short" />
+            </div>
+          ))}
+        </div>
+      ) : null}
+
       {showResults && candidates.length === 0 ? (
-        <div className="remote-targets-empty">
-          <span>{searchText.trim() || readyOnly || harnessFilter ? '没有匹配当前筛选条件的候选。' : '当前没有可执行候选。'}</span>
-          <span className="remote-targets-inventory">Workspace {inventory.workspaceCount} · Harness {inventory.runnerCount} · Account {inventory.accountCount} · Model {inventory.modelCount}</span>
-          <span>请先确认远端账号模型目录和 Harness 能力都已登记；本地目录用 aih workspace connect 登记。</span>
+        <div className="remote-targets-empty hud-panel hud-panel--sm">
+          <span className="remote-targets-empty-icon" aria-hidden="true"><DeploymentUnitOutlined /></span>
+          <div className="remote-targets-empty-copy">
+            <strong>{searchText.trim() || readyOnly || harnessFilter ? '没有匹配当前筛选条件的候选' : '当前没有可执行的远程目标'}</strong>
+            <span>请先确认远端账号模型目录和 Harness 能力都已登记；本地目录可用 aih workspace connect 登记。</span>
+            <div className="remote-targets-empty-inventory">
+              <span className="remote-target-chip">Workspace {inventory.workspaceCount}</span>
+              <span className="remote-target-chip">Harness {inventory.runnerCount}</span>
+              <span className="remote-target-chip">Account {inventory.accountCount}</span>
+              <span className="remote-target-chip">Model {inventory.modelCount}</span>
+            </div>
+          </div>
         </div>
       ) : null}
 
@@ -272,31 +297,46 @@ function TargetDirectory({ scope, workspaceId }: RemoteTargetPanelProps & { scop
         <ul className="remote-targets-list">
           {candidates.map((candidate) => {
             const status = preflightStatus(candidate.preflight);
+            const selected = selection?.id === candidate.id && !moved;
             return (
-              <li key={candidate.id} className="remote-target-row" data-selected={(selection?.id === candidate.id && !moved) || undefined}>
-                <div className="remote-target-row-main">
-                  <span className="remote-target-row-icon" aria-hidden="true"><CloudServerOutlined /></span>
-                  <span className="remote-target-row-copy">
-                    <span className="remote-target-row-primary">
-                      <strong>{candidate.workspace.label}</strong>
+              <li
+                key={candidate.id}
+                className="remote-target-card hud-panel hud-panel--sm"
+                data-selected={selected || undefined}
+              >
+                <div className="remote-target-card-head">
+                  <span className="remote-target-card-icon" aria-hidden="true"><CloudServerOutlined /></span>
+                  <div className="remote-target-card-title">
+                    <strong title={candidate.workspace.label}>{candidate.workspace.label}</strong>
+                    <div className="remote-target-card-chips">
                       <span className="remote-target-chip">{candidate.runner.id}</span>
                       <span className="remote-target-chip">{candidate.model.provider}</span>
                       {candidate.workspace.transport === 'connector' ? (
                         <span className="remote-target-chip">connector</span>
                       ) : null}
-                    </span>
-                    <span className="remote-target-row-secondary">
-                      {candidate.account.accountRef} · {modelLabel(candidate.model)} · {workspaceLocation(candidate.workspace)}
-                    </span>
-                  </span>
+                    </div>
+                  </div>
                   <span className="remote-target-status" data-status={status}>{statusLabel(status)}</span>
                 </div>
-                <div className="remote-target-row-actions">
+                <div className="remote-target-card-meta">
+                  <div className="remote-target-card-meta-row">
+                    <span className="remote-target-meta-label">账号</span>
+                    <span className="remote-target-meta-value" title={candidate.account.accountRef}>{candidate.account.accountRef}</span>
+                  </div>
+                  <div className="remote-target-card-meta-row">
+                    <span className="remote-target-meta-label">模型</span>
+                    <span className="remote-target-meta-value" title={modelLabel(candidate.model)}>{modelLabel(candidate.model)}</span>
+                  </div>
+                  <div className="remote-target-card-meta-row">
+                    <span className="remote-target-meta-label">位置</span>
+                    <span className="remote-target-meta-value" title={workspaceLocation(candidate.workspace)}>{workspaceLocation(candidate.workspace)}</span>
+                  </div>
+                </div>
+                <div className="remote-target-card-footer">
+                  <code className="remote-target-card-id" title={candidate.id}>{candidate.id}</code>
                   <Tooltip title="执行实时连通性与账号健康预检">
                     <Button
-                      type="text"
                       size="small"
-                      aria-label="选择并预检"
                       icon={<DeploymentUnitOutlined />}
                       loading={preflight.loading && preflight.selected?.id === candidate.id}
                       onClick={() => preflight.choose(candidate)}
@@ -340,20 +380,34 @@ function TargetDirectory({ scope, workspaceId }: RemoteTargetPanelProps & { scop
       ) : null}
 
       {preflight.selected ? (
-        <div className="remote-target-detail" aria-live="polite">
+        <div className="remote-target-detail hud-panel hud-panel--sm" aria-live="polite">
           <div className="remote-target-detail-head">
-            <span>当前目标 {preflight.selected.id} · {preflight.selected.selector.harness} · {preflight.selected.selector.model}</span>
-            {report ? (
-              <span className="remote-target-detail-summary" data-status={preflightStatus(report)}>
-                {statusLabel(preflightStatus(report))}
-              </span>
-            ) : null}
-            <Button size="small" type="text" onClick={preflight.retry} loading={preflight.loading}>重新预检</Button>
-            <Button size="small" type="text" onClick={() => preflight.choose(null)}>清除选择</Button>
+            <div className="remote-target-detail-title">
+              <span className="remote-target-detail-kicker">当前目标</span>
+              <strong>{visibleSelection?.workspace.label || preflight.selected.id}</strong>
+              {report ? (
+                <span className="remote-target-detail-summary" data-status={preflightStatus(report)}>
+                  {statusLabel(preflightStatus(report))}
+                </span>
+              ) : null}
+            </div>
+            <span className="remote-target-detail-actions">
+              <Button size="small" type="text" onClick={preflight.retry} loading={preflight.loading}>重新预检</Button>
+              <Button size="small" type="text" onClick={() => preflight.choose(null)}>清除选择</Button>
+            </span>
           </div>
-          <span>{preflight.selected.selector.workspaceId} · {preflight.selected.selector.accountRef}</span>
-          {!preflight.selected.selector.workspaceBinding ? <span>当前 Server 仅支持本次选择，刷新后请重新选择。</span> : null}
-          {selectionError ? <div className="remote-targets-inline-status" data-status="blocked" role="status">{selectionError}</div> : null}
+          <div className="remote-target-detail-meta">
+            <span className="remote-target-chip">{preflight.selected.selector.harness}</span>
+            <span className="remote-target-chip">{preflight.selected.selector.model}</span>
+            <code title={preflight.selected.selector.workspaceId}>{preflight.selected.selector.workspaceId}</code>
+            <code title={preflight.selected.selector.accountRef}>{preflight.selected.selector.accountRef}</code>
+          </div>
+          {!preflight.selected.selector.workspaceBinding ? (
+            <div className="remote-target-detail-note">当前 Server 仅支持本次选择，刷新后请重新选择。</div>
+          ) : null}
+          {selectionError ? (
+            <div className="remote-targets-inline-status" data-status="blocked" role="status">{selectionError}</div>
+          ) : null}
           {report ? <PreflightStages report={report} /> : null}
         </div>
       ) : null}

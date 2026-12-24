@@ -73,3 +73,10 @@
 - 冻结d7源码与原WSL2266行历史不变，实际在私有子进程内施加内核seccomp EACCES，parser FD12关闭失败、原生capacity exit1且无成功输出；没有修改产品代码/全局策略/隐私或SQL历史。
 - 独立capacity进程实际创建spool后，inotify观察并仅对原PID发送STOP/INT/CONT，原生exit130；没有`context canceled`文本，不扩大到库内完整ctx矩阵。原文件hash/inode、checkpoint不变，事后capacity成功、见证clean。
 - 首次数字FD归属预检失败保留；后续窄续接明确仅parser和CLI取消，runtime关闭错误、存储硬件故障、最高配额及其余W6/RemoteFS/全局门禁仍开。详见[关闭/取消原生记录](2026-12-25-native-close-cancel.md)。
+
+
+## 2026-12-25 W6最高行数真实构造已运行，尚未签收
+
+- 原生服务API按既有互认证stage/confirm/commit生成新历史，每批由冻结CLI归档对账；没有SQL填行、复制身份或放大常数。目标仍为A总262144行、B/C各自每类65536条。
+- 截至04:24:18 +08:00，首批3000次真实轮换后A累计6008行、B6004行、C4行，原生capacity均对账。原控制器/第二批/资源观察进程存活已核验，必须续看原句柄，不重跑bootstrap。
+- wait4的129622016B统一高水位可能受父进程fork/exec前阶段影响，不作固定CLI自身峰值。独立GNU time仅完成C的4行来源校验，最高配额资源仍待完成后实测。详见[最高行数运行中记录](2026-12-25-maximum-row-native-run.md)。

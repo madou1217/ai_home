@@ -62,14 +62,24 @@ func writeLSJSON(output io.Writer, data *lsData) error {
 	}
 	providerIDs := lsProviderIDsWithCounts(data.ProviderOrder, data.ProviderCounts, data.ProviderScope)
 	byProvider := make(map[string][]*lsAccount)
+	underlying := make(map[string]int, len(data.Accounts))
 	for _, account := range data.Accounts {
-		if account == nil || account.Hidden || account.Folded {
+		if account == nil {
+			continue
+		}
+		underlying[account.Account.Provider]++
+		if account.Hidden || account.Folded {
 			continue
 		}
 		byProvider[account.Account.Provider] = append(byProvider[account.Account.Provider], account)
 	}
 	for _, provider := range providerIDs {
 		group := byProvider[provider]
+		// 全部账号折叠进主账号的 Provider 不输出空分组；真正没有账号的显式
+		// scope 仍保留 count=0 的条目（与文本列表的 "(Empty)" 同义）。
+		if len(group) == 0 && underlying[provider] > 0 {
+			continue
+		}
 		entry := lsJSONProvider{Provider: provider, Count: len(group), Accounts: []lsJSONItem{}}
 		for _, account := range group {
 			entry.Accounts = append(entry.Accounts, lsJSONItemFromAccount(account))

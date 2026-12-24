@@ -65,6 +65,18 @@ func buildLSRows(
 	}
 	for _, provider := range providerIDs {
 		providerName := provider
+		group := byProvider[providerName]
+		visible := 0
+		for _, account := range group {
+			if !account.Hidden && !account.Folded {
+				visible++
+			}
+		}
+		if len(group) > 0 && visible == 0 {
+			// 该 Provider 的账号全部折叠进主账号（同时请求两个国内站 scope）。
+			// 不再渲染一个没有行的空分组。
+			continue
+		}
 		rows = append(rows, lsRow{
 			kind:     "provider",
 			provider: providerName,
@@ -73,7 +85,6 @@ func buildLSRows(
 				return palette.yellow("▶ " + providerName)
 			},
 		})
-		group := byProvider[providerName]
 		if len(group) == 0 {
 			rows = append(rows, lsRow{
 				kind:     "empty",

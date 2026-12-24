@@ -62,3 +62,16 @@ C辅助入口仅接受本任务原Linux CLI路径、只读`network clipboard-e2e
 - `continued-receipts/mid-spool-cancel-outcome.json`、state中的`inotify_and_signals`：原生创建spool、SIGSTOP观察、SIGINT/CONT与130退出。
 - `original-receipts/transfer-manifest.json`、`continued-receipts/transfer-manifest.json`：本地回执/trace与远端SHA256一致；只传日志/元数据，不传身份库、密钥或源码树。
 - `continue-final-review.log`、`continue-approval.json`：精确控制器/launcher hash的独立操作范围批准。
+
+## 6. 07:30私有FUSE能力探针：close成功，不增加runtime关闭覆盖
+
+为寻找不合成errno的真实关闭故障入口，另在**不访问产品、identity或见证**的独立目录`/tmp/aih-w6-fuse-close-probe-20261225`运行了一次OS能力探针。它不是前述原生capacity的再次调用，也不是runtime关闭负例通过。
+
+- 仅下载现有APT目录中的bindfs `1.14.7-1` amd64软件包，核对30540字节及SHA256 `22a1e0f43a6ae348f779c0a18090bda96b0285dd13c5c092d363b42bed57ba80`，只提取可执行文件。没有执行安装、更新或改变系统依赖的命令。
+- 私有user/mount namespace内将64MiB tmpfs作为backing，运行前台bindfs且禁止allow-other。先对一个新建的25字节探针文件正常close、重新打开并保留该次打开的FD，再只对本任务的FUSE后台发送PIDFD SIGKILL。
+- **实际结果：后台退出码为-9，随后保留的FD执行`os.close`仍返回0，errno为空。** 没有使用通知响应、ptrace或替换函数来制造错误，也没有因为结果不符合预期而重跑或修改bindfs。
+- 两次私有卸载均exit0；父mount namespace不变、无探针mount或数据泄漏到父目录，记录的PID随后均不存在、owned handles为空。28份原始回执共8556字节经本地/远端逐文件SHA256核对一致。
+
+因此**这条入口已停止，runtime关闭失败仍未覆盖**。不能把“FUSE后台被杀”当作“文件关闭失败”的证据；也不从此推断其他文件系统或真实存储故障的行为。原parser EACCES和CLI取消的限定结果不变，W6和全局门禁仍开。
+
+证据相对primary `.test-artifacts/remote-network-closure-20261224/w6-filesystem-close-probe-20261225/`：`operation-candidate-v3.json`、`operation-review-v3.log`、`approval.json`；`run.stdout`、`receipts/summary.json`、`receipts/probe-result.json`及`transfer-manifest.json`。先前未获批准的探针版本未上传执行，原始审查意见保留。

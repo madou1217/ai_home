@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { message } from 'antd';
 import type { Account } from '@/types';
 import { requiresAccountReauth } from './account-state';
+import type { AccountRuntimeSettingsTab } from './AccountRuntimeSettingsModal';
 
 type Identity = Pick<Account, 'provider' | 'accountRef'>;
 
@@ -10,7 +11,7 @@ export function useAccountRuntimeSelection(
   accounts: Account[], target: Identity | null, ready: boolean, search: string,
   showDetail?: (ref: string | null) => void
 ) {
-  const [selection, setSelection] = useState<{ record: Identity; limits: boolean }>();
+  const [selection, setSelection] = useState<{ record: Identity; tab: AccountRuntimeSettingsTab }>();
   const handled = useRef('');
   const match = (record: Identity) => accounts.find(item => item.provider === record.provider && item.accountRef === record.accountRef);
   const account = selection && match(selection.record);
@@ -38,7 +39,7 @@ export function useAccountRuntimeSelection(
       document.querySelector<HTMLElement>(`[data-account-ref="${CSS.escape(record.accountRef)}"]`)
         ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     });
-    if (limits && !requiresAccountReauth(record)) setSelection({ record: target, limits: true });
+    if (limits && !requiresAccountReauth(record)) setSelection({ record: target, tab: 'limits' });
     else {
       if (limits) message.info('需要重新登录后才能修改账号上限。');
       showDetail?.(record.accountRef);
@@ -47,8 +48,10 @@ export function useAccountRuntimeSelection(
   }, [accounts, limits, ready, target, showDetail]);
   return {
     runtimeSettingsAccount: allowed ? account : null,
-    initialTab: selection?.limits ? 'limits' as const : 'egress' as const,
-    setRuntimeSettingsAccount: (record: Account | null) => setSelection(record && !requiresAccountReauth(record)
-      ? { record: { provider: record.provider, accountRef: record.accountRef }, limits: false } : undefined)
+    initialTab: selection?.tab || ('egress' as const),
+    setRuntimeSettingsAccount: (record: Account | null, tab: AccountRuntimeSettingsTab = 'egress') =>
+      setSelection(record && !requiresAccountReauth(record)
+        ? { record: { provider: record.provider, accountRef: record.accountRef }, tab }
+        : undefined)
   };
 }

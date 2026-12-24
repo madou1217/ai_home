@@ -184,7 +184,7 @@ export function AccountCodexAgentsSection({ account, onSaved }: AccountCodexAgen
                 <Space size={8} wrap>
                   <UserOutlined />
                   <Typography.Text strong>
-                    {data.account.displayName || data.account.accountRef}
+                    {data.account.displayName || data.account.email || data.account.accountRef}
                   </Typography.Text>
                   <Tag bordered={false}>
                     {data.account.authKind === 'api_key' ? 'API Key' : 'OAuth'}

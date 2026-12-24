@@ -18,7 +18,6 @@ import {
   CodeOutlined,
   CopyOutlined,
   RobotOutlined,
-  SafetyCertificateOutlined,
   SettingOutlined,
   ThunderboltOutlined
 } from '@ant-design/icons';
@@ -38,10 +37,13 @@ import type {
 import {
   CODEX_AGENT_ROLES,
   EFFORT_LABELS,
+  EFFORT_ORDER,
   cloneProfile,
   computeModelDistribution,
+  extractEmbeddedEffort,
   getAvailableEffortOptions,
   getCatalogModelsForMode,
+  isEffortAllowed,
   isModelAllowed,
   renderClientPreview,
   validateProfileClient
@@ -137,13 +139,6 @@ export default function CodexAgentsProfileEditor({
     });
   };
 
-  const updateConstraints = (patch: Partial<CodexAgentsProfile['constraints']>) => {
-    onProfileChange({
-      ...profile,
-      constraints: { ...profile.constraints, ...patch }
-    });
-  };
-
   const updateMatrixRule = (
     complexity: CodexAgentsDynamicEffortRule['complexity'],
     col: 'planner' | 'executor' | 'reviewer',
@@ -179,49 +174,51 @@ export default function CodexAgentsProfileEditor({
   };
 
   const modelSelectOptions = useMemo(() => {
-    const options = catalogModels.map((item) => {
-      const check = isModelAllowed(item.id, profile.constraints, driveMode, allowCustomOAuthModels);
+    const selectableModels = catalogModels.filter(
+      (item) => item.routable !== false && isModelAllowed(item.id, driveMode, allowCustomOAuthModels).ok
+    );
+    const options = selectableModels.map((item) => {
+      const embedded = item.embeddedEffort || extractEmbeddedEffort(item.id);
       return {
         value: item.id,
-        disabled: !check.ok,
         label: (
           <Space size={6} style={{ width: '100%', justifyContent: 'space-between' }}>
             <span>{item.id}</span>
             <Space size={4}>
+              {embedded ? (
+                <Tag bordered={false} color="cyan" style={{ margin: 0, fontSize: 11 }}>
+                  自带 {EFFORT_LABELS[embedded] || embedded}
+                </Tag>
+              ) : null}
               {item.providers.slice(0, 2).map((prov) => (
                 <Tag key={prov} bordered={false} style={{ margin: 0, fontSize: 11 }}>
                   {prov}
                 </Tag>
               ))}
-              {!item.routable ? (
-                <Tag bordered={false} color="default" style={{ margin: 0, fontSize: 11 }}>
-                  未连账号
-                </Tag>
-              ) : null}
-              {!check.ok ? (
-                <Tag bordered={false} color="error" style={{ margin: 0, fontSize: 11 }}>
-                  受限
-                </Tag>
-              ) : null}
             </Space>
           </Space>
         )
       };
     });
-    // 确保当前已选中但不在目录里的自定义模型仍可回显。
-    const known = new Set(catalogModels.map((item) => item.id.toLowerCase()));
+    // 确保当前已选中但当前不在可用列表里的历史配置仍可回显并替换。
+    const known = new Set(selectableModels.map((item) => item.id.toLowerCase()));
     for (const role of CODEX_AGENT_ROLES) {
       const m = profile.agents[role]?.model?.trim();
       if (m && !known.has(m.toLowerCase())) {
         known.add(m.toLowerCase());
+        const embedded = extractEmbeddedEffort(m);
         options.unshift({
           value: m,
-          disabled: false,
           label: (
             <Space size={6}>
               <span>{m}</span>
+              {embedded ? (
+                <Tag bordered={false} color="cyan" style={{ margin: 0, fontSize: 11 }}>
+                  自带 {EFFORT_LABELS[embedded] || embedded}
+                </Tag>
+              ) : null}
               <Tag bordered={false} style={{ margin: 0, fontSize: 11 }}>
-                自定义
+                暂不可用
               </Tag>
             </Space>
           )
@@ -229,25 +226,25 @@ export default function CodexAgentsProfileEditor({
       }
     }
     return options;
-  }, [allowCustomOAuthModels, catalogModels, driveMode, profile.agents, profile.constraints]);
+  }, [allowCustomOAuthModels, catalogModels, driveMode, profile.agents]);
 
   const schedulerEffortOptions = useMemo(() => {
     return allEfforts
       .filter((effort) => effort !== 'none')
       .map((effort) => ({
         value: effort,
-        label: EFFORT_LABELS[effort] || effort,
-        disabled: (profile.constraints.blockedEfforts || []).some((b) => b.toLowerCase() === effort)
+        label: EFFORT_LABELS[effort] || effort
       }));
-  }, [allEfforts, profile.constraints.blockedEfforts]);
+  }, [allEfforts]);
 
   const matrixCellOptions = useMemo(() => {
-    const allowed = new Set((profile.constraints.allowedEfforts || []).map((e) => e.toLowerCase()));
-    const blocked = new Set((profile.constraints.blockedEfforts || []).map((e) => e.toLowerCase()));
+    const minOrder = EFFORT_ORDER[profile.scheduler.minEffort.trim().toLowerCase()] || 0;
+    const maxOrder = EFFORT_ORDER[profile.scheduler.maxEffort.trim().toLowerCase()] || 0;
     const baseEfforts = allEfforts.filter((effort) => {
       if (effort === 'none') return false;
-      if (blocked.has(effort)) return false;
-      if (allowed.size > 0 && !allowed.has(effort)) return false;
+      const order = EFFORT_ORDER[effort] || 0;
+      if (minOrder && order < minOrder) return false;
+      if (maxOrder && order > maxOrder) return false;
       return true;
     });
     return [
@@ -255,12 +252,7 @@ export default function CodexAgentsProfileEditor({
       { value: 'on_demand', label: '按需' },
       ...baseEfforts.map((effort) => ({ value: effort, label: EFFORT_LABELS[effort] || effort }))
     ];
-  }, [allEfforts, profile.constraints.allowedEfforts, profile.constraints.blockedEfforts]);
-
-  const constraintModelTags = useMemo(
-    () => catalogModels.map((item) => ({ value: item.id, label: item.id })),
-    [catalogModels]
-  );
+  }, [allEfforts, profile.scheduler.maxEffort, profile.scheduler.minEffort]);
 
   return (
     <div className="ca-root">
@@ -320,9 +312,13 @@ export default function CodexAgentsProfileEditor({
           const meta = roleMetaMap.get(role);
           const entry = profile.agents[role] || { enabled: false, model: '', effort: 'high' };
           const modelOpt = modelOptionMap.get((entry.model || '').trim().toLowerCase());
+          const embeddedEffort = modelOpt?.embeddedEffort || extractEmbeddedEffort(entry.model || '');
           const effortOptions = getAvailableEffortOptions(modelOpt, profile, allEfforts);
           const roleIssues = issuesByRole.get(role) || [];
           const showAdvanced = Boolean(expandedInstructions[role]);
+          const embeddedOutOfRange = Boolean(
+            embeddedEffort && !isEffortAllowed(embeddedEffort, profile).ok
+          );
 
           return (
             <div
@@ -357,32 +353,39 @@ export default function CodexAgentsProfileEditor({
                 <div className="ca-field">
                   <span className="ca-field-label">
                     <span>模型 (Model)</span>
-                    {modelOpt && !modelOpt.routable ? (
-                      <Tooltip title="当前没有启用账号直接路由该模型，保存前请确认网关/账号已配置">
-                        <Typography.Text type="secondary" style={{ fontSize: 11 }}>未连账号</Typography.Text>
-                      </Tooltip>
-                    ) : null}
                   </span>
                   <Select
                     size="small"
                     showSearch
                     optionFilterProp="value"
+                    optionLabelProp="value"
                     value={entry.model || undefined}
                     disabled={readOnly || !entry.enabled}
                     options={modelSelectOptions}
                     placeholder="选择模型"
                     aria-label={`${meta?.label || role} 模型`}
                     onChange={(nextModel) => {
-                      const nextOpt = modelOptionMap.get(String(nextModel).toLowerCase());
+                      const nextID = String(nextModel);
+                      const nextOpt = modelOptionMap.get(nextID.toLowerCase());
+                      const nextEmbedded = nextOpt?.embeddedEffort || extractEmbeddedEffort(nextID);
+                      if (nextEmbedded) {
+                        updateAgent(role, { model: nextID, effort: nextEmbedded });
+                        return;
+                      }
                       const nextEffortOpts = getAvailableEffortOptions(nextOpt, profile, allEfforts);
                       const validCurrent = nextEffortOpts.some(
                         (opt) => opt.value === entry.effort && !opt.disabled
                       );
+                      const validDefault = nextEffortOpts.some(
+                        (opt) => opt.value === profile.scheduler.defaultEffort && !opt.disabled
+                      );
                       const fallbackEffort =
                         validCurrent
                           ? entry.effort
-                          : nextEffortOpts.find((opt) => !opt.disabled)?.value || entry.effort;
-                      updateAgent(role, { model: String(nextModel), effort: fallbackEffort });
+                          : validDefault
+                            ? profile.scheduler.defaultEffort
+                            : nextEffortOpts.find((opt) => !opt.disabled)?.value || entry.effort;
+                      updateAgent(role, { model: nextID, effort: fallbackEffort });
                     }}
                   />
                 </div>
@@ -390,7 +393,15 @@ export default function CodexAgentsProfileEditor({
                 <div className="ca-field">
                   <span className="ca-field-label">
                     <span>推理强度 (Effort)</span>
-                    {modelOpt && !modelOpt.effortDeclared ? (
+                    {embeddedEffort ? (
+                      <Tooltip
+                        title={`该模型变体已自带 ${EFFORT_LABELS[embeddedEffort] || embeddedEffort} 推理强度，无需单独设置；切换为无后缀模型后可自由调整`}
+                      >
+                        <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                          模型自带
+                        </Typography.Text>
+                      </Tooltip>
+                    ) : modelOpt && !modelOpt.effortDeclared ? (
                       <Tooltip title="该模型未在元数据里显式声明档位阶梯，将由网关按标准阶梯对齐">
                         <Typography.Text type="secondary" style={{ fontSize: 11 }}>网关对齐</Typography.Text>
                       </Tooltip>
@@ -398,13 +409,23 @@ export default function CodexAgentsProfileEditor({
                   </span>
                   <Select
                     size="small"
-                    value={entry.effort || undefined}
-                    disabled={readOnly || !entry.enabled}
-                    options={effortOptions.map((opt) => ({
-                      value: opt.value,
-                      disabled: opt.disabled,
-                      label: opt.disabled && opt.hint ? `${opt.label} (${opt.hint})` : opt.label
-                    }))}
+                    value={embeddedEffort || entry.effort || undefined}
+                    disabled={readOnly || !entry.enabled || Boolean(embeddedEffort)}
+                    options={
+                      embeddedEffort
+                        ? [
+                            {
+                              value: embeddedEffort,
+                              disabled: false,
+                              label: `${EFFORT_LABELS[embeddedEffort] || embeddedEffort}（由模型自带）`
+                            }
+                          ]
+                        : effortOptions.map((opt) => ({
+                            value: opt.value,
+                            disabled: opt.disabled,
+                            label: opt.disabled && opt.hint ? `${opt.label} (${opt.hint})` : opt.label
+                          }))
+                    }
                     placeholder="推理级别"
                     aria-label={`${meta?.label || role} 推理强度`}
                     onChange={(nextEffort) => updateAgent(role, { effort: String(nextEffort) })}
@@ -414,7 +435,13 @@ export default function CodexAgentsProfileEditor({
 
               <div className="ca-agent-foot">
                 <div className="ca-agent-error">
-                  {roleIssues.length > 0 ? roleIssues.map((item) => item.message).join('；') : null}
+                  {roleIssues.length > 0 ? (
+                    roleIssues.map((item) => item.message).join('；')
+                  ) : entry.enabled && embeddedOutOfRange ? (
+                    <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                      模型自带 {EFFORT_LABELS[embeddedEffort] || embeddedEffort}，按模型本身生效
+                    </Typography.Text>
+                  ) : null}
                 </div>
                 <Button
                   type="text"
@@ -627,77 +654,6 @@ export default function CodexAgentsProfileEditor({
       <Collapse
         size="small"
         items={[
-          {
-            key: 'constraints',
-            label: (
-              <Space size={8}>
-                <SafetyCertificateOutlined />
-                <span>硬性约束（Guardrails）</span>
-                <Tag bordered={false} style={{ margin: 0 }}>
-                  禁模关键词: {(profile.constraints.blockedModelPatterns || []).length} · 禁推理:{' '}
-                  {(profile.constraints.blockedEfforts || []).join('/') || '无'}
-                </Tag>
-              </Space>
-            ),
-            children: (
-              <div className="ca-constraints-grid">
-                <div className="ca-field">
-                  <span className="ca-field-label">允许模型白名单（留空表示不限白名单）</span>
-                  <Select
-                    size="small"
-                    mode="tags"
-                    disabled={readOnly}
-                    value={profile.constraints.allowedModels}
-                    options={constraintModelTags}
-                    placeholder="输入或选择允许的模型（留空不限）"
-                    onChange={(vals) => updateConstraints({ allowedModels: vals })}
-                  />
-                </div>
-                <div className="ca-field">
-                  <span className="ca-field-label">禁止模型关键词（命中即拦截）</span>
-                  <Select
-                    size="small"
-                    mode="tags"
-                    disabled={readOnly}
-                    value={profile.constraints.blockedModelPatterns}
-                    placeholder="如 astra, terra, luna"
-                    onChange={(vals) => updateConstraints({ blockedModelPatterns: vals })}
-                  />
-                </div>
-                <div className="ca-field">
-                  <span className="ca-field-label">允许推理级别（留空表示不限）</span>
-                  <Select
-                    size="small"
-                    mode="multiple"
-                    disabled={readOnly}
-                    value={profile.constraints.allowedEfforts}
-                    options={allEfforts.map((e) => ({ value: e, label: EFFORT_LABELS[e] || e }))}
-                    onChange={(vals) => updateConstraints({ allowedEfforts: vals })}
-                  />
-                </div>
-                <div className="ca-field">
-                  <span className="ca-field-label">禁止推理级别</span>
-                  <Select
-                    size="small"
-                    mode="multiple"
-                    disabled={readOnly}
-                    value={profile.constraints.blockedEfforts}
-                    options={allEfforts.map((e) => ({ value: e, label: EFFORT_LABELS[e] || e }))}
-                    onChange={(vals) => updateConstraints({ blockedEfforts: vals })}
-                  />
-                </div>
-                <div className="ca-switch-row" style={{ gridColumn: '1 / -1' }}>
-                  <span>核心并发与限流代码必须经过独立 Reviewer 审查</span>
-                  <Switch
-                    size="small"
-                    disabled={readOnly}
-                    checked={profile.constraints.requireReviewerForConcurrency}
-                    onChange={(checked) => updateConstraints({ requireReviewerForConcurrency: checked })}
-                  />
-                </div>
-              </div>
-            )
-          },
           {
             key: 'preview',
             label: (

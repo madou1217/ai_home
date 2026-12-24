@@ -8,7 +8,6 @@ import (
 	"github.com/madou1217/ai_home/application/modelalias"
 	"github.com/madou1217/ai_home/application/modelmetadata"
 	"github.com/madou1217/ai_home/core/inference"
-	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/runtime/codexagents"
 )
@@ -22,6 +21,7 @@ type ModelOption struct {
 	IsAlias          bool     `json:"isAlias,omitempty"`
 	SupportedEfforts []string `json:"supportedEfforts"`
 	EffortDeclared   bool     `json:"effortDeclared"`
+	EmbeddedEffort   string   `json:"embeddedEffort,omitempty"`
 }
 
 // ModelCatalog 同时提供 AIH Server 网关跨 Provider 模型与 OAuth 直连 Codex 原生模型。
@@ -42,16 +42,6 @@ type modelAccumulator struct {
 	effortProvider   string
 }
 
-var baselineRecommendedModels = []struct {
-	id               string
-	codexOAuthNative bool
-}{
-	{id: "gpt-6.2-sol", codexOAuthNative: true},
-	{id: "gpt-6.1-sol", codexOAuthNative: true},
-	{id: "gemini-4-neon", codexOAuthNative: false},
-	{id: "gemini-helium", codexOAuthNative: false},
-}
-
 func allCanonicalEfforts() []string {
 	ordered := inference.CanonicalEffortOrder()
 	out := make([]string, 0, len(ordered))
@@ -67,6 +57,7 @@ func buildModelCatalog(
 	accountRef string,
 	ladders modelmetadata.ReasoningLadderReader,
 	aliases modelalias.DisplayReader,
+	routable RoutableModelReader,
 ) ModelCatalog {
 	acc := make(map[string]*modelAccumulator)
 	ensure := func(rawID string) *modelAccumulator {
@@ -86,35 +77,40 @@ func buildModelCatalog(
 		return item
 	}
 
-	for _, base := range baselineRecommendedModels {
-		item := ensure(base.id)
-		if base.codexOAuthNative {
-			item.codexOAuthNative = true
-			item.providers["codex"] = struct{}{}
+	loadedFromGateway := false
+	if routable != nil {
+		if carriers, err := routable.ListRoutableModelCarriers(ctx); err == nil {
+			loadedFromGateway = true
+			for _, carrier := range carriers {
+				prov := strings.ToLower(strings.TrimSpace(carrier.ProviderID()))
+				id := strings.TrimSpace(carrier.ModelID().String())
+				if prov == "" || id == "" {
+					continue
+				}
+				item := ensure(id)
+				if item == nil {
+					continue
+				}
+				item.routable = true
+				item.providers[prov] = struct{}{}
+				if prov == "codex" && !codexagents.IsCrossProviderModelForOAuth(id) {
+					item.codexOAuthNative = true
+				}
+			}
 		}
 	}
-
-	if official, ok := providers.OfficialModels("codex"); ok {
-		for _, id := range official.Models {
-			item := ensure(id)
+	if !loadedFromGateway {
+		dbRows := readRoutableProviderModels(ctx, aiHomeDir)
+		for _, row := range dbRows {
+			item := ensure(row.modelID)
 			if item == nil {
 				continue
 			}
-			item.codexOAuthNative = true
-			item.providers["codex"] = struct{}{}
-		}
-	}
-
-	dbRows := readRoutableProviderModels(ctx, aiHomeDir)
-	for _, row := range dbRows {
-		item := ensure(row.modelID)
-		if item == nil {
-			continue
-		}
-		item.routable = true
-		item.providers[row.providerID] = struct{}{}
-		if row.providerID == "codex" && !codexagents.IsCrossProviderModelForOAuth(row.modelID) {
-			item.codexOAuthNative = true
+			item.routable = true
+			item.providers[row.providerID] = struct{}{}
+			if row.providerID == "codex" && !codexagents.IsCrossProviderModelForOAuth(row.modelID) {
+				item.codexOAuthNative = true
+			}
 		}
 	}
 
@@ -148,6 +144,9 @@ func buildModelCatalog(
 				if item != nil {
 					item.routable = true
 					item.providers["codex"] = struct{}{}
+					if !codexagents.IsCrossProviderModelForOAuth(id) {
+						item.codexOAuthNative = true
+					}
 				}
 			}
 		}
@@ -165,6 +164,9 @@ func buildModelCatalog(
 
 	for _, key := range keys {
 		item := acc[key]
+		if !item.routable {
+			continue
+		}
 		providerList := make([]string, 0, len(item.providers))
 		for p := range item.providers {
 			providerList = append(providerList, p)
@@ -175,11 +177,12 @@ func buildModelCatalog(
 		option := ModelOption{
 			ID:               item.id,
 			Providers:        providerList,
-			Routable:         item.routable,
+			Routable:         true,
 			CodexOAuthNative: item.codexOAuthNative,
 			IsAlias:          item.isAlias,
 			SupportedEfforts: efforts,
 			EffortDeclared:   len(efforts) > 0,
+			EmbeddedEffort:   codexagents.ExtractEmbeddedEffort(item.id),
 		}
 		aihServerModels = append(aihServerModels, option)
 		if item.codexOAuthNative && !codexagents.IsCrossProviderModelForOAuth(item.id) {

@@ -51,6 +51,7 @@ import {
   FileSearchOutlined,
   BarChartOutlined,
   ApiOutlined,
+  RobotOutlined,
 } from '@ant-design/icons';
 import { accountsAPI } from '@/services/api';
 import { formatTimeCell } from '@/utils/datetime';
@@ -678,6 +679,9 @@ function DeviceAccounts() {
     // 出口、窗口激活、别名选号、上下文窗口改的都是「这个账号怎么跑」，合成一个入口，
     // 弹窗内用 Tab 切换；不再用「更多」子菜单让一个动作占一行。
     menuItems.push({ key: 'runtime-settings', label: '运行设置', icon: <SettingOutlined /> });
+    if (record.provider === 'codex') {
+      menuItems.push({ key: 'codex-agents', label: 'Agents 配置', icon: <RobotOutlined /> });
+    }
     if (canRestoreAccountScheduling(record)) {
       menuItems.push({ key: 'restore-scheduling', label: '恢复调度', icon: <ReloadOutlined /> });
     }
@@ -726,6 +730,10 @@ function DeviceAccounts() {
     }
     if (key === 'runtime-settings') {
       setRuntimeSettingsAccount(record);
+      return;
+    }
+    if (key === 'codex-agents') {
+      setRuntimeSettingsAccount(record, 'codexAgents');
       return;
     }
     if (key === 'delete') {

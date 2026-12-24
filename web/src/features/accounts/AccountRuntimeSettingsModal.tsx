@@ -14,9 +14,11 @@ import { AccountCodexAgentsSection } from './AccountCodexAgentsSection';
 import { AccountCodexHistoryScopeSection } from './AccountCodexHistoryScopeSection';
 import './account-overlays.css';
 
+export type AccountRuntimeSettingsTab = 'limits' | 'egress' | 'codexAgents';
+
 interface AccountRuntimeSettingsModalProps {
   account: Account | null;
-  initialTab?: 'limits' | 'egress';
+  initialTab?: AccountRuntimeSettingsTab;
   /** 该账号当前可服务的模型 id（来自账号模型目录），供上下文窗口面板使用。 */
   models?: readonly string[];
   /** 仅桌面端账号页显式开启 429 重试 Tab，保持移动端界面范围不变。 */
@@ -90,7 +92,7 @@ export function AccountRuntimeSettingsModal({
       onCancel={onClose}
       footer={<Button onClick={onClose}>关闭</Button>}
     >
-      <Tabs key={`${account?.provider}:${account?.accountRef}:${initialTab}`} defaultActiveKey={initialTab} animated={{ inkBar: true, tabPane: true }} items={tabs} />
+      <Tabs key={`${account?.provider}:${account?.accountRef}:${initialTab}`} defaultActiveKey={initialTab} animated={{ inkBar: true, tabPane: false }} items={tabs} />
     </Modal>
   );
 }

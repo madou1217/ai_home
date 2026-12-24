@@ -575,6 +575,7 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		Store:      codexAgentsStore,
 		Ladders:    dependencies.ModelModalities,
 		Aliases:    dependencies.ModelAliasDisplay,
+		Models:     dependencies.ChatModels,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("创建 Codex Agents 接口失败: %w", err)

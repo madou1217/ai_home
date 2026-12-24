@@ -150,7 +150,7 @@ func Materialize(aiHomeDir string, resolution Resolution) (MaterializedResult, e
 		if desc == "" {
 			desc = meta.DefaultDescription
 		}
-		roleTOML := renderRoleTOML(role, entry, eff.Scheduler, eff.Constraints)
+		roleTOML := renderRoleTOML(role, entry, eff.Scheduler)
 		configPath := ""
 		if result.RoleDir != "" {
 			configPath = filepath.Join(result.RoleDir, string(role)+".toml")
@@ -198,7 +198,7 @@ func cleanupUnusedRoleFiles(dir string, keep map[RoleID]bool) {
 	}
 }
 
-func renderRoleTOML(role RoleID, entry AgentEntry, sched SchedulerConfig, constraints ConstraintsConfig) string {
+func renderRoleTOML(role RoleID, entry AgentEntry, sched SchedulerConfig) string {
 	meta, _ := LookupRoleMeta(role)
 	var b strings.Builder
 	b.WriteString("# Managed by AI Home (Codex Agents)\n")
@@ -211,11 +211,8 @@ func renderRoleTOML(role RoleID, entry AgentEntry, sched SchedulerConfig, constr
 	if instructions == "" {
 		instructions = meta.DefaultInstructions
 	}
-	if constraints.RequireReviewerForConcurrency && (role == RoleBackend || role == RoleExecutor || role == RoleReviewer) {
+	if sched.RequireReviewForCriticalTasks && (role == RoleBackend || role == RoleExecutor || role == RoleReviewer) {
 		instructions += "\nConstraint: concurrency, rate-limiting, locking, and state-consistency changes must pass independent Reviewer verification."
-	}
-	if len(constraints.BlockedEfforts) > 0 {
-		instructions += "\nMinimum reasoning effort: " + sched.MinEffort + " (forbidden efforts: " + strings.Join(constraints.BlockedEfforts, ", ") + ")."
 	}
 	b.WriteString("developer_instructions = " + strconv.Quote(instructions) + "\n")
 	return b.String()
@@ -256,7 +253,7 @@ func buildOrchestratorInstructions(profile Profile, orchestratorEnabled, hasSuba
 	if sched.SkipPlannerForSimpleTasks {
 		policyFlags = append(policyFlags, "skip_planner_for_simple_tasks=true")
 	}
-	if sched.RequireReviewForCriticalTasks || profile.Constraints.RequireReviewerForConcurrency {
+	if sched.RequireReviewForCriticalTasks {
 		policyFlags = append(policyFlags, "require_reviewer_for_critical_or_concurrency_tasks=true")
 	}
 	if sched.RequireTests {
@@ -270,9 +267,6 @@ func buildOrchestratorInstructions(profile Profile, orchestratorEnabled, hasSuba
 			rules = append(rules, fmt.Sprintf("%s=>planner:%s,executor:%s,reviewer:%s", rule.Complexity, rule.Planner, rule.Executor, rule.Reviewer))
 		}
 		lines = append(lines, "Dynamic effort escalation: "+strings.Join(rules, " | ")+".")
-	}
-	if len(profile.Constraints.BlockedModelPatterns) > 0 {
-		lines = append(lines, "Blocked model families: "+strings.Join(profile.Constraints.BlockedModelPatterns, ", ")+".")
 	}
 	return strings.Join(lines, "\n")
 }
@@ -524,7 +518,11 @@ func RenderPreview(profile Profile, mode DriveMode, roleDir string) PreviewOutpu
 				tomlBuf.WriteString("\n[agents." + string(role) + "]\n")
 				tomlBuf.WriteString("description = " + strconv.Quote(desc) + "\n")
 				tomlBuf.WriteString("config_file = " + strconv.Quote(cfgPath) + "\n")
-				tomlBuf.WriteString("# -> model = " + strconv.Quote(entry.Model) + ", model_reasoning_effort = " + strconv.Quote(entry.Effort) + "\n")
+				if ExtractEmbeddedEffort(entry.Model) != "" {
+					tomlBuf.WriteString("# -> model = " + strconv.Quote(entry.Model) + ", model_reasoning_effort = " + strconv.Quote(entry.Effort) + " (模型自带)\n")
+				} else {
+					tomlBuf.WriteString("# -> model = " + strconv.Quote(entry.Model) + ", model_reasoning_effort = " + strconv.Quote(entry.Effort) + "\n")
+				}
 			}
 		}
 	}
@@ -536,7 +534,11 @@ func RenderPreview(profile Profile, mode DriveMode, roleDir string) PreviewOutpu
 		yamlBuf.WriteString("orchestrator:\n")
 		yamlBuf.WriteString("  enabled: true\n")
 		yamlBuf.WriteString("  model: " + orch.Model + "\n")
-		yamlBuf.WriteString("  effort: " + orch.Effort + "\n\n")
+		if ExtractEmbeddedEffort(orch.Model) != "" {
+			yamlBuf.WriteString("  effort: " + orch.Effort + " # 模型自带\n\n")
+		} else {
+			yamlBuf.WriteString("  effort: " + orch.Effort + "\n\n")
+		}
 	} else {
 		yamlBuf.WriteString("orchestrator:\n  enabled: false # Codex Harness 默认\n\n")
 	}
@@ -550,7 +552,11 @@ func RenderPreview(profile Profile, mode DriveMode, roleDir string) PreviewOutpu
 		}
 		yamlBuf.WriteString("    enabled: true\n")
 		yamlBuf.WriteString("    model: " + entry.Model + "\n")
-		yamlBuf.WriteString("    effort: " + entry.Effort + "\n")
+		if ExtractEmbeddedEffort(entry.Model) != "" {
+			yamlBuf.WriteString("    effort: " + entry.Effort + " # 模型自带\n")
+		} else {
+			yamlBuf.WriteString("    effort: " + entry.Effort + "\n")
+		}
 	}
 	yamlBuf.WriteString("\nscheduler:\n")
 	yamlBuf.WriteString("  min_effort: " + p.Scheduler.MinEffort + "\n")

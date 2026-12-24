@@ -3,12 +3,14 @@
 package webuicodexagentsapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strings"
 
+	accountapp "github.com/madou1217/ai_home/application/accounts"
 	"github.com/madou1217/ai_home/application/modelalias"
 	"github.com/madou1217/ai_home/application/modelmetadata"
 	"github.com/madou1217/ai_home/internal/runtime/codexagents"
@@ -33,12 +35,18 @@ type Authorizer interface {
 	Authorized(request *http.Request) bool
 }
 
+// RoutableModelReader 读取当前网关实时可用且启用账号支持的模型承载元组。
+type RoutableModelReader interface {
+	ListRoutableModelCarriers(ctx context.Context) ([]accountapp.RoutableModel, error)
+}
+
 // Dependencies 声明构造 Handler 所需的端口。
 type Dependencies struct {
 	Authorizer Authorizer
 	Store      *codexagents.Store
 	Ladders    modelmetadata.ReasoningLadderReader
 	Aliases    modelalias.DisplayReader
+	Models     RoutableModelReader
 }
 
 // Handler 处理 Codex Agents 的全局与账号级 GET/POST 请求。
@@ -47,6 +55,7 @@ type Handler struct {
 	store      *codexagents.Store
 	ladders    modelmetadata.ReasoningLadderReader
 	aliases    modelalias.DisplayReader
+	models     RoutableModelReader
 }
 
 // NewHandler 创建失败关闭的 HTTP Handler。
@@ -59,6 +68,7 @@ func NewHandler(deps Dependencies) (*Handler, error) {
 		store:      deps.Store,
 		ladders:    deps.Ladders,
 		aliases:    deps.Aliases,
+		models:     deps.Models,
 	}, nil
 }
 
@@ -197,7 +207,7 @@ func (h *Handler) respondGlobal(w http.ResponseWriter, r *http.Request) {
 	summaries := buildAccountSummaries(cfg, accounts, overrides)
 	resAIH := codexagents.Resolve(cfg, nil, codexagents.DriveModeAIHServer, "")
 	resOAuth := codexagents.Resolve(cfg, nil, codexagents.DriveModeOAuth, "")
-	catalog := buildModelCatalog(ctx, h.store.AIHomeDir(), "", h.ladders, h.aliases)
+	catalog := buildModelCatalog(ctx, h.store.AIHomeDir(), "", h.ladders, h.aliases, h.models)
 
 	writeJSON(w, http.StatusOK, globalResponse{
 		OK:               true,
@@ -232,7 +242,7 @@ func (h *Handler) respondAccount(w http.ResponseWriter, r *http.Request, identit
 	}
 	resAIH := codexagents.Resolve(globalCfg, overridePtr, codexagents.DriveModeAIHServer, identity.AccountRef)
 	resOAuth := codexagents.Resolve(globalCfg, overridePtr, codexagents.DriveModeOAuth, identity.AccountRef)
-	catalog := buildModelCatalog(ctx, h.store.AIHomeDir(), identity.AccountRef, h.ladders, h.aliases)
+	catalog := buildModelCatalog(ctx, h.store.AIHomeDir(), identity.AccountRef, h.ladders, h.aliases, h.models)
 
 	writeJSON(w, http.StatusOK, accountResponse{
 		OK:         true,

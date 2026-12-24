@@ -1,20 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Modal, Space, Spin, Table, Tag, Typography, message } from 'antd';
+import { Space, Spin, Typography, message } from 'antd';
 import {
-  ControlOutlined,
   ReloadOutlined,
   RobotOutlined,
-  SaveOutlined,
-  UndoOutlined
+  SaveOutlined
 } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
-import { AccountCodexAgentsSection } from '@/features/accounts/AccountCodexAgentsSection';
 import { codexAgentsAPI } from '@/services/api';
 import type {
   CodexAgentDriveMode,
-  CodexAgentOverrideMode,
-  CodexAgentsAccountSummary,
   CodexAgentsGlobalConfig,
   CodexAgentsGlobalResponse,
   CodexAgentsProfile
@@ -27,20 +22,9 @@ function describeRequestError(err: unknown, fallback: string): string {
   return resp?.data?.message || (err instanceof Error ? err.message : fallback);
 }
 
-function overrideModeTag(mode: CodexAgentOverrideMode) {
-  switch (mode) {
-    case 'custom':
-      return { color: 'blue', text: '账号独立配置' };
-    case 'harness_default':
-      return { color: 'orange', text: '强制 Harness 默认' };
-    default:
-      return { color: 'default', text: '继承通用' };
-  }
-}
-
 /**
  * Toolkit → Codex 高级设置 → Agents：
- * 默认以 AIH Server 网关驱动为基准，同时维护 OAuth 直连驱动配置，并总览各 Codex 账号的独立覆盖。
+ * 默认以 AIH Server 网关驱动为基准，同时维护 OAuth 直连驱动通用配置。
  */
 export default function CodexAgentsSettingsPanel() {
   const [data, setData] = useState<CodexAgentsGlobalResponse | null>(null);
@@ -50,7 +34,6 @@ export default function CodexAgentsSettingsPanel() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
-  const [editingAccount, setEditingAccount] = useState<CodexAgentsAccountSummary | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -129,103 +112,6 @@ export default function CodexAgentsSettingsPanel() {
     }
   };
 
-  const resetToInherit = useCallback(async (summary: CodexAgentsAccountSummary) => {
-    if (!data) return;
-    try {
-      await codexAgentsAPI.saveAccount(summary.accountRef, {
-        mode: 'inherit',
-        profiles: data.config.profiles
-      });
-      message.success(`已恢复 ${summary.displayName || summary.accountRef} 继承通用配置`);
-      await load();
-    } catch (cause) {
-      message.error(describeRequestError(cause, '恢复继承失败'));
-    }
-  }, [data, load]);
-
-  const accountColumns = useMemo(
-    () => [
-      {
-        title: '账号',
-        key: 'account',
-        render: (_: unknown, row: CodexAgentsAccountSummary) => (
-          <Space direction="vertical" size={0}>
-            <Space size={6}>
-              <span>{row.displayName || row.accountRef}</span>
-              {!row.enabled ? <Tag bordered={false} color="default">停用</Tag> : null}
-            </Space>
-            {(row.displayName || row.email) ? (
-              <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                {row.email ? `${row.email} · ` : ''}{row.accountRef}
-              </Typography.Text>
-            ) : null}
-          </Space>
-        )
-      },
-      {
-        title: '认证方式',
-        key: 'authKind',
-        width: 100,
-        render: (_: unknown, row: CodexAgentsAccountSummary) => (
-          <Tag bordered={false}>{row.authKind === 'api_key' ? 'API Key' : 'OAuth'}</Tag>
-        )
-      },
-      {
-        title: '策略模式',
-        key: 'overrideMode',
-        width: 150,
-        render: (_: unknown, row: CodexAgentsAccountSummary) => {
-          const info = overrideModeTag(row.overrideMode);
-          return <Tag bordered={false} color={info.color}>{info.text}</Tag>;
-        }
-      },
-      {
-        title: '已开启 Agents',
-        key: 'enabledCounts',
-        render: (_: unknown, row: CodexAgentsAccountSummary) => {
-          const aih = row.enabledCounts?.aih_server || 0;
-          const oauth = row.enabledCounts?.oauth || 0;
-          return (
-            <Space size={6} wrap>
-              <Tag bordered={false} color={aih > 0 ? 'processing' : 'default'}>
-                AIH Server: {aih}/8
-              </Tag>
-              <Tag bordered={false} color={oauth > 0 ? 'cyan' : 'default'}>
-                OAuth: {oauth}/8
-              </Tag>
-            </Space>
-          );
-        }
-      },
-      {
-        title: '操作',
-        key: 'actions',
-        width: 190,
-        render: (_: unknown, row: CodexAgentsAccountSummary) => (
-          <Space size={6}>
-            <Button
-              size="small"
-              icon={<ControlOutlined />}
-              onClick={() => setEditingAccount(row)}
-            >
-              独立配置
-            </Button>
-            {row.overrideMode !== 'inherit' ? (
-              <Button
-                size="small"
-                icon={<UndoOutlined />}
-                onClick={() => void resetToInherit(row)}
-              >
-                恢复继承
-              </Button>
-            ) : null}
-          </Space>
-        )
-      }
-    ],
-    [resetToInherit]
-  );
-
   return (
     <div className="aas-config-pane">
       <Space direction="vertical" size={16} style={{ width: '100%' }}>
@@ -276,7 +162,7 @@ export default function CodexAgentsSettingsPanel() {
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                   {dirty
                     ? '有未保存修改；保存后同时更新 AIH Server 驱动与 OAuth 直连驱动配置。'
-                    : '未做账号独立覆盖的 Codex 账号将继承此处通用配置。'}
+                    : '未做账号独立覆盖的 Codex 账号将继承此处通用配置；单账号独立配置可在「账号列表 → 账号操作 → Agents 配置」中设置。'}
                 </Typography.Text>
                 <Button
                   type="primary"
@@ -291,46 +177,7 @@ export default function CodexAgentsSettingsPanel() {
             </>
           ) : null}
         </section>
-
-        <section className="aas-section">
-          <div className="aas-section-head aas-section-head--plain">
-            <div>
-              <strong>账号级独立配置（优先级高于通用）</strong>
-              <span>
-                为单个 Codex 账号设置独立 Agents 方案或强制回归 Codex Harness 默认；也可在「账号 → 运行设置 → Agents」中编辑。
-              </span>
-            </div>
-          </div>
-
-          {!data || data.accountSummaries.length === 0 ? (
-            <InlineNote tone="info">暂无 Codex 账号，先在「账号」页导入或登录 Codex 账号。</InlineNote>
-          ) : (
-            <Table
-              size="small"
-              rowKey="accountRef"
-              pagination={false}
-              dataSource={data.accountSummaries}
-              columns={accountColumns}
-            />
-          )}
-        </section>
       </Space>
-
-      <Modal
-        open={Boolean(editingAccount)}
-        title={editingAccount ? `账号独立 Agents 配置 · ${editingAccount.displayName || editingAccount.accountRef}` : '账号 Agents 配置'}
-        width={980}
-        destroyOnHidden
-        footer={<Button onClick={() => setEditingAccount(null)}>关闭</Button>}
-        onCancel={() => setEditingAccount(null)}
-      >
-        <AccountCodexAgentsSection
-          account={editingAccount}
-          onSaved={() => {
-            void load();
-          }}
-        />
-      </Modal>
     </div>
   );
 }

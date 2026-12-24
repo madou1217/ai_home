@@ -4931,7 +4931,7 @@ export interface CodexAgentsProfile {
   agents: Record<CodexAgentRoleId, CodexAgentEntry>;
   scheduler: CodexAgentsScheduler;
   dynamicEffortMatrix: CodexAgentsDynamicEffortRule[];
-  constraints: CodexAgentsConstraints;
+  constraints?: CodexAgentsConstraints;
 }
 
 export interface CodexAgentsProfilePair {
@@ -4979,6 +4979,7 @@ export interface CodexAgentsModelOption {
   isAlias?: boolean;
   supportedEfforts: string[];
   effortDeclared: boolean;
+  embeddedEffort?: string;
 }
 
 export interface CodexAgentsModelCatalog {

@@ -1,5 +1,5 @@
 // Package codexagents 管理 Codex 多 Agent 调度配置（AIH Server 网关驱动与 OAuth 直连驱动）、
-// 账号级覆盖优先级、硬性约束校验以及原生 Codex TOML / CLI 参数物化。
+// 账号级覆盖优先级、推理范围校验以及原生 Codex TOML / CLI 参数物化。
 package codexagents
 
 import (
@@ -257,7 +257,7 @@ type Profile struct {
 	Agents              map[RoleID]AgentEntry `json:"agents"`
 	Scheduler           SchedulerConfig       `json:"scheduler"`
 	DynamicEffortMatrix []DynamicEffortRule   `json:"dynamicEffortMatrix"`
-	Constraints         ConstraintsConfig     `json:"constraints"`
+	Constraints         *ConstraintsConfig    `json:"constraints,omitempty"`
 }
 
 // ProfilePair 同时维护 AIH Server 网关与 OAuth 直连两套独立策略。
@@ -360,10 +360,8 @@ var crossProviderPrefixes = []string{
 // RecommendedProfile 返回指定驱动模式的推荐预设（默认全部 8 个 Agent 开启）。
 func RecommendedProfile(mode DriveMode) Profile {
 	var entries map[RoleID]AgentEntry
-	var allowedModels []string
 
 	if mode == DriveModeOAuth {
-		allowedModels = []string{"gpt-6.1-sol", "gpt-6.2-sol"}
 		entries = map[RoleID]AgentEntry{
 			RoleOrchestrator: {Enabled: true, Model: "gpt-6.2-sol", Effort: "medium"},
 			RolePlanner:      {Enabled: true, Model: "gpt-6.2-sol", Effort: "high"},
@@ -375,7 +373,6 @@ func RecommendedProfile(mode DriveMode) Profile {
 			RoleExplorer:     {Enabled: true, Model: "gpt-6.1-sol", Effort: "medium"},
 		}
 	} else {
-		allowedModels = []string{"gpt-6.1-sol", "gpt-6.2-sol", "gemini-4-neon", "gemini-helium"}
 		entries = map[RoleID]AgentEntry{
 			RoleOrchestrator: {Enabled: true, Model: "gpt-6.2-sol", Effort: "medium"},
 			RolePlanner:      {Enabled: true, Model: "gemini-4-neon", Effort: "high"},
@@ -408,13 +405,6 @@ func RecommendedProfile(mode DriveMode) Profile {
 			Speed:                         SpeedStandard,
 		},
 		DynamicEffortMatrix: defaultDynamicEffortMatrix(),
-		Constraints: ConstraintsConfig{
-			AllowedModels:                 allowedModels,
-			BlockedModelPatterns:          []string{"astra", "terra", "luna"},
-			AllowedEfforts:                []string{"medium", "high", "xhigh"},
-			BlockedEfforts:                []string{"minimal", "low"},
-			RequireReviewerForConcurrency: true,
-		},
 	}
 }
 
@@ -501,7 +491,19 @@ func (pair ProfilePair) ProfileFor(mode DriveMode) Profile {
 	return pair.AIHServer
 }
 
-// Normalize 填充缺失的 Agent 条目、调度器默认项、矩阵行与约束项。
+// ExtractEmbeddedEffort 从模型 ID 尾缀提取自带推理强度（如 -high、-xhigh、-medium、-low）；
+// 无后缀返回空串。按最长后缀优先匹配，避免 -xhigh 被 -high 截断。
+func ExtractEmbeddedEffort(model string) string {
+	lower := strings.ToLower(strings.TrimSpace(model))
+	for _, suffix := range []string{"xhigh", "minimal", "medium", "ultra", "high", "low", "max"} {
+		if strings.HasSuffix(lower, "-"+suffix) && len(lower) > len(suffix)+1 {
+			return suffix
+		}
+	}
+	return ""
+}
+
+// Normalize 填充缺失的 Agent 条目、调度器默认项与动态升级矩阵。
 func (profile Profile) Normalize(mode DriveMode) Profile {
 	base := HarnessDefaultProfile(mode)
 	agents := make(map[RoleID]AgentEntry, len(orderedRoles))
@@ -517,7 +519,9 @@ func (profile Profile) Normalize(mode DriveMode) Profile {
 			model = def.Model
 		}
 		effort := strings.ToLower(strings.TrimSpace(raw.Effort))
-		if effort == "" {
+		if embedded := ExtractEmbeddedEffort(model); embedded != "" {
+			effort = embedded
+		} else if effort == "" {
 			effort = def.Effort
 		}
 		desc := strings.TrimSpace(raw.Description)
@@ -577,18 +581,8 @@ func (profile Profile) Normalize(mode DriveMode) Profile {
 		matrix = append(matrix, row)
 	}
 
-	constraints := ConstraintsConfig{
-		AllowedModels:                 cleanUniqueStrings(profile.Constraints.AllowedModels, false),
-		BlockedModelPatterns:          cleanUniqueStrings(profile.Constraints.BlockedModelPatterns, true),
-		AllowedEfforts:                cleanUniqueStrings(profile.Constraints.AllowedEfforts, true),
-		BlockedEfforts:                cleanUniqueStrings(profile.Constraints.BlockedEfforts, true),
-		RequireReviewerForConcurrency: profile.Constraints.RequireReviewerForConcurrency,
-	}
-	// 如果调用方传入的是全新零值结构（Agents 为空且 Constraints 全空），补上默认约束；
-	// 如果用户显式置空 AllowedModels（代表不限制模型白名单），保留空切片。
-	if len(profile.Agents) == 0 && len(profile.DynamicEffortMatrix) == 0 &&
-		profile.Scheduler.MaxParallelAgents == 0 && len(constraints.BlockedModelPatterns) == 0 && len(constraints.BlockedEfforts) == 0 {
-		constraints = base.Constraints
+	// 如果调用方传入的是全新零值结构，补上默认调度参数。
+	if len(profile.Agents) == 0 && len(profile.DynamicEffortMatrix) == 0 && profile.Scheduler.MaxParallelAgents == 0 {
 		sched = base.Scheduler
 	}
 
@@ -596,32 +590,8 @@ func (profile Profile) Normalize(mode DriveMode) Profile {
 		Agents:              agents,
 		Scheduler:           sched,
 		DynamicEffortMatrix: matrix,
-		Constraints:         constraints,
+		Constraints:         nil,
 	}
-}
-
-func cleanUniqueStrings(items []string, lower bool) []string {
-	if items == nil {
-		return []string{}
-	}
-	out := make([]string, 0, len(items))
-	seen := make(map[string]struct{}, len(items))
-	for _, item := range items {
-		value := strings.TrimSpace(item)
-		if lower {
-			value = strings.ToLower(value)
-		}
-		if value == "" {
-			continue
-		}
-		key := strings.ToLower(value)
-		if _, exists := seen[key]; exists {
-			continue
-		}
-		seen[key] = struct{}{}
-		out = append(out, value)
-	}
-	return out
 }
 
 // ValidateOptions 控制校验行为（例如 API Key 自定义端点账号可放宽 OAuth 跨模型拦截）。
@@ -629,7 +599,7 @@ type ValidateOptions struct {
 	AllowCustomOAuthModels bool
 }
 
-// Validate 对归一化后的 Profile 执行硬性约束、区间和跨 Provider 校验。
+// Validate 对归一化后的 Profile 执行区间与跨 Provider 校验。
 func (profile Profile) Validate(mode DriveMode, options ValidateOptions) []ValidationIssue {
 	p := profile.Normalize(mode)
 	var issues []ValidationIssue
@@ -676,14 +646,6 @@ func (profile Profile) Validate(mode DriveMode, options ValidateOptions) []Valid
 			add(field, role, fmt.Sprintf("无效的推理级别 %q", effort))
 			return
 		}
-		if containsFold(p.Constraints.BlockedEfforts, effort) {
-			add(field, role, fmt.Sprintf("推理级别 %q 已被硬性约束禁止", effort))
-			return
-		}
-		if len(p.Constraints.AllowedEfforts) > 0 && !containsFold(p.Constraints.AllowedEfforts, effort) {
-			add(field, role, fmt.Sprintf("推理级别 %q 不在允许列表内", effort))
-			return
-		}
 		if minOK && order < minOrder {
 			add(field, role, fmt.Sprintf("推理级别 %q 低于最低要求 %s", effort, p.Scheduler.MinEffort))
 		}
@@ -709,16 +671,12 @@ func (profile Profile) Validate(mode DriveMode, options ValidateOptions) []Valid
 		}
 		if entry.Model == "" {
 			add("agents."+string(role)+".model", role, fmt.Sprintf("%s 已启用，必须选择模型", role))
-		} else {
-			if pat, blocked := matchesBlockedPattern(entry.Model, p.Constraints.BlockedModelPatterns); blocked {
-				add("agents."+string(role)+".model", role, fmt.Sprintf("模型 %q 命中禁用关键词 %q", entry.Model, pat))
-			} else if len(p.Constraints.AllowedModels) > 0 && !containsFold(p.Constraints.AllowedModels, entry.Model) {
-				add("agents."+string(role)+".model", role, fmt.Sprintf("模型 %q 不在允许白名单内", entry.Model))
-			} else if mode == DriveModeOAuth && !options.AllowCustomOAuthModels && IsCrossProviderModelForOAuth(entry.Model) {
-				add("agents."+string(role)+".model", role, fmt.Sprintf("OAuth 直连驱动不支持跨 Provider 模型 %q，请切换 AIH Server 驱动或选择 Codex 原生模型", entry.Model))
-			}
+		} else if mode == DriveModeOAuth && !options.AllowCustomOAuthModels && IsCrossProviderModelForOAuth(entry.Model) {
+			add("agents."+string(role)+".model", role, fmt.Sprintf("OAuth 直连驱动不支持跨 Provider 模型 %q，请切换 AIH Server 驱动或选择 Codex 原生模型", entry.Model))
 		}
-		checkEffort("agents."+string(role)+".effort", role, entry.Effort, false)
+		if ExtractEmbeddedEffort(entry.Model) == "" {
+			checkEffort("agents."+string(role)+".effort", role, entry.Effort, false)
+		}
 	}
 
 	if p.Scheduler.DynamicEffort {
@@ -764,27 +722,6 @@ func IsCrossProviderModelForOAuth(model string) bool {
 	}
 	for _, prefix := range crossProviderPrefixes {
 		if strings.HasPrefix(lower, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-func matchesBlockedPattern(model string, patterns []string) (string, bool) {
-	lower := strings.ToLower(strings.TrimSpace(model))
-	for _, pattern := range patterns {
-		needle := strings.ToLower(strings.TrimSpace(pattern))
-		if needle != "" && strings.Contains(lower, needle) {
-			return pattern, true
-		}
-	}
-	return "", false
-}
-
-func containsFold(items []string, target string) bool {
-	needle := strings.TrimSpace(target)
-	for _, item := range items {
-		if strings.EqualFold(strings.TrimSpace(item), needle) {
 			return true
 		}
 	}

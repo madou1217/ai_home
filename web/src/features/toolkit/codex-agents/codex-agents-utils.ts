@@ -1,7 +1,6 @@
 import type {
   CodexAgentDriveMode,
   CodexAgentRoleId,
-  CodexAgentsConstraints,
   CodexAgentsModelCatalog,
   CodexAgentsModelOption,
   CodexAgentsProfile,
@@ -65,6 +64,18 @@ const CROSS_PROVIDER_PREFIXES = [
   'grok-'
 ];
 
+const EMBEDDED_EFFORT_SUFFIXES = ['xhigh', 'minimal', 'medium', 'ultra', 'high', 'low', 'max'] as const;
+
+export function extractEmbeddedEffort(model: string): string {
+  const lower = model.trim().toLowerCase();
+  for (const suffix of EMBEDDED_EFFORT_SUFFIXES) {
+    if (lower.endsWith('-' + suffix) && lower.length > suffix.length + 1) {
+      return suffix;
+    }
+  }
+  return '';
+}
+
 export function cloneProfile(profile: CodexAgentsProfile): CodexAgentsProfile {
   return JSON.parse(JSON.stringify(profile)) as CodexAgentsProfile;
 }
@@ -77,32 +88,13 @@ export function isCrossProviderModelForOAuth(model: string): boolean {
   return CROSS_PROVIDER_PREFIXES.some((prefix) => lower.startsWith(prefix));
 }
 
-export function matchesBlockedPattern(model: string, patterns: readonly string[]): string | null {
-  const lower = model.trim().toLowerCase();
-  if (!lower) return null;
-  for (const raw of patterns) {
-    const needle = raw.trim().toLowerCase();
-    if (needle && lower.includes(needle)) return raw;
-  }
-  return null;
-}
-
 export function isModelAllowed(
   model: string,
-  constraints: CodexAgentsConstraints,
   driveMode: CodexAgentDriveMode,
   allowCustomOAuthModels = false
 ): { ok: boolean; reason?: string } {
   const trimmed = model.trim();
   if (!trimmed) return { ok: false, reason: '模型不能为空' };
-  const blocked = matchesBlockedPattern(trimmed, constraints.blockedModelPatterns || []);
-  if (blocked) {
-    return { ok: false, reason: `命中禁用模型关键词 ${blocked}` };
-  }
-  const allowed = constraints.allowedModels || [];
-  if (allowed.length > 0 && !allowed.some((item) => item.trim().toLowerCase() === trimmed.toLowerCase())) {
-    return { ok: false, reason: '不在允许模型白名单内' };
-  }
   if (driveMode === 'oauth' && !allowCustomOAuthModels && isCrossProviderModelForOAuth(trimmed)) {
     return { ok: false, reason: 'OAuth 直连驱动不支持跨 Provider 模型' };
   }
@@ -113,16 +105,7 @@ export function isEffortAllowed(effort: string, profile: CodexAgentsProfile): { 
   const normalized = effort.trim().toLowerCase();
   const order = EFFORT_ORDER[normalized];
   if (!order) return { ok: false, reason: `无效的推理级别 ${effort}` };
-  const { constraints, scheduler } = profile;
-  if ((constraints.blockedEfforts || []).some((e) => e.trim().toLowerCase() === normalized)) {
-    return { ok: false, reason: `推理级别 ${effort} 已被禁止` };
-  }
-  if (
-    (constraints.allowedEfforts || []).length > 0 &&
-    !(constraints.allowedEfforts || []).some((e) => e.trim().toLowerCase() === normalized)
-  ) {
-    return { ok: false, reason: `推理级别 ${effort} 不在允许集合内` };
-  }
+  const { scheduler } = profile;
   const minOrder = EFFORT_ORDER[scheduler.minEffort.trim().toLowerCase()];
   const maxOrder = EFFORT_ORDER[scheduler.maxEffort.trim().toLowerCase()];
   if (minOrder && order < minOrder) {
@@ -161,7 +144,7 @@ export function validateProfileClient(
   for (const role of CODEX_AGENT_ROLES) {
     const entry = profile.agents[role];
     if (!entry?.enabled) continue;
-    const modelCheck = isModelAllowed(entry.model, profile.constraints, driveMode, allowCustomOAuthModels);
+    const modelCheck = isModelAllowed(entry.model, driveMode, allowCustomOAuthModels);
     if (!modelCheck.ok) {
       issues.push({
         driveMode,
@@ -170,14 +153,16 @@ export function validateProfileClient(
         message: modelCheck.reason || '模型不符合约束'
       });
     }
-    const effortCheck = isEffortAllowed(entry.effort, profile);
-    if (!effortCheck.ok) {
-      issues.push({
-        driveMode,
-        field: `agents.${role}.effort`,
-        role,
-        message: effortCheck.reason || '推理级别不符合约束'
-      });
+    if (!extractEmbeddedEffort(entry.model)) {
+      const effortCheck = isEffortAllowed(entry.effort, profile);
+      if (!effortCheck.ok) {
+        issues.push({
+          driveMode,
+          field: `agents.${role}.effort`,
+          role,
+          message: effortCheck.reason || '推理级别不符合约束'
+        });
+      }
     }
   }
 
@@ -292,8 +277,9 @@ export function renderClientPreview(
   } else {
     const parts: string[] = [];
     if (orch?.enabled) {
+      const orchNote = extractEmbeddedEffort(orch.model) ? ' # 模型自带' : '';
       parts.push(
-        `# Orchestrator（主控会话）\nmodel = ${JSON.stringify(orch.model)}\nmodel_reasoning_effort = ${JSON.stringify(orch.effort)}\nservice_tier = ${JSON.stringify(speedTier)}`
+        `# Orchestrator（主控会话）\nmodel = ${JSON.stringify(orch.model)}\nmodel_reasoning_effort = ${JSON.stringify(orch.effort)}${orchNote}\nservice_tier = ${JSON.stringify(speedTier)}`
       );
     }
     if (subagents.length > 0) {
@@ -305,8 +291,9 @@ export function renderClientPreview(
       for (const role of subagents) {
         const entry = profile.agents[role];
         const desc = entry.description?.trim() || metaMap.get(role)?.defaultDescription || '';
+        const roleNote = extractEmbeddedEffort(entry.model) ? ' (模型自带)' : '';
         subLines.push(
-          `\n[agents.${role}]\ndescription = ${JSON.stringify(desc)}\nconfig_file = "~/.ai_home/run/codex-agents/.../${driveMode}/${role}.toml"\n# -> model = ${JSON.stringify(entry.model)}, model_reasoning_effort = ${JSON.stringify(entry.effort)}`
+          `\n[agents.${role}]\ndescription = ${JSON.stringify(desc)}\nconfig_file = "~/.ai_home/run/codex-agents/.../${driveMode}/${role}.toml"\n# -> model = ${JSON.stringify(entry.model)}, model_reasoning_effort = ${JSON.stringify(entry.effort)}${roleNote}`
         );
       }
       parts.push(subLines.join('\n'));
@@ -316,7 +303,8 @@ export function renderClientPreview(
 
   const yamlLines = [`# Drive Mode: ${driveMode}`];
   if (orch?.enabled) {
-    yamlLines.push(`orchestrator:\n  enabled: true\n  model: ${orch.model}\n  effort: ${orch.effort}\n`);
+    const orchNote = extractEmbeddedEffort(orch.model) ? ' # 模型自带' : '';
+    yamlLines.push(`orchestrator:\n  enabled: true\n  model: ${orch.model}\n  effort: ${orch.effort}${orchNote}\n`);
   } else {
     yamlLines.push('orchestrator:\n  enabled: false # Codex Harness 默认\n');
   }
@@ -327,7 +315,8 @@ export function renderClientPreview(
     if (!entry?.enabled) {
       yamlLines.push('    enabled: false # Codex Harness 默认');
     } else {
-      yamlLines.push(`    enabled: true\n    model: ${entry.model}\n    effort: ${entry.effort}`);
+      const roleNote = extractEmbeddedEffort(entry.model) ? ' # 模型自带' : '';
+      yamlLines.push(`    enabled: true\n    model: ${entry.model}\n    effort: ${entry.effort}${roleNote}`);
     }
   }
   yamlLines.push(

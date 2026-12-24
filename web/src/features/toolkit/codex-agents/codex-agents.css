@@ -207,12 +207,6 @@
   color: var(--color-text);
 }
 
-.ca-constraints-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-3);
-}
-
 .ca-preview-box {
   margin: 0;
   padding: var(--space-3);
@@ -251,7 +245,6 @@
 
 @media (max-width: 920px) {
   .ca-agents-grid,
-  .ca-constraints-grid,
   .ca-sched-switches {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -175,11 +175,11 @@
 
 | 入口 | 子功能/动作 | 主源码 | API/领域映射（可证） | 原行为不变量 | 验证缺口 |
 |---|---|---|---|---|---|
-| M01 `/models`；R21 | R 搜索、Provider/账号/状态/Go/Zen/Free 分组筛选 | `P/Models.tsx`；`F/models/model-catalog.ts` | modelsAPI.listOpenAICompatible → W/openai-models | accountScoped 锁定传入账号；未知状态不当启用 | not verified：各 Provider 目录与分组 |
-| M02 同上 | W 刷新模型目录、查看探测状态 | `P/Models.tsx` refreshModels | POST W/openai-models/refresh；W/openai-models/watch | 探测任务与缓存目录区分；作用域一致 | not verified：部分失败、长探测与快照 |
-| M03 同上 | W 手动添加模型 | `P/Models.tsx` submitManualModel；`F/models` 表单/策略 | POST W/openai-models | 必须选有效账号；可创建能力按账号限制 | not verified：ID 去重、上游真实可调用 |
-| M04 同上 | W 删除手动模型 | `P/Models.tsx` deleteManualModel | POST W/openai-models/delete | 探测模型不提供删除，应使用停用 | not verified：刷新后持久性及 Chat 缓存 |
-| M05 同上 | W 启用/停用模型 | `P/Models.tsx` updateModelEnabled | modelsAPI.updateModel → W/openai-models | 以 provider/accountRef/model 定位；通知目录变化 | not verified：实际路由排除与缓存失效 |
+| M01 `/models`；R21 | R 搜索、Provider/账号/状态/Go/Zen/Free 分组筛选 | `P/Models.tsx`；`F/models/model-catalog.ts` | modelsAPI.listOpenAICompatible → W/models/catalog | accountScoped 锁定传入账号；未知状态不当启用 | not verified：各 Provider 目录与分组 |
+| M02 同上 | W 刷新模型目录、查看探测状态 | `P/Models.tsx` refreshModels | POST W/models/refresh；W/models/watch | 探测任务与缓存目录区分；作用域一致 | not verified：部分失败、长探测与快照 |
+| M03 同上 | W 手动添加模型 | `P/Models.tsx` submitManualModel；`F/models` 表单/策略 | POST W/models | 必须选有效账号；可创建能力按账号限制 | not verified：ID 去重、上游真实可调用 |
+| M04 同上 | W 删除手动模型 | `P/Models.tsx` deleteManualModel | POST W/models/delete | 探测模型不提供删除，应使用停用 | not verified：刷新后持久性及 Chat 缓存 |
+| M05 同上 | W 启用/停用模型 | `P/Models.tsx` updateModelEnabled | modelsAPI.updateModel → W/models | 以 provider/accountRef/model 定位；通知目录变化 | not verified：实际路由排除与缓存失效 |
 | M06 同上 | W 切换账号默认模型 | `P/Models.tsx` updateModelDefault | 同上 defaultModel:true | 每账号保留默认；不能取消唯一默认；需先启用 | not verified：默认模型在客户端实效 |
 | M07 同上 | W 编辑模型价格/恢复 models.dev 原价 | `P/Models.tsx` submitModelPricing；`F/models/EditModelPricingModal.tsx` | modelsAPI.updateModel | 手工价与平台观测价不混算 | not verified：单位、精度、历史用量重算边界 |
 | M08 同上 | L 复制模型 ID；账号页返回 | `P/Models.tsx` | 剪贴板；`/accounts` | 复制完整 ID；返回不修改模型 | not verified：账号上下文/剪贴板 |

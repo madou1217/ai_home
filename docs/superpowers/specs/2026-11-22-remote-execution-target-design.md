@@ -470,7 +470,7 @@ aih agy models --json
 
 ```text
 provider=agy
-source=/v1/management/webui/openai-models/catalog
+source=/v1/management/webui/models/catalog
 data_count=0
 ```
 

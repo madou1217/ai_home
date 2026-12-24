@@ -16,7 +16,7 @@ import (
 // 这是策略模式的组合根：webuiopenaimodelswriteapi.Refresher 是策略接口，本文件提供
 // 「扇出到全部账号」的 Go 实现。每个 Provider 用哪个上游发现适配器由
 // application/accounts 的模型发现注册表决定，本文件不按 Provider 写分支，也不假设
-// 目录只服务某一家（路径里的 openai-models 只是 OpenAI 兼容的 /v1/models 响应形状）。
+// 目录面向全部 Provider（规范接口前缀为 /models，响应保持 OpenAI 兼容的模型列表形状）。
 //
 // 语义与 Node 旧实现一致：一次刷新枚举全部账号，逐个让 Go 用规范凭据重新探测上游并
 // 落库 account_models。扇出在 Go 内完成，Node 只发一个 POST，不再逐账号打管理 API。

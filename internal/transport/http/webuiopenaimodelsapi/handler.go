@@ -1,8 +1,9 @@
 // Package webuiopenaimodelsapi 提供 WebUI OpenAI 模型目录的 Go 部分读模型。
 //
-// Node 的 /v0/webui/openai-models 包含探测缓存状态（cached/source/sources/
-// scannedAccounts/firstError）、模型设置派生的管理目录（managedData/settingsUpdatedAt）、
-// 展示元数据（labels/metadata）、离开运行池账号的留档目录，以及 SSE 刷新任务。
+// Node 的旧路径 /v0/webui/openai-models（现规范公开路径为 /v0/webui/models/catalog）
+// 包含探测缓存状态（cached/source/sources/scannedAccounts/firstError）、模型设置派生的
+// 管理目录（managedData/settingsUpdatedAt）、展示元数据（labels/metadata）、
+// 离开运行池账号的留档目录，以及 SSE 刷新任务。
 //
 // 本包分两层：
 //   - aih.db 的 account_models 与 account_model_probes 是始终存在的真值来源，
@@ -202,7 +203,7 @@ var (
 //
 // 这些键不是「Go 没有真值来源」，而是由另一条 Go 契约完整提供；本端点不复制第二套
 // 实现，避免同一语义出现两个版本：
-//   - data / metadata / managedData.metadata：/v1/management/webui/openai-models/catalog
+//   - data / metadata / managedData.metadata：/v1/management/webui/models/catalog
 //     已从 account_models 与 model.metadata 插件给出来源与模态/推理档位。
 //   - cached / source / sources / scannedAccounts / firstError：探测聚合。真值在 aih.db
 //     的 account_model_probes，派生实现在 catalog 与 workspace/models。
@@ -211,7 +212,7 @@ var (
 //   - accountScope：Node accountRef 与 Go account_ref 不是同一个值，本端点不支持过滤；
 //     catalog 的 ?accountRef= 作用域由 catalog 处理器负责。
 //   - data.*：单个模型项的展示/设置字段，属于 catalog 的 data[] 形状。
-//   - SSE：watch 与 refresh 任务由 /v1/management/webui/openai-models/{watch,refresh} 承担。
+//   - SSE：watch 与 refresh 任务由 /v1/management/webui/models/{watch,refresh} 承担。
 var legacyUnfilledFieldKeys = []string{
 	"endpoint",
 	"cached",

@@ -20,10 +20,10 @@ import (
 // 模型别名写入口（/v1/management/webui/model-aliases 及 /{id}/toggle 等子路径）已由
 // composition/router 挂载 handlers.modelAliasesWebUI（prefix "/" 匹配），此处不重复注册以免
 // http.ServeMux 模式冲突。
-// 同样，webuiopenaimodelsapi（GET /openai-models）与 webuiopenaimodelswriteapi
-// （POST /openai-models/refresh、/delete）仍保留在 webuiroutes.go 中以维持管理面既有契约；
-// 浏览器数据面的 /v0/webui/openai-models* 由本切片逐条改写到完整模型目录处理器，
-// 不再复用只读处理器（旧 catch-all 会让 POST /refresh 落到只读处理器返回 405）。
+// 规范模型目录接口使用 /models 前缀（/v0/webui/models* 公开路径由 router 从管理路径自动派生）；
+// 旧的 /openai-models* 公开与管理路径仍保留为兼容别名，但不再是前端调用目标。
+// webuiopenaimodelsapi（GET /openai-models）与 webuiopenaimodelswriteapi
+// （POST /openai-models/refresh、/delete）仍保留在 webuiroutes.go 中以维持管理面既有契约。
 func buildWebUIModelsRulesRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error) {
 	if dependencies.Authorizer == nil || dependencies.Store == nil {
 		return nil, nil
@@ -86,6 +86,7 @@ func buildWebUIModelsRulesRoutes(dependencies webuiRouteDependencies) ([]webuiRo
 		{Pattern: "PUT /v0/webui/upstream-error-mapping-groups/{id}", Handler: webuipublicalias.Rewrite("/v0/webui/upstream-error-mapping-groups", upstreammappingapi.WebUIPath, upstreamMappingsHandler)},
 		{Pattern: "DELETE /v0/webui/upstream-error-mapping-groups/{id}", Handler: webuipublicalias.Rewrite("/v0/webui/upstream-error-mapping-groups", upstreammappingapi.WebUIPath, upstreamMappingsHandler)},
 		{Pattern: "POST /v0/webui/upstream-error-mapping-groups/{id}/toggle", Handler: webuipublicalias.Rewrite("/v0/webui/upstream-error-mapping-groups", upstreammappingapi.WebUIPath, upstreamMappingsHandler)},
+		// 规范模型目录接口：公开 /v0/webui/models* 由 router 自动派生。
 		{Pattern: "GET " + webuimodelsyncapi.CatalogPath, Handler: modelsSyncHandler},
 		{Pattern: "GET " + webuimodelsyncapi.PricingConfigPath, Handler: modelsSyncHandler},
 		{Pattern: "PUT " + webuimodelsyncapi.PricingConfigPath, Handler: modelsSyncHandler},
@@ -94,8 +95,7 @@ func buildWebUIModelsRulesRoutes(dependencies webuiRouteDependencies) ([]webuiRo
 		{Pattern: "POST " + webuimodelsyncapi.CatalogDeletePath, Handler: modelsSyncHandler},
 		{Pattern: "POST " + webuimodelsyncapi.CatalogRefreshPath, Handler: modelsSyncHandler},
 		{Pattern: "GET " + webuimodelsyncapi.WatchPath, Handler: modelsSyncHandler},
-		// 浏览器数据面：公开路径与管理路径不同构，逐条改写到同一处理器。
-		// 查询串（accountRef）与方法由处理器原样消费，refresh 返回 202 + 作业。
+		// 旧 /openai-models 公开路径兼容（只改路径，查询串、方法与请求体原样保留）。
 		{Pattern: "GET /v0/webui/openai-models", Handler: webuipublicalias.RewritePath(webuimodelsyncapi.CatalogPath, modelsSyncHandler)},
 		{Pattern: "GET /v0/webui/openai-models/pricing-config", Handler: webuipublicalias.RewritePath(webuimodelsyncapi.PricingConfigPath, modelsSyncHandler)},
 		{Pattern: "PUT /v0/webui/openai-models/pricing-config", Handler: webuipublicalias.RewritePath(webuimodelsyncapi.PricingConfigPath, modelsSyncHandler)},
@@ -104,5 +104,14 @@ func buildWebUIModelsRulesRoutes(dependencies webuiRouteDependencies) ([]webuiRo
 		{Pattern: "POST /v0/webui/openai-models/refresh", Handler: webuipublicalias.RewritePath(webuimodelsyncapi.CatalogRefreshPath, modelsSyncHandler)},
 		{Pattern: "POST /v0/webui/openai-models/delete", Handler: webuipublicalias.RewritePath(webuimodelsyncapi.CatalogDeletePath, modelsSyncHandler)},
 		{Pattern: "GET /v0/webui/openai-models/watch", Handler: webuipublicalias.RewritePath(webuimodelsyncapi.WatchPath, modelsSyncHandler)},
+		// 旧管理面模型目录路径兼容（不派生新的公开别名）。
+		{Pattern: "POST /v1/management/webui/openai-models", Handler: webuipublicalias.RewritePath(webuimodelsyncapi.BasePath, modelsSyncHandler), SkipPublicAlias: true},
+		{Pattern: "PATCH /v1/management/webui/openai-models", Handler: webuipublicalias.RewritePath(webuimodelsyncapi.BasePath, modelsSyncHandler), SkipPublicAlias: true},
+		{Pattern: "GET /v1/management/webui/openai-models/catalog", Handler: webuipublicalias.RewritePath(webuimodelsyncapi.CatalogPath, modelsSyncHandler), SkipPublicAlias: true},
+		{Pattern: "GET /v1/management/webui/openai-models/pricing-config", Handler: webuipublicalias.RewritePath(webuimodelsyncapi.PricingConfigPath, modelsSyncHandler), SkipPublicAlias: true},
+		{Pattern: "PUT /v1/management/webui/openai-models/pricing-config", Handler: webuipublicalias.RewritePath(webuimodelsyncapi.PricingConfigPath, modelsSyncHandler), SkipPublicAlias: true},
+		{Pattern: "POST /v1/management/webui/openai-models/catalog/delete", Handler: webuipublicalias.RewritePath(webuimodelsyncapi.CatalogDeletePath, modelsSyncHandler), SkipPublicAlias: true},
+		{Pattern: "POST /v1/management/webui/openai-models/catalog/refresh", Handler: webuipublicalias.RewritePath(webuimodelsyncapi.CatalogRefreshPath, modelsSyncHandler), SkipPublicAlias: true},
+		{Pattern: "GET /v1/management/webui/openai-models/watch", Handler: webuipublicalias.RewritePath(webuimodelsyncapi.WatchPath, modelsSyncHandler), SkipPublicAlias: true},
 	}, nil
 }

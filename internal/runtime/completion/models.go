@@ -176,7 +176,7 @@ func readAccountModelRows(aiHome, provider string) []accountModelRow {
 // readAccountModelIDs 读取整台 server 的有效模型（跨全部 Provider，按模型去重）。
 //
 // 这是「网关池」的唯一事实源：account_models 是服务端每次探测后落盘的结果，
-// 也是 /v1/management/webui/openai-models/catalog 的派生来源。
+// 也是 /v1/management/webui/models/catalog 的派生来源。
 //
 // 曾经这里读 run/harness/pi/pool/models.json ——那是一个 **11-17 的历史投影文件**，
 // 早已无人写入，却仍在被当作「网关池」使用。实测它比 account_models 落后 8 天：

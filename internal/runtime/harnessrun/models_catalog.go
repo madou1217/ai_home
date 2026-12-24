@@ -12,7 +12,7 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/accounts/managementapi"
 )
 
-const modelsCatalogPath = "/v1/management/webui/openai-models/catalog"
+const modelsCatalogPath = "/v1/management/webui/models/catalog"
 
 // Only decode the public model projection. Account profile, pricing and other
 // catalog fields are intentionally not forwarded to CLI output.

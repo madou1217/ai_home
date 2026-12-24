@@ -1,17 +1,16 @@
 // Package webuimodelsyncapi 提供 WebUI 模型管理页的完整 Go 读写与实时观测接口。
 //
-// 路由前缀与职责：
+// 路由前缀与职责（与 /v0/webui/models* 公开路径同构）：
 //
-//	GET   /v1/management/webui/openai-models/catalog          读取完整 OpenAI/WebUI 模型目录（支持 ?accountRef= 与 ETag 304）
-//	POST  /v1/management/webui/openai-models                  手动添加账号模型（app-state + aih.db 策略双写）
-//	PATCH /v1/management/webui/openai-models                  更新账号模型启停/默认/备注/自定义单价
-//	POST  /v1/management/webui/openai-models/catalog/delete   删除自定义模型设置并还原 inherit 策略
-//	POST  /v1/management/webui/openai-models/catalog/refresh  异步 202 触发单账号或全局模型目录刷新
-//	GET   /v1/management/webui/openai-models/watch            SSE 推送目录刷新作业快照与状态事件
+//	GET   /v1/management/webui/models/catalog     读取完整 WebUI 模型目录（支持 ?accountRef= 与 ETag 304）
+//	POST  /v1/management/webui/models             手动添加账号模型（app-state + aih.db 策略双写）
+//	PATCH /v1/management/webui/models             更新账号模型启停/默认/备注/自定义单价
+//	POST  /v1/management/webui/models/delete      删除自定义模型设置并还原 inherit 策略
+//	POST  /v1/management/webui/models/refresh     异步 202 触发单账号或全局模型目录刷新
+//	GET   /v1/management/webui/models/watch       SSE 推送目录刷新作业快照与状态事件
+//	GET   /v1/management/webui/models/pricing-config  读写自定义价格来源配置
 //
-// 为何不使用 /openai-models、/openai-models/refresh、/openai-models/delete：
-// 既有 webuiopenaimodelsapi 与 webuiopenaimodelswriteapi 已在 webuiroutes.go 挂载这三条
-// 契约路径且有独立单测守门；本包采用同源非冲突路径承接完整 WebUI 代理，零回退到 Node 缓存。
+// 旧 /openai-models 路径由路由层保留为兼容别名；本包只按规范常量分派。
 package webuimodelsyncapi
 
 import (
@@ -48,18 +47,18 @@ import (
 )
 
 const (
-	// BasePath 是手动模型创建（POST）与模型更新（PATCH）的规范路径。
-	BasePath = "/v1/management/webui/openai-models"
-	// CatalogPath 是完整 WebUI 模型目录读取路径（避免与旧只读契约冲突）。
-	CatalogPath = "/v1/management/webui/openai-models/catalog"
+	// BasePath 是模型目录读写（POST/PATCH）的规范路径。
+	BasePath = "/v1/management/webui/models"
+	// CatalogPath 是完整 WebUI 模型目录读取路径。
+	CatalogPath = BasePath + "/catalog"
 	// PricingConfigPath 是自定义价格来源配置的读写路径。
-	PricingConfigPath = "/v1/management/webui/openai-models/pricing-config"
+	PricingConfigPath = BasePath + "/pricing-config"
 	// CatalogDeletePath 是删除自定义模型设置并还原账号策略的路径。
-	CatalogDeletePath = "/v1/management/webui/openai-models/catalog/delete"
+	CatalogDeletePath = BasePath + "/delete"
 	// CatalogRefreshPath 是异步 202 触发模型目录刷新的路径。
-	CatalogRefreshPath = "/v1/management/webui/openai-models/catalog/refresh"
+	CatalogRefreshPath = BasePath + "/refresh"
 	// WatchPath 是模型目录刷新作业的 SSE 事件流路径。
-	WatchPath = "/v1/management/webui/openai-models/watch"
+	WatchPath = BasePath + "/watch"
 )
 
 const (

@@ -95,7 +95,7 @@
     vendor/tokenUsageSource，属超集。
   - sessions/projects：Session 必填字段齐全，model/preview 由 previews 接口按需补齐；
     chat-sessions 返回 Session 的全部字段。
-  - models / openai-models：覆盖 `WebUiModelsResponse` 与 `WebUiOpenAIModelsResponse`
+  - `/v0/webui/models` 与 `/v0/webui/models/catalog`：覆盖 `WebUiModelsResponse` 与 `WebUiOpenAIModelsResponse`
     的键，并在 data 项上多出 account_refs/aih_modalities/providers。
   - auth job：覆盖 `AccountAddJob` 的必需字段，并多出 logs/exitCode/pid/
     verificationUri/lastOutputAt 等运行态键。

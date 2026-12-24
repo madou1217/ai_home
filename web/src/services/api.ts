@@ -2196,7 +2196,7 @@ export const modelsAPI = {
   listOpenAICompatible: async (options: ModelCatalogRequestOptions = {}): Promise<WebUiOpenAIModelsResponse> => {
     const params: Record<string, string> = {};
     appendModelCatalogParams(params, options);
-    const response = await api.get<WebUiOpenAIModelsResponse>('/webui/openai-models', {
+    const response = await api.get<WebUiOpenAIModelsResponse>('/webui/models/catalog', {
       params: Object.keys(params).length > 0 ? params : undefined
     });
     const metadata = response.data.metadata || {};
@@ -2220,7 +2220,7 @@ export const modelsAPI = {
     enabled?: boolean;
     customPricing?: CustomPricing | null;
   }) => {
-    const response = await api.post('/webui/openai-models', payload);
+    const response = await api.post('/webui/models', payload);
     return response.data;
   },
   updateModel: async (payload: {
@@ -2235,17 +2235,17 @@ export const modelsAPI = {
     // undefined = 不修改；null = 恢复默认；[] = 禁止所有档位。
     relayEfforts?: string[] | null;
   }) => {
-    const response = await api.patch('/webui/openai-models', payload);
+    const response = await api.patch('/webui/models', payload);
     return response.data;
   },
   deleteModel: async (payload: { id: string; accountRef: string; provider?: string }) => {
-    const response = await api.post('/webui/openai-models/delete', payload);
+    const response = await api.post('/webui/models/delete', payload);
     return response.data;
   },
   refreshOpenAICompatible: async (options: ModelCatalogRequestOptions = {}): Promise<WebUiOpenAIModelsRefreshResponse> => {
     const params: Record<string, string> = {};
     appendModelCatalogParams(params, options);
-    const response = await api.post<WebUiOpenAIModelsRefreshResponse>('/webui/openai-models/refresh', null, {
+    const response = await api.post<WebUiOpenAIModelsRefreshResponse>('/webui/models/refresh', null, {
       params: Object.keys(params).length > 0 ? params : undefined
     });
     return response.data;
@@ -2255,7 +2255,7 @@ export const modelsAPI = {
     onSnapshot?: (jobs: WebUiOpenAIModelsJob[]) => void;
     onError?: () => void;
   }) => {
-    const eventSource = guardedWebUiEventSource('/v0/webui/openai-models/watch');
+    const eventSource = guardedWebUiEventSource('/v0/webui/models/watch');
     eventSource.onmessage = (event) => {
       try {
         const payload = JSON.parse(String(event.data || '{}'));

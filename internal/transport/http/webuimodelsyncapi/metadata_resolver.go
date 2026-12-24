@@ -9,7 +9,7 @@ import (
 )
 
 // resolveMetadataMap 只经插件契约的 Resolver 取元数据。
-// 返回 map 是为了保持 /v0/webui/openai-models 既有的 metadata 形状不变。
+// 返回 map 是为了保持 /v0/webui/models/catalog 既有的 metadata 形状不变。
 //
 // 未接线或来源失败时返回 nil，由调用方省略该条目；来源明确返回 unknown 时
 // 仍会输出 metadataStatus=unknown，让 UI 能区分「没有来源」和「模型未知」。

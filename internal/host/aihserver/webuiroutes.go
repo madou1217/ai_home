@@ -938,8 +938,8 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		return nil, fmt.Errorf("创建管理密钥轮换接口失败: %w", err)
 	}
 	// 模型目录刷新：Go 侧按账号扇出，Provider 适配器由各自的模型发现模块注册。
-	// 这里不按 Provider 写分支——「openai-models」只是 OpenAI 兼容的响应形状，
-	// 不是 Provider 范围。依赖缺失时保持 nil，写接口返回 501。
+	// 这里不按 Provider 写分支——模型目录响应保持 OpenAI 兼容形状，
+	// 但不是 Provider 范围。依赖缺失时保持 nil，写接口返回 501。
 	modelCatalogRefresher := newWebUIModelCatalogRefresher(
 		dependencies.Store,
 		dependencies.ModelRefresher,
@@ -1122,8 +1122,9 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		{Pattern: "PUT " + webuimodelsettingsapi.Path, Handler: modelsSettings},
 		{Pattern: "POST " + webuimodelsettingsapi.Path, Handler: modelsSettings},
 		{Pattern: "GET " + webuiopenaimodelsapi.Path, Handler: openaiModelsRead},
-		// 浏览器数据面（/v0/webui/openai-models*）由 buildWebUIModelsRulesRoutes
-		// 逐条接到完整模型目录处理器；这里保留只读管理契约，避免方法落到错处理器。
+		// 浏览器数据面（/v0/webui/models*）由 router 从规范管理路由自动派生，
+		// 旧 /v0/webui/openai-models* 兼容别名由 buildWebUIModelsRulesRoutes 承接；
+		// 这里保留只读管理契约，避免方法落到错处理器。
 		{Pattern: "GET " + webuiarchivedsessionsapi.Path, Handler: archivedSessions},
 		{Pattern: "POST " + webuimobileaccountapi.SetMobilePath, Handler: setMobile},
 		{Pattern: "POST " + webuimobileaccountapi.ClearMobilePath, Handler: clearMobile},

@@ -99,7 +99,7 @@ type ProbeStatus struct {
 	NextAttemptAt int64 `json:"nextAttemptAt,omitempty"`
 }
 
-// CatalogResponse 对齐 WebUI /v0/webui/openai-models 的完整响应形状。
+// CatalogResponse 对齐 WebUI /v0/webui/models/catalog 的完整响应形状。
 type CatalogResponse struct {
 	OK              bool                         `json:"ok"`
 	Endpoint        string                       `json:"endpoint"`

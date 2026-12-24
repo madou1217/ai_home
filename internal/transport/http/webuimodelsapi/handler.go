@@ -155,7 +155,7 @@ type accountView struct {
 // 本端点不输出的键及原因（仅文档用途，不进入响应）：
 //
 //   - models：provider->ids 的展示目录。本包按 provider/账号/模型维度输出同一批模型，
-//     目录聚合由 /v1/management/webui/openai-models/catalog 负责，不复制第二套。
+//     目录聚合由 /v1/management/webui/models/catalog 负责，不复制第二套。
 //   - selectableByAccountRef / defaultByAccountRef：以 Node 账号 ref 为键的聚合集合；
 //     本包已把同等开关事实放在 model_details[].setting，但不复制一份 Node-ref 键的集合，
 //     避免跨端身份误用。

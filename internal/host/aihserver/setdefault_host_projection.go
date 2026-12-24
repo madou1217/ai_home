@@ -113,7 +113,7 @@ func readHostProjectionServerConfig(aiHomeDir string) hostProjectionServerConfig
 // readHostProjectionModels 返回网关可路由的全部模型，供 opencode 网关档的
 // models 列表使用。
 //
-// 来源是 account_models 的有效行（与 /v1/management/webui/openai-models/catalog
+// 来源是 account_models 的有效行（与 /v1/management/webui/models/catalog
 // 同源）。曾经这里读 app_kv 的 cache:webui-models-snapshot.json——那是 Node 时代
 // 遗留的缓存键，Go 侧只有 reader 没有 writer，实测停更在 11-19，比 account_models
 // 落后两天，会漏掉新探测到的模型。

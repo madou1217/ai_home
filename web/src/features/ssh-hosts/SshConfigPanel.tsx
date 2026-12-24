@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AutoComplete, Card, Empty, Form, Input, message, Popconfirm, Space, Spin } from 'antd';
+import { AutoComplete, Card, Empty, Form, Input, message, Popconfirm, Space, Spin, Tooltip } from 'antd';
 import { ModalForm } from '@ant-design/pro-components';
 import {
   ApiOutlined,
@@ -82,10 +82,22 @@ const jumpTokens = (host: SshConfigHost): string[] => {
 
 const staticChainText = (host: SshConfigHost): string => {
   const target = host.aliases[0] || '目标';
-  if (!hostCanTest(host) && !host.hostName) return '默认/通配规则段';
+  if (!hostCanTest(host) && !host.hostName) return '默认 / 通配规则段';
   const jumps = jumpTokens(host);
-  if (jumps.length === 0) return `直连：本机 → ${target}`;
+  if (jumps.length === 0) return `本机 → ${target}`;
   return ['本机', ...jumps, target].join(' → ');
+};
+
+const identityCompactText = (host: SshConfigHost): string => {
+  const files = host.identityFiles || [];
+  if (files.length === 0) return 'Agent / 默认私钥';
+  const first = files[0];
+  return files.length > 1 ? `${first} +${files.length - 1}` : first;
+};
+
+const isRuleHost = (host: SshConfigHost): boolean => {
+  const alias = (host.aliases[0] || '').trim();
+  return !host.hostName && /[*?!]/.test(alias);
 };
 
 const resolvedChainText = (response: SshConfigProbeResponse): string => {
@@ -308,15 +320,19 @@ export default function SshConfigPanel() {
     <div className="ssh-config-panel">
       <div className="ssh-config-toolbar">
         <div className="ssh-config-toolbar-info">
-          <SettingStatusTag
-            status={snapshot.exists ? 'saved' : 'unset'}
-            label={snapshot.exists ? '配置文件已存在' : '保存后创建配置文件'}
-            compact
-            live="off"
-          />
-          <code className="ssh-config-path" title={snapshot.path}>{snapshot.path}</code>
+          <span className={`ssh-config-file-state${snapshot.exists ? ' ssh-config-file-state--ready' : ''}`}>
+            <span className="ssh-config-file-dot" aria-hidden />
+            {snapshot.exists ? '已存在' : '保存后创建'}
+          </span>
+          <code className="ssh-config-path" title={snapshot.path}>~/.ssh/config</code>
+          <span className="ssh-config-count">{snapshot.hosts.length} 个 Host</span>
+          {snapshot.hosts.some((host) => jumpTokens(host).length > 0) ? (
+            <span className="ssh-config-count">
+              {snapshot.hosts.filter((host) => jumpTokens(host).length > 0).length} 条跳板链
+            </span>
+          ) : null}
           {snapshot.preservedSections > 0 ? (
-            <span className="ssh-config-preserved">已原样保留 {snapshot.preservedSections} 个 Match 段</span>
+            <span className="ssh-config-preserved">保留 {snapshot.preservedSections} 个 Match 段</span>
           ) : null}
         </div>
         <Space size={6} wrap>
@@ -339,7 +355,7 @@ export default function SshConfigPanel() {
           />
         </div>
       ) : (
-        <div className="ssh-card-list">
+        <div className="ssh-card-list ssh-config-card-list">
           {snapshot.hosts.map((host) => {
             const key = hostKey(host);
             const testState = testStates[key];
@@ -358,107 +374,74 @@ export default function SshConfigPanel() {
             const jumps = jumpTokens(host);
             const canTest = hostCanTest(host);
             const usesProxyCommand = hostHasProxyCommand(host);
-            const identitySummary = (host.identityFiles || []).length > 0
+            const showTag = testing || Boolean(testState?.result) || Boolean(testState?.operationError);
+            const ruleHost = isRuleHost(host);
+            const identityFull = (host.identityFiles || []).length > 0
               ? (host.identityFiles || []).join(', ')
               : 'SSH Agent / 默认私钥';
-            const showTag = testing || Boolean(testState?.result) || Boolean(testState?.operationError);
+            const otherDirectives = host.other || [];
+            const probeTip = usesProxyCommand
+              ? '该 Host 使用 ProxyCommand（原样保留），链路探测只支持直连 / ProxyJump'
+              : (canTest ? '按当前 ~/.ssh/config 解析 ProxyJump 链路并真实探测' : '通配符或特殊 Host 不能直接探测');
+            const resolvedText = testState?.result ? resolvedChainText(testState.result) : '';
+            const failureText = testState?.operationError || probeFailureDetail;
 
             return (
-              <Card key={key} bordered={false} className="ssh-list-card hud-panel hud-panel--sm">
-                <div className="ssh-list-card-head">
-                  <div className="ssh-list-card-title">
-                    <div className="ssh-list-card-name-row">
-                      {showTag ? (
-                        <SettingStatusTag
-                          status={statusTone}
-                          label={statusLabel}
-                          detail={probeFailureDetail || undefined}
-                          compact
-                        />
-                      ) : null}
-                      <span className="ssh-list-card-name" title={host.aliases.join(' ')}>
-                        {host.aliases.join(' ') || '未命名 Host'}
-                      </span>
-                    </div>
-                    <code className="ssh-list-card-endpoint" title={hostTargetText(host)}>
+              <Card
+                key={key}
+                bordered={false}
+                className={`ssh-list-card ssh-config-card hud-panel hud-panel--sm${ruleHost ? ' ssh-config-card--rule' : ''}`}
+              >
+                <div className="ssh-config-card-head">
+                  <div className="ssh-config-card-identity">
+                    {showTag ? (
+                      <SettingStatusTag
+                        status={statusTone}
+                        label={statusLabel}
+                        detail={probeFailureDetail || undefined}
+                        compact
+                      />
+                    ) : null}
+                    <span className="ssh-config-card-alias" title={host.aliases.join(' ')}>
+                      {host.aliases.join(' ') || '未命名 Host'}
+                    </span>
+                    <code className="ssh-config-card-target" title={hostTargetText(host)}>
                       {hostTargetText(host)}
                     </code>
+                    {jumps.length > 0 ? (
+                      <span className="ssh-config-mode-pill ssh-config-mode-pill--jump">
+                        ProxyJump · {jumps.length} 跳
+                      </span>
+                    ) : (
+                      <span className="ssh-config-mode-pill">{ruleHost ? '规则' : '直连'}</span>
+                    )}
                   </div>
 
-                  <div className="ssh-list-card-badges">
-                    <span className="ssh-config-mode-pill">
-                      {jumps.length > 0 ? `ProxyJump · ${jumps.length} 跳` : '直连'}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="ssh-list-card-facts">
-                  <span className="ssh-fact-item ssh-fact-item--wide">
-                    <em>跳板链路</em>
-                    <strong className="ssh-config-chain-text">{staticChainText(host)}</strong>
-                  </span>
-                  <span className="ssh-fact-item">
-                    <em>目标主机</em>
-                    <strong>{host.hostName || host.aliases[0] || '未设置'}</strong>
-                  </span>
-                  <span className="ssh-fact-item">
-                    <em>用户名</em>
-                    <strong>{host.user || '当前用户'}</strong>
-                  </span>
-                  <span className="ssh-fact-item">
-                    <em>端口</em>
-                    <strong>{host.port || 22}</strong>
-                  </span>
-                  <span className="ssh-fact-item ssh-fact-item--wide">
-                    <em>身份文件</em>
-                    <strong>{identitySummary}</strong>
-                  </span>
-                  {testState?.result?.chain?.length ? (
-                    <span className="ssh-fact-item ssh-fact-item--wide">
-                      <em>测试解析链路</em>
-                      <strong>{resolvedChainText(testState.result)}</strong>
-                    </span>
-                  ) : null}
-                  <span className="ssh-fact-item">
-                    <em>最近探测</em>
-                    <strong>{testing ? '探测中…' : formatSshProbeTime(testState?.testedAt)}</strong>
-                  </span>
-                  {host.other && host.other.length > 0 ? (
-                    <span className="ssh-fact-item ssh-fact-item--wide">
-                      <em>其他参数（原样保留）</em>
-                      <strong className="ssh-config-other-inline">
-                        {host.other.map((directive) => `${directive.key} ${directive.value}`.trim()).join(' · ')}
-                      </strong>
-                    </span>
-                  ) : null}
-                  {testState?.operationError || probeFailureDetail ? (
-                    <span className="ssh-fact-item ssh-fact-item--error ssh-fact-item--wide">
-                      <em>探测异常</em>
-                      <strong>{testState?.operationError || probeFailureDetail}</strong>
-                    </span>
-                  ) : null}
-                </div>
-
-                <div className="ssh-list-card-footer">
-                  <Space size={6} wrap>
-                    <Button
-                      size="small"
-                      icon={<ApiOutlined />}
-                      loading={testing}
-                      disabled={!canTest || usesProxyCommand}
-                      title={usesProxyCommand
-                        ? '该 Host 使用 ProxyCommand（原样保留），链路探测只支持直连 / ProxyJump'
-                        : (canTest ? '按当前 ~/.ssh/config 解析 ProxyJump 链路并真实探测' : '通配符或特殊 Host 不能直接探测')}
-                      onClick={() => void handleTestHost(host)}
-                    >
-                      探测链路
-                    </Button>
-                  </Space>
-
-                  <Space size={6} wrap>
-                    <Button size="small" icon={<EditOutlined />} onClick={() => openHostModal(host)}>
-                      编辑
-                    </Button>
+                  <div className="ssh-config-card-actions">
+                    <Tooltip title={probeTip}>
+                      <span className="ssh-config-action-tooltip">
+                        <Button
+                          size="small"
+                          icon={<ApiOutlined />}
+                          loading={testing}
+                          disabled={!canTest || usesProxyCommand}
+                          className="ssh-config-probe-btn"
+                          aria-label={`探测 ${host.aliases.join(' ')}`}
+                          onClick={() => void handleTestHost(host)}
+                        >
+                          探测
+                        </Button>
+                      </span>
+                    </Tooltip>
+                    <Tooltip title="编辑 Host 配置">
+                      <Button
+                        size="small"
+                        type="text"
+                        icon={<EditOutlined />}
+                        aria-label="编辑 Host 配置"
+                        onClick={() => openHostModal(host)}
+                      />
+                    </Tooltip>
                     <Popconfirm
                       title={`确认从 ~/.ssh/config 删除 Host ${host.aliases.join(' ')}？`}
                       onConfirm={() => void handleDeleteHost(host)}
@@ -466,12 +449,69 @@ export default function SshConfigPanel() {
                       cancelText="取消"
                       disabled={saving}
                     >
-                      <Button size="small" danger icon={<DeleteOutlined />} disabled={saving}>
-                        删除
-                      </Button>
+                      <Button
+                        size="small"
+                        type="text"
+                        danger
+                        icon={<DeleteOutlined />}
+                        disabled={saving}
+                        aria-label="删除 Host"
+                        title="删除 Host"
+                      />
                     </Popconfirm>
-                  </Space>
+                  </div>
                 </div>
+
+                <div className="ssh-config-card-meta">
+                  <span className="ssh-config-meta-chip ssh-config-meta-chip--chain" title={staticChainText(host)}>
+                    <span className="ssh-config-meta-label">链路</span>
+                    <span className="ssh-config-chain-text">{staticChainText(host)}</span>
+                  </span>
+                  <span className="ssh-config-meta-chip" title={identityFull}>
+                    <span className="ssh-config-meta-label">身份</span>
+                    <span className="ssh-config-meta-value">{identityCompactText(host)}</span>
+                  </span>
+                  {otherDirectives.length > 0 ? (
+                    <Tooltip
+                      title={(
+                        <div className="ssh-config-other-tooltip">
+                          <div className="ssh-config-other-tooltip-title">原样保留的其他参数</div>
+                          {otherDirectives.map((directive, index) => (
+                            <div className="ssh-config-other-tooltip-row" key={`${directive.key}-${index}`}>
+                              <span>{directive.key}</span>
+                              <code>{directive.value || '（空）'}</code>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      placement="bottom"
+                    >
+                      <span className="ssh-config-meta-chip ssh-config-meta-chip--clickable">
+                        <span className="ssh-config-meta-label">其他</span>
+                        <span className="ssh-config-meta-value">{otherDirectives.length} 项</span>
+                      </span>
+                    </Tooltip>
+                  ) : null}
+                  <span className="ssh-config-meta-chip ssh-config-meta-chip--time">
+                    <span className="ssh-config-meta-label">探测</span>
+                    <span className="ssh-config-meta-value">
+                      {testing ? '探测中…' : formatSshProbeTime(testState?.testedAt)}
+                    </span>
+                  </span>
+                </div>
+
+                {resolvedText ? (
+                  <div className="ssh-config-card-resolved" title={resolvedText}>
+                    <span className="ssh-config-meta-label">解析</span>
+                    <span className="ssh-config-chain-text">{resolvedText}</span>
+                  </div>
+                ) : null}
+                {failureText ? (
+                  <div className="ssh-config-card-error" title={failureText}>
+                    <span className="ssh-config-meta-label">异常</span>
+                    <span>{failureText}</span>
+                  </div>
+                ) : null}
               </Card>
             );
           })}

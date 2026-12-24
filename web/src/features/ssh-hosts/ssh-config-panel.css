@@ -1,41 +1,68 @@
 .ssh-config-panel {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: 10px;
   min-width: 0;
 }
 
+/* 顶部信息条：文件状态 + 路径 + 统计，紧凑单行 */
 .ssh-config-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: 8px 12px;
+  padding: 7px 10px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-sunken);
 }
 
 .ssh-config-toolbar-info {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: 4px 10px;
   min-width: 0;
+}
+
+.ssh-config-file-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--color-muted);
   font-size: var(--hos-text-micro);
+  white-space: nowrap;
+}
+
+.ssh-config-file-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-muted);
+}
+
+.ssh-config-file-state--ready .ssh-config-file-dot {
+  background: var(--color-success);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-success) 18%, transparent);
 }
 
 .ssh-config-path {
+  color: var(--color-heading);
   font-family: var(--font-mono);
   font-size: var(--hos-text-micro);
-  color: var(--color-muted-strong);
-  overflow-wrap: anywhere;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
+.ssh-config-count,
 .ssh-config-preserved {
   color: var(--color-muted);
+  font-size: var(--hos-text-micro);
+  white-space: nowrap;
 }
 
 .ssh-config-load-error {
-  padding: var(--space-2) var(--space-3);
+  padding: 6px 10px;
   border: 1px solid var(--color-danger);
   color: var(--color-danger);
   font-size: var(--hos-text-micro);
@@ -47,23 +74,266 @@
   margin-top: var(--space-3);
 }
 
+.ssh-config-panel > .ssh-empty-panel {
+  padding: var(--space-8) var(--space-4);
+}
+
+/* 紧凑卡片：一行身份 + 一行元数据，动作收在右侧 */
+.ssh-config-card-list {
+  gap: 8px;
+}
+
+.ssh-config-card.ant-card {
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+}
+
+.ssh-config-card.ant-card:hover {
+  border-color: color-mix(in srgb, var(--color-accent) 42%, var(--color-border));
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--color-accent) 10%, transparent);
+}
+
+.ssh-config-card.ant-card > .ant-card-body {
+  padding: 9px 12px 10px;
+}
+
+.ssh-config-card--rule.ant-card {
+  background: color-mix(in srgb, var(--color-surface-sunken) 46%, var(--color-surface));
+}
+
+.ssh-config-card--rule .ssh-config-card-alias {
+  color: var(--color-muted-strong);
+}
+
+.ssh-config-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.ssh-config-card-identity {
+  display: flex;
+  flex: 1 1 280px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  min-width: 0;
+}
+
+.ssh-config-card-alias {
+  max-width: 240px;
+  overflow: hidden;
+  color: var(--color-heading);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ssh-config-card-target {
+  max-width: min(340px, 48vw);
+  overflow: hidden;
+  color: var(--color-muted-strong);
+  font-family: var(--font-mono);
+  font-size: var(--hos-text-micro);
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .ssh-config-mode-pill {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
+  height: 20px;
+  padding: 0 7px;
   border: 1px solid var(--color-border);
   background: var(--color-surface-sunken);
   color: var(--color-muted-strong);
   font-family: var(--font-mono);
-  font-size: var(--hos-text-micro);
+  font-size: 10px;
+  letter-spacing: 0.02em;
   white-space: nowrap;
 }
 
-.ssh-config-chain-text,
-.ssh-config-other-inline {
-  overflow-wrap: anywhere;
+.ssh-config-mode-pill--jump {
+  border-color: color-mix(in srgb, var(--color-accent) 35%, var(--color-border));
+  background: color-mix(in srgb, var(--color-accent) 7%, var(--color-surface));
+  color: var(--color-accent);
 }
 
+.ssh-config-card-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+}
+
+.ssh-config-action-tooltip {
+  display: inline-flex;
+}
+
+.ssh-config-card-actions .ant-btn {
+  color: var(--color-muted-strong);
+}
+
+.ssh-config-card-actions .ant-btn:hover {
+  background: var(--color-surface-sunken);
+  color: var(--color-heading);
+}
+
+.ssh-config-card-actions .ant-btn.ssh-config-probe-btn {
+  height: 24px;
+  padding: 0 8px;
+  color: var(--color-accent);
+  font-size: 11px;
+}
+
+.ssh-config-card-actions .ant-btn.ssh-config-probe-btn:hover {
+  border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
+  background: color-mix(in srgb, var(--color-accent) 7%, var(--color-surface));
+}
+
+.ssh-config-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+  margin-top: 7px;
+}
+
+.ssh-config-meta-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ssh-config-meta-chip--chain {
+  padding: 2px 7px;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 18%, var(--color-border));
+  background: color-mix(in srgb, var(--color-accent) 4%, var(--color-surface-sunken));
+}
+
+.ssh-config-meta-chip--clickable {
+  padding: 1px 6px;
+  border: 1px dashed var(--color-border);
+  cursor: default;
+  transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+}
+
+.ssh-config-meta-chip--clickable:hover {
+  border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
+  background: color-mix(in srgb, var(--color-accent) 5%, var(--color-surface));
+  color: var(--color-heading);
+}
+
+.ssh-config-meta-label {
+  flex: 0 0 auto;
+  color: var(--color-muted);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.ssh-config-meta-value,
+.ssh-config-chain-text {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--hos-text-micro);
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ssh-config-meta-value {
+  max-width: 260px;
+  color: var(--color-muted-strong);
+}
+
+.ssh-config-chain-text {
+  max-width: min(560px, 64vw);
+  color: var(--color-heading);
+}
+
+.ssh-config-card-resolved,
+.ssh-config-card-error {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--color-border);
+  font-size: var(--hos-text-micro);
+}
+
+.ssh-config-card-resolved .ssh-config-chain-text {
+  max-width: 100%;
+  color: var(--color-muted-strong);
+}
+
+.ssh-config-card-error {
+  color: var(--color-danger);
+}
+
+.ssh-config-card-error > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ssh-config-card-error .ssh-config-meta-label {
+  color: var(--color-danger);
+  opacity: 0.76;
+}
+
+.ssh-config-other-tooltip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 360px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.ssh-config-other-tooltip-title {
+  margin-bottom: 3px;
+  opacity: 0.68;
+  letter-spacing: 0.04em;
+}
+
+.ssh-config-other-tooltip-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  padding: 1px 0;
+}
+
+.ssh-config-other-tooltip-row span {
+  opacity: 0.72;
+  white-space: nowrap;
+}
+
+.ssh-config-other-tooltip-row code {
+  background: transparent;
+  color: inherit;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* 表单 */
 .ssh-config-target-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 140px;
@@ -146,5 +416,14 @@
 
   .ssh-config-hop-label {
     display: none;
+  }
+
+  .ssh-config-card-identity {
+    flex-basis: 100%;
+  }
+
+  .ssh-config-card-target,
+  .ssh-config-chain-text {
+    max-width: 100%;
   }
 }

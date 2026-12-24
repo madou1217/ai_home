@@ -1,6 +1,6 @@
 import { memo, type ReactNode } from 'react';
 import { useFlipReorder } from '@/hooks/use-flip-reorder';
-import { Button, Dropdown, Tag, Tooltip, type MenuProps } from 'antd';
+import { Button, Checkbox, Dropdown, Tag, Tooltip, type MenuProps } from 'antd';
 import {
   CopyOutlined,
   MoreOutlined,
@@ -52,6 +52,9 @@ interface AccountCardGridProps {
   /** 订阅到期待确认时的「确认」动作（刷新额度），与列表同源。 */
   onConfirmSubscription?: (account: Account) => void;
   isConfirmingSubscription?: (account: Account) => boolean;
+  /** 批量选择：选中的账号引用集合与勾选回调。 */
+  selectedAccountRefs?: ReadonlySet<string>;
+  onToggleSelect?: (accountRef: string) => void;
 }
 
 /**
@@ -77,6 +80,8 @@ export const AccountCardGrid = memo(function AccountCardGrid({
   isDesktopSupported,
   onOpenApp,
   onOpenCli,
+  selectedAccountRefs,
+  onToggleSelect,
 }: AccountCardGridProps) {
   // 切换 provider / 状态筛选后卡片按 FLIP 滑到新位置（与列表模式的 FLIP 同一套）。
   const flipRef = useFlipReorder<HTMLDivElement>(accounts);
@@ -101,14 +106,24 @@ export const AccountCardGrid = memo(function AccountCardGrid({
         const lastUsed = formatTimeCell(acc.lastUsedAt);
         const requiresReauth = requiresAccountReauth(acc);
 
+        const selected = Boolean(selectedAccountRefs?.has(acc.accountRef));
+
         return (
           <div
             key={acc.accountRef}
             data-flip-key={acc.accountRef}
             data-account-ref={acc.accountRef}
-            className={`${styles.accountCard} hud-panel hud-panel--sm`}
+            className={`${styles.accountCard} hud-panel hud-panel--sm ${selected ? styles.accountCardSelected : ''}`.trim()}
           >
             <div className={styles.cardHeader}>
+              {onToggleSelect ? (
+                <Checkbox
+                  className={styles.selectCheckbox}
+                  checked={selected}
+                  aria-label="选择账号"
+                  onChange={() => onToggleSelect(acc.accountRef)}
+                />
+              ) : null}
               <div className={styles.avatarWrapper}>
                 <AccountRefreshLogo account={acc} activity={getActivity(acc)} size={20} refreshing={isRefreshing(acc)} onRefresh={onRefresh} />
               </div>

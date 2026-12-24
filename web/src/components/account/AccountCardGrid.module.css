@@ -233,3 +233,14 @@
     color var(--motion-fast) var(--ease-standard),
     opacity var(--motion-fast) var(--ease-standard);
 }
+
+/* 批量选择：勾选框固定在卡片头部左侧，选中态用完整边框与内高亮表达（不做左侧色条）。 */
+.selectCheckbox {
+  flex: none;
+  margin-top: 8px;
+}
+
+.accountCardSelected {
+  border-color: color-mix(in srgb, var(--color-accent) 60%, var(--color-border));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 45%, transparent);
+}

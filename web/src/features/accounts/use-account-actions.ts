@@ -1462,6 +1462,95 @@ export function useAccountActions({
     });
   };
 
+  const deleteAccountInBatch = async (
+    record: Account,
+    force: boolean
+  ): Promise<{ kind: 'deleted' } | { kind: 'occupied'; data: any } | { kind: 'failed'; message: string }> => {
+    try {
+      await accountsAPI.delete(record.provider, record.accountRef, force ? { force: true } : undefined);
+      stageAccountRemoval({ accountRef: record.accountRef });
+      return { kind: 'deleted' };
+    } catch (error: any) {
+      const data = error?.response?.data;
+      if (isAccountOccupiedError(data)) {
+        return { kind: 'occupied', data };
+      }
+      return { kind: 'failed', message: data?.message || '删除账号失败' };
+    }
+  };
+
+  const confirmBatchDeleteAccounts = (records: Account[], options?: { onSettled?: () => void }) => {
+    const targets = records.filter((record) => getAccountRef(record));
+    if (targets.length === 0) return;
+    const names = targets.slice(0, 5).map((record) => getAccountPrimaryLabel(record)).join('、');
+    const suffix = targets.length > 5 ? ` 等 ${targets.length} 个账号` : '';
+    Modal.confirm({
+      title: `确认删除选中的 ${targets.length} 个账号？`,
+      content: `将删除 ${names}${suffix}`,
+      okText: '确认删除',
+      cancelText: '取消',
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        let deleted = 0;
+        const occupied: Array<{ record: Account; data: any }> = [];
+        const failures: string[] = [];
+        for (const record of targets) {
+          const result = await deleteAccountInBatch(record, false);
+          if (result.kind === 'deleted') {
+            deleted += 1;
+          } else if (result.kind === 'occupied') {
+            occupied.push({ record, data: result.data });
+          } else {
+            failures.push(`${getAccountPrimaryLabel(record)}：${result.message}`);
+          }
+        }
+        if (deleted > 0) {
+          message.success(`已删除 ${deleted} 个账号`);
+        }
+        if (failures.length > 0) {
+          message.error(`${failures.length} 个账号删除失败：${failures.slice(0, 3).join('；')}`);
+        }
+        if (occupied.length > 0) {
+          const occupants = occupied.flatMap(({ record, data }) => {
+            const list: any[] = Array.isArray(data?.occupants) ? data.occupants : [];
+            const label = getAccountPrimaryLabel(record);
+            return list.map((occupant) => ({
+              ...occupant,
+              label: `${label} · ${String(occupant?.label || '').trim() || '占用进程'}`
+            }));
+          });
+          confirmOccupiedAccountDeletion({
+            data: {
+              message: `以下 ${occupied.length} 个账号仍有活跃会话：${occupied.map(({ record }) => getAccountPrimaryLabel(record)).join('、')}`,
+              occupants
+            },
+            onConfirm: async () => {
+              let forcedDeleted = 0;
+              const forceFailures: string[] = [];
+              for (const item of occupied) {
+                const result = await deleteAccountInBatch(item.record, true);
+                if (result.kind === 'deleted') {
+                  forcedDeleted += 1;
+                } else if (result.kind === 'occupied') {
+                  forceFailures.push(`${getAccountPrimaryLabel(item.record)}：${result.data?.message || '仍被占用'}`);
+                } else {
+                  forceFailures.push(`${getAccountPrimaryLabel(item.record)}：${result.message}`);
+                }
+              }
+              if (forcedDeleted > 0) {
+                message.success(`已终止占用并删除 ${forcedDeleted} 个账号`);
+              }
+              if (forceFailures.length > 0) {
+                message.error(`${forceFailures.length} 个账号仍未能删除：${forceFailures.slice(0, 3).join('；')}`);
+              }
+            }
+          });
+        }
+        options?.onSettled?.();
+      }
+    });
+  };
+
   const handleReload = async () => {
     const response = await requestAccountsSnapshotUpdate({
       announce: true,
@@ -2016,6 +2105,7 @@ export function useAccountActions({
     handleRestoreScheduling,
     handleReauth,
     confirmDeleteAccount,
+    confirmBatchDeleteAccounts,
     handleReload,
     handleToggleStatus,
     handleSetDefault,

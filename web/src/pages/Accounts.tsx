@@ -52,6 +52,7 @@ import {
   BarChartOutlined,
   ApiOutlined,
   RobotOutlined,
+  DownOutlined,
 } from '@ant-design/icons';
 import { accountsAPI } from '@/services/api';
 import { formatTimeCell } from '@/utils/datetime';
@@ -258,6 +259,7 @@ function DeviceAccounts() {
     handleRestoreScheduling,
     handleReauth,
     confirmDeleteAccount,
+    confirmBatchDeleteAccounts,
     handleToggleStatus,
     handleSetDefault,
     handleSetMobile,
@@ -283,6 +285,8 @@ function DeviceAccounts() {
   const egressSummary = useAccountEgressSummary();
   const fingerprints = useAccountFingerprints();
   const [bulkEgressOpen, setBulkEgressOpen] = useState(false);
+  // 批量选择：选中后在列表上方显示批量操作（目前提供批量删除）。
+  const [selectedAccountRefs, setSelectedAccountRefs] = useState<Set<string>>(() => new Set());
   const [routingWeightsOpen, setRoutingWeightsOpen] = useState(false);
   // 账号活动（签到 / 领臭鸡蛋）：入口只在声明了该动作的供应商 tab 出现；
   // 动作清单来自服务端下发的 activityActions，前端不判断 provider。
@@ -383,6 +387,40 @@ function DeviceAccounts() {
 
     return filtered;
   }, [accounts, activeProvider, filterStatus]);
+
+  const selectedRecords = useMemo(
+    () => filteredAccounts.filter((record) => selectedAccountRefs.has(getAccountRef(record))),
+    [filteredAccounts, selectedAccountRefs]
+  );
+
+  // 切换 tab / 筛选或账号被移除后，把不再可见的选中项从集合里剔除。
+  useEffect(() => {
+    setSelectedAccountRefs((current) => {
+      if (current.size === 0) return current;
+      const visible = new Set(filteredAccounts.map((record) => getAccountRef(record)));
+      const next = new Set<string>();
+      for (const ref of current) {
+        if (visible.has(ref)) next.add(ref);
+      }
+      return next.size === current.size ? current : next;
+    });
+  }, [filteredAccounts]);
+
+  const toggleAccountSelection = React.useCallback((accountRef: string) => {
+    setSelectedAccountRefs((current) => {
+      const next = new Set(current);
+      if (next.has(accountRef)) next.delete(accountRef);
+      else next.add(accountRef);
+      return next;
+    });
+  }, []);
+
+  const handleBatchDelete = () => {
+    if (selectedRecords.length === 0) return;
+    confirmBatchDeleteAccounts(selectedRecords, {
+      onSettled: () => setSelectedAccountRefs(new Set())
+    });
+  };
 
   // 当前供应商 tab 下可见账号声明的动作（按动作 id 去重，providers 记录族内哪些站点可执行）。
   // “全部” tab 不提供入口：动作只在支持它的供应商菜单下出现。
@@ -1299,6 +1337,31 @@ function DeviceAccounts() {
           }}
           items={tabItems.map((tab) => ({ key: tab.key, label: tab.label }))}
         />
+        {selectedRecords.length > 0 ? (
+          <div className="accounts-selection-bar" role="status" aria-live="polite">
+            <span>已选择 {selectedRecords.length} 个账号</span>
+            <Space size={8}>
+              <Button size="small" onClick={() => setSelectedAccountRefs(new Set())}>
+                取消选择
+              </Button>
+              <Dropdown
+                trigger={['click']}
+                menu={{
+                  items: [
+                    { key: 'batch-delete', label: '批量删除', icon: <DeleteOutlined />, danger: true }
+                  ],
+                  onClick: ({ key }) => {
+                    if (key === 'batch-delete') handleBatchDelete();
+                  }
+                }}
+              >
+                <Button size="small">
+                  操作 <DownOutlined />
+                </Button>
+              </Dropdown>
+            </Space>
+          </div>
+        ) : null}
         {providerDesktopSetup ? (
           <ProviderDesktopSetup
             provider={providerDesktopSetup.provider}
@@ -1359,6 +1422,8 @@ function DeviceAccounts() {
                 }
                 scheduleCliTerminalPicker(record);
               }}
+              selectedAccountRefs={selectedAccountRefs}
+              onToggleSelect={toggleAccountSelection}
             />
           </div>
         ) : (
@@ -1383,6 +1448,10 @@ function DeviceAccounts() {
               dataSource={filteredAccounts}
               columns={columns}
               rowKey={(record) => record.accountRef}
+              rowSelection={{
+                selectedRowKeys: [...selectedAccountRefs],
+                onChange: (keys) => setSelectedAccountRefs(new Set(keys.map(String)))
+              }}
               rowClassName={(record) => [
                 accountRouteTarget?.provider === record.provider && accountRouteTarget.accountRef === getAccountRef(record) ? 'accounts-row-target' : '',
                 getAccountExitClassName(record)

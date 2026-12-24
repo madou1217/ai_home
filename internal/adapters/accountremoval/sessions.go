@@ -53,13 +53,20 @@ type SessionProbe interface {
 type hostTmuxProbe struct{}
 
 // sessionEntry 是持久会话登记的一行；字段与 Node 的 normalizeEntry 对齐。
+//
+// 登记文件现在由 Go 的 persistent.Registry 写出（snake_case：runtime_scope /
+// account_ref），旧记录与测试资料仍是 camelCase。两种拼写都必须接受，否则
+// 解析出来的账号引用为空，登记条目会被当成不可用静默跳过——删除时探测不到
+// 占用者，force 释放也没有对象可杀。
 type sessionEntry struct {
-	Provider     string `json:"provider"`
-	RuntimeScope string `json:"runtimeScope"`
-	Gateway      bool   `json:"gateway"`
-	AccountRef   string `json:"accountRef"`
-	Socket       string `json:"socket"`
-	Session      string `json:"session"`
+	Provider          string `json:"provider"`
+	RuntimeScope      string `json:"runtimeScope"`
+	RuntimeScopeSnake string `json:"runtime_scope"`
+	Gateway           bool   `json:"gateway"`
+	AccountRef        string `json:"accountRef"`
+	AccountRefSnake   string `json:"account_ref"`
+	Socket            string `json:"socket"`
+	Session           string `json:"session"`
 	// filePath 是实际读到的登记文件；陈旧条目按它删除。
 	filePath string
 }
@@ -142,6 +149,12 @@ func (service *Service) readRegistryEntries() ([]sessionEntry, error) {
 		var entry sessionEntry
 		if err := json.Unmarshal(document, &entry); err != nil {
 			return nil, errors.New("持久会话登记内容无效")
+		}
+		if entry.RuntimeScope == "" {
+			entry.RuntimeScope = entry.RuntimeScopeSnake
+		}
+		if entry.AccountRef == "" {
+			entry.AccountRef = entry.AccountRefSnake
 		}
 		// 不可用的登记与 Node 的 isUsableEntry 一样静默跳过：它们不指向任何
 		// 可验证的会话，也不构成删除阻塞。

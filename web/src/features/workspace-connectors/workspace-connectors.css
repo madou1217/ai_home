@@ -216,13 +216,17 @@
   white-space: nowrap;
 }
 
-/* 执行会话的状态/工作区/时间/用量一行放不下时换行，不截断关键信息 */
+/* 执行会话的状态/工作区/时间/用量一行放不下时按段换行，不截断也不把单位拆成孤字 */
 .ws-connector-session .ws-connector-meta {
   overflow: visible;
   overflow-wrap: anywhere;
   line-height: 1.35;
   text-overflow: clip;
   white-space: normal;
+}
+
+.ws-connector-session .ws-connector-meta > span {
+  white-space: nowrap;
 }
 
 .ws-connector-session-agent {

@@ -484,9 +484,14 @@ function ConnectorDirectory({ scope }: { scope: string }) {
                       {session.model ? ` · ${session.model}` : ''}
                     </span>
                     <span className="ws-connector-meta" title={[session.workspaceId, lastEvent].filter(Boolean).join(' · ')}>
-                      {executionSessionStatusLabel(session.status)} · {workspaceLabel}
-                      {formatShortMoment(session.createdAt) ? ` · ${formatShortMoment(session.createdAt)}` : ''}
-                      {tokens ? ` · ${tokens}` : ''}
+                      {[
+                        executionSessionStatusLabel(session.status),
+                        workspaceLabel,
+                        formatShortMoment(session.createdAt),
+                        tokens
+                      ].filter(Boolean).map((part, index) => (
+                        <span key={`${index}-${part}`}>{index > 0 ? ` · ${part}` : part}</span>
+                      ))}
                     </span>
                   </span>
                   {session.status === 'running' || session.status === 'unknown' ? (

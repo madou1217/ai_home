@@ -21,7 +21,6 @@ import (
 	"github.com/madou1217/ai_home/core/providers"
 	cbfailure "github.com/madou1217/ai_home/internal/adapters/codebuddyfamily/upstreamfailure"
 	codebuddyfamilystorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/codebuddyfamily"
-	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"github.com/madou1217/ai_home/internal/runtime/platform"
 )
 
@@ -35,9 +34,6 @@ const (
 	codebuddyWriteTimeToleranceMS = 5000
 	codebuddyLogCacheLimit        = 8
 )
-
-// codebuddySharedLogDirName 是家族共享日志的规范配置根（.codebuddy）。
-var codebuddySharedLogDirName = providerroot.ConfigDir("codebuddy")
 
 var (
 	codebuddyFamilyProviders = providers.CodeBuddyFamilyProviders()
@@ -350,8 +346,10 @@ func FindRequestModelInCliLogs(
 		seenHome[home] = struct{}{}
 		locations = append(locations, location{home: home, configDir: cfgDir})
 	}
-	if (prov == "codebuddy" || prov == "codebuddycn") && strings.TrimSpace(hostHomeDir) != "" {
-		locations = append(locations, location{home: strings.TrimSpace(hostHomeDir), configDir: codebuddySharedLogDirName})
+	if strings.TrimSpace(hostHomeDir) != "" {
+		for _, configDir := range codebuddyfamilystorage.ConfigDirs() {
+			locations = append(locations, location{home: strings.TrimSpace(hostHomeDir), configDir: configDir})
+		}
 	}
 
 	for _, loc := range locations {
@@ -673,12 +671,22 @@ func discoverCodebuddyLogs(aiHomeDir, hostHomeDir string, accounts []CodebuddyAc
 	}
 
 	if hostHomeDir != "" {
-		sharedRoot := filepath.Join(hostHomeDir, codebuddySharedLogDirName, "logs")
 		if now.IsZero() {
 			now = time.Now()
 		}
 		cutoff := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).AddDate(0, 0, -(codebuddySharedLogDays - 1))
-		if days, err := os.ReadDir(sharedRoot); err == nil {
+		seenRoots := make(map[string]struct{})
+		for _, configDir := range codebuddyfamilystorage.ConfigDirs() {
+			sharedRoot := filepath.Join(hostHomeDir, configDir, "logs")
+			physRoot := resolvePhysicalPathStr(sharedRoot)
+			if _, duplicate := seenRoots[physRoot]; duplicate {
+				continue
+			}
+			seenRoots[physRoot] = struct{}{}
+			days, err := os.ReadDir(sharedRoot)
+			if err != nil {
+				continue
+			}
 			var validDays []string
 			for _, d := range days {
 				if !d.IsDir() || !cbLogDayDirRe.MatchString(d.Name()) {

@@ -130,6 +130,19 @@ func runProviderLogin(ctx context.Context, providerID string, arguments []string
 	return err
 }
 
+// providerLaunchLoginHook 只在 Go 已承接该 Provider 登录时提供「账号不存在→现在登录」。
+func providerLaunchLoginHook(
+	providerID string,
+	runtime commandRuntime,
+) func(context.Context, string) (accountcore.Account, error) {
+	if !codebuddyfamilystorage.IsFamilyProvider(providerID) && !clilogin.Supported(providerID) {
+		return nil
+	}
+	return func(ctx context.Context, target string) (accountcore.Account, error) {
+		return runProviderLoginAccount(ctx, target, nil, runtime)
+	}
+}
+
 func writeProviderLoginUsage(output io.Writer, providerID string) {
 	_, _ = fmt.Fprintf(output, "用法:\n  aih %s login\n", providerID)
 	_, _ = fmt.Fprintln(output)

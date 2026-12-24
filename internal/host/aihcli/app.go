@@ -91,6 +91,8 @@ type Options struct {
 	ClaudePreflight providercli.ClaudePreflight
 	// CodexLocalAppServer 把账号启动的 Codex TUI 接到 AIH app-server；nil 保持直接启动。
 	CodexLocalAppServer providercli.CodexLocalAppServerStarter
+	// LoginAccount 是账号不存在时可选的「现在登录」能力；nil 表示该 Provider 的登录尚未由 Go 承接。
+	LoginAccount func(ctx context.Context, providerID string) (accountcore.Account, error)
 }
 
 // GatewayConfig 只在 Gateway Relay 模式使用；Native Direct 不读取它。
@@ -151,6 +153,8 @@ type App struct {
 	// stdin/stdout 只用于缺失 CLI 时的交互式安装确认。
 	stdin       io.Reader
 	interactive bool
+	// loginAccount 是账号不存在时可选的「现在登录」能力。
+	loginAccount func(context.Context, string) (accountcore.Account, error)
 	// hostHomeDir 与 lookupEnv 定位子进程实际读取的宿主 Codex 配置。
 	hostHomeDir string
 	// codexHomeDir 是 Gateway 启动共享的 Codex 配置根。
@@ -460,6 +464,7 @@ func New(ctx context.Context, options Options) (*App, error) {
 		app.cliLifecycle = cliLifecycle
 		app.stdin = options.Stdin
 		app.interactive = interactive
+		app.loginAccount = options.LoginAccount
 		app.permissionOptions = permissionlaunch.Options{Catalog: catalog, AIHomeDir: options.AIHomeDir, HostHomeDir: hostHomeDir, GOOS: runtime.GOOS}
 		return app, nil
 	}
@@ -477,6 +482,7 @@ func New(ctx context.Context, options Options) (*App, error) {
 	app.cliLifecycle = cliLifecycle
 	app.stdin = options.Stdin
 	app.interactive = interactive
+	app.loginAccount = options.LoginAccount
 	app.permissionOptions = permissionlaunch.Options{Catalog: catalog, AIHomeDir: options.AIHomeDir, HostHomeDir: hostHomeDir, GOOS: runtime.GOOS}
 	return app, nil
 }
@@ -608,6 +614,16 @@ func (app *App) Run(
 	arguments []string,
 	gateway GatewayConfig,
 ) error {
+	return app.run(ctx, providerID, arguments, gateway, true)
+}
+
+func (app *App) run(
+	ctx context.Context,
+	providerID string,
+	arguments []string,
+	gateway GatewayConfig,
+	allowAccountRecovery bool,
+) error {
 	if app == nil || app.catalog == nil || app.planner == nil || app.runner == nil || ctx == nil {
 		return ErrInvalidRunRequest
 	}
@@ -629,6 +645,9 @@ func (app *App) Run(
 	if err != nil {
 		return fmt.Errorf("解析 Provider CLI 命令失败: %w", err)
 	}
+	if err := app.ensureProviderCLIInstalled(ctx, providerID); err != nil {
+		return err
+	}
 	// 不带账号编号的启动等价于"用宿主默认账号"（Node 入口一直是这个语义）。
 	// Go 侧原先只认 Relay，于是 codebuddy 等没有 Gateway Profile 的
 	// 家族会被直接拒绝。这里先尝试落到默认账号，失败再走原有 Relay 校验。
@@ -649,6 +668,14 @@ func (app *App) Run(
 	}
 	plan, err := app.planner.Plan(ctx, intent, endpoint)
 	if err != nil {
+		if allowAccountRecovery {
+			if next, handled, recoverErr := app.recoverMissingLaunchAccount(ctx, providerID, intent, arguments, err); handled {
+				if recoverErr != nil || next == nil {
+					return recoverErr
+				}
+				return app.run(ctx, providerID, next, gateway, false)
+			}
+		}
 		return fmt.Errorf("规划 Provider CLI 启动失败: %w", err)
 	}
 	accountOverrides, overrideWarning := app.resolveAccountLaunchOverrides(ctx, plan)

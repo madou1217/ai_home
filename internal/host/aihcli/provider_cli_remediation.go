@@ -216,6 +216,46 @@ func (app *App) providerCLIRemediationEligible(providerID string) bool {
 	return strings.TrimSpace(app.cliLifecycle.InstallPlanLabel(normalized)) != ""
 }
 
+// launchBinaryProbe 是运行时提供的可选官方 CLI 存在性探测能力。
+type launchBinaryProbe interface {
+	BinaryMissing(providerID, binary string) bool
+}
+
+// providerCLIBinaryName 返回 Provider 合同声明的官方 CLI 可执行文件名。
+func (app *App) providerCLIBinaryName(providerID string) string {
+	if app == nil || app.catalog == nil {
+		return ""
+	}
+	definition, found := app.catalog.Get(strings.ToLower(strings.TrimSpace(providerID)))
+	if !found || definition.CLI == nil {
+		return ""
+	}
+	binary := strings.TrimSpace(definition.CLI.BinaryName)
+	if binary == "" {
+		binary = strings.TrimSpace(definition.ID)
+	}
+	return binary
+}
+
+// ensureProviderCLIInstalled 在账号规划之前确认官方 CLI 已安装：缺失就先引导安装，
+// 避免账号错误把"CLI 未安装"掩盖掉。
+func (app *App) ensureProviderCLIInstalled(ctx context.Context, providerID string) error {
+	if !app.providerCLIRemediationEligible(providerID) {
+		return nil
+	}
+	normalized := strings.ToLower(strings.TrimSpace(providerID))
+	binary := app.providerCLIBinaryName(normalized)
+	probe, ok := app.runner.(launchBinaryProbe)
+	if binary == "" || !ok || !probe.BinaryMissing(normalized, binary) {
+		return nil
+	}
+	_, err := app.remediateProviderCLI(ctx, providerCLIPlanTarget{
+		ProviderID: normalized,
+		Binary:     binary,
+	})
+	return err
+}
+
 // providerCLILabel 返回面向用户的 Provider 名称；未知时回落 ID。
 func (app *App) providerCLILabel(providerID string) string {
 	if app != nil && app.catalog != nil {

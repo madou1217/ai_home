@@ -78,6 +78,19 @@ func (resolver binaryResolver) Resolve(providerID string, binary string) (string
 	return resolved, nil
 }
 
+// BinaryMissing 用与启动完全相同的解析规则判断官方 CLI 是否确定缺失。
+// 只在 ErrProviderBinaryNotFound 时返回 true；其它解析错误留给真正启动时报告。
+// 预检不输出安装来源恢复告警，避免与随后真正启动的同一告警重复。
+func (runner *Runner) BinaryMissing(providerID, binary string) bool {
+	if runner == nil || strings.TrimSpace(binary) == "" {
+		return false
+	}
+	resolver := runner.binaries
+	resolver.warn = nil
+	_, err := resolver.Resolve(providerID, binary)
+	return err != nil && errors.Is(err, ErrProviderBinaryNotFound)
+}
+
 // defaultBinaryResolver 创建生产环境 PATH 解析器。
 func defaultBinaryResolver() binaryResolver {
 	return binaryResolver{lookupEnv: os.LookupEnv, lookPath: exec.LookPath}

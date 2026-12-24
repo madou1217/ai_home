@@ -593,6 +593,7 @@ func runProviderLaunch(ctx context.Context, providerID string, arguments []strin
 		CodexHomeDir: sharedCodexHomeDir(runtime),
 		// 账号启动的 Codex TUI 与原生 codex 一样经 AIH app-server（/resume 范围）。
 		CodexLocalAppServer: newCodexAccountAppServerStarter(runtime.stderr),
+		LoginAccount:        providerLaunchLoginHook(providerID, runtime),
 	})
 	if err != nil {
 		return fmt.Errorf("初始化 Go CLI 失败: %w", err)

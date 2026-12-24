@@ -78,6 +78,9 @@ type codebuddyInspection struct {
 	domain      string
 	providers   []string
 	scope       string
+	// sharedScope 是国内站同一真实账号的跨 Provider 身份（见 providers.CodeBuddySharedAccountScope）。
+	// 非空时，自动导入只允许一个 Provider 持有该账号，避免同一 uid 出现多张账号卡片。
+	sharedScope string
 	expiresAtMS int64
 	hostID      string
 	cred        map[string]any
@@ -155,7 +158,7 @@ func (s *detectSession) detectCodebuddyFamily() bool {
 	}
 
 	decodedInfoCache := map[string]map[string]any{}
-	existingScopes := s.loadExistingFamilyScopes(familyOverviews)
+	existingScopes, existingSharedScopes := s.loadExistingFamilyScopes(familyOverviews)
 
 	for _, source := range sources {
 		if s.ctx.Err() != nil {
@@ -198,6 +201,26 @@ func (s *detectSession) detectCodebuddyFamily() bool {
 			s.addSkip("credential_source_mismatch", targetProvider, label, "")
 			continue
 		}
+		// 国内站同一 uid 只入库一个 Provider：另一个客户端只是同一账号的入口，
+		// 不应在账号页多出一张卡片（更不应要求用户为同一账号再登录一次）。
+		if inspection.sharedScope != "" {
+			sameProvider := false
+			var sibling *scopeRecord
+			for index := range existingSharedScopes[inspection.sharedScope] {
+				match := &existingSharedScopes[inspection.sharedScope][index]
+				if match.provider == targetProvider {
+					sameProvider = true
+					continue
+				}
+				if sibling == nil {
+					sibling = match
+				}
+			}
+			if !sameProvider && sibling != nil {
+				s.addSkipDetail("shared_account_exists", sibling.provider+" "+sibling.accountRef.String(), targetProvider, label, sibling.accountRef.String())
+				continue
+			}
+		}
 
 		type familyTarget struct {
 			provider   string
@@ -233,8 +256,9 @@ type scopeRecord struct {
 	accountRef accountcore.AccountRef
 }
 
-func (s *detectSession) loadExistingFamilyScopes(overviews []accountapp.AccountOverview) map[string][]scopeRecord {
-	out := map[string][]scopeRecord{}
+func (s *detectSession) loadExistingFamilyScopes(overviews []accountapp.AccountOverview) (map[string][]scopeRecord, map[string][]scopeRecord) {
+	byScope := map[string][]scopeRecord{}
+	bySharedScope := map[string][]scopeRecord{}
 	for _, ov := range overviews {
 		provider := ov.Account().ProviderID()
 		snap, err := s.store.GetCredentialSnapshot(s.ctx, ov.Account().Ref())
@@ -254,14 +278,18 @@ func (s *detectSession) loadExistingFamilyScopes(overviews []accountapp.AccountO
 			inner = doc
 		}
 		checked := inspectCodebuddyCredential(inner, provider, s.detector.clock().UnixMilli())
-		if checked.ok && checked.scope != "" {
-			out[checked.scope] = append(out[checked.scope], scopeRecord{
-				provider:   provider,
-				accountRef: ov.Account().Ref(),
-			})
+		if !checked.ok {
+			continue
+		}
+		record := scopeRecord{provider: provider, accountRef: ov.Account().Ref()}
+		if checked.scope != "" {
+			byScope[checked.scope] = append(byScope[checked.scope], record)
+		}
+		if checked.sharedScope != "" {
+			bySharedScope[checked.sharedScope] = append(bySharedScope[checked.sharedScope], record)
 		}
 	}
-	return out
+	return byScope, bySharedScope
 }
 
 func (s *detectSession) readCodebuddyInfoSource(
@@ -786,6 +814,7 @@ func inspectCodebuddyCredential(value map[string]any, provider string, nowMS int
 		domain:      parsedIssuer.Hostname(),
 		providers:   providersForIssuer,
 		scope:       issuer + "\n" + uid,
+		sharedScope: providers.CodeBuddySharedAccountScope(issuer, uid),
 		expiresAtMS: expMS,
 		cred:        value,
 		displayName: displayName,

@@ -46,6 +46,34 @@ func IsCodeBuddyIssuerForProvider(issuer, providerID string) bool {
 	return false
 }
 
+// CodeBuddySharedAccountScope 返回国内站同一真实账号的跨 Provider 共享身份。
+//
+// 国内站两支（codebuddycn / workbuddycn）共用腾讯 Copilot realm：同一 uid 在
+// www.codebuddy.cn / www.workbuddy.cn / copilot.tencent.com 下都可登录，签到与
+// 成长中心接口对彼此的 access token 也同等接受。自动导入据此把「同一个账号」
+// 识别为同一条身份，而不是每个客户端各建一行。国际站两支的 uid 互不相同
+// （见 builtinWorkbuddy 的说明），因此不产生共享 scope。
+func CodeBuddySharedAccountScope(issuer, subject string) string {
+	trimmedSubject := strings.TrimSpace(subject)
+	if trimmedSubject == "" {
+		return ""
+	}
+	hasCodebuddyCN := false
+	hasWorkbuddyCN := false
+	for _, provider := range ProvidersForCodeBuddyIssuer(issuer) {
+		switch provider {
+		case "codebuddycn":
+			hasCodebuddyCN = true
+		case "workbuddycn":
+			hasWorkbuddyCN = true
+		}
+	}
+	if !hasCodebuddyCN || !hasWorkbuddyCN {
+		return ""
+	}
+	return "codebuddy-cn:" + trimmedSubject
+}
+
 // CodeBuddyAccountOrigins 返回家族账号允许发起已声明账号请求的官方 origin。
 //
 // 账号的身份域（issuer）就是它的 Web 产品域：国内站两支共用

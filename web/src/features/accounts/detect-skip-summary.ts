@@ -6,6 +6,7 @@ const BENIGN_SKIP_REASONS = new Set([
   'account_deleted_by_user',
   'credential_file_missing',
   'desktop_credential_unavailable',
+  'shared_account_exists',
 ]);
 
 const SKIP_REASON_TEXT: Record<string, string> = {
@@ -27,6 +28,7 @@ const SKIP_REASON_TEXT: Record<string, string> = {
   host_account_detector_cancelled: '扫描已取消',
   host_account_detector_unavailable: '扫描器不可用',
   tombstone_check_failed: '删除记录检查失败',
+  shared_account_exists: '同一账号已在其他客户端入库',
 };
 
 function compactDetail(value: string): string {

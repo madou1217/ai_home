@@ -249,6 +249,8 @@ type JobSnapshot struct {
 	AccountRef        string `json:"accountRef,omitempty"`
 	CLIAccountID      int64  `json:"cliAccountId,omitempty"`
 	FailureCode       string `json:"failureCode,omitempty"`
+	Error             string `json:"error,omitempty"`
+	Logs              string `json:"logs,omitempty"`
 	Email             string `json:"email,omitempty"`
 	DisplayName       string `json:"displayName,omitempty"`
 	PlanType          string `json:"planType,omitempty"`
@@ -600,6 +602,8 @@ func loginJobSnapshot(snapshot aihloginjob.Snapshot) JobSnapshot {
 		AccountRef:        snapshot.AccountRef,
 		CLIAccountID:      snapshot.CLIAccountID,
 		FailureCode:       snapshot.Error,
+		Error:             snapshot.Error,
+		Logs:              snapshot.Logs,
 		CreatedAt:         Millis(snapshot.StartedAt),
 		UpdatedAt:         Millis(snapshot.UpdatedAt),
 		ExpiresAt:         Millis(snapshot.ExpiresAt),
@@ -769,20 +773,45 @@ func (handler *Handler) handleInstall(response http.ResponseWriter, request *htt
 // NewJobView 把应用层快照翻译成 Node 词汇的公开视图。
 func NewJobView(job accountauth.Job) JobSnapshot {
 	account := job.Account()
+	status := job.Status()
+	failureCode := job.FailureCode()
+	errorMessage := ""
+	switch status {
+	case accountauth.StatusFailed:
+		errorMessage = accountauth.FailureMessage(failureCode)
+		if errorMessage == "" {
+			errorMessage = "授权失败，请查看服务端日志。"
+		}
+	case accountauth.StatusExpired, accountauth.StatusCancelled:
+		errorMessage = accountauth.FailureLogLine(status, failureCode)
+	}
+	logs := accountauth.FailureLogLine(status, failureCode)
+	if logs == "" {
+		switch strings.ToLower(strings.TrimSpace(job.AuthMode())) {
+		case "oauth-device":
+			logs = "等待设备授权确认…"
+		case "oauth-browser":
+			logs = "等待浏览器回调，或粘贴回调地址…"
+		default:
+			logs = "等待授权…"
+		}
+	}
 	return JobSnapshot{
 		ID:                job.ID(),
 		Provider:          job.ProviderID(),
 		Purpose:           string(job.Purpose()),
-		Status:            NodeStatus(job.Status()),
-		GoStatus:          string(job.Status()),
+		Status:            NodeStatus(status),
+		GoStatus:          string(status),
 		AuthMode:          job.AuthMode(),
 		AuthStrategy:      job.AuthStrategy(),
-		AuthProgressState: progressState(job.Status(), job.AuthMode()),
+		AuthProgressState: progressState(status, job.AuthMode()),
 		AuthorizationURL:  job.AuthorizationURL(),
 		UserCode:          job.UserCode(),
 		AccountRef:        job.AccountRef().String(),
 		CLIAccountID:      job.CLIAccountID().Int64(),
-		FailureCode:       job.FailureCode(),
+		FailureCode:       failureCode,
+		Error:             errorMessage,
+		Logs:              logs,
 		Email:             account.Email,
 		DisplayName:       account.DisplayName,
 		PlanType:          account.PlanType,

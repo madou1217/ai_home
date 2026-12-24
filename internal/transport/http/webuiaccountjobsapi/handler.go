@@ -155,7 +155,7 @@ func SerializeJob(job accountauth.Job) map[string]any {
 		}
 	}
 	callbackStatus, callbackError := callbackCapturePresentation(authMode, job.Status(), job.AuthStrategy(), recovered)
-	logs := authProgressLogs(authMode, job.Status(), recovered)
+	logs := authProgressLogs(authMode, job.Status(), job.FailureCode(), recovered)
 	lastOutputAt := createdAt
 	if !job.FinishedAt().IsZero() {
 		lastOutputAt = job.FinishedAt().UnixMilli()
@@ -219,9 +219,12 @@ func callbackCapturePresentation(authMode string, status accountauth.Status, str
 	return "", ""
 }
 
-// authProgressLogs 给前端一个可读的当前阶段；Go OAuth 不采集 CLI stdout。
-func authProgressLogs(authMode string, status accountauth.Status, recovered bool) string {
-	if recovered || status != accountauth.StatusPending && status != accountauth.StatusProcessing {
+// authProgressLogs 给前端一个可读的当前阶段或终态原因；Go OAuth 不采集 CLI stdout。
+func authProgressLogs(authMode string, status accountauth.Status, failureCode string, recovered bool) string {
+	if terminal := accountauth.FailureLogLine(status, failureCode); terminal != "" {
+		return terminal
+	}
+	if recovered {
 		return ""
 	}
 	switch strings.ToLower(strings.TrimSpace(authMode)) {

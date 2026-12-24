@@ -108,6 +108,25 @@ func writeDeleteTombstones(
 	return nil
 }
 
+// deleteAccountTombstoneForRegistration 在显式注册事务里清除同一身份的账号墓碑。
+//
+// 与 Node 旧实现一致：墓碑只阻止宿主扫描等自动路径把已删账号复活；用户明确发起的
+// 登录/导入是新的意图，允许恢复同一稳定身份。调用方必须在注册事务内执行。
+func deleteAccountTombstoneForRegistration(
+	ctx context.Context,
+	transaction *sql.Tx,
+	accountRef string,
+) error {
+	if _, err := transaction.ExecContext(
+		ctx,
+		"DELETE FROM account_tombstones WHERE tombstone_key = ?",
+		accountTombstoneKey(strings.TrimSpace(accountRef)),
+	); err != nil {
+		return fmt.Errorf("清除账号删除墓碑失败: %w", err)
+	}
+	return nil
+}
+
 // IsAccountTombstoned 报告稳定账号 ref 是否被用户删除过；读失败返回错误。
 func (store *Store) IsAccountTombstoned(
 	ctx context.Context,

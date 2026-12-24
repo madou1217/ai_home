@@ -45,6 +45,15 @@ func (store *Store) RegisterNew(
 		_ = transaction.Rollback()
 	}()
 
+	// 显式注册/登录是用户重新添加账号的路径，允许恢复曾被删除的同一身份；
+	// 自动宿主扫描仍在调用前检查墓碑，不会被这条路径影响。
+	if err := deleteAccountTombstoneForRegistration(
+		ctx,
+		transaction,
+		request.AccountRef().String(),
+	); err != nil {
+		return accountcore.Account{}, err
+	}
 	alias, err := insertAccountWithAllocatedAlias(ctx, transaction, request)
 	if err != nil {
 		return accountcore.Account{}, err
@@ -96,6 +105,7 @@ func (store *Store) RegisterNew(
 		}
 		return accountcore.Account{}, fmt.Errorf("提交新账号注册事务失败: %w", err)
 	}
+	_ = store.RefreshAccountIdentity(context.WithoutCancel(ctx), account.Ref().String())
 	store.routes.publishCredentialAccount(entry, "")
 	return account, nil
 }

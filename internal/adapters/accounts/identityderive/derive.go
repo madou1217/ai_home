@@ -126,6 +126,12 @@ func (collector *collector) walk(value any, path string, depth int) {
 			child := typed[key]
 			if text, ok := child.(string); ok {
 				collector.consider(normalized, text, childPath, depth)
+				// 有些 Provider 把 user_info 这类身份对象序列化成 JSON 字符串存进凭据
+				// （如 zcode 的 oauth:bigmodel:user_info / oauth:zai:user_info），
+				// 不展开就只能看到泛化账号名。展开后继续按同一套键规则提取。
+				if embedded, ok := parseEmbeddedJSON(text); ok {
+					collector.walk(embedded, childPath, depth+1)
+				}
 				continue
 			}
 			collector.walk(child, childPath, depth+1)
@@ -138,6 +144,24 @@ func (collector *collector) walk(value any, path string, depth int) {
 			collector.walk(child, path, depth+1)
 		}
 	}
+}
+
+// parseEmbeddedJSON 把看起来像对象/数组的字符串值展开成 JSON 结构。
+//
+// 只接受首字符为 { 或 [ 且长度受限的字符串，避免把普通文本当 JSON 解析。
+func parseEmbeddedJSON(value string) (any, bool) {
+	trimmed := strings.TrimSpace(value)
+	if len(trimmed) < 2 || len(trimmed) > 64*1024 {
+		return nil, false
+	}
+	if trimmed[0] != '{' && trimmed[0] != '[' {
+		return nil, false
+	}
+	var parsed any
+	if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil || parsed == nil {
+		return nil, false
+	}
+	return parsed, true
 }
 
 func (collector *collector) consider(key, raw, path string, depth int) {

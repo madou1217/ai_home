@@ -163,7 +163,7 @@ func (s *Service) verifyRecovery(ctx context.Context, item Requirement, old Stag
 	if item.Status != StatusWaiting || item.WorkspaceKind != WorkspaceKindLocal || item.WorkspacePath == "" || item.Workflow == nil || item.ReviewSnapshot != nil || item.Publication != nil ||
 		old.Status != StageOutcomeUnknown || old.ControlIntent != "" || old.Recovery != nil || old.BoundarySHA != "" || old.CandidateSHA != "" || old.InputBoundarySHA == "" ||
 		old.SessionID == "" || old.TurnID == "" || old.NativeThreadID == "" || len(old.Subagents) != 0 ||
-		proof == nil || (proof.Kind != "turn.failed" && !(proof.Kind == "run.lost" && old.Stage == "do")) || proof.EventID == "" || proof.EventID != eventID || proof.NativeThreadID != old.NativeThreadID {
+		proof == nil || (proof.Kind != "turn.failed" && !((proof.Kind == "run.lost" || proof.Kind == "turn.interrupted") && old.Stage == "do")) || proof.EventID == "" || proof.EventID != eventID || proof.NativeThreadID != old.NativeThreadID {
 		return "", empty, recoveryBase{}, fmt.Errorf("%w: 未确认结果不符合失败核对条件", ErrConflict)
 	}
 	if old.Stage == "do" {

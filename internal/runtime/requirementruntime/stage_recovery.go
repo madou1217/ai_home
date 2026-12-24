@@ -90,6 +90,12 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 		}
 		return native, requirements.StageRecoveryEvidence{LostRun: &requirements.LostRunRecovery{}}, nil
 	}
+	if r.Unconfirmed.Kind == "turn.interrupted" {
+		if r.Stage != "do" || event.Type != "turn.interrupted" {
+			return "", empty, fmt.Errorf("%w: 待核对事件与原生终态不匹配", requirements.ErrConflict)
+		}
+		return native, requirements.StageRecoveryEvidence{LostRun: &requirements.LostRunRecovery{}}, nil
+	}
 	if event.Type != "turn.failed" || event.Payload["outcomeUnknown"] != true {
 		return "", empty, fmt.Errorf("%w: 待核对事件与原生终态不匹配", requirements.ErrConflict)
 	}

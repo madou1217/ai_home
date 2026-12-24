@@ -41,7 +41,7 @@ export default function RequirementStageRecovery({ device, requirement, run, onC
     && requirement.requirePublishedDependencies && requirement.dependsOn?.length;
   if (requirement.status !== 'waiting' || requirement.activeStageStatus !== 'outcome_unknown' || run.status !== 'outcome_unknown'
     || requirement.activeStage !== run.stage || (run.stage !== 'do' && !freshReadOnlyPlan(requirement, run))
-    || run.unconfirmed?.kind !== 'turn.failed' || !run.unconfirmed.eventId || !run.nativeThreadId
+    || (run.unconfirmed?.kind !== 'turn.failed' && run.unconfirmed?.kind !== 'turn.interrupted') || !run.unconfirmed.eventId || !run.nativeThreadId
     || run.nativeThreadId !== run.unconfirmed.nativeThreadId || !run.inputBoundarySha || (!run.inputBoundaryParent && !publishedInput) || run.subagents?.length) return null;
 
   const text = instruction.trim();

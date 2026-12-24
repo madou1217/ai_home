@@ -23,11 +23,6 @@ type browserSpec struct {
 	TeamID     string
 }
 
-const (
-	BrowserEdge   = "edge"
-	BrowserChrome = "chrome"
-)
-
 var stableVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$`)
 
 var darwinBrowsers = []browserSpec{

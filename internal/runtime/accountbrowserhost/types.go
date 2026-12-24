@@ -5,6 +5,11 @@ import (
 	"path/filepath"
 )
 
+const (
+	BrowserEdge   = "edge"
+	BrowserChrome = "chrome"
+)
+
 var (
 	ErrUnsupported      = errors.New("stable browser host is unsupported on this platform")
 	ErrUnavailable      = errors.New("signed stable browser is unavailable")

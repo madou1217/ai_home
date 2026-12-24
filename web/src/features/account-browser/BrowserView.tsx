@@ -15,6 +15,7 @@ import {
   PlayCircleOutlined,
   ReloadOutlined,
   StopOutlined,
+  ThunderboltOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
 import AppButton from '@/components/ui/AppButton';
@@ -22,7 +23,7 @@ import InlineNote from '@/components/ui/InlineNote';
 import SettingStatusTag, { type SettingStatusState } from '@/components/ui/SettingStatusTag';
 import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
 import { useProxyCandidates } from '@/features/proxy-serve/use-proxy-candidates';
-import { connectBrowserSurface, importBrowserTab, readBrowserCapabilities, readBrowserFingerprint, readBrowserResume, readBrowserSources, readBrowserTabs, resetBrowserFingerprint, updateBrowserFingerprint, type BrowserCapabilities, type BrowserFingerprint, type BrowserResume, type BrowserSources, type BrowserSurfaceEvent, type BrowserSurfaceScope, type BrowserTab } from './browser-view-client';
+import { connectBrowserSurface, importBrowserTab, probeBrowserProxy, readBrowserCapabilities, readBrowserFingerprint, readBrowserResume, readBrowserSources, readBrowserTabs, resetBrowserFingerprint, updateBrowserFingerprint, type BrowserCapabilities, type BrowserFingerprint, type BrowserProxyProbe, type BrowserResume, type BrowserSources, type BrowserSurfaceEvent, type BrowserSurfaceScope, type BrowserTab } from './browser-view-client';
 import BrowserTextComposer from './BrowserTextComposer';
 import { useBrowserViewInput } from './browser-view-input';
 import { browserViewErrorMessage } from './browser-view-errors';
@@ -517,6 +518,10 @@ export default function BrowserView({ requiredServerId, embedded = false, active
   const [fingerprintError, setFingerprintError] = useState('');
   const browserTouchedRef = useRef(false);
   const [fingerprintEditorOpen, setFingerprintEditorOpen] = useState(false);
+  const [proxyProbe, setProxyProbe] = useState<BrowserProxyProbe | null>(null);
+  const [proxyProbeBusy, setProxyProbeBusy] = useState(false);
+  const [proxyProbeError, setProxyProbeError] = useState('');
+  const proxyProbeGeneration = useRef(0);
   const [fingerprintMachine, setFingerprintMachine] = useState(fingerprintMachines[0].key);
   const [fingerprintRegion, setFingerprintRegion] = useState(fingerprintRegions[0].key);
   const [fingerprintBrowser, setFingerprintBrowser] = useState('');
@@ -701,8 +706,29 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     setFingerprintRegion(region.key);
     setFingerprintBrowser(fingerprint?.browserId || browserChoice || sources?.runtimes[0]?.id || 'edge');
     setFingerprintProxy(fingerprint?.proxySelector || (fingerprint?.proxyMode === 'direct' ? '__direct' : ''));
+    proxyProbeGeneration.current += 1;
+    setProxyProbe(null);
+    setProxyProbeError('');
     setFingerprintEditorOpen(true);
   }, [fingerprint, browserChoice, sources]);
+
+  const runProxyProbe = useCallback(() => {
+    const selector = fingerprintProxy;
+    if (!selector || selector === '__direct' || proxyProbeBusy) return;
+    const generation = ++proxyProbeGeneration.current;
+    setProxyProbeBusy(true);
+    setProxyProbe(null);
+    setProxyProbeError('');
+    void probeBrowserProxy(selector).then((value) => {
+      if (generation !== proxyProbeGeneration.current) return;
+      setProxyProbe(value);
+    }).catch((failure: unknown) => {
+      if (generation !== proxyProbeGeneration.current) return;
+      setProxyProbeError(browserViewErrorMessage(failure));
+    }).finally(() => {
+      if (generation === proxyProbeGeneration.current) setProxyProbeBusy(false);
+    });
+  }, [fingerprintProxy, proxyProbeBusy]);
 
   const saveFingerprint = useCallback(() => {
     const machine = fingerprintMachines.find((item) => item.key === fingerprintMachine);
@@ -1446,7 +1472,13 @@ export default function BrowserView({ requiredServerId, embedded = false, active
                   disabled: option.disabled,
                 })),
               ]}
-              onChange={(value) => setFingerprintProxy(String(value))}
+              onChange={(value) => {
+                proxyProbeGeneration.current += 1;
+                setFingerprintProxy(String(value));
+                setProxyProbe(null);
+                setProxyProbeError('');
+                setProxyProbeBusy(false);
+              }}
             />
           </label>
           {fingerprintProxy && fingerprintProxy !== '__direct'
@@ -1461,6 +1493,33 @@ export default function BrowserView({ requiredServerId, embedded = false, active
               })()
             : null}
           {proxyCandidates.problem ? <p className={styles.optionNote}>{proxyCandidates.problem}</p> : null}
+          <div className={styles.probeRow}>
+            <AppButton
+              size="small"
+              icon={<ThunderboltOutlined />}
+              loading={proxyProbeBusy}
+              disabled={!fingerprintProxy || fingerprintProxy === '__direct' || proxyProbeBusy}
+              onClick={runProxyProbe}
+            >
+              出口预检
+            </AppButton>
+            {proxyProbe ? (
+              <span className={styles.probeResult}>
+                <SettingStatusTag
+                  compact
+                  status={!proxyProbe.available || proxyProbe.challenged ? 'error' : 'applied'}
+                  label={!proxyProbe.available ? '出口不可用' : proxyProbe.challenged ? 'Google 高风险' : '出口正常'}
+                />
+                {proxyProbe.ip ? <span className={styles.probeMeta}>{proxyProbe.ip}</span> : null}
+                {typeof proxyProbe.elapsedMs === 'number' ? <span className={styles.probeMeta}>{proxyProbe.elapsedMs} ms</span> : null}
+                {proxyProbe.error && proxyProbe.error !== 'proxy_unavailable' ? <span className={styles.probeMeta}>{proxyProbe.error}</span> : null}
+              </span>
+            ) : null}
+            {proxyProbeError ? <span className={styles.probeError}>{proxyProbeError}</span> : null}
+          </div>
+          <p className={styles.optionNote}>
+            预检会通过该出口请求一次 Google，只判断该出口当前是否已被标记；不保证之后不出现验证码。
+          </p>
           {fingerprintError ? <p className={styles.optionNote}>{fingerprintError}</p> : null}
           <p className={styles.optionNote}>
             保存后下次启动生效；运行中的会话不能修改。执行浏览器版本跟随 Server 已安装版本。

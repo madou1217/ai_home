@@ -247,6 +247,34 @@ export async function deleteBrowserSession(kind: BrowserSessionSummary['kind'], 
   if (!isCurrent(target)) throw new Error('browser_server_changed');
 }
 
+export interface BrowserProxyProbe {
+  ok: boolean;
+  available: boolean;
+  challenged: boolean;
+  ip?: string;
+  httpStatus?: number;
+  elapsedMs?: number;
+  error?: string;
+}
+
+// Check one exit's current Google reputation through its own proxy entry. It
+// never launches a browser and never falls back to the host's direct route.
+export async function probeBrowserProxy(selector: string, signal?: AbortSignal): Promise<BrowserProxyProbe> {
+  const target = resolveActiveTransportTarget();
+  const response = await fetchAuthorizedWebUiResource(`${basePath}/proxy-probe`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ selector }),
+    cache: 'no-store',
+    signal,
+  }, target);
+  if (!response.ok) throw new Error(await serverFailureCode(response, `browser_proxy_probe_http_${response.status}`));
+  const value = await response.json() as { probe?: BrowserProxyProbe };
+  if (!isCurrent(target)) throw new Error('browser_server_changed');
+  if (!value?.probe || typeof value.probe.available !== 'boolean') throw new Error('browser_proxy_probe_invalid');
+  return value.probe;
+}
+
 // Open pages of a running source browser. Fetched only when the user opens the
 // import picker; the server never launches that browser for this.
 export async function readBrowserTabs(browser: string, signal?: AbortSignal): Promise<BrowserTab[]> {

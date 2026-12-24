@@ -3,6 +3,9 @@ package aihserver
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -158,6 +161,68 @@ func (r accountBrowserLiveScopeResolver) BindProxy(ctx context.Context, scope we
 	return scope, nil
 }
 
+// ProbeProxy checks one exit through its own local entry. It never falls back
+// to the host's direct route and never launches a browser.
+func (r accountBrowserLiveScopeResolver) ProbeProxy(ctx context.Context, selector string) (webuiaccountbrowserliveapi.ProxyProbeResult, error) {
+	started := time.Now()
+	var out webuiaccountbrowserliveapi.ProxyProbeResult
+	finish := func() webuiaccountbrowserliveapi.ProxyProbeResult {
+		out.ElapsedMs = time.Since(started).Milliseconds()
+		return out
+	}
+	if r.proxies == nil || strings.TrimSpace(selector) == "" {
+		out.Error = "proxy_unavailable"
+		return finish(), nil
+	}
+	entry, err := r.proxies.Ensure(ctx, selector)
+	if err != nil || strings.TrimSpace(entry.URL) == "" {
+		out.Error = "proxy_unavailable"
+		return finish(), nil
+	}
+	proxyURL, err := url.Parse(entry.URL)
+	if err != nil || proxyURL.Host == "" {
+		out.Error = "proxy_unavailable"
+		return finish(), nil
+	}
+	transport := &http.Transport{
+		Proxy:                 http.ProxyURL(proxyURL),
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 15 * time.Second,
+	}
+	client := &http.Client{Transport: transport, Timeout: 30 * time.Second}
+	defer transport.CloseIdleConnections()
+
+	// ipify confirms that the entry itself works and reveals the exit address.
+	if response, ipErr := client.Get("https://api.ipify.org"); ipErr == nil {
+		raw, _ := io.ReadAll(io.LimitReader(response.Body, 128))
+		_ = response.Body.Close()
+		out.IP = strings.TrimSpace(string(raw))
+	}
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://www.google.com/search?q=aih+exit+check&hl=en&gl=us", nil)
+	if err != nil {
+		out.Error = "google_unreachable"
+		return finish(), nil
+	}
+	request.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+	request.Header.Set("Accept-Language", "en-US,en;q=0.9")
+	response, err := client.Do(request)
+	if err != nil {
+		out.Available = out.IP != ""
+		out.Error = "google_unreachable"
+		return finish(), nil
+	}
+	defer response.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(response.Body, 512*1024))
+	lower := strings.ToLower(string(body))
+	out.Available = true
+	out.HTTPStatus = response.StatusCode
+	out.Challenged = strings.Contains(response.Request.URL.Path, "/sorry") ||
+		strings.Contains(lower, "unusual traffic") ||
+		response.StatusCode == http.StatusTooManyRequests
+	return finish(), nil
+}
+
 func (r accountBrowserLiveScopeResolver) resolveJob(ctx context.Context, jobID string) (webuiaccountbrowserliveapi.Scope, error) {
 	jobID = strings.TrimSpace(jobID)
 	if len(jobID) < 8 || len(jobID) > 80 {
@@ -299,6 +364,7 @@ func buildWebUIAccountBrowserLiveRoutes(deps webuiRouteDependencies) ([]webuiRou
 		{Pattern: "GET " + webuiaccountbrowserliveapi.BasePath + "/tabs", Handler: handler},
 		{Pattern: "GET " + webuiaccountbrowserliveapi.BasePath + "/sessions", Handler: handler},
 		{Pattern: "POST " + webuiaccountbrowserliveapi.BasePath + "/sessions/delete", Handler: handler},
+		{Pattern: "POST " + webuiaccountbrowserliveapi.BasePath + "/proxy-probe", Handler: handler},
 		{Pattern: "POST " + webuiaccountbrowserliveapi.BasePath + "/resume", Handler: handler},
 		{Pattern: "POST " + webuiaccountbrowserliveapi.BasePath + "/fingerprint", Handler: handler},
 		{Pattern: "POST " + webuiaccountbrowserliveapi.BasePath + "/fingerprint/update", Handler: handler},

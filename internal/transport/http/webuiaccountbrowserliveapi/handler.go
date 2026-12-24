@@ -131,6 +131,24 @@ type ProxyBinder interface {
 	BindProxy(context.Context, Scope) (Scope, error)
 }
 
+// ProxyProbeResult is the outcome of one exit-reputation check. A completed
+// probe always has OK=true; Available/Challenged describe the exit itself.
+type ProxyProbeResult struct {
+	OK         bool   `json:"ok"`
+	Available  bool   `json:"available"`
+	Challenged bool   `json:"challenged"`
+	IP         string `json:"ip,omitempty"`
+	HTTPStatus int    `json:"httpStatus,omitempty"`
+	ElapsedMs  int64  `json:"elapsedMs,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
+
+// ProxyProbe checks whether an exit is already challenged by Google. It never
+// launches a browser and refuses to fall back to the host's direct route.
+type ProxyProbe interface {
+	ProbeProxy(context.Context, string) (ProxyProbeResult, error)
+}
+
 // Runtime is the transport-facing port implemented by the browser view runtime.
 type Runtime interface {
 	Supported() bool
@@ -198,6 +216,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveSessions(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == BasePath+"/sessions/delete":
 		h.serveSessionDelete(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == BasePath+"/proxy-probe":
+		h.serveProxyProbe(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == BasePath+"/resume":
 		h.serveResume(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == BasePath+"/fingerprint":

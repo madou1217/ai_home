@@ -91,6 +91,14 @@ func Compile(_ context.Context, request egressengine.CompileRequest) (egressengi
 		if request.InterfaceName != "" {
 			item["bind_interface"] = request.InterfaceName
 		}
+		if request.Lease != nil {
+			// Lease entries serve the interactive browser. Resolve destination
+			// names to IPv4 first: the exit's IPv6 range has a much worse
+			// reputation at Google, and an AAAA-only path makes every search
+			// look like a brand-new flagged client. Fall back to IPv6 when a
+			// site has no A record.
+			item["domain_strategy"] = "prefer_ipv4"
+		}
 		outbounds = append(outbounds, item)
 		for _, extra := range compiled.Extras {
 			outbounds = append(outbounds, yamlMapToMap(extra))

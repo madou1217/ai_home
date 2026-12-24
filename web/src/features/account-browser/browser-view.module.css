@@ -417,3 +417,29 @@
   flex: 1 1 240px;
   min-width: 0;
 }
+
+.probeRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2, 4px) var(--space-3, 6px);
+  padding-top: var(--space-2, 4px);
+}
+
+.probeResult {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2, 4px);
+}
+
+.probeMeta {
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: var(--hos-text-micro, 11px);
+}
+
+.probeError {
+  color: var(--color-danger);
+  font-size: var(--hos-text-micro, 11px);
+}

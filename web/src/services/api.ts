@@ -3152,6 +3152,10 @@ export interface ToolkitProxyCandidate {
   source: string;
   available: boolean;
   error?: string;
+  country?: string;
+  city?: string;
+  cityCode?: string;
+  region?: string;
 }
 
 // Lifecycle writes go directly to the Go management control plane, never the

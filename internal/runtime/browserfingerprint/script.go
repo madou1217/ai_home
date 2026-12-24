@@ -36,6 +36,11 @@ func Script(fp Fingerprint) string {
     define(Navigator.prototype, 'platform', fp.platform);
     define(Navigator.prototype, 'language', fp.locale);
     define(Navigator.prototype, 'languages', Object.freeze(fp.languages.slice()));
+    // This browser is driven through CDP, not WebDriver, but Chromium still
+    // exposes navigator.webdriver=true when the profile runs with a remote
+    // debugging port. A normal Chromium reports false, and the mismatch is a
+    // direct automation signal, so report the truthful value for this UI.
+    define(Navigator.prototype, 'webdriver', false);
   }
   const patchWebGL = (proto) => {
     if (!proto || !proto.getParameter) return;

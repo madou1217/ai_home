@@ -46,6 +46,33 @@ const fingerprintRegions = [
   { key: 'fr', label: '法国 · fr-FR · Europe/Paris', locale: 'fr-FR', timezone: 'Europe/Paris' },
 ];
 
+// Google and similar sites compare the reported timezone with the exit's
+// GeoIP. Keep the fingerprint timezone tied to the selected node's city.
+const proxyCityTimezones: Array<[RegExp, string]> = [
+  [/los angeles|san francisco|san jose|seattle|las vegas|phoenix|san diego|sacramento/i, 'America/Los_Angeles'],
+  [/new york|newark|boston|washington|miami|atlanta|philadelphia/i, 'America/New_York'],
+  [/chicago|dallas|houston|austin|denver|salt lake/i, 'America/Chicago'],
+  [/london|manchester/i, 'Europe/London'],
+  [/tokyo|osaka/i, 'Asia/Tokyo'],
+  [/singapore/i, 'Asia/Singapore'],
+  [/hong kong/i, 'Asia/Hong_Kong'],
+  [/seoul/i, 'Asia/Seoul'],
+  [/taipei/i, 'Asia/Taipei'],
+  [/sydney|melbourne/i, 'Australia/Sydney'],
+  [/frankfurt|berlin/i, 'Europe/Berlin'],
+  [/paris/i, 'Europe/Paris'],
+  [/amsterdam/i, 'Europe/Amsterdam'],
+];
+
+function timezoneForProxyCity(city?: string): string {
+  const value = String(city || '').trim();
+  if (!value) return '';
+  for (const [pattern, timezone] of proxyCityTimezones) {
+    if (pattern.test(value)) return timezone;
+  }
+  return '';
+}
+
 const launchSizePresets: Array<{ value: string; label: string; width?: number; height?: number }> = [
   { value: 'auto', label: '随窗口' },
   { value: '1280x800', label: '1280 × 800', width: 1280, height: 800 },
@@ -685,9 +712,12 @@ export default function BrowserView({ requiredServerId, embedded = false, active
     setFingerprintError('');
     const selector = fingerprintProxy && fingerprintProxy !== '__direct' ? fingerprintProxy : '';
     const proxyLabel = selector ? (proxyCandidates.label(selector) || selector) : '';
+    // A California node with an America/New_York timezone is a GeoIP mismatch;
+    // align the timezone with the exit city when we know it.
+    const proxyTimezone = selector ? timezoneForProxyCity(proxyCandidates.bySelector.get(selector)?.city) : '';
     void updateBrowserFingerprint(scopeRef.current || {}, {
       locale: region.locale,
-      timezone: region.timezone,
+      timezone: proxyTimezone || region.timezone,
       hardwareConcurrency: machine.cores,
       deviceMemory: machine.memory,
       webglRenderer: machine.renderer,
@@ -1420,7 +1450,15 @@ export default function BrowserView({ requiredServerId, embedded = false, active
             />
           </label>
           {fingerprintProxy && fingerprintProxy !== '__direct'
-            ? (() => { const issue = proxyCandidates.issue(fingerprintProxy); return issue ? <p className={styles.optionNote}>{issue}</p> : null; })()
+            ? (() => {
+                const issue = proxyCandidates.issue(fingerprintProxy);
+                if (issue) return <p className={styles.optionNote}>{issue}</p>;
+                const city = proxyCandidates.bySelector.get(fingerprintProxy)?.city;
+                const timezone = timezoneForProxyCity(city);
+                const regionTimezone = fingerprintRegions.find((item) => item.key === fingerprintRegion)?.timezone;
+                if (!timezone || timezone === regionTimezone) return null;
+                return <p className={styles.optionNote}>出口 {city}，保存后时区将使用 {timezone}。</p>;
+              })()
             : null}
           {proxyCandidates.problem ? <p className={styles.optionNote}>{proxyCandidates.problem}</p> : null}
           {fingerprintError ? <p className={styles.optionNote}>{fingerprintError}</p> : null}

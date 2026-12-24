@@ -280,5 +280,5 @@ export function stageReasonLabel(stage: Pick<RemotePreflightStage, 'code' | 'det
   if (code && STAGE_REASON_LABELS[code]) return STAGE_REASON_LABELS[code];
   if (!code && stage.detail && /[\u4e00-\u9fff]/.test(stage.detail)) return stage.detail;
   if (stage.detail) return stage.detail;
-  return stageStatusDescription(stage.status);
+  return stage.status === 'ok' ? '' : stageStatusDescription(stage.status);
 }

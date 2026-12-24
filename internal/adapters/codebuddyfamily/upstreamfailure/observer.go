@@ -165,10 +165,19 @@ func ObserveHTTP(
 	if err != nil {
 		return sharedfailure.Classification{}, err
 	}
-	// Retry-After 只对领域允许进入 cooldown 的瞬态分类生效；请求级无状态失败
-	// （例如 400/408）必须忽略该头并保持原始响应可透传。
+	// Retry-After 与正文里的 reset at 时间只对领域允许进入 cooldown 的瞬态分类生效；
+	// 请求级无状态失败（例如 400/408）必须忽略它们并保持原始响应可透传。
+	// CodeBuddy 家族四支的 429 常把恢复时刻放在正文文案里（中英文两套站点），
+	// 不能只看响应头，否则首次 429 会丢掉准确的恢复时间。
 	if policy, policyErr := runtimecore.PolicyFor(classification.Kind()); policyErr == nil && policy.EntersCooldown() {
-		if retryAfter := parseRetryAfter(header); retryAfter > 0 && retryAfter <= runtimecore.MaxCooldownHint {
+		retryAfter := time.Duration(0)
+		if headerWait := parseRetryAfter(header, observedAt); headerWait > 0 && headerWait <= runtimecore.MaxCooldownHint {
+			retryAfter = headerWait
+		}
+		if bodyWait := responseResetRetryAfter(envelope, body, observedAt); bodyWait > retryAfter {
+			retryAfter = bodyWait
+		}
+		if retryAfter > 0 {
 			return sharedfailure.NewClassification(classification.Kind(), retryAfter)
 		}
 	}
@@ -176,7 +185,7 @@ func ObserveHTTP(
 }
 
 // parseRetryAfter 读取 Retry-After（秒数或 HTTP 日期），无法解析时返回 0。
-func parseRetryAfter(header http.Header) time.Duration {
+func parseRetryAfter(header http.Header, observedAt time.Time) time.Duration {
 	if header == nil {
 		return 0
 	}
@@ -191,7 +200,11 @@ func parseRetryAfter(header http.Header) time.Duration {
 		return time.Duration(seconds) * time.Second
 	}
 	if moment, err := http.ParseTime(value); err == nil {
-		if wait := time.Until(moment); wait > 0 {
+		now := observedAt
+		if now.IsZero() {
+			now = time.Now()
+		}
+		if wait := moment.Sub(now); wait > 0 {
 			return wait
 		}
 	}

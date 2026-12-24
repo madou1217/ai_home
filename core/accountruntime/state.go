@@ -213,7 +213,10 @@ func (state ModelState) Apply(
 			policy.FailureWindow(),
 		)
 	}
-	if count < policy.FailureThreshold() {
+	// 明确恢复提示（Retry-After / reset at 时间）本身就是上游给出的等待证据，
+	// 不能让连续失败阈值把它吞掉：CodeBuddy 家族单次 429 常直接带 reset 时间，
+	// 等待阈值会让账号继续保持可调度且 WebUI/CLI 看不到限流。
+	if count < policy.FailureThreshold() && failure.RetryAfter() <= 0 {
 		return state, transition, nil
 	}
 

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/core/providers"
+	cbfailure "github.com/madou1217/ai_home/internal/adapters/codebuddyfamily/upstreamfailure"
 	codebuddyfamilystorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/codebuddyfamily"
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"github.com/madou1217/ai_home/internal/runtime/platform"
@@ -41,12 +42,6 @@ var codebuddySharedLogDirName = providerroot.ConfigDir("codebuddy")
 var (
 	codebuddyFamilyProviders = providers.CodeBuddyFamilyProviders()
 
-	resetAtPattern       = regexp.MustCompile(`(?i)reset(?:s)?\s+at\s+(\d{4})-(\d{2})-(\d{2})[ t](\d{2}):(\d{2})(?::(\d{2}))?\s*(?:(?:utc|gmt)\s*([+-])\s*(\d{1,2})(?::?(\d{2}))?|utc|gmt|z)?`)
-	resetAtZhPattern     = regexp.MustCompile(`(?i)(\d{4})-(\d{2})-(\d{2})[ t](\d{2}):(\d{2})(?::(\d{2}))?\s*(?:(?:utc|gmt)\s*([+-])\s*(\d{1,2})(?::?(\d{2}))?|utc|gmt|z)?\s*(?:重置|恢复|解禁|到期)`)
-	bareTimestampPattern = regexp.MustCompile(`(?i)(\d{4})-(\d{2})-(\d{2})[ t](\d{2}):(\d{2})(?::(\d{2}))?\s*(?:utc|gmt)\s*([+-])\s*(\d{1,2})(?::?(\d{2}))?`)
-	timezoneTokenPattern = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:utc|gmt|z)(?:[^a-z]|$)`)
-	creditsExhaustedRe   = regexp.MustCompile(`(?i)credits?\s+(?:are\s+|have\s+been\s+)?exhausted`)
-
 	codebuddySessionIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 	codebuddyUIDRe       = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 	codebuddyReqIDRe     = regexp.MustCompile(`^[A-Za-z0-9_-]{8,128}$`)
@@ -58,124 +53,22 @@ var (
 	cbUSStampRe          = regexp.MustCompile(`^(\d{1,2})/(\d{1,2})/(\d{4}), (\d{1,2}):(\d{2}):(\d{2}) (AM|PM)\.(\d{1,3})$`)
 )
 
-// ResetAtMatch 表示从限流文本解析出的恢复时刻匹配信息。
-type ResetAtMatch struct {
-	MS          int64
-	Length      int
-	Text        string
-	AtEnd       bool
-	HasTimezone bool
-	HasVerb     bool
-	Complete    bool
-}
+// ResetAtMatch 是 CodeBuddy 家族限流文案里恢复时刻的解析结果。
+type ResetAtMatch = cbfailure.ResetAtMatch
 
-// ParseResetAtTimestampMatch 按英文/中文/裸时间戳三种模式匹配恢复时刻并取最长结果。
+// ParseResetAtTimestampMatch 解析英文/中文/裸时间戳形式的恢复时刻。
 func ParseResetAtTimestampMatch(text string, allowBare bool) (ResetAtMatch, bool) {
-	var candidates []ResetAtMatch
-	consider := func(indices []int, hasVerb bool) {
-		if len(indices) == 0 {
-			return
-		}
-		fullStart, fullEnd := indices[0], indices[1]
-		matchedText := text[fullStart:fullEnd]
-		sub := extractSubmatches(text, indices)
-		ms := timestampMatchToMS(sub)
-		if ms <= 0 {
-			return
-		}
-		hasTimezone := timezoneTokenPattern.MatchString(matchedText)
-		atEnd := strings.TrimSpace(text[fullEnd:]) == ""
-		candidates = append(candidates, ResetAtMatch{
-			MS:          ms,
-			Length:      len(matchedText),
-			Text:        matchedText,
-			AtEnd:       atEnd,
-			HasTimezone: hasTimezone,
-			HasVerb:     hasVerb,
-			Complete:    hasTimezone || hasVerb || !atEnd,
-		})
-	}
-	consider(resetAtPattern.FindStringSubmatchIndex(text), false)
-	consider(resetAtZhPattern.FindStringSubmatchIndex(text), true)
-	if allowBare {
-		consider(bareTimestampPattern.FindStringSubmatchIndex(text), false)
-	}
-	if len(candidates) == 0 {
-		return ResetAtMatch{}, false
-	}
-	sort.Slice(candidates, func(i, j int) bool {
-		return candidates[i].Length > candidates[j].Length
-	})
-	return candidates[0], true
+	return cbfailure.ParseResetAtTimestampMatch(text, allowBare)
 }
 
 // ParseResetAtTimestampMS 解析文本中的恢复时刻 epoch 毫秒，无匹配返回 0。
 func ParseResetAtTimestampMS(text string, allowBare bool) int64 {
-	match, ok := ParseResetAtTimestampMatch(text, allowBare)
-	if !ok {
-		return 0
-	}
-	return match.MS
-}
-
-func extractSubmatches(text string, indices []int) []string {
-	count := len(indices) / 2
-	out := make([]string, count)
-	for i := 0; i < count; i++ {
-		s, e := indices[i*2], indices[i*2+1]
-		if s >= 0 && e >= s {
-			out[i] = text[s:e]
-		}
-	}
-	return out
-}
-
-func timestampMatchToMS(sub []string) int64 {
-	if len(sub) < 6 {
-		return 0
-	}
-	year, errY := strconv.Atoi(sub[1])
-	month, errMo := strconv.Atoi(sub[2])
-	day, errD := strconv.Atoi(sub[3])
-	hour, errH := strconv.Atoi(sub[4])
-	minute, errMi := strconv.Atoi(sub[5])
-	sec := 0
-	if len(sub) > 6 && sub[6] != "" {
-		sec, _ = strconv.Atoi(sub[6])
-	}
-	if errY != nil || errMo != nil || errD != nil || errH != nil || errMi != nil {
-		return 0
-	}
-	if month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || sec > 59 {
-		return 0
-	}
-	t := time.Date(year, time.Month(month), day, hour, minute, sec, 0, time.UTC)
-	utcMS := t.UnixMilli()
-	var offsetMinutes int64
-	if len(sub) > 8 && sub[7] != "" && sub[8] != "" {
-		offH, _ := strconv.Atoi(sub[8])
-		offM := 0
-		if len(sub) > 9 && sub[9] != "" {
-			offM, _ = strconv.Atoi(sub[9])
-		}
-		sign := int64(1)
-		if sub[7] == "-" {
-			sign = -1
-		}
-		offsetMinutes = sign * int64(offH*60+offM)
-	}
-	return utcMS - offsetMinutes*60*1000
+	return cbfailure.ParseResetAtTimestampMS(text, allowBare)
 }
 
 // IsCreditsExhaustedMessage 识别 CodeBuddy 国际站无恢复时刻的额度硬耗尽错误。
 func IsCreditsExhaustedMessage(message string) bool {
-	text := strings.ToLower(strings.TrimSpace(message))
-	if !creditsExhaustedRe.MatchString(text) {
-		return false
-	}
-	return strings.Contains(text, "add-on packs") ||
-		strings.Contains(text, "purchase") ||
-		strings.Contains(text, "profile/usage")
+	return cbfailure.IsCreditsExhaustedMessage(message)
 }
 
 // SessionLimitObservation 表示从一行会话日志解析出的 429 冷却事件。

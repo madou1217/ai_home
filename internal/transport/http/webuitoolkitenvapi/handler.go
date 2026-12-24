@@ -161,12 +161,19 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		handler.handleJobs(response, request)
 	case path == JobsWatchPath:
 		handler.handleJobsWatch(response, request)
-	case path == JobPath:
-		handler.handleJob(response, request)
-	case path == JobWatchPath:
-		handler.handleJobWatch(response, request)
-	case path == JobCancelPath:
-		handler.handleJobCancel(response, request)
+	case strings.HasPrefix(path, JobsPath+"/"):
+		rest := strings.TrimPrefix(path, JobsPath+"/")
+		switch {
+		case strings.HasSuffix(rest, "/watch"):
+			request.SetPathValue("jobID", strings.TrimSuffix(rest, "/watch"))
+			handler.handleJobWatch(response, request)
+		case strings.HasSuffix(rest, "/cancel"):
+			request.SetPathValue("jobID", strings.TrimSuffix(rest, "/cancel"))
+			handler.handleJobCancel(response, request)
+		default:
+			request.SetPathValue("jobID", rest)
+			handler.handleJob(response, request)
+		}
 	default:
 		writeError(response, http.StatusNotFound, "not_found", "")
 	}

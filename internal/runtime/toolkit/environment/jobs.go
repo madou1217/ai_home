@@ -358,17 +358,50 @@ func (manager *JobManager) observe(job *jobState, tool ToolSpec) (ProbeResult, b
 	return Probe(context.Background(), tool, host), true
 }
 
+// updateAlreadyCurrent 识别更新器「已经是最新版本」的非零退出（如 winget upgrade 无可用升级）。
+func updateAlreadyCurrent(outcome RunResult) bool {
+	if outcome.OK {
+		return false
+	}
+	combined := strings.ToLower(strings.Join([]string{outcome.Stdout, outcome.Stderr, outcome.Message}, "\n"))
+	for _, marker := range []string{
+		"no available upgrade found",
+		"no newer package versions are available",
+		"no applicable update",
+		"already up to date",
+		"already up-to-date",
+		"already the latest version",
+		"is the latest version",
+		"已是最新",
+		"没有可用的更新",
+		"没有可用更新",
+	} {
+		if strings.Contains(combined, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 // verify 判定一条计划是否达到期望状态。
 func (manager *JobManager) verify(job *jobState, tool ToolSpec, plan Plan, outcome RunResult) JobAttempt {
 	if !outcome.OK {
+		if job.view.Action == "update" && updateAlreadyCurrent(outcome) {
+			if observed, ok := manager.observe(job, tool); ok && observed.Installed {
+				return JobAttempt{ID: plan.ID, Label: plan.Label, OK: true}
+			}
+		}
 		message := outcome.Message
 		if message == "" {
 			message = outcome.Stderr
 		}
 		if message == "" {
+			message = outcome.Stdout
+		}
+		if message == "" {
 			message = "environment_action_failed"
 		}
-		return JobAttempt{ID: plan.ID, Label: plan.Label, OK: false, Error: truncate(message, 500)}
+		return JobAttempt{ID: plan.ID, Label: plan.Label, OK: false, Error: truncate(strings.TrimSpace(message), 500)}
 	}
 	observed, ok := manager.observe(job, tool)
 	if !ok {

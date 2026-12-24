@@ -215,7 +215,10 @@ func collectStageTool(ev EventEnvelope, records map[string]stageToolRecord) bool
 	}
 	if kind == "shell" {
 		shell := prior.shell
-		if detail["callId"] != id || shell.command == "" || shell.cwd == "" || shell.process == "" || shell != stageShellFields(detail) {
+		// Some failed shell attempts never allocate a native processId
+		// (exitCode -1). The command and cwd still identify the record; the
+		// native turn/command reconciliation separately proves its terminal.
+		if detail["callId"] != id || shell.command == "" || shell.cwd == "" || shell != stageShellFields(detail) {
 			return false
 		}
 	} else if kind == "file_change" && detail["callId"] != id {

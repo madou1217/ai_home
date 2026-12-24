@@ -149,6 +149,25 @@ export function connectorStateLabel(state: WorkspaceConnectorState): string {
   }
 }
 
+export function executionSessionStatusLabel(status: RemoteExecutionSession['status']): string {
+  switch (status) {
+    case 'running': return '运行中';
+    case 'exited': return '已退出';
+    case 'stopped': return '已停止';
+    case 'unknown': return '未知';
+    default: return status || '未知';
+  }
+}
+
+export function approvalModeLabel(mode: string): string {
+  switch (mode) {
+    case 'never': return '关闭';
+    case 'destructive': return '仅破坏性命令';
+    case 'all': return '全部命令';
+    default: return mode || '未知';
+  }
+}
+
 export function connectorLocation(workspace: WorkspaceConnector): string {
   return [workspace.rootLabel, workspace.platform].filter(Boolean).join(' · ') || '未上报目录';
 }

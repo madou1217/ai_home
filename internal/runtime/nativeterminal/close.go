@@ -44,7 +44,9 @@ func CloseAccount(ctx context.Context, home, provider, accountRef string) (Close
 			}
 		}
 		path, _ := entryPath(home, entry.Socket, entry.Session)
-		deadline := time.Now().Add(25 * time.Second)
+		// 给 supervisor 足够的退出 + 共享资源收敛时间；25s 时清理完成前就会
+		// 返回 native_terminal_close_incomplete，让整个删除失败一次、重试又成功。
+		deadline := time.Now().Add(45 * time.Second)
 		for time.Now().Before(deadline) {
 			current, _, readErr := readEntry(path)
 			if os.IsNotExist(readErr) {

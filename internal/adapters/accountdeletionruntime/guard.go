@@ -74,7 +74,9 @@ func (g *Guard) DeleteAccountWithOptions(ctx context.Context, ref accountcore.Ac
 	mutex := lock.(*sync.Mutex)
 	mutex.Lock()
 	defer mutex.Unlock()
-	op, cancel := context.WithTimeout(ctx, 45*time.Second)
+	// 90s covers host process waits + native-terminal owner cleanup (45s) + tmux
+	// releases without turning a slow-but-successful force delete into a timeout.
+	op, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	ctx = op
 	state := &requestState{}
@@ -130,7 +132,8 @@ func (g *Guard) InspectAccountDeletion(ctx context.Context, account accountcore.
 	}
 	found, err := g.occupancy.InspectAccountDeletion(ctx, account)
 	if err != nil {
-		return nil, err
+		log.Printf("账号删除占用探测失败 provider=%s account=%s cause=%v", account.ProviderID(), account.Ref(), err)
+		return nil, errors.Join(accountapp.ErrAccountRuntimeUnverifiable, err)
 	}
 	for _, blocker := range found {
 		if blocker.Uncertain {
@@ -145,7 +148,16 @@ func (g *Guard) ReleaseAccountDeletion(ctx context.Context, account accountcore.
 	// handles for the validated account before it attempts any close operation.
 	for _, owner := range g.owners {
 		if err := owner.Release(ctx, account); err != nil {
-			return err
+			log.Printf("账号删除释放占用失败 provider=%s account=%s owner=%T cause=%v", account.ProviderID(), account.Ref(), owner, err)
+			if errors.Is(err, accountapp.ErrAccountRuntimeActive) ||
+				errors.Is(err, accountapp.ErrAccountDeletionPreparationFailed) ||
+				errors.Is(err, accountapp.ErrAccountRuntimeUnverifiable) {
+				return err
+			}
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+				return err
+			}
+			return errors.Join(accountapp.ErrAccountHostCleanupFailed, err)
 		}
 	}
 	remaining, err := g.occupancy.InspectAccountDeletion(ctx, account)

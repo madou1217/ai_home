@@ -17,6 +17,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 
@@ -117,6 +118,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		accountapp.DeletionOptions{Force: force},
 	)
 	if err != nil {
+		log.Printf("账号删除失败 provider/ref=%s force=%v cause=%v", accountRef.String(), force, err)
 		writeDeleteError(response, err)
 		return
 	}
@@ -199,6 +201,8 @@ func writeDeleteError(response http.ResponseWriter, err error) {
 			"account_host_cleanup_failed",
 			"无法清理账号的宿主资源，账号未被删除。",
 		)
+	case errors.Is(err, context.DeadlineExceeded):
+		writeError(response, http.StatusServiceUnavailable, "account_deletion_timeout", "账号删除超时，账号未被删除，请重试。")
 	case errors.Is(err, accountapp.ErrInvalidDeletionRequest):
 		writeError(response, http.StatusBadRequest, "invalid_account_delete_request", "删除请求无效")
 	default:

@@ -95,3 +95,5 @@ raw-address-only strace没有记录write缓冲内容或关闭隐私。原始trac
 - `wsl-native-resource-fault-receipts/`：35份原始JSON/trace、传输SHA256清单；原始35文件共225352B，未复制身份库或源码树。`receipt.json`保留每次native exit与恢复命令，`*-syscalls.*`保留短写/ENOSPC/close原行。
 - `stale-records-native-finalization.json`、`aging-monitor-{state.json,heartbeats.jsonl}`：真实退役、自然年龄与时钟漂移，非长跑签收。
 - `aws-managed-readiness-20261225.json`：本次当前受管AWS阻塞的只读状态及409原始原因。
+
+后续parser内核关闭拒绝和实际spool后CLI取消单列于[原生关闭/取消续验](2026-12-25-native-close-cancel.md)；本记录未覆盖的runtime关闭/硬件故障等边界不因此关闭。

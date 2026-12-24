@@ -1,0 +1,64 @@
+# 2026-12-25 W6原生parser关闭错误与运行中取消
+
+**本轮仅补Linux/WSL的两个负例，完整W6及全局门禁仍未签收。** runtime关闭错误、真实存储硬件关闭故障、全部库内ctx路径、最高配额、AWS、W7及RemoteFS全矩阵没有由本记录完成。
+
+## Owner、版本与作用范围
+
+- owner：Codex `01a2a883-391b-7241-8b80-a81cd6cc89d4`；primary cwd `/Users/model/projects/feature/ai_home`，文档使用原隔离worktree。
+- 产品源码候选仍为`d7f4e5f14d0b6b76cc9444d70d35f4a4549b39b8`，原Linux CLI SHA256 `776bf0e66c5d9571e947a741d838fd95a281b2982a951593581c1f35f3001267`。
+- 原WSL私有安装保持2266行真实协议历史，五类计数`[0,1133,1133,0,0]`。没有生成/改写SQL历史、复制identity、重发旧ID、新增单元测试或修改产品源码。
+- 下文证据相对primary `.test-artifacts/remote-network-closure-20261224/w6-close-cancel-20261225/`。辅助程序、原始回执与trace不提交。
+
+## 1. 首次预检停止，不放宽保护条件
+
+原方案拟在首次关闭时向指定数字FD施加进程局部seccomp拒绝。正常原生capacity的真实trace显示，FD13/14先用于metadata manifest，随后才复用为runtime spool；只凭数字FD无法正确隔离runtime关闭。
+
+因此首次操作在`Baseline first-close FD attribution insufficient; no policy installed`处停止，**没有执行关闭拒绝或取消**。完整失败状态保留在`original-receipts/`，事后原文件/checkpoint不变，native capacity成功，见证clean。该停止是验收前置条件失败，不是产品关闭错误实测通过。
+
+后续没有放宽FD归属条件，也没有利用ptrace伪造返回值或修改产品函数。独立review批准一份新证据目录中的窄续接：只执行可归属的parser关闭错误及独立CLI取消；runtime固定记录为uncovered，最终状态强制保留`partial-coverage-runtime-close-still-open`。
+
+## 2. 真实内核关闭拒绝
+
+C辅助入口仅接受本任务原Linux CLI路径、只读`network clipboard-e2ee history-segment-authority-capacity`及64位checkpoint参数。它设置`PR_SET_NO_NEW_PRIVS`，只在其子进程内增加seccomp过滤：对已由正常trace确认的数字FD的`close`返回内核EACCES。它不增加权限，不修改宿主策略或产品函数，不关闭其他进程的FD，不绕过进程隐私。
+
+实际运行记录：
+
+| 项目 | 原始证据 |
+|---|---|
+| parser临时文件 | `bulk-spool-974592871.tmp`，FD12，trace已见`ftruncate` |
+| 失败调用 | `1798140063.657707 close(12) = -1 EACCES (Permission denied)` |
+| 原生CLI退出 | **1**，stdout为空 |
+| stderr | `aih: close .../bulk-spool-974592871.tmp: permission denied` |
+| 进程清理 | 原操作及后代已退出，后续才允许新owner |
+
+这是**实际内核策略拒绝关闭**的产品错误传播，不是存储硬件故障，也不代表runtime spool关闭错误被覆盖。数字FD在后续重用中的语义没有被外推。
+
+## 3. 实际开始spool后的取消
+
+独立原生capacity进程PID **101108** 启动后，任务私有identity目录的inotify收到`IN_CREATE`：`bulk-spool-3435365939.tmp`。仅停止该精确子进程并以有界`WUNTRACED | WNOHANG`观察到SIGSTOP（19），随后发送SIGINT、SIGCONT，并join同一原进程。
+
+原生CLI **exit 130**，stdout/stderr均为空；原操作及后代已退出。它证明本次CLI已实际进入spool阶段后的进程取消及清理，不是仅启动后立刻杀进程的推断。**没有输出`context canceled`，不能扩大为全部库内ctx错误传播矩阵通过。**
+
+## 4. 事后数据与证据边界
+
+两项完成后，只读native checkpoint、capacity与witness检查成功；原identity、guard、witness和当前两副本的所有已枚举文件hash/dev/inode/size与原始快照一致。Checkpoint仍为`f63d07f922a3c4109b096935ed714c831ff74880e9f548814cebbc18cf921869`，capacity reconciled且计数不变，witness revision6901、state clean。
+
+控制器的统一退出屏障覆盖编译、普通运行、失败、取消以及postflight；没有确认整组进程退出前不会启动下一个owner。异常清理只继续终止/reap，不启动新的产品操作；原始失败保留，不能重跑旧状态文件。
+
+独立native review固定`codex:44 / gpt-6.1-sol / xhigh`，先审查控制器安全边界，再按精确hash批准parser/cancel-only续接。它的静态批准不等于本记录的实际执行回执，更不等于全W6批准。
+
+## 5. 待继续的原目标
+
+- runtime关闭错误及真正存储关闭故障仍开，不用parser EACCES替代。
+- 最高配额、完整平台/故障矩阵及真实AWS仍开。
+- 既有disposition自然24h观察仍需到点原生命令裁定；不是R17合格24/48h soak。
+- W7仍须按顺序先完成设计/迁移审查；RemoteFS全链和R16/R17/R18不因本项关闭。
+
+### 证据索引
+
+- `summary.json`：机器可读部分覆盖结论、未覆盖项与原始trace位置。
+- `original-receipts/state.json`及`original-receipts/baseline-trace.trace.*`：原首次FD前置失败和正常基线，不覆盖为成功。
+- `continued-receipts/state.json`、`continued-receipts/parser-close-denial-outcome.json`、`continued-receipts/parser-close-denial.trace.101103:2302`：真实关闭拒绝与清理。
+- `continued-receipts/mid-spool-cancel-outcome.json`、state中的`inotify_and_signals`：原生创建spool、SIGSTOP观察、SIGINT/CONT与130退出。
+- `original-receipts/transfer-manifest.json`、`continued-receipts/transfer-manifest.json`：本地回执/trace与远端SHA256一致；只传日志/元数据，不传身份库、密钥或源码树。
+- `continue-final-review.log`、`continue-approval.json`：精确控制器/launcher hash的独立操作范围批准。

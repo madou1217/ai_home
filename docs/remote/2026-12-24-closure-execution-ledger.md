@@ -66,3 +66,10 @@
 - 原生创建/逐条退役3条任务自有旧代消息，非真实人工确认；被取代disposition的保守24h年龄阈值为12-26 01:33:39.660667 +08:00，只读时钟观察已启动，非R17长跑，仍须到点原生命令确认。
 - 同一d7制品在原WSL真实2266行历史上，经独立批准后做私有命名空间真实tmpfs写满：parser 144B写ENOSPC、streamer 232B写发生208B短写后剩24B ENOSPC，原生capacity两次exit 1。退出后原文件hash/inode和checkpoint不变、capacity重开成功、见证clean；没有复制identity、全局挂载或关闭隐私。close失败、nil-error短写、最高配额与AWS并未由此通过。
 - 12-25 02:17受管AWS仍available=false/409 proxy_unavailable，无直接fallback或全局配置变更。真实到期后A/B原生prune分别使1972/1975条过期、125/128份inbox密文清除；A append475成功，累计[0,3,3,125,2100]/2231行。随后旧catalog-only历史查询拒绝475，原操作停止且未重跑；另以同一checkpoint的原生capacity和独立witness锚定原始行核对两副本各2225条完整元数据，不能冒称原生逐条查询通过。B随后按独立批准的窄续接完成1批receipt和9批outbox归档，分别128/2103条完整元数据保持，A checkpoint不变且三方见证clean。W7/RemoteFS全矩阵/R16/R17/R18继续按既定退出门禁保留未签收。
+
+
+## 2026-12-25 W6原生关闭错误/取消的部分补验
+
+- 冻结d7源码与原WSL2266行历史不变，实际在私有子进程内施加内核seccomp EACCES，parser FD12关闭失败、原生capacity exit1且无成功输出；没有修改产品代码/全局策略/隐私或SQL历史。
+- 独立capacity进程实际创建spool后，inotify观察并仅对原PID发送STOP/INT/CONT，原生exit130；没有`context canceled`文本，不扩大到库内完整ctx矩阵。原文件hash/inode、checkpoint不变，事后capacity成功、见证clean。
+- 首次数字FD归属预检失败保留；后续窄续接明确仅parser和CLI取消，runtime关闭错误、存储硬件故障、最高配额及其余W6/RemoteFS/全局门禁仍开。详见[关闭/取消原生记录](2026-12-25-native-close-cancel.md)。

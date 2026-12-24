@@ -44,10 +44,35 @@ var desktopRestartFlags = []namedSummary{
 	{Name: "--force-quit-client", Summary: "强杀并重启桌面客户端"},
 }
 
+// bareLaunchPreviewFlags 是裸启动自动选号预演旗标；只在真正走
+// resolveBareLaunchArgs 选号的 CLI Provider 上有效。
+var bareLaunchPreviewFlags = []namedSummary{
+	{Name: "--dry-run", Summary: "预演自动选号概率与降级原因（不启动会话）"},
+	{Name: "--preview", Summary: "等同 --dry-run（不启动会话）"},
+	{Name: "--preview-selection", Summary: "等同 --dry-run（不启动会话）"},
+}
+
+// providerSupportsBareLaunchPreview 对齐裸启动选号分流：Codex / Claude / Gemini
+// 的裸启动仍交给网关池，不算本地自动选号预演。
+func providerSupportsBareLaunchPreview(provider string) bool {
+	id := normalizeProviderID(provider)
+	if !providerHasCLI(id) {
+		return false
+	}
+	switch id {
+	case "codex", "claude", "gemini":
+		return false
+	}
+	return true
+}
+
 // providerSessionFlags 是某个 Provider 启动位的旗标面：通用会话旗标 +
 // 该 Provider 实际支持的扩展旗标。支持判定来自 mcpselection，避免两处各写一份。
 func providerSessionFlags(provider string) []namedSummary {
 	flags := append([]namedSummary(nil), sessionFlags...)
+	if providerSupportsBareLaunchPreview(provider) {
+		flags = append(flags, bareLaunchPreviewFlags...)
+	}
 	// 只有同时有 CLI 的 Provider 才需要 --desktop 显式切换；纯桌面端默认就是桌面。
 	if providerSupportsDesktop(provider) {
 		if providerHasCLI(provider) {

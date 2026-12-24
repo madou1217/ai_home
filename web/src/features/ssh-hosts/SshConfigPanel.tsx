@@ -63,6 +63,9 @@ const hostCanTest = (host: SshConfigHost): boolean => {
   return alias !== '' && !/[*?!]/.test(alias) && alias.toLowerCase() !== 'none';
 };
 
+const hostHasProxyCommand = (host: SshConfigHost): boolean =>
+  (host.other || []).some((directive) => directive.key.toLowerCase() === 'proxycommand');
+
 const hostTargetText = (host: SshConfigHost): string => {
   const alias = host.aliases[0] || '未命名';
   const targetHost = host.hostName || alias;
@@ -354,6 +357,7 @@ export default function SshConfigPanel() {
               : '';
             const jumps = jumpTokens(host);
             const canTest = hostCanTest(host);
+            const usesProxyCommand = hostHasProxyCommand(host);
             const identitySummary = (host.identityFiles || []).length > 0
               ? (host.identityFiles || []).join(', ')
               : 'SSH Agent / 默认私钥';
@@ -441,8 +445,10 @@ export default function SshConfigPanel() {
                       size="small"
                       icon={<ApiOutlined />}
                       loading={testing}
-                      disabled={!canTest}
-                      title={canTest ? '按当前.config 解析 ProxyJump 链路并真实探测' : '通配符或特殊 Host 不能直接探测'}
+                      disabled={!canTest || usesProxyCommand}
+                      title={usesProxyCommand
+                        ? '该 Host 使用 ProxyCommand（原样保留），链路探测只支持直连 / ProxyJump'
+                        : (canTest ? '按当前 ~/.ssh/config 解析 ProxyJump 链路并真实探测' : '通配符或特殊 Host 不能直接探测')}
                       onClick={() => void handleTestHost(host)}
                     >
                       探测链路

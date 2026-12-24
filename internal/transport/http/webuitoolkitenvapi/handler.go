@@ -27,6 +27,7 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/hostexec"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
 	"github.com/madou1217/ai_home/internal/transport/http/readview"
+	"github.com/madou1217/ai_home/internal/webuiremoteworkspace"
 )
 
 const (
@@ -72,6 +73,8 @@ type Dependencies struct {
 	Connections ConnectionSource
 	// AIHomeDir 是 app-state 数据根目录。
 	AIHomeDir string
+	// Transports 是远程工作区共享 SSH 连接池；为空时 SSH 目标退化为每次操作独立连接。
+	Transports *webuiremoteworkspace.Transports
 	// Now 可注入（测试 / 对拍）；空值用 time.Now。
 	Now func() time.Time
 }
@@ -80,8 +83,10 @@ type Dependencies struct {
 type Handler struct {
 	authorizer  Authorizer
 	hostHomeDir string
+	aiHomeDir   string
 	executor    environment.Executor
 	connections ConnectionSource
+	transports  *webuiremoteworkspace.Transports
 	jobs        *environment.JobManager
 	summaries   *summaryCache
 	now         func() time.Time
@@ -112,8 +117,10 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 	return &Handler{
 		authorizer:  dependencies.Authorizer,
 		hostHomeDir: strings.TrimSpace(dependencies.HostHomeDir),
+		aiHomeDir:   strings.TrimSpace(dependencies.AIHomeDir),
 		executor:    executor,
 		connections: connections,
+		transports:  dependencies.Transports,
 		jobs:        environment.NewJobManager(),
 		summaries:   &summaryCache{entries: map[string]remoteSummaryEntry{}},
 		now:         now,

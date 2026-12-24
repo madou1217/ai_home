@@ -214,6 +214,19 @@ func LoadConnection(ctx context.Context, aiHomeDir, connectionID string) (Connec
 	if err != nil || !found || strings.TrimSpace(raw) == "" {
 		return Connection{}, false, err
 	}
+	return DecodeConnection(raw, true, connectionID)
+}
+
+// DecodeConnection 从 ssh_connections 原文按 connectionID 展开连接与跳板链，
+// 供 toolkit 等只读调用方复用同一份连接解析规则。
+func DecodeConnection(raw string, found bool, connectionID string) (Connection, bool, error) {
+	if !found || strings.TrimSpace(raw) == "" {
+		return Connection{}, false, nil
+	}
+	var decoded any
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+		return Connection{}, false, err
+	}
 	byID := parseConnectionsMap(raw, true)
 	target, ok := byID[strings.TrimSpace(connectionID)]
 	if !ok {

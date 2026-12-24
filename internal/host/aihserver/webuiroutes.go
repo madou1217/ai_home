@@ -887,7 +887,7 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 	// 运行环境：探测、计划、执行与作业状态机都在 Go。
 	toolkitEnvironmentActions, err := webuitoolkitenvapi.NewHandler(webuitoolkitenvapi.Dependencies{
 		Authorizer: authorizer, HostHomeDir: dependencies.HostHomeDir, AIHomeDir: dependencies.AIHomeDir,
-		Executor: hostexec.Executor{},
+		Executor: hostexec.Executor{}, Transports: dependencies.WorkspaceSSH,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("创建运行环境操作接口失败: %w", err)

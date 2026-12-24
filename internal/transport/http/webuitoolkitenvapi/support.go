@@ -11,6 +11,7 @@ import (
 
 	"github.com/madou1217/ai_home/internal/adapters/sshremote"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
+	"github.com/madou1217/ai_home/internal/webuiremoteworkspace"
 )
 
 var (
@@ -19,7 +20,7 @@ var (
 	// environmentNamePattern 是远端 export 允许的变量名。
 	environmentNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-	errUnsupportedRemote          = errors.New("远端系统不在 toolkit 支持范围（Linux / macOS）")
+	errUnsupportedRemote          = errors.New("远端系统不在 toolkit 支持范围（Linux / macOS / Windows）")
 	errRemoteDirectoryUnavailable = errors.New("远端目录不可读")
 )
 
@@ -139,20 +140,16 @@ func (handler *Handler) resolveTarget(ctx context.Context, raw string) (*executi
 	if err != nil {
 		return nil, newTargetError("ssh_connections_read_failed", "SSH 连接读取失败", 500)
 	}
-	record, ok, err := findConnection(rawConnections, found, connectionID)
+	record, ok, err := webuiremoteworkspace.DecodeConnection(rawConnections, found, connectionID)
 	if err != nil {
 		return nil, newTargetError("ssh_connections_invalid", "ssh_connections 不是合法 JSON", 500)
 	}
 	if !ok {
 		return nil, newTargetError("connection_not_found", "SSH 连接不存在", 404)
 	}
-	target := newSSHTarget(record, handler.homeDir())
-	facts, err := target.describe(ctx)
-	if err != nil {
+	target := newSSHTarget(record, handler.aiHomeDir, handler.homeDir(), handler.transports)
+	if _, err := target.describe(ctx); err != nil {
 		return nil, classifyRemoteError(err)
-	}
-	if facts.Platform == environment.PlatformWindows {
-		return nil, newTargetError("unsupported_platform", "远端只能是 Linux 或 macOS（Windows 远端暂未迁移）", 400)
 	}
 	return &executionTarget{
 		Kind:  "ssh",
@@ -177,7 +174,17 @@ func classifyRemoteError(err error) *targetError {
 		return nil
 	}
 	if errors.Is(err, errUnsupportedRemote) {
-		return newTargetError("unsupported_platform", "远端系统不在 toolkit 支持范围（Linux / macOS）", 400)
+		return newTargetError("unsupported_platform", errUnsupportedRemote.Error(), 400)
+	}
+	var workspaceErr *webuiremoteworkspace.RemoteError
+	if errors.As(err, &workspaceErr) && workspaceErr != nil {
+		switch workspaceErr.Code {
+		case sshremote.CodeAuthFailed, "auth_failed":
+			return newTargetError("auth_failed", "SSH 认证失败", 502)
+		case sshremote.CodeHostKeyMismatch, sshremote.CodeHostKeyRevoked, "host_key_mismatch":
+			return newTargetError("host_key_mismatch", "SSH 主机密钥与记录不一致", 502)
+		}
+		return newTargetError("remote_unreachable", "远端不可达："+workspaceErr.Message, 502)
 	}
 	switch sshremote.ErrorCode(err) {
 	case sshremote.CodeAuthFailed:

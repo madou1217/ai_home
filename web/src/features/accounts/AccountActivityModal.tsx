@@ -44,7 +44,7 @@ function describeResult(result: AccountActivityResult): string {
     return result.message || '本次窗口已经领取过';
   }
   if (result.status === 'nothing_claimable') {
-    return '当前没有开放中的活动';
+    return result.message || '当前没有开放中的活动';
   }
   return result.message || '';
 }

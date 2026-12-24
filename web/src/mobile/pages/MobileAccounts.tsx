@@ -238,7 +238,7 @@ function DeviceAccounts() {
       } else if (result.status === 'already_claimed') {
         message.info(`${getAccountPrimaryLabel(record)}：已经领过了`);
       } else if (result.status === 'nothing_claimable') {
-        message.info(`${getAccountPrimaryLabel(record)}：当前没有可领活动`);
+        message.info(`${getAccountPrimaryLabel(record)}：${result.message || '当前没有可领活动'}`);
       } else {
         message.warning(result.error || result.message || '领取失败');
       }

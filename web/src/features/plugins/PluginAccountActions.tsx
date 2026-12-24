@@ -150,6 +150,7 @@ function ExecuteActivity({item,onClose,target}:{item:PluginAction;onClose:()=>vo
               typeof meta.dailyCredit==='number'?'每日积分 '+meta.dailyCredit:'',
               typeof meta.streakDays==='number'?'连续 '+meta.streakDays+' 天':'',
               typeof meta.totalCredits==='number'?'累计 '+meta.totalCredits+' 积分':'',
+              typeof meta.hasBuddy==='boolean'?(meta.hasBuddy?'已有猫猫':'还没有猫猫'):'',
               typeof result.credits==='number'&&result.credits>0?'本次 +'+result.credits:''
             ].filter(Boolean);
             return <div key={result.accountRef} className="apw-result-row">

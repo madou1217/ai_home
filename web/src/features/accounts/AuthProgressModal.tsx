@@ -102,14 +102,60 @@ function getAuthStatusTone(status: AccountAddJob['status']): AuthStatusTone {
   return 'info';
 }
 
+const AUTH_FAILURE_MESSAGES: Record<string, string> = {
+  account_conflict: '该账号身份已被占用或仍带有删除标记，无法写入账号库。',
+  account_write_failed: '写入账号失败，请查看服务端日志。',
+  cli_account_id_exhausted: '该 Provider 的 CLI 账号序号已用尽，无法再创建新账号。',
+  reauthentication_identity_mismatch: '重新认证的凭据与目标账号身份不一致。',
+  reauthentication_conflict: '账号凭据刚被其他操作更新，请稍后重试。',
+  reauthentication_unsupported: '当前账号不支持重新认证，请重新添加账号。',
+  reauthentication_target_not_found: '要重新认证的账号不存在或已被删除。',
+  invalid_reauthentication: '重新认证请求无效，请重新发起登录。',
+  invalid_artifacts: '上游返回的授权凭据不完整，请重新授权。',
+  provider_rejected: '上游拒绝了本次授权，请重新打开授权链接重试。',
+  provider_unavailable: '授权服务暂时不可用，请稍后重试。',
+  invalid_callback: '回调地址无效或已过期，请重新授权。',
+  state_mismatch: '回调与当前授权流程不匹配，请重新发起授权。',
+  expired: '授权已过期，请重新发起。',
+  cancelled: '授权流程已取消。',
+  job_not_found: '授权作业已结束或不存在。',
+  account_deleted_by_user: '该账号已被用户删除；自动导入不会恢复它，如需恢复请手动重新登录。'
+};
+const AUTH_FAILURE_CODE_PATTERN = /^[a-z][a-z0-9_]+$/;
+
+export function getAuthFailureMessage(code?: string): string {
+  const key = String(code || '').trim();
+  if (!key) return '';
+  return AUTH_FAILURE_MESSAGES[key] || '';
+}
+
+function resolveAuthFailureText(job: AccountAddJob): string {
+  const candidate = String(job.failureCode || job.error || '').trim();
+  if (!candidate) return '';
+  const mapped = getAuthFailureMessage(candidate);
+  if (mapped) return mapped;
+  // 旧服务端把失败码放在 error 里（如 provider_rejected）：未登记的码不直接暴露给用户。
+  return AUTH_FAILURE_CODE_PATTERN.test(candidate) ? '' : candidate;
+}
+
 export function getAuthJobStatusDescription(job: AccountAddJob, successClosing: boolean): string {
   if (job.status === 'running') return '正在等待授权完成...';
   if (job.status === 'succeeded') {
     return successClosing ? '授权已完成，账号已经可用。弹窗将在 3 秒后自动关闭。' : '授权已完成，账号已经可用。';
   }
-  if (job.status === 'expired') return job.error || '授权已过期，请重新发起。';
-  if (job.status === 'cancelled') return job.error || '授权流程已取消。';
-  return job.error || '授权失败，请查看下方日志。';
+  const failureText = resolveAuthFailureText(job);
+  if (failureText) return failureText;
+  if (job.status === 'expired') return '授权已过期，请重新发起。';
+  if (job.status === 'cancelled') return '授权流程已取消。';
+  return '授权失败，请查看下方日志。';
+}
+
+export function getAuthJobLogText(job: AccountAddJob): string {
+  const logs = String(job.logs || '').trimStart();
+  if (logs.trim()) return logs;
+  if (job.status === 'running') return '等待供应商返回授权输出...';
+  if (job.status === 'succeeded') return '授权完成，账号已写入。';
+  return getAuthJobStatusDescription(job, false);
 }
 
 /**
@@ -660,7 +706,7 @@ export function AuthProgressModal({
                 label: '授权日志',
                 children: (
                   <pre className="aih-log">
-                    {String(addJob.logs || '').trimStart() || '等待供应商返回授权输出...'}
+                    {getAuthJobLogText(addJob)}
                   </pre>
                 )
               }

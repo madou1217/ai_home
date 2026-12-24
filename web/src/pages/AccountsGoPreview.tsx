@@ -72,7 +72,7 @@ import type {
 } from '@/services/account-management/types.ts';
 import ProviderIcon, { providerNames } from '@/components/chat/ProviderIcon';
 import { InlineNote } from '@/components/ui/InlineNote';
-import { AuthJobStatusPanel } from '@/features/accounts/AuthProgressModal';
+import { AuthJobStatusPanel, getAuthJobLogText } from '@/features/accounts/AuthProgressModal';
 import { PROVIDER_AUTH_OPTIONS } from '@/providers/catalog';
 import UsageSnapshotCell from '@/components/account/UsageSnapshotCell';
 import TokenUsageCell from '@/components/account/TokenUsageCell';
@@ -2853,7 +2853,7 @@ export default function Accounts() {
                   label: '授权日志',
                   children: (
                     <pre className="aih-log">
-                      {String(addJob.logs || '').trimStart() || '等待供应商返回授权输出...'}
+                      {getAuthJobLogText(addJob)}
                     </pre>
                   )
                 }

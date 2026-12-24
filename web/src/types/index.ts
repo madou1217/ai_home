@@ -1257,6 +1257,7 @@ export interface AccountAddJob {
   submitPlaceholder?: string;
   logs: string;
   error?: string;
+  failureCode?: string;
 }
 
 export interface UsageConfig {

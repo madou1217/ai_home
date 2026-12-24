@@ -66,7 +66,7 @@ export function scheduledTasksAPI(target: WebUiTransportTarget) {
       if (task?.id !== id || task.enabled !== enabled) throw new Error('状态变更未确认，请刷新核对。');
     },
     remove: (id: string) => action(id, 'delete'),
-    accounts: () => request<AccountsListResponse>('accounts'),
+    accounts: () => request<AccountsListResponse>('accounts/live'),
     params: (provider: string, actionId: string) => request<{ params: ActivityParamField[] }>(
       `account-activity/params?${new URLSearchParams({ provider, actionId })}`),
     probe: (provider: string, actionId: string) => request<ActivityProbeResult>('account-activity/probe', { providers: [provider], actionId }, 150000),

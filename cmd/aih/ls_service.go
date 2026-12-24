@@ -53,14 +53,18 @@ func loadLSDataMode(ctx context.Context, runtime commandRuntime, options lsOptio
 	if err != nil {
 		if errors.Is(err, accountlistread.ErrDatabaseMissing) {
 			// 兼容旧部署/测试：本机还没有 aih.db 时退回 Management API；
-			// 正常本机安装始终走只读本地投影。
-			if fallback, fallbackErr := loadLSDataFromManagement(ctx, runtime, options); fallbackErr == nil && fallback != nil {
+			// 正常本机安装始终走只读本地投影。回退失败必须报错，不能把
+			// 「读不到账号」伪装成空列表（用户会误以为账号全部消失）。
+			fallback, fallbackErr := loadLSDataFromManagement(ctx, runtime, options)
+			if fallbackErr == nil && fallback != nil {
 				return fallback, nil
 			}
-			snapshot = &accountlistread.Snapshot{}
-		} else {
-			return nil, fmt.Errorf("读取本机账号库失败: %w", err)
+			if fallbackErr != nil {
+				return nil, fmt.Errorf("账号库不存在，且 Management API 回退失败: %w", fallbackErr)
+			}
+			return nil, errors.New("账号库不存在，且 Management API 不可用")
 		}
+		return nil, fmt.Errorf("读取本机账号库失败: %w", err)
 	}
 	return buildLSDataFromSnapshot(snapshot, options, aiHomeDir, time.Now())
 }

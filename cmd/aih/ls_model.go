@@ -804,10 +804,60 @@ func formatLSUsUnits(remaining *float64, total *float64, unitType string) string
 }
 
 // lsThrottleVariants 生成账号级与模型级限流候选。
+//
+// 两个来源必须合并：旧运行态文档里的 modelCooldowns（Node 兼容字段）与
+// Go 调度器持久化的 account_runtime_state 模型冷却。旧文档通常固定带一个
+// 空的 modelCooldowns:{}，早期实现看到该字段就提前返回，导致 Go 真正写入的
+// 429 模型冷却在 ls 里消失。
 func lsThrottleVariants(account accountlistread.Account, runtime lsRuntimeStatus, now time.Time) []string {
-	if variants, handled := lsJSONThrottleVariants(account, runtime, now); handled {
-		return variants
+	type cooldown struct {
+		model string
+		until time.Time
+		kind  string
 	}
+	merged := make(map[string]cooldown)
+	merge := func(model string, until time.Time, kind string) {
+		model = strings.TrimSpace(model)
+		if model == "" || !until.After(now) {
+			return
+		}
+		existing, found := merged[model]
+		if !found || until.After(existing.until) {
+			merged[model] = cooldown{model: model, until: until, kind: strings.TrimSpace(kind)}
+			return
+		}
+		if existing.kind == "" && strings.TrimSpace(kind) != "" {
+			existing.kind = strings.TrimSpace(kind)
+			merged[model] = existing
+		}
+	}
+	if account.Runtime != nil && len(account.Runtime.Document) > 0 {
+		var raw struct {
+			ModelCooldowns      map[string]float64 `json:"modelCooldowns"`
+			ModelFailureStreaks map[string]struct {
+				Kind string `json:"kind"`
+			} `json:"modelFailureStreaks"`
+		}
+		if json.Unmarshal(account.Runtime.Document, &raw) == nil {
+			for model, untilMS := range raw.ModelCooldowns {
+				if untilMS <= 0 {
+					continue
+				}
+				merge(model, time.UnixMilli(int64(untilMS)), raw.ModelFailureStreaks[model].Kind)
+			}
+		}
+	}
+	for _, entry := range account.Cooldowns {
+		if entry.CooldownUntilMS <= 0 {
+			continue
+		}
+		kind := entry.StreakKind
+		if entry.CooldownKind != "" {
+			kind = entry.CooldownKind
+		}
+		merge(entry.ModelID, time.UnixMilli(entry.CooldownUntilMS), kind)
+	}
+
 	variants := make([]string, 0, 6)
 	push := func(value string) {
 		if value == "" {
@@ -820,28 +870,24 @@ func lsThrottleVariants(account accountlistread.Account, runtime lsRuntimeStatus
 		}
 		variants = append(variants, value)
 	}
+	accountUntil := time.Time{}
 	if runtime.normalized() == "rate_limited" && runtime.Until.After(now) {
-		push(fmt.Sprintf("[限流: 账号 至 %s]", formatLSClock(runtime.Until, now)))
+		accountUntil = runtime.Until
 	}
-	type cooldown struct {
-		model string
-		until time.Time
-		kind  string
+	// "*" 是观测到 429 但无法定位模型时写入的账号级保守冷却，按账号限流展示，
+	// 不把原始 "*" 暴露给用户。
+	if wildcard, found := merged["*"]; found {
+		delete(merged, "*")
+		if wildcard.until.After(accountUntil) {
+			accountUntil = wildcard.until
+		}
 	}
-	active := make([]cooldown, 0, len(account.Cooldowns))
-	for _, entry := range account.Cooldowns {
-		if entry.ModelID == "" || entry.CooldownUntilMS <= 0 {
-			continue
-		}
-		until := time.UnixMilli(entry.CooldownUntilMS)
-		if !until.After(now) {
-			continue
-		}
-		kind := entry.StreakKind
-		if kind == "" {
-			kind = entry.CooldownKind
-		}
-		active = append(active, cooldown{model: entry.ModelID, until: until, kind: kind})
+	if accountUntil.After(now) {
+		push(fmt.Sprintf("[限流: 账号 至 %s]", formatLSClock(accountUntil, now)))
+	}
+	active := make([]cooldown, 0, len(merged))
+	for _, entry := range merged {
+		active = append(active, entry)
 	}
 	sort.SliceStable(active, func(left, right int) bool {
 		if !active[left].until.Equal(active[right].until) {
@@ -861,74 +907,6 @@ func lsThrottleVariants(account accountlistread.Account, runtime lsRuntimeStatus
 		return variants[:6]
 	}
 	return variants
-}
-
-func lsJSONThrottleVariants(account accountlistread.Account, runtime lsRuntimeStatus, now time.Time) ([]string, bool) {
-	if account.Runtime == nil || len(account.Runtime.Document) == 0 {
-		return nil, false
-	}
-	var raw struct {
-		ModelCooldowns      map[string]float64 `json:"modelCooldowns"`
-		ModelFailureStreaks map[string]struct {
-			Kind string `json:"kind"`
-		} `json:"modelFailureStreaks"`
-	}
-	if json.Unmarshal(account.Runtime.Document, &raw) != nil {
-		return nil, false
-	}
-	if raw.ModelCooldowns == nil {
-		return nil, false
-	}
-	variants := make([]string, 0, 6)
-	push := func(value string) {
-		if value == "" {
-			return
-		}
-		for _, existing := range variants {
-			if existing == value {
-				return
-			}
-		}
-		variants = append(variants, value)
-	}
-	if runtime.normalized() == "rate_limited" && runtime.Until.After(now) {
-		push(fmt.Sprintf("[限流: 账号 至 %s]", formatLSClock(runtime.Until, now)))
-	}
-	type item struct {
-		model string
-		until time.Time
-		kind  string
-	}
-	items := make([]item, 0, len(raw.ModelCooldowns))
-	for model, untilMS := range raw.ModelCooldowns {
-		if strings.TrimSpace(model) == "" || untilMS <= 0 {
-			continue
-		}
-		until := time.UnixMilli(int64(untilMS))
-		if !until.After(now) {
-			continue
-		}
-		kind := raw.ModelFailureStreaks[model].Kind
-		items = append(items, item{model: model, until: until, kind: kind})
-	}
-	sort.SliceStable(items, func(left, right int) bool {
-		if !items[left].until.Equal(items[right].until) {
-			return items[left].until.Before(items[right].until)
-		}
-		return items[left].model < items[right].model
-	})
-	for _, entry := range items {
-		title := "受限"
-		switch strings.ToLower(entry.kind) {
-		case "rate_limited", "model_quota_exhausted", "model_overloaded", "model_capacity_unavailable":
-			title = "限流"
-		}
-		push(fmt.Sprintf("[%s: %s 至 %s]", title, entry.model, formatLSClock(entry.until, now)))
-	}
-	if len(variants) > 6 {
-		variants = variants[:6]
-	}
-	return variants, true
 }
 
 // lsZcodeSessionExpired 复刻 Node isZcodeDesktopSessionExpired：

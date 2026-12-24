@@ -19,7 +19,7 @@ import {
   getProviderSiteLabel,
   isMultiSiteProvider
 } from '@/providers/catalog';
-import { getRuntimeModelLines } from './runtime-models';
+import { getActiveRuntimeModels, getRuntimeModelLines } from './runtime-models';
 
 // 账号行展示徽章与角色标签 —— 纯渲染组件模块。
 // 从 Accounts.tsx 抽取：运行时状态 / 停池 / 额度 / 综合状态徽章、
@@ -222,7 +222,10 @@ export function getAccountDisplayBadgeMeta(record: Account): AccountBadgeMeta {
   if (state === 'runtime_blocked') return getRuntimeStatusMeta(record);
   if (state === 'policy_blocked') return getPolicyBlockedMeta(record) || { status: 'warning', label: '已停池' };
   if (state === 'exhausted') return { status: 'error', label: '已耗尽' };
-  if (getRuntimeModelLines(record).length > 0) return { status: 'warning', label: '部分模型受限' };
+  if (getRuntimeModelLines(record).length > 0) {
+    const accountWide = getActiveRuntimeModels(record).some((entry) => String(entry.model || '').trim() === '*');
+    return { status: 'warning', label: accountWide ? '限流中' : '部分模型受限' };
+  }
   if (record.apiKeyMode) return { status: 'success', label: '可调度' };
   return { status: 'success', label: '正常' };
 }
@@ -289,17 +292,18 @@ export function renderAccountDisplayBadge(record: Account) {
   }
   const runtimeModelLines = getRuntimeModelLines(record);
   if (runtimeModelLines.length > 0) {
+    const accountWide = getActiveRuntimeModels(record).some((entry) => String(entry.model || '').trim() === '*');
     return (
       <Tooltip
         title={(
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxWidth: 360 }}>
-            <div>账号仍可调度，以下模型暂时跳过：</div>
+            <div>{accountWide ? '账号级限流冷却中：' : '账号仍可调度，以下模型暂时跳过：'}</div>
             {runtimeModelLines.map((line) => <div key={line}>{line}</div>)}
           </div>
         )}
       >
         <span>
-          <Badge status="warning" text="部分模型受限" />
+          <Badge status="warning" text={accountWide ? '限流中' : '部分模型受限'} />
         </span>
       </Tooltip>
     );

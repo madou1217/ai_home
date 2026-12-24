@@ -110,6 +110,9 @@ func runMainArgs(args []string) int {
 	}
 	// 裸启动（aih <provider>）先按健康度挑一个账号；挑不到时交给 Go 的默认账号解析。
 	if rewritten, ok, err := resolveBareLaunchArgs(args); err != nil {
+		if errors.Is(err, errBareLaunchPreviewed) {
+			return 0
+		}
 		return 2
 	} else if ok {
 		return execute(rewritten, defaultCommandRuntime())

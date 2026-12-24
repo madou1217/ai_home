@@ -49,7 +49,9 @@ export function formatRuntimeModelLine(entry: AccountRuntimeModel, nowMs: number
     const kind = COOLDOWN_KIND_LABELS[String(entry.cooldownKind || '')] || '冷却';
     parts.push(`${kind}至 ${formatClock(until)}`);
   }
-  return `${entry.model}：${parts.join('；')}`;
+  // "*" 是上游 429 无法归属到具体模型时的账号级保守冷却。
+  const model = String(entry.model || '').trim();
+  return `${model === '*' ? '全部模型' : model}：${parts.join('；')}`;
 }
 
 export function getRuntimeModelLines(record: Pick<Account, 'runtimeModels'>, nowMs: number = Date.now()) {

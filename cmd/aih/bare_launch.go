@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,9 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/runtime/launchselection"
 )
+
+// errBareLaunchPreviewed 表示裸启动预演已打印，命令应以 0 退出且不启动会话。
+var errBareLaunchPreviewed = errors.New("bare launch previewed")
 
 // gatewayRelayProviders 的裸启动语义是"网关账号池"，保持交给 Node/Relay。
 var gatewayRelayProviders = map[string]bool{"codex": true, "claude": true, "gemini": true}
@@ -33,6 +37,9 @@ func resolveBareLaunchArgs(args []string) ([]string, bool, error) {
 		return nil, false, nil
 	}
 	model := launchModelFromArgs(rest)
+	if previewBareLaunchRequested(rest) {
+		return nil, true, runBareLaunchPreview(provider, model)
+	}
 	candidate, found, err := pickHealthyAccount(provider, model)
 	if err != nil {
 		if errors.Is(err, launchselection.ErrNoHealthyAccount) {
@@ -84,6 +91,104 @@ func bareLaunchNeedsSelection(rest []string) bool {
 		}
 	}
 	return true
+}
+
+// previewBareLaunchRequested 判断是否只预演自动选号：--dry-run / --preview 均不启动会话。
+func previewBareLaunchRequested(arguments []string) bool {
+	for _, argument := range arguments {
+		switch strings.ToLower(strings.TrimSpace(argument)) {
+		case "--dry-run", "--preview", "--preview-selection":
+			return true
+		}
+	}
+	return false
+}
+
+func runBareLaunchPreview(provider, model string) error {
+	ranked, err := rankLaunchAccounts(provider, model)
+	if err != nil {
+		return err
+	}
+	writeBareLaunchPreview(os.Stdout, provider, model, ranked)
+	return errBareLaunchPreviewed
+}
+
+func rankLaunchAccounts(provider, model string) ([]launchselection.RankedCandidate, error) {
+	if strings.TrimSpace(provider) == "" {
+		return nil, errors.New("自动选号预演缺少 provider")
+	}
+	aiHomeDir := bareLaunchHomeDir()
+	key := resolveManagementKey(aiHomeDir)
+	if aiHomeDir == "" || key == "" {
+		return nil, errors.New("自动选号预演需要本机 Server 配置与管理密钥（AIH_SERVER_MANAGEMENT_KEY）")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	return launchselection.Rank(ctx, launchselection.Options{
+		AIHomeDir:     aiHomeDir,
+		BaseURL:       resolveServerBaseURL(),
+		ManagementKey: key,
+		Provider:      provider,
+		Model:         model,
+	})
+}
+
+func launchCandidateLabel(candidate launchselection.Candidate) string {
+	name := strings.TrimSpace(candidate.DisplayName)
+	if name == "" {
+		name = strings.TrimSpace(candidate.Email)
+	}
+	label := "#" + strings.TrimSpace(candidate.DisplayID)
+	if name != "" {
+		label += " " + name
+	}
+	return label
+}
+
+func writeBareLaunchPreview(out io.Writer, provider, model string, ranked []launchselection.RankedCandidate) {
+	_, _ = fmt.Fprintf(out, "\n[aih] %s 自动选号预演（不启动会话，不写入选择记录）\n", provider)
+	if model != "" {
+		_, _ = fmt.Fprintf(out, "模型: %s（该模型 429/受限的账号概率为 0）\n", model)
+	} else {
+		_, _ = fmt.Fprintln(out, "模型: 未指定（模型级 429 仅降级）")
+	}
+	if len(ranked) == 0 {
+		_, _ = fmt.Fprintln(out, "没有候选账号。")
+		return
+	}
+	_, _ = fmt.Fprintln(out, "  概率     账号                     剩余       状态 / 降级原因")
+	selected := -1
+	for index, item := range ranked {
+		marker := " "
+		if item.Selected {
+			marker = "*"
+			selected = index
+		}
+		remaining := "未知"
+		if item.Candidate.RemainingPct != nil {
+			remaining = fmt.Sprintf("%.1f%%", *item.Candidate.RemainingPct)
+		}
+		reasons := strings.Join(item.Reasons, "；")
+		_, _ = fmt.Fprintf(
+			out,
+			"%s %5.1f%%  %-24s %-9s  %s\n",
+			marker,
+			item.Probability*100,
+			launchCandidateLabel(item.Candidate),
+			remaining,
+			reasons,
+		)
+	}
+	if selected >= 0 {
+		chosen := ranked[selected]
+		remaining := "未知"
+		if chosen.Candidate.RemainingPct != nil {
+			remaining = fmt.Sprintf("%.1f%%", *chosen.Candidate.RemainingPct)
+		}
+		_, _ = fmt.Fprintf(out, "[aih] 会选择: %s（剩余 %s）\n", launchCandidateLabel(chosen.Candidate), remaining)
+	} else {
+		_, _ = fmt.Fprintln(out, "[aih] 当前没有可自动选择的账号：全部候选概率为 0。")
+	}
 }
 
 // launchModelFromArgs 取出显式 --model（支持 --model value / --model=value），

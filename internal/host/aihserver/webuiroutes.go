@@ -480,6 +480,12 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 			return webuiaccountbrowserapi.ReadServerID(ctx, dependencies.AIHomeDir)
 		},
 		OnRevoke: connectorAgentTerminal.RetireWorkspaceSessions,
+		OnPurge: func(ctx context.Context, workspaceID string) error {
+			if remoteSessionStore == nil {
+				return nil
+			}
+			return remoteSessionStore.DeleteByWorkspace(ctx, workspaceID)
+		},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("创建工作区 Connector 接口失败: %w", err)
@@ -490,7 +496,7 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		Authorizer: authorizer, Store: remoteSessionStore, StopConnectorSession: connectorAgentTerminal.StopConnectorSession,
 		TerminalStatus: func(termID string) string {
 			if dependencies.TerminalHandler == nil {
-				return ""
+				return "unavailable"
 			}
 			for _, snapshot := range dependencies.TerminalHandler.SessionSnapshots() {
 				if snapshot.ID == termID {

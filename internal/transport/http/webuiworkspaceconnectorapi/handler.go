@@ -57,6 +57,9 @@ type Dependencies struct {
 	// disconnected from the Hub so active connector agent terminals are retired
 	// immediately instead of waiting for a later UI revisit.
 	OnRevoke func(context.Context, string) error
+	// OnPurge is invoked after a revoked workspace record is permanently removed
+	// so related remote execution session records can be cleaned up too.
+	OnPurge func(context.Context, string) error
 }
 
 type Handler struct {
@@ -69,6 +72,7 @@ type Handler struct {
 	aiHomeDir             string
 	enableNativeWorkspace bool
 	onRevoke              func(context.Context, string) error
+	onPurge               func(context.Context, string) error
 }
 
 func NewHandler(dependencies Dependencies) (*Handler, error) {
@@ -83,6 +87,7 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		aiHomeDir:             strings.TrimSpace(dependencies.AIHomeDir),
 		enableNativeWorkspace: dependencies.EnableNativeWorkspace,
 		onRevoke:              dependencies.OnRevoke,
+		onPurge:               dependencies.OnPurge,
 	}, nil
 }
 
@@ -365,8 +370,51 @@ func (handler *Handler) serveWorkspace(response http.ResponseWriter, request *ht
 		writeError(response, http.StatusBadRequest, remoteconnector.CodeWorkspaceNotFound, "workspace id is required")
 		return
 	}
+	purge := false
+	if raw := strings.TrimSpace(request.URL.Query().Get("purge")); raw != "" {
+		parsed, parseErr := strconv.ParseBool(raw)
+		if parseErr != nil {
+			writeError(response, http.StatusBadRequest, "invalid_query", "purge must be a boolean")
+			return
+		}
+		purge = parsed
+	}
 	handler.admissionMu.Lock()
 	defer handler.admissionMu.Unlock()
+	if purge {
+		workspace, found, findErr := handler.store.Find(request.Context(), workspaceID)
+		if findErr != nil {
+			writeProtocolError(response, findErr)
+			return
+		}
+		if !found {
+			writeError(response, http.StatusNotFound, remoteconnector.CodeWorkspaceNotFound, "workspace is not enrolled")
+			return
+		}
+		if !workspace.Revoked() {
+			writeError(response, http.StatusConflict, "workspace_not_revoked", "只能永久删除已撤销的工作区；请先撤销当前工作区")
+			return
+		}
+		if err := handler.store.Purge(request.Context(), workspaceID); err != nil {
+			writeProtocolError(response, err)
+			return
+		}
+		sessionsRetired := true
+		if handler.onPurge != nil {
+			purgeCtx, cancel := context.WithTimeout(context.WithoutCancel(request.Context()), 10*time.Second)
+			if err := handler.onPurge(purgeCtx, workspaceID); err != nil {
+				sessionsRetired = false
+			}
+			cancel()
+		}
+		writeJSON(response, http.StatusOK, map[string]any{
+			"ok":              true,
+			"workspaceId":     workspaceID,
+			"removed":         true,
+			"sessionsRetired": sessionsRetired,
+		})
+		return
+	}
 	if err := handler.store.Revoke(request.Context(), workspaceID); err != nil {
 		writeProtocolError(response, err)
 		return

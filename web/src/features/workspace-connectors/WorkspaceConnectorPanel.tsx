@@ -7,6 +7,7 @@ import {
   FileOutlined,
   FolderOpenOutlined,
   FolderOutlined,
+  InfoCircleOutlined,
   LaptopOutlined,
   LinkOutlined,
   PlusOutlined,
@@ -28,7 +29,6 @@ import {
   approvalModeLabel,
   connectorLocation,
   connectorStateLabel,
-  executionSessionStatusLabel,
   joinWorkspacePath,
   parentWorkspacePath
 } from './workspace-connectors-model';
@@ -144,6 +144,7 @@ function ConnectorDirectory({ scope }: { scope: string }) {
   const [decidingId, setDecidingId] = useState('');
   const [sessions, setSessions] = useState<RemoteExecutionSession[]>([]);
   const [stoppingSession, setStoppingSession] = useState('');
+  const [purgingRevoked, setPurgingRevoked] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -374,6 +375,27 @@ function ConnectorDirectory({ scope }: { scope: string }) {
     }
   };
 
+  const purgeRevoked = async (revokedIds: string[]) => {
+    if (revokedIds.length === 0) return;
+    setPurgingRevoked(true);
+    setError('');
+    try {
+      for (const workspaceId of revokedIds) {
+        await workspaceConnectorsAPI.purge(workspaceId);
+        if (selectedId === workspaceId) {
+          setSelectedId('');
+          setEntries([]);
+          setEntriesPath('');
+        }
+      }
+      await load();
+    } catch (purgeError) {
+      setError(errorMessage(purgeError));
+    } finally {
+      setPurgingRevoked(false);
+    }
+  };
+
   const pickerAccounts = (catalog?.accounts || []).filter(
     (item) => item.enabled && item.provider === pickerAgent
   );
@@ -382,7 +404,11 @@ function ConnectorDirectory({ scope }: { scope: string }) {
     (item) => item.provider === (pickerAccountFact?.provider || pickerAgent) && item.accountRef === pickerAccountFact?.accountRef && item.effective
   );
 
-  const onlineCount = workspaces.filter((workspace) => workspace.state === 'online').length;
+  const activeWorkspaces = workspaces.filter((workspace) => workspace.state !== 'revoked');
+  const revokedWorkspaces = workspaces.filter((workspace) => workspace.state === 'revoked');
+  const activeSessions = sessions.filter((session) => session.status === 'running');
+  const historicalSessionCount = sessions.length - activeSessions.length;
+  const onlineCount = activeWorkspaces.filter((workspace) => workspace.state === 'online').length;
 
   return (
     <section className="ws-connector" aria-label="本地工作区 Connector">
@@ -392,13 +418,44 @@ function ConnectorDirectory({ scope }: { scope: string }) {
           <div className="ws-connector-heading-copy">
             <div className="ws-connector-title">
               <span>本地工作区</span>
-              <span className="ws-connector-count">{workspaces.length}</span>
+              <span className="ws-connector-count">{activeWorkspaces.length}</span>
               {onlineCount > 0 ? <span className="ws-connector-online">{onlineCount} 在线</span> : null}
+              <Tooltip
+                title={(
+                  <div className="ws-connector-help-tooltip">
+                    <strong>本地工作区是什么？</strong>
+                    <p>把本机项目目录接入当前 AIH Server 的 Workspace Connector。</p>
+                    <p>登记后，Server 上的 Agent（Codex / Claude / CodeBuddy）可通过 Connector 读取、修改该目录，并按能力与审批策略执行命令；Provider 凭据仍只保存在 Server。</p>
+                    <p>「打开 AI 终端」会用所选 Agent / 账号 / 模型启动会话；只有运行中的会话才显示「停止」。</p>
+                  </div>
+                )}
+              >
+                <InfoCircleOutlined className="ws-connector-info" aria-label="本地工作区说明" />
+              </Tooltip>
             </div>
-            <span className="ws-connector-subtitle">目录在本机，模型与 Agent 在 Server；Connector 不持有 Provider 凭据</span>
+            <span className="ws-connector-subtitle">登记本机项目目录 → Server 上的 Agent 通过 Connector 读写/执行；Provider 凭据只在 Server</span>
           </div>
         </div>
         <span className="ws-connector-actions">
+          {revokedWorkspaces.length > 0 ? (
+            <Popconfirm
+              title={`永久清理 ${revokedWorkspaces.length} 个已撤销工作区？`}
+              description="只删除 Server 侧登记记录和关联会话，不会删除本机项目文件。"
+              okText="清理"
+              cancelText="取消"
+              onConfirm={() => void purgeRevoked(revokedWorkspaces.map((workspace) => workspace.id))}
+            >
+              <Button
+                size="small"
+                danger
+                icon={<DeleteOutlined />}
+                loading={purgingRevoked}
+                title="已撤销工作区不再显示在列表中；点击永久清理这些记录"
+              >
+                清理已撤销 ({revokedWorkspaces.length})
+              </Button>
+            </Popconfirm>
+          ) : null}
           <Tooltip title="生成一次性 code，在本地目录运行 aih workspace connect">
             <Button
               size="small"
@@ -463,42 +520,49 @@ function ConnectorDirectory({ scope }: { scope: string }) {
         </div>
       ) : null}
 
-      {sessions.length > 0 ? (
+      {activeSessions.length > 0 ? (
         <div className="ws-connector-section">
           <div className="ws-connector-section-head">
-            <span className="ws-connector-section-title">执行会话</span>
-            <span className="ws-connector-section-count">{sessions.length}</span>
+            <span className="ws-connector-section-title">运行中的 AI 终端会话</span>
+            <span className="ws-connector-section-count">{activeSessions.length}</span>
+            <Tooltip title="由工作区卡片的「打开 AI 终端」启动的 Agent 会话。这里只显示仍在运行的会话；「停止」只结束对应终端，不会撤销工作区或删除本机文件。">
+              <InfoCircleOutlined className="ws-connector-section-info" aria-label="AI 终端会话说明" />
+            </Tooltip>
+            {historicalSessionCount > 0 ? (
+              <span className="ws-connector-section-note">已隐藏 {historicalSessionCount} 条已结束记录</span>
+            ) : null}
           </div>
           <div className="ws-connector-sessions">
-            {sessions.slice(0, 6).map((session) => {
+            {activeSessions.slice(0, 6).map((session) => {
               const workspaceLabel = workspaces.find((workspace) => workspace.id === session.workspaceId)?.label
                 || session.workspaceId;
               const tokens = formatTokens(session.usage?.totalTokens);
-              const lastEvent = session.events?.[session.events.length - 1]?.type;
+              const accountLabel = session.account
+                ? (session.account === 'gateway' ? '账号 网关自动选号' : `账号 ${session.account}`)
+                : '';
+              const modelLabel = session.model ? `模型 ${session.model}` : '';
               return (
                 <div className="ws-connector-session" key={session.id}>
                   <span className="ws-connector-session-main">
                     <span className="ws-connector-session-title">
                       <span className="ws-connector-session-agent">{session.agent}</span>
-                      {session.account ? ` · ${session.account}` : ''}
-                      {session.model ? ` · ${session.model}` : ''}
+                      {accountLabel ? ` · ${accountLabel}` : ''}
+                      {modelLabel ? ` · ${modelLabel}` : ''}
                     </span>
-                    <span className="ws-connector-meta" title={[session.workspaceId, lastEvent].filter(Boolean).join(' · ')}>
+                    <span className="ws-connector-meta" title={session.workspaceId}>
                       {[
-                        executionSessionStatusLabel(session.status),
+                        '运行中',
                         workspaceLabel,
-                        formatShortMoment(session.createdAt),
+                        formatShortMoment(session.createdAt) ? `开始 ${formatShortMoment(session.createdAt)}` : '',
                         tokens
-                      ].filter(Boolean).map((part, index) => (
-                        <span key={`${index}-${part}`}>{index > 0 ? ` · ${part}` : part}</span>
-                      ))}
+                      ].filter(Boolean).join(' · ')}
                     </span>
                   </span>
-                  {session.status === 'running' || session.status === 'unknown' ? (
+                  <Tooltip title="结束这个正在运行的 AI 终端会话（不影响工作区登记或本机文件）">
                     <Button size="small" loading={stoppingSession === session.id} onClick={() => void stopSession(session.id)}>
                       停止
                     </Button>
-                  ) : null}
+                  </Tooltip>
                 </div>
               );
             })}
@@ -544,7 +608,7 @@ function ConnectorDirectory({ scope }: { scope: string }) {
         </div>
       ) : null}
 
-      {workspaces.length === 0 && loading ? (
+      {activeWorkspaces.length === 0 && loading ? (
         <div className="ws-connector-list" aria-hidden="true">
           {[0, 1, 2].map((item) => (
             <div className="ws-connector-card ws-connector-card--skeleton" key={item}>
@@ -556,12 +620,12 @@ function ConnectorDirectory({ scope }: { scope: string }) {
         </div>
       ) : null}
 
-      {workspaces.length === 0 && !loading ? (
+      {activeWorkspaces.length === 0 && !loading ? (
         <div className="ws-connector-empty-state hud-panel hud-panel--sm">
           <span className="ws-connector-empty-icon" aria-hidden="true"><LaptopOutlined /></span>
           <div className="ws-connector-empty-copy">
-            <strong>还没有本地工作区</strong>
-            <span>登记一个本机项目目录后，AI 终端会通过 Connector 访问它的文件与命令；Provider 凭据始终留在 Server。</span>
+            <strong>{revokedWorkspaces.length > 0 ? '当前没有活跃的本地工作区' : '还没有本地工作区'}</strong>
+            <span>登记一个本机项目目录后，Server 上的 Agent 可通过 Connector 读取、修改并按策略执行它；Provider 凭据始终留在 Server。</span>
             <code className="ws-connector-empty-command">aih workspace connect --root .</code>
           </div>
           <Button size="small" type="primary" icon={<PlusOutlined />} onClick={() => setEnrollOpen(true)}>
@@ -570,9 +634,9 @@ function ConnectorDirectory({ scope }: { scope: string }) {
         </div>
       ) : null}
 
-      {workspaces.length > 0 ? (
+      {activeWorkspaces.length > 0 ? (
         <ul className="ws-connector-list">
-          {workspaces.map((workspace) => (
+          {activeWorkspaces.map((workspace) => (
             <li key={workspace.id} className="ws-connector-card hud-panel hud-panel--sm hud-card-lift" data-state={workspace.state}>
               <div className="ws-connector-card-head">
                 <div className="ws-connector-card-title">
@@ -683,7 +747,7 @@ function ConnectorDirectory({ scope }: { scope: string }) {
                   </Popover>
                   <Popconfirm
                     title="撤销这个本地工作区？"
-                    description="撤销后远程执行不能再用这个目录，需重新登记。"
+                    description="撤销后 Agent 不能再用这个目录；记录会移到「清理已撤销」，需要时重新登记。"
                     okText="撤销"
                     cancelText="取消"
                     onConfirm={() => void revoke(workspace.id)}

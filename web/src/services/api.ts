@@ -3062,6 +3062,13 @@ export const workspaceConnectorsAPI = {
   revoke: async (workspaceId: string): Promise<void> => {
     await api.delete(`/webui/workspace-connectors/${encodeURIComponent(workspaceId)}`);
   },
+  /** 永久删除已撤销的工作区登记记录（不影响本机目录）。 */
+  purge: async (workspaceId: string): Promise<{ ok: boolean; workspaceId: string; removed: boolean; sessionsRetired?: boolean }> => {
+    const response = await api.delete(`/webui/workspace-connectors/${encodeURIComponent(workspaceId)}`, {
+      params: { purge: 1 }
+    });
+    return response.data;
+  },
   entries: async (workspaceId: string, path = ''): Promise<WorkspaceDirectoryResponse> => {
     const response = await api.get<WorkspaceDirectoryResponse>(
       `/webui/workspace-connectors/${encodeURIComponent(workspaceId)}/entries`,

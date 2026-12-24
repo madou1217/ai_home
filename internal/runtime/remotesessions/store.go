@@ -184,6 +184,28 @@ func (store *Store) Close(ctx context.Context, id string) (Session, error) {
 	return saved, nil
 }
 
+// DeleteByWorkspace permanently removes every session record bound to the
+// workspace. Used when a revoked connector workspace record is purged.
+func (store *Store) DeleteByWorkspace(ctx context.Context, workspaceID string) error {
+	if store == nil {
+		return errors.New("remote session store is nil")
+	}
+	workspaceID = strings.TrimSpace(workspaceID)
+	if workspaceID == "" {
+		return nil
+	}
+	return store.update(ctx, func(state *persistedState) error {
+		kept := make([]Session, 0, len(state.Sessions))
+		for _, record := range state.Sessions {
+			if record.WorkspaceID != workspaceID {
+				kept = append(kept, record)
+			}
+		}
+		state.Sessions = kept
+		return nil
+	})
+}
+
 type persistedState struct {
 	Sessions []Session `json:"sessions"`
 }

@@ -76,16 +76,58 @@
 }
 
 .ws-connector-subtitle {
-  overflow: hidden;
   color: var(--color-muted);
   font-size: 10.5px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.45;
+  white-space: normal;
+}
+
+.ws-connector-info,
+.ws-connector-section-info {
+  color: var(--color-muted);
+  font-size: 12px;
+  cursor: help;
+  transition: color 0.16s ease;
+}
+
+.ws-connector-info:hover,
+.ws-connector-section-info:hover {
+  color: var(--color-accent);
+}
+
+.ws-connector-help-tooltip {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-width: 360px;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.ws-connector-help-tooltip strong {
+  font-size: 12px;
+}
+
+.ws-connector-help-tooltip p {
+  margin: 0;
+  opacity: 0.84;
+}
+
+.ws-connector-section-info {
+  flex: none;
+  font-size: 11px;
+}
+
+.ws-connector-section-note {
+  margin-left: auto;
+  color: var(--color-muted);
+  font-size: 10px;
 }
 
 .ws-connector-actions {
   display: inline-flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }

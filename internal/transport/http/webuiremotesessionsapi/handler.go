@@ -92,7 +92,12 @@ func (handler *Handler) list(response http.ResponseWriter, request *http.Request
 		if record.Status == remotesessions.StatusRunning && record.TermID != "" && handler.terminalStatus != nil {
 			switch handler.terminalStatus(record.TermID) {
 			case "running":
-			case "exited":
+			case "unavailable":
+				record.Status = remotesessions.StatusUnknown
+			case "", "exited":
+				// The terminal service no longer knows this terminal: the session
+				// exited (or the Server restarted) and must not stay "running"/"unknown"
+				// forever with a misleading stop button.
 				record.Status = remotesessions.StatusExited
 				_ = handler.store.MarkExited(request.Context(), record.ID)
 			default:

@@ -554,6 +554,61 @@ func (store *Store) Revoke(ctx context.Context, workspaceID string) error {
 	})
 }
 
+// Purge permanently removes an already-revoked workspace record, pending
+// enrollments and tool-token references. It never touches the user's local
+// directory on the Connector host. Active workspaces must be revoked first.
+func (store *Store) Purge(ctx context.Context, workspaceID string) error {
+	if store == nil {
+		return errors.New("workspace connector store is nil")
+	}
+	workspaceID = strings.TrimSpace(workspaceID)
+	if workspaceID == "" {
+		return remoteconnector.NewProtocolError(remoteconnector.CodeWorkspaceNotFound, "workspace is required")
+	}
+	now := store.now()
+	err := store.update(ctx, now, func(state *persistedState) error {
+		index := -1
+		for i := range state.Workspaces {
+			if state.Workspaces[i].ID == workspaceID {
+				index = i
+				break
+			}
+		}
+		if index < 0 {
+			return remoteconnector.NewProtocolError(remoteconnector.CodeWorkspaceNotFound, "workspace is not enrolled")
+		}
+		if state.Workspaces[index].RevokedAt == 0 {
+			return remoteconnector.NewProtocolError(remoteconnector.CodeWorkspaceRevoked, "workspace must be revoked before permanent removal")
+		}
+		keptWorkspaces := make([]workspaceRecord, 0, len(state.Workspaces)-1)
+		keptWorkspaces = append(keptWorkspaces, state.Workspaces[:index]...)
+		keptWorkspaces = append(keptWorkspaces, state.Workspaces[index+1:]...)
+		state.Workspaces = keptWorkspaces
+		keptEnrollments := make([]enrollmentRecord, 0, len(state.Enrollments))
+		for _, enrollment := range state.Enrollments {
+			if enrollment.WorkspaceID != workspaceID {
+				keptEnrollments = append(keptEnrollments, enrollment)
+			}
+		}
+		state.Enrollments = keptEnrollments
+		keptTokens := make([]toolTokenRecord, 0, len(state.ToolTokens))
+		for _, token := range state.ToolTokens {
+			if token.WorkspaceID != workspaceID {
+				keptTokens = append(keptTokens, token)
+			}
+		}
+		state.ToolTokens = keptTokens
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	store.touchMu.Lock()
+	delete(store.lastTouch, workspaceID)
+	store.touchMu.Unlock()
+	return nil
+}
+
 func (store *Store) load(ctx context.Context) (persistedState, error) {
 	raw, found, err := appstate.ReadKV(ctx, store.databasePath, appstate.KeyWorkspaceConnectors)
 	if err != nil {

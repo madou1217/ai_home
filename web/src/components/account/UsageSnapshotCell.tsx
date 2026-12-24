@@ -44,6 +44,18 @@ function formatUsagePercent(value: number | null) {
   return value == null ? '-' : `${value.toFixed(1)}%`;
 }
 
+// CodeBuddy 家族的额度行 label 已经直接表达桶名（如 activity / freeMon），
+// 再挂一个「明细」旁路标签只是视觉噪音；赠送额度仍保留「赠送」标记。
+const CODEBUDDY_FAMILY_PROVIDERS = new Set(['codebuddy', 'codebuddycn', 'workbuddy', 'workbuddycn']);
+
+function usageRowTag(category: string | undefined, provider: string | undefined) {
+  if (category === 'gift') return '赠送';
+  if (category === 'detail' && !CODEBUDDY_FAMILY_PROVIDERS.has(String(provider || '').trim().toLowerCase())) {
+    return '明细';
+  }
+  return undefined;
+}
+
 function getUsageBarTokenName(value: number | null) {
   if (value == null) return '--color-disabled';
   if (value > 80) return '--color-success';
@@ -477,7 +489,7 @@ function ScopesUsage({ record, snapshot, hideModels, running, activityRate, effe
             <UsageMetaLine
               key={row.key}
               label={row.label}
-              tag={row.category === 'gift' ? '赠送' : (row.category === 'detail' ? '明细' : undefined)}
+              tag={usageRowTag(row.category, record.provider)}
               value={row.remainingPct}
               resetIn={row.resetIn}
               resetAtMs={row.resetAtMs}

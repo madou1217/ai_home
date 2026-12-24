@@ -1,15 +1,20 @@
 package providercli
 
 import (
+	"context"
+	"encoding/json"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
+	"time"
 
 	appprojection "github.com/madou1217/ai_home/application/accountprojection"
 	"github.com/madou1217/ai_home/application/providerlaunch"
 	"github.com/madou1217/ai_home/application/providerruntime"
+	"github.com/madou1217/ai_home/application/serverconfig"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
+	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 )
 
@@ -106,6 +111,57 @@ func applySharedCodexConfigRoot(providerID, codexHomeDir string, environment []s
 		return environment
 	}
 	return setEnvironmentValue(environment, codexHomeEnv, target)
+}
+
+// applyGatewayCollabEnv 给每次 Provider 启动注入本机网关地址与客户端密钥，
+// 供 aih-collab skill 与 CodeBuddy 图片粘贴 hook 使用（与旧 Node
+// buildGatewayCollabEnv 同口径：读 config:server，读取失败不阻塞启动）。
+func (runner *Runner) applyGatewayCollabEnv(environment []string) []string {
+	if runner == nil || strings.TrimSpace(runner.aiHomeDir) == "" {
+		return environment
+	}
+	store, err := appstate.OpenServerConfigStore(runner.aiHomeDir)
+	if err != nil {
+		return environment
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	raw, found, err := store.ReadServerConfig(ctx)
+	if err != nil || !found || strings.TrimSpace(raw) == "" {
+		return environment
+	}
+	var input map[string]any
+	if json.Unmarshal([]byte(raw), &input) != nil {
+		return environment
+	}
+	values := serverconfig.Sanitize(input)
+	host := serverconfig.DefaultHost
+	if value, ok := values["host"].(string); ok && strings.TrimSpace(value) != "" {
+		host = serverconfig.NormalizeLoopbackHost(value)
+	}
+	port := serverconfig.NormalizePort(values["port"])
+	apiKey, _ := values["apiKey"].(string)
+	if strings.TrimSpace(apiKey) == "" {
+		apiKey = "dummy"
+	}
+	patch, err := providerlaunch.NewEnvironmentPatch(map[string]string{
+		"AIH_GATEWAY_BASE_URL": serverconfig.BaseURL(host, port, ""),
+		"AIH_GATEWAY_API_KEY":  strings.TrimSpace(apiKey),
+	}, nil)
+	if err != nil {
+		return environment
+	}
+	return applyEnvironment(environment, patch)
+}
+
+// applyProviderClipboardEnv 防止 CodeBuddy 家族在 tmux 内读取图片前调用
+// `tmux save-buffer - | pbcopy` 覆盖系统剪贴板图片。aih 默认把交互式 Provider
+// 放进 tmux 持久会话；子进程隐藏 TMUX 后仍运行在 tmux 中，但会走系统剪贴板读取。
+func applyProviderClipboardEnv(providerID string, environment []string) []string {
+	if !isCodeBuddyFamilyProvider(providerID) {
+		return environment
+	}
+	return unsetEnvironmentValue(environment, "TMUX")
 }
 
 // setEnvironmentValue 覆盖 Runtime 动态分配的 Socket 等非持久配置。

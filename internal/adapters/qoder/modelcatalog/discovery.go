@@ -15,6 +15,7 @@
 package modelcatalog
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -23,6 +24,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -40,8 +43,14 @@ const (
 	// defaultMaxInputTokens 是目录没给 max_input_tokens 时的客户端兜底。
 	defaultMaxInputTokens = 200000
 	maxResponseBytes      = 2 << 20
-	requestTimeout        = 15 * time.Second
+	// maxErrorBodyBytes 限制失败响应的读取量：只用于安全提取错误码，绝不上报正文。
+	maxErrorBodyBytes = 64 * 1024
+	// queueLayerDepth 与 qoderrelay.DetectQueue 同口径，限制嵌套 JSON 展开层数。
+	queueLayerDepth = 4
+	requestTimeout  = 15 * time.Second
 )
+
+var queueFlagPattern = regexp.MustCompile(`"isqueued"\s*:\s*true`)
 
 // accountBases 与 Node QODER_ACCOUNT_BASES 同源。
 var accountBases = map[string]string{
@@ -101,7 +110,13 @@ var (
 	ErrInvalidDependencies = errors.New("qoder 模型目录源依赖无效")
 	// ErrUnsupportedCredential 表示凭据不是 qoder 原生登录态。
 	ErrUnsupportedCredential = errors.New("qoder 模型目录源凭据形态不支持")
-	// ErrEmptyCatalog 表示上游返回了空目录。
+	// ErrRequestFailed 表示目录请求在传输或 HTTP 状态层失败。
+	ErrRequestFailed = errors.New("qoder 模型目录请求失败")
+	// ErrRateLimited 表示上游因排队或限流拒绝目录请求，可稍后重试。
+	ErrRateLimited = errors.New("qoder 模型目录请求被限流")
+	// ErrInvalidResponse 表示上游响应缺失、超限或无法解码。
+	ErrInvalidResponse = errors.New("qoder 模型目录响应无效")
+	// ErrEmptyCatalog 表示上游正常返回了空目录。
 	ErrEmptyCatalog = errors.New("qoder 模型目录为空")
 )
 
@@ -237,7 +252,8 @@ func (source *Source) fetch(ctx context.Context, prepared qodercred.PreparedRequ
 	defer cancel()
 	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, prepared.URL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrEmptyCatalog, err)
+		// 不返回 url.Error：它会带出已签名 URL 的 query。
+		return nil, fmt.Errorf("%w: 构造请求失败", ErrRequestFailed)
 	}
 	for name, value := range prepared.Headers {
 		// Host 由 net/http 自己写；wasm 产出的 Host 头与 URL 一致，重复设置会被拒。
@@ -251,21 +267,141 @@ func (source *Source) fetch(ctx context.Context, prepared qodercred.PreparedRequ
 	}
 	response, err := source.client.Do(request)
 	if err != nil {
-		return nil, err
+		return nil, transportFailure(ctx, requestCtx, err)
 	}
 	if response == nil || response.Body == nil {
-		return nil, ErrEmptyCatalog
+		return nil, fmt.Errorf("%w: 上游没有响应", ErrInvalidResponse)
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64*1024))
-		return nil, fmt.Errorf("%w: HTTP %d", ErrEmptyCatalog, response.StatusCode)
+		body, _ := io.ReadAll(io.LimitReader(response.Body, maxErrorBodyBytes))
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maxErrorBodyBytes))
+		return nil, classifyHTTPFailure(response.StatusCode, body)
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
 	if err != nil || len(body) == 0 || len(body) > maxResponseBytes {
-		return nil, ErrEmptyCatalog
+		return nil, ErrInvalidResponse
 	}
 	return body, nil
+}
+
+// transportFailure 保留取消/超时语义，同时剥掉 *url.Error 里可能带签名的 URL。
+func transportFailure(parentCtx, requestCtx context.Context, err error) error {
+	if parentCtx != nil && parentCtx.Err() != nil {
+		if errors.Is(parentCtx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("%w: request timeout", context.DeadlineExceeded)
+		}
+		return parentCtx.Err()
+	}
+	if errors.Is(err, context.DeadlineExceeded) ||
+		(requestCtx != nil && errors.Is(requestCtx.Err(), context.DeadlineExceeded)) {
+		return fmt.Errorf("%w: request timeout", context.DeadlineExceeded)
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && urlErr.Err != nil {
+		err = urlErr.Err
+	}
+	return fmt.Errorf("%w: %v", ErrRequestFailed, err)
+}
+
+// classifyHTTPFailure 把状态码分到稳定类别，错误里只保留状态码与受限的上游错误码。
+//
+// 关键口径：
+//   - 401/403 是凭据被拒，包装 ErrModelAuthenticationRejected，让模型管理停止
+//     高频重试并在 UI 提示重新登录；qoder 实测过期登录态返回 403 + code=105。
+//   - 403 也可能是 qoder 排队/容量拒绝（10605 / RESOURCE_LIMIT），必须先识别为
+//     限流，否则会把健康账号误标成需重新登录。
+//   - 其余状态原样归类为请求失败，不再伪装成「模型目录为空」。
+func classifyHTTPFailure(status int, body []byte) error {
+	detail := fmt.Sprintf("status=%d", status)
+	if code := upstreamErrorCode(body); code != "" {
+		detail += " code=" + code
+	}
+	failure := fmt.Errorf("%w: %s", ErrRequestFailed, detail)
+	switch status {
+	case http.StatusUnauthorized:
+		return fmt.Errorf("%w: %w", accountapp.ErrModelAuthenticationRejected, failure)
+	case http.StatusForbidden:
+		if isQueueLimited(body) {
+			return fmt.Errorf("%w: HTTP %d", ErrRateLimited, status)
+		}
+		return fmt.Errorf("%w: %w", accountapp.ErrModelAuthenticationRejected, failure)
+	case http.StatusTooManyRequests:
+		return fmt.Errorf("%w: %s", ErrRateLimited, detail)
+	default:
+		return failure
+	}
+}
+
+// upstreamErrorCode 只提取可安全展示的短错误码（如 "105"），绝不回显 message 正文。
+func upstreamErrorCode(body []byte) string {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	var fields map[string]any
+	if err := decoder.Decode(&fields); err != nil || fields == nil {
+		return ""
+	}
+	var code string
+	switch value := fields["code"].(type) {
+	case string:
+		code = strings.TrimSpace(value)
+	case json.Number:
+		code = value.String()
+	default:
+		return ""
+	}
+	if code == "" || len(code) > 32 {
+		return ""
+	}
+	for _, char := range code {
+		if (char >= 'a' && char <= 'z') ||
+			(char >= 'A' && char <= 'Z') ||
+			(char >= '0' && char <= '9') ||
+			char == '.' || char == '_' || char == '-' {
+			continue
+		}
+		return ""
+	}
+	return code
+}
+
+// isQueueLimited 与 qoderrelay.DetectQueue 同口径：展开嵌套 JSON message 后匹配
+// 10605 / RESOURCE_LIMIT / isQueued:true。
+func isQueueLimited(body []byte) bool {
+	text := queuePayloadText(body)
+	return strings.Contains(text, "10605") ||
+		strings.Contains(text, "resource_limit") ||
+		queueFlagPattern.MatchString(text)
+}
+
+func queuePayloadText(payload []byte) string {
+	layers := []string{strings.ToLower(string(payload))}
+	current := decodeJSONValue(payload)
+	for depth := 0; depth < queueLayerDepth; depth++ {
+		object, ok := current.(map[string]any)
+		if !ok {
+			break
+		}
+		if encoded, err := json.Marshal(object); err == nil {
+			layers = append(layers, strings.ToLower(string(encoded)))
+		}
+		message, ok := object["message"].(string)
+		if !ok {
+			break
+		}
+		current = decodeJSONValue([]byte(message))
+	}
+	return strings.Join(layers, "\n")
+}
+
+func decodeJSONValue(payload []byte) any {
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return nil
+	}
+	return value
 }
 
 // decodeCatalog 先按明文 JSON 解析，失败再尝试 wasm 解密（与 Node 顺序一致）。
@@ -279,7 +415,7 @@ func decodeCatalog(data []byte, decrypt func(string) (string, error)) (map[strin
 		return nil, err
 	}
 	if err := json.Unmarshal([]byte(plaintext), &payload); err != nil || payload == nil {
-		return nil, ErrEmptyCatalog
+		return nil, ErrInvalidResponse
 	}
 	return payload, nil
 }

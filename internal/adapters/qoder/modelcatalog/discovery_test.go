@@ -154,8 +154,8 @@ func TestDiscoverModelsHTTPFailure(t *testing.T) {
 	_, err = source.DiscoverModels(context.Background(), nativeCredential(t, "qoder", map[string]any{
 		"credentials": "opaque", "machineId": "11111111-2222-3333-4444-555555555555",
 	}))
-	if err == nil || !errors.Is(err, ErrEmptyCatalog) {
-		t.Fatalf("error = %v, want ErrEmptyCatalog", err)
+	if err == nil || !errors.Is(err, ErrRequestFailed) || errors.Is(err, ErrEmptyCatalog) {
+		t.Fatalf("error = %v, want ErrRequestFailed and not ErrEmptyCatalog", err)
 	}
 }
 

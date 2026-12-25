@@ -7,6 +7,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"github.com/madou1217/ai_home/internal/wintext"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -76,12 +77,12 @@ func listProcessesPowerShell(ctx context.Context) ([]Process, error) {
 	queryCtx, cancel := context.WithTimeout(ctx, processQueryTimeout)
 	defer cancel()
 	command := exec.CommandContext(queryCtx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-		"Get-CimInstance Win32_Process | Select-Object ProcessId,CreationDate,CommandLine | ConvertTo-Json -Compress")
+		wintext.PowerShell("Get-CimInstance Win32_Process | Select-Object ProcessId,CreationDate,CommandLine | ConvertTo-Json -Compress"))
 	output, err := command.Output()
 	if err != nil {
 		return nil, err
 	}
-	return parseProcessJSON(output)
+	return parseProcessJSON([]byte(wintext.Decode(output)))
 }
 
 type processJSON struct {

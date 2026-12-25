@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/madou1217/ai_home/internal/remoteconnector"
+	"github.com/madou1217/ai_home/internal/wintext"
 )
 
 const (
@@ -403,10 +404,10 @@ func callRunCommand(ctx context.Context, hub *Hub, workspaceID string, args map[
 	}
 	parts := []string{header, status, fmt.Sprintf("duration: %dms", result.DurationMS)}
 	if len(stdout) > 0 {
-		parts = append(parts, "stdout:\n"+string(strings.ToValidUTF8(string(stdout), "\uFFFD")))
+		parts = append(parts, "stdout:\n"+wintext.Normalize(string(stdout)))
 	}
 	if len(stderr) > 0 {
-		parts = append(parts, "stderr:\n"+string(strings.ToValidUTF8(string(stderr), "\uFFFD")))
+		parts = append(parts, "stderr:\n"+wintext.Normalize(string(stderr)))
 	}
 	output := toolText(strings.Join(parts, "\n"))
 	if result.ExitCode != 0 || result.TimedOut {
@@ -485,10 +486,10 @@ func callWatchJob(ctx context.Context, hub *Hub, workspaceID string, args map[st
 		parts = append(parts, "（输出超过 8 MiB，后续内容未保存）")
 	}
 	if len(stdout) > 0 {
-		parts = append(parts, "stdout:\n"+string(strings.ToValidUTF8(string(stdout), "\uFFFD")))
+		parts = append(parts, "stdout:\n"+wintext.Normalize(string(stdout)))
 	}
 	if len(stderr) > 0 {
-		parts = append(parts, "stderr:\n"+string(strings.ToValidUTF8(string(stderr), "\uFFFD")))
+		parts = append(parts, "stderr:\n"+wintext.Normalize(string(stderr)))
 	}
 	if len(stdout) == 0 && len(stderr) == 0 && result.State == remoteconnector.JobRunning {
 		parts = append(parts, "（暂无新输出）")

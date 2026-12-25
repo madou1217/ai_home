@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/wintext"
 )
 
 // DefaultProbeTimeout 对应 Node 的 DEFAULT_TIMEOUT_MS。
@@ -72,6 +74,7 @@ func BuildRemoteProbeCommand() string {
 // BuildWindowsRemoteProbeCommand 是 PowerShell 探测脚本的 -EncodedCommand 形式。
 func BuildWindowsRemoteProbeCommand() string {
 	script := "$ErrorActionPreference = 'SilentlyContinue'\n" +
+		"$ProgressPreference = 'SilentlyContinue'\n" +
 		"Write-Output 'platform=Windows'\n" +
 		"Write-Output ('arch=' + [Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITECTURE'))\n" +
 		"foreach ($CommandName in @('node', 'npm', 'git', 'aih')) {\n" +
@@ -81,7 +84,7 @@ func BuildWindowsRemoteProbeCommand() string {
 		"    Write-Output ($CommandName + '=missing')\n" +
 		"  }\n" +
 		"}\n"
-	return "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand " + UTF16LEBase64(script)
+	return "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand " + UTF16LEBase64(wintext.PowerShell(script))
 }
 
 // BuildSSHArgs 构造 ssh 批处理探测命令行；超时向上取整到秒，至少 1 秒。

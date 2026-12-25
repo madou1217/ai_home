@@ -6,6 +6,7 @@
 package hostexec
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
+	"github.com/madou1217/ai_home/internal/wintext"
 )
 
 const (
@@ -187,8 +189,8 @@ type outputCollector struct {
 	limit         int
 	captured      int
 	truncatedFlag bool
-	stdout        strings.Builder
-	stderr        strings.Builder
+	stdout        bytes.Buffer
+	stderr        bytes.Buffer
 	onOutput      func(stream string, chunk string)
 }
 
@@ -217,16 +219,18 @@ func (collector *outputCollector) append(stream string, chunk []byte) {
 		collector.truncatedFlag = true
 	}
 	collector.captured += len(captured)
-	value := string(captured)
 	if stream == "stdout" {
-		collector.stdout.WriteString(value)
+		collector.stdout.Write(captured)
 	} else {
-		collector.stderr.WriteString(value)
+		collector.stderr.Write(captured)
 	}
 	callback := collector.onOutput
+	// 流式回调按块解码：合法 UTF-8 原样返回；Windows 旧程序输出 GBK 时尽量还原。
+	// 最终 text() 用完整字节再解一次，跨块的多字节字符不会丢失。
+	text := wintext.Decode(captured)
 	collector.mu.Unlock()
-	if callback != nil && value != "" {
-		callback(stream, value)
+	if callback != nil && text != "" {
+		callback(stream, text)
 	}
 }
 
@@ -234,9 +238,9 @@ func (collector *outputCollector) text(stream string) string {
 	collector.mu.Lock()
 	defer collector.mu.Unlock()
 	if stream == "stdout" {
-		return collector.stdout.String()
+		return wintext.Decode(collector.stdout.Bytes())
 	}
-	return collector.stderr.String()
+	return wintext.Decode(collector.stderr.Bytes())
 }
 
 func (collector *outputCollector) truncated() bool {

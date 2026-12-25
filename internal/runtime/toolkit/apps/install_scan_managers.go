@@ -15,6 +15,7 @@ import (
 
 	"github.com/madou1217/ai_home/internal/runtime/installpath"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
+	"github.com/madou1217/ai_home/internal/wintext"
 )
 
 // Scanning is read-only. A manager on PATH, or a package ID in the catalog,
@@ -386,8 +387,8 @@ foreach ($family in $families) {
     break
   }
 }`
-		res := opts.exec().Run(ctx, windowsPowerShell, []string{"-NoProfile", "-NonInteractive", "-Command", query}, environment.ExecOptions{Timeout: 5 * timeSecond})
-		lines := strings.Split(strings.TrimSpace(res.Stdout), "\n")
+		res := opts.exec().Run(ctx, windowsPowerShell, []string{"-NoProfile", "-NonInteractive", "-Command", wintext.PowerShell(query)}, environment.ExecOptions{Timeout: 5 * timeSecond})
+		lines := strings.Split(strings.TrimSpace(wintext.Normalize(res.Stdout)), "\n")
 		if !res.OK || len(lines) != 3 {
 			return
 		}

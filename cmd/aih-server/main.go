@@ -16,11 +16,18 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/memtune"
 	"github.com/madou1217/ai_home/internal/runtime/providersessionhook"
 	"github.com/madou1217/ai_home/internal/transport/http/webuisshapi"
+	"github.com/madou1217/ai_home/internal/wintext"
 )
 
 // main 把操作系统信号转换为 Go Server 的优雅关闭上下文，并把同一个取消动作
 // 交给管理端点：Windows 上 `child.kill('SIGTERM')` 实际是 TerminateProcess，
 // 宿主只能靠这条进程内路径触发优雅关闭。
+func init() {
+	// Server 也可能从控制台/计划任务启动；先切 UTF-8，任何子进程输出
+	// 与日志查看都按同一编码解释。
+	wintext.ConfigureConsoleUTF8()
+}
+
 func main() {
 	raiseFileDescriptorLimit()
 	for _, argument := range os.Args[1:] {

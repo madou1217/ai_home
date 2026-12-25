@@ -13,6 +13,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/codexruntime"
 	"github.com/madou1217/ai_home/internal/runtime/providercli"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
+	"github.com/madou1217/ai_home/internal/wintext"
 )
 
 const timeSecond = time.Second
@@ -251,7 +252,7 @@ func probeDesktopVersion(ctx context.Context, rec *DesktopRecord, opts Options) 
 		}
 	}
 	if p == platformWindows && rec.ExecutablePath != "" {
-		script := `(Get-Item -LiteralPath ` + powershellQuote(rec.ExecutablePath) + `).VersionInfo.ProductVersion`
+		script := wintext.PowerShell(`(Get-Item -LiteralPath ` + powershellQuote(rec.ExecutablePath) + `).VersionInfo.ProductVersion`)
 		res := opts.exec().Run(ctx, windowsPowerShell, []string{"-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script}, environment.ExecOptions{Timeout: 3 * time.Second})
 		if res.OK {
 			if v, ok := NormalizeVersionString(res.Stdout); ok {

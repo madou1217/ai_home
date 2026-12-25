@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/wintext"
 )
 
 const (
@@ -167,6 +169,9 @@ func buildPowerShellPlan(id, label, script string, opts Options) LifecyclePlan {
 	if resolvePlatform(opts) != platformWindows {
 		cmd = windowsPowerShell
 	}
+	// 先设置 UTF-8 输出：Windows PowerShell 默认按控制台代码页编码，
+	// Go 按 UTF-8 读取安装日志时中文会变成乱码。
+	script = wintext.PowerShell(script)
 	if taskProxyURL(mergePlanEnv(opts.Env, nil)) != "" {
 		script = powershellProxyPrepend() + script
 	}
@@ -268,7 +273,7 @@ func buildCmdScriptPlan(id, label, rawURL string, hosts []string) LifecyclePlan 
 	if err != nil {
 		return LifecyclePlan{}
 	}
-	script := fmt.Sprintf(`set "TMP_SCRIPT=%%TEMP%%\aih-install-%%RANDOM%%.cmd" && curl -fsSL "%s" -o "%%TMP_SCRIPT%%" && call "%%TMP_SCRIPT%%" & set "RC=%%ERRORLEVEL%%" & del /f /q "%%TMP_SCRIPT%%" >nul 2>&1 & exit /b %%RC%%`, official)
+	script := fmt.Sprintf(`chcp 65001>nul && set "TMP_SCRIPT=%%TEMP%%\aih-install-%%RANDOM%%.cmd" && curl -fsSL "%s" -o "%%TMP_SCRIPT%%" && call "%%TMP_SCRIPT%%" & set "RC=%%ERRORLEVEL%%" & del /f /q "%%TMP_SCRIPT%%" >nul 2>&1 & exit /b %%RC%%`, official)
 	return LifecyclePlan{
 		ID:      id,
 		Label:   label,

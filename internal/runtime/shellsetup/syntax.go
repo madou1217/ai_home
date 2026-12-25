@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/madou1217/ai_home/internal/wintext"
 )
 
 // SyntaxCheck 是片段语法自检结果。
@@ -18,6 +20,7 @@ type SyntaxCheck struct {
 }
 
 const powershellParserScript = `param([string]$Path)
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); $OutputEncoding=[Text.UTF8Encoding]::new($false)
 $tokens = $null
 $errors = $null
 [void][System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$errors)
@@ -32,7 +35,7 @@ func runChecker(binary string, args []string) SyntaxCheck {
 	command := exec.Command(binary, args...)
 	command.Env = os.Environ()
 	output, err := command.CombinedOutput()
-	detail := strings.TrimSpace(string(output))
+	detail := strings.TrimSpace(wintext.Decode(output))
 	if err != nil {
 		if detail == "" {
 			detail = err.Error()

@@ -18,6 +18,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/installsource"
 	"github.com/madou1217/ai_home/internal/runtime/updateproxy"
+	"github.com/madou1217/ai_home/internal/wintext"
 )
 
 const (
@@ -1511,7 +1512,7 @@ func truncateJobString(s string, maxLen int) string {
 		location.ForceQuery = false
 		return location.String()
 	})
-	s = strings.ToValidUTF8(s, "�")
+	s = wintext.Normalize(s)
 	if maxLen <= 0 || len(s) <= maxLen {
 		return s
 	}

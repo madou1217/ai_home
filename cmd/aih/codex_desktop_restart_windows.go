@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/madou1217/ai_home/internal/wintext"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -29,12 +30,12 @@ func findRunningHostDesktop(ctx context.Context, spec hostDesktopTargetSpec) []r
 	scanCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	script := `Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.CommandLine -notlike '*--type=*' } | ForEach-Object { "$($_.ProcessId)|$($_.Name)|$($_.ExecutablePath)" }`
-	out, err := exec.CommandContext(scanCtx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script).Output()
+	out, err := exec.CommandContext(scanCtx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", wintext.PowerShell(script)).Output()
 	if err != nil {
 		return nil
 	}
 	var found []runningDesktopApp
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, line := range strings.Split(wintext.Decode(out), "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
 			continue

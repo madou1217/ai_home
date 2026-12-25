@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/madou1217/ai_home/internal/wintext"
 	"net"
 	"os/exec"
 	"runtime"
@@ -47,7 +48,7 @@ func selectedInterface(ctx context.Context, ip string, beforeStart bool) (*net.I
 		script := `$ErrorActionPreference='Stop'; $r=Find-NetRoute -RemoteIPAddress '` + ip + `' | Where-Object DestinationPrefix; ` +
 			`$a=Get-NetAdapter -IncludeHidden -InterfaceIndex $r.InterfaceIndex; ` +
 			`$a | Select-Object InterfaceIndex,HardwareInterface | ConvertTo-Json -Compress`
-		out, err := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script).Output()
+		out, err := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", wintext.PowerShell(script)).Output()
 		if err != nil {
 			return nil, err
 		}
@@ -55,7 +56,7 @@ func selectedInterface(ctx context.Context, ip string, beforeStart bool) (*net.I
 			InterfaceIndex    int
 			HardwareInterface bool
 		}
-		if json.Unmarshal(out, &adapter) == nil && adapter.InterfaceIndex > 0 {
+		if json.Unmarshal([]byte(wintext.Decode(out)), &adapter) == nil && adapter.InterfaceIndex > 0 {
 			if beforeStart && !adapter.HardwareInterface {
 				return nil, errors.New("当前出口不是已确认的硬件适配器")
 			}

@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/wintext"
 )
 
 const (
@@ -277,7 +279,7 @@ func clipOrbitBrowserCandidates() []string {
 func windowsDesktopDir(home string) string {
 	out, err := exec.Command("powershell", "-NoProfile", "-Command", "[Environment]::GetFolderPath('Desktop')").Output()
 	if err == nil {
-		if dir := strings.TrimSpace(string(out)); dir != "" {
+		if dir := strings.TrimSpace(wintext.Decode(out)); dir != "" {
 			if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
 				return dir
 			}
@@ -302,7 +304,7 @@ func clipOrbitScreenWidth() int {
 	if err != nil {
 		return 1920
 	}
-	width, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	width, err := strconv.Atoi(strings.TrimSpace(wintext.Decode(out)))
 	if err != nil || width < 640 {
 		return 1920
 	}
@@ -343,7 +345,7 @@ func closeExistingOrbitWindow(cmdRuntime commandRuntime) bool {
 	switch runtime.GOOS {
 	case "windows":
 		command := `$w=New-Object -ComObject WScript.Shell; if($w.AppActivate('Paste // Nexus')){Start-Sleep -Milliseconds 250; $w.SendKeys('%{F4}'); exit 0}; exit 1`
-		cmd := exec.Command("powershell", "-NoProfile", "-Command", command)
+		cmd := exec.Command("powershell", "-NoProfile", "-Command", wintext.PowerShell(command))
 		hideChildWindow(cmd)
 		return cmd.Run() == nil
 	case "darwin":
@@ -363,7 +365,7 @@ func activateExistingOrbitWindow(cmdRuntime commandRuntime) bool {
 	switch runtime.GOOS {
 	case "windows":
 		command := `$w=New-Object -ComObject WScript.Shell; if($w.AppActivate('Paste // Nexus')){exit 0}; exit 1`
-		cmd := exec.Command("powershell", "-NoProfile", "-Command", command)
+		cmd := exec.Command("powershell", "-NoProfile", "-Command", wintext.PowerShell(command))
 		hideChildWindow(cmd)
 		return cmd.Run() == nil
 	case "darwin":
@@ -425,7 +427,7 @@ func runClipShortcut(args []string, cmdRuntime commandRuntime) error {
 		if err := os.WriteFile(launcher, []byte(vbs), 0o644); err != nil {
 			return fmt.Errorf("写入隐藏启动器失败: %w", err)
 		}
-		cmd := exec.Command("powershell", "-NoProfile", "-Command", script)
+		cmd := exec.Command("powershell", "-NoProfile", "-Command", wintext.PowerShell(script))
 		hideChildWindow(cmd)
 		cmd.Stdout = cmdRuntime.stdout
 		cmd.Stderr = cmdRuntime.stderr

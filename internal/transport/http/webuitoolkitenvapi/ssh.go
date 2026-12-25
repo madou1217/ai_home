@@ -12,6 +12,7 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/sshremote"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
 	"github.com/madou1217/ai_home/internal/webuiremoteworkspace"
+	"github.com/madou1217/ai_home/internal/wintext"
 )
 
 // remoteDialTimeout 与 Node 远端通道的单次连接上限一致（12s 量级）。
@@ -387,8 +388,8 @@ func (executor *sshExecutor) Run(ctx context.Context, command string, args []str
 	runResult := environment.RunResult{
 		OK:        code == 0,
 		ExitCode:  &code,
-		Stdout:    string(result.Stdout),
-		Stderr:    string(result.Stderr),
+		Stdout:    wintext.Decode(result.Stdout),
+		Stderr:    wintext.Decode(result.Stderr),
 		Truncated: result.Truncated,
 	}
 	if options.OnOutput != nil {

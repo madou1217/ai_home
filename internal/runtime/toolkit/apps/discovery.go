@@ -16,6 +16,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/providercli"
 	"github.com/madou1217/ai_home/internal/runtime/providerconfigs"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
+	"github.com/madou1217/ai_home/internal/wintext"
 )
 
 func resolveCatalog(opts Options) *providers.Catalog {
@@ -470,7 +471,7 @@ func findWindowsRegisteredDesktopClient(ctx context.Context, provider string, cf
 		return nil
 	}
 	script := "$names = @(" + strings.Join(quoted, ", ") + `); $roots = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'); $entry = Get-ItemProperty -Path $roots -ErrorAction SilentlyContinue | Where-Object { $d = [string]$_.DisplayName; $names | Where-Object { $d -eq $_ -or $d -like ('*' + $_ + '*') } } | Select-Object -First 1; if ($entry) { [pscustomobject]@{ InstallLocation=[string]$entry.InstallLocation; DisplayIcon=[string]$entry.DisplayIcon; DisplayVersion=[string]$entry.DisplayVersion } | ConvertTo-Json -Compress }`
-	res := opts.exec().Run(ctx, windowsPowerShell, []string{"-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script}, environment.ExecOptions{Timeout: 3 * timeSecond})
+	res := opts.exec().Run(ctx, windowsPowerShell, []string{"-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", wintext.PowerShell(script)}, environment.ExecOptions{Timeout: 3 * timeSecond})
 	if !res.OK || strings.TrimSpace(res.Stdout) == "" {
 		return nil
 	}

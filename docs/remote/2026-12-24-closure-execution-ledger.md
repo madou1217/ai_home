@@ -178,3 +178,8 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 连接恢复后已收集原Windows762件回执与inventory；原任务15:48:39停止于op377 legacy `history-segment-lookup`，前376次原生命令成功，35次轮换、31次append已完成。op376的当前capacity为32代/66行、counts `[0,33,33,0,0]`。固定d7源码和独立审查确认操作方案误把v10 authority revision291用于仅查旧catalog的接口；不声称满额append/repack已执行或数据丢失。原source身份和回执保留，新接续候选仅补剩余证明，当前尚在审查、未执行。详见[Windows原始终态与归因](2026-12-25-windows-generation-cap.md#5-1607连接恢复后的原始终态及独立归因)。
 
 2026-12-25 16:11:40 +08:00，owner按原WSL累计路径`/tmp/aih-w6-maxrows-bxak64g8`进行的只读检查返回`root_exists=false`，证据为`.test-artifacts/remote-network-closure-20261224/w6-cumulative-resume-20261225/readonly-protocol-state-20261225T161140.json`；此前90008行是历史已验证结果，不是当前可访问的数据。没有重建空目录、复制身份或把新生成记录冒充原累计；其保留/恢复路径需另查明。该事实不撤销先前单代历史签收，也不满足当前最大规模资源验收。W6及后续W7/RemoteFS/R16/R17/R18继续保持原门禁。
+
+
+## 2026-12-25 16:53 Windows原状态接续：业务回执齐备，汇总失败另保留
+
+原35次轮换与31次append未重放，v4在原身份/状态上取得预期满32代拒绝（checkpoint/受保护图像不变）、32→1 repack（66行不变）和同一pending两行追加（2代/68行）；四阶段有native capacity前后锚定和完整规范行proof，最终witness clean。最终summary因PowerShell裸`true`拼写失败，terminal.success=false和exit1必须保留，不称整体脚本成功；16:57:57获独立`APPROVE_WINDOWS_ORIGINAL_GENERATION_CAP_RESULT_ONLY`，仅业务限定结果签收，完整W6未签收。新接续83件回执已收集，没有为绿色summary重跑产品。详见[Windows业务/封装边界](2026-12-25-windows-generation-cap.md#7-1653原状态接续业务限定结果已独立签收汇总封装仍失败)。W6最高规模资源、全部历史种类/平台、AWS及后续门禁不因这一小规模专项关闭。

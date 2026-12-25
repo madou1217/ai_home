@@ -59,3 +59,24 @@ v3仅修复真实操作器和证据采集，不修改产品源码、格式、算
 新的只读Windows helper与接续脚本放在primary `.test-artifacts/remote-network-closure-20261224/w6-windows-generation-resume-20261225/`，当前仅完成编译/候选准备，独立审查已提出7项修订要求，尚未获执行批准；未上传、未执行。旧失败及全部旧回执保持原样，新的helper不冒称旧native point lookup通过，整个W6仍未签收。
 
 原始终态与只读诊断新增索引：`native-receipts/`、`collection-result.json`、`offline-recheck-20261225T160712.json`、`v10-readonly-head-diagnostic.json`、`v10-readonly-pending-diagnostic-v2.json`。最初的pending诊断因B的旧schema没有`exchange_authority`列而停止，失败文件另保留；没有写库。
+
+## 7. 16:53原状态接续：业务限定结果已独立签收，汇总封装仍失败
+
+v4按独立审查的7项要求修订后取得一次接续批准，未改固定产品。首次prepare仅因Windows命令行长度超过限制而失败，后续只读确认capsule与source lock均未创建；launcher-v2去掉重复内嵌claim并加长度门禁，经补充独立批准后才再次prepare。原失败输出不覆盖。
+
+接续使用原A/B身份与原checkpoint，在`resume-v1`独占capsule持有原root共享锁，**未执行任何新轮换、bootstrap或配对**。实际落地的原生/helper回执如下（不是对最终汇总字段的信任）：
+
+| 阶段 | 原生与只读证明 | 行数 / 归档代数 |
+|---|---|---|
+| before | 原checkpoint `b1bf0d…be17`；独立witness锚定双副本66条历史，原pending2行仍在live元数据 | 66 / 32 |
+| after-refusal | 原生op0008退出1、`clipboard_history_segments_invalid`；checkpoint、131份受保护文件记录及Windows前后内容/fileID/ACL快照均不变 | 66 / 32 |
+| after-repack | 原生repack退出0；全部旧历史规范行不变，pending2行未消费，B数据库原像未变 | 66 / 1 |
+| after-append | 只追加原pending两行，旧历史不变；A live pending为0，A/B原current/stage/commit引用不变 | 68 / 2 |
+
+四阶段的helper前后均有原生capacity，checkpoint、binding、counts、唯一generation_count/cumulative_rows指标一致。最终counts `[0,34,34,0,0]`，原A NodeID不变；最后原生witness为clean，checkpoint `3c7dd0069e0361cfd802765a4a5b4de36b314a734e4781514e78b14854b540dd`。
+
+**封装仍是失败终态。** 业务检查之后构建summary时，`noRotationsOrBootstrap=true`漏写PowerShell的`$`，导致“`The term 'true' is not recognized`”；`terminal.success=false`、进程exit1与失败文件全部保留，不回写成成功，不重跑任何已提交业务。此次30个native/helper调用中，只有预期满额拒绝为exit1，另外29个exit0；失败发生于最终summary构造而非这些调用。
+
+已批准的只读collector随后收集83件文件，共727709字节；inventory本身另20089字节。收集时owner PID32324不存在，terminal记录ownedJobsQuiescent=true。16:57:57的独立复核给出`APPROVE_WINDOWS_ORIGINAL_GENERATION_CAP_RESULT_ONLY`：仅签收上述三个业务结果，汇总封装仍失败，完整W6未签收。复核另按冻结d7规范核对原始行、manifest及authority承诺，不依赖失败的summary。
+
+证据位于`.test-artifacts/remote-network-closure-20261224/w6-windows-generation-resume-20261225/`：`candidate-v4.json`、`review-v4.json`、`launcher-v2-review.json`、`prepare-v2-transport.json`、`execute-v2-transport.json`、`collection-result.json`、`native-receipts/{events.jsonl,proof-*.json,cap-*.json,before-overflow-snapshot.json,after-overflow-snapshot.json,overflow-attempt.json,terminal.json,failure.json}`。`owner-business-result-audit.json`仅为owner对已有证据的逐项核对，非独立签收；独立签收原文为同目录`independent-result-review-20261225.json`（SHA256 `017f6a4d9cdb28a36008b0bb5e0f3cee76fed1d9326532bbdf19bde813944a52`）。原terminal/transport/failure均未改写。

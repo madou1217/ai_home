@@ -283,9 +283,18 @@ func mayHoldAccountProjection(name string) bool {
 	if name == "" || parseApplicationName(name) != "" {
 		return true
 	}
+	// Windows 通用 shell（powershell/pwsh/cmd/wscript/cscript）无处不在：扫描器自身
+	// 的枚举子进程、管理员 SSH 会话、计划任务都会出现它们。它们的命令行读不到时
+	// 若继续 fail-closed，任意一个外部 shell 就能让账号删除永久 503（2026-12-25
+	// Windows 实测：SSH 跑一次 PowerShell，删除即报 pid=... name="powershell.exe"）。
+	// 真正的账号会话由持久会话登记、原生终端记录与 provider 可执行文件校验兜底。
+	switch name {
+	case "powershell", "pwsh", "cmd", "wscript", "cscript":
+		return false
+	}
 	switch name {
 	case "node", "nodejs", "bun", "deno", "electron", "python", "python3", "pythonw",
-		"powershell", "pwsh", "cmd", "wscript", "cscript", "bash", "zsh", "sh":
+		"bash", "zsh", "sh":
 		return true
 	}
 	for _, token := range []string{

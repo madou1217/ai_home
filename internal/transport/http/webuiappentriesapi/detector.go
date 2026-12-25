@@ -2,6 +2,7 @@ package webuiappentriesapi
 
 import (
 	"context"
+	"debug/pe"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -171,7 +172,7 @@ func (detector *detector) probe() (map[string]entryView, map[string]capabilityVi
 		platformConfig := desktopPlatformFor(definition.CLI.DesktopClient, detector.platform)
 		desktop := false
 		if definition.Clients.Desktop && platformConfig != nil {
-			desktop = detector.desktopInstalled(platformConfig, budget)
+			desktop = detector.desktopInstalled(definition.ID, platformConfig, budget)
 		}
 		binaryName := strings.TrimSpace(definition.CLI.BinaryName)
 		if binaryName == "" {
@@ -334,20 +335,47 @@ func (detector *detector) unfilledFields() []string {
 //
 // macOS 以 manifest 的 installPaths（.app bundle）为准，与 Node 相同：bundle 存在即视为
 // 已安装，不再要求内部可执行文件可见。Windows 先查 manifest 安装路径与常见安装根目录，
-// 再回落到 PATH。Linux 只有 PATH 一种入口。
-func (detector *detector) desktopInstalled(platformConfig *providers.DesktopPlatform, budget *probeBudget) bool {
+// 再回落到 PATH 与卸载注册表。Linux 只有 PATH 一种入口。
+func (detector *detector) desktopInstalled(
+	provider string,
+	platformConfig *providers.DesktopPlatform,
+	budget *probeBudget,
+) bool {
 	switch detector.platform {
 	case platformMacOS:
 		return detector.macOSBundleExists(platformConfig, budget)
 	case platformWindows:
-		for _, candidate := range windowsDesktopCandidates(platformConfig) {
+		for _, candidate := range windowsDesktopCandidates(platformConfig, detector.hostHomeDir) {
 			if budget.over() {
 				return false
 			}
-			if pathExists(candidate) {
+			// 安装路径候选要求 GUI 子系统 PE：Windows 文件名不区分大小写，
+			// CodeBuddy 家族的 console CLI 可能与桌面端共用同名可执行文件，
+			// 不能把 CLI 当成桌面端。
+			if windowsGUIExecutable(candidate) {
 				return true
 			}
 		}
+		// MSIX 执行别名（ChatGPT.exe 等）由 PATH 解析；别名不是普通 PE，
+		// 因此这条路不再做 GUI 子系统校验。
+		if detector.findExecutable(platformConfig.ExecNames, budget) {
+			return true
+		}
+		if budget.over() {
+			return false
+		}
+		// 安装目录名与产品名不一致（Antigravity IDE / ai.opencode.desktop）或装在
+		// 自定义目录时，只有卸载注册表能给出真实落点。只读注册表，不拉起 PowerShell。
+		record := toolkitapps.FindRegisteredWindowsDesktopClient(
+			context.Background(),
+			provider,
+			platformConfig,
+			toolkitapps.Options{
+				HostHomeDir: detector.hostHomeDir,
+				Platform:    detector.platform,
+			},
+		)
+		return record != nil && windowsGUIExecutable(record.ExecutablePath)
 	}
 	return detector.findExecutable(platformConfig.ExecNames, budget)
 }
@@ -452,11 +480,29 @@ func resolvePlatformKey(goos string) string {
 
 // defaultSearchDirs 是 LookPath 之外的固定候选目录。
 func defaultSearchDirs(hostHomeDir string, platform string) []string {
-	directories := make([]string, 0, 3)
+	directories := make([]string, 0, 8)
 	if hostHomeDir != "" {
 		directories = append(directories, filepath.Join(hostHomeDir, ".local", "bin"))
 	}
-	if platform != platformWindows {
+	if platform == platformWindows {
+		// Windows 服务/后台进程的 PATH 常只有系统目录：用户级包管理器与 MSIX
+		// 执行别名必须显式补上，否则已安装的 CLI/桌面入口全部探测不到。
+		if appData := readEnvVar("APPDATA"); appData != "" {
+			directories = append(directories, filepath.Join(appData, "npm"))
+		}
+		if localAppData := readEnvVar("LOCALAPPDATA"); localAppData != "" {
+			directories = append(directories,
+				filepath.Join(localAppData, "pnpm"),
+				filepath.Join(localAppData, "Microsoft", "WindowsApps"),
+			)
+		}
+		if userProfile := readEnvVar("USERPROFILE"); userProfile != "" {
+			directories = append(directories, filepath.Join(userProfile, "scoop", "shims"))
+		}
+		if programData := readEnvVar("ProgramData"); programData != "" {
+			directories = append(directories, filepath.Join(programData, "chocolatey", "bin"))
+		}
+	} else {
 		directories = append(directories, "/usr/local/bin", "/opt/homebrew/bin")
 	}
 	return directories
@@ -479,10 +525,13 @@ func desktopPlatformFor(client *providers.DesktopClient, platform string) *provi
 }
 
 // windowsDesktopCandidates 组合 manifest installPaths 与常见安装目录。
-func windowsDesktopCandidates(platformConfig *providers.DesktopPlatform) []string {
+func windowsDesktopCandidates(platformConfig *providers.DesktopPlatform, hostHomeDir string) []string {
 	clientName := strings.TrimSpace(platformConfig.ClientName)
 	execNames := trimmedList(platformConfig.ExecNames)
-	candidates := append([]string(nil), trimmedList(platformConfig.InstallPaths)...)
+	candidates := make([]string, 0, len(platformConfig.InstallPaths)+6)
+	for _, rawPath := range trimmedList(platformConfig.InstallPaths) {
+		candidates = append(candidates, expandWindowsDesktopPath(rawPath, hostHomeDir))
+	}
 	roots := make([]string, 0, 3)
 	if clientName != "" {
 		if localAppData := readEnvVar("LOCALAPPDATA"); localAppData != "" {
@@ -503,12 +552,70 @@ func windowsDesktopCandidates(platformConfig *providers.DesktopPlatform) []strin
 	return candidates
 }
 
-// executableNameVariants 在 Windows 上补 .exe 候选；其它平台原样返回。
+// expandWindowsDesktopPath 展开合同 installPaths 里的 Windows 占位符。
+//
+// 之前这里把 `{localAppData}` 原样交给 os.Stat，带占位符的安装路径永远匹配不到，
+// 已安装的桌面端只因路径写在 InstallPaths 里就被判成未安装。
+func expandWindowsDesktopPath(raw string, hostHomeDir string) string {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return ""
+	}
+	localAppData := readEnvVar("LOCALAPPDATA")
+	if localAppData == "" && hostHomeDir != "" {
+		localAppData = filepath.Join(hostHomeDir, "AppData", "Local")
+	}
+	appData := readEnvVar("APPDATA")
+	if appData == "" && hostHomeDir != "" {
+		appData = filepath.Join(hostHomeDir, "AppData", "Roaming")
+	}
+	programFiles := readEnvVar("ProgramFiles")
+	if programFiles == "" {
+		programFiles = `C:\Program Files`
+	}
+	programFilesX86 := readEnvVar("ProgramFiles(x86)")
+	if programFilesX86 == "" {
+		programFilesX86 = `C:\Program Files (x86)`
+	}
+	replacer := strings.NewReplacer(
+		"{hostHomeDir}", hostHomeDir,
+		"{localAppData}", localAppData,
+		"{appData}", appData,
+		"{programFiles}", programFiles,
+		"{programFilesX86}", programFilesX86,
+	)
+	return strings.TrimSpace(replacer.Replace(value))
+}
+
+// executableNameVariants 在 Windows 上补 .exe / .cmd / .bat 候选；其它平台原样返回。
+// npm/pnpm 在 Windows 上生成的入口是 .cmd（不是原生 .exe），只补 .exe 会漏判。
 func executableNameVariants(name string, platform string) []string {
 	if platform != platformWindows || strings.Contains(name, ".") {
 		return []string{name}
 	}
-	return []string{name, name + ".exe"}
+	return []string{name + ".exe", name + ".cmd", name + ".bat", name}
+}
+
+// windowsGUIExecutable 判断候选是否为 GUI 子系统 PE。
+//
+// 桌面端入口必须是 GUI 程序；console CLI（CodeBuddy 家族同名可执行文件的风险）
+// 与 0 字节 MSIX 执行别名都不能算桌面端。读不到 PE 头时保守返回 false。
+func windowsGUIExecutable(candidate string) bool {
+	if !pathExists(candidate) {
+		return false
+	}
+	file, err := pe.Open(candidate)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = file.Close() }()
+	switch header := file.OptionalHeader.(type) {
+	case *pe.OptionalHeader64:
+		return header.Subsystem == pe.IMAGE_SUBSYSTEM_WINDOWS_GUI
+	case *pe.OptionalHeader32:
+		return header.Subsystem == pe.IMAGE_SUBSYSTEM_WINDOWS_GUI
+	}
+	return false
 }
 
 // isExecutableFile 要求候选是文件且具备可执行位（Windows 不区分可执行位）。

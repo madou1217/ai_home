@@ -120,6 +120,9 @@
             "execNames": [
               "ChatGPT.exe",
               "Codex.exe"
+            ],
+            "displayNames": [
+              "ChatGPT"
             ]
           }
         },
@@ -635,6 +638,9 @@
             ],
             "execNames": [
               "Claude.exe"
+            ],
+            "displayNames": [
+              "Claude"
             ]
           }
         },
@@ -2189,6 +2195,9 @@
             ],
             "execNames": [
               "Kimi.exe"
+            ],
+            "displayNames": [
+              "Kimi"
             ]
           }
         }
@@ -2890,6 +2899,22 @@
               "/Applications/CodeBuddy.app",
               "{hostHomeDir}/Applications/CodeBuddy.app"
             ]
+          },
+          "windows": {
+            "clientName": "CodeBuddy",
+            "processNames": [
+              "CodeBuddy.exe"
+            ],
+            "execNames": [
+              "CodeBuddy.exe"
+            ],
+            "installPaths": [
+              "{localAppData}\\Programs\\CodeBuddy\\CodeBuddy.exe",
+              "{programFiles}\\CodeBuddy\\CodeBuddy.exe"
+            ],
+            "displayNames": [
+              "CodeBuddy"
+            ]
           }
         },
         "headless": {
@@ -3166,6 +3191,31 @@
             "installPaths": [
               "/Applications/CodeBuddy CN.app",
               "{hostHomeDir}/Applications/CodeBuddy CN.app"
+            ]
+          },
+          "windows": {
+            "clientName": "CodeBuddy CN",
+            "processNames": [
+              "CodeBuddy CN.exe",
+              "CodeBuddyCN.exe",
+              "CodeBuddy.exe"
+            ],
+            "execNames": [
+              "CodeBuddy CN.exe",
+              "CodeBuddyCN.exe",
+              "CodeBuddy.exe"
+            ],
+            "installPaths": [
+              "{localAppData}\\Programs\\CodeBuddy CN\\CodeBuddy CN.exe",
+              "{localAppData}\\Programs\\CodeBuddyCN\\CodeBuddyCN.exe",
+              "{localAppData}\\Programs\\CodeBuddy\\CodeBuddy.exe",
+              "{programFiles}\\CodeBuddy CN\\CodeBuddy CN.exe",
+              "{programFiles}\\CodeBuddyCN\\CodeBuddyCN.exe",
+              "{programFiles}\\CodeBuddy\\CodeBuddy.exe"
+            ],
+            "displayNames": [
+              "CodeBuddy CN",
+              "CodeBuddyCN"
             ]
           }
         },
@@ -3452,6 +3502,26 @@
               "/Applications/WorkBuddy AI.app",
               "{hostHomeDir}/Applications/WorkBuddy AI.app"
             ]
+          },
+          "windows": {
+            "clientName": "WorkBuddy AI",
+            "processNames": [
+              "WorkBuddy AI.exe",
+              "WorkBuddy.exe"
+            ],
+            "execNames": [
+              "WorkBuddy AI.exe",
+              "WorkBuddy.exe"
+            ],
+            "installPaths": [
+              "{localAppData}\\Programs\\WorkBuddy AI\\WorkBuddy AI.exe",
+              "{localAppData}\\Programs\\WorkBuddy AI\\WorkBuddy.exe",
+              "{programFiles}\\WorkBuddy AI\\WorkBuddy AI.exe",
+              "{programFiles}\\WorkBuddy AI\\WorkBuddy.exe"
+            ],
+            "displayNames": [
+              "WorkBuddy AI"
+            ]
           }
         }
       },
@@ -3709,6 +3779,22 @@
             "installPaths": [
               "/Applications/WorkBuddy.app",
               "{hostHomeDir}/Applications/WorkBuddy.app"
+            ]
+          },
+          "windows": {
+            "clientName": "WorkBuddy",
+            "processNames": [
+              "WorkBuddy.exe"
+            ],
+            "execNames": [
+              "WorkBuddy.exe"
+            ],
+            "installPaths": [
+              "{programFiles}\\WorkBuddy\\WorkBuddy.exe",
+              "{localAppData}\\Programs\\WorkBuddy\\WorkBuddy.exe"
+            ],
+            "displayNames": [
+              "WorkBuddy"
             ]
           }
         }

@@ -192,6 +192,7 @@ func builtinCodex() Definition {
 					ClientName:   "ChatGPT",
 					ProcessNames: []string{"ChatGPT.exe", "Codex.exe"},
 					ExecNames:    []string{"ChatGPT.exe", "Codex.exe"},
+					DisplayNames: []string{"ChatGPT"},
 				},
 			},
 		},
@@ -341,6 +342,7 @@ func builtinClaude() Definition {
 					ClientName:   "Claude",
 					ProcessNames: []string{"Claude.exe"},
 					ExecNames:    []string{"Claude.exe"},
+					DisplayNames: []string{"Claude"},
 				},
 			},
 		},
@@ -1084,17 +1086,10 @@ func builtinCodebuddy() Definition {
 			},
 			// 命中 `-p` / `--print` 即判定为非交互调用（读取 stdin 后打印退出）。
 			Headless: &HeadlessConfig{TriggerFlags: []string{"-p", "--print"}},
-			// 只声明 macOS Desktop：`desktopClient[platform]` 存在 = Toolkit 会在该平台
-			// 列出这个桌面应用，而列表里的每个应用都必须有安装/更新/卸载生命周期
-			// （见 test/toolkit-app-lifecycle-matrix.test.js 的不变量）。CodeBuddy IDE
-			// 目前只有 macOS 有可验证的免交互安装源（官方 Homebrew cask `codebuddy`），
-			// Windows/Linux 官方只提供浏览器下载页（SPA，无法解析直链），因此这里
-			// 刻意不声明，避免展示一个无法管理的应用。codex / claude / kimi 对 linux
-			// 用的是同一取舍。
-			//
-			// 等 Windows/Linux 出现可验证的安装源时，在这里补 DesktopPlatform 并在
-			// lib/server/app-installers/codebuddy.js 补对应 resolveDesktopInstallPlans
-			// 即可（安装器里的 windows/linux hint 已经写好了人工指引）。
+			// 桌面端声明：macOS 有可验证的免交互安装源（官方 Homebrew cask
+			// `codebuddy`）；Windows 官方只有浏览器下载页，Toolkit 只给人工安装提示，
+			// 但已安装的 IDE 必须能被 WebUI 识别并打开，因此仍声明 DesktopPlatform
+			// 供安装探测使用。Linux 仍不声明（没有安装源也没有已安装事实）。
 			//
 			// ExecNames 必须是 bundle 内真实存在的可执行名。2026-09-14 实测
 			// `CodeBuddy.app/Contents/MacOS/` 下只有 `Electron`（VS Code 内核的
@@ -1116,6 +1111,21 @@ func builtinCodebuddy() Definition {
 						"/Applications/CodeBuddy.app",
 						"{hostHomeDir}/Applications/CodeBuddy.app",
 					},
+				},
+				// Windows 官方只有浏览器下载页（Toolkit 给人工安装提示），但已安装的
+				// IDE 仍要能被 WebUI 识别并打开。默认落点是
+				// %LOCALAPPDATA%\Programs\CodeBuddy；也兼容自定义到 Program Files。
+				// ExecNames 只写 IDE 可执行名，探测时还会校验 GUI 子系统，避免把
+				// 同目录的 console CLI（codebuddy.exe，Windows 不区分大小写）当成桌面端。
+				Windows: &DesktopPlatform{
+					ClientName:   "CodeBuddy",
+					ProcessNames: []string{"CodeBuddy.exe"},
+					ExecNames:    []string{"CodeBuddy.exe"},
+					InstallPaths: []string{
+						`{localAppData}\Programs\CodeBuddy\CodeBuddy.exe`,
+						`{programFiles}\CodeBuddy\CodeBuddy.exe`,
+					},
+					DisplayNames: []string{"CodeBuddy"},
 				},
 			},
 		},
@@ -1208,9 +1218,9 @@ func builtinCodebuddyCN() Definition {
 			},
 			Headless: &HeadlessConfig{TriggerFlags: []string{"-p", "--print"}},
 			// 桌面端只声明 macOS：国内官方 Homebrew cask `codebuddy-cn` 可免交互
-			// 安装/更新/卸载 CodeBuddy CN.app；Windows/Linux 官方只给浏览器下载页
-			// （安装器里留了 hint），声明了就会出现"无法管理的应用"，违反
-			// test/toolkit-app-lifecycle-matrix.test.js 的不变量。
+			// 安装/更新/卸载 CodeBuddy CN.app；Windows 官方只给浏览器下载页
+			// （安装器里留了 hint），但已安装的 IDE 仍要能被识别和打开，故声明
+			// DesktopPlatform 供安装探测使用。Linux 不声明。
 			DesktopClient: &DesktopClient{
 				Key:             "codebuddy-cn",
 				ReloadsHostAuth: &reloadsHostAuth,
@@ -1224,6 +1234,20 @@ func builtinCodebuddyCN() Definition {
 						"/Applications/CodeBuddy CN.app",
 						"{hostHomeDir}/Applications/CodeBuddy CN.app",
 					},
+				},
+				Windows: &DesktopPlatform{
+					ClientName:   "CodeBuddy CN",
+					ProcessNames: []string{"CodeBuddy CN.exe", "CodeBuddyCN.exe", "CodeBuddy.exe"},
+					ExecNames:    []string{"CodeBuddy CN.exe", "CodeBuddyCN.exe", "CodeBuddy.exe"},
+					InstallPaths: []string{
+						`{localAppData}\Programs\CodeBuddy CN\CodeBuddy CN.exe`,
+						`{localAppData}\Programs\CodeBuddyCN\CodeBuddyCN.exe`,
+						`{localAppData}\Programs\CodeBuddy\CodeBuddy.exe`,
+						`{programFiles}\CodeBuddy CN\CodeBuddy CN.exe`,
+						`{programFiles}\CodeBuddyCN\CodeBuddyCN.exe`,
+						`{programFiles}\CodeBuddy\CodeBuddy.exe`,
+					},
+					DisplayNames: []string{"CodeBuddy CN", "CodeBuddyCN"},
 				},
 			},
 		},
@@ -1344,6 +1368,21 @@ func builtinWorkbuddy() Definition {
 						"{hostHomeDir}/Applications/WorkBuddy AI.app",
 					},
 				},
+				// Windows 官方只提供浏览器下载页（Toolkit 有人工安装提示），但已安装
+				// 的桌面端要能被 WebUI 识别并打开。国内站与 WorkBuddy AI 的安装目录名
+				// 不同，分别由 workbuddy / workbuddycn 声明。
+				Windows: &DesktopPlatform{
+					ClientName:   "WorkBuddy AI",
+					ProcessNames: []string{"WorkBuddy AI.exe", "WorkBuddy.exe"},
+					ExecNames:    []string{"WorkBuddy AI.exe", "WorkBuddy.exe"},
+					InstallPaths: []string{
+						`{localAppData}\Programs\WorkBuddy AI\WorkBuddy AI.exe`,
+						`{localAppData}\Programs\WorkBuddy AI\WorkBuddy.exe`,
+						`{programFiles}\WorkBuddy AI\WorkBuddy AI.exe`,
+						`{programFiles}\WorkBuddy AI\WorkBuddy.exe`,
+					},
+					DisplayNames: []string{"WorkBuddy AI"},
+				},
 			},
 		},
 	}
@@ -1447,6 +1486,20 @@ func builtinWorkbuddyCN() Definition {
 						"/Applications/WorkBuddy.app",
 						"{hostHomeDir}/Applications/WorkBuddy.app",
 					},
+				},
+				// 2026-12-25 Windows 实机：官方安装器落点是
+				// C:\Program Files\WorkBuddy\WorkBuddy.exe，卸载注册表 DisplayName
+				// "WorkBuddy x.y.z"，DisplayIcon 指向同一个 exe。此前契约没有 Windows
+				// 平台，WebUI 对已安装的 WorkBuddy 既不给打开也不给安装提示。
+				Windows: &DesktopPlatform{
+					ClientName:   "WorkBuddy",
+					ProcessNames: []string{"WorkBuddy.exe"},
+					ExecNames:    []string{"WorkBuddy.exe"},
+					InstallPaths: []string{
+						`{programFiles}\WorkBuddy\WorkBuddy.exe`,
+						`{localAppData}\Programs\WorkBuddy\WorkBuddy.exe`,
+					},
+					DisplayNames: []string{"WorkBuddy"},
 				},
 			},
 		},
@@ -1674,6 +1727,11 @@ func desktopClient(
 			ProcessNames: windowsProcessNames,
 			ExecNames:    windowsExecNames,
 		},
+	}
+	// Windows 卸载注册表的产品名通常包含客户端名；默认只填 clientName，
+	// 让安装目录名与产品名不一致/自定义安装目录也能被发现。调用方可以覆盖。
+	if clientName != "" {
+		client.Windows.DisplayNames = []string{clientName}
 	}
 	if len(linuxExecNames) > 0 {
 		client.Linux = &DesktopPlatform{

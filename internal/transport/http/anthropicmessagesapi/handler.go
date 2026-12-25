@@ -16,8 +16,8 @@ import (
 const (
 	// Path 是 Anthropic Messages create 的规范 HTTP 路径。
 	Path = "/v1/messages"
-	// DefaultMaxBodyBytes 覆盖常规图片和文档请求，同时保持明确内存上限。
-	DefaultMaxBodyBytes int64 = 32 * 1024 * 1024
+	// DefaultMaxBodyBytes 与其它推理入口共用同一正文上限；常规图片和文档请求在其之内。
+	DefaultMaxBodyBytes int64 = inferenceapi.MaxRequestBodyBytes
 	// MaxBodyBytesLimit 防止 Composition Root 意外关闭请求体边界。
 	MaxBodyBytesLimit int64 = 256 * 1024 * 1024
 	// claudeCodeBetaQuery 是当前官方 Claude Code/SDK 的 Messages 查询合同。

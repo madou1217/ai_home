@@ -134,6 +134,9 @@ func (r *Reader) readRows(ctx context.Context, q Query) ([]persistent.SessionRow
 	var rows []persistent.SessionRow
 	var tmuxErr error
 	var paneLocks codexPaneSnapshot
+	// paneOfPID maps a live provider process to the pane that owns it. Both
+	// the Codex lock probe and the harness PID records are matched against it.
+	var paneOfPID map[int]int
 	var reads probeGroup
 	// Only the pane tree and the direct process snapshot are prerequisites
 	// for lsof. Don't queue it behind thousands of unrelated hook records.
@@ -148,7 +151,7 @@ func (r *Reader) readRows(ctx context.Context, q Query) ([]persistent.SessionRow
 				rows, tmuxErr = store.CollectSessions(ctx)
 			}
 			if tmuxErr == nil {
-				panes = codexPaneProcesses(ctx, rows)
+				paneOfPID, panes = paneProcessTree(ctx, rows)
 			}
 		})
 		probes.goProbe(func() { processes = liveNativeCLIProcesses(ctx, store.Catalog) })
@@ -197,7 +200,7 @@ func (r *Reader) readRows(ctx context.Context, q Query) ([]persistent.SessionRow
 	}
 	// The harness's own per-process record outranks any registry value: a
 	// registry entry may still hold the id that a previous pane wrote.
-	inv.bindHarnessPanes(ctx, rows, r.OnBind)
+	inv.bindHarnessPanes(ctx, rows, paneOfPID, r.OnBind)
 	inv.applyBoundNativeTitles(ctx, rows)
 	if processes.available || q.liveWindows == nil {
 		inv.appendNativeProviderRows(ctx, processes, &rows)

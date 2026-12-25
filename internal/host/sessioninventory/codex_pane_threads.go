@@ -27,30 +27,43 @@ type codexPaneSnapshot struct {
 
 // Seed every pane before walking descendants so nested panes own their subtree.
 // Keep the PID tree separate from ps arguments and environment text.
-func codexPaneProcesses(ctx context.Context, rows []persistent.SessionRow) map[int]int {
-	panes := make(map[int]int)
-	var queue []int
-	for _, row := range rows {
-		if row.PanePID > 0 && row.Socket != "" && strings.EqualFold(strings.TrimSpace(row.Provider), "codex") {
-			panes[row.PanePID] = row.PanePID
-			queue = append(queue, row.PanePID)
-		}
-	}
-	if len(queue) == 0 {
-		return nil
-	}
+//
+// Two projections share one process tree read: the Codex-only one feeds the
+// writer-lock probe, and the unfiltered one lets a harness record name the
+// exact pane that owns a PID.
+func paneProcessTree(
+	ctx context.Context,
+	rows []persistent.SessionRow,
+) (paneOfPID map[int]int, codexPaneOfPID map[int]int) {
 	children := processChildren(ctx)
-	for len(queue) > 0 {
-		pid := queue[0]
-		queue = queue[1:]
-		for _, child := range children[pid] {
-			if panes[child] == 0 {
-				panes[child] = panes[pid]
-				queue = append(queue, child)
+	ownersFor := func(isPane func(persistent.SessionRow) bool) map[int]int {
+		panes := make(map[int]int)
+		var queue []int
+		for _, row := range rows {
+			if row.PanePID > 0 && row.Socket != "" && isPane(row) {
+				panes[row.PanePID] = row.PanePID
+				queue = append(queue, row.PanePID)
 			}
 		}
+		if len(queue) == 0 {
+			return nil
+		}
+		for len(queue) > 0 {
+			pid := queue[0]
+			queue = queue[1:]
+			for _, child := range children[pid] {
+				if panes[child] == 0 {
+					panes[child] = panes[pid]
+					queue = append(queue, child)
+				}
+			}
+		}
+		return panes
 	}
-	return panes
+	return ownersFor(func(persistent.SessionRow) bool { return true }),
+		ownersFor(func(row persistent.SessionRow) bool {
+			return strings.EqualFold(strings.TrimSpace(row.Provider), "codex")
+		})
 }
 
 // A chat backend or a shared writer is not another terminal. Include it in

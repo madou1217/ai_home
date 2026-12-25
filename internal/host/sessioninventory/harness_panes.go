@@ -8,16 +8,20 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/madou1217/ai_home/internal/adapters/providerstorage/codebuddyfamily"
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 	"github.com/madou1217/ai_home/internal/runtime/regularnativefile"
+	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
 )
 
-// Claude publishes one small record per live CLI process in
-// <config>/sessions/<pid>.json: {pid, sessionId, cwd, tmux, name, status}. The
-// tmux field is that process's own "session:@window.%pane" address, so it
-// identifies the exact terminal. Matching a hook state by project directory
-// cannot: several panes routinely share one CWD and none of them is ordered.
+// Claude and the CodeBuddy family publish one small record per live CLI process
+// in <config>/sessions/<pid>.json. Claude's record also carries the pane's own
+// "session:@window.%pane" address; the CodeBuddy record only carries the PID.
+//
+// Both are the harness's identity for that process, so they bind a pane exactly:
+// matching hook states by project directory cannot, because several panes
+// routinely share one CWD and none of them is ordered.
 const (
 	harnessPaneRecordMaxBytes = 64 << 10
 	harnessPaneRecordMaxFiles = 512
@@ -28,37 +32,45 @@ var (
 	harnessTmuxAddress      = regexp.MustCompile(`^([^:]+):(@[0-9]+)\.(%[0-9]+)$`)
 )
 
-type harnessPaneRecord struct {
+type harnessSessionRecord struct {
 	Provider   string
 	SessionID  string
-	Session    string // tmux session name
-	WindowPane string // "@window.%pane"
+	Session    string // tmux session name, empty when the harness did not report one
+	WindowPane string // "@window.%pane", empty when unknown
 }
 
-// Two indexes: the full address proves identity for a probed live pane, and
-// the session name covers the history collector, which lists tmux sessions
+// Two indexes: the full tmux address proves identity for a probed live pane,
+// and the session name covers the history collector, which lists tmux sessions
 // without a pane probe. Names carry a per-launch stamp, so a name is unique
 // among live panes; a duplicate name disqualifies itself instead of guessing.
-type harnessPaneIndex struct {
-	byAddress map[string]harnessPaneRecord
-	byName    map[string]harnessPaneRecord
-	conflict  map[string]bool
+// Records carrying only a PID are matched through the pane's process tree.
+type harnessRecordIndex struct {
+	byAddress    map[string]harnessSessionRecord
+	byName       map[string]harnessSessionRecord
+	nameConflict map[string]bool
+	byPID        map[int]harnessSessionRecord
+	pidConflict  map[int]bool
+}
+
+type harnessRecordDir struct {
+	provider string
+	path     string
 }
 
 // bindHarnessPanes replaces a guessed or historical native id with the identity
-// the harness itself recorded for this terminal. It only touches panes whose
-// live tmux address is present in the record, and a mismatching previous id is
+// the harness itself recorded for this terminal. A mismatching previous id is
 // cleared together with the label that was resolved from it.
 func (inv *nativeInventory) bindHarnessPanes(
 	ctx context.Context,
 	rows []persistent.SessionRow,
+	paneOfPID map[int]int,
 	onBind func(persistent.SessionRow),
 ) {
 	if len(rows) == 0 || ctx.Err() != nil {
 		return
 	}
-	index := readHarnessPaneRecords(inv.hostHome)
-	if len(index.byName) == 0 && len(index.byAddress) == 0 {
+	index := readHarnessRecords(inv.harnessRecordDirs(rows))
+	if len(index.byAddress) == 0 && len(index.byName) == 0 && len(index.byPID) == 0 {
 		return
 	}
 	var changed []persistent.SessionRow
@@ -67,22 +79,7 @@ func (inv *nativeInventory) bindHarnessPanes(
 			return
 		}
 		row := &rows[rowIndex]
-		if !strings.EqualFold(strings.TrimSpace(row.Provider), "claude") {
-			continue
-		}
-		name := strings.TrimSpace(row.Name)
-		if name == "" {
-			continue
-		}
-		record, found := harnessPaneRecord{}, false
-		if row.Pane != nil {
-			if address := row.Pane.TmuxWindowPane(); address != "" {
-				record, found = index.byAddress[name+"\x00"+address]
-			}
-		}
-		if !found {
-			record, found = index.byName[name]
-		}
+		record, found := index.resolve(row, paneOfPID)
 		if !found {
 			continue
 		}
@@ -102,65 +99,157 @@ func (inv *nativeInventory) bindHarnessPanes(
 	}
 }
 
-// The record schema is Claude Code's own runtime state, not an AIH contract.
+func (index harnessRecordIndex) resolve(row *persistent.SessionRow, paneOfPID map[int]int) (harnessSessionRecord, bool) {
+	provider := strings.ToLower(strings.TrimSpace(row.Provider))
+	name := strings.TrimSpace(row.Name)
+	if name != "" {
+		if row.Pane != nil {
+			if address := row.Pane.TmuxWindowPane(); address != "" {
+				if record, found := index.byAddress[name+"\x00"+address]; found {
+					return record, true
+				}
+			}
+		}
+		if record, found := index.byName[name]; found {
+			return record, true
+		}
+	}
+	// CodeBuddy records have no tmux address, so the PID is the identity.
+	if record, found := index.byPID[index.paneProviderPID(row, provider, paneOfPID)]; found {
+		return record, true
+	}
+	return harnessSessionRecord{}, false
+}
+
+// paneProviderPID returns the record PID that belongs to this pane. The pane's
+// own PID is the launcher, so only a descendant qualifies.
+func (index harnessRecordIndex) paneProviderPID(
+	row *persistent.SessionRow,
+	provider string,
+	paneOfPID map[int]int,
+) int {
+	if row.PanePID <= 0 || len(paneOfPID) == 0 {
+		return 0
+	}
+	for pid, record := range index.byPID {
+		if record.Provider != provider || paneOfPID[pid] != row.PanePID {
+			continue
+		}
+		return pid
+	}
+	return 0
+}
+
+// Only the providers that actually have a live pane in this inventory are
+// read, and only from the host config root plus that account's projection.
+func (inv *nativeInventory) harnessRecordDirs(rows []persistent.SessionRow) []harnessRecordDir {
+	dirs := make([]harnessRecordDir, 0, 4)
+	seen := make(map[string]bool)
+	add := func(provider, root string) {
+		config := providerroot.ConfigDir(provider)
+		if strings.TrimSpace(root) == "" || config == "" {
+			return
+		}
+		path := filepath.Join(root, filepath.FromSlash(config), "sessions")
+		key := provider + "\x00" + path
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		dirs = append(dirs, harnessRecordDir{provider: provider, path: path})
+	}
+	for _, row := range rows {
+		provider := strings.ToLower(strings.TrimSpace(row.Provider))
+		if strings.TrimSpace(row.Socket) == "" || !publishesHarnessSessions(provider) {
+			continue
+		}
+		if inv.hostHome != "" {
+			add(provider, inv.hostHome)
+		}
+		if ref := strings.TrimSpace(row.AccountRef); ref != "" {
+			if root := sessionread.ResolveAccountRuntimeDir(inv.home, provider, ref); root != "" {
+				add(provider, root)
+			}
+		}
+	}
+	return dirs
+}
+
+func publishesHarnessSessions(provider string) bool {
+	return provider == "claude" || codebuddyfamilystorage.IsFamilyProvider(provider)
+}
+
+// The record schema is each harness's own runtime state, not an AIH contract.
 // Treat it as best-effort read-only evidence: skip malformed, oversized and
 // unrelated files instead of failing the inventory.
-func readHarnessPaneRecords(hostHome string) harnessPaneIndex {
-	index := harnessPaneIndex{
-		byAddress: make(map[string]harnessPaneRecord),
-		byName:    make(map[string]harnessPaneRecord),
-		conflict:  make(map[string]bool),
+func readHarnessRecords(dirs []harnessRecordDir) harnessRecordIndex {
+	index := harnessRecordIndex{
+		byAddress:    make(map[string]harnessSessionRecord),
+		byName:       make(map[string]harnessSessionRecord),
+		nameConflict: make(map[string]bool),
+		byPID:        make(map[int]harnessSessionRecord),
+		pidConflict:  make(map[int]bool),
 	}
-	home := strings.TrimSpace(hostHome)
-	if home == "" {
-		return index
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir.path)
+		if err != nil {
+			continue
+		}
+		for fileIndex, entry := range entries {
+			if fileIndex >= harnessPaneRecordMaxFiles {
+				break
+			}
+			if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".json") {
+				continue
+			}
+			raw, readErr := regularnativefile.ReadLimited(filepath.Join(dir.path, entry.Name()), harnessPaneRecordMaxBytes)
+			if readErr != nil {
+				continue
+			}
+			var document struct {
+				PID       int    `json:"pid"`
+				SessionID string `json:"sessionId"`
+				TMUX      string `json:"tmux"`
+			}
+			if json.Unmarshal(raw, &document) != nil || document.PID <= 0 {
+				continue
+			}
+			sessionID := strings.TrimSpace(document.SessionID)
+			if !harnessSessionIDPattern.MatchString(sessionID) {
+				continue
+			}
+			record := harnessSessionRecord{Provider: dir.provider, SessionID: sessionID}
+			if match := harnessTmuxAddress.FindStringSubmatch(strings.TrimSpace(document.TMUX)); match != nil {
+				record.Session, record.WindowPane = match[1], match[2]+"."+match[3]
+			}
+			index.add(record, document.PID)
+		}
 	}
-	dir := filepath.Join(home, filepath.FromSlash(providerroot.ConfigDir("claude")), "sessions")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return index
-	}
-	for fileIndex, entry := range entries {
-		if fileIndex >= harnessPaneRecordMaxFiles {
-			break
-		}
-		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		raw, readErr := regularnativefile.ReadLimited(filepath.Join(dir, entry.Name()), harnessPaneRecordMaxBytes)
-		if readErr != nil {
-			continue
-		}
-		var document struct {
-			PID       int    `json:"pid"`
-			SessionID string `json:"sessionId"`
-			TMUX      string `json:"tmux"`
-		}
-		if json.Unmarshal(raw, &document) != nil || document.PID <= 0 {
-			continue
-		}
-		sessionID := strings.TrimSpace(document.SessionID)
-		if !harnessSessionIDPattern.MatchString(sessionID) {
-			continue
-		}
-		match := harnessTmuxAddress.FindStringSubmatch(strings.TrimSpace(document.TMUX))
-		if match == nil {
-			continue
-		}
-		record := harnessPaneRecord{
-			Provider:   "claude",
-			SessionID:  sessionID,
-			Session:    match[1],
-			WindowPane: match[2] + "." + match[3],
-		}
+	return index.pruneConflicts()
+}
+
+func (index harnessRecordIndex) add(record harnessSessionRecord, pid int) {
+	if record.Session != "" && record.WindowPane != "" {
 		index.byAddress[record.Session+"\x00"+record.WindowPane] = record
+	}
+	if record.Session != "" {
 		if previous, exists := index.byName[record.Session]; exists && previous.SessionID != record.SessionID {
-			index.conflict[record.Session] = true
+			index.nameConflict[record.Session] = true
 		}
 		index.byName[record.Session] = record
 	}
-	for name := range index.conflict {
+	if previous, exists := index.byPID[pid]; exists && previous.SessionID != record.SessionID {
+		index.pidConflict[pid] = true
+	}
+	index.byPID[pid] = record
+}
+
+func (index harnessRecordIndex) pruneConflicts() harnessRecordIndex {
+	for name := range index.nameConflict {
 		delete(index.byName, name)
+	}
+	for pid := range index.pidConflict {
+		delete(index.byPID, pid)
 	}
 	return index
 }

@@ -150,10 +150,10 @@ func runStartupHousekeepingWithPorts(
 	summary.ProjectionsErr = projErr
 	if projErr != nil {
 		logger.Warn(fmt.Sprintf("启动清理陈旧 runtime projections 告警: %v", projErr))
-	} else if projSummary.Removed > 0 || projSummary.Failed > 0 {
+	} else if projSummary.Removed > 0 || projSummary.Failed > 0 || projSummary.Degraded > 0 {
 		logger.Info(fmt.Sprintf(
-			"启动清理 runtime projections 完成: removed=%d kept=%d failed=%d",
-			projSummary.Removed, projSummary.Kept, projSummary.Failed,
+			"启动清理 runtime projections 完成: removed=%d kept=%d failed=%d degraded=%d",
+			projSummary.Removed, projSummary.Kept, projSummary.Failed, projSummary.Degraded,
 		))
 	}
 

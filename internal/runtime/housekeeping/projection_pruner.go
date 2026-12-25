@@ -120,11 +120,15 @@ func pruneAccountRootEntries(
 		}
 		entryPath := filepath.Join(parentDir, accountRef)
 		if err := reconciler.Reconcile(ctx, provider, accountRef, rootKind, entryPath); err != nil {
-			// 未注册删除投影合同的 Provider 没有可迁移的宿主资源：孤儿投影只删不迁。
-			// os.RemoveAll 不跟随 junction/symlink（Windows 实测宿主目标完好）。
-			if !errors.Is(err, ErrUnmanagedProjection) {
+			if ctx.Err() != nil {
 				summary.Failed++
 				continue
+			}
+			// 孤儿投影（账号已不在库中）即使资源对账失败也必须清掉，否则会永久
+			// 累积；「无迁移合同」是预期情况，其余失败计入 degraded 便于观测。
+			// os.RemoveAll 不跟随 junction/symlink（Windows 实测宿主目标完好）。
+			if !errors.Is(err, ErrUnmanagedProjection) {
+				summary.Degraded++
 			}
 		}
 		if err := os.RemoveAll(entryPath); err != nil {

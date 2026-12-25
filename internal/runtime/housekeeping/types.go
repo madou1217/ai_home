@@ -26,6 +26,9 @@ type PruneSummary struct {
 	Removed int `json:"removed"`
 	Kept    int `json:"kept"`
 	Failed  int `json:"failed"`
+	// Degraded 是「孤儿投影资源对账失败但仍被清理」的数量。孤儿账号已不在库中，
+	// 对账失败不应让它永久留存；失败细节可据此观测。
+	Degraded int `json:"degraded"`
 }
 
 // RegisteredAccount 描述数据库中登记的一条权威账号状态。

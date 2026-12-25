@@ -21,15 +21,15 @@ interface Props {
 function receiptLabel(status: ProtocolReceiptStatus) {
   switch (status) {
     case 'accepted':
-      return '协议已签收';
+      return '已进入会话';
     case 'steered':
-      return '插话已签收';
+      return '已插话接入';
     case 'held':
-      return '已接收 · 排队中';
+      return '已入队 · 排队中';
     case 'unconfirmed':
-      return '已写入 · 待落盘核实';
+      return '已写入 · 待核实';
     default:
-      return status || '已返回';
+      return status || '已发送';
   }
 }
 
@@ -123,7 +123,7 @@ export default function WindowConversation({ targetKey, item, available, onClose
       setDeliveries((rows) => [result.delivery, ...rows.filter((row) => row.id !== result.delivery.id)].slice(0, 50));
     } catch (error) {
       if (isCurrent()) {
-        const message = error instanceof Error && error.message ? error.message : '协议发送失败，未收到签收';
+        const message = error instanceof Error && error.message ? error.message : '协议发送失败，未收到目标会话确认';
         setSendError(message);
       }
     } finally {

@@ -253,6 +253,75 @@ func (p *claudeReceiptProbe) discover(configDir string) bool {
 	return true
 }
 
+func claudeReceiptRank(status string) int {
+	switch status {
+	case ReceiptAccepted:
+		return 4
+	case ReceiptSteered:
+		return 3
+	case ReceiptHeld:
+		return 2
+	case ReceiptUnconfirmed:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func claudeStatusDetail(status string) string {
+	switch status {
+	case ReceiptSteered:
+		return "目标会话运行中，已吸收插话并进入当前轮次"
+	case ReceiptHeld:
+		return "目标会话暂忙，已进入 Claude 队列等待执行"
+	case ReceiptUnconfirmed:
+		return "消息已写入 Claude UDS，暂未观察到会话记录落盘，可刷新继续追踪"
+	default:
+		return ""
+	}
+}
+
+func classifyClaudeJSONLLine(line []byte, sessionID, msgID string) string {
+	if msgID == "" || !strings.Contains(string(line), msgID) {
+		return ""
+	}
+	var rec struct {
+		Type       string `json:"type"`
+		Operation  string `json:"operation"`
+		Reason     string `json:"reason"`
+		Session    string `json:"sessionId"`
+		Content    string `json:"content"`
+		Attachment struct {
+			Type string `json:"type"`
+		} `json:"attachment"`
+		Origin struct {
+			Kind string `json:"kind"`
+			Body string `json:"body"`
+		} `json:"origin"`
+	}
+	if json.Unmarshal(line, &rec) != nil {
+		return ""
+	}
+	if rec.Session != "" && sessionID != "" && rec.Session != sessionID {
+		return ""
+	}
+	if rec.Type == "user" {
+		if rec.Origin.Kind == "peer" && strings.Contains(rec.Origin.Body, msgID) {
+			return ReceiptAccepted
+		}
+		return ReceiptAccepted
+	}
+	if (rec.Type == "attachment" && rec.Attachment.Type == "queued_command") ||
+		(rec.Type == "queue-operation" && rec.Operation == "remove" && rec.Reason == "absorbed_mid_turn") {
+		return ReceiptSteered
+	}
+	if (rec.Type == "queue-operation" && (rec.Operation == "enqueue" || rec.Operation == "")) ||
+		(rec.Type == "system" && strings.HasPrefix(rec.Content, "Held peer message")) {
+		return ReceiptHeld
+	}
+	return ""
+}
+
 func (p *claudeReceiptProbe) pollOnce(configDir string) string {
 	if p.path == "" && !p.discover(configDir) {
 		return ""
@@ -267,6 +336,7 @@ func (p *claudeReceiptProbe) pollOnce(configDir string) string {
 	}
 	reader := bufio.NewReaderSize(io.LimitReader(f, claudeMaxReceiptBytes), 64<<10)
 	consumed := 0
+	best := ""
 	for consumed < claudeMaxReceiptBytes {
 		line, err := reader.ReadBytes('\n')
 		if err != nil {
@@ -274,36 +344,63 @@ func (p *claudeReceiptProbe) pollOnce(configDir string) string {
 		}
 		consumed += len(line)
 		p.offset += int64(len(line))
-		rawLine := string(line)
-		if !strings.Contains(rawLine, p.msgID) {
-			continue
-		}
-		var rec struct {
-			Type    string `json:"type"`
-			Session string `json:"sessionId"`
-			Content string `json:"content"`
-			Origin  struct {
-				Kind string `json:"kind"`
-				Body string `json:"body"`
-			} `json:"origin"`
-		}
-		if json.Unmarshal(line, &rec) != nil {
-			continue
-		}
-		if rec.Session != "" && p.sessionID != "" && rec.Session != p.sessionID {
-			continue
-		}
-		if rec.Type == "user" {
-			if rec.Origin.Kind == "peer" && strings.Contains(rec.Origin.Body, p.msgID) {
-				return ReceiptAccepted
-			}
-			return ReceiptAccepted
-		}
-		if rec.Type == "system" && strings.HasPrefix(rec.Content, "Held peer message") {
-			return ReceiptHeld
+		if next := classifyClaudeJSONLLine(line, p.sessionID, p.msgID); claudeReceiptRank(next) > claudeReceiptRank(best) {
+			best = next
 		}
 	}
-	return ""
+	return best
+}
+
+func inspectClaudeDeliveries(ep Endpoint, msgIDs []string) map[string]string {
+	if ep.configDir == "" || strings.TrimSpace(ep.TargetID) == "" || len(msgIDs) == 0 {
+		return nil
+	}
+	probe := &claudeReceiptProbe{sessionID: strings.TrimSpace(ep.TargetID)}
+	if !probe.discover(ep.configDir) {
+		return nil
+	}
+	f, err := os.Open(probe.path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil
+	}
+	const tailLimit int64 = 2 << 20
+	offset := int64(0)
+	if info.Size() > tailLimit {
+		offset = info.Size() - tailLimit
+	}
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		return nil
+	}
+	reader := bufio.NewReaderSize(io.LimitReader(f, tailLimit), 64<<10)
+	if offset > 0 {
+		// Discard partial first line when seeking into the middle of the JSONL.
+		if _, err := reader.ReadBytes('\n'); err != nil {
+			return nil
+		}
+	}
+	results := make(map[string]string, len(msgIDs))
+	for {
+		line, err := reader.ReadBytes('\n')
+		if len(line) > 0 {
+			for _, id := range msgIDs {
+				if next := classifyClaudeJSONLLine(line, probe.sessionID, id); claudeReceiptRank(next) > claudeReceiptRank(results[id]) {
+					results[id] = next
+				}
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	if len(results) == 0 {
+		return nil
+	}
+	return results
 }
 
 func (p *claudeReceiptProbe) wait(ctx context.Context, configDir string) string {
@@ -399,12 +496,7 @@ func sendClaudeUDS(ctx context.Context, ep Endpoint, req SendRequest) (SendRecei
 	_ = conn.Close()
 
 	status := probe.wait(ctx, ep.configDir)
-	detail := ""
-	if status == ReceiptUnconfirmed {
-		detail = "协议帧已写入 Claude UDS，但暂未观察到会话记录落盘，请核对目标窗口"
-	} else if status == ReceiptHeld {
-		detail = "目标会话暂忙，Claude 已将消息放入 held 队列等待本轮结束"
-	}
+	detail := claudeStatusDetail(status)
 	return SendReceipt{
 		OK:                true,
 		Protocol:          ProtocolClaudeUDS,

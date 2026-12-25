@@ -95,7 +95,7 @@ export async function sendProtocolMessage(
     target,
   );
   if (!result?.ok || result.targetKey !== key || !result.receipt?.ok || !result.delivery?.id) {
-    throw new Error('未收到目标会话的协议签收回执');
+    throw new Error('未收到目标会话的协议确认响应');
   }
   return result;
 }

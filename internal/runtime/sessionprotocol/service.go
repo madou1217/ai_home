@@ -381,6 +381,50 @@ func (s *Service) Send(ctx context.Context, req SendRequest) (SendReceipt, Deliv
 	return receipt, record, nil
 }
 
+// RefreshDeliveries advances in-memory Claude UDS delivery statuses (for
+// example unconfirmed -> held -> steered -> accepted) by inspecting the live
+// session JSONL tail.
+func (s *Service) RefreshDeliveries(targetKey string, ep Endpoint) {
+	if s == nil || ep.Protocol != ProtocolClaudeUDS {
+		return
+	}
+	key := strings.TrimSpace(targetKey)
+	if key == "" {
+		return
+	}
+	s.logMu.Lock()
+	var pendingIDs []string
+	for _, rec := range s.deliveries[key] {
+		if rec.Protocol != ProtocolClaudeUDS || rec.ProtocolMessageID == "" {
+			continue
+		}
+		if rec.ReceiptStatus == ReceiptUnconfirmed || rec.ReceiptStatus == ReceiptHeld {
+			pendingIDs = append(pendingIDs, rec.ProtocolMessageID)
+		}
+	}
+	s.logMu.Unlock()
+	if len(pendingIDs) == 0 {
+		return
+	}
+	updates := inspectClaudeDeliveries(ep, pendingIDs)
+	if len(updates) == 0 {
+		return
+	}
+	s.logMu.Lock()
+	defer s.logMu.Unlock()
+	list := s.deliveries[key]
+	for i := range list {
+		next, ok := updates[list[i].ProtocolMessageID]
+		if !ok {
+			continue
+		}
+		if claudeReceiptRank(next) > claudeReceiptRank(list[i].ReceiptStatus) {
+			list[i].ReceiptStatus = next
+			list[i].Detail = claudeStatusDetail(next)
+		}
+	}
+}
+
 func (s *Service) lookupIdempotent(targetKey, requestID string) (DeliveryRecord, bool) {
 	s.logMu.Lock()
 	defer s.logMu.Unlock()

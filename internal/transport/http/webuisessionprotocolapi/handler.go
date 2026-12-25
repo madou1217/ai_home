@@ -101,9 +101,9 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 }
 
 func (h *Handler) serveTarget(response http.ResponseWriter, request *http.Request, targetKey string) {
-	deliveries := h.service.Deliveries(targetKey)
 	ep, err := h.service.ResolveTarget(request.Context(), targetKey)
 	if err != nil {
+		deliveries := h.service.Deliveries(targetKey)
 		switch {
 		case errors.Is(err, sessionprotocol.ErrInvalidRequest):
 			writeError(response, http.StatusBadRequest, "invalid_target_key", "无效的会话目标标识")
@@ -123,6 +123,8 @@ func (h *Handler) serveTarget(response http.ResponseWriter, request *http.Reques
 		}
 		return
 	}
+	h.service.RefreshDeliveries(targetKey, *ep)
+	deliveries := h.service.Deliveries(targetKey)
 	writeJSON(response, http.StatusOK, map[string]any{
 		"ok":         true,
 		"targetKey":  targetKey,

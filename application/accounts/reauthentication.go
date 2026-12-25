@@ -1,6 +1,7 @@
 package accounts
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"time"
@@ -34,6 +35,10 @@ type Reauthentication struct {
 	credential Credential
 	profile    ProfileSnapshot
 	updatedAt  time.Time
+	// authoritative 表示凭据来自刚完成的交互式登录（而非同步导入）。
+	// 这类凭据即使缺少可比较的代际元数据（如 Qoder 的 opaque blob），
+	// 也应该替换同身份目标账号。
+	authoritative bool
 }
 
 // NewReauthentication 校验目标账号、OAuth 结果和可选资料属于同一稳定身份。
@@ -43,6 +48,17 @@ func NewReauthentication(
 	credential Credential,
 	profile PublicProfile,
 	updatedAt time.Time,
+) (Reauthentication, error) {
+	return newReauthentication(catalog, accountRef, credential, profile, updatedAt, false)
+}
+
+func newReauthentication(
+	catalog *providers.Catalog,
+	accountRef accountcore.AccountRef,
+	credential Credential,
+	profile PublicProfile,
+	updatedAt time.Time,
+	authoritative bool,
 ) (Reauthentication, error) {
 	if catalog == nil ||
 		!accountRef.IsValid() ||
@@ -73,11 +89,12 @@ func NewReauthentication(
 		return Reauthentication{}, ErrInvalidReauthentication
 	}
 	return Reauthentication{
-		accountRef: accountRef,
-		providerID: providerID,
-		credential: credential,
-		profile:    profileSnapshot,
-		updatedAt:  normalizedTime,
+		accountRef:    accountRef,
+		providerID:    providerID,
+		credential:    credential,
+		profile:       profileSnapshot,
+		updatedAt:     normalizedTime,
+		authoritative: authoritative,
 	}, nil
 }
 
@@ -153,6 +170,23 @@ func (reauthentication Reauthentication) ShouldReplaceCredential(
 		currentRef != reauthentication.AccountRef() ||
 		current.ProviderID() != reauthentication.ProviderID() {
 		return false, ErrReauthenticationIdentityMismatch
+	}
+	if reauthentication.authoritative {
+		incomingNative, incomingOK := reauthentication.Credential().(*accountcore.NativeCredential)
+		if !incomingOK {
+			return true, nil
+		}
+		storedNative, storedOK := current.(*accountcore.NativeCredential)
+		if !storedOK || storedNative == nil ||
+			incomingNative.ProviderID() != storedNative.ProviderID() ||
+			incomingNative.AuthKind() != storedNative.AuthKind() {
+			return false, ErrReauthenticationGenerationUnordered
+		}
+		// 同一份登录产物重复回放是幂等的，不重复推进账号版本。
+		if bytes.Equal(incomingNative.Payload(), storedNative.Payload()) {
+			return false, nil
+		}
+		return true, nil
 	}
 	switch incoming := reauthentication.Credential().(type) {
 	case *codex.OAuthAuth:
@@ -268,11 +302,38 @@ func (reauthenticator *Reauthenticator) readTarget(
 }
 
 // Reauthenticate 原子替换目标账号的同身份 OAuth 凭据和公开资料。
+//
+// 凭据代际必须可证明更新（防同步导入用旧凭据覆盖新凭据）；刚完成的交互式
+// 登录使用 ReauthenticateLogin。
 func (reauthenticator *Reauthenticator) Reauthenticate(
 	ctx context.Context,
 	accountRef accountcore.AccountRef,
 	credential Credential,
 	profile PublicProfile,
+) (accountcore.Account, error) {
+	return reauthenticator.reauthenticate(ctx, accountRef, credential, profile, false)
+}
+
+// ReauthenticateLogin 用刚完成的交互式登录结果替换目标账号凭据。
+//
+// 与 Reauthenticate 的差别只在凭据代际：用户刚刚通过官方 CLI 重新登录，
+// 即使 Provider 凭据本身没有可比较的时间证据（例如 Qoder 的 opaque blob），
+// 只要身份仍派生到同一目标账号，也必须完成替换。
+func (reauthenticator *Reauthenticator) ReauthenticateLogin(
+	ctx context.Context,
+	accountRef accountcore.AccountRef,
+	credential Credential,
+	profile PublicProfile,
+) (accountcore.Account, error) {
+	return reauthenticator.reauthenticate(ctx, accountRef, credential, profile, true)
+}
+
+func (reauthenticator *Reauthenticator) reauthenticate(
+	ctx context.Context,
+	accountRef accountcore.AccountRef,
+	credential Credential,
+	profile PublicProfile,
+	authoritative bool,
 ) (accountcore.Account, error) {
 	if err := validateReauthenticationIdentity(
 		reauthenticator.catalog,
@@ -297,12 +358,13 @@ func (reauthenticator *Reauthenticator) Reauthenticate(
 	if err != nil {
 		return accountcore.Account{}, err
 	}
-	reauthentication, err := NewReauthentication(
+	reauthentication, err := newReauthentication(
 		reauthenticator.catalog,
 		accountRef,
 		credential,
 		profile,
 		updatedAt,
+		authoritative,
 	)
 	if err != nil {
 		return accountcore.Account{}, err

@@ -240,23 +240,27 @@ func authProgressLogs(authMode string, status accountauth.Status, failureCode st
 // serializeLoginJob 把 CLI 登录作业投影成 account-add 作业形状。
 func serializeLoginJob(snapshot aihloginjob.Snapshot) map[string]any {
 	status := "running"
-	switch snapshot.Status {
-	case aihloginjob.StatusSucceeded:
-		status = "succeeded"
-	case aihloginjob.StatusFailed:
-		status = "failed"
-	case aihloginjob.StatusCancelled:
-		status = "cancelled"
-	case aihloginjob.StatusExpired:
-		status = "expired"
-	}
 	progress := strings.TrimSpace(snapshot.Progress)
 	if progress == "" {
 		progress = "starting"
 	}
+	switch snapshot.Status {
+	case aihloginjob.StatusSucceeded:
+		status, progress = "succeeded", "completed"
+	case aihloginjob.StatusFailed:
+		status, progress = "failed", "failed"
+	case aihloginjob.StatusCancelled:
+		status, progress = "cancelled", "cancelled"
+	case aihloginjob.StatusExpired:
+		status, progress = "expired", "expired"
+	}
 	authMode := "oauth-browser"
 	if strings.EqualFold(snapshot.Provider, "codex") {
 		authMode = "oauth-device"
+	}
+	failureCode := snapshot.FailureCode
+	if failureCode == "" {
+		failureCode = snapshot.Error
 	}
 	return map[string]any{
 		"id":                      snapshot.ID,
@@ -264,14 +268,14 @@ func serializeLoginJob(snapshot aihloginjob.Snapshot) map[string]any {
 		"accountRef":              snapshot.AccountRef,
 		"authMode":                authMode,
 		"authStrategy":            "native-cli",
-		"reauth":                  false,
+		"reauth":                  snapshot.Reauth,
 		"status":                  status,
 		"goStatus":                string(snapshot.Status),
 		"authProgressState":       progress,
 		"logs":                    snapshot.Logs,
 		"exitCode":                nil,
 		"error":                   snapshot.Error,
-		"failureCode":             snapshot.Error,
+		"failureCode":             failureCode,
 		"createdAt":               snapshot.StartedAt.UnixMilli(),
 		"updatedAt":               snapshot.UpdatedAt.UnixMilli(),
 		"lastOutputAt":            snapshot.UpdatedAt.UnixMilli(),

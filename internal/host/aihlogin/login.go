@@ -54,6 +54,9 @@ type Options struct {
 	// OnRegistered 在凭据可用时立即回调；CLI 还停留在交互会话也能让调用方
 	// 清除 auth_invalid、广播账号快照。最终退出后仍会再注册一次取最新 token。
 	OnRegistered func(accountcore.Account)
+	// TargetAccountRef 非空表示已有账号的原地重新认证目标；由登录作业的
+	// 通用 CLI 登录分支（clilogin）消费，家族登录当前不承诺原地替换。
+	TargetAccountRef accountcore.AccountRef
 }
 
 // Run 执行登录并返回新注册/更新的账号。

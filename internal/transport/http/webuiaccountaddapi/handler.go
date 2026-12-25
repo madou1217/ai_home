@@ -467,22 +467,12 @@ func (handler *Handler) shouldUseCLILogin(provider, authMode, strategy string) b
 	if handler.loginJobs == nil {
 		return false
 	}
-	if strings.EqualFold(strings.TrimSpace(strategy), "native-cli") {
-		return true
+	finder, _ := handler.loginJobs.(interface{ Supports(string) bool })
+	var supports func(string) bool
+	if finder != nil {
+		supports = finder.Supports
 	}
-	if provider == "codex" && strings.EqualFold(strings.TrimSpace(authMode), "oauth-device") {
-		return true
-	}
-	switch provider {
-	case "grok", "qoder", "qodercn", "kimi", "cline",
-		"codebuddy", "codebuddycn", "workbuddy", "workbuddycn":
-		if finder, ok := handler.loginJobs.(interface{ Supports(string) bool }); ok {
-			return finder.Supports(provider)
-		}
-		return true
-	default:
-		return false
-	}
+	return aihloginjob.UsesCLILoginJob(provider, authMode, strategy, supports)
 }
 
 func resolvedLoginAuthMode(authMode string) string {
@@ -589,10 +579,18 @@ func loginJobSnapshot(snapshot aihloginjob.Snapshot) JobSnapshot {
 	case aihloginjob.StatusExpired:
 		status, progress = "expired", progressExpired
 	}
+	purpose := string(accountauth.PurposeRegister)
+	if snapshot.Reauth {
+		purpose = string(accountauth.PurposeReauth)
+	}
+	failureCode := snapshot.FailureCode
+	if failureCode == "" {
+		failureCode = snapshot.Error
+	}
 	return JobSnapshot{
 		ID:                snapshot.ID,
 		Provider:          snapshot.Provider,
-		Purpose:           string(accountauth.PurposeRegister),
+		Purpose:           purpose,
 		Status:            status,
 		GoStatus:          string(snapshot.Status),
 		AuthMode:          "oauth-browser",
@@ -601,7 +599,7 @@ func loginJobSnapshot(snapshot aihloginjob.Snapshot) JobSnapshot {
 		AuthorizationURL:  snapshot.AuthURL,
 		AccountRef:        snapshot.AccountRef,
 		CLIAccountID:      snapshot.CLIAccountID,
-		FailureCode:       snapshot.Error,
+		FailureCode:       failureCode,
 		Error:             snapshot.Error,
 		Logs:              snapshot.Logs,
 		CreatedAt:         Millis(snapshot.StartedAt),

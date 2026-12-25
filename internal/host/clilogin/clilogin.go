@@ -57,6 +57,9 @@ type Options struct {
 	Stderr      io.Writer
 	// ExtraEnv 在 Provider 布局之外追加进程环境（例如登录期间临时出口代理）。
 	ExtraEnv map[string]string
+	// TargetAccountRef 非空表示这是已有账号的原地重新认证：登录身份必须
+	// 派生到同一 AccountRef，成功后原子替换目标凭据而不是新建账号。
+	TargetAccountRef accountcore.AccountRef
 }
 
 // providerSpec 声明单个 Provider 的登录差异。
@@ -186,6 +189,17 @@ func Run(ctx context.Context, options Options) (accountcore.Account, error) {
 		return accountcore.Account{}, fmt.Errorf("打开账号数据库失败: %w", err)
 	}
 	defer store.Close()
+	if options.TargetAccountRef.IsValid() {
+		return credentialregister.Reauthenticate(
+			ctx,
+			store,
+			catalog,
+			options.TargetAccountRef,
+			credential,
+			profile,
+			options.Stderr,
+		)
+	}
 	return credentialregister.Register(ctx, store, catalog, credential, profile, options.Stderr)
 }
 

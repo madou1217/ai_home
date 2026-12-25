@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	accountapp "github.com/madou1217/ai_home/application/accounts"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	codebuddyfamilystorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/codebuddyfamily"
 	"github.com/madou1217/ai_home/internal/host/aihlogin"
@@ -60,6 +61,10 @@ type Snapshot struct {
 	AuthURL      string
 	AccountRef   string
 	CLIAccountID int64
+	// Reauth 表示这是已有账号的原地重新认证作业。
+	Reauth bool
+	// FailureCode 是已知失败类型的稳定公开码；未知失败为空，由 Error 兜底。
+	FailureCode string
 	// Progress 是 CLI 交互进度（starting / auth_url_ready / await_code /
 	// login_method_selected / folder_trust_selected / submitted_code 等）。
 	Progress  string
@@ -118,11 +123,15 @@ type Options struct {
 	JobTTL time.Duration
 	// PromptRules 覆盖默认提示规则（测试注入）。
 	PromptRules []PromptRule
+	// OnAccountPersisted 在 CLI 登录成功写入/替换账号后回调；供清理旧
+	// auth_invalid/阻塞并刷新运行态。回调失败不能改写登录结果。
+	OnAccountPersisted func(ctx context.Context, account accountcore.Account)
 }
 
 type job struct {
 	id        string
 	provider  string
+	targetRef accountcore.AccountRef
 	status    Status
 	logs      strings.Builder
 	authURL   string
@@ -173,12 +182,13 @@ func runDefault(ctx context.Context, options aihlogin.Options) (accountcore.Acco
 		return aihlogin.Run(ctx, options)
 	}
 	return clilogin.Run(ctx, clilogin.Options{
-		AIHomeDir:   options.AIHomeDir,
-		HostHomeDir: options.HostHomeDir,
-		ProviderID:  options.ProviderID,
-		Stdin:       options.Stdin,
-		Stdout:      options.Stdout,
-		Stderr:      options.Stderr,
+		AIHomeDir:        options.AIHomeDir,
+		HostHomeDir:      options.HostHomeDir,
+		ProviderID:       options.ProviderID,
+		Stdin:            options.Stdin,
+		Stdout:           options.Stdout,
+		Stderr:           options.Stderr,
+		TargetAccountRef: options.TargetAccountRef,
 	})
 }
 
@@ -194,8 +204,45 @@ func (manager *Manager) Supports(providerID string) bool {
 	return clilogin.Supported(provider)
 }
 
-// Start 启动一次登录作业并立即返回快照。
+// SupportsReauth 报告登录作业引擎能否原地替换已有账号凭据。
+//
+// 通用 CLI 登录（clilogin）支持 TargetAccountRef；CodeBuddy 家族登录暂时仍按
+// 身份注册路径处理，不在这里承诺原地重新认证。
+func (manager *Manager) SupportsReauth(providerID string) bool {
+	provider := strings.ToLower(strings.TrimSpace(providerID))
+	if provider == "" || codebuddyfamilystorage.IsFamilyProvider(provider) {
+		return false
+	}
+	return clilogin.Supported(provider)
+}
+
+// Start 启动一次注册型登录作业并立即返回快照。
 func (manager *Manager) Start(ctx context.Context, providerID string) (Snapshot, error) {
+	return manager.start(ctx, providerID, accountcore.AccountRef(""))
+}
+
+// StartReauth 启动一次已有账号的原地重新认证作业。
+//
+// 登录成功后凭据必须派生到 targetAccountRef，替换目标账号凭据与资料，
+// 不会新建另一个账号；身份不一致时作业失败。
+func (manager *Manager) StartReauth(
+	ctx context.Context,
+	providerID string,
+	targetAccountRef accountcore.AccountRef,
+) (Snapshot, error) {
+	if !targetAccountRef.IsValid() ||
+		strings.TrimSpace(providerID) == "" ||
+		!manager.SupportsReauth(providerID) {
+		return Snapshot{}, ErrInvalidRequest
+	}
+	return manager.start(ctx, providerID, targetAccountRef)
+}
+
+func (manager *Manager) start(
+	ctx context.Context,
+	providerID string,
+	targetAccountRef accountcore.AccountRef,
+) (Snapshot, error) {
 	if manager == nil || strings.TrimSpace(providerID) == "" {
 		return Snapshot{}, ErrInvalidRequest
 	}
@@ -210,6 +257,7 @@ func (manager *Manager) Start(ctx context.Context, providerID string) (Snapshot,
 	entry := &job{
 		id:        id,
 		provider:  strings.ToLower(strings.TrimSpace(providerID)),
+		targetRef: targetAccountRef,
 		status:    StatusRunning,
 		progress:  "starting",
 		started:   now,
@@ -329,13 +377,19 @@ func (manager *Manager) run(ctx context.Context, entry *job, stdinReader *io.Pip
 	defer stdinWriter.Close()
 	writer := &logWriter{manager: manager, entry: entry, input: stdinWriter}
 	account, err := manager.options.Run(ctx, aihlogin.Options{
-		AIHomeDir:   manager.options.AIHomeDir,
-		HostHomeDir: manager.options.HostHomeDir,
-		ProviderID:  entry.provider,
-		Stdin:       stdinReader,
-		Stdout:      writer,
-		Stderr:      writer,
+		AIHomeDir:        manager.options.AIHomeDir,
+		HostHomeDir:      manager.options.HostHomeDir,
+		ProviderID:       entry.provider,
+		Stdin:            stdinReader,
+		Stdout:           writer,
+		Stderr:           writer,
+		TargetAccountRef: entry.targetRef,
 	})
+	if err == nil && manager.options.OnAccountPersisted != nil {
+		hookCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		manager.options.OnAccountPersisted(hookCtx, account)
+		cancel()
+	}
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
 	entry.updated = manager.options.Clock()
@@ -367,15 +421,43 @@ func (manager *Manager) snapshot(entry *job) Snapshot {
 		StartedAt: entry.started,
 		UpdatedAt: entry.updated,
 		ExpiresAt: entry.expiresAt,
+		Reauth:    entry.targetRef.IsValid(),
+	}
+	if entry.targetRef.IsValid() {
+		snapshot.AccountRef = entry.targetRef.String()
 	}
 	if entry.err != nil {
 		snapshot.Error = entry.err.Error()
+		snapshot.FailureCode = loginFailureCode(entry.err)
 	}
 	if entry.account.ProviderID() != "" {
 		snapshot.AccountRef = entry.account.Ref().String()
 		snapshot.CLIAccountID = entry.account.CLIAccountID().Int64()
 	}
 	return snapshot
+}
+
+// loginFailureCode 把账号写入错误收敛为前端已认识的稳定失败码。
+func loginFailureCode(err error) string {
+	switch {
+	case errors.Is(err, accountapp.ErrReauthenticationIdentityMismatch):
+		return "reauthentication_identity_mismatch"
+	case errors.Is(err, accountapp.ErrReauthenticationConflict):
+		return "reauthentication_conflict"
+	case errors.Is(err, accountapp.ErrReauthenticationUnsupported),
+		errors.Is(err, accountapp.ErrCredentialNotFound):
+		return "reauthentication_unsupported"
+	case errors.Is(err, accountapp.ErrAccountNotFound):
+		return "reauthentication_target_not_found"
+	case errors.Is(err, accountapp.ErrInvalidReauthentication):
+		return "invalid_reauthentication"
+	case errors.Is(err, accountapp.ErrAccountConflict):
+		return "account_conflict"
+	case errors.Is(err, accountapp.ErrCLIAccountIDExhausted):
+		return "cli_account_id_exhausted"
+	default:
+		return ""
+	}
 }
 
 // logWriter 把 CLI 输出写进作业日志、提取授权链接，并自动回答站点菜单。

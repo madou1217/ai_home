@@ -54,6 +54,38 @@ func Register(
 	return account, nil
 }
 
+// Reauthenticate 把一次刚完成的交互式登录凭据写回指定目标账号。
+//
+// 与 Register 的差别：必须命中 targetRef——新凭据身份或 Provider 与目标不一致时
+// 返回 ErrReauthenticationIdentityMismatch，绝不新建另一个账号；同身份时走
+// ReauthenticateLogin 原子替换凭据并清理旧凭据用量。
+func Reauthenticate(
+	ctx context.Context,
+	store *sqliteaccount.Store,
+	catalog *providers.Catalog,
+	targetRef accountcore.AccountRef,
+	credential accountapp.Credential,
+	profile accountapp.PublicProfile,
+	notice io.Writer,
+) (accountcore.Account, error) {
+	if store == nil || catalog == nil || credential == nil || !targetRef.IsValid() {
+		return accountcore.Account{}, ErrInvalidInput
+	}
+	reauthenticator, err := accountapp.NewReauthenticator(catalog, store, time.Now)
+	if err != nil {
+		return accountcore.Account{}, fmt.Errorf("创建账号重新认证用例失败: %w", err)
+	}
+	account, err := reauthenticator.ReauthenticateLogin(ctx, targetRef, credential, profile)
+	if err != nil {
+		return accountcore.Account{}, err
+	}
+	writeNotice(notice, account)
+	if bindErr := registerSharedBinding(ctx, store, catalog, credential, account, notice); bindErr != nil && notice != nil {
+		_, _ = fmt.Fprintf(notice, "共享账号绑定失败（不影响本次登录）: %v\n", bindErr)
+	}
+	return account, nil
+}
+
 // registerOne 只处理单个 Provider 的注册/替换，不触发共享绑定。
 func registerOne(
 	ctx context.Context,

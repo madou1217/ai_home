@@ -1,6 +1,7 @@
 package aihserver
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/madou1217/ai_home/application/modelmetadata"
 	"github.com/madou1217/ai_home/application/upstreamretry"
 	"github.com/madou1217/ai_home/contracts/modelpricing"
+	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/adapters/upstreamfailure/configured"
 	"github.com/madou1217/ai_home/internal/host/aihloginjob"
@@ -158,6 +160,9 @@ func newWebUIDependencies(inputs webuiDependenciesInputs) webuiRouteDependencies
 		LoginJobs: aihloginjob.NewManager(aihloginjob.Options{
 			AIHomeDir:   inputs.aiHomeDir,
 			HostHomeDir: inputs.host.HostHomeDir,
+			OnAccountPersisted: func(ctx context.Context, account accountcore.Account) {
+				clearAccountAfterLogin(ctx, inputs.host.Store, inputs.accountRuntime, account.Ref())
+			},
 		}),
 		AccountsHandler:        inputs.accountsHandler,
 		AccountRows:            inputs.host.WebUIAccountsSource,

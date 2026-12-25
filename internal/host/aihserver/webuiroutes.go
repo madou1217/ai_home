@@ -989,6 +989,7 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 	reauth, err := webuiaccountreauthapi.NewHandler(webuiaccountreauthapi.Dependencies{
 		Authorizer: authorizer, AIHomeDir: dependencies.AIHomeDir,
 		Accounts: dependencies.Store, Jobs: reauthStarter,
+		LoginJobs:       dependencies.LoginJobs,
 		LoopbackCapture: oauthloopback.New(),
 	})
 	if err != nil {

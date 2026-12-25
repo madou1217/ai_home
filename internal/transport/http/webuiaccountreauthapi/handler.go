@@ -24,6 +24,7 @@ import (
 	accountapp "github.com/madou1217/ai_home/application/accounts"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/core/providers"
+	"github.com/madou1217/ai_home/internal/host/aihloginjob"
 )
 
 const (
@@ -119,6 +120,18 @@ type JobCompleter interface {
 	Complete(ctx context.Context, jobID string, callbackURL string) (Job, error)
 }
 
+// LoginJobs 是原生 CLI 登录作业端口；qoder 等 native-cli Provider 的登录
+// 不由 OAuth Job 引擎承载，而是走官方 CLI 交互登录。
+type LoginJobs interface {
+	StartReauth(
+		ctx context.Context,
+		providerID string,
+		targetAccountRef accountcore.AccountRef,
+	) (aihloginjob.Snapshot, error)
+	Supports(providerID string) bool
+	SupportsReauth(providerID string) bool
+}
+
 // JobReader 是可选的作业读端口，与 JobStarter 由同一个适配器实现。
 //
 // 它用来确认「本 Handler 记录的那次作业」是否仍在进行：只有仍然活动时才把重复
@@ -137,6 +150,7 @@ type Dependencies struct {
 	AIHomeDir       string
 	Accounts        AccountDirectory
 	Jobs            JobStarter
+	LoginJobs       LoginJobs
 	LoopbackCapture accountauth.LoopbackCapture
 }
 
@@ -162,6 +176,7 @@ type Handler struct {
 	aiHomeDir       string
 	accounts        AccountDirectory
 	jobs            JobStarter
+	loginJobs       LoginJobs
 	loopbackCapture accountauth.LoopbackCapture
 
 	mu     sync.Mutex
@@ -178,6 +193,7 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		aiHomeDir:       strings.TrimSpace(dependencies.AIHomeDir),
 		accounts:        dependencies.Accounts,
 		jobs:            dependencies.Jobs,
+		loginJobs:       dependencies.LoginJobs,
 		loopbackCapture: dependencies.LoopbackCapture,
 		active:          make(map[string]activeJob),
 	}, nil
@@ -327,12 +343,98 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	options.ProviderID = provider
 	options.AccountRef = accountRef
 	options.ActiveNativeRun = body.ActiveNativeRun
+	if handler.shouldUseCLILogin(provider, options.AuthMode, options.AuthStrategy) {
+		result, startFailure := handler.startLoginReauth(request.Context(), provider, overview, options)
+		if startFailure != nil {
+			writeFailure(response, *startFailure)
+			return
+		}
+		writeJSON(response, http.StatusOK, result)
+		return
+	}
 	result, startFailure := handler.startReauth(request.Context(), provider, overview, options)
 	if startFailure != nil {
 		writeFailure(response, *startFailure)
 		return
 	}
 	writeJSON(response, http.StatusOK, result)
+}
+
+// shouldUseCLILogin 判断本次重新认证是否应交给原生 CLI 登录作业。
+//
+// 与新增账号共用 aihloginjob.UsesCLILoginJob 判定，避免同一 Provider 出现
+// 「新增走 CLI 登录、重新认证却落到不存在的 OAuth 流程」。
+func (handler *Handler) shouldUseCLILogin(provider, authMode, authStrategy string) bool {
+	if handler.loginJobs == nil || !handler.loginJobs.SupportsReauth(provider) {
+		return false
+	}
+	return aihloginjob.UsesCLILoginJob(provider, authMode, authStrategy, handler.loginJobs.SupportsReauth)
+}
+
+// startLoginReauth 以官方 CLI 登录作业执行原地重新认证。
+func (handler *Handler) startLoginReauth(
+	ctx context.Context,
+	provider string,
+	overview accountapp.AccountOverview,
+	startReq Request,
+) (successResponse, *failure) {
+	accountRef := overview.Account().Ref()
+	if reader, ok := handler.accounts.(interface {
+		GetReauthenticationTarget(context.Context, accountcore.AccountRef) (accountcore.Account, error)
+	}); ok {
+		target, err := reader.GetReauthenticationTarget(ctx, accountRef)
+		if err != nil {
+			mapped := mapStartFailure(err)
+			return successResponse{}, &mapped
+		}
+		if target.ProviderID() != provider {
+			mapped := mapStartFailure(accountapp.ErrReauthenticationIdentityMismatch)
+			return successResponse{}, &mapped
+		}
+	}
+	snapshot, err := handler.loginJobs.StartReauth(ctx, provider, accountRef)
+	if err != nil {
+		mapped := mapLoginJobStartFailure(err)
+		return successResponse{}, &mapped
+	}
+	authMode := firstNonEmpty(startReq.AuthMode, "oauth-browser")
+	var expiresAtMS int64
+	if !snapshot.ExpiresAt.IsZero() {
+		expiresAtMS = snapshot.ExpiresAt.UnixMilli()
+	}
+	response := successResponse{
+		OK:               true,
+		Provider:         provider,
+		AccountRef:       accountRef.String(),
+		AccountLabel:     accountLabel(overview),
+		Purpose:          string(accountauth.PurposeReauth),
+		AuthMode:         authMode,
+		AuthStrategy:     "native-cli",
+		PollIntervalMS:   pollIntervalForMode(authMode),
+		Status:           "pending",
+		JobID:            snapshot.ID,
+		AuthorizationURL: snapshot.AuthURL,
+		ExpiresAtMS:      expiresAtMS,
+		DerivedBy:        derivedByGo,
+		Partial:          true,
+		UnfilledFields:   append([]string(nil), unfilledFields...),
+	}
+	handler.remember(provider, accountRef, response, snapshot.ExpiresAt)
+	return response, nil
+}
+
+// mapLoginJobStartFailure 把 CLI 登录作业启动错误收敛为稳定响应。
+func mapLoginJobStartFailure(err error) failure {
+	if errors.Is(err, aihloginjob.ErrInvalidRequest) {
+		return failure{
+			status: http.StatusBadRequest,
+			body:   errorView{Error: "invalid_request", Message: "重新认证请求无效"},
+		}
+	}
+	return failure{
+		status: http.StatusInternalServerError,
+		body:   errorView{Error: "reauth_account_failed", Message: "重新认证作业创建失败"},
+	}
 }
 
 // startReauth 发起作业；重复请求收敛到同一个进行中的作业。
@@ -592,7 +694,8 @@ func mapStartFailure(err error) failure {
 			status: http.StatusNotFound,
 			body:   errorView{Error: "account_not_found", Message: "账号不存在"},
 		}
-	case errors.Is(err, accountapp.ErrReauthenticationUnsupported):
+	case errors.Is(err, accountapp.ErrReauthenticationUnsupported),
+		errors.Is(err, accountapp.ErrCredentialNotFound):
 		return failure{
 			status: http.StatusBadRequest,
 			body: errorView{

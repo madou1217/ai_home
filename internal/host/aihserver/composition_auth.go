@@ -155,19 +155,7 @@ func newAccountAuthRuntime(inputs accountAuthInputs) (*accountAuthRuntime, error
 			if !account.Ref().IsValid() {
 				return
 			}
-			clearCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			var notifier tokenrefreshdaemon.AccountRuntimeNotifier
-			if value, ok := inputs.runtimeStates.(tokenrefreshdaemon.AccountRuntimeNotifier); ok {
-				notifier = value
-			}
-			_, _ = tokenrefreshdaemon.ClearAccountAuthInvalid(clearCtx, inputs.store, notifier, account.Ref(), time.Now())
-			_ = inputs.store.DeleteAccountBlock(clearCtx, account.Ref(), runtimecore.FailureReauthenticationRequired)
-			if clearer, ok := inputs.runtimeStates.(interface {
-				ClearAccountState(context.Context, accountcore.AccountRef) error
-			}); ok {
-				_ = clearer.ClearAccountState(clearCtx, account.Ref())
-			}
+			clearAccountAfterLogin(ctx, inputs.store, inputs.runtimeStates, account.Ref())
 			if account.ProviderID() == "zcode" && inputs.zcodeProfileRefresh != nil {
 				inputs.zcodeProfileRefresh(account.Ref())
 			}
@@ -197,4 +185,30 @@ func newAccountAuthRuntime(inputs accountAuthInputs) (*accountAuthRuntime, error
 		jobs:            jobs,
 		httpHandler:     accountAuthHandler,
 	}, nil
+}
+
+// clearAccountAfterLogin 在登录/重新认证成功后解除旧 auth_invalid 与阻塞。
+// 同一账号的凭据已经更新，旧的认证失效判断不再成立；内存调度门禁也要同步清除。
+func clearAccountAfterLogin(
+	ctx context.Context,
+	store *sqliteaccount.Store,
+	runtimeStates any,
+	accountRef accountcore.AccountRef,
+) {
+	if store == nil || !accountRef.IsValid() {
+		return
+	}
+	clearCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	var notifier tokenrefreshdaemon.AccountRuntimeNotifier
+	if value, ok := runtimeStates.(tokenrefreshdaemon.AccountRuntimeNotifier); ok {
+		notifier = value
+	}
+	_, _ = tokenrefreshdaemon.ClearAccountAuthInvalid(clearCtx, store, notifier, accountRef, time.Now())
+	_ = store.DeleteAccountBlock(clearCtx, accountRef, runtimecore.FailureReauthenticationRequired)
+	if clearer, ok := runtimeStates.(interface {
+		ClearAccountState(context.Context, accountcore.AccountRef) error
+	}); ok {
+		_ = clearer.ClearAccountState(clearCtx, accountRef)
+	}
 }

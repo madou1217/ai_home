@@ -1,9 +1,10 @@
-import { Button, Empty, Popconfirm, Spin, Typography, message } from 'antd';
+import { Button, Empty, InputNumber, Popconfirm, Spin, Switch, Typography, message } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { accountsAPI, watchCodexResetOperation } from '@/services/api';
 import type {
   Account,
+  CodexResetAutoSettings,
   CodexResetCredit,
   CodexResetCreditsResponse,
   CodexResetOperation
@@ -78,9 +79,72 @@ export function CodexResetCreditsPanel({
   const [consuming, setConsuming] = useState(false);
   const [reconciling, setReconciling] = useState(false);
   const [recoveryStatus, setRecoveryStatus] = useState<OperationRecoveryStatus>('idle');
+  const [autoSettings, setAutoSettings] = useState<CodexResetAutoSettings | null>(null);
+  const [autoLead, setAutoLead] = useState(10);
+  const [autoSaving, setAutoSaving] = useState(false);
+  const [autoRunning, setAutoRunning] = useState(false);
   const actionLockRef = useRef(false);
   const operationIdRef = useRef('');
   const generationRef = useRef(0);
+
+  // 自动重置设置：与重置卡列表独立加载，读取失败不影响手动重置。
+  useEffect(() => {
+    if (!active || !accountRef) return;
+    let cancelled = false;
+    accountsAPI
+      .getCodexResetAuto(accountRef)
+      .then((response) => {
+        if (cancelled || !response?.ok) return;
+        setAutoSettings(response.settings);
+        setAutoLead(response.settings.leadMinutes || 10);
+      })
+      .catch(() => {
+        /* 可选信息：失败不打扰重置列表 */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, accountRef]);
+
+  const saveAutoSettings = useCallback(async (enabled: boolean, leadMinutes: number) => {
+    if (!accountRef) return;
+    setAutoSaving(true);
+    try {
+      const response = await accountsAPI.setCodexResetAuto(accountRef, enabled, leadMinutes);
+      if (response?.ok) {
+        setAutoSettings(response.settings);
+        setAutoLead(response.settings.leadMinutes || 10);
+        message.success(enabled ? '已启用到期前自动使用' : '已关闭到期前自动使用');
+      }
+    } catch (error) {
+      message.error(errorMessage(error, '保存自动重置设置失败'));
+    } finally {
+      setAutoSaving(false);
+    }
+  }, [accountRef]);
+
+  const runAutoCheck = useCallback(async () => {
+    if (!accountRef) return;
+    setAutoRunning(true);
+    try {
+      const response = await accountsAPI.runCodexResetAuto(accountRef);
+      if (response?.ok) {
+        const summary = response.summary;
+        message.info(
+          `检查完成：消耗 ${summary.consumed}，等待 ${summary.waiting}，跳过 ${summary.skipped}，失败 ${summary.failed}`
+        );
+        const refreshed = await accountsAPI.getCodexResetAuto(accountRef);
+        if (refreshed?.ok) {
+          setAutoSettings(refreshed.settings);
+          setAutoLead(refreshed.settings.leadMinutes || 10);
+        }
+      }
+    } catch (error) {
+      message.error(errorMessage(error, '自动重置检查失败'));
+    } finally {
+      setAutoRunning(false);
+    }
+  }, [accountRef]);
 
   const publishAvailableCount = useCallback((availableCount: number) => {
     if (!accountRef) return;
@@ -591,9 +655,55 @@ export function CodexResetCreditsPanel({
     <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="无法读取重置额度" />
   );
 
+  // 自动重置：账号级设置，独立于当前库存；启用后由服务端调度器在到期前自动用卡。
+  const autoSection = accountRef ? (
+    <div
+      className="codex-reset-auto"
+      style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}
+    >
+      <Typography.Text strong>到期前自动使用</Typography.Text>
+      <Switch
+        size="small"
+        checked={autoSettings?.enabled ?? false}
+        loading={autoSaving}
+        disabled={!autoSettings}
+        onChange={(checked) => void saveAutoSettings(checked, autoLead)}
+      />
+      <Typography.Text>提前</Typography.Text>
+      <InputNumber
+        size="small"
+        min={1}
+        max={1440}
+        value={autoLead}
+        disabled={!autoSettings || !autoSettings.enabled}
+        onChange={(value) => setAutoLead(Number(value) || 10)}
+        onBlur={() => {
+          if (autoSettings?.enabled && autoLead !== autoSettings.leadMinutes) {
+            void saveAutoSettings(true, autoLead);
+          }
+        }}
+        style={{ width: 76 }}
+      />
+      <Typography.Text>分钟</Typography.Text>
+      <Button size="small" loading={autoRunning} disabled={!autoSettings} onClick={() => void runAutoCheck()}>
+        立即检查
+      </Button>
+      {autoSettings?.lastRunAt ? (
+        <Typography.Text
+          type={autoSettings.lastResult === 'error' ? 'danger' : 'secondary'}
+          style={{ fontSize: 12 }}
+        >
+          上次：{autoSettings.lastResult}
+          {autoSettings.lastError ? ` · ${autoSettings.lastError}` : ''}
+        </Typography.Text>
+      ) : null}
+    </div>
+  ) : null;
+
   // 嵌在「重置」弹窗的 Tab 里：没有自己的遮罩和标题，动作按钮收在内容底部。
   return (
     <div className="codex-reset-credits-panel">
+      {autoSection}
       {body}
       <div className="codex-reset-credits-panel__footer">{footerAction}</div>
     </div>

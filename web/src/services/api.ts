@@ -32,6 +32,8 @@ import type {
   AccountRefreshUsageResponse,
   AccountQuotaStatsQuery,
   AccountQuotaStatsResponse,
+  CodexResetAutoSettings,
+  CodexResetAutoSummary,
   CodexResetCreditsResponse,
   CodexResetOperation,
   CodexResetOperationResponse,
@@ -917,6 +919,36 @@ export const accountsAPI = {
   ): Promise<CodexResetOperationResponse> => {
     const response = await api.post<CodexResetOperationResponse>(
       `/webui/accounts/codex/${encodeURIComponent(accountRef)}/reset-operations/${encodeURIComponent(operationId)}/reconcile`
+    );
+    return response.data;
+  },
+
+  getCodexResetAuto: async (
+    accountRef: string
+  ): Promise<{ ok: boolean; settings: CodexResetAutoSettings }> => {
+    const response = await api.get<{ ok: boolean; settings: CodexResetAutoSettings }>(
+      `/webui/accounts/codex/${encodeURIComponent(accountRef)}/reset-auto`
+    );
+    return response.data;
+  },
+
+  setCodexResetAuto: async (
+    accountRef: string,
+    enabled: boolean,
+    leadMinutes: number
+  ): Promise<{ ok: boolean; settings: CodexResetAutoSettings }> => {
+    const response = await api.put<{ ok: boolean; settings: CodexResetAutoSettings }>(
+      `/webui/accounts/codex/${encodeURIComponent(accountRef)}/reset-auto`,
+      { enabled, leadMinutes }
+    );
+    return response.data;
+  },
+
+  runCodexResetAuto: async (
+    accountRef: string
+  ): Promise<{ ok: boolean; summary: CodexResetAutoSummary }> => {
+    const response = await api.post<{ ok: boolean; summary: CodexResetAutoSummary }>(
+      `/webui/accounts/codex/${encodeURIComponent(accountRef)}/reset-auto/run`
     );
     return response.data;
   },

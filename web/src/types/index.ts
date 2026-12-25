@@ -870,6 +870,27 @@ export interface CodexResetOperationResponse {
   reconciliationRequired: boolean;
 }
 
+/** 账号级「重置卡到期前自动使用」设置与最近一次执行状态。 */
+export interface CodexResetAutoSettings {
+  accountRef: string;
+  enabled: boolean;
+  /** 到期前多少分钟进入保护窗口并自动使用，默认 10。 */
+  leadMinutes: number;
+  updatedAt: number;
+  lastRunAt: number | null;
+  lastResult: string;
+  lastError: string;
+  lastCreditId: string;
+}
+
+export interface CodexResetAutoSummary {
+  checked: number;
+  consumed: number;
+  waiting: number;
+  skipped: number;
+  failed: number;
+}
+
 /**
  * 账号模型探测状态（服务端唯一声明）。
  *

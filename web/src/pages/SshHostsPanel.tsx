@@ -397,6 +397,14 @@ export default function SshHostsPanel({ setActions }: { setActions?: (actions: R
                     <Switch aria-label="作为托管代理出口" />
                   </Form.Item>
                   <Form.Item
+                    name="codexEnvironment"
+                    label="作为 Codex 执行环境"
+                    valuePropName="checked"
+                    help="让 Codex 会话可在这台机器上执行。开启后每个 Codex 会话都会同时选中本机与这台远端（多环境），TUI 里的文件预览会不可用；仅在确实要在远端跑 Codex 时开启。"
+                  >
+                    <Switch aria-label="作为 Codex 执行环境" />
+                  </Form.Item>
+                  <Form.Item
                     name="egressConnectionId"
                     label="SSH 跳板 / 出网代理"
                     help="SSH 多跳连接会先经过此设备；WSL 目标请选择对应 Windows 连接。安装任务也可借用其出网通道。"

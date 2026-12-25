@@ -23,6 +23,12 @@ export interface SshConnection {
   reverseTunnel?: { enabled?: boolean; remotePort?: number; localPort?: number } | null;
   /** 将这条 SSH 连接作为托管代理出口；独立于 egressConnectionId。 */
   proxyEnabled?: boolean;
+  /**
+   * 把这条连接导出为 Codex 执行环境（远端执行）。
+   * 默认关闭：声明后每个 Codex 会话都会变成「远端 + 本机」多环境，
+   * TUI 的文件预览会因此不可用。
+   */
+  codexEnvironment?: boolean;
   createdAt: number;
 }
 
@@ -151,12 +157,13 @@ export function buildSshConnectionFormValues(connection: SshConnection) {
     egressConnectionId: connection.egressConnectionId || '',
     reverseTunnelEnabled: isSshReverseTunnelEnabled(connection),
     proxyEnabled: connection.proxyEnabled === true,
+    codexEnvironment: connection.codexEnvironment === true,
     reverseTunnelPort: connection.reverseTunnel?.remotePort || undefined
   };
 }
 
 /** 新建连接的默认值 */
-export const SSH_CONNECTION_FORM_DEFAULTS = { port: 22, authType: 'agent' as SshAuthType, egressConnectionId: '', reverseTunnelEnabled: false, proxyEnabled: false };
+export const SSH_CONNECTION_FORM_DEFAULTS = { port: 22, authType: 'agent' as SshAuthType, egressConnectionId: '', reverseTunnelEnabled: false, proxyEnabled: false, codexEnvironment: false };
 
 /** 目录浏览器面包屑：把绝对路径拆成可点击的逐级路径。 */
 export function buildRemotePathCrumbs(currentPath: string) {

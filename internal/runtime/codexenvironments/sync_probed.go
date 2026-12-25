@@ -42,7 +42,8 @@ type ProbeOptions struct {
 func SyncProbed(ctx context.Context, options ProbeOptions) (SyncReport, error) {
 	report := SyncReport{}
 	report.CacheHit = false
-	connections := LoadConnectionsForProbe(ctx, options.AIHomeDir)
+	// 只有显式勾选的连接才进入 Codex 的 environments.toml；其余连接仍是普通 SSH 开发机。
+	connections := codexEnvironmentConnections(LoadConnectionsForProbe(ctx, options.AIHomeDir))
 	report.URLReasons = map[string]Reason{}
 	switch {
 	case options.HostSupervisor != nil:
@@ -210,7 +211,7 @@ func ReconcileURLHosts(ctx context.Context, options ProbeOptions) map[string]int
 	if options.HostSupervisor == nil {
 		return nil
 	}
-	connections := LoadConnectionsForProbe(ctx, options.AIHomeDir)
+	connections := codexEnvironmentConnections(LoadConnectionsForProbe(ctx, options.AIHomeDir))
 	if connections == nil {
 		// 读取失败（或从未配置）不能当成「用户删光了连接」：否则一次瞬时
 		// 数据库错误就会把所有 url 宿主关掉再重建。真正的空列表是非 nil 的。

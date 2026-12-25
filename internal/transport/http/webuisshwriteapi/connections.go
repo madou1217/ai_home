@@ -46,6 +46,7 @@ type connectionInput struct {
 	EgressConnectionID string
 	ReverseTunnel      map[string]any
 	ProxyEnabled       bool
+	CodexEnvironment   bool
 }
 
 // updatePatch 用指针区分「字段缺省」与「显式清空」。
@@ -62,6 +63,7 @@ type updatePatch struct {
 	reverseTunnelSet   bool
 	reverseTunnel      map[string]any
 	proxyEnabled       *bool
+	codexEnvironment   *bool
 }
 
 func parseCreateInput(payload map[string]any) (connectionInput, *requestError) {
@@ -114,6 +116,11 @@ func parseCreateInput(payload map[string]any) (connectionInput, *requestError) {
 		return input, failure
 	}
 	input.ProxyEnabled = proxyEnabled
+	codexEnvironment, _, failure := readCodexEnvironment(payload)
+	if failure != nil {
+		return input, failure
+	}
+	input.CodexEnvironment = codexEnvironment
 	return input, nil
 }
 
@@ -168,6 +175,13 @@ func parseUpdatePatch(payload map[string]any) (updatePatch, *requestError) {
 	}
 	if proxyPresent {
 		patch.proxyEnabled = &proxyEnabled
+	}
+	codexEnvironment, codexPresent, failure := readCodexEnvironment(payload)
+	if failure != nil {
+		return patch, failure
+	}
+	if codexPresent {
+		patch.codexEnvironment = &codexEnvironment
 	}
 	return patch, nil
 }
@@ -280,6 +294,20 @@ func readProxyEnabled(payload map[string]any) (bool, bool, *requestError) {
 	return enabled, true, nil
 }
 
+// readCodexEnvironment 读取「导出为 Codex 执行环境」的显式开关。
+// 缺省为 false：不写进记录就不会导出，Codex 会话保持单一本机环境。
+func readCodexEnvironment(payload map[string]any) (bool, bool, *requestError) {
+	raw, present := payload["codexEnvironment"]
+	if !present {
+		return false, false, nil
+	}
+	enabled, valid := raw.(bool)
+	if !valid {
+		return false, true, &requestError{status: http.StatusBadRequest, code: "invalid_codex_environment", message: "codexEnvironment 必须是布尔值"}
+	}
+	return enabled, true, nil
+}
+
 func integerField(object map[string]any, key string, fallback int) (int, *requestError) {
 	raw, exists := object[key]
 	if !exists || raw == nil {
@@ -326,6 +354,7 @@ func buildConnection(id string, input connectionInput, connections []map[string]
 		"identityFile":       input.IdentityFile,
 		"egressConnectionId": egress,
 		"proxyEnabled":       input.ProxyEnabled,
+		"codexEnvironment":   input.CodexEnvironment,
 		"createdAt":          time.Now().UnixMilli(),
 	}
 	if input.ReverseTunnel != nil {
@@ -338,6 +367,9 @@ func buildConnection(id string, input connectionInput, connections []map[string]
 func (patch updatePatch) apply(connection map[string]any, connections []map[string]any, id string) *requestError {
 	if patch.proxyEnabled != nil {
 		connection["proxyEnabled"] = *patch.proxyEnabled
+	}
+	if patch.codexEnvironment != nil {
+		connection["codexEnvironment"] = *patch.codexEnvironment
 	}
 	if patch.label != nil {
 		connection["label"] = *patch.label

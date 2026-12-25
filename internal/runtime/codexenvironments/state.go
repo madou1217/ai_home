@@ -27,7 +27,7 @@ func SyncFromState(ctx context.Context, aiHomeDir, codexHome string, includeLoca
 
 // EntriesFromState 读取 ssh_connections 并渲染条目；不可渲染的连接按原顺序返回原因。
 func EntriesFromState(ctx context.Context, aiHomeDir string) ([]Entry, []Rejection) {
-	connections := readConnections(ctx, aiHomeDir)
+	connections := codexEnvironmentConnections(readConnections(ctx, aiHomeDir))
 	entries := make([]Entry, 0, len(connections))
 	rejections := make([]Rejection, 0)
 	for _, connection := range connections {
@@ -149,6 +149,7 @@ func connectionFromRecord(object map[string]any) Connection {
 		PrivateKey:         recordRawField(object, "privateKey"),
 		EgressConnectionID: recordField(object, "egressConnectionId"),
 		HasReverseTunnel:   recordReverseTunnel(object),
+		CodexEnvironment:   recordBool(object, "codexEnvironment"),
 	}
 }
 
@@ -183,4 +184,30 @@ func recordReverseTunnel(object map[string]any) bool {
 	}
 	enabled, hasEnabled := tunnel["enabled"].(bool)
 	return !hasEnabled || enabled
+}
+
+// recordBool 只接受真正的 JSON 布尔；历史记录里缺键或字符串一律按 false 处理，
+// 避免把「没选过」误当成「已开启」而把连接导出成 Codex 执行环境。
+func recordBool(object map[string]any, key string) bool {
+	value, ok := object[key].(bool)
+	return ok && value
+}
+
+// codexEnvironmentConnections 只保留用户显式勾选为 Codex 执行环境的连接。
+//
+// 这是本包唯一的准入闸门：探测、渲染、url 通道宿主都只看到被选中的连接。
+// 未勾选时 environments.toml 里不会留下受管条目，Codex 会话保持单一本机环境，
+// TUI 的文件预览才能正常打开。
+func codexEnvironmentConnections(connections []Connection) []Connection {
+	if connections == nil {
+		// 保留 nil 语义：调用方用它区分「读取失败」与「用户取消了全部勾选」。
+		return nil
+	}
+	out := make([]Connection, 0, len(connections))
+	for _, connection := range connections {
+		if connection.CodexEnvironment {
+			out = append(out, connection)
+		}
+	}
+	return out
 }

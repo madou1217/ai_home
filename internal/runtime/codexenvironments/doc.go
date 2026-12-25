@@ -48,6 +48,13 @@ type Connection struct {
 	// 反向隧道是 AIH 侧的附加能力（把远端 127.0.0.1:remotePort 转发回本机），
 	// 与 Codex 的 ssh 直连正交，不影响渲染：Codex 只是多一条普通的 SSH 连接。
 	HasReverseTunnel bool
+	// CodexEnvironment 是用户对「把这条连接导出为 Codex 执行环境」的显式选择。
+	//
+	// 必须显式开启：环境一旦声明，Codex 会把每个会话都选成「远端 + 本机」多环境，
+	// 而 TUI 的文件预览只接受恰好一个本机工作区（多环境时直接报
+	// "File previews require a workspace on the app-server host"）。
+	// 因此有 SSH 连接不等于要在远端跑 Codex，默认不导出。
+	CodexEnvironment bool
 	// Jump 非空表示已经可以经跳板拨号（由 EgressConnectionID 展开而来）。
 	Jump *Connection
 }

@@ -178,6 +178,13 @@ AIH 侧（`app_kv: ssh_connections`，本机 4 条）：
   适合后续承接"反向隧道/出口绑定"这类 expr 不出来的连接。
 - 远端前置条件要显式校验：远端 `codex` 在登录 shell `PATH` 内（可用 AIH 已有 `sshhost.Probe` 探）。
 - 命名与 UI：环境 id 稳定为 `aih-<connectionId>`，这样重复生成幂等；删除连接时删对应条目。
+- **准入闸门（默认不导出）**：只有连接记录带 `codexEnvironment: true`（WebUI「作为 Codex 执行环境」开关）时才会写入
+  `environments.toml`。原因不是性能，而是 Codex 的会话语义：只要声明了任何远端环境，**每个会话都会同时选中
+  「远端 + 本机」多环境**（实测：`include_local = true` 时即使不写 `default`，`thread/start` 仍返回 2 个
+  environment），而 TUI 的文件预览只接受恰好一个本机工作区（`tui/src/app_server_session/fs.rs` 的
+  `local_preview_workspace` 用 `match envs { [only] => … }`），多环境时点击链接直接报
+  `File previews require a workspace on the app-server host`。因此「有 SSH 连接」不等于「要在远端跑 Codex」，
+  未勾选时 `environments.toml` 只留 `include_local = true`，会话保持单一本机环境，预览可用。
 
 ### 6.2 AIH → Desktop：只在用户明确要 Desktop 场景时做
 

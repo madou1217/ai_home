@@ -242,6 +242,12 @@ export function SshConnectionCardList({
                   {egressHost ? ` · 经由 ${egressHost}` : ' · 直连'}
                 </strong>
               </span>
+              {connection.codexEnvironment ? (
+                <span className="ssh-fact-item ssh-fact-item--wide">
+                  <em>Codex 执行环境</em>
+                  <strong>已开启 · 会话将同时选中本机与远端</strong>
+                </span>
+              ) : null}
               {tunnelText ? (
                 <span className="ssh-fact-item ssh-fact-item--wide" title={tunnel?.error || undefined}>
                   <em>反向隧道</em>

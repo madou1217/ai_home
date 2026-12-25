@@ -45,6 +45,9 @@ type Process struct {
 	PPID        int
 	Name        string
 	CommandLine string
+	// SessionID 仅 Windows 进程列举填写；删除守卫用它区分「本进程会话里可能被
+	// AIH 拉起的账号会话」与「其它会话（典型是 session 0 的 SYSTEM 服务）」。
+	SessionID int
 	// UserDataDir 只在 macOS 环境变量反读时填写。
 	UserDataDir string
 }
@@ -235,9 +238,9 @@ func (scanner *Scanner) listProcessesStrict(ctx context.Context, withParent bool
 		}
 		return parsePosixProcessesStrict(string(output), withParent)
 	case PlatformWindows:
-		fields := "ProcessId,Name,CommandLine"
+		fields := "ProcessId,Name,CommandLine,SessionId"
 		if withParent {
-			fields = "ProcessId,ParentProcessId,Name,CommandLine"
+			fields = "ProcessId,ParentProcessId,Name,CommandLine,SessionId"
 		}
 		script := "$ErrorActionPreference='Stop'; @(Get-CimInstance Win32_Process | Select-Object " + fields + ") | ConvertTo-Json -Compress"
 		output, err := scanner.run(ctx, "powershell.exe", "-NoProfile", "-Command", script)
@@ -251,13 +254,29 @@ func (scanner *Scanner) listProcessesStrict(ctx context.Context, withParent bool
 		if len(processes) == 0 {
 			return nil, ErrScannerUnavailable
 		}
+		selfSession := -1
+		selfPID := os.Getpid()
+		for _, process := range processes {
+			if process.PID == selfPID {
+				selfSession = process.SessionID
+				break
+			}
+		}
 		for _, process := range processes {
 			// Protected OS services (smss/csrss/etc.) have no readable argv and
 			// cannot hold an account projection. Provider executables and their
 			// interpreters remain fail-closed when their identity is unreadable.
-			if process.CommandLine == "" && mayHoldAccountProjection(process.Name) {
-				return nil, fmt.Errorf("%w: process identity unreadable (pid=%d name=%q)", ErrScannerUnavailable, process.PID, process.Name)
+			if process.CommandLine != "" || !mayHoldAccountProjection(process.Name) {
+				continue
 			}
+			// 会话隔离：AIH 拉起的账号会话与 server 同会话；session 0 的 SYSTEM
+			// 服务（如 codex-windows-sandbox-service.exe、WorkBuddyUpdateService.exe）
+			// 命令行对当前用户不可读，但它们不可能是本进程拉起的账号会话。若对它们
+			// 也 fail-closed，一个后台服务就能让账号删除永久 503。
+			if selfSession >= 0 && process.SessionID != selfSession {
+				continue
+			}
+			return nil, fmt.Errorf("%w: process identity unreadable (pid=%d name=%q session=%d)", ErrScannerUnavailable, process.PID, process.Name, process.SessionID)
 		}
 		return processes, nil
 	default:
@@ -382,9 +401,9 @@ func (scanner *Scanner) listPosixProcesses(ctx context.Context, withParent bool)
 }
 
 func (scanner *Scanner) listWindowsProcesses(ctx context.Context, withParent bool) ([]Process, error) {
-	script := "Get-CimInstance Win32_Process | Select-Object ProcessId,Name,CommandLine | ConvertTo-Json -Compress"
+	script := "Get-CimInstance Win32_Process | Select-Object ProcessId,Name,CommandLine,SessionId | ConvertTo-Json -Compress"
 	if withParent {
-		script = "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress"
+		script = "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine,SessionId | ConvertTo-Json -Compress"
 	}
 	output, err := scanner.run(ctx, "powershell.exe", "-NoProfile", "-Command", script)
 	if err != nil {
@@ -423,6 +442,7 @@ func parsePosixProcesses(output string, withParent bool) []Process {
 type windowsProcess struct {
 	ProcessID       int    `json:"ProcessId"`
 	ParentProcessID int    `json:"ParentProcessId"`
+	SessionID       int    `json:"SessionId"`
 	Name            string `json:"Name"`
 	CommandLine     string `json:"CommandLine"`
 }
@@ -450,6 +470,7 @@ func parseWindowsProcesses(output []byte) ([]Process, error) {
 		processes = append(processes, Process{
 			PID:         item.ProcessID,
 			PPID:        item.ParentProcessID,
+			SessionID:   item.SessionID,
 			Name:        strings.TrimSpace(item.Name),
 			CommandLine: strings.TrimSpace(item.CommandLine),
 		})

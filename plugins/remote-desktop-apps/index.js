@@ -58,7 +58,7 @@ const PRODUCTS = {
   },
   sunshine: {
     name: 'Sunshine',
-    repo: 'LizardByte/Sunshine',
+    repo: 'SunshineStream/Sunshine',
     platforms: ['macos', 'windows'],
     order: 51,
     requiresAdmin: IS_WIN,

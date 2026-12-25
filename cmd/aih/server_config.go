@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	"github.com/madou1217/ai_home/application/serverconfig"
 	"github.com/madou1217/ai_home/core/secretkey"
 	corepolicy "github.com/madou1217/ai_home/core/upstreamretry"
+	"github.com/madou1217/ai_home/internal/runtime/projectedhome"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiserverconfigapi"
 )
 
@@ -79,14 +79,7 @@ func runServerConfig(ctx context.Context, arguments []string, runtime commandRun
 }
 
 func resolveAIHome(runtime commandRuntime) (string, error) {
-	if value := strings.TrimSpace(readEnv(runtime.lookupEnv, "AIH_HOME_DIR")); value != "" {
-		return value, nil
-	}
-	userHome, err := runtime.userHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(userHome, ".ai_home"), nil
+	return projectedhome.ResolveAIHome(runtime.lookupEnv, runtime.userHomeDir)
 }
 
 func showServerConfig(ctx context.Context, home string, args []string, runtime commandRuntime) error {

@@ -65,6 +65,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 	"github.com/madou1217/ai_home/internal/runtime/pluginhost"
 	"github.com/madou1217/ai_home/internal/runtime/pricingresolver"
+	"github.com/madou1217/ai_home/internal/runtime/projectedhome"
 	"github.com/madou1217/ai_home/internal/runtime/proxyserve"
 	"github.com/madou1217/ai_home/internal/runtime/pty"
 	"github.com/madou1217/ai_home/internal/runtime/renderplugin"
@@ -411,10 +412,10 @@ func New(ctx context.Context, options Options) (*Server, error) {
 		_ = store.Close()
 		return nil, fmt.Errorf("创建账号持久会话删除保护失败: %w", err)
 	}
-	hostHomeDir, err := os.UserHomeDir()
-	if err != nil {
+	hostHomeDir := projectedhome.ResolveHostHome(os.LookupEnv, os.UserHomeDir)
+	if hostHomeDir == "" {
 		_ = store.Close()
-		return nil, fmt.Errorf("解析 Provider 原生共享目录失败: %w", err)
+		return nil, fmt.Errorf("解析 Provider 原生共享目录失败: 未找到宿主 HOME")
 	}
 	deletionPreparation, err := deletionprojection.New(deletionprojection.Options{
 		AIHomeDir:   options.AIHomeDir,

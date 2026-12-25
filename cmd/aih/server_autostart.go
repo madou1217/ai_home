@@ -16,6 +16,7 @@ import (
 
 	"github.com/madou1217/ai_home/internal/runtime/autostart"
 	"github.com/madou1217/ai_home/internal/runtime/pluginhost"
+	"github.com/madou1217/ai_home/internal/runtime/projectedhome"
 )
 
 // runServerAutostart manages the native server, connector and clipboard jobs.
@@ -274,17 +275,13 @@ func resolveAutostartRoleOptions(runtime commandRuntime, role autostart.ServiceR
 		opts.PreferTaskScheduler = parsed.preferSchtasks
 		return autostart.BuildRoleOptions(role, opts, parsed.roleArgs)
 	}
-	userHome, err := runtime.userHomeDir()
+	home, err := projectedhome.ResolveAIHome(runtime.lookupEnv, runtime.userHomeDir)
 	if err != nil {
 		return autostart.Options{}, err
 	}
-	home := strings.TrimSpace(readEnv(runtime.lookupEnv, "AIH_HOME_DIR"))
-	if home == "" {
-		home = filepath.Join(userHome, ".ai_home")
-	}
-	hostHome := strings.TrimSpace(readEnv(runtime.lookupEnv, "HOME"))
+	hostHome := projectedhome.ResolveHostHome(runtime.lookupEnv, runtime.userHomeDir)
 	if hostHome == "" {
-		hostHome = userHome
+		return autostart.Options{}, errors.New("autostart_host_home_unavailable")
 	}
 	cliBinary := resolveAutostartCLIBinary(runtime, home)
 	if cliBinary == "" && requireBinary {
@@ -402,17 +399,13 @@ func resolveAutostartOptionsLoose(runtime commandRuntime) (autostart.Options, er
 }
 
 func resolveAutostartOptionsWithBinary(runtime commandRuntime, requireBinary bool) (autostart.Options, error) {
-	userHome, err := runtime.userHomeDir()
+	home, err := projectedhome.ResolveAIHome(runtime.lookupEnv, runtime.userHomeDir)
 	if err != nil {
 		return autostart.Options{}, err
 	}
-	home := strings.TrimSpace(readEnv(runtime.lookupEnv, "AIH_HOME_DIR"))
-	if home == "" {
-		home = filepath.Join(userHome, ".ai_home")
-	}
-	hostHome := strings.TrimSpace(readEnv(runtime.lookupEnv, "HOME"))
+	hostHome := projectedhome.ResolveHostHome(runtime.lookupEnv, runtime.userHomeDir)
 	if hostHome == "" {
-		hostHome = userHome
+		return autostart.Options{}, errors.New("autostart_host_home_unavailable")
 	}
 	receiptExecutable, receiptRoot := readInstallReceipt(home)
 	// 仓库根目录的 aih-server 只是构建产物，不是 canonical 运行入口。

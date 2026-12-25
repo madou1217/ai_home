@@ -13,6 +13,7 @@ import (
 	"github.com/madou1217/ai_home/application/providerruntime"
 	"github.com/madou1217/ai_home/application/serverconfig"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
+	"github.com/madou1217/ai_home/internal/runtime/projectedhome"
 )
 
 // runTerminalSessionsEntry supplies only the old public Node list bootstrap.
@@ -93,8 +94,7 @@ func terminalSessionHostHome(command commandRuntime) string {
 	if home == "" {
 		home = terminalSessionEnv(command, "USERPROFILE")
 	}
-	normalized := strings.ReplaceAll(home, "\\", "/")
-	if home != "" && !strings.Contains(normalized, "/run/login/") && !strings.Contains(normalized, "/run/auth-projections/") {
+	if home != "" && !projectedhome.IsProjected(home) {
 		return normalize(home)
 	}
 	if current, err := user.Current(); err == nil && strings.TrimSpace(current.HomeDir) != "" {

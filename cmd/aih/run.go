@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +21,7 @@ import (
 	"github.com/madou1217/ai_home/internal/host/aihcli"
 	"github.com/madou1217/ai_home/internal/runtime/appsessions"
 	"github.com/madou1217/ai_home/internal/runtime/completion"
+	"github.com/madou1217/ai_home/internal/runtime/projectedhome"
 	"github.com/madou1217/ai_home/internal/runtime/providercli"
 	"github.com/madou1217/ai_home/internal/runtime/termtext"
 )
@@ -656,19 +656,11 @@ func commandNeedsNativeStore(providerID string, arguments []string) bool {
 	return err == nil && intent.Mode() == providerlaunch.LaunchModeNativeDirect
 }
 
-// resolveAIHomeDir 复用全局 AIH_HOME_DIR；不创建任何 Provider 或账号级 HOME。
+// resolveAIHomeDir 复用全局 AIH_HOME_DIR；当未显式指定且处于账号投影 HOME 时穿透回宿主 .ai_home。
 // Go 侧只认规范名字，不提供 AIH_HOME / AI_HOME 别名 fallback。
 func resolveAIHomeDir(runtime commandRuntime) (string, error) {
-	value, found := runtime.lookupEnv("AIH_HOME_DIR")
-	if !found || strings.TrimSpace(value) == "" {
-		userHome, err := runtime.userHomeDir()
-		if err != nil || strings.TrimSpace(userHome) == "" {
-			return "", errInvalidCommand
-		}
-		value = filepath.Join(userHome, ".ai_home")
-	}
-	absolute, err := filepath.Abs(value)
-	if err != nil {
+	absolute, err := projectedhome.ResolveAIHome(runtime.lookupEnv, runtime.userHomeDir)
+	if err != nil || strings.TrimSpace(absolute) == "" {
 		return "", errInvalidCommand
 	}
 	return absolute, nil

@@ -23,6 +23,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/runtime/projectedhome"
 )
 
 const (
@@ -71,6 +73,9 @@ func ServiceRestartCommand(label string) (string, []string, error) {
 func Start(ctx context.Context, options Options) error {
 	options, err := normalizeBase(options)
 	if err != nil {
+		return err
+	}
+	if err := rejectProjectedHome(options); err != nil {
 		return err
 	}
 	switch runtime.GOOS {
@@ -171,14 +176,12 @@ type Options struct {
 	PreferTaskScheduler bool
 }
 
-// ErrProjectedHome 表示安装目标位于 desktop-commander 账号投影 HOME。
-// 投影 HOME 的 Library 常被软链到宿主，安装服务会直接改写宿主 LaunchAgents。
+// ErrProjectedHome 表示操作目标位于账号投影或临时登录 HOME。
+// 投影 HOME 的 Library 常被软链到宿主，且在投影 HOME 下运行服务会误用空库接管端口。
 var ErrProjectedHome = errors.New("autostart_projected_home_refused")
 
 // ErrNodeUnavailable 表示服务需要 node，但服务 PATH 无法解析到它。
 var ErrNodeUnavailable = errors.New("autostart_node_unavailable")
-
-const projectedAccountHomeSegment = "/run/desktop-commander/accounts/"
 
 type Status struct {
 	Supported bool   `json:"supported"`
@@ -290,7 +293,7 @@ func normalize(options Options) (Options, error) {
 }
 
 // validateInstallEnvironment 在真正写服务文件之前拦截两类会装坏宿主服务的输入：
-//   - HOME/AIH_HOME_DIR 位于 desktop-commander 账号投影目录；
+//   - HOME/AIH_HOME_DIR 位于账号投影或临时登录目录；
 //   - 服务需要 node，但写进服务的 PATH 解析不到 node。
 func validateInstallEnvironment(ctx context.Context, options Options) (Options, error) {
 	if err := rejectProjectedHome(options); err != nil {
@@ -301,9 +304,8 @@ func validateInstallEnvironment(ctx context.Context, options Options) (Options, 
 
 func rejectProjectedHome(options Options) error {
 	for _, candidate := range []string{options.Home, options.HostHome} {
-		normalized := "/" + strings.Trim(strings.ToLower(filepath.ToSlash(candidate)), "/") + "/"
-		if strings.Contains(normalized, projectedAccountHomeSegment) {
-			return fmt.Errorf("%w: %s 位于 desktop-commander 账号投影目录；宿主服务必须在宿主 HOME 下安装", ErrProjectedHome, candidate)
+		if projectedhome.IsProjected(candidate) {
+			return fmt.Errorf("%w: %s 位于账号投影目录；宿主服务必须在宿主 HOME 下管理", ErrProjectedHome, candidate)
 		}
 	}
 	return nil
@@ -529,6 +531,9 @@ func StopWithMode(ctx context.Context, options Options, force bool) error {
 	if err != nil {
 		return err
 	}
+	if err := rejectProjectedHome(options); err != nil {
+		return err
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		if options.Role == RoleClipboard {
@@ -574,6 +579,9 @@ func StopWithMode(ctx context.Context, options Options, force bool) error {
 func Uninstall(ctx context.Context, options Options) error {
 	options, err := normalizeBase(options)
 	if err != nil {
+		return err
+	}
+	if err := rejectProjectedHome(options); err != nil {
 		return err
 	}
 	switch runtime.GOOS {
@@ -853,6 +861,9 @@ func installLaunchd(ctx context.Context, options Options, force bool) (Status, e
 func Restart(ctx context.Context, options Options) (Status, error) {
 	options, err := normalizeBase(options)
 	if err != nil {
+		return Status{}, err
+	}
+	if err := rejectProjectedHome(options); err != nil {
 		return Status{}, err
 	}
 	switch runtime.GOOS {

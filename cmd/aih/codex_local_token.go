@@ -3,10 +3,10 @@ package main
 import (
 	"errors"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/host/codexlocalappserver"
+	"github.com/madou1217/ai_home/internal/runtime/projectedhome"
 )
 
 // 本文件维护 AIH 本地 app-server 的 per-launch token 登记薄封装；
@@ -19,13 +19,15 @@ func aiHomeFromEnv(env []string) string {
 			values[key] = value
 		}
 	}
-	if home := strings.TrimSpace(values["AIH_HOME_DIR"]); home != "" {
-		return home
+	lookup := func(key string) (string, bool) {
+		val, ok := values[key]
+		return val, ok
 	}
-	if home := strings.TrimSpace(values["HOME"]); home != "" {
-		return filepath.Join(home, ".ai_home")
+	dir, err := projectedhome.ResolveAIHome(lookup, nil)
+	if err != nil {
+		return ""
 	}
-	return ""
+	return dir
 }
 
 // publishLocalAppServerToken 原子写入当前 app-server 的 token 及可选 tmux 坐标，返回只移除自身的清理函数。

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -15,6 +14,7 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/host/aihcli"
 	"github.com/madou1217/ai_home/internal/runtime/launchselection"
+	"github.com/madou1217/ai_home/internal/runtime/projectedhome"
 )
 
 // errBareLaunchPreviewed 表示裸启动预演已打印，命令应以 0 退出且不启动会话。
@@ -310,16 +310,13 @@ func pickHealthyAccountDisplayID(provider string) (string, bool) {
 	return candidate.DisplayID, true
 }
 
-// bareLaunchHomeDir 与 CLI 其它部分保持同一口径：AIH_HOME_DIR 优先，否则 ~/.ai_home。
+// bareLaunchHomeDir 与 CLI 其它部分保持同一口径：AIH_HOME_DIR 优先，否则从投影 HOME 或宿主 HOME 推导。
 func bareLaunchHomeDir() string {
-	if value := strings.TrimSpace(os.Getenv("AIH_HOME_DIR")); value != "" {
-		return value
-	}
-	home := strings.TrimSpace(os.Getenv("HOME"))
-	if home == "" {
+	dir, err := projectedhome.ResolveAIHome(os.LookupEnv, os.UserHomeDir)
+	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, ".ai_home")
+	return dir
 }
 
 // resolveServerBaseURL 与服务端默认监听保持一致，可用环境变量覆盖。

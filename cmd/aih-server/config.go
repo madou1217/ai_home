@@ -9,7 +9,6 @@ import (
 	"io"
 	"net"
 	"net/url"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode"
@@ -20,6 +19,7 @@ import (
 	"github.com/madou1217/ai_home/internal/host/aihserver"
 	"github.com/madou1217/ai_home/internal/runtime/accountwriterlease"
 	"github.com/madou1217/ai_home/internal/runtime/drbackup"
+	"github.com/madou1217/ai_home/internal/runtime/projectedhome"
 )
 
 const (
@@ -511,20 +511,15 @@ func readPersistedServerConfig(aiHomeDir string) persistedServerConfig {
 	}
 }
 
-// resolveAIHomeDir 只读取规范 AIH_HOME_DIR，缺省时使用当前用户的 .ai_home。
-// 刻意不接受 AIH_HOME / AI_HOME 等旧别名：Go Core 只认一个名字，避免两侧数据根分家。
+// resolveAIHomeDir 只读取规范 AIH_HOME_DIR，缺省时从投影 HOME 或当前用户推导 .ai_home，
+// 并显式拒绝位于账号投影/临时登录目录的数据根，防止空库接管服务端口。
 func resolveAIHomeDir(runtime commandRuntime) (string, error) {
-	value := strings.TrimSpace(envValue(runtime.lookupEnv, "AIH_HOME_DIR", ""))
-	if value == "" {
-		userHome, err := runtime.userHomeDir()
-		if err != nil || strings.TrimSpace(userHome) == "" {
-			return "", errInvalidCommandConfig
-		}
-		value = filepath.Join(userHome, ".ai_home")
-	}
-	absolute, err := filepath.Abs(value)
-	if err != nil {
+	absolute, err := projectedhome.ResolveAIHome(runtime.lookupEnv, runtime.userHomeDir)
+	if err != nil || strings.TrimSpace(absolute) == "" {
 		return "", errInvalidCommandConfig
+	}
+	if projectedhome.IsProjected(absolute) {
+		return "", fmt.Errorf("AIH_HOME_DIR 不能位于账号投影目录: %s", absolute)
 	}
 	return absolute, nil
 }

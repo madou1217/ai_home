@@ -85,7 +85,7 @@ func (reconciler DeletionProjectionReconciler) Reconcile(
 	rootKind string,
 	projectionPath string,
 ) error {
-	return deletionprojection.ReconcileStaleProjectionRoot(
+	err := deletionprojection.ReconcileStaleProjectionRoot(
 		ctx,
 		reconciler.AIHomeDir,
 		reconciler.HostHomeDir,
@@ -93,6 +93,12 @@ func (reconciler DeletionProjectionReconciler) Reconcile(
 		rootKind,
 		projectionPath,
 	)
+	// 未注册删除投影合同的 Provider 不提供迁移契约：把错误翻译成清理器可识别的
+	// 「无合同」哨兵，由它决定对孤儿投影只删不迁。
+	if errors.Is(err, deletionprojection.ErrProviderProjectionContractMissing) {
+		return ErrUnmanagedProjection
+	}
+	return err
 }
 
 // OSCommandRunner 使用标准库 os/exec 执行系统命令探测或进程清理。

@@ -12,6 +12,12 @@ import (
 // ErrInvalidOptions 表示清理任务缺少必需的目录或依赖端口。
 var ErrInvalidOptions = errors.New("housekeeping 参数或依赖无效")
 
+// ErrUnmanagedProjection 表示该 Provider/根类型没有注册删除投影合同。
+//
+// 清理器据此对孤儿投影「只删不迁」：没有迁移合同就没有需要搬回宿主的资源，
+// 直接删除投影根（不跟随 junction/symlink）不会碰到宿主数据。
+var ErrUnmanagedProjection = errors.New("housekeeping: 投影 Provider 无删除合同")
+
 var accountRefPattern = regexp.MustCompile(`^acct_[a-f0-9]{20}$`)
 var alphaNumPattern = regexp.MustCompile(`[^A-Za-z0-9]`)
 

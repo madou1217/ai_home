@@ -120,8 +120,12 @@ func pruneAccountRootEntries(
 		}
 		entryPath := filepath.Join(parentDir, accountRef)
 		if err := reconciler.Reconcile(ctx, provider, accountRef, rootKind, entryPath); err != nil {
-			summary.Failed++
-			continue
+			// 未注册删除投影合同的 Provider 没有可迁移的宿主资源：孤儿投影只删不迁。
+			// os.RemoveAll 不跟随 junction/symlink（Windows 实测宿主目标完好）。
+			if !errors.Is(err, ErrUnmanagedProjection) {
+				summary.Failed++
+				continue
+			}
 		}
 		if err := os.RemoveAll(entryPath); err != nil {
 			summary.Failed++

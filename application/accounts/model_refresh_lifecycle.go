@@ -164,6 +164,47 @@ func (decorator *ReauthenticationModelRefreshDecorator) Reauthenticate(
 	)
 }
 
+// LoginReauthenticationService 是"交互式登录权威替换"的扩展端口。
+//
+// 设备码/浏览器登录刚拿到的凭据即使缺少可比较的代际事实（例如 opencode 的
+// opaque access token 不是 JWT），也应当替换同身份账号；身份仍由
+// DeriveAccountRef 校验。同步导入等非交互路径不实现该端口，继续走代际比较。
+type LoginReauthenticationService interface {
+	ReauthenticateLogin(
+		ctx context.Context,
+		accountRef accountcore.AccountRef,
+		credential Credential,
+		profile PublicProfile,
+	) (accountcore.Account, error)
+}
+
+// ReauthenticateLogin 透传权威替换，并按同一规则在提交后安排模型刷新。
+func (decorator *ReauthenticationModelRefreshDecorator) ReauthenticateLogin(
+	ctx context.Context,
+	accountRef accountcore.AccountRef,
+	credential Credential,
+	profile PublicProfile,
+) (accountcore.Account, error) {
+	if decorator == nil || decorator.next == nil || decorator.scheduler == nil ||
+		ctx == nil || !accountRef.IsValid() {
+		return accountcore.Account{}, ErrInvalidModelRefreshLifecycleRequest
+	}
+	login, ok := decorator.next.(LoginReauthenticationService)
+	if !ok {
+		return decorator.Reauthenticate(ctx, accountRef, credential, profile)
+	}
+	account, err := login.ReauthenticateLogin(ctx, accountRef, credential, profile)
+	if err != nil {
+		return accountcore.Account{}, err
+	}
+	return rescheduleCommittedAccountModelRefresh(
+		ctx,
+		decorator.scheduler,
+		account,
+		accountRef,
+	)
+}
+
 // StaticCredentialRotationModelRefreshDecorator 在静态凭据轮换提交后异步刷新模型快照。
 type StaticCredentialRotationModelRefreshDecorator struct {
 	next      StaticCredentialRotationService

@@ -684,12 +684,24 @@ func (service *Service) persistAccount(
 	case PurposeRegister:
 		account, err = service.registrar.Register(ctx, credential, profile)
 	case PurposeReauth:
-		account, err = service.reauth.Reauthenticate(
-			ctx,
-			claimed.targetRef,
-			credential,
-			profile,
-		)
+		// 设备码登录本身就是一次交互式登录：新凭据即使缺少可比较的代际事实
+		// （例如 opencode 的 opaque access token 不是 JWT），也必须替换同身份账号，
+		// 否则用户永远无法重新登录。同步导入等非交互路径不走这里。
+		if login, ok := service.reauth.(loginReauthenticator); ok {
+			account, err = login.ReauthenticateLogin(
+				ctx,
+				claimed.targetRef,
+				credential,
+				profile,
+			)
+		} else {
+			account, err = service.reauth.Reauthenticate(
+				ctx,
+				claimed.targetRef,
+				credential,
+				profile,
+			)
+		}
 	default:
 		return accountcore.Account{}, ErrInvalidStartRequest
 	}

@@ -410,6 +410,20 @@ type Reauthenticator interface {
 	) (accountcore.Account, error)
 }
 
+// loginReauthenticator 是交互式登录的权威替换扩展端口。
+//
+// 设备码登录刚拿到的凭据即使缺少可比较的代际事实（opencode 的 opaque access
+// token 不是 JWT），也必须替换同身份账号；身份仍由 DeriveAccountRef 校验。
+// 下游没有该能力时退回 Reauthenticate，保持非交互导入的代际比较语义。
+type loginReauthenticator interface {
+	ReauthenticateLogin(
+		ctx context.Context,
+		accountRef accountcore.AccountRef,
+		credential accountapp.Credential,
+		profile accountapp.PublicProfile,
+	) (accountcore.Account, error)
+}
+
 // Clock 返回当前时间，测试可注入确定性时钟。
 type Clock func() time.Time
 

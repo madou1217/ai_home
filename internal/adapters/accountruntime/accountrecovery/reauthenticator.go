@@ -71,3 +71,49 @@ func (decorator *Reauthenticator) Reauthenticate(
 	// 同账号成功返回不证明替换了凭据或绑定了阻塞代次。
 	return account, nil
 }
+
+// loginReauthenticationService 是交互式登录权威替换的扩展端口。
+//
+// 设备码登录的凭据可能缺少可比较的代际事实（opencode 的 opaque access token
+// 不是 JWT）；这类交互式登录必须能替换同身份账号，身份仍由 DeriveAccountRef 校验。
+type loginReauthenticationService interface {
+	ReauthenticateLogin(
+		ctx context.Context,
+		accountRef accountcore.AccountRef,
+		credential accountapp.Credential,
+		profile accountapp.PublicProfile,
+	) (accountcore.Account, error)
+}
+
+// ReauthenticateLogin 透传权威替换，并保持与 Reauthenticate 相同的阻塞放行条件。
+func (decorator *Reauthenticator) ReauthenticateLogin(
+	ctx context.Context,
+	accountRef accountcore.AccountRef,
+	credential accountapp.Credential,
+	profile accountapp.PublicProfile,
+) (accountcore.Account, error) {
+	if decorator == nil ||
+		decorator.next == nil ||
+		decorator.runtime == nil ||
+		ctx == nil ||
+		!accountRef.IsValid() {
+		return accountcore.Account{}, ErrInvalidRequest
+	}
+	login, ok := decorator.next.(loginReauthenticationService)
+	if !ok {
+		return decorator.Reauthenticate(ctx, accountRef, credential, profile)
+	}
+	account, err := login.ReauthenticateLogin(
+		ctx,
+		accountRef,
+		credential,
+		profile,
+	)
+	if err != nil {
+		return accountcore.Account{}, err
+	}
+	if !account.IsValid() || account.Ref() != accountRef {
+		return accountcore.Account{}, ErrInvalidResult
+	}
+	return account, nil
+}

@@ -178,6 +178,54 @@ func (decorator *ReauthenticationDecorator) Reauthenticate(
 	)
 }
 
+// LoginReauthenticationService 是交互式登录权威替换的扩展端口；下游没有该能力时
+// 退回普通重登（代际比较），保证非交互路径语义不变。
+type LoginReauthenticationService interface {
+	ReauthenticateLogin(
+		ctx context.Context,
+		accountRef accountcore.AccountRef,
+		credential accountapp.Credential,
+		profile accountapp.PublicProfile,
+	) (accountcore.Account, error)
+}
+
+// ReauthenticateLogin 在权威替换提交后按同一规则安排额度刷新。
+func (decorator *ReauthenticationDecorator) ReauthenticateLogin(
+	ctx context.Context,
+	accountRef accountcore.AccountRef,
+	credential accountapp.Credential,
+	profile accountapp.PublicProfile,
+) (accountcore.Account, error) {
+	if decorator == nil ||
+		decorator.next == nil ||
+		decorator.scheduler == nil ||
+		ctx == nil ||
+		!accountRef.IsValid() {
+		return accountcore.Account{}, ErrInvalidRequest
+	}
+	var (
+		account accountcore.Account
+		err     error
+	)
+	if login, ok := decorator.next.(LoginReauthenticationService); ok {
+		account, err = login.ReauthenticateLogin(ctx, accountRef, credential, profile)
+	} else {
+		account, err = decorator.next.Reauthenticate(ctx, accountRef, credential, profile)
+	}
+	if err != nil {
+		return accountcore.Account{}, err
+	}
+	if !account.IsValid() || account.Ref() != accountRef {
+		return accountcore.Account{}, ErrInvalidSnapshot
+	}
+	return rescheduleCommittedUsageRefresh(
+		ctx,
+		decorator.scheduler,
+		account,
+		accountRef,
+	)
+}
+
 // StaticCredentialRotationDecorator 在静态凭据提交后切换额度代次并异步刷新。
 type StaticCredentialRotationDecorator struct {
 	next      StaticCredentialRotationService

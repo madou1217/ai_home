@@ -722,6 +722,11 @@ func (app *App) run(
 			launchArguments = cleaned
 			interactiveModelEnv = map[string]string{"OPENCODE_CONFIG_CONTENT": merged}
 		}
+		// 显式 --server 时由远端决定凭据与网络；否则会话必须用私有 server，
+		// 不能连 XDG_STATE_HOME 里按宿主共享的 service.json（跨账号复用凭据/出口）。
+		if !containsLaunchArgument(launchArguments, "--server") {
+			launchArguments = opencodecli.EnsureStandalone(launchArguments)
+		}
 	}
 	// Native Direct 必须应用账号出口；Gateway 模式交给本机网关解析。
 	// 显式 --server 时网络由远端决定，不解析本地出口，避免本机池未就绪误伤。

@@ -277,3 +277,14 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 本轮11份Python源码仅AST/compile、哈希及独立源码复核，没有导入/执行、没有部署或新增测试。阶段二真实源终态尚未取得，deployment/start许可和实际资格后的append许可均未创建，实跑与独立结果验收仍待完成；M最高规模测量器与原运行controller字节不变。完整W6及W7→RemoteFS→R16→R17→R18的范围和退出门禁不变。
 
 证据位于`.test-artifacts/remote-network-closure-20261224/`：`w6-durable-history-20261225/{batch7-original-receipts,batch7-phase-journal,batch7-independent-review.json}`；两份21:55观测分别为`w6-durable-history-20261225/owner-observation-20261225T215500555199.json`、`w6-natural-durable-20261225/resume-v1/owner-observation-20261225T215500555053.json`；阶段二`w6-natural-phase2-20261225/{controller-review-v4.json,launcher-review-v1.json,integrated-source-checks-20261225.json,implementation-boundary-v2.md}`。仅提交本段文档，不提交运行工件或凭据。
+
+
+## 2026-12-25 22:05 中断接续与W6取消入口归因（未增加动态签收）
+
+- 22:05只读确认原累计owner PID766/start719364和自然时间owner PID5054/start1244643均以原boot存活持锁；原第八批仍由PID7104/start2114502进行，当次producer1411/3000不计入归档。已签收仍为第七批A42008行/B42004行；未重启、接管或重放原操作。自然时间最早资格仍为2026-12-26 19:25:57.641891 +08:00，阶段二没有启动。
+- 补核7个取消/关闭入口源码文件，实际字节均与固定d7候选一致。独立review确认CLI通过`signal.NotifyContext`传入可取消上下文，但`executeWithSignals`会在错误输出之前返回信号退出码；因此旧exit130＋空stderr既不能说明不可取消，也不能定位具体库内取消分支。既有结果保留原边界，不追认为完整ctx通过。
+- `SegmentAuthorityCapacity`及streaming/run合并存在正常关闭和错误汇总入口；静态可达不等于动态Close-only通过。已有Write＋Close同时失败仍只签错误清理路径，不重开该项、不据此扩大结论。
+- 新候选仅提出真实只读API取消采样方案：同一原状态和真实runtime写入证据、直接保留实际返回错误及`errors.Is(context.Canceled)`、驱动回收后先在外层锁内核对保护快照，再明确区分释放窗口与独立原生postflight。当前尚无driver、没有新产品调用、故障、测试用例或执行许可。普通HTTP capacity接的是另一API，不能替代W6 authority链路。
+- 完整W6行数/资源/字节及各类/平台/AWS、正常Close-only和库内ctx矩阵继续未闭环；W7→RemoteFS→R16→R17→R18顺序不变。这里只补源码归因和接续证据，不把平台提示、源码审查或任务仍存活当作业务验收。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-close-context-review-20261225/`中的`source-audit-v2.json`、`next-real-operation-plan-v2.md`、`independent-review-v1.json`；22:05原owner观测为`w6-durable-history-20261225/owner-observation-20261225T220502476920.json`及`w6-natural-durable-20261225/resume-v1/owner-observation-20261225T220502469680.json`。仅本段文档可提交，运行工件和同伴源码不在提交范围。

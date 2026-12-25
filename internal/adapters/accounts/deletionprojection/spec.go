@@ -232,20 +232,18 @@ var projectionSpecs = map[string]providerProjectionSpec{
 	providerOpencode: {
 		roots: map[projectionKind]projectionRootSpec{
 			projectionKindAccount: {
-				// opencode 的认证有三个落点：XDG 数据根的 canonical auth.json、
-				// XDG 桥接目录里指向它的软链，以及旧布局留在配置根的 auth.json 备份。
-				// 三个都必须按私有路径处理：漏掉 canonical 或备份会把凭据当资源迁回宿主，
-				// 漏掉桥接软链会在投影里留下指向已删文件的悬空链接。
+				// opencode 的投影根是账号私有的一次性 HOME：认证有三个落点（XDG 数据根的
+				// canonical auth.json、XDG 桥接目录里指向它的软链、旧布局留在配置根的
+				// auth.json 备份），其余条目都是宿主共享数据的软链或本账号缓存。
 				//
-				// .local / .config 下的其余条目都是共享数据的软链或本账号一次性缓存，
-				// 整棵随投影删除即可，宿主目录不会变化。
-				privateArtifacts: []privateProjectionPath{
-					{segments: []string{".local"}, subtree: true},
-					{segments: []string{".config"}, subtree: true},
-					{segments: []string{"Library", "Keychains"}, subtree: true},
-					{segments: []string{"electron-user-data"}, subtree: true},
-				},
-				// 无 resourceMappings：只删账号投影，宿主共享数据不改。
+				// 因此整根声明为私有，而不是逐条枚举：Node 时代的伪 HOME 投影还在根上
+				// 留下 .claude / .omo / workspace / .aih-browser-capture.sh 这类指回共享
+				// runtime-home 的软链，逐条枚举迟早漏掉一条，让删除以「未注册的 Provider
+				// 资源」fail-closed。与 Node 的 rm -rf 语义一致：删链接不改动宿主，投影里
+				// 的真实目录只是缓存副本。
+				//
+				// 整根私有成立的前提是这里没有 resourceMappings：没有任何条目需要迁回宿主。
+				privateRoot: true,
 			},
 		},
 		credential: credentialSpec{

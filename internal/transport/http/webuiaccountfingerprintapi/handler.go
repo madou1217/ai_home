@@ -1,15 +1,13 @@
-// Package webuiaccountfingerprintapi 下发各 OAuth Provider 的出站客户端指纹。
+// Package webuiaccountfingerprintapi 下发各 Provider 的出站客户端指纹。
 //
 // 账号列表只需要一份全局策略（版本/TLS/头/会话命名），再叠加每个账号自己的
-// 出口。版本来自进程内的 clientversion 解析器，不在前端写死。
+// 出口。策略由组合根注入（见 aihserver.newAccountFingerprintPolicies）：handler
+// 不认识具体厂商，也不自己探测版本，避免 WebUI 成为第二份厂商事实来源。
 package webuiaccountfingerprintapi
 
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
-
-	"github.com/madou1217/ai_home/internal/adapters/codex/accounttls"
 )
 
 const Path = "/v1/management/webui/account-fingerprints"
@@ -19,19 +17,11 @@ type Authorizer interface {
 	Authorized(*http.Request) bool
 }
 
-type Dependencies struct {
-	Authorizer    Authorizer
-	CodexVersion  func() string
-	ClaudeVersion func() string
-}
-
-type Handler struct {
-	authorizer Authorizer
-	codex      func() string
-	claude     func() string
-}
-
-type providerView struct {
+// ProviderPolicy 是一个 Provider 的出站客户端指纹策略（展示用）。
+//
+// 字段是给人看的画像，不是发送请求的源数据：真正的 UA/TLS/头仍由各适配器在
+// 请求路径上决定，这里只描述它们，供账号列表比对「同一账号换了出口/版本」。
+type ProviderPolicy struct {
 	Provider    string   `json:"provider"`
 	Version     string   `json:"version"`
 	Client      string   `json:"client"`
@@ -42,9 +32,21 @@ type providerView struct {
 	Hop         string   `json:"hop,omitempty"`
 }
 
+// Dependencies 是 handler 的装配输入。
+type Dependencies struct {
+	Authorizer Authorizer
+	// Policies 返回全部 Provider 的指纹策略；nil 时接口返回空列表而不是失败。
+	Policies func() []ProviderPolicy
+}
+
+type Handler struct {
+	authorizer Authorizer
+	policies   func() []ProviderPolicy
+}
+
 type responseView struct {
-	OK        bool           `json:"ok"`
-	Providers []providerView `json:"providers"`
+	OK        bool             `json:"ok"`
+	Providers []ProviderPolicy `json:"providers"`
 }
 
 func NewHandler(dependencies Dependencies) (*Handler, error) {
@@ -53,8 +55,7 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 	}
 	return &Handler{
 		authorizer: dependencies.Authorizer,
-		codex:      dependencies.CodexVersion,
-		claude:     dependencies.ClaudeVersion,
+		policies:   dependencies.Policies,
 	}, nil
 }
 
@@ -67,47 +68,11 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		writeJSON(response, http.StatusUnauthorized, responseView{OK: false})
 		return
 	}
-	providers := make([]providerView, 0, 2)
-	providers = append(providers, providerView{
-		Provider:    "codex",
-		Version:     current(handler.codex),
-		Client:      codexClient(current(handler.codex)),
-		TLS:         "go-tls/account-profile",
-		TLSProfiles: accounttls.Names,
-		Headers:     "official-codex-latest",
-		Session:     "account-scoped",
-		Hop:         "api-key-relay-only",
-	})
-	providers = append(providers, providerView{
-		Provider: "claude",
-		Version:  current(handler.claude),
-		Client:   claudeClient(current(handler.claude)),
-		TLS:      "go-stdlib-http2",
-		Headers:  "official-claude-code",
-		Session:  "client-session",
-	})
+	providers := []ProviderPolicy{}
+	if handler.policies != nil {
+		providers = handler.policies()
+	}
 	writeJSON(response, http.StatusOK, responseView{OK: true, Providers: providers})
-}
-
-func current(version func() string) string {
-	if version == nil {
-		return ""
-	}
-	return strings.TrimSpace(version())
-}
-
-func codexClient(version string) string {
-	if version == "" {
-		return ""
-	}
-	return "codex_cli_rs/" + version
-}
-
-func claudeClient(version string) string {
-	if version == "" {
-		return ""
-	}
-	return "claude-cli/" + version + " (external, sdk-cli)"
 }
 
 func writeJSON(response http.ResponseWriter, status int, payload any) {

@@ -63,6 +63,7 @@ import (
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountdeleteapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountdetectapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountegressapi"
+	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountfingerprintapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountimportapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountjobsapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountliveapi"
@@ -149,10 +150,9 @@ type webuiRouteDependencies struct {
 	uninstall              *uninstallGuard
 	DesktopSettingsChanged func()
 	Authorizer             interface{ Authorized(*http.Request) bool }
-	// CodexVersion / ClaudeVersion 是进程内客户端版本解析器的最新值，供账号指纹展示。
-	CodexVersion  func() string
-	ClaudeVersion func() string
-	AIHomeDir     string
+	// FingerprintPolicies 下发全部 Provider 的出站客户端指纹策略（账号列表指纹徽标）。
+	FingerprintPolicies func() []webuiaccountfingerprintapi.ProviderPolicy
+	AIHomeDir           string
 	// ManagementKeyRotated 让轮换接口把新 Key 推回进程内鉴权。
 	ManagementKeyRotated func(string)
 	Catalog              *providers.Catalog

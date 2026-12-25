@@ -1564,11 +1564,16 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	})
 	fabricProxyLeases := sshproxy.NewLeaseManager(sshProxySupervisor, aiHomeDir, egressManager)
 	loginProxy.leases.Store(fabricProxyLeases)
+	fingerprintPolicies := newAccountFingerprintPolicies(accountFingerprintInputs{
+		codexVersion:  codexVersions.Current,
+		claudeVersion: claudeVersions.Current,
+		hostHomeDir:   dependencies.HostHomeDir,
+		aiHomeDir:     aiHomeDir,
+	})
 	webuiDeps := newWebUIDependencies(webuiDependenciesInputs{
 		host:                      dependencies,
 		authorizer:                authorizer,
-		codexVersion:              codexVersions.Current,
-		claudeVersion:             claudeVersions.Current,
+		fingerprint:               fingerprintPolicies,
 		aiHomeDir:                 aiHomeDir,
 		catalog:                   catalog,
 		nodeBaseURL:               nodeBaseURL,

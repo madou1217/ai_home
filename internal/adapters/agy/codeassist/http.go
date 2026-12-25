@@ -40,6 +40,13 @@ func antigravityUserAgent() string {
 		"; auth_method=consumer)"
 }
 
+// UserAgent 返回当前应自报的 Antigravity 客户端 UA；观测不到本机版本时为空。
+//
+// 供账号指纹展示与请求路径共用同一份身份，避免 WebUI 另写一份会漂移的格式串。
+func UserAgent() string {
+	return antigravityUserAgent()
+}
+
 // baseURL 返回进程级兜底或官方数据面根地址。
 //
 // 每次请求都重新读取，进程级配置在启动时写入，运行期不变但仍按值读取，

@@ -50,6 +50,17 @@ const (
 	kimiUserAgentPrefix = "kimi-code-cli"
 )
 
+// UserAgent 返回官方同形的 kimi UA；版本为空时返回空串（调用方不下发该头）。
+//
+// 供请求路径与账号指纹展示共用，避免两处各写一份格式串而漂移。
+func UserAgent(version string) string {
+	value := strings.TrimSpace(version)
+	if value == "" {
+		return ""
+	}
+	return kimiUserAgentPrefix + "/" + value
+}
+
 // Provider 是 kimi 在 relaycore 上的实现。
 //
 // 覆盖三处（RewriteRequest / DecorateUpstream / AccessToken），其余沿用 BaseProvider：
@@ -174,8 +185,8 @@ func accessTokenFromPayload(payload []byte) (string, bool) {
 // 先调基类拿通用头（Content-Type / Accept / Authorization），再追加 kimi 特有的。
 func (provider Provider) DecorateUpstream(request *http.Request, accessToken string) {
 	provider.BaseProvider.DecorateUpstream(request, accessToken)
-	if provider.version != "" {
-		request.Header.Set("User-Agent", kimiUserAgentPrefix+"/"+provider.version)
+	if userAgent := UserAgent(provider.version); userAgent != "" {
+		request.Header.Set("User-Agent", userAgent)
 		request.Header.Set("X-Msh-Version", provider.version)
 	}
 	request.Header.Set("X-Msh-Platform", kimiCodePlatform)

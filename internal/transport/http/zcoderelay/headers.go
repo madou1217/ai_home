@@ -153,6 +153,18 @@ func buildUserAgent(appVersion string, observed string) string {
 	return base + " " + strings.Join(fields[1:], " ")
 }
 
+// UserAgent 返回对外的 ZCode UA；appVersion 为空时返回空串（调用方不下发该头）。
+//
+// observed 是学习到的真实客户端 UA（可能带 ai-sdk 后缀）；与请求路径共用同一份
+// 身份串，供账号指纹展示。
+func UserAgent(appVersion string, observed string) string {
+	value := strings.TrimSpace(appVersion)
+	if value == "" {
+		return ""
+	}
+	return buildUserAgent(value, observed)
+}
+
 // ResolveSessionID 返回上游可接受的裸 UUID。
 //
 // 官方客户端按 x-session-id 做会话/缓存亲和，因此 aih 的会话键不是 UUID 时不能直接

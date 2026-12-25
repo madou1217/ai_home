@@ -26,6 +26,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/tokenrefreshdaemon"
 	runtimeupstreamretry "github.com/madou1217/ai_home/internal/runtime/upstreamretry"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountdeleteapi"
+	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountfingerprintapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountimportapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountstatusapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountupdateapi"
@@ -53,8 +54,7 @@ type webuiDependenciesInputs struct {
 
 	// 鉴权、地址与监控
 	authorizer      interface{ Authorized(*http.Request) bool }
-	codexVersion    func() string
-	claudeVersion   func() string
+	fingerprint     func() []webuiaccountfingerprintapi.ProviderPolicy
 	aiHomeDir       string
 	catalog         *providers.Catalog
 	nodeBaseURL     string
@@ -123,16 +123,15 @@ func newWebUIDependencies(inputs webuiDependenciesInputs) webuiRouteDependencies
 		chatGateway = inputs.metrics.gateway.middleware(chatGateway)
 	}
 	return webuiRouteDependencies{
-		NativeTurns:        inputs.host.NativeTurnRecorder,
-		Authorizer:         inputs.authorizer,
-		CodexVersion:       inputs.codexVersion,
-		ClaudeVersion:      inputs.claudeVersion,
-		AIHomeDir:          inputs.aiHomeDir,
-		Catalog:            inputs.catalog,
-		ModelModalities:    inputs.modelModalities,
-		ModelAliasExpander: inputs.modelAliasExpander,
-		ModelAliasDisplay:  inputs.modelAliasDisplay,
-		MetadataResolver:   inputs.metadataResolver,
+		NativeTurns:         inputs.host.NativeTurnRecorder,
+		Authorizer:          inputs.authorizer,
+		FingerprintPolicies: inputs.fingerprint,
+		AIHomeDir:           inputs.aiHomeDir,
+		Catalog:             inputs.catalog,
+		ModelModalities:     inputs.modelModalities,
+		ModelAliasExpander:  inputs.modelAliasExpander,
+		ModelAliasDisplay:   inputs.modelAliasDisplay,
+		MetadataResolver:    inputs.metadataResolver,
 		webuiEgressDependencies: webuiEgressDependencies{
 			EgressManager:         inputs.egressManager,
 			Upstream429RetryStore: inputs.upstream429Store,

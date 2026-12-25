@@ -563,6 +563,13 @@ func geminiUserAgent(model string) string {
 		" (" + platform + "; " + arch + "; terminal)"
 }
 
+// GeminiUserAgent 返回 Gemini Code Assist 的客户端 UA；model 为空时用 unknown。
+//
+// 与请求路径共用同一份身份串，供账号指纹展示。
+func GeminiUserAgent(model string) string {
+	return geminiUserAgent(model)
+}
+
 func randReader() io.Reader {
 	return rand.Reader
 }

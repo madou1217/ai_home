@@ -92,7 +92,7 @@ export const AccountFingerprintBadge = memo(function AccountFingerprintBadge({
         {policy.provider} 请求指纹
       </div>
       <div style={{ fontSize: 12, color: 'var(--text-secondary, #888)', marginBottom: 8 }}>
-        同一 Provider 共用客户端策略；出口不同则 hash 不同。换号时 Session/Thread 仍沿用客户端值。
+        客户端身份由服务端按 Provider 下发；账号级设备/会话与出口不同则 hash 不同。
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: '56px 1fr', gap: '6px 10px', fontSize: 12 }}>
         {factors.map((factor) => (

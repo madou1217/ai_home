@@ -288,3 +288,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 完整W6行数/资源/字节及各类/平台/AWS、正常Close-only和库内ctx矩阵继续未闭环；W7→RemoteFS→R16→R17→R18顺序不变。这里只补源码归因和接续证据，不把平台提示、源码审查或任务仍存活当作业务验收。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-close-context-review-20261225/`中的`source-audit-v2.json`、`next-real-operation-plan-v2.md`、`independent-review-v1.json`；22:05原owner观测为`w6-durable-history-20261225/owner-observation-20261225T220502476920.json`及`w6-natural-durable-20261225/resume-v1/owner-observation-20261225T220502469680.json`。仅本段文档可提交，运行工件和同伴源码不在提交范围。
+
+
+## 2026-12-25 22:41 第八批签收与独立W6取消补验启动（结果未签收）
+
+- 原第八批start21003→lastCommittedGeneration24003、3000轮已完成。只读收回27件9469B原始回执及完整阶段日志；独立复核A两次capacity均`[0,24004,24004,0,0]`＝48008行，B均`[0,24002,24002,0,0]`＝48004行，generation_count均9、binding revision分别97/75，checkpoint/重复结果与第七批身份连续。只签本批增量，不签262144行或资源上界。
+- 第八批gzip原件1462973B，SHA256 `e7ae47ceb7c8bfa93d4a73e3a2ce37a9267c7c96fa1a925f72ae70720a75b4ac`；完整CRC/EOF、4430553B解压、21000事件独立核验，3000唯一exchange、9000 intent和9000双端result齐备，末项与原receipt一致。22:36只读观察原owner仍存活持锁、已进入第九批；在途1260/3000不加入上述归档计数。
+- 原关闭专项的`/tmp/aih-w6-20261224.AN33Ze`安装现已缺失，22:13只读前置记录了root/identity/witness均不存在。没有重建该路径、复制身份或把新数据冒充原状态。新补验改为完全独立的持久化根`/home/ubuntu/.local/state/aih-w6-api-cancel-20261225`。
+- 新真实API取消驱动及新源控制器已获独立v4源码通过，清单SHA256 `4160cfd58e2d9f7052c7a90380a43b678c6a7e502fe15c5e55cf76d0a3409f9a`。此前拒绝版本及原因原样保留；补齐退出竞态、实际派发时限、父目录同步、同FD快照/输出封口、无baseline的不确定性和最终claim异常收尾。实际API原始error不追加伪造ctx；首次runtime写入后取消也不冒称已通过2048 spill。
+- 在新根不存在、父路径/执行能力及原CLI哈希的真实前置通过后，按30分钟启动窗口激活一次授权。13件文件实际上传读回一致；父启动收据耐久后同PID gate放行。新owner PID7616/start2411885、operation `91462ca8-16c6-47ab-9887-cbe39f53499a` 已以原boot运行持锁；22:40:59观测为`fresh-1100-round-native-source`，原生producer PID8751/start2414430已启动。仅证明部署和原任务存活；目标2204行、一次API取消、盘面/见证/退出和独立结果验收均待完成，失败不自动重跑。
+- API与原生postflight执行期间各自取得产品root/witness锁；文中外层核对是原进程完全回收后重新取锁，只有独立operation claim全程持有，各目录锁交接窗口不构成连续保护。原最大行数和自然老化owner没有被修改；自然资格仍为2026-12-26 19:25:57.641891 +08:00，未开启其阶段二。完整W6及W7→RemoteFS→R16→R17→R18仍未闭环，无新增测试用例或产品源码改动。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-durable-history-20261225/`下`batch8-original-receipts/`、`batch8-phase-journal/`、`batch8-independent-review.json`；新补验`w6-api-cancel-real-20261225/`下`readonly-source-preflight.json`、`candidate-v4.json`、`source-review-v4.json`、`fresh-root-preflight.json`、`execution-approval.json`、两次transport原始收据与`startup-summary.json`。运行工件、许可和同伴源码不在本段文档提交范围。

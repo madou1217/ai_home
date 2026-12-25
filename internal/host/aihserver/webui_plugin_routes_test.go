@@ -108,8 +108,10 @@ func TestBuildWebUIPluginRoutes_ServeMuxAndFailClosedDoctorWithHostService(t *te
 	if err != nil {
 		t.Fatalf("buildWebUIPluginRoutes failed: %v", err)
 	}
-	if len(failClosedRoutes) != 20 {
-		t.Fatalf("expected 20 plugin routes, got %d", len(failClosedRoutes))
+	// 21 条包含基础插件管理路由与旧公开别名 GET /v0/plugins/doctor；
+	// nil ConnectorOperations 时不追加 GET network-connector 参数路由。
+	if len(failClosedRoutes) != 21 {
+		t.Fatalf("expected 21 plugin routes, got %d", len(failClosedRoutes))
 	}
 
 	muxFail := http.NewServeMux()

@@ -764,7 +764,9 @@ func buildInstallerRegistry() map[string]*providerInstallerSpec {
 			BinaryNames:        []string{"zcode", "zcode.cjs"},
 			CollectPathEntries: collectZcodeBundledCliPathEntries,
 			// ZCode CLI 随 Desktop 分发；官方仓库另有独立 CLI 发行包（install.sh
-			// 安装到 ~/.zcode/runtime + ~/.local/bin/zcode），当前只做已安装发现。
+			// 安装到 ~/.zcode/runtime + ~/.local/bin/zcode，下载根未公开）。macOS /
+			// Windows 上的 CLI 安装复用 Desktop 官方安装器，装完从 bundle 取 zcode.cjs。
+			ResolveInstallPlans: zcodeCLIInstallPlans,
 		},
 		Desktop: map[string]*desktopPlatformDescriptor{
 			platformMacOS: {
@@ -960,7 +962,58 @@ func collectZcodeBundledCliPathEntries(opts Options) []string {
 			}
 		}
 	}
+	if platform == platformWindows {
+		home := ResolveHostHome(opts)
+		env := resolveEnvMap(opts)
+		localAppData := nonEmpty(envLookup(env, "LOCALAPPDATA"), joinPlatformPath(platformWindows, home, "AppData", "Local"))
+		programFiles := nonEmpty(envLookup(env, "ProgramFiles", "PROGRAMFILES"), "C:\\Program Files")
+		programFilesX86 := nonEmpty(envLookup(env, "ProgramFiles(x86)"), "C:\\Program Files (x86)")
+		roots := []string{}
+		if localAppData != "" {
+			roots = append(roots, joinPlatformPath(platformWindows, localAppData, "Programs", "ZCode", "resources", "glm"))
+		}
+		roots = append(roots,
+			joinPlatformPath(platformWindows, programFiles, "ZCode", "resources", "glm"),
+			joinPlatformPath(platformWindows, programFilesX86, "ZCode", "resources", "glm"),
+		)
+		for _, root := range roots {
+			if fileExists(joinPlatformPath(platformWindows, root, "zcode.cjs")) {
+				return append(entries, root)
+			}
+		}
+	}
 	return entries
+}
+
+// zcodeCLIInstallPlans 返回 ZCode 原生 CLI 的安装计划。官方独立 CLI 下载根未公开，
+// CLI 随 Desktop 分发（Desktop bundle 内的 Resources/glm/zcode.cjs），因此 macOS /
+// Windows 上复用 Desktop 官方安装器；Linux Desktop AppImage 不作为 CLI 安装计划。
+func zcodeCLIInstallPlans(opts Options) []LifecyclePlan {
+	switch resolvePlatform(opts) {
+	case platformMacOS:
+		script := strings.Join([]string{
+			`page="$(curl --compressed -fsSL "https://zcode.z.ai/en/docs/install")"`,
+			`arch="$(uname -m)"; if [ "$arch" = "arm64" ]; then target="macos-arm64"; else target="macos-x64"; fi`,
+			`url="$(printf "%s" "$page" | grep -Eo "https://cdn-zcode.z.ai/zcode/electron/releases/[^\" ]+/$target/ZCode-[^\" ]+-(mac|darwin)-[^\" ]+\.dmg" | head -n1)"`,
+			`case "$url" in https://cdn-zcode.z.ai/*) ;; *) echo "未从 ZCode 官方页面解析到 macOS 安装器" >&2; exit 1;; esac`,
+			`tmp="$(mktemp -t zcode).dmg"; mount="$(mktemp -d -t zcode-mount)"; cleanup() { hdiutil detach "$mount" -force >/dev/null 2>&1 || true; rm -rf "$mount" "$tmp"; }; trap cleanup EXIT`,
+			`curl -fsSL "$url" -o "$tmp"; hdiutil attach "$tmp" -nobrowse -readonly -mountpoint "$mount" >/dev/null; app="$(find "$mount" -maxdepth 1 -type d -name "ZCode.app" -print -quit)"; if [ -z "$app" ]; then app="$(find "$mount" -maxdepth 1 -type d -name "*.app" -print -quit)"; fi; if [ -z "$app" ]; then echo "ZCode.app not found" >&2; exit 1; fi; mkdir -p "$HOME/Applications"; installed="$HOME/Applications/$(basename "$app")"; ditto "$app" "$installed"; echo "` + installedPathMarker + `$installed"`,
+		}, "; ")
+		return []LifecyclePlan{buildShellPlan("zcode_cli_macos_via_desktop", "ZCode 官方 CLI（随 Desktop 分发）安装器", script)}
+	case platformWindows:
+		script := strings.Join([]string{
+			`$page = (Invoke-WebRequest -Uri 'https://zcode.z.ai/en/docs/install' -UseBasicParsing).Content`,
+			`$arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { 'arm64' } else { 'x64' }`,
+			`$pattern = 'https://cdn-zcode.z.ai/zcode/electron/releases/[^\"'' ]+/windows-' + $arch + '/ZCode-[^\"'' ]+-win-' + $arch + '\.exe'`,
+			`$url = [regex]::Matches($page, $pattern) | Select-Object -First 1 | ForEach-Object { $_.Value }`,
+			`if (-not $url -or $url -notlike 'https://cdn-zcode.z.ai/*') { throw '未从 ZCode 官方页面解析到 Windows 安装器' }`,
+			`$dest = Join-Path $env:TEMP ('zcode-' + [guid]::NewGuid().ToString('n') + '.exe')`,
+			`try { ` + buildWindowsDownloadStatements("", "$url", "ZCode 安装器") + `; ` + buildWindowsExecutableLaunchStatements(windowsNsisSilent) + ` } finally { Remove-Item -Force $dest -ErrorAction SilentlyContinue }`,
+		}, "; ")
+		return []LifecyclePlan{buildPowerShellPlan("zcode_cli_windows_via_desktop", "ZCode 官方 CLI（随 Desktop 分发）安装器", script, opts)}
+	default:
+		return nil
+	}
 }
 
 // ResolveDesktopInstallPlans 返回桌面端 / IDE 在当前平台与架构下的安装计划。

@@ -14,6 +14,7 @@ import (
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/adapters/hostapps"
 	"github.com/madou1217/ai_home/internal/runtime/appinstall"
+	toolkitapps "github.com/madou1217/ai_home/internal/runtime/toolkit/apps"
 )
 
 const (
@@ -60,6 +61,9 @@ type detector struct {
 	accounts    HostAccounts
 	scanner     *hostapps.Scanner
 	pluginApps  appinstall.RefreshingReader
+	// builtinCLIProviders 限定 Toolkit 安装器事实只用于内置 Provider，
+	// 避免同名 PATH 可执行文件影响第三方/测试用 Provider 合同。
+	builtinCLIProviders map[string]bool
 
 	mu     sync.Mutex
 	cached *snapshot
@@ -86,17 +90,24 @@ func newDetector(dependencies Dependencies, catalog ProviderCatalog) *detector {
 	if len(scanner.EnvRules) == 0 {
 		scanner.EnvRules = desktopEnvRules(catalog)
 	}
+	builtinCLI := make(map[string]bool, 16)
+	for _, definition := range providers.BuiltinManifest().Providers {
+		if definition.CLI != nil {
+			builtinCLI[strings.ToLower(strings.TrimSpace(definition.ID))] = true
+		}
+	}
 	return &detector{
-		catalog:     catalog,
-		hostHomeDir: hostHomeDir,
-		aiHomeDir:   strings.TrimSpace(dependencies.AIHomeDir),
-		lookPath:    lookPath,
-		searchDirs:  defaultSearchDirs(hostHomeDir, platform),
-		now:         now,
-		platform:    platform,
-		accounts:    dependencies.Accounts,
-		scanner:     scanner,
-		pluginApps:  dependencies.PluginApps,
+		catalog:             catalog,
+		hostHomeDir:         hostHomeDir,
+		aiHomeDir:           strings.TrimSpace(dependencies.AIHomeDir),
+		lookPath:            lookPath,
+		searchDirs:          defaultSearchDirs(hostHomeDir, platform),
+		now:                 now,
+		platform:            platform,
+		accounts:            dependencies.Accounts,
+		scanner:             scanner,
+		pluginApps:          dependencies.PluginApps,
+		builtinCLIProviders: builtinCLI,
 	}
 }
 
@@ -170,6 +181,12 @@ func (detector *detector) probe() (map[string]entryView, map[string]capabilityVi
 		cli := false
 		if definition.Clients.CLI && binaryName != "" {
 			cli = detector.findExecutable([]string{binaryName}, budget)
+			// 与 Toolkit / WebUI 启动共用同一份「CLI 在哪里」事实：ZCode CLI 是
+			// Desktop bundle 内的 node 脚本（zcode.cjs）或 ~/.local/bin/zcode 包装器，
+			// 不能只用 binaryName 在 PATH/固定目录里找裸可执行文件。
+			if !cli && !budget.over() {
+				cli = detector.toolkitCLIInstalled(definition.ID)
+			}
 		}
 		entries[definition.ID] = entryView{Desktop: desktop, CLI: cli}
 
@@ -350,6 +367,23 @@ func (detector *detector) macOSBundleExists(platformConfig *providers.DesktopPla
 		}
 	}
 	return false
+}
+
+// toolkitCLIInstalled 用 Toolkit 的安装器路径事实补充探测（例如 ZCode 随
+// Desktop 分发的 glm/zcode.cjs 与 ~/.local/bin/zcode 包装器）。
+func (detector *detector) toolkitCLIInstalled(provider string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(provider))
+	if !detector.builtinCLIProviders[normalized] {
+		return false
+	}
+	path := toolkitapps.ResolveProviderCLIPath(normalized, toolkitapps.Options{
+		HostHomeDir: detector.hostHomeDir,
+		Platform:    detector.platform,
+		// 不让 Toolkit 走真实宿主 PATH；安装器声明的目录与 ~/.local/bin 已由
+		// CollectPathEntries 覆盖，避免绕过 detector 的 LookPath 测试边界。
+		Env: map[string]string{"PATH": "", "Path": ""},
+	})
+	return strings.TrimSpace(path) != ""
 }
 
 // findExecutable 依次尝试 PATH（LookPath）与固定安装落点目录。

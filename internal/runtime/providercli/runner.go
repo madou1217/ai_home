@@ -451,6 +451,7 @@ func (runner *Runner) captureProjection(
 // 幂等：必须在 routeCodexTUI 启动后端 app-server 前与最终前台进程启动前都保持一致。
 func (runner *Runner) applyLaunchRuntimeEnv(providerID string, environment []string) []string {
 	environment = applyProviderConfigRoot(providerID, runner.hostHomeDir, environment)
+	environment = applyZcodePersonalProviderEnv(providerID, environment)
 	environment = runner.applyGatewayCollabEnv(environment)
 	if len(runner.extraEnv) > 0 {
 		if patch, err := providerlaunch.NewEnvironmentPatch(runner.extraEnv, nil); err == nil {

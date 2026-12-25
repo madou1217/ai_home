@@ -3,6 +3,7 @@ package providercli
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -93,6 +94,31 @@ func applyProviderConfigRoot(providerID string, hostHomeDir string, environment 
 
 // codexHomeEnv 是 Codex 的配置根变量。
 const codexHomeEnv = "CODEX_HOME"
+
+// applyZcodePersonalProviderEnv 给 ZCode CLI 补个人 provider 配置文件路径。
+// 投影由 Materializer 写入 <dataBase>/.zcode/v2/provider_config.json；官方 CLI
+// 0.18.x 默认能按 ZCODE_DATA_BASE_DIR 找到它，旧 0.17.x Desktop bundle 需要显式
+// ZCODE_PERSONAL_PROVIDER_CONFIG_FILE，存在时统一补齐。
+func applyZcodePersonalProviderEnv(providerID string, environment []string) []string {
+	if !strings.EqualFold(strings.TrimSpace(providerID), "zcode") {
+		return environment
+	}
+	if explicit, _ := environmentValue(environment, "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE"); strings.TrimSpace(explicit) != "" {
+		return environment
+	}
+	base, _ := environmentValue(environment, "ZCODE_DATA_BASE_DIR")
+	if strings.TrimSpace(base) == "" {
+		base, _ = environmentValue(environment, "HOME")
+	}
+	if strings.TrimSpace(base) == "" {
+		return environment
+	}
+	configPath := filepath.Join(base, ".zcode", "v2", "provider_config.json")
+	if info, err := os.Stat(configPath); err != nil || info.IsDir() {
+		return environment
+	}
+	return setEnvironmentValue(environment, "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE", configPath)
+}
 
 // applySharedCodexConfigRoot 让 Gateway 启动共享用户真正的宿主 CODEX_HOME。
 //

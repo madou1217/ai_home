@@ -133,9 +133,14 @@ func runProviderVersion(
 		_, _ = fmt.Fprintf(runtime.stderr, "[aih] 安装：aih %s install；或直接运行 aih %s，按提示一键安装。\n", providerID, providerID)
 		return cliExitCode{code: 1}
 	}
+	launch, launchErr := providercli.WrapLaunchBinaryForHost(providerID, path, "")
+	if launchErr != nil {
+		return fmt.Errorf("准备 %s --version 失败: %w", binaryName, launchErr)
+	}
+	launchArgs := append(append([]string(nil), launch.PrefixArgs...), "--version")
 	output := ""
-	command := exec.CommandContext(ctx, path, "--version")
-	command.Env = append(os.Environ(), "NO_COLOR=1")
+	command := exec.CommandContext(ctx, launch.Path, launchArgs...)
+	command.Env = append(providercli.ApplyLaunchEnv(os.Environ(), launch.Env), "NO_COLOR=1")
 	raw, runErr := command.CombinedOutput()
 	if runErr != nil && (providerID == "codex" || len(raw) == 0) {
 		return fmt.Errorf("执行 %s --version 失败: %w", binaryName, runErr)

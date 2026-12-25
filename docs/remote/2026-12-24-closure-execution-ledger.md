@@ -150,3 +150,10 @@
 - 13:50:15 +08:00只读观察确认原累计/单代controller的PID与启动tick不变，分别仍为84008/262144与50772/65536已归档行，batch15/10继续。这是观察时刻的数量，不冒称其后进度已核验。
 - 13:52:02 +08:00消息原第1–6批独立回执核对支持每向720条、1440个唯一ID及全部实际native-read内容hash；五轮双端prune均在真实expiry之后、下一轮intent之前。原enqueue只是pending，最终accepted另从outbox核实。剩12批与最终归档未完成，ciphertextBytes合计不称network wire bytes。
 - 顺序不变：W6→W7→RemoteFS完整矩阵→R16→R17→R18。没有用OS前置、阶段数量或文档提交替代任何未完成门禁。
+
+## 2026-12-25 14:18 原生错误清理Close下界与独立恢复
+
+- 新候选的一次固定d7原生capacity trace已封闭校验：同一FD13在unlink后真实写入232字节，后续write与close均ENOTCONN，错误进入原生stderr，native正常exit1。仅接受错误清理路径的传播下界，不代表close-only成功路径或完整W6。
+- 原DB子挂载卸载失败导致原namespace containment为false/exit1；原父/外层按计划保留，未将目标证据改写为封装成功。新的独立恢复于14:18:20完成，原checkpoint/counts/witness和16项快照均保持，13份回执7,125字节经独立复核；原ssh_exit9、local exit1、collection-incomplete保留。详见[关闭记录第13节](2026-12-25-native-close-cancel.md)。
+- 14:19:49原累计/单代controller的PID与启动tick仍一致；累计仍84008/262144已归档行，单代原第10批另已原生收集验证为56772/65536行，第11批继续。不能把批内进度或构造总量升级成最终单代打包通过。
+- 原消息每向720条/6批、最终归档未完成；老化owner仍为原进程。W6其他容量、资源、成功路径Close及AWS门禁与W7/RemoteFS/R16/R17/R18继续保留，未启动后序阶段来绕过它们。

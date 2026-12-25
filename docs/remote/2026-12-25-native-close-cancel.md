@@ -151,4 +151,51 @@ Ubuntu当前APT元数据中的`unionfs-fuse 1.0-1ubuntu2 amd64`包为48692字节
 
 32份回执、16,556字节逐项匹配，父子清理证明完整；两次普通umount均0，没有lazy fallback，任务副本恢复0600。独立结果审查通过，后置指定PID和目录检查亦保留。产物来源、原获取封装失败、无发布者签名以及完整操作边界见[属性能力第5节](2026-12-25-filesystem-attribute-capability.md)。
 
-这是**另一个独立OS操作**，没有调用AIH或原身份DB，不改写第10节的产品负结果。现可进入新候选的产品集成审查，但还没有产品232字节runtime写入→同一生命周期Close失败→原生错误返回证据；runtime-close、完整W6及后续门禁仍未签收。
+这是**另一个独立OS操作**，没有调用AIH或原身份DB，不改写第10节的产品负结果。截至该次OS操作结束时，可进入新候选的产品集成审查，但尚无产品232字节runtime写入→同一生命周期Close失败→原生错误返回证据；后续独立产品操作与恢复见第13节，完整W6及后续门禁仍未签收。
+
+## 13. 产品错误清理路径Close实证与独立恢复（原封装失败保留）
+
+### 13.1 一次真实原生调用，不重放旧操作
+
+使用新根`/tmp/aih-w6-mergerfs-native-close-20261225`，仅调用固定d7的只读原生capacity。原安装、checkpoint、同一identity.db inode与原目录flock保持既定约束；private view换为已独立验证的mergerfs2.33.5。旧无故障trace和reader按原哈希绑定，没有重采样或注入返回值。
+
+**2026-12-25 14:08:46 +08:00**的封闭原生trace得到以下同一生命周期证据：
+
+| 事件 | 实际记录 |
+|---|---|
+| 原生独占创建 | trace第2343行，FD13，runtime `bulk-spool-3579363939.tmp` |
+| 可见路径删除 | 第2346行unlink成功 |
+| 故障前真实写入 | 第2744行，同一FD13的pwrite64请求/返回均232字节，offset87696 |
+| 故障 | 仅对本次登记的文件系统daemon发出PIDFD信号；daemon退出−9 |
+| 后续写入 | 第2894行，同一FD13的pwrite64返回ENOTCONN |
+| 原生Close | 第2895行，同一FD13生命周期close返回−1/ENOTCONN |
+| 原生命令结果 | 对应write及close错误均出现在stderr；stdout无成功结果；第2916行正常exit1，不是watchdog杀死 |
+
+封闭trace为230,352字节，SHA256 `94239fb8274728d21fefcfaef4558fd4090cc40076c277536cd7156c10516e7e`。最终reader校验完整、无归属问题，live触发前缀与最终trace一致。
+
+**限定结论：runtime的错误清理路径会把真实Close错误传播到原生错误输出。** 本例后续Write与Close同时失败，不能升级为“所有写入成功、只有最终Close失败”的成功路径案例，也不证明其他所有Close入口、真实硬件故障或完整W6。
+
+### 13.2 原封装为何仍然失败
+
+故障后，原DB子挂载的普通及lazy卸载均exit32，报`Transport endpoint is not connected`；父view普通卸载exit32（busy），其窄范围lazy卸载exit0。后续backing/alias卸载成功，最终`remaining_mounts=[]`且owned handles为空，但此前DB路径卸载错误仍保留在`cleanup_errors`。
+
+因此子namespace的containment判定仍为false并exit1，父进程113979按计划保留原目录flock，外层113978等待；没有把`target_verified=true`当作整套操作成功。该阶段只读快照仍与故障前完全相同。
+
+### 13.3 独立恢复，不覆盖失败结果
+
+另行审查新根`/tmp/aih-w6-retained-close-recovery-20261225`下的恢复操作，先冻结15个原始source/receipt输入。实时核验旧owner PID/start ticks及父子关系，确认namespace child113994已退出、inner无子进程、owner均在原namespace且无持有旧namespace的FD、原namespace无任务挂载，原目录及文件快照一致。
+
+然后仅通过预先绑定的PIDFD终止指定保留inner，重新取得原目录flock并再次核对原字节；恢复本次文件系统副本为0600；确认旧outer没有子进程后终止它。没有新增故障、重新挂载、复制数据库、SQL写入、append或prune。
+
+**14:18:20 +08:00**恢复exit0，固定原生postflight确认：
+
+- checkpoint仍为`f63d07f922a3c4109b096935ed714c831ff74880e9f548814cebbc18cf921869`；
+- capacity `reconciled=true`、counts仍`[0,1133,1133,0,0]`；
+- witness clean；覆盖16项目录/文件的前后快照字节相同；
+- 恢复summary在持锁状态下持久化，随后独立guard-release回执确认锁已释放；清理无deadline/owned handle。
+
+13份恢复回执、7,125字节已独立复核。14:18:59的另一次只读观察确认五个指定PID113978/113979/113994/114006/114056不存在，原目录flock可取得，当前namespace无该任务挂载，副本mode0600且hash未变。
+
+**原始失败未改写：** 产品namespace exit1、DB卸载失败，以及恢复终止保留owner后原transport的ssh_exit9、local wrapper exit1和`collection-incomplete`均保留。恢复exit0只属于新的恢复任务，不能写回为原封装通过。
+
+证据：主工作区`.test-artifacts/remote-network-closure-20261224/w6-mergerfs-native-close-20261225/`中的`retained-operation-receipts/`、`recovery-readonly-01.json`、原transport结果；恢复证据在`w6-retained-close-recovery-20261225/remote-receipts/`、`collection-readback.json`和`result-review.json`。独立审查接受“错误清理路径Close传播下界＋原状态恢复”这一限定结论，完整W6、W7、RemoteFS矩阵、R16/R17/R18继续未签收。

@@ -1,6 +1,6 @@
 # 2026-12-25 W6文件系统属性能力核验
 
-**最新补充：精确的mergerfs 2.33.5产物已取得私有OS属性兼容及真实Close错误的正向结果；此前unionfs负结果继续保留。这仍不是AIH runtime Close错误传播通过，没有修改产品源码、ACL校验或原始身份数据。**
+**最新补充：精确的mergerfs 2.33.5产物已取得私有OS属性兼容及真实Close错误的正向结果；此前unionfs负结果继续保留。这不是完整AIH Close验收；后续仅错误清理路径的原生传播下界已另行实证并恢复，详见关闭记录第13节。没有修改产品源码、ACL校验或原始身份数据。**
 
 ## 1. 范围与前序边界
 
@@ -111,4 +111,4 @@
 
 证据位于主工作区`.test-artifacts/remote-network-closure-20261224/w6-mergerfs-capability-20261225/`：离线提取`elf-extraction/`、独立静态审查`static-artifact-result-review.json`、OS操作`os-probe/remote-receipts/`、后置`os-probe/postflight-readback.json`、独立结果`os-probe/os-capability-result-review.json`。传输中原样保留SSH/WSL环境warning，不称warning-free。
 
-**本节只补齐了可用于后续产品集成的属性与关闭报错前置。** 还没有把真实Close错误归属到AIH runtime spool并证明其原生错误传播；产品集成须使用新的单独审批操作，原身份/副本/witness保护不能降低。W6、W7、RemoteFS完整矩阵、R16/R17/R18和生产状态均不因此签收。
+**本节只补齐了可用于后续产品集成的属性与关闭报错前置。** 截至本节OS操作结束时，尚未把真实Close错误归属到AIH runtime spool并证明其原生错误传播；随后新审批产品操作及独立恢复已给出限定下界，见[关闭记录第13节](2026-12-25-native-close-cancel.md)。原身份/副本/witness保护没有降低。W6、W7、RemoteFS完整矩阵、R16/R17/R18和生产状态均不因此签收。

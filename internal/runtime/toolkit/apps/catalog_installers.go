@@ -306,15 +306,26 @@ func buildInstallerRegistry() map[string]*providerInstallerSpec {
 	add(&providerInstallerSpec{
 		Provider: "opencode",
 		CLI: &cliDescriptor{
+			// OpenCode Desktop 在 Windows 把 CLI 随桌面端分发为 resources\opencode-cli.exe
+			// （2026-12-25 真机实测 `opencode v2.4.2`，与独立 `opencode` 同一入口）。
 			Pkg:               "@opencode/cli",
-			BinaryNames:       []string{"opencode"},
+			BinaryNames:       []string{"opencode", "opencode-cli"},
 			LegacyNpmPackages: []string{"opencode-ai"},
 			CleanupHomeFiles:  []string{strings.Join(providerroot.InstallPath("opencode", "bin", "opencode"), "/")},
 			CollectPathEntries: func(opts Options) []string {
 				if home := ResolveHostHome(opts); home != "" {
 					p := resolvePlatform(opts)
 					installParts := append(append([]string{home}, providerroot.InstallRoot("opencode")...), "bin")
-					return []string{joinPlatformPath(p, installParts...), joinPlatformPath(p, home, ".local", "bin")}
+					entries := []string{joinPlatformPath(p, installParts...), joinPlatformPath(p, home, ".local", "bin")}
+					if p == platformWindows {
+						env := resolveEnvMap(opts)
+						localAppData := nonEmpty(envLookup(env, "LOCALAPPDATA"), joinPlatformPath(p, home, "AppData", "Local"))
+						entries = append(entries,
+							joinPlatformPath(p, localAppData, "Programs", "ai.opencode.desktop", "resources"),
+							joinPlatformPath(p, localAppData, "Programs", "OpenCode", "resources"),
+						)
+					}
+					return uniqueStrings(entries)
 				}
 				return nil
 			},

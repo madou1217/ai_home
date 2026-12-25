@@ -31,7 +31,9 @@
    安装目录名与产品名不一致（`Antigravity IDE`、`ai.opencode.desktop`、
    `WorkBuddy`）或用户自定义安装目录时无法识别。
 4. CLI 固定候选目录只有 `~/.local/bin`，Windows 的 npm/pnpm/WindowsApps/
-   scoop/choco 目录与 `.cmd`/`.bat` 后缀都没覆盖。
+   scoop/choco 目录与 `.cmd`/`.bat` 后缀都没覆盖；另外 OpenCode Desktop 在
+   Windows 把 CLI 随桌面端分发为 `resources\opencode-cli.exe`，独立 `opencode`
+   命令不存在时会被误判为未安装（真机实测该 exe 可运行 `opencode v2.4.2`）。
 
 ## 本次改动
 
@@ -50,6 +52,9 @@
     `.cmd`/`.bat` 后缀。
 - `internal/runtime/toolkit/apps/desktop_detect_registry.go`：导出
   `FindRegisteredWindowsDesktopClient`，与 Toolkit 安装探测共用同一份注册表事实。
+- `internal/runtime/toolkit/apps/catalog_installers.go`：OpenCode CLI 识别
+  `opencode-cli` 并补 `%LOCALAPPDATA%\Programs\ai.opencode.desktop\resources`
+  候选目录（桌面端随包 CLI）。
 
 ## 验证
 
@@ -58,6 +63,8 @@
   `%LOCALAPPDATA%\codebuddy\bin\codebuddy.exe` Subsystem=3（console），
   GUI 校验会拒绝把它当桌面端。
 - 卸载注册表：`WorkBuddy 5.12.3` 的 DisplayIcon 指向上述 GUI exe。
+- 桌面端随包 CLI：`%LOCALAPPDATA%\Programs\ai.opencode.desktop\resources\
+  opencode-cli.exe --version` 返回 `opencode v2.4.2`，`--help` 是完整 CLI 入口。
 - Go：`go build ./...`、windows/linux 交叉编译受影响包、
   `core/providers` / `webuiappentriesapi` / `aihserver` 测试通过；
   `internal/runtime/toolkit/apps` 的 `TestAppInstallJobManagerLifecycleAndRetries`

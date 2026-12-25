@@ -323,3 +323,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 已签收事实仍为第九批A54008/B54004行和限定单次API取消；原第十批及自然时钟失败保留原终态。自然时钟保守接续仅有待审设计，不改旧时间戳、不把失效区间算合格、不启动phase2。下一步须先恢复原授权连接并另获一次只读准入许可，通过新现场门禁后再审单次恢复；W6及W7→RemoteFS→R16→R17→R18原范围不变。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-fullscale-recovery-20261225/`下`source-manifest-v2.json`、`source-review-v2.json`、`preflight-review-v3.json`、`transport-preflight-a87c3ca1-5237-4c6f-a7dd-db48ba0d281a/`、`connection-diagnostic-v1.json`、`connection-managed-banner-v1.json`；原文件/失败/许可均不覆盖。仅本段文档可提交，运行辅助源码、原始工件、权限材料与同伴源码不在提交范围。
+
+
+## 2026-12-26 00:20 原连接仍未通；自然观察三组件完成源码复核（未组装实跑）
+
+- 23:59及00:13针对原`www.desired.cn:22009`各执行一次有界TCP/banner诊断：TCP可建立，均未取得SSH banner。未登录/派发产品命令、未重跑消耗过的preflight、未再次使用已403拒绝的代理路由。原连接配置仍是Windows-MeaDeo直连，未配置egress或reverseTunnel；没有改动连接或全局网络设置。原恢复v2候选保持冻结，仍无执行许可、部署或新owner。
+- 等待网络期间，独立审查接受保守的自然时间接续设计并批准仅本地实现：原失败区间不计入合格观察，原三条退役记录/消费票保持原样，从新静止基线再观察完整24h双时钟，仍保留5秒守卫；旧phase2 source contract不能直接接收新receipt，后续须另审，不伪造旧owner成功终态。
+- 新`clock_observation.py`、`retirement_source.py`、`source_claims.py`三个领域组件均获独立`SOURCE_ONLY_PASS`；原样依赖`bounded_io.py`。组件清单SHA256 `8824d30f8e3268ae4a721ed0ee3e9ab89225f396547c43dca5faddef51019734`。四份Python只做内存AST/compile及静态符号检查，没有导入/执行或新增测试用例，未改产品源码、已审fullscale恢复或旧phase2组件。
+- 时钟组件固定单次新origin，保守单调下界及wall均须达到新86400秒，且不得早于原退役下界；每个原始样本先耐久再评价，相对origin及前样本按5秒判定，boottime仅作信息。失败记录区分已确认journal前缀与未知尾部，整文件长度/哈希/写者退出由未来supervisor封口；27h是采样点协作上限而非硬I/O截止，不截断、不自动重试观察。
+- 原记录组件仅在已锁目录FD相对打开的同一DB上只读比较三条原issuer/cursor/digest/approval哈希/retiredAt及cursor3当前头，检查前后hash和末尾取消/期限；不重发消息、不消费票、不授予年龄或归档资格。原claim组件核两把固定原锁的对象/字节和旧owner退出，不写旧claim、不夹带旧时钟守卫，最终实际源证据可靠保存之后才可由监督者释放；关闭不确定不得重试旧数字FD。
+- 这只是组件源码准备：完整owner/supervisor、原生基线/最终校验和launcher尚未组装/审核，没有启动新的24h观察、没有新合格时间证明或phase2/append许可；当前第三条头记录不能因多等24h就被当作可归档。已签收行数仍为A54008/B54004；完整W6及W7→RemoteFS→R16→R17→R18范围/门禁未缩小。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-fullscale-recovery-20261225/connection-recheck-20261225T235924.json`、`connection-recheck-20261226T001313.json`；`w6-natural-time-resume-design-20261225/`下`conservative-resume-plan-v1.md`、`source-facts-local.json`、`component-corrections-v3.json`、`source-claims-review-v2.json`、`components-independent-review-v3.json`、`components-manifest-v3.json`和`integration-boundary-v2.md`。仅本段文档可提交，辅助源码/原始工件不提交，也不夹带同伴改动。

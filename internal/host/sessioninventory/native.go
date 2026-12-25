@@ -49,10 +49,14 @@ type nativeSelectedSession struct {
 	Effort      string
 }
 
-// bindTmuxNativeStates 用唯一写锁绑定 Codex；其他 provider 沿用 hook state。
-// 包装在 tmux 里的 provider 进程父链是 tmux server，不会出现在原生进程
-// 探测里；不绑定的话 hook/最近会话投影会再补一行同项目同 provider 的记录。
-func bindTmuxNativeStates(onBind func(persistent.SessionRow), states []nativeStateSession, rows []persistent.SessionRow, paneLocks codexPaneSnapshot) {
+// bindTmuxNativeStates 用唯一写锁绑定 Codex。包装在 tmux 里的 provider 进程
+// 父链是 tmux server，不会出现在原生进程探测里；不绑定的话 hook/最近会话
+// 投影会再补一行同项目同 provider 的记录。
+//
+// 其他 provider 不再按「同项目最新 hook」猜测：同一目录常有多个 pane，
+// 按时间配对会把会话 id、标题和状态互相错配。它们改用注册表里的启动令牌
+// 回写（hook 带着 pane 自己的令牌）或 harness 自己记录的 tmux 地址。
+func bindTmuxNativeStates(onBind func(persistent.SessionRow), rows []persistent.SessionRow, paneLocks codexPaneSnapshot) {
 	if len(rows) == 0 {
 		return
 	}
@@ -81,42 +85,6 @@ func bindTmuxNativeStates(onBind func(persistent.SessionRow), states []nativeSta
 			row.NativeID, row.Label = id, ""
 			changed[index] = true
 		}
-	}
-	used := nativeRowIndex(rows)
-	for index := range rows {
-		row := &rows[index]
-		if strings.TrimSpace(row.Socket) == "" || strings.TrimSpace(row.NativeID) != "" {
-			continue
-		}
-		providerID := strings.ToLower(strings.TrimSpace(row.Provider))
-		if providerID == "codex" {
-			// The newest hook in a directory may be another TUI or a chat job.
-			continue
-		}
-		cwd := NormalizeProjectPath(ProjectPath(*row))
-		best := -1
-		for stateIndex, state := range states {
-			if strings.ToLower(strings.TrimSpace(state.Provider)) != providerID {
-				continue
-			}
-			if NormalizeProjectPath(state.CWD) != cwd {
-				continue
-			}
-			key := providerID + "\x00" + strings.TrimSpace(state.ID)
-			if used[key] {
-				continue
-			}
-			if best < 0 || state.LastEventAt > states[best].LastEventAt {
-				best = stateIndex
-			}
-		}
-		if best < 0 {
-			continue
-		}
-		state := states[best]
-		row.NativeID = strings.TrimSpace(state.ID)
-		changed[index] = true
-		used[providerID+"\x00"+row.NativeID] = true
 	}
 	if onBind != nil {
 		for index, row := range rows {

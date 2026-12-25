@@ -435,6 +435,12 @@
   white-space: nowrap;
 }
 
+.session-card-id.is-missing {
+  font-family: inherit;
+  font-size: 11px;
+  opacity: 0.7;
+}
+
 .session-card-actions {
   display: inline-flex;
   flex: 0 0 auto;

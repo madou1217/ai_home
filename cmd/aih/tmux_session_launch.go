@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
@@ -14,8 +16,18 @@ import (
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/runtime/codexhistoryscope"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
+	"github.com/madou1217/ai_home/internal/runtime/providersessionhook"
 	"github.com/madou1217/ai_home/internal/runtime/sshbridge"
 )
+
+// newLaunchToken mirrors the registry's accepted pattern: 128 random bits.
+func newLaunchToken() string {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(raw[:])
+}
 
 // maybeRunInTmux 把交互式 provider/harness 启动包进一个 tmux 持久会话。
 // 只包装真正的交互启动：models/sessions/help/exec/登录等管理或一次性命令
@@ -94,9 +106,13 @@ func maybeRunInTmux(
 		runtimeScope = accountRef
 		gateway = false
 	}
+	// The launch token is this pane's proof of identity: the provider CLI
+	// passes it to its hooks, and the server binds the native session id to
+	// this entry only when the token comes back. No project-directory guess.
+	launchToken := newLaunchToken()
 	if err := registry.Write(ctx, persistent.Entry{
 		Provider: category, RuntimeScope: runtimeScope, AccountRef: accountRef, Gateway: gateway, Socket: socket,
-		Session: name, CWD: cwd, Label: category, ForwardArgs: forwardArgs, CreatedAt: time.Now(),
+		Session: name, CWD: cwd, Label: category, ForwardArgs: forwardArgs, LaunchToken: launchToken, CreatedAt: time.Now(),
 	}); err != nil {
 		if receipt != nil {
 			_ = os.Remove(receipt.Name())
@@ -109,8 +125,15 @@ func maybeRunInTmux(
 	pane := "=" + name + ":"
 	core := append([]string{exe, tmuxPaneCommand, aiHomeDir, socket, name}, commandArgs...)
 	// env 的 -u 选项必须排在 NAME=VALUE 之前，否则会被当成命令。
-	unsets := []string{}
+	// A long-lived tmux server may keep an earlier launch's session intent;
+	// this pane reports identity through its own launch token instead.
+	unsets := []string{"-u", providersessionhook.SessionIntentEnv}
 	assigns := []string{}
+	if launchToken != "" {
+		assigns = append(assigns, providersessionhook.LaunchTokenEnv+"="+launchToken)
+	} else {
+		unsets = append(unsets, "-u", providersessionhook.LaunchTokenEnv)
+	}
 	if explicitClipboard {
 		assigns = append(assigns, sshbridge.PaneEndpointEnv+"="+sshbridge.PaneEndpointID(aiHomeDir, socket, name))
 	} else {

@@ -19,6 +19,10 @@ export default function SessionWindowCard({ item, isFocus, opening, onDiscuss, o
   const preview = item.preview.slice(-9);
   const sourceLabel = item.previewSource === 'tmux' ? '终端画面' : item.previewSource === 'transcript' ? '实时对话' : '';
   const command = entryCommand(item);
+  // The native (provider/harness) session id is the only id a user can resume
+  // with. The tmux name is already reachable through the `aih ss` command copy,
+  // so it is not presented as a session id.
+  const nativeId = String(item.NativeID || '').trim();
   const terminalKey = item.Socket ? item.TerminalSessionKey : undefined;
   const protocolCap = item.Protocol?.targetKey ? item.Protocol : undefined;
   const runtimeLabel = item.Socket ? 'tmux' : protocolCap ? protocolCap.label : '原生会话';
@@ -96,19 +100,24 @@ export default function SessionWindowCard({ item, isFocus, opening, onDiscuss, o
       </div>
 
       <footer className="session-card-foot">
-        <span className="session-card-id" title={item.NativeID || item.Name}>
-          {item.NativeID || item.Name || '-'}
+        <span
+          className={`session-card-id${nativeId ? '' : ' is-missing'}`}
+          title={nativeId ? `原生会话 ID：${nativeId}` : '该会话没有上报 Provider/Harness 原生会话 ID'}
+        >
+          {nativeId || '无原生会话 ID'}
         </span>
         <div className="session-card-actions">
-          <Tooltip title="复制会话 ID">
-            <Button
-              size="small"
-              type="text"
-              aria-label="复制会话 ID"
-              icon={copiedKey === `id:${item.key}` ? <CheckOutlined /> : <CopyOutlined />}
-              onClick={() => void handleCopy(`id:${item.key}`, item.NativeID || item.Name || item.key, '会话 ID 已复制')}
-            />
-          </Tooltip>
+          {nativeId && (
+            <Tooltip title="复制原生会话 ID">
+              <Button
+                size="small"
+                type="text"
+                aria-label="复制原生会话 ID"
+                icon={copiedKey === `id:${item.key}` ? <CheckOutlined /> : <CopyOutlined />}
+                onClick={() => void handleCopy(`id:${item.key}`, nativeId, '原生会话 ID 已复制')}
+              />
+            </Tooltip>
+          )}
           {command && <Tooltip title={`复制进入命令：${command}`}>
             <Button
               size="small"

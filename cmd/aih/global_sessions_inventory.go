@@ -11,9 +11,16 @@ import (
 
 // Only CLI reads maintain the registry used by aih codex resume. The WebUI
 // can resolve an updated binding for display without editing a user's session.
+// Only bindings proven by the pane itself reach this point (Codex write lock
+// or the harness's own tmux address), never a project-directory guess.
 func persistSessionBinding(store *persistent.TmuxSessionStore) func(persistent.SessionRow) {
 	return func(row persistent.SessionRow) {
 		if strings.TrimSpace(row.Socket) == "" || strings.TrimSpace(row.NativeID) == "" || strings.TrimSpace(row.Name) == "" {
+			return
+		}
+		// Merge into the registered entry so the launch token and vendor field
+		// spellings written at launch survive this refresh.
+		if err := store.Registry.BindNativeID(context.Background(), row.Socket, row.Name, row.NativeID); err == nil {
 			return
 		}
 		accountRef := strings.TrimSpace(row.AccountRef)

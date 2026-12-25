@@ -191,10 +191,13 @@ func (r *Reader) readRows(ctx context.Context, q Query) ([]persistent.SessionRow
 	if q.liveWindows != nil {
 		// Neither a previous thread cached under the same tmux name nor the
 		// latest hook in a shared project identifies this particular pane.
-		bindTmuxNativeStates(nil, nil, rows, paneLocks)
+		bindTmuxNativeStates(nil, rows, paneLocks)
 	} else {
-		bindTmuxNativeStates(r.OnBind, inv.states, rows, paneLocks)
+		bindTmuxNativeStates(r.OnBind, rows, paneLocks)
 	}
+	// The harness's own per-process record outranks any registry value: a
+	// registry entry may still hold the id that a previous pane wrote.
+	inv.bindHarnessPanes(ctx, rows, r.OnBind)
 	inv.applyBoundNativeTitles(ctx, rows)
 	if processes.available || q.liveWindows == nil {
 		inv.appendNativeProviderRows(ctx, processes, &rows)

@@ -19,12 +19,22 @@ const paneIdentityFormat = "#{pid}:#{start_time}:#{session_id}:#{session_created
 // LivePane pins a single incarnation, not just a reusable socket/name pair.
 // All fields are private; never reconstruct a target from a request or cache.
 type LivePane struct {
-	runner                                         TmuxRunner
-	command, socket, socketPath, sessionID, paneID string
-	name                                           string
-	pid                                            int
-	created                                        int64
-	identity, key                                  string
+	runner                                                   TmuxRunner
+	command, socket, socketPath, sessionID, windowID, paneID string
+	name                                                     string
+	pid                                                      int
+	created                                                  int64
+	identity, key                                            string
+}
+
+// TmuxWindowPane returns the "@window.%pane" address this process was probed
+// with. Harnesses that record their own tmux address (for example Claude's
+// sessions/<pid>.json) can be matched against it exactly.
+func (p *LivePane) TmuxWindowPane() string {
+	if p == nil || p.windowID == "" || p.paneID == "" {
+		return ""
+	}
+	return p.windowID + "." + p.paneID
 }
 
 // NativeSessionKey returns the opaque Web Terminal address of a probed pane.
@@ -64,7 +74,7 @@ func parseLivePane(runner TmuxRunner, command, scope, socket, identity string) (
 	digest := sha256.Sum256([]byte(scope + "\x00" + socket + "\x00" + instance))
 	return SessionRow{
 		Origin: SessionOriginTmux, Socket: socket, Name: fields[8], CreatedAtMS: created, PanePID: pid,
-		Pane: &LivePane{runner: runner, command: command, socket: socket, sessionID: fields[2], paneID: fields[5],
+		Pane: &LivePane{runner: runner, command: command, socket: socket, sessionID: fields[2], windowID: fields[4], paneID: fields[5],
 			name: fields[8], pid: pid, created: created, identity: identity, key: "native:" + hex.EncodeToString(digest[:20])},
 	}, true
 }

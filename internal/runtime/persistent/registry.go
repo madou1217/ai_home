@@ -27,19 +27,23 @@ var safePart = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 var accountRefPattern = regexp.MustCompile(`^acct_[a-f0-9]{20}$`)
 
 type Entry struct {
-	Provider     string    `json:"provider"`
-	RuntimeScope string    `json:"runtime_scope"`
-	Gateway      bool      `json:"gateway,omitempty"`
-	AccountRef   string    `json:"account_ref,omitempty"`
-	Socket       string    `json:"socket"`
-	Session      string    `json:"session"`
-	CWD          string    `json:"cwd,omitempty"`
-	Label        string    `json:"label,omitempty"`
-	ForwardArgs  []string  `json:"forward_args,omitempty"`
-	NativeID     string    `json:"native_id,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
-	Secret       string    `json:"-"`
+	Provider     string   `json:"provider"`
+	RuntimeScope string   `json:"runtime_scope"`
+	Gateway      bool     `json:"gateway,omitempty"`
+	AccountRef   string   `json:"account_ref,omitempty"`
+	Socket       string   `json:"socket"`
+	Session      string   `json:"session"`
+	CWD          string   `json:"cwd,omitempty"`
+	Label        string   `json:"label,omitempty"`
+	ForwardArgs  []string `json:"forward_args,omitempty"`
+	NativeID     string   `json:"native_id,omitempty"`
+	// LaunchToken is the unguessable value handed to this pane's provider
+	// process as AIH_LAUNCH_TOKEN. A hook that echoes it back is the only
+	// proof that a native session belongs to this entry.
+	LaunchToken string    `json:"launch_token,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	Secret      string    `json:"-"`
 }
 
 type Registry struct {
@@ -158,6 +162,163 @@ func (registry *Registry) entryPath(socket, session string) string {
 		return ""
 	}
 	return filepath.Join(registry.dir, socket+"--"+session+".json")
+}
+
+var launchTokenPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
+
+// BindNativeID merges a harness-verified native session id into an existing
+// entry. The file is edited in place so the launch token, forward arguments
+// and vendor camelCase spellings survive a later CLI refresh.
+func (registry *Registry) BindNativeID(ctx context.Context, socket, session, nativeID string) error {
+	if registry == nil || ctx == nil || ctx.Err() != nil {
+		return ErrInvalidRegistry
+	}
+	path := registry.entryPath(socket, session)
+	nativeID = strings.TrimSpace(nativeID)
+	if path == "" || !validNativeSessionID(nativeID) {
+		return ErrInvalidRegistry
+	}
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	return registry.mergeEntryFileLocked(path, func(doc map[string]any) bool {
+		if entryText(doc["socket"]) != socket || entryText(doc["session"]) != session {
+			return false
+		}
+		setEntryNativeID(doc, nativeID)
+		return true
+	})
+}
+
+// BindNativeIDByLaunchToken resolves the single entry whose provider process
+// echoed this launch token in a hook event. Nothing is inferred from a project
+// directory or from recency, so panes that share one CWD never swap identities.
+func (registry *Registry) BindNativeIDByLaunchToken(
+	ctx context.Context,
+	provider, token, nativeID string,
+) (bool, error) {
+	if registry == nil || ctx == nil || ctx.Err() != nil {
+		return false, ErrInvalidRegistry
+	}
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	token = strings.TrimSpace(token)
+	nativeID = strings.TrimSpace(nativeID)
+	if !safePart.MatchString(provider) || !launchTokenPattern.MatchString(token) || !validNativeSessionID(nativeID) {
+		return false, ErrInvalidRegistry
+	}
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	files, err := os.ReadDir(registry.dir)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.Join(ErrRegistryIO, err)
+	}
+	for _, file := range files {
+		if !file.Type().IsRegular() || !strings.HasSuffix(file.Name(), ".json") {
+			continue
+		}
+		path := filepath.Join(registry.dir, file.Name())
+		raw, readErr := regularnativefile.ReadLimited(path, maxRegistryEntryBytes)
+		if errors.Is(readErr, regularnativefile.ErrInvalid) || errors.Is(readErr, os.ErrNotExist) {
+			continue
+		}
+		if readErr != nil {
+			return false, errors.Join(ErrRegistryIO, readErr)
+		}
+		var doc map[string]any
+		if json.Unmarshal(raw, &doc) != nil || doc == nil {
+			continue
+		}
+		if strings.ToLower(entryText(doc["provider"])) != provider ||
+			entryText(doc["launch_token"]) != token {
+			continue
+		}
+		if setEntryNativeID(doc, nativeID) {
+			if writeErr := writeEntryFileLocked(path, doc); writeErr != nil {
+				return false, writeErr
+			}
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+func (registry *Registry) mergeEntryFileLocked(path string, edit func(map[string]any) bool) error {
+	raw, err := regularnativefile.ReadLimited(path, maxRegistryEntryBytes)
+	if errors.Is(err, regularnativefile.ErrInvalid) || errors.Is(err, os.ErrNotExist) {
+		return ErrInvalidRegistry
+	}
+	if err != nil {
+		return errors.Join(ErrRegistryIO, err)
+	}
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) != nil || doc == nil {
+		return ErrInvalidRegistry
+	}
+	if !edit(doc) {
+		return ErrInvalidRegistry
+	}
+	return writeEntryFileLocked(path, doc)
+}
+
+func writeEntryFileLocked(path string, doc map[string]any) error {
+	payload, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return errors.Join(ErrRegistryIO, err)
+	}
+	temporary, err := os.CreateTemp(filepath.Dir(path), ".session-*.tmp")
+	if err != nil {
+		return errors.Join(ErrRegistryIO, err)
+	}
+	tempPath := temporary.Name()
+	defer os.Remove(tempPath)
+	_, err = temporary.Write(append(payload, '\n'))
+	if closeErr := temporary.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return errors.Join(ErrRegistryIO, err)
+	}
+	if err := os.Rename(tempPath, path); err != nil {
+		return errors.Join(ErrRegistryIO, err)
+	}
+	return nil
+}
+
+// A native session id is a provider-issued opaque token. Never let a hook turn
+// it into a path, a flag or a multi-line value.
+func validNativeSessionID(value string) bool {
+	if value == "" || len(value) > 512 {
+		return false
+	}
+	for _, r := range value {
+		if r <= 0x20 || r == 0x7f || r == '/' || r == '\\' {
+			return false
+		}
+	}
+	return true
+}
+
+// Keep whichever spelling the file already uses; older Node entries are
+// camelCase and the Go launcher writes snake_case.
+func setEntryNativeID(doc map[string]any, nativeID string) bool {
+	for _, key := range []string{"native_id", "native_session_id", "nativeSessionId"} {
+		if _, exists := doc[key]; exists {
+			if entryText(doc[key]) == nativeID {
+				return false
+			}
+			doc[key] = nativeID
+			return true
+		}
+	}
+	doc["native_id"] = nativeID
+	return true
+}
+
+func entryText(value any) string {
+	text, _ := value.(string)
+	return strings.TrimSpace(text)
 }
 
 func validEntry(entry Entry) bool {

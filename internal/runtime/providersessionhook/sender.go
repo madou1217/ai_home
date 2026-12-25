@@ -41,6 +41,9 @@ const (
 	SessionIntentEnv = "AIH_SESSION_INTENT"
 	// AccountRefEnv 携带当前账号引用。
 	AccountRefEnv = "AIH_PROVIDER_ACCOUNT_REF"
+	// LaunchTokenEnv 携带启动该 pane 时写入注册表的令牌。Hook 原样回传后，
+	// 服务端只按令牌把原生会话 id 绑回同一条注册项，不按项目目录猜测。
+	LaunchTokenEnv = "AIH_LAUNCH_TOKEN"
 
 	defaultTimeout = 2000 * time.Millisecond
 	minTimeout     = 100 * time.Millisecond
@@ -195,6 +198,9 @@ func buildReceiverBody(parsed parsedArgs, stdin []byte, getenv func(string) stri
 	if getenv != nil {
 		if correlation := readSessionIntentField(getenv(SessionIntentEnv), "correlation"); correlation != "" {
 			body["correlationId"] = correlation
+		}
+		if token := normalizeLaunchToken(getenv(LaunchTokenEnv)); token != "" {
+			body["launchToken"] = token
 		}
 		if id := getenv(nativeagentrun.Env); usageledger.ValidAgentRunID(id) {
 			body["nativeRunId"] = id
@@ -377,6 +383,16 @@ func readSessionIntentField(raw string, key string) string {
 func normalizeProviderAccountRef(value string) string {
 	text := strings.TrimSpace(value)
 	if !accountRefPattern.MatchString(text) {
+		return ""
+	}
+	return text
+}
+
+var launchTokenPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
+
+func normalizeLaunchToken(value string) string {
+	text := strings.TrimSpace(value)
+	if !launchTokenPattern.MatchString(text) {
 		return ""
 	}
 	return text

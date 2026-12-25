@@ -8,7 +8,7 @@
 //  1. 鉴权并解析 256KB 上限 JSON payload。
 //  2. 处理内部高优先事件 AihCliInteractionSync 与 AihRetryStatus（依赖 correlationId）。
 //  3. 归一所有受支持 Provider 的 Hook 事件，原子写入 provider-session-state 快照。
-//  4. 绑定 Codex 持久会话 correlationId -> nativeSessionId，触发账号活跃与恢复旁路。
+//  4. 绑定持久会话 -> nativeSessionId（启动令牌或 correlationId），触发账号活跃与恢复旁路。
 //  5. 将标准事件实时发布到 Go sessionevents.Bus，驱动会话 SSE/WS watcher。
 package webuisessionhookapi
 
@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +27,7 @@ import (
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/core/usageledger"
 	"github.com/madou1217/ai_home/internal/runtime/nativeagentrun"
+	"github.com/madou1217/ai_home/internal/runtime/persistent"
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
 )
 
@@ -82,6 +84,7 @@ type Handler struct {
 	outcomeRecorder  OutcomeRecorder
 	ownerRecorder    SessionOwnershipRecorder
 	runtimeRecoverer RuntimeRecoverer
+	registry         *persistent.Registry
 }
 
 // NewHandler 校验依赖并构建 Handler。
@@ -93,6 +96,15 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+	aiHomeDir := strings.TrimSpace(dependencies.AIHomeDir)
+	// One registry per handler keeps the read-merge-write of concurrent hook
+	// events inside one lock instead of racing two independently built ones.
+	var registry *persistent.Registry
+	if aiHomeDir != "" {
+		if created, err := persistent.NewRegistry(filepath.Join(aiHomeDir, "run")); err == nil {
+			registry = created
+		}
+	}
 	return &Handler{
 		onAccepted:       dependencies.OnAccepted,
 		nativeTurns:      dependencies.NativeTurns,
@@ -100,7 +112,8 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		bus:              dependencies.Bus,
 		stateStore:       dependencies.StateStore,
 		catalog:          dependencies.Catalog,
-		aiHomeDir:        strings.TrimSpace(dependencies.AIHomeDir),
+		aiHomeDir:        aiHomeDir,
+		registry:         registry,
 		now:              nowFn,
 		accountActivity:  dependencies.AccountActivity,
 		outcomeRecorder:  dependencies.OutcomeRecorder,
@@ -229,8 +242,14 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		return
 	}
 
-	if correlationID != "" && normalized.Session.Provider == "codex" && handler.aiHomeDir != "" {
-		bindPersistentSessionByCorrelation(handler.aiHomeDir, "codex", correlationID, normalized.Session.SessionID)
+	if correlationID != "" && handler.aiHomeDir != "" {
+		bindPersistentSessionByCorrelation(handler.aiHomeDir, normalized.Session.Provider, correlationID, normalized.Session.SessionID)
+	}
+	// The launch token is the only proof that this hook came from the exact
+	// pane whose registry entry holds it, so it may bind every provider.
+	if launchToken := anyText(body["launchToken"]); launchToken != "" && handler.registry != nil {
+		_, _ = handler.registry.BindNativeIDByLaunchToken(
+			request.Context(), normalized.Session.Provider, launchToken, normalized.Session.SessionID)
 	}
 
 	accountRef := NormalizeProviderAccountRef(anyText(body["accountRef"]))

@@ -33,7 +33,16 @@ func zcodeIdentity(providerID string, native map[string]any) (accountcore.Native
 	if hasEncryptedValue(credentials) {
 		return accountcore.NativeIdentity{}, ErrInvalidNativeArtifacts
 	}
-	userInfoRaw := firstText(credentials, "oauth:zai:user_info")
+	// 区域决定 user_info 的键前缀：zai 写 oauth:zai:user_info，bigmodel 写
+	// oauth:bigmodel:user_info；active_provider 缺失时再按键是否存在回退。
+	userInfoRaw := ""
+	activeRegion := strings.ToLower(strings.TrimSpace(text(credentials["oauth:active_provider"])))
+	switch activeRegion {
+	case "bigmodel":
+		userInfoRaw = firstText(credentials, "oauth:bigmodel:user_info", "oauth:zai:user_info")
+	default:
+		userInfoRaw = firstText(credentials, "oauth:zai:user_info", "oauth:bigmodel:user_info")
+	}
 	var userInfo map[string]any
 	if userInfoRaw != "" {
 		if err := decodeStrictJSON([]byte(userInfoRaw), &userInfo); err != nil {
@@ -66,7 +75,12 @@ func zcodeIdentity(providerID string, native map[string]any) (accountcore.Native
 		return accountcore.NativeIdentity{}, ErrInvalidNativeArtifacts
 	}
 	subject := firstNonEmpty(direct, tokenSubject)
-	if subject == "" || !hasSecret(credentials, "zcodejwttoken", "oauth:zai:access_token") {
+	if subject == "" || !hasSecret(credentials,
+		"zcodejwttoken",
+		"oauth:zai:access_token",
+		"oauth:bigmodel:access_token",
+		"oauth:zai_cn:access_token",
+	) {
 		return accountcore.NativeIdentity{}, ErrInvalidNativeArtifacts
 	}
 	return accountcore.NewNativeSubjectIdentity(providerID, subject)
@@ -177,7 +191,7 @@ func hasSecret(record map[string]any, keys ...string) bool {
 
 func hasEncryptedValue(record map[string]any) bool {
 	for _, value := range record {
-		if strings.HasPrefix(text(value), "enc:v1:") {
+		if strings.HasPrefix(text(value), "enc:") {
 			return true
 		}
 	}

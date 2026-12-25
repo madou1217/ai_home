@@ -249,15 +249,20 @@ func nativeKiro() *NativeCapability {
 	}
 }
 
-// nativeZcode 描述 ZCode CLI（随 ZCode Desktop 一起分发）的原生配置、会话与权限边界。
+// nativeZcode 描述 ZCode CLI（Desktop 分发或独立 zcode 发行包）的原生配置、会话与权限边界。
 //
-// 事实来源（2026-10-27 本机实测 ZCode 0.17.0，`ZCode.app/Contents/Resources/glm/zcode.cjs --help`）：
+// 事实来源（官方仓库 github.com/zai-org/ZCode HEAD：ZCode 4.2.0 / @zcode/cli 0.18.4，
+// 以及 2026-10-27 本机实测 0.17.0 的 `ZCode.app/Contents/Resources/glm/zcode.cjs --help`）：
 //   - 数据根：`ZCODE_DATA_BASE_DIR`（CLI 语义 = `<base>/.zcode`，见 desktop-launch/zcode-strategy）；
 //     个人 provider 配置是 `<base>/.zcode/v2/provider_config.json`；
-//   - 无 `login` 子命令的替代路径不适用：它有 `login [zai|bigmodel]`；
-//   - 会话：`--resume <sessionId>`（`sess_…`）与 `-c/--continue`（同 cwd 最近一段）；
-//   - 非交互：`-p/--prompt <text>`（配 `--json` 出机器可读结果）；
-//   - 权限：`--mode build|edit|plan|yolo|guarded`（`--prompt` 默认 yolo）。
+//   - 登录：`zcode login [zai|bigmodel] [--no-browser]`；
+//   - 会话：`--resume <sessionId>` 与 `-c/--continue`（同 cwd 最近一段），会话库
+//     `<base>/.zcode/cli/db/db.sqlite`；
+//   - 非交互：`-p/--prompt <text>`（必须带非空文本）；`--output-format text|json|stream-json`
+//     输出结果（stream-json 为 NDJSON，末尾 type=result）；
+//   - 权限：`--mode build|edit|plan|yolo|guarded`（`--prompt` 默认 yolo）；
+//   - 模型配置：官方 0.18.x 使用 `provider_config.json`，`ZCODE_API_KEY/ZCODE_BASE_URL`
+//     不再是通用模型配置入口（`ZCODE_BASE_URL` 是产品服务端点）。
 //
 // **未声明**的面（能力 = 已落地适配器的声明，未实现就不声明）：
 //   - mcp / plugins / skills / hooks：ZCode CLI 有 `plugins`、`skills`、`/mcp` 入口，

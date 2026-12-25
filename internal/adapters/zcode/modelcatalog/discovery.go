@@ -178,7 +178,7 @@ func (source *Source) headers(identitySeed string, token string) map[string]stri
 		"HTTP-Referer":      providers.ZCodeSiteBaseURL,
 		"X-Title":           "Z Code@electron",
 		"X-Platform":        source.platform,
-		"X-Release-Channel": "stable",
+		"X-Release-Channel": "production",
 		"X-Client-Language": "en-US",
 		"X-Client-Timezone": "UTC",
 		"X-Os-Category":     osCategory(),

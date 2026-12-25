@@ -763,7 +763,8 @@ func buildInstallerRegistry() map[string]*providerInstallerSpec {
 		CLI: &cliDescriptor{
 			BinaryNames:        []string{"zcode", "zcode.cjs"},
 			CollectPathEntries: collectZcodeBundledCliPathEntries,
-			// ZCode CLI 随 Desktop 安装分发，没有独立安装计划。
+			// ZCode CLI 随 Desktop 分发；官方仓库另有独立 CLI 发行包（install.sh
+			// 安装到 ~/.zcode/runtime + ~/.local/bin/zcode），当前只做已安装发现。
 		},
 		Desktop: map[string]*desktopPlatformDescriptor{
 			platformMacOS: {
@@ -935,20 +936,31 @@ func collectBundledCodeBuddyCliPathEntries(opts Options) []string {
 }
 
 func collectZcodeBundledCliPathEntries(opts Options) []string {
-	if resolvePlatform(opts) != platformMacOS {
-		return nil
-	}
-	bundles := []string{"/Applications/ZCode.app"}
-	if home := ResolveHostHome(opts); home != "" {
-		bundles = append(bundles, joinPlatformPath(platformMacOS, home, "Applications", "ZCode.app"))
-	}
-	for _, bundle := range bundles {
-		cjs := joinPlatformPath(platformMacOS, bundle, "Contents", "Resources", "glm", "zcode.cjs")
-		if fileExists(cjs) {
-			return []string{joinPlatformPath(platformMacOS, bundle, "Contents", "Resources", "glm")}
+	platform := resolvePlatform(opts)
+	var entries []string
+	// 官方独立 CLI 发行包安装脚本把 zcode 包装器写到 ~/.local/bin/zcode
+	// （指向 ~/.zcode/runtime/current/bin/zcode.mjs）；主机 PATH 常不含该目录。
+	if platform != platformWindows {
+		if home := ResolveHostHome(opts); home != "" {
+			localBin := joinPlatformPath(platform, home, ".local", "bin")
+			if fileExists(joinPlatformPath(platform, localBin, "zcode")) {
+				entries = append(entries, localBin)
+			}
 		}
 	}
-	return nil
+	if platform == platformMacOS {
+		bundles := []string{"/Applications/ZCode.app"}
+		if home := ResolveHostHome(opts); home != "" {
+			bundles = append(bundles, joinPlatformPath(platformMacOS, home, "Applications", "ZCode.app"))
+		}
+		for _, bundle := range bundles {
+			cjs := joinPlatformPath(platformMacOS, bundle, "Contents", "Resources", "glm", "zcode.cjs")
+			if fileExists(cjs) {
+				return append(entries, joinPlatformPath(platformMacOS, bundle, "Contents", "Resources", "glm"))
+			}
+		}
+	}
+	return entries
 }
 
 // ResolveDesktopInstallPlans 返回桌面端 / IDE 在当前平台与架构下的安装计划。

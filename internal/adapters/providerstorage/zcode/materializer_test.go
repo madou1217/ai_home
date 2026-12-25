@@ -50,8 +50,8 @@ func TestMaterializeAndCapture(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Materialize: %v", err)
 	}
-	if len(writes) != 2 {
-		t.Fatalf("writes = %d, want credentials+config", len(writes))
+	if len(writes) != 3 {
+		t.Fatalf("writes = %d, want credentials+config+provider_config", len(writes))
 	}
 	for _, write := range writes {
 		if err := os.MkdirAll(filepath.Dir(write.Path), 0o700); err != nil {

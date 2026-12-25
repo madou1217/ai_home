@@ -60,7 +60,12 @@ func nativeGenerations(provider string, native map[string]any) []accountcore.Nat
 		return jwtGeneration("kimi.access.iat", firstText(auth, "access_token", "accessToken"))
 	case "zcode":
 		auth := object(native["credentials"])
-		return jwtGeneration("zcode.access.iat", firstText(auth, "zcodejwttoken", "oauth:zai:access_token"))
+		return jwtGeneration("zcode.access.iat", firstText(
+			auth,
+			"zcodejwttoken",
+			"oauth:zai:access_token",
+			"oauth:bigmodel:access_token",
+		))
 	case "cline":
 		// cline 的同一份 token 会在 cline / cline-pass 两个 provider 槽位各存一份。
 		// 只取 lastUsedProvider 指向的那一份：两份不同步时会产生「一新一旧」的部分序，

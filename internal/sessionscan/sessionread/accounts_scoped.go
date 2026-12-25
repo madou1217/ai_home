@@ -1440,6 +1440,8 @@ func ListZCodeProjects(ctx context.Context, hostHome string) []Project {
 		timeCreated int64
 		timeUpdated int64
 		taskType    string
+		archived    bool
+		deleted     bool
 	}
 	type zTaskRow struct {
 		workspacePath string
@@ -1465,11 +1467,11 @@ func ListZCodeProjects(ctx context.Context, hostHome string) []Project {
 				if rows, qErr := db.QueryContext(
 					ctx,
 					`SELECT id, `+sel("parent_id")+`, `+sel("directory")+`, `+sel("path")+`, `+sel("title")+`, `+
-						sel("time_created")+`, `+sel("time_updated")+`, `+sel("task_type")+` FROM session ORDER BY time_updated DESC`,
+						sel("time_created")+`, `+sel("time_updated")+`, `+sel("task_type")+`, `+sel("time_archived")+`, `+sel("time_deleted")+` FROM session ORDER BY time_updated DESC`,
 				); qErr == nil {
 					for rows.Next() {
-						var id, pid, dir, p, title, tc, tu, tt string
-						if rows.Scan(&id, &pid, &dir, &p, &title, &tc, &tu, &tt) != nil {
+						var id, pid, dir, p, title, tc, tu, tt, ta, td string
+						if rows.Scan(&id, &pid, &dir, &p, &title, &tc, &tu, &tt, &ta, &td) != nil {
 							continue
 						}
 						cid := strings.TrimSpace(id)
@@ -1484,6 +1486,8 @@ func ListZCodeProjects(ctx context.Context, hostHome string) []Project {
 							timeCreated: ToTimestampMs(tc),
 							timeUpdated: ToTimestampMs(tu),
 							taskType:    strings.TrimSpace(tt),
+							archived:    zcodeFlagSet(ta),
+							deleted:     zcodeFlagSet(td),
 						}
 					}
 					_ = rows.Close()
@@ -1545,7 +1549,7 @@ func ListZCodeProjects(ctx context.Context, hostHome string) []Project {
 	for id := range allIDs {
 		sRow := sessRows[id]
 		tRow := taskRows[id]
-		if sRow.parentID != "" || sRow.taskType == "subagent_child" || tRow.deleted || tRow.archived {
+		if sRow.parentID != "" || sRow.taskType == "subagent_child" || sRow.archived || sRow.deleted || tRow.deleted || tRow.archived {
 			continue
 		}
 		projPath := NormalizeProjectPath(firstNonEmpty(tRow.workspacePath, sRow.directory, sRow.path))
@@ -1602,6 +1606,19 @@ func isTruthyFlag(val string) bool {
 	default:
 		return false
 	}
+}
+
+// zcodeFlagSet 判断官方 schema 的 time_archived/time_deleted 是否已置位；
+// 列可能为 NULL/0/空串（未设置）或毫秒时间戳（已设置）。
+func zcodeFlagSet(val string) bool {
+	trimmed := strings.TrimSpace(val)
+	if trimmed == "" || trimmed == "0" || trimmed == "null" {
+		return false
+	}
+	if isTruthyFlag(trimmed) {
+		return true
+	}
+	return ToTimestampMs(trimmed) != 0
 }
 
 // ReadZCodeMessages 解析 ~/.zcode/cli/db/db.sqlite message + part 表。

@@ -4,6 +4,8 @@
 // launch-profile/zcode-strategy.js：
 //   - HOME 与 ZCODE_DATA_BASE_DIR 都指向账号沙箱（CLI 在 base 下再拼 .zcode/v2）；
 //   - credentials.json / config.json 由账号凭据物化，客户端原地续期时保留磁盘值；
+//   - provider_config.json 在投影内按账号写入官方 CLI 0.18.x 的默认模型选择与
+//     API Key personal provider 规则；
 //   - cli/ 与 workspace/ 会话状态与宿主共享。
 package zcodestorage
 

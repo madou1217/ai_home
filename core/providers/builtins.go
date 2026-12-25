@@ -884,9 +884,11 @@ func builtinKiro() Definition {
 	}
 }
 
-// builtinZcode 定义 ZCode Desktop 的 Z.AI OAuth 与 API Key 双账号模式。
+// builtinZcode 定义 ZCode Desktop / CLI 的 Z.AI OAuth 与 API Key 双账号模式。
 // ZCode 原生使用 Anthropic 协议（/v1/messages），凭据保存在
-// ~/.zcode/v2/credentials.json（无 refresh token，过期需重新 login 导入）。
+// ~/.zcode/v2/credentials.json（官方 3.18+ / 4.x 值使用 enc:v2 封装）；
+// 个人模型配置在 ~/.zcode/v2/provider_config.json，运行与会话配置在
+// ~/.zcode/cli/config.json，会话库在 ~/.zcode/cli/db/db.sqlite。
 func builtinZcode() Definition {
 	return Definition{
 		ID:             "zcode",
@@ -894,7 +896,8 @@ func builtinZcode() Definition {
 		Upstream:       &Upstream{OfficialHosts: []string{"open.bigmodel.cn", "api.z.ai", "zcode.z.ai"}, DefaultBaseURLs: map[string]string{"default": ZCodeBaseURL}},
 		Presentation:   withAPIHost(presentation("zcode", "ZCode", "ZC", "◈", "geekblue"), "z.ai"),
 		Gateway:        GatewayActive,
-		// cli=true：ZCode CLI（0.17.0，随 Desktop 分发的 glm/zcode.cjs）已接入 aih 的
+		// cli=true：ZCode CLI（官方仓库 apps/zcode-cli，当前 0.18.x；Desktop 分发
+		// Resources/glm/zcode.cjs，独立发行包装器在 ~/.local/bin/zcode）已接入 aih 的
 		// 启动/会话/非交互链路；此前声明为 false，于是 `aih zcode` 是「未识别的命令」，
 		// 只能开 Desktop。
 		Clients:     clientSupport(true, true),
@@ -936,7 +939,8 @@ func builtinZcode() Definition {
 			BinaryName: "zcode",
 			Package:    "",
 			EnvKeys:    []string{"ZCODE_API_KEY", "ZCODE_BASE_URL", "ZCODE_DATA_BASE_DIR"},
-			// 非交互入口：`-p/--prompt`（ZCode 0.17.0 实测）。
+			// 非交互入口：`-p/--prompt <text>`（必须带非空文本）；输出可用
+			// `--output-format text|json|stream-json`，恢复会话用 `--resume <sessionId>`。
 			Headless: &HeadlessConfig{TriggerFlags: []string{"-p", "--prompt"}},
 			DesktopClient: withDesktopCatalog(describeDesktopClient(desktopClient(
 				"ZCode",

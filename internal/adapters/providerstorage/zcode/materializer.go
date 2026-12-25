@@ -13,32 +13,48 @@ import (
 	"github.com/madou1217/ai_home/application/accountprojection"
 	accountapp "github.com/madou1217/ai_home/application/accounts"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
+	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/adapters/accounts/nativeaccount"
 	"github.com/madou1217/ai_home/internal/adapters/accounts/zcodecred"
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 )
 
 var (
-	// ErrUnsupportedCredential 表示凭据不是 ZCode 原生 OAuth。
-	ErrUnsupportedCredential = errors.New("zcode projection requires native oauth credential")
+	// ErrUnsupportedCredential 表示凭据不是 ZCode 支持的 OAuth 或 API Key 形态。
+	ErrUnsupportedCredential = errors.New("zcode projection requires native oauth or api key credential")
 	// ErrIdentityMismatch 表示投影文件里的账号与当前账号不是同一身份，绝不能回写。
 	ErrIdentityMismatch = errors.New("zcode projection identity mismatch")
 )
 
 // 文件位置由 Provider 合同的配置根展开；这里只声明 v2/ 下的文件名。
 var (
-	credentialsFile = strings.Join(providerroot.ConfigPath(ProviderID, "v2", "credentials.json"), "/")
-	configFile      = strings.Join(providerroot.ConfigPath(ProviderID, "v2", "config.json"), "/")
+	credentialsFile    = strings.Join(providerroot.ConfigPath(ProviderID, "v2", "credentials.json"), "/")
+	configFile         = strings.Join(providerroot.ConfigPath(ProviderID, "v2", "config.json"), "/")
+	providerConfigFile = strings.Join(providerroot.ConfigPath(ProviderID, "v2", "provider_config.json"), "/")
 )
 
-// Materializer 把 ZCode 凭据写成 CLI 读取的 credentials.json/config.json。
+// 官方 CLI 内置 coding-plan account provider 的固定 ID（zcode-builtin.json）。
+const (
+	zcodeDefaultModelID        = "GLM-5.4"
+	zcodeAPIKeyProviderID      = "aih-zcode-api-key"
+	zcodeAPIKeyProviderName    = "ZCode API Key"
+	zcodePersonalAPIKeyGroup   = "standard-personal"
+	zcodeAPIKeyPersonalModels  = "GLM-5.4,GLM-5.3,GLM-5.3-Flash"
+	zcodeOAuthProviderIDPrefix = "account:"
+	zcodeAuthSourceOAuth       = "oauth"
+	zcodeAuthSourceKeySuffix   = ":auth-source"
+	zcodeIdentityKeySuffix     = ":identity"
+)
+
+// Materializer 把 ZCode 凭据写成 CLI 读取的 credentials.json/config.json/provider_config.json。
 type Materializer struct{}
 
 // ProviderID 返回 ZCode 规范 Provider ID。
 func (Materializer) ProviderID() string { return ProviderID }
 
 // Materialize 只写缺失的凭据：客户端持有 refresh_token 时会原地续期同一份文件，
-// 磁盘那份（非空）必须保留，退出后由 Capture 追平账号库。
+// 磁盘那份（非空）必须保留，退出后由 Capture 追平账号库。同时补齐官方 CLI
+// 0.18.x 读取的 provider_config.json 与 coding-plan account provider 身份键。
 func (Materializer) Materialize(
 	_ context.Context,
 	request accountprojection.Request,
@@ -48,19 +64,73 @@ func (Materializer) Materialize(
 	if request.ProviderID != ProviderID || root == "" {
 		return nil, accountprojection.ErrInvalidProjectionRequest
 	}
-	native, ok := request.Credential.(*accountcore.NativeCredential)
-	if !ok || native == nil || native.ProviderID() != ProviderID {
+	switch credential := request.Credential.(type) {
+	case *accountcore.NativeCredential:
+		if credential == nil || credential.ProviderID() != ProviderID {
+			return nil, ErrUnsupportedCredential
+		}
+		return materializeOAuth(credential, root)
+	case *accountcore.StaticAPIKeyAuth:
+		if credential == nil || credential.ProviderID() != ProviderID {
+			return nil, ErrUnsupportedCredential
+		}
+		return materializeAPIKey(credential, root)
+	default:
 		return nil, ErrUnsupportedCredential
 	}
-	credentials, config, err := splitPayload(native.Payload())
-	if err != nil || len(credentials) == 0 {
+}
+
+func materializeOAuth(credential *accountcore.NativeCredential, root string) ([]accountprojection.ArtifactWrite, error) {
+	credentialsRaw, config, err := splitPayload(credential.Payload())
+	if err != nil || len(credentialsRaw) == 0 {
 		return nil, ErrUnsupportedCredential
 	}
-	writes := make([]accountprojection.ArtifactWrite, 0, 2)
-	if existing, found := readJSONDocument(filepath.Join(root, credentialsFile)); !found || isEmptyObject(existing) {
+	payloadCredentials, err := decodeJSONObject(credentialsRaw)
+	if err != nil || len(payloadCredentials) == 0 {
+		return nil, ErrUnsupportedCredential
+	}
+	secret := ResolveHostSecret()
+	region := zcodeOAuthRegion(payloadCredentials, secret)
+	providerID := zcodeOAuthProviderID(region)
+	// CLI 的 account-provider identity 用官方凭据里的用户/账号标识（与 zcode
+	// login 写入的值同源）；只有凭据没有可用字段时才退回本地身份种子。
+	identity := zcodeIdentityFromCredentials(payloadCredentials, secret, region)
+	if identity == "" {
+		identity = strings.TrimSpace(credential.IdentitySeed())
+	}
+	if identity == "" {
+		return nil, ErrUnsupportedCredential
+	}
+	identityKey := "account-provider:" + providerID + zcodeIdentityKeySuffix
+	authSourceKey := "account-provider:" + providerID + zcodeAuthSourceKeySuffix
+
+	writes := make([]accountprojection.ArtifactWrite, 0, 3)
+	credentialsPath := filepath.Join(root, credentialsFile)
+	existing, found := readJSONDocument(credentialsPath)
+	existingObject, existingErr := decodeJSONObject(existing)
+	switch {
+	case found && existingErr == nil && len(existingObject) > 0:
+		// 保留客户端原地续期后的 token 与已写入的身份键；只补缺失/错误的值。
+		if ensureOAuthAccountProviderKeys(existingObject, identityKey, authSourceKey, identity) {
+			encoded, marshalErr := json.Marshal(existingObject)
+			if marshalErr != nil {
+				return nil, marshalErr
+			}
+			writes = append(writes, accountprojection.ArtifactWrite{
+				Path: credentialsPath,
+				Data: encoded,
+				Mode: 0o600,
+			})
+		}
+	default:
+		ensureOAuthAccountProviderKeys(payloadCredentials, identityKey, authSourceKey, identity)
+		encoded, marshalErr := json.Marshal(payloadCredentials)
+		if marshalErr != nil {
+			return nil, marshalErr
+		}
 		writes = append(writes, accountprojection.ArtifactWrite{
-			Path: filepath.Join(root, credentialsFile),
-			Data: credentials,
+			Path: credentialsPath,
+			Data: encoded,
 			Mode: 0o600,
 		})
 	}
@@ -73,10 +143,34 @@ func (Materializer) Materialize(
 			})
 		}
 	}
+	if write, needed, buildErr := ensureOAuthProviderConfig(root, providerID); buildErr != nil {
+		return nil, buildErr
+	} else if needed {
+		writes = append(writes, write)
+	}
 	return writes, nil
 }
 
-// Capture 读取 CLI 落盘的凭据（可能被加密）并重建账号凭据。
+func materializeAPIKey(credential *accountcore.StaticAPIKeyAuth, root string) ([]accountprojection.ArtifactWrite, error) {
+	apiKey := strings.TrimSpace(credential.APIKey())
+	if apiKey == "" {
+		return nil, ErrUnsupportedCredential
+	}
+	baseURL := strings.TrimSpace(credential.BaseURL())
+	if baseURL == "" {
+		baseURL = providers.ZCodeBaseURL
+	}
+	write, needed, err := ensureAPIKeyProviderConfig(root, apiKey, baseURL)
+	if err != nil {
+		return nil, err
+	}
+	if !needed {
+		return nil, nil
+	}
+	return []accountprojection.ArtifactWrite{write}, nil
+}
+
+// Capture 读取 CLI 落盘的凭据（可能是 enc:v1 / enc:v2:env）并重建账号凭据。
 func (Materializer) Capture(
 	_ context.Context,
 	request accountprojection.Request,
@@ -85,6 +179,9 @@ func (Materializer) Capture(
 ) (accountapp.Credential, bool, error) {
 	if request.ProviderID != ProviderID || root == "" {
 		return nil, false, accountprojection.ErrInvalidProjectionRequest
+	}
+	if _, static := request.Credential.(*accountcore.StaticAPIKeyAuth); static {
+		return nil, false, nil
 	}
 	raw, found := readJSONDocument(filepath.Join(root, credentialsFile))
 	if !found {
@@ -149,10 +246,10 @@ func splitPayload(payload []byte) (json.RawMessage, json.RawMessage, error) {
 	return document.Credentials, document.Config, nil
 }
 
-// decryptDocument 逐字段解密 enc:v1 值；非对象或非法 JSON 报错。
+// decryptDocument 逐字段解密 enc:v1 / enc:v2:env 值；非对象或非法 JSON 报错。
 func decryptDocument(raw json.RawMessage, secret string) (json.RawMessage, error) {
-	var document map[string]any
-	if err := json.Unmarshal(raw, &document); err != nil || document == nil {
+	document, err := decodeJSONObject(raw)
+	if err != nil || document == nil {
 		return nil, ErrUnsupportedCredential
 	}
 	for key, value := range document {
@@ -169,6 +266,253 @@ func decryptDocument(raw json.RawMessage, secret string) (json.RawMessage, error
 		return nil, err
 	}
 	return encoded, nil
+}
+
+func decodeJSONObject(raw []byte) (map[string]any, error) {
+	if len(raw) == 0 {
+		return nil, ErrUnsupportedCredential
+	}
+	var object map[string]any
+	if err := json.Unmarshal(raw, &object); err != nil || object == nil {
+		return nil, ErrUnsupportedCredential
+	}
+	return object, nil
+}
+
+// ensureOAuthAccountProviderKeys 补齐官方 CLI standalone account provider 的
+// identity / auth-source 键；已有非空 identity 与 auth-source=oauth 保持原值。
+func ensureOAuthAccountProviderKeys(credentials map[string]any, identityKey, authSourceKey, identity string) bool {
+	changed := false
+	if strings.TrimSpace(stringValue(credentials[identityKey])) == "" {
+		credentials[identityKey] = identity
+		changed = true
+	}
+	if strings.TrimSpace(stringValue(credentials[authSourceKey])) != zcodeAuthSourceOAuth {
+		credentials[authSourceKey] = zcodeAuthSourceOAuth
+		changed = true
+	}
+	return changed
+}
+
+func zcodeOAuthRegion(credentials map[string]any, secret string) string {
+	active := strings.ToLower(strings.TrimSpace(credentialPlainText(credentials["oauth:active_provider"], secret)))
+	if active == "zai" || active == "bigmodel" {
+		return active
+	}
+	if _, found := credentials["oauth:bigmodel:access_token"]; found {
+		return "bigmodel"
+	}
+	if _, found := credentials["oauth:bigmodel:user_info"]; found {
+		return "bigmodel"
+	}
+	return "zai"
+}
+
+func zcodeOAuthProviderID(region string) string {
+	if region == "bigmodel" {
+		return zcodeOAuthProviderIDPrefix + "bigmodel-individual-coding-plan"
+	}
+	return zcodeOAuthProviderIDPrefix + "zai-individual-coding-plan"
+}
+
+func zcodeIdentityFromCredentials(credentials map[string]any, secret string, region string) string {
+	keys := []string{"oauth:zai:user_info", "oauth:bigmodel:user_info"}
+	if region == "bigmodel" {
+		keys = []string{"oauth:bigmodel:user_info", "oauth:zai:user_info"}
+	}
+	for _, key := range keys {
+		raw := credentialPlainText(credentials[key], secret)
+		if raw == "" {
+			continue
+		}
+		var profile map[string]any
+		if json.Unmarshal([]byte(raw), &profile) != nil {
+			continue
+		}
+		for _, field := range []string{"user_id", "userId", "customerNumber", "id"} {
+			if value, ok := profile[field].(string); ok && strings.TrimSpace(value) != "" {
+				return strings.TrimSpace(value)
+			}
+		}
+	}
+	return ""
+}
+
+func credentialPlainText(value any, secret string) string {
+	text, ok := value.(string)
+	if !ok || strings.TrimSpace(text) == "" {
+		return ""
+	}
+	if zcodecred.IsEncrypted(text) {
+		plain, decrypted := zcodecred.DecryptValue(text, secret)
+		if !decrypted {
+			return ""
+		}
+		return plain
+	}
+	return text
+}
+
+func ensureOAuthProviderConfig(root string, providerID string) (accountprojection.ArtifactWrite, bool, error) {
+	path := filepath.Join(root, providerConfigFile)
+	existingRaw, found := readJSONDocument(path)
+	document, existingErr := decodeJSONObject(existingRaw)
+	if found && existingErr == nil && hasDefaultModelSelection(document) {
+		return accountprojection.ArtifactWrite{}, false, nil
+	}
+	if existingErr != nil || document == nil {
+		document = map[string]any{}
+	}
+	if _, hasVersion := document["schemaVersion"]; !hasVersion {
+		document["schemaVersion"] = 1
+	}
+	config := nestedObject(document, "config")
+	if config == nil {
+		config = map[string]any{}
+		document["config"] = config
+	}
+	rules := nestedObject(config, "providerConfigRules")
+	if rules == nil {
+		rules = map[string]any{"providerRules": []any{}}
+		config["providerConfigRules"] = rules
+	}
+	if _, found := rules["providerRules"]; !found {
+		rules["providerRules"] = []any{}
+	}
+	modelRules := nestedObject(config, "modelConfigRules")
+	if modelRules == nil {
+		modelRules = map[string]any{"providerModelRules": []any{}, "manualProviderModelRules": []any{}}
+		config["modelConfigRules"] = modelRules
+	}
+	if _, found := modelRules["providerModelRules"]; !found {
+		modelRules["providerModelRules"] = []any{}
+	}
+	if _, found := modelRules["manualProviderModelRules"]; !found {
+		modelRules["manualProviderModelRules"] = []any{}
+	}
+	config["defaultModelSelection"] = map[string]any{
+		"providerId": providerID,
+		"modelId":    zcodeDefaultModelID,
+	}
+	encoded, err := json.Marshal(document)
+	if err != nil {
+		return accountprojection.ArtifactWrite{}, false, err
+	}
+	return accountprojection.ArtifactWrite{Path: path, Data: encoded, Mode: 0o600}, true, nil
+}
+
+func ensureAPIKeyProviderConfig(root string, apiKey string, baseURL string) (accountprojection.ArtifactWrite, bool, error) {
+	path := filepath.Join(root, providerConfigFile)
+	existingRaw, found := readJSONDocument(path)
+	document, existingErr := decodeJSONObject(existingRaw)
+	if existingErr != nil || document == nil {
+		document = map[string]any{}
+	}
+	if _, hasVersion := document["schemaVersion"]; !hasVersion {
+		document["schemaVersion"] = 1
+	}
+	config := nestedObject(document, "config")
+	if config == nil {
+		config = map[string]any{}
+		document["config"] = config
+	}
+	rules := nestedObject(config, "providerConfigRules")
+	if rules == nil {
+		rules = map[string]any{}
+		config["providerConfigRules"] = rules
+	}
+	existingRules, _ := rules["providerRules"].([]any)
+	providerRules := make([]any, 0, len(existingRules)+1)
+	for _, entry := range existingRules {
+		entryObject, ok := entry.(map[string]any)
+		if ok && strings.TrimSpace(stringValue(entryObject["providerId"])) == zcodeAPIKeyProviderID {
+			continue
+		}
+		providerRules = append(providerRules, entry)
+	}
+	models := make([]any, 0, 3)
+	for _, model := range strings.Split(zcodeAPIKeyPersonalModels, ",") {
+		if trimmed := strings.TrimSpace(model); trimmed != "" {
+			models = append(models, trimmed)
+		}
+	}
+	providerRules = append(providerRules, map[string]any{
+		"providerId":   zcodeAPIKeyProviderID,
+		"providerName": zcodeAPIKeyProviderName,
+		"config": map[string]any{
+			"group":            zcodePersonalAPIKeyGroup,
+			"access":           map[string]any{"type": "api-key", "apiKey": apiKey},
+			"api":              map[string]any{"type": "anthropic-messages", "baseUrl": baseURL},
+			"personalModelIds": models,
+		},
+	})
+	rules["providerRules"] = providerRules
+	modelRules := nestedObject(config, "modelConfigRules")
+	if modelRules == nil {
+		modelRules = map[string]any{"providerModelRules": []any{}, "manualProviderModelRules": []any{}}
+		config["modelConfigRules"] = modelRules
+	}
+	if _, found := modelRules["providerModelRules"]; !found {
+		modelRules["providerModelRules"] = []any{}
+	}
+	if _, found := modelRules["manualProviderModelRules"]; !found {
+		modelRules["manualProviderModelRules"] = []any{}
+	}
+	defaultSelection := nestedObject(config, "defaultModelSelection")
+	if defaultSelection == nil || strings.TrimSpace(stringValue(defaultSelection["providerId"])) != zcodeAPIKeyProviderID {
+		config["defaultModelSelection"] = map[string]any{
+			"providerId": zcodeAPIKeyProviderID,
+			"modelId":    zcodeDefaultModelID,
+		}
+	}
+	encoded, err := json.Marshal(document)
+	if err != nil {
+		return accountprojection.ArtifactWrite{}, false, err
+	}
+	if found && jsonDocumentsEqual(existingRaw, encoded) {
+		return accountprojection.ArtifactWrite{}, false, nil
+	}
+	return accountprojection.ArtifactWrite{Path: path, Data: encoded, Mode: 0o600}, true, nil
+}
+
+func hasDefaultModelSelection(document map[string]any) bool {
+	config := nestedObject(document, "config")
+	if config == nil {
+		return false
+	}
+	selection := nestedObject(config, "defaultModelSelection")
+	if selection == nil {
+		return false
+	}
+	return strings.TrimSpace(stringValue(selection["providerId"])) != "" &&
+		strings.TrimSpace(stringValue(selection["modelId"])) != ""
+}
+
+func nestedObject(parent map[string]any, key string) map[string]any {
+	if parent == nil {
+		return nil
+	}
+	value, ok := parent[key].(map[string]any)
+	if !ok {
+		return nil
+	}
+	return value
+}
+
+func stringValue(value any) string {
+	text, _ := value.(string)
+	return text
+}
+
+func jsonDocumentsEqual(left []byte, right []byte) bool {
+	var leftDocument any
+	var rightDocument any
+	if json.Unmarshal(left, &leftDocument) != nil || json.Unmarshal(right, &rightDocument) != nil {
+		return false
+	}
+	leftEncoded, leftErr := json.Marshal(leftDocument)
+	rightEncoded, rightErr := json.Marshal(rightDocument)
+	return leftErr == nil && rightErr == nil && string(leftEncoded) == string(rightEncoded)
 }
 
 // readJSONDocument 读取 JSON；缺失或损坏按不存在处理。

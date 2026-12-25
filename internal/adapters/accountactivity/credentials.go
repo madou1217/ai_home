@@ -707,7 +707,7 @@ func ResolveZcodeClientMetadata(
 		"HTTP-Referer":        "https://zcode.z.ai",
 		"X-Title":             "Z Code@electron",
 		"X-Platform":          platform + "-" + arch,
-		"X-Release-Channel":   "stable",
+		"X-Release-Channel":   "production",
 		"X-Client-Language":   "en-US",
 		"X-Client-Timezone":   time.Local.String(),
 		"X-Os-Category":       zcodeOsCategory(platform),

@@ -33,6 +33,9 @@ const (
 	// cliInvalidFlowCode 表示 flow 不存在/已过期/poll_token 不匹配。
 	cliInvalidFlowCode = 3004
 	maxCLIBodyBytes    = 64 * 1024
+	// zaiBusinessLoginEndpoint 把 Z.AI OAuth access_token 换成业务 token；
+	// 官方 loginZCodeCli 在写入 oauth:zai:access_token 前调用它。
+	zaiBusinessLoginEndpoint = "https://api.z.ai/api/auth/z/login"
 )
 
 type cliEnvelope struct {
@@ -234,13 +237,13 @@ func (flow *cliFlow) Poll(ctx context.Context) (accountauth.DevicePoll, error) {
 	case "failed":
 		return accountauth.DevicePoll{Status: accountauth.DeviceFailed}, nil
 	case "ready":
-		return flow.readyPoll(data)
+		return flow.readyPoll(ctx, data)
 	default:
 		return accountauth.DevicePoll{}, accountauth.ErrProviderUnavailable
 	}
 }
 
-func (flow *cliFlow) readyPoll(data cliPollData) (accountauth.DevicePoll, error) {
+func (flow *cliFlow) readyPoll(ctx context.Context, data cliPollData) (accountauth.DevicePoll, error) {
 	tokens := providerTokensOf(data.tokenData, flow.region.id)
 	zcodeJWToken := strings.TrimSpace(data.Token)
 	if tokens == nil {
@@ -249,6 +252,13 @@ func (flow *cliFlow) readyPoll(data cliPollData) (accountauth.DevicePoll, error)
 	accessToken := tokens.accessToken()
 	if !validSecret(accessToken) || !validSecret(zcodeJWToken) {
 		return accountauth.DevicePoll{}, accountauth.ErrProviderRejected
+	}
+	if flow.region.id == "zai" {
+		businessToken, err := exchangeZaiBusinessToken(ctx, flow.client, accessToken)
+		if err != nil {
+			return accountauth.DevicePoll{}, err
+		}
+		accessToken = businessToken
 	}
 	result := exchangeResult{
 		accessToken:  accessToken,
@@ -266,4 +276,85 @@ func (flow *cliFlow) readyPoll(data cliPollData) (accountauth.DevicePoll, error)
 		Artifacts: artifacts,
 		Account:   account,
 	}, nil
+}
+
+// exchangeZaiBusinessToken 对齐官方 exchangeZaiBusinessToken：
+// POST https://api.z.ai/api/auth/z/login {"token": oauthToken}，
+// 受理 success!=false 且 code 为 0/200/缺省的响应，取 data.access_token/accessToken。
+func exchangeZaiBusinessToken(
+	ctx context.Context,
+	client *http.Client,
+	oauthToken string,
+) (string, error) {
+	if !validSecret(oauthToken) {
+		return "", accountauth.ErrProviderRejected
+	}
+	payload, err := json.Marshal(map[string]string{"token": oauthToken})
+	if err != nil {
+		return "", accountauth.ErrProviderUnavailable
+	}
+	request, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodPost,
+		zaiBusinessLoginEndpoint,
+		bytes.NewReader(payload),
+	)
+	if err != nil {
+		return "", accountauth.ErrProviderUnavailable
+	}
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("Content-Type", "application/json")
+	response, err := client.Do(request)
+	if err != nil {
+		return "", accountauth.ErrProviderUnavailable
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		if response.StatusCode >= 400 && response.StatusCode < 500 {
+			return "", accountauth.ErrProviderRejected
+		}
+		return "", accountauth.ErrProviderUnavailable
+	}
+	raw, err := io.ReadAll(io.LimitReader(response.Body, maxCLIBodyBytes))
+	if err != nil || len(raw) == 0 {
+		return "", accountauth.ErrProviderUnavailable
+	}
+	var envelope struct {
+		Success *bool           `json:"success"`
+		Code    json.RawMessage `json:"code"`
+		Data    struct {
+			AccessToken  string `json:"access_token"`
+			AccessTokenC string `json:"accessToken"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return "", accountauth.ErrProviderUnavailable
+	}
+	if envelope.Success != nil && !*envelope.Success {
+		return "", accountauth.ErrProviderRejected
+	}
+	if code := strings.TrimSpace(string(envelope.Code)); code != "" && code != "null" {
+		var number int
+		var text string
+		if json.Unmarshal(envelope.Code, &number) == nil {
+			if number != 0 && number != 200 {
+				return "", accountauth.ErrProviderRejected
+			}
+		} else if json.Unmarshal(envelope.Code, &text) == nil {
+			trimmed := strings.TrimSpace(text)
+			if trimmed != "0" && trimmed != "200" {
+				return "", accountauth.ErrProviderRejected
+			}
+		} else {
+			return "", accountauth.ErrProviderRejected
+		}
+	}
+	token := strings.TrimSpace(envelope.Data.AccessToken)
+	if token == "" {
+		token = strings.TrimSpace(envelope.Data.AccessTokenC)
+	}
+	if !validSecret(token) {
+		return "", accountauth.ErrProviderRejected
+	}
+	return token, nil
 }

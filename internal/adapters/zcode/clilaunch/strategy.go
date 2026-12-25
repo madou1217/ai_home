@@ -1,8 +1,10 @@
 // Package clilaunch 把 ZCode 凭据转换为官方 CLI 的启动描述。
 //
-// 对齐 Node launch-profile/zcode-strategy.js：HOME 与 ZCODE_DATA_BASE_DIR 指向
-// 账号沙箱，并把宿主派生的 ZCODE_CREDENTIAL_SECRET 显式传给子进程——沙箱 HOME
-// 会改变 CLI 的默认派生值，不带这个变量就解不开账号凭据库。
+// 官方 CLI 0.18.x 从账号沙箱的 `.zcode/v2/credentials.json` 与
+// `.zcode/v2/provider_config.json` 读取 OAuth/API Key 模型配置，不再依赖旧版
+// ZCODE_API_KEY/ZCODE_BASE_URL 环境变量（后者是产品服务端点）。因此 OAuth 与
+// API Key 两种账号都走账号沙箱投影：HOME 与 ZCODE_DATA_BASE_DIR 指向投影根，
+// 并显式传入 ZCODE_CREDENTIAL_SECRET 让客户端按受控 env 来源读写 v2 凭据库。
 package clilaunch
 
 import (
@@ -30,12 +32,17 @@ var (
 	ErrBuildLaunchContext = errors.New("ZCode CLI 启动描述构建失败")
 )
 
-// inheritedCredentialKeys 是宿主上可能改变 ZCode 身份/接入点的变量。
+// inheritedCredentialKeys 是宿主上可能改变 ZCode 身份/接入点/配置根的变量；
+// 每次启动都清掉，避免宿主 Desktop/开发环境的值串进账号沙箱。
 var inheritedCredentialKeys = []string{
 	"ZCODE_API_KEY",
 	"ZCODE_BASE_URL",
 	"ZCODE_DATA_BASE_DIR",
 	"ZCODE_CREDENTIAL_SECRET",
+	"ZCODE_CREDENTIAL_SECRET_FILE",
+	"ZCODE_CREDENTIALS_FILE",
+	"ZCODE_PERSONAL_PROVIDER_CONFIG_FILE",
+	"ZCODE_MODEL",
 }
 
 // Strategy 是 ZCode 的无状态启动策略。
@@ -114,13 +121,20 @@ func buildOAuth() (providerlaunch.StrategyResult, error) {
 	})
 }
 
-// buildAPIKey 注入本账号密钥与接入点；共享配置（无投影）与 Node 一致。
+// buildAPIKey 用账号沙箱里的 provider_config.json 承载模型接入点与 API Key。
+// 官方 0.18.x 不把 ZCODE_API_KEY/ZCODE_BASE_URL 当作通用模型配置入口。
 func buildAPIKey(
 	credential *accountcore.StaticAPIKeyAuth,
 ) (providerlaunch.StrategyResult, error) {
-	values := map[string]string{"ZCODE_API_KEY": credential.APIKey()}
-	if baseURL := strings.TrimSpace(credential.BaseURL()); baseURL != "" {
-		values["ZCODE_BASE_URL"] = baseURL
+	projection, err := providerlaunch.NewProjectionDirective(
+		providerID,
+		providerlaunch.ProjectionModeFakeHome,
+	)
+	if err != nil {
+		return providerlaunch.StrategyResult{}, fmt.Errorf("%w: 投影指令无效", ErrBuildLaunchContext)
+	}
+	values := map[string]string{
+		"ZCODE_CREDENTIAL_SECRET": zcodestorage.ResolveHostSecret(),
 	}
 	unset := make([]string, 0, len(inheritedCredentialKeys))
 	for _, key := range inheritedCredentialKeys {
@@ -141,6 +155,7 @@ func buildAPIKey(
 		Binary:      binaryName,
 		Environment: environment,
 		Runtime:     providerlaunch.NewDirectProcessRuntime(),
+		Projection:  projection,
 		Credential:  descriptor,
 	})
 }

@@ -268,6 +268,12 @@ func buildZcodeArtifacts(selected region, result exchangeResult) ([]byte, accoun
 		}
 		credentials[selected.userInfoKey] = string(encoded)
 		account = accountFromProfile(profile)
+		// 官方 CLI 0.18.x 的 standalone coding-plan account provider 需要
+		// identity 与 auth-source 才能把 OAuth 账号标记为已登录（见
+		// bootstrap/src/app/standalone-account-provider-runtime.ts）。
+		accountProvider := "account:" + selected.id + "-individual-coding-plan"
+		credentials["account-provider:"+accountProvider+":identity"] = profile.ID
+		credentials["account-provider:"+accountProvider+":auth-source"] = "oauth"
 	}
 	nativeAuth, err := json.Marshal(map[string]any{"credentials": credentials})
 	if err != nil {

@@ -118,12 +118,14 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 // apiKey 为空表示沿用当前密钥；baseUrl 只用「是否出现」决定覆盖，出现空串或
 // null 表示清空地址。未出现的字段完全不动。
 type updateRequest struct {
-	APIKey         string         `json:"apiKey"`
-	BaseURL        optionalString `json:"baseUrl"`
-	AuthKind       string         `json:"authKind"`
-	CredentialType string         `json:"credentialType"`
-	AuthType       string         `json:"authType"`
-	AuthMode       string         `json:"authMode"`
+	APIKey         string             `json:"apiKey"`
+	BaseURL        optionalString     `json:"baseUrl"`
+	Models         optionalStringList `json:"models"`
+	Protocol       optionalString     `json:"protocol"`
+	AuthKind       string             `json:"authKind"`
+	CredentialType string             `json:"credentialType"`
+	AuthType       string             `json:"authType"`
+	AuthMode       string             `json:"authMode"`
 }
 
 // optionalString 区分「字段缺失」与「字段显式为空」。
@@ -144,6 +146,27 @@ func (value *optionalString) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	value.Value = text
+	return nil
+}
+
+// optionalStringList 区分「模型列表缺失」与「显式清空/替换」。
+type optionalStringList struct {
+	Set   bool
+	Value []string
+}
+
+// UnmarshalJSON 只接受字符串数组或 null（null 等价于显式清空列表）。
+func (value *optionalStringList) UnmarshalJSON(data []byte) error {
+	value.Set = true
+	if string(data) == "null" {
+		value.Value = nil
+		return nil
+	}
+	var list []string
+	if err := json.Unmarshal(data, &list); err != nil {
+		return err
+	}
+	value.Value = list
 	return nil
 }
 
@@ -227,10 +250,14 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		request.Context(),
 		accountRef,
 		accountapp.StaticCredentialEdit{
-			APIKey:         input.APIKey,
-			BaseURL:        input.BaseURL.Value,
-			IncludeBaseURL: input.BaseURL.Set,
-			AuthKind:       authKind,
+			APIKey:          input.APIKey,
+			BaseURL:         input.BaseURL.Value,
+			IncludeBaseURL:  input.BaseURL.Set,
+			AuthKind:        authKind,
+			ModelIDs:        input.Models.Value,
+			IncludeModelIDs: input.Models.Set,
+			Protocol:        input.Protocol.Value,
+			IncludeProtocol: input.Protocol.Set,
 		},
 	); err != nil {
 		writeApplicationError(response, err)
@@ -332,6 +359,12 @@ func writeApplicationError(response http.ResponseWriter, err error) {
 	case errors.Is(err, accountcore.ErrInvalidStaticAPIKey):
 		writeError(response, http.StatusBadRequest,
 			"invalid_api_key", "API Key 格式无效")
+	case errors.Is(err, accountapp.ErrStaticCredentialClientProfile):
+		writeError(response, http.StatusBadRequest,
+			"invalid_client_profile", "模型列表或协议无效，或该协议需要填写接口地址")
+	case errors.Is(err, accountcore.ErrInvalidStaticAPIKeyProfile):
+		writeError(response, http.StatusBadRequest,
+			"invalid_client_profile", "模型列表或协议格式无效")
 	case errors.Is(err, accountapp.ErrStaticCredentialRotationUnsupported):
 		writeError(response, http.StatusUnprocessableEntity,
 			"static_credential_rotation_unsupported", "当前凭据类型不支持该接口编辑")

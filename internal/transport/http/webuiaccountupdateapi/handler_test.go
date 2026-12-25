@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -230,7 +231,7 @@ func TestUpdatePreservesUnspecifiedCredentialFields(t *testing.T) {
 			if editor.calls[0].accountRef != accountRef {
 				t.Fatalf("Edit() accountRef = %q, want %q", editor.calls[0].accountRef, accountRef)
 			}
-			if editor.calls[0].edit != testCase.want {
+			if !reflect.DeepEqual(editor.calls[0].edit, testCase.want) {
 				t.Fatalf("Edit() edit = %+v, want %+v", editor.calls[0].edit, testCase.want)
 			}
 

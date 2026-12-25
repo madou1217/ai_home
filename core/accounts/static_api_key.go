@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -22,7 +23,107 @@ var (
 	ErrInvalidStaticAPIKey = errors.New("静态 API Key 凭据无效")
 	// ErrInvalidStaticBaseURL 表示静态账号绑定的 Base URL 格式无效。
 	ErrInvalidStaticBaseURL = errors.New("静态账号 Base URL 无效")
+	// ErrInvalidStaticAPIKeyProfile 表示客户端 personal provider 配置（协议/模型）无效。
+	ErrInvalidStaticAPIKeyProfile = errors.New("静态 API Key 客户端模型配置无效")
 )
+
+const (
+	// maxStaticAPIKeyModelIDs 限制单个账号可声明的个人模型数量。
+	maxStaticAPIKeyModelIDs = 64
+	// maxStaticAPIKeyModelIDLength 限制单个模型 ID 的长度。
+	maxStaticAPIKeyModelIDLength = 200
+	// maxStaticAPIKeyProtocolLength 限制协议 ID 的长度。
+	maxStaticAPIKeyProtocolLength = 64
+)
+
+// StaticAPIKeyClientProfile 是静态 API Key 账号在官方原生客户端里作为自定义
+// personal provider 的配置：模型列表与线协议。
+//
+// 它不参与身份种子：同一把密钥与同一个 Base URL 仍然是同一账号，改模型或
+// 协议属于原地编辑，而不是新账号。
+type StaticAPIKeyClientProfile struct {
+	ModelIDs []string
+	Protocol string
+}
+
+// NewStaticAPIKeyClientProfile 归一化并校验客户端 personal provider 配置。
+// 空输入返回空 profile（不是错误），表示使用 Provider 合同的默认值。
+func NewStaticAPIKeyClientProfile(modelIDs []string, protocol string) (*StaticAPIKeyClientProfile, error) {
+	normalizedModels, err := normalizeStaticModelIDs(modelIDs)
+	if err != nil {
+		return nil, err
+	}
+	normalizedProtocol, err := normalizeStaticProtocol(protocol)
+	if err != nil {
+		return nil, err
+	}
+	return &StaticAPIKeyClientProfile{
+		ModelIDs: normalizedModels,
+		Protocol: normalizedProtocol,
+	}, nil
+}
+
+func normalizeStaticModelIDs(modelIDs []string) ([]string, error) {
+	if len(modelIDs) == 0 {
+		return nil, nil
+	}
+	normalized := make([]string, 0, len(modelIDs))
+	seen := make(map[string]struct{}, len(modelIDs))
+	for _, model := range modelIDs {
+		trimmed := strings.TrimSpace(model)
+		if trimmed == "" {
+			continue
+		}
+		if len(trimmed) > maxStaticAPIKeyModelIDLength || strings.IndexFunc(trimmed, isStaticModelSeparator) >= 0 {
+			return nil, ErrInvalidStaticAPIKeyProfile
+		}
+		if _, duplicated := seen[trimmed]; duplicated {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		normalized = append(normalized, trimmed)
+	}
+	if len(normalized) == 0 {
+		return nil, nil
+	}
+	if len(normalized) > maxStaticAPIKeyModelIDs {
+		return nil, ErrInvalidStaticAPIKeyProfile
+	}
+	return normalized, nil
+}
+
+func normalizeStaticProtocol(protocol string) (string, error) {
+	trimmed := strings.ToLower(strings.TrimSpace(protocol))
+	if trimmed == "" {
+		return "", nil
+	}
+	if len(trimmed) > maxStaticAPIKeyProtocolLength || !isStaticProtocolToken(trimmed) {
+		return "", ErrInvalidStaticAPIKeyProfile
+	}
+	return trimmed, nil
+}
+
+// isStaticModelSeparator 拒绝模型 ID 里的空白与控制字符：模型 ID 是客户端
+// 配置里的单个 token，不应包含换行或空格。
+func isStaticModelSeparator(character rune) bool {
+	return character < 0x20 || character == 0x7f || unicode.IsSpace(character)
+}
+
+// isStaticProtocolToken 约束协议 ID 为小写字母开头的字母/数字/连字符。
+func isStaticProtocolToken(value string) bool {
+	for index, character := range value {
+		isLower := character >= 'a' && character <= 'z'
+		isDigit := character >= '0' && character <= '9'
+		if isLower || (isDigit && index > 0) {
+			continue
+		}
+		if index > 0 && character == '-' {
+			continue
+		}
+		return false
+	}
+	return value != ""
+}
 
 // StaticAPIKeyInput 是创建通用只读 StaticAPIKeyAuth 所需的输入。
 //
@@ -35,6 +136,9 @@ type StaticAPIKeyInput struct {
 	ProviderID string
 	APIKey     string
 	BaseURL    string
+	// ClientProfile 是可选的客户端 personal provider 配置（模型/协议）；
+	// nil 表示该账号没有这类配置，由 Provider 投影使用合同默认值。
+	ClientProfile *StaticAPIKeyClientProfile
 }
 
 // StaticAPIKeyAuth 是构造后不可变的通用静态 API Key 凭据。
@@ -44,6 +148,8 @@ type StaticAPIKeyAuth struct {
 	baseURL      string
 	fingerprint  string
 	identitySeed string
+	modelIDs     []string
+	protocol     string
 }
 
 // NewStaticAPIKeyAuth 校验 Provider、密钥和可选端点，构建通用只读静态 API Key 凭据。
@@ -60,6 +166,16 @@ func NewStaticAPIKeyAuth(input StaticAPIKeyInput) (*StaticAPIKeyAuth, error) {
 	if err != nil {
 		return nil, err
 	}
+	var modelIDs []string
+	var protocol string
+	if input.ClientProfile != nil {
+		profile, profileErr := NewStaticAPIKeyClientProfile(input.ClientProfile.ModelIDs, input.ClientProfile.Protocol)
+		if profileErr != nil {
+			return nil, profileErr
+		}
+		modelIDs = profile.ModelIDs
+		protocol = profile.Protocol
+	}
 	digest := sha256.Sum256([]byte(apiKey))
 	fingerprint := hex.EncodeToString(digest[:])[:16]
 	return &StaticAPIKeyAuth{
@@ -68,6 +184,8 @@ func NewStaticAPIKeyAuth(input StaticAPIKeyInput) (*StaticAPIKeyAuth, error) {
 		baseURL:      baseURL,
 		fingerprint:  fingerprint,
 		identitySeed: fmt.Sprintf("api_key:%s:%s:%s", providerID, baseURL, fingerprint),
+		modelIDs:     modelIDs,
+		protocol:     protocol,
 	}, nil
 }
 
@@ -114,6 +232,33 @@ func (auth *StaticAPIKeyAuth) Fingerprint() string {
 		return ""
 	}
 	return auth.fingerprint
+}
+
+// ModelIDs 返回客户端 personal provider 的模型列表副本（可能为空）。
+func (auth *StaticAPIKeyAuth) ModelIDs() []string {
+	if auth == nil || len(auth.modelIDs) == 0 {
+		return nil
+	}
+	return append([]string(nil), auth.modelIDs...)
+}
+
+// Protocol 返回客户端 personal provider 的线协议（可能为空，表示用合同默认值）。
+func (auth *StaticAPIKeyAuth) Protocol() string {
+	if auth == nil {
+		return ""
+	}
+	return auth.protocol
+}
+
+// ClientProfile 返回当前客户端 personal provider 配置；没有配置时返回 nil。
+func (auth *StaticAPIKeyAuth) ClientProfile() *StaticAPIKeyClientProfile {
+	if auth == nil || (len(auth.modelIDs) == 0 && auth.protocol == "") {
+		return nil
+	}
+	return &StaticAPIKeyClientProfile{
+		ModelIDs: auth.ModelIDs(),
+		Protocol: auth.protocol,
+	}
 }
 
 // String 返回脱敏后的凭据摘要，绝不泄露原始密钥。

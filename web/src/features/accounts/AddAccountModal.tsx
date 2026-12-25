@@ -7,6 +7,7 @@ import { resolveOrderedDirection, useSurfaceSwitch } from '@/hooks/use-surface-s
 import { flushActiveTransitionSync } from '@/services/view-transition';
 import {
   PROVIDER_AUTH_OPTIONS,
+  getProviderMeta,
   getProviderSiteLabel,
   providerFamilies,
 } from '@/providers/catalog';
@@ -53,6 +54,16 @@ export function AddAccountModal({
   const selectedAuth = splitAuthOptionValue(Form.useWatch('authMode', form));
   const selectedAuthMode = selectedAuth.authMode;
   const kiroLoginProvider = Form.useWatch('kiroLoginProvider', form) as KiroLoginProvider | undefined;
+  // 声明了 apiKeyProfile 的 Provider（当前是 ZCode）在 API Key 模式下可以指定
+  // 客户端 personal provider 的协议与模型；选项全部来自 Provider 合同。
+  const apiKeyProfile = selectedProvider ? getProviderMeta(selectedProvider).apiKeyProfile : undefined;
+  const watchedProtocol = Form.useWatch('protocol', form) as string | undefined;
+  const effectiveProtocol = apiKeyProfile
+    ? apiKeyProfile.protocols.find((protocol) => protocol.id === (watchedProtocol || apiKeyProfile.defaultProtocol))
+    : undefined;
+  const apiKeyBaseURLRequired = Boolean(
+    apiKeyProfile && selectedAuthMode === 'api-key' && effectiveProtocol && !effectiveProtocol.defaultBaseUrl,
+  );
   useFormSubmitTransitionGuard(form);
   const { surfaceRef: authStepSurfaceRef, switchSurface: switchAuthStepSurface } = useSurfaceSwitch<HTMLDivElement>();
   const providerAuthOptions = selectedProvider
@@ -259,10 +270,15 @@ export function AddAccountModal({
             {selectedProvider !== 'gemini' && (
               <Form.Item
                 name="baseUrl"
-                label="接口地址（可选）"
+                label={apiKeyBaseURLRequired ? '接口地址' : '接口地址（可选）'}
+                rules={apiKeyBaseURLRequired
+                  ? [{ required: true, message: '所选协议没有默认接入点，请填写接口地址' }]
+                  : []}
                 help={
                   selectedProvider === 'opencode'
                     ? '默认使用 OpenCode Go 端点 https://opencode.ai/zen/go/v1，支持全量 Zen / Go 模型；亦可指定 Zen 端点 https://opencode.ai/zen/v1 或自定义反代'
+                    : apiKeyProfile
+                    ? '选择 OpenAI / Google 等协议时填写对应的兼容接入点（例如 OpenAI Chat Completions 的 https://api.example.com/v1）；Anthropic Messages 可留空使用默认地址。'
                     : '用于中转服务或自定义网关'
                 }
               >
@@ -272,6 +288,36 @@ export function AddAccountModal({
                 />
               </Form.Item>
             )}
+
+            {selectedAuthMode === 'api-key' && apiKeyProfile ? (
+              <>
+                <Form.Item
+                  name="protocol"
+                  label="协议"
+                  extra={`默认使用 ${apiKeyProfile.protocols.find((protocol) => protocol.id === apiKeyProfile.defaultProtocol)?.label || apiKeyProfile.defaultProtocol}；协议会写入客户端的个人 provider 配置。`}
+                >
+                  <Select
+                    size="large"
+                    allowClear
+                    placeholder={apiKeyProfile.protocols.find((protocol) => protocol.id === apiKeyProfile.defaultProtocol)?.label}
+                    options={apiKeyProfile.protocols.map((protocol) => ({
+                      value: protocol.id,
+                      label: protocol.label,
+                    }))}
+                  />
+                </Form.Item>
+                <Form.Item
+                  name="modelIds"
+                  label="模型 ID（可选）"
+                  extra={`逗号或换行分隔；留空使用默认模型：${apiKeyProfile.defaultModels.join('、')}。`}
+                >
+                  <Input.TextArea
+                    autoSize={{ minRows: 2, maxRows: 4 }}
+                    placeholder={apiKeyProfile.defaultModels.join(', ')}
+                  />
+                </Form.Item>
+              </>
+            ) : null}
           </>
         ) : null}
 

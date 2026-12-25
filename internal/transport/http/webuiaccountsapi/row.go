@@ -58,6 +58,10 @@ type Row struct {
 	AuthPendingStale bool   `json:"authPendingStale"`
 	AuthPendingAgeMs int64  `json:"authPendingAgeMs"`
 	BaseURL          string `json:"baseUrl"`
+	// ModelIDs / Protocol 是静态 API Key 账号的客户端 personal provider 配置
+	// （ZCode 的 personalModelIds 与 api.type）；OAuth 账号为空。
+	ModelIDs []string `json:"modelIds,omitempty"`
+	Protocol string   `json:"protocol,omitempty"`
 
 	// Vendor 是账号绑定的双协议厂商能力（见 vendor_capability.go）；未知厂商为 null。
 	Vendor                    *VendorCapability `json:"vendor"`
@@ -112,10 +116,14 @@ type accountFact struct {
 	HasCredential     int64
 	CredentialKind    string
 	CredentialBaseURL string
-	UIDisplayName     string
-	UIAuthMode        string
-	UIAPIKeyMode      int64
-	UIOAuthPending    int64
+	// CredentialModelIDsJSON / CredentialProtocol 是静态凭据 JSON 里的
+	// model_ids / protocol；非静态或旧凭据为空串。
+	CredentialModelIDsJSON string
+	CredentialProtocol     string
+	UIDisplayName          string
+	UIAuthMode             string
+	UIAPIKeyMode           int64
+	UIOAuthPending         int64
 	// UIStateUpdatedAtMS 是账号 UI 状态的更新时间；用于派生 oauth pending 的 age/stale。
 	UIStateUpdatedAtMS int64
 	UIBaseURL          string
@@ -158,6 +166,9 @@ var filledRowFields = []string{
 	"configured",
 	"isDefault",
 	"modelCount",
+	// modelIds / protocol 从 Go 写入的静态凭据 JSON 派生，Node 行没有对应事实。
+	"modelIds",
+	"protocol",
 	// vendor 由共享厂商契约 + Go 独占凭据地址派生，Node 行没有对应事实。
 	"vendor",
 }
@@ -321,6 +332,7 @@ func newRow(fact accountFact) Row {
 	}
 	row.ZcodeRegion = resolveZcodeRegion(fact.Provider, fact.ZcodeRegion)
 	row.SharedAccountKey = strings.TrimSpace(fact.SharedAccountKey)
+	row.ModelIDs, row.Protocol = credentialClientProfileForDisplay(fact)
 	row.Vendor = resolveVendorCapability(baseURL)
 	row.SchedulableStatus, row.SchedulableReason = resolveSchedulableStatus(
 		configured,

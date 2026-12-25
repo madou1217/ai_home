@@ -919,6 +919,21 @@ func builtinZcode() Definition {
 		// 目录登记裸 id（glm-5.3），客户端会用 `zcode/glm-5.3` / `zai/glm-5.3`
 		// 这种显式归属写法；声明后入口把它还原成裸 id 并钉死本 Provider。
 		ModelPrefix: &ModelPrefix{Supported: true, Aliases: []string{"zai"}},
+		// API Key 账号走官方 CLI 的 personal provider 配置
+		// （~/.zcode/v2/provider_config.json）：协议与 personalModelIds 由启动器写入。
+		// 官方 CLI 0.18.x 支持下列五种 api.type；Anthropic Messages 是 aih 既有默认，
+		// 其余协议没有 ZCode 内置默认接入点，必须由账号显式提供 Base URL。
+		APIKeyClientProfile: &APIKeyClientProfile{
+			DefaultProtocol: "anthropic-messages",
+			Protocols: []APIKeyClientProtocol{
+				{ID: "anthropic-messages", Label: "Anthropic Messages", DefaultBaseURL: ZCodeBaseURL},
+				{ID: "openai-chat-completions", Label: "OpenAI Chat Completions"},
+				{ID: "openai-responses", Label: "OpenAI Responses"},
+				{ID: "google-interactions", Label: "Google Interactions"},
+				{ID: "google-generative-ai", Label: "Google Generative AI"},
+			},
+			DefaultModels: []string{"GLM-5.4", "GLM-5.3", "GLM-5.3-Flash"},
+		},
 		AuthOptions: []AuthOption{
 			// 两个**正交维度**，策略名是 `<区域>:<流程>`：
 			//   区域：zai（国际站 chat.z.ai）/ bigmodel（国内站 bigmodel.cn）——

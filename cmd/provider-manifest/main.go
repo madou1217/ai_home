@@ -31,22 +31,25 @@ type clientDefinition struct {
 	ID string `json:"id"`
 	// Family/Site 让浏览器按产品族聚合国内站/国际站，而不必在 UI 层硬编码
 	// 任何 provider 名单。聚合只影响展示，账号仍挂在具体 provider 上。
-	Family            string                 `json:"family"`
-	Site              providers.Site         `json:"site"`
-	Label             string                 `json:"label"`
-	Short             string                 `json:"short"`
-	TerminalIcon      string                 `json:"terminalIcon"`
-	TerminalIconAsset string                 `json:"terminalIconAsset"`
-	AccentVar         string                 `json:"accentVar"`
-	SoftVar           string                 `json:"softVar"`
-	TagColor          string                 `json:"tagColor"`
+	Family            string         `json:"family"`
+	Site              providers.Site `json:"site"`
+	Label             string         `json:"label"`
+	Short             string         `json:"short"`
+	TerminalIcon      string         `json:"terminalIcon"`
+	TerminalIconAsset string         `json:"terminalIconAsset"`
+	AccentVar         string         `json:"accentVar"`
+	SoftVar           string         `json:"softVar"`
+	TagColor          string         `json:"tagColor"`
 	// APIHost 是默认 API 域名（展示用）：账号只有 baseUrl 时，前端据此回落到
 	// 厂商默认域名。放进契约是为了让前端**不必**维护 `Record<Provider, string>`
 	// 那张手写表——漏项会在全量 TS 编译时报 TS2739（workbuddycn/cline 曾漏）。
-	APIHost           string                 `json:"apiHost,omitempty"`
-	Capabilities      []providers.Capability `json:"capabilities"`
-	AuthOptions       []providers.AuthOption `json:"authOptions"`
-	Clients           clientSupport          `json:"clients"`
+	APIHost      string                 `json:"apiHost,omitempty"`
+	Capabilities []providers.Capability `json:"capabilities"`
+	AuthOptions  []providers.AuthOption `json:"authOptions"`
+	Clients      clientSupport          `json:"clients"`
+	// APIKeyProfile 是 API Key 账号在官方客户端里的 personal provider 事实；
+	// nil 表示该 Provider 没有这类配置，表单不渲染模型/协议字段。
+	APIKeyProfile *providers.APIKeyClientProfile `json:"apiKeyProfile,omitempty"`
 }
 
 // legacyProvider 在旧版扁平展示投影里补上 family/site。
@@ -136,6 +139,7 @@ func buildClientDefinitions(manifest providers.Manifest) []clientDefinition {
 			APIHost:           presentation.APIHost,
 			Capabilities:      definition.Capabilities,
 			AuthOptions:       definition.AuthOptions,
+			APIKeyProfile:     definition.APIKeyClientProfile,
 			Clients: clientSupport{
 				CLI:     definition.Clients.CLI,
 				Desktop: definition.Clients.Desktop,
@@ -243,9 +247,23 @@ func renderClientTypeScript(manifest providers.Manifest) ([]byte, error) {
 	output.WriteString("  readonly apiHost?: string;\n")
 	output.WriteString("  readonly capabilities: readonly string[];\n")
 	output.WriteString("  readonly clients: { readonly cli: boolean; readonly desktop: boolean };\n")
+	output.WriteString("  /** API Key 账号在官方客户端里的 personal provider 事实；缺省表示没有该配置。 */\n")
+	output.WriteString("  readonly apiKeyProfile?: {\n")
+	output.WriteString("    readonly defaultProtocol: string;\n")
+	output.WriteString("    readonly protocols: readonly {\n")
+	output.WriteString("      readonly id: string;\n")
+	output.WriteString("      readonly label: string;\n")
+	output.WriteString("      readonly defaultBaseUrl?: string;\n")
+	output.WriteString("    }[];\n")
+	output.WriteString("    readonly defaultModels: readonly string[];\n")
+	output.WriteString("  };\n")
 	output.WriteString("}\n\n")
 	output.WriteString("/** 按产品顺序排列的 Provider ID。 */\n")
 	output.WriteString("export const PROVIDER_IDS = Object.freeze(PROVIDER_DEFINITIONS.map((definition) => definition.id));\n\n")
+	output.WriteString("/** 读取可选的 API Key 客户端配置；未声明的 Provider 返回 undefined。 */\n")
+	output.WriteString("function apiKeyProfileOf(definition: unknown): ProviderCatalogEntry['apiKeyProfile'] {\n")
+	output.WriteString("  return (definition as { readonly apiKeyProfile?: ProviderCatalogEntry['apiKeyProfile'] }).apiKeyProfile;\n")
+	output.WriteString("}\n\n")
 	output.WriteString("/** 由同一生成源构建的 Provider 展示目录。 */\n")
 	output.WriteString("export const PROVIDER_CATALOG = Object.freeze(Object.fromEntries(\n")
 	output.WriteString("  PROVIDER_DEFINITIONS.map((definition) => [definition.id, {\n")
@@ -262,6 +280,7 @@ func renderClientTypeScript(manifest providers.Manifest) ([]byte, error) {
 	output.WriteString("    apiHost: definition.apiHost,\n")
 	output.WriteString("    capabilities: definition.capabilities,\n")
 	output.WriteString("    clients: definition.clients,\n")
+	output.WriteString("    apiKeyProfile: apiKeyProfileOf(definition),\n")
 	output.WriteString("  }]),\n")
 	output.WriteString(") as unknown as Readonly<Record<ProviderId, ProviderCatalogEntry>>);\n\n")
 	output.WriteString("/** 账号添加界面直接消费的认证选项目录。 */\n")
@@ -309,6 +328,10 @@ func renderClientJavaScript(manifest providers.Manifest) ([]byte, error) {
 	output.Write(bytes.TrimSpace(definitionsJSON))
 	output.WriteString(";\n\n")
 	output.WriteString("export const PROVIDER_IDS = Object.freeze(PROVIDER_DEFINITIONS.map((definition) => definition.id));\n\n")
+	output.WriteString("/** 读取可选的 API Key 客户端配置；未声明的 Provider 返回 undefined。 */\n")
+	output.WriteString("function apiKeyProfileOf(definition) {\n")
+	output.WriteString("  return definition.apiKeyProfile;\n")
+	output.WriteString("}\n\n")
 	output.WriteString("export const PROVIDER_CATALOG = Object.freeze(Object.fromEntries(\n")
 	output.WriteString("  PROVIDER_DEFINITIONS.map((definition) => [definition.id, {\n")
 	output.WriteString("    id: definition.id,\n")
@@ -324,6 +347,7 @@ func renderClientJavaScript(manifest providers.Manifest) ([]byte, error) {
 	output.WriteString("    apiHost: definition.apiHost,\n")
 	output.WriteString("    capabilities: definition.capabilities,\n")
 	output.WriteString("    clients: definition.clients,\n")
+	output.WriteString("    apiKeyProfile: apiKeyProfileOf(definition),\n")
 	output.WriteString("  }]),\n")
 	output.WriteString("));\n\n")
 	output.WriteString("export const PROVIDER_AUTH_OPTIONS = Object.freeze(Object.fromEntries(\n")

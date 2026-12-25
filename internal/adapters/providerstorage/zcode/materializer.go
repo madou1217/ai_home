@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/madou1217/ai_home/application/accountprojection"
 	accountapp "github.com/madou1217/ai_home/application/accounts"
@@ -39,11 +41,18 @@ const (
 	zcodeAPIKeyProviderID      = "aih-zcode-api-key"
 	zcodeAPIKeyProviderName    = "ZCode API Key"
 	zcodePersonalAPIKeyGroup   = "standard-personal"
-	zcodeAPIKeyPersonalModels  = "GLM-5.4,GLM-5.3,GLM-5.3-Flash"
 	zcodeOAuthProviderIDPrefix = "account:"
 	zcodeAuthSourceOAuth       = "oauth"
 	zcodeAuthSourceKeySuffix   = ":auth-source"
 	zcodeIdentityKeySuffix     = ":identity"
+)
+
+var (
+	// 客户端 personal provider 的协议与默认模型以 Provider 合同为唯一事实源
+	// （core/providers 的 APIKeyClientProfile）；这里只缓存内置合同查询结果。
+	builtinDefinitionOnce sync.Once
+	builtinDefinition     providers.Definition
+	builtinDefinitionErr  error
 )
 
 // Materializer 把 ZCode 凭据写成 CLI 读取的 credentials.json/config.json/provider_config.json。
@@ -156,11 +165,32 @@ func materializeAPIKey(credential *accountcore.StaticAPIKeyAuth, root string) ([
 	if apiKey == "" {
 		return nil, ErrUnsupportedCredential
 	}
+	definition, err := zcodeDefinition()
+	if err != nil {
+		return nil, err
+	}
+	if definition.APIKeyClientProfile == nil {
+		return nil, ErrUnsupportedCredential
+	}
+	selection, err := definition.ResolveAPIKeyClientProfile(
+		credential.Protocol(),
+		credential.ModelIDs(),
+		strings.TrimSpace(credential.BaseURL()),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUnsupportedCredential, err)
+	}
 	baseURL := strings.TrimSpace(credential.BaseURL())
 	if baseURL == "" {
-		baseURL = providers.ZCodeBaseURL
+		baseURL = strings.TrimSpace(selection.Protocol.DefaultBaseURL)
 	}
-	write, needed, err := ensureAPIKeyProviderConfig(root, apiKey, baseURL)
+	write, needed, err := ensureAPIKeyProviderConfig(
+		root,
+		apiKey,
+		baseURL,
+		selection.Protocol.ID,
+		selection.Models,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -168,6 +198,24 @@ func materializeAPIKey(credential *accountcore.StaticAPIKeyAuth, root string) ([
 		return nil, nil
 	}
 	return []accountprojection.ArtifactWrite{write}, nil
+}
+
+// zcodeDefinition 返回内置 ZCode 合同，作为协议/默认模型的唯一事实源。
+func zcodeDefinition() (providers.Definition, error) {
+	builtinDefinitionOnce.Do(func() {
+		catalog, err := providers.NewCatalog(providers.BuiltinManifest())
+		if err != nil {
+			builtinDefinitionErr = err
+			return
+		}
+		definition, found := catalog.Get(ProviderID)
+		if !found {
+			builtinDefinitionErr = ErrUnsupportedCredential
+			return
+		}
+		builtinDefinition = definition
+	})
+	return builtinDefinition, builtinDefinitionErr
 }
 
 // Capture 读取 CLI 落盘的凭据（可能是 enc:v1 / enc:v2:env）并重建账号凭据。
@@ -401,7 +449,13 @@ func ensureOAuthProviderConfig(root string, providerID string) (accountprojectio
 	return accountprojection.ArtifactWrite{Path: path, Data: encoded, Mode: 0o600}, true, nil
 }
 
-func ensureAPIKeyProviderConfig(root string, apiKey string, baseURL string) (accountprojection.ArtifactWrite, bool, error) {
+func ensureAPIKeyProviderConfig(
+	root string,
+	apiKey string,
+	baseURL string,
+	protocol string,
+	modelIDs []string,
+) (accountprojection.ArtifactWrite, bool, error) {
 	path := filepath.Join(root, providerConfigFile)
 	existingRaw, found := readJSONDocument(path)
 	document, existingErr := decodeJSONObject(existingRaw)
@@ -430,8 +484,8 @@ func ensureAPIKeyProviderConfig(root string, apiKey string, baseURL string) (acc
 		}
 		providerRules = append(providerRules, entry)
 	}
-	models := make([]any, 0, 3)
-	for _, model := range strings.Split(zcodeAPIKeyPersonalModels, ",") {
+	models := make([]any, 0, len(modelIDs))
+	for _, model := range modelIDs {
 		if trimmed := strings.TrimSpace(model); trimmed != "" {
 			models = append(models, trimmed)
 		}
@@ -442,7 +496,7 @@ func ensureAPIKeyProviderConfig(root string, apiKey string, baseURL string) (acc
 		"config": map[string]any{
 			"group":            zcodePersonalAPIKeyGroup,
 			"access":           map[string]any{"type": "api-key", "apiKey": apiKey},
-			"api":              map[string]any{"type": "anthropic-messages", "baseUrl": baseURL},
+			"api":              map[string]any{"type": protocol, "baseUrl": baseURL},
 			"personalModelIds": models,
 		},
 	})
@@ -458,11 +512,23 @@ func ensureAPIKeyProviderConfig(root string, apiKey string, baseURL string) (acc
 	if _, found := modelRules["manualProviderModelRules"]; !found {
 		modelRules["manualProviderModelRules"] = []any{}
 	}
+	defaultModelID := zcodeDefaultModelID
+	if len(modelIDs) > 0 && strings.TrimSpace(modelIDs[0]) != "" {
+		defaultModelID = strings.TrimSpace(modelIDs[0])
+	}
 	defaultSelection := nestedObject(config, "defaultModelSelection")
-	if defaultSelection == nil || strings.TrimSpace(stringValue(defaultSelection["providerId"])) != zcodeAPIKeyProviderID {
+	selectionProviderID := ""
+	selectionModelID := ""
+	if defaultSelection != nil {
+		selectionProviderID = strings.TrimSpace(stringValue(defaultSelection["providerId"]))
+		selectionModelID = strings.TrimSpace(stringValue(defaultSelection["modelId"]))
+	}
+	// 默认模型必须落在本次写入的 personalModelIds 内；旧默认值（例如 GLM-5.4）
+	// 在被用户替换出模型列表后会让 CLI 选到不存在的模型，因此跟随列表首项。
+	if selectionProviderID != zcodeAPIKeyProviderID || !containsModelID(modelIDs, selectionModelID) {
 		config["defaultModelSelection"] = map[string]any{
 			"providerId": zcodeAPIKeyProviderID,
-			"modelId":    zcodeDefaultModelID,
+			"modelId":    defaultModelID,
 		}
 	}
 	encoded, err := json.Marshal(document)
@@ -473,6 +539,19 @@ func ensureAPIKeyProviderConfig(root string, apiKey string, baseURL string) (acc
 		return accountprojection.ArtifactWrite{}, false, nil
 	}
 	return accountprojection.ArtifactWrite{Path: path, Data: encoded, Mode: 0o600}, true, nil
+}
+
+// containsModelID 判断模型 ID 是否在列表内（精确匹配，模型 ID 大小写敏感）。
+func containsModelID(modelIDs []string, modelID string) bool {
+	if strings.TrimSpace(modelID) == "" {
+		return false
+	}
+	for _, candidate := range modelIDs {
+		if strings.TrimSpace(candidate) == modelID {
+			return true
+		}
+	}
+	return false
 }
 
 func hasDefaultModelSelection(document map[string]any) bool {

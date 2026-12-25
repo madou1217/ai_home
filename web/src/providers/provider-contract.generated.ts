@@ -429,6 +429,37 @@ export const PROVIDER_DEFINITIONS = [
     "clients": {
       "cli": true,
       "desktop": true
+    },
+    "apiKeyProfile": {
+      "defaultProtocol": "anthropic-messages",
+      "protocols": [
+        {
+          "id": "anthropic-messages",
+          "label": "Anthropic Messages",
+          "defaultBaseUrl": "https://open.bigmodel.cn/api/anthropic"
+        },
+        {
+          "id": "openai-chat-completions",
+          "label": "OpenAI Chat Completions"
+        },
+        {
+          "id": "openai-responses",
+          "label": "OpenAI Responses"
+        },
+        {
+          "id": "google-interactions",
+          "label": "Google Interactions"
+        },
+        {
+          "id": "google-generative-ai",
+          "label": "Google Generative AI"
+        }
+      ],
+      "defaultModels": [
+        "GLM-5.4",
+        "GLM-5.3",
+        "GLM-5.3-Flash"
+      ]
     }
   },
   {
@@ -653,10 +684,25 @@ export interface ProviderCatalogEntry {
   readonly apiHost?: string;
   readonly capabilities: readonly string[];
   readonly clients: { readonly cli: boolean; readonly desktop: boolean };
+  /** API Key 账号在官方客户端里的 personal provider 事实；缺省表示没有该配置。 */
+  readonly apiKeyProfile?: {
+    readonly defaultProtocol: string;
+    readonly protocols: readonly {
+      readonly id: string;
+      readonly label: string;
+      readonly defaultBaseUrl?: string;
+    }[];
+    readonly defaultModels: readonly string[];
+  };
 }
 
 /** 按产品顺序排列的 Provider ID。 */
 export const PROVIDER_IDS = Object.freeze(PROVIDER_DEFINITIONS.map((definition) => definition.id));
+
+/** 读取可选的 API Key 客户端配置；未声明的 Provider 返回 undefined。 */
+function apiKeyProfileOf(definition: unknown): ProviderCatalogEntry['apiKeyProfile'] {
+  return (definition as { readonly apiKeyProfile?: ProviderCatalogEntry['apiKeyProfile'] }).apiKeyProfile;
+}
 
 /** 由同一生成源构建的 Provider 展示目录。 */
 export const PROVIDER_CATALOG = Object.freeze(Object.fromEntries(
@@ -674,6 +720,7 @@ export const PROVIDER_CATALOG = Object.freeze(Object.fromEntries(
     apiHost: definition.apiHost,
     capabilities: definition.capabilities,
     clients: definition.clients,
+    apiKeyProfile: apiKeyProfileOf(definition),
   }]),
 ) as unknown as Readonly<Record<ProviderId, ProviderCatalogEntry>>);
 

@@ -24,7 +24,7 @@ import type {
   Provider
 } from '@/types';
 import { providerNames } from '@/components/chat/ProviderIcon';
-import { PROVIDER_AUTH_OPTIONS } from '@/providers/catalog';
+import { getProviderMeta, PROVIDER_AUTH_OPTIONS } from '@/providers/catalog';
 import {
   applyAccountTokenUsageDelta,
   canCopyAccountEmail,
@@ -74,6 +74,20 @@ import { useWebTerminalManager } from '@/features/web-terminal/web-terminal-cont
 // 不走登录任务、直接调注册接口的认证方式（与 handleAdd 的分支判定同源）：这些方式没有任务弹窗，
 // 本机导入入口因此挂在添加账号弹窗上，而不是授权进度弹窗。
 const DIRECT_REGISTER_AUTH_MODES: AccountAuthMode[] = ['api-key', 'auth-token', 'vertex-ai'];
+
+// 把模型 ID 文本（逗号/空白/换行分隔）解析成去重列表；服务端同样会做归一化与校验。
+// 模型 ID 是客户端配置里的单个 token，不接受内部空白。
+function parseModelIdInput(raw: unknown): string[] {
+  const seen = new Set<string>();
+  const modelIds: string[] = [];
+  for (const token of String(raw ?? '').split(/[\s,，、;；]+/)) {
+    const value = token.trim();
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    modelIds.push(value);
+  }
+  return modelIds;
+}
 
 const ACCOUNT_REFRESH_FALLBACK_CLEAR_MS = 70_000;
 // 刷新作业的轮询兜底：watch 流不可用（WS 降级失败/连接占满）时仍能收尾。
@@ -507,6 +521,8 @@ export function useAccountActions({
       authMode: record.provider === 'claude' ? getClaudeCredentialMode(record) : 'api-key',
       apiKey: '',
       baseUrl: record.baseUrl || '',
+      modelIds: (record.modelIds || []).join(', '),
+      protocol: record.protocol || undefined,
       upstreamErrorRules: normalizeUpstreamErrorRulesForForm(record.upstreamErrorRules),
       upstreamErrorGroupIds: record.upstreamErrorGroupIds || [],
       clearErrorBlock: false
@@ -526,9 +542,20 @@ export function useAccountActions({
       // 直接提交会把账号上实际存在的地址清掉；只有地址真的变了才发送。
       const baseUrlChanged = String(values.baseUrl ?? '').trim()
         !== String(editingAccount.baseUrl ?? '').trim();
+      const providerProfile = getProviderMeta(editingAccount.provider).apiKeyProfile;
       const res = await accountsAPI.updateAccount(editingAccount.provider, editingAccount.accountRef, {
         apiKey: values.apiKey,
         ...(baseUrlChanged ? { baseUrl: values.baseUrl } : {}),
+        // 模型/协议只在 Provider 声明了 apiKeyProfile 时回传；表单已用账号现值回填，
+        // 因此「清空模型列表」就是回到合同默认模型。
+        ...(providerProfile
+          ? {
+              models: parseModelIdInput(values.modelIds),
+              // 显式回传协议（含空串）：清空 Select 表示回到默认协议，不能靠省略字段
+              // 表达，否则会保留账号上原来的自定义协议。
+              protocol: String(values.protocol || '').trim(),
+            }
+          : {}),
         ...(routingRulesEditable
           ? {
               upstreamErrorRules: values.upstreamErrorRules || [],
@@ -1328,10 +1355,19 @@ export function useAccountActions({
     let configPayload: any = undefined;
     const selectedAuth = splitAuthOptionValue(values.authMode);
     if (selectedAuth.authMode === 'api-key' || selectedAuth.authMode === 'auth-token') {
+      const providerProfile = getProviderMeta(String(values.provider || '')).apiKeyProfile;
       configPayload = {
         apiKey: values.apiKey,
         baseUrl: values.baseUrl,
-        credentialType: selectedAuth.authMode
+        credentialType: selectedAuth.authMode,
+        // 只有声明了 apiKeyProfile 的 Provider（当前是 ZCode）才携带模型/协议；
+        // 其它 Provider 传了会被服务端按「不支持该配置」拒绝。
+        ...(providerProfile
+          ? {
+              models: parseModelIdInput(values.modelIds),
+              ...(String(values.protocol || '').trim() ? { protocol: String(values.protocol).trim() } : {}),
+            }
+          : {}),
       };
     } else if (selectedAuth.authMode === 'vertex-ai') {
       configPayload = {

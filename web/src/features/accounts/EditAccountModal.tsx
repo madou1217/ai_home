@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Button, Checkbox, Form, Input, Radio, Space, Tabs } from 'antd';
+import { Button, Checkbox, Form, Input, Radio, Select, Space, Tabs } from 'antd';
 import { ModalForm } from '@ant-design/pro-components';
 import type { Account } from '@/types';
+import { getProviderMeta } from '@/providers/catalog';
 import './account-overlays.css';
 import { AccountConfigFilesPanel } from './AccountConfigFilesModal';
 import { UpstreamErrorRulesEditor } from './UpstreamErrorRulesEditor';
@@ -46,6 +47,16 @@ export function EditAccountModal({
     onClose();
     form.resetFields();
   };
+  // 声明了 apiKeyProfile 的 Provider（当前是 ZCode）在 API Key 模式下可以编辑
+  // 客户端 personal provider 的协议与模型；选项来自 Provider 合同。
+  const apiKeyProfile = provider ? getProviderMeta(provider).apiKeyProfile : undefined;
+  const watchedProtocol = Form.useWatch('protocol', form) as string | undefined;
+  const effectiveProtocol = apiKeyProfile
+    ? apiKeyProfile.protocols.find((protocol) => protocol.id === (watchedProtocol || apiKeyProfile.defaultProtocol))
+    : undefined;
+  const apiKeyBaseURLRequired = Boolean(
+    apiKeyProfile && effectiveAuthMode === 'api-key' && effectiveProtocol && !effectiveProtocol.defaultBaseUrl,
+  );
   // 可编辑项按用途分组，弹窗不再一路平铺到底。
   // forceRender 必须开：隐藏 Tab 里的 Form.Item 也要挂载，否则「切换认证方式后密钥必填」
   // 这类校验在提交时会被跳过。
@@ -81,10 +92,43 @@ export function EditAccountModal({
           <Form.Item
             name="baseUrl"
             label="接口地址"
-            extra="自定义反代或网关地址；留空表示恢复 Provider 官方地址。"
+            extra={apiKeyBaseURLRequired
+              ? '所选协议没有默认接入点，必须填写接口地址。'
+              : '自定义反代或网关地址；留空表示恢复 Provider 官方地址。'}
+            rules={apiKeyBaseURLRequired
+              ? [{ required: true, message: '所选协议没有默认接入点，请填写接口地址' }]
+              : []}
           >
             <Input placeholder="https://api.openai.com/v1" className="aih-mono-input" />
           </Form.Item>
+          {apiKeyProfile && effectiveAuthMode === 'api-key' ? (
+            <>
+              <Form.Item
+                name="protocol"
+                label="协议"
+                extra="协议会写入客户端的个人 provider 配置；留空使用默认协议。"
+              >
+                <Select
+                  allowClear
+                  placeholder={apiKeyProfile.protocols.find((protocol) => protocol.id === apiKeyProfile.defaultProtocol)?.label}
+                  options={apiKeyProfile.protocols.map((protocol) => ({
+                    value: protocol.id,
+                    label: protocol.label,
+                  }))}
+                />
+              </Form.Item>
+              <Form.Item
+                name="modelIds"
+                label="模型 ID（可选）"
+                extra={`逗号或换行分隔；留空使用默认模型：${apiKeyProfile.defaultModels.join('、')}。`}
+              >
+                <Input.TextArea
+                  autoSize={{ minRows: 2, maxRows: 4 }}
+                  placeholder={apiKeyProfile.defaultModels.join(', ')}
+                />
+              </Form.Item>
+            </>
+          ) : null}
         </>
       )
     },

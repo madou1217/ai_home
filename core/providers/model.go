@@ -141,6 +141,10 @@ type Definition struct {
 	// ModelPrefix 声明客户端用 `provider/model` 命名空间写法时是否解析该前缀。
 	// 未声明 = 不解析，请求按原模型字面量路由（行为不变）。
 	ModelPrefix *ModelPrefix `json:"modelPrefix,omitempty"`
+	// APIKeyClientProfile 声明该 Provider 的 API Key 账号在官方原生客户端里
+	// 作为自定义 personal provider 时可配置的协议与默认模型。
+	// 未声明 = 该类账号没有客户端侧模型配置项（表单不渲染、写入被拒绝）。
+	APIKeyClientProfile *APIKeyClientProfile `json:"apiKeyClientProfile,omitempty"`
 }
 
 // ModelPrefix 是 Provider 对 `provider/model` 命名空间前缀的声明。

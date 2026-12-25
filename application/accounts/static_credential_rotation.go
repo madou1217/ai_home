@@ -27,6 +27,8 @@ var (
 	ErrStaticCredentialEditIncomplete = errors.New("静态账号凭据编辑缺少必填字段")
 	// ErrStaticBaseURLUnsupported 表示当前认证模式不支持自定义 Base URL。
 	ErrStaticBaseURLUnsupported = errors.New("当前认证模式不支持自定义 Base URL")
+	// ErrStaticCredentialClientProfile 表示客户端 personal provider 的协议/模型配置无效。
+	ErrStaticCredentialClientProfile = errors.New("静态账号客户端模型配置无效")
 )
 
 // StaticCredentialEdit 是 WebUI 形态的静态凭据编辑命令：空密钥表示沿用当前密钥，
@@ -36,6 +38,13 @@ type StaticCredentialEdit struct {
 	BaseURL        string
 	IncludeBaseURL bool
 	AuthKind       string
+	// ModelIDs / IncludeModelIDs 与 Protocol / IncludeProtocol 是静态账号的
+	// 客户端 personal provider 配置：只有显式携带的字段才会被替换，未携带的
+	// 保持当前值；显式空值表示回到 Provider 合同默认。
+	ModelIDs        []string
+	IncludeModelIDs bool
+	Protocol        string
+	IncludeProtocol bool
 }
 
 // StaticCredentialRotation 是保持 AccountRef 不变的完整静态凭据轮换命令。
@@ -231,6 +240,9 @@ func (rotator *StaticCredentialRotator) Rotate(
 	if replacement.ProviderID() != account.ProviderID() {
 		return accountcore.Account{}, ErrInvalidStaticCredentialRotation
 	}
+	if err := rotator.validateClientProfile(replacement); err != nil {
+		return accountcore.Account{}, err
+	}
 	updatedAt, err := nextStaticCredentialRotationTime(
 		rotator.clock(),
 		account.UpdatedAt(),
@@ -287,11 +299,40 @@ func (rotator *StaticCredentialRotator) Edit(
 	return rotator.Rotate(ctx, accountRef, replacement)
 }
 
+// validateClientProfile 用 Provider 合同校验静态账号的客户端 personal provider 选择。
+//
+// 未声明 profile 的 Provider 收到协议/模型时 fail-closed，避免把用户输入静默丢弃。
+func (rotator *StaticCredentialRotator) validateClientProfile(credential Credential) error {
+	static, ok := credential.(*accountcore.StaticAPIKeyAuth)
+	if !ok || static == nil {
+		return nil
+	}
+	definition, found := rotator.catalog.Get(static.ProviderID())
+	if !found {
+		return ErrInvalidStaticCredentialRotation
+	}
+	if _, err := definition.ResolveAPIKeyClientProfile(
+		static.Protocol(),
+		static.ModelIDs(),
+		static.BaseURL(),
+	); err != nil {
+		return fmt.Errorf("%w: %v", ErrStaticCredentialClientProfile, err)
+	}
+	return nil
+}
+
 // replacementForEdit 只在 Provider 领域类型已知时构造替换凭据；未知形态 fail-closed。
 func replacementForEdit(current Credential, edit StaticCredentialEdit) (Credential, error) {
 	if edit.IncludeBaseURL && strings.TrimSpace(edit.BaseURL) != "" {
 		if _, err := accountcore.NormalizeStaticBaseURL(edit.BaseURL); err != nil {
 			return nil, err
+		}
+	}
+	// 模型/协议只属于通用静态 API Key 凭据；其它凭据形态收到这些字段时
+	// 必须拒绝，不能静默丢弃用户输入。
+	if edit.IncludeModelIDs || edit.IncludeProtocol {
+		if _, static := current.(*accountcore.StaticAPIKeyAuth); !static {
+			return nil, ErrStaticCredentialClientProfile
 		}
 	}
 	switch credential := current.(type) {
@@ -432,10 +473,23 @@ func replacementForEdit(current Credential, edit StaticCredentialEdit) (Credenti
 		if credential.ProviderID() == gemini.ProviderID && baseURL != "" {
 			return nil, ErrStaticBaseURLUnsupported
 		}
+		modelIDs := credential.ModelIDs()
+		if edit.IncludeModelIDs {
+			modelIDs = edit.ModelIDs
+		}
+		protocol := credential.Protocol()
+		if edit.IncludeProtocol {
+			protocol = edit.Protocol
+		}
+		clientProfile, profileErr := accountcore.NewStaticAPIKeyClientProfile(modelIDs, protocol)
+		if profileErr != nil {
+			return nil, profileErr
+		}
 		return accountcore.NewStaticAPIKeyAuth(accountcore.StaticAPIKeyInput{
-			ProviderID: credential.ProviderID(),
-			APIKey:     apiKey,
-			BaseURL:    baseURL,
+			ProviderID:    credential.ProviderID(),
+			APIKey:        apiKey,
+			BaseURL:       baseURL,
+			ClientProfile: clientProfile,
 		})
 	default:
 		return nil, ErrStaticCredentialRotationUnsupported

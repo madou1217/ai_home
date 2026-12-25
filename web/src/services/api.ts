@@ -1274,7 +1274,7 @@ export const accountsAPI = {
     return readAccountMutationResult(response.data, provider, accountRef).account;
   },
 
-  updateAccount: async (provider: string, accountRef: string, data: { apiKey?: string; baseUrl?: string; authMode?: string; credentialType?: string; upstreamErrorRules?: UpstreamErrorRule[]; upstreamErrorGroupIds?: string[]; clearErrorBlock?: boolean }): Promise<{ ok: boolean; account: Account }> => {
+  updateAccount: async (provider: string, accountRef: string, data: { apiKey?: string; baseUrl?: string; models?: string[]; protocol?: string; authMode?: string; credentialType?: string; upstreamErrorRules?: UpstreamErrorRule[]; upstreamErrorGroupIds?: string[]; clearErrorBlock?: boolean }): Promise<{ ok: boolean; account: Account }> => {
     const response = await api.post<{ ok: boolean; account: Account }>(`/webui/accounts/${provider}/${accountRef}/update`, data);
     return readAccountMutationResult(response.data, provider, accountRef);
   },

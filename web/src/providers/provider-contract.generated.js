@@ -429,6 +429,37 @@ export const PROVIDER_DEFINITIONS = [
     "clients": {
       "cli": true,
       "desktop": true
+    },
+    "apiKeyProfile": {
+      "defaultProtocol": "anthropic-messages",
+      "protocols": [
+        {
+          "id": "anthropic-messages",
+          "label": "Anthropic Messages",
+          "defaultBaseUrl": "https://open.bigmodel.cn/api/anthropic"
+        },
+        {
+          "id": "openai-chat-completions",
+          "label": "OpenAI Chat Completions"
+        },
+        {
+          "id": "openai-responses",
+          "label": "OpenAI Responses"
+        },
+        {
+          "id": "google-interactions",
+          "label": "Google Interactions"
+        },
+        {
+          "id": "google-generative-ai",
+          "label": "Google Generative AI"
+        }
+      ],
+      "defaultModels": [
+        "GLM-5.4",
+        "GLM-5.3",
+        "GLM-5.3-Flash"
+      ]
     }
   },
   {
@@ -617,6 +648,11 @@ export const PROVIDER_DEFINITIONS = [
 
 export const PROVIDER_IDS = Object.freeze(PROVIDER_DEFINITIONS.map((definition) => definition.id));
 
+/** 读取可选的 API Key 客户端配置；未声明的 Provider 返回 undefined。 */
+function apiKeyProfileOf(definition) {
+  return definition.apiKeyProfile;
+}
+
 export const PROVIDER_CATALOG = Object.freeze(Object.fromEntries(
   PROVIDER_DEFINITIONS.map((definition) => [definition.id, {
     id: definition.id,
@@ -632,6 +668,7 @@ export const PROVIDER_CATALOG = Object.freeze(Object.fromEntries(
     apiHost: definition.apiHost,
     capabilities: definition.capabilities,
     clients: definition.clients,
+    apiKeyProfile: apiKeyProfileOf(definition),
   }]),
 ));
 

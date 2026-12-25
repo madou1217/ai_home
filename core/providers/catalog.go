@@ -187,6 +187,12 @@ func cloneDefinition(source Definition) Definition {
 		prefix.Aliases = append([]string(nil), source.ModelPrefix.Aliases...)
 		target.ModelPrefix = &prefix
 	}
+	if source.APIKeyClientProfile != nil {
+		profile := *source.APIKeyClientProfile
+		profile.Protocols = append([]APIKeyClientProtocol(nil), source.APIKeyClientProfile.Protocols...)
+		profile.DefaultModels = append([]string(nil), source.APIKeyClientProfile.DefaultModels...)
+		target.APIKeyClientProfile = &profile
+	}
 	return target
 }
 

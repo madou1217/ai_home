@@ -590,6 +590,16 @@ export interface Account {
   displayNames?: AccountDisplayName[];
   baseUrl?: string;
   /**
+   * 静态 API Key 账号的客户端 personal provider 模型列表（目前是 ZCode 的
+   * personalModelIds）。空/缺省表示使用 Provider 合同默认模型。
+   */
+  modelIds?: string[];
+  /**
+   * 静态 API Key 账号的客户端线协议（目前是 ZCode provider_config 的 api.type）。
+   * 空/缺省表示使用 Provider 合同的默认协议。
+   */
+  protocol?: string;
+  /**
    * 服务端判定：该账号是否是「第三方/自建上游（new-api / one-api / 自建反代）的 API Key 账号」。
    * 只有它为 true 才允许编辑调度规则（账号级上游错误映射）——OAuth 登录态账号与指向厂商
    * 官方地址的账号返回标准错误码，没有可对齐的东西。判定唯一来源：
@@ -1129,6 +1139,9 @@ export interface AccountConfig {
   credentialType?: AccountAuthMode;
   projectId?: string;
   location?: string;
+  /** 客户端 personal provider 的模型列表与线协议（仅声明了 apiKeyProfile 的 Provider）。 */
+  models?: string[];
+  protocol?: string;
 }
 
 // 与 Go 契约的 authOptions 一一对应（core/providers/model.go 的 AuthMode）：

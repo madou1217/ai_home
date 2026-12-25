@@ -6,8 +6,10 @@ import (
 )
 
 type staticAPIKeyCredentialV1 struct {
-	APIKey  string `json:"api_key"`
-	BaseURL string `json:"base_url,omitempty"`
+	APIKey   string   `json:"api_key"`
+	BaseURL  string   `json:"base_url,omitempty"`
+	ModelIDs []string `json:"model_ids,omitempty"`
+	Protocol string   `json:"protocol,omitempty"`
 }
 
 func encodeStaticAPIKeyCredential(
@@ -18,8 +20,10 @@ func encodeStaticAPIKeyCredential(
 		return encodedCredential{}, ErrInvalidCredential
 	}
 	payload, err := encodeCredentialJSON(staticAPIKeyCredentialV1{
-		APIKey:  auth.APIKey(),
-		BaseURL: auth.BaseURL(),
+		APIKey:   auth.APIKey(),
+		BaseURL:  auth.BaseURL(),
+		ModelIDs: auth.ModelIDs(),
+		Protocol: auth.Protocol(),
 	})
 	if err != nil {
 		return encodedCredential{}, err
@@ -39,10 +43,19 @@ func decodeStaticAPIKeyCredential(
 	if err := decodeCredentialJSON(payload, &document); err != nil {
 		return nil, err
 	}
+	var clientProfile *accountcore.StaticAPIKeyClientProfile
+	if len(document.ModelIDs) > 0 || document.Protocol != "" {
+		profile, err := accountcore.NewStaticAPIKeyClientProfile(document.ModelIDs, document.Protocol)
+		if err != nil {
+			return nil, ErrInvalidCredential
+		}
+		clientProfile = profile
+	}
 	auth, err := accountcore.NewStaticAPIKeyAuth(accountcore.StaticAPIKeyInput{
-		ProviderID: providerID,
-		APIKey:     document.APIKey,
-		BaseURL:    document.BaseURL,
+		ProviderID:    providerID,
+		APIKey:        document.APIKey,
+		BaseURL:       document.BaseURL,
+		ClientProfile: clientProfile,
 	})
 	if err != nil {
 		return nil, ErrInvalidCredential

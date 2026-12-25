@@ -2780,6 +2780,37 @@
         "aliases": [
           "zai"
         ]
+      },
+      "apiKeyClientProfile": {
+        "defaultProtocol": "anthropic-messages",
+        "protocols": [
+          {
+            "id": "anthropic-messages",
+            "label": "Anthropic Messages",
+            "defaultBaseUrl": "https://open.bigmodel.cn/api/anthropic"
+          },
+          {
+            "id": "openai-chat-completions",
+            "label": "OpenAI Chat Completions"
+          },
+          {
+            "id": "openai-responses",
+            "label": "OpenAI Responses"
+          },
+          {
+            "id": "google-interactions",
+            "label": "Google Interactions"
+          },
+          {
+            "id": "google-generative-ai",
+            "label": "Google Generative AI"
+          }
+        ],
+        "defaultModels": [
+          "GLM-5.4",
+          "GLM-5.3",
+          "GLM-5.3-Flash"
+        ]
       }
     },
     {

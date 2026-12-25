@@ -24,6 +24,9 @@
 - 官方 0.18.x 不再把 `ZCODE_API_KEY` / `ZCODE_BASE_URL` 当通用模型配置入口；
   `ZCODE_BASE_URL` 是产品服务端点。API Key 账号应由启动器写入 personal
   provider rule（`api-key` + `anthropic-messages` + `api.baseUrl`）与默认模型选择。
+- personal provider 的 `api.type` 由官方 schema 限定为
+  `anthropic-messages` / `openai-chat-completions` / `openai-responses` /
+  `google-interactions` / `google-generative-ai`；`personalModelIds` 接受任意模型 ID。
 - 客户端元数据头：`X-Release-Channel` 为 `production`（不是 `stable`），
   `X-Title: Z Code@electron`，`HTTP-Referer: https://zcode.z.ai`，
   `X-Device-Mid` 必填。
@@ -53,6 +56,21 @@
 - `internal/runtime/toolkit/apps`：发现 `~/.local/bin/zcode` 独立 CLI 包装器。
 - `internal/sessionscan/sessionread`：跳过官方 schema 中 archived/deleted 的 ZCode 会话。
 - `lib/account/zcode-credential.js`：Node 侧同步支持 `enc:v2:env` 解密。
+
+## ZCode API Key 表单扩展（任意模型 / OpenAI 协议）
+
+- Provider 合同新增 `apiKeyClientProfile`（`core/providers`）：ZCode 声明五种官方
+  `api.type`、默认协议 `anthropic-messages` 与默认模型
+  `GLM-5.4 / GLM-5.3 / GLM-5.3-Flash`；`provider-manifest` 把它投影到
+  `web/src/providers/provider-contract.generated.ts`，表单选项不再手写名单。
+- 静态凭据 `StaticAPIKeyAuth` 增加可选的模型列表与协议（`model_ids` / `protocol`），
+  不参与身份种子：同一密钥与 Base URL 仍是同一账号，改模型/协议是原地编辑。
+- 创建/编辑接口用同一份合同校验：不支持该配置的 Provider 携带模型/协议会被拒绝；
+  没有默认接入点的协议（OpenAI / Google）必须填写 Base URL。
+- ZCode 投影按账号写入 `personalModelIds` 与 `api.type`；默认模型跟随列表首项，
+  旧默认值不在列表内时自动改选，避免 CLI 指向不存在的模型。
+- WebUI 添加/编辑弹窗对声明了 `apiKeyClientProfile` 的 Provider 渲染「协议」与
+  「模型 ID」字段；账号行回显 `modelIds` / `protocol` 供编辑预填。
 
 ## 实跑验证（无真实上游消费）
 

@@ -118,6 +118,9 @@ func validateDefinition(definition Definition) error {
 	if err := validateAuthOptions(definition.AuthOptions); err != nil {
 		return err
 	}
+	if err := validateAPIKeyClientProfile(definition); err != nil {
+		return err
+	}
 	if err := validateSessionSync(definition.SessionSync); err != nil {
 		return err
 	}
@@ -155,8 +158,58 @@ func validateDefinition(definition Definition) error {
 	return nil
 }
 
-// validateStorageFacts 校验 Provider 自己声明的本地存储布局事实。
+// validateAPIKeyClientProfile 校验 API Key 账号的客户端 personal provider 声明。
 //
+// 协议与默认模型是表单选项、创建/编辑校验和投影写入共用的合同事实，必须自洽：
+// 有 profile 就必须声明 api-key 认证、至少一条协议、默认协议在声明内、默认模型非空。
+func validateAPIKeyClientProfile(definition Definition) error {
+	profile := definition.APIKeyClientProfile
+	if profile == nil {
+		return nil
+	}
+	hasAPIKey := false
+	for _, option := range definition.AuthOptions {
+		if option.Value == AuthModeAPIKey && !option.Disabled {
+			hasAPIKey = true
+			break
+		}
+	}
+	if !hasAPIKey {
+		return errors.New("apiKeyClientProfile 只能声明在支持 api-key 认证的 Provider 上")
+	}
+	if len(profile.Protocols) == 0 {
+		return errors.New("apiKeyClientProfile.protocols 不能为空")
+	}
+	seen := make(map[string]struct{}, len(profile.Protocols))
+	for _, protocol := range profile.Protocols {
+		id := strings.TrimSpace(protocol.ID)
+		if !providerIDPattern.MatchString(id) {
+			return fmt.Errorf("apiKeyClientProfile.protocols.id 无效: %q", protocol.ID)
+		}
+		if _, duplicated := seen[id]; duplicated {
+			return fmt.Errorf("apiKeyClientProfile.protocols.id 重复: %q", id)
+		}
+		seen[id] = struct{}{}
+		if strings.TrimSpace(protocol.Label) == "" {
+			return fmt.Errorf("apiKeyClientProfile.protocols %q 缺少 label", id)
+		}
+	}
+	defaultProtocol := strings.TrimSpace(profile.DefaultProtocol)
+	if _, found := seen[defaultProtocol]; !found {
+		return fmt.Errorf("apiKeyClientProfile.defaultProtocol 不在 protocols 内: %q", profile.DefaultProtocol)
+	}
+	if len(profile.DefaultModels) == 0 {
+		return errors.New("apiKeyClientProfile.defaultModels 不能为空")
+	}
+	for _, model := range profile.DefaultModels {
+		if trimmed := strings.TrimSpace(model); trimmed == "" || trimmed != model {
+			return fmt.Errorf("apiKeyClientProfile.defaultModels 含空值或首尾空白: %q", model)
+		}
+	}
+	return nil
+}
+
+// validateStorageFacts 校验 Provider 自己声明的本地存储布局事实。
 // CodeBuddy 家族（Family=codebuddy/workbuddy）必须完整声明：配置根来自
 // cli.globalDir，其余事实来自 storage。新 Provider 加入家族时如果漏声明，
 // 合同校验直接失败，不会在运行时静默退化成「没有存储策略」。

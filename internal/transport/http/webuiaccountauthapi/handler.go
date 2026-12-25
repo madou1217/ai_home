@@ -297,15 +297,17 @@ func (handler *Handler) HandleZCodeURLCallback(response http.ResponseWriter, req
 }
 
 type staticConfigPayload struct {
-	APIKey         string `json:"apiKey"`
-	AuthToken      string `json:"authToken"`
-	BaseURL        string `json:"baseUrl"`
-	DisplayName    string `json:"displayName"`
-	CredentialType string `json:"credentialType"`
-	AuthType       string `json:"authType"`
-	ProjectID      string `json:"projectId"`
-	Location       string `json:"location"`
-	Placeholder    *bool  `json:"placeholder"`
+	APIKey         string   `json:"apiKey"`
+	AuthToken      string   `json:"authToken"`
+	BaseURL        string   `json:"baseUrl"`
+	DisplayName    string   `json:"displayName"`
+	CredentialType string   `json:"credentialType"`
+	AuthType       string   `json:"authType"`
+	ProjectID      string   `json:"projectId"`
+	Location       string   `json:"location"`
+	Placeholder    *bool    `json:"placeholder"`
+	Models         []string `json:"models"`
+	Protocol       string   `json:"protocol"`
 }
 
 type staticAccountRequest struct {
@@ -319,6 +321,8 @@ type staticAccountRequest struct {
 	ProjectID             string              `json:"projectId"`
 	Location              string              `json:"location"`
 	Placeholder           *bool               `json:"placeholder"`
+	Models                []string            `json:"models"`
+	Protocol              string              `json:"protocol"`
 	ServerPort            int                 `json:"serverPort"`
 	AliasPoolParticipates *bool               `json:"aliasPoolParticipates"`
 }
@@ -361,17 +365,34 @@ func (handler *Handler) HandleStaticAccount(response http.ResponseWriter, reques
 		})
 		return
 	}
-	credential, resolvedDisplayName, errCode, errMsg := handler.buildStaticCredential(
+	clientModels := body.Models
+	if len(clientModels) == 0 {
+		clientModels = body.Config.Models
+	}
+	protocol := strings.TrimSpace(firstNonEmptyString(body.Protocol, body.Config.Protocol))
+	clientProfile, profileCode, profileMessage := handler.buildStaticClientProfile(
 		canonical,
 		authMode,
-		apiKey,
-		authToken,
+		clientModels,
+		protocol,
 		baseURL,
-		displayName,
-		projectID,
-		location,
-		resolvePlaceholderFlag(body.Placeholder, body.Config.Placeholder),
 	)
+	if profileCode != "" {
+		writeAuthRouteError(response, http.StatusBadRequest, profileCode, profileMessage)
+		return
+	}
+	credential, resolvedDisplayName, errCode, errMsg := handler.buildStaticCredential(staticCredentialSpec{
+		Canonical:     canonical,
+		AuthMode:      authMode,
+		APIKey:        apiKey,
+		AuthToken:     authToken,
+		BaseURL:       baseURL,
+		DisplayName:   displayName,
+		ProjectID:     projectID,
+		Location:      location,
+		Placeholder:   resolvePlaceholderFlag(body.Placeholder, body.Config.Placeholder),
+		ClientProfile: clientProfile,
+	})
 	if errCode != "" {
 		writeAuthRouteError(response, http.StatusBadRequest, errCode, errMsg)
 		return
@@ -432,17 +453,64 @@ func (handler *Handler) HandleStaticAccount(response http.ResponseWriter, reques
 	writeAuthJSON(response, http.StatusOK, payload)
 }
 
-func (handler *Handler) buildStaticCredential(
+// buildStaticClientProfile 用 Provider 合同校验 API Key 账号的客户端 personal
+// provider 选择（协议/模型），返回可持久化的 profile 或稳定的用户错误码。
+func (handler *Handler) buildStaticClientProfile(
 	canonical string,
 	authMode string,
-	apiKey string,
-	authToken string,
+	models []string,
+	protocol string,
 	baseURL string,
-	displayName string,
-	projectID string,
-	location string,
-	placeholder bool,
+) (*accountcore.StaticAPIKeyClientProfile, string, string) {
+	if len(models) == 0 && strings.TrimSpace(protocol) == "" {
+		return nil, "", ""
+	}
+	if authMode != string(providers.AuthModeAPIKey) {
+		return nil, "unsupported_client_profile", "只有 API Key 账号支持模型与协议配置。"
+	}
+	definition, found := handler.catalog.Get(canonical)
+	if !found {
+		return nil, "unsupported_provider", "不支持的 Provider。"
+	}
+	if _, err := definition.ResolveAPIKeyClientProfile(protocol, models, baseURL); err != nil {
+		switch {
+		case errors.Is(err, providers.ErrAPIKeyClientProfileUnsupported):
+			return nil, "unsupported_client_profile", "该 Provider 不支持配置模型与协议。"
+		case errors.Is(err, providers.ErrAPIKeyClientProtocolUnsupported):
+			return nil, "unsupported_client_protocol", "该协议不受当前客户端支持。"
+		case errors.Is(err, providers.ErrAPIKeyClientBaseURLRequired):
+			return nil, "base_url_required", "该协议需要填写接口地址。"
+		default:
+			return nil, "invalid_client_profile", "模型列表或协议无效。"
+		}
+	}
+	profile, profileErr := accountcore.NewStaticAPIKeyClientProfile(models, protocol)
+	if profileErr != nil {
+		return nil, "invalid_client_profile", "模型列表或协议格式无效。"
+	}
+	return profile, "", ""
+}
+
+// staticCredentialSpec 是一次静态凭据构建的输入，避免同类参数在调用点按位置漂移。
+type staticCredentialSpec struct {
+	Canonical     string
+	AuthMode      string
+	APIKey        string
+	AuthToken     string
+	BaseURL       string
+	DisplayName   string
+	ProjectID     string
+	Location      string
+	Placeholder   bool
+	ClientProfile *accountcore.StaticAPIKeyClientProfile
+}
+
+func (handler *Handler) buildStaticCredential(
+	spec staticCredentialSpec,
 ) (accountapp.Credential, string, string, string) {
+	canonical, authMode, apiKey, authToken := spec.Canonical, spec.AuthMode, spec.APIKey, spec.AuthToken
+	baseURL, displayName, projectID, location := spec.BaseURL, spec.DisplayName, spec.ProjectID, spec.Location
+	placeholder := spec.Placeholder
 	switch authMode {
 	case string(providers.AuthModeVertexAI):
 		if canonical != "gemini" {
@@ -491,9 +559,10 @@ func (handler *Handler) buildStaticCredential(
 			return cred, displayName, "", ""
 		}
 		cred, err := accountcore.NewStaticAPIKeyAuth(accountcore.StaticAPIKeyInput{
-			ProviderID: canonical,
-			APIKey:     apiKey,
-			BaseURL:    baseURL,
+			ProviderID:    canonical,
+			APIKey:        apiKey,
+			BaseURL:       baseURL,
+			ClientProfile: spec.ClientProfile,
 		})
 		if err != nil {
 			return nil, "", classifyStaticCredentialError(err, baseURL, true), "静态 API Key 或 Base URL 无效。"

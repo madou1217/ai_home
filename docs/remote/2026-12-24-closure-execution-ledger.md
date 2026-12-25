@@ -122,3 +122,10 @@
 
 - 旧bindfs close=0及停止边界不变。新stock unionfs私有OS探针于10:08实际获得同一可见unlink后FD的close errno107，未修改返回值或文件系统；27份回执6052字节哈希核对、清理与目录身份检查通过，独立review认可该限定OS证据。
 - 未调用产品/身份库，不能据此关闭runtime-close或W6。必须用新的、独立审查的集成操作证明产品错误传播和原数据保护；真实存储硬件、AWS及RemoteFS/全局门禁不变。详见[关闭/取消记录第8节](2026-12-25-native-close-cancel.md)。
+
+## 2026-12-25 W6真实无故障trace与runtime生命周期校准
+
+- 原2266行私有WSL安装只做一次原生capacity跟踪与只读前后检查；原生命令exit0、checkpoint/counts/文件快照不变、witness clean，清理已确认。验收封装因把Go的`F_GETFL/F_SETFL`误判为FD复制而exit1，原失败与trace原样保留，不重跑产品命令。
+- 独立审查后用另存解析器离线读取同一真实trace，11个spool中7个合格232字节runtime生命周期的open→unlink→write→close被确认，均close0。仅最终trace/无故障校准成立；实时触发和产品关闭错误仍未验证，详见[原始失败与离线校准记录](2026-12-25-native-trace-calibration.md)。
+- 11:35:22 +08:00原累计/单代控制器PID及启动tick仍一致；第11/7批原生归档证据分别为66008/38772行，目标262144/65536不变，单代最终打包未做。W6及W7/RemoteFS/R16/R17/R18退出门禁不变。
+- 初始文档工作树此时已不存在，但其checkpoint `fe44e6ddd`在main中；本次文档使用新临时worktree `/private/tmp/aih-w6-trace-20261225.d2ki0xzs`，基点`0ffd52cbb56f5e5fc1520d44fb0c563950c091be`，不更动同伴账号/登录文件。

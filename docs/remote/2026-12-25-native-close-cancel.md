@@ -104,3 +104,9 @@ Ubuntu当前APT元数据中的`unionfs-fuse 1.0-1ubuntu2 amd64`包为48692字节
 独立review返回`APPROVE_OS_CAPABILITY_EVIDENCE`。**只证明这个新私有OS场景可以返回真实close错误；没有调用产品或身份库，runtime关闭错误传播仍未验收。** 下一步必须另行审查产品集成，不把OS errno、WSL结果或临时文件系统外推为真实存储硬件故障、AWS、W6或RemoteFS通过。
 
 证据相对primary `.test-artifacts/remote-network-closure-20261224/w6-unionfs-close-probe-20261225/`：`source-audit/manifest.json`、`source-audit/distro-source-check.json`、v1/v2操作候选和审查修正、`approval.json`、`receipts/probe-result.json`、`receipts/summary.json`、`transfer-manifest.json`、`result-review-receipt.json`。
+
+## 9. 11:33真实无故障产品trace前置（不是关闭故障通过）
+
+对原2266行私有安装只执行一次固定d7原生capacity跟踪：原生命令exit0，原数据/checkpoint/快照不变，witness clean；原观测封装把Go的`F_GETFL/F_SETFL`误归FD复制而exit1。保留该失败和原trace，不重跑命令。独立审查后仅以另存解析器离线校准同一真实trace，确认7个232字节runtime生命周期正常close0。见[完整原始记录与限定结果](2026-12-25-native-trace-calibration.md)。
+
+这一步只完成最终trace与无故障生命周期前置；实时触发、产品runtime close错误传播及本文件开头列出的门禁仍未验收，不能把正常close0或OS探针ENOTCONN相互替代。

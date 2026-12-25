@@ -199,3 +199,14 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 证据根：`.test-artifacts/remote-network-closure-20261224/w6-durable-history-20261225/`。关键原件：`operation-candidate-v4.json`、`producer-build-v3.json`、`v3-independent-review-owner-blocked.json`、`independent-review-v4.json`、`readonly-preflight-20261225T175807/{wsl,aws}.json`、`execution-review-v4.json`、`approval.json`、`launched-owner.json`、`owner-observation-20261225T180227.json`及逐文件上传/启动回执。所有运行证据保持git忽略，不提交工件。
 
 后续只观察该唯一原owner和原始回执；连接或观察超时不触发重启。达到目标后仍须核对A `[0,131072,131072,0,0]`、B/C各`[0,65536,65536,0,0]`、双副本、witness、清理及终态，并作独立业务复核。最高规模资源/同历史A-B、64MiB/各类/平台/AWS等W6剩余门禁，以及W7→RemoteFS→R16→R17→R18的原顺序均未关闭。
+
+
+## 2026-12-25 18:24 原自然老化安装不可用，旧期限不得作为归档依据
+
+- 18:24:10只读复核原自然老化任务：原observer PID66717不存在，原Mac根`/private/tmp/aih-w6-five-kind-r8xkxldh`不存在。原退役回执及其SHA256 `a944d3f8b24aded6e07981d5581eb8b66d22b0afb28af7c2396e201809bf61f9`仍保留；缺失的是可重新核验原记录的安装，不是把旧回执改写为失败。
+- 原`2026-12-26 01:33:39.660667 +08:00`只是历史保守阈值；不得到点自动归档、拿它证明当前资格，或让新身份/新记录继承旧24h。没有重建原root、从JSON恢复身份/SQL、重放旧票据或改动时钟。
+- 随后仅核查原handle、bootstrap容量和原finalization元数据明确列出的保留路径：root、segments、任务证书和console凭据均不可见；仍在的本地JSON证据不当作可用原安装。未做大目录搜索，也不声称穷尽所有备份。独立review确认应先处理原安装不可用门禁，不能继续依赖旧计时器。
+- 新持久化自然历史仅有设计草案，尚未实现或执行：独立新root、3条任务自有原生消息、3次明确agent退役、前2条老化目标与第3条当前头控制；用新记录真实时间等待24h，资格核验及归档另行审查。不干预正在运行的262144行任务，不替代五类/字节/资源完整验收。
+- AWS补充检查保留了系统DNS与外部DNS差异、保留原host-key验证的真实IP连接和经现有Windows SSH转接的失败；登记的AWS控制面为offline，本地映射端口32446未观察到监听。只证明这些管理路径当前没有可用结果，不推断EC2已停止或删除；无网络、凭据、全局代理或生产更改。
+
+新证据位于`w6-durable-history-20261225/`下的`original-aging-readiness-20261225T182410.json`、`original-aging-known-retention-paths.json`、`aws-availability-audit-20261225T181854.json`及其引用原件；自然历史草案位于`.test-artifacts/remote-network-closure-20261224/w6-natural-durable-20261225/`。全部证据仍在主工作区`.test-artifacts/remote-network-closure-20261224/`，不提交运行工件。完整W6及后续W7、RemoteFS、R16/R17/R18门禁继续保留。

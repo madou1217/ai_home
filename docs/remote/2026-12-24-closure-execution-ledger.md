@@ -222,3 +222,13 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 另一个独立累计任务的第二批3000次已完成；原生A capacity为`[0,6004,6004,0,0]`＝12008行，B为12004行，均reconciled；owner报告第三批已开始，本轮未独立复核其活跃状态。这里只记录原生阶段结果，不把批内进度、24h观察或两个安装之和当作262144目标/W6签收。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-natural-durable-20261225/`下原失败、补充、原状态锚点及`resume-v1/{candidate-v1.json,execution-review.json,phase-one-original-receipts/}`；累计第二批位于`w6-durable-history-20261225/batch2-original-receipts/`。独立复核、提交与远端校验分开留据，完整W6及W7→RemoteFS→R16→R17→R18仍未关闭。
+
+
+## 2026-12-25 20:08 最高规模测量器本地源码审查完成，未部署执行
+
+- 本续接仅修订本地测量器候选，原v2/v3/v4与各轮独立审查结果均保留。v5在5个Python文件语法检查、6项固定文件哈希核对后，取得独立`APPROVE_MAXSCALE_COLLECTOR_SOURCE_ONLY`；候选清单SHA256为`a43be366020324fc084eab2108fba448e580621d534f84d28a869ced343a8d08`。这是静态源码结论，不是实跑、资源上界或W6签收。
+- 修订包括有界64KiB流式输入、租约目录FD与实际快照绑定、完整样本写入后计数、零采样保留null、GNU time/协调器自身/wait4来源分离。后代进程须先完成归属核验才能登记；已退出的自有子进程只回收不发信号。证据或归属失败锁定后续派发，但不跳过回收、封口及最终源保护核对。
+- 未新增测试用例，未导入或执行测量器，未上传、部署或修改产品源码；本轮未操作两个既有远端任务。仍沿用19:57本地存留的状态记录，不能将其写成此次新增的实时存活观察。
+- 实际执行仍缺完整262144行原任务终态与保留数据独立验收、对应结果批准、launcher审查及一次性执行许可。完整W6与W7→RemoteFS→R16→R17→R18顺序和退出门禁不变。
+
+证据位于`.test-artifacts/remote-network-closure-20261224/w6-maxscale-measurement-20261225/`：`implementation-candidate-v5.json`、`implementation-review-v5.json`、`local-source-checks-v5.json`；这些本地测量候选和运行工件不提交仓库。本检查点仅提交本段文档，不将局部源码审查升级为整体闭环。

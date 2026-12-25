@@ -256,7 +256,7 @@ func (scanner *Scanner) listProcessesStrict(ctx context.Context, withParent bool
 			// cannot hold an account projection. Provider executables and their
 			// interpreters remain fail-closed when their identity is unreadable.
 			if process.CommandLine == "" && mayHoldAccountProjection(process.Name) {
-				return nil, fmt.Errorf("%w: process identity unreadable (pid=%d)", ErrScannerUnavailable, process.PID)
+				return nil, fmt.Errorf("%w: process identity unreadable (pid=%d name=%q)", ErrScannerUnavailable, process.PID, process.Name)
 			}
 		}
 		return processes, nil
@@ -272,6 +272,14 @@ func mayHoldAccountProjection(name string) bool {
 	for _, suffix := range []string{".exe", ".cmd", ".bat"} {
 		name = strings.TrimSuffix(name, suffix)
 	}
+	// Auxiliary vendor binaries (update service, crash reporter/handler) are
+	//常驻后台组件，不会运行 provider CLI 会话，也不读取账号投影。它们常常以
+	// SYSTEM 身份运行、命令行对当前用户不可读；若按厂商 token 命中就会让一个
+	// 读不到命令行的服务永久卡住账号删除（2026-12-25 Windows 实测：
+	// WorkBuddyUpdateService.exe）。
+	if name != "" && isAuxiliaryProcessStem(name) {
+		return false
+	}
 	if name == "" || parseApplicationName(name) != "" {
 		return true
 	}
@@ -286,6 +294,20 @@ func mayHoldAccountProjection(name string) bool {
 		"codebuddy", "workbuddy", "windsurf", "trae", "cursor",
 	} {
 		if strings.Contains(name, token) {
+			return true
+		}
+	}
+	return false
+}
+
+// auxiliaryProcessStems 是永不承载账号 CLI 会话的辅助进程名片段。
+var auxiliaryProcessStems = []string{
+	"updateservice", "updater", "crashpad", "crashreporter", "crashhandler",
+}
+
+func isAuxiliaryProcessStem(name string) bool {
+	for _, stem := range auxiliaryProcessStems {
+		if strings.Contains(name, stem) {
 			return true
 		}
 	}

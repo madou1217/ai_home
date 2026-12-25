@@ -339,6 +339,10 @@ func decodeModelCatalog(
 	models := make([]string, 0, len(entries))
 	facts := make([]modelmetadata.ModelFacts, 0, len(entries))
 	seen := make(map[string]struct{}, len(entries))
+	// factKeys 按能力事实的归一化键去重：仅大小写或版本分隔符不同的别名（如
+	// gpt-5.1 与 gpt-5-1）对能力事实是同一个模型；只按原始字符串去重会让这类
+	// 别名对进入注册表，被 MergeModelFacts 判为重复导致整批事实失败。
+	factKeys := make(map[string]struct{}, len(entries))
 	for _, entry := range entries {
 		model := entry.ID
 		if authKind == codexauth.AuthKindOAuth {
@@ -355,6 +359,11 @@ func decodeModelCatalog(
 		}
 		seen[model] = struct{}{}
 		models = append(models, model)
+		key := modelmetadata.ModelFactKey(model)
+		if _, found := factKeys[key]; found {
+			continue
+		}
+		factKeys[key] = struct{}{}
 		facts = append(facts, modelFacts(entry, model))
 	}
 	if len(models) == 0 {

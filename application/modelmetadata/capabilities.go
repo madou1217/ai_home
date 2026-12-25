@@ -2,6 +2,7 @@ package modelmetadata
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -111,27 +112,27 @@ func (registry *CapabilityRegistry) MergeModelFacts(providerID string, facts []M
 	}
 	provider := normalizeProviderID(providerID)
 	if provider == "" {
-		return ErrInvalidModelFacts
+		return fmt.Errorf("%w: empty provider id", ErrInvalidModelFacts)
 	}
 	normalized := make(map[string]ModelFacts, len(facts))
 	for _, fact := range facts {
 		modelID, err := runtimecore.NewModelID(fact.ModelID)
 		if err != nil || modelID.String() != strings.TrimSpace(fact.ModelID) {
-			return ErrInvalidModelFacts
+			return fmt.Errorf("%w: invalid model id %q", ErrInvalidModelFacts, fact.ModelID)
 		}
 		if fact.HasModalities && !fact.Modalities.IsValid() {
-			return ErrInvalidModelFacts
+			return fmt.Errorf("%w: model %q has invalid modalities", ErrInvalidModelFacts, fact.ModelID)
 		}
 		ladder, ok := NormalizeReasoningLadder(fact.ReasoningEfforts)
 		if len(fact.ReasoningEfforts) > 0 && !ok {
-			return ErrInvalidModelFacts
+			return fmt.Errorf("%w: model %q has invalid reasoning ladder", ErrInvalidModelFacts, fact.ModelID)
 		}
 		if fact.ContextWindow < 0 {
-			return ErrInvalidModelFacts
+			return fmt.Errorf("%w: model %q has negative context window", ErrInvalidModelFacts, fact.ModelID)
 		}
 		key := normalizeModelKey(modelID.String())
 		if _, exists := normalized[key]; exists {
-			return ErrInvalidModelFacts
+			return fmt.Errorf("%w: duplicate model key %q (model %q)", ErrInvalidModelFacts, key, fact.ModelID)
 		}
 		normalized[key] = ModelFacts{
 			ModelID:          modelID.String(),
@@ -350,6 +351,15 @@ func normalizeProviderID(providerID string) string {
 
 func normalizeModelKey(modelID string) string {
 	return strings.ToLower(strings.TrimSpace(NormalizeVersionSeparators(modelID)))
+}
+
+// ModelFactKey 返回模型事实按模型归并时使用的比对键。
+//
+// 上游目录可能同时给出仅大小写或版本分隔符不同的别名（例如 gpt-5.1 与
+// gpt-5-1）；它们对能力事实而言是同一个模型。适配器应在登记事实前用本函数去重，
+// 否则一个别名对就会让整批事实被判为重复而整批失败。
+func ModelFactKey(modelID string) string {
+	return normalizeModelKey(modelID)
 }
 
 func copyFacts(fact ModelFacts) ModelFacts {

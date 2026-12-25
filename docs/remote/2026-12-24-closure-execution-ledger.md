@@ -266,3 +266,14 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 完整阶段二尚未完成：监督owner/controller、同一锁下独立资格批准、一次原生append派发、A许可外字段/cursor3和B/Relay保护、最终收尾与launcher仍须组装及独立复核。组件通过不等于阶段二执行许可，更不是自然老化或W6验收。M最高规模测量器/launcher原冻结字节及两原任务保持不变。
 
 证据位于`.test-artifacts/remote-network-closure-20261224/`：`w6-durable-history-20261225/{batch6-original-receipts,batch6-phase-journal,batch6-independent-review.json}`；原owner观察`w6-durable-history-20261225/owner-observation-20261225T211955140581.json`与`w6-natural-durable-20261225/resume-v1/owner-observation-20261225T211955150568.json`；阶段二`w6-natural-phase2-20261225/{qualification-component-review-v3.json,committed-row-review-v4.json,implementation-boundary.md}`。只提交此文档增量，完整W6及W7→RemoteFS→R16→R17→R18顺序和门禁不变。
+
+
+## 2026-12-25 21:57 第七批完整验收与阶段二集成源码准备完成
+
+- 原第七批3000次轮换已结束，start18003→lastCommittedGeneration21003；独立核验27件9469B原始回执及完整21000条阶段日志。A两次capacity均`[0,21004,21004,0,0]`＝42008行，B均`[0,21002,21002,0,0]`＝42004行，generation_count均8、boundRevision分别93/71，与第六批原身份/目录/revision连续。日志1463065B，SHA256 `fbf09f6485218ab001ea2cead939c9149e9c4d6eb8584789e99bc01ab2d49d9f`；3000唯一exchange、9000 intent/9000双端result及3000 committed均完整，无报告错误。只签本批进度，不签262144行终态或资源预算。
+- 21:55只读观测原累计owner PID766/start719364仍存活持锁，已自行进入第八批PID7104/start2114502，当次459/3000未计入归档42008行；自然owner PID5054/start1244643也以原boot存活持锁，最早年龄资格仍为2026-12-26 19:25:57.641891 +08:00。两原任务未重启或接管。
+- 自然老化阶段二七文件集成源码已获独立`APPROVE_NATURAL_PHASE2_INTEGRATED_SOURCE_ONLY`，清单SHA256 `9204f3c0d6434ce88e4317039165db23f2afcbd2a343d0371f3d413a4d2e2fe0`。修正了Store身份/状态查询实际witness转换的处理顺序，以精确+4转换核对而非豁免整库；许可读取后紧邻spawn核对时间与取消，区分意图/未派发/已派发，完整前后源清单与逐表hash及原批准字节耐久保存。源锁释放纳入owner收尾；gzip close失败保留明确未完整状态，不靠重复close或fsync冒充成功。
+- 四文件一次性资格启动入口获独立`APPROVE_NATURAL_PHASE2_LAUNCHER_SOURCE_ONLY`，清单SHA256 `ae90ac74929c3c0d6ed79eef06903b885a4a381e078714851354956a3518bd4e`。deployment permit单向绑定完整start-approval与原源证据，保持controller批准结构不变；真实原终态/双时钟/两锁预检、create-only传输与耐久父收据后pipe放行、同PID exec沿用既定边界。初始入口不上传或生成append-approval，后者必须依据当次真实资格记录单独审查。
+- 本轮11份Python源码仅AST/compile、哈希及独立源码复核，没有导入/执行、没有部署或新增测试。阶段二真实源终态尚未取得，deployment/start许可和实际资格后的append许可均未创建，实跑与独立结果验收仍待完成；M最高规模测量器与原运行controller字节不变。完整W6及W7→RemoteFS→R16→R17→R18的范围和退出门禁不变。
+
+证据位于`.test-artifacts/remote-network-closure-20261224/`：`w6-durable-history-20261225/{batch7-original-receipts,batch7-phase-journal,batch7-independent-review.json}`；两份21:55观测分别为`w6-durable-history-20261225/owner-observation-20261225T215500555199.json`、`w6-natural-durable-20261225/resume-v1/owner-observation-20261225T215500555053.json`；阶段二`w6-natural-phase2-20261225/{controller-review-v4.json,launcher-review-v1.json,integrated-source-checks-20261225.json,implementation-boundary-v2.md}`。仅提交本段文档，不提交运行工件或凭据。

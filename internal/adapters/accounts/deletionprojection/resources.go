@@ -249,6 +249,13 @@ func migrateResource(
 		)
 	}
 	if !sourceInfo.Mode().IsRegular() {
+		// Windows 的目录 junction 在 Go 里既不是 symlink 也不是目录（ModeIrregular），
+		// 但它对迁移而言就是指向原生路径的链接。Readlink 能解析就按链接合同校验：
+		// 目标必须正好是原生路径，否则仍然拒绝（fail-closed）。此前只认 ModeSymlink，
+		// 导致带 junction 投影的账号删除永久停在「Provider 资源不是普通文件或目录」。
+		if _, linkErr := os.Readlink(sourcePath); linkErr == nil {
+			return assertManagedResourceLink(destinationRoot, sourcePath, destinationPath)
+		}
 		return fmt.Errorf("Provider 资源不是普通文件或目录")
 	}
 	return migrateResourceFile(destinationRoot, sourcePath, destinationPath)

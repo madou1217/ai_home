@@ -171,3 +171,10 @@
 ## 2026-12-25 15:48 Windows专项连接中断
 
 v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传验证、原生ParseFile和辅助模块编译前置通过，随后实际执行业务。15:46:33只读见同owner PID451640存活并处于fill-32-generations、op-0291；15:48:25 SSH退出255且记录远端关闭连接，随后连接offline。没有最终terminal/summary/inventory本地回执，故Windows业务结果及远端回收状态均未知，不记为通过或产品失败。重连后只检查原owner和原始证据，不重启或重放。详见[Windows 32代专项中断记录](2026-12-25-windows-generation-cap.md)。这不撤销已独立签收的单代65536行结果，也不关闭W6或后序门禁。
+
+
+## 2026-12-25 16:07 Windows原始终态收回及接续边界
+
+连接恢复后已收集原Windows762件回执与inventory；原任务15:48:39停止于op377 legacy `history-segment-lookup`，前376次原生命令成功，35次轮换、31次append已完成。op376的当前capacity为32代/66行、counts `[0,33,33,0,0]`。固定d7源码和独立审查确认操作方案误把v10 authority revision291用于仅查旧catalog的接口；不声称满额append/repack已执行或数据丢失。原source身份和回执保留，新接续候选仅补剩余证明，当前尚在审查、未执行。详见[Windows原始终态与归因](2026-12-25-windows-generation-cap.md#5-1607连接恢复后的原始终态及独立归因)。
+
+2026-12-25 16:11:40 +08:00，owner按原WSL累计路径`/tmp/aih-w6-maxrows-bxak64g8`进行的只读检查返回`root_exists=false`，证据为`.test-artifacts/remote-network-closure-20261224/w6-cumulative-resume-20261225/readonly-protocol-state-20261225T161140.json`；此前90008行是历史已验证结果，不是当前可访问的数据。没有重建空目录、复制身份或把新生成记录冒充原累计；其保留/恢复路径需另查明。该事实不撤销先前单代历史签收，也不满足当前最大规模资源验收。W6及后续W7/RemoteFS/R16/R17/R18继续保持原门禁。

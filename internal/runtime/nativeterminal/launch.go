@@ -17,7 +17,10 @@ import (
 )
 
 func launch(ctx context.Context, home string, spec Spec, detached bool, rt Runtime) (int, error) {
-	environment := os.Environ()
+	return launchWithEnv(ctx, home, spec, detached, os.Environ(), rt, false)
+}
+
+func launchWithEnv(ctx context.Context, home string, spec Spec, detached bool, environment []string, rt Runtime, viaTicket bool) (int, error) {
 	if err := validateIdentity(ctx, home, spec, environment); err != nil {
 		return 1, err
 	}
@@ -80,7 +83,27 @@ func launch(ctx context.Context, home string, spec Spec, detached bool, rt Runti
 	environment = setEnv(environment, "AIH_RUNTIME_MARKER", marker)
 	value := launchEnvelope{Entry: entry, Env: environment}
 	if muxErr != nil || disabled {
-		return supervise(home, value, rt), nil
+		if !viaTicket {
+			return supervise(home, value, rt), nil
+		}
+		envelope, envErr := writeEnvelope(home, value)
+		if envErr != nil {
+			_ = removeEntry(ctx, home, entry)
+			return 1, envErr
+		}
+		exe, exeErr := os.Executable()
+		if exeErr != nil {
+			_ = os.Remove(filepath.Join(home, "run", "native-terminal-launches", envelope+".json"))
+			_ = removeEntry(ctx, home, entry)
+			return 1, exeErr
+		}
+		code, execErr := execInner(ctx, exe, innerArgs(home, envelope, entry), environment, rt)
+		if execErr != nil {
+			_ = os.Remove(filepath.Join(home, "run", "native-terminal-launches", envelope+".json"))
+			_ = removeEntry(ctx, home, entry)
+			return 1, execErr
+		}
+		return code, nil
 	}
 	envelope, err := writeEnvelope(home, value)
 	if err != nil {

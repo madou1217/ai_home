@@ -7,6 +7,7 @@ import {
 } from '@/providers/catalog';
 import {
   getAccountDisplayState,
+  isAccountEnabled,
   requiresAccountReauth
 } from '@/features/accounts/account-state';
 import type { AccountDisplayStateKind } from '@/features/accounts/account-state';
@@ -263,13 +264,14 @@ export function getAccountAppSupport(
   };
 }
 
-/** 打开 Desktop / CLI 前的拦截：需重新登录或未配置时返回提示文案，可打开返回 null。 */
+/** 打开 Desktop / CLI 前的拦截：需重新登录、未配置或 CLI 账号已关闭时返回提示文案，可打开返回 null。 */
 export function getAccountLaunchBlockReason(
-  record: Pick<Account, 'apiKeyMode' | 'runtimeStatus' | 'runtimeReason' | 'configured'>,
+  record: Pick<Account, 'apiKeyMode' | 'runtimeStatus' | 'runtimeReason' | 'configured' | 'status'>,
   kindLabel: string
 ): string | null {
   if (requiresAccountReauth(record)) return `需要重新登录后才能打开 ${kindLabel}`;
   if (!record.configured) return `账号未配置，完成授权后可打开 ${kindLabel}`;
+  if (kindLabel === 'CLI' && !isAccountEnabled(record)) return '账号已关闭，请先开启开关后再打开 CLI';
   return null;
 }
 

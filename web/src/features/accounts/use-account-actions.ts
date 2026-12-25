@@ -1807,6 +1807,10 @@ export function useAccountActions({
         message.warning('账号尚未配置，完成授权或配置密钥后才能打开');
         return false;
       }
+      if (code === 'account_disabled') {
+        message.warning(error?.response?.data?.message || '该账号已停用，请先启用后再打开 CLI');
+        return false;
+      }
       if (code === 'account_auth_invalid') {
         // API Key 账号没有 OAuth 登录流程，重新授权必须是「编辑密钥/端点」，
         // 否则会把用户送进一个对静态凭据无效的登录流程。

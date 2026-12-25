@@ -60,6 +60,24 @@ func Execute(args []string, rt Runtime) int {
 		return report(rt.Stderr, err)
 	}
 	switch action {
+	case "open":
+		if flags.NArg() != 1 {
+			return report(rt.Stderr, ErrInvalid)
+		}
+		ticketID := flags.Arg(0)
+		if !detached && isTTYWriter(rt.Stdout) {
+			_, _ = io.WriteString(rt.Stdout, "\x1b[3J\x1b[H\x1b[2J")
+		}
+		ticket, ticketErr := consumeTicket(home, ticketID)
+		if ticketErr != nil {
+			return report(rt.Stderr, ticketErr)
+		}
+		env := mergeTicketEnv(os.Environ(), ticket)
+		code, launchErr := launchWithEnv(context.Background(), home, ticket.Spec, detached, env, rt, true)
+		if launchErr != nil {
+			return report(rt.Stderr, launchErr)
+		}
+		return code
 	case "launch":
 		spec.Args = flags.Args()
 		if spec.IdentityProvider == "" {

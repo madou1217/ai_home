@@ -628,7 +628,7 @@ func launchErrorStatus(code string) int {
 	switch code {
 	case "account_not_found":
 		return http.StatusNotFound
-	case "account_unconfigured", "account_auth_invalid",
+	case "account_unconfigured", "account_auth_invalid", "account_disabled",
 		"agy_desktop_keychain_conflict", "agy_desktop_restart_required",
 		"agy_desktop_auth_unavailable", "kimi_desktop_session_required",
 		"kimi_desktop_session_seed_failed", "kimi_desktop_restart_failed",
@@ -653,6 +653,7 @@ func launchErrorStatus(code string) int {
 var launchErrorMessages = map[string]string{
 	"account_unconfigured":                   "该账号尚未完成配置，未启动应用。",
 	"account_auth_invalid":                   "该账号的授权已失效，请重新授权后再打开。",
+	"account_disabled":                       "该账号已停用，请先启用后再打开 CLI。",
 	"desktop_not_installed":                  "未检测到 Desktop 应用。",
 	"cli_not_installed":                      "未检测到原生 CLI。",
 	"desktop_not_supported":                  "当前系统或该 Provider 不支持打开 Desktop 客户端。",

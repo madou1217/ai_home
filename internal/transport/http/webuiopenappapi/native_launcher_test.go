@@ -411,6 +411,7 @@ func TestNativeLauncherInstallRequiredDesktopAndCLI(t *testing.T) {
 		AccountRef:   ref,
 		Provider:     "codex",
 		CLIAccountID: 7,
+		Enabled:      true,
 		Configured:   true,
 	})
 	launcher := NewNativeLauncher(NativeLauncherDependencies{
@@ -520,6 +521,7 @@ func TestNativeLauncherEgressFailClosedAndProxyDecoration(t *testing.T) {
 		AccountRef:   ref,
 		Provider:     "codex",
 		CLIAccountID: 9,
+		Enabled:      true,
 		Configured:   true,
 	})
 
@@ -1115,12 +1117,14 @@ func TestNativeLauncherCLIOpenCloseWebUIAliasesAndHTTP428(t *testing.T) {
 			AccountRef:   cliRef,
 			Provider:     "codex",
 			CLIAccountID: 42,
+			Enabled:      true,
 			Configured:   true,
 		},
 		AccountSnapshot{
 			AccountRef:   crossRef,
 			Provider:     "codex",
 			CLIAccountID: 43,
+			Enabled:      true,
 			Configured:   true,
 		},
 	)

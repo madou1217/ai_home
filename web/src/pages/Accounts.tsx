@@ -828,6 +828,7 @@ function DeviceAccounts() {
       // 唯一弹性列承接大屏留白，其他列保持紧凑宽度。
       render: (_text: any, record: Account) => {
         const requiresReauth = requiresAccountReauth(record);
+        const enabled = isAccountEnabled(record);
         const {
           desktopInstalled,
           desktopSupported,
@@ -942,7 +943,7 @@ function DeviceAccounts() {
                 </Tooltip>
               ) : null}
               {appEntries && cliSupported ? (
-                <Tooltip title={requiresReauth ? '需要重新登录后才能打开 CLI' : !record.configured ? '账号未配置，完成授权后可打开 CLI' : cliInstalled ? '单击选择终端，双击使用系统默认终端' : '未安装原生 CLI，点击后确认安装'}>
+                <Tooltip title={requiresReauth ? '需要重新登录后才能打开 CLI' : !record.configured ? '账号未配置，完成授权后可打开 CLI' : !enabled ? '账号已关闭，请先开启开关后再打开 CLI' : cliInstalled ? '单击选择终端，双击使用系统默认终端' : '未安装原生 CLI，点击后确认安装'}>
                   <Button
                     className={cliEntryClassName}
                     type="text"
@@ -951,7 +952,7 @@ function DeviceAccounts() {
                       ? `打开 ${providerNames[record.provider] || record.provider} CLI`
                       : `安装 ${providerNames[record.provider] || record.provider} CLI`}
                     icon={<CodeOutlined />}
-                    disabled={requiresReauth || !record.configured}
+                    disabled={requiresReauth || !record.configured || !enabled}
                     onClick={(event: any) => {
                       event?.stopPropagation?.();
                       if (serverRuntime) {

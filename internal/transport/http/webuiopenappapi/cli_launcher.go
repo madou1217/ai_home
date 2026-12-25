@@ -192,6 +192,14 @@ func openCLITerminal(
 		}
 	}
 
+	if hasAccount && !snapshot.Enabled {
+		return Result{
+			OK:      false,
+			Error:   "account_disabled",
+			Message: launchErrorMessage("account_disabled"),
+		}
+	}
+
 	modelName := strings.TrimSpace(req.Model)
 	if modelName != "" && req.CrossProvider {
 		resolvedModel, failRes := resolveCrossProviderModelAlias(ctx, deps.ModelAliases, req.Provider, modelName)
@@ -357,10 +365,21 @@ func openCLITerminal(
 			if cwd == "" {
 				cwd, _ = os.Getwd()
 			}
-			lifecycleArgs := nativeterminal.Arguments(deps.AIHomeDir, nativeterminal.Spec{
+			spec := nativeterminal.Spec{
 				Provider: harness, IdentityProvider: req.Provider, AccountRef: req.AccountRef,
 				CLIAccountID: snapshot.CLIAccountID, CWD: cwd, Model: modelName, Args: args,
-			})
+			}
+			launchOpts := buildNativeTerminalLaunchOptions(environ, nativeEnv, harness != req.Provider, req.Provider, egressRes)
+			ticketID, ticketErr := nativeterminal.PrepareLaunch(deps.AIHomeDir, spec, launchOpts)
+			if ticketErr != nil {
+				return Result{
+					OK:      false,
+					Error:   "terminal_launch_failed",
+					Reason:  ticketErr.Error(),
+					Message: ticketErr.Error(),
+				}
+			}
+			lifecycleArgs := nativeterminal.OpenArguments(deps.AIHomeDir, hostHomeDir, ticketID)
 			parts := []string{quoteShellToken(binary, platformKey)}
 			for _, arg := range lifecycleArgs {
 				parts = append(parts, quoteShellToken(arg, platformKey))
@@ -579,9 +598,67 @@ func buildCLIEnv(environ []string, aiHomeDir, provider, accountRef string, egres
 	return env
 }
 
+func buildNativeTerminalLaunchOptions(
+	baseEnv []string,
+	nativeEnv []string,
+	crossProvider bool,
+	provider string,
+	egress EgressResolution,
+) nativeterminal.LaunchOptions {
+	var opts nativeterminal.LaunchOptions
+	copyKey := func(name string) {
+		if val := exactEnvValue(nativeEnv, name); val != "" {
+			opts.Env = append(opts.Env, name+"="+val)
+		}
+	}
+	for _, key := range []string{"AIH_ACCOUNT_APP", "AIH_PROVIDER_ACCOUNT_REF", "AIH_HOME_DIR", "AIH_HOST_HOME"} {
+		copyKey(key)
+	}
+	if crossProvider {
+		for _, key := range []string{"AIH_SERVER_BASE_URL", "AIH_SERVER_API_KEY", "AIH_SERVER_MANAGEMENT_KEY"} {
+			copyKey(key)
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(provider), "zcode") {
+		opts.UnsetEnv = append(opts.UnsetEnv, allProxyEnvKeys...)
+	} else if egress.Bound && egress.Direct {
+		opts.UnsetEnv = append(opts.UnsetEnv, proxyEnvKeys...)
+		copyKey("NO_PROXY")
+		copyKey("no_proxy")
+	} else {
+		for _, key := range allProxyEnvKeys {
+			copyKey(key)
+		}
+	}
+	opts.FallbackPath = firstEnvValue(envSliceToMap(baseEnv), "PATH", "Path", "path")
+	return opts
+}
+
+func isPlainPOSIXShellToken(val string) bool {
+	if val == "" {
+		return false
+	}
+	for i := 0; i < len(val); i++ {
+		c := val[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+			continue
+		}
+		switch c {
+		case '_', '.', '/', ':', '@', '%', '+', '=', ',', '-':
+			continue
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func quoteShellToken(val, platformKey string) string {
 	if platformKey == "windows" {
 		return `"` + strings.ReplaceAll(val, `"`, `\"`) + `"`
+	}
+	if isPlainPOSIXShellToken(val) {
+		return val
 	}
 	return `'` + strings.ReplaceAll(val, `'`, `'\''`) + `'`
 }

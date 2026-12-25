@@ -445,10 +445,22 @@ func pluginSystemDefault() terminalPlugin {
 				spec.TerminalID = DefaultTerminalID
 				return &spec
 			case PlatformMacOS:
+				shellCmd := " clear; " + command
 				lines := []string{
+					`set wasRunning to (application "Terminal" is running)`,
 					`tell application "Terminal"`,
+					`if not wasRunning then`,
+					`repeat 10 times`,
+					`if (count of windows) > 0 then exit repeat`,
+					`delay 0.05`,
+					`end repeat`,
+					`end if`,
+					`if (not wasRunning) and ((count of windows) > 0) then`,
+					`do script "` + escapeAppleScriptString(shellCmd) + `" in selected tab of front window`,
+					`else`,
+					`do script "` + escapeAppleScriptString(shellCmd) + `"`,
+					`end if`,
 					`activate`,
-					`do script "` + escapeAppleScriptString(command) + `"`,
 					`end tell`,
 				}
 				args := make([]string, 0, len(lines)*2)
@@ -834,13 +846,33 @@ func pluginITerm2() terminalPlugin {
 		if !det.Installed {
 			return nil
 		}
+		launchCmd := "/bin/sh -c " + shQuote(command)
 		lines := []string{
-			`tell application "iTerm2"`,
-			`activate`,
+			`set wasRunning to (application id "com.googlecode.iterm2" is running)`,
+			`set launchCmd to "` + escapeAppleScriptString(launchCmd) + `"`,
+			`tell application id "com.googlecode.iterm2"`,
+			`if not wasRunning then`,
+			`repeat 10 times`,
+			`if (count of windows) > 0 then exit repeat`,
+			`delay 0.05`,
+			`end repeat`,
+			`if (count of windows) > 0 then`,
+			`set startupWin to front window`,
+			`create window with default profile command launchCmd`,
+			`try`,
+			`if (count of tabs of startupWin) is 1 then close startupWin`,
+			`end try`,
+			`else`,
+			`create window with default profile command launchCmd`,
+			`end if`,
+			`else if (count of windows) is 0 then`,
+			`create window with default profile command launchCmd`,
+			`else`,
 			`tell current window`,
-			`create tab with default profile`,
-			`tell current session to write text "` + escapeAppleScriptString(command) + `"`,
+			`create tab with default profile command launchCmd`,
 			`end tell`,
+			`end if`,
+			`activate`,
 			`end tell`,
 		}
 		args := make([]string, 0, len(lines)*2)

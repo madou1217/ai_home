@@ -77,8 +77,11 @@ func validateIdentity(ctx context.Context, home string, spec Spec, env []string)
 		if err != nil {
 			return errors.New("native_terminal_gateway_identity_unavailable")
 		}
-		if account.AccountRef.String() != spec.AccountRef || !account.Enabled {
+		if account.AccountRef.String() != spec.AccountRef {
 			return errors.New("native_terminal_identity_mismatch")
+		}
+		if !account.Enabled {
+			return errors.New("native_terminal_account_disabled")
 		}
 		return nil
 	}
@@ -90,8 +93,11 @@ func validateIdentity(ctx context.Context, home string, spec Spec, env []string)
 	var ref string
 	var enabled bool
 	err = db.QueryRowContext(readCtx, `SELECT account_ref, enabled FROM accounts WHERE provider_id = ? AND cli_account_id = ? LIMIT 1`, spec.IdentityProvider, spec.CLIAccountID).Scan(&ref, &enabled)
-	if err != nil || ref != spec.AccountRef || !enabled {
+	if err != nil || ref != spec.AccountRef {
 		return errors.New("native_terminal_identity_mismatch")
+	}
+	if !enabled {
+		return errors.New("native_terminal_account_disabled")
 	}
 	return nil
 }

@@ -41,8 +41,8 @@ func supervise(home string, value launchEnvelope, rt Runtime) int {
 		defer admission.Close()
 	}
 	if err := validateIdentity(context.Background(), home, entry.Spec, value.Env); err != nil {
-		entry.CleanupError = "native_terminal_identity_mismatch"
-		entry.Unrecoverable = "native-terminal-identity-mismatch"
+		entry.CleanupError = err.Error()
+		entry.Unrecoverable = strings.ReplaceAll(err.Error(), "_", "-")
 		_ = writeEntry(context.Background(), home, entry, false)
 		return report(rt.Stderr, err)
 	}

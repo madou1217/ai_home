@@ -101,7 +101,7 @@ func TestOpenClientTerminalAndRemoteGuard(t *testing.T) {
 	if !res.OK || res.Status != "launched" || res.PID == nil || *res.PID != 4242 {
 		t.Fatalf("unexpected open result: %+v", res)
 	}
-	if launched.File != "osascript" || !strings.Contains(strings.Join(launched.Args, " "), "iTerm2") {
+	if launched.File != "osascript" || !strings.Contains(strings.Join(launched.Args, " "), "com.googlecode.iterm2") {
 		t.Fatalf("unexpected osascript launch spec: %+v", launched)
 	}
 

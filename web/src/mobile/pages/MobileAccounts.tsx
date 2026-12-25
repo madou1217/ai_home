@@ -55,6 +55,7 @@ import {
   canRestoreAccountScheduling,
   canRunAccountActivity,
   getReauthActionLabel,
+  isAccountEnabled,
   requiresAccountReauth
 } from '@/features/accounts/account-state';
 import {
@@ -266,7 +267,7 @@ function DeviceAccounts() {
         key: 'cli',
         label: '终端',
         icon: <CodeOutlined />,
-        disabled: !record.configured,
+        disabled: !record.configured || !isAccountEnabled(record),
         onAction: () => openCli(record)
       });
     }

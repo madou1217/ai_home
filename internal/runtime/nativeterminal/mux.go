@@ -126,6 +126,17 @@ func joinClose(err error, file *os.File) error {
 	return closeErr
 }
 
+func innerArgs(home, envelopeID string, entry Entry) []string {
+	return []string{
+		Command, "inner",
+		"--home", home,
+		"--envelope", envelopeID,
+		"--provider", entry.Provider,
+		"--account-ref", entry.AccountRef,
+		"--account-id", strconv.FormatInt(entry.CLIAccountID, 10),
+	}
+}
+
 // create is strictly fresh. Never use new-session -A -d: it may attach and hang
 // when another process already created the same target.
 func (mux *multiplexer) create(ctx context.Context, home, executable, envelopeID string, entry Entry) error {
@@ -133,7 +144,7 @@ func (mux *multiplexer) create(ctx context.Context, home, executable, envelopeID
 	if err != nil {
 		return err
 	}
-	args := []string{"-f", conf, "new-session", "-d", "-s", entry.Session, "-c", entry.CWD, "-x", "120", "-y", "30", "--", executable, Command, "inner", "--home", home, "--envelope", envelopeID, "--provider", entry.Provider, "--account-ref", entry.AccountRef, "--account-id", strconv.FormatInt(entry.CLIAccountID, 10)}
+	args := append([]string{"-f", conf, "new-session", "-d", "-s", entry.Session, "-c", entry.CWD, "-x", "120", "-y", "30", "--", executable}, innerArgs(home, envelopeID, entry)...)
 	_, err = mux.command(ctx, entry.Socket, args...)
 	return err
 }

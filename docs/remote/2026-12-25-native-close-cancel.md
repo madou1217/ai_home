@@ -75,3 +75,15 @@ C辅助入口仅接受本任务原Linux CLI路径、只读`network clipboard-e2e
 因此**这条入口已停止，runtime关闭失败仍未覆盖**。不能把“FUSE后台被杀”当作“文件关闭失败”的证据；也不从此推断其他文件系统或真实存储故障的行为。原parser EACCES和CLI取消的限定结果不变，W6和全局门禁仍开。
 
 证据相对primary `.test-artifacts/remote-network-closure-20261224/w6-filesystem-close-probe-20261225/`：`operation-candidate-v3.json`、`operation-review-v3.log`、`approval.json`；`run.stdout`、`receipts/summary.json`、`receipts/probe-result.json`及`transfer-manifest.json`。先前未获批准的探针版本未上传执行，原始审查意见保留。
+
+## 7. nil-error短写的静态可达性边界（非动态故障验收）
+
+针对[五类历史续验第4节](2026-12-25-five-history-natural-expiry.md)记录的、仍未动态覆盖的nil-error短写防御分支，本轮另做源码可达性核验，而不是替换writer来制造结果。范围严格限定在冻结候选`d7f4e5f14d0b6b76cc9444d70d35f4a4549b39b8`与原Linux CLI的Go `1.27.5`工具链；本轮重新计算原WSL CLI的SHA256仍为`776bf0e66c5d9571e947a741d838fd95a281b2982a951593581c1f35f3001267`。
+
+- `clipboard_runtime_disk_index.go`的`runtimeHistoryDisk.file`为具体`*os.File`，不是可替换writer接口；三个runtime构造入口直接保存`CreatePrivateSpool`返回的文件，Unix实现最终来自`os.CreateTemp`。独立审查未在非测试生产源码中发现替代writer赋值。
+- 对应Go源码`os/file.go:239–261`中，`WriteAt`在尚有输入时继续调用`pwrite`；实际错误经`wrapErr`返回。按照该API语义，**正常终止且error为nil，意味着原始输入已全部写完**。假设零字节且nil的底层结果也不会构成“正常终止的nil-error短写”。
+- 因而该固定原生调用链不能用一个合规的`*os.File.WriteAt`返回来动态命中后续`n != len(b)`保护分支。保留防御代码，不覆盖返回值、不替换文件系统或writer，不把静态判断写成动态故障通过，也不外推到未来工具链或不同writer类型。
+
+独立review返回`APPROVE_STATIC_REACHABILITY`；这是源码边界判定，不是额外运行测试。该记录中的底层部分写入、随后ENOSPC的既有观察保持原限定结论，不是`os.File.WriteAt`返回nil-error短写。**runtime关闭错误、真实存储关闭故障、最高配额/资源、AWS、Disposition自然老化、W6及后续全局门禁均未由此关闭。**
+
+证据相对primary `.test-artifacts/remote-network-closure-20261224/w6-writeat-contract-review-20261225/`：`candidate.json`记录冻结blob与工具链源码SHA256；`independent-review-result.md`明确为review响应摘要而非原始transcript；`review-receipt.json`记录reviewer与摘要hash；`current-fixed-binary-and-aging-owner.json`记录原CLI重算摘要与原老化观察进程存活。

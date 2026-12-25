@@ -87,3 +87,20 @@ C辅助入口仅接受本任务原Linux CLI路径、只读`network clipboard-e2e
 独立review返回`APPROVE_STATIC_REACHABILITY`；这是源码边界判定，不是额外运行测试。该记录中的底层部分写入、随后ENOSPC的既有观察保持原限定结论，不是`os.File.WriteAt`返回nil-error短写。**runtime关闭错误、真实存储关闭故障、最高配额/资源、AWS、Disposition自然老化、W6及后续全局门禁均未由此关闭。**
 
 证据相对primary `.test-artifacts/remote-network-closure-20261224/w6-writeat-contract-review-20261225/`：`candidate.json`记录冻结blob与工具链源码SHA256；`independent-review-result.md`明确为review响应摘要而非原始transcript；`review-receipt.json`记录reviewer与摘要hash；`current-fixed-binary-and-aging-owner.json`记录原CLI重算摘要与原老化观察进程存活。
+
+## 8. 10:08 stock unionfs能力探针：观察到真实ENOTCONN，尚非产品覆盖
+
+新探针仅用于核对另一种现成文件系统的关闭语义，不重跑或改写第6节的bindfs结果。外部源码审计显示：bindfs 1.14.7操作表没有`flush`回调；Linux v6.6的FUSE实现对该操作的ENOSYS有后续直接成功路径。这是与旧观察一致的机制说明，**不是对旧调用已完成的trace归因**。另一个stock实现unionfs-fuse注册了真实`flush`，因此提出新的OS能力假设，而不是修改文件系统代码或构造errno。
+
+Ubuntu当前APT元数据中的`unionfs-fuse 1.0-1ubuntu2 amd64`包为48692字节，SHA256 `01baf5418e533fd023715304941c7b5d2017896fe2521334ead05b4c8cea2c2c`。源码包摘要与`.dsc`一致，upstream `unionfs.c`与v1.0 tag相同，Debian补丁仅涉及man/build安装。下载后只提取可执行文件，不运行安装脚本；未安装或更新系统依赖。
+
+独立审查先要求补齐子/父清理标记传播、目录存在及dev/inode/uid/gid/mode/type基线；修正后的v2才获得操作批准。10:08:29–10:08:32 +08:00，在新私有user/mount namespace和64MiB tmpfs上实际观察：
+
+- stock `fuse.unionfs`只有一个私有RW backing，未启用allow_other/allow_root；正常warmup关闭返回0。
+- 第二个25字节文件写入、fsync及可见unlink后，**同一个FD6仍成功读取原payload**；不声称backing链接数已为0。
+- 只向本任务daemon PID110423发送PIDFD SIGKILL并观察exit -9；随后FD6执行一次真实`os.close`，得到**返回-1、errno107 / ENOTCONN**。没有seccomp通知、ptrace返回替换、重复close或文件系统代码修改。
+- child初末清理及时、两次私有卸载exit0，无残留mount；parent namespace、两目录身份和权限均与基线一致且为空。10:09:31 +08:00收集后置记录时，全部记录PID不存在，dpkg-query确认未安装unionfs-fuse包。27份回执共6052字节逐文件远端/本地SHA256一致。
+
+独立review返回`APPROVE_OS_CAPABILITY_EVIDENCE`。**只证明这个新私有OS场景可以返回真实close错误；没有调用产品或身份库，runtime关闭错误传播仍未验收。** 下一步必须另行审查产品集成，不把OS errno、WSL结果或临时文件系统外推为真实存储硬件故障、AWS、W6或RemoteFS通过。
+
+证据相对primary `.test-artifacts/remote-network-closure-20261224/w6-unionfs-close-probe-20261225/`：`source-audit/manifest.json`、`source-audit/distro-source-check.json`、v1/v2操作候选和审查修正、`approval.json`、`receipts/probe-result.json`、`receipts/summary.json`、`transfer-manifest.json`、`result-review-receipt.json`。

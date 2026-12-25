@@ -346,3 +346,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 源码通过不等于部署/实跑：本候选仍没有新现场`source-preflight.json`、执行许可、远端安装或owner，没有启动新24h观察，也没有phase2/append/归档许可。下一步先恢复原授权连接，再独立审查一次新的只读现场准入及精确候选执行许可；不使用旧失败区间、不改旧owner成功状态。已签收口径仍为A54008/B54004，完整W6及后续W7→RemoteFS→R16→R17→R18保持未闭环，不以本次辅助观察器替代RemoteFS核心业务验收。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-natural-time-resume-design-20261225/`下`observer-candidate-v1/v2/v3/v4.json`、`observer-review-v1/v2/v3/v4.json`、各版corrections patch、`observer-manifest.json`及`observer-plan.md`；连接新记录在同级`w6-fullscale-recovery-20261225/connection-recheck-20261226T003707218833.json`和`connection-recheck-20261226T004838345733.json`。本阶段只提交此台账新增段落，不提交辅助源码、原始工件或任何同伴改动。
+
+
+## 2026-12-26 01:10 只读现场候选检查前置已审；缺失历史 inode 不作补造
+
+- 本轮重新核对主树与原候选：`9b690f249`仍为本地台账提交，原observer v4 manifest及20文件字节未变，同伴未提交路径不触碰。00:53:23与01:08:41对原地址的有界诊断仍是TCP成功、SSH banner超时；受管AWS出口仍报SSH handshake EOF，无新租约、路由切换或配置修改。
+- 在独立新辅助目录完成只读现场候选检查与单次transport，6文件/3份Python及内嵌stdin bootstrap仅经AST/compile和独立`SOURCE_ONLY_PASS`。候选SHA256 `a36f0756c33962a134f870bb712b03cbefc40b3d79ffa7b5c57e8518dc0521c8`。不写测试，不导入/执行候选；后续create-only上传与启动仍是另一项许可，不混入本轮只读检查。
+- 已保存的base lock及B数据库存在历史device/inode/hash锚点；continuation lock只有原145B、SHA、operation/PID/start/boot，已知材料没有记录它的远端历史inode。本地下载文件的inode不能替代；同内容、base/B锚点也不能冒称该锁的历史连续性。本轮未做无边界搜索、重建锁或伪造缺失值；仅为将来独立审查当前既有对象的绑定准备取证路径。
+- 新实现只允许从冻结v4字节在内存加载四个只读模块与facts，检查两把原claim、旧owner、原回执、三条退役记录/当前头、固定制品及两次源像；不调用native CLI、不消费票、不写远端文件。即使将来现场检查成功，仍只返回`source-candidate-only`且`eligible=false`、`historical_continuation_inode_proven=false`，不能自行生成合格preflight或新观察许可。
+- 本机transport须另获绑定精确程序/payload/目标/请求ID的短期一次性许可；固定原SSH、host-key验证、`python3 -I -S -B -`，并在本进程禁用known_hosts自动更新。stdout/stderr经PIPE由父进程唯一写入，leader回收且两管道EOF后才在同FD完成hash/fsync/身份核对；active/cleanup都监督限额，未确认写者保留实际supervisor而不重派。内部资源清理未证明与外层claim关闭错误分开呈报，失败输出宽限不得产生超时成功。
+- 这些仍是源码和前置准备，不是现场检查完成：新`readonly-approval.json`不存在，没有原始现场候选、当前对象接受、observer执行许可、部署或新24h。当前下一步仍是原授权连接恢复后另审一次只读调用；完整W6及W7→RemoteFS→R16→R17→R18的顺序、真实资源/跨机/自然时间及验收范围均未缩减。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-natural-observer-admission-20261226/`下`historical-anchors.json`、`admission-payload.json`、`candidate-v1/v2/v3.json`、`review-v1/v2/v3.json`、`remote-corrections-v2.patch`、`plan.md`、`connection-readiness-20261226T010841964510.json`；00:53记录在原设计目录`continuation-current-state-20261226T005323634196.json`。本阶段仅提交此新增台账hunk，辅助源码、原始工件、旧失败/消费材料和同伴源码均不提交、不改写。

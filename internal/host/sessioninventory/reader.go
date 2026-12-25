@@ -15,6 +15,7 @@ import (
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 	"github.com/madou1217/ai_home/internal/runtime/sessionownership"
+	"github.com/madou1217/ai_home/internal/runtime/sessionprotocol"
 	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
 )
 
@@ -65,6 +66,17 @@ func (r *Reader) options() sessionread.Options {
 // ReadWindowsJSON shares the terminal directory with Web Terminal. CLI
 // pickers retain their history, but a saved row is never a live window.
 func ReadWindowsJSON(ctx context.Context, home, hostHome string, directory func(context.Context) ([]persistent.SessionRow, error)) ([]byte, error) {
+	return ReadWindowsJSONWithProtocol(ctx, home, hostHome, directory, nil)
+}
+
+// ReadWindowsJSONWithProtocol annotates live windows with verified native
+// protocol endpoints and includes live AGY/Canonical protocol sessions.
+func ReadWindowsJSONWithProtocol(
+	ctx context.Context,
+	home, hostHome string,
+	directory func(context.Context) ([]persistent.SessionRow, error),
+	protocol *sessionprotocol.Service,
+) ([]byte, error) {
 	store, err := NewStore(home)
 	if err != nil {
 		return nil, err
@@ -79,14 +91,12 @@ func ReadWindowsJSON(ctx context.Context, home, hostHome string, directory func(
 		directory = store.CollectLiveSessions
 	}
 	reader := Reader{Store: store, HostHome: hostHome}
-	// Preview encoding adds latest-message metadata from the very same
-	// transcript tail. Avoid a separate pass over every file for HTTP.
 	rows, err := reader.readRows(ctx, Query{liveWindows: directory})
 	if err != nil {
 		return nil, err
 	}
 	var body bytes.Buffer
-	if err := reader.WriteJSON(ctx, &body, rows, true); err != nil {
+	if err := reader.WriteWindowsJSON(ctx, &body, rows, protocol); err != nil {
 		return nil, err
 	}
 	return body.Bytes(), nil

@@ -137,7 +137,7 @@ func buildWebUIOpsMiscRoutesWithPorts(
 		Authorizer: dependencies.Authorizer,
 		AIHomeDir:  aiHome,
 		ReadSessions: func(ctx context.Context) ([]byte, error) {
-			return sessioninventory.ReadWindowsJSON(ctx, aiHome, sessionHome, dependencies.TerminalHandler.NativeRows)
+			return sessioninventory.ReadWindowsJSONWithProtocol(ctx, aiHome, sessionHome, dependencies.TerminalHandler.NativeRows, dependencies.SessionProtocol)
 		},
 	})
 	if err != nil {

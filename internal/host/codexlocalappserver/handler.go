@@ -3,12 +3,15 @@ package codexlocalappserver
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -18,11 +21,20 @@ import (
 	"github.com/madou1217/ai_home/internal/transport/http/codexappserverapi"
 )
 
+const (
+	controlStatusPath = "/_aih/control/status"
+	controlSendPath   = "/_aih/control/send"
+	maxControlBody    = 64 << 10
+)
+
 type handler struct {
 	ctx    context.Context
 	config Config
 	env    []string
 	slots  chan struct{}
+
+	controlMu sync.Mutex
+	control   *codexappserverws.ControlBridge
 }
 
 func newHandler(ctx context.Context, config Config, env []string) (*handler, error) {
@@ -43,12 +55,8 @@ func newHandler(ctx context.Context, config Config, env []string) (*handler, err
 }
 
 func (h *handler) ServeHTTP(response http.ResponseWriter, request *http.Request) {
-	if request.URL.Path != "/" || request.URL.RawQuery != "" {
+	if request.URL.RawQuery != "" {
 		http.NotFound(response, request)
-		return
-	}
-	if request.Method != http.MethodGet {
-		response.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
 	if request.Header.Get("Origin") != "" {
@@ -58,6 +66,22 @@ func (h *handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 	fields := strings.Fields(request.Header.Get("Authorization"))
 	if len(fields) != 2 || !strings.EqualFold(fields[0], "Bearer") || subtle.ConstantTimeCompare([]byte(fields[1]), []byte(h.config.AuthToken)) != 1 {
 		http.Error(response, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	switch request.URL.Path {
+	case controlStatusPath:
+		h.serveControlStatus(response, request)
+		return
+	case controlSendPath:
+		h.serveControlSend(response, request)
+		return
+	case "/":
+	default:
+		http.NotFound(response, request)
+		return
+	}
+	if request.Method != http.MethodGet {
+		response.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
 	if !codexappserverapi.IsUpgradeRequest(request) {
@@ -110,6 +134,12 @@ func (h *handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 		}
 		return aligned
 	}
+	control := codexappserverws.NewControlBridge()
+	h.setControl(control)
+	defer func() {
+		control.Close()
+		h.clearControl(control)
+	}()
 	// 身份等价的终端复用同一个 app-server 进程；插件/MCP 子进程仍按线程各自拉起。
 	// 共享后端不再携带进程级会话身份，改由每个终端在线程创建时声明。
 	if lease, ok := h.acquireSharedBackend(ctx); ok {
@@ -124,6 +154,7 @@ func (h *handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 				Rewrite:            rewrite,
 				ThreadFilter:       codexappserverws.NewThreadFilter(nil),
 				BeforeThreadResume: beforeThreadResume,
+				Control:            control,
 			})
 			return
 		}
@@ -143,7 +174,97 @@ func (h *handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 	codexappserverapi.BridgeAppServerStdio(ctx, conn, stdio, codexappserverapi.StdioBridgeOptions{
 		Rewrite:            rewrite,
 		BeforeThreadResume: beforeThreadResume,
+		Control:            control,
 	})
+}
+
+func (h *handler) setControl(control *codexappserverws.ControlBridge) {
+	h.controlMu.Lock()
+	h.control = control
+	h.controlMu.Unlock()
+}
+
+func (h *handler) clearControl(control *codexappserverws.ControlBridge) {
+	h.controlMu.Lock()
+	if h.control == control {
+		h.control = nil
+	}
+	h.controlMu.Unlock()
+}
+
+func (h *handler) activeControl() *codexappserverws.ControlBridge {
+	h.controlMu.Lock()
+	defer h.controlMu.Unlock()
+	return h.control
+}
+
+func (h *handler) serveControlStatus(response http.ResponseWriter, request *http.Request) {
+	if request.Method != http.MethodGet {
+		response.Header().Set("Allow", http.MethodGet)
+		writeControlJSON(response, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method_not_allowed"})
+		return
+	}
+	status := h.activeControl().Status()
+	writeControlJSON(response, http.StatusOK, map[string]any{
+		"ok":           true,
+		"ready":        status.Ready,
+		"threadId":     status.ThreadID,
+		"activeTurnId": status.ActiveTurnID,
+		"state":        status.State,
+	})
+}
+
+func (h *handler) serveControlSend(response http.ResponseWriter, request *http.Request) {
+	if request.Method != http.MethodPost {
+		response.Header().Set("Allow", http.MethodPost)
+		writeControlJSON(response, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method_not_allowed"})
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(request.Body, maxControlBody+1))
+	if err != nil || len(raw) > maxControlBody {
+		writeControlJSON(response, http.StatusRequestEntityTooLarge, map[string]any{"ok": false, "error": "payload_too_large"})
+		return
+	}
+	var payload struct {
+		Body string `json:"body"`
+		Mode string `json:"mode"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil || strings.TrimSpace(payload.Body) == "" {
+		writeControlJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_control_send"})
+		return
+	}
+	control := h.activeControl()
+	if control == nil {
+		writeControlJSON(response, http.StatusConflict, map[string]any{"ok": false, "error": "codex_bridge_not_ready"})
+		return
+	}
+	callCtx, cancel := context.WithTimeout(request.Context(), 15*time.Second)
+	defer cancel()
+	res, err := control.SendMessage(callCtx, payload.Body, payload.Mode)
+	if err != nil {
+		switch {
+		case errors.Is(err, codexappserverws.ErrControlInvalidInput):
+			writeControlJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_control_send", "message": err.Error()})
+		case errors.Is(err, codexappserverws.ErrControlClosed), errors.Is(err, codexappserverws.ErrControlNoThread):
+			writeControlJSON(response, http.StatusConflict, map[string]any{"ok": false, "error": err.Error()})
+		default:
+			writeControlJSON(response, http.StatusBadGateway, map[string]any{"ok": false, "error": "codex_control_rpc_failed", "message": err.Error()})
+		}
+		return
+	}
+	writeControlJSON(response, http.StatusOK, map[string]any{
+		"ok":            true,
+		"receiptStatus": res.ReceiptStatus,
+		"threadId":      res.ThreadID,
+		"turnId":        res.TurnID,
+	})
+}
+
+func writeControlJSON(response http.ResponseWriter, status int, payload any) {
+	response.Header().Set("Content-Type", "application/json; charset=utf-8")
+	response.Header().Set("Cache-Control", "no-store")
+	response.WriteHeader(status)
+	_ = json.NewEncoder(response).Encode(payload)
 }
 
 func resolveCodexSQLiteHome(env []string) string {

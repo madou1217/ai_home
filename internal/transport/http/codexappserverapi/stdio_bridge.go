@@ -16,6 +16,8 @@ type StdioBridgeOptions struct {
 	ThreadFilter *codexappserverws.ThreadFilter
 	// BeforeThreadResume 在本地 app-server 转发 thread/resume 之前对齐持久化 provider。
 	BeforeThreadResume func(ctx context.Context, threadID, targetProvider string) bool
+	// Control 可选：绑定本地认证控制通道。
+	Control *codexappserverws.ControlBridge
 }
 
 type websocketFrameTransport struct{ conn *websocket.Conn }
@@ -48,5 +50,6 @@ func BridgeAppServerStdio(parent context.Context, conn *websocket.Conn, stdio *S
 		LogDebug: options.LogDebug, LogError: options.LogError,
 		ThreadFilter:       options.ThreadFilter,
 		BeforeThreadResume: options.BeforeThreadResume,
+		Control:            options.Control,
 	})
 }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, message, Tooltip } from 'antd';
-import { CheckOutlined, CodeOutlined, CommentOutlined, CopyOutlined, FolderOutlined, SnippetsOutlined } from '@ant-design/icons';
+import { CheckOutlined, CodeOutlined, CopyOutlined, FolderOutlined, SendOutlined, SnippetsOutlined } from '@ant-design/icons';
 import ProviderIcon from '@/components/chat/ProviderIcon';
 import { writeClipboardText } from '@/utils/clipboard';
 import { entryCommand, entryRoleClass, formatTime, providerAccent, type SessionItem } from './session-window';
@@ -20,6 +20,8 @@ export default function SessionWindowCard({ item, isFocus, opening, onDiscuss, o
   const sourceLabel = item.previewSource === 'tmux' ? '终端画面' : item.previewSource === 'transcript' ? '实时对话' : '';
   const command = entryCommand(item);
   const terminalKey = item.Socket ? item.TerminalSessionKey : undefined;
+  const protocolCap = item.Protocol?.targetKey ? item.Protocol : undefined;
+  const runtimeLabel = item.Socket ? 'tmux' : protocolCap ? protocolCap.label : '原生会话';
 
   useEffect(() => () => {
     if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
@@ -62,7 +64,8 @@ export default function SessionWindowCard({ item, isFocus, opening, onDiscuss, o
           {item.projectName}
         </span>
         <span>{item.accountLabel}</span>
-        <span>{item.Socket ? 'tmux' : '原生会话'}</span>
+        <span>{runtimeLabel}</span>
+        {item.Socket && protocolCap ? <span className="session-card-protocol">{protocolCap.label}</span> : null}
       </div>
 
       <div className="session-card-screen" aria-label={sourceLabel || '实时内容'}>
@@ -117,18 +120,24 @@ export default function SessionWindowCard({ item, isFocus, opening, onDiscuss, o
           </Tooltip>}
         </div>
       </footer>
-      {terminalKey ? (
+      {protocolCap || terminalKey ? (
         <div className="session-window-actions">
-          <Button icon={<CommentOutlined />} onClick={() => onDiscuss(item)}>协作</Button>
-          <Tooltip title="连接原 tmux 窗口，关闭视图不会结束任务">
-            <Button type="primary" icon={<CodeOutlined />} loading={opening} onClick={() => onOpen(terminalKey)}>
-              打开终端
-            </Button>
-          </Tooltip>
+          {protocolCap && (
+            <Tooltip title={`通过 ${protocolCap.label} 直接介入会话`}>
+              <Button icon={<SendOutlined />} onClick={() => onDiscuss(item)}>协议介入</Button>
+            </Tooltip>
+          )}
+          {terminalKey && (
+            <Tooltip title="连接原 tmux 窗口，关闭视图不会结束任务">
+              <Button type="primary" icon={<CodeOutlined />} loading={opening} onClick={() => onOpen(terminalKey)}>
+                打开终端
+              </Button>
+            </Tooltip>
+          )}
         </div>
       ) : (
         <span className="session-window-preview-only">
-          {item.Socket ? '仅预览 · 当前服务未提供终端连接' : '仅预览 · 原生会话没有 tmux 窗口'}
+          {item.Socket ? '仅预览 · 当前服务未提供终端连接' : '仅预览 · 无原生协议端点'}
         </span>
       )}
     </article>

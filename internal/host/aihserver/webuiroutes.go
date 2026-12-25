@@ -47,6 +47,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/remotesessions"
 	"github.com/madou1217/ai_home/internal/runtime/requirementruntime"
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
+	"github.com/madou1217/ai_home/internal/runtime/sessionprotocol"
 	"github.com/madou1217/ai_home/internal/runtime/sshproxy"
 	"github.com/madou1217/ai_home/internal/runtime/subaggregator"
 	"github.com/madou1217/ai_home/internal/runtime/taskhub"
@@ -114,6 +115,7 @@ import (
 	"github.com/madou1217/ai_home/internal/transport/http/webuisessionhookapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuisessionmessagesapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuisessionpreviewsapi"
+	"github.com/madou1217/ai_home/internal/transport/http/webuisessionprotocolapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuisessionslifecycleapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuisessionslistapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuisetdefaultapi"
@@ -217,6 +219,8 @@ type webuiRouteDependencies struct {
 	SubAggregator *subaggregator.Service
 	// SessionEventBus 由组合根注入，让 Codex 通知队列桥接与 sessions/watch SSE 共用同一事件总线。
 	SessionEventBus *sessionevents.Bus
+	// SessionProtocol 由组合根注入，为会话窗口提供原生协议级介入。
+	SessionProtocol *sessionprotocol.Service
 	Mail            *mailplugin.Service
 	// CodexHooks 为运行中的 Codex Hook 与通知桥接守护句柄（用于诊断状态查询）。
 	CodexHooks *codexHooksRuntime
@@ -407,10 +411,6 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 	collaborationHandler, err := webuicollaborationapi.NewHandler(webuicollaborationapi.Dependencies{
 		Authorizer: authorizer,
 		RoomDirs:   collaboration.DefaultRoomDirs(dependencies.AIHomeDir),
-		AIHomeDir:  dependencies.AIHomeDir,
-		NativeSessions: &persistent.TmuxSessionStore{
-			AIHomeDir: dependencies.AIHomeDir, Platform: runtime.GOOS, SkipMissingSockets: true,
-		},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("创建会话协作接口失败: %w", err)
@@ -431,6 +431,32 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("创建 AGY 会话接口失败: %w", err)
+	}
+
+	sessionProtocol := dependencies.SessionProtocol
+	if sessionProtocol == nil {
+		sessionProtocol = sessionprotocol.NewService(sessionprotocol.Dependencies{
+			AIHomeDir:   dependencies.AIHomeDir,
+			HostHomeDir: dependencies.HostHomeDir,
+			CodexServers: func(home string) []sessionprotocol.LocalCodexServerInfo {
+				return listLocalCodexServers(home)
+			},
+		})
+	}
+	sessionProtocol.SetAGYSessions(agySessionManager)
+	if dependencies.TerminalHandler != nil {
+		sessionProtocol.SetNativeSessions(liveSessionFunc(dependencies.TerminalHandler.NativeRows))
+	} else {
+		sessionProtocol.SetNativeSessions(&persistent.TmuxSessionStore{
+			AIHomeDir: dependencies.AIHomeDir, Platform: runtime.GOOS, SkipMissingSockets: true,
+		})
+	}
+	sessionProtocolHandler, err := webuisessionprotocolapi.NewHandler(webuisessionprotocolapi.Dependencies{
+		Authorizer: authorizer,
+		Service:    sessionProtocol,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("创建会话协议介入接口失败: %w", err)
 	}
 
 	swapHandler, err := webuiswapapi.NewHandler(webuiswapapi.Dependencies{
@@ -1167,8 +1193,8 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		{Pattern: "GET " + webuicollaborationapi.TopologyPath, Handler: collaborationHandler},
 		{Pattern: "GET " + webuicollaborationapi.MessagesPath, Handler: collaborationHandler},
 		{Pattern: "POST " + webuicollaborationapi.AckPath, Handler: collaborationHandler},
-		{Pattern: "GET " + webuicollaborationapi.WindowMessagesPath, Handler: collaborationHandler},
-		{Pattern: "POST " + webuicollaborationapi.WindowMessagesPath, Handler: collaborationHandler},
+		{Pattern: "GET " + webuisessionprotocolapi.TargetPath, Handler: sessionProtocolHandler},
+		{Pattern: "POST " + webuisessionprotocolapi.TargetSendPath, Handler: sessionProtocolHandler},
 		{Pattern: "GET " + webuiagysessionapi.Path, Handler: agySessions, SkipPublicAlias: true},
 		{Pattern: "POST " + webuiagysessionapi.Path, Handler: agySessions, SkipPublicAlias: true},
 		{Pattern: "GET " + webuiagysessionapi.DetailPath, Handler: agySessions, SkipPublicAlias: true},

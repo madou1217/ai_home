@@ -2708,10 +2708,22 @@ export interface GlobalSessionPreviewEntry {
   AtMS?: number;
 }
 
+export interface SessionProtocolCapability {
+  protocol: 'claude-uds' | 'codex-app-server' | 'canonical-chat' | 'agy-session' | string;
+  label: string;
+  targetKey: string;
+  targetId?: string;
+  state?: string;
+  supportsSteer?: boolean;
+  features?: string[];
+}
+
 export interface GlobalSessionRow {
   Origin?: string;
   /** Opaque, host-issued address for an existing tmux pane, never a shell key. */
   TerminalSessionKey?: string;
+  /** Verified native protocol intervention capability, omitted when unsupported. */
+  Protocol?: SessionProtocolCapability;
   Provider: string;
   RuntimeScope: string;
   AccountRef: string;

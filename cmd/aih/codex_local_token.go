@@ -1,39 +1,16 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
-	"net"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
-	"github.com/madou1217/ai_home/internal/runtime/platform"
+	"github.com/madou1217/ai_home/internal/host/codexlocalappserver"
 )
 
-// 本文件维护 AIH 本地 app-server 的 per-launch token 登记。
-//
-// TUI 断线提示会打印一条 `codex --remote ws://127.0.0.1:<port> ...
-// --remote-auth-token-env AIH_CODEX_LOCAL_REMOTE_TOKEN resume ...` 命令，但 token
-// 只存在于原 TUI 的环境里；新 shell 直接执行会报 “environment variable … is not set”。
-// 登记表让包装器按 URL 找回 token，使提示命令可以直接执行。
-
-type localAppServerTokenRecord struct {
-	URL       string `json:"url"`
-	Token     string `json:"token"`
-	ParentPID int    `json:"parentPid"`
-	CreatedAt string `json:"createdAt"`
-}
-
-func localAppServerTokenDir(env []string) string {
-	aiHome := aiHomeFromEnv(env)
-	if aiHome == "" {
-		return ""
-	}
-	return filepath.Join(aiHome, "run", "codex", "local-app-servers")
-}
+// 本文件维护 AIH 本地 app-server 的 per-launch token 登记薄封装；
+// 存储契约与枚举逻辑已统一收口到 internal/host/codexlocalappserver/registry.go。
 
 func aiHomeFromEnv(env []string) string {
 	values := map[string]string{}
@@ -51,100 +28,32 @@ func aiHomeFromEnv(env []string) string {
 	return ""
 }
 
-// normalizeLocalEndpoint 只登记 loopback 端点；返回不带尾斜杠的规范形式。
-func normalizeLocalEndpoint(raw string) (string, bool) {
-	parsed, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || parsed == nil || parsed.Host == "" {
-		return "", false
-	}
-	if scheme := strings.ToLower(parsed.Scheme); scheme != "ws" && scheme != "wss" {
-		return "", false
-	}
-	host := strings.ToLower(parsed.Hostname())
-	if host != "127.0.0.1" && host != "localhost" && host != "::1" {
-		return "", false
-	}
-	port := parsed.Port()
-	if port == "" {
-		return "", false
-	}
-	return "ws://" + net.JoinHostPort(host, port), true
-}
-
-func localAppServerTokenPath(env []string, endpoint string) (string, bool) {
-	dir := localAppServerTokenDir(env)
-	normalized, ok := normalizeLocalEndpoint(endpoint)
-	if dir == "" || !ok {
-		return "", false
-	}
-	parsed, _ := url.Parse(normalized)
-	name := strings.ReplaceAll(parsed.Hostname(), ":", "_") + "_" + parsed.Port() + ".json"
-	return filepath.Join(dir, name), true
-}
-
-// publishLocalAppServerToken 原子写入当前 app-server 的 token，返回只移除自身的清理函数。
+// publishLocalAppServerToken 原子写入当前 app-server 的 token 及可选 tmux 坐标，返回只移除自身的清理函数。
 func publishLocalAppServerToken(env []string, endpoint, token string) (func(), error) {
-	path, ok := localAppServerTokenPath(env, endpoint)
-	if !ok || strings.TrimSpace(token) == "" {
-		return func() {}, nil
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
-	}
-	payload, err := json.Marshal(localAppServerTokenRecord{
-		URL: endpoint, Token: token, ParentPID: os.Getpid(),
-		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+	tmuxSocket, tmuxSession := currentTmuxCoordinates()
+	envMap := environmentSliceMap(env)
+	return codexlocalappserver.PublishLocalServer(aiHomeFromEnv(env), codexlocalappserver.LocalServerRecord{
+		URL:         endpoint,
+		Token:       token,
+		ParentPID:   os.Getpid(),
+		TmuxSocket:  tmuxSocket,
+		TmuxSession: tmuxSession,
+		TmuxPane:    strings.TrimSpace(envMap["TMUX_PANE"]),
 	})
-	if err != nil {
-		return nil, err
-	}
-	temporary := path + ".tmp"
-	if err := os.WriteFile(temporary, payload, 0o600); err != nil {
-		return nil, err
-	}
-	if err := os.Rename(temporary, path); err != nil {
-		_ = os.Remove(temporary)
-		return nil, err
-	}
-	return func() { removeLocalAppServerToken(path, token) }, nil
 }
 
-func removeLocalAppServerToken(path, token string) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return
+func currentTmuxCoordinates() (socket, session string) {
+	if len(os.Args) >= 5 && os.Args[1] == tmuxPaneCommand {
+		if strings.HasPrefix(os.Args[3], "aih-tmux-") && strings.HasPrefix(os.Args[4], "p-") {
+			return os.Args[3], os.Args[4]
+		}
 	}
-	var record localAppServerTokenRecord
-	if json.Unmarshal(raw, &record) != nil || record.Token != token {
-		return
-	}
-	_ = os.Remove(path)
+	return "", ""
 }
 
 // resolveLocalAppServerToken 按 URL 找回仍在运行的本地 app-server token。
 func resolveLocalAppServerToken(env []string, endpoint string) (string, bool) {
-	path, ok := localAppServerTokenPath(env, endpoint)
-	if !ok {
-		return "", false
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return "", false
-	}
-	var record localAppServerTokenRecord
-	if json.Unmarshal(raw, &record) != nil {
-		return "", false
-	}
-	// 登记写入的是启动 app-server 的包装进程；它退出（含 SIGHUP/SIGKILL）后
-	// app-server 随之结束，这里顺手清掉陈旧登记，避免把死 token 注入新会话。
-	if record.ParentPID > 0 && !platform.ProcessAlive(record.ParentPID) {
-		_ = os.Remove(path)
-		return "", false
-	}
-	if strings.TrimSpace(record.Token) == "" {
-		return "", false
-	}
-	return record.Token, true
+	return codexlocalappserver.ResolveLocalServerToken(aiHomeFromEnv(env), endpoint)
 }
 
 func argValue(args []string, flag string) string {

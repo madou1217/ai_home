@@ -69,6 +69,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/pty"
 	"github.com/madou1217/ai_home/internal/runtime/renderplugin"
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
+	"github.com/madou1217/ai_home/internal/runtime/sessionprotocol"
 	"github.com/madou1217/ai_home/internal/runtime/sshproxy"
 	"github.com/madou1217/ai_home/internal/runtime/sshtunnel"
 	"github.com/madou1217/ai_home/internal/runtime/subaggregator"
@@ -1630,6 +1631,12 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	}
 	mail = mailplugin.New(startupContext, aiHomeDir)
 	webuiDeps.Mail = mail
+	sessionProtocol := sessionprotocol.NewService(sessionprotocol.Dependencies{
+		AIHomeDir:    aiHomeDir,
+		HostHomeDir:  dependencies.HostHomeDir,
+		CodexServers: listLocalCodexServers,
+	})
+	webuiDeps.SessionProtocol = sessionProtocol
 	guard := &uninstallGuard{home: aiHomeDir, authorizer: authorizer, admission: admissionController, mail: mail, plugins: webuiDeps.PluginHostService}
 	webuiDeps.uninstall = guard
 	if webuiDeps.ChatGateway != nil {
@@ -1673,6 +1680,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	}
 	webUIChatHandler := chatRuntime.handler
 	chatRuntimeService = chatRuntime.service
+	sessionProtocol.SetCanonicalChat(chatRuntimeService)
 	chatPrewarmCloser = chatRuntime.prewarmCloser
 	webuiRoutes = append(webuiRoutes, chatRuntime.routes...)
 	requirementsRuntimeService, requirementRoutes, requirementErr := newRequirementsRuntime(ctx, webuiDeps, chatRuntimeService)

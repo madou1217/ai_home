@@ -47,6 +47,8 @@ type FrameBridgeOptions struct {
 	// BeforeThreadResume 在转发 thread/resume 之前调用，允许本地宿主把线程的持久化
 	// model_provider 对齐到当前启动的 targetProvider。返回 true 表示已对齐。
 	BeforeThreadResume func(ctx context.Context, threadID, targetProvider string) bool
+	// Control 可选：将本机认证的控制通道复用到活跃的 app-server 连接上。
+	Control *ControlBridge
 }
 
 // ValidateStdioBridgePreflight is pure: a future stdio caller must call it
@@ -121,6 +123,7 @@ func BridgeStdio(parent context.Context, frames FrameTransport, stdio *StdioBrid
 	stop := func() {
 		once.Do(func() {
 			cancel()
+			options.Control.Close()
 			_ = frames.Close()
 			if stdio.Close != nil {
 				_ = stdio.Close()
@@ -128,6 +131,16 @@ func BridgeStdio(parent context.Context, frames FrameTransport, stdio *StdioBrid
 		})
 	}
 	defer stop()
+	if options.Control != nil && stdio.Stdin != nil {
+		options.Control.attachWriter(func(callCtx context.Context, frame []byte) error {
+			writeCtx, writeCancel := context.WithTimeout(callCtx, 15*time.Second)
+			stopOnDeadline := context.AfterFunc(writeCtx, stop)
+			err := options.Control.writeLine(writeCtx, stdio.Stdin, frame)
+			stopOnDeadline()
+			writeCancel()
+			return err
+		})
+	}
 	stopParent := context.AfterFunc(parent, stop)
 	defer stopParent()
 	tracker := NewResumeTracker()
@@ -167,6 +180,9 @@ func BridgeStdio(parent context.Context, frames FrameTransport, stdio *StdioBrid
 			}
 			if len(line) > 0 {
 				patched := scopes.Patch(tracker.PatchResponse(line))
+				if options.Control.HandleServerMessage(patched) {
+					continue
+				}
 				if !options.ThreadFilter.Allow(patched) {
 					continue
 				}
@@ -264,6 +280,7 @@ func BridgeStdio(parent context.Context, frames FrameTransport, stdio *StdioBrid
 			}
 		}
 		rewritten := RewriteClientMessage(raw, rewriteOpts)
+		options.Control.ObserveClientMessage(rewritten)
 		options.ThreadFilter.ObserveClientMessage(rewritten)
 		if _, err = tracker.TryRememberRequest(rewritten); err != nil {
 			logError(err)
@@ -276,10 +293,7 @@ func BridgeStdio(parent context.Context, frames FrameTransport, stdio *StdioBrid
 		// cancellation callback that closes their owner if they stop consuming.
 		writeCtx, writeCancel := context.WithTimeout(ctx, 15*time.Second)
 		stopOnDeadline := context.AfterFunc(writeCtx, stop)
-		_, err = stdio.Stdin.Write(rewritten)
-		if err == nil {
-			_, err = stdio.Stdin.Write([]byte{'\n'})
-		}
+		err = options.Control.writeLine(writeCtx, stdio.Stdin, rewritten)
 		stopOnDeadline()
 		writeCancel()
 		if err != nil {

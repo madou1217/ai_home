@@ -31,17 +31,13 @@ type Authorizer interface {
 }
 
 type Dependencies struct {
-	Authorizer     Authorizer
-	RoomDirs       []string
-	AIHomeDir      string
-	NativeSessions LiveSessionCollector
+	Authorizer Authorizer
+	RoomDirs   []string
 }
 
 type Handler struct {
-	authorizer     Authorizer
-	roomDirs       []string
-	aiHomeDir      string
-	nativeSessions LiveSessionCollector
+	authorizer Authorizer
+	roomDirs   []string
 }
 
 func NewHandler(dependencies Dependencies) (*Handler, error) {
@@ -55,10 +51,8 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		}
 	}
 	return &Handler{
-		authorizer:     dependencies.Authorizer,
-		roomDirs:       dirs,
-		aiHomeDir:      dependencies.AIHomeDir,
-		nativeSessions: dependencies.NativeSessions,
+		authorizer: dependencies.Authorizer,
+		roomDirs:   dirs,
 	}, nil
 }
 
@@ -101,16 +95,6 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	if !handler.authorizer.Authorized(request) {
 		response.Header().Set("WWW-Authenticate", "Bearer")
 		writeError(response, http.StatusUnauthorized, "unauthorized", "需要管理密钥")
-		return
-	}
-
-	if rest, ok := strings.CutPrefix(request.URL.Path, windowsPrefix); ok {
-		key, action, _ := strings.Cut(rest, "/")
-		if action != "messages" {
-			writeError(response, http.StatusNotFound, "not_found", "collaboration route not found")
-			return
-		}
-		handler.serveWindowMessages(response, request, key)
 		return
 	}
 

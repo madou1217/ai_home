@@ -93,7 +93,7 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
         <div className="session-list-title-block">
           <span className="session-list-eyebrow">AIH // LIVE WINDOWS</span>
           <h1>会话窗口</h1>
-          <p>只显示当前设备上仍在运行的会话。打开终端会接入原 tmux 窗口。</p>
+          <p>只显示当前设备上仍在运行的会话。支持原生协议的窗口可直接协议介入，tmux 窗口可打开终端。</p>
         </div>
         <div className="session-list-metrics" aria-label="窗口统计">
           <span className="session-list-metric">窗口 {items.length}</span>
@@ -136,12 +136,12 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
           />
         ))}
       </section>
-      {discussion?.TerminalSessionKey && (
+      {discussion?.Protocol?.targetKey && (
         <WindowConversation
-          key={discussion.key}
-          sessionKey={discussion.TerminalSessionKey}
+          key={discussion.Protocol.targetKey}
+          targetKey={discussion.Protocol.targetKey}
           item={currentWindow || discussion}
-          available={Boolean(currentWindow)}
+          available={Boolean(currentWindow?.Protocol?.targetKey)}
           onClose={() => setDiscussion(undefined)}
         />
       )}

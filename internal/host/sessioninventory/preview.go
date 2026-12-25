@@ -12,15 +12,16 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
+	"github.com/madou1217/ai_home/internal/runtime/sessionprotocol"
 )
 
-// globalSessionJSONRow 在 aih ss 行上附加卡片实时预览。匿名嵌入保证原有
-// JSON 字段完全不变，只在 --preview 时多出 Preview/PreviewSource。
+// globalSessionJSONRow 在 aih ss 行上附加卡片实时预览与原生协议能力。
 type globalSessionJSONRow struct {
 	persistent.SessionRow
-	TerminalSessionKey string                `json:"TerminalSessionKey,omitempty"`
-	Preview            []sessionPreviewEntry `json:"Preview,omitempty"`
-	PreviewSource      string                `json:"PreviewSource,omitempty"`
+	TerminalSessionKey string                          `json:"TerminalSessionKey,omitempty"`
+	Protocol           *sessionprotocol.CapabilityView `json:"Protocol,omitempty"`
+	Preview            []sessionPreviewEntry           `json:"Preview,omitempty"`
+	PreviewSource      string                          `json:"PreviewSource,omitempty"`
 }
 
 const (
@@ -93,6 +94,51 @@ func (r *Reader) cards(
 	return slices.DeleteFunc(result, func(item globalSessionJSONRow) bool {
 		return item.Name == "" && item.Provider == ""
 	})
+}
+
+func (r *Reader) WriteWindowsJSON(ctx context.Context, output io.Writer, rows []persistent.SessionRow, protocol *sessionprotocol.Service) error {
+	items := r.cards(ctx, rows, true)
+	if protocol != nil {
+		annotations := protocol.AnnotateLiveRows(ctx, rows)
+		seenNative := make(map[string]bool, len(items))
+		for index := range items {
+			if capView, ok := annotations[items[index].TerminalSessionKey]; ok {
+				items[index].Protocol = capView
+			}
+			if items[index].NativeID != "" {
+				seenNative[strings.ToLower(items[index].Provider)+":"+items[index].NativeID] = true
+			}
+		}
+		for _, extra := range protocol.ListExtraLiveSessions(ctx) {
+			if extra.NativeID != "" && seenNative[strings.ToLower(extra.Provider)+":"+extra.NativeID] {
+				continue
+			}
+			protoCopy := extra.Protocol
+			items = append(items, globalSessionJSONRow{
+				SessionRow: persistent.SessionRow{
+					Origin:           extra.Protocol.Protocol,
+					Provider:         extra.Provider,
+					Name:             extra.TargetKey,
+					Label:            extra.Title,
+					Title:            extra.Title,
+					NativeID:         extra.NativeID,
+					NativeOnly:       true,
+					Path:             extra.Path,
+					TurnState:        extra.TurnState,
+					Live:             true,
+					LastActivityAtMS: extra.UpdatedAt,
+					LastActiveAtMS:   extra.UpdatedAt,
+				},
+				Protocol: &protoCopy,
+			})
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	encoder := json.NewEncoder(output)
+	encoder.SetEscapeHTML(false)
+	return encoder.Encode(map[string]any{"ok": true, "sessions": items})
 }
 
 func captureTmuxPreview(

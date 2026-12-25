@@ -312,3 +312,14 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 未重启原累计任务、未重放旧stage/confirm/commit、未提高15秒内部期限或修改配额；新恢复入口必须另审原状态和新操作边界。自然老化原任务也已停止：23:17核实原owner5054退出且锁释放，原错误为`Clock discontinuity across setup and observation`，没有finalization error。只读收回7件20838B原始收据；最后已保存漂移4.2616秒不是触发阈值的那个样本，不能据此否认或量化该次跳变。旧2026-12-26 19:25:57.641891 +08:00只是原计划下界，不再构成连续时钟合格证据；阶段二未启动，未改时钟/阈值或重启旧owner。最高行数、资源/字节/混合及平台、normal Close-only和剩余ctx路径、完整W6与W7→RemoteFS→R16→R17→R18均仍未闭环。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-durable-history-20261225/`下`batch9-original-receipts/`、`batch9-phase-journal/`、`batch9-independent-review.json`、`batch10-original-failure/`及23:05原owner观察；`w6-api-cancel-real-20261225/`下`original-terminal-receipts/`、`original-result-owner-audit-v2.json`、`original-result-independent-review.json`、`collector-review-v4.json`及保留的未派发收集失败目录。仅提交本段文档，不提交运行原件、许可或同伴源码。
+
+
+## 2026-12-25 23:55 原状态接续源码已审；远端准入未通过，未启动恢复
+
+- 在未重启旧owner、未重放原批次的前提下，已本地实现独立有限接续：原27187同ID一次fresh-channel confirm，核A1/B1且active仍27186，再一次commit并核两端27187，之后新请求仅补2816轮到30003并分别原生append。源码沿用原生15秒内部期限，不修改认证/密钥/配额，不重造身份或历史，不自动扩展为剩余262144行任务。
+- 独立v2源码审查通过12文件清单，SHA256 `79542a5e0148d277134db91ec742dba08c874826cf5fa9507ce026ac12230ab1`；单次部署入口SHA256 `a01945c2147068b28ae2734ad062898165febb5fc88d074ca631ad76025ab894`。补齐最终实际后态无法可靠保存时保留原source锁和新owner、原锁明确释放状态、已锁目录FD相对DB读取/有界SQLite进度、四个可变DB的device/inode不替换、capacity/witness同digest和逐端append后保护核验。仅AST/compile及静态符号检查，没有新增测试用例或执行候选。
+- 独立准入脚本v3获严格一次只读许可，SHA256 `c98aea8834b6523eb3e11e376cd4ec2f0de9d6e5898324b85114a34b517dc6da`，要求固定原claim对象、11份旧证据哈希、原身份/请求/公开状态、原制品、短时双时钟逐点检查与全部只读锁释放确认；短样本不等于自然24h资格。其真实transport在SSH banner交换前超时：exit255、stdout0，SSH已回收；没有完整远端资格结果，保留`remote_result_unknown=true`和禁止自动重试。
+- 后续只做连接诊断：同目标直连TCP可建立但未读到SSH banner；现有任务代理池的单次CONNECT到该22009端口返回403，立即释放租约，没有调宽端口/ACL或修改全局代理/节点，也未尝试绕过该拒绝。没有生成恢复execution-approval、没有上传或启动新恢复owner，不能把源码通过或连接探针当成恢复完成。
+- 已签收事实仍为第九批A54008/B54004行和限定单次API取消；原第十批及自然时钟失败保留原终态。自然时钟保守接续仅有待审设计，不改旧时间戳、不把失效区间算合格、不启动phase2。下一步须先恢复原授权连接并另获一次只读准入许可，通过新现场门禁后再审单次恢复；W6及W7→RemoteFS→R16→R17→R18原范围不变。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-fullscale-recovery-20261225/`下`source-manifest-v2.json`、`source-review-v2.json`、`preflight-review-v3.json`、`transport-preflight-a87c3ca1-5237-4c6f-a7dd-db48ba0d281a/`、`connection-diagnostic-v1.json`、`connection-managed-banner-v1.json`；原文件/失败/许可均不覆盖。仅本段文档可提交，运行辅助源码、原始工件、权限材料与同伴源码不在提交范围。

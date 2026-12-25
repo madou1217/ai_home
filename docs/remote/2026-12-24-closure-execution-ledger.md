@@ -183,3 +183,19 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 ## 2026-12-25 16:53 Windows原状态接续：业务回执齐备，汇总失败另保留
 
 原35次轮换与31次append未重放，v4在原身份/状态上取得预期满32代拒绝（checkpoint/受保护图像不变）、32→1 repack（66行不变）和同一pending两行追加（2代/68行）；四阶段有native capacity前后锚定和完整规范行proof，最终witness clean。最终summary因PowerShell裸`true`拼写失败，terminal.success=false和exit1必须保留，不称整体脚本成功；16:57:57获独立`APPROVE_WINDOWS_ORIGINAL_GENERATION_CAP_RESULT_ONLY`，仅业务限定结果签收，完整W6未签收。新接续83件回执已收集，没有为绿色summary重跑产品。详见[Windows业务/封装边界](2026-12-25-windows-generation-cap.md#7-1653原状态接续业务限定结果已独立签收汇总封装仍失败)。W6最高规模资源、全部历史种类/平台、AWS及后续门禁不因这一小规模专项关闭。
+
+
+## 2026-12-25 18:02 新持久化最大行数运行已启动，尚未完成
+
+原WSL临时历史仍按已知路径缺失处理，旧90008行只保留历史证明，不冒称已恢复。本轮新建的是独立原生历史，不复制旧身份，也不重放旧批次；没有修改产品协议、密码学实现或容量常数。
+
+- 固定v4候选清单 SHA256 `d83ce082564cd09cb37df4f376406432afc0a99bb84e0089b9d2c122e1778a40`，CLI仍为d7/`776bf0e6…1267`；producer重新在干净d7树构建并记录命令、源码/模块哈希、环境、日志及build/vet结果，输出与已审字节一致。Python检查只做语法/编译，不是运行验收，没有新增测试用例。
+- 原六项问题与复审遗留已按固定v4复审。额外发现的获锁前异常覆盖他人状态问题，以`owner_acquired`门禁修复；v3 BLOCKED记录保留，未把旧拒绝改写成通过。终态落盘失败时仅重试耐久停止记录并保留owner，不重派原生业务；listener全生命周期/最终退出检查、输出有界读取、目录父级fsync、进程boot ID/start ticks与子进程输出上限均纳入审查。
+- 独立reviewer在17:58:07只读预检与冻结字节基础上签发一次执行许可；此为独立审查许可，不模拟用户确认，也不等于业务验收。预检确认新根不存在、WSL uid1000、父目录条件及RAM/磁盘阈值满足。新root为`/home/ubuntu/.local/state/aih-w6-fullscale-20261225`，数据保留不再依赖旧`/tmp`路径；不承诺进程自动跨重启恢复。
+- 唯一操作ID `eecc4f70-acb4-4eee-8fe8-9c577c94fe89` 已消耗一次部署/启动许可。实际owner PID766、start ticks `719364`、boot ID `3e504c85-e8e2-4eab-a665-097ec03896cd`；18:02:27重新通过真实`/proc`及owner锁核对同一进程存活，不依赖旧handle推定。
+- 18:02:27的状态为`grow-new-independent-history-to-262144`，已越过新身份/原生迁移准备阶段。A已归档仍为8行；首批3000次轮换正在进行，producer当时报告completed70、lastCommittedGeneration73。批内进度不作为新增已归档行或最终262144行结果，未签收容量终态。
+- 相同时间段对当前配置AWS的只读SSH检查仍exit255；未修改代理、网络、生产或其他会话。该缺口不以WSL成功代替。
+
+证据根：`.test-artifacts/remote-network-closure-20261224/w6-durable-history-20261225/`。关键原件：`operation-candidate-v4.json`、`producer-build-v3.json`、`v3-independent-review-owner-blocked.json`、`independent-review-v4.json`、`readonly-preflight-20261225T175807/{wsl,aws}.json`、`execution-review-v4.json`、`approval.json`、`launched-owner.json`、`owner-observation-20261225T180227.json`及逐文件上传/启动回执。所有运行证据保持git忽略，不提交工件。
+
+后续只观察该唯一原owner和原始回执；连接或观察超时不触发重启。达到目标后仍须核对A `[0,131072,131072,0,0]`、B/C各`[0,65536,65536,0,0]`、双副本、witness、清理及终态，并作独立业务复核。最高规模资源/同历史A-B、64MiB/各类/平台/AWS等W6剩余门禁，以及W7→RemoteFS→R16→R17→R18的原顺序均未关闭。

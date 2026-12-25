@@ -110,3 +110,31 @@ Ubuntu当前APT元数据中的`unionfs-fuse 1.0-1ubuntu2 amd64`包为48692字节
 对原2266行私有安装只执行一次固定d7原生capacity跟踪：原生命令exit0，原数据/checkpoint/快照不变，witness clean；原观测封装把Go的`F_GETFL/F_SETFL`误归FD复制而exit1。保留该失败和原trace，不重跑命令。独立审查后仅以另存解析器离线校准同一真实trace，确认7个232字节runtime生命周期正常close0。见[完整原始记录与限定结果](2026-12-25-native-trace-calibration.md)。
 
 这一步只完成最终trace与无故障生命周期前置；实时触发、产品runtime close错误传播及本文件开头列出的门禁仍未验收，不能把正常close0或OS探针ENOTCONN相互替代。
+
+## 10. 12:00产品集成提前退出：未进入runtime spool，未触发故障
+
+在第9节无故障前置之后，按独立审查通过的精确revision 5执行了一次新的私有挂载集成。原身份目录锁由外层保持；子进程使用独立user/mount namespace、64MiB tmpfs和原stock unionfs，绑定的是同一个原始`identity.db` inode。没有复制身份或修改产品/文件系统源码，也没有放宽权限或属性校验。
+
+实际窗口为**2026-12-25 12:00:22–12:00:24 +08:00**：
+
+| 观察项 | 实际结果 |
+|---|---|
+| 原生capacity | exit **1**；stderr为`aih: operation not supported`；stdout无成功结果 |
+| 运行阶段 | 完整trace中有原身份目录打开/关闭，但**0个runtime spool生命周期** |
+| 故障触发 | **未触发**；没有为制造故障向daemon发送SIGKILL |
+| 操作封装 | exit **1**，`inconclusive-target-not-observed-original-preserved` |
+| 原始数据 | 前后checkpoint不变；原生计数仍`[0,1133,1133,0,0]`；witness clean；受保护快照相同 |
+| 清理 | 父/子containment检查通过；无剩余私有挂载、无未回收句柄、无cleanup deadline；外层namespace及原目录保持 |
+| 证据 | 48份回执、35,039字节逐文件远端/本地SHA256一致；收集时原操作owner PID111695已不存在 |
+
+这不是一次成功的关闭故障：原生操作在可归属的232字节runtime写入之前就退出，故**不能把exit1、错误输出或清理成功当成Close错误传播通过**。本次结果、源码、trace和操作claim保留，未重跑。
+
+### 10.1 属性能力线索，不冒称已定位失败系统调用
+
+另做了只读的发行源码/构建规则/原二进制检查：upstream的xattr处理函数受`HAVE_XATTR`条件编译；CMake的`WITH_XATTR`默认OFF，所保存Debian rules没有启用它；同一固定binary的动态符号表没有xattr引用。这些证据支持“所选构建缺少可选属性能力”的解释，**不是说upstream完全没有xattr代码**。
+
+固定产品的Linux私有句柄校验会查询ACL属性并传播非`ENODATA`错误。然而本次trace没有选择`fgetxattr`，因此不能声称已动态证明哪一次属性调用、哪一个errno产生了上述错误；也不能据此直接判定产品存在bug。
+
+下一步应先核对文件系统属性能力与该校验的兼容性，再形成独立操作计划；不删除ACL校验、不伪造系统调用结果、不把本次失败重放成成功。runtime关闭错误、真实存储硬件故障、AWS、最高容量/资源、W6及后续各门禁均保持未完成。
+
+证据均位于主工作区`.test-artifacts/remote-network-closure-20261224/w6-runtime-close-integration-20261225/`：`runtime-close-candidate.json`、`runtime-close-approval.json`、`runtime-close-transport-result.json`、`runtime-close-transfer-manifest.json`、`runtime-close-receipts/`、`runtime-close-source-capability-notes.json`及`runtime-close-readonly-binary-capabilities.json`。原无故障采集与其离线更正未修改。

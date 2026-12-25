@@ -60,6 +60,15 @@ type RuntimeModel struct {
 	Blocks        []json.RawMessage `json:"blocks"`
 }
 
+// Eligibility 判定一个候选账号能否真正启动该 Provider 的 CLI。
+//
+// 健康事实（启停、额度、429）来自服务端路由数据，看不到凭据形状；而某个账号的
+// 凭据可能是启动策略明确拒绝的类型（例如历史残留的 native_auth_json 里只嵌了
+// 别的上游条目）。这类判定只有启动策略本身能做，选号通过本回调消费它：
+// 返回 false 的候选概率为 0，预演（Rank）与实际选择（Pick）看到同一结果。
+// 为 nil 时全部候选视为可启动（保持旧行为）。
+type Eligibility func(Candidate) bool
+
 // Options 描述一次选号请求。
 type Options struct {
 	AIHomeDir     string
@@ -73,6 +82,8 @@ type Options struct {
 	Model      string
 	HTTPClient *http.Client
 	Now        func() time.Time
+	// Eligibility 过滤"健康但无法启动"的账号；nil 表示不额外过滤。
+	Eligibility Eligibility
 }
 
 // ProviderPool 返回共享会话的 CLI 家族账号池：CodeBuddy 国际站与国内站可
@@ -154,6 +165,7 @@ func Pick(ctx context.Context, options Options) (Candidate, bool, error) {
 		usage,
 		options.Model,
 		current.UnixMilli(),
+		options.Eligibility,
 	)
 	if len(ranked) == 0 || ranked[0].Weight <= 0 {
 		return Candidate{}, false, ErrNoHealthyAccount

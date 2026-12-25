@@ -13,6 +13,7 @@ import (
 
 	"github.com/madou1217/ai_home/application/serverconfig"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
+	"github.com/madou1217/ai_home/internal/host/aihcli"
 	"github.com/madou1217/ai_home/internal/runtime/launchselection"
 )
 
@@ -43,7 +44,7 @@ func resolveBareLaunchArgs(args []string) ([]string, bool, error) {
 	candidate, found, err := pickHealthyAccount(provider, model)
 	if err != nil {
 		if errors.Is(err, launchselection.ErrNoHealthyAccount) {
-			_, _ = fmt.Fprintf(os.Stderr, "[aih] %s 没有健康账号：全部候选都在账号/模型 429、额度耗尽或不可调度状态，未启动会话\n", provider)
+			_, _ = fmt.Fprintf(os.Stderr, "[aih] %s 没有健康账号：全部候选都在账号/模型 429、额度耗尽、不可调度或凭据无法用于 CLI 启动状态，未启动会话\n", provider)
 			return nil, true, err
 		}
 		return nil, false, nil
@@ -128,6 +129,8 @@ func rankLaunchAccounts(provider, model string) ([]launchselection.RankedCandida
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
+	eligibility, closeEligibility := launchCredentialEligibility()
+	defer closeEligibility()
 	return launchselection.Rank(ctx, launchselection.Options{
 		AIHomeDir:     aiHomeDir,
 		BaseURL:       resolveServerBaseURL(),
@@ -135,6 +138,7 @@ func rankLaunchAccounts(provider, model string) ([]launchselection.RankedCandida
 		Provider:      provider,
 		Providers:     launchselection.ProviderPool(provider),
 		Model:         model,
+		Eligibility:   eligibility,
 	})
 }
 
@@ -252,6 +256,8 @@ func pickHealthyAccountInPool(provider, model string, pool []string) (launchsele
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
+	eligibility, closeEligibility := launchCredentialEligibility()
+	defer closeEligibility()
 	candidate, found, err := launchselection.Pick(ctx, launchselection.Options{
 		AIHomeDir:     aiHomeDir,
 		BaseURL:       resolveServerBaseURL(),
@@ -259,6 +265,7 @@ func pickHealthyAccountInPool(provider, model string, pool []string) (launchsele
 		Provider:      provider,
 		Providers:     pool,
 		Model:         model,
+		Eligibility:   eligibility,
 	})
 	if err != nil {
 		return launchselection.Candidate{}, false, err
@@ -267,6 +274,30 @@ func pickHealthyAccountInPool(provider, model string, pool []string) (launchsele
 		return launchselection.Candidate{}, false, nil
 	}
 	return candidate, true, nil
+}
+
+// launchCredentialEligibility 返回裸启动选号的"凭据可启动"判定。
+//
+// 健康选号只看到服务端路由事实（启停、额度、429），看不到凭据形状：历史残留账号
+// （例如 native_auth_json 里只嵌了别的上游条目）会健康胜出，然后在规划阶段以
+// 「凭据类型不受支持」失败。这里用启动策略本身做一次只读预判，让选号提前排除它们。
+// 账号库打不开时退回 nil 判定（fail open），保持原有选号语义。
+func launchCredentialEligibility() (launchselection.Eligibility, func()) {
+	aiHomeDir := bareLaunchHomeDir()
+	if aiHomeDir == "" {
+		return nil, func() {}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	checker, err := aihcli.NewLaunchCredentialChecker(ctx, aiHomeDir)
+	if err != nil {
+		return nil, func() {}
+	}
+	return func(candidate launchselection.Candidate) bool {
+		probeCtx, probeCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer probeCancel()
+		return checker.Supports(probeCtx, candidate.Provider, candidate.AccountRef)
+	}, func() { _ = checker.Close() }
 }
 
 // pickHealthyAccountDisplayID 返回单个 Provider 口径下最该用的账号别名。

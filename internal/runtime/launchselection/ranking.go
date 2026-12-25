@@ -36,7 +36,7 @@ func Rank(ctx context.Context, options Options) ([]RankedCandidate, error) {
 	if options.Now != nil {
 		nowFunc = options.Now
 	}
-	return rankCandidates(candidates, activeCandidates(options, candidates), readUsageState(options.AIHomeDir), options.Model, nowFunc().UnixMilli()), nil
+	return rankCandidates(candidates, activeCandidates(options, candidates), readUsageState(options.AIHomeDir), options.Model, nowFunc().UnixMilli(), options.Eligibility), nil
 }
 
 func readUsageState(aiHomeDir string) *usageState {
@@ -69,6 +69,7 @@ func rankCandidates(
 	usage *usageState,
 	model string,
 	nowMS int64,
+	eligibility func(Candidate) bool,
 ) []RankedCandidate {
 	model = strings.TrimSpace(model)
 	ranked := make([]RankedCandidate, 0, len(candidates))
@@ -81,6 +82,9 @@ func rankCandidates(
 			lastUsed:  lastUsed,
 		}
 		zeroReason, degraded, reasons := evaluateCandidate(candidate, model, nowMS)
+		if zeroReason == "" && eligibility != nil && !eligibility(candidate) {
+			zeroReason = eligibilityRejectionReason
+		}
 		item.Reasons = reasons
 		if zeroReason != "" {
 			item.Reasons = append([]string{zeroReason}, reasons...)
@@ -159,6 +163,9 @@ func candidateBaseWeight(candidate Candidate) float64 {
 	}
 	return 50 + remaining
 }
+
+// eligibilityRejectionReason 是"账号健康、但该 CLI 无法用它的凭据启动"的零概率原因。
+const eligibilityRejectionReason = "凭据类型无法用于该 CLI 启动（概率 0）"
 
 // evaluateCandidate 返回硬性不可用原因（概率 0）、降级类型与中文说明。
 //   - 账号级 429/限流：降级，不直接清零；

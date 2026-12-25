@@ -15,8 +15,8 @@ import (
 const (
 	// Path 与客户端 chat completions 入口一致（本通道挂在同一路径上）。
 	Path = "/v1/chat/completions"
-	// MaxRequestBodyBytes 与 Node 宿主默认上限一致（附件历史会放大请求体）。
-	MaxRequestBodyBytes int64 = 32 * 1024 * 1024
+	// MaxRequestBodyBytes 复用透传通道的正文上限（附件与长历史会放大请求体）。
+	MaxRequestBodyBytes int64 = relaycore.MaxRequestBodyBytes
 	// DegradationHeader 把「本次改写丢了什么信息」告诉客户端（与 Node 侧同名同语义）。
 	DegradationHeader = relaycore.DegradationHeader
 )

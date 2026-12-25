@@ -31,8 +31,8 @@ const (
 	// CountTokensSuffix 是本地 token 估算入口后缀。
 	CountTokensSuffix = ":countTokens"
 
-	// DefaultMaxBodyBytes 覆盖常规内联图片请求，同时保持明确内存上限。
-	DefaultMaxBodyBytes int64 = 32 * 1024 * 1024
+	// DefaultMaxBodyBytes 与其它推理入口共用同一正文上限；常规内联图片请求在其之内。
+	DefaultMaxBodyBytes int64 = inferenceapi.MaxRequestBodyBytes
 	// MaxBodyBytesLimit 防止 Composition Root 意外关闭请求体边界。
 	MaxBodyBytesLimit int64 = 256 * 1024 * 1024
 )

@@ -34,8 +34,12 @@ import (
 )
 
 const (
-	// MaxRequestBodyBytes 与 Node 宿主默认上限一致（附件历史会放大请求体）。
-	MaxRequestBodyBytes int64 = 32 * 1024 * 1024
+	// MaxRequestBodyBytes 是透传通道的正文上限。
+	//
+	// 它必须与下游推理入口（inferenceapi.MaxRequestBodyBytes）相等：桥按上限+1
+	// 预读，一旦超限就把已读前缀截断后委派，桥上限更小会让下游把截断正文当成
+	// malformed JSON 报 408，而不是明确的 413。
+	MaxRequestBodyBytes int64 = inferenceapi.MaxRequestBodyBytes
 	// maxRelayAttempts 与 Canonical 编排的上游尝试上限保持一致：账号池很大时不设上限
 	// 会让单个请求长时间打转，客户端只观察到超时。
 	maxRelayAttempts = 4

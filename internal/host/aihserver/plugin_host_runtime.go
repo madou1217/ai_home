@@ -13,7 +13,7 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/pluginstatestore"
 	"github.com/madou1217/ai_home/internal/runtime/pluginhost"
 	"github.com/madou1217/ai_home/internal/runtime/pricingcatalog"
-	"github.com/madou1217/ai_home/internal/transport/http/claudenativerelay"
+	"github.com/madou1217/ai_home/internal/transport/http/inferenceapi"
 	"github.com/madou1217/ai_home/internal/transport/http/pluginapi"
 	"github.com/madou1217/ai_home/internal/transport/http/plugincontrolapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuipluginapi"
@@ -84,7 +84,7 @@ func newLocalPluginHandlers(options localPluginHandlerOptions) localPluginRuntim
 	invoker := service.Invoker()
 	observer := service.Observer()
 
-	gate, err := pluginapi.NewRequestGate(registry, invoker, options.ClientAuthorizer, claudenativerelay.MaxRequestBodyBytes, observer)
+	gate, err := pluginapi.NewRequestGate(registry, invoker, options.ClientAuthorizer, inferenceapi.MaxRequestBodyBytes, observer)
 	if err != nil {
 		_ = service.Close()
 		return localPluginRuntimeBundle{}

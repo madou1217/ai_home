@@ -24,8 +24,8 @@ const (
 	// ArkCompatPath 是火山方舟官方 SDK 默认 base_url（/api/v3）下的
 	// Chat Completions 路径；方舟请求/响应本身就是 OpenAI Chat 合同。
 	ArkCompatPath = "/api/v3/chat/completions"
-	// DefaultMaxBodyBytes 覆盖常规图片请求，同时保持明确内存上限。
-	DefaultMaxBodyBytes int64 = 32 * 1024 * 1024
+	// DefaultMaxBodyBytes 与其它推理入口共用同一正文上限；常规图片请求在其之内。
+	DefaultMaxBodyBytes int64 = inferenceapi.MaxRequestBodyBytes
 	// MaxBodyBytesLimit 防止 Composition Root 意外关闭请求体边界。
 	MaxBodyBytesLimit int64 = 256 * 1024 * 1024
 )

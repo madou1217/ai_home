@@ -138,3 +138,9 @@ Ubuntu当前APT元数据中的`unionfs-fuse 1.0-1ubuntu2 amd64`包为48692字节
 下一步应先核对文件系统属性能力与该校验的兼容性，再形成独立操作计划；不删除ACL校验、不伪造系统调用结果、不把本次失败重放成成功。runtime关闭错误、真实存储硬件故障、AWS、最高容量/资源、W6及后续各门禁均保持未完成。
 
 证据均位于主工作区`.test-artifacts/remote-network-closure-20261224/w6-runtime-close-integration-20261225/`：`runtime-close-candidate.json`、`runtime-close-approval.json`、`runtime-close-transport-result.json`、`runtime-close-transfer-manifest.json`、`runtime-close-receipts/`、`runtime-close-source-capability-notes.json`及`runtime-close-readonly-binary-capabilities.json`。原无故障采集与其离线更正未修改。
+
+## 11. xattr启用构建成功，但私有view的ACL语义仍不满足
+
+第10节之后另行构建了未修改源码、启用xattr的unionfs。首个临时include路径错误保留；新的纠正构建exit0，源码完整性、实际编译定义、运行库和清理核验通过。随后独立OS-only操作中，backing ACL返回ENODATA61，但view目录的access/default ACL仍返回EOPNOTSUPP95，所以没有进入正常控制或retained-FD/daemon故障步骤。
+
+该负结果及22份回执经独立复核；没有重跑先前产品操作，也没有放宽ACL规则。内核与FUSE协议源码支持解释本次非initial user namespace中的限制，但不是前序产品syscall归因。详见[文件系统属性能力记录](2026-12-25-filesystem-attribute-capability.md)。runtime-close及完整W6仍待验收，不能拿“xattr已编译”代替真实ACL或关闭故障通过。

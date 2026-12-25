@@ -136,3 +136,9 @@
 - 48份35,039字节回执哈希核对；原checkpoint、`[0,1133,1133,0,0]`计数、witness及受保护快照保持；父/子清理和原namespace检查通过。未重放，也未变更产品校验。
 - 源码/发行构建/固定binary只读检查支持缺少可选xattr能力的解释，但原trace未包含`fgetxattr`，不宣称失败系统调用已获动态归因。下一步先核对属性能力兼容性，详见[关闭记录第10节](2026-12-25-native-close-cancel.md)。
 - 原累计第12批现已取回：11:55:32 +08:00核验原控制器仍活跃，累计72008/262144行；原单代构造仍38772/65536行。消息第4批已独立核对每向480条及全部内容hash，三次真实到期清理完成；最终归档仍未完成。W6及W7/RemoteFS/R16/R17/R18状态不升级。
+
+## 2026-12-25 W6属性能力核验：构建通过、OS前置仍未通过
+
+- 启用xattr的未修改unionfs源码在新纠正构建中成功，保留首次include路径失败；成功产物及清理/运行库证据经独立review，未安装宿主包、未调用产品。
+- 12:56真实私有OS view ACL仍为EOPNOTSUPP95，而backing为ENODATA61；未触发daemon故障、未进入retained FD阶段。记录完整负结果与清理边界；不能据此关闭runtime-close。
+- 对应内核/协议源码解释带有“非initial user namespace且未协商POSIX ACL”条件；候选须按精确版本/构建重新验证，不能降级现有校验。详见[属性能力完整记录](2026-12-25-filesystem-attribute-capability.md)。W6以及W7/RemoteFS/R16/R17/R18状态均不升级。

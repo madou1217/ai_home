@@ -1,0 +1,75 @@
+# 2026-12-25 W6文件系统属性能力核验
+
+**本轮取得的是构建成功和明确的OS属性负结果，不是runtime Close错误传播通过。没有修改AIH产品源码、ACL校验或原始身份数据。**
+
+## 1. 范围与前序边界
+
+- owner：Codex `01a2a883-391b-7241-8b80-a81cd6cc89d4`；主工作区`/Users/model/projects/feature/ai_home`，文档在临时worktree中编辑。
+- 前序stock unionfs产品集成在runtime spool创建前返回`operation not supported`；该次操作、claim和失败结果均保留，未重放，见[关闭记录第10节](2026-12-25-native-close-cancel.md)。
+- 为分开“没有编译xattr支持”和“实际挂载协议不满足ACL语义”，本轮只构建原版文件系统并使用新的私有OS目录验证。未运行AIH命令、未访问identity DB、未改变原来的容量/消息/老化任务。
+- 本轮所有脚本、依赖输入、二进制与原始回执均在主工作区`.test-artifacts/remote-network-closure-20261224/`下记录，不提交这些文件，不新增单元测试或模拟返回值。
+
+## 2. 先失败、再独立纠正的构建记录
+
+首个已审查构建于12:44 +08:00执行，configure成功发现`sys/xattr.h`；编译因临时include搜索路径缺一级而报：
+
+`fatal error: fuse/fuse_common.h: No such file or directory`
+
+该构建exit1，未生成可交付artifact；43份回执合计10,184字节已核对。临时源码/依赖/构建目录删除、owner退出；源归档和失败日志保留。它没有到达成功构建的源码完整性及宿主后置核验阶段，不能补称这些门禁已通过。
+
+随后在**新的任务根和claim**中，仅修正临时`CPATH`，同时包含`sysroot/usr/include/fuse`和`sysroot/usr/include`，并预检两个头文件。原版源码未编辑，前一失败根未重用。
+
+2026-12-25 **12:47:25–12:47:31 +08:00**第二次独立构建结果：
+
+| 检查项 | 实际结果 |
+|---|---|
+| 依赖 | 8个固定版本包、合计8,668,332字节；绑定到已验证签名的2个InRelease与3份Packages索引，下载后逐包校验size/SHA256 |
+| 执行 | configure、compile、外层均exit0；无系统包安装、无全局配置修改 |
+| 原版源码 | 58个文件的构建前后摘要一致，原归档保留 |
+| xattr编译 | `WITH_XATTR=ON`、`HAVE_LIBC_XATTR=1`，实际定义含`-DLIBC_XATTR`且没有`DISABLE_XATTR`；产物存在相关动态符号 |
+| 运行库 | 清除构建环境后解析为已记录的宿主libfuse2、libc与ELF loader；路径/摘要匹配，没有临时目录依赖 |
+| 宿主与清理 | 所列包状态、工具/库摘要前后相同；临时源码、依赖、构建树均删除；清理及时、无deadline或剩余句柄 |
+| 回执 | 54文件、166,598字节逐文件摘要匹配；收集时原owner和临时树不存在 |
+
+产物是**任务自行构建的、启用可选xattr的原版源码artifact**，不是之前Ubuntu的stock binary。大小126,656字节，SHA256：
+
+`e9e1ab5f9434639c6465f0cf81d0bcb19d06a6ad37932ae18b3e58b46dbbe5a5`
+
+构建有界：并行job=2、总时间600秒、每进程地址空间1GiB、单文件64MiB，以及工作/证据/artifact逻辑字节预算。外部子进程的空间增长按采样观察，**不是总内存或物理磁盘硬峰值保证**。编译warning原样保留，不称warning-free。
+
+## 3. OS属性前置失败，故未进入关闭故障阶段
+
+2026-12-25 **12:56:27–12:56:29 +08:00**，使用该固定artifact，在全新的私有user/mount namespace中挂载64MiB tmpfs与FUSE view。user映射、传播私有化、runtime库和artifact摘要均按操作约束核验。
+
+| 实际检查 | 结果 |
+|---|---|
+| Backing目录FD：access/default ACL | 都返回真正的`ENODATA`，errno61 |
+| Backing普通文件FD：access ACL | `ENODATA`，errno61 |
+| Backing目录/文件：user属性往返 | 实际set/get/remove通过 |
+| View目录FD：access/default ACL | 都返回`EOPNOTSUPP`，errno95，**不满足产品要求** |
+| View目录FD关闭 | 单次close返回0；只是该属性检查的清理，不是后续正常控制文件的测试 |
+| View文件、view user属性往返 | ACL门禁已先失败，未执行；不能称user属性往返失败 |
+| 正常控制文件、retained FD、daemon故障 | 均未进入；`fault_triggered=false` |
+
+父/子结果均为`inconclusive-os-capability`，外层exit1而非超时。22份回执、7,930字节的哈希已独立核对；父/子清理记录通过、无剩余scoped mount/owned handle、无deadline。唯一显式普通umount回执为backing/exit0；view在daemon清理后未进入卸载分支，不能编造view卸载命令，也未使用lazy fallback。原owner不存在是12:58:06 +08:00收集时的观察，不是后续reviewer重新做的远程检查。
+
+## 4. 协议解释与下一候选边界
+
+实际内核为`6.6.87.2-microsoft-standard-WSL2`。已固定对应Microsoft内核tag的`fs/fuse/acl.c`、libfuse2.9.9协议header/INIT源码，并记录大小、URL和摘要。内核的相关拒绝条件包含**未协商POSIX ACL且处于非initial user namespace**；不能泛化为所有宿主挂载都拒绝ACL。
+
+保存的libfuse2.9.9 header声明协议7.19，INIT路径没有较新的POSIX-ACL能力协商项。该机制与本次私有映射namespace内的errno95结果一致，说明“编译xattr处理函数”不等于“已具备所需协议能力”。这仍不是现场kernel分支/协商trace，更不能倒推前序产品错误已经定位到某个确切syscall。
+
+后续只能选择实际能协商所需POSIX ACL并实现flush的文件系统，再以相同真实ACL谓词验证；不能退出隔离改做宿主全局挂载、跳过ACL检查或伪造ENODATA。Mergerfs2.33.5源码虽然有可选POSIX ACL请求和flush实现，但默认选项关闭；本机APT候选却为2.33.3-1。**不同版本、不同构建不可互相代签能力，当前未批准或执行任何替代候选。**
+
+这些是辅助挂载工具的能力结果，不是AIH RemoteFS的同等故障结论。runtime Close错误、完整W6、W7、RemoteFS矩阵、R16/R17/R18及生产门禁仍未关闭。
+
+## 5. 证据索引
+
+相对主证据根：
+
+- `w6-runtime-close-integration-20261225/`：计划v1/v2、APT签名/包输入和宿主工具只读核验。
+- `w6-xattr-capability-20261225/`：首个失败构建、原始输入与43份回执。
+- `w6-xattr-capability-v2-20261225/collected/`：成功构建回执、artifact及`BUILD_INFO.json`。
+- 同目录`build-transfer-manifest.json`、`build-result-review.json`：成功构建的独立复核。
+- 同目录`capability-receipts/`、`capability-transfer-manifest.json`、`capability-result-review.json`：真实属性检查、失败与清理结果。
+- 同目录`protocol-source-audit/manifest.json`、`protocol-capable-package-metadata.json`：精确源码和未验证候选版本信息。

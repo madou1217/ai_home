@@ -144,3 +144,11 @@ Ubuntu当前APT元数据中的`unionfs-fuse 1.0-1ubuntu2 amd64`包为48692字节
 第10节之后另行构建了未修改源码、启用xattr的unionfs。首个临时include路径错误保留；新的纠正构建exit0，源码完整性、实际编译定义、运行库和清理核验通过。随后独立OS-only操作中，backing ACL返回ENODATA61，但view目录的access/default ACL仍返回EOPNOTSUPP95，所以没有进入正常控制或retained-FD/daemon故障步骤。
 
 该负结果及22份回执经独立复核；没有重跑先前产品操作，也没有放宽ACL规则。内核与FUSE协议源码支持解释本次非initial user namespace中的限制，但不是前序产品syscall归因。详见[文件系统属性能力记录](2026-12-25-filesystem-attribute-capability.md)。runtime-close及完整W6仍待验收，不能拿“xattr已编译”代替真实ACL或关闭故障通过。
+
+## 12. 新候选同时取得真实ACL兼容与OS关闭错误，产品结果仍待验
+
+2026-12-25 13:58:35 +08:00，在新任务根使用独立核验的mergerfs2.33.5静态产物，真实backing/view的六次ACL查询均为ENODATA61，四组user属性往返通过；正常文件close0，另一文件unlink后仍可通过原FD读取，再对本次daemon执行PIDFD终止，FD6的单次close实际返回ENOTCONN107。
+
+32份回执、16,556字节逐项匹配，父子清理证明完整；两次普通umount均0，没有lazy fallback，任务副本恢复0600。独立结果审查通过，后置指定PID和目录检查亦保留。产物来源、原获取封装失败、无发布者签名以及完整操作边界见[属性能力第5节](2026-12-25-filesystem-attribute-capability.md)。
+
+这是**另一个独立OS操作**，没有调用AIH或原身份DB，不改写第10节的产品负结果。现可进入新候选的产品集成审查，但还没有产品232字节runtime写入→同一生命周期Close失败→原生错误返回证据；runtime-close、完整W6及后续门禁仍未签收。

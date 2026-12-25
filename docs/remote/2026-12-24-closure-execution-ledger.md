@@ -142,3 +142,11 @@
 - 启用xattr的未修改unionfs源码在新纠正构建中成功，保留首次include路径失败；成功产物及清理/运行库证据经独立review，未安装宿主包、未调用产品。
 - 12:56真实私有OS view ACL仍为EOPNOTSUPP95，而backing为ENODATA61；未触发daemon故障、未进入retained FD阶段。记录完整负结果与清理边界；不能据此关闭runtime-close。
 - 对应内核/协议源码解释带有“非initial user namespace且未协商POSIX ACL”条件；候选须按精确版本/构建重新验证，不能降级现有校验。详见[属性能力完整记录](2026-12-25-filesystem-attribute-capability.md)。W6以及W7/RemoteFS/R16/R17/R18状态均不升级。
+
+## 2026-12-25 13:58 新候选OS前置通过，原长任务续行
+
+- 精确mergerfs2.33.5静态产物经离线及操作审查，13:58:35 +08:00完成一次独立私有OS核验：六次ACL ENODATA61、四组user属性往返、正常close0，以及同一保留FD在owned daemon终止后的真实ENOTCONN107。32回执/16,556字节、普通umount及权限恢复均经独立结果复核。未调用产品或原身份，不能升级runtime-close或完整W6；详见[属性能力第5节](2026-12-25-filesystem-attribute-capability.md)。
+- 原始获取封装的GNU/USTAR格式拒绝exit1保留，随后仅离线检查和提取同一归档；无重下载、无setuid helper提取/运行，不把本地hash冒称发布者签名。
+- 13:50:15 +08:00只读观察确认原累计/单代controller的PID与启动tick不变，分别仍为84008/262144与50772/65536已归档行，batch15/10继续。这是观察时刻的数量，不冒称其后进度已核验。
+- 13:52:02 +08:00消息原第1–6批独立回执核对支持每向720条、1440个唯一ID及全部实际native-read内容hash；五轮双端prune均在真实expiry之后、下一轮intent之前。原enqueue只是pending，最终accepted另从outbox核实。剩12批与最终归档未完成，ciphertextBytes合计不称network wire bytes。
+- 顺序不变：W6→W7→RemoteFS完整矩阵→R16→R17→R18。没有用OS前置、阶段数量或文档提交替代任何未完成门禁。

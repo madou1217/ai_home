@@ -39,7 +39,7 @@
 | C05 | R13 | Relay/常驻接收 | 当前双机通过 | Fabric 中继与独立 HTTPS Server Relay 双向内容通过。 |
 | C06 | R10/R13 | TLS/WSS/受管 SSH | 历史：局部 | 本轮未重验；按原报告日期与场景引用，不扩展为当前全平台承诺。 |
 | C07 | R13 | 发现及健康监测/动态选路 | 部分通过 | 自动优选与强制失败有证据；全部动态故障条件仍未覆盖。 |
-| C08 | R15 | Clipboard E2EE/opaque mailbox | 历史限定通过；W6未全验 | 固定d7原生历史与[无故障trace校准](2026-12-25-native-trace-calibration.md)仅按记录范围成立；[属性能力核验](2026-12-25-filesystem-attribute-capability.md)保留OS前置负结果；原封装exit1保留，关闭故障、最高容量、AWS与当前全平台承诺仍未签收。 |
+| C08 | R15 | Clipboard E2EE/opaque mailbox | 历史限定通过；W6未全验 | 固定d7原生历史与[无故障trace校准](2026-12-25-native-trace-calibration.md)仅按记录范围成立；[属性能力核验](2026-12-25-filesystem-attribute-capability.md)保留unionfs负结果，另已取得精确mergerfs私有OS的ACL兼容及ENOTCONN关闭结果；原封装exit1保留，产品runtime关闭错误、最高容量、AWS与当前全平台承诺仍未签收。 |
 | C09 | R15/R16 | Bulk/文本/分片传输 | 当前双机通过 | 七路径及经 WireGuard 的私网主机地址共 16/16 方向内容与实际路径通过；前六项 256 KiB，重启后 WireGuard 与私网各 1 MiB；不代表所有大小。 |
 | C10 | R18 | Resident 前台 CLI | 历史：局部 | 本轮未重验；按原报告日期与场景引用，不扩展为当前全平台承诺。 |
 | C11 | R14 | Proxy borrowing 出口借用 | 历史：局部 | 本轮未重验；按原报告日期与场景引用，不扩展为当前全平台承诺。 |

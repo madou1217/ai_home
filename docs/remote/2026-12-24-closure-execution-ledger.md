@@ -210,3 +210,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - AWS补充检查保留了系统DNS与外部DNS差异、保留原host-key验证的真实IP连接和经现有Windows SSH转接的失败；登记的AWS控制面为offline，本地映射端口32446未观察到监听。只证明这些管理路径当前没有可用结果，不推断EC2已停止或删除；无网络、凭据、全局代理或生产更改。
 
 新证据位于`w6-durable-history-20261225/`下的`original-aging-readiness-20261225T182410.json`、`original-aging-known-retention-paths.json`、`aws-availability-audit-20261225T181854.json`及其引用原件；自然历史草案位于`.test-artifacts/remote-network-closure-20261224/w6-natural-durable-20261225/`。全部证据仍在主工作区`.test-artifacts/remote-network-closure-20261224/`，不提交运行工件。完整W6及后续W7、RemoteFS、R16/R17/R18门禁继续保留。
+
+
+## 2026-12-25 19:28 持久化自然历史阶段一接续与新24h时钟
+
+- 新自然历史候选v2在独立源码审查与一次性许可后启动，原操作`34736af8-1f61-4df9-9f9b-881a4564b468`创建原生A/B/Relay及3条accepted消息、完成generation4，但19:11停在首次console pull响应的JSON解析。固定d7错误响应允许409纯文本，操作器却对所有状态先做JSON解析；原HTTP状态/body未保留，不能倒推该次实际一定为409。原失败终态和退出/清理证据保留，未重启原controller或重发消息。
+- 原始175件33651B及补充31件21928B（含gzip journal、命名listener/relay/console输出）已读回核对。只读原状态确认A尚无disposition/cursor/receipt，B原3条均accepted、cursor1/2/3，A/B仍为同一generation4，原mailbox header和实际过期时间一致。原owner及已知服务的PID/start身份均不再存活，源锁可取得；原生checkpoint、A/R clean witness与A capacity锚点有效。
+- 新接续`b2e8d294-db85-4ec8-a73c-de16910ef38d`经独立限定审查后只使用原身份与原3消息。没有bootstrap、enqueue/send、轮换、迁移或证书重建；锁住原`tools/owner.lock`既有inode且不改其字节，新凭据/证据只写`continuation-v1`。此次pull明确记录409及`operation blocked`纯文本；随后3次preview及3次retire均成功，使用后票据不重试。
+- owner保存的19:27:51存活观察及19:29:08采集记录显示，新owner PID5054/start1244643存活，源锁与capsule锁均被持有，子进程列表为空。原失败handle、源锁及B identity.db字节未变为owner采集结论；本轮独立审查未取得这三项后态SHA以完成前后字节核验。A静止取证为`active=3/archived=0/candidates=0`，同issuer前两条有后继、第三条保留当前cursor；A checkpoint `5a53ba55e88610b591ca2eb7716de739137851777307398791665306051a877f`与clean witness一致。
+- 新自然阈值为**2026-12-26 19:25:57.641891 +08:00**，同时保存真实墙钟/单调钟截止点，沿setup同一基线观察。当前仅阶段一准备完成并进入纯时钟观察，不等于已经等满24h，不是R17稳定性；阶段二资格/归档/append仍须另行审查，未自动授权。旧12-26 01:33期限没有继承。
+- 另一个独立累计任务的第二批3000次已完成；原生A capacity为`[0,6004,6004,0,0]`＝12008行，B为12004行，均reconciled；owner报告第三批已开始，本轮未独立复核其活跃状态。这里只记录原生阶段结果，不把批内进度、24h观察或两个安装之和当作262144目标/W6签收。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-natural-durable-20261225/`下原失败、补充、原状态锚点及`resume-v1/{candidate-v1.json,execution-review.json,phase-one-original-receipts/}`；累计第二批位于`w6-durable-history-20261225/batch2-original-receipts/`。独立复核、提交与远端校验分开留据，完整W6及W7→RemoteFS→R16→R17→R18仍未关闭。

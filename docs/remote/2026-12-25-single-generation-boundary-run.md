@@ -1,6 +1,6 @@
-# 2026-12-25 W6单代65536行边界：独立原生构造运行中
+# 2026-12-25 W6单代65536行边界：限定结果已独立签收，完整W6未通过
 
-**本记录不是边界验收通过。** 原累计262144行任务继续；新增任务只补充单代边界，不能替换原目标，也不能把两个安装的行数相加充当通过。W6、W7、RemoteFS全矩阵、R16/R17/R18仍未签收。
+**本记录不是W6验收通过。** 15:26已收集到单代65536行原生终态，15:46:58该限定结果已获独立签收；原累计262144行任务因输出管道断开停止，不能再标为运行中。单代任务只补充单代边界，不能替换原目标，也不能把两个安装的行数相加充当通过。W6、W7、RemoteFS全矩阵、R16/R17/R18仍未签收。第2至5节保留当时的计划与观察，第6节为较新的终态。
 
 ## 1. 两类边界必须分开
 
@@ -56,3 +56,24 @@ owner：Codex `01a2a883-391b-7241-8b80-a81cd6cc89d4`；primary `/Users/model/pro
 - `launch-result.json`：一次启动、原任务前置、资源和独立会话回执。
 - `bootstrap-evidence.json`、`bootstrap-native-capacity-events.jsonl`及其manifest：原生初始capacity、原始回执字节哈希、身份无重合、两组控制器及新批次PID的实际存活核验。
 - 原第五批完整原始回执在同级`../w6-maxrows-20261225/native-batch-0005-{receipt.json,events.jsonl,collection.json}`；本记录不修改历史证据。
+
+## 6. 15:26原生终态、15:33现场复核与15:46独立签收
+
+原单代控制器已自然结束，未重启。原生最终回执显示A实际累计65536行；repack-preview恰好1包，随后正式repack完成。原生capacity显示`generation_count=1`、counts `[0,32768,32768,0,0]`、published bytes 10179412，witness为clean。最终checkpoint为`aa8104d417a435d7d91e35b270bd73d81a4cadccbe5259f169492d37a98e47a2`。这些是该安装的真实计数，不是B/C计数相加替代A。
+
+- 原12批实际receipt连续：B、C各6批，分别从generation3推进至16385；各批完成数均与requested及结束代号一致。最后一批为1382次，不重放已完成轮换。
+- `final-native-collection/collection.json`记录的controller、live-handle、final-native-events原始字节数与SHA256，已由owner重新逐一核对。最终native事件全部exit0；preview、正式repack、capacity和witness链路一致。
+- 原生preview的manifest与发布manifest完全相同。两副本各10个成员，其名称、字节数与SHA256对应相同；9个数据段总计10179412字节、65537物理行（含1行header），对应65536条历史记录。归档成员不是10个历史代。
+- 15:33经既有SSH只读查询，原单代PID105351和原累计PID101239均不存在；不再根据旧handle声称仍在运行。独立审查者亦确认相同时间段的原控制器/批次进程缺席；15:45:37直接只读核对两个归档目录的20个原文件，文件集合/长度/SHA256/device/inode与采集一致，均为0600普通文件、nlink=1，对应副本具有不同文件身份。15:46:58给出`APPROVE_SINGLE_GENERATION_BOUNDARY_RESULT`，仅签收本次单代限定结果。
+
+原累计另行保留：实际归档90008/262144行；第16批原receipt记载2164次轮换已commit至47167，下一次47168在stage取消。控制器错误为`BrokenPipeError: [Errno 32] Broken pipe`。两端已保存的只读元数据均在47167、同一exchange ID，数据库采集前后哈希不变。2164不是新增归档行数；未获独立审查的接续方案前不得从旧起点重放或重启原控制器。页面内容提示与该进程错误的因果关系未证实。
+
+新增证据仍位于primary `.test-artifacts/remote-network-closure-20261224/`，不提交原始证据：
+
+- `w6-single-generation-20261225/final-native-collection/{collection.json,live-handle.json,final-native-events.jsonl}`：原始终态、回执与两副本成员采集清单。
+- `w6-single-generation-20261225/final-boundary-readback.json`：15:26边界摘要，明确review pending及whole_W6_accepted=false。
+- `w6-single-generation-20261225/owner-final-evidence-audit-20261225.json`：本轮owner逐批/逐文件核对，不冒充独立验收。
+- `w6-single-generation-20261225/independent-final-review-20261225.json`：15:46:58独立结果及两文档限定提交批准；原始证据内的历史review_pending保留，不回写成已批准。
+- `w6-interruption-audit-20261225/{cumulative-original,cumulative-inspection.json,cumulative-key-metadata-readonly.json,live-owner-refresh-20261225T153316+0800.json}`：原中断回执、只读现场与进程复核。
+
+单代边界不证明累计262144行、最高字节数、五种历史混合、Windows/AWS全部场景、资源峰值或完整W6。上述门禁以及W7、RemoteFS、R16/R17/R18继续保留。

@@ -255,3 +255,14 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 不重开已签收的单代65536行、Windows tiny32或既有错误清理Close/短写专项；仅保留真正未覆盖的完整行数/资源、字节/第五类与所需混合、正常Close-only/库内ctx路径及AWS证据。完整W6及W7→RemoteFS→R16→R17→R18范围与次序不变，无新增测试或产品源码更改。
 
 证据位于`.test-artifacts/remote-network-closure-20261224/`：`w6-durable-history-20261225/{batch5-original-receipts,batch5-phase-journal,batch5-independent-review.json}`、`w6-durable-history-20261225/owner-observation-20261225T205332394439.json`、`w6-natural-durable-20261225/resume-v1/owner-observation-20261225T204726087916.json`、`w6-natural-phase2-20261225/{plan-v1.md,design-review-v1.json}`、`w6-byte-boundary-design-20261225/{findings.md,independent-review-v2.json}`。只提交本段台账，不提交运行工件。
+
+
+## 2026-12-25 21:20 第六批完整验收与自然老化阶段二组件源码
+
+- 原第六批start15003→lastCommittedGeneration18003、3000次轮换已完成，27件9469B原始回执全部核对。独立复核A两次capacity均`[0,18004,18004,0,0]`＝36008行、B均`[0,18002,18002,0,0]`＝36004行，generation_count均7，binding revision分别89/67，与第五批同身份/目录/输入revision连续；重复capacity原文一致。
+- 第六批原始gzip日志1463067B，SHA256 `c07f028009435ca9193d6898835a60f352ccc7190b1c7e24b0e47c870bf8f0c1`，完整CRC/EOF、4430570B解压、21000条记录经独立核验：3000连续代15004–18003、9000 intent/9000双端result及3000 committed，3000唯一exchange，末条匹配原receipt，无缺失/错误阶段。仅签本批进度，不是最终262144行或资源通过。
+- 21:19:54只读观察两个原owner仍以原PID/start/boot存活持锁；累计worker已自行进入第七批PID6709/start1917160，producer当次239/3000不计入归档36008行。自然时间原owner仍为PID5054/start1244643，最早资格时间2026-12-26 19:25:57.641891 +08:00不变；未重启或接管。
+- 按已审设计实现了阶段二本地资格/源锁组件与提交后原始行组件：前者核原两锁、真实双时钟和同FD只读五类候选，后者核真实witness、generation/delta承诺、规范header/LF/顺序及独立双副本。4份Python仅AST/compile；分别获独立`APPROVE_QUALIFICATION_COMPONENT_SOURCE_ONLY`（资格v3）与`APPROVE_COMMITTED_ROW_COMPONENT_SOURCE_ONLY`（证明v4）。没有导入/执行、没有新增测试用例、没有远端上传。
+- 完整阶段二尚未完成：监督owner/controller、同一锁下独立资格批准、一次原生append派发、A许可外字段/cursor3和B/Relay保护、最终收尾与launcher仍须组装及独立复核。组件通过不等于阶段二执行许可，更不是自然老化或W6验收。M最高规模测量器/launcher原冻结字节及两原任务保持不变。
+
+证据位于`.test-artifacts/remote-network-closure-20261224/`：`w6-durable-history-20261225/{batch6-original-receipts,batch6-phase-journal,batch6-independent-review.json}`；原owner观察`w6-durable-history-20261225/owner-observation-20261225T211955140581.json`与`w6-natural-durable-20261225/resume-v1/owner-observation-20261225T211955150568.json`；阶段二`w6-natural-phase2-20261225/{qualification-component-review-v3.json,committed-row-review-v4.json,implementation-boundary.md}`。只提交此文档增量，完整W6及W7→RemoteFS→R16→R17→R18顺序和门禁不变。

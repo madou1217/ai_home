@@ -300,3 +300,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - API与原生postflight执行期间各自取得产品root/witness锁；文中外层核对是原进程完全回收后重新取锁，只有独立operation claim全程持有，各目录锁交接窗口不构成连续保护。原最大行数和自然老化owner没有被修改；自然资格仍为2026-12-26 19:25:57.641891 +08:00，未开启其阶段二。完整W6及W7→RemoteFS→R16→R17→R18仍未闭环，无新增测试用例或产品源码改动。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-durable-history-20261225/`下`batch8-original-receipts/`、`batch8-phase-journal/`、`batch8-independent-review.json`；新补验`w6-api-cancel-real-20261225/`下`readonly-source-preflight.json`、`candidate-v4.json`、`source-review-v4.json`、`fresh-root-preflight.json`、`execution-approval.json`、两次transport原始收据与`startup-summary.json`。运行工件、许可和同伴源码不在本段文档提交范围。
+
+
+## 2026-12-25 23:16 第九批与真实库内取消签收；第十批失败保留
+
+- 原第九批3000轮完整结束于generation27003。27件9475B回执及原gzip1464706B均独立核验，日志SHA256 `c2a464e4c6b0495420fd7cbda80397d65f5c20f740266b29b54a7a3128145155`，21000事件与24004–27003连续轮次、3000唯一exchange、双端结果及末项receipt一致。A两次capacity均54008行/B均54004行，generation_count均10、binding revision101/79，重复checkpoint一致且与第八批原身份连续；只签归档增量。
+- 新的真实API取消任务已于22:58结束，原owner7616退出且claim释放。只读收回446件858093B原件，独立核验1100轮/7700阶段事件、两端各2204行/2代、203件输出封口及44项基线与之后四次保护快照一致。实际一次`SegmentAuthorityCapacity`返回四行`context canceled`，`errors.Is`为true且capacity返回值清零，原驱动未拼接错误；2个runtime和3个parser spool全部close0，封闭trace20324B、SHA256 `bdcd05cef99c2bce8268330bb2dd910c55fecec03becfd89e1fb603173750462`。
+- 取消限定必须保留：触发所选runtime lifetime3在22:58:38.773284已经close0；C在.794847发出，实际cancel在.795036390调用。因此仅签“同一次已发生真实runtime活动的库API返回取消错误及清理”，不签取消命中该FD、某个特定ctx检查点、2048 spill后取消、全部ctx矩阵或normal Close-only。一次收集器因缺少hashlib导入在SSH派发前失败；原失败保留，独立审查仅补该import后另行批准只读取证，没有重跑产品。
+- 原累计任务第十批随后在generation27187的confirm阶段停止。原日志有183轮完整提交到27186、27187双端stage成功，confirm中B正常返回、A报`context deadline exceeded`，没有27187 commit intent。23:05现场确认原owner766及producer9366均退出、原锁可取得、终态`stopped-inspect-without-replay`，不是观察超时；183轮没有追加归档，不能加入上述54008/54004行。
+- 在两端root/witness锁下，仅以SQLite只读immutable连接和公开列白名单作诊断，未读取sealed_key/secret、未调用产品命令。实际持久元数据为两端active均27186、当前stage均27187/id`f46d41e0c5d1735531333551580380b9`，peer_confirmed为A0/B1，commit仍是旧27186/state3；读取前后DB字节哈希不变。这不是新的认证协议结果，尚不能定位A在接收、验证或落库的哪个点超时，亦不构成恢复许可。
+- 未重启原累计任务、未重放旧stage/confirm/commit、未提高15秒内部期限或修改配额；新恢复入口必须另审原状态和新操作边界。自然老化原任务也已停止：23:17核实原owner5054退出且锁释放，原错误为`Clock discontinuity across setup and observation`，没有finalization error。只读收回7件20838B原始收据；最后已保存漂移4.2616秒不是触发阈值的那个样本，不能据此否认或量化该次跳变。旧2026-12-26 19:25:57.641891 +08:00只是原计划下界，不再构成连续时钟合格证据；阶段二未启动，未改时钟/阈值或重启旧owner。最高行数、资源/字节/混合及平台、normal Close-only和剩余ctx路径、完整W6与W7→RemoteFS→R16→R17→R18均仍未闭环。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-durable-history-20261225/`下`batch9-original-receipts/`、`batch9-phase-journal/`、`batch9-independent-review.json`、`batch10-original-failure/`及23:05原owner观察；`w6-api-cancel-real-20261225/`下`original-terminal-receipts/`、`original-result-owner-audit-v2.json`、`original-result-independent-review.json`、`collector-review-v4.json`及保留的未派发收集失败目录。仅提交本段文档，不提交运行原件、许可或同伴源码。

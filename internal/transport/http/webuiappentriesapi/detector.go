@@ -26,6 +26,10 @@ const (
 	// 预算只用于兜住挂起的网络盘或异常 PATH：超时后停止继续探测，把已确认的结果返回，
 	// 并在 budgetExceededProviders 里点名，避免整个请求被一个 Provider 拖住。
 	providerProbeBudget = 150 * time.Millisecond
+	// desktopProbeBudget 只用于 Windows 卸载注册表兜底：本地注册表读取不会像
+	// 网络盘那样挂起，但比 stat 慢，不能和 CLI 的 150ms 预算共用，否则会先耗尽
+	// 预算、把后面的 CLI 探测（Toolkit 落点）全部跳过。
+	desktopProbeBudget = 2 * time.Second
 
 	// 平台键使用 Provider 合同里的取值（不是 runtime.GOOS 的 darwin/win32）。
 	platformMacOS   = "macos"
@@ -168,26 +172,29 @@ func (detector *detector) probe() (map[string]entryView, map[string]capabilityVi
 		if definition.CLI == nil {
 			continue
 		}
-		budget := newProbeBudget(detector.now, providerProbeBudget)
+		cliBudget := newProbeBudget(detector.now, providerProbeBudget)
 		platformConfig := desktopPlatformFor(definition.CLI.DesktopClient, detector.platform)
-		desktop := false
-		if definition.Clients.Desktop && platformConfig != nil {
-			desktop = detector.desktopInstalled(definition.ID, platformConfig, budget)
-		}
 		binaryName := strings.TrimSpace(definition.CLI.BinaryName)
 		if binaryName == "" {
 			// 与 Node 一致：没有显式 BinaryName 时按 Provider ID 找同名可执行文件。
 			binaryName = definition.ID
 		}
+		// CLI 先探测：Windows 的桌面注册表兜底会消耗更长预算，不能让它把
+		// 后面的 Toolkit CLI 落点判定一起跳过。
 		cli := false
 		if definition.Clients.CLI && binaryName != "" {
-			cli = detector.findExecutable([]string{binaryName}, budget)
+			cli = detector.findExecutable([]string{binaryName}, cliBudget)
 			// 与 Toolkit / WebUI 启动共用同一份「CLI 在哪里」事实：ZCode CLI 是
 			// Desktop bundle 内的 node 脚本（zcode.cjs）或 ~/.local/bin/zcode 包装器，
 			// 不能只用 binaryName 在 PATH/固定目录里找裸可执行文件。
-			if !cli && !budget.over() {
+			if !cli && !cliBudget.over() {
 				cli = detector.toolkitCLIInstalled(definition.ID)
 			}
+		}
+		desktopBudget := newProbeBudget(detector.now, desktopProbeBudget)
+		desktop := false
+		if definition.Clients.Desktop && platformConfig != nil {
+			desktop = detector.desktopInstalled(definition.ID, platformConfig, desktopBudget)
 		}
 		entries[definition.ID] = entryView{Desktop: desktop, CLI: cli}
 
@@ -202,7 +209,7 @@ func (detector *detector) probe() (map[string]entryView, map[string]capabilityVi
 			ExternalHarness:      false,
 			CrossProviderHarness: harnesses.SupportsCrossProvider(definition.ID),
 		}
-		if budget.exhausted {
+		if cliBudget.exhausted || desktopBudget.exhausted {
 			budgetExceeded = append(budgetExceeded, definition.ID)
 		}
 	}

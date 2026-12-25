@@ -232,3 +232,14 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 实际执行仍缺完整262144行原任务终态与保留数据独立验收、对应结果批准、launcher审查及一次性执行许可。完整W6与W7→RemoteFS→R16→R17→R18顺序和退出门禁不变。
 
 证据位于`.test-artifacts/remote-network-closure-20261224/w6-maxscale-measurement-20261225/`：`implementation-candidate-v5.json`、`implementation-review-v5.json`、`local-source-checks-v5.json`；这些本地测量候选和运行工件不提交仓库。本检查点仅提交本段文档，不将局部源码审查升级为整体闭环。
+
+
+## 2026-12-25 20:33 第四批原始阶段日志验收与测量入口源码审查
+
+- 原累计任务第四批3000次已完成，start9003→lastCommittedGeneration12003；只读收回27件9464B原始批次/原生CLI回执。独立审查确认A两次capacity均`[0,12004,12004,0,0]`＝24008行、B均`[0,12002,12002,0,0]`＝24004行，generation_count均5，binding revision分别81/59，checkpoint及完整capacity字段一致。不是最终262144行或资源预算签收。
+- 补收同一已完成批次的原`phase-events.jsonl.gz`（1462061B，SHA256 `ff00ebcbf5d12d86e7a82d38dbcea3df1755165e18d7af9808ea334dd0fa7e43`），未调用或重放协议。独立流式核验21000条记录、连续9004–12003共3000代、9000 intent/9000双端result、3000唯一exchange，无错误/缺失阶段，最终与原receipt一致；日志身份与读取前后字节不变。
+- 20:29原owner实时只读观察显示PID766/start719364/boot一致且持锁，已自动进行第五批；当次producer报告1578/3000，批内值不加入已归档24008行。自然时间原owner PID5054/start1244643同样存活持锁，原3次退役确认不变；自然老化最早资格时间仍为2026-12-26 19:25:57.641891 +08:00，未提前执行阶段二。
+- 测量入口补齐四文件分层（launcher/contract/stage/gate），真实源终态按原字段与owner.lock的operation_id绑定；限定批准时间窗、流式传输、原子不覆盖发布、耐久父收据后pipe放行、同PID exec、取消/回收/最终时限检查。四份源码仅做AST/compile及哈希核对，独立`APPROVE_LAUNCHER_SOURCE_ONLY`绑定v3清单SHA256 `c6fc25c7e2ea766974a052dc843075a3b0bd56ca6a382ceca5151762064197a0`；v5测量器和原运行controller字节未改。不是启动许可或实际测量结果。
+- 本轮未新增测试用例、未改产品源码、未上传或执行测量入口，未生成一次性执行approval，未停止或重启两个既有任务。完整源终态、独立源结果签收和执行批准仍待满足；完整W6及W7→RemoteFS→R16→R17→R18保持原范围和退出门禁。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-durable-history-20261225/`中的`batch4-original-receipts/`、`batch4-independent-review.json`、`batch4-phase-journal/{collection.json,owner-audit.json,independent-review.json}`；两个20:29观测为`w6-durable-history-20261225/owner-observation-20261225T202910499656.json`与`w6-natural-durable-20261225/resume-v1/owner-observation-20261225T202910512508.json`；`w6-maxscale-measurement-20261225/launcher-{implementation-candidate-v3,implementation-review-v3,local-checks-v3}.json`及原样保留的旧候选。工件不提交，本检查点仅提交本段台账。

@@ -106,8 +106,8 @@ func TestPruneStaleRuntimeProjectionsHandlesKeptStaleInvalidAndReconcileFailures
 	if err != nil {
 		t.Fatalf("PruneStaleRuntimeProjections() err = %v", err)
 	}
-	if summary.Kept != 2 || summary.Removed != 2 || summary.Failed != 5 {
-		t.Fatalf("summary = %+v, want Kept=2 Removed=2 Failed=5", summary)
+	if summary.Kept != 2 || summary.Removed != 3 || summary.Failed != 4 || summary.Degraded != 1 {
+		t.Fatalf("summary = %+v, want Kept=2 Removed=3 Failed=4 Degraded=1", summary)
 	}
 	if _, err := os.Stat(filepath.Join(aiHome, "run", "auth-projections", "codex", keptRef)); err != nil {
 		t.Fatalf("kept dir missing: %v", err)
@@ -118,8 +118,8 @@ func TestPruneStaleRuntimeProjectionsHandlesKeptStaleInvalidAndReconcileFailures
 	if _, err := os.Stat(filepath.Join(aiHome, "run", "codex-desktop", desktopStaleRef)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("stale desktop projection should be removed, err = %v", err)
 	}
-	if _, err := os.Stat(failPath); err != nil {
-		t.Fatalf("reconcile failure should preserve %s, err = %v", failPath, err)
+	if _, err := os.Stat(failPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("reconcile-failed orphan must still be removed, err = %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(aiHome, "run", "auth-projections", "unknown-provider", staleRef)); err != nil {
 		t.Fatalf("unknown provider root should remain untouched: %v", err)
@@ -171,8 +171,8 @@ func TestPruneStaleRuntimeProjectionsMigratesResourcesViaDeletionProjection(t *t
 	if err != nil {
 		t.Fatalf("PruneStaleRuntimeProjections() err = %v", err)
 	}
-	if summary.Removed != 2 || summary.Failed != 1 {
-		t.Fatalf("summary = %+v, want Removed=2 Failed=1", summary)
+	if summary.Removed != 3 || summary.Failed != 0 || summary.Degraded != 1 {
+		t.Fatalf("summary = %+v, want Removed=3 Failed=0 Degraded=1", summary)
 	}
 	migrated1, err := os.ReadFile(filepath.Join(hostHome, ".codex", "sessions", "2026", "rollout.jsonl"))
 	if err != nil || string(migrated1) != "line1\n" {
@@ -185,8 +185,8 @@ func TestPruneStaleRuntimeProjectionsMigratesResourcesViaDeletionProjection(t *t
 	if _, err := os.Stat(filepath.Join(hostHome, ".codex", "auth.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("private auth.json must not migrate to host, err=%v", err)
 	}
-	if _, err := os.Stat(unsafeProj); err != nil {
-		t.Fatalf("unsafeProj should remain preserved when reconciliation fails-closed, err=%v", err)
+	if _, err := os.Stat(unsafeProj); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("reconcile-failed orphan must still be removed even when reconciliation fails-closed, err=%v", err)
 	}
 }
 

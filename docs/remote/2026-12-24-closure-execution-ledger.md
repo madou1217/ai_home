@@ -243,3 +243,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 本轮未新增测试用例、未改产品源码、未上传或执行测量入口，未生成一次性执行approval，未停止或重启两个既有任务。完整源终态、独立源结果签收和执行批准仍待满足；完整W6及W7→RemoteFS→R16→R17→R18保持原范围和退出门禁。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-durable-history-20261225/`中的`batch4-original-receipts/`、`batch4-independent-review.json`、`batch4-phase-journal/{collection.json,owner-audit.json,independent-review.json}`；两个20:29观测为`w6-durable-history-20261225/owner-observation-20261225T202910499656.json`与`w6-natural-durable-20261225/resume-v1/owner-observation-20261225T202910512508.json`；`w6-maxscale-measurement-20261225/launcher-{implementation-candidate-v3,implementation-review-v3,local-checks-v3}.json`及原样保留的旧候选。工件不提交，本检查点仅提交本段台账。
+
+
+## 2026-12-25 20:55 第五批完整验收与剩余W6路径准备
+
+- 原第五批3000次轮换已完整结束，start12003→lastCommittedGeneration15003；27件9469B原始回执与同一批完整gzip日志均只读收回。独立核验21000条阶段记录、3000唯一exchange、9000 intent及9000双端result，末尾与原receipt一致，无缺失/错误阶段，且与第四批原身份和输入revision连续。
+- A两次原生capacity均`[0,15004,15004,0,0]`＝30008行，B均`[0,15002,15002,0,0]`＝30004行；generation_count均6，binding revision分别85/63，重复原始结果字节一致。日志1462970B，SHA256 `caf30cc255ed39397ebc51fa14ba8e974d208d41d12ef5aa8dbdf9f2d4e21a1e`。该签收仅第五批增量，不是262144行或资源上界。
+- 20:53:32只读观察原累计owner PID766/start719364和第六批PID6304/start1720884均存活，boot匹配、源锁仍持有；当次第六批进度812/3000不计入已归档30008行。20:47:25自然owner PID5054/start1244643存活持锁，最早资格时间仍为2026-12-26 19:25:57.641891 +08:00，原任务未重启。
+- 等待中补齐自然老化阶段二设计并获独立“仅本地实现”认可：原A是v10 complete索引，legacy disposition-archive会被拒绝；应在真实年龄/单调钟和原终态门禁满足后，另审原生AppendSegmentAuthority入口、全部五类精确delta及两副本原始行保持。当前只有计划，没有阶段二controller或执行批准，未调用归档。
+- 字节配额静态分析也已独立接受为初步发现：原3条真实approval长度773/778/776B对应的条件JSONL投影1215/1223/1219B，不是已归档或通用上界。撤回+8B增长预留，区分active4096/issuer与可逐阶段真实归档释放名额；多issuer只是可选方案，未启动任何字节边界新负载。
+- 不重开已签收的单代65536行、Windows tiny32或既有错误清理Close/短写专项；仅保留真正未覆盖的完整行数/资源、字节/第五类与所需混合、正常Close-only/库内ctx路径及AWS证据。完整W6及W7→RemoteFS→R16→R17→R18范围与次序不变，无新增测试或产品源码更改。
+
+证据位于`.test-artifacts/remote-network-closure-20261224/`：`w6-durable-history-20261225/{batch5-original-receipts,batch5-phase-journal,batch5-independent-review.json}`、`w6-durable-history-20261225/owner-observation-20261225T205332394439.json`、`w6-natural-durable-20261225/resume-v1/owner-observation-20261225T204726087916.json`、`w6-natural-phase2-20261225/{plan-v1.md,design-review-v1.json}`、`w6-byte-boundary-design-20261225/{findings.md,independent-review-v2.json}`。只提交本段台账，不提交运行工件。

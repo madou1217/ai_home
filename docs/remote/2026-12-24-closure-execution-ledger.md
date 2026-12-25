@@ -335,3 +335,14 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 这只是组件源码准备：完整owner/supervisor、原生基线/最终校验和launcher尚未组装/审核，没有启动新的24h观察、没有新合格时间证明或phase2/append许可；当前第三条头记录不能因多等24h就被当作可归档。已签收行数仍为A54008/B54004；完整W6及W7→RemoteFS→R16→R17→R18范围/门禁未缩小。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-fullscale-recovery-20261225/connection-recheck-20261225T235924.json`、`connection-recheck-20261226T001313.json`；`w6-natural-time-resume-design-20261225/`下`conservative-resume-plan-v1.md`、`source-facts-local.json`、`component-corrections-v3.json`、`source-claims-review-v2.json`、`components-independent-review-v3.json`、`components-manifest-v3.json`和`integration-boundary-v2.md`。仅本段文档可提交，辅助源码/原始工件不提交，也不夹带同伴改动。
+
+
+## 2026-12-26 00:50 自然观察器完整组装通过源码审查；原连接仍阻断实跑
+
+- 从中断位置续接，原三个领域组件及`bounded_io.py`保持已审字节；完成独立observer/runtime/native/snapshot/proof、产品窗口锁、同PID gate/launcher、原子记录发布及退出后terminal复核的组装。v4完整候选20文件/16份Python获得独立`SOURCE_ONLY_PASS`，manifest SHA256 `fa25c96529ef453da372a14dd681bd64126cf2087692328aace6aea7337224bb`。只做内存AST/compile与静态审查，没有导入/执行候选或新增测试用例。
+- v1/v2/v3负审查及修正证据均保留：原claims取得后先登记释放责任再做可能失败的持久化；原生操作之前固定初始像；写者及后代退出后对实际全文件重新封口；实际存在但封口失败的输出保留owner而不发布释放，未生成文件则明确记缺失；二次目录枚举有界且正常清理后再guard。原产品窗口锁不跨越自行取锁的native CLI。
+- 新launcher只消费独立签发的原文许可与新现场preflight，G放行/exec/新owner取得前均末尾复核；未放行gate由真实监督者持续收敛，未知FD不重试。记录先写完/fsync/单次close，再用Linux`renameat2(RENAME_NOREPLACE)`原子发布，不覆盖、不回退到link/unlink、不自动重试。退出后复核贯通原始许可/preflight、同一PID/start/boot、prepared与完整journal、实际源像和新owner及两把原claim的同FD字节/身份，不能把内部prepared当独立终态。
+- 2026-12-26 00:37:07及00:48:38两次仅对原`www.desired.cn:22009`做有界TCP/banner诊断：TCP均成功，均未取得SSH banner（约5秒超时）。没有登录/远端命令、重放消耗过的preflight、改连接配置、替代端点或代理路由；原fullscale恢复、旧失败owner与消费票均未改动。
+- 源码通过不等于部署/实跑：本候选仍没有新现场`source-preflight.json`、执行许可、远端安装或owner，没有启动新24h观察，也没有phase2/append/归档许可。下一步先恢复原授权连接，再独立审查一次新的只读现场准入及精确候选执行许可；不使用旧失败区间、不改旧owner成功状态。已签收口径仍为A54008/B54004，完整W6及后续W7→RemoteFS→R16→R17→R18保持未闭环，不以本次辅助观察器替代RemoteFS核心业务验收。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-natural-time-resume-design-20261225/`下`observer-candidate-v1/v2/v3/v4.json`、`observer-review-v1/v2/v3/v4.json`、各版corrections patch、`observer-manifest.json`及`observer-plan.md`；连接新记录在同级`w6-fullscale-recovery-20261225/connection-recheck-20261226T003707218833.json`和`connection-recheck-20261226T004838345733.json`。本阶段只提交此台账新增段落，不提交辅助源码、原始工件或任何同伴改动。

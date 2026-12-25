@@ -29,6 +29,8 @@ var (
 	watchPattern     = regexp.MustCompile(`^/v1/management/webui/accounts/codex/([^/]+)/reset-operations/([^/]+)/watch$`)
 	operationPattern = regexp.MustCompile(`^/v1/management/webui/accounts/codex/([^/]+)/reset-operations/([^/]+)$`)
 	reconcilePattern = regexp.MustCompile(`^/v1/management/webui/accounts/codex/([^/]+)/reset-operations/([^/]+)/reconcile$`)
+	autoPattern      = regexp.MustCompile(`^/v1/management/webui/accounts/codex/([^/]+)/reset-auto$`)
+	autoRunPattern   = regexp.MustCompile(`^/v1/management/webui/accounts/codex/([^/]+)/reset-auto/run$`)
 )
 
 // ErrInvalidDependencies 表示 Handler 缺少必需依赖。
@@ -87,6 +89,8 @@ func resolveRoute(path string) *routeMatch {
 		kind string
 		re   *regexp.Regexp
 	}{
+		{"auto-run", autoRunPattern},
+		{"auto", autoPattern},
 		{"watch", watchPattern},
 		{"reconcile", reconcilePattern},
 		{"operation", operationPattern},
@@ -233,6 +237,42 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 			"operation":              res.Operation,
 			"reconciliationRequired": res.ReconciliationRequired,
 		})
+
+	case route.kind == "auto" && request.Method == http.MethodGet:
+		settings, err := h.service.GetAutoSettings(request.Context(), route.accountRef)
+		if err != nil {
+			writeServiceError(response, err)
+			return
+		}
+		writeJSON(response, http.StatusOK, map[string]any{"ok": true, "settings": settings})
+
+	case route.kind == "auto" && request.Method == http.MethodPut:
+		var body struct {
+			Enabled     bool `json:"enabled"`
+			LeadMinutes int  `json:"leadMinutes"`
+		}
+		if err := decodeJSONBody(request, &body); err != nil {
+			writeJSON(response, http.StatusBadRequest, map[string]any{
+				"ok":      false,
+				"error":   "invalid_codex_reset_auto_payload",
+				"message": "自动重置设置无效",
+			})
+			return
+		}
+		settings, err := h.service.SetAutoSettings(request.Context(), route.accountRef, body.Enabled, body.LeadMinutes)
+		if err != nil {
+			writeServiceError(response, err)
+			return
+		}
+		writeJSON(response, http.StatusOK, map[string]any{"ok": true, "settings": settings})
+
+	case route.kind == "auto-run" && request.Method == http.MethodPost:
+		summary, err := h.service.RunAutoResetForAccount(request.Context(), route.accountRef)
+		if err != nil {
+			writeServiceError(response, err)
+			return
+		}
+		writeJSON(response, http.StatusOK, map[string]any{"ok": true, "summary": summary})
 
 	default:
 		writeJSON(response, http.StatusMethodNotAllowed, map[string]any{

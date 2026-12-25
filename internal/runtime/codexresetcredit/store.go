@@ -18,6 +18,7 @@ import (
 const (
 	resetCreditsTable    = "codex_reset_credits"
 	resetOperationsTable = "codex_reset_operations"
+	resetAutoTable       = "codex_reset_auto"
 )
 
 func requireAccountRef(raw string) (string, error) {
@@ -94,6 +95,18 @@ func ensureResetCreditTables(ctx context.Context, db *sql.DB) error {
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_codex_reset_operations_account_active
 			ON ` + resetOperationsTable + `(account_ref)
 			WHERE status IN ('consuming', 'unknown')`,
+		// codex_reset_auto 保存账号级的「到期前自动使用」设置与最近一次执行状态。
+		// 不是某一张卡的状态：启用后由调度器按最近到期的可用卡判断保护窗口。
+		`CREATE TABLE IF NOT EXISTS ` + resetAutoTable + ` (
+			account_ref TEXT PRIMARY KEY,
+			enabled INTEGER NOT NULL DEFAULT 0,
+			lead_minutes INTEGER NOT NULL DEFAULT 10,
+			updated_at_ms INTEGER NOT NULL,
+			last_run_at_ms INTEGER,
+			last_result TEXT NOT NULL DEFAULT '',
+			last_error TEXT NOT NULL DEFAULT '',
+			last_credit_id TEXT NOT NULL DEFAULT ''
+		)`,
 	}
 	for _, stmt := range stmts {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {

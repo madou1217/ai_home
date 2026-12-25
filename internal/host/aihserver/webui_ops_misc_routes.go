@@ -3,6 +3,7 @@ package aihserver
 import (
 	"context"
 	"fmt"
+	"log"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -310,12 +311,23 @@ func buildWebUIOpsMiscRoutesWithPorts(
 		if resetHandlerErr != nil {
 			return nil, fmt.Errorf("创建 Codex 重置卡接口失败: %w", resetHandlerErr)
 		}
+		// 重置卡「到期前自动使用」调度器：只处理账号显式启用的自动重置。
+		// 与计划任务同源：未停用时随服务启动，进程退出即结束。
+		if !ports.SkipSchedulerStart {
+			autoScheduler := codexresetcredit.NewAutoScheduler(codexResetSvc, 0, func(line string) {
+				log.Printf("%s", line)
+			})
+			autoScheduler.Start()
+		}
 		routes = append(routes,
 			webuiRoute{Pattern: "GET " + webuicodexresetcreditapi.ListPatternPrefix + "{accountRef}/reset-credits", Handler: codexResetHandler},
 			webuiRoute{Pattern: "POST " + webuicodexresetcreditapi.ListPatternPrefix + "{accountRef}/reset-credits/consume", Handler: codexResetHandler},
 			webuiRoute{Pattern: "GET " + webuicodexresetcreditapi.ListPatternPrefix + "{accountRef}/reset-operations/{operationId}", Handler: codexResetHandler},
 			webuiRoute{Pattern: "GET " + webuicodexresetcreditapi.ListPatternPrefix + "{accountRef}/reset-operations/{operationId}/watch", Handler: codexResetHandler},
 			webuiRoute{Pattern: "POST " + webuicodexresetcreditapi.ListPatternPrefix + "{accountRef}/reset-operations/{operationId}/reconcile", Handler: codexResetHandler},
+			webuiRoute{Pattern: "GET " + webuicodexresetcreditapi.ListPatternPrefix + "{accountRef}/reset-auto", Handler: codexResetHandler},
+			webuiRoute{Pattern: "PUT " + webuicodexresetcreditapi.ListPatternPrefix + "{accountRef}/reset-auto", Handler: codexResetHandler},
+			webuiRoute{Pattern: "POST " + webuicodexresetcreditapi.ListPatternPrefix + "{accountRef}/reset-auto/run", Handler: codexResetHandler},
 		)
 	}
 

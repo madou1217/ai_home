@@ -382,8 +382,7 @@ func (s *Service) Send(ctx context.Context, req SendRequest) (SendReceipt, Deliv
 }
 
 // RefreshDeliveries advances in-memory Claude UDS delivery statuses (for
-// example unconfirmed -> held -> steered -> accepted) by inspecting the live
-// session JSONL tail.
+// example held -> steered -> accepted) by inspecting the live session JSONL tail.
 func (s *Service) RefreshDeliveries(targetKey string, ep Endpoint) {
 	if s == nil || ep.Protocol != ProtocolClaudeUDS {
 		return
@@ -398,7 +397,7 @@ func (s *Service) RefreshDeliveries(targetKey string, ep Endpoint) {
 		if rec.Protocol != ProtocolClaudeUDS || rec.ProtocolMessageID == "" {
 			continue
 		}
-		if rec.ReceiptStatus == ReceiptUnconfirmed || rec.ReceiptStatus == ReceiptHeld {
+		if rec.ReceiptStatus == ReceiptHeld {
 			pendingIDs = append(pendingIDs, rec.ProtocolMessageID)
 		}
 	}

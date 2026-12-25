@@ -19,10 +19,9 @@ const (
 	ProtocolCanonicalChat  = "canonical-chat"
 	ProtocolAGYSession     = "agy-session"
 
-	ReceiptAccepted    = "accepted"
-	ReceiptSteered     = "steered"
-	ReceiptHeld        = "held"
-	ReceiptUnconfirmed = "unconfirmed"
+	ReceiptAccepted = "accepted"
+	ReceiptSteered  = "steered"
+	ReceiptHeld     = "held"
 
 	maxBodyBytes     = 32768
 	maxPerTargetLog  = 50

@@ -26,8 +26,6 @@ function receiptLabel(status: ProtocolReceiptStatus) {
       return '已插话接入';
     case 'held':
       return '已入队 · 排队中';
-    case 'unconfirmed':
-      return '已写入 · 待核实';
     default:
       return status || '已发送';
   }

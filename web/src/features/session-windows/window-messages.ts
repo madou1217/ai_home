@@ -2,7 +2,7 @@ import type { SessionProtocolCapability } from '@/services/api';
 import { requestPluginControlJson } from '@/services/plugin-control-client';
 import { isSameServerOrigin, type WebUiTransportTarget } from '@/services/webui-auth-transport';
 
-export type ProtocolReceiptStatus = 'accepted' | 'steered' | 'held' | 'unconfirmed' | string;
+export type ProtocolReceiptStatus = 'accepted' | 'steered' | 'held' | string;
 
 export interface ProtocolDeliveryRecord {
   id: string;

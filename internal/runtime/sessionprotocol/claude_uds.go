@@ -26,7 +26,7 @@ const (
 	claudeProbeTimeout    = 250 * time.Millisecond
 	claudeDialTimeout     = 5 * time.Second
 	claudeFlushWait       = 150 * time.Millisecond
-	claudeReceiptWait     = 2000 * time.Millisecond
+	claudeReceiptWait     = 5000 * time.Millisecond
 	claudeReceiptInterval = 40 * time.Millisecond
 	claudeMaxReceiptBytes = 2 << 20
 )
@@ -261,8 +261,6 @@ func claudeReceiptRank(status string) int {
 		return 3
 	case ReceiptHeld:
 		return 2
-	case ReceiptUnconfirmed:
-		return 1
 	default:
 		return 0
 	}
@@ -274,8 +272,6 @@ func claudeStatusDetail(status string) string {
 		return "目标会话运行中，已吸收插话并进入当前轮次"
 	case ReceiptHeld:
 		return "目标会话暂忙，已进入 Claude 队列等待执行"
-	case ReceiptUnconfirmed:
-		return "消息已写入 Claude UDS，暂未观察到会话记录落盘，可刷新继续追踪"
 	default:
 		return ""
 	}
@@ -405,7 +401,7 @@ func inspectClaudeDeliveries(ep Endpoint, msgIDs []string) map[string]string {
 
 func (p *claudeReceiptProbe) wait(ctx context.Context, configDir string) string {
 	if configDir == "" || p.sessionID == "" {
-		return ReceiptUnconfirmed
+		return ""
 	}
 	obsCtx, cancel := context.WithTimeout(ctx, claudeReceiptWait)
 	defer cancel()
@@ -417,7 +413,7 @@ func (p *claudeReceiptProbe) wait(ctx context.Context, configDir string) string 
 		select {
 		case <-obsCtx.Done():
 			timer.Stop()
-			return ReceiptUnconfirmed
+			return ""
 		case <-timer.C:
 		}
 	}
@@ -496,6 +492,9 @@ func sendClaudeUDS(ctx context.Context, ep Endpoint, req SendRequest) (SendRecei
 	_ = conn.Close()
 
 	status := probe.wait(ctx, ep.configDir)
+	if status == "" {
+		return SendReceipt{}, fmt.Errorf("%w: Claude 会话在超时内未确认接收消息", ErrProtocolFailed)
+	}
 	detail := claudeStatusDetail(status)
 	return SendReceipt{
 		OK:                true,

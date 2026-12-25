@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"runtime"
 	"strings"
 
 	"github.com/madou1217/ai_home/core/accounts/agy"
@@ -36,8 +37,29 @@ func antigravityUserAgent() string {
 		return ""
 	}
 	return "antigravity/cli/" + version +
-		" (aidev_client; os_type=darwin; arch=arm64; cl=" + antigravityClientBuild +
+		" (aidev_client; os_type=" + antigravityOS(runtime.GOOS) +
+		"; arch=" + antigravityArch(runtime.GOARCH) + "; cl=" + antigravityClientBuild +
 		"; auth_method=consumer)"
+}
+
+// antigravityOS 把 Go 的 GOOS 映射成官方 UA 使用的 os_type。
+//
+// 官方 CLI 是 Electron 应用，取值随 Node 的 process.platform（darwin/win32/linux）。
+// 不能写死 darwin：同一份网关代码在 Windows 上仍自称 macOS 客户端，本身就是一处
+// 可区分的非官方指纹，而平台是运行主机的真实事实，不是需要观测的版本号。
+func antigravityOS(goos string) string {
+	if goos == "windows" {
+		return "win32"
+	}
+	return goos
+}
+
+// antigravityArch 把 Go 的 GOARCH 映射成官方 UA 使用的 arch（amd64 -> x64）。
+func antigravityArch(goarch string) string {
+	if goarch == "amd64" {
+		return "x64"
+	}
+	return goarch
 }
 
 // UserAgent 返回当前应自报的 Antigravity 客户端 UA；观测不到本机版本时为空。

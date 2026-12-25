@@ -792,6 +792,11 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	upstream429Controller := credentialRuntime.upstream429Controller
 	credentials := credentialRuntime.credentials
 	ownsCredentialRefresh := credentialRuntime.ownsCredentialRefresh
+	zcodeProfileRefresher, err := newZcodeProfileRefresher(store, oauthClient)
+	if err != nil {
+		return serverHandlers{}, nil, fmt.Errorf("创建 zcode 身份补全器失败: %w", err)
+	}
+	startZcodeProfileRefresh(ctx, zcodeProfileRefresher, store)
 	modelUsage, err := newModelUsageRuntime(
 		ctx,
 		aiHomeDir,
@@ -1087,6 +1092,9 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		reauth:             scheduledReauthenticator,
 		tokenEvents:        dependencies.TokenEvents,
 		loginEgress:        loginProxy,
+		zcodeProfileRefresh: func(ref accountcore.AccountRef) {
+			refreshZcodeProfileAsync(ctx, zcodeProfileRefresher, ref)
+		},
 	})
 	if err != nil {
 		return serverHandlers{}, nil, err

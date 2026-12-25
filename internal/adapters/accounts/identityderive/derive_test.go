@@ -12,7 +12,7 @@ func buildCredential(t *testing.T, provider string, userInfo map[string]any) []b
 		t.Fatalf("marshal user_info error = %v", err)
 	}
 	credentials := map[string]any{
-		"oauth:active_provider": "bigmodel",
+		"oauth:active_provider": provider,
 		"zcodejwttoken":         "secret-jwt-token",
 	}
 	if provider == "bigmodel" {
@@ -29,6 +29,66 @@ func buildCredential(t *testing.T, provider string, userInfo map[string]any) []b
 		t.Fatalf("marshal credential error = %v", err)
 	}
 	return document
+}
+
+func TestNormalizePhone(t *testing.T) {
+	for _, testCase := range []struct {
+		input string
+		want  string
+	}{
+		{input: "18512345678", want: "18512345678"},
+		{input: "+86 185-1234-5678", want: "18512345678"},
+		{input: "8618512345678", want: "18512345678"},
+		{input: "185****5206", want: "185****5206"},
+		{input: "+86 131****1636", want: "131****1636"},
+		{input: "86131****1636", want: "131****1636"},
+		{input: "abc", want: ""},
+	} {
+		if got := NormalizePhone(testCase.input); got != testCase.want {
+			t.Errorf("NormalizePhone(%q) = %q, want %q", testCase.input, got, testCase.want)
+		}
+	}
+}
+
+func TestDeriveParsesEmbeddedPhoneNumber(t *testing.T) {
+	credential := buildCredential(t, "bigmodel", map[string]any{
+		"username":    "MeaDeo",
+		"displayName": "MeaDeo",
+		"email":       "ma****17@126.com",
+		"rawProfile": map[string]any{
+			"phoneNumber": "185****5206",
+			"email":       "ma****17@126.com",
+			"name":        "MeaDeo",
+		},
+	})
+	identity, ok := Derive(credential)
+	if !ok {
+		t.Fatal("Derive() ok = false, want true for embedded phoneNumber")
+	}
+	if identity.Phone != "185****5206" {
+		t.Fatalf("Phone = %q, want masked phone preserved", identity.Phone)
+	}
+	if identity.Email != "ma****17@126.com" || identity.Nickname != "MeaDeo" {
+		t.Fatalf("identity = %#v", identity)
+	}
+}
+
+func TestDeriveParsesZaiPhoneLocalEmailAsPhone(t *testing.T) {
+	credential := buildCredential(t, "zai", map[string]any{
+		"user_id": "be3d750d-0000-4000-8000-000000000001",
+		"email":   "18512345678@phone.local",
+		"name":    "旅行者0378",
+	})
+	identity, ok := Derive(credential)
+	if !ok {
+		t.Fatal("Derive() ok = false, want true for phone.local email")
+	}
+	if identity.Phone != "18512345678" {
+		t.Fatalf("Phone = %q, want 18512345678", identity.Phone)
+	}
+	if identity.Email != "" {
+		t.Fatalf("Email = %q, want empty for synthetic phone.local email", identity.Email)
+	}
 }
 
 func TestDeriveParsesEmbeddedZcodeBigModelUserInfo(t *testing.T) {

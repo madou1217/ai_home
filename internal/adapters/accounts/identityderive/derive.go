@@ -28,7 +28,7 @@ func (identity Identity) IsEmpty() bool {
 var (
 	emailPattern       = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`)
 	syntheticPhoneMail = regexp.MustCompile(`(?i)^(\d{6,})@phone\.local$`)
-	phonePattern       = regexp.MustCompile(`^[+()\-\s\d*]{6,32}$`)
+	maskedPhonePattern = regexp.MustCompile(`^(\d{3})\*+(\d{4})$`)
 	uuidPattern        = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	schemePattern      = regexp.MustCompile(`^[a-z][a-z0-9+.-]*://`)
 	numberPattern      = regexp.MustCompile(`^\d+$`)
@@ -146,6 +146,48 @@ func (collector *collector) walk(value any, path string, depth int) {
 	}
 }
 
+// NormalizePhone 归一化手机号，规则与 Node zcode-identity.js 一致。
+//
+// 上游可能给完整 11 位、带 +86/空格/短横线，或已打码的 131****1636：
+// 掩码里的 * 必须保留，不能把非数字剥掉（否则会拼成错误号码）；中国号统一成
+// 3 位 + **** + 4 位。无法识别的形状返回空串，宁缺毋滥。
+func NormalizePhone(value string) string {
+	raw := strings.TrimSpace(value)
+	if raw == "" {
+		return ""
+	}
+	raw = strings.NewReplacer(" ", "", "\t", "", "\n", "", "-", "").Replace(raw)
+	if strings.Contains(raw, "*") {
+		local := raw
+		if strings.HasPrefix(local, "+86") {
+			local = strings.TrimPrefix(local, "+86")
+		} else if strings.HasPrefix(local, "86") {
+			local = strings.TrimPrefix(local, "86")
+		}
+		if match := maskedPhonePattern.FindStringSubmatch(local); match != nil {
+			return match[1] + "****" + match[2]
+		}
+		return ""
+	}
+	var digits strings.Builder
+	for _, char := range raw {
+		if char >= '0' && char <= '9' {
+			digits.WriteRune(char)
+		}
+	}
+	if digits.Len() == 0 {
+		return ""
+	}
+	local := digits.String()
+	if len(local) == 13 && strings.HasPrefix(local, "86") {
+		local = local[2:]
+	}
+	if len(local) < 6 || len(local) > 15 {
+		return ""
+	}
+	return local
+}
+
 // parseEmbeddedJSON 把看起来像对象/数组的字符串值展开成 JSON 结构。
 //
 // 只接受首字符为 { 或 [ 且长度受限的字符串，避免把普通文本当 JSON 解析。
@@ -173,15 +215,17 @@ func (collector *collector) consider(key, raw, path string, depth int) {
 	switch {
 	case emailKeys[key] || strings.Contains(key, "email"):
 		if match := syntheticPhoneMail.FindStringSubmatch(value); match != nil {
-			collector.phones = append(collector.phones, candidate{value: match[1], score: score + 10, path: path})
+			if phone := NormalizePhone(match[1]); phone != "" {
+				collector.phones = append(collector.phones, candidate{value: phone, score: score + 10, path: path})
+			}
 			return
 		}
 		if emailPattern.MatchString(value) {
 			collector.emails = append(collector.emails, candidate{value: value, score: score, path: path})
 		}
 	case phoneKeys[key] || strings.Contains(key, "phone") || strings.Contains(key, "mobile"):
-		if phonePattern.MatchString(value) {
-			collector.phones = append(collector.phones, candidate{value: value, score: score, path: path})
+		if phone := NormalizePhone(value); phone != "" {
+			collector.phones = append(collector.phones, candidate{value: phone, score: score, path: path})
 		}
 	case firstNameKeys[key]:
 		collector.first = append(collector.first, candidate{value: value, score: score, path: path})

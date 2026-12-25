@@ -3,6 +3,7 @@ package sqliteaccount
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -19,7 +20,7 @@ func (store *Store) ReparseAccountIdentities(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("账号数据库不可用")
 	}
 	rows, err := store.db.QueryContext(ctx, `
-		SELECT a.account_ref, c.credential_json
+		SELECT a.account_ref, a.provider_id, c.credential_json
 		  FROM accounts AS a
 		  LEFT JOIN account_credentials AS c ON c.account_ref = a.account_ref`)
 	if err != nil {
@@ -27,13 +28,14 @@ func (store *Store) ReparseAccountIdentities(ctx context.Context) (int, error) {
 	}
 	type entry struct {
 		ref         string
+		providerID  string
 		credentials string
 	}
 	entries := make([]entry, 0, 64)
 	for rows.Next() {
 		var item entry
 		var payload sql.NullString
-		if err := rows.Scan(&item.ref, &payload); err != nil {
+		if err := rows.Scan(&item.ref, &item.providerID, &payload); err != nil {
 			_ = rows.Close()
 			return 0, fmt.Errorf("读取账号凭据行失败: %w", err)
 		}
@@ -58,7 +60,7 @@ func (store *Store) ReparseAccountIdentities(ctx context.Context) (int, error) {
 	defer connection.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
 	changed := 0
 	for _, item := range entries {
-		identity, ok := identityderive.Derive([]byte(item.credentials))
+		identity, ok := identityderive.Derive(credentialForIdentityDerivation(item.providerID, []byte(item.credentials)))
 		applied, err := applyIdentity(ctx, connection, item.ref, identity, ok)
 		if err != nil {
 			return 0, err
@@ -80,13 +82,17 @@ func (store *Store) RefreshAccountIdentity(ctx context.Context, accountRef strin
 		return nil
 	}
 	var payload sql.NullString
+	var providerID string
 	err := store.db.QueryRowContext(ctx,
-		`SELECT c.credential_json FROM account_credentials AS c WHERE c.account_ref = ?`, ref).
-		Scan(&payload)
+		`SELECT a.provider_id, c.credential_json
+		   FROM account_credentials AS c
+		   INNER JOIN accounts AS a ON a.account_ref = c.account_ref
+		  WHERE c.account_ref = ?`, ref).
+		Scan(&providerID, &payload)
 	if err != nil && err != sql.ErrNoRows {
 		return fmt.Errorf("读取账号凭据失败: %w", err)
 	}
-	identity, ok := identityderive.Derive([]byte(payload.String))
+	identity, ok := identityderive.Derive(credentialForIdentityDerivation(providerID, []byte(payload.String)))
 	connection, err := store.db.Conn(ctx)
 	if err != nil {
 		return err
@@ -103,6 +109,34 @@ func (store *Store) RefreshAccountIdentity(ctx context.Context, accountRef strin
 		return fmt.Errorf("提交身份刷新失败: %w", err)
 	}
 	return nil
+}
+
+// credentialForIdentityDerivation 把加密的 zcode 凭据先解密再交给身份解析。
+//
+// identityderive 只理解明文 JSON；zcode 桌面端写入的 user_info 可能是 enc:v1 密文，
+// 直接解析会看不到身份并删掉 account_identities 行。这里只处理信封里的 native_auth_json。
+func credentialForIdentityDerivation(providerID string, document []byte) []byte {
+	if providerID != "zcode" || len(document) == 0 {
+		return document
+	}
+	var envelope map[string]json.RawMessage
+	if err := json.Unmarshal(document, &envelope); err != nil {
+		return document
+	}
+	rawNative, exists := envelope["native_auth_json"]
+	if !exists {
+		return document
+	}
+	decrypted, err := decryptZcodeNativeAuth(rawNative)
+	if err != nil {
+		return document
+	}
+	envelope["native_auth_json"] = decrypted
+	encoded, err := json.Marshal(envelope)
+	if err != nil {
+		return document
+	}
+	return encoded
 }
 
 // applyIdentity 写入或删除一行身份事实；返回是否发生变更。

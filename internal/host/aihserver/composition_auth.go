@@ -58,6 +58,8 @@ type accountAuthInputs struct {
 	reauth         accountauth.Reauthenticator
 	tokenEvents    *tokenEventBus
 	loginEgress    accountauth.LoginEgress
+	// zcodeProfileRefresh 在 zcode 登录写入账号后异步补全身份（BigModel getCustomerInfo）。
+	zcodeProfileRefresh func(accountcore.AccountRef)
 }
 
 // accountAuthRuntime 是账号管理与登录作业的装配结果。
@@ -165,6 +167,9 @@ func newAccountAuthRuntime(inputs accountAuthInputs) (*accountAuthRuntime, error
 				ClearAccountState(context.Context, accountcore.AccountRef) error
 			}); ok {
 				_ = clearer.ClearAccountState(clearCtx, account.Ref())
+			}
+			if account.ProviderID() == "zcode" && inputs.zcodeProfileRefresh != nil {
+				inputs.zcodeProfileRefresh(account.Ref())
 			}
 		},
 	})

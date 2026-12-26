@@ -1440,6 +1440,7 @@ export interface FailureSemanticSignal {
 /** 最近一次失败命中的记录。 */
 export interface FailureProvenanceEntry {
   atMs: number;
+  requestId?: string;
   provider: string;
   accountRef: string;
   model: string;

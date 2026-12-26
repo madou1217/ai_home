@@ -1,0 +1,336 @@
+/* FailureSemantics 页面样式：严格使用 design-tokens.css 语义令牌，禁止硬编码颜色与左侧粗装饰条 */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.scopeBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4) var(--space-6);
+  padding: var(--space-5) var(--space-8);
+}
+
+.scopeHeading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.scopeTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  color: var(--color-accent);
+  font-family: var(--font-display);
+  font-size: var(--hos-text-h3);
+  font-weight: var(--weight-extrabold);
+  letter-spacing: var(--tracking-wide);
+  line-height: 1.3;
+  text-shadow: var(--hud-text-glow-soft);
+}
+
+.scopeTitle::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  flex: none;
+  background: var(--color-accent);
+}
+
+.scopeDesc {
+  margin: 0;
+  color: var(--color-muted);
+  font-family: var(--font-prose);
+  font-size: var(--hos-text-caption);
+  line-height: var(--leading-snug);
+}
+
+.scopeControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  flex: 0 1 auto;
+}
+
+.scopeSelect {
+  width: 200px;
+  max-width: 100%;
+}
+
+.innerTabs :global(.ant-tabs-nav) {
+  margin-bottom: var(--space-4);
+}
+
+.sectionFeedbackWrap {
+  padding: var(--space-2) 0 var(--space-3);
+}
+
+/* .hos-setting-section-body 已提供左右 var(--space-8) 内边距，此处不再重复缩进 */
+.sectionTableWrap {
+  padding: var(--space-2) 0;
+  min-width: 0;
+}
+
+.sectionTableWrap :global(.ant-table-wrapper .ant-table-cell) {
+  padding: 9px 10px !important;
+  vertical-align: middle;
+}
+
+.sectionTableWrap :global(.ant-table-wrapper .ant-table-thead > tr > th) {
+  white-space: nowrap;
+}
+
+.sectionTableWrap :global(.ant-input-number) {
+  width: 100%;
+}
+
+.accountCell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.accountPrimaryRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.accountPrimaryBtn,
+.accountPrimaryStatic {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--hos-text-body-sm);
+  line-height: 1.3;
+  font-weight: var(--weight-semibold);
+  color: var(--color-heading);
+  text-align: left;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.accountPrimaryBtn {
+  cursor: pointer;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.accountPrimaryBtn:hover {
+  opacity: 0.84;
+}
+
+.accountPrimaryBtn:focus-visible,
+.accountSecondaryBtn:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: var(--hos-radius-xs, 4px);
+}
+
+.accountPrimaryLabel {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.accountProviderName {
+  color: var(--color-heading);
+  font-weight: var(--weight-semibold);
+}
+
+.accountCliNum {
+  color: var(--color-accent);
+  font-weight: var(--weight-extrabold);
+  letter-spacing: 0.01em;
+}
+
+.accountCliBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  height: 16px;
+  border-radius: var(--hos-radius-xs, 4px);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-sunken);
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.04em;
+  line-height: 1;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+.accountSecondaryBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: var(--hos-text-micro);
+  line-height: 1.3;
+  color: var(--color-faint);
+  text-align: left;
+  transition: color var(--motion-fast) var(--ease-standard);
+}
+
+.accountSecondaryBtn:hover {
+  color: var(--color-muted-strong);
+}
+
+.accountRefText {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.copyHintIcon {
+  font-size: 10px;
+  opacity: 0.5;
+  flex-shrink: 0;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.accountSecondaryBtn:hover .copyHintIcon,
+.accountPrimaryBtn:hover .copyHintIcon {
+  opacity: 1;
+}
+
+.timeCell {
+  font-family: var(--font-mono);
+  font-size: var(--hos-text-caption);
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.modelCell {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: var(--weight-medium);
+  color: var(--color-heading);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.stackCell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.primaryLabel {
+  font-size: 12.5px;
+  font-weight: var(--weight-medium);
+  color: var(--color-heading);
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.secondaryLabel {
+  font-size: var(--hos-text-caption);
+  font-weight: var(--weight-regular);
+  color: var(--color-muted-strong);
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.secondaryCode {
+  font-family: var(--font-mono);
+  font-size: var(--hos-text-micro);
+  color: var(--color-faint);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.secondaryDesc {
+  font-size: var(--hos-text-micro);
+  color: var(--color-muted);
+  line-height: 1.4;
+}
+
+.matcherCell {
+  font-family: var(--font-mono);
+  font-size: var(--hos-text-caption);
+  color: var(--color-text);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.providerCell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: var(--hos-text-caption);
+  color: var(--color-heading);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.actionCell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+
+.cooldownHint {
+  font-family: var(--font-mono);
+  font-size: var(--hos-text-micro);
+  color: var(--color-faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (max-width: 767.98px) {
+  .scopeBar {
+    padding: var(--space-5) var(--space-6);
+  }
+
+  .scopeControls {
+    width: 100%;
+  }
+
+  .scopeSelect {
+    flex: 1 1 160px;
+    width: auto;
+  }
+}

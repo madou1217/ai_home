@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Card, Dropdown, Popconfirm, Space, Spin } from 'antd';
+import { Card, Dropdown, Popconfirm, Space, Spin, Tooltip, message } from 'antd';
 import HudStateView from '@/components/hud/HudStateView';
+import { writeClipboardText } from '@/utils/clipboard';
 import { fetchAuthorizedWebUiResource, sshHostsAPI, watchSshReverseTunnels } from '@/services/api';
 import {
   ApiOutlined,
@@ -208,9 +209,21 @@ export function SshConnectionCardList({
                   />
                   <span className="ssh-list-card-name" title={connection.label}>{connection.label}</span>
                 </div>
-                <code className="ssh-list-card-endpoint" title={formatSshTarget(connection)}>
-                  {formatSshTarget(connection)}
-                </code>
+                <Tooltip title="点击复制 SSH 地址" mouseEnterDelay={0.35}>
+                  <button
+                    type="button"
+                    className="ssh-list-card-endpoint"
+                    aria-label={`复制 ${formatSshTarget(connection)}`}
+                    onClick={() => {
+                      const targetText = formatSshTarget(connection);
+                      void writeClipboardText(targetText)
+                        .then(() => message.success(`已复制：${targetText}`))
+                        .catch(() => message.error('复制失败'));
+                    }}
+                  >
+                    {formatSshTarget(connection)}
+                  </button>
+                </Tooltip>
               </div>
 
               <div className="ssh-list-card-badges">

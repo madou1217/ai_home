@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Form, Grid, Input, InputNumber, Modal, Select, Space, Switch, Table, Tag, Tooltip, message } from 'antd';
+import { Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tag, Tooltip, message } from 'antd';
 import type { DefaultOptionType } from 'antd/es/select';
 import type { ColumnsType } from 'antd/es/table';
 import { CopyOutlined, DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined, SyncOutlined } from '@ant-design/icons';
@@ -132,6 +132,14 @@ function filterProviderOption(input: string, option?: DefaultOptionType) {
   return label.includes(needle) || value.includes(needle);
 }
 
+function formatCompactMetric(value: number): string {
+  const num = Number.isFinite(value) ? value : 0;
+  if (num >= 1_000_000_000) return `${(num / 1_000_000_000).toFixed(2)}B`;
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(2)}M`;
+  if (num >= 10_000) return `${(num / 1_000).toFixed(1)}K`;
+  return Math.round(num).toLocaleString('zh-CN');
+}
+
 function filterModelOption(input: string, option?: DefaultOptionType) {
   const needle = input.trim().toLowerCase();
   if (!needle) return true;
@@ -153,9 +161,6 @@ const ClientKeysPanel: React.FC = () => {
     message.error('Server 已切换，请重新打开客户端密钥管理。');
     return false;
   }, [isCurrent]);
-  const screens = Grid.useBreakpoint();
-  const pinLeftColumn = screens.md ?? true;
-  const pinRightColumn = screens.lg ?? true;
 
   const [rows, setRows] = useState<ClientKeyRow[]>([]);
   const [loading, setLoading] = useState(false);
@@ -474,8 +479,7 @@ const ClientKeysPanel: React.FC = () => {
     {
       title: '名称',
       dataIndex: 'name',
-      width: 192,
-      fixed: pinLeftColumn ? 'left' : undefined,
+      width: 136,
       ellipsis: { showTitle: false },
       render: (value: string, row: ClientKeyRow) => (
         <div className="client-keys-name-cell">
@@ -490,14 +494,14 @@ const ClientKeysPanel: React.FC = () => {
         </div>
       )
     },
-        {
+    {
       title: '状态',
       key: 'enabled',
-      width: 136,
+      width: 98,
       render: (_: unknown, row: ClientKeyRow) =>
         row.master ? (
           <div className="client-keys-status-cell">
-            <SettingStatusTag status="applied" label="系统总 key" compact live="off" />
+            <SettingStatusTag status="applied" label="总 key" compact live="off" />
           </div>
         ) : (
           <div className="client-keys-status-cell">
@@ -509,7 +513,7 @@ const ClientKeysPanel: React.FC = () => {
             />
             <SettingStatusTag
               status={row.enabled === false ? 'unset' : 'applied'}
-              label={row.enabled === false ? '已停用' : '已启用'}
+              label={row.enabled === false ? '停用' : '启用'}
               compact
               live="off"
             />
@@ -517,25 +521,30 @@ const ClientKeysPanel: React.FC = () => {
         )
     },
     {
-      title: '供应商池',
-      key: 'allowedProviders',
-      width: 164,
+      title: '路由范围',
+      key: 'scope',
+      width: 118,
       ellipsis: { showTitle: false },
-      render: (_: unknown, row: ClientKeyRow) =>
-        renderPoolCell(summarizeProviderPool(row.limits?.allowedProviders, row.master), false)
-    },
-    {
-      title: '模型池',
-      key: 'allowedModels',
-      width: 192,
-      ellipsis: { showTitle: false },
-      render: (_: unknown, row: ClientKeyRow) =>
-        renderPoolCell(summarizeModelPool(row.limits?.allowedModels, modelLabels, row.master), true)
+      render: (_: unknown, row: ClientKeyRow) => {
+        const providerSummary = summarizeProviderPool(row.limits?.allowedProviders, row.master);
+        const modelSummary = summarizeModelPool(row.limits?.allowedModels, modelLabels, row.master);
+        return (
+          <div className="client-keys-stack-cell">
+            <div className="client-keys-scope-row">
+              <span className="client-keys-scope-label">供应</span>
+              {renderPoolCell(providerSummary, false)}
+            </div>
+            <div className="client-keys-scope-row">
+              <span className="client-keys-scope-label">模型</span>
+              {renderPoolCell(modelSummary, true)}
+            </div>
+          </div>
+        );
+      }
     },
     {
       title: '已生效限额',
       key: 'limits',
-      width: 252,
       ellipsis: { showTitle: false },
       render: (_: unknown, row: ClientKeyRow) => {
         const text = formatLimitText(row.limits);
@@ -549,78 +558,58 @@ const ClientKeysPanel: React.FC = () => {
       }
     },
     {
-      title: '在途',
-      key: 'inFlight',
-      width: 68,
-      align: 'right',
-      render: (_: unknown, row: ClientKeyRow) => (
-        <span className="client-keys-metric-cell">{row.live?.inFlight ?? 0}</span>
-      )
-    },
-    {
-      title: 'RPM (1m)',
-      key: 'rpm',
-      width: 92,
-      align: 'right',
-      render: (_: unknown, row: ClientKeyRow) => (
-        <span className="client-keys-metric-cell">{Math.round(row.live?.rpm1m || 0)}</span>
-      )
-    },
-    {
-      title: 'TPM (1m)',
-      key: 'tpm',
-      width: 96,
-      align: 'right',
-      render: (_: unknown, row: ClientKeyRow) => (
-        <span className="client-keys-metric-cell">{Math.round(row.live?.tpm1m || 0)}</span>
-      )
-    },
-    {
-      title: '24h 请求',
-      key: 'requests',
-      width: 92,
-      align: 'right',
-      render: (_: unknown, row: ClientKeyRow) => (
-        <span className="client-keys-metric-cell">{row.totals?.requests ?? 0}</span>
-      )
-    },
-    {
-      title: '24h Tokens',
-      key: 'tokens',
-      width: 108,
+      title: '实时 (1m)',
+      key: 'live',
+      width: 152,
       align: 'right',
       render: (_: unknown, row: ClientKeyRow) => {
-        const tokens = row.totals?.totalTokens ?? 0;
+        const inFlight = row.live?.inFlight ?? 0;
+        const rpm = Math.round(row.live?.rpm1m || 0);
+        const tpm = Math.round(row.live?.tpm1m || 0);
         return (
-          <Tooltip title={tokens.toLocaleString('zh-CN')}>
-            <span className="client-keys-metric-cell">{tokens}</span>
+          <Tooltip title={`在途：${inFlight} · RPM (1m)：${rpm.toLocaleString('zh-CN')} · TPM (1m)：${tpm.toLocaleString('zh-CN')}`}>
+            <div className="client-keys-stack-cell client-keys-stack-cell--right">
+              <span className="client-keys-metric-primary">{inFlight} 在途</span>
+              <span className="client-keys-metric-secondary">
+                RPM {formatCompactMetric(rpm)} · TPM {formatCompactMetric(tpm)}
+              </span>
+            </div>
           </Tooltip>
         );
       }
     },
     {
-      title: '最后使用',
-      key: 'lastUsed',
-      width: 128,
-      render: (_: unknown, row: ClientKeyRow) =>
-        row.lastUsedAtMs ? (
-          <span className="client-keys-metric-cell">
-            {new Date(row.lastUsedAtMs).toLocaleString('zh-CN', {
-              month: '2-digit',
-              day: '2-digit',
-              hour: '2-digit',
-              minute: '2-digit'
-            })}
-          </span>
-        ) : (
-          <span className="aih-muted">—</span>
-        )
+      title: '24h 用量',
+      key: 'usage',
+      width: 162,
+      align: 'right',
+      render: (_: unknown, row: ClientKeyRow) => {
+        const requests = row.totals?.requests ?? 0;
+        const tokens = row.totals?.totalTokens ?? 0;
+        const lastUsedText = row.lastUsedAtMs
+          ? new Date(row.lastUsedAtMs).toLocaleString('zh-CN', {
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit'
+          })
+          : '尚未使用';
+        return (
+          <Tooltip title={`24h 请求：${requests.toLocaleString('zh-CN')} · Tokens：${tokens.toLocaleString('zh-CN')} · 最后使用：${lastUsedText}`}>
+            <div className="client-keys-stack-cell client-keys-stack-cell--right">
+              <span className="client-keys-metric-primary">
+                {formatCompactMetric(requests)} 次 · {formatCompactMetric(tokens)} tok
+              </span>
+              <span className="client-keys-metric-secondary">{lastUsedText}</span>
+            </div>
+          </Tooltip>
+        );
+      }
     },
     {
       title: '操作',
       key: 'actions',
-      width: 300,
-      fixed: pinRightColumn ? 'right' : undefined,
+      width: 248,
       render: (_: unknown, row: ClientKeyRow) =>
         row.master ? null : (
           <div className="client-keys-actions">
@@ -639,12 +628,9 @@ const ClientKeysPanel: React.FC = () => {
           </div>
         )
     }
-  ], [copyKeySecret, modelLabels, openEditModal, pinLeftColumn, pinRightColumn, remove, rotate, toggle, togglingKeyId]);
+  ], [copyKeySecret, modelLabels, openEditModal, remove, rotate, toggle, togglingKeyId]);
 
-  const tableScrollX = useMemo(
-    () => columns.reduce((sum, column) => sum + (typeof column.width === 'number' ? column.width : 120), 0),
-    [columns]
-  );
+  const tableScrollX = 1040;
 
   const editStatus: SettingStatusState = savingEdit
     ? 'saving'

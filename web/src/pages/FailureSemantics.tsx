@@ -1,10 +1,11 @@
 import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { InputNumber, Select, Space, Switch, Table, Tabs, Tag, message } from 'antd';
+import { InputNumber, Select, Space, Switch, Tabs, Tag, Tooltip, message } from 'antd';
 import type { ProColumns } from '@ant-design/pro-components';
 import {
   CheckCircleOutlined,
   CloseCircleOutlined,
+  CopyOutlined,
   ExclamationCircleOutlined,
   PauseCircleOutlined,
   ReloadOutlined,
@@ -13,18 +14,25 @@ import {
 import type { ColumnsType } from 'antd/es/table';
 import ListTable from '@/components/ui/ListTable';
 import type {
+  Account,
   FailureProvenanceEntry,
   FailureSemanticPolicy,
   FailureSemanticSignal
 } from '@/types';
-import { configAPI, failureSemanticsAPI } from '@/services/api';
+import { accountsAPI, configAPI, failureSemanticsAPI } from '@/services/api';
 import type { FailureSemanticsOverrides } from '@/services/api';
+import ProviderIcon from '@/components/chat/ProviderIcon';
+import { buildAccountCliCommand } from '@/features/accounts/AccountCliId';
+import { FAILURE_KIND_LABELS } from '@/features/account-status/types';
+import { getAccountIdentityLabel } from '@/utils/account-labels';
+import { writeClipboardText } from '@/utils/clipboard';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import SaveActionBar from '@/components/ui/SaveActionBar';
-import { SettingRow, SettingSection } from '@/components/ui/SettingSection';
+import { SettingSection } from '@/components/ui/SettingSection';
 import SettingStatusTag from '@/components/ui/SettingStatusTag';
 import HudStateView from '@/components/hud/HudStateView';
+import styles from './FailureSemantics.module.css';
 
 /**
  * 失败语义页：把「状态码/错误码 → 语义 → 动作/阈值/窗口/冷却」与「最近命中」
@@ -53,10 +61,30 @@ const ACTION_META: Record<string, { label: string; icon: React.ReactNode }> = {
 };
 
 const SEMANTIC_DESCRIPTIONS: Record<string, { label: string; desc: string }> = {
+  rate_limited: { label: '限流', desc: '上游返回速率限制，按冷却策略暂避' },
   rate_limit: { label: '触发限流', desc: '上游返回速率限制，按冷却策略暂避' },
-  quota_exhausted: { label: '额度耗尽', desc: '账号余额或配额不足，触发额度阻塞' },
+  model_overloaded: { label: '模型过载', desc: '上游模型繁忙或负载过高，短暂冷却后重试' },
+  upstream_unavailable: { label: '上游不可用', desc: '上游服务临时不可用或 5xx 故障' },
+  request_timeout: { label: '请求超时', desc: '上游响应超时，按阈值触发模型冷却' },
+  connection_closed: { label: '响应前连接断开', desc: '收到响应前连接中断，不修改账号健康状态' },
+  connection_reset: { label: '连接重置', desc: 'TCP 连接被对端重置，按阈值暂避' },
+  stream_disconnected: { label: '流中途断开', desc: '流式响应传输中断，按阈值触发冷却' },
+  static_credential_rejected: { label: '密钥被拒', desc: '静态 API Key 被上游拒绝，触发模型冷却' },
+  credential_rejected: { label: '凭据被拒', desc: '账号凭据失效或鉴权被拒，阻塞账号调度' },
+  reauthentication_required: { label: '需重新登录', desc: 'OAuth/会话需重新授权后恢复调度' },
+  quota_exhausted: { label: '额度用完', desc: '账号余额或配额不足，触发额度阻塞' },
+  billing_blocked: { label: '账单受限', desc: '账单逾期或账户受限，阻塞账号调度' },
+  workspace_deactivated: { label: '工作区停用', desc: '所属工作区已被停用，阻塞账号调度' },
+  model_unsupported: { label: '不支持该模型', desc: '当前账号未开通或不支持该模型' },
+  region_unsupported: { label: '地区不支持', desc: '上游限制当前出口或账号所在地区' },
+  permission_denied: { label: '无权限', desc: '账号无权访问目标模型或接口' },
+  pool_exhausted: { label: '账号池耗尽', desc: '当前无可用账号，不修改单账号健康状态' },
+  invalid_request: { label: '请求无效', desc: '参数错误或上下文超限，不修改账号状态' },
+  not_found: { label: '资源不存在', desc: '目标接口或模型路径不存在，不修改账号状态' },
+  safety_rejected: { label: '安全策略拦截', desc: '请求内容触发安全审核，不修改账号状态' },
+  malformed_response: { label: '响应格式异常', desc: '上游返回无法解析的数据，不修改账号状态' },
+  upstream_edge_rejected: { label: '请求被边缘拒绝', desc: '请求被上游网关或 WAF 拦截' },
   auth_invalid: { label: '认证失效', desc: '凭据过期、吊销或鉴权失败' },
-  permission_denied: { label: '权限不足', desc: '账号无权访问目标模型或接口' },
   policy_violation: { label: '策略拦截', desc: '请求或账号触发风控与合规限制' },
   model_unavailable: { label: '模型不可用', desc: '上游模型下线、未开通或暂时不可达' },
   server_error: { label: '服务端异常', desc: '上游 5xx 或网关临时故障' },
@@ -105,8 +133,149 @@ function signalEnabled(signal: FailureSemanticSignal, overrides: OverrideShape):
 function formatTime(value?: number): string {
   if (!value || value <= 0) return '—';
   const date = new Date(value);
-  return `${date.getMonth() + 1}-${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}:${String(date.getSeconds()).padStart(2, '0')}`;
+  return `${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}:${String(date.getSeconds()).padStart(2, '0')}`;
 }
+
+function formatClockTime(value: number): string {
+  const date = new Date(value);
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}:${String(date.getSeconds()).padStart(2, '0')}`;
+}
+
+function formatCooldownLabel(untilMs?: number, atMs?: number): string {
+  if (!untilMs || untilMs <= 0) return '';
+  const until = new Date(untilMs);
+  if (atMs && atMs > 0) {
+    const base = new Date(atMs);
+    const sameDay =
+      until.getFullYear() === base.getFullYear() &&
+      until.getMonth() === base.getMonth() &&
+      until.getDate() === base.getDate();
+    if (sameDay) return `冷却至 ${formatClockTime(untilMs)}`;
+  }
+  return `冷却至 ${formatTime(untilMs)}`;
+}
+
+function resolveSemanticLabel(semantic: string): string {
+  return FAILURE_KIND_LABELS[semantic as keyof typeof FAILURE_KIND_LABELS]
+    || SEMANTIC_DESCRIPTIONS[semantic]?.label
+    || '';
+}
+
+function copyText(text: string, successLabel: string) {
+  void writeClipboardText(text)
+    .then(() => message.success(successLabel))
+    .catch(() => message.error('复制失败'));
+}
+
+function resolveAccountHint(account?: Account): string {
+  if (!account) return '';
+  const vendorLabel = String(account.vendor?.vendorLabel || '').trim();
+  const identity = String(getAccountIdentityLabel(account) || '').trim();
+  const usableIdentity = identity && identity !== '账号待识别' && identity !== 'API Key' ? identity : '';
+  if (vendorLabel && usableIdentity && usableIdentity !== vendorLabel) {
+    return `${vendorLabel} · ${usableIdentity}`;
+  }
+  return vendorLabel || usableIdentity;
+}
+
+const HitAccountCell: React.FC<{ row: FailureProvenanceEntry; account?: Account }> = ({ row, account }) => {
+  const resolvedProvider = String(
+    account?.provider || (row.provider && row.provider !== 'all' ? row.provider : '')
+  ).trim();
+  const cliId = String(account?.displayId || '').trim();
+  const cliCommand = account
+    ? buildAccountCliCommand(account)
+    : (resolvedProvider && cliId ? `aih ${resolvedProvider} ${cliId}` : '');
+  const accountHint = resolveAccountHint(account);
+  const hasCliIdentity = Boolean(resolvedProvider && cliId);
+  const refText = row.accountRef || '—';
+
+  if (hasCliIdentity) {
+    const primaryTooltip = accountHint
+      ? `点击复制 ${cliCommand}（${accountHint}）`
+      : `点击复制 ${cliCommand}`;
+    return (
+      <div className={styles.accountCell}>
+        <div className={styles.accountPrimaryRow}>
+          <Tooltip title={primaryTooltip} mouseEnterDelay={0.35}>
+            <button
+              type="button"
+              className={styles.accountPrimaryBtn}
+              aria-label={`复制 ${cliCommand}`}
+              onClick={() => copyText(cliCommand, `已复制：${cliCommand}`)}
+            >
+              <ProviderIcon provider={resolvedProvider} size={14} />
+              <span className={styles.accountPrimaryLabel}>
+                <span className={styles.accountProviderName}>{resolvedProvider}</span>
+                <span className={styles.accountCliNum}>#{cliId}</span>
+              </span>
+              <span className={styles.accountCliBadge}>CLI</span>
+            </button>
+          </Tooltip>
+        </div>
+        {row.accountRef ? (
+          <Tooltip title={`点击复制账号 ID：${row.accountRef}`} mouseEnterDelay={0.35}>
+            <button
+              type="button"
+              className={styles.accountSecondaryBtn}
+              aria-label={`复制账号 ID ${row.accountRef}`}
+              onClick={() => copyText(row.accountRef, `已复制：${row.accountRef}`)}
+            >
+              <span className={styles.accountRefText}>{row.accountRef}</span>
+              <CopyOutlined className={styles.copyHintIcon} />
+            </button>
+          </Tooltip>
+        ) : null}
+      </div>
+    );
+  }
+
+  if (resolvedProvider) {
+    return (
+      <div className={styles.accountCell}>
+        <div className={styles.accountPrimaryRow}>
+          <span className={styles.accountPrimaryStatic} title={accountHint || resolvedProvider}>
+            <ProviderIcon provider={resolvedProvider} size={14} />
+            <span className={styles.accountProviderName}>{resolvedProvider}</span>
+          </span>
+        </div>
+        {row.accountRef ? (
+          <Tooltip title={`点击复制账号 ID：${row.accountRef}`} mouseEnterDelay={0.35}>
+            <button
+              type="button"
+              className={styles.accountSecondaryBtn}
+              aria-label={`复制账号 ID ${row.accountRef}`}
+              onClick={() => copyText(row.accountRef, `已复制：${row.accountRef}`)}
+            >
+              <span className={styles.accountRefText}>{row.accountRef}</span>
+              <CopyOutlined className={styles.copyHintIcon} />
+            </button>
+          </Tooltip>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <div className={styles.accountCell}>
+      {row.accountRef ? (
+        <Tooltip title={`点击复制账号 ID：${row.accountRef}`} mouseEnterDelay={0.35}>
+          <button
+            type="button"
+            className={styles.accountPrimaryBtn}
+            aria-label={`复制账号 ID ${row.accountRef}`}
+            onClick={() => copyText(row.accountRef, `已复制：${row.accountRef}`)}
+          >
+            <span className={styles.accountRefText}>{row.accountRef}</span>
+            <CopyOutlined className={styles.copyHintIcon} />
+          </button>
+        </Tooltip>
+      ) : (
+        <span className={styles.accountPrimaryStatic}>{refText}</span>
+      )}
+    </div>
+  );
+};
 
 function toServerFailurePolicy(overrides: OverrideShape) {
   return {
@@ -169,13 +338,15 @@ const PolicyTableSection: React.FC<PolicyTableSectionProps> = ({
     {
       title: '语义',
       dataIndex: 'kind',
-      width: 220,
-      render: (value: string) => {
+      render: (_: unknown, row: FailureSemanticPolicy) => {
+        const value = row.kind;
         const meta = SEMANTIC_DESCRIPTIONS[value];
+        const label = meta?.label || resolveSemanticLabel(value);
         return (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <span className="aih-mono">{meta ? `${meta.label} (${value})` : value}</span>
-            {meta ? <span className="aih-muted" style={{ fontSize: 12 }}>{meta.desc}</span> : null}
+          <div className={styles.stackCell}>
+            <span className={styles.primaryLabel}>{label || value}</span>
+            {label && label !== value ? <span className={styles.secondaryCode}>{value}</span> : null}
+            {meta?.desc ? <span className={styles.secondaryDesc}>{meta.desc}</span> : null}
           </div>
         );
       }
@@ -183,14 +354,14 @@ const PolicyTableSection: React.FC<PolicyTableSectionProps> = ({
     {
       title: '动作',
       dataIndex: 'action',
-      width: 130,
-      render: (value: string) => renderActionTag(value)
+      width: 116,
+      render: (_: unknown, row: FailureSemanticPolicy) => renderActionTag(row.action)
     },
     {
       title: '阈值',
       dataIndex: 'threshold',
-      width: 110,
-      render: (value: number | undefined, row: FailureSemanticPolicy) => {
+      width: 96,
+      render: (_: unknown, row: FailureSemanticPolicy) => {
         if (row.action !== 'model_cooldown') return <span className="aih-muted">—</span>;
         return (
           <InputNumber
@@ -199,7 +370,8 @@ const PolicyTableSection: React.FC<PolicyTableSectionProps> = ({
             min={1}
             max={10}
             size="small"
-            value={draft[row.kind]?.threshold ?? value}
+            style={{ width: '100%', maxWidth: 84 }}
+            value={draft[row.kind]?.threshold ?? row.threshold}
             onChange={(next) => onUpdateDraft(row.kind, { threshold: next ?? undefined })}
           />
         );
@@ -208,8 +380,8 @@ const PolicyTableSection: React.FC<PolicyTableSectionProps> = ({
     {
       title: '窗口 (ms)',
       dataIndex: 'failure_window_ms',
-      width: 140,
-      render: (value: number | undefined, row: FailureSemanticPolicy) => {
+      width: 120,
+      render: (_: unknown, row: FailureSemanticPolicy) => {
         if (row.action !== 'model_cooldown') return <span className="aih-muted">—</span>;
         return (
           <InputNumber
@@ -218,7 +390,8 @@ const PolicyTableSection: React.FC<PolicyTableSectionProps> = ({
             min={0}
             step={1000}
             size="small"
-            value={draft[row.kind]?.failure_window_ms ?? value}
+            style={{ width: '100%', maxWidth: 108 }}
+            value={draft[row.kind]?.failure_window_ms ?? row.failure_window_ms}
             onChange={(next) => onUpdateDraft(row.kind, { failure_window_ms: next ?? undefined })}
           />
         );
@@ -227,8 +400,8 @@ const PolicyTableSection: React.FC<PolicyTableSectionProps> = ({
     {
       title: '冷却 (ms)',
       dataIndex: 'default_cooldown_ms',
-      width: 140,
-      render: (value: number | undefined, row: FailureSemanticPolicy) => {
+      width: 120,
+      render: (_: unknown, row: FailureSemanticPolicy) => {
         if (row.action !== 'model_cooldown') return <span className="aih-muted">—</span>;
         return (
           <InputNumber
@@ -237,7 +410,8 @@ const PolicyTableSection: React.FC<PolicyTableSectionProps> = ({
             min={1000}
             step={1000}
             size="small"
-            value={draft[row.kind]?.default_cooldown_ms ?? value}
+            style={{ width: '100%', maxWidth: 108 }}
+            value={draft[row.kind]?.default_cooldown_ms ?? row.default_cooldown_ms}
             onChange={(next) => onUpdateDraft(row.kind, { default_cooldown_ms: next ?? undefined })}
           />
         );
@@ -246,16 +420,20 @@ const PolicyTableSection: React.FC<PolicyTableSectionProps> = ({
     {
       title: '阻塞范围',
       dataIndex: 'block_scopes',
-      width: 140,
-      render: (value: string[] | undefined) =>
-        value && value.length > 0
-          ? value.map((scope) => <Tag key={scope}>{SCOPE_LABELS[scope] || scope}</Tag>)
+      width: 126,
+      render: (_: unknown, row: FailureSemanticPolicy) =>
+        Array.isArray(row.block_scopes) && row.block_scopes.length > 0
+          ? (
+            <Space size={4} wrap>
+              {row.block_scopes.map((scope) => <Tag key={scope} style={{ marginInlineEnd: 0 }}>{SCOPE_LABELS[scope] || scope}</Tag>)}
+            </Space>
+          )
           : <span className="aih-muted">—</span>
     },
     {
       title: '来源',
       key: 'source',
-      width: 110,
+      width: 96,
       render: (_: unknown, row: FailureSemanticPolicy) => (
         overrides.policies && overrides.policies[row.kind]
           ? <SettingStatusTag status="applied" label="全局覆盖" compact />
@@ -293,7 +471,7 @@ const PolicyTableSection: React.FC<PolicyTableSectionProps> = ({
       )}
     >
       {loadError ? (
-        <div style={{ padding: '12px 18px 0' }}>
+        <div className={styles.sectionFeedbackWrap}>
           <InlineNote
             tone="error"
             action={<Button size="small" type="link" onClick={onReload}>重试</Button>}
@@ -302,15 +480,16 @@ const PolicyTableSection: React.FC<PolicyTableSectionProps> = ({
           </InlineNote>
         </div>
       ) : null}
-      <div style={{ padding: '12px 18px', overflowX: 'auto' }}>
-        <Table
+      <div className={styles.sectionTableWrap}>
+        <ListTable<FailureSemanticPolicy>
           size="small"
+          tableLayout="fixed"
           rowKey="kind"
           loading={loading}
-          pagination={false}
-          scroll={{ x: 'max-content' }}
+          scroll={{ x: 940 }}
           dataSource={policyRows}
-          columns={columns}
+          columns={columns as unknown as ProColumns<FailureSemanticPolicy>[]}
+          pagination={{ pageSize: 50, showTotal: (total) => `共 ${total} 条策略` }}
           locale={{
             emptyText: <HudStateView compact code="NO_POLICIES" title="当前筛选下无语义策略" />
           }}
@@ -341,39 +520,65 @@ const SignalTableSection: React.FC<SignalTableSectionProps> = ({
     {
       title: 'Provider',
       dataIndex: 'provider',
-      width: 110,
-      render: (value: string) => <span className="aih-mono">{value}</span>
+      width: 108,
+      render: (_: unknown, row: FailureSemanticSignal) => {
+        const value = row.provider;
+        return value === 'all' ? (
+          <Tag style={{ marginInlineEnd: 0 }}>全局</Tag>
+        ) : (
+          <span className={styles.providerCell}>
+            <ProviderIcon provider={value} size={14} />
+            <span>{value}</span>
+          </span>
+        );
+      }
     },
     {
       title: '匹配条件',
       key: 'matcher',
-      render: (_: unknown, row: FailureSemanticSignal) => <span className="aih-mono">{matcherText(row)}</span>
+      render: (_: unknown, row: FailureSemanticSignal) => (
+        <span className={styles.matcherCell}>{matcherText(row)}</span>
+      )
     },
     {
       title: '映射语义',
       dataIndex: 'semantic',
-      width: 180,
-      render: (value: string) => <span className="aih-mono">{value}</span>
+      width: 190,
+      render: (_: unknown, row: FailureSemanticSignal) => {
+        const value = row.semantic;
+        const label = resolveSemanticLabel(value);
+        if (!label || label === value) {
+          return <span className={`${styles.primaryLabel} aih-mono`}>{value || '—'}</span>;
+        }
+        return (
+          <div className={styles.stackCell}>
+            <span className={styles.primaryLabel}>{label}</span>
+            <Tooltip title={value} mouseEnterDelay={0.35}>
+              <span className={styles.secondaryCode}>{value}</span>
+            </Tooltip>
+          </div>
+        );
+      }
     },
     {
       title: '范围',
       dataIndex: 'block_scope',
-      width: 110,
-      render: (value: string | undefined) =>
-        value ? <Tag>{SCOPE_LABELS[value] || value}</Tag> : <span className="aih-muted">—</span>
+      width: 90,
+      render: (_: unknown, row: FailureSemanticSignal) =>
+        row.block_scope ? <Tag style={{ marginInlineEnd: 0 }}>{SCOPE_LABELS[row.block_scope] || row.block_scope}</Tag> : <span className="aih-muted">—</span>
     },
     {
       title: '来源',
       dataIndex: 'source',
-      width: 110,
-      render: (value: string | undefined) => (
-        <span className="aih-muted">{SOURCE_LABELS[value || 'builtin_contract'] || value}</span>
+      width: 92,
+      render: (_: unknown, row: FailureSemanticSignal) => (
+        <span className={styles.secondaryLabel}>{SOURCE_LABELS[row.source || 'builtin_contract'] || row.source}</span>
       )
     },
     {
       title: '状态',
       key: 'enabled',
-      width: 120,
+      width: 82,
       render: (_: unknown, row: FailureSemanticSignal) => {
         const checked = signalEnabled(row, overrides);
         return (
@@ -381,8 +586,8 @@ const SignalTableSection: React.FC<SignalTableSectionProps> = ({
             size="small"
             loading={saving}
             checked={checked}
-            checkedChildren="启用"
-            unCheckedChildren="停用"
+            checkedChildren="开"
+            unCheckedChildren="关"
             onChange={(next) => onToggle(row, next)}
           />
         );
@@ -403,19 +608,20 @@ const SignalTableSection: React.FC<SignalTableSectionProps> = ({
       }
     >
       {feedback ? (
-        <div style={{ padding: '12px 18px 0' }}>
+        <div className={styles.sectionFeedbackWrap}>
           <InlineNote tone={feedback.tone}>{feedback.text}</InlineNote>
         </div>
       ) : null}
-      <div style={{ padding: '12px 18px', overflowX: 'auto' }}>
-        <Table
+      <div className={styles.sectionTableWrap}>
+        <ListTable<FailureSemanticSignal>
           size="small"
+          tableLayout="fixed"
           rowKey="id"
           loading={loading}
-          pagination={false}
-          scroll={{ x: 'max-content' }}
+          scroll={{ x: 920 }}
           dataSource={signals}
-          columns={columns}
+          columns={columns as unknown as ProColumns<FailureSemanticSignal>[]}
+          pagination={{ pageSize: 50, showTotal: (total) => `共 ${total} 条信号` }}
           locale={{
             emptyText: <HudStateView compact code="NO_SIGNALS" title="当前筛选下无信号规则" />
           }}
@@ -427,6 +633,7 @@ const SignalTableSection: React.FC<SignalTableSectionProps> = ({
 
 interface HitsTableSectionProps {
   hits: FailureProvenanceEntry[];
+  accountByRef: Map<string, Account>;
   dropped: number;
   loading: boolean;
   error: string;
@@ -435,6 +642,7 @@ interface HitsTableSectionProps {
 
 const HitsTableSection: React.FC<HitsTableSectionProps> = ({
   hits,
+  accountByRef,
   dropped,
   loading,
   error,
@@ -444,51 +652,92 @@ const HitsTableSection: React.FC<HitsTableSectionProps> = ({
     {
       title: '时间',
       dataIndex: 'atMs',
-      width: 130,
-      render: (value: number) => <span className="aih-mono">{formatTime(value)}</span>
+      width: 108,
+      render: (_: unknown, row: FailureProvenanceEntry) => <span className={styles.timeCell}>{formatTime(row.atMs)}</span>
     },
     {
       title: '账号',
       dataIndex: 'accountRef',
-      width: 160,
-      render: (value: string) => <span className="aih-mono">{value}</span>
+      width: 214,
+      render: (_: unknown, row: FailureProvenanceEntry) => (
+        <HitAccountCell row={row} account={accountByRef.get(row.accountRef)} />
+      )
     },
-    { title: '模型', dataIndex: 'model', width: 160 },
+    {
+      title: '模型',
+      dataIndex: 'model',
+      width: 208,
+      render: (_: unknown, row: FailureProvenanceEntry) => (
+        row.model ? (
+          <Tooltip title={row.model} mouseEnterDelay={0.35}>
+            <span className={styles.modelCell}>{row.model}</span>
+          </Tooltip>
+        ) : <span className="aih-muted">—</span>
+      )
+    },
     {
       title: 'HTTP',
       dataIndex: 'httpStatus',
-      width: 110,
-      render: (value: number | undefined) => (value ? <HttpStatusTag status={value} /> : <span className="aih-muted">—</span>)
+      width: 88,
+      render: (_: unknown, row: FailureProvenanceEntry) => (row.httpStatus ? <HttpStatusTag status={row.httpStatus} /> : <span className="aih-muted">—</span>)
     },
     {
       title: '语义',
       dataIndex: 'semantic',
-      width: 160,
-      render: (value: string) => <span className="aih-mono">{value}</span>
+      width: 166,
+      render: (_: unknown, row: FailureProvenanceEntry) => {
+        const value = row.semantic;
+        const label = resolveSemanticLabel(value);
+        if (!label || label === value) {
+          return <span className={`${styles.primaryLabel} aih-mono`}>{value || '—'}</span>;
+        }
+        return (
+          <div className={styles.stackCell}>
+            <span className={styles.primaryLabel}>{label}</span>
+            <Tooltip title={value} mouseEnterDelay={0.35}>
+              <span className={styles.secondaryCode}>{value}</span>
+            </Tooltip>
+          </div>
+        );
+      }
     },
     {
-      title: '动作',
+      title: '动作 / 冷却',
       dataIndex: 'action',
-      width: 130,
-      render: (value: string) => renderActionTag(value)
+      width: 116,
+      render: (_: unknown, row: FailureProvenanceEntry) => {
+        const cooldownText = formatCooldownLabel(row.cooldownUntilMs, row.atMs);
+        return (
+          <div className={styles.actionCell}>
+            {renderActionTag(row.action)}
+            {cooldownText ? (
+              <Tooltip title={`冷却结束时间：${formatTime(row.cooldownUntilMs)}`} mouseEnterDelay={0.35}>
+                <span className={styles.cooldownHint}>{cooldownText}</span>
+              </Tooltip>
+            ) : null}
+          </div>
+        );
+      }
     },
     {
-      title: '来源 : 信号',
+      title: '来源 / 信号',
       key: 'source',
-      render: (_: unknown, row: FailureProvenanceEntry) => (
-        <span className="aih-mono aih-muted">
-          {SOURCE_LABELS[row.source] || row.source || '—'}
-          {row.signalId ? ` : ${row.signalId}` : ''}
-        </span>
-      )
-    },
-    {
-      title: '冷却至',
-      dataIndex: 'cooldownUntilMs',
-      width: 130,
-      render: (value: number | undefined) => <span className="aih-mono aih-muted">{formatTime(value)}</span>
+      ellipsis: { showTitle: false },
+      render: (_: unknown, row: FailureProvenanceEntry) => {
+        const sourceLabel = SOURCE_LABELS[row.source] || row.source || '—';
+        return (
+          <div className={styles.stackCell}>
+            <span className={styles.secondaryLabel}>{sourceLabel}</span>
+            {row.signalId ? (
+              <Tooltip title={row.signalId} mouseEnterDelay={0.35}>
+                <span className={styles.secondaryCode}>{row.signalId}</span>
+              </Tooltip>
+            ) : null}
+          </div>
+        );
+      }
     }
-  ], []);
+  ], [accountByRef]);
 
   return (
     <SettingSection
@@ -509,7 +758,7 @@ const HitsTableSection: React.FC<HitsTableSectionProps> = ({
       )}
     >
       {error ? (
-        <div style={{ padding: '12px 18px 0' }}>
+        <div className={styles.sectionFeedbackWrap}>
           <InlineNote
             tone="error"
             action={<Button size="small" type="link" onClick={onReload}>重试</Button>}
@@ -518,13 +767,19 @@ const HitsTableSection: React.FC<HitsTableSectionProps> = ({
           </InlineNote>
         </div>
       ) : null}
-      <div style={{ padding: '12px 18px', overflowX: 'auto' }}>
+      <div className={styles.sectionTableWrap}>
         {hits.length === 0 ? (
           <HudStateView compact code="NO_HITS" title="暂无最近命中记录" />
         ) : (
           <ListTable<FailureProvenanceEntry>
             size="small"
-            rowKey={(row) => `${row.atMs}-${row.accountRef}-${row.model}-${row.signalId}`}
+            tableLayout="fixed"
+            scroll={{ x: 1060 }}
+            rowKey={(row) => (
+              row.requestId
+                ? `${row.requestId}-${row.atMs}-${row.signalId}`
+                : `${row.atMs}-${row.accountRef}-${row.model}-${row.signalId}`
+            )}
             loading={loading}
             dataSource={hits}
             columns={columns as unknown as ProColumns<FailureProvenanceEntry>[]}
@@ -551,6 +806,7 @@ const FailureSemantics: React.FC = () => {
   const [policyFeedback, setPolicyFeedback] = useState<InlineFeedback | null>(null);
   const [signalFeedback, setSignalFeedback] = useState<InlineFeedback | null>(null);
   const [hits, setHits] = useState<FailureProvenanceEntry[]>([]);
+  const [accountByRef, setAccountByRef] = useState<Map<string, Account>>(() => new Map());
   const [dropped, setDropped] = useState(0);
   const [hitsLoading, setHitsLoading] = useState(false);
   const [hitsError, setHitsError] = useState('');
@@ -581,13 +837,24 @@ const FailureSemantics: React.FC = () => {
     setHitsLoading(true);
     setHitsError('');
     try {
-      const data = await failureSemanticsAPI.hits({ limit: 100, provider: provider || undefined });
+      const [hitsResult, accountsResult] = await Promise.allSettled([
+        failureSemanticsAPI.hits({ limit: 100, provider: provider || undefined }),
+        accountsAPI.list()
+      ]);
       if (id !== hitsGeneration.current) return;
-      setHits(data.entries);
-      setDropped(data.dropped);
-    } catch {
-      if (id !== hitsGeneration.current) return;
-      setHitsError('读取最近命中失败，请确认网关服务已启动。');
+      if (accountsResult.status === 'fulfilled') {
+        const nextMap = new Map<string, Account>();
+        (accountsResult.value.accounts || []).forEach((acc) => {
+          if (acc.accountRef) nextMap.set(acc.accountRef, acc);
+        });
+        setAccountByRef(nextMap);
+      }
+      if (hitsResult.status === 'fulfilled') {
+        setHits(hitsResult.value.entries);
+        setDropped(hitsResult.value.dropped);
+      } else {
+        setHitsError('读取最近命中失败，请确认网关服务已启动。');
+      }
     } finally {
       if (id === hitsGeneration.current) setHitsLoading(false);
     }
@@ -712,34 +979,30 @@ const FailureSemantics: React.FC = () => {
   }, [load, overrides, isCurrent, target, saving, loading, loadError]);
 
   return (
-    <div className="failure-semantics-panel" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <SettingSection
-        title="失败语义范围"
-        description="筛选仅影响显示。策略与信号修改作用于当前 Server 的整个网关。"
-        extra={(
+    <div className={`failure-semantics-panel ${styles.panel}`}>
+      <section className={`${styles.scopeBar} hud-panel hud-panel--sm`} aria-label="失败语义范围">
+        <div className={styles.scopeHeading}>
+          <h2 className={styles.scopeTitle}>失败语义范围</h2>
+          <p className={styles.scopeDesc}>筛选仅影响显示。策略与信号修改作用于当前 Server 的整个网关。</p>
+        </div>
+        <div className={styles.scopeControls}>
+          <Select
+            id="failure-semantics-provider"
+            aria-label="Provider 筛选"
+            className={styles.scopeSelect}
+            value={provider}
+            options={providerOptions}
+            onChange={setProvider}
+            placeholder="全部 Provider"
+          />
           <Button icon={<ReloadOutlined />} loading={loading} disabled={saving || (dirtyCount > 0 && !loadError)} onClick={() => void load()}>
             刷新配置
           </Button>
-        )}
-      >
-        <SettingRow
-          title="Provider 筛选"
-          description="留空查看全局与所有 Provider 的契约及覆盖规则。"
-          htmlFor="failure-semantics-provider"
-          control={(
-            <Select
-              id="failure-semantics-provider"
-              style={{ width: '100%', maxWidth: 240 }}
-              value={provider}
-              options={providerOptions}
-              onChange={setProvider}
-              placeholder="全部 Provider"
-            />
-          )}
-        />
-      </SettingSection>
+        </div>
+      </section>
 
       <Tabs
+        className={styles.innerTabs}
         activeKey={tab}
         animated={{ inkBar: true, tabPane: true }}
         onChange={setTab}
@@ -787,6 +1050,7 @@ const FailureSemantics: React.FC = () => {
             children: (
               <HitsTableSection
                 hits={hits}
+                accountByRef={accountByRef}
                 dropped={dropped}
                 loading={hitsLoading}
                 error={hitsError}

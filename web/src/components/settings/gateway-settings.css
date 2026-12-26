@@ -60,8 +60,8 @@
 
 .gateway-provider-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
-  gap: var(--space-3) var(--space-4);
+  grid-template-columns: repeat(auto-fill, minmax(204px, 1fr));
+  gap: var(--space-4) var(--space-5);
   width: 100%;
 }
 

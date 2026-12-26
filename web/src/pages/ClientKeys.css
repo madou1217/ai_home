@@ -27,7 +27,57 @@
 
 .client-keys-table .ant-table-thead > tr > th,
 .client-keys-table .ant-table-tbody > tr > td {
+  padding: 9px 10px !important;
   vertical-align: middle;
+}
+
+.client-keys-stack-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.client-keys-stack-cell--right {
+  align-items: flex-end;
+}
+
+.client-keys-scope-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.client-keys-scope-label {
+  flex: 0 0 auto;
+  color: var(--color-faint);
+  font-size: var(--hos-text-micro);
+  line-height: 1.3;
+}
+
+.client-keys-metric-primary {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--color-heading);
+  font-family: var(--font-mono);
+  font-size: var(--hos-text-caption);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.client-keys-metric-secondary {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--color-faint);
+  font-family: var(--font-mono);
+  font-size: var(--hos-text-micro);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 固定左右列必须保持完全不透明背景，避免横向滚动或行悬停时中间列透穿重叠。 */
@@ -170,9 +220,15 @@
 .client-keys-actions {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: 4px;
   max-width: 100%;
   white-space: nowrap;
+}
+
+.client-keys-actions .ant-btn {
+  padding-inline: 5px;
+  font-size: 12px;
+  gap: 3px;
 }
 
 /* Tooltip 清单 */

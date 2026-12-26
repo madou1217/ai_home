@@ -11,6 +11,7 @@ import {
 } from 'antd';
 import Button from '@/components/ui/AppButton';
 import AnimatedValue from '@/components/ui/AnimatedValue';
+import InlineNote from '@/components/ui/InlineNote';
 import PageScaffold from '@/components/ui/PageScaffold';
 import SettingStatusTag from '@/components/ui/SettingStatusTag';
 import HudStateView from '@/components/hud/HudStateView';
@@ -955,7 +956,22 @@ export default function ClipboardWorkspace() {
             </span>
           )}
           {status?.sync.lastError && (
-            <span className={styles.feedbackDanger}>同步异常：{status.sync.lastError}</span>
+            <InlineNote
+              tone="error"
+              action={
+                <Button
+                  size="small"
+                  type="link"
+                  loading={syncing}
+                  disabled={!settings?.syncEnabled || !settings?.syncTargetProfileId}
+                  onClick={() => void handleTriggerSync()}
+                >
+                  重试同步
+                </Button>
+              }
+            >
+              同步异常：{status.sync.lastError}
+            </InlineNote>
           )}
         </div>
 

@@ -129,13 +129,13 @@ function UsageWorkspace() {
     {
       title: 'Provider',
       dataIndex: 'provider',
-      width: 124,
+      width: 108,
       render: (_, row) => formatProvider(row.provider)
     },
     {
       title: '模型',
       dataIndex: 'model',
-      width: 220,
+      width: 180,
       ellipsis: true,
       // ProTable passes the already-rendered cell node as the first argument
       // to render. For a string field that node is an object, so coercing it
@@ -150,11 +150,11 @@ function UsageWorkspace() {
     {
       title: '账号',
       key: 'accounts',
-      width: 138,
+      width: 112,
       render: (_, row) => renderAccountScope(row.accountCount, row.unattributedCalls)
     },
     {
-      title: '调用', dataIndex: 'calls', width: 86, align: 'right',
+      title: '调用', dataIndex: 'calls', width: 68, align: 'right',
       render: (_, row) => source === 'gateway' ? (
         <Button type="link" size="small" aria-label={`核对该模型 ${row.calls} 条入账`}
           onClick={() => openLedger('usage', { kind: 'model', row })}>{row.calls}</Button>
@@ -163,53 +163,53 @@ function UsageWorkspace() {
     {
       title: '普通输入',
       dataIndex: 'inputTokens',
-      width: 96,
+      width: 82,
       align: 'right',
       render: (_, row) => formatTokens(row.inputTokens)
     },
     {
       title: '普通输出',
       dataIndex: 'outputTokens',
-      width: 96,
+      width: 82,
       align: 'right',
       render: (_, row) => formatTokens(row.outputTokens)
     },
     {
-      title: '推理', dataIndex: 'reasoningOutputTokens', width: 90, align: 'right',
+      title: '推理', dataIndex: 'reasoningOutputTokens', width: 72, align: 'right',
       render: (_, row) => formatTokens(row.reasoningOutputTokens)
     },
     {
       title: '缓存',
       key: 'cache',
-      width: 96,
+      width: 82,
       align: 'right',
       render: (_, row) => renderCacheTokens(row)
     },
     {
       title: '缓存率',
       dataIndex: 'cacheHitRate',
-      width: 88,
+      width: 74,
       align: 'right',
       render: (_, row) => formatCacheRate(row.cacheHitRate)
     },
     {
       title: 'Tokens',
       dataIndex: 'totalTokens',
-      width: 100,
+      width: 92,
       align: 'right',
       render: (_, row) => row.totalTokens.toLocaleString()
     },
     {
       title: '成本',
       dataIndex: 'costUsd',
-      width: 96,
+      width: 74,
       align: 'right',
       render: (_, row) => row.costUsd > 0 ? formatCost(row.costUsd) : '—'
     },
     {
       title: '',
       key: 'action',
-      width: 52,
+      width: 44,
       align: 'center',
       render: (_, row) => (
         <Button
@@ -479,9 +479,10 @@ function UsageWorkspace() {
                       <ListTable<ModelUsageModelRow>
                         loading={loading && models.length === 0}
                         rowKey={(row) => `${row.provider}:${row.model || 'unknown'}`}
+                        tableLayout="fixed"
                         columns={modelColumns}
                         dataSource={models}
-                        scroll={{ x: 1280 }}
+                        scroll={{ x: 1040 }}
                       />
                     )
                   },

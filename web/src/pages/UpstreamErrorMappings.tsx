@@ -148,7 +148,7 @@ function MappingGroupEditorModal({
             />
           )}
         >
-          <div style={{ padding: '12px 18px' }}>
+          <div style={{ padding: '8px 0' }}>
             <UpstreamErrorRulesEditor listName="rules" includeGroups={false} />
           </div>
         </SettingSection>
@@ -289,8 +289,8 @@ export default function UpstreamErrorMappings({ setActions }: UpstreamErrorMappi
           size="small"
           loading={busyId === group.id}
           checked={group.enabled !== false}
-          checkedChildren="启用"
-          unCheckedChildren="停用"
+          checkedChildren="开"
+          unCheckedChildren="关"
           onChange={async () => {
             setBusyId(group.id);
             setFeedback(null);
@@ -367,7 +367,7 @@ export default function UpstreamErrorMappings({ setActions }: UpstreamErrorMappi
         )}
       >
         {loadError ? (
-          <div style={{ padding: '12px 18px 0' }}>
+          <div style={{ padding: '4px 0 8px' }}>
             <InlineNote
               tone="error"
               action={<Button size="small" type="link" onClick={() => void loadGroups()}>重试</Button>}
@@ -377,11 +377,11 @@ export default function UpstreamErrorMappings({ setActions }: UpstreamErrorMappi
           </div>
         ) : null}
         {feedback ? (
-          <div style={{ padding: '12px 18px 0' }}>
+          <div style={{ padding: '4px 0 8px' }}>
             <InlineNote tone={feedback.tone}>{feedback.text}</InlineNote>
           </div>
         ) : null}
-        <div style={{ padding: '12px 18px', overflowX: 'auto' }}>
+        <div style={{ padding: '8px 0', overflowX: 'auto' }}>
           <Table
             size="small"
             rowKey="id"

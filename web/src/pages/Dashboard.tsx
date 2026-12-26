@@ -98,9 +98,13 @@ function DeviceDashboard() {
       title="网关仪表盘"
       subTitle="当前 Server 的模型请求、账号健康与队列。"
       extra={[
-        <Button key="clear" onClick={handleClearCooldown} loading={cooldownClearing}>
-          清空冷却
-        </Button>,
+        ...(nextAction.kind !== 'clear_cooldown'
+          ? [
+            <Button key="clear" onClick={handleClearCooldown} loading={cooldownClearing}>
+              清空冷却
+            </Button>
+          ]
+          : []),
         <Button
           key="refresh"
           type="primary"

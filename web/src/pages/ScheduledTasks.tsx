@@ -1030,7 +1030,7 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
             <Select
               size="small"
               value={recordDays}
-              style={{ width: 92 }}
+              style={{ width: 112 }}
               onChange={(value) => {
                 const nextDays = Number(value);
                 const dayOrder = [1, 3, 7] as const;

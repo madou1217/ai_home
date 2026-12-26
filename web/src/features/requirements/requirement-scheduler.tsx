@@ -302,7 +302,14 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
   return <>
     <div className={styles.schedulerCard}>
       <div className={styles.schedulerHead}><span className={styles.schedulerTitle}><RobotOutlined /> 全局调度器</span><Switch size="small" disabled={!supported || busy} checked={Boolean(snapshot?.settings?.enabled)} onChange={(checked) => void toggleScheduler(checked)} /></div>
-      <div className={styles.schedulerMeta}><Tag color="purple">{scheduler?.serverLabel || '本地'}</Tag><Tag color="geekblue">{scheduler?.provider || '未配置'} / {scheduler?.model || '未配置'} / {scheduler?.reasoningEffort || '—'}</Tag>{scheduler?.serviceTier ? <Tag color="gold">{scheduler.serviceTier}</Tag> : null}<span className={styles.liveDot} data-live={live ? 'on' : 'off'}>{live ? '实时同步' : '连接断开'}</span></div>
+      <div className={styles.schedulerMeta}>
+        <Tag color="purple" style={{ marginInlineEnd: 0 }}>{scheduler?.serverLabel || '本地'}</Tag>
+        <Tag color="geekblue" style={{ marginInlineEnd: 0 }}>{scheduler?.provider || '未配置'}</Tag>
+        <Tag color="cyan" style={{ marginInlineEnd: 0 }}>{scheduler?.model || '未配置'}</Tag>
+        {scheduler?.reasoningEffort ? <Tag style={{ marginInlineEnd: 0 }}>{scheduler.reasoningEffort}</Tag> : null}
+        {scheduler?.serviceTier ? <Tag color="gold" style={{ marginInlineEnd: 0 }}>{scheduler.serviceTier}</Tag> : null}
+        <span className={styles.liveDot} data-live={live ? 'on' : 'off'}>{live ? '实时同步' : '连接断开'}</span>
+      </div>
       <div className={styles.schedulerStats}>
         <span>运行 {scheduler?.running ?? '—'}</span>
         {scheduler?.queued ? <span>已领取 {scheduler.queued}</span> : null}

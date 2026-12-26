@@ -189,7 +189,7 @@ func (s *Service) verifyRecovery(ctx context.Context, item Requirement, old Stag
 		return "", empty, recoveryBase{}, err
 	}
 	if proof.Kind == "run.lost" || evidence.LostRun != nil {
-		if native == "" || old.Stage != "do" || evidence.LostRun == nil || evidence.RuntimeAbort != nil || evidence.Projection != nil || evidence.Interactive != nil ||
+		if native == "" || old.Stage != "do" && old.Stage != "plan" || evidence.LostRun == nil || evidence.RuntimeAbort != nil || evidence.Projection != nil || evidence.Interactive != nil ||
 			evidence.MixedExit != nil || evidence.DoCompletion != nil || evidence.DiscardedPlan != nil || evidence.FailedCommands != 0 {
 			return "", empty, recoveryBase{}, ErrConflict
 		}
@@ -388,7 +388,11 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 	}
 	r.Recovery = &StageRecovery{NativeTurnID: native, StageRecoveryEvidence: evidence, TreeSHA: boundary.TreeSHA, EffectsReviewed: true, At: s.Now()}
 	if r.Stage == "plan" {
-		r.CurrentAction = "只读规划时间线写入失败，已核对现场；未采用该计划，未验收"
+		if evidence.LostRun != nil {
+			r.CurrentAction = "只读规划因服务重启失联，已核对工作区无变更与外部影响；未采用该计划，未验收"
+		} else {
+			r.CurrentAction = "只读规划时间线写入失败，已核对现场；未采用该计划，未验收"
+		}
 	} else {
 		r.BoundarySHA, r.BoundaryParent, r.BoundaryTurnID = boundary.CommitSHA, old.InputBoundaryParent, r.TurnID
 	}

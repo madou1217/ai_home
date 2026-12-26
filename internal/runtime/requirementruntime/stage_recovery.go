@@ -138,8 +138,11 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 			// A writing Do run can lose its native terminal during a server-side
 			// projection timeout/restart. Native history is incomplete, so keep
 			// the workspace as an explicitly operator-reviewed lost run instead
-			// of claiming a verified projection.
-			if projection && r.Stage == "do" {
+			// of claiming a verified projection. A fresh read-only Plan whose
+			// native turn was interrupted by a restart also has no closed draft;
+			// it may be handed off only as an operator-reviewed lost run, never
+			// as a verified plan.
+			if projection && (r.Stage == "do" || r.Stage == "plan") {
 				return native, requirements.StageRecoveryEvidence{LostRun: &requirements.LostRunRecovery{}}, nil
 			}
 			return "", empty, fmt.Errorf("%w: 未核实写入失败对应的完整原生轮次和命令回执", requirements.ErrConflict)

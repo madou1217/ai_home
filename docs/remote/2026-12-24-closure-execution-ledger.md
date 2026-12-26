@@ -628,3 +628,14 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 下一诊断拟并行读Windows宿主UTC/Stopwatch和WSL realtime/monotonic/raw/boottime，并只读time-service状态，不停服务、不改时钟。不依据当前短观察重置旧窗口、缩小批次或放宽5秒阈值。完整W6与W7→RemoteFS→R16→R17→R18继续开放。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-remaining-state-20261226/`中的原attempt、`result-independent-review.json`、`clock-step-analysis.json`、`clock-static-audit.json`、`reviewed-next-step.json`。
+
+
+## 2026-12-26 22:53 Windows/WSL并行时钟诊断已完成，服务详情缺口仍保留
+
+- 新只读request `b9513308-4d3c-4446-9883-c3c87af4d4b2`在独立R2许可后执行，原始stdout37532B/SHA `14b3984a4be88bcd69df261e2cc4d4a99a2011a394f61feb3f1ef19ecb0e110b`；7个直接子进程、local owner10203和SSH10204的实际退出/EOF/晚回执记录对应。没有改服务、时钟或源数据。
+- 两端各71样本：guest monotonic70.000056618s、RAW72.425727557s、BOOTTIME70.000055182s、realtime73.386582943s；host QPC69.951469400s、UTC69.964347200s。guest wall−monotonic区间+3.386525081～+3.386529166s，host UTC−QPC约+12.8762～+14.7687ms。两端采样窗口起止未严格同步，不能对同序号直接作同一瞬间解释。
+- Guest变化集中于0→1、33→34、65→66，各约+1.13s；其余67段区间含0。观测到systemd-timesyncd PID199 active/running、Windows W32Time Running、clocksource=tsc、Hyper-V implicit=Y；这些尚不足以指认变化原因。
+- 两个timedatectl查询误用逗号合并property，4次虽exit0却无请求字段，是查询实现缺口，不是NTP关闭证据。Host内层stderr616B只保存hash、未嵌入原字节，也不能猜测内容。两个缺口在独立review中明确保留，旧证据不重写。
+- 独立报告SHA `143031ffe2f25a8382cc1bdedc01b3570e09e128e05ebe9535c89169f1afa5bb`仅签收受限诊断，不是完整PASS。下一只读候选修正重复property selector并保存内层stderr原件，同时仅读取内核modes=0时间纪律状态，以区分时钟尺度；没有授权任何时间/频率设置。容量接续与自然窗口仍不放行。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-paired-clock-diagnostic-20261226/`中的原attempt、`result-independent-review.json`及`paired-diagnostic-analysis.json`。完整W6及后续顺序不变。

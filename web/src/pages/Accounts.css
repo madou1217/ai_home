@@ -167,6 +167,25 @@
   min-width: 0 !important;
 }
 
+/* 账号列表列宽与防重叠约束：表头单行、Token 用量居中不溢出、时间列等宽数字。 */
+.accounts-page .ant-table-thead > tr > th {
+  white-space: nowrap;
+}
+
+.accounts-page .accounts-token-usage-col {
+  padding-inline: 8px !important;
+}
+
+.accounts-page .ant-table-tbody > tr > td.accounts-token-usage-col {
+  overflow: hidden;
+  text-align: center;
+}
+
+.accounts-page .accounts-time-col {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 /* 行高亮动画 */
 .accounts-row-target td {
   background: var(--tint-info) !important;

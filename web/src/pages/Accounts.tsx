@@ -855,7 +855,7 @@ function DeviceAccounts() {
           </div>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="account-email-row" style={{ display: 'flex', alignItems: 'center', gap: 8, height: 24 }}>
-              <div style={{ fontWeight: 600, minWidth: 0, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <div style={{ fontWeight: 600, minWidth: 0, flex: '0 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 <RotatingAccountTitle record={record} />
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
@@ -1008,13 +1008,13 @@ function DeviceAccounts() {
       title: '调度状态',
       dataIndex: 'schedulableStatus',
       key: 'schedulableStatus',
-      width: 122,
+      width: 112,
       render: (_status: any, record: Account) => renderAccountDisplayBadge(record)
     },
     {
       title: '模型探测',
       key: 'modelProbe',
-      width: 102,
+      width: 96,
       render: (_value: any, record: Account) => {
         const requiresReauth = requiresAccountReauth(record);
         const probe = getAccountModelProbe(record, modelCatalog);
@@ -1063,7 +1063,7 @@ function DeviceAccounts() {
       title: '剩余额度',
       dataIndex: 'remainingPct',
       key: 'remainingPct',
-      width: 190,
+      width: 176,
       sorter: (a: Account, b: Account, sortOrder?: 'ascend' | 'descend' | null) => {
         const aKnown = hasKnownUsage(a);
         const bKnown = hasKnownUsage(b);
@@ -1087,8 +1087,9 @@ function DeviceAccounts() {
       title: 'Token 用量',
       dataIndex: 'tokenUsage',
       key: 'tokenUsage',
-      width: 96,
-      // 单元格宽度随折叠变化，内容已居中；表头跟着居中才不会两头不齐。
+      width: 206,
+      className: 'accounts-token-usage-col',
+      // 单元格宽度随折叠变化（1~4 格最多 186px），预留 206px 确保柱状图不溢出到相邻列。
       align: 'center' as const,
       render: (_value: any, record: Account) => (
         <TokenUsageCell usage={record.tokenUsage} />
@@ -1098,7 +1099,8 @@ function DeviceAccounts() {
       title: '额度更新时间',
       dataIndex: 'updatedAt',
       key: 'updatedAt',
-      width: 108,
+      width: 118,
+      className: 'accounts-time-col',
       sorter: (a: Account, b: Account) => (a.updatedAt || 0) - (b.updatedAt || 0),
       render: (timestamp: any) => {
         const t = formatTimeCell(timestamp);
@@ -1119,7 +1121,8 @@ function DeviceAccounts() {
       ),
       dataIndex: 'lastUsedAt',
       key: 'lastUsedAt',
-      width: 108,
+      width: 118,
+      className: 'accounts-time-col',
       sorter: (a: Account, b: Account) => (a.lastUsedAt || 0) - (b.lastUsedAt || 0),
       render: (timestamp?: any) => {
         const t = formatTimeCell(timestamp);
@@ -1135,7 +1138,7 @@ function DeviceAccounts() {
     {
       title: '操作',
       key: 'actions',
-      width: 84,
+      width: 76,
       align: 'center' as const,
       fixed: 'right' as const,
       render: (_: any, record: Account) => (
@@ -1514,7 +1517,7 @@ function DeviceAccounts() {
               loading={loading}
               toolbar={false as any}
               tableLayout="fixed"
-              scroll={{ x: 1060 }}
+              scroll={{ x: 1240 }}
             />
           </div>
         )}

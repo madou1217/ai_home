@@ -590,3 +590,18 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 下一候选只针对“已观察group exit后线程消失”的观测竞态：ESRCH本身不证明退出，必须继续等待真实exit-event及terminal，不能假造状态或放宽原终态要求。新候选仍需独立审查/新票，V6旧票不复用。完整W6及后续门禁继续未完成。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-product-close-only-v6-20261226/`内原`attempts/13ec0864d251f3edbb3f0e87ddfc336bb6fd82d9e9cab89ec5033743b218a78f/`、`original-evidence/`和上述独立报告。
+
+
+## 2026-12-26 21:53 V7真实Close-only限定验收通过，完整W6仍开放
+
+- 新request `925d2dcb-8f74-4266-b566-0695247bec22`，许可SHA `4a1a181ab29e91a2c14944755567380755c6a1b2034301f5bfa7e17459bd2ff3`，固定program SHA `ff099bab6ca7c4a9ea3c48cb7dcc784c12cb025d93d0c41b1615d1a5178e2f27`。R1源码审查发现每次stale-stop需重查全组pending IO；修正后R2独立批准，未执行被拒版本或复用旧票。
+- 本次120601条原journal闭合：目标lifetime11/FD13/TID785，2204次连续232B写成功，实际close ENTRY120526→唯一恢复→EXIT120534；真实33B内核回复为−107/ENOTCONN。私有daemon实际wait−9，native stderr156B仅准确目标Close错误，stdout为空；不是注入返回值或物理存储损坏证明。
+- 15个线程各有PTRACE exit-event和真实terminal，wait status均256，即自然exit1；真实group-exit后出现一个stale-stop，只记录后继续取得终态，没有将ESRCH当退出。observer/外层成功回收，外层和子namespace异常cleanup_signals均为空；原生错误退出与验收器成功必须分开描述。
+- 初次离线collector误把parser144字节随机hash-slot也要求为runtime232连续写，原`NOT_ACCEPTED`文件保留。只新增离线`postrun_ledger.py`与`collect_product_result_r2.py`，对同一原始记录按固定源码解释4个parser144分配/对齐/范围和7个runtime232顺序写；未再执行远端产品或改写许可、候选及原件。
+- 独立reviewer对所有50件envelope原件、原许可/16件候选/输入、全部terminal/target/daemon/属性分类/源保护逐项核验，并另外独立检查58719次scalar IO（pread45499、pwrite13220）requested==returned、无错误；目标仍严格要求2204×232。原离线分析器对scalar read的泛化保障不足如实保留，不把这次独立逐条核验说成未来自动保证。
+- 三份44项源像一致，原A持续OFD、原DB同inode、parent namespace、claim release、双PIPE EOF、最后回执与输出封口匹配。原stdout3805282B/SHA `c1b0a7ec7da524355f8b4dcf264db485acb8ca3f18db49cff340b35fb41548db`；stderr260B WSL提示原样保留。all_threads_quiesced仍为false，不宣称全局静止或任意写者防护；这是该固定版本、WSL/Linux AMD64、2204行源的单次可靠性验收。
+- 独立结果报告SHA `40935a5e03cfdcded3876de534f6ab7fcdf752a8c2e1d13d8bd15bc5b077cb8f`限定接受本次Close-only和离线格式纠正。原V4/V5/V6失败和V7首次collector误判均未覆盖；产品源码/协议/认证规则/全局服务/时钟未改，不增加测试用例或同伴提交。
+
+本子门禁现在已有真实链与独立结果证据；**不能因此关闭完整W6**。262144容量/资源、自然时钟与其余W6项目仍需刷新原运行态再接续；W7→RemoteFS联验→R16→R17→R18顺序与全部原始范围保持。下一步不从旧日志猜pending或重放旧stage/commit，也不擅自变更timesyncd。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-product-close-only-v7-20261226/`内`result-independent-review.json`、原`local-result-audit.json`、新增`local-result-audit-r2.json`、`recorded-spool-io-counts.json`、`v7-observed-summary.json`、`closure-scope-and-next-step.json`、`original-evidence/`及`attempts/4a1a181ab29e91a2c14944755567380755c6a1b2034301f5bfa7e17459bd2ff3/`。本阶段只提交台账新增hunk；执行器和不可再生证据仍在ignored任务目录。

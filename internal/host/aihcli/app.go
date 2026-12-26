@@ -1061,10 +1061,27 @@ func SupportsNativeCLI(providerID string) bool {
 // CodeBuddy 家族只支持显式 `aih codebuddy relay`：裸 `aih codebuddy` 仍由
 // bare_launch 选一个健康账号走 Native Direct，不能因为这里放开就改变默认语义。
 func supportedGatewayCLIProvider(providerID string) bool {
-	if providerID == "codex" || providerID == "claude" || providerID == "gemini" {
-		return true
+	// 以 Provider 合同的 go relay 承接能力为准：canonical（有完整上游适配器）或
+	// relay（同协议透传）都算可用。硬编码 codex/claude/gemini + CodeBuddy 家族
+	// 会漏掉 agy 这类 canonical 适配器，使 `aih gemini relay agy 1` 之类跨
+	// Provider 固定账号被误判为「没有可用账号」。
+	normalized := strings.ToLower(strings.TrimSpace(providerID))
+	if normalized == "" {
+		return false
 	}
-	return codebuddyfamilystorage.IsFamilyProvider(providerID)
+	catalog, err := providers.NewCatalog(providers.BuiltinManifest())
+	if err != nil {
+		return false
+	}
+	definition, found := catalog.Get(normalized)
+	if !found {
+		return false
+	}
+	host, ok := definition.RelayHosts[providers.RelayHostGo]
+	if !ok || !host.Supported {
+		return false
+	}
+	return host.Channel == providers.RelayChannelCanonical || host.Channel == providers.RelayChannelRelay
 }
 
 // Close 逆序释放单库等组合资源；重复调用保持幂等。

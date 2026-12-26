@@ -116,3 +116,10 @@ PE 校验：`WorkBuddy.exe` / `Qoder.exe` Subsystem=2（GUI）；
 稳定期仍不过才记 `failed`。真机验证时阶段 1 恰好被后续掉线打断，日志出现
 `TUN adapter dropped during stabilization`，随即升级并在约 70 秒后以
 「重启物理网卡后恢复」回到 `repaired`，状态稳定 `healthy`、baidu/google 200。
+
+物理网卡重启重试（2026-12-26 追加）：`Restart-NetAdapter` 在真机偶发以退出码 1
+失败，现失败后隔 2 秒重试一次，日志区分 `retrying` / `after retry`。真机验证两轮
+都失败（`exit status 1`），随后的健康等待与稳定期仍通过，修复以「重启物理网卡后
+恢复」完成。已确认原因：计划任务 `com.meadeo.ai_home` 以普通权限运行（XML 无
+`RunLevel Highest`），`Enable/Restart-NetAdapter` 需要管理员权限，因此该升级步骤
+在默认安装下实际是 no-op；真正恢复来自 Clash 核心重启 + 稳定期校验。

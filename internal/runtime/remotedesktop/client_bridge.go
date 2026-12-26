@@ -81,7 +81,7 @@ type ClientBridge struct {
 	lastReq         ConnectRequest
 	autoReconnect   bool
 	lastErr         string
-	reconnectCancel context.CancelCauseFunc
+	reconnectWake   chan struct{}
 	reconnectActive bool
 	reconnectTries  int
 	reconnectNextAt time.Time
@@ -93,7 +93,11 @@ type ClientBridge struct {
 
 // NewClientBridge initializes an idle multi-path client bridge.
 func NewClientBridge(homeDir string) *ClientBridge {
-	return &ClientBridge{homeDir: homeDir, connectRevision: randomHex(16)}
+	return &ClientBridge{
+		homeDir:         homeDir,
+		connectRevision: randomHex(16),
+		reconnectWake:   make(chan struct{}, 1),
+	}
 }
 
 // Status returns the current client bridge snapshot including live per-lane metrics.
@@ -177,14 +181,19 @@ func (b *ClientBridge) Disconnect() {
 	b.session = nil
 	b.connectRevision = randomHex(16)
 	b.autoReconnect = false
-	b.stopReconnectLoopLocked()
+	b.clearReconnectProgressLocked()
 	if b.connectCancel != nil {
 		b.connectCancel(ErrConnectCanceled)
 	}
 	b.connecting = false
 	b.lastErr = ""
 	b.intentKey = ""
+	ch := b.reconnectWake
 	b.mu.Unlock()
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
 	clearReconnectIntent(b.homeDir)
 	if sess != nil {
 		sess.close()
@@ -198,12 +207,19 @@ func (b *ClientBridge) Shutdown() {
 	b.dormant = true
 	sess := b.session
 	b.session = nil
-	b.stopReconnectLoopLocked()
+	b.clearReconnectProgressLocked()
 	if b.connectCancel != nil {
 		b.connectCancel(ErrConnectCanceled)
 	}
 	b.connecting = false
+	ch := b.reconnectWake
 	b.mu.Unlock()
+	if ch != nil {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
 	if sess != nil {
 		sess.close()
 	}
@@ -231,9 +247,16 @@ func (b *ClientBridge) setConnectIntent(req ConnectRequest) {
 func (b *ClientBridge) disarmAutoReconnect() {
 	b.mu.Lock()
 	b.autoReconnect = false
-	b.stopReconnectLoopLocked()
+	b.clearReconnectProgressLocked()
 	b.intentKey = ""
+	ch := b.reconnectWake
 	b.mu.Unlock()
+	if ch != nil {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
 	clearReconnectIntent(b.homeDir)
 }
 
@@ -246,20 +269,21 @@ func (b *ClientBridge) ResumeAutoConnect(req ConnectRequest) {
 	b.setConnectIntent(req)
 	b.mu.Lock()
 	b.dormant = false
-	idle := b.session == nil
+	b.ensureReconnectSupervisorLocked()
+	ch := b.reconnectWake
 	b.mu.Unlock()
-	if idle {
-		b.startReconnectLoop(nil)
+	if ch != nil {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
 	}
 }
 
-// stopReconnectLoopLocked cancels the background retry loop. Caller holds b.mu.
-func (b *ClientBridge) stopReconnectLoopLocked() {
-	if b.reconnectCancel != nil {
-		b.reconnectCancel(ErrConnectCanceled)
-		b.reconnectCancel = nil
-	}
-	b.reconnectActive = false
+// clearReconnectProgressLocked resets the retry counters without touching the
+// supervisor itself: the supervisor is condition-driven and exits on its own
+// when the intent is disarmed or the bridge shuts down. Caller holds b.mu.
+func (b *ClientBridge) clearReconnectProgressLocked() {
 	b.reconnectTries = 0
 	b.reconnectNextAt = time.Time{}
 }
@@ -292,7 +316,7 @@ func (b *ClientBridge) triggerAutoReconnect(failedSess *clientSession) {
 		stale.close()
 	}
 	if armed {
-		b.startReconnectLoop(nil)
+		b.signalReconnect(nil, true)
 	}
 }
 
@@ -342,65 +366,116 @@ func retryableConnectError(err error) bool {
 	return true
 }
 
-// startReconnectLoop arms the background retry loop (idempotent). cause is the
-// error that dropped the session; nil when the loop itself observed a failure.
-func (b *ClientBridge) startReconnectLoop(cause error) {
-	b.mu.Lock()
-	if !b.autoReconnect || b.dormant || b.reconnectActive || b.lastReq.ResolveRoutes == nil {
-		b.mu.Unlock()
+// ensureReconnectSupervisorLocked spawns the single retry supervisor. Caller holds b.mu.
+func (b *ClientBridge) ensureReconnectSupervisorLocked() {
+	if b.reconnectActive || !b.autoReconnect || b.dormant || b.lastReq.ResolveRoutes == nil {
 		return
 	}
-	ctx, cancel := context.WithCancelCause(context.Background())
-	b.reconnectCancel = cancel
 	b.reconnectActive = true
-	b.reconnectTries = 0
-	b.reconnectNextAt = time.Time{}
+	go b.reconnectSupervisor()
+}
+
+// signalReconnect reports a drop/failure and makes sure a supervisor is running.
+//
+// A dropped session must always wake the supervisor: it parks on the wake
+// channel while a session is healthy, so a started-but-not-woken supervisor
+// would sit idle until its safety tick. A failed attempt from the supervisor
+// itself passes wake=false so it keeps its own backoff.
+func (b *ClientBridge) signalReconnect(cause error, wake bool) {
+	b.mu.Lock()
 	if cause != nil {
 		b.lastErr = cause.Error()
 	}
+	b.ensureReconnectSupervisorLocked()
+	ch := b.reconnectWake
 	b.mu.Unlock()
-	go b.reconnectLoop(ctx)
+	if wake && ch != nil {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
 }
 
-// reconnectLoop retries the last connect request until it succeeds, the user
-// disconnects, or a terminal configuration error appears.
-func (b *ClientBridge) reconnectLoop(ctx context.Context) {
+// wakeReconnect nudges the supervisor to re-evaluate its conditions now.
+func (b *ClientBridge) wakeReconnect() {
+	b.mu.Lock()
+	ch := b.reconnectWake
+	b.mu.Unlock()
+	if ch != nil {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// reconnectSupervisor is the only place that retries the last connect request.
+// It is condition-driven (armed + no live session) so a session that dies while
+// a retry is finishing can never lose the handoff the way start/stop events did.
+func (b *ClientBridge) reconnectSupervisor() {
 	defer func() {
 		b.mu.Lock()
 		b.reconnectActive = false
-		b.reconnectCancel = nil
-		b.reconnectTries = 0
-		b.reconnectNextAt = time.Time{}
+		b.clearReconnectProgressLocked()
 		b.mu.Unlock()
 	}()
-	for attempt := 1; ; attempt++ {
-		delay := reconnectDelay(attempt)
+	attempt := 0
+	for {
 		b.mu.Lock()
-		if !b.autoReconnect || b.session != nil || b.lastReq.ResolveRoutes == nil {
-			b.mu.Unlock()
-			return
+		armed := b.autoReconnect && !b.dormant
+		ready := b.lastReq.ResolveRoutes != nil
+		hasSession := b.session != nil
+		delay := time.Duration(0)
+		if armed && ready && !hasSession {
+			attempt++
+			delay = reconnectDelay(attempt)
+			b.reconnectTries = attempt
+			b.reconnectNextAt = time.Now().Add(delay)
 		}
-		b.reconnectTries = attempt
-		b.reconnectNextAt = time.Now().Add(delay)
+		wake := b.reconnectWake
 		b.mu.Unlock()
-		select {
-		case <-ctx.Done():
+		if !armed || !ready {
 			return
-		case <-time.After(delay):
+		}
+		if hasSession {
+			attempt = 0
+			// A healthy session parks the supervisor. The tick is a safety net
+			// for a session that dies without raising the reconnect callback.
+			select {
+			case <-wake:
+			case <-time.After(10 * time.Second):
+			}
+			continue
+		}
+		if delay > 0 {
+			select {
+			case <-wake:
+				continue
+			case <-time.After(delay):
+			}
 		}
 		b.mu.Lock()
-		if !b.autoReconnect || b.session != nil {
+		if !b.autoReconnect || b.dormant || b.session != nil || b.lastReq.ResolveRoutes == nil {
+			b.reconnectNextAt = time.Time{}
+			stillArmed := b.autoReconnect && !b.dormant
 			b.mu.Unlock()
-			return
+			if !stillArmed {
+				return
+			}
+			continue
 		}
 		req, revision := b.lastReq, b.connectRevision
 		b.reconnectNextAt = time.Time{}
 		b.mu.Unlock()
-		_, err := b.connect(ctx, req, revision)
-		if err == nil || errors.Is(err, ErrConnectCanceled) || ctx.Err() != nil {
-			return
+		if _, err := b.connect(context.Background(), req, revision); err == nil {
+			attempt = 0
+			continue
 		}
-		if !retryableConnectError(err) {
+		b.mu.Lock()
+		stillArmed := b.autoReconnect && !b.dormant
+		b.mu.Unlock()
+		if !stillArmed {
 			return
 		}
 	}
@@ -459,7 +534,7 @@ func (b *ClientBridge) connect(ctx context.Context, req ConnectRequest, revision
 			return
 		}
 		if retryableConnectError(err) {
-			b.startReconnectLoop(err)
+			b.signalReconnect(err, false)
 			return
 		}
 		if !errors.Is(err, ErrConnectCanceled) {
@@ -724,8 +799,15 @@ func (b *ClientBridge) connect(ctx context.Context, req ConnectRequest, revision
 	b.autoReconnect = true
 	b.lastErr = ""
 	// A live session supersedes any background retry still sleeping in backoff.
-	b.stopReconnectLoopLocked()
+	b.clearReconnectProgressLocked()
+	ch := b.reconnectWake
 	b.mu.Unlock()
+	if ch != nil {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
 
 	sess.onNeedReconnect = func() {
 		b.triggerAutoReconnect(sess)

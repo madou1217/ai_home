@@ -168,7 +168,12 @@ export function createRemoteDesktopAPI(target: WebUiTransportTarget) {
   }, target, true);
   return {
     async getStatus(): Promise<RemoteDesktopStatusResponse> {
-      return readHostInventory(`${BASE}/status`, target, 15000);
+      // Synchronous read on purpose: the async discovery protocol returns 202
+      // pending while a probe is outstanding, and a bridge flapping between
+      // error/connecting (auto-reconnect) invalidates the cached view on every
+      // flip. The client would then poll 202s until its deadline and keep the
+      // stale "connected" snapshot — exactly when the reconnect note matters.
+      return requestPluginControlJson(`${BASE}/status`, { signal: AbortSignal.timeout(12000) }, target);
     },
     async getHosts(): Promise<RemoteDesktopHost[]> {
       const res = await readHostInventory(`${BASE}/hosts`, target, 15000);

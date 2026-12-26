@@ -119,6 +119,14 @@ const nodeRoutes = [
     icon: "appstore",
   },
   {
+    // 独立入口：插件页的插件报告一旦加载失败，远程桌面面板就不可达。
+    // 这条路由只依赖 remote-desktop 自身接口。
+    name: "远程桌面",
+    path: "/remote-desktop",
+    component: "./RemoteDesktop",
+    icon: "desktop",
+  },
+  {
     name: "剪贴板 Lumen",
     path: "/clipboard",
     component: "./Clipboard",

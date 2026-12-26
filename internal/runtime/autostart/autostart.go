@@ -1239,11 +1239,22 @@ func windowsScheduledTask(options Options) WindowsScheduledTaskDescriptor {
 }
 
 func (task WindowsScheduledTaskDescriptor) registrationArgs() []string {
+	return task.registrationArgsWithRunLevel(true)
+}
+
+// registrationArgsWithRunLevel 生成 schtasks /Create 参数。highest=true 时
+// 以最高权限运行：AIH 的网络修复需要对网卡 Enable/Restart-NetAdapter，这些
+// 操作要求管理员令牌，否则只能静默失败（退出码 1）。无管理员权限时由调用方
+// 退回不带 /RL 的注册，保持旧行为。
+func (task WindowsScheduledTaskDescriptor) registrationArgsWithRunLevel(highest bool) []string {
 	// /TR is one argv. Go handles the outer CreateProcess quoting.
 	action := task.ActionProgram + " " + task.ActionArguments
 	args := []string{"/Create", "/SC", task.Trigger, "/TN", task.TaskName, "/TR", action, "/F"}
 	if task.InteractiveOnly {
 		args = append(args, "/RU", task.RunAsUser, "/IT")
+	}
+	if highest {
+		args = append(args, "/RL", "HIGHEST")
 	}
 	return args
 }
@@ -1271,7 +1282,13 @@ func installWindows(ctx context.Context, options Options) (Status, error) {
 		return Status{}, err
 	}
 	task := windowsScheduledTask(options)
-	if _, err := run(ctx, "schtasks", task.registrationArgs()...); err != nil {
+	// 优先以最高权限注册（网络修复需要管理员令牌）；拒绝时退回普通权限注册，
+	// 再不行才落到启动文件夹。
+	_, registerErr := run(ctx, "schtasks", task.registrationArgs()...)
+	if registerErr != nil {
+		_, registerErr = run(ctx, "schtasks", task.registrationArgsWithRunLevel(false)...)
+	}
+	if err := registerErr; err != nil {
 		_ = os.Remove(marker)
 		// Fall back to the Startup folder only when Task Scheduler refuses.
 		if startupErr := os.MkdirAll(startupDir, 0700); startupErr != nil {

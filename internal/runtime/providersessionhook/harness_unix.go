@@ -55,6 +55,8 @@ func harnessName(comm string) string {
 		return "codex"
 	case strings.Contains(name, "claude"):
 		return "claude"
+	case strings.Contains(name, "zcode"):
+		return "zcode"
 	case strings.Contains(name, "agy"), strings.Contains(name, "antigravity"):
 		return "agy"
 	}

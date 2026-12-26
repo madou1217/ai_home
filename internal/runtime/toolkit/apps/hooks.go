@@ -134,7 +134,7 @@ func diagnoseProviderHooks(provider string, cat *providers.Catalog, opts Options
 		}
 	}
 	switch profile.adapter {
-	case providers.HookAdapterOpenCodePlugin, providers.HookAdapterAgyNamedHooks, providers.HookAdapterJSONHooks:
+	case providers.HookAdapterOpenCodePlugin, providers.HookAdapterAgyNamedHooks, providers.HookAdapterJSONHooks, providers.HookAdapterZCodeConfigHooks:
 	default:
 		return HookDiagnosis{
 			Supported:     false,
@@ -235,7 +235,7 @@ func diagnoseHookTarget(profile resolvedHookProfile, target string, codexFeature
 		return state, nil
 
 	case providers.HookAdapterAgyNamedHooks:
-		cfg, readErr := readHookDocument(target)
+		cfg, readErr := readHookDocument(profile, target)
 		if readErr != nil {
 			return hookTargetState{}, readErr
 		}
@@ -261,8 +261,37 @@ func diagnoseHookTarget(profile resolvedHookProfile, target string, codexFeature
 		}
 		return state, nil
 
+	case providers.HookAdapterZCodeConfigHooks:
+		cfg, readErr := readHookDocument(profile, target)
+		if readErr != nil {
+			return hookTargetState{}, readErr
+		}
+		hooksObj, _ := cfg["hooks"].(map[string]any)
+		if hooksObj != nil {
+			if enabled, ok := hooksObj["enabled"].(bool); ok && !enabled {
+				return hookTargetState{installed: false, disabled: true, missing: profile.events, reason: "disabled"}, nil
+			}
+		}
+		eventsObj, _ := hooksObj["events"].(map[string]any)
+		missing := make([]string, 0, len(profile.events))
+		for _, event := range profile.events {
+			var groups any
+			if eventsObj != nil {
+				groups = eventsObj[event]
+			}
+			if !jsonEventHasManagedHandler(groups, profile.provider) {
+				missing = append(missing, event)
+			}
+		}
+		state := hookTargetState{missing: missing}
+		state.installed = len(missing) == 0
+		if !state.installed {
+			state.reason = "missing_events"
+		}
+		return state, nil
+
 	case providers.HookAdapterJSONHooks:
-		cfg, readErr := readHookDocument(target)
+		cfg, readErr := readHookDocument(profile, target)
 		if readErr != nil {
 			return hookTargetState{}, readErr
 		}

@@ -948,7 +948,20 @@ func builtinZcode() Definition {
 			authOptionWithStrategy(AuthModeOAuthBrowser, "bigmodel:server-flow", "ZCode 登录（BigModel 国内站 · 官方 CLI 流程）", "bigmodel.cn 服务端中介授权：无需本机回调地址、不需协议处理器、也不需本机浏览器。"),
 			authOption(AuthModeAPIKey, "Z.ai 密钥", "绑定 ZCODE_API_KEY / ZCODE_BASE_URL（支持 open.bigmodel.cn 与 api.z.ai 双 Anthropic 端点）。"),
 		},
-		SessionSync: SessionSync{Mode: SessionSyncUnavailable, Events: []string{}},
+		SessionSync: SessionSync{
+			Mode:       SessionSyncHook,
+			Adapter:    "zcode_config_hooks",
+			TargetKind: "config.json",
+			// ZCode reads Claude-compatible hook stdin (hook_event_name,
+			// session_id, cwd, transcript_path) from its own config under
+			// hooks.events.<Event>; timeouts are milliseconds.
+			Hook: &HookFormat{
+				Target:      []string{".zcode", "cli", "config.json"},
+				TimeoutUnit: HookTimeoutMilliseconds,
+				FeatureFlag: hookFeatureFlag(false),
+			},
+			Events: []string{"SessionStart", "UserPromptSubmit", "PermissionRequest", "PostToolUseFailure", "Stop"},
+		},
 		CLI: &CLIConfig{
 			Order:      11,
 			GlobalDir:  ".zcode",

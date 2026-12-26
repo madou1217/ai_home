@@ -21,6 +21,8 @@ const (
 	HookAdapterAgyNamedHooks HookAdapterID = "agy_named_hooks"
 	// HookAdapterOpenCodePlugin 是插件桥，不是 JSON 事件清单（opencode）。
 	HookAdapterOpenCodePlugin HookAdapterID = "opencode_plugin"
+	// HookAdapterZCodeConfigHooks 是 ZCode 原生配置里的 hooks.events 结构（zcode）。
+	HookAdapterZCodeConfigHooks HookAdapterID = "zcode_config_hooks"
 )
 
 // HookTimeoutUnit 是 Hook 配置里 timeout 字段的计量单位。
@@ -325,7 +327,7 @@ func ValidateHookProfiles(manifest Manifest) error {
 // IsValid 报告适配器是否已登记。
 func (adapter HookAdapterID) IsValid() bool {
 	switch adapter {
-	case HookAdapterJSONHooks, HookAdapterAgyNamedHooks, HookAdapterOpenCodePlugin:
+	case HookAdapterJSONHooks, HookAdapterAgyNamedHooks, HookAdapterOpenCodePlugin, HookAdapterZCodeConfigHooks:
 		return true
 	default:
 		return false

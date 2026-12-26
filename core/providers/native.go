@@ -280,6 +280,10 @@ func nativeZcode() *NativeCapability {
 			Flags:       []string{"--resume", "--continue"},
 			NativeStore: "cli/db/db.sqlite",
 		},
+		Hooks: NativeHooks{
+			// ZCode reads Claude-compatible hooks from its user config.
+			Files: []string{"cli/config.json"},
+		},
 		Permissions: NativePermissions{
 			Flags: []string{"--mode"},
 			Modes: []string{"build", "edit", "plan", "yolo", "guarded"},

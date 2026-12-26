@@ -162,6 +162,7 @@ var hookFormatFacts = map[string]struct {
 	"agy":      {HookTimeoutSeconds, nil, false},
 	"opencode": {HookTimeoutSeconds, nil, false},
 	"grok":     {HookTimeoutSeconds, nil, false},
+	"zcode":    {HookTimeoutMilliseconds, nil, false},
 }
 
 // TestDeriveHookProfileTranscribesFormatFacts 锁定转录值：推导只能原样复制合同，

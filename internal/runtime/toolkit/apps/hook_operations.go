@@ -106,12 +106,28 @@ func hookInstallTransform(profile resolvedHookProfile, hookName, provider string
 			}
 			return []byte(buildOpenCodePluginSource(providersessionhook.SenderExecutable(opts.SenderExecPath, resolvePlatform(opts)))), false, nil
 		}
-		object, err := parseHookDocument(before)
+		object, err := parseHookDocument(profile.adapter, before)
 		if err != nil {
 			return nil, false, err
 		}
 		next := cloneJSONMap(object)
-		if profile.adapter == providers.HookAdapterAgyNamedHooks {
+		if profile.adapter == providers.HookAdapterZCodeConfigHooks {
+			hooks, _ := next["hooks"].(map[string]any)
+			if hooks == nil {
+				hooks = map[string]any{}
+			}
+			hooks["enabled"] = true
+			events, _ := hooks["events"].(map[string]any)
+			cleaned, _ := removeManagedHandlersFromHooksMap(events, provider)
+			for _, event := range profile.events {
+				handler := map[string]any{"type": "command", "command": resolveSenderCommand(profile, event, opts), "timeoutMs": configuredHookTimeout(profile, event, opts), "shell": true, "enabled": true}
+				group := map[string]any{"hooks": []any{handler}}
+				existing, _ := cleaned[event].([]any)
+				cleaned[event] = append(existing, group)
+			}
+			hooks["events"] = cleaned
+			next["hooks"] = hooks
+		} else if profile.adapter == providers.HookAdapterAgyNamedHooks {
 			hook := map[string]any{}
 			if prior, exists := next[hookName]; exists {
 				if !agyHookOwned(prior, provider) {
@@ -218,13 +234,30 @@ func hookUninstallTransform(profile resolvedHookProfile, hookName, provider stri
 			}
 			return nil, true, nil
 		}
-		object, err := parseHookDocument(before)
+		object, err := parseHookDocument(profile.adapter, before)
 		if err != nil {
 			return nil, false, err
 		}
 		next := cloneJSONMap(object)
 		changed := false
-		if profile.adapter == providers.HookAdapterAgyNamedHooks {
+		if profile.adapter == providers.HookAdapterZCodeConfigHooks {
+			hooks, _ := next["hooks"].(map[string]any)
+			events, _ := hooks["events"].(map[string]any)
+			cleaned, removed := removeManagedHandlersFromHooksMap(events, provider)
+			if removed {
+				if len(cleaned) > 0 {
+					hooks["events"] = cleaned
+				} else {
+					delete(hooks, "events")
+				}
+				if len(hooks) == 0 {
+					delete(next, "hooks")
+				} else {
+					next["hooks"] = hooks
+				}
+			}
+			changed = removed
+		} else if profile.adapter == providers.HookAdapterAgyNamedHooks {
 			if prior, exists := next[hookName]; exists {
 				if !agyHookOwned(prior, provider) {
 					return nil, false, errors.New("hook_entry_ownership_conflict")

@@ -2589,8 +2589,25 @@
         }
       ],
       "sessionSync": {
-        "mode": "unavailable",
-        "events": []
+        "mode": "hook",
+        "adapter": "zcode_config_hooks",
+        "targetKind": "config.json",
+        "events": [
+          "SessionStart",
+          "UserPromptSubmit",
+          "PermissionRequest",
+          "PostToolUseFailure",
+          "Stop"
+        ],
+        "hook": {
+          "target": [
+            ".zcode",
+            "cli",
+            "config.json"
+          ],
+          "timeoutUnit": "ms",
+          "featureFlag": false
+        }
       },
       "clients": {
         "cli": true,
@@ -2704,7 +2721,9 @@
           "mode": ""
         },
         "hooks": {
-          "files": null,
+          "files": [
+            "cli/config.json"
+          ],
           "stopRequiresJsonStdout": false
         },
         "permissions": {

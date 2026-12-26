@@ -446,3 +446,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 后续只读补证已确认`systemd-timesyncd.service` active/running、MainPID125及ExecStart路径；只读当前来源为`ntp.ubuntu.com`/`185.125.190.56`，Hyper-V implicit=Y。`/proc/125/exe`不可读如实保留。双同步来源风险是具体根因候选，仍不是原漂移因果已证明；尚未停止/disable任何服务、设置时钟或重启WSL。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-capacity-continuation-20261226/collected-terminal-v1/`，尤其`collection-index.json`、`local-offline-audit.json`、`job/{request,receipt,progress}.json`及完整gzip。原读取位于`terminal-collection/attempts/a918f80d821d7ce0ada47810e33000b9c8a2492234a9b1902e5b1363e441dac4/`。本阶段仅台账新增hunk提交，不含运行源码或同伴修改。
+
+
+## 2026-12-26 13:29 接续再次触发时钟门禁，14:02实际pending已核清
+
+- 精确接续operation `a277cc65-7955-401b-867d-885f82816584`的PID2235/start1683013已退出。当前只读观察与完整终态证据确认：同ID `facf8d0716445b9c5314fa9905972ca9` 的32064 confirm/commit两端成功，after-commit公开记录两端均32064/state3，未重新stage；随后真实完成749个新轮次32065–32813，而非heartbeat的740。
+- 接续在累计漂移5.019991139秒触发原5秒守卫后停止。完整gzip364972B、SHA `76bd0178b2841f01c53d9a944130af9fb79c7829cb6859104689384ffd2b550e`，解压1106962B/5249行；2250 intent、2250 result、749 committed逐序对应。750个新stage ID唯一，与前批及更早恢复日志无交集。最后已提交ID `5b5ead968e3bd3c8293c2abd8dd7738e`；下一32814的stage/confirm成功、commit报错，不从报错猜DB状态。
+- 14:02:52.427781另一次独立只读公开metadata确认：A/B均pending32814、exchange `cc979e45a8b14de438141d3c3f58014f`、peer_confirmed=1；两端active/commit仍32813、上述最后已提交ID、state3/epoch2。源像前后完全相同，两把已验收claim对象实际取得并释放。后续若获准恢复，只需该同ID的commit再接189个新轮次，不重做confirm或stage，不重跑旧939/3000请求。
+- 100件终态材料共646779B逐件校验，926572B原响应SHA `546e31b7336fe8dba6dd588215cbe92bbef413f70c6951f31e82cff33fc44410`。134项当前源像等于保存失败后态，0新增/删除，仅A/B四DB变化，C和归档不变；更早11件及前批11件证据均未变，38件实际输出封口已对照收取内容。原owner退出及双claim释放均通过限定核验，不是本批容量通过。
+- B11累计已提交2060+1+749=2810个轮次；距33003仍190代未完成。本次仍未append，已验收归档保持A60008/B60004。原自然24h窗口仍失败、不计区间；262144、完整W6及后续W7/RemoteFS/R16/R17/R18仍开放。
+- 不再拆短重跑以避开时钟守卫。已向用户请求一次原Ubuntu-22.04的15分钟可逆timesyncd临停验证（保留Hyper-V同步、验证后恢复、不永久disable/改NTP/改时钟/重启WSL）；尚未实施，明确授权前不改全局服务。双同步来源是已取证风险配置，仍未把原5.57/5.24/5.02秒漂移的底层因果宣称为已证明或已修复。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-b11-exact-continuation-20261226/collected-terminal-v1/`、`w6-b11-exact-status-1357/attempts/6e5808ac51c0133251569881a6b7dc259951040a5c20de7fcb8568aa1d735b3a/`及`w6-b11-exact-pending-state-1400/attempts/86cf358b586e07810d759bc68be17a41ce3327d97255030677d0f46709788128/`。末项39515B原stdout SHA `95d92fda420770ac4ba1c0546d95ea727436e81c034187dc21614ee61c38a3ec`；本阶段仅台账新增hunk交付，未更改产品或同伴源码、未新增测试用例。

@@ -7,6 +7,7 @@ import (
 	"github.com/madou1217/ai_home/internal/transport/http/webuiegresspoolapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiegressupstreamsapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuigeoresourcesapi"
+	"github.com/madou1217/ai_home/internal/transport/http/webuinetcompatapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuipublicalias"
 )
 
@@ -35,6 +36,14 @@ func buildWebUIEgressGeoRoutes(dependencies webuiRouteDependencies) ([]webuiRout
 		return nil, fmt.Errorf("出口管理器未装配，拒绝创建第二个池实例")
 	}
 
+	netcompatHandler, err := webuinetcompatapi.NewHandler(webuinetcompatapi.Dependencies{
+		Authorizer: dependencies.Authorizer,
+		AIHomeDir:  dependencies.AIHomeDir,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("创建 Windows TUN 兼容守护接口失败: %w", err)
+	}
+
 	poolHandler, err := webuiegresspoolapi.NewHandler(webuiegresspoolapi.Dependencies{
 		Authorizer: dependencies.Authorizer,
 		Manager:    egressManager,
@@ -52,6 +61,10 @@ func buildWebUIEgressGeoRoutes(dependencies webuiRouteDependencies) ([]webuiRout
 	}
 
 	return []webuiRoute{
+		// Windows TUN 兼容守护：状态读取与手动修复。
+		{Pattern: "GET " + webuinetcompatapi.Path, Handler: netcompatHandler},
+		{Pattern: "POST " + webuinetcompatapi.RepairPath, Handler: netcompatHandler},
+
 		// GeoIP 数据资源与异步下载/删除作业 + SSE
 		// 浏览器同构别名由 router 统一派生，这里只声明管理路径。
 		{Pattern: "GET " + webuigeoresourcesapi.Path, Handler: geoHandler},

@@ -36,6 +36,7 @@ import {
 } from './egress-pool-presentation';
 import type { EgressPoolActionResult, EgressPoolEvent, EgressPoolNode } from './types';
 import { useEgressPoolView } from './use-egress-pool-view';
+import { WindowsTunGuardStatus } from './WindowsTunGuardStatus';
 import './EgressPoolPanel.css';
 
 const EVENT_ICON: Record<string, JSX.Element> = {
@@ -439,6 +440,7 @@ function EgressPoolContent() {
           <Button icon={<ReloadOutlined />} loading={loading} disabled={Boolean(busy)} onClick={() => void load(true)}>刷新</Button>
         </div>
       </header>
+      <WindowsTunGuardStatus />
 
       {error && <InlineNote tone="error" description={error}>出口池状态读取失败</InlineNote>}
 

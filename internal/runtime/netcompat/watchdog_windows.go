@@ -1,0 +1,467 @@
+//go:build windows
+
+package netcompat
+
+import (
+	"context"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/madou1217/ai_home/internal/wintext"
+)
+
+const (
+	watchInterval      = 20 * time.Second
+	autoRepairCooldown = 10 * time.Minute
+	logFreshWindow     = 3 * time.Minute
+	logTailBytes       = 256 << 10
+	scriptMarkerBegin  = "/* AIH-WINDOWS-TUN-BEGIN */"
+	scriptMarkerEnd    = "/* AIH-WINDOWS-TUN-END */"
+)
+
+var (
+	repairMu       sync.Mutex
+	lastAutoRepair atomicUnix
+)
+
+type atomicUnix struct {
+	mu    sync.Mutex
+	value int64
+}
+
+func (value *atomicUnix) Load() int64 {
+	value.mu.Lock()
+	defer value.mu.Unlock()
+	return value.value
+}
+
+func (value *atomicUnix) Store(next int64) {
+	value.mu.Lock()
+	value.value = next
+	value.mu.Unlock()
+}
+
+// Start 启动 Windows TUN 守护。aiHomeDir 用于写状态文件。
+func Start(ctx context.Context, aiHomeDir string) {
+	aiHomeDir = strings.TrimSpace(aiHomeDir)
+	if aiHomeDir == "" {
+		aiHomeDir = filepath.Join(userHomeDir(), ".ai_home")
+	}
+	log.Printf("[netcompat] Windows TUN watchdog started (interval=%s, cooldown=%s)", watchInterval, autoRepairCooldown)
+	cleanupAIHNetworkArtifacts()
+	initial := inspect(aiHomeDir)
+	writeStatus(aiHomeDir, initial)
+	go func() {
+		time.Sleep(45 * time.Second)
+		ticker := time.NewTicker(watchInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				check(aiHomeDir, false)
+			}
+		}
+	}()
+}
+
+// Repair 手动触发一次完整修复（WebUI「立即修复」）。
+func Repair(ctx context.Context, aiHomeDir string) Status {
+	if err := ctx.Err(); err != nil {
+		status := ReadStatus(aiHomeDir)
+		status.State = "fallback"
+		status.Message = "修复已取消"
+		return status
+	}
+	return repair(aiHomeDir)
+}
+
+func check(aiHomeDir string, manual bool) Status {
+	status := inspect(aiHomeDir)
+	writeStatus(aiHomeDir, status)
+	if status.State != "detected" {
+		return status
+	}
+	if !manual {
+		previous := lastAutoRepair.Load()
+		if previous != 0 && time.Now().UnixNano()-previous < int64(autoRepairCooldown) {
+			return status
+		}
+		lastAutoRepair.Store(time.Now().UnixNano())
+	}
+	return repair(aiHomeDir)
+}
+
+func inspect(aiHomeDir string) Status {
+	configDir := clashVergeConfigDir()
+	verge := filepath.Join(configDir, "verge.yaml")
+	tunEnabled := yamlHasTrue(verge, "enable_tun_mode")
+	status := Status{Supported: true, Platform: "windows", State: "healthy", TUNEnabled: tunEnabled, LastCheckAt: nowMillis()}
+	if !tunEnabled {
+		status.Message = "TUN 未启用，使用系统代理"
+		status.InterfaceName = currentInterfaceName()
+		return status
+	}
+	status.InterfaceName = currentInterfaceName()
+	logPath, modified := latestClashCoreLog()
+	if logPath == "" || time.Since(modified) > logFreshWindow {
+		return status
+	}
+	tail := readTail(logPath, logTailBytes)
+	if bytesContains(tail, "reject loopback connection") || bytesContains(tail, "Start TUN listening error") {
+		status.State = "detected"
+		status.Message = "检测到 TUN 回环，准备自动修复"
+		status.Attempt = 1
+	}
+	return status
+}
+
+func repair(aiHomeDir string) Status {
+	repairMu.Lock()
+	defer repairMu.Unlock()
+	configDir := clashVergeConfigDir()
+	verge := filepath.Join(configDir, "verge.yaml")
+	status := Status{
+		Supported:   true,
+		Platform:    "windows",
+		State:       "repairing",
+		Message:     "正在修复 TUN 配置并重启 Clash 核心",
+		TUNEnabled:  true,
+		LastCheckAt: nowMillis(),
+	}
+	writeStatus(aiHomeDir, status)
+	interfaceName := physicalInterfaceName()
+	status.InterfaceName = interfaceName
+	if interfaceName == "" {
+		return fallback(aiHomeDir, status, "未找到物理网卡，已回退系统代理")
+	}
+	if err := ensureClashTunScript(configDir, interfaceName); err != nil {
+		log.Printf("[netcompat] write Clash TUN script failed: %v", err)
+		return fallback(aiHomeDir, status, "写入 Clash TUN 配置失败，已回退系统代理")
+	}
+	_ = setYAMLBoolean(verge, "enable_tun_mode", true)
+	_ = setYAMLBoolean(verge, "enable_system_proxy", true)
+	status.TUNEnabled = true
+	status.Message = "已应用网卡绑定与 IP DNS，正在重启 Clash"
+	writeStatus(aiHomeDir, status)
+	restartClashVerge()
+	if waitHealthy(18 * time.Second) {
+		status.State = "repaired"
+		status.Message = "已自动修复 TUN（网卡绑定 + IP DNS + 重启 Clash）"
+		status.LastCheckAt = nowMillis()
+		writeStatus(aiHomeDir, status)
+		return status
+	}
+	status.State = "repairing"
+	status.Message = "重启 Clash 后仍不通，正在重启物理网卡"
+	writeStatus(aiHomeDir, status)
+	restartPhysicalAdapter(interfaceName)
+	if waitHealthy(18 * time.Second) {
+		status.State = "repaired"
+		status.Message = "已自动修复 TUN（重启物理网卡后恢复）"
+		status.LastCheckAt = nowMillis()
+		writeStatus(aiHomeDir, status)
+		return status
+	}
+	return fallback(aiHomeDir, status, "TUN 仍不可用，已关闭 TUN 并回退系统代理")
+}
+
+func fallback(aiHomeDir string, status Status, message string) Status {
+	configDir := clashVergeConfigDir()
+	verge := filepath.Join(configDir, "verge.yaml")
+	_ = setYAMLBoolean(verge, "enable_tun_mode", false)
+	_ = setYAMLBoolean(verge, "enable_system_proxy", true)
+	restartClashVerge()
+	status.State = "fallback"
+	status.Message = message
+	status.TUNEnabled = false
+	status.LastCheckAt = nowMillis()
+	writeStatus(aiHomeDir, status)
+	log.Printf("[netcompat] %s", message)
+	return status
+}
+
+// ensureClashTunScript 在 Clash Verge 全局 Script 中注入/更新 AIH 的 TUN 覆盖。
+// Script 在 profile/merge 之后执行，能覆盖 DNS、interface-name、tun 栈参数，
+// 且不会随 profile 更新丢失。
+func ensureClashTunScript(configDir string, interfaceName string) error {
+	scriptPath := filepath.Join(configDir, "profiles", "Script.js")
+	content, err := os.ReadFile(scriptPath)
+	text := string(content)
+	if err != nil || !strings.Contains(text, "function main") {
+		text = "function main(config, profileName) {\n  return config;\n}\n"
+	}
+	block := clashTunScriptBlock(interfaceName)
+	if start := strings.Index(text, scriptMarkerBegin); start >= 0 {
+		end := strings.Index(text, scriptMarkerEnd)
+		if end >= start {
+			text = text[:start] + block + text[end+len(scriptMarkerEnd):]
+		} else {
+			text = text[:start] + block + text[start:]
+		}
+	} else {
+		anchor := "function main(config, profileName) {"
+		index := strings.Index(text, anchor)
+		if index < 0 {
+			text = "function main(config, profileName) {\n" + block + "\n  return config;\n}\n"
+		} else {
+			insert := index + len(anchor)
+			text = text[:insert] + "\n" + block + text[insert:]
+		}
+	}
+	if err := os.WriteFile(scriptPath, []byte(text), 0o600); err != nil {
+		return err
+	}
+	profiles, _ := os.ReadFile(filepath.Join(configDir, "profiles.yaml"))
+	if !strings.Contains(string(profiles), "file: Script.js") {
+		log.Printf("[netcompat] Script.js exists but profiles.yaml has no Script entry; TUN overrides may not run")
+	}
+	return nil
+}
+
+func clashTunScriptBlock(interfaceName string) string {
+	quoted := strconv.Quote(interfaceName)
+	return scriptMarkerBegin + `
+  var __aihTunIface = ` + quoted + `;
+  var __aihTunDns = Object.assign({}, config.dns || {});
+  __aihTunDns["default-nameserver"] = ["223.5.5.5", "119.29.29.29"];
+  __aihTunDns["direct-nameserver"] = ["223.5.5.5", "119.29.29.29"];
+  __aihTunDns["proxy-server-nameserver"] = ["223.5.5.5", "119.29.29.29"];
+  __aihTunDns["nameserver"] = ["223.5.5.5", "119.29.29.29"];
+  var __aihTunFilter = new Set(__aihTunDns["fake-ip-filter"] || []);
+  __aihTunFilter.add("doh.pub");
+  __aihTunFilter.add("dns.alidns.com");
+  (config.proxies || []).forEach(function (__aihProxy) {
+    var __aihServer = __aihProxy && __aihProxy.server;
+    if (__aihServer && !/^[0-9a-fA-F:.]+$/.test(__aihServer)) {
+      __aihTunFilter.add("+." + __aihServer);
+    }
+  });
+  __aihTunDns["fake-ip-filter"] = Array.from(__aihTunFilter);
+  config.dns = __aihTunDns;
+  config["interface-name"] = __aihTunIface;
+  config.tun = Object.assign({}, config.tun || {}, {
+    "stack": "mixed",
+    "strict-route": true,
+    "auto-route": true,
+    "route-exclude-address": []
+  });
+` + scriptMarkerEnd
+}
+
+func physicalInterfaceName() string {
+	script := `$ad = Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -notmatch 'Tailscale|WireGuard|Wintun|Hyper-V' } | Sort-Object ifIndex | Select-Object -First 1; if ($ad) { Write-Output $ad.Name }`
+	output, err := runPowerShell(script)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(output)
+}
+
+func currentInterfaceName() string {
+	configDir := clashVergeConfigDir()
+	config, _ := os.ReadFile(filepath.Join(configDir, "config.yaml"))
+	pattern := regexp.MustCompile(`(?m)^\s*interface-name:\s*(\S.*)$`)
+	if match := pattern.FindSubmatch(config); len(match) == 2 {
+		return strings.Trim(strings.TrimSpace(string(match[1])), `"'`)
+	}
+	return physicalInterfaceName()
+}
+
+func waitHealthy(limit time.Duration) bool {
+	deadline := time.Now().Add(limit)
+	for time.Now().Before(deadline) {
+		if probeInternet() {
+			return true
+		}
+		time.Sleep(3 * time.Second)
+	}
+	return probeInternet()
+}
+
+func probeInternet() bool {
+	client := &http.Client{
+		Timeout: 6 * time.Second,
+		Transport: &http.Transport{
+			Proxy:             nil,
+			DisableKeepAlives: true,
+			DialContext: (&net.Dialer{
+				Timeout:   4 * time.Second,
+				KeepAlive: -1,
+			}).DialContext,
+		},
+	}
+	request, err := http.NewRequest(http.MethodGet, "http://www.baidu.com/", nil)
+	if err != nil {
+		return false
+	}
+	request.Header.Set("User-Agent", "aih-netcompat/1")
+	response, err := client.Do(request)
+	if err != nil {
+		return false
+	}
+	defer response.Body.Close()
+	return response.StatusCode < 500
+}
+
+func restartClashVerge() {
+	command := exec.Command("taskkill.exe", "/IM", "clash-verge.exe", "/F")
+	command.SysProcAttr = hiddenWindowAttr()
+	_ = command.Run()
+	time.Sleep(2 * time.Second)
+	exe := filepath.Join(programFilesDir(), "Clash Verge", "clash-verge.exe")
+	if _, err := os.Stat(exe); err != nil {
+		log.Printf("[netcompat] Clash Verge executable not found: %s", exe)
+		return
+	}
+	launch := exec.Command("cmd.exe", "/d", "/s", "/c", `start "" "`+exe+`"`)
+	launch.SysProcAttr = hiddenWindowAttr()
+	if err := launch.Run(); err != nil {
+		log.Printf("[netcompat] restart Clash Verge failed: %v", err)
+	}
+}
+
+func restartPhysicalAdapter(interfaceName string) {
+	script := "Restart-NetAdapter -Name " + powershellQuote(interfaceName) + " -Confirm:$false -ErrorAction SilentlyContinue"
+	if _, err := runPowerShell(script); err != nil {
+		log.Printf("[netcompat] restart adapter %q failed: %v", interfaceName, err)
+	}
+	time.Sleep(5 * time.Second)
+}
+
+func cleanupAIHNetworkArtifacts() {
+	for _, args := range [][]string{{"stop", "aihnetguard"}, {"delete", "aihnetguard"}} {
+		command := exec.Command("sc.exe", args...)
+		command.SysProcAttr = hiddenWindowAttr()
+		if output, err := command.CombinedOutput(); err == nil {
+			log.Printf("[netcompat] cleaned AIH network service: sc %s (%s)", strings.Join(args, " "), strings.TrimSpace(string(output)))
+		}
+	}
+}
+
+func runPowerShell(script string) (string, error) {
+	command := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", wintext.PowerShell(script))
+	command.SysProcAttr = hiddenWindowAttr()
+	output, err := command.CombinedOutput()
+	return strings.TrimSpace(wintext.Decode(output)), err
+}
+
+func powershellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
+}
+
+func programFilesDir() string {
+	if value := strings.TrimSpace(os.Getenv("ProgramFiles")); value != "" {
+		return value
+	}
+	return `C:\Program Files`
+}
+
+func clashVergeConfigDir() string {
+	appData := strings.TrimSpace(os.Getenv("APPDATA"))
+	if appData == "" {
+		appData = filepath.Join(userHomeDir(), "AppData", "Roaming")
+	}
+	return filepath.Join(appData, "io.github.clash-verge-rev.clash-verge-rev")
+}
+
+func userHomeDir() string {
+	if home := strings.TrimSpace(os.Getenv("USERPROFILE")); home != "" {
+		return home
+	}
+	home, _ := os.UserHomeDir()
+	return home
+}
+
+func latestClashCoreLog() (string, time.Time) {
+	programData := strings.TrimSpace(os.Getenv("ProgramData"))
+	if programData == "" {
+		programData = `C:\ProgramData`
+	}
+	pattern := filepath.Join(programData, "clash-verge-service", "users", "*", "logs", "service_latest.log")
+	matches, _ := filepath.Glob(pattern)
+	var newest string
+	var newestTime time.Time
+	for _, candidate := range matches {
+		info, err := os.Stat(candidate)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		if info.ModTime().After(newestTime) {
+			newest = candidate
+			newestTime = info.ModTime()
+		}
+	}
+	return newest, newestTime
+}
+
+func yamlHasTrue(path string, key string) bool {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	pattern := regexp.MustCompile(`(?m)^\s*` + regexp.QuoteMeta(key) + `:\s*true\s*$`)
+	return pattern.Match(raw)
+}
+
+func setYAMLBoolean(path string, key string, value bool) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	target := "false"
+	if value {
+		target = "true"
+	}
+	pattern := regexp.MustCompile(`(?m)^(\s*` + regexp.QuoteMeta(key) + `:\s*)(true|false)\s*$`)
+	updated := pattern.ReplaceAllString(string(raw), "${1}"+target)
+	if !strings.Contains(string(raw), key+":") {
+		updated += "\n" + key + ": " + target + "\n"
+	}
+	if updated == string(raw) {
+		return nil
+	}
+	return os.WriteFile(path, []byte(updated), 0o600)
+}
+
+func readTail(path string, limit int64) []byte {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil
+	}
+	size := info.Size()
+	offset := size - limit
+	if offset < 0 {
+		offset = 0
+	}
+	if _, err := file.Seek(offset, 0); err != nil {
+		return nil
+	}
+	buffer := make([]byte, size-offset)
+	_, _ = file.Read(buffer)
+	return buffer
+}
+
+func bytesContains(raw []byte, needle string) bool {
+	return strings.Contains(string(raw), needle)
+}
+
+func hiddenWindowAttr() *syscall.SysProcAttr {
+	return &syscall.SysProcAttr{HideWindow: true}
+}

@@ -448,3 +448,23 @@
 .egress-row-blocked td {
   opacity: 0.72;
 }
+
+.egress-netcompat {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 22px;
+}
+
+.egress-netcompat-detail {
+  min-width: 0;
+  color: var(--aih-text-secondary, rgba(0, 0, 0, 0.65));
+}
+
+.egress-netcompat-meta {
+  color: var(--aih-text-tertiary, rgba(0, 0, 0, 0.45));
+  font-size: 12px;
+}

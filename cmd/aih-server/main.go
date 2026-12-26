@@ -14,6 +14,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/accountdeletionmarker"
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime/approvaltool"
 	"github.com/madou1217/ai_home/internal/runtime/memtune"
+	"github.com/madou1217/ai_home/internal/runtime/netcompat"
 	"github.com/madou1217/ai_home/internal/runtime/providersessionhook"
 	"github.com/madou1217/ai_home/internal/transport/http/webuisshapi"
 	"github.com/madou1217/ai_home/internal/wintext"
@@ -226,7 +227,7 @@ func main() {
 	}
 
 	// 只在实际 server 入口启动 TUN 守护；__remote-ws 等辅助子进程不重复启动。
-	startWindowsTunWatchdog(ctx)
+	netcompat.Start(ctx, os.Getenv("AIH_HOME_DIR"))
 	if err := run(ctx, os.Args[1:], defaultCommandRuntime(cancel)); err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "aih-server 启动失败: %v\n", err)
 		os.Exit(1)

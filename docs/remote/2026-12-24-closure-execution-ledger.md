@@ -566,3 +566,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 已在新目录准备V5候选：新task-root和新request，沿用实际相同源清单/工具语义；boot前置检查保留，只把早期拒绝改成有限结构化结果，以免再次被空JSON错误掩盖。V4原目录/许可/原件不改；V5仍须独立源码及执行计划审查。完整W6、W7、RemoteFS、R16–R18保持未验收。
 
 原失败证据：`.test-artifacts/remote-network-closure-20261224/w6-product-close-only-20261226/`中的`failure-independent-review-v4.json`及`attempts/69e4cd9cf8b806d846fe6df25ed7575ef18ab30ccb71a40639324276af64d3e5/`。新只读证据：`.test-artifacts/remote-network-closure-20261224/w6-post-boot-change-readonly-20261226/`中的`result-independent-review.json`及对应原始attempt。V5源码/候选仅在ignored `w6-product-close-only-v5-20261226/`，未作为产品源码提交、未写测试。
+
+
+## 2026-12-26 21:37 V5真实最终FD入口已到达，属性返回分类门禁阻断，结果不通过
+
+- 新V5 request `b8c55cc0-070d-4318-b545-ad81762709c3`在新task-root单次执行，许可SHA `0bfd36f1fd5c61bf323a34e85a4e3d449e19823019fdf60389065e8ce991669b`。本地transport exit0只表示结果收取完成，SSH exit1；实际`product_invoked=true`、`fault_triggered=false`、`product_close_operation_succeeded=false`，collector按原规则输出`NOT_ACCEPTED`，不以transport成功冒充验收。
+- 原stdout3731636B，SHA `e2b2699e72b097a1f5514746e9043202273f671d65e604f2390194d8fd4bc928`；stderr为保留的260B WSL提示。44件envelope材料全部解码核验；原kernel journal压缩2687336B，解压19864249B/SHA `0547a182ba90b3a1bff0bc9738feebfcbf14720ca2a75be3b17c5004176c699b`，120264条序号连续。
+- 独立重算：拒绝时唯一活跃对象为lifetime11/FD13，2204次连续232B pwrite均成功，累计511328B；零spool IO错误。序号120262为最终close ENTRY，120263为真实双读入口证明，120264为observer-failure；没有目标close EXIT或计划fault完成记录。错误文案含“not unique or prior spool IO failed”，实际失败分支是`prior_filesystem_errors`的140次nr193/rval−61，而非多候选或spool写失败。
+- 子namespace记录四次异常清理signal 2/2/15/9；不能因为外层列表为空就写“全程无信号”。这些是获准自有进程的异常收容，不是计划daemon故障或native自然exit。三份源像均与固定44项一致，parent namespace、输出EOF、claim释放及异常收容记录闭合；这是记录和源码支持的收容结论，不是每个子进程独立完整退出trace。
+- 独立reviewer `01a2b22a-d57a-7d90-9c30-ba3dbe5eb972`结论`NOT_ACCEPTED_REAL_FAILURE_CONFIRMED`，报告SHA `398c03e6bdf8a753b232808be508098d887619dba9508af892b51134ba89c525`；80个原件写前写后未变。旧许可已消费，V5不重放。
+- 源码核对发现固定`backup_privacy_linux.go`要求size-only POSIX ACL查询的ENODATA才视为无ACL；真实ACL或其他错误必须拒绝。但V5没有属性名证据，所以不能把旧140次返回直接解释或重标为正常。新V6拟补充仅自有stopped native的有界只读属性名和FD前后观测；只有精确属性、路径、size0及同FD均证实时才作正常缺失分类，不删除产品ACL校验、不全局忽略ENODATA。新候选另审、另票，旧结果仍失败。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-product-close-only-v5-20261226/`中的`failure-independent-review-v5.json`、`v5-original-journal-diagnostic.json`、原`attempts/0bfd36f1fd5c61bf323a34e85a4e3d449e19823019fdf60389065e8ce991669b/`及`original-evidence/`。完整W6、W7、RemoteFS、R16–R18仍未完成。

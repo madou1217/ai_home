@@ -134,3 +134,20 @@ PE 校验：`WorkBuddy.exe` / `Qoder.exe` Subsystem=2（GUI）；
 机器上 `Get-NetRoute` 对象没有 `ifMetric` 属性，原排序等于枚举顺序，曾把 TUN 错绑到
 `WLAN 2`。现按 `RouteMetric + Get-NetIPInterface.InterfaceMetric` 取最小者并排除隧道类
 适配器；真机选择结果回到 `以太网`（组合度量 25 < Wi-Fi 30）。
+
+## 5. 双击安装默认提权（2026-12-26）
+
+发行包安装器此前要求用户自己“以管理员身份运行”，否则注册的计划任务退回普通权限，
+netcompat 的网卡 Enable/Restart 会静默失败。现在 `aih install` 在 Windows 上检测令牌：
+非提权时用 `ShellExecuteExW(verb=runas)` 以同一可执行文件和参数重新启动自己并等待
+退出码；用户取消 UAC 时明确报「安装需要管理员权限，UAC 确认被取消」。
+
+真机踩到的关键点：**UAC 子进程不继承调用方环境**，PATH/AIH_NODE_BIN 丢失后安装校验
+报 `autostart_node_unavailable`（已启用插件需要 node）并停在“恢复后台服务”阶段。
+修复：提权前把当前环境（PATH、AIH_HOME_DIR/HOST_HOME/PACKAGE_ROOT/EXECUTABLE/NODE_BIN）
+写进 `%TEMP%\aih-elevated-install-<pid>.cmd`，用 runas 执行该脚本，安装完整性校验通过。
+
+真机验证（`schtasks /rl limited` 模拟双击，UAC 点“是”）：
+日志 `[aih] 安装需要管理员权限，正在请求 UAC 确认…` → `install_exit=0`，
+服务立即 ready；新注册任务 `RunLevel=HighestAvailable`，server 哈希与包内一致，
+netcompat 状态 healthy。

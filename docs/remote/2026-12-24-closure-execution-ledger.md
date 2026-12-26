@@ -553,3 +553,16 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 本轮另外核对W6三份产品源码：在记录的本地HEAD`7cc155a0d16c38e6c20ea4d67e779a3e9a48fc40`与固定`d7f4e5f14`的这三条路径无差异；这不是全仓或当前运行制品验收。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-resume-readonly-admission-20261226/`中的`source-review.json`、`source-review-r2.json`、`admission-approval.json`、`local-result-audit.json`、`result-independent-review.json`、`previous-checkpoint-remote-ancestry.json`、`w6-source-candidate-current.json`及原`attempts/15b6ce28c0c15e2ec7de2c4e64a26670210cdc51c8f611a9b0251c58e174b1a5/`。完整W6、262144容量/资源/时钟窗口、W7→RemoteFS→R16→R17→R18仍保持未完成；源审、只读准入及短时观测均不替代产品运行、长期观测或生产放行。
+
+
+## 2026-12-26 21:29 V4实际入口拒绝与后置只读核验，未触发产品故障
+
+- V4固定候选先通过16件源码复核，再由实际reviewer `01a2b27f-1fe1-7d10-a159-0ff2891d1f94`签发一次执行许可。审查曾遇`503 server_restarting`终态，恢复的是同一reviewer的新提交，不把服务错误当通过或重复执行。许可`69e4cd9cf8b806d846fe6df25ed7575ef18ab30ccb71a40639324276af64d3e5`只消费一次，request `cb7e2578-98ee-4979-ad82-027f56f5f26b`。
+- 真实SSH入口已返回exit1：最初错误为`RuntimeError: boot changed`，stdout0B，stderr550B/SHA `423dd2064e5c589cd57800310064508094594a9893855738bf155672e10f8227`。其中前260B为原WSL提示；后续transport的`JSONDecodeError`只是空stdout的二次错误，通用late-failure文字也不能证明实际超时。local transport PID72451、SSH PID72472均记录exit1/reaped，双流EOF、same-FD seals及本地claim释放已核对。
+- 独立失败复核结论`ENTRY_REJECTED_LOCAL_TRANSPORT_TERMINAL_ONLY`，报告SHA `dce4e8aa05d12ac18fa39c13db4334a103b8d11839ec63e770890860c98762fa`。固定程序第78行boot检查位于TASK.mkdir及任何产品调用前；该结论依据原始traceback与固定源码，不冒称远端独立syscall trace。V4未通过Close-only，旧票和失败原件完整保留。
+- 随后另审另签、实际执行了一次新的只读观察；不是重放V4产品操作。request `78bd294e-21b8-4501-baf9-e33f8b652b01`，许可`e9e7ff415a6ff964a74e6d1541d440cd92ab7cd13caf36fe801359c2ad1dd4b7`，stdout37231B/SHA `55c05b67feca0106604bbd297d966cd0f652dc74959bb6aec06664a9e51a3ea4`；stderr仍260B。两个完整源像各44项、12历史和3工具均匹配，原产品task-root在该观察时点不存在。
+- 新boot两次均为`b4d94286-bd8b-44fa-ab45-1dad8bc81754`，内核btime为2026-12-26 20:05:26 +08:00，uptime4920.55→4920.73秒。旧V4绑定的是19:44观察所得的`e887...`，所以实际拒绝有明确现场依据；这不证明20:05变化的操作者/原因，也不是自然时钟或长跑通过。新观察仍返回`accepted_candidate_requalified=false`、`eligible=false`。
+- 第二次只读结果由独立reviewer`01a2b22a-d57a-7d90-9c30-ba3dbe5eb972`签收，报告SHA `d988b99aaa4be9eb0284965c70001e0ce27c95538702b321cfefc79959ff146b`。两个源像确实均在包内，但来自同一远端程序；不称两个独立观测者，也不将recorded EOF/关闭声明升格为独立syscall trace。
+- 已在新目录准备V5候选：新task-root和新request，沿用实际相同源清单/工具语义；boot前置检查保留，只把早期拒绝改成有限结构化结果，以免再次被空JSON错误掩盖。V4原目录/许可/原件不改；V5仍须独立源码及执行计划审查。完整W6、W7、RemoteFS、R16–R18保持未验收。
+
+原失败证据：`.test-artifacts/remote-network-closure-20261224/w6-product-close-only-20261226/`中的`failure-independent-review-v4.json`及`attempts/69e4cd9cf8b806d846fe6df25ed7575ef18ab30ccb71a40639324276af64d3e5/`。新只读证据：`.test-artifacts/remote-network-closure-20261224/w6-post-boot-change-readonly-20261226/`中的`result-independent-review.json`及对应原始attempt。V5源码/候选仅在ignored `w6-product-close-only-v5-20261226/`，未作为产品源码提交、未写测试。

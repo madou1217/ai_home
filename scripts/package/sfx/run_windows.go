@@ -18,6 +18,9 @@ var (
 
 // Windows 控制台默认是本地代码页（中文系统为 936）。Node 输出 UTF-8，
 // 不切到 65001 时中文帮助/日志会显示成 U+FFFD 加问号这类乱码。
+// hiddenProcessAttr 让安装器拉起的子进程不显示控制台窗口（Windows 上所有终端静默）。
+func hiddenProcessAttr() *syscall.SysProcAttr { return &syscall.SysProcAttr{HideWindow: true} }
+
 func prepareConsole() {
 	if handle, _, _ := getConsoleWindow.Call(); handle == 0 {
 		// 安装器以 GUI 子系统构建：双击时不弹控制台，输出统一写入静默日志。

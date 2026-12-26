@@ -24,6 +24,8 @@ type Status struct {
 	InterfaceName string `json:"interfaceName,omitempty"`
 	TUNEnabled    bool   `json:"tunEnabled"`
 	Attempt       int    `json:"attempt,omitempty"`
+	LastAction    string `json:"lastAction,omitempty"`
+	LastActionAt  int64  `json:"lastActionAt,omitempty"`
 	LastCheckAt   int64  `json:"lastCheckAt,omitempty"`
 	UpdatedAt     int64  `json:"updatedAt,omitempty"`
 }

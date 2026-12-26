@@ -58,6 +58,9 @@ export function WindowsTunGuardStatus() {
   const checkedAt = status.lastCheckAt || status.updatedAt || 0;
   const checkLabel = checkedAt ? `${formatAgo(checkedAt, now)}检查` : '尚未检查';
   const busy = repairing || status.state === 'repairing';
+  const lastActionLabel = status.lastActionAt
+    ? `${status.lastAction === 'fallback' ? '上次回退' : '上次修复'} ${formatAgo(status.lastActionAt, now)}`
+    : '';
 
   const repair = async () => {
     setRepairing(true);
@@ -90,6 +93,7 @@ export function WindowsTunGuardStatus() {
       <Tooltip title={checkedAt ? new Date(checkedAt).toLocaleString() : '尚未检查'}>
         <span className="egress-netcompat-meta">{checkLabel}</span>
       </Tooltip>
+      {lastActionLabel ? <span className="egress-netcompat-meta">{lastActionLabel}</span> : null}
       <Button
         size="small"
         type="text"

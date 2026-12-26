@@ -107,7 +107,12 @@ func inspect(aiHomeDir string) Status {
 	configDir := clashVergeConfigDir()
 	verge := filepath.Join(configDir, "verge.yaml")
 	tunEnabled := yamlHasTrue(verge, "enable_tun_mode")
+	previous := ReadStatus(aiHomeDir)
 	status := Status{Supported: true, Platform: "windows", State: "healthy", TUNEnabled: tunEnabled, LastCheckAt: nowMillis()}
+	if previous.LastAction != "" {
+		status.LastAction = previous.LastAction
+		status.LastActionAt = previous.LastActionAt
+	}
 	if !tunEnabled {
 		status.Message = "TUN 未启用，使用系统代理"
 		status.InterfaceName = currentInterfaceName()
@@ -159,7 +164,10 @@ func repair(aiHomeDir string) Status {
 	if waitHealthy(18 * time.Second) {
 		status.State = "repaired"
 		status.Message = "已自动修复 TUN（网卡绑定 + IP DNS + 重启 Clash）"
+		status.LastAction = "repaired"
+		status.LastActionAt = nowMillis()
 		status.LastCheckAt = nowMillis()
+		log.Printf("[netcompat] %s", status.Message)
 		writeStatus(aiHomeDir, status)
 		return status
 	}
@@ -170,7 +178,10 @@ func repair(aiHomeDir string) Status {
 	if waitHealthy(18 * time.Second) {
 		status.State = "repaired"
 		status.Message = "已自动修复 TUN（重启物理网卡后恢复）"
+		status.LastAction = "repaired"
+		status.LastActionAt = nowMillis()
 		status.LastCheckAt = nowMillis()
+		log.Printf("[netcompat] %s", status.Message)
 		writeStatus(aiHomeDir, status)
 		return status
 	}
@@ -186,6 +197,8 @@ func fallback(aiHomeDir string, status Status, message string) Status {
 	status.State = "fallback"
 	status.Message = message
 	status.TUNEnabled = false
+	status.LastAction = "fallback"
+	status.LastActionAt = nowMillis()
 	status.LastCheckAt = nowMillis()
 	writeStatus(aiHomeDir, status)
 	log.Printf("[netcompat] %s", message)

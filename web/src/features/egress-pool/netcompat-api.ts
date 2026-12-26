@@ -8,6 +8,8 @@ export interface WindowsTunStatus {
   interfaceName?: string;
   tunEnabled: boolean;
   attempt?: number;
+  lastAction?: string;
+  lastActionAt?: number;
   lastCheckAt?: number;
   updatedAt?: number;
 }

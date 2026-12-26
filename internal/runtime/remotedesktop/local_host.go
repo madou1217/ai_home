@@ -369,6 +369,12 @@ func authenticatedApolloClient(ctx context.Context, creds hostCreds) (*http.Clie
 
 // SubmitLocalPin forwards a Moonlight 4-digit pairing PIN to local Apollo/Sunshine
 // WebUI (`POST https://127.0.0.1:47990/api/pin`).
+//
+// Apollo accepts `{pin,name}`; upstream Sunshine requires `{pairing_id,pin,name}`
+// where pairing_id comes from `GET /api/pin`. Sunshine authenticates with Basic
+// Auth and exempts non-browser clients (no Origin/Referer) from CSRF, so we read
+// the pending pairing with Basic Auth and submit the Sunshine shape; if no
+// Sunshine pairing endpoint is present we fall back to the Apollo payload.
 func SubmitLocalPin(ctx context.Context, homeDir, pin, clientName string) error {
 	cleanPin := strings.TrimSpace(pin)
 	if len(cleanPin) != 4 {
@@ -383,15 +389,110 @@ func SubmitLocalPin(ctx context.Context, homeDir, pin, clientName string) error 
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(clientName) == "" {
-		clientName = "AI Home Client"
+	name := strings.TrimSpace(clientName)
+	if name == "" {
+		name = "AI Home Client"
 	}
-	payload, _ := json.Marshal(map[string]string{
-		"pin":  cleanPin,
-		"name": strings.TrimSpace(clientName),
-	})
 	client, loggedIn := authenticatedApolloClient(ctx, creds)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://127.0.0.1:47990/api/pin", bytes.NewReader(payload))
+
+	pairing, sunflowerSupported, found := findSunshinePendingPairing(ctx, client, creds, loggedIn, name)
+	if sunflowerSupported {
+		if !found {
+			return errors.New("sunshine_no_pending_pairing")
+		}
+		pinName := strings.TrimSpace(pairing.Name)
+		if pinName == "" {
+			pinName = name
+		}
+		return postLocalPin(ctx, client, creds, loggedIn, map[string]string{
+			"pairing_id": pairing.ID,
+			"pin":        cleanPin,
+			"name":       pinName,
+		})
+	}
+	return postLocalPin(ctx, client, creds, loggedIn, map[string]string{
+		"pin":  cleanPin,
+		"name": name,
+	})
+}
+
+type sunshinePendingPairing struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Address string `json:"address"`
+}
+
+// findSunshinePendingPairing reads Sunshine's pending pairings (`GET /api/pin`).
+//
+// Returns supported=true when the endpoint answered with a `pairings` document
+// (upstream Sunshine). Empty list is retried briefly because Moonlight registers
+// the pairing just before it shows the PIN.
+func findSunshinePendingPairing(
+	ctx context.Context,
+	client *http.Client,
+	creds hostCreds,
+	loggedIn bool,
+	clientName string,
+) (sunshinePendingPairing, bool, bool) {
+	const attempts = 8
+	for attempt := 0; attempt < attempts; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return sunshinePendingPairing{}, true, false
+			case <-time.After(300 * time.Millisecond):
+			}
+		}
+		reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, "https://127.0.0.1:47990/api/pin", nil)
+		if err != nil {
+			cancel()
+			return sunshinePendingPairing{}, false, false
+		}
+		if !loggedIn {
+			req.SetBasicAuth(creds.Username, creds.Password)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			cancel()
+			return sunshinePendingPairing{}, false, false
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		_ = resp.Body.Close()
+		cancel()
+		if resp.StatusCode != http.StatusOK {
+			return sunshinePendingPairing{}, false, false
+		}
+		var document struct {
+			Pairings []sunshinePendingPairing `json:"pairings"`
+		}
+		if json.Unmarshal(body, &document) != nil {
+			return sunshinePendingPairing{}, false, false
+		}
+		if len(document.Pairings) == 0 {
+			continue
+		}
+		chosen := document.Pairings[len(document.Pairings)-1]
+		for _, pairing := range document.Pairings {
+			if strings.EqualFold(strings.TrimSpace(pairing.Name), clientName) {
+				chosen = pairing
+				break
+			}
+		}
+		return chosen, true, true
+	}
+	return sunshinePendingPairing{}, true, false
+}
+
+func postLocalPin(
+	ctx context.Context,
+	client *http.Client,
+	creds hostCreds,
+	loggedIn bool,
+	payload map[string]string,
+) error {
+	body, _ := json.Marshal(payload)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://127.0.0.1:47990/api/pin", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -404,15 +505,15 @@ func SubmitLocalPin(ctx context.Context, homeDir, pin, clientName string) error 
 		return fmt.Errorf("apollo_pin_request_failed: %w", err)
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("apollo_pin_rejected (%d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return fmt.Errorf("apollo_pin_rejected (%d): %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
 	}
 	var parsed struct {
 		Status bool   `json:"status"`
 		Error  string `json:"error"`
 	}
-	if json.Unmarshal(body, &parsed) == nil && !parsed.Status {
+	if json.Unmarshal(respBody, &parsed) == nil && !parsed.Status {
 		if parsed.Error != "" {
 			return errors.New(parsed.Error)
 		}

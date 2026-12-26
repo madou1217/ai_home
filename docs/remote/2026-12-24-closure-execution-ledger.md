@@ -662,3 +662,14 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 停timesyncd不自动撤销此前内核调频，持续偏移也不能单独排除它；恢复同步可能影响同实例其它任务。不得为了容量跑完而改5秒阈值、手动写时间/tick、跨boot拼接自然窗口或重放旧pending操作。原容量active32813/pending32814和natural失败状态保持，完整W6及W7→RemoteFS→R16→R17→R18仍未完成。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-time-service-inventory-20261226/`和`w6-kernel-clock-query-20261226/controlled-comparison-direction-v2.json`。提案不等于人工授权、独立签票或执行。
+
+
+## 2026-12-26 23:08 受控时钟对照的恢复设计通过结构审核，仍不具执行授权
+
+- 本轮未新增远端操作，未将自动续接或通用“继续”解释为全局服务变更同意。仅在ignored任务目录补齐维护设计：固定目标timesyncd、Mac monotonic期限、60/180/60秒阶段、420秒后备恢复timer、主恢复验证和共享WSL影响；没有生成可执行维护包或执行任何命令模板。
+- 独立v3设计审查指出三处缺口：控制链断开仍可接纳stop、one-shot timer消失不能继续算guard、通知不等于人工接管。v4逐项收紧：stop前断链禁止新动作；去掉collect并保留timer/service状态与持久回执；未知/已消费guard不准新stop；真实人工ACK前原owner保留restore-only职责。30秒stop确认计入同一个stop-request+180秒主动恢复期限，不能重置预算。
+- v4设计SHA `3c849276f955c83cbdf9b4069ee4d08a9f5e899b1159b79fdf458167de01782d`；独立结果`STRUCTURAL_PASS`，报告SHA `fd1ff4f82ee1ebc73bf7f2336b5ef5c6fbd2f0b5fc919d284aaf0164550d5f0b`。非阻断的“只清timer”旧简写另作实施澄清：实际清理必须是两项精确自有unit，并在恢复证明和回执完成之后；不得清理目标时间服务或同伴unit。
+- **STRUCTURAL_PASS不是源码实现、维护批准或执行许可。** 实际人工同意、确定的绝对维护窗口、固定实现及独立源码审查、当时目标状态与二进制校验、执行/恢复授权仍缺失。停服务不会自动撤回先前kernel调频，恢复时钟也可能影响同实例其它任务；未将后备timer等同保证恢复。
+- 本轮只读交付检查仍没有AWS候选；对上一提交`92b12dd41`的远端compare为404，只记未确认，不宣称已推送。原时钟/容量数据未改，W6和后续门禁仍未完成，目标保持active等待上述明确决策与后续工程条件。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-clock-maintenance-design-20261226/`中的v3/v4设计和独立报告、`implementation-clarification.json`、`next-action-gate.json`、`delivery-preflight.json`。

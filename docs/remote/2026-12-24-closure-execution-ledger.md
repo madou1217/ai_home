@@ -684,3 +684,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 两次原 stderr 均保留 WSL localhost proxy 提示；本轮未因此改代理、系统或项目配置。当前仅完成预检，维护执行器仍在独立源码审查，绝对窗口/单次 grant/恢复实证未完成。原容量、自然窗口及完整 W6/W7/RemoteFS/R16–R18 状态不变。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-clock-maintenance-execution-20261226/` 的 `human-authorization.json`、两次 `preflight*` 原件、`preflight.json` 及留存源码。此次仅提交本台账新增 hunk，不含候选运行源码、同伴改动或测试用例。
+
+
+## 2026-12-26 23:34 首次维护 dispatch 在停服前中止，原票消费且全量证据已收回
+
+- R2 源码审查后，独立 reviewer 针对固定 manifest `2fddc47f208b4ffa4e3d8a233defb9f9e9f6954d2c142479aa36589a20f9e77c` 与北京时间23:33:40–23:53:40窗口签发单次 grant。实际 local PID74020 正常退出0并真实回收；这仅代表无变更流程收尾，不是测量通过。
+- operation `6c0be3e2-38de-4d31-9a63-035391644b46` 的 host 零样本，root 完整8行日志只含三次 systemctl show、ready、取消及 aborted_without_target_or_timer_change；没有 systemd-run、stop 或 start。target 仍 active/running、PID199，恢复两unit仍not-found。outcome 明确 no_changes=true、stop_ns=null、maintenance_measurement_accepted=false；不得把 restored=false 解释成目标被停下。
+- 真实根因是本机执行器 last_host=0 尚未取得首个有效样本，就计算 now-last_host>3，约5.05ms触发取消；不是远端时钟或安全故障。独立失败审查 SHA `1379002c35c3badcf00d93872b438c76940c594624ca9718f4cd03f79ec2a51d` 已确认。新候选必须有限首样本等待，无真实样本不许 stop，开始采样后保持原新鲜度门禁。
+- owner退出后只读收取固定root目录的8项字节数/哈希，逐项等于本地已封存证据；3725B完整guest stdout SHA `fe4d79e2d8dabbc05f780fce36ded02b65d634f1de9e35cb3705114976ce33d2` 与root events.ndjson严格一致。两SSH子进程均真实退出0、双流EOF；没有伪造恢复、删除原件或重放旧票。
+- 实际实验 stop 累计仍0次；授权的单次临时对照尚未发生。新op `15605155-8cc1-454f-a53c-9e53af2ee227` 单独准备，只重用实际人工方向授权，不复用已消费执行票。另从固定systemd v249源码识别到空TimersCalendar数组不输出的兼容性缺口，新候选改以固定只读typed getter验证空数组，不将缺失字段默认为空。
+- 原失败目录、R1/R2报告、grant和原始流保持不变；新候选4binary只读预检已完成，但源码复审、单次新窗口/grant、真实stop和恢复仍未完成。本次及整体W6/W7/RemoteFS/R16–R18均未验收通过。预检台账提交`eecbfcf86`本地保留；直接推送SSH失败，AWS配置候选空，远端compare404，仅记远端未确认。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-clock-maintenance-execution-20261226/` 的原attempt、maintenance-exit、root-collection-result及execution-failure-review；新候选在同级`w6-clock-maintenance-execution-v2-20261226/`。仅本台账新增hunk提交，不涉及同伴源码。

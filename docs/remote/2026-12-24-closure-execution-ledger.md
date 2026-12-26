@@ -673,3 +673,14 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 本轮只读交付检查仍没有AWS候选；对上一提交`92b12dd41`的远端compare为404，只记未确认，不宣称已推送。原时钟/容量数据未改，W6和后续门禁仍未完成，目标保持active等待上述明确决策与后续工程条件。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-clock-maintenance-design-20261226/`中的v3/v4设计和独立报告、`implementation-clarification.json`、`next-action-gate.json`、`delivery-preflight.json`。
+
+
+## 2026-12-26 23:25 人工授权已落实，只读维护预检完成，尚未停服
+
+- 用户本轮明确“全部同意 任意时间都可以”；仅作为指定 Ubuntu-22.04 中一次临时 timesyncd stop/start 对照、独立恢复定时器及由 owner 选择窗口的授权。原设计的未授权记录保持历史原样，不扩大为永久配置、手动时钟/频率调整、重启或其它服务变更。
+- 预检代码先独立审查再执行；首次真实 SSH 查询退出 1，原因是误向 timer 强求服务专属字段。原 stdout/stderr、真实 PID/退出状态和源码全部保留，未重标为成功；没有创建 timer 或停止目标服务。有限兼容修复再次独立签收后，新一次只读查询退出 0、stdout 5307B、SHA `199f08a9fa451f8e358d4550ccc6b82003fb848bc16d97187259ef010153e938`。
+- 成功查询确认同一 boot `b4d94286-bd8b-44fa-ab45-1dad8bc81754`、目标 active/running、MainPID 199、UnitFileState enabled；systemd 249.11-0ubuntu3.23，Hyper-V implicit=Y。BindsTo/PartOf/RequiredBy 为空，Conflicts 仅 shutdown.target；本 operation 的两个恢复 unit 均明确 not-found/inactive/dead，未发现既有本任务维护目录。
+- 固定预检源码 SHA `06b70e5256f34bab3369839954be05c4f1ec39a245fdf7d77322c9f30c2a8ace`；只读审核 turn `01a2b2f3-6583-7ac2-a5e5-56c007bad34a`。持有并执行已核验 binary FD、固定配置路径/同 FD 身份检查、实时有界捕获、真实 reap/EOF 和失败保留均已纳入；这不是维护器源码通过或停服许可签发。
+- 两次原 stderr 均保留 WSL localhost proxy 提示；本轮未因此改代理、系统或项目配置。当前仅完成预检，维护执行器仍在独立源码审查，绝对窗口/单次 grant/恢复实证未完成。原容量、自然窗口及完整 W6/W7/RemoteFS/R16–R18 状态不变。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-clock-maintenance-execution-20261226/` 的 `human-authorization.json`、两次 `preflight*` 原件、`preflight.json` 及留存源码。此次仅提交本台账新增 hunk，不含候选运行源码、同伴改动或测试用例。

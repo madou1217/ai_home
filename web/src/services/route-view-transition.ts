@@ -49,8 +49,23 @@ function normalizeRoutePathname(raw: string | undefined): string {
   return path || '/';
 }
 
-function waitForRouteStageMount(stageNode: HTMLElement, maxWaitMs = 42): Promise<void> | void {
-  if (stageNode.childElementCount > 0 || typeof MutationObserver === 'undefined') {
+const ROUTE_SURFACE_SELECTOR = [
+  '.unified-page-wrapper',
+  '.unified-page-scaffold',
+  '[data-md-workspace]',
+  '[aria-label="Markdown 编辑器"]',
+  '.scheduled-tasks-page',
+].join(',');
+
+function hasMountedRouteSurface(stageNode: HTMLElement): boolean {
+  if (stageNode.childElementCount === 0) return false;
+  if (stageNode.querySelector('[data-route-loading="true"]') !== null) return false;
+  if (stageNode.querySelector(ROUTE_SURFACE_SELECTOR) !== null) return true;
+  return (stageNode.textContent || '').trim().length > 0;
+}
+
+function waitForRouteStageMount(stageNode: HTMLElement, maxWaitMs = 260): Promise<void> | void {
+  if (hasMountedRouteSurface(stageNode) || typeof MutationObserver === 'undefined') {
     return undefined;
   }
   return new Promise<void>((resolve) => {
@@ -63,13 +78,13 @@ function waitForRouteStageMount(stageNode: HTMLElement, maxWaitMs = 42): Promise
       resolve();
     };
     const observer = new MutationObserver(() => {
-      if (stageNode.childElementCount > 0) {
+      if (hasMountedRouteSurface(stageNode)) {
         done();
       }
     });
-    observer.observe(stageNode, { childList: true });
+    observer.observe(stageNode, { childList: true, subtree: true });
     const timer = window.setTimeout(done, maxWaitMs);
-    if (stageNode.childElementCount > 0) {
+    if (hasMountedRouteSurface(stageNode)) {
       done();
     }
   });

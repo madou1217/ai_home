@@ -8,7 +8,9 @@ import PageScaffold from '@/components/ui/PageScaffold';
 import SettingStatusTag from '@/components/ui/SettingStatusTag';
 import HudStateView from '@/components/hud/HudStateView';
 import { useBrowserFloat } from '@/features/browser-float/browser-float-context';
+import { useActiveDeviceScope } from '@/hooks/use-device-operation-scope';
 import { useFlipReorder } from '@/hooks/use-flip-reorder';
+import { readRouteSnapshot, writeRouteSnapshot } from '@/services/route-data-cache';
 import { deleteBrowserSession, readBrowserSessions, type BrowserSessionSummary, type BrowserSurfaceScope } from '@/features/account-browser/browser-view-client';
 import { browserViewErrorMessage } from '@/features/account-browser/browser-view-errors';
 import styles from './browser-sessions.module.css';
@@ -65,16 +67,20 @@ function kindLabel(kind: BrowserSessionSummary['kind']) {
 export default function BrowserSessionsPage() {
   const navigate = useNavigate();
   const browserFloat = useBrowserFloat();
-  const [sessions, setSessions] = useState<BrowserSessionSummary[]>([]);
-  const [initialLoading, setInitialLoading] = useState(true);
+  const deviceScope = useActiveDeviceScope();
+  const initialSessions = useRef<BrowserSessionSummary[] | undefined>(
+    readRouteSnapshot<BrowserSessionSummary[]>(deviceScope, 'browser-sessions')
+  ).current;
+  const [sessions, setSessions] = useState<BrowserSessionSummary[]>(() => initialSessions ?? []);
+  const [initialLoading, setInitialLoading] = useState(() => !initialSessions);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState('');
   const [deleting, setDeleting] = useState('');
   const inFlight = useRef<AbortController | null>(null);
-  const hasLoadedOnceRef = useRef(false);
-  const sessionsRef = useRef<BrowserSessionSummary[]>([]);
+  const hasLoadedOnceRef = useRef(Boolean(initialSessions));
+  const sessionsRef = useRef<BrowserSessionSummary[]>(initialSessions ?? []);
   sessionsRef.current = sessions;
 
   const load = useCallback(async (manual = false) => {
@@ -87,6 +93,7 @@ export default function BrowserSessionsPage() {
       if (controller.signal.aborted) return;
       hasLoadedOnceRef.current = true;
       setSessions(rows);
+      writeRouteSnapshot(deviceScope, 'browser-sessions', rows);
       setError('');
     } catch (_error) {
       if (!controller.signal.aborted) {
@@ -108,7 +115,7 @@ export default function BrowserSessionsPage() {
         setRefreshing(false);
       }
     }
-  }, []);
+  }, [deviceScope]);
 
   useEffect(() => {
     void load();

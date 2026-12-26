@@ -1,5 +1,5 @@
 import { useActiveDeviceScope } from '@/hooks/use-device-operation-scope';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type MouseEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useThemeMode } from '@/hooks/use-theme-mode';
 import { applyThemeModeAnimated } from '@/services/theme-transition';
@@ -142,9 +142,12 @@ export function HudToggles() {
   const [prefs, setPrefs] = useHudPreferences();
   const theme = useThemeMode();
 
-  const toggleTheme = () => {
+  const toggleTheme = (event?: MouseEvent<HTMLButtonElement>) => {
     const next = theme === 'dark' ? 'light' : 'dark';
-    applyThemeModeAnimated(next);
+    const origin = event && (event.clientX > 0 || event.clientY > 0)
+      ? { x: event.clientX, y: event.clientY }
+      : undefined;
+    applyThemeModeAnimated(next, origin);
     crossTabSync.broadcast('THEME_CHANGED', { theme: next });
   };
 

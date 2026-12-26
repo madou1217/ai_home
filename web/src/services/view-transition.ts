@@ -244,6 +244,7 @@ export interface TransactionConfig {
   commitImmediate: () => void;
   afterFlushWait?: () => Promise<void> | void;
   onFallbackAnimate?: () => void;
+  onCleanup?: () => void;
 }
 
 export function executeViewTransition(config: TransactionConfig): void {
@@ -302,6 +303,7 @@ export function executeViewTransition(config: TransactionConfig): void {
         root.removeAttribute('data-vt-kind');
         root.removeAttribute('data-vt-dir');
       }
+      config.onCleanup?.();
     },
   };
   activeTransaction = entry;
@@ -336,12 +338,13 @@ export function executeViewTransition(config: TransactionConfig): void {
   }
 }
 
-export function runThemeViewTransition(applyTheme: () => void): void {
+export function runThemeViewTransition(applyTheme: () => void, onCleanup?: () => void): void {
   executeViewTransition({
     kind: 'theme',
     direction: 'neutral',
     commitFlush: applyTheme,
     commitImmediate: applyTheme,
+    onCleanup,
   });
 }
 

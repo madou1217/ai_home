@@ -10,8 +10,39 @@ import type { ThemeMode } from '@/services/theme-mode';
 import { applyThemeMode } from '@/services/theme-persistence';
 import { runThemeViewTransition } from '@/services/view-transition';
 
-export function applyThemeModeAnimated(mode: ThemeMode): void {
-  runThemeViewTransition(() => {
-    applyThemeMode(mode);
-  });
+export interface ThemeTransitionOrigin {
+  x: number;
+  y: number;
+}
+
+export function applyThemeModeAnimated(mode: ThemeMode, origin?: ThemeTransitionOrigin): void {
+  const root = typeof document === 'undefined' ? null : document.documentElement;
+  const useRadial = Boolean(
+    root
+    && origin
+    && Number.isFinite(origin.x)
+    && Number.isFinite(origin.y)
+    && (origin.x > 0 || origin.y > 0)
+  );
+  if (root && useRadial && origin) {
+    const vw = window.innerWidth || 1440;
+    const vh = window.innerHeight || 900;
+    const radius = Math.ceil(Math.hypot(Math.max(origin.x, vw - origin.x), Math.max(origin.y, vh - origin.y)));
+    root.style.setProperty('--vt-theme-x', `${Math.round(origin.x)}px`);
+    root.style.setProperty('--vt-theme-y', `${Math.round(origin.y)}px`);
+    root.style.setProperty('--vt-theme-r', `${radius}px`);
+    root.setAttribute('data-vt-radial', 'true');
+  }
+  runThemeViewTransition(
+    () => {
+      applyThemeMode(mode);
+    },
+    () => {
+      if (!root || !useRadial) return;
+      root.removeAttribute('data-vt-radial');
+      root.style.removeProperty('--vt-theme-x');
+      root.style.removeProperty('--vt-theme-y');
+      root.style.removeProperty('--vt-theme-r');
+    },
+  );
 }

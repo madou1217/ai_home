@@ -37,7 +37,8 @@ import SettingStatusTag from '@/components/ui/SettingStatusTag';
 import HudStateView from '@/components/hud/HudStateView';
 import { resolveOrderedDirection, useSurfaceSwitch } from '@/hooks/use-surface-switch';
 import { scheduledTasksAPI } from '@/services/scheduled-tasks';
-import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
+import { readRouteSnapshot, writeRouteSnapshot } from '@/services/route-data-cache';
+import { useDeviceOperationScope, useActiveDeviceScope } from '@/hooks/use-device-operation-scope';
 import { useSettingsScope } from '@/features/settings/use-upstream-429-settings-scope';
 import { ActivityParamFields } from '@/features/accounts/ActivityParamFields';
 import { getAccountPrimaryLabel, getAccountSecondaryLabel } from '@/features/accounts/AccountBadges';
@@ -463,21 +464,35 @@ export default function ScheduledTasks(props: TaskScope = {}) {
   return <DeviceTasks key={JSON.stringify([scope.generation, props.scopePluginId, props.scopeEventId])} {...props} />;
 }
 
+interface ScheduledTasksCache {
+  versionedEdits: boolean;
+  tasks: ScheduledTask[];
+  events: ScheduledTaskEvent[];
+  records: ScheduledTaskRecord[];
+  recordTotal: number;
+  schedulerRunning: boolean;
+}
+
 function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskScope) {
   const { target, isCurrent } = useDeviceOperationScope();
+  const deviceScope = useActiveDeviceScope();
+  const cacheKey = `scheduled-tasks:${scopePluginId || ''}:${scopeEventId || ''}`;
+  const initialCache = useRef<ScheduledTasksCache | undefined>(
+    readRouteSnapshot<ScheduledTasksCache>(deviceScope, cacheKey)
+  ).current;
   const api = useMemo(() => scheduledTasksAPI(target), [target]);
-  const [versionedEdits, setVersionedEdits] = useState(false);
+  const [versionedEdits, setVersionedEdits] = useState(() => Boolean(initialCache?.versionedEdits));
   const [autoOpened,setAutoOpened]=useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !initialCache);
   const [refreshing, setRefreshing] = useState(false);
-  const [tasks, setTasks] = useState<ScheduledTask[]>([]);
-  const [events, setEvents] = useState<ScheduledTaskEvent[]>([]);
-  const [records, setRecords] = useState<ScheduledTaskRecord[]>([]);
+  const [tasks, setTasks] = useState<ScheduledTask[]>(() => initialCache?.tasks ?? []);
+  const [events, setEvents] = useState<ScheduledTaskEvent[]>(() => initialCache?.events ?? []);
+  const [records, setRecords] = useState<ScheduledTaskRecord[]>(() => initialCache?.records ?? []);
   const [recordDays, setRecordDays] = useState(7);
   const [recordPage, setRecordPage] = useState(1);
   const [recordPageSize, setRecordPageSize] = useState(20);
-  const [recordTotal, setRecordTotal] = useState(0);
-  const [schedulerRunning, setSchedulerRunning] = useState(false);
+  const [recordTotal, setRecordTotal] = useState(() => initialCache?.recordTotal ?? 0);
+  const [schedulerRunning, setSchedulerRunning] = useState(() => Boolean(initialCache?.schedulerRunning));
   const [taskFilter, setTaskFilter] = useState<TaskFilter>('all');
   const [searchText, setSearchText] = useState('');
   const [loadError, setLoadError] = useState('');
@@ -490,7 +505,7 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
   const { surfaceRef: scheduleSurfaceRef, switchSurface: switchScheduleSurface } = useSurfaceSwitch<HTMLDivElement>();
 
   const latest = useRef(0);
-  const hasLoadedRef = useRef(false);
+  const hasLoadedRef = useRef(Boolean(initialCache));
   const load = useCallback(async (options?: { silent?: boolean }) => {
     if (!isCurrent()) return;
     const request = ++latest.current;
@@ -513,15 +528,27 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
         throw new Error('计划任务或记录不完整，请重新读取。');
       }
       hasLoadedRef.current = true;
-      setVersionedEdits(tasksResponse.versionedEdits === true);
+      const nextVersioned = tasksResponse.versionedEdits === true;
+      setVersionedEdits(nextVersioned);
       const nextEvents=(tasksResponse.events || []).filter(event=>!scopePluginId || (event.pluginId===scopePluginId && (!scopeEventId || event.id===scopeEventId)));
       const eventIds=new Set(nextEvents.map(event=>event.id));
       const nextTasks=(tasksResponse.tasks || []).filter(task=>!scopePluginId || eventIds.has(task.eventId));
+      const nextRunning = Boolean(tasksResponse.schedulerRunning);
+      const nextRecords = Array.isArray(recordsResponse.records) ? recordsResponse.records : [];
+      const nextTotal = Number(recordsResponse.total || 0);
       setTasks(nextTasks);
       setEvents(nextEvents);
-      setSchedulerRunning(Boolean(tasksResponse.schedulerRunning));
-      setRecords(Array.isArray(recordsResponse.records) ? recordsResponse.records : []);
-      setRecordTotal(Number(recordsResponse.total || 0));
+      setSchedulerRunning(nextRunning);
+      setRecords(nextRecords);
+      setRecordTotal(nextTotal);
+      writeRouteSnapshot<ScheduledTasksCache>(deviceScope, cacheKey, {
+        versionedEdits: nextVersioned,
+        tasks: nextTasks,
+        events: nextEvents,
+        records: nextRecords,
+        recordTotal: nextTotal,
+        schedulerRunning: nextRunning,
+      });
     } catch (_error) {
       if (request !== latest.current || !isCurrent()) return;
       setLoadError(_error instanceof Error ? _error.message : '读取计划任务失败，请重新读取。');
@@ -531,7 +558,7 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
         setRefreshing(false);
       }
     }
-  }, [api, isCurrent, recordDays, recordPage, recordPageSize, scopePluginId, scopeEventId]);
+  }, [api, cacheKey, deviceScope, isCurrent, recordDays, recordPage, recordPageSize, scopePluginId, scopeEventId]);
 
   useEffect(() => {
     void load();

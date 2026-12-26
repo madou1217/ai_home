@@ -1,6 +1,8 @@
 import React from 'react';
 import { message } from 'antd';
+import { useActiveDeviceScope } from '@/hooks/use-device-operation-scope';
 import { accountsAPI } from '@/services/api';
+import { readRouteSnapshot, writeRouteSnapshot } from '@/services/route-data-cache';
 import {
   ACCOUNT_LIST_LOAD_MESSAGE_KEY,
   clearLoadFailureMessage,
@@ -49,16 +51,20 @@ export interface UseAccountsSnapshotResult {
 export function useAccountsSnapshot(
   handlersRef: React.MutableRefObject<UseAccountsSnapshotHandlers>
 ): UseAccountsSnapshotResult {
-  const [accounts, setAccounts] = React.useState<Account[]>([]);
+  const deviceScope = useActiveDeviceScope();
+  const initialAccounts = React.useRef<Account[] | undefined>(
+    readRouteSnapshot<Account[]>(deviceScope, 'accounts')
+  ).current;
+  const [accounts, setAccounts] = React.useState<Account[]>(() => initialAccounts ?? []);
   const [hydratingDetails, setHydratingDetails] = React.useState(false);
   const [removingAccountRefs, setRemovingAccountRefs] = React.useState<Record<string, boolean>>({});
   const [loading, setLoading] = React.useState(false);
-  const [loaded, setLoaded] = React.useState(false);
+  const [loaded, setLoaded] = React.useState(() => Boolean(initialAccounts));
   const [refreshing, setRefreshing] = React.useState(false);
   const removingAccountTimersRef = React.useRef<Record<string, number>>({});
   const accountsSnapshotFallbackTimerRef = React.useRef<number | null>(null);
-  const accountsRef = React.useRef<Account[]>([]);
-  const hasLoadedAccountsRef = React.useRef(false);
+  const accountsRef = React.useRef<Account[]>(initialAccounts ?? []);
+  const hasLoadedAccountsRef = React.useRef(Boolean(initialAccounts));
   const accountsSnapshotRevisionRef = React.useRef(0);
   const accountsLoadRequestRef = React.useRef(0);
 
@@ -133,6 +139,7 @@ export function useAccountsSnapshot(
 
     setAccounts((current) => {
       const next = mergeAccounts(current, incoming, options);
+      writeRouteSnapshot(deviceScope, 'accounts', next);
       const nextRefs = new Set(next.map((account) => getAccountRef(account)));
       const exiting = current.filter((account) => {
         const key = getAccountRef(account);
@@ -140,7 +147,7 @@ export function useAccountsSnapshot(
       });
       return [...next, ...exiting];
     });
-  }, [stageAccountRemoval]);
+  }, [deviceScope, stageAccountRemoval]);
 
   const loadAccounts = React.useCallback(async () => {
     const requestId = ++accountsLoadRequestRef.current;
@@ -221,7 +228,11 @@ export function useAccountsSnapshot(
       onAccount: (account) => {
         cancelAccountRemoval(getAccountRef(account));
         handlersRef.current.onAccountLive?.(account);
-        setAccounts((current) => mergeSingleAccount(current, account));
+        setAccounts((current) => {
+          const next = mergeSingleAccount(current, account);
+          writeRouteSnapshot(deviceScope, 'accounts', next);
+          return next;
+        });
       },
       onAccountRemoved: (event: AccountRemovedEvent) => {
         const removedAccount = accountsRef.current.find((account) => (

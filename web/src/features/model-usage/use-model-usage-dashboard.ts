@@ -4,8 +4,17 @@ import { useUsageFilters } from './use-usage-filters';
 import type { Dayjs } from 'dayjs';
 import { providerNames } from '@/components/chat/provider-registry';
 import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
+import { readRouteSnapshot, writeRouteSnapshot } from '@/services/route-data-cache';
 import { useUrlTab } from '@/hooks/use-url-tab';
 import api, { accountsAPI, modelUsageAPI } from '@/services/api';
+
+interface UsageDashboardSnapshotCache {
+  stats: ModelUsageStats;
+  models: ModelUsageModelRow[];
+  sessions: ModelUsageSessionRow[];
+  modelOptions: ModelUsageModelRow[];
+  trend: ModelUsageTrend;
+}
 import type {
   Account,
   ModelUsageBreakdownResponse,
@@ -62,15 +71,29 @@ export function useModelUsageDashboard() {
   const [source, selectSource] = useUrlTab(['gateway', 'combined'] as const, 'gateway', 'scope');
   const gatewayOnly = !overview || source === 'gateway';
   const scope = useRef(activeScope()).current;
-  const [modelOptions, setModelOptions] = useState<ModelUsageModelRow[]>([]);
-  const [stats, setStats] = useState<ModelUsageStats>(EMPTY_USAGE_STATS);
-  const [models, setModels] = useState<ModelUsageModelRow[]>([]);
-  const [sessions, setSessions] = useState<ModelUsageSessionRow[]>([]);
-  const [trend, setTrend] = useState<ModelUsageTrend>(EMPTY_USAGE_TREND);
-  const [accountsByRef, setAccountsByRef] = useState<Map<string, Account>>(() => new Map());
+  const query = useMemo(() => ({
+    ...buildUsageQuery(range, provider, model), gatewayOnly
+  }), [model, provider, range, gatewayOnly]);
+  const initialCacheKey = useMemo(() => (
+    rangeMode === 'custom'
+      ? `usage:${JSON.stringify({ rangeMode, startMs: query.startMs, endMs: query.endMs, provider, model, gatewayOnly })}`
+      : `usage:${JSON.stringify({ rangeMode, provider, model, gatewayOnly })}`
+  ), [gatewayOnly, model, provider, query.endMs, query.startMs, rangeMode]);
+  const initialSnap = useRef<UsageDashboardSnapshotCache | undefined>(
+    readRouteSnapshot<UsageDashboardSnapshotCache>(scope, initialCacheKey)
+  ).current;
+  const initialAccounts = useRef<Array<[string, Account]> | undefined>(
+    readRouteSnapshot<Array<[string, Account]>>(scope, 'usage:accounts')
+  ).current;
+  const [modelOptions, setModelOptions] = useState<ModelUsageModelRow[]>(() => initialSnap?.modelOptions ?? []);
+  const [stats, setStats] = useState<ModelUsageStats>(() => initialSnap?.stats ?? EMPTY_USAGE_STATS);
+  const [models, setModels] = useState<ModelUsageModelRow[]>(() => initialSnap?.models ?? []);
+  const [sessions, setSessions] = useState<ModelUsageSessionRow[]>(() => initialSnap?.sessions ?? []);
+  const [trend, setTrend] = useState<ModelUsageTrend>(() => initialSnap?.trend ?? EMPTY_USAGE_TREND);
+  const [accountsByRef, setAccountsByRef] = useState<Map<string, Account>>(() => new Map(initialAccounts ?? []));
   const [loading, setLoading] = useState(false);
   const [retryingConnection, setRetryingConnection] = useState(false);
-  const [hasDashboardSnapshot, setHasDashboardSnapshot] = useState(false);
+  const [hasDashboardSnapshot, setHasDashboardSnapshot] = useState(() => Boolean(initialSnap));
   const [dashboardLoadError, setDashboardLoadError] = useState('');
   const [dashboardQueryJob, setDashboardQueryJob] = useState<ModelUsageDashboardQueryJob | null>(null);
   const [scanning, setScanning] = useState(false);
@@ -96,13 +119,13 @@ export function useModelUsageDashboard() {
   const lostJobRestartedRef = useRef(false);
   const loadingRef = useRef(false);
   const lastQueryKeyRef = useRef('');
-  const accountsLoadedRef = useRef(false);
+  const currentCacheKeyRef = useRef(initialCacheKey);
+  currentCacheKeyRef.current = initialCacheKey;
+  const hasSnapshotRef = useRef(Boolean(initialSnap));
+  hasSnapshotRef.current = hasDashboardSnapshot;
+  const accountsLoadedRef = useRef(Boolean(initialAccounts));
   const accountsLoadingRef = useRef(false);
   const mountedRef = useRef(true);
-
-  const query = useMemo(() => ({
-    ...buildUsageQuery(range, provider, model), gatewayOnly
-  }), [model, provider, range, gatewayOnly]);
 
   const latestQueryRef = useRef(query);
   latestQueryRef.current = query;
@@ -130,7 +153,9 @@ export function useModelUsageDashboard() {
       .then((response) => {
         if (!mountedRef.current || activeScope() !== scope) return;
         accountsLoadedRef.current = true;
-        setAccountsByRef(new Map(response.accounts.map((account) => [account.accountRef, account])));
+        const entries = response.accounts.map((account) => [account.accountRef, account] as [string, Account]);
+        writeRouteSnapshot(scope, 'usage:accounts', entries);
+        setAccountsByRef(new Map(entries));
       })
       .catch(() => {})
       .finally(() => {
@@ -160,14 +185,27 @@ export function useModelUsageDashboard() {
     if (!job.id || job.id !== activeDashboardQueryIdRef.current) return;
     setDashboardQueryJob(job);
     if (job.dashboard && job.status === 'succeeded') {
-      setStats(job.dashboard.stats || EMPTY_USAGE_STATS);
+      const nextStats = job.dashboard.stats || EMPTY_USAGE_STATS;
       // A partial price catalogue must not push the most-used model below
       // priced single calls. Match the default token chart on both layouts.
-      setModels([...(job.dashboard.models || [])].sort((a, b) => b.totalTokens - a.totalTokens));
-      setSessions(job.dashboard.sessions || []);
-      setModelOptions(job.dashboard.modelOptions || []);
-      setTrend(job.dashboard.trend || EMPTY_USAGE_TREND);
+      const nextModels = [...(job.dashboard.models || [])].sort((a, b) => b.totalTokens - a.totalTokens);
+      const nextSessions = job.dashboard.sessions || [];
+      const nextOptions = job.dashboard.modelOptions || [];
+      const nextTrend = job.dashboard.trend || EMPTY_USAGE_TREND;
+      setStats(nextStats);
+      setModels(nextModels);
+      setSessions(nextSessions);
+      setModelOptions(nextOptions);
+      setTrend(nextTrend);
       setHasDashboardSnapshot(true);
+      hasSnapshotRef.current = true;
+      writeRouteSnapshot(scope, currentCacheKeyRef.current, {
+        stats: nextStats,
+        models: nextModels,
+        sessions: nextSessions,
+        modelOptions: nextOptions,
+        trend: nextTrend,
+      } satisfies UsageDashboardSnapshotCache);
       setDashboardLoadError('');
       setRetryingConnection(false);
       recoverableLoadErrorRef.current = false;
@@ -175,7 +213,7 @@ export function useModelUsageDashboard() {
       lostJobRestartedRef.current = false;
     }
     if (isUsageDashboardQueryActive(job)) {
-      updateLoading(true);
+      if (!hasSnapshotRef.current) updateLoading(true);
       return;
     }
     updateLoading(false);
@@ -236,7 +274,9 @@ export function useModelUsageDashboard() {
     setDashboardLoadError('');
     setBreakdownTarget(null);
     setBreakdown(null);
-    updateLoading(true);
+    if (!hasSnapshotRef.current || options.quiet === false) {
+      updateLoading(true);
+    }
 
     for (let attempt = 0; attempt <= START_RETRY_DELAYS_MS.length; attempt += 1) {
       try {

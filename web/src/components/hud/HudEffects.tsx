@@ -123,10 +123,72 @@ export default function HudEffects() {
       lastTarget = null;
     };
 
+    let beaconEl: HTMLSpanElement | null = null;
+    let beaconRafId = 0;
+    let siderObserver: MutationObserver | null = null;
+
+    const positionBeacon = () => {
+      beaconRafId = 0;
+      const sider = document.querySelector<HTMLElement>('.ant-pro-sider');
+      const host = sider?.querySelector<HTMLElement>('.ant-layout-sider-children');
+      if (!sider || !host) return;
+      if (getComputedStyle(host).position === 'static') {
+        host.style.position = 'relative';
+      }
+      if (!beaconEl || !host.contains(beaconEl)) {
+        beaconEl?.remove();
+        beaconEl = document.createElement('span');
+        beaconEl.className = 'hud-sider-glide';
+        beaconEl.setAttribute('aria-hidden', 'true');
+        host.appendChild(beaconEl);
+      }
+      const selected = sider.querySelector<HTMLElement>('.ant-menu-item-selected');
+      if (!selected || selected.getClientRects().length === 0) {
+        beaconEl.style.opacity = '0';
+        return;
+      }
+      const hostRect = host.getBoundingClientRect();
+      const itemRect = selected.getBoundingClientRect();
+      const top = Math.round(itemRect.top - hostRect.top + host.scrollTop + 4);
+      const height = Math.max(14, Math.round(itemRect.height - 8));
+      beaconEl.style.height = `${height}px`;
+      beaconEl.style.transform = `translate3d(0, ${top}px, 0)`;
+      beaconEl.style.opacity = '1';
+    };
+
+    const scheduleBeacon = () => {
+      if (!beaconRafId) beaconRafId = window.requestAnimationFrame(positionBeacon);
+    };
+
+    const attachSiderBeacon = () => {
+      const sider = document.querySelector<HTMLElement>('.ant-pro-sider');
+      if (!sider || siderObserver) return;
+      siderObserver = new MutationObserver(scheduleBeacon);
+      siderObserver.observe(sider, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ['class', 'style'],
+      });
+      scheduleBeacon();
+    };
+
     if (supportsFineHover) {
       document.addEventListener('pointermove', onPointerMove, { passive: true });
       document.addEventListener('pointerleave', onLeave, { passive: true });
       window.addEventListener('blur', onLeave, { passive: true });
+      window.addEventListener('resize', scheduleBeacon, { passive: true });
+      window.addEventListener('popstate', scheduleBeacon, { passive: true });
+      attachSiderBeacon();
+      // Catch delayed sider mount after initial auth gate bootstrap
+      const mountRetry = window.setTimeout(attachSiderBeacon, 400);
+      const origDisconnect = observer?.disconnect.bind(observer);
+      if (observer && origDisconnect) {
+        observer.disconnect = () => {
+          window.clearTimeout(mountRetry);
+          origDisconnect();
+        };
+      }
     }
 
     return () => {
@@ -136,7 +198,12 @@ export default function HudEffects() {
         document.removeEventListener('pointermove', onPointerMove);
         document.removeEventListener('pointerleave', onLeave);
         window.removeEventListener('blur', onLeave);
+        window.removeEventListener('resize', scheduleBeacon);
+        window.removeEventListener('popstate', scheduleBeacon);
       }
+      siderObserver?.disconnect();
+      if (beaconRafId) window.cancelAnimationFrame(beaconRafId);
+      beaconEl?.remove();
       if (rafId) window.cancelAnimationFrame(rafId);
       clearSpotlight(activeSpotRef.current);
       activeSpotRef.current = null;

@@ -1,10 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { message } from 'antd';
+import { useActiveDeviceScope } from '@/hooks/use-device-operation-scope';
 import { accountsAPI, managementAPI } from '@/services/api';
+import { readRouteSnapshot, writeRouteSnapshot } from '@/services/route-data-cache';
 import type { Account, ManagementAccount, ManagementMetrics, ManagementStatus } from '@/types';
 import { gatewayRequestLink } from '@/features/model-usage/gateway-request-window';
 import { countHealthyAccounts } from '@/features/accounts/account-state';
 import { buildProviderRows, buildRouteRows } from './dashboard-presentation';
+
+interface DashboardCachePayload {
+  status: ManagementStatus | null;
+  snapshot: ManagementMetrics | null;
+  accounts: ManagementAccount[];
+  webuiAccounts: Account[];
+  webuiAccountsLoaded: boolean;
+  statusReceivedAt: number;
+}
 
 // 账号口径数据（/v0/webui/accounts）的刷新节流：跟随管理快照节奏，但不至于每帧都打一次接口。
 const WEBUI_ACCOUNTS_MIN_INTERVAL_MS = 15000;
@@ -19,16 +30,20 @@ export type DashboardLiveState = 'connecting' | 'live' | 'degraded';
  * - 账号健康口径与账号页一致（accountsAPI.list + countHealthyAccounts）。
  */
 export function useGatewayDashboard() {
-  const [status, setStatus] = useState<ManagementStatus | null>(null);
+  const deviceScope = useActiveDeviceScope();
+  const initialCache = useRef<DashboardCachePayload | undefined>(
+    readRouteSnapshot<DashboardCachePayload>(deviceScope, 'dashboard')
+  ).current;
+  const [status, setStatus] = useState<ManagementStatus | null>(() => initialCache?.status ?? null);
   // Old servers count all HTTP traffic, including the dashboard's own reads.
   // A path filter cannot recover generation-level success, retries or WS turns.
-  const [snapshot, setSnapshot] = useState<ManagementMetrics | null>(null);
+  const [snapshot, setSnapshot] = useState<ManagementMetrics | null>(() => initialCache?.snapshot ?? null);
   const metrics = snapshot?.requestScope === 'gateway' ? snapshot : null;
   const needsGatewayUpdate = Boolean(snapshot && !metrics);
-  const [accounts, setAccounts] = useState<ManagementAccount[]>([]);
+  const [accounts, setAccounts] = useState<ManagementAccount[]>(() => initialCache?.accounts ?? []);
   // 账号健康口径与账号页一致：全部持久化账号（/v0/webui/accounts）+ getAccountDisplayState。
-  const [webuiAccounts, setWebuiAccounts] = useState<Account[]>([]);
-  const [webuiAccountsLoaded, setWebuiAccountsLoaded] = useState(false);
+  const [webuiAccounts, setWebuiAccounts] = useState<Account[]>(() => initialCache?.webuiAccounts ?? []);
+  const [webuiAccountsLoaded, setWebuiAccountsLoaded] = useState(() => Boolean(initialCache?.webuiAccountsLoaded));
   const webuiAccountsFetchedAtRef = useRef(0);
   const accountsSequence = useRef(0);
   const snapshotSequence = useRef(0);
@@ -36,11 +51,26 @@ export function useGatewayDashboard() {
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [cooldownClearing, setCooldownClearing] = useState(false);
-  const [liveState, setLiveState] = useState<DashboardLiveState>('connecting');
-  const [statusReceivedAt, setStatusReceivedAt] = useState(0);
+  const [liveState, setLiveState] = useState<DashboardLiveState>(() => (
+    initialCache?.status ? 'live' : 'connecting'
+  ));
+  const [statusReceivedAt, setStatusReceivedAt] = useState(() => initialCache?.statusReceivedAt ?? 0);
   const [uptimeTickMs, setUptimeTickMs] = useState(() => Date.now());
-  const snapshotReceivedAtRef = useRef(0);
+  const snapshotReceivedAtRef = useRef(initialCache?.statusReceivedAt ?? 0);
   const refreshFallbackTimerRef = useRef<number | null>(null);
+  const cacheRef = useRef<DashboardCachePayload>({
+    status: initialCache?.status ?? null,
+    snapshot: initialCache?.snapshot ?? null,
+    accounts: initialCache?.accounts ?? [],
+    webuiAccounts: initialCache?.webuiAccounts ?? [],
+    webuiAccountsLoaded: Boolean(initialCache?.webuiAccountsLoaded),
+    statusReceivedAt: initialCache?.statusReceivedAt ?? 0,
+  });
+
+  const persistCache = useCallback((patch: Partial<DashboardCachePayload>) => {
+    cacheRef.current = { ...cacheRef.current, ...patch };
+    writeRouteSnapshot(deviceScope, 'dashboard', cacheRef.current);
+  }, [deviceScope]);
 
   function clearRefreshFallbackTimer() {
     if (refreshFallbackTimerRef.current === null) return;
@@ -60,14 +90,15 @@ export function useGatewayDashboard() {
       setAccountError('');
       setWebuiAccounts(result.accounts);
       setWebuiAccountsLoaded(true);
+      persistCache({ webuiAccounts: result.accounts, webuiAccountsLoaded: true });
     } catch (_error) {
-      if (sequence === accountsSequence.current) {
+      if (sequence === accountsSequence.current && !cacheRef.current.webuiAccountsLoaded) {
         setAccountError('账号状态读取失败，请刷新');
         setWebuiAccountsLoaded(false);
         setWebuiAccounts([]);
       }
     }
-  }, []);
+  }, [persistCache]);
 
   function applyDashboardSnapshot(
     nextStatus: ManagementStatus,
@@ -84,12 +115,18 @@ export function useGatewayDashboard() {
     setLiveState('live');
     setLoading(false);
     setLoadError('');
+    persistCache({
+      status: nextStatus,
+      snapshot: nextMetrics,
+      accounts: nextAccounts || [],
+      statusReceivedAt: receivedAt,
+    });
     clearRefreshFallbackTimer();
     void refreshWebuiAccounts();
   }
 
   const loadDashboard = useCallback(async (options: { showLoading?: boolean; quietError?: boolean } = {}) => {
-    const showLoading = Boolean(options.showLoading);
+    const showLoading = Boolean(options.showLoading) && !cacheRef.current.status;
     const quietError = Boolean(options.quietError);
     const sequence = ++snapshotSequence.current;
     if (showLoading) {
@@ -110,6 +147,12 @@ export function useGatewayDashboard() {
       setStatusReceivedAt(receivedAt);
       setLiveState('degraded');
       setLoadError('');
+      persistCache({
+        status: nextStatus,
+        snapshot: nextMetrics,
+        accounts: nextAccounts.accounts || [],
+        statusReceivedAt: receivedAt,
+      });
       void refreshWebuiAccounts();
     } catch (error: any) {
       if (sequence !== snapshotSequence.current) return;
@@ -126,8 +169,10 @@ export function useGatewayDashboard() {
   }, [refreshWebuiAccounts]);
 
   useEffect(() => {
-    setLoading(true);
-    void refreshWebuiAccounts({ force: true });
+    if (!cacheRef.current.status) {
+      setLoading(true);
+    }
+    void refreshWebuiAccounts({ force: !cacheRef.current.webuiAccountsLoaded });
     const initialFallbackTimer = window.setTimeout(() => {
       if (snapshotReceivedAtRef.current > 0) return;
       setLiveState('degraded');
@@ -135,7 +180,7 @@ export function useGatewayDashboard() {
     }, 2500);
     const watcher = managementAPI.watch({
       onConnected: () => {
-        setLiveState('connecting');
+        if (!cacheRef.current.status) setLiveState('connecting');
       },
       onSnapshot: ({ status: nextStatus, metrics: nextMetrics, accounts: nextAccounts }) => {
         applyDashboardSnapshot(nextStatus, nextMetrics, nextAccounts || []);

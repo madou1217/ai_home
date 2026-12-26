@@ -8,9 +8,10 @@ import PageScaffold from '@/components/ui/PageScaffold';
 import SettingStatusTag from '@/components/ui/SettingStatusTag';
 import HudStateView from '@/components/hud/HudStateView';
 import { useOpenSessionTerminal } from '@/features/web-terminal/use-open-session-terminal';
-import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
+import { useDeviceOperationScope, useActiveDeviceScope } from '@/hooks/use-device-operation-scope';
 import { useFlipReorder } from '@/hooks/use-flip-reorder';
 import { globalSessionsAPI } from '@/services/api';
+import { readRouteSnapshot, writeRouteSnapshot } from '@/services/route-data-cache';
 import SessionWindowCard, { type SessionUpdateSignal } from './SessionWindowCard';
 import WindowConversation from './WindowConversation';
 import {
@@ -91,24 +92,32 @@ function isSameSnapshot(prev: SessionSnapshot, next: SessionSnapshot): boolean {
 
 export default function SessionWindows({ focusSessionKey = '' }: { focusSessionKey?: string }) {
   const { isCurrent } = useDeviceOperationScope();
+  const deviceScope = useActiveDeviceScope();
   const openTerminal = useOpenSessionTerminal();
-  const [items, setItems] = useState<SessionItem[]>([]);
-  const [initialLoading, setInitialLoading] = useState(true);
+  const initialCache = useRef<{ items: SessionItem[]; syncedAt: number } | undefined>(
+    readRouteSnapshot<{ items: SessionItem[]; syncedAt: number }>(deviceScope, 'session-windows')
+  ).current;
+  const [items, setItems] = useState<SessionItem[]>(() => initialCache?.items ?? []);
+  const [initialLoading, setInitialLoading] = useState(() => !initialCache);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [provider, setProvider] = useState('');
   const [opening, setOpening] = useState('');
   const [discussion, setDiscussion] = useState<SessionItem>();
-  const [lastSyncedAt, setLastSyncedAt] = useState(0);
+  const [lastSyncedAt, setLastSyncedAt] = useState(() => initialCache?.syncedAt ?? 0);
   const [syncSeq, setSyncSeq] = useState(0);
   const [updateSignals, setUpdateSignals] = useState<Record<string, SessionUpdateSignal>>({});
 
   const inFlight = useRef<AbortController | null>(null);
-  const itemsRef = useRef<SessionItem[]>([]);
-  const hasLoadedOnceRef = useRef(false);
-  const prevSnapshotsRef = useRef<Map<string, SessionSnapshot>>(new Map());
-  const prevItemsMapRef = useRef<Map<string, SessionItem>>(new Map());
+  const itemsRef = useRef<SessionItem[]>(initialCache?.items ?? []);
+  const hasLoadedOnceRef = useRef(Boolean(initialCache));
+  const prevSnapshotsRef = useRef<Map<string, SessionSnapshot>>(
+    new Map((initialCache?.items ?? []).map((item) => [item.key, snapshotOf(item)]))
+  );
+  const prevItemsMapRef = useRef<Map<string, SessionItem>>(
+    new Map((initialCache?.items ?? []).map((item) => [item.key, item]))
+  );
   const signalSeqRef = useRef(0);
   const didInitialRevealRef = useRef(false);
   const syncDotRef = useRef<HTMLElement | null>(null);
@@ -164,11 +173,13 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
       prevItemsMapRef.current = nextItemsMap;
       hasLoadedOnceRef.current = true;
 
+      const syncedAt = Date.now();
       setItems(mergedWindows);
       setProvider((value) => mergedWindows.some((item) => item.Provider === value) ? value : '');
-      setLastSyncedAt(Date.now());
+      setLastSyncedAt(syncedAt);
       setSyncSeq((seq) => seq + 1);
       setError('');
+      writeRouteSnapshot(deviceScope, 'session-windows', { items: mergedWindows, syncedAt });
 
       if (!isInitial) {
         setUpdateSignals((prev) => {
@@ -212,7 +223,7 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
         setRefreshing(false);
       }
     }
-  }, [isCurrent]);
+  }, [deviceScope, isCurrent]);
 
   useEffect(() => {
     const onVisible = () => { if (!document.hidden) void load(); };

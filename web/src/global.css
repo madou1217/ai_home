@@ -72,7 +72,45 @@ body {
 }
 
 .ant-pro-sider .ant-layout-sider-children {
+  position: relative;
   border-inline-end: none !important;
+}
+
+/* 侧栏当前项霓虹滑动光柱（2px 细轨，不构成粗竖条装饰） */
+.hud-sider-glide {
+  position: absolute;
+  top: 0;
+  left: 4px;
+  z-index: 4;
+  width: 2px;
+  border-radius: 1px;
+  opacity: 0;
+  pointer-events: none;
+  background: var(--color-accent);
+  box-shadow: 0 0 10px var(--color-accent), 0 0 18px color-mix(in srgb, var(--color-accent) 45%, transparent);
+  transition:
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease;
+}
+
+.ant-pro-sider .ant-menu-item .hud-nav-dom {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ant-pro-sider .ant-menu-item:hover .hud-nav-dom {
+  transform: translate3d(3px, 0, 0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-sider-glide {
+    display: none;
+  }
+  .ant-pro-sider .ant-menu-item .hud-nav-dom,
+  .ant-pro-sider .ant-menu-item:hover .hud-nav-dom {
+    transform: none;
+    transition: none;
+  }
 }
 
 .ant-pro-sider .ant-menu {

@@ -1,5 +1,6 @@
 import { useActiveDeviceScope } from '@/hooks/use-device-operation-scope';
 import { accountReturnRoute } from '@/services/app-navigation';
+import { readRouteSnapshot, writeRouteSnapshot } from '@/services/route-data-cache';
 import { writeClipboardText } from '@/utils/clipboard';
 import ModelCapsuleCard from '@/components/models/ModelCapsuleCard';
 import { EndpointCapabilityTags } from '@/components/models/EndpointCapabilityTags';
@@ -100,7 +101,13 @@ function ModelCatalog() {
   const scopedAccountRef = routeAccountRef;
   const accountScoped = Boolean(scopedProvider && scopedAccountRef);
   const pageScopeKey = accountScoped ? scopedAccountRef : 'global';
-  const [catalog, setCatalog] = useState<WebUiOpenAIModelsResponse | null>(null);
+  const deviceScope = useActiveDeviceScope();
+  const cacheKey = `models:${pageScopeKey}`;
+  const initialCatalog = useRef<WebUiOpenAIModelsResponse | undefined>(
+    readRouteSnapshot<WebUiOpenAIModelsResponse>(deviceScope, cacheKey)
+  ).current;
+  const [catalog, setCatalog] = useState<WebUiOpenAIModelsResponse | null>(() => initialCatalog ?? null);
+  const hasCatalogRef = useRef(Boolean(initialCatalog));
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [catalogJob, setCatalogJob] = useState<WebUiOpenAIModelsJob | null>(null);
@@ -142,11 +149,15 @@ function ModelCatalog() {
   }, [accountScoped, scopedAccountRef]);
 
   const loadModels = useCallback(async (options: { refresh?: boolean; quiet?: boolean } = {}) => {
-    setLoading(true);
+    if (!hasCatalogRef.current || !options.quiet) {
+      setLoading(true);
+    }
     setLoadError('');
     try {
       const payload = await modelsAPI.listOpenAICompatible(buildCatalogRequestOptions());
+      hasCatalogRef.current = true;
       setCatalog(payload);
+      writeRouteSnapshot(deviceScope, cacheKey, payload);
       if (!options.quiet) {
         message.success('模型缓存已重新读取');
       }
@@ -157,7 +168,7 @@ function ModelCatalog() {
     } finally {
       setLoading(false);
     }
-  }, [accountScoped, buildCatalogRequestOptions]);
+  }, [buildCatalogRequestOptions, cacheKey, deviceScope]);
 
   useEffect(() => {
     loadModels({ quiet: true });
@@ -166,7 +177,11 @@ function ModelCatalog() {
   const handleCatalogJobUpdate = useCallback((job: WebUiOpenAIModelsJob) => {
     if (getCatalogJobScopeKey(job) !== pageScopeKey) return;
     setCatalogJob(job);
-    if (job.catalog) setCatalog(job.catalog);
+    if (job.catalog) {
+      hasCatalogRef.current = true;
+      setCatalog(job.catalog);
+      writeRouteSnapshot(deviceScope, cacheKey, job.catalog);
+    }
     if (job.status !== 'succeeded' && job.status !== 'failed') return;
     if (!job.id || completedCatalogJobIdsRef.current.has(job.id)) return;
     completedCatalogJobIdsRef.current.add(job.id);
@@ -175,7 +190,7 @@ function ModelCatalog() {
       return;
     }
     message.error(job.error || '刷新模型目录失败');
-  }, [accountScoped, pageScopeKey]);
+  }, [accountScoped, cacheKey, deviceScope, pageScopeKey]);
 
   useEffect(() => {
     const watcher = modelsAPI.watchOpenAICompatibleRefresh({
@@ -183,12 +198,16 @@ function ModelCatalog() {
         const latest = pickLatestCatalogJob(jobs, pageScopeKey);
         if (!latest) return;
         setCatalogJob(latest);
-        if (latest.catalog) setCatalog(latest.catalog);
+        if (latest.catalog) {
+          hasCatalogRef.current = true;
+          setCatalog(latest.catalog);
+          writeRouteSnapshot(deviceScope, cacheKey, latest.catalog);
+        }
       },
       onJob: handleCatalogJobUpdate
     });
     return () => watcher.close();
-  }, [handleCatalogJobUpdate, pageScopeKey]);
+  }, [cacheKey, deviceScope, handleCatalogJobUpdate, pageScopeKey]);
 
   const refreshModels = useCallback(async () => {
     if (!accountScoped) {

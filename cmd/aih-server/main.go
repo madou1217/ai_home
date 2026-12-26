@@ -191,9 +191,6 @@ func main() {
 	ctx, cancel := context.WithCancel(signalCtx)
 	defer cancel()
 	memtune.ApplyServerDefaults(ctx)
-	// Windows TUN 兼容守护：清理 AIH 自身网络残留，检测到 Clash/mihomo TUN
-	// 回环时自动回退系统代理，不需要用户执行命令或重启系统。
-	startWindowsTunWatchdog(ctx)
 
 	// 远程工作区原生终端：WebUI 用本二进制启动桌面终端，SSH/重连全在 Go 内完成。
 	if len(os.Args) > 1 && os.Args[1] == "__remote-ws" {
@@ -228,6 +225,8 @@ func main() {
 		return
 	}
 
+	// 只在实际 server 入口启动 TUN 守护；__remote-ws 等辅助子进程不重复启动。
+	startWindowsTunWatchdog(ctx)
 	if err := run(ctx, os.Args[1:], defaultCommandRuntime(cancel)); err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "aih-server 启动失败: %v\n", err)
 		os.Exit(1)

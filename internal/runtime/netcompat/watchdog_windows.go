@@ -309,11 +309,17 @@ func clashTunScriptBlock(interfaceName string) string {
 func physicalInterfaceName() string {
 	// 优先选默认路由所在的物理网卡：TUN 开启后 0.0.0.0/0 会经由 Wintun，
 	// 必须排除隧道类适配器；仅按 ifIndex 取第一块 Up 网卡会错绑 Wi-Fi。
-	script := `$routes = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object ifMetric, RouteMetric; ` +
+	script := `$best = $null; $bestMetric = [int]::MaxValue; ` +
+		`$routes = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue; ` +
 		`foreach ($r in $routes) { ` +
 		`$ad = Get-NetAdapter -InterfaceIndex $r.ifIndex -ErrorAction SilentlyContinue; ` +
-		`if ($ad -and $ad.Status -eq 'Up' -and $ad.InterfaceDescription -notmatch 'Tailscale|WireGuard|Wintun|Hyper-V|Meta') { Write-Output $ad.Name; exit } ` +
+		`if (-not $ad -or $ad.Status -ne 'Up') { continue }; ` +
+		`if ($ad.InterfaceDescription -match 'Tailscale|WireGuard|Wintun|Hyper-V|Meta') { continue }; ` +
+		`$ip = Get-NetIPInterface -InterfaceIndex $r.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue; ` +
+		`$m = [int]$r.RouteMetric + $(if ($ip) { [int]$ip.InterfaceMetric } else { 0 }); ` +
+		`if ($m -lt $bestMetric) { $bestMetric = $m; $best = $ad } ` +
 		`}; ` +
+		`if ($best) { Write-Output $best.Name; exit }; ` +
 		`$ad = Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -notmatch 'Tailscale|WireGuard|Wintun|Hyper-V|Meta' } | Sort-Object ifIndex | Select-Object -First 1; if ($ad) { Write-Output $ad.Name }`
 	output, err := runPowerShell(script)
 	if err != nil {

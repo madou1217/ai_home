@@ -85,6 +85,8 @@
 
 .ssh-list-card-facts {
   display: grid;
+  flex: 1 0 auto;
+  align-content: start;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 7px 12px;
   margin-top: 10px;

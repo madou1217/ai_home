@@ -16,8 +16,8 @@ const (
 	Path = "/v1/management/webui/netcompat"
 	// RepairPath 手动触发一次完整修复（改配置/重启核心/重启网卡）。
 	RepairPath = Path + "/repair"
-	// 修复最多包含两次 18s 健康等待和两次 Clash 重启，留足余量。
-	repairTimeout = 90 * time.Second
+	// 修复最多包含两次 18s 健康等待、两次 10s 稳定期校验和两次 Clash 重启，留足余量。
+	repairTimeout = 150 * time.Second
 )
 
 // ErrInvalidDependencies 表示缺少鉴权或数据根。

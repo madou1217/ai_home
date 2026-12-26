@@ -25,7 +25,7 @@ export const netcompatAPI = {
     return response.data.status;
   },
   async repair(): Promise<WindowsTunStatus> {
-    const response = await api.post<StatusResponse>('/webui/netcompat/repair', {}, { timeout: 120_000 });
+    const response = await api.post<StatusResponse>('/webui/netcompat/repair', {}, { timeout: 180_000 });
     return response.data.status;
   }
 };

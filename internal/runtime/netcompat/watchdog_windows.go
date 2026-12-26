@@ -26,8 +26,11 @@ const (
 	autoRepairCooldown = 10 * time.Minute
 	logFreshWindow     = 3 * time.Minute
 	logTailBytes       = 256 << 10
-	scriptMarkerBegin  = "/* AIH-WINDOWS-TUN-BEGIN */"
-	scriptMarkerEnd    = "/* AIH-WINDOWS-TUN-END */"
+	// 修复成功后留出的稳定期：适配器必须持续在线，避免“报了 repaired 又掉线”。
+	stableWindow      = 10 * time.Second
+	stableSampleStep  = 2500 * time.Millisecond
+	scriptMarkerBegin = "/* AIH-WINDOWS-TUN-BEGIN */"
+	scriptMarkerEnd   = "/* AIH-WINDOWS-TUN-END */"
 )
 
 var (
@@ -193,7 +196,7 @@ func repair(aiHomeDir string) Status {
 	status.Message = "Clash 已启动，正在等待 TUN 就绪"
 	status.LastCheckAt = nowMillis()
 	writeStatus(aiHomeDir, status)
-	if waitHealthy(18 * time.Second) {
+	if waitHealthy(18*time.Second) && stableTun(aiHomeDir, &status) {
 		status.State = "repaired"
 		status.Message = "已自动修复 TUN（网卡绑定 + IP DNS + 重启 Clash）"
 		status.LastAction = "repaired"
@@ -205,10 +208,10 @@ func repair(aiHomeDir string) Status {
 		return status
 	}
 	status.State = "repairing"
-	status.Message = "重启 Clash 后仍不通，正在启用/重启物理网卡"
+	status.Message = "TUN 恢复后不稳定，正在启用/重启物理网卡"
 	writeStatus(aiHomeDir, status)
 	restartPhysicalAdapter(interfaceName)
-	if waitHealthy(18 * time.Second) {
+	if waitHealthy(18*time.Second) && stableTun(aiHomeDir, &status) {
 		status.State = "repaired"
 		status.Message = "已自动修复 TUN（重启物理网卡后恢复）"
 		status.LastAction = "repaired"
@@ -329,6 +332,25 @@ func waitHealthy(limit time.Duration) bool {
 			return true
 		}
 		time.Sleep(3 * time.Second)
+	}
+	return probeInternet()
+}
+
+// stableTun 在探测通过后继续观察一段稳定期：TUN 适配器必须持续在线，
+// 期间每次采样都刷新状态（UI 不会显示卡住），结束时再确认一次连通性。
+func stableTun(aiHomeDir string, status *Status) bool {
+	status.Message = "TUN 已恢复，正在确认稳定"
+	status.LastCheckAt = nowMillis()
+	writeStatus(aiHomeDir, *status)
+	deadline := time.Now().Add(stableWindow)
+	for time.Now().Before(deadline) {
+		time.Sleep(stableSampleStep)
+		status.LastCheckAt = nowMillis()
+		writeStatus(aiHomeDir, *status)
+		if !clashTunAdapterUp() {
+			log.Printf("[netcompat] TUN adapter dropped during stabilization")
+			return false
+		}
 	}
 	return probeInternet()
 }

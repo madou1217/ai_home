@@ -136,7 +136,7 @@ func (h platformHooks) Install(ctx context.Context, o Options) error {
 		WebDir:         filepath.Join(o.PackageRoot, "web", "dist"),
 		LogFile:        filepath.Join(o.Home, "logs", "services", "background-supervisor.log"),
 		NodeDependency: pluginhost.EnabledNodeDependency,
-		NodeBinary:     strings.TrimSpace(os.Getenv("AIH_NODE_BIN")),
+		NodeBinary:     resolveInstallNodeBinary(),
 	})
 	return err
 }

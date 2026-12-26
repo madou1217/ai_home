@@ -708,3 +708,19 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 截至该部分证据，唯一主动变更为创建本次恢复timer/service，实验stop累计仍0；后备timer未来可能执行的start不能当作实际已执行或恢复保证。未更改目标unit配置、enable状态、NTP/Hyper-V/Windows设置或手动时钟/频率，没有重启，没有信号回收同伴或自有owner。全W6及后续仍未通过。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-clock-maintenance-execution-v2-20261226/` 的 `failure-live-snapshot/`、`execution-failure-review.json` 和仍在增长的原attempt流。当前只交付有边界的失败状态；维护关闭和证据完整收取继续开放。
+
+
+## 2026-12-27 07:01 仅异常收尾完成；原停服对照与整体W6仍未验收
+
+- 真实用户追加确认原文为「同意仅做异常收尾」。本阶段仅接管失败op `15605155-8cc1-454f-a53c-9e53af2ee227` 的两自有辅助unit与自有执行链，不重放已过期实验票、不新增停服对照、不修改目标unit、enable状态、NTP/Hyper-V/Windows配置或时钟。主owner唯一执行；独立源码审与现场结果分开记录。
+- 06:43新只读快照真实SSH退出0、双流EOF、无采集issues：目标仍active/running、MainPID199、InvocationID `d54b20754b8145e799cadf2b213c3a81`；root1209的boot、start_ticks1342062、完整bootstrap摘要、exe、锁与operation日志FD及内核锁持有关系全部一致。旧PID仅用于定位，没有凭历史PID直接发信号。
+- 经独立固定源码审后，06:54通过新pidfd重新核验并暂停精确root1209，确认其无子进程；只执行两精确辅助unit的非阻塞stop，并轮询确认两者均not-found/inactive/dead、无Job。目标身份与active/running再次核实后，向同一root pidfd发送SIGKILL并观察其退出；没有把pidfd退出当成父进程已reap或已知数值退出码。新cleanup SSH实际退出0、真实回收、双流EOF且无截断。
+- 原本地guest stdout已达到16,777,216B上限；原代码停止读取该pipe却仍等待EOF，不能靠继续等待正常关闭。异常回收仅对重新核验的local3190发SIGKILL，保留原parent3188：其真实wait收据记录exit=-9、actual_reaped=true，原工具会话实际返回247，不伪装exit0。原SSH3193随后自行退出，未对它发信号；其数值退出码没有可恢复的收据。host原stdout/stderr EOF已有旧journal seq2829/2830证明，但host数值退出码仍缺失。
+- 第一次终态复查如实发现残留：原outer sudo1207为T、monitor1208为Z，WSL调用包装层1200/1201仍在，因此当时未报告整链闭合。追加窄范围源码审后，重新核验1207的完整cmdline、exe、start/parent及真实UID字段[1000,0,0,0]，确认唯一子1208已Z、原root1209不存在、维护锁可独占、目标正常及两辅助unit已不存在；仅通过该sudo的pidfd发送一次SIGCONT，让它处理已退出monitor，未恢复原root、未发进程组信号。该helper真实退出0并双流EOF。
+- 07:01最终只读进程表已无原1200/1201/1207/1208/1209和cleanup22639，本地ps亦无3188/3190/3193；目标仍active/running、PID199及InvocationID不变，两辅助unit仍not-found/inactive/dead。两个收尾后快照程序的真实exit=2均保留：它们仅报告「两transient fragment与原1209缺失」这三项预期缺失，不改写成采集exit0，也不将其误当成目标服务失败。
+- 原writer退出后，以原固定hash collector与新有界完整字节收取器交叉核对，八项root文件逐项长度/哈希一致；收取时取得既有维护锁的排他锁。完整root events为23,511,307B，SHA256 `eb79535bd25463286f77bde9882a3bb21a49b4376b913040d632014ad0e7363a`，27,130条记录从seq1连续、无无效记录。504条wire记录的顺序、base64、偏移、最终清单及真实双EOF均核实，未截断。旧16MiB stdout严格等于该root文件前缀，但仍不是完整管道流；原正常complete/outcome与guest EOF没有生成，也没有补造。
+- 完整root日志中的直接变更命令仅seq71的systemd-run；原controller未执行目标stop/start。后备service从seq629起已有systemd状态证明：2026-12-27 00:01:04执行start指令、PID1700、code=exited/status=0。这更新了此前「未来可能start」的历史状态，但目标原已运行，不能称为停服后恢复或重启成功。两轮实验stop累计仍0次，本次与整体W6、后续业务验收仍未通过。
+- 原异常有维护辅助实现的明确缺陷：创建阶段的RemainAfterElapse要求与现场实际不符，恢复清理又复用同一准入guard；另有cap后不再drain却继续等EOF的退出死路。现场transient fragment同时保留RemainAfterElapse=yes及后写的no，与保存的systemd v249源码顺序一致。这是本次辅助执行器的因果证据，不等于已证明ai_home业务代码存在安全漏洞；本轮未修改业务源码、未降低门禁或篡改失败原件。
+- 本阶段仅交付异常收尾，不继续新实验；未编写或运行测试用例。独立终态复核均通过且保留上述证据边界：`review-curie-results-final.json` SHA `8fdc130c16aacebd56646888ee6bd0de1dc277aa20eb60bf2b5e92cf5efb214a`、`review-halley-results-final.json` SHA `c0b9c64693239e51a0b44638497d2d03e1026cabb192bf75835f8ce693355194`。提交只允许本文件新增hunk，所有同伴改动与未跟踪文件保留，ignored证据不入Git。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-clock-maintenance-cleanup-20261227/` 下的真实consent、源码审、cleanup/wrapper-release原始流与exit收据、`closure-partial-before-sudo-release.json`、`exception-closure-result.json`、`root-collection-validation.json`及`root-evidence/`八项原字节。原两轮目录、已消费票据和失败证据全部保留。

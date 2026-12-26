@@ -196,3 +196,13 @@ netcompat 状态 healthy。
   `install_exit=0`，`pkg/` 只剩 `1.0.0-win32-x64-1ca9d94c`，server/CLI 哈希与
   manifest 一致，任务 `HighestAvailable`，`/ui/` 200、netcompat healthy；
   旧版本清理「3 份历史发行文件（释放 295 MB）」，全程无控制台窗口。
+
+## 9. netcompat 状态行按需显示修复入口（2026-12-26）
+
+状态行只在 `detected` / `failed` 时显示「立即修复」；`healthy`、`repaired`、`repairing`
+不再提供多余入口。真机验证（Windows Edge + CDP）：
+- healthy：`TUN 正常 … 上次修复 X 前`，无按钮；
+- 故障注入（Script.js 只读 + 禁用 Clash 适配器）：`检测到网络异常 … 上次修复失败`，
+  按钮出现；
+- 点击后按钮变「正在修复…」，约 20 秒后 `已自动修复 TUN … 上次修复 刚刚`，按钮消失，
+  下一轮回到 `TUN 正常`。

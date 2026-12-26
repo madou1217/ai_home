@@ -495,3 +495,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 下一步是单独审查私有文件系统、动态最终FD选择、daemon退出到同一close恢复的完整故障链；当前不授予任何mount或故障操作。fullscale/natural既有失败状态保持，262144、完整W6、W7、RemoteFS联合验收及R16–R18仍未完成。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-kernel-close-entry-20261226/`内`original-evidence/`、`analysis-summary.json`、`kernel-analysis.json`、`result-independent-review.json`及`attempts/9ee246bdf1f7d279ab1a0706c10b8f27ccfafc8430fbf0ca8302cc8e78ec6374/`。本阶段只提交本台账新增hunk，不带入任何同伴改动、运行源码或测试用例。
+
+
+## 2026-12-26 15:38 私有文件系统正常生命周期实测完成，尚非故障路径
+
+- 在全新任务根执行一次pure-scratch生命周期，operation `be6b6db3-7b79-42fd-9279-a501096d7da1`。没有调用产品、访问identity/witness、写协议历史或变更全局服务；未重用此前kernel或strace票。执行前完成三版独立源码审查，旧未执行版本保留。
+- 子进程PID2958进入`mnt:[4026532227]`，先完成递归private传播核验，再挂载16MiB tmpfs和固定stock mergerfs。实际FUSE mount621、backing mount620；未启用allow_other/allow_root。父namespace身份与完整mountinfo在before/during/after三次采样完全相同。
+- 实际2048B写入与读取一致，SHA `10fc3c51a152e90e5b90319b601d92ccf37290ef53c35ff92507687d8a911a08`；ACL查询为ENODATA61，user扩展属性往返成功，unlink后原FD仍读取原文并close0。仅正常scratch IO，不是原DB挂载或产品Close证据。
+- FUSE view普通卸载exit0，原daemon PID2961/start2498643随后正常exit0；backing普通卸载exit0，两挂载最终均removed-confirmed，无lazy/force回退。自有后代已回收、双PIPE EOF和实际输出同FD封口完成，无异常清理信号或pidfd错误；本任务二进制恢复0600。
+- 原响应46241B，SHA `744d82830c0463d86a937d9b50bd72b5f7100dfd7be3be9d1daf7668540593a1`，33件29771B材料逐项核验。子进程stdout/stderr均为空；260B WSL代理提示仅保留在运输stderr。中间result的publication_pending不冒充最终传输结果。
+- 该结果仅证明正常私有namespace生命周期；dead-FUSE清理、原identity同inode映射、在线最终FD选择及Close-only故障传播仍须另审另验。262144、完整W6及W7→RemoteFS→R16→R17→R18不因此关闭；未获明确授权前仍不改timesyncd。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-private-fs-lifecycle-20261226/`内`original-evidence/`、`local-result-audit.json`、`result-independent-review.json`及`attempts/baacfad6a2648a135c97d8d7871c1d95c132d1aed40900f791057251f6ee10fc/`。本阶段仅提交台账新增hunk，不含运行工件、测试用例或同伴修改。

@@ -93,6 +93,41 @@ export function useControlPlaneServers() {
     syncSavedControlPlaneProfiles(activeControlPlaneId);
   }), [activeControlPlaneId]);
 
+  // 掉线恢复：网络回来或窗口重新可见时静默重探一次，再按 90s 周期刷新，
+  // 避免页面一直停在“离线”而必须手动点“同步全部”。
+  useEffect(() => {
+    let cancelled = false;
+    let inFlight = false;
+    let lastAt = 0;
+    const refreshQuietly = async () => {
+      if (cancelled || inFlight) return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastAt < 30000) return;
+      lastAt = now;
+      inFlight = true;
+      try {
+        const result = await refreshControlPlaneProfileStates(listControlPlaneProfiles());
+        if (!cancelled) syncControlPlaneProfiles(result.profiles, getActiveControlPlaneProfileId());
+      } catch (_error) {
+        // 刷新失败保持上次状态，下个周期再试。
+      } finally {
+        inFlight = false;
+      }
+    };
+    const onVisible = () => { if (document.visibilityState === 'visible') void refreshQuietly(); };
+    window.addEventListener('online', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    const timer = window.setInterval(() => { void refreshQuietly(); }, 90000);
+    void refreshQuietly();
+    return () => {
+      cancelled = true;
+      window.removeEventListener('online', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.clearInterval(timer);
+    };
+  }, []);
+
   /** 仅探测 Server 连通性与 Key 有效性，不写入本地配置。 */
   const probeControlPlane = async (authorizingProfileId: string, values: ControlPlaneServerFormValues) => {
     setProbing(true);

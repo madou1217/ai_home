@@ -85,6 +85,12 @@ type messageDTO struct {
 	// These are never trusted for routing, billing or upstream inference.
 	ClientUsage    json.RawMessage `json:"usage"`
 	ClientRawUsage json.RawMessage `json:"rawUsage"`
+	// ai-sdk 客户端在历史里附带的无协议语义提示（供应商签名缓存、注解）。
+	// 不进入 Canonical，只做有界忽略：长回合的工具/思考历史会带上它们，
+	// 严格拒绝会让「continue」直接 400 Invalid request。
+	ProviderOptions  json.RawMessage `json:"providerOptions"`
+	ProviderMetadata json.RawMessage `json:"providerMetadata"`
+	Annotations      json.RawMessage `json:"annotations"`
 	// WorkBuddy's visible reasoning alias is content, not attribution.
 	VendorReasoning *string `json:"reasoning"`
 	// Content 是字符串、null 或内容块数组。
@@ -117,6 +123,9 @@ type textContentDTO struct {
 	Type string `json:"type"`
 	// Text 是非空可见文本。
 	Text string `json:"text"`
+	// providerOptions/providerMetadata 是 ai-sdk 内容块的无协议语义提示，忽略。
+	ProviderOptions  json.RawMessage `json:"providerOptions"`
+	ProviderMetadata json.RawMessage `json:"providerMetadata"`
 }
 
 // imageContentDTO 是 Chat 图片 URL 内容块。
@@ -125,6 +134,9 @@ type imageContentDTO struct {
 	Type string `json:"type"`
 	// ImageURL 保存实际来源和解析精度。
 	ImageURL imageURLDTO `json:"image_url"`
+	// providerOptions/providerMetadata 是无协议语义的客户端提示，忽略。
+	ProviderOptions  json.RawMessage `json:"providerOptions"`
+	ProviderMetadata json.RawMessage `json:"providerMetadata"`
 }
 
 // imageURLDTO 保存 URL 和解析精度。
@@ -145,12 +157,13 @@ type toolCallDTO struct {
 	Function toolFunctionDTO `json:"function"`
 }
 
-// toolFunctionDTO 保存函数名和 JSON Object 参数字符串。
+// toolFunctionDTO 保存函数名和参数。参数通常是 JSON Object 字符串，但部分
+// ai-sdk 版本在历史里回放为对象；Decoder 会把两种形态都归一成字符串。
 type toolFunctionDTO struct {
 	// Name 是函数工具名。
 	Name string `json:"name"`
-	// Arguments 是编码为字符串的 JSON Object。
-	Arguments string `json:"arguments"`
+	// Arguments 是 JSON Object，字符串或对象形态。
+	Arguments json.RawMessage `json:"arguments"`
 }
 
 // functionToolDTO 是 Chat function 工具定义。

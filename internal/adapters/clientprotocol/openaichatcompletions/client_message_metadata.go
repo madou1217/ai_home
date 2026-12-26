@@ -28,6 +28,19 @@ func validateClientMessageMetadata(message messageDTO, field string) error {
 	if message.StepSeq != nil && (role != "assistant" && role != "tool" || *message.StepSeq < 0) {
 		return invalidField(field + ".stepSeq")
 	}
+	// ai-sdk 的无协议语义提示（供应商签名缓存、注解）：任意角色都只做有界忽略。
+	for _, entry := range []struct {
+		name  string
+		value json.RawMessage
+	}{
+		{"providerOptions", message.ProviderOptions},
+		{"providerMetadata", message.ProviderMetadata},
+		{"annotations", message.Annotations},
+	} {
+		if hasJSONValue(entry.value) && len(entry.value) > 64*1024 {
+			return invalidField(field + "." + entry.name)
+		}
+	}
 	// Accept only the known, bounded accounting metadata of assistant messages.
 	// Do not interpret client-reported usage or project it into Canonical.
 	for _, entry := range []struct {

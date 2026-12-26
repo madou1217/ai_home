@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 
 	"github.com/madou1217/ai_home/application/inferencegateway"
@@ -59,6 +60,9 @@ func writeRequestError(response http.ResponseWriter, err error) {
 
 // writeDecodeError 映射 Adapter 的安全错误类别，不回显字段值。
 func writeDecodeError(response http.ResponseWriter, err error) {
+	// 解码拒绝在客户端只看到稳定文案；把低敏的类别与字段路径记进服务端日志，
+	// 否则「Invalid request」只能靠猜（客户端历史形状无法本地复现时尤其如此）。
+	log.Printf("openai chat decode rejected: %v", err)
 	var decoded *openaichatcompletions.DecodeError
 	var param *string
 	if errors.As(err, &decoded) {

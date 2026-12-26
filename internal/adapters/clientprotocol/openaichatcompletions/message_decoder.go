@@ -114,11 +114,14 @@ func decodeAssistantMessage(
 		contents = append(contents, reasoning)
 	}
 	if hasJSONValue(wireMessage.Content) {
+		// reasoning 单独构成一条有效 assistant 历史时（长回合里常见），空文本是合法的。
+		allowEmpty := len(wireMessage.ToolCalls) > 0 ||
+			(wireMessage.ReasoningContent != nil && *wireMessage.ReasoningContent != "")
 		decoded, err := decodeMessageContent(
 			wireMessage.Content,
 			inference.RoleAssistant,
 			field+".content",
-			len(wireMessage.ToolCalls) > 0,
+			allowEmpty,
 		)
 		if err != nil {
 			return inference.Message{}, err
@@ -155,14 +158,18 @@ func decodeToolResultMessage(
 		len(wireMessage.ToolCalls) > 0 {
 		return inference.Message{}, invalidField(field)
 	}
-	payload, err := decodeMessageContent(
-		wireMessage.Content,
-		inference.RoleUser,
-		field+".content",
-		true,
-	)
-	if err != nil {
-		return inference.Message{}, err
+	var payload []inference.Content
+	if hasJSONValue(wireMessage.Content) {
+		decoded, err := decodeMessageContent(
+			wireMessage.Content,
+			inference.RoleUser,
+			field+".content",
+			true,
+		)
+		if err != nil {
+			return inference.Message{}, err
+		}
+		payload = decoded
 	}
 	result, err := inference.NewToolResultContent(
 		*wireMessage.ToolCallID,
@@ -294,10 +301,16 @@ func decodeToolCalls(
 		if wireCall.Type != "function" {
 			return nil, unsupportedField(callField + ".type")
 		}
+		arguments := []byte(wireCall.Function.Arguments)
+		if text, isString := decodeJSONString(wireCall.Function.Arguments); isString {
+			arguments = []byte(text)
+		} else if !hasJSONValue(wireCall.Function.Arguments) {
+			arguments = nil
+		}
 		call, err := inference.NewToolCallContent(
 			wireCall.ID,
 			wireCall.Function.Name,
-			[]byte(wireCall.Function.Arguments),
+			arguments,
 		)
 		if err != nil {
 			return nil, invalidField(callField)

@@ -7,7 +7,7 @@ import {
 } from "react";
 import { message } from "antd";
 import { ApiOutlined, LaptopOutlined, ReloadOutlined } from "@ant-design/icons";
-import HudStateView from "@/components/hud/HudStateView";
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import Button from "@/components/ui/AppButton";
 import InlineNote from "@/components/ui/InlineNote";
 import { toolkitAPI } from "@/services/api";
@@ -375,12 +375,7 @@ function NetworkConnectorWorkspace({
       ) : null}
 
       {loading && !connectors.length ? (
-        <HudStateView
-          variant="loading"
-          code="CONNECTOR // PROBE"
-          title="正在探测网络连接器..."
-          compact
-        />
+        <HudSkeleton variant="cards" count={4} columns={2} label="正在探测网络连接器" />
       ) : connectors.length ? (
         <div className="toolkit-panel-stack">
           {connectors.length > 1 ? (

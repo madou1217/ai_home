@@ -6,6 +6,7 @@ import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import SettingStatusTag from '@/components/ui/SettingStatusTag';
 import HudStateView from '@/components/hud/HudStateView';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import { resolveOrderedDirection, useSurfaceSwitch } from '@/hooks/use-surface-switch';
 import GuidedCommandPanel, {
   type GuidedCommandTask
@@ -113,7 +114,7 @@ export default function ToolkitInstallGuide() {
         {loading && !data ? (
           <section className="toolkit-guide-page hud-panel">
             <div className="toolkit-loading">
-              <HudStateView variant="loading" code="SYS // PLAYBOOK" title="正在加载安装指南…" />
+              <HudSkeleton variant="split" label="正在加载安装指南" />
             </div>
           </section>
         ) : data ? (

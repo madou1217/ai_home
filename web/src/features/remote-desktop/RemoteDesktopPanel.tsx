@@ -23,6 +23,7 @@ import {
 } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import { writeToolkitPanel } from '@/pages/toolkit-url-state';
 import {
   createRemoteDesktopAPI,
@@ -481,6 +482,10 @@ function RemoteDesktopWorkspace() {
         <InlineNote tone="error">最近连接异常：{bridge.lastError}</InlineNote>
       ) : null}
 
+      {loading && !local && hosts.loading && hosts.options.length === 0 ? (
+        <HudSkeleton variant="cards" count={4} columns={2} label="正在读取远程桌面状态" />
+      ) : (
+      <>
       <Card
         size="small"
         title={
@@ -917,6 +922,8 @@ function RemoteDesktopWorkspace() {
           </Space>
         </Card>
       ) : null}
+      </>
+      )}
 
       <Modal
         title="添加备用中继节点 (aih-relay)"

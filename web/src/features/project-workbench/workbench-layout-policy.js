@@ -10,8 +10,8 @@ export function resolveLayoutMode(mobile) {
 }
 
 // 最小栏宽取值保证 1440×900 展开三栏时各栏比例均衡且不挤压中栏。
-export const MIN_COLUMN_WIDTH = Object.freeze({ left: 220, center: 360, right: 320 });
-export const DEFAULT_COLUMN_WIDTHS = Object.freeze({ left: 276, right: 392 });
+export const MIN_COLUMN_WIDTH = Object.freeze({ left: 220, center: 420, right: 320 });
+export const DEFAULT_COLUMN_WIDTHS = Object.freeze({ left: 268, right: 376 });
 // 每条分隔条的命中宽度（px），计算可用宽度时需从容器宽度中扣除。
 export const DIVIDER_WIDTH = 6;
 // 折叠态栏宽：收成 36px 栏头条（chevron + 纵向标签），与栏工具行高度一致。
@@ -65,12 +65,15 @@ export function clampColumnWidths(widths, availableWidth, visibility) {
   const leftWanted = vis.left ? widths.left : 0;
   const rightWanted = vis.right ? widths.right : 0;
   if (leftWanted + rightWanted <= budget) return widths;
+  // 左栏若因历史持久化过度拉宽，先收敛左栏（不超过预算 44%），避免挤扁中栏和裁切右栏工具按钮。
+  const leftCapped = vis.left && vis.right
+    ? Math.min(widths.left, Math.max(MIN_COLUMN_WIDTH.left, Math.round(budget * 0.44)))
+    : widths.left;
   const right = vis.right
-    ? Math.max(MIN_COLUMN_WIDTH.right, Math.min(widths.right, budget - leftWanted))
+    ? Math.max(MIN_COLUMN_WIDTH.right, Math.min(widths.right, budget - (vis.left ? leftCapped : 0)))
     : widths.right;
-  // 左栏钳制基于已收窄的右栏（与旧版两栏全可见时的语义一致）。
   const left = vis.left
-    ? Math.max(MIN_COLUMN_WIDTH.left, Math.min(widths.left, budget - (vis.right ? right : 0)))
+    ? Math.max(MIN_COLUMN_WIDTH.left, Math.min(leftCapped, budget - (vis.right ? right : 0)))
     : widths.left;
   return { left, right };
 }
@@ -101,7 +104,7 @@ export function restoreColumnLayout(data) {
   }
   return {
     widths: {
-      left: Math.max(MIN_COLUMN_WIDTH.left, Math.round(left)),
+      left: Math.min(Math.max(MIN_COLUMN_WIDTH.left, Math.round(left)), 460),
       right: Math.max(MIN_COLUMN_WIDTH.right, Math.round(right)),
     },
     collapsed: {

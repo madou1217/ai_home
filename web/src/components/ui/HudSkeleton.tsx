@@ -10,7 +10,10 @@ export type HudSkeletonVariant =
   | 'session-cards'
   | 'table'
   | 'cards'
-  | 'split';
+  | 'split'
+  | 'list'
+  | 'code'
+  | 'chat';
 
 export interface HudSkeletonProps {
   variant: HudSkeletonVariant;
@@ -32,6 +35,9 @@ const DEFAULT_LABELS: Record<HudSkeletonVariant, string> = {
   table: '正在读取列表数据',
   cards: '正在读取卡片数据',
   split: '正在读取工作区配置',
+  list: '正在读取列表',
+  code: '正在读取代码内容',
+  chat: '正在连接会话内容',
 };
 
 function Bar({
@@ -293,6 +299,74 @@ function UsageChartsSkeleton() {
   );
 }
 
+const CODE_WIDTHS = ['58%', '76%', '44%', '84%', '66%', '38%', '72%', '54%', '80%', '48%', '62%', '70%'];
+const LIST_WIDTHS = ['62%', '78%', '48%', '72%', '56%', '84%', '66%', '52%', '74%', '60%'];
+
+function ListSkeleton({ count = 7, compact = false }: { count?: number; compact?: boolean }) {
+  return (
+    <div className="hud-skel-list">
+      {Array.from({ length: count }).map((_, idx) => (
+        <div
+          className={`hud-skel-list-row${compact ? ' hud-skel-list-row--compact' : ''}`}
+          key={idx}
+        >
+          <Bar size="avatar" style={{ width: compact ? 18 : 24, height: compact ? 18 : 24 }} />
+          <div className="hud-skel-stack" style={{ gap: compact ? 4 : 6 }}>
+            <Bar size={compact ? 'sm' : 'md'} width={LIST_WIDTHS[idx % LIST_WIDTHS.length]} />
+            {!compact || idx % 2 === 0 ? <Bar size="sm" width={`${32 + (idx % 3) * 14}%`} /> : null}
+          </div>
+          <Bar size="pill" width={compact ? '28px' : '48px'} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function CodeSkeleton({ count = 10, compact = false }: { count?: number; compact?: boolean }) {
+  return (
+    <div className={`${compact ? '' : 'hud-skel-panel '}hud-skel-code`}>
+      {Array.from({ length: count }).map((_, idx) => {
+        const indent = (idx % 4 === 1 || idx % 4 === 2) ? 16 : idx % 4 === 3 ? 28 : 0;
+        return (
+          <div className="hud-skel-code-line" key={idx}>
+            <Bar size="sm" width="24px" />
+            <Bar
+              size="sm"
+              width={CODE_WIDTHS[idx % CODE_WIDTHS.length]}
+              style={indent ? { marginLeft: indent, maxWidth: `calc(100% - ${indent}px)` } : undefined}
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function ChatSkeleton({ count = 3 }: { count?: number }) {
+  return (
+    <div className="hud-skel-chat">
+      {Array.from({ length: count }).map((_, idx) => (
+        <div key={idx} className="hud-skel" style={{ gap: 14 }}>
+          <div className="hud-skel-chat-msg hud-skel-chat-msg--user">
+            <div className="hud-skel-panel hud-skel-chat-bubble hud-skel-chat-bubble--user">
+              <Bar size="md" width={idx % 2 === 0 ? '86%' : '68%'} />
+              <Bar size="sm" width={idx % 2 === 0 ? '54%' : '42%'} />
+            </div>
+          </div>
+          <div className="hud-skel-chat-msg">
+            <Bar size="avatar" />
+            <div className="hud-skel-panel hud-skel-chat-bubble">
+              <Bar size="md" width="92%" />
+              <Bar size="md" width={idx % 2 === 0 ? '78%' : '84%'} />
+              <Bar size="sm" width="46%" />
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function HudSkeleton({
   variant,
   count,
@@ -369,6 +443,9 @@ export function HudSkeleton({
       {variant === 'table' ? <TableSkeleton rows={count ?? 5} columns={columns ?? 6} /> : null}
       {variant === 'cards' ? <GenericCardsSkeleton count={count ?? 4} columns={columns ?? 2} /> : null}
       {variant === 'split' ? <SplitSkeleton rows={count ?? 5} /> : null}
+      {variant === 'list' ? <ListSkeleton count={count ?? 7} compact={compact} /> : null}
+      {variant === 'code' ? <CodeSkeleton count={count ?? 10} compact={compact} /> : null}
+      {variant === 'chat' ? <ChatSkeleton count={count ?? 3} /> : null}
 
       {variant === 'usage' ? (
         <>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Empty, Select, Spin, Switch, Tag, Tooltip } from 'antd';
+import { Empty, Select, Switch, Tag, Tooltip } from 'antd';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import { BranchesOutlined, EyeOutlined, ReloadOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import FileTypeIcon from '@/components/chat/FileTypeIcon';
@@ -171,9 +172,11 @@ function ProjectReview({
           description="支持双栏行号、增删高亮与语法着色。"
         />
       ) : diffLoading ? (
-        <div className={styles.filesCentered}><Spin size="small" /></div>
+        <div className={styles.filesSkeletonPad}>
+          <HudSkeleton variant="code" count={10} compact label="正在读取 Diff" />
+        </div>
       ) : (
-        <>
+        <div key={selected.file.path} className={styles.diffContentEnter}>
           <div className={styles.diffHeader}>
             {mobile ? <Button size="small" onClick={() => setSelected(null)}>返回</Button> : null}
             <span className={styles.diffHeaderPath} title={selected.file.path}>{selected.file.path}</span>
@@ -220,7 +223,7 @@ function ProjectReview({
               skin="hud"
             />
           )}
-        </>
+        </div>
       )}
     </section>
   );
@@ -275,7 +278,11 @@ function ProjectReview({
           </div>
         ) : null}
 
-        {loading && !summary ? <div className={styles.filesCentered}><Spin size="small" /></div> : null}
+        {loading && !summary ? (
+          <div className={styles.filesSkeletonPad}>
+            <HudSkeleton variant="list" count={6} compact label="正在读取 Git 变更" />
+          </div>
+        ) : null}
         {error ? <InlineNote tone="error" description={error}>无法读取 Git 状态</InlineNote> : null}
         {!loading && !error && notRepo ? (
           <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前目录不是 Git 仓库" />

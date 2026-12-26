@@ -3,7 +3,7 @@ import { useActiveDeviceScope } from '@/hooks/use-device-operation-scope';
 import { isPluginTargetCurrent } from '@/services/plugin-control-client';
 import { message, Segmented } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
-import HudStateView from '@/components/hud/HudStateView';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import { SettingSection } from '@/components/ui/SettingSection';
@@ -147,7 +147,7 @@ function AppManagerWorkspace({ appIds, embedded = false }: AppManagerProps) {
         </InlineNote>
       ) : null}
       {loading && !data ? (
-        <HudStateView variant="loading" code="APPS // INVENTORY" title="正在探测主机应用清单..." compact />
+        <HudSkeleton variant="cards" count={6} columns={3} label="正在探测主机应用清单" />
       ) : data ? (
         <div className="toolkit-panel-stack">
           {!embedded ? <ToolkitStatusTrack

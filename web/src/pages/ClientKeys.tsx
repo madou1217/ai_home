@@ -163,7 +163,7 @@ const ClientKeysPanel: React.FC = () => {
   }, [isCurrent]);
 
   const [rows, setRows] = useState<ClientKeyRow[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [panelFeedback, setPanelFeedback] = useState<InlineFeedback | null>(null);
   const [togglingKeyId, setTogglingKeyId] = useState('');
 

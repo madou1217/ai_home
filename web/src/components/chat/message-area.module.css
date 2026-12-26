@@ -430,26 +430,61 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--hos-space-8);
+  padding: clamp(14px, 3vw, 28px);
   background: var(--color-bg);
+}
+
+@keyframes emptyCardEntrance {
+  from { opacity: 0; transform: translate3d(0, 10px, 0) scale(0.975); }
+  to { opacity: 1; transform: none; }
 }
 
 .emptyCardHarmony {
   /* 外层同时挂全局 .hud-panel（切角 + 角标 + 半透明底），这里只定布局 */
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
   width: 100%;
   min-width: 0;
-  max-width: 460px;
+  max-width: 480px;
   overflow: hidden;
-  padding: var(--hos-space-10) var(--hos-space-8);
+  padding: clamp(22px, 3vw, 32px) clamp(18px, 2.5vw, 28px);
   border-radius: 0;
   background: var(--hud-panel-bg);
-  border: 1px solid var(--color-border);
-  box-shadow: none;
-  animation: harmonyFadeIn var(--motion-slow) var(--ease-standard);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 24%, var(--color-border));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-accent) 24%, transparent);
+  animation: emptyCardEntrance 240ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+.emptyEyebrow {
+  margin-bottom: var(--hos-space-1-5);
+  color: var(--color-faint);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.emptyProjectBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin: 0 0 var(--hos-space-3);
+  padding: 3px 10px;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 32%, var(--color-border));
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--color-accent) 9%, var(--color-surface-sunken));
+  color: var(--color-accent);
+  font-family: var(--font-mono);
+  font-size: var(--hos-text-caption);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @keyframes harmonyFadeIn {
@@ -467,16 +502,23 @@
 .emptyPathCard {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: var(--hos-space-1);
+  align-items: stretch;
+  gap: var(--hos-space-1-5);
   width: 100%;
   min-width: 0;
-  margin: var(--hos-space-1) 0 var(--hos-space-3);
+  margin: 0 0 var(--hos-space-3-5);
   padding: var(--hos-space-2) var(--hos-space-3);
   border: 1px solid color-mix(in srgb, var(--color-accent) 28%, var(--color-border));
   border-radius: 2px;
   background: var(--color-surface-sunken);
   text-align: left;
+}
+
+.emptyPathHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .emptyPathLabel {
@@ -489,6 +531,27 @@
   white-space: nowrap;
 }
 
+.emptyPathCopyBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.emptyPathCopyBtn:hover {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
 .emptyPathValue {
   width: 100%;
   min-width: 0;
@@ -498,6 +561,30 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
   word-break: break-all;
+}
+
+.emptyCapabilityGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  margin: 0 0 var(--hos-space-5);
+}
+
+.emptyCapabilityChip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--color-surface-sunken) 85%, transparent);
+  color: var(--color-muted-strong);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 .emptyIconBadgeHarmony {
@@ -598,8 +685,14 @@
 /* =============================================================================
  * QueueDock 排队消息卡片
  * ========================================================================== */
+@keyframes queueDockIn {
+  from { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+
 .queueDock {
   padding: var(--hos-space-2-5) var(--hos-space-3-5) !important;
+  animation: queueDockIn 220ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 .queueItem {
@@ -621,6 +714,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .emptyCardHarmony,
+  .queueDock {
+    animation: none;
+  }
   .emptyPromptChip:active {
     transform: none;
   }

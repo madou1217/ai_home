@@ -48,25 +48,28 @@
 .hud-skel-bar {
   display: block;
   border-radius: 2px;
-  background-color: color-mix(in srgb, var(--color-accent) 5%, var(--color-surface-sunken));
+  background-color: color-mix(in srgb, var(--color-accent) 8%, var(--color-surface-sunken));
   background-image: linear-gradient(
     90deg,
-    color-mix(in srgb, var(--color-accent) 4%, var(--color-surface-sunken)) 20%,
-    color-mix(in srgb, var(--color-accent) 12%, var(--color-surface-sunken)) 48%,
-    color-mix(in srgb, var(--color-accent) 4%, var(--color-surface-sunken)) 76%
+    color-mix(in srgb, var(--color-accent) 8%, var(--color-surface-sunken)) 20%,
+    color-mix(in srgb, var(--color-accent) 20%, var(--color-surface-sunken)) 48%,
+    color-mix(in srgb, var(--color-accent) 8%, var(--color-surface-sunken)) 76%
   );
   background-size: 260% 100%;
   background-repeat: no-repeat;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 7%, transparent);
   animation: hud-skel-sheen 1.85s ease-in-out infinite;
 }
 
 [data-theme='light'] .hud-skel-bar {
+  background-color: color-mix(in srgb, var(--color-accent) 5%, rgba(15, 23, 42, 0.05));
   background-image: linear-gradient(
     90deg,
     color-mix(in srgb, var(--color-accent) 4%, rgba(15, 23, 42, 0.05)) 20%,
-    color-mix(in srgb, var(--color-accent) 11%, rgba(15, 23, 42, 0.08)) 48%,
+    color-mix(in srgb, var(--color-accent) 12%, rgba(15, 23, 42, 0.1)) 48%,
     color-mix(in srgb, var(--color-accent) 4%, rgba(15, 23, 42, 0.05)) 76%
   );
+  box-shadow: none;
 }
 
 .hud-skel-bar--sm { height: 10px; }
@@ -350,6 +353,77 @@
   gap: 12px;
   padding-bottom: 10px;
   border-bottom: 1px solid color-mix(in srgb, var(--color-border) 75%, transparent);
+}
+
+/* ── Compact list skeleton (file tree / git changes / clipboard) ── */
+.hud-skel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hud-skel-list-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--color-border) 68%, transparent);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--color-surface) 76%, transparent);
+}
+
+.hud-skel-list-row--compact {
+  padding: 5px 6px;
+  border-color: color-mix(in srgb, var(--color-border) 48%, transparent);
+}
+
+/* ── Code / diff line skeleton ── */
+.hud-skel-code {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+}
+
+.hud-skel-code-line {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+/* ── Chat / Work timeline skeleton ── */
+.hud-skel-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 780px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 20px 16px;
+}
+
+.hud-skel-chat-msg {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.hud-skel-chat-msg--user {
+  justify-content: flex-end;
+}
+
+.hud-skel-chat-bubble {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.hud-skel-chat-bubble--user {
+  flex: 0 1 62%;
+  align-items: flex-end;
 }
 
 @media (max-width: 1200px) {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Empty, Input, message, Spin, Tooltip, Tree } from 'antd';
+import { Empty, Input, message, Tooltip, Tree } from 'antd';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import type { TreeDataNode } from 'antd';
 import {
   BranchesOutlined,
@@ -333,7 +334,9 @@ function ProjectFiles({
         </div>
 
         {loading && treeData.length === 0 ? (
-          <div className={styles.filesCentered}><Spin size="small" /></div>
+          <div className={styles.filesSkeletonPad}>
+            <HudSkeleton variant="list" count={10} compact label="正在读取文件树" />
+          </div>
         ) : treeError ? (
           <InlineNote
             tone="error"

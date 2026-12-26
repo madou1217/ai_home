@@ -424,6 +424,23 @@
   letter-spacing: 0.04em;
 }
 .filesCentered { display: flex; flex: 1; align-items: center; justify-content: center; }
+.filesSkeletonPad { flex: 1; min-height: 0; overflow: hidden; padding: 10px 10px 14px; }
+@keyframes filesPreviewSlideIn {
+  from { opacity: 0; transform: translate3d(18px, 0, 0); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes diffContentIn {
+  from { opacity: 0; transform: translate3d(8px, 0, 0); }
+  to { opacity: 1; transform: none; }
+}
+.diffContentEnter {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  animation: diffContentIn 180ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
 .filesPreviewOverlay {
   position: absolute;
   z-index: 2;
@@ -433,7 +450,7 @@
   flex-direction: column;
   background: var(--hos-surface-raised);
   inset: 0;
-  animation: global(aih-fade-in) var(--motion-base) var(--ease-standard) backwards;
+  animation: filesPreviewSlideIn 220ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 .filesPreviewBar {
   display: flex;
@@ -477,6 +494,7 @@
 .reviewBranch strong { overflow: hidden; font-family: var(--font-mono); color: var(--color-accent); text-overflow: ellipsis; white-space: nowrap; }
 .reviewUpstream {
   display: flex;
+  min-width: 0;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -486,9 +504,18 @@
   font-family: var(--font-mono);
   font-size: var(--hos-text-caption);
 }
+.reviewUpstream > span:first-child {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .reviewUpstreamCounts {
+  flex: 0 0 auto;
   color: var(--color-muted);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .reviewGroups { min-height: 0; flex: 1; overflow: auto; }
 .reviewGroupTitle { display: flex; align-items: center; justify-content: space-between; padding: var(--hos-space-2) var(--hos-space-3) var(--hos-space-1); color: var(--color-faint); font-family: var(--font-mono); font-size: var(--hos-text-micro); font-weight: var(--weight-semibold); letter-spacing: var(--tracking-caps); text-transform: uppercase; }
@@ -649,12 +676,14 @@
 /* 栏工具行（36px）：左侧 segmented 胶囊 tab，右侧内联当前面板动作区。 */
 .columnToolbar {
   display: flex;
+  min-width: 0;
   height: 36px;
   flex: 0 0 36px;
   align-items: center;
   justify-content: space-between;
   gap: var(--hos-space-2);
   padding: 0 var(--hos-space-2);
+  overflow: hidden;
   border-bottom: 1px solid var(--hos-border);
 }
 .columnTabs {
@@ -699,15 +728,21 @@
 .columnToolbarActions {
   display: inline-flex;
   min-width: 0;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   align-items: center;
   gap: var(--hos-space-1);
+  overflow: hidden;
 }
-/* 分支等元信息 chip：caption 小胶囊，非大色块状态 Tag。 */
+.columnToolbarActions > button {
+  flex: 0 0 auto;
+}
+/* 分支等元信息 chip：caption 小胶囊，非大色块状态 Tag；长分支名省略号截断，不挤出右侧按钮。 */
 .columnToolbarChip {
   display: inline-flex;
   height: 22px;
-  max-width: 140px;
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: 108px;
   align-items: center;
   gap: var(--hos-space-1);
   padding: 0 var(--hos-space-2);
@@ -769,6 +804,14 @@
 /* 策略隐藏：脱离网格但保持挂载（display:none 的 grid 子项不占轨道）。 */
 .columnHidden { display: none; }
 /* 显式重新打开：absolute 覆盖层，不占网格宽度；宽回阈值以上自动复位回网格。 */
+@keyframes columnOverlayInLeft {
+  from { opacity: 0; transform: translate3d(-20px, 0, 0); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes columnOverlayInRight {
+  from { opacity: 0; transform: translate3d(20px, 0, 0); }
+  to { opacity: 1; transform: none; }
+}
 .columnOverlay {
   position: absolute;
   top: 0;
@@ -776,10 +819,26 @@
   z-index: 30;
   max-width: 85%;
   box-shadow: var(--elevation-3);
-  animation: global(aih-fade-in) var(--motion-base) var(--ease-standard) backwards;
 }
-.columnOverlayLeft { left: 0; border-right: 1px solid var(--hos-border); }
-.columnOverlayRight { right: 0; border-left: 1px solid var(--hos-border); }
+.columnOverlayLeft {
+  left: 0;
+  border-right: 1px solid var(--hos-border);
+  animation: columnOverlayInLeft 240ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+.columnOverlayRight {
+  right: 0;
+  border-left: 1px solid var(--hos-border);
+  animation: columnOverlayInRight 240ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .filesPreviewOverlay,
+  .columnOverlayLeft,
+  .columnOverlayRight,
+  .diffContentEnter {
+    animation: none;
+  }
+}
 
 /* 栏被隐藏时贴边的紧凑展开入口（图标按钮，非状态装饰条）。 */
 .columnExpand {

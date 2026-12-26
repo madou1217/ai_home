@@ -17,6 +17,7 @@ import {
 } from '@ant-design/icons';
 import { StatisticCard } from '@ant-design/pro-components';
 import HudStateView from '@/components/hud/HudStateView';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import SectionCard from '@/components/ui/SectionCard';
@@ -115,7 +116,7 @@ export default function SubscriptionAggregatorPanel() {
       )}
 
       {loading && !overview ? (
-        <HudStateView variant="loading" code="AGGREGATOR // SYNCING" title="正在读取订阅聚合配置..." compact />
+        <HudSkeleton variant="split" label="正在读取订阅聚合配置" />
       ) : overview ? (
         <>
           <div className="toolkit-stat-row">

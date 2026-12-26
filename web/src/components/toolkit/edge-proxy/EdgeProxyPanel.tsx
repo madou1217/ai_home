@@ -7,7 +7,7 @@ import {
   FileTextOutlined,
   ReloadOutlined
 } from '@ant-design/icons';
-import HudStateView from '@/components/hud/HudStateView';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import { toolkitAPI } from '@/services/api';
 import type { ManagedToolItem } from '@/types';
 import Button from '@/components/ui/AppButton';
@@ -120,7 +120,7 @@ export default function EdgeProxyPanel({ variant = 'page' }: { variant?: 'page' 
       {error ? <InlineNote tone="error" description={error}>本机入口探测失败</InlineNote> : null}
 
       {loading && !status && tools.length === 0 ? (
-        <HudStateView variant="loading" code="EDGE // PROBE" title="正在探测本机边缘件..." compact />
+        <HudSkeleton variant="cards" count={4} columns={2} label="正在探测本机边缘件" />
       ) : (
         <>
           <ToolkitStatusTrack

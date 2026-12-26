@@ -9,7 +9,7 @@ import {
   SaveOutlined,
   ThunderboltOutlined
 } from '@ant-design/icons';
-import HudStateView from '@/components/hud/HudStateView';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import Reveal from '@/components/ui/Reveal';
@@ -118,7 +118,7 @@ export default function ProxyDiagnosticsPanel() {
       ) : null}
 
       {proxyLoading && !proxyData ? (
-        <HudStateView variant="loading" code="NETWORK // PROXY" title="正在读取网络代理配置..." compact />
+        <HudSkeleton variant="cards" count={4} columns={2} label="正在读取网络代理配置" />
       ) : proxyData ? (
         <div className="toolkit-panel-stack">
           <ToolkitStatusTrack
@@ -403,7 +403,7 @@ export default function ProxyDiagnosticsPanel() {
 
           <div ref={probeSurfaceRef}>
             {connectivityLoading && !connectivityData ? (
-              <HudStateView variant="loading" code="PROBE // HTTP" title="正在测试外部端点响应..." compact />
+              <HudSkeleton variant="cards" count={4} columns={2} label="正在测试外部端点响应" />
             ) : connectivityData?.results.length ? (
               <div className="toolkit-connectivity-grid">
                 {connectivityData.results.map((result) => (

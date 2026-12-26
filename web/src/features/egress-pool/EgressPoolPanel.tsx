@@ -16,6 +16,7 @@ import {
   WarningOutlined
 } from '@ant-design/icons';
 import HudStateView from '@/components/hud/HudStateView';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import ToolkitStatusTrack from '@/components/toolkit/ToolkitStatusTrack';
@@ -440,7 +441,7 @@ function EgressPoolContent() {
       {error && <InlineNote tone="error" description={error}>出口池状态读取失败</InlineNote>}
 
       {loading && !view ? (
-        <HudStateView variant="loading" code="EGRESS // SYNCING" title="正在读取出口池..." compact />
+        <HudSkeleton variant="cards" count={4} columns={2} label="正在读取出口池" />
       ) : view && !view.available ? (
         <InlineNote tone="info" description="当前 server 未启用出口池。">出口池不可用</InlineNote>
       ) : view ? (

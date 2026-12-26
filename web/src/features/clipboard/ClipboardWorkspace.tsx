@@ -15,6 +15,7 @@ import InlineNote from '@/components/ui/InlineNote';
 import PageScaffold from '@/components/ui/PageScaffold';
 import SettingStatusTag from '@/components/ui/SettingStatusTag';
 import HudStateView from '@/components/hud/HudStateView';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import {
   CopyOutlined,
   DeleteOutlined,
@@ -1026,7 +1027,9 @@ export default function ClipboardWorkspace() {
 
           <div className={styles.listScroll}>
             {loading && items.length === 0 ? (
-              <HudStateView compact variant="loading" code="SYS // SYNCING" title="正在读取剪贴板…" />
+              <div style={{ padding: '8px 6px' }}>
+                <HudSkeleton variant="list" count={8} compact label="正在读取剪贴板" />
+              </div>
             ) : filteredItems.length === 0 ? (
               <HudStateView
                 compact

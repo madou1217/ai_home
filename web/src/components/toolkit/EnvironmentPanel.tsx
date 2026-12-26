@@ -3,7 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { useMemo, useState } from 'react';
 import { Segmented, Select, Space, Tag } from 'antd';
 import { BookOutlined, ReloadOutlined } from '@ant-design/icons';
-import HudStateView from '@/components/hud/HudStateView';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import { SettingSection } from '@/components/ui/SettingSection';
@@ -121,11 +121,11 @@ function TargetEnvironment() {
       ) : null}
 
       {loading && !data ? (
-        <HudStateView
-          variant="loading"
-          code="ENV // PROBE"
-          title={remote ? '正在经 SSH 探测远端运行环境...' : '正在探测本机运行环境...'}
-          compact
+        <HudSkeleton
+          variant="cards"
+          count={4}
+          columns={2}
+          label={remote ? '正在经 SSH 探测远端运行环境' : '正在探测本机运行环境'}
         />
       ) : data ? (
         <div className="toolkit-panel-stack">

@@ -11,6 +11,7 @@ import '@/pages/ModelUsage.css';
 import './AccountQuota.css';
 
 import PageScaffold from '@/components/ui/PageScaffold';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import SectionCard from '@/components/ui/SectionCard';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
@@ -473,7 +474,9 @@ function DeviceQuota() {
       </SectionCard>
 
       <div ref={quotaSurfaceRef} aria-busy={loading}>
-        {data && <>
+        {loading && !data && !error && !missingRouteParams ? (
+          <HudSkeleton variant="usage" label="正在读取额度统计" />
+        ) : data && <>
           <SectionCard className="usage-insights-card" bodyStyle={{ padding: 0 }}>
             {isUsageView ? (
               <UsageBucketChart

@@ -160,7 +160,7 @@ function MappingGroupEditorModal({
 export default function UpstreamErrorMappings({ setActions }: UpstreamErrorMappingsProps) {
   const [form] = Form.useForm();
   const [groups, setGroups] = useState<UpstreamErrorMappingGroup[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Space, Tag } from 'antd';
 import { EditOutlined, ReloadOutlined, ToolOutlined } from '@ant-design/icons';
-import HudStateView from '@/components/hud/HudStateView';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import { SettingSection } from '@/components/ui/SettingSection';
@@ -109,7 +109,7 @@ export default function ManagedToolsPanel({ category }: ManagedToolsPanelProps) 
       ) : null}
 
       {loading && !data ? (
-        <HudStateView variant="loading" code="TOOLKIT // PROBE" title="正在探测主机受管工具..." compact />
+        <HudSkeleton variant="cards" count={6} columns={2} label="正在探测主机受管工具" />
       ) : data ? (
         <div className="toolkit-panel-stack">
           <ToolkitStatusTrack

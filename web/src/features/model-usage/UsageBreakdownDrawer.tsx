@@ -4,7 +4,7 @@ import type { ProColumns } from '@ant-design/pro-components';
 import { CopyOutlined, QuestionCircleOutlined } from '@ant-design/icons';
 
 import ProviderIcon, { providerNames } from '@/components/chat/ProviderIcon';
-import HudStateView from '@/components/hud/HudStateView';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import { AccountIdentityCell } from '@/features/accounts/AccountIdentityCell';
 import ListTable from '@/components/ui/ListTable';
 import Button from '@/components/ui/AppButton';
@@ -279,7 +279,7 @@ export default function UsageBreakdownDrawer({
 
       {loading ? (
         <div className="usage-breakdown-loading">
-          <HudStateView variant="loading" compact code="SYS // BREAKDOWN" title="正在聚合用量分量…" />
+          <HudSkeleton variant="table" count={5} columns={4} label="正在聚合用量分量" />
         </div>
       ) : error ? (
         <div role="status">{error} <Button onClick={onRetry}>重试</Button></div>

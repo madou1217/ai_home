@@ -1113,7 +1113,7 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
       >
         <div ref={recordsSurfaceRef}>
           {loadError ? null : loading && records.length === 0 ? (
-            <HudStateView compact variant="loading" code="SYS // SYNCING" title="正在读取运行记录…" />
+            <HudSkeleton variant="table" count={4} columns={6} label="正在读取运行记录" />
           ) : records.length === 0 ? (
             <HudStateView compact code="NO_LOGS" title={`最近 ${recordDays} 天暂无运行记录`} />
           ) : (

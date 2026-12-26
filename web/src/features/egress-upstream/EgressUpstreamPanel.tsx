@@ -12,6 +12,7 @@ import {
   UndoOutlined
 } from '@ant-design/icons';
 import HudStateView from '@/components/hud/HudStateView';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import ToolkitStatusTrack from '@/components/toolkit/ToolkitStatusTrack';
@@ -302,7 +303,7 @@ export default function EgressUpstreamPanel() {
       {error && <InlineNote tone="error" description={error}>上游策略读取失败</InlineNote>}
 
       {loading && !view ? (
-        <HudStateView variant="loading" code="UPSTREAM // SYNCING" title="正在读取上游策略..." compact />
+        <HudSkeleton variant="cards" count={4} columns={2} label="正在读取上游策略" />
       ) : view ? (
         <div className="egress-up-body aih-stagger">
           <ToolkitStatusTrack

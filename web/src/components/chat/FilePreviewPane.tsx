@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import { message, Radio, Segmented, Spin, Switch, Tooltip } from 'antd';
+import { message, Radio, Segmented, Switch, Tooltip } from 'antd';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import { CheckOutlined, CopyOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useAuthorizedMediaUrl } from '@/hooks/useAuthorizedMediaUrl';
 import type {
@@ -157,7 +158,7 @@ function ImagePreview({ mediaUrl }: { mediaUrl: string }) {
   if (media.loading || !media.url) {
     return (
       <div className={styles.filePreviewState}>
-        <Spin size="small" />
+        <HudSkeleton variant="code" count={8} compact label="正在读取图片" />
       </div>
     );
   }
@@ -418,8 +419,8 @@ function FilePreviewPane({
           onModeChange={setMode}
           onSoftWrapChange={setSoftWrap}
         />
-        <div className={styles.filePreviewState}>
-          <Spin />
+        <div style={{ padding: '12px 14px', flex: 1, overflow: 'hidden' }}>
+          <HudSkeleton variant="code" count={12} compact label="正在读取文件内容" />
         </div>
       </div>
     );

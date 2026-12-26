@@ -1,5 +1,5 @@
 import type { CarryDraft } from './composer-draft-store';
-import { Spin } from 'antd';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import { ExclamationCircleOutlined, ReloadOutlined, UserSwitchOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import SettingStatusTag from '@/components/ui/SettingStatusTag';
@@ -107,10 +107,7 @@ function RuntimeConnectingShell({
         {!chat ? <div className={styles.workspaceHeaderMeta}>连接就绪后即可输入</div> : null}
       </header>
       <div className={styles.timelineFrame}>
-        <div className={styles.connectingTimeline} role="status" aria-live="polite">
-          <Spin size="small" />
-          <span>{label}…</span>
-        </div>
+        <HudSkeleton variant="chat" count={3} label={label} />
       </div>
       <div className={styles.workspaceDock}>
         <div className={styles.connectingDock} aria-hidden="true" />
@@ -148,10 +145,11 @@ function RuntimeConnectionState({
     );
   }
   return (
-    <div className={runtimeStyles.runtimeState} role="status" aria-live="polite">
-      <Spin size="small" />
-      <strong>{connection.phase === 'pending' ? '正在读取会话策略…' : '正在连接运行环境…'}</strong>
-    </div>
+    <HudSkeleton
+      variant="chat"
+      count={2}
+      label={connection.phase === 'pending' ? '正在读取会话策略' : '正在连接运行环境'}
+    />
   );
 }
 

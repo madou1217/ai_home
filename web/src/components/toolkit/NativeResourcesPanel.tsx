@@ -7,7 +7,7 @@ import {
   PlusOutlined,
   ReloadOutlined
 } from '@ant-design/icons';
-import HudStateView from '@/components/hud/HudStateView';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import { SettingSection } from '@/components/ui/SettingSection';
@@ -230,7 +230,7 @@ function NativeResourcesWorkspace() {
                     <NativeResourceSkillRepo report={report} onChanged={load} />
                   ) : null}
                   <div style={{ padding: '12px 0' }}>
-                    {loading && !report ? <HudStateView variant="loading" code="RESOURCES // PROBE" title="正在探测已安装资源..." compact/> : visibleGroups.length ? (
+                    {loading && !report ? <HudSkeleton variant="cards" count={4} columns={2} label="正在探测已安装资源" /> : visibleGroups.length ? (
                       <div className="toolkit-native-grid">
                         {visibleGroups.map((group) => (
                           <NativeResourceGroupCard

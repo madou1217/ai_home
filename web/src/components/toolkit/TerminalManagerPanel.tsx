@@ -1,6 +1,6 @@
 import { Space, Tag, Tooltip } from 'antd';
 import { CodeOutlined, ReloadOutlined } from '@ant-design/icons';
-import HudStateView from '@/components/hud/HudStateView';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import { SettingSection } from '@/components/ui/SettingSection';
@@ -79,7 +79,7 @@ export default function TerminalManagerPanel() {
       ) : null}
 
       {loading && !terminals.length ? (
-        <HudStateView variant="loading" code="TERMINAL // PROBE" title="正在探测本机终端..." compact />
+        <HudSkeleton variant="cards" count={4} columns={2} label="正在探测本机终端" />
       ) : terminals.length ? (
         <div className="toolkit-panel-stack">
           <ToolkitStatusTrack

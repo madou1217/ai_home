@@ -5,6 +5,7 @@ import { LeftOutlined, RightOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import Button from '@/components/ui/AppButton';
 import HudStateView from '@/components/hud/HudStateView';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import InlineNote from '@/components/ui/InlineNote';
 import {
   AccountIdentityCell,
@@ -203,7 +204,7 @@ function Results({ query, accounts, filters, view }: RequestDetailsProps & { fil
     return () => controller.abort();
   }, [query, view, filters, cursor, attempt]);
   if (error) return <InlineNote tone="error" action={<Button size="small" type="link" onClick={() => retry(attempt + 1)}>重试</Button>}>{error}</InlineNote>;
-  if (!page) return <HudStateView compact variant="loading" code="SYS // SYNCING" title="正在读取明细…" />;
+  if (!page) return <HudSkeleton variant="table" count={6} columns={5} label="正在读取请求明细" />;
   const totals = page.totals;
   return <>
     {page.droppedSinceStart > 0 && <div role="status">本次启动后有 {page.droppedSinceStart} 条请求结果未写入，入账数据独立保存。</div>}

@@ -1,5 +1,6 @@
 import { Segmented, Tag, Tooltip } from 'antd';
 import HudStateView from '@/components/hud/HudStateView';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import {
   CheckCircleOutlined,
   CloseOutlined,
@@ -65,7 +66,7 @@ export default function MirrorManagerPanel() {
         </InlineNote>
       )}
       {loading && !data ? (
-        <HudStateView variant="loading" code="MIRROR // PROBE" title="正在读取软件源与镜像配置..." compact />
+        <HudSkeleton variant="cards" count={4} columns={2} label="正在读取软件源与镜像配置" />
       ) : mirrorData ? (
         <>
           <ToolkitStatusTrack

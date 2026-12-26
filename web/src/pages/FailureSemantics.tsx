@@ -12,6 +12,7 @@ import {
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import ListTable from '@/components/ui/ListTable';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import type {
   Account,
   FailureProvenanceEntry,
@@ -687,7 +688,7 @@ const FailureSemantics: React.FC = () => {
   const [signals, setSignals] = useState<FailureSemanticSignal[]>([]);
   const [overrides, setOverrides] = useState<OverrideShape>({});
   const [draft, setDraft] = useState<Record<string, FailureSemanticPolicy>>({});
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [policyFeedback, setPolicyFeedback] = useState<InlineFeedback | null>(null);
@@ -888,6 +889,9 @@ const FailureSemantics: React.FC = () => {
         </div>
       </section>
 
+      {loading && policies.length === 0 && !loadError ? (
+        <HudSkeleton variant="table" count={6} columns={5} label="正在读取失败与冷却策略" />
+      ) : (
       <Tabs
         className={styles.innerTabs}
         activeKey={tab}
@@ -947,6 +951,7 @@ const FailureSemantics: React.FC = () => {
           }
         ]}
       />
+      )}
     </div>
   );
 };

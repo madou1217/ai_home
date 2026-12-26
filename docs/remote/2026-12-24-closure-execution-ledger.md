@@ -616,3 +616,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 当前还不能将原因归为timesyncd、Hyper-V或挂起；不停止服务、不改阈值、不拆短批次避过门禁、不跨boot折算旧monotonic。下一只读观察读取原pending/旧owner及原始时钟括号，60秒采样仅用于诊断，不是24h/48h或容量验收。
 
 完整W6、262144容量/资源与自然时钟窗口仍未通过；本次源码审计不替代新鲜运行态或授权接续。
+
+
+## 2026-12-26 22:47 W6剩余状态已新鲜实测：原pending未变，短窗口时钟偏移复现
+
+- 新的只读request `9a963ba4-80ac-421e-a7f0-4caff00b5cc5`仅在R2独立源码审查和单次许可后运行；前版状态文件父链/字段脱敏两项问题已先修正。许可SHA `d8e8b4f957e979384c51d954a9147b123f37805f3cb5d2131360f6dfd47e067d`，没有恢复任何旧producer或自然观察。
+- 两份134项源像（21目录/113文件）与获准原像完全一致。四把原claim内容及PID/start/boot核对，均为旧boot对象；不能把旧状态文件当当前活进程。A/B仍为pending32814、peer_confirmed=1，active/commit仍32813/state3；未额外stage/confirm/commit。旧natural observer的evidence_incomplete=true属于旧boot，三条原retirement元数据未变，旧窗口仍未通过。
+- 61次实际sample在当前boot `b4d94286-bd8b-44fa-ab45-1dad8bc81754`保持一致。monotonic elapsed60.063173550–60.063180919秒，wall elapsed61.595301766秒，累计差+1.532120847–+1.532128216秒；不是24h/48h或容量验收。
+- 独立归算定位为25→26、57→58两段，分别+0.760887880–+0.760891100秒、+0.771235847–+0.771238935秒；其余58段的保守范围含0。sample括号仅1.132–7.182微秒，不能用该括号内顺序误差单独解释两段变化，但1秒粒度不证明瞬时跳变。BOOTTIME位于括号外，不能据其接近monotonic便排除挂起。
+- 原stdout94266B/SHA `2eb082cbfd9724f7bd1c5f11848a4b910ee83849bcbb21e198d58a754931e00c`，stderr260B WSL提示原样保留；local owner53652与SSH53654 exit0/reaped，双EOF/晚final/释放记录一致。独立复核曾503中断，从同一原件恢复，不重跑远端。报告SHA `96e2df1e99f6d20e3afc7355e7170e8cc3da344c3cf934ba25f473b1c262b8e3`，限定签收只读观察并保留FD释放非逐syscall trace等证据边界。
+- 下一诊断拟并行读Windows宿主UTC/Stopwatch和WSL realtime/monotonic/raw/boottime，并只读time-service状态，不停服务、不改时钟。不依据当前短观察重置旧窗口、缩小批次或放宽5秒阈值。完整W6与W7→RemoteFS→R16→R17→R18继续开放。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-remaining-state-20261226/`中的原attempt、`result-independent-review.json`、`clock-step-analysis.json`、`clock-static-audit.json`、`reviewed-next-step.json`。

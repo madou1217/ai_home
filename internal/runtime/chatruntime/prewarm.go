@@ -10,7 +10,12 @@ import (
 // prewarmOutcomeWriteTimeout 限定结果投影自身的写入时间。
 // 结果事件必须用脱离 effect ctx 的上下文写：effect 因超时或取消失败时，
 // 同一个 ctx 已经过期，BeginTx 会直接失败，failed 事件就被静默吞掉。
-const prewarmOutcomeWriteTimeout = 5 * time.Second
+const (
+	prewarmOutcomeWriteTimeout = 5 * time.Second
+	// nativeHistorySchemaVersion 标记原生历史导入能力版本；递增后，
+	// 已物化的空闲原生会话会在下次打开时触发一次幂等补齐（如补提取图片与追平新消息）。
+	nativeHistorySchemaVersion = 2
+)
 
 // WithRuntimePrewarmLifecycle 为 DriverEntry 的 "runtime.prewarm" 处理器包装 started/ready/failed 事件投影。
 func WithRuntimePrewarmLifecycle(entry DriverEntry) DriverEntry {
@@ -62,13 +67,17 @@ func CreateRuntimePrewarmHandler(providerEffect CommandHandler) CommandHandler {
 }
 
 func appendPrewarmProjection(ctx context.Context, store *PublishingStore, sess *Session, evType string) error {
+	payload := map[string]any{
+		"runtimeBinding":     CloneMap(sess.RuntimeBinding),
+		"capabilitySnapshot": CloneMap(sess.CapabilitySnapshot),
+	}
+	if evType == "runtime.prewarm.ready" {
+		payload["nativeHistorySchemaVersion"] = nativeHistorySchemaVersion
+	}
 	_, err := store.AppendEvent(ctx, sess.SessionID, EventDraft{
-		Type:   evType,
-		Source: sessionEventSource(sess),
-		Payload: map[string]any{
-			"runtimeBinding":     CloneMap(sess.RuntimeBinding),
-			"capabilitySnapshot": CloneMap(sess.CapabilitySnapshot),
-		},
+		Type:    evType,
+		Source:  sessionEventSource(sess),
+		Payload: payload,
 	})
 	return err
 }

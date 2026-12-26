@@ -15,14 +15,49 @@ const NOTICE_LEVELS = new Set(['info', 'warning', 'success'] as const);
 
 export function parseMessageDetail(value: unknown): TimelineDetailByKind['message'] {
   const source = detail(value);
+  const images = parseOptionalMessageImages(source);
   return {
     role: choice(source.role, ROLES, 'role'),
     ...optionalString(source, 'originalContent'),
     ...optionalText(source, 'phase'),
     ...optionalText(source, 'model'),
     ...optionalText(source, 'effort'),
+    ...(images.length > 0 ? { images } : {}),
     ...(source.metrics === undefined ? {} : { metrics: parseMessageMetrics(source.metrics) }),
   };
+}
+
+function parseOptionalMessageImages(source: Record<string, unknown>): readonly string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const add = (candidate: unknown) => {
+    if (typeof candidate !== 'string') return;
+    const trimmed = candidate.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    out.push(trimmed);
+  };
+  if (Array.isArray(source.images)) {
+    source.images.forEach((entry) => {
+      if (typeof entry === 'string') {
+        add(entry);
+      } else if (entry && typeof entry === 'object') {
+        const obj = entry as Record<string, unknown>;
+        add(obj.dataUrl ?? obj.url ?? obj.path ?? obj.blob_path);
+      }
+    });
+  }
+  if (out.length === 0 && Array.isArray(source.inputs)) {
+    source.inputs.forEach((entry) => {
+      if (!entry || typeof entry !== 'object') return;
+      const obj = entry as Record<string, unknown>;
+      const kind = typeof obj.type === 'string' ? obj.type : '';
+      if (kind === 'localImage' || kind === 'image' || kind === 'input_image') {
+        add(obj.path ?? obj.url ?? obj.image_url);
+      }
+    });
+  }
+  return out;
 }
 
 export function parseReasoningDetail(value: unknown): TimelineDetailByKind['reasoning'] {

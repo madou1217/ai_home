@@ -65,6 +65,24 @@ func (r *EventRepository) NativeHistoryStatus(ctx context.Context, sessionID str
 	return hasItems, lastType, lastAt, err
 }
 
+// NativePrewarmSchemaVersion 返回最近一次 runtime.prewarm.ready 记录的历史导入 schema 版本（缺省为 0）。
+func (r *EventRepository) NativePrewarmSchemaVersion(ctx context.Context, sessionID string) (int, error) {
+	var version int
+	err := r.db.withReadTx(ctx, func(tx *sql.Tx) error {
+		row := tx.QueryRowContext(ctx,
+			`SELECT COALESCE(CAST(json_extract(payload_json, '$.nativeHistorySchemaVersion') AS INTEGER), 0)
+			   FROM chat_runtime_events
+			  WHERE session_id = ? AND type = 'runtime.prewarm.ready'
+			  ORDER BY seq DESC LIMIT 1`,
+			sessionID)
+		if scanErr := row.Scan(&version); scanErr != nil && scanErr != sql.ErrNoRows {
+			return scanErr
+		}
+		return nil
+	})
+	return version, err
+}
+
 // latestStageTerminal reads the latest lifecycle record, not the last N activity
 // events. A later submission invalidates an old turn even in the same session.
 // A matching record is evidence for reporting, NOT permission to resume/stop.

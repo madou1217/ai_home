@@ -15,6 +15,10 @@ export type PathScopedImageFallbackTarget = {
 
 export type PathScopedImageFallbackMap = Record<string, string>;
 
+export type ImageReferenceOptions = {
+  sessionImageMap?: Readonly<Record<number, string>>;
+};
+
 export type ImageReferenceSegment =
   | {
       type: 'text';
@@ -32,6 +36,57 @@ export type ImageReferenceSegment =
 const IMAGE_MARKER_PATTERN = /\[Image\s*#(\d+)\]/gi;
 const IMAGE_XML_OPEN_TAG_PATTERN = /<image\b[^>]*>/gi;
 const IMAGE_XML_CLOSE_TAG_PATTERN = /<\/image>/gi;
+const SYSTEM_ENVELOPE_PREFIXES = [
+  '<conversation_history_summary>',
+  '<local-command-stdout>',
+  'Stop hook feedback:',
+  'A session-scoped Stop hook is now active',
+  '<system-reminder',
+];
+
+export function shouldPreserveMissingImageMarker(content: string, isUser: boolean, imageCount: number): boolean {
+  if (imageCount > 0) return false;
+  if (!isUser) return true;
+  const trimmed = String(content || '').trimStart();
+  return SYSTEM_ENVELOPE_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+}
+
+function collectCodeSpanRanges(text: string): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === '`') {
+      let tickCount = 0;
+      while (i + tickCount < text.length && text[i + tickCount] === '`') {
+        tickCount += 1;
+      }
+      if (tickCount >= 3) {
+        const fence = '`'.repeat(tickCount);
+        const closeIndex = text.indexOf(fence, i + tickCount);
+        if (closeIndex !== -1) {
+          ranges.push([i, closeIndex + tickCount]);
+          i = closeIndex + tickCount;
+          continue;
+        }
+      } else {
+        const closeIndex = text.indexOf('`'.repeat(tickCount), i + tickCount);
+        if (closeIndex !== -1 && !text.slice(i + tickCount, closeIndex).includes('\n')) {
+          ranges.push([i, closeIndex + tickCount]);
+          i = closeIndex + tickCount;
+          continue;
+        }
+      }
+      i += tickCount;
+      continue;
+    }
+    i += 1;
+  }
+  return ranges;
+}
+
+function isInsideRanges(index: number, ranges: Array<[number, number]>): boolean {
+  return ranges.some(([start, end]) => index >= start && index < end);
+}
 
 export function stripImageReferenceMarkup(content: string) {
   return String(content || '')
@@ -62,9 +117,15 @@ export function resolveImageRefIndex(imageNumber: number, refOrder: number, imag
   return -1;
 }
 
-export function splitImageReferenceText(content: string, images: ImageReferenceSource[]): ImageReferenceSegment[] {
+export function splitImageReferenceText(
+  content: string,
+  images: ImageReferenceSource[],
+  options: ImageReferenceOptions = {}
+): ImageReferenceSegment[] {
   const text = stripImageReferenceMarkup(content);
   const normalizedImages = Array.isArray(images) ? images : [];
+  const sessionImageMap = options.sessionImageMap;
+  const codeRanges = collectCodeSpanRanges(text);
   const segments: ImageReferenceSegment[] = [];
   let cursor = 0;
   let refOrder = 0;
@@ -73,6 +134,9 @@ export function splitImageReferenceText(content: string, images: ImageReferenceS
   // Codex/Claude 在正文里使用 [Image #n] 作为附件引用，这里只负责把编号映射到已归一化的图片列表。
   IMAGE_MARKER_PATTERN.lastIndex = 0;
   while ((match = IMAGE_MARKER_PATTERN.exec(text)) !== null) {
+    if (isInsideRanges(match.index, codeRanges)) {
+      continue;
+    }
     if (match.index > cursor) {
       segments.push({ type: 'text', value: text.slice(cursor, match.index) });
     }
@@ -80,7 +144,10 @@ export function splitImageReferenceText(content: string, images: ImageReferenceS
     const imageNumber = Number(match[1]);
     const imageIndex = resolveImageRefIndex(imageNumber, refOrder, normalizedImages.length);
     refOrder += 1;
-    const imageSource = normalizeImageReferenceSource(imageIndex >= 0 ? normalizedImages[imageIndex] : undefined);
+    let imageSource = normalizeImageReferenceSource(imageIndex >= 0 ? normalizedImages[imageIndex] : undefined);
+    if (!imageSource.src && sessionImageMap?.[imageNumber]) {
+      imageSource = { src: String(sessionImageMap[imageNumber]).trim(), fallbackSrc: '' };
+    }
     segments.push({
       type: 'image_reference',
       raw: match[0],
@@ -101,10 +168,13 @@ export function splitImageReferenceText(content: string, images: ImageReferenceS
 
 export function getImageReferenceNumbers(content: string) {
   const numbers: number[] = [];
+  const text = stripImageReferenceMarkup(content);
+  const codeRanges = collectCodeSpanRanges(text);
   let match: RegExpExecArray | null;
 
   IMAGE_MARKER_PATTERN.lastIndex = 0;
-  while ((match = IMAGE_MARKER_PATTERN.exec(stripImageReferenceMarkup(content))) !== null) {
+  while ((match = IMAGE_MARKER_PATTERN.exec(text)) !== null) {
+    if (isInsideRanges(match.index, codeRanges)) continue;
     const imageNumber = Number(match[1]);
     if (Number.isFinite(imageNumber) && imageNumber > 0) {
       numbers.push(imageNumber);
@@ -172,13 +242,16 @@ export function buildPathScopedImageFallbackMap(
 export function getReferencedImageIndexes(content: string, imageCount: number) {
   const indexes = new Set<number>();
   const total = Number.isFinite(imageCount) ? imageCount : 0;
+  const text = stripImageReferenceMarkup(content);
+  const codeRanges = collectCodeSpanRanges(text);
   let refOrder = 0;
   let match: RegExpExecArray | null;
 
   // 与 splitImageReferenceText 用同一套解析(绝对编号→越界回退出现顺序),保证被内联引用命中的图片
   // 会从底部图库里排除、不重复出现。
   IMAGE_MARKER_PATTERN.lastIndex = 0;
-  while ((match = IMAGE_MARKER_PATTERN.exec(stripImageReferenceMarkup(content))) !== null) {
+  while ((match = IMAGE_MARKER_PATTERN.exec(text)) !== null) {
+    if (isInsideRanges(match.index, codeRanges)) continue;
     const imageIndex = resolveImageRefIndex(Number(match[1]), refOrder, total);
     refOrder += 1;
     if (imageIndex >= 0 && imageIndex < total) {

@@ -39,6 +39,7 @@ import {
   buildPathScopedImageFallbackMap,
   buildSingleImageReferenceSourceList,
   getReferencedImageIndexes,
+  shouldPreserveMissingImageMarker,
   stripImageReferenceMarkup,
   type PathScopedImageFallbackMap,
   type PathScopedImageFallbackTarget
@@ -55,6 +56,7 @@ interface Props {
   provider: Provider;
   showProviderMetadata?: boolean;
   session?: Pick<Session, 'projectPath' | 'projectDirName'> | null;
+  sessionImageMap?: Readonly<Record<number, string>>;
   mobile?: boolean;
   isFollowup?: boolean;
   onRetry?: () => void;
@@ -113,19 +115,41 @@ const FILE_OP_TOOL_NAMES = new Set([
   'view_image', 'ViewImage', 'view_img',
 ]);
 
+function isSafeRelativeFileCandidate(value: string): boolean {
+  const trimmed = String(value || '').trim();
+  if (!trimmed || /[\r\n]/.test(trimmed)) return false;
+  if (trimmed.startsWith('-') || /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) return false;
+  if (trimmed.startsWith('/') || trimmed.startsWith('~') || /^[a-z]:[\\/]/i.test(trimmed)) return true;
+  if (/\s/.test(trimmed) && !trimmed.includes('/') && !trimmed.includes('\\')) return false;
+  return trimmed.includes('/') || trimmed.includes('\\') || /\.[a-z0-9]{1,8}$/i.test(trimmed);
+}
+
 function extractPathFromBody(body: string): string {
   const text = String(body || '').trim();
   if (!text) return '';
-  // 直接路径（第一行是绝对路径）
+  // 直接路径（第一行是绝对路径或安全相对路径）
   const firstLine = text.split('\n').map((l) => l.trim()).find(Boolean) || '';
-  if (firstLine.startsWith('/') || firstLine.startsWith('~')) return firstLine;
+  if (firstLine.startsWith('/') || firstLine.startsWith('~') || /^[a-z]:[\\/]/i.test(firstLine)) return firstLine;
   // JSON body（部分 provider 把工具参数序列化为 JSON）
   try {
     const parsed = JSON.parse(text);
-    const path = parsed?.path ?? parsed?.file_path ?? parsed?.filename ?? parsed?.filepath;
-    if (typeof path === 'string' && (path.startsWith('/') || path.startsWith('~'))) return path;
+    const candidate = parsed?.image_path
+      ?? parsed?.imagePath
+      ?? parsed?.path
+      ?? parsed?.file_path
+      ?? parsed?.filePath
+      ?? parsed?.filename
+      ?? parsed?.filepath
+      ?? parsed?.target_file
+      ?? parsed?.AbsolutePath;
+    if (typeof candidate === 'string' && isSafeRelativeFileCandidate(candidate)) {
+      return candidate.trim();
+    }
   } catch {
     // not JSON
+  }
+  if (!firstLine.startsWith('{') && !firstLine.startsWith('[') && isSafeRelativeFileCandidate(firstLine)) {
+    return firstLine;
   }
   return '';
 }
@@ -322,34 +346,85 @@ function stripImageReferenceTags(content: string) {
   return stripImageReferenceMarkup(content);
 }
 
-function toServedImageUrl(filePath: string) {
-  return `/v0/webui/chat/attachments?path=${encodeURIComponent(filePath)}`;
+function toServedImageUrl(filePath: string, projectPath?: string) {
+  const params = new URLSearchParams();
+  params.set('path', filePath);
+  if (projectPath) params.set('projectPath', projectPath);
+  return `/v0/webui/chat/attachments?${params.toString()}`;
 }
 
-function toRenderableImageUrl(source: string) {
-  const value = String(source || '').trim();
+function isInsideProjectPath(filePath: string, projectPath?: string) {
+  if (!projectPath || !filePath) return false;
+  const normFile = filePath.replace(/\\/g, '/').replace(/\/+$/, '');
+  const normProj = projectPath.replace(/\\/g, '/').replace(/\/+$/, '');
+  return normFile === normProj || normFile.startsWith(`${normProj}/`);
+}
+
+function isAbsoluteOrHomePath(value: string) {
+  return value.startsWith('/') || value.startsWith('~') || /^[a-z]:[\\/]/i.test(value) || value.startsWith('\\\\');
+}
+
+function unwrapImageSourceValue(source: unknown): string {
+  if (typeof source === 'string') return source.trim();
+  if (source && typeof source === 'object') {
+    const obj = source as Record<string, unknown>;
+    const candidate = obj.dataUrl ?? obj.url ?? obj.path ?? obj.blob_path;
+    return typeof candidate === 'string' ? candidate.trim() : '';
+  }
+  return '';
+}
+
+function toRenderableImageUrl(source: unknown, projectPath?: string) {
+  const value = unwrapImageSourceValue(source);
   if (!value) return '';
   if (/^(data:image\/|blob:|https?:\/\/)/i.test(value)) return value;
-  if (value.startsWith('/v0/webui/chat/attachments')) return value;
+  if (value.startsWith('/v0/webui/chat/attachments') || value.startsWith('/v0/webui/fs/media')) return value;
+  let resolvedPath = value;
   if (value.startsWith('file://')) {
     try {
-      return toServedImageUrl(decodeURIComponent(new URL(value).pathname));
+      resolvedPath = decodeURIComponent(new URL(value).pathname);
+      if (/^\/[a-z]:\//i.test(resolvedPath)) resolvedPath = resolvedPath.slice(1);
     } catch (_error) {
       return '';
     }
   }
-  return toServedImageUrl(value);
+  if (!isAbsoluteOrHomePath(resolvedPath)) {
+    return projectPath ? buildFileBackedImageUrl(resolvedPath, projectPath) : toServedImageUrl(resolvedPath);
+  }
+  const slashed = resolvedPath.replace(/\\/g, '/');
+  if (isInsideProjectPath(resolvedPath, projectPath) && !slashed.includes('/.aih/chat-images/')) {
+    return buildFileBackedImageUrl(resolvedPath, projectPath);
+  }
+  return toServedImageUrl(resolvedPath, projectPath);
 }
 
-function normalizeRenderableImages(images: string[]) {
+function normalizeRenderableImages(images: unknown[], projectPath?: string) {
   const seen = new Set<string>();
   return (Array.isArray(images) ? images : [])
-    .map(toRenderableImageUrl)
+    .map((item) => toRenderableImageUrl(item, projectPath))
     .filter((item) => {
       if (!item || seen.has(item)) return false;
       seen.add(item);
       return true;
     });
+}
+
+function extractBlobRefToolImages(rawResult: string, projectPath?: string): { urls: string[]; displayText: string } {
+  const text = String(rawResult || '');
+  if (!text.includes('image_blob_ref')) return { urls: [], displayText: text };
+  const matches: string[] = [];
+  const pathPattern = /"blob_path"\s*:\s*"([^"]+)"/g;
+  let match: RegExpExecArray | null;
+  while ((match = pathPattern.exec(text)) !== null) {
+    const rawPath = match[1].replace(/\\\\/g, '\\').trim();
+    if (rawPath) {
+      const url = toRenderableImageUrl(rawPath, projectPath);
+      if (url && !matches.includes(url)) matches.push(url);
+    }
+  }
+  if (matches.length === 0) return { urls: [], displayText: text };
+  const markers = matches.map((_u, idx) => `[Image #${idx + 1}]`).join(' ');
+  return { urls: matches, displayText: markers };
 }
 
 function isImagePreviewPath(filePath: string) {
@@ -393,21 +468,40 @@ function getToolResultImages(
   options: { projectPath?: string; fallbackImageByPath?: ToolImageFallbackMap } = {}
 ) {
   const previewPath = getToolPreviewPath(item.name, item.body);
-  if (!isImagePreviewPath(previewPath)) return fallbackImages;
+  const blobExtracted = extractBlobRefToolImages(item.result || '', options.projectPath);
+  if (!isImagePreviewPath(previewPath)) {
+    return {
+      resultText: blobExtracted.displayText,
+      resultImages: blobExtracted.urls.length > 0 ? blobExtracted.urls : fallbackImages,
+      hasImageToolOutput: blobExtracted.urls.length > 0
+    };
+  }
 
-  // Read 图片结果必须和右侧抽屉共用同一条媒体路由，避免气泡缩略图和抽屉预览读到不同来源。
+  // Read/ViewImage 图片结果必须和右侧抽屉共用同一条媒体路由，避免气泡缩略图和抽屉预览读到不同来源。
   const imageSource = buildFileBackedImageUrl(previewPath, options.projectPath);
-  if (!imageSource) return fallbackImages;
+  const fallbackSource = options.fallbackImageByPath?.[previewPath] || blobExtracted.urls[0] || '';
+  if (!imageSource && blobExtracted.urls.length === 0) {
+    return { resultText: blobExtracted.displayText, resultImages: fallbackImages, hasImageToolOutput: true };
+  }
+  const hasMarker = /\[Image\s*#\d+\]/i.test(blobExtracted.displayText);
+  const resultText = hasMarker
+    ? blobExtracted.displayText
+    : (blobExtracted.displayText ? `${blobExtracted.displayText}\n[Image #1]` : '[Image #1]');
+  const primary = imageSource || blobExtracted.urls[0] || '';
 
-  return buildSingleImageReferenceSourceList(
-    item.result || '',
-    imageSource,
-    fallbackImages,
-    {
-      fallbackSource: options.fallbackImageByPath?.[previewPath],
-      allowIndexedFallback: false
-    }
-  );
+  return {
+    resultText,
+    resultImages: buildSingleImageReferenceSourceList(
+      resultText,
+      primary,
+      fallbackImages,
+      {
+        fallbackSource: primary === fallbackSource ? '' : fallbackSource,
+        allowIndexedFallback: false
+      }
+    ),
+    hasImageToolOutput: true
+  };
 }
 
 /** 通用标签渲染块 */
@@ -426,12 +520,12 @@ function getToolIcon(name: string) {
 }
 
 /** Tool 块渲染（含 result） */
-const ToolBlock = ({ name, body, result, images = [], projectPath, toolImageFallbackMap = {}, mobile = false, mdComponents, onOpenFile }: { name: string; body: string; result?: string; images?: string[]; projectPath?: string; toolImageFallbackMap?: ToolImageFallbackMap; mobile?: boolean; mdComponents?: any; onOpenFile?: (path: string, options?: { source?: string }) => void }) => {
+const ToolBlock = ({ name, body, result, images = [], projectPath, toolImageFallbackMap = {}, sessionImageMap, mobile = false, mdComponents, onOpenFile }: { name: string; body: string; result?: string; images?: string[]; projectPath?: string; toolImageFallbackMap?: ToolImageFallbackMap; sessionImageMap?: Readonly<Record<number, string>>; mobile?: boolean; mdComponents?: any; onOpenFile?: (path: string, options?: { source?: string }) => void }) => {
   // 专有工具（checklist / goal / plan / question / answers / shell）已在 provider-blocks
   // 归一阶段分流，这里只负责【通用工具】的渲染（文件预览 / 代码体 / 结果）。
   const cleanedResult = name === 'Terminal' ? cleanTerminalResultText(result || '') : (result || '');
   const previewPath = getToolPreviewPath(name, body);
-  const resultImages = getToolResultImages({ name, body, result: cleanedResult }, images, { projectPath, fallbackImageByPath: toolImageFallbackMap });
+  const { resultText, resultImages, hasImageToolOutput } = getToolResultImages({ name, body, result: cleanedResult }, images, { projectPath, fallbackImageByPath: toolImageFallbackMap });
 
   // 通用渲染
   return (
@@ -445,15 +539,17 @@ const ToolBlock = ({ name, body, result, images = [], projectPath, toolImageFall
           )}
         </div>
       )}
-      {cleanedResult && (
+      {resultText && (
         <div className={`${styles.toolBody} ${styles.toolResultBody}`}>
           <ImageReferenceContent
-            value={cleanedResult}
+            value={resultText}
             images={resultImages}
             mobile={mobile}
             markdown
             markdownComponents={mdComponents}
             presentation={previewPath && isImagePreviewPath(previewPath) ? 'media' : 'inline'}
+            missingPolicy={hasImageToolOutput ? 'badge' : 'preserve-text'}
+            sessionImageMap={hasImageToolOutput ? sessionImageMap : undefined}
           />
         </div>
       )}
@@ -491,7 +587,7 @@ const ShellToolBlock = ({
   );
 };
 
-const ToolGroupBlock = ({ items, images = [], projectPath, toolImageFallbackMap = {}, mobile = false, mdComponents, onOpenFile }: { items: Array<{ name: string; body: string; result?: string }>; images?: string[]; projectPath?: string; toolImageFallbackMap?: ToolImageFallbackMap; mobile?: boolean; mdComponents?: any; onOpenFile?: (path: string, options?: { source?: string }) => void }) => {
+const ToolGroupBlock = ({ items, images = [], projectPath, toolImageFallbackMap = {}, sessionImageMap, mobile = false, mdComponents, onOpenFile }: { items: Array<{ name: string; body: string; result?: string }>; images?: string[]; projectPath?: string; toolImageFallbackMap?: ToolImageFallbackMap; sessionImageMap?: Readonly<Record<number, string>>; mobile?: boolean; mdComponents?: any; onOpenFile?: (path: string, options?: { source?: string }) => void }) => {
   const summary = getToolGroupSummary(items);
 
   return (
@@ -501,7 +597,7 @@ const ToolGroupBlock = ({ items, images = [], projectPath, toolImageFallbackMap 
             const label = getToolItemLabel(item.name, item.body, item.result);
             const previewPath = getToolPreviewPath(item.name, item.body);
             const canPreview = Boolean(previewPath && onOpenFile);
-            const resultImages = getToolResultImages(item, images, { projectPath, fallbackImageByPath: toolImageFallbackMap });
+            const { resultText, resultImages, hasImageToolOutput } = getToolResultImages(item, images, { projectPath, fallbackImageByPath: toolImageFallbackMap });
             return (
               <div
                 key={`${item.name}-${index}`}
@@ -515,15 +611,17 @@ const ToolGroupBlock = ({ items, images = [], projectPath, toolImageFallbackMap 
                 ) : (
                   <div className={styles.toolGroupItemLabel}>{label}</div>
                 )}
-                {item.result ? (
+                {resultText ? (
                   <div className={styles.toolGroupItemResult}>
                     <ImageReferenceContent
-                      value={item.result}
+                      value={resultText}
                       images={resultImages}
                       mobile={mobile}
                       markdown
                       markdownComponents={mdComponents}
                       presentation={previewPath && isImagePreviewPath(previewPath) ? 'media' : 'inline'}
+                      missingPolicy={hasImageToolOutput ? 'badge' : 'preserve-text'}
+                      sessionImageMap={hasImageToolOutput ? sessionImageMap : undefined}
                     />
                   </div>
                 ) : null}
@@ -553,15 +651,21 @@ const PendingStatusLine = ({ text }: { text: string }) => {
   );
 };
 
-const MessageBubble = ({ message, provider, showProviderMetadata = true, session, mobile = false, isFollowup = false, onRetry, onFork, progress, anchorId }: Props) => {
+const MessageBubble = ({ message, provider, showProviderMetadata = true, session, sessionImageMap, mobile = false, isFollowup = false, onRetry, onFork, progress, anchorId }: Props) => {
   const isUser = message.role === 'user';
   const showAssistantAvatar = !mobile && !isFollowup;
   const [metaVisible, setMetaVisible] = useState(false);
   const parsedAttachmentBlock = useMemo(() => parseAttachedImageBlock(message.content), [message.content]);
-  const inlineImages = useMemo(() => normalizeRenderableImages(message.images || []), [message.images]);
+  const initialProjectPath = session?.projectPath;
+  const blockPreviewSource = useMemo(() => {
+    const raw = message.content || '';
+    const m = raw.match(/<cwd>([^<]+)<\/cwd>/);
+    return m?.[1]?.trim() || initialProjectPath;
+  }, [initialProjectPath, message.content]);
+  const inlineImages = useMemo(() => normalizeRenderableImages(message.images || [], blockPreviewSource), [blockPreviewSource, message.images]);
   const persistedImages = useMemo(
-    () => normalizeRenderableImages(parsedAttachmentBlock.imagePaths),
-    [parsedAttachmentBlock.imagePaths]
+    () => normalizeRenderableImages(parsedAttachmentBlock.imagePaths, blockPreviewSource),
+    [blockPreviewSource, parsedAttachmentBlock.imagePaths]
   );
   const renderedImages = inlineImages.length > 0 ? inlineImages : persistedImages;
   const rawMessageText = renderedImages.length > 0
@@ -605,6 +709,15 @@ const MessageBubble = ({ message, provider, showProviderMetadata = true, session
     }
     return cwd;
   }, [blocks, session?.projectPath]);
+  const normalizedSessionImageMap = useMemo<Record<number, string> | undefined>(() => {
+    if (!sessionImageMap) return undefined;
+    const out: Record<number, string> = {};
+    Object.entries(sessionImageMap).forEach(([key, rawSrc]) => {
+      const url = toRenderableImageUrl(rawSrc, resolvedProjectPath);
+      if (url) out[Number(key)] = url;
+    });
+    return Object.keys(out).length > 0 ? out : undefined;
+  }, [resolvedProjectPath, sessionImageMap]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('');
   const [tabs, setTabs] = useState<FileDrawerTab[]>([]);
@@ -694,14 +807,30 @@ const MessageBubble = ({ message, provider, showProviderMetadata = true, session
           return <div className={styles.pendingTextBlock}>{normalizePendingTextBlock(block.value)}</div>;
         }
         if (variant === 'user') {
+          const policy = shouldPreserveMissingImageMarker(block.value, true, renderedImages.length) ? 'preserve-text' : 'badge';
           return (
             <div className={styles.userStructuredText}>
-              <ImageReferenceContent value={block.value} images={renderedImages} mobile={mobile} markdownComponents={mdComponents} />
+              <ImageReferenceContent
+                value={block.value}
+                images={renderedImages}
+                mobile={mobile}
+                markdownComponents={mdComponents}
+                missingPolicy={policy}
+                sessionImageMap={normalizedSessionImageMap}
+              />
             </div>
           );
         }
         return (
-          <ImageReferenceContent value={block.value} images={renderedImages} mobile={mobile} markdown markdownComponents={mdComponents} />
+          <ImageReferenceContent
+            value={block.value}
+            images={renderedImages}
+            mobile={mobile}
+            markdown
+            markdownComponents={mdComponents}
+            missingPolicy={shouldPreserveMissingImageMarker(block.value, false, renderedImages.length) ? 'preserve-text' : 'badge'}
+            sessionImageMap={normalizedSessionImageMap}
+          />
         );
       }
       case 'reasoning':
@@ -784,7 +913,15 @@ const MessageBubble = ({ message, provider, showProviderMetadata = true, session
             ) : null}
             {resultText ? (
               <div className={evt.prose}>
-                <ImageReferenceContent value={resultText} images={renderedImages} mobile={mobile} markdown markdownComponents={mdComponents} />
+                <ImageReferenceContent
+                  value={resultText}
+                  images={renderedImages}
+                  mobile={mobile}
+                  markdown
+                  markdownComponents={mdComponents}
+                  missingPolicy={shouldPreserveMissingImageMarker(resultText, false, renderedImages.length) ? 'preserve-text' : 'badge'}
+                  sessionImageMap={normalizedSessionImageMap}
+                />
               </div>
             ) : null}
           </EventBlock>
@@ -799,6 +936,7 @@ const MessageBubble = ({ message, provider, showProviderMetadata = true, session
             images={renderedImages}
             projectPath={resolvedProjectPath}
             toolImageFallbackMap={toolImageFallbackMap}
+            sessionImageMap={normalizedSessionImageMap}
             mobile={mobile}
             mdComponents={mdComponents}
             onOpenFile={handleOpenFile}
@@ -811,6 +949,7 @@ const MessageBubble = ({ message, provider, showProviderMetadata = true, session
             images={renderedImages}
             projectPath={resolvedProjectPath}
             toolImageFallbackMap={toolImageFallbackMap}
+            sessionImageMap={normalizedSessionImageMap}
             mobile={mobile}
             mdComponents={mdComponents}
             onOpenFile={handleOpenFile}
@@ -829,7 +968,7 @@ const MessageBubble = ({ message, provider, showProviderMetadata = true, session
         );
       }
     }
-  }, [handleOpenFile, mdComponents, mobile, provider, renderedImages, resolvedProjectPath, session, toolImageFallbackMap]);
+  }, [handleOpenFile, mdComponents, mobile, normalizedSessionImageMap, provider, renderedImages, resolvedProjectPath, session, toolImageFallbackMap]);
 
   const renderBlockList = useCallback((source: ProviderBlock[], variant: 'assistant' | 'user' | 'pending') => (
     source.map((block, index) => {
@@ -877,6 +1016,8 @@ const MessageBubble = ({ message, provider, showProviderMetadata = true, session
                   images={renderedImages}
                   mobile={mobile}
                   markdownComponents={mdComponents}
+                  missingPolicy={shouldPreserveMissingImageMarker(messageText, true, renderedImages.length) ? 'preserve-text' : 'badge'}
+                  sessionImageMap={normalizedSessionImageMap}
                 />
               ) : (
                 renderedImages.length > 0 ? '已附加图片' : ''

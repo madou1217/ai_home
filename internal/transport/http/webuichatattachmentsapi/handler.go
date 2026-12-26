@@ -134,7 +134,8 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	}
 
 	rawPath := strings.TrimSpace(request.URL.Query().Get("path"))
-	resolvedPath, ok := handler.resolveAttachmentPath(rawPath)
+	projectPath := strings.TrimSpace(request.URL.Query().Get("projectPath"))
+	resolvedPath, ok := handler.resolveAttachmentPath(rawPath, projectPath)
 	if !ok {
 		writeError(response, http.StatusNotFound, "chat_attachment_not_found", "未找到聊天附件")
 		return
@@ -166,18 +167,27 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	_, _ = io.Copy(response, file)
 }
 
-func (handler *Handler) resolveAttachmentPath(rawPath string) (string, bool) {
+func (handler *Handler) resolveAttachmentPath(rawPath, projectPath string) (string, bool) {
 	if rawPath == "" {
 		return "", false
 	}
-	canonical := sessionevents.CanonicalizePath(rawPath, handler.aiHomeDir, handler.hostHomeDir, "")
-	if canonical == rawPath && isInsideProjectionRoot(rawPath, handler.aiHomeDir) {
+	expanded := expandTildePath(rawPath, handler.hostHomeDir)
+	canonical := sessionevents.CanonicalizePath(expanded, handler.aiHomeDir, handler.hostHomeDir, "")
+	if canonical == expanded && isInsideProjectionRoot(expanded, handler.aiHomeDir) {
 		return "", false
 	}
 	if !filepath.IsAbs(canonical) {
-		return "", false
+		derived, ok := handler.resolveRelativeAttachmentPath(canonical, projectPath)
+		if !ok {
+			return "", false
+		}
+		return derived, true
 	}
-	lexicalTarget := filepath.Clean(canonical)
+	return handler.validateAbsoluteAttachmentPath(canonical)
+}
+
+func (handler *Handler) validateAbsoluteAttachmentPath(candidate string) (string, bool) {
+	lexicalTarget := filepath.Clean(candidate)
 	if isPrivateAttachmentPath(lexicalTarget) {
 		return "", false
 	}
@@ -190,14 +200,13 @@ func (handler *Handler) resolveAttachmentPath(rawPath string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	realRoot, err := filepath.EvalSymlinks(lexicalRoot)
-	if err != nil {
+	realTarget = filepath.Clean(realTarget)
+	if isPrivateAttachmentPath(realTarget) {
 		return "", false
 	}
-	realTarget = filepath.Clean(realTarget)
-	realRoot = filepath.Clean(realRoot)
-
-	if !storagepolicy.PathWithinRoot(realRoot, realTarget) || isPrivateAttachmentPath(realTarget) {
+	// 允许白名单根之间的合法符号链接（例如 .codebuddy-cn/blobs -> .codebuddy/blobs），
+	// 但真实路径仍必须落在一个明确白名单根内且不得命中私密目录。
+	if !handler.matchesAnyAllowedRealRoot(realTarget, lexicalTarget) {
 		return "", false
 	}
 	stat, err := os.Stat(realTarget)
@@ -205,6 +214,126 @@ func (handler *Handler) resolveAttachmentPath(rawPath string) (string, bool) {
 		return "", false
 	}
 	return realTarget, true
+}
+
+func (handler *Handler) matchesAnyAllowedRealRoot(realTarget, lexicalTarget string) bool {
+	seen := make(map[string]struct{}, 24)
+	checkRoots := func(target string) bool {
+		for _, root := range handler.allowedRoots(target) {
+			if _, ok := seen[root]; ok {
+				continue
+			}
+			seen[root] = struct{}{}
+			realRoot, err := filepath.EvalSymlinks(root)
+			if err != nil {
+				continue
+			}
+			if storagepolicy.PathWithinRoot(filepath.Clean(realRoot), realTarget) {
+				return true
+			}
+		}
+		return false
+	}
+	return checkRoots(lexicalTarget) || checkRoots(realTarget)
+}
+
+func expandTildePath(rawPath, hostHomeDir string) string {
+	trimmed := strings.TrimSpace(rawPath)
+	home := strings.TrimSpace(hostHomeDir)
+	if home == "" || !strings.HasPrefix(trimmed, "~") {
+		return rawPath
+	}
+	if trimmed == "~" {
+		return home
+	}
+	if strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, `~\`) {
+		return filepath.Join(home, filepath.FromSlash(trimmed[2:]))
+	}
+	return rawPath
+}
+
+func isSafeRelativePath(rawPath string) (string, bool) {
+	trimmed := strings.TrimSpace(rawPath)
+	if trimmed == "" || strings.ContainsRune(trimmed, 0) {
+		return "", false
+	}
+	slashed := strings.ReplaceAll(trimmed, `\`, "/")
+	if strings.HasPrefix(slashed, "/") || filepath.IsAbs(trimmed) {
+		return "", false
+	}
+	cleaned := filepath.Clean(filepath.FromSlash(slashed))
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) || filepath.IsAbs(cleaned) {
+		return "", false
+	}
+	for _, seg := range strings.Split(filepath.ToSlash(cleaned), "/") {
+		if seg == ".." {
+			return "", false
+		}
+	}
+	return cleaned, true
+}
+
+func (handler *Handler) resolveRelativeAttachmentPath(rawRel, projectPath string) (string, bool) {
+	rel, ok := isSafeRelativePath(rawRel)
+	if !ok {
+		return "", false
+	}
+	candidates := make([]string, 0, 12)
+	addCandidate := func(path string) {
+		trimmed := strings.TrimSpace(path)
+		if trimmed != "" {
+			candidates = append(candidates, trimmed)
+		}
+	}
+	if proj := strings.TrimSpace(projectPath); proj != "" && filepath.IsAbs(proj) {
+		cleanProj := filepath.Clean(proj)
+		addCandidate(filepath.Join(cleanProj, ".aih", "chat-images", rel))
+		addCandidate(filepath.Join(cleanProj, rel))
+	}
+	addCandidate(filepath.Join(handler.chatImageRootDir, rel))
+	if handler.aiHomeDir != "" {
+		addCandidate(filepath.Join(handler.aiHomeDir, "chat", "attachments", rel))
+	}
+	if handler.hostHomeDir != "" {
+		slashedRel := filepath.ToSlash(rel)
+		if strings.HasPrefix(slashedRel, "blobs/") {
+			for _, dirName := range codebuddyfamilystorage.ConfigDirs() {
+				addCandidate(filepath.Join(handler.hostHomeDir, dirName, rel))
+			}
+		} else if isTwoHexBlobRelativePath(slashedRel) {
+			for _, dirName := range codebuddyfamilystorage.ConfigDirs() {
+				addCandidate(filepath.Join(handler.hostHomeDir, dirName, "blobs", rel))
+			}
+		} else {
+			for _, dirName := range codebuddyfamilystorage.ConfigDirs() {
+				addCandidate(filepath.Join(handler.hostHomeDir, dirName, rel))
+			}
+		}
+		for _, provider := range storagepolicy.Names() {
+			if attRoot := storagepolicy.ResolveAttachmentRoot(handler.hostHomeDir, provider); attRoot != "" {
+				addCandidate(filepath.Join(attRoot, rel))
+			}
+		}
+	}
+	for _, candidate := range candidates {
+		if resolved, valid := handler.validateAbsoluteAttachmentPath(candidate); valid {
+			return resolved, true
+		}
+	}
+	return "", false
+}
+
+func isTwoHexBlobRelativePath(slashedRel string) bool {
+	parts := strings.Split(slashedRel, "/")
+	if len(parts) != 2 || len(parts[0]) != 2 || len(parts[1]) < 16 {
+		return false
+	}
+	for _, ch := range parts[0] {
+		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')) {
+			return false
+		}
+	}
+	return true
 }
 
 func (handler *Handler) matchAllowedRoot(lexicalTarget string) string {

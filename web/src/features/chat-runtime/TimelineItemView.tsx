@@ -32,13 +32,14 @@ interface Props {
   readonly onOpenFile: (filePath: string) => void;
   readonly mobile?: boolean;
   readonly reasoningRunning?: boolean;
+  readonly sessionImageMap?: Readonly<Record<number, string>>;
   readonly progress?: ReactNode;
   readonly onRetry?: () => void;
   readonly onFork?: () => void;
 }
 
 function TimelineItemView({
-  item, provider, projectPath, onOpenFile, mobile = false, reasoningRunning = false, progress, onRetry, onFork,
+  item, provider, projectPath, onOpenFile, mobile = false, reasoningRunning = false, sessionImageMap, progress, onRetry, onFork,
 }: Props) {
   const filePaths = useMemo(() => collectTimelineFileReferences(item), [item]);
   if (item.kind === 'message') {
@@ -51,11 +52,13 @@ function TimelineItemView({
           timestamp: item.updatedAt || item.createdAt,
           model: item.detail.model,
           effort: item.detail.effort,
+          images: item.detail.images ? [...item.detail.images] : undefined,
           metrics: item.detail.metrics,
         }}
         provider={provider}
         showProviderMetadata={Boolean(projectPath)}
         session={{ projectPath }}
+        sessionImageMap={sessionImageMap}
         mobile={mobile}
         anchorId={item.id}
         progress={progress}

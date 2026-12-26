@@ -421,6 +421,11 @@ func separatorAgnosticPattern(pathValue string) string {
 
 func listCanonicalizeProviders(expectedProvider string) []string {
 	norm := NormalizeProvider(expectedProvider)
+	if IsCodebuddyFamilyProvider(norm) {
+		ids := append([]string(nil), codebuddyfamilystorage.ProviderIDs()...)
+		sort.Strings(ids)
+		return ids
+	}
 	if norm != "" && norm != "chat" {
 		return []string{norm}
 	}

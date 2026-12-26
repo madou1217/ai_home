@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	codebuddyfamilystorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/codebuddyfamily"
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"github.com/madou1217/ai_home/internal/runtime/storagepolicy"
 )
@@ -261,6 +262,13 @@ func ExtraReadableRoots(env Env) []string {
 	roots := make([]string, 0, 8)
 	if hostHomeDir != "" {
 		roots = append(roots, providerReadableRoots(hostHomeDir)...)
+		// CodeBuddy 家族的 blobs 目录只存放粘贴/ViewImage 图片，不包含凭据与会话记录。
+		for _, dirName := range codebuddyfamilystorage.ConfigDirs() {
+			roots = append(roots, filepath.Join(hostHomeDir, dirName, "blobs"))
+		}
+	}
+	if aiHomeDir := strings.TrimSpace(env.AIHomeDir); aiHomeDir != "" {
+		roots = append(roots, filepath.Join(filepath.Clean(aiHomeDir), "chat", "attachments"))
 	}
 	roots = append(roots, chatImageRoot(env))
 	return dedupe(roots)

@@ -301,7 +301,14 @@ export function buildMarkdownImageSource(
     // 未知协议交给浏览器处理，不能误包装成本地文件读取请求。
     return value;
   } else {
-    localPath = joinLocalPath(options.baseDirectory || '', decodeMarkdownLocalPath(value));
+    const decodedRel = decodeMarkdownLocalPath(value);
+    const baseDir = String(options.baseDirectory || '').trim();
+    const projPath = String(options.projectPath || '').trim();
+    if (projPath && (!baseDir || baseDir.replace(/[\\/]+$/, '') === projPath.replace(/[\\/]+$/, ''))) {
+      // 保留相对路径交给服务端按 projectPath 及常见产物目录自动推导，避免错拼到根目录。
+      return buildFileMediaUrl(decodedRel, projPath, options.source);
+    }
+    localPath = joinLocalPath(baseDir || projPath, decodedRel);
     if (!localPath) return value;
   }
 

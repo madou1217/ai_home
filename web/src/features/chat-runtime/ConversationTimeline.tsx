@@ -16,6 +16,7 @@ import InSessionSearchBar from '@/components/chat/InSessionSearchBar';
 import { IN_SESSION_SEARCH_OPEN_EVENT } from '@/components/chat/chat-global-shortcuts';
 import type { ChatMessage } from '@/types';
 import { basenameLike, getFileTabKey } from '@/components/chat/file-reference-utils';
+import { getImageReferenceNumbers, resolveImageRefIndex } from '@/components/chat/image-reference-utils';
 import { formatStreamFailureText } from '@/components/chat/provider-pending-policy.js';
 import chatStyles from '@/components/chat/message-area.module.css';
 import type { CommittedTimelineObserver } from './browser-first-text-paint-probe';
@@ -104,6 +105,21 @@ export default function ConversationTimeline({
       .map((item) => ({ id: item.id, label: (item.content || '').trim().replace(/\s+/g, ' ').slice(0, 60) || '（附件）' })),
     [presentation.items],
   );
+  const sessionImageMap = useMemo<Record<number, string>>(() => {
+    const map: Record<number, string> = {};
+    presentation.items.forEach((item) => {
+      if (item.kind !== 'message' || item.detail.role !== 'user') return;
+      const imgs = item.detail.images;
+      if (!imgs || imgs.length === 0) return;
+      const refs = getImageReferenceNumbers(item.content || '');
+      refs.forEach((imageNumber, refOrder) => {
+        if (map[imageNumber]) return;
+        const idx = resolveImageRefIndex(imageNumber, refOrder, imgs.length);
+        if (idx >= 0 && imgs[idx]) map[imageNumber] = imgs[idx];
+      });
+    });
+    return map;
+  }, [presentation.items]);
   const searchMessages = useMemo<ChatMessage[]>(
     () => presentation.items
       .filter((item) => item.kind === 'message')
@@ -192,6 +208,7 @@ export default function ConversationTimeline({
           projectPath={projectPath}
           onOpenFile={preview.openFile}
           mobile={mobile}
+          sessionImageMap={sessionImageMap}
           store={item.id === presentation.progressItemId ? controller.store : undefined}
           canFork={Boolean(messageActions && messageOperationAvailable(commands, item, 'fork'))}
           canRetry={Boolean(messageActions && messageOperationAvailable(commands, item, 'regenerate'))}
@@ -410,6 +427,7 @@ const TimelineRow = memo(function TimelineRow({
   readonly projectPath: string;
   readonly onOpenFile: (filePath: string) => void;
   readonly mobile: boolean;
+  readonly sessionImageMap?: Readonly<Record<number, string>>;
   readonly store?: SessionRuntimeController['store'];
   readonly canFork: boolean;
   readonly canRetry: boolean;

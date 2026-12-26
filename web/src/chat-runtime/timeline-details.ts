@@ -23,6 +23,7 @@ export interface TimelineDetailByKind {
     model?: string;
     /** 本轮实际生效的推理强度；provider 没有档位概念时缺省（界面留空）。 */
     effort?: string;
+    images?: readonly string[];
     metrics?: TimelineMessageMetrics;
   };
   reasoning: { summary?: string; segments?: readonly string[]; metrics?: TimelineMessageMetrics };

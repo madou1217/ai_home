@@ -17,6 +17,8 @@ interface ImageReferenceContentProps {
   markdown?: boolean;
   markdownComponents?: any;
   presentation?: 'inline' | 'media';
+  missingPolicy?: 'badge' | 'preserve-text';
+  sessionImageMap?: Readonly<Record<number, string>>;
   className?: string;
 }
 
@@ -56,20 +58,26 @@ ImageGallery.displayName = 'ImageGallery';
 const ImageReferenceCard = ({
   segment,
   mobile = false,
-  presentation = 'inline'
+  presentation = 'inline',
+  missingPolicy = 'badge'
 }: {
   segment: Extract<ImageReferenceSegment, { type: 'image_reference' }>;
   mobile?: boolean;
   presentation?: 'inline' | 'media';
+  missingPolicy?: 'badge' | 'preserve-text';
 }) => {
   const label = `图片 ${segment.imageNumber}`;
   const mediaMode = presentation === 'media';
   const imageKey = `${segment.src || 'missing'}-${segment.fallbackSrc || 'no-fallback'}`;
   const source = useAuthorizedMediaUrl(segment.src);
-  const fallback = useAuthorizedMediaUrl(segment.fallbackSrc);
-  const previewSrc = source.url || fallback.url || undefined;
+  const fallback = useAuthorizedMediaUrl(source.url ? '' : segment.fallbackSrc);
+  const activeSrc = source.url || fallback.url || '';
+  const previewSrc = activeSrc || undefined;
 
-  if (!segment.src) {
+  const renderMissing = (titleText: string) => {
+    if (missingPolicy === 'preserve-text') {
+      return <span className={styles.imageReferencePlainText}>{segment.raw}</span>;
+    }
     return (
       <span
         className={[
@@ -77,12 +85,23 @@ const ImageReferenceCard = ({
           mediaMode ? styles.imageReferenceMissingMedia : '',
           mobile ? styles.imageReferenceMissingMobile : ''
         ].filter(Boolean).join(' ')}
-        title="图片数据未读取到"
+        title={titleText}
         aria-label={`${label} 未读取到`}
       >
         图片未读取到
       </span>
     );
+  };
+
+  if (!segment.src) {
+    return renderMissing('图片数据未读取到');
+  }
+
+  if (!activeSrc) {
+    if (source.loading || (segment.fallbackSrc && fallback.loading)) {
+      return null;
+    }
+    return renderMissing(source.error || fallback.error || segment.src);
   }
 
   return (
@@ -98,8 +117,8 @@ const ImageReferenceCard = ({
     >
       {/* AntD Image 会缓存加载错误状态；按真实图片源重建，并让预览优先使用文件媒体源。 */}
       <Image
-        key={imageKey}
-        src={source.url || undefined}
+        key={`${imageKey}-${activeSrc}`}
+        src={activeSrc}
         alt=""
         width={mediaMode ? (mobile ? 160 : 220) : (mobile ? 36 : 40)}
         className={[
@@ -138,9 +157,14 @@ const ImageReferenceContent = ({
   markdown = false,
   markdownComponents,
   presentation = 'inline',
+  missingPolicy = 'badge',
+  sessionImageMap,
   className = ''
 }: ImageReferenceContentProps) => {
-  const segments = useMemo(() => splitImageReferenceText(value, images), [value, images]);
+  const segments = useMemo(
+    () => splitImageReferenceText(value, images, { sessionImageMap }),
+    [value, images, sessionImageMap]
+  );
   const hasImageReferences = segments.some((segment) => segment.type === 'image_reference');
   const renderMarkdown = markdown || shouldRenderMarkdown(value);
 
@@ -172,6 +196,7 @@ const ImageReferenceContent = ({
             segment={segment}
             mobile={mobile}
             presentation={presentation}
+            missingPolicy={missingPolicy}
           />
         );
       })}

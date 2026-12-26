@@ -497,14 +497,15 @@ func (s *Service) seedNativeActivityAt(ctx context.Context, sess *Session) *Sess
 // （例如旧版本 5 秒预热超时留下的）否则永远不会自愈。预热是幂等且单飞的，
 // 已经导入过或刚发起过预热的会话不会被重复排队。
 func (s *Service) ensureNativeHistory(ctx context.Context, sess *Session) {
-	if sess == nil || IsChatSession(sess) {
+	if sess == nil || IsChatSession(sess) || sess.ActiveTurn != nil {
 		return
 	}
-	if strings.TrimSpace(asString(sess.RuntimeBinding["nativeSessionId"])) == "" {
+	nativeID := strings.TrimSpace(asString(sess.RuntimeBinding["nativeSessionId"]))
+	if nativeID == "" {
 		return
 	}
 	hasItems, lastType, lastAt, err := s.store.Events.NativeHistoryStatus(ctx, sess.SessionID)
-	if err != nil || hasItems {
+	if err != nil {
 		return
 	}
 	// 最近的 started 可能仍在导入（大会话需要数分钟）；超过预算的标记视为
@@ -512,6 +513,26 @@ func (s *Service) ensureNativeHistory(ctx context.Context, sess *Session) {
 	if lastType == "runtime.prewarm.started" && lastAt > 0 &&
 		s.opts.Clock()-lastAt < defaultSessionPrewarmTimeout.Milliseconds() {
 		return
+	}
+	if hasItems {
+		projectDirName := strings.TrimSpace(asString(sess.Policy["projectDirName"]))
+		nativeMtime := sessionread.ResolveSessionActivityAt(ctx, sessionread.Options{
+			HostHomeDir: s.opts.HostHomeDir,
+			AIHomeDir:   s.opts.AIHomeDir,
+		}, sess.Provider, nativeID, projectDirName)
+		if nativeMtime <= 0 {
+			return
+		}
+		fileNewer := nativeMtime > lastAt
+		schemaOutdated := false
+		if !fileNewer && sess.State == "idle" {
+			if ver, vErr := s.store.Events.NativePrewarmSchemaVersion(ctx, sess.SessionID); vErr == nil && ver < nativeHistorySchemaVersion {
+				schemaOutdated = true
+			}
+		}
+		if !fileNewer && !schemaOutdated {
+			return
+		}
 	}
 	s.ScheduleSessionPrewarm(sess)
 }

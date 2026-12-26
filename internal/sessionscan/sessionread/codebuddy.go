@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/madou1217/ai_home/core/providers"
@@ -873,10 +874,12 @@ func ReadCodebuddyMessages(ctx context.Context, opts Options, provider, sessionI
 			if role == "user" {
 				assistantIdx = -1
 				text := strings.TrimSpace(codebuddySystemReminderRe.ReplaceAllString(collectCodebuddyBlockText(rec["content"]), ""))
-				if text != "" {
+				images := collectCodebuddyBlockImages(rec["content"], opts.HostHomeDir)
+				if text != "" || len(images) > 0 {
 					messages = append(messages, Message{
 						Role:      "user",
 						Content:   text,
+						Images:    images,
 						Timestamp: formatISOFromMs(ToTimestampMs(rec["timestamp"])),
 					})
 				}
@@ -899,17 +902,27 @@ func ReadCodebuddyMessages(ctx context.Context, opts Options, provider, sessionI
 			}
 		case "function_call_result":
 			resText := collectCodebuddyToolResult(rec["output"])
-			if resText == "" {
-				return true
-			}
-			if runes := []rune(resText); len(runes) > 300 {
-				resText = string(runes[:300]) + "... (truncated)"
-			}
+			blobImages := extractCodebuddyBlobRefImages(rec["output"], resText, opts.HostHomeDir)
 			targetIdx := assistantIdx
 			if callID := strings.TrimSpace(stringFromAny(rec["callId"])); callID != "" {
 				if known, ok := callIDToMsgIdx[callID]; ok {
 					targetIdx = known
 				}
+			}
+			if len(blobImages) > 0 && targetIdx >= 0 && targetIdx < len(messages) {
+				markers := make([]string, 0, len(blobImages))
+				for _, img := range blobImages {
+					imgIdx := appendUniqueImageAttachment(&messages[targetIdx].Images, img)
+					markers = append(markers, "[Image #"+strconv.Itoa(imgIdx+1)+"]")
+				}
+				appendChunk(targetIdx, ":::tool-result\n"+strings.Join(markers, " ")+"\n:::")
+				return true
+			}
+			if resText == "" {
+				return true
+			}
+			if runes := []rune(resText); len(runes) > 300 {
+				resText = string(runes[:300]) + "... (truncated)"
 			}
 			appendChunk(targetIdx, ":::tool-result\n"+resText+"\n:::")
 		}
@@ -962,6 +975,145 @@ func collectCodebuddyBlockText(content any) string {
 		}
 	}
 	return strings.Join(out, "\n")
+}
+
+func codebuddyBlobRefToAttachment(obj map[string]any, hostHome string) (ImageAttachment, bool) {
+	if obj == nil || strings.TrimSpace(stringFromAny(obj["type"])) != "image_blob_ref" {
+		return ImageAttachment{}, false
+	}
+	mime := firstNonEmpty(stringFromAny(obj["mime"]), stringFromAny(obj["mediaType"]), stringFromAny(obj["media_type"]))
+	blobPath := firstNonEmpty(stringFromAny(obj["blob_path"]), stringFromAny(obj["blobPath"]), stringFromAny(obj["path"]))
+	if blobPath == "" {
+		blobID := strings.TrimSpace(firstNonEmpty(stringFromAny(obj["blob_id"]), stringFromAny(obj["blobId"])))
+		if len(blobID) >= 2 && strings.TrimSpace(hostHome) != "" {
+			ext := mimeToImageExt(mime)
+			if ext != "" {
+				candidate := filepath.Join(hostHome, ".codebuddy", "blobs", blobID[:2], blobID+ext)
+				if fileExistsRegular(candidate) {
+					blobPath = candidate
+				}
+			}
+		}
+	}
+	if blobPath == "" {
+		return ImageAttachment{}, false
+	}
+	return ImageAttachment{DataURL: blobPath, MediaType: mime}, true
+}
+
+func mimeToImageExt(mime string) string {
+	switch strings.ToLower(strings.TrimSpace(mime)) {
+	case "image/png":
+		return ".png"
+	case "image/jpeg", "image/jpg":
+		return ".jpg"
+	case "image/webp":
+		return ".webp"
+	case "image/gif":
+		return ".gif"
+	default:
+		return ""
+	}
+}
+
+func collectCodebuddyBlockImages(content any, hostHome string) []ImageAttachment {
+	arr, ok := content.([]any)
+	if !ok {
+		return nil
+	}
+	var out []ImageAttachment
+	for _, item := range arr {
+		obj, ok := item.(map[string]any)
+		if !ok || obj == nil {
+			continue
+		}
+		itemType := strings.TrimSpace(stringFromAny(obj["type"]))
+		switch itemType {
+		case "image_blob_ref":
+			if att, ok := codebuddyBlobRefToAttachment(obj, hostHome); ok {
+				appendUniqueImageAttachment(&out, att)
+			}
+		case "image":
+			if source, ok := obj["source"].(map[string]any); ok {
+				if strings.TrimSpace(stringFromAny(source["type"])) == "base64" {
+					data := strings.TrimSpace(stringFromAny(source["data"]))
+					if data != "" {
+						mediaType := firstNonEmpty(stringFromAny(source["media_type"]), stringFromAny(source["mediaType"]), "image/png")
+						appendUniqueImageAttachment(&out, ImageAttachment{
+							DataURL:   "data:" + mediaType + ";base64," + data,
+							MediaType: mediaType,
+						})
+					}
+					continue
+				}
+				if u := firstNonEmpty(stringFromAny(source["url"]), stringFromAny(source["path"])); u != "" {
+					appendUniqueImageAttachment(&out, ImageAttachment{
+						DataURL:   u,
+						MediaType: firstNonEmpty(stringFromAny(source["media_type"]), stringFromAny(source["mediaType"])),
+					})
+					continue
+				}
+			}
+			if u := firstNonEmpty(stringFromAny(obj["url"]), stringFromAny(obj["path"]), stringFromAny(obj["blob_path"])); u != "" {
+				appendUniqueImageAttachment(&out, ImageAttachment{DataURL: u, MediaType: stringFromAny(obj["mime"])})
+			}
+		case "input_image", "image_url":
+			rawURL := ""
+			if str, ok := obj["image_url"].(string); ok {
+				rawURL = strings.TrimSpace(str)
+			} else if urlObj, ok := obj["image_url"].(map[string]any); ok {
+				rawURL = strings.TrimSpace(stringFromAny(urlObj["url"]))
+			}
+			if rawURL == "" {
+				rawURL = firstNonEmpty(stringFromAny(obj["url"]), stringFromAny(obj["path"]), stringFromAny(obj["blob_path"]))
+			}
+			if rawURL != "" {
+				appendUniqueImageAttachment(&out, ImageAttachment{DataURL: rawURL, MediaType: stringFromAny(obj["mime"])})
+			}
+		}
+	}
+	return out
+}
+
+func extractCodebuddyBlobRefImages(output any, resText, hostHome string) []ImageAttachment {
+	var out []ImageAttachment
+	collectFromAny := func(val any) {
+		switch typed := val.(type) {
+		case []any:
+			for _, item := range typed {
+				if obj, ok := item.(map[string]any); ok {
+					if att, ok := codebuddyBlobRefToAttachment(obj, hostHome); ok {
+						appendUniqueImageAttachment(&out, att)
+					}
+				}
+			}
+		case map[string]any:
+			if att, ok := codebuddyBlobRefToAttachment(typed, hostHome); ok {
+				appendUniqueImageAttachment(&out, att)
+			}
+		}
+	}
+	collectFromAny(output)
+	if len(out) == 0 && strings.Contains(resText, "image_blob_ref") {
+		trimmed := strings.TrimSpace(resText)
+		if strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "{") {
+			var parsed any
+			if json.Unmarshal([]byte(trimmed), &parsed) == nil {
+				collectFromAny(parsed)
+			}
+		}
+	}
+	return out
+}
+
+func appendUniqueImageAttachment(list *[]ImageAttachment, att ImageAttachment) int {
+	for i, existing := range *list {
+		if existing.DataURL == att.DataURL {
+			return i
+		}
+	}
+	*list = append(*list, att)
+	return len(*list) - 1
 }
 
 func collectCodebuddyReasoningText(rec map[string]any) string {

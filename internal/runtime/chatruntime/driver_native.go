@@ -1940,16 +1940,44 @@ func (d *NativeSessionDriver) importHistory(ctx context.Context, force bool, rec
 		if sid == "" {
 			return 0, "no_session"
 		}
-		if !force {
-			if page, err := d.store.ReadTimeline(ctx, d.session.SessionID, "", 20); err == nil && page != nil {
-				for _, it := range page.Items {
-					if it.Kind != "notice" {
-						return 0, "timeline_not_empty"
+		sess = d.currentSession(ctx)
+	}
+	existingImportedByID := make(map[string]bool)
+	allImported := true
+	if !force && recovery == nil {
+		if sess != nil && sess.ActiveTurn != nil {
+			return 0, "timeline_not_empty"
+		}
+		hasNonNotice := false
+		before := ""
+		for pageIdx := 0; pageIdx < 3; pageIdx++ {
+			page, err := d.store.ReadTimeline(ctx, d.session.SessionID, before, 200)
+			if err != nil || page == nil {
+				break
+			}
+			for _, it := range page.Items {
+				if it.Kind == "notice" {
+					continue
+				}
+				hasNonNotice = true
+				if strings.HasPrefix(it.ID, "native-import-") {
+					hasImgs := false
+					if rawImgs, ok := it.Detail["images"].([]any); ok && len(rawImgs) > 0 {
+						hasImgs = true
 					}
+					existingImportedByID[it.ID] = hasImgs
+				} else {
+					allImported = false
 				}
 			}
+			if !page.HasMore || page.NextBefore == nil || *page.NextBefore == "" {
+				break
+			}
+			before = *page.NextBefore
 		}
-		sess = d.currentSession(ctx)
+		if hasNonNotice && !allImported && len(existingImportedByID) == 0 {
+			return 0, "timeline_not_empty"
+		}
 	}
 	historySessionID, historyProvider := d.session.SessionID, d.provider
 	historyRuntimeID, historyAccountRef := d.runtime.RuntimeScope, sess.ExecutionAccountRef
@@ -1988,25 +2016,43 @@ func (d *NativeSessionDriver) importHistory(ctx context.Context, force bool, rec
 	src := EventSource{Provider: historyProvider, RuntimeID: historyRuntimeID}
 	drafts := make([]EventDraft, 0, len(snap.Messages))
 	for idx, rawMsg := range snap.Messages {
-		var msg sessionread.Message
-		if uerr := json.Unmarshal(rawMsg, &msg); uerr != nil {
+		msg, uerr := parseImportedNativeMessage(rawMsg)
+		if uerr != nil {
 			if recovery != nil {
 				return 0, "import_failed"
 			}
 			continue
 		}
-		role := strings.TrimSpace(msg.Role)
+		role := strings.TrimSpace(msg.role)
 		if role != "user" && role != "assistant" {
 			role = "assistant"
 		}
-		content := strings.TrimSpace(msg.Content)
-		if content == "" {
+		content := strings.TrimSpace(msg.content)
+		if content == "" && len(msg.images) == 0 {
 			continue
 		}
 		itemID := fmt.Sprintf("native-import-%s-%d", sid, idx)
+		// 如果会话已有 WebUI 自发消息（非纯导入会话），仅补齐既有导入项新增的图片，避免重复追加。
+		if !force && recovery == nil && !allImported {
+			alreadyHasImgs, exists := existingImportedByID[itemID]
+			if !exists || alreadyHasImgs || len(msg.images) == 0 {
+				continue
+			}
+		}
 		turnID := fmt.Sprintf("native-turn-%s-%d", sid, idx/2)
-		digest := sha1.Sum([]byte(fmt.Sprintf("%s:%d:%s:%s", sid, idx, role, content)))
+		digestInput := fmt.Sprintf("%s:%d:%s:%s", sid, idx, role, content)
+		if len(msg.images) > 0 {
+			digestInput += ":" + strings.Join(msg.images, "\x00")
+		}
+		digest := sha1.Sum([]byte(digestInput))
 		evID := "native-history:" + hex.EncodeToString(digest[:8])
+		detail := map[string]any{"role": role}
+		if model := strings.TrimSpace(msg.model); model != "" {
+			detail["model"] = model
+		}
+		if len(msg.images) > 0 {
+			detail["images"] = msg.images
+		}
 		drafts = append(drafts, EventDraft{
 			EventID: evID,
 			Type:    "timeline.item.completed",
@@ -2022,13 +2068,16 @@ func (d *NativeSessionDriver) importHistory(ctx context.Context, force bool, rec
 					"createdAt": time.Now().UnixMilli(),
 					"updatedAt": time.Now().UnixMilli(),
 					"content":   content,
-					"detail":    map[string]any{"role": role},
+					"detail":    detail,
 				},
 			},
 		})
 	}
-	if recovery != nil && len(drafts) == 0 {
-		return 0, "empty_transcript"
+	if len(drafts) == 0 {
+		if recovery != nil {
+			return 0, "empty_transcript"
+		}
+		return 0, "up_to_date"
 	}
 	if reason := validateRecovery(); reason != "" {
 		return 0, reason
@@ -2041,6 +2090,68 @@ func (d *NativeSessionDriver) importHistory(ctx context.Context, force bool, rec
 		return 0, "import_failed"
 	}
 	return len(res.Events), ""
+}
+
+type importedNativeMessage struct {
+	role    string
+	content string
+	model   string
+	images  []string
+}
+
+func parseImportedNativeMessage(raw json.RawMessage) (importedNativeMessage, error) {
+	var envelope struct {
+		Role    string `json:"role"`
+		Content string `json:"content"`
+		Model   string `json:"model"`
+		Images  any    `json:"images"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return importedNativeMessage{}, err
+	}
+	return importedNativeMessage{
+		role:    envelope.Role,
+		content: envelope.Content,
+		model:   envelope.Model,
+		images:  extractImportedImageSources(envelope.Images),
+	}, nil
+}
+
+func extractImportedImageSources(raw any) []string {
+	arr, ok := raw.([]any)
+	if !ok || len(arr) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(arr))
+	seen := make(map[string]struct{}, len(arr))
+	add := func(candidate string) {
+		trimmed := strings.TrimSpace(candidate)
+		if trimmed == "" {
+			return
+		}
+		if _, dup := seen[trimmed]; dup {
+			return
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	for _, entry := range arr {
+		switch typed := entry.(type) {
+		case string:
+			add(typed)
+		case map[string]any:
+			for _, key := range []string{"dataUrl", "url", "path", "blob_path"} {
+				if val, ok := typed[key].(string); ok && strings.TrimSpace(val) != "" {
+					add(val)
+					break
+				}
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func (d *NativeSessionDriver) readComposerCatalog(ctx context.Context) map[string]any {

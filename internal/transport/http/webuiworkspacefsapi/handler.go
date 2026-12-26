@@ -15,12 +15,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 
+	codebuddyfamilystorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/codebuddyfamily"
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
 	"github.com/madou1217/ai_home/internal/transport/http/webuifsaccessapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuifsmediaapi"
@@ -69,12 +71,13 @@ type Dependencies struct {
 
 // Handler 统一处理本机与远程工作区的文件接口。
 type Handler struct {
-	operations  *workspaceop.Operations
-	authorizer  Authorizer
-	hostHomeDir string
-	aiHomeDir   string
-	fs          webuifile.FS
-	remote      *webuiremoteworkspace.Service
+	operations       *workspaceop.Operations
+	authorizer       Authorizer
+	hostHomeDir      string
+	aiHomeDir        string
+	chatImageRootDir string
+	fs               webuifile.FS
+	remote           *webuiremoteworkspace.Service
 
 	localAccess http.Handler
 	localRead   http.Handler
@@ -166,12 +169,13 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		dependencies.Operations = &workspaceop.Operations{}
 	}
 	return &Handler{
-		operations:  dependencies.Operations,
-		authorizer:  dependencies.Authorizer,
-		hostHomeDir: hostHome,
-		aiHomeDir:   aiHome,
-		fs:          fs,
-		remote:      remoteSvc,
+		operations:       dependencies.Operations,
+		authorizer:       dependencies.Authorizer,
+		hostHomeDir:      hostHome,
+		aiHomeDir:        aiHome,
+		chatImageRootDir: filepath.Clean(chatImgRoot),
+		fs:               fs,
+		remote:           remoteSvc,
 		localAccess: localAccess,
 		localRead:   localRead,
 		localMedia:  localMedia,
@@ -227,7 +231,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	case ReadPath:
 		handler.localRead.ServeHTTP(response, normalizeLocalPathQuery(request, projectPath))
 	case MediaPath:
-		handler.localMedia.ServeHTTP(response, normalizeLocalPathQuery(request, projectPath))
+		handler.localMedia.ServeHTTP(response, handler.normalizeLocalMediaPathQuery(request, projectPath))
 	case TreePath:
 		handler.serveLocalTree(response, request)
 	default:
@@ -411,4 +415,244 @@ func normalizeLocalPathQuery(request *http.Request, projectPath string) *http.Re
 	query.Set("path", filepath.Join(projectPath, filepath.FromSlash(rawPath)))
 	cloned.URL.RawQuery = query.Encode()
 	return cloned
+}
+
+func (handler *Handler) normalizeLocalMediaPathQuery(request *http.Request, projectPath string) *http.Request {
+	if request == nil || request.URL == nil {
+		return request
+	}
+	query := request.URL.Query()
+	rawPath := strings.TrimSpace(query.Get("path"))
+	source := strings.TrimSpace(query.Get("source"))
+	if rawPath == "" || source == webuifile.SourceCodexMemory || strings.HasPrefix(rawPath, "~") || filepath.IsAbs(rawPath) {
+		return request
+	}
+	rel, ok := cleanSafeRelativeMediaPath(rawPath)
+	if !ok {
+		return normalizeLocalPathQuery(request, projectPath)
+	}
+	isImage := webuifile.ImageContentType(rel) != ""
+	resolved := ""
+	if projectPath != "" {
+		cleanProj := filepath.Clean(projectPath)
+		direct := filepath.Join(cleanProj, rel)
+		if webuifile.WithinRoot(cleanProj, direct) && isRegularFilePath(direct) {
+			resolved = direct
+		} else if isImage {
+			resolved = autoDeriveWorkspaceMediaPath(cleanProj, rel)
+		}
+	}
+	if resolved == "" && isImage {
+		if handler.chatImageRootDir != "" {
+			candidate := filepath.Join(handler.chatImageRootDir, rel)
+			if webuifile.WithinRoot(handler.chatImageRootDir, candidate) && isRegularFilePath(candidate) {
+				resolved = candidate
+			}
+		}
+		if resolved == "" && handler.hostHomeDir != "" && isTwoHexBlobRelative(filepath.ToSlash(rel)) {
+			for _, dirName := range codebuddyfamilystorage.ConfigDirs() {
+				blobsRoot := filepath.Join(handler.hostHomeDir, dirName, "blobs")
+				candidate := filepath.Join(blobsRoot, rel)
+				if webuifile.WithinRoot(blobsRoot, candidate) && isRegularFilePath(candidate) {
+					resolved = candidate
+					break
+				}
+			}
+		}
+	}
+	if resolved == "" {
+		return normalizeLocalPathQuery(request, projectPath)
+	}
+	cloned := request.Clone(request.Context())
+	query.Set("path", resolved)
+	cloned.URL.RawQuery = query.Encode()
+	return cloned
+}
+
+func cleanSafeRelativeMediaPath(rawPath string) (string, bool) {
+	trimmed := strings.TrimSpace(rawPath)
+	if trimmed == "" || strings.ContainsRune(trimmed, 0) {
+		return "", false
+	}
+	slashed := strings.ReplaceAll(trimmed, `\`, "/")
+	if strings.HasPrefix(slashed, "/") || filepath.IsAbs(trimmed) {
+		return "", false
+	}
+	cleaned := filepath.Clean(filepath.FromSlash(slashed))
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) || filepath.IsAbs(cleaned) {
+		return "", false
+	}
+	for _, seg := range strings.Split(filepath.ToSlash(cleaned), "/") {
+		if seg == ".." {
+			return "", false
+		}
+	}
+	return cleaned, true
+}
+
+func isRegularFilePath(target string) bool {
+	info, err := os.Stat(target)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func isTwoHexBlobRelative(slashedRel string) bool {
+	parts := strings.Split(slashedRel, "/")
+	if len(parts) != 2 || len(parts[0]) != 2 || len(parts[1]) < 16 {
+		return false
+	}
+	for _, ch := range parts[0] {
+		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+var commonMediaSubdirs = []string{
+	".test-artifacts",
+	filepath.Join(".aih", "chat-images"),
+	"screenshots",
+	"images",
+	"assets",
+	"public",
+	"docs",
+	filepath.Join("web", "public"),
+	filepath.Join("web", "src", "assets"),
+}
+
+var skipMediaScanDirs = map[string]struct{}{
+	".git":         {},
+	"node_modules": {},
+	"dist":         {},
+	"bin":          {},
+	".venv":        {},
+	"vendor":       {},
+}
+
+func autoDeriveWorkspaceMediaPath(projectRoot, rel string) string {
+	realRoot, err := filepath.EvalSymlinks(projectRoot)
+	if err != nil {
+		realRoot = projectRoot
+	}
+	realRoot = filepath.Clean(realRoot)
+	validInside := func(candidate string) bool {
+		if !webuifile.WithinRoot(projectRoot, candidate) {
+			return false
+		}
+		realCand, evalErr := filepath.EvalSymlinks(candidate)
+		if evalErr != nil || !webuifile.WithinRoot(realRoot, filepath.Clean(realCand)) {
+			return false
+		}
+		info, statErr := os.Stat(realCand)
+		return statErr == nil && info.Mode().IsRegular()
+	}
+
+	for _, subdir := range commonMediaSubdirs {
+		baseDir := filepath.Join(projectRoot, subdir)
+		candidate := filepath.Join(baseDir, rel)
+		if validInside(candidate) {
+			return candidate
+		}
+		// 会话产物通常按任务建子目录（如 .test-artifacts/<topic>/<file>.png），
+		// 先直接探测一层子目录，避免受无关兄弟目录数量拖累而错过目标。
+		if subdir == ".test-artifacts" || subdir == filepath.Join(".aih", "chat-images") {
+			if entries, readErr := os.ReadDir(baseDir); readErr == nil {
+				bestSub := ""
+				bestSubMtime := int64(-1)
+				for _, entry := range entries {
+					if !entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 {
+						continue
+					}
+					nested := filepath.Join(baseDir, entry.Name(), rel)
+					if validInside(nested) {
+						mtime := int64(0)
+						if info, statErr := os.Stat(nested); statErr == nil {
+							mtime = info.ModTime().UnixMilli()
+						}
+						if mtime > bestSubMtime {
+							bestSub = nested
+							bestSubMtime = mtime
+						}
+					}
+				}
+				if bestSub != "" {
+					return bestSub
+				}
+			}
+		}
+	}
+
+	slashRel := filepath.ToSlash(rel)
+	baseName := filepath.Base(rel)
+	type bfsNode struct {
+		dir   string
+		depth int
+	}
+	queue := []bfsNode{{dir: projectRoot, depth: 0}}
+	visited := 0
+	const maxEntries = 600
+	const maxDepth = 4
+	bestBase := ""
+	bestPriority := -1
+	bestMtime := int64(-1)
+	priorityOf := func(path string) int {
+		slashed := filepath.ToSlash(path)
+		switch {
+		case strings.Contains(slashed, "/.test-artifacts/"):
+			return 3
+		case strings.Contains(slashed, "/.aih/chat-images/"):
+			return 2
+		default:
+			return 1
+		}
+	}
+	for len(queue) > 0 && visited < maxEntries {
+		curr := queue[0]
+		queue = queue[1:]
+		entries, readErr := os.ReadDir(curr.dir)
+		if readErr != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if visited >= maxEntries {
+				break
+			}
+			visited++
+			name := entry.Name()
+			if entry.Type()&fs.ModeSymlink != 0 {
+				continue
+			}
+			full := filepath.Join(curr.dir, name)
+			if entry.IsDir() {
+				if _, skip := skipMediaScanDirs[name]; skip || curr.depth >= maxDepth {
+					continue
+				}
+				queue = append(queue, bfsNode{dir: full, depth: curr.depth + 1})
+				continue
+			}
+			relFromRoot, relErr := filepath.Rel(projectRoot, full)
+			if relErr != nil {
+				continue
+			}
+			slashedFull := filepath.ToSlash(relFromRoot)
+			if slashedFull == slashRel || strings.HasSuffix(slashedFull, "/"+slashRel) {
+				if validInside(full) {
+					return full
+				}
+			}
+			if name == baseName && validInside(full) {
+				prio := priorityOf(full)
+				mtime := int64(0)
+				if info, infoErr := entry.Info(); infoErr == nil {
+					mtime = info.ModTime().UnixMilli()
+				}
+				if prio > bestPriority || (prio == bestPriority && mtime > bestMtime) {
+					bestBase = full
+					bestPriority = prio
+					bestMtime = mtime
+				}
+			}
+		}
+	}
+	return bestBase
 }

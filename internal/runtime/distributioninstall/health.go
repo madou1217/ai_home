@@ -66,6 +66,22 @@ func readConfig(home string) config {
 	return candidate
 }
 
+// waitListener 轮询端口，直到监听出现或超时；用于确认计划任务启动的服务真的在跑。
+func waitListener(ctx context.Context, c config, limit time.Duration) bool {
+	deadline := time.Now().Add(limit)
+	for time.Now().Before(deadline) {
+		if listenerPresent(c.Port) {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+	return listenerPresent(c.Port)
+}
+
 func listenerPresent(port int) bool {
 	c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), time.Second)
 	if err == nil {

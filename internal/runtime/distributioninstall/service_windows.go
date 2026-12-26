@@ -29,7 +29,12 @@ func startWindowsService(ctx context.Context, o Options) error {
 		// (a command prompt window may flash) rather than failing to restart.
 		commandLine = `cmd.exe /d /s /c ""` + filepath.Join(o.Home, "run", "aih-server-serve.cmd") + `""`
 	}
-	code := `$ErrorActionPreference='Stop';$cmd=` + psQuote(commandLine) + `;$r=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=$cmd};if($r.ReturnValue -ne 0){throw 'AIH background start failed'}`
+	// 调用方可能是安装/回滚进程，环境里带着本次尝试的 AIH_NODE_BIN、AIH_PACKAGE_ROOT
+	// 等覆盖值；被恢复的旧服务必须用它自己的启动环境，否则会因无效 node 路径
+	// 在启动阶段直接退出。
+	code := `$ErrorActionPreference='Stop';` +
+		`Remove-Item Env:AIH_NODE_BIN,Env:AIH_PACKAGE_ROOT,Env:AIH_EXECUTABLE,Env:AIH_PACKAGED,Env:AIH_SERVER_NODE_EXEC,Env:AIH_SERVER_ENTRY_FILE -ErrorAction SilentlyContinue;` +
+		`$cmd=` + psQuote(commandLine) + `;$r=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=$cmd};if($r.ReturnValue -ne 0){throw 'AIH background start failed'}`
 	words := utf16.Encode([]rune(code))
 	raw := make([]byte, len(words)*2)
 	for i, w := range words {

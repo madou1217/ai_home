@@ -232,9 +232,13 @@ func (h platformHooks) Restore(ctx context.Context, o Options, s serviceSnapshot
 				return c.readError
 			}
 			if !listenerPresent(c.Port) {
-				// InteractiveToken /Run can acknowledge an SSH call without starting.
-				// Restore the saved script through the same detached activation path.
-				return startWindowsService(ctx, o)
+				// 先用计划任务自带环境启动：/Run 由任务计划程序拉起，不会继承
+				// 安装进程里可能已损坏的 AIH_* 覆盖值。短时间内没起来，再走
+				// 已清理环境的 WMI 兜底路径。
+				_, _ = command(ctx, "schtasks", "/Run", "/TN", serviceName(o))
+				if !waitListener(ctx, c, 15*time.Second) {
+					return startWindowsService(ctx, o)
+				}
 			}
 		}
 	}

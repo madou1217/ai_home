@@ -1,6 +1,7 @@
 import { memo, type ReactNode } from 'react';
 import { useFlipReorder } from '@/hooks/use-flip-reorder';
-import { Button, Checkbox, Dropdown, Tag, Tooltip, type MenuProps } from 'antd';
+import { Checkbox, Dropdown, Tag, Tooltip, type MenuProps } from 'antd';
+import Button from '@/components/ui/AppButton';
 import {
   CopyOutlined,
   MoreOutlined,

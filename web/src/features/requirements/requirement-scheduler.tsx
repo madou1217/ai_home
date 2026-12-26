@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ExclamationCircleOutlined, RobotOutlined, SettingOutlined, ThunderboltOutlined } from '@ant-design/icons';
-import { Button, Form, Input, InputNumber, Modal, Select, Space, Switch, Tag, message } from 'antd';
+import { Form, Input, InputNumber, Modal, Select, Space, Switch, Tag, message } from 'antd';
+import Button from '@/components/ui/AppButton';
 import { accountsAPI, modelsAPI } from '@/services/api';
 import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import type { WebUiTransportTarget } from '@/services/webui-auth-transport';

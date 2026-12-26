@@ -1,4 +1,5 @@
-import { Button, Dropdown, Tooltip } from 'antd';
+import { Dropdown, Tooltip } from 'antd';
+import Button from '@/components/ui/AppButton';
 import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import { DeleteOutlined, InboxOutlined, MoreOutlined } from '@ant-design/icons';
 import type { Requirement } from './requirements-api';
@@ -48,6 +49,6 @@ export default function RequirementManagementActions({ requirement, requirements
       });
     }
   }}>
-    <Button size="small" type="text" aria-label="需求更多操作" icon={<MoreOutlined />} onClick={(event) => event.stopPropagation()} />
+    <Button size="small" type="text" disableDebounce aria-label="需求更多操作" icon={<MoreOutlined />} onClick={(event) => event.stopPropagation()} />
   </Dropdown>;
 }

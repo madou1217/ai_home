@@ -249,6 +249,7 @@ export default function NetworkConnectorCard(props: Props) {
       <Tabs
         className="nc-tabs"
         activeKey={page}
+        animated={{ inkBar: true, tabPane: true }}
         onChange={changePage}
         items={[
           {

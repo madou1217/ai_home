@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Button, Form, Input, Modal, Popover, Radio, Space, Spin, Tag, Typography, message } from 'antd';
+import { Form, Input, Modal, Popover, Radio, Space, Spin, Tag, Typography, message } from 'antd';
+import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import PoolScopePicker, { type PoolSelection } from '@/features/egress-upstream/PoolScopePicker';
 import { egressUpstreamAPI } from '@/features/egress-upstream/egress-upstream-api';

@@ -252,7 +252,31 @@
 }
 
 .unified-list-table .ant-table-tbody > tr > td {
+  overflow-wrap: anywhere;
+  word-break: break-word;
   transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.ant-table-wrapper table[style*='table-layout: fixed'] .ant-table-cell {
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.unified-page-wrapper .ant-tag,
+.ant-modal .ant-tag,
+.ant-drawer .ant-tag {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+
+.unified-page-wrapper .ant-tag > span:not(.anticon),
+.ant-modal .ant-tag > span:not(.anticon),
+.ant-drawer .ant-tag > span:not(.anticon) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .unified-list-table .ant-table-tbody > tr:focus-within > td {

@@ -440,7 +440,10 @@
   flex-direction: column;
   align-items: center;
   text-align: center;
+  width: 100%;
+  min-width: 0;
   max-width: 460px;
+  overflow: hidden;
   padding: var(--hos-space-10) var(--hos-space-8);
   border-radius: 0;
   background: var(--hud-panel-bg);
@@ -478,6 +481,8 @@
 
 /* HUD 标题：Orbitron + 青色辉光 */
 .emptyTitleHarmony {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   font-family: var(--font-display);
   font-size: var(--hos-text-h2); /* 归级:原 20px */
   font-weight: 700;
@@ -488,6 +493,8 @@
 }
 
 .emptyDescHarmony {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   font-family: var(--font-prose);
   font-size: var(--hos-text-body);
   line-height: 1.6;
@@ -496,6 +503,7 @@
 }
 
 .emptyDescHarmony code {
+  overflow-wrap: anywhere;
   font-family: var(--font-mono);
   padding: var(--hos-space-0-5) var(--hos-space-1-5);
   border-radius: 2px;

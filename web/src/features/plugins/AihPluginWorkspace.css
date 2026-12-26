@@ -111,6 +111,7 @@
 .apw-library,
 .apw-detail {
   min-width: 0;
+  overflow: hidden;
 }
 
 .apw-library {
@@ -128,6 +129,10 @@
 }
 
 .apw-library-head h3 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 12px;
   color: var(--color-accent);
 }
@@ -181,6 +186,8 @@
 
 .apw-plugin-row {
   display: flex;
+  min-width: 0;
+  overflow: hidden;
   align-items: center;
   gap: var(--space-4);
   width: 100%;
@@ -237,8 +244,10 @@
 }
 
 .apw-plugin-row-copy strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--hos-text-body-sm);
-  overflow-wrap: anywhere;
   font-weight: 600;
   color: var(--color-heading);
 }
@@ -248,6 +257,12 @@
 .apw-muted {
   font-size: var(--hos-text-micro);
   color: var(--apw-muted);
+}
+
+.apw-plugin-row-copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .apw-state-dot {
@@ -310,14 +325,38 @@
   color: var(--color-success);
 }
 
+.apw-detail-tabs {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
 .apw-detail-tabs > .ant-tabs-nav {
   padding: 0 var(--space-9, 18px);
   margin: 0;
 }
 
+.apw-detail-tabs > .ant-tabs-content-holder {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.apw-detail-tabs > .ant-tabs-content-holder > .ant-tabs-content {
+  min-width: 0;
+}
+
+.apw-detail-tabs .ant-tabs-tabpane {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .apw-content {
   padding: var(--space-8) var(--space-9, 18px) var(--space-10);
   min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .apw-content h4,
@@ -329,6 +368,7 @@
   font-weight: 700;
   letter-spacing: 0.04em;
   line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .apw-content h4:not(:first-child) {
@@ -530,6 +570,8 @@
   flex-direction: column;
   gap: var(--space-6);
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   transition: border-color var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-standard);
 }
 
@@ -542,10 +584,13 @@
   display: flex;
   align-items: center;
   gap: var(--space-4);
+  min-width: 0;
 }
 
 .apw-action-title strong {
   font-size: var(--hos-text-body);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .apw-action-desc {
@@ -553,6 +598,7 @@
   font-size: var(--hos-text-body-sm);
   color: var(--apw-muted);
   line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 
 .apw-action-foot {

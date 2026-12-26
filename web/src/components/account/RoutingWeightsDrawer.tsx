@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Drawer, Empty, Select, Space, Table, Tag, Typography } from 'antd';
+import { Drawer, Empty, Select, Space, Table, Tag, Typography } from 'antd';
+import Button from '@/components/ui/AppButton';
 import type { ColumnsType } from 'antd/es/table';
 import { ReloadOutlined } from '@ant-design/icons';
 import type { Account, WebUiModelsResponse } from '@/types';

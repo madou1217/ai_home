@@ -1,4 +1,5 @@
-import { Button, Modal, Space, Tag, Typography } from 'antd';
+import { Modal, Space, Tag, Typography } from 'antd';
+import Button from '@/components/ui/AppButton';
 import type { AccountActivityResult } from '@/types';
 import { providerNames } from '@/components/chat/ProviderIcon';
 import { getActivityInstallHint } from '@/features/accounts/activity-app-install';

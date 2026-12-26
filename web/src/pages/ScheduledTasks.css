@@ -51,6 +51,36 @@
   max-width: 100%;
 }
 
+.scheduled-tasks-filters .ant-segmented {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.scheduled-tasks-filters .ant-segmented::-webkit-scrollbar {
+  display: none;
+}
+
+.scheduled-tasks-state-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.scheduled-tasks-state-cell .ant-switch {
+  flex: 0 0 auto;
+}
+
+.scheduled-tasks-state-cell .ant-tag {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-inline-end: 0;
+}
+
 .scheduled-tasks-search {
   width: 180px;
   max-width: 100%;
@@ -94,11 +124,16 @@
 .scheduled-tasks-name span {
   color: var(--color-faint);
   font-size: 11.5px;
+  overflow-wrap: anywhere;
 }
 
 .scheduled-tasks-mono {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
   font-family: var(--font-mono);
   font-size: 12px;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

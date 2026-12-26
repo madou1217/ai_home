@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Modal, Tag, message } from 'antd';
+import { Modal, Tag, message } from 'antd';
+import Button from '@/components/ui/AppButton';
 import { ReloadOutlined } from '@ant-design/icons';
 import { requirementsAPI, type Requirement, type SourcePublication } from './requirements-api';
 import { canPublishSource, hasPublishedSource, publicationMatches, SOURCE_PUBLICATION_SCOPE, SourcePublicationFields } from './requirement-publication-details';

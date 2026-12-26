@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
 import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
 import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
-import { Button, Form, Input, Modal, message } from 'antd';
+import { Form, Input, Modal, message } from 'antd';
+import Button from '@/components/ui/AppButton';
 import { requirementsAPI, type Requirement } from './requirements-api';
 import { hasReviewedSubmission } from './requirement-review-status';
 import RequirementReviewSnapshotPanel from './requirement-review-snapshot';

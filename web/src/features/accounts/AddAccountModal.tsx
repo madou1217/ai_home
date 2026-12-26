@@ -1,4 +1,5 @@
-import { Button, Form, Input, Modal, Radio, Select, Space, Switch, Tag } from 'antd';
+import { Form, Input, Modal, Radio, Select, Space, Switch, Tag } from 'antd';
+import Button from '@/components/ui/AppButton';
 import ProviderIcon from '@/components/chat/ProviderIcon';
 import FormSurfaceField, { useFormSubmitTransitionGuard } from '@/components/ui/FormSurfaceField';
 import { InlineNote } from '@/components/ui/InlineNote';

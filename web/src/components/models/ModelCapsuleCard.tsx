@@ -1,5 +1,6 @@
 import { memo, type ReactNode } from 'react';
-import { Button, Switch, Tooltip, Popconfirm } from 'antd';
+import { Switch, Tooltip, Popconfirm } from 'antd';
+import Button from '@/components/ui/AppButton';
 import {
   ThunderboltFilled,
   StarFilled,

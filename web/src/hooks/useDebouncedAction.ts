@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useRef } from 'react';
 
+export interface DebouncedActionState {
+  pending: boolean;
+  cooling: boolean;
+}
+
 interface DebouncedActionOptions {
   wait?: number;
   disabled?: boolean;
+  onStateChange?: (state: DebouncedActionState) => void;
 }
 
 function isPromiseLike(value: unknown): value is Promise<unknown> {
@@ -13,25 +19,41 @@ export function useDebouncedAction<TArgs extends unknown[]>(
   handler: ((...args: TArgs) => unknown) | undefined,
   options: DebouncedActionOptions = {}
 ) {
-  const { wait = 720, disabled = false } = options;
+  const { wait = 420, disabled = false, onStateChange } = options;
   const lockedRef = useRef(false);
   const timerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  const onStateChangeRef = useRef(onStateChange);
+  onStateChangeRef.current = onStateChange;
+
+  const notifyState = useCallback((state: DebouncedActionState) => {
+    if (!mountedRef.current) return;
+    onStateChangeRef.current?.(state);
+  }, []);
 
   const releaseAfterWait = useCallback(() => {
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
     }
 
+    notifyState({ pending: false, cooling: true });
     timerRef.current = window.setTimeout(() => {
       lockedRef.current = false;
       timerRef.current = null;
+      notifyState({ pending: false, cooling: false });
     }, wait);
-  }, [wait]);
+  }, [notifyState, wait]);
 
-  useEffect(() => () => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-    }
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      lockedRef.current = false;
+    };
   }, []);
 
   return useCallback((...args: TArgs) => {
@@ -40,14 +62,21 @@ export function useDebouncedAction<TArgs extends unknown[]>(
     if (lockedRef.current) return undefined;
 
     lockedRef.current = true;
-    const result = handler(...args);
+    let result: unknown;
+    try {
+      result = handler(...args);
+    } catch (error) {
+      releaseAfterWait();
+      throw error;
+    }
 
     if (isPromiseLike(result)) {
+      notifyState({ pending: true, cooling: false });
       result.finally(releaseAfterWait);
     } else {
       releaseAfterWait();
     }
 
     return result;
-  }, [disabled, handler, releaseAfterWait]);
+  }, [disabled, handler, notifyState, releaseAfterWait]);
 }

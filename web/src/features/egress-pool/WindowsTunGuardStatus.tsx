@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Button, Tag, Tooltip, message } from 'antd';
+import { Tag, Tooltip, message } from 'antd';
+import Button from '@/components/ui/AppButton';
 import {
   CheckCircleOutlined,
   CloseCircleOutlined,

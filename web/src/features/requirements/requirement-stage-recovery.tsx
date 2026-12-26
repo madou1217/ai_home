@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
-import { Button, Checkbox, Input, Modal, message } from 'antd';
+import { Checkbox, Input, Modal, message } from 'antd';
+import Button from '@/components/ui/AppButton';
 import { AuditOutlined } from '@ant-design/icons';
 import { isPluginTargetCurrent } from '@/services/plugin-control-client';
 import type { WebUiTransportTarget } from '@/services/webui-auth-transport';

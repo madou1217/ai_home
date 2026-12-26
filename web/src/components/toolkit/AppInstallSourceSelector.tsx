@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import { SwapOutlined } from '@ant-design/icons';
-import { Button, Modal, Spin, message } from 'antd';
+import { Modal, Spin, message } from 'antd';
+import Button from '@/components/ui/AppButton';
 import { toolkitAPI } from '@/services/api';
 import type { ManagedAppInstallSource, ManagedAppItem } from '@/types';
 import { toolkitRequestError } from './request-error';

@@ -48,6 +48,16 @@
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.client-keys-scope-row > :not(.client-keys-scope-label) {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .client-keys-scope-label {

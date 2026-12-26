@@ -29,6 +29,8 @@
   flex-direction: column;
   height: 100%;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .ssh-list-card.ant-card > .ant-card-body {
@@ -36,6 +38,8 @@
   flex: 1;
   flex-direction: column;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   padding: 12px 14px;
 }
 
@@ -43,6 +47,8 @@
 .ssh-list-card-head {
   display: flex;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   flex-direction: column;
   align-items: stretch;
   gap: 6px;
@@ -51,6 +57,8 @@
 .ssh-list-card-title {
   display: flex;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   flex: 0 0 auto;
   flex-direction: column;
   gap: 5px;
@@ -62,6 +70,8 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .ssh-list-card-badges {
@@ -122,7 +132,9 @@
 
 .ssh-list-card-name {
   display: inline-block;
-  max-width: min(240px, 100%);
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   color: var(--ssh-ink);
   /* 用户自定义名称常含数字，不用 Orbitron（其 0 为斜杠方块）；等宽粗体 */
@@ -204,6 +216,9 @@ button.ssh-list-card-endpoint:focus-visible {
 .ssh-auth-pill {
   display: inline-flex;
   flex: 0 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   align-items: center;
   padding: 0 7px;
   border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
@@ -225,6 +240,9 @@ button.ssh-list-card-endpoint:focus-visible {
 .ssh-connection-pill {
   display: inline-flex;
   flex: 0 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   align-items: center;
   gap: 4px;
   padding: 0 7px;

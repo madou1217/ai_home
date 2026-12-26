@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
-import { Button, Input, Modal, Select, Space, message } from 'antd';
+import { Input, Modal, Select, Space, message } from 'antd';
+import Button from '@/components/ui/AppButton';
 import { PauseCircleOutlined, PlayCircleOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons';
 import { isPluginTargetCurrent } from '@/services/plugin-control-client';
 import type { WebUiTransportTarget } from '@/services/webui-auth-transport';

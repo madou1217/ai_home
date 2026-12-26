@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Modal, Tabs } from 'antd';
+import { Modal, Tabs } from 'antd';
+import Button from '@/components/ui/AppButton';
 
 import type { Account } from '@/types';
 import { getAccountPrimaryLabel } from './AccountBadges';

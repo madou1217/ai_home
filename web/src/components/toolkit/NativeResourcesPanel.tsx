@@ -196,6 +196,7 @@ function NativeResourcesWorkspace() {
         <Tabs
           className="toolkit-native-resource-tabs"
           activeKey={activeKind}
+          animated={{ inkBar: true, tabPane: true }}
           onChange={(value) => {
             setActiveKind(value as ResourceTab);
             const url = new URL(window.location.href);

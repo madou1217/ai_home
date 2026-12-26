@@ -241,7 +241,7 @@ export default function TranslationProviderSettings({
       {providers.length > 3 ? (
         <Tabs
           className={styles.providerTabs}
-          animated={false}
+          animated={{ inkBar: true, tabPane: true }}
           items={providers.map((provider) => {
             const tag = resolveProviderConfigTag(provider);
             return {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Button, Input, Tag } from 'antd';
+import { Input, Tag } from 'antd';
+import Button from '@/components/ui/AppButton';
 import { CheckOutlined, ClockCircleOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons';
 import { buildAppHref } from '@/services/app-navigation';
 import { ACTIVE_CONTROL_PLANE_CHANGED_EVENT } from '@/services/control-plane-selection';

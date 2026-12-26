@@ -1,7 +1,7 @@
 import { Button as AntButton } from 'antd';
 import type { ButtonProps } from 'antd';
-import { useMemo } from 'react';
-import { useDebouncedAction } from '@/hooks/useDebouncedAction';
+import { forwardRef, useCallback, useMemo, useState } from 'react';
+import { useDebouncedAction, type DebouncedActionState } from '@/hooks/useDebouncedAction';
 
 type AppButtonVariant = 'primary' | 'secondary' | 'quiet' | 'danger' | 'icon';
 
@@ -30,7 +30,9 @@ function joinClassNames(...items: Array<string | undefined | false>) {
   return items.filter(Boolean).join(' ');
 }
 
-const AppButton = ({
+const IDLE_STATE: DebouncedActionState = { pending: false, cooling: false };
+
+const AppButton = forwardRef<HTMLButtonElement | HTMLAnchorElement, AppButtonProps>(function AppButton({
   appVariant,
   className,
   debounceMs,
@@ -39,10 +41,15 @@ const AppButton = ({
   loading,
   onClick,
   ...props
-}: AppButtonProps) => {
+}, ref) {
+  const [actionState, setActionState] = useState<DebouncedActionState>(IDLE_STATE);
+  const handleStateChange = useCallback((next: DebouncedActionState) => {
+    setActionState((prev) => (prev.pending === next.pending && prev.cooling === next.cooling ? prev : next));
+  }, []);
   const guardedClick = useDebouncedAction(onClick, {
     wait: debounceMs,
-    disabled: disableDebounce || disabled || Boolean(loading) || !onClick
+    disabled: disableDebounce || disabled || Boolean(loading) || !onClick,
+    onStateChange: handleStateChange
   });
   const variant = resolveVariant({ ...props, appVariant });
   const buttonClassName = useMemo(() => joinClassNames(
@@ -54,12 +61,16 @@ const AppButton = ({
   return (
     <AntButton
       {...props}
+      ref={ref as never}
       className={buttonClassName}
       disabled={disabled}
       loading={loading}
+      aria-busy={Boolean(loading || actionState.pending) || props['aria-busy'] || undefined}
+      data-action-pending={actionState.pending || undefined}
+      data-action-cooling={actionState.cooling || undefined}
       onClick={guardedClick}
     />
   );
-};
+});
 
 export default AppButton;

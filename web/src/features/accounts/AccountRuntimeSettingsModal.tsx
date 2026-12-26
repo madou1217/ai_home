@@ -92,7 +92,7 @@ export function AccountRuntimeSettingsModal({
       onCancel={onClose}
       footer={<Button onClick={onClose}>关闭</Button>}
     >
-      <Tabs key={`${account?.provider}:${account?.accountRef}:${initialTab}`} defaultActiveKey={initialTab} animated={{ inkBar: true, tabPane: false }} items={tabs} />
+      <Tabs key={`${account?.provider}:${account?.accountRef}:${initialTab}`} defaultActiveKey={initialTab} animated={{ inkBar: true, tabPane: true }} items={tabs} />
     </Modal>
   );
 }

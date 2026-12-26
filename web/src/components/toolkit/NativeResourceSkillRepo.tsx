@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Button, Switch, Table, Tag, Typography, message } from 'antd';
+import { Switch, Table, Tag, Typography, message } from 'antd';
+import Button from '@/components/ui/AppButton';
 import { toolkitAPI } from '@/services/api';
 import type {
   NativeResourceInstallCandidate,

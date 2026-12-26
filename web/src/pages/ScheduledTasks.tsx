@@ -484,6 +484,7 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
   const [savingEditor, setSavingEditor] = useState(false);
   const [editorError, setEditorError] = useState('');
   const [busyId, setBusyId] = useState('');
+  const { surfaceRef: tasksSurfaceRef, switchSurface: switchTasksSurface } = useSurfaceSwitch<HTMLDivElement>();
   const { surfaceRef: recordsSurfaceRef, switchSurface: switchRecordsSurface } = useSurfaceSwitch<HTMLDivElement>();
   const { surfaceRef: scheduleSurfaceRef, switchSurface: switchScheduleSurface } = useSurfaceSwitch<HTMLDivElement>();
 
@@ -812,7 +813,6 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
     {
       title: '任务',
       dataIndex: 'name',
-      width: 140,
       render: (_value, task) => (
         <div className="scheduled-tasks-name">
           <strong>{task.name}</strong>
@@ -829,7 +829,7 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
       title: '状态',
       width: 184,
       render: (_value, task) => (
-        <Space size={6} style={{ whiteSpace: 'nowrap' }}>
+        <div className="scheduled-tasks-state-cell">
           <Switch
             size="small"
             checked={task.enabled !== false}
@@ -839,12 +839,12 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
             onChange={(checked) => void mutate(task, () => api.toggle(task.id, checked))}
           />
           {taskStateTag(task)}
-        </Space>
+        </div>
       )
     },
     {
       title: '下次运行',
-      width: 120,
+      width: 152,
       render: (_value, task) => (
         <span className="scheduled-tasks-mono">
           {task.enabled === false ? '已暂停' : formatTime(task.nextRunAt)}
@@ -853,7 +853,7 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
     },
     {
       title: '上次运行',
-      width: 120,
+      width: 152,
       render: (_value, task) => (
         <Tooltip title={task.lastSummary || ''}>
           <span className="scheduled-tasks-mono">{formatTime(task.lastRunAt)}</span>
@@ -884,9 +884,9 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
   ];
 
   const recordColumns: ColumnsType<ScheduledTaskRecord> = [
-    { title: '时间', width: 120, render: (_value: unknown, row: ScheduledTaskRecord) => <span className="scheduled-tasks-mono">{formatTime(row.startedAt)}</span> },
-    { title: '任务', dataIndex: 'taskName', width: 160 },
-    { title: '事件', dataIndex: 'eventLabel', width: 140 },
+    { title: '时间', width: 152, render: (_value: unknown, row: ScheduledTaskRecord) => <span className="scheduled-tasks-mono">{formatTime(row.startedAt)}</span> },
+    { title: '任务', dataIndex: 'taskName', width: 160, ellipsis: true },
+    { title: '事件', dataIndex: 'eventLabel', width: 140, ellipsis: true },
     { title: '触发', width: 72, render: (_value: unknown, row: ScheduledTaskRecord) => (row.trigger === 'schedule' ? '定时' : '手动') },
     { title: '结果', width: 96, render: (_value: unknown, row: ScheduledTaskRecord) => recordStatusTag(row.status) },
     {
@@ -963,7 +963,16 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
             <Segmented
               size="small"
               value={taskFilter}
-              onChange={(value) => setTaskFilter(value as TaskFilter)}
+              onChange={(value) => {
+                const nextFilter = value as TaskFilter;
+                const filterOrder: readonly TaskFilter[] = ['all', 'enabled', 'paused', 'running', 'partial', 'failed'];
+                switchTasksSurface(() => setTaskFilter(nextFilter), {
+                  slot: 'taskFilter',
+                  current: taskFilter,
+                  next: nextFilter,
+                  direction: resolveOrderedDirection(filterOrder, taskFilter, nextFilter)
+                });
+              }}
               options={[
                 { label: `全部 ${taskStats.total}`, value: 'all' },
                 { label: `启用 ${taskStats.enabled}`, value: 'enabled' },
@@ -984,42 +993,53 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
           </div>
         )}
       >
-        {loadError ? null : loading && tasks.length === 0 ? (
-          <HudStateView compact variant="loading" code="SYS // SYNCING" title="正在读取计划任务…" />
-        ) : tasks.length === 0 ? (
-          <HudStateView
-            compact
-            code="NO_SCHEDULES"
-            title="还没有计划任务"
-            description="配置按日、按周、固定间隔或 Cron 触发的自动作业。"
-          />
-        ) : filteredTasks.length === 0 ? (
-          <HudStateView
-            compact
-            code="NO_MATCH"
-            title="当前筛选下无任务"
-            description="清空状态或关键词筛选即可查看全部任务。"
-            extra={(
-              <Button
-                onClick={() => {
-                  setTaskFilter('all');
-                  setSearchText('');
-                }}
-              >
-                重置筛选
-              </Button>
-            )}
-          />
-        ) : (
-          <ListTable<ScheduledTask>
-            rowKey="id"
-            size="small"
-            loading={loading}
-            dataSource={filteredTasks}
-            columns={taskColumns as unknown as ProColumns<ScheduledTask>[]}
-            pagination={{ pageSizeOptions: [10, 20, 50], showTotal: (total) => `共 ${total} 个任务` }}
-          />
-        )}
+        <div ref={tasksSurfaceRef}>
+          {loadError ? null : loading && tasks.length === 0 ? (
+            <HudStateView compact variant="loading" code="SYS // SYNCING" title="正在读取计划任务…" />
+          ) : tasks.length === 0 ? (
+            <HudStateView
+              compact
+              code="NO_SCHEDULES"
+              title="还没有计划任务"
+              description="配置按日、按周、固定间隔或 Cron 触发的自动作业。"
+            />
+          ) : filteredTasks.length === 0 ? (
+            <HudStateView
+              compact
+              code="NO_MATCH"
+              title="当前筛选下无任务"
+              description="清空状态或关键词筛选即可查看全部任务。"
+              extra={(
+                <Button
+                  onClick={() => {
+                    switchTasksSurface(() => {
+                      setTaskFilter('all');
+                      setSearchText('');
+                    }, {
+                      slot: 'taskFilter',
+                      current: taskFilter,
+                      next: 'all',
+                      direction: 'backward'
+                    });
+                  }}
+                >
+                  重置筛选
+                </Button>
+              )}
+            />
+          ) : (
+            <ListTable<ScheduledTask>
+              rowKey="id"
+              size="small"
+              tableLayout="fixed"
+              scroll={{ x: 984 }}
+              loading={loading}
+              dataSource={filteredTasks}
+              columns={taskColumns as unknown as ProColumns<ScheduledTask>[]}
+              pagination={{ pageSizeOptions: [10, 20, 50], showTotal: (total) => `共 ${total} 个任务` }}
+            />
+          )}
+        </div>
       </SectionCard>
 
       {!scopePluginId ? <SectionCard
@@ -1062,6 +1082,8 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
             <ListTable<ScheduledTaskRecord>
               rowKey="id"
               size="small"
+              tableLayout="fixed"
+              scroll={{ x: 892 }}
               loading={loading}
               dataSource={records}
               columns={recordColumns as unknown as ProColumns<ScheduledTaskRecord>[]}
@@ -1128,6 +1150,8 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
           <ListTable<ScheduledTaskRecord>
             rowKey="id"
             size="small"
+            tableLayout="fixed"
+            scroll={{ x: 540 }}
             dataSource={taskRecords}
             columns={[
               { title: '时间', width: 120, render: (_value: unknown, row: ScheduledTaskRecord) => <span className="scheduled-tasks-mono">{formatTime(row.startedAt)}</span> },

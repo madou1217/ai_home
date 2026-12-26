@@ -1,6 +1,32 @@
-import { Button, Grid, Space } from 'antd';
+import { Grid, Space } from 'antd';
+import Button from '@/components/ui/AppButton';
+import { useDebouncedAction } from '@/hooks/useDebouncedAction';
 import '../mobile/mobile-icon-button.css';
 import type { ReactNode } from 'react';
+
+function MobileHeaderActionButton({ action }: { action: PageHeaderAction }) {
+  const isDisabled = Boolean(action.disabled || action.loading);
+  const guardedClick = useDebouncedAction(action.onClick, {
+    disabled: isDisabled || !action.onClick,
+  });
+  return (
+    <button
+      type="button"
+      className={[
+        'm-icon-btn',
+        action.primary ? 'primary' : '',
+        action.loading ? 'is-loading' : '',
+      ].filter(Boolean).join(' ')}
+      aria-label={action.label}
+      aria-busy={action.loading || undefined}
+      title={action.label}
+      disabled={isDisabled}
+      onClick={guardedClick}
+    >
+      {action.icon}
+    </button>
+  );
+}
 
 /**
  * 页面头部操作区：桌面端是带文案的按钮，手机端收成纯图标。
@@ -41,25 +67,7 @@ export default function PageHeaderActions({ actions }: { actions: PageHeaderActi
     return (
       <div className="m-header-actions">
         {visible.map((action) => {
-          const isDisabled = Boolean(action.disabled || action.loading);
-          const node = (
-            <button
-              key={action.key}
-              type="button"
-              className={[
-                'm-icon-btn',
-                action.primary ? 'primary' : '',
-                action.loading ? 'is-loading' : '',
-              ].filter(Boolean).join(' ')}
-              aria-label={action.label}
-              aria-busy={action.loading || undefined}
-              title={action.label}
-              disabled={isDisabled}
-              onClick={action.onClick}
-            >
-              {action.icon}
-            </button>
-          );
+          const node = <MobileHeaderActionButton key={action.key} action={action} />;
           return action.render ? (
             <span key={action.key}>{action.render(node, true)}</span>
           ) : (

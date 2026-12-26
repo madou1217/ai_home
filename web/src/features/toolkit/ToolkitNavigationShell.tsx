@@ -28,7 +28,7 @@ export const ToolkitNavigationShell = memo(function ToolkitNavigationShell({
       <Tabs
         className="toolkit-primary-tabs"
         activeKey={activeSection}
-        animated={false}
+        animated={{ inkBar: true, tabPane: true }}
         onChange={(value) => onSectionChange(value as ToolkitSection)}
         destroyInactiveTabPane
         items={TOOLKIT_SECTIONS.map((section) => {

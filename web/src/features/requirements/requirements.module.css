@@ -195,6 +195,8 @@
 
 .kanbanColHead {
   display: flex;
+  min-width: 0;
+  overflow: hidden;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
@@ -205,12 +207,17 @@
 
 .kanbanColTitle {
   display: inline-flex;
+  flex: 1 1 auto;
   align-items: baseline;
   gap: var(--space-3);
   min-width: 0;
+  overflow: hidden;
 }
 
 .kanbanColGroup {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--font-mono);
   font-size: 10px;
   color: var(--color-muted);
@@ -219,6 +226,9 @@
 }
 
 .kanbanColTitle strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--hos-text-body-sm);
   font-weight: var(--weight-semibold);
   color: var(--color-heading);
@@ -914,6 +924,8 @@
 
 .cardHead {
   display: flex;
+  min-width: 0;
+  overflow: hidden;
   align-items: flex-start;
   gap: 7px;
 }
@@ -926,7 +938,7 @@
   font-weight: var(--weight-semibold);
   line-height: 1.45;
   color: var(--color-heading);
-  word-break: break-word;
+  overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;

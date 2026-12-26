@@ -232,6 +232,8 @@
 .session-card-screen-head {
   display: flex;
   flex: 0 0 auto;
+  min-width: 0;
+  overflow: hidden;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
@@ -246,14 +248,21 @@
 
 .session-card-screen-label {
   display: inline-flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
   align-items: center;
   gap: var(--space-2);
   color: var(--color-muted-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .session-card-screen-time {
+  flex: 0 0 auto;
   color: var(--color-faint);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .session-card-screen-body {

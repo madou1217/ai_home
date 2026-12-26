@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Button, Checkbox, Form, Input, Radio, Select, Space, Tabs } from 'antd';
+import { Checkbox, Form, Input, Radio, Select, Space, Tabs } from 'antd';
+import Button from '@/components/ui/AppButton';
 import { ModalForm } from '@ant-design/pro-components';
 import type { Account } from '@/types';
 import { getProviderMeta } from '@/providers/catalog';

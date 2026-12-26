@@ -24,10 +24,25 @@
 .hos-kpi-strip .ant-pro-card-divider {
   display: none;
 }
+.hos-kpi-strip .ant-pro-card-col,
+.hos-kpi-strip .ant-pro-statistic-card,
+.hos-kpi-strip .ant-pro-statistic-card-content,
+.hos-kpi-strip .ant-pro-card-statistic,
+.hos-kpi-strip .ant-statistic {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
 .hos-kpi-strip .ant-pro-statistic-card > .ant-pro-card-body {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   padding: var(--space-6) var(--space-8);
 }
 .hos-kpi-strip .ant-statistic-title {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin-bottom: var(--space-2);
   color: var(--color-faint);
   font-family: var(--font-body);
@@ -37,6 +52,9 @@
   text-transform: uppercase;
 }
 .hos-kpi-strip .ant-statistic-content {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--color-accent);
   font-family: var(--font-mono);
   font-size: var(--hos-text-h1);
@@ -45,6 +63,13 @@
   font-variant-numeric: tabular-nums slashed-zero;
   line-height: var(--leading-tight);
   text-shadow: var(--hud-text-glow);
+}
+.hos-kpi-strip .ant-statistic-content-value {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
 }
 /* 深色 HUD：辉光跟随数值自身的状态色（valueStyle 设置的 success / danger 等） */
 [data-theme='dark'] .hos-kpi-strip .ant-statistic-content {

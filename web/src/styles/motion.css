@@ -252,9 +252,16 @@ details[open]::details-content {
   opacity: 0.48;
   cursor: not-allowed;
 }
-.ant-btn.ant-btn-loading {
+.ant-btn.ant-btn-loading,
+.app-button[data-action-pending='true'] {
   border-color: color-mix(in srgb, var(--color-accent) 60%, var(--color-border)) !important;
   animation: aih-btn-loading-pulse 1.2s var(--ease-in-out) infinite;
+}
+.app-button[data-action-pending='true'] {
+  cursor: progress;
+}
+.app-button[data-action-cooling='true']:not(.ant-btn-loading) {
+  opacity: 0.86;
 }
 @keyframes aih-btn-loading-pulse {
   50% {
@@ -417,11 +424,20 @@ details[open]::details-content {
     color var(--motion-base) var(--ease-standard);
 }
 
-/* 开关 / 复选框 / 单选：antd 自带过渡，统一到我们的时长曲线 */
+/* 开关 / 复选框 / 单选：antd 自带过渡，统一到我们的时长曲线并补充干脆微压触感 */
 .ant-switch,
 .ant-checkbox-inner,
 .ant-radio-inner {
   transition-timing-function: var(--ease-standard) !important;
+}
+.ant-switch:not(.ant-switch-disabled):active .ant-switch-handle::before {
+  transform: scale(0.92);
+  transition: transform var(--motion-instant) var(--ease-snappy, var(--ease-standard));
+}
+.ant-checkbox-wrapper:not(.ant-checkbox-wrapper-disabled):active .ant-checkbox-inner,
+.ant-radio-wrapper:not(.ant-radio-wrapper-disabled):active .ant-radio-inner {
+  transform: scale(0.92);
+  transition: transform var(--motion-instant) var(--ease-snappy, var(--ease-standard));
 }
 
 /* 键盘焦点：焦点环淡入，便于看清焦点移动 */
@@ -670,27 +686,27 @@ details[open]::details-content {
 }
 
 @keyframes aih-vt-route-out-fwd {
-  from { opacity: 1; transform: translate3d(0, 0, 0); }
-  to { opacity: 0; transform: translate3d(0, -8px, 0); }
+  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  to { opacity: 0; transform: translate3d(0, -8px, 0) scale(0.996); }
 }
 @keyframes aih-vt-route-in-fwd {
-  from { opacity: 0; transform: translate3d(0, 10px, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
+  from { opacity: 0; transform: translate3d(0, 10px, 0) scale(0.996); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 @keyframes aih-vt-route-out-bwd {
-  from { opacity: 1; transform: translate3d(0, 0, 0); }
-  to { opacity: 0; transform: translate3d(0, 8px, 0); }
+  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  to { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.996); }
 }
 @keyframes aih-vt-route-in-bwd {
-  from { opacity: 0; transform: translate3d(0, -10px, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
+  from { opacity: 0; transform: translate3d(0, -10px, 0) scale(0.996); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 
 :root[data-vt-kind='route']::view-transition-old(aih-route-stage) {
-  animation: aih-vt-route-out-fwd 160ms cubic-bezier(0.3, 0, 0.8, 0.15) both;
+  animation: aih-vt-route-out-fwd 170ms cubic-bezier(0.3, 0, 0.8, 0.15) both;
 }
 :root[data-vt-kind='route']::view-transition-new(aih-route-stage) {
-  animation: aih-vt-route-in-fwd 215ms cubic-bezier(0.2, 0, 0, 1) both;
+  animation: aih-vt-route-in-fwd 230ms cubic-bezier(0.2, 0, 0, 1) both;
 }
 :root[data-vt-kind='route'][data-vt-dir='backward']::view-transition-old(aih-route-stage) {
   animation-name: aih-vt-route-out-bwd;
@@ -770,6 +786,9 @@ details[open]::details-content {
     scroll-behavior: auto !important;
   }
   .ant-btn:not(:disabled):not(.ant-btn-loading):active,
+  .ant-switch:not(.ant-switch-disabled):active .ant-switch-handle::before,
+  .ant-checkbox-wrapper:not(.ant-checkbox-wrapper-disabled):active .ant-checkbox-inner,
+  .ant-radio-wrapper:not(.ant-radio-wrapper-disabled):active .ant-radio-inner,
   .ant-card-hoverable:hover,
   .toolkit-observation-card:hover,
   .toolkit-tool-config-card:hover {

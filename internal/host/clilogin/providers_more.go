@@ -17,7 +17,17 @@ import (
 
 func init() {
 	providerSpecs["grok"] = providerSpec{layout: grokLoginLayout, readCredential: jsonFieldCredential("auth"), networkProbeURL: "https://auth.x.ai/oauth2/token"}
-	providerSpecs["opencode"] = providerSpec{layout: openCodeLoginLayout, readCredential: jsonFieldCredential("auth"), networkProbeURL: "https://opencode.ai/console/auth/device/token"}
+	providerSpecs["opencode"] = providerSpec{
+		layout:              openCodeLoginLayout,
+		readCredential:      openCodeCredential,
+		readCredentialSince: openCodeCredentialSince,
+		networkProbeURL:     "https://opencode.ai/console/auth/device/token",
+		// 登录命令本身不需要后台 service：不带 --standalone 时 CLI 会去连/拉起
+		// 固定端口（49374）的托管 service，宿主已有 service 时直接报端口占用。
+		loginArgs: func(args []string) []string {
+			return append([]string{"--standalone"}, args...)
+		},
+	}
 }
 
 // grokLoginLayout：HOME 与 GROK_HOME 都指向一次性目录，宿主 XAI/GROK 变量全部剥掉。
@@ -32,19 +42,24 @@ func grokLoginLayout(_ *providers.Catalog, hostHomeDir, runtimeDir string) (stri
 	return filepath.Join(runtimeDir, providerroot.ConfigDir("grok")), env, nil
 }
 
-// openCodeLoginLayout：只隔离 XDG 数据/配置根，HOME 保持宿主（与 launch 策略一致）。
-func openCodeLoginLayout(_ *providers.Catalog, hostHomeDir, runtimeDir string) (string, map[string]string, error) {
+// openCodeLoginLayout：opencode v2 的登录态写在共享 opencode.db（运行时也读同一份）。
+//
+// 不能再像 v1 那样把 XDG_DATA_HOME 隔离到一次性目录：那会让 CLI 把凭据写进一个
+// 随后被丢弃的新库，AIH 只能再"导入"回共享库——那就是迁移复制。这里登录直接用
+// 宿主数据根，写入方始终是官方 CLI 自己，AIH 只读取登录产物。
+func openCodeLoginLayout(_ *providers.Catalog, hostHomeDir, _ string) (string, map[string]string, error) {
 	env := baseEnvironment(hostHomeDir)
-	env["XDG_DATA_HOME"] = filepath.Join(runtimeDir, ".local", "share")
-	env["XDG_CONFIG_HOME"] = filepath.Join(runtimeDir, ".config")
-	env["XDG_STATE_HOME"] = filepath.Join(runtimeDir, ".local", "state")
+	dataHome := filepath.Join(hostHomeDir, ".local", "share")
+	env["XDG_DATA_HOME"] = dataHome
+	env["XDG_CONFIG_HOME"] = filepath.Join(hostHomeDir, ".config")
+	env["XDG_STATE_HOME"] = filepath.Join(hostHomeDir, ".local", "state")
 	for _, key := range []string{
 		"OPENCODE_API_KEY", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR",
 		"OPENCODE_CONFIG_CONTENT", "OPENCODE_SERVER_PASSWORD", "OPENCODE_SERVER_USERNAME",
 	} {
 		delete(env, key)
 	}
-	return filepath.Join(runtimeDir, ".local", "share", "opencode"), env, nil
+	return filepath.Join(dataHome, "opencode"), env, nil
 }
 
 // jsonFieldCredential 读取 configDir/auth.json 并包成 { field: <document> }。

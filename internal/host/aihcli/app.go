@@ -731,6 +731,14 @@ func (app *App) run(
 	// Native Direct 必须应用账号出口；Gateway 模式交给本机网关解析。
 	// 显式 --server 时网络由远端决定，不解析本地出口，避免本机池未就绪误伤。
 	explicitServer := containsLaunchArgument(launchArguments, "--server")
+	// opencode ≥2 的凭据库是共享 opencode.db；会话启动把本次账号切成 active，
+	// 否则会跑在 db 里上一次激活的账号上（auth.json 只对 v1 生效）。
+	if !explicitServer && strings.EqualFold(strings.TrimSpace(providerID), "opencode") &&
+		opencodecli.IsSession(launchArguments) {
+		if err := app.ensureOpenCodeActiveCredential(ctx, plan); err != nil {
+			return err
+		}
+	}
 	var egressOptions providercli.RunOptions
 	if !explicitServer {
 		egressOptions, err = app.resolveLaunchEgress(ctx, plan)

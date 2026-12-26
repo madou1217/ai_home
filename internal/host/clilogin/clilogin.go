@@ -22,6 +22,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/sharedcache"
 
@@ -69,6 +70,10 @@ type Options struct {
 type providerSpec struct {
 	layout         func(catalog *providers.Catalog, hostHomeDir, runtimeDir string) (configDir string, env map[string]string, err error)
 	readCredential func(configDir string) ([]byte, error)
+	// readCredentialSince 读取"本次登录期间写完"的凭据（例如 opencode v2 的共享
+	// opencode.db）。声明后优先于 readCredential，避免把登录前就存在的旧行当成
+	// 这次登录的产物。since 是登录开始时间。
+	readCredentialSince func(configDir string, since time.Time) ([]byte, error)
 	// loginArgs 在合同的 LoginArgs 上追加 Provider 专属参数（例如 codex --device-auth）。
 	loginArgs func([]string) []string
 	// networkProbeURL 是登录前要探测的授权域名；空表示该 Provider 不需要预检。
@@ -156,6 +161,7 @@ func Run(ctx context.Context, options Options) (accountcore.Account, error) {
 	if spec.loginArgs != nil {
 		loginArgs = spec.loginArgs(loginArgs)
 	}
+	loginStarted := time.Now()
 	code, runErr := ptyhost.Run(ctx, ptyhost.Config{
 		Path:    binaryPath,
 		Args:    loginArgs,
@@ -171,9 +177,15 @@ func Run(ctx context.Context, options Options) (accountcore.Account, error) {
 			return accountcore.Account{}, runErr
 		}
 	}
-	// 成功以「CLI 写出凭据文件」为准：浏览器授权完成后 CLI 可能以非零码退出
+	// 成功以「CLI 写出凭据」为准：浏览器授权完成后 CLI 可能以非零码退出
 	//（用户收尾、TUI 异常），Node 的登录作业同样只看凭据产物。
-	envelope, credentialErr := spec.readCredential(configDir)
+	var envelope []byte
+	var credentialErr error
+	if spec.readCredentialSince != nil {
+		envelope, credentialErr = spec.readCredentialSince(configDir, loginStarted)
+	} else {
+		envelope, credentialErr = spec.readCredential(configDir)
+	}
 	if credentialErr != nil {
 		return accountcore.Account{}, credentialFailure(providerID, code, credentialErr)
 	}

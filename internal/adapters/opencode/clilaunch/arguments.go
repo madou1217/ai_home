@@ -123,6 +123,13 @@ func EnsureStandalone(arguments []string) []string {
 	}
 }
 
+// IsSession 报告这次参数是否是会话启动（TUI/run）；只有会话才需要切换凭据、
+// 使用私有 server。models/auth/service 这类子命令不改凭据激活态。
+func IsSession(arguments []string) bool {
+	command, _ := sessionCommand(arguments)
+	return command == "" || command == "run"
+}
+
 // sessionCommand 返回首个位置参数（子命令或目录）及其下标；没有位置参数时返回空。
 // 跳过带值旗标的值，避免把 --prompt/--session 的值当成子命令。
 func sessionCommand(arguments []string) (string, int) {

@@ -86,7 +86,8 @@ PE 校验：`WorkBuddy.exe` / `Qoder.exe` Subsystem=2（GUI）；
 - **修复**（允许改 Clash 配置）：在 `profiles/Script.js` 注入带标记的 TUN 覆盖块
   （`interface-name`、IP DNS、mixed 栈、strict-route、proxy server 域名走 fake-ip 过滤）；
   显式 Enable 被禁用的 Wintun 适配器（禁用状态下整机 DNS 全部失败，核心重启不会恢复）；
-  重启 Clash Verge；仍不通则 Enable+重启物理网卡；最后仍失败则关闭 TUN、保留系统代理。
+  重启 Clash Verge；仍不通则 Enable+重启物理网卡。修复失败时只记录 failed 状态，
+  **不关闭 TUN、不改用户的代理开关**（用户 2026-12-26 明确：不降级、只报告失败）。
   全程不重启系统。
 - **状态契约**：`run/netcompat/windows-tun.json` + `GET/POST /v1/management/webui/netcompat[/repair]`，
   WebUI 出口池页用一行紧凑状态（标签、说明、网卡、上次检查、上次修复、立即修复），

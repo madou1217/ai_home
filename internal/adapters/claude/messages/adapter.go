@@ -295,21 +295,14 @@ func (adapter *Adapter) encodeInvocation(
 	}
 	effectiveModel := invocation.Route().EffectiveModel()
 	unsigned := inferencegateway.UnsignedDeepSeekThinking(ctx)
-	if !unsigned {
-		// Responses clients (for example Codex) replay visible reasoning summaries
-		// as history items without encrypted content. DeepSeek-compatible relay
-		// endpoints return unsigned thinking blocks and accept them back in history.
-		// Allow that compatibility only for a request pinned to one account (or a
-		// non-strict pin's fallback phase, which keeps the original pin's intent);
-		// the endpoint/model guard below still rejects official Anthropic hosts and
-		// non-DeepSeek models, so official signature validation is never weakened.
-		_, pinned := inferencegateway.PinnedAccount(ctx)
-		if !pinned {
-			_, pinned = inferencegateway.FallbackPinnedAccount(ctx)
-		}
-		if pinned && strings.HasPrefix(strings.ToLower(strings.TrimSpace(effectiveModel)), "deepseek-") {
-			unsigned = true
-		}
+	if !unsigned && strings.HasPrefix(strings.ToLower(strings.TrimSpace(effectiveModel)), "deepseek-") {
+		// Responses/OpenAI 客户端（Codex、opencode 的 openai-compatible provider）会把
+		// 可见的 reasoning 摘要原样回放到历史里，而第三方 DeepSeek 端点返回的
+		// thinking 块本来就没有签名。这里按模型放行：池路由（没有固定账号）同样
+		// 需要这条兼容，否则多轮会话必报「upstream protocol does not support」。
+		// 下面的端点守卫继续拒绝官方 Anthropic 主机与官方客户端，官方签名校验
+		// 没有被削弱。
+		unsigned = true
 	}
 	if unsigned {
 		endpoint, e := url.Parse(auth.endpoint)

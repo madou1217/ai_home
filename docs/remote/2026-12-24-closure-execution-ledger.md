@@ -507,3 +507,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 该结果仅证明正常私有namespace生命周期；dead-FUSE清理、原identity同inode映射、在线最终FD选择及Close-only故障传播仍须另审另验。262144、完整W6及W7→RemoteFS→R16→R17→R18不因此关闭；未获明确授权前仍不改timesyncd。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-private-fs-lifecycle-20261226/`内`original-evidence/`、`local-result-audit.json`、`result-independent-review.json`及`attempts/baacfad6a2648a135c97d8d7871c1d95c132d1aed40900f791057251f6ee10fc/`。本阶段仅提交台账新增hunk，不含运行工件、测试用例或同伴修改。
+
+
+## 2026-12-26 15:44 dead-FUSE真实关闭错误与namespace释放已限定验收
+
+- 以全新根执行pure-scratch故障操作`7041f512-20b6-4a5c-b8f8-8479d85626e7`；独立许可只允许本次私有daemon的pidfd SIGKILL。没有调用产品或访问原identity/witness；没有复用normal/kernel已消费票，没有变更全局策略或时钟。
+- 实际2048B写读、属性往返、unlink后读均在daemon活着时成功；故障前记录FD6/dev86/inode2/nlink0。绑定daemon PID2981/start2536495/当前boot，发送成功后真实wait为-9，随后只调用一次该FD的close，取得errno107/ENOTCONN，再以fstat的EBADF确认本次FD已关闭；未重试close，未在故障后做dataIO。
+- 未访问、stat或逐路径卸载失效FUSE挂载，也没有lazy/force回退。child保持`awaiting-namespace-owner-exit`和unresolved挂载标记；这些不是umount成功。子进程及unshare所有者退出后，外层按封闭所有权核对全部后代回收、双PIPE EOF、没有namespace FD/bind导出或FD转交、parent未setns/未导入child root/fd，以及父namespace和前中后mountinfo完全一致，确认本次namespace生命周期释放。
+- 原响应48234B，SHA `0dfe3f4a1cd20e239367afa071987d13341df839af7d15b515d5e0aeed0d4c41`；33件31027B逐项核验。计划内daemon终止与异常cleanup分开记录，异常信号/清理错误为空；260B WSL运输警告原样保留。相同namespace编号不被用作跨运行连续性证明。
+- 独立结论`PASS_LIMITED_PRIVATE_DEAD_FUSE_OBSERVATION_AND_NAMESPACE_RELEASE`分别接受daemon退出、OS关闭结果和所有权释放。close顺序由已绑定实现和回执核验，并非本次新增独立syscall trace；不升级为产品Close-only、原DB同inode绑定或完整W6通过。
+- 下一工程步骤是原source alias/mount绑定资格、在线最终runtime选择与held ENTRY→daemon退出→同一close恢复的产品集成；此前任何一次临时文件OS结果都不能代替该链。262144、其余W6及W7→RemoteFS→R16→R17→R18仍开放。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-private-dead-fuse-20261226/`内`original-evidence/`、`local-result-audit.json`、`result-independent-review.json`及`attempts/bbc4e2208005faed3d81fad79699fc62551ed171c429c12966019c3e13aabc76/`。只提交此台账新增hunk，不带入测试用例、运行工件或同伴修改。

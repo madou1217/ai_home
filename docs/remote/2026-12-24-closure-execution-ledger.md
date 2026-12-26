@@ -696,3 +696,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 原失败目录、R1/R2报告、grant和原始流保持不变；新候选4binary只读预检已完成，但源码复审、单次新窗口/grant、真实stop和恢复仍未完成。本次及整体W6/W7/RemoteFS/R16–R18均未验收通过。预检台账提交`eecbfcf86`本地保留；直接推送SSH失败，AWS配置候选空，远端compare404，仅记远端未确认。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-clock-maintenance-execution-20261226/` 的原attempt、maintenance-exit、root-collection-result及execution-failure-review；新候选在同级`w6-clock-maintenance-execution-v2-20261226/`。仅本台账新增hunk提交，不涉及同伴源码。
+
+
+## 2026-12-26 23:58 V2在停服前拒绝定时器属性，目标活跃但辅助收尾未闭合
+
+- 新op `15605155-8cc1-454f-a53c-9e53af2ee227`经R4固定源码与新manifest `04e3a7976ee13699e141b50c0066bd99408e67ca411ef6ce2cfbf71f4619c8da`独立签票，仅一次dispatch。原op的首样本门控问题已修复，实际取得60个baseline样本；没有将其当成完整300秒或原自然窗口验收。
+- 本轮确实创建了两精确自有恢复unit；systemd-run真实退出0，但实际timer `RemainAfterElapse=no`，与命令要求的yes不符。原root seq74因此拒绝继续，未记录stop intent/stop或主start。最近连续只读观察仍target active/running、MainPID199、enabled；本地23:57:58核对时最新目标观察仍如此，不是停服后恢复成功。
+- 冻结执行器在清理前复用同一guard，因此虽验证目标活跃，仍不能越过不匹配的timer进入cleanup。原root/controller继续保留restore-only职责，未取得终态、辅助unit清理、主进程退出或完整root证据收取证明。不得把guard创建、局部日志、服务活跃或baseline样本拼成收尾通过。
+- 独立运行失败审查 SHA `4df8f22e7065e223570f746ca10e23add1a27d9e633e1aff2f2e95ecf7afa416`确认：当前grant及协议没有可用的正常关闭/人工ACK接口；旧root历史PID或工具session不是终止授权。已向真实用户请求仅异常收尾的追加确认：再次验证目标活跃与精确owner身份，只清理两自有unit，必要时明确授权回收本次自有执行器。不再准备或执行新的停服实验，尚无新人工ACK。
+- 固定`failure-live-snapshot`明确标记PARTIAL_LIVE_SNAPSHOT_NOT_TERMINAL；234799B guest片段SHA `0cd21e10fe5beca1887c43f45fc60d355cff0f5e91e9a70bbada74091f428715`仅为部分证据，不等于完整root日志、子进程回收或EOF。原执行源码、grant、R3/R4及各失败原件均未改。
+- 截至该部分证据，唯一主动变更为创建本次恢复timer/service，实验stop累计仍0；后备timer未来可能执行的start不能当作实际已执行或恢复保证。未更改目标unit配置、enable状态、NTP/Hyper-V/Windows设置或手动时钟/频率，没有重启，没有信号回收同伴或自有owner。全W6及后续仍未通过。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-clock-maintenance-execution-v2-20261226/` 的 `failure-live-snapshot/`、`execution-failure-review.json` 和仍在增长的原attempt流。当前只交付有边界的失败状态；维护关闭和证据完整收取继续开放。

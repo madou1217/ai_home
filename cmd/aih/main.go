@@ -108,6 +108,10 @@ func runMainArgs(args []string) int {
 		}
 		args = append([]string{"claude"}, kept...)
 	}
+	// `aih opencode relay`：opencode 作为本机网关客户端启动（可选固定账号）。
+	if len(args) >= 2 && args[0] == "opencode" && args[1] == "relay" {
+		return runOpenCodeRelay(args[2:])
+	}
 	// 裸启动（aih <provider>）先按健康度挑一个账号；挑不到时交给 Go 的默认账号解析。
 	if rewritten, ok, err := resolveBareLaunchArgs(args); err != nil {
 		if errors.Is(err, errBareLaunchPreviewed) {

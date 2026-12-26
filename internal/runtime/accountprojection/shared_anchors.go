@@ -95,6 +95,9 @@ func ensureSharedAnchors(
 // 不能用 IsManaged 的物理同一判断：projection -> 宿主安装目录 -> 稳定目录
 // 虽然最终解析一致，但中间那段仍会被第三方升级删除，投影随之悬空。
 func ensureDirectSharedLink(linker appprojection.Linker, source, target, ownedRoot, hostHome string) error {
+	if samePhysicalLocation(source, target) {
+		return nil
+	}
 	info, err := os.Lstat(source)
 	if errors.Is(err, fs.ErrNotExist) {
 		if err := os.MkdirAll(filepath.Dir(source), 0o700); err != nil {

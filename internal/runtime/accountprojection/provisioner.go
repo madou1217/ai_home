@@ -663,7 +663,12 @@ func removeOwnedPath(source, ownedRoot, hostHome string) error {
 				return err
 			}
 			if len(entries) == 0 {
-				return os.Remove(clean)
+				if err := os.Remove(clean); err == nil {
+					return nil
+				}
+				// A process may have written into it since the read; refuse
+				// rather than fail the launch.
+				return errHostPathDeleteRefused
 			}
 		}
 		return errHostPathDeleteRefused

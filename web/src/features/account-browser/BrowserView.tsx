@@ -310,12 +310,12 @@ function BrowserStatusBar({
   onOpenSessions,
   onRetryCapabilities,
 }: BrowserStatusBarProps) {
-  const statusTagState: SettingStatusState = capabilityLoading && idle
+  const statusTagState: SettingStatusState = capabilityLoading && idle && !capabilities
     ? 'saving'
     : active && !frameFresh
       ? 'dirty'
       : PHASE_TAG_STATUS[state];
-  const statusTagLabel = capabilityLoading && idle
+  const statusTagLabel = capabilityLoading && idle && !capabilities
     ? '检测能力中'
     : active && !frameFresh
       ? '画面待更新'
@@ -380,6 +380,7 @@ function BrowserStatusBar({
 interface BrowserSurfacePlaceholderProps {
   state: Phase;
   capabilityLoading: boolean;
+  hasCapabilities: boolean;
   unavailable: string;
   canStart: boolean;
   resume: BrowserResume | null;
@@ -392,6 +393,7 @@ interface BrowserSurfacePlaceholderProps {
 function BrowserSurfacePlaceholder({
   state,
   capabilityLoading,
+  hasCapabilities,
   unavailable,
   canStart,
   resume,
@@ -419,7 +421,7 @@ function BrowserSurfacePlaceholder({
     );
   }
 
-  if (capabilityLoading) {
+  if (capabilityLoading && !hasCapabilities) {
     return (
       <div className={styles.stateCard} role="status" aria-live="polite">
         <span className={styles.stateIcon} aria-hidden="true">
@@ -621,9 +623,12 @@ export default function BrowserView({ requiredServerId, embedded = false, active
       const signal = controller.signal;
       if (invalidateSession) resetSession();
       pending = false;
-      capabilityRef.current = null;
+      const shouldResetCapabilities = invalidateSession || !targetIsCurrent(selected);
+      if (shouldResetCapabilities) {
+        capabilityRef.current = null;
+        setCapabilities(null);
+      }
       setTarget(selected);
-      setCapabilities(null);
       setCapabilityError('');
       if (!targetIsCurrent(selected)) {
         retryCapabilitiesRef.current = null;
@@ -646,6 +651,8 @@ export default function BrowserView({ requiredServerId, embedded = false, active
         setCapabilities(value);
       }).catch((failure: unknown) => {
         if (!current()) return;
+        capabilityRef.current = null;
+        setCapabilities(null);
         setCapabilityError(browserViewErrorMessage(failure, 'capability'));
       }).finally(() => {
         if (!current()) return;
@@ -1350,6 +1357,7 @@ export default function BrowserView({ requiredServerId, embedded = false, active
           <BrowserSurfacePlaceholder
             state={state}
             capabilityLoading={capabilityLoading}
+            hasCapabilities={Boolean(capabilities)}
             unavailable={unavailable}
             canStart={canStart}
             resume={resume}

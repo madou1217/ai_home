@@ -173,7 +173,7 @@ function EgressPoolContent() {
   const activeEntry = nodes.find((node) => isActiveNode(node, activeNode, activeNodeId));
   const activeLabel = status?.ready ? status.activeNodeLabel || activeEntry?.label || activeNode || activeNodeId : '';
   const activeDetail = activeNodeId || activeEntry?.nodeId || activeNode;
-  const actionsDisabled = Boolean(busy || loading || error || !pageView);
+  const actionsDisabled = Boolean(busy || error || !pageView);
   const accountLabel = (ref: string) => accountLabels[ref] || shortRef(ref);
   const laneIssues = [
     { refs: status?.laneOverflowAccounts, label: '等待车道' },
@@ -572,7 +572,11 @@ function EgressPoolContent() {
           </section>
 
           <div className="egress-pool-grid">
-            <section className="egress-nodes" aria-label="节点">
+            <section
+              className="egress-nodes aih-refresh-surface"
+              aria-label="节点"
+              data-refreshing={loading && visibleNodes.length > 0 ? 'true' : undefined}
+            >
               <div className="egress-toolbar">
                 <Select<string>
                   className="egress-pool-select"
@@ -612,7 +616,7 @@ function EgressPoolContent() {
               <Table
                 size="small"
                 rowKey={(node) => node.nodeId || node.name}
-                loading={loading}
+                loading={loading && visibleNodes.length === 0}
                 className="egress-node-table"
                 columns={columns}
                 dataSource={visibleNodes}

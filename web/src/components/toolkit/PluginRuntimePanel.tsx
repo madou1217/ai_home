@@ -89,8 +89,8 @@ function PluginRuntimeWorkspace({ pluginId, embedded = false }: RuntimePanelProp
   const [createName, setCreateName] = useState('');
   const [verification, setVerification] = useState<{ uri: string; code?: string; label?: string } | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (options?: { silent?: boolean }) => {
+    if (!options?.silent) setLoading(true);
     setError('');
     try {
       const report = await toolkitAPI.getPluginRuntimeInstances(pluginId, target);
@@ -101,7 +101,7 @@ function PluginRuntimeWorkspace({ pluginId, embedded = false }: RuntimePanelProp
       if (!isCurrent()) return;
       setError(reason instanceof Error ? reason.message : '插件实例读取失败');
     } finally {
-      setLoading(false);
+      if (!options?.silent) setLoading(false);
     }
   }, [pluginId]);
 
@@ -110,7 +110,7 @@ function PluginRuntimeWorkspace({ pluginId, embedded = false }: RuntimePanelProp
   // Device authorization and managed startup complete outside this request.
   useEffect(() => {
     if (!instances.some(item => ['waiting_auth', 'starting'].includes(item.state))) return;
-    const timer = window.setInterval(() => { if (!busy) void load(); }, 4000);
+    const timer = window.setInterval(() => { if (!busy) void load({ silent: true }); }, 4000);
     return () => window.clearInterval(timer);
   }, [instances, busy, load]);
 
@@ -443,14 +443,16 @@ function PluginRuntimeWorkspace({ pluginId, embedded = false }: RuntimePanelProp
           summary={processTree.identity}
         />
       ) : (
-        <Table<PluginRuntimeInstance>
-          rowKey={(instance) => `${instance.pluginId}:${instance.instanceId}`}
-          loading={loading}
-          dataSource={instances}
-          columns={columns}
-          pagination={false}
-          size="middle"
-        />
+        <div className="aih-refresh-surface" data-refreshing={loading && instances.length > 0 ? 'true' : undefined}>
+          <Table<PluginRuntimeInstance>
+            rowKey={(instance) => `${instance.pluginId}:${instance.instanceId}`}
+            loading={loading && instances.length === 0}
+            dataSource={instances}
+            columns={columns}
+            pagination={false}
+            size="middle"
+          />
+        </div>
       )}
 
       <Drawer

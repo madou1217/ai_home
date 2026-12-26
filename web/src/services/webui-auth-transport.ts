@@ -201,17 +201,44 @@ export function isTransportTargetStillValid(target: WebUiTransportTarget): boole
   return endpoint !== null && normalizeEndpointOrigin(endpoint) === target.targetOrigin;
 }
 
+function findStoredProfileManagementKey(serverId: string): string {
+  if (typeof window === 'undefined' || !serverId) return '';
+  try {
+    const raw = window.localStorage.getItem(SERVER_PROFILE_STORAGE_KEY);
+    const profiles = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(profiles)) return '';
+    const profile = profiles.find((item) => item && item.id === serverId);
+    return String(profile?.managementKey || '').trim();
+  } catch (_error) {
+    return '';
+  }
+}
+
+function computeTransportSignature(): string {
+  const target = resolveActiveTransportTarget();
+  const localKey = resolveWebUiManagementKey();
+  const profileKey = findStoredProfileManagementKey(target.serverId);
+  return `${target.scopeKey}|${target.serverId}|${target.isRemote ? '1' : '0'}|${localKey}|${profileKey}`;
+}
+
 /** Listen for same-tab and cross-tab control-plane profile or active-server mutations. */
 export function subscribeTransportTargetChange(listener: () => void): () => void {
   if (typeof window === 'undefined') return () => {};
-  const onProfileChanged = () => listener();
+  let lastSignature = computeTransportSignature();
+  const notifyIfChanged = () => {
+    const nextSignature = computeTransportSignature();
+    if (nextSignature === lastSignature) return;
+    lastSignature = nextSignature;
+    listener();
+  };
+  const onProfileChanged = () => notifyIfChanged();
   const onStorage = (event: StorageEvent) => {
     if (
       event.key === null
       || event.key === ACTIVE_PROFILE_STORAGE_KEY
       || event.key === SERVER_PROFILE_STORAGE_KEY
     ) {
-      listener();
+      notifyIfChanged();
     }
   };
   window.addEventListener(ACTIVE_PROFILE_CHANGED_EVENT, onProfileChanged);

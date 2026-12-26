@@ -3,8 +3,7 @@ import { useLayoutEffect, useRef } from 'react';
 const FLIP_KEY_ATTR = 'data-flip-key';
 const FLIP_MS = 220;
 const ENTER_MS = 180;
-const FADE_MS = 160;
-/** 逐项补间的上限：超过它（或调用方指定 fade 模式）改成整个容器淡入，零逐项开销。 */
+/** 逐项补间的上限：超过它（或调用方指定 fade 模式）不再逐项补间，也不闪烁整表。 */
 const MAX_FLIP_ITEMS = 80;
 
 type FlipMode = 'auto' | 'fade';
@@ -80,7 +79,6 @@ export function useFlipReorder<T extends HTMLElement = HTMLDivElement>(
 
     // 顺序是否真的变了：O(n) 字符串比较且遇到第一处不同就停，完全不触发 layout。
     const before = previousOrder.current;
-    const firstCommit = before.length === 0;
     let orderChanged = keys.length !== before.length;
     if (!orderChanged) {
       for (let index = 0; index < keys.length; index += 1) {
@@ -107,12 +105,6 @@ export function useFlipReorder<T extends HTMLElement = HTMLDivElement>(
       previous.current.clear();
       for (const animation of animations.current) animation.cancel();
       animations.current = [];
-      if (!reduce && orderChanged && !firstCommit && nodes.length > 0) {
-        animations.current.push(container.animate(
-          [{ opacity: 0.6 }, { opacity: 1 }],
-          { duration: FADE_MS, easing: 'cubic-bezier(0.2, 0, 0, 1)' }
-        ));
-      }
       return undefined;
     }
 

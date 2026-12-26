@@ -315,9 +315,49 @@
   box-shadow: var(--ring-focus);
 }
 
+.unified-list-table-surface,
+.aih-refresh-surface {
+  position: relative;
+}
+
 .unified-list-table-surface {
   min-width: 0;
   max-width: 100%;
+}
+
+.unified-list-table-surface::after,
+.aih-refresh-surface::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  pointer-events: none;
+  z-index: 3;
+  opacity: 0;
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--color-accent) 70%, transparent) 42%,
+    var(--color-accent) 50%,
+    color-mix(in srgb, var(--color-accent) 70%, transparent) 58%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  background-position: 200% 0;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.unified-list-table-surface[data-refreshing='true']::after,
+.aih-refresh-surface[data-refreshing='true']::after {
+  opacity: 0.92;
+  animation: aih-surface-refresh-sweep 1.15s linear infinite;
+}
+
+@keyframes aih-surface-refresh-sweep {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
 }
 
 /* 表头底色 / 行 hover 已迁到 antd 主题 token（config.ts > antd.theme.components.Table），
@@ -462,12 +502,14 @@
   min-height: 0 !important;
   overflow-y: auto !important;
   overflow-x: hidden !important;
+  scrollbar-gutter: stable;
   -webkit-overflow-scrolling: touch;
 }
 
 /* AI 会话等 fullBleed 页面撑满整个 main content 视口 */
 .ant-pro-layout-content:has(.unified-page-scaffold--fullbleed) {
   overflow: hidden !important;
+  scrollbar-gutter: auto;
   display: flex !important;
   flex-direction: column !important;
 }
@@ -500,6 +542,13 @@
   .unified-page-wrapper .ant-pagination-item,
   .hos-setting-status-tag {
     transition: none !important;
+  }
+
+  .unified-list-table-surface[data-refreshing='true']::after,
+  .aih-refresh-surface[data-refreshing='true']::after {
+    animation: none !important;
+    background-position: 50% 0;
+    opacity: 0.55;
   }
 }
 

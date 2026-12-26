@@ -10,7 +10,7 @@ function value(input: unknown, fallback = '暂无') {
 }
 
 export default function AccountEgressRuntimePanel({ runtime, loading = false }: Props) {
-  if (loading) return <Typography.Text type="secondary">正在读取账号出口运行态…</Typography.Text>;
+  if (loading && !runtime) return <Typography.Text type="secondary">正在读取账号出口运行态…</Typography.Text>;
   if (!runtime) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无账号出口运行态" />;
   return (
     <div className="egress-runtime-panel hud-panel hud-panel--sm" data-testid="account-egress-runtime-panel">

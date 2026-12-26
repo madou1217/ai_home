@@ -381,11 +381,15 @@ export default function UpstreamErrorMappings({ setActions }: UpstreamErrorMappi
             <InlineNote tone={feedback.tone}>{feedback.text}</InlineNote>
           </div>
         ) : null}
-        <div style={{ padding: '8px 0', overflowX: 'auto' }}>
+        <div
+          className="aih-refresh-surface"
+          data-refreshing={loading && groups.length > 0 ? 'true' : undefined}
+          style={{ padding: '8px 0', overflowX: 'auto' }}
+        >
           <Table
             size="small"
             rowKey="id"
-            loading={loading}
+            loading={loading && groups.length === 0}
             dataSource={groups}
             columns={columns}
             pagination={false}

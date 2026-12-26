@@ -727,6 +727,13 @@ details > summary:hover {
   text-shadow: none;
 }
 .ant-spin-container::after { background: var(--color-bg) !important; }
+.ant-spin-nested-loading > .ant-spin-container.ant-spin-blur {
+  opacity: 0.86 !important;
+  filter: none !important;
+}
+.ant-spin-nested-loading > .ant-spin-container.ant-spin-blur::after {
+  opacity: 0.14 !important;
+}
 
 /* Skeleton：方块 + 扫描式微光 */
 .ant-skeleton .ant-skeleton-title,

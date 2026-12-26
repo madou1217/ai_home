@@ -119,7 +119,7 @@ export default function EdgeProxyPanel({ variant = 'page' }: { variant?: 'page' 
 
       {error ? <InlineNote tone="error" description={error}>本机入口探测失败</InlineNote> : null}
 
-      {loading ? (
+      {loading && !status && tools.length === 0 ? (
         <HudStateView variant="loading" code="EDGE // PROBE" title="正在探测本机边缘件..." compact />
       ) : (
         <>

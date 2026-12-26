@@ -157,7 +157,7 @@ export function SshConnectionCardList({
   const tunnels = useReverseTunnels(connections.some(isSshReverseTunnelEnabled));
   const proxyCandidates = useSshProxyCandidates(connections.some((item) => item.proxyEnabled));
 
-  if (loading) return <div className="ssh-card-loading"><Spin /></div>;
+  if (loading && connections.length === 0) return <div className="ssh-card-loading"><Spin /></div>;
   if (connections.length === 0) {
     return (
       <div className="ssh-empty-panel hud-panel hud-panel--sm">
@@ -361,7 +361,7 @@ interface WorkspaceListProps {
 }
 
 export function SshWorkspaceCardList({ workspaces, connections, loading, onEdit, onDelete }: WorkspaceListProps) {
-  if (loading) return <div className="ssh-card-loading"><Spin /></div>;
+  if (loading && workspaces.length === 0) return <div className="ssh-card-loading"><Spin /></div>;
   if (workspaces.length === 0) {
     return (
       <div className="ssh-empty-panel hud-panel hud-panel--sm">

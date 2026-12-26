@@ -59,7 +59,7 @@ export default function FabricSessionDashboard({ nodeId, busy }: { nodeId: strin
   const refresh = async () => {
     if (busy || controller.current) return;
     const target = resolveActiveTransportTarget(), seq = generation.current, abort = new AbortController();
-    controller.current = abort; setWorking(true); setNote(''); setState(null);
+    controller.current = abort; setWorking(true); setNote('');
     let timedOut = false;
     const timer = window.setTimeout(() => { timedOut = true; abort.abort(); }, 25000);
     try {

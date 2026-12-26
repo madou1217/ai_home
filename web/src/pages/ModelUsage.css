@@ -197,17 +197,11 @@
   transition: opacity var(--motion-base) var(--ease-standard);
 }
 
-/* 刷新中：保留上一次快照，只降低不透明度（不做位移 / 滤镜） */
+/* 刷新中：保持上一次快照清晰可见与可交互，仅由顶部进度条与轻量状态标签提示刷新 */
 .usage-dashboard-body--refreshing .usage-kpi-rail,
 .usage-dashboard-body--refreshing .usage-insights-card,
 .usage-dashboard-body--refreshing .usage-results-card {
-  opacity: 0.56;
-}
-
-.usage-dashboard-body--refreshing .usage-insights-card,
-.usage-dashboard-body--refreshing .usage-results-card {
-  pointer-events: none;
-  user-select: none;
+  opacity: 1;
 }
 
 @keyframes usage-query-progress-sweep {

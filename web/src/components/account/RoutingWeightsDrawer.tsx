@@ -246,7 +246,7 @@ export default function RoutingWeightsDrawer({
           <Table<RoutingWeightCandidate>
             size="small"
             rowKey="accountRef"
-            loading={loading}
+            loading={loading && !(data?.candidates?.length)}
             columns={columns}
             dataSource={data?.candidates || []}
             pagination={false}

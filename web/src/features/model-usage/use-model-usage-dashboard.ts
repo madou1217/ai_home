@@ -95,6 +95,7 @@ export function useModelUsageDashboard() {
   const autoRecoveryCountRef = useRef(0);
   const lostJobRestartedRef = useRef(false);
   const loadingRef = useRef(false);
+  const lastQueryKeyRef = useRef('');
   const accountsLoadedRef = useRef(false);
   const accountsLoadingRef = useRef(false);
   const mountedRef = useRef(true);
@@ -370,6 +371,7 @@ export function useModelUsageDashboard() {
     setDashboardLoadError('');
     setDashboardQueryJob(null);
     if (!overview) {
+      lastQueryKeyRef.current = '';
       startAbortRef.current?.abort();
       startAbortRef.current = null;
       updateLoading(false);
@@ -377,12 +379,20 @@ export function useModelUsageDashboard() {
       recoverableLoadErrorRef.current = false;
       return;
     }
+    const nextFilterScopeKey = rangeMode === 'custom'
+      ? JSON.stringify({ rangeMode, startMs: query.startMs, endMs: query.endMs, provider, model, gatewayOnly })
+      : JSON.stringify({ rangeMode, provider, model, gatewayOnly });
+    const queryChanged = lastQueryKeyRef.current !== '' && lastQueryKeyRef.current !== nextFilterScopeKey;
+    lastQueryKeyRef.current = nextFilterScopeKey;
     // Do not label another filter's totals as the current query, even on failure.
-    setHasDashboardSnapshot(false);
-    setStats(EMPTY_USAGE_STATS);
-    setModels([]);
-    setSessions([]);
-    setTrend(EMPTY_USAGE_TREND);
+    // Same-query refreshes keep the previous snapshot mounted to avoid collapse/CLS jitter.
+    if (queryChanged || Boolean(filterError)) {
+      setHasDashboardSnapshot(false);
+      setStats(EMPTY_USAGE_STATS);
+      setModels([]);
+      setSessions([]);
+      setTrend(EMPTY_USAGE_TREND);
+    }
     if (filterError) {
       startAbortRef.current?.abort();
       startAbortRef.current = null;
@@ -398,7 +408,7 @@ export function useModelUsageDashboard() {
     return () => {
       startAbortRef.current?.abort();
     };
-  }, [loadUsage, query, refreshRevision, overview, filterError, updateLoading]);
+  }, [loadUsage, query, refreshRevision, overview, filterError, updateLoading, rangeMode, provider, model, gatewayOnly]);
 
   // The stream may disconnect between the accepted response and the terminal
   // event. Read the same job, never start a duplicate aggregation on reconnect.
@@ -629,7 +639,7 @@ export function useModelUsageDashboard() {
     ? retryingConnection
       ? '服务连接中断，正在重试'
       : [
-        hasDashboardSnapshot ? '正在切换数据范围' : '正在加载模型用量',
+        hasDashboardSnapshot ? '正在刷新模型用量' : '正在加载模型用量',
         dashboardProgress ? `已汇总 ${dashboardProgress}` : ''
       ].filter(Boolean).join(' · ')
     : dashboardLoadError

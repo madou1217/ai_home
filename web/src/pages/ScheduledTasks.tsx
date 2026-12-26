@@ -469,6 +469,7 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
   const [versionedEdits, setVersionedEdits] = useState(false);
   const [autoOpened,setAutoOpened]=useState(false);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [tasks, setTasks] = useState<ScheduledTask[]>([]);
   const [events, setEvents] = useState<ScheduledTaskEvent[]>([]);
   const [records, setRecords] = useState<ScheduledTaskRecord[]>([]);
@@ -489,10 +490,15 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
   const { surfaceRef: scheduleSurfaceRef, switchSurface: switchScheduleSurface } = useSurfaceSwitch<HTMLDivElement>();
 
   const latest = useRef(0);
-  const load = useCallback(async () => {
+  const hasLoadedRef = useRef(false);
+  const load = useCallback(async (options?: { silent?: boolean }) => {
     if (!isCurrent()) return;
     const request = ++latest.current;
-    setLoading(true);
+    if (!hasLoadedRef.current) {
+      setLoading(true);
+    } else if (!options?.silent) {
+      setRefreshing(true);
+    }
     setLoadError('');
     try {
       const [tasksResponse, recordsResponse] = await Promise.all([
@@ -506,6 +512,7 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
       if (!Array.isArray(tasksResponse.tasks) || !Array.isArray(tasksResponse.events) || !Array.isArray(recordsResponse.records)) {
         throw new Error('计划任务或记录不完整，请重新读取。');
       }
+      hasLoadedRef.current = true;
       setVersionedEdits(tasksResponse.versionedEdits === true);
       const nextEvents=(tasksResponse.events || []).filter(event=>!scopePluginId || (event.pluginId===scopePluginId && (!scopeEventId || event.id===scopeEventId)));
       const eventIds=new Set(nextEvents.map(event=>event.id));
@@ -519,7 +526,10 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
       if (request !== latest.current || !isCurrent()) return;
       setLoadError(_error instanceof Error ? _error.message : '读取计划任务失败，请重新读取。');
     } finally {
-      if (request === latest.current) setLoading(false);
+      if (request === latest.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [api, isCurrent, recordDays, recordPage, recordPageSize, scopePluginId, scopeEventId]);
 
@@ -530,17 +540,17 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
 
   useEffect(() => {
     const handleTaskCompleted = () => {
-      void load();
+      void load({ silent: true });
     };
     window.addEventListener('aih:webui-task-completed', handleTaskCompleted);
     return () => window.removeEventListener('aih:webui-task-completed', handleTaskCompleted);
   }, [load]);
 
   useEffect(() => {
-    if (!tasks.some(task => task.running) || loading || loadError) return;
-    const timer = window.setTimeout(() => void load(), 2000);
+    if (!tasks.some(task => task.running) || loading || refreshing || loadError) return;
+    const timer = window.setTimeout(() => void load({ silent: true }), 2000);
     return () => window.clearTimeout(timer);
-  }, [tasks, loading, loadError, load]);
+  }, [tasks, loading, refreshing, loadError, load]);
 
   const eventOptions = useMemo(() => (
     events.map((event) => ({
@@ -862,7 +872,7 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
     },
     {
       title: '操作',
-      width: 224,
+      width: 260,
       render: (_value, task) => (
         <Space size={4}>
           <Button
@@ -913,7 +923,7 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
             label={schedulerRunning ? '调度器运行中' : '调度器未启动'}
             compact
           />
-          <Button icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>刷新</Button>
+          <Button icon={<ReloadOutlined />} onClick={() => void load()} loading={loading || refreshing}>刷新</Button>
           <Button type="primary" icon={<PlusOutlined />} disabled={loading || !!loadError || !eventOptions.some(row => !row.disabled)} onClick={openCreate}>新建计划任务</Button>
         </Space>
       )}
@@ -1032,8 +1042,8 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
               rowKey="id"
               size="small"
               tableLayout="fixed"
-              scroll={{ x: 984 }}
-              loading={loading}
+              scroll={{ x: 1020 }}
+              loading={loading || refreshing}
               dataSource={filteredTasks}
               columns={taskColumns as unknown as ProColumns<ScheduledTask>[]}
               pagination={{ pageSizeOptions: [10, 20, 50], showTotal: (total) => `共 ${total} 个任务` }}
@@ -1074,7 +1084,7 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
         )}
       >
         <div ref={recordsSurfaceRef}>
-          {loadError ? null : loading ? (
+          {loadError ? null : loading && records.length === 0 ? (
             <HudStateView compact variant="loading" code="SYS // SYNCING" title="正在读取运行记录…" />
           ) : records.length === 0 ? (
             <HudStateView compact code="NO_LOGS" title={`最近 ${recordDays} 天暂无运行记录`} />
@@ -1084,7 +1094,7 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
               size="small"
               tableLayout="fixed"
               scroll={{ x: 892 }}
-              loading={loading}
+              loading={loading || refreshing}
               dataSource={records}
               columns={recordColumns as unknown as ProColumns<ScheduledTaskRecord>[]}
               pagination={{

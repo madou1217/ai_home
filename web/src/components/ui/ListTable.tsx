@@ -185,9 +185,14 @@ export default function ListTable<T extends Record<string, any>, U extends Recor
     pagination?.current ?? currentPage,
   );
 
-  // 首屏（loading 且无数据）走骨架屏；有缓存数据时即便 loading 也保持表格可见，
-  // 仅由 ProTable 的轻量 overlay 提示刷新中，避免整表被遮罩闪白。
-  const isFirstLoad = Boolean(rest.loading) && (!Array.isArray(rest.dataSource) || rest.dataSource.length === 0);
+  // 首屏（loading 且无数据）走骨架屏；有缓存数据时静默刷新，保持表格清晰可见，
+  // 顶部仅显示 2px 青色进度扫描线，不再加 .ant-spin-blur 遮罩或整表闪烁。
+  const isLoading = typeof rest.loading === 'object' && rest.loading !== null
+    ? rest.loading.spinning !== false
+    : Boolean(rest.loading);
+  const hasRows = Array.isArray(rest.dataSource) && rest.dataSource.length > 0;
+  const isFirstLoad = isLoading && !hasRows;
+  const isSilentRefresh = isLoading && hasRows;
   if (isFirstLoad) {
     return <ListTableSkeleton columns={columns} />;
   }
@@ -253,6 +258,7 @@ export default function ListTable<T extends Record<string, any>, U extends Recor
     locale: { emptyText: desktopEmptyState },
     scroll: rest.scroll ?? { x: 'max-content' },
     ...rest,
+    loading: isSilentRefresh ? false : rest.loading,
     // 在调用方 onRow 之上补 data-flip-key：容器据此判断行顺序是否真的变了
     onRow: (record: T, index?: number) => {
       const caller = (rest as ProTableProps<T, U>).onRow;
@@ -264,7 +270,7 @@ export default function ListTable<T extends Record<string, any>, U extends Recor
     },
   };
   return (
-    <div ref={tableSurfaceRef} className="unified-list-table-surface">
+    <div ref={tableSurfaceRef} className="unified-list-table-surface" data-refreshing={isSilentRefresh ? 'true' : undefined}>
       <div ref={fadeRef} className="unified-list-table-fade">
         <ProTable {...(fixedProps as Omit<typeof fixedProps, 'rowKey'>)} rowKey={rowKey as never}>
           {children ? <span style={{ display: 'none' }}>{children}</span> : null}

@@ -74,7 +74,7 @@ export default function ConcurrencyLimitsPanel() {
     }
   }, [isCurrent, target]);
   useEffect(() => { void load(); }, [load]);
-  if (loading) return <HudStateView variant="loading" compact title="正在读取限流与并发配置…" />;
+  if (loading && !config) return <HudStateView variant="loading" compact title="正在读取限流与并发配置…" />;
   if (error || !config) return <InlineNote tone="error" action={<Button onClick={load}>重试</Button>}>{error || '未收到网关配置'}</InlineNote>;
   return <GatewayLimits initial={config} load={load} />;
 }

@@ -122,7 +122,7 @@ export default function PluginView({ target, targetName, pluginId, pluginName, i
       <strong>插件界面</strong>
       <Button type="text" size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => reload(null)}>刷新</Button>
     </div>
-    {loading ? <div role="status"><Spin size="small" /> 正在读取可用界面…</div> : <>
+    {loading && views.length === 0 ? <div role="status"><Spin size="small" /> 正在读取可用界面…</div> : <>
       {error || !views.length ? <div role="status" className="plugin-view-caption">
         {error || '此实例当前没有可用的插件界面。'} <Button size="small" type="link" onClick={diagnostics}>查看诊断</Button>
       </div> : null}

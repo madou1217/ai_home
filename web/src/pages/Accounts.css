@@ -2,8 +2,6 @@
 
 .accounts-page {
   width: 100%;
-  max-width: 1560px;
-  margin-inline: auto;
 }
 
 /* Provider tabs 可以换行，但选中态必须跟随当前 tab：

@@ -1,5 +1,5 @@
 :root {
-  --unified-page-padding: var(--space-12, 24px);
+  --unified-page-padding: var(--space-10, 20px);
   --unified-card-padding: var(--space-8, 16px);
   /* HUD：轮廓由切角（hud.css）表达，容器本身方角 */
   --unified-card-border-radius: 0;
@@ -170,7 +170,7 @@
   margin-inline-start: auto;
 }
 
-.ant-pro-card.unified-section-card .ant-pro-card-body {
+.ant-pro-card.unified-section-card > .ant-pro-card-body {
   padding: var(--unified-card-padding) !important;
   min-width: 0;
 }
@@ -193,13 +193,21 @@
  *  卡片已 overflow:hidden，任何 1px 溢出都被裁剪，不会产生横向滚动。
  *  ListTable 现在外面包了一层 .unified-list-table-fade（重排淡入的动画目标），
  *  负 margin 交给这层承担，避免子级负 margin 穿透折叠。 */
-.ant-pro-card.unified-section-card > .ant-pro-card-body > .unified-list-table,
-.ant-pro-card.unified-section-card > .ant-pro-card-body > .unified-list-table-fade {
+.ant-pro-card.unified-section-card > .ant-pro-card-body > .unified-list-table:only-child,
+.ant-pro-card.unified-section-card > .ant-pro-card-body > .unified-list-table-fade:only-child,
+.ant-pro-card.unified-section-card > .ant-pro-card-body > .unified-list-table-surface:only-child {
   margin: calc(var(--unified-card-padding) * -1);
 }
 
-.ant-pro-card.unified-section-card > .ant-pro-card-body > .unified-list-table-fade > .unified-list-table {
+.ant-pro-card.unified-section-card > .ant-pro-card-body > .unified-list-table-fade > .unified-list-table,
+.ant-pro-card.unified-section-card > .ant-pro-card-body > .unified-list-table-surface > .unified-list-table-fade > .unified-list-table {
   margin: 0;
+}
+
+/* ProTable 内部自包一层 .ant-pro-card > .ant-pro-card-body（默认自带 padding），
+ * 清零避免表格四周出现 16px × 2 = 32px 的多余白边。 */
+.unified-list-table .ant-pro-card > .ant-pro-card-body {
+  padding: 0 !important;
 }
 
 /* 贴边表格的分页区补回内距，避免贴卡片边缘 */

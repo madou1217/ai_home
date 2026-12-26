@@ -470,3 +470,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 下一步是另审无故障close-entry-delay原生校准及真实FD生命周期，不能凭本次只读票运行native、mount或故障。fullscale/natural原状态保留；未获明确授权前不改timesyncd，完整W6及W7→RemoteFS→R16→R17→R18继续开放。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-normal-close-source-requalification-20261226/`，包括`source-review.json`、`result-independent-review.json`及`attempts/fe24766a15787487160f073453cb7577140640a976378ba1fb72b321d47e5112/outcome-f323b9a8-e73a-4b67-8536-b94466777142.json`。只提交本台账新增hunk，不含运行工件、测试用例、产品或同伴修改。
+
+
+## 2026-12-26 14:25 正常关闭路径完成真实调度校准，Close-only故障仍未签收
+
+- 在上一项已核验的独立API源上，以新单次许可实际执行一次原生capacity；只使用`close:delay_enter=100ms`调度扰动，不伪造errno/返回值、不mount、不操作daemon，不改任何时钟或服务。两版源码审查问题均修正并保留未执行原件；第三版获SOURCE_ONLY_PASS后才执行。
+- operation `4f05974d-db25-4ad3-8414-f5d2aacc3009`，owner PID2671、tracer PID2672；14:25:30–14:25:40 +08:00完成。原生正常exit0、stdout1423B、stderr为空，A仍`[0,1102,1102,0,0]`/2204行/2代、checkpoint及revision47绑定匹配。44项前后源像精确等于已签收源；没有新增协议历史或归档。
+- 所有自有进程已退出，未发送异常清理信号、无pidfd/封口关闭错误；本地SSH回收、双PIPE EOF、同FD封口及两层claim释放均核对。原始响应756967B，SHA `3fa4bdc4811f3645989a632c13e74bd7e3ec53784c5018b2124453efdadb4bb6`；14件564657B材料逐件验证。WSL的260B代理警告只在运输stderr中保留，不混为原生stderr。
+- 原trace4491940B，SHA `3eda4b42f2068f1b69f1ef4054083ba4d693e75ce5c49282dc5644d9d89163c6`；gzip512391B及EOF核对。真实解析得到11个完整spool生命周期、全部close0，已跟踪数据/控制IO成功。唯一最终累计runtime是lifetime11/FD14，2204个连续232B写入，目标数据IO共17842条。
+- 46份真实partial-close采样中，1份按trace dev/inode、字节偏移、TID及生命周期关联到最终close第59596行；该行实际结果是`close(14) = 0 (DELAYED)`。采样关联不是内核暂停状态证明，`kernel_entry_proved=false`、`eligible_for_fault=false`、`normal_close_failure_accepted=false`始终保持。未以正常close0替代Close-only故障验收，也不重跑以改善采样。
+- 独立结果复核分别接受原生/源保护、完整生命周期、前缀关联的限定事实。下一步必须单独解决可证明的实时入口状态与故障方案，不从已消费校准票扩权。fullscale/natural仍保持原失败/待恢复状态；262144、全部W6、W7、RemoteFS联合验收及R16–R18仍未完成。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-normal-close-calibration-20261226/`的`original-evidence/`、`analysis-summary.json`、`trace-analysis.json`、`sample-associations.json`、`result-independent-review.json`及`attempts/5578d3b1c41a301834769a18d4d9773c700eb79e8f70ce567cedc3eeb755c91c/`。本阶段只提交台账新增hunk，无产品改动、无新增测试用例，不带入同伴修改。

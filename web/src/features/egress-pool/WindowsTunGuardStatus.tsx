@@ -12,7 +12,7 @@ import { netcompatAPI, type WindowsTunStatus } from './netcompat-api';
 
 const STATE_META: Record<string, { label: string; color: string; icon: JSX.Element }> = {
   healthy: { label: 'TUN 正常', color: 'success', icon: <CheckCircleOutlined /> },
-  detected: { label: '检测到 TUN 回环', color: 'warning', icon: <ExclamationCircleOutlined /> },
+  detected: { label: '检测到网络异常', color: 'warning', icon: <ExclamationCircleOutlined /> },
   repairing: { label: '正在自动修复', color: 'processing', icon: <LoadingOutlined /> },
   repaired: { label: '已自动修复', color: 'success', icon: <CheckCircleOutlined /> },
   fallback: { label: '已回退系统代理', color: 'warning', icon: <SyncOutlined /> },

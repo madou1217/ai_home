@@ -71,5 +71,9 @@ export default function HudEffects() {
     };
   }, []);
 
-  return <div className="hud-crt-overlay" data-enabled={prefs.crt ? 'true' : 'false'} aria-hidden="true" />;
+  return (
+    <div className="hud-crt-overlay" data-enabled={prefs.crt ? 'true' : 'false'} aria-hidden="true">
+      <span className="hud-crt-sweep" />
+    </div>
+  );
 }

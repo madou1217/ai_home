@@ -15,9 +15,10 @@ import HudEffects from "@/components/hud/HudEffects";
 import { HudBrand, HudTelemetryBar, HudToggles } from "@/components/hud/HudHeader";
 import HudRouteStage from "@/components/hud/HudRouteStage";
 import {
-  resolveHudNavCode,
+  indexHudMenuData,
+  resolveHudMenuItemCode,
   resolveHudRouteOrder,
-  resolveHudSubmenuParentCode,
+  type HudNavCode,
 } from "@/components/hud/hud-nav";
 import {
   installRouteViewTransition,
@@ -178,7 +179,7 @@ export async function getInitialState(): Promise<{
       contentWidth: "Fluid",
       fixedHeader: true,
       fixSiderbar: true,
-      siderWidth: 248,
+      siderWidth: 260,
     },
   };
 }
@@ -205,17 +206,19 @@ export function rootContainer(
 }
 
 interface HudMenuItem {
+  key?: string;
   path?: string;
   name?: string;
   isUrl?: boolean;
   target?: string;
   children?: unknown[];
+  routes?: unknown[];
+  hudNav?: HudNavCode;
 }
 
-// 侧栏菜单项：保留 ProLayout 默认渲染（图标 / 中文名），在前后补 HUD 编号与英文代号。
+// 侧栏菜单项：保留 ProLayout 默认渲染（图标 / 中文名），在前后补 HUD 编号与英文代号（永不丢失）。
 function renderHudMenuLabel(item: HudMenuItem, dom: ReactNode) {
-  const code = resolveHudNavCode(item.path) || resolveHudSubmenuParentCode(item.children);
-  if (!code) return dom;
+  const code = resolveHudMenuItemCode(item);
   return (
     <span
       className="hud-nav-item"
@@ -239,27 +242,6 @@ function renderHudMenuItem(item: HudMenuItem, dom: ReactNode) {
       {label}
     </Link>
   );
-}
-
-// ProLayout 用 item.key || item.path 作为菜单 key；没有 path 的父菜单（AI 会话）
-// key 为空，matchMenuKeys 命中不了，子菜单就不会随路由自动展开。
-// 给这类父菜单补一个稳定 key（取第一个叶子子项路径），让子项把父 key 记进
-// pro_layout_parentKeys，菜单在当前路由下即可自动展开。
-function assignSubmenuKeys(items: any[]): any[] {
-  if (!Array.isArray(items)) return items;
-  return items.map((item) => {
-    if (!item || typeof item !== "object") return item;
-    const children = Array.isArray(item.children) ? assignSubmenuKeys(item.children) : item.children;
-    const firstChildPath = Array.isArray(children)
-      ? children.find((child: any) => child && typeof child.path === "string" && child.path)?.path
-      : undefined;
-    const key = item.key || item.path || (firstChildPath ? `${firstChildPath}::group` : undefined);
-    return {
-      ...item,
-      ...(children !== undefined ? { children } : {}),
-      ...(key ? { key } : {}),
-    };
-  });
 }
 
 export const layout = ({ initialState }: any) => {
@@ -292,14 +274,16 @@ export const layout = ({ initialState }: any) => {
     menuDataRender: (menuData: any[]) => (
       // 与 workspace gate 同一判定：菜单只依赖 setup 完整性（configured），
       // 不随运行期健康快照（ready）抖动而隐藏。
+      // indexHudMenuData 使用 WeakMap 缓存返回引用，避免无效 reconcile，并保证动态连续序号与稳定展开 key。
       isGoAccountsPreview || resolveCurrentServerProfileGate().configured
-        ? assignSubmenuKeys(menuData)
+        ? indexHudMenuData(menuData)
         : []
     ),
-    menuFooterRender: () => isGoAccountsPreview ? null : (
-      <div style={{ padding: "8px 12px" }}>
+    menuFooterRender: (siderProps?: { collapsed?: boolean }) => isGoAccountsPreview ? null : (
+      <div style={{ padding: siderProps?.collapsed ? "8px 6px" : "8px 12px" }}>
         <ControlPlaneProfileSelect
           size="compact"
+          collapsed={Boolean(siderProps?.collapsed)}
           manageHref={SERVER_SETUP_HREF}
           emptyLabel="添加 Server"
           manageLabel="配置服务器"

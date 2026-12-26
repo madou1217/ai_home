@@ -59,7 +59,15 @@ body {
 .hud-kpi-strip {
   --hud-cut: var(--hud-chamfer);
   position: relative;
-  background: var(--hud-glass-gradient), var(--hud-panel-bg) !important;
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--color-accent) 72%, transparent) 0%,
+      color-mix(in srgb, var(--hud-violet, #a855f7) 42%, transparent) 42%,
+      transparent 86%
+    ) 0 0 / 100% 1px no-repeat,
+    var(--hud-glass-gradient),
+    var(--hud-panel-bg) !important;
   -webkit-backdrop-filter: var(--hud-panel-blur);
   backdrop-filter: var(--hud-panel-blur);
   border: 1px solid var(--hud-border-glass, var(--color-border)) !important;
@@ -173,6 +181,19 @@ body {
   border-bottom: 2px solid var(--hud-tick-color);
 }
 
+[data-theme='dark'] .hud-panel::before,
+[data-theme='dark'] .hud-panel::after,
+[data-theme='dark'] .ant-pro-card.unified-section-card::before,
+[data-theme='dark'] .ant-pro-card.unified-section-card::after,
+[data-theme='dark'] .surface-card::before,
+[data-theme='dark'] .surface-card::after,
+[data-theme='dark'] .ant-pro-card.hos-kpi-strip::before,
+[data-theme='dark'] .ant-pro-card.hos-kpi-strip::after,
+[data-theme='dark'] .hud-kpi-strip::before,
+[data-theme='dark'] .hud-kpi-strip::after {
+  filter: drop-shadow(0 0 5px var(--color-accent));
+}
+
 /* 原生 details summary 统一悬停反馈 */
 details > summary {
   transition: color var(--motion-fast) var(--ease-standard);
@@ -213,7 +234,13 @@ details > summary:hover {
 }
 
 .ant-pro-card.unified-section-card > .ant-pro-card-header {
-  border-block-end-color: var(--color-border) !important;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--color-accent) 8%, transparent) 0%,
+    color-mix(in srgb, var(--hud-violet, #a855f7) 4%, transparent) 45%,
+    transparent 100%
+  ) !important;
+  border-block-end-color: var(--hud-border-glass, var(--color-border)) !important;
 }
 
 /* -------------------------------------------------------------------------
@@ -327,6 +354,8 @@ details > summary:hover {
 }
 
 .ant-btn-primary:not(:disabled):not(.ant-btn-dangerous):not(.ant-btn-background-ghost) {
+  position: relative;
+  overflow: hidden;
   background:
     linear-gradient(
       125deg,
@@ -336,6 +365,34 @@ details > summary:hover {
   border: 1px solid var(--color-accent) !important;
   color: var(--color-accent) !important;
   box-shadow: inset 0 1px 0 var(--hud-glass-specular, transparent), var(--hud-glow-accent) !important;
+}
+
+.ant-btn-primary:not(:disabled):not(.ant-btn-dangerous):not(.ant-btn-background-ghost)::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 42%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--hos-white) 42%, var(--color-accent)) 50%,
+    transparent 100%
+  );
+  opacity: 0.48;
+  transform: translateX(-160%) skewX(-24deg);
+  transition: transform 420ms var(--ease-snappy);
+}
+
+.ant-btn-primary:not(:disabled):not(.ant-btn-dangerous):not(.ant-btn-background-ghost):hover::after {
+  transform: translateX(340%) skewX(-24deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ant-btn-primary:not(:disabled):not(.ant-btn-dangerous):not(.ant-btn-background-ghost)::after {
+    display: none;
+  }
 }
 
 .ant-btn-primary:not(:disabled):not(.ant-btn-dangerous):not(.ant-btn-background-ghost):hover {
@@ -424,8 +481,13 @@ details > summary:hover {
   font-weight: 600 !important;
   letter-spacing: var(--tracking-wide);
   text-transform: uppercase;
-  color: var(--color-muted) !important;
-  border-bottom: 1px solid var(--color-border) !important;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-accent) 6%, var(--color-surface-sunken)) 0%,
+    var(--color-surface-sunken) 100%
+  ) !important;
+  color: var(--color-muted-strong) !important;
+  border-bottom: 1px solid var(--hud-border-glass, var(--color-border)) !important;
 }
 
 .ant-table-wrapper .ant-table-tbody > tr > td {
@@ -450,7 +512,8 @@ details > summary:hover {
 
 .ant-tabs .ant-tabs-ink-bar {
   height: 2px !important;
-  box-shadow: 0 0 10px var(--color-accent);
+  background: linear-gradient(90deg, var(--color-accent), var(--hud-violet, var(--color-accent))) !important;
+  box-shadow: 0 0 12px var(--color-accent);
 }
 
 .ant-segmented {
@@ -1178,14 +1241,29 @@ a.ant-typography:hover { text-shadow: var(--hud-text-glow); }
 .ant-upload-wrapper .ant-upload-drag:hover { border-color: var(--color-accent) !important; }
 .ant-upload-wrapper .ant-upload-list .ant-upload-list-item { border-radius: 0 !important; }
 
-/* Card（非 ProCard 的原生 antd Card）：发光赛博玻璃小面板 */
+/* Card（非 ProCard 的原生 antd Card）：发光赛博玻璃小面板 + 顶部能量发丝线 */
 .ant-card:not(.ant-pro-card) {
   border-radius: 0 !important;
-  background: var(--hud-glass-gradient), var(--hud-panel-bg) !important;
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--color-accent) 64%, transparent) 0%,
+      color-mix(in srgb, var(--hud-violet, #a855f7) 36%, transparent) 44%,
+      transparent 88%
+    ) 0 0 / 100% 1px no-repeat,
+    var(--hud-glass-gradient),
+    var(--hud-panel-bg) !important;
   -webkit-backdrop-filter: var(--hud-panel-blur);
   backdrop-filter: var(--hud-panel-blur);
   border-color: var(--hud-border-glass, var(--color-border)) !important;
   box-shadow: inset 0 1px 0 var(--hud-glass-specular, transparent);
+  transition:
+    border-color var(--motion-base) var(--ease-standard),
+    box-shadow var(--motion-base) var(--ease-standard);
+}
+.ant-card:not(.ant-pro-card):hover {
+  border-color: var(--hud-border-glass-hover, color-mix(in srgb, var(--color-accent) 48%, var(--color-border))) !important;
+  box-shadow: var(--hud-glow-panel-hover, inset 0 1px 0 var(--hud-glass-specular, transparent));
 }
 .ant-card:not(.ant-pro-card) .ant-card-head {
   border-bottom-color: var(--color-border) !important;
@@ -1225,7 +1303,7 @@ a.ant-typography:hover { text-shadow: var(--hud-text-glow); }
 .ant-tabs .ant-tabs-tab.ant-tabs-tab-active .ant-tabs-tab-btn { text-shadow: var(--hud-text-glow-soft); }
 
 /* Table 附件：选中行 / 悬停行 / 排序 / 展开 / 空行 */
-.ant-table-wrapper .ant-table-tbody > tr.ant-table-row:hover > td { background: color-mix(in srgb, var(--color-accent) 5%, transparent) !important; }
+.ant-table-wrapper .ant-table-tbody > tr.ant-table-row:hover > td { background: color-mix(in srgb, var(--color-accent) 8%, transparent) !important; }
 .ant-table-wrapper .ant-table-tbody > tr.ant-table-row-selected > td { background: color-mix(in srgb, var(--color-accent) 10%, transparent) !important; }
 .ant-table-wrapper .ant-table-column-sorter-up.active,
 .ant-table-wrapper .ant-table-column-sorter-down.active { color: var(--color-accent) !important; }
@@ -1267,15 +1345,46 @@ html.aih-terminal-resizing { --hud-panel-blur: none; }
   position: fixed;
   inset: 0;
   z-index: 3000;
+  overflow: hidden;
   pointer-events: none;
-  background: linear-gradient(transparent 50%, var(--hud-scanline) 50%);
-  background-size: 100% 3px;
-  opacity: 0.55;
+  background-image:
+    linear-gradient(transparent 50%, var(--hud-scanline) 50%),
+    var(--hud-vignette, none);
+  background-size: 100% 3px, 100% 100%;
+  background-repeat: repeat, no-repeat;
+  opacity: 0.62;
   transition: opacity var(--motion-slow) var(--ease-standard);
+}
+
+.hud-crt-sweep {
+  position: absolute;
+  inset-inline: 0;
+  top: -18%;
+  height: 18%;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    color-mix(in srgb, var(--color-accent) 7%, transparent) 52%,
+    color-mix(in srgb, var(--color-accent) 14%, transparent) 54%,
+    transparent 100%
+  );
+  opacity: 0.6;
+  will-change: transform;
+  animation: hud-radar-sweep 11s linear infinite;
+}
+
+@keyframes hud-radar-sweep {
+  0% { transform: translateY(0); }
+  100% { transform: translateY(660%); }
 }
 
 .hud-crt-overlay[data-enabled='false'] {
   opacity: 0;
+}
+
+.hud-crt-overlay[data-enabled='false'] .hud-crt-sweep,
+html[data-qr-visible] .hud-crt-sweep {
+  display: none;
 }
 
 /* 页面上显示二维码时（例如订阅扫码导入）暂时去掉扫描线，免得手机扫屏读不出 */
@@ -1287,8 +1396,19 @@ html[data-qr-visible] .hud-crt-overlay {
   opacity: 0.35;
 }
 
+[data-theme='light'] .hud-crt-sweep {
+  opacity: 0.25;
+}
+
 [data-theme='light'] .hud-crt-overlay[data-enabled='false'] {
   opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-crt-sweep {
+    display: none;
+    animation: none;
+  }
 }
 
 @media print {

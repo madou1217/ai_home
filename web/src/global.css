@@ -22,11 +22,13 @@ html, body {
   color: var(--color-text);
 }
 
-/* 画布：32px 精细网格 + 128px 象限主网格 + 克制青/紫高空环境景深光，为半透明赛博玻璃提供真实折射层次。 */
+/* 画布：32px 精细网格 + 128px 象限主网格 + 交叉坐标点 + 多层青/紫/洋红环境景深光，为赛博玻璃提供真实战术层次。 */
 body {
   background-image:
-    radial-gradient(ellipse 72% 48% at 18% 0%, var(--hud-ambient-cyan, transparent) 0%, transparent 68%),
-    radial-gradient(ellipse 64% 52% at 88% 96%, var(--hud-ambient-violet, transparent) 0%, transparent 70%),
+    radial-gradient(ellipse 68% 46% at 16% 0%, var(--hud-ambient-cyan, transparent) 0%, transparent 66%),
+    radial-gradient(ellipse 58% 48% at 88% 94%, var(--hud-ambient-violet, transparent) 0%, transparent 68%),
+    radial-gradient(ellipse 42% 34% at 84% 8%, var(--hud-magenta-soft, transparent) 0%, transparent 72%),
+    radial-gradient(circle 1.25px at 0 0, var(--hud-grid-dot, transparent) 1px, transparent 1.6px),
     linear-gradient(to right, var(--hud-grid-major-line, var(--hud-grid-line)) 1px, transparent 1px),
     linear-gradient(to bottom, var(--hud-grid-major-line, var(--hud-grid-line)) 1px, transparent 1px),
     linear-gradient(to right, var(--hud-grid-line) 1px, transparent 1px),
@@ -34,12 +36,14 @@ body {
   background-size:
     100% 100%,
     100% 100%,
+    100% 100%,
+    var(--hud-grid-major-size, 128px) var(--hud-grid-major-size, 128px),
     var(--hud-grid-major-size, 128px) var(--hud-grid-major-size, 128px),
     var(--hud-grid-major-size, 128px) var(--hud-grid-major-size, 128px),
     var(--hud-grid-size) var(--hud-grid-size),
     var(--hud-grid-size) var(--hud-grid-size);
-  background-position: 0 0, 0 0, 0 0, 0 0, 0 0, 0 0;
-  background-repeat: no-repeat, no-repeat, repeat, repeat, repeat, repeat;
+  background-position: 0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0 0;
+  background-repeat: no-repeat, no-repeat, no-repeat, repeat, repeat, repeat, repeat, repeat;
   background-attachment: fixed;
 }
 
@@ -77,13 +81,13 @@ body {
   border-radius: 0 !important;
 }
 
-/* 二级内联菜单（灵感工坊 10.01 / 10.02）：收紧默认双层左缩进，保证 [10.02] + 中文名 + TRANSLATE 同行对齐不挤压 */
+/* 二级内联菜单（灵感工坊 12.01 / 12.02 / 12.03 等）：收紧默认双层左缩进，保证 [NN.0M] + 中文名 + CODE 同行对齐不挤压 */
 .ant-pro-sider .ant-pro-base-menu-inline-submenu-has-icon > .ant-menu-sub {
   padding-inline-start: 0 !important;
 }
 
 .ant-pro-sider .ant-menu-sub.ant-menu-inline > .ant-menu-item {
-  padding-inline: 28px 16px !important;
+  padding-inline: 22px 16px !important;
 }
 
 .ant-pro-sider .ant-menu-item:hover:not(.ant-menu-item-selected),
@@ -109,19 +113,21 @@ body {
   background:
     linear-gradient(
       115deg,
-      color-mix(in srgb, var(--color-accent) 14%, transparent) 0%,
-      color-mix(in srgb, var(--hud-violet, #a855f7) 8%, transparent) 100%
+      color-mix(in srgb, var(--color-accent) 18%, transparent) 0%,
+      color-mix(in srgb, var(--hud-violet, #a855f7) 10%, transparent) 100%
     ) !important;
   box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 48%, transparent),
-    inset 0 1px 0 var(--hud-glass-specular, transparent);
+    inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 62%, transparent),
+    inset 0 1px 0 var(--hud-glass-specular, transparent),
+    0 0 14px color-mix(in srgb, var(--color-accent) 18%, transparent);
 }
 
 .ant-pro-sider .ant-menu-item-selected .hud-nav-code,
 .ant-pro-sider .ant-menu-submenu-selected > .ant-menu-submenu-title .hud-nav-code,
 :is(.hud-sider-submenu-popup, .ant-menu-submenu-popup:has(.hud-nav-item)) .ant-menu-item-selected .hud-nav-code {
   color: var(--color-accent);
-  opacity: 0.88;
+  opacity: 0.96;
+  text-shadow: var(--hud-text-glow-soft);
 }
 
 .ant-pro-sider .ant-menu-item::after,
@@ -188,8 +194,6 @@ body {
   transition: transform var(--motion-instant, 90ms) var(--ease-snappy, ease);
 }
 
-.ant-pro-sider a[href*="/studio/markdown-editor"] .hud-nav-item { gap: 2px; }
-
 .ant-pro-sider .ant-menu-item:active .hud-nav-item,
 .ant-pro-sider .ant-menu-submenu-title:active .hud-nav-item,
 :is(.hud-sider-submenu-popup, .ant-menu-submenu-popup:has(.hud-nav-item)) .ant-menu-item:active .hud-nav-item {
@@ -198,6 +202,10 @@ body {
 
 .hud-nav-no {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 700;
@@ -209,6 +217,8 @@ body {
 }
 
 .hud-nav-item[data-child='true'] .hud-nav-no {
+  min-width: 42px;
+  justify-content: flex-start;
   font-size: 9.5px;
   letter-spacing: 0.02em;
 }
@@ -219,6 +229,7 @@ body {
 .ant-menu-item-selected .hud-nav-no,
 .ant-menu-submenu-selected > .ant-menu-submenu-title .hud-nav-no {
   color: var(--color-accent);
+  text-shadow: var(--hud-text-glow);
 }
 
 .hud-nav-dom {
@@ -237,11 +248,6 @@ body {
   color: var(--color-faint);
   line-height: 1;
   white-space: nowrap;
-}
-
-.ant-pro-sider:not(.ant-pro-sider-collapsed) .hud-nav-no,
-.ant-pro-sider:not(.ant-pro-sider-collapsed) .hud-nav-code {
-  animation: aih-fade-in 150ms var(--ease-standard, ease) backwards;
 }
 
 /* 侧栏收起态：隐藏序号与英文代号，仅居中保留语义功能图标 */
@@ -334,10 +340,6 @@ html:not(.aih-terminal-resizing):not(:has(.xterm, .monaco-editor)) .ant-pro-side
   .hud-nav-item {
     transition: none !important;
   }
-  .ant-pro-sider:not(.ant-pro-sider-collapsed) .hud-nav-no,
-  .ant-pro-sider:not(.ant-pro-sider-collapsed) .hud-nav-code {
-    animation: none !important;
-  }
   .ant-pro-sider .ant-menu-item:active .hud-nav-item,
   .ant-pro-sider .ant-menu-submenu-title:active .hud-nav-item,
   :is(.hud-sider-submenu-popup, .ant-menu-submenu-popup:has(.hud-nav-item)) .ant-menu-item:active .hud-nav-item {
@@ -346,10 +348,22 @@ html:not(.aih-terminal-resizing):not(:has(.xterm, .monaco-editor)) .ant-pro-side
 }
 
 .ant-pro-sider-collapsed-button {
-  background: var(--color-surface-raised) !important;
-  border: 1px solid var(--color-border) !important;
-  box-shadow: none !important;
-  color: var(--color-muted) !important;
+  top: auto !important;
+  bottom: 58px !important;
+  inset-inline-end: -10px !important;
+  width: 20px !important;
+  height: 32px !important;
+  border-radius: 2px !important;
+  background: var(--hud-glass-raised-gradient), var(--color-surface-raised) !important;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 38%, var(--color-border)) !important;
+  box-shadow: var(--hud-glow-accent) !important;
+  color: var(--color-accent) !important;
+}
+
+.ant-pro-sider-collapsed-button:hover {
+  border-color: var(--color-accent) !important;
+  background: color-mix(in srgb, var(--color-accent) 16%, var(--color-surface-raised)) !important;
+  box-shadow: 0 0 14px color-mix(in srgb, var(--color-accent) 45%, transparent) !important;
 }
 
 .ant-pro-sider-footer,

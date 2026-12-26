@@ -95,6 +95,39 @@
   transition: border-color var(--motion-base) var(--ease-standard);
 }
 
+.telemetry::before {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 1px;
+  pointer-events: none;
+  background: var(--hud-top-rail, var(--color-accent));
+  opacity: 0.85;
+}
+
+.telemetry::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 28%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--color-accent) 12%, transparent) 50%,
+    transparent 100%
+  );
+  transform: translateX(-120%);
+  animation: telemetryScan 9s ease-in-out infinite;
+}
+
+@keyframes telemetryScan {
+  0%, 100% { transform: translateX(-120%); }
+  50% { transform: translateX(460%); }
+}
+
 .telemetry:hover {
   border-color: var(--hud-border-glass-hover, var(--color-border-strong));
 }
@@ -168,7 +201,10 @@
 }
 
 .toggle[aria-pressed='true'] {
-  border-color: color-mix(in srgb, var(--color-accent) 42%, var(--color-border));
+  border-color: color-mix(in srgb, var(--color-accent) 52%, var(--color-border));
+  box-shadow:
+    inset 0 1px 0 var(--hud-glass-specular, transparent),
+    0 0 12px color-mix(in srgb, var(--color-accent) 20%, transparent);
 }
 
 .toggle:hover {
@@ -201,6 +237,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .telemetry::after {
+    display: none;
+    animation: none;
+  }
   .toggle:active {
     transform: none;
   }

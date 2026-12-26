@@ -156,10 +156,51 @@
   width: 100%;
   aspect-ratio: 16 / 10;
   overflow: hidden;
-  border: 1px solid var(--color-border);
-  border-radius: var(--hos-radius-xs);
-  background: var(--color-surface-sunken);
-  transition: border-color var(--motion-fast) var(--ease-standard);
+  border: 1px solid var(--hud-border-glass, var(--color-border));
+  border-radius: 0;
+  background-color: var(--color-surface-sunken);
+  background-image:
+    radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--color-accent) 13%, transparent) 0%, transparent 66%),
+    linear-gradient(to right, color-mix(in srgb, var(--color-accent) 7%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--color-accent) 7%, transparent) 1px, transparent 1px);
+  background-size: 100% 100%, 20px 20px, 20px 20px;
+  transition: border-color var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) var(--ease-standard);
+}
+
+.preview::before,
+.preview::after {
+  content: '';
+  position: absolute;
+  z-index: 2;
+  width: 10px;
+  height: 10px;
+  pointer-events: none;
+  opacity: 0.55;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.preview::before {
+  top: 6px;
+  left: 6px;
+  border-top: 2px solid var(--color-accent);
+  border-left: 2px solid var(--color-accent);
+}
+
+.preview::after {
+  right: 6px;
+  bottom: 6px;
+  border-right: 2px solid var(--color-accent);
+  border-bottom: 2px solid var(--color-accent);
+}
+
+.card:hover .preview::before,
+.card:hover .preview::after {
+  opacity: 1;
+}
+
+.card:hover .preview {
+  border-color: color-mix(in srgb, var(--color-accent) 52%, var(--color-border));
+  box-shadow: inset 0 0 18px color-mix(in srgb, var(--color-accent) 10%, transparent);
 }
 
 .previewImage {
@@ -179,13 +220,17 @@
   flex-direction: column;
   align-items: center;
   gap: var(--space-2);
-  color: var(--color-muted);
+  color: var(--color-muted-strong);
   font-family: var(--font-mono);
   font-size: var(--hos-text-micro);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
 }
 
 .previewEmpty :global(.anticon) {
-  font-size: 22px;
+  color: var(--color-accent);
+  font-size: 24px;
+  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--color-accent) 55%, transparent));
 }
 
 .cardIdle .previewImage {

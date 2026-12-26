@@ -1,6 +1,7 @@
 import { isSameServerOrigin } from '@/services/webui-auth-transport';
 import { useEffect, useMemo, useState } from 'react';
 import { Dropdown, message } from 'antd';
+import type { MenuProps } from 'antd';
 import { CloudServerOutlined, DesktopOutlined, DownOutlined, SettingOutlined } from '@ant-design/icons';
 import {
   addActiveControlPlaneProfileChangeListener,
@@ -30,6 +31,7 @@ interface ControlPlaneProfileSelectProps {
   ariaLabel?: string;
   disabled?: boolean;
   size?: ControlPlaneProfileSelectSize;
+  collapsed?: boolean;
   className?: string;
   selectClassName?: string;
   manageHref?: string;
@@ -92,6 +94,7 @@ function ControlPlaneProfileSelectBody({
   ariaLabel = '切换 Server',
   disabled = false,
   size = 'default',
+  collapsed = false,
   className,
   manageHref = DEFAULT_MANAGE_HREF,
   manageLabel = '配置服务器',
@@ -167,6 +170,21 @@ function ControlPlaneProfileSelectBody({
   );
 
   if (profiles.length === 0) {
+    if (collapsed) {
+      return (
+        <div className={joinClassNames(styles.root, styles.collapsedRoot, className)}>
+          <a
+            className={styles.collapsedBtn}
+            href={manageHref}
+            title={emptyLabel}
+            aria-label={emptyLabel}
+          >
+            <DesktopOutlined className={styles.serverIcon} />
+            <span className={joinClassNames(styles.collapsedStatusDot, styles.statusAttention)} aria-hidden="true" />
+          </a>
+        </div>
+      );
+    }
     return (
       <div className={joinClassNames(styles.root, size === 'compact' && styles.compact, className)}>
         <a className={styles.addLink} href={manageHref} title={emptyLabel} aria-label={emptyLabel}>
@@ -180,7 +198,7 @@ function ControlPlaneProfileSelectBody({
 
   const isLocal = isLocalProfileEndpoint(selectedRow?.profile.endpoint || selectedProfile?.endpoint);
   const canSwitch = !disabled && serverRows.length >= 2;
-  const menuItems = serverRows.map((row) => ({
+  const menuItems: MenuProps['items'] = serverRows.map((row) => ({
     key: row.profile.id,
     icon: isLocalProfileEndpoint(row.profile.endpoint) ? <DesktopOutlined /> : <CloudServerOutlined />,
     label: getProfileLabel(row.profile, row.logicalName)
@@ -196,6 +214,65 @@ function ControlPlaneProfileSelectBody({
       message.error(String(source?.code || source?.message || '切换 Server 失败'));
     }
   };
+
+  if (collapsed) {
+    const collapsedMenuItems: MenuProps['items'] = showManageLink
+      ? [
+        ...menuItems,
+        { type: 'divider' },
+        {
+          key: '__manage_servers__',
+          icon: <SettingOutlined />,
+          label: manageLabel
+        }
+      ]
+      : menuItems;
+    const collapsedTitle = `${getProfileShortName(selectedProfile, selectedRow?.logicalName)}${selectedProfile?.endpoint ? ` · ${selectedProfile.endpoint}` : ''}`;
+
+    return (
+      <div className={joinClassNames(styles.root, styles.collapsedRoot, className)}>
+        <Dropdown
+          trigger={['click']}
+          disabled={disabled}
+          placement="topRight"
+          rootClassName={styles.menu}
+          menu={{
+            items: collapsedMenuItems,
+            selectedKeys: [selectedProfileId],
+            onClick: ({ key }) => {
+              if (String(key) === '__manage_servers__') {
+                if (typeof window !== 'undefined') window.location.assign(manageHref);
+                return;
+              }
+              void handleSelect(String(key));
+            }
+          }}
+        >
+          <button
+            type="button"
+            className={styles.collapsedBtn}
+            disabled={disabled}
+            title={collapsedTitle}
+            aria-label={ariaLabel}
+            data-testid={testId}
+          >
+            {isLocal ? (
+              <DesktopOutlined className={styles.serverIcon} />
+            ) : (
+              <CloudServerOutlined className={styles.serverIcon} />
+            )}
+            <span
+              className={joinClassNames(
+                styles.collapsedStatusDot,
+                isControlPlaneProfileReady(selectedProfile) ? styles.statusReady : styles.statusAttention
+              )}
+              aria-hidden="true"
+            />
+          </button>
+        </Dropdown>
+      </div>
+    );
+  }
 
   return (
     <div className={joinClassNames(styles.root, size === 'compact' && styles.compact, className)}>

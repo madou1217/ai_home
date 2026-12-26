@@ -355,11 +355,14 @@
    * ------------------------------------------------------------------------ */
   --hud-chamfer: 10px;          /* 面板切角 */
   --hud-chamfer-sm: 6px;        /* 小卡 / 按钮切角 */
-  --hud-tick: 10px;             /* 角标长度 */
+  --hud-tick: 12px;             /* 角标长度 */
   --hud-tick-color: var(--color-accent);
   --hud-violet: #7c3aed;
   --hud-violet-soft: rgba(124, 58, 237, 0.10);
   --hud-glow-violet: 0 0 18px rgba(124, 58, 237, 0.16);
+  --hud-magenta: #d6006c;
+  --hud-magenta-soft: rgba(214, 0, 108, 0.10);
+  --hud-top-rail: linear-gradient(90deg, rgba(0, 134, 160, 0.72) 0%, rgba(124, 58, 237, 0.42) 55%, transparent 100%);
   --hud-panel-bg: color-mix(in srgb, var(--color-surface) 84%, transparent);
   --hud-panel-blur: blur(14px) saturate(145%);
   --hud-glass-gradient: linear-gradient(
@@ -387,16 +390,18 @@
   --hud-ambient-violet: rgba(124, 58, 237, 0.05);
   --hud-grid-size: 32px;
   --hud-grid-major-size: 128px;
-  --hud-grid-line: rgba(0, 134, 160, 0.055);
-  --hud-grid-major-line: rgba(0, 134, 160, 0.09);
-  --hud-glow-accent: none;
-  --hud-glow-panel-hover: inset 0 1px 0 var(--hud-glass-specular);
+  --hud-grid-line: rgba(0, 134, 160, 0.065);
+  --hud-grid-major-line: rgba(0, 134, 160, 0.125);
+  --hud-grid-dot: rgba(0, 134, 160, 0.28);
+  --hud-glow-accent: 0 0 12px rgba(0, 134, 160, 0.14);
+  --hud-glow-panel-hover: inset 0 1px 0 var(--hud-glass-specular), inset 0 0 20px rgba(0, 134, 160, 0.06);
   --hud-text-glow: none;
   --hud-text-glow-soft: none;
   --hud-text-glow-success: none;
   --hud-text-glow-warning: none;
   --hud-text-glow-danger: none;
   --hud-scanline: rgba(3, 8, 15, 0.08);
+  --hud-vignette: radial-gradient(ellipse 92% 92% at 50% 45%, transparent 65%, rgba(7, 18, 31, 0.06) 100%);
 }
 
 /* ===========================================================================
@@ -646,6 +651,9 @@ body.dark {
   --hud-violet: #a855f7;
   --hud-violet-soft: rgba(168, 85, 247, 0.14);
   --hud-glow-violet: 0 0 22px rgba(168, 85, 247, 0.28);
+  --hud-magenta: #ff2a85;
+  --hud-magenta-soft: rgba(255, 42, 133, 0.14);
+  --hud-top-rail: linear-gradient(90deg, rgba(0, 240, 255, 0.85) 0%, rgba(168, 85, 247, 0.55) 48%, rgba(255, 42, 133, 0.28) 76%, transparent 100%);
   --hud-panel-bg: rgba(10, 16, 26, 0.78);
   --hud-panel-blur: blur(16px) saturate(155%);
   --hud-glass-gradient: linear-gradient(
@@ -668,20 +676,22 @@ body.dark {
     rgba(168, 85, 247, 0.07) 55%,
     transparent 78%
   );
-  --hud-border-glass: rgba(0, 240, 255, 0.16);
-  --hud-border-glass-hover: rgba(0, 240, 255, 0.52);
-  --hud-ambient-cyan: rgba(0, 240, 255, 0.075);
-  --hud-ambient-violet: rgba(168, 85, 247, 0.065);
-  --hud-grid-line: rgba(0, 240, 255, 0.035);
-  --hud-grid-major-line: rgba(0, 240, 255, 0.07);
-  --hud-glow-accent: 0 0 12px rgba(0, 240, 255, 0.16);
-  --hud-glow-panel-hover: inset 0 1px 0 rgba(162, 246, 255, 0.20);
-  --hud-text-glow: none;
-  --hud-text-glow-soft: none;
-  --hud-text-glow-success: none;
-  --hud-text-glow-warning: none;
-  --hud-text-glow-danger: none;
+  --hud-border-glass: rgba(0, 240, 255, 0.22);
+  --hud-border-glass-hover: rgba(0, 240, 255, 0.62);
+  --hud-ambient-cyan: rgba(0, 240, 255, 0.125);
+  --hud-ambient-violet: rgba(168, 85, 247, 0.115);
+  --hud-grid-line: rgba(0, 240, 255, 0.062);
+  --hud-grid-major-line: rgba(0, 240, 255, 0.135);
+  --hud-grid-dot: rgba(0, 240, 255, 0.42);
+  --hud-glow-accent: 0 0 16px rgba(0, 240, 255, 0.28), inset 0 0 10px rgba(0, 240, 255, 0.08);
+  --hud-glow-panel-hover: inset 0 1px 0 rgba(162, 246, 255, 0.26), inset 0 0 32px rgba(0, 240, 255, 0.11);
+  --hud-text-glow: 0 0 10px rgba(0, 240, 255, 0.52), 0 0 20px rgba(0, 240, 255, 0.16);
+  --hud-text-glow-soft: 0 0 8px rgba(0, 240, 255, 0.30);
+  --hud-text-glow-success: 0 0 10px rgba(0, 255, 102, 0.50);
+  --hud-text-glow-warning: 0 0 10px rgba(255, 170, 0, 0.48);
+  --hud-text-glow-danger: 0 0 12px rgba(255, 0, 85, 0.54);
   --hud-scanline: rgba(0, 0, 0, 0.26);
+  --hud-vignette: radial-gradient(ellipse 86% 86% at 50% 44%, transparent 56%, rgba(2, 5, 12, 0.56) 100%);
 }
 
 /* =============================================================================

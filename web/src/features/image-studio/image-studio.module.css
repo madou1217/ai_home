@@ -425,7 +425,12 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--studio-graphite);
+  background-color: var(--studio-graphite);
+  background-image:
+    radial-gradient(ellipse 68% 62% at 50% 50%, color-mix(in srgb, var(--color-accent) 10%, transparent) 0%, transparent 72%),
+    linear-gradient(to right, color-mix(in srgb, var(--color-accent) 6%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--color-accent) 6%, transparent) 1px, transparent 1px);
+  background-size: 100% 100%, 24px 24px, 24px 24px;
 }
 
 .canvasProgress {
@@ -460,15 +465,29 @@
 }
 
 .canvasEmptyMark {
+  --hud-cut: 6px;
   display: grid;
-  width: 48px;
-  height: 48px;
+  width: 52px;
+  height: 52px;
   place-content: center;
-  border: 1px solid var(--color-border);
-  border-radius: var(--hos-radius-sm);
-  background: var(--color-surface);
-  color: var(--color-muted-strong);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 48%, var(--color-border));
+  border-radius: 0;
+  background:
+    linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--color-accent) 16%, transparent) 0%,
+      color-mix(in srgb, var(--hud-violet, #a855f7) 10%, transparent) 100%
+    ),
+    var(--color-surface);
+  color: var(--color-accent);
   font-size: var(--text-xl);
+  box-shadow: var(--hud-glow-accent);
+  clip-path: polygon(
+    0 var(--hud-cut), var(--hud-cut) 0,
+    calc(100% - var(--hud-cut)) 0, 100% var(--hud-cut),
+    100% calc(100% - var(--hud-cut)), calc(100% - var(--hud-cut)) 100%,
+    var(--hud-cut) 100%, 0 calc(100% - var(--hud-cut))
+  );
 }
 
 .canvasEmptyMarkError {

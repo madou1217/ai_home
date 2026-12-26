@@ -124,7 +124,13 @@ func writeElevationScript(executable string) (command string, directory string, 
 		}
 		lines = append(lines, fmt.Sprintf("set \"%s=%s\"", name, value))
 	}
-	lines = append(lines, syscall.EscapeArg(executable)+" "+quoteInstallArguments(os.Args[1:]))
+	logPath := filepath.Join(os.TempDir(), "aih-elevated-install.log")
+	lines = append(lines,
+		syscall.EscapeArg(executable)+" "+quoteInstallArguments(os.Args[1:])+" >> "+syscall.EscapeArg(logPath)+" 2>&1",
+		"set \"AIH_ELEVATED_EXIT=%ERRORLEVEL%\"",
+		"echo install_exit=%AIH_ELEVATED_EXIT% >> "+syscall.EscapeArg(logPath),
+		"exit /b %AIH_ELEVATED_EXIT%",
+	)
 	body := strings.Join(lines, "\r\n") + "\r\n"
 	if err := os.WriteFile(scriptPath, []byte(body), 0o600); err != nil {
 		return "", "", "", fmt.Errorf("无法写入提权安装脚本: %w", err)

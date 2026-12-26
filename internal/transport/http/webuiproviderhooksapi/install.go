@@ -42,6 +42,8 @@ type InstallDependencies struct {
 	Authorizer  Authorizer
 	Catalog     *providers.Catalog
 	HostHomeDir string
+	// AIHomeDir 用于把托管 Hook 写进 fake HOME 账号投影；为空时只写宿主。
+	AIHomeDir string
 }
 
 // InstallHandler 是 Provider Hook 安装的 HTTP 入站适配器。
@@ -49,6 +51,7 @@ type InstallHandler struct {
 	authorizer  Authorizer
 	catalog     *providers.Catalog
 	hostHomeDir string
+	aiHomeDir   string
 }
 
 // NewInstallHandler 校验依赖并创建 Handler；缺依赖时失败关闭。
@@ -61,6 +64,7 @@ func NewInstallHandler(dependencies InstallDependencies) (*InstallHandler, error
 		authorizer:  dependencies.Authorizer,
 		catalog:     dependencies.Catalog,
 		hostHomeDir: hostHomeDir,
+		aiHomeDir:   strings.TrimSpace(dependencies.AIHomeDir),
 	}, nil
 }
 
@@ -81,6 +85,7 @@ type installResult struct {
 	Adapter  string `json:"adapter,omitempty"`
 	// TargetPath / TargetKind 在成功时给出；错误结果不带。
 	TargetPath    string             `json:"targetPath,omitempty"`
+	TargetPaths   []string           `json:"targetPaths,omitempty"`
 	TargetKind    string             `json:"targetKind,omitempty"`
 	DryRun        *bool              `json:"dryRun,omitempty"`
 	Changed       *bool              `json:"changed,omitempty"`
@@ -152,10 +157,10 @@ func (handler *InstallHandler) installOne(provider string, settings installConte
 	return handler.installOneContext(context.Background(), provider, settings, dryRun)
 }
 func (handler *InstallHandler) installOneContext(ctx context.Context, provider string, settings installContext, dryRun bool) installResult {
-	result := apps.InstallProviderHooks(ctx, provider, apps.Options{Catalog: handler.catalog, HostHomeDir: settings.hostHomeDir, CodexVersion: settings.codexVersion, HookDryRun: dryRun})
+	result := apps.InstallProviderHooks(ctx, provider, apps.Options{Catalog: handler.catalog, AIHomeDir: handler.aiHomeDir, HostHomeDir: settings.hostHomeDir, CodexVersion: settings.codexVersion, HookDryRun: dryRun})
 	changed := result.Changed
 	dry := result.DryRun
-	out := installResult{OK: result.OK, Provider: result.Provider, Error: result.Error, TargetPath: result.TargetPath, TargetKind: result.TargetKind, DryRun: &dry, Changed: &changed, Events: result.Events}
+	out := installResult{OK: result.OK, Provider: result.Provider, Error: result.Error, TargetPath: result.TargetPath, TargetPaths: result.TargetPaths, TargetKind: result.TargetKind, DryRun: &dry, Changed: &changed, Events: result.Events}
 	if v := result.CodexFeatures; v != nil {
 		out.CodexFeatures = &codexFeaturesView{Path: v.Path, Changed: v.Changed, FlagName: v.FlagName, CodexVersion: v.CodexVersion, DisabledBefore: v.DisabledBefore}
 	}

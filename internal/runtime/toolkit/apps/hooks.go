@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -132,134 +133,8 @@ func diagnoseProviderHooks(provider string, cat *providers.Catalog, opts Options
 			Reason:        "unsupported_provider",
 		}
 	}
-	targetPath := hookTargetPath(profile, opts)
 	switch profile.adapter {
-	case providers.HookAdapterOpenCodePlugin:
-		snapshot, readErr := configsnapshot.Read(targetPath)
-		if readErr != nil {
-			return hookReadFailure(profile, targetPath, readErr)
-		}
-		hasPlugin := snapshot.Exists && ownedOpenCodeSource(snapshot.Content)
-		missing := []string{}
-		reason := ""
-		if !hasPlugin {
-			missing = append([]string{}, profile.events...)
-			reason = "missing_events"
-			if snapshot.Exists {
-				reason = "hook_plugin_ownership_conflict"
-			}
-		}
-		return HookDiagnosis{
-			Supported:     true,
-			Provider:      profile.provider,
-			TargetPath:    targetPath,
-			TargetKind:    "plugin.js",
-			SyncMode:      "hook",
-			Installed:     hasPlugin,
-			MissingEvents: missing,
-			Events:        profile.events,
-			Reason:        reason,
-		}
-
-	case providers.HookAdapterAgyNamedHooks:
-		cfg, readErr := readHookDocument(targetPath)
-		if readErr != nil {
-			return hookReadFailure(profile, targetPath, readErr)
-		}
-		hookDef, _ := cfg[agyManagedHookName].(map[string]any)
-		disabled := false
-		if hookDef != nil {
-			if en, ok := hookDef["enabled"].(bool); ok && !en {
-				disabled = true
-			}
-		}
-		var missing []string
-		for _, ev := range profile.events {
-			var evVal any
-			if hookDef != nil {
-				evVal = hookDef[ev]
-			}
-			if !agyEventHasManagedHandler(evVal, profile.provider) {
-				missing = append(missing, ev)
-			}
-		}
-		if missing == nil {
-			missing = []string{}
-		}
-		installed := !disabled && len(missing) == 0
-		reason := ""
-		if !installed {
-			if disabled {
-				reason = "disabled"
-			} else {
-				reason = "missing_events"
-			}
-		}
-		return HookDiagnosis{
-			Supported:     true,
-			Provider:      profile.provider,
-			TargetPath:    targetPath,
-			TargetKind:    nonEmpty(profile.targetKind, "hooks.json"),
-			HookName:      agyManagedHookName,
-			SyncMode:      "hook",
-			Installed:     installed,
-			Disabled:      disabled,
-			MissingEvents: missing,
-			Events:        profile.events,
-			Reason:        reason,
-		}
-
-	case providers.HookAdapterJSONHooks:
-		cfg, readErr := readHookDocument(targetPath)
-		if readErr != nil {
-			return hookReadFailure(profile, targetPath, readErr)
-		}
-		hooksObj, _ := cfg["hooks"].(map[string]any)
-		var missing []string
-		for _, ev := range profile.events {
-			var groups any
-			if hooksObj != nil {
-				groups = hooksObj[ev]
-			}
-			if !jsonEventHasManagedHandler(groups, profile.provider) {
-				missing = append(missing, ev)
-			}
-		}
-		if missing == nil {
-			missing = []string{}
-		}
-		var codexFeat *CodexFeaturesView
-		disabled := false
-		if profile.featureFlag {
-			feat := features(opts)
-			if feat.Error != "" {
-				return hookReadFailure(profile, targetPath, errors.New(feat.Error))
-			}
-			codexFeat = &feat
-			disabled = feat.Disabled
-		}
-		installed := len(missing) == 0 && !disabled
-		reason := ""
-		if !installed {
-			if disabled {
-				reason = "disabled"
-			} else {
-				reason = "missing_events"
-			}
-		}
-		return HookDiagnosis{
-			Supported:     true,
-			Provider:      profile.provider,
-			TargetPath:    targetPath,
-			TargetKind:    profile.targetKind,
-			SyncMode:      "hook",
-			Installed:     installed,
-			Disabled:      disabled,
-			MissingEvents: missing,
-			Events:        profile.events,
-			Reason:        reason,
-			CodexFeatures: codexFeat,
-		}
+	case providers.HookAdapterOpenCodePlugin, providers.HookAdapterAgyNamedHooks, providers.HookAdapterJSONHooks:
 	default:
 		return HookDiagnosis{
 			Supported:     false,
@@ -270,6 +145,149 @@ func diagnoseProviderHooks(provider string, cat *providers.Catalog, opts Options
 			Reason:        "unsupported_hook_adapter",
 		}
 	}
+	targets := hookTargets(profile, opts)
+	diagnosis := HookDiagnosis{
+		Supported:   true,
+		Provider:    profile.provider,
+		TargetPath:  firstHookTarget(targets),
+		TargetPaths: targets,
+		TargetKind:  profile.targetKind,
+		SyncMode:    "hook",
+		Events:      profile.events,
+	}
+	var codexFeatures *CodexFeaturesView
+	if profile.featureFlag {
+		value := features(opts)
+		if value.Error != "" {
+			return hookReadFailure(profile, firstHookTarget(targets), errors.New(value.Error))
+		}
+		codexFeatures = &value
+	}
+	installed := len(targets) > 0
+	disabled := false
+	missing := make(map[string]bool, len(profile.events))
+	reasons := make([]string, 0, len(targets))
+	for _, target := range targets {
+		state, err := diagnoseHookTarget(profile, target, codexFeatures)
+		if err != nil {
+			return hookReadFailure(profile, target, err)
+		}
+		installed = installed && state.installed
+		disabled = disabled || state.disabled
+		for _, event := range state.missing {
+			missing[event] = true
+		}
+		if state.reason != "" && !slices.Contains(reasons, state.reason) {
+			reasons = append(reasons, state.reason)
+		}
+	}
+	missingEvents := make([]string, 0, len(missing))
+	for _, event := range profile.events {
+		if missing[event] {
+			missingEvents = append(missingEvents, event)
+			delete(missing, event)
+		}
+	}
+	for event := range missing {
+		missingEvents = append(missingEvents, event)
+	}
+	diagnosis.Installed = installed
+	diagnosis.Disabled = disabled
+	diagnosis.MissingEvents = missingEvents
+	if len(reasons) > 0 {
+		diagnosis.Reason = reasons[0]
+	}
+	diagnosis.CodexFeatures = codexFeatures
+	if profile.adapter == providers.HookAdapterOpenCodePlugin {
+		diagnosis.TargetKind = "plugin.js"
+	}
+	if profile.adapter == providers.HookAdapterAgyNamedHooks {
+		diagnosis.HookName = agyManagedHookName
+	}
+	return diagnosis
+}
+
+// hookTargetState is the per-file answer; the Provider diagnosis is the join
+// of every target because a projected account reads only its own HOME.
+type hookTargetState struct {
+	installed bool
+	disabled  bool
+	missing   []string
+	reason    string
+}
+
+func diagnoseHookTarget(profile resolvedHookProfile, target string, codexFeatures *CodexFeaturesView) (hookTargetState, error) {
+	switch profile.adapter {
+	case providers.HookAdapterOpenCodePlugin:
+		snapshot, readErr := configsnapshot.Read(target)
+		if readErr != nil {
+			return hookTargetState{}, readErr
+		}
+		hasPlugin := snapshot.Exists && ownedOpenCodeSource(snapshot.Content)
+		state := hookTargetState{installed: hasPlugin}
+		if !hasPlugin {
+			state.missing = append([]string{}, profile.events...)
+			state.reason = "missing_events"
+			if snapshot.Exists {
+				state.reason = "hook_plugin_ownership_conflict"
+			}
+		}
+		return state, nil
+
+	case providers.HookAdapterAgyNamedHooks:
+		cfg, readErr := readHookDocument(target)
+		if readErr != nil {
+			return hookTargetState{}, readErr
+		}
+		hookDef, _ := cfg[agyManagedHookName].(map[string]any)
+		if hookDef != nil {
+			if enabled, ok := hookDef["enabled"].(bool); ok && !enabled {
+				return hookTargetState{installed: false, disabled: true, missing: profile.events, reason: "disabled"}, nil
+			}
+		}
+		missing := make([]string, 0, len(profile.events))
+		for _, event := range profile.events {
+			var value any
+			if hookDef != nil {
+				value = hookDef[event]
+			}
+			if !agyEventHasManagedHandler(value, profile.provider) {
+				missing = append(missing, event)
+			}
+		}
+		state := hookTargetState{installed: len(missing) == 0, missing: missing}
+		if !state.installed {
+			state.reason = "missing_events"
+		}
+		return state, nil
+
+	case providers.HookAdapterJSONHooks:
+		cfg, readErr := readHookDocument(target)
+		if readErr != nil {
+			return hookTargetState{}, readErr
+		}
+		hooksObj, _ := cfg["hooks"].(map[string]any)
+		missing := make([]string, 0, len(profile.events))
+		for _, event := range profile.events {
+			var groups any
+			if hooksObj != nil {
+				groups = hooksObj[event]
+			}
+			if !jsonEventHasManagedHandler(groups, profile.provider) {
+				missing = append(missing, event)
+			}
+		}
+		disabled := profile.featureFlag && codexFeatures != nil && codexFeatures.Disabled
+		state := hookTargetState{missing: missing, disabled: disabled}
+		state.installed = len(missing) == 0 && !disabled
+		if disabled {
+			state.reason = "disabled"
+		} else if !state.installed {
+			state.reason = "missing_events"
+		}
+		return state, nil
+	}
+	return hookTargetState{}, nil
 }
 
 // InstallAppHooks 为已安装的 CLI 应用批量写入官方会话 Hook（保留用户配置）。

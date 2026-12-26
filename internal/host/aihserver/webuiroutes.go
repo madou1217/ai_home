@@ -742,6 +742,7 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 	}
 	installHooks, err := webuiproviderhooksapi.NewInstallHandler(webuiproviderhooksapi.InstallDependencies{
 		Authorizer: authorizer, Catalog: dependencies.Catalog, HostHomeDir: dependencies.HostHomeDir,
+		AIHomeDir: dependencies.AIHomeDir,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("创建 provider hooks 安装接口失败: %w", err)

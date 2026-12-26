@@ -299,6 +299,7 @@ type HookDiagnosis struct {
 	Supported     bool               `json:"supported"`
 	Provider      string             `json:"provider"`
 	TargetPath    string             `json:"targetPath,omitempty"`
+	TargetPaths   []string           `json:"targetPaths,omitempty"`
 	TargetKind    string             `json:"targetKind,omitempty"`
 	HookName      string             `json:"hookName,omitempty"`
 	SyncMode      string             `json:"syncMode"`
@@ -316,6 +317,7 @@ type HookOperationOutcome struct {
 	Provider      string             `json:"provider"`
 	Error         string             `json:"error,omitempty"`
 	TargetPath    string             `json:"targetPath,omitempty"`
+	TargetPaths   []string           `json:"targetPaths,omitempty"`
 	TargetKind    string             `json:"targetKind,omitempty"`
 	Changed       bool               `json:"changed"`
 	DryRun        bool               `json:"dryRun"`

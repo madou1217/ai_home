@@ -29,10 +29,14 @@ func installSingleProviderHook(ctx context.Context, cat *providers.Catalog, prov
 	if !profile.supported {
 		return HookOperationOutcome{Provider: provider, Error: "unsupported_provider"}
 	}
-	target := hookTargetPath(profile, opts)
-	outcome := HookOperationOutcome{DryRun: opts.HookDryRun, Provider: provider, TargetPath: target, TargetKind: profile.targetKind, Events: profile.events}
+	targets := hookTargets(profile, opts)
+	outcome := HookOperationOutcome{DryRun: opts.HookDryRun, Provider: provider, TargetPath: firstHookTarget(targets), TargetPaths: targets, TargetKind: profile.targetKind, Events: profile.events}
+	if len(targets) == 0 {
+		outcome.Error = "hook_target_missing"
+		return outcome
+	}
 	if profile.adapter == providers.HookAdapterOpenCodePlugin {
-		if info, err := os.Lstat(target); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		if info, err := os.Lstat(targets[0]); err == nil && info.Mode()&os.ModeSymlink != 0 {
 			outcome.Error = "hook_plugin_symlink_conflict"
 			return outcome
 		}
@@ -57,7 +61,45 @@ func installSingleProviderHook(ctx context.Context, cat *providers.Catalog, prov
 			return outcome
 		}
 	}
-	changed, err := updateHookFile(target, opts.HookDryRun, func(before configsnapshot.Snapshot) ([]byte, bool, error) {
+	transform := hookInstallTransform(profile, hookName, provider, opts)
+	changed := false
+	failures := []string{}
+	for _, target := range targets {
+		targetChanged, err := updateHookFile(target, opts.HookDryRun, transform)
+		changed = changed || targetChanged
+		if err != nil {
+			failures = append(failures, target+": "+err.Error())
+		}
+	}
+	if len(failures) > 0 {
+		outcome.Error = strings.Join(failures, "; ")
+		outcome.Changed = changed
+		return outcome
+	}
+	if profile.featureFlag {
+		value, err := enableCodexHooksFeatureSafe(ctx, opts)
+		features = &value
+		if err != nil {
+			outcome.Error = err.Error()
+			outcome.Changed = changed
+			outcome.CodexFeatures = features
+			return outcome
+		}
+		changed = changed || value.Changed
+	}
+	outcome.OK = true
+	outcome.Changed = changed
+	outcome.CodexFeatures = features
+	if profile.adapter == providers.HookAdapterOpenCodePlugin {
+		outcome.TargetKind = "plugin.js"
+	}
+	return outcome
+}
+
+// hookInstallTransform writes the managed handlers into one hook document.
+// Every projection target gets the same document; only the file differs.
+func hookInstallTransform(profile resolvedHookProfile, hookName, provider string, opts Options) func(configsnapshot.Snapshot) ([]byte, bool, error) {
+	return func(before configsnapshot.Snapshot) ([]byte, bool, error) {
 		if profile.adapter == providers.HookAdapterOpenCodePlugin {
 			if before.Exists && !ownedOpenCodeSource(before.Content) {
 				return nil, false, errors.New("hook_plugin_ownership_conflict")
@@ -113,30 +155,7 @@ func installSingleProviderHook(ctx context.Context, cat *providers.Catalog, prov
 		}
 		encoded, err := json.MarshalIndent(next, "", "  ")
 		return append(encoded, '\n'), false, err
-	})
-	if err != nil {
-		outcome.Error = err.Error()
-		outcome.Changed = changed
-		return outcome
 	}
-	if profile.featureFlag {
-		value, err := enableCodexHooksFeatureSafe(ctx, opts)
-		features = &value
-		if err != nil {
-			outcome.Error = err.Error()
-			outcome.Changed = changed
-			outcome.CodexFeatures = features
-			return outcome
-		}
-		changed = changed || value.Changed
-	}
-	outcome.OK = true
-	outcome.Changed = changed
-	outcome.CodexFeatures = features
-	if profile.adapter == providers.HookAdapterOpenCodePlugin {
-		outcome.TargetKind = "plugin.js"
-	}
-	return outcome
 }
 
 func uninstallSingleProviderHook(cat *providers.Catalog, provider string, opts Options) HookOperationOutcome {
@@ -148,26 +167,48 @@ func uninstallSingleProviderHook(cat *providers.Catalog, provider string, opts O
 	if !profile.supported {
 		return HookOperationOutcome{Provider: provider, Error: "unsupported_provider"}
 	}
-	target := hookTargetPath(profile, opts)
-	out := HookOperationOutcome{DryRun: opts.HookDryRun, Provider: provider, TargetPath: target, TargetKind: profile.targetKind}
+	targets := hookTargets(profile, opts)
+	out := HookOperationOutcome{DryRun: opts.HookDryRun, Provider: provider, TargetPath: firstHookTarget(targets), TargetPaths: targets, TargetKind: profile.targetKind}
+	if len(targets) == 0 {
+		out.Error = "hook_target_missing"
+		return out
+	}
 
-	initial, readErr := configsnapshot.Read(target)
-	if readErr != nil && !errors.Is(readErr, configsnapshot.ErrRecovery) {
-		out.Error = readErr.Error()
-		return out
-	}
-	if readErr == nil && !initial.Exists {
-		out.OK = true
-		return out
-	}
-	if profile.adapter == providers.HookAdapterOpenCodePlugin {
-		if info, err := os.Lstat(target); err == nil && info.Mode()&os.ModeSymlink != 0 {
-			out.Error = "hook_plugin_symlink_conflict"
-			return out
+	transform := hookUninstallTransform(profile, hookName, provider)
+	changed := false
+	failures := []string{}
+	for _, target := range targets {
+		initial, readErr := configsnapshot.Read(target)
+		if readErr != nil && !errors.Is(readErr, configsnapshot.ErrRecovery) {
+			failures = append(failures, target+": "+readErr.Error())
+			continue
+		}
+		if readErr == nil && !initial.Exists {
+			continue
+		}
+		if profile.adapter == providers.HookAdapterOpenCodePlugin {
+			if info, err := os.Lstat(target); err == nil && info.Mode()&os.ModeSymlink != 0 {
+				failures = append(failures, "hook_plugin_symlink_conflict")
+				continue
+			}
+		}
+		targetChanged, err := updateHookFile(target, opts.HookDryRun, transform)
+		changed = changed || targetChanged
+		if err != nil {
+			failures = append(failures, target+": "+err.Error())
 		}
 	}
+	out.OK = len(failures) == 0
+	out.Changed = changed
+	if len(failures) > 0 {
+		out.Error = strings.Join(failures, "; ")
+	}
+	return out
+}
 
-	changed, err := updateHookFile(target, opts.HookDryRun, func(before configsnapshot.Snapshot) ([]byte, bool, error) {
+// hookUninstallTransform removes only the managed handlers from one document.
+func hookUninstallTransform(profile resolvedHookProfile, hookName, provider string) func(configsnapshot.Snapshot) ([]byte, bool, error) {
+	return func(before configsnapshot.Snapshot) ([]byte, bool, error) {
 		if !before.Exists {
 			return nil, false, nil
 		}
@@ -222,13 +263,7 @@ func uninstallSingleProviderHook(cat *providers.Catalog, provider string, opts O
 		}
 		encoded, err := json.MarshalIndent(next, "", "  ")
 		return append(encoded, '\n'), false, err
-	})
-	out.OK = err == nil
-	out.Changed = changed
-	if err != nil {
-		out.Error = err.Error()
 	}
-	return out
 }
 
 func isManagedCommandString(cmd, provider string) bool {

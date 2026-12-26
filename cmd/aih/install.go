@@ -54,6 +54,15 @@ func runInstallCommand(ctx context.Context, arguments []string, runtime commandR
 	if flags.NArg() != 0 {
 		return errors.New("unknown installation arguments")
 	}
+	// 双击安装默认不是管理员：网卡/服务操作需要提权，这里用 UAC 重新拉起自己。
+	if handled, code, elevationErr := relaunchInstallElevated(runtime.stderr); elevationErr != nil {
+		return elevationErr
+	} else if handled {
+		if code != 0 {
+			return fmt.Errorf("提权安装未成功（exit code %d）", code)
+		}
+		return nil
+	}
 	if *packageRoot == "" {
 		executable, err := os.Executable()
 		if err != nil {

@@ -246,6 +246,7 @@ func (store *TmuxSessionStore) CollectSessions(ctx context.Context) ([]SessionRo
 			if meta, ok := entryByKey[target.socket+"\x00"+row.Name]; ok {
 				row.Label = meta.Label
 				row.NativeID = meta.NativeID
+				row.NativeIDHook = strings.EqualFold(strings.TrimSpace(meta.NativeIDSource), NativeIDSourceHook)
 				row.ForwardArgs = append([]string(nil), meta.ForwardArgs...)
 			}
 			rows = append(rows, row)

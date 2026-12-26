@@ -242,6 +242,7 @@ func readLiveMetadata(home string, row *SessionRow) {
 		Account                                   string     `json:"account_ref"`
 		ID                                        string     `json:"native_id"`
 		SessionID                                 string     `json:"native_session_id"`
+		IDSource                                  string     `json:"native_id_source"`
 		Created                                   *time.Time `json:"created_at"`
 		CreatedAt                                 *int64     `json:"createdAt"`
 		PanePID                                   *int       `json:"pane_pid"`
@@ -284,4 +285,5 @@ func readLiveMetadata(home string, row *SessionRow) {
 	}
 	row.RuntimeScope, row.AccountRef, row.Gateway = scope, account, meta.Gateway
 	row.Label, row.NativeID = meta.Label, firstNonEmptyStr(meta.ID, meta.NativeSessionID, meta.SessionID)
+	row.NativeIDHook = strings.EqualFold(strings.TrimSpace(meta.IDSource), NativeIDSourceHook)
 }

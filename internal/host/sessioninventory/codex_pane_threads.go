@@ -23,6 +23,10 @@ type codexPaneSnapshot struct {
 	bound      map[int]string
 	ambiguous  map[int]bool
 	unassigned map[string]bool
+	// held keeps every thread lock found inside one pane, including the ones
+	// that ambiguity refused to pick. A hook-proven id that is one of these
+	// threads belongs to this pane even while several locks stay open.
+	held map[int]map[string]bool
 }
 
 // Seed every pane before walking descendants so nested panes own their subtree.
@@ -69,7 +73,7 @@ func paneProcessTree(
 // A chat backend or a shared writer is not another terminal. Include it in
 // the same bounded PID list, but never use its locks to assign a thread.
 func codexPaneLocks(ctx context.Context, home string, panes map[int]int, chat map[int]bool) codexPaneSnapshot {
-	snapshot := codexPaneSnapshot{bound: make(map[int]string), ambiguous: make(map[int]bool), unassigned: make(map[string]bool)}
+	snapshot := codexPaneSnapshot{bound: make(map[int]string), ambiguous: make(map[int]bool), unassigned: make(map[string]bool), held: make(map[int]map[string]bool)}
 	if len(panes) == 0 && len(chat) == 0 {
 		return snapshot
 	}
@@ -150,5 +154,6 @@ func codexPaneLocks(ctx context.Context, home string, panes map[int]int, chat ma
 			}
 		}
 	}
+	snapshot.held = held
 	return snapshot
 }

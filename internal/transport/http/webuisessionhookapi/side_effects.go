@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/runtime/persistent"
 )
 
 var providerAccountRefPattern = regexp.MustCompile(`^acct_[a-f0-9]{20}$`)
@@ -146,6 +148,9 @@ func bindPersistentSessionByCorrelation(aiHomeDir, provider, correlationID, nati
 		} else {
 			doc["native_id"] = nativeID
 		}
+		// The provider process itself reported this id; a later /clear or
+		// /resume rewrites it the same way.
+		doc["native_id_source"] = persistent.NativeIDSourceHook
 		encoded, marshalErr := json.MarshalIndent(doc, "", "  ")
 		if marshalErr != nil {
 			return false

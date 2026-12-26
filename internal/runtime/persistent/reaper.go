@@ -59,6 +59,10 @@ type SessionRow struct {
 	Title        string
 	// NativeID 是该会话对应的 Provider 原生会话 id（能直接 resume）；未知为空。
 	NativeID string
+	// NativeIDHook 表示 NativeID 由该 pane 自己的 provider 进程经 hook
+	// 写入（启动令牌证明归属）。它不是去重字段，也不落盘；只用于在
+	// 多线程写锁歧义时保留“最近一次回合”的会话身份。
+	NativeIDHook bool `json:"-"`
 	// NativeOnly 表示这条记录来自 Provider 原生会话库，没有可 attach 的 tmux pane。
 	NativeOnly bool
 	// TurnState 是 Provider hook 上报的轮次状态（working/waiting/completed/idle）；

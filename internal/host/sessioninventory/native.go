@@ -76,7 +76,14 @@ func bindTmuxNativeStates(onBind func(persistent.SessionRow), rows []persistent.
 		}
 		previous := strings.TrimSpace(row.NativeID)
 		other := owner[previous]
-		if paneLocks.ambiguous[row.PanePID] || paneLocks.unassigned[previous] || (other != 0 && other != row.PanePID) {
+		// A thread this pane's own provider process reported through its launch
+		// token is the last turn that process ran. Several open writer locks
+		// (after /resume or /new) do not make that report wrong, so such an id
+		// is kept while the ambiguity is only among this pane's own threads.
+		// Ids owned by another pane or by a shared chat backend are rejected.
+		ownThread := row.NativeIDHook && paneLocks.held[row.PanePID][previous]
+		ambiguousLock := paneLocks.ambiguous[row.PanePID] && !ownThread
+		if ambiguousLock || (paneLocks.unassigned[previous] && !ownThread) || (other != 0 && other != row.PanePID) {
 			// A pre-pooling registry/cache entry can point to the other TUI.
 			// Keep this pane's name and screen, not another session's transcript.
 			row.NativeID, row.Label = "", ""

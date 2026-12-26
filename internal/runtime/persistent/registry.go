@@ -40,10 +40,16 @@ type Entry struct {
 	// LaunchToken is the unguessable value handed to this pane's provider
 	// process as AIH_LAUNCH_TOKEN. A hook that echoes it back is the only
 	// proof that a native session belongs to this entry.
-	LaunchToken string    `json:"launch_token,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
-	Secret      string    `json:"-"`
+	LaunchToken string `json:"launch_token,omitempty"`
+	// NativeIDSource names the writer of NativeID: "hook" when this pane's own
+	// provider process proved it through a hook event, "pane" when it came from
+	// a live pane fact such as a Codex writer lock or the harness record.
+	// A pane can switch sessions at any time, so this is rewritten on every
+	// bind; it is never a launch-time constant.
+	NativeIDSource string    `json:"native_id_source,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+	Secret         string    `json:"-"`
 }
 
 type Registry struct {
@@ -184,8 +190,7 @@ func (registry *Registry) BindNativeID(ctx context.Context, socket, session, nat
 		if entryText(doc["socket"]) != socket || entryText(doc["session"]) != session {
 			return false
 		}
-		setEntryNativeID(doc, nativeID)
-		return true
+		return setEntryNativeBinding(doc, nativeID, NativeIDSourcePane)
 	})
 }
 
@@ -234,7 +239,7 @@ func (registry *Registry) BindNativeIDByLaunchToken(
 			entryText(doc["launch_token"]) != token {
 			continue
 		}
-		if setEntryNativeID(doc, nativeID) {
+		if setEntryNativeBinding(doc, nativeID, NativeIDSourceHook) {
 			if writeErr := writeEntryFileLocked(path, doc); writeErr != nil {
 				return false, writeErr
 			}
@@ -315,6 +320,23 @@ func setEntryNativeID(doc map[string]any, nativeID string) bool {
 	doc["native_id"] = nativeID
 	return true
 }
+
+// A tmux pane can switch provider sessions (/clear, /resume, /new) at any
+// time, so the id and its writer are rewritten together on every bind.
+func setEntryNativeBinding(doc map[string]any, nativeID, source string) bool {
+	changed := setEntryNativeID(doc, nativeID)
+	if entryText(doc["native_id_source"]) != source {
+		doc["native_id_source"] = source
+		changed = true
+	}
+	return changed
+}
+
+// NativeIDSource values for Entry.NativeIDSource.
+const (
+	NativeIDSourceHook = "hook"
+	NativeIDSourcePane = "pane"
+)
 
 func entryText(value any) string {
 	text, _ := value.(string)

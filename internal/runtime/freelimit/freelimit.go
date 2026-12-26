@@ -31,6 +31,8 @@ type Entry struct {
 var markers = []string{
 	"free usage limit reached",
 	"freeusagelimiterror",
+	// TUI 的展示文案与 API 不同（例如 "You've used today's free messages."）。
+	"used today's free messages",
 }
 
 // Detects 报告一段输出是否包含免费额度用尽信号。

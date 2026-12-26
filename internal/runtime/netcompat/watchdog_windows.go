@@ -430,12 +430,20 @@ func enableClashTunAdapter() {
 func restartPhysicalAdapter(interfaceName string) {
 	// 适配器可能被恢复流程留在 Disabled；Restart-NetAdapter 对禁用网卡会阻塞。
 	// 先 Enable 再 Restart，并依赖 runPowerShell 的超时兜底。
+	// 真机观察到 Restart-NetAdapter 会偶发失败（PowerShell 退出码 1），失败后重试一次。
 	quoted := powershellQuote(interfaceName)
 	script := "Enable-NetAdapter -Name " + quoted + " -Confirm:$false -ErrorAction SilentlyContinue; " +
 		"Start-Sleep -Milliseconds 500; " +
 		"Restart-NetAdapter -Name " + quoted + " -Confirm:$false -ErrorAction SilentlyContinue"
-	if _, err := runPowerShell(script); err != nil {
-		log.Printf("[netcompat] restart adapter %q failed: %v", interfaceName, err)
+	for attempt := 1; attempt <= 2; attempt++ {
+		if _, err := runPowerShell(script); err == nil {
+			break
+		} else if attempt == 2 {
+			log.Printf("[netcompat] restart adapter %q failed after retry: %v", interfaceName, err)
+		} else {
+			log.Printf("[netcompat] restart adapter %q failed, retrying: %v", interfaceName, err)
+			time.Sleep(2 * time.Second)
+		}
 	}
 	time.Sleep(5 * time.Second)
 }

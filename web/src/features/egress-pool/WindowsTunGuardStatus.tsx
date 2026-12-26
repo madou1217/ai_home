@@ -60,6 +60,9 @@ export function WindowsTunGuardStatus() {
   const checkedAt = status.lastCheckAt || status.updatedAt || 0;
   const checkLabel = checkedAt ? `${formatAgo(checkedAt, now)}检查` : '尚未检查';
   const busy = repairing || status.state === 'repairing';
+  // 只有真的需要修复（检测到异常或上次修复失败）才显示修复按钮；
+  // 正常/已修复/正在修复时不给多余入口。
+  const needsRepair = status.state === 'detected' || status.state === 'failed';
   const lastActionLabel = status.lastActionAt
     ? `${status.lastAction === 'failed' ? '上次修复失败' : '上次修复'} ${formatAgo(status.lastActionAt, now)}`
     : '';
@@ -96,15 +99,17 @@ export function WindowsTunGuardStatus() {
         <span className="egress-netcompat-meta">{checkLabel}</span>
       </Tooltip>
       {lastActionLabel ? <span className="egress-netcompat-meta">{lastActionLabel}</span> : null}
-      <Button
-        size="small"
-        type="text"
-        icon={<ReloadOutlined />}
-        loading={busy}
-        onClick={() => void repair()}
-      >
-        {busy ? '正在修复…' : '立即修复'}
-      </Button>
+      {needsRepair ? (
+        <Button
+          size="small"
+          type="text"
+          icon={<ReloadOutlined />}
+          loading={busy}
+          onClick={() => void repair()}
+        >
+          {busy ? '正在修复…' : '立即修复'}
+        </Button>
+      ) : null}
     </div>
   );
 }

@@ -358,3 +358,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 这些仍是源码和前置准备，不是现场检查完成：新`readonly-approval.json`不存在，没有原始现场候选、当前对象接受、observer执行许可、部署或新24h。当前下一步仍是原授权连接恢复后另审一次只读调用；完整W6及W7→RemoteFS→R16→R17→R18的顺序、真实资源/跨机/自然时间及验收范围均未缩减。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-natural-observer-admission-20261226/`下`historical-anchors.json`、`admission-payload.json`、`candidate-v1/v2/v3.json`、`review-v1/v2/v3.json`、`remote-corrections-v2.patch`、`plan.md`、`connection-readiness-20261226T010841964510.json`；00:53记录在原设计目录`continuation-current-state-20261226T005323634196.json`。本阶段仅提交此新增台账hunk，辅助源码、原始工件、旧失败/消费材料和同伴源码均不提交、不改写。
+
+
+## 2026-12-26 08:14—10:57 原连接恢复实测、遗留权限前提定位与交付恢复
+
+- 原目标 `www.desired.cn:22009` 于08:14返回Windows OpenSSH banner，08:16在严格host-key校验且禁用自动known_hosts更新的原SSH路径下，实际进入原WSL Python。此前TCP成功但无banner的结果仅代表凌晨，不再沿用为当前连接结论。系统DNS仍返回fake-IP；独立DNS返回原域A记录，未改全局DNS、代理、SSH配置或远端服务。
+- 原v3准入按新独立单次许可实际执行，exit1；两份原receipt和固定CLI哈希、原boot、两把claim原字节匹配，continuation当前inode为280771，但历史inode仍未知。失败发生在完整源像的type/owner/privacy检查，尚未到三条记录和完整前后像校验。原始stdout/stderr均在SSH回收、两PIPE EOF后同FD封口；原失败不重试、不升级为准入通过，内部异常清理仅保守标记未证实。
+- 08:24另获单次许可完成固定11目录及直接子项metadata实测：65行、exit0，无普通文件内容读取或源写入。定位十个旧tools/continuation-tools日志、许可和启动收据文件为原uid1000的0644普通文件，直接父目录0700；新snapshot“一律0600”的前提与此现场不兼容。没有chmod、删除或排除旧证据。新legacy候选仅修改snapshot/plan/provenance，精确限制十个既有对象的dev/inode/mode/uid/gid/nlink/size，其他条目仍保持私有规则。七个已有本地原件内容锚点另加base空stdout的预期空SHA；两个launch-once历史内容SHA未知，不作补造。新manifest `e17153c416f167bf532e8a721e9631947a7c638ddfef955b76ca6d3a7f6922bb`经独立SOURCE_ONLY_PASS；尚未部署或启动新24h。
+- 同时实际完成原fullscale恢复的只读前置：原11份失败材料、claim对象、固定CLI/producer哈希一致；active27186与pending27187原exchange、A0/B1及epoch2一致，新恢复根尚不存在；三秒短时钟样本通过，锁关闭已证实。原stdout5333B，SHA `43def88d030dc207ab00cf32a7f8cadc5d9212f28c4b7b890a609a3b7531afb1`，独立审查仅签收为08:24现场前置，不是实际confirm/commit/2816轮/append完成，也不是24h资格。后续需刷新现场、精确批准后才可启动原恢复。
+- Git SSH仍失败、AWS候选仍报handshake EOF，但现有凭据的Git HTTPS实测成功。仅以单次Git进程的HTTPS URL替换正常fast-forward推送，远端main实测为 `6884f557a52a89207babca8647ee1652bf447831`，包含此前两笔台账提交。没有force、全局代理或仓库配置改动；共享main后续同伴提交正常保留。
+- 独立review在08:29被本机管理服务重启503中断，09:07恢复后复用原reviewer完成审查；未把中断当批准。未执行的短期许可过期后保留原文件，重新独立签发而不改旧票或自动重放。10:57仍未安装fullscale执行许可、未部署恢复、未启动observer。已签收数量仍A54008/B54004，完整W6→W7→RemoteFS→R16→R17→R18及98子项范围不变。
+
+证据：`.test-artifacts/remote-network-closure-20261224/network-recovery-20261226/`的`initial-readonly-diagnostic.json`、`aws-dns-banner.json`、`prior-doc-push-https.json`、`metadata-v2/attempts/d8e813f74a91bfc3d6f24f356aa2e5c1e1720943133a58457ca7f85bda467037/`及`fullscale-readonly-v1/attempts/2677df0e1e952cfb67702a8a20916b27549db68b7196c5a83517f51c2cf6976f/`；原准入失败在`w6-natural-observer-admission-20261226/attempts/a3504766765dd2b5401f31e009d1341bfe90bce5491665e7933ee7f61d0ab0aa/`。本阶段没有新增测试用例、产品源码或共享配置改动，仅本台账追加hunk准备独立审查和scoped交付。

@@ -30,8 +30,9 @@ const (
 )
 
 var (
-	repairMu       sync.Mutex
-	lastAutoRepair atomicUnix
+	repairMu                sync.Mutex
+	lastAutoRepair          atomicUnix
+	consecutiveProbeFailure int
 )
 
 type atomicUnix struct {
@@ -89,6 +90,23 @@ func Repair(ctx context.Context, aiHomeDir string) Status {
 
 func check(aiHomeDir string, manual bool) Status {
 	status := inspect(aiHomeDir)
+	// 日志目录通常只有 SYSTEM/Administrators 可读；用户会话的 server 读不到
+	// Clash core 日志。因此以真实连通性作为主判据：TUN 启用时连续两次探测失败
+	// 就进入修复。日志标记仍保留给有权限的场景做提前发现。
+	if status.State == "healthy" && status.TUNEnabled {
+		if probeInternet() {
+			consecutiveProbeFailure = 0
+		} else {
+			consecutiveProbeFailure++
+			if consecutiveProbeFailure >= 2 {
+				status.State = "detected"
+				status.Message = "TUN 连通性探测连续失败，准备自动修复"
+				status.Attempt = consecutiveProbeFailure
+			}
+		}
+	} else if !status.TUNEnabled {
+		consecutiveProbeFailure = 0
+	}
 	writeStatus(aiHomeDir, status)
 	if status.State != "detected" {
 		return status
@@ -167,6 +185,7 @@ func repair(aiHomeDir string) Status {
 		status.LastAction = "repaired"
 		status.LastActionAt = nowMillis()
 		status.LastCheckAt = nowMillis()
+		consecutiveProbeFailure = 0
 		log.Printf("[netcompat] %s", status.Message)
 		writeStatus(aiHomeDir, status)
 		return status
@@ -181,6 +200,7 @@ func repair(aiHomeDir string) Status {
 		status.LastAction = "repaired"
 		status.LastActionAt = nowMillis()
 		status.LastCheckAt = nowMillis()
+		consecutiveProbeFailure = 0
 		log.Printf("[netcompat] %s", status.Message)
 		writeStatus(aiHomeDir, status)
 		return status
@@ -200,6 +220,7 @@ func fallback(aiHomeDir string, status Status, message string) Status {
 	status.LastAction = "fallback"
 	status.LastActionAt = nowMillis()
 	status.LastCheckAt = nowMillis()
+	consecutiveProbeFailure = 0
 	writeStatus(aiHomeDir, status)
 	log.Printf("[netcompat] %s", message)
 	return status

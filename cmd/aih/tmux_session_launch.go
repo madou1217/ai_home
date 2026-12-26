@@ -83,7 +83,11 @@ func maybeRunInTmux(
 	if err != nil {
 		return true, err
 	}
-	execDirect := canExecTmuxClient(runtime, socket)
+	titleEnabled := providerTerminalTitleEnabled(runtime)
+	// The title runtime must stay in the outer process: OSC written from inside
+	// the tmux pane is intercepted by tmux. exec(2) would replace the only
+	// process that can keep the terminal title updated.
+	execDirect := canExecTmuxClient(runtime, socket) && !titleEnabled
 	var receipt *os.File
 	if !execDirect {
 		receipt, err = registry.CreateTmuxReceipt(socket, name)
@@ -99,7 +103,7 @@ func maybeRunInTmux(
 	// Persist an explicitly pinned account before the process starts. Without this,
 	// an ss reconnect sees a generic gateway row and may resume with the provider
 	// default/account pool instead of the account selected for this session.
-	accountRef := tmuxPinnedAccountRef(ctx, runtime, category, commandArgs)
+	accountRef, accountID := tmuxPinnedAccount(ctx, runtime, category, commandArgs)
 	runtimeScope := "gateway"
 	gateway := true
 	if accountRef != "" {
@@ -119,6 +123,35 @@ func maybeRunInTmux(
 		}
 		return true, fmt.Errorf("登记 tmux 会话失败: %w", err)
 	}
+
+	// Keep the outer terminal's tab title on the same carousel as the session
+	// (session name / account identity / remaining usage). The provider's own
+	// title remains observable through the tmux pane title.
+	stopTitle := func() {}
+	if titleEnabled && !execDirect {
+		hostHome := readEnv(runtime.lookupEnv, "AIH_HOST_HOME")
+		if strings.TrimSpace(hostHome) == "" {
+			hostHome, _ = runtime.userHomeDir()
+		}
+		accountIDText := ""
+		if accountID > 0 {
+			accountIDText = strconv.FormatInt(accountID, 10)
+		}
+		stopTitle = startProviderTerminalTitle(ctx, providerTitleOptions{
+			Home:        aiHomeDir,
+			HostHome:    hostHome,
+			Socket:      socket,
+			Session:     name,
+			Provider:    category,
+			ProjectPath: cwd,
+			AccountRef:  accountRef,
+			AccountID:   accountIDText,
+			Gateway:     gateway,
+			Arguments:   commandArgs,
+			Stdout:      runtime.stdout,
+		})
+	}
+	defer stopTitle()
 
 	// One server command queue: set local policy and attach before even a
 	// short-lived provider can race a second tmux client. Never set -g.
@@ -172,20 +205,20 @@ func maybeRunInTmux(
 	return true, runTmuxClient(ctx, command, runtime, registry, aiHomeDir, socket, name, receipt)
 }
 
-// tmuxPinnedAccountRef resolves only an explicitly pinned numeric account. Bare
+// tmuxPinnedAccount resolves only an explicitly pinned numeric account. Bare
 // gateway launches intentionally remain account-pool sessions and must not be
 // silently pinned to whichever account happens to be the current default.
-func tmuxPinnedAccountRef(ctx context.Context, runtime commandRuntime, category string, commandArgs []string) string {
+func tmuxPinnedAccount(ctx context.Context, runtime commandRuntime, category string, commandArgs []string) (string, int64) {
 	if len(commandArgs) == 0 || ctx == nil {
-		return ""
+		return "", 0
 	}
 	catalog, err := providers.NewCatalog(providers.BuiltinManifest())
 	if err != nil {
-		return ""
+		return "", 0
 	}
 	intent, err := providerlaunch.ParseLaunchIntent(catalog, category, commandArgs[1:])
 	if err != nil || !intent.HasPinnedAccount() {
-		return ""
+		return "", 0
 	}
 	view, err := resolveProviderAccountView(
 		ctx,
@@ -194,9 +227,9 @@ func tmuxPinnedAccountRef(ctx context.Context, runtime commandRuntime, category 
 		runtime,
 	)
 	if err != nil {
-		return ""
+		return "", 0
 	}
-	return strings.TrimSpace(view.AccountRef.String())
+	return strings.TrimSpace(view.AccountRef.String()), view.CLIAccountID.Int64()
 }
 
 func shouldWrapInTmux(runtime commandRuntime, category string, commandArgs []string) bool {

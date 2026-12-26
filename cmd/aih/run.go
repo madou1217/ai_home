@@ -608,6 +608,37 @@ func runProviderLaunch(ctx context.Context, providerID string, arguments []strin
 		ClientKey: clientKey,
 	}
 	_, finishCLIRecord := recordProviderCLI(aiHomeDir, providerID)
+	stopTitle := func() {}
+	if strings.TrimSpace(os.Getenv("AIH_TMUX_WRAPPED")) == "" && providerTerminalTitleEnabled(runtime) {
+		hostHome := readEnv(runtime.lookupEnv, "AIH_HOST_HOME")
+		if strings.TrimSpace(hostHome) == "" {
+			hostHome, _ = runtime.userHomeDir()
+		}
+		projectPath, _ := os.Getwd()
+		accountRef, accountID := tmuxPinnedAccount(ctx, runtime, providerID, append([]string{providerID}, arguments...))
+		accountIDText := ""
+		if accountID > 0 {
+			accountIDText = strconv.FormatInt(accountID, 10)
+		}
+		gatewayMode := true
+		if catalog, catalogErr := providers.NewCatalog(providers.BuiltinManifest()); catalogErr == nil {
+			if intent, intentErr := providerlaunch.ParseLaunchIntent(catalog, providerID, arguments); intentErr == nil {
+				gatewayMode = intent.Mode() == providerlaunch.LaunchModeGatewayRelay
+			}
+		}
+		stopTitle = startProviderTerminalTitle(ctx, providerTitleOptions{
+			Home:        aiHomeDir,
+			HostHome:    hostHome,
+			Provider:    providerID,
+			ProjectPath: projectPath,
+			AccountRef:  accountRef,
+			AccountID:   accountIDText,
+			Gateway:     gatewayMode,
+			Arguments:   arguments,
+			Stdout:      runtime.stdout,
+		})
+	}
+	defer stopTitle()
 	runErr := app.Run(ctx, providerID, arguments, gateway)
 	finishCLIRecord()
 	closeErr := app.Close()

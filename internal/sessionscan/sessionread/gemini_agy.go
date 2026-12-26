@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"github.com/madou1217/ai_home/internal/runtime/regularnativefile"
@@ -397,39 +399,65 @@ func listAgyProjects(ctx context.Context, hostHome string) []Project {
 	if home == "" {
 		return []Project{}
 	}
-	indexPath := filepath.Join(home, providerroot.ConfigDir("agy"), "antigravity-cli", "aih-session-projects.json")
-	raw, err := regularnativefile.ReadLimited(indexPath, 16<<20)
-	if err != nil {
-		return []Project{}
+	// The index is an optional accelerator written by older integrations.
+	// Brain directories are the authoritative store: a missing index used to
+	// drop every AGY title and leave the inventory on the provider-id fallback.
+	index := readAgySessionIndex(home)
+	cacheMeta := readAgyConversationCache(home)
+	lastBySession := readAgyLastConversations(home)
+
+	seen := make(map[string]bool)
+	order := make([]string, 0, len(index)+len(cacheMeta.titles))
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] || !IsSafePathSegment(id) {
+			return
+		}
+		seen[id] = true
+		order = append(order, id)
 	}
-	var index map[string]struct {
-		ProjectPath string `json:"projectPath"`
-		UpdatedAt   any    `json:"updatedAt"`
+	for id := range index {
+		add(id)
 	}
-	if json.Unmarshal(raw, &index) != nil || len(index) == 0 {
-		return []Project{}
+	for id := range cacheMeta.titles {
+		add(id)
 	}
+	for _, id := range lastBySession {
+		add(id)
+	}
+	for _, id := range listAgyBrainSessions(home) {
+		add(id)
+	}
+	sort.Strings(order)
 
 	byPath := make(map[string][]Session)
-	for rawID, entry := range index {
+	for _, sid := range order {
 		if ctx.Err() != nil {
 			return nil
-		}
-		sid := strings.TrimSpace(rawID)
-		projPath := NormalizeProjectPath(entry.ProjectPath)
-		if sid == "" || projPath == "" {
-			continue
 		}
 		transcriptPath := ResolveAgySessionPath(home, sid)
 		if transcriptPath == "" {
 			continue
 		}
-		title := agySessionTitle(ctx, transcriptPath)
+		title := strings.TrimSpace(cacheMeta.titles[sid])
+		if title == "" {
+			title = agySessionTitle(ctx, transcriptPath)
+		}
 		if title == "" || title == "Warmup" {
 			continue
 		}
+		projPath := NormalizeProjectPath(index[sid].ProjectPath)
+		if projPath == "" {
+			projPath = NormalizeProjectPath(cacheMeta.workspaces[sid])
+		}
+		if projPath == "" {
+			projPath = NormalizeProjectPath(lastBySession[sid])
+		}
+		if projPath == "" {
+			projPath = NormalizeProjectPath(agyWorkspaceFromConversationDB(ctx, home, sid))
+		}
 		_, mtimeMs, _ := fileSizeAndMtimeMs(transcriptPath)
-		entryTs := ToTimestampMs(entry.UpdatedAt)
+		entryTs := ToTimestampMs(index[sid].UpdatedAt)
 		updatedAt := mtimeMs
 		if entryTs > updatedAt {
 			updatedAt = entryTs
@@ -447,15 +475,194 @@ func listAgyProjects(ctx context.Context, hostHome string) []Project {
 		sort.SliceStable(sessions, func(i, j int) bool {
 			return sessions[i].UpdatedAt > sessions[j].UpdatedAt
 		})
+		name := projectBaseName(projPath)
+		if name == "" {
+			name = "agy"
+		}
 		projects = append(projects, Project{
 			ID:       "agy-" + encodeBase64StdUnderscore(projPath),
-			Name:     projectBaseName(projPath),
+			Name:     name,
 			Path:     projPath,
 			Sessions: sessions,
 			Provider: "agy",
 		})
 	}
 	return projects
+}
+
+type agyIndexRecord struct {
+	ProjectPath string `json:"projectPath"`
+	UpdatedAt   any    `json:"updatedAt"`
+}
+
+func readAgySessionIndex(home string) map[string]agyIndexRecord {
+	indexPath := filepath.Join(home, providerroot.ConfigDir("agy"), "antigravity-cli", "aih-session-projects.json")
+	raw, err := regularnativefile.ReadLimited(indexPath, 16<<20)
+	if err != nil {
+		return map[string]agyIndexRecord{}
+	}
+	var index map[string]agyIndexRecord
+	if json.Unmarshal(raw, &index) != nil || len(index) == 0 {
+		return map[string]agyIndexRecord{}
+	}
+	return index
+}
+
+// readAgyConversationCache reads the CLI's own summary cache. Title is written
+// when the CLI renames or settles a conversation; WorkspaceURIs identifies the
+// project even when the legacy index is absent.
+func readAgyConversationCache(home string) agyConversationCache {
+	cache := agyConversationCache{titles: map[string]string{}, workspaces: map[string]string{}}
+	path := filepath.Join(home, providerroot.ConfigDir("agy"), "antigravity-cli", "cache", "conversation_metadata.json")
+	raw, err := regularnativefile.ReadLimited(path, 16<<20)
+	if err != nil {
+		return cache
+	}
+	var doc struct {
+		Conversations map[string]struct {
+			Summary struct {
+				Title         string   `json:"Title"`
+				WorkspaceURIs []string `json:"WorkspaceURIs"`
+			} `json:"summary"`
+		} `json:"conversations"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		return cache
+	}
+	for id, entry := range doc.Conversations {
+		sid := strings.TrimSpace(id)
+		if sid == "" {
+			continue
+		}
+		if title := strings.TrimSpace(entry.Summary.Title); title != "" {
+			cache.titles[sid] = title
+		}
+		if workspace := firstAgyWorkspaceURI(entry.Summary.WorkspaceURIs); workspace != "" {
+			cache.workspaces[sid] = workspace
+		}
+	}
+	return cache
+}
+
+func readAgyLastConversations(home string) map[string]string {
+	result := map[string]string{}
+	path := filepath.Join(home, providerroot.ConfigDir("agy"), "antigravity-cli", "cache", "last_conversations.json")
+	raw, err := regularnativefile.ReadLimited(path, 16<<20)
+	if err != nil {
+		return result
+	}
+	var doc map[string]string
+	if json.Unmarshal(raw, &doc) != nil {
+		return result
+	}
+	for cwd, sid := range doc {
+		if id := strings.TrimSpace(sid); id != "" && strings.TrimSpace(cwd) != "" {
+			result[id] = strings.TrimSpace(cwd)
+		}
+	}
+	return result
+}
+
+func listAgyBrainSessions(home string) []string {
+	var ids []string
+	for _, root := range agyBrainRoots(home) {
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if entry.IsDir() {
+				ids = append(ids, entry.Name())
+			}
+		}
+	}
+	return ids
+}
+
+func agyBrainRoots(home string) []string {
+	return []string{
+		filepath.Join(home, filepath.Join(providerroot.NativeRoot("agy")...), "brain"),
+		filepath.Join(home, providerroot.ConfigDir("agy"), "antigravity", "brain"),
+	}
+}
+
+func firstAgyWorkspaceURI(uris []string) string {
+	for _, uri := range uris {
+		if path := agyFileURIPath(uri); path != "" {
+			return path
+		}
+	}
+	return ""
+}
+
+func agyFileURIPath(value string) string {
+	text := strings.TrimSpace(value)
+	text = strings.TrimPrefix(text, "file://")
+	if text == "" {
+		return ""
+	}
+	// file:///C:/... -> C:/... on Windows hosts.
+	if len(text) > 2 && text[0] == '/' && text[2] == ':' && (text[1] >= 'a' && text[1] <= 'z' || text[1] >= 'A' && text[1] <= 'Z') {
+		text = text[1:]
+	}
+	if strings.HasPrefix(text, "/") || (len(text) > 1 && text[1] == ':') {
+		return text
+	}
+	return ""
+}
+
+var agyWorkspaceURI = regexp.MustCompile(`file://([^\x00-\x20"\\]+)`)
+
+type agyWorkspaceMemo struct {
+	size, mtime int64
+	path        string
+}
+
+var agyWorkspaceMemos sync.Map
+
+// agyWorkspaceFromConversationDB reads the workspace URI from the per-session
+// conversation DB. This is the only local store that records the cwd for a
+// conversation when the legacy index and both caches are missing.
+func agyWorkspaceFromConversationDB(ctx context.Context, home, sessionID string) string {
+	dbPath := filepath.Join(home, providerroot.ConfigDir("agy"), "antigravity-cli", "conversations", sessionID+".db")
+	size, mtime, ok := fileSizeAndMtimeMs(dbPath)
+	if !ok {
+		return ""
+	}
+	if cached, hit := agyWorkspaceMemos.Load(dbPath); hit {
+		if memo, valid := cached.(agyWorkspaceMemo); valid && memo.size == size && memo.mtime == mtime {
+			return memo.path
+		}
+	}
+	readCtx, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
+	defer cancel()
+	db, ok, err := openReadOnlySQLite(readCtx, dbPath)
+	if err != nil || !ok {
+		return ""
+	}
+	defer db.Close()
+	var blob []byte
+	if err := db.QueryRowContext(readCtx, `SELECT data FROM trajectory_metadata_blob LIMIT 1`).Scan(&blob); err != nil {
+		return ""
+	}
+	path := ""
+	for _, match := range agyWorkspaceURI.FindAllSubmatch(blob, -1) {
+		candidate := agyFileURIPath("file://" + string(match[1]))
+		if candidate == "" {
+			continue
+		}
+		if info, statErr := os.Stat(candidate); statErr == nil && info.IsDir() {
+			path = candidate
+			break
+		}
+	}
+	agyWorkspaceMemos.Store(dbPath, agyWorkspaceMemo{size: size, mtime: mtime, path: path})
+	return path
+}
+
+type agyConversationCache struct {
+	titles     map[string]string
+	workspaces map[string]string
 }
 
 // Inventory only needs the first real user input, not the full conversation

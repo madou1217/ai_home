@@ -2,10 +2,8 @@ package nativeterminal
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -100,9 +98,4 @@ func validateIdentity(ctx context.Context, home string, spec Spec, env []string)
 		return errors.New("native_terminal_account_disabled")
 	}
 	return nil
-}
-
-// Keep missing data distinguishable from schema/read failures in title I/O.
-func missingUsage(err error) bool {
-	return errors.Is(err, sql.ErrNoRows) || errors.Is(err, os.ErrNotExist)
 }

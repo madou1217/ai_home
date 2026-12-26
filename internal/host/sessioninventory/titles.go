@@ -2,13 +2,16 @@ package sessioninventory
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
+	"github.com/madou1217/ai_home/internal/runtime/terminaltitle"
 	"github.com/madou1217/ai_home/internal/sessionscan/codexindex"
 	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
 )
@@ -118,10 +121,10 @@ func sessionCandidates(
 		return byPath
 	}
 	for _, project := range projects {
+		// An empty key is intentional: bound native ids are matched by id, not
+		// by path, so a provider whose transcripts do not record a cwd must
+		// still contribute its titles.
 		key := NormalizeProjectPath(project.Path)
-		if key == "" {
-			continue
-		}
 		for _, session := range project.Sessions {
 			byPath[key] = append(byPath[key], resolvedCandidate{
 				ID:          session.ID,
@@ -191,9 +194,43 @@ func compactSessionTitle(value string) string {
 	return text
 }
 
+var displayHostname = sync.OnceValue(func() string {
+	name, err := os.Hostname()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(name)
+})
+
 // DisplayTitle 返回列表/选择器里真正展示的标题。
+//
+// 活跃 tmux 窗口优先采用 Provider 自己写的 pane 标题：它是用户此刻在终端里
+// 看到的会话主题，且比首条消息更**新鲜**（用户换话题后 Provider 会立刻改写）。
+// 通用品牌名（Claude Code / Codex …）与主机名不是主题，会被归一化层丢掉。
 func DisplayTitle(row persistent.SessionRow) string {
-	for _, candidate := range []string{row.Label, row.Title, row.WindowName} {
+	if strings.TrimSpace(row.Socket) != "" && !strings.HasPrefix(strings.TrimSpace(row.Name), "s-") {
+		if title := paneSessionTitle(row); title != "" {
+			return title
+		}
+	}
+	providerID := strings.ToLower(strings.TrimSpace(row.Provider))
+	hostname := displayHostname()
+	candidates := []string{row.Label}
+	// The raw pane title was already normalized above; on a live window a failed
+	// normalization means it is noise (hostname / shell name), so do not fall
+	// back to the unnormalized value.
+	if strings.TrimSpace(row.Socket) == "" {
+		candidates = append(candidates, row.Title)
+	}
+	for _, candidate := range candidates {
+		text := strings.TrimSpace(candidate)
+		// A bare provider name, a machine session name and the host name are
+		// addressing facts, not titles: keep looking so the id suffix can
+		// distinguish sessions.
+		if text != "" && (strings.EqualFold(text, providerID) || text == strings.TrimSpace(row.Name) ||
+			(hostname != "" && strings.EqualFold(text, hostname))) {
+			continue
+		}
 		if title := UsableTitle(candidate); title != "" {
 			return title
 		}
@@ -205,6 +242,18 @@ func DisplayTitle(row persistent.SessionRow) string {
 		return name
 	}
 	return "-"
+}
+
+func paneSessionTitle(row persistent.SessionRow) string {
+	project := ""
+	for _, candidate := range []string{row.Path, row.StartPath} {
+		if strings.TrimSpace(candidate) == "" {
+			continue
+		}
+		project = filepath.Base(filepath.Clean(candidate))
+		break
+	}
+	return terminaltitle.NormalizeObservedTitle(row.Title, displayHostname(), project)
 }
 
 // EnsureUniqueTitles 给同项目下标题相同的行补一个会话身份后缀。

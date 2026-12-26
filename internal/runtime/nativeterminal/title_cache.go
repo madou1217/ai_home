@@ -9,10 +9,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
+	"github.com/madou1217/ai_home/internal/runtime/terminaltitle"
 )
 
 const titleReadLimit = 2 << 20
@@ -56,15 +58,17 @@ type titleCache struct {
 	labelAt                           int64
 	usageSignature                    string
 	usageAt                           time.Time
-	usage                             []string
+	usage                             terminaltitle.UsageSnapshot
 }
 
 func digest(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])
 }
-func (cache *titleCache) frames(ctx context.Context, home string, entry Entry) []string {
-	// Read the shared title cache, not provider session directories or all accounts.
+
+// context builds the shared title context. Only read models are consumed: no
+// quota refresh or network calls happen here.
+func (cache *titleCache) context(ctx context.Context, home string, entry Entry) terminaltitle.Context {
 	label := entry.Label
 	rawLabels := cache.labels.read(persistent.SessionCachePath(home))
 	if cache.labels.signature != cache.labelSignature {
@@ -90,11 +94,15 @@ func (cache *titleCache) frames(ctx context.Context, home string, entry Entry) [
 	if label == "" {
 		label = filepath.Base(entry.CWD)
 	}
-	identity := fmt.Sprintf("%s:%d", entry.Provider, entry.CLIAccountID)
-	if entry.Model != "" {
-		identity += ":" + entry.Model
+
+	result := terminaltitle.Context{
+		Provider:      entry.Provider,
+		ProviderLabel: terminaltitle.ProviderLabel(entry.Provider),
+		AccountID:     identityAccountID(entry),
+		Model:         entry.Model,
+		SessionLabel:  label,
 	}
-	frames := []string{cleanTitle(label), cleanTitle(identity)}
+
 	var correlation struct {
 		Version int    `json:"version"`
 		Key     string `json:"key"`
@@ -103,37 +111,41 @@ func (cache *titleCache) frames(ctx context.Context, home string, entry Entry) [
 	if json.Unmarshal(cache.correlation.read(correlationPath), &correlation) == nil && correlation.Key != "" {
 		var state sessionevents.SessionState
 		if json.Unmarshal(cache.state.read(filepath.Join(home, "run", "provider-session-state", digest(correlation.Key)+".json")), &state) == nil {
-			if state.Question != nil && state.Question.Question != "" {
-				return []string{"? " + cleanTitle(state.Question.Question)}
+			if state.Question != nil {
+				result.Question = state.Question.Question
 			}
-			if state.TurnState == "failed" {
-				return []string{"! " + cleanTitle(identity)}
-			}
-			if state.TurnState == "interrupted" {
-				frames = append(frames, "interrupted")
+			result.TurnState = state.TurnState
+			if state.Error != nil {
+				result.ErrorMessage = state.Error.Message
 			}
 			if state.Retry != nil {
-				if attempt, ok := state.Retry["attempt"].(float64); ok {
-					frames = append(frames, fmt.Sprintf("retry %.0f", attempt))
-				}
+				result.RetryAttempt = int(numberValue(state.Retry["attempt"]))
+				result.RetryMax = int(numberValue(state.Retry["maxAttempts"]))
 			}
 			if state.Statusline != nil {
-				if pct, ok := state.Statusline["contextPct"].(float64); ok {
-					frames = append(frames, fmt.Sprintf("context %.0f%%", pct))
+				if pct, ok := numberPointer(state.Statusline["contextPct"]); ok {
+					result.ContextPct = pct
 				}
+				result.Tokens = int64(numberValue(state.Statusline["tokens"]))
 			}
 		}
 	}
 	if entry.Provider != entry.IdentityProvider {
 		var route struct {
-			AccountID string `json:"accountId"`
-			Model     string `json:"model"`
-			At        int64  `json:"at"`
+			AccountID  string `json:"accountId"`
+			AccountRef string `json:"accountRef"`
+			Model      string `json:"model"`
+			At         int64  `json:"at"`
 		}
 		if json.Unmarshal(cache.route.read(filepath.Join(home, "run", "route-observation", entry.CorrelationID+".json")), &route) == nil && route.At > 0 && time.Now().UnixMilli()-route.At < 30*60*1000 {
-			frames = append(frames, cleanTitle("→"+route.AccountID+":"+route.Model))
+			result.RouteAccountID = strings.TrimSpace(route.AccountID)
+			if result.RouteAccountID == "" {
+				result.RouteAccountID = shortAccountRef(route.AccountRef)
+			}
+			result.RouteModel = strings.TrimSpace(route.Model)
 		}
 	}
+
 	// At most one account-scoped SELECT per 30s, only after DB/WAL signatures change.
 	// An idle title rotation does not open SQLite or rescan native sessions.
 	database := filepath.Join(home, "aih.db")
@@ -141,9 +153,9 @@ func (cache *titleCache) frames(ctx context.Context, home string, entry Entry) [
 	if cache.usageAt.IsZero() || time.Since(cache.usageAt) >= 30*time.Second {
 		cache.usageAt = time.Now()
 		if signature != cache.usageSignature {
-			frames, readErr := usageTitleFrames(ctx, home, entry.AccountRef)
+			snapshot, readErr := terminaltitle.ReadUsageSnapshot(ctx, home, entry.AccountRef)
 			if readErr == nil {
-				cache.usage = frames
+				cache.usage = snapshot
 				cache.usageSignature = signature
 			} else {
 				// Stable diagnostic only; do not include SQL/provider payload or credentials.
@@ -151,5 +163,43 @@ func (cache *titleCache) frames(ctx context.Context, home string, entry Entry) [
 			}
 		}
 	}
-	return append(frames, cache.usage...)
+	if intentField(os.Getenv("AIH_RUNTIME_USAGE"), "show") != "0" {
+		result.Usage = cache.usage.Frames
+	}
+	if intentField(os.Getenv("AIH_RUNTIME_USAGE"), "identity") == "1" {
+		result.ShowAccountIdentity = true
+		result.AccountEmail = cache.usage.Email
+		result.AccountPlan = cache.usage.Plan
+	}
+	return result
+}
+
+func identityAccountID(entry Entry) string {
+	if entry.CLIAccountID <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d", entry.CLIAccountID)
+}
+
+func numberValue(value any) float64 {
+	number, _ := value.(float64)
+	return number
+}
+
+func numberPointer(value any) (*float64, bool) {
+	number, ok := value.(float64)
+	if !ok {
+		return nil, false
+	}
+	return &number, true
+}
+
+// shortAccountRef is the display fallback when a route observation carries a
+// reference instead of a CLI number.
+func shortAccountRef(value string) string {
+	text := strings.TrimSpace(value)
+	if len(text) <= 6 {
+		return text
+	}
+	return text[len(text)-6:]
 }

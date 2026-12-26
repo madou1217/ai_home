@@ -1,0 +1,218 @@
+// Package terminaltitle composes the terminal title frames used by both the
+// WebUI native terminal and foreground provider CLI sessions.
+//
+// The frame order is also the rotation order. Sources stay provider-agnostic:
+// callers supply facts (label, identity, usage, route, session state) and this
+// package only decides how a fact becomes a title frame.
+package terminaltitle
+
+import (
+	"fmt"
+	"strings"
+	"unicode"
+)
+
+const (
+	// MaxFrameRunes keeps one frame readable in a tab title.
+	MaxFrameRunes = 140
+	// SessionLabelRunes is the older session-name budget: a name is a segment,
+	// not the whole sentence.
+	SessionLabelRunes = 60
+)
+
+// UsageFrame is one quota window (for example 5h / 7days).
+type UsageFrame struct {
+	Label        string
+	RemainingPct *float64
+	ResetIn      string
+}
+
+// Context carries every fact a frame may use. Empty fields simply produce no
+// frame; no caller branch is needed per provider.
+type Context struct {
+	Provider      string
+	ProviderLabel string
+	AccountID     string
+	Model         string
+	SessionLabel  string
+
+	Usage []UsageFrame
+
+	AccountEmail        string
+	AccountPlan         string
+	ShowAccountIdentity bool
+
+	RouteAccountID string
+	RouteModel     string
+
+	// Session state facts written by provider hooks.
+	Question     string
+	TurnState    string
+	ErrorMessage string
+	RetryAttempt int
+	RetryMax     int
+	ContextPct   *float64
+	Tokens       int64
+}
+
+// Frame is one complete title text. Attention frames pin the title instead of
+// waiting for a rotation slot (a pending question or a failure must stay
+// visible).
+type Frame struct {
+	Text      string
+	Attention bool
+}
+
+// Build returns frames in rotation order. The order mirrors the historical
+// contract: session → identity → route → usage → account → interaction.
+func Build(ctx Context) []Frame {
+	frames := make([]Frame, 0, 10)
+	add := func(text string, attention bool) {
+		text = Clean(text, MaxFrameRunes)
+		if text == "" {
+			return
+		}
+		frames = append(frames, Frame{Text: text, Attention: attention})
+	}
+
+	add(Clean(ctx.SessionLabel, SessionLabelRunes), false)
+
+	provider := strings.TrimSpace(ctx.ProviderLabel)
+	if provider == "" {
+		provider = strings.TrimSpace(ctx.Provider)
+	}
+	accountID := strings.TrimSpace(ctx.AccountID)
+	model := strings.TrimSpace(ctx.Model)
+	head := provider
+	if accountID != "" {
+		head = strings.TrimSpace(head + ":" + accountID)
+	}
+	body := head
+	if model != "" {
+		body = strings.TrimSpace(body + ":" + model)
+	}
+	add(body, false)
+
+	if routeAccount := strings.TrimSpace(ctx.RouteAccountID); routeAccount != "" || strings.TrimSpace(ctx.RouteModel) != "" {
+		route := ""
+		if routeAccount != "" {
+			route = "→" + routeAccount
+		}
+		if routeModel := strings.TrimSpace(ctx.RouteModel); routeModel != "" {
+			route = strings.TrimSpace(route + ":" + routeModel)
+		}
+		add(route, false)
+	}
+
+	for _, entry := range ctx.Usage {
+		add(formatUsageFrame(entry), false)
+	}
+
+	if ctx.ShowAccountIdentity {
+		email := strings.TrimSpace(ctx.AccountEmail)
+		plan := strings.TrimSpace(ctx.AccountPlan)
+		add(strings.TrimSpace(email+" "+plan), false)
+	}
+
+	if question := strings.TrimSpace(ctx.Question); question != "" {
+		add("? "+question, true)
+	}
+	if ctx.RetryAttempt > 0 {
+		retry := fmt.Sprintf("↻ retry %d", ctx.RetryAttempt)
+		if ctx.RetryMax >= ctx.RetryAttempt {
+			retry = fmt.Sprintf("↻ retry %d/%d", ctx.RetryAttempt, ctx.RetryMax)
+		}
+		add(retry, false)
+	}
+	switch strings.ToLower(strings.TrimSpace(ctx.TurnState)) {
+	case "interrupted":
+		add("⚠ interrupted", true)
+	case "failed":
+		message := strings.TrimSpace(ctx.ErrorMessage)
+		if message == "" {
+			add("⚠ error", true)
+		} else {
+			add("⚠ "+message, true)
+		}
+	}
+	if ctx.ContextPct != nil {
+		add(fmt.Sprintf("context %.0f%%", *ctx.ContextPct), false)
+	}
+	if ctx.Tokens > 0 {
+		add(fmt.Sprintf("%d tokens", ctx.Tokens), false)
+	}
+	return frames
+}
+
+func formatUsageFrame(entry UsageFrame) string {
+	label := strings.TrimSpace(entry.Label)
+	head := label
+	if entry.RemainingPct != nil {
+		pct := *entry.RemainingPct
+		if pct < 0 {
+			pct = 0
+		}
+		if pct > 100 {
+			pct = 100
+		}
+		value := fmt.Sprintf("%.0f%%", pct)
+		if label == "" {
+			head = value
+		} else {
+			head = label + ":" + value
+		}
+	}
+	reset := strings.TrimSpace(entry.ResetIn)
+	if reset != "" {
+		head = strings.TrimSpace(head + " 重置 " + reset)
+	}
+	return head
+}
+
+// Select applies the attention contract: when any attention frame exists, only
+// those frames are eligible for display.
+func Select(frames []Frame) []string {
+	if len(frames) == 0 {
+		return nil
+	}
+	attention := make([]string, 0, len(frames))
+	all := make([]string, 0, len(frames))
+	for _, frame := range frames {
+		text := strings.TrimSpace(frame.Text)
+		if text == "" {
+			continue
+		}
+		all = append(all, text)
+		if frame.Attention {
+			attention = append(attention, text)
+		}
+	}
+	if len(attention) > 0 {
+		return attention
+	}
+	return all
+}
+
+// Clean removes control characters (including ESC) and bounds the text. A
+// title is written with an OSC sequence, so an embedded BEL/ESC must never
+// survive.
+func Clean(value string, maxRunes int) string {
+	out := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == 0x1b {
+			return -1
+		}
+		return r
+	}, value)
+	text := strings.Join(strings.Fields(out), " ")
+	if text == "" {
+		return ""
+	}
+	if maxRunes <= 0 {
+		maxRunes = MaxFrameRunes
+	}
+	runes := []rune(text)
+	if len(runes) > maxRunes {
+		runes = runes[:maxRunes]
+	}
+	return string(runes)
+}

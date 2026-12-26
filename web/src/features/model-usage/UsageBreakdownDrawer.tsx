@@ -5,6 +5,7 @@ import { CopyOutlined, QuestionCircleOutlined } from '@ant-design/icons';
 
 import ProviderIcon, { providerNames } from '@/components/chat/ProviderIcon';
 import HudStateView from '@/components/hud/HudStateView';
+import { AccountIdentityCell } from '@/features/accounts/AccountIdentityCell';
 import ListTable from '@/components/ui/ListTable';
 import Button from '@/components/ui/AppButton';
 import type {
@@ -12,8 +13,7 @@ import type {
   ModelUsageAccountRow,
   ModelUsageBreakdownResponse,
   ModelUsageModelRow,
-  ModelUsageSessionRow,
-  Provider
+  ModelUsageSessionRow
 } from '@/types';
 import {
   formatAccountScope,
@@ -39,15 +39,6 @@ interface UsageBreakdownDrawerProps {
   onLedger?: (accountRef?: string) => void;
   accountsByRef: Map<string, Account>;
   onClose: () => void;
-}
-
-function shortAccountRef(accountRef: string) {
-  return accountRef.length > 13 ? `${accountRef.slice(0, 9)}…${accountRef.slice(-4)}` : accountRef;
-}
-
-function renderProvider(provider: Provider | '') {
-  if (!provider) return null;
-  return <ProviderIcon provider={provider} size={16} />;
 }
 
 function renderModelName(value: string) {
@@ -116,16 +107,14 @@ export default function UsageBreakdownDrawer({
           );
         }
         const account = accountsByRef.get(row.accountRef);
-        const provider = account?.provider || row.accountProvider;
-        const label = account?.displayName || account?.email || `账号 ${shortAccountRef(row.accountRef)}`;
         return (
-          <div className="usage-account-identity">
-            <span className="usage-account-provider">{renderProvider(provider)}</span>
-            <span>
-              <strong>{label}</strong>
-              <small>{shortAccountRef(row.accountRef)}</small>
-            </span>
-          </div>
+          <AccountIdentityCell
+            accountRef={row.accountRef}
+            account={account}
+            fallbackProvider={row.accountProvider}
+            layout="stacked"
+            interactive
+          />
         );
       }
     },

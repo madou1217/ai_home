@@ -1,4 +1,5 @@
 import type { Account } from '@/types';
+import { getAccountIdentityLabel } from '@/utils/account-labels';
 import type { RequestRow, RequestView } from './request-page-api';
 
 export const viewLabels: Record<RequestView, string> = {
@@ -18,7 +19,11 @@ export const viewCaptions: Record<RequestView, string> = {
 export function accountName(accounts: Map<string, Account>, ref: string) {
   if (!ref) return '未记录账号';
   const account = accounts.get(ref);
-  return account?.displayName || account?.email || ref;
+  if (!account) return ref;
+  const provider = String(account.provider || '').trim();
+  const displayId = String(account.displayId || '').trim();
+  if (provider && displayId) return `${provider}#${displayId} (CLI)`;
+  return getAccountIdentityLabel(account) || ref;
 }
 
 export function outcomeLabel(row: RequestRow) {

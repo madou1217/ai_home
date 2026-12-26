@@ -984,18 +984,18 @@ function DeviceAccounts() {
       title: '开关',
       dataIndex: 'status',
       key: 'status',
-      width: 80,
+      width: 64,
       align: 'center' as const,
       render: (_status: any, record: Account) => {
         const accountRef = getAccountRef(record);
         const enabled = isAccountEnabled(record);
         const requiresReauth = requiresAccountReauth(record);
         return (
-          <span style={{ display: 'inline-flex', justifyContent: 'center', width: 64 }}>
+          <span style={{ display: 'inline-flex', justifyContent: 'center', width: 52 }}>
             <Switch
               checked={enabled}
-              checkedChildren="启用"
-              unCheckedChildren="关闭"
+              checkedChildren="开"
+              unCheckedChildren="关"
               loading={Boolean(updatingStatusAccountRefs[accountRef])}
               disabled={requiresReauth}
               onChange={(checked) => handleToggleStatus(record, checked)}
@@ -1008,13 +1008,13 @@ function DeviceAccounts() {
       title: '调度状态',
       dataIndex: 'schedulableStatus',
       key: 'schedulableStatus',
-      width: 152,
+      width: 122,
       render: (_status: any, record: Account) => renderAccountDisplayBadge(record)
     },
     {
       title: '模型探测',
       key: 'modelProbe',
-      width: 136,
+      width: 102,
       render: (_value: any, record: Account) => {
         const requiresReauth = requiresAccountReauth(record);
         const probe = getAccountModelProbe(record, modelCatalog);
@@ -1063,7 +1063,7 @@ function DeviceAccounts() {
       title: '剩余额度',
       dataIndex: 'remainingPct',
       key: 'remainingPct',
-      width: 208,
+      width: 190,
       sorter: (a: Account, b: Account, sortOrder?: 'ascend' | 'descend' | null) => {
         const aKnown = hasKnownUsage(a);
         const bKnown = hasKnownUsage(b);
@@ -1087,7 +1087,7 @@ function DeviceAccounts() {
       title: 'Token 用量',
       dataIndex: 'tokenUsage',
       key: 'tokenUsage',
-      width: 214,
+      width: 96,
       // 单元格宽度随折叠变化，内容已居中；表头跟着居中才不会两头不齐。
       align: 'center' as const,
       render: (_value: any, record: Account) => (
@@ -1098,7 +1098,7 @@ function DeviceAccounts() {
       title: '额度更新时间',
       dataIndex: 'updatedAt',
       key: 'updatedAt',
-      width: 136,
+      width: 108,
       sorter: (a: Account, b: Account) => (a.updatedAt || 0) - (b.updatedAt || 0),
       render: (timestamp: any) => {
         const t = formatTimeCell(timestamp);
@@ -1119,7 +1119,7 @@ function DeviceAccounts() {
       ),
       dataIndex: 'lastUsedAt',
       key: 'lastUsedAt',
-      width: 144,
+      width: 108,
       sorter: (a: Account, b: Account) => (a.lastUsedAt || 0) - (b.lastUsedAt || 0),
       render: (timestamp?: any) => {
         const t = formatTimeCell(timestamp);
@@ -1135,7 +1135,7 @@ function DeviceAccounts() {
     {
       title: '操作',
       key: 'actions',
-      width: 112,
+      width: 84,
       align: 'center' as const,
       fixed: 'right' as const,
       render: (_: any, record: Account) => (
@@ -1514,7 +1514,7 @@ function DeviceAccounts() {
               loading={loading}
               toolbar={false as any}
               tableLayout="fixed"
-              scroll={{ x: 1462 }}
+              scroll={{ x: 1060 }}
             />
           </div>
         )}

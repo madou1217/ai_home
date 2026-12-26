@@ -24,6 +24,12 @@ interface ModelMixTooltipParam {
   dataIndex?: number;
 }
 
+function formatChartModelLabel(label: string, maxLen = 21): string {
+  const clean = String(label || '').trim();
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, 11)}…${clean.slice(-9)}`;
+}
+
 function buildModelMixTooltipFormatter(data: ModelMixDatum[], metric: ModelMixMetric) {
   return (params: unknown) => {
     const entries = Array.isArray(params) ? params : [params];
@@ -76,12 +82,12 @@ export default function UsageModelMixChart({ models, onSelectModel }: UsageModel
     yAxis: {
       type: 'category',
       inverse: true,
-      data: data.map((item) => item.label),
+      data: data.map((item) => item.isOther ? item.label : formatChartModelLabel(item.label)),
       axisLine: { show: false },
       axisTick: { show: false },
       axisLabel: {
         color: palette.text,
-        width: 148,
+        width: 162,
         overflow: 'truncate',
         fontSize: 11,
         fontFamily: palette.fontMono

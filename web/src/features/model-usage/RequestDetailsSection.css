@@ -46,13 +46,15 @@
   font: inherit;
   font-variant-numeric: tabular-nums;
 }
-button.request-line { cursor: pointer; border-top: 1px solid var(--color-border); }
-button.request-line:hover, button.request-line:focus-visible { background: var(--color-bg-hover, rgba(127,127,127,.09)); }
+button.request-line { cursor: pointer; border-top: 1px solid var(--color-border); transition: background-color var(--motion-fast) var(--ease-standard); }
+button.request-line:hover, button.request-line:focus-visible { background: var(--color-overlay-subtle); }
 .request-line > span, .request-line small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.request-line > span.request-model-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; overflow: hidden; }
+.request-model-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: var(--font-mono); font-weight: var(--weight-medium); color: var(--color-heading); }
 .request-line > span:last-child { text-align: right; }
 .request-heading, .request-line small, .request-facts dt, .request-list p { color: var(--color-muted); }
 .request-line small { font-size: var(--hos-text-caption); margin-top: 3px; }
-.request-line [data-outcome='failed'] { color: var(--color-error); }
+.request-line [data-outcome='failed'] { color: var(--color-danger); }
 .request-line [data-outcome='succeeded'] { color: var(--color-success); }
 .request-list p { padding: 12px; text-align: center; }
 .request-facts > div { display: grid; grid-template-columns: 90px 1fr; gap: 8px; margin: 12px 0; }

@@ -4,6 +4,13 @@ import { Drawer, Input, Select, Typography, message } from 'antd';
 import { LeftOutlined, RightOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import Button from '@/components/ui/AppButton';
+import HudStateView from '@/components/hud/HudStateView';
+import InlineNote from '@/components/ui/InlineNote';
+import {
+  AccountIdentityCell,
+  formatAccountOptionLabel,
+  resolveAccountIdentityParts
+} from '@/features/accounts/AccountIdentityCell';
 import type { Account, ModelUsageQuery } from '@/types';
 import { parseGatewayWindow } from './gateway-request-window';
 import { accountName, outcomeLabel, sourceLabel, timingLabel, viewCaptions, viewLabels } from './request-details-presentation';
@@ -31,23 +38,47 @@ const tokens = (row: RequestRow) => row.hasUsage ? row.totalTokens.toLocaleStrin
 const cost = (row: RequestRow) => row.hasUsage && row.costUsd > 0 ? `$${row.costUsd}` : '—';
 
 function Detail({ row, accounts, close }: { row: RequestRow; accounts: Map<string, Account>; close: () => void }) {
-  const facts = [
-    ['结果', outcomeLabel(row)], ['时间', dayjs(row.timestampMs).format('YYYY-MM-DD HH:mm:ss.SSS Z')],
-    ['模型', row.model], ['Provider', row.provider], ['账号', accountName(accounts, row.accountRef)],
-    ['账号引用', row.accountRef], ['请求 ID', row.requestId], ['会话 ID', row.sessionId],
-    ['网关接口', row.endpoint], ['传输与耗时', timingLabel(row)], ['推理强度', row.reasoningEffort],
-    ...(row.errorCode ? [['错误码', row.errorCode]] : []), ['用量来源', sourceLabel(row)],
+  const account = row.accountRef ? accounts.get(row.accountRef) : undefined;
+  const parts = resolveAccountIdentityParts(row.accountRef, account, row.provider);
+  const cliDisplay = parts.hasCliIdentity ? `${parts.resolvedProvider}#${parts.cliId} (CLI)` : '';
+  const facts: Array<[string, string, string?]> = [
+    ['结果', outcomeLabel(row)],
+    ['时间', dayjs(row.timestampMs).format('YYYY-MM-DD HH:mm:ss.SSS Z')],
+    ['模型', row.model],
+    ['Provider', parts.resolvedProvider || row.provider],
+    ...(cliDisplay ? [['账号 (CLI)', cliDisplay, parts.cliCommand] as [string, string, string]] : [['账号', accountName(accounts, row.accountRef)] as [string, string]]),
+    ...(parts.accountHint ? [['身份备注', parts.accountHint] as [string, string]] : []),
+    ['账号引用', row.accountRef],
+    ['请求 ID', row.requestId],
+    ['会话 ID', row.sessionId],
+    ['网关接口', row.endpoint],
+    ['传输与耗时', timingLabel(row)],
+    ['推理强度', row.reasoningEffort],
+    ...(row.errorCode ? [['错误码', row.errorCode] as [string, string]] : []),
+    ['用量来源', sourceLabel(row)],
     ...(row.hasUsage ? [
-      ['普通输入', row.inputTokens.toLocaleString()], ['缓存读取', row.cacheReadInputTokens.toLocaleString()],
-      ['缓存写入', row.cacheCreationInputTokens.toLocaleString()], ['普通输出', row.outputTokens.toLocaleString()],
-      ['推理', row.reasoningOutputTokens.toLocaleString()], ['总 Tokens', tokens(row)], ['估算成本', cost(row)]
+      ['普通输入', row.inputTokens.toLocaleString()] as [string, string],
+      ['缓存读取', row.cacheReadInputTokens.toLocaleString()] as [string, string],
+      ['缓存写入', row.cacheCreationInputTokens.toLocaleString()] as [string, string],
+      ['普通输出', row.outputTokens.toLocaleString()] as [string, string],
+      ['推理', row.reasoningOutputTokens.toLocaleString()] as [string, string],
+      ['总 Tokens', tokens(row)] as [string, string],
+      ['估算成本', cost(row)] as [string, string]
     ] : [])
   ];
   return (
     <Drawer open title="请求详情" onClose={close} width="min(480px, 100vw)">
       <dl className="request-facts">
-        {facts.map(([label, value]) => <div key={label}>
-          <dt>{label}</dt><dd>{value ? <Typography.Text copyable={['请求 ID', '会话 ID', '账号引用', '错误码'].includes(label)}>{value}</Typography.Text> : '未记录'}</dd>
+        {facts.map(([label, value, copyValue]) => <div key={label}>
+          <dt>{label}</dt><dd>{value ? (
+            <Typography.Text copyable={
+              copyValue
+                ? { text: copyValue, tooltips: [`复制 ${copyValue}`, '已复制'] }
+                : ['请求 ID', '会话 ID', '账号引用', '错误码'].includes(label)
+            }>
+              {value}
+            </Typography.Text>
+          ) : '未记录'}</dd>
         </div>)}
       </dl>
     </Drawer>
@@ -88,7 +119,7 @@ export default function RequestDetailsSection(props: RequestDetailsProps) {
       searchBy: next !== 'without-session' && searchSession ? 'sessionId' : undefined });
   };
   const options = [...accounts.values()].filter(account => !query.provider || account.provider === query.provider)
-    .map(account => ({ value: account.accountRef, label: `${account.provider} · ${accountName(accounts, account.accountRef)}` }));
+    .map(account => ({ value: account.accountRef, label: formatAccountOptionLabel(account) }));
   const pinned = useMemo(() => parseGatewayWindow(token), [token]);
   const applied = useMemo(() => ({
     accountRef, sessionId, requestId, endpoint,
@@ -171,8 +202,8 @@ function Results({ query, accounts, filters, view }: RequestDetailsProps & { fil
     void loadPage();
     return () => controller.abort();
   }, [query, view, filters, cursor, attempt]);
-  if (error) return <div role="status">{error} <Button onClick={() => retry(attempt + 1)}>重试</Button></div>;
-  if (!page) return <div role="status">正在读取明细…</div>;
+  if (error) return <InlineNote tone="error" action={<Button size="small" type="link" onClick={() => retry(attempt + 1)}>重试</Button>}>{error}</InlineNote>;
+  if (!page) return <HudStateView compact variant="loading" code="SYS // SYNCING" title="正在读取明细…" />;
   const totals = page.totals;
   return <>
     {page.droppedSinceStart > 0 && <div role="status">本次启动后有 {page.droppedSinceStart} 条请求结果未写入，入账数据独立保存。</div>}
@@ -186,11 +217,20 @@ function Results({ query, accounts, filters, view }: RequestDetailsProps & { fil
       <div className="request-line request-heading" aria-hidden>
         <span>时间</span><span>模型 / 账号</span><span>接口 / 耗时</span><span>结果</span><span>Tokens / 估算</span>
       </div>
-      {!page.rows.length && <p role="status">{deliveryViews.some(item => item === view) ? '该范围内没有匹配的请求结果。历史用量请看「网关入账」。' : '该范围内没有匹配的网关入账记录。'}</p>}
+      {!page.rows.length && <HudStateView compact code="NO_REQUESTS" title={deliveryViews.some(item => item === view) ? '该范围内没有匹配的请求结果' : '该范围内没有匹配的网关入账记录'} description={deliveryViews.some(item => item === view) ? '历史用量请查看「网关入账」。' : undefined} />}
       {page.rows.map(item => (
         <button type="button" className="request-line" key={item.rowKey} onClick={() => open(item)}>
           <span>{date(item.timestampMs)}<small>{item.requestId || '未记录 ID'}</small></span>
-          <span title={item.model}>{item.model || '未记录模型'}<small>{[item.provider, accountName(accounts, item.accountRef)].filter(Boolean).join(' · ')}</small></span>
+          <span className="request-model-cell" title={item.model}>
+            <span className="request-model-name">{item.model || '未记录模型'}</span>
+            <AccountIdentityCell
+              accountRef={item.accountRef}
+              account={accounts.get(item.accountRef)}
+              fallbackProvider={item.provider}
+              layout="inline"
+              interactive={false}
+            />
+          </span>
           <span title={item.endpoint}>{item.endpoint || '未记录接口'}<small>{timingLabel(item)}</small></span>
           <span data-outcome={item.outcome}>{outcomeLabel(item)}<small>{item.errorCode || sourceLabel(item)}</small></span>
           <span>{tokens(item)}<small>{cost(item)}</small></span>

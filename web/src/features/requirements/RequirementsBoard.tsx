@@ -820,10 +820,67 @@ function DeviceRequirementsBoard() {
         <div className={styles.heroMain}>
           <span className={styles.eyebrow}>STAGE METRICS // 流水线实时汇总</span>
           <div className={styles.metrics}>
-            <span><strong>{stageCounts.idea}</strong><em>想法</em></span><span><strong>{stageCounts.ready}</strong><em>待排期</em></span>
-            <span><strong>{workspaceSummary.active}</strong><em>执行中</em></span><span><strong>{workspaceSummary.paused}</strong><em>已暂停</em></span>
-            {workspaceSummary.held ? <span><strong>{workspaceSummary.held}</strong><em>结果待核对</em></span> : null}
-            <span><strong>{stageCounts.completed}</strong><em>已完成</em></span><span><strong>{stageCounts.review}</strong><em>Review</em></span><span><strong>{workspaceSummary.done}</strong><em>已验收快照</em></span>
+            <button
+              type="button"
+              className={styles.metricBtn}
+              data-active={stageFilter === 'idea'}
+              onClick={() => setStageFilter(stageFilter === 'idea' ? 'overview' : 'idea')}
+            >
+              <strong>{stageCounts.idea}</strong><em>想法</em>
+            </button>
+            <button
+              type="button"
+              className={styles.metricBtn}
+              data-active={stageFilter === 'ready'}
+              onClick={() => setStageFilter(stageFilter === 'ready' ? 'overview' : 'ready')}
+            >
+              <strong>{stageCounts.ready}</strong><em>待排期</em>
+            </button>
+            <button
+              type="button"
+              className={styles.metricBtn}
+              data-active={stageFilter === 'running'}
+              onClick={() => setStageFilter(stageFilter === 'running' ? 'overview' : 'running')}
+            >
+              <strong>{workspaceSummary.active}</strong><em>执行中</em>
+            </button>
+            <button
+              type="button"
+              className={styles.metricBtn}
+              data-active={stageFilter === 'paused'}
+              onClick={() => setStageFilter(stageFilter === 'paused' ? 'overview' : 'paused')}
+            >
+              <strong>{workspaceSummary.paused}</strong><em>已暂停</em>
+            </button>
+            {workspaceSummary.held ? (
+              <span title="派发结果待核对的任务，请在列表或阶段卡片中打开核对">
+                <strong>{workspaceSummary.held}</strong><em>结果待核对</em>
+              </span>
+            ) : null}
+            <button
+              type="button"
+              className={styles.metricBtn}
+              data-active={stageFilter === 'completed'}
+              onClick={() => setStageFilter(stageFilter === 'completed' ? 'overview' : 'completed')}
+            >
+              <strong>{stageCounts.completed}</strong><em>已完成</em>
+            </button>
+            <button
+              type="button"
+              className={styles.metricBtn}
+              data-active={stageFilter === 'review'}
+              onClick={() => setStageFilter(stageFilter === 'review' ? 'overview' : 'review')}
+            >
+              <strong>{stageCounts.review}</strong><em>Review</em>
+            </button>
+            <button
+              type="button"
+              className={styles.metricBtn}
+              data-active={stageFilter === 'done'}
+              onClick={() => setStageFilter(stageFilter === 'done' ? 'overview' : 'done')}
+            >
+              <strong>{workspaceSummary.done}</strong><em>已验收快照</em>
+            </button>
           </div>
         </div>
         <div className={styles.heroActions}>

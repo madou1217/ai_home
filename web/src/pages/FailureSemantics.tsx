@@ -5,7 +5,6 @@ import type { ProColumns } from '@ant-design/pro-components';
 import {
   CheckCircleOutlined,
   CloseCircleOutlined,
-  CopyOutlined,
   ExclamationCircleOutlined,
   PauseCircleOutlined,
   ReloadOutlined,
@@ -22,10 +21,8 @@ import type {
 import { accountsAPI, configAPI, failureSemanticsAPI } from '@/services/api';
 import type { FailureSemanticsOverrides } from '@/services/api';
 import ProviderIcon from '@/components/chat/ProviderIcon';
-import { buildAccountCliCommand } from '@/features/accounts/AccountCliId';
+import { AccountIdentityCell } from '@/features/accounts/AccountIdentityCell';
 import { FAILURE_KIND_LABELS } from '@/features/account-status/types';
-import { getAccountIdentityLabel } from '@/utils/account-labels';
-import { writeClipboardText } from '@/utils/clipboard';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import SaveActionBar from '@/components/ui/SaveActionBar';
@@ -160,122 +157,6 @@ function resolveSemanticLabel(semantic: string): string {
     || SEMANTIC_DESCRIPTIONS[semantic]?.label
     || '';
 }
-
-function copyText(text: string, successLabel: string) {
-  void writeClipboardText(text)
-    .then(() => message.success(successLabel))
-    .catch(() => message.error('复制失败'));
-}
-
-function resolveAccountHint(account?: Account): string {
-  if (!account) return '';
-  const vendorLabel = String(account.vendor?.vendorLabel || '').trim();
-  const identity = String(getAccountIdentityLabel(account) || '').trim();
-  const usableIdentity = identity && identity !== '账号待识别' && identity !== 'API Key' ? identity : '';
-  if (vendorLabel && usableIdentity && usableIdentity !== vendorLabel) {
-    return `${vendorLabel} · ${usableIdentity}`;
-  }
-  return vendorLabel || usableIdentity;
-}
-
-const HitAccountCell: React.FC<{ row: FailureProvenanceEntry; account?: Account }> = ({ row, account }) => {
-  const resolvedProvider = String(
-    account?.provider || (row.provider && row.provider !== 'all' ? row.provider : '')
-  ).trim();
-  const cliId = String(account?.displayId || '').trim();
-  const cliCommand = account
-    ? buildAccountCliCommand(account)
-    : (resolvedProvider && cliId ? `aih ${resolvedProvider} ${cliId}` : '');
-  const accountHint = resolveAccountHint(account);
-  const hasCliIdentity = Boolean(resolvedProvider && cliId);
-  const refText = row.accountRef || '—';
-
-  if (hasCliIdentity) {
-    const primaryTooltip = accountHint
-      ? `点击复制 ${cliCommand}（${accountHint}）`
-      : `点击复制 ${cliCommand}`;
-    return (
-      <div className={styles.accountCell}>
-        <div className={styles.accountPrimaryRow}>
-          <Tooltip title={primaryTooltip} mouseEnterDelay={0.35}>
-            <button
-              type="button"
-              className={styles.accountPrimaryBtn}
-              aria-label={`复制 ${cliCommand}`}
-              onClick={() => copyText(cliCommand, `已复制：${cliCommand}`)}
-            >
-              <ProviderIcon provider={resolvedProvider} size={14} />
-              <span className={styles.accountPrimaryLabel}>
-                <span className={styles.accountProviderName}>{resolvedProvider}</span>
-                <span className={styles.accountCliNum}>#{cliId}</span>
-              </span>
-              <span className={styles.accountCliBadge}>CLI</span>
-            </button>
-          </Tooltip>
-        </div>
-        {row.accountRef ? (
-          <Tooltip title={`点击复制账号 ID：${row.accountRef}`} mouseEnterDelay={0.35}>
-            <button
-              type="button"
-              className={styles.accountSecondaryBtn}
-              aria-label={`复制账号 ID ${row.accountRef}`}
-              onClick={() => copyText(row.accountRef, `已复制：${row.accountRef}`)}
-            >
-              <span className={styles.accountRefText}>{row.accountRef}</span>
-              <CopyOutlined className={styles.copyHintIcon} />
-            </button>
-          </Tooltip>
-        ) : null}
-      </div>
-    );
-  }
-
-  if (resolvedProvider) {
-    return (
-      <div className={styles.accountCell}>
-        <div className={styles.accountPrimaryRow}>
-          <span className={styles.accountPrimaryStatic} title={accountHint || resolvedProvider}>
-            <ProviderIcon provider={resolvedProvider} size={14} />
-            <span className={styles.accountProviderName}>{resolvedProvider}</span>
-          </span>
-        </div>
-        {row.accountRef ? (
-          <Tooltip title={`点击复制账号 ID：${row.accountRef}`} mouseEnterDelay={0.35}>
-            <button
-              type="button"
-              className={styles.accountSecondaryBtn}
-              aria-label={`复制账号 ID ${row.accountRef}`}
-              onClick={() => copyText(row.accountRef, `已复制：${row.accountRef}`)}
-            >
-              <span className={styles.accountRefText}>{row.accountRef}</span>
-              <CopyOutlined className={styles.copyHintIcon} />
-            </button>
-          </Tooltip>
-        ) : null}
-      </div>
-    );
-  }
-
-  return (
-    <div className={styles.accountCell}>
-      {row.accountRef ? (
-        <Tooltip title={`点击复制账号 ID：${row.accountRef}`} mouseEnterDelay={0.35}>
-          <button
-            type="button"
-            className={styles.accountPrimaryBtn}
-            aria-label={`复制账号 ID ${row.accountRef}`}
-            onClick={() => copyText(row.accountRef, `已复制：${row.accountRef}`)}
-          >
-            <span className={styles.accountRefText}>{row.accountRef}</span>
-            <CopyOutlined className={styles.copyHintIcon} />
-          </button>
-        </Tooltip>
-      ) : (
-        <span className={styles.accountPrimaryStatic}>{refText}</span>
-      )}
-    </div>
-  );
-};
 
 function toServerFailurePolicy(overrides: OverrideShape) {
   return {
@@ -660,7 +541,13 @@ const HitsTableSection: React.FC<HitsTableSectionProps> = ({
       dataIndex: 'accountRef',
       width: 214,
       render: (_: unknown, row: FailureProvenanceEntry) => (
-        <HitAccountCell row={row} account={accountByRef.get(row.accountRef)} />
+        <AccountIdentityCell
+          accountRef={row.accountRef}
+          account={accountByRef.get(row.accountRef)}
+          fallbackProvider={row.provider}
+          layout="stacked"
+          interactive
+        />
       )
     },
     {

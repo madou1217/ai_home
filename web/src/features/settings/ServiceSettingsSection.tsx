@@ -302,9 +302,7 @@ export default function ServiceSettingsSection() {
       : '代理池与 Management Key 立即生效；API Key、监听与端口需重启生效';
 
   return (
-    <div className="settings-grid">
-      <Upstream429RetrySettingCard />
-
+    <div className="settings-service-layout">
       <Form
         form={serverForm}
         disabled={disabled}
@@ -463,6 +461,10 @@ export default function ServiceSettingsSection() {
           />
         </SettingSection>
       </Form>
+
+      <div className="settings-service-side">
+        <Upstream429RetrySettingCard />
+      </div>
     </div>
   );
 }

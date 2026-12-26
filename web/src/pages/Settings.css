@@ -59,6 +59,18 @@
   gap: var(--hos-space-4);
   min-width: 0;
 }
+.settings-service-layout {
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.85fr);
+  gap: var(--hos-space-4);
+  min-width: 0;
+}
+.settings-service-side {
+  position: sticky;
+  top: var(--space-6);
+  min-width: 0;
+}
 .settings-section-form {
   min-width: 0;
 }
@@ -841,8 +853,12 @@
 
 @media (max-width: 1080px) {
   .settings-grid,
-  .settings-basic-columns {
+  .settings-basic-columns,
+  .settings-service-layout {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-service-side {
+    position: static;
   }
 }
 
@@ -993,7 +1009,8 @@
   }
   .settings-panel form .ant-form-item:first-of-type { border-top: none; }
   .settings-grid,
-  .settings-basic-columns { grid-template-columns: 1fr !important; width: 100%; }
+  .settings-basic-columns,
+  .settings-service-layout { grid-template-columns: 1fr !important; width: 100%; }
   .settings-panel form .ant-form-item .ant-form-item-row {
     flex-flow: row nowrap !important;
     align-items: center;

@@ -123,3 +123,14 @@ PE 校验：`WorkBuddy.exe` / `Qoder.exe` Subsystem=2（GUI）；
 恢复」完成。已确认原因：计划任务 `com.meadeo.ai_home` 以普通权限运行（XML 无
 `RunLevel Highest`），`Enable/Restart-NetAdapter` 需要管理员权限，因此该升级步骤
 在默认安装下实际是 no-op；真正恢复来自 Clash 核心重启 + 稳定期校验。
+
+提权（2026-12-26 追加）：`aih server autostart install` 现在用 `schtasks /Create ... /RL HIGHEST`
+注册（失败时退回普通注册再回落启动文件夹），服务进程因此带管理员令牌，
+`Enable/Restart-NetAdapter` 真正生效。真机验证：维修窗口内不再出现
+`restart adapter ... failed`，且重启物理网卡时 SSH 连接被断开（链路真实重启），
+修复在约 15 秒内进入稳定期。
+
+网卡选择（同日修复）：服务提权后默认路由可能先经 Wintun，且 Wi-Fi 与有线同时在线的
+机器上 `Get-NetRoute` 对象没有 `ifMetric` 属性，原排序等于枚举顺序，曾把 TUN 错绑到
+`WLAN 2`。现按 `RouteMetric + Get-NetIPInterface.InterfaceMetric` 取最小者并排除隧道类
+适配器；真机选择结果回到 `以太网`（组合度量 25 < Wi-Fi 30）。

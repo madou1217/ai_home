@@ -519,3 +519,22 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 下一工程步骤是原source alias/mount绑定资格、在线最终runtime选择与held ENTRY→daemon退出→同一close恢复的产品集成；此前任何一次临时文件OS结果都不能代替该链。262144、其余W6及W7→RemoteFS→R16→R17→R18仍开放。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-private-dead-fuse-20261226/`内`original-evidence/`、`local-result-audit.json`、`result-independent-review.json`及`attempts/bbc4e2208005faed3d81fad79699fc62551ed171c429c12966019c3e13aabc76/`。只提交此台账新增hunk，不带入测试用例、运行工件或同伴修改。
+
+
+## 2026-12-26 19:15 续接安全分层与执行器校验修正（仅SOURCE_ONLY）
+
+- owner续接为Codex会话`01a2b205-936e-72f1-9525-b715e18de0cd`，cwd仍为`/Users/model/projects/feature/ai_home`；原会话`01a2a883-391b-7241-8b80-a81cd6cc89d4`及原handoff的R01–R18、98子项、W1–W9、六条最终门禁均继承，不缩减为关闭专项。
+- 通过原会话状态恢复，末两次失败为平台`possible cybersecurity risk`，另有先前`503 server_restarting`；两种中断分别记录。平台内部分类原因不可见，不能推断为产品漏洞，也不能认定下述执行器问题导致该分类。仅对`lib/`、`internal/`、`scripts/`作有超时、文件上限及目录排除的精确字符串检索，未找到同文案生产者；这不是对依赖或上游的穷尽审计。不重放被拦截输入、不更换入口绕过安全限制。
+- 恢复时产品Close-only候选仍是未执行状态：V2源码审查`BLOCKED`、`execution_approved=false`，无正式`product-approval.json`、本地launch/exit、attempts或原始产品结果。提案不当作执行许可；旧时点源像不冒充当前远端状态。
+- 本次仅修ignored执行器的V2-1/2/3：launcher补固定`run-once`参数；新增本地专责`approved_scope.py`，把namespace/observer/tool/trigger、原源摘要/checkpoint/boot、历史claim及UID/GID映射连接到许可哈希所绑定程序中的payload；collector绑定真实回收PID与transport owner及终态request；ledger复核argv、boot、真实exec对象和gate源检查时间。没有改产品源码、协议格式、容量常数、认证规则或并行会话文件。
+- 独立reviewer `01a2b20b-437e-7653-b219-d62dda680796`结论`SOURCE_ONLY / PASS_WITH_NOTES`，三项均`SOURCE_FIXED`，明确`execution_approved=false`。当前manifest SHA `68b624fdf855f01daf0aaf7556c6e03e55eb6ef3644d92d4fe702833a7de0bfa`绑定15件源码/说明；14个Python模块仅作AST解析/内存编译。远端program SHA仍`21bbb1b36b8e1b3fdb6c7e93c743e5d7f1840f1f048f9fc28f9aef190c2b17e3`，没有将其发送执行。
+- review另指出补丁漏带新增模块内容，已补齐。对实际六文件补丁在一次性临时目录真实反向应用、核对V2原始哈希、正向应用并核对当前manifest，四次git apply/check均exit0；临时目录已释放。这是补丁可还原性验证，不是模拟产品测试或真实产品验收，补齐后未另称独立运行期复验。
+- 本阶段没有运行launcher/transport、访问远端产品数据库、mount、故障注入、进程终止、签发/消费许可、修改时钟/全局服务或新增测试用例；旧失败、旧许可与既有证据不覆盖。本次仅允许本台账新增hunk作scoped文档提交，ignored执行器和证据不入Git。
+
+| 顺序门禁 | 本轮可证明的变化 | 仍待完成 / 下一条件 |
+|---|---|---|
+| W6产品Close-only | 执行器三项源码校验缺口修正并独立只读复核 | 未获产品运行结果；须先单独审查新鲜只读准入，核对实际远端状态，再取得匹配固定候选的有效单次许可；不得直接运行旧提案 |
+| W6最高容量/资源、自然时钟及其余项 | 未重放既有失败批次，未改变原门禁 | 262144行、真实时钟窗口及其他原开项仍未验收；13:29/14:02的pending与时钟事实仅为历史，不当作当前远端状态 |
+| W7 → RemoteFS联验 → R16 → R17 → R18 | 原范围与顺序完整保留 | 仍未闭环；本次SOURCE_ONLY、补丁验证不替代真实AWS/平台/Harness业务、长期观测或生产放行 |
+
+证据位于`.test-artifacts/remote-network-closure-20261224/w6-product-close-only-20261226/`：原`source-review.json`/`source-review-v2.json`未改；本次`resume-safety-triage.json`、`source-review-v3-parent-record.json`（明确为主会话记录，独立原文在reviewer会话）、`offline-source-validation-v3.json`、`source-remediation-v3.patch`及`patch-application-validation-v3.json`。完整目标继续active，不据此报告W6或全局完成。

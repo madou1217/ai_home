@@ -651,3 +651,14 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 已起草可逆临停对照方向，但独立方案审查要求补足维护窗口、计时/恢复裕量、timer权限/冲突与异常恢复状态机。**当前未获用户明确同意，不停/重启任何服务、不建restore timer、不改time/frequency/tick**。先作固定服务依赖的只读盘点，防止把全局服务变更误当scratch隔离。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-kernel-clock-query-20261226/`内原attempt、`result-independent-review.json`、`kernel-clock-local-analysis.json`、`controlled-comparison-proposal.json`及`controlled-comparison-plan-review.json`。原W6剩余门禁及后续顺序保持。
+
+
+## 2026-12-26 23:03 固定时间服务盘点完成，下一全局变更仍待明确授权
+
+- 新只读request `e71a3a35-7a76-431b-9c5d-9199bb7c469c`仅盘点固定6个标准unit和13个属性；没有启停/创建服务。原stdout36643B/SHA `23561bf2ddb431ec24cea7b22a45ef83cf265d5c9a786430617d09d98c40b70e`，stderr260B，18个服务查询子进程和1个PowerShell均有实际exit0/reaped/双EOF记录。
+- timesyncd前后均loaded/active/running、MainPID199；BindsTo/PartOf/RequiredBy为实际返回空字符串，WantedBy=sysinit.target。chrony/chronyd/ntp/ntpsec/phc2sys这5个名字均not-found/MainPID0。该范围不排除自定义unit、其它进程/namespace/宿主调时来源；空依赖也不是停服无影响证明。
+- 独立报告SHA `e8e86e50deac5096ded8ae48d590336c45eab9b9321b1cf7aea0338188942181`只签收inventory。单点时钟没有相邻区间，不作零漂移结论；真实内层stderr保留并验证为progress CLIXML。26个原输入未变。
+- 已整理“受控临停/恢复对照”的方向提案，明确其属于共享WSL全局维护，不是scratch隔离。需要用户先同意维护方向；之后还必须固定实际维护窗口、实现hash、恢复计时/裕量、唯一restore timer、异常start-if-needed状态机并独立复核，才可另行申请一次执行许可。当前没有服务变更或timer创建。
+- 停timesyncd不自动撤销此前内核调频，持续偏移也不能单独排除它；恢复同步可能影响同实例其它任务。不得为了容量跑完而改5秒阈值、手动写时间/tick、跨boot拼接自然窗口或重放旧pending操作。原容量active32813/pending32814和natural失败状态保持，完整W6及W7→RemoteFS→R16→R17→R18仍未完成。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-time-service-inventory-20261226/`和`w6-kernel-clock-query-20261226/controlled-comparison-direction-v2.json`。提案不等于人工授权、独立签票或执行。

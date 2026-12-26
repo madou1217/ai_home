@@ -110,3 +110,9 @@ PE 校验：`WorkBuddy.exe` / `Qoder.exe` Subsystem=2（GUI）；
 `lastAction=failed`、消息「写入 Clash TUN 配置失败；未改动 TUN 设置」；
 `enable_tun_mode`/`enable_system_proxy` 均保持原值，网络与 TUN 适配器不受影响；
 恢复可写后手动修复回到 `repaired`。
+
+稳定期校验（2026-12-26 追加）：修复探测通过后再观察 10 秒（每 2.5 秒确认适配器
+在线并刷新状态），期间掉线视为本次修复不稳定，自动升级为重启物理网卡；第二轮
+稳定期仍不过才记 `failed`。真机验证时阶段 1 恰好被后续掉线打断，日志出现
+`TUN adapter dropped during stabilization`，随即升级并在约 70 秒后以
+「重启物理网卡后恢复」回到 `repaired`，状态稳定 `healthy`、baidu/google 200。

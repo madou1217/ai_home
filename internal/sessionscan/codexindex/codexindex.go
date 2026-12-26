@@ -106,6 +106,21 @@ func readSession(path string, modTime time.Time) Session {
 							}
 						}
 					}
+				case "event_msg":
+					// Goal-only sessions have no first response_item user message:
+					// Codex stores the user's objective on thread_goal_updated.
+					if session.Title != "" {
+						continue
+					}
+					var event struct {
+						Type      string `json:"type"`
+						Objective string `json:"objective"`
+					}
+					if json.Unmarshal(entry.Payload, &event) == nil && event.Type == "thread_goal_updated" {
+						if text := strings.Join(strings.Fields(event.Objective), " "); text != "" {
+							session.Title = text
+						}
+					}
 				case "response_item":
 					if session.Title != "" {
 						continue

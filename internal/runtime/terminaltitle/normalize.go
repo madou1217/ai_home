@@ -65,6 +65,12 @@ func NormalizeObservedTitle(value, hostname, project string) string {
 	if text == "" {
 		return ""
 	}
+	// A provider that has no thread title yet writes the cwd basename
+	// (Codex: "ai_home"). That is context, not a session name; let the caller
+	// fall back to the native title.
+	if project = strings.TrimSpace(project); project != "" && strings.EqualFold(text, project) {
+		return ""
+	}
 	lower := strings.ToLower(text)
 	if observedTitleNoise[lower] || observedTitleSlashNoise[lower] || observedTitleGeneric[lower] {
 		return ""

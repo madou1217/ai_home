@@ -144,6 +144,14 @@ func readCodexStateThreadRows(ctx context.Context, db *sql.DB, columns map[strin
 	if columns["first_user_message"] {
 		firstUserExpr = "first_user_message"
 	}
+	nameExpr := "NULL"
+	if columns["name"] {
+		nameExpr = "name"
+	}
+	previewExpr := "NULL"
+	if columns["preview"] {
+		previewExpr = "preview"
+	}
 	updatedAtMsExpr := "NULL"
 	if columns["updated_at_ms"] {
 		updatedAtMsExpr = "updated_at_ms"
@@ -168,7 +176,7 @@ func readCodexStateThreadRows(ctx context.Context, db *sql.DB, columns map[strin
 	if columns["reasoning_effort"] {
 		effortExpr = "reasoning_effort"
 	}
-	query := "SELECT id, cwd, " + titleExpr + ", " + firstUserExpr + ", " + updatedAtMsExpr + ", " + updatedAtExpr + ", " + sourceExpr + ", " + threadSourceExpr + ", " + modelExpr + ", " + effortExpr + " FROM threads"
+	query := "SELECT id, cwd, " + titleExpr + ", " + firstUserExpr + ", " + updatedAtMsExpr + ", " + updatedAtExpr + ", " + sourceExpr + ", " + threadSourceExpr + ", " + modelExpr + ", " + effortExpr + ", " + nameExpr + ", " + previewExpr + " FROM threads"
 	if columns["archived"] {
 		query += " WHERE archived = 0"
 	}
@@ -180,15 +188,19 @@ func readCodexStateThreadRows(ctx context.Context, db *sql.DB, columns map[strin
 	out := make([]CodexStateSession, 0, 32)
 	for rows.Next() {
 		var id, cwd string
-		var title, firstUser, source, threadSource, model, effort sql.NullString
+		var title, firstUser, source, threadSource, model, effort, name, preview sql.NullString
 		var updatedAtMS, updatedAt sql.NullInt64
-		if rows.Scan(&id, &cwd, &title, &firstUser, &updatedAtMS, &updatedAt, &source, &threadSource, &model, &effort) != nil {
+		if rows.Scan(&id, &cwd, &title, &firstUser, &updatedAtMS, &updatedAt, &source, &threadSource, &model, &effort, &name, &preview) != nil {
 			continue
 		}
-		titleText := strings.TrimSpace(title.String)
-		if titleText == "" {
-			titleText = strings.TrimSpace(firstUser.String)
-		}
+		// Codex keeps a user-visible preview even when the generated title and
+		// first user message are empty (goal-only or resumed threads).
+		titleText := firstNonEmpty(
+			strings.TrimSpace(name.String),
+			strings.TrimSpace(title.String),
+			strings.TrimSpace(firstUser.String),
+			strings.TrimSpace(preview.String),
+		)
 		// 标题为空不等于会话不存在：新建会话、后台 thread 和刚恢复的
 		// 会话都可能在首个用户消息落库前就要出现在 ss 里。这里保留
 		// 空标题，由显示层回退到会话 id/项目名。

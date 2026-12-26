@@ -351,3 +351,34 @@ func ReadPreview(ctx context.Context, opts Options, provider, sessionID, project
 }
 
 var _ = os.ErrNotExist
+
+// SessionTitleByID resolves one native session's display title without
+// requiring a project listing. Codex has no project library: its title lives
+// in the per-account state DB (name/title/first user/preview).
+func SessionTitleByID(ctx context.Context, opts Options, provider, sessionID string) string {
+	norm := NormalizeProvider(provider)
+	id := strings.TrimSpace(sessionID)
+	if norm == "" || id == "" {
+		return ""
+	}
+	if norm == "codex" {
+		for _, session := range ListCodexStateSessionsAcrossAccounts(ctx, opts.AIHomeDir, opts.HostHomeDir) {
+			if strings.TrimSpace(session.ID) == id {
+				return strings.TrimSpace(session.Title)
+			}
+		}
+		return ""
+	}
+	projects, err := ListProjects(ctx, opts, norm)
+	if err != nil {
+		return ""
+	}
+	for _, project := range projects {
+		for _, session := range project.Sessions {
+			if strings.TrimSpace(session.ID) == id {
+				return strings.TrimSpace(session.Title)
+			}
+		}
+	}
+	return ""
+}

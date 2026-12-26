@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/madou1217/ai_home/core/providers"
@@ -184,6 +185,25 @@ func (r *Reader) readRows(ctx context.Context, q Query) ([]persistent.SessionRow
 		}
 	}
 	inv.unassigned = paneLocks.unassigned
+	// A hook-bound native id is proved by this pane's own launch token. A
+	// Codex app-server may hold several thread locks at once (goal/subagent
+	// threads); lock ambiguity must not discard the state of the thread this
+	// pane actually reports. Only truly unbound threads are dropped.
+	hookBound := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		if row.NativeIDHook {
+			if id := strings.TrimSpace(row.NativeID); id != "" {
+				hookBound[nativeRowKey(row.Provider, id)] = true
+			}
+		}
+	}
+	// A hook-bound id is not "shared": the multi-lock ambiguity of a Codex
+	// app-server must not hide its title candidate either.
+	for id := range inv.unassigned {
+		if hookBound[nativeRowKey("codex", id)] {
+			delete(inv.unassigned, id)
+		}
+	}
 	// A chat or shared hook must not occupy a native CLI slot in the same cwd,
 	// including the fallback path when process working directories are unreadable.
 	inv.states = slices.DeleteFunc(inv.states, func(state nativeStateSession) bool {

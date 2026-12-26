@@ -111,6 +111,10 @@ func startProviderTerminalTitle(ctx context.Context, opts providerTitleOptions) 
 			case <-stop:
 				return
 			case event := <-wake:
+				// Hook events often coincide with a provider writing its session
+				// title. Drop the native-title cache so the next render can pick
+				// it up immediately instead of waiting for the cache window.
+				facts.invalidateNativeTitle()
 				render(&event)
 			case <-ticker.C:
 				render(nil)
@@ -149,7 +153,7 @@ const (
 	titleBindInterval   = 4 * time.Second
 	titleStateInterval  = 10 * time.Second
 	titleUsageInterval  = 30 * time.Second
-	titleNativeInterval = 2 * time.Minute
+	titleNativeInterval = 20 * time.Second
 )
 
 // providerTitleEvent is one hook-driven session event delivered by the
@@ -559,6 +563,13 @@ func (facts *providerTitleFacts) readUsage(ctx context.Context, now time.Time, a
 	return facts.usage
 }
 
+// invalidateNativeTitle forces the next context build to re-read the native
+// session store (hook events are the freshest signal that a title may exist).
+func (facts *providerTitleFacts) invalidateNativeTitle() {
+	facts.nativeTitleAt = time.Time{}
+	facts.nativeTitleID = ""
+}
+
 // readNativeTitle covers providers whose TUI does not publish an OSC title
 // (AGY). The scan is bounded: it only runs while the pane title is noise, at
 // most once per native session per cache window.
@@ -569,27 +580,15 @@ func (facts *providerTitleFacts) readNativeTitle(ctx context.Context, now time.T
 	facts.nativeTitleID = nativeID
 	facts.nativeTitleAt = now
 	facts.nativeTitle = ""
-	projects, err := sessionread.ListProjects(ctx, sessionread.Options{
+	title := strings.TrimSpace(sessionread.SessionTitleByID(ctx, sessionread.Options{
 		AIHomeDir:   facts.opts.Home,
 		HostHomeDir: facts.opts.HostHome,
-	}, provider)
-	if err != nil {
+	}, provider, nativeID))
+	if title == "" || strings.EqualFold(title, "Warmup") {
 		return ""
 	}
-	for _, project := range projects {
-		for _, session := range project.Sessions {
-			if strings.TrimSpace(session.ID) != nativeID {
-				continue
-			}
-			title := strings.TrimSpace(session.Title)
-			if title == "" || strings.EqualFold(title, "Warmup") {
-				continue
-			}
-			facts.nativeTitle = terminaltitle.Clean(title, terminaltitle.SessionLabelRunes)
-			return facts.nativeTitle
-		}
-	}
-	return ""
+	facts.nativeTitle = terminaltitle.Clean(title, terminaltitle.SessionLabelRunes)
+	return facts.nativeTitle
 }
 
 type routeObservation struct {

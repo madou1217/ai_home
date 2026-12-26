@@ -179,3 +179,20 @@ netcompat 状态 healthy。
 - 真机注入验证：`AIH_NODE_BIN=C:\nonexistent\node.exe` 强制安装失败 →
   `install_exit=1`，原版本与数据恢复、服务 `ready`，失败事务目录被删，新目录进回收区；
   随后一次成功安装 `install_exit=0`，回收区被清理，`pkg/` 只剩当前版本。
+
+## 8. Windows 安装全程静默（2026-12-26）
+
+用户硬性要求：Windows 上所有终端必须静默，安装/提权过程中不得出现任何控制台窗口，
+唯一的系统提示只允许 UAC。
+
+- 单文件安装器改为 GUI 子系统（`-H=windowsgui`）：双击不创建控制台；无控制台时
+  自身与 CLI 输出写入 `%TEMP%\aih-install.log`，CLI 子进程 `HideWindow`。
+- UAC 提权改用 `wscript` 隐藏启动 cmd 包装脚本（`WshShell.Run(...,0,True)`），
+  提权后不再出现控制台窗口；子进程输出与退出码写 `%TEMP%\aih-elevated-install.log`。
+- autostart 与安装器的服务管理命令（schtasks/powershell）统一 `HideWindow`。
+- 解包目录被运行中的服务占用无法删除时，自动解包到同版本备用目录（十六进制后缀），
+  安装提交后由 GC 回收。
+- 真机验证（wscript 隐藏启动安装器、普通权限任务、UAC 点「是」）：
+  `install_exit=0`，`pkg/` 只剩 `1.0.0-win32-x64-1ca9d94c`，server/CLI 哈希与
+  manifest 一致，任务 `HighestAvailable`，`/ui/` 200、netcompat healthy；
+  旧版本清理「3 份历史发行文件（释放 295 MB）」，全程无控制台窗口。

@@ -36,6 +36,7 @@ const (
 var lastTunFallbackAt atomic.Int64
 
 func startWindowsTunWatchdog(ctx context.Context) {
+	log.Printf("[netcompat] Windows TUN watchdog started (interval=%s, cooldown=%s)", tunWatchdogInterval, tunWatchdogCooldown)
 	cleanupAIHNetworkArtifacts()
 	go func() {
 		// 给 Clash/网络栈一点启动时间，避免开机竞争时误判。

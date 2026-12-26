@@ -639,3 +639,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 独立报告SHA `143031ffe2f25a8382cc1bdedc01b3570e09e128e05ebe9535c89169f1afa5bb`仅签收受限诊断，不是完整PASS。下一只读候选修正重复property selector并保存内层stderr原件，同时仅读取内核modes=0时间纪律状态，以区分时钟尺度；没有授权任何时间/频率设置。容量接续与自然窗口仍不放行。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-paired-clock-diagnostic-20261226/`中的原attempt、`result-independent-review.json`及`paired-diagnostic-analysis.json`。完整W6及后续顺序不变。
+
+
+## 2026-12-26 22:59 内核时间纪律只读查询：状态变化已实证，actor仍未归因
+
+- 新只读request `da0c4fc3-81c8-4dfd-9315-f74e001ac1aa`经独立源码/FFI布局复核后单次运行，许可`2f200fd8e20d9ef83b11222806c01eecc0234ab1a6b0d94b90b5adb54279c3ff`。71次adjtimex均为全零输入结构且modes=0，return_state=0/errno=0；这是查询，不是调整。Timex208B布局与固定x/sys Linux AMD64声明一致。
+- 修正的timedatectl重复property取得NTP=yes、NTPSynchronized=yes，timesyncd PID199 active/running，ntp.ubuntu.com对应198.18.0.29、poll32s，packet302→305。只证明本次服务状态，不把包计数增量等同调时次数。
+- Guest wall−monotonic累计+3.276360956～+3.276367337s，host UTC−QPC约+12.2333～+15.7663ms；三个大变化约+1.105/+1.105/+1.066s。内核同时记录9种tick值（9483–10073）、13种freq；11次tick切换和12次组合切换均不与三个大变化同索引，不能直接作因果归属。
+- 本次完整保存内层616B stderr，独立解码为两条PowerShell progress CLIXML（Preparing modules for first use，Completed），不是空stderr；原缺失字节的上次结果没有因此被补写。local owner17274、SSH17275及7个直接子进程退出/EOF、晚回执对应。
+- 原stdout67510B/SHA `d21106048b539de8c2fac074b2d5967af92f2a1113b795391282dea0893554f2`，stderr260B；独立报告SHA `91e25f565ee2f7ebe347121262281975f119747ea0ea9207e8c4ab11e79e0c67`限定签收本次诊断，不证明根因、责任actor、容量、24h/48h或W6通过。
+- 已起草可逆临停对照方向，但独立方案审查要求补足维护窗口、计时/恢复裕量、timer权限/冲突与异常恢复状态机。**当前未获用户明确同意，不停/重启任何服务、不建restore timer、不改time/frequency/tick**。先作固定服务依赖的只读盘点，防止把全局服务变更误当scratch隔离。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-kernel-clock-query-20261226/`内原attempt、`result-independent-review.json`、`kernel-clock-local-analysis.json`、`controlled-comparison-proposal.json`及`controlled-comparison-plan-review.json`。原W6剩余门禁及后续顺序保持。

@@ -85,6 +85,10 @@ type ClientBridge struct {
 	reconnectActive bool
 	reconnectTries  int
 	reconnectNextAt time.Time
+	dormant         bool
+	// intentKey caches the last persisted intent so retry attempts do not
+	// rewrite the same state file every cycle.
+	intentKey string
 }
 
 // NewClientBridge initializes an idle multi-path client bridge.
@@ -165,7 +169,8 @@ func (b *ClientBridge) SetMultipathMode(ctx context.Context, mode MultipathMode)
 	return norm
 }
 
-// Disconnect closes any active remote-desktop bridge cleanly.
+// Disconnect closes any active remote-desktop bridge cleanly and forgets the
+// connect intent, so neither this process nor a later restart reconnects.
 func (b *ClientBridge) Disconnect() {
 	b.mu.Lock()
 	sess := b.session
@@ -178,9 +183,73 @@ func (b *ClientBridge) Disconnect() {
 	}
 	b.connecting = false
 	b.lastErr = ""
+	b.intentKey = ""
+	b.mu.Unlock()
+	clearReconnectIntent(b.homeDir)
+	if sess != nil {
+		sess.close()
+	}
+}
+
+// Shutdown tears the live session down for process exit but keeps the armed
+// intent on disk, so the next server start resumes the channel by itself.
+func (b *ClientBridge) Shutdown() {
+	b.mu.Lock()
+	b.dormant = true
+	sess := b.session
+	b.session = nil
+	b.stopReconnectLoopLocked()
+	if b.connectCancel != nil {
+		b.connectCancel(ErrConnectCanceled)
+	}
+	b.connecting = false
 	b.mu.Unlock()
 	if sess != nil {
 		sess.close()
+	}
+}
+
+// setConnectIntent remembers the request as the durable connection target and
+// persists it when it differs from the last saved intent.
+func (b *ClientBridge) setConnectIntent(req ConnectRequest) {
+	key := req.HostID + "|" + string(req.Mode)
+	b.mu.Lock()
+	b.autoReconnect = true
+	b.dormant = false
+	b.lastReq = req
+	changed := b.intentKey != key
+	b.intentKey = key
+	b.mu.Unlock()
+	if changed {
+		saveReconnectIntent(b.homeDir, ReconnectIntent{Armed: true, HostID: req.HostID, Mode: string(req.Mode)})
+	}
+}
+
+// disarmAutoReconnect drops the intent after a terminal failure: retrying can
+// never fix a wrong profile, and persisting it would replay the mistake on
+// every restart.
+func (b *ClientBridge) disarmAutoReconnect() {
+	b.mu.Lock()
+	b.autoReconnect = false
+	b.stopReconnectLoopLocked()
+	b.intentKey = ""
+	b.mu.Unlock()
+	clearReconnectIntent(b.homeDir)
+}
+
+// ResumeAutoConnect re-arms a persisted intent at process start. The request
+// must carry a route resolver; the retry loop resolves fresh routes each try.
+func (b *ClientBridge) ResumeAutoConnect(req ConnectRequest) {
+	if req.ResolveRoutes == nil || strings.TrimSpace(req.HostID) == "" {
+		return
+	}
+	b.setConnectIntent(req)
+	b.mu.Lock()
+	b.dormant = false
+	idle := b.session == nil
+	b.mu.Unlock()
+	if idle {
+		b.startReconnectLoop(nil)
 	}
 }
 
@@ -235,8 +304,10 @@ const (
 )
 
 func reconnectDelay(attempt int) time.Duration {
-	if attempt < 1 {
-		attempt = 1
+	if attempt <= 1 {
+		// First retry is immediate: a host restart is often back within seconds,
+		// and a controller starting up should try right away.
+		return 0
 	}
 	delay := reconnectBackoffBase
 	for i := 1; i < attempt && delay < reconnectBackoffMax; i++ {
@@ -275,7 +346,7 @@ func retryableConnectError(err error) bool {
 // error that dropped the session; nil when the loop itself observed a failure.
 func (b *ClientBridge) startReconnectLoop(cause error) {
 	b.mu.Lock()
-	if !b.autoReconnect || b.reconnectActive || b.lastReq.ResolveRoutes == nil {
+	if !b.autoReconnect || b.dormant || b.reconnectActive || b.lastReq.ResolveRoutes == nil {
 		b.mu.Unlock()
 		return
 	}
@@ -347,6 +418,7 @@ func (b *ClientBridge) PrepareConnect() (string, func(context.Context, ConnectRe
 	// up, so a failure right now (host restarting, Wi-Fi change) is retried by
 	// the guard instead of leaving the panel stuck in "error".
 	b.autoReconnect = true
+	b.dormant = false
 	b.mu.Unlock()
 	return revision, func(ctx context.Context, req ConnectRequest) (BridgeStatus, error) {
 		return b.connect(ctx, req, revision)
@@ -375,11 +447,23 @@ func (b *ClientBridge) connect(ctx context.Context, req ConnectRequest, revision
 	ctx, cancelConnect := context.WithCancelCause(deadlineCtx)
 	b.connectCancel, b.connecting, b.lastErr = cancelConnect, true, ""
 	b.mu.Unlock()
+	// Arm the durable intent before the first attempt: a host that is restarting
+	// right now must still be retried, and the target must survive a controller
+	// restart (persisted in run/remote-desktop/reconnect-intent.json).
+	b.setConnectIntent(req)
 	// Runs after the status-normalising defer below, so `err` already reflects
-	// cancellation: only genuine failures arm the background retry loop.
+	// cancellation: only genuine failures arm the background retry loop, and
+	// terminal configuration errors drop the intent instead of looping forever.
 	defer func() {
-		if err != nil {
+		if err == nil {
+			return
+		}
+		if retryableConnectError(err) {
 			b.startReconnectLoop(err)
+			return
+		}
+		if !errors.Is(err, ErrConnectCanceled) {
+			b.disarmAutoReconnect()
 		}
 	}()
 	defer func() {

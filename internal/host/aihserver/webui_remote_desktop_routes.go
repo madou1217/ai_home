@@ -41,7 +41,9 @@ func (r *remoteDesktopRuntime) Close() error {
 	}
 	r.localStatus.mu.Unlock()
 	if r.bridge != nil {
-		r.bridge.Disconnect()
+		// Shutdown keeps the armed reconnect intent on disk so the next process
+		// start resumes the desktop channel; Disconnect is the user's choice.
+		r.bridge.Shutdown()
 	}
 	r.connects.Close()
 	if r.host != nil {
@@ -136,7 +138,24 @@ func newRemoteDesktopRuntime(deps webuiRouteDependencies) (*remoteDesktopRuntime
 		{Pattern: remoteDesktopAPIPath + "/credentials", Handler: handler},
 		{Pattern: remoteDesktopAPIPath + "/host/", Handler: handler, SkipPublicAlias: true},
 	}
+	// A controller's connect intent outlives its own process: re-arm it before
+	// the first status poll so a server restart no longer needs a manual click.
+	rt.resumePersistedReconnect()
 	return rt, routes
+}
+
+// resumePersistedReconnect rebuilds the route resolver from the saved intent
+// and arms the background retry loop.
+func (r *remoteDesktopRuntime) resumePersistedReconnect() {
+	intent, ok := rd.LoadReconnectIntent(r.home)
+	if !ok {
+		return
+	}
+	req := r.connectRequest(desktopTarget{HostID: intent.HostID}, intent.HostID)
+	if intent.Mode != "" {
+		req.Mode = rd.MultipathMode(intent.Mode)
+	}
+	r.bridge.ResumeAutoConnect(req)
 }
 
 func (r *remoteDesktopRuntime) handleStatus(w http.ResponseWriter, req *http.Request) {

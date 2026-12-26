@@ -67,6 +67,21 @@ func prepareHarness(input prepareInput) (preparedLaunch, error) {
 // resolveHarnessModels 复刻 fetchGatewayModelCatalog → withModelMetadata →
 // ensureRequestedModel → buildHarnessModelEntries → 选模型。
 func resolveHarnessModels(input prepareInput) ([]harnessModel, string, error) {
+	// 钉选账号时以**该账号自己的可路由模型**为准，而不是全局目录：全局目录里同一
+	// 厂商模型常有展示名（大写）与厂商 ID（小写）两份，客户端按 pattern 匹配可能
+	// 选中展示名，发给上游就是 model not found（CodeBuddy 实测 11102）。
+	if accountModels := pinnedAccountModels(input); len(accountModels) > 0 {
+		entries := make([]gatewayModel, 0, len(accountModels))
+		for _, id := range accountModels {
+			entries = append(entries, gatewayModel{ID: id})
+		}
+		launchModel := strings.TrimSpace(input.RequestedModel)
+		entries = ensureRequestedModel(entries, launchModel, input.Provider, input.Metadata)
+		models := buildHarnessModels(entries, input.Provider, input.Metadata)
+		if len(models) > 0 {
+			return models, selectLaunchModel(models, launchModel), nil
+		}
+	}
 	catalog, err := fetchGatewayModelCatalog(
 		context.Background(),
 		input.Gateway.BaseURL,
@@ -85,6 +100,19 @@ func resolveHarnessModels(input prepareInput) ([]harnessModel, string, error) {
 		return nil, "", errors.New("gateway_model_catalog_empty")
 	}
 	return models, selectLaunchModel(models, launchModel), nil
+}
+
+// pinnedAccountModels 返回钉选账号当前可路由的模型；未钉选或读不到时返回 nil。
+func pinnedAccountModels(input prepareInput) []string {
+	ref := strings.TrimSpace(input.AccountRef)
+	if ref == "" || strings.TrimSpace(input.AIHomeDir) == "" {
+		return nil
+	}
+	models, err := readAccountRoutableModels(context.Background(), input.AIHomeDir, ref)
+	if err != nil || len(models) == 0 {
+		return nil
+	}
+	return models
 }
 
 // firstEnvMap 把 os.Environ 转为可覆盖的 map（保持最后出现的值）。

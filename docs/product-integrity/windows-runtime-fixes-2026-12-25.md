@@ -72,3 +72,35 @@ PE 校验：`WorkBuddy.exe` / `Qoder.exe` Subsystem=2（GUI）；
 
 已知边界：第三方安装器若强行写死 GBK 且输出被截断，流式日志块仍可能短暂出现
 替换符；最终完整输出会按 GB18030 恢复。
+
+## 4. TUN 回环的自动修复守护（netcompat）
+
+`wintun.dll` 修好后仍会遇到第二类故障：mihomo 的 DIRECT/DNS 流量被自己的 TUN
+重新捕获（`reject loopback connection`），表现为打开 TUN 后整机断网、需要
+`netsh winsock reset` + 重启。这条不能靠用户手工维护，已做成 `internal/runtime/netcompat`
+常驻守护（仅 Windows，`cmd/aih-server` 启动时拉起）：
+
+- **检测**：Clash core 日志目录 ACL 只允许 SYSTEM/Administrators，用户会话的 server
+  读不到日志，因此主判据改为「TUN 已启用 + Meta Tunnel 适配器不在 Up + 真实 HTTP
+  探测连续失败两次」；日志标记只在可读时作为提前发现。
+- **修复**（允许改 Clash 配置）：在 `profiles/Script.js` 注入带标记的 TUN 覆盖块
+  （`interface-name`、IP DNS、mixed 栈、strict-route、proxy server 域名走 fake-ip 过滤）；
+  显式 Enable 被禁用的 Wintun 适配器（禁用状态下整机 DNS 全部失败，核心重启不会恢复）；
+  重启 Clash Verge；仍不通则 Enable+重启物理网卡；最后仍失败则关闭 TUN、保留系统代理。
+  全程不重启系统。
+- **状态契约**：`run/netcompat/windows-tun.json` + `GET/POST /v1/management/webui/netcompat[/repair]`，
+  WebUI 出口池页用一行紧凑状态（标签、说明、网卡、上次检查、上次修复、立即修复），
+  不使用大块提示卡。自动修复成功后保留 `lastAction=repaired` 供用户回看。
+
+真机踩到并修复的两个 bug：
+
+1. 用 `cmd /c start "" "<exe>"` 启动 Clash Verge 时，cmd 不按 CommandLineToArgvW
+   解析引号，Go 的转义让 `start` 永久挂住，状态停在“正在重启 Clash”。改为直接
+   `Start()` GUI 并 `Release()`，不等待。
+2. 被禁用的适配器上 `Restart-NetAdapter` 会阻塞；所有 PowerShell 步骤加 20s 超时，
+   重启物理网卡前先 `Enable-NetAdapter`。
+
+真机验证（远程把 Clash 适配器设为 Disabled 后完全不干预）：约 40s 检测到异常，
+约 1 分钟状态 `repaired`，适配器 Up，baidu/google 均 200，`lastAction=repaired`；
+随后保持 `healthy`。日志：
+`TUN adapter state: Clash:Disabled` → `Clash Verge launched` → `已自动修复 TUN`。

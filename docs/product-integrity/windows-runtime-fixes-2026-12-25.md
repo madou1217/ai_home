@@ -151,3 +151,17 @@ netcompat 的网卡 Enable/Restart 会静默失败。现在 `aih install` 在 Wi
 日志 `[aih] 安装需要管理员权限，正在请求 UAC 确认…` → `install_exit=0`，
 服务立即 ready；新注册任务 `RunLevel=HighestAvailable`，server 哈希与包内一致，
 netcompat 状态 healthy。
+
+## 6. 发行包安装端到端验证（2026-12-26 最终版）
+
+- 安装期 node 发现：双击环境里 nvm 符号链接可能失效，PATH 解析不到 node 会让安装
+  校验 `autostart_node_unavailable` 失败。`distributioninstall` 在 PATH 之外补探
+  `NVM_HOME`/`%LOCALAPPDATA%\nvm`/`%APPDATA%\nvm` 各版本目录、`Program Files\nodejs`、
+  Volta、scoop，找到后固定给服务。
+- 提权子进程输出：UAC 子进程控制台不可见，提权脚本把输出与退出码写入
+  `%TEMP%\aih-elevated-install.log`；UAC 被取消时父进程明确报
+  「安装需要管理员权限，UAC 确认被取消」，旧服务保持运行。
+- 真机结果（release 5，`schtasks /rl limited` 模拟双击）：UAC 确认后
+  `install_exit=0`，pkg 切换到 `1.0.0-win32-x64-44432930`，旧版本与旧安装备份自动清理，
+  任务 `RunLevel=HighestAvailable`，server/CLI 哈希与 manifest 一致，`/ui/` 200，
+  netcompat healthy；UAC 取消的那次失败没有影响运行中的旧服务。

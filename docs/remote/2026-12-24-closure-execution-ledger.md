@@ -425,3 +425,12 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 全部新增实现仅为ignored证据目录内本任务执行器，没有修改产品或同伴源码、没有新增测试用例。262144目标、完整W6及W7→RemoteFS→R16→R17→R18继续保持未完成。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-capacity-continuation-20261226/transport/5ae88d09245e783a9440de30183185623ee302da35cd4207bfa056dc2485f43f-{prepare,start}/`、同目录`-observe-2749c427-85ba-4074-b8e2-b67b6ded6413/`及`running-checkpoint-1245.json`。新只读前置为`w6-capacity-preflight-refresh-1236/attempts/2554640486d2a1453d3c6e7f9f283807df8eefb3cb92a75224776e9efe78bef6/`；自然原日志见`w6-natural-clock-diagnostic-20261226/collected/`。本阶段仅本台账新增hunk交付。
+
+
+## 2026-12-26 12:52 WSL时钟配置候选已取证，未变更全局服务
+
+- 一次独立批准的只读查询实际完成：4255B原stdout，SHA `836360687c0d2ff0e8cab0b4ba9cdcccaa9b812da4521e470c636d2efc7df94c`；SSH回收、两PIPE EOF、同FD封口及本地claim释放均核对。`adjtimex`严格modes=0，前后result=0/errno=0，没有设置时钟或tick/freq。
+- 现场为systemd PID1、clocksource=tsc、`hyperv_timesync_implicit=Y`，并存在PID125、截断comm=`systemd-timesyn`。这符合Canonical所提示的潜在双同步来源风险配置；但尚未完成unit/MainPID/可执行文件身份绑定，不能断言两者实际争用导致了原5.57秒偏移，更不能宣称底层根因已彻底修复。
+- 21点覆盖20.021931138秒，端点wall-minus-monotonic为-85ns，全部固定origin偏差绝对界不超过4737ns。该短样本稳定不替代全新24h，也不抹掉原失败。当前容量批次继续；没有停止服务、改NTP/clocksource、重启WSL或重启旧observer。任何全局校时服务的可逆验证须在当前owner真正终态、源锁释放及明确维护授权之后另行执行。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-linux-clock-state-20261226/attempts/080fff9de5e2c3e575ac1f9680053858b67306307be300d84c1e0a20f5d17b44/`。独立review turn `01a2b0b1-f177-7c41-9071-626e12cf7e76`仅签收上述读证据与候选边界，不是长期时钟或W6验收。本阶段仅本台账新增hunk交付。

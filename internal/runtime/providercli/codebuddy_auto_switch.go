@@ -9,11 +9,15 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/term"
 
 	runtimeapp "github.com/madou1217/ai_home/application/accountruntime"
 	accountapp "github.com/madou1217/ai_home/application/accounts"
@@ -77,10 +81,18 @@ type codebuddyAutoSwitchProxy struct {
 	// initialProviderID 是本次启动的站点；非推理路径始终按它原样透传，
 	// 避免把标题/用量等旁路请求切到另一站点。
 	initialProviderID string
-	client            *http.Client
-	registry          *runtimeapp.Registry
-	logger            io.Writer
-	now               func() time.Time
+	// initial 是启动时的账号：它的凭据由官方 CLI 自己持有并轮换，
+	// 代理不覆盖 CLI 送来的身份头。
+	initial  autoSwitchAccount
+	client   *http.Client
+	registry *runtimeapp.Registry
+	// notice 只在 stderr 不是终端时写换号提示；交互 TUI 下保持沉默，
+	// 否则会打断官方 CLI 的整屏渲染造成闪烁。
+	notice io.Writer
+	// logPath 是换号事件的落盘日志（<AIH_HOME>/logs/codebuddy-auto-switch.log）。
+	logPath string
+	logMu   sync.Mutex
+	now     func() time.Time
 
 	mu       sync.RWMutex
 	current  autoSwitchAccount
@@ -129,9 +141,11 @@ func (runner *Runner) newCodeBuddyAutoSwitch(
 		aiHomeDir:         runner.aiHomeDir,
 		pool:              launchselection.ProviderPool(providerID),
 		initialProviderID: providerID,
+		initial:           initial,
 		client:            runner.httpClient,
 		registry:          registry,
-		logger:            runner.stderr,
+		notice:            autoSwitchNoticeWriter(runner.stderr),
+		logPath:           autoSwitchLogPath(runner.aiHomeDir),
 		now:               time.Now,
 		current:           initial,
 		lastUsed:          make(map[string]int64),
@@ -332,16 +346,21 @@ func (proxy *codebuddyAutoSwitchProxy) forward(
 	// 让 Transport 自行协商 gzip 并透明解压：429 信封必须可读才能判定是否换号。
 	// 若把 CLI 的 Accept-Encoding: gzip 原样转发，传输层不会解压，正文不可解析。
 	request.Header.Del("Accept-Encoding")
-	request.Header.Set("Authorization", "Bearer "+account.token)
-	if strings.TrimSpace(account.uid) != "" {
-		request.Header.Set(codebuddyfamilyrelay.UserIDHeader, account.uid)
+	if proxy.isInitialAccount(account) && strings.TrimSpace(incoming.Header.Get("Authorization")) != "" {
+		// 启动账号的凭据由官方 CLI 自己刷新：沿用它在本次请求里刚送来的身份，
+		// 否则代理缓存的旧 token 会覆盖 CLI 刚轮换的一代。
 	} else {
-		request.Header.Del(codebuddyfamilyrelay.UserIDHeader)
-	}
-	if strings.TrimSpace(account.domain) != "" {
-		request.Header.Set(codebuddyfamilyrelay.DomainHeader, account.domain)
-	} else {
-		request.Header.Del(codebuddyfamilyrelay.DomainHeader)
+		request.Header.Set("Authorization", "Bearer "+account.token)
+		if strings.TrimSpace(account.uid) != "" {
+			request.Header.Set(codebuddyfamilyrelay.UserIDHeader, account.uid)
+		} else {
+			request.Header.Del(codebuddyfamilyrelay.UserIDHeader)
+		}
+		if strings.TrimSpace(account.domain) != "" {
+			request.Header.Set(codebuddyfamilyrelay.DomainHeader, account.domain)
+		} else {
+			request.Header.Del(codebuddyfamilyrelay.DomainHeader)
+		}
 	}
 	for name, value := range codebuddyfamilyrelay.IdentityHeaders(account.providerID, account.uid, account.domain) {
 		if strings.TrimSpace(request.Header.Get(name)) == "" {
@@ -659,11 +678,75 @@ func (proxy *codebuddyAutoSwitchProxy) waitUntil(ctx context.Context, until time
 	}
 }
 
+func (proxy *codebuddyAutoSwitchProxy) isInitialAccount(account autoSwitchAccount) bool {
+	return account.ref == proxy.initial.ref &&
+		strings.EqualFold(account.providerID, proxy.initial.providerID)
+}
+
 func (proxy *codebuddyAutoSwitchProxy) logf(format string, args ...any) {
-	if proxy == nil || proxy.logger == nil {
+	if proxy == nil {
 		return
 	}
-	_, _ = fmt.Fprintf(proxy.logger, "[aih] "+format+"\n", args...)
+	message := fmt.Sprintf(format, args...)
+	if proxy.notice != nil {
+		_, _ = fmt.Fprintf(proxy.notice, "[aih] %s\n", message)
+	}
+	proxy.appendLogLine(message)
+}
+
+// appendLogLine 把换号事件追加到落盘日志；失败不影响换号本身。
+func (proxy *codebuddyAutoSwitchProxy) appendLogLine(message string) {
+	if proxy == nil || proxy.logPath == "" {
+		return
+	}
+	proxy.logMu.Lock()
+	defer proxy.logMu.Unlock()
+	file, err := os.OpenFile(proxy.logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return
+	}
+	defer file.Close()
+	_, _ = fmt.Fprintf(
+		file,
+		"%s [pid %d] %s\n",
+		proxy.now().Format("2006-01-02 15:04:05"),
+		os.Getpid(),
+		message,
+	)
+}
+
+// autoSwitchLogPath 返回换号日志路径；目录不可创建时返回空串（只落内存）。
+func autoSwitchLogPath(aiHomeDir string) string {
+	directory := filepath.Join(aiHomeDir, "logs")
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		return ""
+	}
+	return filepath.Join(directory, "codebuddy-auto-switch.log")
+}
+
+// autoSwitchNoticeWriter 只在 stderr 不是终端时保留提示输出。
+//
+// 官方 CLI 是整屏重绘的 TUI：在它拥有终端时往 stderr 写一行，会打断渲染并
+// 造成可感知的闪烁，因此交互模式一律沉默，事件只进日志文件。
+func autoSwitchNoticeWriter(writer io.Writer) io.Writer {
+	if writer == nil || autoSwitchWriterIsTerminal(writer) {
+		return nil
+	}
+	return writer
+}
+
+func autoSwitchWriterIsTerminal(writer io.Writer) bool {
+	for writer != nil {
+		if fd, ok := writer.(interface{ Fd() uintptr }); ok {
+			return term.IsTerminal(int(fd.Fd()))
+		}
+		unwrapper, ok := writer.(interface{ Unwrap() io.Writer })
+		if !ok {
+			return false
+		}
+		writer = unwrapper.Unwrap()
+	}
+	return false
 }
 
 func autoSwitchAdjustedWeight(account autoSwitchAccount, now time.Time) float64 {

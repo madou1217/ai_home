@@ -4,6 +4,7 @@ import type { ProColumns } from '@ant-design/pro-components';
 import { CopyOutlined, QuestionCircleOutlined } from '@ant-design/icons';
 
 import ProviderIcon, { providerNames } from '@/components/chat/ProviderIcon';
+import HudStateView from '@/components/hud/HudStateView';
 import HudSkeleton from '@/components/ui/HudSkeleton';
 import { AccountIdentityCell } from '@/features/accounts/AccountIdentityCell';
 import ListTable from '@/components/ui/ListTable';

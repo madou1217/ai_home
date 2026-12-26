@@ -138,6 +138,7 @@ var providerActionSubcommands = map[string][]string{
 
 // providerActionFlags 按动作名声明通用选项。
 var providerActionFlags = map[string][]string{
+	"relay":         {"--model", "-m"},
 	"usage":         {"--refresh", "--preflight", "-j"},
 	"install":       {"--proxy"},
 	"update":        {"--proxy"},

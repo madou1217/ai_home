@@ -16,14 +16,17 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/internal/host/aihcli"
+	opencodecontent "github.com/madou1217/ai_home/internal/host/aihdefault/content/opencode"
 	"github.com/madou1217/ai_home/internal/runtime/providercli"
 )
 
@@ -43,13 +46,29 @@ func runOpenCodeRelay(args []string) int {
 	}
 
 	accountToken, model, forwarded, parseErr := parseOpenCodeRelayArgs(args)
+	explicitModel := model != ""
 	if parseErr != nil {
 		_, _ = fmt.Fprintln(os.Stderr, "aih:", parseErr)
 		return 2
 	}
+	// 兼容补全产出的两段式账号：relay <provider> <id>。
+	if accountToken == "" && len(forwarded) >= 2 && isProviderNameToken(forwarded[0]) && isRelayCLIAccountID(forwarded[1]) {
+		accountToken = strings.ToLower(forwarded[0]) + ":" + forwarded[1]
+		forwarded = forwarded[2:]
+	}
+	// 不指定 --model 时按 AIH Server 的模型目录选默认型号（复用宿主网关配置的
+	// 选择规则：家族优先 + 版本号最大），与 aih 托管的 opencode 网关配置一致。
+	models, modelsErr := fetchOpenCodeRelayModels(ctx, defaults)
+	if modelsErr != nil && model == "" {
+		_, _ = fmt.Fprintln(os.Stderr, "aih: 读取 AIH Server 模型目录失败:", modelsErr)
+		return 1
+	}
 	if model == "" {
-		_, _ = fmt.Fprintln(os.Stderr, "aih: relay 需要 --model 指定网关模型（例如 --model glm-5.3；网关模型清单见 /v1/models）")
-		return 2
+		model = opencodecontent.DefaultModel(models)
+	}
+	if model == "" {
+		_, _ = fmt.Fprintln(os.Stderr, "aih: AIH Server 没有可用模型，无法 relay")
+		return 1
 	}
 	accountRef, refErr := resolveOpenCodeRelayAccount(ctx, defaults, accountToken)
 	if refErr != nil {
@@ -57,7 +76,7 @@ func runOpenCodeRelay(args []string) int {
 		return 2
 	}
 
-	content, buildErr := openCodeRelayConfig(defaults.BaseURL, defaults.ClientKey, model, accountRef)
+	content, buildErr := openCodeRelayConfig(defaults.BaseURL, defaults.ClientKey, model, accountRef, models, explicitModel)
 	if buildErr != nil {
 		_, _ = fmt.Fprintln(os.Stderr, "aih:", buildErr)
 		return 1
@@ -108,6 +127,28 @@ func parseOpenCodeRelayArgs(args []string) (string, string, []string, error) {
 		}
 	}
 	return accountToken, model, forwarded, nil
+}
+
+// isProviderNameToken 报告 token 是否是已知 Provider 名（relay 两段式账号的第一段）。
+func isProviderNameToken(value string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(value))
+	if normalized == "" || normalized != value {
+		return false
+	}
+	return launchProviders[normalized]
+}
+
+// isRelayCLIAccountID 报告两段式账号的第二段是否是数字别名或 acct_ 引用。
+func isRelayCLIAccountID(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" || trimmed != value {
+		return false
+	}
+	if opencodeRelayAccountRefPattern.MatchString(trimmed) {
+		return true
+	}
+	_, err := accountcore.ParseCLIAccountID(trimmed)
+	return err == nil
 }
 
 // isOpenCodeRelayAccountToken 只把明确像账号的 token 当成账号参数，
@@ -170,58 +211,107 @@ func resolveOpenCodeRelayAccount(ctx context.Context, defaults aihcli.LocalGatew
 	return "", errors.New("解析账号别名失败: 响应里没有 accountRef")
 }
 
-// openCodeRelayConfig 生成 opencode 的自定义 provider 配置（OpenAI 兼容指向本机网关）。
-func openCodeRelayConfig(baseURL, clientKey, model, accountRef string) (string, error) {
-	options := map[string]any{
-		"baseURL": strings.TrimSuffix(baseURL, "/") + "/v1",
-		"apiKey":  clientKey,
+// fetchOpenCodeRelayModels 读取 AIH Server 的模型目录（OpenAI /v1/models）。
+func fetchOpenCodeRelayModels(ctx context.Context, defaults aihcli.LocalGatewayDefaults) ([]string, error) {
+	endpoint := strings.TrimSuffix(defaults.BaseURL, "/") + "/v1/models"
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
 	}
+	request.Header.Set("Authorization", "Bearer "+defaults.ClientKey)
+	client := &http.Client{Timeout: 15 * time.Second}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("模型目录返回 %s", response.Status)
+	}
+	var payload struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&payload); err != nil {
+		return nil, err
+	}
+	models := make([]string, 0, len(payload.Data))
+	for _, entry := range payload.Data {
+		if id := strings.TrimSpace(entry.ID); id != "" {
+			models = append(models, id)
+		}
+	}
+	return models, nil
+}
+
+// openCodeRelayConfig 用宿主网关的同一份配置构造器生成 provider.aih。
+//
+// 模型清单、默认型号选择（家族优先 + 版本号最大）以及 provider 标记都复用
+// internal/host/aihdefault/content/opencode，避免 CLI 与托管配置各写一套规则。
+func openCodeRelayConfig(baseURL, clientKey, model, accountRef string, models []string, explicitModel bool) (string, error) {
+	parsed, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil || parsed.Hostname() == "" {
+		return "", errors.New("本机网关地址无效")
+	}
+	port := 80
+	if parsed.Scheme == "https" {
+		port = 443
+	}
+	if rawPort := parsed.Port(); rawPort != "" {
+		if value, convErr := strconv.Atoi(rawPort); convErr == nil {
+			port = value
+		}
+	}
+	list := append([]string(nil), models...)
+	found := false
+	for _, id := range list {
+		if id == model {
+			found = true
+			break
+		}
+	}
+	if !found {
+		list = append(list, model)
+	}
+	content, err := opencodecontent.BuildGatewayConfig(os.Getenv("OPENCODE_CONFIG_CONTENT"), opencodecontent.Gateway{
+		Server: opencodecontent.ServerConfig{Host: parsed.Hostname(), Port: port, ClientKey: clientKey},
+		Models: list,
+	})
+	if err != nil {
+		return "", fmt.Errorf("生成 opencode 网关配置失败: %w", err)
+	}
+	if !explicitModel && accountRef == "" {
+		// 托管构造器已经把默认型号指向 DefaultModel(models)，无需再改写。
+		return content, nil
+	}
+	var document map[string]any
+	if json.Unmarshal([]byte(content), &document) != nil {
+		return "", errors.New("宿主 OPENCODE_CONFIG_CONTENT 含注释，无法注入 relay 账号/模型；请先清空该变量")
+	}
+	document["model"] = opencodecontent.GatewayProviderID + "/" + model
 	if accountRef != "" {
+		provider, _ := document["provider"].(map[string]any)
+		if provider == nil {
+			provider = map[string]any{}
+			document["provider"] = provider
+		}
+		aih, _ := provider[opencodecontent.GatewayProviderID].(map[string]any)
+		if aih == nil {
+			return "", errors.New("opencode 网关配置缺少 provider.aih")
+		}
+		options, _ := aih["options"].(map[string]any)
+		if options == nil {
+			options = map[string]any{}
+			aih["options"] = options
+		}
 		options["headers"] = map[string]string{"X-Account-Ref": accountRef}
-	}
-	document := map[string]any{
-		"model": "aih/" + model,
-		"provider": map[string]any{
-			"aih": map[string]any{
-				"npm":     "@ai-sdk/openai-compatible",
-				"name":    "AIH Server",
-				"options": options,
-				"models":  map[string]any{model: map[string]any{}},
-			},
-		},
 	}
 	encoded, err := json.Marshal(document)
 	if err != nil {
 		return "", err
 	}
-	// 合并宿主已有的 OPENCODE_CONFIG_CONTENT（保留用户的其它配置）。
-	existing := strings.TrimSpace(os.Getenv("OPENCODE_CONFIG_CONTENT"))
-	if existing == "" {
-		return string(encoded), nil
-	}
-	var merged map[string]any
-	if json.Unmarshal([]byte(existing), &merged) != nil {
-		return string(encoded), nil
-	}
-	var ours map[string]any
-	_ = json.Unmarshal(encoded, &ours)
-	for key, value := range ours {
-		merged[key] = value
-	}
-	// provider 需要逐项合并，避免覆盖宿主其它自定义 provider。
-	if existingProviders, ok := merged["provider"].(map[string]any); ok {
-		if oursProviders, ok := ours["provider"].(map[string]any); ok {
-			for key, value := range oursProviders {
-				existingProviders[key] = value
-			}
-			merged["provider"] = existingProviders
-		}
-	}
-	combined, err := json.Marshal(merged)
-	if err != nil {
-		return "", err
-	}
-	return string(combined), nil
+	return string(encoded), nil
 }
 
 // openCodeRelayEnvironment 只保留宿主基础环境，清掉 opencode 凭据/配置变量后注入 relay 配置。

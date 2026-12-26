@@ -184,7 +184,7 @@ func supportsAihServerProfile(id string) bool {
 // 只有 Codex / Claude / CodeBuddy 家族能由 Go 规划网关启动。
 func providerSupportsGatewayRelay(id string) bool {
 	normalized := normalizeProviderID(id)
-	if normalized == "codex" || normalized == "claude" {
+	if normalized == "codex" || normalized == "claude" || normalized == "opencode" {
 		return true
 	}
 	return providers.IsCodeBuddyFamilyProvider(normalized)

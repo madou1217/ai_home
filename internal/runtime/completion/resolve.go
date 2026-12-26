@@ -108,6 +108,29 @@ func normalizePriorValues(prior []string) []string {
 
 // resolveModelTarget 从「旗标之前的词」里定位 provider 与账号位。
 func resolveModelTarget(prior []string) (string, string) {
+	// relay：模型必须由网关路由，与客户端 Provider 无关。没有固定账号时按账号池
+	// 出候选（全部 Provider 的账号模型）；固定账号为 provider:id 时收窄到该
+	// Provider，acct_… 引用则按账号取。
+	if relayIndex := lastIndexOf(prior, "relay"); relayIndex > 0 && isProviderName(prior[0]) {
+		head := strings.ToLower(strings.TrimSpace(prior[0]))
+		token := strings.TrimSpace(at(prior, relayIndex+1))
+		if token != "" && !strings.HasPrefix(token, "-") {
+			if isProviderName(token) {
+				next := strings.TrimSpace(at(prior, relayIndex+2))
+				if next != "" && !strings.HasPrefix(next, "-") {
+					return strings.ToLower(token), next
+				}
+				return strings.ToLower(token), ""
+			}
+			if accountTokenPattern.MatchString(token) {
+				// acct_… 自带 Provider 归属；Provider 留空按账号模型出候选。
+				return "", token
+			}
+			return head, token
+		}
+		// 账号池：网关可路由的全部模型。
+		return "", ""
+	}
 	providerIndex := lastIndexOf(prior, "--provider")
 	provider := ""
 	providerAt := -1

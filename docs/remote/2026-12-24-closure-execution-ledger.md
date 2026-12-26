@@ -403,3 +403,13 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 此为同一W6自然老化专项的新观察窗口，不代替R17全系统24/48h，不改变第三条仍是当前head的事实，不直接授权归档。完整W6、262144最大行及后续W7→RemoteFS→R16→R17→R18继续保持未完成。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-natural-observer-transfer-20261226/attempts/4398e6651477c4e6728ce9a067c3deec6ef77f2ec16276dc007dda3f205fdcaf-{prepare,start}/`；`w6-natural-observer-readiness-20261226/attempts/30a4ae18a11a233c3f140dea1457eb47bb5a67ab194eb04520e87f8faa586977/`的1312B原状态输出SHA `622b6135d6a71b28c38304bb8d6614d4396e51d91225a578c37036c47a1ba44e`；`w6-natural-observer-crossboot-20261226/running-observer-checkpoint.json`。本阶段仅本台账新增hunk交付，未新增测试用例或更改同伴代码。
+
+
+## 2026-12-26 12:19 自然观察时钟失败已实证，原窗口不计入验收
+
+- 新一次独立许可下只读取证成功，实际采样时间12:19:01.949439 +08:00；原PID1526已不存在，保存handle仍对应原operation `0d4c7e77-fddd-4ba6-a0ea-f2f33d6076bc`与原start1232599。handle为`stopped-inspect-no-replay`，clock component为`stopped-clock-component-no-replay`，错误为`Five-second clock continuity guard failed`。12:16:26.663843只是handle更新时间，不冒充精确故障样本时间。
+- 这使12:06开始的新完整自然窗口失效：此前写出的2026-12-27 12:06最早下界不再是有效预计完成时间。12:11曾存活的历史结论保留，但此窗口未满24h，不给予任何合格区间信用；未放宽5秒守卫，未重启observer、未改旧票或归档当前head。
+- 1610B原stdout的SHA为`03748e06239f021f4435a09e83bb300888522053b693e467abb243af0c5879a6`。独立review核对SSH退出、双PIPE EOF、同FD封口、close_errors为空及本地transport claim释放；这不等于observer/source claim释放或最终源像已验收。精确漂移幅度、时钟原因及这些终态仍待完整原journal和有限宿主取证。
+- 容量源与natural源分离，上一批A60008/B60004的已签收事实不受此次窗口失败影响。新容量段尚在只读preflight及源码审查，未部署或执行；完整262144目标和W6→W7→RemoteFS→R16→R17→R18仍保持未完成。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-natural-observer-readiness-1217/attempts/9194864c3e8fde38d30ee7a7d937411394ec3b11daa9e4ee3844dbdca00abdce/`及同目录上一级`independent-failed-window-record.json`。本阶段仅本台账新增hunk交付，不含测试用例、产品源码或同伴修改。

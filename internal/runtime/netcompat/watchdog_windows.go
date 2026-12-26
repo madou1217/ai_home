@@ -182,9 +182,17 @@ func repair(aiHomeDir string) Status {
 	_ = setYAMLBoolean(verge, "enable_tun_mode", true)
 	_ = setYAMLBoolean(verge, "enable_system_proxy", true)
 	status.TUNEnabled = true
-	status.Message = "已应用网卡绑定与 IP DNS，正在重启 Clash"
+	status.Message = "已应用网卡绑定与 IP DNS，正在启用 TUN 适配器"
+	writeStatus(aiHomeDir, status)
+	// Windows 上被禁用的 Wintun 适配器不会因为核心重启而恢复，必须显式 Enable。
+	enableClashTunAdapter()
+	status.Message = "正在重启 Clash"
+	status.LastCheckAt = nowMillis()
 	writeStatus(aiHomeDir, status)
 	restartClashVerge()
+	status.Message = "Clash 已启动，正在等待 TUN 就绪"
+	status.LastCheckAt = nowMillis()
+	writeStatus(aiHomeDir, status)
 	if waitHealthy(18 * time.Second) {
 		status.State = "repaired"
 		status.Message = "已自动修复 TUN（网卡绑定 + IP DNS + 重启 Clash）"
@@ -368,16 +376,38 @@ func restartClashVerge() {
 	command.SysProcAttr = hiddenWindowAttr()
 	_ = command.Run()
 	time.Sleep(2 * time.Second)
+	launchClashVerge()
+}
+
+// launchClashVerge 直接启动 GUI 且不等待。此前用 `cmd /c start` 启动，
+// cmd 的引号解析与 Go 的参数转义不一致，导致 start 一直挂住，修复流程停死。
+func launchClashVerge() {
 	exe := filepath.Join(programFilesDir(), "Clash Verge", "clash-verge.exe")
 	if _, err := os.Stat(exe); err != nil {
 		log.Printf("[netcompat] Clash Verge executable not found: %s", exe)
 		return
 	}
-	launch := exec.Command("cmd.exe", "/d", "/s", "/c", `start "" "`+exe+`"`)
-	launch.SysProcAttr = hiddenWindowAttr()
-	if err := launch.Run(); err != nil {
+	launch := exec.Command(exe)
+	launch.Dir = filepath.Dir(exe)
+	if err := launch.Start(); err != nil {
 		log.Printf("[netcompat] restart Clash Verge failed: %v", err)
+		return
 	}
+	_ = launch.Process.Release()
+	log.Printf("[netcompat] Clash Verge launched")
+}
+
+// enableClashTunAdapter 启用（或重建）Wintun TUN 适配器。适配器被禁用时
+// 整个系统网络会断（DNS 都无法解析），而且核心重启不会自动恢复该状态。
+func enableClashTunAdapter() {
+	script := `$a = Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceDescription -match 'Meta Tunnel|Wintun' } | Select-Object -First 1; ` +
+		`if ($a) { if ($a.Status -eq 'Disabled') { Enable-NetAdapter -Name $a.Name -Confirm:$false -ErrorAction SilentlyContinue }; Write-Output ($a.Name + ':' + $a.Status) } else { Write-Output 'MISSING' }`
+	output, err := runPowerShell(script)
+	if err != nil {
+		log.Printf("[netcompat] enable TUN adapter failed: %v (%s)", err, output)
+		return
+	}
+	log.Printf("[netcompat] TUN adapter state: %s", output)
 }
 
 func restartPhysicalAdapter(interfaceName string) {

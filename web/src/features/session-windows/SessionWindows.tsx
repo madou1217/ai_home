@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Input, Select } from 'antd';
+import { Input, Select, Space } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
+import Button from '@/components/ui/AppButton';
+import InlineNote from '@/components/ui/InlineNote';
+import PageScaffold from '@/components/ui/PageScaffold';
+import SettingStatusTag from '@/components/ui/SettingStatusTag';
+import HudStateView from '@/components/hud/HudStateView';
 import { useOpenSessionTerminal } from '@/features/web-terminal/use-open-session-terminal';
 import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import { globalSessionsAPI } from '@/services/api';
@@ -74,6 +79,8 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
         || rank[a.state] - rank[b.state] || b.lastActive - a.lastActive);
   }, [items, provider, query, focusSessionKey]);
   const providers = [...new Set(items.map((item) => item.Provider).filter(Boolean))].sort();
+  const workingCount = items.filter((item) => item.state === 'working').length;
+  const waitingCount = items.filter((item) => item.state === 'waiting').length;
   const focusMissing = focusSessionKey && !items.some((item) => matchesWindow(item, focusSessionKey));
   const currentWindow = discussion && items.find((item) => item.key === discussion.key);
 
@@ -88,18 +95,33 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
   }
 
   return (
-    <main className="session-list-page">
-      <header className="session-list-head">
-        <div className="session-list-title-block">
-          <span className="session-list-eyebrow">AIH // LIVE WINDOWS</span>
-          <h1>会话窗口</h1>
-          <p>只显示当前设备上仍在运行的会话。支持原生协议的窗口可直接协议介入，tmux 窗口可打开终端。</p>
-        </div>
-        <div className="session-list-metrics" aria-label="窗口统计">
-          <span className="session-list-metric">窗口 {items.length}</span>
-          <span className="session-list-metric"><i className="status-dot status-dot--working" />运行中 {items.filter((item) => item.state === 'working').length}</span>
-          <span className="session-list-metric"><i className="status-dot status-dot--waiting" />等待输入 {items.filter((item) => item.state === 'waiting').length}</span>
-        </div>
+    <PageScaffold
+      ghost
+      code="WINDOWS"
+      className="session-list-page"
+      title="会话窗口"
+      subTitle="只显示当前设备上仍在运行的会话。支持原生协议的窗口可直接协议介入，tmux 窗口可打开终端。"
+      extra={(
+        <Space size={8} wrap>
+          <SettingStatusTag
+            status={workingCount > 0 ? 'applied' : 'unset'}
+            label={`运行中 ${workingCount}`}
+            compact
+            live={workingCount > 0 ? 'auto' : 'off'}
+          />
+          <SettingStatusTag
+            status={waitingCount > 0 ? 'dirty' : 'unset'}
+            label={`等待输入 ${waitingCount}`}
+            compact
+            live="off"
+          />
+          <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load(true)}>
+            刷新
+          </Button>
+        </Space>
+      )}
+    >
+      <section className="session-list-toolbar hud-panel hud-panel--sm" aria-label="会话窗口筛选">
         <div className="session-list-controls">
           <Input.Search
             aria-label="搜索窗口"
@@ -114,15 +136,41 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
             onChange={setProvider}
             options={[{ value: '', label: '全部工具' }, ...providers.map((value) => ({ value, label: value }))]}
           />
-          <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load(true)}>刷新</Button>
         </div>
-      </header>
-      {error ? <span className="session-list-inline-error" role="status">{error}</span>
-        : !loading && focusMissing && <span className="session-list-inline-error" role="status">当前设备没有这个活动窗口</span>}
-      <section className="session-card-grid" aria-label="会话窗口">
+        <div className="session-list-metrics" aria-label="窗口统计">
+          <span className="session-list-metric">窗口 <strong>{items.length}</strong></span>
+          <span className="session-list-metric"><i className="status-dot status-dot--working" />运行中 <strong>{workingCount}</strong></span>
+          <span className="session-list-metric"><i className="status-dot status-dot--waiting" />等待输入 <strong>{waitingCount}</strong></span>
+        </div>
+      </section>
+
+      {error ? (
+        <InlineNote
+          tone="error"
+          className="session-list-inline-note"
+          action={<Button size="small" onClick={() => void load(true)}>重试</Button>}
+        >
+          {error}
+        </InlineNote>
+      ) : !loading && focusMissing ? (
+        <InlineNote tone="warning" className="session-list-inline-note">
+          当前设备没有这个活动窗口
+        </InlineNote>
+      ) : null}
+
+      <section className="session-card-grid aih-stagger" aria-label="会话窗口">
         {filtered.length === 0 && !error && (
-          <div className="session-list-empty">
-            {loading ? '正在读取窗口…' : items.length ? '没有匹配的窗口' : '当前设备没有活动窗口'}
+          <div className="session-list-empty hud-panel hud-panel--sm">
+            <HudStateView
+              compact
+              variant={loading ? 'loading' : 'empty'}
+              code={loading ? 'SYS // SYNCING' : items.length ? 'NO_MATCH' : 'NO_WINDOWS'}
+              title={loading ? '正在读取窗口…' : items.length ? '没有匹配的窗口' : '当前设备没有活动窗口'}
+              description={loading ? undefined : items.length ? '调整搜索关键词或工具筛选后重试。' : '启动 CLI / tmux 或支持原生协议的会话后将在此实时显示。'}
+              extra={!loading && items.length ? (
+                <Button onClick={() => { setQuery(''); setProvider(''); }}>重置筛选</Button>
+              ) : undefined}
+            />
           </div>
         )}
         {filtered.map((item) => (
@@ -145,6 +193,6 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
           onClose={() => setDiscussion(undefined)}
         />
       )}
-    </main>
+    </PageScaffold>
   );
 }

@@ -23,7 +23,7 @@ function renderProviderCard(row: ProviderRow, attention: boolean) {
 
   return (
     <article
-      className={`dash-pcard hud-panel hud-panel--sm${attention ? ' dash-pcard--attention' : ''}`}
+      className={`dash-pcard hud-panel hud-panel--sm hud-card-lift${attention ? ' dash-pcard--attention' : ''}`}
       key={row.key}
     >
       <div className="dash-pcard-head">
@@ -91,7 +91,7 @@ export const DashboardProviderGroups = memo(function DashboardProviderGroups({
       {groups.attention.length > 0 ? (
         <div className="dash-provider-group">
           <div className="dash-subgroup-label">需关注 · 存在降级或失败</div>
-          <div className="dash-provider-grid">
+          <div className="dash-provider-grid aih-stagger">
             {groups.attention.map((row) => renderProviderCard(row, true))}
           </div>
         </div>
@@ -100,7 +100,7 @@ export const DashboardProviderGroups = memo(function DashboardProviderGroups({
       {groups.healthy.length > 0 ? (
         <div className="dash-provider-group">
           {groups.attention.length > 0 ? <div className="dash-subgroup-label">正常运行</div> : null}
-          <div className="dash-provider-grid">
+          <div className="dash-provider-grid aih-stagger">
             {groups.healthy.map((row) => renderProviderCard(row, false))}
           </div>
         </div>

@@ -6,7 +6,6 @@ import {
   ArrowUpOutlined,
   BranchesOutlined,
   CheckCircleOutlined,
-  ClockCircleOutlined,
   DeleteOutlined,
   EditOutlined,
   ExclamationCircleOutlined,
@@ -23,9 +22,14 @@ import {
   UnorderedListOutlined
 } from '@ant-design/icons';
 import {
-  Button, Card, Drawer, Empty, Form, Input, Modal,
+  Drawer, Empty, Form, Input, Modal,
   Pagination, Progress, Segmented, Select, Space, Switch, Table, Tag, Tooltip, message
 } from 'antd';
+import Button from '@/components/ui/AppButton';
+import InlineNote from '@/components/ui/InlineNote';
+import PageScaffold from '@/components/ui/PageScaffold';
+import Reveal from '@/components/ui/Reveal';
+import SectionCard from '@/components/ui/SectionCard';
 import type { ColumnsType } from 'antd/es/table';
 import { sessionsAPI, sshHostsAPI, workspaceConnectorsAPI } from '@/services/api';
 import { useActiveDeviceScope, useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
@@ -741,7 +745,7 @@ function DeviceRequirementsBoard() {
     const isActive = ['queued', 'running', 'waiting'].includes(requirement.status);
     const isPaused = requirement.status === 'paused';
     return (
-      <article key={requirement.id} className={styles.card} data-status={requirement.status} onClick={() => openDetail(requirement)} role="button" tabIndex={0}
+      <article key={requirement.id} className={`${styles.card} hud-card-lift`} data-status={requirement.status} onClick={() => openDetail(requirement)} role="button" tabIndex={0}
         onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openDetail(requirement); } }}>
         <div className={styles.cardHead}>
           <span className={styles.priorityDot} data-priority={requirement.priority} />
@@ -798,12 +802,23 @@ function DeviceRequirementsBoard() {
   }
 
   return (
-    <main className={`${styles.page} aih-panel-enter`}>
-      <header className={`${styles.hero} hud-panel hud-panel--sm`}>
+    <PageScaffold
+      ghost
+      code="REQUIRE"
+      title="需求管理"
+      subTitle="想法池、排期与 AI 执行进度在同一条流水线上。工作区直接复用 AI 会话 → Work 里的项目和远程工作区。"
+      extra={(
+        <Space size={8} wrap>
+          <Button icon={<FolderOpenOutlined />} href="/ui/work">打开 Work</Button>
+          <Button icon={<ImportOutlined />} onClick={() => { setImportBinding(undefined); importForm.setFieldValue('workspacePath', undefined); setImportOpen(true); }}>导入</Button>
+          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新建需求</Button>
+        </Space>
+      )}
+    >
+    <div className={styles.page}>
+      <section className={`${styles.hero} hud-panel hud-panel--sm`} aria-label="需求流水线概览与调度">
         <div className={styles.heroMain}>
-          <span className={styles.eyebrow}>SYS // REQUIREMENT OPS</span>
-          <h1>需求管理</h1>
-          <p>想法池、排期与 AI 执行进度在同一条流水线上。工作区直接复用 AI 会话 → Work 里的项目和远程工作区。</p>
+          <span className={styles.eyebrow}>STAGE METRICS // 流水线实时汇总</span>
           <div className={styles.metrics}>
             <span><strong>{stageCounts.idea}</strong><em>想法</em></span><span><strong>{stageCounts.ready}</strong><em>待排期</em></span>
             <span><strong>{workspaceSummary.active}</strong><em>执行中</em></span><span><strong>{workspaceSummary.paused}</strong><em>已暂停</em></span>
@@ -813,19 +828,26 @@ function DeviceRequirementsBoard() {
         </div>
         <div className={styles.heroActions}>
           <RequirementScheduler device={target} live={live} snapshot={snapshot} onChange={() => refresh({ silent: true })} />
-          <div className={styles.primaryActions}>
-            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新建需求</Button>
-            <Button icon={<ImportOutlined />} onClick={() => { setImportBinding(undefined); importForm.setFieldValue('workspacePath', undefined); setImportOpen(true); }}>导入</Button>
-            <Button icon={<FolderOpenOutlined />} href="/ui/work">打开 Work</Button>
-          </div>
         </div>
-      </header>
+      </section>
 
-      {error ? <div className={styles.inlineError} role="status"><ExclamationCircleOutlined /> {error}<Button size="small" type="link" onClick={() => void refresh()}>重试</Button></div> : null}
-      {scheduler?.lastError ? <div className={styles.inlineNote} role="status"><ClockCircleOutlined /> 调度器：{scheduler.lastError}</div> : null}
-      {!workspacesLoading && workWorkspaces.length === 0 ? <div className={styles.inlineNote} role="status"><FolderOpenOutlined /> 还没有 Work 工作区。请先在 AI 会话 → Work 打开一个本地项目或远程工作区，需求才能绑定和执行。</div> : null}
+      {error ? (
+        <InlineNote tone="error" action={<Button size="small" type="link" onClick={() => void refresh()}>重试</Button>}>
+          {error}
+        </InlineNote>
+      ) : null}
+      {scheduler?.lastError ? (
+        <InlineNote tone="warning">
+          调度器：{scheduler.lastError}
+        </InlineNote>
+      ) : null}
+      {!workspacesLoading && workWorkspaces.length === 0 ? (
+        <InlineNote tone="info">
+          还没有 Work 工作区。请先在 AI 会话 → Work 打开一个本地项目或远程工作区，需求才能绑定和执行。
+        </InlineNote>
+      ) : null}
 
-      <section className={styles.workspaceSummary} aria-label="当前工作区概览">
+      <section className={`${styles.workspaceSummary} hud-panel hud-panel--sm`} aria-label="当前工作区概览">
         <div className={styles.workspaceSummaryIdentity}>
           <span><FolderOpenOutlined /> {workspaceFilter === 'all' ? '全部工作区' : workspaceOption(workspaceFilter)?.label || pathLabel(workspaceFilter)}</span>
           <code>{workspaceFilter === 'all' ? '选择 workspace，聚焦一个项目的需求、执行和验收' : workspaceFilter}</code>
@@ -883,7 +905,7 @@ function DeviceRequirementsBoard() {
 
       {view === 'kanban' ? (
         stageFilter === 'overview' ? (
-          <section className={styles.stageOverviewBoard} aria-label="全部需求阶段">
+          <section key="kanban-overview" className={`${styles.stageOverviewBoard} hud-panel hud-panel--sm aih-fade-in`} aria-label="全部需求阶段">
             <div className={styles.stageOverviewHead}>
               <div><span className={styles.stageBoardEyebrow}>全阶段视图</span><h2>需求流程总览</h2><p>每个阶段都可见；需求过多时在阶段内部滚动或折叠。</p></div>
               <Tag color="blue">{filtered.length - stageCounts.archived} 条活动 · 归档 {stageCounts.archived}</Tag>
@@ -897,14 +919,16 @@ function DeviceRequirementsBoard() {
                     <button type="button" className={styles.stageLaneHead} onClick={() => setCollapsedStages((current) => ({ ...current, [status]: !current[status] }))} aria-expanded={!collapsed}>
                       <span><small>{STAGE_GROUP[status]}</small><strong>{STAGE_LABEL[status]}</strong></span><span className={styles.stageLaneCount}>{items.length}</span>
                     </button>
-                    {!collapsed ? <div className={styles.stageLaneBody}>{items.length ? items.slice(0, 12).map((item) => renderCard(item)) : <span className={styles.stageLaneEmpty}>暂无需求</span>}{items.length > 12 ? <button type="button" className={styles.stageLaneMore} onClick={() => setStageFilter(status)}>还有 {items.length - 12} 条，查看全部</button> : null}</div> : null}
+                    <Reveal open={!collapsed}>
+                      <div className={styles.stageLaneBody}>{items.length ? items.slice(0, 12).map((item) => renderCard(item)) : <span className={styles.stageLaneEmpty}>暂无需求</span>}{items.length > 12 ? <button type="button" className={styles.stageLaneMore} onClick={() => setStageFilter(status)}>还有 {items.length - 12} 条，查看全部</button> : null}</div>
+                    </Reveal>
                   </section>
                 );
               })}
             </div>
           </section>
         ) : (
-        <section className={styles.stageBoard}>
+        <section key={`kanban-${activeStage}`} className={`${styles.stageBoard} hud-panel hud-panel--sm aih-fade-in`}>
           <div className={styles.stageBoardHead}>
             <div>
               <span className={styles.stageBoardEyebrow}>{STAGE_GROUP[activeStage]}</span>
@@ -913,7 +937,7 @@ function DeviceRequirementsBoard() {
             </div>
             <Tag color={STATUS_TONE[activeStage]}>{STAGE_LABEL[activeStage]} · {stageCounts[activeStage]}</Tag>
           </div>
-          <div className={styles.stageCardGrid}>
+          <div className={`${styles.stageCardGrid} aih-stagger`}>
             {stageItems.length ? stagePageItems.map((item) => renderCard(item)) : <div className={styles.stageEmpty}>当前阶段暂无需求</div>}
           </div>
           {stageItems.length > stagePageSize ? (
@@ -932,13 +956,13 @@ function DeviceRequirementsBoard() {
         </section>
         )
       ) : view === 'todos' ? (
-        <Card className={styles.tableCard} bordered={false}>
+        <SectionCard key="todos-view" className={`${styles.tableCard} aih-fade-in`}>
           <Table<TodoRow> rowKey="key" size="small" columns={todoColumns} dataSource={todoRows} pagination={{ pageSize: 20, showSizeChanger: false, hideOnSinglePage: true }} scroll={{ x: 760 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有待办" /> }} />
-        </Card>
+        </SectionCard>
       ) : (
-        <Card className={styles.tableCard} bordered={false}>
+        <SectionCard key="list-view" className={`${styles.tableCard} aih-fade-in`}>
           <Table<Requirement> rowKey="id" size="small" columns={columns} dataSource={visibleRequirements} pagination={{ pageSize: 20, showSizeChanger: false, hideOnSinglePage: true }} scroll={{ x: 980 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有需求" /> }} />
-        </Card>
+        </SectionCard>
       )}
 
       <Drawer rootClassName={styles.detailDrawer} open={Boolean(detail)} onClose={closeDetail} width={620}
@@ -1114,6 +1138,7 @@ function DeviceRequirementsBoard() {
         </Form>
       </Modal>
 
-    </main>
+    </div>
+    </PageScaffold>
   );
 }

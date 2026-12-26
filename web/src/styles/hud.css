@@ -135,6 +135,20 @@ body {
   width: var(--hud-tick);
   height: var(--hud-tick);
   pointer-events: none;
+  opacity: 0.78;
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    opacity var(--motion-fast) var(--ease-standard),
+    filter var(--motion-fast) var(--ease-standard);
+}
+
+.hud-panel:hover::before,
+.hud-panel:hover::after,
+.ant-pro-card.unified-section-card:hover::before,
+.ant-pro-card.unified-section-card:hover::after,
+.surface-card:hover::before,
+.surface-card:hover::after {
+  opacity: 1;
 }
 
 .hud-panel::before,
@@ -157,6 +171,14 @@ body {
   bottom: 0;
   border-right: 2px solid var(--hud-tick-color);
   border-bottom: 2px solid var(--hud-tick-color);
+}
+
+/* 原生 details summary 统一悬停反馈 */
+details > summary {
+  transition: color var(--motion-fast) var(--ease-standard);
+}
+details > summary:hover {
+  color: var(--color-accent);
 }
 
 /* 小卡片：切角更小，只保留左上角标 */

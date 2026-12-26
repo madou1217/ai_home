@@ -890,6 +890,7 @@ export default function TranslationWorkspace() {
             <Tooltip title={canSwapLanguages(source, target) ? '互换源语言与目标语言' : '自动检测时无法互换'}>
               <Button
                 appVariant="icon"
+                className={styles.swapButton}
                 aria-label="互换语言"
                 icon={<SwapOutlined />}
                 disabled={!canSwapLanguages(source, target)}

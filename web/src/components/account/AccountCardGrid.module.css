@@ -15,6 +15,9 @@
   padding: var(--space-7, 14px) var(--space-8, 16px);
   border-radius: 0;
   box-shadow: none;
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-base) var(--ease-standard);
 }
 
 /* 悬停：青色描边（.hud-panel:hover）+ 赛博玻璃镜面高光与内辉光（不做 transform，确保 Dropdown 锚点零偏移） */
@@ -158,17 +161,27 @@
 
 .statusRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-4, 8px);
+  gap: var(--space-2, 4px) var(--space-4, 8px);
   min-width: 0;
+}
+
+.statusRow > :first-child {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .tagGroup {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--space-2, 4px);
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .planTag {
@@ -238,6 +251,7 @@
 .selectCheckbox {
   flex: none;
   margin-top: 8px;
+  transition: opacity var(--motion-fast) var(--ease-standard);
 }
 
 .accountCardSelected {

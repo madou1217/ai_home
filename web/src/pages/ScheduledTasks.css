@@ -8,7 +8,6 @@
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 1px;
   margin-bottom: var(--space-6);
-  border: 1px solid var(--color-border);
   background: var(--color-border);
 }
 
@@ -22,8 +21,11 @@
 }
 
 .scheduled-tasks-kpi-cell > span {
-  color: var(--color-muted);
-  font-size: var(--hos-text-micro);
+  color: var(--color-faint);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
   line-height: var(--leading-snug);
 }
 
@@ -34,6 +36,11 @@
   font-variant-numeric: tabular-nums slashed-zero;
   line-height: var(--leading-tight);
 }
+
+.scheduled-tasks-kpi-cell--ok > strong { color: var(--color-success); }
+.scheduled-tasks-kpi-cell--info > strong { color: var(--color-accent); }
+.scheduled-tasks-kpi-cell--warn > strong { color: var(--color-warning); }
+.scheduled-tasks-kpi-cell--err > strong { color: var(--color-danger); }
 
 .scheduled-tasks-filters {
   display: flex;

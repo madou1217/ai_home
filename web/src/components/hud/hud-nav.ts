@@ -40,7 +40,8 @@ const NAV_CODES: Record<string, HudNavCode> = {
   '/studio/translation': { no: '10.02', code: 'TRANSLATE', parentPath: '/studio', order: 10.02 },
   '/servers': { no: '11', code: 'SERVER', order: 11 },
   '/ssh-hosts': { no: '12', code: 'SSH', order: 12 },
-  '/settings': { no: '13', code: 'CONFIG', order: 13 },
+  '/browser-sessions': { no: '13', code: 'BROWSER', order: 13 },
+  '/settings': { no: '14', code: 'CONFIG', order: 14 },
 };
 
 const studio = NAV_CODES['/studio'];
@@ -106,6 +107,7 @@ export function resolveHudRouteOrder(pathname: string | undefined): number | nul
   if (/^\/accounts\/[^/]+\/[^/]+\/models$/.test(normalized)) return 2.01;
   if (/^\/accounts\/[^/]+\/[^/]+\/quota$/.test(normalized)) return 2.02;
   if (normalized === '/toolkit/install-guide') return 8.01;
+  if (normalized === '/browser') return 13.01;
   if (normalized === '/server-setup') return 10.01;
   return null;
 }

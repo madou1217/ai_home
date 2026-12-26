@@ -741,6 +741,7 @@ const FailureSemantics: React.FC = () => {
 
       <Tabs
         activeKey={tab}
+        animated={{ inkBar: true, tabPane: true }}
         onChange={setTab}
         items={[
           {

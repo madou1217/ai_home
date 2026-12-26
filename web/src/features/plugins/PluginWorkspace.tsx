@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Drawer, Empty, Input, Modal, Select, Space, Typography, message, Tabs, Spin } from 'antd';
+import { Drawer, Empty, Input, Modal, Select, Space, Typography, message, Tabs } from 'antd';
 import {
   ApiOutlined,
   AppstoreOutlined,
@@ -14,6 +14,9 @@ import {
   ReloadOutlined
 } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
+import AnimatedValue from '@/components/ui/AnimatedValue';
+import InlineNote from '@/components/ui/InlineNote';
+import HudStateView from '@/components/hud/HudStateView';
 import { toolkitAPI } from '@/services/api';
 import { scheduledTasksAPI } from '@/services/scheduled-tasks';
 import { isPluginTargetCurrent } from '@/services/plugin-control-client';
@@ -300,27 +303,29 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
     onOk:()=>operate('uninstall',{pluginId:item.pluginId,version:item.version,expectedRevision:report?.revision})
   });
   return (
-    <section className="aih-plugin-workspace" aria-labelledby="toolkit-aih-plugins" data-server-scope={target.scopeKey}>
+    <section className="aih-plugin-workspace" aria-label="插件管理工作区" data-server-scope={target.scopeKey}>
       <header className="apw-header">
-        <div><h2 id="toolkit-aih-plugins">插件管理</h2><p>操作设备：<strong>{server.displayName}</strong> · {server.endpoint || target.targetOrigin}</p></div>
+        <div>
+          <p className="apw-scope-line">操作设备：<strong>{server.displayName}</strong> · {server.endpoint || target.targetOrigin}</p>
+        </div>
         <Space wrap size={8}>
           <Button icon={<MailOutlined />} onClick={openMail}>邮箱通知</Button>
           <Button icon={<ReloadOutlined />} loading={busy==='load'} onClick={()=>{void load();if(hasActivity)void loadActivities();}}>刷新</Button>
           <Button icon={<PlusOutlined/>} type="primary" onClick={()=>setInstallOpen(true)}>安装插件</Button>
         </Space>
       </header>
-      <div className="apw-summary">
-        <div><span>已安装</span><strong>{report?groups.length:'—'}</strong></div>
-        <div><span>运行中</span><strong>{report?runningCount:'—'}</strong></div>
-        <div><span>未运行</span><strong>{report?groups.length-runningCount:'—'}</strong></div>
+      <div className="apw-summary hud-panel hud-panel--sm">
+        <div><span>已安装</span><strong>{report?<AnimatedValue>{groups.length}</AnimatedValue>:'—'}</strong></div>
+        <div><span>运行中</span><strong className={runningCount > 0 ? 'apw-summary-ok' : ''}>{report?<AnimatedValue>{runningCount}</AnimatedValue>:'—'}</strong></div>
+        <div><span>未运行</span><strong>{report?<AnimatedValue>{groups.length-runningCount}</AnimatedValue>:'—'}</strong></div>
         <button className="apw-health" type="button" onClick={()=>setDiagnosticsOpen(true)}>
           <span><SafetyCertificateOutlined/> 运行诊断</span><strong className={issueCount?'apw-attention':''}>{doctor?(issueCount?issueCount+' 项待检查':'正常'):'未检查'}</strong>
         </button>
       </div>
-      {loadError?<div className="apw-error" role="alert">{loadError} <Button size="small" onClick={()=>void load()}>重试</Button></div>:null}
+      {loadError?<InlineNote tone="error" action={<Button size="small" onClick={()=>void load()}>重试</Button>}>{loadError}</InlineNote>:null}
       {!selected ? <div className="apw-mobile-selection"><Button disableDebounce onClick={()=>setLibraryOpen(current=>!current)}>选择插件</Button></div> : null}
       <div className={'apw-layout'+(libraryOpen?' is-library-open':'')}>
-        <aside className="apw-library" id="apw-plugin-library">
+        <aside className="apw-library hud-panel hud-panel--sm" id="apw-plugin-library">
           <div className="apw-library-head"><h3>已安装插件</h3><span>{visibleGroups.length} / {groups.length}</span></div>
           <Input aria-label="搜索插件" prefix={<SearchOutlined/>} placeholder="搜索名称或标识" value={search} onChange={e=>setSearch(e.target.value)} allowClear/>
           <div className="apw-filters" aria-label="插件状态筛选">
@@ -332,11 +337,11 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
               <span className="apw-plugin-row-copy"><strong>{displayName(group.pluginId)}</strong><small>{category(group.pluginId)} · v{group.active?.version||group.instance?.version||'—'}</small></span>
               <span title={stateText(group)} aria-label={stateText(group)} className={'apw-state-dot '+stateOf(group)}/>
             </button>)}
-            {!visibleGroups.length?<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={busy==='load'?'正在读取插件…':groups.length?'没有匹配的插件':'暂无已安装插件'}/>:null}
+            {!visibleGroups.length?<HudStateView compact variant={busy==='load'?'loading':'empty'} code={busy==='load'?'SYS // SYNCING':'NO_PLUGINS'} title={busy==='load'?'正在读取插件…':groups.length?'没有匹配的插件':'暂无已安装插件'}/>:null}
           </div>
         </aside>
-        <main className="apw-detail">
-          {selected?<div key={selected.pluginId}>
+        <main className="apw-detail hud-panel">
+          {selected?<div key={selected.pluginId} className="aih-panel-enter">
             <div className="apw-detail-header">
               <div className="apw-detail-identity"><span className="apw-plugin-icon large">{hasActivity?<ThunderboltOutlined/>:<AppstoreOutlined/>}</span>
                 <div><h3>{displayName(selected.pluginId)}</h3><div className="apw-meta">{category(selected.pluginId)} <span>·</span> v{plugin?.version||instance?.version||'—'} <span>·</span> <span className={'apw-status '+stateOf(selected)}>{stateText(selected)}</span></div></div>
@@ -346,7 +351,7 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
                 {!enabled&&plugin?<Button key="enable" type="primary" icon={<PlayCircleOutlined/>} disabled={Boolean(busy)} onClick={()=>confirmEnable(plugin,instance)}>启用插件</Button>:null}
               </Space>
             </div>
-            <Tabs activeKey={detailTab} onChange={setDetailTab} className="apw-detail-tabs" items={[
+            <Tabs activeKey={detailTab} onChange={setDetailTab} animated={{ inkBar: true, tabPane: true }} className="apw-detail-tabs" items={[
               {key:'features',label:'功能',children:<div className="apw-content">
                 {!enabled?<div className="apw-empty"><AppstoreOutlined/><h4>启用后使用插件功能</h4><p>启用时会显示插件的权限声明，确认后才会加载。</p></div>:<PluginBusinessFeatures
                   key={selected.pluginId}
@@ -359,7 +364,7 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
                   viewActive={detailTab === 'features'}
                   generation={doctor?.runtime?.activeGeneration}
                   contributions={selectedContributions}
-                  activity={<>{activityError?<div className="apw-error">{activityError}</div>:null}<PluginAccountActions key={selected.pluginId} target={boundTarget} pluginId={selected.pluginId} actions={activeActions} loading={activityLoading} onRefresh={()=>void loadActivities()}/></>}
+                  activity={<>{activityError?<InlineNote tone="error">{activityError}</InlineNote>:null}<PluginAccountActions key={selected.pluginId} target={boundTarget} pluginId={selected.pluginId} actions={activeActions} loading={activityLoading} onRefresh={()=>void loadActivities()}/></>}
                   onDiagnostics={()=>setDetailTab('diagnostics')}
                 />}
               </div>},
@@ -378,13 +383,13 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
               {key:'diagnostics',label:'运行诊断',children:<div className="apw-content">
                 <h4>插件运行情况</h4>
                 <p className="apw-muted">{selectedIssues.length+selectedWarnings.length? '检测到 '+(selectedIssues.length+selectedWarnings.length)+' 项需检查的问题。':'当前未发现该插件的诊断问题。'}</p>
-                {[...selectedIssues,...selectedWarnings].map((item,i)=><div className="apw-error" key={i}>{item.code}{item.detail?' · '+item.detail:''}</div>)}
+                {[...selectedIssues,...selectedWarnings].map((item,i)=><InlineNote tone="error" key={i}>{item.code}{item.detail?' · '+item.detail:''}</InlineNote>)}
                 <h4>能力与调用记录</h4>
                 {selectedContributions.map(item=><div className="apw-diagnostic-row" key={item.contributionId+':'+item.active}><span className={'apw-status '+(item.active?'running':'inactive')}>{item.active?'活跃':'未激活'}</span><div><strong>{item.capability}</strong><small className="apw-code">{item.contributionId}</small><small>调用 {item.calls||0} · 失败 {item.failures||0} · 拒绝 {item.rejections||0}{item.lastDurationMs?' · 最近 '+item.lastDurationMs+'ms':''}</small>{item.lastError?<small className="apw-attention">{item.lastError}</small>:null}</div></div>)}
                 {directContributions(selected.pluginId).length?<Button icon={<ApiOutlined/>} onClick={()=>openInvoke(selected.pluginId)}>开发者调试</Button>:null}
               </div>}
             ]}/>
-          </div>:<div className="apw-empty">{busy==='load'?<Spin/>:<AppstoreOutlined/>}<h4>{busy==='load'?'正在加载插件':'选择一个插件'}</h4><p>{groups.length?'在左侧选择插件，查看其功能和设置。':'安装插件后，功能将在此处展示。'}</p></div>}
+          </div>:<HudStateView variant={busy==='load'?'loading':'empty'} code={busy==='load'?'SYS // SYNCING':'SELECT_PLUGIN'} title={busy==='load'?'正在加载插件':'选择一个插件'} description={groups.length?'在左侧选择插件，查看其功能和设置。':'安装插件后，功能将在此处展示。'}/>}
         </main>
       </div>
       <Drawer title="宿主运行诊断" width="min(680px, 100vw)" open={diagnosticsOpen} onClose={()=>setDiagnosticsOpen(false)} destroyOnClose>

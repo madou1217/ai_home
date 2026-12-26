@@ -129,7 +129,7 @@ export default function ControlPlaneServerList({
   onAuthorize
 }: ControlPlaneServerListProps) {
   return (
-    <div className="cp-server-list">
+    <div className="cp-server-list aih-stagger">
       {rows.map((row) => {
         const { profile, authorizationPending } = row;
         const active = row.profileIds.includes(activeControlPlaneId);
@@ -145,7 +145,7 @@ export default function ControlPlaneServerList({
             key={row.stableServerId}
             size="small"
             bordered={false}
-            className={`cp-server-card hud-panel hud-panel--sm${active ? ' cp-server-card--active' : ''}`}
+            className={`cp-server-card hud-panel hud-panel--sm hud-card-lift${active ? ' cp-server-card--active' : ''}`}
           >
             <div className="cp-server-card-head">
               <div className="cp-server-card-title">

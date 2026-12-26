@@ -23,6 +23,7 @@ import type {
 } from '@/types';
 import ProviderIcon, { providerIds, providerNames } from '@/components/chat/ProviderIcon';
 import Button from '@/components/ui/AppButton';
+import InlineNote from '@/components/ui/InlineNote';
 import PageScaffold from '@/components/ui/PageScaffold';
 import SectionCard from '@/components/ui/SectionCard';
 import SettingStatusTag, { type SettingStatusState } from '@/components/ui/SettingStatusTag';
@@ -374,11 +375,17 @@ function UsageWorkspace() {
         </Tooltip>
       ] : undefined}
     >
-      <Tabs activeKey={section} onChange={(key) => selectSection(key as typeof section)} items={[
-        { key: 'overview', label: '用量概览' },
-        { key: 'requests', label: '请求明细' },
-        { key: 'runs', label: 'Agent 运行记录' }
-      ]} />
+      <Tabs
+        activeKey={section}
+        animated={{ inkBar: true, tabPane: false }}
+        onChange={(key) => selectSection(key as typeof section)}
+        items={[
+          { key: 'overview', label: '用量概览' },
+          { key: 'requests', label: '请求明细' },
+          { key: 'runs', label: 'Agent 运行记录' }
+        ]}
+      />
+      <div key={section} className="aih-panel-enter">
       {section === 'runs' ? <SectionCard><AgentRunUsage /></SectionCard> : <>
       <div className={dashboardBodyClassName} aria-busy={loading}>
       <div
@@ -482,7 +489,7 @@ function UsageWorkspace() {
                     key: 'session',
                     label: `按会话 (${sessions.length}${stats.totalSessions > sessions.length ? ` / ${stats.totalSessions}` : ''})`,
                     children: !sessions.length && stats.totalCalls > 0 ? (
-                      <span role="status">该范围的记录没有会话 ID，已计入模型用量。</span>
+                      <InlineNote tone="info">该范围的记录没有会话 ID，已计入模型用量。</InlineNote>
                     ) : (
                       <ListTable<ModelUsageSessionRow>
                         loading={loading && sessions.length === 0}
@@ -513,6 +520,7 @@ function UsageWorkspace() {
       </>}
       </div>
       </>}
+      </div>
     </PageScaffold>
   );
 }

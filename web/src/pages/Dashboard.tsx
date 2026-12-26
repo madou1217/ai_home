@@ -4,6 +4,7 @@ import { useMemo, type CSSProperties } from 'react';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import Button from '@/components/ui/AppButton';
+import InlineNote from '@/components/ui/InlineNote';
 import PageScaffold from '@/components/ui/PageScaffold';
 import AnimatedValue from '@/components/ui/AnimatedValue';
 import ServiceWidgetGrid from '@/components/dashboard/ServiceWidgetGrid';
@@ -111,7 +112,14 @@ function DeviceDashboard() {
         </Button>
       ]}
     >
-      {loadError && <span role="status">刷新失败 · {loadError}</span>}
+      {loadError ? (
+        <InlineNote
+          tone="error"
+          action={<Button size="small" onClick={handleRefreshDashboard}>重试</Button>}
+        >
+          刷新失败 · {loadError}
+        </InlineNote>
+      ) : null}
       <DashboardHealthSummary
         overallHealth={overallHealth}
         healthLabel={health.label}
@@ -166,9 +174,11 @@ function DeviceDashboard() {
         />
       </div>
 
-      {totalRequestsCount > 0 && !requestLink && <span role="status">
-        {metrics?.historyDropped ? `${metrics.historyDropped} 条请求未写入，无法完整核对。` : 'Server 尚未提供完整的请求明细快照。'}
-      </span>}
+      {totalRequestsCount > 0 && !requestLink ? (
+        <InlineNote tone="info">
+          {metrics?.historyDropped ? `${metrics.historyDropped} 条请求未写入，无法完整核对。` : 'Server 尚未提供完整的请求明细快照。'}
+        </InlineNote>
+      ) : null}
       <DashboardProviderGroups groups={providerGroups} />
 
       <DashboardRecentErrors

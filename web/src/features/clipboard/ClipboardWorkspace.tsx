@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Button,
   Input,
   Modal,
   Popconfirm,
   Select,
+  Space,
   Spin,
   Switch,
   Tooltip
 } from 'antd';
+import Button from '@/components/ui/AppButton';
+import AnimatedValue from '@/components/ui/AnimatedValue';
+import PageScaffold from '@/components/ui/PageScaffold';
+import SettingStatusTag from '@/components/ui/SettingStatusTag';
+import HudStateView from '@/components/hud/HudStateView';
 import {
   CopyOutlined,
   DeleteOutlined,
@@ -22,7 +27,6 @@ import {
   PushpinOutlined,
   ReloadOutlined,
   SearchOutlined,
-  SnippetsOutlined,
   StarFilled,
   SyncOutlined
 } from '@ant-design/icons';
@@ -793,69 +797,68 @@ export default function ClipboardWorkspace() {
 
   const captureOn = Boolean(status?.capture.running);
 
+  const captureLabel = status && !status.capture.supported
+    ? '采集不可用'
+    : captureOn
+      ? '采集运行中'
+      : '采集已停止';
+
   return (
-    <div className={styles.workspace}>
+    <PageScaffold
+      ghost
+      code="LUMEN"
+      title="剪贴板 Lumen"
+      subTitle={status ? `${status.platform} · ${status.deviceName} · 端到端加密剪贴板矩阵` : '正在连接本机 Server…'}
+      extra={(
+        <Space size={8} wrap>
+          <SettingStatusTag
+            status={captureOn ? 'applied' : status && !status.capture.supported ? 'error' : 'unset'}
+            label={captureLabel}
+            compact
+            live={captureOn ? 'auto' : 'off'}
+          />
+          <Button
+            icon={<ReloadOutlined />}
+            loading={loading}
+            aria-label="刷新剪贴板"
+            onClick={() => void loadAll(true)}
+          >
+            刷新
+          </Button>
+        </Space>
+      )}
+    >
+      <div className={styles.workspace}>
       <section className={`${styles.hero} hud-panel`} aria-label="剪贴板概览">
         <span className={styles.heroGlow} aria-hidden />
         <div className={styles.heroMain}>
-          <div className={styles.heroLead}>
-            <span className={styles.heroGlyph} aria-hidden>
-              <SnippetsOutlined />
-            </span>
-            <div>
-              <div className={styles.eyebrow}>Clipboard // Local Matrix</div>
-              <h1 className={styles.heroTitle}>剪贴板</h1>
-              <div className={styles.heroSub}>
-                {status
-                  ? `${status.platform} · ${status.deviceName}`
-                  : '正在连接本机 Server…'}
-              </div>
-            </div>
-          </div>
-
           <div className={styles.heroStats}>
             <span className={styles.statChip}>
-              <span className={styles.statValue}>{status?.itemCount ?? items.length}</span>
+              <span className={styles.statValue}><AnimatedValue>{status?.itemCount ?? items.length}</AnimatedValue></span>
               <span>记录</span>
             </span>
             <span className={styles.statChip}>
-              <span className={styles.statValue}>{status?.pinnedCount ?? 0}</span>
+              <span className={styles.statValue}><AnimatedValue>{status?.pinnedCount ?? 0}</AnimatedValue></span>
               <span>置顶</span>
             </span>
             <Tooltip title={deviceTooltip}>
               <span className={styles.statChip}>
-                <span className={styles.statValue}>{devices.length}</span>
+                <span className={styles.statValue}><AnimatedValue>{devices.length}</AnimatedValue></span>
                 <span>设备</span>
               </span>
             </Tooltip>
-            <span className={`${styles.stateChip} ${captureOn ? styles.stateChipOn : ''}`}>
-              <span className={styles.stateDot} />
-              {status && !status.capture.supported
-                ? '采集不可用'
-                : captureOn
-                  ? '采集运行中'
-                  : '采集已停止'}
-            </span>
-            <Button
-              size="small"
-              icon={<ReloadOutlined />}
-              loading={loading}
-              aria-label="刷新剪贴板"
-              onClick={() => void loadAll(true)}
-            />
           </div>
-        </div>
-
-        <div className={styles.activityRow} aria-label="过去 24 小时采集量">
-          <span className={styles.eyebrow}>24H ACTIVITY</span>
-          <div className={styles.activity}>
-            {activity.map((count, index) => (
-              <b
-                key={index}
-                title={`${23 - index} 小时前：${count} 条`}
-                style={{ height: `${Math.max(8, Math.round((count / activityMax) * 100))}%` }}
-              />
-            ))}
+          <div className={styles.activityRow} aria-label="过去 24 小时采集量">
+            <span className={styles.eyebrow}>24H ACTIVITY</span>
+            <div className={styles.activity}>
+              {activity.map((count, index) => (
+                <b
+                  key={index}
+                  title={`${23 - index} 小时前：${count} 条`}
+                  style={{ height: `${Math.max(8, Math.round((count / activityMax) * 100))}%` }}
+                />
+              ))}
+            </div>
           </div>
         </div>
 
@@ -1007,23 +1010,16 @@ export default function ClipboardWorkspace() {
 
           <div className={styles.listScroll}>
             {loading && items.length === 0 ? (
-              <div className={styles.listLoading}>
-                <Spin size="small" />
-              </div>
+              <HudStateView compact variant="loading" code="SYS // SYNCING" title="正在读取剪贴板…" />
             ) : filteredItems.length === 0 ? (
-              <div className={styles.emptyState}>
-                <span className={styles.emptyRing} aria-hidden>
-                  <SnippetsOutlined />
-                </span>
-                <span className={styles.emptyTitle}>
-                  {items.length === 0 ? '还没有剪贴板记录' : '没有匹配的条目'}
-                </span>
-                <span className={styles.emptyHint}>
-                  {items.length === 0
-                    ? '打开本机采集后复制文本、图片或文件，记录会实时出现在这里。'
-                    : '换一个关键词，或切换左侧类型筛选。'}
-                </span>
-              </div>
+              <HudStateView
+                compact
+                code={items.length === 0 ? 'NO_CLIPS' : 'NO_MATCH'}
+                title={items.length === 0 ? '还没有剪贴板记录' : '没有匹配的条目'}
+                description={items.length === 0
+                  ? '打开本机采集后复制文本、图片或文件，记录会实时出现在这里。'
+                  : '换一个关键词，或切换上方类型筛选。'}
+              />
             ) : (
               filteredItems.map((item) => {
                 const isSelected = selectedItem?.id === item.id;
@@ -1089,17 +1085,14 @@ export default function ClipboardWorkspace() {
 
         <section className={`${styles.previewPanel} hud-panel`} aria-label="剪贴板内容预览">
           {!selectedItem ? (
-            <div className={styles.emptyState}>
-              <span className={styles.emptyRing} aria-hidden>
-                <EyeOutlined />
-              </span>
-              <span className={styles.emptyTitle}>选择一条记录</span>
-              <span className={styles.emptyHint}>
-                右侧会展示完整文本、图片或文件路径，并提供复制、置顶与删除操作。
-              </span>
-            </div>
+            <HudStateView
+              compact
+              code="PREVIEW // IDLE"
+              title="选择一条记录"
+              description="右侧会展示完整文本、图片或文件路径，并提供复制、置顶与删除操作。"
+            />
           ) : (
-            <>
+            <div key={selectedItem.id} className={`${styles.previewInner} aih-fade-in`}>
               <div className={styles.previewHead}>
                 <div className={styles.previewIdentity}>
                   <span className={styles.kindBadge} data-kind={selectedItem.kind}>
@@ -1268,7 +1261,7 @@ export default function ClipboardWorkspace() {
                   )}
                 </div>
               </div>
-            </>
+            </div>
           )}
         </section>
       </div>
@@ -1289,6 +1282,7 @@ export default function ClipboardWorkspace() {
           )}
         </div>
       </Modal>
-    </div>
+      </div>
+    </PageScaffold>
   );
 }

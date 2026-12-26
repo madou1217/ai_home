@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Input, Popconfirm, Select, Tag } from 'antd';
+import { Input, Popconfirm, Select, Space, Tag } from 'antd';
 import { DeleteOutlined, GlobalOutlined, ExportOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import AppButton from '@/components/ui/AppButton';
+import InlineNote from '@/components/ui/InlineNote';
+import PageScaffold from '@/components/ui/PageScaffold';
 import SettingStatusTag from '@/components/ui/SettingStatusTag';
+import HudStateView from '@/components/hud/HudStateView';
 import { useBrowserFloat } from '@/features/browser-float/browser-float-context';
 import { deleteBrowserSession, readBrowserSessions, type BrowserSessionSummary, type BrowserSurfaceScope } from '@/features/account-browser/browser-view-client';
 import { browserViewErrorMessage } from '@/features/account-browser/browser-view-errors';
@@ -158,18 +161,26 @@ export default function BrowserSessionsPage() {
     if (!popup) setError('浏览器拦截了新窗口，请允许弹窗后重试');
   };
 
+  const runningCount = sessions.filter((session) => session.running).length;
+
   return (
-    <main className={styles.page}>
-      <header className={styles.head}>
-        <div className={styles.titleBlock}>
-          <span className={styles.eyebrow}>AIH // FINGERPRINT BROWSER</span>
-          <h1>指纹浏览器</h1>
-          <p>每个会话是独立的浏览器资料与指纹；打开后只渲染网页视口，原生浏览器在 Server 上可见运行。</p>
-        </div>
-        <div className={styles.metrics} aria-label="浏览器会话统计">
-          <span className={styles.metric}>会话 {sessions.length}</span>
-          <span className={styles.metric}>运行中 {sessions.filter((session) => session.running).length}</span>
-        </div>
+    <PageScaffold
+      ghost
+      code="BROWSER"
+      title="指纹浏览器"
+      subTitle="每个会话是独立的浏览器资料与指纹；打开后只渲染网页视口，原生浏览器在 Server 上可见运行。"
+      extra={(
+        <Space size={8} wrap>
+          <AppButton icon={<ReloadOutlined />} loading={loading} onClick={() => { void load(true); }}>
+            刷新
+          </AppButton>
+          <AppButton type="primary" icon={<PlusOutlined />} onClick={createSession}>
+            新建浏览器会话
+          </AppButton>
+        </Space>
+      )}
+    >
+      <section className={`${styles.toolbar} hud-panel hud-panel--sm`} aria-label="浏览器会话筛选">
         <div className={styles.controls}>
           <Input.Search
             aria-label="搜索浏览器会话"
@@ -189,27 +200,46 @@ export default function BrowserSessionsPage() {
               { value: 'account', label: '账号资料' },
             ]}
           />
-          <AppButton icon={<ReloadOutlined />} loading={loading} onClick={() => { void load(true); }}>
-            刷新
-          </AppButton>
-          <AppButton type="primary" icon={<PlusOutlined />} onClick={createSession}>
-            新建浏览器会话
-          </AppButton>
         </div>
-      </header>
+        <div className={styles.metrics} aria-label="浏览器会话统计">
+          <span className={styles.metric}>会话 <strong>{sessions.length}</strong></span>
+          <span className={styles.metric}>
+            运行中 <strong className={runningCount > 0 ? styles.metricLive : undefined}>{runningCount}</strong>
+          </span>
+        </div>
+      </section>
 
-      {error ? <span className={styles.inlineError} role="status">{error}</span> : null}
+      {error ? (
+        <InlineNote
+          tone="error"
+          className={styles.inlineError}
+          action={<AppButton size="small" onClick={() => { void load(true); }}>重试</AppButton>}
+        >
+          {error}
+        </InlineNote>
+      ) : null}
 
-      <section className={styles.grid} aria-label="浏览器会话">
+      <section className={`${styles.grid} aih-stagger`} aria-label="浏览器会话">
         {filtered.length === 0 && !error ? (
-          <div className={styles.empty}>
-            {loading ? '正在读取会话…' : sessions.length ? '没有匹配的会话' : '还没有浏览器会话，点击“新建浏览器会话”开始'}
+          <div className={`${styles.empty} hud-panel hud-panel--sm`}>
+            <HudStateView
+              compact
+              variant={loading ? 'loading' : 'empty'}
+              code={loading ? 'SYS // SYNCING' : sessions.length ? 'NO_MATCH' : 'NO_SESSIONS'}
+              title={loading ? '正在读取会话…' : sessions.length ? '没有匹配的会话' : '还没有浏览器会话'}
+              description={loading ? undefined : sessions.length ? '调整关键词或会话类型筛选后重试。' : '点击右上角“新建浏览器会话”创建独立的指纹资料。'}
+              extra={!loading && sessions.length ? (
+                <AppButton onClick={() => { setQuery(''); setKind(''); }}>重置筛选</AppButton>
+              ) : !loading ? (
+                <AppButton type="primary" icon={<PlusOutlined />} onClick={createSession}>新建浏览器会话</AppButton>
+              ) : undefined}
+            />
           </div>
         ) : null}
         {filtered.map((session) => (
           <article
             key={sessionKey(session)}
-            className={`${styles.card} ${session.running ? styles.cardRunning : styles.cardIdle}`}
+            className={`${styles.card} hud-panel hud-panel--sm hud-card-lift ${session.running ? styles.cardRunning : styles.cardIdle}`}
             onClick={() => navigate(openPath(session))}
           >
             <div className={styles.preview}>
@@ -280,6 +310,6 @@ export default function BrowserSessionsPage() {
           </article>
         ))}
       </section>
-    </main>
+    </PageScaffold>
   );
 }

@@ -3,18 +3,16 @@
  * color bars and no oversized alert blocks (repo UI constraint). */
 
 .workspace {
-  /* Paste Nexus accents, layered on the shared HUD tokens. */
-  --nx-cyan: #62edff;
-  --nx-purple: #b18bff;
-  --nx-line: #26364c;
-  --nx-muted: #8493ae;
+  /* Layered on shared Cyber HUD semantic tokens for light/dark parity. */
+  --nx-cyan: var(--color-accent);
+  --nx-purple: var(--hud-violet);
+  --nx-line: var(--color-border);
+  --nx-muted: var(--color-muted);
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  max-width: var(--layout-page-max, 1560px);
-  margin: 0 auto;
-  padding: 16px 20px 28px;
-  min-height: calc(100vh - 96px);
+  gap: var(--space-7);
+  min-width: 0;
+  min-height: calc(100vh - 188px);
 }
 
 /* ---------------------------------------------------------------- hero ---- */
@@ -23,8 +21,8 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 20px 22px 18px;
+  gap: var(--space-6);
+  padding: var(--space-7) var(--space-8);
   overflow: hidden;
 }
 
@@ -105,13 +103,13 @@
   display: inline-flex;
   align-items: baseline;
   gap: 6px;
-  padding: 6px 10px;
+  padding: 5px 10px;
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--color-muted);
-  background: color-mix(in srgb, var(--color-surface-sunken) 70%, transparent);
+  background: var(--color-surface-sunken);
   border: 1px solid var(--color-border);
-  border-radius: 7px;
+  border-radius: var(--hos-radius-xs);
 }
 
 .statValue {
@@ -215,11 +213,12 @@
 .controlCluster {
   display: inline-flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 8px;
   padding: 5px 10px;
-  background: color-mix(in srgb, var(--color-surface-sunken) 55%, transparent);
+  background: var(--color-surface-sunken);
   border: 1px solid var(--color-border);
-  border-radius: 8px;
+  border-radius: var(--hos-radius-xs);
 }
 
 .controlLabel {
@@ -234,9 +233,9 @@
 }
 
 .targetSelect {
-  flex: 1 1 190px;
-  min-width: min(190px, 100%);
-  max-width: min(250px, 100%);
+  flex: 0 0 168px;
+  min-width: 140px;
+  max-width: 200px;
 }
 
 .keyCluster {
@@ -245,9 +244,9 @@
   gap: 8px;
   margin-left: auto;
   padding: 5px 10px;
-  background: color-mix(in srgb, var(--color-surface-sunken) 55%, transparent);
+  background: var(--color-surface-sunken);
   border: 1px solid var(--color-border);
-  border-radius: 8px;
+  border-radius: var(--hos-radius-xs);
 }
 
 .keyLabel {
@@ -457,10 +456,15 @@
   flex-direction: column;
   gap: 4px;
   padding: 7px 10px;
-  border-radius: 8px;
+  border-radius: var(--hos-radius-xs);
   border: 1px solid var(--color-border);
-  background: color-mix(in srgb, var(--color-surface-sunken) 52%, transparent);
+  background: var(--color-surface-sunken);
   min-width: 0;
+  transition: border-color var(--motion-fast) var(--ease-standard), opacity var(--motion-fast) var(--ease-standard);
+}
+
+.pathCard:hover {
+  border-color: color-mix(in srgb, var(--color-accent) 42%, var(--color-border));
 }
 
 .pathCardActive {
@@ -593,14 +597,17 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 10px;
+  padding: 4px 10px;
   font-size: 12px;
   color: var(--color-muted-strong);
   background: transparent;
   border: 1px solid var(--color-border);
-  border-radius: 999px;
+  border-radius: var(--hos-radius-xs);
   cursor: pointer;
-  transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+  transition:
+    color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard);
 }
 
 .filterChip:hover {
@@ -640,11 +647,13 @@
   padding: 9px 10px;
   text-align: left;
   color: inherit;
-  background: color-mix(in srgb, var(--color-surface-raised) 45%, transparent);
+  background: color-mix(in srgb, var(--color-surface-raised) 50%, transparent);
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: var(--hos-radius-xs);
   cursor: pointer;
-  transition: border-color 120ms ease, background-color 120ms ease, transform 120ms ease;
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard);
 }
 
 .listRow:hover {
@@ -670,10 +679,10 @@
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 36px;
   font-size: 16px;
-  border-radius: 9px;
+  border-radius: var(--hos-radius-xs);
   color: var(--kind-tone, var(--color-accent));
   background: color-mix(in srgb, var(--kind-tone, var(--color-accent)) 13%, transparent);
   border: 1px solid color-mix(in srgb, var(--kind-tone, var(--color-accent)) 30%, transparent);
@@ -718,7 +727,7 @@
 
 .rowPin {
   flex-shrink: 0;
-  color: var(--c-warning-500, #f0a020);
+  color: var(--color-warning);
   font-size: 11px;
 }
 
@@ -744,6 +753,13 @@
 }
 
 /* ------------------------------------------------------------ preview ---- */
+
+.previewInner {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
 
 .previewHead {
   display: flex;
@@ -810,7 +826,7 @@
     linear-gradient(180deg, color-mix(in srgb, var(--color-surface-sunken) 65%, transparent), transparent 140px),
     var(--color-surface-raised);
   border: 1px solid var(--color-border);
-  border-radius: 10px;
+  border-radius: var(--hos-radius-xs);
   overflow: auto;
 }
 
@@ -865,8 +881,8 @@
   max-height: 380px;
   width: auto;
   height: auto;
-  border-radius: 6px;
-  box-shadow: var(--elevation-2, 0 8px 24px rgba(0, 0, 0, 0.28));
+  border-radius: var(--hos-radius-xs);
+  box-shadow: var(--elevation-2);
 }
 
 .thumbnailPlaceholder {
@@ -992,18 +1008,23 @@
 }
 
 @media (max-width: 600px) {
-  .workspace { padding-inline: 10px; }
+  .workspace { padding-inline: 0; }
   .hero { padding-inline: 12px; }
-  .controlCluster:has(.targetSelect) { width: 100%; }
+  .controlCluster { flex-wrap: wrap; width: 100%; }
+  .controlCluster :global(.ant-select) { height: auto; }
+  .controlCluster:has(.targetSelect) { width: 100%; flex-wrap: wrap; }
   .controlCluster .targetSelect {
     order: 1;
     flex: 1 0 100%;
     max-width: 100%;
   }
   .controlCluster .targetSelect + button { margin-inline-start: auto; }
+  .transportActions { width: 100%; }
+  .transportSelect,
+  .laneSelect { flex: 1 1 140px; min-width: 0; }
 }
 
-[data-kind='text'] { --kind-tone: #60a5fa; }
-[data-kind='link'] { --kind-tone: #2dd4bf; }
-[data-kind='image'] { --kind-tone: #c084fc; }
-[data-kind='file'] { --kind-tone: #fb923c; }
+[data-kind='text'] { --kind-tone: var(--color-accent); }
+[data-kind='link'] { --kind-tone: var(--c-teal-500); }
+[data-kind='image'] { --kind-tone: var(--hud-violet); }
+[data-kind='file'] { --kind-tone: var(--color-warning); }

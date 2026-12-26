@@ -192,6 +192,12 @@ details[open]::details-content {
 .aih-stagger > *:nth-child(8) { animation-delay: 210ms; }
 .aih-stagger > *:nth-child(n + 9) { animation-delay: 240ms; }
 
+/* 错峰进场结束后不残留动画，确保 .hud-card-lift hover/active transform 即时响应 */
+.aih-stagger > .hud-card-lift:hover,
+.aih-stagger > .hud-card-lift:active {
+  animation: none;
+}
+
 /* KPI 轨道 / 统计条：每一格依次出现，数值变化时一闪强调色 */
 .hud-kpi-strip > li,
 .toolkit-status-track > li {

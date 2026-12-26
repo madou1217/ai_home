@@ -251,7 +251,6 @@ const DeviceSettings = ({ section }: SettingsProps) => {
         subTitle={meta.description}
         extra={standaloneSection.actions}
         ghost
-        className="animate__animated animate__fadeIn animate__faster"
       >
         <div className="settings-section-content">
           {standaloneSection.children}
@@ -266,7 +265,6 @@ const DeviceSettings = ({ section }: SettingsProps) => {
       title={SETTINGS_PAGE_META.settings.title}
       subTitle={SETTINGS_PAGE_META.settings.description}
       ghost
-      className="animate__animated animate__fadeIn animate__faster"
     >
       {/* 移动端（< 768px）由 web/src/mobile/pages/MobileSettings 独立渲染，桌面页不挂载。 */}
       <Tabs

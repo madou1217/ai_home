@@ -20,8 +20,8 @@
 .field > span { font-size: 12px; font-weight: 600; }
 .field :global(.ant-select) { width: 100%; min-width: 0; }
 .configRow { display: grid; grid-template-columns: minmax(160px, 2fr) minmax(90px, 1fr) minmax(130px, 1.2fr); gap: 10px; }
-.error { padding: 10px 12px; border: 1px solid color-mix(in srgb, #ce4545 35%, transparent); border-radius: 5px; background: color-mix(in srgb, #ce4545 8%, transparent); line-height: 1.65; margin: 10px 0; overflow-wrap: anywhere; }
-.validation { padding: 9px 11px; border: 1px solid color-mix(in srgb, #c68b29 35%, transparent); border-radius: 6px; background: color-mix(in srgb, #c68b29 8%, transparent); font-size: 12px; }
+.error { padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--color-danger) 38%, transparent); border-radius: var(--hos-radius-xs); background: var(--color-danger-soft); color: var(--color-danger); line-height: 1.65; margin: 10px 0; overflow-wrap: anywhere; }
+.validation { padding: 9px 11px; border: 1px solid color-mix(in srgb, var(--color-warning) 38%, transparent); border-radius: var(--hos-radius-xs); background: var(--color-warning-soft); color: var(--color-warning); font-size: 12px; }
 .compact { min-width: 0; margin: 8px 0; display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
 .compact :global(.ant-tag) { margin: 0; white-space: normal; line-height: 1.6; }
 .compactModel { font-size: 11px; opacity: .72; overflow-wrap: anywhere; min-width: 0; }
@@ -36,13 +36,13 @@
 .phase .phaseConfigLabel { font-size: 11px; margin-bottom: 4px; }
 .phase .phaseModel { font-size: 12px; line-height: 1.6; }
 .phaseConfiguration > span { line-height: 1.7; }
-.phase[data-selected='true'] { border-color: #4878e8; background: color-mix(in srgb, #4878e8 7%, transparent); }
+.phase[data-selected='true'] { border-color: var(--color-accent); background: var(--color-accent-soft); }
 .phase:disabled { cursor: default; }
-.phase:focus-visible { outline: 2px solid #4878e8; outline-offset: 2px; }
+.phase:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .run { min-width: 0; margin-top: 14px; padding-top: 14px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
 .run h4 { font-size: 15px; }
 .blockage { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
-.observedSummary { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; margin: 12px 0; padding: 12px; border: 1px solid color-mix(in srgb, #4878e8 28%, transparent); border-radius: 8px; background: color-mix(in srgb, #4878e8 7%, transparent); overflow-wrap: anywhere; }
+.observedSummary { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; margin: 12px 0; padding: 12px; border: 1px solid color-mix(in srgb, var(--color-accent) 32%, transparent); border-radius: var(--hos-radius-xs); background: var(--color-accent-soft); overflow-wrap: anywhere; }
 .observedSummary > span, .observedSummary > small { font-size: 12px; line-height: 1.6; }
 .observedSummary > span { opacity: .75; }
 .observedSummary > strong { font-size: 14px; }
@@ -56,7 +56,7 @@
 .result pre { padding: 12px; background: color-mix(in srgb, currentColor 4%, transparent); border-radius: 8px; }
 .result .instructionPreview { max-height: 160px; overflow: hidden; }
 .result .fullInstruction { max-height: 320px; overflow: auto; user-select: text; }
-.fullInstruction:focus-visible { outline: 2px solid #4878e8; outline-offset: 2px; }
+.fullInstruction:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .controls { margin: 12px 0; }
 .evidence { margin-top: 16px; }
 .evidenceColumns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }

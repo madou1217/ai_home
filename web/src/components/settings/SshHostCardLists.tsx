@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Card, Dropdown, Empty, Popconfirm, Space, Spin } from 'antd';
+import { Card, Dropdown, Popconfirm, Space, Spin } from 'antd';
+import HudStateView from '@/components/hud/HudStateView';
 import { fetchAuthorizedWebUiResource, sshHostsAPI, watchSshReverseTunnels } from '@/services/api';
 import {
   ApiOutlined,
@@ -159,16 +160,18 @@ export function SshConnectionCardList({
   if (connections.length === 0) {
     return (
       <div className="ssh-empty-panel hud-panel hud-panel--sm">
-        <Empty
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="尚未保存远程 SSH 连接。点击右上角「添加连接」配置开发机。"
+        <HudStateView
+          compact
+          code="NO_HOSTS"
+          title="尚未保存远程 SSH 连接"
+          description="点击右上角「添加连接」配置开发机。"
         />
       </div>
     );
   }
 
   return (
-    <div className="ssh-card-list">
+    <div className="ssh-card-list aih-stagger">
       {connections.map((connection) => {
         const testState = testStates[connection.id];
         const tunnel = tunnels?.find((item) => item.connectionId === connection.id);
@@ -349,16 +352,18 @@ export function SshWorkspaceCardList({ workspaces, connections, loading, onEdit,
   if (workspaces.length === 0) {
     return (
       <div className="ssh-empty-panel hud-panel hud-panel--sm">
-        <Empty
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="暂无远程项目工作空间。先添加连接，再创建工作空间。"
+        <HudStateView
+          compact
+          code="NO_WORKSPACES"
+          title="暂无远程项目工作空间"
+          description="先添加连接，再创建工作空间。"
         />
       </div>
     );
   }
 
   return (
-    <div className="ssh-card-list">
+    <div className="ssh-card-list aih-stagger">
       {workspaces.map((workspace) => {
         const connection = connections.find((item) => item.id === workspace.connectionId);
         return (

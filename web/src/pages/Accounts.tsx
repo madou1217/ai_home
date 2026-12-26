@@ -1318,7 +1318,7 @@ function DeviceAccounts() {
         title="账号列表"
         // 列表自动订阅快照；账号刷新统一由行首 Logo 触发。
         extra={
-          <Space size={8}>
+          <Space size={8} wrap>
             <AccountScheduling />
             <Button icon={<BarChartOutlined />} onClick={() => setRoutingWeightsOpen(true)}>
               路由权重
@@ -1379,7 +1379,7 @@ function DeviceAccounts() {
           }}
           items={tabItems.map((tab) => ({ key: tab.key, label: tab.label }))}
         />
-        {selectedRecords.length > 0 ? (
+        <Reveal open={selectedRecords.length > 0}>
           <div className="accounts-selection-bar" role="status" aria-live="polite">
             <span>已选择 {selectedRecords.length} 个账号</span>
             <Space size={8}>
@@ -1403,7 +1403,7 @@ function DeviceAccounts() {
               </Dropdown>
             </Space>
           </div>
-        ) : null}
+        </Reveal>
         {providerDesktopSetup ? (
           <ProviderDesktopSetup
             provider={providerDesktopSetup.provider}

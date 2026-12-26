@@ -419,6 +419,10 @@
   gap: var(--hos-space-3-5);
   min-height: 66px;
   padding: var(--hos-space-3) var(--hos-space-3-5);
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    opacity var(--motion-base) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard);
 }
 .models-global-row--disabled {
   opacity: 0.62;

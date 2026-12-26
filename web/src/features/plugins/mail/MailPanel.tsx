@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Space, Spin, Switch, Tabs, Tag } from 'antd';
+import { Space, Switch, Tabs, Tag } from 'antd';
 import { ArrowLeftOutlined, DeleteOutlined, EditOutlined, MailOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
+import HudStateView from '@/components/hud/HudStateView';
 import { useActiveServerContext } from '@/services/server-context';
 import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
 import { eventNames, pending, statusNames, type Config } from './mail-api';
@@ -55,11 +56,11 @@ export default function MailPanel({ target, back }: Props) {
     </div>
     <p>操作设备：{server.displayName} · {target.remoteEndpoint || target.targetOrigin}</p>
     {error && !dialog && <InlineNote tone="error">{error}</InlineNote>}
-    {!config && reading && <Spin size="small" />}
+    {!config && reading && <HudStateView compact variant="loading" title="正在读取邮箱通知配置…" />}
     {config && hook && data && <>
       {queued > 0 && <InlineNote>有 {queued} 封邮件正在处理，修改邮箱配置会取消尚未开始的发送。</InlineNote>}
       {!!data.dropped && <InlineNote tone="warning">本次服务运行有 {data.dropped} 条通知未入队，请检查模板长度和发件队列。</InlineNote>}
-      <Tabs activeKey={tab} onChange={setTab} items={[
+      <Tabs activeKey={tab} onChange={setTab} animated={{ inkBar: true, tabPane: true }} items={[
         { key: 'notify', label: '账号与通知', children: <>
           <div className="mail-row"><h3>发件账号</h3><Button type="primary" icon={<PlusOutlined />} onClick={() => open({ kind: 'account' })} disabled={saving}>添加账号</Button></div>
           {!config.accounts.length && <p>先添加 SMTP 发件账号，再启用插件。发件账号不参与模型路由。</p>}

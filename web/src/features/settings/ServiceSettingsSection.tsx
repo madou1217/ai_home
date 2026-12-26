@@ -357,7 +357,7 @@ export default function ServiceSettingsSection() {
           {restartAlert ? (
             <InlineNote
               tone={restartAlert.type}
-              className="settings-inline-alert settings-restart-alert animate__animated animate__fadeIn animate__faster"
+              className="settings-inline-alert settings-restart-alert aih-fade-in"
             >
               {restartAlert.message}
             </InlineNote>

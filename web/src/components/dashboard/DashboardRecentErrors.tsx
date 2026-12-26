@@ -64,7 +64,7 @@ export const DashboardRecentErrors = memo(function DashboardRecentErrors({
         <div className="dash-block-title">最近错误</div>
         <SettingStatusTag status="error" label={`${rows.length} 条`} compact live="off" />
       </div>
-      <div className="dash-error-list">
+      <div className="dash-error-list aih-stagger">
         {rows.map((item) => {
           const provider = getRecentErrorProvider(item);
           const account = item.accountRef ? accountByRef.get(item.accountRef) : undefined;

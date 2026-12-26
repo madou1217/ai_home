@@ -32,6 +32,22 @@
   gap: 8px;
 }
 
+.swapButton :global(.anticon) {
+  transition: transform var(--motion-base) var(--ease-snappy, var(--ease-standard));
+}
+
+.swapButton:not(:disabled):hover :global(.anticon) {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swapButton :global(.anticon),
+  .swapButton:not(:disabled):hover :global(.anticon) {
+    transition: none;
+    transform: none;
+  }
+}
+
 .heroLanguageControl {
   flex: 1 1 auto;
 }

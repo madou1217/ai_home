@@ -24,6 +24,7 @@ import { EditModelPricingModal } from '@/features/models/EditModelPricingModal';
 import ModelsFilterToolbar from '@/features/models/ModelsFilterToolbar';
 import ModelsEmptyState from '@/features/models/ModelsEmptyState';
 import Button from '@/components/ui/AppButton';
+import InlineNote from '@/components/ui/InlineNote';
 import PaginatedList from '@/components/ui/PaginatedList';
 import { ModalForm } from '@ant-design/pro-components';
 import PageScaffold from '@/components/ui/PageScaffold';
@@ -76,10 +77,13 @@ export default function Models() {
   const scope = useActiveDeviceScope();
   const navigate = useNavigate();
   if ((provider !== undefined || accountRef !== undefined) && (normalizeProvider(provider || null) === 'all' || !accountRef?.trim())) {
-    return <PageScaffold ghost title="账号模型管理" code="MODELS">
-      <span role="alert">账号或供应商无效，未加载全局目录。</span>
-      <Button onClick={() => navigate(accountReturnRoute())}>返回账号</Button>
-    </PageScaffold>;
+    return (
+      <PageScaffold ghost title="账号模型管理" code="MODELS">
+        <InlineNote tone="error" action={<Button onClick={() => navigate(accountReturnRoute())}>返回账号</Button>}>
+          账号或供应商无效，未加载全局目录。
+        </InlineNote>
+      </PageScaffold>
+    );
   }
   return <ModelCatalog key={JSON.stringify([scope, provider, accountRef])} />;
 }

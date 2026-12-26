@@ -25,6 +25,7 @@ import {
   ReloadOutlined
 } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
+import AnimatedValue from '@/components/ui/AnimatedValue';
 import InlineNote from '@/components/ui/InlineNote';
 import PageScaffold from '@/components/ui/PageScaffold';
 import Reveal from '@/components/ui/Reveal';
@@ -826,14 +827,14 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
     },
     {
       title: '状态',
-      width: 150,
+      width: 184,
       render: (_value, task) => (
-        <Space size={8}>
+        <Space size={6} style={{ whiteSpace: 'nowrap' }}>
           <Switch
             size="small"
             checked={task.enabled !== false}
-            checkedChildren="启用"
-            unCheckedChildren="暂停"
+            checkedChildren="开"
+            unCheckedChildren="关"
             disabled={!!busyId}
             onChange={(checked) => void mutate(task, () => api.toggle(task.id, checked))}
           />
@@ -843,7 +844,7 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
     },
     {
       title: '下次运行',
-      width: 110,
+      width: 120,
       render: (_value, task) => (
         <span className="scheduled-tasks-mono">
           {task.enabled === false ? '已暂停' : formatTime(task.nextRunAt)}
@@ -861,7 +862,7 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
     },
     {
       title: '操作',
-      width: 235,
+      width: 224,
       render: (_value, task) => (
         <Space size={4}>
           <Button
@@ -918,30 +919,30 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
       )}
     >
       {!loading && !loadError && !versionedEdits && tasks.length > 0 && <InlineNote>旧版 Server 无法核对任务变更，请更新后再编辑。</InlineNote>}
-      <div className="scheduled-tasks-kpi-bar" aria-label="计划任务概览">
+      <div className="scheduled-tasks-kpi-bar hud-panel hud-panel--sm" aria-label="计划任务概览">
         <div className="scheduled-tasks-kpi-cell">
           <span>全部任务</span>
-          <strong>{taskStats.total}</strong>
+          <strong><AnimatedValue>{taskStats.total}</AnimatedValue></strong>
         </div>
-        <div className="scheduled-tasks-kpi-cell">
+        <div className="scheduled-tasks-kpi-cell scheduled-tasks-kpi-cell--ok">
           <span>启用</span>
-          <strong>{taskStats.enabled}</strong>
+          <strong><AnimatedValue>{taskStats.enabled}</AnimatedValue></strong>
         </div>
         <div className="scheduled-tasks-kpi-cell">
           <span>暂停</span>
-          <strong>{taskStats.paused}</strong>
+          <strong><AnimatedValue>{taskStats.paused}</AnimatedValue></strong>
         </div>
-        <div className="scheduled-tasks-kpi-cell">
+        <div className="scheduled-tasks-kpi-cell scheduled-tasks-kpi-cell--info">
           <span>运行中</span>
-          <strong>{taskStats.running}</strong>
+          <strong><AnimatedValue>{taskStats.running}</AnimatedValue></strong>
         </div>
-        <div className="scheduled-tasks-kpi-cell">
+        <div className="scheduled-tasks-kpi-cell scheduled-tasks-kpi-cell--warn">
           <span>部分成功</span>
-          <strong>{taskStats.partial}</strong>
+          <strong><AnimatedValue>{taskStats.partial}</AnimatedValue></strong>
         </div>
-        <div className="scheduled-tasks-kpi-cell">
+        <div className="scheduled-tasks-kpi-cell scheduled-tasks-kpi-cell--err">
           <span>最近失败</span>
-          <strong>{taskStats.failed}</strong>
+          <strong><AnimatedValue>{taskStats.failed}</AnimatedValue></strong>
         </div>
       </div>
 
@@ -983,7 +984,9 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
           </div>
         )}
       >
-        {loadError ? null : loading && tasks.length === 0 ? <span role="status">正在读取计划任务…</span> : tasks.length === 0 ? (
+        {loadError ? null : loading && tasks.length === 0 ? (
+          <HudStateView compact variant="loading" code="SYS // SYNCING" title="正在读取计划任务…" />
+        ) : tasks.length === 0 ? (
           <HudStateView
             compact
             code="NO_SCHEDULES"
@@ -1051,7 +1054,9 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
         )}
       >
         <div ref={recordsSurfaceRef}>
-          {loadError ? null : loading ? <span role="status">正在读取运行记录…</span> : records.length === 0 ? (
+          {loadError ? null : loading ? (
+            <HudStateView compact variant="loading" code="SYS // SYNCING" title="正在读取运行记录…" />
+          ) : records.length === 0 ? (
             <HudStateView compact code="NO_LOGS" title={`最近 ${recordDays} 天暂无运行记录`} />
           ) : (
             <ListTable<ScheduledTaskRecord>

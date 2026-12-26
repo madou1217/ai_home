@@ -394,8 +394,8 @@
   flex-direction: column;
   gap: 10px;
   padding: 12px 14px;
-  border: 1px solid var(--color-border, rgba(255, 255, 255, 0.12));
-  background: var(--color-surface, rgba(255, 255, 255, 0.02));
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
 }
 
 .egress-policy-head {
@@ -406,7 +406,7 @@
 }
 
 .egress-policy-head small {
-  color: var(--color-muted, #8c8c8c);
+  color: var(--color-muted);
 }
 
 .egress-policy-controls {
@@ -434,14 +434,14 @@
 
 .egress-policy-item small {
   flex-basis: 100%;
-  color: var(--color-muted, #8c8c8c);
+  color: var(--color-muted);
   line-height: 1.4;
 }
 
 .egress-block-detail {
   white-space: normal;
   overflow-wrap: anywhere;
-  color: var(--color-muted, #8c8c8c);
+  color: var(--color-muted);
   font-size: 11px;
 }
 

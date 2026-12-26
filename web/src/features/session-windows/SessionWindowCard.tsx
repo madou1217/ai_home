@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, message, Tooltip } from 'antd';
+import { message, Tooltip } from 'antd';
 import { CheckOutlined, CodeOutlined, CopyOutlined, FolderOutlined, SendOutlined, SnippetsOutlined } from '@ant-design/icons';
+import Button from '@/components/ui/AppButton';
 import ProviderIcon from '@/components/chat/ProviderIcon';
 import { writeClipboardText } from '@/utils/clipboard';
 import { entryCommand, entryRoleClass, formatTime, providerAccent, type SessionItem } from './session-window';
@@ -45,7 +46,7 @@ export default function SessionWindowCard({ item, isFocus, opening, onDiscuss, o
 
   return (
     <article
-      className={`session-card${isFocus ? ' is-focus' : ''}`}
+      className={`session-card hud-panel hud-panel--sm hud-card-lift${isFocus ? ' is-focus' : ''}`}
       data-state={item.state}
       style={{ ['--provider-accent' as string]: providerAccent(item.Provider) }}
     >

@@ -8,6 +8,9 @@
   flex: 1 1 auto;
   flex-direction: column;
 }
+.slot {
+  animation: aih-fade-up var(--motion-slow) var(--ease-standard) backwards;
+}
 :global(.mhud-main):has(> .slot) {
   box-sizing: border-box;
   height: calc(100dvh - var(--mhud-topbar-h) - env(safe-area-inset-top));

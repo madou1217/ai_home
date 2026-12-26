@@ -2,7 +2,6 @@ import { writeClipboardText } from '@/utils/clipboard';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   EditOutlined,
-  LoadingOutlined,
   PlusOutlined,
   ReloadOutlined,
   SelectOutlined,
@@ -11,6 +10,7 @@ import {
 import { Input, Modal, Spin, Tooltip, message } from 'antd';
 import AppButton from '@/components/ui/AppButton';
 import PageScaffold from '@/components/ui/PageScaffold';
+import HudStateView from '@/components/hud/HudStateView';
 import { useSearchParams } from 'react-router-dom';
 import { imageStudioAPI } from '@/services/api';
 import { buildAppHref } from '@/services/app-navigation';
@@ -890,28 +890,35 @@ const ImageStudioWorkspace: React.FC = () => {
   return (
     <PageScaffold
       title="影像工作台"
-      code="IMAGE_STUDIO"
+      code="IMAGE"
       subTitle={session?.title ? `当前会话：${session.title}` : '在同一会话内完成图像生成、参考图编辑与版本对比。'}
       extra={headerExtra}
       className={styles.pageContainer}
     >
       {initializing ? (
-        <div className={styles.statePanel} role="status" aria-live="polite">
-          <LoadingOutlined spin aria-hidden="true" />
-          <div>
-            <strong>正在载入影像会话</strong>
-            <p>读取会话列表与可用图片模型…</p>
-          </div>
+        <div className={`${styles.statePanel} hud-panel hud-panel--sm`}>
+          <HudStateView
+            compact
+            variant="loading"
+            code="SYS // SYNCING"
+            title="正在载入影像会话"
+            description="读取会话列表与可用图片模型…"
+          />
         </div>
       ) : initError && !session ? (
-        <div className={styles.statePanel} role="alert">
-          <div>
-            <strong>无法载入影像工作台</strong>
-            <p>{initError}</p>
-          </div>
-          <AppButton type="primary" icon={<ReloadOutlined />} onClick={() => void initializeWorkspace()}>
-            重试加载
-          </AppButton>
+        <div className={`${styles.statePanel} hud-panel hud-panel--sm`}>
+          <HudStateView
+            compact
+            tone="err"
+            code="LOAD_ERROR"
+            title="无法载入影像工作台"
+            description={initError}
+            extra={(
+              <AppButton type="primary" icon={<ReloadOutlined />} onClick={() => void initializeWorkspace()}>
+                重试加载
+              </AppButton>
+            )}
+          />
         </div>
       ) : (
         <div className={styles.workspace}>
@@ -926,21 +933,23 @@ const ImageStudioWorkspace: React.FC = () => {
             />
 
             <main className={styles.workspaceMain}>
-              <ImageStudioCanvas
-                session={session}
-                revision={selectedRevision}
-                selectedAsset={selectedAsset}
-                assetUrls={assetUrls}
-                running={sessionHasRunningRevision}
-                onSelectAsset={(nextAssetId) => {
-                  setSelectedAssetId(nextAssetId);
-                }}
-                onPreview={handleOpenPreview}
-                onContinueEdit={handleContinueEdit}
-                onReuseRevision={handleReuseRevision}
-                onDownload={handleDownload}
-                onCopyPrompt={handleCopyPrompt}
-              />
+              <div key={selectedRevision?.id || 'empty'} className="aih-fade-in" style={{ display: 'flex', minHeight: 0, minWidth: 0 }}>
+                <ImageStudioCanvas
+                  session={session}
+                  revision={selectedRevision}
+                  selectedAsset={selectedAsset}
+                  assetUrls={assetUrls}
+                  running={sessionHasRunningRevision}
+                  onSelectAsset={(nextAssetId) => {
+                    setSelectedAssetId(nextAssetId);
+                  }}
+                  onPreview={handleOpenPreview}
+                  onContinueEdit={handleContinueEdit}
+                  onReuseRevision={handleReuseRevision}
+                  onDownload={handleDownload}
+                  onCopyPrompt={handleCopyPrompt}
+                />
+              </div>
               <ImageStudioRevisionStrip
                 session={session}
                 selectedRevisionId={selectedRevision?.id || ''}

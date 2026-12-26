@@ -1210,12 +1210,20 @@ func buildWindowsLauncher(options Options) []byte {
 	commandLine := windowsQuote(comspec) + " /d /s /c " + windowsQuote(serveScript)
 	// 启动器必须幂等：登录触发、开机触发（S4U）、看门狗三条路径都跑这一份脚本，
 	// 已在运行的实例不能再起第二个（端口冲突会让后起的实例失败并刷日志）。
+	// 守卫**失败即放行**：开机极早期 WMI 偶发不可用，不能因此静默不启动。
 	lines := []string{
 		"Option Explicit",
-		"Dim shell, wmi, procs",
+		"Dim shell, wmi, procs, hasServer",
+		"hasServer = False",
+		"On Error Resume Next",
 		"Set wmi = GetObject(" + windowsQuote(`winmgmts:\\.\root\cimv2`) + ")",
 		"Set procs = wmi.ExecQuery(" + windowsQuote("SELECT ProcessId FROM Win32_Process WHERE Name='aih-server.exe'") + ")",
-		"If procs.Count > 0 Then WScript.Quit 0",
+		"If Err.Number = 0 Then",
+		"  If procs.Count > 0 Then hasServer = True",
+		"End If",
+		"Err.Clear",
+		"On Error GoTo 0",
+		"If hasServer Then WScript.Quit 0",
 		"Set shell = CreateObject(" + windowsQuote("WScript.Shell") + ")",
 		"shell.Run " + windowsQuote(commandLine) + ", 0, False",
 		"",

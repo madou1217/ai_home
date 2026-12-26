@@ -4,6 +4,7 @@ package netcompat
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -196,7 +197,7 @@ func repair(aiHomeDir string) Status {
 		return status
 	}
 	status.State = "repairing"
-	status.Message = "重启 Clash 后仍不通，正在重启物理网卡"
+	status.Message = "重启 Clash 后仍不通，正在启用/重启物理网卡"
 	writeStatus(aiHomeDir, status)
 	restartPhysicalAdapter(interfaceName)
 	if waitHealthy(18 * time.Second) {
@@ -380,7 +381,12 @@ func restartClashVerge() {
 }
 
 func restartPhysicalAdapter(interfaceName string) {
-	script := "Restart-NetAdapter -Name " + powershellQuote(interfaceName) + " -Confirm:$false -ErrorAction SilentlyContinue"
+	// 适配器可能被恢复流程留在 Disabled；Restart-NetAdapter 对禁用网卡会阻塞。
+	// 先 Enable 再 Restart，并依赖 runPowerShell 的超时兜底。
+	quoted := powershellQuote(interfaceName)
+	script := "Enable-NetAdapter -Name " + quoted + " -Confirm:$false -ErrorAction SilentlyContinue; " +
+		"Start-Sleep -Milliseconds 500; " +
+		"Restart-NetAdapter -Name " + quoted + " -Confirm:$false -ErrorAction SilentlyContinue"
 	if _, err := runPowerShell(script); err != nil {
 		log.Printf("[netcompat] restart adapter %q failed: %v", interfaceName, err)
 	}
@@ -398,9 +404,14 @@ func cleanupAIHNetworkArtifacts() {
 }
 
 func runPowerShell(script string) (string, error) {
-	command := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", wintext.PowerShell(script))
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", wintext.PowerShell(script))
 	command.SysProcAttr = hiddenWindowAttr()
 	output, err := command.CombinedOutput()
+	if ctx.Err() == context.DeadlineExceeded {
+		return strings.TrimSpace(wintext.Decode(output)), fmt.Errorf("powershell timeout")
+	}
 	return strings.TrimSpace(wintext.Decode(output)), err
 }
 

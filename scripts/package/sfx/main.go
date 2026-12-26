@@ -61,8 +61,20 @@ func run() error {
 		_ = os.RemoveAll(dest)
 	}
 	if !markerMatches(dest) {
+		if variant := existingVariant(dest); variant != "" {
+			dest = variant
+		}
+	}
+	if !markerMatches(dest) {
 		if err := extractWithLock(dest); err != nil {
-			return err
+			// 目录里的服务二进制可能正被运行中的服务占用，删除会失败。
+			// 换一个仍然符合 pkg 目录命名规则的同版本目录解包（末尾追加
+			// 十六进制 PID），安装成功后的 GC 会回收旧目录。
+			alternate := alternateDestination(dest)
+			if alternateErr := extractWithLock(alternate); alternateErr != nil {
+				return err
+			}
+			dest = alternate
 		}
 	}
 	if os.Getenv("AIH_PKG_EXTRACT_ONLY") == "1" {
@@ -73,6 +85,28 @@ func run() error {
 		os.Args = append(os.Args, "install")
 	}
 	return launch(dest)
+}
+
+// existingVariant 查找同一次解包失败后留下的备用目录（base+十六进制后缀）。
+func existingVariant(dest string) string {
+	parent := filepath.Dir(dest)
+	base := filepath.Base(dest)
+	matches, err := filepath.Glob(filepath.Join(parent, base+"*"))
+	if err != nil {
+		return ""
+	}
+	for _, candidate := range matches {
+		if candidate == dest || !markerMatches(candidate) {
+			continue
+		}
+		return candidate
+	}
+	return ""
+}
+
+// alternateDestination 生成仍匹配 pkg 目录命名规则（末尾为十六进制）的备用目录。
+func alternateDestination(dest string) string {
+	return fmt.Sprintf("%s%x", dest, os.Getpid())
 }
 
 func destination() (string, error) {

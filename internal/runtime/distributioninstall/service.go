@@ -50,6 +50,7 @@ func command(ctx context.Context, name string, args ...string) ([]byte, error) {
 	defer cancel()
 	c := exec.CommandContext(op, name, args...)
 	c.Env = os.Environ()
+	hideCommandWindow(c)
 	raw, err := c.CombinedOutput()
 	if err != nil {
 		return raw, fmt.Errorf("installation service command %s failed: %w", name, err)

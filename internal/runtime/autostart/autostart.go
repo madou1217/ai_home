@@ -621,6 +621,7 @@ func run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	defer cancel()
 	cmd := exec.CommandContext(op, name, args...)
 	cmd.Env = os.Environ()
+	hideCommandWindow(cmd)
 	raw, err := cmd.CombinedOutput()
 	if err != nil {
 		return raw, fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(raw)))
@@ -1207,9 +1208,14 @@ func buildWindowsLauncher(options Options) []byte {
 	}
 	serveScript, _, _, _, _, _ := windowsPaths(options)
 	commandLine := windowsQuote(comspec) + " /d /s /c " + windowsQuote(serveScript)
+	// 启动器必须幂等：登录触发、开机触发（S4U）、看门狗三条路径都跑这一份脚本，
+	// 已在运行的实例不能再起第二个（端口冲突会让后起的实例失败并刷日志）。
 	lines := []string{
 		"Option Explicit",
-		"Dim shell",
+		"Dim shell, wmi, procs",
+		"Set wmi = GetObject(" + windowsQuote(`winmgmts:\\.\root\cimv2`) + ")",
+		"Set procs = wmi.ExecQuery(" + windowsQuote("SELECT ProcessId FROM Win32_Process WHERE Name='aih-server.exe'") + ")",
+		"If procs.Count > 0 Then WScript.Quit 0",
 		"Set shell = CreateObject(" + windowsQuote("WScript.Shell") + ")",
 		"shell.Run " + windowsQuote(commandLine) + ", 0, False",
 		"",

@@ -65,17 +65,22 @@ func relaunchInstallElevated(stderr io.Writer) (handled bool, code int, err erro
 	}
 	// UAC 提权进程不继承调用方环境（PATH/AIH_NODE_BIN 等会丢），安装校验
 	// 需要服务 PATH 能解析到 node，因此把当前环境写进临时脚本再提权执行。
-	command, directoryPath, scriptPath, err := writeElevationScript(executable)
+	// 用 wscript 包一层隐藏启动：提权后的 cmd 不得弹出任何控制台窗口。
+	wscript, directoryPath, cleanupPaths, err := writeElevationScript(executable)
 	if err != nil {
 		return false, 0, err
 	}
-	defer os.Remove(scriptPath)
+	defer func() {
+		for _, path := range cleanupPaths {
+			_ = os.Remove(path)
+		}
+	}()
 	if _, err := fmt.Fprintln(stderr, "[aih] 安装需要管理员权限，正在请求 UAC 确认…"); err != nil {
 		return false, 0, err
 	}
 	verb, _ := windows.UTF16PtrFromString("runas")
-	file, _ := windows.UTF16PtrFromString(command)
-	parameters, _ := windows.UTF16PtrFromString(quoteInstallArguments([]string{"/d", "/s", "/c", scriptPath}))
+	file, _ := windows.UTF16PtrFromString(wscript)
+	parameters, _ := windows.UTF16PtrFromString(quoteInstallArguments([]string{"//nologo", cleanupPaths[len(cleanupPaths)-1]}))
 	directory, _ := windows.UTF16PtrFromString(directoryPath)
 	info := shellExecuteInfo{
 		mask:       seeMaskNoCloseProcess,
@@ -107,15 +112,22 @@ func relaunchInstallElevated(stderr io.Writer) (handled bool, code int, err erro
 	return true, int(exitCode), nil
 }
 
-// writeElevationScript 生成提权执行脚本（cmd 批处理），写入当前环境变量后
-// 再调用同一个可执行文件与参数。返回 cmd 路径、工作目录和脚本路径。
-func writeElevationScript(executable string) (command string, directory string, scriptPath string, err error) {
-	command = strings.TrimSpace(os.Getenv("ComSpec"))
-	if command == "" {
-		command = `C:\Windows\System32\cmd.exe`
+// writeElevationScript 生成两个临时文件：写入当前环境的 cmd 批处理，以及用
+// wscript 隐藏启动它的 VBS（提权后的 cmd 不显示控制台窗口）。
+// 返回 wscript 路径、工作目录，以及需要清理的文件列表（cmd、vbs）。
+func writeElevationScript(executable string) (wscript string, directory string, cleanupPaths []string, err error) {
+	cmdPath := strings.TrimSpace(os.Getenv("ComSpec"))
+	if cmdPath == "" {
+		cmdPath = `C:\Windows\System32\cmd.exe`
+	}
+	wscript = filepath.Join(strings.TrimSpace(os.Getenv("WINDIR")), "System32", "wscript.exe")
+	if _, statErr := os.Stat(wscript); statErr != nil {
+		wscript = `C:\Windows\System32\wscript.exe`
 	}
 	directory = filepath.Dir(executable)
-	scriptPath = filepath.Join(os.TempDir(), fmt.Sprintf("aih-elevated-install-%d.cmd", os.Getpid()))
+	base := fmt.Sprintf("aih-elevated-install-%d", os.Getpid())
+	scriptPath := filepath.Join(os.TempDir(), base+".cmd")
+	vbsPath := filepath.Join(os.TempDir(), base+".vbs")
 	lines := []string{"@echo off"}
 	for _, name := range elevationEnvNames {
 		value := os.Getenv(name)
@@ -131,11 +143,26 @@ func writeElevationScript(executable string) (command string, directory string, 
 		"echo install_exit=%AIH_ELEVATED_EXIT% >> "+syscall.EscapeArg(logPath),
 		"exit /b %AIH_ELEVATED_EXIT%",
 	)
-	body := strings.Join(lines, "\r\n") + "\r\n"
-	if err := os.WriteFile(scriptPath, []byte(body), 0o600); err != nil {
-		return "", "", "", fmt.Errorf("无法写入提权安装脚本: %w", err)
+	cmdBody := strings.Join(lines, "\r\n") + "\r\n"
+	if err := os.WriteFile(scriptPath, []byte(cmdBody), 0o600); err != nil {
+		return "", "", nil, fmt.Errorf("无法写入提权安装脚本: %w", err)
 	}
-	return command, directory, scriptPath, nil
+	// VBS：用 Chr(34) 拼引号，隐藏窗口(0)等待结束并透传退出码。
+	vbsEscaped := strings.ReplaceAll(scriptPath, `"`, `""`)
+	vbsLines := []string{
+		"On Error Resume Next",
+		`Set sh = CreateObject("WScript.Shell")`,
+		fmt.Sprintf(`cmdline = Chr(34) & sh.ExpandEnvironmentStrings("%%ComSpec%%") & Chr(34) & " /d /s /c " & Chr(34) & Chr(34) & "%s" & Chr(34) & Chr(34)`, vbsEscaped),
+		"code = sh.Run(cmdline, 0, True)",
+		"If Err.Number <> 0 Then WScript.Quit 1",
+		"WScript.Quit code",
+	}
+	vbsBody := strings.Join(vbsLines, "\r\n") + "\r\n"
+	if err := os.WriteFile(vbsPath, []byte(vbsBody), 0o600); err != nil {
+		_ = os.Remove(scriptPath)
+		return "", "", nil, fmt.Errorf("无法写入提权启动脚本: %w", err)
+	}
+	return wscript, directory, []string{scriptPath, vbsPath}, nil
 }
 
 // quoteInstallArguments 按 CommandLineToArgvW 规则拼接命令行参数。

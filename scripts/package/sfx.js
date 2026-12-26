@@ -44,11 +44,13 @@ function buildSelfExtractingExecutable(options = {}) {
 
   ensureDir(path.dirname(output));
   removeIfExists(output);
+  // Windows 单文件安装器必须打成 GUI 子系统：双击时不弹出控制台窗口。
+  const ldflags = isWindows(target) ? '-s -w -H=windowsgui' : '-s -w'
   const args = [
     'build',
     '-trimpath',
     '-ldflags',
-    '-s -w',
+    ldflags,
     '-o',
     output,
     '.'

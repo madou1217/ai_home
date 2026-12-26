@@ -299,27 +299,43 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
     });
   }
 
+  const schedulerTooltip = [
+    `运行中 ${scheduler?.running ?? '—'}`,
+    scheduler?.queued ? `已领取 ${scheduler.queued}` : '',
+    scheduler?.unconfirmed ? `保留名额 ${scheduler.unconfirmed}` : '',
+    scheduler?.dynamicParallel
+      ? `动态并行 ${scheduler.effectiveParallel ?? '—'} / ${scheduler.maxParallel}`
+      : `并行上限 ${scheduler?.maxParallel ?? 2}`,
+    `上次执行 ${scheduler?.lastRun ? new Date(scheduler.lastRun).toLocaleTimeString('zh-CN', { hour12: false }) : '—'}`
+  ].filter(Boolean).join(' · ');
+
   return <>
-    <div className={styles.schedulerCard}>
-      <div className={styles.schedulerHead}><span className={styles.schedulerTitle}><RobotOutlined /> 全局调度器</span><Switch size="small" disabled={!supported || busy} checked={Boolean(snapshot?.settings?.enabled)} onChange={(checked) => void toggleScheduler(checked)} /></div>
+    <div className={styles.schedulerBar}>
+      <span className={styles.schedulerTitle}><RobotOutlined /> 调度器</span>
+      <Switch
+        size="small"
+        disabled={!supported || busy}
+        checked={Boolean(snapshot?.settings?.enabled)}
+        aria-label="自动调度开关"
+        onChange={(checked) => void toggleScheduler(checked)}
+      />
+      <span className={styles.liveDot} data-live={live ? 'on' : 'off'}>{live ? '实时' : '断开'}</span>
       <div className={styles.schedulerMeta}>
         <Tag color="purple" style={{ marginInlineEnd: 0 }}>{scheduler?.serverLabel || '本地'}</Tag>
         <Tag color="geekblue" style={{ marginInlineEnd: 0 }}>{scheduler?.provider || '未配置'}</Tag>
         <Tag color="cyan" style={{ marginInlineEnd: 0 }}>{scheduler?.model || '未配置'}</Tag>
         {scheduler?.reasoningEffort ? <Tag style={{ marginInlineEnd: 0 }}>{scheduler.reasoningEffort}</Tag> : null}
         {scheduler?.serviceTier ? <Tag color="gold" style={{ marginInlineEnd: 0 }}>{scheduler.serviceTier}</Tag> : null}
-        <span className={styles.liveDot} data-live={live ? 'on' : 'off'}>{live ? '实时同步' : '连接断开'}</span>
       </div>
-      <div className={styles.schedulerStats}>
-        <span>运行 {scheduler?.running ?? '—'}</span>
-        {scheduler?.queued ? <span>已领取 {scheduler.queued}</span> : null}
-        {scheduler?.unconfirmed ? <span>保留名额 {scheduler.unconfirmed}</span> : null}
-        {scheduler?.dynamicParallel
-          ? <span title="当前并行额度 / 配置上限">动态并行 {scheduler.effectiveParallel ?? '—'} / {scheduler.maxParallel}</span>
-          : <span>并行 {scheduler?.maxParallel ?? 2}</span>}
-        <span>上次 {scheduler?.lastRun ? new Date(scheduler.lastRun).toLocaleTimeString('zh-CN', { hour12: false }) : '—'}</span>
-      </div>
-      <Space size={4} wrap><Button size="small" icon={<ThunderboltOutlined />} disabled={busy || !snapshot} onClick={() => void runScheduler()}>运行调度</Button><Button size="small" icon={<SettingOutlined />} disabled={busy || !snapshot} onClick={openSchedulerSettings}>配置</Button></Space>
+      <span className={styles.schedulerStat} title={schedulerTooltip}>
+        运行 {scheduler?.running ?? '—'} · {scheduler?.dynamicParallel
+          ? `并行 ${scheduler.effectiveParallel ?? '—'}/${scheduler.maxParallel}`
+          : `并行 ${scheduler?.maxParallel ?? 2}`}
+      </span>
+      <Space size={4}>
+        <Button size="small" icon={<ThunderboltOutlined />} disabled={busy || !snapshot} onClick={() => void runScheduler()}>运行</Button>
+        <Button size="small" icon={<SettingOutlined />} disabled={busy || !snapshot} onClick={openSchedulerSettings}>配置</Button>
+      </Space>
     </div>
     <Modal open={Boolean(draft)} title="调度器配置" onCancel={() => { if (!writing.current) closeSettings(); }}
       confirmLoading={busy} okButtonProps={{ disabled: stale || !supported || !currentProfile || accountRequired }} onOk={() => void saveSchedulerSettings()} okText="保存" width={560} destroyOnClose>

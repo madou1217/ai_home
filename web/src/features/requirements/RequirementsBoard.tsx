@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppstoreOutlined,
   ArrowDownOutlined,
+  ArrowLeftOutlined,
   ArrowUpOutlined,
   BranchesOutlined,
   CheckCircleOutlined,
@@ -22,13 +23,13 @@ import {
   UnorderedListOutlined
 } from '@ant-design/icons';
 import {
-  Drawer, Empty, Form, Input, Modal,
+  Drawer, Form, Input, Modal,
   Pagination, Progress, Segmented, Select, Space, Switch, Table, Tag, Tooltip, message
 } from 'antd';
 import Button from '@/components/ui/AppButton';
+import HudStateView from '@/components/hud/HudStateView';
 import InlineNote from '@/components/ui/InlineNote';
 import PageScaffold from '@/components/ui/PageScaffold';
-import Reveal from '@/components/ui/Reveal';
 import SectionCard from '@/components/ui/SectionCard';
 import type { ColumnsType } from 'antd/es/table';
 import { sessionsAPI, sshHostsAPI, workspaceConnectorsAPI } from '@/services/api';
@@ -177,7 +178,7 @@ function DeviceRequirementsBoard() {
   const { snapshot, loading, error, live, refresh } = useRequirementBoard(target, isCurrent);
   const [view, setView] = useState<ViewMode>('kanban');
   const [stageFilter, setStageFilter] = useState<StageFilter>('overview');
-  const [collapsedStages, setCollapsedStages] = useState<Partial<Record<RequirementStatus, boolean>>>({ archived: true });
+  const [showEmptyLanes, setShowEmptyLanes] = useState(false);
   const [stagePage, setStagePage] = useState(1);
   const [query, setQuery] = useState('');
   const [workspaceFilter, setWorkspaceFilter] = useState<string>(initialWorkspaceFilter);
@@ -816,75 +817,94 @@ function DeviceRequirementsBoard() {
       )}
     >
     <div className={styles.page}>
-      <section className={`${styles.hero} hud-panel hud-panel--sm`} aria-label="需求流水线概览与调度">
-        <div className={styles.heroMain}>
-          <span className={styles.eyebrow}>STAGE METRICS // 流水线实时汇总</span>
-          <div className={styles.metrics}>
-            <button
-              type="button"
-              className={styles.metricBtn}
-              data-active={stageFilter === 'idea'}
-              onClick={() => setStageFilter(stageFilter === 'idea' ? 'overview' : 'idea')}
-            >
-              <strong>{stageCounts.idea}</strong><em>想法</em>
-            </button>
-            <button
-              type="button"
-              className={styles.metricBtn}
-              data-active={stageFilter === 'ready'}
-              onClick={() => setStageFilter(stageFilter === 'ready' ? 'overview' : 'ready')}
-            >
-              <strong>{stageCounts.ready}</strong><em>待排期</em>
-            </button>
-            <button
-              type="button"
-              className={styles.metricBtn}
-              data-active={stageFilter === 'running'}
-              onClick={() => setStageFilter(stageFilter === 'running' ? 'overview' : 'running')}
-            >
-              <strong>{workspaceSummary.active}</strong><em>执行中</em>
-            </button>
-            <button
-              type="button"
-              className={styles.metricBtn}
-              data-active={stageFilter === 'paused'}
-              onClick={() => setStageFilter(stageFilter === 'paused' ? 'overview' : 'paused')}
-            >
-              <strong>{workspaceSummary.paused}</strong><em>已暂停</em>
-            </button>
-            {workspaceSummary.held ? (
-              <span title="派发结果待核对的任务，请在列表或阶段卡片中打开核对">
-                <strong>{workspaceSummary.held}</strong><em>结果待核对</em>
-              </span>
-            ) : null}
-            <button
-              type="button"
-              className={styles.metricBtn}
-              data-active={stageFilter === 'completed'}
-              onClick={() => setStageFilter(stageFilter === 'completed' ? 'overview' : 'completed')}
-            >
-              <strong>{stageCounts.completed}</strong><em>已完成</em>
-            </button>
-            <button
-              type="button"
-              className={styles.metricBtn}
-              data-active={stageFilter === 'review'}
-              onClick={() => setStageFilter(stageFilter === 'review' ? 'overview' : 'review')}
-            >
-              <strong>{stageCounts.review}</strong><em>Review</em>
-            </button>
-            <button
-              type="button"
-              className={styles.metricBtn}
-              data-active={stageFilter === 'done'}
-              onClick={() => setStageFilter(stageFilter === 'done' ? 'overview' : 'done')}
-            >
-              <strong>{workspaceSummary.done}</strong><em>已验收快照</em>
-            </button>
+      <section className={`${styles.commandDeck} hud-panel hud-panel--sm`} aria-label="需求控制台">
+        <div className={styles.commandTop}>
+          <div className={styles.commandLeft}>
+            <Select
+              size="small"
+              value={workspaceFilter}
+              onChange={setWorkspaceFilter}
+              options={workspaceOptions}
+              className={styles.workspaceFilter}
+              showSearch
+              optionFilterProp="label"
+              aria-label="筛选工作区"
+            />
+            <div className={styles.pulseStats}>
+              <span>活动<strong>{workspaceSummary.total}</strong></span>
+              <span>执行中<strong>{workspaceSummary.active}</strong></span>
+              <WorkspaceWaits waiting={workspaceSummary.workspaceWaits} requirements={requirements} onOpen={openDetail} />
+              <span>已验收<strong>{workspaceSummary.done}</strong></span>
+              {workspaceSummary.source ? <span>分支<strong>{workspaceSummary.source}</strong></span> : null}
+              {workspaceSummary.blocked ? <span className={styles.pulseDanger}>受阻<strong>{workspaceSummary.blocked}</strong></span> : null}
+              {workspaceSummary.rework ? <span className={styles.pulseWarn}>待纠偏<strong>{workspaceSummary.rework}</strong></span> : null}
+              {workspaceSummary.historical ? <span>待复核<strong>{workspaceSummary.historical}</strong></span> : null}
+            </div>
+          </div>
+          <div className={styles.commandRight}>
+            <RequirementScheduler device={target} live={live} snapshot={snapshot} onChange={() => refresh({ silent: true })} />
           </div>
         </div>
-        <div className={styles.heroActions}>
-          <RequirementScheduler device={target} live={live} snapshot={snapshot} onChange={() => refresh({ silent: true })} />
+
+        <div className={styles.commandBottom}>
+          <div className={styles.stagePillStrip} role="tablist" aria-label="需求阶段筛选">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={stageFilter === 'overview'}
+              className={styles.stagePill}
+              data-active={stageFilter === 'overview'}
+              onClick={() => setStageFilter('overview')}
+            >
+              <span>全部活动</span>
+              <strong>{filtered.length - stageCounts.archived}</strong>
+            </button>
+            {STAGE_ORDER.map((status) => (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={stageFilter === status}
+                key={status}
+                className={styles.stagePill}
+                data-active={stageFilter === status}
+                data-empty={stageCounts[status] === 0}
+                onClick={() => setStageFilter(stageFilter === status ? 'overview' : status)}
+                title={`${STAGE_GROUP[status]} · ${STAGE_LABEL[status]}`}
+              >
+                <span>{STAGE_LABEL[status]}</span>
+                <strong>{stageCounts[status]}</strong>
+              </button>
+            ))}
+          </div>
+
+          <div className={styles.viewControls}>
+            <Input.Search
+              size="small"
+              allowClear
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="搜索需求、描述或工作区"
+              className={styles.search}
+            />
+            <Segmented
+              size="small"
+              value={view}
+              onChange={(value) => setView(value as ViewMode)}
+              options={[
+                { label: '看板', value: 'kanban', icon: <AppstoreOutlined /> },
+                { label: '待办', value: 'todos', icon: <CheckCircleOutlined /> },
+                { label: '列表', value: 'list', icon: <UnorderedListOutlined /> }
+              ]}
+            />
+            <Button
+              size="small"
+              icon={<ReloadOutlined />}
+              loading={loading}
+              onClick={() => { void refresh(); void loadWorkWorkspaces(activeServerProfileId); }}
+            >
+              刷新
+            </Button>
+          </div>
         </div>
       </section>
 
@@ -904,98 +924,113 @@ function DeviceRequirementsBoard() {
         </InlineNote>
       ) : null}
 
-      <section className={`${styles.workspaceSummary} hud-panel hud-panel--sm`} aria-label="当前工作区概览">
-        <div className={styles.workspaceSummaryIdentity}>
-          <span><FolderOpenOutlined /> {workspaceFilter === 'all' ? '全部工作区' : workspaceOption(workspaceFilter)?.label || pathLabel(workspaceFilter)}</span>
-          <code>{workspaceFilter === 'all' ? '选择 workspace，聚焦一个项目的需求、执行和验收' : workspaceFilter}</code>
-        </div>
-        <div className={styles.workspaceSummaryStats}>
-          <span><strong>{workspaceSummary.total}</strong>{query.trim() ? '匹配的活动需求' : '活动需求'}</span>
-          <span><strong>{workspaceSummary.active}</strong>执行中</span>
-          {workspaceSummary.paused ? <span><strong>{workspaceSummary.paused}</strong>已暂停</span> : null}
-          {workspaceSummary.held ? <span><strong>{workspaceSummary.held}</strong>结果待核对</span> : null}
-          <span><strong>{workspaceSummary.review}</strong>待验收</span>
-          {workspaceSummary.rework ? <span><strong>{workspaceSummary.rework}</strong>待纠偏</span> : null}
-          <span><strong>{workspaceSummary.blocked}</strong>受阻</span>
-          <WorkspaceWaits waiting={workspaceSummary.workspaceWaits} requirements={requirements} onOpen={openDetail} />
-          <span><strong>{workspaceSummary.done}</strong>已验收快照</span>
-          <span><strong>{workspaceSummary.source}</strong>已建源码分支</span>
-          {workspaceSummary.historical ? <span><strong>{workspaceSummary.historical}</strong>历史待复核</span> : null}
-        </div>
-      </section>
-
-      <section className={styles.toolbar}>
-        <Input.Search allowClear value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索需求、描述或工作区" className={styles.search} />
-        <Select value={workspaceFilter} onChange={setWorkspaceFilter} options={workspaceOptions} className={styles.workspaceFilter} showSearch optionFilterProp="label" aria-label="筛选工作区" />
-        <Segmented value={view} onChange={(value) => setView(value as ViewMode)} options={[
-          { label: '看板', value: 'kanban', icon: <AppstoreOutlined /> },
-          { label: '待办', value: 'todos', icon: <CheckCircleOutlined /> },
-          { label: '列表', value: 'list', icon: <UnorderedListOutlined /> }
-        ]} />
-        <Button icon={<ReloadOutlined />} loading={loading} onClick={() => { void refresh(); void loadWorkWorkspaces(activeServerProfileId); }}>刷新</Button>
-      </section>
-
-      <section className={styles.stageRail} aria-label="需求阶段">
-        <button type="button" className={styles.stageOverview} data-active={stageFilter === 'overview'} onClick={() => setStageFilter('overview')}>
-          <span className={styles.stageOverviewLabel}>当前活动</span>
-          <strong>{filtered.length - stageCounts.archived}</strong>
-          <small>{stageCounts.archived ? `历史归档 ${stageCounts.archived} 条 · 点击阶段查看` : '点击阶段查看完整流转'}</small>
-        </button>
-        <div className={styles.stageRailScroll}>
-          {STAGE_ORDER.map((status) => (
-            <button
-              type="button"
-              key={status}
-              className={styles.stageChip}
-              data-active={stageFilter === status || (stageFilter === 'overview' && activeStage === status)}
-              data-empty={stageCounts[status] === 0}
-              onClick={() => setStageFilter(status)}
-              title={`${STAGE_GROUP[status]} · ${STAGE_LABEL[status]}`}
-            >
-              <span className={styles.stageChipGroup}>{STAGE_GROUP[status]}</span>
-              <span className={styles.stageChipLabel}>{STAGE_LABEL[status]}</span>
-              <strong>{stageCounts[status]}</strong>
-            </button>
-          ))}
-        </div>
-      </section>
-
       {view === 'kanban' ? (
-        stageFilter === 'overview' ? (
-          <section key="kanban-overview" className={`${styles.stageOverviewBoard} hud-panel hud-panel--sm aih-fade-in`} aria-label="全部需求阶段">
-            <div className={styles.stageOverviewHead}>
-              <div><span className={styles.stageBoardEyebrow}>全阶段视图</span><h2>需求流程总览</h2><p>每个阶段都可见；需求过多时在阶段内部滚动或折叠。</p></div>
-              <Tag color="blue">{filtered.length - stageCounts.archived} 条活动 · 归档 {stageCounts.archived}</Tag>
+        stageFilter === 'overview' ? (() => {
+          const activeKanbanStages = STAGE_ORDER.filter((status) => status !== 'archived');
+          const nonEmptyStages = activeKanbanStages.filter((status) => stageCounts[status] > 0);
+          const emptyStages = activeKanbanStages.filter((status) => stageCounts[status] === 0);
+          const visibleLanes = showEmptyLanes || nonEmptyStages.length === 0 ? activeKanbanStages : nonEmptyStages;
+          return (
+            <div key="kanban-overview" className={`${styles.kanbanBoard} aih-fade-in`} aria-label="需求看板">
+              {nonEmptyStages.length === 0 && !showEmptyLanes ? (
+                <div className="hud-panel hud-panel--sm" style={{ padding: '32px 20px' }}>
+                  <HudStateView
+                    compact
+                    code="NO_REQUIREMENTS"
+                    title="当前筛选下暂无活动需求"
+                    description="点击右上角「新建需求」，或切换工作区 / 归档标签查看历史记录。"
+                  />
+                </div>
+              ) : (
+                <div className={styles.kanbanColumns}>
+                  {visibleLanes.map((status) => {
+                    const items = filtered.filter((item) => item.status === status);
+                    return (
+                      <section
+                        key={status}
+                        className={`${styles.kanbanCol} hud-panel hud-panel--sm`}
+                        data-empty={items.length === 0}
+                      >
+                        <header className={styles.kanbanColHead}>
+                          <div className={styles.kanbanColTitle}>
+                            <span className={styles.kanbanColGroup}>{STAGE_GROUP[status]}</span>
+                            <strong>{STAGE_LABEL[status]}</strong>
+                          </div>
+                          <div className={styles.kanbanColMeta}>
+                            <span className={styles.kanbanColCount}>{items.length}</span>
+                            {items.length > 0 ? (
+                              <Button
+                                size="small"
+                                type="text"
+                                onClick={() => setStageFilter(status)}
+                                title="仅看此阶段"
+                              >
+                                聚焦
+                              </Button>
+                            ) : null}
+                          </div>
+                        </header>
+                        <div className={styles.kanbanColBody}>
+                          {items.length ? items.slice(0, 15).map((item) => renderCard(item)) : (
+                            <span className={styles.stageLaneEmpty}>暂无需求</span>
+                          )}
+                          {items.length > 15 ? (
+                            <button type="button" className={styles.stageLaneMore} onClick={() => setStageFilter(status)}>
+                              还有 {items.length - 15} 条，查看全部
+                            </button>
+                          ) : null}
+                        </div>
+                      </section>
+                    );
+                  })}
+                </div>
+              )}
+
+              {emptyStages.length > 0 ? (
+                <div className={styles.emptyLanesBar}>
+                  <div className={styles.emptyLanesList}>
+                    <span className={styles.emptyLanesLabel}>空阶段 ({emptyStages.length})：</span>
+                    {emptyStages.map((status) => (
+                      <button
+                        type="button"
+                        key={status}
+                        className={styles.emptyLaneLink}
+                        onClick={() => setStageFilter(status)}
+                      >
+                        {STAGE_LABEL[status]}
+                      </button>
+                    ))}
+                  </div>
+                  <Button size="small" type="text" onClick={() => setShowEmptyLanes((prev) => !prev)}>
+                    {showEmptyLanes ? '隐藏空列' : '展开全部列'}
+                  </Button>
+                </div>
+              ) : null}
             </div>
-            <div className={styles.stageLaneGrid}>
-              {STAGE_ORDER.map((status) => {
-                const items = filtered.filter((item) => item.status === status);
-                const collapsed = Boolean(collapsedStages[status]);
-                return (
-                  <section key={status} className={styles.stageLane} data-empty={items.length === 0} data-collapsed={collapsed}>
-                    <button type="button" className={styles.stageLaneHead} onClick={() => setCollapsedStages((current) => ({ ...current, [status]: !current[status] }))} aria-expanded={!collapsed}>
-                      <span><small>{STAGE_GROUP[status]}</small><strong>{STAGE_LABEL[status]}</strong></span><span className={styles.stageLaneCount}>{items.length}</span>
-                    </button>
-                    <Reveal open={!collapsed}>
-                      <div className={styles.stageLaneBody}>{items.length ? items.slice(0, 12).map((item) => renderCard(item)) : <span className={styles.stageLaneEmpty}>暂无需求</span>}{items.length > 12 ? <button type="button" className={styles.stageLaneMore} onClick={() => setStageFilter(status)}>还有 {items.length - 12} 条，查看全部</button> : null}</div>
-                    </Reveal>
-                  </section>
-                );
-              })}
-            </div>
-          </section>
-        ) : (
+          );
+        })() : (
         <section key={`kanban-${activeStage}`} className={`${styles.stageBoard} hud-panel hud-panel--sm aih-fade-in`}>
           <div className={styles.stageBoardHead}>
             <div>
               <span className={styles.stageBoardEyebrow}>{STAGE_GROUP[activeStage]}</span>
               <h2>{STAGE_LABEL[activeStage]}</h2>
-              <p>{stageItems.length ? `${stageItems.length} 条需求处于此阶段` : '当前阶段没有需求，可点击上方阶段查看其它卡片'}</p>
+              <p>{stageItems.length ? `${stageItems.length} 条需求处于此阶段` : '当前阶段没有需求，可返回全部活动查看其它卡片'}</p>
             </div>
-            <Tag color={STATUS_TONE[activeStage]}>{STAGE_LABEL[activeStage]} · {stageCounts[activeStage]}</Tag>
+            <Space size={8} wrap>
+              <Button size="small" icon={<ArrowLeftOutlined />} onClick={() => setStageFilter('overview')}>
+                全部活动
+              </Button>
+              <Tag color={STATUS_TONE[activeStage]} style={{ marginInlineEnd: 0 }}>
+                {STAGE_LABEL[activeStage]} · {stageCounts[activeStage]}
+              </Tag>
+            </Space>
           </div>
           <div className={`${styles.stageCardGrid} aih-stagger`}>
-            {stageItems.length ? stagePageItems.map((item) => renderCard(item)) : <div className={styles.stageEmpty}>当前阶段暂无需求</div>}
+            {stageItems.length ? stagePageItems.map((item) => renderCard(item)) : (
+              <div className={styles.stageEmpty}>
+                <HudStateView compact code="NO_REQUIREMENTS" title="当前阶段暂无需求" />
+              </div>
+            )}
           </div>
           {stageItems.length > stagePageSize ? (
             <div className={styles.stagePagination}>
@@ -1014,11 +1049,11 @@ function DeviceRequirementsBoard() {
         )
       ) : view === 'todos' ? (
         <SectionCard key="todos-view" className={`${styles.tableCard} aih-fade-in`}>
-          <Table<TodoRow> rowKey="key" size="small" columns={todoColumns} dataSource={todoRows} pagination={{ pageSize: 20, showSizeChanger: false, hideOnSinglePage: true }} scroll={{ x: 760 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有待办" /> }} />
+          <Table<TodoRow> rowKey="key" size="small" columns={todoColumns} dataSource={todoRows} pagination={{ pageSize: 20, showSizeChanger: false, hideOnSinglePage: true }} scroll={{ x: 760 }} locale={{ emptyText: <HudStateView compact code="NO_TODOS" title="暂无待办" /> }} />
         </SectionCard>
       ) : (
         <SectionCard key="list-view" className={`${styles.tableCard} aih-fade-in`}>
-          <Table<Requirement> rowKey="id" size="small" columns={columns} dataSource={visibleRequirements} pagination={{ pageSize: 20, showSizeChanger: false, hideOnSinglePage: true }} scroll={{ x: 980 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有需求" /> }} />
+          <Table<Requirement> rowKey="id" size="small" columns={columns} dataSource={visibleRequirements} pagination={{ pageSize: 20, showSizeChanger: false, hideOnSinglePage: true }} scroll={{ x: 980 }} locale={{ emptyText: <HudStateView compact code="NO_REQUIREMENTS" title="暂无需求" /> }} />
         </SectionCard>
       )}
 

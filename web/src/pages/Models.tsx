@@ -26,6 +26,7 @@ import ModelsFilterToolbar from '@/features/models/ModelsFilterToolbar';
 import ModelsEmptyState from '@/features/models/ModelsEmptyState';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import PaginatedList from '@/components/ui/PaginatedList';
 import { ModalForm } from '@ant-design/pro-components';
 import PageScaffold from '@/components/ui/PageScaffold';
@@ -108,7 +109,7 @@ function ModelCatalog() {
   ).current;
   const [catalog, setCatalog] = useState<WebUiOpenAIModelsResponse | null>(() => initialCatalog ?? null);
   const hasCatalogRef = useRef(Boolean(initialCatalog));
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(() => !initialCatalog);
   const [loadError, setLoadError] = useState('');
   const [catalogJob, setCatalogJob] = useState<WebUiOpenAIModelsJob | null>(null);
   const [providerFilter, setProviderFilter] = useState<ProviderFilter>(() => scopedProvider || normalizeProvider(searchParams.get('provider')));
@@ -801,7 +802,9 @@ function ModelCatalog() {
 
         <div ref={modelListRef}>
           <div ref={searchFadeRef}>
-            {displayedRowCount === 0 ? (
+            {loading && !catalog && !refreshFailureMessage ? (
+              <HudSkeleton variant="models" count={6} label="正在读取模型目录" />
+            ) : displayedRowCount === 0 ? (
               <ModelsEmptyState
                 accountScoped={accountScoped}
                 hasCatalogModels={hasCatalogModels}

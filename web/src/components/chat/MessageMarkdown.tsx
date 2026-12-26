@@ -7,9 +7,10 @@ import {
   remarkRawMermaid,
 } from '@/components/code/markdown-pipeline';
 import HtmlCodeBlock from './HtmlCodeBlock';
+import SvgCodeBlock from './SvgCodeBlock';
 import CodeBlock from './CodeBlock';
 import MermaidBlock from './MermaidBlock';
-import { parseMarkdownCarouselSlides } from './file-preview-utils';
+import { isSvgCodeBlock, parseMarkdownCarouselSlides } from './file-preview-utils';
 import { shouldRenderMarkdown } from './markdown-detection';
 import styles from './message-bubble.module.css';
 
@@ -42,15 +43,15 @@ function resolveCodeMeta(children: ReactNode): { language: string; rawCode: stri
   return { language, rawCode: String(codeNode.props.children || '') };
 }
 
-function isHtmlOrSvgBlock(children: ReactNode) {
+function isHtmlBlock(children: ReactNode) {
   const meta = resolveCodeMeta(children);
-  if (!meta) return null;
+  if (!meta || isSvgCodeBlock(meta.language, meta.rawCode)) return null;
   const langLower = meta.language.toLowerCase();
   const rawCode = meta.rawCode.trim();
-  const isHtmlLang = langLower === 'html' || langLower === 'svg' || langLower === 'htm';
-  const hasHtmlTags = /<(!doctype|html|svg|head|body|div|script|style)/i.test(rawCode);
+  const isHtmlLang = langLower === 'html' || langLower === 'htm';
+  const hasHtmlTags = /<(!doctype|html|head|body|div|script|style)/i.test(rawCode);
 
-  if ((isHtmlLang && rawCode.length > 20) || (hasHtmlTags && (rawCode.includes('</html>') || rawCode.includes('</svg>') || rawCode.includes('</div>')))) {
+  if ((isHtmlLang && rawCode.length > 20) || (hasHtmlTags && (rawCode.includes('</html>') || rawCode.includes('</div>')))) {
     return { code: meta.rawCode, language: langLower || 'html' };
   }
   return null;
@@ -158,7 +159,11 @@ function MessageMarkdown({
             );
           }
 
-          const htmlBlock = isHtmlOrSvgBlock(children);
+          if (meta && isSvgCodeBlock(meta.language, meta.rawCode)) {
+            return <SvgCodeBlock code={meta.rawCode} />;
+          }
+
+          const htmlBlock = isHtmlBlock(children);
           if (htmlBlock) {
             return <HtmlCodeBlock code={htmlBlock.code} language={htmlBlock.language} />;
           }

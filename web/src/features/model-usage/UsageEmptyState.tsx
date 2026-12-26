@@ -2,7 +2,7 @@ import { memo } from 'react';
 import { ReloadOutlined, SyncOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import SettingStatusTag from '@/components/ui/SettingStatusTag';
-import HudStateView from '@/components/hud/HudStateView';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import type { UsageRangeMode } from './model-usage-query';
 
 export interface UsageEmptyStateProps {
@@ -54,13 +54,7 @@ export const UsageEmptyState = memo(function UsageEmptyState({
   if (loading) {
     return (
       <div className="usage-compact-state usage-compact-state--loading" role="status" aria-live="polite">
-        <HudStateView
-          compact
-          variant="loading"
-          code="SYNCING"
-          title="正在汇总模型用量"
-          description="正在读取所选时间范围内的用量。"
-        />
+        <HudSkeleton variant="usage" compact label="正在汇总模型用量" />
       </div>
     );
   }

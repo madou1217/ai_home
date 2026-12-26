@@ -91,7 +91,7 @@ export function useModelUsageDashboard() {
   const [sessions, setSessions] = useState<ModelUsageSessionRow[]>(() => initialSnap?.sessions ?? []);
   const [trend, setTrend] = useState<ModelUsageTrend>(() => initialSnap?.trend ?? EMPTY_USAGE_TREND);
   const [accountsByRef, setAccountsByRef] = useState<Map<string, Account>>(() => new Map(initialAccounts ?? []));
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(() => !initialSnap && !filterError);
   const [retryingConnection, setRetryingConnection] = useState(false);
   const [hasDashboardSnapshot, setHasDashboardSnapshot] = useState(() => Boolean(initialSnap));
   const [dashboardLoadError, setDashboardLoadError] = useState('');

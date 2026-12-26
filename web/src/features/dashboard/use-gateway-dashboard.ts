@@ -48,7 +48,7 @@ export function useGatewayDashboard() {
   const accountsSequence = useRef(0);
   const snapshotSequence = useRef(0);
   const [accountError, setAccountError] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(() => !initialCache?.status);
   const [loadError, setLoadError] = useState('');
   const [cooldownClearing, setCooldownClearing] = useState(false);
   const [liveState, setLiveState] = useState<DashboardLiveState>(() => (

@@ -32,13 +32,13 @@
 }
 
 @keyframes commandPaletteCardIn {
-  from { opacity: 0; transform: translate3d(0, -6px, 0) scale(0.985); }
+  from { opacity: 0; transform: translate3d(0, -12px, 0) scale(0.96); }
   to { opacity: 1; transform: none; }
 }
 
 @keyframes commandPaletteCardOut {
   from { opacity: 1; transform: none; }
-  to { opacity: 0; transform: translate3d(0, -4px, 0) scale(0.99); }
+  to { opacity: 0; transform: translate3d(0, -6px, 0) scale(0.975); }
 }
 
 .commandPaletteCard {
@@ -52,7 +52,7 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  animation: commandPaletteCardIn var(--motion-base) var(--ease-emphasized) backwards;
+  animation: commandPaletteCardIn 240ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
   /* HUD 切角：与全局 .ant-modal-content 一致 */
   clip-path: polygon(
     0 var(--hud-cut), var(--hud-cut) 0,
@@ -63,7 +63,7 @@
 }
 
 .commandPaletteClosing .commandPaletteCard {
-  animation: commandPaletteCardOut var(--motion-base) var(--ease-standard) forwards;
+  animation: commandPaletteCardOut 160ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 /* 左上 / 右下青色角标 */

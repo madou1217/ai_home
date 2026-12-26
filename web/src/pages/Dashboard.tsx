@@ -7,6 +7,7 @@ import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import PageScaffold from '@/components/ui/PageScaffold';
 import AnimatedValue from '@/components/ui/AnimatedValue';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import ServiceWidgetGrid from '@/components/dashboard/ServiceWidgetGrid';
 import DashboardHealthSummary from '@/components/dashboard/DashboardHealthSummary';
 import DashboardProviderGroups from '@/components/dashboard/DashboardProviderGroups';
@@ -89,6 +90,7 @@ function DeviceDashboard() {
   );
 
   const runtimeParams = buildRuntimeParams(status, displayedUptimeSec);
+  const isColdLoading = loading && !status && !webuiAccountsLoaded && !loadError;
 
   return (
     <PageScaffold
@@ -125,6 +127,10 @@ function DeviceDashboard() {
           刷新失败 · {loadError}
         </InlineNote>
       ) : null}
+      {isColdLoading ? (
+        <HudSkeleton variant="dashboard" label="正在读取仪表盘状态" />
+      ) : (
+      <>
       <DashboardHealthSummary
         overallHealth={overallHealth}
         healthLabel={health.label}
@@ -226,6 +232,8 @@ function DeviceDashboard() {
           ))}
         </div>
       </details>
+      </>
+      )}
     </PageScaffold>
   );
 }

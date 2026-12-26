@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Input, Select, Space } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import AnimatedValue from '@/components/ui/AnimatedValue';
@@ -7,6 +7,7 @@ import InlineNote from '@/components/ui/InlineNote';
 import PageScaffold from '@/components/ui/PageScaffold';
 import SettingStatusTag from '@/components/ui/SettingStatusTag';
 import HudStateView from '@/components/hud/HudStateView';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import { useOpenSessionTerminal } from '@/features/web-terminal/use-open-session-terminal';
 import { useDeviceOperationScope, useActiveDeviceScope } from '@/hooks/use-device-operation-scope';
 import { useFlipReorder } from '@/hooks/use-flip-reorder';
@@ -119,7 +120,6 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
     new Map((initialCache?.items ?? []).map((item) => [item.key, item]))
   );
   const signalSeqRef = useRef(0);
-  const didInitialRevealRef = useRef(false);
   const syncDotRef = useRef<HTMLElement | null>(null);
 
   itemsRef.current = items;
@@ -266,34 +266,6 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
   const flipSignature = filtered.map((item) => item.key).join('\n');
   const gridRef = useFlipReorder<HTMLElement>(flipSignature);
 
-  useLayoutEffect(() => {
-    if (didInitialRevealRef.current || filtered.length === 0) return;
-    didInitialRevealRef.current = true;
-    if (prefersReducedMotion()) return;
-    const grid = gridRef.current;
-    if (!grid) return;
-    const cards = Array.from(grid.querySelectorAll<HTMLElement>('.session-card')).slice(0, 10);
-    const animations: Animation[] = [];
-    cards.forEach((card, index) => {
-      if (typeof card.animate !== 'function') return;
-      animations.push(card.animate(
-        [
-          { opacity: 0.01, transform: 'translate3d(0, 8px, 0)' },
-          { opacity: 1, transform: 'translate3d(0, 0, 0)' },
-        ],
-        {
-          duration: 240,
-          delay: index * 26,
-          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-          fill: 'backwards',
-        }
-      ));
-    });
-    return () => {
-      for (const animation of animations) animation.cancel();
-    };
-  }, [filtered.length, gridRef]);
-
   const providers = [...new Set(items.map((item) => item.Provider).filter(Boolean))].sort();
   const workingCount = items.filter((item) => item.state === 'working').length;
   const waitingCount = items.filter((item) => item.state === 'waiting').length;
@@ -385,16 +357,19 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
         </InlineNote>
       ) : null}
 
+      {initialLoading && filtered.length === 0 && !error ? (
+        <HudSkeleton variant="session-cards" count={6} label="正在读取活动窗口" />
+      ) : (
       <section ref={gridRef} className="session-card-grid" aria-label="会话窗口">
         {filtered.length === 0 && !error && (
           <div className="session-list-empty hud-panel hud-panel--sm">
             <HudStateView
               compact
-              variant={initialLoading ? 'loading' : 'empty'}
-              code={initialLoading ? 'SYS // SYNCING' : items.length ? 'NO_MATCH' : 'NO_WINDOWS'}
-              title={initialLoading ? '正在读取窗口…' : items.length ? '没有匹配的窗口' : '当前设备没有活动窗口'}
-              description={initialLoading ? undefined : items.length ? '调整搜索关键词或工具筛选后重试。' : '启动 CLI / tmux 或支持原生协议的会话后将在此实时显示。'}
-              extra={!initialLoading && items.length ? (
+              variant="empty"
+              code={items.length ? 'NO_MATCH' : 'NO_WINDOWS'}
+              title={items.length ? '没有匹配的窗口' : '当前设备没有活动窗口'}
+              description={items.length ? '调整搜索关键词或工具筛选后重试。' : '启动 CLI / tmux 或支持原生协议的会话后将在此实时显示。'}
+              extra={items.length ? (
                 <Button onClick={() => { setQuery(''); setProvider(''); }}>重置筛选</Button>
               ) : undefined}
             />
@@ -412,6 +387,7 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
           />
         ))}
       </section>
+      )}
       {discussion?.Protocol?.targetKey && (
         <WindowConversation
           key={discussion.Protocol.targetKey}

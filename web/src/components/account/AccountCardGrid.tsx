@@ -27,6 +27,7 @@ import {
 import { canCopyAccountEmail, requiresAccountReauth } from '@/features/accounts/account-state';
 import TokenUsageCell from './TokenUsageCell';
 import HudStateView from '@/components/hud/HudStateView';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import { formatTimeCell } from '@/utils/datetime';
 import styles from './AccountCardGrid.module.css';
 
@@ -86,9 +87,12 @@ export const AccountCardGrid = memo(function AccountCardGrid({
 }: AccountCardGridProps) {
   // 切换 provider / 状态筛选后卡片按 FLIP 滑到新位置（与列表模式的 FLIP 同一套）。
   const flipRef = useFlipReorder<HTMLDivElement>(accounts);
+  if (accounts.length === 0 && loading) {
+    return <HudSkeleton variant="account-cards" count={8} label="正在读取账号列表" />;
+  }
   if (accounts.length === 0 && !loading) {
     return (
-      <div key="empty" className={`${styles.emptyGrid} hud-panel hud-panel--sm aih-fade-in`}>
+      <div key="empty" className={`${styles.emptyGrid} hud-panel hud-panel--sm`}>
         <HudStateView
           compact
           code="NO_ACCOUNTS"
@@ -99,9 +103,9 @@ export const AccountCardGrid = memo(function AccountCardGrid({
     );
   }
 
-  // 空态 ↔ 卡片网格两个分支的根都是 div，不加 key 会复用节点、挂载动画不重播。
+  // 空态 ↔ 卡片网格两个分支的根都是 div，保持独立 key 避免 DOM 复用混乱。
   return (
-    <div key="grid" ref={flipRef} className={`${styles.gridContainer} aih-fade-in`}>
+    <div key="grid" ref={flipRef} className={styles.gridContainer}>
       {accounts.map((acc) => {
         const secondaryLabel = getAccountSecondaryLabel(acc);
         const lastUsed = formatTimeCell(acc.lastUsedAt);

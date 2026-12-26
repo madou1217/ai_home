@@ -10,12 +10,12 @@
  * ========================================================================== */
 
 @keyframes aih-fade-up {
-  from { opacity: 0; transform: translate3d(0, 10px, 0) scale(0.994); }
+  from { opacity: 0.86; transform: translate3d(0, 4px, 0); }
   to { opacity: 1; transform: none; }
 }
 
 @keyframes aih-fade-in {
-  from { opacity: 0; }
+  from { opacity: 0.84; }
   to { opacity: 1; }
 }
 
@@ -29,31 +29,18 @@
   100% { color: inherit; }
 }
 
-/* ── 1. 路由进场：页面骨架挂载时空间景深上移落位（每次切页都是新元素，CSS 动画自动重放） ── */
-.unified-page-wrapper,
-.unified-page-scaffold--fullbleed,
-.scheduled-tasks-page {
-  animation: aih-fade-up 260ms var(--ease-snappy, var(--ease-standard)) backwards;
-}
+/* ── 1. 路由进场与二级面板切换：统一由 route-view-transition / use-surface-switch 驱动，
+ * 不在壳层挂无条件 opacity:0 CSS 动画，彻底避免 data-vt-kind 清理后动画重播引发的二次黑闪。 ── */
 
-/* 二级面板切换（开发工具等以 key 重新挂载的面板宿主） */
-.aih-panel-enter {
-  animation: aih-fade-up var(--motion-slow) var(--ease-standard) backwards;
-}
-
-/* 通用挂载淡入：条件挂载的节点（骨架→列表、展开的分组、提示条）直接挂
- * class="aih-fade-in" 即获得一次只碰 opacity 的进场；节点复用不重播。 */
+/* 通用挂载淡入：条件挂载的节点（展开的分组、提示条）直接挂
+ * class="aih-fade-in" 即获得一次温和的 opacity 落位；节点复用不重播。 */
 .aih-fade-in {
   animation: aih-fade-in var(--motion-base) var(--ease-standard) backwards;
 }
 
-/* Tabs：默认淡入兜底；开启 animated={{ inkBar: true, tabPane: true }} 时由 ant-tabs-switch 同步驱动新旧面板进离场 */
+/* Tabs：由 ant-tabs-switch 驱动新旧面板进离场；移除默认 tabpane-active 淡入，避免切路由时嵌套重闪。 */
 .ant-tabs-content {
   position: relative;
-}
-
-.ant-tabs-tabpane-active {
-  animation: aih-fade-in var(--motion-base) var(--ease-standard) backwards;
 }
 
 .ant-tabs-content-animated .ant-tabs-tabpane-active {
@@ -120,15 +107,22 @@
 .aih-reveal-inner {
   min-height: 0;
   overflow: hidden;
+  transition: opacity 200ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 .aih-reveal-open > .aih-reveal-inner {
   visibility: visible;
-  transition: visibility 0s;
+  opacity: 1;
+  transition:
+    opacity 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    visibility 0s;
 }
 /* 收起后延迟到动画结束再隐藏（同时把子元素移出 Tab 顺序），展开时立即可见。 */
 .aih-reveal-closed > .aih-reveal-inner {
   visibility: hidden;
-  transition: visibility 0s linear var(--aih-reveal-ms, 170ms);
+  opacity: 0;
+  transition:
+    opacity 150ms cubic-bezier(0.4, 0, 1, 1),
+    visibility 0s linear var(--aih-reveal-ms, 170ms);
 }
 /* 超高内容（>1200px）：不做逐帧高度插值（每帧重排整棵子树会掉帧），高度瞬时切换、内容淡入。 */
 .aih-reveal[data-tall='true'] {
@@ -169,28 +163,7 @@ details[open]::details-content {
   opacity: 1;
 }
 
-/* ── 3. 列表 / 卡片组的错峰进场：父级加 .aih-stagger，前 10 个子元素依次延迟 ── */
-.aih-stagger > * {
-  animation: aih-fade-up var(--motion-slow) var(--ease-standard) backwards;
-}
-.aih-stagger > *:nth-child(2) { animation-delay: 30ms; }
-.aih-stagger > *:nth-child(3) { animation-delay: 60ms; }
-.aih-stagger > *:nth-child(4) { animation-delay: 90ms; }
-.aih-stagger > *:nth-child(5) { animation-delay: 120ms; }
-.aih-stagger > *:nth-child(6) { animation-delay: 150ms; }
-.aih-stagger > *:nth-child(7) { animation-delay: 180ms; }
-.aih-stagger > *:nth-child(8) { animation-delay: 210ms; }
-.aih-stagger > *:nth-child(n + 9) { animation-delay: 240ms; }
-
-/* KPI 轨道 / 统计条：每一格依次出现，数值变化时一闪强调色 */
-.hud-kpi-strip > li,
-.toolkit-status-track > li {
-  animation: aih-fade-up var(--motion-slow) var(--ease-standard) backwards;
-}
-.hud-kpi-strip > li:nth-child(2), .toolkit-status-track > li:nth-child(2) { animation-delay: 40ms; }
-.hud-kpi-strip > li:nth-child(3), .toolkit-status-track > li:nth-child(3) { animation-delay: 80ms; }
-.hud-kpi-strip > li:nth-child(4), .toolkit-status-track > li:nth-child(4) { animation-delay: 120ms; }
-.hud-kpi-strip > li:nth-child(n + 5), .toolkit-status-track > li:nth-child(n + 5) { animation-delay: 160ms; }
+/* ── 3. 列表 / KPI 轨道：随路由阶段整体稳步进场，不再对每个子卡片叠加 opacity:0 错峰频闪 ── */
 
 .aih-value-flash {
   animation: aih-value-flash var(--motion-slower) var(--ease-standard);
@@ -457,14 +430,13 @@ details[open]::details-content {
 }
 
 /* 定位浮层（Select / Dropdown / Picker / Cascader 的 slide-up/down，Tooltip / Popover 的
- * zoom-big-fast，以及 Menu 子菜单弹层的 zoom-big）：rc-trigger onAlign 会读取外层弹层实时几何并按
- * 当前 scale 反算屏幕坐标，若 prepare/start/active/leave 任一阶段存在缩放或位移（含 antd 基础
- * 进场态的 scale(0)），测量值就会失真并导致弹层落点偏移。因此定位浮层全阶段固定 transform: none，
- * 仅做短促透明度动画：
- *   1) 基础进离场相位类兜底 transform: none，阻断上游 antd 初始缩放；
- *   2) prepare / start 显式取消动画并保持 opacity: 1 + transform: none（确保对齐测量尺寸非零且无缩放）；
- *   3) active / leave-active 仅运行纯 opacity 命名关键帧（进场采用 0.999→1 近不透明收尾，避免 prepare/start 的 opacity: 1
- *      切入 active 时出现 1→0→1 闪烁，同时保留 rc-motion 所需的 animationend 完成事件；不复用 Modal 的缩放关键帧）。 */
+ * zoom-big-fast，以及 Menu 子菜单弹层的 zoom-big）：
+ * 1) 外层定位容器全阶段锁定 transform: none + transition: none，确保 @rc-component/trigger
+ *    useAlign 读取到精确未缩放的 getBoundingClientRect() 坐标（零偏移）。
+ * 2) prepare / start 将外层设为 opacity: 0（不影响几何测量，彻底消除 1->0->1 首帧闪现）。
+ * 3) active / leave-active 外层运行纯 opacity（或 Select 类不改变外接矩形的 clip-path 展开），
+ *    同时把丝滑位移 + 微缩放弹性曲线施加在**内层卡片**上（子元素 transform 不影响父节点对齐测量，
+ *    且完全绕开 .ant-popover-arrow / .ant-dropdown-arrow / .ant-tooltip-arrow 箭头定位）。 */
 .ant-slide-up-appear,
 .ant-slide-up-enter,
 .ant-slide-up-leave,
@@ -498,7 +470,7 @@ details[open]::details-content {
 .ant-zoom-big-enter.ant-zoom-big-enter-prepare,
 .ant-zoom-big-enter.ant-zoom-big-enter-start {
   animation: none !important;
-  opacity: 1 !important;
+  opacity: 0 !important;
   transform: none !important;
   transition: none !important;
 }
@@ -516,30 +488,71 @@ details[open]::details-content {
   transition: none !important;
 }
 
-@keyframes aih-popup-slide-in {
-  from { opacity: 0.999; }
+@keyframes aih-popup-outer-in {
+  from { opacity: 0; }
   to { opacity: 1; }
 }
-@keyframes aih-popup-slide-out {
+@keyframes aih-popup-outer-out {
   from { opacity: 1; }
   to { opacity: 0; }
 }
-@keyframes aih-popup-fade-in {
-  from { opacity: 0.999; }
-  to { opacity: 1; }
+@keyframes aih-dropdown-unfurl-down {
+  from { opacity: 0; clip-path: inset(0 0 14% 0); }
+  to { opacity: 1; clip-path: inset(0 0 0 0); }
 }
-@keyframes aih-popup-fade-out {
-  from { opacity: 1; }
-  to { opacity: 0; }
+@keyframes aih-dropdown-unfurl-up {
+  from { opacity: 0; clip-path: inset(14% 0 0 0); }
+  to { opacity: 1; clip-path: inset(0 0 0 0); }
+}
+@keyframes aih-dropdown-fold-down {
+  from { opacity: 1; clip-path: inset(0 0 0 0); }
+  to { opacity: 0; clip-path: inset(0 0 10% 0); }
+}
+@keyframes aih-dropdown-fold-up {
+  from { opacity: 1; clip-path: inset(0 0 0 0); }
+  to { opacity: 0; clip-path: inset(10% 0 0 0); }
+}
+
+@keyframes aih-card-in-down {
+  from { transform: translate3d(0, -8px, 0) scale(0.95); }
+  to { transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes aih-card-in-up {
+  from { transform: translate3d(0, 8px, 0) scale(0.95); }
+  to { transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes aih-card-in-left {
+  from { transform: translate3d(8px, 0, 0) scale(0.95); }
+  to { transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes aih-card-in-right {
+  from { transform: translate3d(-8px, 0, 0) scale(0.95); }
+  to { transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes aih-card-out-down {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(0, -4px, 0) scale(0.97); }
+}
+@keyframes aih-card-out-up {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(0, 4px, 0) scale(0.97); }
+}
+@keyframes aih-card-out-left {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(4px, 0, 0) scale(0.97); }
+}
+@keyframes aih-card-out-right {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(-4px, 0, 0) scale(0.97); }
 }
 
 .ant-slide-up-appear.ant-slide-up-appear-active,
 .ant-slide-up-enter.ant-slide-up-enter-active,
 .ant-slide-down-appear.ant-slide-down-appear-active,
 .ant-slide-down-enter.ant-slide-down-enter-active {
-  animation-name: aih-popup-slide-in !important;
-  animation-duration: var(--motion-base) !important;
-  animation-timing-function: var(--ease-standard) !important;
+  animation-name: aih-popup-outer-in !important;
+  animation-duration: 210ms !important;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1) !important;
   animation-fill-mode: both !important;
   animation-play-state: running !important;
   transform: none !important;
@@ -548,92 +561,284 @@ details[open]::details-content {
 
 .ant-slide-up-leave.ant-slide-up-leave-active,
 .ant-slide-down-leave.ant-slide-down-leave-active {
-  animation-name: aih-popup-slide-out !important;
-  animation-duration: var(--motion-fast) !important;
-  animation-timing-function: var(--ease-standard) !important;
+  animation-name: aih-popup-outer-out !important;
+  animation-duration: 140ms !important;
+  animation-timing-function: cubic-bezier(0.4, 0, 1, 1) !important;
   animation-fill-mode: both !important;
   animation-play-state: running !important;
   transform: none !important;
   transition: none !important;
 }
 
-/* Tooltip / Popover（zoom-big-fast）与 Menu 子菜单浮层（zoom-big）：纯透明度干脆进出场，不触碰几何 transform */
+/* Select / Cascader / TreeSelect / Mentions 外框自带玻璃背景，用不改变外接矩形的 clip-path 丝滑展开 */
+.ant-select-dropdown.ant-slide-up-appear-active,
+.ant-select-dropdown.ant-slide-up-enter-active,
+.ant-select-dropdown.ant-slide-down-appear-active,
+.ant-select-dropdown.ant-slide-down-enter-active,
+.ant-cascader-dropdown.ant-slide-up-appear-active,
+.ant-cascader-dropdown.ant-slide-up-enter-active,
+.ant-cascader-dropdown.ant-slide-down-appear-active,
+.ant-cascader-dropdown.ant-slide-down-enter-active,
+.ant-tree-select-dropdown.ant-slide-up-appear-active,
+.ant-tree-select-dropdown.ant-slide-up-enter-active,
+.ant-tree-select-dropdown.ant-slide-down-appear-active,
+.ant-tree-select-dropdown.ant-slide-down-enter-active,
+.ant-mentions-dropdown.ant-slide-up-appear-active,
+.ant-mentions-dropdown.ant-slide-up-enter-active,
+.ant-mentions-dropdown.ant-slide-down-appear-active,
+.ant-mentions-dropdown.ant-slide-down-enter-active {
+  animation-name: aih-dropdown-unfurl-down !important;
+}
+.ant-select-dropdown[class*='-placement-top'].ant-slide-up-appear-active,
+.ant-select-dropdown[class*='-placement-top'].ant-slide-up-enter-active,
+.ant-select-dropdown[class*='-placement-top'].ant-slide-down-appear-active,
+.ant-select-dropdown[class*='-placement-top'].ant-slide-down-enter-active,
+.ant-cascader-dropdown[class*='-placement-top'].ant-slide-up-appear-active,
+.ant-cascader-dropdown[class*='-placement-top'].ant-slide-up-enter-active,
+.ant-tree-select-dropdown[class*='-placement-top'].ant-slide-up-appear-active,
+.ant-tree-select-dropdown[class*='-placement-top'].ant-slide-up-enter-active,
+.ant-mentions-dropdown[class*='-placement-top'].ant-slide-up-appear-active,
+.ant-mentions-dropdown[class*='-placement-top'].ant-slide-up-enter-active {
+  animation-name: aih-dropdown-unfurl-up !important;
+}
+.ant-select-dropdown.ant-slide-up-leave-active,
+.ant-select-dropdown.ant-slide-down-leave-active,
+.ant-cascader-dropdown.ant-slide-up-leave-active,
+.ant-cascader-dropdown.ant-slide-down-leave-active,
+.ant-tree-select-dropdown.ant-slide-up-leave-active,
+.ant-tree-select-dropdown.ant-slide-down-leave-active,
+.ant-mentions-dropdown.ant-slide-up-leave-active,
+.ant-mentions-dropdown.ant-slide-down-leave-active {
+  animation-name: aih-dropdown-fold-down !important;
+}
+.ant-select-dropdown[class*='-placement-top'].ant-slide-up-leave-active,
+.ant-select-dropdown[class*='-placement-top'].ant-slide-down-leave-active,
+.ant-cascader-dropdown[class*='-placement-top'].ant-slide-up-leave-active,
+.ant-tree-select-dropdown[class*='-placement-top'].ant-slide-up-leave-active,
+.ant-mentions-dropdown[class*='-placement-top'].ant-slide-up-leave-active {
+  animation-name: aih-dropdown-fold-up !important;
+}
+
+/* Tooltip / Popover（zoom-big-fast）与 Menu 子菜单浮层（zoom-big）：外层纯 opacity + 保留 animationend，与内层卡片时长严格同步（210ms / 140ms），避免提前摘除 -active 截断动画曲线 */
 .ant-zoom-big-fast-appear.ant-zoom-big-fast-appear-active,
-.ant-zoom-big-fast-enter.ant-zoom-big-fast-enter-active,
+.ant-zoom-big-fast-enter.ant-zoom-big-fast-enter-active {
+  animation-name: aih-popup-outer-in !important;
+  animation-duration: 210ms !important;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1) !important;
+  animation-fill-mode: both !important;
+  animation-play-state: running !important;
+  transform: none !important;
+  transition: none !important;
+}
 .ant-zoom-big-appear.ant-zoom-big-appear-active,
 .ant-zoom-big-enter.ant-zoom-big-enter-active {
-  animation-name: aih-popup-fade-in !important;
-  animation-duration: var(--motion-fast) !important;
-  animation-timing-function: var(--ease-snappy, var(--ease-standard)) !important;
+  animation-name: aih-popup-outer-in !important;
+  animation-duration: 210ms !important;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1) !important;
   animation-fill-mode: both !important;
   animation-play-state: running !important;
   transform: none !important;
   transition: none !important;
 }
 
-.ant-zoom-big-fast-leave.ant-zoom-big-fast-leave-active,
+.ant-zoom-big-fast-leave.ant-zoom-big-fast-leave-active {
+  animation-name: aih-popup-outer-out !important;
+  animation-duration: 140ms !important;
+  animation-timing-function: cubic-bezier(0.4, 0, 1, 1) !important;
+  animation-fill-mode: both !important;
+  animation-play-state: running !important;
+  transform: none !important;
+  transition: none !important;
+}
 .ant-zoom-big-leave.ant-zoom-big-leave-active {
-  animation-name: aih-popup-fade-out !important;
-  animation-duration: var(--motion-instant) !important;
-  animation-timing-function: var(--ease-standard) !important;
+  animation-name: aih-popup-outer-out !important;
+  animation-duration: 140ms !important;
+  animation-timing-function: cubic-bezier(0.4, 0, 1, 1) !important;
   animation-fill-mode: both !important;
   animation-play-state: running !important;
   transform: none !important;
   transition: none !important;
 }
 
-/* 弹窗（Modal，antd 用 zoom）进场与离场：仅在 active 阶段启动关键帧，确保 rc-motion STEP_ACTIVE 监听器已挂载。 */
+/* 内层弹出卡片：弹簧式减速滑入 + 微缩放，完全不影响外层 rc-trigger 定位测量与箭头变换 */
+:is(.ant-slide-up-appear-active, .ant-slide-up-enter-active, .ant-slide-down-appear-active, .ant-slide-down-enter-active, .ant-zoom-big-fast-appear-active, .ant-zoom-big-fast-enter-active, .ant-zoom-big-appear-active, .ant-zoom-big-enter-active)
+  > :is(.ant-popover-content, .ant-picker-panel-container),
+.ant-dropdown:is(.ant-slide-up-appear-active, .ant-slide-up-enter-active, .ant-slide-down-appear-active, .ant-slide-down-enter-active) > :not(.ant-dropdown-arrow),
+:is(.ant-select-dropdown, .ant-cascader-dropdown, .ant-tree-select-dropdown, .ant-mentions-dropdown):is(.ant-slide-up-appear-active, .ant-slide-up-enter-active, .ant-slide-down-appear-active, .ant-slide-down-enter-active) > div {
+  transform-origin: top center;
+  animation: aih-card-in-down 210ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.ant-tooltip:is(.ant-zoom-big-fast-appear-active, .ant-zoom-big-fast-enter-active) > .ant-tooltip-content {
+  transform-origin: top center;
+  animation: aih-card-in-down 175ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.ant-menu-submenu-popup:is(.ant-zoom-big-appear-active, .ant-zoom-big-enter-active) > .ant-menu {
+  transform-origin: left center;
+  animation: aih-card-in-right 210ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+[class*='-placement-top']:is(.ant-slide-up-appear-active, .ant-slide-up-enter-active, .ant-slide-down-appear-active, .ant-slide-down-enter-active, .ant-zoom-big-fast-appear-active, .ant-zoom-big-fast-enter-active)
+  > :is(.ant-popover-content, .ant-tooltip-content, .ant-picker-panel-container),
+.ant-dropdown[class*='-placement-top']:is(.ant-slide-up-appear-active, .ant-slide-up-enter-active, .ant-slide-down-appear-active, .ant-slide-down-enter-active) > :not(.ant-dropdown-arrow),
+:is(.ant-select-dropdown, .ant-cascader-dropdown, .ant-tree-select-dropdown, .ant-mentions-dropdown)[class*='-placement-top']:is(.ant-slide-up-appear-active, .ant-slide-up-enter-active, .ant-slide-down-appear-active, .ant-slide-down-enter-active) > div {
+  transform-origin: bottom center;
+  animation-name: aih-card-in-up;
+}
+
+[class*='-placement-left']:is(.ant-zoom-big-fast-appear-active, .ant-zoom-big-fast-enter-active)
+  > :is(.ant-popover-content, .ant-tooltip-content) {
+  transform-origin: right center;
+  animation-name: aih-card-in-left;
+}
+
+[class*='-placement-right']:is(.ant-zoom-big-fast-appear-active, .ant-zoom-big-fast-enter-active)
+  > :is(.ant-popover-content, .ant-tooltip-content) {
+  transform-origin: left center;
+  animation-name: aih-card-in-right;
+}
+
+/* 内层弹出卡片离场动画 */
+:is(.ant-slide-up-leave-active, .ant-slide-down-leave-active, .ant-zoom-big-fast-leave-active, .ant-zoom-big-leave-active)
+  > :is(.ant-popover-content, .ant-picker-panel-container),
+.ant-dropdown:is(.ant-slide-up-leave-active, .ant-slide-down-leave-active) > :not(.ant-dropdown-arrow),
+:is(.ant-select-dropdown, .ant-cascader-dropdown, .ant-tree-select-dropdown, .ant-mentions-dropdown):is(.ant-slide-up-leave-active, .ant-slide-down-leave-active) > div {
+  transform-origin: top center;
+  animation: aih-card-out-down 140ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.ant-tooltip.ant-zoom-big-fast-leave-active > .ant-tooltip-content {
+  transform-origin: top center;
+  animation: aih-card-out-down 115ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.ant-menu-submenu-popup.ant-zoom-big-leave-active > .ant-menu {
+  transform-origin: left center;
+  animation: aih-card-out-right 140ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+[class*='-placement-top']:is(.ant-slide-up-leave-active, .ant-slide-down-leave-active, .ant-zoom-big-fast-leave-active)
+  > :is(.ant-popover-content, .ant-tooltip-content, .ant-picker-panel-container),
+.ant-dropdown[class*='-placement-top']:is(.ant-slide-up-leave-active, .ant-slide-down-leave-active) > :not(.ant-dropdown-arrow),
+:is(.ant-select-dropdown, .ant-cascader-dropdown, .ant-tree-select-dropdown, .ant-mentions-dropdown)[class*='-placement-top']:is(.ant-slide-up-leave-active, .ant-slide-down-leave-active) > div {
+  transform-origin: bottom center;
+  animation-name: aih-card-out-up;
+}
+
+[class*='-placement-left'].ant-zoom-big-fast-leave-active > :is(.ant-popover-content, .ant-tooltip-content) {
+  transform-origin: right center;
+  animation-name: aih-card-out-left;
+}
+
+[class*='-placement-right'].ant-zoom-big-fast-leave-active > :is(.ant-popover-content, .ant-tooltip-content) {
+  transform-origin: left center;
+  animation-name: aih-card-out-right;
+}
+
+/* 弹窗（Modal，antd 用 zoom）：强制覆写 AntD v5 默认 scale(0.2)/mousePosition 折跃，统一居中丝滑弹入 */
 .ant-zoom-appear.ant-zoom-appear-prepare,
 .ant-zoom-appear.ant-zoom-appear-start,
 .ant-zoom-enter.ant-zoom-enter-prepare,
 .ant-zoom-enter.ant-zoom-enter-start {
-  animation: none;
-  opacity: 0;
+  animation: none !important;
+  opacity: 0 !important;
+  transform-origin: center center !important;
 }
 .ant-zoom-leave.ant-zoom-leave-prepare,
 .ant-zoom-leave.ant-zoom-leave-start {
-  animation: none;
+  animation: none !important;
+  transform-origin: center center !important;
 }
 .ant-zoom-appear.ant-zoom-appear-active,
 .ant-zoom-enter.ant-zoom-enter-active {
-  animation-name: aih-popup-zoom-in;
-  animation-duration: var(--motion-slow);
-  animation-timing-function: var(--ease-spring-soft, var(--ease-standard));
-  animation-fill-mode: both;
-  animation-play-state: running;
+  animation-name: aih-popup-zoom-in !important;
+  animation-duration: 280ms !important;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1) !important;
+  animation-fill-mode: both !important;
+  animation-play-state: running !important;
+  transform-origin: center center !important;
 }
 .ant-zoom-leave.ant-zoom-leave-active {
-  animation-name: aih-popup-zoom-out;
-  animation-duration: var(--motion-base);
-  animation-timing-function: var(--ease-standard);
-  animation-fill-mode: both;
-  animation-play-state: running;
+  animation-name: aih-popup-zoom-out !important;
+  animation-duration: 175ms !important;
+  animation-timing-function: cubic-bezier(0.4, 0, 1, 1) !important;
+  animation-fill-mode: both !important;
+  animation-play-state: running !important;
+  transform-origin: center center !important;
 }
 @keyframes aih-popup-zoom-in {
-  from { opacity: 0; transform: scale(0.95) translate3d(0, 4px, 0); }
+  from { opacity: 0; transform: scale(0.93) translate3d(0, 14px, 0); }
   to { opacity: 1; transform: scale(1) translate3d(0, 0, 0); }
 }
 @keyframes aih-popup-zoom-out {
   from { opacity: 1; transform: scale(1) translate3d(0, 0, 0); }
-  to { opacity: 0; transform: scale(0.965) translate3d(0, 3px, 0); }
+  to { opacity: 0; transform: scale(0.96) translate3d(0, 8px, 0); }
 }
 
-/* Drawer / Modal 遮罩与面板抽拉：遵循 antd 自身的定位与 rc-motion 阶段，只统一时长与曲线 */
+/* Drawer / Modal 遮罩与面板抽拉：统一 220-300ms 弹簧减速曲线 */
 .ant-fade-appear.ant-fade-appear-active,
 .ant-fade-enter.ant-fade-enter-active,
 .ant-motion-mask-appear-active,
 .ant-motion-mask-enter-active {
-  animation-duration: var(--motion-base) !important;
-  animation-timing-function: var(--ease-standard) !important;
+  animation-duration: 220ms !important;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 .ant-fade-leave.ant-fade-leave-active,
 .ant-motion-mask-leave-active {
-  animation-duration: var(--motion-fast) !important;
-  animation-timing-function: var(--ease-standard) !important;
+  animation-duration: 160ms !important;
+  animation-timing-function: cubic-bezier(0.4, 0, 1, 1) !important;
 }
 .ant-drawer .ant-drawer-content-wrapper {
-  transition-duration: var(--motion-slow) !important;
-  transition-timing-function: var(--ease-snappy, var(--ease-standard)) !important;
+  transition-duration: 300ms !important;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
+.ant-drawer .ant-drawer-mask {
+  transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+/* Message / Notification 提示卡片：轻盈滑入与干脆退场 */
+@keyframes aih-toast-in {
+  from { opacity: 0; transform: translate3d(0, -10px, 0) scale(0.95); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes aih-toast-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translate3d(0, -8px, 0) scale(0.97); }
+}
+.ant-message-move-up-appear.ant-message-move-up-appear-active,
+.ant-message-move-up-enter.ant-message-move-up-enter-active {
+  animation: aih-toast-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both !important;
+}
+.ant-message-move-up-leave.ant-message-move-up-leave-active {
+  animation: aih-toast-out 160ms cubic-bezier(0.4, 0, 1, 1) both !important;
+}
+
+@keyframes aih-notif-in {
+  from { opacity: 0; transform: translate3d(18px, 0, 0) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes aih-notif-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translate3d(14px, 0, 0) scale(0.97); }
+}
+.ant-notification-fade-appear.ant-notification-fade-appear-active,
+.ant-notification-fade-enter.ant-notification-fade-enter-active {
+  animation: aih-notif-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both !important;
+}
+.ant-notification-fade-leave.ant-notification-fade-leave-active {
+  animation: aih-notif-out 170ms cubic-bezier(0.4, 0, 1, 1) both !important;
+}
+
+/* AntD Image Lightbox 预览：统一丝滑弹簧减速曲线 */
+.ant-image-preview-mask {
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+.ant-image-preview-img {
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1), opacity 200ms ease !important;
+}
+.ant-image-preview-operations-wrapper {
+  transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 
 /* 进度条：宽度变化平滑 */
@@ -673,13 +878,13 @@ details[open]::details-content {
   z-index: 2;
 }
 
-/* 路由懒加载占位（src/loading.tsx）：前 180ms 完全隐形，避免快路由闪出进度条 */
+/* 路由懒加载骨架宿主（src/loading.tsx）：慢 chunk 时直接呈现结构化 HUD 骨架，快 chunk 由 waitForRouteStageMount 等待替换 */
 .hud-route-loading {
   position: relative;
-  min-height: 120px;
-  opacity: 0;
+  min-height: calc(100vh - 88px);
+  padding: 20px 24px;
   pointer-events: none;
-  animation: aih-fade-in 180ms var(--ease-standard) 180ms forwards;
+  animation: aih-fade-in 120ms var(--ease-standard) backwards;
 }
 
 .hud-route-loading-bar {
@@ -712,36 +917,29 @@ details[open]::details-content {
   view-transition-name: none;
 }
 
-/* 路由切换期间由 ::view-transition-new(aih-route-stage) 负责进场，避免页面壳层重复叠加 aih-fade-up */
-:root[data-vt-kind='route'] .unified-page-wrapper,
-:root[data-vt-kind='route'] .unified-page-scaffold--fullbleed,
-:root[data-vt-kind='route'] .scheduled-tasks-page,
-:root[data-vt-kind='surface'] .aih-panel-enter {
-  animation: none !important;
-}
-
+/* 路由切换：克制的光学交叉叠化与轻柔 3px 位移，取消 scale 与二次 animation:none 开关陷阱。 */
 @keyframes aih-vt-route-out-fwd {
-  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
-  to { opacity: 0; transform: translate3d(0, -8px, 0) scale(0.996); }
+  from { opacity: 1; transform: translate3d(0, 0, 0); }
+  to { opacity: 0; transform: translate3d(0, -3px, 0); }
 }
 @keyframes aih-vt-route-in-fwd {
-  from { opacity: 0; transform: translate3d(0, 10px, 0) scale(0.996); }
-  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  from { opacity: 0; transform: translate3d(0, 3px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 @keyframes aih-vt-route-out-bwd {
-  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
-  to { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.996); }
+  from { opacity: 1; transform: translate3d(0, 0, 0); }
+  to { opacity: 0; transform: translate3d(0, 3px, 0); }
 }
 @keyframes aih-vt-route-in-bwd {
-  from { opacity: 0; transform: translate3d(0, -10px, 0) scale(0.996); }
-  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  from { opacity: 0; transform: translate3d(0, -3px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 :root[data-vt-kind='route']::view-transition-old(aih-route-stage) {
-  animation: aih-vt-route-out-fwd 200ms cubic-bezier(0.3, 0, 0.8, 0.15) both;
+  animation: aih-vt-route-out-fwd 145ms cubic-bezier(0.3, 0, 0.8, 0.15) both;
 }
 :root[data-vt-kind='route']::view-transition-new(aih-route-stage) {
-  animation: aih-vt-route-in-fwd 290ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: aih-vt-route-in-fwd 195ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 :root[data-vt-kind='route'][data-vt-dir='backward']::view-transition-old(aih-route-stage) {
   animation-name: aih-vt-route-out-bwd;
@@ -751,35 +949,35 @@ details[open]::details-content {
 }
 
 @keyframes aih-vt-surface-out {
-  from { opacity: 1; transform: scale(1); }
-  to { opacity: 0; transform: scale(0.992); }
+  from { opacity: 1; transform: translate3d(0, 0, 0); }
+  to { opacity: 0; transform: translate3d(0, -2px, 0); }
 }
 @keyframes aih-vt-surface-in {
-  from { opacity: 0; transform: translate3d(0, 5px, 0); }
+  from { opacity: 0; transform: translate3d(0, 3px, 0); }
   to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 @keyframes aih-vt-surface-out-fwd {
   from { opacity: 1; transform: translate3d(0, 0, 0); }
-  to { opacity: 0; transform: translate3d(-8px, 0, 0); }
+  to { opacity: 0; transform: translate3d(-4px, 0, 0); }
 }
 @keyframes aih-vt-surface-in-fwd {
-  from { opacity: 0; transform: translate3d(8px, 0, 0); }
+  from { opacity: 0; transform: translate3d(4px, 0, 0); }
   to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 @keyframes aih-vt-surface-out-bwd {
   from { opacity: 1; transform: translate3d(0, 0, 0); }
-  to { opacity: 0; transform: translate3d(8px, 0, 0); }
+  to { opacity: 0; transform: translate3d(4px, 0, 0); }
 }
 @keyframes aih-vt-surface-in-bwd {
-  from { opacity: 0; transform: translate3d(-8px, 0, 0); }
+  from { opacity: 0; transform: translate3d(-4px, 0, 0); }
   to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 :root[data-vt-kind='surface']::view-transition-old(*) {
-  animation: aih-vt-surface-out 135ms cubic-bezier(0.3, 0, 0.8, 0.15) both;
+  animation: aih-vt-surface-out 120ms cubic-bezier(0.3, 0, 0.8, 0.15) both;
 }
 :root[data-vt-kind='surface']::view-transition-new(*) {
-  animation: aih-vt-surface-in 175ms cubic-bezier(0.2, 0, 0, 1) both;
+  animation: aih-vt-surface-in 160ms cubic-bezier(0.2, 0, 0, 1) both;
 }
 :root[data-vt-kind='surface'][data-vt-dir='forward']::view-transition-old(*) {
   animation-name: aih-vt-surface-out-fwd;
@@ -941,6 +1139,7 @@ details[open]::details-content {
   }
 
   .ant-drawer .ant-drawer-content-wrapper,
+  .ant-drawer .ant-drawer-mask,
   .ant-tabs .ant-tabs-switch-appear.ant-tabs-switch-appear-active,
   .ant-tabs .ant-tabs-switch-enter.ant-tabs-switch-enter-active,
   .ant-tabs .ant-tabs-switch-leave.ant-tabs-switch-leave-active,
@@ -948,6 +1147,47 @@ details[open]::details-content {
   .ant-motion-collapse-legacy-active {
     transition-duration: 1ms !important;
     transform: none !important;
+  }
+
+  .ant-select-dropdown,
+  .ant-cascader-dropdown,
+  .ant-tree-select-dropdown,
+  .ant-mentions-dropdown {
+    clip-path: none !important;
+  }
+
+  :is(.ant-popover-content, .ant-tooltip-content, .ant-picker-panel-container),
+  .ant-dropdown > :not(.ant-dropdown-arrow),
+  .ant-menu-submenu-popup > .ant-menu,
+  :is(.ant-select-dropdown, .ant-cascader-dropdown, .ant-tree-select-dropdown, .ant-mentions-dropdown) > div {
+    animation: none !important;
+    transform: none !important;
+  }
+
+  .ant-message-move-up-appear.ant-message-move-up-appear-active,
+  .ant-message-move-up-enter.ant-message-move-up-enter-active,
+  .ant-notification-fade-appear.ant-notification-fade-appear-active,
+  .ant-notification-fade-enter.ant-notification-fade-enter-active {
+    animation-name: aih-reduced-motion-complete !important;
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    animation-timing-function: linear !important;
+    transform: none !important;
+  }
+
+  .ant-message-move-up-leave.ant-message-move-up-leave-active,
+  .ant-notification-fade-leave.ant-notification-fade-leave-active {
+    animation-name: aih-reduced-motion-leave !important;
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    animation-timing-function: linear !important;
+    transform: none !important;
+  }
+
+  .ant-image-preview-mask,
+  .ant-image-preview-img,
+  .ant-image-preview-operations-wrapper {
+    transition-duration: 0s !important;
   }
 
   /* rc-segmented MotionThumb 依赖真实 transform / width 变化触发 transitionend（无 motionDeadline），

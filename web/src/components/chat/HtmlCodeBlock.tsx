@@ -2,6 +2,7 @@ import { writeClipboardText } from '@/utils/clipboard';
 import { useMemo, useState } from 'react';
 import { CodeOutlined, DesktopOutlined, EyeOutlined, MobileOutlined } from '@ant-design/icons';
 import { message } from 'antd';
+import CodeBlock from './CodeBlock';
 import { normalizeHtmlPreviewDocument } from './file-preview-utils';
 import { openHtmlPreviewWindow } from './html-preview-window';
 import styles from './message-bubble.module.css';
@@ -96,9 +97,7 @@ export default function HtmlCodeBlock({ code }: Props) {
             />
           </div>
         ) : (
-          <pre className={styles.htmlCodeContent}>
-            <code>{code}</code>
-          </pre>
+          <CodeBlock code={code} language="html" className={styles.embeddedCodeBlock} />
         )}
       </div>
     </div>

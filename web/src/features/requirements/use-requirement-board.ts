@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
+import { readRouteSnapshot, writeRouteSnapshot } from '@/services/route-data-cache';
 import { requirementsAPI, type RequirementSnapshot } from './requirements-api';
 
 // Both transports deliver a complete board. Do not merge individual rows: counts,
@@ -14,19 +15,23 @@ function regresses(current: RequirementSnapshot, next: RequirementSnapshot) {
 }
 
 export default function useRequirementBoard(target: WebUiTransportTarget, isCurrent: () => boolean) {
-  const [snapshot, setSnapshot] = useState<RequirementSnapshot | null>(null);
-  const [loading, setLoading] = useState(true);
+  const initialSnapshot = useRef<RequirementSnapshot | undefined>(
+    readRouteSnapshot<RequirementSnapshot>(target.scopeKey, 'requirements')
+  ).current;
+  const [snapshot, setSnapshot] = useState<RequirementSnapshot | null>(() => initialSnapshot ?? null);
+  const [loading, setLoading] = useState(() => !initialSnapshot);
   const [error, setError] = useState('');
   const [live, setLive] = useState(false);
   const request = useRef(0);
-  const latest = useRef<RequirementSnapshot | null>(null);
+  const latest = useRef<RequirementSnapshot | null>(initialSnapshot ?? null);
   const apply = useCallback((next: RequirementSnapshot) => {
     if (latest.current && regresses(latest.current, next)) return false;
     latest.current = next;
     setSnapshot(next);
+    writeRouteSnapshot(target.scopeKey, 'requirements', next);
     setError('');
     return true;
-  }, []);
+  }, [target.scopeKey]);
   const refresh = useCallback(async (options?: { silent?: boolean }) => {
     if (!isCurrent()) return;
     const sequence = ++request.current;

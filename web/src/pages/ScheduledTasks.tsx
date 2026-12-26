@@ -26,6 +26,7 @@ import {
 } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import AnimatedValue from '@/components/ui/AnimatedValue';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import InlineNote from '@/components/ui/InlineNote';
 import PageScaffold from '@/components/ui/PageScaffold';
 import Reveal from '@/components/ui/Reveal';
@@ -1032,7 +1033,7 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
       >
         <div ref={tasksSurfaceRef}>
           {loadError ? null : loading && tasks.length === 0 ? (
-            <HudStateView compact variant="loading" code="SYS // SYNCING" title="正在读取计划任务…" />
+            <HudSkeleton variant="table" count={5} columns={6} label="正在读取计划任务" />
           ) : tasks.length === 0 ? (
             <HudStateView
               compact

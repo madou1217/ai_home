@@ -780,15 +780,15 @@ details > summary:hover {
   opacity: 0.14 !important;
 }
 
-/* Skeleton：方块 + 扫描式微光 */
+/* Skeleton：方块 + 克制的低对比光学扫描微光（与 HudSkeleton 一致，避免高对比闪眼） */
 .ant-skeleton .ant-skeleton-title,
 .ant-skeleton .ant-skeleton-paragraph > li,
 .ant-skeleton .ant-skeleton-avatar,
 .ant-skeleton .ant-skeleton-button,
 .ant-skeleton .ant-skeleton-input,
 .ant-skeleton .ant-skeleton-image {
-  border-radius: 1px !important;
-  background: color-mix(in srgb, var(--color-accent) 6%, var(--color-surface-sunken)) !important;
+  border-radius: 2px !important;
+  background: color-mix(in srgb, var(--color-accent) 4%, var(--color-surface-sunken)) !important;
 }
 .ant-skeleton.ant-skeleton-active .ant-skeleton-title,
 .ant-skeleton.ant-skeleton-active .ant-skeleton-paragraph > li,
@@ -797,10 +797,11 @@ details > summary:hover {
 .ant-skeleton.ant-skeleton-active .ant-skeleton-input,
 .ant-skeleton.ant-skeleton-active .ant-skeleton-image {
   background: linear-gradient(90deg,
-    color-mix(in srgb, var(--color-accent) 5%, var(--color-surface-sunken)) 25%,
-    color-mix(in srgb, var(--color-accent) 16%, var(--color-surface-sunken)) 37%,
-    color-mix(in srgb, var(--color-accent) 5%, var(--color-surface-sunken)) 63%) !important;
-  background-size: 400% 100% !important;
+    color-mix(in srgb, var(--color-accent) 4%, var(--color-surface-sunken)) 22%,
+    color-mix(in srgb, var(--color-accent) 11%, var(--color-surface-sunken)) 46%,
+    color-mix(in srgb, var(--color-accent) 4%, var(--color-surface-sunken)) 72%) !important;
+  background-size: 320% 100% !important;
+  animation-duration: 1.85s !important;
 }
 
 /* Switch：方形轨道 + 方形滑块；开启 = 青色发光 */

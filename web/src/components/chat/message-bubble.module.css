@@ -244,6 +244,12 @@
   max-width: 100% !important;
 }
 
+.bubbleAssistant:has(.svgBlockContainer),
+.bubbleAssistant:has(.htmlBlockContainer) {
+  display: block !important;
+  width: 100%;
+}
+
 /* 气泡内块级节奏：工具卡/思考卡/文本相邻时留出呼吸空间（原来贴在一起非常窒息）。 */
 .bubbleAssistant > * + * {
   margin-top: var(--hos-space-2-5);
@@ -937,7 +943,11 @@
 .filePreviewInlineImage {
   display: block;
   max-width: 100%;
-  height: auto;
+  max-height: 480px;
+  width: auto !important;
+  height: auto !important;
+  object-fit: contain;
+  cursor: zoom-in;
   border-radius: var(--hos-radius-xs);
   margin: var(--hos-space-2) 0;
 }
@@ -1115,6 +1125,114 @@
   overflow: auto;
   font-size: var(--hos-text-body-sm); /* 归级:原 12.5px */
   line-height: 1.6;
+}
+
+.svgBlockContainer {
+  width: 100%;
+  max-width: 780px;
+  margin: var(--hos-space-3) 0;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 28%, var(--color-border));
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--color-surface);
+}
+
+.svgMetaBadge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: var(--hos-space-1-5);
+  padding: 2px 7px;
+  border: 1px solid color-mix(in srgb, var(--color-border) 88%, var(--color-accent) 12%);
+  border-radius: 2px;
+  background: var(--color-surface-sunken);
+  color: var(--color-faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.3;
+  letter-spacing: var(--tracking-wide);
+  white-space: nowrap;
+}
+
+.svgPreviewStage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 16px;
+  overflow: hidden;
+  background-color: color-mix(in srgb, var(--color-surface-sunken) 90%, transparent);
+  background-image:
+    linear-gradient(45deg, color-mix(in srgb, var(--color-border) 34%, transparent) 25%, transparent 25%),
+    linear-gradient(-45deg, color-mix(in srgb, var(--color-border) 34%, transparent) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, color-mix(in srgb, var(--color-border) 34%, transparent) 75%),
+    linear-gradient(-45deg, transparent 75%, color-mix(in srgb, var(--color-border) 34%, transparent) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+.svgPreviewStage :global(.ant-image) {
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: 480px;
+}
+
+.svgPreviewImage {
+  display: block;
+  max-width: 100%;
+  max-height: 480px;
+  width: auto !important;
+  height: auto !important;
+  object-fit: contain;
+  cursor: zoom-in;
+  border-radius: 2px;
+}
+
+.svgScriptStage {
+  width: 100%;
+  max-width: 100%;
+  max-height: 480px;
+  min-height: 220px;
+  overflow: hidden;
+  border-radius: 2px;
+}
+
+.svgScriptModalStage {
+  width: 100%;
+  max-height: 76vh;
+  min-height: 360px;
+  overflow: hidden;
+}
+
+.svgScriptFrame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: none;
+}
+
+.imagePreviewMask {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 55%, rgba(255, 255, 255, 0.25));
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--color-surface-raised) 82%, transparent);
+  backdrop-filter: blur(8px);
+  color: var(--color-heading);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: var(--tracking-wide);
+}
+
+.embeddedCodeBlock {
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
 }
 
 /* =============================================================================

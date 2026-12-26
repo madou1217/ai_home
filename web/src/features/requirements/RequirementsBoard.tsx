@@ -28,6 +28,7 @@ import {
 } from 'antd';
 import Button from '@/components/ui/AppButton';
 import HudStateView from '@/components/hud/HudStateView';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import InlineNote from '@/components/ui/InlineNote';
 import PageScaffold from '@/components/ui/PageScaffold';
 import SectionCard from '@/components/ui/SectionCard';
@@ -924,7 +925,9 @@ function DeviceRequirementsBoard() {
         </InlineNote>
       ) : null}
 
-      {view === 'kanban' ? (
+      {loading && !snapshot && !error ? (
+        <HudSkeleton variant="cards" count={6} columns={3} label="正在读取需求看板" />
+      ) : view === 'kanban' ? (
         stageFilter === 'overview' ? (() => {
           const activeKanbanStages = STAGE_ORDER.filter((status) => status !== 'archived');
           const nonEmptyStages = activeKanbanStages.filter((status) => stageCounts[status] > 0);

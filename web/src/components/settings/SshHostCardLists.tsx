@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Card, Dropdown, Popconfirm, Space, Spin, Tooltip, message } from 'antd';
+import { Card, Dropdown, Popconfirm, Space, Tooltip, message } from 'antd';
 import HudStateView from '@/components/hud/HudStateView';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import { writeClipboardText } from '@/utils/clipboard';
 import { fetchAuthorizedWebUiResource, sshHostsAPI, watchSshReverseTunnels } from '@/services/api';
 import {
@@ -157,7 +158,7 @@ export function SshConnectionCardList({
   const tunnels = useReverseTunnels(connections.some(isSshReverseTunnelEnabled));
   const proxyCandidates = useSshProxyCandidates(connections.some((item) => item.proxyEnabled));
 
-  if (loading && connections.length === 0) return <div className="ssh-card-loading"><Spin /></div>;
+  if (loading && connections.length === 0) return <HudSkeleton variant="cards" count={4} columns={2} label="正在读取远程 SSH 连接" />;
   if (connections.length === 0) {
     return (
       <div className="ssh-empty-panel hud-panel hud-panel--sm">
@@ -361,7 +362,7 @@ interface WorkspaceListProps {
 }
 
 export function SshWorkspaceCardList({ workspaces, connections, loading, onEdit, onDelete }: WorkspaceListProps) {
-  if (loading && workspaces.length === 0) return <div className="ssh-card-loading"><Spin /></div>;
+  if (loading && workspaces.length === 0) return <HudSkeleton variant="cards" count={4} columns={2} label="正在读取项目工作空间" />;
   if (workspaces.length === 0) {
     return (
       <div className="ssh-empty-panel hud-panel hud-panel--sm">

@@ -18,6 +18,8 @@ import Button from '@/components/ui/AppButton';
 import AnimatedValue from '@/components/ui/AnimatedValue';
 import InlineNote from '@/components/ui/InlineNote';
 import HudStateView from '@/components/hud/HudStateView';
+import HudSkeleton from '@/components/ui/HudSkeleton';
+import { readRouteSnapshot, writeRouteSnapshot } from '@/services/route-data-cache';
 import { toolkitAPI } from '@/services/api';
 import { scheduledTasksAPI } from '@/services/scheduled-tasks';
 import { isPluginTargetCurrent } from '@/services/plugin-control-client';
@@ -54,9 +56,13 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
   const location = useLocation();
   const server = useActiveServerContext();
   const { confirm, target: boundTarget } = useDeviceOperationScope(target);
-  const [report, setReport] = useState<AihPluginReport | null>(null);
-  const [doctor, setDoctor] = useState<AihPluginDoctorReport | null>(null);
-  const [busy, setBusy] = useState('');
+  const initialCache = useMemo(
+    () => readRouteSnapshot<{ report: AihPluginReport; doctor: AihPluginDoctorReport }>(target.scopeKey, 'plugins'),
+    [target.scopeKey]
+  );
+  const [report, setReport] = useState<AihPluginReport | null>(() => initialCache?.report ?? null);
+  const [doctor, setDoctor] = useState<AihPluginDoctorReport | null>(() => initialCache?.doctor ?? null);
+  const [busy, setBusy] = useState(() => (initialCache ? '' : 'load'));
   const [loadError,setLoadError] = useState('');
   const [selectedId,setSelectedId] = useState(() => {
     const params = new URLSearchParams(window.location.search);
@@ -103,6 +109,7 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
       ]);
       setReport(nextReport);
       setDoctor(nextDoctor);
+      writeRouteSnapshot(target.scopeKey, 'plugins', { report: nextReport, doctor: nextDoctor });
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : '插件状态读取失败');
     } finally {
@@ -334,6 +341,10 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
         </button>
       </div>
       {loadError?<InlineNote tone="error" action={<Button size="small" onClick={()=>void load()}>重试</Button>}>{loadError}</InlineNote>:null}
+      {!report && !loadError ? (
+        <HudSkeleton variant="split" label="正在读取插件状态" />
+      ) : (
+      <>
       {!selected ? <div className="apw-mobile-selection"><Button disableDebounce onClick={()=>setLibraryOpen(current=>!current)}>选择插件</Button></div> : null}
       <div className={'apw-layout'+(libraryOpen?' is-library-open':'')}>
         <aside className="apw-library hud-panel hud-panel--sm" id="apw-plugin-library">
@@ -404,6 +415,8 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
           </div>:<HudStateView variant={busy==='load'?'loading':'empty'} code={busy==='load'?'SYS // SYNCING':'SELECT_PLUGIN'} title={busy==='load'?'正在加载插件':'选择一个插件'} description={groups.length?'在左侧选择插件，查看其功能和设置。':'安装插件后，功能将在此处展示。'}/>}
         </main>
       </div>
+      </>
+      )}
       <Drawer title="宿主运行诊断" width="min(680px, 100vw)" open={diagnosticsOpen} onClose={()=>setDiagnosticsOpen(false)} destroyOnClose>
         <p>已发现 {contributionCatalog.length} 项能力，其中 {contributionCatalog.filter(c=>c.active).length} 项活跃。</p>
         {(doctor?.issues||[]).map((item,i)=>{

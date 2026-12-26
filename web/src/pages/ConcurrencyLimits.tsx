@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Form, InputNumber, Segmented, Tooltip } from 'antd';
 import { CloseCircleOutlined, ReloadOutlined } from '@ant-design/icons';
-import HudStateView from '@/components/hud/HudStateView';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import ProviderIcon from '@/components/chat/ProviderIcon';
 import type { GatewayConcurrencyConfig } from '@/types';
 import { clientKeysAPI, configAPI } from '@/services/api';
+import { readRouteSnapshot, writeRouteSnapshot } from '@/services/route-data-cache';
 import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import { getProviderLabel, providerIds } from '@/providers/catalog';
 import Button from '@/components/ui/AppButton';
@@ -59,8 +60,12 @@ function globalConfigsEqual(
 
 export default function ConcurrencyLimitsPanel() {
   const { target, isCurrent } = useDeviceOperationScope();
-  const [config, setConfig] = useState<GlobalFormValues>();
-  const [loading, setLoading] = useState(true);
+  const initialCache = useMemo(
+    () => readRouteSnapshot<GlobalFormValues>(target.scopeKey, 'concurrency-limits'),
+    [target.scopeKey]
+  );
+  const [config, setConfig] = useState<GlobalFormValues | undefined>(initialCache);
+  const [loading, setLoading] = useState(() => !initialCache);
   const [error, setError] = useState('');
   const load = useCallback(async () => {
     if (!isCurrent()) return;
@@ -68,7 +73,10 @@ export default function ConcurrencyLimitsPanel() {
     setError('');
     try {
       const live = await clientKeysAPI.effectiveConcurrency({}, target);
-      if (isCurrent()) setConfig(live.config);
+      if (isCurrent()) {
+        setConfig(live.config);
+        writeRouteSnapshot(target.scopeKey, 'concurrency-limits', live.config);
+      }
     } catch (err) {
       if (isCurrent()) setError(err instanceof Error ? err.message : '读取网关上限失败');
     } finally {
@@ -76,7 +84,7 @@ export default function ConcurrencyLimitsPanel() {
     }
   }, [isCurrent, target]);
   useEffect(() => { void load(); }, [load]);
-  if (loading && !config) return <HudStateView variant="loading" compact title="正在读取限流与并发配置…" />;
+  if (loading && !config) return <HudSkeleton variant="split" label="正在读取限流与并发配置" />;
   if (error || !config) return <InlineNote tone="error" action={<Button onClick={load}>重试</Button>}>{error || '未收到网关配置'}</InlineNote>;
   return <GatewayLimits initial={config} loading={loading} load={load} />;
 }

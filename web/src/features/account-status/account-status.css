@@ -173,6 +173,11 @@
 
 /* 单实例悬浮提示（见 useHealthHoverTip）：portal 到 body，避免被表格/抽屉裁剪。
  * 初始位置在屏幕外，useLayoutEffect 量到尺寸后再夹到视口内。 */
+@keyframes account-status-tip-in {
+  from { opacity: 0; transform: translate3d(0, 6px, 0) scale(0.95); }
+  to { opacity: 1; transform: none; }
+}
+
 .account-status-hover-tip {
   position: fixed;
   left: -9999px;
@@ -188,7 +193,11 @@
   font-size: 12px;
   line-height: 1.5;
   pointer-events: none;
-  animation: aih-fade-in var(--motion-fast) var(--ease-standard) backwards;
+  animation: account-status-tip-in 170ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .account-status-hover-tip { animation: none; }
 }
 
 .account-status-hover-tip__title {

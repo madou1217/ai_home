@@ -1,3 +1,13 @@
+@keyframes browser-float-in {
+  from { opacity: 0; transform: translate3d(0, 12px, 0) scale(0.95); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes browser-dock-in {
+  from { opacity: 0; transform: scale(0.84); }
+  to { opacity: 1; transform: none; }
+}
+
 .browser-float-window {
   position: fixed;
   z-index: 1250;
@@ -13,6 +23,7 @@
   background: var(--color-surface);
   box-shadow: var(--elevation-4);
   box-sizing: border-box;
+  animation: browser-float-in 250ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 .browser-float-header {
@@ -67,6 +78,7 @@
   right: 20px;
   bottom: 90px;
   z-index: 1250;
+  animation: browser-dock-in 220ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 .browser-float-restore {
@@ -95,6 +107,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .browser-float-restore { transition: none; }
+  .browser-float-window,
+  .browser-float-dock { animation: none; }
 }
 
 @media (max-width: 720px) {

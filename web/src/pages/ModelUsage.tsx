@@ -28,6 +28,7 @@ import PageScaffold from '@/components/ui/PageScaffold';
 import SectionCard from '@/components/ui/SectionCard';
 import SettingStatusTag, { type SettingStatusState } from '@/components/ui/SettingStatusTag';
 import ListTable from '@/components/ui/ListTable';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import UsageTrendChart from '@/features/model-usage/UsageTrendChart';
 import UsageModelMixChart from '@/features/model-usage/UsageModelMixChart';
 import GatewayCoverage from '@/features/model-usage/GatewayCoverage';
@@ -341,6 +342,7 @@ function UsageWorkspace() {
     || stats.totalTokens > 0
     || models.length > 0
     || sessions.length > 0;
+  const isColdLoading = !hasDashboardSnapshot && !dashboardLoadError && !filterError;
   const hasActiveFilters = Boolean(provider || model.trim());
   const dashboardStatusTag: { status: SettingStatusState; label: string } | null = loading
     ? {
@@ -435,6 +437,8 @@ function UsageWorkspace() {
 
       {section === 'requests' ? (
         <RequestDetailsSection key={provider} filterError={filterError} query={query} accounts={accountsByRef} revision={refreshRevision} />
+      ) : isColdLoading ? (
+        <HudSkeleton variant="usage" label="正在汇总模型用量" />
       ) : <>
       {hasDashboardSnapshot && <UsageKpiRow stats={stats} totalCacheTokens={totalCacheTokens} overallCacheHitRate={overallCacheHitRate} />}
       {hasDashboardSnapshot && source === 'gateway' && <GatewayCoverage stats={stats} open={openLedger} />}

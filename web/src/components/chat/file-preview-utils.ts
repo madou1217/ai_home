@@ -244,6 +244,98 @@ export function getDefaultPreviewMode(kind: FilePreviewKind): FilePreviewMode {
   return 'source';
 }
 
+export interface NormalizedSvgMarkup {
+  markup: string;
+  width: number | null;
+  height: number | null;
+  aspectRatio: number | null;
+  hasScript: boolean;
+  title: string;
+}
+
+function parseSvgNumericAttr(tag: string, name: string): number | null {
+  const match = tag.match(new RegExp(`\\b${name}\\s*=\\s*["']([^"']+)["']`, 'i'));
+  if (!match) return null;
+  const raw = match[1].trim();
+  if (raw.endsWith('%')) return null;
+  const num = Number.parseFloat(raw);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+export function isSvgCodeBlock(language: string, code: string): boolean {
+  const langLower = String(language || '').trim().toLowerCase();
+  const trimmed = String(code || '').trim();
+  if (!trimmed) return false;
+  if (/<!doctype\s+html|<html\b|<body\b/i.test(trimmed)) return false;
+  const hasSvgTag = /<svg\b/i.test(trimmed) && /<\/svg\s*>/i.test(trimmed);
+  if (langLower === 'svg' && hasSvgTag) return true;
+  const withoutProlog = trimmed
+    .replace(/^(?:<\?xml[\s\S]*?\?>|<!--[\s\S]*?-->|\s)+/i, '')
+    .trim();
+  return hasSvgTag && /^<svg\b/i.test(withoutProlog) && /<\/svg\s*>$/i.test(withoutProlog);
+}
+
+export function normalizeSvgMarkup(rawCode: string): NormalizedSvgMarkup {
+  const source = String(rawCode || '').trim();
+  const startMatch = source.match(/<svg\b[^>]*>/i);
+  const endIndex = source.toLowerCase().lastIndexOf('</svg>');
+  const extracted = startMatch && startMatch.index !== undefined && endIndex >= startMatch.index
+    ? source.slice(startMatch.index, source.indexOf('>', endIndex) + 1)
+    : source;
+
+  const openTagMatch = extracted.match(/<svg\b([^>]*)>/i);
+  let openAttrs = openTagMatch?.[1] || '';
+  const openTag = openTagMatch?.[0] || '<svg>';
+
+  if (!/\bxmlns\s*=/i.test(openAttrs)) {
+    openAttrs += ' xmlns="http://www.w3.org/2000/svg"';
+  }
+  if (/\bxlink:/i.test(extracted) && !/\bxmlns:xlink\s*=/i.test(openAttrs)) {
+    openAttrs += ' xmlns:xlink="http://www.w3.org/1999/xlink"';
+  }
+
+  let width: number | null = null;
+  let height: number | null = null;
+  const viewBoxMatch = openAttrs.match(/\bviewBox\s*=\s*["']([^"']+)["']/i);
+  if (viewBoxMatch) {
+    const parts = viewBoxMatch[1].trim().split(/[\s,]+/).map(Number);
+    if (parts.length === 4 && Number.isFinite(parts[2]) && parts[2] > 0 && Number.isFinite(parts[3]) && parts[3] > 0) {
+      width = parts[2];
+      height = parts[3];
+    }
+  }
+
+  const attrWidth = parseSvgNumericAttr(openTag, 'width');
+  const attrHeight = parseSvgNumericAttr(openTag, 'height');
+  if (width === null && attrWidth !== null) width = attrWidth;
+  if (height === null && attrHeight !== null) height = attrHeight;
+
+  if (!viewBoxMatch && attrWidth !== null && attrHeight !== null) {
+    openAttrs += ` viewBox="0 0 ${attrWidth} ${attrHeight}"`;
+  }
+  if (!/\bpreserveAspectRatio\s*=/i.test(openAttrs)) {
+    openAttrs += ' preserveAspectRatio="xMidYMid meet"';
+  }
+
+  const markup = openTagMatch
+    ? `<svg${openAttrs}>${extracted.slice(openTagMatch[0].length)}`
+    : extracted;
+
+  const titleMatch = markup.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
+  const title = titleMatch ? titleMatch[1].replace(/\s+/g, ' ').trim() : '';
+  const hasScript = /<script\b/i.test(markup);
+  const aspectRatio = width && height ? width / height : null;
+
+  return {
+    markup,
+    width,
+    height,
+    aspectRatio,
+    hasScript,
+    title
+  };
+}
+
 export function normalizeHtmlPreviewDocument(content: string) {
   const html = String(content || '');
   if (/<meta(?:\s[^>]*)?name=["']viewport["'][^>]*>/i.test(html)) return html;

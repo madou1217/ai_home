@@ -7,6 +7,7 @@ import InlineNote from '@/components/ui/InlineNote';
 import PageScaffold from '@/components/ui/PageScaffold';
 import SettingStatusTag from '@/components/ui/SettingStatusTag';
 import HudStateView from '@/components/hud/HudStateView';
+import HudSkeleton from '@/components/ui/HudSkeleton';
 import { useBrowserFloat } from '@/features/browser-float/browser-float-context';
 import { useActiveDeviceScope } from '@/hooks/use-device-operation-scope';
 import { useFlipReorder } from '@/hooks/use-flip-reorder';
@@ -244,20 +245,23 @@ export default function BrowserSessionsPage() {
         </InlineNote>
       ) : null}
 
+      {initialLoading && filtered.length === 0 && !error ? (
+        <HudSkeleton variant="session-cards" count={6} label="正在读取浏览器会话" />
+      ) : (
       <section ref={gridRef} className={styles.grid} aria-label="浏览器会话">
         {filtered.length === 0 && !error ? (
           <div className={`${styles.empty} hud-panel hud-panel--sm`}>
             <HudStateView
               compact
-              variant={initialLoading ? 'loading' : 'empty'}
-              code={initialLoading ? 'SYS // SYNCING' : sessions.length ? 'NO_MATCH' : 'NO_SESSIONS'}
-              title={initialLoading ? '正在读取会话…' : sessions.length ? '没有匹配的会话' : '还没有浏览器会话'}
-              description={initialLoading ? undefined : sessions.length ? '调整关键词或会话类型筛选后重试。' : '点击右上角“新建浏览器会话”创建独立的指纹资料。'}
-              extra={!initialLoading && sessions.length ? (
+              variant="empty"
+              code={sessions.length ? 'NO_MATCH' : 'NO_SESSIONS'}
+              title={sessions.length ? '没有匹配的会话' : '还没有浏览器会话'}
+              description={sessions.length ? '调整关键词或会话类型筛选后重试。' : '点击右上角“新建浏览器会话”创建独立的指纹资料。'}
+              extra={sessions.length ? (
                 <AppButton onClick={() => { setQuery(''); setKind(''); }}>重置筛选</AppButton>
-              ) : !initialLoading ? (
+              ) : (
                 <AppButton type="primary" icon={<PlusOutlined />} onClick={createSession}>新建浏览器会话</AppButton>
-              ) : undefined}
+              )}
             />
           </div>
         ) : null}
@@ -336,6 +340,7 @@ export default function BrowserSessionsPage() {
           </article>
         ))}
       </section>
+      )}
     </PageScaffold>
   );
 }

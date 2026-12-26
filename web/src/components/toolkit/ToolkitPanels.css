@@ -386,7 +386,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .toolkit-status-track {
+  .toolkit-status-track:not([data-count='3']):not([data-count='1']) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -401,12 +401,17 @@
     justify-content: flex-start;
   }
 
-  .toolkit-status-track {
+  .toolkit-status-track,
+  .toolkit-status-track[data-count] {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .toolkit-status-track > li {
     border-right: 0;
+  }
+
+  .toolkit-status-track > li:last-child {
+    border-bottom: 0;
   }
 
   .toolkit-scoped-proxies > div {

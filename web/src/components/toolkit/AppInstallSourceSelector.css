@@ -16,7 +16,7 @@
 
 .toolkit-source-options legend {
   padding: 0 0 8px;
-  color: var(--ant-color-text-secondary);
+  color: var(--color-muted);
   font-size: 13px;
 }
 
@@ -25,35 +25,35 @@
   align-items: flex-start;
   gap: 8px;
   padding: 9px 10px;
-  border-radius: 6px;
+  border-radius: var(--hos-radius-xs);
   cursor: pointer;
 }
 
-.toolkit-source-option input[type="radio"] { flex: 0 0 auto; margin-top: 3px; accent-color: var(--ant-color-primary); }
+.toolkit-source-option input[type="radio"] { flex: 0 0 auto; margin-top: 3px; accent-color: var(--color-accent); }
 
 .toolkit-source-option:has(input:checked) {
-  background: var(--ant-control-item-bg-active, rgba(65, 135, 205, .12));
+  background: var(--color-accent-soft);
 }
 
 .toolkit-source-option:has(input:disabled) {
-  color: var(--ant-color-text-disabled);
+  color: var(--color-faint);
   cursor: default;
 }
 
 .toolkit-source-option-body { min-width: 0; flex: 1; }
 .toolkit-source-package, .toolkit-source-note { display: block; margin-block-start: 3px; }
-.toolkit-source-note, .toolkit-source-path { color: var(--ant-color-text-secondary); font-size: 12px; }
+.toolkit-source-note, .toolkit-source-path { color: var(--color-muted); font-size: 12px; }
 .toolkit-source-path { padding: 8px 10px; }
 .toolkit-source-path summary { cursor: pointer; width: fit-content; }
 .toolkit-source-path code { display: block; margin-block: 6px; overflow-wrap: anywhere; }
 .toolkit-source-path p { margin: 4px 0; }
 .toolkit-source-option-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 9px; }
 .toolkit-source-option-title span, .toolkit-source-message, .toolkit-source-option-body code {
-  color: var(--ant-color-text-secondary);
+  color: var(--color-muted);
   font-size: 12px;
 }
 
-.toolkit-source-option-title .toolkit-source-current { color: var(--ant-color-primary); }
+.toolkit-source-option-title .toolkit-source-current { color: var(--color-accent); }
 .toolkit-source-option-body code, .toolkit-source-message code { overflow-wrap: anywhere; }
 .toolkit-source-loading, .toolkit-source-error { display: flex; align-items: center; gap: 8px; margin-block: 12px; }
-.toolkit-source-error { color: var(--ant-color-error); }
+.toolkit-source-error { color: var(--color-danger); }

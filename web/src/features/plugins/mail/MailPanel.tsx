@@ -43,7 +43,7 @@ export default function MailPanel({ target, back }: Props) {
   const active = config?.accounts.find(a => a.id === hook?.accountId);
   const rule = config?.templates.find(t => t.id === hook?.templateId);
   const queued = data?.receipts.filter(pending).length || 0;
-  return <section className="mail-panel" aria-label="邮箱通知">
+  return <section className="mail-panel hud-panel" aria-label="邮箱通知">
     <div className="mail-row">
       <Space wrap>
         <Button icon={<ArrowLeftOutlined />} onClick={back} disabled={saving}>全部插件</Button>

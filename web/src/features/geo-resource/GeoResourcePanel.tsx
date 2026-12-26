@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Empty, Progress, Space, Spin, Table, Tag, Tooltip, Typography, message } from 'antd';
+import { Progress, Space, Table, Tag, Tooltip, Typography, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
   CloudDownloadOutlined,
@@ -8,6 +8,7 @@ import {
   CheckCircleOutlined,
   WarningOutlined
 } from '@ant-design/icons';
+import HudStateView from '@/components/hud/HudStateView';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import SectionCard from '@/components/ui/SectionCard';
@@ -188,7 +189,7 @@ export default function GeoResourcePanel() {
       {error && <InlineNote tone="error" description={error}>读取 GeoIP 数据状态失败</InlineNote>}
 
       {loading && !resources.length ? (
-        <div className="toolkit-loading"><Spin size="large" tip="正在读取 GeoIP 数据" /></div>
+        <HudStateView variant="loading" code="GEOIP // SYNCING" title="正在读取 GeoIP 数据..." compact />
       ) : (
         <>
           {!hasCity && (
@@ -204,7 +205,7 @@ export default function GeoResourcePanel() {
               columns={columns}
               dataSource={resources}
               pagination={false}
-              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有可管理的数据源" /> }}
+              locale={{ emptyText: <HudStateView compact code="GEOIP // EMPTY" title="没有可管理的数据源" /> }}
             />
           </SectionCard>
 

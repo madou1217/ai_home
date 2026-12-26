@@ -1274,9 +1274,9 @@
   margin: 0;
   padding: 12px;
   overflow: auto;
-  border: 1px solid var(--app-desk-border, rgba(127, 127, 127, 0.28));
-  border-radius: 8px;
-  background: var(--app-desk-surface-muted, rgba(127, 127, 127, 0.06));
+  border: 1px solid var(--color-border);
+  border-radius: var(--hos-radius-xs);
+  background: var(--color-surface-sunken);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
   line-height: 1.5;

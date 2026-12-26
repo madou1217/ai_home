@@ -26,6 +26,7 @@ import {
 } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
+import SettingStatusTag from '@/components/ui/SettingStatusTag';
 import {
   certManagerAPI,
   type CertManagerStatusResponse,
@@ -262,12 +263,12 @@ export default function CertManagerPanel() {
             由插件 <code>aih.cert-manager</code> 提供本地 Root CA、RFC 5280 SAN 自签 / CA 签发、外部 PEM 证书导入与一键部署到远端 Apollo。
           </Typography.Text>
         </div>
-        <Space size={6} className="cert-manager-header-actions">
-          {data?.pluginAvailable ? (
-            <Tag bordered={false} color="processing">插件运行中</Tag>
-          ) : (
-            <Tag bordered={false} color="warning">插件未启用</Tag>
-          )}
+        <Space size={8} wrap className="cert-manager-header-actions">
+          <SettingStatusTag
+            status={data?.pluginAvailable ? 'applied' : 'dirty'}
+            label={data?.pluginAvailable ? '插件运行中' : '插件未启用'}
+            compact
+          />
           <Button icon={<CloudUploadOutlined />} onClick={() => setImportOpen(true)} disabled={!data?.pluginAvailable}>
             导入外部证书
           </Button>
@@ -404,23 +405,15 @@ export default function CertManagerPanel() {
             }
           >
             <div className="cert-manager-form-grid">
-              <label className="cert-manager-field">
+              <label className="cert-manager-field cert-manager-field--span-2">
                 <span>证书名称</span>
                 <Input size="small" value={certName} onChange={(e) => setCertName(e.target.value)} placeholder="如 Apollo Remote Desktop" />
               </label>
-              <label className="cert-manager-field">
+              <label className="cert-manager-field cert-manager-field--span-2">
                 <span>主域名 (CN)</span>
                 <Input size="small" value={commonName} onChange={(e) => setCommonName(e.target.value)} placeholder="localhost" />
               </label>
-              <label className="cert-manager-field">
-                <span>DNS SAN（逗号分隔）</span>
-                <Input size="small" value={dnsInput} onChange={(e) => setDnsInput(e.target.value)} placeholder="localhost, dev.local" />
-              </label>
-              <label className="cert-manager-field">
-                <span>IP SAN（逗号分隔）</span>
-                <Input size="small" value={ipInput} onChange={(e) => setIpInput(e.target.value)} placeholder="127.0.0.1, ::1" />
-              </label>
-              <label className="cert-manager-field">
+              <label className="cert-manager-field cert-manager-field--span-2">
                 <span>有效天数（CA 签发 ≤ 397）</span>
                 <Space.Compact style={{ width: '100%' }}>
                   <InputNumber
@@ -435,6 +428,14 @@ export default function CertManagerPanel() {
                     签发
                   </Button>
                 </Space.Compact>
+              </label>
+              <label className="cert-manager-field cert-manager-field--span-3">
+                <span>DNS SAN（逗号分隔）</span>
+                <Input size="small" value={dnsInput} onChange={(e) => setDnsInput(e.target.value)} placeholder="localhost, dev.local" />
+              </label>
+              <label className="cert-manager-field cert-manager-field--span-3">
+                <span>IP SAN（逗号分隔）</span>
+                <Input size="small" value={ipInput} onChange={(e) => setIpInput(e.target.value)} placeholder="127.0.0.1, ::1" />
               </label>
             </div>
           </Card>

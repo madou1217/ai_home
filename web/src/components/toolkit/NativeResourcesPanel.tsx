@@ -167,6 +167,7 @@ function NativeResourcesWorkspace() {
     <section className="toolkit-page toolkit-domain-panel" aria-labelledby="toolkit-native-resources">
       <ToolkitPanelHeader
         titleId="toolkit-native-resources"
+        kicker="NATIVE RESOURCES"
         title="原生资源"
         subtitle="管理原生插件、Skill 与 MCP。AIH 能力插件请从独立的插件管理进入。"
         extra={(

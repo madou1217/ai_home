@@ -78,11 +78,17 @@ export default function ManagedToolsPanel({ category }: ManagedToolsPanelProps) 
   const toolService = useToolService(fetchTools);
 
   const categoryTitle = categoryInfo?.label || category;
+  const categoryKicker = category === 'session-runtimes'
+    ? 'SESSION RUNTIMES'
+    : category === 'network-access'
+      ? 'NETWORK ACCESS'
+      : 'EDGE ENTRY';
 
   return (
     <section className="toolkit-page toolkit-domain-panel" aria-labelledby={`toolkit-tools-${category}`}>
       <ToolkitPanelHeader
         titleId={`toolkit-tools-${category}`}
+        kicker={categoryKicker}
         title={categoryTitle}
         subtitle="管理本机受管工具的安装生命周期、守护策略与配置文件。"
         extra={(

@@ -87,6 +87,7 @@ export default function ProxyDiagnosticsPanel() {
     <section className="toolkit-page toolkit-domain-panel" aria-labelledby="toolkit-proxy-title">
       <ToolkitPanelHeader
         titleId="toolkit-proxy-title"
+        kicker="PROXY DIAGNOSTICS"
         title="网络与代理诊断"
         subtitle="查看系统与进程代理探测结果，写入工具代理并测试外部端点连通性。"
         extra={(

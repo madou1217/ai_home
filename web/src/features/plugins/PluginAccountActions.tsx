@@ -1,9 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Checkbox, Drawer, Empty, Form, Input, Modal, Progress, Space, Tag, Typography } from 'antd';
+import { Checkbox, Drawer, Form, Input, Modal, Progress, Space, Tag, Typography } from 'antd';
 import { ClockCircleOutlined, PlayCircleOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import HudStateView from '@/components/hud/HudStateView';
 import Button from '@/components/ui/AppButton';
 import { scheduledTasksAPI } from '@/services/scheduled-tasks';
 import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
+import {
+  AccountIdentityCell,
+  formatAccountOptionLabel,
+  resolveAccountIdentityParts
+} from '@/features/accounts/AccountIdentityCell';
 import { ActivityParamFields } from '@/features/accounts/ActivityParamFields';
 import { getAccountPrimaryLabel, getAccountSecondaryLabel } from '@/features/accounts/AccountBadges';
 import ScheduledTasks from '@/pages/ScheduledTasks';
@@ -61,8 +67,22 @@ function ExecuteActivity({item,onClose,target}:{item:PluginAction;onClose:()=>vo
   const [job,setJob] = useState<AccountActivityJob|null>(null);
   const [error,setError] = useState('');
   const running = starting || Boolean(job && !terminal(job));
-  const options = useMemo(()=>item.accounts.map(account=>({value:account.accountRef,label:getAccountPrimaryLabel(account),secondary:getAccountSecondaryLabel(account)})),[item.accounts]);
-  const visibleOptions=options.filter(option=>[option.label,option.secondary].join(' ').toLowerCase().includes(search.trim().toLowerCase()));
+  const accountByRef = useMemo(() => new Map(item.accounts.map((account) => [account.accountRef, account])), [item.accounts]);
+  const options = useMemo(() => item.accounts.map((account) => {
+    const label = getAccountPrimaryLabel(account);
+    const secondary = getAccountSecondaryLabel(account);
+    const hint = resolveAccountIdentityParts(account.accountRef, account, item.provider).accountHint;
+    const optionText = formatAccountOptionLabel(account);
+    return {
+      value: account.accountRef,
+      account,
+      label,
+      secondary,
+      hint,
+      searchText: [optionText, label, secondary, account.accountRef].join(' ').toLowerCase()
+    };
+  }), [item.accounts, item.provider]);
+  const visibleOptions = options.filter((option) => option.searchText.includes(search.trim().toLowerCase()));
   const requiredMissing=fields.some(field=>field.required && field.type!=='boolean' && (params[field.key]===undefined || params[field.key]===null || params[field.key]===''));
   const close=()=>{if(!running)onClose();};
   const toggleVisible=(checked:boolean)=>{
@@ -127,9 +147,12 @@ function ExecuteActivity({item,onClose,target}:{item:PluginAction;onClose:()=>vo
           {visibleOptions.map(option=><label key={option.value} className={'apw-account-row'+(selected.includes(option.value)?' is-selected':'')}>
             <Checkbox aria-label={option.label} checked={selected.includes(option.value)} disabled={running||!ready||(!selected.includes(option.value)&&selected.length>=maxAccounts)}
               onChange={e=>setSelected(previous=>e.target.checked?[...previous,option.value]:previous.filter(ref=>ref!==option.value))}/>
-            <div><strong>{option.label}</strong>{option.secondary&&option.secondary!==option.label?<small>{option.secondary}</small>:null}</div>
+            <div>
+              <AccountIdentityCell accountRef={option.value} account={option.account} fallbackProvider={item.provider} layout="inline" interactive={false} />
+              {option.secondary && option.secondary !== option.label && option.secondary !== option.hint ? <small>{option.secondary}</small> : null}
+            </div>
           </label>)}
-          {!visibleOptions.length?<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的账号"/>:null}
+          {!visibleOptions.length?<HudStateView compact code="ACCOUNTS // EMPTY" title="没有匹配的账号"/>:null}
         </div>
         {!selected.length?<div className="apw-picker-hint">请先选择账号；空选不会执行。</div>:null}
       </div>
@@ -154,7 +177,10 @@ function ExecuteActivity({item,onClose,target}:{item:PluginAction;onClose:()=>vo
               typeof result.credits==='number'&&result.credits>0?'本次 +'+result.credits:''
             ].filter(Boolean);
             return <div key={result.accountRef} className="apw-result-row">
-              <Space wrap><strong>{options.find(o=>o.value===result.accountRef)?.label || result.displayName || result.accountRef}</strong><Tag color={result.status==='error'?'error':result.status==='claimed'||result.status==='completed'?'success':'default'}>{resultLabels[result.status]||result.status}</Tag></Space>
+              <Space wrap>
+                <AccountIdentityCell accountRef={result.accountRef} account={accountByRef.get(result.accountRef)} fallbackProvider={item.provider} layout="inline" />
+                <Tag color={result.status==='error'?'error':result.status==='claimed'||result.status==='completed'?'success':'default'}>{resultLabels[result.status]||result.status}</Tag>
+              </Space>
               <div><Typography.Text type="secondary">{[result.message,result.error,...facts].filter(Boolean).join(' · ')||'—'}</Typography.Text></div>
             </div>;
           })}
@@ -178,10 +204,10 @@ export default function PluginAccountActions({target,pluginId,actions,loading,on
   return <>
     <div>
       <div className="apw-action-heading"><div><h4>可用功能</h4><span className="apw-muted">选择账号执行操作，或创建定时任务。</span></div><Button size="small" icon={<ReloadOutlined/>} loading={loading} onClick={onRefresh}>刷新账号</Button></div>
-      {!actions.length?<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={loading?'正在读取可用功能…':'未发现此插件可执行的账号或定时事件'}/>:null}
+      {!actions.length?<HudStateView compact code="ACTIONS // EMPTY" title={loading?'正在读取可用功能…':'未发现此插件可执行的账号或定时事件'}/>:null}
       <div className="apw-action-grid">
         {actions.map(item=><div key={item.provider+':'+item.action.id} className="apw-action-card">
-          <div className="apw-action-title"><span className="apw-plugin-icon">{item.action.readOnly?<ReloadOutlined/>:<PlayCircleOutlined/>}</span><div><strong>{item.action.label}</strong>{item.action.readOnly?<div className="apw-muted">只读查询</div>:null}</div></div>
+          <div className="apw-action-title"><span className="apw-plugin-icon">{item.action.readOnly?<SearchOutlined/>:<PlayCircleOutlined/>}</span><div><strong>{item.action.label}</strong>{item.action.readOnly?<div className="apw-muted">只读查询</div>:null}</div></div>
           <p className="apw-action-desc">{item.action.description||item.event?.description||'对所选账号执行此操作'}</p>
           <div className="apw-action-schedule"><ClockCircleOutlined/> <span>{scheduleInfo(item)}</span></div>
           <div className="apw-action-foot"><span className="apw-action-count">{item.provider.toUpperCase()} · {item.accounts.length} 个账号</span><Space wrap size={8}>

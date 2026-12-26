@@ -123,6 +123,7 @@ function AppManagerWorkspace({ appIds, embedded = false }: AppManagerProps) {
     <section className="toolkit-page toolkit-domain-panel" aria-labelledby="toolkit-apps-title">
       <ToolkitPanelHeader
         titleId="toolkit-apps-title"
+        kicker="APPS & CLI"
         title={embedded ? "插件应用安装与管理" : "应用管理"}
         subtitle={embedded ? "管理此插件声明的应用；安装、更新与卸载进度显示在后台任务队列。" : "管理本机 CLI 与桌面应用安装、启停及配置。"}
         extra={(

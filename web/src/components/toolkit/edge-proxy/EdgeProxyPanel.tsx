@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Modal, Space, Spin, Tag } from 'antd';
+import { Modal, Space, Tag } from 'antd';
 import {
   ApiOutlined,
   CodeOutlined,
@@ -7,6 +7,7 @@ import {
   FileTextOutlined,
   ReloadOutlined
 } from '@ant-design/icons';
+import HudStateView from '@/components/hud/HudStateView';
 import { toolkitAPI } from '@/services/api';
 import type { ManagedToolItem } from '@/types';
 import Button from '@/components/ui/AppButton';
@@ -119,7 +120,7 @@ export default function EdgeProxyPanel({ variant = 'page' }: { variant?: 'page' 
       {error ? <InlineNote tone="error" description={error}>本机入口探测失败</InlineNote> : null}
 
       {loading ? (
-        <div className="toolkit-loading"><Spin size="large" tip="正在探测本机边缘件" /></div>
+        <HudStateView variant="loading" code="EDGE // PROBE" title="正在探测本机边缘件..." compact />
       ) : (
         <>
           <ToolkitStatusTrack

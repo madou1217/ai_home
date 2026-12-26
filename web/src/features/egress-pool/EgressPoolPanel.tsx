@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from 'react';
-import { Empty, Input, InputNumber, Segmented, Select, Spin, Switch, Table, Tag, Tooltip, message } from 'antd';
+import { Input, InputNumber, Segmented, Select, Switch, Table, Tag, Tooltip, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
   AimOutlined,
@@ -15,6 +15,7 @@ import {
   UnlockOutlined,
   WarningOutlined
 } from '@ant-design/icons';
+import HudStateView from '@/components/hud/HudStateView';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import ToolkitStatusTrack from '@/components/toolkit/ToolkitStatusTrack';
@@ -232,7 +233,7 @@ function EgressPoolContent() {
     {
       title: '状态',
       key: 'status',
-      width: 184,
+      width: 124,
       render: (_value, node) => {
         const health = nodeHealth(node, activeNode, activeNodeId);
         return (
@@ -250,40 +251,34 @@ function EgressPoolContent() {
       }
     },
     {
-      title: '延迟',
+      title: '延迟 / 链路',
       key: 'probe',
-      width: 86,
-      render: (_value, node) => node.probe
-        ? (
-          <Tooltip title={`端到端实测：TCP + TLS + 代理协议 + 出口请求。探测于 ${formatAgo(node.probe.at, serverNow)}`}>
-            <span className="egress-latency" data-ok={node.probe.ok || undefined}>
-              {node.probe.ok ? `${node.probe.latencyMs}ms` : '超时'}
-            </span>
-          </Tooltip>
-        )
-        : <span className="egress-muted">—</span>
-    },
-    {
-      // 链路只含到节点入口的 TCP 握手，和只看 TCP ping 的代理工具同口径；
-      // 端到端延迟天然包含它，两者放在一起才能解释「为什么几百 ms」。
-      title: '链路',
-      key: 'handshake',
-      width: 80,
+      width: 96,
       render: (_value, node) => {
         const handshake = node.probe?.handshakeMs;
-        return handshake
-          ? (
-            <Tooltip title="到节点入口的 TCP 握手耗时（不含 TLS 与代理协议）">
-              <span className="egress-handshake">{handshake}ms</span>
-            </Tooltip>
-          )
-          : <span className="egress-muted">—</span>;
+        if (!node.probe) {
+          return <span className="egress-muted">—</span>;
+        }
+        return (
+          <Tooltip
+            title={`端到端实测：TCP + TLS + 代理协议 + 出口请求（探测于 ${formatAgo(node.probe.at, serverNow)}）；链路：到节点入口的 TCP 握手耗时`}
+          >
+            <div className="egress-latency-cell">
+              <span className="egress-latency" data-ok={node.probe.ok || undefined}>
+                {node.probe.ok ? `${node.probe.latencyMs}ms` : '超时'}
+              </span>
+              <span className="egress-handshake">
+                链路 {handshake ? `${handshake}ms` : '—'}
+              </span>
+            </div>
+          </Tooltip>
+        );
       }
     },
     {
       title: '请求',
       key: 'uses',
-      width: 126,
+      width: 98,
       render: (_value, node) => {
         const rate = successRate(node);
         return (
@@ -299,7 +294,7 @@ function EgressPoolContent() {
     {
       title: '最近失败',
       key: 'failure',
-      width: 126,
+      width: 100,
       render: (_value, node) => node.lastFailureAt
         ? (
           <Tooltip title={Object.entries(node.failuresByKind).map(([kind, count]) => `${failureKindLabel(kind)} ${count} 次`).join(' / ')}>
@@ -314,7 +309,7 @@ function EgressPoolContent() {
     {
       title: '关联账号',
       key: 'accounts',
-      width: 140,
+      width: 102,
       render: (_value, node) => node.accounts.length
         ? (
           <Tooltip
@@ -330,7 +325,7 @@ function EgressPoolContent() {
             )}
           >
             <Tag className="egress-account-count">
-              当前 {node.accounts.filter((entry) => entry.active).length} · 用过 {node.accounts.filter((entry) => entry.uses > 0).length}
+              当前 {node.accounts.filter((entry) => entry.active).length} · 用 {node.accounts.filter((entry) => entry.uses > 0).length}
             </Tag>
           </Tooltip>
         )
@@ -339,7 +334,7 @@ function EgressPoolContent() {
     {
       title: '全局操作',
       key: 'actions',
-      width: 188,
+      width: 146,
       render: (_value, node) => {
         const manual = node.blocked && node.blockedReason === 'node_blocked_manual';
         return (
@@ -445,7 +440,7 @@ function EgressPoolContent() {
       {error && <InlineNote tone="error" description={error}>出口池状态读取失败</InlineNote>}
 
       {loading && !view ? (
-        <div className="toolkit-loading"><Spin size="large" tip="正在读取出口池" /></div>
+        <HudStateView variant="loading" code="EGRESS // SYNCING" title="正在读取出口池..." compact />
       ) : view && !view.available ? (
         <InlineNote tone="info" description="当前 server 未启用出口池。">出口池不可用</InlineNote>
       ) : view ? (
@@ -636,13 +631,16 @@ function EgressPoolContent() {
                   node.blocked ? 'egress-row-blocked' : ''
                 ].filter(Boolean).join(' ')}
                 locale={{
-                  emptyText: loading ? null : <Empty
-                    image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    description={error ? '节点读取失败，请刷新' : missingPool ? '所选池已失效，请重新选择' : '没有匹配的节点'}
-                  />
+                  emptyText: loading ? null : (
+                    <HudStateView
+                      compact
+                      code="EGRESS // EMPTY"
+                      title={error ? '节点读取失败，请刷新' : missingPool ? '所选池已失效，请重新选择' : '没有匹配的节点'}
+                    />
+                  )
                 }}
                 tableLayout="fixed"
-                scroll={{ x: 1150 }}
+                scroll={{ x: 850 }}
               />
             </section>
 
@@ -653,7 +651,7 @@ function EgressPoolContent() {
                 <small>{view.events.length} 条</small>
               </div>
               {view.events.length === 0 ? (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有切换或冷却" />
+                <HudStateView compact code="EGRESS // IDLE" title="还没有切换或冷却" />
               ) : (
                 <ol className="egress-event-list">
                   {view.events.slice(0, 60).map((event) => (

@@ -82,6 +82,7 @@ function TargetEnvironment() {
     <section className="toolkit-page toolkit-domain-panel" aria-labelledby="toolkit-environment-title">
       <ToolkitPanelHeader
         titleId="toolkit-environment-title"
+        kicker="RUNTIME ENVIRONMENT"
         title="运行环境"
         subtitle="查看本机或 SSH 远端的语言运行环境与版本管理器，并执行安装更新。"
         extra={(

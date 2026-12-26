@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Empty, List, Pagination, Popconfirm, Space, Spin, Switch, Tag, Tooltip, Typography } from 'antd';
+import { List, Pagination, Popconfirm, Space, Switch, Tag, Tooltip, Typography } from 'antd';
 import {
   ApartmentOutlined,
   CloseOutlined,
@@ -16,6 +16,7 @@ import {
   UnorderedListOutlined
 } from '@ant-design/icons';
 import { StatisticCard } from '@ant-design/pro-components';
+import HudStateView from '@/components/hud/HudStateView';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import SectionCard from '@/components/ui/SectionCard';
@@ -53,12 +54,12 @@ const { Text } = Typography;
 // 订阅源多了以后一屏放不下（几十个源时列表会很长），分页显示。
 const SOURCE_PAGE_SIZE = 8;
 
-function totalTraffic(sources: AggregatorSource[]) {
+function totalTraffic(sources: AggregatorSource[]): { used: string; total: string } {
   const withInfo = sources.filter((source) => source.userInfo?.total);
-  if (!withInfo.length) return '—';
+  if (!withInfo.length) return { used: '—', total: '' };
   const used = withInfo.reduce((sum, source) => sum + Number(source.userInfo?.upload || 0) + Number(source.userInfo?.download || 0), 0);
   const total = withInfo.reduce((sum, source) => sum + Number(source.userInfo?.total || 0), 0);
-  return `${formatBytes(used)} / ${formatBytes(total)}`;
+  return { used: formatBytes(used), total: formatBytes(total) };
 }
 
 /** 订阅聚合与分流：管理订阅源，把它们聚合成带策略组与分流规则的单个订阅链接。 */
@@ -76,6 +77,7 @@ export default function SubscriptionAggregatorPanel() {
   const profiles = overview?.profiles || [];
   const totalNodes = sources.reduce((sum, source) => sum + source.nodeCount, 0) + (overview?.manualNodeCount || 0);
   const enabledSources = sources.filter((source) => source.enabled && !isManagedSource(source));
+  const trafficSummary = totalTraffic(sources);
   const sourcePages = Math.max(1, Math.ceil(sources.length / SOURCE_PAGE_SIZE));
   const pagedSources = sources.slice((sourcePage - 1) * SOURCE_PAGE_SIZE, sourcePage * SOURCE_PAGE_SIZE);
 
@@ -113,15 +115,15 @@ export default function SubscriptionAggregatorPanel() {
       )}
 
       {loading && !overview ? (
-        <div className="toolkit-loading"><Spin size="large" tip="正在读取订阅聚合配置" /></div>
+        <HudStateView variant="loading" code="AGGREGATOR // SYNCING" title="正在读取订阅聚合配置..." compact />
       ) : overview ? (
         <>
           <div className="toolkit-stat-row">
-            <StatisticCard.Group direction="row" bordered={false} className="hos-kpi-strip">
+            <StatisticCard.Group direction="row" bordered={false} className={`hos-kpi-strip ${styles.kpiStrip}`}>
               <StatisticCard statistic={{ title: '订阅源', value: sources.length, icon: <LinkOutlined aria-hidden className="toolkit-kpi-icon" /> }} />
               <StatisticCard statistic={{ title: '节点', value: totalNodes, icon: <ApartmentOutlined aria-hidden className="toolkit-kpi-icon" /> }} />
               <StatisticCard statistic={{ title: '聚合订阅', value: profiles.length, icon: <RetweetOutlined aria-hidden className="toolkit-kpi-icon" /> }} />
-              <StatisticCard statistic={{ title: '流量（已用 / 总量）', value: totalTraffic(sources), icon: <SyncOutlined aria-hidden className="toolkit-kpi-icon" /> }} />
+              <StatisticCard statistic={{ title: '流量（已用 / 总量）', value: trafficSummary.used, suffix: trafficSummary.total ? `/ ${trafficSummary.total}` : undefined, icon: <SyncOutlined aria-hidden className="toolkit-kpi-icon" /> }} />
             </StatisticCard.Group>
           </div>
 
@@ -145,7 +147,16 @@ export default function SubscriptionAggregatorPanel() {
           >
             <List
               dataSource={pagedSources}
-              locale={{ emptyText: <Empty description="还没有订阅源：添加机场订阅地址（可批量粘贴），扫描本机客户端，或粘贴自建节点" /> }}
+              locale={{
+                emptyText: (
+                  <HudStateView
+                    compact
+                    code="SOURCES // EMPTY"
+                    title="还没有订阅源"
+                    description="添加机场订阅地址（可批量粘贴），扫描本机客户端，或粘贴自建节点。"
+                  />
+                )
+              }}
               renderItem={(source) => {
                 const traffic = formatTraffic(source.userInfo);
                 const managed = isManagedSource(source);
@@ -254,9 +265,13 @@ export default function SubscriptionAggregatorPanel() {
               dataSource={profiles}
               locale={{
                 emptyText: (
-                  <Empty description="还没有聚合订阅：新建一个，把上面的订阅源合并成一个链接">
-                    <Button type="primary" icon={<PlusOutlined />} onClick={createProfile}>新建聚合订阅</Button>
-                  </Empty>
+                  <HudStateView
+                    compact
+                    code="PROFILES // EMPTY"
+                    title="还没有聚合订阅"
+                    description="新建一个，把上面的订阅源合并成一个链接。"
+                    extra={<Button type="primary" icon={<PlusOutlined />} onClick={createProfile}>新建聚合订阅</Button>}
+                  />
                 )
               }}
               renderItem={(profile) => (

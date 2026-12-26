@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Drawer, Empty, Input, Modal, Select, Space, Typography, message, Tabs } from 'antd';
+import { Drawer, Input, Modal, Select, Space, Tag, Typography, message, Tabs } from 'antd';
 import {
   ApiOutlined,
   AppstoreOutlined,
+  CloseCircleOutlined,
   SafetyCertificateOutlined,
   SearchOutlined,
-  InfoCircleOutlined,
   MailOutlined,
   ThunderboltOutlined,
   PauseCircleOutlined,
   PlayCircleOutlined,
   PlusOutlined,
-  ReloadOutlined
+  ReloadOutlined,
+  WarningOutlined
 } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import AnimatedValue from '@/components/ui/AnimatedValue';
@@ -298,6 +299,16 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
   const issueCount = (doctor?.issues?.length||0)+(doctor?.warnings?.length||0);
   const selectedIssues = (doctor?.issues||[]).filter(item=>item.pluginId===selected?.pluginId);
   const selectedWarnings = (doctor?.warnings||[]).filter(item=>item.pluginId===selected?.pluginId);
+  const selectPluginDiagnostics = (pluginId: string) => {
+    const url = new URL(window.location.href);
+    url.searchParams.set('plugin', pluginId);
+    url.searchParams.delete('panel');
+    url.searchParams.delete('resource');
+    history.replace(url.pathname.replace(/^\/ui(?=\/)/, '') + url.search + url.hash);
+    setSelectedId(pluginId);
+    setDetailTab('diagnostics');
+    setDiagnosticsOpen(false);
+  };
   const confirmRemove = (item:AihPluginInstalled) => confirm({
     title:'卸载 '+displayName(item.pluginId)+'？', content:<>仅移除此插件的 {item.version} 版本。若有私有数据，将保留在目标设备的 <code>{'<AIH_HOME_DIR>/plugins/state/'}</code> 下。卸载不会释放外部资源。</>, okText:'卸载',okButtonProps:{danger:true},cancelText:'取消',
     onOk:()=>operate('uninstall',{pluginId:item.pluginId,version:item.version,expectedRevision:report?.revision})
@@ -383,7 +394,8 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
               {key:'diagnostics',label:'运行诊断',children:<div className="apw-content">
                 <h4>插件运行情况</h4>
                 <p className="apw-muted">{selectedIssues.length+selectedWarnings.length? '检测到 '+(selectedIssues.length+selectedWarnings.length)+' 项需检查的问题。':'当前未发现该插件的诊断问题。'}</p>
-                {[...selectedIssues,...selectedWarnings].map((item,i)=><InlineNote tone="error" key={i}>{item.code}{item.detail?' · '+item.detail:''}</InlineNote>)}
+                {selectedIssues.map((item,i)=><InlineNote tone="error" key={'err-'+i}>{item.code}{item.detail?' · '+item.detail:''}</InlineNote>)}
+                {selectedWarnings.map((item,i)=><InlineNote tone="warning" key={'warn-'+i}>{item.code}{item.detail?' · '+item.detail:''}</InlineNote>)}
                 <h4>能力与调用记录</h4>
                 {selectedContributions.map(item=><div className="apw-diagnostic-row" key={item.contributionId+':'+item.active}><span className={'apw-status '+(item.active?'running':'inactive')}>{item.active?'活跃':'未激活'}</span><div><strong>{item.capability}</strong><small className="apw-code">{item.contributionId}</small><small>调用 {item.calls||0} · 失败 {item.failures||0} · 拒绝 {item.rejections||0}{item.lastDurationMs?' · 最近 '+item.lastDurationMs+'ms':''}</small>{item.lastError?<small className="apw-attention">{item.lastError}</small>:null}</div></div>)}
                 {directContributions(selected.pluginId).length?<Button icon={<ApiOutlined/>} onClick={()=>openInvoke(selected.pluginId)}>开发者调试</Button>:null}
@@ -394,8 +406,49 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
       </div>
       <Drawer title="宿主运行诊断" width="min(680px, 100vw)" open={diagnosticsOpen} onClose={()=>setDiagnosticsOpen(false)} destroyOnClose>
         <p>已发现 {contributionCatalog.length} 项能力，其中 {contributionCatalog.filter(c=>c.active).length} 项活跃。</p>
-        {[...(doctor?.issues||[]),...(doctor?.warnings||[])].map((item,i)=><div className="apw-diagnostic-row" key={i}><InfoCircleOutlined/><div><strong>{item.pluginId?displayName(item.pluginId):'宿主'}</strong><small>{item.code}</small><small>{item.detail}</small></div></div>)}
-        {!issueCount?<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无诊断问题"/>:null}
+        {(doctor?.issues||[]).map((item,i)=>{
+          const targetId = item.pluginId;
+          const body = <>
+            <CloseCircleOutlined className="apw-diag-icon-err" />
+            <div>
+              <div className="apw-diagnostic-head">
+                <strong>{targetId?displayName(targetId):'宿主'}</strong>
+                <Tag color="error">问题</Tag>
+              </div>
+              <small className="apw-code">{item.code}</small>
+              <small>{item.detail}</small>
+            </div>
+          </>;
+          return targetId ? (
+            <button type="button" className="apw-diagnostic-row apw-diagnostic-row--link" key={'issue-'+i} onClick={()=>selectPluginDiagnostics(targetId)}>
+              {body}
+            </button>
+          ) : (
+            <div className="apw-diagnostic-row" key={'issue-'+i}>{body}</div>
+          );
+        })}
+        {(doctor?.warnings||[]).map((item,i)=>{
+          const targetId = item.pluginId;
+          const body = <>
+            <WarningOutlined className="apw-diag-icon-warn" />
+            <div>
+              <div className="apw-diagnostic-head">
+                <strong>{targetId?displayName(targetId):'宿主'}</strong>
+                <Tag color="warning">提示</Tag>
+              </div>
+              <small className="apw-code">{item.code}</small>
+              <small>{item.detail}</small>
+            </div>
+          </>;
+          return targetId ? (
+            <button type="button" className="apw-diagnostic-row apw-diagnostic-row--link" key={'warn-'+i} onClick={()=>selectPluginDiagnostics(targetId)}>
+              {body}
+            </button>
+          ) : (
+            <div className="apw-diagnostic-row" key={'warn-'+i}>{body}</div>
+          );
+        })}
+        {!issueCount?<HudStateView compact code="DOCTOR // CLEAN" title="暂无诊断问题"/>:null}
       </Drawer>
       <Modal title="开发者调试" open={Boolean(invokePluginId)} width={760} onCancel={()=>setInvokePluginId('')} footer={[<Button key="close" onClick={()=>setInvokePluginId('')}>关闭</Button>,<Button key="run" type="primary" loading={invokeBusy} disabled={!invokeContributionId} onClick={()=>void runInvoke()}>调用</Button>]}>
         <Space direction="vertical" style={{width:'100%'}}><Select style={{width:'100%'}} value={invokeContributionId||undefined} options={directContributions(invokePluginId).map(item=>({value:item.contributionId,label:item.contributionId}))} onChange={setInvokeContributionId}/><Input.TextArea rows={7} value={invokeValue} onChange={event=>setInvokeValue(event.target.value)} spellCheck={false}/>{invokeResult?<pre className="apw-codeblock">{invokeResult}</pre>:null}</Space>

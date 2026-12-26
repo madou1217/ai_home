@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Empty, Form, Input, Modal, Radio, Select, Tag, Tooltip } from 'antd';
+import { Form, Input, Modal, Radio, Select, Tag, Tooltip } from 'antd';
 import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
+import HudStateView from '@/components/hud/HudStateView';
 import Button from '@/components/ui/AppButton';
 import { EDITABLE_MATCH_FIELDS, MATCH_FIELD_LABELS, emptyMatch, summarizeRule } from './egress-upstream-presentation';
 import type { EgressMatchField, EgressRule } from './types';
@@ -84,7 +85,7 @@ export default function RegionRulesEditor({ rules, saving, onSave, seed, onSeedC
         </Button>
       </div>
       {rules.length === 0 ? (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有自定义规则：按实测与预置提示判定" />
+        <HudStateView compact code="RULES // DEFAULT" title="没有自定义规则：按实测与预置提示判定" />
       ) : (
         <ol className="egress-up-rule-list">
           {rules.map((rule, index) => (

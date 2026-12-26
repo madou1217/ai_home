@@ -58,6 +58,7 @@ export default function TerminalManagerPanel() {
     <section className="toolkit-page toolkit-domain-panel" aria-labelledby="toolkit-terminals-title">
       <ToolkitPanelHeader
         titleId="toolkit-terminals-title"
+        kicker="TERMINALS"
         title="终端管理"
         subtitle="管理本机受支持终端的安装状态与快捷唤起。"
         extra={(

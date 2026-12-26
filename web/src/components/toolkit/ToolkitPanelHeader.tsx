@@ -3,6 +3,7 @@ import './ToolkitPanels.css';
 
 export interface ToolkitPanelHeaderProps {
   titleId: string;
+  kicker?: ReactNode;
   title: ReactNode;
   subtitle?: ReactNode;
   status?: ReactNode;
@@ -15,6 +16,7 @@ export interface ToolkitPanelHeaderProps {
  */
 export default function ToolkitPanelHeader({
   titleId,
+  kicker,
   title,
   subtitle,
   status,
@@ -23,6 +25,7 @@ export default function ToolkitPanelHeader({
   return (
     <header className="toolkit-panel-header-v2">
       <div className="toolkit-panel-header-copy">
+        {kicker ? <div className="toolkit-panel-kicker">{kicker}</div> : null}
         <div className="toolkit-panel-header-title-row">
           <h2 id={titleId}>{title}</h2>
           {status}

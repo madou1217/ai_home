@@ -243,13 +243,15 @@
 .toolkit-category-intro {
   display: flex;
   min-width: 0;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: var(--space-10);
+  gap: var(--space-4) var(--space-6);
 }
 
 .toolkit-panel-header > div:first-child,
 .toolkit-category-intro > div:first-child {
+  flex: 1 1 300px;
   min-width: 0;
 }
 
@@ -282,10 +284,11 @@
 .toolkit-card-button-row,
 .toolkit-proxy-source-actions {
   display: flex;
+  flex: 0 1 auto;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--space-4);
+  gap: var(--space-3);
 }
 
 .toolkit-loading {
@@ -309,6 +312,18 @@
   padding: 0;
   overflow: hidden;
   list-style: none;
+}
+
+.toolkit-status-track[data-count='3'] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.toolkit-status-track[data-count='2'] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.toolkit-status-track[data-count='1'] {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .toolkit-status-track > li {
@@ -903,8 +918,18 @@
 }
 
 .toolkit-mirror-option-meta {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--space-2);
   color: var(--color-muted);
   font-size: var(--text-2xs);
+}
+
+.toolkit-mirror-option-meta .ant-tag {
+  margin-inline-end: 0;
 }
 
 .toolkit-mirror-option-meta code {
@@ -1208,7 +1233,8 @@
   position: relative;
   display: flex;
   min-width: 0;
-  min-height: 224px;
+  min-height: 0;
+  height: 100%;
   flex-direction: column;
   justify-content: space-between;
   overflow: hidden;
@@ -1221,6 +1247,7 @@
 }
 
 .toolkit-app-card > div:first-child {
+  flex: 1 1 auto;
   padding: var(--space-8);
 }
 
@@ -1735,20 +1762,20 @@
 }
 
 @media (min-width: 1025px) and (max-width: 1280px) {
-  /* 四项状态轨道：窄桌面用 2×2，避免第 4 项单独掉到第二行、看起来像坏掉的网格。 */
-  .toolkit-status-track {
+  /* 四项状态轨道：窄桌面用 2×2，避免第 4 项单独掉到第二行；三项保持 3 列避免 2+1 孤项。 */
+  .toolkit-status-track:not([data-count='3']):not([data-count='2']):not([data-count='1']) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .toolkit-status-track > li {
+  .toolkit-status-track:not([data-count='3']):not([data-count='2']):not([data-count='1']) > li {
     border-bottom: 1px solid var(--color-border);
   }
 
-  .toolkit-status-track > li:nth-child(2n) {
+  .toolkit-status-track:not([data-count='3']):not([data-count='2']):not([data-count='1']) > li:nth-child(2n) {
     border-right: 0;
   }
 
-  .toolkit-status-track > li:nth-last-child(-n + 2) {
+  .toolkit-status-track:not([data-count='3']):not([data-count='2']):not([data-count='1']) > li:nth-last-child(-n + 2) {
     border-bottom: 0;
   }
 }
@@ -1767,7 +1794,8 @@
     grid-template-columns: minmax(196px, 0.34fr) minmax(0, 1fr);
   }
 
-  .toolkit-status-track {
+  .toolkit-status-track,
+  .toolkit-status-track[data-count] {
     grid-template-columns: 1fr;
   }
 
@@ -1777,6 +1805,20 @@
   }
 
   .toolkit-status-track > li:last-child {
+    border-bottom: 0;
+  }
+}
+
+@media (min-width: 769px) and (max-width: 1024px) {
+  .toolkit-status-track:not([data-count='3']):not([data-count='1']) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .toolkit-status-track:not([data-count='3']):not([data-count='1']) > li:nth-child(2n - 1) {
+    border-right: 1px solid var(--color-border);
+  }
+
+  .toolkit-status-track:not([data-count='3']):not([data-count='1']) > li:nth-last-child(-n + 2) {
     border-bottom: 0;
   }
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Empty, InputNumber, Segmented, Spin, Table, Tag, Tooltip, message } from 'antd';
+import { InputNumber, Segmented, Table, Tag, Tooltip, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
   AimOutlined,
@@ -11,11 +11,14 @@ import {
   ThunderboltOutlined,
   UndoOutlined
 } from '@ant-design/icons';
+import HudStateView from '@/components/hud/HudStateView';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import ToolkitStatusTrack from '@/components/toolkit/ToolkitStatusTrack';
+import { AccountIdentityCell } from '@/features/accounts/AccountIdentityCell';
 import { egressUpstreamAPI } from './egress-upstream-api';
-import { watchEgressUpstreams } from '@/services/api';
+import { accountsAPI, watchEgressUpstreams } from '@/services/api';
+import type { Account } from '@/types';
 import RegionRulesEditor, { type RuleDraft } from './RegionRulesEditor';
 import BulkEgressModal from './BulkEgressModal';
 import {
@@ -62,6 +65,22 @@ export default function EgressUpstreamPanel() {
   const [selectedAccounts, setSelectedAccounts] = useState<string[]>([]);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [ttlDays, setTtlDays] = useState<number | null>(null);
+  const [accountByRef, setAccountByRef] = useState<Map<string, Account>>(() => new Map());
+
+  useEffect(() => {
+    let active = true;
+    accountsAPI.list()
+      .then((response) => {
+        if (!active) return;
+        const map = new Map<string, Account>();
+        for (const account of response.accounts || []) {
+          map.set(account.accountRef, account);
+        }
+        setAccountByRef(map);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   const request = useRef(0);
   const load = useCallback(async () => {
@@ -137,14 +156,19 @@ export default function EgressUpstreamPanel() {
     : Promise.resolve(false);
 
   const nodeColumns: ColumnsType<EgressUpstreamNode> = [
-    { title: '节点', key: 'label', render: (_v, node) => <span className="egress-up-node-label">{node.label}</span> },
+    {
+      title: '节点',
+      key: 'label',
+      ellipsis: true,
+      render: (_v, node) => <span className="egress-up-node-label" title={node.label}>{node.label}</span>
+    },
     {
       title: '真实出口',
       key: 'geo',
-      width: 230,
+      width: 148,
       render: (_v, node) => node.geo?.country
         ? (
-          <Tooltip title={[node.geo.ip, node.geo.asn, node.geo.org].filter(Boolean).join(' · ')}>
+          <Tooltip title={[describeGeo(node.geo), node.geo.ip, node.geo.asn, node.geo.org].filter(Boolean).join(' · ')}>
             <span className="egress-up-geo">{describeGeo(node.geo)}</span>
           </Tooltip>
         )
@@ -153,7 +177,7 @@ export default function EgressUpstreamPanel() {
     {
       title: '判定',
       key: 'verdict',
-      width: 130,
+      width: 92,
       render: (_v, node) => {
         const verdict = describeVerdict(node.verdict);
         return <Tooltip title={node.verdict.detail}><Tag color={verdict.tone}>{verdict.label}</Tag></Tooltip>;
@@ -162,7 +186,7 @@ export default function EgressUpstreamPanel() {
     {
       title: '实测',
       key: 'evidence',
-      width: 170,
+      width: 120,
       render: (_v, node) => node.evidence
         ? (
           <Tooltip title={`${node.evidence.reason || ''} · ${EVIDENCE_SOURCE[node.evidence.source] || node.evidence.source}`}>
@@ -176,7 +200,7 @@ export default function EgressUpstreamPanel() {
     {
       title: '操作',
       key: 'actions',
-      width: 130,
+      width: 100,
       render: (_v, node) => (
         <div className="egress-actions">
           <Tooltip title={`不带凭据经这个节点请求一次 ${upstream?.host}`}>
@@ -202,32 +226,46 @@ export default function EgressUpstreamPanel() {
   ];
 
   const accountColumns: ColumnsType<EgressUpstreamAccount> = [
-    { title: '账号', key: 'label', render: (_v, account) => <span>{account.label || account.provider}{account.label ? <small className="egress-muted"> · {account.provider}</small> : null}</span> },
+    {
+      title: '账号',
+      key: 'label',
+      render: (_v, account) => (
+        <AccountIdentityCell
+          accountRef={account.accountRef}
+          account={accountByRef.get(account.accountRef)}
+          fallbackProvider={account.provider}
+          layout="stacked"
+        />
+      )
+    },
     {
       title: '出口',
       key: 'egress',
-      width: 260,
+      width: 176,
       render: (_v, account) => {
         const badge = describeAccountEgress(account);
         return (
-          <span className="egress-up-account-egress">
-            <Tag color={badge.tone}>{badge.label}</Tag>
-            {badge.detail ? <small>{badge.detail}</small> : null}
-          </span>
+          <Tooltip title={badge.detail ? `${badge.label} · ${badge.detail}` : badge.label}>
+            <span className="egress-up-account-egress">
+              <Tag color={badge.tone}>{badge.label}</Tag>
+              {badge.detail ? <small className="egress-up-cell-ellipsis">{badge.detail}</small> : null}
+            </span>
+          </Tooltip>
         );
       }
     },
     {
       title: '当前网络',
       key: 'network',
-      width: 240,
+      width: 168,
       render: (_v, account) => {
         if (!account.network) return <span className="egress-muted">由出口池车道判定</span>;
         const verdict = describeVerdict({ status: account.network.status, source: account.network.source, soft: false });
+        const networkText = account.network.geoText || (account.network.exit === 'system' ? '系统代理' : '位置未知');
         return (
-          <Tooltip title={account.network.detail}>
+          <Tooltip title={[networkText, account.network.detail].filter(Boolean).join(' · ')}>
             <span className="egress-up-account-network">
-              {account.network.geoText || (account.network.exit === 'system' ? '系统代理' : '位置未知')}
+              <span className="egress-up-cell-ellipsis">{networkText}</span>
               {account.network.status === 'denied' ? <Tag color="error">{verdict.label}</Tag> : null}
             </span>
           </Tooltip>
@@ -264,7 +302,7 @@ export default function EgressUpstreamPanel() {
       {error && <InlineNote tone="error" description={error}>上游策略读取失败</InlineNote>}
 
       {loading && !view ? (
-        <div className="toolkit-loading"><Spin size="large" tip="正在读取上游策略" /></div>
+        <HudStateView variant="loading" code="UPSTREAM // SYNCING" title="正在读取上游策略..." compact />
       ) : view ? (
         <div className="egress-up-body aih-stagger">
           <ToolkitStatusTrack
@@ -277,7 +315,7 @@ export default function EgressUpstreamPanel() {
           />
 
           {view.upstreams.length === 0 ? (
-            <Empty description="运行池里还没有账号" />
+            <HudStateView compact code="UPSTREAM // EMPTY" title="运行池里还没有账号" />
           ) : (
             <div className="egress-up-grid">
               <nav className="egress-up-list" aria-label="上游列表">
@@ -315,6 +353,8 @@ export default function EgressUpstreamPanel() {
                     </div>
                     <Table
                       size="small"
+                      tableLayout="fixed"
+                      scroll={{ x: 520 }}
                       rowKey="accountRef"
                       columns={accountColumns}
                       dataSource={upstream.accounts}
@@ -402,12 +442,13 @@ export default function EgressUpstreamPanel() {
                     ) : (
                       <Table
                         size="small"
+                        tableLayout="fixed"
                         rowKey={(node) => node.nodeId || node.name}
                         columns={nodeColumns}
                         dataSource={visibleNodes}
                         pagination={visibleNodes.length > 15 ? { pageSize: 15, showSizeChanger: false } : false}
                         rowClassName={(node) => (node.verdict.status === 'denied' ? 'egress-up-row-denied' : '')}
-                        scroll={{ x: 860 }}
+                        scroll={{ x: 580 }}
                       />
                     )}
                   </section>

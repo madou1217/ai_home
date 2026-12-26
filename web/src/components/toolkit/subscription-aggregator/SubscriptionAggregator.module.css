@@ -2,6 +2,16 @@
   margin-top: 16px;
 }
 
+.kpiStrip :global(.ant-statistic-content) {
+  white-space: nowrap;
+}
+
+.kpiStrip :global(.ant-statistic-content-suffix) {
+  font-size: 0.72em;
+  color: var(--color-muted);
+  font-weight: 500;
+}
+
 .sourceMeta {
   display: flex;
   flex-direction: column;

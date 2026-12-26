@@ -61,6 +61,7 @@ func ensureSharedAnchors(
 	mapping appprojection.Mapping,
 	sourceRoot string,
 	hostRoot string,
+	hostHome string,
 ) error {
 	if len(policy.SharedAnchors) == 0 || !isNativeRootMapping(policy, mapping) {
 		return nil
@@ -76,11 +77,13 @@ func ensureSharedAnchors(
 			return err
 		}
 		hostPath := filepath.Join(hostRoot, anchor.Entry)
-		if err := ensureDirectSharedLink(linker, hostPath, stable); err != nil {
+		// The host anchor may be re-pointed when it is only a link, but a real
+		// host directory is never deleted to make room for the shared link.
+		if err := ensureDirectSharedLink(linker, hostPath, stable, sourceRoot, hostHome); err != nil {
 			return err
 		}
 		projectionPath := filepath.Join(sourceRoot, anchor.Entry)
-		if err := ensureDirectSharedLink(linker, projectionPath, stable); err != nil {
+		if err := ensureDirectSharedLink(linker, projectionPath, stable, sourceRoot, hostHome); err != nil {
 			return err
 		}
 	}
@@ -91,7 +94,7 @@ func ensureSharedAnchors(
 //
 // 不能用 IsManaged 的物理同一判断：projection -> 宿主安装目录 -> 稳定目录
 // 虽然最终解析一致，但中间那段仍会被第三方升级删除，投影随之悬空。
-func ensureDirectSharedLink(linker appprojection.Linker, source string, target string) error {
+func ensureDirectSharedLink(linker appprojection.Linker, source, target, ownedRoot, hostHome string) error {
 	info, err := os.Lstat(source)
 	if errors.Is(err, fs.ErrNotExist) {
 		if err := os.MkdirAll(filepath.Dir(source), 0o700); err != nil {
@@ -116,7 +119,10 @@ func ensureDirectSharedLink(linker appprojection.Linker, source string, target s
 		if err := adoptIntoHost(source, target, true); err != nil {
 			return err
 		}
-		if err := os.Remove(source); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := removeOwnedPath(source, ownedRoot, hostHome); err != nil {
+			if errors.Is(err, errHostPathDeleteRefused) {
+				return nil
+			}
 			return err
 		}
 		return linkSharedWith(linker, source, target, true)
@@ -127,7 +133,12 @@ func ensureDirectSharedLink(linker appprojection.Linker, source string, target s
 	if err := adoptIntoHost(source, target, false); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(source); err != nil {
+	if err := removeOwnedPath(source, ownedRoot, hostHome); err != nil {
+		if errors.Is(err, errHostPathDeleteRefused) {
+			// A real host directory keeps its data; the caller links the
+			// projection side directly to the stable anchor instead.
+			return nil
+		}
 		return err
 	}
 	return linkSharedWith(linker, source, target, true)

@@ -423,6 +423,7 @@ func (provisioner *Provisioner) applyProjection(
 			mapping,
 			sourceRoot,
 			hostRoot,
+			request.HostHomeDir,
 		); err != nil {
 			return err
 		}
@@ -494,7 +495,7 @@ func (provisioner *Provisioner) applyCrossCLIHostLinks(
 		// 叶子会被所有账号共用。链接要落在这个宿主侧父目录里，才能改到唯一的实体；
 		// 父目录本身就指向宿主同名目录时两者是同一位置，建链是幂等空操作。
 		source = resolveSharedParentSource(source, root)
-		if err := provisioner.ensureHostLink(source, target, hostLinkAdopt); err != nil {
+		if err := provisioner.ensureHostLink(source, target, hostLinkAdopt, root, request.HostHomeDir); err != nil {
 			// 跨 CLI 目录是共享状态的收口，不是本账号启动的必需依赖：合并失败时
 			// 保留投影里的本地副本，下次 Prepare 再试，不能因此挡住 CLI 启动。
 			continue
@@ -604,7 +605,7 @@ func (provisioner *Provisioner) applyToolchainHostLinks(hostHomeDir string, root
 		if link.Takeover {
 			linkPolicy = hostLinkTakeover
 		}
-		if err := provisioner.ensureHostLink(source, target, linkPolicy); err != nil {
+		if err := provisioner.ensureHostLink(source, target, linkPolicy, root, hostHomeDir); err != nil {
 			return err
 		}
 	}
@@ -628,12 +629,58 @@ const (
 )
 
 // ensureHostLink 让 source 成为指向 target 的托管链接。
-func (provisioner *Provisioner) ensureHostLink(source string, target string, linkPolicy hostLinkPolicy) error {
-	return ensureHostLinkWith(provisioner.linker, source, target, linkPolicy)
+func (provisioner *Provisioner) ensureHostLink(source, target string, linkPolicy hostLinkPolicy, ownedRoot, hostHome string) error {
+	return ensureHostLinkWith(provisioner.linker, source, target, linkPolicy, ownedRoot, hostHome)
+}
+
+// errHostPathDeleteRefused 表示一次删除被安全边界拒绝：宿主家目录由所有
+// 账号和所有 CLI 共享，投影运行只能往宿主补内容，永远不能删除宿主数据。
+var errHostPathDeleteRefused = errors.New("account projection refused to delete a host-side path")
+
+// removeOwnedPath 只删除账号投影根内的条目。
+//
+// 宿主家目录下的条目一律不删：Provider 的宿主数据根是跨账号、跨 CLI 共享的
+// 唯一实体，投影绝不能为了"改成共享链接"而把它删掉——这条边界是硬红线，
+// 不随链接策略变化。符号链接可以删除（只摘链接，不触碰目标数据）。
+func removeOwnedPath(source, ownedRoot, hostHome string) error {
+	info, err := os.Lstat(source)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return os.Remove(source)
+	}
+	clean := filepath.Clean(source)
+	if hostHome != "" && pathWithin(filepath.Clean(hostHome), clean) {
+		// An empty directory carries no data: removing it is how a host alias
+		// becomes the shared link. Anything that holds data stays untouched.
+		if info.IsDir() {
+			entries, err := os.ReadDir(clean)
+			if err != nil {
+				return err
+			}
+			if len(entries) == 0 {
+				return os.Remove(clean)
+			}
+		}
+		return errHostPathDeleteRefused
+	}
+	if ownedRoot == "" || !pathWithin(filepath.Clean(ownedRoot), clean) {
+		return errHostPathDeleteRefused
+	}
+	return os.RemoveAll(clean)
 }
 
 // ensureHostLinkWith 是 ensureHostLink 的链接器无关实现，供结构自愈与共享锚点复用。
-func ensureHostLinkWith(linker appprojection.Linker, source string, target string, linkPolicy hostLinkPolicy) error {
+func ensureHostLinkWith(linker appprojection.Linker, source string, target string, linkPolicy hostLinkPolicy, ownedRoot string, hostHome string) error {
+	// source may already be the host entity itself (a shared parent link); in
+	// that case there is nothing to link and nothing may be removed.
+	if samePhysicalLocation(source, target) {
+		return nil
+	}
 	targetInfo, targetErr := os.Stat(target)
 	if errors.Is(targetErr, fs.ErrNotExist) {
 		if linkPolicy == hostLinkExisting {
@@ -678,7 +725,7 @@ func ensureHostLinkWith(linker appprojection.Linker, source string, target strin
 		case hostLinkTakeover:
 			// CLI 自更新的版本目录通常是只读的，直接 RemoveAll 会 EPERM；
 			// 删除失败只跳过这一条，不能阻断整个启动。
-			if err := removeForTakeover(source); err != nil {
+			if err := removeForTakeover(source, ownedRoot, hostHome); err != nil {
 				return nil
 			}
 		case hostLinkAdopt:
@@ -690,7 +737,12 @@ func ensureHostLinkWith(linker appprojection.Linker, source string, target strin
 		// 同名普通文件不是这些共享目录的形态，保留现场。
 		return nil
 	}
-	if err := os.RemoveAll(source); err != nil {
+	if err := removeOwnedPath(source, ownedRoot, hostHome); err != nil {
+		if errors.Is(err, errHostPathDeleteRefused) {
+			// Keep the projection's real copy; linking it would require deleting
+			// data outside this account's root.
+			return nil
+		}
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(source), 0o700); err != nil {
@@ -892,7 +944,7 @@ func (provisioner *Provisioner) applyDedupeLinks(
 // removeForTakeover 删除历史缓存副本；CLI 自更新的版本目录通常是只读的
 // （dr-xr-xr-x / -r--r--r--），RemoveAll 会因父目录不可写而失败。先递归补
 // 写权限再删。
-func removeForTakeover(path string) error {
+func removeForTakeover(path, ownedRoot, hostHome string) error {
 	_ = filepath.Walk(path, func(current string, info os.FileInfo, err error) error {
 		if err != nil || info == nil {
 			return nil
@@ -906,7 +958,7 @@ func removeForTakeover(path string) error {
 		_ = os.Chmod(current, perm)
 		return nil
 	})
-	return os.RemoveAll(path)
+	return removeOwnedPath(path, ownedRoot, hostHome)
 }
 
 // applyHostLinks 把宿主缓存/共享数据根链接进投影。
@@ -958,7 +1010,7 @@ func (provisioner *Provisioner) applyHostLinks(
 		if err != nil {
 			return err
 		}
-		if err := provisioner.ensureHostLink(source, target, hostLinkExisting); err != nil {
+		if err := provisioner.ensureHostLink(source, target, hostLinkExisting, root, request.HostHomeDir); err != nil {
 			return err
 		}
 	}
@@ -1019,6 +1071,8 @@ func (provisioner *Provisioner) applyDirectoryHostLink(
 			filepath.Join(source, entry.Name()),
 			filepath.Join(target, entry.Name()),
 			hostLinkExisting,
+			root,
+			request.HostHomeDir,
 		); err != nil {
 			return err
 		}

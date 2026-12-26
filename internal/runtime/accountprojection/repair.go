@@ -53,6 +53,7 @@ func EnsureProjectionTargets(policy appprojection.Policy, root string, hostHome 
 			mapping,
 			sourceRoot,
 			hostRoot,
+			hostHome,
 		); err != nil {
 			return err
 		}

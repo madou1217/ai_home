@@ -1161,7 +1161,9 @@ func SubmitRemotePin(ctx context.Context, route ManagementRoute, pin, clientName
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := networktransport.NewTailscaleHTTPClient("", 15*time.Second)
+	// The remote host keeps /host/pin open until Sunshine finishes the pairing
+	// handshake, so this relay hop needs the same pairing-sized budget.
+	client := networktransport.NewTailscaleHTTPClient("", 60*time.Second)
 	defer client.CloseIdleConnections()
 	resp, err := route.do(client, req)
 	if err != nil {

@@ -348,6 +348,25 @@ func localApolloHTTPClient() *http.Client {
 	}
 }
 
+// pinSubmissionTimeout bounds Sunshine's blocking `POST /api/pin`. The host keeps
+// that request open until the Moonlight client finishes the pairing handshake
+// (client cert exchange + PIN check), which routinely outlives the 8s budget of
+// the ordinary management client.
+const pinSubmissionTimeout = 60 * time.Second
+
+// pinSubmissionClient reuses the authenticated management client (cookies/Jar and
+// TLS config) but with a pairing-sized timeout.
+func pinSubmissionClient(base *http.Client) *http.Client {
+	if base == nil {
+		return &http.Client{Timeout: pinSubmissionTimeout}
+	}
+	return &http.Client{
+		Timeout:   pinSubmissionTimeout,
+		Jar:       base.Jar,
+		Transport: base.Transport,
+	}
+}
+
 // authenticatedApolloClient logs in via Apollo's cookie endpoint (/api/login)
 // and also attaches Basic Auth fallback for upstream Sunshine compatibility.
 func authenticatedApolloClient(ctx context.Context, creds hostCreds) (*http.Client, bool) {
@@ -396,21 +415,27 @@ func SubmitLocalPin(ctx context.Context, homeDir, pin, clientName string) error 
 	client, loggedIn := authenticatedApolloClient(ctx, creds)
 
 	pairing, sunflowerSupported, found := findSunshinePendingPairing(ctx, client, creds, loggedIn, name)
+	if sunflowerSupported && !found {
+		return errors.New("sunshine_no_pending_pairing")
+	}
+	// Sunshine holds POST /api/pin open until Moonlight completes the handshake,
+	// which can outlive the controller's HTTP request (the panel/relay may give up
+	// earlier). Detach cancellation so an impatient caller never aborts a pairing
+	// that is already in flight; the PIN itself still only lives for this call.
+	pinCtx, cancelPin := context.WithTimeout(context.WithoutCancel(ctx), pinSubmissionTimeout)
+	defer cancelPin()
 	if sunflowerSupported {
-		if !found {
-			return errors.New("sunshine_no_pending_pairing")
-		}
 		pinName := strings.TrimSpace(pairing.Name)
 		if pinName == "" {
 			pinName = name
 		}
-		return postLocalPin(ctx, client, creds, loggedIn, map[string]string{
+		return postLocalPin(pinCtx, client, creds, loggedIn, map[string]string{
 			"pairing_id": pairing.ID,
 			"pin":        cleanPin,
 			"name":       pinName,
 		})
 	}
-	return postLocalPin(ctx, client, creds, loggedIn, map[string]string{
+	return postLocalPin(pinCtx, client, creds, loggedIn, map[string]string{
 		"pin":  cleanPin,
 		"name": name,
 	})
@@ -500,7 +525,7 @@ func postLocalPin(
 		req.SetBasicAuth(creds.Username, creds.Password)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := client.Do(req)
+	resp, err := pinSubmissionClient(client).Do(req)
 	if err != nil {
 		return fmt.Errorf("apollo_pin_request_failed: %w", err)
 	}

@@ -212,7 +212,9 @@ export function createRemoteDesktopAPI(target: WebUiTransportTarget) {
       return res;
     },
     async submitPairPin(params: { hostId: string; pin: string; name?: string }): Promise<{ ok: boolean }> {
-      const res = await post(`${BASE}/pair-pin`, params, { timeout: 25000 });
+      // The host blocks until Moonlight finishes the pairing handshake; the whole
+      // relay chain (panel -> controller -> host -> Sunshine) needs this budget.
+      const res = await post(`${BASE}/pair-pin`, params, { timeout: 60000 });
       return res;
     },
     async applyPreset(params: { hostId: string; config: Record<string, unknown> }): Promise<{ ok: boolean }> {

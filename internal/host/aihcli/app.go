@@ -454,6 +454,9 @@ func New(ctx context.Context, options Options) (*App, error) {
 		DiscoverBinary:      cliLifecycle.Resolve,
 		ClaudePreflight:     options.ClaudePreflight,
 		CodexLocalAppServer: options.CodexLocalAppServer,
+		// CodeBuddy 家族 429 自动换号只读本地账号库；store 为空时启动路径
+		// 也不会进入该分支（AIHomeDir 为空）。
+		AutoSwitchStore: store,
 	})
 	if err != nil {
 		return fail("创建 Provider CLI Runtime 失败", err)

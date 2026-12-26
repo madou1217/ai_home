@@ -1,0 +1,879 @@
+package providercli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	runtimeapp "github.com/madou1217/ai_home/application/accountruntime"
+	accountapp "github.com/madou1217/ai_home/application/accounts"
+	"github.com/madou1217/ai_home/application/providerlaunch"
+	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
+	accountcore "github.com/madou1217/ai_home/core/accounts"
+	"github.com/madou1217/ai_home/internal/adapters/appstate"
+	codebuddyfailure "github.com/madou1217/ai_home/internal/adapters/codebuddyfamily/upstreamfailure"
+	"github.com/madou1217/ai_home/internal/runtime/accountadmission"
+	"github.com/madou1217/ai_home/internal/runtime/launchselection"
+	"github.com/madou1217/ai_home/internal/transport/http/codebuddyfamilyrelay"
+)
+
+// 原生 CodeBuddy 家族 OAuth 启动的 429 自动换号。
+//
+// 这里刻意不是 Gateway：CLI 仍然直接访问家族上游，只是把 CODEBUDDY_BASE_URL
+// 指向本进程内的透明代理。代理在把响应字节交给 CLI 之前判断 429，用同家族另一个
+// 账号的凭据重放同一请求体，因此 CLI 的 TUI、会话和输入草稿都不需要重启。
+const (
+	codebuddyBaseURLEnv      = "CODEBUDDY_BASE_URL"
+	codebuddyChatPath        = "/chat/completions"
+	autoSwitchErrorBodyLimit = 1 << 20
+	autoSwitchRecentWindow   = 90 * time.Second
+	autoSwitchOverviewLimit  = 200
+)
+
+var errCodeBuddyAutoSwitchProxy = errors.New("CodeBuddy 自动换号代理失败")
+
+// AutoSwitchStore 是自动换号需要的本地账号事实端口。
+//
+// 方法签名只使用 application/core 类型，因此 sqliteaccount.Store 可以直接满足它，
+// 不需要让 Runtime 依赖具体存储适配器。
+type AutoSwitchStore interface {
+	ListAccountOverviews(ctx context.Context, query accountapp.OverviewQuery) ([]accountapp.AccountOverview, error)
+	GetCredentialBinding(ctx context.Context, accountRef accountcore.AccountRef) (accountapp.CredentialBinding, error)
+	ListAccountStates(ctx context.Context) ([]runtimecore.AccountState, error)
+	ListAccountBlocks(ctx context.Context) ([]runtimecore.AccountBlock, error)
+	runtimeapp.StateStore
+}
+
+// autoSwitchAccount 是一次请求可以使用的家族账号身份。
+//
+// token 只存在于代理内存，不进入日志或错误文本。
+type autoSwitchAccount struct {
+	providerID string
+	ref        accountcore.AccountRef
+	displayID  string
+	token      string
+	uid        string
+	domain     string
+	weight     float64
+	active     bool
+	lastUsed   int64
+}
+
+// codebuddyAutoSwitchProxy 是注入给官方 CLI 的本地透明代理。
+type codebuddyAutoSwitchProxy struct {
+	store     AutoSwitchStore
+	aiHomeDir string
+	pool      []string
+	// initialProviderID 是本次启动的站点；非推理路径始终按它原样透传，
+	// 避免把标题/用量等旁路请求切到另一站点。
+	initialProviderID string
+	client            *http.Client
+	registry          *runtimeapp.Registry
+	logger            io.Writer
+	now               func() time.Time
+
+	mu       sync.RWMutex
+	current  autoSwitchAccount
+	lastUsed map[string]int64
+	// inMemory 兜底保存尚未成功持久化的冷却，避免同一账号被连续重放。
+	inMemory map[string]time.Time
+
+	switchMu sync.Mutex
+}
+
+// newCodeBuddyAutoSwitch 只在自动换号开启、CodeBuddy 家族 OAuth 原生直连时
+// 创建代理；其它路径一律返回 nil，不改变现有启动语义。
+func (runner *Runner) newCodeBuddyAutoSwitch(
+	ctx context.Context,
+	spec providerlaunch.LaunchSpec,
+) (*codebuddyAutoSwitchProxy, error) {
+	if runner == nil || runner.autoSwitchStore == nil || strings.TrimSpace(runner.aiHomeDir) == "" {
+		return nil, nil
+	}
+	if spec.Runtime().Kind() != providerlaunch.RuntimeKindDirectProcess ||
+		spec.Projection().Mode() != providerlaunch.ProjectionModeFakeHome ||
+		!strings.EqualFold(strings.TrimSpace(spec.Credential().Kind()), "oauth") {
+		return nil, nil
+	}
+	providerID := strings.ToLower(strings.TrimSpace(spec.ProviderID()))
+	if !codebuddyAutoSwitchProvider(providerID) {
+		return nil, nil
+	}
+	if !codebuddyAutoSwitchEnabled(ctx, runner.aiHomeDir) {
+		return nil, nil
+	}
+	initial := codebuddyAutoSwitchAccountFromSpec(spec)
+	if strings.TrimSpace(initial.token) == "" {
+		return nil, errors.New("账号凭据没有可用的 access token")
+	}
+	registry, err := runtimeapp.NewRegistryWithStore(ctx, time.Now, runner.autoSwitchStore)
+	if err != nil {
+		// 持久化冷却不可读时仍然允许本次会话内换号；只是重启后需要重新观察 429。
+		registry, err = runtimeapp.NewRegistry(time.Now)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &codebuddyAutoSwitchProxy{
+		store:             runner.autoSwitchStore,
+		aiHomeDir:         runner.aiHomeDir,
+		pool:              launchselection.ProviderPool(providerID),
+		initialProviderID: providerID,
+		client:            runner.httpClient,
+		registry:          registry,
+		logger:            runner.stderr,
+		now:               time.Now,
+		current:           initial,
+		lastUsed:          make(map[string]int64),
+		inMemory:          make(map[string]time.Time),
+	}, nil
+}
+
+// codebuddyAutoSwitchProvider 限定为共享会话的 CodeBuddy CLI 家族
+// （codebuddy + codebuddycn），不包含桌面端 WorkBuddy。
+func codebuddyAutoSwitchProvider(providerID string) bool {
+	for _, member := range launchselection.ProviderPool("codebuddy") {
+		if member == providerID {
+			return true
+		}
+	}
+	return false
+}
+
+// codebuddyAutoSwitchEnabled 读取 config:usage 的 auto_switch。
+// 读取失败按关闭处理：不能因为设置读取问题阻断官方 CLI 启动。
+func codebuddyAutoSwitchEnabled(ctx context.Context, aiHomeDir string) bool {
+	databasePath, err := appstate.DatabasePath(aiHomeDir)
+	if err != nil {
+		return false
+	}
+	raw, found, err := appstate.ReadKV(ctx, databasePath, appstate.KeyUsageConfig)
+	if err != nil || !found || strings.TrimSpace(raw) == "" {
+		return false
+	}
+	var config struct {
+		AutoSwitch bool `json:"auto_switch"`
+	}
+	if json.Unmarshal([]byte(raw), &config) != nil {
+		return false
+	}
+	return config.AutoSwitch
+}
+
+func codebuddyAutoSwitchAccountFromSpec(spec providerlaunch.LaunchSpec) autoSwitchAccount {
+	credential := spec.RevealCredential()
+	token, _ := codebuddyfamilyrelay.AccessTokenFromCredential(credential)
+	return autoSwitchAccount{
+		providerID: strings.ToLower(strings.TrimSpace(spec.ProviderID())),
+		ref:        spec.AccountRef(),
+		displayID:  spec.CLIAccountID().String(),
+		token:      token,
+		uid:        codebuddyfamilyrelay.UserIDFromCredential(credential),
+		domain:     codebuddyfamilyrelay.DomainFromCredential(credential),
+	}
+}
+
+// ServeHTTP 只对推理请求做 429 换号；其它路径按当前账号原样透传。
+func (proxy *codebuddyAutoSwitchProxy) ServeHTTP(writer http.ResponseWriter, incoming *http.Request) {
+	if proxy == nil || incoming == nil {
+		http.Error(writer, "invalid proxy request", http.StatusBadRequest)
+		return
+	}
+	body, err := readReplayableBody(incoming)
+	if err != nil {
+		writeProxyError(writer, http.StatusRequestEntityTooLarge, "request body is too large")
+		return
+	}
+	if !codebuddyAutoSwitchChatPath(incoming.URL.Path) {
+		// 非推理请求（标题、用量、刷新等）保持在原站点原样透传，
+		// 不替换账号身份，避免把旁路能力切到另一个站点。
+		response, forwardErr := proxy.forwardPassthrough(incoming.Context(), incoming, body)
+		if forwardErr != nil {
+			writeProxyError(writer, http.StatusBadGateway, "upstream request failed")
+			return
+		}
+		writeForwardResponse(writer, response)
+		return
+	}
+	proxy.serveChat(incoming, body, writer)
+}
+
+func (proxy *codebuddyAutoSwitchProxy) serveChat(
+	incoming *http.Request,
+	body []byte,
+	writer http.ResponseWriter,
+) {
+	ctx := incoming.Context()
+	model := codebuddyRequestModel(body)
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		account := proxy.currentAccount()
+		response, err := proxy.forward(ctx, incoming, body, account)
+		if err != nil {
+			proxy.logf("自动换号代理转发失败: %v", err)
+			if ctx.Err() == nil {
+				writeProxyError(writer, http.StatusBadGateway, "upstream request failed")
+			}
+			return
+		}
+		if response.StatusCode != http.StatusTooManyRequests {
+			if response.StatusCode >= http.StatusOK && response.StatusCode < http.StatusMultipleChoices {
+				proxy.recordSuccess(account, model)
+			}
+			writeForwardResponse(writer, response)
+			return
+		}
+		limitedBody, readErr := io.ReadAll(io.LimitReader(response.Body, autoSwitchErrorBodyLimit))
+		_ = response.Body.Close()
+		if readErr != nil {
+			limitedBody = nil
+		}
+		observedAt := proxy.now()
+		classification, classifyErr := codebuddyfailure.ObserveHTTP(
+			http.StatusTooManyRequests,
+			response.Header,
+			limitedBody,
+			observedAt,
+		)
+		if classifyErr != nil || classification.Kind() != runtimecore.FailureRateLimited {
+			// 401/403/5xx、边缘拒绝、渠道校验等不是账号限流：原样交给 CLI。
+			writeAutoSwitchBufferedResponse(writer, response, limitedBody)
+			return
+		}
+		until := proxy.rateLimitUntil(limitedBody, classification, observedAt)
+		proxy.recordCooldown(account, model, classification.Kind(), until)
+		next, switched, earliest := proxy.nextAccount(ctx, model)
+		if switched {
+			proxy.logf(
+				"429 自动换号：%s #%s → %s #%s（模型 %s）",
+				account.providerID,
+				account.displayID,
+				next.providerID,
+				next.displayID,
+				autoSwitchModelLabel(model),
+			)
+			continue
+		}
+		if !earliest.IsZero() {
+			proxy.logf(
+				"CodeBuddy 家族账号均在限流冷却中，等待至 %s 后重试",
+				earliest.Local().Format("01-02 15:04:05"),
+			)
+			if err := proxy.waitUntil(ctx, earliest); err != nil {
+				return
+			}
+			continue
+		}
+		// 没有其它可用账号，也没有可等待的恢复时刻：把原始 429 交给 CLI。
+		writeAutoSwitchBufferedResponse(writer, response, limitedBody)
+		return
+	}
+}
+
+func (proxy *codebuddyAutoSwitchProxy) currentAccount() autoSwitchAccount {
+	proxy.mu.RLock()
+	defer proxy.mu.RUnlock()
+	return proxy.current
+}
+
+// forwardPassthrough 用本次启动的站点原样转发非推理请求，
+// 保留 CLI 自己的 Authorization 与站点根，不参与换号。
+func (proxy *codebuddyAutoSwitchProxy) forwardPassthrough(
+	ctx context.Context,
+	incoming *http.Request,
+	body []byte,
+) (*http.Response, error) {
+	base, found := codebuddyfamilyrelay.InferenceBaseURL(proxy.initialProviderID)
+	if !found {
+		return nil, fmt.Errorf("%w: 未注册的家族 Provider %s", errCodeBuddyAutoSwitchProxy, proxy.initialProviderID)
+	}
+	target, err := autoSwitchTargetURL(base, incoming.URL.Path)
+	if err != nil {
+		return nil, err
+	}
+	request, err := newForwardRequest(ctx, incoming, target, body)
+	if err != nil {
+		return nil, err
+	}
+	return proxy.client.Do(request)
+}
+
+// forward 用指定账号重建上游请求；请求体和会话头保持 CLI 原样。
+func (proxy *codebuddyAutoSwitchProxy) forward(
+	ctx context.Context,
+	incoming *http.Request,
+	body []byte,
+	account autoSwitchAccount,
+) (*http.Response, error) {
+	base, found := codebuddyfamilyrelay.InferenceBaseURL(account.providerID)
+	if !found {
+		return nil, fmt.Errorf("%w: 未注册的家族 Provider %s", errCodeBuddyAutoSwitchProxy, account.providerID)
+	}
+	target, err := autoSwitchTargetURL(base, incoming.URL.Path)
+	if err != nil {
+		return nil, err
+	}
+	request, err := newForwardRequest(ctx, incoming, target, body)
+	if err != nil {
+		return nil, err
+	}
+	// 让 Transport 自行协商 gzip 并透明解压：429 信封必须可读才能判定是否换号。
+	// 若把 CLI 的 Accept-Encoding: gzip 原样转发，传输层不会解压，正文不可解析。
+	request.Header.Del("Accept-Encoding")
+	request.Header.Set("Authorization", "Bearer "+account.token)
+	if strings.TrimSpace(account.uid) != "" {
+		request.Header.Set(codebuddyfamilyrelay.UserIDHeader, account.uid)
+	} else {
+		request.Header.Del(codebuddyfamilyrelay.UserIDHeader)
+	}
+	if strings.TrimSpace(account.domain) != "" {
+		request.Header.Set(codebuddyfamilyrelay.DomainHeader, account.domain)
+	} else {
+		request.Header.Del(codebuddyfamilyrelay.DomainHeader)
+	}
+	for name, value := range codebuddyfamilyrelay.IdentityHeaders(account.providerID, account.uid, account.domain) {
+		if strings.TrimSpace(request.Header.Get(name)) == "" {
+			request.Header.Set(name, value)
+		}
+	}
+	for name, value := range codebuddyfamilyrelay.ConversationHeaders(proxy.now()) {
+		if strings.TrimSpace(request.Header.Get(name)) == "" {
+			request.Header.Set(name, value)
+		}
+	}
+	return proxy.client.Do(request)
+}
+
+// nextAccount 返回下一个健康账号；若没有健康账号则返回最早冷却到期时间。
+func (proxy *codebuddyAutoSwitchProxy) nextAccount(
+	ctx context.Context,
+	model string,
+) (autoSwitchAccount, bool, time.Time) {
+	proxy.switchMu.Lock()
+	defer proxy.switchMu.Unlock()
+	now := proxy.now()
+	usable, earliest, err := proxy.loadCandidates(ctx, model, now)
+	if err != nil {
+		proxy.logf("读取自动换号候选失败: %v", err)
+		return autoSwitchAccount{}, false, time.Time{}
+	}
+	if len(usable) == 0 {
+		return autoSwitchAccount{}, false, earliest
+	}
+	sort.SliceStable(usable, func(left, right int) bool {
+		a, b := usable[left], usable[right]
+		aWeight := autoSwitchAdjustedWeight(a, now)
+		bWeight := autoSwitchAdjustedWeight(b, now)
+		if aWeight != bWeight {
+			return aWeight > bWeight
+		}
+		if a.lastUsed != b.lastUsed {
+			return a.lastUsed < b.lastUsed
+		}
+		ai, aErr := strconv.Atoi(strings.TrimSpace(a.displayID))
+		bi, bErr := strconv.Atoi(strings.TrimSpace(b.displayID))
+		if aErr == nil && bErr == nil && ai != bi {
+			return ai < bi
+		}
+		if a.displayID != b.displayID {
+			return a.displayID < b.displayID
+		}
+		return a.ref.String() < b.ref.String()
+	})
+	chosen := usable[0]
+	proxy.mu.Lock()
+	proxy.current = chosen
+	proxy.lastUsed[chosen.ref.String()] = now.UnixMilli()
+	proxy.mu.Unlock()
+	return chosen, true, time.Time{}
+}
+
+func (proxy *codebuddyAutoSwitchProxy) loadCandidates(
+	ctx context.Context,
+	model string,
+	now time.Time,
+) ([]autoSwitchAccount, time.Time, error) {
+	states, err := proxy.store.ListAccountStates(ctx)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	blocks, err := proxy.store.ListAccountBlocks(ctx)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	stateByRef := make(map[string]runtimecore.AccountState, len(states))
+	for _, state := range states {
+		stateByRef[state.AccountRef().String()] = state
+	}
+	blocksByRef := make(map[string][]runtimecore.AccountBlock, len(blocks))
+	for _, block := range blocks {
+		key := block.AccountRef().String()
+		blocksByRef[key] = append(blocksByRef[key], block)
+	}
+	pool := make(map[string]bool, len(proxy.pool))
+	for _, providerID := range proxy.pool {
+		pool[providerID] = true
+	}
+
+	usable := make([]autoSwitchAccount, 0, 8)
+	var earliest time.Time
+	after := accountcore.AccountRef("")
+	for {
+		query, queryErr := accountapp.NewOverviewQuery(after, autoSwitchOverviewLimit)
+		if queryErr != nil {
+			return nil, time.Time{}, queryErr
+		}
+		rows, listErr := proxy.store.ListAccountOverviews(ctx, query)
+		if listErr != nil {
+			return nil, time.Time{}, listErr
+		}
+		if len(rows) == 0 {
+			break
+		}
+		for _, row := range rows {
+			if candidate, cooldown, ok := proxy.evaluateOverview(ctx, row, pool, stateByRef, blocksByRef, model, now); ok {
+				if cooldown.After(now) {
+					if earliest.IsZero() || cooldown.Before(earliest) {
+						earliest = cooldown
+					}
+					continue
+				}
+				usable = append(usable, candidate)
+			}
+		}
+		if len(rows) < autoSwitchOverviewLimit {
+			break
+		}
+		next := rows[len(rows)-1].Account().Ref()
+		if next == after {
+			break
+		}
+		after = next
+	}
+	return usable, earliest, nil
+}
+
+// evaluateOverview 返回候选、该候选的最早可用时间和是否值得继续考虑。
+// ok=false 表示账号永久不可用（认证失效、额度耗尽、策略阻塞等），不参与等待。
+func (proxy *codebuddyAutoSwitchProxy) evaluateOverview(
+	ctx context.Context,
+	row accountapp.AccountOverview,
+	pool map[string]bool,
+	stateByRef map[string]runtimecore.AccountState,
+	blocksByRef map[string][]runtimecore.AccountBlock,
+	model string,
+	now time.Time,
+) (autoSwitchAccount, time.Time, bool) {
+	account := row.Account()
+	providerID := strings.ToLower(strings.TrimSpace(account.ProviderID()))
+	if !pool[providerID] || !account.Enabled() || !row.HasCredential() {
+		return autoSwitchAccount{}, time.Time{}, false
+	}
+	if !strings.EqualFold(strings.TrimSpace(row.AuthKind()), "oauth") {
+		return autoSwitchAccount{}, time.Time{}, false
+	}
+	binding, err := proxy.store.GetCredentialBinding(ctx, account.Ref())
+	if err != nil || !binding.IsValid() ||
+		binding.ProviderID() != providerID || binding.AccountRef() != account.Ref() {
+		return autoSwitchAccount{}, time.Time{}, false
+	}
+	native, ok := binding.Credential().(*accountcore.NativeCredential)
+	if !ok || !strings.EqualFold(native.AuthKind(), "oauth") {
+		return autoSwitchAccount{}, time.Time{}, false
+	}
+	token, err := codebuddyfamilyrelay.AccessTokenFromCredential(binding.Credential())
+	if err != nil || strings.TrimSpace(token) == "" {
+		return autoSwitchAccount{}, time.Time{}, false
+	}
+	domain := codebuddyfamilyrelay.DomainFromCredential(binding.Credential())
+	if strings.TrimSpace(domain) == "" {
+		if base, found := codebuddyfamilyrelay.InferenceBaseURL(providerID); found {
+			if parsed, parseErr := url.Parse(base); parseErr == nil {
+				domain = parsed.Hostname()
+			}
+		}
+	}
+	candidate := autoSwitchAccount{
+		providerID: providerID,
+		ref:        account.Ref(),
+		displayID:  account.CLIAccountID().String(),
+		token:      strings.TrimSpace(token),
+		uid:        codebuddyfamilyrelay.UserIDFromCredential(binding.Credential()),
+		domain:     strings.TrimSpace(domain),
+		weight:     autoSwitchBaseWeight(row),
+	}
+	candidate.active = accountadmission.Active(proxy.aiHomeDir, providerID, account.Ref().String())
+	proxy.mu.RLock()
+	candidate.lastUsed = proxy.lastUsed[account.Ref().String()]
+	proxy.mu.RUnlock()
+
+	var cooldown time.Time
+	permanent := false
+	addCooldown := func(until time.Time) {
+		if until.After(cooldown) {
+			cooldown = until
+		}
+	}
+
+	if state, found := stateByRef[account.Ref().String()]; found {
+		status := state.DeriveStatus(now)
+		if !status.IsHealthy() {
+			switch status.Status() {
+			case "rate_limited", "overloaded", "service_unavailable", "upstream_error", "transient_network", "cooling_down":
+				addCooldown(status.Until())
+			default:
+				permanent = true
+			}
+		}
+	}
+	for _, block := range blocksByRef[account.Ref().String()] {
+		if !block.Until().After(now) {
+			continue
+		}
+		switch block.Kind() {
+		case runtimecore.FailureQuotaExhausted,
+			runtimecore.FailureBillingBlocked,
+			runtimecore.FailurePermissionDenied,
+			runtimecore.FailureWorkspaceDeactivated,
+			runtimecore.FailureReauthenticationRequired,
+			runtimecore.FailureCredentialRejected,
+			runtimecore.FailureStaticCredentialRejected,
+			runtimecore.FailureModelUnsupported,
+			runtimecore.FailureRegionUnsupported:
+			permanent = true
+		default:
+			addCooldown(block.Until())
+		}
+	}
+	if quota, found := row.QuotaState(); found && strings.EqualFold(quota.Status(), "exhausted") {
+		permanent = true
+	}
+	if strings.TrimSpace(model) != "" {
+		if route, routeErr := runtimecore.NewModelRoute(account.Ref(), model); routeErr == nil {
+			eligibility, eligibilityErr := proxy.registry.CheckEligibility(ctx, route)
+			if eligibilityErr == nil {
+				switch eligibility.Status() {
+				case runtimecore.EligibilityModelCooldown:
+					addCooldown(eligibility.RetryAt())
+				case runtimecore.EligibilityAvailable:
+				default:
+					permanent = true
+				}
+			}
+		}
+	}
+	proxy.mu.RLock()
+	if until := proxy.inMemory[autoSwitchCooldownKey(account.Ref(), model)]; until.After(now) {
+		addCooldown(until)
+	}
+	proxy.mu.RUnlock()
+	if permanent {
+		return autoSwitchAccount{}, time.Time{}, false
+	}
+	return candidate, cooldown, true
+}
+
+// recordCooldown 把本次 429 写入模型级运行态，同时保留真实恢复时刻用于等待。
+func (proxy *codebuddyAutoSwitchProxy) recordCooldown(
+	account autoSwitchAccount,
+	model string,
+	kind runtimecore.FailureKind,
+	until time.Time,
+) {
+	now := proxy.now()
+	if !until.After(now) {
+		until = now.Add(runtimecore.GuessedCooldown)
+	}
+	persistWait := until.Sub(now)
+	if persistWait > runtimecore.MaxCooldownHint {
+		// 领域只允许 24h 的 cooldown 提示；真实的更长恢复时刻仍用于本进程等待。
+		persistWait = runtimecore.MaxCooldownHint
+	}
+	if route, err := runtimecore.NewModelRoute(account.ref, model); err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		transition, recordErr := proxy.registry.RecordFailure(ctx, route, kind, persistWait)
+		cancel()
+		if recordErr == nil && transition.CoolingDown() && transition.CooldownUntil().After(until) {
+			until = transition.CooldownUntil()
+		}
+	}
+	proxy.mu.Lock()
+	proxy.inMemory[autoSwitchCooldownKey(account.ref, model)] = until
+	proxy.mu.Unlock()
+}
+
+func (proxy *codebuddyAutoSwitchProxy) recordSuccess(account autoSwitchAccount, model string) {
+	route, err := runtimecore.NewModelRoute(account.ref, model)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = proxy.registry.RecordSuccess(ctx, route, proxy.now())
+}
+
+func (proxy *codebuddyAutoSwitchProxy) rateLimitUntil(
+	body []byte,
+	classification interface {
+		RetryAfter() time.Duration
+	},
+	observedAt time.Time,
+) time.Time {
+	until := autoSwitchResetAt(body)
+	if retryAfter := classification.RetryAfter(); retryAfter > 0 {
+		candidate := observedAt.Add(retryAfter)
+		if candidate.After(until) {
+			until = candidate
+		}
+	}
+	if !until.After(observedAt) {
+		until = observedAt.Add(runtimecore.GuessedCooldown)
+	}
+	return until
+}
+
+func (proxy *codebuddyAutoSwitchProxy) waitUntil(ctx context.Context, until time.Time) error {
+	wait := until.Sub(proxy.now())
+	if wait < time.Second {
+		wait = time.Second
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func (proxy *codebuddyAutoSwitchProxy) logf(format string, args ...any) {
+	if proxy == nil || proxy.logger == nil {
+		return
+	}
+	_, _ = fmt.Fprintf(proxy.logger, "[aih] "+format+"\n", args...)
+}
+
+func autoSwitchAdjustedWeight(account autoSwitchAccount, now time.Time) float64 {
+	weight := account.weight
+	if weight <= 0 {
+		weight = 45
+	}
+	if account.active {
+		weight *= 0.3
+	}
+	if account.lastUsed > 0 && now.UnixMilli()-account.lastUsed < autoSwitchRecentWindow.Milliseconds() {
+		weight *= 0.6
+	}
+	return weight
+}
+
+func autoSwitchBaseWeight(row accountapp.AccountOverview) float64 {
+	quota, found := row.QuotaState()
+	if !found || !quota.HasNumericRemaining() {
+		return 45
+	}
+	remaining := float64(quota.RemainingBPS()) / 100
+	if remaining < 0 {
+		remaining = 0
+	}
+	if remaining > 100 {
+		remaining = 100
+	}
+	return 50 + remaining
+}
+
+func autoSwitchCooldownKey(ref accountcore.AccountRef, model string) string {
+	return ref.String() + "\x00" + strings.TrimSpace(model)
+}
+
+func autoSwitchModelLabel(model string) string {
+	if strings.TrimSpace(model) == "" {
+		return "(未声明)"
+	}
+	return model
+}
+
+func autoSwitchResetAt(body []byte) time.Time {
+	var payload struct {
+		ResetAt *float64 `json:"resetAt"`
+		Extra   struct {
+			ResetAt *float64 `json:"resetAt"`
+		} `json:"extra"`
+	}
+	best := int64(0)
+	if json.Unmarshal(body, &payload) == nil {
+		best = autoSwitchEpochMS(payload.ResetAt, payload.Extra.ResetAt)
+	}
+	if textMS := codebuddyfailure.ParseResetAtTimestampMS(string(body), false); textMS > best {
+		best = textMS
+	}
+	if best <= 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(best)
+}
+
+func autoSwitchEpochMS(values ...*float64) int64 {
+	best := int64(0)
+	for _, value := range values {
+		if value == nil {
+			continue
+		}
+		ms := int64(*value)
+		if ms <= 0 {
+			continue
+		}
+		if ms < 1_000_000_000_000 {
+			ms *= 1000
+		}
+		if ms > best {
+			best = ms
+		}
+	}
+	return best
+}
+
+func autoSwitchTargetURL(base string, incomingPath string) (*url.URL, error) {
+	root := strings.TrimSuffix(strings.TrimSpace(base), "/")
+	if root == "" {
+		return nil, errors.New("上游地址为空")
+	}
+	if codebuddyAutoSwitchChatPath(incomingPath) &&
+		!strings.HasPrefix(strings.TrimPrefix(strings.TrimSpace(incomingPath), "/"), "v2/") {
+		root += "/v2"
+	}
+	return url.Parse(root)
+}
+
+func codebuddyAutoSwitchChatPath(path string) bool {
+	normalized := strings.TrimSuffix(strings.TrimSpace(path), "/")
+	return normalized == codebuddyChatPath || strings.HasSuffix(normalized, codebuddyChatPath)
+}
+
+func codebuddyRequestModel(body []byte) string {
+	var payload struct {
+		Model string `json:"model"`
+	}
+	if json.Unmarshal(body, &payload) != nil {
+		return ""
+	}
+	return strings.TrimSpace(payload.Model)
+}
+
+func writeAutoSwitchBufferedResponse(
+	writer http.ResponseWriter,
+	response *http.Response,
+	body []byte,
+) {
+	removeHopByHopHeaders(response.Header)
+	copyHeaders(writer.Header(), response.Header)
+	writer.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	writer.WriteHeader(response.StatusCode)
+	if len(body) > 0 {
+		_, _ = writer.Write(body)
+	}
+	if flusher, ok := writer.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+// runNativeDirectProcess 在需要自动换号时启动本地代理，并让官方 CLI 的
+// CODEBUDDY_BASE_URL 指向它；代理生命周期与前台 CLI 完全一致。
+func (runner *Runner) runNativeDirectProcess(
+	ctx context.Context,
+	providerID string,
+	path string,
+	arguments []string,
+	environment []string,
+	proxy *codebuddyAutoSwitchProxy,
+) error {
+	if proxy == nil {
+		return runner.runPreparedProviderProcess(ctx, providerID, path, arguments, environment)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		// 自动换号是增强能力，代理起不来时仍按原样启动 CLI。
+		_, _ = fmt.Fprintf(runner.stderr, "[aih] 自动换号代理启动失败，按原样启动: %v\n", err)
+		return runner.runPreparedProviderProcess(ctx, providerID, path, arguments, environment)
+	}
+	server := &http.Server{Handler: proxy, ReadHeaderTimeout: 10 * time.Second}
+	serverDone := make(chan error, 1)
+	go func() {
+		serveErr := server.Serve(listener)
+		if errors.Is(serveErr, http.ErrServerClosed) {
+			serveErr = nil
+		}
+		serverDone <- serveErr
+		close(serverDone)
+	}()
+
+	proxyURL := "http://" + listener.Addr().String()
+	environment = setEnvironmentValue(environment, codebuddyBaseURLEnv, proxyURL)
+	// runProviderProcess 会再次应用 extraEnv/extraUnsetEnv：把代理地址放进
+	// extraEnv 并确保不被出口清理掉，避免投影/出口环境最后覆盖它。
+	clone := *runner
+	clone.extraEnv = make(map[string]string, len(runner.extraEnv)+1)
+	for name, value := range runner.extraEnv {
+		clone.extraEnv[name] = value
+	}
+	clone.extraEnv[codebuddyBaseURLEnv] = proxyURL
+	clone.extraUnsetEnv = removeEnvironmentName(runner.extraUnsetEnv, codebuddyBaseURLEnv)
+
+	processCtx, cancelProcess := context.WithCancel(ctx)
+	defer cancelProcess()
+	processDone := make(chan error, 1)
+	go func() {
+		processDone <- clone.runPreparedProviderProcess(
+			processCtx,
+			providerID,
+			path,
+			arguments,
+			environment,
+		)
+	}()
+	select {
+	case err := <-processDone:
+		shutdownHTTPServer(server)
+		<-serverDone
+		return err
+	case err := <-serverDone:
+		cancelProcess()
+		<-processDone
+		if err == nil {
+			return errCodeBuddyAutoSwitchProxy
+		}
+		return err
+	case <-ctx.Done():
+		cancelProcess()
+		shutdownHTTPServer(server)
+		<-serverDone
+		<-processDone
+		return ctx.Err()
+	}
+}
+
+func removeEnvironmentName(environment []string, name string) []string {
+	normalized := strings.ToUpper(strings.TrimSpace(name))
+	result := make([]string, 0, len(environment))
+	for _, entry := range environment {
+		entryName, _, found := strings.Cut(entry, "=")
+		if found && strings.ToUpper(strings.TrimSpace(entryName)) == normalized {
+			continue
+		}
+		result = append(result, entry)
+	}
+	return result
+}

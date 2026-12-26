@@ -59,6 +59,16 @@ func (r *Rotator) Notify(text string, ttl time.Duration, now time.Time) {
 	r.noticeUntil = now.Add(ttl)
 }
 
+// ClearNotice drops an active event announcement so normal frames resume
+// immediately (a new turn or a resolved question supersedes the old warning).
+func (r *Rotator) ClearNotice() {
+	if r == nil {
+		return
+	}
+	r.notice = ""
+	r.noticeUntil = time.Time{}
+}
+
 // Next returns the next title text, or "" when there is nothing to show.
 func (r *Rotator) Next(frames []Frame, now time.Time) string {
 	if r == nil {

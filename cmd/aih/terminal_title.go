@@ -1,9 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +21,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
 	"github.com/madou1217/ai_home/internal/runtime/terminaltitle"
 	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
+	"github.com/madou1217/ai_home/internal/transport/http/webuisessionwatchapi"
 )
 
 // providerTitleOptions addresses one foreground provider session. The title
@@ -34,6 +39,10 @@ type providerTitleOptions struct {
 	Gateway     bool
 	Arguments   []string
 	Stdout      io.Writer
+	// BaseURL and ManagementKey enable the protocol-level hook stream. Empty
+	// values keep the read-only polling fallback.
+	BaseURL       string
+	ManagementKey string
 }
 
 // providerTerminalTitleEnabled mirrors the historical suppression rules: a
@@ -71,6 +80,9 @@ func startProviderTerminalTitle(ctx context.Context, opts providerTitleOptions) 
 	stop := make(chan struct{})
 	var once sync.Once
 	done := make(chan struct{})
+	wake := make(chan providerTitleEvent, 1)
+
+	go facts.watchSessionEvents(runCtx, wake)
 
 	go func() {
 		defer close(done)
@@ -78,11 +90,12 @@ func startProviderTerminalTitle(ctx context.Context, opts providerTitleOptions) 
 		ticker := time.NewTicker(rotator.Interval())
 		defer ticker.Stop()
 		lastWritten := ""
-		render := func() {
+		render := func(event *providerTitleEvent) {
 			titleCtx, titleCancel := context.WithTimeout(runCtx, 2*time.Second)
-			frames := terminaltitle.Build(facts.context(titleCtx))
+			titleContext := facts.context(titleCtx, event != nil)
 			titleCancel()
-			title := rotator.Next(frames, time.Now())
+			applyTitleEventNotice(rotator, event, titleContext)
+			title := rotator.Next(terminaltitle.Build(titleContext), time.Now())
 			if title == "" || title == lastWritten {
 				return
 			}
@@ -90,15 +103,17 @@ func startProviderTerminalTitle(ctx context.Context, opts providerTitleOptions) 
 				lastWritten = title
 			}
 		}
-		render()
+		render(nil)
 		for {
 			select {
 			case <-runCtx.Done():
 				return
 			case <-stop:
 				return
+			case event := <-wake:
+				render(&event)
 			case <-ticker.C:
-				render()
+				render(nil)
 			}
 		}
 	}()
@@ -137,12 +152,217 @@ const (
 	titleNativeInterval = 2 * time.Minute
 )
 
-func (facts *providerTitleFacts) context(ctx context.Context) terminaltitle.Context {
+// providerTitleEvent is one hook-driven session event delivered by the
+// management watch SSE stream (the same sessionevents.Bus the WebUI uses).
+type providerTitleEvent struct {
+	Type      string `json:"type"`
+	EventType string `json:"eventType"`
+	EventName string `json:"eventName"`
+	Reason    string `json:"reason"`
+}
+
+const (
+	titleWatchRebindPoll = 5 * time.Second
+	titleWatchMaxBackoff = 30 * time.Second
+)
+
+// watchSessionEvents subscribes to the server's hook-driven session stream as
+// soon as the pane has a bound native id. The 4s ticker stays as a fallback:
+// this stream makes question/interrupt/failure states visible immediately.
+func (facts *providerTitleFacts) watchSessionEvents(ctx context.Context, wake chan<- providerTitleEvent) {
+	baseURL := strings.TrimRight(strings.TrimSpace(facts.opts.BaseURL), "/")
+	managementKey := strings.TrimSpace(facts.opts.ManagementKey)
+	provider := strings.ToLower(strings.TrimSpace(facts.opts.Provider))
+	if baseURL == "" || managementKey == "" || provider == "" {
+		return
+	}
+	backoff := time.Second
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		nativeID := facts.lookupNativeID(ctx)
+		if nativeID == "" {
+			if !sleepContext(ctx, 2*time.Second) {
+				return
+			}
+			continue
+		}
+		startedAt := time.Now()
+		streamCtx, cancel := context.WithCancel(ctx)
+		go facts.cancelStreamOnRebind(streamCtx, cancel, nativeID)
+		err := facts.streamSessionEvents(streamCtx, baseURL, managementKey, provider, nativeID, wake)
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			backoff *= 2
+			if backoff > titleWatchMaxBackoff {
+				backoff = titleWatchMaxBackoff
+			}
+		} else if time.Since(startedAt) > titleWatchMaxBackoff {
+			backoff = time.Second
+		}
+		if !sleepContext(ctx, backoff) {
+			return
+		}
+	}
+}
+
+// cancelStreamOnRebind closes the stream when the pane switches native
+// sessions (for example a Codex /resume inside the same tmux window).
+func (facts *providerTitleFacts) cancelStreamOnRebind(ctx context.Context, cancel context.CancelFunc, initial string) {
+	ticker := time.NewTicker(titleWatchRebindPoll)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if facts.lookupNativeID(ctx) != initial {
+				cancel()
+				return
+			}
+		}
+	}
+}
+
+func (facts *providerTitleFacts) streamSessionEvents(
+	ctx context.Context,
+	baseURL, managementKey, provider, nativeID string,
+	wake chan<- providerTitleEvent,
+) error {
+	target := baseURL + webuisessionwatchapi.Path +
+		"?provider=" + url.QueryEscape(provider) +
+		"&sessionId=" + url.QueryEscape(nativeID)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Authorization", "Bearer "+managementKey)
+	request.Header.Set("Accept", "text/event-stream")
+	// Loopback must never go through the system proxy; a remote server still
+	// follows the host's proxy environment.
+	transport := &http.Transport{Proxy: http.ProxyFromEnvironment}
+	if parsed, parseErr := url.Parse(baseURL); parseErr == nil {
+		host := strings.ToLower(parsed.Hostname())
+		if host == "127.0.0.1" || host == "localhost" || host == "::1" {
+			transport.Proxy = nil
+		}
+	}
+	client := &http.Client{Transport: transport}
+	response, err := client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("title watch status %d", response.StatusCode)
+	}
+	scanner := bufio.NewScanner(response.Body)
+	scanner.Buffer(make([]byte, 64<<10), 1<<20)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if payload == "" {
+			continue
+		}
+		var event providerTitleEvent
+		if json.Unmarshal([]byte(payload), &event) != nil {
+			continue
+		}
+		if event.Type == "connected" {
+			signalTitleEvent(wake, providerTitleEvent{Type: "connected"})
+			continue
+		}
+		if event.Type != "update" {
+			continue
+		}
+		signalTitleEvent(wake, event)
+	}
+	return scanner.Err()
+}
+
+func signalTitleEvent(wake chan<- providerTitleEvent, event providerTitleEvent) {
+	select {
+	case wake <- event:
+	default:
+		// The pending render already reads the latest state; drop this detail
+		// instead of blocking the stream.
+	}
+}
+
+func sleepContext(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+// applyTitleEventNotice turns one hook event into an immediate title signal.
+// State frames (question / interrupted / failed) already pin the title; the
+// notices exist so the state is visible even before the state file is re-read.
+func applyTitleEventNotice(rotator *terminaltitle.Rotator, event *providerTitleEvent, titleContext terminaltitle.Context) {
+	if rotator == nil || event == nil {
+		return
+	}
+	kind := strings.ToLower(strings.TrimSpace(firstNonEmptyValue(event.EventType, event.EventName, event.Reason)))
+	kind = strings.TrimPrefix(kind, "session:")
+	now := time.Now()
+	switch {
+	case kind == "connected", kind == "statusline-updated", kind == "route-updated",
+		kind == "session-updated", kind == "session-update", kind == "file-changed",
+		kind == "turn-updated", kind == "notification":
+		// Re-render only: a tool/statusline tick must not clear an active
+		// question or failure warning.
+	case strings.Contains(kind, "question") && !strings.Contains(kind, "clear"):
+		if strings.TrimSpace(titleContext.Question) == "" {
+			rotator.Notify("? 等待回答", 8*time.Second, now)
+		} else {
+			rotator.ClearNotice()
+		}
+	case strings.Contains(kind, "interrupt"), strings.Contains(kind, "cancel"):
+		rotator.Notify("⚠ 已中断", 10*time.Second, now)
+	case strings.Contains(kind, "fail"), strings.Contains(kind, "error"):
+		rotator.Notify("⚠ 失败", 10*time.Second, now)
+	case strings.Contains(kind, "retry"):
+		if titleContext.RetryAttempt > 0 {
+			rotator.Notify(fmt.Sprintf("↻ retry %d", titleContext.RetryAttempt), 8*time.Second, now)
+		} else {
+			rotator.Notify("↻ retrying", 8*time.Second, now)
+		}
+	case strings.Contains(kind, "closed"):
+		rotator.Notify("■ 会话已结束", 10*time.Second, now)
+	case strings.Contains(kind, "clear"), strings.Contains(kind, "turn-started"):
+		rotator.ClearNotice()
+	case strings.Contains(kind, "completed"):
+		rotator.Notify("✓ 完成", 4*time.Second, now)
+	}
+}
+
+func firstNonEmptyValue(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
+}
+
+func (facts *providerTitleFacts) context(ctx context.Context, forceState bool) terminaltitle.Context {
 	provider := strings.ToLower(strings.TrimSpace(facts.opts.Provider))
 	now := time.Now()
 	nativeID := facts.boundNativeID(ctx, now)
 	paneTitle := facts.readPaneTitle(ctx, now)
-	state := facts.readState(ctx, now, provider, nativeID)
+	state := facts.readState(ctx, now, provider, nativeID, forceState)
 
 	project := ""
 	if strings.TrimSpace(facts.opts.ProjectPath) != "" {
@@ -210,7 +430,12 @@ func (facts *providerTitleFacts) boundNativeID(ctx context.Context, now time.Tim
 		return facts.nativeID
 	}
 	facts.nativeIDAt = now
-	facts.nativeID = ""
+	facts.nativeID = facts.lookupNativeID(ctx)
+	return facts.nativeID
+}
+
+// lookupNativeID reads the launch-token binding written by the hook receiver.
+func (facts *providerTitleFacts) lookupNativeID(ctx context.Context) string {
 	socket := strings.TrimSpace(facts.opts.Socket)
 	session := strings.TrimSpace(facts.opts.Session)
 	if socket == "" || session == "" {
@@ -226,11 +451,10 @@ func (facts *providerTitleFacts) boundNativeID(ctx context.Context, now time.Tim
 	}
 	for _, entry := range entries {
 		if entry.Socket == socket && entry.Session == session {
-			facts.nativeID = strings.TrimSpace(entry.NativeID)
-			break
+			return strings.TrimSpace(entry.NativeID)
 		}
 	}
-	return facts.nativeID
+	return ""
 }
 
 func (facts *providerTitleFacts) readPaneTitle(ctx context.Context, now time.Time) string {
@@ -259,8 +483,8 @@ func (facts *providerTitleFacts) readPaneTitle(ctx context.Context, now time.Tim
 	return facts.paneTitle
 }
 
-func (facts *providerTitleFacts) readState(ctx context.Context, now time.Time, provider, nativeID string) sessionevents.SessionState {
-	if !facts.stateAt.IsZero() && now.Sub(facts.stateAt) < titleStateInterval {
+func (facts *providerTitleFacts) readState(ctx context.Context, now time.Time, provider, nativeID string, force bool) sessionevents.SessionState {
+	if !force && !facts.stateAt.IsZero() && now.Sub(facts.stateAt) < titleStateInterval {
 		return facts.state
 	}
 	facts.stateAt = now
@@ -269,6 +493,23 @@ func (facts *providerTitleFacts) readState(ctx context.Context, now time.Time, p
 		return facts.state
 	}
 	dir := filepath.Join(filepath.Clean(facts.opts.Home), "run", "provider-session-state")
+	// Hook events are frequent (every tool call); the state snapshot is keyed
+	// by (provider, sessionId, projectPath, projectDirName), so read the exact
+	// file first and only fall back to a directory scan when the key misses.
+	for _, projectPath := range []string{strings.TrimSpace(facts.opts.ProjectPath), ""} {
+		key := sessionevents.StateSessionKey(sessionevents.StateSession{
+			Provider:    provider,
+			SessionID:   nativeID,
+			ProjectPath: projectPath,
+		})
+		if key == "" {
+			continue
+		}
+		if state, ok := readTitleStateFile(filepath.Join(dir, key+".json"), provider, nativeID); ok {
+			facts.state = state
+			return facts.state
+		}
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return facts.state
@@ -282,24 +523,28 @@ func (facts *providerTitleFacts) readState(ctx context.Context, now time.Time, p
 		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
-		raw, readErr := regularnativefile.ReadLimited(filepath.Join(dir, entry.Name()), 1<<20)
-		if readErr != nil {
-			continue
-		}
-		var state sessionevents.SessionState
-		if json.Unmarshal(raw, &state) != nil || state.Version != sessionevents.StateVersion {
-			continue
-		}
-		if strings.ToLower(strings.TrimSpace(state.Session.Provider)) != provider ||
-			strings.TrimSpace(state.Session.SessionID) != nativeID {
-			continue
-		}
-		if state.LastEventAt >= bestAt {
+		if state, ok := readTitleStateFile(filepath.Join(dir, entry.Name()), provider, nativeID); ok && state.LastEventAt >= bestAt {
 			best, bestAt = state, state.LastEventAt
 		}
 	}
 	facts.state = best
 	return facts.state
+}
+
+func readTitleStateFile(path, provider, nativeID string) (sessionevents.SessionState, bool) {
+	raw, err := regularnativefile.ReadLimited(path, 1<<20)
+	if err != nil {
+		return sessionevents.SessionState{}, false
+	}
+	var state sessionevents.SessionState
+	if json.Unmarshal(raw, &state) != nil || state.Version != sessionevents.StateVersion {
+		return sessionevents.SessionState{}, false
+	}
+	if strings.ToLower(strings.TrimSpace(state.Session.Provider)) != provider ||
+		strings.TrimSpace(state.Session.SessionID) != nativeID {
+		return sessionevents.SessionState{}, false
+	}
+	return state, true
 }
 
 func (facts *providerTitleFacts) readUsage(ctx context.Context, now time.Time, accountRef string) terminaltitle.UsageSnapshot {

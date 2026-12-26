@@ -286,6 +286,7 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
   const providers = [...new Set(items.map((item) => item.Provider).filter(Boolean))].sort();
   const workingCount = items.filter((item) => item.state === 'working').length;
   const waitingCount = items.filter((item) => item.state === 'waiting').length;
+  const warningCount = items.filter((item) => item.state === 'failed' || item.state === 'interrupted').length;
   const focusMissing = focusSessionKey && !items.some((item) => matchesWindow(item, focusSessionKey));
   const currentWindow = discussion && items.find((item) => item.key === discussion.key);
 
@@ -320,6 +321,9 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
             compact
             live="off"
           />
+          {warningCount > 0 && (
+            <SettingStatusTag status="error" label={`异常 ${warningCount}`} compact live="off" />
+          )}
           <Button icon={<ReloadOutlined />} loading={refreshing} onClick={() => void load(true)}>
             刷新
           </Button>
@@ -346,6 +350,9 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
           <span className="session-list-metric">窗口 <strong><AnimatedValue>{items.length}</AnimatedValue></strong></span>
           <span className="session-list-metric"><i className="status-dot status-dot--working" />运行中 <strong><AnimatedValue>{workingCount}</AnimatedValue></strong></span>
           <span className="session-list-metric"><i className="status-dot status-dot--waiting" />等待输入 <strong><AnimatedValue>{waitingCount}</AnimatedValue></strong></span>
+          {warningCount > 0 && (
+            <span className="session-list-metric"><i className="status-dot status-dot--failed" />异常 <strong><AnimatedValue>{warningCount}</AnimatedValue></strong></span>
+          )}
           <span className="session-list-sync" title="每 4 秒自动静默同步">
             <i ref={syncDotRef} className="session-list-sync-dot" aria-hidden="true" />
             <span>SYNC {formatSyncTime(lastSyncedAt)}</span>

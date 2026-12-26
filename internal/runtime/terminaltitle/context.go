@@ -114,8 +114,14 @@ func Build(ctx Context) []Frame {
 		add(strings.TrimSpace(email+" "+plan), false)
 	}
 
-	if question := strings.TrimSpace(ctx.Question); question != "" {
+	question := strings.TrimSpace(ctx.Question)
+	turnState := strings.ToLower(strings.TrimSpace(ctx.TurnState))
+	if question != "" {
 		add("? "+question, true)
+	} else if turnState == "waiting" {
+		// The provider is blocked on the user but the hook did not carry the
+		// question text: keep the attention signal instead of rotating away.
+		add("? 等待回答", true)
 	}
 	if ctx.RetryAttempt > 0 {
 		retry := fmt.Sprintf("↻ retry %d", ctx.RetryAttempt)
@@ -124,7 +130,7 @@ func Build(ctx Context) []Frame {
 		}
 		add(retry, false)
 	}
-	switch strings.ToLower(strings.TrimSpace(ctx.TurnState)) {
+	switch turnState {
 	case "interrupted":
 		add("⚠ interrupted", true)
 	case "failed":
@@ -134,6 +140,8 @@ func Build(ctx Context) []Frame {
 		} else {
 			add("⚠ "+message, true)
 		}
+	case "closed":
+		add("■ 会话已结束", true)
 	}
 	if ctx.ContextPct != nil {
 		add(fmt.Sprintf("context %.0f%%", *ctx.ContextPct), false)

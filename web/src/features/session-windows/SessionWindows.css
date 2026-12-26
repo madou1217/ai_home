@@ -100,6 +100,16 @@
   box-shadow: 0 0 6px color-mix(in srgb, var(--color-info) 50%, transparent);
 }
 
+.status-dot--failed {
+  background: var(--color-danger);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--color-danger) 65%, transparent);
+}
+
+.status-dot--interrupted {
+  background: var(--color-warning);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--color-warning) 60%, transparent);
+}
+
 .status-dot--online {
   background: var(--color-accent);
 }
@@ -193,6 +203,18 @@
   border-color: color-mix(in srgb, var(--color-warning) 44%, var(--color-border)) !important;
 }
 
+.session-card[data-state='failed'] {
+  --session-telemetry: var(--color-danger);
+  --session-line-flash: color-mix(in srgb, var(--color-danger) 16%, transparent);
+  border-color: color-mix(in srgb, var(--color-danger) 46%, var(--color-border)) !important;
+}
+
+.session-card[data-state='interrupted'] {
+  --session-telemetry: var(--color-warning);
+  --session-line-flash: color-mix(in srgb, var(--color-warning) 18%, transparent);
+  border-color: color-mix(in srgb, var(--color-warning) 44%, var(--color-border)) !important;
+}
+
 .session-card[data-state='idle'] {
   --session-telemetry: var(--color-info);
   --session-line-flash: color-mix(in srgb, var(--color-info) 15%, transparent);
@@ -249,6 +271,14 @@
 }
 
 .session-card-status--waiting {
+  color: var(--color-warning);
+}
+
+.session-card-status--failed {
+  color: var(--color-danger);
+}
+
+.session-card-status--interrupted {
   color: var(--color-warning);
 }
 

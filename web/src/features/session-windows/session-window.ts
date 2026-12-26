@@ -1,6 +1,6 @@
 import type { GlobalSessionPreviewEntry, GlobalSessionRow } from '@/services/api';
 
-export type SessionState = 'working' | 'waiting' | 'idle' | 'online';
+export type SessionState = 'working' | 'waiting' | 'failed' | 'interrupted' | 'idle' | 'online';
 
 export interface SessionItem extends GlobalSessionRow {
   key: string;
@@ -28,6 +28,8 @@ function resolveState(row: GlobalSessionRow): { state: SessionState; label: stri
   const turn = String(row.TurnState || '').toLowerCase();
   if (turn === 'working') return { state: 'working', label: '运行中' };
   if (turn === 'waiting') return { state: 'waiting', label: '等待输入' };
+  if (turn === 'failed') return { state: 'failed', label: '失败' };
+  if (turn === 'interrupted') return { state: 'interrupted', label: '已中断' };
   if (turn === 'completed' || turn === 'idle') return { state: 'idle', label: '空闲' };
   return { state: 'online', label: '在线' };
 }
@@ -115,10 +117,12 @@ export function entryRoleClass(entry: GlobalSessionPreviewEntry): string {
 }
 
 export const SESSION_STATE_RANK: Record<SessionState, number> = {
-  working: 0,
-  waiting: 1,
-  online: 2,
-  idle: 3,
+  failed: 0,
+  interrupted: 1,
+  working: 2,
+  waiting: 3,
+  online: 4,
+  idle: 5,
 };
 
 export function compareSessionItems(a: SessionItem, b: SessionItem, focusSessionKey: string): number {

@@ -138,17 +138,19 @@ func maybeRunInTmux(
 			accountIDText = strconv.FormatInt(accountID, 10)
 		}
 		stopTitle = startProviderTerminalTitle(ctx, providerTitleOptions{
-			Home:        aiHomeDir,
-			HostHome:    hostHome,
-			Socket:      socket,
-			Session:     name,
-			Provider:    category,
-			ProjectPath: cwd,
-			AccountRef:  accountRef,
-			AccountID:   accountIDText,
-			Gateway:     gateway,
-			Arguments:   commandArgs,
-			Stdout:      runtime.stdout,
+			Home:          aiHomeDir,
+			HostHome:      hostHome,
+			Socket:        socket,
+			Session:       name,
+			Provider:      category,
+			ProjectPath:   cwd,
+			AccountRef:    accountRef,
+			AccountID:     accountIDText,
+			Gateway:       gateway,
+			Arguments:     commandArgs,
+			Stdout:        runtime.stdout,
+			BaseURL:       lookupOrDefault(runtime.lookupEnv, "AIH_SERVER_BASE_URL", defaultGatewayBaseURL),
+			ManagementKey: lookupOrDefault(runtime.lookupEnv, "AIH_SERVER_MANAGEMENT_KEY", ""),
 		})
 	}
 	defer stopTitle()

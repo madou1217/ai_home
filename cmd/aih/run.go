@@ -627,15 +627,17 @@ func runProviderLaunch(ctx context.Context, providerID string, arguments []strin
 			}
 		}
 		stopTitle = startProviderTerminalTitle(ctx, providerTitleOptions{
-			Home:        aiHomeDir,
-			HostHome:    hostHome,
-			Provider:    providerID,
-			ProjectPath: projectPath,
-			AccountRef:  accountRef,
-			AccountID:   accountIDText,
-			Gateway:     gatewayMode,
-			Arguments:   arguments,
-			Stdout:      runtime.stdout,
+			Home:          aiHomeDir,
+			HostHome:      hostHome,
+			Provider:      providerID,
+			ProjectPath:   projectPath,
+			AccountRef:    accountRef,
+			AccountID:     accountIDText,
+			Gateway:       gatewayMode,
+			Arguments:     arguments,
+			Stdout:        runtime.stdout,
+			BaseURL:       baseURL,
+			ManagementKey: managementKey,
 		})
 	}
 	defer stopTitle()

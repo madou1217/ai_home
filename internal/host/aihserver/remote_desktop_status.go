@@ -2,7 +2,6 @@ package aihserver
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -46,7 +45,7 @@ func (v *desktopStatusView) forBridge(b rd.BridgeStatus) *readview.View[desktopS
 // Loopback serves either the local host or the active remote bridge. Never
 // publish a probe across that boundary or cache live lane/session counters.
 func (r *remoteDesktopRuntime) readDesktopStatus(ctx context.Context) (desktopStatusSample, rd.BridgeStatus, error) {
-	for range 2 {
+	for range 4 {
 		before := r.bridge.LiveStatus()
 		view := r.localStatus.forBridge(before)
 		sample, err := view.Get(ctx, 750*time.Millisecond, 6*time.Second, func(probe context.Context) (desktopStatusSample, error) {
@@ -74,7 +73,10 @@ func (r *remoteDesktopRuntime) readDesktopStatus(ctx context.Context) (desktopSt
 			return sample, bridge, err
 		}
 	}
-	return desktopStatusSample{}, rd.BridgeStatus{}, errors.New("desktop session changed")
+	// A bridge flapping between error/connecting (background auto-reconnect) is
+	// not a status failure: report the freshest bridge state so the panel can
+	// show the retry instead of a 503 error toast.
+	return desktopStatusSample{}, r.bridge.LiveStatus(), nil
 }
 
 func (sample *desktopStatusSample) loadRelayViews(home string) {

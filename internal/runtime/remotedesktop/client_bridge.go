@@ -59,6 +59,13 @@ type BridgeStatus struct {
 	ConnectedAtMs      int64          `json:"connectedAtMs,omitempty"`
 	LastError          string         `json:"lastError,omitempty"`
 	RemoteHostInfo     *LocalHostInfo `json:"remoteHostInfo,omitempty"`
+	// AutoReconnect reports that the user's connect intent is still armed, so a
+	// dropped session (host restart, network change) is retried in the background.
+	AutoReconnect bool `json:"autoReconnect,omitempty"`
+	// ReconnectAttempt counts retries of the current outage (0 when idle).
+	ReconnectAttempt int `json:"reconnectAttempt,omitempty"`
+	// NextReconnectInMs is the remaining wait before the next retry attempt.
+	NextReconnectInMs int64 `json:"nextReconnectInMs,omitempty"`
 }
 
 // ClientBridge manages local loopback Moonlight & Apollo listeners (`127.0.0.1` + `[::1]`)
@@ -74,7 +81,10 @@ type ClientBridge struct {
 	lastReq         ConnectRequest
 	autoReconnect   bool
 	lastErr         string
-	reconnecting    atomic.Bool
+	reconnectCancel context.CancelCauseFunc
+	reconnectActive bool
+	reconnectTries  int
+	reconnectNextAt time.Time
 }
 
 // NewClientBridge initializes an idle multi-path client bridge.
@@ -99,6 +109,9 @@ func (b *ClientBridge) LiveStatus() BridgeStatus {
 	lastErr := b.lastErr
 	connecting := b.connecting
 	revision := b.connectRevision
+	armed := b.autoReconnect
+	tries := b.reconnectTries
+	nextAt := b.reconnectNextAt
 	b.mu.Unlock()
 	if sess == nil {
 		state := "disconnected"
@@ -108,17 +121,30 @@ func (b *ClientBridge) LiveStatus() BridgeStatus {
 		if connecting {
 			state = "connecting"
 		}
-		return BridgeStatus{
+		status := BridgeStatus{
 			ConnectRevision: revision,
 			State:           state,
 			LocalEndpoint:   "127.0.0.1",
 			TCPPorts:        DefaultTCPPorts,
 			UDPPorts:        DefaultUDPPorts,
 			LastError:       lastErr,
+			AutoReconnect:   armed,
 		}
+		if armed {
+			status.ReconnectAttempt = tries
+			if !nextAt.IsZero() {
+				wait := time.Until(nextAt).Milliseconds()
+				if wait < 0 {
+					wait = 0
+				}
+				status.NextReconnectInMs = wait
+			}
+		}
+		return status
 	}
 	status := sess.status()
 	status.ConnectRevision = revision
+	status.AutoReconnect = armed
 	return status
 }
 
@@ -146,6 +172,7 @@ func (b *ClientBridge) Disconnect() {
 	b.session = nil
 	b.connectRevision = randomHex(16)
 	b.autoReconnect = false
+	b.stopReconnectLoopLocked()
 	if b.connectCancel != nil {
 		b.connectCancel(ErrConnectCanceled)
 	}
@@ -155,6 +182,17 @@ func (b *ClientBridge) Disconnect() {
 	if sess != nil {
 		sess.close()
 	}
+}
+
+// stopReconnectLoopLocked cancels the background retry loop. Caller holds b.mu.
+func (b *ClientBridge) stopReconnectLoopLocked() {
+	if b.reconnectCancel != nil {
+		b.reconnectCancel(ErrConnectCanceled)
+		b.reconnectCancel = nil
+	}
+	b.reconnectActive = false
+	b.reconnectTries = 0
+	b.reconnectNextAt = time.Time{}
 }
 
 func (b *ClientBridge) closeExistingForReconnect() {
@@ -168,20 +206,133 @@ func (b *ClientBridge) closeExistingForReconnect() {
 }
 
 func (b *ClientBridge) triggerAutoReconnect(failedSess *clientSession) {
-	if !b.reconnecting.CompareAndSwap(false, true) {
+	b.mu.Lock()
+	armed := b.autoReconnect && (b.session == nil || b.session == failedSess) && b.lastReq.ResolveRoutes != nil
+	stale := (*clientSession)(nil)
+	if armed && b.session == failedSess {
+		// Detach the dead session before the retry loop starts; connect() would
+		// otherwise see a live pointer and stand down.
+		stale = b.session
+		b.session = nil
+	}
+	if armed && b.lastErr == "" {
+		b.lastErr = "all_multipath_lanes_disconnected"
+	}
+	b.mu.Unlock()
+	if stale != nil {
+		stale.close()
+	}
+	if armed {
+		b.startReconnectLoop(nil)
+	}
+}
+
+// Reconnect backoff: fast enough to recover from a host restart within seconds,
+// capped so a long outage never floods the network with connect storms.
+const (
+	reconnectBackoffBase = 2 * time.Second
+	reconnectBackoffMax  = 10 * time.Second
+)
+
+func reconnectDelay(attempt int) time.Duration {
+	if attempt < 1 {
+		attempt = 1
+	}
+	delay := reconnectBackoffBase
+	for i := 1; i < attempt && delay < reconnectBackoffMax; i++ {
+		delay *= 2
+	}
+	if delay > reconnectBackoffMax {
+		delay = reconnectBackoffMax
+	}
+	return delay
+}
+
+// retryableConnectError distinguishes transient transport/host outages (host
+// restarting, network changed, lanes torn down) from configuration mistakes the
+// retry loop can never fix.
+func retryableConnectError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ErrConnectCanceled) {
+		return false
+	}
+	msg := err.Error()
+	for _, terminal := range []string{
+		"target_server_profile_incomplete",
+		"远端主机身份不匹配",
+		"invalid_profile",
+	} {
+		if strings.Contains(msg, terminal) {
+			return false
+		}
+	}
+	return true
+}
+
+// startReconnectLoop arms the background retry loop (idempotent). cause is the
+// error that dropped the session; nil when the loop itself observed a failure.
+func (b *ClientBridge) startReconnectLoop(cause error) {
+	b.mu.Lock()
+	if !b.autoReconnect || b.reconnectActive || b.lastReq.ResolveRoutes == nil {
+		b.mu.Unlock()
 		return
 	}
-	go func() {
-		defer b.reconnecting.Store(false)
+	ctx, cancel := context.WithCancelCause(context.Background())
+	b.reconnectCancel = cancel
+	b.reconnectActive = true
+	b.reconnectTries = 0
+	b.reconnectNextAt = time.Time{}
+	if cause != nil {
+		b.lastErr = cause.Error()
+	}
+	b.mu.Unlock()
+	go b.reconnectLoop(ctx)
+}
+
+// reconnectLoop retries the last connect request until it succeeds, the user
+// disconnects, or a terminal configuration error appears.
+func (b *ClientBridge) reconnectLoop(ctx context.Context) {
+	defer func() {
 		b.mu.Lock()
-		shouldReconnect := b.autoReconnect && (b.session == nil || b.session == failedSess) && b.lastReq.ResolveRoutes != nil
-		req, revision := b.lastReq, b.connectRevision
+		b.reconnectActive = false
+		b.reconnectCancel = nil
+		b.reconnectTries = 0
+		b.reconnectNextAt = time.Time{}
 		b.mu.Unlock()
-		if !shouldReconnect {
+	}()
+	for attempt := 1; ; attempt++ {
+		delay := reconnectDelay(attempt)
+		b.mu.Lock()
+		if !b.autoReconnect || b.session != nil || b.lastReq.ResolveRoutes == nil {
+			b.mu.Unlock()
 			return
 		}
-		_, _ = b.connect(context.Background(), req, revision)
-	}()
+		b.reconnectTries = attempt
+		b.reconnectNextAt = time.Now().Add(delay)
+		b.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		b.mu.Lock()
+		if !b.autoReconnect || b.session != nil {
+			b.mu.Unlock()
+			return
+		}
+		req, revision := b.lastReq, b.connectRevision
+		b.reconnectNextAt = time.Time{}
+		b.mu.Unlock()
+		_, err := b.connect(ctx, req, revision)
+		if err == nil || errors.Is(err, ErrConnectCanceled) || ctx.Err() != nil {
+			return
+		}
+		if !retryableConnectError(err) {
+			return
+		}
+	}
 }
 
 // PrepareConnect captures the generation before the caller reads the request
@@ -192,6 +343,10 @@ func (b *ClientBridge) triggerAutoReconnect(failedSess *clientSession) {
 func (b *ClientBridge) PrepareConnect() (string, func(context.Context, ConnectRequest) (BridgeStatus, error)) {
 	b.mu.Lock()
 	revision := b.connectRevision
+	// A connect request is a durable intent: the user wants this desktop channel
+	// up, so a failure right now (host restarting, Wi-Fi change) is retried by
+	// the guard instead of leaving the panel stuck in "error".
+	b.autoReconnect = true
 	b.mu.Unlock()
 	return revision, func(ctx context.Context, req ConnectRequest) (BridgeStatus, error) {
 		return b.connect(ctx, req, revision)
@@ -220,6 +375,13 @@ func (b *ClientBridge) connect(ctx context.Context, req ConnectRequest, revision
 	ctx, cancelConnect := context.WithCancelCause(deadlineCtx)
 	b.connectCancel, b.connecting, b.lastErr = cancelConnect, true, ""
 	b.mu.Unlock()
+	// Runs after the status-normalising defer below, so `err` already reflects
+	// cancellation: only genuine failures arm the background retry loop.
+	defer func() {
+		if err != nil {
+			b.startReconnectLoop(err)
+		}
+	}()
 	defer func() {
 		b.mu.Lock()
 		canceled := errors.Is(context.Cause(ctx), ErrConnectCanceled)
@@ -477,6 +639,8 @@ func (b *ClientBridge) connect(ctx context.Context, req ConnectRequest, revision
 	b.lastReq = req
 	b.autoReconnect = true
 	b.lastErr = ""
+	// A live session supersedes any background retry still sleeping in backoff.
+	b.stopReconnectLoopLocked()
 	b.mu.Unlock()
 
 	sess.onNeedReconnect = func() {

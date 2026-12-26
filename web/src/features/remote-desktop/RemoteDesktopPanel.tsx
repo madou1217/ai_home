@@ -18,6 +18,7 @@ import {
   ReloadOutlined,
   SafetyCertificateOutlined,
   SettingOutlined,
+  SyncOutlined,
   ThunderboltOutlined
 } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
@@ -462,6 +463,19 @@ function RemoteDesktopWorkspace() {
           </Button>
         </Space>
       </header>
+
+      {bridge?.autoReconnect && !connected ? (
+        <InlineNote tone="warning">
+          <Space size={6}>
+            <SyncOutlined spin={connectionPending} />
+            <span>
+              自动重连中
+              {bridge.reconnectAttempt ? `（第 ${bridge.reconnectAttempt} 次）` : ''}
+              {bridge.nextReconnectInMs ? `，约 ${Math.max(1, Math.round(bridge.nextReconnectInMs / 1000))} 秒后重试` : ''}
+            </span>
+          </Space>
+        </InlineNote>
+      ) : null}
 
       {bridge?.lastError && !connected ? (
         <InlineNote tone="error">最近连接异常：{bridge.lastError}</InlineNote>

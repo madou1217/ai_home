@@ -101,6 +101,12 @@ export interface RemoteDesktopBridgeStatus {
   connectedAtMs?: number;
   lastError?: string;
   remoteHostInfo?: RemoteDesktopLocalInfo;
+  /** User connect intent is still armed; dropped sessions are retried automatically. */
+  autoReconnect?: boolean;
+  /** Retry counter of the current outage (0 = idle). */
+  reconnectAttempt?: number;
+  /** Remaining wait before the next retry attempt. */
+  nextReconnectInMs?: number;
 }
 
 export interface RemoteDesktopHostSession {

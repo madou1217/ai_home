@@ -458,3 +458,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 不再拆短重跑以避开时钟守卫。已向用户请求一次原Ubuntu-22.04的15分钟可逆timesyncd临停验证（保留Hyper-V同步、验证后恢复、不永久disable/改NTP/改时钟/重启WSL）；尚未实施，明确授权前不改全局服务。双同步来源是已取证风险配置，仍未把原5.57/5.24/5.02秒漂移的底层因果宣称为已证明或已修复。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-b11-exact-continuation-20261226/collected-terminal-v1/`、`w6-b11-exact-status-1357/attempts/6e5808ac51c0133251569881a6b7dc259951040a5c20de7fcb8568aa1d735b3a/`及`w6-b11-exact-pending-state-1400/attempts/86cf358b586e07810d759bc68be17a41ce3327d97255030677d0f46709788128/`。末项39515B原stdout SHA `95d92fda420770ac4ba1c0546d95ea727436e81c034187dc21614ee61c38a3ec`；本阶段仅台账新增hunk交付，未更改产品或同伴源码、未新增测试用例。
+
+
+## 2026-12-26 14:13 独立安装跨boot只读重验通过，正常Close校准仍待单独执行
+
+- 另一次单次许可下，对原API-cancel独立安装执行真实只读重验；14:13:31.849335 +08:00采样的44项源像前后相同，且精确等于原已签收终态。12件历史文件长度/SHA全部匹配，未改写原失败、取消或容量证据。
+- 当前boot为`17f44bbe-c5a8-4dc2-89bb-6af712a98b89`；原历史claim实际对象为dev2096/inode285074/275B/0600，同FD独占锁取得、校验和释放均完成。旧PID7616只属于旧boot；本次不把跨boot对象匹配称为历史运行连续性，也不保证未来源状态不变。
+- 原CLI SHA仍为`776bf0e66c5d9571e947a741d838fd95a281b2982a951593581c1f35f3001267`。stock strace和time仅读取并封口长度/SHA，未执行；未运行产品或故障操作、未mount、未修改时钟/服务，`eligible=false`。
+- 原stdout13578B、SHA `ecfec0e5d557e402e1ae8f26353c3137c2b56ba34db744a95b90a8a447bb9cf8`。exit0、SSH已回收、双PIPE EOF、同FD hash/fsync及本地claim释放均核对。stderr260B的WSL localhost proxy/NAT警告原样保留，未写成空stderr。
+- 独立结论为`PASS_LIMITED_READONLY_CROSSBOOT_SOURCE_REQUALIFICATION`，仅接受此时点的只读源重验。原A/B各2204行、各2代只是本次相同源像对应的既有验收事实，不冒充新一轮原生capacity测量；正常返回路径的Close-only故障与完整ctx矩阵仍未通过。
+- 下一步是另审无故障close-entry-delay原生校准及真实FD生命周期，不能凭本次只读票运行native、mount或故障。fullscale/natural原状态保留；未获明确授权前不改timesyncd，完整W6及W7→RemoteFS→R16→R17→R18继续开放。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-normal-close-source-requalification-20261226/`，包括`source-review.json`、`result-independent-review.json`及`attempts/fe24766a15787487160f073453cb7577140640a976378ba1fb72b321d47e5112/outcome-f323b9a8-e73a-4b67-8536-b94466777142.json`。只提交本台账新增hunk，不含运行工件、测试用例、产品或同伴修改。

@@ -94,9 +94,14 @@ func check(aiHomeDir string, manual bool) Status {
 	// Clash core 日志。因此以真实连通性作为主判据：TUN 启用时连续两次探测失败
 	// 就进入修复。日志标记仍保留给有权限的场景做提前发现。
 	if status.State == "healthy" && status.TUNEnabled {
-		if probeInternet() {
+		switch {
+		case !clashTunAdapterUp():
+			status.State = "detected"
+			status.Message = "Clash TUN 适配器未运行，准备自动修复"
+			status.Attempt = 1
+		case probeInternet():
 			consecutiveProbeFailure = 0
-		} else {
+		default:
 			consecutiveProbeFailure++
 			if consecutiveProbeFailure >= 2 {
 				status.State = "detected"
@@ -322,6 +327,14 @@ func waitHealthy(limit time.Duration) bool {
 		time.Sleep(3 * time.Second)
 	}
 	return probeInternet()
+}
+
+func clashTunAdapterUp() bool {
+	output, err := runPowerShell(`$a = Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceDescription -match 'Meta Tunnel' -and $_.Status -eq 'Up' } | Select-Object -First 1; if ($a) { Write-Output 'UP' } else { Write-Output 'DOWN' }`)
+	if err != nil {
+		return false
+	}
+	return strings.Contains(strings.ToUpper(strings.TrimSpace(output)), "UP")
 }
 
 func probeInternet() bool {

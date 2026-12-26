@@ -155,6 +155,18 @@ func Install(ctx context.Context, options Options) (result Result, resultErr err
 		}
 		o.PackageRoot = stableRoot
 	}
+	previousPackageRoot := ""
+	if receipt, receiptErr := ReadReceipt(o.Home); receiptErr == nil {
+		previousPackageRoot = receipt.PackageRoot
+	}
+	journalStarted := false
+	// 失败钩子（早于事务记录）：新版本还没生效，解包目录只是本次尝试的残留。
+	defer func() {
+		if resultErr == nil || journalStarted {
+			return
+		}
+		cleanupFailedPackage(o, previousPackageRoot)
+	}()
 	lock, err := os.OpenFile(filepath.Join(o.Home, "run", "distribution-install.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return result, err
@@ -247,6 +259,7 @@ func Install(ctx context.Context, options Options) (result Result, resultErr err
 		return result, err
 	}
 	// The rollback guard is installed before any service or data mutation.
+	journalStarted = true
 	defer func() {
 		if resultErr == nil || j.Phase == "complete" {
 			return
@@ -256,9 +269,10 @@ func Install(ctx context.Context, options Options) (result Result, resultErr err
 		rollbackErr := rollback(context.WithoutCancel(ctx), o, &j, jp)
 		if rollbackErr != nil {
 			resultErr = errors.Join(resultErr, fmt.Errorf("原版本恢复未完成，备份保留于 %s: %w", tx, rollbackErr))
-		} else {
-			resultErr = fmt.Errorf("安装未完成，原版本及数据已恢复（%s）: %w", tx, resultErr)
+			return
 		}
+		resultErr = fmt.Errorf("安装未完成，原版本及数据已恢复: %w", resultErr)
+		cleanupRolledBackAttempt(o, tx, previousPackageRoot)
 	}()
 	fmt.Fprintln(o.Output, "[aih] 正在保存旧版本并安全停止后台服务…")
 	if o.Service {
@@ -387,7 +401,7 @@ func Install(ctx context.Context, options Options) (result Result, resultErr err
 	result.Receipt = receipt
 	result.Message = "安装完成，账号、配置和会话数据已保留"
 	// Use this transaction's installed receipt for both package and backup retention.
-	if gcReport, gcErr := PruneArtifactsLocked(PruneOptions{Home: o.Home, MinAge: 10 * time.Minute, DedupeSameVersion: true, KeepAllBackups: o.KeepBackup}); gcErr == nil {
+	if gcReport, gcErr := PruneArtifactsLocked(PruneOptions{Home: o.Home, MinAge: 10 * time.Minute, DedupeSameVersion: true, DisablePrevious: !o.KeepBackup, KeepAllBackups: o.KeepBackup}); gcErr == nil {
 		if len(gcReport.Removed) > 0 {
 			fmt.Fprintf(o.Output, "[aih] 已清理 %d 份历史发行文件（释放 %d MB）\n", len(gcReport.Removed), gcReport.FreedBytes/(1<<20))
 		}

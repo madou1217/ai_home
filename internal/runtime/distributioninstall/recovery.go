@@ -39,7 +39,7 @@ func recoverJournal(ctx context.Context, o Options, path string) error {
 	return rollback(ctx, o, &j, path)
 }
 func rollback(ctx context.Context, o Options, j *journal, jp string) error {
-	op, cancel := context.WithTimeout(ctx, 90*time.Second)
+	op, cancel := context.WithTimeout(ctx, 180*time.Second)
 	defer cancel()
 	h := platformHooks{}
 	o.Service = j.ServiceRequested
@@ -55,7 +55,7 @@ func rollback(ctx context.Context, o Options, j *journal, jp string) error {
 			return err
 		}
 		if o.Service {
-			if err := h.Restore(op, o, j.Service); err != nil {
+			if err := restoreService(op, h, o, j.Service); err != nil {
 				return err
 			}
 			return verifyRestored(op, o, j.Service)
@@ -145,11 +145,29 @@ func rollback(ctx context.Context, o Options, j *journal, jp string) error {
 		return err
 	}
 	if o.Service {
-		if err := h.Restore(op, o, j.Service); err != nil {
+		if err := restoreService(op, h, o, j.Service); err != nil {
 			return err
 		}
 		return verifyRestored(op, o, j.Service)
 	}
 
+	return nil
+}
+
+// restoreService 恢复旧服务快照；失败后等待片刻重试一次，避免一次瞬时控制失败
+// 就把“原版本恢复未完成”留给用户。
+func restoreService(ctx context.Context, hooks platformHooks, o Options, saved serviceSnapshot) error {
+	restoreErr := hooks.Restore(ctx, o, saved)
+	if restoreErr == nil {
+		return nil
+	}
+	select {
+	case <-ctx.Done():
+		return restoreErr
+	case <-time.After(5 * time.Second):
+	}
+	if retryErr := hooks.Restore(ctx, o, saved); retryErr != nil {
+		return errors.Join(restoreErr, retryErr)
+	}
 	return nil
 }

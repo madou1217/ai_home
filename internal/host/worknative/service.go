@@ -9,8 +9,8 @@ import (
 	"runtime"
 	"strings"
 
-	appprojection "github.com/madou1217/ai_home/application/accountprojection"
 	"github.com/madou1217/ai_home/application/accountcredentials"
+	appprojection "github.com/madou1217/ai_home/application/accountprojection"
 	accountapp "github.com/madou1217/ai_home/application/accounts"
 	"github.com/madou1217/ai_home/application/providerlaunch"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
@@ -20,6 +20,7 @@ import (
 	runtimeprojection "github.com/madou1217/ai_home/internal/runtime/accountprojection"
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
 	"github.com/madou1217/ai_home/internal/runtime/providercli/sessionchat"
+	"github.com/madou1217/ai_home/internal/runtime/toolkit/apps"
 )
 
 type Store interface {
@@ -88,7 +89,18 @@ func New(opts Options) (*Service, error) {
 		return nil, err
 	}
 	registry := providerstorage.New()
-	projection, err := runtimeprojection.New(runtimeprojection.Options{AIHomeDir: opts.AIHomeDir, Policies: registry, Materializers: registry.Materializers(), Linker: runtimeprojection.NewLinker(), Credentials: opts.Store, HomeRoots: providerstorage.HomeRoots()})
+	projection, err := runtimeprojection.New(runtimeprojection.Options{
+		AIHomeDir:     opts.AIHomeDir,
+		Policies:      registry,
+		Materializers: registry.Materializers(),
+		Linker:        runtimeprojection.NewLinker(),
+		Credentials:   opts.Store,
+		HomeRoots:     providerstorage.HomeRoots(),
+		// A new fake-HOME projection inherits the managed session hooks the
+		// host has enabled; uninstall removes them from the host, so launches
+		// never resurrect hooks the user turned off.
+		OnPrepared: apps.ProjectionHookSeeder(apps.Options{Catalog: opts.Catalog}),
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -57,6 +57,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/providercli"
 	"github.com/madou1217/ai_home/internal/runtime/providersettings"
 	"github.com/madou1217/ai_home/internal/runtime/pty"
+	"github.com/madou1217/ai_home/internal/runtime/toolkit/apps"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/permissionlaunch"
 )
 
@@ -400,7 +401,7 @@ func New(ctx context.Context, options Options) (*App, error) {
 	}
 	var provisioner appprojection.Provisioner
 	if store != nil {
-		provisioner, err = newProjectionProvisioner(options.AIHomeDir, store)
+		provisioner, err = newProjectionProvisioner(options.AIHomeDir, store, catalog)
 		if err != nil {
 			return fail("创建账号投影执行器失败", err)
 		}
@@ -498,6 +499,7 @@ func New(ctx context.Context, options Options) (*App, error) {
 func newProjectionProvisioner(
 	aiHomeDir string,
 	store accountapp.CredentialVersionStore,
+	catalog *providers.Catalog,
 ) (appprojection.Provisioner, error) {
 	registry := providerstorage.New()
 	return runtimeprojection.New(runtimeprojection.Options{
@@ -507,6 +509,10 @@ func newProjectionProvisioner(
 		Linker:        runtimeprojection.NewLinker(),
 		Credentials:   store,
 		HomeRoots:     providerstorage.HomeRoots(),
+		// New fake-HOME projections get the managed session hooks the host
+		// already enabled, so a freshly added account reports its sessions
+		// without asking the user to install hooks again.
+		OnPrepared: apps.ProjectionHookSeeder(apps.Options{Catalog: catalog}),
 	})
 }
 

@@ -21,6 +21,7 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"github.com/madou1217/ai_home/internal/runtime/accountprojection"
 	"github.com/madou1217/ai_home/internal/runtime/storagepolicy"
+	"github.com/madou1217/ai_home/internal/runtime/toolkit/apps"
 )
 
 type rollbackSnapshot struct {
@@ -254,6 +255,10 @@ func materializeDesktopAuth(
 			Materializers: registry.Materializers(),
 			Linker:        accountprojection.NewLinker(),
 			HomeRoots:     providerstorage.HomeRoots(),
+			// Desktop launches use the same projections as CLI launches, so a
+			// project that has hooks enabled must carry them into the account
+			// HOME here too.
+			OnPrepared: apps.ProjectionHookSeeder(apps.Options{}),
 		})
 		if err == nil {
 			_, err = prov.Prepare(ctx, appprojection.Request{

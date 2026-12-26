@@ -1,6 +1,7 @@
 package apps
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"sort"
@@ -91,4 +92,65 @@ func firstHookTarget(targets []string) string {
 		return ""
 	}
 	return targets[0]
+}
+
+// ProjectionHookSeeder is the projection-executor callback that seeds the
+// managed hooks into one freshly prepared fake-HOME projection. The host
+// document is the on/off switch: an explicit uninstall removes it from the
+// host, so a later launch must not resurrect hooks the user turned off.
+func ProjectionHookSeeder(opts Options) func(context.Context, appprojection.Request, appprojection.Result) error {
+	return func(ctx context.Context, request appprojection.Request, result appprojection.Result) error {
+		seed := opts
+		if hostHome := strings.TrimSpace(request.HostHomeDir); hostHome != "" {
+			seed.HostHomeDir = hostHome
+		}
+		if aiHome := strings.TrimSpace(request.AIHomeDir); aiHome != "" {
+			seed.AIHomeDir = aiHome
+		}
+		_, err := EnsureProjectionHook(ctx, request.ProviderID, result.Root, seed)
+		return err
+	}
+}
+
+// EnsureProjectionHook writes the managed hook document into one projection
+// root, but only while the host document still carries the managed handlers.
+// A Provider without a per-HOME hook document (or with the host XDG plugin) is
+// a no-op, so a launch never invents configuration the user did not enable.
+func EnsureProjectionHook(ctx context.Context, provider, projectionRoot string, opts Options) (bool, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+	}
+	profile := resolveProviderHookProfile(resolveCatalog(opts), provider)
+	if !profile.supported || len(profile.target) == 0 ||
+		profile.adapter == providers.HookAdapterOpenCodePlugin || profile.featureFlag {
+		return false, nil
+	}
+	// Only Providers whose CLI runs with an account HOME can read a per-account
+	// document; everything else keeps its single host file.
+	if policy, ok := providerPolicies().Policy(profile.provider); !ok || policy.Mode != fakeHomeProjection {
+		return false, nil
+	}
+	root := strings.TrimSpace(projectionRoot)
+	if root == "" {
+		return false, nil
+	}
+	if len(opts.HookEvents) > 0 {
+		profile.events = uniqueStrings(opts.HookEvents)
+	}
+	hostTarget := hookTargetPath(profile, opts)
+	if hostTarget == "" {
+		return false, nil
+	}
+	hostState, err := diagnoseHookTarget(profile, hostTarget, nil)
+	if err != nil {
+		return false, err
+	}
+	if !hostState.installed {
+		return false, nil
+	}
+	hookName := nonEmpty(strings.TrimSpace(opts.HookName), agyManagedHookName)
+	target := joinPlatformPath(resolvePlatform(opts), append([]string{root}, profile.target...)...)
+	return updateHookFile(target, false, hookInstallTransform(profile, hookName, profile.provider, opts))
 }

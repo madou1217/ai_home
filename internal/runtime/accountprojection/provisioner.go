@@ -38,6 +38,10 @@ type Options struct {
 	// HomeRoots 是所有 CLI 在 HOME 下的根目录（Provider 合同推导，HOME 相对段）。
 	// fake HOME 里出现其它 CLI 的根目录时，投影默认把它指回宿主。
 	HomeRoots [][]string
+	// OnPrepared 在 fake HOME 投影就绪（含 Materialize）后调用一次，用于把
+	// 宿主侧配置（例如托管会话 Hook）补进新投影。它是 best-effort：辅助配置
+	// 写失败不能阻止会话启动，缺口由 Hook 诊断面报告并在下次启动重试。
+	OnPrepared func(ctx context.Context, request appprojection.Request, result appprojection.Result) error
 }
 
 // Provisioner 是 application/accountprojection.Provisioner 的通用实现。
@@ -49,6 +53,7 @@ type Provisioner struct {
 	credentials   accountapp.CredentialVersionStore
 	now           func() time.Time
 	homeRoots     [][]string
+	onPrepared    func(ctx context.Context, request appprojection.Request, result appprojection.Result) error
 }
 
 var _ appprojection.Provisioner = (*Provisioner)(nil)
@@ -81,6 +86,7 @@ func New(options Options) (*Provisioner, error) {
 		credentials:   options.Credentials,
 		now:           now,
 		homeRoots:     clonePathSegments(options.HomeRoots),
+		onPrepared:    options.OnPrepared,
 	}, nil
 }
 
@@ -172,12 +178,33 @@ func (provisioner *Provisioner) Prepare(
 		}
 		env = merged
 	}
-	return appprojection.Result{
+	result := appprojection.Result{
 		Root:     root,
 		Mode:     policy.Mode,
 		PolicyID: providerID,
 		SetEnv:   env,
-	}, nil
+	}
+	provisioner.prepareAuxiliary(ctx, request, policy, result)
+	return result, nil
+}
+
+// prepareAuxiliary seeds host-side configuration that lives inside the
+// projection. It runs after the credential materialization so a failed seed
+// never leaves a half-written auth file, and it ignores the error on purpose:
+// the session must start even when an auxiliary file cannot be written. The
+// hook diagnosis includes projection targets, so the gap stays observable and
+// the next launch retries.
+func (provisioner *Provisioner) prepareAuxiliary(
+	ctx context.Context,
+	request appprojection.Request,
+	policy appprojection.Policy,
+	result appprojection.Result,
+) {
+	if provisioner.onPrepared == nil || policy.Mode != appprojection.ModeFakeHome ||
+		request.Purpose == appprojection.PurposeLogin || strings.TrimSpace(result.Root) == "" {
+		return
+	}
+	_ = provisioner.onPrepared(ctx, request, result)
 }
 
 // Capture 把投影里被客户端续期的凭据按代际和 CAS 写回账号库。

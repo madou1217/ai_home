@@ -1,8 +1,10 @@
-import { memo, useState, useCallback, useMemo, type ReactNode } from 'react';
+import { lazy, memo, Suspense, useState, useCallback, useMemo, type ReactNode } from 'react';
 import { CopyOutlined, CheckOutlined } from '@ant-design/icons';
 import { message } from 'antd';
 import styles from './message-bubble.module.css';
 import { writeClipboardText } from '@/utils/clipboard';
+
+const HighlightedCode = lazy(() => import('@/components/code/HighlightedCode'));
 
 interface Props {
   code: string;
@@ -76,7 +78,13 @@ export const CodeBlock = memo(function CodeBlock({
         </button>
       </div>
       <pre className={styles.codeBlockContent}>
-        <code>{children ?? cleanCode}</code>
+        <code>
+          {children ?? (
+            <Suspense fallback={cleanCode}>
+              <HighlightedCode body={cleanCode} language={language} skin={variant} />
+            </Suspense>
+          )}
+        </code>
       </pre>
     </div>
   );

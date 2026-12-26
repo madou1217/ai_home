@@ -1,76 +1,124 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Empty, Spin, Tag } from 'antd';
-import { BranchesOutlined, ReloadOutlined } from '@ant-design/icons';
+import { Empty, Select, Spin, Switch, Tag, Tooltip } from 'antd';
+import { BranchesOutlined, EyeOutlined, ReloadOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import FileTypeIcon from '@/components/chat/FileTypeIcon';
-import { gitReviewAPI } from '@/services/api';
-import type { GitChangedFile, GitSummary } from '@/services/api';
-import styles from '../project-workbench.module.css';
+import UnifiedDiffViewer from '@/components/code/UnifiedDiffViewer';
+import HudStateView from '@/components/hud/HudStateView';
 import InlineNote from '@/components/ui/InlineNote';
+import { gitReviewAPI } from '@/services/api';
+import type { GitChangedFile, GitSummary, GitWorktree } from '@/services/api';
+import styles from '../project-workbench.module.css';
 import CheckpointList from './CheckpointList';
 
 interface Props {
   projectPath: string;
+  worktreePath?: string;
+  worktrees?: GitWorktree[];
+  onSelectWorktree?: (worktreePath: string) => void;
+  onOpenFile?: (relPath: string) => void;
   mobile?: boolean;
-  // 三栏栏工具行集成：刷新动作与分支 chip 上移到栏头，传入后即隐藏面板内标题栏。
   registerRefresh?: (refresh: () => void) => void;
   onSummaryChange?: (summary: GitSummary | null) => void;
-  /** 当前会话的 canonical id：有则显示每轮检查点与撤销。 */
   sessionId?: string;
 }
 
-export default function ReviewPanel(props: Props) {
-  return <ProjectReview key={props.projectPath} {...props} />;
+function splitFilePath(fullPath: string): { name: string; dir: string } {
+  const slash = fullPath.lastIndexOf('/');
+  if (slash < 0) return { name: fullPath, dir: '' };
+  return { name: fullPath.slice(slash + 1), dir: fullPath.slice(0, slash) };
 }
 
-function ProjectReview({ projectPath, mobile, registerRefresh, onSummaryChange, sessionId }: Props) {
+function statusTone(file: GitChangedFile): 'warn' | 'ok' | 'err' | 'info' | 'violet' {
+  if (file.untracked || file.status.includes('?')) return 'info';
+  if (file.status.includes('D')) return 'err';
+  if (file.status.includes('A')) return 'ok';
+  if (file.status.includes('R') || file.status.includes('C')) return 'violet';
+  return 'warn';
+}
+
+function worktreeLabel(wt: GitWorktree): string {
+  const branch = wt.detached ? `detached@${(wt.head || '').slice(0, 7)}` : (wt.branch || 'HEAD');
+  const tag = wt.main ? '主' : 'WT';
+  const dir = wt.path.split(/[\\/]/).pop() || wt.path;
+  return `${branch} (${tag} · ${dir})`;
+}
+
+export default function ReviewPanel(props: Props) {
+  return <ProjectReview key={`${props.projectPath}::${props.worktreePath || ''}`} {...props} />;
+}
+
+function ProjectReview({
+  projectPath,
+  worktreePath,
+  worktrees = [],
+  onSelectWorktree,
+  onOpenFile,
+  mobile,
+  registerRefresh,
+  onSummaryChange,
+  sessionId,
+}: Props) {
+  const isLinkedWorktree = Boolean(worktreePath && worktreePath !== projectPath);
   const [summary, setSummary] = useState<GitSummary | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
-  // 非 Git 项目是正常状态：单独标记，渲染空态而不是错误提示。
   const [notRepo, setNotRepo] = useState(false);
   const [selected, setSelected] = useState<{ file: GitChangedFile; staged: boolean } | null>(null);
   const [diff, setDiff] = useState('');
   const [diffLoading, setDiffLoading] = useState(false);
+  const [softWrap, setSoftWrap] = useState(false);
   const [truncated, setTruncated] = useState(false);
 
   const summarySeq = useRef(0);
   const diffSeq = useRef(0);
+  const hasLoadedRef = useRef(false);
   const [revision, setRevision] = useState(0);
+
   const refresh = useCallback(async () => {
     const seq = ++summarySeq.current;
-    setLoading(true);
+    if (!hasLoadedRef.current) setLoading(true);
+    else setRefreshing(true);
     setError('');
     try {
-      const next = await gitReviewAPI.summary(projectPath);
+      const next = await gitReviewAPI.summary(projectPath, isLinkedWorktree ? worktreePath : undefined);
       if (seq !== summarySeq.current) return;
+      hasLoadedRef.current = true;
       setSummary(next);
       setNotRepo(false);
     } catch (err) {
       if (seq !== summarySeq.current) return;
-      setSummary(null);
       const payload = (err as { response?: { data?: { error?: string; message?: string } } } | null)?.response?.data;
       const message = String(payload?.message || (err as Error)?.message || err);
       const isNotRepo = payload?.error === 'not_a_git_repository' || /not a git repository/i.test(message);
       setNotRepo(isNotRepo);
+      if (isNotRepo) setSummary(null);
       setError(isNotRepo ? '' : message);
+    } finally {
+      if (seq === summarySeq.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-    setLoading(false);
-  }, [projectPath]);
+  }, [projectPath, isLinkedWorktree, worktreePath]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
   const refreshAll = useCallback(() => {
-    ++diffSeq.current;
-    setSelected(null);
     setRevision((value) => value + 1);
     void refresh();
   }, [refresh]);
 
-  // 向栏工具行暴露刷新动作与分支信息（仅三栏宿主传入）。
   useEffect(() => {
     registerRefresh?.(refreshAll);
   }, [registerRefresh, refreshAll]);
-  useEffect(() => { onSummaryChange?.(summary); }, [onSummaryChange, summary]);
+
+  useEffect(() => {
+    onSummaryChange?.(summary);
+  }, [onSummaryChange, summary]);
 
   const groups = useMemo(() => {
     const files = summary?.files || [];
@@ -87,7 +135,12 @@ function ProjectReview({ projectPath, mobile, registerRefresh, onSummaryChange, 
     setDiffLoading(true);
     setDiff('');
     try {
-      const result = await gitReviewAPI.diff(projectPath, file.path, staged);
+      const result = await gitReviewAPI.diff(
+        projectPath,
+        file.path,
+        staged,
+        isLinkedWorktree ? worktreePath : undefined
+      );
       if (seq !== diffSeq.current) return;
       setDiff(result.content);
       setTruncated(result.truncated);
@@ -95,66 +148,209 @@ function ProjectReview({ projectPath, mobile, registerRefresh, onSummaryChange, 
       if (seq !== diffSeq.current) return;
       setDiff(`无法加载 diff: ${String((err as Error)?.message || err)}`);
       setTruncated(false);
+    } finally {
+      if (seq === diffSeq.current) setDiffLoading(false);
     }
-    setDiffLoading(false);
-  }, [projectPath]);
+  }, [projectPath, isLinkedWorktree, worktreePath]);
+
+  const activeWorktreeValue = useMemo(() => {
+    if (isLinkedWorktree && worktreePath) return worktreePath;
+    const match = worktrees.find((wt) => wt.path === projectPath) || worktrees.find((wt) => wt.main) || worktrees[0];
+    return match?.path || '';
+  }, [isLinkedWorktree, worktreePath, worktrees, projectPath]);
+
+  const showWorktreeSwitcher = worktrees.length > 1 && Boolean(onSelectWorktree);
 
   const diffView = (
-    // 未选中文件时是空态：用常规表面色，避免整 pane 黑底吞掉 Empty 语义。
     <section className={`${styles.diffPane} ${selected ? '' : styles.diffPaneEmpty}`}>
-      {!selected ? <Empty description="选择变更文件查看 Diff" /> : diffLoading ? <Spin /> : (
+      {!selected ? (
+        <HudStateView
+          compact
+          code="REVIEW // DIFF"
+          title="选择变更文件查看 Diff"
+          description="支持双栏行号、增删高亮与语法着色。"
+        />
+      ) : diffLoading ? (
+        <div className={styles.filesCentered}><Spin size="small" /></div>
+      ) : (
         <>
           <div className={styles.diffHeader}>
             {mobile ? <Button size="small" onClick={() => setSelected(null)}>返回</Button> : null}
-            <span>{selected.file.path}</span>
-            {truncated ? <Tag color="orange">已截断</Tag> : null}
+            <span className={styles.diffHeaderPath} title={selected.file.path}>{selected.file.path}</span>
+            <div className={styles.diffHeaderActions}>
+              {truncated ? <Tag color="orange">已截断</Tag> : null}
+              {onOpenFile && !selected.file.status.includes('D') ? (
+                <Tooltip title="在文件面板中预览全文">
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<EyeOutlined />}
+                    aria-label="预览全文"
+                    onClick={() => onOpenFile(selected.file.path)}
+                  />
+                </Tooltip>
+              ) : null}
+              <Switch
+                size="small"
+                checked={softWrap}
+                checkedChildren="换行"
+                unCheckedChildren="不换"
+                onChange={setSoftWrap}
+              />
+            </div>
           </div>
-          <pre className={styles.diffContent}>{diff || (selected.file.untracked ? '未跟踪文件尚无 Git diff' : '无差异内容')}</pre>
+          {selected.file.untracked ? (
+            <div className={styles.diffUntrackedBox}>
+              <InlineNote
+                tone="info"
+                action={onOpenFile ? (
+                  <Button size="small" type="link" onClick={() => onOpenFile(selected.file.path)}>
+                    打开预览
+                  </Button>
+                ) : undefined}
+              >
+                未跟踪文件尚无 Git diff，可直接预览全文内容。
+              </InlineNote>
+            </div>
+          ) : (
+            <UnifiedDiffViewer
+              diff={diff}
+              filePath={selected.file.path}
+              softWrap={softWrap}
+              skin="hud"
+            />
+          )}
         </>
       )}
     </section>
   );
+
   if (mobile && selected) return <div className={styles.reviewMobileDiff}>{diffView}</div>;
 
   return (
     <div className={styles.reviewPanel}>
-      <aside className={styles.reviewSidebar}>
-        {/* 标签页/移动端宿主没有栏工具行，保留面板内标题栏；三栏宿主下由栏头 chip 表达分支。 */}
+      <aside
+        className={`${styles.reviewSidebar} aih-refresh-surface`}
+        data-refreshing={refreshing ? 'true' : undefined}
+      >
         {!onSummaryChange ? (
           <div className={styles.reviewHeader}>
-            <div className={styles.reviewBranch}><BranchesOutlined /><strong>{summary?.branch || 'Git'}</strong></div>
+            <div className={styles.reviewBranch}>
+              <BranchesOutlined />
+              <strong>{summary?.branch || 'Git'}</strong>
+            </div>
             <Button type="text" size="small" icon={<ReloadOutlined />} onClick={refreshAll} />
           </div>
         ) : null}
-        {summary?.upstream ? (
-          <div className={styles.reviewUpstream}>{summary.upstream} · ↑{summary.ahead} ↓{summary.behind}</div>
+
+        {showWorktreeSwitcher ? (
+          <div className={styles.worktreeSwitcherRow}>
+            <BranchesOutlined className={styles.worktreeSwitcherIcon} />
+            <Select
+              size="small"
+              className={styles.worktreeSelect}
+              value={activeWorktreeValue || undefined}
+              onChange={(nextPath) => {
+                setSelected(null);
+                setDiff('');
+                const isMain = nextPath === projectPath;
+                onSelectWorktree?.(isMain ? '' : nextPath);
+              }}
+              options={worktrees
+                .filter((wt) => !wt.bare && !wt.prunable)
+                .map((wt) => ({
+                  value: wt.path,
+                  label: worktreeLabel(wt),
+                  title: `${wt.branch || 'HEAD'} · ${wt.path}`,
+                }))}
+              aria-label="切换 Git Worktree 预览"
+            />
+          </div>
         ) : null}
-        {loading ? <div className={styles.filesCentered}><Spin size="small" /></div> : null}
+
+        {summary?.upstream ? (
+          <div className={styles.reviewUpstream}>
+            <span>{summary.upstream}</span>
+            <span className={styles.reviewUpstreamCounts}>↑{summary.ahead} ↓{summary.behind}</span>
+          </div>
+        ) : null}
+
+        {loading && !summary ? <div className={styles.filesCentered}><Spin size="small" /></div> : null}
         {error ? <InlineNote tone="error" description={error}>无法读取 Git 状态</InlineNote> : null}
-        {!loading && !error && notRepo ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前目录不是 Git 仓库" /> : null}
-        {!loading && !error && !notRepo && groups.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="工作区无变更" /> : null}
+        {!loading && !error && notRepo ? (
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前目录不是 Git 仓库" />
+        ) : null}
+        {!loading && !error && !notRepo && groups.length === 0 ? (
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="工作区无变更" />
+        ) : null}
+
         <div className={styles.reviewGroups}>
           {groups.map((group) => (
             <section key={group.key}>
-              <div className={styles.reviewGroupTitle}>{group.title}<span>{group.files.length}</span></div>
-              {group.files.map((file) => (
-                <button
-                  key={`${group.key}:${file.path}`}
-                  type="button"
-                  className={`${styles.reviewFile} ${selected?.file.path === file.path && selected.staged === group.staged ? styles.reviewFileActive : ''}`}
-                  onClick={() => { void selectFile(file, group.staged); }}
-                >
-                  <FileTypeIcon filePath={file.path} size="small" />
-                  <span title={file.path}>{file.path}</span>
-                  <Tag bordered={false}>{file.status.trim() || '?'}</Tag>
-                </button>
-              ))}
+              <div className={styles.reviewGroupTitle}>
+                <span>{group.title}</span>
+                <span className={styles.reviewGroupCount}>{group.files.length}</span>
+              </div>
+              {group.files.map((file) => {
+                const { name, dir } = splitFilePath(file.path);
+                const tone = statusTone(file);
+                const active = selected?.file.path === file.path && selected.staged === group.staged;
+                return (
+                  <div
+                    key={`${group.key}:${file.path}`}
+                    className={`${styles.reviewFileRow} ${active ? styles.reviewFileActive : ''}`}
+                  >
+                    <button
+                      type="button"
+                      className={styles.reviewFile}
+                      onClick={() => {
+                        void selectFile(file, group.staged);
+                      }}
+                      title={file.path}
+                    >
+                      <FileTypeIcon filePath={file.path} size="small" />
+                      <span className={styles.reviewFileText}>
+                        <span className={styles.reviewFileName}>{name}</span>
+                        {dir ? <span className={styles.reviewFileDir}>{dir}</span> : null}
+                      </span>
+                      <span className={styles.gitStatusMicro} data-tone={tone}>
+                        {file.untracked ? '??' : (file.status.trim() || 'M')}
+                      </span>
+                    </button>
+                    {onOpenFile && !file.status.includes('D') ? (
+                      <Tooltip title="预览全文">
+                        <button
+                          type="button"
+                          className={styles.reviewFileQuickOpen}
+                          aria-label={`预览 ${file.path}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onOpenFile(file.path);
+                          }}
+                        >
+                          <EyeOutlined />
+                        </button>
+                      </Tooltip>
+                    ) : null}
+                  </div>
+                );
+              })}
             </section>
           ))}
         </div>
-        <CheckpointList key={sessionId} sessionId={sessionId} revision={revision} onRestored={refreshAll} />
+
+        <CheckpointList
+          key={`${sessionId || ''}:${effectiveKey(projectPath, worktreePath)}`}
+          sessionId={isLinkedWorktree ? undefined : sessionId}
+          revision={revision}
+          onRestored={refreshAll}
+        />
       </aside>
       {diffView}
     </div>
   );
+}
+
+function effectiveKey(projectPath: string, worktreePath?: string) {
+  return worktreePath && worktreePath !== projectPath ? worktreePath : projectPath;
 }

@@ -13,6 +13,7 @@ interface MarkdownImageSourceOptions {
   baseDirectory?: string;
   projectPath?: string;
   source?: string;
+  worktreePath?: string;
 }
 
 const MARKDOWN_CAROUSEL_SLIDE_SEPARATOR = /<!--\s*slide\s*-->/i;
@@ -34,13 +35,21 @@ const LANGUAGE_BY_EXTENSION: Record<string, string> = {
   bash: 'bash',
   c: 'c',
   cc: 'cpp',
+  cjs: 'javascript',
   conf: 'ini',
   cpp: 'cpp',
+  cs: 'csharp',
   css: 'css',
   csv: 'csv',
+  cts: 'typescript',
+  dart: 'dart',
+  diff: 'diff',
   env: 'ini',
   go: 'go',
+  gql: 'graphql',
+  graphql: 'graphql',
   h: 'c',
+  hcl: 'ini',
   hpp: 'cpp',
   htm: 'html',
   html: 'html',
@@ -48,24 +57,39 @@ const LANGUAGE_BY_EXTENSION: Record<string, string> = {
   java: 'java',
   js: 'javascript',
   json: 'json',
+  jsonc: 'json',
+  jsonl: 'json',
   jsx: 'jsx',
+  kt: 'kotlin',
+  less: 'less',
+  lock: 'json',
+  lua: 'lua',
   md: 'markdown',
   mdx: 'markdown',
   mjs: 'javascript',
   mts: 'typescript',
+  patch: 'diff',
   php: 'php',
+  proto: 'protobuf',
   py: 'python',
   rb: 'ruby',
   rs: 'rust',
+  sass: 'scss',
+  scss: 'scss',
   sh: 'bash',
   sql: 'sql',
+  svelte: 'svelte',
+  swift: 'swift',
+  tf: 'ini',
   ts: 'typescript',
   tsx: 'tsx',
   toml: 'toml',
+  vue: 'vue',
   xhtml: 'html',
   xml: 'xml',
   yaml: 'yaml',
   yml: 'yaml',
+  zig: 'rust',
   zsh: 'bash'
 };
 
@@ -73,13 +97,21 @@ const LANGUAGE_LABEL_BY_EXTENSION: Record<string, string> = {
   bash: 'Bash',
   c: 'C',
   cc: 'C++',
+  cjs: 'JavaScript',
   conf: 'Config',
   cpp: 'C++',
+  cs: 'C#',
   css: 'CSS',
   csv: 'CSV',
+  cts: 'TypeScript',
+  dart: 'Dart',
+  diff: 'Diff',
   env: 'ENV',
   go: 'Go',
+  gql: 'GraphQL',
+  graphql: 'GraphQL',
   h: 'C Header',
+  hcl: 'HCL',
   hpp: 'C++ Header',
   htm: 'HTML',
   html: 'HTML',
@@ -87,24 +119,39 @@ const LANGUAGE_LABEL_BY_EXTENSION: Record<string, string> = {
   java: 'Java',
   js: 'JavaScript',
   json: 'JSON',
+  jsonc: 'JSONC',
+  jsonl: 'JSONL',
   jsx: 'React JSX',
+  kt: 'Kotlin',
+  less: 'Less',
+  lock: 'Lockfile',
+  lua: 'Lua',
   md: 'Markdown',
   mdx: 'MDX',
   mjs: 'JavaScript',
   mts: 'TypeScript',
+  patch: 'Patch',
   php: 'PHP',
+  proto: 'Protobuf',
   py: 'Python',
   rb: 'Ruby',
   rs: 'Rust',
+  sass: 'Sass',
+  scss: 'SCSS',
   sh: 'Shell',
   sql: 'SQL',
+  svelte: 'Svelte',
+  swift: 'Swift',
+  tf: 'Terraform',
   ts: 'TypeScript',
   tsx: 'React TSX',
   toml: 'TOML',
+  vue: 'Vue',
   xhtml: 'HTML',
   xml: 'XML',
   yaml: 'YAML',
   yml: 'YAML',
+  zig: 'Zig',
   zsh: 'Zsh'
 };
 
@@ -220,12 +267,13 @@ export function normalizeHtmlPreviewDocument(content: string) {
   return `${doctype}<html><head>${HTML_PREVIEW_VIEWPORT_META}</head><body>${fragment}</body></html>`;
 }
 
-export function buildFileMediaUrl(filePath: string, projectPath?: string, source?: string) {
+export function buildFileMediaUrl(filePath: string, projectPath?: string, source?: string, worktreePath?: string) {
   // 使用 URLSearchParams 保证路径里的空格、#、中文不会破坏预览请求。
   const params = new URLSearchParams();
   params.set('path', filePath);
   if (projectPath) params.set('projectPath', projectPath);
   if (source) params.set('source', source);
+  if (worktreePath && worktreePath !== projectPath) params.set('worktreePath', worktreePath);
   return `/v0/webui/fs/media?${params.toString()}`;
 }
 
@@ -306,14 +354,14 @@ export function buildMarkdownImageSource(
     const projPath = String(options.projectPath || '').trim();
     if (projPath && (!baseDir || baseDir.replace(/[\\/]+$/, '') === projPath.replace(/[\\/]+$/, ''))) {
       // 保留相对路径交给服务端按 projectPath 及常见产物目录自动推导，避免错拼到根目录。
-      return buildFileMediaUrl(decodedRel, projPath, options.source);
+      return buildFileMediaUrl(decodedRel, projPath, options.source, options.worktreePath);
     }
     localPath = joinLocalPath(baseDir || projPath, decodedRel);
     if (!localPath) return value;
   }
 
   if (!localPath) return '';
-  return buildFileMediaUrl(localPath, options.projectPath, options.source);
+  return buildFileMediaUrl(localPath, options.projectPath, options.source, options.worktreePath);
 }
 
 export function buildFileBackedImageUrl(filePath: string, projectPath?: string, source?: string) {

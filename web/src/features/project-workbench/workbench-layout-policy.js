@@ -9,10 +9,9 @@ export function resolveLayoutMode(mobile) {
   return mobile ? 'tabs' : 'columns';
 }
 
-// 最小栏宽取值须保证 1440×900(应用导航+项目列表占 ~536px,工作台 ~904px)下分隔条仍可拖动:
-// 三栏最小值之和 760 + 两条分隔条 12,留出 ~130px 拖拽余量。
-export const MIN_COLUMN_WIDTH = Object.freeze({ left: 160, center: 320, right: 280 });
-export const DEFAULT_COLUMN_WIDTHS = Object.freeze({ left: 280, right: 420 });
+// 最小栏宽取值保证 1440×900 展开三栏时各栏比例均衡且不挤压中栏。
+export const MIN_COLUMN_WIDTH = Object.freeze({ left: 220, center: 360, right: 320 });
+export const DEFAULT_COLUMN_WIDTHS = Object.freeze({ left: 276, right: 392 });
 // 每条分隔条的命中宽度（px），计算可用宽度时需从容器宽度中扣除。
 export const DIVIDER_WIDTH = 6;
 // 折叠态栏宽：收成 36px 栏头条（chevron + 纵向标签），与栏工具行高度一致。

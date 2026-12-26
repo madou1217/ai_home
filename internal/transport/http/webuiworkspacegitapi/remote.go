@@ -3,10 +3,42 @@ package webuiworkspacegitapi
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/madou1217/ai_home/internal/runtime/gitsummary"
 	"github.com/madou1217/ai_home/internal/transport/http/workspaceop"
 )
+
+func (handler *Handler) serveRemoteWorktrees(w http.ResponseWriter, r *http.Request, workspaceID string) {
+	handler.operations.Read(w, r, func(ctx context.Context) (workspaceop.Result, error) {
+		session, err := handler.remote.OpenSession(ctx, workspaceID)
+		if err != nil {
+			return workspaceop.Result{}, err
+		}
+		defer session.Close()
+		worktrees, err := gitsummary.ListWorktrees(func(args []string, optional bool) (string, bool, error) {
+			res, err := session.RunGit(ctx, args, maxRemoteGitBytes)
+			if err != nil {
+				return "", false, err
+			}
+			if !optional && res.Code != 0 {
+				return string(res.Stdout), false, classifyRemoteGitFailure(res.Code, string(res.Stdout), string(res.Stderr))
+			}
+			return string(res.Stdout), res.Code == 0, nil
+		})
+		if err != nil {
+			if strings.Contains(strings.ToLower(err.Error()), "not_a_git_repository") {
+				return workspaceop.Result{Data: map[string]any{
+					"ok": true, "remote": true, "isRepo": false, "worktrees": []gitsummary.Worktree{},
+				}}, nil
+			}
+			return workspaceop.Result{}, err
+		}
+		return workspaceop.Result{Data: map[string]any{
+			"ok": true, "remote": true, "isRepo": true, "worktrees": worktrees,
+		}}, nil
+	}, writeRemoteError)
+}
 
 func (handler *Handler) serveRemoteSummary(w http.ResponseWriter, r *http.Request, workspaceID string) {
 	handler.operations.Read(w, r, func(ctx context.Context) (workspaceop.Result, error) {

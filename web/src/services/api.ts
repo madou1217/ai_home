@@ -1680,7 +1680,10 @@ function ensureProjectRootOpened(projectPath: string, target: WebUiTransportTarg
 
 const workspace = workspaceClient(checkWebUiAuthFailure);
 
-async function readProject<T>(path: string, params: { projectPath?: string; path?: string; source?: string; staged?: number }): Promise<T> {
+async function readProject<T>(
+  path: string,
+  params: { projectPath?: string; path?: string; source?: string; staged?: number; showHidden?: number; worktreePath?: string }
+): Promise<T> {
   const target = resolveActiveTransportTarget();
   const run = () => workspace<T>(path, params, target);
   try {
@@ -1695,12 +1698,31 @@ async function readProject<T>(path: string, params: { projectPath?: string; path
 
 // 本机和 SSH 工作区使用相同入口，异步读只追踪原操作，不重复提交。
 export const fsAPI = {
-  tree: (projectPath: string, path = '') => readProject<FileTreeResponse>('fs/tree', { projectPath, path }),
-  read: (path: string, projectPath?: string, source?: string) => (
-    readProject<FileMetadataResponse & { content: string }>('fs/read', { path, projectPath, source })
+  tree: (
+    projectPath: string,
+    path = '',
+    options?: { showHidden?: boolean; worktreePath?: string }
+  ) => readProject<FileTreeResponse>('fs/tree', {
+    projectPath,
+    path,
+    ...(options?.showHidden ? { showHidden: 1 } : {}),
+    ...(options?.worktreePath ? { worktreePath: options.worktreePath } : {}),
+  }),
+  read: (path: string, projectPath?: string, source?: string, worktreePath?: string) => (
+    readProject<FileMetadataResponse & { content: string }>('fs/read', {
+      path,
+      projectPath,
+      source,
+      ...(worktreePath ? { worktreePath } : {}),
+    })
   ),
-  checkAccess: (path: string, projectPath?: string, source?: string) => (
-    readProject<FileMetadataResponse>('fs/access', { path, projectPath, source })
+  checkAccess: (path: string, projectPath?: string, source?: string, worktreePath?: string) => (
+    readProject<FileMetadataResponse>('fs/access', {
+      path,
+      projectPath,
+      source,
+      ...(worktreePath ? { worktreePath } : {}),
+    })
   ),
   trust: async (path: string, scope: FileTrustScope, source?: string): Promise<{ trustedRoot: string; filePath: string }> => {
     const response = await api.post('/webui/fs/trust', { path, scope, source });
@@ -1725,11 +1747,54 @@ export interface GitSummary {
   files: GitChangedFile[];
 }
 
+export interface GitWorktree {
+  path: string;
+  head: string;
+  branch: string;
+  detached?: boolean;
+  bare?: boolean;
+  locked?: boolean;
+  prunable?: boolean;
+  main?: boolean;
+}
+
+export interface GitWorktreesResponse {
+  isRepo: boolean;
+  currentPath?: string;
+  worktrees: GitWorktree[];
+}
+
 export const gitReviewAPI = {
-  summary: (projectPath: string) => readProject<GitSummary>('git/summary', { projectPath }),
-  diff: (projectPath: string, path: string, staged = false) => (
-    readProject<{ content: string; truncated: boolean }>('git/diff', { projectPath, path, staged: staged ? 1 : 0 })
-  )
+  summary: (projectPath: string, worktreePath?: string) => readProject<GitSummary>('git/summary', {
+    projectPath,
+    ...(worktreePath ? { worktreePath } : {}),
+  }),
+  diff: (projectPath: string, path: string, staged = false, worktreePath?: string) => (
+    readProject<{ content: string; truncated: boolean }>('git/diff', {
+      projectPath,
+      path,
+      staged: staged ? 1 : 0,
+      ...(worktreePath ? { worktreePath } : {}),
+    })
+  ),
+  worktrees: async (projectPath: string): Promise<GitWorktreesResponse> => {
+    try {
+      const response = await readProject<GitWorktreesResponse>('git/worktrees', { projectPath });
+      return {
+        isRepo: Boolean(response?.isRepo),
+        currentPath: response?.currentPath,
+        worktrees: Array.isArray(response?.worktrees) ? response.worktrees : [],
+      };
+    } catch (error) {
+      const status = (error as { response?: { status?: number }; status?: number } | null)?.response?.status
+        ?? (error as { status?: number } | null)?.status;
+      const code = String((error as { response?: { data?: { error?: string } } } | null)?.response?.data?.error || '');
+      if (status === 404 || code === 'not_found') {
+        return { isRepo: false, worktrees: [] };
+      }
+      throw error;
+    }
+  },
 };
 
 export interface WorkspaceCheckpoint {

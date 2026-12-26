@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	codebuddyfamilystorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/codebuddyfamily"
+	"github.com/madou1217/ai_home/internal/runtime/gitsummary"
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
 	"github.com/madou1217/ai_home/internal/transport/http/webuifsaccessapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuifsmediaapi"
@@ -110,6 +111,7 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		fs = webuifile.OSFS{}
 	}
 	projects := webuiprojectsapi.WorkspaceProjectLookup(hostHome, aiHome, dependencies.ProjectPaths)
+	readProjects := wrapProjectLookupForWorktree(projects)
 	trustSource := dependencies.TrustSource
 	if trustSource == nil {
 		opened, err := webuifstrustapi.OpenSource(aiHome)
@@ -137,21 +139,21 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 
 	localAccess, err := webuifsaccessapi.NewHandler(webuifsaccessapi.Dependencies{
 		Authorizer: dependencies.Authorizer, Env: env, FS: fs,
-		ProjectRegistered: projects, TrustedRoots: getTrusted,
+		ProjectRegistered: readProjects, TrustedRoots: getTrusted,
 	})
 	if err != nil {
 		return nil, err
 	}
 	localRead, err := webuifsreadapi.NewHandler(webuifsreadapi.Dependencies{
 		Authorizer: dependencies.Authorizer, Env: env, FS: fs,
-		ProjectRegistered: projects, TrustedRoots: getTrusted,
+		ProjectRegistered: readProjects, TrustedRoots: getTrusted,
 	})
 	if err != nil {
 		return nil, err
 	}
 	localMedia, err := webuifsmediaapi.NewHandler(webuifsmediaapi.Dependencies{
 		Authorizer: dependencies.Authorizer, Env: env, FS: fs,
-		ProjectRegistered: projects, TrustedRoots: getTrusted,
+		ProjectRegistered: readProjects, TrustedRoots: getTrusted,
 	})
 	if err != nil {
 		return nil, err
@@ -225,17 +227,66 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		handler.serveRemote(response, request, projectPath, workspaceID)
 		return
 	}
+	effectiveProject := projectPath
+	if worktreePath := strings.TrimSpace(request.URL.Query().Get("worktreePath")); worktreePath != "" && projectPath != "" {
+		trusted, _ := handler.trustSource.ReadTrustedRoots(request.Context())
+		var registry *webuifile.ProjectRoots
+		var regErr error
+		if request.URL.Path == TreePath {
+			registry, regErr = handler.projects.TreeRegistry(request.Context(), handler.hostHomeDir, projectPath, trusted)
+		} else {
+			registry, regErr = handler.projects.Registry(request.Context(), handler.hostHomeDir, projectPath)
+		}
+		if regErr != nil {
+			writeError(response, http.StatusServiceUnavailable, webuifile.CodeProjectRegistryUnavailable, "项目登记读取失败")
+			return
+		}
+		authorizedRoot, ok := registry.Authorize(projectPath)
+		if !ok {
+			writeError(response, http.StatusForbidden, "unknown_project_root", "只允许访问已登记项目的 Git worktree")
+			return
+		}
+		verifiedWT, wtErr := gitsummary.ResolveLocalWorktree(request.Context(), authorizedRoot, worktreePath)
+		if wtErr != nil {
+			writeError(response, http.StatusForbidden, "invalid_worktree", wtErr.Error())
+			return
+		}
+		effectiveProject = verifiedWT
+		cloned := request.Clone(withVerifiedWorktree(request.Context(), verifiedWT))
+		q := cloned.URL.Query()
+		q.Set("projectPath", verifiedWT)
+		cloned.URL.RawQuery = q.Encode()
+		request = cloned
+	}
 	switch request.URL.Path {
 	case AccessPath:
-		handler.localAccess.ServeHTTP(response, normalizeLocalPathQuery(request, projectPath))
+		handler.localAccess.ServeHTTP(response, normalizeLocalPathQuery(request, effectiveProject))
 	case ReadPath:
-		handler.localRead.ServeHTTP(response, normalizeLocalPathQuery(request, projectPath))
+		handler.localRead.ServeHTTP(response, normalizeLocalPathQuery(request, effectiveProject))
 	case MediaPath:
-		handler.localMedia.ServeHTTP(response, handler.normalizeLocalMediaPathQuery(request, projectPath))
+		handler.localMedia.ServeHTTP(response, handler.normalizeLocalMediaPathQuery(request, effectiveProject))
 	case TreePath:
 		handler.serveLocalTree(response, request)
 	default:
 		writeError(response, http.StatusNotFound, "not_found", "未知的文件接口")
+	}
+}
+
+type verifiedWorktreeKey struct{}
+
+func withVerifiedWorktree(ctx context.Context, verifiedPath string) context.Context {
+	return context.WithValue(ctx, verifiedWorktreeKey{}, filepath.Clean(verifiedPath))
+}
+
+func wrapProjectLookupForWorktree(base webuifile.ProjectLookup) webuifile.ProjectLookup {
+	if base == nil {
+		return nil
+	}
+	return func(ctx context.Context, root string) (bool, error) {
+		if verified, ok := ctx.Value(verifiedWorktreeKey{}).(string); ok && verified != "" && filepath.Clean(root) == verified {
+			return true, nil
+		}
+		return base(ctx, root)
 	}
 }
 
@@ -265,7 +316,7 @@ func (handler *Handler) serveLocalTree(response http.ResponseWriter, request *ht
 	showHidden := query.Get("showHidden") == "1"
 
 	trusted, _ := handler.trustSource.ReadTrustedRoots(request.Context())
-	registry, err := handler.projects.TreeRegistry(request.Context(), handler.hostHomeDir, query.Get("projectPath"), trusted)
+	registry, err := wrapProjectLookupForWorktree(handler.projects).TreeRegistry(request.Context(), handler.hostHomeDir, query.Get("projectPath"), trusted)
 	if err != nil {
 		writeError(response, http.StatusServiceUnavailable, webuifile.CodeProjectRegistryUnavailable, "项目登记读取失败")
 		return

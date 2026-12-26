@@ -195,6 +195,10 @@
   padding-inline: var(--hos-space-6) var(--hos-space-4);
 }
 
+.fileDrawerTabs .filePreviewPane {
+  height: calc(100vh - 120px);
+}
+
 .fileDrawerTabs :global(.ant-tabs-tab-btn) {
   max-width: 220px;
   padding-left: var(--hos-space-1);
@@ -299,7 +303,8 @@
   --chat-panel-radius: 2px; /* HUD：方角 */
   --chat-message-font-size: var(--hos-text-h3);
   --chat-message-line-height: 1.72;
-  height: calc(100vh - 120px);
+  height: 100%;
+  max-height: 100%;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -307,14 +312,15 @@
 }
 
 .filePreviewToolbar {
-  min-height: 48px;
-  padding: var(--hos-space-2-5) var(--hos-space-4);
+  min-height: 40px;
+  padding: var(--hos-space-1-5) var(--hos-space-3);
   border-bottom: 1px solid var(--chat-panel-border, var(--color-border));
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--hos-space-3);
+  gap: var(--hos-space-2);
   background: var(--color-surface-raised);
+  flex: 0 0 auto;
 }
 
 .filePreviewMeta {
@@ -391,6 +397,16 @@
   overflow: auto;
   padding: var(--hos-space-4) var(--hos-space-5) var(--hos-space-6); /* 归级:原 18px */
   background: var(--color-surface);
+}
+
+.filePreviewCodeFlush {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--color-surface-sunken);
 }
 
 .filePreviewHtml {

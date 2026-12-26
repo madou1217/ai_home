@@ -1,15 +1,17 @@
-import { memo, useEffect, useMemo, useState } from 'react';
-import { Button, Radio, Segmented, Spin, Switch } from 'antd';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import rehypeHighlight from 'rehype-highlight';
-import 'highlight.js/styles/github.css';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { message, Radio, Segmented, Spin, Switch, Tooltip } from 'antd';
+import { CheckOutlined, CopyOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useAuthorizedMediaUrl } from '@/hooks/useAuthorizedMediaUrl';
 import type {
   FileRequestError,
   FileTrustCandidate,
   FileTrustScope
 } from '@/services/api';
+import Button from '@/components/ui/AppButton';
+import InlineNote from '@/components/ui/InlineNote';
+import CodeSourceViewer from '@/components/code/CodeSourceViewer';
+import UnifiedDiffViewer from '@/components/code/UnifiedDiffViewer';
+import { writeClipboardText } from '@/utils/clipboard';
 import AuthorizedMarkdownImage from './AuthorizedMarkdownImage';
 import MessageMarkdown from './MessageMarkdown';
 import {
@@ -18,6 +20,7 @@ import {
   getDefaultPreviewMode,
   getFilePreviewKind,
   getPreviewLanguage,
+  getPreviewLanguageLabel,
   getPreviewModeOptions,
   normalizeHtmlPreviewDocument,
   type FilePreviewMode
@@ -28,7 +31,6 @@ import {
 } from './html-preview-window';
 import filePreviewStyles from './file-preview.module.css';
 import bubbleStyles from './message-bubble.module.css';
-import InlineNote from '@/components/ui/InlineNote';
 
 // filePreviewInlineImage 与 markdownCarouselSlide 共选择器，归入 message-bubble 域；类名无交集，合并后引用行为不变
 const styles = { ...filePreviewStyles, ...bubbleStyles };
@@ -42,8 +44,10 @@ interface Props {
   trusting?: boolean;
   trustError?: string;
   projectPath?: string;
+  worktreePath?: string;
   source?: string;
   mdPath?: string;
+  hideLanguage?: boolean;
   onReload?: () => void;
   onTrust?: (scope: FileTrustScope) => void;
 }
@@ -64,36 +68,18 @@ function formatTextBytes(content: string) {
   return `${megabytes.toFixed(megabytes >= 10 ? 0 : 1)} MB`;
 }
 
-function getContentMeta(content?: string) {
-  if (typeof content !== 'string') return '';
-  return `${getTextLineCount(content)} 行 · ${formatTextBytes(content)}`;
+function getContentMeta(content: string | undefined, languageLabel: string, hideLanguage = false) {
+  if (typeof content !== 'string') return hideLanguage ? '' : languageLabel;
+  const stats = `${getTextLineCount(content)} 行 · ${formatTextBytes(content)}`;
+  return hideLanguage ? stats : `${languageLabel} · ${stats}`;
 }
 
-function createFencedCodeBlock(content: string, language: string) {
-  const maxBackticks = Math.max(0, ...Array.from(content.matchAll(/`+/g), (match) => match[0].length));
-  const fence = '`'.repeat(Math.max(3, maxBackticks + 1));
-  // 用动态长度 fence 包裹源码，避免 Markdown 文件里自带 ``` 时破坏源码视图。
-  return `${fence}${language}\n${content}\n${fence}`;
-}
-
-function SourcePreview({ content, language, softWrap }: { content: string; language: string; softWrap: boolean }) {
-  const source = useMemo(() => createFencedCodeBlock(content, language), [content, language]);
-  const wrapClassName = softWrap ? styles.filePreviewCodeSoftWrap : styles.filePreviewCodeNoWrap;
-
-  return (
-    <div className={`${styles.filePreviewCode} ${wrapClassName}`}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>
-        {source}
-      </ReactMarkdown>
-    </div>
-  );
-}
-
-function RenderedMarkdownPreview({ content, softWrap, mdPath, projectPath, source }: {
+function RenderedMarkdownPreview({ content, softWrap, mdPath, projectPath, worktreePath, source }: {
   content: string;
   softWrap: boolean;
   mdPath: string;
   projectPath?: string;
+  worktreePath?: string;
   source?: string;
 }) {
   const wrapClassName = softWrap ? styles.filePreviewCodeSoftWrap : styles.filePreviewCodeNoWrap;
@@ -102,6 +88,7 @@ function RenderedMarkdownPreview({ content, softWrap, mdPath, projectPath, sourc
       const finalSrc = buildMarkdownImageSource(String(src || ''), {
         baseDirectory: getFileParentPath(mdPath),
         projectPath,
+        worktreePath,
         source
       });
       return (
@@ -113,7 +100,7 @@ function RenderedMarkdownPreview({ content, softWrap, mdPath, projectPath, sourc
         />
       );
     }
-  }), [mdPath, projectPath, source]);
+  }), [mdPath, projectPath, worktreePath, source]);
 
   return (
     <MessageMarkdown
@@ -234,6 +221,8 @@ function ModeSelector({
 
 function PreviewToolbar({
   content,
+  languageLabel,
+  hideLanguage,
   mode,
   modeOptions,
   softWrap,
@@ -243,6 +232,8 @@ function PreviewToolbar({
   onSoftWrapChange
 }: {
   content?: string;
+  languageLabel: string;
+  hideLanguage?: boolean;
   mode: FilePreviewMode;
   modeOptions: Array<{ label: string; value: FilePreviewMode }>;
   softWrap: boolean;
@@ -251,14 +242,40 @@ function PreviewToolbar({
   onModeChange: (mode: FilePreviewMode) => void;
   onSoftWrapChange: (softWrap: boolean) => void;
 }) {
-  const contentMeta = getContentMeta(content);
+  const [copied, setCopied] = useState(false);
+  const contentMeta = getContentMeta(content, languageLabel, hideLanguage);
+  const canCopy = typeof content === 'string' && content.length > 0;
+
+  const handleCopy = useCallback(() => {
+    if (!canCopy || copied) return;
+    writeClipboardText(content).then(() => {
+      setCopied(true);
+      message.success('内容已复制', 1);
+      window.setTimeout(() => setCopied(false), 1800);
+    }).catch(() => {
+      message.error('复制失败');
+    });
+  }, [canCopy, content, copied]);
 
   return (
     <div className={styles.filePreviewToolbar}>
-      <div className={styles.filePreviewMeta}>{contentMeta}</div>
+      <div className={styles.filePreviewMeta} title={contentMeta}>{contentMeta}</div>
       <div className={styles.filePreviewControls}>
+        {canCopy ? (
+          <Tooltip title={copied ? '已复制' : '复制全文'}>
+            <Button
+              size="small"
+              type="text"
+              aria-label="复制全文"
+              icon={copied ? <CheckOutlined /> : <CopyOutlined />}
+              onClick={handleCopy}
+            />
+          </Tooltip>
+        ) : null}
         {onReload ? (
-          <Button size="small" type="text" onClick={onReload}>刷新</Button>
+          <Tooltip title="重新读取">
+            <Button size="small" type="text" aria-label="刷新文件" icon={<ReloadOutlined />} onClick={onReload} />
+          </Tooltip>
         ) : null}
         <ModeSelector
           mode={mode}
@@ -361,32 +378,38 @@ function FilePreviewPane({
   trusting = false,
   trustError = '',
   projectPath,
+  worktreePath,
   source,
   mdPath,
+  hideLanguage = false,
   onReload,
   onTrust
 }: Props) {
   const kind = getFilePreviewKind(path);
   const defaultMode = getDefaultPreviewMode(kind);
   const [mode, setMode] = useState<FilePreviewMode>(defaultMode);
-  const [softWrap, setSoftWrap] = useState(true);
+  const [softWrap, setSoftWrap] = useState(kind === 'markdown');
   const markdown = kind === 'markdown';
   const html = kind === 'html';
   const language = getPreviewLanguage(path);
+  const languageLabel = getPreviewLanguageLabel(path);
+  const isDiffFile = language === 'diff';
   const modeOptions = getPreviewModeOptions(kind);
   const waitingForContent = loading || (kind === 'image'
     ? (!mediaUrl && !error)
     : (typeof content !== 'string' && !error));
 
   useEffect(() => {
-    // 同一个预览 Pane 切换文件类型时，模式要回到该类型的默认入口。
     setMode(defaultMode);
-  }, [defaultMode, path]);
+    setSoftWrap(kind === 'markdown');
+  }, [defaultMode, kind, path]);
 
   if (waitingForContent) {
     return (
       <div className={styles.filePreviewPane}>
         <PreviewToolbar
+          languageLabel={languageLabel}
+          hideLanguage={hideLanguage}
           mode={mode}
           modeOptions={modeOptions}
           softWrap={softWrap}
@@ -407,6 +430,8 @@ function FilePreviewPane({
     return (
       <div className={styles.filePreviewPane}>
         <PreviewToolbar
+          languageLabel={languageLabel}
+          hideLanguage={hideLanguage}
           mode={mode}
           modeOptions={modeOptions}
           softWrap={softWrap}
@@ -436,6 +461,8 @@ function FilePreviewPane({
     return (
       <div className={styles.filePreviewPane}>
         <PreviewToolbar
+          languageLabel={languageLabel}
+          hideLanguage={hideLanguage}
           mode={mode}
           modeOptions={modeOptions}
           softWrap={softWrap}
@@ -459,7 +486,6 @@ function FilePreviewPane({
     );
   }
 
-  // 渲染/源码是同一个 viewport 里换子树：挂载动画不会重播，靠 key 重挂一次再淡入。
   const previewMode = markdown || html ? mode : 'source';
   const fileContent = content || '';
 
@@ -467,6 +493,8 @@ function FilePreviewPane({
     <div className={styles.filePreviewPane}>
       <PreviewToolbar
         content={fileContent}
+        languageLabel={languageLabel}
+        hideLanguage={hideLanguage}
         mode={mode}
         modeOptions={modeOptions}
         softWrap={softWrap}
@@ -477,19 +505,24 @@ function FilePreviewPane({
       />
       {html && previewMode === 'rendered' ? (
         <HtmlPreviewLauncher content={fileContent} path={path} />
+      ) : previewMode === 'rendered' ? (
+        <div key="rendered" className={`${styles.filePreviewViewport} aih-fade-in`}>
+          <RenderedMarkdownPreview
+            content={fileContent}
+            softWrap={softWrap}
+            mdPath={mdPath || path}
+            projectPath={projectPath}
+            worktreePath={worktreePath}
+            source={source}
+          />
+        </div>
+      ) : isDiffFile ? (
+        <div key="diff" className={`${styles.filePreviewCodeFlush} aih-fade-in`}>
+          <UnifiedDiffViewer diff={fileContent} filePath={path} softWrap={softWrap} skin="hud" />
+        </div>
       ) : (
-        <div key={previewMode} className={`${styles.filePreviewViewport} aih-fade-in`}>
-          {previewMode === 'rendered' ? (
-            <RenderedMarkdownPreview
-              content={fileContent}
-              softWrap={softWrap}
-              mdPath={mdPath || path}
-              projectPath={projectPath}
-              source={source}
-            />
-          ) : (
-            <SourcePreview content={fileContent} language={language} softWrap={softWrap} />
-          )}
+        <div key="source" className={`${styles.filePreviewCodeFlush} aih-fade-in`}>
+          <CodeSourceViewer content={fileContent} language={language} softWrap={softWrap} skin="hud" />
         </div>
       )}
     </div>

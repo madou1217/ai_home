@@ -1,7 +1,8 @@
 // Package webuiworkspacegitapi 统一承接 WebUI 的本机与远程工作区 Git 只读接口。
 //
-//	GET /v1/management/webui/workspace/git/summary?projectPath=...
-//	GET /v1/management/webui/workspace/git/diff?projectPath=...&path=...&staged=...
+//	GET /v1/management/webui/workspace/git/summary?projectPath=...&worktreePath=...
+//	GET /v1/management/webui/workspace/git/diff?projectPath=...&path=...&staged=...&worktreePath=...
+//	GET /v1/management/webui/workspace/git/worktrees?projectPath=...
 //
 // 本机项目按已登记项目列表校权（支持宿主 HOME 之外的手动打开项目），远端影子目录经
 // webuiremoteworkspace 在目标机执行；无 Node 回落。
@@ -31,9 +32,10 @@ import (
 
 const (
 	// BasePath 是工作区 Git 管理契约根路径。
-	BasePath    = "/v1/management/webui/workspace/git"
-	SummaryPath = BasePath + "/summary"
-	DiffPath    = BasePath + "/diff"
+	BasePath      = "/v1/management/webui/workspace/git"
+	SummaryPath   = BasePath + "/summary"
+	DiffPath      = BasePath + "/diff"
+	WorktreesPath = BasePath + "/worktrees"
 
 	localGitTimeout   = 8 * time.Second
 	maxLocalGitBytes  = 2 * 1024 * 1024
@@ -138,13 +140,20 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		return
 	}
 
+	worktreePath := strings.TrimSpace(query.Get("worktreePath"))
 	switch request.URL.Path {
+	case WorktreesPath:
+		if workspaceID != "" {
+			handler.serveRemoteWorktrees(response, request, workspaceID)
+			return
+		}
+		handler.serveLocalWorktrees(response, request, projectPath)
 	case SummaryPath:
 		if workspaceID != "" {
 			handler.serveRemoteSummary(response, request, workspaceID)
 			return
 		}
-		handler.serveLocalSummary(response, request, projectPath)
+		handler.serveLocalSummary(response, request, projectPath, worktreePath)
 	case DiffPath:
 		filePath, ok := validRelativePath(query.Get("path"))
 		if !ok {
@@ -156,7 +165,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 			handler.serveRemoteDiff(response, request, workspaceID, filePath, staged)
 			return
 		}
-		handler.serveLocalDiff(response, request, projectPath, filePath, staged)
+		handler.serveLocalDiff(response, request, projectPath, worktreePath, filePath, staged)
 	default:
 		writeError(response, http.StatusNotFound, "not_found", "未知的 Git 接口")
 	}
@@ -185,11 +194,57 @@ func (handler *Handler) authorizeLocalRoot(ctx context.Context, projectPath stri
 	return realRoot, nil
 }
 
-// Keep the live registry check and Git subprocess inside the same bounded
-// read. Receipt polling authenticates again but must not run either a second time.
-func (handler *Handler) serveLocalSummary(w http.ResponseWriter, r *http.Request, projectPath string) {
+func (handler *Handler) authorizeLocalWorktree(ctx context.Context, projectPath, worktreePath string) (string, error) {
+	root, err := handler.authorizeLocalRoot(ctx, projectPath)
+	if err != nil {
+		return "", err
+	}
+	wt := strings.TrimSpace(worktreePath)
+	if wt == "" || filepath.Clean(wt) == root {
+		return root, nil
+	}
+	resolved, err := gitsummary.ResolveLocalWorktree(ctx, root, wt)
+	if err != nil {
+		return "", &gitErr{status: http.StatusForbidden, code: "invalid_worktree", message: err.Error()}
+	}
+	return resolved, nil
+}
+
+func (handler *Handler) serveLocalWorktrees(w http.ResponseWriter, r *http.Request, projectPath string) {
 	handler.operations.Read(w, r, func(ctx context.Context) (workspaceop.Result, error) {
 		root, err := handler.authorizeLocalRoot(ctx, projectPath)
+		if err != nil {
+			return workspaceop.Result{}, err
+		}
+		worktrees, err := gitsummary.ListWorktrees(func(args []string, optional bool) (string, bool, error) {
+			stdout, stderr, code, _, runErr := runLocalGit(ctx, root, args, optional)
+			if runErr != nil {
+				return "", false, runErr
+			}
+			if code != 0 {
+				return stdout, false, &gitErr{status: http.StatusBadRequest, code: "git_failed", message: strings.TrimSpace(stderr)}
+			}
+			return stdout, true, nil
+		})
+		if err != nil {
+			if strings.Contains(strings.ToLower(err.Error()), "not a git repository") {
+				return workspaceop.Result{Data: map[string]any{
+					"ok": true, "isRepo": false, "currentPath": root, "worktrees": []gitsummary.Worktree{},
+				}}, nil
+			}
+			return workspaceop.Result{}, err
+		}
+		return workspaceop.Result{Data: map[string]any{
+			"ok": true, "isRepo": true, "currentPath": root, "worktrees": worktrees,
+		}}, nil
+	}, writeGitErr)
+}
+
+// Keep the live registry check and Git subprocess inside the same bounded
+// read. Receipt polling authenticates again but must not run either a second time.
+func (handler *Handler) serveLocalSummary(w http.ResponseWriter, r *http.Request, projectPath, worktreePath string) {
+	handler.operations.Read(w, r, func(ctx context.Context) (workspaceop.Result, error) {
+		root, err := handler.authorizeLocalWorktree(ctx, projectPath, worktreePath)
 		if err != nil {
 			return workspaceop.Result{}, err
 		}
@@ -210,9 +265,9 @@ func (handler *Handler) serveLocalSummary(w http.ResponseWriter, r *http.Request
 	}, writeGitErr)
 }
 
-func (handler *Handler) serveLocalDiff(w http.ResponseWriter, r *http.Request, projectPath, filePath string, staged bool) {
+func (handler *Handler) serveLocalDiff(w http.ResponseWriter, r *http.Request, projectPath, worktreePath, filePath string, staged bool) {
 	handler.operations.Read(w, r, func(ctx context.Context) (workspaceop.Result, error) {
-		root, err := handler.authorizeLocalRoot(ctx, projectPath)
+		root, err := handler.authorizeLocalWorktree(ctx, projectPath, worktreePath)
 		if err != nil {
 			return workspaceop.Result{}, err
 		}

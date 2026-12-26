@@ -102,6 +102,7 @@ func buildWebUIProjectsFSRoutes(dependencies webuiRouteDependencies) ([]webuiRou
 		{Pattern: "POST " + webuiworkspacefsapi.TrustPath, Handler: workspaceFS},
 		{Pattern: "GET " + webuiworkspacegitapi.SummaryPath, Handler: workspaceGit},
 		{Pattern: "GET " + webuiworkspacegitapi.DiffPath, Handler: workspaceGit},
+		{Pattern: "GET " + webuiworkspacegitapi.WorktreesPath, Handler: workspaceGit},
 	}
 
 	// 模型目录读取依赖 SQLite 账号库；跳过 nil 指针，避免传入类型化 nil 接口。

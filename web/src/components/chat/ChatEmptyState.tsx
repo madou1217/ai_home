@@ -76,13 +76,21 @@ export default function ChatEmptyState({
         <h2 className={styles.emptyTitleHarmony}>
           {projectPath ? '工作区项目就绪' : 'Work 工作区工程模式'}
         </h2>
-        <p className={styles.emptyDescHarmony}>
-          {projectPath ? (
-            <>项目路径：<code>{projectPath}</code><br />支持本地工程文件树、Git Review 与交互终端。</>
-          ) : (
-            <>挂载本地项目目录，激活完整 Agent 工程流、计划审批与 PTY 终端能力。</>
-          )}
-        </p>
+        {projectPath ? (
+          <>
+            <div className={styles.emptyPathCard}>
+              <span className={styles.emptyPathLabel}>项目路径</span>
+              <code className={styles.emptyPathValue} title={projectPath}>{projectPath}</code>
+            </div>
+            <p className={styles.emptyDescHarmony}>
+              支持本地工程文件树、Git Review、Worktree 预览与交互终端。
+            </p>
+          </>
+        ) : (
+          <p className={styles.emptyDescHarmony}>
+            挂载本地项目目录，激活完整 Agent 工程流、计划审批与 PTY 终端能力。
+          </p>
+        )}
         {projectPath ? (
           <Button
             type="primary"

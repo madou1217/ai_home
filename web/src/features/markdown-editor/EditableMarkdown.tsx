@@ -1,11 +1,7 @@
 import { lazy, Suspense, memo, Children, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps } from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
+import { SHARED_REMARK_PLUGINS, isTextTreeParagraph, remarkRawMermaid } from '@/components/code/markdown-pipeline';
 import { collectOutline, type MarkdownHeading } from './markdown-outline';
-import { remarkCallouts } from './markdown-callouts';
-import { isTextTreeParagraph } from './markdown-text-tree';
-import { remarkRawMermaid } from './markdown-raw-mermaid';
 import type { Element as HastElement, ElementContent } from 'hast';
 import MermaidBlock from '@/components/chat/MermaidBlock';
 import CodeBlock from '@/components/chat/CodeBlock';
@@ -27,8 +23,8 @@ import { taskFromHref } from './markdown-task-links';
 import { applicationId, markdownClipboardPath } from './markdown-clipboard-path';
 
 const Formula = lazy(() => import('./MarkdownMath'));
-const HighlightedCode = lazy(() => import('./MarkdownHighlightedCode'));
-const markdownPlugins = [remarkGfm, remarkMath, remarkCallouts];
+const HighlightedCode = lazy(() => import('@/components/code/HighlightedCode'));
+const markdownPlugins = SHARED_REMARK_PLUGINS;
 
 interface Props {
   source: string;
@@ -214,7 +210,7 @@ function CodeView({ node }: ExtraProps) {
     data-source-start={range.start} data-source-end={range.end} data-md-block-start={range.start} data-md-block-end={range.end}>
     {language === 'mermaid' ? <MermaidBlock code={body} variant="document" /> : <Suspense fallback={<pre><code>{body}</code></pre>}>{isMath ? <Formula formula={body} block /> : language === 'html'
       ? <MarkdownHtmlBlock html={body} resolveAsset={editor.resolveAsset} resolveImage={editor.resolveImage} />
-      : <CodeBlock code={body} language={language} variant="document"><HighlightedCode body={body} language={language} /></CodeBlock>}</Suspense>}
+      : <CodeBlock code={body} language={language} variant="document"><HighlightedCode body={body} language={language} skin="document" /></CodeBlock>}</Suspense>}
     {language !== 'html' && <BlockEditor range={range} label={language === 'mermaid' ? '流程图源码' : isMath ? '公式源码' : '代码块源码'} />}
   </div>;
 }

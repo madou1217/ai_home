@@ -1847,3 +1847,71 @@
   color: var(--color-muted);
   font-size: 11px;
 }
+
+/* 制表符层级树：等宽预格式化保留缩进 */
+.markdownTextTree {
+  overflow-x: auto;
+  overflow-wrap: normal;
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  line-height: 1.65;
+  white-space: pre;
+  tab-size: 4;
+}
+
+/* GitHub Callout（统一 remarkCallouts 解析结果，HUD 皮肤：1px 边框 + 弱底 + 语义标题，禁粗左竖条） */
+.messageMarkdown :global(blockquote[data-md-callout]) {
+  margin: var(--hos-space-3) 0;
+  padding: var(--hos-space-2-5) var(--hos-space-3-5);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 32%, var(--color-border));
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--color-accent) 6%, var(--color-surface-sunken));
+}
+
+.messageMarkdown :global(blockquote[data-md-callout='tip']) {
+  border-color: color-mix(in srgb, var(--color-success) 34%, var(--color-border));
+  background: color-mix(in srgb, var(--color-success) 6%, var(--color-surface-sunken));
+}
+
+.messageMarkdown :global(blockquote[data-md-callout='warning']),
+.messageMarkdown :global(blockquote[data-md-callout='important']) {
+  border-color: color-mix(in srgb, var(--color-warning) 36%, var(--color-border));
+  background: color-mix(in srgb, var(--color-warning) 6%, var(--color-surface-sunken));
+}
+
+.messageMarkdown :global(blockquote[data-md-callout='caution']) {
+  border-color: color-mix(in srgb, var(--color-danger) 36%, var(--color-border));
+  background: color-mix(in srgb, var(--color-danger) 6%, var(--color-surface-sunken));
+}
+
+.messageMarkdown :global([data-md-callout-label]) {
+  display: inline-block;
+  margin-right: var(--hos-space-2);
+  font-family: var(--font-mono);
+  font-size: var(--hos-text-caption);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  color: var(--color-accent);
+}
+
+.messageMarkdown :global(blockquote[data-md-callout='tip'] [data-md-callout-label]) {
+  color: var(--color-success);
+}
+
+.messageMarkdown :global(blockquote[data-md-callout='warning'] [data-md-callout-label]),
+.messageMarkdown :global(blockquote[data-md-callout='important'] [data-md-callout-label]) {
+  color: var(--color-warning);
+}
+
+.messageMarkdown :global(blockquote[data-md-callout='caution'] [data-md-callout-label]) {
+  color: var(--color-danger);
+}
+
+.messageMarkdown :global(.md-formula) {
+  font-family: math, 'Cambria Math', serif;
+}
+
+.messageMarkdown :global(.md-formula) math[display='block'] {
+  margin: 0.7em auto;
+  overflow-x: auto;
+}

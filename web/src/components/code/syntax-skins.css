@@ -1,0 +1,155 @@
+/* 统一语法高亮皮肤 token：解析引擎只有一套（highlight-engine.ts），这里只切皮肤。
+ * 支持三套皮肤：HUD Dark（默认深色）、HUD Light（浅色工作台）、Document（纸张文档阅读）。 */
+
+.aih-syntax,
+.md-highlight {
+  --syntax-fg: var(--color-heading);
+  --syntax-comment: #6e8397;
+  --syntax-keyword: #47e0f7;
+  --syntax-string: #64e6a9;
+  --syntax-number: #c6a0ff;
+  --syntax-title: #7bc7ff;
+  --syntax-type: #58d5d0;
+  --syntax-attr: #f6c473;
+  --syntax-meta: #a5b8cf;
+  --syntax-regex: #ff8ea8;
+  --syntax-deletion: #ff7e91;
+  --syntax-addition: #5ee6a8;
+  --syntax-addition-bg: color-mix(in srgb, #5ee6a8 12%, transparent);
+  --syntax-deletion-bg: color-mix(in srgb, #ff7e91 12%, transparent);
+  --syntax-punct: #7d93a8;
+  color: var(--syntax-fg);
+}
+
+/* HUD 浅色皮肤 */
+[data-theme='light'] .aih-syntax,
+[data-theme='light'] .md-highlight {
+  --syntax-fg: #1b2838;
+  --syntax-comment: #6b7a8c;
+  --syntax-keyword: #04687d;
+  --syntax-string: #1a6c48;
+  --syntax-number: #6e42b0;
+  --syntax-title: #1d5799;
+  --syntax-type: #0d6d6e;
+  --syntax-attr: #99580e;
+  --syntax-meta: #5c6c7d;
+  --syntax-regex: #a8324f;
+  --syntax-deletion: #b42334;
+  --syntax-addition: #146e42;
+  --syntax-addition-bg: rgb(20 110 66 / 10%);
+  --syntax-deletion-bg: rgb(180 35 52 / 9%);
+  --syntax-punct: #5c6b7a;
+}
+
+/* Document 纸张阅读皮肤（Markdown Studio / document variant） */
+[data-syntax-skin='document'],
+.aih-syntax[data-syntax-skin='document'],
+.md-highlight[data-syntax-skin='document'] {
+  --syntax-fg: var(--md-ink, #263b34);
+  --syntax-comment: var(--md-muted, #5c695f);
+  --syntax-keyword: light-dark(#2b6a4f, #93d8b6);
+  --syntax-string: light-dark(#99572f, #eeb78d);
+  --syntax-number: light-dark(#7a55a3, #c9a9ef);
+  --syntax-title: light-dark(#2c5f8c, #93c5f0);
+  --syntax-type: light-dark(#1d6b74, #82d3da);
+  --syntax-attr: light-dark(#a86a1e, #e7b46a);
+  --syntax-meta: light-dark(#7a6a3c, #cfc08e);
+  --syntax-regex: light-dark(#a8455a, #ef9aab);
+  --syntax-deletion: light-dark(#b03a34, #f09a94);
+  --syntax-addition: light-dark(#2b6a4f, #93d8b6);
+  --syntax-addition-bg: light-dark(rgb(47 122 79 / 10%), rgb(134 214 166 / 12%));
+  --syntax-deletion-bg: light-dark(rgb(176 58 52 / 9%), rgb(240 154 148 / 12%));
+  --syntax-punct: var(--md-muted, #5c695f);
+}
+
+:is(.aih-syntax, .md-highlight) .hljs-comment,
+:is(.aih-syntax, .md-highlight) .hljs-quote {
+  color: var(--syntax-comment);
+  font-style: italic;
+}
+
+:is(.aih-syntax, .md-highlight) .hljs-keyword,
+:is(.aih-syntax, .md-highlight) .hljs-selector-tag,
+:is(.aih-syntax, .md-highlight) .hljs-doctag,
+:is(.aih-syntax, .md-highlight) .hljs-section,
+:is(.aih-syntax, .md-highlight) .hljs-name {
+  color: var(--syntax-keyword);
+  font-weight: 600;
+}
+
+:is(.aih-syntax, .md-highlight) .hljs-string,
+:is(.aih-syntax, .md-highlight) .hljs-template-tag,
+:is(.aih-syntax, .md-highlight) .hljs-addition {
+  color: var(--syntax-string);
+}
+
+:is(.aih-syntax, .md-highlight) .hljs-addition {
+  background: var(--syntax-addition-bg);
+}
+
+:is(.aih-syntax, .md-highlight) .hljs-deletion {
+  color: var(--syntax-deletion);
+  background: var(--syntax-deletion-bg);
+}
+
+:is(.aih-syntax, .md-highlight) .hljs-attr,
+:is(.aih-syntax, .md-highlight) .hljs-attribute,
+:is(.aih-syntax, .md-highlight) .hljs-symbol,
+:is(.aih-syntax, .md-highlight) .hljs-bullet,
+:is(.aih-syntax, .md-highlight) .hljs-link,
+:is(.aih-syntax, .md-highlight) .hljs-selector-id,
+:is(.aih-syntax, .md-highlight) .hljs-selector-class {
+  color: var(--syntax-attr);
+}
+
+:is(.aih-syntax, .md-highlight) .hljs-number,
+:is(.aih-syntax, .md-highlight) .hljs-literal,
+:is(.aih-syntax, .md-highlight) .hljs-selector-attr,
+:is(.aih-syntax, .md-highlight) .hljs-selector-pseudo,
+:is(.aih-syntax, .md-highlight) .hljs-char.escape_ {
+  color: var(--syntax-number);
+}
+
+:is(.aih-syntax, .md-highlight) .hljs-title,
+:is(.aih-syntax, .md-highlight) .hljs-property,
+:is(.aih-syntax, .md-highlight) .hljs-title.function_,
+:is(.aih-syntax, .md-highlight) .hljs-title.class_ {
+  color: var(--syntax-title);
+}
+
+:is(.aih-syntax, .md-highlight) .hljs-type,
+:is(.aih-syntax, .md-highlight) .hljs-built_in,
+:is(.aih-syntax, .md-highlight) .hljs-class .hljs-title {
+  color: var(--syntax-type);
+}
+
+:is(.aih-syntax, .md-highlight) .hljs-variable,
+:is(.aih-syntax, .md-highlight) .hljs-template-variable,
+:is(.aih-syntax, .md-highlight) .hljs-params,
+:is(.aih-syntax, .md-highlight) .hljs-subst {
+  color: var(--syntax-fg);
+}
+
+:is(.aih-syntax, .md-highlight) .hljs-meta,
+:is(.aih-syntax, .md-highlight) .hljs-meta-keyword,
+:is(.aih-syntax, .md-highlight) .hljs-meta-string {
+  color: var(--syntax-meta);
+}
+
+:is(.aih-syntax, .md-highlight) .hljs-regexp {
+  color: var(--syntax-regex);
+}
+
+:is(.aih-syntax, .md-highlight) .hljs-tag,
+:is(.aih-syntax, .md-highlight) .hljs-operator,
+:is(.aih-syntax, .md-highlight) .hljs-punctuation {
+  color: var(--syntax-punct);
+}
+
+:is(.aih-syntax, .md-highlight) .hljs-emphasis {
+  font-style: italic;
+}
+
+:is(.aih-syntax, .md-highlight) .hljs-strong {
+  font-weight: 650;
+}

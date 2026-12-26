@@ -244,39 +244,213 @@
 .filesTreeBody {
   min-height: 0;
   flex: 1;
-  padding: var(--hos-space-2) var(--hos-space-3);
+  padding: var(--hos-space-1-5) var(--hos-space-2) var(--hos-space-4);
   overflow: auto;
   background: transparent;
   font-family: var(--font-mono);
-  font-size: var(--hos-text-body-sm);
+  font-size: var(--hos-text-caption);
+}
+.filesTreeBody :global(.ant-tree-treenode) {
+  padding: 1px 0 !important;
+  align-items: center;
+}
+.filesTreeBody :global(.ant-tree-node-content-wrapper) {
+  display: inline-flex !important;
+  align-items: center;
+  min-width: 0;
+  height: 26px !important;
+  line-height: 26px !important;
+  padding: 0 6px !important;
+  border-radius: 2px !important;
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+.filesTreeBody :global(.ant-tree-node-content-wrapper:hover) {
+  background: var(--color-overlay) !important;
+}
+.filesTreeBody :global(.ant-tree-node-selected) {
+  background: var(--color-accent-soft) !important;
+  color: var(--color-accent) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 45%, transparent);
+}
+.filesTreeBody :global(.ant-tree-iconEle) {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  margin-right: 4px;
+}
+.filesTreeBody :global(.ant-tree-title) {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.filesTreeNodeTitle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.filesTreeNodeName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.filesTreeNodeName[data-tone='warn'] { color: var(--color-warning); }
+.filesTreeNodeName[data-tone='ok'] { color: var(--color-success); }
+.filesTreeNodeName[data-tone='err'] { color: var(--color-danger); }
+.filesTreeNodeName[data-tone='info'] { color: var(--color-accent); }
+.filesControls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--hos-border);
+  background: var(--color-surface-sunken);
+  flex: 0 0 auto;
+}
+.filesFilterInput {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--hos-text-caption);
+}
+.filesControlActive {
+  color: var(--color-accent) !important;
+  background: var(--color-accent-soft) !important;
+}
+.worktreeActiveBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-accent) 32%, var(--hos-border));
+  background: color-mix(in srgb, var(--color-accent) 8%, var(--color-surface-sunken));
+  flex: 0 0 auto;
+}
+.worktreeActiveText {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-accent);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+.worktreeResetBtn {
+  height: auto !important;
+  padding: 0 4px !important;
+  font-size: 11px !important;
+}
+.worktreeSwitcherRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--hos-border);
+  background: var(--color-surface-sunken);
+  flex: 0 0 auto;
+}
+.worktreeSwitcherIcon {
+  color: var(--color-accent);
+  font-size: 12px;
+  flex: none;
+}
+.worktreeSelect {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+}
+.gitStatusMicro {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 17px;
+  padding: 0 4px;
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  background: var(--color-surface-sunken);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--color-muted);
+}
+.gitStatusMicro[data-tone='warn'] {
+  border-color: color-mix(in srgb, var(--color-warning) 42%, var(--color-border));
+  background: color-mix(in srgb, var(--color-warning) 10%, transparent);
+  color: var(--color-warning);
+}
+.gitStatusMicro[data-tone='ok'] {
+  border-color: color-mix(in srgb, var(--color-success) 42%, var(--color-border));
+  background: color-mix(in srgb, var(--color-success) 10%, transparent);
+  color: var(--color-success);
+}
+.gitStatusMicro[data-tone='err'] {
+  border-color: color-mix(in srgb, var(--color-danger) 42%, var(--color-border));
+  background: color-mix(in srgb, var(--color-danger) 10%, transparent);
+  color: var(--color-danger);
+}
+.gitStatusMicro[data-tone='info'] {
+  border-color: color-mix(in srgb, var(--color-accent) 42%, var(--color-border));
+  background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+  color: var(--color-accent);
+}
+.gitStatusMicro[data-tone='violet'] {
+  border-color: color-mix(in srgb, #a78bfa 45%, var(--color-border));
+  background: color-mix(in srgb, #a78bfa 12%, transparent);
+  color: #a78bfa;
+}
+.filesPreviewLang {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  background: var(--color-surface-sunken);
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
 }
 .filesCentered { display: flex; flex: 1; align-items: center; justify-content: center; }
 .filesPreviewOverlay {
   position: absolute;
-  z-index: 1;
+  z-index: 2;
   display: flex;
   min-width: 0;
   min-height: 0;
   flex-direction: column;
   background: var(--hos-surface-raised);
   inset: 0;
-  /* 点文件后预览整栏盖住文件树：淡入一次，不做位移（覆盖层滑动会露出底下的树）。 */
   animation: global(aih-fade-in) var(--motion-base) var(--ease-standard) backwards;
 }
 .filesPreviewBar {
   display: flex;
-  height: 32px;
-  flex: 0 0 32px;
+  height: 36px;
+  flex: 0 0 36px;
   align-items: center;
-  gap: var(--hos-space-1);
+  gap: var(--hos-space-1-5);
   padding: 0 var(--hos-space-2);
   border-bottom: 1px solid var(--hos-border);
+  background: var(--color-surface-raised);
 }
 .filesPreviewName {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   font-family: var(--font-mono);
-  color: var(--hos-muted);
+  color: var(--color-heading);
   font-size: var(--hos-text-caption);
   font-weight: 500;
   text-overflow: ellipsis;
@@ -301,20 +475,117 @@
 .reviewHeader { display: flex; height: 36px; flex: 0 0 36px; align-items: center; justify-content: space-between; padding: 0 var(--hos-space-2) 0 var(--hos-space-3); border-bottom: 1px solid var(--hos-border); }
 .reviewBranch { display: flex; min-width: 0; align-items: center; gap: var(--hos-space-2); /* 归级:原 7px */ }
 .reviewBranch strong { overflow: hidden; font-family: var(--font-mono); color: var(--color-accent); text-overflow: ellipsis; white-space: nowrap; }
-.reviewUpstream { padding: var(--hos-space-1-5) var(--hos-space-3); border-bottom: 1px solid var(--hos-border); color: var(--color-faint); font-family: var(--font-mono); font-size: var(--hos-text-caption); }
+.reviewUpstream {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: var(--hos-space-1-5) var(--hos-space-3);
+  border-bottom: 1px solid var(--hos-border);
+  color: var(--color-faint);
+  font-family: var(--font-mono);
+  font-size: var(--hos-text-caption);
+}
+.reviewUpstreamCounts {
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
 .reviewGroups { min-height: 0; flex: 1; overflow: auto; }
 .reviewGroupTitle { display: flex; align-items: center; justify-content: space-between; padding: var(--hos-space-2) var(--hos-space-3) var(--hos-space-1); color: var(--color-faint); font-family: var(--font-mono); font-size: var(--hos-text-micro); font-weight: var(--weight-semibold); letter-spacing: var(--tracking-caps); text-transform: uppercase; }
-.reviewFile { display: flex; width: 100%; min-width: 0; align-items: center; gap: var(--hos-space-2); padding: var(--hos-space-1-5) var(--hos-space-2-5) var(--hos-space-1-5) var(--hos-space-3-5); /* 归级:原 9px */ border: 0; background: transparent; color: var(--color-muted); cursor: pointer; text-align: left; transition: background var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) var(--ease-standard); }
-.reviewFile:hover { background: var(--color-overlay); }
-/* HUD 选中：accent 弱底 + 青色内发丝框（不用竖条） */
-.reviewFileActive { background: var(--color-accent-soft); color: var(--color-accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 55%, transparent); }
-.reviewFile > span:nth-child(2) { min-width: 0; flex: 1; overflow: hidden; font-family: var(--hos-mobile-mono); font-size: var(--hos-text-caption); text-overflow: ellipsis; white-space: nowrap; }
+.reviewGroupCount {
+  padding: 0 5px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-sunken);
+  color: var(--color-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.reviewFileRow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  transition: background var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) var(--ease-standard);
+}
+.reviewFileRow:hover { background: var(--color-overlay); }
+.reviewFile {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: var(--hos-space-2);
+  padding: 5px 8px 5px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+  text-align: left;
+  transition: color var(--motion-fast) var(--ease-standard);
+}
+.reviewFileActive {
+  background: var(--color-accent-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 55%, transparent);
+}
+.reviewFileActive .reviewFileName { color: var(--color-accent); }
+.reviewFileText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  line-height: 1.25;
+}
+.reviewFileName {
+  color: var(--color-heading);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reviewFileDir {
+  color: var(--color-faint);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reviewFileQuickOpen {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-right: 4px;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard), background var(--motion-fast) var(--ease-standard);
+}
+.reviewFileRow:hover .reviewFileQuickOpen,
+.reviewFileRow:focus-within .reviewFileQuickOpen {
+  opacity: 1;
+}
+.reviewFileQuickOpen:hover {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
 .diffPane { display: flex; min-width: 0; min-height: 0; flex-direction: column; align-items: stretch; overflow: hidden; background: var(--color-surface-sunken); color: var(--color-text); }
-/* 未选文件的空态回到常规表面色。 */
-.diffPaneEmpty { background: var(--hos-surface-raised); color: inherit; }
+.diffPaneEmpty { background: var(--hos-surface-raised); color: inherit; justify-content: center; padding: 16px; }
 .diffPane > :global(.ant-empty), .diffPane > :global(.ant-spin) { margin: auto; }
-.diffHeader { display: flex; min-width: 0; height: 42px; flex: 0 0 42px; align-items: center; gap: var(--hos-space-2); padding: 0 var(--hos-space-3); border-bottom: 1px solid var(--color-border); overflow: hidden; font-family: var(--hos-mobile-mono); font-size: var(--hos-text-caption); text-overflow: ellipsis; white-space: nowrap; }
-.diffContent { min-width: max-content; min-height: 0; flex: 1; margin: 0; padding: var(--hos-space-3) var(--hos-space-4) var(--hos-space-10); overflow: auto; font-family: var(--hos-mobile-mono); font-size: var(--hos-text-caption); line-height: 1.65; tab-size: 4; }
+.diffHeader { display: flex; min-width: 0; height: 38px; flex: 0 0 38px; align-items: center; justify-content: space-between; gap: var(--hos-space-2); padding: 0 var(--hos-space-3); border-bottom: 1px solid var(--color-border); background: var(--color-surface-raised); font-family: var(--font-mono); font-size: var(--hos-text-caption); }
+.diffHeaderPath { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-heading); }
+.diffHeaderActions { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.diffUntrackedBox { padding: 14px; }
+.columnToolbarChipWt {
+  border-color: color-mix(in srgb, var(--color-accent) 45%, var(--hos-border));
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
 .reviewMobileDiff { display: flex; min-width: 0; min-height: 0; flex: 1; overflow: hidden; }
 .reviewMobileDiff > .diffPane { display: flex; flex: 1; }
 

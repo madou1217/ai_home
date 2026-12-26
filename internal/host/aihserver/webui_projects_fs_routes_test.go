@@ -68,6 +68,7 @@ func TestBuildWebUIProjectsFSRoutes(t *testing.T) {
 			"POST " + webuiworkspacefsapi.TrustPath,
 			"GET " + webuiworkspacegitapi.SummaryPath,
 			"GET " + webuiworkspacegitapi.DiffPath,
+			"GET " + webuiworkspacegitapi.WorktreesPath,
 			"GET " + webuiworkspacemodelsapi.Path,
 			"GET /v0/webui/models",
 		}
@@ -145,8 +146,8 @@ func TestBuildWebUIProjectsFSRoutes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("buildWebUIProjectsFSRoutes() error = %v", err)
 		}
-		if len(routes) != 15 {
-			t.Fatalf("路由数量 = %d, want 15", len(routes))
+		if len(routes) != 16 {
+			t.Fatalf("路由数量 = %d, want 16", len(routes))
 		}
 	})
 

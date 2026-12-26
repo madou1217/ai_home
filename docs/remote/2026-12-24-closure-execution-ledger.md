@@ -381,3 +381,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 自然专项的跨boot只读取证/完整新24h观察仍未执行；本地另有显式跨boot观察器草案，保留历史mono与boot而不跨域继承时间，原完整86400秒及5秒守卫不变，尚待独立审查/现场接受。为避免给正在运行的真实批次增加磁盘争用，不同时启动重型自然源检查。当前W6以及后续W7→RemoteFS→R16→R17→R18仍未闭环。
 
 证据：`.test-artifacts/remote-network-closure-20261224/crossboot-requalification-20261226/`下`attempts/8c05f42d2dc1a4732635650f5887c2280c8c38c3ca334f59217b74f27051d7e7/`、`fullscale/attempts/b9e96103483c948e6b42eaaa379ae65b436d1f347a75b7fbf87a409c4779d878/`；`w6-fullscale-recovery-crossboot-20261226/`下`execution-approval.json`、`source-manifest.json`、`transport-prepare-819599ca-cb66-4713-9e33-074886a8b95d/`、`transport-start-2e4a6785-db89-4cc8-a77e-08110a29a7bc/`、`transport-observe-8c7b8855-c068-44e1-979b-59ed19afe742/`和`transport-observe-87d66386-9325-4d87-8334-80adad0159ac/`。全部旧源和失败证据保留，无新增测试用例或同伴源码修改。本阶段仅本台账新增hunk提交，不提交辅助源码、许可或原始证据。
+
+
+## 2026-12-26 11:46—11:58 原第十批接续、归档和终态独立验收通过
+
+- 原operation `e2e645b2-0d05-403c-bd14-227c1be04fec` 的同PID645/start922351完整运行至终态后实际退出；11:46:42观察确认进程不存在、当前boot匹配、owner锁可取得，最终handle为complete、无子进程、原source claim已释放，cleanup及时且无错误。不把进度文件或PID缺失单独当作成功证据。
+- 单次原exchange恢复完成A0/B1→A1/B1（active仍27186）→双端commit27187，没有重跑stage。随后2816个新轮真实提交27188–30003；完整1373687B gzip已收回，SHA `fe11cde8888387ad3f0a5a67eb7c08311795507fcc8187b7406526285b96bd93`，有界解压4158751B/19712行。独立逐组核对8448 intent、8448 result、2816 committed及2816唯一新ID，与旧失败日志ID无交集；原183轮仍保留，不重新计数。
+- A/B各一次native append后，重复capacity/checkpoint/clean witness绑定一致：A60008/B60004行，各11代，revision115/93。9份阶段源像检查证明C端18项和96个既有归档类成员未变，仅允许的四个DB变化及8个新归档成员；四对新增主/副本长度及SHA一致。11份旧失败材料实际哈希仍匹配，取证重读当前源像等于保存的final-source，source与owner claim均释放。
+- 后验取证首次按旧collector假设读operationId，因原source claim实际使用operation_id而停止；此失败及其已消费许可完整保留。依据已保存、与原approval匹配的历史writer代码，仅修正固定路径的字段读取，不改原source锁或结果。新独立单次许可下完成v5取证：原响应2562470B、SHA `2daf65cd53cf30f3ad446074eb45efab2a530f605cf9ef3ebb986c500ed44054`，SSH实际回收、双PIPE EOF及同FD封口闭合，198件材料逐件bytes/SHA校验展开。collector成功与恢复验收分开记账，最终独立review已限定签收本批全部范围。
+- natural新boot只读candidate也已真实完成：318项完整源像、两次源像一致、三条原retirement/cursor3和受保护锚点核对通过，锁释放；原响应97766B、SHA `bcd055bf5ecb8ccc0123f5c098adf9b218ea97f79a83d0b65970c3f8ed4ddb7e`，仍保持eligible=false及历史continuation inode未证明，当前对象尚待独立接受。新crossboot observer20文件源码manifest `02fe4ad0633402e6223b043471a31dc1032f5acfca49c303ab4f4447d81278fc`已获SOURCE_ONLY_PASS，尚未部署/启动完整新24h；clock/retirement算法与5秒守卫未改，旧boot单调时间不跨域继承。
+- 本阶段可签收的是原第十批失败后的同ID接续及剩余量完成并归档，数量口径现为A60008/B60004；262144最大行目标、其他配额/五类/资源/平台专项、完整自然时间及W6→W7→RemoteFS→R16→R17→R18仍未完成，不因本批成功缩小或关闭。没有新增测试用例、产品源码或同伴改动。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-fullscale-recovery-crossboot-20261226/`下`transport-observe-70ce89ac-bec0-4553-9305-ad80157c8a45/`、`terminal-collection-v2/attempts/02e613bfc9300b85b5f0edd516aac3660ebc21be5b7627effcbb6b8f67898805/`（旧字段失败）、`terminal-collection-v2/attempts/8bd93b5c0b085d36f82ec008eed5dd5a7297370ca2817dae5f750ade66cb80b8/`、`collected-terminal-v5/`及`independent-scoped-acceptance.json`；natural证据在`crossboot-requalification-20261226/natural/attempts/c6bcad1a0fb564a235c17ba770935e99040057d8fe818811e98b4fd7c59619cc/`。本阶段仅本台账新增hunk提交，原始材料、辅助源码和许可不提交。

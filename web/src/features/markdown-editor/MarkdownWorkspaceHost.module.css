@@ -1,3 +1,10 @@
+:global(.ant-pro-layout-content):has(.slot) {
+  padding: 12px 16px 14px !important;
+  overflow: hidden !important;
+  scrollbar-gutter: auto;
+  display: flex !important;
+  flex-direction: column !important;
+}
 :global(.aih-route-stage):has(> .slot),
 :global(.mhud-main):has(> .slot),
 .slot,
@@ -9,6 +16,7 @@
   flex-direction: column;
 }
 .slot {
+  height: 100%;
   animation: aih-fade-up var(--motion-slow) var(--ease-standard) backwards;
 }
 :global(.mhud-main):has(> .slot) {

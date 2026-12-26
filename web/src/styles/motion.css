@@ -10,7 +10,7 @@
  * ========================================================================== */
 
 @keyframes aih-fade-up {
-  from { opacity: 0; transform: translate3d(0, 6px, 0); }
+  from { opacity: 0; transform: translate3d(0, 10px, 0) scale(0.994); }
   to { opacity: 1; transform: none; }
 }
 
@@ -29,11 +29,11 @@
   100% { color: inherit; }
 }
 
-/* ── 1. 路由进场：页面骨架挂载时淡入上移（每次切页都是新元素，CSS 动画自动重放） ── */
+/* ── 1. 路由进场：页面骨架挂载时空间景深上移落位（每次切页都是新元素，CSS 动画自动重放） ── */
 .unified-page-wrapper,
 .unified-page-scaffold--fullbleed,
 .scheduled-tasks-page {
-  animation: aih-fade-up var(--motion-slow) var(--ease-standard) backwards;
+  animation: aih-fade-up 260ms var(--ease-snappy, var(--ease-standard)) backwards;
 }
 
 /* 二级面板切换（开发工具等以 key 重新挂载的面板宿主） */
@@ -690,7 +690,7 @@ details[open]::details-content {
   animation: aih-vt-route-out-fwd 170ms cubic-bezier(0.3, 0, 0.8, 0.15) both;
 }
 :root[data-vt-kind='route']::view-transition-new(aih-route-stage) {
-  animation: aih-vt-route-in-fwd 230ms cubic-bezier(0.2, 0, 0, 1) both;
+  animation: aih-vt-route-in-fwd 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 :root[data-vt-kind='route'][data-vt-dir='backward']::view-transition-old(aih-route-stage) {
   animation-name: aih-vt-route-out-bwd;

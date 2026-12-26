@@ -677,7 +677,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
               {fullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}</IconButton>
           </div>
         </header>
-        <div className={styles.editBar}>
+        <div className={styles.editBar} data-md-editbar="">
           <FormattingBar insert={(prefix, placeholder, suffix) => capture()(prefix + (content.slice(selection.start, selection.end) || placeholder) + suffix)}
             undo={() => step(false)} redo={() => step(true)} canUndo={!!state.current.past.length} canRedo={!!state.current.future.length} findOpen={findOpen} find={() => findOpen ? editor.current?.closeFind() : find()} />
           <MarkdownTaskReferences documentKey={library.key} workspace={workspace} tasks={taskSync.tasks} selectedText={selectedText}
@@ -737,7 +737,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
           </div>
           {outline.current && <MarkdownOutlineAnchor key={state.current.id} headings={headings} current={outline.current} go={goToHeading} />}
         </div>
-        <footer className={styles.statusBar}>
+        <footer className={styles.statusBar} data-md-statusbar="">
           <span className={styles.status} data-dirty={dirty && (!!meta.id || !library.durable) || undefined} title={diskIssue || (meta.savedAt ? new Date(meta.savedAt).toLocaleString() : undefined)}>
             {dirty ? <i /> : <CheckCircleOutlined />}{status}</span>
           <SmartTime value={meta.modifiedAt ?? (meta.savedAt ? Date.parse(meta.savedAt) : undefined)} label="修改" />

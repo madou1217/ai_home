@@ -20,6 +20,94 @@
   gap: var(--space-2);
 }
 
+.stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 88px;
+  height: 88px;
+  margin-bottom: 2px;
+}
+
+.compact .stage {
+  width: 72px;
+  height: 72px;
+}
+
+.aura {
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at 50% 50%,
+    color-mix(in srgb, var(--color-accent) 18%, transparent) 0%,
+    transparent 70%
+  );
+}
+
+.tone_warn .aura {
+  background: radial-gradient(
+    circle at 50% 50%,
+    color-mix(in srgb, var(--color-warning) 18%, transparent) 0%,
+    transparent 70%
+  );
+}
+
+.tone_err .aura {
+  background: radial-gradient(
+    circle at 50% 50%,
+    color-mix(in srgb, var(--color-danger) 18%, transparent) 0%,
+    transparent 70%
+  );
+}
+
+.halo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  pointer-events: none;
+  color: var(--color-accent);
+}
+
+.tone_warn .halo { color: var(--color-warning); }
+.tone_err .halo { color: var(--color-danger); }
+
+.haloOuter {
+  stroke: currentColor;
+  stroke-width: 1;
+  stroke-dasharray: 2 7;
+  opacity: 0.45;
+  transform-origin: 48px 48px;
+  animation: hud-halo-cw 28s linear infinite;
+}
+
+.haloInner {
+  stroke: currentColor;
+  stroke-width: 1;
+  stroke-dasharray: 14 10 4 10;
+  opacity: 0.34;
+  transform-origin: 48px 48px;
+  animation: hud-halo-ccw 20s linear infinite;
+}
+
+@keyframes hud-halo-cw {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes hud-halo-ccw {
+  to { transform: rotate(-360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .haloOuter,
+  .haloInner {
+    animation: none;
+  }
+}
+
 .code {
   display: inline-flex;
   align-items: center;

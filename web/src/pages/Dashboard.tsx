@@ -94,6 +94,7 @@ function DeviceDashboard() {
     <PageScaffold
       ghost
       code="DASHBOARD"
+      heroArt="subtle"
       className="dash-page"
       title="网关仪表盘"
       subTitle="当前 Server 的模型请求、账号健康与队列。"

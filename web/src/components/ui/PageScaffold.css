@@ -1,12 +1,181 @@
-/* PageScaffold HUD 代号行：标题上方一行 `SYS // CODE`，与侧栏导航代号呼应。 */
-/* 代号行脱离文档流（绝对定位 + 顶部留白），标题盒宽度只由标题正文决定，
- * 副标题因此紧跟标题，而不是被较长的代号行推远。 */
+/* PageScaffold HUD 空间视觉命令栏：全站 21+ 页面共享切角玻璃横幅、领域准星与 3D 光学背景。 */
+.hos-page-banner {
+  --banner-accent: var(--color-accent);
+  --hud-cut: var(--hud-chamfer-sm, 6px);
+  position: relative;
+  overflow: hidden;
+  margin-top: 12px;
+  padding: 13px 18px;
+  border: 1px solid var(--hud-border-glass, var(--color-border));
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--banner-accent) 72%, transparent) 0%,
+      color-mix(in srgb, var(--hud-violet, #a855f7) 40%, transparent) 44%,
+      transparent 86%
+    ) 0 0 / 100% 1px no-repeat,
+    var(--hud-glass-gradient),
+    var(--hud-panel-bg);
+  -webkit-backdrop-filter: var(--hud-panel-blur);
+  backdrop-filter: var(--hud-panel-blur);
+  box-shadow: inset 0 1px 0 var(--hud-glass-specular, transparent);
+  clip-path: polygon(
+    0 var(--hud-cut), var(--hud-cut) 0,
+    calc(100% - var(--hud-cut)) 0, 100% var(--hud-cut),
+    100% calc(100% - var(--hud-cut)), calc(100% - var(--hud-cut)) 100%,
+    var(--hud-cut) 100%, 0 calc(100% - var(--hud-cut))
+  );
+  transition:
+    border-color var(--motion-base) var(--ease-standard),
+    box-shadow var(--motion-base) var(--ease-standard);
+}
+
+.hos-page-banner[data-banner-accent='violet'] { --banner-accent: var(--hud-violet, #a855f7); }
+.hos-page-banner[data-banner-accent='emerald'] { --banner-accent: var(--color-success); }
+.hos-page-banner[data-banner-accent='indigo'] { --banner-accent: #6366f1; }
+
+.hos-page-banner::before {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  width: var(--hud-tick, 10px);
+  height: var(--hud-tick, 10px);
+  border-top: 2px solid var(--banner-accent);
+  border-left: 2px solid var(--banner-accent);
+  pointer-events: none;
+  opacity: 0.85;
+  content: '';
+}
+
+.hos-page-banner-art {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 0;
+  width: min(46%, 480px);
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.hos-page-banner-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: right center;
+  opacity: 0.34;
+  mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.42) 44%, rgba(0, 0, 0, 0.94) 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.42) 44%, rgba(0, 0, 0, 0.94) 100%);
+}
+
+[data-theme='light'] .hos-page-banner-art img {
+  opacity: 0.16;
+  filter: saturate(1.12) contrast(0.95);
+}
+
+.hos-page-banner-sweep {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 4;
+  width: 38%;
+  height: 2px;
+  opacity: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--banner-accent) 52%,
+    color-mix(in srgb, #ffffff 68%, var(--banner-accent)) 76%,
+    transparent 100%
+  );
+  box-shadow: 0 0 10px color-mix(in srgb, var(--banner-accent) 62%, transparent);
+  transform: translate3d(-115%, 0, 0);
+  animation: hos-banner-sweep 760ms cubic-bezier(0.22, 1, 0.36, 1) 80ms backwards;
+}
+
+@keyframes hos-banner-sweep {
+  0% { opacity: 0; transform: translate3d(-115%, 0, 0); }
+  22% { opacity: 0.95; }
+  80% { opacity: 0.78; }
+  100% { opacity: 0; transform: translate3d(280%, 0, 0); }
+}
+
+.hos-page-banner > .unified-page-scaffold {
+  position: relative;
+  z-index: 2;
+}
+
+.hos-page-banner .ant-page-header {
+  padding: 0 !important;
+  margin-bottom: 0 !important;
+  border-bottom: 0 !important;
+}
+
+.hos-page-banner .ant-page-header::after {
+  display: none;
+}
+
+.hos-page-banner .ant-page-header-heading-extra {
+  position: relative;
+  z-index: 2;
+}
+
+.hos-page-banner .ant-breadcrumb {
+  margin-bottom: 6px;
+}
+
+.hos-page-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+  vertical-align: bottom;
+}
+
+.hos-page-reticle {
+  --hud-cut: 5px;
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid color-mix(in srgb, var(--banner-accent, var(--color-accent)) 42%, var(--color-border));
+  background:
+    radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--banner-accent, var(--color-accent)) 16%, transparent), transparent 72%),
+    color-mix(in srgb, var(--color-surface-sunken) 78%, transparent);
+  color: var(--banner-accent, var(--color-accent));
+  box-shadow: inset 0 0 12px color-mix(in srgb, var(--banner-accent, var(--color-accent)) 18%, transparent);
+  clip-path: polygon(
+    0 var(--hud-cut), var(--hud-cut) 0,
+    calc(100% - var(--hud-cut)) 0, 100% var(--hud-cut),
+    100% calc(100% - var(--hud-cut)), calc(100% - var(--hud-cut)) 100%,
+    var(--hud-cut) 100%, 0 calc(100% - var(--hud-cut))
+  );
+}
+
+.hos-reticle-ring {
+  stroke: currentColor;
+  stroke-width: 1;
+  stroke-dasharray: 4 5;
+  opacity: 0.45;
+  transform-origin: 20px 20px;
+  animation: hos-reticle-spin 26s linear infinite;
+}
+
+@keyframes hos-reticle-spin {
+  to { transform: rotate(360deg); }
+}
+
 .hos-page-title {
   position: relative;
   display: inline-block;
   min-width: 0;
   max-width: 100%;
-  padding-top: 16px;
+  padding-top: 15px;
   vertical-align: bottom;
 }
 
@@ -18,7 +187,7 @@
   align-items: center;
   gap: 6px;
   white-space: nowrap;
-  color: var(--color-accent);
+  color: var(--banner-accent, var(--color-accent));
   font-family: var(--font-display);
   font-size: 10px;
   font-weight: 600;
@@ -33,8 +202,8 @@
   width: 5px;
   height: 5px;
   flex: none;
-  background: var(--color-accent);
-  box-shadow: 0 0 8px var(--color-accent);
+  background: var(--banner-accent, var(--color-accent));
+  box-shadow: 0 0 8px var(--banner-accent, var(--color-accent));
 }
 
 .hos-page-title-text {
@@ -45,7 +214,7 @@
   white-space: normal;
 }
 
-/* 战术命令栏页头：发丝底线 + 青紫渐变能量导轨 */
+/* 战术命令栏页头兜底（heroArt='none' 时保持底线） */
 .unified-page-wrapper--coded .ant-page-header {
   position: relative;
   margin-bottom: var(--space-2);
@@ -72,7 +241,6 @@
 
 .unified-page-wrapper--coded .ant-page-header-heading-title {
   line-height: 1.3;
-  /* antd 标题默认 overflow:hidden 会裁掉绝对定位的代号行 */
   overflow: visible !important;
 }
 
@@ -81,6 +249,25 @@
 }
 
 @media (max-width: 767px) {
+  .hos-page-banner {
+    margin-top: 8px;
+    padding: 10px 12px;
+  }
+
+  .hos-page-banner-art {
+    display: none;
+  }
+
+  .hos-page-reticle {
+    width: 32px;
+    height: 32px;
+  }
+
+  .hos-page-reticle svg {
+    width: 28px;
+    height: 28px;
+  }
+
   .unified-page-wrapper--coded .ant-page-header-heading-left {
     align-items: flex-start;
     flex-direction: column;
@@ -89,5 +276,12 @@
 
   .unified-page-wrapper--coded .ant-page-header-heading-sub-title {
     padding-bottom: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hos-page-banner-sweep,
+  .hos-reticle-ring {
+    animation: none;
   }
 }

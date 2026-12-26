@@ -43,13 +43,20 @@ export const HudStateView = memo(function HudStateView({
       role={variant === 'loading' ? 'status' : undefined}
       aria-live={variant === 'loading' ? 'polite' : undefined}
     >
-      <HudCube
-        size={resolvedSize}
-        mode={variant === 'loading' ? 'loading' : 'empty'}
-        tone={tone}
-        interactive={variant === 'empty'}
-        label={variant === 'empty' ? '点击弹跳全息魔方' : undefined}
-      />
+      <div className={styles.stage}>
+        <span className={styles.aura} aria-hidden="true" />
+        <svg className={styles.halo} viewBox="0 0 96 96" aria-hidden="true">
+          <circle cx="48" cy="48" r="42" className={styles.haloOuter} />
+          <circle cx="48" cy="48" r="34" className={styles.haloInner} />
+        </svg>
+        <HudCube
+          size={resolvedSize}
+          mode={variant === 'loading' ? 'loading' : 'empty'}
+          tone={tone}
+          interactive={variant === 'empty'}
+          label={variant === 'empty' ? '点击弹跳全息魔方' : undefined}
+        />
+      </div>
       {resolvedCode ? <span className={styles.code} aria-hidden="true">{resolvedCode}</span> : null}
       <div className={styles.title}>{title}</div>
       {description ? <p className={styles.description}>{description}</p> : null}

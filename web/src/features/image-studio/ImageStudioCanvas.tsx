@@ -11,6 +11,7 @@ import {
   RedoOutlined,
 } from '@ant-design/icons';
 import { Tooltip } from 'antd';
+import studioCoverResearch from '@/assets/studio/studio-cover-research.webp';
 import AppButton from '@/components/ui/AppButton';
 import type { ImageStudioAsset, ImageStudioRevision, ImageStudioSession } from '@/types';
 import {
@@ -133,11 +134,24 @@ export const ImageStudioCanvas: React.FC<ImageStudioCanvasProps> = ({
 
         {!revision ? (
           <div className={styles.canvasEmpty}>
-            <span className={styles.canvasEmptyMark} aria-hidden="true">
-              <PictureOutlined />
-            </span>
-            <strong>未生成图像</strong>
-            <p>在右侧选择模型并输入画面描述，即可生成当前会话的第一帧。</p>
+            <div className={styles.canvasEmptyBackdrop} aria-hidden="true">
+              <img src={studioCoverResearch} alt="" draggable={false} />
+            </div>
+            <span className={styles.canvasViewfinder} aria-hidden="true" />
+            <div className={styles.canvasEmptyCore}>
+              <div className={styles.canvasAperture}>
+                <svg viewBox="0 0 112 112" className={styles.canvasApertureSvg} aria-hidden="true">
+                  <circle cx="56" cy="56" r="50" className={styles.apertureOuter} />
+                  <circle cx="56" cy="56" r="41" className={styles.apertureInner} />
+                </svg>
+                <span className={styles.canvasEmptyMark} aria-hidden="true">
+                  <PictureOutlined />
+                </span>
+              </div>
+              <span className={styles.canvasEmptyCode} aria-hidden="true">SYS // OPTICAL VIEWFINDER</span>
+              <strong>未生成图像</strong>
+              <p>在右侧选择模型并输入画面描述，即可生成当前会话的第一帧。</p>
+            </div>
           </div>
         ) : revision.status === 'failed' && !selectedUrl ? (
           <div className={styles.canvasEmpty} role="alert">

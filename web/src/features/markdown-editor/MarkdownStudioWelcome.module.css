@@ -1,9 +1,9 @@
 .welcome {
   box-sizing: border-box;
   width: 100%;
-  max-width: 920px;
+  max-width: 960px;
   margin: 0 auto;
-  padding: 2px clamp(20px, 4cqw, 48px) 24px;
+  padding: 4px clamp(20px, 3cqw, 36px) 16px;
 }
 
 .header {
@@ -11,8 +11,8 @@
   flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 10px 18px;
-  margin-bottom: 13px;
+  gap: 10px 16px;
+  margin-bottom: 12px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--color-border-subtle, var(--md-line));
 }
@@ -188,7 +188,7 @@
   position: relative;
   display: block;
   width: 100%;
-  height: clamp(114px, 14.5vh, 138px);
+  height: clamp(118px, 15.5vh, 148px);
   overflow: hidden;
   background: #060d18;
 }

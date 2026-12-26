@@ -20,7 +20,7 @@ const INTERACTIVE_SELECTOR = [
   '.ant-dropdown-menu-item',
 ].join(',');
 
-const SPOTLIGHT_SELECTOR = '.hud-panel, .hud-kpi-strip, .surface-card';
+const SPOTLIGHT_SELECTOR = '.hud-panel, .hud-kpi-strip, .surface-card, .unified-section-card, .ant-card:not(.ant-pro-card), .hos-page-banner';
 
 function clearSpotlight(el: HTMLElement | null) {
   if (!el) return;

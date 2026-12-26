@@ -57,7 +57,7 @@ section.hud:fullscreen {
   height: 100%;
   min-height: 0;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: 10px;
 }
 .toolbar {
   --hud-cut: var(--hud-chamfer-sm, 6px);
@@ -65,9 +65,10 @@ section.hud:fullscreen {
   display: flex;
   flex: none;
   align-items: center;
-  gap: var(--space-5);
+  gap: 12px;
   min-width: 0;
-  padding: var(--space-3) var(--space-5);
+  min-height: 44px;
+  padding: 6px 12px;
   border: 1px solid var(--hud-border-glass, var(--color-border));
   background:
     linear-gradient(
@@ -208,10 +209,10 @@ section.hud:fullscreen {
 .hud[data-rail] .library {
   visibility: visible;
   opacity: 1;
-  margin-inline-end: var(--space-5);
+  margin-inline-end: 10px;
   transition-delay: 0s;
 }
-.library nav { min-height: 0; margin: var(--space-6) var(--space-4); }
+.library nav { min-height: 0; margin: 12px 10px 8px; }
 .library nav header h2 {
   font: 600 var(--hos-text-caption)/1.4 var(--font-display);
   letter-spacing: 0.05em;
@@ -262,8 +263,23 @@ section.hud:fullscreen {
   content: '';
 }
 .hud header[data-tauri-drag-region] {
+  min-height: 46px;
+  padding: 6px 16px;
+  gap: 10px;
   background: color-mix(in srgb, var(--color-surface-raised) 76%, transparent);
   border-bottom-color: var(--color-border-subtle, var(--color-border));
+}
+.hud [data-md-editbar] {
+  min-height: 38px;
+  padding: 3px 16px;
+  background: color-mix(in srgb, var(--color-surface) 72%, transparent);
+  border-bottom-color: var(--color-border-subtle, var(--color-border));
+}
+.hud [data-md-statusbar] {
+  min-height: 30px;
+  padding: 4px 16px;
+  background: color-mix(in srgb, var(--color-surface-sunken) 74%, transparent);
+  border-top-color: var(--color-border-subtle, var(--color-border));
 }
 .hud [aria-label='保存草稿'],
 .hud [aria-label='保存文件'] {
@@ -286,7 +302,12 @@ section.hud:fullscreen {
 }
 .hud [data-md-prose][data-md-prose] {
   --reading-serif: var(--font-display);
+  max-width: 960px;
+  padding-inline: clamp(20px, 3cqw, 36px);
   font-family: var(--font-prose);
+}
+.hud [data-md-prose][data-empty] {
+  padding-block: 14px 8px !important;
 }
 .hud button:focus-visible { outline-color: var(--md-accent); }
 .hud dialog[open] {

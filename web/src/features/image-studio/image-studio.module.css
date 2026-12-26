@@ -452,33 +452,137 @@
 }
 
 .canvasEmpty {
+  position: relative;
   display: grid;
   flex: 1 1 auto;
-  width: min(420px, 100%);
-  margin: auto;
-  padding: var(--hos-space-4);
+  width: 100%;
+  min-height: 280px;
+  padding: var(--hos-space-6);
+  overflow: hidden;
   place-content: center;
   justify-items: center;
-  gap: var(--hos-space-2);
   color: var(--color-muted);
   text-align: center;
 }
 
+.canvasEmptyBackdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.canvasEmptyBackdrop img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.34;
+  mask-image: radial-gradient(ellipse 84% 82% at 50% 50%, rgba(0, 0, 0, 0.92) 22%, rgba(0, 0, 0, 0.16) 100%);
+  -webkit-mask-image: radial-gradient(ellipse 84% 82% at 50% 50%, rgba(0, 0, 0, 0.92) 22%, rgba(0, 0, 0, 0.16) 100%);
+}
+
+:global([data-theme='light']) .canvasEmptyBackdrop img {
+  opacity: 0.18;
+  filter: saturate(1.1);
+}
+
+.canvasViewfinder {
+  position: absolute;
+  inset: 18px;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    linear-gradient(var(--color-accent), var(--color-accent)) left top / 18px 2px no-repeat,
+    linear-gradient(var(--color-accent), var(--color-accent)) left top / 2px 18px no-repeat,
+    linear-gradient(var(--color-accent), var(--color-accent)) right top / 18px 2px no-repeat,
+    linear-gradient(var(--color-accent), var(--color-accent)) right top / 2px 18px no-repeat,
+    linear-gradient(var(--color-accent), var(--color-accent)) left bottom / 18px 2px no-repeat,
+    linear-gradient(var(--color-accent), var(--color-accent)) left bottom / 2px 18px no-repeat,
+    linear-gradient(var(--color-accent), var(--color-accent)) right bottom / 18px 2px no-repeat,
+    linear-gradient(var(--color-accent), var(--color-accent)) right bottom / 2px 18px no-repeat;
+  opacity: 0.55;
+}
+
+.canvasEmptyCore {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  max-width: 380px;
+}
+
+.canvasAperture {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 112px;
+  height: 112px;
+  margin-bottom: 2px;
+}
+
+.canvasApertureSvg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+}
+
+.apertureOuter {
+  stroke: color-mix(in srgb, var(--color-accent) 52%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 2 7;
+  transform-origin: 56px 56px;
+  animation: studio-aperture-cw 30s linear infinite;
+}
+
+.apertureInner {
+  stroke: color-mix(in srgb, var(--hud-violet, #a855f7) 48%, var(--color-accent));
+  stroke-width: 1;
+  stroke-dasharray: 18 10 4 10;
+  opacity: 0.72;
+  transform-origin: 56px 56px;
+  animation: studio-aperture-ccw 22s linear infinite;
+}
+
+@keyframes studio-aperture-cw {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes studio-aperture-ccw {
+  to { transform: rotate(-360deg); }
+}
+
+.canvasEmptyCode {
+  color: var(--color-accent);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-shadow: var(--hud-text-glow-soft);
+}
+
 .canvasEmptyMark {
   --hud-cut: 6px;
+  position: relative;
+  z-index: 1;
   display: grid;
   width: 52px;
   height: 52px;
   place-content: center;
-  border: 1px solid color-mix(in srgb, var(--color-accent) 48%, var(--color-border));
+  border: 1px solid color-mix(in srgb, var(--color-accent) 56%, var(--color-border));
   border-radius: 0;
   background:
     linear-gradient(
       135deg,
-      color-mix(in srgb, var(--color-accent) 16%, transparent) 0%,
-      color-mix(in srgb, var(--hud-violet, #a855f7) 10%, transparent) 100%
+      color-mix(in srgb, var(--color-accent) 20%, transparent) 0%,
+      color-mix(in srgb, var(--hud-violet, #a855f7) 14%, transparent) 100%
     ),
-    var(--color-surface);
+    color-mix(in srgb, var(--color-surface) 84%, transparent);
   color: var(--color-accent);
   font-size: var(--text-xl);
   box-shadow: var(--hud-glow-accent);
@@ -506,6 +610,13 @@
   margin: 0;
   font-size: var(--text-xs);
   line-height: var(--leading-relaxed);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .apertureOuter,
+  .apertureInner {
+    animation: none;
+  }
 }
 
 /* 画布在自身容器内滚动：不撑破页面，也不触发水平整页滚动 */

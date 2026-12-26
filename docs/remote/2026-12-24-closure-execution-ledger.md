@@ -393,3 +393,13 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 本阶段可签收的是原第十批失败后的同ID接续及剩余量完成并归档，数量口径现为A60008/B60004；262144最大行目标、其他配额/五类/资源/平台专项、完整自然时间及W6→W7→RemoteFS→R16→R17→R18仍未完成，不因本批成功缩小或关闭。没有新增测试用例、产品源码或同伴改动。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-fullscale-recovery-crossboot-20261226/`下`transport-observe-70ce89ac-bec0-4553-9305-ad80157c8a45/`、`terminal-collection-v2/attempts/02e613bfc9300b85b5f0edd516aac3660ebc21be5b7627effcbb6b8f67898805/`（旧字段失败）、`terminal-collection-v2/attempts/8bd93b5c0b085d36f82ec008eed5dd5a7297370ca2817dae5f750ade66cb80b8/`、`collected-terminal-v5/`及`independent-scoped-acceptance.json`；natural证据在`crossboot-requalification-20261226/natural/attempts/c6bcad1a0fb564a235c17ba770935e99040057d8fe818811e98b4fd7c59619cc/`。本阶段仅本台账新增hunk提交，原始材料、辅助源码和许可不提交。
+
+
+## 2026-12-26 12:06—12:11 新boot完整自然时间窗口已启动，未到期
+
+- natural当前对象经独立接受，原candidate的eligible=false、历史inode/两个launch-once历史内容未知均保持原样；新source-preflight wrapper分别绑定原candidate、接受记录和新observer manifest，不改原始wall/mono。原观察新鲜度仍以11:48:49实测为起点，不借许可签发时间延长。
+- 在新独立许可operation `0d4c7e77-fddd-4ba6-a0ea-f2f33d6076bc` 下，仅prepare/start各一次。23件包/manifest/preflight/许可文件全部实际私有读回匹配；同PID门禁释放到owner1526/start1232599、boot17f44bbe，未重启旧owner、未append或执行phase2。12:11:06独立批准的只读状态采集实证该原进程仍存活、身份匹配、phase为new-full-day-observation，记录到最近心跳时间，clock_failure为空。
+- 实际新origin wall为2026-12-26 12:06:20.428972 +08:00，wall目标为2026-12-27 12:06:20.428972 +08:00；mono目标严格等于本次mono_after加86400秒。五秒drift守卫未改，old_interval_credited=false。该日期只是最早完整窗口下界，不是已验收时间或保证成功；仍须原始全journal、实际源像/native后验、owner退出及独立终态检查。
+- 此为同一W6自然老化专项的新观察窗口，不代替R17全系统24/48h，不改变第三条仍是当前head的事实，不直接授权归档。完整W6、262144最大行及后续W7→RemoteFS→R16→R17→R18继续保持未完成。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-natural-observer-transfer-20261226/attempts/4398e6651477c4e6728ce9a067c3deec6ef77f2ec16276dc007dda3f205fdcaf-{prepare,start}/`；`w6-natural-observer-readiness-20261226/attempts/30a4ae18a11a233c3f140dea1457eb47bb5a67ab194eb04520e87f8faa586977/`的1312B原状态输出SHA `622b6135d6a71b28c38304bb8d6614d4396e51d91225a578c37036c47a1ba44e`；`w6-natural-observer-crossboot-20261226/running-observer-checkpoint.json`。本阶段仅本台账新增hunk交付，未新增测试用例或更改同伴代码。

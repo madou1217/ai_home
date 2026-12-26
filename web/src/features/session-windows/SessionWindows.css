@@ -52,6 +52,30 @@
   font-variant-numeric: tabular-nums;
 }
 
+.session-list-sync {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-left: var(--space-4);
+  border-left: 1px solid var(--color-border-subtle);
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-wide);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.session-list-sync-dot {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  opacity: 0.72;
+}
+
 .status-dot {
   display: inline-block;
   flex: 0 0 auto;
@@ -104,11 +128,14 @@
 /* ------------------------------------------------------------------ cards */
 
 .session-card {
+  --session-telemetry: var(--color-accent);
+  --session-line-flash: color-mix(in srgb, var(--color-accent) 16%, transparent);
   position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
   min-width: 0;
+  overflow: hidden;
   padding: var(--space-6);
   background:
     radial-gradient(95% 58% at 100% 0%, color-mix(in srgb, var(--provider-accent, var(--color-accent)) 10%, transparent), transparent 68%),
@@ -116,12 +143,59 @@
     var(--hud-panel-bg);
 }
 
+.session-card-aura {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--session-telemetry) 72%, transparent),
+    inset 0 14px 28px -18px color-mix(in srgb, var(--session-telemetry) 45%, transparent);
+}
+
+.session-card-beam {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 4;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.session-card-beam-bolt {
+  display: block;
+  width: 46%;
+  height: 100%;
+  opacity: 0;
+  transform: translate3d(-115%, 0, 0);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--session-telemetry) 52%,
+    color-mix(in srgb, #ffffff 70%, var(--session-telemetry)) 76%,
+    transparent 100%
+  );
+  box-shadow: 0 0 10px color-mix(in srgb, var(--session-telemetry) 65%, transparent);
+}
+
 .session-card[data-state='working'] {
+  --session-telemetry: var(--color-success);
+  --session-line-flash: color-mix(in srgb, var(--color-success) 16%, transparent);
   border-color: color-mix(in srgb, var(--color-success) 40%, var(--color-border)) !important;
 }
 
 .session-card[data-state='waiting'] {
+  --session-telemetry: var(--color-warning);
+  --session-line-flash: color-mix(in srgb, var(--color-warning) 18%, transparent);
   border-color: color-mix(in srgb, var(--color-warning) 44%, var(--color-border)) !important;
+}
+
+.session-card[data-state='idle'] {
+  --session-telemetry: var(--color-info);
+  --session-line-flash: color-mix(in srgb, var(--color-info) 15%, transparent);
 }
 
 .session-card.is-focus {
@@ -190,6 +264,7 @@
   font-size: var(--hos-text-h3);
   font-weight: var(--weight-semibold);
   line-height: var(--leading-snug);
+  overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
@@ -219,6 +294,7 @@
 /* ------------------------------------------------------------ live screen */
 
 .session-card-screen {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 176px;
@@ -232,7 +308,21 @@
     inset 0 0 18px color-mix(in srgb, var(--color-bg) 70%, transparent);
 }
 
+.session-card-screen-scan {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  width: 42%;
+  height: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(-115%, 0, 0);
+  background: linear-gradient(90deg, transparent, var(--session-telemetry) 55%, transparent);
+}
+
 .session-card-screen-head {
+  position: relative;
   display: flex;
   flex: 0 0 auto;
   min-width: 0;
@@ -247,6 +337,34 @@
   font-size: 10px;
   letter-spacing: var(--tracking-wide);
   text-transform: uppercase;
+}
+
+.session-card[data-state='working'] .session-card-screen-head::after {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 1px;
+  pointer-events: none;
+  content: '';
+  opacity: 0.45;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--color-success) 50%,
+    transparent 100%
+  );
+  transform: translate3d(-100%, 0, 0);
+  animation: session-working-rail 3.8s linear infinite;
+}
+
+@keyframes session-working-rail {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(100%, 0, 0);
+  }
 }
 
 .session-card-screen-label {
@@ -294,6 +412,9 @@
   gap: var(--space-2);
   align-items: baseline;
   min-width: 0;
+  padding: 0 3px;
+  margin: 0 -3px;
+  border-radius: 2px;
   font-family: var(--font-mono);
   font-size: var(--hos-text-micro);
   line-height: 1.45;
@@ -575,6 +696,11 @@
     flex: 1 1 100%;
     max-width: 100%;
   }
+
+  .session-list-sync {
+    padding-left: 0;
+    border-left: none;
+  }
 }
 
 @media (max-width: 560px) {
@@ -584,7 +710,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .session-card-live::after {
+  .session-card-live::after,
+  .session-card[data-state='working'] .session-card-screen-head::after {
     animation: none;
   }
 }

@@ -113,3 +113,74 @@ export function entryRoleClass(entry: GlobalSessionPreviewEntry): string {
   if (kind === 'tool') return 'is-tool';
   return 'is-assistant';
 }
+
+export const SESSION_STATE_RANK: Record<SessionState, number> = {
+  working: 0,
+  waiting: 1,
+  online: 2,
+  idle: 3,
+};
+
+export function compareSessionItems(a: SessionItem, b: SessionItem, focusSessionKey: string): number {
+  const focusDiff = Number(matchesWindow(b, focusSessionKey)) - Number(matchesWindow(a, focusSessionKey));
+  if (focusDiff !== 0) return focusDiff;
+
+  const stateDiff = SESSION_STATE_RANK[a.state] - SESSION_STATE_RANK[b.state];
+  if (stateDiff !== 0) return stateDiff;
+
+  if (a.state === 'working' && b.state === 'working') {
+    const bucketDiff = Math.floor(b.lastActive / 60000) - Math.floor(a.lastActive / 60000);
+    if (bucketDiff !== 0) return bucketDiff;
+    const createdDiff = (b.CreatedAtMS || 0) - (a.CreatedAtMS || 0);
+    if (createdDiff !== 0) return createdDiff;
+    return a.key.localeCompare(b.key);
+  }
+
+  return b.lastActive - a.lastActive || a.key.localeCompare(b.key);
+}
+
+export function sessionPreviewLines(item: SessionItem, limit = 9): string[] {
+  return item.preview
+    .slice(-limit)
+    .map((entry) => `${entry.Kind || ''}|${entry.Role || ''}|${entry.Text || ''}`);
+}
+
+export function sessionPreviewSignature(item: SessionItem): string {
+  return `${item.previewSource}|${item.preview.length}|${sessionPreviewLines(item).join('\n')}`;
+}
+
+export function findUpdatedLineIndices(prevLines: string[], nextLines: string[]): Set<number> {
+  const changed = new Set<number>();
+  if (prevLines.length === 0 || nextLines.length === 0) return changed;
+
+  // Detect classic upward terminal scroll: largest suffix of prev matching prefix of next
+  const maxOverlap = Math.min(prevLines.length, nextLines.length);
+  for (let overlap = maxOverlap; overlap >= 1; overlap -= 1) {
+    let matches = true;
+    const prevStart = prevLines.length - overlap;
+    for (let i = 0; i < overlap; i += 1) {
+      if (prevLines[prevStart + i] !== nextLines[i]) {
+        matches = false;
+        break;
+      }
+    }
+    if (matches) {
+      if (overlap < nextLines.length) {
+        for (let i = overlap; i < nextLines.length; i += 1) {
+          changed.add(i);
+        }
+        return changed;
+      }
+      // Identical suffix/prefix: no scroll change if lengths match; check in-place diff below
+      if (prevLines.length === nextLines.length) return changed;
+      break;
+    }
+  }
+
+  for (let i = 0; i < nextLines.length; i += 1) {
+    if (prevLines[i] !== nextLines[i]) {
+      changed.add(i);
+    }
+  }
+  return changed;
+}

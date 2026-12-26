@@ -8,6 +8,7 @@ import PageScaffold from '@/components/ui/PageScaffold';
 import SettingStatusTag from '@/components/ui/SettingStatusTag';
 import HudStateView from '@/components/hud/HudStateView';
 import { useBrowserFloat } from '@/features/browser-float/browser-float-context';
+import { useFlipReorder } from '@/hooks/use-flip-reorder';
 import { deleteBrowserSession, readBrowserSessions, type BrowserSessionSummary, type BrowserSurfaceScope } from '@/features/account-browser/browser-view-client';
 import { browserViewErrorMessage } from '@/features/account-browser/browser-view-errors';
 import styles from './browser-sessions.module.css';
@@ -65,32 +66,46 @@ export default function BrowserSessionsPage() {
   const navigate = useNavigate();
   const browserFloat = useBrowserFloat();
   const [sessions, setSessions] = useState<BrowserSessionSummary[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState('');
   const [deleting, setDeleting] = useState('');
   const inFlight = useRef<AbortController | null>(null);
+  const hasLoadedOnceRef = useRef(false);
+  const sessionsRef = useRef<BrowserSessionSummary[]>([]);
+  sessionsRef.current = sessions;
 
   const load = useCallback(async (manual = false) => {
     if (inFlight.current) return;
-    if (manual) setLoading(true);
+    if (manual) setRefreshing(true);
     const controller = new AbortController();
     inFlight.current = controller;
     try {
       const rows = await readBrowserSessions(controller.signal);
       if (controller.signal.aborted) return;
+      hasLoadedOnceRef.current = true;
       setSessions(rows);
       setError('');
     } catch (_error) {
       if (!controller.signal.aborted) {
-        setSessions([]);
-        setError('暂时无法读取浏览器会话，请刷新重试');
+        if (!hasLoadedOnceRef.current) {
+          setSessions([]);
+          setError('暂时无法读取浏览器会话，请刷新重试');
+        } else {
+          setError(
+            sessionsRef.current.length > 0
+              ? '状态同步暂时受阻，当前保持上次快照，可重试刷新'
+              : '暂时无法读取浏览器会话，请刷新重试'
+          );
+        }
       }
     } finally {
       if (inFlight.current === controller) {
         inFlight.current = null;
-        setLoading(false);
+        setInitialLoading(false);
+        setRefreshing(false);
       }
     }
   }, []);
@@ -117,6 +132,9 @@ export default function BrowserSessionsPage() {
         session.browser, session.locale, session.timezone,
       ].join(' ').toLowerCase().includes(needle));
   }, [sessions, query, kind]);
+
+  const flipSignature = filtered.map((session) => sessionKey(session)).join('\n');
+  const gridRef = useFlipReorder<HTMLElement>(flipSignature);
 
   const createSession = () => {
     const scope: BrowserSurfaceScope = { scope: 'task', instance: randomInstance() };
@@ -171,7 +189,7 @@ export default function BrowserSessionsPage() {
       subTitle="每个会话是独立的浏览器资料与指纹；打开后只渲染网页视口，原生浏览器在 Server 上可见运行。"
       extra={(
         <Space size={8} wrap>
-          <AppButton icon={<ReloadOutlined />} loading={loading} onClick={() => { void load(true); }}>
+          <AppButton icon={<ReloadOutlined />} loading={refreshing} onClick={() => { void load(true); }}>
             刷新
           </AppButton>
           <AppButton type="primary" icon={<PlusOutlined />} onClick={createSession}>
@@ -219,18 +237,18 @@ export default function BrowserSessionsPage() {
         </InlineNote>
       ) : null}
 
-      <section className={`${styles.grid} aih-stagger`} aria-label="浏览器会话">
+      <section ref={gridRef} className={styles.grid} aria-label="浏览器会话">
         {filtered.length === 0 && !error ? (
           <div className={`${styles.empty} hud-panel hud-panel--sm`}>
             <HudStateView
               compact
-              variant={loading ? 'loading' : 'empty'}
-              code={loading ? 'SYS // SYNCING' : sessions.length ? 'NO_MATCH' : 'NO_SESSIONS'}
-              title={loading ? '正在读取会话…' : sessions.length ? '没有匹配的会话' : '还没有浏览器会话'}
-              description={loading ? undefined : sessions.length ? '调整关键词或会话类型筛选后重试。' : '点击右上角“新建浏览器会话”创建独立的指纹资料。'}
-              extra={!loading && sessions.length ? (
+              variant={initialLoading ? 'loading' : 'empty'}
+              code={initialLoading ? 'SYS // SYNCING' : sessions.length ? 'NO_MATCH' : 'NO_SESSIONS'}
+              title={initialLoading ? '正在读取会话…' : sessions.length ? '没有匹配的会话' : '还没有浏览器会话'}
+              description={initialLoading ? undefined : sessions.length ? '调整关键词或会话类型筛选后重试。' : '点击右上角“新建浏览器会话”创建独立的指纹资料。'}
+              extra={!initialLoading && sessions.length ? (
                 <AppButton onClick={() => { setQuery(''); setKind(''); }}>重置筛选</AppButton>
-              ) : !loading ? (
+              ) : !initialLoading ? (
                 <AppButton type="primary" icon={<PlusOutlined />} onClick={createSession}>新建浏览器会话</AppButton>
               ) : undefined}
             />
@@ -239,6 +257,7 @@ export default function BrowserSessionsPage() {
         {filtered.map((session) => (
           <article
             key={sessionKey(session)}
+            data-flip-key={sessionKey(session)}
             className={`${styles.card} hud-panel hud-panel--sm hud-card-lift ${session.running ? styles.cardRunning : styles.cardIdle}`}
             onClick={() => navigate(openPath(session))}
           >

@@ -54,12 +54,38 @@ func isValidBodyTextDelta(value string) bool {
 		return false
 	}
 	for _, character := range value {
-		if unicode.IsControl(character) && character != '\n' && character != '\t' &&
-			character != '\r' && character != '\x1b' && character != '\a' && character != '\b' {
+		if !isBodyTextRune(character) {
 			return false
 		}
 	}
 	return true
+}
+
+// SanitizeBodyText 删除 Canonical 正文不接受的字符，保留可见文本与终端控制序列。
+//
+// 客户端历史是既成事实：终端/PTY 捕获会带回 NUL 等控制字节，而 Canonical 正文
+// 不变量拒绝它们。若在协议边界直接拒绝，单个 NUL 就让该会话此后每一轮都在解码
+// 阶段 400（历史无法自愈）。协议适配器应在解析客户端历史时用本函数清洗，
+// Canonical 的构造约束保持不变。
+func SanitizeBodyText(value string) string {
+	if !strings.ContainsFunc(value, func(character rune) bool { return !isBodyTextRune(character) }) {
+		return value
+	}
+	return strings.Map(func(character rune) rune {
+		if !isBodyTextRune(character) {
+			return -1
+		}
+		return character
+	}, value)
+}
+
+// isBodyTextRune 报告单个字符是否属于 Canonical 正文允许的字符集。
+func isBodyTextRune(character rune) bool {
+	if !unicode.IsControl(character) {
+		return true
+	}
+	return character == '\n' || character == '\t' || character == '\r' ||
+		character == '\x1b' || character == '\a' || character == '\b'
 }
 
 // isCanonicalOpaqueID 判断外部标识可原样跨协议传输，不执行修剪或大小写改写。

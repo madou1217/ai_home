@@ -3,6 +3,7 @@ package openaichatcompletions
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/madou1217/ai_home/core/inference"
 )
@@ -107,7 +108,9 @@ func decodeAssistantMessage(
 	// Keep nonempty content and the Canonical nonempty-message invariant.
 	contents := make([]inference.Content, 0, 4+len(wireMessage.ToolCalls))
 	if wireMessage.ReasoningContent != nil && *wireMessage.ReasoningContent != "" {
-		reasoning, err := inference.NewReasoningSummaryContent(*wireMessage.ReasoningContent)
+		reasoning, err := inference.NewReasoningSummaryContent(
+			inference.SanitizeBodyText(*wireMessage.ReasoningContent),
+		)
 		if err != nil {
 			return inference.Message{}, invalidField(field + ".reasoning_content")
 		}
@@ -129,7 +132,7 @@ func decodeAssistantMessage(
 		contents = append(contents, decoded...)
 	}
 	if wireMessage.Refusal != nil && *wireMessage.Refusal != "" {
-		refusal, err := inference.NewRefusalContent(*wireMessage.Refusal)
+		refusal, err := inference.NewRefusalContent(inference.SanitizeBodyText(*wireMessage.Refusal))
 		if err != nil {
 			return inference.Message{}, invalidField(field + ".refusal")
 		}
@@ -197,8 +200,12 @@ func decodeMessageContent(
 		return nil, invalidField(field)
 	}
 	if text, ok := decodeJSONString(raw); ok {
-		if text == "" && allowEmpty {
-			return nil, nil
+		text = inference.SanitizeBodyText(text)
+		if strings.TrimSpace(text) == "" {
+			if allowEmpty {
+				return nil, nil
+			}
+			return nil, invalidField(field)
 		}
 		content, err := inference.NewTextContent(text)
 		if err != nil {
@@ -239,7 +246,7 @@ func decodeContentBlock(
 		if err != nil {
 			return nil, err
 		}
-		text, contentErr := inference.NewTextContent(wireText.Text)
+		text, contentErr := inference.NewTextContent(inference.SanitizeBodyText(wireText.Text))
 		if contentErr != nil {
 			return nil, invalidField(field)
 		}

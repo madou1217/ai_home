@@ -434,3 +434,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 21点覆盖20.021931138秒，端点wall-minus-monotonic为-85ns，全部固定origin偏差绝对界不超过4737ns。该短样本稳定不替代全新24h，也不抹掉原失败。当前容量批次继续；没有停止服务、改NTP/clocksource、重启WSL或重启旧observer。任何全局校时服务的可逆验证须在当前owner真正终态、源锁释放及明确维护授权之后另行执行。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-linux-clock-state-20261226/attempts/080fff9de5e2c3e575ac1f9680053858b67306307be300d84c1e0a20f5d17b44/`。独立review turn `01a2b0b1-f177-7c41-9071-626e12cf7e76`仅签收上述读证据与候选边界，不是长期时钟或W6验收。本阶段仅本台账新增hunk交付。
+
+
+## 2026-12-26 13:09 新容量段因时钟停止，完整终态已取回，不作整批通过
+
+- 原operation `fa2166e7-d849-4207-bff3-401bcaa02369`在5秒守卫记录累计漂移5.235860806秒后停止；PID1775已退出，未重启或重放旧producer。13:11:44独立状态读取及随后post-exit取证均确认同boot/原身份终态；这不是权限拒绝，也不是把源码审查当运行完成。
+- 原heartbeat的2045不是最终数量。完整receipt与14424行事件日志相互核对后，实际完成2060个新轮次30004–32063；最后已提交exchange为`352f91908af98a8c17b569c283632c4b`。下一轮32064的`facf8d0716445b9c5314fa9905972ca9`已完成两端stage，confirm两端因取消/连接关闭返回错误，未记录commit。实际公开DB中的确认状态另需一次只读取证，不凭日志猜测重放路径。
+- 完整gzip1005400B，SHA `47a5becdab3d1102bf0ee69c5dbfdfac7ec1d51cb451ba384f30200a2db515cc`，解压3042912B；6182个phase-intent、6182个phase-result、2060个generation-committed。2061个新stage ID唯一且与上一批恢复日志无交集。
+- 78件材料共1185960B逐件校验收取；1639874B原响应SHA `91c8bd5b038c72b9a537da14bd5b32bcf7ae99b49d143354e6826c0d6d8bb59d`。当前134项源像等于保存终态；仅A/B的identity与witness共4个DB有变，零成员新增/删除，C与原归档未变。11件原失败和7件上一恢复终态材料未变；实际输出封口记录全部匹配；两claim实际可取得并释放，owner退出。这里签收的是失败终态及已提交子进度，不是3000轮、append或整个W6通过。
+- 本次未到append：A66008/B66004目标未达；原已验收归档仍A60008/B60004，新增2060轮保存在原活跃历史中，不能丢弃。余量及pending须按新鲜公开元数据、独立许可精确接续，不重新从30003跑3000轮。完整262144及后续W7/RemoteFS/R16/R17/R18继续开放。
+- 后续只读补证已确认`systemd-timesyncd.service` active/running、MainPID125及ExecStart路径；只读当前来源为`ntp.ubuntu.com`/`185.125.190.56`，Hyper-V implicit=Y。`/proc/125/exe`不可读如实保留。双同步来源风险是具体根因候选，仍不是原漂移因果已证明；尚未停止/disable任何服务、设置时钟或重启WSL。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-capacity-continuation-20261226/collected-terminal-v1/`，尤其`collection-index.json`、`local-offline-audit.json`、`job/{request,receipt,progress}.json`及完整gzip。原读取位于`terminal-collection/attempts/a918f80d821d7ce0ada47810e33000b9c8a2492234a9b1902e5b1363e441dac4/`。本阶段仅台账新增hunk提交，不含运行源码或同伴修改。

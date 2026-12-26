@@ -538,3 +538,18 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 | W7 → RemoteFS联验 → R16 → R17 → R18 | 原范围与顺序完整保留 | 仍未闭环；本次SOURCE_ONLY、补丁验证不替代真实AWS/平台/Harness业务、长期观测或生产放行 |
 
 证据位于`.test-artifacts/remote-network-closure-20261224/w6-product-close-only-20261226/`：原`source-review.json`/`source-review-v2.json`未改；本次`resume-safety-triage.json`、`source-review-v3-parent-record.json`（明确为主会话记录，独立原文在reviewer会话）、`offline-source-validation-v3.json`、`source-remediation-v3.patch`及`patch-application-validation-v3.json`。完整目标继续active，不据此报告W6或全局完成。
+
+
+## 2026-12-26 19:51 新鲜只读准入已实测，boot变化正确阻断旧候选
+
+- 上轮文档检查点`37b4b124ef09c81bc7daad14a71a1eeefdee1ab5`现已由GitHub authenticated HTTPS compare API确认包含在远端main，behind_by=0且merge_base为该提交；不是本会话新增推送。记录的远端head为`4622a644ffe81b0f365b69c0f1803f3d316ebcaa`，这是该次查询快照，非永久最新值。
+- 本轮owner仍为`01a2b205-936e-72f1-9525-b715e18de0cd`。先独立审查新的只读准入：R1查出两个实现问题——原snapshot先读清单外文件再拒绝、禁信号许可与本机SSH清理signal路径冲突。保留R1原稿/拒绝记录，R2改为读取前验证完整成员清单及元数据、彻底移除本任务本机signal发送路径，没有放宽许可。正常deadline不伪称可取消阻塞内核IO；未证明退出时仍须保留真实owner，不重派。
+- 实际reviewer`01a2b222-3d46-7ab1-be02-899c081b6c5b`核验后签发600秒、仅一次只读观察许可；不是模拟人工确认。request `a85d4884-2092-4582-9300-2fc18d953b43`，许可SHA `15b6ce28c0c15e2ec7de2c4e64a26670210cdc51c8f611a9b0251c58e174b1a5`；程序SHA `2fa30a7c6b64da7d90167a01b1d4672d405101ac4f51b84ee5be16a774a2cd03`，R2 manifest SHA `399aaa436c280eaa33e91c5427137d801597e48724512fabfd461fd6665aedd5`。旧许可没有复用；新许可不授权产品、mount、signal、源写、时钟或全局服务变更。
+- 本次实际运行结束，launcher回收transport PID72794、SSH PID72797；exit0、双PIPE EOF、同FD输出封口与claim释放记录闭合。stdout14940B，SHA `f1fdead09b6557cce985594c69c2b5b7e51b27b5a384db93a2dbd541e61a447d`；stderr260B的WSL localhost proxy/NAT提示原样保留，未清空或当成产品错误。远端观测monotonic约1.000288秒，只能说明这个短窗口，不能外推时钟稳定性。
+- 44源条目（14目录/30文件）、12份历史材料、CLI/unshare/mount三个工具与获准payload相符；源摘要为`ce950cf3bf99871157eb59a1a4908978df11a0cc2b0e995bfd5339b1bcdef076`。原A目录与历史claim由本次句柄持有，实际记录完成后释放；候选产品任务根不存在。未运行产品或故障，未新增测试用例，未修改产品/同伴代码。
+- 新观察boot为`e887a76b-e43e-476c-b987-16cc60515866`，不同于旧候选`17f44bbe-c5a8-4dc2-89bb-6af712a98b89`。因此正确得到`accepted_candidate_requalified=false`及`eligible=false`，不能直接运行旧候选。旧历史owner只以跨boot终态限定判断，不宣称同一进程连续。
+- 独立结果reviewer`01a2b22a-d57a-7d90-9c30-ba3dbe5eb972`结论`PASS_READ_ONLY_OBSERVATION_ONLY_WITH_EVIDENCE_LIMITATIONS`；报告SHA `f9e5e130f823c620a5ee47e18da5cc432b4f4ddd992f37a6553aee58fc2810c7`。明确包内只有一份序列化源像，“前后同像”由固定程序双采样比较及回执支持，不是两份独立原始快照；无native/mount/signal/写和退出释放结论来自回执与源码，不称独立syscall trace。
+- 据该已审只读事实准备了不同boot的V4产品候选，并同步引入“清单核对早于内容读取”的snapshot修正：新request `cb7e2578-98ee-4979-ad82-027f56f5f26b`；program SHA `27ae6772f24c0b32de1201e772e2ebf0130a7d8d991d783b243765dfbc56ad56`；manifest SHA `18111bb3a2c5a6f17b1452abae8eaf20d7a9bf42e89368ae3304b36a780bfd5c`。原V3字节保留，尚无产品执行许可、尚未派发产品操作；另行源码复核进行中，不能把只读许可扩成产品许可。
+- 本轮另外核对W6三份产品源码：在记录的本地HEAD`7cc155a0d16c38e6c20ea4d67e779a3e9a48fc40`与固定`d7f4e5f14`的这三条路径无差异；这不是全仓或当前运行制品验收。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-resume-readonly-admission-20261226/`中的`source-review.json`、`source-review-r2.json`、`admission-approval.json`、`local-result-audit.json`、`result-independent-review.json`、`previous-checkpoint-remote-ancestry.json`、`w6-source-candidate-current.json`及原`attempts/15b6ce28c0c15e2ec7de2c4e64a26670210cdc51c8f611a9b0251c58e174b1a5/`。完整W6、262144容量/资源/时钟窗口、W7→RemoteFS→R16→R17→R18仍保持未完成；源审、只读准入及短时观测均不替代产品运行、长期观测或生产放行。

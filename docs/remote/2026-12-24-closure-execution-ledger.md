@@ -413,3 +413,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 容量源与natural源分离，上一批A60008/B60004的已签收事实不受此次窗口失败影响。新容量段尚在只读preflight及源码审查，未部署或执行；完整262144目标和W6→W7→RemoteFS→R16→R17→R18仍保持未完成。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-natural-observer-readiness-1217/attempts/9194864c3e8fde38d30ee7a7d937411394ec3b11daa9e4ee3844dbdca00abdce/`及同目录上一级`independent-failed-window-record.json`。本阶段仅本台账新增hunk交付，不含测试用例、产品源码或同伴修改。
+
+
+## 2026-12-26 12:45 新容量段已实际启动，原生进度已出现，尚未归档验收
+
+- 为新段修正并独立审查了验收执行器：首次原生派发前重新校验许可及900秒源前置、隔离的固定模块加载、同PID门控、一次性prepare/start、父进程独占输出与真实PIPE EOF、最终强制封口、原source同FD校验及关闭单次所有权。原CLI/producer字节未改，7200/3600秒和5秒守卫不变；旧失败、旧恢复及旧提案原件均保留。
+- 新16文件包manifest为`6257b41f46e914da8c6862f1188d69e37b17ea21f4f92a83ba79304839c02c84`；独立审查结论是SOURCE_ONLY_PASS，不是运行验收。新执行许可SHA `5ae88d09245e783a9440de30183185623ee302da35cd4207bfa056dc2485f43f`仅授权本次原A/B的30004–33003共3000个新轮次及各一次append，不授权自动后续批次或natural重启。
+- prepare和start各实际执行一次，私有文件逐件bytes/SHA/mode读回匹配；本地SSH回收、双PIPE EOF及同FD封口闭合。operation `fa2166e7-d849-4207-bff3-401bcaa02369`的同一owner为PID1775/start1462876、当前boot17f44bbe；原source claim已持有。首次native准入实测时间12:45:06.275444 +08:00，早于新只读前置的12:53:35.161093门禁；没有用30分钟许可延长前置有效期。
+- 12:45:40.217604实际只读进度：同一owner仍活，phase为new-native-capacity-segment；producer PID1960/start1464314，completed16、lastCommittedGeneration30019，正在新30020代的confirm。本批目标是A66008/B66004归档行与各12代，但此处尚未达成，不提前报数或签收。上一批A60008/B60004的已签收档案事实保持；本批完整事件、两端append、最终源像、退出与独立终态均待完成。
+- natural原完整4样本journal已只读回收并重算：首次失败样本12:16:26.013028的fixed-origin偏差为[5.570217886,5.570271182]秒，preceding-sample为[4.662849187,4.662851887]秒；因此是累计守卫正确拒绝。有限Windows日志四类provider均无匹配，指定Linux时间服务日志为空，均不足以断言底层根因；未改时钟、服务或守卫，未重启该观察。
+- 全部新增实现仅为ignored证据目录内本任务执行器，没有修改产品或同伴源码、没有新增测试用例。262144目标、完整W6及W7→RemoteFS→R16→R17→R18继续保持未完成。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-capacity-continuation-20261226/transport/5ae88d09245e783a9440de30183185623ee302da35cd4207bfa056dc2485f43f-{prepare,start}/`、同目录`-observe-2749c427-85ba-4074-b8e2-b67b6ded6413/`及`running-checkpoint-1245.json`。新只读前置为`w6-capacity-preflight-refresh-1236/attempts/2554640486d2a1453d3c6e7f9f283807df8eefb3cb92a75224776e9efe78bef6/`；自然原日志见`w6-natural-clock-diagnostic-20261226/collected/`。本阶段仅本台账新增hunk交付。

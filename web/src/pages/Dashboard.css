@@ -25,26 +25,163 @@
   box-shadow: none;
 }
 
-/* ── 健康结论条（单一权威状态入口 + 下一步建议） ── */
+/* ── 健康结论条（空间视觉主控台 + SVG 轨道健康核心仪 + 下一步建议） ── */
 .dash-summary {
+  --dash-core-color: var(--color-success);
+  position: relative;
+  overflow: hidden;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-6, 12px) var(--space-8, 16px);
-  padding: var(--space-7, 14px) var(--space-8, 16px);
+  gap: var(--space-6, 12px) var(--space-10, 20px);
+  padding: var(--space-8, 16px) var(--space-10, 20px);
+  min-height: 132px;
   background:
     var(--hud-glass-sheen),
     var(--hud-glass-gradient),
     var(--hud-panel-bg) !important;
 }
 
+.dash-summary--degraded { --dash-core-color: var(--color-warning); }
+.dash-summary--critical { --dash-core-color: var(--color-danger); }
+.dash-summary--loading { --dash-core-color: var(--color-accent); }
+
+.dash-summary-visual {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.dash-summary-visual img {
+  position: absolute;
+  top: 50%;
+  right: -2%;
+  width: min(64%, 640px);
+  height: 150%;
+  object-fit: cover;
+  object-position: right center;
+  transform: translateY(-50%);
+  opacity: 0.44;
+  mask-image: linear-gradient(90deg, transparent 4%, rgba(0, 0, 0, 0.48) 42%, rgba(0, 0, 0, 0.94) 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 4%, rgba(0, 0, 0, 0.48) 42%, rgba(0, 0, 0, 0.94) 100%);
+}
+
+[data-theme='light'] .dash-summary-visual img {
+  opacity: 0.22;
+  filter: saturate(1.15) contrast(0.95);
+}
+
+.dash-orbital {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  width: 96px;
+  height: 96px;
+  display: grid;
+  place-items: center;
+}
+
+.dash-orbital-svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.dash-orbital-ticks,
+.dash-orbital-ring,
+.dash-orbital-track,
+.dash-orbital-arc {
+  fill: none;
+}
+
+.dash-orbital-ticks {
+  stroke: color-mix(in srgb, var(--color-accent) 44%, transparent);
+  stroke-width: 1.5;
+  stroke-dasharray: 2 6.5;
+  transform-origin: 60px 60px;
+  animation: dash-orbit-cw 30s linear infinite;
+}
+
+.dash-orbital-ring {
+  stroke: color-mix(in srgb, var(--hud-violet, #a855f7) 42%, var(--color-accent));
+  stroke-width: 1;
+  stroke-dasharray: 14 8 4 8;
+  opacity: 0.65;
+  transform-origin: 60px 60px;
+  animation: dash-orbit-ccw 22s linear infinite;
+}
+
+.dash-orbital-track {
+  stroke: color-mix(in srgb, var(--color-border-strong) 65%, transparent);
+  stroke-width: 4;
+}
+
+.dash-orbital-arc {
+  stroke: var(--dash-core-color);
+  stroke-width: 4.5;
+  stroke-linecap: butt;
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--dash-core-color) 65%, transparent));
+  transition: stroke-dashoffset 600ms cubic-bezier(0.22, 1, 0.36, 1), stroke 240ms ease;
+}
+
+@keyframes dash-orbit-cw {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes dash-orbit-ccw {
+  to { transform: rotate(-360deg); }
+}
+
+.dash-orbital-readout {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  pointer-events: none;
+}
+
+.dash-orbital-readout strong {
+  color: var(--color-heading);
+  font-family: var(--font-mono);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.dash-orbital-readout span {
+  color: var(--dash-core-color);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
 .dash-summary-main {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex: 1 1 320px;
   flex-direction: column;
   gap: var(--space-3, 6px);
   min-width: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dash-orbital-ticks,
+  .dash-orbital-ring {
+    animation: none;
+  }
+  .dash-orbital-arc {
+    transition: none;
+  }
 }
 
 .dash-summary-head {
@@ -94,9 +231,16 @@
 }
 
 .dash-summary-action {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex: 0 0 auto;
   align-items: center;
+  padding: 2px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--color-surface) 64%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
 }
 
 .dash-summary .dash-bar-fill,

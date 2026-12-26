@@ -20,6 +20,11 @@ declare module '*.jpeg' {
   export default content;
 }
 
+declare module '*.webp' {
+  const content: string;
+  export default content;
+}
+
 declare module '*.module.css' {
   const classes: { readonly [key: string]: string };
   export default classes;

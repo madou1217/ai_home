@@ -16,6 +16,8 @@ import { sourceProjector } from './markdown-image-projection';
 import type { SourceEditor } from './MarkdownSourceEditor';
 import MarkdownOutlineAnchor from './MarkdownOutlineAnchor';
 import { MarkdownExamples, MarkdownExport } from './MarkdownPublicationActions';
+import MarkdownStudioWelcome from './MarkdownStudioWelcome';
+import AnimatedValue from '@/components/ui/AnimatedValue';
 import MarkdownTools from './MarkdownTools';
 import { draftKey, emptyDraft, openDraftWindow, readDraft, type EditorMode } from './markdown-drafts';
 import MarkdownSurfaceSwitch, { type MarkdownSurface } from './MarkdownSurfaceSwitch';
@@ -722,6 +724,14 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
                   onSelectRange={selectPreview} onOutline={setHeadings} documentPath={meta.path}
                   resolveImage={desktop && meta.id ? nativeImage : undefined}
                   resolveAsset={desktop && meta.id ? nativeAsset : undefined} /></InlineTasksContext.Provider></OpenTaskContext.Provider>
+                {layout.appearance === 'hud' && surface === 'document' && mode === 'preview' && !content.trim() && (
+                  <MarkdownStudioWelcome
+                    busy={switching || saving}
+                    onPickTemplate={newDoc}
+                    onBrowse={browse}
+                    onOpenSplit={() => setMode('split')}
+                  />
+                )}
               </div>
             </div>
           </div>
@@ -734,7 +744,8 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
           {diskIssue && <small role="status">{diskIssue}</small>}
           {taskSync.notice && <span role="status" className={styles.syncNotice} title={taskSync.notice}>{taskSync.notice}</span>}
           <span className={styles.statusType}><FileMarkdownOutlined />Markdown</span>
-          <span className={styles.metrics}><MenuOutlined />{lineCount} 行<span className={styles.dot}>·</span>{(sourceView.text.length - sourceView.images.length).toLocaleString()} 字符
+          <span className={styles.metrics}><MenuOutlined /><AnimatedValue>{lineCount}</AnimatedValue> 行<span className={styles.dot}>·</span><AnimatedValue>{(sourceView.text.length - sourceView.images.length).toLocaleString()}</AnimatedValue> 字符
+            {(sourceView.text.length - sourceView.images.length) > 0 && <><span className={styles.dot}>·</span>~{Math.max(1, Math.ceil((sourceView.text.length - sourceView.images.length) / 360))} 分钟阅读</>}
             {sourceView.images.length > 0 && <><span className={styles.dot}>·</span>{sourceView.images.length} 张内嵌图</>}</span>
         </footer>
         </div>

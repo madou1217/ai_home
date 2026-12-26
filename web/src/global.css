@@ -47,7 +47,12 @@ body {
   background-attachment: fixed;
 }
 
-/* ProLayout 外壳：透明底，让画布色统一 */
+/* ProLayout 外壳：透明底，置于全局景深氛围层之上（不加 transform/filter，保持 fixed 定位基准） */
+.ant-pro-layout {
+  position: relative;
+  z-index: 1;
+}
+
 .ant-pro-basicLayout,
 .ant-pro-layout .ant-layout {
   background: transparent !important;

@@ -3,9 +3,10 @@ import { BookOutlined, CloseOutlined, DownloadOutlined, FileMarkdownOutlined, Fi
 import type { desktopMarkdown } from '../../../../markdown-desktop/bridge';
 import type { Format } from './markdown-publication';
 import { examples } from './markdown-examples';
+import { coverForExample } from './studio-visuals';
 import styles from './MarkdownPublicationActions.module.css';
 
-function Sheet({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
+function Sheet({ title, children, close, wide = false }: { title: string; children: ReactNode; close: () => void; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   useEffect(() => {
@@ -14,22 +15,34 @@ function Sheet({ title, children, close }: { title: string; children: ReactNode;
     node.showModal();
     return () => { node.close(); if (opener?.isConnected) opener.focus({ preventScroll: true }); };
   }, []);
-  return <dialog ref={ref} aria-labelledby={id} className={styles.sheet}
+  return <dialog ref={ref} aria-labelledby={id} className={wide ? `${styles.sheet} ${styles.sheetWide}` : styles.sheet}
     onCancel={e => { e.preventDefault(); close(); }}>
     <header><h2 id={id}>{title}</h2><button type="button" aria-label="关闭" onClick={close}><CloseOutlined aria-hidden="true" /></button></header>
-    <div className={styles.rows}>{children}</div>
+    <div className={wide ? styles.gallery : styles.rows}>{children}</div>
   </dialog>;
+}
+
+export function MarkdownExampleSheet({ create, close }: { create: (doc: { fileName: string; content: string }) => Promise<void>; close: () => void }) {
+  return <Sheet title="从示例新建" wide close={close}>
+    {examples.map(example => <button type="button" key={example.name} className={styles.templateCard} onClick={() => {
+      close(); void create({ fileName: example.name + '.md', content: example.text + '\n' });
+    }}>
+      <span className={styles.templateThumb}>
+        <img src={coverForExample(example.name)} alt="" draggable={false} loading="lazy" />
+      </span>
+      <span className={styles.templateMeta}>
+        <strong>{example.name}</strong>
+        <small>{example.features}</small>
+      </span>
+    </button>)}
+  </Sheet>;
 }
 
 export function MarkdownExamples({ create }: { create: (doc: { fileName: string; content: string }) => Promise<void> }) {
   const [open, setOpen] = useState(false);
   return <div className={styles.examples}>
     <button type="button" className={styles.sampleTrigger} onClick={() => setOpen(true)}><BookOutlined aria-hidden="true" />从示例新建</button>
-    {open && <Sheet title="从示例新建" close={() => setOpen(false)}>
-      {examples.map(example => <button type="button" key={example.name} onClick={() => {
-        setOpen(false); void create({ fileName: example.name + '.md', content: example.text + '\n' });
-      }}><FileMarkdownOutlined aria-hidden="true" /><span>{example.name}<small>{example.features}</small></span></button>)}
-    </Sheet>}
+    {open && <MarkdownExampleSheet create={create} close={() => setOpen(false)} />}
   </div>;
 }
 

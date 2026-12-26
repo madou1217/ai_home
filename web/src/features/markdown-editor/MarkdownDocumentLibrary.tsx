@@ -160,6 +160,26 @@ export default function MarkdownDocumentLibrary({ workspace, active, activePath,
         </div>
       </Dropdown>)}
       {view === 'library' && result.more && <button type="button" onClick={() => setLimit((n) => n + 40)}>显示更多文档</button>}
+      {view === 'library' && !query && groups.length === 0 && !error && (
+        <div className={styles.emptyLibrary}>
+          <span className={styles.emptyPrism} aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none">
+              <path d="M12 3 20 8v8l-8 5-8-5V8l8-5Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+              <path d="M12 3v18M4 8l8 5 8-5" stroke="currentColor" strokeWidth="1.2" opacity=".6" />
+            </svg>
+          </span>
+          <strong>文档库空置</strong>
+          <p>从右侧视觉模板开始，或新建空白笔记。</p>
+          <div className={styles.emptyActions}>
+            <button type="button" className={styles.emptyPrimary} disabled={busy} onClick={create}>
+              <FileAddOutlined />新建空白文档
+            </button>
+            <button type="button" className={styles.emptySecondary} disabled={busy} onClick={open}>
+              <FolderOpenOutlined />打开本地文件
+            </button>
+          </div>
+        </div>
+      )}
       {view === 'library' && query && !result.rows.length && <small>没有匹配的文档</small>}
       {view === 'history' && !history.length && <small>{query ? '没有匹配的历史' : '还没有打开记录'}</small>}
       {error && <small role="alert">{error}</small>}

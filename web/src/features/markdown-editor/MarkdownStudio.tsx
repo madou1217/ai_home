@@ -7,7 +7,10 @@ function StudioFrame({ workspace, surfaces, library, children, sidebarToggle, ra
   return <div className={styles.studio}>
     <header className={styles.toolbar}>
       {sidebarToggle}
-      <h1><FileMarkdownOutlined />Markdown</h1>
+      <div className={styles.toolbarHeading}>
+        <span className={styles.toolbarTag}>SYS // STUDIO</span>
+        <h1><FileMarkdownOutlined />Markdown</h1>
+      </div>
       {surfaces}
       <div className={styles.workspacePicker}>{workspace}</div>
     </header>

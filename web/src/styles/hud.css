@@ -91,6 +91,45 @@ body {
   box-shadow: var(--hud-glow-panel-hover, inset 0 1px 0 var(--hud-glass-specular, transparent)) !important;
 }
 
+/* 光标跟踪玻璃聚光高光（由 HudEffects.tsx 通过 --hud-mx/--hud-my 写入） */
+.hud-panel[data-hud-spot='on'],
+.hud-kpi-strip[data-hud-spot='on'],
+.surface-card[data-hud-spot='on'] {
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--color-accent) 72%, transparent) 0%,
+      color-mix(in srgb, var(--hud-violet, #a855f7) 42%, transparent) 42%,
+      transparent 86%
+    ) 0 0 / 100% 1px no-repeat,
+    radial-gradient(
+      380px circle at var(--hud-mx, 50%) var(--hud-my, 50%),
+      color-mix(in srgb, var(--color-accent) 11%, transparent) 0%,
+      transparent 70%
+    ),
+    var(--hud-glass-gradient),
+    var(--hud-panel-bg) !important;
+}
+
+[data-theme='light'] .hud-panel[data-hud-spot='on'],
+[data-theme='light'] .hud-kpi-strip[data-hud-spot='on'],
+[data-theme='light'] .surface-card[data-hud-spot='on'] {
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--color-accent) 72%, transparent) 0%,
+      color-mix(in srgb, var(--hud-violet, #a855f7) 42%, transparent) 42%,
+      transparent 86%
+    ) 0 0 / 100% 1px no-repeat,
+    radial-gradient(
+      380px circle at var(--hud-mx, 50%) var(--hud-my, 50%),
+      color-mix(in srgb, var(--color-accent) 7%, transparent) 0%,
+      transparent 70%
+    ),
+    var(--hud-glass-gradient),
+    var(--hud-panel-bg) !important;
+}
+
 /* 统一可交互卡片悬停动效：SSH 连接 / 工作空间 / .ssh/config / 执行目标 / 本地工作区共用同一时序。 */
 .hud-card-lift {
   transition:
@@ -1419,5 +1458,118 @@ html[data-qr-visible] .hud-crt-overlay {
 }
 
 @media print {
-  .hud-crt-overlay { display: none; }
+  .hud-crt-overlay,
+  .hud-spatial-stage { display: none; }
+}
+
+/* -------------------------------------------------------------------------
+ * 9. 全局空间景深氛围层（组件：components/hud/HudEffects）
+ * 纯径向渐变光团 + 底部 3D 透视网格地平线，零 blur 滤镜，合成器 GPU 驱动。
+ * ---------------------------------------------------------------------- */
+.hud-spatial-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+
+.hud-spatial-orb {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.hud-spatial-orb--cyan {
+  top: -18vh;
+  left: 6vw;
+  width: min(68vw, 920px);
+  height: min(68vw, 920px);
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(0, 240, 255, 0.10) 0%,
+    rgba(0, 180, 216, 0.045) 38%,
+    transparent 70%
+  );
+  animation: hud-orb-drift-cyan 26s ease-in-out infinite alternate;
+}
+
+.hud-spatial-orb--violet {
+  right: -12vw;
+  bottom: -22vh;
+  width: min(64vw, 880px);
+  height: min(64vw, 880px);
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(168, 85, 247, 0.095) 0%,
+    rgba(255, 42, 133, 0.03) 40%,
+    transparent 72%
+  );
+  animation: hud-orb-drift-violet 34s ease-in-out infinite alternate;
+}
+
+[data-theme='light'] .hud-spatial-orb--cyan {
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(0, 163, 194, 0.09) 0%,
+    rgba(0, 134, 160, 0.035) 40%,
+    transparent 70%
+  );
+}
+
+[data-theme='light'] .hud-spatial-orb--violet {
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(124, 58, 237, 0.07) 0%,
+    rgba(0, 163, 194, 0.025) 44%,
+    transparent 72%
+  );
+}
+
+@keyframes hud-orb-drift-cyan {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(5vw, 4vh, 0) scale(1.06); }
+  100% { transform: translate3d(-2vw, 7vh, 0) scale(0.96); }
+}
+
+@keyframes hud-orb-drift-violet {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(-6vw, -3vh, 0) scale(1.08); }
+  100% { transform: translate3d(2vw, -6vh, 0) scale(0.95); }
+}
+
+.hud-spatial-horizon {
+  position: absolute;
+  left: -20%;
+  right: -20%;
+  bottom: -42px;
+  height: 240px;
+  transform: perspective(900px) rotateX(68deg);
+  transform-origin: center bottom;
+  opacity: 0.42;
+  background-image:
+    linear-gradient(to right, rgba(0, 240, 255, 0.16) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(0, 240, 255, 0.18) 1px, transparent 1px);
+  background-size: 64px 44px;
+  mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.45) 0%, transparent 92%);
+  -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.45) 0%, transparent 92%);
+}
+
+[data-theme='light'] .hud-spatial-horizon {
+  opacity: 0.28;
+  background-image:
+    linear-gradient(to right, rgba(0, 134, 160, 0.14) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(0, 134, 160, 0.16) 1px, transparent 1px);
+}
+
+html.aih-terminal-resizing .hud-spatial-orb {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-spatial-orb {
+    animation: none;
+  }
 }

@@ -482,3 +482,16 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 独立结果复核分别接受原生/源保护、完整生命周期、前缀关联的限定事实。下一步必须单独解决可证明的实时入口状态与故障方案，不从已消费校准票扩权。fullscale/natural仍保持原失败/待恢复状态；262144、全部W6、W7、RemoteFS联合验收及R16–R18仍未完成。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-normal-close-calibration-20261226/`的`original-evidence/`、`analysis-summary.json`、`trace-analysis.json`、`sample-associations.json`、`result-independent-review.json`及`attempts/5578d3b1c41a301834769a18d4d9773c700eb79e8f70ce567cedc3eeb755c91c/`。本阶段只提交台账新增hunk，无产品改动、无新增测试用例，不带入同伴修改。
+
+
+## 2026-12-26 14:57 已取得真实内核close ENTRY证据，故障执行仍未授权
+
+- 新的自有子进程observer不再用strace前缀推断停点；固定CLI在私有启动门后由唯一ptrace owner接管，获得真正的syscall ENTRY/EXIT。克隆、信号、FD表、异常收容、许可有效期和原始证据绑定问题已修正并逐版保留；revision4仅在SOURCE_ONLY_PASS及新单次许可后执行，未重用此前校准票。
+- operation `aaeb92c9-8740-478c-ad0c-e8fdefd916f2`，外层owner PID2890、observer PID2891，于14:57:13–14:57:39 +08:00结束；native观测24.78秒、exit0、stdout1423B、stderr为空。A仍2204行/2代，checkpoint与revision47绑定匹配；44项前后源像等于已验收原像。没有写入协议历史、变更系统策略或设置时钟。
+- 原journal20023481B、119026条有序记录，SHA `8ef4322be83afa3d4cae28449bb0937ffdce254eab48a047de4e56a14b075217`；gzip2624636B完整EOF。16个native线程均正常退出，11个spool完整生命周期及全部已跟踪数据/控制IO成功；45个close入口均有同一停点的两次原始内核读取和后续实际resume/EXIT。
+- 最终累计runtime唯一对应lifetime11/FD13，dev2096/inode55460，2204次连续232B成功写入，共17842项数据IO。目标TID2900/start2252336，ENTRY记录118897；两次GET_SYSCALL_INFO均80B、op=ENTRY、x86-64、nr=3、arg0=13，原始IP/SP/参数一致，resume计数13058未变。唯一成功resume后，EXIT记录118901的原始33B内核回复为0且无错误。
+- 因此本次证明的是目标TID真实处于该close的内核入口，以及与当前最终runtime文件的限定关联，不再只是“尚未看到返回文本”。其他线程未被整体冻结，`all_threads_quiesced=false`；未触发文件系统故障，`eligible_for_fault=false`、`normal_close_failure_accepted=false`。正常close0绝不代替Close-only错误传播验收。
+- 原响应3554842B，SHA `4780879ebc6b6bedf04844c2dcea4e3c99bf1ab365bd43c9c31362ace321404f`，15件2662911B材料逐项封口核验。SSH/双PIPE EOF、自有后代退出、原claim释放和源像保护闭合，无异常清理信号。独立复核会话曾因503重启中断，恢复后从同一原件完成核验，未重跑产品。
+- 下一步是单独审查私有文件系统、动态最终FD选择、daemon退出到同一close恢复的完整故障链；当前不授予任何mount或故障操作。fullscale/natural既有失败状态保持，262144、完整W6、W7、RemoteFS联合验收及R16–R18仍未完成。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-kernel-close-entry-20261226/`内`original-evidence/`、`analysis-summary.json`、`kernel-analysis.json`、`result-independent-review.json`及`attempts/9ee246bdf1f7d279ab1a0706c10b8f27ccfafc8430fbf0ca8302cc8e78ec6374/`。本阶段只提交本台账新增hunk，不带入任何同伴改动、运行源码或测试用例。

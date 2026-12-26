@@ -155,6 +155,13 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 	}
 	n, err := c.InspectHeldStage(ctx, sess, cmd, claim)
 	if err != nil || n < 0 || n == 0 && r.Stage != "plan" && !runtimeAbort {
+		// A fresh read-only Plan may close natively after the timeline write
+		// failed, yet its partial timeline cannot be reconciled. It has no
+		// workspace or network authority, so preserve it as an explicitly
+		// operator-reviewed lost run instead of holding the card forever.
+		if r.Stage == "plan" && projection && claim.Projection != nil {
+			return native, requirements.StageRecoveryEvidence{LostRun: &requirements.LostRunRecovery{}}, nil
+		}
 		return "", empty, heldInspectionError(err)
 	}
 	if runtimeAbort {

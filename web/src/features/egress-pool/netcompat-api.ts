@@ -3,7 +3,7 @@ import api from '@/services/api';
 export interface WindowsTunStatus {
   supported: boolean;
   platform: string;
-  state: 'unknown' | 'healthy' | 'detected' | 'repairing' | 'repaired' | 'fallback' | 'unsupported' | string;
+  state: 'unknown' | 'healthy' | 'detected' | 'repairing' | 'repaired' | 'failed' | 'unsupported' | string;
   message?: string;
   interfaceName?: string;
   tunEnabled: boolean;

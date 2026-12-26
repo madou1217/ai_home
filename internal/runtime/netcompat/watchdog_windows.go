@@ -82,7 +82,7 @@ func Start(ctx context.Context, aiHomeDir string) {
 func Repair(ctx context.Context, aiHomeDir string) Status {
 	if err := ctx.Err(); err != nil {
 		status := ReadStatus(aiHomeDir)
-		status.State = "fallback"
+		status.State = "failed"
 		status.Message = "修复已取消"
 		return status
 	}
@@ -173,11 +173,11 @@ func repair(aiHomeDir string) Status {
 	interfaceName := physicalInterfaceName()
 	status.InterfaceName = interfaceName
 	if interfaceName == "" {
-		return fallback(aiHomeDir, status, "未找到物理网卡，已回退系统代理")
+		return repairFailed(aiHomeDir, status, "未找到物理网卡，未能修复；未改动 TUN 设置")
 	}
 	if err := ensureClashTunScript(configDir, interfaceName); err != nil {
 		log.Printf("[netcompat] write Clash TUN script failed: %v", err)
-		return fallback(aiHomeDir, status, "写入 Clash TUN 配置失败，已回退系统代理")
+		return repairFailed(aiHomeDir, status, "写入 Clash TUN 配置失败；未改动 TUN 设置")
 	}
 	_ = setYAMLBoolean(verge, "enable_tun_mode", true)
 	_ = setYAMLBoolean(verge, "enable_system_proxy", true)
@@ -219,19 +219,14 @@ func repair(aiHomeDir string) Status {
 		writeStatus(aiHomeDir, status)
 		return status
 	}
-	return fallback(aiHomeDir, status, "TUN 仍不可用，已关闭 TUN 并回退系统代理")
+	return repairFailed(aiHomeDir, status, "TUN 仍不可用；未改动你的 TUN 设置，请检查 Clash 或点「立即修复」重试")
 }
 
-func fallback(aiHomeDir string, status Status, message string) Status {
-	configDir := clashVergeConfigDir()
-	verge := filepath.Join(configDir, "verge.yaml")
-	_ = setYAMLBoolean(verge, "enable_tun_mode", false)
-	_ = setYAMLBoolean(verge, "enable_system_proxy", true)
-	restartClashVerge()
-	status.State = "fallback"
+// repairFailed 只记录失败状态，不降级、不改用户的 TUN/代理开关。
+func repairFailed(aiHomeDir string, status Status, message string) Status {
+	status.State = "failed"
 	status.Message = message
-	status.TUNEnabled = false
-	status.LastAction = "fallback"
+	status.LastAction = "failed"
 	status.LastActionAt = nowMillis()
 	status.LastCheckAt = nowMillis()
 	consecutiveProbeFailure = 0

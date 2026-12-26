@@ -2,7 +2,8 @@
 //
 // 当前只在 Windows 上提供 Clash/mihomo TUN 守护：检测到 mihomo 的 TUN 回环
 // （reject loopback connection）时，自动修正 Clash 配置、重启核心，必要时重启
-// 物理网卡；仍失败则回退系统代理。全过程不重启系统、不需要用户执行命令。
+// 物理网卡。修复失败时只报告状态，不降级、不改用户的 TUN 设置；
+// 全过程不重启系统、不需要用户执行命令。
 package netcompat
 
 import (
@@ -37,7 +38,7 @@ type Status struct {
 //	detected    检测到回环，准备修复
 //	repairing   正在修复（改配置/重启核心/重启网卡）
 //	repaired    自动修复成功
-//	fallback    修复失败，已关闭 TUN 并保持系统代理
+//	failed      修复失败；保留用户的 TUN 设置，可通过「立即修复」重试
 //	unsupported 当前平台不支持
 func newUnsupportedStatus() Status {
 	return Status{Supported: false, Platform: runtime.GOOS, State: "unsupported", Message: "当前平台没有 Windows TUN 兼容问题"}

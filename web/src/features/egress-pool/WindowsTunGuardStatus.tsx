@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Button, Tag, Tooltip, message } from 'antd';
 import {
   CheckCircleOutlined,
+  CloseCircleOutlined,
   ExclamationCircleOutlined,
   LoadingOutlined,
   ReloadOutlined,
@@ -15,7 +16,7 @@ const STATE_META: Record<string, { label: string; color: string; icon: JSX.Eleme
   detected: { label: '检测到网络异常', color: 'warning', icon: <ExclamationCircleOutlined /> },
   repairing: { label: '正在自动修复', color: 'processing', icon: <LoadingOutlined /> },
   repaired: { label: '已自动修复', color: 'success', icon: <CheckCircleOutlined /> },
-  fallback: { label: '已回退系统代理', color: 'warning', icon: <SyncOutlined /> },
+  failed: { label: '修复失败', color: 'error', icon: <CloseCircleOutlined /> },
   unknown: { label: '等待检测', color: 'default', icon: <SyncOutlined /> }
 };
 
@@ -59,7 +60,7 @@ export function WindowsTunGuardStatus() {
   const checkLabel = checkedAt ? `${formatAgo(checkedAt, now)}检查` : '尚未检查';
   const busy = repairing || status.state === 'repairing';
   const lastActionLabel = status.lastActionAt
-    ? `${status.lastAction === 'fallback' ? '上次回退' : '上次修复'} ${formatAgo(status.lastActionAt, now)}`
+    ? `${status.lastAction === 'failed' ? '上次修复失败' : '上次修复'} ${formatAgo(status.lastActionAt, now)}`
     : '';
 
   const repair = async () => {
@@ -70,7 +71,7 @@ export function WindowsTunGuardStatus() {
       if (next.state === 'repaired' || next.state === 'healthy') {
         message.success(next.message?.trim() || 'TUN 已修复');
       } else {
-        message.warning(next.message?.trim() || 'TUN 仍不可用，已回退系统代理');
+        message.warning(next.message?.trim() || 'TUN 仍不可用，请稍后重试');
       }
     } catch (error: unknown) {
       message.error((error as Error)?.message?.trim() || '修复失败');

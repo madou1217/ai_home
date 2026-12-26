@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/term"
@@ -749,11 +750,15 @@ func (app *App) run(
 	// 免费额度是账号级事实且不经过本机网关：从会话输出识别 429 后落一条宿主记录，
 	// 让裸启动选号跳过它，并把恢复时间直接告诉用户。
 	var outputTap func(string)
+	var limitFired atomic.Bool
+	var tapAccountRef string
 	if !explicitServer && strings.EqualFold(strings.TrimSpace(providerID), "opencode") && opencodecli.IsSession(launchArguments) {
 		if native, ok := plan.Native(); ok {
 			accountRef := native.AccountRef().String()
 			accountID := native.CLIAccountID().Int64()
+			tapAccountRef = accountRef
 			outputTap = func(string) {
+				limitFired.Store(true)
 				until := time.Now().Add(freelimit.DefaultCooldown)
 				_ = freelimit.Record(app.aiHomeDir, providerID, accountRef, until, "free_usage_limit")
 				if app.stderr != nil {
@@ -835,6 +840,11 @@ func (app *App) run(
 		})
 	}
 	runErr := runProvider()
+	// 会话正常结束且没有出现过限流信号：额度已恢复，清掉旧记录，
+	// 否则账号页/选号会按过期的恢复时间继续显示 blocked。
+	if runErr == nil && outputTap != nil && !limitFired.Load() && tapAccountRef != "" {
+		_ = freelimit.Clear(app.aiHomeDir, providerID, tapAccountRef)
+	}
 	// 官方 CLI 缺失时不要只把 exec 错误抛给用户：说明原因、给出安装器，
 	// 交互式终端直接询问 [Y/n]，安装成功后用同一份计划重试一次。
 	if runErr != nil && hasCLITarget && errors.Is(runErr, providercli.ErrProviderBinaryNotFound) {

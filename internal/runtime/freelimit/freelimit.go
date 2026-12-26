@@ -7,6 +7,7 @@ package freelimit
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,6 +76,18 @@ func Record(home, provider, accountRef string, until time.Time, reason string) e
 		return err
 	}
 	return os.Rename(name, target)
+}
+
+// Clear 删除该账号的受限记录（会话成功启动说明额度已恢复）。
+func Clear(home, provider, accountRef string) error {
+	if strings.TrimSpace(home) == "" || strings.TrimSpace(accountRef) == "" {
+		return nil
+	}
+	err := os.Remove(path(home, provider, accountRef))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // Lookup 返回该账号尚未到期的受限记录。

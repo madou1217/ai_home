@@ -1070,6 +1070,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	accountAuth, err := newAccountAuthRuntime(accountAuthInputs{
 		ctx:                ctx,
 		aiHomeDir:          aiHomeDir,
+		hostHomeDir:        dependencies.HostHomeDir,
 		catalog:            catalog,
 		store:              store,
 		management:         management,

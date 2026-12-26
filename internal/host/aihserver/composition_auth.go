@@ -12,7 +12,7 @@ import (
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/adapters/accountauth/agyoauth"
 	"github.com/madou1217/ai_home/internal/adapters/accountauth/kirooauth"
-	"github.com/madou1217/ai_home/internal/adapters/accountauth/opencodeoauth"
+	"github.com/madou1217/ai_home/internal/adapters/accountauth/opencodecli"
 	"github.com/madou1217/ai_home/internal/adapters/accountauth/zcodeoauth"
 	"github.com/madou1217/ai_home/internal/adapters/accounts/sqliteaccount"
 	"github.com/madou1217/ai_home/internal/host/backupaccounts"
@@ -28,10 +28,11 @@ import (
 // 账号 handler 的端口类型直接复用 accountsapi 的声明；OAuth 登录作业单独一组，
 // 避免调用方同时关心两套接口的差异。
 type accountAuthInputs struct {
-	ctx       context.Context
-	aiHomeDir string
-	catalog   *providers.Catalog
-	store     *sqliteaccount.Store
+	ctx         context.Context
+	aiHomeDir   string
+	hostHomeDir string
+	catalog     *providers.Catalog
+	store       *sqliteaccount.Store
 
 	// 账号管理 handler
 	management         accountsapi.Management
@@ -115,9 +116,13 @@ func newAccountAuthRuntime(inputs accountAuthInputs) (*accountAuthRuntime, error
 	if err != nil {
 		return nil, fmt.Errorf("创建 zcode 登录策略失败: %w", err)
 	}
-	opencodeOAuth, err := opencodeoauth.New(inputs.oauthClient, time.Now)
+	// opencode 的登录必须由官方 CLI 写它自己的凭据库（共享 opencode.db）：
+	// AIH 自带的 device flow 只写 AIH 账号库，CLI 运行时读不到。这里在服务端跑
+	// `opencode --standalone auth login opencode --method device`，作业层只展示
+	// CLI 给出的 user_code/链接，授权完成后读 CLI 刚写入的凭据行。
+	opencodeLogin, err := opencodecli.New(inputs.hostHomeDir)
 	if err != nil {
-		return nil, fmt.Errorf("创建 opencode 登录策略失败: %w", err)
+		return nil, fmt.Errorf("创建 opencode CLI 登录策略失败: %w", err)
 	}
 	// kiro 的 Builder ID 设备码登录同样固定走 Go：Node 只展示 user_code 与验证地址。
 	kiroLogin, err := kirooauth.NewLogin(inputs.oauthClient, time.Now)
@@ -129,7 +134,7 @@ func newAccountAuthRuntime(inputs accountAuthInputs) (*accountAuthRuntime, error
 			inputs.codexProvider,
 			inputs.claudeProvider,
 			zcodeOAuth,
-			opencodeOAuth,
+			opencodeLogin,
 			agyLogin,
 			kiroLogin,
 		},

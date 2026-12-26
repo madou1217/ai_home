@@ -578,3 +578,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 源码核对发现固定`backup_privacy_linux.go`要求size-only POSIX ACL查询的ENODATA才视为无ACL；真实ACL或其他错误必须拒绝。但V5没有属性名证据，所以不能把旧140次返回直接解释或重标为正常。新V6拟补充仅自有stopped native的有界只读属性名和FD前后观测；只有精确属性、路径、size0及同FD均证实时才作正常缺失分类，不删除产品ACL校验、不全局忽略ENODATA。新候选另审、另票，旧结果仍失败。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-product-close-only-v5-20261226/`中的`failure-independent-review-v5.json`、`v5-original-journal-diagnostic.json`、原`attempts/0bfd36f1fd5c61bf323a34e85a4e3d449e19823019fdf60389065e8ce991669b/`及`original-evidence/`。完整W6、W7、RemoteFS、R16–R18仍未完成。
+
+
+## 2026-12-26 21:44 V6已取得真实Close错误，线程终态缺口仍使整次未通过
+
+- 新V6 request `611c4bf3-aa87-4de7-ad1f-4d3c4fe68be8`与单次许可`13ec0864d251f3edbb3f0e87ddfc336bb6fd82d9e9cab89ec5033743b218a78f`仅执行一次。属性观测在明确许可下只读取本次自有stopped native的fgetxattr名称，最多64字节，不写内存/寄存器/返回值；产品源码及ACL规则未改。V5原失败没有重新解释为通过。
+- 本次51件envelope材料及119872条journal经独立核对。真实目标ENTRY119830→trigger119832→ACK119834→单次恢复→EXIT119838，原始33B内核EXIT为`-107/is_error=1`；daemon729的单次信号9与实际wait−9匹配。157B native stderr与准确目标Close ENOTCONN文本一致。
+- 属性证据精确为102次access和38次default：名称原字节、ENTRY/EXIT、同FD、许可路径及size0条件均匹配，只将这些预故障返回视为“属性不存在”，不是通用ENODATA忽略。在已记录scope内未发现其他未分类IO错误。
+- 但119871仅是TID742的exit_group(1)入口；119872随即记录对TID740的GET_SYSCALL_INFO ESRCH。完整journal没有terminal/exit-event/observer-complete，不能把入口或stderr拼成自然exit1证明。随后对observer734的2/15/9为异常收容，不是计划daemon故障。整体仍`NOT_ACCEPTED`。
+- 三份源像各44项一致，输出EOF、parent namespace、原A锁、postflight及claim释放记录闭合；清理缺少逐子进程独立kernel wait trace的边界保留。独立reviewer结论见`failure-independent-review-v6.json`，SHA `997273a9ef60f5bd942160d945fd2993c6ad0031ff9d481494cb4ed1e61a1263`；85个原件未变。
+- 下一候选只针对“已观察group exit后线程消失”的观测竞态：ESRCH本身不证明退出，必须继续等待真实exit-event及terminal，不能假造状态或放宽原终态要求。新候选仍需独立审查/新票，V6旧票不复用。完整W6及后续门禁继续未完成。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-product-close-only-v6-20261226/`内原`attempts/13ec0864d251f3edbb3f0e87ddfc336bb6fd82d9e9cab89ec5033743b218a78f/`、`original-evidence/`和上述独立报告。

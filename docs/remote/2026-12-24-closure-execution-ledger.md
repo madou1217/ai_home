@@ -370,3 +370,14 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 独立review在08:29被本机管理服务重启503中断，09:07恢复后复用原reviewer完成审查；未把中断当批准。未执行的短期许可过期后保留原文件，重新独立签发而不改旧票或自动重放。10:57仍未安装fullscale执行许可、未部署恢复、未启动observer。已签收数量仍A54008/B54004，完整W6→W7→RemoteFS→R16→R17→R18及98子项范围不变。
 
 证据：`.test-artifacts/remote-network-closure-20261224/network-recovery-20261226/`的`initial-readonly-diagnostic.json`、`aws-dns-banner.json`、`prior-doc-push-https.json`、`metadata-v2/attempts/d8e813f74a91bfc3d6f24f356aa2e5c1e1720943133a58457ca7f85bda467037/`及`fullscale-readonly-v1/attempts/2677df0e1e952cfb67702a8a20916b27549db68b7196c5a83517f51c2cf6976f/`；原准入失败在`w6-natural-observer-admission-20261226/attempts/a3504766765dd2b5401f31e009d1341bfe90bce5491665e7933ee7f61d0ab0aa/`。本阶段没有新增测试用例、产品源码或共享配置改动，仅本台账追加hunk准备独立审查和scoped交付。
+
+
+## 2026-12-26 10:59—11:16 新boot重新取证通过，原同ID恢复已真实启动
+
+- 10:59两次新只读调用实际进入原WSL后，在boot前置发现当前为 `17f44bbe-c5a8-4dc2-89bb-6af712a98b89`，不再是原 `3e504c85-e8e2-4eab-a665-097ec03896cd`。两次均exit1且在取得原source锁之前停止，原输出与本地EOF/封口/释放记录保留；没有修改旧boot、旧票或重放旧调用。早上08:24通过的前置只保留为历史时点，不继续冒称当前有效。
+- 独立批准的新boot纯磁盘诊断实际完成：两个原root固定27份文件的长度/SHA全部匹配保留材料，根挂载为ext4；当前device2096及三个claim的inode12201/277618/280771均与已记录数字匹配。数字相同不被升级为跨boot连续性证明。另一个新boot fullscale candidate重新取得当前锁、检查原11份材料/两制品/公开metadata和短时钟后exit0、全部锁释放；原stage27187同exchange A0/B1及active27186保持。其5773B原输出SHA `c057315b7f5da0c9f68aed661269a4152c73da397ab10ee8c273970fdd353d22`仍保持`eligible=false`，由独立审查接受当前原盘绑定。
+- 新恢复包独立根为 `/home/ubuntu/.local/state/aih-w6-fullscale-recovery-crossboot-20261226`，13文件manifest `44e507a6219493ce5ee58c413c427c1505553642279587f10748f2ffb6325236`。保留实际source-preflight原文，区分历史owner boot与当前execution boot，旧PID不跨boot解释；实际当前claim须匹配新接受的对象。原native恢复协议、轮数、配额、超时及旧失败材料均未改。新包经独立审查后获一次性许可，operation `e2e645b2-0d05-403c-bd14-227c1be04fec`。
+- 11:14实际create-only部署，15件包/manifest/许可文件私有模式及长度/SHA读回全部一致，再仅start一次。原owner为PID645/start922351，当前boot匹配；后续真实observe仍为同一PID、源锁持有。11:15:10已跨过原同IDconfirm/commit，进入2816新轮；11:15:56记录117/2816、lastCommittedGeneration27304，producer896/start924400。尚未完成剩余轮数、最终generation30003、A/B append与终态独立验收，不提前把容量升级到A60008/B60004。
+- 自然专项的跨boot只读取证/完整新24h观察仍未执行；本地另有显式跨boot观察器草案，保留历史mono与boot而不跨域继承时间，原完整86400秒及5秒守卫不变，尚待独立审查/现场接受。为避免给正在运行的真实批次增加磁盘争用，不同时启动重型自然源检查。当前W6以及后续W7→RemoteFS→R16→R17→R18仍未闭环。
+
+证据：`.test-artifacts/remote-network-closure-20261224/crossboot-requalification-20261226/`下`attempts/8c05f42d2dc1a4732635650f5887c2280c8c38c3ca334f59217b74f27051d7e7/`、`fullscale/attempts/b9e96103483c948e6b42eaaa379ae65b436d1f347a75b7fbf87a409c4779d878/`；`w6-fullscale-recovery-crossboot-20261226/`下`execution-approval.json`、`source-manifest.json`、`transport-prepare-819599ca-cb66-4713-9e33-074886a8b95d/`、`transport-start-2e4a6785-db89-4cc8-a77e-08110a29a7bc/`、`transport-observe-8c7b8855-c068-44e1-979b-59ed19afe742/`和`transport-observe-87d66386-9325-4d87-8334-80adad0159ac/`。全部旧源和失败证据保留，无新增测试用例或同伴源码修改。本阶段仅本台账新增hunk提交，不提交辅助源码、许可或原始证据。

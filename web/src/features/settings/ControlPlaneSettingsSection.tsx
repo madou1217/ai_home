@@ -38,6 +38,7 @@ export interface ControlPlaneSettingsSectionProps {
   onSaveProfile: (values: { endpoint?: string; name?: string; managementKey?: string }) => Promise<ControlPlaneProfile>;
   onRefreshProfile: (profile: ControlPlaneProfile) => Promise<void>;
   onRemoveProfile: (profileId: string) => Promise<void>;
+  onRemoveRoute: (profileId: string, routeId: string) => Promise<void>;
   onSelectProfile: (profileId: string) => Promise<void>;
 }
 
@@ -105,6 +106,7 @@ export default function ControlPlaneSettingsSection({
   onSaveProfile,
   onRefreshProfile,
   onRemoveProfile,
+  onRemoveRoute,
   onSelectProfile
 }: ControlPlaneSettingsSectionProps) {
   const [form] = Form.useForm();
@@ -246,6 +248,7 @@ export default function ControlPlaneSettingsSection({
                     onRefresh={(profile) => void onRefreshProfile(profile)}
                     onRemove={(id) => void onRemoveProfile(id)}
                     onAuthorize={onOpenAuthorizeModal}
+                    onRemoveRoute={(profileId, routeId) => void onRemoveRoute(profileId, routeId)}
                   />
                 </div>
               )

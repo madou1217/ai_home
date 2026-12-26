@@ -980,6 +980,54 @@ func setActiveInStore(store map[string]any, profileID string) map[string]any {
 	return normalizeStore(map[string]any{"profiles": store["profiles"], "activeProfileId": active})
 }
 
+// removeRouteFromStore deletes one route from a profile and keeps activeRouteId
+// pointing at a route that still exists.
+func removeRouteFromStore(store map[string]any, profileID, routeID string) map[string]any {
+	id := text(profileID, 96)
+	route := text(routeID, 96)
+	if id == "" || route == "" {
+		return normalizeStore(store)
+	}
+	profiles := store["profiles"].([]map[string]any)
+	for index, profile := range profiles {
+		if text(profile["id"], 96) != id {
+			continue
+		}
+		routes := asAnyList(profile["routes"])
+		remaining := make([]any, 0, len(routes))
+		for _, item := range routes {
+			candidate := object(item)
+			if text(candidate["id"], 96) == route {
+				continue
+			}
+			remaining = append(remaining, candidate)
+		}
+		if len(remaining) == len(routes) {
+			return normalizeStore(store)
+		}
+		updated := make(map[string]any, len(profile))
+		for key, value := range profile {
+			updated[key] = value
+		}
+		updated["routes"] = remaining
+		if text(updated["activeRouteId"], 96) == route {
+			active := ""
+			for _, item := range remaining {
+				candidate := object(item)
+				if text(candidate["endpoint"], 2048) != "" {
+					active = text(candidate["id"], 96)
+					break
+				}
+			}
+			updated["activeRouteId"] = active
+		}
+		profiles[index] = updated
+		store["profiles"] = profiles
+		return normalizeStore(store)
+	}
+	return normalizeStore(store)
+}
+
 func removeFromStore(store map[string]any, profileID string) map[string]any {
 	id := text(profileID, 96)
 	profiles := []map[string]any{}

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Card, Dropdown, Space } from 'antd';
+import { Card, Dropdown, Modal, Space } from 'antd';
 import { DeleteOutlined, ExportOutlined, MoreOutlined, ReloadOutlined, EditOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import SettingStatusTag from '@/components/ui/SettingStatusTag';
@@ -22,6 +22,7 @@ interface ControlPlaneServerListProps {
   onRefresh: (profile: ControlPlaneProfile) => void;
   onRemove: (profileId: string) => void;
   onAuthorize: (profile: ControlPlaneProfile) => void;
+  onRemoveRoute: (profileId: string, routeId: string) => void;
 }
 
 function buildMetricsNodes(profile: ControlPlaneProfile): ReactNode[] {
@@ -56,7 +57,8 @@ function ServerCardActions({
   onSelect,
   onRefresh,
   onRemove,
-  onAuthorize
+  onAuthorize,
+  onRemoveRoute
 }: {
   row: ServerRouteRow;
   active: boolean;
@@ -65,8 +67,23 @@ function ServerCardActions({
   onRefresh: (profile: ControlPlaneProfile) => void;
   onRemove: (profileId: string) => void;
   onAuthorize: (profile: ControlPlaneProfile) => void;
+  onRemoveRoute: (profileId: string, routeId: string) => void;
 }) {
   const { profile, authorizationPending } = row;
+  const offlineRoutes = row.routes.filter((route) => route.healthColor === 'red' || route.healthLabel.includes('离线'));
+  const confirmRemoveRoutes = (routes: ServerRouteRow['routes']) => {
+    if (routes.length === 0) return;
+    Modal.confirm({
+      title: routes.length === 1 ? '移除这条通道？' : `移除这 ${routes.length} 条通道？`,
+      content: routes.map((route) => `${route.channelLabel || route.kindLabel} · ${route.endpointLabel}`).join('；'),
+      okText: '移除',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: () => {
+        routes.forEach((route) => onRemoveRoute(profile.id, route.id));
+      }
+    });
+  };
   return (
     <Space size={6} wrap>
       {authorizationPending ? (
@@ -105,10 +122,17 @@ function ServerCardActions({
             // 编辑入口：复用授权弹窗（它已支持改 endpoint / 名称 / managementKey）。
             // 换 key 是刚需 —— 服务端轮换 managementKey 后，已保存的 server 不该因此作废。
             { key: 'edit', label: '编辑', icon: <EditOutlined /> },
+            ...(offlineRoutes.length > 0 ? [{
+              key: 'prune-offline',
+              danger: true,
+              label: `清理离线通道（${offlineRoutes.length}）`,
+              icon: <DeleteOutlined />
+            }] : []),
             { key: 'remove', danger: true, label: '移除', icon: <DeleteOutlined /> }
           ],
           onClick: ({ key }) => {
             if (key === 'edit') onAuthorize(profile);
+            if (key === 'prune-offline') confirmRemoveRoutes(offlineRoutes);
             if (key === 'remove') onRemove(profile.id);
           }
         }}
@@ -126,7 +150,8 @@ export default function ControlPlaneServerList({
   onSelect,
   onRefresh,
   onRemove,
-  onAuthorize
+  onAuthorize,
+  onRemoveRoute
 }: ControlPlaneServerListProps) {
   return (
     <div className="cp-server-list aih-stagger">
@@ -177,13 +202,20 @@ export default function ControlPlaneServerList({
                   onRefresh={onRefresh}
                   onRemove={onRemove}
                   onAuthorize={onAuthorize}
+                  onRemoveRoute={onRemoveRoute}
                 />
               </div>
             </div>
 
             {row.routes.length > 0 && (
               <div className="cp-route-row">
-                {row.routes.map((route) => <ServerRouteChip key={route.id} route={route} />)}
+                {row.routes.map((route) => (
+                  <ServerRouteChip
+                    key={route.id}
+                    route={route}
+                    onRemove={(target) => confirmRemoveRoutes([target])}
+                  />
+                ))}
               </div>
             )}
 

@@ -90,6 +90,8 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		handler.handleProfiles(response, request)
 	case path == "/profiles/active":
 		handler.handleActive(response, request)
+	case strings.HasPrefix(path, "/profiles/") && strings.Contains(path, "/routes/"):
+		handler.handleRemoveRoute(response, request, strings.TrimPrefix(path, "/profiles/"))
 	case strings.HasPrefix(path, "/profiles/"):
 		handler.handleRemove(response, request, strings.TrimPrefix(path, "/profiles/"))
 	case path == "/endpoints":
@@ -206,6 +208,42 @@ func (handler *Handler) handleRemove(response http.ResponseWriter, request *http
 	})
 	if err != nil {
 		writeError(response, http.StatusInternalServerError, "control_plane_profile_remove_failed", "")
+		return
+	}
+	writeJSON(response, http.StatusOK, map[string]any{
+		"ok": true, "profiles": nextStore["profiles"], "activeProfileId": nextStore["activeProfileId"],
+	})
+}
+
+// handleRemoveRoute deletes one saved route from a profile: "profiles/<id>/routes/<routeId>".
+// Saved routes are otherwise only merged, so without this the stale fallbacks
+// (dead Cloudflare/Tailscale endpoints) can never be cleaned up.
+func (handler *Handler) handleRemoveRoute(response http.ResponseWriter, request *http.Request, rest string) {
+	if request.Method != http.MethodDelete {
+		response.Header().Set("Allow", http.MethodDelete)
+		writeError(response, http.StatusMethodNotAllowed, "method_not_allowed", "")
+		return
+	}
+	parts := strings.SplitN(rest, "/routes/", 2)
+	if len(parts) != 2 {
+		writeError(response, http.StatusNotFound, "not_found", "")
+		return
+	}
+	profileID, err := url.PathUnescape(parts[0])
+	if err != nil {
+		profileID = parts[0]
+	}
+	routeID, err := url.PathUnescape(parts[1])
+	if err != nil {
+		routeID = parts[1]
+	}
+	var nextStore map[string]any
+	err = handler.updateStore(request.Context(), func(store map[string]any) (map[string]any, error) {
+		nextStore = removeRouteFromStore(store, profileID, routeID)
+		return nextStore, nil
+	})
+	if err != nil {
+		writeError(response, http.StatusInternalServerError, "control_plane_route_remove_failed", "")
 		return
 	}
 	writeJSON(response, http.StatusOK, map[string]any{

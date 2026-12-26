@@ -347,6 +347,17 @@ function mergeControlPlaneProfiles(
         merged.lastError = '';
       }
     }
+    if (preferSharedKey) {
+      // 共享库对“已保存通道”是权威：本地镜像里多出来的通道（例如在服务端
+      // 已删除的离线兜底地址）必须随共享库消失，否则会被并集合并回来。
+      const sharedRoutes = profile.routes || [];
+      if (sharedRoutes.length > 0) {
+        const activeRoute = selectProfileRoute(sharedRoutes, profile.activeRouteId || merged.activeRouteId, profile.endpoint);
+        merged.routes = sharedRoutes;
+        merged.activeRouteId = activeRoute?.id || '';
+        merged.endpoint = activeRoute?.endpoint || profile.endpoint || merged.endpoint;
+      }
+    }
     byServer.set(merged.stableServerId || serverEndpointKey(merged.endpoint), merged);
   };
   locals.forEach((profile) => mergeProfile(profile, false));
@@ -440,6 +451,50 @@ function persistSharedControlPlaneProfile(
   options: { active?: boolean; fetchImpl?: typeof fetch } = {}
 ) {
   persistSharedControlPlaneProfileRequest(profile, options)?.catch(() => {});
+}
+
+/**
+ * 删除一个已保存通道（Server 地址/备用路径）。
+ *
+ * 保存 profile 时通道只会合并、不会删除，所以离线兜底地址会永久残留；
+ * 这里先在共享库删掉该通道，再从本地镜像去掉，避免同步时被合并回来。
+ */
+export async function removeControlPlaneRoute(
+  profileId: string,
+  routeId: string,
+  options: { fetchImpl?: typeof fetch } = {}
+): Promise<{ ok: boolean }> {
+  const id = normalizeText(profileId, 96);
+  const route = normalizeText(routeId, 96);
+  if (!id || !route) return { ok: false };
+  const fetcher = options.fetchImpl || getSharedProfileFetch();
+  if (fetcher && resolveWebUiManagementKey()) {
+    const response = await fetcher(
+      `${SHARED_PROFILE_API_PATH}/${encodeURIComponent(id)}/routes/${encodeURIComponent(route)}`,
+      {
+        method: 'DELETE',
+        headers: { accept: 'application/json', ...sharedProfileAuthHeaders() },
+        credentials: 'same-origin'
+      }
+    );
+    // 404 = 共享库里已经不存在（例如刚在另一处清理过）；本地镜像仍要清掉。
+    if (!response.ok && response.status !== 404) {
+      throw new Error(`control_plane_route_remove_http_${response.status}`);
+    }
+  }
+  const profiles = readProfiles();
+  const next = profiles.map((profile) => {
+    if (profile.id !== id) return profile;
+    const remaining = (profile.routes || []).filter((item) => item.id !== route);
+    if (remaining.length === (profile.routes || []).length) return profile;
+    const activeRouteId = remaining.some((item) => item.id === profile.activeRouteId)
+      ? profile.activeRouteId
+      : (remaining[0]?.id || '');
+    const endpoint = remaining.find((item) => item.id === activeRouteId)?.endpoint || profile.endpoint;
+    return { ...profile, routes: remaining, activeRouteId, endpoint, updatedAt: Date.now() };
+  });
+  writeProfiles(next);
+  return { ok: true };
 }
 
 /** 等待共享 profile 写入完成（用于刚新增通道后立即经同源代理探测该通道）。 */

@@ -10,6 +10,7 @@ import {
   refreshControlPlaneProfileStates,
   refreshControlPlaneServerProfiles,
   removeControlPlaneProfile,
+  removeControlPlaneRoute,
   saveControlPlaneProfile,
   summarizeControlPlaneProfiles,
   syncSharedControlPlaneProfiles
@@ -204,6 +205,18 @@ export function useControlPlaneServers() {
     }
   };
 
+  // 删除单条通道（备用路径）。保存 profile 时通道只合并不删除，离线兜底地址
+  // 必须用这个入口显式清掉，否则会一直挂在 Server 卡片上。
+  const removeRoute = async (profileId: string, routeId: string) => {
+    try {
+      await removeControlPlaneRoute(profileId, routeId);
+      syncSavedControlPlaneProfiles(activeControlPlaneId);
+      message.success('已移除通道');
+    } catch (error) {
+      message.error(errorMessage(error) || '移除通道失败');
+    }
+  };
+
   const selectControlPlane = async (profileId: string) => {
     try {
       const resolution = await selectActiveControlPlaneProfile(profiles, profileId);
@@ -250,6 +263,7 @@ export function useControlPlaneServers() {
     refreshControlPlane,
     refreshAllControlPlanes,
     removeControlPlane,
+    removeRoute,
     selectControlPlane,
     copyEndpoint
   };

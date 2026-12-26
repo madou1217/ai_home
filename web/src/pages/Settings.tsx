@@ -225,6 +225,7 @@ const DeviceSettings = ({ section }: SettingsProps) => {
           onSaveProfile={(values) => controlPlanes.saveProfile(values, authorizingControlPlaneId)}
           onRefreshProfile={controlPlanes.refreshProfile}
           onRemoveProfile={controlPlanes.removeProfile}
+          onRemoveRoute={controlPlanes.removeRoute}
           onSelectProfile={controlPlanes.selectProfile}
         />
       

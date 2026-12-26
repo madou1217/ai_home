@@ -35,6 +35,17 @@ func SetActiveProfile(ctx context.Context, aiHomeDir, profileID string) (map[str
 	return next, err
 }
 
+// RemoveProfileRoute deletes one route from a profile in the store.
+func RemoveProfileRoute(ctx context.Context, aiHomeDir, profileID, routeID string) (map[string]any, error) {
+	cache := newProfileCache(aiHomeDir)
+	var next map[string]any
+	err := cache.UpdateStore(ctx, func(store map[string]any) (map[string]any, error) {
+		next = removeRouteFromStore(store, profileID, routeID)
+		return next, nil
+	})
+	return next, err
+}
+
 // RemoveProfile deletes one profile from the store.
 func RemoveProfile(ctx context.Context, aiHomeDir, profileID string) (map[string]any, error) {
 	cache := newProfileCache(aiHomeDir)

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -67,7 +68,7 @@ func (provider *Provider) Begin(ctx context.Context) (accountauth.OAuthFlow, err
 	}
 	home := provider.currentHome()
 	environment := loginEnvironment(home)
-	dataHome := filepath.Join(home, ".local", "share")
+	dataHome := filepath.Join(home, ".local", "share", "opencode")
 
 	command := exec.Command(binary, "--standalone", "auth", "login", providerID, "--method", "device")
 	command.Env = environment
@@ -155,6 +156,8 @@ type flow struct {
 	code      string
 	ready     chan struct{}
 	readyOnce sync.Once
+	logOnce   sync.Once
+	exitedAt  time.Time
 }
 
 // consume 累积 CLI 输出并识别设备码与授权链接。
@@ -226,14 +229,23 @@ func (flow *flow) Poll(ctx context.Context) (accountauth.DevicePoll, error) {
 	case err := <-flow.waitDone:
 		flow.waitDone <- err
 		flow.deadline.Stop()
-		if err != nil {
-			return accountauth.DevicePoll{Status: flow.failureStatus()}, nil
+		if flow.exitedAt.IsZero() {
+			flow.exitedAt = time.Now()
 		}
+		// 成功以 CLI 写出的凭据行为准：CLI 在授权完成后可能以非零码收尾
+		//（clilogin 的旧适配也按产物判定），不能用退出码覆盖登录结果。
 		envelope, readErr := authdb.LatestEnvelope(ctx, flow.dataHome, flow.startedAt)
-		if readErr != nil {
-			return accountauth.DevicePoll{}, readErr
+		if readErr == nil {
+			return accountauth.DevicePoll{Status: accountauth.DeviceReady, Artifacts: envelope}, nil
 		}
-		return accountauth.DevicePoll{Status: accountauth.DeviceReady, Artifacts: envelope}, nil
+		// 还没有行：留一小段落盘宽限；过期后按退出码/输出归类失败。
+		if time.Since(flow.exitedAt) < 15*time.Second {
+			return accountauth.DevicePoll{Status: accountauth.DevicePending, Interval: pollInterval}, nil
+		}
+		flow.logOnce.Do(func() {
+			log.Printf("opencode login: 读取 CLI 登录行失败: %v (exit=%v)", readErr, err)
+		})
+		return accountauth.DevicePoll{Status: flow.failureStatus()}, nil
 	default:
 		return accountauth.DevicePoll{Status: accountauth.DevicePending, Interval: pollInterval}, nil
 	}

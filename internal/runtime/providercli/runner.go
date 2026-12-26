@@ -116,6 +116,8 @@ type Runner struct {
 	extraArgs []string
 	// extraUnsetEnv 是本次启动需要清除的宿主环境（如 direct 出口要丢掉宿主代理）。
 	extraUnsetEnv []string
+	// outputTap 是本次启动的输出旁路回调；nil 表示不观察。
+	outputTap func(string)
 	// Inherit only the private Gemini directory lease, never credentials.
 	inheritedFiles []*os.File
 }
@@ -175,6 +177,8 @@ type RunOptions struct {
 	UnsetEnv []string
 	// ExtraArguments 是账号级覆盖参数；按子命令规则插在用户参数之前。
 	ExtraArguments []string
+	// OutputTap 旁路观察子进程输出（已去 ANSI）；用于识别上游限流等信号，不改变字节流。
+	OutputTap func(string)
 }
 
 // Run 执行一次官方 CLI；不附加额外环境。
@@ -196,7 +200,7 @@ func (runner *Runner) RunWithOptions(
 	if runner == nil {
 		return ErrInvalidRunRequest
 	}
-	if len(options.ExtraEnv) == 0 && len(options.UnsetEnv) == 0 && len(options.ExtraArguments) == 0 {
+	if len(options.ExtraEnv) == 0 && len(options.UnsetEnv) == 0 && len(options.ExtraArguments) == 0 && options.OutputTap == nil {
 		return runner.run(ctx, plan, arguments)
 	}
 	clone := *runner
@@ -206,6 +210,7 @@ func (runner *Runner) RunWithOptions(
 	}
 	clone.extraArgs = append([]string(nil), options.ExtraArguments...)
 	clone.extraUnsetEnv = append([]string(nil), options.UnsetEnv...)
+	clone.outputTap = options.OutputTap
 	return clone.run(ctx, plan, arguments)
 }
 
@@ -479,6 +484,13 @@ func (runner *Runner) runProviderProcess(
 	arguments []string,
 	environment []string,
 ) error {
+	if runner.outputTap != nil {
+		tap := &outputTap{tap: runner.outputTap}
+		clone := *runner
+		clone.stdout = newOutputTapWriter(runner.stdout, tap)
+		clone.stderr = newOutputTapWriter(runner.stderr, tap)
+		runner = &clone
+	}
 	environment = runner.applyLaunchRuntimeEnv(providerID, environment)
 	environment = runner.nativeRunEnvironment(environment)
 	ensureCodebuddyImagePasteHook(providerID, environment)

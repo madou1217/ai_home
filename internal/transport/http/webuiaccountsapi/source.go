@@ -13,6 +13,7 @@ import (
 
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
+	"github.com/madou1217/ai_home/internal/runtime/freelimit"
 	"github.com/madou1217/ai_home/internal/runtime/sqlitex"
 
 	_ "modernc.org/sqlite"
@@ -119,6 +120,8 @@ type SQLiteOptions struct {
 // 独立连接让「读不动就降级」与写事务完全隔离，也不需要给 Store 开新访问器。
 type SQLiteSource struct {
 	db *sql.DB
+	// home 是 AIH 数据根：免费额度受限账本在 <home>/run/free-limits。
+	home string
 }
 
 // OpenSQLiteSource 打开只读数据源。数据库文件不存在时直接报错——
@@ -139,7 +142,7 @@ func OpenSQLiteSource(options SQLiteOptions) (*SQLiteSource, error) {
 	// 读模型只做短查询；连接数压到 2，避免和账号写连接抢 SQLite 的写锁。
 	database.SetMaxOpenConns(2)
 	database.SetMaxIdleConns(2)
-	return &SQLiteSource{db: database}, nil
+	return &SQLiteSource{db: database, home: directory}, nil
 }
 
 // Close 释放只读连接池。
@@ -200,7 +203,37 @@ func (source *SQLiteSource) ListAccountRows(ctx context.Context, query Query) (R
 	if len(result.Rows) > 0 && available[tableRuntimeStates] {
 		source.attachRuntimeStates(ctx, result.Rows)
 	}
+	if len(result.Rows) > 0 {
+		source.attachFreeLimits(result.Rows)
+	}
 	return result, nil
+}
+
+// attachFreeLimits 合并 CLI 会话识别到的免费额度受限事实（账号级）。
+//
+// 免费层 429 不经过本机网关，运行态文档里没有它；会话侧识别后落在
+// run/free-limits/<provider>-<ref>.json。这里把事实映射成已有的调度状态词，
+// WebUI 账号卡片与选号都能直接看到/避开它。
+func (source *SQLiteSource) attachFreeLimits(accountRows []Row) {
+	if source == nil || strings.TrimSpace(source.home) == "" {
+		return
+	}
+	now := time.Now()
+	for index := range accountRows {
+		row := &accountRows[index]
+		if strings.TrimSpace(row.Provider) == "" || strings.TrimSpace(row.AccountRef) == "" {
+			continue
+		}
+		until, _, limited := freelimit.Lookup(source.home, row.Provider, row.AccountRef, now)
+		if !limited {
+			continue
+		}
+		row.RuntimeStatus = "quota_exhausted"
+		row.RuntimeReason = "free_usage_limit"
+		row.RuntimeUntil = until.UnixMilli()
+		row.SchedulableStatus = "blocked_by_quota"
+		row.SchedulableReason = fmt.Sprintf("免费额度已用尽（约 %s 恢复）", until.Format("15:04"))
+	}
 }
 
 // attachRuntimeStates 把账号级运行态文档合并进账号行。

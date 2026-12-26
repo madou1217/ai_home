@@ -60,14 +60,13 @@ type RuntimeModel struct {
 	Blocks        []json.RawMessage `json:"blocks"`
 }
 
-// Eligibility 判定一个候选账号能否真正启动该 Provider 的 CLI。
+// Eligibility 判定一个候选账号能否真正启动该 Provider 的 CLI，并给出不可启动原因。
 //
-// 健康事实（启停、额度、429）来自服务端路由数据，看不到凭据形状；而某个账号的
-// 凭据可能是启动策略明确拒绝的类型（例如历史残留的 native_auth_json 里只嵌了
-// 别的上游条目）。这类判定只有启动策略本身能做，选号通过本回调消费它：
-// 返回 false 的候选概率为 0，预演（Rank）与实际选择（Pick）看到同一结果。
+// 健康事实（启停、额度、429）来自服务端路由数据，看不到凭据形状与免费层配额；
+// 而某个账号的凭据可能被启动策略拒绝，或者刚被上游免费额度 429 限过。选号通过
+// 本回调消费这些事实：不可启动的候选概率为 0，原因原样展示在预演里。
 // 为 nil 时全部候选视为可启动（保持旧行为）。
-type Eligibility func(Candidate) bool
+type Eligibility func(Candidate) (eligible bool, reason string)
 
 // Options 描述一次选号请求。
 type Options struct {

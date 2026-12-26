@@ -53,6 +53,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/codexhostauth"
 	"github.com/madou1217/ai_home/internal/runtime/codexstatepage"
 	runtimeegress "github.com/madou1217/ai_home/internal/runtime/egress"
+	"github.com/madou1217/ai_home/internal/runtime/freelimit"
 	"github.com/madou1217/ai_home/internal/runtime/launchsettings"
 	"github.com/madou1217/ai_home/internal/runtime/providercli"
 	"github.com/madou1217/ai_home/internal/runtime/providersettings"
@@ -745,6 +746,27 @@ func (app *App) run(
 			return err
 		}
 	}
+	// 免费额度是账号级事实且不经过本机网关：从会话输出识别 429 后落一条宿主记录，
+	// 让裸启动选号跳过它，并把恢复时间直接告诉用户。
+	var outputTap func(string)
+	if !explicitServer && strings.EqualFold(strings.TrimSpace(providerID), "opencode") && opencodecli.IsSession(launchArguments) {
+		if native, ok := plan.Native(); ok {
+			accountRef := native.AccountRef().String()
+			accountID := native.CLIAccountID().Int64()
+			outputTap = func(string) {
+				until := time.Now().Add(freelimit.DefaultCooldown)
+				_ = freelimit.Record(app.aiHomeDir, providerID, accountRef, until, "free_usage_limit")
+				if app.stderr != nil {
+					_, _ = fmt.Fprintf(
+						app.stderr,
+						"\n[aih] opencode #%d 免费额度已用尽，约 %s 恢复；本次会话无法继续。\n[aih] 换账号继续：aih opencode <其它账号编号>（裸启动会自动跳过已限账号）\n",
+						accountID,
+						until.Format("15:04"),
+					)
+				}
+			}
+		}
+	}
 	var egressOptions providercli.RunOptions
 	if !explicitServer {
 		egressOptions, err = app.resolveLaunchEgress(ctx, plan)
@@ -809,6 +831,7 @@ func (app *App) run(
 			ExtraEnv:       extraEnv,
 			UnsetEnv:       egressOptions.UnsetEnv,
 			ExtraArguments: accountOverrides.Args,
+			OutputTap:      outputTap,
 		})
 	}
 	runErr := runProvider()

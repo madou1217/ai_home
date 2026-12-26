@@ -13,6 +13,7 @@ import (
 	"github.com/madou1217/ai_home/application/serverconfig"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/host/aihcli"
+	"github.com/madou1217/ai_home/internal/runtime/freelimit"
 	"github.com/madou1217/ai_home/internal/runtime/launchselection"
 	"github.com/madou1217/ai_home/internal/runtime/projectedhome"
 )
@@ -293,10 +294,17 @@ func launchCredentialEligibility() (launchselection.Eligibility, func()) {
 	if err != nil {
 		return nil, func() {}
 	}
-	return func(candidate launchselection.Candidate) bool {
+	return func(candidate launchselection.Candidate) (bool, string) {
+		home := bareLaunchHomeDir()
+		if until, _, limited := freelimit.Lookup(home, candidate.Provider, candidate.AccountRef, time.Now()); limited {
+			return false, fmt.Sprintf("免费额度已用尽（约 %s 恢复）", until.Format("15:04"))
+		}
 		probeCtx, probeCancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer probeCancel()
-		return checker.Supports(probeCtx, candidate.Provider, candidate.AccountRef)
+		if !checker.Supports(probeCtx, candidate.Provider, candidate.AccountRef) {
+			return false, "凭据类型无法用于该 CLI 启动（概率 0）"
+		}
+		return true, ""
 	}, func() { _ = checker.Close() }
 }
 

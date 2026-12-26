@@ -69,7 +69,7 @@ func rankCandidates(
 	usage *usageState,
 	model string,
 	nowMS int64,
-	eligibility func(Candidate) bool,
+	eligibility func(Candidate) (bool, string),
 ) []RankedCandidate {
 	model = strings.TrimSpace(model)
 	ranked := make([]RankedCandidate, 0, len(candidates))
@@ -82,8 +82,13 @@ func rankCandidates(
 			lastUsed:  lastUsed,
 		}
 		zeroReason, degraded, reasons := evaluateCandidate(candidate, model, nowMS)
-		if zeroReason == "" && eligibility != nil && !eligibility(candidate) {
-			zeroReason = eligibilityRejectionReason
+		if zeroReason == "" && eligibility != nil {
+			if eligible, reason := eligibility(candidate); !eligible {
+				zeroReason = strings.TrimSpace(reason)
+				if zeroReason == "" {
+					zeroReason = eligibilityRejectionReason
+				}
+			}
 		}
 		item.Reasons = reasons
 		if zeroReason != "" {

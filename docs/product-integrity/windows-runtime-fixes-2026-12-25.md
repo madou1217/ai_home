@@ -105,3 +105,8 @@ PE 校验：`WorkBuddy.exe` / `Qoder.exe` Subsystem=2（GUI）；
 约 1 分钟状态 `repaired`，适配器 Up，baidu/google 均 200，`lastAction=repaired`；
 随后保持 `healthy`。日志：
 `TUN adapter state: Clash:Disabled` → `Clash Verge launched` → `已自动修复 TUN`。
+
+失败分支真机验证：把 `profiles/Script.js` 设为只读后触发修复，状态为 `failed`、
+`lastAction=failed`、消息「写入 Clash TUN 配置失败；未改动 TUN 设置」；
+`enable_tun_mode`/`enable_system_proxy` 均保持原值，网络与 TUN 适配器不受影响；
+恢复可写后手动修复回到 `repaired`。

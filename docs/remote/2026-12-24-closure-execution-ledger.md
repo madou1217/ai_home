@@ -605,3 +605,14 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 本子门禁现在已有真实链与独立结果证据；**不能因此关闭完整W6**。262144容量/资源、自然时钟与其余W6项目仍需刷新原运行态再接续；W7→RemoteFS联验→R16→R17→R18顺序与全部原始范围保持。下一步不从旧日志猜pending或重放旧stage/commit，也不擅自变更timesyncd。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-product-close-only-v7-20261226/`内`result-independent-review.json`、原`local-result-audit.json`、新增`local-result-audit-r2.json`、`recorded-spool-io-counts.json`、`v7-observed-summary.json`、`closure-scope-and-next-step.json`、`original-evidence/`及`attempts/4a1a181ab29e91a2c14944755567380755c6a1b2034301f5bfa7e17459bd2ff3/`。本阶段只提交台账新增hunk；执行器和不可再生证据仍在ignored任务目录。
+
+
+## 2026-12-26 22:06 容量/自然时钟静态复核：保留真实超限，纠正缺失采样归因
+
+- owner继续处理原W6未闭合项，未因Close-only通过进入W7。独立只读审计报告`clock-static-audit.json`（SHA `b1563ab598794b95d93b6a856225f3a52cbc3dcd4d5cd054a0a94f4d87670419`）核对24个已知本地输入，未改源码、旧证据、时钟或服务。
+- 旧capacity公式D=(W1−W0)−(M1−M0)未发现符号/单位错误；原终态记录+5.235860806060373、+5.019991139070044仍是固定起点的累计相对推进证据，不等同单次瞬时跳时。在同一clock域、monotonic不倒退前提下，旧起点M→W/检查W→M的调用间延迟偏差为负，不能单独制造这两个正值。
+- 本台账此前出现的natural精确“5.57秒”未在这次所审原件中重获证明。最后保存值为+4.26163472490407，下一次check_clock在保存原始采样前抛错；因此只能确认当次abs(D)>5，不能补造确值或符号。此前失败记录不改写，本段收窄相应因果表述。
+- 新bracket区间计算正确、保守，但区间未完整落入±5秒也可能表示证据不确定，不得一律解释成已证明的物理跳时。旧代码未保存完整原点/失败采样，以及将回调RuntimeError暂记为observation_raced_writer，均是可观测性缺口，不能借此抹掉超限事实。
+- 当前还不能将原因归为timesyncd、Hyper-V或挂起；不停止服务、不改阈值、不拆短批次避过门禁、不跨boot折算旧monotonic。下一只读观察读取原pending/旧owner及原始时钟括号，60秒采样仅用于诊断，不是24h/48h或容量验收。
+
+完整W6、262144容量/资源与自然时钟窗口仍未通过；本次源码审计不替代新鲜运行态或授权接续。

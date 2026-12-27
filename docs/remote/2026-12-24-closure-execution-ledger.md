@@ -793,3 +793,18 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 清理独立metadata复核覆盖58个一级项；原du约13GiB。仅C1/C2两Swift缓存叶子及C3 npm `_cacache`列为条件候选，共2,028文件、1,013,404,055逻辑字节（约0.944GiB）。原owner/后续依赖及“全部闭环后清理”条件尚未满足，立即删除白名单0项/0B；未删除、移动或清理worktree。
 
 证据：`.test-artifacts/w6-resource-calibration-20261227/`中的完整新许可、执行包、两层实际wait/双EOF/封口、34件原始返回及`result-independent-review.json`；清理报告`.test-artifacts/w6-artifact-cleanup-inventory-20261227/cleanup-audit.md`和两个metadata JSON。只提交本段与完成度审计的限定增量，全部临时代码/原件仍ignored；未改产品或同伴工作。
+
+
+## 2026-12-27 13:58 Book首批原生协议日志已核验；新自然源工具准备完成（不是W6完成）
+
+- 保留原Book operation `6e5c2520-ae8b-4b37-a890-bb8cb0c2f9ba`。13:54:59 +08:00 原只读observer观察到supervisor/controller仍存活，handle自报6008归档行，已进入第二批PID1052845；随后observer以`FIRST_ARCHIVED_BATCH_READY_FOR_INDEPENDENT_REVIEW`正常exit0。此退出只结束本地观察器，没有停止或重启远端业务；6008仍是handle值，不在此升级为独立归档签收。
+- 新收取request `c86f645b-4a74-4538-817c-a907c49fa890`、permit SHA `d98eb1ac26d113e4d6096f3efbf20c9b579269c9cbd29685f9cfe1c3f77a06b7`只读五件首批原件及可选handle，没有产品命令，不触碰Book owner锁、DB或私钥。runner原schema/权限范围不一致在执行前修正并保留拒绝版本；实际执行只一次。外部父wait runner83580 exit0，SSH wait/双EOF/claim释放经独立核对；stdout2,002,263B/SHA `568479a57cceeea1fa3f87ad6055eb886a358ccc66bcc4882515f752c2143325`，stderr0B。
+- 原receipt为start3、requested/completed3000、lastCommittedGeneration3003、native PID747199、state complete。原gzip1,455,850B/SHA `9c170656e9b55e1d2f23105ea875a65c538f11267736ecf0d514d5048eb49356`；独立完整解压4,377,361B/21,000行、单成员CRC32 `93054564`。generation4–3003每代严格7事件；3000个exchange ID唯一，18,000个端点结果与stage→confirm→commit顺序一致。confirm/commit端点generation为目标减一符合固定producer，不能误判为未提交。
+- 结果只为`PASS_FIRST_BATCH_ARTIFACTS_AND_LOG_SEMANTICS_ONLY`，review SHA `e2f050889a1160ad755cccbafe1e73dedaee9b77902054d83704e325994674bd`。没有据原件推导原native PID747199的外部实际wait，也没有签收262144、资源上界、自然24h、Book总终态或W6。
+- 新自然源只读工具元数据request `6659074c-1c9e-4ed8-8461-579aff0dfc3c`已独审PASS：五工具同FD身份/hash、HOME安全父链与宿主余量真实可读。两次本地漏参数调用均在attempt/远端前拒绝，原拒绝保留；仅第三次正确入口发生一次SSH，外部wait runner23632/SSH23633 exit0。该元数据不证明工具功能或新任务资源预算。
+- 后续新request `fe4f1eea-d8d3-4417-8876-e2ce1ec0c871`执行且只执行11条固定help/version；原stdout60,457B/SHA `53cc4585a3c976180977b0d9784503e0271feb8058026459d9779d79ae95984b`、外层stderr0B，22路流完整，无截断。runner66438、SSH66439及11个工具子进程真实wait0/双EOF；独审为`PASS_FIXED_HELP_VERSION_RESULT_ONLY`，review SHA `4a178a71ce447dc5aba84843e63ad9186afe9b7272b98dd8c71bedd8d27d095a`。原help显示有限调用所需选项，但不证明ED25519生成/证书/HTTP功能、资源准入或自然窗口。
+- 新自然源operation `419db2dc-99ec-4140-8abb-edbfc065f16e`的单文件staging request `97386d01-1c10-4169-8b14-937c4306ce28`已真实完成。固定d7 CLI95,028,454B/SHA `776bf0e66c5d9571e947a741d838fd95a281b2982a951593581c1f35f3001267`同FD发送/接收/复读，独占发布到新`.aih-w6-natural-tools-<operation>/aih-linux-amd64`，未执行CLI、创建runtime或访问Book。runner76892、SSH76901实际wait0/双EOF，独审`PASS_STAGING_ONLY`，review SHA `80d7469f68316f90e1acd665314c1af59cac14b5612fd243f4df7df7caef9360`。
+- 仅用保留的12个已知W6历史节点和本次真实handle的3个Book公开节点构成15项排除并集，经独立比对request A/B、公开密钥派生及来源哈希；review SHA `7c9f4138e2cdde01f3c755617825a11c5677cfb0889e800bdc8f047a5577d5cd`。不是全用户账号注册表扫描，不复制任何旧私钥或身份DB。
+- 新自然流程已拆为prepare-messages与后续真实确认/退役，当前源、owner、manifest和clock仅在固定源码审查/集成阶段。**尚未执行新源setup，尚无三条新消息或新retirement，t0仍不存在**；不会用help/staging或旧失效窗口补算24h。原WSL pending32814及历史全部保留，W6→W7→RemoteFS→R16–R18仍开放，清理0文件。
+
+证据：`.test-artifacts/w6-book-capacity-safe-parent-20261227/first-batch-originals/`、同根首次收取attempt/父wait/独立review；`.test-artifacts/w6-linux-natural-20261227/`中各request原件、工具help/staging/节点排除独立review与SOURCE_ONLY候选。只有本台账追加段进入scoped提交，不提交ignored产物或同伴修改。

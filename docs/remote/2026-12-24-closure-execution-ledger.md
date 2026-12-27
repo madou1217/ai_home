@@ -738,3 +738,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 本次通过范围仅`Mac固定源码 → 原生Connector/WSL FUSE → Linux真实构建 → Mac产物校验 → 自有链路收尾`。W6/W7、完整RemoteFS、AWS、R16–R18、跨所有平台和生产部署仍未据此完成。新增业务操作说明为`docs/remote/2026-12-27-remotefs-native-business-build.md`，明确首次注册与既有绑定续接的区别、不可绕过的失败边界。
 
 证据根：`.test-artifacts/remote-network-closure-20261224/business-continuation-20261227/`；第一轮在父目录，第二轮在`native-build-v2/`，第三轮在`native-build-v3/`。第三轮`business-result.json` SHA`4edfa76611b4e2f7942f0f3ae75239871ece1f4712a2b22ab9ca8ccb16822b15`、`business-events.ndjson` SHA`226aef5cb01c32b0e89fe7ff85966733c7253bc79d5f709c3179265f1746c03a`，另保留实际postflight、8项原日志、offline-binding与独立结果审查。Halley独立最终报告`halley-native-business-review.json`为本业务切片PASS，SHA`04852875fb1022ee922e27b06cab24f95b9d304d5f6f238efb8c482042dd85de`；不是全量RemoteFS验收。证据及临时执行器不提交Git；仅本说明和本台账新增hunk进入后续scoped提交，保留全部同伴改动。
+
+
+## 2026-12-27 11:12 业务交付推送与远端核验闭环
+
+- 用户要求完全闭环后，本轮只补本次业务接入的Git交付、远端包含性和临时出口取证；不重跑已经通过的V3构建，不开启时钟/服务实验，不执行产物、测试或生产部署。
+- 直连SSH失败的历史回执保持不变。刷新受管候选仍为37个、AWS/SSH候选0；使用项目既有`aih exec --proxy=auto -- git push origin main`的本次命令专用池出口，实际退出0，非force推进`3531c2489..b3f3815c4`。没有把该出口称为AWS，没有修改Git/SSH/系统全局代理或关闭主机密钥校验。
+- 随后用独立受管`git ls-remote origin refs/heads/main`实际退出0，远端精确为`b3f3815c43f99d95a963f9238fa52eed12a47015`。因此异常收尾提交`bf8fe3655`及真实业务说明提交`b3f3815c4`均已送达，不再沿用先前PUSH_BLOCKED作为当前结论。
+- 两次CLI进程均已真实wait并在后续PID检查中缺席；交叉核对进程启动时间与runtime目录birthtime，未发现本轮自有pool-core或新目录残留。一个12月24日旧目录和06:35启动的既有sing-box属于本轮之前，未删除、未发信号。原两份自动租约没有独立捕获DELETE HTTP回执，故不声称服务端租约表为空，也不以Close源码或CLI退出0单独代替资源检查。
+- V3原76项证据清单、两件业务产物全字节摘要再次核对一致；获审文档未被替换，18个同伴路径的状态及文件摘要保持，暂存区为空。任务worktree、原绑定与journal保留，不为清理而移除受保护目录。
+- 本段固定上述已核实交付检查点；本段自身的scoped提交、推送、最终远端核验与单次租约释放收据在ignored证据中签收，不继续为记录最后一笔提交而循环追加提交。真实业务、源码审查、Git送达、生产部署及W6/W7/完整RemoteFS继续分别记账。
+
+证据：`.test-artifacts/remote-network-closure-20261224/business-continuation-20261227/full-closure-20261227/`，含`managed-push-exit.json`、`remote-main-first-verification.json`、`pool-core-postflight.json`、`final-local-and-business-integrity.json`、`peer-final-byte-verification.json`及后续本段交付的独立审查与终态收据。旧`native-build-v3/delivery-status.json`仅保留为08:33时的历史阻塞快照，不覆盖历史原件；当前状态以后续closure记录为准。

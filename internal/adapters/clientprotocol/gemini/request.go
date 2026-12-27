@@ -276,7 +276,7 @@ func decodeParts(parts []partDTO, contentIndex int) ([]inference.Content, error)
 		switch {
 		case part.Text != nil:
 			if part.Thought {
-				content, err := inference.NewReasoningSummaryContent(*part.Text)
+				content, err := inference.NewReasoningSummaryContent(inference.SanitizeBodyText(*part.Text))
 				if err != nil {
 					return nil, invalidField(field + ".text")
 				}
@@ -287,7 +287,7 @@ func decodeParts(parts []partDTO, contentIndex int) ([]inference.Content, error)
 				// 空文本块没有语义，跳过而不是拒绝：官方客户端会发出占位空块。
 				continue
 			}
-			content, err := inference.NewTextContent(*part.Text)
+			content, err := inference.NewTextContent(inference.SanitizeBodyText(*part.Text))
 			if err != nil {
 				return nil, invalidField(field + ".text")
 			}

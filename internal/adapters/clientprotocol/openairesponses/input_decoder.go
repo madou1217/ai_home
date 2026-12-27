@@ -51,7 +51,7 @@ func decodeStringInput(raw json.RawMessage) (decodedInput, error) {
 	if err := json.Unmarshal(raw, &text); err != nil {
 		return decodedInput{}, invalidField("input")
 	}
-	content, err := inference.NewTextContent(text)
+	content, err := inference.NewTextContent(inference.SanitizeBodyText(text))
 	if err != nil {
 		return decodedInput{}, invalidField("input")
 	}
@@ -243,7 +243,7 @@ func decodeMessageContents(raw json.RawMessage, field string) ([]inference.Conte
 		if err := json.Unmarshal(raw, &text); err != nil {
 			return nil, invalidField(field)
 		}
-		content, err := inference.NewTextContent(text)
+		content, err := inference.NewTextContent(inference.SanitizeBodyText(text))
 		if err != nil {
 			return nil, invalidField(field)
 		}
@@ -301,7 +301,7 @@ func decodeTextContent(raw json.RawMessage, field string) (inference.Content, er
 	case hasJSONValue(wireContent.Logprobs) && !isEmptyJSONArray(wireContent.Logprobs):
 		return nil, unsupportedField(field + ".logprobs")
 	}
-	content, contentErr := inference.NewTextContent(wireContent.Text)
+	content, contentErr := inference.NewTextContent(inference.SanitizeBodyText(wireContent.Text))
 	if contentErr != nil {
 		return nil, invalidField(field + ".text")
 	}
@@ -317,7 +317,7 @@ func decodeRefusalContent(raw json.RawMessage, field string) (inference.Content,
 	if wireContent.Type != "refusal" {
 		return nil, invalidField(field + ".type")
 	}
-	content, contentErr := inference.NewRefusalContent(wireContent.Refusal)
+	content, contentErr := inference.NewRefusalContent(inference.SanitizeBodyText(wireContent.Refusal))
 	if contentErr != nil {
 		return nil, invalidField(field + ".refusal")
 	}
@@ -419,7 +419,7 @@ func decodeReasoningItem(raw json.RawMessage, field string) (inference.Message, 
 		if summary.Type != "summary_text" {
 			continue
 		}
-		content, contentErr := inference.NewReasoningSummaryContent(summary.Text)
+		content, contentErr := inference.NewReasoningSummaryContent(inference.SanitizeBodyText(summary.Text))
 		if contentErr != nil {
 			continue
 		}

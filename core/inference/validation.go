@@ -61,19 +61,20 @@ func isValidBodyTextDelta(value string) bool {
 	return true
 }
 
-// SanitizeBodyText 删除 Canonical 正文不接受的字符，保留可见文本与终端控制序列。
+// SanitizeBodyText replaces characters Canonical body text cannot represent,
+// while preserving visible text and terminal control sequences.
 //
-// 客户端历史是既成事实：终端/PTY 捕获会带回 NUL 等控制字节，而 Canonical 正文
-// 不变量拒绝它们。若在协议边界直接拒绝，单个 NUL 就让该会话此后每一轮都在解码
-// 阶段 400（历史无法自愈）。协议适配器应在解析客户端历史时用本函数清洗，
-// Canonical 的构造约束保持不变。
+// Client history is already-existing data: terminal/PTY capture can contain NUL
+// and other control bytes, which Canonical body text rejects. Rejecting at the
+// protocol boundary makes every later turn 400 because history cannot heal itself.
+// Adapters sanitize client history here; Canonical construction stays strict.
 func SanitizeBodyText(value string) string {
 	if !strings.ContainsFunc(value, func(character rune) bool { return !isBodyTextRune(character) }) {
 		return value
 	}
 	return strings.Map(func(character rune) rune {
 		if !isBodyTextRune(character) {
-			return -1
+			return '\uFFFD'
 		}
 		return character
 	}, value)

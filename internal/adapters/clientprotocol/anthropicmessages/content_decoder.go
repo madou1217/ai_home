@@ -269,8 +269,10 @@ func decodeTextContent(raw json.RawMessage, field string) (decodedContent, error
 }
 
 // newTextContent 创建普通文本并保留精确字段路径。
+// 客户端历史是既成事实：PTY/工具输出可能带回 NUL 等 Canonical 正文不接受的
+// 字符，直接拒绝会让该会话此后每一轮都 400。这里先清洗再构造。
 func newTextContent(text string, field string) (inference.TextContent, error) {
-	content, err := inference.NewTextContent(text)
+	content, err := inference.NewTextContent(inference.SanitizeBodyText(text))
 	if err != nil {
 		return inference.TextContent{}, invalidField(field)
 	}
@@ -293,7 +295,7 @@ func decodeThinkingContent(raw json.RawMessage, field string) (decodedContent, e
 	if contentErr != nil {
 		// 断流重放或兼容上游会回传没有签名的 thinking 块；上游本来也不认这种块，
 		// 当作普通文本回放进历史，而不是让整轮请求 400。
-		text, textErr := inference.NewTextContent(wireContent.Thinking)
+		text, textErr := inference.NewTextContent(inference.SanitizeBodyText(wireContent.Thinking))
 		if textErr != nil {
 			return decodedContent{}, invalidField(field)
 		}

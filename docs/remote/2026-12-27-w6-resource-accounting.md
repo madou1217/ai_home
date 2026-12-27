@@ -390,3 +390,10 @@ regular-FD逻辑length/allocated聚合由observer按`(dev,ino)`去重产生；�
 | `core/clipboarde2ee/metadata_archive.go` | 615 | `470688af46ac230f71b3f1fcd7deb29923e5eb73d528728ff1ef3de48f1d76b1` |
 
 取证方法：有界本地源码读取、行号定位、Git对象字节比较、常数/代数计算及既有校准报告读取；未编译、未运行测试或产品、未触远端。
+
+
+#### 比较工具上传及测量候选审查（2026-12-27 18:07）
+
+两件比较binary与四件metadata已按固定request上传到新的私有工具根，六件共190,029,969B；Dirac独立复核`ACCEPTED_UPLOAD_ONLY_NOT_EXECUTED`，SHA256 `1fc333d61c5e8b12e19be22c00139f20d828be97950d59415e6c69307f1e815b`。原wait/双EOF和接收后的hash/identity/close均保留；并未执行A/B或授予后续源使用资格。
+
+冻结测量核心v1的三个源码阻断（祖先nlink自失效、Popen前最终guard、collector helper独审绑定）在`.test-artifacts/w6-cli-ab-20261227/measurement/source-review.json`保留，修正版须另审。测量所需GNU time口径可显式保留继承floor未知，不把新增精确F作为原handoff门槛；未知时%M与其差值只能作未获归因的原始观测。真实native RSS/HWM、逐FD去重、静态预算和耗时解释仍须实际执行后结合，上传或源码审查不代替这些原件。源和构建版本的补充字节核对见`native-source-version-evidence.json`；只证明列定源码/树一致，不是运行时副作用已验。

@@ -915,3 +915,14 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 未改产品/并行源码、未新增测试用例、未删除产物或工作树、未重启Book、未代替用户确认消息永久退役。自然窗口、AWS新验收、完整W6/W7与handoff状态不因本次保护观察关闭。
 
 证据：`.test-artifacts/w6-cli-ab-20261227/source-qualification/`及本机比较产物核对记录；保留旧preflight失败原件。只将本追加段与资源账本观测段作scoped交付，不提交ignored原件。
+
+
+## 2026-12-27 18:07 比较工具上传签收、原Book第五批观察与测量候选阻断
+
+- 比较工具上传request `91f0daf3-3319-4107-b193-8fe014f2b8a2`已实际完成并经独立结果复核：六件输入190,029,969B，本地原件完整重哈希、传输流及接收后同FD重读摘要一致；原observer23144对runner23147真实wait0/reaped、SSH23154 exit0/双EOF/封口及claim释放相符。结果`ACCEPTED_UPLOAD_ONLY_NOT_EXECUTED`，review SHA256 `1fc333d61c5e8b12e19be22c00139f20d828be97950d59415e6c69307f1e815b`。新私有根`/home/ubuntu/.local/state/aih-w6-cli-ab-tools-01852a0c-86a4-4ce7-9191-34e391e1d50a`仅保留工具；上传不执行产品，不证明未来工具不变或A/B准入。
+- 新Book只读request `6bc9ff82-7ae3-472e-877d-84b7063a7fc2`仅派发一次。**18:00:26.877093 +08:00**原boot/supervisor743374/start1084033592、controller743376/start1084033597及第五批2044338/start1085695327匹配且当次live，未见supervisor-final。24008行与1458/3000只是handle自报，不是数据库清点、第五批完成或262144验收。runner50994及SSH50995真实wait0/双EOF/claim释放经Arendt独审，`ACCEPTED_HISTORICAL_STATUS_ONLY`，SHA256 `ffeba460824abbec6e897a59fa9fa412860902907038a88e7b97aae44f79b66f`。旧latest指针留备份后更新；未重启/重放原任务。
+- 原handoff完成度再次本地核验：原件SHA仍为`ff2235642a2803a51cf8524bef94057b55912fda38ad2cba5f793fd5b4ac408b`，只定义W1–W9；1包历史限定通过、5包明确欠账、3包退出证据未齐，仍8包不能宣布完成。98个历史子项ID与当前索引相同。17:56:29三个缓存叶子的metadata仍为2028文件/1,013,404,055B，逐叶限时lsof无匹配；owner退休和离线恢复依赖仍未知，立即删除白名单仍0项，本轮删除/移动0。
+- CLI对照计划已细化为18次capacity加4个B anchors及逐FD原件；这只是测量范围，不是原W6新增固定次数门槛。冻结核心v1独审`BLOCKED`：自建HOME子目录会改变已pin祖先的nlink、Popen前缺最终guard、collector辅助模块未绑定独审hash。三个源码问题未执行；原件及拒绝保留，修正版另存后复审，不能通过补资格绕开代码阻断。FD-exec仅作为明确声明的实现变体接受，不冒称计划命名argv字节一致。
+- GNU time继承floor精确上界并非原handoff要求，不能为通过而猜F或填0。窄审允许明确UNKNOWN并保留原始time/rusage、有效native PID的RSS/HWM及非原子逐FD观测；不把未知floor的%M差值归因为内存改善，不宣称最终硬峰值。native副作用合同仍须限定现有lease、bulk-spool临时create/unlink/FD及witness-status的实际mode=rw边界，禁止泛批业务写或sidecar。完整W6/W7/生产状态不因上传、观察或候选审查关闭。
+
+证据：`.test-artifacts/w6-cli-ab-20261227/{tool-upload,measurement,measurement-preflight-review.json,native-source-version-evidence.json}`、`.test-artifacts/w6-book-capacity-safe-parent-20261227/status-refresh-1805/`、`.test-artifacts/handoff-completion-audit-20261227/status-refresh-1800.json`。本段只记录已产生原件和未执行边界；未改产品或并行源码、未新增测试用例、未部署或删除。

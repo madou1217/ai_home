@@ -905,3 +905,13 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 三条测试消息仍无消息级永久退役确认，新有效自然24h未开始；AWS尚无新的通过证据；清理条件不变。本轮不新增测试用例、不改产品或并行源码、不删除文件/工作树。完整handoff与原包计数不因这些局部进展变更为完成。
 
 证据：`.test-artifacts/w6-book-capacity-safe-parent-20261227/{status-refresh-1710,fourth-batch-collection,accepted-batch-log-progress.json}`、`.test-artifacts/w6-cli-ab-20261227/preflight-v2/`及`.test-artifacts/w7-archive-design-20261227/`。只有本追加段及资源账本补证说明进入新scoped提交，所有ignored原件保留。
+
+
+## 2026-12-27 17:42 2204保留源完整保护区间观察，尚非A/B准入
+
+- 新request `24894d52-6d54-473c-acba-0419caba661a`仅执行一次，固定2204源/boot在原claim同FD及4目录advisory locks保护下完成两次44项源快照、两次12项历史摘要和4工具hash/identity核对；原件、claim字节及历史owner身份保持，锁忙/改变不会重试或接管。observer1907/runner1908实际wait0/reaped、SSH1909 exit0/双EOF及claim释放均相符。
+- 原stdout32780B/SHA `b3c7d05fb111884c8e90ab99838ab9f93acd921e005682aab58b066b6edad075`，260B UTF-16LE WSL警告原样保留。独审`ACCEPTED_PROTECTED_INTERVAL_OBSERVATION_ONLY`，SHA `85bd9c597effad1212db0f2823ab3bdae4227d78161e094b383c629e200fd011`。原声明`source_qualified=false/source_selected=null/ab_authorized=false`不改；14保护目录外的runtime证据子树不冒称全覆盖，advisory lock不证明非合作writer不存在或未来全局空闲。
+- 本机两份比较binary完整SHA仍匹配原build manifest，记录`.test-artifacts/w6-cli-ab-20261227/local-comparison-binaries-checked.json`；原W6三核心源码在d7/c2/当前字节相同，限定记录`core-version-equivalence.json`。不把本机可用性当旧远端路径恢复或全发行等价。本次未上传工具、未执行任何A/B或其他native命令；[资源账本§12.1](2026-12-27-w6-resource-accounting.md)追加同一限制，下一测量仍须新审查/许可和源再核验。
+- 未改产品/并行源码、未新增测试用例、未删除产物或工作树、未重启Book、未代替用户确认消息永久退役。自然窗口、AWS新验收、完整W6/W7与handoff状态不因本次保护观察关闭。
+
+证据：`.test-artifacts/w6-cli-ab-20261227/source-qualification/`及本机比较产物核对记录；保留旧preflight失败原件。只将本追加段与资源账本观测段作scoped交付，不提交ignored原件。

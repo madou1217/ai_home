@@ -341,6 +341,14 @@ regular-FD逻辑length/allocated聚合由observer按`(dev,ino)`去重产生；�
 
 前置结果独审：`.test-artifacts/w6-cli-ab-20261227/preflight-v2/result-independent-review.json`，SHA256 `144e88f5e0c6b804e5b42a5597630906fe7cc876ba91513db80036555b42c3d6`，结论`ACCEPTED_FAILED_PREFLIGHT_ONLY`。原stdout25,076B/SHA256 `d60e78a8c3e2d06068b8ddb3a8bbc58970ce7502727b58a3cac47e5528440c2a`；260B UTF-16LE WSL代理警告原样保留，不改写为失败根因。该操作没有调用CLI、选定合格source、上传工具或执行A/B。
 
+#### 2204保留源的后续完整保护区间观察
+
+2026-12-27 17:38，新request `24894d52-6d54-473c-acba-0419caba661a`完成一次只读观察：原claim同FD非阻塞独占锁及4个目录锁覆盖两次完整快照，**44项源记录（14目录/30文件）、12项历史记录及4工具**与固定输入相符；当前boot仍为`b4d94286-bd8b-44fa-ab45-1dad8bc81754`。只观察已批准保护目录，不把runtime中未列入的证据子树或非合作writer也说成已穷尽；历史owner身份不转换为当前身份。
+
+独审`ACCEPTED_PROTECTED_INTERVAL_OBSERVATION_ONLY`，SHA256 `85bd9c597effad1212db0f2823ab3bdae4227d78161e094b383c629e200fd011`，报告`.test-artifacts/w6-cli-ab-20261227/source-qualification/result-independent-review.json`。原stdout32,780B/SHA256 `b3c7d05fb111884c8e90ab99838ab9f93acd921e005682aab58b066b6edad075`、260B WSL警告保留；observer1907/runner1908真实wait0/reaped、SSH1909 exit0/双EOF、锁释放和晚期收尾相符。**原结果继续保留`source_qualified=false`、`source_selected=null`、`ab_authorized=false`**；这不是永久资格、全局空闲、自然窗口或A/B准入，下一操作必须新许可并重新保护/核验原源。
+
+本机两份历史比较binary已按原build manifest重新逐字节校验：map SHA256 `ca1ef0da467032ea6ffd1842ef8b2625fe2225e0ddfe69ed1edc80bd76e52ed1`、streaming SHA256 `ce4ed80f47c8239d7c3c7c8ae5dcf284b66ef253d6b4e93deb7119592e08d2c9`。仅本机可用性，不意味着旧远端`/tmp`路径恢复；本次未上传或运行。另已确认原W6三核心文件在d7、c2和本次工作区字节相同，限定记录见`.test-artifacts/w6-cli-ab-20261227/core-version-equivalence.json`；不把三文件相同扩大为整个发行可复现。工具上传和真实CLI测量仍须独立审查、固定输入与新的单次许可。
+
 ## 13. 尚不能从本静态账本断言的事项
 
 - 当前运行任务全生命周期的真实瞬时FD/RSS/物理块峰值；§11.1仅新增一次10个离散样本的受限观测，不证明全程峰值。

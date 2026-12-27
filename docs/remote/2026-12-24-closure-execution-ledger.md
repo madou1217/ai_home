@@ -950,3 +950,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 原handoff仍为**8包尚未完整签收**。W6资源/耗时、W7、真实长期窗口及生产门禁未因此关闭；未改产品或同伴源码、未新增测试用例、未部署、未删除任何测试产物或工作树。
 
 证据：`.test-artifacts/w6-cli-ab-20261227/run3-remote-cleanup/`、`run3-local-cleanup/`、`run3/parent-execution/parent-wait.json`、`run3-original-tool-session-wait.json`、`run3-local-cleanup-final-lock-check.json`及`measurement-v4/`（均相对同一证据根）。旧拒绝版本、失败原件及授权字节保留。
+
+
+## 2026-12-27 run4 精确exe观察失败及异常收尾；v5源码通过不等于实测
+
+- 前一文档提交`e8cd97b36446519d198d57a2d44483a20f73bf40`已通过命令专用受管出口推送并以`ls-remote`核验远端main完全匹配；早先直连/代理失败回执仍保留，未改全局网络/Git/SSH配置。此送达不等于部署。
+- 新run4 request`8e9826bb-1ddc-4cae-8ad1-ee42bcd7843e`于20:35沿原固定WSL入口只派发一次，使用v4真实独审源码及独立原parent recorder。诊断原件确认ordinal1在`observe.exe`调用`os.stat('exe', dir_fd=...)`发生ENOENT，记录路径`/proc/31299/exe`与有界traceback；**0个capacity结果、无01-result，原native wait未知**。这证明具体观测失败点，未证明prlimit→native的exec过渡是唯一根因或子代当时必然存活。
+- **20:52:11** 新remote-cleanup request`dd4d16fc-7205-4781-8210-48f2519eb0d5`仅向固定owner31298/start8903829发一次pidfd SIGKILL。44源/12历史完整前后相等、四锁与原claim、30条实际close/空close_errors，SSH43165真实wait0/双EOF及外层exit0均经独审`PASS_REMOTE_CLEANUP_ONLY`，SHA256`089f5bf3130b07ff51fdd37afe2eb68b5e0b98049c80e443b05d2af07ba50158`。预审曾阻断遗留owner-start request常量，拒绝版本原字节保留，修正后才独审和发新票，未执行拒绝版本。
+- **20:57:47** 新local-cleanup request`30db9cdd-b8e8-46a6-a52b-d8b8d4b8356d`经新独立源码/数据审查和600秒票，只结束runner7161；保护recorder7160/SSH7162/进程组。原SSH真实exit9、runner由原recorder取得wait-9/双EOF、原工具session96979实际exit1；缺`transport-final.json`错误保留。最终指定三PID不在，原本机owner.lock同identity可排他取放且未改。独审`PASS_ABNORMAL_CLEANUP_NOT_MEASUREMENT`，SHA256`698a4258eb2cdd6902fbc3923d59cc6bd6fa214f36cf3e034dd6e1fc63401f40`，原native wait仍`UNKNOWN_NOT_RECOVERED`。
+- v5仅对同一原Popen直接子代、完整持有身份前后复核下的`observe.exe` ENOENT增加partial分类；3次/250ms为未实测cooperative候选预算，耗尽即停止后续native但继续原真实wait4/双EOF，不捏造批准exe或完成。Halley本人独审`SOURCE_ONLY_PASS`，SHA256`5172025f5b5e28ab8f72019b3d13a93d3e59368d02fca03b42f777714e3c530e`；**未实际验收修复、不是新运行许可**。
+- 原handoff仍8包未完整签收，W6资源/耗时、W7、真实长期窗口及生产门禁未关闭。本轮未改产品/同伴源码、未新增测试用例、未部署、未删除测试产物或工作树；后续仅新请求和新许可，不重放run4。
+
+证据根：`.test-artifacts/w6-cli-ab-20261227/`，包括`run4-diagnostic/`、`run4-cleanup-preflight/`、`run4-remote-cleanup/`、`run4-local-cleanup/`、`run4/parent-execution/parent-wait.json`、`run4-original-tool-session-wait.json`、`run4-local-cleanup-final-lock-check.json`及`measurement-v5/`。

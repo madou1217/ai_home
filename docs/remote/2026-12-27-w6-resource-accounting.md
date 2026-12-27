@@ -412,3 +412,11 @@ regular-FD逻辑length/allocated聚合由observer按`(dev,ino)`去重产生；�
 - 19:55远端精确pidfd收尾和19:59本机精确runner收尾均有独审，完整等待链为原SSH **9**、runner **-9**、原工具 **1**；44源/12历史前后相等、四锁/原claim及本机锁收尾已证。原`transport-final.json`缺失错误和失败票保留。仅此异常收尾闭合，测量仍失败，完整W6不变。
 - v4有限源码修正覆盖已pin进程的观察链退出竞态，保留未知/close错误及真实wait；Curie与随后Halley本人均仅签源码范围，不冒用审核身份、不等于执行许可或实测修复。后续必须用新的独立合格输入和单次许可，不复用run3票，不以部分资源样本或逻辑预算替代真实结果。
 - 原件与独审：`w6-cli-ab-20261227/{run3-remote-cleanup,run3-local-cleanup,measurement-v4}/`（位于`.test-artifacts/`）；无新测试用例、产品修改、部署或证据删除。
+
+
+## 2026-12-27 run4实际失败与v5限定候选
+
+- run4只到第一B anchor的exe观察：原件定位`/proc/31299/exe` ENOENT；没有capacity结果，原native wait不可恢复。具体exec过渡原因仍未证，不以observer读出或cleanup的exit0替代业务结果。
+- 本次新remote/local cleanup均独审闭合，源44项/历史12项完整前后相等；原SSH **9**、runner **-9**、原工具 **1**、缺terminal错误原样保留，锁释放及指定进程退出有实证。异常收尾不是资源验收。
+- v5限定原Popen同一对象/句柄/身份，仅exe ENOENT可记partial；预算耗尽停止派发仍等待真实wait/EOF。Halley源码审查通过，不等于实际修复或资源对照通过；原22调用/18capacity范围未增减。
+- 证据见`.test-artifacts/w6-cli-ab-20261227/{run4-diagnostic,run4-remote-cleanup,run4-local-cleanup,measurement-v5}/`；完整W6/W7/长期/生产门禁和无删除边界不变。

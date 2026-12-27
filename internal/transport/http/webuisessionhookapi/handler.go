@@ -28,6 +28,7 @@ import (
 	"github.com/madou1217/ai_home/core/usageledger"
 	"github.com/madou1217/ai_home/internal/runtime/nativeagentrun"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
+	"github.com/madou1217/ai_home/internal/runtime/providersessionhook"
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
 )
 
@@ -176,6 +177,9 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	correlationID := firstText(anyText(body["correlationId"]), anyText(body["correlation_id"]))
 
 	switch eventName {
+	case providersessionhook.AccountSwitchEventName:
+		handler.handleAccountSwitch(response, request, body)
+		return
 	case cliInteractionSyncEventName:
 		handler.handleCliInteractionSync(response, body, correlationID)
 		return

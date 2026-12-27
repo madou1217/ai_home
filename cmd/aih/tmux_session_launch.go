@@ -129,6 +129,7 @@ func maybeRunInTmux(
 	// title remains observable through the tmux pane title.
 	stopTitle := func() {}
 	if titleEnabled && !execDirect {
+		titleRuntime := withLocalGatewayDefaults(ctx, runtime)
 		hostHome := readEnv(runtime.lookupEnv, "AIH_HOST_HOME")
 		if strings.TrimSpace(hostHome) == "" {
 			hostHome, _ = runtime.userHomeDir()
@@ -149,8 +150,9 @@ func maybeRunInTmux(
 			Gateway:       gateway,
 			Arguments:     commandArgs,
 			Stdout:        runtime.stdout,
-			BaseURL:       lookupOrDefault(runtime.lookupEnv, "AIH_SERVER_BASE_URL", defaultGatewayBaseURL),
-			ManagementKey: lookupOrDefault(runtime.lookupEnv, "AIH_SERVER_MANAGEMENT_KEY", ""),
+			BaseURL:       lookupOrDefault(titleRuntime.lookupEnv, "AIH_SERVER_BASE_URL", defaultGatewayBaseURL),
+			ManagementKey: lookupOrDefault(titleRuntime.lookupEnv, "AIH_SERVER_MANAGEMENT_KEY", ""),
+			LaunchToken:   launchToken,
 		})
 	}
 	defer stopTitle()

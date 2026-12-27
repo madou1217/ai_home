@@ -76,20 +76,21 @@ type Handler struct {
 }
 
 type watchUpdatePayload struct {
-	Type           string                     `json:"type"`
-	Provider       string                     `json:"provider"`
-	SessionID      string                     `json:"sessionId"`
-	ProjectDirName string                     `json:"projectDirName"`
-	ProjectPath    string                     `json:"projectPath"`
-	Source         string                     `json:"source"`
-	EventType      string                     `json:"eventType"`
-	Reason         string                     `json:"reason"`
-	EventName      string                     `json:"eventName"`
-	Phase          string                     `json:"phase"`
-	RunID          string                     `json:"runId,omitempty"`
-	PromptID       string                     `json:"promptId,omitempty"`
-	Prompt         map[string]any             `json:"prompt,omitempty"`
-	RetryStatus    *sessionevents.RetryStatus `json:"retryStatus,omitempty"`
+	Type           string                       `json:"type"`
+	Provider       string                       `json:"provider"`
+	SessionID      string                       `json:"sessionId"`
+	ProjectDirName string                       `json:"projectDirName"`
+	ProjectPath    string                       `json:"projectPath"`
+	Source         string                       `json:"source"`
+	EventType      string                       `json:"eventType"`
+	Reason         string                       `json:"reason"`
+	EventName      string                       `json:"eventName"`
+	Phase          string                       `json:"phase"`
+	RunID          string                       `json:"runId,omitempty"`
+	PromptID       string                       `json:"promptId,omitempty"`
+	Prompt         map[string]any               `json:"prompt,omitempty"`
+	RetryStatus    *sessionevents.RetryStatus   `json:"retryStatus,omitempty"`
+	AccountSwitch  *sessionevents.AccountSwitch `json:"accountSwitch,omitempty"`
 }
 
 // NewHandler 校验依赖并构建 Handler。
@@ -274,6 +275,7 @@ func isPureWatchRefreshEvent(event sessionevents.Event) bool {
 		strings.TrimSpace(event.EventName) == "" &&
 		event.Prompt == nil &&
 		event.RetryStatus == nil &&
+		event.AccountSwitch == nil &&
 		strings.TrimSpace(event.RunID) == "" &&
 		strings.TrimSpace(event.PromptID) == "" &&
 		strings.TrimSpace(event.Phase) == ""
@@ -342,6 +344,7 @@ func (handler *Handler) buildPayload(session sessionevents.Session, event sessio
 		PromptID:       strings.TrimSpace(event.PromptID),
 		Prompt:         event.Prompt,
 		RetryStatus:    event.RetryStatus,
+		AccountSwitch:  event.AccountSwitch,
 	}
 }
 

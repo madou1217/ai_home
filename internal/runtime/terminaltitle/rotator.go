@@ -9,8 +9,7 @@ import (
 // event-driven elsewhere; this timer only advances the frame index.
 const DefaultRotateInterval = 4 * time.Second
 
-// NoticeTTL is how long an event announcement (for example an account switch)
-// keeps the title before normal frames resume.
+// NoticeTTL is the default lifetime of a transient status notice.
 const NoticeTTL = 12 * time.Second
 
 // Rotator owns the frame index, attention selection and event notices.
@@ -18,8 +17,10 @@ type Rotator struct {
 	interval time.Duration
 	index    int
 
-	notice      string
-	noticeUntil time.Time
+	notice          string
+	noticeUntil     time.Time
+	noticeAttention bool
+	announcement    announcement
 }
 
 // NewRotator builds a rotator with the default 4s interval.
@@ -42,8 +43,8 @@ func (r *Rotator) Interval() time.Duration {
 	return r.interval
 }
 
-// Notify announces a transient event. While the notice is active it outranks
-// every frame; after the TTL normal rotation resumes.
+// Notify announces a transient status. Persistent attention and bounded route
+// announcements take precedence; normal rotation resumes after the TTL.
 func (r *Rotator) Notify(text string, ttl time.Duration, now time.Time) {
 	if r == nil {
 		return
@@ -57,6 +58,16 @@ func (r *Rotator) Notify(text string, ttl time.Duration, now time.Time) {
 	}
 	r.notice = cleaned
 	r.noticeUntil = now.Add(ttl)
+	r.noticeAttention = false
+}
+
+// NotifyAttention keeps hook-only questions/failures above route announcements
+// until their state snapshot catches up, or their bounded TTL expires.
+func (r *Rotator) NotifyAttention(text string, ttl time.Duration, now time.Time) {
+	r.Notify(text, ttl, now)
+	if r != nil {
+		r.noticeAttention = true
+	}
 }
 
 // ClearNotice drops an active event announcement so normal frames resume
@@ -67,12 +78,30 @@ func (r *Rotator) ClearNotice() {
 	}
 	r.notice = ""
 	r.noticeUntil = time.Time{}
+	r.noticeAttention = false
 }
 
 // Next returns the next title text, or "" when there is nothing to show.
 func (r *Rotator) Next(frames []Frame, now time.Time) string {
 	if r == nil {
 		return ""
+	}
+	// Persistent questions/failures outrank transient route announcements.
+	attention := false
+	for _, frame := range frames {
+		attention = attention || (frame.Attention && strings.TrimSpace(frame.Text) != "")
+	}
+	if attention {
+		eligible := Select(frames)
+		index := r.index % len(eligible)
+		r.index++
+		return eligible[index]
+	}
+	if r.noticeAttention && r.notice != "" && now.Before(r.noticeUntil) {
+		return r.notice
+	}
+	if title := r.announcementFrame(now); title != "" {
+		return title
 	}
 	if strings.TrimSpace(r.notice) != "" {
 		if now.Before(r.noticeUntil) {

@@ -43,6 +43,8 @@ type providerTitleOptions struct {
 	// values keep the read-only polling fallback.
 	BaseURL       string
 	ManagementKey string
+	LaunchToken   string
+	SwitchEvents  <-chan sessionevents.AccountSwitch
 }
 
 // providerTerminalTitleEnabled mirrors the historical suppression rules: a
@@ -80,9 +82,11 @@ func startProviderTerminalTitle(ctx context.Context, opts providerTitleOptions) 
 	stop := make(chan struct{})
 	var once sync.Once
 	done := make(chan struct{})
-	wake := make(chan providerTitleEvent, 1)
-
-	go facts.watchSessionEvents(runCtx, wake)
+	wake := make(chan providerTitleEvent, 16)
+	var watchers sync.WaitGroup
+	watchers.Add(2)
+	go func() { defer watchers.Done(); facts.watchSessionEvents(runCtx, wake) }()
+	go func() { defer watchers.Done(); facts.watchLaunchEvents(runCtx, wake) }()
 
 	go func() {
 		defer close(done)
@@ -91,6 +95,9 @@ func startProviderTerminalTitle(ctx context.Context, opts providerTitleOptions) 
 		defer ticker.Stop()
 		lastWritten := ""
 		render := func(event *providerTitleEvent) {
+			if event != nil && event.AccountSwitch != nil {
+				facts.accountSwitched(*event.AccountSwitch)
+			}
 			titleCtx, titleCancel := context.WithTimeout(runCtx, 2*time.Second)
 			titleContext := facts.context(titleCtx, event != nil)
 			titleCancel()
@@ -116,6 +123,8 @@ func startProviderTerminalTitle(ctx context.Context, opts providerTitleOptions) 
 				// it up immediately instead of waiting for the cache window.
 				facts.invalidateNativeTitle()
 				render(&event)
+			case event := <-opts.SwitchEvents:
+				render(&providerTitleEvent{AccountSwitch: &event})
 			case <-ticker.C:
 				render(nil)
 			}
@@ -127,6 +136,7 @@ func startProviderTerminalTitle(ctx context.Context, opts providerTitleOptions) 
 			close(stop)
 			cancel()
 			<-done
+			watchers.Wait()
 		})
 	}
 }
@@ -135,17 +145,18 @@ type providerTitleFacts struct {
 	opts     providerTitleOptions
 	hostname string
 
-	nativeID      string
-	nativeIDAt    time.Time
-	paneTitle     string
-	paneTitleAt   time.Time
-	state         sessionevents.SessionState
-	stateAt       time.Time
-	usage         terminaltitle.UsageSnapshot
-	usageAt       time.Time
-	nativeTitle   string
-	nativeTitleAt time.Time
-	nativeTitleID string
+	nativeID       string
+	nativeIDAt     time.Time
+	paneTitle      string
+	paneTitleAt    time.Time
+	state          sessionevents.SessionState
+	stateAt        time.Time
+	usage          terminaltitle.UsageSnapshot
+	usageAt        time.Time
+	nativeTitle    string
+	nativeTitleAt  time.Time
+	nativeTitleID  string
+	currentAccount sessionevents.AccountIdentity
 }
 
 const (
@@ -159,10 +170,11 @@ const (
 // providerTitleEvent is one hook-driven session event delivered by the
 // management watch SSE stream (the same sessionevents.Bus the WebUI uses).
 type providerTitleEvent struct {
-	Type      string `json:"type"`
-	EventType string `json:"eventType"`
-	EventName string `json:"eventName"`
-	Reason    string `json:"reason"`
+	Type          string                       `json:"type"`
+	EventType     string                       `json:"eventType"`
+	EventName     string                       `json:"eventName"`
+	Reason        string                       `json:"reason"`
+	AccountSwitch *sessionevents.AccountSwitch `json:"accountSwitch,omitempty"`
 }
 
 const (
@@ -249,6 +261,7 @@ func (facts *providerTitleFacts) streamSessionEvents(
 	// Loopback must never go through the system proxy; a remote server still
 	// follows the host's proxy environment.
 	transport := &http.Transport{Proxy: http.ProxyFromEnvironment}
+	defer transport.CloseIdleConnections()
 	if parsed, parseErr := url.Parse(baseURL); parseErr == nil {
 		host := strings.ToLower(parsed.Hostname())
 		if host == "127.0.0.1" || host == "localhost" || host == "::1" {
@@ -280,23 +293,31 @@ func (facts *providerTitleFacts) streamSessionEvents(
 			continue
 		}
 		if event.Type == "connected" {
-			signalTitleEvent(wake, providerTitleEvent{Type: "connected"})
+			signalTitleEvent(ctx, wake, providerTitleEvent{Type: "connected"})
 			continue
 		}
 		if event.Type != "update" {
 			continue
 		}
-		signalTitleEvent(wake, event)
+		signalTitleEvent(ctx, wake, event)
 	}
 	return scanner.Err()
 }
 
-func signalTitleEvent(wake chan<- providerTitleEvent, event providerTitleEvent) {
+func signalTitleEvent(ctx context.Context, wake chan<- providerTitleEvent, event providerTitleEvent) {
+	if event.AccountSwitch != nil {
+		// Unlike invalidations, route events carry facts. Backpressure stays in
+		// this stream reader, never in the provider/inference goroutine.
+		select {
+		case wake <- event:
+		case <-ctx.Done():
+		}
+		return
+	}
 	select {
 	case wake <- event:
 	default:
-		// The pending render already reads the latest state; drop this detail
-		// instead of blocking the stream.
+		// Never block a stream; ordinary hook ticks are just invalidations.
 	}
 }
 
@@ -318,6 +339,10 @@ func applyTitleEventNotice(rotator *terminaltitle.Rotator, event *providerTitleE
 	if rotator == nil || event == nil {
 		return
 	}
+	if event.AccountSwitch != nil {
+		rotator.AnnounceAccountSwitch(*event.AccountSwitch, time.Now())
+		return
+	}
 	kind := strings.ToLower(strings.TrimSpace(firstNonEmptyValue(event.EventType, event.EventName, event.Reason)))
 	kind = strings.TrimPrefix(kind, "session:")
 	now := time.Now()
@@ -329,14 +354,14 @@ func applyTitleEventNotice(rotator *terminaltitle.Rotator, event *providerTitleE
 		// question or failure warning.
 	case strings.Contains(kind, "question") && !strings.Contains(kind, "clear"):
 		if strings.TrimSpace(titleContext.Question) == "" {
-			rotator.Notify("? 等待回答", 8*time.Second, now)
+			rotator.NotifyAttention("? 等待回答", 8*time.Second, now)
 		} else {
 			rotator.ClearNotice()
 		}
 	case strings.Contains(kind, "interrupt"), strings.Contains(kind, "cancel"):
-		rotator.Notify("⚠ 已中断", 10*time.Second, now)
+		rotator.NotifyAttention("⚠ 已中断", 10*time.Second, now)
 	case strings.Contains(kind, "fail"), strings.Contains(kind, "error"):
-		rotator.Notify("⚠ 失败", 10*time.Second, now)
+		rotator.NotifyAttention("⚠ 失败", 10*time.Second, now)
 	case strings.Contains(kind, "retry"):
 		if titleContext.RetryAttempt > 0 {
 			rotator.Notify(fmt.Sprintf("↻ retry %d", titleContext.RetryAttempt), 8*time.Second, now)
@@ -344,7 +369,7 @@ func applyTitleEventNotice(rotator *terminaltitle.Rotator, event *providerTitleE
 			rotator.Notify("↻ retrying", 8*time.Second, now)
 		}
 	case strings.Contains(kind, "closed"):
-		rotator.Notify("■ 会话已结束", 10*time.Second, now)
+		rotator.NotifyAttention("■ 会话已结束", 10*time.Second, now)
 	case strings.Contains(kind, "clear"), strings.Contains(kind, "turn-started"):
 		rotator.ClearNotice()
 	case strings.Contains(kind, "completed"):
@@ -396,9 +421,13 @@ func (facts *providerTitleFacts) context(ctx context.Context, forceState bool) t
 	}
 
 	model := titleFirstNonEmpty(facts.opts.Model, modelFromArgs(facts.opts.Arguments))
+	displayProvider := provider
+	if facts.currentAccount.Provider != "" {
+		displayProvider = facts.currentAccount.Provider
+	}
 	result := terminaltitle.Context{
 		Provider:      provider,
-		ProviderLabel: terminaltitle.ProviderLabel(provider),
+		ProviderLabel: terminaltitle.ProviderLabel(displayProvider),
 		AccountID:     strings.TrimSpace(facts.opts.AccountID),
 		Model:         model,
 		SessionLabel:  sessionLabel,
@@ -410,13 +439,20 @@ func (facts *providerTitleFacts) context(ctx context.Context, forceState bool) t
 		ContextPct:    stateContextPct(state),
 		Tokens:        stateTokens(state),
 	}
+	if facts.currentAccount.AccountID != "" {
+		result.AccountID = facts.currentAccount.AccountID
+	}
 	if facts.opts.Gateway && nativeID != "" {
 		if route := facts.readRoute(ctx, nativeID); route != nil {
 			result.RouteAccountID = route.displayAccount()
 			result.RouteModel = route.Model
 		}
 	}
-	if accountRef := strings.TrimSpace(facts.opts.AccountRef); accountRef != "" {
+	accountRef := strings.TrimSpace(facts.opts.AccountRef)
+	if facts.currentAccount.AccountRef != "" {
+		accountRef = facts.currentAccount.AccountRef
+	}
+	if accountRef != "" {
 		snapshot := facts.readUsage(ctx, now, accountRef)
 		result.Usage = snapshot.Frames
 		raw, _ := os.LookupEnv(terminaltitle.RuntimeUsageEnv)
@@ -427,6 +463,14 @@ func (facts *providerTitleFacts) context(ctx context.Context, forceState bool) t
 		}
 	}
 	return result
+}
+
+// Display identity changes, but the launch/session binding must stay with the
+// original harness. Only the render goroutine owns these facts.
+func (facts *providerTitleFacts) accountSwitched(event sessionevents.AccountSwitch) {
+	facts.currentAccount = event.To
+	facts.usage = terminaltitle.UsageSnapshot{}
+	facts.usageAt = time.Time{}
 }
 
 func (facts *providerTitleFacts) boundNativeID(ctx context.Context, now time.Time) string {

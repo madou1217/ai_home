@@ -23,6 +23,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/completion"
 	"github.com/madou1217/ai_home/internal/runtime/projectedhome"
 	"github.com/madou1217/ai_home/internal/runtime/providercli"
+	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
 	"github.com/madou1217/ai_home/internal/runtime/termtext"
 )
 
@@ -609,7 +610,14 @@ func runProviderLaunch(ctx context.Context, providerID string, arguments []strin
 	}
 	_, finishCLIRecord := recordProviderCLI(aiHomeDir, providerID)
 	stopTitle := func() {}
-	if strings.TrimSpace(os.Getenv("AIH_TMUX_WRAPPED")) == "" && providerTerminalTitleEnabled(runtime) {
+	if !sessionevents.HasAccountSwitchObserver(ctx) && strings.TrimSpace(os.Getenv("AIH_TMUX_WRAPPED")) == "" && providerTerminalTitleEnabled(runtime) {
+		switchEvents := make(chan sessionevents.AccountSwitch, 16)
+		ctx = sessionevents.WithAccountSwitchObserver(ctx, func(event sessionevents.AccountSwitch) {
+			select {
+			case switchEvents <- event:
+			default:
+			}
+		})
 		hostHome := readEnv(runtime.lookupEnv, "AIH_HOST_HOME")
 		if strings.TrimSpace(hostHome) == "" {
 			hostHome, _ = runtime.userHomeDir()
@@ -627,6 +635,7 @@ func runProviderLaunch(ctx context.Context, providerID string, arguments []strin
 			}
 		}
 		stopTitle = startProviderTerminalTitle(ctx, providerTitleOptions{
+			SwitchEvents:  switchEvents,
 			Home:          aiHomeDir,
 			HostHome:      hostHome,
 			Provider:      providerID,

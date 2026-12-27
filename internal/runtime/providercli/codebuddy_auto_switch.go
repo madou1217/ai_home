@@ -28,6 +28,7 @@ import (
 	codebuddyfailure "github.com/madou1217/ai_home/internal/adapters/codebuddyfamily/upstreamfailure"
 	"github.com/madou1217/ai_home/internal/runtime/accountadmission"
 	"github.com/madou1217/ai_home/internal/runtime/launchselection"
+	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
 	"github.com/madou1217/ai_home/internal/transport/http/codebuddyfamilyrelay"
 )
 
@@ -100,7 +101,9 @@ type codebuddyAutoSwitchProxy struct {
 	// inMemory 兜底保存尚未成功持久化的冷却，避免同一账号被连续重放。
 	inMemory map[string]time.Time
 
-	switchMu sync.Mutex
+	switchMu       sync.Mutex
+	onSwitch       func(sessionevents.AccountSwitch)
+	switchSequence uint64
 }
 
 // newCodeBuddyAutoSwitch 只在自动换号开启、CodeBuddy 家族 OAuth 原生直连时
@@ -413,9 +416,11 @@ func (proxy *codebuddyAutoSwitchProxy) nextAccount(
 	})
 	chosen := usable[0]
 	proxy.mu.Lock()
+	previous := proxy.current
 	proxy.current = chosen
 	proxy.lastUsed[chosen.ref.String()] = now.UnixMilli()
 	proxy.mu.Unlock()
+	proxy.announceAccountSwitch(previous, chosen, model)
 	return chosen, true, time.Time{}
 }
 
@@ -886,6 +891,8 @@ func (runner *Runner) runNativeDirectProcess(
 	if proxy == nil {
 		return runner.runPreparedProviderProcess(ctx, providerID, path, arguments, environment)
 	}
+	stopSwitchEvents := proxy.startSwitchEvents(ctx, environment)
+	defer stopSwitchEvents()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		// 自动换号是增强能力，代理起不来时仍按原样启动 CLI。

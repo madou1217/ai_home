@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/madou1217/ai_home/application/providerlaunch"
 	"github.com/madou1217/ai_home/internal/runtime/accountadmission"
+	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
 	"os"
 	"os/signal"
 	"strings"
@@ -58,9 +59,16 @@ func supervise(home string, value launchEnvelope, rt Runtime) int {
 	}
 	runCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	switchEvents := make(chan sessionevents.AccountSwitch, 16)
+	runCtx = sessionevents.WithAccountSwitchObserver(runCtx, func(event sessionevents.AccountSwitch) {
+		select {
+		case switchEvents <- event:
+		default:
+		}
+	})
 	titleCtx, stopTitle := context.WithCancel(context.Background())
 	titleDone := make(chan struct{})
-	go func() { defer close(titleDone); runTitles(titleCtx, home, entry, rt.Stdout) }()
+	go func() { defer close(titleDone); runTitles(titleCtx, home, entry, rt.Stdout, switchEvents) }()
 	done := make(chan error, 1)
 	go func() { done <- rt.RunCLI(runCtx, append([]string(nil), entry.Args...)) }()
 	closeTick := time.NewTicker(100 * time.Millisecond)

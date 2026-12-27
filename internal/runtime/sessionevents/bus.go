@@ -73,6 +73,7 @@ type Event struct {
 	PromptID       string         `json:"promptId,omitempty"`
 	Prompt         map[string]any `json:"prompt,omitempty"`
 	RetryStatus    *RetryStatus   `json:"retryStatus,omitempty"`
+	AccountSwitch  *AccountSwitch `json:"accountSwitch,omitempty"`
 }
 
 // BusStats 暴露当前活跃会话与监听文件计数，用于诊断和测试。
@@ -364,6 +365,10 @@ func (bus *Bus) buildPayloadLocked(subscriber Session, published Session, event 
 	if event.RetryStatus != nil {
 		copyRetry := *event.RetryStatus
 		out.RetryStatus = &copyRetry
+	}
+	if event.AccountSwitch != nil {
+		copySwitch := *event.AccountSwitch
+		out.AccountSwitch = &copySwitch
 	}
 	return out
 }

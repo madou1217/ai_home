@@ -7,12 +7,13 @@ import (
 	"os"
 	"time"
 
+	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
 	"github.com/madou1217/ai_home/internal/runtime/terminaltitle"
 )
 
 // runTitles consumes existing read models only: no quota refresh or network calls.
 // The mux pane title survives attach/detach and is visible to existing collectors.
-func runTitles(ctx context.Context, home string, entry Entry, output io.Writer) {
+func runTitles(ctx context.Context, home string, entry Entry, output io.Writer, switchEvents <-chan sessionevents.AccountSwitch) {
 	if intentField(os.Getenv("AIH_RUNTIME_USAGE"), "show") == "0" {
 		return
 	}
@@ -21,12 +22,22 @@ func runTitles(ctx context.Context, home string, entry Entry, output io.Writer) 
 	rotator := terminaltitle.NewRotator()
 	cache := titleCache{}
 	lastWritten := ""
+	var currentAccount sessionevents.AccountIdentity
 	for {
 		current, _, err := readEntryPath(home, entry)
 		if err == nil {
 			entry = current
 		}
-		title := rotator.Next(terminaltitle.Build(cache.context(ctx, home, entry)), time.Now())
+		displayEntry := entry
+		if currentAccount.AccountRef != "" {
+			displayEntry.AccountRef = currentAccount.AccountRef
+		}
+		titleContext := cache.context(ctx, home, displayEntry)
+		if currentAccount.Provider != "" {
+			titleContext.ProviderLabel = terminaltitle.ProviderLabel(currentAccount.Provider)
+			titleContext.AccountID = currentAccount.AccountID
+		}
+		title := rotator.Next(terminaltitle.Build(titleContext), time.Now())
 		if title != "" && title != lastWritten {
 			if entry.Mux != "" {
 				mux := &multiplexer{path: entry.Mux, env: os.Environ()}
@@ -40,6 +51,12 @@ func runTitles(ctx context.Context, home string, entry Entry, output io.Writer) 
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		case event := <-switchEvents:
+			currentAccount = event.To
+			cache.usage = terminaltitle.UsageSnapshot{}
+			cache.usageAt = time.Time{}
+			cache.usageSignature = ""
+			rotator.AnnounceAccountSwitch(event, time.Now())
 		}
 	}
 }

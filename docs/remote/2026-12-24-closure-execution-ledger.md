@@ -822,3 +822,16 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 三条消息尚未完成后续独立签收或真人损失确认，没有retirement、没有新的t0、没有有效24h窗口；W6/全交接仍开放，清理0文件。
 
 原始证据位于`.test-artifacts/w6-linux-natural-20261227/prepare-attempts/419db2dc-99ec-4140-8abb-edbfc065f16e/`及两个`diagnostic-after-prepare-failure*`目录。`active-failed-source.json`记录必须续接原源、禁止重放的边界；只提交本台账追加段，不提交ignored文件或同伴源码。
+
+
+## 2026-12-27 14:55 同一原源权限补救及补证通过（保留原失败，不重放）
+
+- 新补救op `df51ed6d-1ece-47b6-a82e-a3507b19deeb`、request `f3768014-70b4-4e72-ac38-847992ac715b`经独立整包准入后，于14:55:45–14:55:52 +08:00真实执行一次；没有重新运行原prepare、创建替代消息或调用native CLI。只作用于原source `419db2dc-99ec-4140-8abb-edbfc065f16e`。
+- 先核原owner缺席、原claim独占、整个243文件内容及原消息/换代历史，再对精确名单219个已持有FD执行0664→0600；名单与前次诊断一致。仅这些文件mode/ctime改变，dev/inode/uid/gid/nlink/size/mtime及内容保持，其余24文件全部identity9不变。DB、witness、私钥权限和数据未改变；没有删除。
+- 使用未修改的原manifest代码和原谓词补证，得到264项（243文件+21子目录）、641381B；所有243文件的前后内容hash相同。原票据、原日志及原 `exit1 / SETUP_STOPPED_NO_REPLAY / prepared=false` 保持，不将修复后的证据回写成原执行成功。
+- 原journal的461条记录由已审修复程序在原文件上校验，三条原accepted消息的enqueue/send回执及rotate4双端阶段与原文件hash、行索引绑定；独立结果复核代码、原响应及这些锚点，未额外重跑native。证明链仅补足原source，不产生新消息或新身份。
+- 外部父实际wait runner24206 exit0，SSH24207实际wait0/双EOF/封口/claim释放均核验；stdout223420B/SHA `f5c6db7909a0d17e7808f1940e01fa14879cd1cada33b76e3d8db483baa57ae2`，stderr0B。独立结论`PASS_ORIGINAL_SOURCE_PERMISSION_REPAIR_AND_SUPPLEMENTAL_EVIDENCE`，review SHA `7308a6a6982074433c59259d3b79d416737e6f927ac2c9927dbd51b8fd9c8804`；它不是原prepare成功或完整W6通过。
+- 未来创建策略候选在专用单线程/无children和原许可门禁后设置进程私有umask077，已获仅源码差异审查，review SHA `823540229800f733228e9b940366c8239a1a1a5a28403b387bacf5b34efbfeea`。该候选未执行，不修改父进程或系统配置，也不替代上述真实权限补救。
+- 已将补证后的manifest保留为`recovered-runtime-manifest.json`（包含末尾LF的文件SHA `58b004da2abbed176eac2e3a9b0fb77d0d427d2324f0b4b7ded0f0bebd776f75`）。后续必须对原三个ID取得真实消息级损失确认，再为同源retire单独审查/签新票；不能把历史总体同意或本次修复票充作真人确认。当前未retire、未开始新24h、未推进W7、未清理证据。
+
+证据：`.test-artifacts/w6-linux-natural-20261227/permission-repair-v1/`内的原attempt、前后243文件hash、219项变更、原manifest补证、父wait与独立review；`retirement-consent.pending.json`明确`human_confirmation_received=false`。只提交此台账新增段，原失败和全部临时产物仍保留在ignored目录。

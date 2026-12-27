@@ -779,3 +779,17 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 新工作量本身不算24/48h soak，48h仅是本次容量任务触发停止的执行预算，不是完成时限或soak验收。资源采样器v6仅源码批准，未做真实仪器校准；最大容量/完整资源、自然时间、AWS、W7及RemoteFS/R16–R18继续开放。`.test-artifacts`和worktree未清理，不能删活跃任务证据。
 
 执行capsule：`.test-artifacts/w6-book-capacity-safe-parent-20261227/`，含阶段许可、原始attempt、prepare/launch父wait、版本映射、原始/规范化回执、固定addendum和`live-observation-1/2`。实现及原失败保留在`.test-artifacts/w6-book-capacity-20261227/`；d7构建树`/private/tmp/aih-w6-book-d7-4yzw002j/source`未删除。仅本台账新增段进入scoped提交，所有临时源码/证据保持ignored。
+
+
+## 2026-12-27 13:25 2204行保留源资源仪器校准已独立签收（不是满容量资源验收）
+
+- 本阶段只运行一次新许可的资源校准，operation `48c32d59-2ab9-429a-9019-3dcd623841a8`，permit SHA `ef5788c8d4c85010541324044f20bc40a90af7a7e0d3227ad2d6ceae9d0902b2`。固定d7制品、原2204行来源和boot `b4d94286-bd8b-44fa-ab45-1dad8bc81754`；没有重放来源观察票、旧产品失败或Book任务。
+- 独立只读来源准入确认44项source、12件history和CLI身份。bootstrap原B1路径对象绑定/B2日志异常绕过后代收尾均已修复并独立审查；旧源码、旧生成包和拒绝报告保留。新program SHA `7cc4280d34718d75f96b918840e724d7d105572e2db76db845f8e627b74011a6`、input SHA `ff500a1a0379a77f85b285956ffd6c6c0cd8f302e018874f3c4f062c8db8bdff`，不是使用null时间草案执行。
+- 原始journal的20条记录确认五次原生命令严格为checkpoint→witness→一次capacity→checkpoint→witness；均exit0。capacity的counts `[0,1102,1102,0,0]`、全部18项metrics和其余字段与固定历史预期完整一致。四次源快照、12件历史及最终claim均匹配，未修改身份或认证历史。
+- 实际取得4条同PID30672/start6324993样本：VmRSS最大观测52,232,192B、VmHWM 52,498,432B、RssAnon 22,085,632B、VmSwap 0B；FD最大观测16，scratch逻辑/分配空间最大观测2,835,360/2,838,528B；GNU time wall 0.12s。仅一次文件系统余量观测；非原子采样、瞬态遗漏及目标缺席扫描保留，不能解释成全生命周期峰值、完整资源上界、最坏分布或同条件A/B性能。
+- 原始返回34件207,356B均完整包含并独立重算；transport stdout282,155B/SHA `7f8f0c49bb40b0fa1863bbf2271f38812f469782553a4a85eccee3f67c4e08b0`。stderr260B为WSL localhost代理未镜像提示，原字节和封口保留，不报告为空。远端PID30645原终态为exit0/no children；本地runner3906实际wait transport3909，后者实际wait SSH3910，均exit0/双EOF/claim释放，无取消、超时或晚到失败。
+- 独立结果为`PASS_SCOPED_SINGLE_SOURCE_RESOURCE_CALIBRATION`，review SHA `9dc41c23573eff8fccbd52b8e2b029d4fec8a1562bba693d39fe1c6f390e455f`。`budget_pass/full_W6_accepted/maximum_rows_accepted/performance_comparison/lifecycle_coverage_verified/exact_peak_verified`均保持false；本票已消费，不自动重跑。
+- Book独立262144行任务继续原进程，另有只读观察器保留现场；本次没有新增该任务归档验收或自然24h证明。新的独立自然窗口目前仅准备候选，尚未启动；原pending32814、AWS及其余W6退出条件仍开放，不改变W1–W9完整签收0/9的结论。
+- 清理独立metadata复核覆盖58个一级项；原du约13GiB。仅C1/C2两Swift缓存叶子及C3 npm `_cacache`列为条件候选，共2,028文件、1,013,404,055逻辑字节（约0.944GiB）。原owner/后续依赖及“全部闭环后清理”条件尚未满足，立即删除白名单0项/0B；未删除、移动或清理worktree。
+
+证据：`.test-artifacts/w6-resource-calibration-20261227/`中的完整新许可、执行包、两层实际wait/双EOF/封口、34件原始返回及`result-independent-review.json`；清理报告`.test-artifacts/w6-artifact-cleanup-inventory-20261227/cleanup-audit.md`和两个metadata JSON。只提交本段与完成度审计的限定增量，全部临时代码/原件仍ignored；未改产品或同伴工作。

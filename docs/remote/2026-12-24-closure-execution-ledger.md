@@ -893,3 +893,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 三条特定测试消息仍未获永久退役确认，未开始新有效自然24h；AWS入口失败/远端结果未知和清理条件不变。原Book不重启；未修改产品或并行会话源码、未写测试用例、未读取DB/密钥/FD内容、未删除证据或工作树。原包计数及完整handoff未闭环的结论保持。
 
 本轮新原件与许可限`.test-artifacts/w6-book-resource-observation-20261227-v2/`；v1在原目录保留。Q5候选及发布证据在`.test-artifacts/w7-archive-design-20261227/`。本文追加段和资源账本观测段独立scoped交付，实际提交/送达另记回执。
+
+
+## 2026-12-27 17:29 第四批日志签收、W6最小缺口与原CLI输入前置失败
+
+- 原Book新的status request `0c4aae76-be29-45d9-bfaa-d9828b99b146`只执行一次；17:14:09.688174 +08:00原boot/supervisor743374/controller743376及第四批1711970/start1085268679匹配且当次live。2510/3000、18008行只是handle自报，不证明批次完成或现在存活。父observer44879/runner44888、SSH44893 wait0/双EOF/封口与claim释放经独审；review SHA `ebaabfafe765d2eeb29a9dad940f8fa62abff04ce9c8928850c31d8e6000e665`。旧观察指针保留后更新，未重启/重放。
+- 第四批新收取request `9382437e-7e74-4d15-825a-b3e6de24604b`单次完成；observer73074/runner73075真实wait0/reaped、SSH73076 wait0/双EOF/claim释放相符。gzip1,467,606B/SHA `4f6e2c411f4cef8a3a2deb0d17d7464ae5b5284aab0e9c709d8ae20903699bc6`，原receipt start9003/requested=completed3000/last12003，记录的结束时间17:25:19.064912781 +08:00。独审`PASS_FOURTH_BATCH_ARTIFACTS_AND_LOG_SEMANTICS_ONLY`，SHA `c6c87a3958db24284025a8ef0b5ff80ee6d6ce6dabffe8d773ad166f3c3ba58c`：21000事件、9004–12003连续3000轮、每轮7条；与前三批ID无交集，累计12000不同ID/84000事件。日志进展不是直接DB/归档清点、原producer外部wait或262144/W6验收。
+- 原W6 5.3(1–3)退出复核SHA `204e18daf520259e1c14df90c17cfa5885277385a03ee4042d03259e603eda26`：既有源码、V7及Windows限定成果保留；最小缺口转向CLI加载/归并的生命周期资源/FD预留及有波动/开销解释的耗时对照，不将W7/W8/自然窗口/全平台生产倒灌为原W6唯一门禁。详见[资源账本§12.1](2026-12-27-w6-resource-accounting.md)。原安全许可及源保护条件不解除。
+- 为固定输入CLI对照做的新metadata preflight `ec0f4487-5a9c-4179-bba1-acc19f58ac9b`真实返回BLOCKED/exit1。旧2266源18指定路径和2个AB二进制路径ENOENT；2204源仅11metadata/两claim相同，4旧PID absent不证明空闲或资格。原stdout25076B/SHA `d60e78a8c3e2d06068b8ddb3a8bbc58970ce7502727b58a3cac47e5528440c2a`，stderr260B WSL代理警告保留。observer70558/runner70560/SSH70561真实wait/EOF与失败边界经独审`ACCEPTED_FAILED_PREFLIGHT_ONLY`，SHA `144e88f5e0c6b804e5b42a5597630906fe7cc876ba91513db80036555b42c3d6`。未运行A/B、未选定合格source、未上传工具或还原缺失历史。
+- W7[资源/配额候选](../architecture/2026-12-27-clipboard-resource-budget-candidate.md)已在`c1921699228a0ef11ecd191db498ff6fa5ba24e2`推送核验，仅PROPOSED。Q6初稿因首次schema转换与Q5禁止T_PREP DDL矛盾被挡回；联合v2将首次I_PREP与后续ONLINE分开，JP1–JP8已同步到[Q5](../architecture/2026-12-27-clipboard-root-commit-recovery-candidate.md)和[Q6](../architecture/2026-12-27-clipboard-version-admission-candidate.md)正文。联合设计review SHA `e4c7260f22d9e0cc0967aa5d36cc1fbff8b038f1dc74a07fb25af27a6d645c82`，publication SHA `a0cf1254567a915f3596e2715e028369e0cc8a011d8dd044639a052ed6e33978`，两路径提交`8f06d6ef02a2876b90b67b71adfa8a62574f7f0a`已推送并读回匹配。旧否决与原件保留，不批准profile、实现、迁移或runtime门禁。
+- 三条测试消息仍无消息级永久退役确认，新有效自然24h未开始；AWS尚无新的通过证据；清理条件不变。本轮不新增测试用例、不改产品或并行源码、不删除文件/工作树。完整handoff与原包计数不因这些局部进展变更为完成。
+
+证据：`.test-artifacts/w6-book-capacity-safe-parent-20261227/{status-refresh-1710,fourth-batch-collection,accepted-batch-log-progress.json}`、`.test-artifacts/w6-cli-ab-20261227/preflight-v2/`及`.test-artifacts/w7-archive-design-20261227/`。只有本追加段及资源账本补证说明进入新scoped提交，所有ignored原件保留。

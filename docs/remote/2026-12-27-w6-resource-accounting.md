@@ -329,6 +329,18 @@ regular-FD逻辑length/allocated聚合由observer按`(dev,ino)`去重产生；�
 4. RSS/峰值和耗时用原5.3要求的同版必要互补证据解释覆盖范围；不新增固定八次、未定RSS阈值或全形态精确峰值契约。已有校准/专项保留其有效范围，不清零；未实证组合不补写PASS。
 5. 本文不足以单独给出总体工程预算PASS：`F_base`/caller分支、真实物理占用、Go/DB/RSS及必要同版性能/异常路径覆盖仍需主owner据证据说明。本持久文档须经独立审查后才作单路径scoped commit/push；不把文档交付当作未执行的业务验收。
 
+### 12.1 按原W6退出条件定位的最小补证与输入可用性
+
+独立复核原handoff 5.3(1–3)与W6行，记录`.test-artifacts/w7-archive-design-20261227/w6-exit-gap-audit-after-resources.json`，SHA256 `204e18daf520259e1c14df90c17cfa5885277385a03ee4042d03259e603eda26`。原三文件独审/提交、V7 Close-only及Windows 32代/repack的既有限定结果不被清零，也不因W7/W8或生产未完成而自动否决原W6包。当前仍缺所选**CLI加载/归并**路径的生命周期资源量化、可复核FD/预留分账，以及考虑波动和测量开销的耗时判断；producer的10个样本不能替代这些证据。AWS完整32代尚无对应补充通过原件，须明确互补必要性，不以“全平台全部重验”作为默认扩张。
+
+下一最小真实工作是独立审查后的固定版本/冻结输入只读CLI对照；不新增RSS阈值或固定次数硬门槛，不把262144目标、自然24h、三节点与生产当作本包唯一退出条件。任何年龄、源owner/boot、原件保护及新操作许可要求仍保留。一次对照也不预先保证W6签收。
+
+**实际前置检查未通过，不是A/B结果。** 2026-12-27的新只读request `ec0f4487-5a9c-4179-bba1-acc19f58ac9b`沿原SSH/WSL入口执行，原helper/SSH均exit1，父wait/reap、双EOF和claim释放已核对；诊断保留`BLOCKED`。旧2266输入的18个指定路径及两份A/B二进制路径返回ENOENT；共同祖先缺失不等于20次独立删除，不能推断文件在整台机器上无备份。没有重造旧历史或重跑旧票。
+
+另一个2204源仅11项选定metadata、两份claim前后相同，当前boot仍为`b4d94286-bd8b-44fa-ab45-1dad8bc81754`。旧PID缺失和claim文件存在均不证明该源空闲或完整资格，**不能自动切换源或直接运行A/B**；后续须新范围的完整源像/历史/owner保护复核，再另审实际对照和工具布置。
+
+前置结果独审：`.test-artifacts/w6-cli-ab-20261227/preflight-v2/result-independent-review.json`，SHA256 `144e88f5e0c6b804e5b42a5597630906fe7cc876ba91513db80036555b42c3d6`，结论`ACCEPTED_FAILED_PREFLIGHT_ONLY`。原stdout25,076B/SHA256 `d60e78a8c3e2d06068b8ddb3a8bbc58970ce7502727b58a3cac47e5528440c2a`；260B UTF-16LE WSL代理警告原样保留，不改写为失败根因。该操作没有调用CLI、选定合格source、上传工具或执行A/B。
+
 ## 13. 尚不能从本静态账本断言的事项
 
 - 当前运行任务全生命周期的真实瞬时FD/RSS/物理块峰值；§11.1仅新增一次10个离散样本的受限观测，不证明全程峰值。

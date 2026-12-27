@@ -1,8 +1,8 @@
 # 远程实施子项索引
 
-更新：2026-12-12。保留 A01–K05 的全部原编号和目标，重新标注当前证据边界。历史状态来自重写前的索引，本轮没有以文档变更代替重新验收。
+基准索引：2026-12-12。2026-12-27 仅同步 C08 的 V7 Close-only 限定结果，其余 97 行未重新验收。保留 A01–K05 的全部原编号和目标；历史状态不因本次文档更新升级为当前全范围通过。
 
-[当前使用指南](README.md) · [R01–R18](requirements-audit-2026-12-03.md) · [本轮验收范围](../guides/verification.md)
+[当前使用指南](README.md) · [R01–R18](requirements-audit-2026-12-03.md) · [本轮验收范围](../guides/verification.md) · [原始交接完成度核对](2026-12-27-handoff-completion-audit.md)
 
 | ID | 原始需求 | 子项目标 | 状态来源 | 当前解释与剩余条件 |
 | --- | --- | --- | --- | --- |
@@ -39,7 +39,7 @@
 | C05 | R13 | Relay/常驻接收 | 当前双机通过 | Fabric 中继与独立 HTTPS Server Relay 双向内容通过。 |
 | C06 | R10/R13 | TLS/WSS/受管 SSH | 历史：局部 | 本轮未重验；按原报告日期与场景引用，不扩展为当前全平台承诺。 |
 | C07 | R13 | 发现及健康监测/动态选路 | 部分通过 | 自动优选与强制失败有证据；全部动态故障条件仍未覆盖。 |
-| C08 | R15 | Clipboard E2EE/opaque mailbox | 历史限定通过；W6未全验 | 固定d7原生历史与[无故障trace校准](2026-12-25-native-trace-calibration.md)仅按记录范围成立；[属性能力核验](2026-12-25-filesystem-attribute-capability.md)保留unionfs负结果，另已取得精确mergerfs私有OS的ACL兼容及ENOTCONN关闭结果；原封装失败保留；[原生错误清理Close下界及独立恢复](2026-12-25-native-close-cancel.md)已实证，成功路径Close、最高容量、AWS与完整W6仍未签收。 |
+| C08 | R15 | Clipboard E2EE/opaque mailbox | 历史限定通过；W6未全验 | 固定 d7 原生历史、[无故障 trace](2026-12-25-native-trace-calibration.md)、[属性能力核验](2026-12-25-filesystem-attribute-capability.md)及[原生错误清理](2026-12-25-native-close-cancel.md)按各自范围保留，unionfs/原封装负结果不覆盖；[12-26 V7 产品 Close-only](2026-12-24-closure-execution-ledger.md#2026-12-26-2153-v7真实close-only限定验收通过完整w6仍开放)已在固定 WSL/Linux、2204 行源上限定签收。最高容量及资源、有效自然窗口、AWS互补组合和完整 W6 仍未通过；不能从单次 Close-only 外推全部平台/错误矩阵。 |
 | C09 | R15/R16 | Bulk/文本/分片传输 | 当前双机通过 | 七路径及经 WireGuard 的私网主机地址共 16/16 方向内容与实际路径通过；前六项 256 KiB，重启后 WireGuard 与私网各 1 MiB；不代表所有大小。 |
 | C10 | R18 | Resident 前台 CLI | 历史：局部 | 本轮未重验；按原报告日期与场景引用，不扩展为当前全平台承诺。 |
 | C11 | R14 | Proxy borrowing 出口借用 | 历史：局部 | 本轮未重验；按原报告日期与场景引用，不扩展为当前全平台承诺。 |

@@ -926,3 +926,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - GNU time继承floor精确上界并非原handoff要求，不能为通过而猜F或填0。窄审允许明确UNKNOWN并保留原始time/rusage、有效native PID的RSS/HWM及非原子逐FD观测；不把未知floor的%M差值归因为内存改善，不宣称最终硬峰值。native副作用合同仍须限定现有lease、bulk-spool临时create/unlink/FD及witness-status的实际mode=rw边界，禁止泛批业务写或sidecar。完整W6/W7/生产状态不因上传、观察或候选审查关闭。
 
 证据：`.test-artifacts/w6-cli-ab-20261227/{tool-upload,measurement,measurement-preflight-review.json,native-source-version-evidence.json}`、`.test-artifacts/w6-book-capacity-safe-parent-20261227/status-refresh-1805/`、`.test-artifacts/handoff-completion-audit-20261227/status-refresh-1800.json`。本段只记录已产生原件和未执行边界；未改产品或并行源码、未新增测试用例、未部署或删除。
+
+
+## 2026-12-27 19:23 真实CLI对照在前置阶段失败；仅本次异常收尾已闭合
+
+- 新measurement request `ee7dd75b-4e7d-4f22-9b7b-9ae9ad62bc82`于18:28:52沿固定WSL入口仅派发一次。核心v1三个源码阻断修复后，v2、外层和原父recorder均先独审；本次仍只执行到两个B anchors，**未执行任何capacity对照**。01 checkpoint原wait0；02 witness-status原stdout为clean/revision49/原digest，但监护进入retain，**原02 native wait未知**，不能据JSON补判exit0。原18:15:13–18:45:13许可没有延期或重放。
+- 两次只读诊断及原四记录收取确认同boot/owner31053/start8141432、当次完整线程children扫描为空。源码存在task/children退出竞态未分类及retain缺少异常/原wait输出证据的问题，但原异常未记录，**没有认定唯一实际根因**。原观测、失败、已消费票及待审v3源码候选全部保留。
+- **19:03:16**新remote-cleanup request `d3cd7826-f627-4e1d-8580-2fcc2dc7a2f3`仅按精确pidfd向原owner发一次SIGKILL；四产品目录锁覆盖原44项source及12项history前后像，原claim同FD可排他取得，30条实际close/release记录与内嵌前后原件齐全、close_errors为空。SSH95593原wait0/双EOF，stdout45490B。独审`PASS_REMOTE_CLEANUP_ONLY`，SHA256 `4047a815cc01a7576bb7a4df58142fb849f693ec012956d23b30d88ef2a89ccb`；pidfd readiness不是原owner/native wait，不补造它们。
+- 原measurement SSH17349由原runner实际wait得到**exit9/双EOF**。原runner因缺terminal继续retain；本机v1先在错误入口参数/argv0差异处、v2在Python缺少KQ_EV_RECEIPT处拒绝，均0信号、未创建执行目录，原件/旧票保留。v3仅修已pin framework argv0和本机SDK EV_RECEIPT=0x0040兼容性，新的源码/data独审和单次票后，于**19:21:00**仅结束原runner17348；未信号原parent17346、SSH或进程组。
+- 原parent17346取得原runner真实**wait -9及双EOF**，保留缺transport-final的错误；原工具session73111以**exit1**结束，未改写为成功。之后本机17346/17348/17349均未见，原本机owner.lock同identity可非阻塞获取/释放且内容未改。独立结果`PASS_ABNORMAL_CLEANUP_NOT_MEASUREMENT`，SHA256 `68c3cbf058c125fffe86fa51ae42fa62442daa4074cc475cade47ef7a6f33146`，只签收本次失败任务的异常进程/锁收尾及源完整性补证。
+- **原handoff仍8包未全部签收；W6资源/性能对照没有通过，W7、真实长期窗口及生产门禁未关闭。** 本次未改产品/并行源码、未新增测试用例、未部署、未删除任何测试证据或工作树。原Book容量任务未重启/重放；其18:00快照不冒称19:23时刻存活。后续仅可在重新保护/核验原源和独立审查新候选后决定新请求，不能继续使用本次票。
+
+证据：`.test-artifacts/w6-cli-ab-20261227/measurement-dispatch/v2/`、`measurement-diagnostic/`、`measurement-owner-observation/`、`measurement-cleanup-prerequisites/`、`measurement-remote-cleanup/`、`local-runner-cleanup-v3/`及`local-cleanup-final-lock-check.json`。旧拒绝版本、原始负退出和两层等待链均保留，不以“清理成功”覆盖失败测量。

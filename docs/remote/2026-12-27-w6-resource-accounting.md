@@ -397,3 +397,10 @@ regular-FD逻辑length/allocated聚合由observer按`(dev,ino)`去重产生；�
 两件比较binary与四件metadata已按固定request上传到新的私有工具根，六件共190,029,969B；Dirac独立复核`ACCEPTED_UPLOAD_ONLY_NOT_EXECUTED`，SHA256 `1fc333d61c5e8b12e19be22c00139f20d828be97950d59415e6c69307f1e815b`。原wait/双EOF和接收后的hash/identity/close均保留；并未执行A/B或授予后续源使用资格。
 
 冻结测量核心v1的三个源码阻断（祖先nlink自失效、Popen前最终guard、collector helper独审绑定）在`.test-artifacts/w6-cli-ab-20261227/measurement/source-review.json`保留，修正版须另审。测量所需GNU time口径可显式保留继承floor未知，不把新增精确F作为原handoff门槛；未知时%M与其差值只能作未获归因的原始观测。真实native RSS/HWM、逐FD去重、静态预算和耗时解释仍须实际执行后结合，上传或源码审查不代替这些原件。源和构建版本的补充字节核对见`native-source-version-evidence.json`；只证明列定源码/树一致，不是运行时副作用已验。
+
+
+#### 本次实际测量与异常收尾边界（2026-12-27 19:23）
+
+固定A/B任务`ee7dd75b-4e7d-4f22-9b7b-9ae9ad62bc82`只到两个B anchors，随后监护retain；本次**0次capacity**，没有可用的A/B耗时分布、目标RSS/FD样本或资源预算PASS。01原wait0及02的clean witness原stdout保留，但02原native wait没有恢复，不能补判exit0。已定位的静态线程退出竞态/诊断缺口仅为后续候选依据，不认定本次唯一根因。
+
+单独新票完成远端固定owner退出、44项source＋12项history前后像一致与实际锁/FD释放；原SSH实际wait9/双EOF，本机原runner实际wait-9/双EOF，原recorder外层exit1。独审`PASS_ABNORMAL_CLEANUP_NOT_MEASUREMENT`（`local-runner-cleanup-v3/result-independent-review.json`，SHA256 `68c3cbf058c125fffe86fa51ae42fa62442daa4074cc475cade47ef7a6f33146`）只关闭这次异常收尾，不关闭§12.1的真实CLI资源/性能补证。旧失败、原票、源和新诊断均未删除；不重放本次或把后续候选当作已运行。

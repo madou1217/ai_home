@@ -300,6 +300,27 @@ generic `newSegmentDiskIndex` 的单表640 MiB常量也不是双表640：单独l
 
 静态复杂度解释：每代batch写出一次；binary compaction每条记录至多参与`ceil(log2(batch_count))`层，另有代最终merge和跨代merge。全局merge每轮线性扫描G个heads（generation-runs 87–92），不是heap优先队列；之后父项/二级索引验证调用二分read。实际时间还受缓存、IO与并发影响，不能把输入总字节或这个复杂度直接换成秒数承诺。
 
+### 11.1 原Book第四批原生生产器的10个真实离散样本
+
+2026-12-27 **16:58:27.399210–16:58:36.451647 +08:00**，新request `b03f225d-c07f-4b10-99a9-165d3adb0495`只执行一次固定进程只读采样。原Book op `6e5c2520-ae8b-4b37-a890-bb8cb0c2f9ba`、boot `ab091d28-ef8c-4adb-b320-79b212083a99`，supervisor743374/start1084033592、controller743376/start1084033597及第四批1711970/start1085268679/parent743376在各样本前后匹配；不动态追下一批、不读取DB/私钥/FD内容、不调用业务。固定二进制实际读取17,359,747B，摘要与既有producer相符；这不是源码到二进制可复现证明。
+
+独立结论 **`ACCEPTED_LIMITED_TEN_SAMPLES_WITH_PARTIAL`**，报告`.test-artifacts/w6-book-resource-observation-20261227-v2/result-independent-review.json`，SHA256 `f19200b38e1d50e1462dfdc243907c4feda6d5e58b17905ba3ec8ca6d8b91b29`。原stdout91,840B，SHA256 `ed232021437f9bb8883d8fec4edfeeffca49b68bb7d7957ed4cde7b0de0b4121`；stderr0B；实际父wait0/reaped、SSH双EOF、封口与claim释放经核对。
+
+| 指标 | 本次已审历史观测，不是上界 |
+|---|---:|
+| 完成身份守卫的样本 | 10，实际跨度9.052441 s |
+| 相邻样本起点间隔 | 约1.000081–1.000158 s |
+| VmRSS最大样本 | **24,092,672 B（22.9765625 MiB）** |
+| VmHWM读数 | 各样本25,010,176 B（23.8515625 MiB） |
+| VmSwap读数 | 各样本0 B |
+| FD数字目录项范围 | 24–29，非原子枚举 |
+
+原index5（第六样本）枚举29项，metadata成功28/失败1，`errno=2/ENOENT`，故整体保持 **PARTIAL**；不重新采样去掉失败。63份原stat与10份status的字节及单位已独立解析；`kB×1024`、`SC_CLK_TCK=100`、page=4096。VmHWM仅为该时点进程高水位读数，不称最终生命周期峰值。
+
+regular-FD逻辑length/allocated聚合由observer按`(dev,ino)`去重产生；原响应没有逐FD inode/size/blocks明细，结果审查只能核聚合算术与源码规则，**不能独立重建去重集合**。这些聚合不是独立scratch、整个目录、实际保留空间或物理峰值，不据此填写预留额度。fstatvfs只给所在卷的瞬时剩余空间，不是本任务的独占reservation。
+
+采样对象是同进程调用原生服务API的Go producer，**不是CLI/Server进程**，且没有同期直接清点DB/归档容量；不能把这组约23MiB读数与2204行CLI校准作等条件A/B或推算262144行资源。没有采到加载/归并全生命周期峰值、CPU性能对照或正式资源预算。这次补上实际在途观测，不关闭原5.3资源/互补验收。
+
 ## 12. 给主owner的预算填写项与必要互补（非新增契约）
 
 1. 用实际`G,N_g,O_g,B_g`计算P/R/S，把当前路径的`H_B/H_F`逐项列出；区分临时新增、已有权威数据和其他业务占用。
@@ -310,7 +331,7 @@ generic `newSegmentDiskIndex` 的单表640 MiB常量也不是双表640：单独l
 
 ## 13. 尚不能从本静态账本断言的事项
 
-- 当前运行任务的真实瞬时FD/RSS/物理块峰值；本文没有现场执行。
+- 当前运行任务全生命周期的真实瞬时FD/RSS/物理块峰值；§11.1仅新增一次10个离散样本的受限观测，不证明全程峰值。
 - 所有legacy map、repack及并发caller的一条无参数精确总峰值；已列已知分支和必须加的变量，不以遗漏变量报完整upper。
 - 文件系统故障/Close不确定时对象已经释放、或内存已被GC/OS归还。
 - 权威source完整性、任何业务结果、自然窗口、容量或W6整体通过。本文与密码学安全强度结论无关。

@@ -882,3 +882,14 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 未收到三条测试消息永久退役的真实确认，未开始新的有效自然24h；AWS失败/远端结果未知边界不变。未新增测试用例、改产品源码、删除证据/工作树或触碰同伴文件；原包完成计数不因本次批次/设计进展变化，完整handoff仍未闭环。
 
 本轮证据：`.test-artifacts/w6-book-capacity-safe-parent-20261227/{status-refresh-1620,third-batch-collection,third-batch-collection-v2,accepted-batch-log-progress.json}`及`.test-artifacts/w7-archive-design-20261227/`。所有旧票、v1阻断、原件、失败与先前观察保留；本追加段独立scoped交付，送达另留真实回执。
+
+
+## 2026-12-27 17:02 第四批10个资源样本签收PARTIAL与Q5候选存档
+
+- 资源观察v1因远端stdout阶段未持续检查live取消latch被源码BLOCKED，未执行；v2仅修同一latch贯穿编码/fallback/每次write/最终write后的检查，新request `b03f225d-c07f-4b10-99a9-165d3adb0495`在16:58:06–17:08:06新许可内只执行一次。未重派/重采为全绿，v1源码和拒绝报告原样保留。
+- 原Book boot/supervisor743374/controller743376及固定第四批1711970/start1085268679/parent743376各样本前后匹配；**16:58:27.399210–16:58:36.451647 +08:00**共10样本，跨度9.052441s、起点间隔约1.000081–1.000158s。原VmRSS最大24,092,672B，VmHWM各25,010,176B、VmSwap各0；FD数字项24–29。index5枚举29/metadata成功28/失败1/ENOENT，整体保持PARTIAL。原response缺逐FD明细，regular聚合去重无法从原件独立重建，不能当scratch/磁盘峰值。详见[资源账本§11.1](2026-12-27-w6-resource-accounting.md)。
+- 原stdout91840B/SHA `ed232021437f9bb8883d8fec4edfeeffca49b68bb7d7957ed4cde7b0de0b4121`、stderr0；observer7817/runner7818实际wait0/reaped、SSH7819 wait0/双EOF、封口及claim释放经独审。review `ACCEPTED_LIMITED_TEN_SAMPLES_WITH_PARTIAL`，SHA `f19200b38e1d50e1462dfdc243907c4feda6d5e58b17905ba3ec8ca6d8b91b29`。63份stat与10份status、单位和间隔核对一致。这是原生同进程API生产器的离散读数，非CLI/Server、加载/归并全峰值、容量262144或W6预算性能签收。
+- [W7跨库root提交/恢复候选](../architecture/2026-12-27-clipboard-root-commit-recovery-candidate.md)单路径提交`4a34374f726f5c636722c8c916f2fe8cd36c103d`已推送且远端等值。实际独审Dirac，设计review SHA `9b158ad50ad7e343854ad552482f878b5b36770b6d7ed29f77391f2c6bf7f187`、publication review SHA `ba49fd38449705d2fc5379c2434777cc6ed57bc549ef37a3f5aa6cf29052f39c`。仅细化pending→source exactCAS→witness决议、精确B/A恢复与未知提交/close/join；PROPOSED/SOURCE_ONLY，未实施、未关闭Q5/Q4/Q6或平台耐久门禁，不放行迁移。
+- 三条特定测试消息仍未获永久退役确认，未开始新有效自然24h；AWS入口失败/远端结果未知和清理条件不变。原Book不重启；未修改产品或并行会话源码、未写测试用例、未读取DB/密钥/FD内容、未删除证据或工作树。原包计数及完整handoff未闭环的结论保持。
+
+本轮新原件与许可限`.test-artifacts/w6-book-resource-observation-20261227-v2/`；v1在原目录保留。Q5候选及发布证据在`.test-artifacts/w7-archive-design-20261227/`。本文追加段和资源账本观测段独立scoped交付，实际提交/送达另记回执。

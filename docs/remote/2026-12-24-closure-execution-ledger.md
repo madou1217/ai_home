@@ -808,3 +808,17 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 新自然流程已拆为prepare-messages与后续真实确认/退役，当前源、owner、manifest和clock仅在固定源码审查/集成阶段。**尚未执行新源setup，尚无三条新消息或新retirement，t0仍不存在**；不会用help/staging或旧失效窗口补算24h。原WSL pending32814及历史全部保留，W6→W7→RemoteFS→R16–R18仍开放，清理0文件。
 
 证据：`.test-artifacts/w6-book-capacity-safe-parent-20261227/first-batch-originals/`、同根首次收取attempt/父wait/独立review；`.test-artifacts/w6-linux-natural-20261227/`中各request原件、工具help/staging/节点排除独立review与SOURCE_ONLY候选。只有本台账追加段进入scoped提交，不提交ignored产物或同伴修改。
+
+
+## 2026-12-27 14:43 新自然源真实准备失败已收尾，定位P05权限冲突（未重跑）
+
+- 14:11:28 +08:00的一次新只读观察确认Book原supervisor743374、controller743376和第二批1052845仍以原start/boot存活；第二批handle进度722、归档自报6008。该观察不是容量或当前瞬时状态证明，原业务没有重启。只读收尾独审SHA `a81a8bbcd290555caee39c0fd5b9fa7e7f302095485fa988f8ea5887be3db88a`。
+- 新自然源operation `419db2dc-99ec-4140-8abb-edbfc065f16e`在完整包准入后实际执行一次，request `3eda4ec4-9601-41b9-95f8-937bdb8e5875`，permit SHA `b794861562046818f1c2e9a28e327f0c27152ae09e8c5fdaea52fab7ad0b22b3`。父记录起止为14:21:34–14:23:19 +08:00；实际结果为`PreparedManifestError / SETUP_STOPPED_NO_REPLAY / prepared=false`，不是准备成功。runner45079与SSH45080均exit1，双EOF/封口/本地claim释放已核对；远端返回原PID1179332/start1084587143无children、单线程及已回收/封口。独审仅`PASS_FAILURE_FINALIZATION_ONLY`，SHA `c50882c7bb16ff5f920b55e6850cfb55b8e33f0abd5c774e071afaa11610cdb8`。未把原exit1改写为0。
+- 随后只针对同一原root取新只读诊断，不再次执行prepare。第一张诊断票在`handle_source_binding_differs`处exit1并完成收尾；其只接受prepare-messages的phase，遗漏固定源实际会设置的prepare-native-proof/prepare-freeze。该失败保留，不解释成原源丢失、无消息或manifest根因；更换新诊断op后才继续观察。
+- 第二张只读诊断op `ea00901b-fa85-492e-b7e5-5876568307a6`、request `e5e44885-18a6-4256-8743-a989e9495770`在14:42:57–14:42:58 +08:00实际完成。runner94367/SSH94368 exit0、双EOF，原owner前后均absent、原claim仅临时独占读取后释放；不执行产品、不读DB内容、不改源。stdout93,725B/SHA `71a3335024846200a143883112a3b7bf33c801a751951f8e049b33417293e529`、stderr0B。
+- 独立复算原runtime共264项（243文件/21目录），两个完整扫描identity9一致、无skipped。唯一观察到的metadata违规为P05：219个文件权限0664，其中215件日志/operation文件、3件公开证书及1件公开CA；其余24文件0600、全部目录0700、uid/gid1000、普通文件nlink1。438是两个扫描累计报告，不是438文件。`0664 & 0022 = 0020`触发固定manifest的拒绝条件，结合freeze阶段及mtime/ctime强支持原拒绝原因；原错误只有类型，不能编造当时首个失败路径或宣称未执行的内容hash阶段已经通过。scandir三种实测计数均15，没有支持offset耗尽假设。
+- 原状态实际记录phase=prepare-freeze，以及三个message ID `45b76adc8caed5585b3f2ca8672235d0`、`b0ca40024cad9598c4e9581e2b1c1c95`、`e236b1854cf0077fb59b076cc98d7aa6`。这不是无副作用的前置拒绝；仍须核对原accepted/rotate4回执和完整源hash，不能只凭ID接受准备成功。该诊断独审仅`PASS_DIAGNOSTIC_AND_P05_REJECTION_EVIDENCE_ONLY`，SHA `703a8fb7a6246a7addc86e7ddf5a891c2e8668b5e41ce6c1657137a5f8cb3039`。
+- 下一步仅针对固定219条路径评审权限收紧到0600、前后内容hash及同源manifest补证；不放宽P05，不改DB/私钥权限，不重跑原生消息或复制旧身份。精确候选表SHA `492e642a54650b188a08e0d168d22762cff2c106fd3e17ffcf25d6c8cc51c4c4`。当前未对这219文件执行fchmod或其他修复，所有原失败及源字节保留。未来创建策略修正版仅SOURCE_ONLY，不能当作原源已修好。
+- 三条消息尚未完成后续独立签收或真人损失确认，没有retirement、没有新的t0、没有有效24h窗口；W6/全交接仍开放，清理0文件。
+
+原始证据位于`.test-artifacts/w6-linux-natural-20261227/prepare-attempts/419db2dc-99ec-4140-8abb-edbfc065f16e/`及两个`diagnostic-after-prepare-failure*`目录。`active-failed-source.json`记录必须续接原源、禁止重放的边界；只提交本台账追加段，不提交ignored文件或同伴源码。

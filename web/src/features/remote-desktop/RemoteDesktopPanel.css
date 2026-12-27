@@ -10,19 +10,17 @@
   overflow-x: clip;
 }
 
-/* 独立页面（/remote-desktop）已有 PageScaffold 标题，隐藏面板内重复的 <h2> 并收敛为紧凑状态栏 */
+/* 独立页面（/remote-desktop）已有 PageScaffold 标题，隐藏面板内重复的 kicker/标题/副标题，仅保留右对齐状态与刷新栏 */
 .unified-page-wrapper > .unified-page-content > .remote-desktop-panel > .toolkit-panel-header {
   align-items: center;
+  justify-content: flex-end;
   gap: var(--space-3) var(--space-6);
-  padding-top: 0;
+  padding: 0;
+  margin-bottom: -4px;
 }
 
-.unified-page-wrapper > .unified-page-content > .remote-desktop-panel > .toolkit-panel-header h2 {
+.unified-page-wrapper > .unified-page-content > .remote-desktop-panel > .toolkit-panel-header > div:first-child {
   display: none;
-}
-
-.unified-page-wrapper > .unified-page-content > .remote-desktop-panel > .toolkit-panel-header .toolkit-panel-kicker {
-  margin-bottom: var(--space-1);
 }
 
 .remote-desktop-panel .ant-card {
@@ -49,7 +47,24 @@
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: var(--space-5);
+  justify-content: space-between;
+  gap: 12px 16px;
+}
+
+.remote-desktop-selectors {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  flex: 1 1 480px;
+  min-width: 0;
+}
+
+.remote-desktop-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 .remote-desktop-field {
@@ -81,9 +96,46 @@
   overflow: hidden;
   padding: var(--space-5) var(--space-6);
   border: 1px solid var(--hud-border-glass, var(--color-border));
-  border-radius: 0;
-  background: var(--hud-glass-sheen), var(--color-surface-sunken);
+  border-radius: 2px;
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--color-accent) 48%, transparent) 0%,
+      transparent 72%
+    ) 0 0 / 100% 1px no-repeat,
+    var(--hud-glass-sheen),
+    var(--color-surface-sunken);
   box-shadow: inset 0 1px 0 var(--hud-glass-specular, transparent);
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-base) var(--ease-standard);
+}
+
+.remote-desktop-metric:hover {
+  border-color: color-mix(in srgb, var(--color-accent) 42%, var(--color-border));
+}
+
+.remote-desktop-metric--active {
+  border-color: color-mix(in srgb, var(--color-success) 42%, var(--color-border));
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--color-success) 68%, transparent) 0%,
+      transparent 74%
+    ) 0 0 / 100% 1px no-repeat,
+    var(--hud-glass-sheen),
+    color-mix(in srgb, var(--color-success) 6%, var(--color-surface-sunken));
+}
+
+[data-theme='light'] .remote-desktop-metric {
+  border-color: rgba(15, 23, 42, 0.1);
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--color-accent) 36%, transparent) 0%,
+      transparent 72%
+    ) 0 0 / 100% 1px no-repeat,
+    rgba(15, 23, 42, 0.025);
 }
 
 .remote-desktop-metric-label {

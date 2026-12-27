@@ -1276,7 +1276,16 @@
 }
 
 .toolkit-app-card > .toolkit-card-body {
-  padding: 0 var(--space-8) var(--space-8);
+  margin: 0 var(--space-8) var(--space-6);
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--color-border) 78%, transparent);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--color-surface-sunken) 68%, transparent);
+}
+
+[data-theme='light'] .toolkit-app-card > .toolkit-card-body {
+  border-color: rgba(15, 23, 42, 0.09);
+  background: rgba(15, 23, 42, 0.025);
 }
 
 .toolkit-card-header {
@@ -1285,7 +1294,7 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-6);
-  margin-bottom: var(--space-8);
+  margin-bottom: var(--space-5);
 }
 
 .toolkit-card-title-group {
@@ -1483,7 +1492,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-6);
-  padding: var(--space-6) var(--space-8);
+  padding: 10px var(--space-8);
   border-top: 1px solid var(--color-border);
   background: color-mix(in srgb, var(--color-surface-sunken) 60%, transparent);
 }

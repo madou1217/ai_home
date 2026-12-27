@@ -204,7 +204,7 @@
 }
 
 .models-search {
-  width: min(300px, 100%);
+  width: min(280px, 100%);
 }
 /* 账号模型行（ModelCapsuleCard）之间的行距 */
 .models-capsule-slot {
@@ -224,7 +224,7 @@
   font-family: var(--font-mono);
 }
 .models-account-filter {
-  width: min(360px, 100%);
+  width: min(260px, 100%);
 }
 .models-account-context {
   display: flex;
@@ -417,12 +417,17 @@
   grid-template-columns: minmax(220px, 1fr);
   align-items: center;
   gap: var(--hos-space-3-5);
-  min-height: 66px;
-  padding: var(--hos-space-3) var(--hos-space-3-5);
+  min-height: 54px;
+  padding: 10px 14px;
   transition:
     border-color var(--motion-fast) var(--ease-standard),
     opacity var(--motion-base) var(--ease-standard),
     box-shadow var(--motion-fast) var(--ease-standard);
+}
+.models-global-row:hover {
+  box-shadow:
+    inset 0 1px 0 var(--hud-glass-specular, transparent),
+    inset 0 0 18px color-mix(in srgb, var(--color-accent) 8%, transparent) !important;
 }
 .models-global-row--disabled {
   opacity: 0.62;
@@ -435,10 +440,11 @@
   min-width: 0;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--hos-space-2-5);
+  gap: 8px;
 }
 .models-global-title-line h3 {
-  flex: 1 1 180px;
+  flex: 0 1 auto;
+  max-width: min(460px, 100%);
   overflow: hidden;
   min-width: 0;
   margin: 0;
@@ -456,13 +462,20 @@
   flex: 0 1 auto;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--hos-space-1);
+  justify-content: flex-end;
+  margin-left: auto;
+  gap: 5px;
 }
 .models-provider-tag {
   display: inline-flex;
   align-items: center;
   gap: var(--hos-space-1);
+  height: 22px;
   margin-inline-end: 0;
+  border-radius: 2px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 20px;
 }
 
 /* 客户端入口标签：用符号 + 文字表达原生/转换，不用色块或左侧竖条。
@@ -472,7 +485,12 @@
   display: inline-flex;
   align-items: center;
   gap: var(--hos-space-1);
+  height: 22px;
   margin-inline-end: 0;
+  border-radius: 2px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 20px;
   font-variant-numeric: tabular-nums;
 }
 /* 复制图标紧跟在模型 ID 后面：固定占位，只切换透明度，避免 hover 造成 row 高度/换行抖动。 */
@@ -533,6 +551,8 @@
   }
 .models-global-providers {
     width: 100%;
+    margin-left: 0;
+    justify-content: flex-start;
   }
 
 }

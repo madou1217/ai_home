@@ -18,6 +18,10 @@
   justify-content: space-between;
   gap: var(--space-6);
   flex-wrap: wrap;
+  padding: 8px 12px;
+  border: 1px solid var(--hud-border-glass, var(--color-border));
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--color-surface-sunken) 70%, transparent);
 }
 
 .apw-scope-line {
@@ -290,7 +294,9 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-6);
-  padding: var(--space-8) var(--space-9, 18px) var(--space-6);
+  padding: 16px 18px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 75%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--color-accent) 5%, transparent), transparent);
 }
 
 .apw-detail-identity {
@@ -334,6 +340,7 @@
 .apw-detail-tabs > .ant-tabs-nav {
   padding: 0 var(--space-9, 18px);
   margin: 0;
+  border-bottom: 1px solid var(--color-border);
 }
 
 .apw-detail-tabs > .ant-tabs-content-holder {
@@ -559,25 +566,49 @@
 .apw-action-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 285px), 1fr));
+  gap: 12px;
 }
 
 .apw-action-card {
-  border: 1px solid var(--apw-line);
-  border-radius: var(--hos-radius-xs);
-  background: var(--color-surface-sunken);
-  padding: var(--space-7);
+  border: 1px solid var(--hud-border-glass, var(--color-border));
+  border-radius: 2px;
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--color-accent) 55%, transparent) 0%,
+      transparent 72%
+    ) 0 0 / 100% 1px no-repeat,
+    var(--hud-glass-gradient),
+    color-mix(in srgb, var(--color-surface-sunken) 84%, transparent);
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
-  gap: var(--space-6);
+  gap: 10px;
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
-  transition: border-color var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-standard);
+  box-shadow: inset 0 1px 0 var(--hud-glass-specular, transparent);
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-base) var(--ease-standard);
 }
 
 .apw-action-card:hover {
-  border-color: color-mix(in srgb, var(--color-accent) 45%, var(--apw-line));
-  transform: translate3d(0, -1px, 0);
+  border-color: color-mix(in srgb, var(--color-accent) 50%, var(--apw-line));
+  box-shadow:
+    inset 0 1px 0 var(--hud-glass-specular, transparent),
+    inset 0 0 20px color-mix(in srgb, var(--color-accent) 9%, transparent);
+}
+
+[data-theme='light'] .apw-action-card {
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--color-accent) 42%, transparent) 0%,
+      transparent 72%
+    ) 0 0 / 100% 1px no-repeat,
+    var(--hud-glass-gradient),
+    var(--color-surface);
 }
 
 .apw-action-title {
@@ -606,12 +637,16 @@
   margin-top: auto;
   align-items: flex-start;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--color-border) 78%, transparent);
   flex-wrap: wrap;
 }
 
 .apw-action-count {
-  font-size: var(--hos-text-caption);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
   color: var(--apw-muted);
 }
 
@@ -619,11 +654,18 @@
   display: flex;
   align-items: flex-start;
   gap: var(--space-3);
-  padding: var(--space-4) 0;
-  border-top: 1px solid var(--apw-line);
+  padding: 6px 9px;
+  border: 1px solid color-mix(in srgb, var(--color-border) 72%, transparent);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--color-surface-sunken) 70%, transparent);
   color: var(--apw-muted);
   font-size: var(--hos-text-caption);
   line-height: 1.45;
+}
+
+[data-theme='light'] .apw-action-schedule {
+  border-color: rgba(15, 23, 42, 0.09);
+  background: rgba(15, 23, 42, 0.025);
 }
 
 .apw-action-schedule span {

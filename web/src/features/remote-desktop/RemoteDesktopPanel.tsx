@@ -506,22 +506,40 @@ function RemoteDesktopWorkspace() {
       >
         <Space direction="vertical" size={12} style={{ width: '100%' }}>
           <div className="remote-desktop-controls">
-            <label className="remote-desktop-field" style={{ minWidth: 280 }}>
-              <span>目标远端主机</span>
-              <Select
-                aria-label="目标远端主机"
-                placeholder={hosts.loading ? '正在查找远端主机…' : hosts.options.length ? '选择已配对的电脑' : '未找到可用主机，请刷新'}
-                loading={hosts.loading}
-                disabled={connected || connectionPending || disconnecting || clientBusy || applyingPreset || submittingPin}
-                value={hostId || undefined}
-                onChange={hosts.select}
-                options={hosts.options}
-                notFoundContent={hosts.loading ? '正在查找…' : '未找到安装了 Apollo 或 Sunshine 的远端主机'}
-              />
-              {hosts.error ? <Typography.Text type="warning" role="status">{hosts.error}</Typography.Text> : null}
-            </label>
+            <div className="remote-desktop-selectors">
+              <label className="remote-desktop-field" style={{ minWidth: 260 }}>
+                <span>目标远端主机</span>
+                <Select
+                  aria-label="目标远端主机"
+                  placeholder={hosts.loading ? '正在查找远端主机…' : hosts.options.length ? '选择已配对的电脑' : '未找到可用主机，请刷新'}
+                  loading={hosts.loading}
+                  disabled={connected || connectionPending || disconnecting || clientBusy || applyingPreset || submittingPin}
+                  value={hostId || undefined}
+                  onChange={hosts.select}
+                  options={hosts.options}
+                  notFoundContent={hosts.loading ? '正在查找…' : '未找到安装了 Apollo 或 Sunshine 的远端主机'}
+                />
+                {hosts.error ? <Typography.Text type="warning" role="status">{hosts.error}</Typography.Text> : null}
+              </label>
 
-            <Space size={8} wrap>
+              <label className="remote-desktop-field">
+                <span>串流画质预设</span>
+                <Select
+                  aria-label="桌面串流码率"
+                  value={bitrateKbps}
+                  onChange={setBitrateKbps}
+                  style={{ width: 276 }}
+                  options={[
+                    { value: 1500, label: '1.5 Mbps · 720p / 30 fps' },
+                    { value: 2000, label: '2 Mbps · 720p / 30 fps' },
+                    { value: 5000, label: '5 Mbps · 1080p / 60 fps' },
+                    { value: 10000, label: '10 Mbps · 1080p / 60 fps' }
+                  ]}
+                />
+              </label>
+            </div>
+
+            <div className="remote-desktop-action-bar">
               {connectionPending ? (
                 <Button
                   danger
@@ -572,18 +590,6 @@ function RemoteDesktopWorkspace() {
                 </Button>
               )}
 
-              <Select
-                aria-label="桌面串流码率"
-                value={bitrateKbps}
-                onChange={setBitrateKbps}
-                style={{ width: 180 }}
-                options={[
-                  { value: 1500, label: '1.5 Mbps · 720p / 30 fps' },
-                  { value: 2000, label: '2 Mbps · 720p / 30 fps' },
-                  { value: 5000, label: '5 Mbps · 1080p / 60 fps' },
-                  { value: 10000, label: '10 Mbps · 1080p / 60 fps' }
-                ]}
-              />
               <Button
                 icon={<ThunderboltOutlined />}
                 loading={clientBusy}
@@ -600,11 +606,11 @@ function RemoteDesktopWorkspace() {
                   Apollo 后台
                 </Button>
               ) : null}
-            </Space>
+            </div>
           </div>
 
           <div className="remote-desktop-metrics">
-            <div className="remote-desktop-metric">
+            <div className={`remote-desktop-metric${connected ? ' remote-desktop-metric--active' : ''}`}>
               <span className="remote-desktop-metric-label">当前主路 / 传输路径数</span>
               <span className="remote-desktop-metric-value">
                 {connected ? `${transportLabel(bridge?.transportPath)}（${bridge?.activeLanes || lanes.length} 条路径）` : '尚未建立'}
@@ -614,7 +620,7 @@ function RemoteDesktopWorkspace() {
               </span>
             </div>
 
-            <div className="remote-desktop-metric">
+            <div className={`remote-desktop-metric${connected ? ' remote-desktop-metric--active' : ''}`}>
               <span className="remote-desktop-metric-label">最优链路延迟 (EWMA RTT)</span>
               <span className="remote-desktop-metric-value">
                 {connected && bridge?.rttMs ? `${bridge.rttMs} ms` : '--'}

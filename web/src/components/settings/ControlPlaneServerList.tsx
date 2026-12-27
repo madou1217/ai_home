@@ -50,6 +50,24 @@ function buildMetricsNodes(profile: ControlPlaneProfile): ReactNode[] {
   ].filter(Boolean);
 }
 
+function confirmRemoveServerRoutes(
+  profileId: string,
+  routes: ServerRouteRow['routes'],
+  onRemoveRoute: (profileId: string, routeId: string) => void
+) {
+  if (routes.length === 0) return;
+  Modal.confirm({
+    title: routes.length === 1 ? '移除这条通道？' : `移除这 ${routes.length} 条通道？`,
+    content: routes.map((route) => `${route.channelLabel || route.kindLabel} · ${route.endpointLabel}`).join('；'),
+    okText: '移除',
+    okButtonProps: { danger: true },
+    cancelText: '取消',
+    onOk: () => {
+      routes.forEach((route) => onRemoveRoute(profileId, route.id));
+    }
+  });
+}
+
 function ServerCardActions({
   row,
   active,
@@ -71,19 +89,6 @@ function ServerCardActions({
 }) {
   const { profile, authorizationPending } = row;
   const offlineRoutes = row.routes.filter((route) => route.healthColor === 'red' || route.healthLabel.includes('离线'));
-  const confirmRemoveRoutes = (routes: ServerRouteRow['routes']) => {
-    if (routes.length === 0) return;
-    Modal.confirm({
-      title: routes.length === 1 ? '移除这条通道？' : `移除这 ${routes.length} 条通道？`,
-      content: routes.map((route) => `${route.channelLabel || route.kindLabel} · ${route.endpointLabel}`).join('；'),
-      okText: '移除',
-      okButtonProps: { danger: true },
-      cancelText: '取消',
-      onOk: () => {
-        routes.forEach((route) => onRemoveRoute(profile.id, route.id));
-      }
-    });
-  };
   return (
     <Space size={6} wrap>
       {authorizationPending ? (
@@ -132,7 +137,7 @@ function ServerCardActions({
           ],
           onClick: ({ key }) => {
             if (key === 'edit') onAuthorize(profile);
-            if (key === 'prune-offline') confirmRemoveRoutes(offlineRoutes);
+            if (key === 'prune-offline') confirmRemoveServerRoutes(profile.id, offlineRoutes, onRemoveRoute);
             if (key === 'remove') onRemove(profile.id);
           }
         }}
@@ -170,7 +175,8 @@ export default function ControlPlaneServerList({
             key={row.stableServerId}
             size="small"
             bordered={false}
-            className={`cp-server-card hud-panel hud-panel--sm hud-card-lift${active ? ' cp-server-card--active' : ''}`}
+            data-server-state={active ? 'active' : authorizationPending ? 'pending' : 'idle'}
+            className={`cp-server-card hud-panel hud-panel--sm${active ? ' cp-server-card--active' : ''}`}
           >
             <div className="cp-server-card-head">
               <div className="cp-server-card-title">
@@ -213,7 +219,7 @@ export default function ControlPlaneServerList({
                   <ServerRouteChip
                     key={route.id}
                     route={route}
-                    onRemove={(target) => confirmRemoveRoutes([target])}
+                    onRemove={(target) => confirmRemoveServerRoutes(profile.id, [target], onRemoveRoute)}
                   />
                 ))}
               </div>

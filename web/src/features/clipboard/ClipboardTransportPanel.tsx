@@ -1,9 +1,11 @@
+import { useState } from 'react';
 import { Select, Tooltip } from 'antd';
 import Button from '@/components/ui/AppButton';
 import {
   ApiOutlined,
   CloudServerOutlined,
   CompassOutlined,
+  DownOutlined,
   GlobalOutlined,
   LinkOutlined,
   RadarChartOutlined,
@@ -107,8 +109,10 @@ export default function ClipboardTransportPanel({
   onPatchSettings,
   onProbe
 }: ClipboardTransportPanelProps) {
+  const [topologyOpen, setTopologyOpen] = useState(false);
   const transfer = status?.transfer;
   const transports = status?.transports ?? [];
+  const readyCount = transports.filter((t) => t.active || t.state === 'active' || t.state === 'ready').length;
   const inFlight = transfer?.inFlight;
   const currentBps = transfer?.currentBps ?? status?.sync.currentBps ?? 0;
   const lastBps = transfer?.lastTransferBps ?? 0;
@@ -206,6 +210,17 @@ export default function ClipboardTransportPanel({
           >
             探测路径
           </Button>
+          {transports.length > 0 ? (
+            <Button
+              size="small"
+              aria-expanded={topologyOpen}
+              onClick={() => setTopologyOpen((prev) => !prev)}
+              className={styles.topologyToggle}
+            >
+              <span>通道拓扑 {readyCount}/{transports.length}</span>
+              <DownOutlined className={`${styles.topologyChevron} ${topologyOpen ? styles.topologyChevronOpen : ''}`} />
+            </Button>
+          ) : null}
         </div>
       </div>
 
@@ -228,60 +243,67 @@ export default function ClipboardTransportPanel({
       ) : null}
 
       {transports.length > 0 ? (
-        <div className={styles.pathGrid}>
-          {transports.map((t) => {
-            const kind = t.kind || t.name;
-            const isActive = Boolean(t.active || t.state === 'active');
-            const isReady = t.state === 'ready';
-            const isStandby = t.state === 'standby';
-            const isLoggedOut = t.state === 'logged_out';
-            const cardClass = isActive
-              ? styles.pathCardActive
-              : isReady
-                ? styles.pathCardReady
-                : isStandby || isLoggedOut
-                  ? styles.pathCardStandby
-                  : styles.pathCardUnavailable;
+        <div
+          className={`${styles.pathCollapse} ${topologyOpen ? styles.pathCollapseOpen : ''}`}
+          aria-hidden={!topologyOpen}
+        >
+          <div className={styles.pathCollapseInner}>
+            <div className={styles.pathGrid}>
+              {transports.map((t) => {
+                const kind = t.kind || t.name;
+                const isActive = Boolean(t.active || t.state === 'active');
+                const isReady = t.state === 'ready';
+                const isStandby = t.state === 'standby';
+                const isLoggedOut = t.state === 'logged_out';
+                const cardClass = isActive
+                  ? styles.pathCardActive
+                  : isReady
+                    ? styles.pathCardReady
+                    : isStandby || isLoggedOut
+                      ? styles.pathCardStandby
+                      : styles.pathCardUnavailable;
 
-            return (
-              <Tooltip
-                key={kind}
-                title={[t.endpoint, t.detail].filter(Boolean).join(' · ') || t.label || t.name}
-              >
-                <div className={`${styles.pathCard} ${cardClass}`}>
-                  <div className={styles.pathCardTop}>
-                    <span className={styles.pathTitle}>
-                      <span className={styles.pathIcon}>{transportIcon(kind)}</span>
-                      <span>{t.label || t.name}</span>
-                    </span>
-                    <span className={styles.pathStateTag}>{stateBadgeText(t)}</span>
-                  </div>
-                  <div className={styles.pathCardMeta}>
-                    {t.rttMs && t.rttMs > 0 ? <span>{t.rttMs} ms</span> : null}
-                    {t.throughputBps && t.throughputBps > 0 ? (
-                      <span>{formatThroughput(t.throughputBps)}</span>
-                    ) : null}
-                    <span className={styles.pathDetail}>{t.detail || t.endpoint || '-'}</span>
-                  </div>
-                  {['tailscale', 'ssh-tunnel', 'server-relay', 'fabric-relay', 'rendezvous'].includes(kind) ? (
-                    <Select
-                      size="small"
-                      aria-label={`${t.label || t.name} Server 配置`}
-                      placeholder={['fabric-relay','rendezvous'].includes(kind) ? '绑定协调 Server' : '绑定 Server 配置'}
-                      allowClear
-                      style={{ width: '100%', marginTop: 8 }}
-                      disabled={savingSettings || !settings}
-                      value={settings?.transportProfiles?.[kind] || undefined}
-                      options={servers.map((server) => ({ label: server.label, value: server.id }))}
-                      onChange={(value: string | undefined) => void onPatchSettings({
-                        transportProfiles: { ...settings?.transportProfiles, [kind]: value || '' }
-                      }, `已更新 ${t.label || t.name} 的 Server 配置`)}
-                    />
-                  ) : null}
-                </div>
-              </Tooltip>
-            );
-          })}
+                return (
+                  <Tooltip
+                    key={kind}
+                    title={[t.endpoint, t.detail].filter(Boolean).join(' · ') || t.label || t.name}
+                  >
+                    <div className={`${styles.pathCard} ${cardClass}`}>
+                      <div className={styles.pathCardTop}>
+                        <span className={styles.pathTitle}>
+                          <span className={styles.pathIcon}>{transportIcon(kind)}</span>
+                          <span>{t.label || t.name}</span>
+                        </span>
+                        <span className={styles.pathStateTag}>{stateBadgeText(t)}</span>
+                      </div>
+                      <div className={styles.pathCardMeta}>
+                        {t.rttMs && t.rttMs > 0 ? <span>{t.rttMs} ms</span> : null}
+                        {t.throughputBps && t.throughputBps > 0 ? (
+                          <span>{formatThroughput(t.throughputBps)}</span>
+                        ) : null}
+                        <span className={styles.pathDetail}>{t.detail || t.endpoint || '-'}</span>
+                      </div>
+                      {['tailscale', 'ssh-tunnel', 'server-relay', 'fabric-relay', 'rendezvous'].includes(kind) ? (
+                        <Select
+                          size="small"
+                          aria-label={`${t.label || t.name} Server 配置`}
+                          placeholder={['fabric-relay','rendezvous'].includes(kind) ? '绑定协调 Server' : '绑定 Server 配置'}
+                          allowClear
+                          style={{ width: '100%', marginTop: 8 }}
+                          disabled={savingSettings || !settings}
+                          value={settings?.transportProfiles?.[kind] || undefined}
+                          options={servers.map((server) => ({ label: server.label, value: server.id }))}
+                          onChange={(value: string | undefined) => void onPatchSettings({
+                            transportProfiles: { ...settings?.transportProfiles, [kind]: value || '' }
+                          }, `已更新 ${t.label || t.name} 的 Server 配置`)}
+                        />
+                      ) : null}
+                    </div>
+                  </Tooltip>
+                );
+              })}
+            </div>
+          </div>
         </div>
       ) : null}
     </div>

@@ -13,23 +13,48 @@
   --cp-surface: var(--color-surface);
   --cp-radius: 0;
 
-  display: flex;
+  display: grid;
   min-width: 0;
-  flex-direction: column;
-  gap: var(--space-6);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr));
+  gap: 14px;
+  align-items: stretch;
 }
 
 .cp-server-card.ant-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
   min-width: 0;
   box-shadow: none;
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-base) var(--ease-standard);
 }
 .cp-server-card.ant-card > .ant-card-body {
-  padding: var(--hos-space-4) var(--hos-space-5);
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 10px;
+  padding: 14px 16px;
+}
+.cp-server-card[data-server-state='active'] {
+  --hud-tick-color: var(--color-accent);
+}
+.cp-server-card[data-server-state='idle'] {
+  --hud-tick-color: var(--color-border-strong);
+}
+.cp-server-card.ant-card:hover {
+  border-color: color-mix(in srgb, var(--color-accent) 48%, var(--color-border)) !important;
+  box-shadow:
+    inset 0 1px 0 var(--hud-glass-specular, transparent),
+    inset 0 0 22px color-mix(in srgb, var(--color-accent) 8%, transparent) !important;
 }
 .cp-server-card--active.ant-card {
   border-color: var(--color-accent) !important;
   /* 面板有 clip-path 切角，外发光会被裁掉，改用内发光表达选中 */
-  box-shadow: inset 0 0 18px color-mix(in srgb, var(--color-accent) 12%, transparent);
+  box-shadow:
+    inset 0 1px 0 var(--hud-glass-specular, transparent),
+    inset 0 0 18px color-mix(in srgb, var(--color-accent) 12%, transparent) !important;
 }
 
 .cp-server-card-head {
@@ -49,7 +74,7 @@
 }
 .cp-server-card-name {
   display: inline-block;
-  max-width: min(320px, 60vw);
+  max-width: 100%;
   overflow: hidden;
   color: var(--cp-ink);
   /* 用户自定义名称常含数字，不用 Orbitron（其 0 为斜杠方块）；等宽粗体 */
@@ -145,7 +170,11 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--hos-space-1-5);
-  margin-top: var(--hos-space-3);
+  margin-top: 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--color-border) 78%, transparent);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--color-surface-sunken) 65%, transparent);
 }
 .cp-route-chip {
   display: inline-flex;
@@ -193,8 +222,8 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--hos-space-1) var(--hos-space-3);
-  margin-top: var(--hos-space-3);
-  padding-top: var(--hos-space-2-5);
+  margin-top: auto;
+  padding-top: 10px;
   border-top: 1px solid var(--cp-line);
   color: var(--cp-ink-2);
   font-family: var(--font-mono);

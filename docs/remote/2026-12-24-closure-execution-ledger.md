@@ -764,3 +764,18 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 下一工作线只可新建独立Linux task-private root/三个新身份、Mac固定构建的制品及新许可；复用已审原生生成器，保留3000轮批次、262144目标、认证语义和五秒时钟守卫，不能通过缩批或放宽守卫取巧。原WSL pending需另按新事实精确恢复，不能复制原DB/私钥/历史去新机；完整W6、W7、RemoteFS与R16–R18继续未闭环。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-remaining-state-20261227/`、`.test-artifacts/w6-independent-linux-20261227/`中的候选/许可/原attempt、local-result、独立结果审查及清单；`.test-artifacts/w6-resume-20261227/`中的资源契约与未执行采样器候选。只提交本台账追加段；不提交ignored证据、改同伴文件或删除产物。
+
+
+## 2026-12-27 12:50 独立Linux全容量任务已真实启动（不是容量终态）
+
+- 原W6目标不变。为避免在已失效的WSL时间窗口上重放，采用已核既有Linux22008，在`/home/model/.aih-w6-fullscale-book-20261227`新建独立私有任务/三个原生身份；原WSL的active32813/pending32814及所有认证历史保持不动。它不替代AWS专项、旧pending恢复、自然窗口或全部W6。
+- 首次prepare因`.local`及`.local/state`现有权限0775而在创建task root前安全拒绝；父5725/SSH5729实际exit1并回收，无上传或原生启动。独立只读确认home0750且两个候选root均不存在后，改用安全HOME直下新root，未chmod或删除任何旧目录，未重放该许可。旧请求、失败、原候选与二进制保留在`prepare-v2-parent-rejection/`。
+- 新源使用精确d7 worktree在Mac构建：product CLI仍SHA`776bf0e66c5d9571e947a741d838fd95a281b2982a951593581c1f35f3001267`；producer仅换精确任务root，17,359,747B/SHA`8fa06c1723f0414469d9de17cc2b26761c53bca522b4e49888f2bd3a7016db79`。最初bf8fe依赖树差异和overlay准备失败均保留，最终没有将较新依赖构建冒充d7。未在远端编译或复制身份。
+- controller/clock独立审查后保留原配额和3000轮批次，加固定origin/previous的五秒父进程时钟守卫；先落原始样本再判定，不每批重置。构造FD责任和clock/journal分别收尾的问题已修，父守卫不冒充producer逐phase守卫。新任务降优先级nice10；只允许本任务已持有pidfd的后代收尾，不修改系统服务、时钟、全局网络或旧任务。
+- 新prepare请求`dd7ebbfe-2592-4d3a-a0ac-6b630e688937`实际完成七文件112,435,034B上传/复核；9个SSH子进程均exit0/reaped，prepare父14572由observer14571实际wait0。结束时可用盘361306771456B、可用内存9339326464B，满足准入下限但不是完整资源预算通过。普通文件捕获不称管道EOF。
+- 原prepare wait回执缺schema，保留原件SHA`f0fd6c3c0d61a6ab3493425f9844adb7a982769faabc5ca390b5f84f1311e17f`；经独立审查仅作同一次wait的显式离线规范化，canonical SHA`ee99ab1699e942783f4c77e374b9dfd57ac24b7bae71122bd61420e8a9a26b25`，没有再跑prepare或制造新wait。原计划两项旧快照值以固定addendum明确废弃；原plan/prepare输入与阶段review版本全部保留，未暗改原始记录。
+- launch请求`9caba79f-b484-486d-b396-24d414fdd2f4`，permit SHA`4f0ecbac7149141f34e3bb0242bf06954f88ebfb8add4690d8d883115808c3eb`，operation`6e5c2520-ae8b-4b37-a890-bb8cb0c2f9ba`。父22928由observer22927实际wait0，仅表示detached分派成功。随后真正只读核到supervisor743374/start1084033592、controller743376/start1084033597在boot`ab091d28-ef8c-4adb-b320-79b212083a99`同身份存活，原生bootstrap已进入容量增长。
+- 最新现场为`2026-12-27T12:50:27.582330+08:00`：phase=`grow-new-independent-history-to-262144`；handle报告初始归档值8行（本段未独立复核底层archive），b/c各初始generation3；第一批PID747199/start1084037455报告执行原3000轮、12轮批内进度。**12轮不是已归档行数，更不是批次或262144目标完成**。12:51:47 +08:00的第三次只读又独立核到该batch PID/start同身份存活，handle进度增至89轮；仍没有supervisor-final。后续只能观察原进程/回执，超时不得重新启动。
+- 新工作量本身不算24/48h soak，48h仅是本次容量任务触发停止的执行预算，不是完成时限或soak验收。资源采样器v6仅源码批准，未做真实仪器校准；最大容量/完整资源、自然时间、AWS、W7及RemoteFS/R16–R18继续开放。`.test-artifacts`和worktree未清理，不能删活跃任务证据。
+
+执行capsule：`.test-artifacts/w6-book-capacity-safe-parent-20261227/`，含阶段许可、原始attempt、prepare/launch父wait、版本映射、原始/规范化回执、固定addendum和`live-observation-1/2`。实现及原失败保留在`.test-artifacts/w6-book-capacity-20261227/`；d7构建树`/private/tmp/aih-w6-book-d7-4yzw002j/source`未删除。仅本台账新增段进入scoped提交，所有临时源码/证据保持ignored。

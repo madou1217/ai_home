@@ -938,3 +938,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - **原handoff仍8包未全部签收；W6资源/性能对照没有通过，W7、真实长期窗口及生产门禁未关闭。** 本次未改产品/并行源码、未新增测试用例、未部署、未删除任何测试证据或工作树。原Book容量任务未重启/重放；其18:00快照不冒称19:23时刻存活。后续仅可在重新保护/核验原源和独立审查新候选后决定新请求，不能继续使用本次票。
 
 证据：`.test-artifacts/w6-cli-ab-20261227/measurement-dispatch/v2/`、`measurement-diagnostic/`、`measurement-owner-observation/`、`measurement-cleanup-prerequisites/`、`measurement-remote-cleanup/`、`local-runner-cleanup-v3/`及`local-cleanup-final-lock-check.json`。旧拒绝版本、原始负退出和两层等待链均保留，不以“清理成功”覆盖失败测量。
+
+
+## 2026-12-27 run3 前置观察失败后异常收尾闭合；v4 仍非实测通过
+
+- run3 原 request `2f323bf5-ce0d-49c4-8305-247eccfbc09d` 只到 ordinal1 的前置命令观察，原件记录 `FileNotFoundError / errno2 / owned-tree.observe`；**0 个 capacity 结果，原 native01 wait 未证**。缺具体 traceback，不能认定唯一实际 syscall 根因。原失败、已消费票及缺失的 `transport-final.json` 均保留，不重放原请求。
+- **19:55:13** 新 remote-cleanup request `d0717038-6148-4c8a-af6b-c086d8cde614` 仅向原 owner31209/start8587221 发一次 pidfd SIGKILL。44项源及12项历史前后像相等、四锁和原 claim 的同身份释放、30条 close 与空 close_errors 均有原件。SSH15484 原 wait0/双EOF、外层工具exit0；独审 `PASS_REMOTE_CLEANUP_ONLY`，SHA256 `539c2a4d0af1e0a04ba2b91f6e4835b038f1011023a5ee43060bf47789012a42`。pidfd readiness 不补造原 owner/native wait。
+- 原 run3 SSH86546 由原 runner 实际取得 **exit9/双EOF**。**19:59:17** 新 local-cleanup request `65e05967-8947-4578-80ad-e7808d3a4fc1` 经独立源码/数据核验和新600秒票，只结束原 runner86545；未向 recorder86544、SSH86546或进程组发信号。主 owner 明确接受本固定对象的数字PID残余TOCTOU，不冒称它已消除或另获人类确认。
+- 原 recorder86544 实际取得 runner **wait-9/双EOF**；原工具session74813实际 **exit1**。原锁同identity可非阻塞排他取放且未改；三个指定PID在最终本机观察时均不在。独审 `PASS_ABNORMAL_CLEANUP_NOT_MEASUREMENT`，SHA256 `d8bfc73652bd0c0bc711abea06a58a92c8804d6d378f3284386e4d27f1c6c3d2`。这只关闭本次失败任务的异常等待/锁/进程收尾，不关闭测量或W6。
+- `measurement-v4` 已冻结并获得 Curie 独立源码限定通过：收紧到明确观察阶段的ENOENT/ESRCH或空task、同一持有pidfd已退出且无close/identity不确定时才返回原等待路径；原 `run/retain/retire/finish` 与真实wait责任保留。该审查的身份不冒用冻结消费者所要求的审核身份，**尚无v4实测，不宣称实际缺陷已复现修复**；随后Halley本人也完成完整bundle源码限定审查（SHA256 `df2ff604b15397b8afa87b2f798a5ab04c64946d7381af9911404db80aa8f976`），两份均非运行许可；新请求仍须符合fresh源与单次许可门禁。
+- 原handoff仍为**8包尚未完整签收**。W6资源/耗时、W7、真实长期窗口及生产门禁未因此关闭；未改产品或同伴源码、未新增测试用例、未部署、未删除任何测试产物或工作树。
+
+证据：`.test-artifacts/w6-cli-ab-20261227/run3-remote-cleanup/`、`run3-local-cleanup/`、`run3/parent-execution/parent-wait.json`、`run3-original-tool-session-wait.json`、`run3-local-cleanup-final-lock-check.json`及`measurement-v4/`（均相对同一证据根）。旧拒绝版本、失败原件及授权字节保留。

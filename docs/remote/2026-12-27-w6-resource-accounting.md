@@ -404,3 +404,11 @@ regular-FD逻辑length/allocated聚合由observer按`(dev,ino)`去重产生；�
 固定A/B任务`ee7dd75b-4e7d-4f22-9b7b-9ae9ad62bc82`只到两个B anchors，随后监护retain；本次**0次capacity**，没有可用的A/B耗时分布、目标RSS/FD样本或资源预算PASS。01原wait0及02的clean witness原stdout保留，但02原native wait没有恢复，不能补判exit0。已定位的静态线程退出竞态/诊断缺口仅为后续候选依据，不认定本次唯一根因。
 
 单独新票完成远端固定owner退出、44项source＋12项history前后像一致与实际锁/FD释放；原SSH实际wait9/双EOF，本机原runner实际wait-9/双EOF，原recorder外层exit1。独审`PASS_ABNORMAL_CLEANUP_NOT_MEASUREMENT`（`local-runner-cleanup-v3/result-independent-review.json`，SHA256 `68c3cbf058c125fffe86fa51ae42fa62442daa4074cc475cade47ef7a6f33146`）只关闭这次异常收尾，不关闭§12.1的真实CLI资源/性能补证。旧失败、原票、源和新诊断均未删除；不重放本次或把后续候选当作已运行。
+
+
+## 2026-12-27 run3 异常收尾及观察修正版边界
+
+- 新run3在ordinal1前置观察记录ENOENT，未产生capacity结果；checkpoint完成和原native wait仍未证。不能将collector或后续cleanup的exit0替代原生业务结果。
+- 19:55远端精确pidfd收尾和19:59本机精确runner收尾均有独审，完整等待链为原SSH **9**、runner **-9**、原工具 **1**；44源/12历史前后相等、四锁/原claim及本机锁收尾已证。原`transport-final.json`缺失错误和失败票保留。仅此异常收尾闭合，测量仍失败，完整W6不变。
+- v4有限源码修正覆盖已pin进程的观察链退出竞态，保留未知/close错误及真实wait；Curie与随后Halley本人均仅签源码范围，不冒用审核身份、不等于执行许可或实测修复。后续必须用新的独立合格输入和单次许可，不复用run3票，不以部分资源样本或逻辑预算替代真实结果。
+- 原件与独审：`w6-cli-ab-20261227/{run3-remote-cleanup,run3-local-cleanup,measurement-v4}/`（位于`.test-artifacts/`）；无新测试用例、产品修改、部署或证据删除。

@@ -1,11 +1,14 @@
-# W7 Q5：跨库 root 提交与恢复契约候选 v1
+# W7 Q5：跨库 root 提交与恢复契约候选（整合首次 IMPORT 联合修订）
 
 - Owner：Arendt；实际 thread `01a2b222-3d46-7ab1-be02-899c081b6c5b`；冻结时间 `2026-12-27T16:48:48.604219+08:00`。
 - **PROPOSED / SOURCE_ONLY / 经 Dirac 有限独审，可作候选存档；未实施、未执行、未验证平台耐久。** 本文不注册 v11，不提供可用执行 profile/迁移票，不关闭 Q4/Q6，不代表 W7 通过。
-- 原始设计阶段仅新增候选；本次只存档设计文档。ADR、Q1/Q2 v2、Q3 v1、历史源码/原件不变；未执行产品、候选、测试、远端、SQL或迁移。
+- 原始设计阶段仅新增候选；本次将有限独审通过的JP1–JP8落实到本文对应段落，仍仅存档设计。ADR、Q1/Q2 v2、Q3 v1、历史源码/原件不变；未执行产品、候选、测试、远端、SQL或迁移。
 - 本稿规定可实现的逻辑记录、责任和操作顺序，不提供可直接执行的 DDL/脚本。新名字均是候选接口/字段，不声称当前数据库已经具有这些表或状态。
 
 - 存档来源：`.test-artifacts/w7-archive-design-20261227/commit-recovery-q5-candidate-v1.md`，48,510 B，SHA256 `b6ae8c27aabd8612f87279662c8ce417b25292055c2ca5f3316512d1643db291`。实际独立reviewer为Dirac / `01a2b21a-9286-7862-a310-3bda28474d39`；审查SHA256 `9b158ad50ad7e343854ad552482f878b5b36770b6d7ed29f77391f2c6bf7f187`。仅PROPOSED/SOURCE_ONLY存档，不关闭Q5或其他实施门禁。
+
+- 联合修订来源：Q6 v2 `.test-artifacts/w7-archive-design-20261227/version-admission-q6-candidate-v2.md`，58,786 B，SHA256 `9422dbc9614d455cb52ee20b7307d2b332254536224b39d2cf0bce0a7a902089`；Dirac有限联合复审SHA256 `e4c7260f22d9e0cc0967aa5d36cc1fbff8b038f1dc74a07fb25af27a6d645c82`，Q6-B1为CLOSED_IN_JOINT_SOURCE_DESIGN。本次明确修订的原发布基线为49,000 B、SHA256 `a079a49263199e5e91c1abc0a102a8d461f075e40c81b7a9e105243ea4ddb4dd`，不改写原Q5审查历史。
+- 本次与 `2026-12-27-clipboard-version-admission-candidate.md` 同步记录联合设计；最终两份发布字节仍待有限publication复核。没有产品实现、平台运行证明、执行/迁移许可；Q4/Q6/Q7等未完成门禁仍保留。
 
 ## 1. 已读实际实现：可复用机制和不能照搬的部分
 
@@ -69,19 +72,19 @@
 | B 私有快照、A 私有预测像 | 原 owner 下的固定 snapshot handle；有界私有 control 目录 | 仅本操作预测/证据，权限同 source；不导出身份内容到报告；不是自动 restore 输入；计入 Q4/Q7 保留 |
 | `Plan` 控制记录，两份独立副本 | 同一个 op；下表完整 canonical 数据 | 先于 witness intent 固定；大小先验限额；不是新的业务 root/page kind |
 | source `ArchiveRootBinding` | 唯一 source SQL writer | 和分类/purge同一 source tx，SB0→SB1；正常业务不得改 lastRootOpID/root |
-| witness `ArchiveCurrent` | 独立 witness SQL writer | 初始 C0；只最终 Tx 才改 C1；包含 activeOpID/opSeq，防“同 root 但不同发布”混淆 |
-| witness `ArchivePending` 单个预置 slot | witness prepare tx | Plan ref/hash、B/A、C0/C1、精确 W 条件；source前耐久；final/abort tx 同时清 slot |
-| witness `ArchiveOutcome` 保留记录 | 同一个 final/abort tx | opID/opSeq、COMMITTED/ABORTED、原像对及决议；满额先拒绝下一 op，不自动删历史 |
+| witness `ArchiveCurrent` | 独立 witness SQL writer | 首次在I_PREP与W1 schema原子建立并填C0；已有W1模式用既有单例。仅最终决议可改C1，含activeOpID/opSeq |
+| witness `ArchivePending` 单个控制slot | witness prepare tx | 已有W1用既有slot；首次I_PREP在同一事务建schema并写本op PENDING/B/A/C0/C1/P_ref，提交前不存在独立schema准备态。决议同事务清active字段 |
+| witness `ArchiveOutcome` 保留记录 | prepare预留、final/abort决议 | 首次I_PREP创建本op RESERVED槽；已有W1在无DDL准备事务中使用已准入容量。最终同事务改COMMITTED/ABORTED，RESERVED不是成功；不覆盖旧终态 |
 | 原 witness 主行、runtime checkpoint | 唯一 runtime/maintenance owner | 与 Q5 pending/current 的变化同事务协调；绝不由另一 generic recovery 独立消费 |
-| reserve 文件/预置 DB 页 | 受控 allocator；与 source/witness所在卷绑定 | 普通业务不可借用；只本 op 的耐久收尾预算；不是可删除用户历史 |
+| witness `ArchiveCounter` 与reserve | 独立witness/受控allocator | 首次I_PREP要求Q5控制表全无，原子建立counter=1；以后q→q+1。真实物理reserve先批准，不把真实库提前DDL或page cap当作预留 |
 
-`Archive*` 是逻辑记录名，**不是本文执行或注册的表**。Plan 控制文件不加入 Q1 对象枚举；它有独立待审编码/长度合同、明确路径和双副本 ref，不准被业务查询读作 provenance/authority。一个根切换只能有一个 active pending；普通业务不分配 pending slot。
+`Archive*` 是逻辑记录名，**不是本文执行或注册的表**。Plan 控制文件不加入 Q1 对象枚举；它有独立待审编码/长度合同、明确路径和双副本 ref，不准被业务查询读作 provenance/authority。一个根切换只能有一个 active pending；普通业务不分配 pending slot。 首次I_PREP的W1主表、Layout、Current、Pending、Counter和本op Outcome槽必须一起提交；已有W1的ONLINE/bridge模式使用完整既有schema，不能临时补表。
 
 ### 3.4 Plan 字段候选（顺序即待审 canonical 顺序）
 
 | 字段 | 类型/来源与校验 |
 |---|---|
-| format, binding | `w7-q5-plan/1`候选字符串；H 等于真实 witness binding；不是产品格式版本 |
+| format, binding | 普通ONLINE为`w7-q5-plan/1`；IMPORT及bridge为`w7-q5-import-plan/1`，按下方显式变体解析；H等于真实witness binding；均不是产品格式版本 |
 | opID, opSeq, kind, mode | 唯一非零 UUID、D+；kind=IMPORT_V10/APPEND_COW/REPACK_EQUIVALENT；mode=MAINTENANCE/ONLINE；v1不含COPYSET_CHANGE/GC/RETIRE |
 | captureOwner | incarnation/publicationSeq/sourceMutationSeq；真实进程 token，只用于同进程 final gate |
 | beforeWitness, beforeRuntime | W0；V0或维护显式 null，不能伪造 online clean |
@@ -95,6 +98,24 @@
 
 Plan 的两个实际文件均完整核 bytes/EOF/摘要，且彼此一致。`ArchivePending` 保存 Plan ref 加恢复必须的有限标量 B/A/C0/C1，不能只存文件路径；外部Plan不可读时不得猜测推进。witness 对 opID/opSeq 和全部旧条件做 exact CAS；摘要作绑定，不免除 typed 字段和真实源检查。
 
+**联合IMPORT扩展。** 上述通用字段由普通ONLINE `w7-q5-plan/1` 使用；首次与bridge重提改用 `w7-q5-import-plan/1`。旧format不默许DDL或额外字段，新format未知即拒绝。首次另需`import.prepare.atomic-codec.1`，专用恢复另需`recover.import.dual-schema.1`能力。
+
+| 新字段 | 联合合同 |
+|---|---|
+| prepareVariant | FIRST_IMPORT_ATOMIC_CODEC / BRIDGE_REIMPORT_DML_ONLY；后者禁止DDL |
+| witnessBefore | D0/schema摘要、WB保留像、R0完整值、L0及位置/句柄身份；bridge为既有W1终态及原Outcome引用 |
+| witnessSchemaTarget | 完整D1定义/schema-only摘要、固定W1 state codec及控制表定义，不接受自由SQL |
+| codecTransformID | 首次legacy-witness-to-w1-atomic/1；bridge为none |
+| controlAllocation | Current/Pending/Counter单例、本op Outcome RESERVED槽及字段/容量约束，由Plan+P_ref精确派生 |
+| counterBootstrap | 首次明确ABSENT→1，要求全部Q5控制表原本不存在；bridge按实际q→q+1 |
+| legacyPreservation | 除main row声明转换外，D0既有schema/全部行和外部旧对象的保留清单 |
+| witnessPeakBudget | DDL/shadow/同时新旧表、rollback journal、决议/恢复和失败证据实际空间 |
+| terminalPolicy | KEEP_W1；IMPORT的B分支为BRIDGE_RECOVERY_ONLY |
+| recoveryDecoderSet | 固定D0/D1 decoder和driver/VFS/bundle；不得用普通open代替 |
+
+先固定WB、schema-only D1摘要和typed目标模板/B/A/C0/C1/opID，再封口Plan得P_ref；Pending由模板加P_ref派生。不得把包含自身P_ref的完整WP hash再放回Plan。实际WP/WF整库hash是结果证据，不替代logical CAS，也不修改原批准Plan。
+
+
 ## 4. 状态图、锁和 Q3 接口
 
 ```text
@@ -106,6 +127,8 @@ Process coordinator:
  PENDING_SOURCE --source known A--> PENDING_DECISION
  PENDING_DECISION --W_FINAL durable + IO joined--> INSTALL_C1 --> READY
  PUBLISHING/PENDING_* --unknown/close fault--> RECOVERY_REQUIRED
+ PENDING_* --B + IMPORT abort--> BRIDGE_RECOVERY_ONLY
+ PENDING_* --B + ONLINE abort + known close--> READY(C0)
 
 Witness authority:
  CURRENT(C0), no pending
@@ -122,21 +145,46 @@ Lock order：`runtime close/read-activity guard -> WriterGate -> short ViewMu`�
 
 - `CaptureQuiescentSource()`：唯一owner下持 WriterGate，确认 no pending/poison/closing，取得B、W0/V0/SB0及Q3 token。source与mailbox都用原有image FD，不另开关同inode描述符。
 - `EnterPublishing(expectToken, expectB)`：最终 WriterGate内重新核全部值及 sourceMutationSeq。短持ViewMu置PUBLISHING，不安装C1。source/history组合读、fresh root lease、所有业务writer从这时起排队或明确BUSY；已持旧lease的**纯历史快照查询**可继续。
-- `PrepareArchiveIntent(M)`、`ApplyArchiveSourceOnce(M)`、`DecideArchive(M,branch)`：三个独立持久边界；调用者仍是同一个WriterGate owner，不能通过嵌套普通 `BeginTx` 再抢gate。
+- 已有W1使用`PrepareArchiveIntent(M)`；首次使用`PrepareFirstImportAtomicCodec(M)`，不能落到无DDL的普通T_PREP。其后`ApplyArchiveSourceOnce(M)`与`DecideArchive(M,branch)`仍是两个独立持久边界；同一WriterGate owner承担责任，不嵌套普通BeginTx重抢gate。
 - `InstallCertifiedRoot(M,C1)`：W_FINAL 完整耐久、真实source=A、同操作全验证证据/关闭状态均通过后，短持ViewMu安装C1并 publicationSeq+1。这时才有Q3 CertifiedRootView；不从Plan的validated flag加载证书。
 - `MarkRecoveryRequired`：未知状态阻断新业务，不自动 `defer READY`。长I/O可能超deadline时留真实责任，不能因取消释放正在使用的lease。
 
 所有 source SQL mutator（包括mailbox、schema改动、可能改物理像的尝试）参与同一gate和单调 sourceMutationSeq。旧运行时目前没有完整这个接口，必须新增并审查所有入口；**漏一个绕gate的writer就不允许在线模式**。普通Q3快照lease不等于source读写锁。
 
-## 5. 首次 IMPORT_V10：明确的停写维护阶段
+## 5. 首次 IMPORT_V10：专用原子I_PREP与停写维护
 
-1. 独立批准维护窗口；原Store/业务owner真实关闭并确认其所有任务结束。由唯一维护owner持 source+witness 两个OS leases；不杀进程抢锁、不按时间偷锁。
-2. 要求现有clean witness、sidecar-free source、精确B、旧receipt binding/head选择关系；识别其他pending则先阻断，不能堆叠migration。
-3. 保持旧v10所有source/两个副本和pins；按Q1/Q2的SelectedOld完整构建初始C1及origin，不能从catalog取并集。构建/预测/验证流程同后文，但此维护窗口内不允许业务写。
-4. T_SOURCE 同时应用**将来另审的新schema/fence与SB1**。Q6尚未确定生产fence，因此这里不命名“v11”，也不能实际执行本分支。预测像必须包含真正DDL后的全部bytes，不能把schema写入放到提交之后。
-5. W_FINAL维护分支结束为clean，source=A、current=C1。全部真实关闭后才允许新版本走全F0–F5启动。没有独立恢复包/旧reader拒绝证明不准迁移。
+首次IMPORT是明确的联合协议变体，**不是§6 ONLINE无DDL T_PREP的隐含例外**。其顺序为私有准备→I_PREP→一次T_SOURCE→DML-only T_DECIDE。真实witness上不存在提前DDL、但还没有pending的准备态。
 
-这一次维护停写不推广为每次COW的前提。B备份并不授权启动旧binary；A已提交后，任何逆迁移是Q6另审事务且须保留全部新增历史，不能自动回滚。
+1. 独立批准维护窗口；原Store/业务owner真实关闭、等待结束。维护owner持原source+witness两OS leases，保留guard，不杀进程或按时间抢锁。
+2. source为精确B，旧receipt binding/head/SelectedOld完整验证；WB必须是批准的完整legacy schema D0、原行清单L0和唯一主行R0=(1,b,r,clean,D_B)，Q5控制schema全不存在；旧pending/runtime/admission残留均阻断。
+3. 旧v10 source、两副本、原pins及旧行完整保留。私有B预测A、构建并验证C1/Plan/双副本、准备物理reserve；不在真实witness预建表。A预测已包含S1 critical index、source envelope、SB1和真实迁移内容，不留待source提交后补fence。S1/W1仍是候选codec，不注册v11。
+4. `PrepareFirstImportAtomicCodec`在一个BEGIN IMMEDIATE中重核D0/R0/L0/控制名称不存在/source=B；建立固定shadow主表，写派生RP；在同一事务换成W1主表并建Layout/Current/Pending/Counter及本op Outcome RESERVED。验证完整D1、无shadow、所有旧行/DDL除声明转换外不变，取消检查后Commit至多一次。nil Commit加平台DB/journal/目录barrier全部已知后才允许T_SOURCE。
+5. T_SOURCE仍只执行一次，原行/typed tuple及最终A精确一致；提交后T_DECIDE只做D1内DML。A分支换C1；B分支保留C0但成为桥态，不等于普通READY。未知Commit/close/journal均走§11，不重跑I_PREP或source。
+
+### 5.1 WB/WP/WF：schema、行与槽的原子关系
+
+B/A是source像，D_B/D_A是source checkpoint摘要；不要混同witness整库hash。WB保留像和schema/行清单是独立来源；RP仅将原主行r→r+1、clean→w7q6-pending，id/binding与digest=D_B不变，其他legacy行/DDL完整保留。原R0保存在WB/Plan来源，不能另造第二行id=1。
+
+| 状态 | Schema/主行 | Current / Pending / Outcome / Counter | 准入 |
+|---|---|---|---|
+| WB | D0；(1,b,r,clean,D_B) | Q5控制schema全无，原L0完整 | 原legacy合同；未决/未知时不擅自启动 |
+| WP | D1；(1,b,r+1,w7q6-pending,D_B) | legacy C0 / 本op PENDING M / 本op RESERVED / 1 | 仅专用IMPORT恢复 |
+| WF_COMMITTED | D1；(1,b,r+2,w7q6-clean,D_A) | C1 / EMPTY / COMMITTED / 1 | 完整新准入后才业务 |
+| WF_ABORTED_BRIDGE | D1；(1,b,r+2,w7q6-clean,D_B) | legacy C0 / EMPTY / ABORTED_BEFORE_SOURCE+BRIDGE_RECOVERY_ONLY / 1 | 仅桥态入口，不READY |
+
+D1=不变的D0对象+W1主表定义+固定控制定义；不覆盖旧catalog/head来冒充其原先就指向C1。依赖重命名若产生未声明变化，事务内验证失败就不提交；未支持D0/profile不能把DDL挪出事务。r留够本次及规定后续转移空间，溢出前拒绝。首次opSeq由明确ABSENT→1，同步提交；后续不重置。
+
+### 5.2 决议与桥态
+
+T_DECIDE在同一事务CAS完整D1/RP/Pending M/Current C0/Outcome RESERVED/counter及实际source分支，更新主行、Current、Outcome并清Pending，禁止DDL。IMPORT_ABORTED是`ABORTED_BEFORE_SOURCE + kind=IMPORT_V10 + admissionDisposition=BRIDGE_RECOVERY_ONLY`的组合展示名，不新增冲突的主decision枚举。
+
+- A/C1完整：WF_COMMITTED；未知收尾不抹掉提交事实。
+- B/C0完整：WF_ABORTED_BRIDGE；保留D1/W1、旧Outcome和所有原件。保留C0仅是authority未推进，不能据此启动普通legacy或W7业务。
+- I_PREP根本未提交且确认完整WB+source B：PREPARE_NOT_COMMITTED，不伪造持久opSeq/ABORTED槽；实际关闭后才交回原legacy管理责任。
+
+`InspectImportBridge`只读；`BeginNewImportFromBridge`必须新opID/独立批准、新Plan及重新验证B/A/双副本，variant=BRIDGE_REIMPORT_DML_ONLY，既有D1内q→q+1、预留新Outcome并建立新Pending，不做DDL、不覆盖旧Outcome、不自动重试。`RestoreLegacyAdmissionFromBridge`本联合版本明确拒绝REVERSE_CODEC_PLAN_REQUIRED；回旧业务需另审完整逆codec/两像/保留计划，不借本票执行。
+
+一次维护停写不推广为正常COW前提。B备份不授权启动旧binary；A已提交只能前向或阻断，不可丢弃新增历史回旧版。
 
 ## 6. 后续 ONLINE COW：从捕获到发布的精确流程
 
@@ -155,18 +203,20 @@ v1选择有限的字节一致捕获暂停，**不声称现有SQLite backup API�
 - C1的副本文件/Plan按第8节耐久发布；以B、预测A、真实双副本完整执行F0–F5，得到**本操作内候选证明**，尚不是Q3可查询证书。
 - 构建期间允许普通业务继续写source。如此时新写发生，不尝试把它们“合并进”旧plan或重做一部分delta；最终一律PREPARE_STALE。
 
-### O2 最终前置检查与 T_PREP（witness）
+### O2 最终前置检查与 T_PREP（已有W1，禁止DDL）
 
-重新取得WriterGate。要求incarnation/publicationSeq/sourceMutationSeq、C0/SB0、W0/V0、完整B、schema和路径身份全部与捕获一致；原gate内确认无SQL/子任务未知。任一不同，**在pending前**退出PREPARE_STALE，不改source/current，未引用候选原样保留。
+本节仅用于已有完整D1/W1的ONLINE或经独立批准的BRIDGE_REIMPORT_DML_ONLY；首次IMPORT必须走§5 I_PREP，不把其DDL混入本事务。
 
-通过后置PUBLISHING；复核C1根、双copy/policy/Plan实际文件及完成的全验证证据、reserve/保留额度。短事务 T_PREP：
+重新取得WriterGate，要求incarnation/publicationSeq/sourceMutationSeq、C0/SB0、W0/V0、完整B、schema/路径身份与捕获一致，无SQL/子任务未知。任一不同在pending前PREPARE_STALE退出，不改source/current，候选保留。
 
-- exact CAS witness主行W0、current C0、V0、预期nextOpSeq、pending slot空、无其他legacy marker。
-- 同一事务分配opSeq、写完整pending M、移除**精确V0**（维护原本无V0），主行变 `Wp=(binding,r+1,running,B.digest)`；**current仍C0**。
-- 不新建/扩大schema；所有预置记录/容量已先准入。nil Commit与该平台DB+目录barrier都成功才算 W_PREP_DURABLE。
-- 若Commit未知，不触碰source；先按第11节判定witness实际状态。nil Commit后路径校验/Close错也不是“未开始”，保留pending/责任。
+通过后置PUBLISHING，复核C1、双copy/policy/Plan/同op全验证、reserve和新Outcome槽容量。一个DML-only T_PREP：
 
-online中的Wp不是普通fresh admission，不新建可被generic recover误消费的admission记录。任何新/旧通用runtime恢复遇到Q5 pending都必须拒绝，具体旧版覆盖仍Q6门禁。
+- exact CAS W0、完整D1、Current C0、实际Counter q、空Pending和V0（bridge无V0）；不得创建缺失schema来修复它。
+- q→q+1，写Pending M及本op Outcome RESERVED，移除精确V0；逻辑Wp=(binding,r+1,running,B.digest)，W1物理state=w7q6-pending，Current仍C0。RESERVED不表示已提交source。
+- **不新建/扩大schema、不换codec**；只在先前准入容量内DML。nil Commit和平台DB/journal/目录barrier全部已知才W_PREP_DURABLE。
+- Commit未知不碰source，按§11识别现状；nil Commit后路径/Close错也保留pending和责任，不假装未开始。
+
+在线Wp不是普通fresh admission；旧generic runtime/admission恢复不得消费它。桥态重提必须新op/新批准，不能从旧Outcome重放。
 
 ### O3 T_SOURCE（唯一source SQL事务）
 
@@ -186,7 +236,7 @@ online中的Wp不是普通fresh admission，不新建可被generic recover误消
 
 - exact CAS Wp+pending M+current C0；同一witness事务设置current C1/activeOpID，写OUTCOME(COMMITTED)，清pending，主行→Wf；不得先清marker后另事务更新root。
 - 在线成功 Wf=`(binding,r+2,running,A.digest)`，同事务建立 V1=`(r+2,A.digest,A.digest)`。witness admitted interval在此明确刷新；更新真实runtime owner.record/latest，使下次普通业务invalidate/publish使用新的元组。
-- 维护成功 Wf=`(binding,r+2,clean,A.digest)`，无runtime/admission marker。重启恢复也一律在无业务owner时结束clean，而不是复活死亡进程的running token。
+- 维护成功 Wf=`(binding,r+2,clean,A.digest)`，无runtime/admission marker。重启恢复也一律在无业务owner时结束clean，而不是复活死亡进程的running token。 这些是逻辑状态；W1在线终态编码w7q6-running、维护终态w7q6-clean、待决编码w7q6-pending。必须使用W1 adapter，不能把prefixed值交旧generic helper。首次IMPORT的B终态依§5.2为BRIDGE_RECOVERY_ONLY，不走READY(C0)。
 - nil Commit仅说明DB提交已知；必须满足第8节平台barrier才给DURABLE。之后完成本op临时句柄/任务收尾；短持ViewMu安装Q3 certificate并publicationSeq+1，再READY。
 
 若已知W_FINAL提交但临时Close/目录barrier/回包失败，保留“决议已记录、耐久或收尾未完成”的事实，禁止caller重跑。current可能已是C1但memory仍RECOVERY_REQUIRED；不要因错误把W_CURRENT回C0。操作最终回包缺失仅丢失确认，不撤销提交。
@@ -247,8 +297,8 @@ T_PREP和T_FINAL在witness单库，T_SOURCE在identity单库，各使用固定SQ
 
 ### 9.1 安全性的先后条件
 
-- 所有恢复必需标量和Plan已完成耐久T_PREP，才允许source mutation。因此source完成后磁盘耗尽，即使T_FINAL不能写，旧pending已足以让新业务fail-closed；不要求再写一个“失败marker”才能安全。
-- pending slot、current行、final outcome额度在独立schema准备阶段预置；正常op不得临时DDL/无限增长。已有未终结pending不得让新op占位覆盖。
+- 所有恢复必需标量和Plan已完成耐久T_PREP（已有W1）或I_PREP（首次IMPORT），才允许source mutation。因此source完成后磁盘耗尽，即使T_FINAL不能写，旧pending已足以让新业务fail-closed；不要求再写一个“失败marker”才能安全。
+- 已有W1的ONLINE/bridge要求完整schema及槽容量先准入，T_PREP只DML。首次IMPORT不在真实库做独立schema准备：私有预测/实际reserve先完成，控制schema、Current、Pending、Counter、本op Outcome RESERVED全在I_PREP同一事务建立。无合法的schema已改、pending未建准备态；已有未终结pending不可被新op覆盖。
 - witness清pending、换current、写outcome必须一个事务；任一FULL/IOERR不得只留下无pending的混合authority。
 - 决议写不进去时保留source A、pending和两个root/Plan，暂停新业务并报空间/恢复需要；绝不删旧历史、清日志或重跑source求成功。
 
@@ -267,6 +317,8 @@ Reserve_witness >= max(extra_blocks(T_PREP), extra_blocks(T_FINAL),
                    + required_journal_and_metadata_margin
 ```
 
+首次IMPORT另算`PeakWitnessDB=max(D0原库, D0旧主表+shadow新主表+新控制schema/记录+B-tree/overflow峰值, D1及后续决议峰值)`；`NeedPrepare`包括额外实际分配、I_PREP rollback journal、VFS临时空间和目录metadata；`NeedFinish`覆盖B/A决议、pager恢复和必需关闭；`NeedRetain`覆盖WB、Plan及失败journal/两像。不能只看最终D1小于1MiB，不自动提高旧上限。缺额必须在I_PREP前拒绝，不能删旧行或把DDL移到独立准备阶段。
+
 overlap按真实生命周期去重，不把已占old-history排除出卷总容量；压缩/稀疏逻辑length不能冒充allocated。预置page/freelist和专属真实分配reserve可降低缺额风险，但文件系统COW、journal metadata、配额、其他writer抢空间使“绝对总能提交”不成立。严格保证需要平台allocator可提供的实际预留合同；没有时只承诺**失败不丢authority/不重放**，不承诺满盘仍一定自动恢复成功。
 
 reserve只可由专用受控allocator用于预定义metadata收尾，不能给普通COW或业务借用。释放reserve腾空间本身也可能需要目录barrier；失败照样BLOCKED。若当前只支持普通reserve文件，则标明其可用性限制，不能称为强隔离reservation。预算不足最迟在T_PREP前拒绝；T_PREP之后不能通过放宽上限继续。
@@ -280,7 +332,7 @@ Q4还须计：旧v10两侧最多160 pins、Q3 retained views/contexts、全Q2排
 - `sourceTxn = NOT_STARTED / ROLLED_BACK_KNOWN / COMMITTED_KNOWN / UNKNOWN`。
 - `witnessDecision = NONE / PENDING / COMMITTED_RECORDED / ABORTED_RECORDED / UNKNOWN`。
 - `durability = NOT_PROVEN / COMPLETE / UNKNOWN`；`cleanup = COMPLETE / FAILED_KNOWN / UNKNOWN`。
-- `viewInstalled` boolean、opID/opSeq、C0/C1及实际before/after证据refs；不得把unknown填false伪装没发生。
+- `viewInstalled` boolean、opID/opSeq、C0/C1及实际before/after证据refs；另带kind/admissionDisposition。IMPORT_ABORTED按§5.2映射，Outcome RESERVED非终态，UNKNOWN不能填false伪装未发生。
 
 按旧opID查询保留outcome只说明该次历史决议；若后续合法op已发布C2，不能要求current仍是C1或把它恢复成C1。只对当前activeOp/pending运行恢复选路；已终结op不重新消费，返回历史状态及当前authority的区别。
 
@@ -289,8 +341,8 @@ Q4还须计：旧v10两侧最多160 pins、Q3 retained views/contexts、全Q2排
 | 取消/错误点 | 确定动作 |
 |---|---|
 | 捕获/构建，pending尚未写 | 停本op/收尾；C0业务继续；保留候选证据，不回放 |
-| T_PREP提交未知 | 不执行source；有限只读重查同witness记录，未能确定则RECOVERY_REQUIRED |
-| W_PREP已知、T_SOURCE未开始 | 在同owner预算内可按精确B完成T_ABORT；无法完成则保留pending |
+| T_PREP/I_PREP提交未知 | 不执行source；真实活动结束后专用判定。首次仅接受WB/WP/WF，未知不重做DDL；未能确定继续RECOVERY_REQUIRED |
+| W_PREP已知、T_SOURCE未开始 | 按精确B完成DML决议或保留pending；首次IMPORT为桥态，ONLINE才可在已知收尾后READY(C0) |
 | T_SOURCE进行中/Commit返回错误 | 等实际SQL活动结束并判B/A；context取消或sql.ErrTxDone不是rollback完成证明 |
 | source=A（无论取消） | 不再听从“撤销为旧root”；用独立有界finalization责任完成witness或保留pending；不发新的业务操作 |
 | W_FINAL已记录、后续错误/回包丢失 | 保留COMMITTED轴，不重复T_SOURCE；按opID查询结果/恢复收尾 |
@@ -305,10 +357,11 @@ v1是in-process SQL/文件协议，**不启动native/helper/业务child**。若�
 
 新版本必须在普通 `beginGuardedOpen/prepareGuardedOpen` 和schema/业务写入口前识别Q5当前/待决记录。取得source和独立witness真实leases，确认无活owner，验证Q3路径/两副本与既定Q6格式；**不是通用startup自动清marker**。
 
-恢复先完成witness自身pager恢复并读到自洽事务状态；source仍不开普通业务连接。witness未知或Plan缺失/不匹配都不能开始source应用写。真实恢复能力需要另批profile；本轮只规定算法。
+恢复先完成witness自身pager恢复并读到自洽事务状态；source仍不开普通业务连接。witness未知或Plan缺失/不匹配都不能开始source应用写。真实恢复能力需要另批profile；本轮只规定算法。 首次必须由`RecoverImportCodecTransition`分派，能力含import双schema decoder；从实际D0/D1及控制记录区分WB/WP/WF，不先跑普通beginGuardedOpen/consumeAdmission。
 
 ### 11.2 sidecar-free 与热journal两分支
 
+- 首次I_PREP的witness可能含DDL journal：先保留实际DB/journal/目录证据，用固定SQLite/VFS **pager-only恢复**结束原事务，再关闭/完成barrier并识别WB/WP/WF。不得重跑I_PREP、CREATE IF NOT EXISTS补表或DROP残shadow。无journal仍半schema/错槽/错op则BLOCKED_SCHEMA_OR_RESULT；不存在可准入的schema-only阶段。没有匹配profile继续阻断。
 - 无sidecar：原owner方式取得完整S；pending下只接受S=B或S=A，还必须SB/schema/两库存在性及相关完整root对应。
 - 热DELETE journal：**新增** `RecoverPagerOnly`，当前 `openFenceImage` 不支持。先保留并固定实际DB/journal元数据、原始证据和同卷私有副本；只在受控固定SQLite/VFS下，以恢复专用连接允许原pager原子恢复，不调用schema迁移、classification、purge或业务SQL。返回/真实关闭/barrier完成后再次取得sidecar-free S，并且只接受B/A。
 - 该pager过程可能写DB/删除原journal，属于将来明确的恢复写范围，不是假称只读；恢复自身中断可再次进入**pager恢复**，不是重放应用事务。未有平台/driver崩溃证明前热journal分支不启用，保持BLOCKED_HOT_JOURNAL，不以复制预测A覆盖原DB。
@@ -319,6 +372,8 @@ v1是in-process SQL/文件协议，**不启动native/helper/业务child**。若�
 ```text
 valid pending M and actual S == B and source binding == SB0:
     validate retained C0 and B; decide ABORTED_BEFORE_SOURCE(C0)
+    if kind == IMPORT_V10: admissionDisposition = BRIDGE_RECOVERY_ONLY
+    else if ONLINE and closure known: READY(C0)
 valid pending M and actual S == A and source binding == SB1:
     validate C1 F0–F5 against actual A + retained old selection/delta;
     decide COMMITTED(C1)
@@ -330,7 +385,11 @@ no pending but source/current/outcome disagree:
     BLOCKED_INVARIANT; never infer by largest epoch or redo business
 ```
 
-恢复决议在同一个witness事务内 CAS pending M/Wp/current C0，写outcome/current并清pending；死owner的结果一律结束clean，revision=r+2，digest选B或A，无runtime/admission残留。只有同一仍活跃原owner且SQL明确未执行/已回滚时，T_ABORT可以选择running+B并建立精确runtime checkpoint，恢复READY(C0)；不能拿旧incarnation给新进程用。
+恢复决议在同一个**无DDL**witness事务内CAS完整D1、pending M/Wp、Current C0、Outcome RESERVED及Counter，更新同一Outcome/Current并清Pending；死owner结束逻辑clean（W1为w7q6-clean）、revision=r+2、digest选B/A，无runtime/admission残留。仅已W1 ONLINE的同一活owner且SQL已知未执行/回滚，才可选择running+B/runtime checkpoint后READY(C0)；首次IMPORT不适用这个READY规则，也不复活旧incarnation。
+
+首次Commit未知在活动真实结束后只判一次结果分支，不重调DDL：完整WB+sourceB+控制表全无→PREPARE_NOT_COMMITTED，不伪造持久opSeq/Outcome；完整WP+B→专用B决议为桥态，原Commit失败/未知后不自动T_SOURCE；完整WP+A→仅前向；完整WF→返回同op既有决议与收尾；混态/错槽/第三像→BLOCKED。观察失败可在新恢复会话继续读实际状态，但不能重交原DDL/业务。
+
+无pending的WF_ABORTED_BRIDGE走InspectImportBridge，只有新op/新批准的BRIDGE_REIMPORT_DML_ONLY才能再次IMPORT；原票不重放。已确认WB未提交不是桥态；原legacy管理责任的交回仍要实际关闭完成。
 
 source=A但C1损坏/缺一副本：**BLOCKED而非回C0**，原source已经迁出；修复是另授权流程。source=B也不能删候选根，只可将其记为未引用。恢复要验证既定两像/Plan，不以重复执行classifier重新“得到”A。
 
@@ -341,8 +400,8 @@ source=A但C1损坏/缺一副本：**BLOCKED而非回C0**，原source已经迁�
 | snapshot/COW任一文件未写完 | 无pending，current C0，source旧/后来合法新像 | 新业务仍用旧authority；残留不选为root，无自动GC |
 | 一副本已发布/另一未完或Plan未耐久 | 同上 | 不进入T_PREP，保留两侧实际状态 |
 | 两侧ready、T_PREP尚未调用 | 无pending | 原op未改source；不能仅看到Plan就执行 |
-| T_PREP提交中/回包丢失 | W0无pending，或精确Wp+M；witness可能热journal | pager决议witness后读取；无pending且source=B为未进入；有pending转两像函数；不得先跑source |
-| W_PREP durable、T_SOURCE前 | pending，source B | 可持锁验证B后T_ABORT，C0 |
+| T_PREP/I_PREP提交中/回包丢失 | 普通为原状态或Wp；首次为WB/WP/WF或hot journal | 先专用pager/decoder后判定；首次不重做DDL，半态拒绝；source未准入前不执行 |
+| W_PREP durable、T_SOURCE前 | pending，source B | 精确B可DML中止；首次为WF_ABORTED_BRIDGE，ONLINE才可按收尾条件READY(C0) |
 | source SQL中/Commit未知 | pending，source可能journal/B/A/其他 | 先真实结束或pager-only恢复，再两像；不调用应用mutation |
 | source nil Commit，未完成source barrier/后验 | pending，通常A但耐久未证 | 重验actual/barrier，A才前向；未知不签成功 |
 | source A耐久、T_FINAL之前 | pending，current C0 | 完整C1后T_FINAL C1；取消不能退C0 |
@@ -361,7 +420,8 @@ source=A但C1损坏/缺一副本：**BLOCKED而非回C0**，原source已经迁�
 3. Q2须接受“gate外预测像全F0–F5 + 同op真实delta逐条相同 + gate内实际A整像相等”的组合实现；F5仍核实际末态。若独审要求在gate内再全扫所有历史，应明确额外暂停成本并回Q4，不隐瞒为零开销。
 4. Q3 `CertifiedRootView`仅在W_FINAL耐久和收尾已知后生成；old RootReadLease可完成指定旧快照，当前业务结果必须核同一WriterGate下publicationSeq。Q5 pending期间不允许新的source/history混合读。
 5. 重启不加载disk certificate作为信任；完整F0–F5及独立witness当前绑定重建新incarnation。持久opSeq不能替代独立防回滚来源，source+witness一起被回滚仍超出本稿根信任；沿旧Q6限制。
-6. 不使用“新marker存在，所以所有旧reader都会拒绝”的假设。legacy openWitness只识别有限字段/state，精确schema检查的路径又不同；必须由Q6覆盖所有旧版本/入口。本文不安排一个未经证明的新state字符串解决兼容。
+6. 不使用“新marker存在，所以所有旧reader都会拒绝”的假设。Q6候选S1 critical index与W1 state域是已有限独审的双拒绝面设计；新adapter与所有旧版本/入口/平台真实拒绝证据仍必需，不能凭字符串自称运行通过。
+7. 本文已将Q6 v2 §9.1–9.10和JP1–JP8联合设计落实：首次I_PREP原子codec/槽，已有W1无DDL，专用IMPORT Plan/decoder与B桥态。此为明确的正文修订，不声称旧Q5或原独审自动包含该合同；两份最终发布字节仍需publication复核。
 
 ## 13. 已定决定、实现门禁与剩余工作
 
@@ -373,7 +433,7 @@ source=A但C1损坏/缺一副本：**BLOCKED而非回C0**，原source已经迁�
 | 在线预测适配 | 原owner连接的RootSwitchTx、静止B精确复制、物理A可重现证明、所有source mutator归gate；实际tuple对比可定位 | ONLINE执行 |
 | 平台barrier与pager | 每平台具体VFS/FS/handle函数、热journal纯pager恢复、掉电各切点真实证据 | 该平台执行；不满足fail-closed |
 | Q4 | 实际snapshot暂停、发布窗口、排序/双副本/旧pins同时资源、满盘和reserve额度；非自动放大1MiB/64FD | 任何可执行profile |
-| Q6 | 新schema/fence与所有旧reader最早拒绝、恢复制品和不可无损回退条件 | 产品接入/首次迁移 |
+| Q6 | S1/W1及首次IMPORT联合设计已有限独审；完整codec/DDL、旧制品/入口/平台拒绝与恢复制品、不可无损回退仍须落实 | 产品接入/首次迁移 |
 | Q7 | 控制outcome/孤儿候选/旧前后像保留与归档容量政策 | GC/长期容量；当前不删 |
 
 后续真实验收应逐一定位第11.4表的持久切点，复核实际DB/对象/父wait/结果轴；本轮没有编写测试用例或运行故障实验。Dirac独审通过也只代表这个设计候选可继续细化，不代表Q5 runtime proof、W7或迁移许可。

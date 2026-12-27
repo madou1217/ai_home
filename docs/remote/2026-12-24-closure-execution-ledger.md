@@ -871,3 +871,14 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 新自然窗口仍待三条特定消息的真实永久退役确认；AWS既有失败原件及远端结果未知保留。本轮未改产品源码、写测试用例、操作业务/生产或升级全局权限，未撤销同伴改动。完整handoff与W6/W7不能由这些文档及历史观察关闭。
 
 新证据限`.test-artifacts/w7-archive-design-20261227/`及原`status-refresh-design/`；各候选/失败/许可均保留，ignored证据不入库。本检查点与候选文档分开scoped commit，送达以独立push/remote-main回执为准。
+
+
+## 2026-12-27 16:37 第三批原件/日志签收与Q3稳定读取候选存档
+
+- 新只读status request `1a973497-703f-498c-9baa-ba4c5ab1f277`仅执行一次，**16:29:15.7109826 +08:00**核对原Book boot、supervisor743374/start1084033592和controller743376/start1084033597；当次已到第四批1711970/start1085268679且live，未见supervisor-final。handle的18008行、b9003/c3与第四批597仅自报，不作为数据库容量或报告时刻存活证明。父observer40287/runner40292实际wait0/reaped，SSH40297 wait0/双EOF与claim释放经独审，review SHA `dc7f3f3160ed1191236426b4f32b5ecd5330899694c6a6bb5800a3014e9d981d`。旧latest观察指针另存后更新，未重启或重放。
+- 第三批收取v1因MD残留第二批代数被BLOCKED，未执行并原样保留；v2限定修正后获独审，新request `ff6ed137-0942-4413-9311-707732bb5f28`在新600秒许可内仅执行一次。父observer50208/runner50210实际wait0/reaped、SSH50211 wait0/双EOF及claim释放均相符。5件原bytes与base64提取一致；gzip **1,465,622 B**，SHA `8998db09f666a0a90b0fd88a62d6d1fe025efbca68054b39843b085c53fffbce`。原receipt记录start6003、requested=completed3000、generation=lastCommitted9003；其原完成时间为16:14:23.96336414 +08:00，不与16:33收取时间混淆。
+- 独立结果review `PASS_THIRD_BATCH_ARTIFACTS_AND_LOG_SEMANTICS_ONLY`，SHA `bdb65b3bc6ede0584d708362f5c1f22ec562b245359ef394cb1a98209b1d2620`：gzip CRC/EOF、21000事件、6004–9003连续3000轮、每轮7事件及阶段语义通过。本批3000个exchangeID与前两批无交集，三批共9000个不同ID/63000事件；这是日志进展，不是直接清点归档行、原producer外部wait、262144目标或完整W6通过。confirm/commit响应的旧代数按原producer语义保留，不误报漏提交。
+- W7新增[稳定读取协议候选](../architecture/2026-12-27-clipboard-stable-read-protocol-candidate.md)，单路径提交`a336d5427e87c009a379982d657bbf979e3e9db4`并已核对远端送达。实际独审Dirac，源候选review SHA `318cc3d6d8ef84ab40a0939719125d6a8f600846f0953e557afee8a2643220dc`，发布review SHA `bc078fef24437d22e08a54d650e662cb6aa1a90366a04bb4c6f1495d7c53f4b0`。明确每次真实FD读取、双副本/区间/负查询、RootReadLease并发快照和WriterGate消费旧结果的设计契约；仅PROPOSED/SOURCE_ONLY，平台句柄适配、Q4/Q5/Q6及旧pins替代仍未实施，**Q3不关闭**。
+- 未收到三条测试消息永久退役的真实确认，未开始新的有效自然24h；AWS失败/远端结果未知边界不变。未新增测试用例、改产品源码、删除证据/工作树或触碰同伴文件；原包完成计数不因本次批次/设计进展变化，完整handoff仍未闭环。
+
+本轮证据：`.test-artifacts/w6-book-capacity-safe-parent-20261227/{status-refresh-1620,third-batch-collection,third-batch-collection-v2,accepted-batch-log-progress.json}`及`.test-artifacts/w7-archive-design-20261227/`。所有旧票、v1阻断、原件、失败与先前观察保留；本追加段独立scoped交付，送达另留真实回执。

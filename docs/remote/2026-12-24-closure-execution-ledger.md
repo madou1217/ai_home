@@ -860,3 +860,14 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 本轮未写产品源码或测试用例，未触碰原WSL pending、新Linux三条消息、私钥内容或业务数据，未清理证据。AWS32代仍待合法可用入口；新自然窗口仍待真实消息级退役确认。Book原任务继续按原约束推进，完整handoff及W6/W7均不因本轮诊断而关闭。
 
 证据：`.test-artifacts/w6-aws-readonly-20261227/`、`.test-artifacts/w6-book-capacity-safe-parent-20261227/status-refresh-1530/`及Windows既有原件。仅本台账追加段进入scoped提交；失败原件和已消费票据继续保留，不自动重试。
+
+
+## 2026-12-27 16:10 原包计数、原Book观察及W7候选存档检查点
+
+- 原handoff只有W1–W9。独立复核保持W2原包历史限定通过，W5–W9五包明确欠账、W1/W3/W4三包退出证据未齐，合计八包尚不能全部签收；NOT_LOCATED不等于实现不存在。新review SHA `1d3b45a032009840abadf1fdd22ac8567d9f28b6f19d67f0a2cb5d6a63e6e0bb`；[完成度审计](2026-12-27-handoff-completion-audit.md)同步既有资源预算和本轮边界，不新增原件没有的验收条件。
+- Book新request `c71d1053-9928-4090-90a9-d130c737fa8e`仅派发过一次，15:54:28.623781 +08:00观察仍是原boot/supervisor743374/start1084033592、controller743376/start1084033597、第三批1380273/start1084843075；当次live、未见supervisor-final。handle进度2137及12008行未直接核验，不冒称批次完成或当前存活。observer60540/runner60541父wait0/reaped、SSH60542实际wait/双EOF与claim释放经独审；review SHA `51888a75de76c4db087546388730c3bf81d8e28e029f4f7d183489d37b491bb5`。25件输入/保护摘要复核一致，保留旧latest指针后更新观察索引；未重新远端观察或重放旧票。
+- W7旧版读取fence分析在`441551e5abe80605223d187066056b5f6feb8938`已送达远端。Q1/Q2协议v1的Q2-B1误要求本地outbox行也不低于历史高水位，独审BLOCKED保留；v2依据原源码改为`W >= max(H,L)`，允许空本地集/较早不冲突记录，有限复审SHA `12c7190af1b84ad8fc9793a2559bc8b14f518335f4b9e491429075715df73bbb`。仅[协议候选文档](../architecture/2026-12-27-clipboard-hierarchical-protocol-candidate.md)作PROPOSED存档，单路径提交`8945668e2b200e7e3bbe3518980e6bc640f7a1ca`；publication review SHA `66c53219003cfc7048c5e936bddfc1108f5c3cc97df5e76b575662b51844ae36`。Q1/Q2不关闭、Q3–Q8仍OPEN，未注册或执行新格式/迁移。
+- 三个缓存叶子复核仍为2,028文件、1,013,404,055逻辑字节，分配块合计1,018,585,088字节不是保证可回收空间。逐叶lsof未匹配不能证明owner退出；owner/恢复引用/离线依赖仍UNKNOWN，立即删除清单仍0项。review SHA `a86fdce34bcbc8e9816212d7c81f8f4fb14d7481f0f03a19eeca4e0b9f7cd23f`。没有删除、清空、搬迁证据或工作树。
+- 新自然窗口仍待三条特定消息的真实永久退役确认；AWS既有失败原件及远端结果未知保留。本轮未改产品源码、写测试用例、操作业务/生产或升级全局权限，未撤销同伴改动。完整handoff与W6/W7不能由这些文档及历史观察关闭。
+
+新证据限`.test-artifacts/w7-archive-design-20261227/`及原`status-refresh-design/`；各候选/失败/许可均保留，ignored证据不入库。本检查点与候选文档分开scoped commit，送达以独立push/remote-main回执为准。

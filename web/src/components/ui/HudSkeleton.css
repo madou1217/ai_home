@@ -180,12 +180,46 @@
 .hud-skel-grid--3 { --hud-skel-cols: 3; }
 .hud-skel-grid--2 { --hud-skel-cols: 2; }
 
-/* ── Account card skeleton (~216px) ── */
+.hud-skel-grid--account-cards {
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 14px;
+}
+
+@media (max-width: 720px) {
+  .hud-skel-grid--account-cards {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ── Account card skeleton (matches 4-zone AccountCardGrid) ── */
 .hud-skel-account-card {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  min-height: 216px;
+  gap: 10px;
+  min-height: 280px;
+  padding: 13px 14px 11px;
+}
+
+.hud-skel-account-well {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  padding: 9px 11px;
+  border: 1px solid color-mix(in srgb, var(--color-border) 78%, transparent);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--color-surface-sunken) 65%, transparent);
+}
+
+.hud-skel-account-token-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 11px;
+  border: 1px solid color-mix(in srgb, var(--color-border) 72%, transparent);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--color-surface-sunken) 52%, transparent);
 }
 
 .hud-skel-row {

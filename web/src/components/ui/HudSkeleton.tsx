@@ -99,36 +99,51 @@ function TableSkeleton({ rows = 5, columns = 6 }: { rows?: number; columns?: num
   );
 }
 
-function AccountCardsSkeleton({ count = 8 }: { count?: number }) {
+function AccountCardsSkeleton({ count = 6 }: { count?: number }) {
   return (
-    <div className="hud-skel-grid hud-skel-grid--4">
+    <div className="hud-skel-grid hud-skel-grid--account-cards">
       {Array.from({ length: count }).map((_, idx) => (
         <div className="hud-skel-panel hud-skel-account-card" key={idx}>
           <div className="hud-skel-row">
             <Bar size="avatar" />
             <div className="hud-skel-stack">
-              <Bar size="md" width={idx % 2 === 0 ? '74%' : '62%'} />
-              <Bar size="sm" width="48%" />
+              <Bar size="md" width={idx % 2 === 0 ? '70%' : '58%'} />
+              <Bar size="sm" width="38%" />
             </div>
-            <Bar size="pill" width="52px" />
+            <Bar size="pill" width="24px" />
           </div>
           <div className="hud-skel-chips">
+            <Bar size="pill" width="52px" />
             <Bar size="pill" width="58px" />
-            <Bar size="pill" width="72px" />
-            <Bar size="pill" width="46px" />
+            <Bar size="pill" width="66px" />
+            <Bar size="pill" width="44px" />
           </div>
-          <div className="hud-skel-stack">
+          <div className="hud-skel-account-well">
+            <Bar size="sm" width="24%" />
             <div className="hud-skel-row hud-skel-row--between">
               <Bar size="sm" width="36%" />
-              <Bar size="sm" width="20%" />
+              <Bar size="sm" width="18%" />
             </div>
             <Bar size="sm" width="100%" />
-            <Bar size="sm" width={idx % 3 === 0 ? '78%' : '64%'} />
+            <Bar size="sm" width={idx % 3 === 0 ? '78%' : '62%'} />
           </div>
-          <div className="hud-skel-footer">
-            <Bar size="btn" />
-            <Bar size="btn" />
-            <Bar size="btn" />
+          <div className="hud-skel-account-token-bar">
+            <div className="hud-skel-stack" style={{ flex: 'none', width: '56px' }}>
+              <Bar size="sm" width="44px" />
+              <Bar size="sm" width="48px" />
+            </div>
+            <div className="hud-skel-row" style={{ gap: '8px' }}>
+              <Bar size="md" width="28px" />
+              <Bar size="md" width="28px" />
+              <Bar size="md" width="28px" />
+            </div>
+          </div>
+          <div className="hud-skel-row hud-skel-row--between" style={{ marginTop: 'auto', paddingTop: '8px', borderTop: '1px solid color-mix(in srgb, var(--color-border) 65%, transparent)' }}>
+            <Bar size="sm" width="38%" />
+            <div className="hud-skel-row" style={{ gap: '6px' }}>
+              <Bar size="btn" width="58px" />
+              <Bar size="btn" width="64px" />
+            </div>
           </div>
         </div>
       ))}

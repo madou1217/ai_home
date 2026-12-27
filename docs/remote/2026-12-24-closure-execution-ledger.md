@@ -848,3 +848,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 三条新Linux测试消息仍待真实消息级损失确认；未retire、未开始新24h、未触碰旧WSL pending。完整原目标与W6→W7实施→RemoteFS→R16–R18顺序保留，不因本次文档或批次进展改判全部完成。本轮无产品源码修改、无测试用例、无证据/工作树删除。
 
 证据：`.test-artifacts/w6-book-capacity-safe-parent-20261227/{status-refresh-1510,second-batch-collection}/`、`.test-artifacts/w6-resource-accounting-20261227/`及`.test-artifacts/w7-archive-design-20261227/`。旧许可、旧失败及原始字节全部保留；仅此台账追加段进入scoped提交，ignored证据不入库。
+
+
+## 2026-12-27 15:45 原Book继续存活；现存AWS入口实测失败并保留边界
+
+- 新只读request `2b6737b0-385b-4b1f-b087-ae94d66e85cb`于15:36:53.792081 +08:00核对原Book的boot/supervisor743374/controller743376与第三批1380273/start1084843075，均按原身份live，未见supervisor-final。handle第三批1384及12008行仍只是非事务自报；不作为本报告时刻存活或总容量证明。父runner20862/SSH20863真实wait0、双EOF及claim释放经独审，review SHA `03de7bff8495561653a92eadec0a290f7bdf41b2d984138d9203ea1be3f2be34`。未重启任务或重放前两批。
+- 重新限定原5.3(3)互补范围：Windows跨2048行、32代/repack/继续追加已有c2真实历史及d7不改Node/checkpoint的重开；d7原Windows32代拒绝/repack/原pending追加另有独审，原wrapper失败仍保留。独审文件正确SHA为`017f6a4d9cdb28a36008b0bb5e0f3cee76fed1d9326532bbdf19bde813944a52`。不为获取全绿重做这些结果，也不把它们当Windows262144或AWS验收。下一互补重点仍为真实AWS固定d7完整32代。
+- 15:31本机只读配置与原known_hosts确认现存`aws` SSH别名，指向既有EC2 hostname/ubuntu/原aws.pem；没有修改SSH、复制私钥或新建连接。当前DNS返回保留/ULA映射地址，只记录，不把它当AWS公网IP或主机存活证明。
+- AWS新metadata-only request `6c6694bd-d314-4dd2-84d7-533f7a5db957`经独立整包审查/600秒新许可后仅派发一次。15:40:47–15:40:53原父observer29397/runner29398实际wait为exit1/reaped；SSH29401为exit255/真实wait/双EOF，stdout0B、stderr43B/SHA `65eba704945de1be23c501b1e2ac341c6e30d01c80a88f8f670faa3707e81a1f`，原文`Connection closed by 198.18.91.55 port 22`。晚期claim释放与final-return-blocked保留；`remote_result_unknown=true`、metadata未通过，不能声称AWS离线、认证成功或远端程序已执行/未执行。独审`VERIFIED_FAILED_ATTEMPT_NO_AWS_METADATA`，SHA `b57bb3e64119dea226fde49874af25b1a9317f88353fc6f520c8847ddec06597`。
+- 本地现存Tailscale daemon的定制socket状态查询成功：`Running`，仅列出`MeaDeo666`一个对端，未见AWS/EC2标识的对端。普通CLI默认socket失败不是daemon已停。WireGuard枚举出现`utun0`，但无提权的endpoint读取被拒，故状态未知而非断言无路由；没有提权、启停daemon或改网络设置。15:44管理面仍为3个SSH连接/37个proxy候选，未见AWS，Windows连接`proxyEnabled=false`；未擅自把它用作AWS出口，未绕过此前CONNECT403。
+- 本轮未写产品源码或测试用例，未触碰原WSL pending、新Linux三条消息、私钥内容或业务数据，未清理证据。AWS32代仍待合法可用入口；新自然窗口仍待真实消息级退役确认。Book原任务继续按原约束推进，完整handoff及W6/W7均不因本轮诊断而关闭。
+
+证据：`.test-artifacts/w6-aws-readonly-20261227/`、`.test-artifacts/w6-book-capacity-safe-parent-20261227/status-refresh-1530/`及Windows既有原件。仅本台账追加段进入scoped提交；失败原件和已消费票据继续保留，不自动重试。

@@ -835,3 +835,16 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 已将补证后的manifest保留为`recovered-runtime-manifest.json`（包含末尾LF的文件SHA `58b004da2abbed176eac2e3a9b0fb77d0d427d2324f0b4b7ded0f0bebd776f75`）。后续必须对原三个ID取得真实消息级损失确认，再为同源retire单独审查/签新票；不能把历史总体同意或本次修复票充作真人确认。当前未retire、未开始新24h、未推进W7、未清理证据。
 
 证据：`.test-artifacts/w6-linux-natural-20261227/permission-repair-v1/`内的原attempt、前后243文件hash、219项变更、原manifest补证、父wait与独立review；`retirement-consent.pending.json`明确`human_confirmation_received=false`。只提交此台账新增段，原失败和全部临时产物仍保留在ignored目录。
+
+
+## 2026-12-27 15:28 Book第二批原件签收与资源账本交付（不是完整闭环）
+
+- 保留原Book operation `6e5c2520-ae8b-4b37-a890-bb8cb0c2f9ba`。新只读request `a4cb5eae-2ed3-4583-8532-adad0237c0d1`于15:15:33.697769 +08:00观察到原boot下supervisor743374/controller743376及第三批1380273按原start存活，未见supervisor-final。handle自报12008行/第三批480；仅为非事务状态，不是独立容量，也不保证本报告时刻仍live。runner70704/SSH70705真实wait0、双pipe EOF及claim释放已独审，review SHA `2bb3cd24ef605695259376b3b300b7ef16b43149bf5f5b524b28274b3591363d`。没有重启、信号或产品命令。
+- 由实际Arendt完成第二批新包独审并签600秒只读许可，request `af0a07a6-e292-453b-94cb-86186978263a`；没有让Halley冒用Arendt。15:25:27–15:25:28一次收取固定batch-0002五原件及可选handle；父runner93600/SSH93601实际wait0、双EOF、封口与claim释放通过。原stdout2018820B/SHA `451f4ce28ec4fb5d717c08bcb46d1cd41153d94c927dda311d2d84b93aaf8ee2`，stderr0B。
+- 第二批receipt为start3003、requested/completed3000、lastCommittedGeneration6003。原gzip1465681B/SHA `c9e4e5803a646bd31ec83a5f67f90a3d8121db05d1e48e70e09cc604f627d85f`；单成员CRC32 `0e825884`，完整解压4391563B/21000严格JSON行，3004–6003每代7事件、18000端点结果无错。与首批4–3003连续，6000个逐代exchange ID无重复；confirm/commit返回上一代符合固定producer。独审仅`PASS_SECOND_BATCH_ARTIFACTS_AND_LOG_SEMANTICS_ONLY`，review SHA `eada9642f6b4230f48fcf42d82544286387ffefe44f9d9b4b8e8fb7c58b7f267`；未补称native PID1052845外部wait、数据库/总归档量、262144终态或W6通过。
+- 原5.3资源量化新增独立审核的同存账本：[W6资源账本](2026-12-27-w6-resource-accounting.md)，提交`55dc880513c02d3dd1d8d9091bf674539950d7c7`已送达远端。26份源码与固定d7一致，6144×200B仅为元素区；正常限定loader的逻辑scratch包络348MiB，另持完整index时522MiB；scratch FD≤G+7≤39，source pins/目录/caller/Fbase另计。不得把这些数字当RSS、物理块或全进程硬上限。2204行及d7 A/B原件仍只按观测范围使用；原handoff未规定的RSS阈值/固定8次/全形态精确峰值不新增为原W6硬门槛，现有安全执行门禁不改。
+- W7仅落实原文允许的提前独立设计：[分层永久归档ADR提案](../architecture/2026-12-27-clipboard-hierarchical-archive-adr.md)，提交`b61bd73b7e91bf3d8e1e1be4a252514af0ea1183`已送达远端；仅`PROPOSED`存档审查通过，Q1–Q8格式/索引/预算/恢复/旧版拒绝等实施阻断全部保留。未改安全格式、未启动迁移、不把提案当完整W7设计或业务验收。
+- 15:23–15:24管理面只读查询为37个proxy候选/3条已配置SSH连接，未见AWS候选或AWS名称/主机路由；只是本次可见配置，不证明AWS永远不可用。资源文档首次受管推送遇出口探测失败，原失败保留；确认无可用AWS候选后使用现有池的本次命令租约送达并读取远端SHA，没有更改全局代理/SSH/权限配置。
+- 三条新Linux测试消息仍待真实消息级损失确认；未retire、未开始新24h、未触碰旧WSL pending。完整原目标与W6→W7实施→RemoteFS→R16–R18顺序保留，不因本次文档或批次进展改判全部完成。本轮无产品源码修改、无测试用例、无证据/工作树删除。
+
+证据：`.test-artifacts/w6-book-capacity-safe-parent-20261227/{status-refresh-1510,second-batch-collection}/`、`.test-artifacts/w6-resource-accounting-20261227/`及`.test-artifacts/w7-archive-design-20261227/`。旧许可、旧失败及原始字节全部保留；仅此台账追加段进入scoped提交，ignored证据不入库。

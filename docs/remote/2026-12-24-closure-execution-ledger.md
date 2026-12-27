@@ -750,3 +750,17 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 本段固定上述已核实交付检查点；本段自身的scoped提交、推送、最终远端核验与单次租约释放收据在ignored证据中签收，不继续为记录最后一笔提交而循环追加提交。真实业务、源码审查、Git送达、生产部署及W6/W7/完整RemoteFS继续分别记账。
 
 证据：`.test-artifacts/remote-network-closure-20261224/business-continuation-20261227/full-closure-20261227/`，含`managed-push-exit.json`、`remote-main-first-verification.json`、`pool-core-postflight.json`、`final-local-and-business-integrity.json`、`peer-final-byte-verification.json`及后续本段交付的独立审查与终态收据。旧`native-build-v3/delivery-status.json`仅保留为08:33时的历史阻塞快照，不覆盖历史原件；当前状态以后续closure记录为准。
+
+
+## 2026-12-27 12:23 W6原状态刷新与独立Linux资格观察（未恢复容量任务）
+
+- owner继续完整原handoff，不重放旧票、不重做已通过V7 Close-only。本阶段仅在两个已有、固定host-key的SSH路由上执行新单次只读观察；没有产品命令、身份搬迁、远端目录创建/删除、服务/时钟变更或新容量任务启动。管理API另以脱敏白名单读取当前连接：3个SSH连接中未发现AWS，37个proxy候选无SSH来源；这不是AWS永远不可用的结论。
+- 原WSL观察request `0022f21f-7c96-4e57-ba22-17727e66f72f`，新permit SHA `a993cec2e51d6aa4dfca034cb684b4b20d56eb8f90bd8dbb058beb5db9130b27`；program SHA `4e0b981a08da29347ae1f1cd5c9e3889cdd05a8f5eaf848d113924bb5c2161dd`。134项原像（113文件/21目录）before/after均与原基线一致；双方仍active/commit32813、pending32814且peer_confirmed=1。4把原claim与5个带进程身份的旧状态均属于旧boot，不当作当前活进程，也不宣称全系统无其他写者。
+- 同一WSL boot `b4d94286-bd8b-44fa-ab45-1dad8bc81754`的61样本覆盖monotonic `[60.040999009,60.041017219]`秒，末样本wall相对monotonic增量为`[1.698955118,1.698973328]`秒；只是短时诊断，不是有效24/48h、根因或恢复许可。payload的capacity_inputs仍含历史32063/32064模板，仅用于列/身份限制；后续绝不能拿该模板当当前32813/32814的执行参数。原错误、失效窗口和pending全部保留。
+- 独立Linux观察request `84b89804-d08a-4e3a-9a43-3493c6c52987`，permit SHA `3ee768442b6049bbdb954ebe0a9bf119188ab718a33c25e8addd2fe87dc16d63`；program3498B/SHA `2552c287bc7ab385e118c2287a0b810e99f3f3de95d1722583422436711c4707`。固定现有`Linux - desired.cn:22008`返回uid1000、x86_64、kernel7.0.0-28-generic、boot `ab091d28-ef8c-4adb-b320-79b212083a99`、DMI Apple Inc./MacBookPro12,1；DMI是系统自报，非不可伪造物理机证明。可用盘361428758528B；Python、gcc、time、fusermount路径可见，go仅本次PATH未找到。路径存在和`/dev/fuse`存在不等于工具运行或挂载已验收。
+- 该Linux61样本覆盖`[60.023216943,60.023220195]`秒，末样本偏差`[-0.000001608,0.000001644]`秒；全样本包络`[-0.000004459,0.000009259]`秒。它为独立容量/资源工作提供可继续准备的入口，不给原WSL补记连续性，不替代AWS，不证明长期稳定。
+- 两次本地transport/SSH均实际exit0/reaped，双EOF、同FD封口、请求/程序/许可和释放记录分别经独立复核一致。WSL stderr260B提示原样保留；Linux stderr0B。WSL stdout94451B/SHA `9d0d38e72b15f37ccd6090afad90dc1ae877d2b4ac894757b83f353251731b9b`；Linux stdout9840B/SHA `97b602affbaec894772769d7097e64616ee07fbde9a92973a94e78feb64a6ac7`。不重复发起成功观察，也不把短观察标成自然窗口PASS。
+- 资源准备：新增契约区分`measurement_valid`、`resource_budget_accepted`与`whole_W6_accepted`；采样器v6候选在原接口上补RSS/HWM/实际间隔/进程身份与文件系统余量，仅SOURCE_ONLY，未导入运行，待独立审查及真实校准。不得把采样峰值称为物理/FD硬上界，也不把尚未设定的工程预算冒称已满足。
+- 下一工作线只可新建独立Linux task-private root/三个新身份、Mac固定构建的制品及新许可；复用已审原生生成器，保留3000轮批次、262144目标、认证语义和五秒时钟守卫，不能通过缩批或放宽守卫取巧。原WSL pending需另按新事实精确恢复，不能复制原DB/私钥/历史去新机；完整W6、W7、RemoteFS与R16–R18继续未闭环。
+
+证据：`.test-artifacts/remote-network-closure-20261224/w6-remaining-state-20261227/`、`.test-artifacts/w6-independent-linux-20261227/`中的候选/许可/原attempt、local-result、独立结果审查及清单；`.test-artifacts/w6-resume-20261227/`中的资源契约与未执行采样器候选。只提交本台账追加段；不提交ignored证据、改同伴文件或删除产物。

@@ -724,3 +724,17 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 本阶段仅交付异常收尾，不继续新实验；未编写或运行测试用例。独立终态复核均通过且保留上述证据边界：`review-curie-results-final.json` SHA `8fdc130c16aacebd56646888ee6bd0de1dc277aa20eb60bf2b5e92cf5efb214a`、`review-halley-results-final.json` SHA `c0b9c64693239e51a0b44638497d2d03e1026cabb192bf75835f8ce693355194`。提交只允许本文件新增hunk，所有同伴改动与未跟踪文件保留，ignored证据不入Git。
 
 证据：`.test-artifacts/remote-network-closure-20261224/w6-clock-maintenance-cleanup-20261227/` 下的真实consent、源码审、cleanup/wrapper-release原始流与exit收据、`closure-partial-before-sudo-release.json`、`exception-closure-result.json`、`root-collection-validation.json`及`root-evidence/`八项原字节。原两轮目录、已消费票据和失败证据全部保留。
+
+
+## 2026-12-27 08:29 真实业务推进：固定 ai_home 源码经原生 RemoteFS 在 WSL 构建完成
+
+- 用户续接要求真实用于业务后，新阶段选择固定提交`bf8fe3655244ae9f220b5e57c5ce64fde73e7cda`的ai_home CLI/Server构建；不重开时钟/停服实验，不重放旧票，不部署、不执行业务产物。所有运行器均先做固定摘要独立源码审查，没有编写或运行测试用例。
+- 第一次实际尝试中原生链已挂载，但Windows Go经WSL UNC在Set-Location阶段AccessDenied，构建未开始；没有使用allow_other、放宽chmod或宿主root。第二次改用Linux Go，却将新state/workspace配到旧authority根，Connector实际exit1，`authority binding differs; original private state and journal required`；未挂载、未构建，不把安全拒绝改成通过。旧绑定、journal、consumed code与全部失败原件保留。该问题在运行编排，不能据此认定产品安全校验本身有缺陷。
+- 第三次用同提交的全新物理git worktree、不同root inode及新home/state/Hub/workspace；state仍在根外同卷，未复制整棵源码。官方Go1.27.5 SDK与受校验缓存仅置于普通UID1000私有目录，不做系统安装。两份运行源码相对第二次仅变更两个输入摘要与worker ROOT，独立源码审查通过后单次执行。
+- 08:13:40开始，08:13:45实际挂载`fuse.aih-remotefs`，`rw,nosuid,nodev,noexec`、uid/gid1000；Go子进程实测cwd为该挂载，独立user/net namespace与Hub/FUSE分离，宿主UID仍1000。`-mod=readonly -buildvcs=false -p=2 -trimpath`，GOTOOLCHAIN=local/GOPROXY=off/GOENV=off；未关闭本次业务SumDB校验或解除网络隔离。早期bootstrap构建曾使用GOSUMDB=off，与本次业务构建区分，不能声称所有前置步骤均如此。
+- CLI于08:22:19、Server于08:28:54实际exit0，08:29:04整链结束；总时长约15分25秒，不是性能验收。CLI 96665043B/SHA`1c5327c82ce4efdb407daaaba6ec41797cd8e2d831c77404a3e344b7411d78c0`；Server 131658520B/SHA`ade6e4284011cc41edb8117c0eea2031b7f86ffc1caea5af41e50a9dce6446d4`。产物经FUSE回写Mac，控制器及后续独立盘面读取均逐项长度/摘要一致；source HEAD未变、Git status为空。预构建bootstrap不是这两件业务产物。
+- 两构建未被发信号；mount/Hub/workerSSH/forward均实际exit0、真实回收，worker输出达到真实EOF且mounted=false。Connector由本owner发SIGTERM后实际exit130，按已审角色规则接受，不将exit1泛化放行。后续限定PID快照确认6个已知远端PID、4个本地PID缺失，目标mount与两个listener均无；不扩大为主机全局静止。
+- 所有者退出后仅用固定bootstrap的`workspace recovery binding`读取本次状态，exit0，status=bound、workspace及marker/expectedMarker匹配，journal version3、operations225、unresolved0；unclosedWriters按version3的omitempty规则为0。没有adopt/ack/replay。该逻辑只读操作可取得暂时协调锁、维护SQLite读视图sidecar，未声称绝对零文件副作用。
+- 本次通过范围仅`Mac固定源码 → 原生Connector/WSL FUSE → Linux真实构建 → Mac产物校验 → 自有链路收尾`。W6/W7、完整RemoteFS、AWS、R16–R18、跨所有平台和生产部署仍未据此完成。新增业务操作说明为`docs/remote/2026-12-27-remotefs-native-business-build.md`，明确首次注册与既有绑定续接的区别、不可绕过的失败边界。
+
+证据根：`.test-artifacts/remote-network-closure-20261224/business-continuation-20261227/`；第一轮在父目录，第二轮在`native-build-v2/`，第三轮在`native-build-v3/`。第三轮`business-result.json` SHA`4edfa76611b4e2f7942f0f3ae75239871ece1f4712a2b22ab9ca8ccb16822b15`、`business-events.ndjson` SHA`226aef5cb01c32b0e89fe7ff85966733c7253bc79d5f709c3179265f1746c03a`，另保留实际postflight、8项原日志、offline-binding与独立结果审查。Halley独立最终报告`halley-native-business-review.json`为本业务切片PASS，SHA`04852875fb1022ee922e27b06cab24f95b9d304d5f6f238efb8c482042dd85de`；不是全量RemoteFS验收。证据及临时执行器不提交Git；仅本说明和本台账新增hunk进入后续scoped提交，保留全部同伴改动。

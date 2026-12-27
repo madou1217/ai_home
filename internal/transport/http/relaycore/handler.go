@@ -227,6 +227,8 @@ type attemptOutcome struct {
 	credentialUnfit bool
 	// retryAccount 表示该失败可以换账号重试。
 	retryAccount bool
+	// failureKind retains the account/model failure for cross-channel fallback.
+	failureKind runtimecore.FailureKind
 	// abortedReason 仅在自动 429 重试派发前门禁中止时非空（不触网，供调用方保留原 429）。
 	abortedReason upstreamretry.AbortReason
 	// failure 描述没有上游响应时该如何回复客户端。
@@ -392,6 +394,23 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 			outcome.closeResponse()
 			return
 		}
+	}
+	_, hasProviderPin := ProviderPin(request.Context())
+	providerHint := inferenceapi.ProviderHint(request)
+	providerExplicit := providerHint != "" && !strings.EqualFold(providerHint, "auto")
+	if outcome.failureKind == runtimecore.FailureModelUnsupported &&
+		!pinned && !hasProviderPin && !providerExplicit && handler.fallback != nil {
+		// No relay account is entitled to serve the requested model. Canonical
+		// routing can still have a legal Codex/Claude/static-API route for it;
+		// explicit account/provider choices remain in the restored request.
+		serverlog.Emit("relay_model_fallback", map[string]any{
+			"requestId": requestid.FromContext(request.Context()),
+			"provider":  outcome.provider,
+			"model":     modelID.String(),
+		})
+		outcome.closeResponse()
+		handler.delegate(response, request, body)
+		return
 	}
 	if outcome.response == nil {
 		if !attempted {
@@ -667,6 +686,7 @@ func (handler *Handler) businessFailureOutcome(
 		route:        route,
 		provider:     provider.ID(),
 		retryAccount: retry,
+		failureKind:  classification.Kind(),
 		failure: relayFailure{
 			status:  presentation.StatusCode,
 			code:    presentation.Code,
@@ -835,16 +855,11 @@ func (handler *Handler) attemptRelay(
 	}
 	rewritten, err := provider.RewriteRequest(body)
 	if err != nil {
-		// 请求体本端表达不了：交回 Canonical 按客户端协议给规范错误。
-		return attemptOutcome{
-			route:           route,
-			credentialUnfit: true,
-			failure: relayFailure{
-				status:  http.StatusBadRequest,
-				code:    "invalid_relay_request",
-				message: "透传请求无效",
-			},
-		}, false
+		kind := PreparationInvalidRequest
+		if classifier, ok := provider.(PreparationFailureClassifier); ok {
+			kind = classifier.ClassifyPreparationFailure(err)
+		}
+		return handler.preparationFailureOutcome(request.Context(), provider, route, observation, kind)
 	}
 	endpoint, ok := provider.Endpoint()
 	if !ok {
@@ -865,14 +880,9 @@ func (handler *Handler) attemptRelay(
 		bytes.NewReader(rewritten.Body),
 	)
 	if err != nil {
-		return attemptOutcome{
-			route: route,
-			failure: relayFailure{
-				status:  http.StatusBadRequest,
-				code:    "invalid_relay_request",
-				message: "透传请求无效",
-			},
-		}, false
+		return handler.preparationFailureOutcome(
+			request.Context(), provider, route, observation, PreparationRuntimeUnavailable,
+		)
 	}
 	provider.DecorateUpstream(upstream, token)
 	// 自动 429 重试派发前终检：在可能阻塞的凭据解析/刷新、请求改写之后、触网 client.Do 之前
@@ -1044,6 +1054,7 @@ func (handler *Handler) attemptRelay(
 				route:        route,
 				provider:     provider.ID(),
 				retryAccount: failure.retry,
+				failureKind:  failure.classification.Kind(),
 				failure: relayFailure{
 					status:  presented.StatusCode,
 					code:    presented.Code,
@@ -1060,6 +1071,7 @@ func (handler *Handler) attemptRelay(
 		rewritten:    rewritten,
 		provider:     provider.ID(),
 		retryAccount: failure.retry,
+		failureKind:  failure.classification.Kind(),
 	}, failure.retry
 }
 
@@ -1389,14 +1401,16 @@ func (handler *Handler) recordClassificationWithReceipt(
 
 // retryableKind 判断该失败是否值得换账号重试。
 //
-// 显式列出而不是从策略反推：换号只在「换一个账号可能就好」时才安全；账号自身的问题
-// （凭据被拒、权限不足、请求不合法）换号只是把同一个失败重复几次。
+// 显式列出而不是从策略反推：只重试账号相关的明确失败；模型权限拒绝只排除
+// 当前账号/模型，不能把它和所有账号都无法修复的请求形状错误混为一谈。
 func retryableKind(kind runtimecore.FailureKind) bool {
 	switch kind {
 	case runtimecore.FailureRateLimited,
 		runtimecore.FailureUpstreamUnavailable,
 		runtimecore.FailureRequestTimeout,
-		runtimecore.FailureCredentialRejected:
+		runtimecore.FailureCredentialRejected,
+		runtimecore.FailureReauthenticationRequired,
+		runtimecore.FailureModelUnsupported:
 		return true
 	default:
 		return false

@@ -15,6 +15,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -207,6 +208,7 @@ type Provider struct {
 
 var _ relaycore.Provider = (*Provider)(nil)
 var _ relaycore.ResponseTransformer = (*Provider)(nil)
+var _ relaycore.PreparationFailureClassifier = (*Provider)(nil)
 
 // NewProvider 构造通道根实例；实际请求由 Resolve 派生。
 func NewProvider() *Provider {
@@ -245,9 +247,13 @@ func (provider *Provider) RewriteRequest(body []byte) (relaycore.RewriteResult, 
 	}
 	entries, ok := cachedEntries(provider.providerID, payload)
 	if (!ok || len(entries) == 0) && loadEntries != nil {
-		// 冷启动/目录刷新失败（例如 SQLITE_BUSY）时缓存为空：按凭据现算一次，
-		// 不能把「目录还没准备好」当成客户端的 invalid_relay_request。
-		if loaded, err := loadEntries(provider.providerID, provider.credential); err == nil && len(loaded) > 0 {
+		// Preserve the typed cause: catalog authentication/rate-limit failures
+		// belong to this account, not to the client's conversation history.
+		loaded, loadErr := loadEntries(provider.providerID, provider.credential)
+		if loadErr != nil {
+			return relaycore.RewriteResult{}, fmt.Errorf("%w: %w", ErrModelCatalogUnavailable, loadErr)
+		}
+		if len(loaded) > 0 {
 			entries, ok = loaded, true
 		}
 	}

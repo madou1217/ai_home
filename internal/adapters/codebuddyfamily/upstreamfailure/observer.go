@@ -8,8 +8,8 @@
 //     11101（上游不再支持非流式）、11128（首条非 system）——后两个本端应当已规避，
 //     真出现说明上游行为变了，因此也按可重试处理并留在指标里可见。
 //
-// 分类只按「状态码 + 信封可重试性」定，不猜业务码语义：家族业务码是腾讯私有的，
-// 没有可依赖的公开语义表，硬编码猜测会把「请求问题」误判成「账号问题」。
+// 其余业务码保持保守映射；11158 已由真实响应证明是账号类型不支持目标模型，
+// 必须只阻塞该账号/模型组合，而不能当作所有账号都会失败的请求错误。
 package upstreamfailure
 
 import (
@@ -37,6 +37,9 @@ var retryableEnvelopeCodes = map[int64]bool{
 // channelVerificationCode 是渠道校验失败的业务码。它与「首条非 system」共用 11128，
 // 只能靠 msg 区分（2026-10-21 实测：渠道校验的 msg 是 "request illegal"）。
 const channelVerificationCode int64 = 11128
+
+// modelEntitlementCode is the observed account-type/model entitlement rejection.
+const modelEntitlementCode int64 = 11158
 
 // isChannelVerificationRejection 判定信封是否是渠道校验失败。
 //
@@ -106,8 +109,15 @@ func rawMessage(fields map[string]json.RawMessage) string {
 
 // Classify 按状态码 + 信封可重试性返回单一失败分类。
 //
-// 判断顺序（先具体后兜底）：可重试信封码 → 明确状态码 → 其余按状态段归类。
+// 判断顺序（先具体后兜底）：已确认的模型权限码 → 可重试信封码 → 明确状态码。
 func Classify(statusCode int, envelope Envelope) (sharedfailure.Classification, error) {
+	if statusCode == http.StatusBadRequest && envelope.Present &&
+		envelope.Code != nil && *envelope.Code == modelEntitlementCode {
+		return sharedfailure.NewBlockingClassification(
+			runtimecore.FailureModelUnsupported,
+			runtimecore.BlockScopeAccountModel,
+		)
+	}
 	kind := runtimecore.FailureUnclassified
 	switch {
 	case envelope.Retryable:

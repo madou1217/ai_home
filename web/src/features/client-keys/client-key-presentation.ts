@@ -243,6 +243,17 @@ export function formatLimitText(limits?: ClientKeyRow['limits']): string {
   return `并发 ${limits?.maxConcurrency || '不限'} · RPM ${limits?.rpmLimit || '不限'} · TPM ${limits?.tpmLimit || '不限'} · 日 Tokens ${limits?.dailyTokenLimit || '不限'}`;
 }
 
+/** 表格紧凑摘要：仅展示已启用的限额，全部为 0 时收敛为「全部不限」，完整详情保留在 Tooltip。 */
+export function formatCompactLimitText(limits?: ClientKeyRow['limits']): { text: string; restricted: boolean } {
+  const parts: string[] = [];
+  if (limits?.maxConcurrency) parts.push(`并发 ${limits.maxConcurrency}`);
+  if (limits?.rpmLimit) parts.push(`RPM ${limits.rpmLimit}`);
+  if (limits?.tpmLimit) parts.push(`TPM ${limits.tpmLimit}`);
+  if (limits?.dailyTokenLimit) parts.push(`日 ${limits.dailyTokenLimit}`);
+  if (parts.length === 0) return { text: '全部不限', restricted: false };
+  return { text: parts.join(' · '), restricted: true };
+}
+
 export function summarizeProviderPool(
   allowedProviders: readonly string[] | undefined,
   isMaster = false

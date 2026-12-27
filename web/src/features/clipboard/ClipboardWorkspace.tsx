@@ -817,7 +817,7 @@ export default function ClipboardWorkspace() {
             status={captureOn ? 'applied' : status && !status.capture.supported ? 'error' : 'unset'}
             label={captureLabel}
             compact
-            live={captureOn ? 'auto' : 'off'}
+            live={captureOn ? 'polite' : 'off'}
           />
           <Button
             icon={<ReloadOutlined />}

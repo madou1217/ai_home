@@ -130,7 +130,7 @@ export default function RequestDetailsSection(props: RequestDetailsProps) {
   const key = JSON.stringify([query, revision, applied, view]);
   return (
     <section className={`request-journal${compact ? ' request-journal--compact' : ''}`} aria-label="网关请求明细">
-      <div className="request-filters">
+      <div className="request-filters hud-panel hud-panel--sm">
         <div className="request-views" role="group" aria-label="请求类型">
           {[deliveryViews, ledgerViews].map(group => (
             <div key={group[0]} role="group" aria-label={group === ledgerViews ? '按入账记录' : '按交付结果'}>
@@ -214,7 +214,7 @@ function Results({ query, accounts, filters, view }: RequestDetailsProps & { fil
       {totals.withUsage ? ` · 关联用量 ${totals.withUsage.toLocaleString()} 条 · 合计 ${totals.totalTokens.toLocaleString()} Tokens` : ' · 未关联用量'}
       {page.rows.length < totals.total ? ` · 当前页 ${page.rows.length} 条` : ''}
     </div>}
-    <div className="request-list">
+    <div className="request-list hud-panel hud-panel--sm">
       <div className="request-line request-heading" aria-hidden>
         <span>时间</span><span>模型 / 账号</span><span>接口 / 耗时</span><span>结果</span><span>Tokens / 估算</span>
       </div>

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Input, Segmented } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
+import HudStateView from '@/components/hud/HudStateView';
 import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
 import { AGENT_RUN_PATTERN, NATIVE_SESSION_PATTERN, readAgentRun, readNativeSession, readNativeRun, sameRunServer, type AgentRunUsageRow, type AgentRunResult, type NativeSessionRow, type NativeRun } from './agent-run-api';
 import NativeRunDetails from './NativeRunDetails';
@@ -125,22 +126,39 @@ export default function AgentRunUsage() {
 
   return (
     <div className="agent-run-usage">
-      <RunStorage/>
-      <Segmented block value={mode} options={[{label:'Gateway Run',value:'gateway'},{label:'Native Run',value:'native-run'},{label:'Codex 会话',value:'codex'},{label:'Claude 会话',value:'claude'}]}
-        onChange={value => { clear(); setId(''); setMode(value as typeof mode); }} />
-      <p className="agent-run-meta">{mode === 'gateway' ? '复制网关 CLI 启动时显示的 Run ID，查看该次进程启动的已入账用量。' : mode === 'native-run' ? '复制原生 CLI 启动时显示的 Native Run ID，查看该次启动的会话关联及已匹配用量。' : '输入原生 Session ID（UUID），查看该会话已扫描的用量记录，可能包含多次启动或网关镜像。'} 不受上方日期或模型筛选影响。</p>
-      {isRun && <RunHistory key={mode} source={mode === 'gateway' ? 'gateway' : 'native'}
-        onChoose={runId => { clear(); setId(runId); }} />}
-      <form className="agent-run-form" onSubmit={e => { e.preventDefault(); void query(); }}>
-        <Input aria-label={mode === 'native-run' ? 'Native Run ID' : isRun ? 'Agent Run ID' : 'Native Session ID'} placeholder={isRun ? 'ar_0123456789abcdef0123456789abcdef' : '01234567-89ab-4cde-8fab-0123456789ab'}
-          value={id} maxLength={128} allowClear autoComplete="off" spellCheck={false}
-          onChange={e => { clear(); setId(e.target.value); }} />
-        <Button htmlType="submit" type="primary" icon={<SearchOutlined />} loading={busy} disableDebounce disabled={!id.trim()}>查询</Button>
-      </form>
+      <div className="agent-run-console-head">
+        <Segmented value={mode} options={[{label:'Gateway Run',value:'gateway'},{label:'Native Run',value:'native-run'},{label:'Codex 会话',value:'codex'},{label:'Claude 会话',value:'claude'}]}
+          onChange={value => { clear(); setId(''); setMode(value as typeof mode); }} />
+        <div className="agent-run-storage-strip">
+          <RunStorage/>
+        </div>
+      </div>
+      <div className="agent-run-query-deck">
+        <span className="agent-run-eyebrow">RUN // QUERY</span>
+        <p className="agent-run-meta">{mode === 'gateway' ? '复制网关 CLI 启动时显示的 Run ID，查看该次进程启动的已入账用量。' : mode === 'native-run' ? '复制原生 CLI 启动时显示的 Native Run ID，查看该次启动的会话关联及已匹配用量。' : '输入原生 Session ID（UUID），查看该会话已扫描的用量记录，可能包含多次启动或网关镜像。'} 不受上方日期或模型筛选影响。</p>
+        {isRun && <RunHistory key={mode} source={mode === 'gateway' ? 'gateway' : 'native'}
+          onChoose={runId => { clear(); setId(runId); }} />}
+        <form className="agent-run-form" onSubmit={e => { e.preventDefault(); void query(); }}>
+          <Input aria-label={mode === 'native-run' ? 'Native Run ID' : isRun ? 'Agent Run ID' : 'Native Session ID'} placeholder={isRun ? 'ar_0123456789abcdef0123456789abcdef' : '01234567-89ab-4cde-8fab-0123456789ab'}
+            value={id} maxLength={128} allowClear autoComplete="off" spellCheck={false}
+            onChange={e => { clear(); setId(e.target.value); }} />
+          <Button htmlType="submit" type="primary" icon={<SearchOutlined />} loading={busy} disableDebounce disabled={!id.trim()}>查询</Button>
+        </form>
+      </div>
       <div role="status" aria-live="polite" className="agent-run-meta" aria-atomic="true">
         {busy ? '正在查询当前 Server…' : result ? '已查询：' + result.id : nativeRun ? '已查询：' + nativeRun.id : nativeRows ? '已查询：' + id.trim() : ''}
       </div>
       {error && <div className="agent-run-error" role="alert">{error}</div>}
+      {!busy && !error && !result && !nativeRun && !nativeRows && (
+        <div className="agent-run-stage">
+          <HudStateView
+            compact
+            code="RUN // READY"
+            title={isRun ? '输入或从历史选择 Run ID 开始核查' : '输入原生 Session ID（UUID）核查用量'}
+            description={isRun ? '点击上方「查看历史」可直接列出最近的启动记录并一键填入。' : '支持按 Codex / Claude 原生会话 UUID 检索已扫描的用量明细。'}
+          />
+        </div>
+      )}
       {result && result.rows.length === 0 && <p className="agent-run-meta">未找到已入账记录。请核对 ID、当前 Server 和 CLI / Server 版本；未入账不等于零消耗。</p>}
       {result && result.rows.length > 1 && <p className="agent-run-meta">同一 ID 有 {result.rows.length} 个客户端归属，分别展示，不混合累计。</p>}
       {result?.rows.map(row => <RunDetails key={row.clientScope} row={row} multiple={result.rows.length > 1} />)}

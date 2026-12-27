@@ -20,6 +20,7 @@ import {
   buildClientKeyLimitsPayload,
   clientKeyFormsEqual,
   extractApiErrorMessage,
+  formatCompactLimitText,
   formatLimitText,
   formatPersistedModelPool,
   formatPersistedProviderPool,
@@ -479,7 +480,7 @@ const ClientKeysPanel: React.FC = () => {
     {
       title: '名称',
       dataIndex: 'name',
-      width: 136,
+      width: 184,
       ellipsis: { showTitle: false },
       render: (value: string, row: ClientKeyRow) => (
         <div className="client-keys-name-cell">
@@ -497,7 +498,7 @@ const ClientKeysPanel: React.FC = () => {
     {
       title: '状态',
       key: 'enabled',
-      width: 98,
+      width: 102,
       render: (_: unknown, row: ClientKeyRow) =>
         row.master ? (
           <div className="client-keys-status-cell">
@@ -523,7 +524,7 @@ const ClientKeysPanel: React.FC = () => {
     {
       title: '路由范围',
       key: 'scope',
-      width: 118,
+      width: 112,
       ellipsis: { showTitle: false },
       render: (_: unknown, row: ClientKeyRow) => {
         const providerSummary = summarizeProviderPool(row.limits?.allowedProviders, row.master);
@@ -548,10 +549,13 @@ const ClientKeysPanel: React.FC = () => {
       ellipsis: { showTitle: false },
       render: (_: unknown, row: ClientKeyRow) => {
         const text = formatLimitText(row.limits);
+        const compact = formatCompactLimitText(row.limits);
         return (
           <div className="client-keys-limit-cell">
             <Tooltip title={text}>
-              <span className="gateway-limit-summary gateway-ellipsis">{text}</span>
+              <span className={`client-keys-limit-pill${compact.restricted ? ' client-keys-limit-pill--active' : ''}`}>
+                {compact.text}
+              </span>
             </Tooltip>
           </div>
         );
@@ -560,7 +564,7 @@ const ClientKeysPanel: React.FC = () => {
     {
       title: '实时 (1m)',
       key: 'live',
-      width: 152,
+      width: 146,
       align: 'right',
       render: (_: unknown, row: ClientKeyRow) => {
         const inFlight = row.live?.inFlight ?? 0;
@@ -581,7 +585,7 @@ const ClientKeysPanel: React.FC = () => {
     {
       title: '24h 用量',
       key: 'usage',
-      width: 162,
+      width: 184,
       align: 'right',
       render: (_: unknown, row: ClientKeyRow) => {
         const requests = row.totals?.requests ?? 0;
@@ -609,7 +613,7 @@ const ClientKeysPanel: React.FC = () => {
     {
       title: '操作',
       key: 'actions',
-      width: 248,
+      width: 232,
       render: (_: unknown, row: ClientKeyRow) =>
         row.master ? null : (
           <div className="client-keys-actions">
@@ -630,7 +634,7 @@ const ClientKeysPanel: React.FC = () => {
     }
   ], [copyKeySecret, modelLabels, openEditModal, remove, rotate, toggle, togglingKeyId]);
 
-  const tableScrollX = 1040;
+  const tableScrollX = 1080;
 
   const editStatus: SettingStatusState = savingEdit
     ? 'saving'

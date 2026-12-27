@@ -1,11 +1,24 @@
 /* 模型别名（设置页内嵌）—— HUD 数据读数：别名 = 青色等宽，目标模型 = 等宽，
  * 显示名为次级文字。 */
 .model-alias-name {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
   color: var(--color-accent);
   font-family: var(--font-mono);
   font-weight: var(--weight-semibold, 600);
   letter-spacing: 0.02em;
+  text-overflow: ellipsis;
   text-shadow: var(--hud-text-glow-soft);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.model-alias-scope {
+  color: var(--color-muted-strong);
+  font-family: var(--font-mono);
+  font-size: var(--hos-text-caption);
+  white-space: nowrap;
 }
 
 /* 目标模型列：一个别名组可能有多条记录，每条一行。
@@ -14,8 +27,17 @@
  * 不是 fixed layout，所以一个 96 字符的模型名会把列从 320px 撑到 946px。
  * 这里用 max-width + min-width:0 把实际占宽**真正**锁住，超出部分交给 ellipsis。
  * 同时 flex 子项默认 min-width:auto 会让省略失效，每一层都要显式放开。 */
+.model-alias-desc {
+  display: inline-block;
+  min-width: 160px;
+  max-width: 260px;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .model-alias-target-list {
-  max-width: 300px;
+  max-width: 250px;
   display: flex;
   flex-direction: column;
   gap: var(--hos-space-1, 4px);

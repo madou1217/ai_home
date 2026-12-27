@@ -296,7 +296,7 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
             status={workingCount > 0 ? 'applied' : 'unset'}
             label={`运行中 ${workingCount}`}
             compact
-            live={workingCount > 0 ? 'auto' : 'off'}
+            live={workingCount > 0 ? 'polite' : 'off'}
           />
           <SettingStatusTag
             status={waitingCount > 0 ? 'dirty' : 'unset'}

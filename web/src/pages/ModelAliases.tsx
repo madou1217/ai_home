@@ -232,12 +232,18 @@ const ModelAliases: React.FC<{ setActions?: (actions: React.ReactNode) => void }
       title: '别名',
       dataIndex: 'alias',
       key: 'alias',
-      render: (_dom, group) => <strong className="model-alias-name">{group.alias}</strong>
+      width: 164,
+      ellipsis: { showTitle: false },
+      render: (_dom, group) => (
+        <Tooltip title={group.alias}>
+          <strong className="model-alias-name">{group.alias}</strong>
+        </Tooltip>
+      )
     },
     {
       title: '目标模型',
       key: 'target',
-      width: 320,
+      width: 260,
       render: (_: unknown, group: AliasGroup) => (
         <div className="model-alias-target-list">
           {group.records.map((record) => {
@@ -262,7 +268,8 @@ const ModelAliases: React.FC<{ setActions?: (actions: React.ReactNode) => void }
     {
       title: '优先级',
       key: 'priority',
-      width: 84,
+      width: 68,
+      align: 'right',
       render: (_: unknown, group: AliasGroup) => (
         <span className="model-alias-priority">{Number(group.records[0]?.priority) || 0}</span>
       )
@@ -271,12 +278,16 @@ const ModelAliases: React.FC<{ setActions?: (actions: React.ReactNode) => void }
       title: '请求范围',
       dataIndex: 'provider',
       key: 'provider',
-      render: (_dom, group) => formatAliasScope(group.provider)
+      width: 108,
+      render: (_dom, group) => (
+        <span className="model-alias-scope">{formatAliasScope(group.provider)}</span>
+      )
     },
     {
       title: '条数',
       key: 'count',
-      width: 72,
+      width: 56,
+      align: 'right',
       render: (_: unknown, group: AliasGroup) => (
         <span className="model-alias-priority">{group.records.length}</span>
       )
@@ -285,12 +296,16 @@ const ModelAliases: React.FC<{ setActions?: (actions: React.ReactNode) => void }
       title: '备注',
       dataIndex: 'description',
       key: 'description',
-      render: (_dom, group) => group.description || <span className="aih-muted">—</span>
+      width: 200,
+      ellipsis: false,
+      render: (_dom, group) => group.description ? (
+        <span className="model-alias-desc">{group.description}</span>
+      ) : <span className="aih-muted">—</span>
     },
     {
       title: '状态',
       key: 'enabled',
-      width: 150,
+      width: 128,
       render: (_: unknown, group: AliasGroup) => (
         <Space size={8}>
           <Switch
@@ -322,7 +337,7 @@ const ModelAliases: React.FC<{ setActions?: (actions: React.ReactNode) => void }
     {
       title: '操作',
       key: 'action',
-      width: 148,
+      width: 136,
       render: (_: unknown, group: AliasGroup) => (
         <Space size="small">
           <Button type="text" size="small" icon={<EditOutlined />} onClick={() => handleEdit(group)}>
@@ -403,7 +418,7 @@ const ModelAliases: React.FC<{ setActions?: (actions: React.ReactNode) => void }
           columns={columns}
           rowKey="alias"
           loading={loading}
-          scroll={{ x: 960 }}
+          scroll={{ x: 1080 }}
         />
 
         {aliasGroups.length === 0 && !loading ? (

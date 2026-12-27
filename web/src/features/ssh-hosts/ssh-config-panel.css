@@ -126,6 +126,7 @@
 }
 
 .ssh-config-card-alias {
+  order: 1;
   max-width: 200px;
   overflow: hidden;
   color: var(--color-heading);
@@ -144,6 +145,8 @@
 }
 
 .ssh-config-card-target {
+  order: 3;
+  flex: 1 0 100%;
   max-width: 100%;
   overflow: hidden;
   color: var(--color-muted-strong);
@@ -160,6 +163,8 @@
 }
 
 .ssh-config-mode-pill {
+  order: 2;
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   height: 20px;
@@ -218,7 +223,9 @@
   align-items: center;
   gap: 4px 10px;
   min-width: 0;
-  margin-top: 7px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--color-border) 72%, transparent);
 }
 
 .ssh-config-meta-chip {

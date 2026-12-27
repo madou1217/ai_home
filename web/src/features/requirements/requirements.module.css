@@ -1,8 +1,8 @@
 .page {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
-  padding-bottom: var(--space-16);
+  gap: 10px;
+  padding-bottom: var(--space-12);
   min-width: 0;
 }
 
@@ -17,8 +17,8 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3) var(--space-6);
-  padding: var(--space-4) var(--space-6);
+  gap: 6px 12px;
+  padding: 8px 12px;
 }
 
 .commandLeft {
@@ -95,8 +95,8 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3) var(--space-5);
-  padding: var(--space-3) var(--space-6);
+  gap: 6px 10px;
+  padding: 7px 12px;
   border-top: 1px solid var(--color-border);
 }
 
@@ -104,22 +104,22 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
-  flex: 1 1 480px;
+  flex: 1 1 580px;
 }
 
 .stagePill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 9px;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
   border: 1px solid var(--color-border);
   border-radius: var(--hos-radius-xs);
   background: var(--color-surface-sunken);
   color: var(--color-muted-strong);
-  font-size: var(--hos-text-caption);
+  font-size: 11px;
   cursor: pointer;
   white-space: nowrap;
   transition:
@@ -200,9 +200,11 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-4) var(--space-6);
+  padding: 9px 12px;
   border-bottom: 1px solid var(--color-border);
-  background: var(--color-surface-sunken);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--color-accent) 6%, transparent), transparent),
+    var(--color-surface-sunken);
 }
 
 .kanbanColTitle {
@@ -262,9 +264,9 @@
 .kanbanColBody {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-4);
-  max-height: calc(100vh - 300px);
+  gap: 8px;
+  padding: 10px;
+  max-height: calc(100vh - 250px);
   min-height: 200px;
   overflow-y: auto;
 }

@@ -1003,3 +1003,11 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 原SSH5367 wait0/双EOF，但本机runner5366被父5365实际wait得到exit1：循环receipt的`claim`变量覆盖锁FD，最终close收到dict。关闭前outcome不能覆盖final错误。仅对原local owner.lock做新审查的一次非阻塞取锁/解锁/关闭，身份不变、errors[]；Halley独审只关闭本机异常，不改原close/exit，不重采集。最小未来补丁保留，未改已签旧源码。原件/独审/新进度索引详见[本次报告](2026-12-28-book-batches-and-aws-entry.md)。
 - AWS 10:55管理GET仍无受管AWS入口；新metadata request `d3487c45-845a-4430-b3ed-d00fcfddface`沿原hostname/严格hostkey/identity只试一次，SSH17682 wait255/双EOF、stdout0B、stderr43B `Connection closed by 198.18.91.55 port 22`。父17673/runner17674 wait1/reaped，本机claim释放无错误；Laplace独审仅接受真实失败，不接受metadata。需合法可用AWS入口，不由此推断实例离线或用Book替代AWS32。
 - 自然消息级确认、有效24/48h及全局门禁不变；没重启生产器、没重放旧票、没改全局设置/产品/同伴源码、没写测试用例、没删除证据。最新真实进程观察仍是10:43:20，不把本次旧批次收取称为当前live。
+
+
+## 2026-12-28 W7 Q7保留/备份合同候选完成独审（未进入实施）
+
+- 按原handoff §5.3(4)/W7允许的并行独立设计，新增[Q7保留、备份和同一authority冷恢复候选](../architecture/2026-12-28-clipboard-retention-backup-candidate.md)。明确对象/hold账本、完整历史closure、有界分页/遍历、owner内B/A/WB保护、backup cut与冷恢复状态、删除资格/锁内执行及空间耗尽行为。
+- 原认证历史、previous强边、失败/UNKNOWN close和未获owner释放的对象保持保护；协议retired、backup verified、FD closed、年龄或文件名均不构成物理删除授权。Q5私有源像不等于可跨设备复制活跃身份。
+- Arendt原候选SHA256 `f0827f83f0e64913d8b552f514df4765306b47d39166444aeb3bdc833f0b81a9`，Curie独审`SOURCE_ONLY_PASS`/SHA256 `1878677db87666f9241c81a368d3afb627560220785abae2d3083cdb2fc7f99b`。依据是最新Q1/Q2v2、Q3/Q4v1与已落实JP1–JP8的Q5/Q6联合发布版，不用旧overview代替当前合同。
+- 必要联合amend J7-L/J7-R/J7-P仍OPEN；没有改core/注册版本、实现backup/restore/GC、执行迁移或删除。设计候选审查通过不关闭完整Q7实施/W7，也不绕开W6核心串行和真人确认门禁。

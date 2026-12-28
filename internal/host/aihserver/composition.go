@@ -176,6 +176,8 @@ type serverHandlers struct {
 	frontDoor http.Handler
 	// clientIdentity 给携带客户端 Key 的请求注入调用方身份与请求统计作用域。
 	clientIdentity func(http.Handler) http.Handler
+	// clientAuthorizer is the same mandatory client-key policy for the narrow ingress.
+	clientAuthorizer *clientauth.Authorizer
 	// webUITerminal 由浏览器和管理路由共用，持有同一组终端会话。
 	webUITerminal http.Handler
 	// webuiAccounts 是账号页读模型（camelCase，字段与 Node 行同名）。
@@ -537,7 +539,8 @@ func New(ctx context.Context, options Options) (*Server, error) {
 	if handlers.fabricClipboard != nil {
 		handlers.fabricClipboard.AttachFabric(options.AIHomeDir, fabric)
 	}
-	rootHandler := withManagementBrowserAccess(handlers.metrics.Middleware(newRouter(handlers)))
+	inference := newInferenceRoutes(handlers)
+	rootHandler := withManagementBrowserAccess(handlers.metrics.Middleware(newRouterWithInferenceRoutes(handlers, inference)))
 	// CodeBuddy 网关档的 models.json 投影：账号/模型写请求后防抖刷新，
 	// 启动后先做一次初始刷新，周期对账兜底漏事件。
 	if codeBuddyModels := newCodeBuddyModelsProjection(options); codeBuddyModels != nil {
@@ -549,6 +552,8 @@ func New(ctx context.Context, options Options) (*Server, error) {
 	deferredGateway.set(rootHandler)
 	resources = append(resources, startServerWarmups(ctx, rootHandler, handlers.warmupDeps, options.ManagementKey))
 	server := newServer(rootHandler, resources, options, streams)
+	// No socket is opened here. The CLI must opt in to a separate loopback bind.
+	server.inferenceServer = newHTTPServer(newInferenceIngress(handlers, inference), options, streams)
 	server.desktopTranslation = handlers.desktopTranslation
 	if fabric != nil {
 		if options.NetworkFabricRuntimeWitness {
@@ -1959,6 +1964,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		codexResponsesHTTP:    codexHTTPHandler,
 		observeCodexClient:    observeCodexClientVersion(codexVersions, clientAuthorizer),
 		clientIdentity:        clientAuthorizer.Middleware,
+		clientAuthorizer:      clientAuthorizer,
 		webUIChat:             webUIChatHandler,
 		webUITerminal:         webUITerminalHandler,
 		accountOutcomes:       accountOutcomesHandler,

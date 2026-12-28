@@ -3,6 +3,7 @@ package aihserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -37,6 +38,7 @@ const inferenceDrainWindow = 30 * time.Second
 
 type Server struct {
 	httpServer         *http.Server
+	inferenceServer    *http.Server
 	streams            *streamShutdown
 	resources          []io.Closer
 	desktopTranslation *desktoptranslation.Service
@@ -79,6 +81,24 @@ func (server *Server) Serve(listener net.Listener) error {
 	return err
 }
 
+// ServeInference serves only the four authenticated data-plane routes. It
+// shares this Server's streams/resources, but never starts Fabric or desktop
+// integration a second time. The supplied socket must already be loopback TCP.
+func (server *Server) ServeInference(listener net.Listener) error {
+	if server == nil || server.inferenceServer == nil || listener == nil {
+		return ErrInvalidOptions
+	}
+	address, ok := listener.Addr().(*net.TCPAddr)
+	if !ok || address == nil || !address.IP.IsLoopback() || address.Zone != "" || address.Port <= 0 {
+		return fmt.Errorf("inference listener requires a bound numeric loopback TCP address: %w", ErrInvalidOptions)
+	}
+	err := server.inferenceServer.Serve(listener)
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
 // Shutdown 停止接收新连接，并等待当前 HTTP 请求在上下文内完成。
 func (server *Server) Shutdown(ctx context.Context) error {
 	if server == nil || server.httpServer == nil {
@@ -95,8 +115,23 @@ func (server *Server) Shutdown(ctx context.Context) error {
 	drainCtx, cancel := context.WithTimeout(ctx, inferenceDrainWindow)
 	server.streams.waitInferenceIdle(drainCtx)
 	cancel()
-	server.streams.cancelAll()
-	return server.httpServer.Shutdown(ctx)
+	// Only inference/SSE requests are force-canceled in graceful Shutdown.
+	// Plain requests retain net/http's graceful drain until its deadline;
+	// final Close is responsible for canceling and joining the full registry.
+	server.streams.cancelInference()
+	// Start both socket shutdowns under the same deadline; do not leave the
+	// second listener accepting while the first waits for a slow handler.
+	var inferenceDone chan error
+	if server.inferenceServer != nil {
+		inferenceDone = make(chan error, 1)
+		go func() { inferenceDone <- server.inferenceServer.Shutdown(ctx) }()
+	}
+	mainErr := server.httpServer.Shutdown(ctx)
+	var inferenceErr error
+	if inferenceDone != nil {
+		inferenceErr = <-inferenceDone
+	}
+	return errors.Join(mainErr, inferenceErr, server.streams.waitRequestsIdle(ctx))
 }
 
 // Close joins the original resource sequence once. The first uncertain
@@ -112,11 +147,21 @@ func (server *Server) Close() error {
 			server.fabricStartup.stopAdmission()
 		}
 		server.streams.cancelAll()
+		var mainErr, inferenceErr error
 		if server.httpServer != nil {
-			if err := server.httpServer.Close(); err != nil {
-				server.closeErr = err
-				return
-			}
+			mainErr = server.httpServer.Close()
+		}
+		if server.inferenceServer != nil {
+			inferenceErr = server.inferenceServer.Close()
+		}
+		// Close only cancels/closes sockets; net/http does not join handlers.
+		// Reuse the bounded drain ceiling for a fresh final request join. Until
+		// it succeeds, not one shared resource/lease may be released.
+		joinCtx, cancel := context.WithTimeout(context.Background(), inferenceDrainWindow)
+		requestErr := server.streams.waitRequestsIdle(joinCtx)
+		cancel()
+		if server.closeErr = errors.Join(mainErr, inferenceErr, requestErr); server.closeErr != nil {
+			return // sticky error: retain every shared resource on this owner
 		}
 		for _, resource := range server.resources {
 			if resource == nil {
@@ -143,16 +188,22 @@ func newServer(
 		streams = newStreamShutdown()
 	}
 	return &Server{
-		httpServer: &http.Server{
-			Handler:           withAccessLog(streams.wrap(handler), options.ErrorLog),
-			ReadHeaderTimeout: readHeaderTimeout,
-			ReadTimeout:       readTimeout,
-			WriteTimeout:      writeTimeout,
-			IdleTimeout:       idleTimeout,
-			MaxHeaderBytes:    maxHeaderBytes,
-			ErrorLog:          options.ErrorLog,
-		},
-		streams:   streams,
-		resources: append([]io.Closer(nil), resources...),
+		httpServer: newHTTPServer(handler, options, streams),
+		streams:    streams,
+		resources:  append([]io.Closer(nil), resources...),
+	}
+}
+
+// Both sockets use the same limits and request/stream owner. Creating this
+// value alone does not enable or bind the inference listener.
+func newHTTPServer(handler http.Handler, options Options, streams *streamShutdown) *http.Server {
+	return &http.Server{
+		Handler:           streams.wrap(withAccessLog(handler, options.ErrorLog)),
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+		MaxHeaderBytes:    maxHeaderBytes,
+		ErrorLog:          options.ErrorLog,
 	}
 }

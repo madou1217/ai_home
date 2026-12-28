@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -40,6 +41,8 @@ var (
 type commandConfig struct {
 	host string
 	port int
+	// inferenceListen is opt-in, numeric loopback only; empty never binds a socket.
+	inferenceListen string
 	// grpcPort 是 xAI 官方 SDK 使用的 gRPC 兼容端口；0 表示 HTTP 端口 + 1。
 	grpcPort          int
 	aiHomeDir         string
@@ -144,6 +147,8 @@ func loadCommandConfig(
 	flags.SetOutput(runtime.stderr)
 	flags.StringVar(&host, "host", host, "监听地址；当前只允许 loopback")
 	flags.IntVar(&port, "port", port, "监听端口；0 表示由系统分配临时端口")
+	var inferenceListen string
+	flags.StringVar(&inferenceListen, "inference-listen", "", "独立推理入口的数值 loopback IP:port；默认关闭，始终要求有效 client key")
 	flags.IntVar(&grpcPort, "grpc-port", grpcPort, "xAI 官方 SDK 的 gRPC 兼容端口；0 表示 HTTP 端口 + 1")
 	var webDir string
 	flags.StringVar(&webDir, "web-dir", "", "Web UI 构建产物目录（web/dist）；为空时不托管 /ui")
@@ -187,6 +192,10 @@ func loadCommandConfig(
 	}
 	if grpcPort < 0 || grpcPort > 65535 {
 		return commandConfig{}, errInvalidCommandConfig
+	}
+	inferenceListen, err = parseInferenceListen(inferenceListen)
+	if err != nil {
+		return commandConfig{}, err
 	}
 	if grpcPort == 0 && port > 0 {
 		if port == 65535 {
@@ -257,6 +266,7 @@ func loadCommandConfig(
 		restoreGeneration:          generation,
 		host:                       host,
 		port:                       port,
+		inferenceListen:            inferenceListen,
 		grpcPort:                   grpcPort,
 		aiHomeDir:                  aiHomeDir,
 		managementKey:              managementKey,
@@ -274,6 +284,33 @@ func loadCommandConfig(
 		entryFilePath:              entryFilePath,
 		codexHooks:                 hooksCfg,
 	}, nil
+}
+
+// parseInferenceListen never resolves DNS and never treats invalid input as
+// disabling the feature. Port 0 explicitly requests a logged ephemeral port.
+func parseInferenceListen(value string) (string, error) {
+	if value == "" {
+		return "", nil
+	}
+	invalid := fmt.Errorf("--inference-listen requires a numeric loopback IP:port (port 0..65535): %w", errInvalidCommandConfig)
+	host, port, err := net.SplitHostPort(value)
+	if err != nil || port == "" {
+		return "", invalid
+	}
+	address, err := netip.ParseAddr(host)
+	if err != nil || !address.IsLoopback() || address.Zone() != "" {
+		return "", invalid
+	}
+	for _, digit := range port {
+		if digit < '0' || digit > '9' {
+			return "", invalid
+		}
+	}
+	number, err := strconv.Atoi(port)
+	if err != nil || number < 0 || number > 65535 {
+		return "", invalid
+	}
+	return net.JoinHostPort(address.String(), strconv.Itoa(number)), nil
 }
 
 // ensureDefaultServerKeys 在环境与持久化配置都没有密钥时生成缺失的密钥并写回 config:server。

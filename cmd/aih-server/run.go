@@ -14,6 +14,7 @@ import (
 	goruntime "runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc"
@@ -230,8 +231,23 @@ func run(
 		return err
 	}
 	var releaseIdentity func()
+	var inferenceListener net.Listener
 	defer func() {
-		if closeErr := server.Close(); closeErr != nil {
+		// A bind can succeed before Serve takes ownership. Close that exact
+		// optional socket even on a subsequent startup failure; no other
+		// listener or process is discovered or touched here.
+		var closeErr error
+		if inferenceListener != nil {
+			closeErr = inferenceListener.Close()
+			if errors.Is(closeErr, net.ErrClosed) {
+				closeErr = nil
+			}
+			_, _ = fmt.Fprintf(runtime.stderr, "aih-server inference listener closed=%t address=%s error=%v\n", closeErr == nil, inferenceListener.Addr(), closeErr)
+		}
+		if closeErr == nil {
+			closeErr = server.Close()
+		}
+		if closeErr != nil {
 			returnErr = errors.Join(returnErr, closeErr)
 			_, _ = fmt.Fprintln(runtime.stderr, "aih-server failclosed: host_resource_close_unknown; original holder retained; external controlled shutdown required")
 			// Source-only protection for this candidate, not the old loaded
@@ -252,6 +268,13 @@ func run(
 		return fmt.Errorf("监听 Go Server 地址失败: %w", err)
 	}
 	defer listener.Close()
+	if config.inferenceListen != "" {
+		inferenceListener, err = runtime.listen(ctx, "tcp", config.inferenceListen)
+		if err != nil {
+			return fmt.Errorf("bind requested inference listener: %w", err)
+		}
+		_, _ = fmt.Fprintf(runtime.stdout, "aih-server inference listener bound on http://%s (client-key required)\n", inferenceListener.Addr())
+	}
 	// xAI 官方 SDK 只走 gRPC。HTTP 端口继续承载标准 HTTP 协议；gRPC 端口只做
 	// xai_api.Chat 到 /v1/chat/completions 的桥接，账号、模型路由和错误策略复用 HTTP。
 	httpPort := config.port
@@ -278,7 +301,7 @@ func run(
 		_ = listener.Close()
 		return fmt.Errorf("创建 xAI gRPC 兼容层失败: %w", err)
 	}
-	// Runtime witness activation is deliberately after both listeners are
+	// Runtime witness activation is deliberately after all requested listeners are
 	// bound and composition succeeds, but before any service accepts requests.
 	if err = server.StartNetworkFabric(ctx); err != nil {
 		_ = grpcListener.Close()
@@ -312,30 +335,46 @@ func run(
 	)
 	grpcServer := grpc.NewServer()
 	xaiapi.Register(grpcServer, xaiServer)
-	defer grpcServer.Stop()
+	grpcContext, cancelGRPC := context.WithCancel(ctx)
+	grpcServed := make(chan struct{})
+	grpcStopped := make(chan struct{})
 	go func() {
+		defer close(grpcServed)
 		if serveErr := grpcServer.Serve(grpcListener); serveErr != nil {
 			log.Printf("xai grpc serve stopped: %v", serveErr)
 		}
 	}()
 	go func() {
-		<-ctx.Done()
+		defer close(grpcStopped)
+		<-grpcContext.Done()
 		done := make(chan struct{})
 		go func() {
 			grpcServer.GracefulStop()
 			close(done)
 		}()
+		timer := time.NewTimer(shutdownTimeout)
+		defer timer.Stop()
 		select {
 		case <-done:
-		case <-time.After(shutdownTimeout):
+		case <-timer.C:
 			grpcServer.Stop()
+			<-done
 		}
+	}()
+	defer func() {
+		// Also cancel/join on an HTTP Serve failure, not only an OS signal.
+		cancelGRPC()
+		<-grpcStopped
+		<-grpcServed
 	}()
 	_, _ = fmt.Fprintf(
 		runtime.stdout,
 		"aih-server xai grpc listening on %s\n",
 		grpcListener.Addr().String(),
 	)
+	if inferenceListener != nil {
+		return serveWithInferenceUntilCanceled(ctx, server, listener, inferenceListener, runtime.stderr)
+	}
 	return serveUntilCanceled(ctx, server, listener, runtime.stderr)
 }
 
@@ -388,6 +427,97 @@ func serveUntilCanceled(
 		}
 		return nil
 	}
+}
+
+// serveWithInferenceUntilCanceled owns both HTTP Serve calls. An unexpected
+// return from either socket shuts down this same Server and joins BOTH calls
+// before run may release the shared store/lease. Disabled mode keeps the
+// original single-HTTP-listener path above.
+func serveWithInferenceUntilCanceled(
+	ctx context.Context,
+	server *aihserver.Server,
+	mainListener, inferenceListener net.Listener,
+	stderr io.Writer,
+) error {
+	type serveResult struct {
+		name string
+		err  error
+	}
+	results := make(chan serveResult, 2)
+	triggered := make(chan struct{})
+	var mu sync.Mutex
+	cause := ""
+	var faultErr error
+	// The first observed cause is immutable. No final ctx.Err check may
+	// convert a recorded listener fault into a cooperative stop.
+	cancelRequested := func() {
+		mu.Lock()
+		if cause == "" {
+			cause = "context_cancel"
+			close(triggered)
+		}
+		mu.Unlock()
+	}
+	watchStop, watchJoined := make(chan struct{}), make(chan struct{})
+	if ctx.Err() != nil { // cancellation already exists before any Serve starts
+		cancelRequested()
+	}
+	go func() {
+		defer close(watchJoined)
+		select {
+		case <-ctx.Done():
+			cancelRequested()
+		case <-watchStop:
+		}
+	}()
+	defer func() { close(watchStop); <-watchJoined }()
+	finished := func(name string, err error) {
+		mu.Lock()
+		if cause == "" {
+			cause = "listener_" + name
+			if err == nil {
+				faultErr = fmt.Errorf("%s HTTP listener stopped without a stop request", name)
+			} else {
+				faultErr = fmt.Errorf("%s HTTP Serve: %w", name, err)
+			}
+			close(triggered)
+		} else if err != nil {
+			// Serve already normalizes its own http.ErrServerClosed to nil.
+			// Every remaining error is a fault, regardless of stop intent or
+			// timing; a drain window is not proof that Shutdown caused it.
+			faultErr = errors.Join(faultErr, fmt.Errorf("%s HTTP Serve: %w", name, err))
+		}
+		mu.Unlock()
+		results <- serveResult{name, err}
+	}
+	go func() { finished("main", server.Serve(mainListener)) }()
+	go func() { finished("inference", server.ServeInference(inferenceListener)) }()
+	<-triggered
+	mu.Lock()
+	trigger := cause
+	mu.Unlock()
+	_, _ = fmt.Fprintf(stderr, "aih-server HTTP stop trigger=%s\n", trigger)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	shutdownErr := server.Shutdown(shutdownCtx)
+	for joined := 0; joined < 2; joined++ {
+		// Serve completion and handler/finalizer completion are DISTINCT.
+		result := <-results
+		_, _ = fmt.Fprintf(stderr, "aih-server %s HTTP Serve joined: %v\n", result.name, result.err)
+	}
+	mu.Lock()
+	resultErr := faultErr
+	mu.Unlock()
+	if shutdownErr != nil {
+		_, _ = fmt.Fprintf(stderr, "aih-server HTTP shutdown incomplete; final request/resource close pending: %v\n", shutdownErr)
+	}
+	if trigger == "context_cancel" && resultErr == nil {
+		// This is not a completed-stop claim. run's deferred Server.Close MUST
+		// still join all handlers/finalizers, then close resources. Any unknown
+		// close/join takes the existing owner-retention path, never exit 0.
+		return nil
+	}
+	return errors.Join(resultErr, shutdownErr)
 }
 
 // validateCommandRuntime 防止测试或未来嵌入方遗漏操作系统依赖。

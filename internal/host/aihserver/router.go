@@ -89,6 +89,10 @@ type systemErrorView struct {
 
 // newRouter 挂载系统、账号、推理和 Claude Native Relay 路由。
 func newRouter(handlers serverHandlers) http.Handler {
+	return newRouterWithInferenceRoutes(handlers, newInferenceRoutes(handlers))
+}
+
+func newRouterWithInferenceRoutes(handlers serverHandlers, inference inferenceRoutes) http.Handler {
 	mux := http.NewServeMux()
 	// /ui 与 /ui/ 同时挂：/ui 需要 302 到带斜杠的地址（相对路径基准不同）。
 	if handlers.webUI != nil {
@@ -216,7 +220,7 @@ func newRouter(handlers serverHandlers) http.Handler {
 	if handlers.usageQuotaBuckets != nil {
 		mux.Handle(usagestatsapi.QuotaBucketsPath, handlers.usageQuotaBuckets)
 	}
-	mux.Handle(modelsapi.Path, handlers.models)
+	mux.Handle(modelsapi.Path, inference.models)
 	// /v1/models/ 同时承载两条能力：单模型查询 GET /v1/models/{id}，
 	// 以及 Gemini 的 POST /v1/models/{model}:generateContent[Stream]。dispatcher 先按
 	// Gemini 的路径形态判断，避免 `:generateContent` 被单模型回显当成模型 ID 吞掉。
@@ -314,30 +318,9 @@ func newRouter(handlers serverHandlers) http.Handler {
 		clauderelayleaseapi.Path,
 		handlers.claudeRelayLeases,
 	)
-	// 推理入口先过插件 gateway.request 闸门（只对 Node 带代次头的请求生效；WebSocket 升级直通）。
-	responsesHandler := http.Handler(responsesDispatcher{
-		canonical:  handlers.inference,
-		nativeHTTP: handlers.codexResponsesHTTP,
-		websocket:  handlers.codexResponsesWS,
-		observe:    handlers.observeCodexClient,
-	})
-	// 跨协议桥只服务 relay-only 模型；POST 之外的请求（含 WebSocket 升级）与
-	// 有 Canonical 路由的模型全部交回完整 dispatcher。
-	if handlers.relayResponses != nil {
-		if setter, ok := handlers.relayResponses.(interface{ SetFallback(http.Handler) }); ok {
-			setter.SetFallback(responsesHandler)
-		}
-		responsesHandler = handlers.relayResponses
-	}
-	mux.Handle(openairesponsesapi.Path, handlers.plugins.wrap("openai_responses", responsesHandler))
-	// chat completions 入口先过家族透传通道：能承载的家族请求（钉选 + 家族账号）由它
-	// 直连家族官方端点，其余（非家族模型、钉选到别的 Provider、本通道表达不了的请求）
-	// 由它内部交回 Canonical。未装配（含 router 单测）时保持 Canonical 直挂。
-	chatCompletions := handlers.familyRelay
-	if chatCompletions == nil {
-		chatCompletions = handlers.inference
-	}
-	chatHandler := handlers.plugins.wrap("openai_chat", chatCompletions)
+	// Both listeners share these already-composed protocol/plugin chains.
+	mux.Handle(openairesponsesapi.Path, inference.responses)
+	chatHandler := inference.chat
 	mux.Handle(openaichatcompletionsapi.Path, chatHandler)
 	// 智谱官方 SDK 默认把 base_url 指向 /api/paas/v4；这里只做路径别名，
 	// 让标准 SDK 不改配置即可接入，协议与 Provider 路由仍是 OpenAI Chat + 模型目录。
@@ -355,18 +338,7 @@ func newRouter(handlers serverHandlers) http.Handler {
 		next:       chatHandler,
 		stripNulls: true,
 	})
-	// /v1/messages 统一进入透传入口：能无损透传的走字节转发，其余（跨协议、
-	// 非 claude 模型、非官方端点凭据、不满足透传合同）由它自行交回 Canonical。
-	//
-	// 此前按 Relay Token 分流，等于只有官方 Claude Code 能用无损路径；其它
-	// 客户端即使上游就是 claude 账号也被迫走 Canonical 重建——那是丢字段
-	// （stop_details / service_tier / inference_geo / cache_creation）与错状态
-	// 的来源，且同协议下这些信息本来是 1:1 的。
-	messagesHandler := handlers.claudeNativeRelay
-	if handlers.relayMessages != nil {
-		messagesHandler = handlers.relayMessages
-	}
-	mux.Handle(anthropicmessagesapi.Path, handlers.plugins.wrap("anthropic_messages", messagesHandler))
+	mux.Handle(anthropicmessagesapi.Path, inference.messages)
 	// 未命中任何注册路由时统一 404：Go 是唯一入口，未知路径不再转交给其它宿主。
 	// 所有 WebUI / 插件管理 / 推理路由都必须显式注册；缺失即稳定 JSON 404。
 	var fallback http.Handler = http.HandlerFunc(handleRouteNotFound)

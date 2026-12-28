@@ -181,6 +181,8 @@ func openPageWindowTarget(ctx context.Context, client *http.Client, port, width,
 	_, _ = session.callWithResult(attemptCtx, "Browser.setWindowBounds", map[string]any{
 		"windowId": window.WindowID,
 		"bounds": map[string]any{
+			"left":        40,
+			"top":         60,
 			"width":       width,
 			"height":      height,
 			"windowState": "normal",

@@ -43,7 +43,7 @@ func (v *cdpViewport) set(width, height int) {
 // only the page viewport (no tab strip or address bar), and pointer/keyboard
 // input goes to the page directly. The browser window remains a real, visible
 // Chromium window.
-func serveCDP(ctx context.Context, transport Transport, targetURL string, width, height int, commands <-chan Command, fingerprint browserfingerprint.Fingerprint, onFrame func(string)) error {
+func serveCDP(ctx context.Context, transport Transport, targetURL string, width, height int, commands <-chan Command, fingerprint browserfingerprint.Fingerprint, onFrame func(string), snapshotDir string) error {
 	client, err := dialCDPClient(ctx, targetURL)
 	if err != nil {
 		return surfaceFailure("browser_stream_unavailable")
@@ -70,8 +70,22 @@ func serveCDP(ctx context.Context, transport Transport, targetURL string, width,
 		})
 	}
 	viewport := &cdpViewport{}
-	if err := applyViewport(ctx, client, viewport, width, height); err != nil {
-		return err
+	// Keep a viewport set before first capture; retry a transient resize once
+	// instead of failing an otherwise healthy browser launch.
+	viewportErr := applyViewport(ctx, client, viewport, width, height)
+	if viewportErr != nil {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-client.closed:
+			return surfaceFailure("browser_stream_unavailable")
+		case <-time.After(200 * time.Millisecond):
+		}
+		viewportErr = applyViewport(ctx, client, viewport, width, height)
+	}
+	if viewportErr != nil {
+		// Non-fatal: page is still viewable and captures its default viewport.
+		_ = viewportErr
 	}
 	if err := transport.Send(ctx, Event{Type: "ready", Width: width, Height: height}); err != nil {
 		return err
@@ -123,10 +137,22 @@ func serveCDP(ctx context.Context, transport Transport, targetURL string, width,
 			}
 		}
 	}()
+	var snapshotTicker *time.Ticker
+	var snapshotC <-chan time.Time
+	if snapshotDir != "" {
+		// Capture an initial snapshot once the session is live, then refresh on
+		// a bounded interval so even a browser crash never loses fresh cookies.
+		_ = saveCookieSnapshotViaClient(ctx, client, snapshotDir)
+		snapshotTicker = time.NewTicker(cookieSnapshotPeriod)
+		snapshotC = snapshotTicker.C
+		defer snapshotTicker.Stop()
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-snapshotC:
+			_ = saveCookieSnapshotViaClient(ctx, client, snapshotDir)
 		case err := <-framesErr:
 			return err
 		case <-client.closed:
@@ -134,13 +160,13 @@ func serveCDP(ctx context.Context, transport Transport, targetURL string, width,
 		case command := <-commands:
 			if command.Type == "resize" {
 				if err := applyViewport(ctx, client, viewport, command.Width, command.Height); err != nil {
-					return err
+					_ = transport.Send(ctx, Event{Type: "resize_error", Error: "browser_window_resize_failed"})
 				}
 				continue
 			}
-			if err := dispatchCDPCommand(ctx, client, viewport, command); err != nil {
-				return err
-			}
+			// Individual command failures (busy renderer during load, navigation
+			// timeout, etc.) must never tear down the whole browser surface.
+			_ = dispatchCDPCommand(ctx, client, viewport, command)
 		}
 	}
 }
@@ -151,7 +177,9 @@ func applyViewport(ctx context.Context, client *cdpClient, viewport *cdpViewport
 	}
 	width = min(max(width, minViewportWidth), maxViewportWidth)
 	height = min(max(height, minViewportHeight), maxViewportHeight)
-	if _, err := client.call(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{
+	callCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	if _, err := client.call(callCtx, "Emulation.setDeviceMetricsOverride", map[string]any{
 		"width":             width,
 		"height":            height,
 		"deviceScaleFactor": 1,
@@ -162,12 +190,12 @@ func applyViewport(ctx context.Context, client *cdpClient, viewport *cdpViewport
 	viewport.set(width, height)
 	// Resize the visible window too; the page viewport stays the emulated size,
 	// so the WebUI is not constrained by browser chrome.
-	if result, err := client.call(ctx, "Browser.getWindowForTarget", nil); err == nil {
+	if result, err := client.call(callCtx, "Browser.getWindowForTarget", nil); err == nil {
 		var window struct {
 			WindowID int `json:"windowId"`
 		}
 		if json.Unmarshal(result, &window) == nil && window.WindowID > 0 {
-			_, _ = client.call(ctx, "Browser.setWindowBounds", map[string]any{
+			_, _ = client.call(callCtx, "Browser.setWindowBounds", map[string]any{
 				"windowId": window.WindowID,
 				"bounds": map[string]any{
 					"width":       width,
@@ -181,7 +209,11 @@ func applyViewport(ctx context.Context, client *cdpClient, viewport *cdpViewport
 }
 
 func captureScreenshot(ctx context.Context, client *cdpClient) (string, error) {
-	result, err := client.call(ctx, "Page.captureScreenshot", map[string]any{
+	// Bound each capture so a slow compositor frame on an occluded/background
+	// window skips one tick instead of stalling the screenshot loop forever.
+	callCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	result, err := client.call(callCtx, "Page.captureScreenshot", map[string]any{
 		"format":      "jpeg",
 		"quality":     cdpFrameQuality,
 		"fromSurface": true,
@@ -202,14 +234,25 @@ func dispatchCDPCommand(ctx context.Context, client *cdpClient, viewport *cdpVie
 	width, height := viewport.size()
 	switch command.Type {
 	case "navigate":
-		// Navigation errors are recoverable; the next frame shows the actual page.
-		_, _ = client.call(ctx, "Page.navigate", map[string]any{"url": command.URL})
+		// Page.navigate only replies once the provisional load commits or fails;
+		// on a slow network that can take tens of seconds. Run it off the command
+		// loop (with a bounded ack wait) so clicks/keys stay responsive while a
+		// page is loading, and navigation errors are left to the next frame.
+		go func(target string) {
+			navCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			defer cancel()
+			_, _ = client.call(navCtx, "Page.navigate", map[string]any{"url": target})
+		}(command.URL)
 		return nil
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	switch command.Type {
 	case "text":
-		_, _ = client.call(ctx, "Input.insertText", map[string]any{"text": command.Text})
+		_, _ = client.call(callCtx, "Input.insertText", map[string]any{"text": command.Text})
 		return nil
 	case "key":
-		return dispatchCDPKey(ctx, client, command.Key)
+		return dispatchCDPKey(callCtx, client, command.Key)
 	case "pointer":
 		x := command.X * float64(width)
 		y := command.Y * float64(height)
@@ -218,7 +261,7 @@ func dispatchCDPCommand(ctx context.Context, client *cdpClient, viewport *cdpVie
 			button = "right"
 		}
 		for _, kind := range []string{"mousePressed", "mouseReleased"} {
-			_, _ = client.call(ctx, "Input.dispatchMouseEvent", map[string]any{
+			_, _ = client.call(callCtx, "Input.dispatchMouseEvent", map[string]any{
 				"type":       kind,
 				"x":          x,
 				"y":          y,
@@ -228,7 +271,7 @@ func dispatchCDPCommand(ctx context.Context, client *cdpClient, viewport *cdpVie
 		}
 		return nil
 	case "scroll":
-		_, _ = client.call(ctx, "Input.dispatchMouseEvent", map[string]any{
+		_, _ = client.call(callCtx, "Input.dispatchMouseEvent", map[string]any{
 			"type":   "mouseWheel",
 			"x":      float64(width) / 2,
 			"y":      float64(height) / 2,
@@ -237,10 +280,10 @@ func dispatchCDPCommand(ctx context.Context, client *cdpClient, viewport *cdpVie
 		})
 		return nil
 	case "mouse":
-		dispatchCDPMouse(ctx, client, viewport, command)
+		dispatchCDPMouse(callCtx, client, viewport, command)
 		return nil
 	case "touch":
-		dispatchCDPTouch(ctx, client, viewport, command)
+		dispatchCDPTouch(callCtx, client, viewport, command)
 		return nil
 	default:
 		return nil

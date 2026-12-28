@@ -18,7 +18,15 @@ type processIdentity struct {
 
 func platformSupported() bool                   { return true }
 func processStartMarker(processIdentity) uint64 { return 0 }
-func prepareCommand(cmd *exec.Cmd)              { cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} }
+func prepareCommand(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// On macOS hosts without an unlocked login keychain, Chromium's Safe Storage
+	// key creation blocks indefinitely in SecItemAdd's authorization UI, which
+	// wedges certificate verification callbacks and navigation commits. Use
+	// Chromium's mock keychain for these isolated profiles; durable cookies are
+	// persisted by the server-owned cookie snapshot instead.
+	cmd.Args = append(cmd.Args, "--use-mock-keychain")
+}
 
 func identifyProcess(pid int) (processIdentity, error) {
 	if pid <= 1 {

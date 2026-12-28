@@ -180,7 +180,7 @@ func (s *Service) serve(ctx context.Context, t Transport, options ScopedOptions)
 	}
 	// Continue reading as soon as Start is received: leaving the page or close
 	// must cancel compilation/startup, not wait until a native helper exists.
-	commands := make(chan Command, 8)
+	commands := make(chan Command, 32)
 	receiveDone := make(chan struct{})
 	go func() {
 		defer close(receiveDone)
@@ -206,7 +206,17 @@ func (s *Service) serve(ctx context.Context, t Transport, options ScopedOptions)
 			select {
 			case commands <- c:
 			default:
-				return
+				// Bursty motion/wheel events during a slow page load may fill the
+				// buffer; drop stale input instead of tearing down the browser.
+				if c.Type == "mouse" || c.Type == "scroll" || c.Type == "pointer" || c.Type == "touch" {
+					continue
+				}
+				select {
+				case commands <- c:
+				case <-ctx.Done():
+					return
+				case <-time.After(2 * time.Second):
+				}
 			}
 		}
 	}()
@@ -226,10 +236,21 @@ func (s *Service) serve(ctx context.Context, t Transport, options ScopedOptions)
 	if err != nil {
 		return err
 	}
+	var livePageTarget string
+	snapshotDir := ""
+	if cookieSnapshotEnabled() {
+		snapshotDir = dir
+	}
 	defer func() {
+		// Persist the live cookie jar before shutting the browser down; mock
+		// keychain profiles cannot re-decrypt their SQLite cookie store.
+		if snapshotDir != "" && livePageTarget != "" {
+			_ = saveCookieSnapshot(context.Background(), livePageTarget, snapshotDir)
+		}
 		stop, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if e := host.Shutdown(stop); e != nil {
+			log.Printf("account-browser: browser shutdown incomplete: %v", e)
 			// Retain the supervisor so its lock stays held deterministically and
 			// RetryCleanup / the next start on this directory can finish cleanup.
 			s.mu.Lock()
@@ -280,10 +301,16 @@ func (s *Service) serve(ctx context.Context, t Transport, options ScopedOptions)
 		log.Printf("account-browser: page window setup failed: %v", err)
 		return surfaceFailure("browser_window_unavailable")
 	}
+	livePageTarget = targetURL
 	fingerprint, fpErr := browserfingerprint.LoadOrCreate(dir, status.Browser)
 	if fpErr != nil {
 		// A fingerprint failure must not take down an otherwise usable browser.
 		_ = t.Send(ctx, Event{Type: "fingerprint_error", Error: "browser_fingerprint_apply_failed"})
+	}
+	if snapshotDir != "" {
+		// Restore last saved session cookies before any first navigation; an
+		// explicit cookie import below then layers on top of it.
+		_ = restoreCookieSnapshotBestEffort(ctx, targetURL, snapshotDir)
 	}
 	if options.Import != nil {
 		// Keep the client's idle watchdog fresh while the browser initializes its
@@ -298,5 +325,5 @@ func (s *Service) serve(ctx context.Context, t Transport, options ScopedOptions)
 	}
 	return serveCDP(ctx, t, targetURL, options.Width, options.Height, commands, fingerprint, func(data string) {
 		s.setPreview(dir, data)
-	})
+	}, snapshotDir)
 }

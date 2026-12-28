@@ -91,7 +91,39 @@ func (f *processFamily) scan() {
 	}
 }
 
-func (*processFamily) terminate() error { return ErrRecoveryRequired }
+func (f *processFamily) terminate() error {
+	if f == nil {
+		return ErrRecoveryRequired
+	}
+	f.scan()
+	f.mu.Lock()
+	if f.uncertain {
+		f.mu.Unlock()
+		return ErrRecoveryRequired
+	}
+	type target struct {
+		pid  int
+		born unix.Timeval
+	}
+	targets := make([]target, 0, len(f.known))
+	for pid, born := range f.known {
+		if pid > 1 {
+			targets = append(targets, target{pid: pid, born: born})
+		}
+	}
+	f.mu.Unlock()
+
+	// Signal only PIDs that still carry the exact birth time we observed; a PID
+	// that exited and was reused by another process is never touched.
+	for _, t := range targets {
+		proc, err := unix.SysctlKinfoProc("kern.proc.pid", t.pid)
+		if err != nil || int(proc.Proc.P_pid) != t.pid || proc.Proc.P_starttime != t.born {
+			continue
+		}
+		_ = unix.Kill(t.pid, unix.SIGKILL)
+	}
+	return nil
+}
 
 func (f *processFamily) empty() (bool, error) {
 	f.scan()

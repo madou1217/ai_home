@@ -505,7 +505,17 @@ export function connectBrowserSurface(
             cache: 'no-store',
           }, target);
           if (!response.ok) {
-            throw new Error(await serverFailureCode(response, `browser_command_http_${response.status}`));
+            const code = await serverFailureCode(response, `browser_command_http_${response.status}`);
+            // A momentarily full command queue rejects one command, not the
+            // browser lease. Drop stale queued motion and keep the session alive.
+            if (response.status === 429 || code === 'browser_control_backpressure') {
+              for (let i = queue.length - 1; i >= 0; i -= 1) {
+                const queued = queue[i];
+                if (queued.type === 'mouse' || queued.type === 'scroll' || queued.type === 'pointer' || queued.type === 'touch') queue.splice(i, 1);
+              }
+              continue;
+            }
+            throw new Error(code);
           }
           void response.body?.cancel().catch(() => {});
           if (!isCurrent(target)) close();

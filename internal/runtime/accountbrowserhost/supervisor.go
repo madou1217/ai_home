@@ -212,6 +212,9 @@ func (s *Supervisor) Start(ctx context.Context) (Status, error) {
 		// WebRTC UDP. These are ordinary network-policy flags, not developer tooling.
 		args = append(args, "--proxy-server="+s.proxyURL, "--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
 	}
+	// The native window often sits unfocused or occluded while it is controlled
+	// from the WebUI; keep timers and rendering unthrottled so pages stay live.
+	args = append(args, "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding")
 	args = append(args, fmt.Sprintf("--window-size=%d,%d", s.width, s.height))
 	// The live surface creates its page target over DevTools after start, so
 	// startup windows/targets cannot race the fingerprint and first navigation.

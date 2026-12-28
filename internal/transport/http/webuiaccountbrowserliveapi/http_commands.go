@@ -84,7 +84,8 @@ func (session *httpSession) enqueue(command accountbrowserview.Command) (int, st
 		}
 		return http.StatusAccepted, ""
 	default:
-		session.cancel()
+		// Queue pressure is transient; reject this command without cancelling
+		// the session so an open browser window is not killed by input bursts.
 		return http.StatusTooManyRequests, "browser_control_backpressure"
 	}
 }

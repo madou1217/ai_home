@@ -169,7 +169,7 @@ func (h *Handler) serveHTTPStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, cancel := context.WithCancel(r.Context())
-	session := &httpSession{ctx: ctx, cancel: cancel, token: hex.EncodeToString(tokenBytes), scope: scope, commands: make(chan accountbrowserview.Command, 8), frames: make(chan accountbrowserview.Event, 1), events: make(chan accountbrowserview.Event, 8), doneCh: make(chan struct{})}
+	session := &httpSession{ctx: ctx, cancel: cancel, token: hex.EncodeToString(tokenBytes), scope: scope, commands: make(chan accountbrowserview.Command, 32), frames: make(chan accountbrowserview.Event, 1), events: make(chan accountbrowserview.Event, 8), doneCh: make(chan struct{})}
 	h.takeoverMu.Lock()
 	if body.Takeover {
 		// Explicit start/wake consent: stop an existing controller for the same

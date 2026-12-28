@@ -64,3 +64,25 @@
 本次逐级观察允许记录0775等祖先元数据，但完整产品检查仍为false。没有读取任何可执行/账号文件正文、列举远端目录、调用模型、改权限、创建投影/workspace或启动Harness。下一步必须通过已授权产品路径确认实际Linux Harness/helper和账号投影，之后才能申请真正的隔离native Agent回路；不能用SSH预先完成Agent动作充数。
 
 原SSH50592实际exit0、双EOF；本机runner50591由parent50590实际wait0/reaped，外层工具也返回exit0。parent输出是普通文件，不冒称pipe EOF；close_errors为空，claim释放。原stdout8887B，SHA256 `1601c28bdc064efde0323ee6b09671c1ef0e8b36e1c11798f700a30f01d5c4e4`；stderr0B。原件位于`.test-artifacts/w3-linux-candidate-metadata-20261228/`。Halley独审`PASS_CURRENT_METADATA_AND_FINALIZATION_ONLY`，SHA256 `404787c95818a96e4f5309a1f0536715cc877c27f868248f0a82850c2ad0cc72`，只签收当前元数据和本次收尾；**W3和完整handoff仍未闭环**。
+
+
+## 7. 执行视图、独立账号目录与OpenCode专用安装位置
+
+2026-12-28继续以真实只读入口补证，不把路径缺失或模型视图当作整机事实：
+
+| 本次范围 | 实际结果 | 明确边界 |
+|---|---|---|
+| 12:57:10，既有Linux profile `cp-1vcagwg` 的remote-targets视图 | 匹配既有server ID；workspace=0、runner=14、account=0、model=0，Claude/OpenCode均declared | Accounts由`ListAllAccountModels().Sets`构造并跳过失败overview；这不是独立账号主表清点，不能据此宣布账号库为空 |
+| 13:01:40，`/home/model/.opencode/bin/opencode`单路径观察 | 必需祖先到`/home/model`后遇missing_component，精确目标MISSING；原SSH及父runner均wait0、收尾完整 | 只补查此前未覆盖的官方安装位置，不证明其他目录没有OpenCode；未读取文件内容、账号或PATH |
+| 13:14:16，同一profile固定端点的独立账号主表API第一页，limit=100 | HTTP200，原body70B，`data=[]`、`has_more=false`、空游标；正式客户端解析及真实父wait0完成 | 此次Server账号集合为空；不外推到其他AIH_HOME、CLI原生登录或整个Linux主机 |
+
+**纠正共同前置假设：OpenCode native不需要bridge-helper，且该分支拒绝非空helper参数。** `cmd/aih/workspace_native_linux.go:205–214`与Claude分支不同；不能以`aih-remote-command`缺失阻断OpenCode。真正仍需的是可验证的OpenCode运行时、专用真实授权profile/配置、模型与Mac authority/workspace，以及实际Agent回路。
+
+独立主表读取没有导出profile或管理key：key仅用于内存中的既有管理请求。第一版只读helper因终末deadline检查和JSON转义密钥回显检查不足被独审挡回，**没有执行**。v2单独保留原件并修复后才获得新单次许可；真实请求原body SHA256 `b8d202e4531c5f7a0dcb7e10525c5e4621a57379008262170c49db5ffe7a7912`。这不是通过普通账号启动执行`--version`：该路径可能触发auth switch，未将其伪装成只读操作。
+
+限定结果独审：
+- 执行视图：`PASS_CURRENT_SERVER_INVENTORY_AND_LOCAL_FINALIZATION_ONLY`，SHA256 `e19bf643363f403b9da8cda56220d20c115979677aeb732595ba155b56e2601a`；原件`.test-artifacts/w3-runtime-prerequisites-20261228/38cc23bd-8e40-4330-8a38-96193c1677a9/`。
+- 单路径：`PASS_EXACT_PATH_METADATA_AND_FINALIZATION_ONLY`，SHA256 `3b995b17d5faaf0fd43803a74af05ed6e1a16505e20c1cc2a13f2096fb9f9637`；原件`.test-artifacts/w3-opencode-install-path-20261228/`。
+- 独立主表：`PASS_ACCOUNT_CATALOG_READ_AND_FINALIZATION_ONLY`，SHA256 `a93dd1a1bb3aa71324cf0ec293853e1a16dbd0652e47a53e31d32ea58a938da4`；原件`.test-artifacts/w3-linux-account-catalog-v2-20261228/`。旧版源审BLOCKED和未执行binary保留于无v2后缀目录。
+
+已另外保留官方2.4.3发布元数据及Linux x64 baseline制品摘要，作为可能的私有运行时安装来源；仅取得公开元数据，尚未下载/安装或执行该制品。没有新建client key、导入账号、复制Mac现存秘密、改默认账号、启动Agent或清理证据。**W3完整验收与原handoff仍未完成。**

@@ -1041,3 +1041,10 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 新request `8d6939a4-e661-41b0-836f-2889c8674b49`仅执行一次current-metadata观察：`/home/model/.local/bin/aih`为regular/0755/uid1000；其他11个固定路径及三个固定投影端点为MISSING。四个受限PATH查找因越界前缀全部UNKNOWN；不能报告整机未安装或不存在其他账号配置。
 - 仅目录/路径元数据，不读可执行或账号正文，不改0775，不创建投影/绑定、不调用模型。SSH50592 wait0/双EOF，parent50590实际wait runner50591为0；close_errors为空、claim已释放。原stdout8887B/SHA256 `1601c28bdc064efde0323ee6b09671c1ef0e8b36e1c11798f700a30f01d5c4e4`。Halley限定独审`PASS_CURRENT_METADATA_AND_FINALIZATION_ONLY`，SHA256 `404787c95818a96e4f5309a1f0536715cc877c27f868248f0a82850c2ad0cc72`；详见[W3实查第6节](2026-12-28-w3-linux-native-admission.md)。
 - W3完整Agent链及全handoff仍开放；W1、W3–W9共8包未完整闭环的原包口径不变。当前只读清理盘点中九处缓存叶子合计约971.57MiB是条件候选，不是删除白名单；原用户“所有闭环后清理”条件未满足。本轮删除0文件，未新增测试用例或改同伴产品源码。
+
+
+## 2026-12-28 13:14 W3独立账号主表空集合与OpenCode前置纠正
+
+- 既有Linux profile的真实execution inventory返回workspace0/runner14/account0/model0；该账号视图由模型目录派生，不能单凭0推断账号主表为空。另取新许可走`/v1/management/accounts?limit=100`，13:14:16收到HTTP200原body70B、空data/has_more=false，经正式客户端解析与父wait0、独立结果审查后仅签收该Server账号集合在该次读取为空。未扩大为整机无登录凭据。主表原件`.test-artifacts/w3-linux-account-catalog-v2-20261228/`，独审SHA256 `a93dd1a1bb3aa71324cf0ec293853e1a16dbd0652e47a53e31d32ea58a938da4`；旧v1源审两阻断在执行前拦下，未消费任何v1运行票。
+- 单独新票核实此前未覆盖的`/home/model/.opencode/bin/opencode`为MISSING，收尾独审通过；不是整机未安装证明。OpenCode native不需要bridge-helper，不能套用Claude的helper前置。配置身份和版本必须真实准备；没有以普通账号`--version`启动的潜在auth switch冒称只读验收。
+- 三个限定观察均不是native/Harness/W3签收，详见[W3实查第7节](2026-12-28-w3-linux-native-admission.md)。公开官方运行时元数据已留存但未安装；没有新建或复制凭据、启动Agent、改同伴源码、新增测试用例或删除产物。全handoff仍开放。

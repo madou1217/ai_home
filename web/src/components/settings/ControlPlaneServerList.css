@@ -11,7 +11,7 @@
   --cp-ink-3: var(--color-muted);
   --cp-line: var(--color-border);
   --cp-surface: var(--color-surface);
-  --cp-radius: 0;
+  --cp-radius: var(--hos-radius-xs);
 
   display: grid;
   min-width: 0;
@@ -184,7 +184,7 @@
   gap: var(--hos-space-1-5);
   padding: var(--space-1) var(--space-4) var(--space-1) var(--space-3);
   border: 1px solid var(--cp-line);
-  border-radius: 0;
+  border-radius: var(--hos-radius-xs);
   background: var(--color-surface-sunken);
   color: var(--cp-ink-2);
   font-family: var(--font-mono);

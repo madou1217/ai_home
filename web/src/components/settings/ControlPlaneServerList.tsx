@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Card, Dropdown, Modal, Space } from 'antd';
-import { DeleteOutlined, ExportOutlined, MoreOutlined, ReloadOutlined, EditOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, ExportOutlined, KeyOutlined, LinkOutlined, MoreOutlined, ReloadOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import SettingStatusTag from '@/components/ui/SettingStatusTag';
 import { isControlPlaneManagementKeyConfigured } from '@/services/control-plane-profiles';
@@ -92,7 +92,7 @@ function ServerCardActions({
   return (
     <Space size={6} wrap>
       {authorizationPending ? (
-        <Button size="small" type="primary" onClick={() => onAuthorize(profile)}>
+        <Button size="small" type="primary" icon={<KeyOutlined />} onClick={() => onAuthorize(profile)}>
           授权
         </Button>
       ) : (
@@ -109,7 +109,7 @@ function ServerCardActions({
           {active ? (
             <span className="cp-current-badge">当前生效</span>
           ) : (
-            <Button size="small" onClick={() => onSelect(profile.id)}>设为当前</Button>
+            <Button size="small" icon={<LinkOutlined />} onClick={() => onSelect(profile.id)}>设为当前</Button>
           )}
           <Button
             size="small"

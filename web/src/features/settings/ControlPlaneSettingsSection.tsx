@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Form, Input, Modal, Select, Space, Tabs, message } from 'antd';
+import { Form, Input, Modal, Select, Space, message } from 'antd';
 import { StatisticCard } from '@ant-design/pro-components';
 import { CopyOutlined, LinkOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
@@ -224,37 +224,36 @@ export default function ControlPlaneSettingsSection({
           <StatisticCard statistic={{ title: '会话', value: overview.sessions }} />
         </StatisticCard.Group>
 
-        <Tabs
-          className="settings-control-plane-manage-tabs"
-          animated={{ inkBar: true, tabPane: true }}
-          items={[
-            {
-              key: 'profiles',
-              label: '已保存 Server',
-              children: serverRouteRows.length === 0 ? (
-                <div key="cp-empty" className="settings-control-plane-empty aih-fade-in">
-                  <InlineNote tone="info">暂无已保存 Server</InlineNote>
-                  <Button type="primary" icon={<PlusOutlined />} onClick={onOpenAddModal}>
-                    添加 Server
-                  </Button>
-                </div>
-              ) : (
-                <div key="cp-list" className="aih-fade-in">
-                  <ControlPlaneServerList
-                    rows={serverRouteRows}
-                    activeControlPlaneId={activeControlPlaneId}
-                    checkingControlPlaneId={checkingId}
-                    onSelect={(id) => void onSelectProfile(id)}
-                    onRefresh={(profile) => void onRefreshProfile(profile)}
-                    onRemove={(id) => void onRemoveProfile(id)}
-                    onAuthorize={onOpenAuthorizeModal}
-                    onRemoveRoute={(profileId, routeId) => void onRemoveRoute(profileId, routeId)}
-                  />
-                </div>
-              )
-            }
-          ]}
-        />
+        <div className="settings-control-plane-server-list-block">
+          <div className="settings-control-plane-list-head">
+            <div className="settings-control-plane-list-title">
+              <strong>已保存 Server</strong>
+              <span className="settings-control-plane-list-count">{serverRouteRows.length}</span>
+              <span className="settings-control-plane-list-hint">「当前生效」为当前默认连接的实例，点击「打开」可固定单台 Server</span>
+            </div>
+          </div>
+          {serverRouteRows.length === 0 ? (
+            <div key="cp-empty" className="settings-control-plane-empty aih-fade-in">
+              <InlineNote tone="info">暂无已保存 Server</InlineNote>
+              <Button type="primary" icon={<PlusOutlined />} onClick={onOpenAddModal}>
+                添加 Server
+              </Button>
+            </div>
+          ) : (
+            <div key="cp-list" className="aih-fade-in">
+              <ControlPlaneServerList
+                rows={serverRouteRows}
+                activeControlPlaneId={activeControlPlaneId}
+                checkingControlPlaneId={checkingId}
+                onSelect={(id) => void onSelectProfile(id)}
+                onRefresh={(profile) => void onRefreshProfile(profile)}
+                onRemove={(id) => void onRemoveProfile(id)}
+                onAuthorize={onOpenAuthorizeModal}
+                onRemoveRoute={(profileId, routeId) => void onRemoveRoute(profileId, routeId)}
+              />
+            </div>
+          )}
+        </div>
       </SettingSection>
 
       <Modal

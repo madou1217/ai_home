@@ -953,6 +953,48 @@
 }
 
 /* 设置页 AIH Server 选择器：普通 32px 控件外观（描边 + surface 底）。 */
+.settings-control-plane-shell .hos-kpi-strip {
+  margin-bottom: var(--space-4);
+}
+.settings-control-plane-shell .hos-kpi-strip .ant-pro-statistic-card {
+  background: var(--color-surface-sunken);
+}
+.settings-control-plane-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin: var(--space-2) 0 var(--space-4);
+  min-width: 0;
+}
+.settings-control-plane-list-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+.settings-control-plane-list-title > strong {
+  color: var(--color-heading);
+  font-size: var(--hos-text-body);
+  font-weight: var(--weight-semibold);
+}
+.settings-control-plane-list-count {
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 35%, var(--color-border));
+  border-radius: var(--hos-radius-xs);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.settings-control-plane-list-hint {
+  color: var(--color-faint);
+  font-size: 11px;
+}
+
 .settings-server-select-row {
   margin-top: var(--space-2);
 }

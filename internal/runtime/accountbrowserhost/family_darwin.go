@@ -16,6 +16,7 @@ import (
 // forks and detaches entirely between snapshots may be unobservable.
 type processFamily struct {
 	mu        sync.Mutex
+	closeOnce sync.Once
 	root      processIdentity
 	known     map[int]unix.Timeval
 	uncertain bool
@@ -112,6 +113,11 @@ func (f *processFamily) empty() (bool, error) {
 }
 
 func (f *processFamily) close() {
-	close(f.stop)
-	<-f.done
+	if f == nil {
+		return
+	}
+	f.closeOnce.Do(func() {
+		close(f.stop)
+		<-f.done
+	})
 }

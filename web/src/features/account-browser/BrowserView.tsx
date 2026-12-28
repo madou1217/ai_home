@@ -1102,6 +1102,7 @@ export default function BrowserView({ requiredServerId, embedded = false, active
         setError('与执行 Server 的连接已断开，请手动重新启动。');
       }, {
         ...(scope || {}),
+        takeover: true,
         width: size.width,
         height: size.height,
         ...(browserChoice ? { browser: browserChoice } : {}),

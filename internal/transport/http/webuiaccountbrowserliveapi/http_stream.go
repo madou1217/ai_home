@@ -35,6 +35,22 @@ type httpSession struct {
 	started    bool
 	ended      bool
 	startTimer *time.Timer
+	// doneCh closes after Serve has returned (browser shutdown and runtime lease
+	// release complete), not when the HTTP connection merely disconnects.
+	doneCh chan struct{}
+}
+
+func sameStreamScope(a, b Scope) bool {
+	if a.Kind != b.Kind {
+		return false
+	}
+	key := func(s Scope) string {
+		if s.TombstoneDir != "" {
+			return s.TombstoneDir
+		}
+		return s.DataDir
+	}
+	return key(a) != "" && key(a) == key(b)
 }
 
 func (s *httpSession) Receive(ctx context.Context) (accountbrowserview.Command, error) {
@@ -153,10 +169,43 @@ func (h *Handler) serveHTTPStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, cancel := context.WithCancel(r.Context())
-	session := &httpSession{ctx: ctx, cancel: cancel, token: hex.EncodeToString(tokenBytes), scope: scope, commands: make(chan accountbrowserview.Command, 8), frames: make(chan accountbrowserview.Event, 1), events: make(chan accountbrowserview.Event, 8)}
+	session := &httpSession{ctx: ctx, cancel: cancel, token: hex.EncodeToString(tokenBytes), scope: scope, commands: make(chan accountbrowserview.Command, 8), frames: make(chan accountbrowserview.Event, 1), events: make(chan accountbrowserview.Event, 8), doneCh: make(chan struct{})}
+	h.takeoverMu.Lock()
+	if body.Takeover {
+		// Explicit start/wake consent: stop an existing controller for the same
+		// profile and wait for its Serve cleanup before claiming the profile.
+		h.streamMu.Lock()
+		victims := make([]*httpSession, 0, 1)
+		for token, other := range h.streams {
+			if token != session.token && other.ctx.Err() == nil && sameStreamScope(other.scope, session.scope) {
+				victims = append(victims, other)
+			}
+		}
+		h.streamMu.Unlock()
+		for _, victim := range victims {
+			victim.commandMu.Lock()
+			victim.ended = true
+			victim.commandMu.Unlock()
+			victim.cancel()
+		}
+		for _, victim := range victims {
+			select {
+			case <-victim.doneCh:
+			case <-ctx.Done():
+			case <-time.After(25 * time.Second):
+			}
+		}
+		if ctx.Err() != nil {
+			h.takeoverMu.Unlock()
+			cancel()
+			writeError(w, http.StatusServiceUnavailable, "browser_stream_unavailable")
+			return
+		}
+	}
 	h.streamMu.Lock()
 	if len(h.streams) >= maxBrowserStreams {
 		h.streamMu.Unlock()
+		h.takeoverMu.Unlock()
 		cancel()
 		writeError(w, http.StatusTooManyRequests, "browser_session_limit")
 		return
@@ -164,6 +213,7 @@ func (h *Handler) serveHTTPStream(w http.ResponseWriter, r *http.Request) {
 	session.startTimer = time.AfterFunc(15*time.Second, cancel)
 	h.streams[session.token] = session
 	h.streamMu.Unlock()
+	h.takeoverMu.Unlock()
 	defer cancel()
 	defer session.startTimer.Stop()
 	done := make(chan error, 1)
@@ -207,6 +257,7 @@ func (h *Handler) serveHTTPStream(w http.ResponseWriter, r *http.Request) {
 			delete(h.streams, session.token)
 		}
 		h.streamMu.Unlock()
+		close(session.doneCh)
 		done <- err
 	}()
 	w.Header().Set("Content-Type", "application/x-ndjson")
@@ -253,10 +304,19 @@ func (h *Handler) serveHTTPStream(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		case <-r.Context().Done():
+			select {
+			case <-done:
+			case <-time.After(25 * time.Second):
+			}
 			return
 		case <-ctx.Done():
-			// Serve may still be shutting down. Its goroutine retains the slot and
-			// all commands already see cancellation; returning cannot transfer it.
+			// Serve still owns browser shutdown and profile lease release. Keep
+			// EOF after cleanup (bounded) so an immediate reconnect on EOF never
+			// races a half-released lease.
+			select {
+			case <-done:
+			case <-time.After(25 * time.Second):
+			}
 			return
 		case event := <-session.events:
 			if write(event) != nil {

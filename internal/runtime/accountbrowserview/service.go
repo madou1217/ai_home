@@ -3,6 +3,7 @@ package accountbrowserview
 import (
 	"context"
 	"errors"
+	"log"
 	"path/filepath"
 	"sync"
 	"time"
@@ -42,8 +43,11 @@ type Service struct {
 	home string
 	mu   sync.Mutex
 	// active/blocked are keyed by profile directory: different profiles can run
-	// concurrently, while a second controller for one profile is rejected.
+	// concurrently, while a second live controller for one profile is rejected
+	// (an already-stopping controller is awaited so immediate wake succeeds).
 	active    map[string]bool
+	stopping  map[string]bool
+	leaseDone map[string]chan struct{}
 	running   map[string]context.CancelFunc
 	blocked   map[string]*accountbrowserhost.Supervisor
 	importing sync.Map
@@ -53,11 +57,13 @@ type Service struct {
 
 func New(options Options) *Service {
 	return &Service{
-		home:     options.AIHomeDir,
-		active:   make(map[string]bool),
-		running:  make(map[string]context.CancelFunc),
-		blocked:  make(map[string]*accountbrowserhost.Supervisor),
-		previews: make(map[string]string),
+		home:      options.AIHomeDir,
+		active:    make(map[string]bool),
+		stopping:  make(map[string]bool),
+		leaseDone: make(map[string]chan struct{}),
+		running:   make(map[string]context.CancelFunc),
+		blocked:   make(map[string]*accountbrowserhost.Supervisor),
+		previews:  make(map[string]string),
 	}
 }
 func (s *Service) Supported() bool { return s != nil && platformSupported() && filepath.IsAbs(s.home) }
@@ -105,23 +111,69 @@ func (s *Service) serve(ctx context.Context, t Transport, options ScopedOptions)
 			return err
 		}
 	}
-	s.mu.Lock()
-	if s.active[dir] {
+	// A previous stream that is already tearing down still holds active[dir]
+	// until its browser shutdown finishes; wait briefly for that handoff rather
+	// than failing an immediate reconnect/wake with ErrBusy. A live controller
+	// that is not stopping still fails closed with ErrBusy (HTTP callers may
+	// explicitly request takeover before reaching here).
+	leaseWaitDeadline := time.Now().Add(15 * time.Second)
+	var leaseCh chan struct{}
+	for {
+		s.mu.Lock()
+		if !s.active[dir] {
+			doneCh := make(chan struct{})
+			leaseCh = doneCh
+			s.active[dir] = true
+			s.stopping[dir] = false
+			s.leaseDone[dir] = doneCh
+			// DeleteSession owns the same cancel func: it can stop a running
+			// profile through the normal lifecycle instead of killing a browser
+			// behind the stream's back.
+			s.running[dir] = cancel
+			s.mu.Unlock()
+			break
+		}
+		doneCh := s.leaseDone[dir]
+		stopping := s.stopping[dir]
 		s.mu.Unlock()
-		return ErrBusy
+		if !stopping || doneCh == nil || !time.Now().Before(leaseWaitDeadline) {
+			return ErrBusy
+		}
+		remaining := time.Until(leaseWaitDeadline)
+		timer := time.NewTimer(remaining)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-doneCh:
+			timer.Stop()
+		case <-timer.C:
+			return ErrBusy
+		}
 	}
-	s.active[dir] = true
-	// DeleteSession owns the same cancel func: it can stop a running profile
-	// through the normal lifecycle instead of killing a browser behind the
-	// stream's back.
-	s.running[dir] = cancel
-	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
+		if ch := s.leaseDone[dir]; ch != nil {
+			close(ch)
+			delete(s.leaseDone, dir)
+		}
 		delete(s.active, dir)
+		delete(s.stopping, dir)
 		delete(s.running, dir)
 		s.mu.Unlock()
 	}()
+	// Propagate caller cancellation/disconnect into the stopping flag as soon
+	// as it happens so a reconnecting stream can queue for the handoff. Bind the
+	// flag update to this lease's channel so a late goroutine never marks the
+	// next lease on the same directory as stopping.
+	go func(ch <-chan struct{}) {
+		<-ctx.Done()
+		s.mu.Lock()
+		if s.active[dir] && s.leaseDone[dir] == ch {
+			s.stopping[dir] = true
+		}
+		s.mu.Unlock()
+	}(leaseCh)
 	tombstoneDir := options.TombstoneDir
 	if tombstoneDir == "" {
 		tombstoneDir = dir
@@ -178,12 +230,38 @@ func (s *Service) serve(ctx context.Context, t Transport, options ScopedOptions)
 		stop, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if e := host.Shutdown(stop); e != nil {
-			// Keep the marker; the next start checks whether any process still
-			// owns this profile and recovers or fails closed there.
-			resultErr = surfaceFailure("browser_cleanup_required")
-			_ = t.Send(ctx, Event{Type: "error", Error: "browser_cleanup_required"})
+			// Retain the supervisor so its lock stays held deterministically and
+			// RetryCleanup / the next start on this directory can finish cleanup.
+			s.mu.Lock()
+			s.blocked[dir] = host
+			s.mu.Unlock()
+			if resultErr == nil {
+				resultErr = surfaceFailure("browser_cleanup_required")
+			}
+			notifyCtx, notifyCancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer notifyCancel()
+			_ = t.Send(notifyCtx, Event{Type: "error", Error: "browser_cleanup_required"})
 		}
 	}()
+	// If a previous shutdown on this profile left an unclean host registered,
+	// finish its cleanup first instead of launching over live processes.
+	s.mu.Lock()
+	priorBlocked := s.blocked[dir]
+	s.mu.Unlock()
+	if priorBlocked != nil {
+		cleanCtx, cancelClean := context.WithTimeout(context.Background(), 15*time.Second)
+		cleanErr := priorBlocked.Shutdown(cleanCtx)
+		cancelClean()
+		if cleanErr != nil {
+			return accountbrowserhost.ErrRecoveryRequired
+		}
+		s.mu.Lock()
+		if s.blocked[dir] == priorBlocked {
+			delete(s.blocked, dir)
+		}
+		s.mu.Unlock()
+	}
+	launchNotBefore := time.Now()
 	status, err := host.Start(ctx)
 	if err != nil {
 		return err
@@ -192,8 +270,14 @@ func (s *Service) serve(ctx context.Context, t Transport, options ScopedOptions)
 		return ctx.Err()
 	}
 	userDataDir := accountbrowserhost.UserDataDir(dir)
-	targetURL, err := ensurePageWindow(ctx, userDataDir, options.Width, options.Height)
+	targetURL, err := ensurePageWindow(ctx, userDataDir, options.Width, options.Height, launchNotBefore, func() bool {
+		return host.Status().State == "running"
+	})
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		log.Printf("account-browser: page window setup failed: %v", err)
 		return surfaceFailure("browser_window_unavailable")
 	}
 	fingerprint, fpErr := browserfingerprint.LoadOrCreate(dir, status.Browser)

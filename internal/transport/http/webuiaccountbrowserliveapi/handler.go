@@ -88,6 +88,9 @@ type ScopeRequest struct {
 	// Instance selects an isolated task profile for concurrent browser tabs.
 	// Job/account scopes derive their profile from their identity instead.
 	Instance string `json:"instance,omitempty"`
+	// Takeover lets an explicit start/wake replace an existing controller lease
+	// for the same profile instead of failing with browser_surface_already_controlled.
+	Takeover bool `json:"takeover,omitempty"`
 }
 
 // ImportOptions is the server-validated cookie import selection.
@@ -189,6 +192,9 @@ type Handler struct {
 	// run at once; the host lock still rejects a second controller for the same
 	// profile.
 	streams map[string]*httpSession
+	// takeoverMu serializes explicit lease handoffs so two simultaneous starters
+	// for one profile cannot cancel each other mid-handoff.
+	takeoverMu sync.Mutex
 }
 
 // NewHandler validates dependencies and returns a fail-closed Handler.

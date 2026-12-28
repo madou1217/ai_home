@@ -131,6 +131,8 @@ export type BrowserSurfaceScope = {
   instance?: string;
   /** First page for the surface; not part of the server scope body. */
   initialUrl?: string;
+  /** Explicit start/wake takes over an existing lease for this session on the server. */
+  takeover?: boolean;
 };
 
 export interface BrowserSessionSummary {
@@ -241,6 +243,7 @@ function scopeBodyFor(scopeBody: BrowserSurfaceScope): Record<string, unknown> {
   }
   if (scopeBody.useProxy) body.useProxy = true;
   if (scopeBody.instance) body.instance = scopeBody.instance;
+  if (scopeBody.takeover) body.takeover = true;
   if (scopeBody.importBrowser && scopeBody.importProfile) {
     body.importBrowser = scopeBody.importBrowser;
     body.importProfile = scopeBody.importProfile;

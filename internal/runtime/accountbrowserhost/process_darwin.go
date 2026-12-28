@@ -34,6 +34,12 @@ func identifyProcess(pid int) (processIdentity, error) {
 func (p processIdentity) signal(force bool) error {
 	current, err := identifyProcess(p.pid)
 	if err != nil || current != p {
+		// cmd.Wait can reap the root after Shutdown's done check but before this
+		// signal. An absent PID is already terminated; only a live, mismatched
+		// PID fails closed (never signal a reused process).
+		if unix.Kill(p.pid, 0) == unix.ESRCH {
+			return nil
+		}
 		return ErrRecoveryRequired
 	}
 	signal := unix.SIGTERM

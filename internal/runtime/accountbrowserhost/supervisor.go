@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -193,6 +194,13 @@ func (s *Supervisor) Start(ctx context.Context) (Status, error) {
 		s.state("failed", 0, installed.identity)
 		return s.Status(), err
 	}
+	if s.debugging {
+		// Chromium leaves DevToolsActivePort behind on exit. Remove the previous
+		// run's file while this profile is exclusively locked so callers can only
+		// observe the endpoint written by this launch; mtime checks remain a
+		// second guard if removal was not possible.
+		_ = os.Remove(filepath.Join(dataDir, "DevToolsActivePort"))
+	}
 	args := []string{"--user-data-dir=" + dataDir, "--no-first-run", "--no-default-browser-check"}
 	if s.debugging {
 		// The endpoint is loopback-only and reads/writes nothing until the
@@ -255,6 +263,10 @@ func (s *Supervisor) Start(ctx context.Context) (Status, error) {
 	timer := time.NewTimer(time.Second)
 	defer timer.Stop()
 	select {
+	case <-ctx.Done():
+		// Let the caller run normal Shutdown immediately instead of holding the
+		// profile lease until the startup timer finishes.
+		return s.Status(), ctx.Err()
 	case <-p.done:
 		return s.Status(), ErrHostExited
 	case <-timer.C:

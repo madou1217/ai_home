@@ -2,6 +2,7 @@ package completion
 
 import (
 	"fmt"
+	"github.com/madou1217/ai_home/core/inference"
 	"strings"
 	"time"
 
@@ -292,7 +293,13 @@ func resolveProviderCompletion(target *collector, context *resolverContext, prio
 		addAccounts(target, context, head, false)
 		addRelayProviders(target)
 		addRelayAccountSelectors(target, context, current)
-		for _, flag := range listProviderActionFlags(action) {
+		for _, flag := range listRelayFlags(head) {
+			target.add(flag, describeFlag(flag), groupFlag, "")
+		}
+		return target.items
+	}
+	if action == "relay" && len(prior) >= 3 && strings.HasPrefix(current, "-") && !containsString(prior, "--") {
+		for _, flag := range listRelayFlags(head) {
 			target.add(flag, describeFlag(flag), groupFlag, "")
 		}
 		return target.items
@@ -386,6 +393,40 @@ func resolveProviderCompletion(target *collector, context *resolverContext, prio
 	}
 	addSessionFlags(target, head)
 	return target.items
+}
+
+func canonicalEffortValues() []string {
+	order := inference.CanonicalEffortOrder()
+	out := make([]string, 0, len(order))
+	for _, effort := range order {
+		out = append(out, string(effort))
+	}
+	return out
+}
+
+// addRelayEffortCandidates 补 --effort 取值：普通档位（high）与显式映射对（high:xhigh）。
+// 当前词包含 ':' 时视为在补目标档位，候选输出完整的 src:dst，避免 shell 插入半截串。
+func addRelayEffortCandidates(target *collector, current string) {
+	values := canonicalEffortValues()
+	if strings.Contains(current, ":") {
+		sourcePart, _, _ := strings.Cut(current, ":")
+		source := inference.ReasoningEffort(strings.ToLower(strings.TrimSpace(sourcePart)))
+		if !source.IsValid() {
+			return
+		}
+		for _, targetEffort := range values {
+			value := string(source) + ":" + targetEffort
+			target.add(value, "显式映射：客户端 "+string(source)+" → 目标 "+targetEffort+"（严格不降档）", groupFlag, "")
+		}
+		return
+	}
+	for _, value := range values {
+		description := "客户端档位意图（优先按 effort 绑定映射，无绑定走自动阶梯对齐）"
+		if value == "ultra" {
+			description = "客户端最高档位别名（Codex 线上安全收敛为 max）"
+		}
+		target.add(value, description, groupFlag, "")
+	}
 }
 
 func addRegisteredProviders(target *collector) {

@@ -19,6 +19,7 @@ var flagSummaries = map[string]string{
 	"--limit":               "最多返回多少条",
 	"--list":                "只列出，不进入",
 	"--model":               "本次启动请求的模型名",
+	"--effort":              "客户端推理强度意图（high 或 high:xhigh），按 effort 绑定或自动阶梯映射",
 	"--model-alias":         "本次启动的临时转发：请求 A 实际用 B",
 	"--mcp":                 "只启用列出的 MCP（逗号分隔；Codex / Claude）",
 	"--no-mcp":              "本次会话不启用任何 MCP",

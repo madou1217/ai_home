@@ -9,6 +9,7 @@ package main
 //	aih opencode relay [codex:48|acct_ref] --model <model> [-- <opencode args>]
 //	aih opencode relay codex 48 --model <model> [-- <opencode args>]
 //	aih opencode relay --model <model> [-- <opencode args>]
+//	aih opencode relay codex:48 --model <model> --effort high[:xhigh] [-- <opencode args>]
 
 import (
 	"context"
@@ -25,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/madou1217/ai_home/application/effortbinding"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/internal/host/aihcli"
 	opencodecontent "github.com/madou1217/ai_home/internal/host/aihdefault/content/opencode"
@@ -46,11 +48,19 @@ func runOpenCodeRelay(args []string) int {
 		return 1
 	}
 
-	accountToken, model, forwarded, parseErr := parseOpenCodeRelayArgs(args)
-	explicitModel := model != ""
+	parsedArgs, parseErr := parseOpenCodeRelayArgs(args)
 	if parseErr != nil {
 		_, _ = fmt.Fprintln(os.Stderr, "aih:", parseErr)
 		return 2
+	}
+	accountToken, model, forwarded := parsedArgs.accountToken, parsedArgs.model, parsedArgs.forwarded
+	effortSpec := parsedArgs.effort
+	explicitModel := model != ""
+	if effortSpec != "" {
+		if _, specErr := effortbinding.ParseSpec(effortSpec); specErr != nil {
+			_, _ = fmt.Fprintln(os.Stderr, "aih: --effort", specErr)
+			return 2
+		}
 	}
 	// 兼容补全产出的两段式账号：relay <provider> <id>。
 	if accountToken == "" && len(forwarded) >= 2 && isProviderNameToken(forwarded[0]) && isRelayCLIAccountID(forwarded[1]) {
@@ -77,7 +87,15 @@ func runOpenCodeRelay(args []string) int {
 		return 2
 	}
 
-	content, buildErr := openCodeRelayConfig(defaults.BaseURL, defaults.ClientKey, model, accountRef, models, explicitModel)
+	content, buildErr := openCodeRelayConfig(openCodeRelayConfigInput{
+		baseURL:       defaults.BaseURL,
+		clientKey:     defaults.ClientKey,
+		model:         model,
+		accountRef:    accountRef,
+		effortSpec:    effortSpec,
+		models:        models,
+		explicitModel: explicitModel,
+	})
 	if buildErr != nil {
 		_, _ = fmt.Fprintln(os.Stderr, "aih:", buildErr)
 		return 1
@@ -100,44 +118,60 @@ func runOpenCodeRelay(args []string) int {
 	return exitCode(command.Run())
 }
 
-// parseOpenCodeRelayArgs 拆出可选账号、--model 与转发给 opencode 的参数。
-func parseOpenCodeRelayArgs(args []string) (string, string, []string, error) {
-	accountToken := ""
-	model := ""
+type openCodeRelayCLIOptions struct {
+	accountToken string
+	model        string
+	effort       string
+	forwarded    []string
+}
+
+// parseOpenCodeRelayArgs 拆出可选账号、--model、--effort 与转发给 opencode 的参数。
+// --effort 是 AIH 网关侧参数（客户端意图/显式映射），不会作为未知旗标透传给官方 opencode。
+func parseOpenCodeRelayArgs(args []string) (openCodeRelayCLIOptions, error) {
+	out := openCodeRelayCLIOptions{forwarded: make([]string, 0, len(args))}
 	accountPositionOpen := true
-	forwarded := make([]string, 0, len(args))
 	for index := 0; index < len(args); index++ {
 		argument := args[index]
 		switch {
 		case argument == "--":
-			forwarded = append(forwarded, args[index+1:]...)
+			out.forwarded = append(out.forwarded, args[index+1:]...)
 			index = len(args)
 		case argument == "--model" || argument == "-m":
 			accountPositionOpen = false
 			if index+1 >= len(args) {
-				return "", "", nil, errors.New("relay 的 --model 缺少取值")
+				return openCodeRelayCLIOptions{}, errors.New("relay 的 --model 缺少取值")
 			}
-			model = strings.TrimSpace(args[index+1])
+			out.model = strings.TrimSpace(args[index+1])
 			index++
 		case strings.HasPrefix(argument, "--model="):
 			accountPositionOpen = false
-			model = strings.TrimSpace(strings.TrimPrefix(argument, "--model="))
+			out.model = strings.TrimSpace(strings.TrimPrefix(argument, "--model="))
 		case strings.HasPrefix(argument, "-m="):
 			accountPositionOpen = false
-			model = strings.TrimSpace(strings.TrimPrefix(argument, "-m="))
-		case accountToken == "" && accountPositionOpen && isProviderNameToken(argument) && index+1 < len(args) && isRelayCLIAccountID(args[index+1]):
-			accountToken = argument + ":" + args[index+1]
+			out.model = strings.TrimSpace(strings.TrimPrefix(argument, "-m="))
+		case argument == "--effort":
+			accountPositionOpen = false
+			if index+1 >= len(args) {
+				return openCodeRelayCLIOptions{}, errors.New("relay 的 --effort 缺少取值（支持 high 或 high:xhigh）")
+			}
+			out.effort = strings.TrimSpace(args[index+1])
 			index++
-		case accountToken == "" && accountPositionOpen && !strings.HasPrefix(argument, "-") && isOpenCodeRelayAccountToken(argument):
-			accountToken = argument
+		case strings.HasPrefix(argument, "--effort="):
+			accountPositionOpen = false
+			out.effort = strings.TrimSpace(strings.TrimPrefix(argument, "--effort="))
+		case out.accountToken == "" && accountPositionOpen && isProviderNameToken(argument) && index+1 < len(args) && isRelayCLIAccountID(args[index+1]):
+			out.accountToken = argument + ":" + args[index+1]
+			index++
+		case out.accountToken == "" && accountPositionOpen && !strings.HasPrefix(argument, "-") && isOpenCodeRelayAccountToken(argument):
+			out.accountToken = argument
 		case !strings.HasPrefix(argument, "-"):
 			accountPositionOpen = false
-			forwarded = append(forwarded, argument)
+			out.forwarded = append(out.forwarded, argument)
 		default:
-			forwarded = append(forwarded, argument)
+			out.forwarded = append(out.forwarded, argument)
 		}
 	}
-	return accountToken, model, forwarded, nil
+	return out, nil
 }
 
 // isProviderNameToken 报告 token 是否是已知 Provider 名（relay 两段式账号的第一段）。
@@ -256,12 +290,25 @@ func fetchOpenCodeRelayModels(ctx context.Context, defaults aihcli.LocalGatewayD
 	return models, nil
 }
 
+type openCodeRelayConfigInput struct {
+	baseURL       string
+	clientKey     string
+	model         string
+	accountRef    string
+	effortSpec    string
+	models        []string
+	explicitModel bool
+}
+
 // openCodeRelayConfig 用宿主网关的同一份配置构造器生成 provider.aih。
 //
 // 模型清单、默认型号选择（家族优先 + 版本号最大）以及 provider 标记都复用
 // internal/host/aihdefault/content/opencode，避免 CLI 与托管配置各写一套规则。
-func openCodeRelayConfig(baseURL, clientKey, model, accountRef string, models []string, explicitModel bool) (string, error) {
-	parsed, err := url.Parse(strings.TrimSpace(baseURL))
+// --effort 通过模型 options.reasoningEffort 让 OpenCode 每轮真实发出客户端档位
+// （实测 v2.6.7 写入 Chat Completions 的 reasoning_effort 字段），并用
+// X-AIH-Effort-Spec 请求头把完整规格（含 high:xhigh 显式对）交给 AIH 网关做绑定/映射。
+func openCodeRelayConfig(input openCodeRelayConfigInput) (string, error) {
+	parsed, err := url.Parse(strings.TrimSpace(input.baseURL))
 	if err != nil || parsed.Hostname() == "" {
 		return "", errors.New("本机网关地址无效")
 	}
@@ -274,34 +321,34 @@ func openCodeRelayConfig(baseURL, clientKey, model, accountRef string, models []
 			port = value
 		}
 	}
-	list := append([]string(nil), models...)
+	list := append([]string(nil), input.models...)
 	found := false
 	for _, id := range list {
-		if id == model {
+		if id == input.model {
 			found = true
 			break
 		}
 	}
 	if !found {
-		list = append(list, model)
+		list = append(list, input.model)
 	}
 	content, err := opencodecontent.BuildGatewayConfig(os.Getenv("OPENCODE_CONFIG_CONTENT"), opencodecontent.Gateway{
-		Server: opencodecontent.ServerConfig{Host: parsed.Hostname(), Port: port, ClientKey: clientKey},
+		Server: opencodecontent.ServerConfig{Host: parsed.Hostname(), Port: port, ClientKey: input.clientKey},
 		Models: list,
 	})
 	if err != nil {
 		return "", fmt.Errorf("生成 opencode 网关配置失败: %w", err)
 	}
-	if !explicitModel && accountRef == "" {
+	if !input.explicitModel && input.accountRef == "" && input.effortSpec == "" {
 		// 托管构造器已经把默认型号指向 DefaultModel(models)，无需再改写。
 		return content, nil
 	}
 	var document map[string]any
 	if json.Unmarshal([]byte(content), &document) != nil {
-		return "", errors.New("宿主 OPENCODE_CONFIG_CONTENT 含注释，无法注入 relay 账号/模型；请先清空该变量")
+		return "", errors.New("宿主 OPENCODE_CONFIG_CONTENT 含注释，无法注入 relay 账号/模型/effort；请先清空该变量")
 	}
-	document["model"] = opencodecontent.GatewayProviderID + "/" + model
-	if accountRef != "" {
+	document["model"] = opencodecontent.GatewayProviderID + "/" + input.model
+	if input.accountRef != "" || input.effortSpec != "" {
 		provider, _ := document["provider"].(map[string]any)
 		if provider == nil {
 			provider = map[string]any{}
@@ -316,13 +363,62 @@ func openCodeRelayConfig(baseURL, clientKey, model, accountRef string, models []
 			options = map[string]any{}
 			aih["options"] = options
 		}
-		options["headers"] = map[string]string{"X-Account-Ref": accountRef}
+		headers := mergeRelayHeaderMap(options["headers"])
+		if input.accountRef != "" {
+			headers["X-Account-Ref"] = input.accountRef
+		}
+		if input.effortSpec != "" {
+			intent, specErr := effortbinding.ParseSpec(input.effortSpec)
+			if specErr != nil {
+				return "", specErr
+			}
+			headers[effortbinding.SpecHeaderName] = intent.Spec()
+			if err := injectOpenCodeModelEffort(aih, input.model, string(intent.Source)); err != nil {
+				return "", err
+			}
+		}
+		options["headers"] = headers
 	}
 	encoded, err := json.Marshal(document)
 	if err != nil {
 		return "", err
 	}
 	return string(encoded), nil
+}
+
+func mergeRelayHeaderMap(raw any) map[string]any {
+	headers := make(map[string]any)
+	switch typed := raw.(type) {
+	case map[string]string:
+		for key, value := range typed {
+			headers[key] = value
+		}
+	case map[string]any:
+		for key, value := range typed {
+			headers[key] = value
+		}
+	}
+	return headers
+}
+
+func injectOpenCodeModelEffort(aih map[string]any, model string, sourceEffort string) error {
+	modelsMap, _ := aih["models"].(map[string]any)
+	if modelsMap == nil {
+		modelsMap = map[string]any{}
+		aih["models"] = modelsMap
+	}
+	entry, _ := modelsMap[model].(map[string]any)
+	if entry == nil {
+		entry = map[string]any{"name": model}
+	}
+	modelOptions, _ := entry["options"].(map[string]any)
+	if modelOptions == nil {
+		modelOptions = map[string]any{}
+	}
+	modelOptions["reasoningEffort"] = sourceEffort
+	entry["options"] = modelOptions
+	modelsMap[model] = entry
+	return nil
 }
 
 // openCodeRelayEnvironment 只保留宿主基础环境，清掉 opencode 凭据/配置变量后注入 relay 配置。

@@ -210,6 +210,43 @@ func buildCommandCatalog() []commandNode {
 			n("unset-account", "清除账号级覆盖").withOptions(vf("--model", "限定模型", kindModel), jsonFlag).withPositionals(p(kindAccountTarget)),
 			n("preview", "预览某次请求会命中的上限").withOptions(vf("--provider", "指定 Provider", kindProvider), vf("--account", "账号", kindAccountTarget), vf("--model", "限定模型", kindModel), f("--key", "客户端 key id"), jsonFlag),
 		),
+		n("effort-binding", "设置/查看 effort 绑定（客户端档位 → 目标档位/账号分层映射）").withAliases("effort-bindings").withChildren(
+			n("list", "列出全部 effort 连线").withAliases("ls").withOptions(jsonFlag),
+			n("add", "新增一条 effort 连线").withOptions(
+				vf("--source", "客户端源档位", kindEnum, canonicalEffortValues()...),
+				vf("--target", "目标档位", kindEnum, canonicalEffortValues()...),
+				vf("--account", "限定目标账号（codex:48 或 acct_…；缺省为池内账号）", kindAccountTarget),
+				vf("--provider", "限定目标 Provider（默认 auto）", kindProvider),
+				f("--priority", "优先级层（越大越先，同值同层合池，默认 0）"),
+				f("--note", "备注"),
+				f("--disabled", "创建为禁用状态"),
+			),
+			n("update", "更新指定连线（只改给出的字段）").withOptions(
+				f("--id", "规则 ID（必填）"),
+				vf("--source", "客户端源档位", kindEnum, canonicalEffortValues()...),
+				vf("--target", "目标档位", kindEnum, canonicalEffortValues()...),
+				vf("--account", "限定目标账号（codex:48 或 acct_…）", kindAccountTarget),
+				vf("--provider", "目标 Provider", kindProvider),
+				f("--priority", "优先级层"),
+				f("--note", "备注"),
+				f("--enabled", "true 或 false"),
+			),
+			n("rm", "删除指定连线").withAliases("delete", "remove").withOptions(f("--id", "规则 ID")).withPositionals(p(kindFree)),
+			n("replace", "原子替换某源档位的全部连线（不带 --json-rules 则清空该档位）").withOptions(
+				vf("--source", "客户端源档位", kindEnum, canonicalEffortValues()...),
+				f("--json-rules", "连线 JSON 数组，元素含 target/priority/account 等"),
+			),
+			n("clear", "清空某源档位的全部持久化绑定（回到自动对齐）").withOptions(
+				vf("--source", "客户端源档位", kindEnum, canonicalEffortValues()...),
+			),
+			n("preview", "模拟指定 effort 在某模型上的分层命中与线上发送档位").withOptions(
+				vf("--effort", "high 或 high:xhigh", kindEnum, canonicalEffortValues()...),
+				vf("--model", "目标模型", kindModel),
+				vf("--account", "只看指定账号", kindAccountTarget),
+				vf("--provider", "限定目标 Provider", kindProvider),
+				jsonFlag,
+			),
+		),
 		n("failure-policy", "上游失败语义覆盖：账号规则 > 全局覆盖 > 内置合同").withOptions(jsonFlag).withChildren(
 			n("list", "列出当前生效规则").withOptions(vf("--provider", "只看某个 Provider", kindProvider), jsonFlag),
 			n("explain", "解释某个状态码会怎么处理").withOptions(f("--code", ""), f("--type", ""), f("--retry-after-ms", ""), jsonFlag).withPositionals(p(kindProvider), failureStatusPosition()),

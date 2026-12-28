@@ -203,6 +203,17 @@ func listProviderActions(provider string) []namedSummary {
 	return actions
 }
 
+// listRelayFlags 返回指定客户端 Provider 的 relay 专属旗标：
+// 只有 opencode relay 由 cmd/aih 自己消费 --effort；codex/claude relay 的额外旗标会原样
+// 透传给官方 CLI，不能提示一个会被原生 CLI 拒绝的参数。
+func listRelayFlags(providerID string) []string {
+	flags := listProviderActionFlags("relay")
+	if strings.EqualFold(strings.TrimSpace(providerID), "opencode") {
+		flags = append(flags, "--effort")
+	}
+	return flags
+}
+
 func listProviderActionFlags(action string) []string {
 	name := strings.ToLower(strings.TrimSpace(action))
 	flags := make([]string, 0, 1+len(providerActionFlags[name]))

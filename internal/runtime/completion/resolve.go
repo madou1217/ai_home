@@ -61,6 +61,11 @@ func isManagedValueFlag(flag string, prior []string) bool {
 	switch flag {
 	case "--provider", "--scope", "--account", "--model", "-m", "--model-alias":
 		return true
+	case "--effort":
+		if head == "opencode" && lastIndexOf(prior, "relay") > 0 {
+			return true
+		}
+		return head == "effort-binding" || head == "effort-bindings"
 	case "--mcp":
 		// 只有 Provider 启动位上的 --mcp 是 aih 自己解析的名单。
 		return isProviderName(head) && mcpselection.Supports(head)
@@ -323,6 +328,12 @@ func resolveCompletion(words []string, context *resolverContext) []Candidate {
 			target.add(provider, describeProvider(provider), groupProvider, "")
 		}
 		return target.items
+	case "--effort":
+		if head == "effort-binding" || head == "effort-bindings" ||
+			(head == "opencode" && lastIndexOf(prior, "relay") > 0 && !containsString(prior, "--")) {
+			addRelayEffortCandidates(target, current)
+			return target.items
+		}
 	}
 
 	if lastPrior == "--account" {

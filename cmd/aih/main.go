@@ -161,6 +161,13 @@ func execute(args []string, runtime commandRuntime) int {
 		return 0
 	}
 	// summary/usage/export/import/ls/resume 与 server 系列命令在 Go 处理；其余顶层命令仍交回 Node。
+	if handled, err := runEffortBinding(context.Background(), args, runtime); handled {
+		if err != nil {
+			_, _ = fmt.Fprintln(runtime.stderr, "aih:", err)
+			return 1
+		}
+		return 0
+	}
 	if handled, err := runSummaryAlias(context.Background(), args, runtime); handled {
 		if err != nil {
 			_, _ = fmt.Fprintln(runtime.stderr, "aih:", err)

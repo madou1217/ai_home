@@ -459,3 +459,8 @@ regular-FD逻辑length/allocated聚合由observer按`(dev,ino)`去重产生；�
 四次采样调用共16个扫描点，其中仅6个点见到目标，6个partial扫描、9个错过时隙；各调用3–5个点、仅1–2个点见到目标。另有4条原Popen exe partial、14次后代exe partial和23次线程观察缺口。缺测不是0；原生RSS/HWM、FD、scratch离散观察不能升级为精确峰值。此前348MiB/522MiB静态逻辑scratch包络也不能改称实测RSS。仍须按原5.3(2)结清资源生命周期/预算和耗时解释，并按必要性补同版覆盖；不把W7长期容量/W8自然24h或全平台笛卡尔积追加为W6独有门槛。
 
 原始文件位于`.test-artifacts/w6-cli-ab-20261227/run6-reassembled/members/`。独立的离线计算为`run6-reassembled/derived-resource-summary-20261228.json`，SHA256 `2b21b3ee7d0fa4e95d3cfab2dda8698b67cbb1ad766a0ef095905af4be42f38b`；计算不重跑产品。证据、源、旧失败和单次许可不清理；当前仍不签完整W6、W7或生产。
+
+
+## 2026-12-28 后续限定签收
+
+[容量诊断CLI预算与耗时专页](2026-12-28-w6-capacity-budget-and-timing.md)补齐该单pair、non-durable入口的`H_B/H_F=0`、source pins、观察FD分类和2204行逻辑包络。Curie已限定签收路由预算解释，Arendt已限定签收耗时评估：成本为+20–40ms、配对中位+35ms，不是加速或无回归。先前原件中的`budget_pass=false`继续保留，新的限定结论不外推最大负载、热路径、所有平台或完整W6；不因floor未知先造新launcher。c9当前提交的三目标官方构建补证亦在专页，AWS完整32代及全包验收仍开放。

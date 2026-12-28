@@ -151,3 +151,10 @@ run6现已取得22次原生命令、18份capacity和38源像，原runner及后�
 另有六处`__pycache__`共176,128B（172KiB），位于`flow-plugin-1217`、`actions-1219`、`remote-network-closure-20261224`、`browser-verify-us`、`network-review-1217`、`mail-1217`；`.pyc`对应普通源码存在，但同样未取得owner释放确认。九处条件候选合计约971.57MiB，不与父目录重复相加。
 
 **立即删除白名单为空；本轮实际删除0文件、0B。** “所有闭环后清理”的前提尚未满足。W6/Book/natural/RemoteFS的原wire、许可、失败、journal、源合同、wait/EOF和独审必须保留；`mail-1217`、`network-review-1217`、`remote-plugin-closure-20261211`均为混合目录，不可整目录删除。不能仅按旧日期或`tmp/build/release`名字判断；两个prunable worktree元数据不是13GiB数据，未执行prune，不纳入本次空间收益。
+
+
+## 2026-12-28 后续进展：不是新增未完成包，也不是整包签收
+
+- W6已有单capacity路由的预算解释与耗时评估限定签收；详见[路由预算及耗时专页](2026-12-28-w6-capacity-budget-and-timing.md)。此前“耗时解释未结清”的描述对应当时状态：本次已确认并保留小负载+20–40ms成本，不称性能提升。AWS完整32代和超出该限定范围的全包合并验收仍未完成，故8包未完整闭环计数不变。
+- 当前固定提交c9a7f398d在Mac完成Linux x64、Darwin arm64、Windows x64官方构建，三条命令真实exit0；手册明确跳过，未运行新产物、安装或部署。不是当前release全平台生产验收。
+- Book最新已独审观察为2026-12-28 10:43:20 +08:00：原supervisor/controller/batch19当次live；handle自报108008行、851/3000，非已验容量。四批12000轮/84000事件的已签收量未变；没有重启原任务。自然确认/有效24h及清理条件也未因此满足，仍未删除任何文件。

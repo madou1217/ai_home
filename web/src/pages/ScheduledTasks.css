@@ -81,6 +81,22 @@
   margin-inline-end: 0;
 }
 
+.scheduled-tasks-last-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.scheduled-tasks-last-run .ant-tag {
+  margin-inline-end: 0;
+}
+
+.scheduled-tasks-muted {
+  color: var(--color-faint);
+}
+
 .scheduled-tasks-search {
   width: 180px;
   max-width: 100%;

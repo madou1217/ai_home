@@ -95,14 +95,20 @@ const EMPTY_EDITOR: EditorState = {
   enabled: true
 };
 
-function formatTime(timestamp: number) {
+function pad2(value: number) {
+  return String(value).padStart(2, '0');
+}
+
+function formatTime(timestamp?: number) {
   if (!timestamp) return '—';
-  return new Date(timestamp).toLocaleString([], {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit'
-  });
+  const d = new Date(timestamp);
+  return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+function formatFullTime(timestamp?: number) {
+  if (!timestamp) return '尚未运行';
+  const d = new Date(timestamp);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 }
 
 function isFailedStatus(status?: string) {
@@ -147,16 +153,10 @@ function taskStateTag(task: ScheduledTask) {
   if (task.running) {
     return <Tag color="blue" icon={<LoadingOutlined spin />}>运行中</Tag>;
   }
-  if (isFailedStatus(task.lastStatus)) {
-    return <Tag color="red" icon={<CloseCircleOutlined />}>失败</Tag>;
-  }
-  if (isPartialStatus(task.lastStatus)) {
-    return <Tag color="orange" icon={<ExclamationCircleOutlined />}>部分成功</Tag>;
-  }
   if (task.enabled === false) {
-    return <Tag icon={<PauseCircleOutlined />}>暂停</Tag>;
+    return <Tag icon={<PauseCircleOutlined />}>已暂停</Tag>;
   }
-  return <Tag color="green" icon={<CheckCircleOutlined />}>启用</Tag>;
+  return <Tag color="green" icon={<CheckCircleOutlined />}>已启用</Tag>;
 }
 
 function describeSchedule(schedule: ScheduledTaskSchedule) {
@@ -860,19 +860,18 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
     },
     {
       title: '调度',
-      width: 110,
+      width: 132,
       render: (_value, task) => <span className="scheduled-tasks-mono">{describeSchedule(task.schedule)}</span>
     },
     {
       title: '状态',
-      width: 184,
+      width: 128,
       render: (_value, task) => (
         <div className="scheduled-tasks-state-cell">
           <Switch
             size="small"
             checked={task.enabled !== false}
-            checkedChildren="开"
-            unCheckedChildren="关"
+            aria-label={`启用任务 ${task.name}`}
             disabled={!!busyId}
             onChange={(checked) => void mutate(task, () => api.toggle(task.id, checked))}
           />
@@ -882,25 +881,30 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
     },
     {
       title: '下次运行',
-      width: 152,
+      width: 126,
       render: (_value, task) => (
-        <span className="scheduled-tasks-mono">
-          {task.enabled === false ? '已暂停' : formatTime(task.nextRunAt)}
-        </span>
+        <Tooltip title={task.enabled === false ? '任务已暂停' : formatFullTime(task.nextRunAt)}>
+          <span className={`scheduled-tasks-mono${task.enabled === false ? ' scheduled-tasks-muted' : ''}`}>
+            {task.enabled === false ? '已暂停' : formatTime(task.nextRunAt)}
+          </span>
+        </Tooltip>
       )
     },
     {
       title: '上次运行',
-      width: 152,
+      width: 216,
       render: (_value, task) => (
-        <Tooltip title={task.lastSummary || ''}>
-          <span className="scheduled-tasks-mono">{formatTime(task.lastRunAt)}</span>
+        <Tooltip title={task.lastRunAt ? `${formatFullTime(task.lastRunAt)}${task.lastSummary ? `\n${task.lastSummary}` : ''}` : '尚未运行'}>
+          <div className="scheduled-tasks-last-run">
+            <span className="scheduled-tasks-mono">{formatTime(task.lastRunAt)}</span>
+            {task.lastStatus ? recordStatusTag(task.lastStatus) : null}
+          </div>
         </Tooltip>
       )
     },
     {
       title: '操作',
-      width: 260,
+      width: 248,
       render: (_value, task) => (
         <Space size={4}>
           <Button
@@ -922,11 +926,19 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
   ];
 
   const recordColumns: ColumnsType<ScheduledTaskRecord> = [
-    { title: '时间', width: 152, render: (_value: unknown, row: ScheduledTaskRecord) => <span className="scheduled-tasks-mono">{formatTime(row.startedAt)}</span> },
-    { title: '任务', dataIndex: 'taskName', width: 160, ellipsis: true },
-    { title: '事件', dataIndex: 'eventLabel', width: 140, ellipsis: true },
+    {
+      title: '时间',
+      width: 130,
+      render: (_value: unknown, row: ScheduledTaskRecord) => (
+        <Tooltip title={formatFullTime(row.startedAt)}>
+          <span className="scheduled-tasks-mono">{formatTime(row.startedAt)}</span>
+        </Tooltip>
+      )
+    },
+    { title: '任务', dataIndex: 'taskName', width: 192, ellipsis: true },
+    { title: '事件', dataIndex: 'eventLabel', width: 216, ellipsis: true },
     { title: '触发', width: 72, render: (_value: unknown, row: ScheduledTaskRecord) => (row.trigger === 'schedule' ? '定时' : '手动') },
-    { title: '结果', width: 96, render: (_value: unknown, row: ScheduledTaskRecord) => recordStatusTag(row.status) },
+    { title: '结果', width: 104, render: (_value: unknown, row: ScheduledTaskRecord) => recordStatusTag(row.status) },
     {
       title: '摘要',
       render: (_value, row) => (
@@ -1070,7 +1082,7 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
               rowKey="id"
               size="small"
               tableLayout="fixed"
-              scroll={{ x: 1020 }}
+              scroll={{ x: 1080 }}
               loading={loading || refreshing}
               dataSource={filteredTasks}
               columns={taskColumns as unknown as ProColumns<ScheduledTask>[]}
@@ -1121,7 +1133,7 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
               rowKey="id"
               size="small"
               tableLayout="fixed"
-              scroll={{ x: 892 }}
+              scroll={{ x: 1000 }}
               loading={loading || refreshing}
               dataSource={records}
               columns={recordColumns as unknown as ProColumns<ScheduledTaskRecord>[]}
@@ -1189,10 +1201,10 @@ function DeviceTasks({ scopePluginId, scopeEventId, autoCreate = false }: TaskSc
             rowKey="id"
             size="small"
             tableLayout="fixed"
-            scroll={{ x: 540 }}
+            scroll={{ x: 560 }}
             dataSource={taskRecords}
             columns={[
-              { title: '时间', width: 120, render: (_value: unknown, row: ScheduledTaskRecord) => <span className="scheduled-tasks-mono">{formatTime(row.startedAt)}</span> },
+              { title: '时间', width: 130, render: (_value: unknown, row: ScheduledTaskRecord) => <span className="scheduled-tasks-mono">{formatTime(row.startedAt)}</span> },
               { title: '触发', width: 72, render: (_value: unknown, row: ScheduledTaskRecord) => (row.trigger === 'schedule' ? '定时' : '手动') },
               { title: '结果', width: 96, render: (_value: unknown, row: ScheduledTaskRecord) => recordStatusTag(row.status) },
               {

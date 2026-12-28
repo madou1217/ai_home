@@ -698,7 +698,7 @@ func applyRuntimeDocumentCounters(target *ManagementAccount, raw []byte, nowMS i
 
 func runtimeStatusFromKind(kind string) string {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case "auth_invalid":
+	case "auth_invalid", "credential_rejected", "static_credential_rejected", "reauthentication_required":
 		return "auth_invalid"
 	case "rate_limited", "rate_limit":
 		return "rate_limited"

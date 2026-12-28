@@ -10,6 +10,16 @@ import (
 
 const rejectedObservationCapacity = 64
 
+// ObservedCredentialRejectionClearer 按精确旧代次解除请求观察到的凭据阻塞。
+// 刷新成功拿到严格更新的权威快照后才能调用，不能按账号引用盲清。
+type ObservedCredentialRejectionClearer interface {
+	ClearObservedCredentialRejection(
+		ctx context.Context,
+		rejected accountcredentials.CredentialObservation,
+		replacement accountcredentials.CredentialObservation,
+	) (cleared bool, err error)
+}
+
 // CurrentCredentialRefresher 是原刷新器的可选代次能力；旧 WithPorts override 无需实现。
 // 新的拒收队列不回落到 ref-only 的强刷入口。
 type CurrentCredentialRefresher interface {
@@ -186,7 +196,17 @@ func (d *Daemon) refreshRejectedObservation(ctx context.Context, observation acc
 	if ctx.Err() != nil {
 		return "cancelled"
 	}
-	// 本 slice 不清任何账号 block，不恢复调度，也不重放原请求。
+	// 凭据已更新为权威新代次：按精确旧观察解除凭据阻塞，让账号恢复调度。
+	// 不重放原请求；无法证明代次归属的实现仍保留阻塞。
+	if clearer, ok := d.runtime.(ObservedCredentialRejectionClearer); ok && clearer != nil {
+		cleared, clearErr := clearer.ClearObservedCredentialRejection(ctx, observation, next)
+		if clearErr != nil {
+			return "credential_refreshed_block_clear_failed"
+		}
+		if cleared {
+			return "credential_refreshed_block_cleared"
+		}
+	}
 	return "credential_refreshed_block_retained"
 }
 

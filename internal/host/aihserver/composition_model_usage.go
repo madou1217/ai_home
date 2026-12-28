@@ -85,7 +85,7 @@ func newModelUsageRuntime(
 	recoveringModelManagement, err :=
 		accountrecovery.NewModelManagement(
 			modelManagement,
-			accountRuntime,
+			modelRecoveryRuntime{runtime: accountRuntime, store: store},
 		)
 	if err != nil {
 		return nil, fmt.Errorf(
@@ -187,7 +187,7 @@ func newModelUsageRuntime(
 		catalog,
 		store,
 		time.Now,
-		accountRuntime,
+		credentialRotationCleanup{runtime: accountRuntime, store: store},
 	)
 	if err != nil {
 		return nil, fmt.Errorf("创建静态账号凭据轮换用例失败: %w", err)

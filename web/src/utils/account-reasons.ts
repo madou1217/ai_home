@@ -14,7 +14,7 @@ const KNOWN_REASON_MESSAGES: Record<string, string> = {
   zcode_oauth_management_only: '该 ZCode OAuth 账号的登录凭据当前不可用，请在账号页重新登录。',
   // Go Core 承接流量时记录的账号级硬阻塞（lib/server/go-runtime-overlay.js）：外部真相源更新后
   // 立即解除；失败观察到的阻塞到复核时刻自动放行请求复核；额度类以新额度快照为准。
-  go_runtime_credentials_rejected: '上游拒绝了账号凭据；重新登录或更新凭据后立即恢复，否则到复核时刻自动重试。',
+  go_runtime_credentials_rejected: '上游拒绝了账号凭据；更新密钥/重新登录或账号刷新（模型探测）成功后恢复，不再按冷却时间自动重试。',
   go_runtime_quota_exhausted: '上游报告账号额度耗尽，下一次额度快照确认恢复后自动解除。',
   go_runtime_billing_blocked: '上游报告账单状态异常；到复核时刻自动放行请求复核，账单恢复后即解除。',
   go_runtime_account_deactivated: '上游报告账号 / 工作区已停用；到复核时刻自动放行请求复核，账号恢复后即解除。',

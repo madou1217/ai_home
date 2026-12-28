@@ -24,6 +24,16 @@ var (
 	ErrRuntimeRecovery = errors.New("账号运行态恢复失败")
 )
 
+// CredentialRecovery 在账号探测成功后解除凭据拒绝阻塞并清理持久化认证失效。
+//
+// 可选能力：未实现时 ModelManagement 退回只清理进程内账号凭据阻塞位。
+type CredentialRecovery interface {
+	RecoverCredentialRejection(
+		ctx context.Context,
+		accountRef accountcore.AccountRef,
+	) error
+}
+
 // Runtime 提供事务后恢复所需的两个最小批量端口。
 type Runtime interface {
 	// ClearAccountBlock 精确清除账号级恢复位。

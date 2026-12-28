@@ -84,6 +84,9 @@ func (decorator *ModelManagement) RefreshAccountModelSnapshot(
 	if err := decorator.recoverEffectiveModels(ctx, result.AccountRef, result.Models); err != nil {
 		return accountapp.AccountModelRefreshSnapshot{AccountRef: result.AccountRef}, err
 	}
+	if err := decorator.recoverCredential(ctx, result.AccountRef); err != nil {
+		return accountapp.AccountModelRefreshSnapshot{AccountRef: result.AccountRef}, err
+	}
 	return result, nil
 }
 
@@ -140,6 +143,32 @@ func (decorator *ModelManagement) recoverEffectiveModels(
 		modelIDs,
 		runtimecore.RecoveryModelCatalog,
 	); err != nil {
+		return errors.Join(ErrRuntimeRecovery, err)
+	}
+	return nil
+}
+
+// recoverCredential 在真实上游模型目录探测成功后解除账号级凭据阻塞。
+//
+// 探测成功证明当前凭据仍被上游接受：除了进程内 credentials_updated 阻塞，还要清掉
+// 持久化的 auth_invalid 文档，否则账号页/重启后仍停留在认证失效。手动模型策略更新
+// 不经过这里，不构成探测成功证据。
+func (decorator *ModelManagement) recoverCredential(
+	ctx context.Context,
+	accountRef accountcore.AccountRef,
+) error {
+	recovery, ok := decorator.runtime.(CredentialRecovery)
+	if !ok {
+		if err := decorator.runtime.ClearAccountBlock(
+			context.WithoutCancel(ctx),
+			accountRef,
+			runtimecore.RecoveryCredentialsUpdated,
+		); err != nil {
+			return errors.Join(ErrRuntimeRecovery, err)
+		}
+		return nil
+	}
+	if err := recovery.RecoverCredentialRejection(context.WithoutCancel(ctx), accountRef); err != nil {
 		return errors.Join(ErrRuntimeRecovery, err)
 	}
 	return nil

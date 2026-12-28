@@ -8,7 +8,7 @@ type EligibilityStatus string
 const (
 	// EligibilityAvailable 表示当前运行态允许继续解析凭据。
 	EligibilityAvailable EligibilityStatus = "available"
-	// EligibilityCredentialBlocked 表示必须更新凭据后才能再次征召。
+	// EligibilityCredentialBlocked 表示必须更新凭据或探测成功后才能再次征召。
 	EligibilityCredentialBlocked EligibilityStatus = "credential_blocked"
 	// EligibilityQuotaBlocked 表示必须等待新 usage 快照确认额度恢复。
 	EligibilityQuotaBlocked EligibilityStatus = "quota_blocked"

@@ -18,8 +18,6 @@ const (
 	// ACCOUNT_GUESSED_COOLDOWN_MS 同值）。没有 Retry-After / reset 提示的冷却都是猜测，
 	// 只给短值，到期由下一次请求复核（旧值：限流 5 分钟、5xx 5 分钟、529 10 分钟、静态密钥 30 分钟）。
 	GuessedCooldown = 30 * time.Second
-	// StaticCredentialRejectedCooldown 是静态密钥被拒后的复核间隔。
-	StaticCredentialRejectedCooldown = GuessedCooldown
 	// BlockRecheckInterval 是上游失败观察到的硬阻塞（凭据 / 额度 / 账单 / 策略）的复核间隔
 	// （与 Node 的 ROUTING_BLOCK_RECHECK_MS 同值）。一次失败只是一次观察：到期后放行请求
 	// 重新验证，仍失败就按新观察重新计时。真相源推导出的阻塞（额度快照投影）不受它影响，
@@ -60,8 +58,8 @@ const (
 	FailureCredentialRejected FailureKind = "credential_rejected"
 	// FailureStaticCredentialRejected 表示上游拒绝了不可刷新的静态密钥。
 	//
-	// 静态密钥没有 Refresh Token，也就没有「凭据更新」之外的自愈路径；按硬阻塞处理
-	// 会让一次偶发 401 把账号永久锁死，所以只做有限 cooldown，到期后由下一次请求复核。
+	// 与可刷新凭据一样按账号级凭据硬阻塞处理：不再定时重试，只有密钥更新或
+	// 账号刷新/模型探测成功后才能恢复调度。
 	FailureStaticCredentialRejected FailureKind = "static_credential_rejected"
 	// FailureReauthenticationRequired 表示 Refresh Token 已失效。
 	FailureReauthenticationRequired FailureKind = "reauthentication_required"

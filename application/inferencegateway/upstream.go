@@ -335,12 +335,17 @@ func (failure AttemptFailure) IsValid() bool {
 	return err == nil && restored == failure
 }
 
-// forStaticSecret 把静态密钥上的凭据拒收改记为有限 cooldown。
+// forStaticSecret 把静态密钥上的凭据拒收改记为账号级静态密钥阻塞。
 //
 // 公开给客户端的失败保持不变（仍是凭据被拒），只改变账号运行态的处置：静态密钥
-// 没有刷新路径，等待「凭据更新」的硬阻塞会把一次偶发 401 变成永久锁死。
+// 没有 Refresh Token 可自动刷新，但上游明确拒绝密钥后也不能按冷却时间反复重试；
+// 只有密钥更新或账号刷新/模型探测成功才能解除阻塞。
 func (failure AttemptFailure) forStaticSecret() AttemptFailure {
 	if failure.runtimeKind != runtimecore.FailureCredentialRejected {
+		return failure
+	}
+	directive, err := runtimecore.DefaultBlockDirective(runtimecore.FailureStaticCredentialRejected)
+	if err != nil {
 		return failure
 	}
 	converted, err := NewAttemptFailure(AttemptFailureInput{
@@ -348,6 +353,7 @@ func (failure AttemptFailure) forStaticSecret() AttemptFailure {
 		ResponseMetadata:   failure.responseMetadata,
 		RuntimeKind:        runtimecore.FailureStaticCredentialRejected,
 		ObservedHTTPStatus: failure.observedHTTPStatus,
+		BlockDirective:     directive,
 		Provenance:         failure.provenance,
 		ProviderMessage:    failure.providerMessage,
 	})

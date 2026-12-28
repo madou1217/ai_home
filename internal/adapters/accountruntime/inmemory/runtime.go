@@ -506,10 +506,11 @@ func (runtime *Runtime) ForgetAccount(
 	runtime.cooldowns.ForgetAccount(accountRef)
 }
 
-// recordBlock 校验 Provider 指令后，以复核时刻保存最小作用域的失败观察。
+// recordBlock 校验 Provider 指令后保存最小作用域的失败观察。
 //
-// 硬阻塞失败不携带恢复提示（NewAttemptFailure 只允许 cooldown 带 Retry-After），复核时刻
-// 统一取 BlockRecheckInterval。
+// 硬阻塞失败不携带恢复提示（NewAttemptFailure 只允许 cooldown 带 Retry-After）。凭据阻塞
+// 不接受按时间自动复核：上游已拒绝当前凭据，反复重试没有意义，只能由凭据更新或账号探测
+// 成功显式清除。其它硬阻塞仍按 BlockRecheckInterval 到期复核。
 func (runtime *Runtime) recordBlock(
 	route runtimecore.ModelRoute,
 	kind runtimecore.FailureKind,
@@ -525,6 +526,7 @@ func (runtime *Runtime) recordBlock(
 	if !valid {
 		return ErrInvalidRequest
 	}
+	persistent := directive.RecoveryTrigger() == runtimecore.RecoveryCredentialsUpdated
 	recheckAt := now.Add(runtimecore.BlockRecheckInterval)
 	switch directive.Scope() {
 	case runtimecore.BlockScopeAccount:
@@ -532,14 +534,24 @@ func (runtime *Runtime) recordBlock(
 			return ErrInvalidRequest
 		}
 		accountRef := route.AccountRef()
-		runtime.accountFailures[accountRef] =
-			runtime.accountFailures[accountRef].observe(definition.block, now, recheckAt)
+		if persistent {
+			runtime.accountFailures[accountRef] =
+				runtime.accountFailures[accountRef].observePersistent(definition.block, now)
+		} else {
+			runtime.accountFailures[accountRef] =
+				runtime.accountFailures[accountRef].observe(definition.block, now, recheckAt)
+		}
 	case runtimecore.BlockScopeAccountModel:
 		if !definition.supports(recoveryScopeModel) {
 			return ErrInvalidRequest
 		}
-		runtime.modelFailures[route] =
-			runtime.modelFailures[route].observe(definition.block, now, recheckAt)
+		if persistent {
+			runtime.modelFailures[route] =
+				runtime.modelFailures[route].observePersistent(definition.block, now)
+		} else {
+			runtime.modelFailures[route] =
+				runtime.modelFailures[route].observe(definition.block, now, recheckAt)
+		}
 	default:
 		return ErrInvalidRequest
 	}

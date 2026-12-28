@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
@@ -145,6 +146,10 @@ func (d *pickerInputDecoder) step(now time.Time) []pickerInputEvent {
 					out = append(out, pickerInputEvent{key: "ctrl-c"})
 				case 0x7f, 0x08:
 					out = append(out, pickerInputEvent{key: "backspace"})
+				case 0x15:
+					out = append(out, pickerInputEvent{key: "ctrl-u"})
+				case 0x0b:
+					out = append(out, pickerInputEvent{key: "ctrl-k"})
 				default:
 					// 其它控制字符不触发快捷键，但发 other 让上层取消待确认状态。
 					out = append(out, pickerInputEvent{key: "other"})
@@ -164,10 +169,11 @@ func (d *pickerInputDecoder) step(now time.Time) []pickerInputEvent {
 				return out
 			}
 			d.consume(size)
-			if size == 1 && r >= 0x20 && r < 0x7f {
+			if unicode.IsPrint(r) {
+				// 可打印字符（含中文等 UTF-8 字符）原样派发字符本身：
+				// 普通模式下 handleKey 只认已知快捷键会忽略它们；过滤模式下作为搜索文本。
 				out = append(out, pickerInputEvent{key: string(r)})
 			} else {
-				// 多字节字符（中文等）绝不当成 ASCII 快捷键字节。
 				out = append(out, pickerInputEvent{key: "other"})
 			}
 			continue
@@ -485,9 +491,24 @@ func (state *pickerState) onPasteIgnored() {
 
 // dispatchKey 是交互循环唯一的按键入口：包住 handleKey 加上 x/X 二次确认、TTL 与目标锁定。
 func (state *pickerState) dispatchKey(key string, now time.Time) pickerAction {
-	if key == "q" || key == "ctrl-c" {
+	if key == "ctrl-c" {
 		state.clearConfirm()
 		return pickerQuit
+	}
+	if state.filtering {
+		// 模态输入保护：过滤态下所有可打印字符（包括 x/X/q/d/j/k）只进入搜索框，绝不触发会话操作。
+		return state.dispatchFilterKey(key)
+	}
+	if key == "q" {
+		state.clearConfirm()
+		return pickerQuit
+	}
+	if key == "/" || key == "ctrl-k" {
+		state.clearConfirm()
+		state.toast = ""
+		state.filtering = true
+		state.filterQuery = ""
+		return pickerNone
 	}
 
 	if c := state.activeConfirm(now); c != nil {

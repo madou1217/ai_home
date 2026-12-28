@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/term"
@@ -50,6 +51,10 @@ type pickerState struct {
 	expanded map[string]bool
 	// confirm 记录已武装、等待二次按键确认的 x/X 关闭动作；提示固定在顶部第 2 行。
 	confirm *pickerConfirm
+	// filtering 表示即时过滤输入框激活中；filterQuery 非空时列表只显示匹配行。
+	filtering   bool
+	filterQuery string
+	labels      map[string]string
 }
 
 func newPickerState(rows []persistent.SessionRow) *pickerState {
@@ -96,9 +101,130 @@ func (state *pickerState) current() *persistent.SessionRow {
 	return &visible[state.selected]
 }
 
-// visibleRows 返回主行 + 已展开 main 的 subagent 子行；子行没有父行时
-// 作为孤儿主行显示，避免数据缺失时会话彻底消失。
+// visibleRows 返回当前过滤条件下的可见行（无过滤时等同完整主/子行集合）。
 func (state *pickerState) visibleRows() []persistent.SessionRow {
+	base := state.baseVisibleRows()
+	words := strings.Fields(strings.ToLower(state.filterQuery))
+	if len(words) == 0 {
+		return base
+	}
+	filtered := make([]persistent.SessionRow, 0, len(base))
+	for _, row := range base {
+		hay := strings.ToLower(strings.Join([]string{
+			globalSessionTitle(row), row.Name, row.Label, row.Provider,
+			globalSessionAccount(row, state.labels), sessionProjectPath(row), row.Path,
+			row.LastMessage, row.NativeID, sessionOriginLabel(row),
+		}, " "))
+		matched := true
+		for _, word := range words {
+			if !strings.Contains(hay, word) {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			filtered = append(filtered, row)
+		}
+	}
+	return filtered
+}
+
+// filterEdit 更新过滤词并在新结果里按会话 key 保持原选中项，找不到才回落到首行。
+func (state *pickerState) filterEdit(next string) {
+	prevKey := ""
+	if current := state.current(); current != nil {
+		prevKey = sessionRowKey(*current)
+	}
+	state.filterQuery = next
+	if prevKey != "" {
+		for index, row := range state.visibleRows() {
+			if sessionRowKey(row) == prevKey {
+				state.selected = index
+				state.syncActiveProject()
+				return
+			}
+		}
+	}
+	state.selected = 0
+	state.move(0)
+}
+
+// dispatchFilterKey 处理过滤输入态下的按键，绝不把搜索字符泄漏给会话快捷键。
+func (state *pickerState) dispatchFilterKey(key string) pickerAction {
+	switch key {
+	case "esc":
+		// Esc 清除过滤并回到完整列表，同时尽量把光标留在刚才看着的那一行，不退出选择器。
+		prevKey := ""
+		if current := state.current(); current != nil {
+			prevKey = sessionRowKey(*current)
+		}
+		state.filtering = false
+		state.filterQuery = ""
+		state.toast = ""
+		if prevKey != "" {
+			state.selectByKey(prevKey)
+		} else {
+			state.selected = 0
+			state.move(0)
+		}
+		state.syncActiveProject()
+		return pickerNone
+	case "enter":
+		if state.current() != nil {
+			return pickerAttach
+		}
+		state.toast = "没有匹配的会话，按 Esc 退出过滤"
+		return pickerNone
+	case "up":
+		state.move(-1)
+		return pickerNone
+	case "down":
+		state.move(1)
+		return pickerNone
+	case "backspace":
+		runes := []rune(state.filterQuery)
+		if len(runes) > 0 {
+			state.filterEdit(string(runes[:len(runes)-1]))
+		}
+		return pickerNone
+	case "ctrl-u":
+		state.filterEdit("")
+		return pickerNone
+	}
+	if utf8.RuneCountInString(key) == 1 {
+		r, _ := utf8.DecodeRuneInString(key)
+		if unicode.IsPrint(r) {
+			state.filterEdit(state.filterQuery + key)
+		}
+	}
+	return pickerNone
+}
+
+// truncateInputTail 输入框过长时保留尾部（光标端），与常规终端输入滚动方向一致。
+func truncateInputTail(text string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	if displayWidth(text) <= width {
+		return text
+	}
+	runes := []rune(text)
+	used := 0
+	start := len(runes)
+	for i := len(runes) - 1; i >= 0; i-- {
+		w := displayRuneWidth(runes[i])
+		if used+w > width-1 {
+			break
+		}
+		used += w
+		start = i
+	}
+	return "…" + string(runes[start:])
+}
+
+// baseVisibleRows 返回主行 + 已展开 main 的 subagent 子行；子行没有父行时
+// 作为孤儿主行显示，避免数据缺失时会话彻底消失。
+func (state *pickerState) baseVisibleRows() []persistent.SessionRow {
 	if len(state.rows) == 0 {
 		return nil
 	}
@@ -316,20 +442,30 @@ func buildPickerFrame(state *pickerState, labels map[string]string, width int) (
 	lines := make([]string, 0, len(visible)+8)
 	selectedLine := 0
 	header := fmt.Sprintf("[aih] 活跃持久会话（%d）", len(visible))
+	if state.filtering || strings.TrimSpace(state.filterQuery) != "" {
+		header = fmt.Sprintf("[aih] 过滤会话（%d/%d）", len(visible), len(state.baseVisibleRows()))
+	}
 	legend := "  \x1b[32m⠿\x1b[0m 运行中  \x1b[33m◐\x1b[0m 等待输入  \x1b[90m○\x1b[0m 空闲  \x1b[90m✕\x1b[0m 已结束"
 	lines = append(lines, truncateDisplayPreservingANSI(header+legend, width))
-	hintLine := "\x1b[90m↑/↓ 选择 · Space 展开 · Enter 进入 · d 详情 · c 复制ID · y 复制命令 · x 关闭(再按确认) · X 清空闲(再按确认) · q 退出\x1b[0m"
+	hintLine := "\x1b[90m↑/↓ 选择 · Space 展开 · Enter 进入 · / 过滤 · d 详情 · c 复制ID · y 复制命令 · x 关闭(再按确认) · X 清空闲(再按确认) · q 退出\x1b[0m"
 	if displayWidth(stripANSI(hintLine)) > width {
-		hintLine = "\x1b[90m↑/↓ · Space · Enter · d · c · y · x(确认) · X(确认) · q\x1b[0m"
+		hintLine = "\x1b[90m↑/↓ · Space · Enter · / 过滤 · d · x(确认) · X(确认) · q\x1b[0m"
 	}
 	if state.confirm != nil {
 		// 确认提示放在固定头部第 2 行：长列表滚动/裁剪时永远可见，不会随底部 toast 滚出屏幕。
 		hintLine = "\x1b[1;33m! " + state.confirm.label + "\x1b[0m"
 	}
+	if state.filtering {
+		inputWidth := maxInt(4, width-62)
+		inputPart := "\x1b[1;36m❯ " + truncateInputTail(state.filterQuery, inputWidth) + "▏\x1b[0m"
+		hintLine = inputPart + "\x1b[90m  Enter 进入 · Esc 清除退出 · Backspace 删字 · Ctrl+U 清空 · ↑↓ 选择 · Ctrl-C 退出\x1b[0m"
+	}
 	lines = append(lines, truncateDisplayPreservingANSI(hintLine, width))
 	if len(visible) == 0 {
 		if state.loading {
 			lines = append(lines, "正在加载会话…")
+		} else if strings.TrimSpace(state.filterQuery) != "" {
+			lines = append(lines, "没有匹配「"+truncateDisplay(state.filterQuery, 24)+"」的会话（按 Esc 清除过滤）")
 		} else {
 			lines = append(lines, "当前没有活跃的持久会话。")
 		}
@@ -669,6 +805,7 @@ func runSessionPicker(
 		return fmt.Errorf("%w: 交互选择需要真实终端", errInvalidCommand)
 	}
 	state := newPickerState(rows)
+	state.labels = labels
 	previous, err := term.MakeRaw(int(file.Fd()))
 	if err != nil {
 		return err

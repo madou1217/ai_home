@@ -28,7 +28,7 @@ export default function ToolkitStatusTrack({
           <span className="toolkit-status-track-copy">
             <span className="toolkit-status-track-label">{item.label}</span>
             <strong className="hud-display">{item.value}</strong>
-            {item.detail && <small>{item.detail}</small>}
+            {item.detail && <small title={typeof item.detail === 'string' ? item.detail : undefined}>{item.detail}</small>}
           </span>
         </li>
       ))}

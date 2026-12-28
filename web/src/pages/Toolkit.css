@@ -1559,7 +1559,18 @@
 .toolkit-env-card {
   min-width: 0;
   margin-bottom: var(--space-8);
-  border-radius: 0;
+  border-radius: var(--hos-radius-xs);
+}
+
+.toolkit-status-track-copy small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toolkit-service-switch:has(.ant-switch-disabled) {
+  cursor: not-allowed;
 }
 
 /* 配置编辑器：HUD 工具条（凹槽底 + 大写标签）压在 Monaco 框上方；

@@ -163,7 +163,6 @@ export default function ManagedAppCard({
             <Tooltip title={`${app.name} 高级设置：${getAppAdvancedEntryLabel(app, configFileCount)}`}>
               <Button
                 size="small"
-                shape="circle"
                 icon={<EditOutlined />}
                 aria-label={`${app.name} 高级设置`}
                 onClick={() => onEditConfig(app)}

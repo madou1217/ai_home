@@ -47,7 +47,7 @@ export default function InstallLifecycleAction({
       aria-label={iconOnly ? accessibleLabel : props['aria-label']}
       danger={danger || isUninstall}
       type={buttonType}
-      shape={iconOnly ? 'circle' : props.shape}
+      shape={props.shape}
       icon={meta.icon}
     >
       {iconOnly ? null : (children || meta.label)}

@@ -24,7 +24,6 @@ import { serviceSummary } from './tool-service-presentation';
 import { useToolService } from './use-tool-service';
 import { LIFECYCLE_ACTION_LABELS as ACTION_LABELS } from './lifecycle-presentation';
 import {
-  MANAGED_TOOL_CAPABILITY_LABELS as CAPABILITY_LABELS,
   MANAGED_TOOL_DISCOVERY_SOURCE_LABELS as DISCOVERY_SOURCE_LABELS,
   MANAGED_TOOL_MANAGEMENT_LABELS as MANAGEMENT_LABELS,
   managedToolConfigSummary as configSummary,
@@ -261,7 +260,6 @@ export default function ManagedToolsPanel({ category }: ManagedToolsPanelProps) 
                             {tool.configEditable ? (
                               <Button
                                 size="small"
-                                shape="circle"
                                 icon={<EditOutlined />}
                                 aria-label={`${tool.configExists ? '编辑' : '新建'} ${tool.name} 配置`}
                                 title={`${tool.configExists ? '编辑' : '新建'} ${tool.name} 配置`}
@@ -269,11 +267,6 @@ export default function ManagedToolsPanel({ category }: ManagedToolsPanelProps) 
                               />
                             ) : null}
                           </Space>
-                        )}
-                        footer={(
-                          <span className="toolkit-capabilities">
-                            {tool.capabilities.map((capability) => CAPABILITY_LABELS[capability] || capability).join(' · ')}
-                          </span>
                         )}
                       />
                     );

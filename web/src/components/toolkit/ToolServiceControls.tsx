@@ -108,23 +108,25 @@ export function ToolServicePolicy({ installed, service, busy, onChange }: ToolSe
     <Tooltip title={service.settingsNote}>
       <Space size={12} wrap className="toolkit-service-policy">
         <label className="toolkit-service-switch">
+          <span>自动重启</span>
           <Switch
             size="small"
+            aria-label="自动重启"
             checked={Boolean(service.autoRestart)}
             disabled={!editable}
             loading={busy === 'settings'}
             onChange={(checked) => onChange({ autoRestart: checked })}
           />
-          <span>自动重启</span>
         </label>
         <label className="toolkit-service-switch">
+          <span>{autoStartLabel}</span>
           <Switch
             size="small"
+            aria-label={autoStartLabel}
             checked={Boolean(service.autoStart)}
             disabled={!editable}
             onChange={(checked) => onChange({ autoStart: checked })}
           />
-          <span>{autoStartLabel}</span>
         </label>
       </Space>
     </Tooltip>

@@ -3,7 +3,11 @@ import { Drawer, Input, Modal, Select, Space, Tag, Typography, message, Tabs } f
 import {
   ApiOutlined,
   AppstoreOutlined,
+  BranchesOutlined,
   CloseCircleOutlined,
+  DeploymentUnitOutlined,
+  DesktopOutlined,
+  GlobalOutlined,
   SafetyCertificateOutlined,
   SearchOutlined,
   MailOutlined,
@@ -293,6 +297,17 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
     const capabilities = new Set(contributionsFor(id).map(item=>item.capability));
     return capabilities.has('account.activity')?'账号工具':capabilities.has('app.instances')?'应用管理':id.startsWith('network.')?'网络连接':capabilities.has('scheduled.task')?'自动化':'扩展能力';
   };
+  const categoryIcon = (id:string) => {
+    const cat = category(id);
+    if (cat==='账号工具') return <ThunderboltOutlined/>;
+    if (cat==='网络连接') return <GlobalOutlined/>;
+    if (cat==='应用管理') return id.toLowerCase().includes('process') || displayName(id).includes('进程') ? <DeploymentUnitOutlined/> : <DesktopOutlined/>;
+    if (cat==='自动化') return <BranchesOutlined/>;
+    const label = (id + ' ' + displayName(id)).toLowerCase();
+    if (label.includes('cert')) return <SafetyCertificateOutlined/>;
+    if (label.includes('flow')) return <BranchesOutlined/>;
+    return <AppstoreOutlined/>;
+  };
   const runningCount = groups.filter(g=>stateOf(g)==='running').length;
   const visibleGroups = groups.filter(g=>(filter==='all'||stateOf(g)===filter) && (!search.trim() || [displayName(g.pluginId),g.pluginId,category(g.pluginId)].join(' ').toLowerCase().includes(search.trim().toLowerCase())));
   const selected = visibleGroups.find(g=>g.pluginId===selectedId) || visibleGroups.find(g=>contributionsFor(g.pluginId).some(c=>c.active && c.capability==='account.activity')) || visibleGroups[0];
@@ -355,7 +370,7 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
           </div>
           <div className="apw-list">
             {visibleGroups.map(group=><button key={group.pluginId} type="button" aria-pressed={selected?.pluginId===group.pluginId} className={'apw-plugin-row'+(selected?.pluginId===group.pluginId?' is-selected':'')} onClick={()=>{const url=new URL(window.location.href);url.searchParams.set('plugin',group.pluginId);url.searchParams.delete('panel');url.searchParams.delete('resource');history.replace(url.pathname.replace(/^\/ui(?=\/)/,'')+url.search+url.hash);}}>
-              <span className="apw-plugin-icon">{category(group.pluginId)==='账号工具'?<ThunderboltOutlined/>:<AppstoreOutlined/>}</span>
+              <span className="apw-plugin-icon">{categoryIcon(group.pluginId)}</span>
               <span className="apw-plugin-row-copy"><strong>{displayName(group.pluginId)}</strong><small>{category(group.pluginId)} · v{group.active?.version||group.instance?.version||'—'}</small></span>
               <span title={stateText(group)} aria-label={stateText(group)} className={'apw-state-dot '+stateOf(group)}/>
             </button>)}
@@ -365,7 +380,7 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
         <main className="apw-detail hud-panel">
           {selected?<div key={selected.pluginId} className="aih-panel-enter">
             <div className="apw-detail-header">
-              <div className="apw-detail-identity"><span className="apw-plugin-icon large">{hasActivity?<ThunderboltOutlined/>:<AppstoreOutlined/>}</span>
+              <div className="apw-detail-identity"><span className="apw-plugin-icon large">{categoryIcon(selected.pluginId)}</span>
                 <div><h3>{displayName(selected.pluginId)}</h3><div className="apw-meta">{category(selected.pluginId)} <span>·</span> v{plugin?.version||instance?.version||'—'} <span>·</span> <span className={'apw-status '+stateOf(selected)}>{stateText(selected)}</span></div></div>
               </div>
               <Space wrap size={8}>

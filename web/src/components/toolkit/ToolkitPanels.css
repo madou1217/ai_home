@@ -495,10 +495,14 @@
 
 .plugin-tree-grid {
   display: grid;
-  grid-template-columns: minmax(280px, 1fr) 78px 70px 92px 100px 150px;
+  grid-template-columns: minmax(240px, 1fr) 64px 64px 86px 90px 76px;
   align-items: center;
   gap: 8px;
-  min-width: 820px;
+  min-width: 660px;
+}
+
+.plugin-tree-header-row > span:last-child {
+  text-align: right;
 }
 
 .plugin-tree-header-row {
@@ -612,8 +616,11 @@
 }
 
 .plugin-tree-metric {
+  min-width: 0;
+  overflow: hidden;
   font-variant-numeric: tabular-nums;
   color: var(--color-text);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

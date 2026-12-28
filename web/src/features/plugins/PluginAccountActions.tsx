@@ -199,7 +199,7 @@ export default function PluginAccountActions({target,pluginId,actions,loading,on
     const enabled=tasks.filter(task=>task.enabled);
     if(!tasks.length)return '尚未配置定时任务';
     const next=enabled.map(task=>task.nextRunAt).filter(value=>value>Date.now()).sort((a,b)=>a-b)[0];
-    return tasks.length+' 项任务 · '+enabled.length+' 项启用'+(next?' · 下次 '+new Date(next).toLocaleString([], {month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'');
+    return tasks.length+' 项任务 · '+enabled.length+' 项启用'+(next?' · 下次 '+new Intl.DateTimeFormat('zh-CN', {month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(next).replace(/\//g,'-'):'');
   };
   return <>
     <div>
@@ -211,7 +211,7 @@ export default function PluginAccountActions({target,pluginId,actions,loading,on
           <p className="apw-action-desc">{item.action.description||item.event?.description||'对所选账号执行此操作'}</p>
           <div className="apw-action-schedule"><ClockCircleOutlined/> <span>{scheduleInfo(item)}</span></div>
           <div className="apw-action-foot"><span className="apw-action-count">{item.provider.toUpperCase()} · {item.accounts.length} 个账号</span><Space wrap size={8}>
-            <Button type="primary" size="small" disabled={!item.accounts.length||loading} onClick={()=>setExecute(item)}>{item.action.readOnly?'查询状态':'立即'+item.action.label}</Button>
+            <Button type="primary" size="small" icon={item.action.readOnly?<SearchOutlined/>:<PlayCircleOutlined/>} disabled={!item.accounts.length||loading} onClick={()=>setExecute(item)}>{item.action.readOnly?'查询状态':'立即'+item.action.label}</Button>
             {item.event?<Button size="small" icon={<ClockCircleOutlined/>} onClick={()=>setSchedule(item)}>设置定时{item.action.readOnly?'查询':item.action.label}</Button>:null}
           </Space></div>
         </div>)}

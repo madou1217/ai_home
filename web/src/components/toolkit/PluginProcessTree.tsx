@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Empty, Input, Space, Spin, Tag, Tooltip, message } from 'antd';
-import { DownOutlined, ReloadOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons';
+import { CompressOutlined, DownOutlined, ExpandOutlined, ReloadOutlined, RightOutlined, SearchOutlined, StopOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import { toolkitAPI } from '@/services/api';
@@ -192,6 +192,7 @@ function ProcessRow({
           <Button
             size="small"
             danger
+            icon={<StopOutlined />}
             loading={busyPid === node.pid}
             onClick={() => onStop(node)}
           >
@@ -375,8 +376,8 @@ export default function PluginProcessTree({ contributionId, summary }: Props) {
             onChange={(event) => setQuery(event.target.value)}
             style={{ width: 190 }}
           />
-          <Button size="small" onClick={() => setExpanded(new Set(expandable))}>展开全部</Button>
-          <Button size="small" onClick={() => setExpanded(new Set())}>折叠全部</Button>
+          <Button size="small" icon={<ExpandOutlined />} onClick={() => setExpanded(new Set(expandable))}>展开全部</Button>
+          <Button size="small" icon={<CompressOutlined />} onClick={() => setExpanded(new Set())}>折叠全部</Button>
           <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>刷新</Button>
         </Space>
       </header>

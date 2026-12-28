@@ -88,7 +88,7 @@ func RunCommand(ctx context.Context, command string, d Data) (string, string, er
 	if err != nil {
 		return "", "", err
 	}
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", command)
+	cmd := commandForStatusline(ctx, command)
 	cmd.Stdin = bytes.NewReader(payload)
 	stdout := &boundedBuffer{}
 	cmd.Stdout = stdout
@@ -187,4 +187,23 @@ func setEnv(env []string, key, value string) []string {
 		out = append(out, prefix+value)
 	}
 	return out
+}
+
+// commandForStatusline runs a single non-executable script path via /bin/sh
+// (provider statusLine scripts on disk are often mode 0644 and invoked with sh),
+// and everything else through /bin/sh -c like Claude Code statusLine.command.
+func commandForStatusline(ctx context.Context, command string) *exec.Cmd {
+	fields := strings.Fields(command)
+	if len(fields) == 1 {
+		p := fields[0]
+		if strings.HasPrefix(p, "~/") {
+			if home := strings.TrimSpace(os.Getenv("HOME")); home != "" {
+				p = filepath.Join(home, p[2:])
+			}
+		}
+		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 == 0 {
+			return exec.CommandContext(ctx, "/bin/sh", p)
+		}
+	}
+	return exec.CommandContext(ctx, "/bin/sh", "-c", command)
 }

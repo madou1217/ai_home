@@ -46,6 +46,8 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage"
 	codebuddyfamilystorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/codebuddyfamily"
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
+	zcodecli "github.com/madou1217/ai_home/internal/adapters/zcode/clilaunch"
+	opencodecontent "github.com/madou1217/ai_home/internal/host/aihdefault/content/opencode"
 	"github.com/madou1217/ai_home/internal/runtime/accountadmission"
 	runtimeprojection "github.com/madou1217/ai_home/internal/runtime/accountprojection"
 	"github.com/madou1217/ai_home/internal/runtime/codebuddymodels"
@@ -372,6 +374,7 @@ func New(ctx context.Context, options Options) (*App, error) {
 		}),
 		claudecli.NewGatewayStrategy(),
 		geminicli.NewGatewayStrategy(),
+		zcodecli.NewGatewayStrategy(),
 	}
 	if options.AIHomeDir != "" {
 		for _, providerID := range codebuddyfamilystorage.ProviderIDs() {
@@ -720,6 +723,18 @@ func (app *App) run(
 	if permission.Applied {
 		launchArguments = permission.Args
 	}
+	var zcodeGatewayModel string
+	if strings.EqualFold(strings.TrimSpace(providerID), "zcode") && intent.Mode() == providerlaunch.LaunchModeGatewayRelay {
+		cleaned, model, splitErr := zcodecli.SplitGatewayModel(launchArguments)
+		if splitErr != nil {
+			return fmt.Errorf("ZCode Gateway 参数无效: %w", splitErr)
+		}
+		launchArguments = cleaned
+		zcodeGatewayModel, err = app.resolveZCodeGatewayModel(ctx, endpoint, model)
+		if err != nil {
+			return err
+		}
+	}
 	// OpenCode 交互式 TUI 不接受 --model：把模型改写成 OPENCODE_CONFIG_CONTENT。
 	// 一次性 `opencode run` 仍保留 --model（见 opencodecli.SplitInteractiveModel）。
 	var interactiveModelEnv map[string]string
@@ -831,6 +846,9 @@ func (app *App) run(
 		// 出口清理在 extraEnv 之后执行；同键必须从 unset 里移除，否则模型配置会被删掉。
 		egressOptions.UnsetEnv = removeEnvName(egressOptions.UnsetEnv, name)
 	}
+	if zcodeGatewayModel != "" {
+		extraEnv[providercli.ZCodeGatewayModelEnv] = zcodeGatewayModel
+	}
 	if len(extraEnv) == 0 {
 		extraEnv = nil
 	}
@@ -868,6 +886,62 @@ func (app *App) run(
 		return fmt.Errorf("执行 Provider CLI 失败: %w", runErr)
 	}
 	return nil
+}
+
+// resolveZCodeGatewayModel resolves the explicit relay model against the
+// current AIH model catalogue. The CLI runtime writes it into a private
+// personal config, never into the user's ZCode configuration.
+func (app *App) resolveZCodeGatewayModel(ctx context.Context, endpoint providerlaunch.GatewayEndpoint, requested string) (string, error) {
+	models, err := app.readZCodeGatewayModels(ctx, endpoint)
+	if err != nil {
+		return "", fmt.Errorf("读取 ZCode Gateway 模型目录失败: %w", err)
+	}
+	model := strings.TrimSpace(requested)
+	if model == "" {
+		model = opencodecontent.DefaultModel(models)
+		if model == "" {
+			return "", fmt.Errorf("ZCode Gateway 模型目录为空")
+		}
+		return model, nil
+	}
+	for _, candidate := range models {
+		if strings.EqualFold(strings.TrimSpace(candidate), model) {
+			return strings.TrimSpace(candidate), nil
+		}
+	}
+	return "", fmt.Errorf("ZCode Gateway 模型 %q 不在 AIH Server 当前模型目录中", requested)
+}
+
+func (app *App) readZCodeGatewayModels(ctx context.Context, endpoint providerlaunch.GatewayEndpoint) ([]string, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(endpoint.BaseURL(), "/")+"/v1/models", nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Authorization", "Bearer "+endpoint.RevealClientKey())
+	client := &http.Client{Timeout: 15 * time.Second}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("模型目录返回 %s", response.Status)
+	}
+	var payload struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&payload); err != nil {
+		return nil, err
+	}
+	models := make([]string, 0, len(payload.Data))
+	for _, entry := range payload.Data {
+		if id := strings.TrimSpace(entry.ID); id != "" {
+			models = append(models, id)
+		}
+	}
+	return models, nil
 }
 
 // resolveAccountLaunchOverrides 读取绑定账号的覆盖并翻译成 CLI 原生注入。

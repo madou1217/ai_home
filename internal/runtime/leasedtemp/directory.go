@@ -13,6 +13,7 @@ type Scope uint8
 const (
 	Attachments Scope = iota + 1
 	GeminiGateway
+	ZCodeGateway
 )
 
 func (s Scope) namespace() string {
@@ -21,6 +22,8 @@ func (s Scope) namespace() string {
 		return "aih-attachment-live-"
 	case GeminiGateway:
 		return "aih-gemini-gateway-live-"
+	case ZCodeGateway:
+		return "aih-zcode-gateway-live-"
 	default:
 		return ""
 	}

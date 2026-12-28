@@ -33,6 +33,10 @@ var (
 	ErrProjectionMismatch = errors.New("Provider CLI 账号投影与策略不匹配")
 )
 
+// ZCodeGatewayModelEnv carries a validated relay model selection to the
+// runtime. It is removed before the child process starts.
+const ZCodeGatewayModelEnv = "AIH_ZCODE_GATEWAY_MODEL"
+
 // projectionCaptureTimeout 限制退出后的凭据回写；用户 Ctrl+C 取消了启动 Context
 // 时仍要回写，否则客户端刚续期的 refresh_token 会丢。
 const projectionCaptureTimeout = 20 * time.Second
@@ -341,6 +345,33 @@ func (runner *Runner) runDirect(
 		}
 	}
 	resolvedEnvironment = runner.applyLaunchRuntimeEnv(providerID, resolvedEnvironment)
+	if strings.EqualFold(strings.TrimSpace(providerID), "zcode") {
+		if marker, _ := environmentValue(resolvedEnvironment, zcodeGatewayMarkerEnv); strings.TrimSpace(marker) == "1" {
+			model := ""
+			if runner.extraEnv != nil {
+				model = strings.TrimSpace(runner.extraEnv[ZCodeGatewayModelEnv])
+			}
+			configuredEnvironment, cleanup, configErr := prepareZCodeGatewayPersonalConfig(resolvedEnvironment, model)
+			if configErr != nil {
+				return configErr
+			}
+			defer cleanup()
+			resolvedEnvironment = configuredEnvironment
+			// Do not expose the task-only model carrier or gateway carriers to
+			// ZCode or its tools.
+			clone := *runner
+			clone.extraEnv = make(map[string]string, len(runner.extraEnv))
+			for name, value := range runner.extraEnv {
+				if name != ZCodeGatewayModelEnv {
+					clone.extraEnv[name] = value
+				}
+			}
+			if path, ok := environmentValue(configuredEnvironment, "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE"); ok {
+				clone.extraEnv["ZCODE_PERSONAL_PROVIDER_CONFIG_FILE"] = path
+			}
+			runner = &clone
+		}
+	}
 	routed, routedEnv, releaseRoute := runner.routeCodexTUI(ctx, providerID, pinnedAccountRef, launch.Path, arguments, resolvedEnvironment)
 	if releaseRoute != nil {
 		defer releaseRoute()

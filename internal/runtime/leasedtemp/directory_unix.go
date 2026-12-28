@@ -18,7 +18,7 @@ import (
 const liveLeaseName = ".lease"
 const abandonedSessionAge = 24 * time.Hour
 
-var attachmentSweep, geminiSweep sync.Once
+var attachmentSweep, geminiSweep, zcodeSweep sync.Once
 
 func ownPrivateDirectory(info os.FileInfo) bool {
 	stat, ok := info.Sys().(*syscall.Stat_t)
@@ -35,6 +35,8 @@ func create(scope Scope, prefix string) (string, *os.File, error) {
 	once := &attachmentSweep
 	if scope == GeminiGateway {
 		once = &geminiSweep
+	} else if scope == ZCodeGateway {
+		once = &zcodeSweep
 	}
 	once.Do(func() { pruneAbandonedSessions(os.TempDir(), namespace, time.Now()) })
 	dir, err := os.MkdirTemp("", namespace+prefix)

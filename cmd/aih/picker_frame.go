@@ -368,7 +368,7 @@ func (g pickerFrameGeometry) attentionLine(state *pickerState) string {
 	return g.wrap(content, bg)
 }
 
-// actionLine 固定第 3 行：确认态（最高优先）> 过滤输入态 > 键帽快捷键栏。
+// actionLine 固定第 3 行（上下文状态条）：确认态（最高优先）> 过滤输入态 > 速查态 > 当前焦点上下文。
 func (g pickerFrameGeometry) actionLine(state *pickerState) string {
 	p := g.pal
 	if state.confirm != nil {
@@ -386,27 +386,208 @@ func (g pickerFrameGeometry) actionLine(state *pickerState) string {
 		hint := p.dim("  Tab 补全 · Enter 进入 · Esc 清过滤 · Ctrl+U 清空 · ↑↓ 选择")
 		return g.wrap(inputPart+hint, p.bgPrefix(235, 24, 32, 40))
 	}
+	barBG := p.bgPrefix(234, 20, 25, 32)
+	if state.help {
+		items := []struct{ k, label string }{{"Esc", "返回列表"}, {"?", "关闭速查"}, {"q", "退出"}}
+		parts := make([]string, 0, len(items))
+		for _, it := range items {
+			parts = append(parts, p.keycap(it.k, barBG)+" "+p.seg(it.label, p.fgPrefix([3]int{198, 208, 222}, 250, 37), false))
+		}
+		left := strings.Join(parts, "  ")
+		right := p.dim("过滤态下所有按键仅输入搜索词")
+		return g.wrap(joinLeftRight(left, right, g.bodyWidth), barBG)
+	}
+	left := p.dim("焦点  ") + p.seg("❯ ", p.fgPrefix([3]int{110, 235, 255}, 51, 96), true)
+	if row := state.current(); row != nil {
+		left += p.seg(truncateDisplay(globalSessionTitle(*row), maxInt(8, g.bodyWidth/2)), p.fgPrefix([3]int{232, 238, 248}, 255, 37), true)
+	} else {
+		left += p.dim("无选中会话")
+	}
+	right := p.dim("下方键帽可直接使用 · ? 速查")
+	return g.wrap(joinLeftRight(left, right, g.bodyWidth), barBG)
+}
 
-	type kv struct{ key, label string }
-	full := []kv{{"↑↓", "选择"}, {"Enter", "进入"}, {"/", "过滤"}, {"Space", "展开"}, {"d", "详情"}, {"x", "关闭*"}, {"q", "退出"}}
-	short := []kv{{"↑↓", "选择"}, {"Enter", "进入"}, {"/", "过滤"}, {"x", "关闭"}, {"q", "退出"}}
-	list := full
-	if g.bodyWidth < 100 {
-		list = short
+func joinLeftRight(left, right string, width int) string {
+	leftW := displayWidth(stripANSI(left))
+	rightW := displayWidth(stripANSI(right))
+	gap := width - leftW - rightW
+	if right != "" && gap >= 2 {
+		return left + strings.Repeat(" ", gap) + right
 	}
-	parts := make([]string, 0, len(list))
-	for _, item := range list {
-		parts = append(parts, p.keycap(item.key, "")+" "+p.seg(item.label, p.fgPrefix([3]int{198, 208, 222}, 250, 37), false))
+	return left
+}
+
+type pickerKeyLabel struct{ key, label string }
+
+// actionBarLines 钉在面板底部的键帽动作列（sep 分隔线 + 两行按列宽对齐的键帽网格）。
+// 固定返回 3 行，与 bottomBorder 一起构成固定底部 4 行，行 diff 与窗口裁剪数学保持不变。
+func (g pickerFrameGeometry) actionBarLines(state *pickerState) []string {
+	p := g.pal
+	barBG := p.bgPrefix(235, 24, 29, 36)
+	rows := [2][]pickerKeyLabel{}
+	switch {
+	case g.bodyWidth >= 108:
+		rows[0] = []pickerKeyLabel{{"↑↓", "移动选择"}, {"Enter", "进入会话"}, {"Space", "展开子项"}, {"d", "详情面板"}, {"/", "过滤搜索"}, {"?", "键位速查"}}
+		rows[1] = []pickerKeyLabel{{"c", "复制 ID"}, {"y", "复制命令"}, {"x", "关闭会话*"}, {"X", "清理空闲*"}, {"Esc", "取消/退出"}, {"q", "退出雷达"}}
+	case g.bodyWidth >= 64:
+		rows[0] = []pickerKeyLabel{{"↑↓", "选择"}, {"Enter", "进入"}, {"/", "过滤"}, {"d", "详情"}}
+		rows[1] = []pickerKeyLabel{{"?", "速查"}, {"Space", "展开"}, {"x", "关闭*"}, {"q", "退出"}}
+	default:
+		rows[0] = []pickerKeyLabel{{"↑↓", "选择"}, {"Enter", "进入"}, {"/", "过滤"}}
+		rows[1] = []pickerKeyLabel{{"?", "速查"}, {"x", "关*"}, {"q", "退出"}}
 	}
-	content := strings.Join(parts, "  ")
-	rightNote := p.dim("* 二次确认防误触")
-	if g.bodyWidth >= 110 {
-		used := displayWidth(stripANSI(content)) + displayWidth(stripANSI(rightNote))
-		if g.bodyWidth-used >= 2 {
-			content += strings.Repeat(" ", g.bodyWidth-used) + rightNote
+
+	out := []string{g.sepBorder()}
+	labelSGR := p.fgPrefix([3]int{206, 216, 230}, 252, 37)
+	for r := 0; r < 2; r++ {
+		items := rows[r]
+		cols := len(items)
+		// colW = (bodyWidth - 列间 gutter) / cols，保证每行总宽恰好铺满 bodyWidth。
+		gutter := 2
+		colW := (g.bodyWidth - gutter*(cols-1)) / cols
+		if colW < 6 {
+			colW = 6
+		}
+		cells := make([]string, 0, cols)
+		for _, it := range items {
+			kw := displayWidth(it.key) + 2 // keycap 渲染为 " key "（含左右空格）
+			budget := colW - kw - 1
+			if budget < 0 {
+				budget = 0
+			}
+			label := truncateDisplay(it.label, budget)
+			labelStyled := p.seg(label, labelSGR, false)
+			cell := p.keycap(it.key, barBG) + " " + labelStyled
+			used := kw + 1 + displayWidth(label)
+			if used < colW {
+				cell += strings.Repeat(" ", colW-used)
+			}
+			cells = append(cells, cell)
+		}
+		content := strings.Join(cells, strings.Repeat(" ", gutter))
+		out = append(out, g.wrap(content, barBG))
+	}
+	return out
+}
+
+type pickerHelpGroup struct {
+	title string
+	items []pickerKeyLabel
+}
+
+// helpLines ? 键打开的速查主体（放入与列表一致的 fieldset 圆角子框，键帽列与说明列严格对齐）。
+func (g pickerFrameGeometry) helpLines() []string {
+	p := g.pal
+	subBody := g.bodyWidth - 6
+	if subBody < 12 {
+		subBody = 12
+	}
+	subGeo := pickerFrameGeometry{pal: p, bodyWidth: subBody}
+	boxLine := func(boxFull string) string { return g.wrap(" "+boxFull+" ", "") }
+
+	groups := []pickerHelpGroup{
+		{title: "移动与查看", items: []pickerKeyLabel{
+			{"↑ / k", "上移选中行"}, {"↓ / j", "下移选中行"},
+			{"Enter", "进入并附着到该会话"}, {"Space", "展开 / 收起子代理"},
+			{"d", "展开 / 收起详情信息"},
+		}},
+		{title: "过滤与补全", items: []pickerKeyLabel{
+			{"/", "开启即时过滤（Ctrl+K 同效）"}, {"Tab", "循环补全下一个候选"},
+			{"Shift+Tab", "循环补全上一个候选"}, {"Esc", "过滤态清空条件并退出过滤"},
+			{"Ctrl+U", "清空当前搜索词"}, {"Enter", "过滤态下直接进入选中项"},
+		}},
+		{title: "复制与防误触关闭", items: []pickerKeyLabel{
+			{"c", "复制原生会话 ID（无则 tmux 名）"}, {"y", "复制 aih resume 恢复命令"},
+			{"x", "关闭选中会话（再按一次确认）"}, {"X", "批量清理空闲/结束（再按确认）"},
+			{"Esc", "确认态取消关闭，不改任何数据"}, {"q", "普通 / 确认态立即退出"},
+		}},
+		{title: "界面与帮助", items: []pickerKeyLabel{
+			{"?", "打开 / 关闭本速查面板"}, {"Esc", "关闭本速查面板返回列表"},
+			{"Ctrl+C", "任意状态立即退出选择器"},
+		}},
+	}
+
+	meta := pickerBucketMeta{icon: "?", title: "快捷键速查", colorSGR: p.fgPrefix([3]int{110, 225, 255}, 51, 36)}
+	total := 0
+	for _, gr := range groups {
+		total += len(gr.items)
+	}
+	lines := []string{boxLine(pickerFieldsetTopBorder(meta, total, subBody+4, p))}
+	keyColW := 12
+	if subBody < 56 {
+		keyColW = 11
+	}
+	if subBody >= 88 {
+		colW := (subBody - 2) / 2
+		rightColW := subBody - colW - 2
+		leftRows := buildHelpColumn(groups[0:2], colW, keyColW, p)
+		rightRows := buildHelpColumn(groups[2:4], rightColW, keyColW, p)
+		maxRows := maxInt(len(leftRows), len(rightRows))
+		for i := 0; i < maxRows; i++ {
+			l, r := "", ""
+			if i < len(leftRows) {
+				l = leftRows[i]
+			}
+			if i < len(rightRows) {
+				r = rightRows[i]
+			}
+			combined := padStyledCells(l, colW) + "  " + padStyledCells(r, rightColW)
+			lines = append(lines, boxLine(subGeo.wrap(combined, "")))
+		}
+	} else {
+		for gi, gr := range groups {
+			lines = append(lines, boxLine(subGeo.wrap("  "+p.seg(gr.title, p.fgPrefix([3]int{160, 225, 255}, 117, 36), true), p.bgPrefix(234, 20, 25, 32))))
+			for _, it := range gr.items {
+				lines = append(lines, boxLine(subGeo.wrap("  "+formatHelpItem(it, subBody-2, keyColW, p), "")))
+			}
+			if gi < len(groups)-1 {
+				lines = append(lines, boxLine(subGeo.wrap("", "")))
+			}
 		}
 	}
-	return g.wrap(content, "")
+	lines = append(lines, boxLine(subGeo.bottomBorder()))
+	return lines
+}
+
+func formatHelpItem(it pickerKeyLabel, colW, keyColW int, p pickerPalette) string {
+	keyText := truncateDisplay(it.key, keyColW-2)
+	keycapStr := p.keycap(keyText, "")
+	kw := displayWidth(keyText) + 2
+	padAfterKey := keyColW - kw
+	if padAfterKey < 1 {
+		padAfterKey = 1
+	}
+	descBudget := colW - keyColW - 2
+	if descBudget < 2 {
+		descBudget = 2
+	}
+	return keycapStr + strings.Repeat(" ", padAfterKey) + p.seg(truncateDisplay(it.label, descBudget), p.fgPrefix([3]int{214, 224, 238}, 252, 37), false)
+}
+
+func buildHelpColumn(groups []pickerHelpGroup, colW, keyColW int, p pickerPalette) []string {
+	out := make([]string, 0, 16)
+	for gi, gr := range groups {
+		out = append(out, "  "+p.seg(gr.title, p.fgPrefix([3]int{160, 225, 255}, 117, 36), true))
+		for _, it := range gr.items {
+			out = append(out, "  "+formatHelpItem(it, colW-2, keyColW, p))
+		}
+		if gi < len(groups)-1 {
+			out = append(out, "")
+		}
+	}
+	return out
+}
+
+func padStyledCells(s string, w int) string {
+	if w <= 0 {
+		return ""
+	}
+	trunc := truncateDisplayPreservingANSI(s, w)
+	used := displayWidth(stripANSI(trunc))
+	if used < w {
+		return trunc + strings.Repeat(" ", w-used)
+	}
+	return trunc
 }
 
 func buildPickerLines(state *pickerState, labels map[string]string, width int) []string {
@@ -424,6 +605,15 @@ func buildPickerFrame(state *pickerState, labels map[string]string, width int) (
 	lines = append(lines, geo.topBorder())
 	lines = append(lines, geo.attentionLine(state))
 	lines = append(lines, geo.actionLine(state))
+
+	if state.help {
+		lines = append(lines, geo.helpLines()...)
+		for _, line := range geo.actionBarLines(state) {
+			lines = append(lines, line)
+		}
+		lines = append(lines, geo.bottomBorder())
+		return lines, selectedLine
+	}
 
 	if len(visible) == 0 {
 		var emptyText string
@@ -518,6 +708,9 @@ func buildPickerFrame(state *pickerState, labels map[string]string, width int) (
 	}
 	if state.toast != "" {
 		lines = append(lines, geo.wrap(p.seg("● "+state.toast, p.fgPrefix([3]int{120, 230, 220}, 81, 36), false), p.bgPrefix(234, 20, 25, 32)))
+	}
+	for _, line := range geo.actionBarLines(state) {
+		lines = append(lines, line)
 	}
 	lines = append(lines, geo.bottomBorder())
 	return lines, selectedLine
@@ -798,14 +991,19 @@ func renderPickerPlainOutput(lines []string) string {
 	return strings.Join(lines, "\n")
 }
 
-// fitPickerFrame 在终端变矮时只渲染一个窗口（固定头部 3 行 + 底部边框钉住），
-// 保证选中行始终可见且总行数不超过终端高度。
-func fitPickerFrame(lines []string, selectedLine int, height int) ([]string, int) {
+// fitPickerFrame 在终端变矮时只渲染一个窗口（固定头部 fixedTop 行 + 底部 fixedBottom 行钉住），
+// 保证选中行始终可见、底部键帽栏与下边框常驻且总行数不超过终端高度。
+func fitPickerFrame(lines []string, selectedLine int, height int, fixedTop int, fixedBottom int) ([]string, int) {
 	if height <= 0 || len(lines) <= height {
 		return lines, selectedLine
 	}
-	const fixedTop = 3
-	if height <= fixedTop+2 || len(lines) <= fixedTop+1 {
+	if fixedTop < 0 {
+		fixedTop = 0
+	}
+	if fixedBottom < 0 {
+		fixedBottom = 0
+	}
+	if fixedTop+fixedBottom >= height || fixedTop+fixedBottom > len(lines) {
 		limit := height
 		if limit > len(lines) {
 			limit = len(lines)
@@ -814,11 +1012,11 @@ func fitPickerFrame(lines []string, selectedLine int, height int) ([]string, int
 	}
 
 	top := append([]string(nil), lines[:fixedTop]...)
-	bottom := lines[len(lines)-1]
-	body := lines[fixedTop : len(lines)-1]
-	available := height - fixedTop - 1
+	bottom := append([]string(nil), lines[len(lines)-fixedBottom:]...)
+	body := lines[fixedTop : len(lines)-fixedBottom]
+	available := height - fixedTop - fixedBottom
 	if available <= 0 {
-		return append(top, bottom), 0
+		return append(top, bottom...), 0
 	}
 	selectedBody := selectedLine - fixedTop
 	if selectedBody < 0 {
@@ -844,7 +1042,7 @@ func fitPickerFrame(lines []string, selectedLine int, height int) ([]string, int
 	window := append([]string(nil), body[start:start+available]...)
 
 	result := append(top, window...)
-	result = append(result, bottom)
+	result = append(result, bottom...)
 	return result, fixedTop + (selectedBody - start)
 }
 

@@ -535,6 +535,18 @@ func (state *pickerState) dispatchKey(key string, now time.Time) pickerAction {
 		state.clearConfirm()
 		return pickerQuit
 	}
+	if state.help {
+		if key == "esc" || key == "?" {
+			state.help = false
+		}
+		return pickerNone
+	}
+	if key == "?" {
+		state.clearConfirm()
+		state.toast = ""
+		state.help = true
+		return pickerNone
+	}
 	if key == "/" || key == "ctrl-k" {
 		state.clearConfirm()
 		state.toast = ""

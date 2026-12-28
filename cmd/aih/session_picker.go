@@ -55,7 +55,9 @@ type pickerState struct {
 	// filtering 表示即时过滤输入框激活中；filterQuery 非空时列表只显示匹配行。
 	filtering   bool
 	filterQuery string
-	labels      map[string]string
+	// help 表示 ? 键打开的键位速查面板（模态展示，Esc/? 关闭）。
+	help   bool
+	labels map[string]string
 	// tabCandidates 非 nil 且 tabIndex >= 0 表示正处于连续 Tab 循环中，其它按键即重置。
 	tabCandidates []string
 	tabIndex      int
@@ -816,7 +818,7 @@ func runSessionPicker(
 	previousLines := []string(nil)
 	draw := func() {
 		lines, selectedLine := buildPickerFrame(state, labels, width)
-		lines, _ = fitPickerFrame(lines, selectedLine, height)
+		lines, _ = fitPickerFrame(lines, selectedLine, height, 3, 4)
 		var body strings.Builder
 		if previousLines == nil {
 			// 仅首帧与终端尺寸变化时清一次屏；周期刷新永不整屏清屏。

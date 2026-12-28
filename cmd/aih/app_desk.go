@@ -222,29 +222,15 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 	}
 	restore := func() {
 		_ = term.Restore(int(file.Fd()), previous)
-		_, _ = io.WriteString(runtime.stdout, ansiShow+ansiAltOff)
+		_, _ = io.WriteString(runtime.stdout, "\x1b[?2004l"+ansiShow+ansiAltOff)
 	}
 	defer restore()
-	_, _ = io.WriteString(runtime.stdout, ansiAltOn+ansiHide+ansiClear)
+	_, _ = io.WriteString(runtime.stdout, ansiAltOn+"\x1b[?2004h"+ansiHide+ansiClear)
 
-	keyCh := make(chan string, 16)
-	keyErr := make(chan error, 1)
-	go func() {
-		buffer := make([]byte, 8)
-		for {
-			count, readErr := file.Read(buffer)
-			if readErr != nil {
-				keyErr <- readErr
-				return
-			}
-			if key := parsePickerKey(buffer[:count]); key != "" {
-				select {
-				case keyCh <- key:
-				default:
-				}
-			}
-		}
-	}()
+	// 复用流式按键解码与括号粘贴隔离：修掉 8 字节分包导致的方向键误判退出、连键丢弃，
+	// 并防止粘贴文本里的 x/y/q 被当成破坏性快捷键。
+	inputCh, stopInput := startPickerInput(file)
+	defer stopInput()
 
 	results := make(chan deskActionResult, 4)
 	frameTicker := time.NewTicker(120 * time.Millisecond)
@@ -262,8 +248,6 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 		select {
 		case <-ctx.Done():
 			return nil
-		case err := <-keyErr:
-			return err
 		case result := <-results:
 			state.busy = ""
 			switch result.kind {
@@ -310,7 +294,27 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 		case <-refreshTicker.C:
 			state.refresh(ctx, store, aiHome)
 			render()
-		case key := <-keyCh:
+		case ev, open := <-inputCh:
+			if !open {
+				return nil
+			}
+			if ev.err != nil {
+				return ev.err
+			}
+			if ev.pasted {
+				if state.confirmAll {
+					state.confirmAll = false
+					state.flash("已取消全部结束（粘贴输入已忽略）", ansiAmber)
+				} else {
+					state.flash("粘贴内容已忽略（防止误触快捷键）", ansiAmber)
+				}
+				render()
+				continue
+			}
+			key := ev.key
+			if key == "" {
+				continue
+			}
 			if state.confirmAll {
 				state.confirmAll = false
 				if key == "y" {
@@ -331,6 +335,9 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 					state.flash("已取消全部结束", ansiDim)
 				}
 				render()
+				continue
+			}
+			if key == "other" {
 				continue
 			}
 			switch key {

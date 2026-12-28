@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -47,6 +48,8 @@ type pickerState struct {
 	loading bool
 	// expanded 记录主会话是否展开 subagent 子行；默认全部折叠。
 	expanded map[string]bool
+	// confirm 记录已武装、等待二次按键确认的 x/X 关闭动作；提示固定在顶部第 2 行。
+	confirm *pickerConfirm
 }
 
 func newPickerState(rows []persistent.SessionRow) *pickerState {
@@ -315,11 +318,15 @@ func buildPickerFrame(state *pickerState, labels map[string]string, width int) (
 	header := fmt.Sprintf("[aih] 活跃持久会话（%d）", len(visible))
 	legend := "  \x1b[32m⠿\x1b[0m 运行中  \x1b[33m◐\x1b[0m 等待输入  \x1b[90m○\x1b[0m 空闲  \x1b[90m✕\x1b[0m 已结束"
 	lines = append(lines, truncateDisplayPreservingANSI(header+legend, width))
-	hints := "↑/↓ 选择 · Space 展开 · Enter 进入 · d 详情 · c 复制ID · y 复制命令 · x 关闭 · X 关空闲/已结束 · q 退出"
-	if displayWidth(hints) > width {
-		hints = "↑/↓ · Space · Enter · d · c · y · x · X · q"
+	hintLine := "\x1b[90m↑/↓ 选择 · Space 展开 · Enter 进入 · d 详情 · c 复制ID · y 复制命令 · x 关闭(再按确认) · X 清空闲(再按确认) · q 退出\x1b[0m"
+	if displayWidth(stripANSI(hintLine)) > width {
+		hintLine = "\x1b[90m↑/↓ · Space · Enter · d · c · y · x(确认) · X(确认) · q\x1b[0m"
 	}
-	lines = append(lines, truncateDisplayPreservingANSI("\x1b[90m"+hints+"\x1b[0m", width))
+	if state.confirm != nil {
+		// 确认提示放在固定头部第 2 行：长列表滚动/裁剪时永远可见，不会随底部 toast 滚出屏幕。
+		hintLine = "\x1b[1;33m! " + state.confirm.label + "\x1b[0m"
+	}
+	lines = append(lines, truncateDisplayPreservingANSI(hintLine, width))
 	if len(visible) == 0 {
 		if state.loading {
 			lines = append(lines, "正在加载会话…")
@@ -649,7 +656,7 @@ type pickerSessions interface {
 	Dismiss(ctx context.Context, row persistent.SessionRow) error
 }
 
-// runSessionPicker 进入原始模式并在原地重绘；Enter 会先恢复终端再 attach。
+// runSessionPicker 进入原始模式并在原地重绘；Enter 会先停掉读键流并恢复终端再 attach。
 func runSessionPicker(
 	ctx context.Context,
 	runtime commandRuntime,
@@ -667,9 +674,24 @@ func runSessionPicker(
 		return err
 	}
 	restore := func() { _ = term.Restore(int(file.Fd()), previous) }
-	defer restore()
-	_, _ = io.WriteString(runtime.stdout, "\x1b[?25l")
-	defer func() { _, _ = io.WriteString(runtime.stdout, "\x1b[?25h\r\n") }()
+
+	inputCh, stopInput := startPickerInput(file)
+	var cleanupOnce sync.Once
+	handingOver := false
+	cleanupTerminal := func() {
+		cleanupOnce.Do(func() {
+			// 先停掉读键协程并等它退出，再把 termios 还给外层 shell/子会话，
+			// 杜绝旧实现中后台 file.Read 滞留阻塞、偷走 attach 子会话按键的问题。
+			stopInput()
+			restore()
+			_, _ = io.WriteString(runtime.stdout, "\x1b[0m\x1b[?2004l\x1b[?25h")
+			if !handingOver {
+				_, _ = io.WriteString(runtime.stdout, "\r\n")
+			}
+		})
+	}
+	defer cleanupTerminal()
+	_, _ = io.WriteString(runtime.stdout, "\x1b[?2004h\x1b[?25l")
 
 	width, height := terminalSize(runtime.stdout)
 	previousLines := []string(nil)
@@ -690,20 +712,6 @@ func runSessionPicker(
 		}
 		previousLines = append(previousLines[:0], lines...)
 	}
-
-	keyCh := make(chan []byte, 8)
-	go func() {
-		buffer := make([]byte, 8)
-		for {
-			count, readErr := file.Read(buffer)
-			if readErr != nil {
-				close(keyCh)
-				return
-			}
-			payload := append([]byte(nil), buffer[:count]...)
-			keyCh <- payload
-		}
-	}()
 
 	animationTicker := time.NewTicker(120 * time.Millisecond)
 	defer animationTicker.Stop()
@@ -732,43 +740,48 @@ func runSessionPicker(
 	draw()
 	for {
 		select {
-		case payload, open := <-keyCh:
-			if !open || payload == nil {
+		case ev, open := <-inputCh:
+			if !open || ev.err != nil {
 				return nil
 			}
-			key := parsePickerKey(payload)
+			if ev.pasted {
+				state.onPasteIgnored()
+				draw()
+				continue
+			}
+			if ev.key == "" {
+				continue
+			}
 			selectedKey := ""
 			if current := state.current(); current != nil {
 				selectedKey = sessionRowKey(*current)
 			}
-			action := state.handleKey(key)
+			action := state.dispatchKey(ev.key, time.Now())
 			switch action {
 			case pickerQuit:
-				_, _ = io.WriteString(runtime.stdout, "\r\n")
 				return nil
 			case pickerAttach:
 				row := state.current()
 				if row == nil {
 					continue
 				}
-				restore()
-				_, _ = io.WriteString(runtime.stdout, "\x1b[?25h\x1b[2J\x1b[H")
+				handingOver = true
+				cleanupTerminal()
+				_, _ = io.WriteString(runtime.stdout, "\x1b[2J\x1b[H")
 				if row.NativeOnly {
 					return launchNativeSession(ctx, *row, runtime)
 				}
 				return attachPersistentSession(ctx, *row, runtime)
 			case pickerCopyID:
 				row := state.current()
-				if row == nil {
-					continue
+				if row != nil {
+					state.toast = copyToClipboard(pickerCopyText(*row))
 				}
-				state.toast = copyToClipboard(pickerCopyText(*row))
 			case pickerCopyCommand:
 				row := state.current()
-				if row == nil {
-					continue
+				if row != nil {
+					state.toast = copyToClipboard(pickerResumeCommandEnriched(ctx, runtime, *row))
 				}
-				state.toast = copyToClipboard(pickerResumeCommandEnriched(ctx, runtime, *row))
 			case pickerClose:
 				row := state.current()
 				if row == nil {
@@ -793,18 +806,15 @@ func runSessionPicker(
 				closed := 0
 				dismissed := 0
 				removed := make(map[string]bool)
-				for _, row := range append([]persistent.SessionRow(nil), state.rows...) {
-					if row.Live {
-						continue
+				toClose, toDismiss := idleCleanupTargets(append([]persistent.SessionRow(nil), state.rows...))
+				for _, row := range toDismiss {
+					if dismissErr := sessions.Dismiss(ctx, row); dismissErr == nil {
+						dismissed++
+						state.markDismissed(row)
+						removed[sessionRowKey(row)] = true
 					}
-					if row.NativeOnly {
-						if dismissErr := sessions.Dismiss(ctx, row); dismissErr == nil {
-							dismissed++
-							state.markDismissed(row)
-							removed[sessionRowKey(row)] = true
-						}
-						continue
-					}
+				}
+				for _, row := range toClose {
 					if closeErr := sessions.Close(ctx, row); closeErr == nil {
 						closed++
 						removed[sessionRowKey(row)] = true
@@ -814,6 +824,7 @@ func runSessionPicker(
 				state.removeKeys(removed)
 				requestRefresh()
 			}
+			draw()
 		case <-animationTicker.C:
 			newWidth, newHeight := terminalSize(runtime.stdout)
 			if newWidth != width || newHeight != height {
@@ -822,12 +833,13 @@ func runSessionPicker(
 				draw()
 				continue
 			}
+			confirmExpired := state.expireConfirm(time.Now())
 			state.animationFrame++
 			headerAnimating := state.headerFrame < len(projectRainbowColors)
 			if headerAnimating {
 				state.headerFrame++
 			}
-			if hasAnimatedSessionRows(state.rows) || headerAnimating {
+			if confirmExpired || hasAnimatedSessionRows(state.rows) || headerAnimating {
 				draw()
 			}
 		case <-refreshTicker.C:
@@ -847,6 +859,11 @@ func runSessionPicker(
 			state.rows = state.filterDismissedRows(refreshed)
 			state.selectByKey(selectedKey)
 			state.syncActiveProject()
+			if state.confirm != nil && state.confirm.action == pickerClose {
+				if current := state.current(); current == nil || sessionRowKey(*current) != state.confirm.rowKey {
+					state.clearConfirm()
+				}
+			}
 			draw()
 		}
 	}
@@ -965,27 +982,6 @@ func (state *pickerState) selectByKey(key string) {
 		}
 	}
 	state.move(0)
-}
-
-// parsePickerKey 把原始字节解析成具名按键（方向键为 ESC [ A/B）。
-func parsePickerKey(buffer []byte) string {
-	text := string(buffer)
-	switch text {
-	case "\x1b[A":
-		return "up"
-	case "\x1b[B":
-		return "down"
-	case "\x1b":
-		return "esc"
-	case "\r", "\n":
-		return "enter"
-	case "\x03":
-		return "ctrl-c"
-	}
-	if len(buffer) == 1 {
-		return text
-	}
-	return ""
 }
 
 // copyToClipboard 按平台选择剪贴板命令；不可用时返回提示而不是失败退出。

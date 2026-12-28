@@ -1048,3 +1048,10 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 既有Linux profile的真实execution inventory返回workspace0/runner14/account0/model0；该账号视图由模型目录派生，不能单凭0推断账号主表为空。另取新许可走`/v1/management/accounts?limit=100`，13:14:16收到HTTP200原body70B、空data/has_more=false，经正式客户端解析与父wait0、独立结果审查后仅签收该Server账号集合在该次读取为空。未扩大为整机无登录凭据。主表原件`.test-artifacts/w3-linux-account-catalog-v2-20261228/`，独审SHA256 `a93dd1a1bb3aa71324cf0ec293853e1a16dbd0652e47a53e31d32ea58a938da4`；旧v1源审两阻断在执行前拦下，未消费任何v1运行票。
 - 单独新票核实此前未覆盖的`/home/model/.opencode/bin/opencode`为MISSING，收尾独审通过；不是整机未安装证明。OpenCode native不需要bridge-helper，不能套用Claude的helper前置。配置身份和版本必须真实准备；没有以普通账号`--version`启动的潜在auth switch冒称只读验收。
 - 三个限定观察均不是native/Harness/W3签收，详见[W3实查第7节](2026-12-28-w3-linux-native-admission.md)。公开官方运行时元数据已留存但未安装；没有新建或复制凭据、启动Agent、改同伴源码、新增测试用例或删除产物。全handoff仍开放。
+
+
+## 2026-12-28 13:33 Fabric双端公开投影、AWS目录和运行时归档补证
+
+- W4真实读取Live/Linux两端既有管理snapshot，取得返回nodeId和有限公开投影；两端P2P enabled。Live peer4/路径47保留30省略17，Linux peer2/路径12保留12；没有把注册状态、私网listener或省略项冒充公网/现役路径证明。两次实际父wait0/reaped/双EOF，已分别限定独审；未调用会取消旧watch的sessions/health，也没有改trust、receiver或路径。
+- 当前Mac主Server专用SSH目录读取得到3条公共记录，原AWS目标匹配0，已限定独审。不推导全局无连接或实例离线；没有DNS/SSH/reconnect或猜ID。原Book任务和W6自然窗口没有重启、重放或取消。
+- 官方OpenCode2.4.3 Linux x64 baseline归档已下载并流式完整性复核，未落地解包/执行或远端安装；不降低native版本要求，不复制Mac既存秘密、不伪造auth。完整边界与原件见[运行时准入推进](2026-12-28-runtime-readiness-progress.md)。没有新增测试用例、部署或清理历史产物，原8包未完整闭环口径不变。

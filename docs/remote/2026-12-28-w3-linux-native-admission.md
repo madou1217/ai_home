@@ -85,4 +85,4 @@
 - 单路径：`PASS_EXACT_PATH_METADATA_AND_FINALIZATION_ONLY`，SHA256 `3b995b17d5faaf0fd43803a74af05ed6e1a16505e20c1cc2a13f2096fb9f9637`；原件`.test-artifacts/w3-opencode-install-path-20261228/`。
 - 独立主表：`PASS_ACCOUNT_CATALOG_READ_AND_FINALIZATION_ONLY`，SHA256 `a93dd1a1bb3aa71324cf0ec293853e1a16dbd0652e47a53e31d32ea58a938da4`；原件`.test-artifacts/w3-linux-account-catalog-v2-20261228/`。旧版源审BLOCKED和未执行binary保留于无v2后缀目录。
 
-已另外保留官方2.4.3发布元数据及Linux x64 baseline制品摘要，作为可能的私有运行时安装来源；仅取得公开元数据，尚未下载/安装或执行该制品。没有新建client key、导入账号、复制Mac现存秘密、改默认账号、启动Agent或清理证据。**W3完整验收与原handoff仍未完成。**
+本节13:14检查点仅保留官方2.4.3发布元数据及Linux x64 baseline制品摘要，当时尚未下载/安装或执行；后续13:23归档完整性进展见[运行时准入推进](2026-12-28-runtime-readiness-progress.md)。没有新建client key、导入账号、复制Mac现存秘密、改默认账号、启动Agent或清理证据。**W3完整验收与原handoff仍未完成。**

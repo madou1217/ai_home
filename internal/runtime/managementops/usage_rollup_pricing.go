@@ -59,7 +59,7 @@ func readCustomPricingIndexStrictConn(ctx context.Context, conn *sql.Conn) (map[
 
 // loadStrictPricingSnapshotConn 在当前连接/事务快照内严格现读完整定价目录与自定义定价，
 // 绕过 UsageStore.loadPricingSnapshot 的 3s TTL 缓存，确保定价数据与同快照读取的 pricing_rev 严格一致。
-func loadStrictPricingSnapshotConn(ctx context.Context, conn *sql.Conn) (pricingResolverSnapshot, error) {
+func (s *UsageStore) loadStrictPricingSnapshotConn(ctx context.Context, conn *sql.Conn) (pricingResolverSnapshot, error) {
 	activeSource, err := readActivePricingSourceStrictConn(ctx, conn)
 	if err != nil {
 		return pricingResolverSnapshot{}, err
@@ -72,8 +72,9 @@ func loadStrictPricingSnapshotConn(ctx context.Context, conn *sql.Conn) (pricing
 	if err != nil {
 		return pricingResolverSnapshot{}, err
 	}
-	return pricingResolverSnapshot{
-		catalog:     usagepricing.NewCatalog(pricingMap),
-		customIndex: customIndex,
-	}, nil
+	return newPricingResolverSnapshot(
+		usagepricing.NewCatalog(pricingMap),
+		customIndex,
+		s.currentPricingResolver(),
+	), nil
 }

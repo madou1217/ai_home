@@ -1,13 +1,12 @@
 import type { ModelUsageModelRow, ModelUsageStats } from '@/types';
 
-export type ModelMixMetric = 'tokens' | 'cost';
-
 export interface ModelMixDatum {
   key: string;
   label: string;
   provider: ModelUsageModelRow['provider'] | '';
   model: string;
-  value: number;
+  tokens: number;
+  costUsd: number;
   isOther: boolean;
 }
 
@@ -59,9 +58,8 @@ function formatCompactAxisNumber(value: number) {
   return String(Number(number.toFixed(4)));
 }
 
-export function formatModelMixAxisValue(value: number, metric: ModelMixMetric) {
-  const compact = formatCompactAxisNumber(value);
-  return metric === 'cost' ? `$${compact}` : compact;
+export function formatModelMixAxisValue(value: number) {
+  return formatCompactAxisNumber(value);
 }
 
 export function formatCacheRate(value: number | null | undefined) {
@@ -99,15 +97,17 @@ export function formatAccountScope(accountCount: number, unattributedCalls: numb
 
 export function buildModelMixData(
   models: ModelUsageModelRow[],
-  metric: ModelMixMetric,
   limit = 8
 ): ModelMixDatum[] {
-  const valueOf = (row: ModelUsageModelRow) => (
-    metric === 'cost' ? Number(row.costUsd) || 0 : Number(row.totalTokens) || 0
-  );
+  const tokensOf = (row: ModelUsageModelRow) => Number(row.totalTokens) || 0;
+  const costOf = (row: ModelUsageModelRow) => Number(row.costUsd) || 0;
   const ranked = [...models]
-    .filter((row) => valueOf(row) > 0)
-    .sort((left, right) => valueOf(right) - valueOf(left));
+    .filter((row) => tokensOf(row) > 0 || costOf(row) > 0)
+    .sort((left, right) => (
+      tokensOf(right) - tokensOf(left)
+      || costOf(right) - costOf(left)
+      || String(left.model || '').localeCompare(String(right.model || ''))
+    ));
   const modelNameCounts = ranked.reduce((counts, row) => {
     const shortName = formatModelShortName(row.model || '未知模型') || '未知模型';
     counts.set(shortName, (counts.get(shortName) || 0) + 1);
@@ -122,7 +122,8 @@ export function buildModelMixData(
         : shortName,
       provider: row.provider,
       model: row.model,
-      value: valueOf(row),
+      tokens: tokensOf(row),
+      costUsd: costOf(row),
       isOther: false
     };
   });
@@ -133,7 +134,8 @@ export function buildModelMixData(
     label: `其他 ${tail.length} 个模型`,
     provider: '',
     model: '',
-    value: tail.reduce((total, row) => total + valueOf(row), 0),
+    tokens: tail.reduce((total, row) => total + tokensOf(row), 0),
+    costUsd: tail.reduce((total, row) => total + costOf(row), 0),
     isOther: true
   });
   return head;

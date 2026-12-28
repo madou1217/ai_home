@@ -109,8 +109,96 @@ func (adapter *Adapter) Quote(ctx context.Context, request modelpricing.QuoteReq
 		quote.CacheWrite = metadata.Cost.CacheWrite
 		quote.CacheWrite1h = metadata.Cost.CacheWrite1h
 		quote.Reasoning = metadata.Cost.Reasoning
+		return quote.Normalize(), nil
+	}
+	if derived, ok := adapter.derivedFamilyQuote(request.Provider, request.Model, requestNow(request.Now)); ok {
+		return derived, nil
 	}
 	return quote.Normalize(), nil
+}
+
+// derivedFamilyQuote 在精确模型没有报价时，用同厂商同家族的在售模型价格派生报价。
+//
+// 目录常先收录新模型元数据、后补厂商价格；如果直接返回 unknown，用量成本会被算成 0，
+// 比缺失更误导。派生报价沿用同厂商同家族最新在售型号的价格，并显式标记 derived，
+// 让调用方和 UI 都能看出它不是该型号的原始报价。
+func (adapter *Adapter) derivedFamilyQuote(provider, model string, now time.Time) (modelpricing.Quote, bool) {
+	if adapter == nil || adapter.catalog == nil {
+		return modelpricing.Quote{}, false
+	}
+	raw := ResolveMetadataMap(provider, model, now)
+	if raw == nil {
+		return modelpricing.Quote{}, false
+	}
+	family := strings.TrimSpace(textValue(raw["family"]))
+	baseModel := strings.TrimSpace(textValue(raw["baseModel"]))
+	slash := strings.IndexByte(baseModel, '/')
+	if family == "" || slash <= 0 || slash == len(baseModel)-1 {
+		return modelpricing.Quote{}, false
+	}
+	vendor := strings.ToLower(strings.TrimSpace(baseModel[:slash]))
+	models := adapter.catalog.providerIndex[vendor]
+	if len(models) == 0 {
+		return modelpricing.Quote{}, false
+	}
+	selected, modelID, ok := selectFamilyPricingRecord(models, family)
+	if !ok {
+		return modelpricing.Quote{}, false
+	}
+	quote, ok := quoteFromRecord(vendor, modelID, selected, adapter.Source(now))
+	if !ok {
+		return modelpricing.Quote{}, false
+	}
+	quote.Provider = strings.TrimSpace(provider)
+	quote.Model = strings.TrimSpace(model)
+	quote.Derived = true
+	quote.DerivedFrom = vendor + "/" + modelID
+	return quote.Normalize(), true
+}
+
+// selectFamilyPricingRecord 优先选与家族同名的在售模型，其次按发布日期取最新同族型号。
+func selectFamilyPricingRecord(
+	models map[string]indexedModelRecord,
+	family string,
+) (rawModelRecord, string, bool) {
+	family = strings.TrimSpace(family)
+	if family == "" {
+		return rawModelRecord{}, "", false
+	}
+	if entry, found := models[strings.ToLower(family)]; found && entry.record.Cost != nil {
+		modelID := strings.TrimSpace(entry.record.ID)
+		if modelID == "" {
+			modelID = entry.id
+		}
+		return entry.record, modelID, true
+	}
+	keys := make([]string, 0, len(models))
+	for key := range models {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(left, right int) bool {
+		leftRecord := models[keys[left]]
+		rightRecord := models[keys[right]]
+		leftDate := strings.TrimSpace(leftRecord.record.ReleaseDate)
+		rightDate := strings.TrimSpace(rightRecord.record.ReleaseDate)
+		if leftDate != rightDate {
+			return leftDate > rightDate
+		}
+		return keys[left] < keys[right]
+	})
+	for _, key := range keys {
+		entry := models[key]
+		if entry.record.Cost == nil ||
+			!strings.EqualFold(strings.TrimSpace(entry.record.Family), family) {
+			continue
+		}
+		modelID := strings.TrimSpace(entry.record.ID)
+		if modelID == "" {
+			modelID = entry.id
+		}
+		return entry.record, modelID, true
+	}
+	return rawModelRecord{}, "", false
 }
 
 // Resolve 实现 model.metadata：provider → base model 回退逻辑与 WebUI 共用。

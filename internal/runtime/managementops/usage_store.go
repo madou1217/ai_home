@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/madou1217/ai_home/contracts/modelpricing"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
@@ -183,8 +184,9 @@ type UsageStore struct {
 
 	writeMu sync.Mutex
 
-	pricingMu    sync.RWMutex
-	pricingCache *pricingCacheEntry
+	pricingMu       sync.RWMutex
+	pricingCache    *pricingCacheEntry
+	pricingResolver modelpricing.Resolver
 
 	projCache *usageProjectionCache
 	backfill  rollupBackfillCoordinator
@@ -417,31 +419,86 @@ func (s *UsageStore) InvalidateStatsCache() {
 	}
 }
 
+type pricingFallbackKey struct {
+	provider   string
+	model      string
+	accountRef string
+}
+
+type pricingFallbackEntry struct {
+	record *usagepricing.Record
+}
+
+// pricingFallbackCache 只在同一份不可变定价快照内复用 resolver 查询结果；
+// 复制 snapshot 值（例如只读查询闭包）时共享同一个缓存指针。
+type pricingFallbackCache struct {
+	mu      sync.Mutex
+	entries map[pricingFallbackKey]pricingFallbackEntry
+}
+
 type pricingResolverSnapshot struct {
 	catalog     *usagepricing.Catalog
 	customIndex map[string]modelcatalogsettings.CustomPricing
+	resolver    modelpricing.Resolver
+	fallback    *pricingFallbackCache
+}
+
+func newPricingResolverSnapshot(
+	catalog *usagepricing.Catalog,
+	customIndex map[string]modelcatalogsettings.CustomPricing,
+	resolver modelpricing.Resolver,
+) pricingResolverSnapshot {
+	snapshot := pricingResolverSnapshot{
+		catalog:     catalog,
+		customIndex: customIndex,
+		resolver:    resolver,
+	}
+	if resolver != nil {
+		snapshot.fallback = &pricingFallbackCache{
+			entries: make(map[pricingFallbackKey]pricingFallbackEntry),
+		}
+	}
+	return snapshot
+}
+
+// SetPricingResolver 注入统一价格 Resolver，用于给旧定价表未收录的模型补价格。
+// 必须在服务开始处理用量前设置；切换 resolver 会让旧的 TTL 定价快照失效。
+func (s *UsageStore) SetPricingResolver(resolver modelpricing.Resolver) {
+	if s == nil {
+		return
+	}
+	s.pricingMu.Lock()
+	s.pricingResolver = resolver
+	s.pricingCache = nil
+	s.pricingMu.Unlock()
+}
+
+func (s *UsageStore) currentPricingResolver() modelpricing.Resolver {
+	if s == nil {
+		return nil
+	}
+	s.pricingMu.RLock()
+	resolver := s.pricingResolver
+	s.pricingMu.RUnlock()
+	return resolver
 }
 
 func (s *UsageStore) loadPricingSnapshot(ctx context.Context, conn *sql.Conn) (pricingResolverSnapshot, error) {
 	now := s.now()
 	s.pricingMu.RLock()
 	cached := s.pricingCache
+	resolver := s.pricingResolver
 	if cached != nil && now.Sub(cached.loadedAt) <= pricingCustomRefreshWindow {
 		s.pricingMu.RUnlock()
-		return pricingResolverSnapshot{
-			catalog:     cached.catalog,
-			customIndex: cached.customIndex,
-		}, nil
+		return newPricingResolverSnapshot(cached.catalog, cached.customIndex, resolver), nil
 	}
 	s.pricingMu.RUnlock()
 
 	s.pricingMu.Lock()
 	defer s.pricingMu.Unlock()
+	resolver = s.pricingResolver
 	if s.pricingCache != nil && now.Sub(s.pricingCache.loadedAt) <= pricingCustomRefreshWindow {
-		return pricingResolverSnapshot{
-			catalog:     s.pricingCache.catalog,
-			customIndex: s.pricingCache.customIndex,
-		}, nil
+		return newPricingResolverSnapshot(s.pricingCache.catalog, s.pricingCache.customIndex, resolver), nil
 	}
 
 	activeSource := readActivePricingSourceConn(ctx, s.db, conn)
@@ -457,10 +514,7 @@ func (s *UsageStore) loadPricingSnapshot(ctx context.Context, conn *sql.Conn) (p
 		loadedAt:    now,
 	}
 	s.pricingCache = entry
-	return pricingResolverSnapshot{
-		catalog:     entry.catalog,
-		customIndex: entry.customIndex,
-	}, nil
+	return newPricingResolverSnapshot(entry.catalog, entry.customIndex, resolver), nil
 }
 
 // queryConn 优先使用调用方事务连接，没有时才用连接池。
@@ -613,28 +667,89 @@ func (snap pricingResolverSnapshot) resolve(idx *usagepricing.AttributionIndex, 
 	}
 	trimmedRef := strings.TrimSpace(accountRef)
 	trimmedModel := strings.TrimSpace(model)
-	if trimmedRef == "" || trimmedModel == "" {
+	if trimmedRef != "" && trimmedModel != "" {
+		if custom, ok := snap.customIndex[trimmedRef+"\x00"+strings.ToLower(trimmedModel)]; ok {
+			merged := usagepricing.Record{
+				Model:                       trimmedModel,
+				InputCostPerToken:           mergeCustomPrice(custom.Input, baseVal(base, func(r *usagepricing.Record) float64 { return r.InputCostPerToken })),
+				OutputCostPerToken:          mergeCustomPrice(custom.Output, baseVal(base, func(r *usagepricing.Record) float64 { return r.OutputCostPerToken })),
+				CacheReadInputTokenCost:     mergeCustomPrice(custom.CacheRead, baseVal(base, func(r *usagepricing.Record) float64 { return r.CacheReadInputTokenCost })),
+				CacheCreationInputTokenCost: mergeCustomPrice(custom.CacheWrite, baseVal(base, func(r *usagepricing.Record) float64 { return r.CacheCreationInputTokenCost })),
+			}
+			if base != nil && base.Model != "" {
+				merged.Model = base.Model
+			}
+			if base != nil && base.ReasoningOutputTokenCost != nil {
+				copied := *base.ReasoningOutputTokenCost
+				merged.ReasoningOutputTokenCost = &copied
+			}
+			return &merged
+		}
+	}
+	if base != nil {
 		return base
 	}
-	custom, ok := snap.customIndex[trimmedRef+"\x00"+strings.ToLower(trimmedModel)]
-	if !ok {
-		return base
+	return snap.resolveFromResolver(idx, model, provider, accountRef)
+}
+
+// resolveFromResolver 只给旧定价表未收录的模型补价格（含模型族派生价、自定义/插件来源）。
+// 命中与未命中都在本次快照缓存，避免同一批数百万条记录重复走 Resolver。
+func (snap pricingResolverSnapshot) resolveFromResolver(
+	idx *usagepricing.AttributionIndex,
+	model, provider, accountRef string,
+) *usagepricing.Record {
+	if snap.resolver == nil {
+		return nil
 	}
-	merged := usagepricing.Record{
-		Model:                       trimmedModel,
-		InputCostPerToken:           mergeCustomPrice(custom.Input, baseVal(base, func(r *usagepricing.Record) float64 { return r.InputCostPerToken })),
-		OutputCostPerToken:          mergeCustomPrice(custom.Output, baseVal(base, func(r *usagepricing.Record) float64 { return r.OutputCostPerToken })),
-		CacheReadInputTokenCost:     mergeCustomPrice(custom.CacheRead, baseVal(base, func(r *usagepricing.Record) float64 { return r.CacheReadInputTokenCost })),
-		CacheCreationInputTokenCost: mergeCustomPrice(custom.CacheWrite, baseVal(base, func(r *usagepricing.Record) float64 { return r.CacheCreationInputTokenCost })),
+	executionProvider := strings.TrimSpace(provider)
+	resolvedModel := strings.TrimSpace(model)
+	if idx != nil {
+		identity := idx.Resolve(model, provider)
+		if trimmed := strings.TrimSpace(identity.ExecutionProvider); trimmed != "" {
+			executionProvider = trimmed
+		}
+		if trimmed := strings.TrimSpace(identity.ModelID); trimmed != "" {
+			resolvedModel = trimmed
+		}
 	}
-	if base != nil && base.Model != "" {
-		merged.Model = base.Model
+	if resolvedModel == "" {
+		return nil
 	}
-	if base != nil && base.ReasoningOutputTokenCost != nil {
-		copied := *base.ReasoningOutputTokenCost
-		merged.ReasoningOutputTokenCost = &copied
+	ref := strings.TrimSpace(accountRef)
+	key := pricingFallbackKey{
+		provider:   strings.ToLower(executionProvider),
+		model:      strings.ToLower(resolvedModel),
+		accountRef: ref,
 	}
-	return &merged
+	if snap.fallback != nil {
+		snap.fallback.mu.Lock()
+		entry, found := snap.fallback.entries[key]
+		snap.fallback.mu.Unlock()
+		if found {
+			return entry.record
+		}
+	}
+	quote, err := snap.resolver.ResolveQuote(context.Background(), modelpricing.QuoteRequest{
+		SchemaVersion: modelpricing.WireSchemaVersion,
+		Kind:          "quote",
+		ModelRef: modelpricing.ModelRef{
+			Provider:   executionProvider,
+			Model:      resolvedModel,
+			AccountRef: ref,
+		},
+	})
+	var record *usagepricing.Record
+	if err == nil {
+		if converted, ok := usagepricing.RecordFromQuote(quote); ok {
+			record = converted
+		}
+	}
+	if snap.fallback != nil {
+		snap.fallback.mu.Lock()
+		snap.fallback.entries[key] = pricingFallbackEntry{record: record}
+		snap.fallback.mu.Unlock()
+	}
+	return record
 }
 
 func mergeCustomPrice(customVal *float64, fallback float64) float64 {

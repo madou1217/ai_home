@@ -45,6 +45,7 @@ func runUsageScan(ctx context.Context, home string, options usageOptions, runtim
 	if accountStore != nil {
 		defer accountStore.Close()
 	}
+	configureLocalUsagePricing(store, dbPath, accountStore)
 	result, err := managementops.ScanModelUsageSources(ctx, managementops.ScanUsageOptions{
 		AIHomeDir: home, HostHomeDir: hostHomeForCLI(runtime),
 		Store: store, AccountStore: accountStore, Catalog: catalog,

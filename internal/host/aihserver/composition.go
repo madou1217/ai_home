@@ -450,6 +450,7 @@ func New(ctx context.Context, options Options) (*Server, error) {
 		NativeSessionUsage:         usageProjection,
 		NativeTurnUsage:            usageProjection,
 		NativeTurnRecorder:         usageProjection,
+		UsageStore:                 usageProjection,
 		AIHomeDir:                  options.AIHomeDir,
 		ProxyPool:                  options.ProxyPool,
 		NodeBaseURL:                options.NodeBaseURL,
@@ -589,6 +590,7 @@ type handlerDependencies struct {
 	NativeSessionUsage usagestatsapi.NativeSessionsSource
 	NativeTurnUsage    usagestatsapi.NativeTurnUsageSource
 	NativeTurnRecorder webuisessionhookapi.NativeTurnRecorder
+	UsageStore         *managementops.UsageStore
 	// AIHomeDir 供宿主事实读取（如 zcode 官方 harness）；不参与账号存储。
 	AIHomeDir string
 	// ProxyPool 是进程级上游代理池，WebUI 保存后热更新。
@@ -1015,6 +1017,10 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	// 旧定价表只作为未收录模型的兜底；都没有时成本标为「未知」而不是 0 元。
 	var costCalculator *usagepricing.ModelCostCalculator
 	pricingResolver, pricingErr := pricingresolver.Default()
+	if pricingErr == nil && pricingResolver != nil && dependencies.UsageStore != nil {
+		// 用量页/rollup 与旧 /v1/usage 统一使用同一份 Resolver，旧定价表只做兜底。
+		dependencies.UsageStore.SetPricingResolver(pricingResolver)
+	}
 	// 别名展开属于目录数据源能力，由组合层注入具体插件；transport 只依赖接口。
 	modelAliasExpander, _ := modelsdevpricing.New()
 	if pricingErr == nil {

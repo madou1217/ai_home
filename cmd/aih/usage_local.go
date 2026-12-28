@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/adapters/accounts/sqliteaccount"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
+	"github.com/madou1217/ai_home/internal/adapters/modelcatalogsettings"
 	"github.com/madou1217/ai_home/internal/runtime/managementops"
+	"github.com/madou1217/ai_home/internal/runtime/pricingresolver"
 )
 
 // localUsageScanner 用本机会话文件同步刷新用量投影，扫描口径与服务端 ScanSync 相同。
@@ -58,6 +61,7 @@ func openLocalUsageReader(
 	}
 	// 账号库只用于扫描归属修正；未初始化时扫描仍可用，因此与 `usage scan` 一样容忍失败。
 	accountStore, _ := sqliteaccount.Open(ctx, sqliteaccount.OpenOptions{AIHomeDir: home, Catalog: catalog})
+	configureLocalUsagePricing(store, dbPath, accountStore)
 	scanner := &localUsageScanner{
 		store:        store,
 		accountStore: accountStore,
@@ -74,6 +78,33 @@ func openLocalUsageReader(
 		}
 		_ = store.Close()
 	}, nil
+}
+
+type localSettingsLoader struct{ path string }
+
+func (loader localSettingsLoader) Load(ctx context.Context) (modelcatalogsettings.Settings, error) {
+	return modelcatalogsettings.Load(ctx, loader.path)
+}
+
+// configureLocalUsagePricing 让离线 CLI（usage / scan / recalculate-costs）与 Server
+// 使用同一套价格裁决和旧表兜底；必须在首次读取用量前调用。
+func configureLocalUsagePricing(
+	store *managementops.UsageStore,
+	dbPath string,
+	accountStore *sqliteaccount.Store,
+) {
+	if store == nil {
+		return
+	}
+	if accountStore != nil {
+		pricingresolver.Configure(accountStore)
+	}
+	if strings.TrimSpace(dbPath) != "" {
+		pricingresolver.ConfigureManual(localSettingsLoader{path: dbPath})
+	}
+	if resolver, err := pricingresolver.Default(); err == nil && resolver != nil {
+		store.SetPricingResolver(resolver)
+	}
 }
 
 func usageCatalogProviderIDs(catalog *providers.Catalog) []string {

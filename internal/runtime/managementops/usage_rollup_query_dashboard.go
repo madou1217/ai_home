@@ -64,7 +64,7 @@ func (s *UsageStore) queryDashboardCombined(
 			return UsageStatsSummary{}, nil, nil, nil, UsageTrend{}, err
 		}
 		// 严格在同一 BEGIN DEFERRED 事务内现读定价，绝不复用 3s TTL 缓存。
-		curPricing, err = loadStrictPricingSnapshotConn(ctx, conn)
+		curPricing, err = s.loadStrictPricingSnapshotConn(ctx, conn)
 		if err != nil {
 			return UsageStatsSummary{}, nil, nil, nil, UsageTrend{}, err
 		}

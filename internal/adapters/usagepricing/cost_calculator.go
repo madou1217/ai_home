@@ -186,6 +186,26 @@ func recordFromQuote(quote modelpricing.Quote) Record {
 	return record
 }
 
+// RecordFromQuote 把契约报价（USD/每百万 token）转换为按 token 计价的成本记录。
+// 未知报价返回 false；免费报价保留全零记录，让调用方把它识别为明确的 0 成本。
+func RecordFromQuote(quote modelpricing.Quote) (*Record, bool) {
+	if quote.Status == "" {
+		quote = quote.Normalize()
+	}
+	if quote.Status == modelpricing.StatusUnknown {
+		return nil, false
+	}
+	record := recordFromQuote(quote)
+	if normalized := NormalizeRecord(quote.Model, record); normalized != nil {
+		return normalized, true
+	}
+	if quote.Status == modelpricing.StatusFree {
+		record.Model = quote.Model
+		return &record, true
+	}
+	return nil, false
+}
+
 func perToken(value *float64) float64 {
 	if value == nil {
 		return 0

@@ -53,7 +53,7 @@ func (s *UsageStore) PrepareRollupProjectionContextConn(
 	for _, f := range forksCopy {
 		forksByHash[f.SourceHash] = f
 	}
-	pricingSnap, err := loadStrictPricingSnapshotConn(ctx, conn)
+	pricingSnap, err := s.loadStrictPricingSnapshotConn(ctx, conn)
 	if err != nil {
 		return nil, err
 	}

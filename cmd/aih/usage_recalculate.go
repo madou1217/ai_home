@@ -25,6 +25,7 @@ func runUsageRecalculateCosts(ctx context.Context, home string, options usageOpt
 		return err
 	}
 	defer store.Close()
+	configureLocalUsagePricing(store, dbPath, nil)
 	result, err := store.RecalculateCosts(ctx, options.dryRun)
 	if err != nil {
 		return err

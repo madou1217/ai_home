@@ -66,7 +66,7 @@ func (c *rollupSyncPricingCache) loadConn(
 	if c != nil {
 		c.valid = false
 	}
-	snap, err = loadStrictPricingSnapshotConn(ctx, conn)
+	snap, err = s.loadStrictPricingSnapshotConn(ctx, conn)
 	if err != nil {
 		return
 	}

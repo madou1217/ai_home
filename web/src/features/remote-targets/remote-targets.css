@@ -170,20 +170,27 @@
 }
 
 .remote-target-step-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding: 12px 14px;
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--hos-radius-xs);
   background: color-mix(in srgb, var(--color-surface-sunken) 74%, transparent);
   min-width: 0;
-  transition: border-color var(--motion-fast) var(--ease-standard), background-color var(--motion-fast) var(--ease-standard);
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard);
 }
 
 .remote-target-step-card.is-active {
-  border-color: color-mix(in srgb, var(--color-accent) 52%, var(--color-border));
-  background: color-mix(in srgb, var(--color-accent) 5%, var(--color-surface-sunken));
+  border-color: color-mix(in srgb, var(--color-accent) 72%, var(--color-border));
+  background: color-mix(in srgb, var(--color-accent) 8%, var(--color-surface-sunken));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--color-accent) 18%, transparent),
+    0 6px 20px color-mix(in srgb, var(--color-accent) 8%, transparent);
 }
 
 .remote-target-step-card.is-done {
@@ -248,14 +255,12 @@
 }
 
 .remote-target-selection-summary {
-  flex: 1 1 280px;
+  flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
   color: var(--color-muted);
   font-family: var(--font-mono);
   font-size: var(--hos-text-caption);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.5;
 }
 
 .remote-target-summary-ready {
@@ -535,6 +540,12 @@
 }
 
 .remote-target-stage-icon { display: inline-flex; }
+.remote-target-stage-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
 .remote-target-stage-name {
   min-width: 0;
   overflow: hidden;
@@ -560,8 +571,392 @@
 .remote-target-stage[data-status='unsupported'] .remote-target-stage-icon,
 .remote-target-stage[data-status='unsupported'] .remote-target-stage-status { color: var(--color-danger); }
 
+/* 快速组合（预设一键填入） */
+.remote-target-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 22%, var(--color-border));
+  border-radius: var(--hos-radius-xs);
+  background: color-mix(in srgb, var(--color-accent) 4%, var(--color-surface-sunken));
+  min-width: 0;
+}
+
+.remote-target-presets-label {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  color: var(--color-accent);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.remote-target-presets-list {
+  display: flex;
+  flex: 1 1 300px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.remote-target-preset-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--hos-radius-xs);
+  background: var(--color-surface);
+  color: var(--color-heading);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  cursor: pointer;
+  min-width: 0;
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard);
+}
+
+.remote-target-preset-chip:hover {
+  border-color: color-mix(in srgb, var(--color-accent) 55%, var(--color-border));
+  background: color-mix(in srgb, var(--color-accent) 8%, var(--color-surface));
+}
+
+.remote-target-preset-chip.is-active {
+  border-color: var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 14%, var(--color-surface));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--color-accent) 16%, transparent);
+}
+
+.remote-target-preset-harness {
+  flex: none;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.remote-target-preset-sep {
+  flex: none;
+  color: var(--color-faint);
+}
+
+.remote-target-preset-model {
+  min-width: 0;
+  max-width: 200px;
+  overflow: hidden;
+  color: var(--color-muted-strong);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remote-target-preset-chip.is-active .remote-target-preset-model {
+  color: var(--color-accent);
+}
+
+/* 步骤卡标题 + 候选计数 */
+.remote-target-step-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.remote-target-step-count {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--hos-radius-2xs);
+  background: var(--color-surface);
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 15px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 底部进度与链路 chips */
+.remote-target-footer-main {
+  display: flex;
+  flex: 1 1 420px;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.remote-target-progress-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.remote-target-progress-label {
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.remote-target-progress-label b {
+  color: var(--color-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.remote-target-progress-segments {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  width: 112px;
+  flex: none;
+}
+
+.remote-target-progress-segments > span {
+  height: 4px;
+  background: var(--color-border);
+  transition: background-color var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) var(--ease-standard);
+}
+
+.remote-target-progress-segments > span[data-filled='true'] {
+  background: var(--color-accent);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--color-accent) 55%, transparent);
+}
+
+.remote-target-hidden-note {
+  color: var(--color-faint);
+  font-size: 11px;
+}
+
+.remote-target-chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 6px;
+  min-width: 0;
+  font-family: var(--font-mono);
+}
+
+.remote-target-chain-node {
+  min-width: 0;
+  max-width: 230px;
+  overflow: hidden;
+  padding: 3px 8px;
+  border: 1px dashed var(--color-border);
+  border-radius: var(--hos-radius-xs);
+  background: var(--color-surface-sunken);
+  color: var(--color-faint);
+  font-size: 11.5px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: border-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+
+.remote-target-chain-node.is-set {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--color-accent) 34%, var(--color-border));
+  background: color-mix(in srgb, var(--color-accent) 7%, var(--color-surface-sunken));
+  color: var(--color-heading);
+}
+
+.remote-target-chain-arrow {
+  flex: none;
+  color: var(--color-faint);
+  font-size: 11px;
+}
+
+.remote-target-preflight-btn-wrap {
+  display: inline-flex;
+}
+
+/* 最近预检记录 */
+.remote-target-history {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 18px;
+  min-width: 0;
+}
+
+.remote-target-history-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.remote-target-history-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--color-heading);
+  font-size: var(--hos-text-body-sm);
+  font-weight: 600;
+}
+
+.remote-target-history-count {
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 35%, var(--color-border));
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.remote-target-history-note {
+  color: var(--color-faint);
+  font-size: 11px;
+}
+
+.remote-target-history-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 8px;
+}
+
+.remote-target-history-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--hos-radius-xs);
+  background: color-mix(in srgb, var(--color-surface-sunken) 72%, transparent);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) var(--ease-standard), background-color var(--motion-fast) var(--ease-standard);
+}
+
+.remote-target-history-item:hover {
+  border-color: color-mix(in srgb, var(--color-accent) 50%, var(--color-border));
+  background: color-mix(in srgb, var(--color-accent) 5%, var(--color-surface-sunken));
+}
+
+.remote-target-history-item.is-active {
+  border-color: color-mix(in srgb, var(--color-accent) 68%, var(--color-border));
+}
+
+.remote-target-history-status {
+  padding: 1px 6px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-sunken);
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 15px;
+  white-space: nowrap;
+}
+
+.remote-target-history-status[data-status='ok'] {
+  border-color: color-mix(in srgb, var(--color-success) 42%, var(--color-border));
+  color: var(--color-success);
+}
+
+.remote-target-history-status[data-status='blocked'] {
+  border-color: color-mix(in srgb, var(--color-warning) 42%, var(--color-border));
+  color: var(--color-warning);
+}
+
+.remote-target-history-status[data-status='unsupported'] {
+  border-color: color-mix(in srgb, var(--color-danger) 42%, var(--color-border));
+  color: var(--color-danger);
+}
+
+.remote-target-history-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.remote-target-history-main strong,
+.remote-target-history-main span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remote-target-history-main strong {
+  color: var(--color-heading);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.remote-target-history-main span {
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.remote-target-history-time {
+  color: var(--color-faint);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 桌面 4 列顺序流水线：01 → 02 → 03 → 04（箭头纯 CSS 边框绘制，不用 transform） */
+@media (min-width: 1180px) {
+  .remote-target-selector-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 22px;
+  }
+
+  .remote-target-step-card:not(:last-child)::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    right: -14px;
+    width: 0;
+    height: 0;
+    margin-top: -4px;
+    border-top: 4px solid transparent;
+    border-bottom: 4px solid transparent;
+    border-left: 6px solid color-mix(in srgb, var(--color-accent) 50%, var(--color-border));
+    pointer-events: none;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1179.98px) {
+  .remote-target-step-card:nth-child(odd)::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    right: -14px;
+    width: 0;
+    height: 0;
+    margin-top: -4px;
+    border-top: 4px solid transparent;
+    border-bottom: 4px solid transparent;
+    border-left: 6px solid color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
+    pointer-events: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .remote-targets-skeleton-line { animation: none; }
+  .remote-target-step-card,
+  .remote-target-preset-chip,
+  .remote-target-chain-node,
+  .remote-target-history-item,
+  .remote-target-progress-segments > span { transition: none; }
 }
 
 @media (max-width: 767.98px) {
@@ -569,4 +964,13 @@
   .remote-target-selector--skeleton {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  .remote-targets-shell { padding: 14px; }
+  .remote-target-preset-model { max-width: 130px; }
+  .remote-target-preset-chip { max-width: 100%; }
+  .remote-target-footer-main { flex-basis: 100%; }
+  .remote-target-selector-buttons { width: 100%; justify-content: flex-end; }
+  .remote-target-chain-node { max-width: 100%; }
+  .remote-target-history-list { grid-template-columns: minmax(0, 1fr); }
+  .remote-target-history { padding: 12px 14px; }
 }

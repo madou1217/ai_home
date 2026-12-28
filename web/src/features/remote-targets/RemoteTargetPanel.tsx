@@ -10,14 +10,19 @@ import {
   InfoCircleOutlined,
   ReloadOutlined,
   StopOutlined,
+  ThunderboltOutlined,
 } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
+import ProviderIcon from '@/components/chat/ProviderIcon';
 import { remoteTargetsAPI, workspaceConnectorsAPI } from '@/services/api';
 import { useWebTerminalManager } from '@/features/web-terminal/web-terminal-context';
 import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
 import type {
+  RemoteAccountFact,
   RemoteExecutionTarget,
+  RemoteModelFact,
   RemotePreflightReport,
+  RemoteRunnerFact,
   RemoteTargetInventory,
   RemoteTargetQuery,
   RemoteTargetStageStatus,
@@ -99,6 +104,96 @@ function workspaceKindLabel(workspace: RemoteWorkspaceFact): string {
   return 'SSH 工作区';
 }
 
+interface TargetPreset {
+  key: string;
+  workspaceId: string;
+  harness: string;
+  accountRef: string;
+  model: string;
+  harnessLabel: string;
+  modelLabel: string;
+  provider: string;
+}
+
+interface RecentPreflightRun {
+  key: string;
+  target: RemoteExecutionTarget;
+  report: RemotePreflightReport;
+  workspaceLabel: string;
+  modelText: string;
+  ranAt: number;
+}
+
+function formatClock(ts: number): string {
+  const d = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function buildTargetPresets(
+  workspaces: RemoteWorkspaceFact[],
+  runners: RemoteRunnerFact[],
+  accounts: RemoteAccountFact[],
+  models: RemoteModelFact[],
+  preferredWorkspaceId: string
+): TargetPreset[] {
+  if (!workspaces.length || !runners.length) return [];
+  const workspace = workspaces.find((item) => item.id === preferredWorkspaceId)
+    || workspaces.find((item) => String(item.state || '').toLowerCase() !== 'offline')
+    || workspaces[0];
+  if (!workspace) return [];
+
+  const preferredOrder = ['codex', 'claude', 'codebuddy', 'codebuddycn'];
+  const rankRunner = (item: RemoteRunnerFact) => {
+    const idx = preferredOrder.indexOf(item.id.toLowerCase());
+    return idx >= 0 ? idx : preferredOrder.length;
+  };
+  const orderedRunners = [...runners].sort((a, b) => {
+    if (a.supportsRemoteTools !== b.supportsRemoteTools) return a.supportsRemoteTools ? -1 : 1;
+    const diff = rankRunner(a) - rankRunner(b);
+    return diff !== 0 ? diff : 0;
+  });
+
+  const out: TargetPreset[] = [];
+  for (const runner of orderedRunners) {
+    if (out.length >= 4) break;
+    if (out.some((item) => item.harness === runner.id)) continue;
+    const runnerProvider = String(runner.provider || '').trim().toLowerCase();
+    const candidates = accounts
+      .filter((item) => (
+        item.enabled
+        && item.effectiveModels > 0
+        && (!runnerProvider || String(item.provider || '').trim().toLowerCase() === runnerProvider)
+      ))
+      .sort((a, b) => {
+        if (Boolean(a.credentialKnown) !== Boolean(b.credentialKnown)) return a.credentialKnown ? -1 : 1;
+        return b.effectiveModels - a.effectiveModels;
+      });
+    for (const account of candidates) {
+      const accountProvider = String(account.provider || '').trim().toLowerCase();
+      const accountModels = models
+        .filter((item) => item.accountRef === account.accountRef
+          && String(item.provider || '').trim().toLowerCase() === accountProvider
+          && item.effective)
+        .sort((a, b) => Number(Boolean(b.catalogAvailable)) - Number(Boolean(a.catalogAvailable)));
+      const model = accountModels[0];
+      if (!model) continue;
+      out.push({
+        key: `${workspace.id}|${runner.id}|${account.accountRef}|${model.catalogModelId}`,
+        workspaceId: workspace.id,
+        harness: runner.id,
+        accountRef: account.accountRef,
+        model: model.catalogModelId,
+        harnessLabel: runner.id,
+        modelLabel: model.cliModelName && model.cliModelName !== model.catalogModelId ? model.cliModelName : model.catalogModelId,
+        provider: account.provider || runner.id,
+      });
+      break;
+    }
+  }
+  return out;
+}
+
 function PreflightStages({ report }: { report: RemotePreflightReport }) {
   return (
     <div className="remote-target-preflight-wrap">
@@ -119,8 +214,10 @@ function PreflightStages({ report }: { report: RemotePreflightReport }) {
                 : stageStatusDescription(stage.status)}
             >
               <span className="remote-target-stage-icon" aria-hidden="true">{stageIcon(stage.status)}</span>
-              <span className="remote-target-stage-name">{stageLabel(stage.name)}</span>
-              {isLiveStage(stage.name) ? <span className="remote-target-chip">live</span> : null}
+              <span className="remote-target-stage-label">
+                <span className="remote-target-stage-name">{stageLabel(stage.name)}</span>
+                {isLiveStage(stage.name) ? <span className="remote-target-chip">live</span> : null}
+              </span>
               <span className="remote-target-stage-status">{stageStatusLabel(stage.status)}</span>
               {reason ? <span className="remote-target-stage-detail">{reason}</span> : null}
             </li>
@@ -158,6 +255,7 @@ function TargetSelector({ scope, workspaceId }: TargetSelectorProps) {
   const [preflightError, setPreflightError] = useState('');
   const [resolved, setResolved] = useState<{ target: RemoteExecutionTarget; report: RemotePreflightReport } | null>(null);
   const [openingTarget, setOpeningTarget] = useState(false);
+  const [recentRuns, setRecentRuns] = useState<RecentPreflightRun[]>([]);
   const requestSeq = useRef(0);
   const detailRef = useRef<HTMLDivElement | null>(null);
   const manager = useWebTerminalManager();
@@ -216,6 +314,10 @@ function TargetSelector({ scope, workspaceId }: TargetSelectorProps) {
     [allModels, accountProvider, selectedAccount]
   );
   const selectedModel = models.find((item) => item.catalogModelId === modelSelection) || null;
+  const presets = useMemo(
+    () => buildTargetPresets(workspaces, runners, allAccounts, allModels, workspaceSelection),
+    [allAccounts, allModels, runners, workspaceSelection, workspaces]
+  );
 
   useEffect(() => {
     if (workspaceSelection && !workspaces.some((item) => item.id === workspaceSelection)) {
@@ -299,6 +401,36 @@ function TargetSelector({ scope, workspaceId }: TargetSelectorProps) {
     invalidatePreflight();
   }
 
+  function applyPreset(preset: TargetPreset) {
+    setWorkspaceSelection(preset.workspaceId);
+    setHarnessSelection(preset.harness);
+    setAccountSelection(preset.accountRef);
+    setModelSelection(preset.model);
+    invalidatePreflight();
+  }
+
+  function restoreRecentRun(run: RecentPreflightRun) {
+    const ws = workspaces.find((item) => item.id === run.target.workspaceId) || null;
+    const runner = runners.find((item) => item.id === run.target.harness) || null;
+    const runnerProvider = String(runner?.provider || '').trim().toLowerCase();
+    const acct = allAccounts.find((item) => item.accountRef === run.target.accountRef
+      && (!runnerProvider || String(item.provider || '').trim().toLowerCase() === runnerProvider)) || null;
+    const acctProvider = String(acct?.provider || '').trim().toLowerCase();
+    const model = acct ? allModels.find((item) => item.catalogModelId === run.target.catalogModelId
+      && item.accountRef === acct.accountRef
+      && String(item.provider || '').trim().toLowerCase() === acctProvider
+      && item.effective) || null : null;
+
+    requestSeq.current += 1;
+    setWorkspaceSelection(ws?.id || '');
+    setHarnessSelection(runner?.id || '');
+    setAccountSelection(acct?.accountRef || '');
+    setModelSelection(model?.catalogModelId || '');
+    setPreflightError('');
+    setPreflightLoading(false);
+    setResolved(ws && runner && acct && model ? { target: run.target, report: run.report } : null);
+  }
+
   function refreshDirectory() {
     invalidatePreflight();
     setRefresh((value) => value + 1);
@@ -314,6 +446,13 @@ function TargetSelector({ scope, workspaceId }: TargetSelectorProps) {
   const refreshing = state === 'loading' && Boolean(serverId);
 
   const activeStep = !selectedWorkspace ? 1 : !selectedRunner ? 2 : !selectedAccount ? 3 : !selectedModel ? 4 : 0;
+  const completedSteps = Number(Boolean(selectedWorkspace)) + Number(Boolean(selectedRunner)) + Number(Boolean(selectedAccount)) + Number(Boolean(selectedModel));
+  const missingSteps = [
+    !selectedWorkspace ? '工作区' : '',
+    !selectedRunner ? 'Harness' : '',
+    !selectedAccount ? '账号' : '',
+    !selectedModel ? '模型' : '',
+  ].filter(Boolean);
 
   async function runPreflight() {
     if (!canPreflight || !selectedWorkspace || !selectedRunner || !selectedAccount || !selectedModel) return;
@@ -349,7 +488,20 @@ function TargetSelector({ scope, workspaceId }: TargetSelectorProps) {
       ) {
         throw new Error('Server 返回的目标与当前选择不一致');
       }
-      setResolved({ target, report: livePreflightReport(target.transport || 'ssh', staticReport) });
+      const liveReport = livePreflightReport(target.transport || 'ssh', staticReport);
+      setResolved({ target, report: liveReport });
+      const runKey = [target.workspaceId, target.harness, target.provider, target.accountRef, target.catalogModelId].join('|');
+      setRecentRuns((prev) => [
+        {
+          key: runKey,
+          target,
+          report: liveReport,
+          workspaceLabel: selectedWorkspace.label || target.workspaceId,
+          modelText: target.cliModelName || target.catalogModelId,
+          ranAt: Date.now(),
+        },
+        ...prev.filter((item) => item.key !== runKey),
+      ].slice(0, 6));
     } catch (preflightFailure) {
       if (sequence !== requestSeq.current) return;
       setResolved(null);
@@ -491,8 +643,8 @@ function TargetSelector({ scope, workspaceId }: TargetSelectorProps) {
               <div className="remote-targets-metrics" aria-label="目录统计">
                 <span className="remote-target-metric">工作区 <b>{workspaces.length}</b></span>
                 <span className="remote-target-metric">Harness <b>{runners.length}</b></span>
-                <span className="remote-target-metric">账号 <b>{allAccounts.length}</b></span>
-                <span className="remote-target-metric">模型 <b>{effectiveModelTotal}</b></span>
+                <span className="remote-target-metric" title={harnessSelection ? '当前 Harness 匹配的账号数' : '目录内账号总数'}>账号 <b>{harnessSelection ? accounts.length : allAccounts.length}</b></span>
+                <span className="remote-target-metric" title={accountSelection ? '当前账号的有效可选模型数' : '目录内有效模型总数'}>模型 <b>{accountSelection ? models.length : effectiveModelTotal}</b></span>
               </div>
             ) : null}
             <Button
@@ -536,16 +688,48 @@ function TargetSelector({ scope, workspaceId }: TargetSelectorProps) {
 
         {!loadingInitial && state !== 'error' && hasAnyInventoryFacts ? (
           <>
+            {presets.length > 0 ? (
+              <div className="remote-target-presets" aria-label="快速组合">
+                <span className="remote-target-presets-label"><ThunderboltOutlined /> 快速组合</span>
+                <div className="remote-target-presets-list">
+                  {presets.map((preset) => {
+                    const isActive = preset.workspaceId === workspaceSelection
+                      && preset.harness === harnessSelection
+                      && preset.accountRef === accountSelection
+                      && preset.model === modelSelection;
+                    return (
+                      <button
+                        key={preset.key}
+                        type="button"
+                        className={`remote-target-preset-chip${isActive ? ' is-active' : ''}`}
+                        aria-pressed={isActive}
+                        title={`${preset.harnessLabel} · ${preset.accountRef} · ${preset.modelLabel}`}
+                        onClick={() => applyPreset(preset)}
+                      >
+                        <ProviderIcon provider={preset.provider || preset.harness} size={14} />
+                        <span className="remote-target-preset-harness">{preset.harnessLabel}</span>
+                        <span className="remote-target-preset-sep" aria-hidden="true">·</span>
+                        <span className="remote-target-preset-model">{preset.modelLabel}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
             <div className="remote-target-selector-grid">
               <div
                 className={`remote-target-step-card ${selectedWorkspace ? 'is-done' : ''} ${activeStep === 1 ? 'is-active' : ''}`}
               >
-                <label className="remote-target-field-label" htmlFor="remote-target-workspace">
-                  <span className="remote-target-step-index">
-                    {selectedWorkspace ? <CheckCircleOutlined /> : '01'}
-                  </span>
-                  <span>工作区目录</span>
-                </label>
+                <div className="remote-target-step-top">
+                  <label className="remote-target-field-label" htmlFor="remote-target-workspace">
+                    <span className="remote-target-step-index">
+                      {selectedWorkspace ? <CheckCircleOutlined /> : '01'}
+                    </span>
+                    <span>工作区目录</span>
+                  </label>
+                  <span className="remote-target-step-count">{workspaces.length} 可选</span>
+                </div>
                 <Select
                   id="remote-target-workspace"
                   className="remote-target-select"
@@ -566,12 +750,15 @@ function TargetSelector({ scope, workspaceId }: TargetSelectorProps) {
               <div
                 className={`remote-target-step-card ${selectedRunner ? 'is-done' : ''} ${activeStep === 2 ? 'is-active' : ''}`}
               >
-                <label className="remote-target-field-label" htmlFor="remote-target-harness">
-                  <span className="remote-target-step-index">
-                    {selectedRunner ? <CheckCircleOutlined /> : '02'}
-                  </span>
-                  <span>Harness / Agent</span>
-                </label>
+                <div className="remote-target-step-top">
+                  <label className="remote-target-field-label" htmlFor="remote-target-harness">
+                    <span className="remote-target-step-index">
+                      {selectedRunner ? <CheckCircleOutlined /> : '02'}
+                    </span>
+                    <span>Harness / Agent</span>
+                  </label>
+                  <span className="remote-target-step-count">{runners.length} 可选</span>
+                </div>
                 <Select
                   id="remote-target-harness"
                   className="remote-target-select"
@@ -592,12 +779,15 @@ function TargetSelector({ scope, workspaceId }: TargetSelectorProps) {
               <div
                 className={`remote-target-step-card ${selectedAccount ? 'is-done' : ''} ${activeStep === 3 ? 'is-active' : ''} ${!harnessSelection ? 'is-locked' : ''}`}
               >
-                <label className="remote-target-field-label" htmlFor="remote-target-account">
-                  <span className="remote-target-step-index">
-                    {selectedAccount ? <CheckCircleOutlined /> : '03'}
-                  </span>
-                  <span>账号</span>
-                </label>
+                <div className="remote-target-step-top">
+                  <label className="remote-target-field-label" htmlFor="remote-target-account">
+                    <span className="remote-target-step-index">
+                      {selectedAccount ? <CheckCircleOutlined /> : '03'}
+                    </span>
+                    <span>账号</span>
+                  </label>
+                  <span className="remote-target-step-count">{harnessSelection ? `${accounts.length} 匹配` : `共 ${allAccounts.length}`}</span>
+                </div>
                 <Select
                   id="remote-target-account"
                   className="remote-target-select"
@@ -620,12 +810,15 @@ function TargetSelector({ scope, workspaceId }: TargetSelectorProps) {
               <div
                 className={`remote-target-step-card ${selectedModel ? 'is-done' : ''} ${activeStep === 4 ? 'is-active' : ''} ${!accountSelection ? 'is-locked' : ''}`}
               >
-                <label className="remote-target-field-label" htmlFor="remote-target-model">
-                  <span className="remote-target-step-index">
-                    {selectedModel ? <CheckCircleOutlined /> : '04'}
-                  </span>
-                  <span>模型</span>
-                </label>
+                <div className="remote-target-step-top">
+                  <label className="remote-target-field-label" htmlFor="remote-target-model">
+                    <span className="remote-target-step-index">
+                      {selectedModel ? <CheckCircleOutlined /> : '04'}
+                    </span>
+                    <span>模型</span>
+                  </label>
+                  <span className="remote-target-step-count">{accountSelection ? `${models.length} 可用` : `待 03`}</span>
+                </div>
                 <Select
                   id="remote-target-model"
                   className="remote-target-select"
@@ -647,31 +840,49 @@ function TargetSelector({ scope, workspaceId }: TargetSelectorProps) {
             </div>
 
             <footer className="remote-target-selector-footer">
-              <div className="remote-target-selection-summary">
-                {allSelected ? (
-                  <span className="remote-target-summary-ready">
-                    {selectedWorkspace?.label} → {selectedRunner?.id} → {selectedAccount?.accountRef} → {selectedModel ? modelLabel(selectedModel) : ''}
-                  </span>
-                ) : (
-                  <span>
-                    {hiddenRevokedCount > 0 ? `已隐藏 ${hiddenRevokedCount} 个已撤销本地工作区 · ` : ''}
-                    选齐四项即可开始实时预检
-                  </span>
-                )}
+              <div className="remote-target-footer-main">
+                <div className="remote-target-progress-row" aria-label={`已完成 ${completedSteps}/4 步`}>
+                  <span className="remote-target-progress-label">流程进度 <b>{completedSteps}/4</b></span>
+                  <div className="remote-target-progress-segments" aria-hidden="true">
+                    {[0, 1, 2, 3].map((idx) => <span key={idx} data-filled={idx < completedSteps ? 'true' : 'false'} />)}
+                  </div>
+                  {hiddenRevokedCount > 0 && !allSelected ? (
+                    <span className="remote-target-hidden-note">已隐藏 {hiddenRevokedCount} 个已撤销本地工作区</span>
+                  ) : null}
+                </div>
+                <div className="remote-target-selection-summary">
+                  {hasSelection ? (
+                    <div className="remote-target-chain" aria-label="当前选中链路">
+                      <span className={`remote-target-chain-node${selectedWorkspace ? ' is-set' : ''}`} title={selectedWorkspace ? workspaceHint : undefined}>{selectedWorkspace?.label || '工作区'}</span>
+                      <span className="remote-target-chain-arrow" aria-hidden="true">→</span>
+                      <span className={`remote-target-chain-node${selectedRunner ? ' is-set' : ''}`} title={selectedRunner?.id}>{selectedRunner?.id || 'Harness'}</span>
+                      <span className="remote-target-chain-arrow" aria-hidden="true">→</span>
+                      <span className={`remote-target-chain-node${selectedAccount ? ' is-set' : ''}`} title={selectedAccount?.accountRef}>{selectedAccount?.accountRef || '账号'}</span>
+                      <span className="remote-target-chain-arrow" aria-hidden="true">→</span>
+                      <span className={`remote-target-chain-node${selectedModel ? ' is-set' : ''}`} title={selectedModel ? modelLabel(selectedModel) : undefined}>{selectedModel ? modelLabel(selectedModel) : '模型'}</span>
+                    </div>
+                  ) : (
+                    <span>从上方快速组合一键填入，或按 01 → 04 依次选择</span>
+                  )}
+                </div>
               </div>
               <div className="remote-target-selector-buttons">
                 <Button onClick={clearSelection} disabled={!hasSelection || preflightLoading}>
                   清空选择
                 </Button>
-                <Button
-                  type="primary"
-                  icon={<DeploymentUnitOutlined />}
-                  loading={preflightLoading}
-                  disabled={!canPreflight}
-                  onClick={() => void runPreflight()}
-                >
-                  {resolved ? '重新预检' : '预检目标'}
-                </Button>
+                <Tooltip title={!allSelected ? `还差：${missingSteps.join('、')}` : undefined}>
+                  <span className="remote-target-preflight-btn-wrap">
+                    <Button
+                      type="primary"
+                      icon={<DeploymentUnitOutlined />}
+                      loading={preflightLoading}
+                      disabled={!canPreflight}
+                      onClick={() => void runPreflight()}
+                    >
+                      {resolved ? '重新预检' : '预检目标'}
+                    </Button>
+                  </span>
+                </Tooltip>
               </div>
             </footer>
           </>
@@ -748,6 +959,43 @@ function TargetSelector({ scope, workspaceId }: TargetSelectorProps) {
           </div>
 
           <PreflightStages report={resolved.report} />
+        </div>
+      ) : null}
+
+      {recentRuns.length > 0 ? (
+        <div className="remote-target-history hud-panel hud-panel--sm aih-panel-enter" aria-label="最近预检记录">
+          <div className="remote-target-history-head">
+            <span className="remote-target-history-title">
+              最近预检 <span className="remote-target-history-count">{recentRuns.length}</span>
+            </span>
+            <span className="remote-target-history-note">本会话记录 · 点击回填选择与结果，可再次实时预检</span>
+          </div>
+          <div className="remote-target-history-list">
+            {recentRuns.map((run) => {
+              const status = preflightStatus(run.report);
+              const isCurrent = Boolean(resolved
+                && resolved.target.workspaceId === run.target.workspaceId
+                && resolved.target.harness === run.target.harness
+                && resolved.target.accountRef === run.target.accountRef
+                && resolved.target.catalogModelId === run.target.catalogModelId);
+              return (
+                <button
+                  key={run.key}
+                  type="button"
+                  className={`remote-target-history-item${isCurrent ? ' is-active' : ''}`}
+                  title={`${run.workspaceLabel} · ${run.target.harness} · ${run.target.accountRef} · ${run.modelText}`}
+                  onClick={() => restoreRecentRun(run)}
+                >
+                  <span className="remote-target-history-status" data-status={status}>{statusLabel(status)}</span>
+                  <span className="remote-target-history-main">
+                    <strong>{run.workspaceLabel}</strong>
+                    <span>{run.target.harness} · {run.modelText}</span>
+                  </span>
+                  <span className="remote-target-history-time">{formatClock(run.ranAt)}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       ) : null}
     </section>

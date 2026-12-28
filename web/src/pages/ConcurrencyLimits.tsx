@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Form, InputNumber, Segmented, Tooltip } from 'antd';
-import { CloseCircleOutlined, ReloadOutlined } from '@ant-design/icons';
+import { CloseCircleOutlined, ReloadOutlined, SaveOutlined, UndoOutlined } from '@ant-design/icons';
 import HudSkeleton from '@/components/ui/HudSkeleton';
 import ProviderIcon from '@/components/chat/ProviderIcon';
 import type { GatewayConcurrencyConfig } from '@/types';
@@ -37,6 +37,48 @@ function normalizeGlobalConfig(
     accountDefault: Number(values?.accountDefault || 0),
     providerDefaults
   };
+}
+
+function formatQueueDuration(ms: number): string {
+  if (ms >= 1000 && ms % 1000 === 0) return `${ms / 1000}s`;
+  return `${ms}ms`;
+}
+
+function QueueWaitInput({
+  value,
+  onChange,
+  unit,
+  id,
+  disabled,
+}: {
+  value?: number;
+  onChange?: (ms: number) => void;
+  unit: 's' | 'ms';
+  id?: string;
+  disabled?: boolean;
+}) {
+  const shown = value == null || Number.isNaN(Number(value))
+    ? undefined
+    : unit === 's'
+      ? Number((Number(value) / 1000).toFixed(3))
+      : Number(value);
+  return (
+    <InputNumber
+      id={id}
+      disabled={disabled}
+      precision={unit === 's' ? undefined : 0}
+      min={unit === 's' ? 0.01 : 1}
+      max={unit === 's' ? 600 : 600000}
+      step={unit === 's' ? 1 : 100}
+      style={{ width: '100%' }}
+      addonAfter={unit === 's' ? 's' : 'ms'}
+      value={shown}
+      onChange={(next) => {
+        if (typeof next !== 'number' || Number.isNaN(next)) return;
+        onChange?.(unit === 's' ? Math.round(next * 1000) : Math.round(next));
+      }}
+    />
+  );
 }
 
 function globalConfigsEqual(
@@ -86,24 +128,32 @@ export default function ConcurrencyLimitsPanel() {
   useEffect(() => { void load(); }, [load]);
   if (loading && !config) return <HudSkeleton variant="split" label="正在读取限流与并发配置" />;
   if (error || !config) return <InlineNote tone="error" action={<Button onClick={load}>重试</Button>}>{error || '未收到网关配置'}</InlineNote>;
-  return <GatewayLimits initial={config} loading={loading} load={load} />;
+  const handleSaved = (next: GlobalFormValues) => {
+    if (!isCurrent()) return;
+    setConfig(next);
+    writeRouteSnapshot(target.scopeKey, 'concurrency-limits', next);
+  };
+  return <GatewayLimits initial={config} loading={loading} load={load} onSaved={handleSaved} />;
 }
 
 function GatewayLimits({
   initial,
   loading,
   load,
+  onSaved,
 }: {
   initial: GlobalFormValues;
   loading: boolean;
   load: () => Promise<void>;
+  onSaved: (next: GlobalFormValues) => void;
 }) {
   const { target, isCurrent } = useDeviceOperationScope();
   const [globalForm] = Form.useForm<GlobalFormValues>();
-  const [globalConfig, setGlobalConfig] = useState(initial);
+  const globalConfig = initial;
   const [savingGlobal, setSavingGlobal] = useState(false);
   const [globalFeedback, setGlobalFeedback] = useState<InlineFeedback | null>(null);
   const [providerFilter, setProviderFilter] = useState<ProviderFilter>('all');
+  const [queueUnit, setQueueUnit] = useState<'s' | 'ms'>('s');
   const watchedGlobal = Form.useWatch([], globalForm);
   const providerKeys = useMemo(
     () => [...new Set([...providerIds, ...Object.keys(initial.providerDefaults)])].sort(),
@@ -114,7 +164,6 @@ function GatewayLimits({
     [providerKeys]
   );
   const applyConfig = (saved: GlobalFormValues) => {
-    setGlobalConfig(saved);
     globalForm.setFieldsValue({
       ...saved,
       providerDefaults: Object.fromEntries(providerKeys.map((id) => [id, saved.providerDefaults[id]])),
@@ -123,6 +172,12 @@ function GatewayLimits({
   const normalizedDraft = normalizeGlobalConfig(watchedGlobal ?? initial, providerKeys);
   const normalizedPersistedGlobal = normalizeGlobalConfig(globalConfig, providerKeys);
   const globalDirty = !globalConfigsEqual(normalizedDraft, normalizedPersistedGlobal, providerKeys);
+
+  // 父组件刷新或保存成功更新 initial 时，仅在无未保存草稿、未保存中时回填表单，修复「刷新不生效」且不覆盖草稿。
+  useEffect(() => {
+    if (savingGlobal || globalDirty) return;
+    applyConfig(initial);
+  }, [globalDirty, globalForm, initial, providerKeys, savingGlobal]);
   const globalStatus: SettingStatusState = savingGlobal
     ? 'saving'
     : globalFeedback?.tone === 'error'
@@ -163,6 +218,7 @@ function GatewayLimits({
       await configAPI.updateServer({ concurrency: payload }, { boundTarget: target });
       const live = await clientKeysAPI.effectiveConcurrency({}, target);
       if (!isCurrent()) return;
+      onSaved(live.config);
       applyConfig(live.config);
       setGlobalFeedback(globalConfigsEqual(live.config, payload, providerKeys)
         ? { tone: 'success', text: '已核对运行中网关的上限' }
@@ -220,9 +276,29 @@ function GatewayLimits({
           description="调整整个网关与各供应商的默认上限；单个账号/模型限制请在「账号 → 运行设置」中维护。"
           status={<SettingStatusTag status={globalStatus} compact />}
           extra={(
-            <Button icon={<ReloadOutlined />} loading={loading} disabled={savingGlobal || globalDirty} onClick={() => void load()}>
-              刷新
-            </Button>
+            <div className="gateway-header-actions">
+              <Button icon={<ReloadOutlined />} loading={loading} disabled={savingGlobal || globalDirty} onClick={() => void load()}>
+                刷新
+              </Button>
+              {globalDirty ? (
+                <Button
+                  icon={<UndoOutlined />}
+                  disabled={savingGlobal}
+                  onClick={() => { applyConfig(globalConfig); setGlobalFeedback(null); }}
+                >
+                  撤销
+                </Button>
+              ) : null}
+              <Button
+                type="primary"
+                icon={<SaveOutlined />}
+                loading={savingGlobal}
+                disabled={!globalDirty}
+                onClick={() => void saveGlobal()}
+              >
+                {globalDirty ? '保存更改' : '已应用'}
+              </Button>
+            </div>
           )}
           footer={(
             <SaveActionBar
@@ -239,6 +315,15 @@ function GatewayLimits({
             />
           )}
         >
+          {globalFeedback ? (
+            <div
+              className={`gateway-inline-feedback gateway-inline-feedback--${globalFeedback.tone}`}
+              role={globalFeedback.tone === 'error' ? 'alert' : 'status'}
+            >
+              {globalFeedback.text}
+            </div>
+          ) : null}
+
           {/* 核心上限 2 列 */}
           <div className="gateway-core-grid">
             <div className="gateway-limit-card">
@@ -280,12 +365,27 @@ function GatewayLimits({
             <div className="gateway-limit-card">
               <div className="gateway-limit-card-head">
                 <strong>排队等待</strong>
-                <span className="gateway-limit-persisted">当前 {normalizedPersistedGlobal.queueWaitTimeoutMs}ms</span>
+                <span className="gateway-limit-persisted" title={`${normalizedPersistedGlobal.queueWaitTimeoutMs}ms`}>
+                  已应用 {formatQueueDuration(normalizedPersistedGlobal.queueWaitTimeoutMs)}
+                </span>
               </div>
-              <p className="gateway-limit-desc">单个请求在队列内允许等待的最长时间。</p>
-              <Form.Item name="queueWaitTimeoutMs" rules={[{ required: true, message: '请填写等待时长' }]}>
-                <InputNumber precision={0} min={1} max={600000} style={{ width: '100%' }} addonAfter="ms" />
-              </Form.Item>
+              <p className="gateway-limit-desc">队列内单个请求允许等待的最长时间。</p>
+              <div className="gateway-queue-input-row">
+                <Form.Item name="queueWaitTimeoutMs" rules={[{ required: true, message: '请填写等待时长' }]}>
+                  <QueueWaitInput unit={queueUnit} />
+                </Form.Item>
+                <Segmented
+                  size="small"
+                  className="gateway-unit-segmented"
+                  aria-label="排队等待单位"
+                  value={queueUnit}
+                  onChange={(val) => setQueueUnit(val as 's' | 'ms')}
+                  options={[
+                    { label: '秒', value: 's' },
+                    { label: 'ms', value: 'ms' },
+                  ]}
+                />
+              </div>
             </div>
 
             <div className="gateway-limit-card">
@@ -365,7 +465,7 @@ function GatewayLimits({
                           min={0}
                           max={1024}
                           style={{ width: '100%' }}
-                          placeholder="继承默认"
+                          placeholder={normalizedDraft.accountDefault > 0 ? `继承默认 (${normalizedDraft.accountDefault})` : '继承默认 (不限)'}
                         />
                       </Form.Item>
                     </div>

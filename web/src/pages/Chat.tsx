@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Dropdown, Grid } from 'antd';
+import { Dropdown, Grid, Input } from 'antd';
 import {
   EllipsisOutlined,
   FolderOpenOutlined,
   InboxOutlined,
   PlusOutlined,
   ReloadOutlined,
+  SearchOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
@@ -337,6 +338,7 @@ function ChatSidebarPane({
 }: ChatSidebarPaneProps) {
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [remoteRefreshKey, setRemoteRefreshKey] = useState(0);
+  const [chatQuery, setChatQuery] = useState('');
   // 远程工作区只在桌面侧栏切换；移动端保持原有列表交互（没有分段器就没有回程入口）。
   const workRemote = !mobile && workspaceMode === 'work' && workScope === 'remote';
   const listLoading = workspaceMode === 'chat' ? chatDirectory.loading : loading || directoryStatus === 'loading';
@@ -349,6 +351,21 @@ function ChatSidebarPane({
     && !loading
     && projects.length === 0;
   const canCreate = workspaceMode === 'chat' || Boolean(selectedProject);
+  const chatQueryTrimmed = chatQuery.trim().toLowerCase();
+  // 纯前端过滤已加载会话，不产生额外 API 请求；保留目录引用以外的行为完全交给 ProjectList。
+  const filteredChatDirectory = useMemo(() => {
+    if (!chatQueryTrimmed) return chatDirectory;
+    const sessions = chatDirectory.sessions.filter((session) => [
+      session.title,
+      session.id,
+      session.runtimeSessionId,
+      session.provider,
+      session.accountRef,
+      session.model,
+      session.projectDirName,
+    ].filter(Boolean).join(' ').toLowerCase().includes(chatQueryTrimmed));
+    return { ...chatDirectory, sessions };
+  }, [chatDirectory, chatQueryTrimmed]);
 
   const headerActions = (
     <div className={styles.headerActions}>
@@ -447,6 +464,20 @@ function ChatSidebarPane({
         </div>
       ) : null}
 
+      {workspaceMode === 'chat' ? (
+        <div className={styles.searchBar}>
+          <Input
+            allowClear
+            size="small"
+            prefix={<SearchOutlined />}
+            placeholder="搜索标题、模型或会话 ID…"
+            value={chatQuery}
+            onChange={(event) => setChatQuery(event.target.value)}
+            aria-label="搜索会话列表"
+          />
+        </div>
+      ) : null}
+
       <div className={styles.listArea}>
         {workRemote ? (
           <div className={styles.remotePane} key={remoteRefreshKey}>
@@ -462,6 +493,11 @@ function ChatSidebarPane({
               打开项目目录
             </Button>
           </div>
+        ) : workspaceMode === 'chat' && chatQueryTrimmed && filteredChatDirectory.sessions.length === 0 ? (
+          <div className={styles.searchEmpty}>
+            <span>未找到匹配「{chatQuery.trim()}」的会话</span>
+            <Button size="small" onClick={() => setChatQuery('')}>清空搜索</Button>
+          </div>
         ) : (
           <ProjectList
             mobile={mobile}
@@ -473,7 +509,7 @@ function ChatSidebarPane({
             selectedProject={selectedProject}
             expandedProjects={expandedProjects}
             mode={workspaceMode}
-            chatDirectory={chatDirectory}
+            chatDirectory={filteredChatDirectory}
             showDesktopHeader={false}
             onRefresh={onRefresh}
             onToggleProject={onToggleProject}

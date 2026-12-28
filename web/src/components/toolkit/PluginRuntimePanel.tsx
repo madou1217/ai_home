@@ -108,10 +108,16 @@ function PluginRuntimeWorkspace({ pluginId, embedded = false }: RuntimePanelProp
   useEffect(() => { void load(); }, [load]);
 
   // Device authorization and managed startup complete outside this request.
+  // 禁用 setInterval 轮询：过渡状态期间仅在窗口聚焦或重新可见时静默同步，同时始终保留头部手动刷新。
   useEffect(() => {
     if (!instances.some(item => ['waiting_auth', 'starting'].includes(item.state))) return;
-    const timer = window.setInterval(() => { if (!busy) void load({ silent: true }); }, 4000);
-    return () => window.clearInterval(timer);
+    const onActive = () => { if (!document.hidden && !busy) void load({ silent: true }); };
+    document.addEventListener('visibilitychange', onActive);
+    window.addEventListener('focus', onActive);
+    return () => {
+      document.removeEventListener('visibilitychange', onActive);
+      window.removeEventListener('focus', onActive);
+    };
   }, [instances, busy, load]);
 
   const openLogs = useCallback(async (instance: PluginRuntimeInstance) => {

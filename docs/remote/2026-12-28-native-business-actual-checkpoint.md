@@ -1,0 +1,64 @@
+# 2026-12-28 原生业务真实尝试与未完成项
+
+## 整体结论
+
+**交接没有全部完成。指定的 2026-12-06 原件只有 W1–W9：W2 有历史限定验收，其余 8 包尚未完整闭环。原件未定义 W10–W12，不能把它们虚构为已完成或未完成的三个包。**
+
+原件：`/Users/model/Downloads/AIH-remote-network-handoff-2026-12-06.md`，SHA256 `ff2235642a2803a51cf8524bef94057b55912fda38ad2cba5f793fd5b4ac408b`。本页承接 `2026-12-27-handoff-completion-audit.md` 和 `2026-12-28-native-business-continuation.md`，不以构建、部署或局部准入取代业务验收。
+
+| 包 | 当前判定 | 仍缺的原包退出条件或证据 |
+|---|---|---|
+| W1 | 部分完成 | Mac↔AWS 真 FUSE 在途写入丢响应后的不重复写实证；本轮 AWS 连接探测没有建立可用会话 |
+| W2 | 历史限定通过 | 保留 2026-12-08 五环境 18/18 的历史范围，不冒称当前 release 全平台复验或生产放行 |
+| W3 | 部分完成 | Claude/OpenCode 完整远程 marker→编辑→批准的 Mac 命令→回读→正常退休；本次 OpenCode 尚未进入模型提示符 |
+| W4 | 部分完成 | 指定 Mac mini↔Book 真公网 direct、三节点/不同 NAT、fallback/resume 的完整证据 |
+| W5 | 未完成 | LAN 真路径、撤销/断链无直出、凭据保护及回收的原定边界 |
+| W6 | 未完整签收 | AWS 同版 32 代互补及整包签收；已结清的限定容量路由预算/耗时评估不重复记为欠账 |
+| W7 | 未完成 | 突破旧累计上限、迁移/恢复、旧版拒绝及三节点产品/运维接入 |
+| W8 | 未完成 | 同条件性能对照、完整指标、三节点真实 24h/48h 与故障矩阵 |
+| W9 | 未完成 | 固定 release 安全审查、制品/签名/证书、部署/迁移回滚/开机恢复及最终清理 |
+
+## 本次真实推进与失败边界
+
+1. **隔离 native-enabled Hub 实际启动成功。**只新增独立根目录、33443/33444 和 task-only profiles；没有重启共享 9527、Book 32443，也没有修改 W6 原任务。
+2. **新 enrollment 与 Mac Connector 实际成功。**enroll 原进程 5579 wait0；connector 5580 报告 `structured-approved`，workspace `wc-cf695215dda02d5497`。这是本次真实准入，不是模型业务通过；没有重放前次失败 enrollment。
+3. **独立 Gateway/Tunnel 与 Book stage 通过其限定范围。**Gateway model-ready 是目录读取结果，不是推理；Tunnel 实际分配 loopback 45233。Stage 的原 parent/transport/SSH 均收齐 wait0、EOF/close，四次实际 listener 检查及二进制校验通过，准确结论为 `STAGED_NOT_EXECUTED`。
+4. **真正 Book native 启动失败。**原 SSH 工具 session18839 实际 exit1，未出现 `opencode>`，未发送模型 prompt、未读/改 marker、未批准命令。46B 私有输出包含可与源码对应的固定错误 `OpenCode --version probe: exit status 1`；其余原文未公开，也不据长度猜测内容。
+5. **版本探针根因已做真实对照。**同一已安装 OpenCode 二进制、相同 argv/cwd 和干净环境，只改变 HOME：`HOME=/` 的原进程1799615 exit1，出现 EACCES/mkdir/`/.local`；本任务新私有 HOME 的原进程1799866 exit0。两者原始双 EOF/close 均收齐，SSH session53264 exit0。成功调用的16B输出未通过本次严格版本文本投影，因此只报告 exit0，不从这份投影声称具体版本值。
+6. **最小源码修复。**`openCodeVersion` 使用 `os.MkdirTemp` 创建临时私有 HOME，保留干净环境、根 cwd、五秒超时和原版本校验，并在调用返回后清理此新目录；不使用真实账号 HOME，不绕过授权。官方 Linux CLI 构建成功。**修复后的 native/模型业务没有重新验收，W3 仍开放。**
+
+期间两个验收辅助缺陷也按原件保留并纠正：Gateway-v5 的启动 heredoc 占用了交互 stdin，导致其安全退役；新 v6 使用真实 TTY。Stage 的 Python executable 比较误把 macOS Framework launcher 当实际进程路径，修订后绑定确切 Framework executable 并实际通过 stage。没有改写旧失败回执或伪造时间。
+
+## 本次临时进程已收尾，不等于删除数据
+
+2026-12-28 18:28 前后，按原 owner 控制链完成本次临时资源退役。不是按 PID 猜测、批量 kill 或重启旧任务。
+
+| 资源 | 原始收尾结果 |
+|---|---|
+| Mac Connector | 原 connector exit130，owner 工具 session19926 exit0；原件为 `TERMINAL_COLLECTED`，errors 空 |
+| Tunnel-v6 | 原 SSH9755 与 observer9757 wait0/双EOF；退休观察为 `NO_LISTENER_OBSERVED`；外层 session90723 exit0 |
+| Gateway-v6 | task-only key 的 disable 已确认，server wait0/EOF/close；外层 session88849 exit0 |
+| 隔离 Hub | 原 server/SSH/owner 收集后为 `RETIRED`、errors 空；外层 session89311 exit0 |
+| Book stage | session12054 exit0；限定部署成功，不是运行模型 |
+| Book native | session18839 exit1；失败被保留，不标绿 |
+
+这里只报告本次有原始句柄的资源。W6 原任务没有被停止或重放；其最后已验原件仍为23批、68534轮、479738条事件，并不据此推断当前活性、完整容量或 W6 已完成。
+
+## 清理与后续条件
+
+本轮 `.test-artifacts/` 证据/缓存删除 **0**。18:33 左右重新核对，整个目录的分配量约 **7.0G**。此前九处约971.57MiB的历史候选中，七处现在已不存在；其删除者和删除时间没有本次证据，不能记为本轮清理成果。仍存在的两处为 `network-review-1217/host/.npm/_cacache`（269.27MiB）和 `network-review-1217/__pycache__`（24KiB），合计约 **269.29MiB**。这仅是九个既有候选的复查，不是对整个目录剩余内容的可删除认证。两处仍需原 owner 释放、依赖检查、删除前身份/占用复核，以及用户要求的完整闭环条件。没有把“未看到进程占用”当作 owner 释放。
+
+继续验收需要：修复后的真实 OpenCode/Claude 业务回路；当前有效的授权 AWS 连接；自然老化所涉三条测试消息的精确永久退役确认；真实24/48小时及其余各包退出证据。不能用旧票重放、模拟 APPROVE 或压缩时间替代。
+
+## 证据位置与可验证范围
+
+以下为本机 ignored 证据，不作为 Git 已包含原件的声称：
+
+- `.test-artifacts/w3-native-business-continuation-20261228/private-native-hub-v2/`
+- 同目录 `mac-native-connector-v4/`、`private-gateway-v6/`、`inference-tunnel-v6/`
+- 同目录 `book-native-stage-v10/result-independent-review.json` 及原 parent/transport receipts
+- 同目录 `book-native-business-af3b2963/main-result.json`
+- 同目录 `opencode-version-home-probe/`
+- `.test-artifacts/w6-book-capacity-safe-parent-20261227/accepted-original-batches-20261228-through23.json`
+
+未新增测试用例；真实 CLI/二进制调用、源码审查、构建、推送和业务通过分别报告，互不替代。

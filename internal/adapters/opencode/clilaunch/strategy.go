@@ -80,7 +80,7 @@ func (*Strategy) BuildCredentialless(model string) (providerlaunch.StrategyResul
 	return result, true, err
 }
 
-// Build 生成 bridge 投影（OAuth）或在 bridge 上叠加 OPENCODE_API_KEY（API Key）。
+// Build 生成原生凭据的 bridge 投影，或为静态 API Key 叠加 OPENCODE_API_KEY。
 func (*Strategy) Build(
 	binding accountapp.CredentialBinding,
 ) (providerlaunch.StrategyResult, error) {
@@ -90,17 +90,21 @@ func (*Strategy) Build(
 		return providerlaunch.StrategyResult{}, ErrInvalidBinding
 	}
 	values := map[string]string{}
+	kind := "oauth"
 	switch credential := binding.Credential().(type) {
 	case *accountcore.NativeCredential:
-		if credential == nil ||
-			credential.ProviderID() != providerID ||
-			!strings.EqualFold(credential.AuthKind(), "oauth") {
+		if credential == nil || credential.ProviderID() != providerID {
+			return providerlaunch.StrategyResult{}, ErrUnsupportedCredential
+		}
+		kind = strings.ToLower(strings.TrimSpace(credential.AuthKind()))
+		if kind != "oauth" && kind != "api-key" {
 			return providerlaunch.StrategyResult{}, ErrUnsupportedCredential
 		}
 	case *accountcore.StaticAPIKeyAuth:
 		if credential == nil || credential.ProviderID() != providerID {
 			return providerlaunch.StrategyResult{}, ErrUnsupportedCredential
 		}
+		kind = accountcore.StaticAPIKeyAuthKind
 		values["OPENCODE_API_KEY"] = credential.APIKey()
 	default:
 		return providerlaunch.StrategyResult{}, ErrUnsupportedCredential
@@ -121,10 +125,6 @@ func (*Strategy) Build(
 	environment, err := providerlaunch.NewEnvironmentPatch(values, unset)
 	if err != nil {
 		return providerlaunch.StrategyResult{}, fmt.Errorf("%w: 环境补丁无效", ErrBuildLaunchContext)
-	}
-	kind := "oauth"
-	if len(values) > 0 {
-		kind = accountcore.StaticAPIKeyAuthKind
 	}
 	descriptor, err := providerlaunch.NewCredentialDescriptor(kind, "")
 	if err != nil {

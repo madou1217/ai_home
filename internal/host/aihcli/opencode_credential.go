@@ -13,9 +13,9 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/providercli/sessionchat"
 )
 
-// ensureOpenCodeActiveCredential 把本次启动的账号切到 opencode 共享凭据库的 active 位。
+// ensureOpenCodeActiveCredential 把本次启动的 OAuth 账号切到共享凭据库的 active 位。
 //
-// opencode v2 忽略账号投影里的 auth.json，直接读共享 opencode.db 的 credential 表；
+// opencode v2 的 OAuth 登录使用共享 opencode.db 的 credential 表；
 // 不切换的话，后启动的账号会静默复用上一次激活账号的凭据（实测 #13 跑成了 #12）。
 // v1 布局继续走 auth.json，不做 db 操作。
 func (app *App) ensureOpenCodeActiveCredential(ctx context.Context, plan providerlaunch.LaunchPlan) error {
@@ -33,7 +33,11 @@ func (app *App) ensureOpenCodeActiveCredential(ctx context.Context, plan provide
 	}
 	credential, ok := spec.RevealCredential().(*accountcore.NativeCredential)
 	if !ok || credential == nil || !strings.EqualFold(strings.TrimSpace(credential.ProviderID()), "opencode") {
-		// API Key 账号由 OPENCODE_API_KEY 表达身份，没有 OAuth 行可切。
+		// 静态 API Key 不包含需要切换的原生 OAuth 行。
+		return nil
+	}
+	if !strings.EqualFold(strings.TrimSpace(credential.AuthKind()), "oauth") {
+		// 原生 API grant 使用自己的凭据投影，不能冒充 OAuth 或切换宿主登录行。
 		return nil
 	}
 	snapshot, err := authstore.SnapshotFromCredential(credential.Payload())

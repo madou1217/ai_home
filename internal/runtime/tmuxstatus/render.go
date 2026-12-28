@@ -57,21 +57,24 @@ func (d Data) EffectiveCLIID() string {
 	return "pool"
 }
 
-// ShortSessionID returns the first 8 alphanumerics of the native session id.
+// ShortSessionID returns 8 discriminating trailing alphanumerics of the native
+// session id. UUIDv7's leading 8 hex digits are the high bits of the millisecond
+// timestamp and stay identical for IDs minted within ~65s (e.g. /clear or /new),
+// so the random tail identifies the session visibly on screen.
 func (d Data) ShortSessionID() string {
-	var b strings.Builder
+	chars := make([]rune, 0, len(d.NativeID))
 	for _, r := range d.NativeID {
 		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
-			b.WriteRune(r)
-			if b.Len() >= 8 {
-				break
-			}
+			chars = append(chars, r)
 		}
 	}
-	if b.Len() == 0 {
+	if len(chars) == 0 {
 		return "…"
 	}
-	return b.String()
+	if len(chars) <= 8 {
+		return string(chars)
+	}
+	return string(chars[len(chars)-8:])
 }
 
 // DisplayTitle prefers a real session title and falls back to the project name.

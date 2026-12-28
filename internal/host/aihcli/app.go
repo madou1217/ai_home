@@ -150,12 +150,14 @@ type launchRunner interface {
 
 // App 持有单库、双模式规划器和 Provider Runtime 的一次进程生命周期。
 type App struct {
-	catalog           *providers.Catalog
-	aiHomeDir         string
-	accountStore      *sqliteaccount.Store
-	planner           launchPlanner
-	runner            launchRunner
-	permissionOptions permissionlaunch.Options
+	catalog      *providers.Catalog
+	aiHomeDir    string
+	accountStore *sqliteaccount.Store
+	planner      launchPlanner
+	runner       launchRunner
+	// gatewayCLIProviders 是本组合根实际注册的 Gateway Strategy Provider 集合。
+	gatewayCLIProviders map[string]bool
+	permissionOptions   permissionlaunch.Options
 	// cliLifecycle 提供官方 CLI 的安装/更新事实；缺失时保留原失败语义。
 	cliLifecycle providerCLILifecycle
 	// stdin/stdout 只用于缺失 CLI 时的交互式安装确认。
@@ -390,6 +392,10 @@ func New(ctx context.Context, options Options) (*App, error) {
 			gatewayStrategies = append(gatewayStrategies, strategy)
 		}
 	}
+	gatewayCLIProviders := make(map[string]bool, len(gatewayStrategies))
+	for _, strategy := range gatewayStrategies {
+		gatewayCLIProviders[strings.ToLower(strings.TrimSpace(strategy.ProviderID()))] = true
+	}
 	gatewayPlanner, err := providerlaunch.NewGatewayPlanner(providerlaunch.GatewayDependencies{
 		Accounts:   gatewayAccounts,
 		Strategies: gatewayStrategies,
@@ -471,6 +477,7 @@ func New(ctx context.Context, options Options) (*App, error) {
 			return nil, err
 		}
 		app.aiHomeDir = options.AIHomeDir
+		app.gatewayCLIProviders = gatewayCLIProviders
 		app.hostHomeDir = hostHomeDir
 		app.codexHomeDir = codexHomeDir
 		app.accountSettings = accountSettings
@@ -488,6 +495,7 @@ func New(ctx context.Context, options Options) (*App, error) {
 		return nil, err
 	}
 	app.aiHomeDir = options.AIHomeDir
+	app.gatewayCLIProviders = gatewayCLIProviders
 	app.accountStore = store
 	app.hostHomeDir = hostHomeDir
 	app.codexHomeDir = codexHomeDir
@@ -668,18 +676,22 @@ func (app *App) run(
 	if err := app.ensureProviderCLIInstalled(ctx, providerID); err != nil {
 		return err
 	}
+	explicitRelay := len(arguments) > 0 && arguments[0] == "relay"
 	// 不带账号编号的启动等价于"用宿主默认账号"（Node 入口一直是这个语义）。
-	// Go 侧原先只认 Relay，于是 codebuddy 等没有 Gateway Profile 的
-	// 家族会被直接拒绝。这里先尝试落到默认账号，失败再走原有 Relay 校验。
-	if intent.Mode() == providerlaunch.LaunchModeGatewayRelay && !supportedGatewayCLIProvider(intent.RelayProviderID()) {
+	// 当前客户端 CLI 没有注册 Gateway Strategy 时，裸启动先落到默认账号；
+	// 没有默认账号则进入缺失账号选择/登录流程，不能直接撞 StrategyNotFound。
+	if intent.Mode() == providerlaunch.LaunchModeGatewayRelay && !app.supportsGatewayClient(intent.ClientProviderID()) {
+		if explicitRelay {
+			return fmt.Errorf("%w: %s 不支持 Gateway Relay", ErrInvalidRunRequest, providerID)
+		}
 		if nativeIntent, ok := app.resolveDefaultAccountIntent(ctx, providerID, arguments); ok {
 			intent = nativeIntent
 		}
 	}
 	var endpoint providerlaunch.GatewayEndpoint
 	if intent.Mode() == providerlaunch.LaunchModeGatewayRelay {
-		if !supportedGatewayCLIProvider(intent.RelayProviderID()) {
-			if allowAccountRecovery && (len(arguments) == 0 || arguments[0] != "relay") {
+		if !app.supportsGatewayClient(intent.ClientProviderID()) {
+			if allowAccountRecovery && !explicitRelay {
 				if next, handled, recoverErr := app.recoverMissingBareLaunchAccount(ctx, providerID, arguments); handled {
 					if recoverErr != nil || next == nil {
 						return recoverErr
@@ -687,6 +699,9 @@ func (app *App) run(
 					return app.run(ctx, providerID, next, gateway, false)
 				}
 			}
+			return fmt.Errorf("%w: %s 没有可用账号（健康账号与默认账号均不可用）", ErrInvalidRunRequest, providerID)
+		}
+		if !supportedGatewayCLIProvider(intent.RelayProviderID()) {
 			return fmt.Errorf("%w: %s 没有可用账号（健康账号与默认账号均不可用）", ErrInvalidRunRequest, providerID)
 		}
 		endpoint, err = providerlaunch.NewGatewayEndpoint(gateway.BaseURL, gateway.ClientKey)
@@ -1130,10 +1145,17 @@ func SupportsNativeCLI(providerID string) bool {
 	return supportedNativeCLIProvider(providerID)
 }
 
-// supportedGatewayCLIProvider 与本组合根实际注册的 Gateway Strategy 保持一致。
-//
-// CodeBuddy 家族只支持显式 `aih codebuddy relay`：裸 `aih codebuddy` 仍由
-// bare_launch 选一个健康账号走 Native Direct，不能因为这里放开就改变默认语义。
+// supportsGatewayClient 报告该客户端 Provider 是否存在可执行的 Gateway Strategy。
+func (app *App) supportsGatewayClient(providerID string) bool {
+	if app == nil {
+		return false
+	}
+	return app.gatewayCLIProviders[strings.ToLower(strings.TrimSpace(providerID))]
+}
+
+// supportedGatewayCLIProvider 报告 Provider 合同的 go relay 承接能力（账号池/
+// 跨 Provider 固定账号作为目标是否合法）；客户端 CLI 能否走 Gateway Relay
+// 由组合根实际注册的 Strategy 决定（见 supportsGatewayClient）。
 func supportedGatewayCLIProvider(providerID string) bool {
 	// 以 Provider 合同的 go relay 承接能力为准：canonical（有完整上游适配器）或
 	// relay（同协议透传）都算可用。硬编码 codex/claude/gemini + CodeBuddy 家族

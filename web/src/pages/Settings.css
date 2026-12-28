@@ -954,7 +954,7 @@
 
 /* 设置页 AIH Server 选择器：普通 32px 控件外观（描边 + surface 底）。 */
 .settings-server-select-row {
-  margin-top: var(--space-6);
+  margin-top: var(--space-2);
 }
 .settings-server-select-trigger {
   width: 100% !important;
@@ -964,8 +964,8 @@
   display: flex !important;
   width: 100% !important;
   height: 36px !important;
-  padding: 0 var(--space-6) !important;
-  border-radius: 0 !important;
+  padding: 0 var(--space-4) !important;
+  border-radius: var(--hos-radius-xs) !important;
   border: 1px solid var(--color-border) !important;
   background: var(--color-surface-sunken) !important;
   font-family: var(--font-mono);

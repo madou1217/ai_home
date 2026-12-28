@@ -822,15 +822,15 @@ details > summary:hover {
   box-shadow: none !important;
 }
 .ant-switch.ant-switch-checked {
-  background: color-mix(in srgb, var(--color-accent) 22%, var(--color-surface-sunken)) !important;
-  box-shadow: inset 0 0 0 1px var(--color-accent), 0 0 10px color-mix(in srgb, var(--color-accent) 45%, transparent);
+  background: color-mix(in srgb, var(--color-accent) 24%, var(--color-surface-sunken)) !important;
+  box-shadow: inset 0 0 0 1px var(--color-accent), 0 0 10px color-mix(in srgb, var(--color-accent) 40%, transparent);
 }
 .ant-switch.ant-switch-checked .ant-switch-handle::before {
   background: var(--color-accent) !important;
   box-shadow: 0 0 6px var(--color-accent) !important;
 }
-.ant-switch .ant-switch-inner { font-family: var(--font-body); font-weight: 700; letter-spacing: 0.06em; }
-.ant-switch.ant-switch-checked .ant-switch-inner { color: var(--color-accent); }
+.ant-switch .ant-switch-inner { font-family: var(--font-mono); font-weight: 600; letter-spacing: 0.02em; }
+.ant-switch.ant-switch-checked .ant-switch-inner { color: var(--color-heading); }
 .ant-switch.ant-switch-disabled { opacity: 0.45; }
 
 /* Checkbox / Radio：方框；选中 = 青色描边 + 内发光（Radio 保留圆形但加辉光） */

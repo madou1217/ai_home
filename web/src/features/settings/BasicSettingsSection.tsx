@@ -96,9 +96,9 @@ export default function BasicSettingsSection() {
             />
           </SettingSection>
           <SwapSettingsCard />
+          <AttachmentStorageCard />
         </div>
       </div>
-      <AttachmentStorageCard />
     </div>
   );
 }

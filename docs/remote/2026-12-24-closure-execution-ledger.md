@@ -962,3 +962,15 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 原handoff仍8包未完整签收，W6资源/耗时、W7、真实长期窗口及生产门禁未关闭。本轮未改产品/同伴源码、未新增测试用例、未部署、未删除测试产物或工作树；后续仅新请求和新许可，不重放run4。
 
 证据根：`.test-artifacts/w6-cli-ab-20261227/`，包括`run4-diagnostic/`、`run4-cleanup-preflight/`、`run4-remote-cleanup/`、`run4-local-cleanup/`、`run4/parent-execution/parent-wait.json`、`run4-original-tool-session-wait.json`、`run4-local-cleanup-final-lock-check.json`及`measurement-v5/`。
+
+
+## 2026-12-28 run5 跨日真实故障收尾：新boot无信号源后检，不冒称容量通过
+
+- run5原request`fa402175-9312-4f4e-a90e-22737f21dcae`于12-27 21:13只派发一次。原SSH91406在12-27 22:41实际wait255/双EOF，stderr保留连接超时；原许可21:32到期，无延期。12-28接手时本机recorder91402/runner91405仍真实存活，未因旧lock或超时推断远端终态。
+- 新只读诊断原件16513B，SHA256`cbd271575b7e28ad13262e07f451f6bc490933aa06d2e102a14644acded952b5`。目录可见01/02结果，内嵌02有原wait0/完整输出；03首次capacity观察在后代`/proc/31403/exe` ENOENT，未见03-result。**没有可签收的capacity结果；原native wait未恢复**。v5原Popen局部分支未覆盖该后代，不能将这次实测写成v5修复通过。
+- 12-28 09:56新request`fe1db396-6861-41be-903a-6d4c73d068ac`只做无信号源后检。当前boot为`33a2bb6f-03ed-4bdd-98cd-951d08f3820f`，与原boot不同；44源/12历史仍与原合同及两次前后像完全一致。四个目录锁和原claim实际取得/释放、25条close成功，远端零信号/零产品调用/零持久文件写入。独审`PASS_NO_SIGNAL_SOURCE_POSTFLIGHT`，SHA256`4afdf7e39cadeef8e49bd81a4b13327ad0336ff4ed231563d706bc67d5ac55a6`。这不伪造原owner wait或pidfd退出证明。
+- 12-28 10:02新local request`7b6cda15-c606-4a26-b035-e7bc72fb3bf9`经本次postflight与真实SSH255/EOF、新源码数据独审及单次票，只结束runner91405；未信号parent91402/SSH91406/组。原recorder实际取得wait-9/双EOF，原工具session6772实际exit1；缺transport-final错误仍保留。最终指定PID不在、原本机claim同identity可排他取放且未改。独审`PASS_ABNORMAL_CLEANUP_NOT_MEASUREMENT`，SHA256`926cd613cf8c03d7e0b4c43c3f5b731d11578b348cc64a77ab211aa44e716518`。
+- v6仅准备新的SOURCE_ONLY候选：拟对同一次调用内已完整登记的真实后代做窄exe ENOENT partial，并诚实分离新boot门禁与旧upload/owner/observation历史；不把源码或后检通过升级为运行许可/实测。**当前没有v6运行结果。**旧run5、旧票、原stderr、未知wait及此前拒绝源码全部保留。
+- Book与自然窗口本轮仅复核已落盘资料，未发现比18:00快照更新的可验收终态；旧任务当前存活/未收回结果仍UNKNOWN。自然消息退役确认及24h门禁未因跨日自动通过。原handoff包状态无提升，W6/W7/长期与生产仍未闭合；未改产品/同伴源码、未新增测试用例、未部署、未删除测试产物或工作树。
+
+证据根：`.test-artifacts/w6-cli-ab-20261227/`，`run5-diagnostic-20261228/`、`run5-postflight-20261228/`、`run5-local-cleanup-20261228/`、`run5/parent-execution/parent-wait.json`、`run5-original-tool-session-wait-20261228.json`、`run5-local-cleanup-final-lock-check-20261228.json`及`measurement-v6/`。

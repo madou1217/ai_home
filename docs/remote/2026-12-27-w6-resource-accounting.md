@@ -420,3 +420,11 @@ regular-FD逻辑length/allocated聚合由observer按`(dev,ino)`去重产生；�
 - 本次新remote/local cleanup均独审闭合，源44项/历史12项完整前后相等；原SSH **9**、runner **-9**、原工具 **1**、缺terminal错误原样保留，锁释放及指定进程退出有实证。异常收尾不是资源验收。
 - v5限定原Popen同一对象/句柄/身份，仅exe ENOENT可记partial；预算耗尽停止派发仍等待真实wait/EOF。Halley源码审查通过，不等于实际修复或资源对照通过；原22调用/18capacity范围未增减。
 - 证据见`.test-artifacts/w6-cli-ab-20261227/{run4-diagnostic,run4-remote-cleanup,run4-local-cleanup,measurement-v5}/`；完整W6/W7/长期/生产门禁和无删除边界不变。
+
+
+## 2026-12-28 run5新证据与原始未知边界
+
+- run5两条前置命令已有结果文件，02原wait0可核；首次capacity的后代exe观察仍失败，无完整capacity验收。原SSH后来wait255/连接超时，不能把它理解为产品容量错误或远端已退出。
+- 新boot下无信号postflight实证原44源/12历史未变、四锁/claim可取得释放；独审通过。原native/owner wait仍UNKNOWN，不按新boot重建旧单调时间。
+- 本机旧等待链按独立新票收尾，原SSH255、runner-9、工具1及缺terminal错误保留；只闭合本次异常清理，不闭合W6资源/性能。v6候选尚无真实运行结果。
+- Book旧18:00快照、自然确认与有效24h不因日历经过自动通过；证据不删，产品/同伴代码不改，生产不发布。新运行仍需独立审查、新boot/源/工具核验及新单次许可，不重放旧票。

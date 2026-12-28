@@ -338,7 +338,8 @@ func TestHistoryRankingPrefersFrequent(t *testing.T) {
 }
 
 func TestCommandPositionPrefixReturnsAllMatches(t *testing.T) {
-	candidates := resolveCompletion([]string{"code"}, resolverForTest())
+	// 用 cod 而非 code：code 在装有 VS Code CLI 的机器上是真实 PATH 命令，会命中 ExternalCommand 外部命令简写。
+	candidates := resolveCompletion([]string{"cod"}, resolverForTest())
 	values := candidateValues(candidates)
 	joined := strings.Join(values, ",")
 	for _, wanted := range []string{"codex", "codebuddy", "codebuddycn"} {
@@ -350,7 +351,7 @@ func TestCommandPositionPrefixReturnsAllMatches(t *testing.T) {
 
 // 不存在的命令给了空格后，只返回提示，不再回退成文件候选。
 func TestUnknownCommandAfterSpaceReturnsHintOnly(t *testing.T) {
-	candidates := resolveCompletion([]string{"code", ""}, resolverForTest())
+	candidates := resolveCompletion([]string{"cod", ""}, resolverForTest())
 	if len(candidates) != 1 || candidates[0].Group != groupHint {
 		t.Fatalf("应只有一条提示，实际 %+v", candidates)
 	}
@@ -503,8 +504,8 @@ func TestSubcommandHistoryDoesNotDuplicateChild(t *testing.T) {
 // 不存在的命令即便历史里有同前缀整行，也只给可执行建议，不回退文件或历史。
 func TestUnknownCommandDoesNotFallBackToHistory(t *testing.T) {
 	context := resolverForTest()
-	context.historyEntries = []historyEntry{{Suffix: "code somefile.txt", Count: 6}}
-	candidates := resolveCompletion([]string{"code", ""}, context)
+	context.historyEntries = []historyEntry{{Suffix: "cod somefile.txt", Count: 6}}
+	candidates := resolveCompletion([]string{"cod", ""}, context)
 	if len(candidates) != 1 || candidates[0].Group != groupHint {
 		t.Fatalf("应只有提示：%+v", candidates)
 	}

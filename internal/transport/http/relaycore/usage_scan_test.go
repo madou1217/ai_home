@@ -65,21 +65,21 @@ func TestUsageScannerMergesAnthropicFrames(t *testing.T) {
 		"",
 	}, "\n\n")
 	usage, ok := scanUsage(t, payload)
-	// input 300 已包含缓存读写，直接采用；output 取两帧最大值 220。
+	// Anthropic wire 的 input_tokens 是非缓存部分：Canonical 总输入 = 300 + 100 + 50 = 450；output 取两帧最大值 220。
 	assertUsage(t, usage, ok, inference.UsageInput{
-		InputTokens:           300,
+		InputTokens:           450,
 		OutputTokens:          220,
 		CachedInputTokens:     100,
 		CacheWriteInputTokens: 50,
 	})
 }
 
-// 缓存大于输入时并入输入：否则领域模型校验失败，整条用量会丢。
+// Anthropic 非缓存 input_tokens 与缓存读写合成 Canonical 总输入（10 + 800 + 200 = 1010），否则领域模型校验失败会丢用量。
 func TestUsageScannerClampsCacheLargerThanInput(t *testing.T) {
 	payload := "data: {\"usage\":{\"input_tokens\":10,\"output_tokens\":5,\"cache_read_input_tokens\":800,\"cache_creation_input_tokens\":200}}\n\n"
 	usage, ok := scanUsage(t, payload)
 	assertUsage(t, usage, ok, inference.UsageInput{
-		InputTokens:           1000,
+		InputTokens:           1010,
 		OutputTokens:          5,
 		CachedInputTokens:     800,
 		CacheWriteInputTokens: 200,

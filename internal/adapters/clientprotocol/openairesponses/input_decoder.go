@@ -91,6 +91,9 @@ func (output *decodedInput) appendItem(raw json.RawMessage, field string) error 
 	switch {
 	case header.Type == "" && header.Role != "", header.Type == "message":
 		message, decodeErr := decodeMessageItem(raw, field)
+		if errors.Is(decodeErr, errSkipInputItem) {
+			return nil
+		}
 		if decodeErr != nil {
 			return inputItemError(decodeErr, field, header.Type)
 		}
@@ -196,6 +199,10 @@ func decodeMessageItem(raw json.RawMessage, field string) (inference.Message, er
 	if err != nil {
 		return inference.Message{}, err
 	}
+	if len(contents) == 0 {
+		// 模型在工具调用前可能只输出 "\n" 之类的空白 commentary 块；渲染回放时不能整轮 400。
+		return inference.Message{}, errSkipInputItem
+	}
 	if wireMessage.Phase == "" {
 		message, messageErr := inference.NewMessage(role, contents...)
 		if messageErr != nil {
@@ -243,6 +250,9 @@ func decodeMessageContents(raw json.RawMessage, field string) ([]inference.Conte
 		if err := json.Unmarshal(raw, &text); err != nil {
 			return nil, invalidField(field)
 		}
+		if strings.TrimSpace(text) == "" {
+			return nil, nil
+		}
 		content, err := inference.NewTextContent(inference.SanitizeBodyText(text))
 		if err != nil {
 			return nil, invalidField(field)
@@ -253,13 +263,16 @@ func decodeMessageContents(raw json.RawMessage, field string) ([]inference.Conte
 	if err := json.Unmarshal(raw, &blocks); err != nil || len(blocks) == 0 {
 		return nil, invalidField(field)
 	}
-	contents := make([]inference.Content, len(blocks))
+	contents := make([]inference.Content, 0, len(blocks))
 	for index, block := range blocks {
 		content, err := decodeContentBlock(block, fmt.Sprintf("%s[%d]", field, index))
+		if errors.Is(err, errBlankTextContent) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
-		contents[index] = content
+		contents = append(contents, content)
 	}
 	return contents, nil
 }
@@ -301,12 +314,19 @@ func decodeTextContent(raw json.RawMessage, field string) (inference.Content, er
 	case hasJSONValue(wireContent.Logprobs) && !isEmptyJSONArray(wireContent.Logprobs):
 		return nil, unsupportedField(field + ".logprobs")
 	}
-	content, contentErr := inference.NewTextContent(inference.SanitizeBodyText(wireContent.Text))
+	text := inference.SanitizeBodyText(wireContent.Text)
+	if strings.TrimSpace(text) == "" {
+		return nil, errBlankTextContent
+	}
+	content, contentErr := inference.NewTextContent(text)
 	if contentErr != nil {
 		return nil, invalidField(field + ".text")
 	}
 	return content, nil
 }
+
+// errBlankTextContent 标记纯空白文本块；由 decodeMessageContents 跳过而非整轮 400。
+var errBlankTextContent = errors.New("blank text content block")
 
 // decodeRefusalContent 解析历史 Assistant refusal 内容。
 func decodeRefusalContent(raw json.RawMessage, field string) (inference.Content, error) {

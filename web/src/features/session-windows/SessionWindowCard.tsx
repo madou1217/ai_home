@@ -3,6 +3,7 @@ import { message, Tooltip } from 'antd';
 import { CheckOutlined, CodeOutlined, CopyOutlined, FolderOutlined, SendOutlined, SnippetsOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import ProviderIcon from '@/components/chat/ProviderIcon';
+import { useSpringPop } from '@/hooks/use-spring-pop';
 import { writeClipboardText } from '@/utils/clipboard';
 import {
   entryCommand,
@@ -26,6 +27,8 @@ interface Props {
   updateSignal?: SessionUpdateSignal;
   onDiscuss: (item: SessionItem) => void;
   onOpen: (key: string) => void;
+  onFilterProvider: (provider: string) => void;
+  providerFiltered: boolean;
 }
 
 function prefersReducedMotion(): boolean {
@@ -44,9 +47,13 @@ const SessionWindowCard = memo(function SessionWindowCard({
   updateSignal,
   onDiscuss,
   onOpen,
+  onFilterProvider,
+  providerFiltered,
 }: Props) {
   const [copiedKey, setCopiedKey] = useState('');
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cardRef = useRef<HTMLElement | null>(null);
+  const actionsRef = useRef<HTMLDivElement | null>(null);
   const auraRef = useRef<HTMLSpanElement | null>(null);
   const beamRef = useRef<HTMLSpanElement | null>(null);
   const screenScanRef = useRef<HTMLSpanElement | null>(null);
@@ -69,6 +76,40 @@ const SessionWindowCard = memo(function SessionWindowCard({
   const terminalKey = item.Socket ? item.TerminalSessionKey : undefined;
   const protocolCap = item.Protocol?.targetKey ? item.Protocol : undefined;
   const runtimeLabel = item.Socket ? 'tmux' : protocolCap ? protocolCap.label : '原生会话';
+
+  useSpringPop(actionsRef, Boolean(copiedKey));
+
+  // 指针跟随的高光 spotlight：直接写 CSS 变量（rAF 合批），不触发 React 重渲染。
+  useEffect(() => {
+    const node = cardRef.current;
+    if (!node || prefersReducedMotion()) return undefined;
+    let raf = 0;
+    let pending: { x: number; y: number } | null = null;
+    const flush = () => {
+      raf = 0;
+      if (!pending) return;
+      node.style.setProperty('--spot-x', pending.x.toFixed(1) + 'px');
+      node.style.setProperty('--spot-y', pending.y.toFixed(1) + 'px');
+      node.style.setProperty('--spot-opacity', '1');
+      pending = null;
+    };
+    const onMove = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') return;
+      const rect = node.getBoundingClientRect();
+      pending = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+      if (!raf) raf = window.requestAnimationFrame(flush);
+    };
+    const onLeave = () => {
+      node.style.setProperty('--spot-opacity', '0');
+    };
+    node.addEventListener('pointermove', onMove, { passive: true });
+    node.addEventListener('pointerleave', onLeave, { passive: true });
+    return () => {
+      node.removeEventListener('pointermove', onMove);
+      node.removeEventListener('pointerleave', onLeave);
+      if (raf) window.cancelAnimationFrame(raf);
+    };
+  }, []);
 
   useEffect(() => () => {
     if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
@@ -195,45 +236,76 @@ const SessionWindowCard = memo(function SessionWindowCard({
     }
   }
 
+  const primaryAction = terminalKey
+    ? () => onOpen(terminalKey)
+    : protocolCap
+      ? () => onDiscuss(item)
+      : undefined;
+
   return (
     <article
+      ref={cardRef}
       className={`session-card hud-panel hud-panel--sm hud-card-lift${isFocus ? ' is-focus' : ''}`}
       data-flip-key={item.key}
       data-state={item.state}
       style={{ ['--provider-accent' as string]: providerAccent(item.Provider) }}
     >
+      <span className="session-card-spotlight" aria-hidden="true" />
       <span className="session-card-aura" ref={auraRef} aria-hidden="true" />
       <span className="session-card-beam" aria-hidden="true">
         <span className="session-card-beam-bolt" ref={beamRef} />
       </span>
 
       <header className="session-card-head">
-        <span className="session-card-provider">
-          <ProviderIcon provider={item.Provider} size={18} />
-          <span>{item.Provider || 'unknown'}</span>
-        </span>
+        <div className={`session-card-provider${providerFiltered ? ' is-filtered' : ''}`}>
+          <span className="session-card-provider-badge">
+            <ProviderIcon provider={item.Provider} size={18} />
+            <i
+              className={`session-card-provider-led session-card-provider-led--${item.state}${item.state === 'working' ? ' is-live' : ''}`}
+              aria-hidden="true"
+            />
+          </span>
+          <button
+            type="button"
+            className="session-card-provider-name"
+            aria-pressed={providerFiltered}
+            title={providerFiltered ? `取消按 ${item.Provider} 筛选` : `点击只显示 ${item.Provider} 会话`}
+            onClick={() => onFilterProvider(item.Provider)}
+          >
+            {item.Provider || 'unknown'}
+          </button>
+        </div>
         <span ref={statusRef} className={`session-card-status session-card-status--${item.state}`}>
           <i className={`status-dot status-dot--${item.state}`} aria-hidden="true" />
           {item.stateLabel}
         </span>
       </header>
 
-      <h2 className="session-card-title" title={item.title}>{item.title}</h2>
+      <h2 className="session-card-title" title={primaryAction ? item.title + '（点击直接进入）' : item.title}>
+        {primaryAction ? (
+          <button type="button" className="session-card-title-btn" onClick={primaryAction}>
+            <span className="session-card-title-text">{item.title}</span>
+            <span className="session-card-title-arrow" aria-hidden="true">↗</span>
+          </button>
+        ) : item.title}
+      </h2>
 
       <div className="session-card-meta">
-        <span className="session-card-project" title={item.projectPath || '未指定目录'}>
+        <span className="session-card-chip session-card-project" title={item.projectPath || '未指定目录'}>
           <FolderOutlined />
           {item.projectName}
         </span>
-        <span>{item.accountLabel}</span>
-        <span>{runtimeLabel}</span>
+        <span className="session-card-chip">{item.accountLabel}</span>
+        <span className="session-card-chip">{runtimeLabel}</span>
         {item.Socket && protocolCap ? <span className="session-card-protocol">{protocolCap.label}</span> : null}
       </div>
 
       <div className="session-card-screen" aria-label={sourceLabel || '实时内容'}>
         <span className="session-card-screen-scan" ref={screenScanRef} aria-hidden="true" />
         <div className="session-card-screen-head">
+          <span className="session-card-term-dots" aria-hidden="true"><i /><i /><i /></span>
           <span className="session-card-screen-label">
+            <span className="session-card-prompt-sign" aria-hidden="true">❯</span>
             {sourceLabel || '实时内容'}
             {item.state === 'working' ? <i className="session-card-live" aria-label="正在输出" /> : null}
           </span>
@@ -256,6 +328,12 @@ const SessionWindowCard = memo(function SessionWindowCard({
               </div>
             ))
           )}
+          {item.state === 'working' && (
+            <div className="session-card-prompt-line" aria-hidden="true">
+              <span>❯</span>
+              <i className="session-card-block-cursor" />
+            </div>
+          )}
         </div>
       </div>
 
@@ -266,7 +344,7 @@ const SessionWindowCard = memo(function SessionWindowCard({
         >
           {nativeId || '无原生会话 ID'}
         </span>
-        <div className="session-card-actions">
+        <div ref={actionsRef} className="session-card-actions">
           {nativeId && (
             <Tooltip title="复制原生会话 ID">
               <Button

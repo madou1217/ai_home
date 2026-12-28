@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Input, Select, Space } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
+import { Input, Select } from 'antd';
+import type { InputRef } from 'antd/es/input/Input';
+import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import AnimatedValue from '@/components/ui/AnimatedValue';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import PageScaffold from '@/components/ui/PageScaffold';
-import SettingStatusTag from '@/components/ui/SettingStatusTag';
 import HudStateView from '@/components/hud/HudStateView';
+import LiquidSegmented from '@/components/ui/LiquidSegmented';
 import HudSkeleton from '@/components/ui/HudSkeleton';
 import { useOpenSessionTerminal } from '@/features/web-terminal/use-open-session-terminal';
 import { useDeviceOperationScope, useActiveDeviceScope } from '@/hooks/use-device-operation-scope';
@@ -25,6 +26,23 @@ import {
   type SessionState,
 } from './session-window';
 import './SessionWindows.css';
+
+type WindowStateFilter = 'all' | 'working' | 'waiting' | 'idle' | 'warning';
+
+function matchesStateFilter(item: SessionItem, filter: WindowStateFilter): boolean {
+  switch (filter) {
+    case 'working':
+      return item.state === 'working';
+    case 'waiting':
+      return item.state === 'waiting';
+    case 'idle':
+      return item.state === 'idle' || item.state === 'online';
+    case 'warning':
+      return item.state === 'failed' || item.state === 'interrupted';
+    default:
+      return true;
+  }
+}
 
 interface SessionSnapshot {
   state: SessionState;
@@ -102,6 +120,8 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [provider, setProvider] = useState('');
+  const [stateFilter, setStateFilter] = useState<WindowStateFilter>('all');
+  const searchInputRef = useRef<InputRef | null>(null);
   const [opening, setOpening] = useState('');
   const [discussion, setDiscussion] = useState<SessionItem>();
   const [lastSyncedAt, setLastSyncedAt] = useState(() => initialCache?.syncedAt ?? 0);
@@ -253,15 +273,38 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
     return () => anim.cancel();
   }, [syncSeq]);
 
+  // 按 '/' 聚焦搜索框（输入态 / 组合键 / 富文本内不劫持）
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
+      event.preventDefault();
+      searchInputRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const handleToggleStateFilter = useCallback((next: WindowStateFilter) => {
+    setStateFilter((current) => (current === next ? 'all' : next));
+  }, []);
+
+  const handleFilterProvider = useCallback((target: string) => {
+    if (!target) return;
+    setProvider((current) => (current === target ? '' : target));
+  }, []);
+
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return items.filter((item) => !provider || item.Provider === provider)
+    return items.filter((item) => matchesStateFilter(item, stateFilter))
+      .filter((item) => !provider || item.Provider === provider)
       .filter((item) => !needle || [
         item.title, item.Name, item.NativeID, item.Provider, item.projectPath, item.accountLabel,
         item.AccountRef, item.latestMessage, item.preview.map((entry) => entry.Text).join(' '),
       ].join(' ').toLowerCase().includes(needle))
       .sort((a, b) => compareSessionItems(a, b, focusSessionKey));
-  }, [items, provider, query, focusSessionKey]);
+  }, [items, provider, query, stateFilter, focusSessionKey]);
 
   const flipSignature = filtered.map((item) => item.key).join('\n');
   const gridRef = useFlipReorder<HTMLElement>(flipSignature);
@@ -270,6 +313,16 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
   const workingCount = items.filter((item) => item.state === 'working').length;
   const waitingCount = items.filter((item) => item.state === 'waiting').length;
   const warningCount = items.filter((item) => item.state === 'failed' || item.state === 'interrupted').length;
+  const idleCount = items.length - workingCount - waitingCount - warningCount;
+
+  const segDot = (kind: string) => <i className={'session-seg-dot session-seg-dot--' + kind} aria-hidden="true" />;
+  const segLabel = (kind: string, text: string, count: number) => (
+    <span className={'session-seg-label session-seg-label--' + kind}>
+      {segDot(kind)}
+      <span>{text}</span>
+      <b className="session-seg-count">{count}</b>
+    </span>
+  );
   const focusMissing = focusSessionKey && !items.some((item) => matchesWindow(item, focusSessionKey));
   const currentWindow = discussion && items.find((item) => item.key === discussion.key);
 
@@ -291,33 +344,89 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
       title="会话窗口"
       subTitle="只显示当前设备上仍在运行的会话。支持原生协议的窗口可直接协议介入，tmux 窗口可打开终端。"
       extra={(
-        <Space size={8} wrap>
-          <SettingStatusTag
-            status={workingCount > 0 ? 'applied' : 'unset'}
-            label={`运行中 ${workingCount}`}
-            compact
-            live={workingCount > 0 ? 'polite' : 'off'}
-          />
-          <SettingStatusTag
-            status={waitingCount > 0 ? 'dirty' : 'unset'}
-            label={`等待输入 ${waitingCount}`}
-            compact
-            live="off"
-          />
-          {warningCount > 0 && (
-            <SettingStatusTag status="error" label={`异常 ${warningCount}`} compact live="off" />
-          )}
+        <div className="session-attention-bar">
+          <div className="session-attention-capsules" role="group" aria-label="注意力概览（点击胶囊快速过滤）">
+            <button
+              type="button"
+              className={`session-attention-pill session-attention-pill--working${stateFilter === 'working' ? ' is-active' : ''}${workingCount === 0 ? ' is-quiet' : ''}`}
+              aria-pressed={stateFilter === 'working'}
+              onClick={() => handleToggleStateFilter('working')}
+            >
+              <i className="status-dot status-dot--working" aria-hidden="true" />
+              <span>运行中</span>
+              <strong>{workingCount}</strong>
+            </button>
+            <button
+              type="button"
+              className={`session-attention-pill session-attention-pill--waiting${stateFilter === 'waiting' ? ' is-active' : ''}${waitingCount === 0 ? ' is-quiet' : ''}`}
+              aria-pressed={stateFilter === 'waiting'}
+              onClick={() => handleToggleStateFilter('waiting')}
+            >
+              <span className="session-attention-half" aria-hidden="true">◐</span>
+              <span>待你处理</span>
+              <strong>{waitingCount}</strong>
+            </button>
+            <button
+              type="button"
+              className={`session-attention-pill session-attention-pill--idle${stateFilter === 'idle' ? ' is-active' : ''}`}
+              aria-pressed={stateFilter === 'idle'}
+              onClick={() => handleToggleStateFilter('idle')}
+            >
+              <span className="session-attention-hollow" aria-hidden="true">○</span>
+              <span>空闲</span>
+              <strong>{idleCount}</strong>
+            </button>
+            {warningCount > 0 && (
+              <button
+                type="button"
+                className={`session-attention-pill session-attention-pill--warning${stateFilter === 'warning' ? ' is-active' : ''}`}
+                aria-pressed={stateFilter === 'warning'}
+                onClick={() => handleToggleStateFilter('warning')}
+              >
+                <span aria-hidden="true">✕</span>
+                <span>异常</span>
+                <strong>{warningCount}</strong>
+              </button>
+            )}
+          </div>
           <Button icon={<ReloadOutlined />} loading={refreshing} onClick={() => void load(true)}>
             刷新
           </Button>
-        </Space>
+        </div>
       )}
     >
       <section className="session-list-toolbar hud-panel hud-panel--sm" aria-label="会话窗口筛选">
+        <div className="session-list-toolbar-top">
+          <LiquidSegmented<WindowStateFilter>
+            ariaLabel="按会话状态筛选"
+            value={stateFilter}
+            onChange={setStateFilter}
+            className="session-state-segmented"
+            options={[
+              { value: 'all', label: '全部', ariaLabel: `全部会话，共 ${items.length} 个` },
+              { value: 'working', label: segLabel('working', '运行中', workingCount), ariaLabel: `运行中，${workingCount} 个` },
+              { value: 'waiting', label: segLabel('waiting', '待你处理', waitingCount), ariaLabel: `待你处理，${waitingCount} 个` },
+              { value: 'idle', label: segLabel('idle', '空闲', idleCount), ariaLabel: `空闲，${idleCount} 个` },
+              { value: 'warning', label: segLabel('warning', '异常', warningCount), ariaLabel: `异常，${warningCount} 个` },
+            ]}
+          />
+          <div className="session-list-metrics" aria-label="窗口统计">
+            <span className="session-list-metric">
+              显示 <strong><AnimatedValue>{filtered.length}</AnimatedValue></strong> / {items.length}
+            </span>
+            <span className="session-list-sync" title="挂载、窗口重新可见或聚焦时自动同步；也可点击右上角刷新">
+              <i ref={syncDotRef} className="session-list-sync-dot" aria-hidden="true" />
+              <span>SYNC {formatSyncTime(lastSyncedAt)}</span>
+            </span>
+          </div>
+        </div>
         <div className="session-list-controls">
           <Input.Search
+            ref={searchInputRef}
             aria-label="搜索窗口"
-            placeholder="搜索窗口、项目、账号或实时内容"
+            placeholder="搜索会话、项目、账号或实时内容（按 / 快速聚焦）"
+            prefix={<SearchOutlined className="session-search-icon" />}
+            suffix={!query ? <kbd className="session-search-kbd" aria-hidden="true">/</kbd> : undefined}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             allowClear
@@ -328,18 +437,11 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
             onChange={setProvider}
             options={[{ value: '', label: '全部工具' }, ...providers.map((value) => ({ value, label: value }))]}
           />
-        </div>
-        <div className="session-list-metrics" aria-label="窗口统计">
-          <span className="session-list-metric">窗口 <strong><AnimatedValue>{items.length}</AnimatedValue></strong></span>
-          <span className="session-list-metric"><i className="status-dot status-dot--working" />运行中 <strong><AnimatedValue>{workingCount}</AnimatedValue></strong></span>
-          <span className="session-list-metric"><i className="status-dot status-dot--waiting" />等待输入 <strong><AnimatedValue>{waitingCount}</AnimatedValue></strong></span>
-          {warningCount > 0 && (
-            <span className="session-list-metric"><i className="status-dot status-dot--failed" />异常 <strong><AnimatedValue>{warningCount}</AnimatedValue></strong></span>
+          {provider && (
+            <Button size="small" onClick={() => setProvider('')} aria-label="清除工具筛选">
+              清除 {provider} 筛选
+            </Button>
           )}
-          <span className="session-list-sync" title="每 4 秒自动静默同步">
-            <i ref={syncDotRef} className="session-list-sync-dot" aria-hidden="true" />
-            <span>SYNC {formatSyncTime(lastSyncedAt)}</span>
-          </span>
         </div>
       </section>
 
@@ -370,7 +472,7 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
               title={items.length ? '没有匹配的窗口' : '当前设备没有活动窗口'}
               description={items.length ? '调整搜索关键词或工具筛选后重试。' : '启动 CLI / tmux 或支持原生协议的会话后将在此实时显示。'}
               extra={items.length ? (
-                <Button onClick={() => { setQuery(''); setProvider(''); }}>重置筛选</Button>
+                <Button onClick={() => { setQuery(''); setProvider(''); setStateFilter('all'); }}>重置筛选</Button>
               ) : undefined}
             />
           </div>
@@ -384,6 +486,8 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
             updateSignal={updateSignals[item.key]}
             onOpen={open}
             onDiscuss={setDiscussion}
+            onFilterProvider={handleFilterProvider}
+            providerFiltered={Boolean(provider) && provider === item.Provider}
           />
         ))}
       </section>

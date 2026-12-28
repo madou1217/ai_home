@@ -76,3 +76,47 @@
 Book控制面与SSH的成功，不能替代Book到Mac模型网关的真实通路。源码核对发现，直接反向转发现有整端口不能保持推理面与本机管理面的权限边界；该候选已在执行前阻断，未建立转发、未暴露凭据、未新建key或调用模型。
 
 下一步先核实并复用现有的强认证、仅推理接口入口；没有这样的产品入口时，在独立范围内补齐再验收，而不是用裸转发或放宽原生检查绕过。参考 `.test-artifacts/w3-private-gateway-route-20261228/`。全handoff及8个未完整闭环包的计数不变。
+
+
+## 7. 已合入源码对应的 Linux 原生 CLI 制品已构建
+
+2026-12-28 15:09，在现有隔离 worktree 以官方 `scripts/build-go-cli.js` 完成 Linux amd64 构建，原构建进程实际 wait0；未新增或运行测试用例。固定源码为 `bb7da47a5ae5681628fa6133bd29e64934137f88`，tree 为 `e0381426f4d3dc29ebb5a3105271b22ad8e85bf5`；与当前 main 的差异仅为后来提交的文档，没有混入共享工作区的登录模块改动。
+
+- `aih-go` 为 **75,018,400 B**，SHA256 `c006a170e90f9ba9aba73e39bad7cbdbda542f7102d013f9972e1ac7a66a6eb9`。
+- ELF64/x86-64、Go buildinfo 的 `GOOS=linux`、`GOARCH=amd64`、`CGO_ENABLED=0`、固定 vcs revision 与 `vcs.modified=false` 均已静态核对；旁附 BUILD_INFO。源码归档仅流式求 hash，没有复制或解包源码树。
+- **尚未把该新 CLI 传到 Book 或执行，不等于 native/ACP 或 W3 验收通过。** 原私有 OpenCode 2.4.3 安装与版本结果继续保留，不能替代这一新 CLI 的运行证据。
+
+证据：`.test-artifacts/w3-native-business-continuation-20261228/linux-cli-build-{manifest,result}.json`、`linux-cli-static-verification.json`、`linux-cli-buildinfo.txt`。
+
+## 8. 当前目录准入与受限入口方案的真实边界
+
+新的只读 GET 已收到本机账号第一页30条、37条全部来自 pool 的代理候选及156个模型广告；当前候选中没有 SSH/AWS 出口。旧本机 SQLite 仅选取 `ssh_connections` 的六个公开字段交叉核对，仍为3条且没有 AWS；没有扫描整库、读取凭据或据此宣称实例不存在。已有 `cp-1vcagwg` 的 `workspace ls` 真实 exit0、空列表；CLI 回显的 serverId 不用来证明远端身份或 native enrollment 已启用。
+
+私有 Gateway 的源码路线现已收敛为：只在新私有 Server 内创建非 master、具有 provider/model 白名单及正值准入限制的 managed key，Book 只接收这把下游 key；现役9527、其可写数据根和既有上游身份不变。当前固定源码中限流及 ScopedRoutes 确有实现，不能用已安装 CLI 的旧 help 将其说成“仅存储展示”；但**本轮尚未创建该 key 或运行该私有 Gateway**，不证明实际限制生效。没有原生 TTL，不把关闭进程或 token 窗口准入说成自动到期或精确预付成本上限。
+
+OpenCode 的正式自定义 provider/auth/config 消费链已完成源码交叉核对：不需要添加 shared gateway registry 或新 native bridge；真实 auth/config 须先于首次 DB bootstrap。Mac Connector session-store 的整文件更新存在跨进程并发边界，Book 也不保证自动存在 local profile；最终执行仍须冻结允许的状态写入、真实配置和原生审批链。
+
+证据：同目录 `current-admission-catalog.json`、`ssh-legacy-catalog-readonly.json`、`book-hub-workspace-list.*`、`dirac-architecture.json`、`opencode-consumption-plan.curie.json`、`architecture-safety.halley-v2.json`、`native-workspace-plan.gauss.json`。这些源码方案不授予执行权限，不当作已创建身份、已打通 SSH 或已发生模型调用。
+
+## 9. Book 新鲜状态与第20–22批原件已独立签收
+
+**15:13:47.550002（UTC+8）**，对同一个原任务的新只读观察确认 boot、supervisor743374/start1084033592、controller743376/start1084033597 均匹配且 live；batch0023 pid297943/start1093511605 在该时点匹配且 live，`supervisor-final.json` 当时不存在。handle 的131076行、b65537/c3和202/3000仅是自报，不当成数据库容量或最终退出证据。原外父41129实际 wait/reap runner41130为0，runner41130实际 wait SSH41132为0；两层双EOF、封口及本次runner的claim释放均已独审。未将外父自身的上层wait纳入该结论。
+
+随后仅收取原任务已有的第20–22批原件，没有重启或重放产品：
+
+| 批次 | 原 request start → 原 receipt last | 已验轮数 | 已验事件 |
+|---|---|---:|---:|
+| 20 | 57003 → 60003 | 3000 | 21000 |
+| 21 | 60003 → 63003 | 3000 | 21000 |
+| 22 | 63003 → 65537 | 2534 | 17738 |
+| 新增合计 | | **8534** | **59738** |
+
+15个成员共4,184,201B，长度/SHA256、gzip单成员CRC/ISIZE/末尾LF、逐轮七事件状态机、phase/endpoint/ID/ordinal/时间及receipt/stdout已独审；新增ID与前19批57,000个ID无交集，A/B身份与generation连续。至此原件和日志语义已验至22批，累计 **65,534轮、458,738事件、65,534个唯一exchange ID**，不误报成新增9000轮。
+
+收取链独审仅确认外父52549实际 wait/reap runner52556为0，runner52556实际 wait SSH52558为0，以及两层双EOF、封口与本次runner的claim收尾；不包含外父自身的上层wait，也不替代原producer/batch的完整退出或数据库容量签收。语义审查保留首次本地gzip偏移校验中止及修正说明，未修改原件或远端重跑。
+
+- 状态独审：`status-refresh-20261228-next/result-independent-review.json`，SHA256 `73e9ace27fa389652db4641d0d78d1d2a9826da25008a09eabd0a173bffe8ab1`。
+- 收取独审：`batches20-22-collection/transport-result-review.arendt.json`，SHA256 `30c2bd709ddb084818e9462badc95bc459304fed35cb81fa8eae04ebfb66e1f7`。
+- 语义独审：`batches20-22-collection/result-semantic-review.gauss.json`，SHA256 `c56875a92a52ef22841d5c6646484913a88f724751c4a0a42fdedcfdd4492cc3`。
+
+上述路径均相对 `.test-artifacts/w6-book-capacity-safe-parent-20261227/`；累计检查点为 `accepted-original-batches-20261228-through22.json`。**完整W6、W3和原交接仍开放，8包未完整闭环计数不变；没有清理历史证据、自然源或工作树。**

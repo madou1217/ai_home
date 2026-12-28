@@ -1055,3 +1055,10 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - W4真实读取Live/Linux两端既有管理snapshot，取得返回nodeId和有限公开投影；两端P2P enabled。Live peer4/路径47保留30省略17，Linux peer2/路径12保留12；没有把注册状态、私网listener或省略项冒充公网/现役路径证明。两次实际父wait0/reaped/双EOF，已分别限定独审；未调用会取消旧watch的sessions/health，也没有改trust、receiver或路径。
 - 当前Mac主Server专用SSH目录读取得到3条公共记录，原AWS目标匹配0，已限定独审。不推导全局无连接或实例离线；没有DNS/SSH/reconnect或猜ID。原Book任务和W6自然窗口没有重启、重放或取消。
 - 官方OpenCode2.4.3 Linux x64 baseline归档已下载并流式完整性复核，未落地解包/执行或远端安装；不降低native版本要求，不复制Mac既存秘密、不伪造auth。完整边界与原件见[运行时准入推进](2026-12-28-runtime-readiness-progress.md)。没有新增测试用例、部署或清理历史产物，原8包未完整闭环口径不变。
+
+
+## 2026-12-28 Linux原生CLI制品与Book第20–22批原件增量
+
+- 已合入bb7源码的Linux amd64 CLI在Mac经官方builder构建wait0并完成ELF/Go buildinfo静态核对；75,018,400B，SHA256 `c006a170e90f9ba9aba73e39bad7cbdbda542f7102d013f9972e1ac7a66a6eb9`。未部署或执行Book新CLI，未创建私有Gateway key或发生模型调用；配置/入口方案仅源码收敛，不等于真实W3回路。
+- 原Book任务15:13:47 +08:00的新观察为同boot/supervisor/controller及batch23 live；handle131076行仅自报。新单次只读收取并独审第20–22批15个原件：新增8534轮/59738事件（第22批2534轮），累计22批65534轮/458738事件/65534唯一ID。收取wait/EOF/claim与日志语义分开签收，原batch完整终态及数据库容量仍未签收；没有重启/重放、修改时钟或清理原件。
+- 新鲜目录与只读旧库交叉核对没有发现已配置AWS连接/SSH代理候选，不外推成实例不存在。完整W3/W6、原8个未闭环包及自然源/生产门禁均保留。固定证据、原始失败保留及独审hash详见[本日运行时与Book进展第7–9节](2026-12-28-opencode-runtime-and-book-progress.md)。

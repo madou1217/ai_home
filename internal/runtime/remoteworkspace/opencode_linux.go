@@ -783,12 +783,20 @@ var _ HarnessAdapter = openCodeAdapter{}
 var _ HarnessHandle = (*openCodeSession)(nil)
 
 func openCodeVersion(binary string) (string, error) {
+	// OpenCode initializes its XDG directories even for --version. Keep those
+	// writes isolated from both the filesystem root and the real account home.
+	home, err := os.MkdirTemp("", "aih-opencode-version-")
+	if err != nil {
+		return "", fmt.Errorf("create OpenCode version probe home: %w", err)
+	}
+	defer os.RemoveAll(home)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, "--version")
 	cmd.Dir = "/"
 	cmd.Env = []string{
-		"HOME=/",
+		"HOME=" + home,
 		"PATH=/usr/bin:/bin",
 		"OPENCODE_CONFIG_PROJECT_DISABLE=1",
 		"OPENCODE_DISABLE_AUTOUPDATE=1",

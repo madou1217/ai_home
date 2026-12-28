@@ -68,7 +68,9 @@ export function useModelUsageDashboard() {
   const { section, selectSection, rangeMode, range, provider, model, filterError,
     changeRange, changeProvider, changeModel, openLedger, resetFilters } = useUsageFilters();
   const overview = section === 'overview';
-  const [source, selectSource] = useUrlTab(['gateway', 'combined'] as const, 'gateway', 'scope');
+  // agy 原生 CLI 会话主要走直连本地记录；筛到 agy 且未显式选 scope 时默认看「含本地会话」。
+  const defaultSource = provider === 'agy' ? 'combined' : 'gateway';
+  const [source, selectSource] = useUrlTab(['gateway', 'combined'] as const, defaultSource, 'scope');
   const gatewayOnly = !overview || source === 'gateway';
   const scope = useRef(activeScope()).current;
   const query = useMemo(() => ({

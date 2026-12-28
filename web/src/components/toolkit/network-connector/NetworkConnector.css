@@ -123,7 +123,7 @@
   width: 22px;
   height: 22px;
   border: 1px solid var(--nc-line);
-  border-radius: 50%;
+  border-radius: var(--hos-radius-xs);
   font-size: 11px;
   flex-shrink: 0;
 }

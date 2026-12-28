@@ -8,11 +8,11 @@
 
 /* 自带深色底板的记号：深色下用 1px 中性描边勾出底板轮廓，不改品牌图形本身。 */
 :is([data-theme='dark'], .dark-theme, body.dark) img[data-provider-icon-dark='tile'] {
-  border-radius: 22%;
+  border-radius: 2px;
   box-shadow: 0 0 0 1px var(--color-border-strong);
 }
 
 :is([data-theme='dark'], .dark-theme, body.dark) img[data-provider-icon-dark='round'] {
-  border-radius: var(--hos-radius-pill, 9999px);
+  border-radius: 2px;
   box-shadow: 0 0 0 1px var(--color-border-strong);
 }

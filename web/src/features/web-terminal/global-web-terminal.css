@@ -44,14 +44,14 @@
   to {
     opacity: 0;
     transform: translate(var(--aih-terminal-tx, 0px), var(--aih-terminal-ty, 0px)) scale(var(--aih-terminal-sx, 1), var(--aih-terminal-sy, 1));
-    border-radius: 50%;
+    border-radius: var(--hos-radius-xs);
   }
 }
 @keyframes aih-terminal-expand {
   from {
     opacity: 0;
     transform: translate(var(--aih-terminal-tx, 0px), var(--aih-terminal-ty, 0px)) scale(var(--aih-terminal-sx, 1), var(--aih-terminal-sy, 1));
-    border-radius: 50%;
+    border-radius: var(--hos-radius-xs);
   }
   to { opacity: 1; transform: none; border-radius: var(--hos-radius-xs); }
 }
@@ -78,7 +78,7 @@
   width: 52px;
   height: 52px;
   border: 1px solid var(--color-border);
-  border-radius: 50%;
+  border-radius: var(--hos-radius-xs);
   background: var(--color-surface);
   color: var(--color-accent);
   cursor: pointer;

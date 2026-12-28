@@ -57,6 +57,7 @@ function SubagentTimelineCard({
         preview={vm.preview}
         meta={vm.headerMeta ? <span className={styles.headerMeta}>{vm.headerMeta}</span> : undefined}
         status={status}
+        running={item.status === 'running'}
         defaultOpen={item.status === 'running' || item.status === 'waiting_input'}
         dense={mobile}
         aria-label={`${vm.title} ${vm.preview}`}
@@ -102,6 +103,7 @@ function SubagentTimelineCard({
                   <section
                     key={target.threadId}
                     className={styles.targetCard}
+                    data-running={isRunning ? 'true' : undefined}
                     aria-label={target.nickname || `子代理 ${target.shortThreadId}`}
                   >
                     <header className={styles.targetHead}>

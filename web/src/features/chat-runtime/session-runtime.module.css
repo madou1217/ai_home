@@ -585,6 +585,29 @@
   box-shadow: inset 0 1px 0 var(--hud-glass-specular, transparent), var(--hud-glow-accent);
 }
 
+.composer[data-turn-active='true'] {
+  border-color: color-mix(in srgb, var(--color-accent) 62%, var(--color-border));
+  box-shadow:
+    inset 0 1px 0 var(--hud-glass-specular, transparent),
+    0 0 18px color-mix(in srgb, var(--color-accent) 22%, transparent);
+  animation: composerTurnPulse 2s var(--ease-in-out) infinite;
+}
+
+@keyframes composerTurnPulse {
+  0%, 100% {
+    border-color: color-mix(in srgb, var(--color-accent) 68%, var(--color-border));
+    box-shadow:
+      inset 0 1px 0 var(--hud-glass-specular, transparent),
+      0 0 18px color-mix(in srgb, var(--color-accent) 24%, transparent);
+  }
+  50% {
+    border-color: color-mix(in srgb, var(--hud-violet, var(--color-accent)) 45%, var(--color-border));
+    box-shadow:
+      inset 0 1px 0 var(--hud-glass-specular, transparent),
+      0 0 8px color-mix(in srgb, var(--color-accent) 10%, transparent);
+  }
+}
+
 /* 全局 HUD 输入样式（暗槽 + 聚焦环）在卡片内部取消：卡片本身承担聚焦反馈 */
 .composer :global(.ant-input),
 .composer :global(.ant-input):hover,
@@ -670,7 +693,7 @@
   height: 19px;
   padding: 0;
   border: 1px solid var(--color-border-strong);
-  border-radius: var(--hos-radius-pill);
+  border-radius: var(--hos-radius-xs);
   color: var(--color-muted-strong);
   background: var(--color-surface);
   box-shadow: none;
@@ -811,12 +834,20 @@
   cursor: not-allowed;
 }
 .sendButton:not(:disabled):hover { background: var(--color-accent); color: var(--color-on-accent); }
+.sendButton:not(:disabled):active { transform: scale(0.95); }
 .stopButton {
   color: var(--color-danger);
   border-color: color-mix(in srgb, var(--color-danger) 60%, transparent);
   background: color-mix(in srgb, var(--color-danger) 12%, transparent);
+  animation: stopBtnPulse 1.7s var(--ease-in-out) infinite;
 }
-.stopButton:hover { background: var(--color-danger); color: var(--hos-white); }
+.stopButton:hover { background: var(--color-danger); color: var(--hos-white); animation: none; }
+.stopButton:active { transform: scale(0.96); }
+
+@keyframes stopBtnPulse {
+  0%, 100% { box-shadow: 0 0 10px color-mix(in srgb, var(--color-danger) 30%, transparent); }
+  50% { box-shadow: 0 0 2px color-mix(in srgb, var(--color-danger) 8%, transparent); }
+}
 
 .slashSuggestions {
   position: absolute;

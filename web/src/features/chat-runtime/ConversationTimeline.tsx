@@ -219,7 +219,7 @@ export default function ConversationTimeline({
         />
       ))}
       {!presentation.progressItemId ? <div className={styles.turnProgressPlaceholder}>
-        <TurnProgress store={controller.store} />
+        <TurnProgress store={controller.store} variant="banner" provider={provider} />
       </div> : null}
       <TurnFeedback store={controller.store} actions={actions} readOnly={readOnly} />
       </div>

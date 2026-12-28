@@ -106,7 +106,7 @@
   height: 22px;
   margin-left: var(--space-3);
   border: 1px solid color-mix(in srgb, var(--color-accent) 35%, var(--color-border));
-  border-radius: 50%;
+  border-radius: var(--hos-radius-xs);
   color: color-mix(in srgb, var(--color-accent) 70%, var(--color-text));
   font-size: 14px;
   line-height: 1;

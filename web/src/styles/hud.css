@@ -398,6 +398,12 @@ details > summary:hover {
   );
 }
 
+.ant-btn.ant-btn-circle,
+.ant-btn.ant-btn-round,
+.ant-btn.ant-btn-icon-only {
+  border-radius: 2px !important;
+}
+
 .ant-btn-primary:not(:disabled):not(.ant-btn-dangerous):not(.ant-btn-background-ghost) {
   position: relative;
   overflow: hidden;
@@ -1202,7 +1208,7 @@ textarea.ant-input { font-family: var(--font-body); }
   font-family: var(--font-mono);
   font-weight: 700;
 }
-.ant-avatar.ant-avatar-circle { border-radius: 50% !important; }
+.ant-avatar.ant-avatar-circle { border-radius: 2px !important; }
 
 /* Divider：发丝线；带文字时文字做 HUD 标签 */
 .ant-divider { border-block-start-color: var(--color-border) !important; }

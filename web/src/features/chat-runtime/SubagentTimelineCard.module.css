@@ -146,6 +146,26 @@
   font-size: var(--text-sm);
 }
 
+.targetCard[data-running='true'] {
+  border-color: color-mix(in srgb, var(--color-accent) 48%, var(--color-border));
+  box-shadow: 0 0 12px color-mix(in srgb, var(--color-accent) 16%, transparent);
+}
+
+.targetCard[data-running='true'] .targetIcon {
+  animation: subagentTargetPulse 1.6s var(--ease-in-out) infinite;
+}
+
+@keyframes subagentTargetPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .targetCard[data-running='true'] .targetIcon {
+    animation: none;
+  }
+}
+
 .targetName {
   font-family: var(--font-mono);
   font-size: var(--text-xs);

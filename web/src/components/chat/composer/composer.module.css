@@ -692,7 +692,7 @@
   justify-content: center;
   width: 24px;
   height: 24px;
-  border-radius: var(--hos-radius-pill);
+  border-radius: var(--hos-radius-xs);
   background: var(--color-surface-muted);
   color: var(--color-muted-strong);
   font-size: var(--hos-text-caption);

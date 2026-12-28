@@ -44,6 +44,8 @@ interface EventBlockProps {
   /** 是否可折叠，默认 true。为 false 时常驻展开、无箭头 */
   collapsible?: boolean;
   defaultOpen?: boolean;
+  /** 是否处于运行/思考中，开启顶部能量扫描轨与图标呼吸 */
+  running?: boolean;
   /** 受控展开 */
   open?: boolean;
   onOpenChange?: (next: boolean) => void;
@@ -62,7 +64,17 @@ interface EventBlockProps {
 /** 状态徽章（可单独使用） */
 export const StatusBadge = ({ label, tone = 'neutral', dot = false }: EventStatus) => (
   <span className={styles.badge} data-tone={tone}>
-    {dot ? <span className={styles.badgeDot} aria-hidden="true" /> : null}
+    {dot ? (
+      tone === 'running' ? (
+        <span className={styles.badgeWave} aria-hidden="true">
+          <i />
+          <i />
+          <i />
+        </span>
+      ) : (
+        <span className={styles.badgeDot} aria-hidden="true" />
+      )
+    ) : null}
     {label}
   </span>
 );
@@ -80,6 +92,7 @@ function EventBlock({
   status,
   collapsible = true,
   defaultOpen = false,
+  running = false,
   open,
   onOpenChange,
   dense = false,
@@ -93,6 +106,7 @@ function EventBlock({
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
   const isControlled = open !== undefined;
   const isOpen = collapsible ? (isControlled ? open : internalOpen) : true;
+  const isRunning = Boolean(running || status?.tone === 'running');
   const hasBody = children != null && children !== false;
   const clickable = collapsible && hasBody;
 
@@ -111,6 +125,7 @@ function EventBlock({
       data-tone={tone}
       data-open={isOpen ? 'true' : 'false'}
       data-dense={dense ? 'true' : 'false'}
+      data-running={isRunning ? 'true' : undefined}
       aria-label={ariaLabel}
     >
       <HeaderTag

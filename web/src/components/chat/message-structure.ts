@@ -12,7 +12,7 @@ export type MessageBlock =
   | { type: 'tool_use'; name: string; body: string; result?: string }
   | { type: 'tool_group'; items: ToolItem[] }
   | { type: 'thinking'; value: string }
-  | { type: 'tag'; name: string; value: string; orphanClose?: boolean };
+  | { type: 'tag'; name: string; value: string; attrs?: Record<string, string>; orphanClose?: boolean };
 
 export type StructuredTaskStatus =
   | 'pending'
@@ -68,28 +68,144 @@ export function decodeMessageStructureEntities(value: string) {
     .replace(/&amp;/g, '&');
 }
 
+const ISOLATED_XML_TAGS = new Set([
+  'oai-mem-citation',
+  'task-notification',
+  'proposed_plan',
+  'thinking',
+  'request_user_input',
+  'AskUserQuestion',
+  'answers',
+  'answer',
+  'background-result',
+  'system-update',
+  'untrusted_objective',
+  'fork-notice',
+  'system-reminder',
+  'system-message',
+  'environment_context',
+  'shell',
+  'local-command-stdout',
+  'command-name',
+  'command-message',
+  'command-args',
+  'skill_content'
+]);
+
+const ISOLATED_XML_TAGS_LOWER = new Set(Array.from(ISOLATED_XML_TAGS, (tag) => tag.toLowerCase()));
+
+function findInlineKnownOpenTag(line: string): { index: number; tagName: string } | null {
+  const match = line.match(/<([a-zA-Z][a-zA-Z0-9_-]*)(?=[\s>])/g);
+  if (!match) return null;
+  let searchFrom = 0;
+  for (const token of match) {
+    const tagName = token.slice(1);
+    const idx = line.indexOf(token, searchFrom);
+    if (idx < 0) continue;
+    searchFrom = idx + token.length;
+    if (ISOLATED_XML_TAGS_LOWER.has(tagName.toLowerCase())) {
+      return { index: idx, tagName };
+    }
+  }
+  return null;
+}
+
 export function isolateStructuredXmlTags(content: string) {
   const raw = String(content || '');
-  const tagNames = [
-    'oai-mem-citation',
-    'task-notification',
-    'proposed_plan',
-    'thinking',
-    'request_user_input',
-    'AskUserQuestion',
-    'answers',
-    'answer'
-  ];
-  const tagPattern = tagNames.join('|');
-  const escapedPattern = new RegExp(`(^|\\n)[\\t ]*&lt;(${tagPattern})(?:\\s+[^&]*?)?&gt;[\\s\\S]*?&lt;\\/\\2&gt;(?=[\\t ]*(?:\\n|$))`, 'gi');
-  const plainPattern = new RegExp(`(^|\\n)[\\t ]*<(${tagPattern})(?:\\s+[^>]*)?>[\\s\\S]*?<\\/\\2>(?=[\\t ]*(?:\\n|$))`, 'gi');
-  const doubleEscapedPattern = new RegExp(`(^|\\n)[\\t ]*&amp;lt;(${tagPattern})(?:\\s+[^&]*?)?&amp;gt;[\\s\\S]*?&amp;lt;\\/\\2&amp;gt;(?=[\\t ]*(?:\\n|$))`, 'gi');
+  if (!raw.includes('<') && !raw.includes('&lt;') && !raw.includes('&amp;lt;')) {
+    return raw;
+  }
 
-  // 只解码独立行上的结构化 XML 块，避免正文里提到标签名时跨段误吞后续引用块。
-  return raw
-    .replace(doubleEscapedPattern, (match, prefix) => `${prefix}\n${decodeMessageStructureEntities(decodeMessageStructureEntities(match.slice(String(prefix || '').length)))}\n`)
-    .replace(escapedPattern, (match, prefix) => `${prefix}\n${decodeMessageStructureEntities(match.slice(String(prefix || '').length))}\n`)
-    .replace(plainPattern, (match, prefix) => `${prefix}\n${match.slice(String(prefix || '').length)}\n`);
+  const lines = raw.split('\n');
+  const out: string[] = [];
+  let inCodeBlock = false;
+  let openOuterTag: string | null = null;
+  let openHeaderPending = false;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const originalLine = lines[i];
+    if (originalLine.trimStart().startsWith('```')) {
+      inCodeBlock = !inCodeBlock;
+      out.push(originalLine);
+      continue;
+    }
+    if (inCodeBlock) {
+      out.push(originalLine);
+      continue;
+    }
+
+    const decodedOnce = decodeMessageStructureEntities(originalLine);
+    const candidate = originalLine.includes('&lt;') || originalLine.includes('&amp;lt;')
+      ? (originalLine.includes('&amp;lt;') ? decodeMessageStructureEntities(decodedOnce) : decodedOnce)
+      : originalLine;
+
+    if (openOuterTag) {
+      const lowerTag = openOuterTag.toLowerCase();
+      if (openHeaderPending) {
+        if (/\bcommand\s*=\s*"/i.test(candidate)) {
+          if (/"\s*>/.test(candidate)) openHeaderPending = false;
+        } else if (candidate.includes('>')) {
+          openHeaderPending = false;
+        }
+      }
+      const closePattern = new RegExp(`</${lowerTag}>`, 'i');
+      const closeMatch = !openHeaderPending ? closePattern.exec(candidate) : null;
+      if (closeMatch && closeMatch.index != null) {
+        const endPos = closeMatch.index + closeMatch[0].length;
+        const beforeClose = candidate.slice(0, endPos);
+        const afterClose = candidate.slice(endPos).trim();
+        out.push(beforeClose);
+        openOuterTag = null;
+        openHeaderPending = false;
+        if (afterClose) {
+          out.push('');
+          // Process trailing text on the same line on next check via splitting inline tags.
+          out.push(afterClose);
+        } else {
+          out.push('');
+        }
+      } else {
+        out.push(candidate);
+      }
+      continue;
+    }
+
+    const found = findInlineKnownOpenTag(candidate);
+    if (!found) {
+      out.push(originalLine);
+      continue;
+    }
+
+    const prefix = candidate.slice(0, found.index);
+    const rest = candidate.slice(found.index);
+    const lowerTag = found.tagName.toLowerCase();
+    const closeToken = `</${lowerTag}>`;
+    const closeIdx = rest.toLowerCase().indexOf(closeToken);
+
+    if (prefix.trim()) {
+      out.push(prefix.trimEnd());
+      out.push('');
+    }
+
+    if (closeIdx >= 0 && rest.indexOf('>') < closeIdx) {
+      const endPos = closeIdx + closeToken.length;
+      out.push(rest.slice(0, endPos));
+      const suffix = rest.slice(endPos).trim();
+      out.push('');
+      if (suffix) out.push(suffix);
+      continue;
+    }
+
+    out.push(rest);
+    openOuterTag = found.tagName;
+    if (/\bcommand\s*=\s*"/i.test(rest)) {
+      openHeaderPending = !/"\s*>/.test(rest);
+    } else {
+      openHeaderPending = !rest.includes('>');
+    }
+  }
+
+  return out.join('\n');
 }
 
 function mergeAdjacentToolBlocks(blocks: MessageBlock[]): MessageBlock[] {

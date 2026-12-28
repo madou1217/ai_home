@@ -1005,7 +1005,7 @@
   color: var(--color-accent);
   background: radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--color-accent) 16%, transparent), transparent 70%);
   border: 1px solid color-mix(in srgb, var(--color-accent) 30%, var(--color-border));
-  border-radius: 50%;
+  border-radius: var(--hos-radius-xs);
   box-shadow: var(--hud-glow-accent);
 }
 

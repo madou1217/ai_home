@@ -45,6 +45,7 @@ function TimelineItemView({
   const filePaths = useMemo(() => collectTimelineFileReferences(item), [item]);
   if (item.kind === 'message') {
     const messageContent = item.content ?? '';
+    const isStreaming = item.detail.role === 'assistant' && (item.status === 'running' || item.status === 'pending');
     return (
       <MessageBubble
         message={{
@@ -55,7 +56,9 @@ function TimelineItemView({
           effort: item.detail.effort,
           images: item.detail.images ? [...item.detail.images] : undefined,
           metrics: item.detail.metrics,
+          pending: isStreaming && !messageContent.trim(),
         }}
+        streaming={isStreaming}
         provider={provider}
         showProviderMetadata={Boolean(projectPath)}
         session={{ projectPath }}
@@ -71,9 +74,11 @@ function TimelineItemView({
   if (item.kind === 'reasoning') {
     const value = reasoningText(item);
     if (!value.trim()) {
-      const label = reasoningRunning ? '正在思考…'
-        : item.status === 'failed' ? '思考失败'
-          : item.status === 'cancelled' ? '思考已取消' : '';
+      if (reasoningRunning) {
+        return <ThinkingBlock value="" mobile={mobile} running meta={progress} />;
+      }
+      const label = item.status === 'failed' ? '思考失败'
+        : item.status === 'cancelled' ? '思考已取消' : '';
       return label || progress ? (
         <div className={styles.runtimeNotice} role="status" aria-live="polite" data-danger={item.status === 'failed'}>
           {progress || label}
@@ -110,6 +115,7 @@ function TimelineItemView({
         title={presentation.title}
         preview={presentation.preview}
         status={statusPresentation(item)}
+        running={item.status === 'running'}
         defaultOpen={item.status === 'running' || item.status === 'waiting_input'}
         dense={mobile}
       >

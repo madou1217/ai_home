@@ -452,7 +452,7 @@
   padding: 0 5px;
   border: 1px solid var(--color-border);
   border-bottom-width: 2px;
-  border-radius: 3px;
+  border-radius: 2px;
   background: var(--color-surface-muted);
   color: var(--color-muted-strong);
 }

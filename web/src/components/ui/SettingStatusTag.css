@@ -40,6 +40,18 @@
 
 .hos-setting-status-tag--saving {
   --hos-status-tone: var(--color-accent);
+  animation: settingStatusPulse 1.8s var(--ease-in-out) infinite;
+}
+
+@keyframes settingStatusPulse {
+  0%, 100% {
+    box-shadow: 0 0 10px color-mix(in srgb, var(--color-accent) 28%, transparent);
+    border-color: color-mix(in srgb, var(--color-accent) 55%, var(--color-border));
+  }
+  50% {
+    box-shadow: 0 0 2px color-mix(in srgb, var(--color-accent) 8%, transparent);
+    border-color: color-mix(in srgb, var(--color-accent) 28%, var(--color-border));
+  }
 }
 
 .hos-setting-status-tag--error {
@@ -67,7 +79,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hos-setting-status-tag {
+  .hos-setting-status-tag,
+  .hos-setting-status-tag--saving {
+    animation: none;
     transition: none;
   }
 

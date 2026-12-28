@@ -82,7 +82,7 @@
   width: 68px;
   height: 68px;
   flex: none;
-  border-radius: 50%;
+  border-radius: var(--hos-radius-xs);
 }
 .hud-skel-bar--avatar {
   width: 28px;

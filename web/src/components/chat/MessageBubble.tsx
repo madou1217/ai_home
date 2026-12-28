@@ -22,6 +22,9 @@ import GoalBlock from './GoalBlock';
 import PlanBlock from './PlanBlock';
 import CandidatePlanBlock from './CandidatePlanBlock';
 import TaskNotificationBlock from './TaskNotificationBlock';
+import { BackgroundResultBlock, SystemNoticeBlock } from './RuntimeTagBlock';
+import StructuredJsonBlock from './StructuredJsonBlock';
+import { parseStructuredJsonPayload } from './structured-json';
 import SubagentThreadBlock from './SubagentThreadBlock';
 import { getSubagentResultStatusPresentation } from './subagent-thread-state';
 import ThinkingBlock from './ThinkingBlock';
@@ -30,7 +33,7 @@ import evt from './EventBlock.module.css';
 import FileReferenceButton from './FileReferenceButton';
 import UserAnswersBlock from './UserAnswersBlock';
 import MessageMetadata from './MessageMetadata';
-import { toProviderBlocks, isGoalContextTag, type ProviderBlock } from './provider-blocks';
+import { toProviderBlocks, isStructuredUserTag, type ProviderBlock } from './provider-blocks';
 import { basenameLike, getFileTabKey } from './file-reference-utils';
 import { buildFileBackedImageUrl, buildMarkdownImageSource, getFilePreviewKind } from './file-preview-utils';
 import ImageReferenceContent, { ImageGallery } from './MessageImages';
@@ -62,6 +65,8 @@ interface Props {
   onRetry?: () => void;
   onFork?: () => void;
   progress?: ReactNode;
+  /** 正在流式生成本条 assistant 消息时开启动效头像与闪烁光标 */
+  streaming?: boolean;
   /** 稳定锚点（canonical 时间线传 item.id）；缺省回落到 `<role>-<timestamp>`，兼容旧调用方。 */
   anchorId?: string;
 }
@@ -290,7 +295,20 @@ function extractShellDurationLabel(rawResult: string) {
 /** 判断是否为错误消息 */
 function isErrorMessage(c: string): boolean {
   const t = c.trim();
-  return t.startsWith('API Error:') || t.startsWith('Error:') || (t.startsWith('{') && t.includes('"error"'));
+  if (t.startsWith('API Error:') || t.startsWith('Error:')) return true;
+  if (t.startsWith('{') && t.endsWith('}') && t.includes('"error"')) {
+    try {
+      const parsed = JSON.parse(t);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const record = parsed as Record<string, unknown>;
+        const hasReportShape = typeof record.verdict === 'string' || typeof record.summary === 'string';
+        return Boolean(record.error) && !hasReportShape;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 // 用户主动中断(Ctrl+C / ESC)会向会话注入形如 [Request interrupted by user] 的标记(claude 还有
@@ -637,6 +655,11 @@ const PendingStatusLine = ({ text }: { text: string }) => {
   const chars = Array.from(text || '');
   return (
     <div className={styles.pendingInlineStatus} aria-live="polite" aria-label={text}>
+      <span className={styles.pendingEqualizer} aria-hidden="true">
+        <i />
+        <i />
+        <i />
+      </span>
       {chars.map((char, index) => (
         <span
           key={`${char}-${index}`}
@@ -651,7 +674,7 @@ const PendingStatusLine = ({ text }: { text: string }) => {
   );
 };
 
-const MessageBubble = ({ message, provider, showProviderMetadata = true, session, sessionImageMap, mobile = false, isFollowup = false, onRetry, onFork, progress, anchorId }: Props) => {
+const MessageBubble = ({ message, provider, showProviderMetadata = true, session, sessionImageMap, mobile = false, isFollowup = false, onRetry, onFork, progress, streaming = false, anchorId }: Props) => {
   const isUser = message.role === 'user';
   const showAssistantAvatar = !mobile && !isFollowup;
   const [metaVisible, setMetaVisible] = useState(false);
@@ -689,13 +712,7 @@ const MessageBubble = ({ message, provider, showProviderMetadata = true, session
     return renderedImages.filter((_, index) => !referencedIndexes.has(index));
   }, [blockSource, renderedImages]);
   const hasStructuredUserBlocks = isUser && blocks.some((block) =>
-    block.type === 'tag' && (
-      isGoalContextTag(block.name, block.value)
-      || block.name === 'request_user_input'
-      // 后台任务通知(task-notification)在 claude 会话里作为 user 消息注入,需走结构化渲染
-      // (TaskNotificationBlock)而不是把原始 <task-notification> XML 当纯文本展示。
-      || block.name === 'task-notification'
-    )
+    block.type === 'tag' && isStructuredUserTag(block.name, block.value)
   );
   const resolvedProjectPath = useMemo(() => {
     let cwd = session?.projectPath;
@@ -821,6 +838,10 @@ const MessageBubble = ({ message, provider, showProviderMetadata = true, session
             </div>
           );
         }
+        const structuredJson = parseStructuredJsonPayload(block.value);
+        if (structuredJson) {
+          return <StructuredJsonBlock payload={structuredJson} mdComponents={mdComponents} mobile={mobile} />;
+        }
         return (
           <ImageReferenceContent
             value={block.value}
@@ -849,6 +870,29 @@ const MessageBubble = ({ message, provider, showProviderMetadata = true, session
         return <MemoryCitationBlock value={block.value} onOpenFile={handleOpenFile} />;
       case 'task_event':
         return <TaskNotificationBlock value={block.value} onOpenFile={handleOpenFile} />;
+      case 'background_result':
+        return (
+          <BackgroundResultBlock
+            resultKind={block.resultKind}
+            id={block.id}
+            state={block.state}
+            command={block.command}
+            value={block.value}
+            mobile={mobile}
+            mdComponents={mdComponents}
+          />
+        );
+      case 'system_notice':
+        return (
+          <SystemNoticeBlock
+            variant={block.variant}
+            name={block.name}
+            value={block.value}
+            attrs={block.attrs}
+            mobile={mobile}
+            mdComponents={mdComponents}
+          />
+        );
       case 'shell':
         return (
           <ShellToolBlock
@@ -1053,7 +1097,7 @@ const MessageBubble = ({ message, provider, showProviderMetadata = true, session
     return (
       <div className={`${styles.messageRow} ${styles.messageRowAssistant} ${isFollowup ? styles.messageRowAssistantFollowup : ''}`} data-chat-anchor-key={anchorId || `assistant-${message.timestamp || ""}`} data-chat-role="assistant">
         {showAssistantAvatar ? (
-          <Avatar size={32} className={styles.avatarAi} style={{ background: 'var(--tint-danger)', border: '1px solid var(--bd-danger)' }}>
+          <Avatar size={32} shape="square" className={styles.avatarAi} style={{ background: 'var(--tint-danger)', border: '1px solid var(--bd-danger)' }}>
             <WarningOutlined style={{ color: 'var(--color-danger)', fontSize: 16 }} />
           </Avatar>
         ) : null}
@@ -1083,7 +1127,7 @@ const MessageBubble = ({ message, provider, showProviderMetadata = true, session
     return (
       <div className={`${styles.messageRow} ${styles.messageRowAssistant} ${isFollowup ? styles.messageRowAssistantFollowup : ''}`} data-chat-anchor-key={anchorId || `assistant-${message.timestamp || ""}`} data-chat-role="assistant">
         {showAssistantAvatar ? (
-          <Avatar size={32} className={styles.avatarAi}>
+          <Avatar size={32} shape="square" className={`${styles.avatarAi} ${styles.avatarAiActive}`}>
             <ProviderIcon provider={provider} size={18} />
           </Avatar>
         ) : null}
@@ -1126,7 +1170,7 @@ const MessageBubble = ({ message, provider, showProviderMetadata = true, session
   return (
     <div className={`${styles.messageRow} ${styles.messageRowAssistant} ${isFollowup ? styles.messageRowAssistantFollowup : ''}`} data-chat-anchor-key={anchorId || `assistant-${message.timestamp || ""}`} data-chat-role="assistant">
       {showAssistantAvatar ? (
-        <Avatar size={32} className={styles.avatarAi}>
+        <Avatar size={32} shape="square" className={`${styles.avatarAi}${streaming ? ` ${styles.avatarAiActive}` : ''}`}>
           <ProviderIcon provider={provider} size={18} />
         </Avatar>
       ) : null}
@@ -1134,6 +1178,7 @@ const MessageBubble = ({ message, provider, showProviderMetadata = true, session
         <div className={styles.bubbleAssistant}>
           <ImageGallery images={galleryImages} />
           {renderBlockList(assistantBlocks, 'assistant')}
+          {streaming ? <span className={styles.streamingCaret} aria-hidden="true" /> : null}
         </div>
         <MessageMetadata
           role={message.role}

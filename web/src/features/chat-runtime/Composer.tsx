@@ -111,7 +111,7 @@ export default function Composer(props: ComposerProps) {
       {props.workspaceMode === 'chat' ? (
         <ChatSessionBar store={props.store} actions={props.actions} onCompact={compactContext} />
       ) : null}
-      <section className={styles.composer} aria-label="消息输入"
+      <section className={styles.composer} data-turn-active={controller.policy.turnActive ? 'true' : undefined} aria-label="消息输入"
       onDragOver={(event) => { if (controller.canAttach) event.preventDefault(); }}
       onDrop={(event) => {
         event.preventDefault();

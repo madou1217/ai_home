@@ -1,0 +1,216 @@
+.inline {
+  --tp-color: var(--color-accent);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--tp-color);
+  vertical-align: middle;
+}
+
+.inline[data-phase='thinking'] { --tp-color: var(--event-thinking); }
+.inline[data-phase='stopping'] { --tp-color: var(--color-danger); }
+.inline[data-phase='recovering'] { --tp-color: var(--color-warning); }
+
+.eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 10px;
+  flex: none;
+}
+
+.eq > i {
+  display: block;
+  width: 2px;
+  height: 100%;
+  border-radius: 1px;
+  background: var(--tp-color);
+  transform-origin: bottom center;
+  animation: tpEq 1.05s var(--ease-in-out) infinite;
+}
+
+.eq > i:nth-child(2) { animation-delay: 0.16s; }
+.eq > i:nth-child(3) { animation-delay: 0.32s; }
+
+.inlineLabel {
+  background: linear-gradient(
+    90deg,
+    var(--color-muted) 0%,
+    var(--color-muted) 30%,
+    var(--tp-color) 52%,
+    var(--color-muted) 74%,
+    var(--color-muted) 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: tpShimmer 2s linear infinite;
+}
+
+.inlineMeta {
+  color: var(--color-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- Banner variant (active turn waiting/starting before first item) ---- */
+.banner {
+  --tp-color: var(--color-accent);
+  --hud-cut: var(--hud-chamfer-sm);
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-6);
+  border: 1px solid color-mix(in srgb, var(--tp-color) 42%, var(--color-border));
+  border-radius: 0;
+  background: var(--hud-glass-gradient), var(--hud-panel-bg);
+  box-shadow: inset 0 1px 0 var(--hud-glass-specular, transparent);
+  overflow: hidden;
+  clip-path: polygon(
+    0 var(--hud-cut), var(--hud-cut) 0, 100% 0,
+    100% calc(100% - var(--hud-cut)), calc(100% - var(--hud-cut)) 100%, 0 100%
+  );
+  animation: global(aih-fade-in) var(--motion-base) var(--ease-standard) backwards;
+}
+
+.banner[data-phase='thinking'] { --tp-color: var(--event-thinking); }
+.banner[data-phase='stopping'] { --tp-color: var(--color-danger); }
+.banner[data-phase='recovering'] { --tp-color: var(--color-warning); }
+
+.banner::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--hud-tick);
+  height: var(--hud-tick);
+  border-top: 2px solid var(--tp-color);
+  border-left: 2px solid var(--tp-color);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.banner::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 44%;
+  height: 2px;
+  pointer-events: none;
+  z-index: 3;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--tp-color) 48%,
+    var(--hud-violet, var(--color-accent)) 75%,
+    transparent 100%
+  );
+  animation: tpScan 1.85s var(--ease-in-out) infinite;
+}
+
+.bannerAvatar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid color-mix(in srgb, var(--tp-color) 48%, var(--color-border));
+  border-radius: 2px;
+  background: var(--color-surface);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--tp-color) 28%, transparent);
+  animation: tpAvatarPulse 1.8s var(--ease-in-out) infinite;
+}
+
+.bannerMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bannerHead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.bannerLabel {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-wide);
+  background: linear-gradient(
+    90deg,
+    var(--color-heading) 0%,
+    var(--color-heading) 32%,
+    var(--tp-color) 52%,
+    var(--color-heading) 72%,
+    var(--color-heading) 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: tpShimmer 2s linear infinite;
+}
+
+.bannerTime {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--tp-color);
+  font-variant-numeric: tabular-nums;
+}
+
+.bannerCaption {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--color-faint);
+}
+
+@keyframes tpEq {
+  0%, 100% { transform: scaleY(0.32); opacity: 0.65; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
+
+@keyframes tpShimmer {
+  0% { background-position: 140% 0; }
+  100% { background-position: -100% 0; }
+}
+
+@keyframes tpScan {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(320%); }
+}
+
+@keyframes tpAvatarPulse {
+  0%, 100% { box-shadow: 0 0 10px color-mix(in srgb, var(--tp-color) 32%, transparent); }
+  50% { box-shadow: 0 0 3px color-mix(in srgb, var(--tp-color) 12%, transparent); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .banner::after {
+    animation: none;
+    width: 100%;
+    transform: none;
+    opacity: 0.45;
+  }
+  .eq > i,
+  .inlineLabel,
+  .bannerLabel,
+  .bannerAvatar {
+    animation: none;
+  }
+  .inlineLabel,
+  .bannerLabel {
+    background: none;
+    -webkit-text-fill-color: initial;
+    color: var(--tp-color);
+  }
+}

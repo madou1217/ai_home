@@ -1,0 +1,95 @@
+.previewText {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  vertical-align: bottom;
+  color: var(--color-muted);
+}
+
+.previewTextRunning {
+  background: linear-gradient(
+    90deg,
+    var(--color-muted) 0%,
+    var(--color-muted) 34%,
+    var(--event-thinking) 50%,
+    var(--color-accent) 56%,
+    var(--color-muted) 72%,
+    var(--color-muted) 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: thinkingShimmer 2.1s linear infinite;
+}
+
+.caret {
+  display: inline-block;
+  width: 6px;
+  height: 13px;
+  margin-left: 4px;
+  vertical-align: -2px;
+  border-radius: 1px;
+  background: var(--event-thinking);
+  box-shadow: 0 0 6px var(--event-thinking);
+  animation: thinkingCaret 0.95s steps(2, start) infinite;
+}
+
+.emptyThinkingBody {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-2) 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--event-thinking);
+}
+
+.wave {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+}
+
+.wave > i {
+  display: block;
+  width: 2px;
+  height: 100%;
+  border-radius: 1px;
+  background: currentColor;
+  transform-origin: bottom center;
+  animation: thinkingWave 1.05s var(--ease-in-out) infinite;
+}
+
+.wave > i:nth-child(2) { animation-delay: 0.16s; }
+.wave > i:nth-child(3) { animation-delay: 0.32s; }
+
+@keyframes thinkingShimmer {
+  0% { background-position: 140% 0; }
+  100% { background-position: -100% 0; }
+}
+
+@keyframes thinkingCaret {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+@keyframes thinkingWave {
+  0%, 100% { transform: scaleY(0.32); opacity: 0.65; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .previewTextRunning {
+    background: none;
+    -webkit-text-fill-color: initial;
+    color: var(--color-muted-strong);
+    animation: none;
+  }
+  .caret,
+  .wave > i {
+    animation: none;
+  }
+}

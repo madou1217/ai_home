@@ -398,7 +398,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 50%;
+  border-radius: var(--hos-radius-xs);
   border: 1px solid var(--color-border);
   color: var(--color-muted-strong);
   font-size: 12px;

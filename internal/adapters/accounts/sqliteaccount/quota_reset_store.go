@@ -18,10 +18,25 @@ func (store *Store) advanceQuotaDetector(
 	snapshot usagecore.Snapshot,
 	observation usagecore.QuotaWindowSample,
 ) error {
+	return store.advanceQuotaDetectorValues(
+		ctx,
+		transaction,
+		snapshot.AccountRef().String(),
+		snapshot.ProviderID(),
+		observation,
+	)
+}
+
+func (store *Store) advanceQuotaDetectorValues(
+	ctx context.Context,
+	transaction *sql.Tx,
+	accountRef string,
+	providerID string,
+	observation usagecore.QuotaWindowSample,
+) error {
 	if observation.QuotaKey == "" || observation.CapturedAtMS <= 0 {
 		return nil
 	}
-	accountRef := snapshot.AccountRef().String()
 	state, hasState, err := readQuotaDetectorState(ctx, transaction, accountRef, observation.QuotaKey)
 	if err != nil {
 		return err
@@ -30,10 +45,10 @@ func (store *Store) advanceQuotaDetector(
 		state,
 		hasState,
 		accountRef,
-		snapshot.ProviderID(),
+		providerID,
 		observation,
 	)
-	if err := upsertQuotaDetectorState(ctx, transaction, accountRef, snapshot.ProviderID(), observation.QuotaKey, next); err != nil {
+	if err := upsertQuotaDetectorState(ctx, transaction, accountRef, providerID, observation.QuotaKey, next); err != nil {
 		return err
 	}
 	if event == nil {

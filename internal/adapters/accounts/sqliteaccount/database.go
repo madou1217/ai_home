@@ -109,6 +109,10 @@ func Open(ctx context.Context, options OpenOptions) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if err := store.consolidateLegacyAgyQuotaHistory(ctx); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	routes, err := store.loadRoutingIndex(ctx)
 	if err != nil {
 		_ = db.Close()

@@ -324,6 +324,16 @@ export type AccountUsageSnapshot =
         project: string;
       } | null;
       models: GeminiUsageModel[];
+      quotaGroups?: Array<{
+        key: string;
+        displayName?: string;
+        buckets: Array<{
+          bucketId?: string;
+          window: string;
+          remainingPct: number | null;
+          resetAtMs?: number;
+        }>;
+      }>;
       modelForwardingRules?: Record<string, string>;
     }
   | {

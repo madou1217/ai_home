@@ -526,7 +526,7 @@ function ScopesUsage({ record, snapshot, hideModels, running, activityRate, effe
 function AgyQuotaUsage({ record, snapshot: rawSnapshot, hideModels, running, activityRate, activeModels, effectKeyPrefix }: UsageRendererProps) {
   // 渲染器表按 kind 派发，这里的快照必然是该 kind。
   const snapshot = rawSnapshot as SnapshotOf<'agy_code_assist_quota'>;
-  const groups = groupAgyQuotaModels(snapshot.models || []);
+  const groups = groupAgyQuotaModels(snapshot.models || [], Date.now(), snapshot.quotaGroups);
   if (groups.length === 0) return <>-</>;
   const activeGroupKeys = new Set(
     resolveActiveAgyQuotaGroupKeys(groups, activeModels, running)

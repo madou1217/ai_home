@@ -238,14 +238,29 @@ function resolveLimitLabel(durationMinutes: number, fallbackName: string): strin
   return fallbackName || 'Limit';
 }
 
+export interface AgyQuotaSummaryBucket {
+  bucketId?: string;
+  window: string;
+  remainingPct: number | null;
+  resetAtMs?: number;
+}
+
+export interface AgyQuotaSummaryGroup {
+  key: string;
+  displayName?: string;
+  buckets: AgyQuotaSummaryBucket[];
+}
+
 export function groupAgyQuotaModels(
   models: AgyQuotaModelLike[] = [],
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  quotaGroups: AgyQuotaSummaryGroup[] = []
 ): AgyQuotaGroup[] {
   const validModels = (Array.isArray(models) ? models : []).filter(
     (m) => m && m.remainingPct != null && Number.isFinite(Number(m.remainingPct))
   );
-  if (validModels.length === 0) return [];
+  const validGroups = Array.isArray(quotaGroups) ? quotaGroups : [];
+  if (validModels.length === 0 && validGroups.length === 0) return [];
 
   const modelsByGroup: Record<AgyQuotaGroup['key'], AgyQuotaModelLike[]> = {
     gemini: [],
@@ -257,6 +272,48 @@ export function groupAgyQuotaModels(
     modelsByGroup[resolveAgyQuotaGroupKey(item.model, item.displayName)].push(item);
   }
 
+  const summaryByGroup = new Map<AgyQuotaGroup['key'], Map<'5h' | 'week', AgyQuotaLimitItem>>();
+  for (const group of validGroups) {
+    if (!group || !Array.isArray(group.buckets)) continue;
+    const rawKey = `${String(group.key || '')} ${String(group.displayName || '')}`.toLowerCase();
+    const groupKey: AgyQuotaGroup['key'] | null = rawKey.includes('claude') || rawKey.includes('gpt')
+      ? 'claude_gpt'
+      : (rawKey.includes('gemini') ? 'gemini' : null);
+    if (!groupKey) continue;
+    let bucketMap = summaryByGroup.get(groupKey);
+    if (!bucketMap) {
+      bucketMap = new Map<'5h' | 'week', AgyQuotaLimitItem>();
+      summaryByGroup.set(groupKey, bucketMap);
+    }
+    for (const bucket of group.buckets) {
+      if (!bucket || bucket.remainingPct == null || !Number.isFinite(Number(bucket.remainingPct))) {
+        continue;
+      }
+      const winText = String(bucket.window || '').toLowerCase();
+      const winKey: '5h' | 'week' | null = winText.includes('week')
+        ? 'week'
+        : (winText.includes('5') ? '5h' : null);
+      if (!winKey) continue;
+      const remainingPct = Math.max(0, Math.min(100, Number(bucket.remainingPct)));
+      const resetAtMs = Number(bucket.resetAtMs) > 0 ? Number(bucket.resetAtMs) : 0;
+      const durationMinutes = winKey === 'week' ? 10080 : 300;
+      const existing = bucketMap.get(winKey);
+      if (!existing) {
+        bucketMap.set(winKey, {
+          key: `${groupKey}_${winKey}`,
+          label: winKey === 'week' ? 'Weekly Limit' : '5h Limit',
+          remainingPct,
+          resetIn: '',
+          resetAtMs,
+          durationMinutes
+        });
+      } else {
+        if (remainingPct < (existing.remainingPct ?? 101)) existing.remainingPct = remainingPct;
+        if (resetAtMs > existing.resetAtMs) existing.resetAtMs = resetAtMs;
+      }
+    }
+  }
+
   const buckets: Array<{ key: 'gemini' | 'claude_gpt' | 'other'; title: string; items: AgyQuotaModelLike[] }> = [
     { key: 'gemini', title: 'Gemini Models', items: modelsByGroup.gemini },
     { key: 'claude_gpt', title: 'Claude & GPT Models', items: modelsByGroup.claude_gpt },
@@ -266,7 +323,8 @@ export function groupAgyQuotaModels(
   const result: AgyQuotaGroup[] = [];
 
   for (const bucket of buckets) {
-    if (bucket.items.length === 0) continue;
+    const summaryLimits = summaryByGroup.get(bucket.key);
+    if (bucket.items.length === 0 && (!summaryLimits || summaryLimits.size === 0)) continue;
 
     // Member models with id and display name (deduplicated by id)
     const memberMap = new Map<string, AgyGroupMemberModel>();
@@ -280,54 +338,76 @@ export function groupAgyQuotaModels(
     const members = Array.from(memberMap.values());
     const memberNames = members.map((m) => m.name);
 
-    // Limit items deduplication and formatting
-    const limitMap = new Map<string, AgyQuotaLimitItem>();
+    let limits: AgyQuotaLimitItem[];
+    if (summaryLimits && summaryLimits.size > 0) {
+      // Backfill resetAtMs/resetIn from models[] for non-100% summary buckets missing resetAtMs.
+      for (const [winKey, limit] of summaryLimits.entries()) {
+        if (limit.resetAtMs > 0 || (limit.remainingPct ?? 100) >= 100) continue;
+        for (const item of bucket.items) {
+          const resetAt = Number(item.resetAtMs) || 0;
+          if (resetAt <= 0) continue;
+          const isWeekly = resetAt > nowMs
+            ? Math.ceil((resetAt - nowMs) / 60000) > 360
+            : false;
+          if ((isWeekly ? 'week' : '5h') === winKey && resetAt > limit.resetAtMs) {
+            limit.resetAtMs = resetAt;
+            limit.resetIn = item.resetIn || limit.resetIn;
+          }
+        }
+      }
+      limits = (['5h', 'week'] as const)
+        .map((winKey) => summaryLimits.get(winKey))
+        .filter((item): item is AgyQuotaLimitItem => Boolean(item));
+    } else {
+      // Fallback: limit items deduplication and formatting from models[]
+      const limitMap = new Map<string, AgyQuotaLimitItem>();
 
-    for (const item of bucket.items) {
-      const remainingPct = Math.max(0, Math.min(100, Number(item.remainingPct)));
-      const resetAt = Number(item.resetAtMs) || 0;
-      let durationMinutes = 0;
+      for (const item of bucket.items) {
+        const remainingPct = Math.max(0, Math.min(100, Number(item.remainingPct)));
+        const resetAt = Number(item.resetAtMs) || 0;
+        let durationMinutes = 0;
 
-      if (resetAt > nowMs) {
-        durationMinutes = Math.ceil((resetAt - nowMs) / 60000);
-      } else {
-        const parsedDurationMs = parseResetInDurationMs(item.resetIn);
-        if (parsedDurationMs != null && parsedDurationMs > 0) {
-          durationMinutes = Math.ceil(parsedDurationMs / 60000);
+        if (resetAt > nowMs) {
+          durationMinutes = Math.ceil((resetAt - nowMs) / 60000);
+        } else {
+          const parsedDurationMs = parseResetInDurationMs(item.resetIn);
+          if (parsedDurationMs != null && parsedDurationMs > 0) {
+            durationMinutes = Math.ceil(parsedDurationMs / 60000);
+          }
+        }
+
+        const displayName = String(item.displayName || item.model || '').trim();
+        const label = resolveLimitLabel(durationMinutes, displayName);
+
+        const resetSlot = resetAt > 0 ? Math.round(resetAt / (5 * 60 * 1000)) : 0;
+        const dedupeKey = `${label}_${Math.round(remainingPct)}_${resetSlot}`;
+
+        const existing = limitMap.get(dedupeKey);
+        if (!existing) {
+          limitMap.set(dedupeKey, {
+            key: dedupeKey,
+            label,
+            remainingPct,
+            resetIn: item.resetIn || '',
+            resetAtMs: resetAt,
+            durationMinutes
+          });
+        } else if (remainingPct < (existing.remainingPct ?? 101)) {
+          existing.remainingPct = remainingPct;
+          existing.resetIn = item.resetIn || existing.resetIn;
+          existing.resetAtMs = resetAt || existing.resetAtMs;
         }
       }
 
-      const displayName = String(item.displayName || item.model || '').trim();
-      const label = resolveLimitLabel(durationMinutes, displayName);
-
-      const resetSlot = resetAt > 0 ? Math.round(resetAt / (5 * 60 * 1000)) : 0;
-      const dedupeKey = `${label}_${Math.round(remainingPct)}_${resetSlot}`;
-
-      const existing = limitMap.get(dedupeKey);
-      if (!existing) {
-        limitMap.set(dedupeKey, {
-          key: dedupeKey,
-          label,
-          remainingPct,
-          resetIn: item.resetIn || '',
-          resetAtMs: resetAt,
-          durationMinutes
-        });
-      } else if (remainingPct < (existing.remainingPct ?? 101)) {
-        existing.remainingPct = remainingPct;
-        existing.resetIn = item.resetIn || existing.resetIn;
-        existing.resetAtMs = resetAt || existing.resetAtMs;
-      }
+      limits = Array.from(limitMap.values()).sort((a, b) => {
+        if (a.durationMinutes !== b.durationMinutes) {
+          return a.durationMinutes - b.durationMinutes;
+        }
+        const aPct = a.remainingPct == null ? 101 : a.remainingPct;
+        const bPct = b.remainingPct == null ? 101 : b.remainingPct;
+        return aPct - bPct;
+      });
     }
-
-    const limits = Array.from(limitMap.values()).sort((a, b) => {
-      if (a.durationMinutes !== b.durationMinutes) {
-        return a.durationMinutes - b.durationMinutes;
-      }
-      const aPct = a.remainingPct == null ? 101 : a.remainingPct;
-      const bPct = b.remainingPct == null ? 101 : b.remainingPct;
-      return aPct - bPct;
-    });
 
     const minRemainingPct = limits.length > 0
       ? Math.min(...limits.map((l) => Number(l.remainingPct ?? 0)))

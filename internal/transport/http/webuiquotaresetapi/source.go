@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/madou1217/ai_home/core/accounts/agy"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 )
 
@@ -76,8 +77,12 @@ func (source *Source) Read(
 		statement += " AND event_id < ?"
 		arguments = append(arguments, beforeID)
 	}
+	scanLimit := limit * 25
+	if scanLimit < 2000 {
+		scanLimit = 2000
+	}
 	statement += " ORDER BY occurred_at_ms DESC, event_id DESC LIMIT ?"
-	arguments = append(arguments, limit)
+	arguments = append(arguments, scanLimit)
 
 	rows, err := db.QueryContext(ctx, statement, arguments...)
 	if err != nil {
@@ -141,12 +146,91 @@ func (source *Source) Read(
 		event.EarlyDurationMS = earlyDuration.Int64
 		event.PreviousPlanType = nullableText(previousPlan.Valid, previousPlan.String)
 		event.CurrentPlanType = nullableText(currentPlan.Valid, currentPlan.String)
+
+		if strings.EqualFold(strings.TrimSpace(event.Provider), agy.ProviderID) {
+			wm := int64(0)
+			if event.WindowMinutes != nil {
+				wm = *event.WindowMinutes
+			}
+			canonicalKey, canonicalLabel, canonicalMinutes := agy.CanonicalQuotaBucket(event.QuotaKey, wm)
+			event.QuotaKey = canonicalKey
+			event.WindowLabel = canonicalLabel
+			event.WindowMinutes = nullableInt(true, canonicalMinutes)
+			if mergeAgyResetEvent(events, event) {
+				continue
+			}
+			if len(events) >= limit {
+				break
+			}
+			events = append(events, event)
+			continue
+		}
+		if len(events) >= limit {
+			break
+		}
 		events = append(events, event)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("遍历额度重置历史失败: %w", err)
 	}
 	return events, nil
+}
+
+// mergeAgyResetEvent coalesces legacy per-model AGY rows sharing the same
+// (quotaKey, occurredAtMs, eventKind, classification) within the current timestamp slice.
+func mergeAgyResetEvent(events []Event, incoming Event) bool {
+	for i := len(events) - 1; i >= 0; i-- {
+		existing := &events[i]
+		if existing.OccurredAtMS != incoming.OccurredAtMS {
+			break
+		}
+		if existing.QuotaKey != incoming.QuotaKey ||
+			existing.EventKind != incoming.EventKind ||
+			existing.Classification != incoming.Classification {
+			continue
+		}
+		if incoming.ID > 0 && (existing.ID == 0 || incoming.ID < existing.ID) {
+			existing.ID = incoming.ID
+			existing.EventKey = incoming.EventKey
+		}
+		if strings.TrimSpace(existing.Cause) == "" && strings.TrimSpace(incoming.Cause) != "" {
+			existing.Cause = incoming.Cause
+		}
+		if incoming.PreviousRemainingPct != nil &&
+			(existing.PreviousRemainingPct == nil || *incoming.PreviousRemainingPct < *existing.PreviousRemainingPct) {
+			copied := *incoming.PreviousRemainingPct
+			existing.PreviousRemainingPct = &copied
+		}
+		if incoming.CurrentRemainingPct != nil &&
+			(existing.CurrentRemainingPct == nil || *incoming.CurrentRemainingPct < *existing.CurrentRemainingPct) {
+			copied := *incoming.CurrentRemainingPct
+			existing.CurrentRemainingPct = &copied
+		}
+		if incoming.PreviousExpectedResetAtMS != nil &&
+			(existing.PreviousExpectedResetAtMS == nil || *incoming.PreviousExpectedResetAtMS > *existing.PreviousExpectedResetAtMS) {
+			copied := *incoming.PreviousExpectedResetAtMS
+			existing.PreviousExpectedResetAtMS = &copied
+		}
+		if incoming.ExhaustedAtMS != nil &&
+			(existing.ExhaustedAtMS == nil || *incoming.ExhaustedAtMS < *existing.ExhaustedAtMS) {
+			copied := *incoming.ExhaustedAtMS
+			existing.ExhaustedAtMS = &copied
+		}
+		if incoming.DetectedAtMS > existing.DetectedAtMS {
+			existing.DetectedAtMS = incoming.DetectedAtMS
+		}
+		if incoming.EarlyDurationMS > existing.EarlyDurationMS {
+			existing.EarlyDurationMS = incoming.EarlyDurationMS
+		}
+		if existing.PreviousPlanType == nil && incoming.PreviousPlanType != nil {
+			existing.PreviousPlanType = incoming.PreviousPlanType
+		}
+		if existing.CurrentPlanType == nil && incoming.CurrentPlanType != nil {
+			existing.CurrentPlanType = incoming.CurrentPlanType
+		}
+		return true
+	}
+	return false
 }
 
 func nullableInt(valid bool, value int64) *int64 {

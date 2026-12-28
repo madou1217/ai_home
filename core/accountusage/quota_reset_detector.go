@@ -125,11 +125,29 @@ func AdvanceQuotaDetector(
 		now >= prevResetAt-QuotaResetToleranceMS &&
 		remaining != nil &&
 		*remaining >= QuotaReplenishedThresholdPct
+	rolloverWithImmediateUse := hadConsumption &&
+		prevResetAt > 0 &&
+		now >= prevResetAt-QuotaResetToleranceMS &&
+		resetTimestampAdvanced &&
+		remaining != nil &&
+		*remaining > *prevRemaining
+	sameWindowUnchanged := prevResetAt > 0 &&
+		observation.ExpectedResetAtMS > 0 &&
+		absInt64(observation.ExpectedResetAtMS-prevResetAt) <= QuotaResetToleranceMS
+	isMinorSameWindowJitter := sameWindowUnchanged &&
+		now < prevResetAt-QuotaResetToleranceMS &&
+		remaining != nil && prevRemaining != nil &&
+		*remaining < 100 &&
+		(*remaining-*prevRemaining) < 2.0
+	earlyReplenishedWithImmediateUse := hadConsumption &&
+		remaining != nil && prevRemaining != nil &&
+		*remaining >= 95.0 &&
+		(*remaining-*prevRemaining) >= 20.0
 
 	var event *QuotaResetEvent
 	switch {
-	case isFullyReplenished && ((resetTimestampAdvanced && now >= prevResetAt-QuotaResetToleranceMS) ||
-		naturalResetTimePassed):
+	case (isFullyReplenished && ((resetTimestampAdvanced && now >= prevResetAt-QuotaResetToleranceMS) ||
+		naturalResetTimePassed)) || rolloverWithImmediateUse:
 		// 自然滚动：物理重置时刻就是原定关窗时刻（比发现时刻更接近真相）。
 		occurredAt := prevResetAt
 		if occurredAt <= 0 {
@@ -164,7 +182,7 @@ func AdvanceQuotaDetector(
 		} else {
 			exhaustedAt = nil
 		}
-	case isFullyReplenished:
+	case (isFullyReplenished && !isMinorSameWindowJitter) || earlyReplenishedWithImmediateUse:
 		// 提前回血：原定关窗时刻还没到，额度已经回满。
 		isEarly := prevResetAt > 0 && now < prevResetAt-QuotaResetToleranceMS
 		earlyDurationMS := int64(0)

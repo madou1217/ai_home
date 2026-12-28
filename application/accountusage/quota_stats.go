@@ -11,6 +11,7 @@ import (
 	"time"
 
 	accountcore "github.com/madou1217/ai_home/core/accounts"
+	"github.com/madou1217/ai_home/core/accounts/agy"
 	usagecore "github.com/madou1217/ai_home/core/accountusage"
 )
 
@@ -351,68 +352,136 @@ func (service *QuotaStatsService) buildQuotaStatsUncached(
 		result.EmptyReason = "dimension_unavailable"
 		return result, nil
 	}
-	scope, ok := pickQuotaStatsScope(dimension, query.QuotaKey)
-	if !ok {
-		result.EmptyReason = "dimension_unavailable"
-		return result, nil
-	}
-	result.Scope = &scope
-
-	windowMS := dimension.WindowMinutes * usagecore.MS_PER_MINUTE
-	// 往前多取一个窗口：跨越范围起点的窗口也要能算出完整边界。
-	samples, err := service.samples.ListQuotaWindowSamples(
-		ctx,
-		accountRef,
-		scope.QuotaKey,
-		dimension.WindowMinutes,
-		rangeFromMS-windowMS,
-		nowMS,
-	)
-	if err != nil {
-		return QuotaStatsResult{}, err
-	}
-	// 事件与样本取同一时间范围；老事件可能没有 window_minutes，重建时按 quotaKey 兜底。
-	resetEvents, err := service.events.ListQuotaResetEvents(
-		ctx,
-		accountRef,
-		scope.QuotaKey,
-		rangeFromMS-windowMS,
-		nowMS,
-	)
-	if err != nil {
-		return QuotaStatsResult{}, err
-	}
 	ledger, hasLedger, err := service.ledger.GetQuotaWindowLedger(ctx, accountRef)
 	if err != nil {
 		return QuotaStatsResult{}, err
 	}
-	// 快照窗口仍用于「补一个还没样本的活跃窗口」；API 的 current 另有优先级。
-	currentWindow := currentQuotaWindowFromSnapshot(snapshot, hasSnapshot, scope.QuotaKey, dimension.WindowMinutes)
-	// 与 Node 的 pickCurrent 同序：最新样本 → 账本 → 快照。幻影样本不参与（F3），
-	// 否则空闲账号会把「读取时刻 + 窗口时长」的幻影 reset 当成当前窗口。
-	result.Current = pickQuotaStatsCurrent(
-		samples,
-		ledger,
-		hasLedger,
-		currentWindow,
-		dimension.WindowMinutes,
-	)
-
 	var ledgerInput *usagecore.QuotaWindowLedger
 	if hasLedger {
 		ledgerInput = &ledger
 	}
-	windows := usagecore.BuildQuotaWindows(usagecore.BuildQuotaWindowsInput{
-		Samples:       samples,
-		ResetEvents:   resetEvents,
-		Ledger:        ledgerInput,
-		Current:       currentWindow,
-		WindowMinutes: dimension.WindowMinutes,
-		QuotaKey:      scope.QuotaKey,
-		RangeFromMS:   rangeFromMS,
-		RangeToMS:     nowMS,
-		NowMS:         nowMS,
-	})
+
+	windowMS := dimension.WindowMinutes * usagecore.MS_PER_MINUTE
+	type evaluatedScope struct {
+		scope       QuotaStatsScope
+		samples     []usagecore.QuotaWindowSample
+		resetEvents []usagecore.QuotaResetEvent
+		current     *QuotaStatsCurrent
+		windows     []usagecore.QuotaWindow
+	}
+	evaluateScope := func(candidate QuotaStatsScope) (evaluatedScope, error) {
+		// 往前多取一个窗口：跨越范围起点的窗口也要能算出完整边界。
+		samples, err := service.samples.ListQuotaWindowSamples(
+			ctx,
+			accountRef,
+			candidate.QuotaKey,
+			dimension.WindowMinutes,
+			rangeFromMS-windowMS,
+			nowMS,
+		)
+		if err != nil {
+			return evaluatedScope{}, err
+		}
+		// 事件与样本取同一时间范围；老事件可能没有 window_minutes，重建时按 quotaKey 兜底。
+		resetEvents, err := service.events.ListQuotaResetEvents(
+			ctx,
+			accountRef,
+			candidate.QuotaKey,
+			rangeFromMS-windowMS,
+			nowMS,
+		)
+		if err != nil {
+			return evaluatedScope{}, err
+		}
+		// 快照窗口仍用于「补一个还没样本的活跃窗口」；API 的 current 另有优先级。
+		currentWindow := currentQuotaWindowFromSnapshot(snapshot, hasSnapshot, candidate.QuotaKey, dimension.WindowMinutes)
+		// 与 Node 的 pickCurrent 同序：最新样本 → 账本 → 快照。幻影样本不参与（F3），
+		// 否则空闲账号会把「读取时刻 + 窗口时长」的幻影 reset 当成当前窗口。
+		current := pickQuotaStatsCurrent(
+			samples,
+			ledger,
+			hasLedger,
+			currentWindow,
+			dimension.WindowMinutes,
+		)
+		windows := usagecore.BuildQuotaWindows(usagecore.BuildQuotaWindowsInput{
+			Samples:       samples,
+			ResetEvents:   resetEvents,
+			Ledger:        ledgerInput,
+			Current:       currentWindow,
+			WindowMinutes: dimension.WindowMinutes,
+			QuotaKey:      candidate.QuotaKey,
+			RangeFromMS:   rangeFromMS,
+			RangeToMS:     nowMS,
+			NowMS:         nowMS,
+		})
+		return evaluatedScope{
+			scope:       candidate,
+			samples:     samples,
+			resetEvents: resetEvents,
+			current:     current,
+			windows:     windows,
+		}, nil
+	}
+
+	var chosen evaluatedScope
+	if strings.TrimSpace(query.QuotaKey) != "" {
+		scope, ok := pickQuotaStatsScope(dimension, query.QuotaKey)
+		if !ok {
+			result.EmptyReason = "dimension_unavailable"
+			return result, nil
+		}
+		chosen, err = evaluateScope(scope)
+		if err != nil {
+			return QuotaStatsResult{}, err
+		}
+	} else {
+		if len(dimension.Scopes) == 0 {
+			result.EmptyReason = "dimension_unavailable"
+			return result, nil
+		}
+		candidates := append([]QuotaStatsScope(nil), dimension.Scopes...)
+		sort.SliceStable(candidates, func(left, right int) bool {
+			if candidates[left].Synthetic != candidates[right].Synthetic {
+				return !candidates[left].Synthetic
+			}
+			return candidates[left].SampleCount > candidates[right].SampleCount
+		})
+		var fallback *evaluatedScope
+		var firstCurrent *evaluatedScope
+		for _, candidate := range candidates {
+			evaluated, evalErr := evaluateScope(candidate)
+			if evalErr != nil {
+				return QuotaStatsResult{}, evalErr
+			}
+			if fallback == nil {
+				copied := evaluated
+				fallback = &copied
+			}
+			if len(evaluated.windows) > 0 {
+				chosen = evaluated
+				break
+			}
+			if firstCurrent == nil && evaluated.current != nil {
+				copied := evaluated
+				firstCurrent = &copied
+			}
+		}
+		if len(chosen.windows) == 0 {
+			if firstCurrent != nil {
+				chosen = *firstCurrent
+			} else if fallback != nil {
+				chosen = *fallback
+			}
+		}
+	}
+
+	scope := chosen.scope
+	result.Scope = &scope
+	result.Current = chosen.current
+	samples := chosen.samples
+	resetEvents := chosen.resetEvents
+	windows := chosen.windows
 	if len(windows) == 0 {
 		if len(samples) == 0 && len(resetEvents) == 0 {
 			result.EmptyReason = "no_samples"
@@ -520,6 +589,43 @@ func currentQuotaWindowFromSnapshot(
 		return nil
 	}
 	capturedAtMS := snapshot.CapturedAt().UnixMilli()
+	if strings.EqualFold(snapshot.ProviderID(), agy.ProviderID) {
+		var aggregated *usagecore.CurrentQuotaWindow
+		for _, entry := range snapshot.Entries() {
+			if entry.Kind() != usagecore.KindWindow {
+				continue
+			}
+			canonicalKey, _, canonicalMinutes := agy.CanonicalQuotaBucket(entry.Bucket(), entry.WindowSeconds()/60)
+			if canonicalKey != quotaKey || canonicalMinutes != windowMinutes {
+				continue
+			}
+			resetAt := entry.ResetAt()
+			if resetAt.IsZero() {
+				continue
+			}
+			resetAtMS := resetAt.UnixMilli()
+			if usagecore.IsPhantomSample(capturedAtMS, resetAtMS, canonicalMinutes) {
+				continue
+			}
+			if aggregated == nil {
+				aggregated = &usagecore.CurrentQuotaWindow{
+					WindowMinutes: canonicalMinutes,
+					ResetAtMS:     resetAtMS,
+					CapturedAtMS:  capturedAtMS,
+				}
+			} else if resetAtMS > aggregated.ResetAtMS {
+				aggregated.ResetAtMS = resetAtMS
+			}
+			if basisPoints, known := entry.RemainingBasisPoints(); known {
+				value := float64(basisPoints) / 100
+				if aggregated.RemainingPct == nil || value < *aggregated.RemainingPct {
+					copied := value
+					aggregated.RemainingPct = &copied
+				}
+			}
+		}
+		return aggregated
+	}
 	for _, entry := range snapshot.Entries() {
 		if entry.Kind() != usagecore.KindWindow {
 			continue
@@ -614,6 +720,7 @@ func snapshotQuotaScopes(
 	}
 	seen := make(map[scopeKey]struct{}, 4)
 	scopes := make([]usagecore.QuotaWindowScope, 0, 4)
+	isAgy := strings.EqualFold(snapshot.ProviderID(), agy.ProviderID)
 	for _, entry := range snapshot.Entries() {
 		if entry.Kind() != usagecore.KindWindow {
 			continue
@@ -622,16 +729,21 @@ func snapshotQuotaScopes(
 		if windowMinutes <= 0 || entry.ResetAt().IsZero() {
 			continue
 		}
-		quotaKey := "rate_limit:" + strings.TrimSpace(entry.Bucket())
+		var quotaKey, label string
+		if isAgy {
+			quotaKey, label, windowMinutes = agy.CanonicalQuotaBucket(entry.Bucket(), windowMinutes)
+		} else {
+			quotaKey = "rate_limit:" + strings.TrimSpace(entry.Bucket())
+			label = strings.TrimSpace(entry.LimitName())
+			if label == "" {
+				label = entry.Bucket()
+			}
+		}
 		key := scopeKey{quotaKey: quotaKey, windowMinutes: windowMinutes}
 		if _, exists := seen[key]; exists {
 			continue
 		}
 		seen[key] = struct{}{}
-		label := strings.TrimSpace(entry.LimitName())
-		if label == "" {
-			label = entry.Bucket()
-		}
 		scopes = append(scopes, usagecore.QuotaWindowScope{
 			QuotaKey:      quotaKey,
 			WindowLabel:   label,

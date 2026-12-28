@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/madou1217/ai_home/core/accounts/agy"
 	usagecore "github.com/madou1217/ai_home/core/accountusage"
+	agyusage "github.com/madou1217/ai_home/internal/adapters/agy/usage"
 )
 
 const (
@@ -26,6 +28,7 @@ func (store *Store) insertQuotaWindowSamples(
 	ctx context.Context,
 	transaction *sql.Tx,
 	snapshot usagecore.Snapshot,
+	document *usagecore.Document,
 ) error {
 	capturedAtMS := snapshot.CapturedAt().UnixMilli()
 	if capturedAtMS <= 0 {
@@ -47,6 +50,49 @@ func (store *Store) insertQuotaWindowSamples(
 	defer func() {
 		_ = prepared.Close()
 	}()
+	observations := buildQuotaWindowObservations(snapshot, document)
+	for _, observation := range observations {
+		// 检测器看到所有窗口观测（含幻影、含没有 reset 值的），与 Node 一致：
+		// 重置判定只依赖剩余比例的跳变，窗口长度只是事件的展示字段。
+		if err := store.advanceQuotaDetector(ctx, transaction, snapshot, observation); err != nil {
+			return err
+		}
+		if observation.WindowMinutes <= 0 || observation.ExpectedResetAtMS <= 0 {
+			continue
+		}
+		planType := strings.TrimSpace(observation.PlanType)
+		if planType == "" {
+			planType = snapshot.PlanType()
+		}
+		if _, err := prepared.ExecContext(
+			ctx,
+			snapshot.AccountRef().String(),
+			snapshot.ProviderID(),
+			observation.QuotaKey,
+			observation.WindowLabel,
+			observation.WindowMinutes,
+			nullableFloat(observation.RemainingPct),
+			observation.ExpectedResetAtMS,
+			capturedAtMS,
+			capturedBucket,
+			planType,
+			capturedAtMS,
+		); err != nil {
+			return fmt.Errorf("写入额度窗口采样失败: %w", err)
+		}
+	}
+	return store.maybePruneQuotaWindowSamples(ctx, transaction, capturedAtMS)
+}
+
+func buildQuotaWindowObservations(
+	snapshot usagecore.Snapshot,
+	document *usagecore.Document,
+) []usagecore.QuotaWindowSample {
+	if strings.EqualFold(snapshot.ProviderID(), agy.ProviderID) {
+		return agyusage.BuildQuotaWindowSamples(snapshot, document)
+	}
+	capturedAtMS := snapshot.CapturedAt().UnixMilli()
+	observations := make([]usagecore.QuotaWindowSample, 0, len(snapshot.Entries()))
 	for _, entry := range snapshot.Entries() {
 		if entry.Kind() != usagecore.KindWindow {
 			continue
@@ -68,40 +114,17 @@ func (store *Store) insertQuotaWindowSamples(
 		if resetAt := entry.ResetAt(); !resetAt.IsZero() {
 			expectedResetAtMS = resetAt.UnixMilli()
 		}
-		observation := usagecore.QuotaWindowSample{
+		observations = append(observations, usagecore.QuotaWindowSample{
 			QuotaKey:          "rate_limit:" + bucket,
 			WindowLabel:       windowLabel,
 			WindowMinutes:     entry.WindowSeconds() / 60,
 			RemainingPct:      remainingPct,
 			ExpectedResetAtMS: expectedResetAtMS,
 			CapturedAtMS:      capturedAtMS,
-		}
-		// 检测器看到所有窗口观测（含幻影、含没有 reset 值的），与 Node 一致：
-		// 重置判定只依赖剩余比例的跳变，窗口长度只是事件的展示字段。
-		if err := store.advanceQuotaDetector(ctx, transaction, snapshot, observation); err != nil {
-			return err
-		}
-		if observation.WindowMinutes <= 0 || observation.ExpectedResetAtMS <= 0 {
-			continue
-		}
-		if _, err := prepared.ExecContext(
-			ctx,
-			snapshot.AccountRef().String(),
-			snapshot.ProviderID(),
-			observation.QuotaKey,
-			observation.WindowLabel,
-			observation.WindowMinutes,
-			nullableFloat(remainingPct),
-			observation.ExpectedResetAtMS,
-			capturedAtMS,
-			capturedBucket,
-			snapshot.PlanType(),
-			capturedAtMS,
-		); err != nil {
-			return fmt.Errorf("写入额度窗口采样失败: %w", err)
-		}
+			PlanType:          snapshot.PlanType(),
+		})
 	}
-	return store.maybePruneQuotaWindowSamples(ctx, transaction, capturedAtMS)
+	return observations
 }
 
 // maybePruneQuotaWindowSamples 按保留期清理旧采样，最多每 6 小时一次。

@@ -1,4 +1,6 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useLiquidThumb } from '@/hooks/use-liquid-thumb';
+import { handleSegmentedArrowKey } from '@/utils/spring-motion';
 import {
   AlignLeftOutlined, BoldOutlined, CloseOutlined, CodeOutlined, ColumnWidthOutlined, DownOutlined,
   EnterOutlined, EyeOutlined, ItalicOutlined, LinkOutlined, LoadingOutlined, MenuFoldOutlined,
@@ -37,9 +39,12 @@ export function SidebarToggle({ open, toggle }: { open: boolean; toggle: () => v
 }
 
 export function ModeSwitch({ mode, setMode }: { mode: EditorMode; setMode: (mode: EditorMode) => void }) {
-  return <div className={styles.modes} role="group" aria-label="编辑模式"
-    style={{ '--md-mode-index': modes.findIndex((item) => item.value === mode) } as CSSProperties}>
-    {modes.map((item) => <button key={item.value} type="button" aria-pressed={mode === item.value}
+  const activeIndex = Math.max(0, modes.findIndex((item) => item.value === mode));
+  const { containerRef, thumbRef } = useLiquidThumb(activeIndex);
+  return <div ref={containerRef} className={styles.modes} role="group" aria-label="编辑模式"
+    onKeyDown={(event) => handleSegmentedArrowKey(event)}>
+    <span ref={thumbRef} className={styles.modesThumb} aria-hidden="true" />
+    {modes.map((item) => <button key={item.value} type="button" data-liquid-item="" aria-pressed={mode === item.value}
       title={item.title} aria-label={item.title} onClick={() => setMode(item.value)}>
       {item.icon}<span>{item.label}</span>
     </button>)}

@@ -178,8 +178,8 @@
 .formatMenu:focus-within { outline: 2px solid var(--md-accent); }
 .formatGroup { gap: 1px; }
 .modes { position: relative; isolation: isolate; display: grid; flex: none; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; padding: 3px; border: 1px solid var(--md-line); border-radius: var(--hos-radius-xs); background: var(--md-canvas); }
-.modes::before { content: ''; position: absolute; z-index: -1; inset: 3px auto 3px 3px; width: calc((100% - 6px) / 3); border-radius: var(--hos-radius-xs); background: var(--md-raised); box-shadow: 0 1px 4px rgb(27 48 33 / 15%); transform: translateX(calc(100% * var(--md-mode-index))); transition: transform 260ms var(--md-ease); }
-.modes button { min-height: 25px; gap: 5px; padding: 2px 8px; font-size: 11px; white-space: nowrap; }
+.modesThumb { position: absolute; top: 3px; bottom: 3px; left: 0; z-index: 0; width: 0; border-radius: var(--hos-radius-xs); background: var(--md-raised); box-shadow: 0 1px 4px rgb(27 48 33 / 15%); transform-origin: 0 0; pointer-events: none; will-change: transform; }
+.modes button { position: relative; z-index: 1; min-height: 25px; gap: 5px; padding: 2px 8px; font-size: 11px; white-space: nowrap; transition: color var(--motion-fast, 120ms) var(--ease-standard, ease); }
 .modes :global(.anticon) { font-size: 13px; }
 .modes [aria-pressed='true'] { color: var(--md-accent); font-weight: 650; }
 .documentBody { display: flex; flex: 1; min-width: 0; min-height: 0; container-type: inline-size; }
@@ -264,7 +264,7 @@
   .fileActions .iconButton { width: 26px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .shell, .sidebar, .panel button, .modes::before, .splitHandle::after { transition: none !important; }
+  .shell, .sidebar, .panel button, .modesThumb, .surfaceThumb, .splitHandle::after { transition: none !important; }
   .sourcePane, .scrim, .pathDialog, .pathDialog::backdrop { animation: none; }
 }
 
@@ -276,13 +276,11 @@
 @keyframes md-view-in { from { opacity: .6; transform: translateY(3px); } to { opacity: 1; transform: none; } }
 .surfaceSwitch, .compactSwitch { position: relative; isolation: isolate; display: flex; flex: none; padding: 3px; border-radius: var(--hos-radius-xs); }
 .surfaceSwitch { margin: 7px 12px 12px; color: var(--md-rail-muted); background: rgb(2 16 10 / 35%); }
-.surfaceSwitch::before, .compactSwitch::before { content: ''; position: absolute; inset: 3px auto 3px 3px; width: calc(50% - 3px); border-radius: var(--hos-radius-xs); z-index: -1; transition: transform 220ms var(--md-ease); }
-.surfaceSwitch::before { background: #3b5748; box-shadow: 0 1px 3px rgb(0 0 0 / 18%); }
-.surfaceSwitch[data-tasks]::before, .compactSwitch[data-tasks]::before { transform: translateX(100%); }
-.surfaceSwitch button, .compactSwitch button { display: flex; align-items: center; justify-content: center; gap: 6px; flex: 1; height: 31px; border: 0; background: transparent; color: inherit; font: 550 12px var(--md-font-ui); white-space: nowrap; }
+.surfaceThumb { position: absolute; top: 3px; bottom: 3px; left: 0; z-index: 0; width: 0; border-radius: var(--hos-radius-xs); background: #3b5748; box-shadow: 0 1px 3px rgb(0 0 0 / 18%); transform-origin: 0 0; pointer-events: none; will-change: transform; }
+.surfaceSwitch button, .compactSwitch button { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 6px; flex: 1; height: 31px; border: 0; background: transparent; color: inherit; font: 550 12px var(--md-font-ui); white-space: nowrap; transition: color var(--motion-fast, 120ms) var(--ease-standard, ease); }
 .surfaceSwitch button[aria-pressed='true'] { color: #f4fbf4; }
 .compactSwitch { background: var(--md-canvas); }
-.compactSwitch::before { background: var(--md-raised); box-shadow: 0 1px 4px rgb(24 45 30 / 12%); }
+.compactSwitch .surfaceThumb { background: var(--md-raised); box-shadow: 0 1px 4px rgb(24 45 30 / 12%); }
 .compactSwitch button { width: 29px; height: 28px; color: var(--md-muted); }
 .compactSwitch button > span:last-child { display: none; }
 .compactSwitch button[aria-pressed='true'] { color: var(--md-accent); }
@@ -295,7 +293,7 @@
 .syncNotice { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--md-accent); }
 @media (prefers-reduced-motion: reduce) {
   .view { animation: none; }
-  .surfaceSwitch::before, .compactSwitch::before { transition: none; }
+  .surfaceSwitch button, .compactSwitch button, .modes button { transition: none; }
 }
 
 .editorFrame { container: md-source / inline-size; }

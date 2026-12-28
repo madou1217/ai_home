@@ -10,7 +10,7 @@
 |---|---|---|
 | W1 | 部分完成 | Mac↔AWS 真 FUSE 在途写入丢响应后的不重复写实证；本轮 AWS 连接探测没有建立可用会话 |
 | W2 | 历史限定通过 | 保留 2026-12-08 五环境 18/18 的历史范围，不冒称当前 release 全平台复验或生产放行 |
-| W3 | 部分完成 | Claude/OpenCode 完整远程 marker→编辑→批准的 Mac 命令→回读→正常退休；本次 OpenCode 尚未进入模型提示符 |
+| W3 | 部分完成 | Claude/OpenCode 完整远程 marker→编辑→批准的 Mac 命令→回读→正常退休；新尝试已进入提示符但首轮请求失败，尚未证明模型/工具成功 |
 | W4 | 部分完成 | 指定 Mac mini↔Book 真公网 direct、三节点/不同 NAT、fallback/resume 的完整证据 |
 | W5 | 未完成 | LAN 真路径、撤销/断链无直出、凭据保护及回收的原定边界 |
 | W6 | 未完整签收 | AWS 同版 32 代互补及整包签收；已结清的限定容量路由预算/耗时评估不重复记为欠账 |
@@ -62,3 +62,42 @@
 - `.test-artifacts/w6-book-capacity-safe-parent-20261227/accepted-original-batches-20261228-through23.json`
 
 未新增测试用例；真实 CLI/二进制调用、源码审查、构建、推送和业务通过分别报告，互不替代。
+
+
+## 19:30–20:04 增量：首轮失败、原进程退休与原 Book 任务进度
+
+这是后续全新 attempt 的增量，不改写上文 18:28 那轮的旧失败或退休结果；**总交接仍是8包未完整闭环**。
+
+### OpenCode 已越过版本探针，但业务没有通过
+
+- 新 attempt `4f1b78e5-5e4d-49fa-9b9f-84f56e41cc63` 实际进入 `opencode>`；随后发送本次全新文件阶段 prompt，未把 Mac marker 内容放进提示词、未自动发送 `APPROVE`。原 SSH 工具 session97817 实际 exit1；低敏投影为 JSON-RPC `-32603`、`service=session`、`errorName=provider.invalid-request`、`status=400`。没有模型/工具成功证明。
+- 私有 GW 的两条客户端请求结果为 `/v1/chat/completions`、HTTP400；主9527对应时间的结果为所选 provider `codebuddy`、`/v1/responses`、HTTP400。这只能把问题缩到**主网关 CodeBuddy 处理链**。主日志的 `source/signalId/httpStatus/errorType/errorCode` 没有足够 provenance，不能断言官方上游具体拒绝了哪个参数。`transport=sync`来自返回类型，也不能据此断言出站 `stream=false`。
+- 私有账号的 `provider_id=codex` 只是这一层的适配器包装，不等于最终模型来自 Codex。当前源码能够解释 Chat→Canonical→Responses→家族 Chat 的路径，但双重转换本身不是已证根因。主进程当次本机版本可绑定到PID52143、启动17:26:42、相同txt/disk inode，build的revision为`4877e910bd9d66dadeeee04ef2e1166c8fa2fdbf`且`vcs.modified=true`；不冒称当前HEAD精确复现其构建树。
+- 20:02，按最终源码独审和一个新purpose permit，只做了一次**无工具、全新prompt**的真实Chat诊断：同一`gpt-5.4`返回HTTP404、`model_not_found`。客户端按止损门槛停止，**没有发送第二个Responses诊断请求**，没有重放旧业务或换模型求绿。20:04的另一次已认证只读`GET /v1/models`仍为200并列出该模型；这是目录与实际入口的差异，不是模型成功，也不授权绕过404。
+
+### 本轮临时资源正常退休，证据不删除
+
+本轮消费者结束后，按原owner控制链退休；原工具session67469/33912/9346/77773均真实收齐exit0。不是按猜测PID批量kill，也没有重启共享9527或Book32443。
+
+| 本轮资源 | 原始收尾证据 |
+|---|---|
+| Mac Connector v5 | 原connect exit130、双EOF，`TERMINAL_COLLECTED`、errors空、全部原句柄已收取 |
+| Tunnel v7 | 原SSH54366与observer54389均wait0、双EOF/close；原退休快照端口38877为`NO_LISTENER_OBSERVED`；外层owner wait0 |
+| Gateway v7 | task-only key `disable_confirmed=true`，server wait0、双EOF/close/thread-join；外层owner wait0 |
+| Hub v3 | `RETIRED`、complete=true，本机/远端claim释放，原server/SSH/profile及parent收齐；errors空 |
+
+Tunnel/Gateway及Hub的独立收尾审查分别为`PASS_RUNTIME_RETIREMENT_ONLY`、`PASS_NORMAL_RUNTIME_RETIREMENT_ONLY`。这关闭的是本轮运行资源，不关闭W3真业务、生产或清理门禁。
+
+### W6：保留原任务，签收量与活态采样分开
+
+- batch24/25的原件语义及收取传输均已有独审PASS，汇总为**25批、74,534轮、521,738条事件、74,534个跨批唯一ID**；新汇总索引`accepted-original-batches-20261228-through25.json`保留through23的前置哈希。不是数据库容量或原native完整wait通过。
+- 19:50:29，使用相同已审只读observer、**新request/permit**实际采样：原boot、supervisor743374/controller743376/batch26的start身份均匹配，采样时live；handle自报pending completed2704（18:50为113），当时supervisor-final不存在。原SSH67645实际wait0、双EOF及close无错误；独审为`PASS_FIXED_READONLY_STATUS_AND_FINALIZATION_ONLY`。
+- 不把索引整理时间当采样时间，不把handle自报行数或进度当完成回执；不读取active DB，不重启、重放、发信号或动原锁。W6整包仍开放。
+
+本阶段没有新增测试用例、改写同伴代码、删除测试证据或移除worktree。忽略目录里的原件仍仅在本机，Git提交不会携带它们：
+
+- `.test-artifacts/w3-native-business-continuation-20261228/book-native-business-4f1b78e5/`
+- 同基目录`closure-1950/`、`private-native-hub-v3/runtime-retirement-review.laplace.json`
+- `.test-artifacts/w3-upstream-protocol-diagnostic-20261228/`
+- `.test-artifacts/w6-book-readonly-refresh-20261228-night/3373aa39-8a64-4d89-b161-f5293907e070/`
+- `.test-artifacts/w6-book-capacity-safe-parent-20261227/accepted-original-batches-20261228-through25.json`

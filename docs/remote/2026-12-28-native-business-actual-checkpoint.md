@@ -101,3 +101,34 @@ Tunnel/Gateway及Hub的独立收尾审查分别为`PASS_RUNTIME_RETIREMENT_ONLY`
 - `.test-artifacts/w3-upstream-protocol-diagnostic-20261228/`
 - `.test-artifacts/w6-book-readonly-refresh-20261228-night/3373aa39-8a64-4d89-b161-f5293907e070/`
 - `.test-artifacts/w6-book-capacity-safe-parent-20261227/accepted-original-batches-20261228-through25.json`
+
+
+## 20:24–20:35 增量：退役模型止损、当前模型实证及 batch26 签收
+
+用户已明确旧 `gpt-5.4` 下架。后续不再将它作为验收目标、不再发该模型请求，也不把历史 400/404 解释为本轮必须修好的产品缺陷。旧失败和已消费请求保持原样。**这次更换验收模型不等于修复旧模型，亦不改变原交接仍有8包未完整闭环的结论。**
+
+### 当前授权模型：目录候选与实际推理分开核验
+
+- 20:29:26，使用新的 request `117f4402-271e-42d0-ac39-274463c55327` 和单次 purpose permit，先读已认证实时目录，再仅发送一次全新 nonce 的 `/v1/responses` 请求；没有 tools、重试、旧 prompt 重放、provider override、配置变更或远程命令。
+- 本次选择 `gpt-6.1-sol`；实测 HTTP200、6.745秒、typed `response.completed`、`status=completed`、回传 model 精确匹配、全新 nonce 原文精确匹配、响应 EOF。原工具 session32080 真实收齐 exit0。未把目录“列出模型”当可用证明，也不把 SSE `[DONE]` 缺失误当 typed completion 失败。
+- 独立核验原私有响应、source/permit/dispatch及 main 收尾回执，结论为 `RESULT_CURRENT_MODEL_PREFLIGHT_ONLY / PASS`；这只是当前模型推理预检，不是 OpenCode、Claude 或完整 W3 的业务通过。
+- 精确 trace `req-ef99b649bd796727` 的主网关既有账本另经只读核验，唯一对应 `provider=codex`、账号 `acct_4a833dc13a62526ef5ab`、同一模型和 Responses endpoint、HTTP200/stream、18个 output tokens。该账号是本次实际路由，不强制或保证后续仍选同一账号；私有 GW 的包装名称不能替代最终路由证据。
+- 统一 fresh plan v4 及 current-model admission binding 已保存，后续 Gateway/Tunnel/Stage/Hub/Connector 使用全新 namespace、请求及审批。当前只进入源码派生/独立审查，不复活旧 runtime、票据或 READY/PID 状态；每次启动仍需新许可，真实命令 APPROVE 仍必须来自当次用户决定。
+
+### W6：只读收取并签收 batch26 原件
+
+- 新 request `47b5d2e4-7603-4310-8b5e-00f736b50d76` 在独立 SOURCE_ONLY 审查和主控新许可后，实际只读收取原 batch26 的五件原件。原工具 session39448 真实 exit0；原 SSH85786 wait0、双 EOF、same-FD seals、close_errors空及本次 local claim release 已由独立运输审查签收。
+- 全量原件及 gzip CRC/ISIZE/每轮七事件状态机另经独立语义审查；本批 A/C generations9004..12003，3000轮、21000条事件，与前25批原日志重建的唯一 ID 集无交集。
+- 汇总现为 **26批、77,534轮、542,738条事件、77,534个跨批唯一逻辑ID**。这不是 archive DB 容量、原 native 外部 wait、supervisor终态、生产或全 W6 通过。
+- 最新已审活态采样仍是 **20:07:42**：当时原 supervisor/controller身份匹配且live，handle自报进入 batch27、completed299/3000；没有 supervisor-final。这是当时元数据，不是现在仍live的保证，也不能替代 batch26 的原件签收。
+
+本阶段未新增测试用例、未改写同伴源码、未删除测试产物、未移除 worktree、未重启或重放原 W6；未把模型预检或日志批次局部 PASS 升格为完整交接完成。
+
+证据（均为忽略目录中的本机原件，不随文档 Git 提交上传）：
+
+- `.test-artifacts/w3-current-model-preflight-20261228/attempt-117f4402-271e-42d0-ac39-274463c55327/`
+- 同基目录 `actual-preflight-trace-account-receipt.dirac.json`、`current-model-admission-binding.json`
+- `.test-artifacts/w3-native-business-continuation-20261228/next-native-pipeline-plan-v4.json`
+- `.test-artifacts/w6-book-capacity-safe-parent-20261227/batch26-collection/`
+- 同基目录 `accepted-original-batches-20261228-through26.json`（SHA256 `cb23aa045930f83851c604f2cd11ec8260bb9620daae46b3687ae29676153490`）
+- `.test-artifacts/w6-book-readonly-refresh-20261228-night/0de82af1-8f1f-44f4-bc4a-0971f17068ae/`

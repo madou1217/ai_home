@@ -640,6 +640,7 @@
 }
 .columnSide,
 .columnCenter {
+  position: relative;
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -843,11 +844,11 @@
 /* 栏被隐藏时贴边的紧凑展开入口（图标按钮，非状态装饰条）。 */
 .columnExpand {
   position: absolute;
-  top: var(--hos-space-12);
+  top: calc(50% - 28px);
   z-index: 31;
   display: flex;
-  width: 20px;
-  height: 48px;
+  width: 26px;
+  height: 56px;
   align-items: center;
   justify-content: center;
   padding: 0;
@@ -868,14 +869,14 @@
   box-shadow: var(--hud-glow-accent);
 }
 .columnExpandLeft {
-  left: 0;
-  border-left: 0;
-  border-radius: 0;
+  left: 8px;
+  border-radius: var(--hos-radius-xs);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
 }
 .columnExpandRight {
-  right: 0;
-  border-right: 0;
-  border-radius: 0;
+  right: 8px;
+  border-radius: var(--hos-radius-xs);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
 }
 
 /* ── 栏折叠态：收成 36px 栏头条（chevron + 纵向当前面板标签），面板保持挂载仅 CSS 隐藏 ── */
@@ -924,6 +925,57 @@
   text-transform: uppercase;
   font-size: var(--hos-text-caption);
   writing-mode: vertical-rl;
+}
+
+.centerFilePreview {
+  position: absolute;
+  z-index: 32;
+  inset: 0;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  background: var(--hos-surface-raised, var(--color-surface));
+  border: 1px solid var(--color-border);
+  border-radius: var(--hos-radius-xs);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.32);
+  animation: filesPreviewSlideIn 220ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+.centerFilePreviewBar {
+  display: flex;
+  height: 38px;
+  flex: 0 0 38px;
+  align-items: center;
+  gap: var(--hos-space-2);
+  padding: 0 var(--hos-space-2-5);
+  border-bottom: 1px solid var(--hos-border);
+  background: var(--color-surface-raised);
+}
+.centerFilePreviewTitle {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-heading);
+  font-family: var(--font-mono);
+  font-size: var(--hos-text-body-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.centerFilePreviewBody {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  overflow: hidden;
+}
+.centerFilePreviewBody > * {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .centerFilePreview { animation: none; }
 }
 
 /* Sessions 页签：只读会话列表容器，行样式复用 chat.module.css 的 sessionItem。 */

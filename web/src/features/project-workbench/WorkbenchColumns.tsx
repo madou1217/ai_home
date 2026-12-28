@@ -11,12 +11,13 @@ import {
   RightOutlined,
 } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
+import FilePreviewPane from '@/components/chat/FilePreviewPane';
 import { resolveOrderedDirection, useSurfaceSwitch } from '@/hooks/use-surface-switch';
 import { gitReviewAPI } from '@/services/api';
 import type { GitSummary, GitWorktree } from '@/services/api';
 import type { Session } from '@/types';
 import BrowserPanel from './browser/BrowserPanel';
-import FilesPanel from './files/FilesPanel';
+import FilesPanel, { type ExternalFilePreview } from './files/FilesPanel';
 import ReviewPanel from './review/ReviewPanel';
 import SessionsPanel from './sessions/SessionsPanel';
 import type { ColumnCollapsed, ColumnWidths } from './workbench-layout';
@@ -99,6 +100,14 @@ export default function WorkbenchColumns({
   const [activeWorktreePath, setActiveWorktreePath] = useState('');
   const [previewRequest, setPreviewRequest] = useState<{ path: string; seq: number } | null>(null);
   const previewSeqRef = useRef(0);
+  const [centerPreview, setCenterPreview] = useState<ExternalFilePreview | null>(null);
+  const closeFilePreviewRef = useRef<(() => void) | null>(null);
+  const registerPreviewCloser = useCallback((close: () => void) => {
+    closeFilePreviewRef.current = close;
+  }, []);
+  const closeCenterPreview = useCallback(() => {
+    closeFilePreviewRef.current?.();
+  }, []);
 
   const filesRefreshRef = useRef<(() => void) | null>(null);
   const rightReviewRefreshRef = useRef<(() => void) | null>(null);
@@ -117,6 +126,7 @@ export default function WorkbenchColumns({
 
   useEffect(() => {
     setActiveWorktreePath('');
+    setCenterPreview(null);
     setWorktrees([]);
     setRightReviewSummary(null);
     if (projectPath) {
@@ -176,6 +186,11 @@ export default function WorkbenchColumns({
       return prev;
     });
   }, [chromeActive, visibility.left, visibility.right]);
+
+  // 用户切到某个聊天会话时关闭中央文件预览，避免遮住会话内容。
+  useEffect(() => {
+    setCenterPreview(null);
+  }, [selectedSession?.runtimeSessionId]);
 
   const selectLeftPane = useCallback((pane: LeftPane) => {
     switchLeftBody(() => {
@@ -337,6 +352,9 @@ export default function WorkbenchColumns({
                     gitFiles={rightReviewSummary?.files}
                     previewRequest={previewRequest}
                     registerRefresh={registerFilesRefresh}
+                    externalPreview
+                    onExternalPreviewChange={setCenterPreview}
+                    registerPreviewCloser={registerPreviewCloser}
                   />
                 </div>
                 <div {...paneProps(leftPane === 'sessions')}>
@@ -363,7 +381,42 @@ export default function WorkbenchColumns({
           onPointerDown={onDividerDown('left')}
         />
       ) : null}
-      <section className={styles.columnCenter} data-chat-center-stage="true">{chat}</section>
+      <section className={styles.columnCenter} data-chat-center-stage="true">
+        {chat}
+        {chromeActive && centerPreview ? (
+          <div className={styles.centerFilePreview} aria-label="中央文件预览">
+            <div className={styles.centerFilePreviewBar}>
+              <Button type="text" size="small" icon={<LeftOutlined />} onClick={closeCenterPreview}>
+                返回会话
+              </Button>
+              <span className={styles.centerFilePreviewTitle} title={centerPreview.path}>
+                {centerPreview.relPath}
+              </span>
+              <Button
+                type="text"
+                size="small"
+                icon={<CloseOutlined />}
+                aria-label="关闭文件预览"
+                onClick={closeCenterPreview}
+              />
+            </div>
+            <div className={styles.centerFilePreviewBody}>
+              <FilePreviewPane
+                path={centerPreview.path}
+                content={centerPreview.content}
+                mediaUrl={centerPreview.mediaUrl}
+                loading={centerPreview.loading}
+                error={centerPreview.error}
+                projectPath={projectPath}
+                worktreePath={activeWorktreePath && activeWorktreePath !== projectPath ? activeWorktreePath : undefined}
+                onReload={() => {
+                  setPreviewRequest({ path: centerPreview.relPath, seq: ++previewSeqRef.current });
+                }}
+              />
+            </div>
+          </div>
+        ) : null}
+      </section>
       {chromeActive && shown.right ? (
         <div
           className={styles.columnDivider}

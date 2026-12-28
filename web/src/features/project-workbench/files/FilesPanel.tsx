@@ -28,6 +28,15 @@ import InlineNote from '@/components/ui/InlineNote';
 import { writeClipboardText } from '@/utils/clipboard';
 import styles from '../project-workbench.module.css';
 
+export interface ExternalFilePreview {
+  path: string;
+  relPath: string;
+  loading: boolean;
+  content?: string;
+  error?: FileRequestError;
+  mediaUrl?: string;
+}
+
 interface Props {
   projectPath: string;
   worktreePath?: string;
@@ -37,6 +46,9 @@ interface Props {
   previewRequest?: { path: string; seq: number } | null;
   mobile?: boolean;
   registerRefresh?: (refresh: () => void) => void;
+  externalPreview?: boolean;
+  onExternalPreviewChange?: (snapshot: ExternalFilePreview | null) => void;
+  registerPreviewCloser?: (close: () => void) => void;
 }
 
 interface FilePreviewState {
@@ -107,6 +119,9 @@ function ProjectFiles({
   previewRequest,
   mobile,
   registerRefresh,
+  externalPreview = false,
+  onExternalPreviewChange,
+  registerPreviewCloser,
 }: Props) {
   const effectiveRoot = worktreePath || projectPath;
   const isLinkedWorktree = Boolean(worktreePath && worktreePath !== projectPath);
@@ -247,6 +262,30 @@ function ProjectFiles({
     ? buildFileMediaUrl(preview.path, projectPath, undefined, isLinkedWorktree ? worktreePath : undefined)
     : undefined;
 
+  useEffect(() => {
+    registerPreviewCloser?.(() => {
+      requestSeq.current += 1;
+      setPreview(null);
+      setSelectedKeys([]);
+    });
+  }, [registerPreviewCloser]);
+
+  useEffect(() => {
+    if (!externalPreview || !onExternalPreviewChange) return;
+    if (!preview) {
+      onExternalPreviewChange(null);
+      return;
+    }
+    onExternalPreviewChange({
+      path: preview.path,
+      relPath: preview.relPath,
+      loading: preview.loading,
+      content: preview.content,
+      error: preview.error,
+      mediaUrl: mediaUrlForPreview,
+    });
+  }, [externalPreview, mediaUrlForPreview, onExternalPreviewChange, preview]);
+
   if (mobile && preview) {
     return (
       <div className={styles.filesMobilePreview}>
@@ -368,7 +407,7 @@ function ProjectFiles({
         )}
       </div>
 
-      {preview ? (
+      {!externalPreview && preview ? (
         <div className={styles.filesPreviewOverlay}>
           <div className={styles.filesPreviewBar}>
             <Button type="text" size="small" icon={<LeftOutlined />} onClick={() => setPreview(null)}>

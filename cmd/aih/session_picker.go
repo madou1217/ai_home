@@ -105,7 +105,7 @@ func (state *pickerState) current() *persistent.SessionRow {
 // 每个空格分词支持大小写不敏感的子序列模糊匹配（连续子串天然是其子集），
 // 但要求每个词都能在「同一字段」里匹配到，避免跨字段首尾拼出假命中。
 func (state *pickerState) visibleRows() []persistent.SessionRow {
-	base := state.baseVisibleRows()
+	base := orderRowsByAttention(state.baseVisibleRows())
 	words := strings.Fields(strings.ToLower(state.filterQuery))
 	if len(words) == 0 {
 		return base
@@ -472,6 +472,52 @@ func truncateInputTail(text string, width int) string {
 
 // baseVisibleRows 返回主行 + 已展开 main 的 subagent 子行；子行没有父行时
 // 作为孤儿主行显示，避免数据缺失时会话彻底消失。
+// pickerAttentionRank 注意力分区顺序：待你处理最前，其次运行中、空闲、已结束。
+// 与 OpenBot「Needs you」及 OpenFactory「Needs you / At work / quiet」优先级一致（纯排序展示，不改业务状态）。
+func pickerAttentionRank(kind string) int {
+	switch kind {
+	case "waiting":
+		return 0
+	case "running":
+		return 1
+	case "idle":
+		return 2
+	default:
+		return 3
+	}
+}
+
+type pickerRowBlock struct {
+	rows []persistent.SessionRow
+	rank int
+}
+
+// orderRowsByAttention 按主会话的注意力档位对「主会话块」做稳定排序；
+// 已展开的 subagent 子行紧跟父会话移动，保证选中索引移动方向与屏幕视觉顺序完全一致。
+func orderRowsByAttention(base []persistent.SessionRow) []persistent.SessionRow {
+	if len(base) <= 1 {
+		return base
+	}
+	blocks := make([]pickerRowBlock, 0, len(base))
+	for _, row := range base {
+		if !row.Subagent || len(blocks) == 0 {
+			blocks = append(blocks, pickerRowBlock{
+				rows: []persistent.SessionRow{row},
+				rank: pickerAttentionRank(globalSessionState(row).Kind),
+			})
+			continue
+		}
+		last := &blocks[len(blocks)-1]
+		last.rows = append(last.rows, row)
+	}
+	sort.SliceStable(blocks, func(i, j int) bool { return blocks[i].rank < blocks[j].rank })
+	ordered := make([]persistent.SessionRow, 0, len(base))
+	for _, block := range blocks {
+		ordered = append(ordered, block.rows...)
+	}
+	return ordered
+}
+
 func (state *pickerState) baseVisibleRows() []persistent.SessionRow {
 	if len(state.rows) == 0 {
 		return nil

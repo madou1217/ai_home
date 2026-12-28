@@ -34,6 +34,9 @@ type StaticCredentialSupport struct {
 var staticCredentialSupport = []StaticCredentialSupport{
 	{ProviderID: codex.ProviderID, Kinds: []StaticCredentialKind{StaticCredentialAPIKey}},
 	{ProviderID: claude.ProviderID, Kinds: []StaticCredentialKind{StaticCredentialAPIKey, StaticCredentialAuthToken}},
+	// ZCode supports a personal provider config with an API key, base URL,
+	// model list and wire protocol; the account UI/CLI uses this table.
+	{ProviderID: "zcode", Kinds: []StaticCredentialKind{StaticCredentialAPIKey}},
 }
 
 // StaticCredentialProviders 返回支持静态凭据的 Provider，按声明顺序排列。

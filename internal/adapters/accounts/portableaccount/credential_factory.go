@@ -2,11 +2,14 @@ package portableaccount
 
 import (
 	"errors"
+	"strings"
 
 	accountapp "github.com/madou1217/ai_home/application/accounts"
+	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/core/accounts/claude"
 	"github.com/madou1217/ai_home/core/accounts/codex"
 	"github.com/madou1217/ai_home/core/accounts/gemini"
+	"github.com/madou1217/ai_home/core/providers"
 	accountcontract "github.com/madou1217/ai_home/internal/contracts/accountmanagement"
 )
 
@@ -66,6 +69,7 @@ func NewBuiltinStaticCredentialFactory() *BuiltinStaticCredentialFactory {
 		apiKeyBuilders: map[string]apiKeyCredentialBuilder{
 			codex.ProviderID:  buildCodexAPIKeyCredential,
 			claude.ProviderID: buildClaudeAPIKeyCredential,
+			"zcode":           buildZcodeAPIKeyCredential,
 		},
 		authTokenBuilders: map[string]authTokenCredentialBuilder{
 			claude.ProviderID: buildClaudeAuthTokenCredential,
@@ -227,4 +231,65 @@ func buildClaudeAPIKeyCredential(
 		APIKey:  apiKey,
 		BaseURL: baseURL,
 	})
+}
+
+func buildZcodeAPIKeyCredential(apiKey, baseURL string) (accountapp.Credential, error) {
+	return accountcore.NewStaticAPIKeyAuth(accountcore.StaticAPIKeyInput{
+		ProviderID: "zcode",
+		APIKey:     apiKey,
+		BaseURL:    baseURL,
+	})
+}
+
+// BuildStaticWithProfile builds a generic static API-key credential that also
+// carries a native client profile (model ids / wire protocol). Codex and
+// Claude keep their strong credential types; other providers use the shared
+// StaticAPIKeyAuth so the projection can write a personal provider config.
+func (factory *BuiltinStaticCredentialFactory) BuildStaticWithProfile(
+	providerID string,
+	kind string,
+	apiKey string,
+	authToken string,
+	baseURL string,
+	modelIDs []string,
+	protocol string,
+) (accountapp.Credential, error) {
+	if len(modelIDs) > 0 || strings.TrimSpace(protocol) != "" {
+		if factory == nil ||
+			accountcontract.StaticCredentialKind(kind) != accountcontract.StaticCredentialAPIKey ||
+			authToken != "" ||
+			!accountcontract.SupportsStaticCredential(providerID, accountcontract.StaticCredentialAPIKey) {
+			return nil, ErrUnsupportedStaticAuthKind
+		}
+		catalog, err := providers.NewCatalog(providers.BuiltinManifest())
+		if err != nil {
+			return nil, ErrInvalidStaticCredentialInput
+		}
+		definition, found := catalog.Get(providerID)
+		if !found {
+			return nil, ErrUnsupportedProvider
+		}
+		selection, err := definition.ResolveAPIKeyClientProfile(protocol, modelIDs, baseURL)
+		if err != nil {
+			return nil, ErrInvalidStaticCredentialInput
+		}
+		profile, err := accountcore.NewStaticAPIKeyClientProfile(selection.Models, selection.Protocol.ID)
+		if err != nil {
+			return nil, ErrInvalidStaticCredentialInput
+		}
+		return accountcore.NewStaticAPIKeyAuth(accountcore.StaticAPIKeyInput{
+			ProviderID:    providerID,
+			APIKey:        apiKey,
+			BaseURL:       baseURL,
+			ClientProfile: profile,
+		})
+	}
+	if factory == nil {
+		return nil, ErrUnsupportedProvider
+	}
+	builder, found := factory.apiKeyBuilders[providerID]
+	if !found {
+		return nil, ErrUnsupportedProvider
+	}
+	return builder(apiKey, baseURL)
 }

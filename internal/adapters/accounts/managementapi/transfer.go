@@ -21,6 +21,10 @@ type StaticCredentialInput struct {
 	APIKey    string
 	AuthToken string
 	BaseURL   string
+	// ModelIDs / Protocol optionally describe a native client personal provider
+	// profile for generic static API-key providers (ZCode).
+	ModelIDs []string
+	Protocol string
 }
 
 // staticCredentialRequest 是 Management API 静态凭据 PUT 的私有传输 DTO。
@@ -30,18 +34,22 @@ type staticCredentialRequest struct {
 
 // staticCredentialAuth 保持与 Server 静态账号入站 DTO 一致的字段名和互斥语义。
 type staticCredentialAuth struct {
-	Kind      string `json:"kind"`
-	APIKey    string `json:"api_key,omitempty"`
-	AuthToken string `json:"auth_token,omitempty"`
-	BaseURL   string `json:"base_url,omitempty"`
+	Kind      string   `json:"kind"`
+	APIKey    string   `json:"api_key,omitempty"`
+	AuthToken string   `json:"auth_token,omitempty"`
+	BaseURL   string   `json:"base_url,omitempty"`
+	ModelIDs  []string `json:"model_ids,omitempty"`
+	Protocol  string   `json:"protocol,omitempty"`
 }
 
-// String 返回不泄露 API Key 或 Auth Token 的输入摘要。
+// String 返回不泄露凭据、模型列表或其他可识别配置的输入摘要。
 func (input StaticCredentialInput) String() string {
 	return fmt.Sprintf(
-		"managementapi.StaticCredentialInput{kind=%s,secret=<redacted>,base_url_set=%t}",
+		"managementapi.StaticCredentialInput{kind=%s,secret=<redacted>,base_url_set=%t,model_count=%d,protocol_set=%t}",
 		input.Kind,
 		input.BaseURL != "",
+		len(input.ModelIDs),
+		input.Protocol != "",
 	)
 }
 
@@ -72,6 +80,8 @@ func (client *Client) UpdateStaticCredential(
 		APIKey:    input.APIKey,
 		AuthToken: input.AuthToken,
 		BaseURL:   input.BaseURL,
+		ModelIDs:  input.ModelIDs,
+		Protocol:  input.Protocol,
 	}})
 	if err != nil {
 		return AccountSnapshot{}, ErrInvalidRequest

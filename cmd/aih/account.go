@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 
+	accountcontract "github.com/madou1217/ai_home/internal/contracts/accountmanagement"
 	"github.com/madou1217/ai_home/internal/host/aihaccount"
 )
 
@@ -57,12 +58,13 @@ func runAccount(
 			writeAccountAddUsage(runtime.stdout)
 			return nil
 		}
-		if len(arguments) != 3 || !isCLIProvider(arguments[1]) ||
+		if len(arguments) != 3 || !isStaticCredentialProvider(arguments[1]) ||
 			arguments[2] != "--from-env" {
 			writeAccountAddUsage(runtime.stderr)
 			return fmt.Errorf(
-				"%w: add 需要 <provider> --from-env（仅 codex/claude 及 codebuddy 家族）",
+				"%w: add 需要 <provider> --from-env（静态凭据 Provider: %s）",
 				errInvalidCommand,
+				strings.Join(accountcontract.StaticCredentialProviders(), "/"),
 			)
 		}
 		return runAccountAdd(ctx, arguments[1], runtime)
@@ -154,7 +156,7 @@ func runAccount(
 // writeAccountUsage 说明当前已实现的账号管理命令。
 func writeAccountUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output, "用法:")
-	_, _ = fmt.Fprintln(output, "  aih account add <provider> --from-env                 # 从环境变量添加静态账号")
+	_, _ = fmt.Fprintln(output, "  aih account add <provider> --from-env                 # Provider 合同声明的静态凭据")
 	_, _ = fmt.Fprintln(output, "  aih account list [--limit N] [--after account_ref] # 分页列出公开账号信息")
 	_, _ = fmt.Fprintln(output, "  aih account show <account_ref|provider:id>          # 查看一个公开账号详情")
 	_, _ = fmt.Fprintln(output, "  aih account enable <account_ref|provider:id>        # 启用账号并加入 Server 路由")

@@ -40,6 +40,12 @@ func staticCredentialFromEnvironment(
 		authToken, hasAuthToken = firstNonEmptyEnvironment(lookupEnv, facts.AuthTokenEnv)
 	}
 	baseURL, _ := firstNonEmptyEnvironment(lookupEnv, facts.BaseURLEnv)
+	var modelIDs []string
+	var protocol string
+	if supportsAPIKey {
+		modelIDs = staticModelIDsFromEnvironment(lookupEnv)
+		protocol = staticProtocolFromEnvironment(lookupEnv)
+	}
 
 	switch {
 	case supportsAPIKey && supportsAuthToken:
@@ -81,16 +87,51 @@ func staticCredentialFromEnvironment(
 
 	if hasAPIKey {
 		return managementapi.StaticCredentialInput{
-			Kind:    string(accountcontract.StaticCredentialAPIKey),
-			APIKey:  apiKey,
-			BaseURL: baseURL,
+			Kind:     string(accountcontract.StaticCredentialAPIKey),
+			APIKey:   apiKey,
+			BaseURL:  baseURL,
+			ModelIDs: modelIDs,
+			Protocol: protocol,
 		}, nil
 	}
 	return managementapi.StaticCredentialInput{
 		Kind:      string(accountcontract.StaticCredentialAuthToken),
 		AuthToken: authToken,
 		BaseURL:   baseURL,
+		ModelIDs:  modelIDs,
+		Protocol:  protocol,
 	}, nil
+}
+
+// staticModelIDsFromEnvironment reads the optional generic native-client model
+// list. Comma, semicolon and whitespace all separate entries.
+func staticModelIDsFromEnvironment(lookupEnv func(string) (string, bool)) []string {
+	raw, _ := lookupEnv("AIH_ACCOUNT_MODEL_IDS")
+	var result []string
+	for _, part := range strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n'
+	}) {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			result = append(result, trimmed)
+		}
+	}
+	return result
+}
+
+func staticProtocolFromEnvironment(lookupEnv func(string) (string, bool)) string {
+	value, _ := lookupEnv("AIH_ACCOUNT_PROTOCOL")
+	return strings.TrimSpace(value)
+}
+
+// isStaticCredentialProvider 判断 Provider 是否在静态凭据合同里。
+func isStaticCredentialProvider(providerID string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(providerID))
+	for _, candidate := range accountcontract.StaticCredentialProviders() {
+		if candidate == normalized {
+			return true
+		}
+	}
+	return false
 }
 
 // unsupportedStaticCredentialError 报告该 Provider 没有静态凭据更新面。

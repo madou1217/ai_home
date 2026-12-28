@@ -33,6 +33,8 @@ func (client *Client) CreateStaticAccount(
 			APIKey:    input.APIKey,
 			AuthToken: input.AuthToken,
 			BaseURL:   input.BaseURL,
+			ModelIDs:  input.ModelIDs,
+			Protocol:  input.Protocol,
 		},
 	})
 	if err != nil {

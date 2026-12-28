@@ -531,12 +531,14 @@ func (handler *Handler) handleAccountCredential(
 		writeApplicationError(response, err)
 		return
 	}
-	credential, err := handler.staticCredentials.BuildStatic(
+	credential, err := handler.buildStaticCredential(
 		current.Account().ProviderID(),
 		input.Auth.Kind,
 		input.Auth.APIKey,
 		input.Auth.AuthToken,
 		input.Auth.BaseURL,
+		input.Auth.ModelIDs,
+		input.Auth.Protocol,
 	)
 	if err != nil {
 		writeStaticCredentialInputError(response, err)
@@ -913,7 +915,21 @@ func (handler *Handler) getAccount(
 	)
 }
 
-// createAccount 接受 Codex、Claude 已声明的静态凭据，并返回脱敏账号投影。
+// staticProfileCredentialBuilder is the optional extension for providers whose
+// static API key also carries a native client profile (model ids / protocol).
+type staticProfileCredentialBuilder interface {
+	BuildStaticWithProfile(providerID, kind, apiKey, authToken, baseURL string, modelIDs []string, protocol string) (accountapp.Credential, error)
+}
+
+func (handler *Handler) buildStaticCredential(providerID, kind, apiKey, authToken, baseURL string, modelIDs []string, protocol string) (accountapp.Credential, error) {
+	if builder, ok := handler.staticCredentials.(staticProfileCredentialBuilder); ok &&
+		(len(modelIDs) > 0 || protocol != "") {
+		return builder.BuildStaticWithProfile(providerID, kind, apiKey, authToken, baseURL, modelIDs, protocol)
+	}
+	return handler.staticCredentials.BuildStatic(providerID, kind, apiKey, authToken, baseURL)
+}
+
+// createAccount 接受静态凭据，并返回脱敏账号投影。
 func (handler *Handler) createAccount(
 	response http.ResponseWriter,
 	request *http.Request,
@@ -938,12 +954,14 @@ func (handler *Handler) createAccount(
 			input.Auth.Placeholder,
 		)
 	} else {
-		credential, err = handler.staticCredentials.BuildStatic(
+		credential, err = handler.buildStaticCredential(
 			input.ProviderID,
 			input.Auth.Kind,
 			input.Auth.APIKey,
 			input.Auth.AuthToken,
 			input.Auth.BaseURL,
+			input.Auth.ModelIDs,
+			input.Auth.Protocol,
 		)
 	}
 	if err != nil {

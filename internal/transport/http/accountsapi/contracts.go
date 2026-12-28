@@ -31,6 +31,10 @@ type createAccountAuthDTO struct {
 	ProjectID   string `json:"project_id"`
 	Location    string `json:"location"`
 	Placeholder bool   `json:"placeholder"`
+	// ModelIDs / Protocol are the optional native client profile for generic
+	// static API-key providers (currently ZCode personal providers).
+	ModelIDs []string `json:"model_ids,omitempty"`
+	Protocol string   `json:"protocol,omitempty"`
 }
 
 // updateAccountRequest 是账号基础资源当前允许修改的字段。
@@ -57,10 +61,12 @@ type updateCredentialRequest struct {
 
 // updateCredentialAuthDTO 显式区分 API Key 和 Claude Auth Token。
 type updateCredentialAuthDTO struct {
-	Kind      string `json:"kind"`
-	APIKey    string `json:"api_key"`
-	AuthToken string `json:"auth_token"`
-	BaseURL   string `json:"base_url"`
+	Kind      string   `json:"kind"`
+	APIKey    string   `json:"api_key"`
+	AuthToken string   `json:"auth_token"`
+	BaseURL   string   `json:"base_url"`
+	ModelIDs  []string `json:"model_ids,omitempty"`
+	Protocol  string   `json:"protocol,omitempty"`
 }
 
 // editCredentialRequest 是 WebUI 形态的静态凭据编辑 DTO：空 api_key 沿用当前密钥，

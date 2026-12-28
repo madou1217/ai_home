@@ -289,8 +289,8 @@ export default function UpstreamErrorMappings({ setActions }: UpstreamErrorMappi
           size="small"
           loading={busyId === group.id}
           checked={group.enabled !== false}
-          checkedChildren="开"
-          unCheckedChildren="关"
+          aria-label={`启用映射组 ${group.name}`}
+          title={group.enabled !== false ? '点击停用' : '点击启用'}
           onChange={async () => {
             setBusyId(group.id);
             setFeedback(null);

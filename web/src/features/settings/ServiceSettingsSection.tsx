@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Form, Input, InputNumber, Switch, Tooltip, message } from 'antd';
 import type { Rule } from 'antd/es/form';
-import { CopyOutlined, ReloadOutlined, SwapOutlined } from '@ant-design/icons';
+import { CopyOutlined, ReloadOutlined, SaveOutlined, SwapOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import { configAPI } from '@/services/api';
 import { writeClipboardText } from '@/utils/clipboard';
@@ -316,7 +316,12 @@ export default function ServiceSettingsSection() {
           title="服务配置"
           description="管理当前 Server 的监听地址、接口密钥与上游代理池。"
           status={loading || loadError ? null : <SettingStatusTag status={serverStatus} compact />}
-          extra={<Button size="small" disabled={disabled || serverDirty} loading={revealing} onClick={loadServerSecrets}>读取当前密钥</Button>}
+          extra={(
+            <div style={{ display: 'inline-flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 }}>
+              <Button size="small" disabled={disabled || serverDirty} loading={revealing} onClick={loadServerSecrets}>读取当前密钥</Button>
+              <Button size="small" type="primary" htmlType="submit" icon={<SaveOutlined />} loading={serverSaving} disabled={!serverDirty || disabled}>保存</Button>
+            </div>
+          )}
           footer={
             <SaveActionBar
               dirty={serverDirty}
@@ -369,7 +374,7 @@ export default function ServiceSettingsSection() {
             caveat="修改监听设置保存后，需点击底部“一键重启服务”生效。"
             control={
               <Form.Item name="openNetwork" valuePropName="checked">
-                <Switch id="server-open-network" checkedChildren="开放" unCheckedChildren="本机" />
+                <Switch id="server-open-network" aria-label="开放网络访问" />
               </Form.Item>
             }
           />

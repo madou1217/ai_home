@@ -829,7 +829,7 @@ details > summary:hover {
   background: var(--color-accent) !important;
   box-shadow: 0 0 6px var(--color-accent) !important;
 }
-.ant-switch .ant-switch-inner { font-family: var(--font-mono); font-weight: 600; letter-spacing: 0.02em; }
+.ant-switch .ant-switch-inner { font-family: var(--font-mono); font-weight: 600; letter-spacing: 0.02em; text-shadow: none; }
 .ant-switch.ant-switch-checked .ant-switch-inner { color: var(--color-heading); }
 .ant-switch.ant-switch-disabled { opacity: 0.45; }
 

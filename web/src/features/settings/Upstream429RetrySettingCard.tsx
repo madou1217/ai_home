@@ -267,8 +267,8 @@ export default function Upstream429RetrySettingCard() {
           disabled={saveDisabled}
           onSave={() => void handleSave()}
           onReset={handleReset}
-          status={sectionStatus}
-          statusLabel={sectionStatusLabel}
+          status={sectionStatus === 'applied' ? undefined : sectionStatus}
+          statusLabel={sectionStatus === 'applied' ? undefined : sectionStatusLabel}
           saveLabel="保存重试配置"
           cleanSaveLabel="已应用"
           effectSummary="保存后实时生效，无需重启服务"
@@ -291,11 +291,6 @@ export default function Upstream429RetrySettingCard() {
         title="启用全局 429 等待重试"
         htmlFor="upstream-429-retry-enabled"
         description="关闭后遇到上游 HTTP 429 立即返回。"
-        persistedValue={
-          loadedForCurrentScope && savedConfig
-            ? `已应用：${savedConfig.enabled ? '已启用' : '已关闭'}`
-            : undefined
-        }
         caveat="单个账号可在“运行设置 → 429 重试”中独立覆盖。"
         status={
           loadedForCurrentScope ? (
@@ -312,8 +307,6 @@ export default function Upstream429RetrySettingCard() {
             aria-label="启用全局 429 等待重试"
             checked={loadedForCurrentScope ? enabled : false}
             disabled={controlsDisabled}
-            checkedChildren="开"
-            unCheckedChildren="关"
             onChange={(checked) => {
               setEnabled(checked);
               if (feedback) setFeedback(null);

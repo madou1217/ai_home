@@ -40,10 +40,9 @@ type pickerState struct {
 	selected int
 	detail   bool
 	toast    string
-	// animationFrame 驱动运行中转圈；headerFrame 驱动切项目时的目录动效。
+	// animationFrame 驱动运行中 Braille 转圈。
 	animationFrame int
 	activeProject  string
-	headerFrame    int
 	// dismissed 记录本次 picker 里 x/X 移除的已结束会话，防止并发刷新
 	// 在关闭动作之后又把同一行带回来。
 	dismissed map[string]bool
@@ -51,7 +50,7 @@ type pickerState struct {
 	loading bool
 	// expanded 记录主会话是否展开 subagent 子行；默认全部折叠。
 	expanded map[string]bool
-	// confirm 记录已武装、等待二次按键确认的 x/X 关闭动作；提示固定在顶部第 2 行。
+	// confirm 记录已武装、等待二次按键确认的 x/X 关闭动作；提示固定在顶部操作行。
 	confirm *pickerConfirm
 	// filtering 表示即时过滤输入框激活中；filterQuery 非空时列表只显示匹配行。
 	filtering   bool
@@ -74,11 +73,7 @@ func (state *pickerState) syncActiveProject() {
 		state.activeProject = ""
 		return
 	}
-	project := sessionProjectPath(*row)
-	if project != state.activeProject {
-		state.activeProject = project
-		state.headerFrame = 0
-	}
+	state.activeProject = sessionProjectPath(*row)
 }
 
 func (state *pickerState) move(delta int) {
@@ -604,323 +599,6 @@ func pickerResumeCommandEnriched(ctx context.Context, runtime commandRuntime, ro
 	return pickerResumeCommand(enrichNativeResumeRow(ctx, runtime, row))
 }
 
-// renderPicker 输出整屏（兼容既有调用方与测试）。
-func renderPicker(
-	output io.Writer,
-	state *pickerState,
-	labels map[string]string,
-) {
-	for _, line := range buildPickerLines(state, labels, 100) {
-		_, _ = fmt.Fprintf(output, "%s\r\n", line)
-	}
-}
-
-// pickerColumnLayout 是选择器的固定列宽；标题列吃掉剩余宽度。
-type pickerColumnLayout struct {
-	status   int
-	provider int
-	account  int
-	title    int
-	latest   int
-	id       int
-	updated  int
-}
-
-func resolvePickerLayout(width int) pickerColumnLayout {
-	if width <= 0 {
-		width = 100
-	}
-	if width > 240 {
-		width = 240
-	}
-	layout := pickerColumnLayout{status: 4, provider: 11, account: 12, id: 8, updated: 5}
-	if width >= 84 {
-		layout.latest = 24
-	}
-	if width >= 96 {
-		layout.latest = 28
-	}
-	if width >= 118 {
-		layout.latest = 34
-	}
-	// 先保标题；窗口越窄越先丢辅助列。最新消息比 ID/更新时间更重要，
-	// 所以 80~95 列优先保留最新消息，先牺牲 ID 和更新时间。
-	for {
-		fixed := 2 + layout.status + layout.provider + layout.account + layout.latest + layout.id + layout.updated + 6*2
-		layout.title = width - fixed
-		if layout.title >= 18 {
-			break
-		}
-		if layout.updated > 0 {
-			layout.updated = 0
-			continue
-		}
-		if layout.id > 0 {
-			layout.id = 0
-			continue
-		}
-		if layout.latest > 0 {
-			layout.latest = 0
-			continue
-		}
-		if layout.account > 0 {
-			layout.account = 0
-			continue
-		}
-		if layout.provider > 0 {
-			layout.provider = 0
-			continue
-		}
-		layout.title = maxInt(1, width-2-layout.status)
-		break
-	}
-	return layout
-}
-
-var runningSpinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
-var waitingSpinnerFrames = []string{"◐", "◓", "◑", "◒"}
-var projectRainbowColors = []int{196, 202, 226, 46, 51, 33, 129}
-
-// buildPickerLines 生成一帧的纯文本行（颜色只包在单元格内部，宽度按
-// 可见字符计算，避免中文/ANSI 导致列错位）。
-func buildPickerLines(state *pickerState, labels map[string]string, width int) []string {
-	lines, _ := buildPickerFrame(state, labels, width)
-	return lines
-}
-
-// buildPickerFrame 额外返回选中行在整帧里的行号，供终端变矮时滚动窗口。
-func buildPickerFrame(state *pickerState, labels map[string]string, width int) ([]string, int) {
-	layout := resolvePickerLayout(width)
-	visible := state.visibleRows()
-	lines := make([]string, 0, len(visible)+8)
-	selectedLine := 0
-	header := fmt.Sprintf("[aih] 活跃持久会话（%d）", len(visible))
-	if state.filtering || strings.TrimSpace(state.filterQuery) != "" {
-		header = fmt.Sprintf("[aih] 过滤会话（%d/%d）", len(visible), len(state.baseVisibleRows()))
-	}
-	legend := "  \x1b[32m⠿\x1b[0m 运行中  \x1b[33m◐\x1b[0m 等待输入  \x1b[90m○\x1b[0m 空闲  \x1b[90m✕\x1b[0m 已结束"
-	lines = append(lines, truncateDisplayPreservingANSI(header+legend, width))
-	hintLine := "\x1b[90m↑/↓ 选择 · Space 展开 · Enter 进入 · / 过滤 · d 详情 · c 复制ID · y 复制命令 · x 关闭(再按确认) · X 清空闲(再按确认) · q 退出\x1b[0m"
-	if displayWidth(stripANSI(hintLine)) > width {
-		hintLine = "\x1b[90m↑/↓ · Space · Enter · / 过滤 · d · x(确认) · X(确认) · q\x1b[0m"
-	}
-	if state.confirm != nil {
-		// 确认提示放在固定头部第 2 行：长列表滚动/裁剪时永远可见，不会随底部 toast 滚出屏幕。
-		hintLine = "\x1b[1;33m! " + state.confirm.label + "\x1b[0m"
-	}
-	if state.filtering {
-		inputWidth := maxInt(4, width-74)
-		visibleQuery := truncateInputTail(state.filterQuery, inputWidth)
-		inputPart := "\x1b[1;36m❯ " + visibleQuery + "▏\x1b[0m"
-		ghost := state.filterGhostSuffix()
-		if ghost != "" && displayWidth(visibleQuery)+displayWidth(ghost) <= inputWidth {
-			inputPart += "\x1b[2;36m" + ghost + "\x1b[0m"
-		}
-		hintLine = inputPart + "\x1b[90m  Tab 补全 · Enter 进入 · Esc 清过滤 · Ctrl+U 清空 · ↑↓ 选择 · Ctrl-C 退出\x1b[0m"
-	}
-	lines = append(lines, truncateDisplayPreservingANSI(hintLine, width))
-	if len(visible) == 0 {
-		if state.loading {
-			lines = append(lines, "正在加载会话…")
-		} else if strings.TrimSpace(state.filterQuery) != "" {
-			lines = append(lines, "没有匹配「"+truncateDisplay(state.filterQuery, 24)+"」的会话（按 Esc 清除过滤）")
-		} else {
-			lines = append(lines, "当前没有活跃的持久会话。")
-		}
-		return lines, selectedLine
-	}
-	lines = append(lines, formatPickerTableHeader(layout, width))
-
-	projectCounts := make(map[string]int, len(visible))
-	for _, row := range visible {
-		projectCounts[sessionProjectPath(row)]++
-	}
-	currentProject := ""
-	for index, row := range visible {
-		project := sessionProjectPath(row)
-		if project != currentProject {
-			if currentProject != "" {
-				lines = append(lines, "")
-			}
-			lines = append(lines, formatPickerProjectHeader(project, projectCounts[project], width, project == state.activeProject, state.headerFrame))
-			currentProject = project
-		}
-		if index == state.selected {
-			selectedLine = len(lines)
-		}
-		depth := 0
-		if row.Subagent && state.childCount(row.ParentID) > 0 {
-			depth = 1
-		}
-		accent := state.childCount(row.NativeID) > 0
-		lines = append(lines, formatPickerRow(row, index == state.selected, labels, layout, width, state.animationFrame, depth, accent, state.expanded[strings.TrimSpace(row.NativeID)], state.filterQuery))
-	}
-	if state.detail {
-		if row := state.current(); row != nil {
-			lines = append(lines, "", "\x1b[1m详情\x1b[0m")
-			lines = append(lines, "  provider: "+row.Provider)
-			lines = append(lines, "  账号: "+globalSessionAccount(*row, labels))
-			lines = append(lines, "  状态: "+globalSessionStatus(*row))
-			lines = append(lines, "  来源: "+sessionOriginLabel(*row))
-			lines = append(lines, "  最新消息: "+pickerLatestMessage(*row))
-			lines = append(lines, "  路径: "+row.Path)
-			lines = append(lines, fmt.Sprintf("  运行时: socket=%s pane=%s", row.Socket, globalSessionID(*row)))
-			native := strings.TrimSpace(row.NativeID)
-			if native == "" {
-				native = "(未知)"
-			}
-			lines = append(lines, "  原生会话 id: "+native, "  再按 d 返回列表")
-		}
-	}
-	if state.toast != "" {
-		lines = append(lines, "", state.toast)
-	}
-	return lines, selectedLine
-}
-
-func formatPickerTableHeader(layout pickerColumnLayout, width int) string {
-	line := "  " + padDisplay("状态", layout.status)
-	if layout.provider > 0 {
-		line += " " + padDisplay("provider", layout.provider)
-	}
-	if layout.account > 0 {
-		line += " " + padDisplay("账号", layout.account)
-	}
-	line += " " + padDisplay("会话名称", layout.title)
-	if layout.latest > 0 {
-		line += "  " + padDisplay("最新消息", layout.latest)
-	}
-	if layout.id > 0 {
-		line += "  " + padDisplay("会话ID", layout.id)
-	}
-	if layout.updated > 0 {
-		line += "  " + padDisplay("更新", layout.updated)
-	}
-	return truncateDisplayPreservingANSI("\x1b[90m"+line+"\x1b[0m", width)
-}
-
-func formatPickerProjectHeader(project string, count int, width int, active bool, frame int) string {
-	label := "▸ " + project
-	if count > 0 {
-		label += fmt.Sprintf("  (%d)", count)
-	}
-	label = truncateDisplay(label, width)
-	if !active {
-		return "\x1b[36m" + label + "\x1b[0m"
-	}
-	if frame >= 0 && frame < len(projectRainbowColors) {
-		var builder strings.Builder
-		for index, char := range label {
-			color := projectRainbowColors[(index+frame)%len(projectRainbowColors)]
-			builder.WriteString(fmt.Sprintf("\x1b[38;5;%dm%c", color, char))
-		}
-		builder.WriteString("\x1b[0m")
-		return builder.String()
-	}
-	return "\x1b[1;36m" + label + "\x1b[0m"
-}
-
-func formatPickerRow(
-	row persistent.SessionRow,
-	selected bool,
-	labels map[string]string,
-	layout pickerColumnLayout,
-	width int,
-	frame int,
-	depth int,
-	hasChildren bool,
-	expanded bool,
-	filterQuery string,
-) string {
-	marker := "  "
-	if selected {
-		marker = "\x1b[36m> \x1b[0m"
-	}
-	status := globalSessionState(row)
-	icon := statusIcon(status, frame)
-	statusCell := icon + strings.Repeat(" ", maxInt(0, layout.status-displayWidth(status.Icon)))
-	provider := padDisplay(truncateDisplay(row.Provider, layout.provider), layout.provider)
-	account := ""
-	if layout.account > 0 {
-		account = padDisplay(truncateDisplay(globalSessionAccount(row, labels), layout.account), layout.account)
-	}
-	displayTitle := globalSessionTitle(row)
-	if depth > 0 {
-		prefix := "  ↳ "
-		if name := strings.TrimSpace(row.AgentName); name != "" {
-			prefix += name + " · "
-		}
-		displayTitle = prefix + displayTitle
-	} else if hasChildren {
-		if expanded {
-			displayTitle = "▾ " + displayTitle
-		} else {
-			displayTitle = "▸ " + displayTitle
-		}
-	}
-	plainTitle := truncateDisplay(displayTitle, layout.title)
-	paddedTitle := plainTitle + strings.Repeat(" ", maxInt(0, layout.title-displayWidth(plainTitle)))
-	title := highlightPickerTitle(paddedTitle, titleHighlightPositions(plainTitle, filterQuery), selected)
-	line := marker + statusCell
-	if layout.provider > 0 {
-		line += " " + provider
-	}
-	if layout.account > 0 {
-		line += " " + account
-	}
-	line += " " + title
-	if layout.latest > 0 {
-		line += "  " + padDisplay(truncateDisplay(pickerLatestMessage(row), layout.latest), layout.latest)
-	}
-	if layout.id > 0 {
-		line += "  " + padDisplay(truncateDisplay(shortSessionID(row.NativeID), layout.id), layout.id)
-	}
-	if layout.updated > 0 {
-		line += "  " + padDisplay(truncateDisplay(pickerActivityLabel(row), layout.updated), layout.updated)
-	}
-	return truncateDisplayPreservingANSI(line, width)
-}
-
-func pickerLatestMessage(row persistent.SessionRow) string {
-	text := strings.TrimSpace(row.LastMessage)
-	if text == "" {
-		return "-"
-	}
-	role := strings.TrimSpace(row.LastMessageRole)
-	if role != "" {
-		return role + " · " + text
-	}
-	return text
-}
-
-func pickerActivityLabel(row persistent.SessionRow) string {
-	millis := sessionActivityMillis(row)
-	if millis <= 0 {
-		return "-"
-	}
-	value := time.UnixMilli(millis)
-	if time.Now().Format("2006-01-02") == value.Format("2006-01-02") {
-		return value.Format("15:04")
-	}
-	return value.Format("01-02")
-}
-
-func statusIcon(status sessionStatus, frame int) string {
-	color := "90"
-	icon := status.Icon
-	switch status.Kind {
-	case "running":
-		color = "32"
-		icon = runningSpinnerFrames[frame%len(runningSpinnerFrames)]
-	case "waiting":
-		color = "33"
-		icon = waitingSpinnerFrames[frame%len(waitingSpinnerFrames)]
-	case "ended":
-		icon = "✕"
-	}
-	return "\x1b[" + color + "m" + icon + "\x1b[0m"
-}
-
 // truncateDisplay 按终端显示宽度截断（中文按两列），末尾补 …。
 func truncateDisplay(text string, width int) string {
 	value := strings.Join(strings.Fields(text), " ")
@@ -1093,17 +771,23 @@ func runSessionPicker(
 	draw := func() {
 		lines, selectedLine := buildPickerFrame(state, labels, width)
 		lines, _ = fitPickerFrame(lines, selectedLine, height)
+		var body strings.Builder
 		if previousLines == nil {
-			_, _ = io.WriteString(runtime.stdout, "\x1b[2J\x1b[H")
+			// 仅首帧与终端尺寸变化时清一次屏；周期刷新永不整屏清屏。
+			body.WriteString("\x1b[2J\x1b[H")
 		}
 		for index, line := range lines {
 			if index < len(previousLines) && previousLines[index] == line {
 				continue
 			}
-			_, _ = fmt.Fprintf(runtime.stdout, "\x1b[%d;1H%s\x1b[K", index+1, line)
+			fmt.Fprintf(&body, "\x1b[%d;1H%s\x1b[K", index+1, line)
 		}
 		if len(lines) < len(previousLines) {
-			_, _ = fmt.Fprintf(runtime.stdout, "\x1b[%d;1H\x1b[J", len(lines)+1)
+			fmt.Fprintf(&body, "\x1b[%d;1H\x1b[J", len(lines)+1)
+		}
+		if body.Len() > 0 {
+			// DECSET 2026 同步更新包裹整批增量写入：多行变化一次成形，不闪屏。
+			_, _ = io.WriteString(runtime.stdout, "\x1b[?2026h"+body.String()+"\x1b[?2026l")
 		}
 		previousLines = append(previousLines[:0], lines...)
 	}
@@ -1229,12 +913,10 @@ func runSessionPicker(
 				continue
 			}
 			confirmExpired := state.expireConfirm(time.Now())
-			state.animationFrame++
-			headerAnimating := state.headerFrame < len(projectRainbowColors)
-			if headerAnimating {
-				state.headerFrame++
+			if hasAnimatedSessionRows(state.rows) {
+				state.animationFrame++
 			}
-			if confirmExpired || hasAnimatedSessionRows(state.rows) || headerAnimating {
+			if confirmExpired || hasAnimatedSessionRows(state.rows) {
 				draw()
 			}
 		case <-refreshTicker.C:
@@ -1262,54 +944,6 @@ func runSessionPicker(
 			draw()
 		}
 	}
-}
-
-// fitPickerFrame 在终端变矮时只渲染一个窗口，保证选中行始终可见，
-// 且总行数不超过终端高度，避免绝对定位写穿屏幕导致滚动错乱。
-func fitPickerFrame(lines []string, selectedLine int, height int) ([]string, int) {
-	if height <= 0 || len(lines) <= height {
-		return lines, selectedLine
-	}
-	const fixedTop = 3
-	if height <= fixedTop {
-		limit := height
-		if limit > len(lines) {
-			limit = len(lines)
-		}
-		return lines[:limit], 0
-	}
-	available := height - fixedTop
-	body := lines[fixedTop:]
-	selectedBody := selectedLine - fixedTop
-	if selectedBody < 0 {
-		selectedBody = 0
-	}
-	start := selectedBody - available + 1
-	if start < 0 {
-		start = 0
-	}
-	if start > len(body)-available {
-		start = len(body) - available
-	}
-	if start < 0 {
-		start = 0
-	}
-	window := append([]string(nil), body[start:start+available]...)
-	if start > 0 && len(window) > 0 {
-		window[0] = "\x1b[90m  ↑ 上方还有会话\x1b[0m"
-	}
-	result := append(append([]string(nil), lines[:fixedTop]...), window...)
-	return result, fixedTop + (selectedBody - start)
-}
-
-func hasAnimatedSessionRows(rows []persistent.SessionRow) bool {
-	for _, row := range rows {
-		kind := globalSessionState(row).Kind
-		if kind == "running" || kind == "waiting" {
-			return true
-		}
-	}
-	return false
 }
 
 func (state *pickerState) markDismissed(row persistent.SessionRow) {

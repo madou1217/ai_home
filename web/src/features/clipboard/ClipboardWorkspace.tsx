@@ -43,7 +43,7 @@ import {
   type ClipboardSettingsPatch,
   type ClipboardStatus
 } from './clipboard-api';
-import { subscribeTransportTargetChange } from '@/services/webui-auth-transport';
+import { guardedWebUiEventSource, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
 import ClipboardTransportPanel from './ClipboardTransportPanel';
 import styles from './clipboard.module.css';
 
@@ -322,19 +322,43 @@ export default function ClipboardWorkspace() {
   // Switching the active control-plane server must not keep another server's history.
   useEffect(() => subscribeTransportTargetChange(() => void loadAll(true)), [loadAll]);
 
-  // Live poll clipboard status & transport telemetry (1.2s during active transfer, 4s idle).
-  const hasInFlight = Boolean(status?.transfer?.inFlight);
+  // SSE 实时事件替代轮询（后端 /events 推送 clipboard 变更帧与 ready 帧，自带断线重连与 15s 心跳）：
+  // 首帧 ready 不重复拉列表（loadAll 已加载）；重连首帧与后续变更帧 350ms 防抖合并刷新 items + status。
+  // SSE 断开时不做定时轮询兜底，仅显示「推送重连中」并依赖聚焦/重新可见同步与手动刷新。
+  const [liveStreamState, setLiveStreamState] = useState<'connecting' | 'live' | 'reconnecting'>('connecting');
   useEffect(() => {
-    const intervalMs = hasInFlight ? 1200 : 4000;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
-      void clipboardAPI
-        .getStatus()
-        .then((nextStatus) => setStatus(nextStatus))
-        .catch(() => {});
-    }, intervalMs);
-    return () => window.clearInterval(timer);
-  }, [hasInFlight]);
+    let debounceTimer: number | null = null;
+    let firstFrameSeen = false;
+    const scheduleRefresh = () => {
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null;
+        if (!document.hidden) void refreshItemsAndStatus();
+      }, 350);
+    };
+    setLiveStreamState('connecting');
+    const source = guardedWebUiEventSource('/v1/management/webui/clipboard/events', { silenceTimeoutMs: 45000 });
+    source.onopen = () => setLiveStreamState('live');
+    source.onmessage = () => {
+      setLiveStreamState('live');
+      if (!firstFrameSeen) {
+        firstFrameSeen = true;
+        return;
+      }
+      scheduleRefresh();
+    };
+    source.onerror = () => setLiveStreamState('reconnecting');
+
+    const onActive = () => { if (!document.hidden) scheduleRefresh(); };
+    document.addEventListener('visibilitychange', onActive);
+    window.addEventListener('focus', onActive);
+    return () => {
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      source.close();
+      document.removeEventListener('visibilitychange', onActive);
+      window.removeEventListener('focus', onActive);
+    };
+  }, [refreshItemsAndStatus]);
 
 
 
@@ -805,6 +829,17 @@ export default function ClipboardWorkspace() {
       ? '采集运行中'
       : '采集已停止';
 
+  const rawSyncError = String(status?.sync.lastError || '').trim();
+  const hasChineseSyncError = /[\u4e00-\u9fff]/.test(rawSyncError);
+  const syncErrorSummary = !rawSyncError
+    ? ''
+    : rawSyncError === 'clipboard_sync_failed'
+      ? '与目标 Server 同步失败，请检查网络或通道状态后重试'
+      : hasChineseSyncError
+        ? rawSyncError
+        : '同步未完成，请稍后重试';
+  const showSyncErrorCode = Boolean(rawSyncError) && !hasChineseSyncError;
+
   return (
     <PageScaffold
       ghost
@@ -818,6 +853,12 @@ export default function ClipboardWorkspace() {
             label={captureLabel}
             compact
             live={captureOn ? 'polite' : 'off'}
+          />
+          <SettingStatusTag
+            status={liveStreamState === 'live' ? 'applied' : 'saving'}
+            label={liveStreamState === 'live' ? '实时推送' : '推送重连中'}
+            compact
+            live="off"
           />
           <Button
             icon={<ReloadOutlined />}
@@ -962,7 +1003,7 @@ export default function ClipboardWorkspace() {
               action={
                 <Button
                   size="small"
-                  type="link"
+                  icon={<ReloadOutlined />}
                   loading={syncing}
                   disabled={!settings?.syncEnabled || !settings?.syncTargetProfileId}
                   onClick={() => void handleTriggerSync()}
@@ -971,7 +1012,10 @@ export default function ClipboardWorkspace() {
                 </Button>
               }
             >
-              同步异常：{status.sync.lastError}
+              <span className={styles.syncErrorBody}>
+                <span>同步异常：{syncErrorSummary}</span>
+                {showSyncErrorCode ? <code className={styles.syncErrorCode}>{rawSyncError}</code> : null}
+              </span>
             </InlineNote>
           )}
         </div>

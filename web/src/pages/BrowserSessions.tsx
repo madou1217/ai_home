@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Input, Popconfirm, Select, Space, Tag } from 'antd';
-import { DeleteOutlined, GlobalOutlined, ExportOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { BlockOutlined, DeleteOutlined, DesktopOutlined, ExportOutlined, GlobalOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import AppButton from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import PageScaffold from '@/components/ui/PageScaffold';
@@ -15,8 +15,6 @@ import { readRouteSnapshot, writeRouteSnapshot } from '@/services/route-data-cac
 import { deleteBrowserSession, readBrowserSessions, type BrowserSessionSummary, type BrowserSurfaceScope } from '@/features/account-browser/browser-view-client';
 import { browserViewErrorMessage } from '@/features/account-browser/browser-view-errors';
 import styles from './browser-sessions.module.css';
-
-const POLL_MS = 4000;
 
 function randomInstance() {
   try {
@@ -93,7 +91,17 @@ export default function BrowserSessionsPage() {
       const rows = await readBrowserSessions(controller.signal);
       if (controller.signal.aborted) return;
       hasLoadedOnceRef.current = true;
-      setSessions(rows);
+      setSessions((prev) => {
+        if (prev.length !== rows.length) return rows;
+        let changed = false;
+        const merged = rows.map((row, index) => {
+          const old = prev[index];
+          if (old && JSON.stringify(old) === JSON.stringify(row)) return old;
+          changed = true;
+          return row;
+        });
+        return changed ? merged : prev;
+      });
       writeRouteSnapshot(deviceScope, 'browser-sessions', rows);
       setError('');
     } catch (_error) {
@@ -118,16 +126,17 @@ export default function BrowserSessionsPage() {
     }
   }, [deviceScope]);
 
+  // 禁止 setInterval 轮询 API：只在挂载、窗口重新可见或窗口重新聚焦时同步快照，且复用未变化行的引用避免闪烁。
   useEffect(() => {
     void load();
-    const timer = window.setInterval(() => { if (!document.hidden) void load(); }, POLL_MS);
-    const onVisible = () => { if (!document.hidden) void load(); };
-    document.addEventListener('visibilitychange', onVisible);
+    const onActive = () => { if (!document.hidden) void load(); };
+    document.addEventListener('visibilitychange', onActive);
+    window.addEventListener('focus', onActive);
     return () => {
       inFlight.current?.abort();
       inFlight.current = null;
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisible);
+      document.removeEventListener('visibilitychange', onActive);
+      window.removeEventListener('focus', onActive);
     };
   }, [load]);
 
@@ -269,7 +278,7 @@ export default function BrowserSessionsPage() {
           <article
             key={sessionKey(session)}
             data-flip-key={sessionKey(session)}
-            className={`${styles.card} hud-panel hud-panel--sm hud-card-lift ${session.running ? styles.cardRunning : styles.cardIdle}`}
+            className={`${styles.card} hud-panel hud-panel--sm ${session.running ? styles.cardRunning : styles.cardIdle}`}
             onClick={() => navigate(openPath(session))}
           >
             <div className={styles.preview}>
@@ -289,8 +298,8 @@ export default function BrowserSessionsPage() {
             </div>
             <div className={styles.cardHead}>
               <div className={styles.cardTitleBlock}>
-                <span className={styles.cardTitle}>{session.title}</span>
-                <span className={styles.cardMeta}>
+                <span className={styles.cardTitle} title={session.title}>{session.title}</span>
+                <span className={styles.cardMeta} title={session.browser || ''}>
                   {kindLabel(session.kind)}
                   {session.browser ? ` · ${session.browser}` : ''}
                   {session.browserVersion ? ` ${String(session.browserVersion).split('.')[0]}` : ''}
@@ -312,8 +321,8 @@ export default function BrowserSessionsPage() {
               {session.proxyLabel || session.proxySelector ? <Tag>{session.proxyLabel || session.proxySelector}</Tag> : null}
             </div>
             <div className={styles.cardActions} onClick={(event) => event.stopPropagation()}>
-              <AppButton size="small" type="primary" onClick={() => navigate(openPath(session))}>打开</AppButton>
-              <AppButton size="small" icon={<GlobalOutlined />} onClick={() => openFloat(session)}>浮窗</AppButton>
+              <AppButton size="small" type="primary" icon={<DesktopOutlined />} onClick={() => navigate(openPath(session))}>打开</AppButton>
+              <AppButton size="small" icon={<BlockOutlined />} onClick={() => openFloat(session)}>浮窗</AppButton>
               <AppButton size="small" icon={<ExportOutlined />} onClick={() => detach(session)}>分离</AppButton>
               <Popconfirm
                 title={session.running ? '关闭并删除这个会话？' : '删除这个会话？'}

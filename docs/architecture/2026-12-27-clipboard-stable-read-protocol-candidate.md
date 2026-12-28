@@ -429,3 +429,10 @@ P≤64KiB；三条树路径深度各≤8。legacy manifest≤512KiB；record lin
 | `core/clipboarde2ee/metadata_archive.go` | 615 | `470688af46ac230f71b3f1fcd7deb29923e5eb73d528728ff1ef3de48f1d76b1` |
 
 取证只用明确小文件、受限目录元数据/符号检索与本地Git对象比较；未读取用户数据库、key内容或运行任何产品代码。写入前后复核以上固定字节，保留同伴所有修改。
+
+
+## 2026-12-28 Q7联合候选接点（仅设计，未实施）
+
+本文件§3.3、§4.1–4.2、§9涉及Q7保留/备份的接点，按[Q7联合修订候选](2026-12-28-clipboard-retention-joint-amendment.md)§1–7及其精确字段/状态约束在设计层整合。联合规范§1–3补充原runtime activity guard、NamespaceLease、WriterGate及短ViewMu的完整顺序；ReadLease的登记/释放与pinEpoch推进同一临界区。新hold/reclaim必须先登记保护，不能只凭持久ledgerSeq或打开FD数判定无引用。原Q3验证、旧lease和缓存边界不变。
+
+本接点不追溯修改原候选/旧审查，不改变无关协议；仅覆盖上述列定交集。联合候选v2的有限SOURCE_ONLY_PASS不等于产品实现或新格式注册，CODEC/TRUST、INTEGRATION、PLATFORM/BUDGET、支持制品及真实运行门禁均另验，未授权迁移、备份/恢复、GC或任何删除。

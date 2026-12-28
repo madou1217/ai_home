@@ -357,3 +357,10 @@ CPU/吞吐/时延没有从上式推导；大规模全扫描会更慢。该profil
 | S9 | `internal/adapters/networkidentity/identity_writer.go` | 9882 | `a582b67e8d6179ba45a7228b1cd08be65bbd0ac45743fc54607ad8691b16fc12` |
 
 取证仅限定小文件本地读取/静态算术；未读取活跃Book root、数据库、私钥或任何远端路径。Q1/Q2/Q3/Q5发布状态依据既有本地交付记录定位，原始取证阶段未运行Git或重新联网确认发布。
+
+
+## 2026-12-28 Q7联合候选接点（仅设计，未实施）
+
+本文件§2.2、§3、§8–10涉及Q7保留/备份的接点，按[Q7联合修订候选](2026-12-28-clipboard-retention-joint-amendment.md)§1–7及其精确字段/状态约束在设计层整合。联合规范§2、§6补充hold/transfer/UNKNOWN、控制页、双head、AnchorCAS、namespace及备份/恢复资源的完整分账。原Reservation字段和七lane不变；未知或未支持资源不能计零，平台未验证不获得执行准入。
+
+本接点不追溯修改原候选/旧审查，不改变无关协议；仅覆盖上述列定交集。联合候选v2的有限SOURCE_ONLY_PASS不等于产品实现或新格式注册，CODEC/TRUST、INTEGRATION、PLATFORM/BUDGET、支持制品及真实运行门禁均另验，未授权迁移、备份/恢复、GC或任何删除。

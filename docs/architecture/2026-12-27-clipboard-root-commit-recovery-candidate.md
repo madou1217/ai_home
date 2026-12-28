@@ -482,3 +482,10 @@ source=A但C1损坏/缺一副本：**BLOCKED而非回C0**，原source已经迁�
 | `core/clipboarde2ee/backup_checkpoint.go` | 888 | `97cd4ae965e055ae0090aace7f3212abbd26216369f36f390457282a96b745c3` |
 
 交接：已完成上述有限独审并作候选存档；原冻结候选保持不变，后续协议修改另立v2并保留v1。
+
+
+## 2026-12-28 Q7联合候选接点（仅设计，未实施）
+
+本文件§3.3、§6 O0–O4、§10–11涉及Q7保留/备份的接点，按[Q7联合修订候选](2026-12-28-clipboard-retention-joint-amendment.md)§1–7及其精确字段/状态约束在设计层整合。原runtime close/read-activity guard和实际sourceMutationSeq检查保留；联合规范§1–2将NamespaceLease按序插入，补BUILD/Plan持久hold、Install同一临界区和重启保护并集。不得持WriterGate/ViewMu等待ControlWriter；Close先阻止新准入再放锁join。JP1–JP8、两像/C0/C1、事务与APPEND_COW语义不变。
+
+本接点不追溯修改原候选/旧审查，不改变无关协议；仅覆盖上述列定交集。联合候选v2的有限SOURCE_ONLY_PASS不等于产品实现或新格式注册，CODEC/TRUST、INTEGRATION、PLATFORM/BUDGET、支持制品及真实运行门禁均另验，未授权迁移、备份/恢复、GC或任何删除。

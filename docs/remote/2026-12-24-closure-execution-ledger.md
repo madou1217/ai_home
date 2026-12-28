@@ -1011,3 +1011,11 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 原认证历史、previous强边、失败/UNKNOWN close和未获owner释放的对象保持保护；协议retired、backup verified、FD closed、年龄或文件名均不构成物理删除授权。Q5私有源像不等于可跨设备复制活跃身份。
 - Arendt原候选SHA256 `f0827f83f0e64913d8b552f514df4765306b47d39166444aeb3bdc833f0b81a9`，Curie独审`SOURCE_ONLY_PASS`/SHA256 `1878677db87666f9241c81a368d3afb627560220785abae2d3083cdb2fc7f99b`。依据是最新Q1/Q2v2、Q3/Q4v1与已落实JP1–JP8的Q5/Q6联合发布版，不用旧overview代替当前合同。
 - 必要联合amend J7-L/J7-R/J7-P仍OPEN；没有改core/注册版本、实现backup/restore/GC、执行迁移或删除。设计候选审查通过不关闭完整Q7实施/W7，也不绕开W6核心串行和真人确认门禁。
+
+
+## 2026-12-28 Q7联合接点设计复审与Book第20批观察
+
+- [Q7联合修订候选](../architecture/2026-12-28-clipboard-retention-joint-amendment.md)把保留登记/移交/回收、控制codec/恢复准入及平台预算细化为精确设计合同，并在Q3/Q4/Q5/Q6/Q7候选的列定接点作联合整合；Q12和APPEND_COW业务语义不变。v1因遗漏原runtime activity guard锁序和cut.sourceMutationSeq被挡回，原失败保留；v2补齐后Curie有限SOURCE_ONLY_PASS，SHA256 `563409c62ce60e2ff29f326ae0f1aebdb041d64c35d3cb8a78d175ef3aa6dddf`。这不是接口实现、平台支持、迁移或GC批准。
+- 最小实施门禁已收敛为“首片相关合同精确冻结＋实际SupportedArtifactSet/入口责任绑定”，不再额外发明整套Q8协议；涉及networkidentity核心仍保留W6→W7串行及实际发行/资源准入，不能借局部源码PASS启动在线迁移。
+- Book新request `30080055-0e0c-4f28-a026-2b67112c6b26`在2026-12-28 **11:40:52.485072 +08:00**观察到原supervisor743374/controller743376与batch20进程3241917/start1092242569同boot、身份匹配且当次live。handle自报114008行和121/3000，未见final；不是batch19日志或数据库容量验收，已签收仍为18批54,000轮/378,000 events。Laplace独审SHA256 `e95a4dbe3b2995db0c884f71fccdda61326094ce03881de87b40141a16dc05a1`，父8850/runner8851 wait0/reaped，SSH8854 wait0/双EOF，原票未复用。
+- AWS已登记profile的32446本机入口无listener、转发来源/owner/连接ID未知；合法原SSH失败和三条消息确认缺失不变。未猜ID重连、未改全局设置、未重启Book、未写测试用例或产品源码、未删除证据。

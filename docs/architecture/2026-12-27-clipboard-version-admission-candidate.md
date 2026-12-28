@@ -544,3 +544,10 @@ Q7原件/副本/审计保留不因版本升级松动。Q4预算未冻结前不�
 | `internal/adapters/networkidentity/clipboard_segment_repack_witness.go` | 7570 | `db8405904fedaf55ec75079d9a66b1b982d72ce32630e0db8f8ad5032c64ed40` |
 
 交接：本次两路径的实际diff/hash供Dirac有限publication复核；通过后仅由主owner作一次两路径scoped commit/push。v1/BLOCKED、原候选/原发布基线记录保留；没有执行、恢复或迁移许可。
+
+
+## 2026-12-28 Q7联合候选接点（仅设计，未实施）
+
+本文件§5.1–5.3、§6.3、§8、§11涉及Q7保留/备份的接点，按[Q7联合修订候选](2026-12-28-clipboard-retention-joint-amendment.md)§1–7及其精确字段/状态约束在设计层整合。联合规范§4–5明确Q7控制codec、q7ControlFormats/feature和恢复包准入；未知格式或缺少对应validator/信任绑定必须拒绝。完整cut保留独立sourceMutationSeq并核对同次capture。原S1/W1及IMPORT合同不变；未验证安装/平台时保持BLOCKED或VERIFIED_COLD。
+
+本接点不追溯修改原候选/旧审查，不改变无关协议；仅覆盖上述列定交集。联合候选v2的有限SOURCE_ONLY_PASS不等于产品实现或新格式注册，CODEC/TRUST、INTEGRATION、PLATFORM/BUDGET、支持制品及真实运行门禁均另验，未授权迁移、备份/恢复、GC或任何删除。

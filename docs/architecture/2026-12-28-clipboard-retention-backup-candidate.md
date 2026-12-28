@@ -152,3 +152,10 @@ spaceReclaimed独立：删名字不等于全部引用关闭/extent释放；logic
 本文件只发布已审设计候选，不注册协议、不修改产品格式或实现。原候选位于`.test-artifacts/w7-archive-design-20261227/retention-backup-q7-candidate-v1.md`，SHA256 `f0827f83f0e64913d8b552f514df4765306b47d39166444aeb3bdc833f0b81a9`。除首行候选审查状态和本发布说明外，协议正文保持原样。
 
 Curie独审`SOURCE_ONLY_PASS`，报告`retention-backup-q7-candidate-v1-independent-review.json`，SHA256 `1878677db87666f9241c81a368d3afb627560220785abae2d3083cdb2fc7f99b`。J7-L/J7-R/J7-P仍需联合接受及实现验证；本文件不是迁移、GC、身份外运、冷恢复或任何真人确认的许可，也不关闭W6/W7/整个handoff。
+
+
+## 2026-12-28 Q7联合候选接点（仅设计，未实施）
+
+本文件§2.2–2.3、§5–6、§8涉及Q7保留/备份的接点，按[Q7联合修订候选](2026-12-28-clipboard-retention-joint-amendment.md)§1–7及其精确字段/状态约束在设计层整合。原J7-L/J7-R/J7-P抽象接口在设计层以联合规范§1–6的精确字段、顺序和状态转换补齐；永久历史、秘密、UNKNOWN及真人确认门禁保持。原文“待联合接受”的状态仅在本次已审设计范围更新，不能解释为接口已实现、平台已通过或可以执行GC/restore。
+
+本接点不追溯修改原候选/旧审查，不改变无关协议；仅覆盖上述列定交集。联合候选v2的有限SOURCE_ONLY_PASS不等于产品实现或新格式注册，CODEC/TRUST、INTEGRATION、PLATFORM/BUDGET、支持制品及真实运行门禁均另验，未授权迁移、备份/恢复、GC或任何删除。

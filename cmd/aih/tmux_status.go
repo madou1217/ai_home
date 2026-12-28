@@ -14,6 +14,7 @@ import (
 
 	"github.com/madou1217/ai_home/core/harnesses"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
+	"github.com/madou1217/ai_home/internal/host/sessioninventory"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 	"github.com/madou1217/ai_home/internal/runtime/terminaltitle"
 	"github.com/madou1217/ai_home/internal/runtime/tmuxstatus"
@@ -141,7 +142,7 @@ func collectStatusData(ctx context.Context, home, socket, session, dbPath string
 		entry, entryFound, _ = registry.Get(ctx, socket, session)
 	}
 
-	paneTitle, paneCWD := queryStatusPaneInfo(ctx, socket, session)
+	paneTitle, paneCWD, panePID := queryStatusPaneInfo(ctx, socket, session)
 	if entryFound {
 		data.Provider = entry.Provider
 		data.AccountRef = entry.AccountRef
@@ -155,6 +156,29 @@ func collectStatusData(ctx context.Context, home, socket, session, dbPath string
 	}
 	if data.CWD == "" {
 		data.CWD = paneCWD
+	}
+
+	// Harness PID records (claude/codebuddy sessions/<pid>.json): fill when unbound,
+	// and re-verify every 20s (3s while still empty) so /clear or /resume updates.
+	paneCheckInterval := int64(20000)
+	if data.NativeID == "" {
+		paneCheckInterval = 3000
+	}
+	if panePID > 0 && nowMs-cache.PaneCheckAtMs >= paneCheckInterval {
+		hCtx, hCancel := context.WithTimeout(ctx, 200*time.Millisecond)
+		resolved := sessioninventory.ResolvePaneHarnessNativeID(hCtx, home, statusHostHome(), data.Provider, data.AccountRef, socket, session, panePID)
+		hCancel()
+		cache.PaneCheckAtMs = nowMs
+		if resolved != "" {
+			if resolved != data.NativeID {
+				data.NativeID = resolved
+				if entryFound && registry != nil {
+					bCtx, bCancel := context.WithTimeout(ctx, 300*time.Millisecond)
+					_ = registry.BindNativeID(bCtx, socket, session, resolved)
+					bCancel()
+				}
+			}
+		}
 	}
 	if data.Project == "" && data.CWD != "" {
 		data.Project = filepath.Base(filepath.Clean(data.CWD))
@@ -296,13 +320,13 @@ func resolveStatusTmuxPath() string {
 	return "tmux"
 }
 
-func queryStatusPaneInfo(ctx context.Context, socket, session string) (string, string) {
+func queryStatusPaneInfo(ctx context.Context, socket, session string) (string, string, int) {
 	cmdCtx, cancel := context.WithTimeout(ctx, 700*time.Millisecond)
 	defer cancel()
-	command := exec.CommandContext(cmdCtx, resolveStatusTmuxPath(), "-L", socket, "list-panes", "-t", "="+session, "-F", "#{pane_title}\n#{pane_current_path}")
+	command := exec.CommandContext(cmdCtx, resolveStatusTmuxPath(), "-L", socket, "list-panes", "-t", "="+session, "-F", "#{pane_title}\n#{pane_current_path}\n#{pane_pid}")
 	out, err := command.Output()
 	if err != nil {
-		return "", ""
+		return "", "", 0
 	}
 	lines := strings.Split(string(out), "\n")
 	title := strings.TrimSpace(lines[0])
@@ -310,7 +334,11 @@ func queryStatusPaneInfo(ctx context.Context, socket, session string) (string, s
 	if len(lines) > 1 {
 		cwd = strings.TrimSpace(lines[1])
 	}
-	return title, cwd
+	panePID := 0
+	if len(lines) > 2 {
+		panePID, _ = strconv.Atoi(strings.TrimSpace(lines[2]))
+	}
+	return title, cwd, panePID
 }
 
 func lookupStatusNativeTitle(ctx context.Context, home, hostHome, provider, nativeID string, budget time.Duration) string {

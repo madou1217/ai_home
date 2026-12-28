@@ -32,6 +32,7 @@ type Cache struct {
 	NativeTitleID   string `json:"native_title_id"`
 	NativeTitle     string `json:"native_title"`
 	NativeTitleAtMs int64  `json:"native_title_at_ms"`
+	PaneCheckAtMs   int64  `json:"pane_check_at_ms"`
 }
 
 // CachePath maps a (socket, session) pair to a bounded cache file under run/.

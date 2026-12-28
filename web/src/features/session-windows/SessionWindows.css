@@ -659,6 +659,19 @@
 }
 
 /* 弹簧悬浮 + Provider 主题色描边光晕 */
+/* 本页卡片/工具栏采用干净圆角 + 完整状态色边框，关闭左上 2px 发光角标与切角（避免左侧竖条装饰与边框撞色） */
+.session-card-grid .session-card.hud-panel,
+.session-list-toolbar.hud-panel {
+  border-radius: 12px !important;
+  clip-path: none;
+}
+
+.session-card-grid .session-card.hud-panel::before,
+.session-list-toolbar.hud-panel::before {
+  content: none;
+  display: none;
+}
+
 .session-card-grid .session-card.hud-card-lift {
   transition:
     transform var(--motion-slow, 240ms) cubic-bezier(0.34, 1.28, 0.64, 1),
@@ -1243,17 +1256,52 @@
 
 @media (max-width: 767px) {
   .session-list-toolbar-top {
-    align-items: flex-start;
+    align-items: stretch;
     flex-direction: column;
   }
 
-  .session-state-segmented {
-    max-width: 100%;
-    overflow-x: auto;
+  .session-attention-bar {
+    width: 100%;
+    gap: 8px;
   }
 
   .session-attention-capsules {
+    flex: 1 1 100%;
+    justify-content: space-between;
     border-radius: 14px;
+  }
+
+  .session-attention-pill {
+    padding: 2px 8px;
+    font-size: 11px;
+  }
+
+  .session-state-segmented {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: visible;
+  }
+
+  .session-state-segmented button {
+    flex: 1 1 0 !important;
+    min-width: 0;
+    padding: 3px 5px !important;
+    font-size: 11px !important;
+  }
+
+  .session-seg-label {
+    gap: 4px;
+  }
+
+  .session-seg-dot {
+    display: none;
+  }
+
+  .session-seg-count {
+    min-width: 16px;
+    padding: 0 4px;
+    font-size: 10px;
+    line-height: 16px;
   }
 }
 

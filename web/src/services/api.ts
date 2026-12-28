@@ -3976,6 +3976,113 @@ export const codexAgentsAPI = {
     accountsAPI.saveAccountCodexAgents(accountRef, config)
 };
 
+
+
+export interface EffortBindingRule {
+  id: string;
+  source: string;
+  targetEffort: string;
+  targetProvider: string;
+  accountRef?: string;
+  priority: number;
+  enabled: boolean;
+  note?: string;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+export interface EffortBindingAccountOption {
+  accountRef: string;
+  provider: string;
+  cliAccountId?: string;
+  label: string;
+  email?: string;
+  enabled: boolean;
+}
+
+export interface EffortBindingMeta {
+  ok: boolean;
+  efforts: string[];
+  providers: string[];
+  targetsByProvider: Record<string, string[]>;
+  accounts: EffortBindingAccountOption[];
+  generation: number;
+}
+
+export interface EffortBindingRuleInput {
+  source?: string;
+  targetEffort: string;
+  targetProvider?: string;
+  accountRef?: string;
+  priority?: number;
+  enabled?: boolean;
+  note?: string;
+}
+
+export interface EffortBindingTierMatch {
+  tierIndex: number;
+  priority: number;
+  targetEffort: string;
+  wireEffort?: string;
+  supported: boolean;
+  admissionAllowed: boolean;
+  eligible: boolean;
+}
+
+export interface EffortBindingPreviewCandidate {
+  accountRef: string;
+  provider: string;
+  cliAccountId?: string;
+  label: string;
+  accountEnabled: boolean;
+  ladder: string[];
+  ladderKnown: boolean;
+  matches: EffortBindingTierMatch[];
+  firstEligibleTierIndex: number;
+  firstWireEffort?: string;
+}
+
+export interface EffortBindingPreview {
+  ok: boolean;
+  intent: { source: string; target?: string; explicit: boolean; spec: string };
+  active: boolean;
+  model: string;
+  tiers: Array<{ priority: number; rules: EffortBindingRule[] }>;
+  candidates: EffortBindingPreviewCandidate[];
+  unboundDefault: boolean;
+  note: string;
+}
+
+export const effortBindingsAPI = {
+  getAll: async (): Promise<{ rules: EffortBindingRule[]; generation: number; efforts: string[] }> => {
+    const response = await api.get<{ ok: boolean; rules: EffortBindingRule[]; generation: number; efforts: string[] }>('/webui/effort-bindings');
+    return { rules: response.data.rules || [], generation: response.data.generation || 0, efforts: response.data.efforts || [] };
+  },
+  create: async (input: EffortBindingRuleInput): Promise<EffortBindingRule> => {
+    const response = await api.post<{ ok: boolean; rule: EffortBindingRule }>('/webui/effort-bindings', input);
+    return response.data.rule;
+  },
+  update: async (id: string, input: Partial<EffortBindingRuleInput>): Promise<EffortBindingRule> => {
+    const response = await api.put<{ ok: boolean; rule: EffortBindingRule }>(`/webui/effort-bindings/${id}`, input);
+    return response.data.rule;
+  },
+  remove: async (id: string): Promise<void> => {
+    await api.delete(`/webui/effort-bindings/${id}`);
+  },
+  replaceSource: async (source: string, rules: EffortBindingRuleInput[]): Promise<{ rules: EffortBindingRule[]; generation: number }> => {
+    const response = await api.post<{ ok: boolean; rules: EffortBindingRule[]; generation: number }>('/webui/effort-bindings/replace', { source, rules });
+    return { rules: response.data.rules || [], generation: response.data.generation || 0 };
+  },
+  meta: async (): Promise<EffortBindingMeta> => {
+    const response = await api.get<EffortBindingMeta>('/webui/effort-bindings/meta');
+    return response.data;
+  },
+  preview: async (payload: { spec?: string; source?: string; target?: string; model: string; provider?: string; accountRef?: string }): Promise<EffortBindingPreview> => {
+    const response = await api.post<EffortBindingPreview>('/webui/effort-bindings/preview', payload);
+    return response.data;
+  }
+};
+
 export const concurrencyAPI = {
   list: async (account: Pick<Account, 'provider' | 'accountRef'>, boundTarget: WebUiTransportTarget) => {
     const data = await requestBoundWebUiJson<{ ok: boolean; limits: Record<string, unknown>[] }>(

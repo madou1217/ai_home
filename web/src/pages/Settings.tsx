@@ -15,6 +15,7 @@ import ControlPlaneSettingsSection from '@/features/settings/ControlPlaneSetting
 import { useSettingsScope } from '@/features/settings/use-upstream-429-settings-scope';
 import { useControlPlaneProfilesState } from '@/features/settings/use-settings-data';
 import ModelAliases from './ModelAliases';
+import EffortBindingsPanel from '@/features/effort-bindings/EffortBindingsPanel';
 import UpstreamErrorMappings from './UpstreamErrorMappings';
 import SshHostsPanel from './SshHostsPanel';
 import FailureSemantics from './FailureSemantics';
@@ -25,6 +26,7 @@ export type SettingsSectionKey =
   | 'basic'
   | 'service'
   | 'aliases'
+  | 'effort-bindings'
   | 'upstream-errors'
   | 'failure-semantics'
   | 'api-keys'
@@ -65,6 +67,11 @@ const SETTINGS_PAGE_META = {
     title: '网关模型别名',
     description: '管理模型展示名称与路由别名。'
   },
+  'effort-bindings': {
+    code: 'ROUTE',
+    title: 'Effort 绑定',
+    description: '可视化连线配置客户端推理档位到目标账号与目标档位的分层映射。'
+  },
   'upstream-errors': {
     code: 'ROUTE',
     title: '上游错误映射',
@@ -101,6 +108,7 @@ const SETTINGS_TAB_KEYS: ReadonlyArray<SettingsSectionKey> = [
   'basic',
   'service',
   'aliases',
+  'effort-bindings',
   'upstream-errors',
   'failure-semantics',
   'api-keys',
@@ -190,6 +198,11 @@ const DeviceSettings = ({ section }: SettingsProps) => {
       key: 'aliases',
       label: '网关模型别名',
       children: <ModelAliases />
+    },
+    {
+      key: 'effort-bindings',
+      label: 'Effort 绑定',
+      children: <EffortBindingsPanel />
     },
     {
       key: 'upstream-errors',

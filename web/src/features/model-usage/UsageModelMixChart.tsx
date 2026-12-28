@@ -24,12 +24,6 @@ interface ModelMixTooltipParam {
   dataIndex?: number;
 }
 
-function formatChartModelLabel(label: string, maxLen = 21): string {
-  const clean = String(label || '').trim();
-  if (clean.length <= maxLen) return clean;
-  return `${clean.slice(0, 11)}…${clean.slice(-9)}`;
-}
-
 function buildModelMixTooltipFormatter(data: ModelMixDatum[], metric: ModelMixMetric) {
   return (params: unknown) => {
     const entries = Array.isArray(params) ? params : [params];
@@ -59,7 +53,7 @@ export default function UsageModelMixChart({ models, onSelectModel }: UsageModel
     animationDuration: 240,
     animationDurationUpdate: 180,
     aria: { enabled: true, description: '模型用量排名图，可点击具体模型查看账号分量' },
-    grid: { left: 8, right: 16, top: 8, bottom: 8, containLabel: true },
+    grid: { left: 8, right: 56, top: 8, bottom: 8, containLabel: true },
     tooltip: {
       trigger: 'axis',
       axisPointer: { type: 'shadow', shadowStyle: { color: palette.brand, opacity: 0.08 } },
@@ -82,13 +76,14 @@ export default function UsageModelMixChart({ models, onSelectModel }: UsageModel
     yAxis: {
       type: 'category',
       inverse: true,
-      data: data.map((item) => item.isOther ? item.label : formatChartModelLabel(item.label)),
+      data: data.map((item) => item.label),
       axisLine: { show: false },
       axisTick: { show: false },
       axisLabel: {
         color: palette.text,
-        width: 162,
+        width: 176,
         overflow: 'truncate',
+        ellipsis: '…',
         fontSize: 11,
         fontFamily: palette.fontMono
       }
@@ -96,16 +91,29 @@ export default function UsageModelMixChart({ models, onSelectModel }: UsageModel
     series: [{
       name: metric === 'cost' ? '成本' : 'Tokens',
       type: 'bar',
+      clip: false,
       data: data.map((item) => ({
         value: item.value,
         itemStyle: {
           color: item.isOther ? palette.neutral : metric === 'cost' ? palette.success : palette.brand,
-          borderRadius: 0,
+          borderRadius: [0, 2, 2, 0],
           shadowBlur: item.isOther ? 0 : palette.glow,
           shadowColor: metric === 'cost' ? palette.success : palette.brand
         }
       })),
-      barMaxWidth: 18
+      barMaxWidth: 16,
+      label: {
+        show: true,
+        position: 'right',
+        distance: 5,
+        color: palette.muted,
+        fontSize: 10.5,
+        fontFamily: palette.fontMono,
+        formatter: (param: { value?: unknown }) => {
+          const value = Number(param?.value || 0);
+          return metric === 'cost' ? formatCost(value) : formatTokens(value);
+        }
+      }
     }]
   }), [data, metric]);
 

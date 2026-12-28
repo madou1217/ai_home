@@ -196,16 +196,16 @@ function UsageWorkspace() {
     {
       title: 'Tokens',
       dataIndex: 'totalTokens',
-      width: 92,
+      width: 96,
       align: 'right',
-      render: (_, row) => row.totalTokens.toLocaleString()
+      render: (_, row) => <span className="usage-num-nowrap" title={row.totalTokens.toLocaleString()}>{formatTokens(row.totalTokens)}</span>
     },
     {
       title: '成本',
       dataIndex: 'costUsd',
-      width: 74,
+      width: 80,
       align: 'right',
-      render: (_, row) => row.costUsd > 0 ? formatCost(row.costUsd) : '—'
+      render: (_, row) => <span className="usage-num-nowrap">{row.costUsd > 0 ? formatCost(row.costUsd) : '—'}</span>
     },
     {
       title: '',
@@ -305,16 +305,16 @@ function UsageWorkspace() {
     {
       title: 'Tokens',
       dataIndex: 'totalTokens',
-      width: 100,
+      width: 104,
       align: 'right',
-      render: (_, row) => row.totalTokens.toLocaleString()
+      render: (_, row) => <span className="usage-num-nowrap" title={row.totalTokens.toLocaleString()}>{formatTokens(row.totalTokens)}</span>
     },
     {
       title: '成本',
       dataIndex: 'costUsd',
       width: 96,
       align: 'right',
-      render: (_, row) => row.costUsd > 0 ? formatCost(row.costUsd) : '—'
+      render: (_, row) => <span className="usage-num-nowrap">{row.costUsd > 0 ? formatCost(row.costUsd) : '—'}</span>
     },
     {
       title: '更新时间',

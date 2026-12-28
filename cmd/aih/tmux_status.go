@@ -13,13 +13,13 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/madou1217/ai_home/core/harnesses"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/host/sessioninventory"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
+	"github.com/madou1217/ai_home/internal/runtime/platform"
 	"github.com/madou1217/ai_home/internal/runtime/terminaltitle"
 	"github.com/madou1217/ai_home/internal/runtime/tmuxstatus"
 	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
@@ -256,9 +256,9 @@ func collectStatusData(ctx context.Context, home, socket, session, dbPath string
 	// not because CodeBuddy's syncSessionId is one-shot). Process tree discovery is
 	// cached while the same child PID stays alive; HTTP is one fast loopback GET.
 	cacheFreshTree := cache.HarnessPanePID == panePID && cache.HarnessPID > 0 &&
-		syscall.Kill(cache.HarnessPID, 0) == nil &&
+		platform.ProcessAlive(cache.HarnessPID) &&
 		nowMs-cache.HarnessTreeAtMs >= 0 && nowMs-cache.HarnessTreeAtMs < 20000
-	if panePID <= 0 || syscall.Kill(panePID, 0) != nil {
+	if panePID <= 0 || !platform.ProcessAlive(panePID) {
 		cacheFreshTree = false
 	}
 	if !cacheFreshTree {
@@ -278,7 +278,7 @@ func collectStatusData(ctx context.Context, home, socket, session, dbPath string
 		}
 	}
 	resolvedID := ""
-	if cache.HarnessURL != "" && cache.HarnessPID > 0 && syscall.Kill(cache.HarnessPID, 0) == nil {
+	if cache.HarnessURL != "" && cache.HarnessPID > 0 && platform.ProcessAlive(cache.HarnessPID) {
 		lCtx, lCancel := context.WithTimeout(ctx, 550*time.Millisecond)
 		resolvedID = fetchHarnessLiveSessionID(lCtx, cache.HarnessURL)
 		lCancel()

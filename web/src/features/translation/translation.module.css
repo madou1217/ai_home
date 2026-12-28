@@ -573,18 +573,22 @@
 .quickExamples {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .quickExample {
+  display: inline-flex;
+  align-items: center;
   max-width: 100%;
-  padding: 4px 8px;
-  border: 1px solid var(--color-border);
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 26%, var(--color-border));
   border-radius: var(--hos-radius-xs);
-  background: var(--color-surface-muted);
+  background: color-mix(in srgb, var(--color-accent) 4%, var(--color-surface));
   color: var(--color-muted-strong);
   cursor: pointer;
   font-size: 12px;
+  line-height: 1.4;
   text-align: left;
   transition: border-color var(--motion-fast) var(--ease-standard),
     background-color var(--motion-fast) var(--ease-standard),
@@ -678,6 +682,21 @@
 
 .primaryAction {
   min-width: 96px;
+}
+
+.primaryAction .kbd {
+  margin-left: 6px;
+  padding: 0 4px;
+  border-bottom-width: 1px;
+  background: color-mix(in srgb, var(--color-surface-sunken) 35%, transparent);
+  font-size: 10px;
+  opacity: 0.85;
+}
+
+@media (hover: none) {
+  .primaryAction .kbd {
+    display: none;
+  }
 }
 
 .resultToolbar {

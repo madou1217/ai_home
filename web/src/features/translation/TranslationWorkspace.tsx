@@ -949,6 +949,7 @@ export default function TranslationWorkspace() {
                       key={example}
                       type="button"
                       className={styles.quickExample}
+                      title={example}
                       onClick={() => handleTextChange(example)}
                     >
                       {example}
@@ -973,9 +974,6 @@ export default function TranslationWorkspace() {
                 ) : null}
               </div>
               <div className={styles.paneFooterRight}>
-                <span className={styles.paneHint}>
-                  <kbd className={styles.kbd}>⌘↵</kbd> 翻译
-                </span>
                 <Button
                   appVariant="quiet"
                   icon={<DeleteOutlined />}
@@ -994,7 +992,8 @@ export default function TranslationWorkspace() {
                   disabled={status!=='ready'||!canTranslate(text) || overLimit || sameLanguage}
                   onClick={() => void handleTranslate()}
                 >
-                  {busy || detecting ? '翻译中' : '开始翻译'}
+                  <span>{busy || detecting ? '翻译中' : '开始翻译'}</span>
+                  {!busy && !detecting ? <kbd className={styles.kbd} aria-hidden="true">⌘↵</kbd> : null}
                 </Button>
               </div>
             </footer>

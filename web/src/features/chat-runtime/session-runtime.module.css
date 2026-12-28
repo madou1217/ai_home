@@ -118,7 +118,7 @@
   min-width: 34px;
   padding: 0 10px;
   border: 1px solid color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
-  border-radius: var(--hos-radius-pill);
+  border-radius: var(--hos-radius-xs);
   background: var(--color-bg-elevated);
   color: var(--color-muted-strong);
   box-shadow: var(--elevation-3);
@@ -178,7 +178,7 @@
   max-width: min(360px, 60%);
   padding: 4px 8px;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm, 4px);
+  border-radius: var(--hos-radius-xs);
   background: var(--color-surface-raised, var(--color-surface));
   color: var(--color-text);
   font-size: var(--hos-text-caption);
@@ -202,7 +202,7 @@
   margin: min(16vh, 120px) auto 0;
   padding: var(--hos-space-4);
   border: 1px solid var(--color-border);
-  border-radius: var(--hos-radius-md, 8px);
+  border-radius: var(--hos-radius-xs);
   background: var(--color-surface);
   text-align: left;
 }
@@ -366,7 +366,7 @@
 .interactionCard,
 .queueDock {
   position: relative;
-  border-radius: var(--hos-radius-sm, 6px);
+  border-radius: var(--hos-radius-xs);
   animation: global(aih-fade-in) var(--motion-base) var(--ease-standard) backwards;
 }
 
@@ -654,7 +654,7 @@
 .composerAttachment video {
   width: 100%;
   height: 100%;
-  border-radius: var(--hos-radius-sm); /* 归级:与 img 缩略图一致 */
+  border-radius: var(--hos-radius-xs); /* 归级:与 img 缩略图一致 */
   object-fit: cover;
   background: var(--color-surface-sunken);
 }
@@ -703,7 +703,7 @@
   padding: 3px;
   gap: var(--hos-space-1);
   border: 1px solid var(--color-border);
-  border-radius: var(--hos-radius-xs, 4px);
+  border-radius: var(--hos-radius-xs);
   background: var(--color-surface-sunken);
   overflow: visible;
 }
@@ -723,7 +723,7 @@
   max-width: 100%;
   padding: 0 var(--hos-space-5) 0 var(--hos-space-2);
   border: 1px solid var(--color-border);
-  border-radius: var(--hos-radius-xs, 4px);
+  border-radius: var(--hos-radius-xs);
   color: var(--color-muted-strong);
   background: var(--color-surface-sunken);
   font-family: var(--font-mono);
@@ -744,7 +744,7 @@
   flex: 0 0 30px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: var(--hos-radius-xs, 4px);
+  border-radius: var(--hos-radius-xs);
   color: var(--color-muted-strong);
   background: transparent;
   cursor: pointer;
@@ -787,7 +787,7 @@
   flex: 0 0 auto;
   padding: 0 8px;
   border: 1px solid var(--color-accent);
-  border-radius: var(--hos-radius-xs, 4px);
+  border-radius: var(--hos-radius-xs);
   color: var(--color-accent);
   background: color-mix(in srgb, var(--color-accent) 14%, transparent);
   cursor: pointer;

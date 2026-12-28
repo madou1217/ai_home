@@ -501,7 +501,7 @@
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--hos-radius-xs);
   border: 1px solid var(--color-border);
   background: var(--color-surface-sunken);
   color: var(--color-muted-strong);
@@ -701,7 +701,7 @@
   grid-column: 1 / -1;
   padding: 44px 20px;
   border: 1px dashed var(--color-border);
-  border-radius: 10px;
+  border-radius: var(--hos-radius-xs);
   color: var(--color-muted);
   font-size: 12px;
   text-align: center;
@@ -762,7 +762,7 @@
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--color-border);
-  border-radius: 12px;
+  border-radius: var(--hos-radius-xs);
   background: var(--color-surface-raised);
 }
 
@@ -815,7 +815,7 @@
   align-items: center;
   justify-content: center;
   border: 1px solid var(--color-border);
-  border-radius: 999px;
+  border-radius: var(--hos-radius-xs);
   color: var(--color-heading);
   font-family: 'JetBrains Mono', monospace;
   font-size: 11px;
@@ -869,7 +869,7 @@
 .column {
   min-width: 150px;
   border: 1px solid var(--color-border);
-  border-radius: 14px;
+  border-radius: var(--hos-radius-xs);
   background: color-mix(in srgb, var(--color-surface) 78%, transparent);
   display: flex;
   flex-direction: column;
@@ -1037,7 +1037,7 @@
   flex-direction: column;
   gap: 2px;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--hos-radius-xs);
   border: 1px solid var(--color-border);
   background: var(--color-surface-sunken);
 }
@@ -1110,7 +1110,7 @@
 }
 
 .tableCard {
-  border-radius: 14px;
+  border-radius: var(--hos-radius-xs);
   background: var(--color-surface-raised);
 }
 
@@ -1200,7 +1200,7 @@
 .description {
   margin: 0;
   padding: 12px;
-  border-radius: 10px;
+  border-radius: var(--hos-radius-xs);
   border: 1px solid var(--color-border);
   background: var(--color-surface-sunken);
   color: var(--color-muted-strong);
@@ -1225,7 +1225,7 @@
   align-items: flex-start;
   gap: 8px;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--hos-radius-xs);
   background: var(--color-surface-sunken);
   border: 1px solid var(--color-border);
   font-size: 12px;
@@ -1315,7 +1315,7 @@
 .pathCode {
   display: block;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--hos-radius-xs);
   border: 1px solid var(--color-border);
   background: var(--color-surface-sunken);
   font-family: 'JetBrains Mono', monospace;
@@ -1374,7 +1374,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 12px;
-  border-radius: 12px;
+  border-radius: var(--hos-radius-xs);
   border: 1px solid var(--color-border);
   background: var(--color-surface-sunken);
 }
@@ -1399,7 +1399,7 @@
 
 .workspacePaths code {
   padding: 3px 6px;
-  border-radius: 6px;
+  border-radius: var(--hos-radius-xs);
   background: var(--color-surface-raised);
   border: 1px solid var(--color-border);
   font-family: 'JetBrains Mono', monospace;
@@ -1461,7 +1461,7 @@
 .cardCurrentAction { margin: 0; font-size: 12px; color: var(--color-muted-strong); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
 .detailSection > summary { cursor: pointer; padding-block: 6px; color: var(--color-heading); font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
-.detailSection > summary:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; border-radius: 4px; }
+.detailSection > summary:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; border-radius: var(--hos-radius-xs); }
 .detailSection[open] > summary { margin-bottom: 8px; }
 @media (max-width: 600px) {
   .page { gap: 12px; padding-bottom: 84px; }

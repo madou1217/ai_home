@@ -285,7 +285,7 @@
 .egress-rate-bar {
   display: block;
   height: 4px;
-  border-radius: var(--hos-radius-pill);
+  border-radius: var(--hos-radius-xs);
   background: var(--color-surface-muted);
   overflow: hidden;
 }

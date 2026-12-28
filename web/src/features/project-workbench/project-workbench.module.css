@@ -978,6 +978,6 @@
 .sessionContinue {
   margin-top: 8px;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--hos-radius-xs);
   background: rgba(127, 127, 127, 0.08);
 }

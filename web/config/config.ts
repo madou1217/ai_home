@@ -28,7 +28,7 @@ export default defineConfig({
     theme: {
       token: {
         borderRadius: 2,
-        borderRadiusLG: 4,
+        borderRadiusLG: 2,
         borderRadiusSM: 2,
         borderRadiusXS: 2,
         controlHeight: 32,
@@ -45,12 +45,12 @@ export default defineConfig({
       components: {
         Table: {
           headerSplitColor: "transparent",
-          borderRadius: 4,
+          borderRadius: 0,
           cellPaddingBlock: 10,
           cellPaddingInline: 12,
         },
         Card: {
-          borderRadiusLG: 4,
+          borderRadiusLG: 0,
         },
         Button: {
           borderRadius: 2,
@@ -72,7 +72,7 @@ export default defineConfig({
           borderRadiusSM: 2,
         },
         Modal: {
-          borderRadiusLG: 4,
+          borderRadiusLG: 0,
           headerBg: "transparent",
         },
         Segmented: {

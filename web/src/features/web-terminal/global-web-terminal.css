@@ -4,7 +4,7 @@
   min-width: 420px;
   max-width: calc(100vw - 16px);
   box-shadow: var(--elevation-4);
-  border-radius: 10px;
+  border-radius: var(--hos-radius-xs);
   overflow: visible;
   box-sizing: border-box;
   animation: aih-scale-in var(--motion-base, 160ms) var(--ease-standard, ease) backwards;
@@ -40,7 +40,7 @@
 }
 
 @keyframes aih-terminal-collapse {
-  from { opacity: 1; transform: none; border-radius: 10px; }
+  from { opacity: 1; transform: none; border-radius: var(--hos-radius-xs); }
   to {
     opacity: 0;
     transform: translate(var(--aih-terminal-tx, 0px), var(--aih-terminal-ty, 0px)) scale(var(--aih-terminal-sx, 1), var(--aih-terminal-sy, 1));
@@ -53,7 +53,7 @@
     transform: translate(var(--aih-terminal-tx, 0px), var(--aih-terminal-ty, 0px)) scale(var(--aih-terminal-sx, 1), var(--aih-terminal-sy, 1));
     border-radius: 50%;
   }
-  to { opacity: 1; transform: none; border-radius: 10px; }
+  to { opacity: 1; transform: none; border-radius: var(--hos-radius-xs); }
 }
 @keyframes aih-terminal-close {
   from { opacity: 1; transform: scale(1); }

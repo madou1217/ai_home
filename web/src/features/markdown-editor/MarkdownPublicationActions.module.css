@@ -1,16 +1,16 @@
 .examples { margin-top: auto; flex: none; padding: 9px 12px; border-top: 1px solid var(--md-rail-line); }
 .sampleTrigger, .export, .sheet button { cursor: pointer; background: transparent; color: inherit; border: 0; }
-.sampleTrigger { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 9px; border-radius: var(--md-rail-card-radius, 7px); text-align: start; font: 500 13px/1.4 var(--md-font-ui); }
+.sampleTrigger { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 9px; border-radius: var(--hos-radius-xs); text-align: start; font: 500 13px/1.4 var(--md-font-ui); }
 .sampleTrigger:hover { background: var(--md-rail-hover, var(--md-rail-line)); color: var(--md-rail-active-text, inherit); }
-.export { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 7px; font-size: 15px; }
+.export { display: grid; place-items: center; width: 30px; height: 30px; border-radius: var(--hos-radius-xs); font-size: 15px; }
 .export:hover { background: var(--md-accent-soft); }
-.sheet { margin: auto; padding: 14px; width: min(392px, calc(100vw - 28px)); max-height: 82dvh; overflow: auto; background: var(--md-raised); color: var(--md-ink); border: 1px solid var(--md-line); border-radius: var(--hos-radius-sm, 16px); box-shadow: 0 24px 75px #122b242c; }
+.sheet { margin: auto; padding: 14px; width: min(392px, calc(100vw - 28px)); max-height: 82dvh; overflow: auto; background: var(--md-raised); color: var(--md-ink); border: 1px solid var(--md-line); border-radius: var(--hos-radius-xs); box-shadow: 0 24px 75px #122b242c; }
 .sheetWide { width: min(640px, calc(100vw - 28px)); }
 .sheet::backdrop { background: var(--color-scrim, #15282055); }
 .sheet header { display: flex; justify-content: space-between; align-items: center; margin: 2px 2px 12px 6px; }
 .sheet header h2 { font: 600 16px/1.4 var(--md-font-ui); margin: 0; }
-.sheet header button { width: 30px; height: 30px; border-radius: var(--md-rail-card-radius, 7px); display: grid; place-items: center; }
-.rows > button { width: 100%; display: flex; gap: 14px; align-items: center; padding: 9px; border-radius: 8px; text-align: start; font: 550 14px/1.5 var(--md-font-ui); }
+.sheet header button { width: 30px; height: 30px; border-radius: var(--hos-radius-xs); display: grid; place-items: center; }
+.rows > button { width: 100%; display: flex; gap: 14px; align-items: center; padding: 9px; border-radius: var(--hos-radius-xs); text-align: start; font: 550 14px/1.5 var(--md-font-ui); }
 .rows > button > :first-child { width: 31px; color: var(--md-accent); font-size: 18px; }
 .rows small { display: block; color: var(--md-muted); font: 12px/1.45 var(--md-font-ui); }
 .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 10px; }
@@ -20,7 +20,7 @@
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--md-line) !important;
-  border-radius: var(--md-rail-card-radius, 8px);
+  border-radius: var(--hos-radius-xs);
   background: var(--md-paper) !important;
   text-align: start;
   transition: border-color 140ms ease, transform 160ms ease, box-shadow 160ms ease;

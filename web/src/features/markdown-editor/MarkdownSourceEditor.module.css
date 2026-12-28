@@ -3,8 +3,8 @@
   background: var(--md-accent-soft);
   cursor: pointer;
 }
-.imageLabel { border-radius: 4px 0 0 4px; }
-.imageGlyph { color: transparent !important; border-radius: 0 4px 4px 0; }
+.imageLabel { border-radius: var(--hos-radius-xs) 0 0 var(--hos-radius-xs); }
+.imageGlyph { color: transparent !important; border-radius: 0 var(--hos-radius-xs) var(--hos-radius-xs) 0; }
 
 .imageLabel.selected {
   color: var(--md-on-accent) !important;

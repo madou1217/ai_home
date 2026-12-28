@@ -2,7 +2,7 @@
   min-width: 0;
   padding: 16px;
   border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
-  border-radius: 12px;
+  border-radius: var(--hos-radius-xs);
   background: color-mix(in srgb, currentColor 2%, transparent);
 }
 .configuration p, .runs p, .legacy p { margin: 8px 0; line-height: 1.65; }
@@ -14,7 +14,7 @@
 .accountLine { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0 8px; }
 .accountLine code, .code { overflow-wrap: anywhere; word-break: break-all; font-size: 12px; }
 .configStages { display: grid; gap: 12px; margin-top: 14px; }
-.configStage { padding: 12px; border: 1px solid color-mix(in srgb, currentColor 12%, transparent); border-radius: 8px; min-width: 0; }
+.configStage { padding: 12px; border: 1px solid color-mix(in srgb, currentColor 12%, transparent); border-radius: var(--hos-radius-xs); min-width: 0; }
 .configStage h4 { font-size: 14px; }
 .field { display: flex; flex-direction: column; min-width: 0; gap: 6px; margin: 10px 0; }
 .field > span { font-size: 12px; font-weight: 600; }
@@ -26,7 +26,7 @@
 .compact :global(.ant-tag) { margin: 0; white-space: normal; line-height: 1.6; }
 .compactModel { font-size: 11px; opacity: .72; overflow-wrap: anywhere; min-width: 0; }
 .phaseRail { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 14px 0; }
-.phase { appearance: none; color: inherit; background: transparent; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 8px; text-align: left; padding: 10px; cursor: pointer; min-width: 0; }
+.phase { appearance: none; color: inherit; background: transparent; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: var(--hos-radius-xs); text-align: left; padding: 10px; cursor: pointer; min-width: 0; }
 .phase strong, .phase span { display: block; overflow-wrap: anywhere; }
 .phase strong { font-size: 12px; margin-bottom: 5px; }
 .phase span { font-size: 12px; opacity: .75; }
@@ -53,14 +53,14 @@
 .verdict { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 6px; margin: 10px 0; font-size: 12px; line-height: 1.65; }
 .result h5 { margin: 14px 0 8px; font-size: 13px; }
 .result pre, .instructions pre { margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-family: inherit; font-size: 12px; line-height: 1.7; }
-.result pre { padding: 12px; background: color-mix(in srgb, currentColor 4%, transparent); border-radius: 8px; }
+.result pre { padding: 12px; background: color-mix(in srgb, currentColor 4%, transparent); border-radius: var(--hos-radius-xs); }
 .result .instructionPreview { max-height: 160px; overflow: hidden; }
 .result .fullInstruction { max-height: 320px; overflow: auto; user-select: text; }
 .fullInstruction:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .controls { margin: 12px 0; }
 .evidence { margin-top: 16px; }
 .evidenceColumns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.identity { padding: 10px; border: 1px solid color-mix(in srgb, currentColor 12%, transparent); border-radius: 8px; min-width: 0; }
+.identity { padding: 10px; border: 1px solid color-mix(in srgb, currentColor 12%, transparent); border-radius: var(--hos-radius-xs); min-width: 0; }
 .identity h5 { margin: 0 0 10px; font-size: 12px; }
 .identity dl { margin: 0; font-size: 11px; }
 .identity dl > div { margin: 8px 0; }
@@ -72,7 +72,7 @@
 .instructions ol { padding-left: 20px; }
 .instructions li { overflow-wrap: anywhere; }
 .configSummary, .subagents { list-style: none; padding: 0; margin: 10px 0; }
-.configSummary li, .subagents li { padding: 10px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 6px; margin: 8px 0; }
+.configSummary li, .subagents li { padding: 10px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: var(--hos-radius-xs); margin: 8px 0; }
 .configSummary strong, .configSummary span, .configSummary small { display: block; font-size: 12px; overflow-wrap: anywhere; margin: 4px 0; }
 .configSummary small { opacity: .65; }
 .subagents strong { font-size: 12px; }

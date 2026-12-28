@@ -312,7 +312,7 @@ section.hud:fullscreen {
 .hud button:focus-visible { outline-color: var(--md-accent); }
 .hud dialog[open] {
   border: 1px solid var(--hud-border-glass, var(--color-border-strong));
-  border-radius: var(--hos-radius-sm, 4px);
+  border-radius: var(--hos-radius-xs);
   color: var(--md-ink);
   background: var(--hud-glass-raised-gradient, var(--md-raised));
   box-shadow: var(--elevation-4);

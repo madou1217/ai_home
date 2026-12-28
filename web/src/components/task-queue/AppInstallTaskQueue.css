@@ -28,7 +28,7 @@
   overflow: hidden;
   /* 浮动入口是主操作：墨色底（DESIGN.md §2.2），浮层阴影 elevation-3，不做光环脉冲 */
   border: 1px solid var(--color-ink);
-  border-radius: var(--hos-radius-pill);
+  border-radius: var(--hos-radius-xs);
   background: var(--color-ink);
   color: var(--color-on-ink);
   box-shadow: var(--elevation-3);
@@ -66,7 +66,7 @@
   height: 20px;
   align-items: center;
   justify-content: center;
-  border-radius: var(--hos-radius-pill);
+  border-radius: var(--hos-radius-xs);
   background: color-mix(in srgb, var(--color-on-ink) 22%, transparent);
   font-size: var(--hos-text-caption);
   font-weight: var(--weight-semibold);
@@ -89,7 +89,7 @@
   padding: var(--hos-space-4);
   overflow: hidden;
   border: 1px solid var(--color-border);
-  border-radius: var(--hos-radius-xl);
+  border-radius: var(--hos-radius-xs);
   background: var(--color-surface-raised);
   box-shadow: var(--elevation-3);
   opacity: 0;
@@ -217,7 +217,7 @@
   min-width: 0;
   padding: var(--hos-space-2-5);
   border: 1px solid var(--color-border);
-  border-radius: var(--hos-radius-sm);
+  border-radius: var(--hos-radius-xs);
   background: var(--color-surface);
 }
 
@@ -601,7 +601,7 @@
   margin: var(--hos-space-1-5) 0;
   padding: 2px;
   border: 1px solid var(--color-border-subtle, var(--color-border));
-  border-radius: var(--hos-radius-pill, 999px);
+  border-radius: var(--hos-radius-xs);
   background: var(--color-surface-sunken, transparent);
 }
 
@@ -611,7 +611,7 @@
   gap: var(--hos-space-1);
   padding: 3px var(--hos-space-2-5);
   border: 0;
-  border-radius: var(--hos-radius-pill, 999px);
+  border-radius: var(--hos-radius-xs);
   background: transparent;
   color: var(--color-muted);
   font: inherit;
@@ -651,7 +651,7 @@
 .webui-task-queue-pager button {
   padding: 2px var(--hos-space-2);
   border: 1px solid var(--color-border-subtle, var(--color-border));
-  border-radius: var(--hos-radius-sm, 6px);
+  border-radius: var(--hos-radius-xs);
   background: transparent;
   color: inherit;
   font: inherit;

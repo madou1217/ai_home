@@ -19,7 +19,7 @@
   max-height: calc(100vh - 16px);
   overflow: hidden;
   border: 1px solid var(--color-border);
-  border-radius: 10px;
+  border-radius: var(--hos-radius-xs);
   background: var(--color-surface);
   box-shadow: var(--elevation-4);
   box-sizing: border-box;
@@ -193,7 +193,7 @@ html[data-aih-browser-window='1'] .ant-pro-layout .ant-pro-layout-content {
   gap: 2px;
   padding: 2px 2px 2px 8px;
   border: 1px solid var(--color-border);
-  border-radius: var(--hos-radius-sm, 3px);
+  border-radius: var(--hos-radius-xs);
   background: var(--color-surface-sunken);
   color: var(--color-muted);
   font-size: var(--hos-text-micro, 11px);

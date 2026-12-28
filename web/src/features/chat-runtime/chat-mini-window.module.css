@@ -10,7 +10,7 @@
   flex-direction: column;
   overflow: hidden;
   border: 1px solid var(--color-border-strong, var(--color-border));
-  border-radius: var(--hos-radius-md, 8px);
+  border-radius: var(--hos-radius-xs);
   background: var(--color-bg);
   box-shadow: var(--elevation-5);
   /* 连续可逆过渡（只碰 opacity/transform）：关闭中途重开可直接从当前插值态反转 */
@@ -77,7 +77,7 @@
   flex: 0 0 auto;
   padding: 1px 6px;
   border: 1px solid var(--color-border);
-  border-radius: var(--hos-radius-pill, 999px);
+  border-radius: var(--hos-radius-xs);
   color: var(--color-muted);
   font-size: 11px;
   line-height: 1.4;
@@ -97,7 +97,7 @@
   justify-content: center;
   gap: 4px;
   border: 1px solid transparent;
-  border-radius: var(--hos-radius-xs, 4px);
+  border-radius: var(--hos-radius-xs);
   background: transparent;
   color: var(--color-muted-strong);
   cursor: pointer;
@@ -156,7 +156,7 @@
   align-items: flex-start;
   gap: 6px;
   border: 1px solid var(--color-border);
-  border-radius: var(--hos-radius-sm, 6px);
+  border-radius: var(--hos-radius-xs);
   background: var(--color-surface);
 }
 
@@ -197,7 +197,7 @@
   margin: 8px 10px 0;
   padding: 6px 10px;
   border: 1px solid var(--color-border);
-  border-radius: var(--hos-radius-xs, 4px);
+  border-radius: var(--hos-radius-xs);
   background: var(--color-surface);
   color: var(--color-danger);
   font-size: 12px;

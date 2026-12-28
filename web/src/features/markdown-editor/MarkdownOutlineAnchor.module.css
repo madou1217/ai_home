@@ -37,7 +37,7 @@
   width: max-content;
   max-width: min(280px, 64cqw);
   padding: 5px 9px;
-  border-radius: 6px;
+  border-radius: var(--hos-radius-xs);
   background: var(--md-ink);
   color: var(--md-paper);
   box-shadow: 0 2px 8px rgb(0 0 0 / 12%);
@@ -58,7 +58,7 @@
   font: inherit;
 }
 .outline button:focus-visible { outline-offset: -2px; }
-.rail button { display: flex; justify-content: flex-end; align-items: center; width: 100%; height: var(--outline-step); padding-inline-end: 6px; border-radius: 4px; }
+.rail button { display: flex; justify-content: flex-end; align-items: center; width: 100%; height: var(--outline-step); padding-inline-end: 6px; border-radius: var(--hos-radius-xs); }
 .rail i {
   height: 2px;
   width: calc(19px - var(--depth) * 1.8px);
@@ -81,9 +81,9 @@
 .drawer[aria-hidden='true'], .railFrame[aria-hidden='true'] .rail { pointer-events: none; }
 .drawer header { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 5px 12px; font: 600 12px/1.4 var(--md-font-ui); }
 .drawer header span { display: inline-flex; gap: 7px; align-items: center; }
-.drawer header button { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 6px; }
+.drawer header button { display: grid; place-items: center; width: 30px; height: 30px; border-radius: var(--hos-radius-xs); }
 .items { position: relative; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 0 6px 10px; }
-.items button { position: relative; display: block; width: 100%; min-height: 30px; padding: 5px 16px 5px calc(6px + (var(--depth) - 1) * 9px); border-radius: 5px; text-align: start; font: 13px/1.5 var(--md-font-ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.items button { position: relative; display: block; width: 100%; min-height: 30px; padding: 5px 16px 5px calc(6px + (var(--depth) - 1) * 9px); border-radius: var(--hos-radius-xs); text-align: start; font: 13px/1.5 var(--md-font-ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .items button[aria-current] { font-weight: 650; color: var(--md-accent); }
 .items button[aria-current]::after { content: ''; position: absolute; inset-inline-end: 6px; top: calc(50% - 2px); width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
 @media (pointer: coarse) {

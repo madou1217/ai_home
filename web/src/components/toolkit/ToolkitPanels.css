@@ -430,7 +430,7 @@
   padding: 12px;
   max-height: 60vh;
   overflow: auto;
-  border-radius: 8px;
+  border-radius: var(--hos-radius-xs);
   background: var(--color-bg);
   font-size: 12px;
   line-height: 1.55;
@@ -442,7 +442,7 @@
   display: flex;
   flex-direction: column;
   border: 1px solid var(--color-border);
-  border-radius: 10px;
+  border-radius: var(--hos-radius-xs);
   background: var(--color-surface-raised);
   overflow: hidden;
 }
@@ -558,7 +558,7 @@
   place-items: center;
   border: 0;
   padding: 0;
-  border-radius: 4px;
+  border-radius: var(--hos-radius-xs);
   background: transparent;
   color: var(--color-muted);
   cursor: pointer;

@@ -26,7 +26,7 @@
   border: 1px solid color-mix(in srgb, var(--color-border) 92%, var(--color-accent) 8%);
   background: color-mix(in srgb, var(--color-surface) 88%, var(--color-surface-sunken));
   backdrop-filter: blur(8px);
-  border-radius: 4px;
+  border-radius: var(--hos-radius-xs);
   clip-path: polygon(
     0 0,
     calc(100% - 10px) 0,
@@ -76,8 +76,8 @@
 .hud-skel-bar--md { height: 13px; }
 .hud-skel-bar--lg { height: 22px; }
 .hud-skel-bar--xl { height: 28px; }
-.hud-skel-bar--pill { height: 22px; border-radius: 3px; }
-.hud-skel-bar--btn { height: 26px; border-radius: 3px; }
+.hud-skel-bar--pill { height: 22px; border-radius: var(--hos-radius-xs); }
+.hud-skel-bar--btn { height: 26px; border-radius: var(--hos-radius-xs); }
 .hud-skel-bar--circle {
   width: 68px;
   height: 68px;
@@ -88,7 +88,7 @@
   width: 28px;
   height: 28px;
   flex: none;
-  border-radius: 4px;
+  border-radius: var(--hos-radius-xs);
 }
 
 /* ── Route banner skeleton ── */
@@ -281,7 +281,7 @@
 
 .hud-skel-preview-frame {
   height: 140px;
-  border-radius: 3px;
+  border-radius: var(--hos-radius-xs);
   border: 1px solid color-mix(in srgb, var(--color-border) 72%, transparent);
   background: color-mix(in srgb, var(--color-surface-sunken) 78%, transparent);
   padding: 12px;
@@ -373,7 +373,7 @@
   gap: 10px;
   padding: 10px;
   border: 1px solid color-mix(in srgb, var(--color-border) 65%, transparent);
-  border-radius: 3px;
+  border-radius: var(--hos-radius-xs);
 }
 
 .hud-skel-split-main {
@@ -402,7 +402,7 @@
   gap: 10px;
   padding: 6px 8px;
   border: 1px solid color-mix(in srgb, var(--color-border) 68%, transparent);
-  border-radius: 3px;
+  border-radius: var(--hos-radius-xs);
   background: color-mix(in srgb, var(--color-surface) 76%, transparent);
 }
 

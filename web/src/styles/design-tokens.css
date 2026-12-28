@@ -302,8 +302,8 @@
    * 8. DOMAIN — Event semantics
    * 事件语义色只用于图标与状态徽章，不做左侧强调条。
    * ------------------------------------------------------------------------ */
-  --event-radius: var(--hos-radius-sm, 8px);
-  --event-radius-sm: var(--hos-radius-xs, 6px);
+  --event-radius: 0;
+  --event-radius-sm: var(--hos-radius-xs);
   --event-border: var(--color-border);
   --event-bg: var(--color-surface);
   --event-bg-muted: var(--color-surface-muted);
@@ -444,17 +444,19 @@
  * 10b. 历史 --hos-* 命名（值并入 Cyber HUD 语义层）
  * ========================================================================== */
 :root {
-  /* 圆角：按钮 / 输入 6、下拉 8、卡片 10、弹窗 12 */
-  /* HUD 以切角代替圆角：基础圆角收敛为 2–4px，面板轮廓由 clip-path 切角表达 */
+  /* HUD 以切角代替圆角：基础圆角统一收敛为 2px，面板轮廓由 clip-path 切角表达 */
+  --radius-none: 0;
+  --radius-control: 2px;
+  --radius-sm: 2px;
   --hos-radius-2xs: 2px;
   --hos-radius-xs: 2px;
   --hos-radius-10: 2px;
-  --hos-radius-sm: 3px;
+  --hos-radius-sm: 2px;
   --hos-radius-14: 2px;
-  --hos-radius-md: 4px;
-  --hos-radius-lg: 4px;
-  --hos-radius-xl: 4px;
-  --hos-radius-2xl: 6px;
+  --hos-radius-md: 2px;
+  --hos-radius-lg: 2px;
+  --hos-radius-xl: 2px;
+  --hos-radius-2xl: 2px;
   --hos-radius-pill: 9999px;
 
   /* 间距阶梯(4pt 基准,含半档) */

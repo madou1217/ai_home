@@ -99,7 +99,7 @@
 }
 
 .scheduled-tasks-table-scroll::-webkit-scrollbar-thumb {
-  border-radius: 4px;
+  border-radius: var(--hos-radius-xs);
   background: var(--color-border);
 }
 

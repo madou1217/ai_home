@@ -1132,7 +1132,7 @@
   max-width: 780px;
   margin: var(--hos-space-3) 0;
   border: 1px solid color-mix(in srgb, var(--color-accent) 28%, var(--color-border));
-  border-radius: 3px;
+  border-radius: var(--hos-radius-xs);
   overflow: hidden;
   background: var(--color-surface);
 }
@@ -1218,7 +1218,7 @@
   gap: 5px;
   padding: 5px 12px;
   border: 1px solid color-mix(in srgb, var(--color-accent) 55%, rgba(255, 255, 255, 0.25));
-  border-radius: 3px;
+  border-radius: var(--hos-radius-xs);
   background: color-mix(in srgb, var(--color-surface-raised) 82%, transparent);
   backdrop-filter: blur(8px);
   color: var(--color-heading);
@@ -1371,7 +1371,7 @@
 /* 文档阅读视图：代码块改用纸张色系，弱化 HUD 的直角与发光点。 */
 .codeBlockWrapper[data-variant='document'] {
   margin: 1.15em 0;
-  border-radius: 10px;
+  border-radius: var(--hos-radius-xs);
   border: 1px solid var(--md-line, #d8ddd6);
   background: color-mix(in srgb, var(--md-paper, #fffefa) 94%, var(--md-ink, #263b34));
   box-shadow: 0 1px 1px rgb(0 0 0 / 3%), 0 12px 28px -22px rgb(0 0 0 / 45%);
@@ -1403,7 +1403,7 @@
 
 .codeBlockWrapper[data-variant='document'] .codeBlockCopyBtn {
   padding: 3px 8px;
-  border-radius: 5px;
+  border-radius: var(--hos-radius-xs);
   color: var(--md-muted, #5c695f);
   font-family: var(--md-font-mono, ui-monospace, monospace);
   font-size: 11px;
@@ -1865,7 +1865,7 @@
 .mermaidBlock[data-variant='document'] {
   margin: 1.05em 0;
   border-color: var(--md-line, #d8ddd6);
-  border-radius: 10px;
+  border-radius: var(--hos-radius-xs);
   background: color-mix(in srgb, var(--md-paper, #fffefa) 94%, var(--md-ink, #263b34));
   box-shadow: 0 1px 1px rgb(0 0 0 / 3%), 0 12px 28px -22px rgb(0 0 0 / 45%);
 }
@@ -1912,7 +1912,7 @@
   height: 26px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--hos-radius-xs);
   color: var(--md-muted, #5c695f);
   background: transparent;
   cursor: pointer;

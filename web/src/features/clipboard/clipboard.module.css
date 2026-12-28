@@ -63,7 +63,7 @@
   color: var(--color-accent);
   background: color-mix(in srgb, var(--color-accent) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--color-accent) 38%, var(--color-border));
-  border-radius: 12px;
+  border-radius: var(--hos-radius-xs);
   box-shadow: inset 0 1px 0 var(--hud-glass-specular, transparent), var(--hud-glow-accent);
 }
 
@@ -130,7 +130,7 @@
   color: var(--color-muted-strong);
   background: var(--color-surface-muted);
   border: 1px solid var(--color-border);
-  border-radius: 999px;
+  border-radius: var(--hos-radius-xs);
 }
 
 .stateChipOn {
@@ -265,7 +265,7 @@
   padding: 1px 6px;
   background: var(--color-surface-muted);
   border: 1px solid var(--color-border);
-  border-radius: 4px;
+  border-radius: var(--hos-radius-xs);
 }
 
 .transportChip {
@@ -277,7 +277,7 @@
   font-size: 10px;
   color: var(--color-muted-strong);
   border: 1px solid var(--color-border);
-  border-radius: 999px;
+  border-radius: var(--hos-radius-xs);
 }
 
 .transportReady {
@@ -350,7 +350,7 @@
   color: var(--color-muted-strong);
   background: color-mix(in srgb, var(--color-surface-sunken) 65%, transparent);
   border: 1px solid var(--color-border);
-  border-radius: 999px;
+  border-radius: var(--hos-radius-xs);
 }
 
 .transportHitPillActive {
@@ -381,7 +381,7 @@
   color: var(--color-text);
   background: color-mix(in srgb, var(--color-surface-sunken) 65%, transparent);
   border: 1px solid var(--color-border);
-  border-radius: 6px;
+  border-radius: var(--hos-radius-xs);
 }
 
 .fabricBadge {
@@ -392,7 +392,7 @@
   color: var(--color-muted-strong);
   background: var(--color-surface-muted);
   border: 1px solid var(--color-border);
-  border-radius: 6px;
+  border-radius: var(--hos-radius-xs);
 }
 
 .fabricBadgePaired {
@@ -409,7 +409,7 @@
   padding: 7px 10px;
   background: color-mix(in srgb, var(--color-accent) 8%, transparent);
   border: 1px solid color-mix(in srgb, var(--color-accent) 32%, var(--color-border));
-  border-radius: 8px;
+  border-radius: var(--hos-radius-xs);
   font-size: 12px;
 }
 
@@ -426,14 +426,14 @@
   flex: 1;
   min-width: 120px;
   height: 6px;
-  border-radius: 999px;
+  border-radius: var(--hos-radius-xs);
   background: color-mix(in srgb, var(--color-border) 60%, transparent);
   overflow: hidden;
 }
 
 .inFlightFill {
   height: 100%;
-  border-radius: 999px;
+  border-radius: var(--hos-radius-xs);
   background: linear-gradient(90deg, var(--nx-cyan), var(--color-accent));
   transition: width 220ms ease;
 }
@@ -568,7 +568,7 @@
   font-family: var(--font-mono);
   color: var(--color-muted-strong);
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--hos-radius-xs);
   border: 1px solid var(--color-border);
   white-space: nowrap;
   flex-shrink: 0;
@@ -634,7 +634,7 @@
 
 .searchInput :global(.ant-input-affix-wrapper),
 .searchInput {
-  border-radius: 8px !important;
+  border-radius: var(--hos-radius-xs) !important;
 }
 
 .filterRow {
@@ -840,7 +840,7 @@
   color: var(--kind-tone, var(--color-accent));
   background: color-mix(in srgb, var(--kind-tone, var(--color-accent)) 13%, transparent);
   border: 1px solid color-mix(in srgb, var(--kind-tone, var(--color-accent)) 34%, var(--color-border));
-  border-radius: 7px;
+  border-radius: var(--hos-radius-xs);
 }
 
 .previewMeta {
@@ -898,7 +898,7 @@
   padding: 8px 10px;
   background: color-mix(in srgb, var(--color-accent) 8%, transparent);
   border: 1px solid color-mix(in srgb, var(--color-accent) 26%, var(--color-border));
-  border-radius: 8px;
+  border-radius: var(--hos-radius-xs);
   word-break: break-all;
 }
 
@@ -922,7 +922,7 @@
     repeating-conic-gradient(color-mix(in srgb, var(--color-border) 35%, transparent) 0% 25%, transparent 0% 50%) 0 0 / 18px 18px,
     var(--color-surface-sunken);
   border: 1px solid var(--color-border);
-  border-radius: 9px;
+  border-radius: var(--hos-radius-xs);
 }
 
 .thumbnailImg {
@@ -946,7 +946,7 @@
   color: var(--color-muted);
   font-size: 12px;
   border: 1px dashed var(--color-border-strong);
-  border-radius: 8px;
+  border-radius: var(--hos-radius-xs);
 }
 
 .imageActionsRow {
@@ -971,7 +971,7 @@
   padding: 10px 12px;
   background: var(--color-surface-sunken);
   border: 1px solid var(--color-border);
-  border-radius: 8px;
+  border-radius: var(--hos-radius-xs);
 }
 
 .filePath {

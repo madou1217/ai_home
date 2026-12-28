@@ -1034,3 +1034,10 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 沿既有Linux连接完成一次新metadata-only准入尝试：uid/gid1000、Linux x86_64及原boot返回；当前非交互SSH PATH的aih/claude/opencode/aih-remote-command均which=null，不等于整机未安装。后续固定路径校验以directory_permissions_or_owner退出，hash0、投影检查未完成；SSH/runner真实exit1及claim释放原件保留。
 - 单独新票的五祖先元数据诊断在12:26:07 +08:00实证`/home/model/.local`为uid/gid1000、0775，因该probe的no0022策略被拒绝，未打开或进入后代；没有改权限。该策略不是产品trustedStrictExecutable的完整等价条件，不能宣称产品必定启动失败或自动chmod。
 - 失败收尾与新元数据观察均经限定独审，详见[W3实查及边界](2026-12-28-w3-linux-native-admission.md)。没有执行Harness/模型、读取凭据、建立投影或workspace，W3完整Agent回路仍待实际资格及新授权。未动Book/natural/同伴源码、未新增测试用例或删除证据。
+
+
+## 2026-12-28 12:46 W3固定路径元数据完成，native仍未启动
+
+- 新request `8d6939a4-e661-41b0-836f-2889c8674b49`仅执行一次current-metadata观察：`/home/model/.local/bin/aih`为regular/0755/uid1000；其他11个固定路径及三个固定投影端点为MISSING。四个受限PATH查找因越界前缀全部UNKNOWN；不能报告整机未安装或不存在其他账号配置。
+- 仅目录/路径元数据，不读可执行或账号正文，不改0775，不创建投影/绑定、不调用模型。SSH50592 wait0/双EOF，parent50590实际wait runner50591为0；close_errors为空、claim已释放。原stdout8887B/SHA256 `1601c28bdc064efde0323ee6b09671c1ef0e8b36e1c11798f700a30f01d5c4e4`。Halley限定独审`PASS_CURRENT_METADATA_AND_FINALIZATION_ONLY`，SHA256 `404787c95818a96e4f5309a1f0536715cc877c27f868248f0a82850c2ad0cc72`；详见[W3实查第6节](2026-12-28-w3-linux-native-admission.md)。
+- W3完整Agent链及全handoff仍开放；W1、W3–W9共8包未完整闭环的原包口径不变。当前只读清理盘点中九处缓存叶子合计约971.57MiB是条件候选，不是删除白名单；原用户“所有闭环后清理”条件未满足。本轮删除0文件，未新增测试用例或改同伴产品源码。

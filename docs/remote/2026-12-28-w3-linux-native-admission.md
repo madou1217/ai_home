@@ -48,3 +48,19 @@
 - `.test-artifacts/w3-linux-native-path-diagnostic-20261228/`：五祖先诊断的独立新票、原件及限定审查。
 
 所有历史票据、失败和原始字节保留；未新增测试用例，未改产品或同伴源码。
+
+
+## 6. 12:46新用途元数据观察：找到aih，仍非native资格
+
+新request `8d6939a4-e661-41b0-836f-2889c8674b49`仅执行一次，于 **2026-12-28 12:46:00.163174 +08:00**返回当前元数据。它使用单独审查的元数据范围，不更改旧probe的规则，也没有重新消费旧票。
+
+| 固定观察范围 | 本次事实 | 不能外推 |
+|---|---|---|
+| `/home/model/.local/bin/aih` | 存在，regular、0755、uid/gid1000 | 未读正文/header/hash，未执行；不能证明版本、完整信任或native可运行 |
+| 其余11个固定可执行路径 | 三个bin目录中另外11个精确路径为MISSING | 不是整机未安装Claude/OpenCode/helper的证明 |
+| 当前SSH PATH的四个受限查找 | 全部UNKNOWN，原因是先遇越界或相对PATH入口 | 没有跳过未知前缀而冒称完整which；不覆盖或改写旧时点which结果 |
+| 固定auth-projections根及两个已知账号候选端点 | 三个精确路径均MISSING | 不证明其他位置没有凭据，也不授权复制Mac秘密或伪造Linux账号绑定 |
+
+本次逐级观察允许记录0775等祖先元数据，但完整产品检查仍为false。没有读取任何可执行/账号文件正文、列举远端目录、调用模型、改权限、创建投影/workspace或启动Harness。下一步必须通过已授权产品路径确认实际Linux Harness/helper和账号投影，之后才能申请真正的隔离native Agent回路；不能用SSH预先完成Agent动作充数。
+
+原SSH50592实际exit0、双EOF；本机runner50591由parent50590实际wait0/reaped，外层工具也返回exit0。parent输出是普通文件，不冒称pipe EOF；close_errors为空，claim释放。原stdout8887B，SHA256 `1601c28bdc064efde0323ee6b09671c1ef0e8b36e1c11798f700a30f01d5c4e4`；stderr0B。原件位于`.test-artifacts/w3-linux-candidate-metadata-20261228/`。Halley独审`PASS_CURRENT_METADATA_AND_FINALIZATION_ONLY`，SHA256 `404787c95818a96e4f5309a1f0536715cc877c27f868248f0a82850c2ad0cc72`，只签收当前元数据和本次收尾；**W3和完整handoff仍未闭环**。

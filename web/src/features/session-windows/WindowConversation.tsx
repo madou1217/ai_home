@@ -94,11 +94,15 @@ export default function WindowConversation({ targetKey, item, available, onClose
     }
   }, [isCurrent, target, targetKey]);
 
+  // 禁止 setInterval 轮询：挂载、聚焦/重新可见、手动刷新与每次发送完成后刷新；refresh 内已防并发与写入中重叠。
   useEffect(() => {
     void refresh();
-    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 4000);
+    const onActive = () => { if (!document.hidden) void refresh(); };
+    document.addEventListener('visibilitychange', onActive);
+    window.addEventListener('focus', onActive);
     return () => {
-      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onActive);
+      window.removeEventListener('focus', onActive);
       pending.current?.abort();
       pending.current = undefined;
     };

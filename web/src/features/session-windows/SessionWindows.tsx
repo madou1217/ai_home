@@ -26,8 +26,6 @@ import {
 } from './session-window';
 import './SessionWindows.css';
 
-const POLL_MS = 4000;
-
 interface SessionSnapshot {
   state: SessionState;
   title: string;
@@ -170,6 +168,7 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
       }
 
       prevSnapshotsRef.current = nextSnapshots;
+      const hasRealChange = Object.keys(changedSignals).length > 0 || prevItemsMapRef.current.size !== nextItemsMap.size;
       prevItemsMapRef.current = nextItemsMap;
       hasLoadedOnceRef.current = true;
 
@@ -177,7 +176,7 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
       setItems(mergedWindows);
       setProvider((value) => mergedWindows.some((item) => item.Provider === value) ? value : '');
       setLastSyncedAt(syncedAt);
-      setSyncSeq((seq) => seq + 1);
+      if (isInitial || hasRealChange) setSyncSeq((seq) => seq + 1);
       setError('');
       writeRouteSnapshot(deviceScope, 'session-windows', { items: mergedWindows, syncedAt });
 
@@ -225,16 +224,17 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
     }
   }, [deviceScope, isCurrent]);
 
+  // 禁止 setInterval 轮询 API：仅在挂载、窗口重新可见或窗口聚焦时同步快照，列表与同步提示在无变化时保持静止。
   useEffect(() => {
     const onVisible = () => { if (!document.hidden) void load(); };
     void load();
-    const timer = window.setInterval(onVisible, POLL_MS);
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
     return () => {
       inFlight.current?.abort();
       inFlight.current = null;
-      window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
     };
   }, [load]);
 

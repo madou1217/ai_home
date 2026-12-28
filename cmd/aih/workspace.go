@@ -70,6 +70,15 @@ func runWorkspaceCommand(ctx context.Context, arguments []string, runtime comman
 	if options.sshLink && action != "connect" {
 		return true, errors.New("--ssh-link applies to workspace connect")
 	}
+	if options.codeStdin {
+		if action != "connect" {
+			return true, errors.New("--code-stdin applies to workspace connect")
+		}
+		options.code, err = readWorkspaceEnrollmentCode(ctx, runtime.stdin)
+		if err != nil {
+			return true, err
+		}
+	}
 	client, profile, profileID, err := newWorkspaceClient(ctx, runtime, options.server)
 	if err != nil {
 		return true, err
@@ -98,6 +107,7 @@ type workspaceOptions struct {
 	root        string
 	label       string
 	code        string
+	codeStdin   bool
 	approval    string
 	jsonOutput  bool
 	noReconnect bool
@@ -121,6 +131,8 @@ func parseWorkspaceOptions(args []string) (workspaceOptions, []string, error) {
 	for index := 0; index < len(args); index++ {
 		token := strings.TrimSpace(args[index])
 		switch {
+		case token == "--code-stdin":
+			options.codeStdin = true
 		case token == "--json":
 			options.jsonOutput = true
 		case token == "--no-reconnect":
@@ -162,6 +174,9 @@ func parseWorkspaceOptions(args []string) (workspaceOptions, []string, error) {
 		default:
 			positionals = append(positionals, token)
 		}
+	}
+	if options.codeStdin && options.code != "" {
+		return workspaceOptions{}, nil, errors.New("--code and --code-stdin are mutually exclusive")
 	}
 	switch options.approval {
 	case "", "never", "destructive", "all":
@@ -348,7 +363,7 @@ func runWorkspaceConnect(ctx context.Context, client *connectorapi.Client, profi
 		var enrollment connectorapi.Enrollment
 		var enrollErr error
 		if options.native {
-			return errors.New("native enrollment requires explicit --code from aih workspace enroll --native, or a saved native session")
+			return errors.New("native enrollment requires --code or --code-stdin from aih workspace enroll --native, or a saved native session")
 		}
 		enrollment, enrollErr = client.CreateEnrollment(connectCtx, label, 0)
 		if enrollErr != nil {
@@ -500,7 +515,7 @@ func runWorkspaceEnroll(ctx context.Context, client *connectorapi.Client, option
 	_, _ = fmt.Fprintf(runtime.stdout, "workspace enrollment: %s\n", enrollment.ID)
 	_, _ = fmt.Fprintf(runtime.stdout, "code: %s\n", enrollment.Code)
 	_, _ = fmt.Fprintf(runtime.stdout, "expires: %s\n", time.UnixMilli(enrollment.ExpiresAt).Format(time.RFC3339))
-	_, _ = fmt.Fprintln(runtime.stdout, "code 只显示一次；在目标机器上运行 aih workspace connect --server <profile> --code <code>")
+	_, _ = fmt.Fprintln(runtime.stdout, "code 只显示一次；使用 aih workspace connect --server <profile> --code-stdin 从私有管道读取，避免出现在进程参数中")
 	return nil
 }
 
@@ -569,7 +584,7 @@ func writeWorkspaceJSON(runtime commandRuntime, payload any) error {
 
 func writeWorkspaceUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output, "用法:")
-	_, _ = fmt.Fprintln(output, "  aih workspace connect [--server <profile>] [--root <dir>] [--label <name>] [--code <code>] [--no-reconnect] [--no-command] [--ssh-link] [--isolated-pty] [--approval=destructive|never|all] [--wsl-distribution <name>]")
+	_, _ = fmt.Fprintln(output, "  aih workspace connect [--server <profile>] [--root <dir>] [--label <name>] [--code <code> | --code-stdin] [--no-reconnect] [--no-command] [--ssh-link] [--isolated-pty] [--approval=destructive|never|all] [--wsl-distribution <name>]")
 	_, _ = fmt.Fprintln(output, "  Linux Connector: aih workspace connect --ssh-link --server PROFILE --root DIR\n  Hub: aih workspace ssh-link --connection ID --server PROFILE --socket PRIVATE_CONTROL_SOCKET")
 	_, _ = fmt.Fprintln(output, "  aih workspace ls [--server <profile>] [--json]")
 	_, _ = fmt.Fprintln(output, "  aih workspace enroll [--server <profile>] [--label <name>] [--json]")
@@ -585,7 +600,7 @@ func writeWorkspaceUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output, "  aih workspace recovery --help  (local offline uncertain-mutation recovery)")
 	_, _ = fmt.Fprintln(output, "说明:")
 	_, _ = fmt.Fprintln(output, "  connect 只暴露显式选中的本地目录；不启动任何 Provider、模型或 Agent。")
-	_, _ = fmt.Fprintln(output, "  --code 使用一次性 enrollment code；不传时复用本机保存的会话，首次运行自动创建 enrollment。")
+	_, _ = fmt.Fprintln(output, "  --code 使用一次性 enrollment code；--code-stdin 从管道或文件有界读取，避免命令行泄露；均不传时复用已保存会话（native 首次须显式 enrollment）。")
 	_, _ = fmt.Fprintln(output, "  --no-command 关闭 run_command：Agent 只能读写文件，不能在本机执行命令。")
 	_, _ = fmt.Fprintln(output, "  --approval 高危命令审批模式：destructive（默认）只拦危险命令，all 全拦，never 不拦。")
 }

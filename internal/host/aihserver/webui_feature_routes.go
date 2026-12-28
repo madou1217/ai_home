@@ -166,6 +166,7 @@ func appendWebUIFeatureRoutes(routes []webuiRoute, dependencies webuiRouteDepend
 	}
 	routes = append(routes, schedulerRoutes...)
 	managementOpsRoutes, err := buildWebUIManagementOpsRoutesWithPorts(dependencies, webuiManagementOpsPorts{
+		UsageStore:       dependencies.UsageStore,
 		Metrics:          newManagementMetricsPort(dependencies.MetricsRecorder),
 		StartedAt:        dependencies.StartedAt,
 		WarmUsageRollups: true,

@@ -231,9 +231,7 @@ func ScanModelUsageSources(ctx context.Context, opts ScanUsageOptions) (UsageSca
 	}
 
 	if targetProviders["agy"] {
-		rawProviders["agy"] = providerScanCounters{
-			Reason: "agy_local_conversations_are_protobuf; use server-side usage recording",
-		}
+		rawProviders["agy"] = scanAgyProvider(ctx, opts, hostHomeDir, aiHomeDir, nowFn)
 	}
 
 	if targetProviders["grok"] {

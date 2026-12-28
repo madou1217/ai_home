@@ -130,6 +130,7 @@ func newWebUIDependencies(inputs webuiDependenciesInputs) webuiRouteDependencies
 		FingerprintPolicies: inputs.fingerprint,
 		AIHomeDir:           inputs.aiHomeDir,
 		Catalog:             inputs.catalog,
+		UsageStore:          inputs.host.UsageStore,
 		ModelModalities:     inputs.modelModalities,
 		ModelAliasExpander:  inputs.modelAliasExpander,
 		ModelAliasDisplay:   inputs.modelAliasDisplay,

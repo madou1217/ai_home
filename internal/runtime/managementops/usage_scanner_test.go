@@ -227,8 +227,9 @@ func TestScanModelUsageSourcesMultiProvider(t *testing.T) {
 			t.Fatalf("provider %s expected >=1 record, got %+v", prov, pr)
 		}
 	}
-	if agyRes := res.Providers["agy"]; agyRes.Status != "unavailable" || agyRes.Reason == "" {
-		t.Fatalf("agy expected unavailable, got %+v", agyRes)
+	// agy 现在通过本地会话库扫描（conversations/*.db）支持；无 agy 会话夹具时应为 empty，不再硬编码 unavailable。
+	if agyRes := res.Providers["agy"]; agyRes.Status == "unavailable" || agyRes.Status == "" {
+		t.Fatalf("agy expected supported (empty without fixture), got %+v", agyRes)
 	}
 
 	var codexAcctRef string

@@ -20,9 +20,11 @@ import (
 	accountapp "github.com/madou1217/ai_home/application/accounts"
 	usageapp "github.com/madou1217/ai_home/application/accountusage"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
+	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/adapters/accountrefmap"
 	"github.com/madou1217/ai_home/internal/adapters/accounts/sqliteaccount"
 	"github.com/madou1217/ai_home/internal/runtime/codexenvironments"
+	"github.com/madou1217/ai_home/internal/runtime/managementops"
 	"github.com/madou1217/ai_home/internal/runtime/pricingcatalog"
 	"github.com/madou1217/ai_home/internal/runtime/retention"
 	"github.com/madou1217/ai_home/internal/runtime/tokenrefreshdaemon"
@@ -191,10 +193,14 @@ func startBackgroundDaemonsWithPorts(
 	scanPort := ports.UsageScanPort
 	if scanPort == nil {
 		scanPort = &hostUsageScanPort{
-			aiHomeDir:  aiHomeDir,
-			ownerStore: ownerStore,
-			pricing:    pricingSvc,
-			now:        nowFn,
+			aiHomeDir:    aiHomeDir,
+			hostHomeDir:  hostHomeDir,
+			ownerStore:   ownerStore,
+			pricing:      pricingSvc,
+			usageStore:   dependencies.UsageStore,
+			accountStore: dependencies.Store,
+			catalog:      dependencies.Catalog,
+			now:          nowFn,
 		}
 	}
 	rt.usageScan = usagedaemons.NewUsageScanScheduler(usagedaemons.UsageScanSchedulerOptions{
@@ -576,10 +582,14 @@ func (p usageServiceQuotaPort) ProbeAccountQuota(ctx context.Context, account us
 }
 
 type hostUsageScanPort struct {
-	aiHomeDir  string
-	ownerStore zcodeOwnerStore
-	pricing    *pricingcatalog.Service
-	now        func() time.Time
+	aiHomeDir    string
+	hostHomeDir  string
+	ownerStore   zcodeOwnerStore
+	pricing      *pricingcatalog.Service
+	usageStore   *managementops.UsageStore
+	accountStore *sqliteaccount.Store
+	catalog      *providers.Catalog
+	now          func() time.Time
 }
 
 func (p *hostUsageScanPort) ScanUsage(ctx context.Context, _ usagedaemons.UsageScanRequest) (usagedaemons.UsageScanResult, error) {
@@ -587,10 +597,38 @@ func (p *hostUsageScanPort) ScanUsage(ctx context.Context, _ usagedaemons.UsageS
 	if err != nil {
 		return usagedaemons.UsageScanResult{}, err
 	}
+	// 后台周期扫描 agy 原生会话库：agy 直连账号模式下推理不经过网关账本，
+	// 若不在这里定期扫描，agy 本地用量只能等用户手动点「扫描本地会话」才会入库。
+	agySummary := map[string]any{}
+	agyRecords := 0
+	if p.usageStore != nil && strings.TrimSpace(p.hostHomeDir) != "" {
+		res, scanErr := managementops.ScanModelUsageSources(ctx, managementops.ScanUsageOptions{
+			AIHomeDir:    p.aiHomeDir,
+			HostHomeDir:  p.hostHomeDir,
+			Store:        p.usageStore,
+			AccountStore: p.accountStore,
+			Catalog:      p.catalog,
+			Providers:    []string{"agy"},
+			ProviderIDs:  catalogProviderIDs(p.catalog),
+			Now:          p.now,
+		})
+		if scanErr != nil {
+			agySummary["error"] = scanErr.Error()
+		} else if entry, ok := res.Providers["agy"]; ok {
+			agyRecords = entry.Records
+			agySummary["files"] = entry.Files
+			agySummary["records"] = entry.Records
+			agySummary["status"] = entry.Status
+			if entry.Reason != "" {
+				agySummary["reason"] = entry.Reason
+			}
+		}
+	}
 	return usagedaemons.UsageScanResult{
-		RecordsScanned: reconciled,
+		RecordsScanned: reconciled + agyRecords,
 		Summary: map[string]any{
 			"zcodeReconciled": reconciled,
+			"agy":             agySummary,
 		},
 	}, nil
 }

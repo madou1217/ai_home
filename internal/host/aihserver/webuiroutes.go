@@ -39,6 +39,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/collaboration"
 	"github.com/madou1217/ai_home/internal/runtime/imageexecution"
 	"github.com/madou1217/ai_home/internal/runtime/mailplugin"
+	"github.com/madou1217/ai_home/internal/runtime/managementops"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 	"github.com/madou1217/ai_home/internal/runtime/pluginhost"
 	"github.com/madou1217/ai_home/internal/runtime/pricingcatalog"
@@ -168,6 +169,7 @@ type webuiRouteDependencies struct {
 	ImageExecutionDependencies imageexecution.Dependencies
 	HostHomeDir                string
 	Store                      *sqliteaccount.Store
+	UsageStore                 *managementops.UsageStore
 	TokenEvents                *tokenEventBus
 	NativeWorkPreparer         webuiNativePreparer
 	AccountRuntime             any

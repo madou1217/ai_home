@@ -702,23 +702,27 @@ func (snap pricingResolverSnapshot) resolveFromResolver(
 		return nil
 	}
 	executionProvider := strings.TrimSpace(provider)
-	resolvedModel := strings.TrimSpace(model)
+	// BillingIdentity 的别名结果在 ModelIDs 里；嵌入的 AttributedModel.ModelID 仍是原始名，不能当别名结果用。
+	candidates := []string{strings.TrimSpace(model)}
 	if idx != nil {
 		identity := idx.Resolve(model, provider)
 		if trimmed := strings.TrimSpace(identity.ExecutionProvider); trimmed != "" {
 			executionProvider = trimmed
 		}
-		if trimmed := strings.TrimSpace(identity.ModelID); trimmed != "" {
-			resolvedModel = trimmed
+		if len(identity.ModelIDs) > 0 {
+			candidates = candidates[:0]
+			for _, candidate := range identity.ModelIDs {
+				if trimmed := strings.TrimSpace(candidate); trimmed != "" {
+					candidates = append(candidates, trimmed)
+				}
+			}
 		}
 	}
-	if resolvedModel == "" {
-		return nil
-	}
 	ref := strings.TrimSpace(accountRef)
+	lookupModel := strings.TrimSpace(model)
 	key := pricingFallbackKey{
 		provider:   strings.ToLower(executionProvider),
-		model:      strings.ToLower(resolvedModel),
+		model:      strings.ToLower(lookupModel),
 		accountRef: ref,
 	}
 	if snap.fallback != nil {
@@ -729,19 +733,26 @@ func (snap pricingResolverSnapshot) resolveFromResolver(
 			return entry.record
 		}
 	}
-	quote, err := snap.resolver.ResolveQuote(context.Background(), modelpricing.QuoteRequest{
-		SchemaVersion: modelpricing.WireSchemaVersion,
-		Kind:          "quote",
-		ModelRef: modelpricing.ModelRef{
-			Provider:   executionProvider,
-			Model:      resolvedModel,
-			AccountRef: ref,
-		},
-	})
 	var record *usagepricing.Record
-	if err == nil {
+	for _, resolvedModel := range candidates {
+		if resolvedModel == "" {
+			continue
+		}
+		quote, err := snap.resolver.ResolveQuote(context.Background(), modelpricing.QuoteRequest{
+			SchemaVersion: modelpricing.WireSchemaVersion,
+			Kind:          "quote",
+			ModelRef: modelpricing.ModelRef{
+				Provider:   executionProvider,
+				Model:      resolvedModel,
+				AccountRef: ref,
+			},
+		})
+		if err != nil {
+			continue
+		}
 		if converted, ok := usagepricing.RecordFromQuote(quote); ok {
 			record = converted
+			break
 		}
 	}
 	if snap.fallback != nil {

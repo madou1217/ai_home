@@ -42,6 +42,11 @@ var billingAliases = map[string]BillingAlias{
 		ModelID:          "gemini-3.5-flash",
 		ProviderPrefixes: []string{"google/", "google-vertex/", "github-copilot/"},
 	},
+	// agy 本地会话里的 response_model 写作 gemini-4-helium，models.dev 目录键是 gemini-helium。
+	"gemini-4-helium": {
+		ModelID:          "gemini-helium",
+		ProviderPrefixes: []string{"google/", "google-vertex/"},
+	},
 	"claude-opus-4-6-thinking": {
 		ModelID:          "claude-opus-4-6",
 		ProviderPrefixes: []string{"anthropic/", "github-copilot/"},

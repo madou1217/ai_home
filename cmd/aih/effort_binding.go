@@ -30,6 +30,12 @@ func runEffortBinding(ctx context.Context, arguments []string, runtime commandRu
 		sub = strings.ToLower(strings.TrimSpace(rest[0]))
 		rest = rest[1:]
 	}
+	for _, flag := range rest {
+		if flag == "--help" || flag == "-h" {
+			printEffortBindingHelp(runtime.stdout)
+			return true, nil
+		}
+	}
 	switch sub {
 	case "--help", "-h", "help":
 		printEffortBindingHelp(runtime.stdout)
@@ -54,29 +60,29 @@ func runEffortBinding(ctx context.Context, arguments []string, runtime commandRu
 }
 
 func printEffortBindingHelp(w io.Writer) {
-	_, _ = fmt.Fprint(w,
-
-		"aih effort-binding — 配置客户端推理档位到目标档位/账号的显式绑定\\n"+
-			"\\n"+
-			"语义:\\n"+
-			"  --effort high        客户端意图 high：有持久绑定按分层选路，无绑定走现有自动阶梯对齐\\n"+
-			"  --effort high:xhigh  本次显式映射：客户端 high 映射为目标 xhigh，不静默降档\\n"+
-			"  Priority 数值越大越先尝试，同 Priority 同一层合池；整层不可用才落下一层（显式画出的回退层）。\\n"+
-			"  同一 Priority 内重叠目标不允许绑定两个不同档位（防止歧义）。ultra 仅匹配声明了 ultra 的目标，线上安全收敛为 max。\\n"+
-			"\\n"+
-			"用法:\\n"+
-			"  aih effort-binding list [--json]\\n"+
-			"  aih effort-binding add --source max --target ultra [--account codex:48] [--provider codex] [--priority 10] [--note 文本] [--disabled]\\n"+
-			"  aih effort-binding update (--id <id> | <id>) [--source ...] [--target ...] [--account ...] [--provider ...] [--priority N] [--note ...] [--enabled true|false]\\n"+
-			"  aih effort-binding rm (--id <id> | <id>)\\n"+
-			"  aih effort-binding replace --source max --json-rules '[{\"target\":\"ultra\",\"account\":\"codex:48\",\"priority\":10},{\"target\":\"max\",\"account\":\"codex:41\",\"priority\":5}]'\\n"+
-			"  aih effort-binding clear --source max\\n"+
-			"  aih effort-binding preview --effort max[:ultra] [--model gpt-6.1-sol] [--account codex:48] [--provider codex] [--json]\\n"+
-			"\\n"+
-			"配合 OpenCode relay 使用:\\n"+
-			"  aih opencode relay codex:48 --model gpt-6.1-sol --effort high\\n"+
-			"  aih opencode relay --model gpt-6.1-sol --effort max:xhigh\\n", nil)
-
+	lines := []string{
+		"aih effort-binding — 配置客户端推理档位到目标档位/账号的显式绑定",
+		"",
+		"语义:",
+		"  --effort high        客户端意图 high：有持久绑定按分层选路，无绑定走现有自动阶梯对齐",
+		"  --effort high:xhigh  本次显式映射：客户端 high 映射为目标 xhigh，不静默降档",
+		"  Priority 数值越大越先尝试，同 Priority 同一层合池；整层不可用才落下一层（显式画出的回退层）。",
+		"  同一 Priority 内重叠目标不允许绑定两个不同档位（防止歧义）。ultra 仅匹配声明了 ultra 的目标，线上安全收敛为 max。",
+		"",
+		"用法:",
+		"  aih effort-binding list [--json]",
+		"  aih effort-binding add --source max --target ultra [--account codex:48] [--provider codex] [--priority 10] [--note 文本] [--disabled]",
+		"  aih effort-binding update (--id <id> | <id>) [--source ...] [--target ...] [--account ...] [--provider ...] [--priority N] [--note ...] [--enabled true|false]",
+		"  aih effort-binding rm (--id <id> | <id>)",
+		"  aih effort-binding replace --source max --json-rules '[{\"target\":\"ultra\",\"account\":\"codex:48\",\"priority\":10},{\"target\":\"max\",\"account\":\"codex:41\",\"priority\":5}]'",
+		"  aih effort-binding clear --source max",
+		"  aih effort-binding preview --effort max[:ultra] [--model gpt-6.1-sol] [--account codex:48] [--provider codex] [--json]",
+		"",
+		"配合 OpenCode relay 使用:",
+		"  aih opencode relay codex:48 --model gpt-6.1-sol --effort high",
+		"  aih opencode relay --model gpt-6.1-sol --effort max:xhigh",
+	}
+	_, _ = fmt.Fprintln(w, strings.Join(lines, "\n"))
 }
 
 type effortFlagSpec map[string]bool

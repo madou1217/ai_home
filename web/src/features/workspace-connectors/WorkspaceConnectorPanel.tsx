@@ -83,7 +83,6 @@ const CONNECTOR_AGENT_OPTIONS = [
   { value: 'codebuddycn', label: 'CodeBuddy CN' }
 ];
 
-const APPROVAL_POLL_MS = 5000;
 
 function accountOptionLabel(account: RemoteAccountFact): string {
   const alias = account.cliAccountId ? `#${account.cliAccountId}` : account.accountRef.slice(-6);
@@ -239,14 +238,20 @@ function ConnectorDirectory({ scope }: { scope: string }) {
 
   useEffect(() => { void load(); }, [load]);
 
+  // 禁止 setInterval 轮询审批：挂载/手动刷新/审批决策后均通过 load() 刷新审批，后台仅在聚焦或重新可见时轻量同步。
   useEffect(() => {
     if (!workspaces.some((workspace) => workspace.online)) return undefined;
-    const timer = window.setInterval(() => {
+    const onActive = () => {
       if (document.visibilityState === 'visible' && !decidingId) {
         void refreshApprovals(workspaces);
       }
-    }, APPROVAL_POLL_MS);
-    return () => window.clearInterval(timer);
+    };
+    document.addEventListener('visibilitychange', onActive);
+    window.addEventListener('focus', onActive);
+    return () => {
+      document.removeEventListener('visibilitychange', onActive);
+      window.removeEventListener('focus', onActive);
+    };
   }, [decidingId, refreshApprovals, workspaces]);
 
   const openEntries = useCallback(async (workspaceId: string, path: string) => {

@@ -305,8 +305,8 @@ button.ssh-list-card-endpoint:focus-visible {
   }
 }
 
-.ssh-list-card-footer--end {
-  justify-content: flex-end;
+.ssh-list-card-footer--start {
+  justify-content: flex-start;
 }
 
 /* =========================================================================

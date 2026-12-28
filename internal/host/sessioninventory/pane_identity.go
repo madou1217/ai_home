@@ -38,5 +38,11 @@ func ResolvePaneHarnessNativeID(
 	if !found {
 		return ""
 	}
-	return strings.TrimSpace(record.SessionID)
+	id := strings.TrimSpace(record.SessionID)
+	// CodeBuddy writes a transient "interactive-<n>" placeholder right after boot
+	// before assigning the real UUID session id; never surface the placeholder.
+	if strings.HasPrefix(strings.ToLower(id), "interactive-") {
+		return ""
+	}
+	return id
 }

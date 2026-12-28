@@ -159,8 +159,8 @@ func collectStatusData(ctx context.Context, home, socket, session, dbPath string
 	}
 
 	// Harness PID records (claude/codebuddy sessions/<pid>.json): fill when unbound,
-	// and re-verify every 20s (3s while still empty) so /clear or /resume updates.
-	paneCheckInterval := int64(20000)
+	// and re-verify every 5s (3s while still empty) so /clear or /resume updates fast.
+	paneCheckInterval := int64(5000)
 	if data.NativeID == "" {
 		paneCheckInterval = 3000
 	}

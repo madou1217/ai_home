@@ -7,8 +7,10 @@ import {
   CopyOutlined,
   DesktopOutlined,
   DisconnectOutlined,
+  ExportOutlined,
   EyeInvisibleOutlined,
   EyeOutlined,
+  FullscreenOutlined,
   KeyOutlined,
   LinkOutlined,
   PlayCircleOutlined,
@@ -19,7 +21,7 @@ import {
   SafetyCertificateOutlined,
   SettingOutlined,
   SyncOutlined,
-  ThunderboltOutlined
+  VideoCameraOutlined
 } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
@@ -507,7 +509,7 @@ function RemoteDesktopWorkspace() {
         <Space direction="vertical" size={12} style={{ width: '100%' }}>
           <div className="remote-desktop-controls">
             <div className="remote-desktop-selectors">
-              <label className="remote-desktop-field" style={{ minWidth: 260 }}>
+              <label className="remote-desktop-field remote-desktop-field--host">
                 <span>目标远端主机</span>
                 <Select
                   aria-label="目标远端主机"
@@ -528,7 +530,6 @@ function RemoteDesktopWorkspace() {
                   aria-label="桌面串流码率"
                   value={bitrateKbps}
                   onChange={setBitrateKbps}
-                  style={{ width: 276 }}
                   options={[
                     { value: 1500, label: '1.5 Mbps · 720p / 30 fps' },
                     { value: 2000, label: '2 Mbps · 720p / 30 fps' },
@@ -554,6 +555,7 @@ function RemoteDesktopWorkspace() {
                 <Button
                   type="primary"
                   icon={<LinkOutlined />}
+                  title={!hostId ? '请先选择目标远端主机' : undefined}
                   disabled={!hostId || !bridge || disconnecting || clientBusy}
                   onClick={() => void changeConnection('connect')}
                 >
@@ -591,7 +593,7 @@ function RemoteDesktopWorkspace() {
               )}
 
               <Button
-                icon={<ThunderboltOutlined />}
+                icon={<DesktopOutlined />}
                 loading={clientBusy}
                 disabled={!hostId || !local?.clientInstalled || !connected || connectionPending || disconnecting}
                 onClick={() => void handleLaunch('Desktop')}
@@ -791,6 +793,8 @@ function RemoteDesktopWorkspace() {
               <Input
                 style={{ width: 110 }}
                 maxLength={4}
+                inputMode="numeric"
+                aria-label="4 位配对 PIN"
                 placeholder="4 位 PIN"
                 value={pin}
                 onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
@@ -798,11 +802,12 @@ function RemoteDesktopWorkspace() {
               />
               <Input
                 style={{ width: 140 }}
+                aria-label="配对设备名称"
                 placeholder="设备名"
                 value={pinName}
                 onChange={(e) => setPinName(e.target.value)}
               />
-              <Button type="primary" disabled={!hostId} loading={submittingPin} onClick={() => void handleSubmitPin()}>
+              <Button type="primary" icon={<KeyOutlined />} disabled={!hostId} loading={submittingPin} onClick={() => void handleSubmitPin()}>
                 提交配对
               </Button>
             </Space>
@@ -864,6 +869,7 @@ function RemoteDesktopWorkspace() {
               {connected ? (
                 <Button
                   size="small"
+                  icon={<ExportOutlined />}
                   onClick={() => window.open(creds?.webUrl || 'https://127.0.0.1:47990', '_blank', 'noopener,noreferrer')}
                 >
                   打开后台
@@ -882,7 +888,7 @@ function RemoteDesktopWorkspace() {
             </div>
             <Space size={8} wrap>
               <Button
-                size="small"
+                icon={<VideoCameraOutlined />}
                 disabled={!hostId}
                 loading={applyingPreset}
                 onClick={() =>
@@ -896,7 +902,7 @@ function RemoteDesktopWorkspace() {
                 HEVC 4:4:4 清晰编码
               </Button>
               <Button
-                size="small"
+                icon={<FullscreenOutlined />}
                 disabled={!hostId}
                 loading={applyingPreset}
                 onClick={() =>

@@ -44,7 +44,8 @@ const BUCKET_LABELS: Record<string, string> = {
   seven_day_window: '7days',
   daily: 'Daily',
   weekly: 'Weekly',
-  gift: 'Gift'
+  gift: 'Gift',
+  activity: '活动额度'
 };
 
 function humanizeMinutes(minutes: number): string {
@@ -111,6 +112,14 @@ function resolveShape(snapshot: AccountUsageSnapshot): QuotaEntryShape {
   return 'account';
 }
 
+// 只在上游标签本身是原始桶名/小写键时替换为映射文案；模型名、套餐名或已本地化的标签原样保留。
+function normalizeQuotaLabel(rawLabel: string, bucket: string, entry: CodexUsageEntry | GeminiUsageModel): string {
+  const candidate = (rawLabel || bucket).toLowerCase();
+  const mapped = BUCKET_LABELS[candidate];
+  if (mapped && (!rawLabel || rawLabel.toLowerCase() === candidate || rawLabel === bucket)) return mapped;
+  return rawLabel || fallbackScopeLabel(entry);
+}
+
 function toRows(source: Array<CodexUsageEntry | GeminiUsageModel>, shape: QuotaEntryShape): QuotaScopeRow[] {
   return source.map((entry, index) => {
     const record = entry as CodexUsageEntry;
@@ -127,7 +136,7 @@ function toRows(source: Array<CodexUsageEntry | GeminiUsageModel>, shape: QuotaE
         };
     return {
       key: `${shape}:${identity}:${index}`,
-      label: String(record.label || (entry as GeminiUsageModel).label || '').trim() || fallbackScopeLabel(entry),
+      label: normalizeQuotaLabel(String(record.label || (entry as GeminiUsageModel).label || '').trim(), bucket, entry),
       shape,
       category: resolveCategory(entry),
       remainingPct: normalizePct(record.remainingPct),

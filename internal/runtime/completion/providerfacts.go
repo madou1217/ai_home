@@ -180,14 +180,15 @@ func supportsAihServerProfile(id string) bool {
 	return false
 }
 
-// providerSupportsGatewayRelay 对齐 aihcli.supportedGatewayCLIProvider：
-// 只有 Codex / Claude / CodeBuddy 家族能由 Go 规划网关启动。
+// providerSupportsGatewayRelay mirrors the Go host's relay capability contract.
 func providerSupportsGatewayRelay(id string) bool {
-	normalized := normalizeProviderID(id)
-	if normalized == "codex" || normalized == "claude" || normalized == "opencode" {
-		return true
+	definition, found := providerDefinition(id)
+	if !found {
+		return false
 	}
-	return providers.IsCodeBuddyFamilyProvider(normalized)
+	host, ok := definition.RelayHosts[providers.RelayHostGo]
+	return ok && host.Supported &&
+		(host.Channel == providers.RelayChannelCanonical || host.Channel == providers.RelayChannelRelay)
 }
 
 // providerSupportsCLILogin 判断 Provider 是否有可用的登录入口：

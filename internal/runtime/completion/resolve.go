@@ -115,6 +115,11 @@ func resolveModelTarget(prior []string) (string, string) {
 		head := strings.ToLower(strings.TrimSpace(prior[0]))
 		token := strings.TrimSpace(at(prior, relayIndex+1))
 		if token != "" && !strings.HasPrefix(token, "-") {
+			if provider, id, found := strings.Cut(token, ":"); found {
+				if isProviderName(provider) && isRelayAccountID(id) {
+					return strings.ToLower(provider), id
+				}
+			}
 			if isProviderName(token) {
 				next := strings.TrimSpace(at(prior, relayIndex+2))
 				if next != "" && !strings.HasPrefix(next, "-") {
@@ -168,6 +173,10 @@ func resolveModelTarget(prior []string) (string, string) {
 		return provider, next
 	}
 	return provider, ""
+}
+
+func isRelayAccountID(value string) bool {
+	return accountTokenPattern.MatchString(value)
 }
 
 func resolveAccountRef(context *resolverContext, provider, accountToken string) string {

@@ -6,8 +6,9 @@ package main
 // 请求走 127.0.0.1:9527 的网关，由网关做账号调度/冷却换号。可选的账号参数
 // （acct_… 或 provider:id）通过 X-Account-Ref 固定到单个账号。
 //
+//	aih opencode relay [codex:48|acct_ref] --model <model> [-- <opencode args>]
+//	aih opencode relay codex 48 --model <model> [-- <opencode args>]
 //	aih opencode relay --model <model> [-- <opencode args>]
-//	aih opencode relay <acct_ref|provider:id> --model <model> [-- <opencode args>]
 
 import (
 	"context"
@@ -103,6 +104,7 @@ func runOpenCodeRelay(args []string) int {
 func parseOpenCodeRelayArgs(args []string) (string, string, []string, error) {
 	accountToken := ""
 	model := ""
+	accountPositionOpen := true
 	forwarded := make([]string, 0, len(args))
 	for index := 0; index < len(args); index++ {
 		argument := args[index]
@@ -111,17 +113,26 @@ func parseOpenCodeRelayArgs(args []string) (string, string, []string, error) {
 			forwarded = append(forwarded, args[index+1:]...)
 			index = len(args)
 		case argument == "--model" || argument == "-m":
+			accountPositionOpen = false
 			if index+1 >= len(args) {
 				return "", "", nil, errors.New("relay 的 --model 缺少取值")
 			}
 			model = strings.TrimSpace(args[index+1])
 			index++
 		case strings.HasPrefix(argument, "--model="):
+			accountPositionOpen = false
 			model = strings.TrimSpace(strings.TrimPrefix(argument, "--model="))
 		case strings.HasPrefix(argument, "-m="):
+			accountPositionOpen = false
 			model = strings.TrimSpace(strings.TrimPrefix(argument, "-m="))
-		case accountToken == "" && !strings.HasPrefix(argument, "-") && isOpenCodeRelayAccountToken(argument):
+		case accountToken == "" && accountPositionOpen && isProviderNameToken(argument) && index+1 < len(args) && isRelayCLIAccountID(args[index+1]):
+			accountToken = argument + ":" + args[index+1]
+			index++
+		case accountToken == "" && accountPositionOpen && !strings.HasPrefix(argument, "-") && isOpenCodeRelayAccountToken(argument):
 			accountToken = argument
+		case !strings.HasPrefix(argument, "-"):
+			accountPositionOpen = false
+			forwarded = append(forwarded, argument)
 		default:
 			forwarded = append(forwarded, argument)
 		}

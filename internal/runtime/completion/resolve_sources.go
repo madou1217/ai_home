@@ -82,6 +82,46 @@ func accountTokenBefore(prior []string) string {
 	return ""
 }
 
+func addRelayProviders(target *collector) {
+	for _, definition := range loadProviderSnapshot().definitions {
+		if !providerSupportsGatewayRelay(definition.ID) {
+			continue
+		}
+		target.add(definition.ID, describeProvider(definition.ID), groupProvider, "")
+	}
+}
+
+func addRelayAccountSelectors(target *collector, context *resolverContext, current string) {
+	if context == nil || context.accountLister == nil {
+		return
+	}
+	current = strings.TrimSpace(current)
+	if current == "" {
+		target.addHint("固定账号可输入 provider:id（例如 codex:48），也可先选 Provider 再选账号")
+		return
+	}
+	providerPrefix, accountPrefix, hasSeparator := strings.Cut(current, ":")
+	providerPrefix = strings.ToLower(strings.TrimSpace(providerPrefix))
+	for _, definition := range loadProviderSnapshot().definitions {
+		provider := definition.ID
+		if !providerSupportsGatewayRelay(provider) || !strings.HasPrefix(strings.ToLower(provider), providerPrefix) {
+			continue
+		}
+		for _, account := range context.accountLister(provider) {
+			id := strings.TrimSpace(account.CLIAccountID)
+			if id == "" || hasSeparator && !strings.HasPrefix(id, accountPrefix) {
+				continue
+			}
+			label := strings.TrimSpace(providerMenuLabel(provider))
+			description := "账号 " + shortRef(account.AccountRef)
+			if label != "" {
+				description += " · " + label
+			}
+			target.add(provider+":"+id, description, groupAccount, "")
+		}
+	}
+}
+
 func addAccounts(target *collector, context *resolverContext, provider string, includeAihServerProfile bool) {
 	if context.accountLister != nil {
 		for _, account := range context.accountLister(provider) {
@@ -250,7 +290,8 @@ func resolveProviderCompletion(target *collector, context *resolverContext, prio
 	// 选定 Provider 后再补它的账号。
 	if action == "relay" && len(prior) == 2 {
 		addAccounts(target, context, head, false)
-		addRegisteredProviders(target)
+		addRelayProviders(target)
+		addRelayAccountSelectors(target, context, current)
 		for _, flag := range listProviderActionFlags(action) {
 			target.add(flag, describeFlag(flag), groupFlag, "")
 		}
@@ -258,6 +299,14 @@ func resolveProviderCompletion(target *collector, context *resolverContext, prio
 	}
 	if action == "relay" && len(prior) == 3 && knownProvider(prior[2]) {
 		addAccounts(target, context, prior[2], false)
+		return target.items
+	}
+	if action == "relay" && len(prior) == 3 && strings.Contains(prior[2], ":") {
+		if context != nil && context.modelLister != nil {
+			for _, model := range context.modelLister(modelRequest{Provider: "", AccountToken: prior[2], Current: current, Mode: "model"}) {
+				target.add(model.Value, model.Description, groupModel, model.Value)
+			}
+		}
 		return target.items
 	}
 	if accountPositionActions[action] && len(prior) == 2 {

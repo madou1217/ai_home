@@ -49,6 +49,6 @@ export default function RequirementManagementActions({ requirement, requirements
       });
     }
   }}>
-    <Button size="small" type="text" disableDebounce aria-label="需求更多操作" icon={<MoreOutlined />} onClick={(event) => event.stopPropagation()} />
+    <Button size="small" disableDebounce aria-label="需求更多操作" title="更多操作" icon={<MoreOutlined />} onClick={(event) => event.stopPropagation()} />
   </Dropdown>;
 }

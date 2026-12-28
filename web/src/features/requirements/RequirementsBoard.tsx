@@ -728,7 +728,7 @@ function DeviceRequirementsBoard() {
             content: <RequirementDispatchTarget item={requirement} settings={snapshot.settings} target={target} />,
             onOk: () => mutate(requirement, 'dispatch')
           });
-        }}>{compact ? null : label}</Button>
+        }}>{compact ? '执行' : label}</Button>
     </Tooltip>;
   }
 
@@ -747,7 +747,7 @@ function DeviceRequirementsBoard() {
     const isActive = ['queued', 'running', 'waiting'].includes(requirement.status);
     const isPaused = requirement.status === 'paused';
     return (
-      <article key={requirement.id} className={`${styles.card} hud-card-lift`} data-status={requirement.status} onClick={() => openDetail(requirement)} role="button" tabIndex={0}
+      <article key={requirement.id} className={styles.card} data-status={requirement.status} onClick={() => openDetail(requirement)} role="button" tabIndex={0}
         onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openDetail(requirement); } }}>
         <div className={styles.cardHead}>
           <span className={styles.priorityDot} data-priority={requirement.priority} />
@@ -784,12 +784,12 @@ function DeviceRequirementsBoard() {
         <div className={styles.cardActions} onClick={(event) => event.stopPropagation()}>
           {canEditRequirementPlan(requirement) && !requirement.workflow ? <Tooltip title="AI 优化需求（手动触发）"><Button size="small" className={styles.cardOptimize} icon={<RobotOutlined />} loading={isBusy} disabled={!requirement.workspacePath} onClick={() => void mutate(requirement, 'refine')}>优化</Button></Tooltip> : null}
           {needsHistoricalReview(requirement) ? <Button size="small" icon={<PlusOutlined />} onClick={() => openHistoricalReview(requirement)}>创建复核需求</Button> : null}
-          {requirement.status === 'idea' && !requirement.sessionId && !requirement.activeStageRunId ? <Tooltip title="确认进入排期"><Button size="small" icon={<CheckCircleOutlined />} loading={isBusy} disabled={!requirement.workspacePath} onClick={() => void mutate(requirement, 'confirm')} /></Tooltip> : null}
+          {requirement.status === 'idea' && !requirement.sessionId && !requirement.activeStageRunId ? <Tooltip title="确认进入排期"><Button size="small" icon={<CheckCircleOutlined />} loading={isBusy} disabled={!requirement.workspacePath} onClick={() => void mutate(requirement, 'confirm')}>排期</Button></Tooltip> : null}
           {renderDispatch(requirement, true)}
-          {requirement.status === 'completed' && !requirement.workflow ? <Tooltip title="开始 Review"><Button size="small" icon={<CheckCircleOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'review')} /></Tooltip> : null}
+          {requirement.status === 'completed' && !requirement.workflow ? <Tooltip title="开始 Review"><Button size="small" icon={<CheckCircleOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'review')}>Review</Button></Tooltip> : null}
           {renderReview(requirement)}
           {canPublishSource(requirement) ? <Button size="small" icon={<BranchesOutlined />} disabled={isBusy} onClick={() => openSourcePublication(requirement)}>{hasPublishedSource(requirement) ? '查看源码分支' : '提交到源码分支'}</Button> : null}
-          {requirement.status === 'blocked' && !requirement.sessionId && !requirement.activeStageRunId ? <Tooltip title="重新排期"><Button size="small" icon={<ReloadOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'confirm')} /></Tooltip> : null}
+          {requirement.status === 'blocked' && !requirement.sessionId && !requirement.activeStageRunId ? <Tooltip title="重新排期"><Button size="small" icon={<ReloadOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'confirm')}>重排</Button></Tooltip> : null}
           {requirement.workflow && requirement.activeStageRunId ? <Button size="small" onClick={() => openDetail(requirement)}>查看阶段与控制</Button> : null}
           {isActive && !requirement.workflow ? <>
             <Tooltip title="暂停执行"><Button size="small" icon={<PauseCircleOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'pause')}>暂停</Button></Tooltip>
@@ -797,7 +797,7 @@ function DeviceRequirementsBoard() {
           </> : null}
           {isPaused && !requirement.workflow ? <><Tooltip title="继续执行"><Button size="small" type="primary" icon={<PlayCircleOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'resume')}>继续</Button></Tooltip><Button size="small" danger icon={<StopOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'cancel')}>取消</Button></> : null}
           {renderManagementActions(requirement)}
-          <span className={styles.cardTime}>{new Date(requirement.updatedAt).toLocaleString('zh-CN', { hour12: false })}</span>
+          <span className={styles.cardTime} title={new Date(requirement.updatedAt).toLocaleString('zh-CN', { hour12: false })}>{new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(requirement.updatedAt)).replace(/\//g, '-')}</span>
         </div>
       </article>
     );

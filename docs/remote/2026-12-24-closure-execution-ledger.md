@@ -974,3 +974,14 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - Book与自然窗口本轮仅复核已落盘资料，未发现比18:00快照更新的可验收终态；旧任务当前存活/未收回结果仍UNKNOWN。自然消息退役确认及24h门禁未因跨日自动通过。原handoff包状态无提升，W6/W7/长期与生产仍未闭合；未改产品/同伴源码、未新增测试用例、未部署、未删除测试产物或工作树。
 
 证据根：`.test-artifacts/w6-cli-ab-20261227/`，`run5-diagnostic-20261228/`、`run5-postflight-20261228/`、`run5-local-cleanup-20261228/`、`run5/parent-execution/parent-wait.json`、`run5-original-tool-session-wait-20261228.json`、`run5-local-cleanup-final-lock-check-20261228.json`及`measurement-v6/`。
+
+
+## 2026-12-28 run6真实CLI对照与原交接复核
+
+- 原测量request `09fd4fef-090a-434d-ba42-99a5077b329a`，operation `32cb50e4-b483-49d8-a87d-c364e8284004`，当前WSL boot `33a2bb6f-03ed-4bdd-98cd-951d08f3820f`。v6经Halley固定源码审查后才单次执行；旧run3–run5失败及旧boot/permit原件不改写、不重放。
+- 本次原runner2640/recorder2637实际wait0、reaped、双EOF、无父链错误，原工具7543 exit0；终态报告22次native调用、18份capacity结果、38份源像、源终核/输出封口/清理完成。原终态仍明确 `budget_pass=false`、`full_W6_accepted=false`。
+- 新collection request `7c1f51b8-599d-4c5a-b155-813aac08ee09`的SSH10273与runner10270实际wait0/双EOF，工具9624 exit0。原wire 1,781,414B，离线parser实际exit0，重组171成员/1,313,693B。Dirac逐成员/逐段复核通过，仅为 `PASS_OFFLINE_REASSEMBLY_INTEGRITY_ONLY`；parser展示截断、独立stdout/stderr字节数未留，不编造为0或完整pipe证据。
+- 在同一2204行/2代源上，六对非采样CLI的A(map)耗时70–90ms、中位80ms；B(streaming)100–120ms、中位110ms；逐对B−A为40/40/30/30/20/40ms，中位35ms。两次warmup、四次采样调用不混入基线。此次小负载观察没有性能提升；RSS继承floor未知，原始GNU-time最大RSS及其差不能归因为loader内存收益，也不等于生命周期峰值。
+- Curie实际业务/资源独审 `PASS_ACTUAL_BUSINESS_AND_RESOURCE_OBSERVATION_ONLY`：22次原wait0/双EOF/无丢输出，18份完整capacity均等于contract，38份源像各44 source/12 history及checkpoint/witness前后一致，收尾与锁释放有证；仅签收同源观测，非完整资源预算。报告`run6-reassembled/actual-business-resource-review.curie.json`，SHA256 `2cfbd05da3200329e38fb057f0cce06877ca8c4af372bc6f95f73dc3ac53ad15`。原始 `measurement_accepted=false` 不回写。Book最后本地18:00历史快照、自然消息级确认与有效24h窗口仍未补齐；不能用run6替代这些支线终态。
+- 同日按原handoff范围复核仍为W2历史限定通过，W5–W9五包明确欠账，W1/W3/W4三包退出证据未齐：共8包未完整闭环，原文无W10–W12。`.test-artifacts/`约13.10GiB中仅列出约971.57MiB条件缓存候选，缺owner依赖/退休确认；立即删除白名单为空，删除0文件/0B。详见[完成度及清理清单](2026-12-27-handoff-completion-audit.md)。
+- 原件均在`.test-artifacts/w6-cli-ab-20261227/`：`run6/parent-execution/`、`run6-collection/`、`run6-reassembled/`、`run6-offline-parser/actual-result-review.dirac.json`（SHA256 `00355df357a78354b883cf14cbfd7dd1736e81f3c9ef76c317b5fb28931a817d`）、`run6-reassembled/derived-resource-summary-20261228.json`（`2b21b3ee7d0fa4e95d3cfab2dda8698b67cbb1ad766a0ef095905af4be42f38b`）。本轮仅更新文档；无新增测试用例、产品修改、部署或证据删除。

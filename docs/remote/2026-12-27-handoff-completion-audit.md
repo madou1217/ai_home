@@ -22,7 +22,7 @@
 | W3 远程工具/多 Harness | AGY/Codex/Pi/DSH 跨机 Mac 项目真实读写、命令、审批及退出/恢复已有记录；Claude/OpenCode 亦有真实本地工具成果 | Claude/OpenCode 的完整远程 marker→编辑→Mac命令→回读→退休循环尚未全证实；R03 的6个场景不等于6个Harness各通过，不额外要求所有账号/模型笛卡尔积 | 部分完成，退出证据未齐 |
 | W4 P2P/发现/Fabric | 后续原生 IPv4 QUIC、Rendezvous 及双向内容已有成果；旧协调器持续不可用的说法已过期 | Windows↔Mac或物理LAN QUIC不能替代原定Mac mini↔Ubuntu Book真公网direct、三节点/不同NAT、fallback/resume的整条证据；公网IPv6仍为可选 | 部分完成，退出证据未齐 |
 | W5 Overlay/Proxy | WireGuard真实握手、重启恢复及双向业务已有报告，受管Git出口可用 | 原范围内LAN真实路径仍欠缺；经WG路由的私网地址不等于LAN直连；原定撤销/断链无直出、凭据保护及回收边界仍须按实证结清 | 明确未完成 |
-| W6 单代流式化 | 实现c2cec391d及前置d7f4e5f14已审查进主线；多平台专项、写满/取消及V7 Close-only通过；2204行资源仪器校准已独立签收；已补[资源分项预算](2026-12-27-w6-resource-accounting.md)与限定A/B | 实际RSS/峰值、耗时回归及原件5.3(3)必要同版互补覆盖仍未结清；348MiB/522MiB仅为限定逻辑scratch包络，非进程RSS或全进程FD硬上限；不把W7迁移或W8生产长跑倒灌为本包唯一门禁 | 明确仍有具体欠账 |
+| W6 单代流式化 | 实现c2cec391d及前置d7f4e5f14已审查进主线；多平台专项、写满/取消及V7 Close-only通过；2204行仪器校准及12-28同源22次CLI/18份capacity已限定独审；[资源分项预算及A/B](2026-12-27-w6-resource-accounting.md)已登记 | 小负载B耗时增加已实测，资源生命周期/预算与耗时解释、原件5.3(3)必要同版互补仍未结清；348MiB/522MiB仅为限定逻辑scratch包络，非进程RSS或全进程FD硬上限；不把W7迁移或W8生产长跑倒灌为本包唯一门禁 | 明确仍有具体欠账 |
 | W7 长期容量/产品接入 | 既有认证归档/换代机制保留；已存档ADR提案、旧版读取防护分析与Q1/Q2协议候选，均未升级为实施批准 | 整体设计/迁移审查、突破旧累计上限并保留全部认证历史、旧版拒绝/崩溃回退及三节点宿主/证书链；262144旧上限目标本身不等于突破上限 | 明确未完成 |
 | W8 性能/长期可靠性 | 局部路径/流量/延迟及短期恢复已有证据 | 原定同条件网络/VS Code对照、完整指标、三节点真实24h/48h及切网/睡眠/盘满/崩溃矩阵仍未完成 | 明确未完成 |
 | W9 安全生产交付 | 本业务切片源码/文档交付及部分权限/签名/服务已有成果 | 固定release各平台制品/签名/证书/OS隔离、独立安全审查、授权部署/迁移回滚/开机恢复及安全清理仍未结清 | 明确未完成 |
@@ -118,3 +118,36 @@ C1/C2 各为 304 个 PCM、52 个 Swift module 和 1 个时间戳；C3 为 657 �
 - 本文和本次原始核对 JSON、C08 索引纠偏是审计交付，不是业务/生产验收。审查通过后按显式 pathspec scoped commit；提交/推送结果另存本次证据，不循环追加“最后一次提交”。
 
 证据目录：`.test-artifacts/handoff-completion-audit-20261227/`。`source-and-evidence-verification.json` 保留原件所有要求/历史索引、当前对应行、基点、暂存区/同伴路径及上述摘要核验；`cleanup-conditional-candidates.json` 保留三个条件候选和独立检查的明确限制。该目录整体 ignored，不提交证据文件。
+
+
+## 2026-12-28 再核：8包未完整闭环；清理只列精确候选
+
+**回答“这个完成了吗”：没有。** 原件SHA256本日重核仍为`ff2235642a2803a51cf8524bef94057b55912fda38ad2cba5f793fd5b4ac408b`。原158–166行只定义W1–W9，325–334行为全局退出门禁；W10/W11/W12未定义，不能算成三个未完成包。独立范围复核见`.test-artifacts/w6-cli-ab-20261227/handoff-scope-audit.arendt-20261228.json`，SHA256 `61d85f182e505f3f039a25fee58eca98ece51c7b3191f393a8c29ace141d4686`。
+
+| 当前计数 | 包 | 口径 |
+|---|---|---|
+| 1包历史限定通过 | W2 | 保留2026-12-08五环境18/18历史结果，不冒称当前release全平台生产复验 |
+| 3包退出证据未齐 | W1、W3、W4 | 分别欠指定在途丢响应不重复、Claude/OpenCode完整远程循环、公网三节点/NAT/fallback-resume完整证据；不是判定已有实现全失败 |
+| 5包明确有未完成项 | W5、W6、W7、W8、W9 | LAN/撤销fail-closed，资源预算与耗时及必要互补，长期容量/迁移产品接入，真实长期与故障矩阵，正式安全发布/部署回滚 |
+| **合计8包未完整闭环** | **W1、W3–W9** | 不把98个历史子项全部计为未完成，也不把全局生产门禁回填为W2失败 |
+
+### W6最新真实增量，不改变上述计数
+
+run6现已取得22次原生命令、18份capacity和38源像，原runner及后续collection均有wait0/双EOF；171成员重组经Dirac实际完整性独审，Curie独审通过18份完整capacity与contract相等、38源像及前后anchor一致、收尾与锁释放，结论仅为同源业务/资源观测通过。六对非采样小负载CLI中A(map)wall中位80ms、B(streaming)110ms，配对差中位35ms，不能报告性能提升。GNU-time原始RSS继承floor未知，采样存在partial，原预算/完整W6判定仍false。业务独审及完整数据边界见[资源账本run6节](2026-12-27-w6-resource-accounting.md)与[执行台账](2026-12-24-closure-execution-ledger.md)。Book原任务终态、有效自然24h/48h与全局交付不能由本次测量替代。
+
+### `.test-artifacts/`清理分流
+
+本日有界`du`快照为 **14,064,500,736B，约13.10GiB**，70个顶层目录；这是分配块快照，不是保证可回收量。18个目录按证据/活跃支线保留，52个其他owner/用途尚未闭合。独立盘点：`.test-artifacts/w6-cli-ab-20261227/artifact-cleanup-inventory.laplace-20261228.json`，SHA256 `5bae3ab81d5e64d792773ef7520ceb2a20272933268e9ddabf38ad907119ed2c`。
+
+下表路径均相对`.test-artifacts/`，**仅是条件候选，不是已批准删除清单**：
+
+| 精确缓存叶子 | 分配块大小 | 删除前剩余条件 |
+|---|---:|---|
+| `mail-1217/tmpd9a6y34c/.ai_home/run/desktop-translation/.mac-build-1339459999/swift-cache` | 368,119,808B | 原owner确认无active/pending/recovery引用；只删此叶子，不扩大父目录 |
+| `mail-1217/tmpvrh1c2qc/.ai_home/run/desktop-translation/.mac-build-3160572794/swift-cache` | 368,119,808B | 同上 |
+| `network-review-1217/host/.npm/_cacache` | 282,345,472B | 同上，且确认不是唯一可用的离线依赖副本 |
+| 上述三处合计 | **1,018,585,088B，约971.4MiB** | 精确叶子本地lsof未见可见打开句柄，不等于owner退休或无恢复依赖 |
+
+另有六处`__pycache__`共176,128B（172KiB），位于`flow-plugin-1217`、`actions-1219`、`remote-network-closure-20261224`、`browser-verify-us`、`network-review-1217`、`mail-1217`；`.pyc`对应普通源码存在，但同样未取得owner释放确认。九处条件候选合计约971.57MiB，不与父目录重复相加。
+
+**立即删除白名单为空；本轮实际删除0文件、0B。** “所有闭环后清理”的前提尚未满足。W6/Book/natural/RemoteFS的原wire、许可、失败、journal、源合同、wait/EOF和独审必须保留；`mail-1217`、`network-review-1217`、`remote-plugin-closure-20261211`均为混合目录，不可整目录删除。不能仅按旧日期或`tmp/build/release`名字判断；两个prunable worktree元数据不是13GiB数据，未执行prune，不纳入本次空间收益。

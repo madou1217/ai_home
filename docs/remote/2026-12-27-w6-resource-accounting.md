@@ -428,3 +428,34 @@ regular-FD逻辑length/allocated聚合由observer按`(dev,ino)`去重产生；�
 - 新boot下无信号postflight实证原44源/12历史未变、四锁/claim可取得释放；独审通过。原native/owner wait仍UNKNOWN，不按新boot重建旧单调时间。
 - 本机旧等待链按独立新票收尾，原SSH255、runner-9、工具1及缺terminal错误保留；只闭合本次异常清理，不闭合W6资源/性能。v6候选尚无真实运行结果。
 - Book旧18:00快照、自然确认与有效24h不因日历经过自动通过；证据不删，产品/同伴代码不改，生产不发布。新运行仍需独立审查、新boot/源/工具核验及新单次许可，不重放旧票。
+
+
+## 2026-12-28 run6：真实CLI对照已取得，不等于资源预算通过
+
+这是上述run5之后的新单次测量，不覆盖旧失败：测量request `09fd4fef-090a-434d-ba42-99a5077b329a`，operation `32cb50e4-b483-49d8-a87d-c364e8284004`，boot `33a2bb6f-03ed-4bdd-98cd-951d08f3820f`。v6固定源码审查SHA256 `944a9ab5a39284e40aec2b6009ec2e01bf9b7f2756f03ad1befa4473834043f0`，源合同SHA256 `7b4c4a43b46334d4740319b34f8c082e341ebe8c8fff2b31f92fb6ae0ea2b4f3`。v6只补有界exe元数据partial观察，不声称旧ENOENT的唯一原因已证。
+
+### 实际原件与完整性边界
+
+- 原runner2640/recorder2637真实wait0、reaped、双EOF、errors为空；原工具7543 exit0。终态报告22次原生命令、18份capacity、38源像，且 `source_final_verified=true`、`cleanup_confirmed=true`、`output_sealed=true`、`late_boundary_ok=true`；保留原 `budget_pass=false`、`full_W6_accepted=false`。
+- collection原SSH10273/runner10270实际wait0、双EOF、工具9624 exit0；原wire 1,781,414B/SHA256 `4bdddf16f3ff36657ac9db88f61ecc610e4b3e2bb146323ef8371eff4000c642`。新parser只修collector/boot绑定，实际工具exit0后重组171成员、1,313,693B。
+- Dirac实际逐段/逐成员独审 `PASS_OFFLINE_REASSEMBLY_INTEGRITY_ONLY`（`run6-offline-parser/actual-result-review.dirac.json`，SHA256 `00355df357a78354b883cf14cbfd7dd1736e81f3c9ef76c317b5fb28931a817d`）。这不是业务或资源预算签收。parser原stdout展示截断，未独立保存完整stdio字节数/单独PID-wait，不补造其EOF或stderr为0。
+- Curie实际业务/资源独审 `PASS_ACTUAL_BUSINESS_AND_RESOURCE_OBSERVATION_ONLY`：22次原Popen wait0/双EOF/无丢输出，18份完整capacity均等于contract；38份源像各44 source/12 history逐项匹配，checkpoint/witness前后一致，收尾与锁释放证据通过。仅签收2204行同源观测，不是资源预算或整包通过。报告`run6-reassembled/actual-business-resource-review.curie.json`，SHA256 `2cfbd05da3200329e38fb057f0cce06877ca8c4af372bc6f95f73dc3ac53ad15`；原终态和重组summary中的 `measurement_accepted=false` 均保留，不通过编辑旧回执变成通过。
+
+### 六对非采样原生CLI结果
+
+固定2204行、2代保留源；A=map、B=streaming。仅用P01–P06的12份原始`*-time.json`，排除2次warmup及4次仪器采样调用；这是whole CLI时间，不是隔离loader时间。
+
+| 指标 | A(map) | B(streaming) | 解释 |
+|---|---:|---:|---|
+| wall中位数 | 80ms | 110ms | 六对B均更慢；不是收益证明 |
+| wall范围 | 70–90ms | 100–120ms | GNU time原值粒度0.01s；小样本、单一小负载 |
+| user CPU中位数 | 85ms | 100ms | 不当作系统总资源上界 |
+| system CPU中位数 | 30ms | 45ms | 同上 |
+| 原始最大RSS中位数 | 50,540KiB | 51,908KiB | 继承floor未知，不归因于loader |
+| 原始最大RSS范围 | 49,868–51,768KiB | 51,468–52,700KiB | 不是纯Go heap或目标生命周期峰值 |
+
+逐对B−A wall为 **40、40、30、30、20、40ms**，配对差中位数 **35ms**。不能把“中位数之差30ms”与“配对差中位数35ms”混为一谈。没有新增性能阈值、统计显著性或全量负载结论；本次应如实登记为小负载耗时增加，解释与可接受性尚待结清。
+
+四次采样调用共16个扫描点，其中仅6个点见到目标，6个partial扫描、9个错过时隙；各调用3–5个点、仅1–2个点见到目标。另有4条原Popen exe partial、14次后代exe partial和23次线程观察缺口。缺测不是0；原生RSS/HWM、FD、scratch离散观察不能升级为精确峰值。此前348MiB/522MiB静态逻辑scratch包络也不能改称实测RSS。仍须按原5.3(2)结清资源生命周期/预算和耗时解释，并按必要性补同版覆盖；不把W7长期容量/W8自然24h或全平台笛卡尔积追加为W6独有门槛。
+
+原始文件位于`.test-artifacts/w6-cli-ab-20261227/run6-reassembled/members/`。独立的离线计算为`run6-reassembled/derived-resource-summary-20261228.json`，SHA256 `2b21b3ee7d0fa4e95d3cfab2dda8698b67cbb1ad766a0ef095905af4be42f38b`；计算不重跑产品。证据、源、旧失败和单次许可不清理；当前仍不签完整W6、W7或生产。

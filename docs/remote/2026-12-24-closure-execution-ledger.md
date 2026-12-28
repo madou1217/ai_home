@@ -995,3 +995,11 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - Book原任务`6e5c2520-ae8b-4b37-a890-bb8cb0c2f9ba`经新request `4b5f2fec-3606-4b48-b331-47f90690bc10`只读观察：**2026-12-28 10:43:20.361651 +08:00**同boot下supervisor743374/controller743376与batch19进程2821037身份匹配且当次live，未见supervisor-final。**108008 rows、851/3000仍只是handle自报**，非已验容量，不代表后续时刻仍存活。
 - Book观察原SSH66450真实wait0/双EOF，父observer66439对runner66445真实wait0/reaped；父输出是regular-file-not-pipe，不捏造父EOF。Laplace结果独审`PASS_READONLY_HISTORICAL_OBSERVATION_ONLY`，SHA256 `819f69e985b3ce94c79ea0d871a9c83c10bae7674f211f8da2abd5fc455e2459`。证据在`.test-artifacts/w6-book-capacity-safe-parent-20261227/status-refresh-20261228-dirac/`；先备份旧pointer再更新latest，四批已签收12000轮/84000事件台账未修改。
 - AWS完整32代仍需合法可用入口与原生实证；自然消息级退役确认/有效窗口、W7及全局门禁未代签。本次无产品修改、测试用例、部署、信号、旧票重放或删除；新增临时构建worktree已在main的固定提交上，仍保留，后续清理需核占用及明确授权。
+
+
+## 2026-12-28 Book第5–18批原件验收及采集器异常收尾；AWS新准入失败
+
+- 新request `bb0d2ee1-f391-4675-9bf9-a7057b7b5bdf`按固定70文件只读范围收回27,472,716B wire，离线解码20,590,722B；Gauss完整验收新增42,000轮/294,000 events。加原四批后，18批合计54,000轮/378,000 events、54,000跨轮跨批唯一ID，generation4–54003连续。此为协议日志进度，不是数据库行数、262144容量或生产器退出证明。
+- 原SSH5367 wait0/双EOF，但本机runner5366被父5365实际wait得到exit1：循环receipt的`claim`变量覆盖锁FD，最终close收到dict。关闭前outcome不能覆盖final错误。仅对原local owner.lock做新审查的一次非阻塞取锁/解锁/关闭，身份不变、errors[]；Halley独审只关闭本机异常，不改原close/exit，不重采集。最小未来补丁保留，未改已签旧源码。原件/独审/新进度索引详见[本次报告](2026-12-28-book-batches-and-aws-entry.md)。
+- AWS 10:55管理GET仍无受管AWS入口；新metadata request `d3487c45-845a-4430-b3ed-d00fcfddface`沿原hostname/严格hostkey/identity只试一次，SSH17682 wait255/双EOF、stdout0B、stderr43B `Connection closed by 198.18.91.55 port 22`。父17673/runner17674 wait1/reaped，本机claim释放无错误；Laplace独审仅接受真实失败，不接受metadata。需合法可用AWS入口，不由此推断实例离线或用Book替代AWS32。
+- 自然消息级确认、有效24/48h及全局门禁不变；没重启生产器、没重放旧票、没改全局设置/产品/同伴源码、没写测试用例、没删除证据。最新真实进程观察仍是10:43:20，不把本次旧批次收取称为当前live。

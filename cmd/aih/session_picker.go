@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -55,6 +57,9 @@ type pickerState struct {
 	filtering   bool
 	filterQuery string
 	labels      map[string]string
+	// tabCandidates 非 nil 且 tabIndex >= 0 表示正处于连续 Tab 循环中，其它按键即重置。
+	tabCandidates []string
+	tabIndex      int
 }
 
 func newPickerState(rows []persistent.SessionRow) *pickerState {
@@ -102,6 +107,8 @@ func (state *pickerState) current() *persistent.SessionRow {
 }
 
 // visibleRows 返回当前过滤条件下的可见行（无过滤时等同完整主/子行集合）。
+// 每个空格分词支持大小写不敏感的子序列模糊匹配（连续子串天然是其子集），
+// 但要求每个词都能在「同一字段」里匹配到，避免跨字段首尾拼出假命中。
 func (state *pickerState) visibleRows() []persistent.SessionRow {
 	base := state.baseVisibleRows()
 	words := strings.Fields(strings.ToLower(state.filterQuery))
@@ -110,14 +117,30 @@ func (state *pickerState) visibleRows() []persistent.SessionRow {
 	}
 	filtered := make([]persistent.SessionRow, 0, len(base))
 	for _, row := range base {
-		hay := strings.ToLower(strings.Join([]string{
-			globalSessionTitle(row), row.Name, row.Label, row.Provider,
-			globalSessionAccount(row, state.labels), sessionProjectPath(row), row.Path,
-			row.LastMessage, row.NativeID, sessionOriginLabel(row),
-		}, " "))
+		substrFields, fuzzyFields := pickerSearchFields(row, state.labels)
 		matched := true
 		for _, word := range words {
-			if !strings.Contains(hay, word) {
+			wordHit := false
+			// 连续子串允许命中所有字段（完整路径、会话 ID、最新消息等长文本）；
+			// 非连续子序列模糊匹配只限短标识字段，避免随机目录哈希/UUID 被字母乱撞误命中。
+			for _, field := range substrFields {
+				if field != "" && strings.Contains(field, word) {
+					wordHit = true
+					break
+				}
+			}
+			if !wordHit {
+				for _, field := range fuzzyFields {
+					if field == "" {
+						continue
+					}
+					if _, ok := fuzzySubsequencePositions(field, word); ok {
+						wordHit = true
+						break
+					}
+				}
+			}
+			if !wordHit {
 				matched = false
 				break
 			}
@@ -127,6 +150,114 @@ func (state *pickerState) visibleRows() []persistent.SessionRow {
 		}
 	}
 	return filtered
+}
+
+func pickerSearchFields(row persistent.SessionRow, labels map[string]string) (substrFields []string, fuzzyFields []string) {
+	project := sessionProjectPath(row)
+	projectBase := ""
+	if strings.TrimSpace(project) != "" && project != "." {
+		projectBase = filepath.Base(project)
+	}
+	lower := func(s string) string { return strings.ToLower(s) }
+	substrFields = []string{
+		lower(project),
+		lower(pickerLatestMessage(row)),
+		lower(row.NativeID),
+		lower(sessionOriginLabel(row)),
+	}
+	fuzzyFields = []string{
+		lower(globalSessionTitle(row)),
+		lower(row.Name),
+		lower(row.Label),
+		lower(row.Provider),
+		lower(globalSessionAccount(row, labels)),
+		lower(projectBase),
+	}
+	return substrFields, fuzzyFields
+}
+
+// fuzzySubsequencePositions 在 text（需已小写）里按顺序找出 word（已小写）所有 rune 的位置。
+// 贪心从左到右匹配；相邻命中优先自然由最短指针推进保证，返回位置相对于 text 的 rune 下标。
+func fuzzySubsequencePositions(text, word string) ([]int, bool) {
+	if word == "" {
+		return nil, true
+	}
+	if byteIdx := strings.Index(text, word); byteIdx >= 0 {
+		// 快路径：连续子串直接命中；起始位置换算成 rune 下标（中文等多字节字符不会按字节错位）。
+		startRune := utf8.RuneCountInString(text[:byteIdx])
+		count := utf8.RuneCountInString(word)
+		pos := make([]int, count)
+		for i := 0; i < count; i++ {
+			pos[i] = startRune + i
+		}
+		return pos, true
+	}
+	textRunes := []rune(text)
+	wordRunes := []rune(word)
+	positions := make([]int, 0, len(wordRunes))
+	wi := 0
+	for ti, r := range textRunes {
+		if wi < len(wordRunes) && r == wordRunes[wi] {
+			positions = append(positions, ti)
+			wi++
+			if wi == len(wordRunes) {
+				return positions, true
+			}
+		}
+	}
+	return nil, false
+}
+
+// titleHighlightPositions 计算过滤词在当前可见标题（已截断纯文本）中的高亮 rune 集合。
+func titleHighlightPositions(plainTitle, filterQuery string) map[int]bool {
+	words := strings.Fields(strings.ToLower(filterQuery))
+	if len(words) == 0 || plainTitle == "" {
+		return nil
+	}
+	lowerTitle := strings.ToLower(plainTitle)
+	var hits map[int]bool
+	for _, word := range words {
+		if positions, ok := fuzzySubsequencePositions(lowerTitle, word); ok {
+			if hits == nil {
+				hits = make(map[int]bool, len(positions))
+			}
+			for _, pos := range positions {
+				hits[pos] = true
+			}
+		}
+	}
+	return hits
+}
+
+// highlightPickerTitle 在已截断、补齐列宽的纯文本标题上包裹 ANSI 颜色（绝不影响列宽）。
+func highlightPickerTitle(plain string, hits map[int]bool, selected bool) string {
+	if len(hits) == 0 {
+		if selected {
+			return "\x1b[1m" + plain + "\x1b[0m"
+		}
+		return plain
+	}
+	runes := []rune(plain)
+	var b strings.Builder
+	for i := 0; i < len(runes); {
+		isHit := hits[i]
+		j := i + 1
+		for j < len(runes) && hits[j] == isHit {
+			j++
+		}
+		if isHit {
+			b.WriteString("\x1b[1;36m")
+		} else if selected {
+			// 0;1m 先复位前景色再加粗，避免非命中字符继承前一个命中段的青色。
+			b.WriteString("\x1b[0;1m")
+		} else {
+			b.WriteString("\x1b[0m")
+		}
+		b.WriteString(string(runes[i:j]))
+		i = j
+	}
+	b.WriteString("\x1b[0m")
+	return b.String()
 }
 
 // filterEdit 更新过滤词并在新结果里按会话 key 保持原选中项，找不到才回落到首行。
@@ -149,8 +280,124 @@ func (state *pickerState) filterEdit(next string) {
 	state.move(0)
 }
 
+func (state *pickerState) resetTabCycle() {
+	state.tabCandidates = nil
+	state.tabIndex = 0
+}
+
+// filterCompletionVocab 汇总当前会话里可用于 Tab 补全的词元（项目目录名/完整路径/账号/Provider），
+// 过滤掉含空白字符的项；按出现频次降序、长度升序排序，常用项目优先补全。
+func (state *pickerState) filterCompletionVocab() []string {
+	counts := make(map[string]int)
+	for _, row := range state.baseVisibleRows() {
+		entries := []string{row.Provider, globalSessionAccount(row, state.labels)}
+		project := strings.TrimSpace(sessionProjectPath(row))
+		if project != "" && project != "/" && project != "." {
+			entries = append(entries, project, filepath.Base(project))
+		}
+		for _, token := range entries {
+			token = strings.TrimSpace(token)
+			if token == "" || strings.ContainsAny(token, " \t\n\r") {
+				continue
+			}
+			counts[token]++
+		}
+	}
+	out := make([]string, 0, len(counts))
+	for token := range counts {
+		out = append(out, token)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if counts[out[i]] != counts[out[j]] {
+			return counts[out[i]] > counts[out[j]]
+		}
+		ri, rj := utf8.RuneCountInString(out[i]), utf8.RuneCountInString(out[j])
+		if ri != rj {
+			return ri < rj
+		}
+		return out[i] < out[j]
+	})
+	return out
+}
+
+// filterTokenSplit 拆出当前正在输入的最后一个词元与前缀（含末尾空格）。
+func filterTokenSplit(query string) (prefix, token string) {
+	idx := strings.LastIndex(query, " ")
+	if idx < 0 {
+		return "", query
+	}
+	return query[:idx+1], query[idx+1:]
+}
+
+// tabCompletions 返回以当前词元为前缀（大小写不敏感）的候选列表（排除与词元本身完全相等的项）。
+func (state *pickerState) tabCompletions(token string) []string {
+	lower := strings.ToLower(token)
+	cands := make([]string, 0, 8)
+	for _, cand := range state.filterCompletionVocab() {
+		lc := strings.ToLower(cand)
+		if strings.HasPrefix(lc, lower) && lc != lower {
+			cands = append(cands, cand)
+		}
+	}
+	return cands
+}
+
+// filterGhostSuffix 返回当前末尾词元的行内幽灵补全后缀（fish/zsh 风格暗色提示）。
+func (state *pickerState) filterGhostSuffix() string {
+	if !state.filtering {
+		return ""
+	}
+	_, token := filterTokenSplit(state.filterQuery)
+	if token == "" {
+		return ""
+	}
+	lower := strings.ToLower(token)
+	for _, cand := range state.filterCompletionVocab() {
+		lc := strings.ToLower(cand)
+		if strings.HasPrefix(lc, lower) && lc != lower {
+			// 从原候选串里按 rune 截出后缀，保留候选自身大小写。
+			n := utf8.RuneCountInString(token)
+			runes := []rune(cand)
+			if n <= len(runes) {
+				return string(runes[n:])
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+// completeFilterToken 处理 Tab（正向）/ Shift-Tab（反向）循环补全，连续按同一方向键在候选间轮转。
+func (state *pickerState) completeFilterToken(backwards bool) {
+	prefix, token := filterTokenSplit(strings.TrimSuffix(state.filterQuery, " "))
+	// 连续 Tab 判定：上一轮补全循环尚未被其它按键打断，且当前末尾词元仍是上轮选中的候选。
+	continuing := false
+	if state.tabCandidates != nil && state.tabIndex >= 0 && state.tabIndex < len(state.tabCandidates) {
+		continuing = strings.EqualFold(token, state.tabCandidates[state.tabIndex])
+	}
+	if !continuing {
+		state.tabCandidates = state.tabCompletions(token)
+		state.tabIndex = -1
+	}
+	cands := state.tabCandidates
+	if len(cands) == 0 {
+		state.resetTabCycle()
+		return
+	}
+	if backwards {
+		state.tabIndex = (state.tabIndex - 1 + len(cands)) % len(cands)
+	} else {
+		state.tabIndex = (state.tabIndex + 1) % len(cands)
+	}
+	chosen := cands[state.tabIndex]
+	state.filterEdit(prefix + chosen + " ")
+}
+
 // dispatchFilterKey 处理过滤输入态下的按键，绝不把搜索字符泄漏给会话快捷键。
 func (state *pickerState) dispatchFilterKey(key string) pickerAction {
+	if key != "tab" && key != "shift-tab" {
+		state.resetTabCycle()
+	}
 	switch key {
 	case "esc":
 		// Esc 清除过滤并回到完整列表，同时尽量把光标留在刚才看着的那一行，不退出选择器。
@@ -189,6 +436,12 @@ func (state *pickerState) dispatchFilterKey(key string) pickerAction {
 		return pickerNone
 	case "ctrl-u":
 		state.filterEdit("")
+		return pickerNone
+	case "tab":
+		state.completeFilterToken(false)
+		return pickerNone
+	case "shift-tab":
+		state.completeFilterToken(true)
 		return pickerNone
 	}
 	if utf8.RuneCountInString(key) == 1 {
@@ -456,9 +709,14 @@ func buildPickerFrame(state *pickerState, labels map[string]string, width int) (
 		hintLine = "\x1b[1;33m! " + state.confirm.label + "\x1b[0m"
 	}
 	if state.filtering {
-		inputWidth := maxInt(4, width-62)
-		inputPart := "\x1b[1;36m❯ " + truncateInputTail(state.filterQuery, inputWidth) + "▏\x1b[0m"
-		hintLine = inputPart + "\x1b[90m  Enter 进入 · Esc 清除退出 · Backspace 删字 · Ctrl+U 清空 · ↑↓ 选择 · Ctrl-C 退出\x1b[0m"
+		inputWidth := maxInt(4, width-74)
+		visibleQuery := truncateInputTail(state.filterQuery, inputWidth)
+		inputPart := "\x1b[1;36m❯ " + visibleQuery + "▏\x1b[0m"
+		ghost := state.filterGhostSuffix()
+		if ghost != "" && displayWidth(visibleQuery)+displayWidth(ghost) <= inputWidth {
+			inputPart += "\x1b[2;36m" + ghost + "\x1b[0m"
+		}
+		hintLine = inputPart + "\x1b[90m  Tab 补全 · Enter 进入 · Esc 清过滤 · Ctrl+U 清空 · ↑↓ 选择 · Ctrl-C 退出\x1b[0m"
 	}
 	lines = append(lines, truncateDisplayPreservingANSI(hintLine, width))
 	if len(visible) == 0 {
@@ -495,7 +753,7 @@ func buildPickerFrame(state *pickerState, labels map[string]string, width int) (
 			depth = 1
 		}
 		accent := state.childCount(row.NativeID) > 0
-		lines = append(lines, formatPickerRow(row, index == state.selected, labels, layout, width, state.animationFrame, depth, accent, state.expanded[strings.TrimSpace(row.NativeID)]))
+		lines = append(lines, formatPickerRow(row, index == state.selected, labels, layout, width, state.animationFrame, depth, accent, state.expanded[strings.TrimSpace(row.NativeID)], state.filterQuery))
 	}
 	if state.detail {
 		if row := state.current(); row != nil {
@@ -572,6 +830,7 @@ func formatPickerRow(
 	depth int,
 	hasChildren bool,
 	expanded bool,
+	filterQuery string,
 ) string {
 	marker := "  "
 	if selected {
@@ -599,10 +858,9 @@ func formatPickerRow(
 			displayTitle = "▸ " + displayTitle
 		}
 	}
-	title := padDisplay(truncateDisplay(displayTitle, layout.title), layout.title)
-	if selected {
-		title = "\x1b[1m" + title + "\x1b[0m"
-	}
+	plainTitle := truncateDisplay(displayTitle, layout.title)
+	paddedTitle := plainTitle + strings.Repeat(" ", maxInt(0, layout.title-displayWidth(plainTitle)))
+	title := highlightPickerTitle(paddedTitle, titleHighlightPositions(plainTitle, filterQuery), selected)
 	line := marker + statusCell
 	if layout.provider > 0 {
 		line += " " + provider

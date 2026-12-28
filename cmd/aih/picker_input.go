@@ -17,6 +17,9 @@ const (
 	// pickerEscTimeout 是孤立 ESC 与后续 CSI/SS3 字节之间的拆包等待上限。
 	// SSH/tmux 跨包到达时不会把首包 \x1b 误判成退出，同时单按 Esc 依然足够跟手。
 	pickerEscTimeout = 80 * time.Millisecond
+	// pickerUTF8Timeout 是不完整 UTF-8 多字节序列跨包到达的独立等待上限：
+	// 不能用 ESC 的 80ms 去截断汉字（慢 SSH 下 3 个字节分多包到达超过 80ms 会被切碎成乱码）。
+	pickerUTF8Timeout = 500 * time.Millisecond
 	// pickerPasteTimeout 兜底客户端丢失 paste-end 标记的异常，防止选择器永久卡在粘贴态。
 	pickerPasteTimeout = 3 * time.Second
 	// pickerConfirmTTL 是二次确认的有效窗口；过期后下一次按键只重新武装、绝不执行。
@@ -78,7 +81,7 @@ func (d *pickerInputDecoder) nextTimeout(now time.Time) (time.Duration, bool) {
 		if base.IsZero() {
 			base = now
 		}
-		remain := base.Add(pickerEscTimeout).Sub(now)
+		remain := base.Add(d.staleDuration()).Sub(now)
 		if remain < 0 {
 			remain = 0
 		}
@@ -92,8 +95,15 @@ func (d *pickerInputDecoder) consume(n int) {
 	d.staleSince = time.Time{}
 }
 
+func (d *pickerInputDecoder) staleDuration() time.Duration {
+	if len(d.buf) > 0 && d.buf[0] != 0x1b {
+		return pickerUTF8Timeout
+	}
+	return pickerEscTimeout
+}
+
 func (d *pickerInputDecoder) staleExpired(now time.Time) bool {
-	return !d.staleSince.IsZero() && now.Sub(d.staleSince) >= pickerEscTimeout
+	return !d.staleSince.IsZero() && now.Sub(d.staleSince) >= d.staleDuration()
 }
 
 // step 推进解码状态机：可消费的序列立即产出事件；不完整序列留缓冲并交给超时兜底。
@@ -156,17 +166,39 @@ func (d *pickerInputDecoder) step(now time.Time) []pickerInputEvent {
 				}
 				continue
 			}
+			if b >= 0x80 && (b < 0xc2 || b > 0xf4) {
+				// 游离续字节/非法首字节：直接丢弃该字节并发 other（取消确认态但不污染搜索词）。
+				d.consume(1)
+				out = append(out, pickerInputEvent{key: "other"})
+				continue
+			}
 			r, size := utf8.DecodeRune(d.buf)
-			if r == utf8.RuneError && size == 1 && !utf8.FullRune(d.buf) {
-				if d.staleExpired(now) {
-					d.consume(1)
-					out = append(out, pickerInputEvent{key: "other"})
-					continue
+			if r == utf8.RuneError && size == 1 {
+				if !utf8.FullRune(d.buf) {
+					// 合法首字节但字节尚未到齐：等待跨包补齐，超时则整段残留丢弃（绝不吐 U+FFFD 进查询）。
+					if d.staleExpired(now) {
+						d.consume(len(d.buf))
+						out = append(out, pickerInputEvent{key: "other"})
+						continue
+					}
+					if d.staleSince.IsZero() {
+						d.staleSince = now
+					}
+					return out
 				}
-				if d.staleSince.IsZero() {
-					d.staleSince = now
+				// 长度凑齐但编码非法（如 overlong）：消费掉声明的多字节长度，不产生替换字符。
+				expected := 2
+				if b >= 0xf0 {
+					expected = 4
+				} else if b >= 0xe0 {
+					expected = 3
 				}
-				return out
+				if expected > len(d.buf) {
+					expected = len(d.buf)
+				}
+				d.consume(expected)
+				out = append(out, pickerInputEvent{key: "other"})
+				continue
 			}
 			d.consume(size)
 			if unicode.IsPrint(r) {

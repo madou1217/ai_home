@@ -856,7 +856,17 @@ details[open]::details-content {
   pointer-events: none !important;
 }
 
-/* 主题切换：默认 280ms 交叉淡入；点击模式按钮时从指针坐标展开光学径向波纹。 */
+/* 主题切换：默认 280ms 交叉淡入；点击模式按钮或设置 Switch 时从坐标展开色散径向光波。 */
+:root {
+  --motion-theme-sweep: 420ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-theme-sweep: 0ms;
+  }
+}
+
 :root[data-vt-kind='theme']::view-transition-old(root),
 :root[data-vt-kind='theme']::view-transition-new(root) {
   animation-duration: 280ms;
@@ -868,14 +878,62 @@ details[open]::details-content {
   to { clip-path: circle(var(--vt-theme-r, 150vmax) at var(--vt-theme-x, 50%) var(--vt-theme-y, 50%)); }
 }
 
+/* 旧快照在光波推过时做 RGB 色散边缘分离：保持 opacity:1 不提前变暗，避免双快照叠色。 */
+@keyframes aih-vt-theme-old-chroma {
+  0% { opacity: 1; filter: none; }
+  20% { opacity: 1; filter: drop-shadow(5px 0 0 rgb(255 42 160 / 24%)) drop-shadow(-5px 0 0 rgb(0 240 255 / 26%)); }
+  58% { opacity: 1; filter: drop-shadow(2px 0 0 rgb(255 42 160 / 14%)) drop-shadow(-2px 0 0 rgb(0 240 255 / 16%)); }
+  100% { opacity: 1; filter: none; }
+}
+
 :root[data-vt-kind='theme'][data-vt-radial='true']::view-transition-old(root) {
-  animation: none;
+  animation: aih-vt-theme-old-chroma var(--motion-theme-sweep, 420ms) cubic-bezier(0.22, 1, 0.36, 1) both;
   z-index: 1;
 }
 
 :root[data-vt-kind='theme'][data-vt-radial='true']::view-transition-new(root) {
-  animation: aih-vt-theme-radial 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: aih-vt-theme-radial var(--motion-theme-sweep, 420ms) cubic-bezier(0.22, 1, 0.36, 1) both;
   z-index: 2;
+}
+
+/* 色散波环：transform scale 与 clip-path 同曲线推进，边框粗细随半径自然收束，纯合成器动画。 */
+.aih-theme-wave-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483646;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+
+.aih-theme-wave-ring {
+  position: absolute;
+  left: var(--vt-wave-x, 50%);
+  top: var(--vt-wave-y, 50%);
+  width: calc(2 * var(--vt-wave-r, 100vmax));
+  height: calc(2 * var(--vt-wave-r, 100vmax));
+  margin-left: calc(-1 * var(--vt-wave-r, 100vmax));
+  margin-top: calc(-1 * var(--vt-wave-r, 100vmax));
+  border-radius: 50%;
+  opacity: 0;
+  transform: scale(0);
+  transform-origin: 50% 50%;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.aih-theme-wave-ring-cool {
+  box-shadow: 0 0 0 6px rgb(0 240 255 / 20%), 0 0 36px 12px rgb(0 240 255 / 15%);
+}
+
+.aih-theme-wave-ring-warm {
+  box-shadow: 0 0 0 5px rgb(255 42 160 / 18%), 0 0 30px 10px rgb(255 170 0 / 11%);
+}
+
+.aih-theme-wave-ring-core {
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--color-accent) 78%, #fff),
+    0 0 24px 6px color-mix(in srgb, var(--color-accent) 32%, transparent);
 }
 
 /* 路由懒加载骨架宿主（src/loading.tsx）：慢 chunk 时直接呈现结构化 HUD 骨架，快 chunk 由 waitForRouteStageMount 等待替换 */

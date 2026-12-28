@@ -144,9 +144,13 @@ export function HudToggles() {
 
   const toggleTheme = (event?: MouseEvent<HTMLButtonElement>) => {
     const next = theme === 'dark' ? 'light' : 'dark';
-    const origin = event && (event.clientX > 0 || event.clientY > 0)
-      ? { x: event.clientX, y: event.clientY }
-      : undefined;
+    let origin: { x: number; y: number } | undefined;
+    if (event && (event.clientX > 0 || event.clientY > 0)) {
+      origin = { x: event.clientX, y: event.clientY };
+    } else if (event?.currentTarget) {
+      const rect = event.currentTarget.getBoundingClientRect();
+      if (rect.width > 0) origin = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    }
     applyThemeModeAnimated(next, origin);
     crossTabSync.broadcast('THEME_CHANGED', { theme: next });
   };

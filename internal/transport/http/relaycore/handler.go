@@ -17,6 +17,7 @@ import (
 	accountapp "github.com/madou1217/ai_home/application/accounts"
 	"github.com/madou1217/ai_home/application/admission"
 	"github.com/madou1217/ai_home/application/clientkeystats"
+	"github.com/madou1217/ai_home/application/effortbinding"
 	"github.com/madou1217/ai_home/application/gatewaytraffic"
 	"github.com/madou1217/ai_home/application/inferencegateway"
 	"github.com/madou1217/ai_home/application/upstreamretry"
@@ -102,6 +103,10 @@ type QuotaBucketSource interface {
 // Provider 是唯一必需的业务依赖：它提供差异面（端点、凭据取法、改写、头、失败分类）。
 type Dependencies struct {
 	EffortPolicies accountrouting.RelayEffortPolicySource
+	// EffortBindings 可选：客户端 effort → 目标账号/档位分层绑定读取端口（nil 不启用持久化绑定）。
+	EffortBindings effortbinding.Reader
+	// EffortLadders 可选：模型推理档位阶梯，供绑定目标核验能力与解析线上 wire 档位。
+	EffortLadders EffortLadderReader
 	// Provider 是本通道服务的 Provider 差异面（必需）。
 	Provider Provider
 	// Path 是本通道挂载的客户端入口路径（必需，如 "/v1/chat/completions"）。
@@ -144,23 +149,26 @@ type Dependencies struct {
 //
 // 这些步骤对所有同协议透传通道完全一致，因此只有一份实现；Provider 只提供差异面。
 type Handler struct {
-	effortPolicies      accountrouting.RelayEffortPolicySource
-	provider            Provider
-	path                string
-	aliases             AliasResolver
-	modelPrefixes       ModelPrefixResolver
-	accounts            AccountSource
-	fallback            http.Handler
-	credentials         CredentialResolver
-	client              HTTPClient
-	accountEgress       AccountEgress
-	attempts            *inferencegateway.ObservedAttemptRecorder
-	upstream429Retries  *upstreamretry.Controller
-	clock               func() time.Time
-	maxRequestBodyBytes int64
-	unavailableMessage  string
-	usage               UsageRecorder
-	buckets             QuotaBucketSource
+	effortPolicies       accountrouting.RelayEffortPolicySource
+	effortBindings       effortbinding.Reader
+	effortLadders        EffortLadderReader
+	accountEffortLadders accountEffortLadderReader
+	provider             Provider
+	path                 string
+	aliases              AliasResolver
+	modelPrefixes        ModelPrefixResolver
+	accounts             AccountSource
+	fallback             http.Handler
+	credentials          CredentialResolver
+	client               HTTPClient
+	accountEgress        AccountEgress
+	attempts             *inferencegateway.ObservedAttemptRecorder
+	upstream429Retries   *upstreamretry.Controller
+	clock                func() time.Time
+	maxRequestBodyBytes  int64
+	unavailableMessage   string
+	usage                UsageRecorder
+	buckets              QuotaBucketSource
 }
 
 // NewHandler 创建默认失败关闭的透传通道。
@@ -188,24 +196,28 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 	if message == "" {
 		message = "透传通道当前不可用"
 	}
+	accountLadders, _ := dependencies.EffortLadders.(accountEffortLadderReader)
 	return &Handler{
-		effortPolicies:      dependencies.EffortPolicies,
-		provider:            dependencies.Provider,
-		path:                strings.TrimSpace(dependencies.Path),
-		aliases:             dependencies.Aliases,
-		modelPrefixes:       dependencies.ModelPrefixes,
-		accounts:            dependencies.Accounts,
-		fallback:            dependencies.Fallback,
-		credentials:         dependencies.Credentials,
-		client:              dependencies.Client,
-		accountEgress:       dependencies.AccountEgress,
-		attempts:            attempts,
-		upstream429Retries:  dependencies.Upstream429Retries,
-		clock:               dependencies.Clock,
-		maxRequestBodyBytes: limit,
-		unavailableMessage:  message,
-		usage:               dependencies.Usage,
-		buckets:             dependencies.Buckets,
+		effortPolicies:       dependencies.EffortPolicies,
+		effortBindings:       dependencies.EffortBindings,
+		effortLadders:        dependencies.EffortLadders,
+		accountEffortLadders: accountLadders,
+		provider:             dependencies.Provider,
+		path:                 strings.TrimSpace(dependencies.Path),
+		aliases:              dependencies.Aliases,
+		modelPrefixes:        dependencies.ModelPrefixes,
+		accounts:             dependencies.Accounts,
+		fallback:             dependencies.Fallback,
+		credentials:          dependencies.Credentials,
+		client:               dependencies.Client,
+		accountEgress:        dependencies.AccountEgress,
+		attempts:             attempts,
+		upstream429Retries:   dependencies.Upstream429Retries,
+		clock:                dependencies.Clock,
+		maxRequestBodyBytes:  limit,
+		unavailableMessage:   message,
+		usage:                dependencies.Usage,
+		buckets:              dependencies.Buckets,
 	}, nil
 }
 
@@ -356,6 +368,13 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	}
 	request = request.WithContext(withRelay429Tracker(reqCtx, tracker))
 
+	var bindingCursor *bindingAccountCursor
+	if bindingTiers, bindingActive := handler.bindingTiersForRequest(request); bindingActive {
+		bindingCursor = newBindingAccountCursor(handler, source, modelID, bindingTiers, pinnedAccountHeaderValue(request))
+		cursor = bindingCursor
+	}
+	bindingActive := bindingCursor != nil
+
 	// 尝试循环：只要客户端还没收到任何字节，可重试失败就换号重发；耗尽时交付最后一次
 	// 真实上游响应，绝不把真实 429/5xx 洗成网关自有错误（那会让客户端按「网关故障」
 	// 立即重试，与限流要求的退避语义相反）。
@@ -366,11 +385,26 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		if nextErr != nil || !found {
 			break
 		}
-		if handler.effortPolicies != nil && !handler.effortPolicies.RelayEffortAllowed(accountRef, modelID, accountrouting.RelayEffort(request.Context())) {
+		attemptRequest := request
+		attemptBody := body
+		if bindingCursor != nil {
+			targetEffort := bindingCursor.TargetEffort()
+			wireEffort := bindingCursor.WireEffort()
+			if targetEffort == "" || wireEffort == "" {
+				continue
+			}
+			rewrittenBody, rewriteErr := rewriteRelayBodyEffort(body, wireEffort)
+			if rewriteErr != nil {
+				continue
+			}
+			attemptBody = rewrittenBody
+			attemptRequest = request.WithContext(accountrouting.WithRelayEffort(request.Context(), targetEffort))
+		}
+		if handler.effortPolicies != nil && !handler.effortPolicies.RelayEffortAllowed(accountRef, modelID, accountrouting.RelayEffort(attemptRequest.Context())) {
 			continue
 		}
 		attempted = true
-		next, retry := handler.attemptRelay(request, accountRef, modelID, body, stream)
+		next, retry := handler.attemptRelay(attemptRequest, accountRef, modelID, attemptBody, stream)
 		outcome.closeResponse()
 		outcome = next
 		if !retry {
@@ -399,7 +433,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	providerHint := inferenceapi.ProviderHint(request)
 	providerExplicit := providerHint != "" && !strings.EqualFold(providerHint, "auto")
 	if outcome.failureKind == runtimecore.FailureModelUnsupported &&
-		!pinned && !hasProviderPin && !providerExplicit && handler.fallback != nil {
+		!pinned && !hasProviderPin && !providerExplicit && !bindingActive && handler.fallback != nil {
 		// No relay account is entitled to serve the requested model. Canonical
 		// routing can still have a legal Codex/Claude/static-API route for it;
 		// explicit account/provider choices remain in the restored request.
@@ -414,6 +448,10 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	}
 	if outcome.response == nil {
 		if !attempted {
+			if bindingActive {
+				writeRelayError(response, http.StatusServiceUnavailable, "effort_binding_unavailable", "没有满足当前 effort 绑定连线的可用目标账号（绑定分层已耗尽）")
+				return
+			}
 			handler.delegate(response, request, body)
 			return
 		}

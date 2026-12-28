@@ -14,6 +14,7 @@ import (
 	accountapp "github.com/madou1217/ai_home/application/accounts"
 	"github.com/madou1217/ai_home/application/accountscheduling"
 	"github.com/madou1217/ai_home/application/admission"
+	"github.com/madou1217/ai_home/application/effortbinding"
 	"github.com/madou1217/ai_home/application/inferencegateway"
 	"github.com/madou1217/ai_home/application/upstreamretry"
 	"github.com/madou1217/ai_home/core/providers"
@@ -97,6 +98,12 @@ type Dependencies struct {
 	AccountEgress inferencegateway.AccountEgressResolver
 	// AccountHints 解析会话级模型改写携带的一次性账号（可选）。
 	AccountHints inferencegateway.AccountHintResolver
+	// EffortBindings 可选：持久化 effort 绑定规则读取端口。
+	EffortBindings effortbinding.Reader
+	// EffortLadders 可选：模型推理档位阶梯（账号级扩展由实现类型断言提供）。
+	EffortLadders inferencegateway.EffortLadderReader
+	// EffortPolicies 可选：账号级 Relay Effort 准入门禁；为 nil 时默认使用本组件的 Recruiter。
+	EffortPolicies accountrouting.RelayEffortPolicySource
 }
 
 // Components 保存 Canonical Executor 与其共享的账号征召器。
@@ -183,8 +190,15 @@ func NewComponents(dependencies Dependencies) (*Components, error) {
 	if err != nil {
 		return nil, wrapDependencyError("创建上游协议注册表失败", err)
 	}
+	effortPolicies := dependencies.EffortPolicies
+	if effortPolicies == nil {
+		effortPolicies = recruiter
+	}
 	coordinator, err := inferencegateway.NewCoordinator(
 		inferencegateway.Dependencies{
+			EffortBindings:         dependencies.EffortBindings,
+			EffortLadders:          dependencies.EffortLadders,
+			EffortPolicies:         effortPolicies,
 			Catalog:                dependencies.Catalog,
 			Routes:                 dependencies.Routes,
 			Recruiter:              recruiter,

@@ -21,6 +21,7 @@ import (
 	"github.com/madou1217/ai_home/internal/transport/http/clientpropsapi"
 	"github.com/madou1217/ai_home/internal/transport/http/codexappserverapi"
 	"github.com/madou1217/ai_home/internal/transport/http/codexresponsesws"
+	"github.com/madou1217/ai_home/internal/transport/http/effortbindingwebui"
 	"github.com/madou1217/ai_home/internal/transport/http/geminiapi"
 	"github.com/madou1217/ai_home/internal/transport/http/imagesapi"
 	"github.com/madou1217/ai_home/internal/transport/http/managementmetricsapi"
@@ -288,6 +289,13 @@ func newRouterWithInferenceRoutes(handlers serverHandlers, inference inferenceRo
 		publicAliases := webuipublicalias.Rewrite("/v0/webui/model-aliases", modelaliaswebui.Path, handlers.modelAliasesWebUI)
 		mux.Handle("/v0/webui/model-aliases", publicAliases)
 		mux.Handle("/v0/webui/model-aliases/", publicAliases)
+	}
+	if handlers.effortBindingsWebUI != nil {
+		mux.Handle(effortbindingwebui.Path, handlers.effortBindingsWebUI)
+		mux.Handle(effortbindingwebui.Path+"/", handlers.effortBindingsWebUI)
+		publicEffortBindings := webuipublicalias.Rewrite("/v0/webui/effort-bindings", effortbindingwebui.Path, handlers.effortBindingsWebUI)
+		mux.Handle("/v0/webui/effort-bindings", publicEffortBindings)
+		mux.Handle("/v0/webui/effort-bindings/", publicEffortBindings)
 	}
 	// 账号级规则：路径带 {ref} 通配，必须用「方法 + 模式」注册，才能在
 	// /v1/management/accounts/ 的既有前缀路由之前精确命中。

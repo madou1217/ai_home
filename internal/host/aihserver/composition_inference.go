@@ -9,6 +9,7 @@ import (
 	"github.com/madou1217/ai_home/application/accountrouting"
 	accountapp "github.com/madou1217/ai_home/application/accounts"
 	"github.com/madou1217/ai_home/application/effortalign"
+	"github.com/madou1217/ai_home/application/effortbinding"
 	"github.com/madou1217/ai_home/application/inferencegateway"
 	"github.com/madou1217/ai_home/application/upstreamretry"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
@@ -46,6 +47,7 @@ type inferenceRuntimeInputs struct {
 	errorLog                  *log.Logger
 	requestRewriter           inferencegateway.RequestRewriter
 	effortLadders             effortalign.LadderReader
+	effortBindings            effortbinding.Reader
 	codexVersions             clientversion.Source
 	claudeVersions            clientversion.Source
 	agyModelWires             agycodeassist.ModelWireReader
@@ -82,6 +84,7 @@ func newInferenceRuntime(inputs inferenceRuntimeInputs) (*inferenceComposition, 
 			clock:                     time.Now,
 			requestRewriter:           inputs.requestRewriter,
 			effortLadders:             inputs.effortLadders,
+			effortBindings:            inputs.effortBindings,
 			codexVersions:             inputs.codexVersions,
 			claudeVersions:            inputs.claudeVersions,
 			codexRejections:           newCodexRejectionObserver(inputs.errorLog),

@@ -57,6 +57,11 @@ func (aligner *Aligner) Apply(
 	if !hasReasoning || requested == "" {
 		return request
 	}
+	if request.HasExplicitReasoningEffort() {
+		// 编排层（如 effort bindings）已按目标模型与账号解析并固定线上档位，
+		// 这里再按客户端阶梯位置对齐一次会破坏显式绑定结果。
+		return request
+	}
 	ladder, found := aligner.ladders.LookupReasoningEfforts(string(providerID), effectiveModel)
 	if !found {
 		return request
@@ -81,6 +86,49 @@ func (aligner *Aligner) Apply(
 	// 按轮强度（Anthropic 中途 system 消息）与请求级强度必须一致，否则同一轮会出现
 	// 「首轮 high、后续轮 max」的漂移。
 	return request.ReplaceReasoning(&updated).AlignTurnEfforts(aligned)
+}
+
+// ResolveTargetEffort 计算绑定目标档位在目标模型上的资格与线上发送值。
+//
+// 返回 ok=false 表示目标阶梯已知且不含 target：显式绑定要求精确命中目标阶梯，
+// 不能把绑定到 xhigh 的请求静默降到 low。
+//
+// ultra 是 Codex 客户端别名而非线上值：资格判定仍看目标是否声明了 ultra
+// （这样「只绑 ultra」只会命中声明了 ultra 的模型/账号），线上值则复用
+// AlignReasoningEffort 的 ultra 收敛规则落到 max（或最强非 ultra 档）。
+// ladderKnown=false（没有可用阶梯事实）时不猜缺档，除 ultra 收敛为 max 外原样发送。
+func ResolveTargetEffort(
+	target inference.ReasoningEffort,
+	ladder []inference.ReasoningEffort,
+	ladderKnown bool,
+) (inference.ReasoningEffort, bool) {
+	if !target.IsValid() {
+		return "", false
+	}
+	if ladderKnown && len(ladder) > 0 {
+		// 先做精确阶梯成员判定（含 ultra）：目标未声明 ultra 时不能因为 ultra 可以被
+		// 客户端算法降级成 max 就放行「只绑 ultra」的连线——用户语义是 ultra 仅命中支持 ultra 的目标。
+		declared := false
+		for _, value := range ladder {
+			if value == target {
+				declared = true
+				break
+			}
+		}
+		if !declared {
+			return "", false
+		}
+		if target == inference.ReasoningEffortUltra {
+			// 资格已确认声明 ultra；线上 wire 仍需收敛为 max（或最强非 ultra 档），避免上游 400。
+			wire, ok := inference.AlignReasoningEffort(target, nil, ladder)
+			return wire, ok && wire != ""
+		}
+		return target, true
+	}
+	if target == inference.ReasoningEffortUltra {
+		return inference.ReasoningEffortMax, true
+	}
+	return target, true
 }
 
 // clientLadder 返回客户端协议能表达的档位。

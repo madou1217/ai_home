@@ -214,6 +214,8 @@ type serverHandlers struct {
 	modelAliases http.Handler
 	// modelAliasesWebUI 提供别名 CRUD 的 WebUI 契约（/v1/management/webui/model-aliases）。
 	modelAliasesWebUI http.Handler
+	// effortBindingsWebUI 提供 effort 连线 CRUD 与模拟预览（/v1/management/webui/effort-bindings）。
+	effortBindingsWebUI http.Handler
 	// upstreamMappingGroups 是 Go 自有的上游错误映射组 CRUD
 	// （/v1/management/upstream-error-mapping-groups）。
 	upstreamMappingGroups http.Handler
@@ -1187,7 +1189,12 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	upstreamRuleEvaluator := configured.NewEvaluator(upstreamRulesService)
 	// 选号前额度门禁：与 Node account-usage-gate 同口径，阈值读 config:usage。
 	usageGate := newUsageSchedulingGate(usage.service, aiHomeDir, time.Now)
+	effortBindings, err := newEffortBindingRuntime(ctx, aiHomeDir, catalog, store, modelModalities, authorizer)
+	if err != nil {
+		return serverHandlers{}, nil, err
+	}
 	inference, err := newInferenceRuntime(inferenceRuntimeInputs{
+		effortBindings:            effortBindings.store,
 		ctx:                       ctx,
 		catalog:                   catalog,
 		store:                     store,
@@ -1516,6 +1523,8 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 			canonical:  inference.handler,
 			nativeHTTP: codexHTTPHandler,
 		},
+		effortBindings: effortBindings.store,
+		effortLadders:  modelModalities,
 	})
 	if err != nil {
 		_ = inference.Close()
@@ -1991,6 +2000,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		shutdown:              shutdownHandler,
 		modelAliases:          modelAliasesHandler,
 		modelAliasesWebUI:     modelAliasesWebUIHandler,
+		effortBindingsWebUI:   effortBindings.webUI,
 		upstreamMappingGroups: upstreamMappingHandler,
 		accountRules:          accountRulesHandler,
 		modelCatalog:          modelCatalogHandler,

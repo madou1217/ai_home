@@ -83,6 +83,11 @@ func (source *ModelCatalogSource) DiscoverModels(
 		if err := source.facts.MergeModelFacts(codexauth.ProviderID, catalog.facts); err != nil {
 			return nil, fmt.Errorf("发布模型能力事实失败: %w", err)
 		}
+		if accountFacts, ok := source.facts.(modelmetadata.AccountModelFactsRegistrar); ok {
+			if err := accountFacts.MergeAccountModelFacts(ctx, codexauth.ProviderID, catalog.facts); err != nil {
+				return nil, fmt.Errorf("发布账号级模型能力事实失败: %w", err)
+			}
+		}
 	}
 	return append([]string(nil), catalog.models...), nil
 }

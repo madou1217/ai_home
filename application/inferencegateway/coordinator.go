@@ -12,6 +12,8 @@ import (
 	"github.com/madou1217/ai_home/application/accountrouting"
 	"github.com/madou1217/ai_home/application/admission"
 	"github.com/madou1217/ai_home/application/clientkeystats"
+	"github.com/madou1217/ai_home/application/effortalign"
+	"github.com/madou1217/ai_home/application/effortbinding"
 	"github.com/madou1217/ai_home/application/gatewaytraffic"
 	"github.com/madou1217/ai_home/application/upstreamretry"
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
@@ -128,6 +130,12 @@ type Dependencies struct {
 	AccountEgress AccountEgressResolver
 	// AccountHints 解析会话级模型改写携带的一次性账号（可选）。
 	AccountHints AccountHintResolver
+	// EffortBindings 可选：持久化 effort 绑定规则读取端口；为 nil 时不启用持久化绑定。
+	EffortBindings effortbinding.Reader
+	// EffortLadders 可选：目标模型推理档位阶梯，供绑定目标做能力核验与线上值解析。
+	EffortLadders EffortLadderReader
+	// EffortPolicies 可选：账号级 Relay Effort 准入门禁（与 Recruiter 同一实现）。
+	EffortPolicies accountrouting.RelayEffortPolicySource
 }
 
 // RequestRewriter 在派发前按目标 Provider 改写 Canonical 请求。
@@ -154,6 +162,9 @@ type Coordinator struct {
 	requestRewriter      RequestRewriter
 	accountEgress        AccountEgressResolver
 	accountHints         AccountHintResolver
+	effortBindings       effortbinding.Reader
+	effortLadders        EffortLadderReader
+	effortPolicies       accountrouting.RelayEffortPolicySource
 	routeCursor          atomic.Uint64
 }
 
@@ -261,6 +272,9 @@ func NewCoordinator(
 		requestRewriter:      dependencies.RequestRewriter,
 		accountEgress:        dependencies.AccountEgress,
 		accountHints:         dependencies.AccountHints,
+		effortBindings:       dependencies.EffortBindings,
+		effortLadders:        dependencies.EffortLadders,
+		effortPolicies:       dependencies.EffortPolicies,
 	}, nil
 }
 
@@ -275,6 +289,9 @@ func (coordinator *Coordinator) Execute(
 	}
 	if reasoning, ok := request.Reasoning(); ok && accountrouting.RelayEffort(ctx) == "" {
 		ctx = accountrouting.WithRelayEffort(ctx, reasoning.Effort())
+	}
+	if bindingPlan := coordinator.resolveBindingPlan(ctx, request); bindingPlan.active {
+		ctx = withBindingPlan(ctx, bindingPlan)
 	}
 	if exchange := gatewaytraffic.From(ctx); exchange != nil {
 		reasoning, _ := request.Reasoning()
@@ -358,6 +375,7 @@ func (coordinator *Coordinator) executePlan(
 	)
 	supported := false
 	notRepresentable := false
+	bindingNoRoute := false
 	var notRepresentableErr error
 	// 先遍历所有路由寻找钉选账号；不能在第一个不属于该账号的 Provider
 	// 路由上提前放弃钉选，否则用户指定 Codex 也可能被交给 Claude。
@@ -383,10 +401,22 @@ func (coordinator *Coordinator) executePlan(
 				continue
 			}
 			supported = true
+			routeCtx := phaseCtx
+			if planBinding, bindingActive := bindingPlanFromContext(phaseCtx); bindingActive {
+				routeTiers := effortbinding.FilterTiersForProvider(planBinding.tiers, string(route.ProviderID()))
+				if pinnedAccount, ok := PinnedAccount(phaseCtx); ok {
+					routeTiers = effortbinding.FilterTiersForAccount(routeTiers, pinnedAccount.String())
+				}
+				if len(routeTiers) == 0 {
+					bindingNoRoute = true
+					continue
+				}
+				routeCtx = withRouteEffortTiers(phaseCtx, routeTiers)
+			}
 			// 准入（系统/Key/账号/账号+模型）在 runUpstreamAttempt 里紧贴真实上游调用获取，
 			// 路由层不再持有 Provider 级长生命周期名额。
 			execution, err := coordinator.executeCandidate(
-				phaseCtx,
+				routeCtx,
 				request,
 				route,
 				emit,
@@ -464,6 +494,9 @@ func (coordinator *Coordinator) executePlan(
 			return notRepresentableErr
 		}
 		return ErrRequestNotRepresentable
+	}
+	if bindingNoRoute && pendingFailure == nil {
+		return ErrEffortBindingNoRoute
 	}
 	if err := accountFailures.FinalizeFailure(ctx); err != nil {
 		return fmt.Errorf("提交请求级上游失败状态失败: %w", err)
@@ -774,7 +807,7 @@ func (coordinator *Coordinator) executeRouteRound(
 	admissionSaturated := false
 	var admissionRejection *admission.Rejection
 	attempted := 0
-	session, err := coordinator.beginRecruitment(ctx, request, route, upstream)
+	session, err := coordinator.beginRouteSession(ctx, request, route, upstream)
 	if err != nil {
 		return routeExecution{}, err
 	}
@@ -786,7 +819,7 @@ func (coordinator *Coordinator) executeRouteRound(
 				// No upstream attempt or output has occurred. Reload once after the
 				// account reference changed; never reuse a mismatched candidate/binding.
 				refreshedCandidateSnapshot = true
-				session, err = coordinator.beginRecruitment(ctx, request, route, upstream)
+				session, err = coordinator.beginRouteSession(ctx, request, route, upstream)
 				if err == nil {
 					recruited, err = session.Next(ctx)
 				}
@@ -809,8 +842,29 @@ func (coordinator *Coordinator) executeRouteRound(
 			// 征召中断发生在任何写出之前，已记录的真实上游失败仍然可交付。
 			return routeExecution{pendingFailure: pendingFailure, sawRawHTTP429: sawRawHTTP429}, err
 		}
+		invokeRequest := request
+		attemptCtx := ctx
+		if targetEffort := session.TargetEffort(); targetEffort != "" {
+			ladder, ladderKnown := lookupBindingLadder(
+				coordinator.effortLadders,
+				lookupAccountLadders(coordinator.effortLadders),
+				recruited.Account().Ref().String(),
+				string(route.ProviderID()),
+				route.EffectiveModel(),
+			)
+			wireEffort, supportedTarget := effortalign.ResolveTargetEffort(targetEffort, ladder, ladderKnown)
+			if !supportedTarget {
+				continue
+			}
+			alignedRequest, alignErr := request.WithExplicitReasoningEffort(wireEffort)
+			if alignErr != nil {
+				continue
+			}
+			invokeRequest = alignedRequest
+			attemptCtx = accountrouting.WithRelayEffort(ctx, targetEffort)
+		}
 		invocation, err := newInvocation(
-			request,
+			invokeRequest,
 			route,
 			recruited.Account(),
 			recruited.Binding(),
@@ -821,7 +875,7 @@ func (coordinator *Coordinator) executeRouteRound(
 			return routeExecution{pendingFailure: pendingFailure, sawRawHTTP429: sawRawHTTP429}, err
 		}
 		outcome, err := coordinator.executeAttempt(
-			ctx,
+			attemptCtx,
 			invocation,
 			upstream,
 			emit,
@@ -902,7 +956,7 @@ func (coordinator *Coordinator) executeRouteRound(
 				})
 			}
 		}
-		if recruited.SourceExhausted() {
+		if session.SourceExhausted() {
 			return routeExecution{
 				pendingFailure: pendingFailure,
 				poolExhausted:  true,

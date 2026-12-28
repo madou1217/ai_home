@@ -72,6 +72,9 @@ type CapabilityRegistry struct {
 
 type declarationSnapshot struct {
 	byProvider map[string]map[string]ModelFacts
+	// byAccount 记录账号级目录声明的档位阶梯（accountRef → modelKey → ladder），
+	// 用于区分同一模型在不同账号上的能力差异；缺账号事实时回落 byProvider。
+	byAccount map[string]map[string]accountLadderFact
 	// ladderProviders 记录已经声明过档位的 Provider（档位是 Provider 级独占事实）。
 	ladderProviders map[string]bool
 }
@@ -148,6 +151,7 @@ func (registry *CapabilityRegistry) MergeModelFacts(providerID string, facts []M
 	previous := registry.declared.Load()
 	next := &declarationSnapshot{
 		byProvider:      make(map[string]map[string]ModelFacts, len(previous.byProvider)+1),
+		byAccount:       copyAccountLadders(previous.byAccount),
 		ladderProviders: make(map[string]bool, len(previous.ladderProviders)+1),
 	}
 	for name, models := range previous.byProvider {

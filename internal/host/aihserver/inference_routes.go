@@ -3,6 +3,7 @@ package aihserver
 import (
 	"net/http"
 
+	"github.com/madou1217/ai_home/internal/transport/http/effortspec"
 	"github.com/madou1217/ai_home/internal/transport/http/inferenceingress"
 )
 
@@ -39,9 +40,9 @@ func newInferenceRoutes(handlers serverHandlers) inferenceRoutes {
 	}
 	return inferenceRoutes{
 		models:    handlers.models,
-		chat:      handlers.plugins.wrap("openai_chat", chat),
-		responses: handlers.plugins.wrap("openai_responses", responses),
-		messages:  handlers.plugins.wrap("anthropic_messages", messages),
+		chat:      handlers.plugins.wrap("openai_chat", effortspec.Middleware(chat)),
+		responses: handlers.plugins.wrap("openai_responses", effortspec.Middleware(responses)),
+		messages:  handlers.plugins.wrap("anthropic_messages", effortspec.Middleware(messages)),
 	}
 }
 

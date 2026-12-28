@@ -7,6 +7,7 @@ import (
 
 	"github.com/madou1217/ai_home/application/accountcredentials"
 	"github.com/madou1217/ai_home/application/accountrouting"
+	"github.com/madou1217/ai_home/application/effortbinding"
 	inferencegateway "github.com/madou1217/ai_home/application/inferencegateway"
 	"github.com/madou1217/ai_home/application/modelalias"
 	"github.com/madou1217/ai_home/application/upstreamretry"
@@ -37,6 +38,9 @@ type familyRelayInputs struct {
 	// messagesFallback / responsesFallback 承接桥不服务的请求（原生 relay / Canonical）。
 	messagesFallback  http.Handler
 	responsesFallback http.Handler
+	// effortBindings / effortLadders 可选：透传直连通道的 effort 分层绑定与目标阶梯。
+	effortBindings effortbinding.Reader
+	effortLadders  relaycore.EffortLadderReader
 }
 
 // familyRelayRuntime 是家族透传通道的装配结果。
@@ -104,6 +108,8 @@ func newFamilyRelayRuntime(inputs familyRelayInputs) (*familyRelayRuntime, error
 	// 交回该入口原有的原生 relay / Canonical 处理器。其余依赖完全共享。
 	relayDependencies := relaycore.Dependencies{
 		EffortPolicies: inputs.recruiter,
+		EffortBindings: inputs.effortBindings,
+		EffortLadders:  inputs.effortLadders,
 		Provider:       relaycore.NewProviderChain(familyMembers...),
 		Aliases:        newChatAliasResolver(inputs.aliases, inputs.store),
 		// 别名拥有最高解释权；未命中别名时才解析 Provider 显式声明的

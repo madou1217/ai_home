@@ -13,6 +13,7 @@ import (
 	"github.com/madou1217/ai_home/application/accountrouting"
 	accountapp "github.com/madou1217/ai_home/application/accounts"
 	"github.com/madou1217/ai_home/application/effortalign"
+	"github.com/madou1217/ai_home/application/effortbinding"
 	"github.com/madou1217/ai_home/application/inferencecatalog"
 	"github.com/madou1217/ai_home/application/inferencegateway"
 	"github.com/madou1217/ai_home/application/modelalias"
@@ -127,7 +128,9 @@ type inferenceCompositionDependencies struct {
 	// effortLadders 提供每个模型的推理强度档位，供上游适配器在编码前对齐。
 	// nil 表示 Go 不承接该能力（请求原样透传，由上游适配器按原规则处理）。
 	effortLadders effortalign.LadderReader
-	agyModelWires agycodeassist.ModelWireReader
+	// effortBindings 可选：持久化 effort 绑定规则快照读取端口。
+	effortBindings effortbinding.Reader
+	agyModelWires  agycodeassist.ModelWireReader
 	// upstreamRules 是账号自定义上游错误规则求值端口；nil 表示 Go 未承接该能力。
 	upstreamRules configured.Rules
 	// upstream429Retries 是上游 HTTP 429 有界等待重试控制器（可选）。
@@ -310,6 +313,8 @@ func newInferenceComposition(
 		RequestRewriter:    dependencies.requestRewriter,
 		AccountEgress:      dependencies.accountEgress,
 		AccountHints:       dependencies.accountHints,
+		EffortBindings:     dependencies.effortBindings,
+		EffortLadders:      dependencies.effortLadders,
 	})
 	if err != nil {
 		return nil, err

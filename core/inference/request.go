@@ -580,6 +580,9 @@ type Request struct {
 	toolChoice        *ToolChoice
 	parallelToolCalls *bool
 	reasoning         *ReasoningConfig
+	// explicitEffort 表示 reasoning 中的强度已由上层按目标阶梯精确选定：
+	// 上游编码前的 Aligner 只做透传，不再按客户端阶梯位置二次平移。
+	explicitEffort    bool
 	structuredOutput  *StructuredOutput
 	contextManagement *ContextManagement
 	stream            bool

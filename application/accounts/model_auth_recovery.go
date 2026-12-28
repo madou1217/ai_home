@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/madou1217/ai_home/application/modelmetadata"
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
 )
 
@@ -24,7 +25,10 @@ func (management *ModelManagement) discoverWithCredentialRecovery(
 	ctx context.Context,
 	snapshot CredentialSnapshot,
 ) ([]runtimecore.ModelID, CredentialSnapshot, error) {
-	models, err := management.discovery.DiscoverModels(ctx, snapshot.Credential())
+	models, err := management.discovery.DiscoverModels(
+		modelmetadata.WithAccountScope(ctx, snapshot.AccountRef()),
+		snapshot.Credential(),
+	)
 	if !errors.Is(err, ErrModelAuthenticationRejected) {
 		return models, snapshot, err
 	}
@@ -46,6 +50,9 @@ func (management *ModelManagement) discoverWithCredentialRecovery(
 	if recovered.AccountRef() == snapshot.AccountRef() && !recovered.UpdatedAt().After(snapshot.UpdatedAt()) {
 		return nil, snapshot, err
 	}
-	models, err = management.discovery.DiscoverModels(ctx, recovered.Credential())
+	models, err = management.discovery.DiscoverModels(
+		modelmetadata.WithAccountScope(ctx, recovered.AccountRef()),
+		recovered.Credential(),
+	)
 	return models, recovered, err
 }

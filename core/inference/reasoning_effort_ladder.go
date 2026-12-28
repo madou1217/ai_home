@@ -228,6 +228,45 @@ func (request Request) AlignTurnEfforts(effort ReasoningEffort) Request {
 	return next
 }
 
+// HasExplicitReasoningEffort 报告请求强度是否已由上层精确固定到目标档位。
+func (request Request) HasExplicitReasoningEffort() bool {
+	return request.explicitEffort
+}
+
+// WithExplicitReasoningEffort 把强度固定为调用方已按目标阶梯解析出的档位。
+//
+// 与 ReplaceReasoning 的差别是显式置位 explicitEffort：编排层完成「客户端意图 →
+// 绑定目标档位 → 线上安全值」的推导后，编码前的 effortalign 不得再按客户端阶梯
+// 位置做第二次平移（例如目标 xhigh 被客户端阶梯差平移成 low）。
+// effort 为空字符串时表示显式去掉推理强度。
+func (request Request) WithExplicitReasoningEffort(effort ReasoningEffort) (Request, error) {
+	if effort == "" {
+		next := request.ReplaceReasoning(nil)
+		next.explicitEffort = true
+		return next, nil
+	}
+	if !effort.IsValid() {
+		return Request{}, ErrInvalidReasoning
+	}
+	var nextConfig ReasoningConfig
+	if reasoning, ok := request.Reasoning(); ok {
+		updated, err := reasoning.WithEffort(effort)
+		if err != nil {
+			return Request{}, err
+		}
+		nextConfig = updated
+	} else {
+		created, err := NewEffortReasoning(effort, "")
+		if err != nil {
+			return Request{}, err
+		}
+		nextConfig = created
+	}
+	next := request.ReplaceReasoning(&nextConfig).AlignTurnEfforts(effort)
+	next.explicitEffort = true
+	return next, nil
+}
+
 // ReplaceReasoning 返回替换了 reasoning 意图的请求副本（nil 表示去掉推理意图）。
 //
 // 与 ReplaceImageContents 同样的取舍：直接复制 Request 再重算派生能力位，不经

@@ -590,39 +590,51 @@ function ModelCatalog() {
   const renderGlobalModelRow = (model: GlobalModelRow) => {
     const visible = isGlobalModelVisible(model);
     const displayLabel = getGlobalModelDisplayLabel(catalog, model);
+    const accountTotal = model.enabledCount + model.disabledCount;
+    const enabledRatio = accountTotal > 0 ? Math.round((model.enabledCount / accountTotal) * 100) : 0;
+    const subtitleText = `${displayLabel ? `${model.id} · ` : ''}${model.object || 'model'} · ${model.owned_by || 'aih'}`;
     return (
       <article className={`models-global-row hud-panel hud-panel--sm ${visible ? '' : 'models-global-row--disabled'}`.trim()} key={model.id} data-flip-key={model.id}>
-        <div className="models-global-main">
-          <div className="models-global-title-line">
+        <div className="models-global-head">
+          <div className="models-global-title-group">
             <h3 title={model.id}>{displayLabel || model.id}</h3>
             <Tooltip title="复制模型 ID">
               <Button
                 className="copy-icon-btn"
                 type="text"
                 size="small"
+                aria-label={`复制模型 ID ${model.id}`}
                 icon={<CopyOutlined />}
                 onClick={() => copyModelId(model.id)}
               />
             </Tooltip>
-            <div className="models-global-providers">
-              {model.providers.length > 0 ? model.providers.map((provider) => (
-                <Tag className="models-provider-tag" key={provider}>
-                  <ProviderIcon provider={provider} size={12} />
-                  <span>{providerNames[provider]}</span>
-                </Tag>
-              )) : <Tag>未知来源</Tag>}
-              {!visible ? <Tag>不可见</Tag> : null}
-              {model.manualCount > 0 ? <Tag color="processing">手动 {model.manualCount}</Tag> : null}
-              <EndpointCapabilityTags
-                paths={model.supported_endpoints}
-                capabilities={model.endpoint_capabilities}
-              />
-            </div>
           </div>
-          <p>
-            {displayLabel ? `${model.id} · ` : ''}{model.object} · {model.owned_by || 'aih'} · 启用账号 {model.enabledCount}
-            {model.disabledCount > 0 ? ` · 停用账号 ${model.disabledCount}` : ''}
-          </p>
+          <div
+            className={`models-account-badge${model.enabledCount > 0 ? ' is-online' : ''}`}
+            title={`启用账号 ${model.enabledCount}${model.disabledCount > 0 ? ` · 停用账号 ${model.disabledCount}` : ''}`}
+          >
+            <span className="models-account-badge-num">{model.enabledCount}</span>
+            <span className="models-account-badge-unit">启用</span>
+            {model.disabledCount > 0 ? <span className="models-account-badge-off">/ {model.disabledCount} 停</span> : null}
+          </div>
+        </div>
+        <div className="models-global-providers">
+          {model.providers.length > 0 ? model.providers.map((provider) => (
+            <Tag className="models-provider-tag" key={provider}>
+              <ProviderIcon provider={provider} size={12} />
+              <span>{providerNames[provider]}</span>
+            </Tag>
+          )) : <Tag className="models-provider-tag">未知来源</Tag>}
+          {!visible ? <Tag className="models-provider-tag">不可见</Tag> : null}
+          {model.manualCount > 0 ? <Tag color="processing" className="models-provider-tag">手动 {model.manualCount}</Tag> : null}
+          <EndpointCapabilityTags
+            paths={model.supported_endpoints}
+            capabilities={model.endpoint_capabilities}
+          />
+        </div>
+        <p className="models-global-subtitle" title={subtitleText}>{subtitleText}</p>
+        <div className="models-global-coverage" aria-hidden="true">
+          <span style={{ width: `${enabledRatio}%` }} />
         </div>
       </article>
     );
@@ -828,9 +840,9 @@ function ModelCatalog() {
               />
             ) : (
               <PaginatedList<GlobalModelRow>
-                className="models-list"
+                className="models-list models-list--global"
                 items={globalRows}
-                pageSize={14}
+                pageSize={24}
                 emptyText="暂无模型"
                 renderItem={(model) => renderGlobalModelRow(model)}
               />

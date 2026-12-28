@@ -523,6 +523,20 @@ function ScopesUsage({ record, snapshot, hideModels, running, activityRate, effe
   );
 }
 
+function formatAgyGroupShortTitle(group: { key: string; title: string }): string {
+  if (group.key === 'gemini') return 'Gemini';
+  if (group.key === 'claude_gpt') return 'Claude & GPT';
+  if (group.key === 'other') return 'Other';
+  return group.title;
+}
+
+function formatAgyWindowTag(label: string, durationMinutes: number): string {
+  const trimmed = String(label || '').trim();
+  if ((durationMinutes > 0 && durationMinutes <= 360) || /^5h\b/i.test(trimmed)) return '5h';
+  if (durationMinutes > 360 || /^week/i.test(trimmed)) return '7d';
+  return trimmed || '—';
+}
+
 function AgyQuotaUsage({ record, snapshot: rawSnapshot, hideModels, running, activityRate, activeModels, effectKeyPrefix }: UsageRendererProps) {
   // 渲染器表按 kind 派发，这里的快照必然是该 kind。
   const snapshot = rawSnapshot as SnapshotOf<'agy_code_assist_quota'>;
@@ -532,47 +546,95 @@ function AgyQuotaUsage({ record, snapshot: rawSnapshot, hideModels, running, act
     resolveActiveAgyQuotaGroupKeys(groups, activeModels, running)
   );
 
+  const preparedGroups = groups.map((group) => {
+    const rawLimits = hideModels
+      ? group.limits.slice(0, 1)
+      : group.limits.slice(0, 2);
+    const visibleLimits = rawLimits.map((limit) => ({
+      limit,
+      resetInLabel: formatResetIn(limit.resetIn, limit.resetAtMs),
+      resetLabel: formatResetAt(limit.resetAtMs)
+    }));
+    return {
+      group,
+      visibleLimits,
+      groupRunning: activeGroupKeys.has(group.key)
+    };
+  });
+
+  const hasAnyReset = preparedGroups.some(({ visibleLimits }) =>
+    visibleLimits.some((item) => Boolean(item.resetInLabel || item.resetLabel))
+  );
+
   return (
     <div className="usage-snapshot-content usage-snapshot-content--agy">
-      <div className="usage-meta-list usage-meta-list--groups">
-        {groups.map((group) => {
-          const visibleLimits = hideModels
-            ? group.limits.slice(0, 1)
-            : group.limits.slice(0, 2);
-          const groupRunning = activeGroupKeys.has(group.key);
+      <div className="usage-agy-panel" data-has-reset={hasAnyReset ? 'true' : 'false'}>
+        {preparedGroups.map(({ group, visibleLimits, groupRunning }) => {
+          const shortTitle = formatAgyGroupShortTitle(group);
+          const memberCount = group.members.length;
+          const headerContent = (
+            <div className={`usage-agy-group-head${memberCount > 0 ? ' usage-agy-group-head--interactive' : ''}`}>
+              <span className="usage-agy-group-title">{shortTitle}</span>
+              {memberCount > 0 ? (
+                <span className="usage-agy-group-count">{memberCount} 模型</span>
+              ) : null}
+            </div>
+          );
 
           return (
             <div
               key={group.key}
               data-usage-quota-group={group.key}
               data-usage-group-active={groupRunning ? 'true' : 'false'}
-              className="usage-quota-group"
+              className="usage-agy-group"
             >
-              <div className="usage-quota-group-head">
+              {memberCount > 0 ? (
                 <Tooltip
                   overlayClassName="token-usage-tooltip-overlay"
                   title={<AgyGroupModelsTooltip members={group.members} />}
                   placement="topLeft"
                 >
-                  <span className="usage-group-title usage-group-title--help">
-                    {group.title}
-                  </span>
+                  {headerContent}
                 </Tooltip>
-              </div>
+              ) : headerContent}
 
-              <div className="usage-meta-list">
-                {visibleLimits.map((limit, index) => (
-                  <UsageMetaLine
-                    key={`${limit.key}-${index}`}
-                    label={limit.label}
-                    value={limit.remainingPct}
-                    resetIn={limit.resetIn}
-                    resetAtMs={limit.resetAtMs}
-                    running={groupRunning}
-                    activityRate={activityRate}
-                    effectKey={`${effectKeyPrefix}:group:${group.key}:${limit.label}:${index}`}
-                  />
-                ))}
+              <div className="usage-agy-limits">
+                {visibleLimits.map(({ limit, resetInLabel, resetLabel }, index) => {
+                  const windowTag = formatAgyWindowTag(limit.label, limit.durationMinutes);
+                  const hasReset = Boolean(resetInLabel || resetLabel);
+                  return (
+                    <div key={`${limit.key}-${index}`} className="usage-agy-limit-row">
+                      <span className="usage-agy-window-tag" title={limit.label}>
+                        {windowTag}
+                      </span>
+                      {limit.remainingPct == null ? (
+                        <span className="usage-agy-unknown">未知</span>
+                      ) : (
+                        <UsageProgressBar
+                          value={limit.remainingPct}
+                          running={groupRunning}
+                          activityRate={activityRate}
+                          effectKey={`${effectKeyPrefix}:group:${group.key}:${limit.label}:${index}`}
+                        />
+                      )}
+                      <span
+                        className="usage-agy-limit-reset"
+                        data-empty={hasReset ? 'false' : 'true'}
+                        title={hasReset ? [resetInLabel, resetLabel].filter(Boolean).join(' · ') : undefined}
+                      >
+                        {hasReset ? (
+                          <>
+                            {resetInLabel ? <span className="usage-agy-reset-in">{resetInLabel}</span> : null}
+                            {resetInLabel && resetLabel ? <span className="usage-agy-reset-sep" aria-hidden="true">·</span> : null}
+                            {resetLabel ? <span className="usage-agy-reset-at">{resetLabel}</span> : null}
+                          </>
+                        ) : (
+                          <span className="usage-agy-reset-empty" aria-hidden="true">—</span>
+                        )}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           );

@@ -820,6 +820,10 @@ function DeviceAccounts() {
     }
   };
 
+  const hasAgyQuotaRows = filteredAccounts.some(
+    (account) => account.usageSnapshot?.kind === 'agy_code_assist_quota'
+  );
+
   const columns = [
     {
       title: '账号',
@@ -1063,7 +1067,8 @@ function DeviceAccounts() {
       title: '剩余额度',
       dataIndex: 'remainingPct',
       key: 'remainingPct',
-      width: 176,
+      width: hasAgyQuotaRows ? 304 : 176,
+      className: 'accounts-remaining-col',
       sorter: (a: Account, b: Account, sortOrder?: 'ascend' | 'descend' | null) => {
         const aKnown = hasKnownUsage(a);
         const bKnown = hasKnownUsage(b);
@@ -1517,7 +1522,7 @@ function DeviceAccounts() {
               loading={loading}
               toolbar={false as any}
               tableLayout="fixed"
-              scroll={{ x: 1240 }}
+              scroll={{ x: hasAgyQuotaRows ? 1368 : 1240 }}
             />
           </div>
         )}

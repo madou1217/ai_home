@@ -167,6 +167,14 @@
   padding-inline: 8px !important;
 }
 
+.accounts-page .accounts-remaining-col {
+  padding-inline: 8px !important;
+}
+
+.accounts-page .ant-table-tbody > tr > td.accounts-remaining-col {
+  padding-block: 8px !important;
+}
+
 .accounts-page .ant-table-tbody > tr > td.accounts-token-usage-col {
   overflow: hidden;
   text-align: center;

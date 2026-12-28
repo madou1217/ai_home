@@ -2,14 +2,18 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/madou1217/ai_home/core/harnesses"
@@ -158,28 +162,50 @@ func collectStatusData(ctx context.Context, home, socket, session, dbPath string
 		data.CWD = paneCWD
 	}
 
-	// Harness PID records (claude/codebuddy sessions/<pid>.json): fill when unbound,
-	// and re-verify every 5s (3s while still empty) so /clear or /resume updates fast.
-	paneCheckInterval := int64(5000)
-	if data.NativeID == "" {
-		paneCheckInterval = 3000
+	// Live session id from the pane's verified harness child process endpoint
+	// (/api/v1/sessions/live follows /clear, /new and /resume; PID file sessionId does
+	// not because CodeBuddy's syncSessionId is one-shot). Process tree discovery is
+	// cached while the same child PID stays alive; HTTP is one fast loopback GET.
+	cacheFreshTree := cache.HarnessPanePID == panePID && cache.HarnessPID > 0 &&
+		syscall.Kill(cache.HarnessPID, 0) == nil &&
+		nowMs-cache.HarnessTreeAtMs >= 0 && nowMs-cache.HarnessTreeAtMs < 20000
+	if panePID <= 0 || syscall.Kill(panePID, 0) != nil {
+		cacheFreshTree = false
 	}
-	if panePID > 0 && nowMs-cache.PaneCheckAtMs >= paneCheckInterval {
-		hCtx, hCancel := context.WithTimeout(ctx, 200*time.Millisecond)
-		resolved := sessioninventory.ResolvePaneHarnessNativeID(hCtx, home, statusHostHome(), data.Provider, data.AccountRef, socket, session, panePID)
+	if !cacheFreshTree {
+		hCtx, hCancel := context.WithTimeout(ctx, 250*time.Millisecond)
+		proc, ok := sessioninventory.ResolvePaneHarnessProcess(hCtx, home, statusHostHome(), data.Provider, data.AccountRef, socket, session, panePID)
 		hCancel()
-		cache.PaneCheckAtMs = nowMs
-		if resolved != "" {
-			if resolved != data.NativeID {
-				data.NativeID = resolved
-				if entryFound && registry != nil {
-					bCtx, bCancel := context.WithTimeout(ctx, 300*time.Millisecond)
-					_ = registry.BindNativeID(bCtx, socket, session, resolved)
-					bCancel()
-				}
-			}
+		cache.HarnessTreeAtMs = nowMs
+		cache.HarnessPanePID = panePID
+		if ok {
+			cache.HarnessPID = proc.PID
+			cache.HarnessURL = proc.EndpointURL
+			cache.HarnessPidFileSessID = proc.SessionID
+		} else {
+			cache.HarnessPID = 0
+			cache.HarnessURL = ""
+			cache.HarnessPidFileSessID = ""
 		}
 	}
+	resolvedID := ""
+	if cache.HarnessURL != "" && cache.HarnessPID > 0 && syscall.Kill(cache.HarnessPID, 0) == nil {
+		lCtx, lCancel := context.WithTimeout(ctx, 550*time.Millisecond)
+		resolvedID = fetchHarnessLiveSessionID(lCtx, cache.HarnessURL)
+		lCancel()
+	}
+	if resolvedID == "" {
+		resolvedID = cache.HarnessPidFileSessID
+	}
+	if resolvedID != "" && resolvedID != data.NativeID {
+		data.NativeID = resolvedID
+		if entryFound && registry != nil {
+			bCtx, bCancel := context.WithTimeout(ctx, 300*time.Millisecond)
+			_ = registry.BindNativeID(bCtx, socket, session, resolvedID)
+			bCancel()
+		}
+	}
+
 	if data.Project == "" && data.CWD != "" {
 		data.Project = filepath.Base(filepath.Clean(data.CWD))
 	}
@@ -404,4 +430,58 @@ func modelFromStatusline(m map[string]any) string {
 		}
 	}
 	return ""
+}
+
+var harnessLiveSessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$`)
+
+// fetchHarnessLiveSessionID performs a loopback-only GET on the harness's own
+// /api/v1/sessions/live endpoint. Proxy is disabled and custom header matches the
+// harness's CSRF guard (x-codebuddy-request).
+func fetchHarnessLiveSessionID(ctx context.Context, rawBaseURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawBaseURL))
+	if err != nil || u.Scheme != "http" {
+		return ""
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "127.0.0.1", "localhost", "::1":
+	default:
+		return ""
+	}
+	base := strings.TrimRight(u.String(), "/")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/sessions/live", nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("x-codebuddy-request", "1")
+	req.Header.Set("Accept", "application/json")
+	client := &http.Client{Transport: &http.Transport{Proxy: nil}}
+	resp, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return ""
+	}
+	var payload struct {
+		SessionID string `json:"sessionId"`
+		Data      *struct {
+			SessionID string `json:"sessionId"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(raw, &payload) != nil {
+		return ""
+	}
+	sid := strings.TrimSpace(payload.SessionID)
+	if payload.Data != nil && strings.TrimSpace(payload.Data.SessionID) != "" {
+		sid = strings.TrimSpace(payload.Data.SessionID)
+	}
+	if !harnessLiveSessionIDPattern.MatchString(sid) || strings.HasPrefix(strings.ToLower(sid), "interactive-") {
+		return ""
+	}
+	return sid
 }

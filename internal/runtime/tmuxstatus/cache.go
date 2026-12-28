@@ -29,10 +29,14 @@ type Cache struct {
 	UsageRemain *float64 `json:"usage_remain"`
 	UsagePlan   string   `json:"usage_plan"`
 
-	NativeTitleID   string `json:"native_title_id"`
-	NativeTitle     string `json:"native_title"`
-	NativeTitleAtMs int64  `json:"native_title_at_ms"`
-	PaneCheckAtMs   int64  `json:"pane_check_at_ms"`
+	NativeTitleID        string `json:"native_title_id"`
+	NativeTitle          string `json:"native_title"`
+	NativeTitleAtMs      int64  `json:"native_title_at_ms"`
+	HarnessPID           int    `json:"harness_pid,omitempty"`
+	HarnessPanePID       int    `json:"harness_pane_pid,omitempty"`
+	HarnessURL           string `json:"harness_url,omitempty"`
+	HarnessPidFileSessID string `json:"harness_pid_file_sess_id,omitempty"`
+	HarnessTreeAtMs      int64  `json:"harness_tree_at_ms,omitempty"`
 }
 
 // CachePath maps a (socket, session) pair to a bounded cache file under run/.

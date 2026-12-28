@@ -238,7 +238,7 @@ const ComposerParametersSection: React.FC<ComposerParametersSectionProps> = ({
         <Select
           value={size || 'auto'}
           onChange={onSizeChange}
-          options={IMAGE_STUDIO_SIZE_VALUES.map((value) => ({ value, label: value }))}
+          options={IMAGE_STUDIO_SIZE_VALUES.map((value) => ({ value, label: value === 'auto' ? '自动' : value }))}
         />
       </label>
     )}
@@ -248,7 +248,7 @@ const ComposerParametersSection: React.FC<ComposerParametersSectionProps> = ({
         <Select
           value={quality || 'auto'}
           onChange={onQualityChange}
-          options={qualityOptions.map((value) => ({ value, label: value }))}
+          options={qualityOptions.map((value) => ({ value, label: value === 'auto' ? '自动' : value }))}
         />
       </label>
     )}

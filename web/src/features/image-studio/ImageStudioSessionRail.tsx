@@ -72,7 +72,7 @@ export const ImageStudioSessionRail: React.FC<ImageStudioSessionRailProps> = ({
                 <span className={styles.sessionMeta}>
                   {session.revisionCount} 帧 · {statusLabel(session.latestStatus)}
                 </span>
-                <span className={styles.sessionModel}>{session.latestModel || '未生成'}</span>
+                <span className={styles.sessionModel}>{session.latestModel || '待选模型'}</span>
               </span>
             </button>
             <button

@@ -2,14 +2,36 @@
   margin-top: 16px;
 }
 
+.kpiStrip > :global(.ant-pro-card-body) {
+  flex-wrap: wrap;
+}
+
+.kpiStrip :global(.ant-pro-card-col) {
+  flex: 0.78 1 130px;
+}
+
+.kpiStrip :global(.ant-pro-card-col:last-child) {
+  flex: 1.66 1 250px;
+}
+
+.kpiStrip :global(.ant-pro-statistic-card > .ant-pro-card-body) {
+  padding: var(--space-5) var(--space-6);
+}
+
 .kpiStrip :global(.ant-statistic-content) {
   white-space: nowrap;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
 }
 
 .kpiStrip :global(.ant-statistic-content-suffix) {
+  font-family: var(--font-mono);
   font-size: 0.72em;
+  font-variant-numeric: tabular-nums;
   color: var(--color-muted);
   font-weight: 500;
+  margin-inline-start: 0;
 }
 
 .sourceMeta {

@@ -18,7 +18,7 @@ export interface ListTableProps<T extends Record<string, any>, U extends Record<
   /** 工具栏右侧的额外筛选区（tab/menu 切换等），含 menu type="tab"，禁止外层 Tabs 包表格 */
   toolbar?: ProTableProps<T, U>['toolbar'];
   dataSource?: readonly T[];
-  loading?: boolean;
+  loading?: ProTableProps<T, U>['loading'];
   children?: ReactNode;
   /** 分页配置：不传时用内置 12/页；传 total 表示服务端分页（数据只含当前页）。 */
   pagination?: {

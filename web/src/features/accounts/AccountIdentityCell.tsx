@@ -17,7 +17,7 @@ export interface AccountIdentityParts {
 }
 
 export function resolveAccountIdentityParts(
-  accountRef: string,
+  _accountRef: string,
   account?: Account,
   fallbackProvider?: string
 ): AccountIdentityParts {

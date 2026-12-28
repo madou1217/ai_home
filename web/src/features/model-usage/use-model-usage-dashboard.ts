@@ -76,9 +76,9 @@ export function useModelUsageDashboard() {
   }), [model, provider, range, gatewayOnly]);
   const initialCacheKey = useMemo(() => (
     rangeMode === 'custom'
-      ? `usage:${JSON.stringify({ rangeMode, startMs: query.startMs, endMs: query.endMs, provider, model, gatewayOnly })}`
+      ? `usage:${JSON.stringify({ rangeMode, from: query.from, to: query.to, provider, model, gatewayOnly })}`
       : `usage:${JSON.stringify({ rangeMode, provider, model, gatewayOnly })}`
-  ), [gatewayOnly, model, provider, query.endMs, query.startMs, rangeMode]);
+  ), [gatewayOnly, model, provider, query.from, query.to, rangeMode]);
   const initialSnap = useRef<UsageDashboardSnapshotCache | undefined>(
     readRouteSnapshot<UsageDashboardSnapshotCache>(scope, initialCacheKey)
   ).current;
@@ -420,7 +420,7 @@ export function useModelUsageDashboard() {
       return;
     }
     const nextFilterScopeKey = rangeMode === 'custom'
-      ? JSON.stringify({ rangeMode, startMs: query.startMs, endMs: query.endMs, provider, model, gatewayOnly })
+      ? JSON.stringify({ rangeMode, from: query.from, to: query.to, provider, model, gatewayOnly })
       : JSON.stringify({ rangeMode, provider, model, gatewayOnly });
     const queryChanged = lastQueryKeyRef.current !== '' && lastQueryKeyRef.current !== nextFilterScopeKey;
     lastQueryKeyRef.current = nextFilterScopeKey;

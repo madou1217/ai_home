@@ -88,8 +88,16 @@ export function DashboardProviderSection({
                 </span>
                 <span className={`mhud-row__main${offline ? ` ${styles.idle}` : ''}`}>
                   <span className="mhud-row__title">{providerLabel(row.provider)}</span>
-                  <span className="mhud-row__meta">
-                    {offline ? '未接入账号' : `队列 ${running}/${queued} · 并发 ${conc}${row.requests === null ? '' : ` · 请求 ${row.requests}`}`}
+                  <span className={styles.providerMeta}>
+                    {offline ? (
+                      <span>未接入账号</span>
+                    ) : (
+                      <>
+                        <span className={styles.providerMetric}>队列 {running}/{queued}</span>
+                        <span className={styles.providerMetric}>并发 {conc}</span>
+                        {row.requests !== null ? <span className={styles.providerMetric}>请求 {row.requests}</span> : null}
+                      </>
+                    )}
                   </span>
                 </span>
                 <span className="mhud-row__side">

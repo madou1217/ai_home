@@ -47,6 +47,16 @@ function formatAgo(at: number, now: number) {
   return `${Math.floor(seconds / 86400)} 天前`;
 }
 
+function compactGeoText(text?: string | null): string {
+  const raw = String(text || '').trim();
+  if (!raw) return '';
+  return raw
+    .replace(/\s*\([^)]*\)/g, '')
+    .replace(/\s*·\s*AS\d+.*$/i, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 const EVIDENCE_LABEL: Record<string, string> = { ok: '可用', blocked: '被拒', reachable: '可连通' };
 const EVIDENCE_SOURCE: Record<string, string> = { probe: '探测', traffic: '真实流量', credentialed: '带凭据探测', manual: '手动' };
 
@@ -166,11 +176,11 @@ export default function EgressUpstreamPanel() {
     {
       title: '真实出口',
       key: 'geo',
-      width: 148,
+      width: 176,
       render: (_v, node) => node.geo?.country
         ? (
           <Tooltip title={[describeGeo(node.geo), node.geo.ip, node.geo.asn, node.geo.org].filter(Boolean).join(' · ')}>
-            <span className="egress-up-geo">{describeGeo(node.geo)}</span>
+            <span className="egress-up-geo">{compactGeoText(describeGeo(node.geo))}</span>
           </Tooltip>
         )
         : <span className="egress-muted">暂无位置</span>
@@ -242,14 +252,14 @@ export default function EgressUpstreamPanel() {
     {
       title: '出口',
       key: 'egress',
-      width: 176,
+      width: 162,
       render: (_v, account) => {
         const badge = describeAccountEgress(account);
         return (
           <Tooltip title={badge.detail ? `${badge.label} · ${badge.detail}` : badge.label}>
             <span className="egress-up-account-egress">
               <Tag color={badge.tone}>{badge.label}</Tag>
-              {badge.detail ? <small className="egress-up-cell-ellipsis">{badge.detail}</small> : null}
+              {badge.detail ? <small className="egress-up-cell-ellipsis">{compactGeoText(badge.detail)}</small> : null}
             </span>
           </Tooltip>
         );
@@ -258,7 +268,7 @@ export default function EgressUpstreamPanel() {
     {
       title: '当前网络',
       key: 'network',
-      width: 168,
+      width: 166,
       render: (_v, account) => {
         if (!account.network) return <span className="egress-muted">由出口池车道判定</span>;
         const verdict = describeVerdict({ status: account.network.status, source: account.network.source, soft: false });
@@ -266,7 +276,7 @@ export default function EgressUpstreamPanel() {
         return (
           <Tooltip title={[networkText, account.network.detail].filter(Boolean).join(' · ')}>
             <span className="egress-up-account-network">
-              <span className="egress-up-cell-ellipsis">{networkText}</span>
+              <span className="egress-up-cell-ellipsis">{compactGeoText(networkText)}</span>
               {account.network.status === 'denied' ? <Tag color="error">{verdict.label}</Tag> : null}
             </span>
           </Tooltip>
@@ -328,9 +338,15 @@ export default function EgressUpstreamPanel() {
                     data-active={item.id === selectedId || undefined}
                     onClick={() => setSelectedId(item.id)}
                   >
-                    <span className="egress-up-list-host"><CloudServerOutlined /> {item.host}</span>
+                    <span className="egress-up-list-host">
+                      <CloudServerOutlined className="egress-up-list-host-icon" />
+                      <Tooltip title={item.host}>
+                        <span className="egress-up-list-host-text">{item.host}</span>
+                      </Tooltip>
+                    </span>
                     <span className="egress-up-list-meta">
-                      {item.providers.join(' / ')} · {item.accounts.length} 个账号
+                      <span className="egress-up-list-providers">{item.providers.join(' / ')}</span>
+                      <span className="egress-up-list-count">{item.accounts.length} 个账号</span>
                       {item.official ? <Tag>官方</Tag> : <Tag>第三方</Tag>}
                     </span>
                     <span className="egress-up-list-flags">
@@ -449,7 +465,7 @@ export default function EgressUpstreamPanel() {
                         dataSource={visibleNodes}
                         pagination={visibleNodes.length > 15 ? { pageSize: 15, showSizeChanger: false } : false}
                         rowClassName={(node) => (node.verdict.status === 'denied' ? 'egress-up-row-denied' : '')}
-                        scroll={{ x: 580 }}
+                        scroll={{ x: 560 }}
                       />
                     )}
                   </section>

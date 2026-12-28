@@ -9,6 +9,7 @@ import {
   refreshControlPlaneProfileStates,
   refreshControlPlaneServerProfiles,
   removeControlPlaneProfile,
+  removeControlPlaneRoute,
   saveControlPlaneProfile
 } from '@/services/control-plane-profiles';
 import { normalizeEndpointHintWarnings } from '@/services/control-plane-endpoints';
@@ -225,6 +226,18 @@ export function useControlPlaneProfilesState() {
     }
   }, [syncSavedProfiles]);
 
+  const removeRoute = useCallback(async (profileId: string, routeId: string) => {
+    try {
+      const result = await removeControlPlaneRoute(profileId, routeId);
+      syncSavedProfiles();
+      if (result.ok) {
+        message.success('已移除通道');
+      }
+    } catch (error: unknown) {
+      message.error(error instanceof Error ? error.message : '移除通道失败');
+    }
+  }, [syncSavedProfiles]);
+
   const selectProfile = useCallback(async (profileId: string) => {
     try {
       const resolution = await selectActiveControlPlaneProfile(profiles, profileId);
@@ -256,6 +269,7 @@ export function useControlPlaneProfilesState() {
     refreshProfile,
     refreshAllProfiles,
     removeProfile,
+    removeRoute,
     selectProfile
   };
 }

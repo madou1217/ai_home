@@ -28,6 +28,22 @@
   opacity: 0.56;
 }
 
+.providerMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.providerMetric {
+  white-space: nowrap;
+}
+
 .counts {
   display: inline-flex;
   gap: 8px;

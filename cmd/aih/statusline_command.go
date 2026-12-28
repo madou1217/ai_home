@@ -279,10 +279,6 @@ func stripTmuxStylesPreview(value string) string {
 // applyStatuslineToLiveSessions immediately updates tmux session-local options
 // on already running aih-managed sessions and triggers a status-only redraw.
 func applyStatuslineToLiveSessions(ctx context.Context, aiHomeDir string, cfg tmuxstatus.Config) int {
-	exe, err := os.Executable()
-	if err != nil {
-		return 0
-	}
 	registry, err := persistent.NewRegistry(filepath.Join(aiHomeDir, "run"))
 	if err != nil {
 		return 0
@@ -306,38 +302,23 @@ func applyStatuslineToLiveSessions(ctx context.Context, aiHomeDir string, cfg tm
 		if entry.CWD != "" {
 			windowLabel = filepath.Base(filepath.Clean(entry.CWD))
 		}
-		// Invalidate snapshot cache first so the forced status redraw below
-		// recomputes immediately with the new config (even inside freshWindow).
-		tmuxstatus.RemoveCache(aiHomeDir, entry.Socket, entry.Session)
-		optionArgs := tmuxstatus.SessionOptionArgs(cfg, exe, tmuxStatusCommand, aiHomeDir, entry.Socket, entry.Session, windowLabel)
+		optionArgs := tmuxstatus.SessionOptionArgs(cfg, entry.Session, windowLabel)
+		if cfg.Enabled {
+			dbPath, dbErr := appstate.DatabasePath(aiHomeDir)
+			if dbErr == nil {
+				cCtx, cCancel := context.WithTimeout(ctx, 1200*time.Millisecond)
+				left, right, _ := computeStatusStrings(cCtx, aiHomeDir, entry.Socket, entry.Session, dbPath, cfg, time.Now(), tmuxstatus.Cache{})
+				cCancel()
+				optionArgs = append(optionArgs, tmuxstatus.ContentOptionArgs(entry.Session, left, right, true, true)...)
+			}
+		}
 		tmuxArgs := append([]string{"-L", entry.Socket}, optionArgs...)
-		runCtx, cancelRun := context.WithTimeout(ctx, 1500*time.Millisecond)
+		runCtx, cancelRun := context.WithTimeout(ctx, 2500*time.Millisecond)
 		runErr := exec.CommandContext(runCtx, tmuxPath, tmuxArgs...).Run()
 		cancelRun()
-		if runErr != nil {
-			continue
-		}
-		applied++
-		if cfg.Enabled {
-			refreshCtx, cancelRefresh := context.WithTimeout(ctx, 1200*time.Millisecond)
-			refreshSocketStatusClients(refreshCtx, tmuxPath, entry.Socket)
-			cancelRefresh()
+		if runErr == nil {
+			applied++
 		}
 	}
 	return applied
-}
-
-// refreshSocketStatusClients redraws only the status line on attached clients.
-// refresh-client -t targets a client (not a session), so iterate client names.
-func refreshSocketStatusClients(ctx context.Context, tmuxPath, socket string) {
-	out, err := exec.CommandContext(ctx, tmuxPath, "-L", socket, "list-clients", "-F", "#{client_name}").Output()
-	if err != nil {
-		return
-	}
-	for _, client := range strings.Fields(string(out)) {
-		if ctx.Err() != nil {
-			return
-		}
-		_ = exec.CommandContext(ctx, tmuxPath, "-L", socket, "refresh-client", "-S", "-t", client).Run()
-	}
 }

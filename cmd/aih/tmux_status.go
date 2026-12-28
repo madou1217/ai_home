@@ -25,7 +25,7 @@ import (
 	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
 )
 
-// tmuxStatusCommand is the internal per-tick entry invoked by tmux #() jobs.
+// tmuxStatusCommand is the internal on-demand renderer entry (manual inspection).
 const tmuxStatusCommand = "__tmux-status"
 
 var safeStatusPartPattern = regexp.MustCompile("^[A-Za-z0-9._-]{1,160}$")
@@ -42,14 +42,22 @@ func managedTmuxStatusArgs(ctx context.Context, runtime commandRuntime, exe, aiH
 	cfg, loadErr := tmuxstatus.Load(loadCtx, dbPath)
 	cancel()
 	if loadErr != nil {
-		// A transient DB busy must never suppress the bar on launch.
 		cfg = tmuxstatus.DefaultConfig()
 	}
 	windowLabel := ""
 	if strings.TrimSpace(cwd) != "" {
 		windowLabel = filepath.Base(filepath.Clean(cwd))
 	}
-	return tmuxstatus.SessionOptionArgs(cfg, exe, tmuxStatusCommand, aiHomeDir, socket, name, windowLabel)
+	args := tmuxstatus.SessionOptionArgs(cfg, name, windowLabel)
+	if cfg.Enabled {
+		// Initial content rendered at launch; the pane's resident ticker replaces it
+		// with live data within milliseconds and keeps pushing on every real change.
+		initCtx, initCancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		left, right, _ := computeStatusStrings(initCtx, aiHomeDir, socket, name, dbPath, cfg, time.Now(), tmuxstatus.Cache{})
+		initCancel()
+		args = append(args, tmuxstatus.ContentOptionArgs(name, left, right, true, true)...)
+	}
+	return args
 }
 
 func runTmuxStatus(args []string) int {
@@ -61,43 +69,28 @@ func runTmuxStatus(args []string) int {
 		!safeStatusPartPattern.MatchString(socket) || !safeStatusPartPattern.MatchString(session) {
 		return 0
 	}
-
 	ctx, cancel := context.WithTimeout(context.Background(), 1800*time.Millisecond)
 	defer cancel()
-
 	dbPath, err := appstate.DatabasePath(home)
 	if err != nil {
 		return 0
 	}
-	now := time.Now()
-	nowMs := now.UnixMilli()
-	cached, hasCache := tmuxstatus.ReadCache(home, socket, session)
-	// Paired left/right #() jobs fire within milliseconds of each other on one
-	// tmux redraw: the second job reuses the snapshot without reopening sqlite.
-	if hasCache && nowMs-cached.RenderedAtMs >= 0 && nowMs-cached.RenderedAtMs < 350 {
-		writeStatusStdout(cachedSide(side, cached))
-		return 0
-	}
-
+	cached, _ := tmuxstatus.ReadCache(home, socket, session)
 	cfg, _ := tmuxstatus.Load(ctx, dbPath)
-	configKey := statusConfigKey(cfg)
-	freshWindowMs := int64(cfg.Interval) * 1000 / 2
-	if freshWindowMs > 1200 {
-		freshWindowMs = 1200
-	}
-	if freshWindowMs < 300 {
-		freshWindowMs = 300
-	}
 	if !cfg.Enabled {
 		return 0
 	}
-	if hasCache && cached.ConfigKey == configKey && nowMs-cached.RenderedAtMs < freshWindowMs {
-		writeStatusStdout(cachedSide(side, cached))
-		return 0
-	}
+	left, right, cache := computeStatusStrings(ctx, home, socket, session, dbPath, cfg, time.Now(), cached)
+	cache.Left, cache.Right = left, right
+	_ = tmuxstatus.WriteCache(home, socket, session, cache)
+	writeStatusStdout(cachedSide(side, cache))
+	return 0
+}
 
-	data, cache := collectStatusData(ctx, home, socket, session, dbPath, now, cached)
-
+// computeStatusStrings collects facts and renders both sides with shared fact
+// caches (account id, usage, native title) carried in prev -> returned cache.
+func computeStatusStrings(ctx context.Context, home, socket, session, dbPath string, cfg tmuxstatus.Config, now time.Time, prev tmuxstatus.Cache) (string, string, tmuxstatus.Cache) {
+	data, cache := collectStatusData(ctx, home, socket, session, dbPath, now, prev)
 	left, right := "", ""
 	if cfg.Type == tmuxstatus.TypeCommand && strings.TrimSpace(cfg.Command) != "" {
 		cmdCtx, cmdCancel := context.WithTimeout(ctx, 1200*time.Millisecond)
@@ -107,13 +100,109 @@ func runTmuxStatus(args []string) int {
 	} else {
 		left, right = tmuxstatus.Render(cfg, data, "", "", false)
 	}
-	cache.ConfigKey = configKey
-	cache.RenderedAtMs = nowMs
+	cache.ConfigKey = statusConfigKey(cfg)
+	cache.RenderedAtMs = now.UnixMilli()
 	cache.Left = left
 	cache.Right = right
-	_ = tmuxstatus.WriteCache(home, socket, session, cache)
-	writeStatusStdout(cachedSide(side, cache))
-	return 0
+	return left, right, cache
+}
+
+// startTmuxPaneStatusTicker runs inside the resident aih __tmux-pane process, so
+// it lives exactly as long as the tmux session itself (survives client detach and
+// 'aih ss' reattach where no outer aih process stays alive). It only invokes tmux
+// when a rendered value actually changed — zero redundant writes or flicker.
+func startTmuxPaneStatusTicker(home, socket, session string) func() {
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		interval := 3 * time.Second
+		var cache tmuxstatus.Cache
+		var lastLeft, lastRight, lastStyle string
+		var lastEnabled, initialized bool
+
+		runTick := func() {
+			defer func() { _ = recover() }()
+			tickCtx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
+			defer cancel()
+			dbPath, err := appstate.DatabasePath(home)
+			if err != nil {
+				return
+			}
+			cfg, loadErr := tmuxstatus.Load(tickCtx, dbPath)
+			if loadErr != nil {
+				cfg = tmuxstatus.DefaultConfig()
+			}
+			sec := cfg.Interval
+			if sec < 1 {
+				sec = 3
+			}
+			if sec > 60 {
+				sec = 60
+			}
+			interval = time.Duration(sec) * time.Second
+			target := "=" + session + ":"
+
+			if !cfg.Enabled {
+				if !initialized || lastEnabled {
+					if pushTmuxStatusArgs(socket, []string{";", "set-option", "-t", target, "status", "off"}) {
+						lastEnabled = false
+						initialized = true
+						lastLeft, lastRight = "", ""
+					}
+				}
+				return
+			}
+
+			left, right, nextCache := computeStatusStrings(tickCtx, home, socket, session, dbPath, cfg, time.Now(), cache)
+			cache = nextCache
+			style := tmuxstatus.StatusStyle(cfg)
+			push := make([]string, 0, 32)
+			add := func(key, value string) {
+				push = append(push, ";", "set-option", "-t", target, key, value)
+			}
+			if !initialized || !lastEnabled {
+				add("status", "on")
+			}
+			if !initialized || !lastEnabled || style != lastStyle {
+				add("status-style", style)
+			}
+			if !initialized || left != lastLeft {
+				add("status-left", left)
+			}
+			if !initialized || right != lastRight {
+				add("status-right", right)
+			}
+			if len(push) == 0 {
+				return
+			}
+			if pushTmuxStatusArgs(socket, push) {
+				lastLeft, lastRight, lastStyle = left, right, style
+				lastEnabled, initialized = true, true
+				_ = tmuxstatus.WriteCache(home, socket, session, cache)
+			}
+		}
+
+		for {
+			runTick()
+			select {
+			case <-stop:
+				return
+			case <-time.After(interval):
+			}
+		}
+	}()
+	return func() {
+		close(stop)
+		<-done
+	}
+}
+
+func pushTmuxStatusArgs(socket string, extraArgs []string) bool {
+	runCtx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	args := append([]string{"-L", socket}, extraArgs...)
+	return exec.CommandContext(runCtx, resolveStatusTmuxPath(), args...).Run() == nil
 }
 
 func writeStatusStdout(text string) {

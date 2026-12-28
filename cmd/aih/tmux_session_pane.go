@@ -41,6 +41,10 @@ func runTmuxPane(args []string) int {
 		return 1
 	}
 	defer tmuxstatus.RemoveCache(home, socket, name)
+	// Resident in-pane statusline renderer: keeps sid/ctx/title live even when
+	// the TUI is idle and tmux would never re-run #() jobs, and survives detach.
+	stopStatusTicker := startTmuxPaneStatusTicker(home, socket, name)
+	defer stopStatusTicker()
 	execDirect := os.Getenv(tmuxExecModeEnv) == "1"
 	var receipt *os.File
 	if !execDirect {

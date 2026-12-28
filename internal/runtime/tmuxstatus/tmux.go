@@ -6,31 +6,13 @@ import (
 	"unicode"
 )
 
-// ShellJoin quotes argv for POSIX sh.
-func ShellJoin(values []string) string {
-	quoted := make([]string, len(values))
-	for i, v := range values {
-		quoted[i] = "'" + strings.ReplaceAll(v, "'", "'\\''") + "'"
-	}
-	return strings.Join(quoted, " ")
-}
-
-// JobCommand builds a tmux #(...) job for the internal status command.
-// Inside tmux format strings, % and # expand before the shell sees the command,
-// so literal % / # in paths are doubled first (verified against real tmux).
-func JobCommand(exe, subcommand, side, home, socket, session string) string {
-	inner := ShellJoin([]string{exe, subcommand, side, home, socket, session})
-	escaped := strings.ReplaceAll(inner, "%", "%%")
-	escaped = strings.ReplaceAll(escaped, "#", "##")
-	return "#(" + escaped + ")"
-}
-
 // SessionOptionArgs returns tmux CLI arguments (starting with ";") that apply
-// session-local statusline options only — never -g, so other sessions and the
-// user's global tmux.conf stay untouched.
-func SessionOptionArgs(cfg Config, exe, subcommand, home, socket, session, windowLabel string) []string {
-	// Trailing ':' makes tmux's cmd_find_target resolve this as session name
-	// exactly ("=name" without colon is treated as a window name by set-option).
+// non-content, session-local statusline options — never -g, so other sessions
+// and the user's global tmux.conf stay untouched. Left/right content is set by
+// ContentOptionArgs (pushed by the pane's resident aih process, not #() jobs,
+// because tmux does not re-run #() on its status-interval timer while a TUI is idle).
+func SessionOptionArgs(cfg Config, session, windowLabel string) []string {
+	// Trailing ':' makes tmux's cmd_find_target resolve session part exactly.
 	targetSession := "=" + session + ":"
 	targetWindow := "=" + session + ":"
 	args := make([]string, 0, 80)
@@ -52,14 +34,12 @@ func SessionOptionArgs(cfg Config, exe, subcommand, home, socket, session, windo
 
 	setSession("status", "on")
 	setSession("status-style", StatusStyle(cfg))
-	setSession("status-left", JobCommand(exe, subcommand, "left", home, socket, session))
-	setSession("status-right", JobCommand(exe, subcommand, "right", home, socket, session))
 	setSession("status-left-length", "300")
 	setSession("status-right-length", "200")
 	setSession("status-interval", strconv.Itoa(cfg.Interval))
 
-	// Each managed session has exactly one window; the tmux window list (0:aih-go*)
-	// adds noise next to our custom left bar, so hide it locally for this session.
+	// Each managed session has exactly one window; hiding the window list locally
+	// removes the noisy 0:aih-go* segment next to our custom left bar.
 	setWindow("window-status-separator", "")
 	setWindow("window-status-format", "")
 	setWindow("window-status-current-format", "")
@@ -67,6 +47,20 @@ func SessionOptionArgs(cfg Config, exe, subcommand, home, socket, session, windo
 	setWindow("allow-rename", "off")
 	if label := cleanWindowLabel(windowLabel); label != "" {
 		add("rename-window", "-t", targetWindow, label)
+	}
+	return args
+}
+
+// ContentOptionArgs builds session-local status-left/status-right updates for
+// the requested sides. Values must already be tmux-formatted (Render output).
+func ContentOptionArgs(session, left, right string, setLeft, setRight bool) []string {
+	target := "=" + session + ":"
+	args := make([]string, 0, 8)
+	if setLeft {
+		args = append(args, ";", "set-option", "-t", target, "status-left", left)
+	}
+	if setRight {
+		args = append(args, ";", "set-option", "-t", target, "status-right", right)
 	}
 	return args
 }

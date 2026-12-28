@@ -1,0 +1,379 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/madou1217/ai_home/core/harnesses"
+	"github.com/madou1217/ai_home/internal/adapters/appstate"
+	"github.com/madou1217/ai_home/internal/runtime/persistent"
+	"github.com/madou1217/ai_home/internal/runtime/terminaltitle"
+	"github.com/madou1217/ai_home/internal/runtime/tmuxstatus"
+	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
+)
+
+// tmuxStatusCommand is the internal per-tick entry invoked by tmux #() jobs.
+const tmuxStatusCommand = "__tmux-status"
+
+var safeStatusPartPattern = regexp.MustCompile("^[A-Za-z0-9._-]{1,160}$")
+
+// managedTmuxStatusArgs appends session-local statusline tmux commands to the
+// new-session command queue (each entry starts with ";" separator semantics
+// handled by tmux CLI).
+func managedTmuxStatusArgs(ctx context.Context, runtime commandRuntime, exe, aiHomeDir, socket, name, cwd string) []string {
+	dbPath, err := appstate.DatabasePath(aiHomeDir)
+	if err != nil {
+		return nil
+	}
+	loadCtx, cancel := context.WithTimeout(ctx, 600*time.Millisecond)
+	cfg, loadErr := tmuxstatus.Load(loadCtx, dbPath)
+	cancel()
+	if loadErr != nil {
+		// A transient DB busy must never suppress the bar on launch.
+		cfg = tmuxstatus.DefaultConfig()
+	}
+	windowLabel := ""
+	if strings.TrimSpace(cwd) != "" {
+		windowLabel = filepath.Base(filepath.Clean(cwd))
+	}
+	return tmuxstatus.SessionOptionArgs(cfg, exe, tmuxStatusCommand, aiHomeDir, socket, name, windowLabel)
+}
+
+func runTmuxStatus(args []string) int {
+	if len(args) != 4 {
+		return 0
+	}
+	side, home, socket, session := args[0], strings.TrimSpace(args[1]), strings.TrimSpace(args[2]), strings.TrimSpace(args[3])
+	if (side != "left" && side != "right") || home == "" ||
+		!safeStatusPartPattern.MatchString(socket) || !safeStatusPartPattern.MatchString(session) {
+		return 0
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 1800*time.Millisecond)
+	defer cancel()
+
+	dbPath, err := appstate.DatabasePath(home)
+	if err != nil {
+		return 0
+	}
+	now := time.Now()
+	nowMs := now.UnixMilli()
+	cached, hasCache := tmuxstatus.ReadCache(home, socket, session)
+	// Paired left/right #() jobs fire within milliseconds of each other on one
+	// tmux redraw: the second job reuses the snapshot without reopening sqlite.
+	if hasCache && nowMs-cached.RenderedAtMs >= 0 && nowMs-cached.RenderedAtMs < 350 {
+		writeStatusStdout(cachedSide(side, cached))
+		return 0
+	}
+
+	cfg, _ := tmuxstatus.Load(ctx, dbPath)
+	configKey := statusConfigKey(cfg)
+	freshWindowMs := int64(cfg.Interval) * 1000 / 2
+	if freshWindowMs > 1200 {
+		freshWindowMs = 1200
+	}
+	if freshWindowMs < 300 {
+		freshWindowMs = 300
+	}
+	if !cfg.Enabled {
+		return 0
+	}
+	if hasCache && cached.ConfigKey == configKey && nowMs-cached.RenderedAtMs < freshWindowMs {
+		writeStatusStdout(cachedSide(side, cached))
+		return 0
+	}
+
+	data, cache := collectStatusData(ctx, home, socket, session, dbPath, now, cached)
+
+	left, right := "", ""
+	if cfg.Type == tmuxstatus.TypeCommand && strings.TrimSpace(cfg.Command) != "" {
+		cmdCtx, cmdCancel := context.WithTimeout(ctx, 1200*time.Millisecond)
+		cl, cr, cmdErr := tmuxstatus.RunCommand(cmdCtx, cfg.Command, data)
+		cmdCancel()
+		left, right = tmuxstatus.Render(cfg, data, cl, cr, cmdErr != nil)
+	} else {
+		left, right = tmuxstatus.Render(cfg, data, "", "", false)
+	}
+	cache.ConfigKey = configKey
+	cache.RenderedAtMs = nowMs
+	cache.Left = left
+	cache.Right = right
+	_ = tmuxstatus.WriteCache(home, socket, session, cache)
+	writeStatusStdout(cachedSide(side, cache))
+	return 0
+}
+
+func writeStatusStdout(text string) {
+	_, _ = io.WriteString(os.Stdout, text)
+}
+
+func cachedSide(side string, c tmuxstatus.Cache) string {
+	if side == "left" {
+		return c.Left
+	}
+	return c.Right
+}
+
+func statusConfigKey(cfg tmuxstatus.Config) string {
+	return fmt.Sprintf("%t|%d|%s|%s|%s|%s|%s", cfg.Enabled, cfg.Interval, cfg.Theme, cfg.Left, cfg.Right, cfg.Type, cfg.Command)
+}
+
+func collectStatusData(ctx context.Context, home, socket, session, dbPath string, now time.Time, cache tmuxstatus.Cache) (tmuxstatus.Data, tmuxstatus.Cache) {
+	nowMs := now.UnixMilli()
+	data := tmuxstatus.Data{
+		Now:         now,
+		TmuxSession: session,
+		TmuxSocket:  socket,
+	}
+
+	registry, regErr := persistent.NewRegistry(filepath.Join(home, "run"))
+	var entry persistent.Entry
+	entryFound := false
+	if regErr == nil {
+		entry, entryFound, _ = registry.Get(ctx, socket, session)
+	}
+
+	paneTitle, paneCWD := queryStatusPaneInfo(ctx, socket, session)
+	if entryFound {
+		data.Provider = entry.Provider
+		data.AccountRef = entry.AccountRef
+		data.Gateway = entry.Gateway
+		data.CWD = entry.CWD
+		data.NativeID = strings.TrimSpace(entry.NativeID)
+		data.CreatedAt = entry.CreatedAt
+		data.AccountProvider = cache.AccountProvider
+	} else {
+		data.Provider = strings.TrimPrefix(socket, "aih-tmux-")
+	}
+	if data.CWD == "" {
+		data.CWD = paneCWD
+	}
+	if data.Project == "" && data.CWD != "" {
+		data.Project = filepath.Base(filepath.Clean(data.CWD))
+	}
+	if h, external := harnesses.Get(data.Provider); external {
+		data.Harness = h.ID
+	}
+	data.ProviderLabel = terminaltitle.ProviderLabel(data.Provider)
+	data.NativeID = strings.TrimSpace(data.NativeID)
+
+	// Account numeric CLI id + owning provider (cached per account_ref for 60s).
+	if data.AccountRef != "" {
+		cacheFresh := cache.AccountRef == data.AccountRef && nowMs-cache.AccountAtMs < 60000
+		if cacheFresh {
+			data.CLIID = cache.CLIID
+			data.AccountProvider = cache.AccountProvider
+		} else {
+			qCtx, qCancel := context.WithTimeout(ctx, 350*time.Millisecond)
+			cliID, ownerProvider, ok, _ := appstate.LookupAccountCLIIdentity(qCtx, dbPath, data.AccountRef)
+			qCancel()
+			if ok {
+				data.CLIID = strconv.FormatInt(cliID, 10)
+				data.AccountProvider = ownerProvider
+			}
+			cache.AccountRef = data.AccountRef
+			cache.CLIID = data.CLIID
+			cache.AccountProvider = data.AccountProvider
+			cache.AccountAtMs = nowMs
+		}
+	} else {
+		cache.AccountRef = ""
+		cache.CLIID = ""
+		cache.AccountAtMs = nowMs
+	}
+
+	// Gateway pool sessions show the currently routed account's numeric id once known.
+	routeID := ""
+	facts := &providerTitleFacts{opts: providerTitleOptions{
+		Home:        home,
+		HostHome:    statusHostHome(),
+		Socket:      socket,
+		Session:     session,
+		Provider:    data.Provider,
+		ProjectPath: data.CWD,
+	}}
+	if data.Gateway && data.NativeID != "" {
+		if route := facts.readRoute(ctx, data.NativeID); route != nil {
+			routeID = strings.TrimSpace(route.AccountID)
+		}
+	}
+	data.RouteCLIID = routeID
+
+	// Session state (turn state, question, retry, context%, tokens) from hook snapshots.
+	state := facts.readState(ctx, now, strings.ToLower(strings.TrimSpace(data.Provider)), data.NativeID, false)
+	data.TurnState = state.TurnState
+	data.Question = stateQuestion(state)
+	data.ErrorMessage = stateError(state)
+	data.RetryAttempt = stateRetryAttempt(state)
+	data.RetryMax = stateRetryMax(state)
+	data.ContextPct = stateContextPct(state)
+	if data.ContextPct == nil {
+		data.ContextPct = statusNumberPtr(state.Statusline, "context_pct")
+	}
+	data.Tokens = stateTokens(state)
+
+	data.Model = modelFromArgs(entryForwardArgs(entryFound, entry))
+	if data.Model == "" {
+		data.Model = modelFromStatusline(state.Statusline)
+	}
+
+	// Session title: live pane title first, bounded+cached native transcript title fallback.
+	realTitle := terminaltitle.NormalizeObservedTitle(paneTitle, localHostname(), data.Project)
+	if realTitle == "" && data.NativeID != "" {
+		if cache.NativeTitleID == data.NativeID && nowMs-cache.NativeTitleAtMs < 20000 {
+			realTitle = cache.NativeTitle
+		} else {
+			realTitle = lookupStatusNativeTitle(ctx, home, statusHostHome(), data.Provider, data.NativeID, 280*time.Millisecond)
+			cache.NativeTitleID = data.NativeID
+			cache.NativeTitle = realTitle
+			cache.NativeTitleAtMs = nowMs
+		}
+	}
+	data.SessionTitle = realTitle
+
+	// Account usage snapshot (30s cache so steady ticks never open sqlite for usage).
+	if data.AccountRef != "" {
+		if nowMs-cache.UsageAtMs < 30000 {
+			data.UsageLabel = cache.UsageLabel
+			data.UsageRemain = cache.UsageRemain
+			data.Plan = cache.UsagePlan
+		} else {
+			uCtx, uCancel := context.WithTimeout(ctx, 600*time.Millisecond)
+			snapshot, _ := terminaltitle.ReadUsageSnapshot(uCtx, home, data.AccountRef)
+			uCancel()
+			cache.UsageAtMs = nowMs
+			cache.UsageLabel = ""
+			cache.UsageRemain = nil
+			cache.UsagePlan = snapshot.Plan
+			for _, frame := range snapshot.Frames {
+				if frame.RemainingPct != nil {
+					pct := *frame.RemainingPct
+					cache.UsageLabel = strings.TrimSpace(frame.Label)
+					cache.UsageRemain = &pct
+					break
+				}
+			}
+			data.UsageLabel = cache.UsageLabel
+			data.UsageRemain = cache.UsageRemain
+			data.Plan = cache.UsagePlan
+		}
+	}
+	return data, cache
+}
+
+func entryForwardArgs(found bool, entry persistent.Entry) []string {
+	if !found {
+		return nil
+	}
+	return entry.ForwardArgs
+}
+
+func statusHostHome() string {
+	if v := strings.TrimSpace(os.Getenv("AIH_HOST_HOME")); v != "" {
+		return v
+	}
+	home, _ := os.UserHomeDir()
+	return home
+}
+
+func resolveStatusTmuxPath() string {
+	if p, err := exec.LookPath("tmux"); err == nil && p != "" {
+		return p
+	}
+	for _, candidate := range []string{"/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux", "/bin/tmux"} {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate
+		}
+	}
+	return "tmux"
+}
+
+func queryStatusPaneInfo(ctx context.Context, socket, session string) (string, string) {
+	cmdCtx, cancel := context.WithTimeout(ctx, 700*time.Millisecond)
+	defer cancel()
+	command := exec.CommandContext(cmdCtx, resolveStatusTmuxPath(), "-L", socket, "list-panes", "-t", "="+session, "-F", "#{pane_title}\n#{pane_current_path}")
+	out, err := command.Output()
+	if err != nil {
+		return "", ""
+	}
+	lines := strings.Split(string(out), "\n")
+	title := strings.TrimSpace(lines[0])
+	cwd := ""
+	if len(lines) > 1 {
+		cwd = strings.TrimSpace(lines[1])
+	}
+	return title, cwd
+}
+
+func lookupStatusNativeTitle(ctx context.Context, home, hostHome, provider, nativeID string, budget time.Duration) string {
+	if provider == "" || nativeID == "" {
+		return ""
+	}
+	type result struct{ title string }
+	ch := make(chan result, 1)
+	go func() {
+		title := strings.TrimSpace(sessionread.SessionTitleByID(ctx, sessionread.Options{
+			AIHomeDir:   home,
+			HostHomeDir: hostHome,
+		}, provider, nativeID))
+		if strings.EqualFold(title, "Warmup") {
+			title = ""
+		}
+		if title != "" {
+			title = terminaltitle.Clean(title, terminaltitle.SessionLabelRunes)
+		}
+		ch <- result{title: title}
+	}()
+	timer := time.NewTimer(budget)
+	defer timer.Stop()
+	select {
+	case r := <-ch:
+		return r.title
+	case <-timer.C:
+		return ""
+	case <-ctx.Done():
+		return ""
+	}
+}
+
+func statusNumberPtr(m map[string]any, key string) *float64 {
+	if m == nil {
+		return nil
+	}
+	switch v := m[key].(type) {
+	case float64:
+		out := v
+		return &out
+	case string:
+		parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+		if err == nil {
+			return &parsed
+		}
+	}
+	return nil
+}
+
+func modelFromStatusline(m map[string]any) string {
+	if m == nil {
+		return ""
+	}
+	switch v := m["model"].(type) {
+	case string:
+		return terminaltitle.Clean(v, 48)
+	case map[string]any:
+		for _, key := range []string{"display_name", "displayName", "name", "id"} {
+			if s, ok := v[key].(string); ok && strings.TrimSpace(s) != "" {
+				return terminaltitle.Clean(s, 48)
+			}
+		}
+	}
+	return ""
+}

@@ -29,6 +29,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == tmuxPaneCommand {
 		os.Exit(runTmuxPane(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == tmuxStatusCommand {
+		os.Exit(runTmuxStatus(os.Args[2:]))
+	}
 	os.Exit(runMainArgs(os.Args[1:]))
 }
 
@@ -299,6 +302,13 @@ func execute(args []string, runtime commandRuntime) int {
 		return 0
 	}
 	if handled, err := runServerConfig(context.Background(), args, runtime); handled {
+		if err != nil {
+			_, _ = fmt.Fprintln(runtime.stderr, "aih:", err)
+			return 1
+		}
+		return 0
+	}
+	if handled, err := runStatuslineCommand(context.Background(), args, runtime); handled {
 		if err != nil {
 			_, _ = fmt.Fprintln(runtime.stderr, "aih:", err)
 			return 1

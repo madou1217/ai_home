@@ -13,6 +13,7 @@ import (
 
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 	"github.com/madou1217/ai_home/internal/runtime/terminalui"
+	"github.com/madou1217/ai_home/internal/runtime/tmuxstatus"
 )
 
 const tmuxPaneCommand = "__tmux-pane"
@@ -39,6 +40,7 @@ func runTmuxPane(args []string) int {
 	if err != nil {
 		return 1
 	}
+	defer tmuxstatus.RemoveCache(home, socket, name)
 	execDirect := os.Getenv(tmuxExecModeEnv) == "1"
 	var receipt *os.File
 	if !execDirect {

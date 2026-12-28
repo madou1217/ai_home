@@ -147,6 +147,35 @@ func (registry *Registry) List(ctx context.Context) ([]Entry, error) {
 	return entries, nil
 }
 
+// Get reads a single registry entry by exact (socket, session) without scanning
+// every session file. Missing or invalid entries return (zero, false, nil).
+func (registry *Registry) Get(ctx context.Context, socket, session string) (Entry, bool, error) {
+	if registry == nil || ctx == nil || ctx.Err() != nil {
+		return Entry{}, false, ErrInvalidRegistry
+	}
+	path := registry.entryPath(socket, session)
+	if path == "" {
+		return Entry{}, false, ErrInvalidRegistry
+	}
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	payload, err := regularnativefile.ReadLimited(path, maxRegistryEntryBytes)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, regularnativefile.ErrInvalid) {
+		return Entry{}, false, nil
+	}
+	if err != nil {
+		return Entry{}, false, errors.Join(ErrRegistryIO, err)
+	}
+	var entry Entry
+	if json.Unmarshal(payload, &entry) != nil || !validEntry(entry) {
+		return Entry{}, false, nil
+	}
+	if entry.Socket != socket || entry.Session != session {
+		return Entry{}, false, nil
+	}
+	return entry, true, nil
+}
+
 func (registry *Registry) Remove(ctx context.Context, socket, session string) error {
 	if registry == nil || ctx == nil || ctx.Err() != nil {
 		return ErrInvalidRegistry

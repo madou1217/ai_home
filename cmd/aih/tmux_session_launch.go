@@ -195,8 +195,11 @@ func maybeRunInTmux(
 		";", "set-option", "-p", "-t", pane, "remain-on-exit", "off",
 		";", "set-option", "-t", pane, "detach-on-destroy", "on",
 		";", "set-option", "-t", pane, "destroy-unattached", "off",
-		";", "respawn-pane", "-k", "-t", pane, "exec " + shellJoin(inner),
-		";", "attach-session", "-t", "=" + name}
+		";", "respawn-pane", "-k", "-t", pane, "exec " + shellJoin(inner)}
+	// Session-local statusline (never -g): keeps tmux persistence while replacing
+	// the default [session]0:aih-go* bar with a live, customizable statusline.
+	tmuxArgs = append(tmuxArgs, managedTmuxStatusArgs(ctx, runtime, exe, aiHomeDir, socket, name, cwd)...)
+	tmuxArgs = append(tmuxArgs, ";", "attach-session", "-t", "="+name)
 	if execDirect {
 		command := exec.Command(tmuxPath, tmuxArgs...)
 		if execErr := execTmuxClient(command); execErr != nil {

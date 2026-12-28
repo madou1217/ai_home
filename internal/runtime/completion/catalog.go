@@ -210,6 +210,16 @@ func buildCommandCatalog() []commandNode {
 			n("unset-account", "清除账号级覆盖").withOptions(vf("--model", "限定模型", kindModel), jsonFlag).withPositionals(p(kindAccountTarget)),
 			n("preview", "预览某次请求会命中的上限").withOptions(vf("--provider", "指定 Provider", kindProvider), vf("--account", "账号", kindAccountTarget), vf("--model", "限定模型", kindModel), f("--key", "客户端 key id"), jsonFlag),
 		),
+		n("statusline", "定制会话底部状态栏：默认精美布局、模板或外部 statusLine 命令").withOptions(jsonFlag).withChildren(
+			n("show", "查看当前生效状态栏配置").withOptions(jsonFlag),
+			n("on", "开启底部状态栏"),
+			n("off", "关闭底部状态栏"),
+			n("preset", "切换内置预设").withPositionals(positionEnum("default", "plain")),
+			n("interval", "设置刷新间隔秒数（1..60）").withPositionals(p(kindFree)),
+			n("template", "设置左右模板（--left/--right）").withOptions(f("--left", "左侧模板（空串恢复内置左栏）"), f("--right", "右侧模板（空串恢复内置右栏）"), f("--interval", "刷新间隔秒数")),
+			n("command", "使用外部 statusLine 命令（JSON stdin 协议）").withOptions(vf("--cmd", "statusLine 命令", kindFree)).withPositionals(pr(kindFree)),
+			n("reset", "恢复默认状态栏"),
+		),
 		n("effort-binding", "设置/查看 effort 绑定（客户端档位 → 目标档位/账号分层映射）").withAliases("effort-bindings").withChildren(
 			n("list", "列出全部 effort 连线").withAliases("ls").withOptions(jsonFlag),
 			n("add", "新增一条 effort 连线").withOptions(

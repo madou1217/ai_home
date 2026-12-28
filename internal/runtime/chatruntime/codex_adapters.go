@@ -387,7 +387,11 @@ func codexItemDetail(item map[string]any, kind string, completed bool, userInput
 		if state := asString(item["status"]); state != "" {
 			detail["state"] = state
 		}
-		for _, key := range []string{"senderThreadId", "receiverThreadIds", "agentsStates", "tool"} {
+		for _, key := range []string{
+			"senderThreadId", "receiverThreadIds", "receiverAgents",
+			"agentsStates", "tool", "prompt", "model", "reasoningEffort",
+			"agentNickname", "agentRole",
+		} {
 			if value := item[key]; value != nil {
 				detail[key] = value
 			}

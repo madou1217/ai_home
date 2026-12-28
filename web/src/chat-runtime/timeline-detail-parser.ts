@@ -5,7 +5,11 @@ import {
   record,
   text,
 } from './dto-guards';
-import type { TimelineDetailByKind } from './timeline-details';
+import type {
+  SubagentReceiverAgent,
+  SubagentStateEntry,
+  TimelineDetailByKind,
+} from './timeline-details';
 import { parseMessageMetrics } from './message-metrics-parser';
 
 const ROLES = new Set(['user', 'assistant', 'system'] as const);
@@ -129,7 +133,107 @@ export function parseApprovalDetail(value: unknown): TimelineDetailByKind['appro
 
 export function parseSubagentDetail(value: unknown): TimelineDetailByKind['subagent'] {
   const source = detail(value);
-  return { agentId: required(source, 'agentId'), ...optionalText(source, 'state') };
+  const receiverThreadIds = parseSubagentThreadIds(source.receiverThreadIds ?? source.receiver_thread_ids);
+  const receiverAgents = parseSubagentReceiverAgents(source.receiverAgents ?? source.receiver_agents);
+  const agentsStates = parseSubagentStates(source.agentsStates ?? source.agents_states);
+  return {
+    agentId: required(source, 'agentId'),
+    ...safeOptionalTrimmed(source.state, 'state'),
+    ...safeOptionalTrimmed(source.tool, 'tool'),
+    ...safeOptionalRawString(source.prompt, 'prompt'),
+    ...safeOptionalTrimmed(source.model, 'model'),
+    ...safeOptionalTrimmed(source.reasoningEffort ?? source.reasoning_effort, 'reasoningEffort'),
+    ...safeOptionalTrimmed(source.agentNickname ?? source.agent_nickname, 'agentNickname'),
+    ...safeOptionalTrimmed(source.agentRole ?? source.agent_role, 'agentRole'),
+    ...safeOptionalTrimmed(source.senderThreadId ?? source.sender_thread_id, 'senderThreadId'),
+    ...(receiverThreadIds ? { receiverThreadIds } : {}),
+    ...(receiverAgents ? { receiverAgents } : {}),
+    ...(agentsStates ? { agentsStates } : {}),
+  };
+}
+
+function safeOptionalTrimmed(value: unknown, field: string): Partial<Record<string, string>> {
+  if (typeof value !== 'string') return {};
+  const trimmed = value.trim();
+  return trimmed ? { [field]: trimmed } : {};
+}
+
+function safeOptionalRawString(value: unknown, field: string): Partial<Record<string, string>> {
+  if (typeof value !== 'string' || !value.trim()) return {};
+  return { [field]: value };
+}
+
+function parseSubagentThreadIds(value: unknown): readonly string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of value) {
+    if (typeof entry !== 'string') continue;
+    const trimmed = entry.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function parseSubagentReceiverAgents(value: unknown): readonly SubagentReceiverAgent[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: SubagentReceiverAgent[] = [];
+  const seen = new Set<string>();
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const obj = entry as Record<string, unknown>;
+    const rawId = obj.threadId ?? obj.thread_id ?? obj.id;
+    if (typeof rawId !== 'string') continue;
+    const threadId = rawId.trim();
+    if (!threadId || seen.has(threadId)) continue;
+    seen.add(threadId);
+    const rawNick = obj.agentNickname ?? obj.agent_nickname ?? obj.nickname;
+    const rawRole = obj.agentRole ?? obj.agent_role ?? obj.role;
+    out.push({
+      threadId,
+      ...(typeof rawNick === 'string' && rawNick.trim() ? { agentNickname: rawNick.trim() } : {}),
+      ...(typeof rawRole === 'string' && rawRole.trim() ? { agentRole: rawRole.trim() } : {}),
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function parseSubagentStates(value: unknown): Readonly<Record<string, SubagentStateEntry>> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const out: Record<string, SubagentStateEntry> = {};
+  const FALLBACK_STATUS_KEYS = ['completed', 'errored', 'running', 'interrupted', 'pendingInit', 'shutdown', 'notFound'] as const;
+  for (const [rawThreadId, rawEntry] of Object.entries(value as Record<string, unknown>)) {
+    const threadId = rawThreadId.trim();
+    if (!threadId) continue;
+    if (typeof rawEntry === 'string') {
+      const trimmed = rawEntry.trim();
+      if (trimmed) out[threadId] = { status: trimmed };
+      continue;
+    }
+    if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) continue;
+    const obj = rawEntry as Record<string, unknown>;
+    const status = typeof obj.status === 'string' && obj.status.trim() ? obj.status.trim() : undefined;
+    const message = typeof obj.message === 'string' && obj.message.trim() ? obj.message : undefined;
+    if (status || message) {
+      out[threadId] = {
+        ...(status ? { status } : {}),
+        ...(message ? { message } : {}),
+      };
+      continue;
+    }
+    for (const key of FALLBACK_STATUS_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(obj, key)) {
+        const fallbackMsg = typeof obj[key] === 'string' && (obj[key] as string).trim()
+          ? (obj[key] as string)
+          : undefined;
+        out[threadId] = { status: key, ...(fallbackMsg ? { message: fallbackMsg } : {}) };
+        break;
+      }
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export function parseCommandDetail(value: unknown): TimelineDetailByKind['command'] {

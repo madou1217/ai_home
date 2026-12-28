@@ -15,6 +15,17 @@ export interface TimelineMessageMetrics {
   contextWindow?: number;
 }
 
+export interface SubagentReceiverAgent {
+  readonly threadId: string;
+  readonly agentNickname?: string;
+  readonly agentRole?: string;
+}
+
+export interface SubagentStateEntry {
+  readonly status?: string;
+  readonly message?: string;
+}
+
 export interface TimelineDetailByKind {
   message: {
     role: 'user' | 'assistant' | 'system';
@@ -46,7 +57,20 @@ export interface TimelineDetailByKind {
   };
   question: { interactionId: string; options?: readonly string[]; answered?: boolean };
   approval: { interactionId: string; action: string; decision?: 'allow' | 'deny' };
-  subagent: { agentId: string; state?: string };
+  subagent: {
+    agentId: string;
+    state?: string;
+    tool?: string;
+    prompt?: string;
+    model?: string;
+    reasoningEffort?: string;
+    agentNickname?: string;
+    agentRole?: string;
+    senderThreadId?: string;
+    receiverThreadIds?: readonly string[];
+    receiverAgents?: readonly SubagentReceiverAgent[];
+    agentsStates?: Readonly<Record<string, SubagentStateEntry>>;
+  };
   command: { commandId: string; command: string };
   attachment: { name: string; mimeType: string; url?: string };
   artifact: { artifactId: string; name: string; mimeType: string; size?: number };

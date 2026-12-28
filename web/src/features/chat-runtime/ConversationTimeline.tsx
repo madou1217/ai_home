@@ -37,6 +37,7 @@ interface Props {
   readonly firstTextPaintProbe: CommittedTimelineObserver;
   readonly provider: Provider;
   readonly projectPath: string;
+  readonly accountRef?: string;
   readonly workspaceMode?: string;
   readonly mobile?: boolean;
   readonly onBranchSession?: (session: Session) => void;
@@ -49,6 +50,7 @@ export default function ConversationTimeline({
   firstTextPaintProbe,
   provider,
   projectPath,
+  accountRef,
   workspaceMode,
   mobile = false,
   onBranchSession,
@@ -206,6 +208,7 @@ export default function ConversationTimeline({
           reasoningRunning={item.id === presentation.runningReasoningId}
           provider={provider}
           projectPath={projectPath}
+          accountRef={accountRef}
           onOpenFile={preview.openFile}
           mobile={mobile}
           sessionImageMap={sessionImageMap}
@@ -425,6 +428,7 @@ const TimelineRow = memo(function TimelineRow({
   readonly reasoningRunning: boolean;
   readonly provider: Provider;
   readonly projectPath: string;
+  readonly accountRef?: string;
   readonly onOpenFile: (filePath: string) => void;
   readonly mobile: boolean;
   readonly sessionImageMap?: Readonly<Record<number, string>>;

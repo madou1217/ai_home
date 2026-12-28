@@ -6,7 +6,6 @@ import {
   InfoCircleOutlined,
   OrderedListOutlined,
   QuestionCircleOutlined,
-  RobotOutlined,
   ToolOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
@@ -23,12 +22,14 @@ import type { Provider } from '@/types';
 import { collectTimelineFileReferences } from './timeline-file-references';
 import { reasoningText } from './timeline-presentation';
 import { formatDurationLabel, formatTtftLabel } from '@/components/chat/message-metrics-format';
+import SubagentTimelineCard from './SubagentTimelineCard';
 import styles from './session-runtime.module.css';
 
 interface Props {
   readonly item: TimelineItem;
   readonly provider: Provider;
   readonly projectPath: string;
+  readonly accountRef?: string;
   readonly onOpenFile: (filePath: string) => void;
   readonly mobile?: boolean;
   readonly reasoningRunning?: boolean;
@@ -39,7 +40,7 @@ interface Props {
 }
 
 function TimelineItemView({
-  item, provider, projectPath, onOpenFile, mobile = false, reasoningRunning = false, sessionImageMap, progress, onRetry, onFork,
+  item, provider, projectPath, accountRef, onOpenFile, mobile = false, reasoningRunning = false, sessionImageMap, progress, onRetry, onFork,
 }: Props) {
   const filePaths = useMemo(() => collectTimelineFileReferences(item), [item]);
   if (item.kind === 'message') {
@@ -87,6 +88,18 @@ function TimelineItemView({
         ].filter(Boolean).join(' · ') : undefined)} />
     );
   }
+  if (item.kind === 'subagent') {
+    return (
+      <SubagentTimelineCard
+        item={item}
+        provider={provider}
+        projectPath={projectPath}
+        accountRef={accountRef}
+        status={statusPresentation(item)}
+        mobile={mobile}
+      />
+    );
+  }
 
   const presentation = eventPresentation(item);
   return (
@@ -132,7 +145,6 @@ function eventPresentation(item: TimelineItem): {
     case 'file_change': return { title: '文件变更', preview: item.content || fileChangePaths(item.detail.changes), tone: 'tool', icon: <FileTextOutlined /> };
     case 'question': return { title: '等待回答', preview: item.content, tone: 'ask', icon: <QuestionCircleOutlined /> };
     case 'approval': return { title: '等待审批', preview: item.content, tone: 'ask', icon: <WarningOutlined /> };
-    case 'subagent': return { title: '子代理', preview: item.content, tone: 'tool', icon: <RobotOutlined /> };
     case 'error': return { title: '运行错误', preview: item.content, tone: 'notify', icon: <WarningOutlined /> };
     case 'notice': return { title: '运行提示', preview: item.content, tone: 'notify', icon: <InfoCircleOutlined /> };
     default: return { title: kindLabel(item.kind), preview: item.content, tone: 'neutral', icon: <CheckCircleOutlined /> };
@@ -156,7 +168,6 @@ function eventBody(item: TimelineItem): ReactNode {
     case 'artifact': return <div>{item.detail.name} · {item.detail.mimeType}</div>;
     case 'attachment': return <div>{item.detail.name} · {item.detail.mimeType}</div>;
     case 'terminal': return <pre className={styles.codeBlock}>{item.content || item.detail.stream}</pre>;
-    case 'subagent': return <div>{item.content || `代理 ${item.detail.agentId}`}</div>;
     default: return <MessageMarkdown value={item.content || kindLabel(item.kind)} />;
   }
 }

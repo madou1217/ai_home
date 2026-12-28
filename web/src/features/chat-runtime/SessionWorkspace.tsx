@@ -170,6 +170,7 @@ export default function SessionWorkspace(props: Props) {
         firstTextPaintProbe={firstTextPaintProbe}
         provider={props.runtimeTarget.provider as Provider}
         projectPath={props.runtimeTarget.projectPath}
+        accountRef={props.accountRef}
         workspaceMode={workspaceMode}
         mobile={props.mobile}
         onBranchSession={props.onBranchSession}

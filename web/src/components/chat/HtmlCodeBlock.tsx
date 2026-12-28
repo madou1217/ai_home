@@ -1,5 +1,8 @@
 import { writeClipboardText } from '@/utils/clipboard';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import LiquidSegmented from '@/components/ui/LiquidSegmented';
+import { useContentMorph } from '@/hooks/use-content-morph';
+import { useSpringPop } from '@/hooks/use-spring-pop';
 import { CodeOutlined, DesktopOutlined, EyeOutlined, MobileOutlined } from '@ant-design/icons';
 import { message } from 'antd';
 import CodeBlock from './CodeBlock';
@@ -17,6 +20,10 @@ interface Props {
 export default function HtmlCodeBlock({ code }: Props) {
   const [viewMode, setViewMode] = useState<'code' | 'preview'>('preview');
   const [copied, setCopied] = useState(false);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const copyBtnRef = useRef<HTMLButtonElement | null>(null);
+  useContentMorph(bodyRef, viewMode);
+  useSpringPop(copyBtnRef, copied);
 
   const previewDoc = useMemo(() => normalizeHtmlPreviewDocument(code), [code]);
   const handleCopy = () => {
@@ -39,20 +46,15 @@ export default function HtmlCodeBlock({ code }: Props) {
     <div className={styles.htmlBlockContainer}>
       <div className={styles.htmlBlockHeader}>
         <div className={styles.htmlBlockTabs}>
-          <button
-            type="button"
-            className={`${styles.htmlBlockTab} ${viewMode === 'preview' ? styles.htmlBlockTabActive : ''}`}
-            onClick={() => setViewMode('preview')}
-          >
-            <EyeOutlined /> 预览
-          </button>
-          <button
-            type="button"
-            className={`${styles.htmlBlockTab} ${viewMode === 'code' ? styles.htmlBlockTabActive : ''}`}
-            onClick={() => setViewMode('code')}
-          >
-            <CodeOutlined /> 代码
-          </button>
+          <LiquidSegmented
+            options={[
+              { value: 'preview', label: '预览', icon: <EyeOutlined /> },
+              { value: 'code', label: '代码', icon: <CodeOutlined /> },
+            ]}
+            value={viewMode}
+            onChange={setViewMode}
+            ariaLabel="HTML 视图切换"
+          />
         </div>
 
         <div className={styles.htmlBlockActions}>
@@ -77,6 +79,7 @@ export default function HtmlCodeBlock({ code }: Props) {
             </>
           )}
           <button
+            ref={copyBtnRef}
             type="button"
             className={styles.htmlBlockActionBtn}
             onClick={handleCopy}
@@ -86,7 +89,7 @@ export default function HtmlCodeBlock({ code }: Props) {
         </div>
       </div>
 
-      <div className={styles.htmlBlockBody}>
+      <div ref={bodyRef} className={styles.htmlBlockBody}>
         {viewMode === 'preview' ? (
           <div className={styles.htmlPreviewStage}>
             <iframe

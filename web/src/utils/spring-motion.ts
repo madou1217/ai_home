@@ -42,6 +42,36 @@ export function sampleSpringProgress(spring: SpringSpec, count = 24): number[] {
 }
 
 /**
+ * 采样「阻尼正弦脉冲」回弹缩放关键帧：起点精确为 startScale，峰值精确归一到 peakScale，终点精确为 1。
+ * 用于复制成功、状态确认等轻量微交互；配合 fill:'none' 播放结束后不留任何 transform。
+ */
+export function buildSpringPopFrames(
+  peakScale = 1.24,
+  startScale = 0.88,
+  dampingFraction = 0.24,
+  count = 20
+): Keyframe[] {
+  const omega = 1;
+  const root = Math.sqrt(Math.max(1e-4, 1 - dampingFraction * dampingFraction));
+  const raw: number[] = Array.from({ length: count + 1 }, (_, i) => {
+    if (i === 0) return startScale;
+    if (i === count) return 1;
+    const t = i / count;
+    // 欠阻尼正弦脉冲：从 0 迅速正向鼓起，再阻尼回落并微幅过冲负向
+    const pulse = Math.exp(-dampingFraction * omega * t * 7) * Math.sin(omega * root * t * 7) / root;
+    return pulse;
+  });
+  let peak = 0;
+  for (let i = 1; i < count; i += 1) peak = Math.max(peak, raw[i] as number);
+  const amp = peak > 1e-6 ? (peakScale - 1) / peak : 0;
+  return raw.map((v, i) => {
+    let s = i === 0 ? startScale : 1 + v * amp;
+    if (i === count) s = 1;
+    return { transform: `scale(${s.toFixed(4)})` };
+  });
+}
+
+/**
  * 保单调三次 Hermite（Fritsch–Carlson 调和平均切线）：
  * 经过 (0,0) -> (split, mid) -> (1,1) 的 C1 连续曲线，严格单调不超调，首尾切线为 0。
  * split/mid 控制前段速度比例：右边缘用前快曲线先探出，左边缘用后追曲线再收拢，形成液态拉伸。

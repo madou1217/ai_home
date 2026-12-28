@@ -2008,6 +2008,66 @@
 .mermaidPan { position: absolute; top: 0; left: 0; }
 .mermaidPan svg { display: block; max-width: none; height: auto; text-rendering: geometricPrecision; shape-rendering: geometricPrecision; }
 
+.mermaidHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface-muted);
+  font-family: var(--font-mono);
+}
+
+.mermaidTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-muted-strong);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.mermaidActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mermaidActions > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--color-muted-strong);
+  cursor: pointer;
+  font-size: 12px;
+  transition:
+    color var(--motion-fast) var(--ease-standard),
+    background var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard);
+}
+
+.mermaidActions > button:hover,
+.mermaidActions > button:focus-visible {
+  color: var(--color-accent);
+  background: var(--color-overlay);
+  border-color: color-mix(in srgb, var(--color-accent) 32%, transparent);
+  outline: none;
+}
+
+.mermaidMorphBody {
+  width: 100%;
+  overflow: hidden;
+}
+
 .mermaidCanvasZoomed {
   max-height: 78vh;
   overflow: auto;

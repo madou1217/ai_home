@@ -3,6 +3,8 @@ import { CodeOutlined, CompressOutlined, CopyOutlined, ExpandOutlined, NodeIndex
 import { Modal, message } from 'antd';
 import { readThemeMode } from '@/services/theme-mode';
 import { writeClipboardText } from '@/utils/clipboard';
+import LiquidSegmented from '@/components/ui/LiquidSegmented';
+import { useContentMorph } from '@/hooks/use-content-morph';
 import CodeBlock from './CodeBlock';
 import MermaidViewport, { type MermaidViewportHandle } from './MermaidViewport';
 import styles from './message-bubble.module.css';
@@ -89,6 +91,8 @@ export const MermaidBlock = memo(function MermaidBlock({ code, variant = 'chat' 
   const [svg, setSvg] = useState('');
   const [error, setError] = useState('');
   const [showSource, setShowSource] = useState(false);
+  const morphRef = useRef<HTMLDivElement | null>(null);
+  useContentMorph(morphRef, showSource);
   const [zoomed, setZoomed] = useState(false);
   const titleId = useId();
   const viewport = useRef<MermaidViewportHandle>(null);
@@ -156,21 +160,29 @@ export const MermaidBlock = memo(function MermaidBlock({ code, variant = 'chat' 
       <figcaption className={styles.mermaidHeader}>
         <span id={titleId} className={styles.mermaidTitle}><NodeIndexOutlined aria-hidden /> 流程图</span>
         <span className={styles.mermaidActions}>
-          <button type="button" onClick={() => setShowSource((value) => !value)} aria-pressed={showSource}
-            aria-label={showSource ? '查看图' : '查看源码'} title={showSource ? '查看图' : '查看源码'}>
-            {showSource ? <NodeIndexOutlined /> : <CodeOutlined />}
-          </button>
+          <LiquidSegmented
+            size="xs"
+            options={[
+              { value: 'graph', label: '流程图', icon: <NodeIndexOutlined aria-hidden />, ariaLabel: '查看图', title: '查看图' },
+              { value: 'source', label: '源码', icon: <CodeOutlined />, ariaLabel: '查看源码', title: '查看源码' },
+            ]}
+            value={showSource ? 'source' : 'graph'}
+            onChange={(next) => setShowSource(next === 'source')}
+            ariaLabel="流程图显示模式"
+          />
           <button type="button" onClick={onCopy} aria-label="复制图源码" title="复制源码"><CopyOutlined /></button>
           <button type="button" onClick={() => setZoomed(true)} aria-label="放大查看" title="放大查看"><ExpandOutlined /></button>
         </span>
       </figcaption>
-      {showSource ? (
-        <CodeBlock key="source" code={source} language="mermaid" className="aih-fade-in" />
-      ) : (
-        <div key="graph" className={`${styles.mermaidCanvas} aih-fade-in`} role="img" aria-label="流程图"
-          // svg 由 mermaid 在 securityLevel=strict 下生成（已消毒）。
-          dangerouslySetInnerHTML={{ __html: svg }} />
-      )}
+      <div ref={morphRef} className={styles.mermaidMorphBody}>
+        {showSource ? (
+          <CodeBlock key="source" code={source} language="mermaid" />
+        ) : (
+          <div key="graph" className={styles.mermaidCanvas} role="img" aria-label="流程图"
+            // svg 由 mermaid 在 securityLevel=strict 下生成（已消毒）。
+            dangerouslySetInnerHTML={{ __html: svg }} />
+        )}
+      </div>
       {error ? <div className={styles.mermaidStale} role="status">源码有误，显示的是上一次成功的图。{summarizeError(error)}</div> : null}
       <Modal open={zoomed} onCancel={() => setZoomed(false)} footer={null} width="min(1200px, 96vw)" title="流程图" destroyOnClose>
         <div className={`${styles.mermaidCanvas} ${styles.mermaidCanvasZoomed}`} dangerouslySetInnerHTML={{ __html: svg }} />

@@ -1,4 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import LiquidSegmented from '@/components/ui/LiquidSegmented';
+import { useContentMorph } from '@/hooks/use-content-morph';
+import { useSpringPop } from '@/hooks/use-spring-pop';
 import {
   CheckOutlined,
   CodeOutlined,
@@ -61,6 +64,10 @@ export default function SvgCodeBlock({ code }: Props) {
   const [viewMode, setViewMode] = useState<'preview' | 'code'>('preview');
   const [previewOpen, setPreviewOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const copyBtnRef = useRef<HTMLButtonElement | null>(null);
+  useContentMorph(bodyRef, viewMode);
+  useSpringPop(copyBtnRef, copied);
 
   const normalized = useMemo(() => normalizeSvgMarkup(code), [code]);
   const blobUrl = useMemo(() => {
@@ -115,20 +122,15 @@ export default function SvgCodeBlock({ code }: Props) {
     <div className={styles.svgBlockContainer}>
       <div className={styles.htmlBlockHeader}>
         <div className={styles.htmlBlockTabs}>
-          <button
-            type="button"
-            className={`${styles.htmlBlockTab} ${viewMode === 'preview' ? styles.htmlBlockTabActive : ''}`}
-            onClick={() => setViewMode('preview')}
-          >
-            <EyeOutlined /> 预览
-          </button>
-          <button
-            type="button"
-            className={`${styles.htmlBlockTab} ${viewMode === 'code' ? styles.htmlBlockTabActive : ''}`}
-            onClick={() => setViewMode('code')}
-          >
-            <CodeOutlined /> 源码
-          </button>
+          <LiquidSegmented
+            options={[
+              { value: 'preview', label: '预览', icon: <EyeOutlined /> },
+              { value: 'code', label: '源码', icon: <CodeOutlined /> },
+            ]}
+            value={viewMode}
+            onChange={setViewMode}
+            ariaLabel="SVG 视图切换"
+          />
           <span className={styles.svgMetaBadge}>{sizeBadge}</span>
         </div>
 
@@ -152,6 +154,7 @@ export default function SvgCodeBlock({ code }: Props) {
             <DownloadOutlined /> 下载 SVG
           </button>
           <button
+            ref={copyBtnRef}
             type="button"
             className={styles.htmlBlockActionBtn}
             onClick={handleCopy}
@@ -161,7 +164,7 @@ export default function SvgCodeBlock({ code }: Props) {
         </div>
       </div>
 
-      <div className={styles.htmlBlockBody}>
+      <div ref={bodyRef} className={styles.htmlBlockBody}>
         {viewMode === 'preview' ? (
           normalized.hasScript ? (
             <div className={styles.svgPreviewStage}>

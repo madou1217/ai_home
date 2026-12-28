@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Card, Dropdown, Popconfirm, Space, Tooltip, message } from 'antd';
+import { Card, Popconfirm, Space, Tooltip, message } from 'antd';
 import HudStateView from '@/components/hud/HudStateView';
 import HudSkeleton from '@/components/ui/HudSkeleton';
 import { writeClipboardText } from '@/utils/clipboard';
@@ -11,7 +11,6 @@ import {
   FolderAddOutlined,
   FolderOpenOutlined,
   MessageOutlined,
-  MoreOutlined,
   ToolOutlined
 } from '@ant-design/icons';
 import { buildAppHref } from '@/services/app-navigation';
@@ -53,7 +52,7 @@ const TUNNEL_STATUS_LABEL: Record<string, string> = {
   error: '重连中'
 };
 
-/** SSE 即时刷新，15s 轮询兜底；请求失败后不继续展示陈旧端口。 */
+/** SSE 即时推送 + 挂载/聚焦/重新可见同步；不使用 setInterval 轮询兜底。 */
 function useReverseTunnels(enabled: boolean): SshReverseTunnelStatus[] | null {
   const [tunnels, setTunnels] = useState<SshReverseTunnelStatus[] | null>(null);
   useEffect(() => {
@@ -76,8 +75,15 @@ function useReverseTunnels(enabled: boolean): SshReverseTunnelStatus[] | null {
     void load();
     const source = watchSshReverseTunnels();
     source.onmessage = () => { void load(); };
-    const timer = window.setInterval(() => { void load(); }, 15000);
-    return () => { alive = false; source.close(); window.clearInterval(timer); };
+    const onActive = () => { if (!document.hidden) void load(); };
+    document.addEventListener('visibilitychange', onActive);
+    window.addEventListener('focus', onActive);
+    return () => {
+      alive = false;
+      source.close();
+      document.removeEventListener('visibilitychange', onActive);
+      window.removeEventListener('focus', onActive);
+    };
   }, [enabled]);
   return tunnels;
 }
@@ -102,7 +108,10 @@ function useSshProxyCandidates(enabled: boolean): SshProxyCandidate[] | null {
         const response = await fetchAuthorizedWebUiResource('/v0/webui/proxy-candidates');
         if (!response.ok) throw new Error('proxy_status_unavailable');
         const result = await response.json();
-        if (alive) setCandidates(Array.isArray(result.candidates) ? result.candidates : []);
+        if (alive) {
+          const next: SshProxyCandidate[] = Array.isArray(result.candidates) ? result.candidates : [];
+          setCandidates((prev) => (prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+        }
       } catch {
         if (alive) setCandidates(null);
       } finally {
@@ -110,8 +119,14 @@ function useSshProxyCandidates(enabled: boolean): SshProxyCandidate[] | null {
       }
     };
     void load();
-    const timer = window.setInterval(() => { void load(); }, 5000);
-    return () => { alive = false; window.clearInterval(timer); };
+    const onActive = () => { if (!document.hidden) void load(); };
+    document.addEventListener('visibilitychange', onActive);
+    window.addEventListener('focus', onActive);
+    return () => {
+      alive = false;
+      document.removeEventListener('visibilitychange', onActive);
+      window.removeEventListener('focus', onActive);
+    };
   }, [enabled]);
   return candidates;
 }
@@ -198,7 +213,7 @@ export function SshConnectionCardList({
           : '';
 
         return (
-          <Card key={connection.id} bordered={false} className="ssh-list-card hud-panel hud-panel--sm hud-card-lift">
+          <Card key={connection.id} bordered={false} className="ssh-list-card hud-panel hud-panel--sm">
             <div className="ssh-list-card-head">
               <div className="ssh-list-card-title">
                 <div className="ssh-list-card-name-row">
@@ -313,23 +328,13 @@ export function SshConnectionCardList({
                   aria-label="编辑连接"
                   title="编辑连接"
                 />
-                <Dropdown
-                  trigger={['click']}
-                  menu={{
-                    items: [
-                      {
-                        key: 'create-ws',
-                        label: '创建工作区',
-                        icon: <FolderAddOutlined />
-                      }
-                    ],
-                    onClick: ({ key }) => {
-                      if (key === 'create-ws') onCreateWorkspace(connection);
-                    }
-                  }}
-                >
-                  <Button size="small" icon={<MoreOutlined />} aria-label="更多操作" title="更多操作" />
-                </Dropdown>
+                <Button
+                  size="small"
+                  icon={<FolderAddOutlined />}
+                  onClick={() => onCreateWorkspace(connection)}
+                  aria-label="创建工作区"
+                  title="创建工作区"
+                />
                 <Popconfirm
                   title={SSH_DELETE_CONNECTION_CONFIRM}
                   onConfirm={() => onDelete(connection.id)}

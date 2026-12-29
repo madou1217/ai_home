@@ -6,6 +6,7 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +28,12 @@ type Config struct {
 	// ExactEnvironment is for a preconfigured OS isolation launcher. No
 	// ambient proxy, account or provider variables may be inherited.
 	ExactEnvironment bool
+
+	// McpServers contains descriptors explicitly supplied by the trusted caller.
+	// Start and StartTransport snapshot them without ambient MCP discovery.
+	// Nil becomes an empty list with existing SDK wire encoding preserved.
+	// Descriptor admission policy belongs to the caller.
+	McpServers []acp.McpServer
 
 	Files       FileSystem
 	Terminals   TerminalHost
@@ -99,6 +106,7 @@ func Start(ctx context.Context, config Config) (*Session, error) {
 	if strings.TrimSpace(config.Command) == "" {
 		return nil, fmt.Errorf("ACP command is required")
 	}
+	config.McpServers = cloneMcpServers(config.McpServers)
 	command := exec.Command(config.Command, config.Args...)
 	if config.ProcessDir != "" {
 		command.Dir = config.ProcessDir
@@ -145,6 +153,7 @@ func StartTransport(ctx context.Context, config Config, transport Transport) (*S
 	if strings.TrimSpace(config.Dir) == "" {
 		return nil, fmt.Errorf("ACP session cwd is required")
 	}
+	config.McpServers = cloneMcpServers(config.McpServers)
 	client := NewClient(config.Files, config.Terminals, config.Permissions, config.Events)
 	conn := acp.NewClientSideConnection(client, transport.Writer(), transport.Reader())
 	session := &Session{conn: conn, transport: transport}
@@ -153,6 +162,63 @@ func StartTransport(ctx context.Context, config Config, transport Transport) (*S
 		return nil, err
 	}
 	return session, nil
+}
+
+// cloneMcpServers owns the descriptor data for one connection, including
+// mutable union members, headers/env and raw extension metadata. The empty
+// result is non-nil so existing callers still send [] rather than null.
+func cloneMcpServers(servers []acp.McpServer) []acp.McpServer {
+	cloned := make([]acp.McpServer, len(servers))
+	for i, server := range servers {
+		cloned[i] = server
+		if server.Http != nil {
+			http := *server.Http
+			http.Meta = cloneMcpMeta(http.Meta)
+			http.Headers = cloneMcpHeaders(http.Headers)
+			cloned[i].Http = &http
+		}
+		if server.Sse != nil {
+			sse := *server.Sse
+			sse.Meta = cloneMcpMeta(sse.Meta)
+			sse.Headers = cloneMcpHeaders(sse.Headers)
+			cloned[i].Sse = &sse
+		}
+		if server.Acp != nil {
+			acpServer := *server.Acp
+			acpServer.Meta = cloneMcpMeta(acpServer.Meta)
+			cloned[i].Acp = &acpServer
+		}
+		if server.Stdio != nil {
+			stdio := *server.Stdio
+			stdio.Meta = cloneMcpMeta(stdio.Meta)
+			stdio.Args = slices.Clone(stdio.Args)
+			stdio.Env = slices.Clone(stdio.Env)
+			for j := range stdio.Env {
+				stdio.Env[j].Meta = cloneMcpMeta(stdio.Env[j].Meta)
+			}
+			cloned[i].Stdio = &stdio
+		}
+	}
+	return cloned
+}
+
+func cloneMcpHeaders(headers []acp.HttpHeader) []acp.HttpHeader {
+	cloned := slices.Clone(headers)
+	for i := range cloned {
+		cloned[i].Meta = cloneMcpMeta(cloned[i].Meta)
+	}
+	return cloned
+}
+
+func cloneMcpMeta(meta acp.Meta) acp.Meta {
+	if meta == nil {
+		return nil
+	}
+	cloned := make(acp.Meta, len(meta))
+	for key, raw := range meta {
+		cloned[key] = slices.Clone(raw)
+	}
+	return cloned
 }
 
 func initializeSession(ctx context.Context, config Config, session *Session, conn *acp.ClientSideConnection) error {
@@ -213,19 +279,19 @@ func initializeSession(ctx context.Context, config Config, session *Session, con
 			return fmt.Errorf("ACP agent does not advertise session/resume")
 		}
 		if caps.LoadSession && !config.PreferResume {
-			loaded, err := conn.LoadSession(handshakeCtx, acp.LoadSessionRequest{SessionId: acp.SessionId(id), Cwd: config.Dir, McpServers: []acp.McpServer{}})
+			loaded, err := conn.LoadSession(handshakeCtx, acp.LoadSessionRequest{SessionId: acp.SessionId(id), Cwd: config.Dir, McpServers: config.McpServers})
 			if err != nil {
 				return fmt.Errorf("ACP session/load: %w%s", err, session.errorSuffix())
 			}
 			options = loaded.ConfigOptions
 		} else if caps.SessionCapabilities.Resume != nil {
-			resumed, err := conn.ResumeSession(handshakeCtx, acp.ResumeSessionRequest{SessionId: acp.SessionId(id), Cwd: config.Dir, McpServers: []acp.McpServer{}})
+			resumed, err := conn.ResumeSession(handshakeCtx, acp.ResumeSessionRequest{SessionId: acp.SessionId(id), Cwd: config.Dir, McpServers: config.McpServers})
 			if err != nil {
 				return fmt.Errorf("ACP session/resume: %w%s", err, session.errorSuffix())
 			}
 			options = resumed.ConfigOptions
 		} else if caps.LoadSession {
-			loaded, err := conn.LoadSession(handshakeCtx, acp.LoadSessionRequest{SessionId: acp.SessionId(id), Cwd: config.Dir, McpServers: []acp.McpServer{}})
+			loaded, err := conn.LoadSession(handshakeCtx, acp.LoadSessionRequest{SessionId: acp.SessionId(id), Cwd: config.Dir, McpServers: config.McpServers})
 			if err != nil {
 				return fmt.Errorf("ACP session/load: %w%s", err, session.errorSuffix())
 			}
@@ -249,7 +315,7 @@ func initializeSession(ctx context.Context, config Config, session *Session, con
 	}
 	created, err := conn.NewSession(handshakeCtx, acp.NewSessionRequest{
 		Cwd:        config.Dir,
-		McpServers: []acp.McpServer{},
+		McpServers: config.McpServers,
 	})
 	if err != nil {
 		return fmt.Errorf("ACP session/new: %w%s", err, session.errorSuffix())

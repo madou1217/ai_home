@@ -42,6 +42,14 @@ type Entry struct {
 	// process as AIH_LAUNCH_TOKEN. A hook that echoes it back is the only
 	// proof that a native session belongs to this entry.
 	LaunchToken string `json:"launch_token,omitempty"`
+	// CurrentAccount* is the latest runtime account reported by an authenticated
+	// account-switch event. AccountRef above stays the launch/pinned identity;
+	// these fields describe which account is serving the session right now so
+	// pull-based readers (statusline) and new title loops agree with push events.
+	CurrentAccountRef      string `json:"current_account_ref,omitempty"`
+	CurrentAccountID       string `json:"current_account_id,omitempty"`
+	CurrentAccountProvider string `json:"current_account_provider,omitempty"`
+	CurrentAccountAtMs     int64  `json:"current_account_at_ms,omitempty"`
 	// NativeIDSource names the writer of NativeID: "hook" when this pane's own
 	// provider process proved it through a hook event, "pane" when it came from
 	// a live pane fact such as a Codex writer lock or the harness record.
@@ -325,6 +333,62 @@ func (registry *Registry) BindNativeIDByLaunchToken(
 	return false, nil
 }
 
+// SetCurrentAccount records the verified current runtime account on an existing
+// pane's entry without changing AccountRef, RuntimeScope or LaunchToken.
+func (registry *Registry) SetCurrentAccount(ctx context.Context, socket, session, provider, accountRef, accountID string, atMs int64) (bool, error) {
+	if registry == nil || ctx == nil || ctx.Err() != nil {
+		return false, ErrInvalidRegistry
+	}
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	accountRef = strings.TrimSpace(accountRef)
+	accountID = strings.TrimSpace(accountID)
+	if !safePart.MatchString(provider) || !accountRefPattern.MatchString(accountRef) || !safePart.MatchString(accountID) || len(accountID) > 64 {
+		return false, ErrInvalidRegistry
+	}
+	path := registry.entryPath(socket, session)
+	if path == "" {
+		return false, ErrInvalidRegistry
+	}
+	if atMs <= 0 {
+		atMs = time.Now().UnixMilli()
+	}
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	applied := false
+	mismatch := false
+	err := registry.mergeEntryFileLocked(path, func(doc map[string]any) bool {
+		if entryText(doc["socket"]) != socket || entryText(doc["session"]) != session {
+			mismatch = true
+			return false
+		}
+		if entryText(doc["current_account_ref"]) == accountRef &&
+			entryText(doc["current_account_id"]) == accountID &&
+			strings.ToLower(entryText(doc["current_account_provider"])) == provider &&
+			hasPositiveTimestamp(doc["current_account_at_ms"]) {
+			return false
+		}
+		doc["current_account_ref"] = accountRef
+		doc["current_account_id"] = accountID
+		doc["current_account_provider"] = provider
+		doc["current_account_at_ms"] = atMs
+		doc["updated_at"] = time.Now().UTC()
+		applied = true
+		return true
+	})
+	if err != nil {
+		return false, err
+	}
+	if mismatch {
+		return false, ErrInvalidRegistry
+	}
+	return applied, nil
+}
+
+func hasPositiveTimestamp(value any) bool {
+	number, ok := value.(float64)
+	return ok && number > 0
+}
+
 func (registry *Registry) mergeEntryFileLocked(path string, edit func(map[string]any) bool) error {
 	raw, err := regularnativefile.ReadLimited(path, maxRegistryEntryBytes)
 	if errors.Is(err, regularnativefile.ErrInvalid) || errors.Is(err, os.ErrNotExist) {
@@ -338,7 +402,10 @@ func (registry *Registry) mergeEntryFileLocked(path string, edit func(map[string
 		return ErrInvalidRegistry
 	}
 	if !edit(doc) {
-		return ErrInvalidRegistry
+		// A false return from edit means "nothing changed", not failure. Returning
+		// ErrInvalidRegistry here made BindNativeID fail on idempotent calls and
+		// pushed callers into full-entry Write() fallbacks that wiped launch_token.
+		return nil
 	}
 	return writeEntryFileLocked(path, doc)
 }

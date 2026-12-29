@@ -208,19 +208,21 @@ type providerTitleFacts struct {
 	opts     providerTitleOptions
 	hostname string
 
-	nativeID         string
-	nativeIDAt       time.Time
-	paneTitle        string
-	paneTitleAt      time.Time
-	state            sessionevents.SessionState
-	stateAt          time.Time
-	usage            terminaltitle.UsageSnapshot
-	usageAt          time.Time
-	nativeTitle      string
-	nativeTitleAt    time.Time
-	nativeTitleID    string
-	currentAccount   sessionevents.AccountIdentity
-	seenNoticeEvents map[string]time.Time
+	nativeID           string
+	nativeIDAt         time.Time
+	paneTitle          string
+	paneTitleAt        time.Time
+	state              sessionevents.SessionState
+	stateAt            time.Time
+	usage              terminaltitle.UsageSnapshot
+	usageAt            time.Time
+	nativeTitle        string
+	nativeTitleAt      time.Time
+	nativeTitleID      string
+	currentAccount     sessionevents.AccountIdentity
+	currentAccountAtMs int64
+	syncAccountAt      time.Time
+	seenNoticeEvents   map[string]time.Time
 }
 
 const (
@@ -501,6 +503,7 @@ func (facts *providerTitleFacts) context(ctx context.Context, forceState bool) t
 	provider := strings.ToLower(strings.TrimSpace(facts.opts.Provider))
 	now := time.Now()
 	nativeID := facts.boundNativeID(ctx, now)
+	facts.syncCurrentAccount(ctx, now)
 	paneTitle := facts.readPaneTitle(ctx, now)
 	state := facts.readState(ctx, now, provider, nativeID, forceState)
 
@@ -584,8 +587,68 @@ func (facts *providerTitleFacts) context(ctx context.Context, forceState bool) t
 // original harness. Only the render goroutine owns these facts.
 func (facts *providerTitleFacts) accountSwitched(event sessionevents.AccountSwitch) {
 	facts.currentAccount = event.To
+	at := event.At
+	if at <= 0 {
+		at = time.Now().UnixMilli()
+	}
+	facts.currentAccountAtMs = at
 	facts.usage = terminaltitle.UsageSnapshot{}
 	facts.usageAt = time.Time{}
+}
+
+// syncCurrentAccount aligns the title with the persisted runtime account in the
+// pane's registry entry (written by the verified hook ingress before publishing
+// the bus event). Push events update instantly; this pull keeps reattached title
+// loops and streams that missed an event on the exact same account. Silent: no
+// switch banner is synthesized for a pull convergence.
+func (facts *providerTitleFacts) syncCurrentAccount(ctx context.Context, now time.Time) {
+	if !facts.syncAccountAt.IsZero() && now.Sub(facts.syncAccountAt) < titleBindInterval {
+		return
+	}
+	facts.syncAccountAt = now
+	socket := strings.TrimSpace(facts.opts.Socket)
+	session := strings.TrimSpace(facts.opts.Session)
+	if socket == "" || session == "" {
+		return
+	}
+	registry, err := persistent.NewRegistry(filepath.Join(facts.opts.Home, "run"))
+	if err != nil {
+		return
+	}
+	entry, found, err := registry.Get(ctx, socket, session)
+	if err != nil || !found {
+		return
+	}
+	accountRef := strings.TrimSpace(entry.CurrentAccountRef)
+	if accountRef == "" {
+		return
+	}
+	if facts.currentAccount.AccountRef != "" && facts.currentAccountAtMs > 0 &&
+		entry.CurrentAccountAtMs > 0 && entry.CurrentAccountAtMs < facts.currentAccountAtMs {
+		return
+	}
+	if facts.currentAccount.AccountRef == accountRef {
+		if entry.CurrentAccountAtMs > facts.currentAccountAtMs {
+			facts.currentAccountAtMs = entry.CurrentAccountAtMs
+		}
+		return
+	}
+	accountProvider := strings.TrimSpace(entry.CurrentAccountProvider)
+	if accountProvider == "" {
+		accountProvider = facts.opts.Provider
+	}
+	accountID := strings.TrimSpace(entry.CurrentAccountID)
+	if accountID == "" {
+		accountID = facts.currentAccount.AccountID
+	}
+	facts.accountSwitched(sessionevents.AccountSwitch{
+		To: sessionevents.AccountIdentity{
+			Provider:   accountProvider,
+			AccountRef: accountRef,
+			AccountID:  accountID,
+		},
+		At: entry.CurrentAccountAtMs,
+	})
 }
 
 func (facts *providerTitleFacts) boundNativeID(ctx context.Context, now time.Time) string {

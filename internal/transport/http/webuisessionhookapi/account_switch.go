@@ -29,10 +29,17 @@ func (handler *Handler) handleAccountSwitch(response http.ResponseWriter, reques
 	entries, err := handler.registry.List(request.Context())
 	if err == nil {
 		for _, entry := range entries {
-			if entry.LaunchToken != token || !strings.EqualFold(entry.Provider, anyText(body["provider"])) {
+			// The launch token is the sole unguessable proof of this pane. The
+			// sender reports initialProviderID, which may differ from entry.Provider
+			// during cross-family pool switches (codebuddy <-> codebuddycn).
+			if entry.LaunchToken != token || strings.TrimSpace(entry.Socket) == "" || strings.TrimSpace(entry.Session) == "" {
 				continue
 			}
 			event.At = handler.now().UnixMilli()
+			// Persist current runtime account even when no live title stream is
+			// attached so statusline and future title loops converge to it.
+			_, _ = handler.registry.SetCurrentAccount(request.Context(), entry.Socket, entry.Session,
+				event.To.Provider, event.To.AccountRef, event.To.AccountID, event.At)
 			published := handler.bus.PublishAccountSwitch(sessionevents.Session{
 				Provider: entry.Provider, SessionID: sessionevents.AccountSwitchSession(token),
 			}, event)

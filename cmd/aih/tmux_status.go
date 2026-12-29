@@ -234,9 +234,16 @@ func collectStatusData(ctx context.Context, home, socket, session, dbPath string
 	}
 
 	paneTitle, paneCWD, panePID := queryStatusPaneInfo(ctx, socket, session)
+	launchAccountRef := ""
 	if entryFound {
 		data.Provider = entry.Provider
-		data.AccountRef = entry.AccountRef
+		launchAccountRef = strings.TrimSpace(entry.AccountRef)
+		data.AccountRef = launchAccountRef
+		if currentRef := strings.TrimSpace(entry.CurrentAccountRef); currentRef != "" {
+			// Display and usage follow the live runtime account after a switch,
+			// matching the push-updated terminal title.
+			data.AccountRef = currentRef
+		}
 		data.Gateway = entry.Gateway
 		data.CWD = entry.CWD
 		data.NativeID = strings.TrimSpace(entry.NativeID)
@@ -261,7 +268,7 @@ func collectStatusData(ctx context.Context, home, socket, session, dbPath string
 	}
 	if !cacheFreshTree {
 		hCtx, hCancel := context.WithTimeout(ctx, 250*time.Millisecond)
-		proc, ok := sessioninventory.ResolvePaneHarnessProcess(hCtx, home, statusHostHome(), data.Provider, data.AccountRef, socket, session, panePID)
+		proc, ok := sessioninventory.ResolvePaneHarnessProcess(hCtx, home, statusHostHome(), data.Provider, launchAccountRef, socket, session, panePID)
 		hCancel()
 		cache.HarnessTreeAtMs = nowMs
 		cache.HarnessPanePID = panePID
@@ -303,6 +310,7 @@ func collectStatusData(ctx context.Context, home, socket, session, dbPath string
 	data.NativeID = strings.TrimSpace(data.NativeID)
 
 	// Account numeric CLI id + owning provider (cached per account_ref for 60s).
+	prevDisplayAccountRef := cache.AccountRef
 	if data.AccountRef != "" {
 		cacheFresh := cache.AccountRef == data.AccountRef && nowMs-cache.AccountAtMs < 60000
 		if cacheFresh {
@@ -325,6 +333,10 @@ func collectStatusData(ctx context.Context, home, socket, session, dbPath string
 		cache.AccountRef = ""
 		cache.CLIID = ""
 		cache.AccountAtMs = nowMs
+	}
+	if prevDisplayAccountRef != cache.AccountRef {
+		// Account changed: refresh usage bar immediately for the new account.
+		cache.UsageAtMs = 0
 	}
 
 	// Gateway pool sessions show the currently routed account's numeric id once known.

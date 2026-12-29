@@ -29,14 +29,6 @@ interface AccountModelContextModalProps {
   embedded?: boolean;
 }
 
-/** 来源标签：让「这个窗口值从哪来」一眼可见 —— 用户要求值必须有数据支撑。 */
-const SOURCE_LABELS: Record<string, { text: string; color: string }> = {
-  override: { text: '手动设置', color: 'blue' },
-  probed: { text: '上游探测', color: 'green' },
-  catalog: { text: 'models.dev', color: 'default' },
-  unknown: { text: '未知', color: 'warning' }
-};
-
 /**
  * 上下文窗口的 k 单位主显示：1024 整除优先给整数 k（131072 → 128k、1048576 → 1024k），
  * 整千次之（200000 → 200k），其余保留 1 位小数（去掉多余 .0）。精确值另行弱化显示。
@@ -60,7 +52,7 @@ const TYPE_LABELS: Record<string, string> = {
  *
  * 维度刻意是「账号 × 模型」而不是「provider × 模型」：同一个 provider 下
  * 中转 / OAuth / API Key 账号的真实窗口不同，必须能分别设置。
- * 解析优先级（服务端）：手动设置 > 上游探测 > models.dev 目录。
+ * 解析优先级（服务端）：手动设置 > 上游探测 > 模型目录。
  *
  * 设置时可勾选同 provider 下的**同类型账号**一并应用 —— 同套餐的 OAuth 账号通常窗口一致，
  * 逐个设置是纯重复劳动；但账号始终可选，不做「默默全改」。
@@ -151,7 +143,7 @@ export function AccountModelContextModal({ account, models = [], onClose, embedd
         <Space direction="vertical" size={10} style={{ width: '100%' }}>
           <Space size={8} wrap>
             <Typography.Text type="secondary">
-      窗口按「账号 × 模型」保存，优先于自动探测与 models.dev 目录。
+      窗口按「账号 × 模型」保存，优先于自动探测与模型目录。
             </Typography.Text>
             {credentialType ? <Tag>{TYPE_LABELS[credentialType] || credentialType}</Tag> : null}
           </Space>
@@ -162,39 +154,33 @@ export function AccountModelContextModal({ account, models = [], onClose, embedd
             <Table<ModelContextRow>
               size="small"
               rowKey="model"
+              scroll={{ x: 620 }}
               pagination={rows.length > 8 ? { pageSize: 8 } : false}
               dataSource={rows}
               columns={[
-                { title: '模型', dataIndex: 'model', ellipsis: true },
+                { title: '模型', dataIndex: 'model', width: 360, ellipsis: true },
                 {
                   title: '生效窗口',
                   dataIndex: 'tokens',
-                  width: 220,
                   render: (tokens: number, row) => {
                     if (!(tokens > 0)) {
                       return <span className="context-window-unknown">未知</span>;
                     }
-                    const sourceLabel = SOURCE_LABELS[row.source]?.text || '';
                     const exact = tokens.toLocaleString('en-US');
                     return (
-                      <div className="context-window-cell">
-                        <div className="context-window-main">
-                          <span className="context-window-k" title={exact + ' tokens'}>{formatContextWindowK(tokens)}</span>
-                          {sourceLabel && sourceLabel !== '未知' ? (
-                            <Tag color={SOURCE_LABELS[row.source]?.color || 'default'} className="context-window-source">
-                              {sourceLabel}
-                            </Tag>
-                          ) : null}
-                        </div>
+                      <span className="context-window-cell">
+                        <span className="context-window-k">{formatContextWindowK(tokens)}</span>
                         <span className="context-window-exact">{exact}</span>
-                      </div>
+                        {row.source === 'override' ? <span className="context-window-manual">手动</span> : null}
+                      </span>
                     );
                   }
                 },
                 {
                   title: '',
                   key: 'action',
-                  width: 90,
+                  width: 80,
+                  align: 'right' as const,
                   render: (_, row) => (
                     <Button type="link" size="small" onClick={() => pickForEdit(row)}>设置</Button>
                   )

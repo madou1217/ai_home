@@ -404,6 +404,14 @@ func (g pickerFrameGeometry) actionLine(state *pickerState) string {
 		left += p.dim("无选中会话")
 	}
 	right := p.dim("1-9 跳项目分组 · ? 查看全部键位")
+	if row := state.current(); row != nil {
+		if fact, ok := state.usageFacts[strings.TrimSpace(row.AccountRef)]; ok {
+			right = formatPickerUsageSummary(fact, p)
+			if g.bodyWidth >= 120 {
+				right += "  " + p.dim("· ? 键位")
+			}
+		}
+	}
 	return g.wrap(joinLeftRight(left, right, g.bodyWidth), barBG)
 }
 
@@ -727,6 +735,10 @@ func buildPickerFrame(state *pickerState, labels map[string]string, width int) (
 			}
 			for _, dl := range detailLines {
 				lines = append(lines, geo.wrap(p.seg(dl, p.fgPrefix([3]int{215, 224, 236}, 252, 37), false), ""))
+			}
+			if fact, ok := state.usageFacts[strings.TrimSpace(row.AccountRef)]; ok {
+				qLine := "  额度余量: " + fact.label + " 余 " + fmt.Sprintf("%.0f", fact.remainPct) + "%"
+				lines = append(lines, geo.wrap(p.seg(qLine, p.fgPrefix([3]int{176, 210, 200}, 114, 36), false), ""))
 			}
 		}
 	}

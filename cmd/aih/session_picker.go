@@ -58,6 +58,8 @@ type pickerState struct {
 	// help 表示 ? 键打开的键位速查面板（模态展示，Esc/? 关闭）。
 	help   bool
 	labels map[string]string
+	// usageFacts 缓存本地已有的账号额度余量快照（仅主循环读写，无数据则不渲染）。
+	usageFacts map[string]pickerUsageFact
 	// tabCandidates 非 nil 且 tabIndex >= 0 表示正处于连续 Tab 循环中，其它按键即重置。
 	tabCandidates []string
 	tabIndex      int
@@ -886,7 +888,30 @@ func runSessionPicker(
 		}()
 	}
 
+	aiHomeDir, _ := resolveAIHomeDir(runtime)
+	usageCh := make(chan map[string]pickerUsageFact, 1)
+	usageInFlight := false
+	requestUsageRefresh := func() {
+		if usageInFlight || strings.TrimSpace(aiHomeDir) == "" {
+			return
+		}
+		usageInFlight = true
+		rowsSnapshot := append([]persistent.SessionRow(nil), state.rows...)
+		go func() {
+			uCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			facts := loadPickerUsageFacts(uCtx, aiHomeDir, rowsSnapshot)
+			select {
+			case usageCh <- facts:
+			default:
+			}
+		}()
+	}
+
 	requestRefresh()
+	requestUsageRefresh()
+	usageTicker := time.NewTicker(15 * time.Second)
+	defer usageTicker.Stop()
 	draw()
 	for {
 		select {
@@ -992,6 +1017,12 @@ func runSessionPicker(
 			}
 		case <-refreshTicker.C:
 			requestRefresh()
+		case <-usageTicker.C:
+			requestUsageRefresh()
+		case facts := <-usageCh:
+			usageInFlight = false
+			state.usageFacts = facts
+			draw()
 		case refreshed := <-refreshCh:
 			refreshInFlight = false
 			state.loading = false
@@ -1007,6 +1038,7 @@ func runSessionPicker(
 			state.rows = state.filterDismissedRows(refreshed)
 			state.selectByKey(selectedKey)
 			state.syncActiveProject()
+			requestUsageRefresh()
 			if state.confirm != nil && state.confirm.action == pickerClose {
 				if current := state.current(); current == nil || sessionRowKey(*current) != state.confirm.rowKey {
 					state.clearConfirm()

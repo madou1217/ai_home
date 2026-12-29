@@ -597,8 +597,8 @@ func (p *hostUsageScanPort) ScanUsage(ctx context.Context, _ usagedaemons.UsageS
 	if err != nil {
 		return usagedaemons.UsageScanResult{}, err
 	}
-	// 后台周期扫描直连类本地会话库（agy 与 codebuddy 家族）：它们不经过网关账本，
-	// 若不在这里定期扫描，原生用量只能等用户手动点「扫描本地会话」才会入库。
+	// 后台周期扫描全部声明 usage_scan 能力的本地会话源：直连/原生 CLI 会话不经网关账本，
+	// 此前后台从不跑 ScanModelUsageSources，导致 kimi/opencode/cline/gemini/qoder 等原生用量断更。
 	nativeSummary := map[string]any{}
 	nativeRecords := 0
 	if p.usageStore != nil && strings.TrimSpace(p.hostHomeDir) != "" {
@@ -608,18 +608,15 @@ func (p *hostUsageScanPort) ScanUsage(ctx context.Context, _ usagedaemons.UsageS
 			Store:        p.usageStore,
 			AccountStore: p.accountStore,
 			Catalog:      p.catalog,
-			Providers:    []string{"agy", "codebuddy", "codebuddycn", "workbuddy", "workbuddycn"},
-			ProviderIDs:  catalogProviderIDs(p.catalog),
-			Now:          p.now,
+			// Providers 留空：扫描所有声明 usage_scan 能力的 Provider，一次调用内家族共享根自动去重。
+			Providers:   nil,
+			ProviderIDs: catalogProviderIDs(p.catalog),
+			Now:         p.now,
 		})
 		if scanErr != nil {
 			nativeSummary["error"] = scanErr.Error()
 		} else {
-			for _, prov := range []string{"agy", "codebuddy", "codebuddycn", "workbuddy", "workbuddycn"} {
-				entry, ok := res.Providers[prov]
-				if !ok {
-					continue
-				}
+			for prov, entry := range res.Providers {
 				nativeRecords += entry.Records
 				item := map[string]any{
 					"files":   entry.Files,

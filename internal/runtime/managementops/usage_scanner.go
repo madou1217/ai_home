@@ -180,7 +180,8 @@ func ScanModelUsageSources(ctx context.Context, opts ScanUsageOptions) (UsageSca
 		geminiRoot := filepath.Join(geminiDir, "tmp")
 		chatsMarker := string(filepath.Separator) + "chats" + string(filepath.Separator)
 		files := listFilesRecursive(geminiRoot, func(full, name string) bool {
-			return strings.HasSuffix(name, ".json") && strings.Contains(full, chatsMarker)
+			isChatExt := strings.HasSuffix(name, ".json") || strings.HasSuffix(name, ".jsonl")
+			return isChatExt && strings.Contains(full, chatsMarker)
 		})
 		rawProviders["gemini"] = scanProviderFiles(files, -1, func(filePath string, _ int64) (fileScanOutcome, error) {
 			return scanGeminiFile(ctx, opts.Store, filePath, geminiDir)
@@ -2681,6 +2682,61 @@ func scanQoderSessionFile(ctx context.Context, store *UsageStore, qf qoderFile) 
 
 // ---------- Gemini scanner ----------
 
+// readGeminiSessionMessages 同时读取旧版单 JSON 文档与新版 JSONL 会话日志（/chats/*.jsonl）。
+// JSONL 首行是 {sessionId, projectHash, startTime, lastUpdated, kind} 头，后续每行是消息或 $set 元数据补丁。
+func readGeminiSessionMessages(filePath string) (map[string]any, []any) {
+	if strings.HasSuffix(filePath, ".jsonl") {
+		payload := map[string]any{}
+		var msgs []any
+		f, err := os.Open(filePath)
+		if err != nil {
+			return nil, nil
+		}
+		defer func() { _ = f.Close() }()
+		scanner := bufio.NewScanner(f)
+		scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if line == "" {
+				continue
+			}
+			entry := safeParseJSONMap(line)
+			if entry == nil {
+				continue
+			}
+			if setMap := mapVal(entry, "$set"); setMap != nil {
+				if lu, ok := setMap["lastUpdated"]; ok {
+					payload["lastUpdated"] = lu
+				}
+				continue
+			}
+			if sid := strVal(entry, "sessionId"); sid != "" {
+				if _, exists := payload["sessionId"]; !exists {
+					payload["sessionId"] = sid
+					if st, ok := entry["startTime"]; ok {
+						payload["startTime"] = st
+					}
+					if lu, ok := entry["lastUpdated"]; ok {
+						payload["lastUpdated"] = lu
+					}
+				}
+				continue
+			}
+			if strVal(entry, "type") != "" {
+				msgs = append(msgs, entry)
+			}
+		}
+		payload["messages"] = msgs
+		return payload, msgs
+	}
+	payload := readJSONFileMap(filePath)
+	var msgs []any
+	if payload != nil {
+		msgs, _ = payload["messages"].([]any)
+	}
+	return payload, msgs
+}
+
 func scanGeminiFile(ctx context.Context, store *UsageStore, filePath, geminiDir string) (fileScanOutcome, error) {
 	stat, err := os.Stat(filePath)
 	if err != nil {
@@ -2694,11 +2750,7 @@ func scanGeminiFile(ctx context.Context, store *UsageStore, filePath, geminiDir 
 	if stat.Size() <= currentState.Size && mtimeMS <= contextFloat64(currentState.ScanContext, "mtimeMs") {
 		return fileScanOutcome{}, nil
 	}
-	payload := readJSONFileMap(filePath)
-	var msgs []any
-	if payload != nil {
-		msgs, _ = payload["messages"].([]any)
-	}
+	payload, msgs := readGeminiSessionMessages(filePath)
 	if len(msgs) == 0 {
 		_ = store.SetFileState(ctx, filePath, UsageFileState{
 			Size:        stat.Size(),
@@ -2808,6 +2860,7 @@ func scanGeminiFile(ctx context.Context, store *UsageStore, filePath, geminiDir 
 	if err != nil {
 		return fileScanOutcome{}, err
 	}
+	deltaPrompts := maxInt64Zero(int64(promptCount) - contextInt64(currentState.ScanContext, "promptCount"))
 	if sessionID != "" && (len(records) > 0 || promptCount > 0 || cwd != "") {
 		if _, err := store.UpsertSessions(ctx, []UsageSessionInput{{
 			Provider:    "gemini",
@@ -2816,7 +2869,7 @@ func scanGeminiFile(ctx context.Context, store *UsageStore, filePath, geminiDir 
 			CWD:         cwd,
 			StartedAtMS: startedAtMS,
 			UpdatedAtMS: updatedAtMS,
-			PromptCount: promptCount,
+			PromptCount: int(deltaPrompts),
 		}}); err != nil {
 			return fileScanOutcome{}, err
 		}
@@ -2827,6 +2880,7 @@ func scanGeminiFile(ctx context.Context, store *UsageStore, filePath, geminiDir 
 		ScanContext: map[string]any{
 			"mtimeMs":     mtimeMS,
 			"sessionId":   sessionID,
+			"promptCount": promptCount,
 			"updatedAtMs": updatedAtMS,
 		},
 	}); err != nil {
@@ -2889,7 +2943,7 @@ func scanKimiProvider(ctx context.Context, store *UsageStore, hostHomeDir, aiHom
 
 	for _, tgt := range targets {
 		if tgt.SessionsRoot == "" || !pathExists(tgt.SessionsRoot) {
-			discErrors++
+			// 本机未使用过该账号/宿主 Kimi 目录是常态，不算扫描错误。
 			continue
 		}
 		physRoot := resolvePhysicalPath(tgt.SessionsRoot)
@@ -3287,67 +3341,6 @@ func scanKimiFile(
 
 // ---------- OpenCode SQLite dual-layout scanner ----------
 
-type opencodeLayout struct {
-	ID           string
-	SessionTable string
-	MessageTable string
-	TypeColumn   string
-}
-
-var opencodeLayouts = []opencodeLayout{
-	{ID: "session_v2", SessionTable: "session_v2", MessageTable: "session_message", TypeColumn: "type"},
-	{ID: "session_legacy", SessionTable: "session", MessageTable: "message", TypeColumn: ""},
-}
-
-type opencodeMessageRow struct {
-	LayoutPriority   int
-	MessageID        string
-	SessionID        string
-	MessageType      string
-	MessageCreatedAt int64
-	MessageUpdatedAt int64
-	MessageData      string
-	SessionDirectory string
-	SessionPath      string
-	SessionTitle     string
-	SessionModel     string
-	SessionVersion   string
-	SessionStartedAt int64
-	SessionUpdatedAt int64
-	ProjectWorktree  string
-	ProjectName      string
-}
-
-func discoverOpenCodeUsageFiles(hostHomeDir, aiHomeDir string) []string {
-	var files []string
-	seen := make(map[string]struct{})
-	addCandidate := func(cand string) {
-		if cand == "" || !pathExists(cand) {
-			return
-		}
-		real := resolvePhysicalPath(cand)
-		if _, ok := seen[real]; ok {
-			return
-		}
-		st, err := os.Stat(cand)
-		if err != nil || !st.Mode().IsRegular() {
-			return
-		}
-		seen[real] = struct{}{}
-		files = append(files, cand)
-	}
-	addCandidate(filepath.Join(append([]string{hostHomeDir}, append(providerroot.NativeRoot("opencode"), "opencode.db")...)...))
-	if aiHomeDir != "" {
-		projRoot := filepath.Join(aiHomeDir, "run", "auth-projections", "opencode")
-		for _, f := range listFilesRecursive(projRoot, func(_ string, name string) bool {
-			return opencodeDBPatternRe.MatchString(name)
-		}) {
-			addCandidate(f)
-		}
-	}
-	return files
-}
-
 func readSQLiteDBChangeFingerprint(dbPath string) (size int64, mtimeMS float64) {
 	for _, cand := range []string{dbPath, dbPath + "-wal"} {
 		st, err := os.Stat(cand)
@@ -3365,345 +3358,8 @@ func readSQLiteDBChangeFingerprint(dbPath string) (size int64, mtimeMS float64) 
 
 func sqliteHasTable(ctx context.Context, db *sql.DB, tableName string) bool {
 	var name string
-	err := db.QueryRowContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1`, tableName).Scan(&name)
+	err := db.QueryRowContext(ctx, "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1", tableName).Scan(&name)
 	return err == nil && name != ""
-}
-
-func scanOpenCodeFile(ctx context.Context, store *UsageStore, filePath string, nowFn func() time.Time) (fileScanOutcome, error) {
-	if !pathExists(filePath) {
-		return fileScanOutcome{}, nil
-	}
-	fpSize, fpMtime := readSQLiteDBChangeFingerprint(filePath)
-	currentState, err := store.GetFileState(ctx, filePath)
-	if err != nil {
-		return fileScanOutcome{}, err
-	}
-	if fpSize <= currentState.Size && fpMtime <= contextFloat64(currentState.ScanContext, "mtimeMs") {
-		return fileScanOutcome{}, nil
-	}
-
-	dsn := buildReadOnlySQLiteDSN(filePath)
-	db, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		return fileScanOutcome{}, err
-	}
-	defer func() { _ = db.Close() }()
-	_, _ = db.ExecContext(ctx, `PRAGMA query_only = ON`)
-
-	hasProj := sqliteHasTable(ctx, db, "project")
-	mergedRows := make(map[string]opencodeMessageRow)
-	var anonymousRows []opencodeMessageRow
-
-	for layoutIdx, layout := range opencodeLayouts {
-		if !sqliteHasTable(ctx, db, layout.SessionTable) || !sqliteHasTable(ctx, db, layout.MessageTable) {
-			continue
-		}
-		typeCol := "NULL AS message_type"
-		if layout.TypeColumn != "" {
-			typeCol = layout.MessageTable + "." + layout.TypeColumn + " AS message_type"
-		}
-		projSelect := "NULL AS project_worktree, NULL AS project_name"
-		projJoin := ""
-		if hasProj {
-			projSelect = "project.worktree AS project_worktree, project.name AS project_name"
-			projJoin = " LEFT JOIN project ON project.id = " + layout.SessionTable + ".project_id"
-		}
-		q := fmt.Sprintf(`
-			SELECT
-				%s.id AS message_id,
-				%s.session_id AS session_id,
-				%s,
-				%s.time_created AS message_time_created,
-				%s.time_updated AS message_time_updated,
-				%s.data AS message_data,
-				%s.directory AS session_directory,
-				%s.path AS session_path,
-				%s.title AS session_title,
-				%s.model AS session_model,
-				%s.version AS session_version,
-				%s.time_created AS session_time_created,
-				%s.time_updated AS session_time_updated,
-				%s
-			FROM %s
-			LEFT JOIN %s ON %s.id = %s.session_id%s
-			ORDER BY %s.time_created ASC, %s.id ASC`,
-			layout.MessageTable, layout.MessageTable, typeCol,
-			layout.MessageTable, layout.MessageTable, layout.MessageTable,
-			layout.SessionTable, layout.SessionTable, layout.SessionTable,
-			layout.SessionTable, layout.SessionTable, layout.SessionTable,
-			layout.SessionTable, projSelect,
-			layout.MessageTable, layout.SessionTable, layout.SessionTable,
-			layout.MessageTable, projJoin,
-			layout.MessageTable, layout.MessageTable,
-		)
-		rows, qErr := db.QueryContext(ctx, q)
-		if qErr != nil {
-			continue
-		}
-		for rows.Next() {
-			var msgID, sessID, msgType, msgData, sessDir, sessPath, sessTitle, sessModel, sessVer, projWorktree, projName sql.NullString
-			var msgCreated, msgUpdated, sessCreated, sessUpdated sql.NullInt64
-			if sErr := rows.Scan(
-				&msgID, &sessID, &msgType, &msgCreated, &msgUpdated, &msgData,
-				&sessDir, &sessPath, &sessTitle, &sessModel, &sessVer, &sessCreated, &sessUpdated,
-				&projWorktree, &projName,
-			); sErr != nil {
-				continue
-			}
-			row := opencodeMessageRow{
-				LayoutPriority:   layoutIdx,
-				MessageID:        strings.TrimSpace(msgID.String),
-				SessionID:        strings.TrimSpace(sessID.String),
-				MessageType:      strings.TrimSpace(msgType.String),
-				MessageCreatedAt: msgCreated.Int64,
-				MessageUpdatedAt: msgUpdated.Int64,
-				MessageData:      msgData.String,
-				SessionDirectory: strings.TrimSpace(sessDir.String),
-				SessionPath:      strings.TrimSpace(sessPath.String),
-				SessionTitle:     strings.TrimSpace(sessTitle.String),
-				SessionModel:     strings.TrimSpace(sessModel.String),
-				SessionVersion:   strings.TrimSpace(sessVer.String),
-				SessionStartedAt: sessCreated.Int64,
-				SessionUpdatedAt: sessUpdated.Int64,
-				ProjectWorktree:  strings.TrimSpace(projWorktree.String),
-				ProjectName:      strings.TrimSpace(projName.String),
-			}
-			if row.MessageID == "" {
-				anonymousRows = append(anonymousRows, row)
-				continue
-			}
-			prev, exists := mergedRows[row.MessageID]
-			if !exists {
-				mergedRows[row.MessageID] = row
-				continue
-			}
-			wNew := openCodeRowWeight(row.MessageData)
-			wPrev := openCodeRowWeight(prev.MessageData)
-			if wNew > wPrev || (wNew == wPrev && row.LayoutPriority < prev.LayoutPriority) {
-				mergedRows[row.MessageID] = row
-			}
-		}
-		_ = rows.Close()
-	}
-
-	allRows := make([]opencodeMessageRow, 0, len(mergedRows)+len(anonymousRows))
-	for _, r := range mergedRows {
-		allRows = append(allRows, r)
-	}
-	allRows = append(allRows, anonymousRows...)
-	sort.Slice(allRows, func(i, j int) bool {
-		if allRows[i].MessageCreatedAt != allRows[j].MessageCreatedAt {
-			return allRows[i].MessageCreatedAt < allRows[j].MessageCreatedAt
-		}
-		return allRows[i].MessageID < allRows[j].MessageID
-	})
-
-	sessionsByID := make(map[string]*UsageSessionInput)
-	var records []UsageRecordInput
-	var promptEvents []UsagePromptEventInput
-
-	for idx, row := range allRows {
-		sid := row.SessionID
-		if sid == "" {
-			continue
-		}
-		data := safeParseJSONMap(row.MessageData)
-		tsMS := toTimestampMS(row.MessageCreatedAt)
-		if tsMS == 0 {
-			tsMS = toTimestampMS(row.MessageUpdatedAt)
-		}
-		cwd := row.SessionDirectory
-		if cwd == "" {
-			cwd = row.SessionPath
-		}
-		if cwd == "" {
-			cwd = row.ProjectWorktree
-		}
-		projFallback := row.ProjectName
-		if projFallback == "" {
-			projFallback = row.SessionTitle
-		}
-		sess := sessionsByID[sid]
-		if sess == nil {
-			sess = &UsageSessionInput{
-				Provider:    "opencode",
-				SessionID:   sid,
-				CWD:         cwd,
-				Project:     inferProjectFromCwd(cwd, projFallback),
-				StartedAtMS: toTimestampMS(row.SessionStartedAt),
-				UpdatedAtMS: toTimestampMS(row.SessionUpdatedAt),
-			}
-			sessionsByID[sid] = sess
-		}
-		if tsMS > 0 {
-			if sess.StartedAtMS == 0 || tsMS < sess.StartedAtMS {
-				sess.StartedAtMS = tsMS
-			}
-			if tsMS > sess.UpdatedAtMS {
-				sess.UpdatedAtMS = tsMS
-			}
-		}
-
-		role := strings.ToLower(row.MessageType)
-		if role == "" {
-			role = strings.ToLower(strVal(data, "role"))
-		}
-		if role == "user" {
-			sess.PromptCount++
-			if tsMS > 0 {
-				ek := fmt.Sprintf("opencode:file:%s:%d:prompt:%s", StableHash(filePath), idx, StableHash(strconv.FormatInt(row.MessageCreatedAt, 10)))
-				if row.MessageID != "" {
-					ek = "opencode:prompt:" + row.MessageID
-				}
-				promptEvents = append(promptEvents, UsagePromptEventInput{
-					Provider:    "opencode",
-					SessionID:   sid,
-					TimestampMS: tsMS,
-					EventKey:    ek,
-				})
-			}
-			continue
-		}
-		if role != "assistant" && role != "compaction" {
-			continue
-		}
-		inTok, outTok, reasTok, crTok, cwTok, totalTok := extractOpenCodeTokens(data)
-		if inTok == 0 && outTok == 0 && reasTok == 0 && crTok == 0 && cwTok == 0 && totalTok == 0 {
-			continue
-		}
-		model := parseOpenCodeMessageModel(data, row.SessionModel)
-		if model == "" || model == "<synthetic>" || model == "delivery-mirror" {
-			continue
-		}
-		ek := fmt.Sprintf("opencode:file:%s:%d:usage:%s", StableHash(filePath), idx, StableHash(strconv.FormatInt(tsMS, 10)))
-		if row.MessageID != "" {
-			ek = "opencode:message:" + row.MessageID
-		}
-		records = append(records, UsageRecordInput{
-			EventKey:                 ek,
-			Provider:                 "opencode",
-			SourceKind:               "session_db",
-			SessionID:                sid,
-			Model:                    model,
-			InputTokens:              maxInt64Zero(inTok - crTok),
-			OutputTokens:             outTok,
-			CacheReadInputTokens:     crTok,
-			CacheCreationInputTokens: cwTok,
-			ReasoningOutputTokens:    reasTok,
-			TotalTokens:              totalTok,
-			TimestampMS:              tsMS,
-			Project:                  sess.Project,
-			CWD:                      sess.CWD,
-		})
-	}
-
-	ins, err := store.InsertUsageBatch(ctx, records)
-	if err != nil {
-		return fileScanOutcome{}, err
-	}
-	pIns, err := store.InsertPromptEvents(ctx, promptEvents)
-	if err != nil {
-		return fileScanOutcome{}, err
-	}
-	if len(sessionsByID) > 0 {
-		sessList := make([]UsageSessionInput, 0, len(sessionsByID))
-		for _, s := range sessionsByID {
-			sessList = append(sessList, *s)
-		}
-		if _, err := store.UpsertSessions(ctx, sessList); err != nil {
-			return fileScanOutcome{}, err
-		}
-	}
-	if err := store.SetFileState(ctx, filePath, UsageFileState{
-		Size:   fpSize,
-		Offset: fpSize,
-		ScanContext: map[string]any{
-			"mtimeMs":      fpMtime,
-			"recordsCount": len(records),
-			"updatedAtMs":  nowFn().UnixMilli(),
-		},
-	}); err != nil {
-		return fileScanOutcome{}, err
-	}
-	return fileScanOutcome{Records: ins, Prompts: pIns}, nil
-}
-
-func openCodeRowWeight(rawData string) int64 {
-	_, _, _, _, _, tot := extractOpenCodeTokens(safeParseJSONMap(rawData))
-	return tot
-}
-
-func extractOpenCodeTokens(data map[string]any) (in, out, reason, cacheRead, cacheWrite, total int64) {
-	if data == nil {
-		return
-	}
-	tokens := mapVal(data, "tokens")
-	cache := mapVal(tokens, "cache")
-	in = int64FromMap(tokens, "input", "prompt_tokens", "input_tokens")
-	if in == 0 {
-		in = int64FromMap(data, "input_tokens")
-	}
-	out = int64FromMap(tokens, "output", "completion_tokens", "output_tokens")
-	if out == 0 {
-		out = int64FromMap(data, "output_tokens")
-	}
-	reason = int64FromMap(tokens, "reasoning", "reasoning_tokens")
-	if reason == 0 {
-		reason = int64FromMap(data, "reasoning_tokens")
-	}
-	cacheRead = int64FromMap(cache, "read")
-	if cacheRead == 0 {
-		cacheRead = int64FromMap(tokens, "cache_read", "cache_read_tokens")
-	}
-	if cacheRead == 0 {
-		cacheRead = int64FromMap(data, "cache_read_tokens")
-	}
-	cacheWrite = int64FromMap(cache, "write")
-	if cacheWrite == 0 {
-		cacheWrite = int64FromMap(tokens, "cache_write", "cache_write_tokens")
-	}
-	if cacheWrite == 0 {
-		cacheWrite = int64FromMap(data, "cache_write_tokens")
-	}
-	total = int64FromMap(tokens, "total", "total_tokens")
-	if total == 0 {
-		total = int64FromMap(data, "total_tokens")
-	}
-	if total == 0 {
-		total = in + out + reason + cacheRead + cacheWrite
-	}
-	return
-}
-
-func parseOpenCodeMessageModel(data map[string]any, sessionModelRaw string) string {
-	joinProvModel := func(prov, model string) string {
-		if prov != "" && model != "" && !strings.HasPrefix(model, prov+"/") {
-			return prov + "/" + model
-		}
-		return model
-	}
-	if mid := strVal(data, "modelID"); mid != "" {
-		return joinProvModel(strVal(data, "providerID"), mid)
-	}
-	if data != nil {
-		if mStr, ok := data["model"].(string); ok && strings.TrimSpace(mStr) != "" {
-			return strings.TrimSpace(mStr)
-		}
-		if mMap := mapVal(data, "model"); mMap != nil {
-			if mid := strVal(mMap, "id", "modelID", "modelId"); mid != "" {
-				return joinProvModel(strVal(mMap, "providerID", "providerId"), mid)
-			}
-		}
-	}
-	if sessionModelRaw != "" {
-		if smMap := safeParseJSONMap(sessionModelRaw); smMap != nil {
-			if mid := strVal(smMap, "id", "modelID"); mid != "" {
-				return joinProvModel(strVal(smMap, "providerID", "providerId"), mid)
-			}
-		}
-		return strings.TrimSpace(sessionModelRaw)
-	}
-	return ""
 }
 
 // ---------- Zcode scanner ----------

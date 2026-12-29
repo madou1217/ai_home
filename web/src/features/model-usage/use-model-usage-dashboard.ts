@@ -68,10 +68,8 @@ export function useModelUsageDashboard() {
   const { section, selectSection, rangeMode, range, provider, model, filterError,
     changeRange, changeProvider, changeModel, openLedger, resetFilters } = useUsageFilters();
   const overview = section === 'overview';
-  // agy / codebuddy 家族原生 CLI 会话主要走直连本地记录；筛到这些来源且未显式选 scope 时默认看「含本地会话」。
-  const nativeFirstProviders = ['agy', 'codebuddy', 'codebuddycn', 'workbuddy', 'workbuddycn'];
-  const defaultSource = nativeFirstProviders.includes(String(provider || '').toLowerCase()) ? 'combined' : 'gateway';
-  const [source, selectSource] = useUrlTab(['gateway', 'combined'] as const, defaultSource, 'scope');
+  // 默认展示「含本地会话」合并口径，避免直连原生 CLI 用量被「仅网关」隐藏；手动选「仅网关」写 URL scope=gateway 依然生效。
+  const [source, selectSource] = useUrlTab(['gateway', 'combined'] as const, 'combined', 'scope');
   const gatewayOnly = !overview || source === 'gateway';
   const scope = useRef(activeScope()).current;
   const query = useMemo(() => ({

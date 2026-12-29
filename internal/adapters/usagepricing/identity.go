@@ -42,6 +42,15 @@ var billingAliases = map[string]BillingAlias{
 		ModelID:          "gemini-3.5-flash",
 		ProviderPrefixes: []string{"google/", "google-vertex/", "github-copilot/"},
 	},
+	// Kimi Code CLI 本地 transcript 里的模型名带 kimi-code/ 命名空间与上下文后缀。
+	"kimi-code/k3": {
+		ModelID:          "kimi-k3",
+		ProviderPrefixes: []string{"moonshotai/"},
+	},
+	"kimi-code/k3-256k": {
+		ModelID:          "kimi-k3",
+		ProviderPrefixes: []string{"moonshotai/"},
+	},
 	// agy 本地会话里的 response_model 写作 gemini-4-helium，models.dev 目录键是 gemini-helium。
 	"gemini-4-helium": {
 		ModelID:          "gemini-helium",

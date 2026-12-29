@@ -256,16 +256,32 @@ func (r *TimelineImportRepository) Import(ctx context.Context, sessionID string,
 	if drafts == nil {
 		return nil, NewError("chat_history_events_invalid", http.StatusUnprocessableEntity, nil)
 	}
+	// Resolve cross-session event owners before acquiring db.mu / SQLite write lock:
+	// cold archive scans must never run inside an open write transaction.
+	ids := make([]string, 0, len(drafts))
+	for _, draft := range drafts {
+		if evID := strings.TrimSpace(draft.EventID); evID != "" {
+			ids = append(ids, evID)
+		}
+	}
+	owners, err := r.db.eventLog.findEventOwners(sessionID, ids, true)
+	if err != nil {
+		return nil, err
+	}
 	var res *ImportResult
-	err := r.db.withTx(ctx, func(tx *sql.Tx) error {
+	err = r.db.withTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		res, err = r.importInTx(ctx, tx, sessionID, drafts)
+		res, err = r.importInTxWithOwners(ctx, tx, sessionID, drafts, owners)
 		return err
 	})
 	return res, err
 }
 
 func (r *TimelineImportRepository) importInTx(ctx context.Context, tx *sql.Tx, sessionID string, drafts []EventDraft) (*ImportResult, error) {
+	return r.importInTxWithOwners(ctx, tx, sessionID, drafts, nil)
+}
+
+func (r *TimelineImportRepository) importInTxWithOwners(ctx context.Context, tx *sql.Tx, sessionID string, drafts []EventDraft, owners map[string]string) (*ImportResult, error) {
 	id, err := RequiredText(sessionID, "chat_session_id_required")
 	if err != nil {
 		return nil, err
@@ -283,23 +299,33 @@ func (r *TimelineImportRepository) importInTx(ctx context.Context, tx *sql.Tx, s
 		return nil, err
 	}
 
+	if owners == nil {
+		ids := make([]string, 0, len(drafts))
+		for _, draft := range drafts {
+			if evID := strings.TrimSpace(draft.EventID); evID != "" {
+				ids = append(ids, evID)
+			}
+		}
+		owners, err = r.db.eventLog.findEventOwners(id, ids, true)
+		if err != nil {
+			return nil, err
+		}
+	}
 	protected, err := stageImportConflicts(ctx, r.db.eventLog, session, drafts)
 	if err != nil {
 		return nil, err
 	}
 	imported := make([]EventEnvelope, 0)
 	skipped := 0
+	batchAppended := make(map[string]bool, len(drafts))
 	for _, draft := range drafts {
 		evID := strings.TrimSpace(draft.EventID)
 		if evID == "" {
 			return nil, NewError("chat_history_event_id_required", http.StatusUnprocessableEntity, nil)
 		}
-		owner, err := r.db.eventLog.findEventOwner(id, evID, true)
-		if err != nil {
-			return nil, err
-		}
-		if owner != "" {
-			if owner != id {
+		owner := owners[evID]
+		if owner != "" || batchAppended[evID] {
+			if owner != "" && owner != id {
 				return nil, NewError("chat_history_event_conflict", http.StatusConflict, map[string]any{"eventId": evID})
 			}
 			skipped++
@@ -321,6 +347,7 @@ func (r *TimelineImportRepository) importInTx(ctx context.Context, tx *sql.Tx, s
 		if err != nil {
 			return nil, err
 		}
+		batchAppended[evID] = true
 		imported = append(imported, ev)
 	}
 	return &ImportResult{Events: imported, Skipped: skipped}, nil

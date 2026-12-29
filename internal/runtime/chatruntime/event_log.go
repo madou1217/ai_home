@@ -917,18 +917,51 @@ func (el *EventLog) putCacheLocked(sessionID string, events []EventEnvelope) {
 }
 
 func (el *EventLog) findEventOwner(currentSessionID, eventID string, includeTx bool) (string, error) {
-	if el == nil || eventID == "" {
-		return "", nil
-	}
-	events, err := el.readSession(currentSessionID, includeTx)
+	owners, err := el.findEventOwners(currentSessionID, []string{eventID}, includeTx)
 	if err != nil {
 		return "", err
 	}
-	for _, ev := range events {
-		if ev.EventID == eventID {
-			return currentSessionID, nil
+	return owners[eventID], nil
+}
+
+// findEventOwners resolves owners for a batch of candidate IDs in one pass per
+// source instead of rescanning every on-disk archive once per imported event.
+// Callers should prefer invoking it before opening a SQLite write transaction.
+func (el *EventLog) findEventOwners(currentSessionID string, eventIDs []string, includeTx bool) (map[string]string, error) {
+	found := make(map[string]string)
+	if el == nil {
+		return found, nil
+	}
+	remaining := make(map[string]bool)
+	for _, id := range eventIDs {
+		id = strings.TrimSpace(id)
+		if id != "" {
+			remaining[id] = true
 		}
 	}
+	if len(remaining) == 0 {
+		return found, nil
+	}
+	record := func(sid, id string) {
+		if remaining[id] {
+			found[id] = sid
+			delete(remaining, id)
+		}
+	}
+
+	events, err := el.readSession(currentSessionID, includeTx)
+	if err != nil {
+		return nil, err
+	}
+	for _, ev := range events {
+		if remaining[ev.EventID] {
+			record(currentSessionID, ev.EventID)
+		}
+	}
+	if len(remaining) == 0 {
+		return found, nil
+	}
+
 	checked := map[string]bool{currentSessionID: true}
 	el.mu.RLock()
 	if includeTx && el.tx != nil {
@@ -938,17 +971,15 @@ func (el *EventLog) findEventOwner(currentSessionID, eventID string, includeTx b
 			}
 			checked[sid] = true
 			for _, ev := range list {
-				if ev.EventID == eventID {
-					el.mu.RUnlock()
-					return sid, nil
+				if remaining[ev.EventID] {
+					record(sid, ev.EventID)
 				}
 			}
 		}
 		for sid, list := range el.tx.appends {
 			for _, ev := range list {
-				if ev.EventID == eventID {
-					el.mu.RUnlock()
-					return sid, nil
+				if remaining[ev.EventID] {
+					record(sid, ev.EventID)
 				}
 			}
 		}
@@ -958,25 +989,32 @@ func (el *EventLog) findEventOwner(currentSessionID, eventID string, includeTx b
 			continue
 		}
 		checked[sid] = true
-		if _, found := entry.byEventID[eventID]; found {
-			el.mu.RUnlock()
-			return sid, nil
+		for id := range remaining {
+			if _, ok := entry.byEventID[id]; ok {
+				record(sid, id)
+			}
 		}
 	}
 	el.mu.RUnlock()
+	if len(remaining) == 0 {
+		return found, nil
+	}
 
 	entries, err := os.ReadDir(el.dir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return "", nil
+			return found, nil
 		}
-		return "", err
+		return nil, err
 	}
 	checkedBases := make(map[string]bool, len(checked))
 	for sid := range checked {
 		checkedBases[eventLogFileBase(sid)] = true
 	}
 	for _, e := range entries {
+		if len(remaining) == 0 {
+			break
+		}
 		if e.IsDir() {
 			continue
 		}
@@ -985,12 +1023,18 @@ func (el *EventLog) findEventOwner(currentSessionID, eventID string, includeTx b
 			continue
 		}
 		checkedBases[base] = true
-		owner, err := scanFileForEventID(filepath.Join(el.dir, e.Name()), eventID)
-		if err == nil && owner != "" {
-			return owner, nil
+		hits, scanErr := scanFileForEventIDs(filepath.Join(el.dir, e.Name()), remaining)
+		if scanErr != nil {
+			continue
+		}
+		for id, owner := range hits {
+			if owner != "" && remaining[id] {
+				found[id] = owner
+				delete(remaining, id)
+			}
 		}
 	}
-	return "", nil
+	return found, nil
 }
 
 func (el *EventLog) lastTurnBoundary(sessionID string, includeTx bool) (*EventEnvelope, error) {
@@ -1188,35 +1232,59 @@ func peekSessionID(path string) (string, error) {
 }
 
 func scanFileForEventID(path, targetEventID string) (string, error) {
-	f, err := os.Open(path)
+	hits, err := scanFileForEventIDs(path, map[string]bool{targetEventID: true})
 	if err != nil {
 		return "", err
+	}
+	return hits[targetEventID], nil
+}
+
+func scanFileForEventIDs(path string, targets map[string]bool) (map[string]string, error) {
+	found := make(map[string]string)
+	if len(targets) == 0 {
+		return found, nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
 	}
 	defer f.Close()
 	r, closeCodec, err := openDecodedReader(f, detectCodecFromPath(path))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer closeCodec()
-	needle := []byte(`"eventId":"` + targetEventID + `"`)
+	prefix := []byte(`"eventId":"`)
 	br := bufio.NewReaderSize(r, 64*1024)
-	for {
+	remaining := make(map[string]bool, len(targets))
+	for id := range targets {
+		if id != "" {
+			remaining[id] = true
+		}
+	}
+	for len(remaining) > 0 {
 		line, readErr := br.ReadBytes('\n')
-		if bytes.Contains(line, needle) {
-			var head struct {
-				EventID   string `json:"eventId"`
-				SessionID string `json:"sessionId"`
-			}
-			if json.Unmarshal(bytes.TrimSpace(line), &head) == nil && head.EventID == targetEventID {
-				return head.SessionID, nil
+		idx := bytes.Index(line, prefix)
+		if idx >= 0 {
+			rest := line[idx+len(prefix):]
+			end := bytes.IndexByte(rest, '"')
+			if end > 0 && remaining[string(rest[:end])] {
+				var head struct {
+					EventID   string `json:"eventId"`
+					SessionID string `json:"sessionId"`
+				}
+				if json.Unmarshal(bytes.TrimSpace(line), &head) == nil && remaining[head.EventID] {
+					found[head.EventID] = head.SessionID
+					delete(remaining, head.EventID)
+				}
 			}
 		}
 		if errors.Is(readErr, io.EOF) {
 			break
 		}
 		if readErr != nil {
-			return "", readErr
+			return nil, readErr
 		}
 	}
-	return "", nil
+	return found, nil
 }

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/madou1217/ai_home/application/modelcatalogsettings"
 	"github.com/madou1217/ai_home/application/modelsettingssync"
@@ -25,9 +26,14 @@ func (store *Store) reconcileWatchedSettings(ctx context.Context) (modelsettings
 func (store *Store) watchedSettingsUnchanged(ctx context.Context) (modelsettingssync.Result, bool, error) {
 	var empty modelsettingssync.Result
 	// Keep the observed digest, quarantine and in-memory publication ordered
-	// exactly as in applyModelSettings. On contention use normal bounded admission.
-	if !store.routingWrites.TryLock() {
-		return empty, false, nil
+	// exactly as in applyModelSettings. Wait within the bounded budget instead
+	// of immediately escalating to a write transaction on in-process contention.
+	admission, cancel := context.WithTimeout(ctx, modelWriteAdmissionBudget)
+	defer cancel()
+	for !store.routingWrites.TryLock() {
+		if err := waitModelWriter(admission, 25*time.Millisecond); err != nil {
+			return empty, false, modelAdmissionError(ctx)
+		}
 	}
 	defer store.routingWrites.Unlock()
 	if store.modelSettingsDigest == ([32]byte{}) {
@@ -35,10 +41,11 @@ func (store *Store) watchedSettingsUnchanged(ctx context.Context) (modelsettings
 	}
 	// Bound pool admission while holding routingWrites, without shortening
 	// the lifetime of the read transaction after the connection is acquired.
-	admission, cancel := context.WithTimeout(ctx, modelWriteAdmissionBudget)
 	conn, err := store.db.Conn(admission)
-	cancel()
 	if err != nil {
+		if admission.Err() != nil {
+			return empty, false, modelAdmissionError(ctx)
+		}
 		return empty, false, err
 	}
 	defer conn.Close()

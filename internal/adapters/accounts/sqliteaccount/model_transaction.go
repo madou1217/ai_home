@@ -12,7 +12,7 @@ import (
 	"modernc.org/sqlite"
 )
 
-const modelWriteAdmissionBudget = 2 * time.Second
+const modelWriteAdmissionBudget = 6 * time.Second
 
 // modelTransaction retains routingWrites through post-commit publication. Its
 // admission may retry BEGIN only; no model mutation, commit or upstream request

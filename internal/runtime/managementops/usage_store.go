@@ -217,6 +217,7 @@ func NewUsageStore(ctx context.Context, dbPath string, providerIDs []string, now
 	query.Set("_txlock", "immediate")
 	query.Add("_pragma", "busy_timeout(5000)")
 	query.Add("_pragma", "journal_mode(WAL)")
+	query.Add("_pragma", "synchronous(NORMAL)")
 	// Usage scans repeatedly revisit wide-row pages; configure each pooled
 	// connection rather than changing only one borrowed connection's cache.
 	query.Add("_pragma", "cache_size(-8192)")

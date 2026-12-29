@@ -439,6 +439,7 @@ func (store *Store) startModelSettingsWatch(root string) error {
 		}
 		var events <-chan fsnotify.Event = watcher.Events
 		var failures <-chan error = watcher.Errors
+		reconcileFailures := 0
 		for {
 			select {
 			case <-ctx.Done():
@@ -502,10 +503,22 @@ func (store *Store) startModelSettingsWatch(root string) error {
 					if ctx.Err() != nil {
 						return
 					}
+					reconcileFailures++
+					shift := reconcileFailures - 1
+					if shift > 4 {
+						shift = 4
+					}
+					delay := time.Second << shift
+					if delay > 15*time.Second {
+						delay = 15 * time.Second
+					}
 					store.logModelSettings("model_settings_reconcile_failed: %v", err)
-					schedule(time.Second)
-				} else if result.AppliedCount > 0 {
-					store.logModelSettings("model_settings_reconciled: applied_count=%d ignored_stale_count=%d", result.AppliedCount, result.IgnoredStaleCount)
+					schedule(delay)
+				} else {
+					reconcileFailures = 0
+					if result.AppliedCount > 0 {
+						store.logModelSettings("model_settings_reconciled: applied_count=%d ignored_stale_count=%d", result.AppliedCount, result.IgnoredStaleCount)
+					}
 				}
 			}
 		}

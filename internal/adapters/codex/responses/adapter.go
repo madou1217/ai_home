@@ -44,6 +44,8 @@ type Adapter struct {
 	rules configured.Rules
 	// rejections 接收上游拒绝请求的低敏诊断，见 rejection_diagnostic.go。
 	rejections func(UpstreamRejection)
+	// decodeErrors 接收上游响应结构解码失败的低敏诊断，见 decode_diagnostic.go。
+	decodeErrors func(error)
 	// aligner 可选：把请求的推理强度压进目标模型的档位阶梯，见 ObserveEffortLadders。
 	aligner *effortalign.Aligner
 }
@@ -180,6 +182,7 @@ func (adapter *Adapter) Execute(
 	}
 	mediaType, _, err := mime.ParseMediaType(rawMediaType)
 	if err != nil {
+		adapter.observeDecodeError(newDecodeDiagnosticError("media_type", "", "", nil, 0, nil))
 		return malformedAttempt()
 	}
 	switch mediaType {
@@ -210,6 +213,7 @@ func (adapter *Adapter) Execute(
 				string(invocation.Account().Ref()),
 			)
 		}
+		adapter.observeDecodeError(newDecodeDiagnosticError("media_type", mediaType, "", nil, 0, nil))
 		return malformedAttempt()
 	}
 }
@@ -307,6 +311,7 @@ func (adapter *Adapter) executeEventStream(
 			if errors.As(readErr, &upstreamRead) {
 				return incompleteStreamAttempt(upstreamRead.Cause())
 			}
+			adapter.observeDecodeError(newDecodeDiagnosticError("sse_read", "", "", nil, 0, decoder))
 			return malformedAttempt()
 		}
 		if bytes.Equal(bytes.TrimSpace(event.data), []byte("[DONE]")) {
@@ -317,6 +322,7 @@ func (adapter *Adapter) executeEventStream(
 			wireEvent.Type == "" ||
 			event.eventType != "" &&
 				event.eventType != wireEvent.Type {
+			adapter.observeDecodeError(newDecodeDiagnosticError("sse_header", event.eventType, wireEvent.Type, nil, len(event.data), decoder))
 			return malformedAttempt()
 		}
 		if wireEvent.Type == "response.failed" ||
@@ -335,6 +341,7 @@ func (adapter *Adapter) executeEventStream(
 					sinkErr.Cause()
 			}
 			if errors.Is(err, ErrInvalidUpstreamResponse) {
+				adapter.observeDecodeError(newDecodeDiagnosticError("sse_apply", event.eventType, wireEvent.Type, wireEvent.Item, len(event.data), decoder))
 				return malformedAttempt()
 			}
 			return inferencegateway.AttemptResult{}, err
@@ -355,6 +362,7 @@ func (adapter *Adapter) executeJSONResponse(
 ) (inferencegateway.AttemptResult, error) {
 	payload, err := readBoundedJSON(response.Body)
 	if err != nil {
+		adapter.observeDecodeError(newDecodeDiagnosticError("json_body", "", "", nil, 0, nil))
 		return malformedAttempt()
 	}
 	observedResponse := http.Response{
@@ -401,6 +409,7 @@ func (adapter *Adapter) executeJSONResponse(
 	}
 	var wireResponse responseDTO
 	if json.Unmarshal(payload, &wireResponse) != nil {
+		adapter.observeDecodeError(newDecodeDiagnosticError("json_body", "", "", nil, len(payload), nil))
 		return malformedAttempt()
 	}
 	switch wireResponse.Status {
@@ -448,6 +457,7 @@ func (adapter *Adapter) executeJSONResponse(
 			accountRef,
 		)
 	default:
+		adapter.observeDecodeError(newDecodeDiagnosticError("json_status", wireResponse.Status, "", nil, len(payload), nil))
 		return malformedAttempt()
 	}
 }
@@ -467,6 +477,7 @@ func (adapter *Adapter) decodeSingleEvent(
 		if errors.As(err, &sinkErr) {
 			return inferencegateway.AttemptResult{}, sinkErr.Cause()
 		}
+		adapter.observeDecodeError(newDecodeDiagnosticError("json_apply", event.Type, event.Type, event.Item, len(event.Response), decoder))
 		return malformedAttempt()
 	}
 	if !decoder.Terminal() {
@@ -502,6 +513,7 @@ func (adapter *Adapter) observeSSEFailure(
 		},
 	)
 	if err != nil || !observed {
+		adapter.observeDecodeError(newDecodeDiagnosticError("sse_failure_observe", event.eventType, "", nil, len(event.data), nil))
 		return malformedAttempt()
 	}
 	failure, err := newAttemptFailure(classification)

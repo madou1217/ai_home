@@ -184,6 +184,7 @@ func newInferenceComposition(
 	codexAdapter.ObserveRejections(dependencies.codexRejections)
 	codexAdapter.ObserveUpstreamRules(dependencies.upstreamRules)
 	codexAdapter.ObserveEffortLadders(dependencies.effortLadders)
+	codexAdapter.ObserveDecodeErrors(dependencies.upstreamDecodeErrors)
 	// 没有编译期兜底版本：未注入解析器时 Current 返回空串，适配器不下发版本头。
 	var claudeVersions clientversion.Source = clientversion.Static("")
 	if dependencies.claudeVersions != nil {

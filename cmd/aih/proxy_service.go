@@ -13,7 +13,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/autostart"
 )
 
-const defaultProxyLabel = "com.meadeo.ai_home.proxy"
+const defaultProxyLabel = autostart.ProxyServiceLabel
 
 func runProxyServiceCommand(ctx context.Context, args []string, runtime commandRuntime) error {
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
@@ -22,9 +22,9 @@ func runProxyServiceCommand(ctx context.Context, args []string, runtime commandR
 	}
 	action := strings.TrimSpace(args[0])
 	switch action {
-	case "install", "uninstall", "status":
+	case "install", "uninstall", "status", "start", "stop", "restart", "enable", "disable":
 	default:
-		return errors.New("用法: aih proxy service <install|uninstall|status> [options]")
+		return errors.New("用法: aih proxy service <install|uninstall|status|start|stop|restart|enable|disable> [options]")
 	}
 	options, label, err := parseProxyServiceOptions(action, args[1:], runtime)
 	if err != nil {
@@ -101,12 +101,18 @@ func runProxyServiceCommand(ctx context.Context, args []string, runtime commandR
 			return nil
 		}
 		_, _ = fmt.Fprintln(runtime.stdout, "[aih] proxy service uninstalled")
-	case "status":
-		status, statusErr := autostart.StatusFor(ctx, serviceOptions)
-		if statusErr != nil {
-			return statusErr
+	default:
+		var info autostart.ServiceControlInfo
+		var ctlErr error
+		if action == "status" {
+			info, ctlErr = autostart.InspectService(ctx, serviceOptions)
+		} else {
+			info, ctlErr = autostart.ControlService(ctx, serviceOptions, action)
 		}
-		writeProxyServiceStatus(runtime, status, serviceOptions.LogFile, options.json)
+		if ctlErr != nil {
+			return ctlErr
+		}
+		writeProxyServiceControlStatus(runtime, info, serviceOptions.LogFile, options.json)
 	}
 	return nil
 }
@@ -185,6 +191,36 @@ func writeProxyServiceStatus(runtime commandRuntime, status autostart.Status, lo
 	_, _ = fmt.Fprintf(runtime.stdout, "  log: %s\n", logFile)
 }
 
+func writeProxyServiceControlStatus(runtime commandRuntime, info autostart.ServiceControlInfo, logFile string, jsonOutput bool) {
+	if jsonOutput {
+		writeProxyServiceJSON(runtime, map[string]any{
+			"ok":               true,
+			"label":            info.Label,
+			"installed":        info.Installed,
+			"loaded":           info.Loaded,
+			"pid":              info.PID,
+			"file":             info.File,
+			"log":              logFile,
+			"platform":         info.Platform,
+			"backend":          info.Backend,
+			"unitKind":         info.UnitKind,
+			"running":          info.Running,
+			"autoStartEnabled": info.AutoStartEnabled,
+		})
+		return
+	}
+	state := "已停止"
+	if info.Running {
+		state = "运行中"
+	}
+	autoLabel := "自启关闭"
+	if info.AutoStartEnabled {
+		autoLabel = "自启开启"
+	}
+	_, _ = fmt.Fprintf(runtime.stdout, "[aih] proxy service (%s / %s)\n  label: %s\n  state: %s (pid=%d, loaded=%t)\n  autostart: %s\n  file: %s\n  log: %s\n",
+		info.Platform, info.Backend, info.Label, state, info.PID, info.Loaded, autoLabel, info.File, logFile)
+}
+
 func writeProxyServiceJSON(runtime commandRuntime, payload any) {
 	encoded, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
@@ -194,7 +230,8 @@ func writeProxyServiceJSON(runtime commandRuntime, payload any) {
 }
 
 func writeProxyServiceUsage(runtime commandRuntime) {
-	_, _ = fmt.Fprintln(runtime.stdout, "用法: aih proxy service <install|uninstall|status> [--selector ...] [--server URL | --ssh <connectionId>] [--no-socks] [--system --system-service <name>] [--http-port <port>] [--socks-port <port>] [--management-key-file <path>]")
+	_, _ = fmt.Fprintln(runtime.stdout, "用法: aih proxy service <install|uninstall|status|start|stop|restart|enable|disable> [--selector ...] [--http-port <port>] [--socks-port <port>]")
+	_, _ = fmt.Fprintln(runtime.stdout, "start/stop/restart 只管理进程生命周期，enable/disable 只开关登录自启，均保留服务与配置不删除。")
 	_, _ = fmt.Fprintln(runtime.stdout, "install 使用 launchd（macOS）、systemd --user（Linux）或 Windows 登录任务托管 aih proxy serve。")
 	_, _ = fmt.Fprintln(runtime.stdout, "Management Key 默认保存到 <aiHome>/run/proxy/management.key（0600）；可用 --management-key-file 覆盖。")
 	_, _ = fmt.Fprintln(runtime.stdout, "可用 AIH_PROXY_SERVICE_LABEL 覆盖服务名。")

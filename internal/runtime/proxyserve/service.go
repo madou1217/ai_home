@@ -1,39 +1,60 @@
 package proxyserve
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/runtime/autostart"
 )
+
+var (
+	ErrInvalidServiceAction = autostart.ErrInvalidServiceAction
+	ErrInvalidUnitContent   = autostart.ErrUnitContentInvalid
+	ErrServiceUnitMissing   = autostart.ErrServiceUnitMissing
+)
+
+// UnitView 是服务单元文件视图（与 autostart.UnitFileView 合同一致）。
+type UnitView = autostart.UnitFileView
 
 // ServiceRequest 是常驻代理服务的安装参数。
 type ServiceRequest struct {
-	Selector string `json:"selector"`
-	NoSocks  bool   `json:"noSocks,omitempty"`
+	Selector  string `json:"selector"`
+	NoSocks   bool   `json:"noSocks,omitempty"`
+	HTTPPort  int    `json:"httpPort,omitempty"`
+	SocksPort int    `json:"socksPort,omitempty"`
 }
 
 // ServiceView 是常驻服务的脱敏管理视图。
 type ServiceView struct {
-	Installed bool   `json:"installed"`
-	Loaded    bool   `json:"loaded"`
-	PID       int    `json:"pid,omitempty"`
-	Label     string `json:"label,omitempty"`
-	File      string `json:"file,omitempty"`
-	Log       string `json:"log,omitempty"`
-	Selector  string `json:"selector,omitempty"`
-	NoSocks   bool   `json:"noSocks,omitempty"`
-	Error     string `json:"error,omitempty"`
+	Installed        bool   `json:"installed"`
+	Loaded           bool   `json:"loaded"`
+	Running          bool   `json:"running"`
+	AutoStartEnabled bool   `json:"autoStartEnabled"`
+	PID              int    `json:"pid,omitempty"`
+	Label            string `json:"label,omitempty"`
+	Platform         string `json:"platform,omitempty"`
+	Backend          string `json:"backend,omitempty"`
+	UnitKind         string `json:"unitKind,omitempty"`
+	File             string `json:"file,omitempty"`
+	Log              string `json:"log,omitempty"`
+	Selector         string `json:"selector,omitempty"`
+	NoSocks          bool   `json:"noSocks,omitempty"`
+	HTTPPort         int    `json:"httpPort,omitempty"`
+	SocksPort        int    `json:"socksPort,omitempty"`
+	Error            string `json:"error,omitempty"`
 }
 
 type serviceConfig struct {
-	Selector string `json:"selector"`
-	NoSocks  bool   `json:"noSocks"`
+	Selector  string `json:"selector"`
+	NoSocks   bool   `json:"noSocks"`
+	HTTPPort  int    `json:"httpPort,omitempty"`
+	SocksPort int    `json:"socksPort,omitempty"`
 }
 
 func (manager *Manager) serviceConfigPath() string {
@@ -78,16 +99,6 @@ func (manager *Manager) writeServiceConfig(config serviceConfig) error {
 	return os.Rename(temporary, path)
 }
 
-func (manager *Manager) serviceEnvironment() []string {
-	env := []string{"AIH_HOME_DIR=" + manager.aiHomeDir}
-	if manager.managementKey != nil {
-		if key := strings.TrimSpace(manager.managementKey()); key != "" {
-			env = append(env, "AIH_SERVER_MANAGEMENT_KEY="+key)
-		}
-	}
-	return env
-}
-
 func (manager *Manager) serviceCLI() (string, error) {
 	if manager != nil && strings.TrimSpace(manager.cliPath) != "" {
 		return manager.cliPath, nil
@@ -95,65 +106,118 @@ func (manager *Manager) serviceCLI() (string, error) {
 	return LocateCLI()
 }
 
-func (manager *Manager) runServiceCLI(ctx context.Context, args ...string) (map[string]any, error) {
-	cli, err := manager.serviceCLI()
-	if err != nil {
-		return nil, err
-	}
-	commandCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
-	command := exec.CommandContext(commandCtx, cli, args...)
-	command.Env = append(os.Environ(), manager.serviceEnvironment()...)
-	var stdout, stderr bytes.Buffer
-	command.Stdout = &stdout
-	command.Stderr = &stderr
-	runErr := command.Run()
-	if runErr != nil {
-		return nil, fmt.Errorf("%w: %s", ErrStartFailed, safeServiceError(stderr.Bytes(), runErr))
-	}
-	var payload map[string]any
-	if err := json.Unmarshal(stdout.Bytes(), &payload); err != nil {
-		return nil, fmt.Errorf("%w: service status is not JSON", ErrStartFailed)
-	}
-	return payload, nil
+func (manager *Manager) proxyServiceLogPath() string {
+	return filepath.Join(manager.aiHomeDir, "logs", "services", "proxy-serve.log")
 }
 
-func safeServiceError(output []byte, runErr error) string {
-	text := strings.TrimSpace(string(output))
-	if len(text) > 240 {
-		text = text[:240]
+// autostartOptions 组装与 aih proxy service install 一致的服务注册参数，进程内直调 autostart。
+func (manager *Manager) autostartOptions(cfg serviceConfig) autostart.Options {
+	home := manager.aiHomeDir
+	hostHome, _ := os.UserHomeDir()
+	if strings.TrimSpace(hostHome) == "" {
+		hostHome = filepath.Dir(home)
 	}
-	if text == "" {
-		return runErr.Error()
+	bin, err := manager.serviceCLI()
+	if err != nil || strings.TrimSpace(bin) == "" {
+		if exe, exeErr := os.Executable(); exeErr == nil {
+			bin = filepath.Join(filepath.Dir(exe), "aih-go")
+		}
 	}
-	return text
+	selector := strings.TrimSpace(cfg.Selector)
+	if selector == "" {
+		selector = "auto"
+	}
+	httpPort := cfg.HTTPPort
+	if httpPort <= 0 {
+		httpPort = 6152
+	}
+	socksPort := cfg.SocksPort
+	if socksPort <= 0 {
+		socksPort = 6153
+	}
+	keyFile := filepath.Join(home, "run", "proxy", "management.key")
+	args := []string{"proxy", "serve", "--selector", selector, "--management-key-file", keyFile, "--exit-with-parent"}
+	args = append(args, "--http-port", fmt.Sprint(httpPort))
+	if !cfg.NoSocks {
+		args = append(args, "--socks-port", fmt.Sprint(socksPort))
+	}
+	if strings.TrimSpace(manager.serverURL) != "" {
+		args = append(args, "--server", manager.serverURL)
+	}
+	if cfg.NoSocks {
+		args = append(args, "--no-socks")
+	}
+	return autostart.Options{
+		Label:        autostart.ProxyServiceLabel,
+		Home:         home,
+		HostHome:     hostHome,
+		ServerBinary: bin,
+		Args:         args,
+		Description:  "AI Home proxy service",
+		LogFile:      manager.proxyServiceLogPath(),
+		WorkingDir: func() string {
+			if bin != "" {
+				return filepath.Dir(bin)
+			}
+			return ""
+		}(),
+	}
 }
 
-// ServiceStatus 读取操作系统服务状态，并附上本机记录的安装参数。
+func (manager *Manager) serviceViewFromControl(info autostart.ServiceControlInfo) ServiceView {
+	cfg := manager.readServiceConfig()
+	httpPort := cfg.HTTPPort
+	if httpPort <= 0 {
+		httpPort = 6152
+	}
+	socksPort := cfg.SocksPort
+	if socksPort <= 0 {
+		socksPort = 6153
+	}
+	label := info.Label
+	if label == "" {
+		label = autostart.ProxyServiceLabel
+	}
+	return ServiceView{
+		Installed:        info.Installed,
+		Loaded:           info.Loaded,
+		Running:          info.Running,
+		AutoStartEnabled: info.AutoStartEnabled,
+		PID:              info.PID,
+		Label:            label,
+		Platform:         info.Platform,
+		Backend:          info.Backend,
+		UnitKind:         info.UnitKind,
+		File:             info.File,
+		Log:              manager.proxyServiceLogPath(),
+		Selector:         cfg.Selector,
+		NoSocks:          cfg.NoSocks,
+		HTTPPort:         httpPort,
+		SocksPort:        socksPort,
+	}
+}
+
+// ServiceStatus 进程内读取 OS 服务管理器状态（避免每次状态查询都 spawn 子进程，满足 100ms 预算）。
 func (manager *Manager) ServiceStatus(ctx context.Context) (ServiceView, error) {
-	payload, err := manager.runServiceCLI(ctx, "proxy", "service", "status", "--json")
+	info, err := autostart.InspectService(ctx, manager.autostartOptions(manager.readServiceConfig()))
 	if err != nil {
 		return ServiceView{}, err
 	}
-	return manager.serviceViewFromPayload(payload), nil
+	return manager.serviceViewFromControl(info), nil
 }
 
-func (manager *Manager) serviceViewFromPayload(payload map[string]any) ServiceView {
-	view := ServiceView{
-		Installed: boolValue(payload["installed"]),
-		Loaded:    boolValue(payload["loaded"]),
-		PID:       intValue(payload["pid"]),
-		Label:     stringValue(payload["label"]),
-		File:      stringValue(payload["file"]),
-		Log:       stringValue(payload["log"]),
+// ControlService 非破坏性地启停/重启或开关登录自启（保留服务单元与配置，不删除）。
+func (manager *Manager) ControlService(ctx context.Context, action string) (ServiceView, error) {
+	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	defer cancel()
+	info, err := autostart.ControlService(ctx, manager.autostartOptions(manager.readServiceConfig()), action)
+	if err != nil {
+		return ServiceView{}, err
 	}
-	config := manager.readServiceConfig()
-	view.Selector = config.Selector
-	view.NoSocks = config.NoSocks
-	return view
+	return manager.serviceViewFromControl(info), nil
 }
 
-// InstallService 安装或更新 launchd/systemd/Windows 登录任务。
+// InstallService 安装或更新 launchd plist / systemd user unit / Windows 登录任务。
 func (manager *Manager) InstallService(ctx context.Context, request ServiceRequest) (ServiceView, error) {
 	selector := strings.TrimSpace(request.Selector)
 	if selector == "" || strings.ContainsAny(selector, "\r\n\x00") {
@@ -162,59 +226,52 @@ func (manager *Manager) InstallService(ctx context.Context, request ServiceReque
 	if strings.TrimSpace(manager.serverURL) == "" {
 		return ServiceView{}, ErrServerURL
 	}
+	if request.HTTPPort < 0 || request.HTTPPort > 65535 || request.SocksPort < 0 || request.SocksPort > 65535 {
+		return ServiceView{}, fmt.Errorf("端口超出有效范围（1–65535）")
+	}
 	selector, err := (Options{ServerURL: manager.serverURL, ManagementKey: manager.managementKey}).StableSelector(ctx, selector)
 	if err != nil {
 		return ServiceView{}, err
 	}
-	args := []string{"proxy", "service", "install", "--json", "--selector", selector, "--server", manager.serverURL}
-	if request.NoSocks {
-		args = append(args, "--no-socks")
-	}
-	payload, err := manager.runServiceCLI(ctx, args...)
-	if err != nil {
+	cfg := serviceConfig{Selector: selector, NoSocks: request.NoSocks, HTTPPort: request.HTTPPort, SocksPort: request.SocksPort}
+	if err := manager.writeServiceConfig(cfg); err != nil {
 		return ServiceView{}, err
 	}
-	if err := manager.writeServiceConfig(serviceConfig{Selector: selector, NoSocks: request.NoSocks}); err != nil {
-		return ServiceView{}, err
+	opts := manager.autostartOptions(cfg)
+	if _, err := autostart.Install(ctx, opts); err != nil {
+		return ServiceView{}, fmt.Errorf("%w: %v", ErrStartFailed, err)
 	}
-	return manager.serviceViewFromPayload(payload), nil
+	return manager.ServiceStatus(ctx)
 }
 
-// UninstallService 停止并删除常驻服务。
+// UninstallService 停止并删除常驻服务单元文件（显式卸载路径；日常停用请用 ControlService stop/disable）。
 func (manager *Manager) UninstallService(ctx context.Context) (ServiceView, error) {
-	if _, err := manager.runServiceCLI(ctx, "proxy", "service", "uninstall", "--json"); err != nil {
+	opts := manager.autostartOptions(manager.readServiceConfig())
+	if err := autostart.Uninstall(ctx, opts); err != nil {
 		return ServiceView{}, err
 	}
-	path := manager.serviceConfigPath()
-	if path != "" {
+	if path := manager.serviceConfigPath(); path != "" {
 		_ = os.Remove(path)
 	}
-	return ServiceView{Installed: false}, nil
+	return manager.ServiceStatus(ctx)
 }
 
-func boolValue(value any) bool {
-	switch typed := value.(type) {
-	case bool:
-		return typed
-	default:
-		return false
-	}
+func (manager *Manager) ServiceUnit(ctx context.Context) (UnitView, error) {
+	return autostart.ReadUnitFile(ctx, manager.autostartOptions(manager.readServiceConfig()))
 }
 
-func intValue(value any) int {
-	switch typed := value.(type) {
-	case float64:
-		return int(typed)
-	case int:
-		return typed
-	default:
-		return 0
-	}
+func (manager *Manager) ServiceUnitDefault(ctx context.Context) (UnitView, error) {
+	return autostart.BuildDefaultUnitFile(ctx, manager.autostartOptions(manager.readServiceConfig()))
 }
 
-func stringValue(value any) string {
-	if typed, ok := value.(string); ok {
-		return typed
+func (manager *Manager) SaveServiceUnit(ctx context.Context, content string, apply bool) (ServiceView, error) {
+	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	defer cancel()
+	if _, err := autostart.WriteUnitFile(ctx, manager.autostartOptions(manager.readServiceConfig()), content, apply); err != nil {
+		if errors.Is(err, autostart.ErrUnitContentInvalid) {
+			return ServiceView{}, err
+		}
+		return ServiceView{}, err
 	}
-	return ""
+	return manager.ServiceStatus(ctx)
 }

@@ -87,8 +87,7 @@ func Start(ctx context.Context, options Options) error {
 		if options.Role == RoleServer || (options.Role == "" && options.Label == DefaultLabel) {
 			return startServerLaunchd(ctx, launchdDomain()+"/"+options.Label)
 		}
-		_, err := run(ctx, "launchctl", "kickstart", launchdDomain()+"/"+options.Label)
-		return err
+		return startLaunchdService(ctx, options)
 	case "linux":
 		_, err := run(ctx, "systemctl", "--user", "start", options.Label+".service")
 		return err

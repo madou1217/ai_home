@@ -92,3 +92,15 @@
   margin: 0;
   word-break: break-all;
 }
+.proxy-serve-unit-box {
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--hos-radius-xs);
+  background: var(--color-surface);
+}
+
+.proxy-serve-unit-editor {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace) !important;
+  font-size: 12px !important;
+  line-height: 1.55 !important;
+}

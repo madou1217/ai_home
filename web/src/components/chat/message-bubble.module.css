@@ -1164,6 +1164,65 @@
   cursor: default;
 }
 
+/* 紧凑语义图标动作按钮：与液态开关高度对齐，1px 全边框 + 弹簧按压 */
+.htmlBlockIconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-muted-strong);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    color var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-base) var(--ease-spring-soft, var(--ease-standard));
+}
+
+.htmlBlockIconBtn:hover {
+  color: var(--color-accent);
+  border-color: color-mix(in srgb, var(--color-accent) 52%, var(--color-border));
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+}
+
+.htmlBlockIconBtn:active {
+  transform: scale(0.9);
+  transition-duration: 70ms;
+}
+
+.htmlBlockIconBtn:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.htmlBlockIconBtnCopied,
+.htmlBlockIconBtnCopied:hover {
+  color: var(--color-success);
+  border-color: color-mix(in srgb, var(--color-success) 48%, transparent);
+  background: color-mix(in srgb, var(--color-success) 12%, transparent);
+}
+
+.htmlModalStage {
+  width: 100%;
+  height: min(76vh, 820px);
+  min-height: 360px;
+  background: var(--hos-white);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .htmlBlockIconBtn:active {
+    transform: none;
+  }
+}
+
 .htmlBlockBody {
   width: 100%;
 }

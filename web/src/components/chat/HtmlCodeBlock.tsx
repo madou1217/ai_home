@@ -1,10 +1,10 @@
 import { writeClipboardText } from '@/utils/clipboard';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import LiquidSegmented from '@/components/ui/LiquidSegmented';
 import { useContentMorph } from '@/hooks/use-content-morph';
 import { useSpringPop } from '@/hooks/use-spring-pop';
-import { CodeOutlined, DesktopOutlined, EyeOutlined, MobileOutlined } from '@ant-design/icons';
-import { message } from 'antd';
+import { CheckOutlined, CodeOutlined, CopyOutlined, DesktopOutlined, ExpandOutlined, EyeOutlined, MobileOutlined } from '@ant-design/icons';
+import { message, Modal } from 'antd';
 import CodeBlock from './CodeBlock';
 import { normalizeHtmlPreviewDocument } from './file-preview-utils';
 import { openHtmlPreviewWindow } from './html-preview-window';
@@ -20,17 +20,24 @@ interface Props {
 export default function HtmlCodeBlock({ code }: Props) {
   const [viewMode, setViewMode] = useState<'code' | 'preview'>('preview');
   const [copied, setCopied] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const copyBtnRef = useRef<HTMLButtonElement | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useContentMorph(bodyRef, viewMode);
   useSpringPop(copyBtnRef, copied);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+  }, []);
 
   const previewDoc = useMemo(() => normalizeHtmlPreviewDocument(code), [code]);
   const handleCopy = () => {
     if (copied) return;
     writeClipboardText(code).then(() => {
       setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 1500);
     }).catch(() => message.error('复制失败，请手动选择代码'));
   };
 
@@ -62,29 +69,42 @@ export default function HtmlCodeBlock({ code }: Props) {
             <>
               <button
                 type="button"
-                className={styles.htmlBlockActionBtn}
-                title="在 PC 窗口中预览"
-                onClick={() => handleOpenWindow('desktop')}
+                className={styles.htmlBlockIconBtn}
+                title="内嵌放大预览"
+                aria-label="放大预览 HTML"
+                onClick={() => setPreviewOpen(true)}
               >
-                <DesktopOutlined /> PC 弹窗
+                <ExpandOutlined />
               </button>
               <button
                 type="button"
-                className={styles.htmlBlockActionBtn}
+                className={styles.htmlBlockIconBtn}
+                title="在 PC 窗口中预览"
+                aria-label="在 PC 窗口中预览"
+                onClick={() => handleOpenWindow('desktop')}
+              >
+                <DesktopOutlined />
+              </button>
+              <button
+                type="button"
+                className={styles.htmlBlockIconBtn}
                 title="在手机窗口中预览"
+                aria-label="在手机窗口中预览"
                 onClick={() => handleOpenWindow('mobile')}
               >
-                <MobileOutlined /> 手机弹窗
+                <MobileOutlined />
               </button>
             </>
           )}
           <button
             ref={copyBtnRef}
             type="button"
-            className={styles.htmlBlockActionBtn}
+            className={copied ? styles.htmlBlockIconBtn + ' ' + styles.htmlBlockIconBtnCopied : styles.htmlBlockIconBtn}
+            title={copied ? '已复制' : '复制代码'}
+            aria-label={copied ? '已复制' : '复制代码'}
             onClick={handleCopy}
           >
-            {copied ? '已复制' : '复制代码'}
+            {copied ? <CheckOutlined /> : <CopyOutlined />}
           </button>
         </div>
       </div>
@@ -103,6 +123,24 @@ export default function HtmlCodeBlock({ code }: Props) {
           <CodeBlock code={code} language="html" className={styles.embeddedCodeBlock} />
         )}
       </div>
+
+      <Modal
+        open={previewOpen}
+        onCancel={() => setPreviewOpen(false)}
+        footer={null}
+        width="min(1280px, 94vw)"
+        title="HTML 页面预览"
+        destroyOnClose
+      >
+        <div className={styles.htmlModalStage}>
+          <iframe
+            className={styles.htmlPreviewFrame}
+            title="HTML Preview Expanded"
+            sandbox={HTML_PREVIEW_SANDBOX}
+            srcDoc={previewDoc}
+          />
+        </div>
+      </Modal>
     </div>
   );
 }

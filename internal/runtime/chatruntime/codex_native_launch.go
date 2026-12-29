@@ -111,8 +111,10 @@ func (s *Service) applyRequirementLocalRelay(ctx context.Context, opts *CodexDri
 		}
 	}
 	headerKey := "model_providers." + provider + ".http_headers.X-Account-Ref"
-	args := make([]string, 0, len(opts.Args)+2)
+	wsKey := "model_providers." + provider + ".supports_websockets"
+	args := make([]string, 0, len(opts.Args)+6)
 	headerSet := false
+	wsSet := false
 	for _, arg := range opts.Args {
 		switch {
 		case strings.HasPrefix(arg, "model_providers."+provider+".base_url="):
@@ -122,11 +124,21 @@ func (s *Service) applyRequirementLocalRelay(ctx context.Context, opts *CodexDri
 		case strings.HasPrefix(arg, headerKey+"="):
 			arg = headerKey + "=" + refs[0]
 			headerSet = true
+		case strings.HasPrefix(arg, wsKey+"="):
+			arg = wsKey + "=false"
+			wsSet = true
 		}
 		args = append(args, arg)
 	}
+	// Relay stages over local HTTP /v1/responses: WS upstream can surface raw proxy 403s.
+	extra := []string{}
 	if !headerSet {
-		extra := []string{"-c", headerKey + "=" + refs[0]}
+		extra = append(extra, "-c", headerKey+"="+refs[0])
+	}
+	if !wsSet {
+		extra = append(extra, "-c", wsKey+"=false")
+	}
+	if len(extra) > 0 {
 		at := len(args)
 		for i, arg := range args {
 			if arg == "--listen" {

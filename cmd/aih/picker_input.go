@@ -414,6 +414,12 @@ func pumpPickerInputBlocking(
 
 // startPickerInput 启动唯一的读键流；返回的 stop 会等待读循环完全退出后才返回（幂等）。
 func startPickerInput(file *os.File) (<-chan pickerInputEvent, func()) {
+	return startPickerInputInitial(file, nil)
+}
+
+// startPickerInputInitial 允许把启动期（如 OSC 11 背景探测）期间用户提前按下的非协议字节
+// 预置进同一个流式解码器，避免抢读后丢键。
+func startPickerInputInitial(file *os.File, initial []byte) (<-chan pickerInputEvent, func()) {
 	out := make(chan pickerInputEvent, 64)
 	stopCh := make(chan struct{})
 	doneCh := make(chan struct{})
@@ -427,7 +433,11 @@ func startPickerInput(file *os.File) (<-chan pickerInputEvent, func()) {
 	go func() {
 		defer close(doneCh)
 		defer close(out)
-		pumpPickerInput(file, stopCh, &pickerInputDecoder{}, func(ev pickerInputEvent) bool {
+		dec := &pickerInputDecoder{}
+		if len(initial) > 0 {
+			dec.buf = append(dec.buf, initial...)
+		}
+		pumpPickerInput(file, stopCh, dec, func(ev pickerInputEvent) bool {
 			select {
 			case out <- ev:
 				return true

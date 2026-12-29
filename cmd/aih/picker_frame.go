@@ -16,163 +16,6 @@ import (
 // 主体按「待你处理 / 运行中 / 空闲 / 已结束」注意力分区渲染为标题内嵌 fieldset 子框（OpenFactory 风格），
 // 每个分区内保留项目分组子头与列对齐表头。
 
-type pickerDepth int
-
-const (
-	depthNone pickerDepth = iota
-	depthBasic
-	depth256
-	depthTruecolor
-)
-
-func detectPickerDepth() pickerDepth {
-	if strings.TrimSpace(os.Getenv("NO_COLOR")) != "" {
-		return depthNone
-	}
-	term := strings.ToLower(strings.TrimSpace(os.Getenv("TERM")))
-	if term == "dumb" || term == "" {
-		return depthNone
-	}
-	ct := strings.ToLower(os.Getenv("COLORTERM"))
-	if ct == "truecolor" || ct == "24bit" {
-		return depthTruecolor
-	}
-	if strings.Contains(term, "256color") {
-		return depth256
-	}
-	return depthBasic
-}
-
-type pickerPalette struct {
-	depth pickerDepth
-}
-
-func (p pickerPalette) fgPrefix(rgb [3]int, c256, c16 int) string {
-	switch p.depth {
-	case depthTruecolor:
-		return fmt.Sprintf("\x1b[38;2;%d;%d;%dm", rgb[0], rgb[1], rgb[2])
-	case depth256:
-		return fmt.Sprintf("\x1b[38;5;%dm", c256)
-	case depthBasic:
-		if c16 == 0 {
-			return ""
-		}
-		return fmt.Sprintf("\x1b[%dm", c16)
-	default:
-		return ""
-	}
-}
-
-// bgPrefix 背景色只使用灰阶参数（256 色下调用方只传 232–255 灰阶号），保证暗底色绝不偏蓝。
-func (p pickerPalette) bgPrefix(c256 int, r, g, b int) string {
-	switch p.depth {
-	case depthTruecolor:
-		return fmt.Sprintf("\x1b[48;2;%d;%d;%dm", r, g, b)
-	case depth256:
-		return fmt.Sprintf("\x1b[48;5;%dm", c256)
-	default:
-		return ""
-	}
-}
-
-func (p pickerPalette) border() string {
-	if p.depth == depthNone {
-		return "│"
-	}
-	return p.fgPrefix([3]int{92, 104, 120}, 240, 90) + "│" + "\x1b[39m"
-}
-
-func (p pickerPalette) borderRunes(r rune, count int) string {
-	if count <= 0 {
-		return ""
-	}
-	s := strings.Repeat(string(r), count)
-	if p.depth == depthNone {
-		return s
-	}
-	return p.fgPrefix([3]int{92, 104, 120}, 240, 90) + s + "\x1b[39m"
-}
-
-// seg 输出前景色片段并以 39/22 复位前景与粗体（绝不使用 0m 复位，避免抹掉选中行底色）。
-func (p pickerPalette) seg(text, fgSGR string, bold bool) string {
-	if p.depth == depthNone {
-		return text
-	}
-	prefix := fgSGR
-	if bold {
-		prefix = "\x1b[1m" + prefix
-	}
-	if prefix == "" {
-		return text
-	}
-	return prefix + text + "\x1b[22;39m"
-}
-
-func (p pickerPalette) dim(text string) string {
-	return p.seg(text, p.fgPrefix([3]int{130, 140, 152}, 244, 90), false)
-}
-
-// restoreLineBG 在片段结束后只复位粗体/前景/反显并恢复外层行底色，避免 0m 把行底色抹成断层。
-func (p pickerPalette) restoreLineBG(bgSGR string) string {
-	if p.depth == depthNone {
-		return ""
-	}
-	if bgSGR != "" {
-		return "\x1b[22;39;27m" + bgSGR
-	}
-	return "\x1b[22;39;49;27m"
-}
-
-func (p pickerPalette) keycap(key, bgSGR string) string {
-	switch p.depth {
-	case depthTruecolor, depth256:
-		// 236 属灰阶深色底（232–255），在任何 256 色终端都不发蓝。
-		bg := p.bgPrefix(236, 46, 52, 60)
-		fg := p.fgPrefix([3]int{226, 234, 244}, 252, 97)
-		return bg + fg + " " + key + " " + p.restoreLineBG(bgSGR)
-	case depthBasic:
-		return "\x1b[7m " + key + " \x1b[27m" + bgSGR
-	default:
-		return "[" + key + "]"
-	}
-}
-
-func (p pickerPalette) pill(icon, label string, count int, iconSGR string, warnWhenNonZero bool, bgSGR string) string {
-	if count <= 0 {
-		// 数量为 0 时保持安静（OpenFactory 原则：无事发生不敲锣打鼓）。
-		return p.dim(icon + " " + label + " 0")
-	}
-	text := icon + " " + label + " " + fmt.Sprint(count)
-	if p.depth == depth256 || p.depth == depthTruecolor {
-		bg := p.bgPrefix(236, 46, 52, 60)
-		return bg + " " + iconSGR + text + p.restoreLineBG(bgSGR)
-	}
-	return p.seg(text, iconSGR, warnWhenNonZero)
-}
-
-func (p pickerPalette) providerColor(provider string) string {
-	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case "claude":
-		return p.fgPrefix([3]int{222, 138, 98}, 215, 33)
-	case "codex":
-		return p.fgPrefix([3]int{74, 204, 158}, 79, 32)
-	case "codebuddy", "codebuddycn":
-		return p.fgPrefix([3]int{108, 152, 255}, 111, 34)
-	case "gemini", "agy":
-		return p.fgPrefix([3]int{96, 165, 250}, 75, 34)
-	case "grok":
-		return p.fgPrefix([3]int{186, 138, 255}, 141, 35)
-	case "qoder", "qodercn":
-		return p.fgPrefix([3]int{244, 182, 80}, 214, 33)
-	case "opencode":
-		return p.fgPrefix([3]int{96, 214, 210}, 80, 36)
-	case "kimi":
-		return p.fgPrefix([3]int{150, 170, 255}, 147, 34)
-	default:
-		return p.fgPrefix([3]int{170, 185, 205}, 250, 37)
-	}
-}
-
 var runningSpinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
 // pickerColumnLayout 是选择器的列宽布局；标题列与最新消息列共享剩余空间。
@@ -277,7 +120,7 @@ func newPickerFrameGeometry(width int) pickerFrameGeometry {
 	if bodyWidth < 12 {
 		bodyWidth = 12
 	}
-	return pickerFrameGeometry{pal: pickerPalette{depth: detectPickerDepth()}, bodyWidth: bodyWidth}
+	return pickerFrameGeometry{pal: newPickerPalette(), bodyWidth: bodyWidth}
 }
 
 // wrap 把内容精确铺满面板内宽并包上左右细边框（所有会话行、表头、提示行同一几何）。
@@ -302,21 +145,21 @@ func (g pickerFrameGeometry) topBorder() string {
 	if fill < 0 {
 		fill = 0
 	}
-	return g.pal.seg("╭", g.pal.fgPrefix([3]int{92, 104, 120}, 240, 90), false) +
+	return g.pal.seg("╭", g.pal.borderFg(), false) +
 		titleStyled + g.pal.borderRunes('─', fill) +
-		g.pal.seg("╮", g.pal.fgPrefix([3]int{92, 104, 120}, 240, 90), false)
+		g.pal.seg("╮", g.pal.borderFg(), false)
 }
 
 func (g pickerFrameGeometry) bottomBorder() string {
-	return g.pal.seg("╰", g.pal.fgPrefix([3]int{92, 104, 120}, 240, 90), false) +
+	return g.pal.seg("╰", g.pal.borderFg(), false) +
 		g.pal.borderRunes('─', g.bodyWidth+2) +
-		g.pal.seg("╯", g.pal.fgPrefix([3]int{92, 104, 120}, 240, 90), false)
+		g.pal.seg("╯", g.pal.borderFg(), false)
 }
 
 func (g pickerFrameGeometry) sepBorder() string {
-	return g.pal.seg("├", g.pal.fgPrefix([3]int{92, 104, 120}, 240, 90), false) +
+	return g.pal.seg("├", g.pal.borderFg(), false) +
 		g.pal.borderRunes('─', g.bodyWidth+2) +
-		g.pal.seg("┤", g.pal.fgPrefix([3]int{92, 104, 120}, 240, 90), false)
+		g.pal.seg("┤", g.pal.borderFg(), false)
 }
 
 // attentionLine 顶部注意力汇总行：活跃持久会话（N）+ 各状态胶囊 + 右侧统计/过滤提示。
@@ -340,7 +183,7 @@ func (g pickerFrameGeometry) attentionLine(state *pickerState) string {
 	if state.filtering || strings.TrimSpace(state.filterQuery) != "" {
 		leftPlain = "过滤会话（" + fmt.Sprint(len(state.visibleRows())) + "/" + fmt.Sprint(len(base)) + "）"
 	}
-	bg := p.bgPrefix(234, 20, 25, 32)
+	bg := ""
 	left := p.seg(leftPlain, p.fgPrefix([3]int{236, 242, 250}, 255, 97), true) +
 		"  " +
 		p.pill("●", "运行中", running, p.fgPrefix([3]int{74, 222, 128}, 78, 32), true, bg) + " " +
@@ -372,7 +215,7 @@ func (g pickerFrameGeometry) attentionLine(state *pickerState) string {
 func (g pickerFrameGeometry) actionLine(state *pickerState) string {
 	p := g.pal
 	if state.confirm != nil {
-		return g.wrap(p.seg("! "+state.confirm.label, p.fgPrefix([3]int{253, 211, 77}, 220, 93), true), p.bgPrefix(235, 42, 36, 18))
+		return g.wrap(p.seg("! "+state.confirm.label, p.fgPrefix([3]int{253, 211, 77}, 220, 93), true), p.warnBG())
 	}
 	if state.filtering {
 		inputWidth := maxInt(4, g.bodyWidth-54)
@@ -384,9 +227,9 @@ func (g pickerFrameGeometry) actionLine(state *pickerState) string {
 			inputPart += p.seg(ghost, p.fgPrefix([3]int{105, 150, 170}, 109, 90), false)
 		}
 		hint := p.dim("  Tab 补全 · Enter 进入 · Esc 清过滤 · Ctrl+U 清空 · ↑↓ 选择")
-		return g.wrap(inputPart+hint, p.bgPrefix(235, 24, 32, 40))
+		return g.wrap(inputPart+hint, p.accentTintBG())
 	}
-	barBG := p.bgPrefix(234, 20, 25, 32)
+	barBG := ""
 	if state.help {
 		items := []struct{ k, label string }{{"Esc", "返回列表"}, {"?", "关闭速查"}, {"q", "退出"}}
 		parts := make([]string, 0, len(items))
@@ -431,7 +274,7 @@ type pickerKeyLabel struct{ key, label string }
 // 固定返回 3 行，与 bottomBorder 一起构成固定底部 4 行，行 diff 与窗口裁剪数学保持不变。
 func (g pickerFrameGeometry) actionBarLines(state *pickerState) []string {
 	p := g.pal
-	barBG := p.bgPrefix(235, 24, 29, 36)
+	barBG := ""
 	rows := [2][]pickerKeyLabel{}
 	switch {
 	case g.bodyWidth >= 108:
@@ -544,7 +387,7 @@ func (g pickerFrameGeometry) helpLines() []string {
 		}
 	} else {
 		for gi, gr := range groups {
-			lines = append(lines, boxLine(subGeo.wrap("  "+p.seg(gr.title, p.fgPrefix([3]int{160, 225, 255}, 117, 36), true), p.bgPrefix(234, 20, 25, 32))))
+			lines = append(lines, boxLine(subGeo.wrap("  "+p.seg(gr.title, p.fgPrefix([3]int{160, 225, 255}, 117, 36), true), "")))
 			for _, it := range gr.items {
 				lines = append(lines, boxLine(subGeo.wrap("  "+formatHelpItem(it, subBody-2, keyColW, p), "")))
 			}
@@ -717,8 +560,8 @@ func buildPickerFrame(state *pickerState, labels map[string]string, width int) (
 
 	if state.detail {
 		if row := state.current(); row != nil {
-			lines = append(lines, geo.wrap(p.seg("详情", p.fgPrefix([3]int{110, 225, 255}, 51, 36), true), p.bgPrefix(234, 20, 25, 32)))
-			lines = append(lines, geo.wrap("  "+p.dim("最近动态"), p.bgPrefix(234, 20, 25, 32)))
+			lines = append(lines, geo.wrap(p.seg("详情", p.fgPrefix([3]int{110, 225, 255}, 51, 36), true), ""))
+			lines = append(lines, geo.wrap("  "+p.dim("最近动态"), ""))
 			for _, ev := range pickerDetailEvents(*row) {
 				lines = append(lines, geo.wrap(formatPickerEventLine(ev, geo.bodyWidth, p), ""))
 			}
@@ -743,7 +586,7 @@ func buildPickerFrame(state *pickerState, labels map[string]string, width int) (
 		}
 	}
 	if state.toast != "" {
-		lines = append(lines, geo.wrap(p.seg("● "+state.toast, p.fgPrefix([3]int{120, 230, 220}, 81, 36), false), p.bgPrefix(234, 20, 25, 32)))
+		lines = append(lines, geo.wrap(p.seg("● "+state.toast, p.fgPrefix([3]int{120, 230, 220}, 81, 36), false), ""))
 	}
 	for _, line := range geo.actionBarLines(state) {
 		lines = append(lines, line)
@@ -808,7 +651,7 @@ func pickerFieldsetTopBorder(meta pickerBucketMeta, count int, extraNote string,
 	if width < 12 {
 		width = 12
 	}
-	borderSGR := p.fgPrefix([3]int{92, 104, 120}, 240, 90)
+	borderSGR := p.borderFg()
 	countText := fmt.Sprint(count) + " 个"
 	if extraNote != "" {
 		countText += " · " + extraNote
@@ -865,7 +708,7 @@ func relativeTimeLabel(ms int64, now time.Time) string {
 // pickerDetailEvents 只用行内现有真实字段组装「最近动态」行（不虚构历史事件）。
 func pickerDetailEvents(row persistent.SessionRow) []pickerDetailEvent {
 	now := time.Now()
-	p := pickerPalette{depth: detectPickerDepth()}
+	p := newPickerPalette()
 	events := make([]pickerDetailEvent, 0, 3)
 
 	if msg := strings.TrimSpace(row.LastMessage); msg != "" {
@@ -989,7 +832,7 @@ func formatPickerTableHeader(layout pickerColumnLayout, bodyWidth int, p pickerP
 	if layout.updated > 0 {
 		cells = append(cells, hdrStyle(padDisplay("更新", layout.updated)))
 	}
-	return geo.wrap(joinCells(cells), p.bgPrefix(235, 28, 34, 42))
+	return geo.wrap(joinCells(cells), p.surfaceBG())
 }
 
 func formatPickerProjectHeader(project string, count int, working int, active bool, bodyWidth int, p pickerPalette, ordinal int) string {
@@ -1001,7 +844,7 @@ func formatPickerProjectHeader(project string, count int, working int, active bo
 	ordPrefix := ""
 	ordExtra := 0
 	if ordinal >= 1 && ordinal <= 9 {
-		bgHdr := p.bgPrefix(234, 20, 25, 32)
+		bgHdr := ""
 		ordPrefix = p.keycap(fmt.Sprint(ordinal), bgHdr) + " "
 		ordExtra = displayWidth(fmt.Sprint(ordinal)) + 4
 	}
@@ -1017,10 +860,10 @@ func formatPickerProjectHeader(project string, count int, working int, active bo
 		rw := displayWidth(stripANSI(right))
 		gap := bodyWidth - leftW - rw
 		if gap >= 2 {
-			return geo.wrap(left+strings.Repeat(" ", gap)+right, p.bgPrefix(234, 20, 25, 32))
+			return geo.wrap(left+strings.Repeat(" ", gap)+right, "")
 		}
 	}
-	return geo.wrap(left, p.bgPrefix(234, 20, 25, 32))
+	return geo.wrap(left, "")
 }
 
 func formatPickerRow(
@@ -1111,7 +954,7 @@ func formatPickerRow(
 
 	bg := ""
 	if selected {
-		bg = p.bgPrefix(236, 40, 48, 60) // 236 灰阶底：256 色终端里绝不偏蓝
+		bg = p.selectedRowBG()
 	}
 	return geo.wrap(joinCells(cells), bg)
 }

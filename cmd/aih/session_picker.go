@@ -821,7 +821,11 @@ func runSessionPicker(
 	}
 	restore := func() { _ = term.Restore(int(file.Fd()), previous) }
 
-	inputCh, stopInput := startPickerInput(file)
+	// 先探测终端真实底色（OSC 11，带短超时与 COLORFGBG 兜底），让浅底终端不再出现黑底块和白字。
+	bgRGB, bgOK, earlyKeys := queryTerminalBackground(file, runtime.stdout)
+	setPickerTerminalBackground(bgRGB, bgOK)
+
+	inputCh, stopInput := startPickerInputInitial(file, earlyKeys)
 	var cleanupOnce sync.Once
 	handingOver := false
 	cleanupTerminal := func() {

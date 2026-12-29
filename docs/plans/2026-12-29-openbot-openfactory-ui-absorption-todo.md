@@ -5,7 +5,7 @@
 
 ## 当前吸收度结论（诚实口径）
 
-按「我们默认界面里肉眼可见的对方设计语言与交互覆盖度」粗估，目前吸收约 **三成（~30%）**：
+按「我们默认界面里肉眼可见的对方设计语言与交互覆盖度」粗估，目前吸收约 **四成（~40%）**（P1 批次 6 项已全部完成并上线）：
 - 已经拿到的主要是**底层动效原语**（液态滑块、模糊形态过渡、弹簧回弹、三色主题波纹）和**第 4 轮补上的两处默认首屏**（`aih ss` HUD 面板、`/projects/windows` 会话窗口卡片化）。
 - 还没拿到的是对方最有辨识度的**信息组织与交互结构**：OpenBot 的对话内选项问答/轨迹摘要胶囊/顶栏层次，OpenFactory 的 fieldset 注意力分区框/键帽动作列/停滞分层/键位速查。这些已全部拆成下面可勾选的待办。
 
@@ -14,7 +14,7 @@
 本文件可直接被 AIH 的 Markdown 待办解析器 `parseTaskChecklist` 识别（只抓 `- [ ]` / `- [x]` 行，下方缩进说明和标题不会变成任务）：
 1. 打开 WebUI 的 **Markdown 工作室**：`http://127.0.0.1:9527/ui/studio/markdown-editor`（或终端 `aih md` 打开 Markdown 桌面端，界面相同）。
 2. 点顶部 **「待办」** 切换按钮（这里就是第 2 轮做的 `LiquidSegmented` 液态滑块所在处）。
-3. 点待办列表右上角的 **导入图标**（悬停提示「导入 Markdown 清单」），把**本文件全文**粘贴进去 → 对话框会显示「将导入 32 项，含 14 项已完成」→ 点 **「导入任务」**。
+3. 点待办列表右上角的 **导入图标**（悬停提示「导入 Markdown 清单」），把**本文件全文**粘贴进去 → 对话框会显示「将导入 32 项，含 20 项已完成」→ 点 **「导入任务」**。
 4. 导入后即可在「待办清单」里勾选完成、按「全部 / 待处理 / 已完成」过滤；搜索框输入 `P1`、`OpenBot`、`OpenFactory`、`终端` 可快速过滤某一组。点击任意条目还能在详情里关联/创建到「需求管理」看板。
 5. 注意：待办数据保存在**各自浏览器本地 IndexedDB**，所以导入一次后就在你当前浏览器生效；以后每完成一项，我们会同步更新本文件状态并在这里汇报。
 
@@ -52,27 +52,28 @@
 
 ## 二、下一批优先做：P1（落在默认首屏或主聊天区，6 项）
 
-- [ ] [P1·OpenFactory·终端] aih ss 主列表改为注意力分区的标题内嵌 fieldset 圆角框
+- [x] [P1·OpenFactory·终端] aih ss 主列表改为注意力分区的标题内嵌 fieldset 圆角框（54037a3de）
   - 参考：OpenFactory `╭─ Needs you, N ─╮` / `At work` 的标题嵌在上边框的分区框（截图 `screen-who.png`）。
   - 落点：`cmd/aih/picker_frame.go`（在现有单外框内，默认分组改为「待你处理 / 运行中 / 空闲 / 已结束」带计数标题分隔带或子框，保留项目名与 `TestRenderPicker` 契约）。
   - 验收：默认 `aih ss` 不按键即可看到分组标题框与胶囊数；无左竖条；行级 diff 与窄屏对齐不回退。
-- [ ] [P1·OpenFactory·终端] aih ss 底栏升级为键帽动作列并新增 ? 快捷键速查面板
+- [x] [P1·OpenFactory·终端] aih ss 底栏升级为键帽动作列并新增 ? 快捷键速查面板（5803ff37d / b9707756f）
   - 参考：OpenFactory 底部 `Enter / g / b / t / d` 每行「高亮键帽 + 对齐说明」及 `? keys`（截图 `screen-task.png`）。
   - 落点：`cmd/aih/picker_frame.go` 键帽渲染扩展、`session_picker.go` 增加 `?` 切换速查态（Esc/? 关闭，纯内存状态）。
   - 验收：按 `?` 弹出圆角速查框，`q`/`Esc` 行为不冲突；窄屏自动收窄说明文字。
-- [ ] [P1·OpenBot·聊天] PlanChoiceDock 选项序号键帽化、弹簧按压反馈与收拢退场动画
+- [x] [P1·OpenBot·聊天] 交互选项键帽化、弹簧按压反馈与收拢/卡片动效（b97d56238 / 62fd14cb5）
   - 参考：OpenBot 问答选项卡（标题+副标题、选项说明、答后收拢），落在我们现有 `PlanChoiceDock`（已有选项与 160ms 淡出，缺弹簧手感与收拢感）。
   - 落点：`web/src/components/chat/PlanChoiceDock.tsx`、`composer.module.css`（`planChoiceDockClosing` 改高度+透明度收拢，`planChoiceDockOption` 加 `:active` 弹簧 scale 与序号键帽选中高亮）。
   - 验收：聊天触发选项卡即可看到；只改视觉/动画，不改 `onSelect` 提交业务逻辑。
-- [ ] [P1·OpenBot·聊天] 工具/步骤折叠块升级胶囊式进度与耗时摘要外观
+  - 实施补充：排查发现 `PlanChoiceDock` 当前未被页面挂载，已同步升级它，并将相同键帽/弹簧手感落到真实在线挂载的 `QuestionFields`（单/多选）与 `ApprovalInteractionCard`（`62fd14cb5`）。
+- [x] [P1·OpenBot·聊天] 工具/步骤折叠块升级胶囊式进度与耗时摘要外观（ba706f575）
   - 参考：OpenBot 消息流里的 `Ran 2 subagents · 2 done · 2s >`、spinner 进度胶囊 `3/5`（在现有 `EventBlock` 折叠能力之上换外观，不重造折叠逻辑）。
   - 落点：`web/src/components/chat/EventBlock.tsx`、`EventBlock.module.css`（头部胶囊圆角、状态徽章与 meta 右对齐排布、`useContentMorph` 轻量展开过渡）。
   - 验收：对话流里工具块默认折叠态即呈现新胶囊外观；展开收起动画无 transform 残留。
-- [ ] [P1·OpenBot·代码卡] HTML 卡右侧动作统一为语义图标与内嵌放大，对齐液态卡头秩序
+- [x] [P1·OpenBot·代码卡] HTML 卡右侧动作统一为语义图标与内嵌放大，对齐液态卡头秩序（ae2c3e5bf）
   - 参考：OpenBot 产物卡右上 `Preview | Code | Copy | Expand` 紧凑图标化工具栏。现状：`Mermaid`/`SVG` 已是图标按钮且有放大，HTML 右侧仍是「PC 弹窗/手机弹窗/复制代码」纯文字按钮。
   - 落点：`web/src/components/chat/HtmlCodeBlock.tsx`（保留 PC/手机预览能力但收敛为带 tooltip 的 `DesktopOutlined`/`MobileOutlined` 语义图标按钮 + 复制 `CopyOutlined` 图标 + 弹簧反馈，严格遵守「动作按钮不用厂商 Logo」规则）。
   - 验收：三类产物卡头部按钮视觉密度一致，无大块文字按钮挤压液态开关。
-- [ ] [P1·OpenBot·会话] 会话窗口「待你处理」卡片强化数字角标与视觉层次
+- [x] [P1·OpenBot·会话] 会话窗口「待你处理」卡片强化数字角标与视觉层次（2f0cb68bf）
   - 参考：OpenBot 左侧列表顶部 `Needs you` 分组与徽章数字块（截图 `20-scene-4s.png`）。现状：`SESSION_STATE_RANK` 里 `waiting` 排在 `working` 之后且角标不突出。
   - 落点：`session-window.ts`（`waiting` 排序权重调整评估）与 `SessionWindowCard.tsx` / `SessionWindows.css`（`waiting` 卡片右上角状态胶囊内加粗计数感、卡片整体暖色柔光描边而非左竖条）。
   - 验收：打开 `/ui/projects/windows` 默认态一眼能找到需要你处理的会话；不改变会话数据。

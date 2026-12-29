@@ -157,7 +157,6 @@ func (manager *Manager) autostartOptions(cfg serviceConfig) autostart.Options {
 		Args:                args,
 		Description:         "AI Home proxy service",
 		LogFile:             manager.proxyServiceLogPath(),
-		PreferTaskScheduler: true,
 		WorkingDir: func() string {
 			if bin != "" {
 				return filepath.Dir(bin)

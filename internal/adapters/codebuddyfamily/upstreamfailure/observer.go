@@ -129,6 +129,8 @@ func Classify(statusCode int, envelope Envelope) (sharedfailure.Classification, 
 		kind = runtimecore.FailureRateLimited
 	case statusCode == http.StatusUnauthorized:
 		kind = runtimecore.FailureCredentialRejected
+	case statusCode == http.StatusPaymentRequired:
+		kind = runtimecore.FailurePermissionDenied
 	case statusCode == http.StatusForbidden:
 		kind = runtimecore.FailurePermissionDenied
 	case statusCode == http.StatusBadRequest || statusCode == http.StatusUnprocessableEntity:
@@ -174,6 +176,15 @@ func ObserveHTTP(
 	classification, err := Classify(statusCode, envelope)
 	if err != nil {
 		return sharedfailure.Classification{}, err
+	}
+	if (classification.Kind() == runtimecore.FailureRateLimited ||
+		(statusCode == http.StatusPaymentRequired && classification.Kind() == runtimecore.FailurePermissionDenied)) &&
+		responseResetRetryAfter(envelope, body, observedAt) <= 0 &&
+		(IsCreditsExhaustedMessage(envelope.Message) || IsCreditsExhaustedMessage(string(body))) {
+		return sharedfailure.NewBlockingClassification(
+			runtimecore.FailureQuotaExhausted,
+			runtimecore.BlockScopeAccount,
+		)
 	}
 	// Retry-After 与正文里的 reset at 时间只对领域允许进入 cooldown 的瞬态分类生效；
 	// 请求级无状态失败（例如 400/408）必须忽略它们并保持原始响应可透传。

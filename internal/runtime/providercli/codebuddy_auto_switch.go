@@ -99,11 +99,21 @@ type codebuddyAutoSwitchProxy struct {
 	current  autoSwitchAccount
 	lastUsed map[string]int64
 	// inMemory 兜底保存尚未成功持久化的冷却，避免同一账号被连续重放。
-	inMemory map[string]time.Time
+	inMemory map[string]autoSwitchCooldown
+	// invalidAccounts 记录本进程期间因认证失效/额度耗尽/停用等原因不可再用的账号；
+	// key 为 account.ref.String()，覆盖该账号全部模型，仅在对应恢复信号出现时解除。
+	invalidAccounts map[string]autoSwitchInvalidAccount
+	// blockedModels 记录本进程期间在指定模型上被永久拒绝的账号模型键（autoSwitchCooldownKey）。
+	blockedModels map[string]runtimecore.FailureKind
 
 	switchMu       sync.Mutex
 	onSwitch       func(sessionevents.AccountSwitch)
 	switchSequence uint64
+}
+
+type autoSwitchCooldown struct {
+	until time.Time
+	kind  runtimecore.FailureKind
 }
 
 // newCodeBuddyAutoSwitch 只在自动换号开启、CodeBuddy 家族 OAuth 原生直连时
@@ -151,8 +161,10 @@ func (runner *Runner) newCodeBuddyAutoSwitch(
 		logPath:           autoSwitchLogPath(runner.aiHomeDir),
 		now:               time.Now,
 		current:           initial,
-		lastUsed:          make(map[string]int64),
-		inMemory:          make(map[string]time.Time),
+		lastUsed:          map[string]int64{initial.ref.String(): time.Now().UnixMilli()},
+		inMemory:          make(map[string]autoSwitchCooldown),
+		invalidAccounts:   make(map[string]autoSwitchInvalidAccount),
+		blockedModels:     make(map[string]runtimecore.FailureKind),
 	}, nil
 }
 
@@ -200,7 +212,7 @@ func codebuddyAutoSwitchAccountFromSpec(spec providerlaunch.LaunchSpec) autoSwit
 	}
 }
 
-// ServeHTTP 只对推理请求做 429 换号；其它路径按当前账号原样透传。
+// ServeHTTP 对推理请求做限流冷却与账号失效自动换号；其它路径按当前账号原样透传。
 func (proxy *codebuddyAutoSwitchProxy) ServeHTTP(writer http.ResponseWriter, incoming *http.Request) {
 	if proxy == nil || incoming == nil {
 		http.Error(writer, "invalid proxy request", http.StatusBadRequest)
@@ -232,23 +244,55 @@ func (proxy *codebuddyAutoSwitchProxy) serveChat(
 ) {
 	ctx := incoming.Context()
 	model := codebuddyRequestModel(body)
+	retriedRefreshed := make(map[accountcore.AccountRef]bool)
+	triedTransient := make(map[accountcore.AccountRef]bool)
+	var overrideAccount *autoSwitchAccount
+	forceProxyToken := false
+
 	for {
 		if ctx.Err() != nil {
 			return
 		}
-		account := proxy.currentAccount()
-		response, err := proxy.forward(ctx, incoming, body, account)
-		if err != nil {
-			proxy.logf("自动换号代理转发失败: %v", err)
-			if ctx.Err() == nil {
-				writeProxyError(writer, http.StatusBadGateway, "upstream request failed")
+		var (
+			account        autoSwitchAccount
+			useProxyToken  = forceProxyToken
+			selectedStatus int
+		)
+		if overrideAccount != nil {
+			account = *overrideAccount
+			overrideAccount = nil
+			forceProxyToken = false
+		} else {
+			forceProxyToken = false
+			account, selectedStatus = proxy.prepareAttemptAccount(ctx, model, triedTransient)
+			if ctx.Err() != nil {
+				return
 			}
+			if selectedStatus != 0 {
+				writeProxyError(writer, selectedStatus, "no healthy CodeBuddy accounts available")
+				return
+			}
+		}
+
+		sentToken := proxy.sentTokenForRequest(incoming, account, useProxyToken)
+		response, err := proxy.forwardWithAccount(ctx, incoming, body, account, useProxyToken)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			proxy.logf("自动换号代理转发失败（%s #%s）: %v", account.providerID, account.displayID, err)
+			triedTransient[account.ref] = true
+			proxy.recordCooldown(account, model, runtimecore.FailureUpstreamUnavailable, proxy.now().Add(runtimecore.GuessedCooldown))
+			if retry, waitErr := proxy.switchOrWaitAfterFailure(ctx, account, model, "请求异常自动换号", triedTransient); waitErr != nil {
+				return
+			} else if retry {
+				continue
+			}
+			writeProxyError(writer, http.StatusBadGateway, "upstream request failed")
 			return
 		}
-		if response.StatusCode != http.StatusTooManyRequests {
-			if response.StatusCode >= http.StatusOK && response.StatusCode < http.StatusMultipleChoices {
-				proxy.recordSuccess(account, model)
-			}
+		if response.StatusCode >= http.StatusOK && response.StatusCode < http.StatusMultipleChoices {
+			proxy.recordSuccess(account, model)
 			writeForwardResponse(writer, response)
 			return
 		}
@@ -259,49 +303,116 @@ func (proxy *codebuddyAutoSwitchProxy) serveChat(
 		}
 		observedAt := proxy.now()
 		classification, classifyErr := codebuddyfailure.ObserveHTTP(
-			http.StatusTooManyRequests,
+			response.StatusCode,
 			response.Header,
 			limitedBody,
 			observedAt,
 		)
-		if classifyErr != nil || classification.Kind() != runtimecore.FailureRateLimited {
-			// 401/403/5xx、边缘拒绝、渠道校验等不是账号限流：原样交给 CLI。
+		if classifyErr != nil {
 			writeAutoSwitchBufferedResponse(writer, response, limitedBody)
 			return
 		}
-		until := proxy.rateLimitUntil(limitedBody, classification, observedAt)
-		proxy.recordCooldown(account, model, classification.Kind(), until)
-		next, switched, earliest := proxy.nextAccount(ctx, account.ref, model)
-		if switched {
-			proxy.logf(
-				"429 自动换号：%s #%s → %s #%s（模型 %s）",
-				account.providerID,
-				account.displayID,
-				next.providerID,
-				next.displayID,
-				autoSwitchModelLabel(model),
-			)
-			continue
-		}
-		if next.ref != "" {
-			// Another concurrent request already switched away from the 429'd
-			// account to a healthy one; retry on it without switching again.
-			continue
-		}
-		if !earliest.IsZero() {
-			proxy.logf(
-				"CodeBuddy 家族账号均在限流冷却中，等待至 %s 后重试",
-				earliest.Local().Format("01-02 15:04:05"),
-			)
-			if err := proxy.waitUntil(ctx, earliest); err != nil {
-				return
+		kind := classification.Kind()
+		if isAutoSwitchCredentialFailure(kind) && !retriedRefreshed[account.ref] {
+			if refreshed, changed := proxy.reloadAccountCredentialIfChanged(ctx, account, sentToken); changed {
+				retriedRefreshed[account.ref] = true
+				overrideAccount = &refreshed
+				forceProxyToken = true
+				continue
 			}
-			continue
 		}
-		// 没有其它可用账号，也没有可等待的恢复时刻：把原始 429 交给 CLI。
-		writeAutoSwitchBufferedResponse(writer, response, limitedBody)
-		return
+
+		action := classifyAutoSwitchOutcome(kind, model)
+		switch action {
+		case autoSwitchActionNone:
+			// 边缘拒绝、渠道校验等非账号级错误：原样交给 CLI。
+			writeAutoSwitchBufferedResponse(writer, response, limitedBody)
+			return
+		case autoSwitchActionInvalidateAccount:
+			proxy.recordInvalidAccount(account, sentToken, kind, observedAt)
+			if retry, waitErr := proxy.switchOrWaitAfterFailure(ctx, account, model, fmt.Sprintf("账号失效自动换号（%s）", kind), triedTransient); waitErr != nil {
+				return
+			} else if retry {
+				continue
+			}
+			writeAutoSwitchBufferedResponse(writer, response, limitedBody)
+			return
+		case autoSwitchActionBlockModel:
+			proxy.recordBlockedModel(account, model, kind, observedAt)
+			if retry, waitErr := proxy.switchOrWaitAfterFailure(ctx, account, model, fmt.Sprintf("模型不可用自动换号（%s）", kind), triedTransient); waitErr != nil {
+				return
+			} else if retry {
+				continue
+			}
+			writeAutoSwitchBufferedResponse(writer, response, limitedBody)
+			return
+		case autoSwitchActionRateLimit:
+			until := proxy.rateLimitUntil(limitedBody, classification, observedAt)
+			proxy.recordCooldown(account, model, kind, until)
+			if retry, waitErr := proxy.switchOrWaitAfterFailure(ctx, account, model, "429 自动换号", triedTransient); waitErr != nil {
+				return
+			} else if retry {
+				continue
+			}
+			// 没有其它可用账号，也没有可等待的恢复时刻：把原始 429 交给 CLI。
+			writeAutoSwitchBufferedResponse(writer, response, limitedBody)
+			return
+		case autoSwitchActionTransientCooldown:
+			until := observedAt.Add(runtimecore.GuessedCooldown)
+			if retryAfter := classification.RetryAfter(); retryAfter > 0 {
+				until = observedAt.Add(retryAfter)
+			}
+			triedTransient[account.ref] = true
+			proxy.recordCooldown(account, model, kind, until)
+			if retry, waitErr := proxy.switchOrWaitAfterFailure(ctx, account, model, fmt.Sprintf("上游异常自动换号（%s）", kind), triedTransient); waitErr != nil {
+				return
+			} else if retry {
+				continue
+			}
+			writeAutoSwitchBufferedResponse(writer, response, limitedBody)
+			return
+		default:
+			writeAutoSwitchBufferedResponse(writer, response, limitedBody)
+			return
+		}
 	}
+}
+
+// switchOrWaitAfterFailure 尝试切换到下一个非排除的高优先级健康账号；若所有剩余候选仅处于可等待的限流冷却中则等待恢复。
+func (proxy *codebuddyAutoSwitchProxy) switchOrWaitAfterFailure(
+	ctx context.Context,
+	failedAccount autoSwitchAccount,
+	model string,
+	reason string,
+	triedTransient map[accountcore.AccountRef]bool,
+) (bool, error) {
+	next, switched, earliest := proxy.nextAccount(ctx, failedAccount.ref, model, triedTransient)
+	if switched && next.ref != failedAccount.ref {
+		proxy.logf(
+			"%s：%s #%s → %s #%s（模型 %s）",
+			reason,
+			failedAccount.providerID,
+			failedAccount.displayID,
+			next.providerID,
+			next.displayID,
+			autoSwitchModelLabel(model),
+		)
+		return true, nil
+	}
+	if next.ref != "" && next.ref != failedAccount.ref {
+		return true, nil
+	}
+	if !earliest.IsZero() {
+		proxy.logf(
+			"CodeBuddy 家族账号均在限流冷却中，等待至 %s 后重试",
+			earliest.Local().Format("01-02 15:04:05"),
+		)
+		if err := proxy.waitUntil(ctx, earliest); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	return false, nil
 }
 
 func (proxy *codebuddyAutoSwitchProxy) currentAccount() autoSwitchAccount {
@@ -332,12 +443,13 @@ func (proxy *codebuddyAutoSwitchProxy) forwardPassthrough(
 	return proxy.client.Do(request)
 }
 
-// forward 用指定账号重建上游请求；请求体和会话头保持 CLI 原样。
-func (proxy *codebuddyAutoSwitchProxy) forward(
+// forwardWithAccount 用指定账号重建上游请求；请求体和会话头保持 CLI 原样。
+func (proxy *codebuddyAutoSwitchProxy) forwardWithAccount(
 	ctx context.Context,
 	incoming *http.Request,
 	body []byte,
 	account autoSwitchAccount,
+	forceProxyToken bool,
 ) (*http.Response, error) {
 	base, found := codebuddyfamilyrelay.InferenceBaseURL(account.providerID)
 	if !found {
@@ -351,10 +463,10 @@ func (proxy *codebuddyAutoSwitchProxy) forward(
 	if err != nil {
 		return nil, err
 	}
-	// 让 Transport 自行协商 gzip 并透明解压：429 信封必须可读才能判定是否换号。
+	// 让 Transport 自行协商 gzip 并透明解压：429/401/403/5xx 信封必须可读才能判定是否换号。
 	// 若把 CLI 的 Accept-Encoding: gzip 原样转发，传输层不会解压，正文不可解析。
 	request.Header.Del("Accept-Encoding")
-	if proxy.isInitialAccount(account) && strings.TrimSpace(incoming.Header.Get("Authorization")) != "" {
+	if !forceProxyToken && proxy.isInitialAccount(account) && strings.TrimSpace(incoming.Header.Get("Authorization")) != "" {
 		// 启动账号的凭据由官方 CLI 自己刷新：沿用它在本次请求里刚送来的身份，
 		// 否则代理缓存的旧 token 会覆盖 CLI 刚轮换的一代。
 	} else {
@@ -383,43 +495,43 @@ func (proxy *codebuddyAutoSwitchProxy) forward(
 	return proxy.client.Do(request)
 }
 
-func (proxy *codebuddyAutoSwitchProxy) accountInCooldown(
-	ctx context.Context,
-	ref accountcore.AccountRef,
-	model string,
-	now time.Time,
-) bool {
-	proxy.mu.RLock()
-	until := proxy.inMemory[autoSwitchCooldownKey(ref, model)]
-	proxy.mu.RUnlock()
-	if until.After(now) {
-		return true
-	}
-	if proxy.registry != nil && strings.TrimSpace(model) != "" {
-		if route, err := runtimecore.NewModelRoute(ref, model); err == nil {
-			if eligibility, eligErr := proxy.registry.CheckEligibility(ctx, route); eligErr == nil &&
-				eligibility.Status() != runtimecore.EligibilityAvailable {
-				return true
-			}
+func (proxy *codebuddyAutoSwitchProxy) sentTokenForRequest(
+	incoming *http.Request,
+	account autoSwitchAccount,
+	forceProxyToken bool,
+) string {
+	if !forceProxyToken && proxy.isInitialAccount(account) {
+		if headerToken := extractBearerToken(incoming.Header.Get("Authorization")); headerToken != "" {
+			return headerToken
 		}
 	}
-	return false
+	return strings.TrimSpace(account.token)
 }
 
-// nextAccount 返回下一个健康账号；若没有健康账号则返回最早冷却到期时间。
+func extractBearerToken(headerValue string) string {
+	trimmed := strings.TrimSpace(headerValue)
+	if len(trimmed) < 7 || !strings.EqualFold(trimmed[:7], "Bearer ") {
+		return ""
+	}
+	return strings.TrimSpace(trimmed[7:])
+}
+
+// nextAccount 返回下一个优先级最高的健康账号；若没有健康账号则返回最早限流冷却到期时间。
 func (proxy *codebuddyAutoSwitchProxy) nextAccount(
 	ctx context.Context,
 	failedRef accountcore.AccountRef,
 	model string,
+	excluded map[accountcore.AccountRef]bool,
 ) (autoSwitchAccount, bool, time.Time) {
 	proxy.switchMu.Lock()
 	defer proxy.switchMu.Unlock()
 	now := proxy.now()
 	if current := proxy.currentAccount(); current.ref != "" && current.ref != failedRef &&
-		!proxy.accountInCooldown(ctx, current.ref, model, now) {
+		!excluded[current.ref] &&
+		!proxy.accountUnavailable(ctx, current.ref, model, now) {
 		return current, false, time.Time{}
 	}
-	usable, earliest, err := proxy.loadCandidates(ctx, model, now)
+	usable, earliest, err := proxy.loadCandidates(ctx, model, now, excluded)
 	if err != nil {
 		proxy.logf("读取自动换号候选失败: %v", err)
 		return autoSwitchAccount{}, false, time.Time{}
@@ -451,24 +563,25 @@ func (proxy *codebuddyAutoSwitchProxy) nextAccount(
 	proxy.mu.Lock()
 	previous := proxy.current
 	proxy.current = chosen
+	if proxy.lastUsed == nil {
+		proxy.lastUsed = make(map[string]int64)
+	}
 	proxy.lastUsed[chosen.ref.String()] = now.UnixMilli()
 	proxy.mu.Unlock()
 	proxy.announceAccountSwitch(previous, chosen, model)
 	return chosen, true, time.Time{}
 }
 
-func (proxy *codebuddyAutoSwitchProxy) loadCandidates(
+func (proxy *codebuddyAutoSwitchProxy) loadCandidateContext(
 	ctx context.Context,
-	model string,
-	now time.Time,
-) ([]autoSwitchAccount, time.Time, error) {
+) (map[string]bool, map[string]runtimecore.AccountState, map[string][]runtimecore.AccountBlock, error) {
 	states, err := proxy.store.ListAccountStates(ctx)
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, nil, nil, err
 	}
 	blocks, err := proxy.store.ListAccountBlocks(ctx)
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, nil, nil, err
 	}
 	stateByRef := make(map[string]runtimecore.AccountState, len(states))
 	for _, state := range states {
@@ -482,6 +595,19 @@ func (proxy *codebuddyAutoSwitchProxy) loadCandidates(
 	pool := make(map[string]bool, len(proxy.pool))
 	for _, providerID := range proxy.pool {
 		pool[providerID] = true
+	}
+	return pool, stateByRef, blocksByRef, nil
+}
+
+func (proxy *codebuddyAutoSwitchProxy) loadCandidates(
+	ctx context.Context,
+	model string,
+	now time.Time,
+	excluded map[accountcore.AccountRef]bool,
+) ([]autoSwitchAccount, time.Time, error) {
+	pool, stateByRef, blocksByRef, err := proxy.loadCandidateContext(ctx)
+	if err != nil {
+		return nil, time.Time{}, err
 	}
 
 	usable := make([]autoSwitchAccount, 0, 8)
@@ -500,9 +626,12 @@ func (proxy *codebuddyAutoSwitchProxy) loadCandidates(
 			break
 		}
 		for _, row := range rows {
-			if candidate, cooldown, ok := proxy.evaluateOverview(ctx, row, pool, stateByRef, blocksByRef, model, now); ok {
+			if excluded[row.Account().Ref()] {
+				continue
+			}
+			if candidate, cooldown, waitable, ok := proxy.evaluateOverview(ctx, row, pool, stateByRef, blocksByRef, model, now); ok {
 				if cooldown.After(now) {
-					if earliest.IsZero() || cooldown.Before(earliest) {
+					if waitable && (earliest.IsZero() || cooldown.Before(earliest)) {
 						earliest = cooldown
 					}
 					continue
@@ -522,7 +651,7 @@ func (proxy *codebuddyAutoSwitchProxy) loadCandidates(
 	return usable, earliest, nil
 }
 
-// evaluateOverview 返回候选、该候选的最早可用时间和是否值得继续考虑。
+// evaluateOverview 返回候选、冷却到期时间、是否为可等待的限流冷却以及是否仍可参与调度。
 // ok=false 表示账号永久不可用（认证失效、额度耗尽、策略阻塞等），不参与等待。
 func (proxy *codebuddyAutoSwitchProxy) evaluateOverview(
 	ctx context.Context,
@@ -532,27 +661,67 @@ func (proxy *codebuddyAutoSwitchProxy) evaluateOverview(
 	blocksByRef map[string][]runtimecore.AccountBlock,
 	model string,
 	now time.Time,
-) (autoSwitchAccount, time.Time, bool) {
+) (autoSwitchAccount, time.Time, bool, bool) {
+	candidate, cooldown, waitable, ok := proxy.evaluateStoreOverview(ctx, row, pool, stateByRef, blocksByRef, model, now)
+	if !ok {
+		return autoSwitchAccount{}, time.Time{}, false, false
+	}
+	cooldownKey := autoSwitchCooldownKey(candidate.ref, model)
+	proxy.mu.RLock()
+	inMemCooldown := proxy.inMemory[cooldownKey]
+	invalidEntry, hasInvalidEntry := proxy.invalidAccounts[candidate.ref.String()]
+	_, modelBlocked := proxy.blockedModels[cooldownKey]
+	proxy.mu.RUnlock()
+	if inMemCooldown.until.After(now) {
+		if inMemCooldown.until.After(cooldown) {
+			cooldown = inMemCooldown.until
+		}
+		if inMemCooldown.kind == runtimecore.FailureRateLimited || inMemCooldown.kind == "" {
+			waitable = true
+		}
+	}
+	if hasInvalidEntry {
+		if proxy.shouldClearInvalidAccount(invalidEntry, row, candidate.token) {
+			proxy.clearInvalidAccountIfMatches(candidate.ref, invalidEntry)
+		} else {
+			return autoSwitchAccount{}, time.Time{}, false, false
+		}
+	}
+	if modelBlocked {
+		return autoSwitchAccount{}, time.Time{}, false, false
+	}
+	return candidate, cooldown, waitable, true
+}
+
+func (proxy *codebuddyAutoSwitchProxy) evaluateStoreOverview(
+	ctx context.Context,
+	row accountapp.AccountOverview,
+	pool map[string]bool,
+	stateByRef map[string]runtimecore.AccountState,
+	blocksByRef map[string][]runtimecore.AccountBlock,
+	model string,
+	now time.Time,
+) (autoSwitchAccount, time.Time, bool, bool) {
 	account := row.Account()
 	providerID := strings.ToLower(strings.TrimSpace(account.ProviderID()))
 	if !pool[providerID] || !account.Enabled() || !row.HasCredential() {
-		return autoSwitchAccount{}, time.Time{}, false
+		return autoSwitchAccount{}, time.Time{}, false, false
 	}
 	if !strings.EqualFold(strings.TrimSpace(row.AuthKind()), "oauth") {
-		return autoSwitchAccount{}, time.Time{}, false
+		return autoSwitchAccount{}, time.Time{}, false, false
 	}
 	binding, err := proxy.store.GetCredentialBinding(ctx, account.Ref())
 	if err != nil || !binding.IsValid() ||
 		binding.ProviderID() != providerID || binding.AccountRef() != account.Ref() {
-		return autoSwitchAccount{}, time.Time{}, false
+		return autoSwitchAccount{}, time.Time{}, false, false
 	}
 	native, ok := binding.Credential().(*accountcore.NativeCredential)
 	if !ok || !strings.EqualFold(native.AuthKind(), "oauth") {
-		return autoSwitchAccount{}, time.Time{}, false
+		return autoSwitchAccount{}, time.Time{}, false, false
 	}
 	token, err := codebuddyfamilyrelay.AccessTokenFromCredential(binding.Credential())
 	if err != nil || strings.TrimSpace(token) == "" {
-		return autoSwitchAccount{}, time.Time{}, false
+		return autoSwitchAccount{}, time.Time{}, false, false
 	}
 	domain := codebuddyfamilyrelay.DomainFromCredential(binding.Credential())
 	if strings.TrimSpace(domain) == "" {
@@ -577,10 +746,14 @@ func (proxy *codebuddyAutoSwitchProxy) evaluateOverview(
 	proxy.mu.RUnlock()
 
 	var cooldown time.Time
+	waitable := false
 	permanent := false
-	addCooldown := func(until time.Time) {
+	addCooldown := func(until time.Time, allowWait bool) {
 		if until.After(cooldown) {
 			cooldown = until
+		}
+		if allowWait && until.After(now) {
+			waitable = true
 		}
 	}
 
@@ -589,7 +762,7 @@ func (proxy *codebuddyAutoSwitchProxy) evaluateOverview(
 		if !status.IsHealthy() {
 			switch status.Status() {
 			case "rate_limited", "overloaded", "service_unavailable", "upstream_error", "transient_network", "cooling_down":
-				addCooldown(status.Until())
+				addCooldown(status.Until(), status.Status() == "rate_limited" || status.Status() == "cooling_down")
 			default:
 				permanent = true
 			}
@@ -611,19 +784,19 @@ func (proxy *codebuddyAutoSwitchProxy) evaluateOverview(
 			runtimecore.FailureRegionUnsupported:
 			permanent = true
 		default:
-			addCooldown(block.Until())
+			addCooldown(block.Until(), block.Kind() == runtimecore.FailureRateLimited)
 		}
 	}
 	if quota, found := row.QuotaState(); found && strings.EqualFold(quota.Status(), "exhausted") {
 		permanent = true
 	}
-	if strings.TrimSpace(model) != "" {
+	if strings.TrimSpace(model) != "" && proxy.registry != nil {
 		if route, routeErr := runtimecore.NewModelRoute(account.Ref(), model); routeErr == nil {
 			eligibility, eligibilityErr := proxy.registry.CheckEligibility(ctx, route)
 			if eligibilityErr == nil {
 				switch eligibility.Status() {
 				case runtimecore.EligibilityModelCooldown:
-					addCooldown(eligibility.RetryAt())
+					addCooldown(eligibility.RetryAt(), eligibility.FailureKind() == runtimecore.FailureRateLimited)
 				case runtimecore.EligibilityAvailable:
 				default:
 					permanent = true
@@ -631,18 +804,13 @@ func (proxy *codebuddyAutoSwitchProxy) evaluateOverview(
 			}
 		}
 	}
-	proxy.mu.RLock()
-	if until := proxy.inMemory[autoSwitchCooldownKey(account.Ref(), model)]; until.After(now) {
-		addCooldown(until)
-	}
-	proxy.mu.RUnlock()
 	if permanent {
-		return autoSwitchAccount{}, time.Time{}, false
+		return autoSwitchAccount{}, time.Time{}, false, false
 	}
-	return candidate, cooldown, true
+	return candidate, cooldown, waitable, true
 }
 
-// recordCooldown 把本次 429 写入模型级运行态，同时保留真实恢复时刻用于等待。
+// recordCooldown 把本次 429 或瞬态异常写入模型级运行态，同时保留真实恢复时刻用于等待。
 func (proxy *codebuddyAutoSwitchProxy) recordCooldown(
 	account autoSwitchAccount,
 	model string,
@@ -658,27 +826,49 @@ func (proxy *codebuddyAutoSwitchProxy) recordCooldown(
 		// 领域只允许 24h 的 cooldown 提示；真实的更长恢复时刻仍用于本进程等待。
 		persistWait = runtimecore.MaxCooldownHint
 	}
-	if route, err := runtimecore.NewModelRoute(account.ref, model); err == nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		transition, recordErr := proxy.registry.RecordFailure(ctx, route, kind, persistWait)
-		cancel()
-		if recordErr == nil && transition.CoolingDown() && transition.CooldownUntil().After(until) {
-			until = transition.CooldownUntil()
+	if proxy.registry != nil {
+		if route, err := runtimecore.NewModelRoute(account.ref, model); err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			transition, recordErr := proxy.registry.RecordFailure(ctx, route, kind, persistWait)
+			cancel()
+			if recordErr == nil && transition.CoolingDown() && transition.CooldownUntil().After(until) {
+				until = transition.CooldownUntil()
+			}
 		}
 	}
 	proxy.mu.Lock()
-	proxy.inMemory[autoSwitchCooldownKey(account.ref, model)] = until
+	if proxy.inMemory == nil {
+		proxy.inMemory = make(map[string]autoSwitchCooldown)
+	}
+	if proxy.lastUsed == nil {
+		proxy.lastUsed = make(map[string]int64)
+	}
+	proxy.inMemory[autoSwitchCooldownKey(account.ref, model)] = autoSwitchCooldown{until: until, kind: kind}
+	proxy.lastUsed[account.ref.String()] = now.UnixMilli()
 	proxy.mu.Unlock()
 }
 
 func (proxy *codebuddyAutoSwitchProxy) recordSuccess(account autoSwitchAccount, model string) {
+	now := proxy.now()
+	proxy.mu.Lock()
+	delete(proxy.invalidAccounts, account.ref.String())
+	delete(proxy.blockedModels, autoSwitchCooldownKey(account.ref, model))
+	delete(proxy.inMemory, autoSwitchCooldownKey(account.ref, model))
+	if proxy.lastUsed == nil {
+		proxy.lastUsed = make(map[string]int64)
+	}
+	proxy.lastUsed[account.ref.String()] = now.UnixMilli()
+	proxy.mu.Unlock()
+	if proxy.registry == nil {
+		return
+	}
 	route, err := runtimecore.NewModelRoute(account.ref, model)
 	if err != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_ = proxy.registry.RecordSuccess(ctx, route, proxy.now())
+	_ = proxy.registry.RecordSuccess(ctx, route, now)
 }
 
 func (proxy *codebuddyAutoSwitchProxy) rateLimitUntil(

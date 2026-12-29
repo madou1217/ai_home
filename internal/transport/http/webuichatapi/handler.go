@@ -976,9 +976,18 @@ func (handler *Handler) recordUsage(ctx context.Context, call *upstreamCall) {
 func retryableKind(kind runtimecore.FailureKind) bool {
 	switch kind {
 	case runtimecore.FailureRateLimited,
+		runtimecore.FailureModelOverloaded,
 		runtimecore.FailureUpstreamUnavailable,
 		runtimecore.FailureRequestTimeout,
-		runtimecore.FailureCredentialRejected:
+		runtimecore.FailureCredentialRejected,
+		runtimecore.FailureStaticCredentialRejected,
+		runtimecore.FailureReauthenticationRequired,
+		runtimecore.FailureQuotaExhausted,
+		runtimecore.FailureBillingBlocked,
+		runtimecore.FailureWorkspaceDeactivated,
+		runtimecore.FailurePermissionDenied,
+		runtimecore.FailureModelUnsupported,
+		runtimecore.FailureRegionUnsupported:
 		return true
 	default:
 		return false

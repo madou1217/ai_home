@@ -1439,16 +1439,24 @@ func (handler *Handler) recordClassificationWithReceipt(
 
 // retryableKind 判断该失败是否值得换账号重试。
 //
-// 显式列出而不是从策略反推：只重试账号相关的明确失败；模型权限拒绝只排除
-// 当前账号/模型，不能把它和所有账号都无法修复的请求形状错误混为一谈。
+// 显式列出而不是从策略反推：只重试账号或单次上游通道相关的明确失败；凭据失效、
+// 额度耗尽、账单/工作区停用与模型权限拒绝只排除当前账号/模型，不能把它们和所有
+// 账号都无法修复的请求形状错误混为一谈。
 func retryableKind(kind runtimecore.FailureKind) bool {
 	switch kind {
 	case runtimecore.FailureRateLimited,
+		runtimecore.FailureModelOverloaded,
 		runtimecore.FailureUpstreamUnavailable,
 		runtimecore.FailureRequestTimeout,
 		runtimecore.FailureCredentialRejected,
+		runtimecore.FailureStaticCredentialRejected,
 		runtimecore.FailureReauthenticationRequired,
-		runtimecore.FailureModelUnsupported:
+		runtimecore.FailureQuotaExhausted,
+		runtimecore.FailureBillingBlocked,
+		runtimecore.FailureWorkspaceDeactivated,
+		runtimecore.FailurePermissionDenied,
+		runtimecore.FailureModelUnsupported,
+		runtimecore.FailureRegionUnsupported:
 		return true
 	default:
 		return false

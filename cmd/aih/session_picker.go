@@ -95,6 +95,29 @@ func (state *pickerState) move(delta int) {
 	state.syncActiveProject()
 }
 
+// jumpToProject 跳到当前可见列表中第 n 个不同项目分组的首行（1..9，按屏幕视觉顺序计数）。
+func (state *pickerState) jumpToProject(n int) bool {
+	if n < 1 || n > 9 {
+		return false
+	}
+	visible := state.visibleRows()
+	seen := make(map[string]bool)
+	firstIndices := make([]int, 0, 9)
+	for i, row := range visible {
+		proj := sessionProjectPath(row)
+		if !seen[proj] {
+			seen[proj] = true
+			firstIndices = append(firstIndices, i)
+		}
+	}
+	if n > len(firstIndices) {
+		return false
+	}
+	state.selected = firstIndices[n-1]
+	state.syncActiveProject()
+	return true
+}
+
 func (state *pickerState) current() *persistent.SessionRow {
 	visible := state.visibleRows()
 	if state.selected < 0 || state.selected >= len(visible) {

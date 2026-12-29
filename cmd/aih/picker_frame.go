@@ -354,7 +354,7 @@ func (g pickerFrameGeometry) attentionLine(state *pickerState) string {
 	if len(state.visibleRows()) < len(base) {
 		right = "显示 " + fmt.Sprint(len(state.visibleRows())) + " / " + fmt.Sprint(len(base)) + " 个会话"
 	} else {
-		right = "注意力分区 · 2s 后台同步"
+		right = "注意力分区 · 1-9 跳组"
 	}
 	rightStyled := p.dim(right)
 	leftW := displayWidth(stripANSI(left))
@@ -403,7 +403,7 @@ func (g pickerFrameGeometry) actionLine(state *pickerState) string {
 	} else {
 		left += p.dim("无选中会话")
 	}
-	right := p.dim("下方键帽可直接使用 · ? 速查")
+	right := p.dim("1-9 跳项目分组 · ? 查看全部键位")
 	return g.wrap(joinLeftRight(left, right, g.bodyWidth), barBG)
 }
 
@@ -489,7 +489,7 @@ func (g pickerFrameGeometry) helpLines() []string {
 		{title: "移动与查看", items: []pickerKeyLabel{
 			{"↑ / k", "上移选中行"}, {"↓ / j", "下移选中行"},
 			{"Enter", "进入并附着到该会话"}, {"Space", "展开 / 收起子代理"},
-			{"d", "展开 / 收起详情信息"},
+			{"d", "展开 / 收起详情信息"}, {"1-9", "跳到第 1-9 个项目分组"},
 		}},
 		{title: "过滤与补全", items: []pickerKeyLabel{
 			{"/", "开启即时过滤（Ctrl+K 同效）"}, {"Tab", "循环补全下一个候选"},
@@ -649,6 +649,14 @@ func buildPickerFrame(state *pickerState, labels map[string]string, width int) (
 			}
 		}
 
+		ordByProj := make(map[string]int)
+		for _, row := range visible {
+			proj := sessionProjectPath(row)
+			if _, ok := ordByProj[proj]; !ok {
+				ordByProj[proj] = len(ordByProj) + 1
+			}
+		}
+
 		for _, run := range runs {
 			meta := pickerBucketMetaForRank(run.rank, p)
 			boxCount := run.end - run.start
@@ -682,7 +690,7 @@ func buildPickerFrame(state *pickerState, labels map[string]string, width int) (
 				row := visible[vi]
 				proj := sessionProjectPath(row)
 				if proj != currentProject {
-					lines = append(lines, boxLine(formatPickerProjectHeader(proj, projectCounts[proj], projectWorking[proj], proj == state.activeProject, subBody, p)))
+					lines = append(lines, boxLine(formatPickerProjectHeader(proj, projectCounts[proj], projectWorking[proj], proj == state.activeProject, subBody, p, ordByProj[proj])))
 					currentProject = proj
 				}
 				if vi == state.selected {
@@ -849,14 +857,21 @@ func formatPickerTableHeader(layout pickerColumnLayout, bodyWidth int, p pickerP
 	return geo.wrap(joinCells(cells), p.bgPrefix(235, 28, 34, 42))
 }
 
-func formatPickerProjectHeader(project string, count int, working int, active bool, bodyWidth int, p pickerPalette) string {
+func formatPickerProjectHeader(project string, count int, working int, active bool, bodyWidth int, p pickerPalette, ordinal int) string {
 	geo := pickerFrameGeometry{pal: p, bodyWidth: bodyWidth}
 	dotSGR := p.fgPrefix([3]int{120, 200, 255}, 111, 36)
 	if active {
 		dotSGR = p.fgPrefix([3]int{110, 235, 255}, 51, 96)
 	}
-	projectText := truncateDisplay(project, maxInt(8, bodyWidth-20))
-	left := p.seg("▸", dotSGR, true) + " " + p.seg(projectText, p.fgPrefix([3]int{160, 225, 255}, 117, 36), active) +
+	ordPrefix := ""
+	ordExtra := 0
+	if ordinal >= 1 && ordinal <= 9 {
+		bgHdr := p.bgPrefix(234, 20, 25, 32)
+		ordPrefix = p.keycap(fmt.Sprint(ordinal), bgHdr) + " "
+		ordExtra = displayWidth(fmt.Sprint(ordinal)) + 4
+	}
+	projectText := truncateDisplay(project, maxInt(8, bodyWidth-20-ordExtra))
+	left := ordPrefix + p.seg("▸", dotSGR, true) + " " + p.seg(projectText, p.fgPrefix([3]int{160, 225, 255}, 117, 36), active) +
 		p.dim("  ("+fmt.Sprint(count)+")")
 	right := ""
 	if working > 0 {

@@ -597,6 +597,10 @@ func (state *pickerState) dispatchKey(key string, now time.Time) pickerAction {
 	if key == "esc" {
 		return pickerQuit
 	}
+	if len(key) == 1 && key[0] >= '1' && key[0] <= '9' {
+		state.jumpToProject(int(key[0] - '0'))
+		return pickerNone
+	}
 	action := state.handleKey(key)
 	switch action {
 	case pickerClose:

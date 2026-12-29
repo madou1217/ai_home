@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
-	"io"
 	"os"
 	"sort"
 	"strconv"
@@ -30,14 +29,23 @@ type runtimeHistoryDisk struct {
 	secret        [32]byte
 	count         int64
 	counts, peaks [5]int64
+	writer        *runtimeDiskWriter
+	writeErr      error
+	closed        bool
 }
 
 func (d *runtimeHistoryDisk) close() error {
 	if d == nil {
 		return nil
 	}
+	err := d.writeErr
+	if d.writer != nil {
+		err = d.flushWrites(d.writer.ctx)
+	}
+	d.clearWriter()
 	clear(d.secret[:])
-	return d.file.Close()
+	d.closed = true
+	return errors.Join(err, d.file.Close())
 }
 func (d *runtimeHistoryDisk) tag(offset int64, data []byte) []byte {
 	h := hmac.New(sha256.New, d.secret[:])
@@ -49,23 +57,27 @@ func (d *runtimeHistoryDisk) tag(offset int64, data []byte) []byte {
 }
 func (d *runtimeHistoryDisk) write(ctx context.Context, k segmentIndexKey, p runtimeDiskPayload) error {
 	if e := ctx.Err(); e != nil {
-		return e
+		return d.failWrite(e)
+	}
+	if d.writeErr != nil {
+		return d.writeErr
+	}
+	if d.closed {
+		return d.failWrite(os.ErrClosed)
 	}
 	if d.count >= runtimeDiskMaxBytes/runtimeDiskRecordBytes {
-		return ErrHistoryIndex
+		return d.failWrite(ErrHistoryIndex)
 	}
 	var b [runtimeDiskRecordBytes]byte
 	copy(b[:segmentIndexKeyBytes], k[:])
 	copy(b[segmentIndexKeyBytes:runtimeDiskDataBytes], p[:])
 	off := d.count * runtimeDiskRecordBytes
 	copy(b[runtimeDiskDataBytes:], d.tag(off, b[:runtimeDiskDataBytes]))
-	n, e := d.file.WriteAt(b[:], off)
-	if e != nil {
+	if e := d.bufferRecord(ctx, &b); e != nil {
 		return e
 	}
-	if n != len(b) {
-		return io.ErrShortWrite
-	}
+	// Count accepted records (including pending bytes) for the same quota
+	// and offsets. A completed builder must finishWrites before publication.
 	d.count++
 	return nil
 }
@@ -75,6 +87,9 @@ func (d *runtimeHistoryDisk) read(ctx context.Context, i int64) (k segmentIndexK
 	}
 	if i < 0 || i >= d.count {
 		return k, p, ErrHistoryIndex
+	}
+	if e := d.flushWrites(ctx); e != nil {
+		return k, p, e
 	}
 	var b [runtimeDiskRecordBytes]byte
 	off := i * runtimeDiskRecordBytes
@@ -336,6 +351,9 @@ func (idx *receiptIndex) buildRuntimeRun(ctx context.Context, root string) (resu
 	}
 	if d.count != int64(total) {
 		return nil, ErrHistoryIndex
+	}
+	if e = d.finishWrites(ctx); e != nil {
+		return nil, e
 	}
 	// Verify the exact complete file before releasing the authoritative maps.
 	var last segmentIndexKey

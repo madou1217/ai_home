@@ -135,6 +135,9 @@ func mergeGenerationRuns(ctx context.Context, root string, runs []*runtimeHistor
 	if d.counts != expected || seqCount != expected[4] || pageCount != expected[4] {
 		return nil, 0, ErrHistoryIndex
 	}
+	if e = d.finishWrites(ctx); e != nil {
+		return nil, 0, e
+	}
 	// Verify every merged record before allowing any admission; exact
 	// cross-generation confirmation parent and secondary indexes.
 	for i := int64(0); i < d.count; i++ {

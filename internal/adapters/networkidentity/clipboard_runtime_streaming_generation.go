@@ -149,6 +149,9 @@ func (b *streamingGeneration) flush() (err error) {
 			return e
 		}
 	}
+	if e = run.finishWrites(b.ctx); e != nil {
+		return e
+	}
 	clear(b.rows)
 	b.rows = b.rows[:0]
 	b.inputRows = 0
@@ -232,6 +235,9 @@ func mergeStreamingRuntimePair(ctx context.Context, root string, a, b *runtimeHi
 		if e = advance(best); e != nil {
 			return nil, e
 		}
+	}
+	if e = d.finishWrites(ctx); e != nil {
+		return nil, e
 	}
 	if e = ctx.Err(); e != nil {
 		return nil, e

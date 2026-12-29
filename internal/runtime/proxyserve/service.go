@@ -3,10 +3,12 @@ package proxyserve
 import (
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -166,6 +168,8 @@ func (manager *Manager) autostartOptions(cfg serviceConfig) autostart.Options {
 
 func (manager *Manager) serviceViewFromControl(info autostart.ServiceControlInfo) ServiceView {
 	cfg := manager.readServiceConfig()
+	selector := cfg.Selector
+	noSocks := cfg.NoSocks
 	httpPort := cfg.HTTPPort
 	if httpPort <= 0 {
 		httpPort = 6152
@@ -173,6 +177,19 @@ func (manager *Manager) serviceViewFromControl(info autostart.ServiceControlInfo
 	socksPort := cfg.SocksPort
 	if socksPort <= 0 {
 		socksPort = 6153
+	}
+	// 优先以磁盘上真实单元文件里的参数为准（手工编辑 plist/unit 或外部 CLI 安装后，摘要行不会显示旧缓存参数）。
+	if unitSel, unitHTTP, unitSocks, unitNoSocks, found := proxyFlagsFromUnitFile(info.File); found {
+		if unitSel != "" {
+			selector = unitSel
+		}
+		if unitHTTP > 0 {
+			httpPort = unitHTTP
+		}
+		if unitSocks > 0 {
+			socksPort = unitSocks
+		}
+		noSocks = unitNoSocks
 	}
 	label := info.Label
 	if label == "" {
@@ -190,11 +207,131 @@ func (manager *Manager) serviceViewFromControl(info autostart.ServiceControlInfo
 		UnitKind:         info.UnitKind,
 		File:             info.File,
 		Log:              manager.proxyServiceLogPath(),
-		Selector:         cfg.Selector,
-		NoSocks:          cfg.NoSocks,
+		Selector:         selector,
+		NoSocks:          noSocks,
 		HTTPPort:         httpPort,
 		SocksPort:        socksPort,
 	}
+}
+
+// proxyFlagsFromUnitFile 从 plist XML、systemd ExecStart 或 Windows .cmd 脚本中提取 proxy serve 的端口/选择器参数。
+func proxyFlagsFromUnitFile(file string) (selector string, httpPort, socksPort int, noSocks bool, found bool) {
+	if strings.TrimSpace(file) == "" {
+		return "", 0, 0, false, false
+	}
+	info, err := os.Stat(file)
+	if err != nil || info.IsDir() || info.Size() > 512*1024 {
+		return "", 0, 0, false, false
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return "", 0, 0, false, false
+	}
+	text := string(raw)
+	var tokens []string
+	switch {
+	case strings.HasSuffix(strings.ToLower(file), ".plist") || strings.Contains(text, "<plist"):
+		tokens = plistStringTokens(text)
+	default:
+		for _, line := range strings.Split(text, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(strings.ToLower(trimmed), "execstart=") {
+				tokens = append(tokens, splitQuotedFields(trimmed[len("execstart="):])...)
+				continue
+			}
+			tokens = append(tokens, splitQuotedFields(trimmed)...)
+		}
+	}
+	for i := 0; i < len(tokens); i++ {
+		tok := tokens[i]
+		nextVal := func() string {
+			if i+1 < len(tokens) {
+				return tokens[i+1]
+			}
+			return ""
+		}
+		switch {
+		case tok == "--selector" && nextVal() != "":
+			selector = nextVal()
+			found = true
+		case strings.HasPrefix(tok, "--selector=") && strings.TrimPrefix(tok, "--selector=") != "":
+			selector = strings.TrimPrefix(tok, "--selector=")
+			found = true
+		case tok == "--http-port":
+			if n, convErr := strconv.Atoi(nextVal()); convErr == nil && n > 0 {
+				httpPort = n
+				found = true
+			}
+		case strings.HasPrefix(tok, "--http-port="):
+			if n, convErr := strconv.Atoi(strings.TrimPrefix(tok, "--http-port=")); convErr == nil && n > 0 {
+				httpPort = n
+				found = true
+			}
+		case tok == "--socks-port":
+			if n, convErr := strconv.Atoi(nextVal()); convErr == nil && n > 0 {
+				socksPort = n
+				found = true
+			}
+		case strings.HasPrefix(tok, "--socks-port="):
+			if n, convErr := strconv.Atoi(strings.TrimPrefix(tok, "--socks-port=")); convErr == nil && n > 0 {
+				socksPort = n
+				found = true
+			}
+		case tok == "--no-socks":
+			noSocks = true
+			found = true
+		}
+	}
+	return selector, httpPort, socksPort, noSocks, found
+}
+
+func plistStringTokens(content string) []string {
+	decoder := xml.NewDecoder(strings.NewReader(content))
+	var out []string
+	for {
+		tok, err := decoder.Token()
+		if err != nil {
+			return out
+		}
+		if se, ok := tok.(xml.StartElement); ok && se.Name.Local == "string" {
+			var s string
+			if err := decoder.DecodeElement(&s, &se); err == nil {
+				out = append(out, s)
+			}
+		}
+	}
+}
+
+// splitQuotedFields 按 shell 风格切分参数：仅当 \ 后紧跟引号/反斜杠时视作转义（保留 Windows 路径中的 \），空白包含 \r\n。
+func splitQuotedFields(line string) []string {
+	var fields []string
+	var cur strings.Builder
+	inQuote := false
+	runes := []rune(line)
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		if r == '\\' && i+1 < len(runes) && (runes[i+1] == '"' || runes[i+1] == '\\') {
+			cur.WriteRune(runes[i+1])
+			i++
+			continue
+		}
+		if r == '"' {
+			inQuote = !inQuote
+			continue
+		}
+		if (r == ' ' || r == '\t' || r == '\r' || r == '\n') && !inQuote {
+			if cur.Len() > 0 {
+				fields = append(fields, cur.String())
+				cur.Reset()
+			}
+			continue
+		}
+		cur.WriteRune(r)
+	}
+	if cur.Len() > 0 {
+		fields = append(fields, cur.String())
+	}
+	return fields
 }
 
 // ServiceStatus 进程内读取 OS 服务管理器状态（避免每次状态查询都 spawn 子进程，满足 100ms 预算）。

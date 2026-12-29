@@ -31,12 +31,20 @@ func clipboardLaunchdDemand(home, label string) ClipboardLaunchdDemand {
 // preflight can reject this launch. Only the native worker receives this label.
 func PrepareClipboardLaunchdRun() (ClipboardLaunchdDemand, error) {
 	label := os.Getenv(clipboardLaunchdLabelEnv)
-	if runtime.GOOS != "darwin" || label == "" || os.Getppid() != 1 {
+	if runtime.GOOS != "darwin" || label == "" {
 		return ClipboardLaunchdDemand{}, nil
 	}
 	home := os.Getenv("AIH_HOME_DIR")
 	if !filepath.IsAbs(home) || os.Getenv("XPC_SERVICE_NAME") != label {
 		return ClipboardLaunchdDemand{}, errors.New("clipboard launchd environment does not identify its job")
+	}
+	// The job may run directly under launchd (ppid 1) or under the canonical
+	// AI Home.app service wrapper; both keep com.meadeo.aihome as TCC owner.
+	if ppid := os.Getppid(); ppid != 1 {
+		out, err := exec.Command("/bin/ps", "-p", fmt.Sprint(ppid), "-o", "comm=").Output()
+		if err != nil || !strings.HasSuffix(strings.TrimSpace(string(out)), "/AI Home.app/Contents/MacOS/ai-home") {
+			return ClipboardLaunchdDemand{}, nil
+		}
 	}
 	demand := clipboardLaunchdDemand(home, label)
 	return demand, setClipboardLaunchdDemand(demand.path, false)
@@ -146,14 +154,7 @@ func clipboardLaunchdRegistration(ctx context.Context, options Options) (Status,
 	if err := json.Unmarshal(raw, &plist); err != nil {
 		return Status{}, err
 	}
-	args := plist.ProgramArguments
-	app := filepath.Join(plist.EnvironmentVariables.AIHHome, "apps", "AI Home.app", "Contents", "MacOS", "ai-home")
-	launcher := filepath.Join(plist.EnvironmentVariables.AIHHome, "bin", "aih-launch")
-	if len(args) >= 3 && args[0] == app && args[1] == "--service" && args[2] == "--" {
-		args = args[3:]
-	} else if len(args) >= 2 && args[0] == launcher && args[1] == "--" {
-		args = args[2:]
-	}
+	args := unwrapManagedServiceArgs(plist.ProgramArguments)
 	if plist.Label != options.Label || !sameLaunchdPath(plist.EnvironmentVariables.AIHHome, options.Home) ||
 		len(args) < 5 || !filepath.IsAbs(args[0]) || !slices.Equal(args[1:4], []string{"network", "clipboard-e2ee", "resident-run"}) || args[4] == "" {
 		return Status{}, fmt.Errorf("installed job %s does not describe this clipboard service", options.Label)

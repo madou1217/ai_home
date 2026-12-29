@@ -160,17 +160,21 @@ func (s *Service) checkRecoveryWorkspace(ctx context.Context, item Requirement, 
 func (s *Service) verifyRecovery(ctx context.Context, item Requirement, old StageRun, eventID string) (string, StageRecoveryEvidence, recoveryBase, error) {
 	var empty StageRecoveryEvidence
 	proof := old.Unconfirmed
+	planLostUnanchored := unanchoredPlanLostRun(old)
+	kindAllowed := proof != nil && (proof.Kind == "turn.failed" ||
+		(proof.Kind == "run.lost" && (old.Stage == "do" || planLostUnanchored)) ||
+		(proof.Kind == "turn.interrupted" && old.Stage == "do"))
 	if item.Status != StatusWaiting || item.WorkspaceKind != WorkspaceKindLocal || item.WorkspacePath == "" || item.Workflow == nil || item.ReviewSnapshot != nil || item.Publication != nil ||
 		old.Status != StageOutcomeUnknown || old.ControlIntent != "" || old.Recovery != nil || old.BoundarySHA != "" || old.CandidateSHA != "" || old.InputBoundarySHA == "" ||
-		old.SessionID == "" || old.TurnID == "" || old.NativeThreadID == "" || len(old.Subagents) != 0 ||
-		proof == nil || (proof.Kind != "turn.failed" && !((proof.Kind == "run.lost" || proof.Kind == "turn.interrupted") && old.Stage == "do")) || proof.EventID == "" || proof.EventID != eventID || proof.NativeThreadID != old.NativeThreadID {
+		old.SessionID == "" || old.TurnID == "" || (old.NativeThreadID == "" && !planLostUnanchored) || len(old.Subagents) != 0 ||
+		!kindAllowed || proof.EventID == "" || proof.EventID != eventID || proof.NativeThreadID != old.NativeThreadID {
 		return "", empty, recoveryBase{}, fmt.Errorf("%w: 未确认结果不符合失败核对条件", ErrConflict)
 	}
 	if old.Stage == "do" {
 		if old.SessionID != item.SessionID || old.TurnID != item.TurnID {
 			return "", empty, recoveryBase{}, ErrConflict
 		}
-	} else if !eligiblePlanHold(item, old) || !s.SupportsPlanRecovery() {
+	} else if !eligiblePlanDiscardHold(item, old) || !s.SupportsPlanRecovery() {
 		return "", empty, recoveryBase{}, ErrConflict
 	}
 	verifier, ok := s.stageRuntime.(heldStageVerifier)
@@ -189,7 +193,7 @@ func (s *Service) verifyRecovery(ctx context.Context, item Requirement, old Stag
 		return "", empty, recoveryBase{}, err
 	}
 	if proof.Kind == "run.lost" || evidence.LostRun != nil {
-		if native == "" || old.Stage != "do" && old.Stage != "plan" || evidence.LostRun == nil || evidence.RuntimeAbort != nil || evidence.Projection != nil || evidence.Interactive != nil ||
+		if (native == "" && !planLostUnanchored) || old.Stage != "do" && old.Stage != "plan" || evidence.LostRun == nil || evidence.RuntimeAbort != nil || evidence.Projection != nil || evidence.Interactive != nil ||
 			evidence.MixedExit != nil || evidence.DoCompletion != nil || evidence.DiscardedPlan != nil || evidence.FailedCommands != 0 {
 			return "", empty, recoveryBase{}, ErrConflict
 		}
@@ -366,7 +370,7 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 	if !sameDispatchSnapshot(item, fresh) || r == nil || !reflect.DeepEqual(old, *r) {
 		return fresh, old, fmt.Errorf("%w: 核对期间阶段已变化", ErrConflict)
 	}
-	if old.Stage == "plan" && !eligiblePlanHold(fresh, *r) {
+	if old.Stage == "plan" && !eligiblePlanDiscardHold(fresh, *r) {
 		return fresh, old, ErrConflict
 	}
 	if err = s.checkRecoveryWorkspace(ctx, fresh, *r); err != nil {

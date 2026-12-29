@@ -2,10 +2,12 @@ package accountbrowserview
 
 import (
 	"context"
-	"path/filepath"
+	"os"
 
 	"github.com/madou1217/ai_home/internal/runtime/accountbrowserhost"
 	"github.com/madou1217/ai_home/internal/runtime/browsercookieimport"
+	"github.com/madou1217/ai_home/internal/runtime/desktopbuild"
+	"github.com/madou1217/ai_home/internal/runtime/projectedhome"
 )
 
 // BrowserRuntime is one installed, signed Chromium browser the host can launch.
@@ -84,8 +86,8 @@ func (s *Service) Sources(ctx context.Context) BrowserSources {
 	result.CookieImportSupported = supported
 	result.Reason = reason
 	if reason == "browser_cookie_import_permission_required" && s != nil {
-		// The managed service is attributed to this stable launcher for TCC.
-		result.PermissionHint = filepath.Join(s.home, "bin", "aih-launch")
+		// The managed service is attributed to AI Home.app for all macOS TCC grants.
+		result.PermissionHint = desktopbuild.CanonicalMacTCCAppBundle(projectedhome.ResolveHostHome(os.LookupEnv, os.UserHomeDir))
 	}
 	for _, source := range sources {
 		profiles := make([]CookieProfile, 0, len(source.Profiles))

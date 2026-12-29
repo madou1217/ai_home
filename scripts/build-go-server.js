@@ -45,15 +45,6 @@ function buildGoServerPlan(options = {}) {
   const baseArgs = ['build', '-trimpath', '-ldflags', '-s -w'];
   const env = { ...(options.baseEnv || process.env), GOOS: goos, GOARCH: goarch, CGO_ENABLED: '0' };
   const outputDir = path.dirname(output);
-  // aih-launch is the stable macOS parent process for TCC; it must stay byte
-  // identical across releases, so it is built with the same reproducible flags.
-  const launcher = goos === 'darwin'
-    ? {
-        output: path.join(outputDir, 'aih-launch'),
-        temporaryOutput: path.join(outputDir, `aih-launch.build-${process.pid}`),
-        args: [...baseArgs, '-o', path.join(outputDir, `aih-launch.build-${process.pid}`), './cmd/aih-launch']
-      }
-    : null;
   // 共享 MCP 桥的薄 shim：与 server 同目录分发，缺失时会话回退到完整桥。
   const shim = {
     output: path.join(outputDir, 'aih-mcp-shim' + suffix),
@@ -64,7 +55,6 @@ function buildGoServerPlan(options = {}) {
     output,
     desktopRevision: revision,
     temporaryOutput,
-    launcher,
     shim,
     target: `${platform}-${arch}`,
     // 生产主体不带内置内核编译器：只发现同目录/aiHome 下的进程插件。
@@ -96,17 +86,15 @@ function buildGoServer(options = {}) {
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error(`go build exited with ${result.status}`);
   };
-  const temporaryOutputs = [plan.temporaryOutput, plan.shim.temporaryOutput, ...(plan.launcher ? [plan.launcher.temporaryOutput] : []), ...plan.plugins.map((plugin) => plugin.temporaryOutput)];
+  const temporaryOutputs = [plan.temporaryOutput, plan.shim.temporaryOutput, ...plan.plugins.map((plugin) => plugin.temporaryOutput)];
   try {
     runGoBuild(plan.args);
     runGoBuild(plan.shim.args);
-    if (plan.launcher) runGoBuild(plan.launcher.args);
     for (const plugin of plan.plugins) runGoBuild(plugin.args);
     // Publish the CLI from the same source before the server. Database readiness
     // is capability-based; paired artifacts keep native commands in sync.
     buildGoCLI({ ...options, repositoryRoot, desktopRevision: plan.desktopRevision });
     for (const plugin of plan.plugins) fs.renameSync(plugin.temporaryOutput, plugin.output);
-    if (plan.launcher) fs.renameSync(plan.launcher.temporaryOutput, plan.launcher.output);
     fs.renameSync(plan.shim.temporaryOutput, plan.shim.output);
     fs.renameSync(plan.temporaryOutput, plan.output);
   } catch (error) {

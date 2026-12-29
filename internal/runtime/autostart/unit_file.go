@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/runtime/desktopbuild"
 )
 
 // ErrUnitContentInvalid 表示提交的服务单元文件未通过平台/归属校验。
@@ -153,6 +155,11 @@ func WriteUnitFile(ctx context.Context, options Options, content string, apply b
 		if err := lintPlistTemp(ctx, content); err != nil {
 			return UnitFileView{}, fmt.Errorf("%w: plutil 校验失败: %v", ErrUnitContentInvalid, err)
 		}
+		if strings.TrimSpace(options.ServerBinary) != "" {
+			if _, err := desktopbuild.EnsureMacTCCApp(ctx, options.HostHome, options.ServerBinary); err != nil {
+				return UnitFileView{}, err
+			}
+		}
 	}
 
 	stBefore, _ := StatusFor(ctx, options)
@@ -272,6 +279,12 @@ func validateUnitContentForPlatform(platform, label, content string) error {
 		}
 		if !hasArgs {
 			return fmt.Errorf("%w: plist 缺少非空 ProgramArguments", ErrUnitContentInvalid)
+		}
+		if items, ok := readPlistProgramArguments([]byte(content)); ok && len(items) > 0 {
+			first := strings.TrimRight(items[0], "/")
+			if first == "aih-launch" || strings.HasSuffix(first, "/aih-launch") {
+				return fmt.Errorf("%w: macOS 服务禁止以 aih-launch 作为入口（统一由 AI Home.app --service 托管）", ErrUnitContentInvalid)
+			}
 		}
 		return nil
 	case "linux":

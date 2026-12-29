@@ -125,12 +125,7 @@ func OwnedRegistration(ctx context.Context, o Options) (Registration, error) {
 		} else if e == nil || !missingClipboardLaunchdJob(raw, e, o.Label) {
 			return result, conflict
 		}
-		args = plist.ProgramArguments
-		if len(args) > 3 && args[0] == stableApp(o) && args[1] == "--service" && args[2] == "--" {
-			args = args[3:]
-		} else if len(args) > 2 && args[0] == stableLauncher(o) && args[1] == "--" {
-			args = args[2:]
-		}
+		args = unwrapManagedServiceArgs(plist.ProgramArguments)
 	case "linux":
 		// AIH writes one quoted token per argument. Reject overrides and
 		// ambiguous syntax rather than interpreting arbitrary systemd commands.

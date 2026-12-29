@@ -75,6 +75,62 @@ func eligiblePlanHold(item Requirement, r StageRun) bool {
 	return err == nil && r.ParentRunID == last.ID && r.Revision == last.Revision+1 && r.InputBoundarySHA == sha && r.InputBoundaryParent == parent
 }
 
+// eligiblePlanDiscardHold also covers a read-only Plan that failed after legitimate
+// resumes. It never adopts partial output: recovery still re-plans from the original
+// input checkpoint and requires an unchanged workspace (changes == 0).
+func eligiblePlanDiscardHold(item Requirement, r StageRun) bool {
+	if r.Stage != "plan" || r.Generation < 1 || r.Attempt < 1 || r.Unconfirmed == nil || r.Cursor < 1 || r.Cursor >= r.Unconfirmed.Seq ||
+		r.LastActivityAt != r.Unconfirmed.At || r.BoundaryTurnID != "" || r.BoundaryParent != "" || r.OutputSummary != "" || r.Verdict != "" ||
+		r.DeferredLoopID != "" || item.SessionID != "" || item.TurnID != "" || item.Progress != 0 ||
+		(item.CurrentStepIndex != 0 && !(item.CurrentStepIndex == -1 && r.Revision == 1 && len(item.StageRuns) == 1)) ||
+		len(item.Steps) == 0 || !recoveryTree.MatchString(r.InputBoundarySHA) || (!recoveryTree.MatchString(r.InputBoundaryParent) && !publishedRecoveryInput(item, r)) || (r.verifyDispatchIdentity() != nil && !unanchoredPlanLostRun(r)) {
+		return false
+	}
+	origin, err := item.StageSessionOrigin(r)
+	if err != nil || r.SessionID != StageSessionID(origin) {
+		return false
+	}
+	for _, step := range item.Steps {
+		if step.Status != "pending" || step.StartedAt != 0 || step.CompletedAt != 0 || step.OutputSummary != "" {
+			return false
+		}
+	}
+	if len(item.StageRuns) == 0 || item.StageRuns[len(item.StageRuns)-1].ID != r.ID {
+		return false
+	}
+	originIdx := -1
+	for i := range item.StageRuns[:len(item.StageRuns)-1] {
+		prior := item.StageRuns[i]
+		if prior.ID == r.ID || prior.Revision > r.Revision {
+			return false
+		}
+		if prior.ID == origin {
+			originIdx = i
+		}
+	}
+	if originIdx < 0 {
+		return false
+	}
+	if originIdx == 0 {
+		return r.Revision == 1
+	}
+	prev := &item.StageRuns[originIdx-1]
+	if prev.Revision >= r.Revision {
+		return false
+	}
+	sha, parent, berr := prev.continuationBoundary()
+	return berr == nil && r.InputBoundarySHA == sha && r.InputBoundaryParent == parent
+}
+
+// unanchoredPlanLostRun identifies a read-only Plan whose turn was lost to a server
+// restart before its native turn anchor (and thus Observed) was persisted. Recovery
+// still requires runtime proof of the observed read-only policy, an idle session,
+// the exact run.lost terminal and an unchanged workspace (changes == 0).
+func unanchoredPlanLostRun(r StageRun) bool {
+	return r.Stage == "plan" && r.Observed == nil && r.NativeThreadID == "" &&
+		r.Unconfirmed != nil && r.Unconfirmed.Kind == "run.lost" && r.Unconfirmed.NativeThreadID == ""
+}
+
 // Verify the original commit's raw tree and parent as well as the current
 // workspace. Unlike a Do recovery, never write a ref or adopt new contents.
 func (s *Service) planRecoveryInput(ctx context.Context, item Requirement, r StageRun, gitParent, tree string, changes int) (ReviewSnapshot, error) {

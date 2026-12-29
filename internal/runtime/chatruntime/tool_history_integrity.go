@@ -50,7 +50,7 @@ func (g *ToolHistoryIntegrityGuard) assertWithTiming(ctx context.Context, tx *sq
 	}
 	if !g.loaded {
 		timing.enter("owner_scan")
-		if err := g.loadPersistedOwners(ctx, tx); err != nil {
+		if err := g.loadPersistedOwners(ctx, tx, true); err != nil {
 			return err
 		}
 		timing.enter("owner_check")
@@ -83,12 +83,12 @@ func (g *ToolHistoryIntegrityGuard) assertWithTiming(ctx context.Context, tx *sq
 	return nil
 }
 
-func (g *ToolHistoryIntegrityGuard) loadPersistedOwners(ctx context.Context, tx *sql.Tx) error {
+func (g *ToolHistoryIntegrityGuard) loadPersistedOwners(ctx context.Context, tx *sql.Tx, includeTx bool) error {
 	g.itemsByCallID = make(map[string]string)
 	g.callIDsByItem = make(map[string]string)
 	g.legacyUnpairedItems = make(map[string]struct{})
 
-	events, err := g.db.eventLog.readSession(g.sessionID, true)
+	events, err := g.db.eventLog.readSession(g.sessionID, includeTx)
 	if err != nil {
 		return err
 	}

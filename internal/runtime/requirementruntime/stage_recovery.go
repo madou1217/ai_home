@@ -68,7 +68,19 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 	native, _ := binding["stageNativeTurnId"].(string)
 	obs, _ := binding["requirementStageObserved"].(map[string]any)
 	actual, spec := r.Observed, r.Requested
-	if native == "" || strings.TrimSpace(native) != native || binding["stageCanonicalTurnId"] != r.TurnID || obs["threadId"] != r.NativeThreadID || obs["turnId"] != r.TurnID ||
+	planLostUnanchored := r.Stage == "plan" && r.Observed == nil && r.NativeThreadID == "" &&
+		r.Unconfirmed != nil && r.Unconfirmed.Kind == "run.lost" && r.Unconfirmed.NativeThreadID == ""
+	if planLostUnanchored {
+		thread, _ := obs["threadId"].(string)
+		network, netSet := obs["networkAccess"].(bool)
+		if spec.AccountRef == "" || spec.Model == "" || spec.ReasoningEffort == "" || spec.ServiceTier == "" ||
+			thread == "" || thread != str(binding["nativeSessionId"]) || obs["turnId"] != r.TurnID || binding["stageCanonicalTurnId"] == r.TurnID ||
+			obs["accountRef"] != spec.AccountRef || obs["model"] != spec.Model || obs["reasoningEffort"] != spec.ReasoningEffort ||
+			(obs["serviceTier"] != spec.ServiceTier && !(spec.ServiceTier == "default" && (obs["serviceTier"] == nil || obs["serviceTier"] == ""))) ||
+			obs["sandbox"] != "readOnly" || obs["approvalPolicy"] != "never" || !netSet || network {
+			return "", empty, fmt.Errorf("%w: 账号、模型、权限或原生轮次凭证不匹配", requirements.ErrConflict)
+		}
+	} else if native == "" || strings.TrimSpace(native) != native || binding["stageCanonicalTurnId"] != r.TurnID || obs["threadId"] != r.NativeThreadID || obs["turnId"] != r.TurnID ||
 		!matchesRecordedStage(r, obs) {
 		return "", empty, fmt.Errorf("%w: 账号、模型、权限或原生轮次凭证不匹配", requirements.ErrConflict)
 	}
@@ -85,8 +97,11 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 		return "", empty, fmt.Errorf("%w: 待核对事件与原生终态不匹配", requirements.ErrConflict)
 	}
 	if r.Unconfirmed.Kind == "run.lost" {
-		if r.Stage != "do" || event.Type != "run.lost" {
+		if (r.Stage != "do" && !planLostUnanchored) || event.Type != "run.lost" {
 			return "", empty, fmt.Errorf("%w: 待核对事件与原生终态不匹配", requirements.ErrConflict)
+		}
+		if planLostUnanchored {
+			return "", requirements.StageRecoveryEvidence{LostRun: &requirements.LostRunRecovery{}}, nil
 		}
 		return native, requirements.StageRecoveryEvidence{LostRun: &requirements.LostRunRecovery{}}, nil
 	}
@@ -104,14 +119,18 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 	runtimeAbort := failure["code"] == "codex_tool_order_capacity" || failure["code"] == "codex_app_server_notification_overflow"
 	claim.RuntimeAbort = runtimeAbort
 	projection := failure["code"] == "stage_projection_timeout" || failure["code"] == "stage_projection_busy"
-	if r.Stage == "plan" && (!projection || r.Attempt != 1 || r.Generation != 1 || actual.Sandbox != "readOnly" || actual.ApprovalPolicy != "never" || actual.NetworkAccess == nil || *actual.NetworkAccess) {
+	if r.Stage == "plan" && (!projection || r.Attempt < 1 || r.Generation < 1 || actual.Sandbox != "readOnly" || actual.ApprovalPolicy != "never" || actual.NetworkAccess == nil || *actual.NetworkAccess) {
 		return "", empty, requirements.ErrConflict
 	}
 	if projection {
 		if r.Generation > 1 {
 			// stageRecords has checked the entire continuation chain.
 			parent := item.StageRuns[len(item.StageRuns)-2]
-			if parent.Cursor != cmd.AcceptedSeq || parent.NativeThreadID != r.NativeThreadID || parent.BoundarySHA != r.InputBoundarySHA ||
+			if r.Stage == "plan" {
+				if parent.NativeThreadID != r.NativeThreadID || parent.NativeThreadID == "" {
+					return "", empty, fmt.Errorf("%w: 上轮交接或线程不一致", requirements.ErrConflict)
+				}
+			} else if parent.Cursor != cmd.AcceptedSeq || parent.NativeThreadID != r.NativeThreadID || parent.BoundarySHA != r.InputBoundarySHA ||
 				parent.BoundaryTurnID != parent.TurnID || parent.BoundaryParent != r.InputBoundaryParent {
 				return "", empty, fmt.Errorf("%w: 上轮交接或线程不一致", requirements.ErrConflict)
 			}

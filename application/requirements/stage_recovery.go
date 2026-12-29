@@ -161,9 +161,14 @@ func (s *Service) verifyRecovery(ctx context.Context, item Requirement, old Stag
 	var empty StageRecoveryEvidence
 	proof := old.Unconfirmed
 	planLostUnanchored := unanchoredPlanLostRun(old)
+	// A read-only Plan interrupted mid-turn before producing an accepted summary is discarded
+	// and re-planned from its exact unchanged input checkpoint, never resumed or adopted.
+	planInterruptedHold := proof != nil && proof.Kind == "turn.interrupted" && old.Stage == "plan" &&
+		old.Observed != nil && old.Observed.Sandbox == "readOnly" && old.Observed.ApprovalPolicy == "never" &&
+		old.Observed.NetworkAccess != nil && !*old.Observed.NetworkAccess
 	kindAllowed := proof != nil && (proof.Kind == "turn.failed" ||
 		(proof.Kind == "run.lost" && (old.Stage == "do" || planLostUnanchored)) ||
-		(proof.Kind == "turn.interrupted" && old.Stage == "do"))
+		(proof.Kind == "turn.interrupted" && (old.Stage == "do" || planInterruptedHold)))
 	if item.Status != StatusWaiting || item.WorkspaceKind != WorkspaceKindLocal || item.WorkspacePath == "" || item.Workflow == nil || item.ReviewSnapshot != nil || item.Publication != nil ||
 		old.Status != StageOutcomeUnknown || old.ControlIntent != "" || old.Recovery != nil || old.BoundarySHA != "" || old.CandidateSHA != "" || old.InputBoundarySHA == "" ||
 		old.SessionID == "" || old.TurnID == "" || (old.NativeThreadID == "" && !planLostUnanchored) || len(old.Subagents) != 0 ||

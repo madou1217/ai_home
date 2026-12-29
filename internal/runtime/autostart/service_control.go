@@ -47,7 +47,7 @@ func InspectService(ctx context.Context, options Options) (ServiceControlInfo, e
 func serviceControlInfoFrom(ctx context.Context, options Options, st Status) ServiceControlInfo {
 	platform := runtime.GOOS
 	running := managedRunning(ctx, options, st)
-	if platform == "windows" && st.Backend != "windows-scm" {
+	if platform == "windows" {
 		if pids := windowsManagedServicePIDs(ctx, options); len(pids) > 0 {
 			st.PID = pids[0]
 		}
@@ -63,9 +63,6 @@ func serviceControlInfoFrom(ctx context.Context, options Options, st Status) Ser
 
 func managedRunning(ctx context.Context, options Options, st Status) bool {
 	if runtime.GOOS == "windows" {
-		if st.Backend == "windows-scm" {
-			return st.Loaded && st.PID > 0
-		}
 		return len(windowsManagedServicePIDs(ctx, options)) > 0
 	}
 	if runtime.GOOS == "linux" {
@@ -183,14 +180,10 @@ func unitKindForPlatform(platform string, st Status) string {
 	case "linux":
 		return "systemd-unit"
 	case "windows":
-		switch st.Backend {
-		case "windows-scm":
-			return "windows-scm"
-		case "windows-startup-folder":
+		if st.Backend == "windows-startup-folder" {
 			return "windows-startup-script"
-		default:
-			return "windows-schtasks"
 		}
+		return "windows-schtasks"
 	default:
 		return st.Backend
 	}
@@ -214,12 +207,6 @@ func autoStartEnabledFor(ctx context.Context, options Options, st Status) bool {
 		return text == "enabled" || text == "enabled-runtime"
 	case "windows":
 		switch kind {
-		case "windows-scm":
-			raw, err := run(ctx, "sc.exe", "qc", options.Label)
-			if err != nil {
-				return false
-			}
-			return parseSCMStartTypeAuto(string(raw))
 		case "windows-startup-script":
 			return parseStartupScriptEnabled(windowsStartupScriptPath(options))
 		default:
@@ -284,26 +271,6 @@ func parseSchtasksEnabledXML(raw string) bool {
 	return false
 }
 
-func parseSCMStartTypeAuto(raw string) bool {
-	// START_TYPE 数值与语言无关：2 = AUTO_START，3 = DEMAND_START，4 = DISABLED。
-	for _, line := range strings.Split(raw, "\n") {
-		if !strings.Contains(line, "START_TYPE") {
-			continue
-		}
-		idx := strings.Index(line, ":")
-		if idx < 0 {
-			continue
-		}
-		parts := strings.Fields(line[idx+1:])
-		if len(parts) > 0 {
-			return parts[0] == "2"
-		}
-	}
-	return false
-}
-
-// ControlService 执行非破坏性的服务生命周期操作：start / stop / restart / enable / disable。
-// 绝不删除服务单元文件；彻底卸载仍由 Uninstall 显式负责。
 func ControlService(ctx context.Context, options Options, action string) (ServiceControlInfo, error) {
 	options, err := normalizeBase(options)
 	if err != nil {
@@ -412,9 +379,7 @@ func stopServiceManaged(ctx context.Context, options Options) error {
 		return waitServiceRunning(ctx, options, false, 8*time.Second)
 	case "windows":
 		_ = Stop(ctx, options)
-		if st, err := statusWindows(options); err == nil && st.Backend != "windows-scm" {
-			stopWindowsManagedProcessTrees(ctx, options)
-		}
+		stopWindowsManagedProcessTrees(ctx, options)
 		return waitServiceRunning(ctx, options, false, 10*time.Second)
 	default:
 		return ErrUnsupportedPlatform
@@ -442,13 +407,6 @@ func setAutoStartManaged(ctx context.Context, options Options, enabled bool) err
 		st, _ := statusWindows(options)
 		kind := unitKindForPlatform("windows", st)
 		switch kind {
-		case "windows-scm":
-			startType := "auto"
-			if !enabled {
-				startType = "demand"
-			}
-			_, err := run(ctx, "sc.exe", "config", options.Label, "start=", startType)
-			return err
 		case "windows-startup-script":
 			return setStartupScriptEnabled(windowsStartupScriptPath(options), enabled)
 		default:

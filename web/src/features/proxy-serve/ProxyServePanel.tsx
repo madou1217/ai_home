@@ -62,7 +62,6 @@ function backendLabel(service?: ProxyServeService | null) {
   switch (service?.backend) {
     case 'launchd': return 'launchd（plist）';
     case 'systemd-user': return 'systemd --user（.service）';
-    case 'windows-scm': return 'Windows 服务（SCM）';
     case 'windows-schtasks': return 'Windows 计划任务';
     case 'windows-startup-folder': return 'Windows 启动项';
     default: return service?.backend || '系统服务';

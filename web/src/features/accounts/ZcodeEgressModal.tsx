@@ -471,7 +471,7 @@ function AccountEgressEditor({ account, onClose, embedded = false }: AccountEgre
 
   if (embedded) {
     return (
-      <div>
+      <div className="account-egress-embedded-shell">
         {content}
         <div className="account-panel-actions">
           <Popconfirm
@@ -486,6 +486,7 @@ function AccountEgressEditor({ account, onClose, embedded = false }: AccountEgre
               解除绑定
             </Button>
           </Popconfirm>
+          <Button disabled={submitting} onClick={onClose}>关闭</Button>
           <Button
             type="primary"
             loading={submitting}

@@ -876,8 +876,19 @@
   scrollbar-gutter: stable;
 }
 
+.account-runtime-modal .ant-tabs-content-holder {
+  display: flex;
+  flex-direction: column;
+}
+
 .account-runtime-modal .ant-tabs-content {
-  display: block !important;
+  display: flex !important;
+  flex: 1 0 auto;
+  flex-direction: column !important;
+}
+
+.account-runtime-modal .ant-tabs-tabpane {
+  flex: 1 0 auto;
 }
 
 .account-runtime-modal .ant-tabs-tabpane-hidden {
@@ -1216,4 +1227,20 @@
 .account-egress-editor .egress-message.ant-typography {
   margin-bottom: 10px;
   font-size: 12px;
+}
+
+.account-runtime-modal .ant-tabs-tabpane:has(> .account-egress-embedded-shell) {
+  display: flex;
+  flex-direction: column;
+}
+
+.account-egress-embedded-shell {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.account-runtime-modal .account-egress-embedded-shell .account-panel-actions {
+  margin: auto -16px 0;
 }

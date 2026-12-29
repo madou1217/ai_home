@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Button, Modal, Tabs } from 'antd';
 
 import type { Account } from '@/types';
@@ -41,6 +42,10 @@ export function AccountRuntimeSettingsModal({
   onClose
 }: AccountRuntimeSettingsModalProps) {
   const open = Boolean(account);
+  const [activeTab, setActiveTab] = useState<string>(initialTab);
+  useEffect(() => {
+    if (open) setActiveTab(initialTab);
+  }, [open, initialTab, account?.provider, account?.accountRef]);
   const tabs = [
     {
       key: 'egress',
@@ -83,6 +88,7 @@ export function AccountRuntimeSettingsModal({
       children: <AccountCodexHistoryScopeSection account={account} />
     }] : [])
   ];
+  const resolvedTab = tabs.some((tab) => tab.key === activeTab) ? activeTab : 'egress';
   return (
     <Modal
       title={account ? `运行设置 · ${getAccountPrimaryLabel(account)}` : '运行设置'}
@@ -92,9 +98,15 @@ export function AccountRuntimeSettingsModal({
       width={account?.provider === 'codex' ? 1000 : 960}
       destroyOnHidden
       onCancel={onClose}
-      footer={<Button onClick={onClose}>关闭</Button>}
+      footer={['egress', 'window', 'alias', 'upstream429'].includes(resolvedTab) ? null : <Button onClick={onClose}>关闭</Button>}
     >
-      <Tabs key={`${account?.provider}:${account?.accountRef}:${initialTab}`} defaultActiveKey={initialTab} animated={{ inkBar: true, tabPane: false }} items={tabs} />
+      <Tabs
+        key={`${account?.provider}:${account?.accountRef}:${initialTab}`}
+        activeKey={resolvedTab}
+        onChange={setActiveTab}
+        animated={{ inkBar: true, tabPane: false }}
+        items={tabs}
+      />
     </Modal>
   );
 }

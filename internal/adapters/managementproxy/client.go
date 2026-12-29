@@ -28,12 +28,21 @@ import (
 )
 
 const (
-	candidatesPath  = "/v1/management/proxy-candidates"
-	leasesPath      = "/v1/management/proxy-leases"
-	upgradeToken    = "aih-proxy"
-	callTimeout     = 10 * time.Second
-	maxBodyBytes    = 256 * 1024
-	maxCatalogBytes = 8 << 20 // snapshots may describe thousands of nodes
+	candidatesPath = "/v1/management/proxy-candidates"
+	leasesPath     = "/v1/management/proxy-leases"
+	upgradeToken   = "aih-proxy"
+	callTimeout    = 10 * time.Second
+	// leaseWorkingBudget 是候选筛选+探测的内部总预算上限（调用方 ctx 更短时仍从短）。
+	// 旧值 24s 再按 8 个候选均摊只剩 3s/候选，实测健康出口单 CONNECT 就需 1.2–2.4s。
+	leaseWorkingBudget = 30 * time.Second
+	// leaseCandidateBudget 是单个候选（租约申请+HTTPS 探测）的时间上限。
+	leaseCandidateBudget = 8 * time.Second
+	// probeLeaseBudget 是单候选整体 HTTPS 探测窗口上限。
+	probeLeaseBudget = 8 * time.Second
+	// probeTargetMaxDuration 是单个探测 URL 的时间上限；不再把剩余时间除以目标数。
+	probeTargetMaxDuration = 6 * time.Second
+	maxBodyBytes           = 256 * 1024
+	maxCatalogBytes        = 8 << 20 // snapshots may describe thousands of nodes
 	// ProviderProxyUnavailableHint 用于把传输错误翻译成可操作的一句提示。
 	ProviderProxyUnavailableHint = "受管代理需要可达的 Server 地址与管理密钥"
 )
@@ -236,7 +245,7 @@ func (client *Client) LeaseWorking(ctx context.Context, selector string, maxCand
 	}
 	// Leave headroom for the 30s child ready deadline. Divide the remaining
 	// budget across candidates, returning unused time to subsequent attempts.
-	ctx, cancel := context.WithTimeout(ctx, 24*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, leaseWorkingBudget)
 	defer cancel()
 	filter, scoped, parseErr := proxyregion.Parse(selector)
 	if parseErr != nil {
@@ -290,11 +299,14 @@ func (client *Client) LeaseWorking(ctx context.Context, selector string, maxCand
 	ids = ids[:min(len(ids), maxCandidates)]
 	deadline, _ := ctx.Deadline()
 	var lastErr error
-	for index, id := range ids {
+	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
 			return Lease{}, err
 		}
-		left := time.Until(deadline) / time.Duration(len(ids)-index)
+		left := leaseCandidateTimeout(time.Until(deadline))
+		if left <= 0 {
+			break
+		}
 		attempt, finish := context.WithTimeout(ctx, left)
 		lease, err := client.leaseResolved(attempt, id)
 		if err == nil {
@@ -339,6 +351,23 @@ func (client *Client) RecordOutcome(selector string, ok bool, reason string) {
 	_ = client.call(ctx, http.MethodPost, leasesPath+"/outcome", payload, nil)
 }
 
+// leaseCandidateTimeout 给单个候选（租约申请+HTTPS 探测）分配预算上限，避免按候选数均摊压到 2–3s。
+func leaseCandidateTimeout(remaining time.Duration) time.Duration {
+	if remaining <= 0 {
+		return 0
+	}
+	return min(remaining, leaseCandidateBudget)
+}
+
+// probeAttemptTimeout 给单个探测目标分配时间上限：剩余充足时给满 probeTargetMaxDuration，
+// 不再除以剩余目标数（避免备用目标把首个健康目标的探测预算砍半到 1s 级）。
+func probeAttemptTimeout(remaining time.Duration) time.Duration {
+	if remaining <= 0 {
+		return 0
+	}
+	return min(remaining, probeTargetMaxDuration)
+}
+
 // Check actual HTTPS egress through the authenticated Upgrade stream. Do not
 // require plaintext port 80, follow redirects or expose lease URLs in errors.
 func (client *Client) probeLeaseEgress(ctx context.Context, lease Lease) error {
@@ -346,7 +375,7 @@ func (client *Client) probeLeaseEgress(ctx context.Context, lease Lease) error {
 		return err
 	}
 	endpoint, _ := url.Parse(lease.ProxyURL)
-	probeCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
+	probeCtx, cancel := context.WithTimeout(ctx, probeLeaseBudget)
 	defer cancel()
 	transport := &http.Transport{
 		Proxy: http.ProxyURL(endpoint), DisableKeepAlives: true,
@@ -364,7 +393,7 @@ func (client *Client) probeLeaseEgress(ctx context.Context, lease Lease) error {
 	var lastErr error
 	targets := []string{"https://www.gstatic.com/generate_204", "https://example.com/"}
 	deadline, _ := probeCtx.Deadline()
-	for i, target := range targets {
+	for _, target := range targets {
 		if err := probeCtx.Err(); err != nil {
 			return err
 		}
@@ -372,7 +401,10 @@ func (client *Client) probeLeaseEgress(ctx context.Context, lease Lease) error {
 		if err != nil {
 			return err
 		}
-		probe.Timeout = time.Until(deadline) / time.Duration(len(targets)-i)
+		probe.Timeout = probeAttemptTimeout(time.Until(deadline))
+		if probe.Timeout <= 0 {
+			return probeCtx.Err()
+		}
 		response, err := probe.Do(request)
 		if err != nil {
 			lastErr = errors.New("代理出口 HTTPS 连接失败或超时")

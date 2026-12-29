@@ -54,7 +54,7 @@ func ObserveEdgeRejection(
 	if statusCode != http.StatusUnauthorized && statusCode != http.StatusForbidden {
 		return Classification{}, false
 	}
-	if !isEdgeBlockedResponse(header, body) && !isEdgeGatewayFormatRejection(header, body) {
+	if !isEdgeBlockedResponse(statusCode, header, body) && !isEdgeGatewayFormatRejection(header, body) {
 		return Classification{}, false
 	}
 	classification, err := NewClassification(runtimecore.FailureUpstreamEdgeRejected, 0)
@@ -94,7 +94,7 @@ type replayBody struct {
 }
 
 // isEdgeBlockedResponse 镜像 Node isEdgeBlockedResponse：WAF/CDN 拦截页。
-func isEdgeBlockedResponse(header http.Header, body []byte) bool {
+func isEdgeBlockedResponse(statusCode int, header http.Header, body []byte) bool {
 	if strings.TrimSpace(headerValue(header, "cf-mitigated")) != "" {
 		return true
 	}
@@ -103,8 +103,23 @@ func isEdgeBlockedResponse(header http.Header, body []byte) bool {
 	htmlBody := strings.HasPrefix(lowered, "<!doctype html") ||
 		strings.HasPrefix(lowered, "<html")
 	contentType := strings.ToLower(strings.TrimSpace(headerValue(header, "content-type")))
-	return htmlBody ||
+	isHTML := htmlBody ||
 		(strings.HasPrefix(contentType, "text/html") && !strings.HasPrefix(trimmed, "{"))
+	if !isHTML {
+		return false
+	}
+	if statusCode == http.StatusUnauthorized && isHTTPAuthHTML(lowered) {
+		// 网关/反向代理（如 OpenResty）在 Bearer 凭据失效时返回的
+		// "401 Authorization Required" HTML 页属于真实 401 鉴权失败，不能吞成边缘拦截。
+		return false
+	}
+	return true
+}
+
+func isHTTPAuthHTML(loweredPrefix string) bool {
+	return strings.Contains(loweredPrefix, "401 authorization required") ||
+		strings.Contains(loweredPrefix, "authorization required") ||
+		strings.Contains(loweredPrefix, "unauthorized")
 }
 
 // isEdgeGatewayFormatRejection 镜像 Node isEdgeGatewayFormatRejection：APISIX 请求格式拒绝。

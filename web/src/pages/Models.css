@@ -140,7 +140,10 @@
   min-width: 0;
 }
 
-.models-filter-controls .ant-segmented,
+.models-filter-controls .ant-segmented {
+  border-radius: var(--radius-control, 10px) !important;
+}
+
 .models-filter-controls .ant-segmented-item,
 .models-filter-controls .ant-segmented-thumb {
   border-radius: var(--hos-radius-xs) !important;
@@ -280,20 +283,29 @@
 .models-search :where(.ant-input-group) {
   display: flex;
   align-items: stretch;
+  height: 32px !important;
   overflow: hidden;
   border: 1px solid var(--color-border);
-  border-radius: var(--hos-radius-xs);
+  border-radius: var(--radius-control, 10px) !important;
   background: var(--color-surface-sunken);
 }
 .models-search :where(.ant-input-affix-wrapper) {
   flex: 1;
+  height: 30px !important;
+  min-height: 30px !important;
+  max-height: 30px !important;
+  padding: 0 10px !important;
   border: 0 !important;
-  border-radius: var(--radius-control, 10px) !important;
+  border-radius: 0 !important;
   background: transparent;
   box-shadow: none !important;
 }
 .models-search :where(.ant-input-group-addon) {
+  display: inline-flex !important;
   width: 44px;
+  height: 30px !important;
+  align-items: center !important;
+  justify-content: center !important;
   border: 0;
   background: transparent;
 }

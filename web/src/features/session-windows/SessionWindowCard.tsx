@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { message, Tooltip } from 'antd';
-import { CheckOutlined, CodeOutlined, CopyOutlined, FolderOutlined, SendOutlined, SnippetsOutlined } from '@ant-design/icons';
+import { CheckOutlined, CodeOutlined, CopyOutlined, FolderOutlined, SendOutlined, SnippetsOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import ProviderIcon from '@/components/chat/ProviderIcon';
 import { useSpringPop } from '@/hooks/use-spring-pop';
@@ -308,7 +308,10 @@ const SessionWindowCard = memo(function SessionWindowCard({
           {item.projectName}
         </span>
         <span className="session-card-chip">{item.accountLabel}</span>
-        <span className="session-card-chip">{runtimeLabel}</span>
+        <span className="session-card-chip session-card-runtime-chip">
+          <ThunderboltOutlined aria-hidden="true" />
+          {runtimeLabel}
+        </span>
         {item.Socket && protocolCap ? <span className="session-card-protocol">{protocolCap.label}</span> : null}
       </div>
 

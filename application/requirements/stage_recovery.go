@@ -170,7 +170,7 @@ func (s *Service) verifyRecovery(ctx context.Context, item Requirement, old Stag
 		if old.SessionID != item.SessionID || old.TurnID != item.TurnID {
 			return "", empty, recoveryBase{}, ErrConflict
 		}
-	} else if !eligiblePlanHold(item, old) || !s.SupportsPlanRecovery() {
+	} else if !eligiblePlanDiscardHold(item, old) || !s.SupportsPlanRecovery() {
 		return "", empty, recoveryBase{}, ErrConflict
 	}
 	verifier, ok := s.stageRuntime.(heldStageVerifier)
@@ -366,7 +366,7 @@ func (s *Service) replanHeldStage(ctx context.Context, item Requirement, old Sta
 	if !sameDispatchSnapshot(item, fresh) || r == nil || !reflect.DeepEqual(old, *r) {
 		return fresh, old, fmt.Errorf("%w: 核对期间阶段已变化", ErrConflict)
 	}
-	if old.Stage == "plan" && !eligiblePlanHold(fresh, *r) {
+	if old.Stage == "plan" && !eligiblePlanDiscardHold(fresh, *r) {
 		return fresh, old, ErrConflict
 	}
 	if err = s.checkRecoveryWorkspace(ctx, fresh, *r); err != nil {

@@ -472,12 +472,15 @@
 
 /* 筛选分段 = HUD 分段：方角、等宽字，选中项青色描边 + 辉光 */
 .usage-filter-toolbar .ant-segmented,
+.usage-filter-space .ant-segmented,
+.usage-chart-heading .ant-segmented {
+  border-radius: var(--radius-control, 10px) !important;
+}
+
 .usage-filter-toolbar .ant-segmented-item,
 .usage-filter-toolbar .ant-segmented-thumb,
-.usage-filter-space .ant-segmented,
 .usage-filter-space .ant-segmented-item,
 .usage-filter-space .ant-segmented-thumb,
-.usage-chart-heading .ant-segmented,
 .usage-chart-heading .ant-segmented-item,
 .usage-chart-heading .ant-segmented-thumb {
   border-radius: var(--hos-radius-xs, 8px) !important;

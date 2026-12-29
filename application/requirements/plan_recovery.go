@@ -109,7 +109,18 @@ func eligiblePlanDiscardHold(item Requirement, r StageRun) bool {
 		}
 	}
 	if originIdx < 0 {
-		return false
+		// A fresh first-attempt Plan session (Generation 1) is its own session origin.
+		// Only discard it when it directly continues the previous run's exact input boundary;
+		// replanHeldStage still requires changes == 0 and re-plans from the original input.
+		if origin != r.ID || r.Generation != 1 || r.Attempt != 1 || r.SessionID != StageSessionID(origin) || len(item.StageRuns) < 2 {
+			return false
+		}
+		prev := &item.StageRuns[len(item.StageRuns)-2]
+		if prev.Revision != r.Revision-1 {
+			return false
+		}
+		sha, parent, berr := prev.continuationBoundary()
+		return berr == nil && r.ParentRunID == prev.ID && r.InputBoundarySHA == sha && r.InputBoundaryParent == parent
 	}
 	if originIdx == 0 {
 		return r.Revision == 1

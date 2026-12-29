@@ -9,38 +9,30 @@
   --evt: var(--event-tool);
   --evt-soft: var(--event-tool-soft);
 
-  /* HUD 小面板：切角（左上 / 右下）+ 左上青色角标，与 .hud-panel--sm 同语言 */
-  --hud-cut: var(--hud-chamfer-sm);
+  /* 胶囊式事件摘要条：折叠态全圆角胶囊，展开态 12px 圆角卡；完整 1px 边框，无切角与左上左竖条角标 */
   position: relative;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--hud-border-glass, var(--event-border));
-  border-radius: 0;
-  background: var(--hud-glass-gradient), var(--hud-panel-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--evt) 5%, transparent), transparent 80%),
+    var(--color-surface);
   -webkit-backdrop-filter: var(--hud-panel-blur);
   backdrop-filter: var(--hud-panel-blur);
-  box-shadow: inset 0 1px 0 var(--hud-glass-specular, transparent);
+  box-shadow:
+    inset 0 1px 0 var(--hud-glass-specular, transparent),
+    0 2px 8px -6px rgb(0 0 0 / 30%);
   overflow: hidden;
-  clip-path: polygon(
-    0 var(--hud-cut), var(--hud-cut) 0, 100% 0,
-    100% calc(100% - var(--hud-cut)), calc(100% - var(--hud-cut)) 100%, 0 100%
-  );
   transition:
+    border-radius var(--motion-base) var(--ease-standard),
     border-color var(--motion-base) var(--ease-standard),
     box-shadow var(--motion-base) var(--ease-standard);
 }
 
 .root::before {
-  content: '';
-  position: absolute;
-  z-index: 2;
-  top: 0;
-  left: 0;
-  width: var(--hud-tick);
-  height: var(--hud-tick);
-  border-top: 2px solid var(--hud-tick-color);
-  border-left: 2px solid var(--hud-tick-color);
-  pointer-events: none;
+  content: none;
+  display: none;
 }
 
 .root:hover {
@@ -60,6 +52,7 @@
  * 文本左缘统一由 --event-pad-x 决定，不做竖条的内边距补偿。 */
 
 .root[data-open='true'] {
+  border-radius: 12px;
   border-color: color-mix(in srgb, var(--color-accent) 30%, var(--color-border-strong));
 }
 
@@ -127,7 +120,11 @@
 }
 
 .header[data-clickable='true']:hover {
-  background: var(--color-overlay-subtle);
+  background: color-mix(in srgb, var(--evt) 8%, transparent);
+}
+
+.header[data-clickable='true']:active {
+  background: color-mix(in srgb, var(--evt) 12%, transparent);
 }
 
 .header:focus-visible {
@@ -145,7 +142,7 @@
   color: var(--color-faint);
   font-size: var(--text-sm);
   line-height: 1;
-  transition: transform var(--motion-base) var(--ease-standard),
+  transition: transform var(--motion-base) var(--ease-spring-soft, var(--ease-standard)),
     color var(--motion-fast) var(--ease-standard);
 }
 
@@ -154,28 +151,29 @@
   color: var(--color-muted-strong);
 }
 
+/* 状态色球图标：语义色只落在色球与徽章上（无左侧竖条） */
 .icon {
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
+  border: 1px solid color-mix(in srgb, var(--evt) 28%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--evt) 13%, transparent);
   color: var(--evt);
-  font-size: var(--text-md);
-  /* 事件语义色只落在图标 / 徽章上（无左侧竖条） */
-  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--evt) 55%, transparent));
+  font-size: var(--text-sm);
 }
 
-/* HUD 头部标签：等宽、大写、小号字距 */
 .title {
   flex: none;
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: var(--weight-semibold);
   color: var(--color-heading);
-  letter-spacing: var(--tracking-caps);
-  text-transform: uppercase;
+  letter-spacing: 0.01em;
+  text-transform: none;
 }
 
 .preview {
@@ -191,13 +189,25 @@
 
 .spacer { flex: 1; }
 
+/* 计数/耗时胶囊（如 3/5、2 done · 2s、12s）：右对齐 tabular 数字 */
 .meta {
   flex: none;
   display: inline-flex;
   align-items: center;
   gap: var(--space-3);
-  font-size: var(--text-xs);
-  color: var(--color-muted);
+  max-width: 44%;
+  min-height: 22px;
+  padding: 0 var(--space-3);
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--color-border) 78%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-surface-muted) 88%, transparent);
+  color: var(--color-muted-strong);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* ---- Status badge ---- */
@@ -208,9 +218,9 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-1) var(--space-4);
+  padding: 1px var(--space-3);
   border: 1px solid color-mix(in srgb, var(--bd) 38%, transparent);
-  border-radius: 2px;
+  border-radius: 999px;
   background: var(--bd-soft);
   color: var(--bd);
   font-family: var(--font-mono);
@@ -304,8 +314,8 @@
 }
 
 @keyframes evtReveal {
-  from { opacity: 0; }
-  to { opacity: 1; }
+  from { opacity: 0; transform: translate3d(0, -3px, 0); }
+  to { opacity: 1; transform: none; }
 }
 
 /* ---- Mobile / dense ---- */
@@ -326,7 +336,9 @@
   .body {
     padding: 0 var(--space-6) var(--space-6);
   }
-  .title { font-size: var(--text-md); }
+  .title { font-size: var(--text-sm); }
+  .icon { width: 22px; height: 22px; }
+  .meta { max-width: 34%; }
   .options { gap: var(--space-3); }
   .option { padding: var(--space-4) var(--space-5); }
 }

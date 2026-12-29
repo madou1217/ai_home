@@ -1,0 +1,99 @@
+# 2026-12-30 无 AWS 原生业务实跑与正常收尾
+
+## 结论
+
+**原交接未全部完成。** 原件仅定义 W1–W9；W2 保持历史限定通过，其余8包未完整关闭。此次没有因 AWS 退役减少业务门禁，也没有新增 W3 业务 PASS。设备替换基线已提交推送：`c5a17a202`、`2c8020021`，见[无 AWS 设备基线](2026-12-29-device-baseline-without-aws.md)。
+
+本次不是仅源码审查：在实际 M4 Mac mini 和实体 Ubuntu MacBook 上，已运行原生 Hub/Connector/Gateway/Tunnel、完整 Stage 和 OpenCode 持久会话。**业务第一回合未完成：实际 read 调用后 end_turn，Mac 权威目录未产生 task-result.md，具体失败原因仍 UNKNOWN。没有命令审批请求或实际权威命令效果证据。** 不把返回提示符、模型请求200、Stage成功或正常退出当作业务通过。
+
+所有原工具均已正常终态收取，没有遗留本轮 live 工具句柄；真实 session checkpoint 为2轮、Closed=true、Dirty=false。四个依赖已经退役，后续恢复不能复用其消费票或伪装仍在线。
+
+## 1. 实际设备与输入
+
+- 本机：Mac mini Apple M4 / Darwin arm64 / macOS27.2.1。
+- 配置 Book 的一次严格 SSH 身份观察：Apple Inc. / MacBookPro12,1 / Ubuntu26.04.1 / Linux x86_64 / uid-gid1000。Arendt 仅身份限定通过。
+- 两设备路线不需要 AWS 节点；不据此推断模型 Provider 的外部部署位置。Windows 和可选 Intel Mini 本轮没有真机验收，不扫描 LAN、不唤醒设备。
+- Mac 权威目录中独占生成65B私有 marker，文件及目录实际 fsync。内容只在权威端，不进入 prompt/argv/env/公开日志；没有预建 task-result.md。创建输入本身不是业务测试结果。
+- 新私有模型入口仅允许 gpt-6.1-sol、provider codex、并发1、rpm6、tpm16384、日token65536；不用已下架 gpt-5.4。
+
+## 2. 原始执行与明确边界
+
+assembly：`.test-artifacts/w3-native-business-r2-20261229/assembly-c8968499-fbed-4d87-b614-e47ff2f42d92/`（下称 B）。
+
+| 环节 | 实际结果 | 不覆盖 |
+|---|---|---|
+| Hub request `71f95c90-1dec-48ec-ac3c-bd9b468210b6` | Book新私有Hub与Mac转发实际READY、双端serverID一致；原工具16332最后正常exit0 | 非全部W3、多Harness或生产放行 |
+| Connector `bafe10ec-1ee2-4c71-8bb6-dbbc77ab6d56` | enroll原wait0；Darwin structured-approved READY；原工具77492最后正常exit0 | connect正常owned SIGINT后wait130，不伪写其子进程exit0；未发生真实命令批准 |
+| 私有Gateway `6da78e36-6122-4123-b241-f4b40dfcfc48` | 一次provision；初次catalog空保留，随后原owner status实际单模型ready；原工具34090最终exit0、key disable/readback确认 | catalog不是推理或未来模型可用保证；未改共享9527服务 |
+| 推理Tunnel `8c2180fe-8c6f-471f-8e57-53ae7379cfcc` | 原工具41105实际established，Book loopback listener；最终原SSH/observer wait0、EOF/seals/close及移除观察 | SSH转发不是P2P，listener快照不是端到端challenge或sshd身份证明 |
+| 新Stage `88f98945-b29a-4931-b6c1-6fe59334cf7c` | 新watch43864 exit0；Stage原工具32376 exit0；parent/transport complete、errors[]、wait0、EOF/close、claim release，四次现场listener/boot检查；远端staged=true/auth_config_created=true/executed=false | 不等于Agent业务成功；仅新独占root的真实制品/配置准备 |
+| 原生OpenCode `e41341fd-49cc-4af7-8f5a-3732b1847280` | 原TTY16555真正进入持久会话，发送固定业务prompt及一次不调用工具的诊断prompt；最后/exit实际exit0 | 第一回合read后无结果文件；没有实际命令ask/APPROVE、Start/Stream/Release效果证据，不签业务PASS |
+
+### 新模型真实请求与精确归因
+
+单次Chat SSE请求取得HTTP200、精确model/nonce、stop、DONE、body EOF、close[]。首次一次精确trace GET虽然HTTP200，组合检查失败；保留原 `FAILED_OR_UNKNOWN`、原工具67953/子wait1和2.616秒，不倒填为成功。
+
+之后另行新授权的**只读GET**仅查询原响应的实际 `x-request-id`，没有重发模型或模糊时间扫描：得到唯一 `codex / acct_4a833dc13a62526ef5ab / /v1/chat/completions / gpt-6.1-sol / 200 / succeeded` 行，实际output14。Dirac签 `PASS_HISTORICAL_CHAT_ACCOUNT_BINDING_ONLY`；上游协议/endpoint仍UNKNOWN，不能推断未来native每次使用同一账号。
+
+证据：`.test-artifacts/w3-chat-trace-preflight-20261230/` 的原结果、原工具收取、Arendt限定结果审、`exact-trace-observation.main.json`、`actual-account-protocol-binding.dirac.json`。没有raw SSE独立重解析，报告如实保持该证据限制。
+
+## 3. 实跑中暴露并处理的准备链问题
+
+1. **Tunnel coordinator字段不兼容**：实际Hub报告字段为 `candidate_manifest_sha256`，旧读取为 `manifest_sha256`。修正一处字典键、直接pins后，Halley真实有限重审；原r4完整保留。另一次CLI遗漏必需参数在消费前直接失败，随后用正确入口启动；不隐去该操作失误。
+2. **首次Stage binding错误引用observer dispatch**：materializer取最新dispatched，误选 `child=listener-observer` 而非真实tunnel child。watch35202正确exit1拒绝。保留全部原件后，新binding-only watch30648及精确child/pid/owner过滤通过；没有放宽lineage guard。
+3. **首次Stage执行拒绝**：temporal改动后，transport和bootstrap内部仍固定旧input SHA，虽外部manifest映射一致仍会拒绝。parent实际子wait1、FIFO writer已写完并关闭；原stdout152B按隐私协议withheld，不能冒充看过原traceback。静态精确pin矛盾已独审。旧Stage单次request/permit/once保留，不重跑。
+4. **新Stage独立请求**：只派生 `05-stage-r2`、新request/root/watch和immutable `plan.stage-r2.curie.json`，完整更新 input→bootstrap→transport 及下游Native引用。Main、Laplace和Dirac分别核内外引用；不重开四个活态owner。新Stage实际通过，见上表。
+
+上述是本轮准备材料和实际操作结果，不是新增永久测试用例；`.test-artifacts/`材料没有提交到Git。
+
+## 4. 实际业务失败及取证边界
+
+同一原Native会话的首个业务prompt只要求通过正式原生文件链读取Mac-only marker、写结果、请求结构化 `stat -f %z task-result.md`（cwd `.`、pathArgs `[2]`）并回读；未注入marker内容，也未手工SSH读写替代业务。
+
+- 实际输出3次非authority工具的脱敏标签 `unrecognized`，随后end_turn返回prompt；该标签覆盖所有非精确authority-exec工具，**不能据此判断MCP注册失败或权限根因**。
+- 一次诊断prompt要求不调用工具，只复述已有工具名/固定code；模型报告工具read，status/code UNKNOWN。它是模型陈述，不替代typed runtime error。
+- authority结果文件不存在；没有实际命令审批、批准或效果。正常关闭时mount统计lookupRPCs38、verifiedReadHits0、watchEvents0；不把统计扩展成完整文件语义证明。
+- 私有PTY为普通文件，远端TTY合流；原工具exit0不能写成该PTY“两个pipe EOF”。Native正常退出与后续typed checkpoint合看，仅证明记录的clean-close资格，不证明全部OS子进程或业务已成功。
+
+### 有限只读取证
+
+一次checkpoint读取确认原实际SessionID `ses_d3d36e942ffeMiHID7TIYK4UkR`、Turns2、Dirty=false、Closed=true、原controller和policyv4；原childwait0、双EOF/close。Arendt签 `PASS_CLEAN_CHECKPOINT_RESUME_ELIGIBILITY_ONLY`，不是恢复许可。
+
+为了确定实际工具错误，只检查专用profile：固定目录最多64项元数据，不读auth.json；实际发现opencode.db。首次SQL只读DDL观察wait1、固定拒绝标签，没有取得DDL。后续四固定文件lstat实际观察到WAL0B/SHM32768B；不归因具体创建者、不删除sidecar，不声称SQL只读等于文件系统绝对零写。
+
+新一次mode=ro/query_only的精确SessionID投影，现场证实session_id索引、assistant消息3条；最终因 `post_metadata / FILES_CHANGED` wait1而失败。`rows=[]`不能解释为没有工具，拒绝结果不能升级为根因证据。未查credential表、未输出原始消息/输入输出/任意error正文，不用immutable忽略WAL。**停止继续盲开DB；失败原因仍UNKNOWN。** 后续应在产品层增加受限可观测字段，而不是扩大秘密采集或放开权限。
+
+## 5. 正常收尾与交付
+
+实际顺序：**Native → Tunnel → Gateway → Connector → Hub**。均在原期限内完成原工具收取：16555、41105、34090、77492、16332全部terminal0。四owner正常收尾记录在2026-12-30 01:25前后；Gateway本次key被disable并读回确认，Hub本地/远端claim释放。正常owner SIGTERM/SIGINT如实保留，不能写成“没有任何信号”；没有异常数字PID补杀、重启或消费票重用。
+
+正常收尾独审：`.test-artifacts/device-baseline-20261229/normal-retirement-result-review.gauss.json`，`PASS_NORMAL_RETIREMENT_ONLY`，SHA256 `b87d2f03498e3c3338c04d21092490b12da6c5b934488eac2e7875d868f8bceb`。checkpoint独审：`checkpoint-observation-result-review.arendt.json`，SHA256 `4d42719c05b4a22ad1fd985204f80907b103dcb9df77ea269f526fac960f3b2e`。
+
+**未提交产品候选仍保留**：`/private/tmp/aih-acp-trusted-mcp-curie-0vqofb2s/source` 中的四个OpenCode文件（linux/session-state/bridge/mcp）。源码R2独审与Darwin/Linux构建通过，不等于此次业务通过；因核心业务门禁未过，不把候选冒充已落main完成。原owner Curie保留修复责任，后续真实通过后按精确路径scoped提交、合main/push。不得删未提交worktree、覆盖主线或混入同伴源码。
+
+## 6. R01–R18与下一步
+
+| 原始要求 | 本轮后状态 |
+|---|---|
+| R01 统一目标 | 部分完成；本次真实两设备目标链运行，不是所有组合通过 |
+| R02 Connector | 部分完成；新私有Connector READY/正常退役，业务工具链缺口保留 |
+| R03 跨设备权威项目开发 | 部分完成；无AWS路线实跑，但首业务未完成，不替换为本地helper |
+| R04 RemoteFS | 部分完成；此次只有有限mount/lookup迹象，不关闭协作写/丢响应门禁 |
+| R05 RemoteWatch | 部分完成；本轮watch0不作完整Watch验收 |
+| R06 Exec/PTY | 部分完成；真实命令ask/批准/执行仍缺，本次没有伪造APPROVE |
+| R07 多Harness | 部分完成；OpenCode单次仍失败，其余Harness不能顺带签收 |
+| R08 全平台 | 部分完成；本轮M4 macOS+实体Ubuntu，Windows/WSL/IntelMini未复验 |
+| R09 SSH | 历史限定通过；本次新链实际可达/正常退役，不证明全方向长期矩阵 |
+| R10 Fabric安全 | 部分完成，无新增全矩阵证据 |
+| R11 原生P2P/NAT | 部分完成，无新增公网direct/NAT证据，SSH不计P2P |
+| R12 IPv6 | 部分完成，本轮未复验；公网双机IPv6仍原定可选 |
+| R13 多路径/恢复 | 部分完成，未关闭自动择优/fallback门禁 |
+| R14 代理借用 | 历史安全路径限定通过，完整矩阵未完成；本次推送不用AWS代理 |
+| R15 Clipboard | 部分完成；此前30批原件/有界写批处理限定证据保持，未新增完整容量/产品PASS |
+| R16 性能/QoS | 部分实现、待完整验收；本次耗时不是性能对照 |
+| R17 可靠恢复 | 部分完成；此次正常退役及clean checkpoint不是实际resume/故障/24-48h证明 |
+| R18 安全生产 | 部分实现、待完整验收；没有生产部署、安全最终放行或回滚演练 |
+
+下一实质工程是精确定位同一session的read失败：在专用adapter/观测层输出白名单tool身份、kind/status及固定错误类别，保留默认拒绝和真实审批，不输出title/rawInput/rawOutput/文件内容/凭据。该修复需独立审查、构建和真实业务；恢复必须保持实际session/controller/home/journal，采用新的依赖owner/许可，不把已退役票装成仍活。此建议尚未实现，不当作完成项。
+
+**清理仍未执行：立即删除白名单没有因本轮增加。** `.test-artifacts/`包含未闭合业务证据、消费票、失败、runtime配置及唯一候选；不能整目录清空。用户“全部闭环后清理”的条件尚未满足；worktree/branch删除另需明确许可、合并与占用核验。本轮报告独审后仅scoped文档提交/push，原需求与98个历史子项保留，目标保持active。

@@ -131,6 +131,13 @@ func (index *AttributionIndex) Resolve(value, fallbackProvider string) BillingId
 		strings.ToLower(attributed.ModelID),
 		NormalizeVersionSeparators(attributed.ModelID),
 	})
+	// opencode 记录内部 AIH 代理路由时模型名形如 "aih/gpt-6.1-sol"，计价候选里补裸模型名。
+	if lowered := strings.ToLower(attributed.ModelID); strings.HasPrefix(lowered, "aih/") {
+		bare := strings.TrimSpace(attributed.ModelID[len("aih/"):])
+		if bare != "" {
+			variants = UniqueItems(append(variants, strings.ToLower(bare), NormalizeVersionSeparators(bare)))
+		}
+	}
 	identity := BillingIdentity{AttributedModel: attributed, ModelIDs: variants}
 	alias, ok := lookupAlias(variants)
 	if !ok {

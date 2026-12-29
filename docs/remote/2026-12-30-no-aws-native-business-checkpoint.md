@@ -97,3 +97,24 @@ assembly：`.test-artifacts/w3-native-business-r2-20261229/assembly-c8968499-fbe
 下一实质工程是精确定位同一session的read失败：在专用adapter/观测层输出白名单tool身份、kind/status及固定错误类别，保留默认拒绝和真实审批，不输出title/rawInput/rawOutput/文件内容/凭据。该修复需独立审查、构建和真实业务；恢复必须保持实际session/controller/home/journal，采用新的依赖owner/许可，不把已退役票装成仍活。此建议尚未实现，不当作完成项。
 
 **清理仍未执行：立即删除白名单没有因本轮增加。** `.test-artifacts/`包含未闭合业务证据、消费票、失败、runtime配置及唯一候选；不能整目录清空。用户“全部闭环后清理”的条件尚未满足；worktree/branch删除另需明确许可、合并与占用核验。本轮报告独审后仅scoped文档提交/push，原需求与98个历史子项保留，目标保持active。
+
+
+## 7. 后续诊断候选的实际源码与构建结果（02:11前）
+
+为定位实际read失败，Curie在原隔离候选中新增 `opencode_diagnostics_linux.go`，并仅修改 `opencode_linux.go` 的事件显示/turn委托与 `opencode_mcp_linux.go` 的三个真实MCP阶段观察hook。session-state、bridge与R2字节不变，不改默认拒绝、权限/审批或持久化规则。
+
+- 只输出白名单Name/Kind/Status、固定阶段和本地序号；同call的PRIOR关联仅用于显示，绝不补给授权判定。每turn最多128call/256record；不打印Title、RawInput/Output、marker、凭据或会话标识。typed error无依据仍为UNKNOWN。
+- 同步writer可能阻塞；不承诺诊断写入/收尾时延。MCP reply attempted只代表实际对应分支尝试回复，不等于客户端收到或完成注册。
+- r3 manifest `6012c1f51463a92472cbf0cf9bc580d16c460135f80c7020d3e973432ea778e7`；Dirac源码独审 `SOURCE_ONLY_PASS` SHA256 `97d4e1eb34e2c11c48d41928f5a8400e1adcb7f468be294b5cfa482c9fe7c3a7`。
+- Main在Mac使用官方 `scripts/build-go-cli` 构建Linux x64与Darwin arm64，原工具27929实际terminal0、两build原wait0，构建前后五源pin不变，旧R2两产物先保存。Linux新产物77447328B/SHA `468780c5b6da669ca18af67272d8cb778843d06bfb98fc247acbaa2a940986bc`；Darwin51604402B/SHA `c3e4e8a192731d1400dcd33f24f4de9aaeaea1914e0530428853fd8899962871`。
+- Dirac逐产物有界流式hash及格式复核签 `PASS_BUILD_RESULT_ONLY`，报告SHA `3161488b3e64024880dc6e18165fb3758c8c9f821cbec2b0ebc34085d6043303`。以上**不是新runtime、业务、resume或生产PASS**，五源仍未提交或部署。
+
+证据：`.test-artifacts/w3-opencode-authority-http-20261229/revision3-diagnostics/`，含原R2源码/构建保留、精确delta、source review、两原build回执、original-build-tool-wait与build-result-review。
+
+### Same-session恢复的新实质缺口
+
+只读追踪确认checkpoint `RuntimeDigest`绑定的是OpenCode binary而非aih CLI，所以单独更换诊断CLI不会直接改变此字段；但恢复仍要求原Scope、Workspace/Connector/RootIdentity/Journal和原account/state/config/OpenCode session。
+
+产品有不重新enroll、复用原Mac state的Connector重连入口；仍必须保留原Hub持久DB、Mac connector凭据索引/exec-intents journal、Book account/state/mount及controller。**这些是代码入口与约束，不是当前已恢复的证明。**
+
+原 `ConfigDigest`还绑定配置原始字节，其中包括已正常退休的临时Gateway URL/key。直接新建Gateway换URL/key会改变该摘要；重新启用旧key、忽略任意配置或修改旧checkpoint都不能用来“恢复成功”。现有安全凭据轮换兼容路径尚未闭合，原clean checkpoint保持不变。下一步先明确这一真实产品缺口，不重跑旧owner、不另开空profile/controller冒充原session恢复。

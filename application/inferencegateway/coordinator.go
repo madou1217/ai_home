@@ -401,6 +401,7 @@ func (coordinator *Coordinator) executePlan(
 	accountFailures := newRequestAccountFailureRecorder(
 		coordinator.attempts,
 	)
+	providerMatched := false
 	supported := false
 	notRepresentable := false
 	bindingNoRoute := false
@@ -425,6 +426,7 @@ func (coordinator *Coordinator) executePlan(
 			if scope := currentProviderScope(); scope != "" && scope != "auto" && scope != string(route.ProviderID()) {
 				continue
 			}
+			providerMatched = true
 			if !route.Supports(request.RequiredCapabilities()) {
 				continue
 			}
@@ -519,6 +521,9 @@ func (coordinator *Coordinator) executePlan(
 				return nil
 			}
 		}
+	}
+	if !providerMatched {
+		return ErrRouteNotFound
 	}
 	if !supported {
 		return ErrUnsupportedRouteCapabilities

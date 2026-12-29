@@ -72,7 +72,7 @@ const markdownToolServices: MarkdownToolServices = {
       provider: 'aih-gateway', model: model.id, modelProvider: model.provider,
       enabled: true, priority: 0, operations: ['selection']
     }] : resolveTranslationRoutesForRequest(settings.routes, {
-      configuredModel: settings.model, configuredProvider: settings.provider, fallback: selection.fallback
+      configuredModel: settings.model, configuredProvider: selection.provider, fallback: selection.fallback
     });
     let partial = '';
     let result = '';

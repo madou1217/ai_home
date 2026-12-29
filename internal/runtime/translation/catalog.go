@@ -457,7 +457,36 @@ func BuildTranslationModelCatalog(
 	}, nil
 }
 
-// ResolveTranslationFallbackCatalog 将已保存的偏好模型优先作为默认推荐（前提是它仍在目录中）。
+func findCatalogModelEntry(catalog ModelCatalog, model string, provider string) (*ModelEntry, bool) {
+	normModel := strings.TrimSpace(model)
+	normProvider := strings.ToLower(strings.TrimSpace(provider))
+	if normModel == "" || len(catalog.Models) == 0 {
+		return nil, false
+	}
+	var firstByID *ModelEntry
+	var availableByID *ModelEntry
+	for i := range catalog.Models {
+		item := &catalog.Models[i]
+		if strings.TrimSpace(item.ID) != normModel {
+			continue
+		}
+		if firstByID == nil {
+			firstByID = item
+		}
+		if availableByID == nil && item.AvailableAccountCount > 0 {
+			availableByID = item
+		}
+		if normProvider != "" && strings.EqualFold(strings.TrimSpace(item.Provider), normProvider) {
+			return item, true
+		}
+	}
+	if availableByID != nil {
+		return availableByID, false
+	}
+	return firstByID, false
+}
+
+// ResolveTranslationFallbackCatalog 将已保存的偏好模型优先作为默认推荐（前提是它仍在目录中且有可用账号）。
 func ResolveTranslationFallbackCatalog(catalog ModelCatalog, settings *Settings) ModelCatalog {
 	if settings == nil {
 		return catalog
@@ -467,20 +496,20 @@ func ResolveTranslationFallbackCatalog(catalog ModelCatalog, settings *Settings)
 	if model == "" {
 		return catalog
 	}
-	usable := false
-	for _, item := range catalog.Models {
-		if strings.TrimSpace(item.ID) == model &&
-			(provider == "" || strings.ToLower(strings.TrimSpace(item.Provider)) == provider) {
-			usable = true
-			break
-		}
+	entry, exact := findCatalogModelEntry(catalog, model, provider)
+	if entry == nil || entry.AvailableAccountCount <= 0 {
+		return catalog
 	}
-	if !usable {
+	if provider != "" && !exact {
 		return catalog
 	}
 	out := catalog
 	out.DefaultModel = model
-	out.DefaultProvider = provider
+	if provider != "" {
+		out.DefaultProvider = provider
+	} else {
+		out.DefaultProvider = strings.ToLower(strings.TrimSpace(entry.Provider))
+	}
 	return out
 }
 
@@ -521,6 +550,17 @@ func ResolveRequestModel(bodyModel string, bodyProvider string, fallbackCatalog 
 		model = fallbackCatalog.DefaultModel
 		if provider == "" {
 			provider = fallbackCatalog.DefaultProvider
+		}
+	}
+	if model != "" && len(fallbackCatalog.Models) > 0 {
+		if candidate, exact := findCatalogModelEntry(fallbackCatalog, model, provider); !exact && candidate != nil {
+			catalogProvider := strings.ToLower(strings.TrimSpace(candidate.Provider))
+			if provider == "" {
+				provider = catalogProvider
+			} else if catalogProvider != "" && candidate.AvailableAccountCount > 0 {
+				// Reconcile a stale/mismatched provider with the usable catalog provider for this model.
+				provider = catalogProvider
+			}
 		}
 	}
 	if model == "" {

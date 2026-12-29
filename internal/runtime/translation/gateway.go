@@ -569,6 +569,13 @@ func HumanizeUpstreamError(rawText string, status int, model string, provider st
 		return "请先选择一个模型再发送。"
 	case "model_not_found":
 		return fmt.Sprintf("模型%s在当前 server 上不可用，请改用其他模型。", modelText)
+	case "unsupported_capabilities", "unsupported_parameter":
+		return fmt.Sprintf("模型%s当前路由不支持此请求，请切换模型或检查路由设置。", modelText)
+	case "upstream_unavailable", "inference_unavailable":
+		if modelText != "" {
+			return fmt.Sprintf("模型%s的推理服务暂时不可用，请稍后重试或切换其他模型。", modelText)
+		}
+		return "翻译推理服务暂时不可用，请稍后重试或切换其他模型。"
 	case "rate_limited", "cooldown":
 		suffix := ""
 		if detail != "" {

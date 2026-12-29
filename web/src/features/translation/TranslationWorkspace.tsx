@@ -197,7 +197,7 @@ function TranslationRoutesSection({
                       const selected = models.find((item) => item.id === model);
                       onChange(index, {
                         model,
-                        ...(selected?.provider ? { modelProvider: selected.provider } : {}),
+                        ...(selected ? { modelProvider: selected.provider || '' } : {}),
                       });
                     }}
                   />
@@ -528,10 +528,10 @@ export default function TranslationWorkspace() {
   const requestRoutes = useMemo(
     () => resolveTranslationRoutesForRequest(routes, {
       configuredModel: modelValue,
-      configuredProvider: providerValue,
+      configuredProvider: selection.provider,
       fallback: selection.fallback,
     }),
-    [modelValue, providerValue, routes, selection.fallback],
+    [modelValue, routes, selection.fallback, selection.provider],
   );
   const chars = countCharacters(text);
   const overLimit = exceedsInputLimit(text);

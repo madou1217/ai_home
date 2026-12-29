@@ -13,3 +13,8 @@ import (
 func IsRouteNotFound(err error) bool {
 	return errors.Is(err, inferencegateway.ErrRouteNotFound)
 }
+
+// IsUnsupportedRouteCapabilities 判断执行错误是否表示匹配的路由不支持请求所需能力。
+func IsUnsupportedRouteCapabilities(err error) bool {
+	return errors.Is(err, inferencegateway.ErrUnsupportedRouteCapabilities)
+}

@@ -334,6 +334,10 @@ func (handler *Handler) executeStream(
 			execution.Finish(streamFailure{status: http.StatusBadRequest, code: "unsupported_parameter", message: "Request contains a parameter the upstream protocol does not support", nonRetryable: true})
 			return
 		}
+		if inferenceapi.IsUnsupportedRouteCapabilities(executionErr) {
+			execution.Finish(streamFailure{status: http.StatusBadRequest, code: "unsupported_capabilities", message: "The selected model route does not support the requested capabilities", nonRetryable: true})
+			return
+		}
 		if rejection, ok := inferenceapi.PluginRejectionOf(executionErr); ok {
 			execution.Finish(streamFailure{status: rejection.Status, code: rejection.Code, message: rejection.Message})
 			return

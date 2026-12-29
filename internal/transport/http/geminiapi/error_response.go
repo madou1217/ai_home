@@ -98,6 +98,10 @@ func writeExecutionError(response http.ResponseWriter, ctx context.Context, err 
 		writeError(response, http.StatusBadRequest, "INVALID_ARGUMENT", "Request contains a parameter the upstream protocol does not support")
 		return
 	}
+	if inferenceapi.IsUnsupportedRouteCapabilities(err) {
+		writeError(response, http.StatusBadRequest, "INVALID_ARGUMENT", "The selected model route does not support the requested capabilities")
+		return
+	}
 	if rejection, ok := inferenceapi.ClientKeyScopeRejectionOf(err); ok {
 		writeError(response, rejection.Status, "PERMISSION_DENIED", rejection.Message)
 		return

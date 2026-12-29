@@ -452,16 +452,15 @@ func ResolveTranslationRoutesForRequest(
 		}
 	}
 
-	var catalogEntry *ModelEntry
-	for i := range catalog.Models {
-		m := &catalog.Models[i]
-		if NormalizeModelID(m.ID) == normConfiguredModel &&
-			(normConfiguredProvider == "" || NormalizeProviderID(m.Provider) == normConfiguredProvider) {
-			catalogEntry = m
-			break
+	repairedProvider := ""
+	savedRouteUsable := true
+	if len(catalog.Models) > 0 {
+		entry, exact := findCatalogModelEntry(catalog, normConfiguredModel, normConfiguredProvider)
+		if !exact && entry != nil && entry.AvailableAccountCount > 0 {
+			repairedProvider = NormalizeProviderID(entry.Provider)
 		}
+		savedRouteUsable = entry != nil && entry.AvailableAccountCount > 0
 	}
-	savedRouteUsable := len(catalog.Models) == 0 || (catalogEntry != nil && catalogEntry.AvailableAccountCount > 0)
 
 	op := strings.ToLower(strings.TrimSpace(operation))
 	if _, valid := validRouteOperations[op]; !valid {
@@ -471,6 +470,9 @@ func ResolveTranslationRoutesForRequest(
 	projected := make([]Route, len(routes))
 	for i, r := range routes {
 		cp := r
+		if repairedProvider != "" {
+			cp.ModelProvider = repairedProvider
+		}
 		hasOp := false
 		ops := make([]string, 0, len(r.Operations)+1)
 		for _, existingOp := range r.Operations {
@@ -494,9 +496,11 @@ func ResolveTranslationRoutesForRequest(
 		}
 		return nil
 	}
-	for _, r := range projected {
-		if r.Provider == "aih-gateway" && r.Model == fallbackModel && NormalizeProviderID(r.ModelProvider) == fallbackProvider {
-			return projected
+	if savedRouteUsable {
+		for _, r := range projected {
+			if r.Provider == "aih-gateway" && r.Model == fallbackModel && NormalizeProviderID(r.ModelProvider) == fallbackProvider {
+				return projected
+			}
 		}
 	}
 
@@ -515,7 +519,7 @@ func ResolveTranslationRoutesForRequest(
 		return nil
 	}
 
-	return append(projected, Route{
+	fallbackRoute := Route{
 		ID:            "catalog-fallback:" + fallbackModel + ":" + fallbackProvider,
 		Provider:      "aih-gateway",
 		Model:         fallbackModel,
@@ -523,7 +527,12 @@ func ResolveTranslationRoutesForRequest(
 		Enabled:       true,
 		Priority:      len(projected),
 		Operations:    []string{op},
-	})
+	}
+	if !savedRouteUsable {
+		fallbackRoute.Priority = 0
+		return []Route{fallbackRoute}
+	}
+	return append(projected, fallbackRoute)
 }
 
 // ReadSettings 从 app-state.db 读取翻译设置；缺失或损坏返回 found=false, nil。
@@ -633,7 +642,11 @@ func mergeSettingsPatch(baseMap map[string]any, patchRaw map[string]any, now tim
 		baseMap["target"] = code
 	}
 	if v, ok := patchRaw["model"]; ok {
-		baseMap["model"] = strings.TrimSpace(asString(v))
+		nextModel := strings.TrimSpace(asString(v))
+		if _, hasProvider := patchRaw["provider"]; !hasProvider && nextModel != strings.TrimSpace(asString(baseMap["model"])) {
+			baseMap["provider"] = ""
+		}
+		baseMap["model"] = nextModel
 	}
 	if v, ok := patchRaw["provider"]; ok {
 		baseMap["provider"] = strings.ToLower(strings.TrimSpace(asString(v)))

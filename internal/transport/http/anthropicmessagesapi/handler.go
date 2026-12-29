@@ -279,6 +279,10 @@ func (handler *Handler) executeStream(
 			writeStreamFailure(stream, response, rejection.Status, "api_error", rejection.Message)
 			return
 		}
+		if inferenceapi.IsUnsupportedRouteCapabilities(executionErr) {
+			writeStreamFailure(stream, response, http.StatusBadRequest, "invalid_request_error", "The selected model route does not support the requested capabilities")
+			return
+		}
 		if inferenceapi.IsRouteNotFound(executionErr) {
 			writeStreamFailure(stream, response, http.StatusNotFound, "not_found_error", "The requested model is not available")
 			return

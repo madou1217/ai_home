@@ -177,17 +177,26 @@ export function resolveTranslationSelection(
   autoDetected: { model: string; provider: string },
 ): ResolvedTranslationSelection {
   const configured = String(settings?.model || '').trim();
+  const configuredProvider = String(settings?.provider || '').trim().toLowerCase();
+  const isAvailable = (entry: TranslationModelOption | undefined): entry is TranslationModelOption => {
+    if (!entry) return false;
+    const availability = entry.availableAccountCount;
+    return availability === undefined || Number(availability) > 0;
+  };
   if (configured && isModelStillAvailable(models, configured)) {
-    const hit = models.find((item) => item.id === configured);
-    // A model can remain in the catalog after every matching account has
-    // become unavailable.  Keep it selectable for explicit recovery, but do
-    // not silently send it as the default when the catalog already has a
-    // usable automatic choice.
-    const availability = hit?.availableAccountCount;
-    if (availability === undefined || Number(availability) > 0) {
+    const exactHit = configuredProvider
+      ? models.find(
+          (item) =>
+            item.id === configured &&
+            String(item.provider || '').trim().toLowerCase() === configuredProvider,
+        )
+      : undefined;
+    const hit = isAvailable(exactHit) ? exactHit : models.find((item) => item.id === configured && isAvailable(item));
+    if (isAvailable(hit)) {
       return {
         model: configured,
-        provider: String(settings?.provider || hit?.provider || '').trim(),
+        // Never preserve a stale settings.provider that does not match the catalog entry.
+        provider: String(hit.provider || '').trim(),
         fallback: false,
       };
     }

@@ -75,91 +75,51 @@ func eligiblePlanHold(item Requirement, r StageRun) bool {
 	return err == nil && r.ParentRunID == last.ID && r.Revision == last.Revision+1 && r.InputBoundarySHA == sha && r.InputBoundaryParent == parent
 }
 
+// eligiblePlanDiscardHold also covers a read-only Plan that failed after legitimate
+// resumes. It never adopts partial output: recovery still re-plans from the original
+// input checkpoint and requires an unchanged workspace (changes == 0).
 func eligiblePlanDiscardHold(item Requirement, r StageRun) bool {
-	if r.Stage != "plan" {
-		return planDiscardFail("stage")
-	}
-	if r.Generation < 1 || r.Attempt < 1 {
-		return planDiscardFail("gen_attempt")
-	}
-	if r.Unconfirmed == nil || r.Cursor < 1 || r.Cursor >= r.Unconfirmed.Seq {
-		return planDiscardFail("cursor_unconf")
-	}
-	if r.LastActivityAt != r.Unconfirmed.At {
-		return planDiscardFail("last_act")
-	}
-	if r.BoundaryTurnID != "" || r.BoundaryParent != "" || r.OutputSummary != "" || r.Verdict != "" {
-		return planDiscardFail("boundary_out")
-	}
-	if r.DeferredLoopID != "" {
-		return planDiscardFail("loop")
-	}
-	if item.SessionID != "" || item.TurnID != "" || item.Progress != 0 {
-		return planDiscardFail("item_sess")
-	}
-	if item.CurrentStepIndex != 0 {
-		return planDiscardFail("item_stepidx")
-	}
-	if len(item.Steps) == 0 {
-		return planDiscardFail("steps_empty")
-	}
-	if !recoveryTree.MatchString(r.InputBoundarySHA) {
-		return planDiscardFail("bsha_fmt")
-	}
-	if !recoveryTree.MatchString(r.InputBoundaryParent) && !publishedRecoveryInput(item, r) {
-		return planDiscardFail("bparent_fmt")
-	}
-	if r.verifyDispatchIdentity() != nil {
-		return planDiscardFail("identity")
+	if r.Stage != "plan" || r.Generation < 1 || r.Attempt < 1 || r.Unconfirmed == nil || r.Cursor < 1 || r.Cursor >= r.Unconfirmed.Seq ||
+		r.LastActivityAt != r.Unconfirmed.At || r.BoundaryTurnID != "" || r.BoundaryParent != "" || r.OutputSummary != "" || r.Verdict != "" ||
+		r.DeferredLoopID != "" || item.SessionID != "" || item.TurnID != "" || item.Progress != 0 ||
+		(item.CurrentStepIndex != 0 && !(item.CurrentStepIndex == -1 && r.Revision == 1 && len(item.StageRuns) == 1)) ||
+		len(item.Steps) == 0 || !recoveryTree.MatchString(r.InputBoundarySHA) || (!recoveryTree.MatchString(r.InputBoundaryParent) && !publishedRecoveryInput(item, r)) || r.verifyDispatchIdentity() != nil {
+		return false
 	}
 	origin, err := item.StageSessionOrigin(r)
-	if err != nil {
-		return planDiscardFail("origin_err:" + err.Error())
-	}
-	if r.SessionID != StageSessionID(origin) {
-		return planDiscardFail("sess_mismatch")
+	if err != nil || r.SessionID != StageSessionID(origin) {
+		return false
 	}
 	for _, step := range item.Steps {
 		if step.Status != "pending" || step.StartedAt != 0 || step.CompletedAt != 0 || step.OutputSummary != "" {
-			return planDiscardFail("step_nonpending")
+			return false
 		}
 	}
 	if len(item.StageRuns) == 0 || item.StageRuns[len(item.StageRuns)-1].ID != r.ID {
-		return planDiscardFail("not_last_run")
+		return false
 	}
 	originIdx := -1
 	for i := range item.StageRuns[:len(item.StageRuns)-1] {
 		prior := item.StageRuns[i]
 		if prior.ID == r.ID || prior.Revision > r.Revision {
-			return planDiscardFail("prior_rev")
+			return false
 		}
 		if prior.ID == origin {
 			originIdx = i
 		}
 	}
 	if originIdx < 0 {
-		return planDiscardFail("origin_not_in_prior")
+		return false
 	}
 	if originIdx == 0 {
-		if r.Revision != 1 {
-			return planDiscardFail("origin0_rev")
-		}
-		return true
+		return r.Revision == 1
 	}
 	prev := &item.StageRuns[originIdx-1]
 	if prev.Revision >= r.Revision {
-		return planDiscardFail("prev_rev_ge")
+		return false
 	}
 	sha, parent, berr := prev.continuationBoundary()
-	if berr != nil || r.InputBoundarySHA != sha || r.InputBoundaryParent != parent {
-		return planDiscardFail("input_boundary_link")
-	}
-	return true
-}
-
-func planDiscardFail(reason string) bool {
-	fmt.Printf("plan_discard_hold_reject reason=%s\n", reason)
-	return false
+	return berr == nil && r.InputBoundarySHA == sha && r.InputBoundaryParent == parent
 }
 
 // Verify the original commit's raw tree and parent as well as the current

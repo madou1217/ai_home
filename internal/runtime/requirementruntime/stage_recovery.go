@@ -104,14 +104,18 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 	runtimeAbort := failure["code"] == "codex_tool_order_capacity" || failure["code"] == "codex_app_server_notification_overflow"
 	claim.RuntimeAbort = runtimeAbort
 	projection := failure["code"] == "stage_projection_timeout" || failure["code"] == "stage_projection_busy"
-	if r.Stage == "plan" && (!projection || r.Attempt != 1 || r.Generation != 1 || actual.Sandbox != "readOnly" || actual.ApprovalPolicy != "never" || actual.NetworkAccess == nil || *actual.NetworkAccess) {
+	if r.Stage == "plan" && (!projection || r.Attempt < 1 || r.Generation < 1 || actual.Sandbox != "readOnly" || actual.ApprovalPolicy != "never" || actual.NetworkAccess == nil || *actual.NetworkAccess) {
 		return "", empty, requirements.ErrConflict
 	}
 	if projection {
 		if r.Generation > 1 {
 			// stageRecords has checked the entire continuation chain.
 			parent := item.StageRuns[len(item.StageRuns)-2]
-			if parent.Cursor != cmd.AcceptedSeq || parent.NativeThreadID != r.NativeThreadID || parent.BoundarySHA != r.InputBoundarySHA ||
+			if r.Stage == "plan" {
+				if parent.NativeThreadID != r.NativeThreadID || parent.NativeThreadID == "" {
+					return "", empty, fmt.Errorf("%w: 上轮交接或线程不一致", requirements.ErrConflict)
+				}
+			} else if parent.Cursor != cmd.AcceptedSeq || parent.NativeThreadID != r.NativeThreadID || parent.BoundarySHA != r.InputBoundarySHA ||
 				parent.BoundaryTurnID != parent.TurnID || parent.BoundaryParent != r.InputBoundaryParent {
 				return "", empty, fmt.Errorf("%w: 上轮交接或线程不一致", requirements.ErrConflict)
 			}

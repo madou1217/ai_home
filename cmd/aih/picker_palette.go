@@ -230,7 +230,7 @@ func (p pickerPalette) adaptForeground(rgb [3]int) [3]int {
 	if v, ok := fgAdaptCache.Load(key); ok {
 		return v.([3]int)
 	}
-	h, s, _ := rgbToHSL(rgb)
+	h, s, lOrig := rgbToHSL(rgb)
 	sT := s
 	switch {
 	case s < 0.16:
@@ -247,7 +247,7 @@ func (p pickerPalette) adaptForeground(rgb [3]int) [3]int {
 	base := p.bgBase()
 	bestL := idealL
 	bestDiff := math.MaxFloat64
-	fallbackL := l
+	fallbackL := lOrig
 	maxCR := 0.0
 	for i := 0; i <= 84; i++ {
 		l := 0.08 + float64(i)*0.01

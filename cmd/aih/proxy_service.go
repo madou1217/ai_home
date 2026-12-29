@@ -74,40 +74,7 @@ func runProxyServiceCommand(ctx context.Context, args []string, runtime commandR
 			}
 		}
 	}
-	serviceArgs := []string{"proxy", "serve", "--selector", options.selector, "--management-key-file", keyFile}
-	if options.server != "" {
-		serviceArgs = append(serviceArgs, "--server", options.server)
-	}
-	if options.ssh != "" {
-		serviceArgs = append(serviceArgs, "--ssh", options.ssh, "--ssh-remote-address", options.sshRemote, "--listen", options.listen)
-		if options.sshVia != "" {
-			serviceArgs = append(serviceArgs, "--ssh-via", options.sshVia)
-		}
-	}
-	if options.noSocks {
-		serviceArgs = append(serviceArgs, "--no-socks")
-	}
-	if options.system {
-		serviceArgs = append(serviceArgs, "--system")
-		if options.systemService != "" {
-			serviceArgs = append(serviceArgs, "--system-service", options.systemService)
-		}
-		if options.systemForce {
-			serviceArgs = append(serviceArgs, "--system-force")
-		}
-	}
-	if options.tun {
-		serviceArgs = append(serviceArgs, "--tun", "--tun-stack", options.tunStack, "--tun-dns", options.tunDNS, "--tun-mtu", fmt.Sprint(options.tunMTU))
-		if options.tunInterface != "" {
-			serviceArgs = append(serviceArgs, "--tun-interface", options.tunInterface)
-		}
-		if options.tunNoAutoRoute {
-			serviceArgs = append(serviceArgs, "--tun-no-auto-route")
-		}
-		if options.tunStrictRoute {
-			serviceArgs = append(serviceArgs, "--tun-strict-route")
-		}
-	}
+	serviceArgs := buildProxyServiceArgs(options, keyFile)
 	serviceOptions := autostart.Options{
 		Label:        label,
 		Home:         home,
@@ -156,6 +123,51 @@ func parseProxyServiceOptions(action string, args []string, runtime commandRunti
 	return options, label, nil
 }
 
+// buildProxyServiceArgs 把代理入口关键参数完整写进后台服务命令行，避免 install 解析了端口却在落 plist 时丢失。
+func buildProxyServiceArgs(options proxyServeOptions, keyFile string) []string {
+	serviceArgs := []string{"proxy", "serve", "--selector", options.selector, "--management-key-file", keyFile}
+	if options.httpPort > 0 {
+		serviceArgs = append(serviceArgs, "--http-port", fmt.Sprint(options.httpPort))
+	}
+	if !options.noSocks && options.socksPort > 0 {
+		serviceArgs = append(serviceArgs, "--socks-port", fmt.Sprint(options.socksPort))
+	}
+	if options.server != "" {
+		serviceArgs = append(serviceArgs, "--server", options.server)
+	}
+	if options.ssh != "" {
+		serviceArgs = append(serviceArgs, "--ssh", options.ssh, "--ssh-remote-address", options.sshRemote, "--listen", options.listen)
+		if options.sshVia != "" {
+			serviceArgs = append(serviceArgs, "--ssh-via", options.sshVia)
+		}
+	}
+	if options.noSocks {
+		serviceArgs = append(serviceArgs, "--no-socks")
+	}
+	if options.system {
+		serviceArgs = append(serviceArgs, "--system")
+		if options.systemService != "" {
+			serviceArgs = append(serviceArgs, "--system-service", options.systemService)
+		}
+		if options.systemForce {
+			serviceArgs = append(serviceArgs, "--system-force")
+		}
+	}
+	if options.tun {
+		serviceArgs = append(serviceArgs, "--tun", "--tun-stack", options.tunStack, "--tun-dns", options.tunDNS, "--tun-mtu", fmt.Sprint(options.tunMTU))
+		if options.tunInterface != "" {
+			serviceArgs = append(serviceArgs, "--tun-interface", options.tunInterface)
+		}
+		if options.tunNoAutoRoute {
+			serviceArgs = append(serviceArgs, "--tun-no-auto-route")
+		}
+		if options.tunStrictRoute {
+			serviceArgs = append(serviceArgs, "--tun-strict-route")
+		}
+	}
+	return serviceArgs
+}
+
 func writeProxyServiceStatus(runtime commandRuntime, status autostart.Status, logFile string, jsonOutput bool) {
 	if jsonOutput {
 		writeProxyServiceJSON(runtime, map[string]any{
@@ -182,7 +194,7 @@ func writeProxyServiceJSON(runtime commandRuntime, payload any) {
 }
 
 func writeProxyServiceUsage(runtime commandRuntime) {
-	_, _ = fmt.Fprintln(runtime.stdout, "用法: aih proxy service <install|uninstall|status> [--selector ...] [--server URL | --ssh <connectionId>] [--no-socks] [--system --system-service <name>] [--management-key-file <path>]")
+	_, _ = fmt.Fprintln(runtime.stdout, "用法: aih proxy service <install|uninstall|status> [--selector ...] [--server URL | --ssh <connectionId>] [--no-socks] [--system --system-service <name>] [--http-port <port>] [--socks-port <port>] [--management-key-file <path>]")
 	_, _ = fmt.Fprintln(runtime.stdout, "install 使用 launchd（macOS）、systemd --user（Linux）或 Windows 登录任务托管 aih proxy serve。")
 	_, _ = fmt.Fprintln(runtime.stdout, "Management Key 默认保存到 <aiHome>/run/proxy/management.key（0600）；可用 --management-key-file 覆盖。")
 	_, _ = fmt.Fprintln(runtime.stdout, "可用 AIH_PROXY_SERVICE_LABEL 覆盖服务名。")

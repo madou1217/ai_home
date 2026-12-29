@@ -1278,6 +1278,12 @@ textarea.ant-input { font-family: var(--font-body); }
   align-items: center;
   height: 32px;
 }
+.ant-pagination .ant-pagination-options .ant-select-single {
+  height: 32px !important;
+}
+.ant-pagination .ant-pagination-options .ant-select-single .ant-select-selection-wrap {
+  height: 100%;
+}
 .ant-pagination .ant-pagination-options .ant-select-single .ant-select-selector {
   height: 32px !important;
   padding-inline: 11px 28px !important;

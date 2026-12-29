@@ -151,7 +151,6 @@
 
 .tags :global(.ant-tag) {
   margin: 0;
-  font-size: var(--hos-text-micro);
 }
 
 .cardActions {

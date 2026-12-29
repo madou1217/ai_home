@@ -512,13 +512,13 @@
 .models-provider-tag {
   display: inline-flex;
   align-items: center;
-  gap: var(--hos-space-1);
-  height: 22px;
+  gap: 5px;
+  height: 24px;
   margin-inline-end: 0;
-  border-radius: var(--radius-control, 10px);
+  border-radius: 999px;
   font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 20px;
+  font-size: 12px;
+  line-height: 1;
 }
 
 /* 客户端入口标签：用符号 + 文字表达原生/转换，不用色块或左侧竖条。
@@ -527,13 +527,13 @@
 .models-endpoint-tag {
   display: inline-flex;
   align-items: center;
-  gap: var(--hos-space-1);
-  height: 22px;
+  gap: 5px;
+  height: 24px;
   margin-inline-end: 0;
-  border-radius: var(--radius-control, 10px);
+  border-radius: 999px;
   font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 20px;
+  font-size: 12px;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 /* 复制图标紧跟在模型 ID 后面：固定占位，只切换透明度，避免 hover 造成行高/换行抖动。 */

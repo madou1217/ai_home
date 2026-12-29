@@ -219,7 +219,7 @@ func (s *Supervisor) Start(ctx context.Context) (Status, error) {
 	// The live surface creates its page target over DevTools after start, so
 	// startup windows/targets cannot race the fingerprint and first navigation.
 	args = append(args, "--no-startup-window")
-	command := exec.Command(installed.executable, args...)
+	command := newBrowserProcessCommand(installed.executable, args...)
 	prepareCommand(command)
 	if err := ctx.Err(); err != nil {
 		cleanup := storage.release(true)

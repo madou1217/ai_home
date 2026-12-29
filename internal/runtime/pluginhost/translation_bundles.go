@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/madou1217/ai_home/internal/runtime/runtimebin"
 	translationbundles "github.com/madou1217/ai_home/plugins"
 )
 
@@ -26,7 +27,7 @@ func (r *Runtime) canLoadTranslationBundles() bool {
 	if !ready {
 		return false
 	}
-	if _, err := exec.LookPath(firstNonEmpty(strings.TrimSpace(r.options.NodePath), "node")); err != nil {
+	if _, err := exec.LookPath(runtimebin.ResolveNode(r.options.NodePath)); err != nil {
 		return false
 	}
 	entry, _ := resolveHostScripts(r.options.RepoRoot, r.options.EntryPath, r.options.HooksPath)

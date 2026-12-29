@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/pluginerr"
+	"github.com/madou1217/ai_home/internal/runtime/runtimebin"
 )
 
 // ProcessHost 是语言无关插件运行时：每个 process 插件一个子进程，走行分隔 JSON-RPC。
@@ -177,9 +178,10 @@ func (host *ProcessHost) startPlugin(ctx context.Context, generation int64, spec
 	if strings.HasPrefix(command, "./") || strings.HasPrefix(command, "../") {
 		command = filepath.Join(spec.Directory, command)
 	}
+	command = runtimebin.PluginCommand(command)
 	cmd := exec.Command(command, argv[1:]...)
 	cmd.Dir = spec.Directory
-	env := processEnvironment(spec.ExecEnv)
+	env := runtimebin.WithNodeEnv(processEnvironment(spec.ExecEnv), runtimebin.ResolveNode(""))
 	cmd.Env = env
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

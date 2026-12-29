@@ -17,6 +17,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/autostart"
 	"github.com/madou1217/ai_home/internal/runtime/pluginhost"
 	"github.com/madou1217/ai_home/internal/runtime/projectedhome"
+	"github.com/madou1217/ai_home/internal/runtime/runtimebin"
 )
 
 // runServerAutostart manages the native server, connector and clipboard jobs.
@@ -321,10 +322,10 @@ func resolveAutostartRoleOptions(runtime commandRuntime, role autostart.ServiceR
 		label = autostart.DefaultLabelForRole(role)
 	}
 	base := autostart.Options{
-		Label:               label,
-		Home:                home,
-		HostHome:            hostHome,
-		ServerBinary:        cliBinary,
+		Label:        label,
+		Home:         home,
+		HostHome:     hostHome,
+		ServerBinary: cliBinary,
 	}
 	return autostart.BuildRoleOptions(role, base, roleArgs)
 }
@@ -454,6 +455,10 @@ func resolveAutostartOptionsWithBinary(runtime commandRuntime, requireBinary boo
 	if label == "" {
 		label = autostart.DefaultLabel
 	}
+	nodeBinary := strings.TrimSpace(readEnv(runtime.lookupEnv, "AIH_NODE_BIN"))
+	if nodeBinary == "" {
+		nodeBinary = runtimebin.ResolveNode("")
+	}
 	return autostart.Options{
 		Label:          label,
 		Home:           home,
@@ -461,7 +466,7 @@ func resolveAutostartOptionsWithBinary(runtime commandRuntime, requireBinary boo
 		ServerBinary:   serverBinary,
 		WebDir:         webDir,
 		NodeDependency: pluginhost.EnabledNodeDependency,
-		NodeBinary:     strings.TrimSpace(readEnv(runtime.lookupEnv, "AIH_NODE_BIN")),
+		NodeBinary:     nodeBinary,
 	}, nil
 }
 

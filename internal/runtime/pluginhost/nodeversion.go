@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/runtime/runtimebin"
 )
 
 // nodeVersionProbeTimeout 限制探测 node 版本的最长时间，探测失败不阻断任何宿主操作。
@@ -31,7 +33,7 @@ func resolveHostNodeVersion(lookupEnv func(string) (string, bool), binary string
 	if version := configuredNodeVersion(lookupEnv); version != "" {
 		return version
 	}
-	return probeNodeVersion(firstNonEmpty(binary, "node"))
+	return probeNodeVersion(runtimebin.ResolveNode(binary))
 }
 
 func configuredNodeVersion(lookupEnv func(string) (string, bool)) string {
@@ -113,7 +115,7 @@ func (c *nodeVersionCache) resolve(ctx context.Context, binary string, host *Hos
 	if ctx.Err() != nil {
 		return ""
 	}
-	path, err := exec.LookPath(firstNonEmpty(binary, "node"))
+	path, err := exec.LookPath(runtimebin.ResolveNode(binary))
 	if err != nil {
 		return ""
 	}

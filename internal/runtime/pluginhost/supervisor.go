@@ -24,6 +24,7 @@ import (
 	plugincontract "github.com/madou1217/ai_home/contracts/plugins"
 	adapterplugins "github.com/madou1217/ai_home/internal/adapters/pluginruntime"
 	"github.com/madou1217/ai_home/internal/pluginerr"
+	"github.com/madou1217/ai_home/internal/runtime/runtimebin"
 )
 
 const (
@@ -207,10 +208,7 @@ func NewSupervisor(options SupervisorOptions) (*Supervisor, error) {
 	if hostVersion == "" {
 		hostVersion = "1.0.0"
 	}
-	nodePath := strings.TrimSpace(options.NodePath)
-	if nodePath == "" {
-		nodePath = "node"
-	}
+	nodePath := runtimebin.ResolveNode(options.NodePath)
 	entryPath, hooksPath := resolveHostScripts(options.RepoRoot, options.EntryPath, options.HooksPath)
 	startTimeout := options.StartTimeout
 	if startTimeout <= 0 {
@@ -449,7 +447,7 @@ func (s *Supervisor) launch(ctx context.Context) error {
 	if srcEnv == nil {
 		srcEnv = os.Environ()
 	}
-	cmd.Env = BuildHostEnvironment(srcEnv, nil)
+	cmd.Env = runtimebin.WithNodeEnv(BuildHostEnvironment(srcEnv, nil), s.nodePath)
 	configureHostCommand(cmd)
 
 	stdin, err := cmd.StdinPipe()

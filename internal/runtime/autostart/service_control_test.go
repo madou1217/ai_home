@@ -42,15 +42,6 @@ func TestControlServiceCrossPlatformParsersAndValidation(t *testing.T) {
 		}
 	})
 
-	t.Run("scm-start-type-locale-independent", func(t *testing.T) {
-		if !parseSCMStartTypeAuto("START_TYPE         : 2   AUTO_START") {
-			t.Fatal("START_TYPE 2 must be auto")
-		}
-		if parseSCMStartTypeAuto("        START_TYPE         : 4   DISABLED") {
-			t.Fatal("START_TYPE 4 must not be auto")
-		}
-	})
-
 	t.Run("unit-content-matrix-all-platforms", func(t *testing.T) {
 		label := "com.meadeo.ai_home.proxy"
 		validPlist := "<plist version=\"1.0\"><dict><key>Label</key><string>" + label + "</string><key>ProgramArguments</key><array><string>/bin/aih-go</string><string>proxy</string></array></dict></plist>"

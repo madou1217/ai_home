@@ -44,19 +44,6 @@ func DefaultLabelForRole(role ServiceRole) string {
 	}
 }
 
-// WindowsSCMDescriptor describes the Windows SCM registration parameters for a role.
-type WindowsSCMDescriptor struct {
-	ServiceName string            `json:"serviceName"`
-	DisplayName string            `json:"displayName"`
-	Description string            `json:"description"`
-	BinaryPath  string            `json:"binaryPath"`
-	Args        []string          `json:"args"`
-	WorkingDir  string            `json:"workingDir"`
-	LogFile     string            `json:"logFile"`
-	StartType   string            `json:"startType"`
-	Env         map[string]string `json:"env"`
-}
-
 // WindowsScheduledTaskDescriptor describes the logon task and the role started
 // by its hidden launcher. ActionArguments is the string stored by Task Scheduler.
 type WindowsScheduledTaskDescriptor struct {
@@ -82,7 +69,6 @@ type RoleDescriptor struct {
 	Description          string                         `json:"description"`
 	LaunchdPlist         string                         `json:"launchdPlist"`
 	SystemdUnit          string                         `json:"systemdUnit"`
-	WindowsSCM           WindowsSCMDescriptor           `json:"windowsScm"`
 	WindowsScheduledTask WindowsScheduledTaskDescriptor `json:"windowsScheduledTask"`
 }
 
@@ -166,34 +152,6 @@ func BuildSystemdUnit(options Options) ([]byte, error) {
 	return buildUnit(normalized), nil
 }
 
-// BuildWindowsSCMConfig builds a Windows SCM service descriptor for the provided options.
-func BuildWindowsSCMConfig(options Options) (WindowsSCMDescriptor, error) {
-	normalized, err := normalizeCommand(options)
-	if err != nil {
-		return WindowsSCMDescriptor{}, err
-	}
-	return windowsSCMConfig(normalized), nil
-}
-
-func windowsSCMConfig(normalized Options) WindowsSCMDescriptor {
-	bin, args := serverCommand(normalized)
-	envMap := make(map[string]string)
-	for _, item := range serviceEnv(normalized) {
-		envMap[item[0]] = item[1]
-	}
-	return WindowsSCMDescriptor{
-		ServiceName: normalized.Label,
-		DisplayName: normalized.Description,
-		Description: normalized.Description,
-		BinaryPath:  bin,
-		Args:        args,
-		WorkingDir:  normalized.WorkingDir,
-		LogFile:     normalized.LogFile,
-		StartType:   "automatic",
-		Env:         envMap,
-	}
-}
-
 // BuildRoleDescriptor renders the service definitions available to the installer.
 func BuildRoleDescriptor(role ServiceRole, base Options, roleArgs []string) (RoleDescriptor, error) {
 	opts, err := BuildRoleOptions(role, base, roleArgs)
@@ -210,7 +168,6 @@ func BuildRoleDescriptor(role ServiceRole, base Options, roleArgs []string) (Rol
 		Description:          opts.Description,
 		LaunchdPlist:         string(buildPlist(opts)),
 		SystemdUnit:          string(buildUnit(opts)),
-		WindowsSCM:           windowsSCMConfig(opts),
 		WindowsScheduledTask: windowsScheduledTask(opts),
 	}, nil
 }

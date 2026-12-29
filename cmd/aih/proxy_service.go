@@ -80,7 +80,6 @@ func runProxyServiceCommand(ctx context.Context, args []string, runtime commandR
 		Home:                home,
 		HostHome:            hostHome,
 		ServerBinary:        executable,
-		PreferTaskScheduler: true,
 		Args:                serviceArgs,
 		Description:         "AI Home proxy service",
 		WorkingDir:          filepath.Dir(executable),

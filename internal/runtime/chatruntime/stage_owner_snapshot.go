@@ -76,7 +76,7 @@ func (w *stageProjection) prepareToolOwners(ctx context.Context, db *Database, s
 	timing.enter("owner_snapshot")
 	guard := newToolHistoryIntegrityGuard(db, sid)
 	if err := readRegisteredSnapshot(ctx, reader, func(tx *sql.Tx) error {
-		return guard.loadPersistedOwners(ctx, tx)
+		return guard.loadPersistedOwners(ctx, tx, false)
 	}); err != nil {
 		return nil, err
 	}

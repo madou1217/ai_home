@@ -98,7 +98,7 @@ func (c *stageToolOwners) retainPairs() bool {
 	return true
 }
 
-// Only a canonical pair and exactly the event INSERT + session UPDATE can
+// Only a canonical pair and exactly the EventLog append + session UPDATE can
 // extend this prefix. Extra writes (including derived events), noncanonical
 // keys, legacy upgrades and ambiguous results force a fresh read next time.
 func (c *stageToolOwners) afterAppend(ctx context.Context, tx *sql.Tx, ev EventEnvelope) (*stageToolOwners, error) {
@@ -116,7 +116,7 @@ func (c *stageToolOwners) afterAppend(ctx context.Context, tx *sql.Tx, ev EventE
 	if err != nil {
 		return nil, err
 	}
-	c.stamp.changes += 2
+	c.stamp.changes += 1
 	if stamp != c.stamp || len(c.guard.itemsByCallID) > maxStageToolPairs {
 		return nil, nil
 	}

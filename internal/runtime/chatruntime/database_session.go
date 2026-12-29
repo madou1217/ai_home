@@ -115,19 +115,28 @@ func (session *DatabaseSession) WithTx(ctx context.Context, fn func(*sql.Tx) err
 		if err != nil {
 			return err
 		}
+		el := session.database.eventLog
+		el.beginTx()
+		var undo *txUndo
 		committed := false
 		defer func() {
 			if !committed {
+				el.abortTx(undo)
 				resultErr = errors.Join(resultErr, tx.Rollback())
 			}
 		}()
 		if err := fn(tx); err != nil {
 			return err
 		}
+		undo, err = el.flushTx()
+		if err != nil {
+			return err
+		}
 		if err := tx.Commit(); err != nil {
 			return err
 		}
 		committed = true
+		el.commitTx(undo)
 		return nil
 	})
 }

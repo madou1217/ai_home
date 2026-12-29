@@ -17,6 +17,8 @@ import FileReferenceButton from '@/components/chat/FileReferenceButton';
 import MessageMarkdown from '@/components/chat/MessageMarkdown';
 import MessageBubble from '@/components/chat/MessageBubble';
 import ThinkingBlock from '@/components/chat/ThinkingBlock';
+import StepNodeStrip from '@/components/chat/StepNodeStrip';
+import { normalizeTaskStatus } from '@/components/chat/message-structure';
 import type { TimelineItem } from '@/chat-runtime';
 import type { Provider } from '@/types';
 import { collectTimelineFileReferences } from './timeline-file-references';
@@ -161,9 +163,17 @@ function eventBody(item: TimelineItem): ReactNode {
   switch (item.kind) {
     case 'plan':
       return item.detail.steps?.length ? (
-        <ol className={styles.planSteps}>{item.detail.steps.map((step, index) => (
-          <li key={`${step.step}-${index}`} data-status={step.status}>{step.step}</li>
-        ))}</ol>
+        <div className={styles.planBodyStack}>
+          <StepNodeStrip
+            items={item.detail.steps.map((step) => ({
+              content: step.step,
+              status: normalizeTaskStatus(step.status),
+            }))}
+          />
+          <ol className={styles.planSteps}>{item.detail.steps.map((step, index) => (
+            <li key={`${step.step}-${index}`} data-status={step.status}>{step.step}</li>
+          ))}</ol>
+        </div>
       ) : <MessageMarkdown value={item.content || '计划内容尚未生成'} />;
     case 'shell':
       return <CodeDetail primary={item.detail.command} secondary={item.detail.output || item.content} />;

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import Reveal from '@/components/ui/Reveal';
+import StepNodeStrip from './StepNodeStrip';
 import type { StructuredChecklist } from './message-structure';
 import { countChecklistProgress, getChecklistState, getChecklistStateLabel, getTaskStatusLabel } from './message-structure';
 import styles from './message-bubble.module.css';
@@ -36,6 +37,10 @@ const TaskDock = ({ checklist, className }: Props) => {
           <span className={styles.taskDockChevron}>{expanded ? '▴' : '▾'}</span>
         </span>
       </button>
+
+      <div className={styles.taskDockStrip}>
+        <StepNodeStrip items={checklist.items} />
+      </div>
 
       <Reveal open={expanded}>
         <div className={styles.taskDockBody}>

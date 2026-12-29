@@ -260,6 +260,7 @@
 .turnFailureDetail { margin-top: 4px; overflow-wrap: anywhere; }
 .turnFailureDetail summary { cursor: pointer; }
 
+.planBodyStack { display: grid; gap: var(--space-4); }
 .planSteps { margin: 0; padding-left: var(--hos-space-5); /* 归级:原 22px */ font-family: var(--font-prose); }
 .planSteps li + li { margin-top: var(--hos-space-1-5); }
 .planSteps li[data-status='completed'] { color: var(--color-muted-strong); text-decoration: line-through; }

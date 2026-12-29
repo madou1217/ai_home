@@ -345,12 +345,38 @@
   margin-bottom: var(--space-6);
 }
 
+/* 低饱和 aurora 环境光原语令牌（会话窗口页试点）：由主题令牌派生，浅色主题单独降强度 */
 .session-card-grid {
+  --aurora-cool-alpha: 10%;
+  --aurora-warm-alpha: 8%;
+  --aurora-violet-alpha: 9%;
+  position: relative;
+  isolation: isolate;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(336px, 1fr));
   gap: var(--space-6);
   align-content: start;
   min-width: 0;
+}
+
+/* 静态多层径向光晕：纯渐变自身透明过渡（无 filter blur 重绘、无循环动画），
+   铺在卡片下层间隙不压文字，pointer-events:none 不挡 spotlight 与点击；reduced-motion 下保持一致。 */
+.session-card-grid::before {
+  content: '';
+  position: absolute;
+  inset: -28px -20px;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(520px 340px at 8% 12%, color-mix(in srgb, var(--color-accent) var(--aurora-cool-alpha), transparent), transparent 72%),
+    radial-gradient(480px 320px at 92% 18%, color-mix(in srgb, var(--hud-violet, #a855f7) var(--aurora-violet-alpha), transparent), transparent 70%),
+    radial-gradient(640px 380px at 52% 88%, color-mix(in srgb, var(--color-warning) var(--aurora-warm-alpha), transparent), transparent 72%);
+}
+
+[data-theme='light'] .session-card-grid {
+  --aurora-cool-alpha: 7%;
+  --aurora-warm-alpha: 6%;
+  --aurora-violet-alpha: 6%;
 }
 
 .session-list-empty {

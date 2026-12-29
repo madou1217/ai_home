@@ -27,6 +27,8 @@ export default function AntdThemeProvider({ children }: { children: ReactNode })
       algorithm: mode === 'dark' ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
       token: {
         ...colors.token,
+        controlHeight: 32,
+        controlHeightSM: 32,
         borderRadius: 10,
         borderRadiusLG: 12,
         borderRadiusSM: 8,
@@ -37,6 +39,13 @@ export default function AntdThemeProvider({ children }: { children: ReactNode })
         Table: { ...colors.components.Table, borderRadius: 12 },
         Card: { ...colors.components.Card, borderRadiusLG: 12 },
         Modal: { ...colors.components.Modal, borderRadiusLG: 12 },
+        // 表单控件全局统一：32px 高、10px 圆角（small 与 default 一致），内文 13px
+        Button: { ...(colors.components.Button || {}), borderRadius: 10, borderRadiusSM: 10, controlHeight: 32, controlHeightSM: 32, contentFontSize: 13, contentFontSizeSM: 13 },
+        Input: { borderRadius: 10, borderRadiusSM: 10, controlHeight: 32, controlHeightSM: 32, inputFontSize: 13, inputFontSizeSM: 13 },
+        Select: { borderRadius: 10, borderRadiusSM: 10, controlHeight: 32, controlHeightSM: 32, optionHeight: 32, optionFontSize: 13 },
+        InputNumber: { borderRadius: 10, borderRadiusSM: 10, controlHeight: 32, controlHeightSM: 32, fontSize: 13, inputFontSizeSM: 13 },
+        DatePicker: { borderRadius: 10, borderRadiusSM: 10, controlHeight: 32, controlHeightSM: 32 },
+        Segmented: { trackPadding: 2, borderRadius: 10 },
         // 全局统一 Switch 轨道/手柄尺寸（size=small 与默认完全一致），内部文字 margin 由 AntD 公式派生
         Switch: {
           trackHeight: 24,

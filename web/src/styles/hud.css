@@ -1779,7 +1779,201 @@ html.aih-terminal-resizing .hud-spatial-orb {
 
 .ant-menu-item, .ant-menu-submenu-title { border-radius: var(--hos-radius-xs, 8px) !important; }
 .ant-tag { border-radius: 999px !important; }
-.ant-segmented { border-radius: var(--radius-control, 10px); }
-.ant-segmented-item { border-radius: var(--hos-radius-xs, 8px); }
+.ant-segmented { border-radius: var(--radius-control, 10px) !important; }
+.ant-segmented-item { border-radius: var(--hos-radius-xs, 8px) !important; }
 select { border-radius: var(--radius-control, 10px) !important; }
 textarea:not(.ant-input) { border-radius: var(--radius-control, 10px); }
+
+/* ==========================================================================
+ * 表单控件尺寸统一基准层（与 Switch 46×24、分页 32px 对齐）：
+ * 标准按钮 / 输入框 / 选择框 / 数字框 / 日期框 / Segmented 一律 32px 高、10px 圆角、13px 字号；
+ * 仅豁免真正内嵌在另一控件内部的微触发器（输入框后缀图标钮、分页内部、弹窗关闭钮）
+ * 与紧贴正文文字的纯行内文本触发器（行内「复制」「展开 N 项」「来源切换」），防止撑破容器或撑行。
+ * ========================================================================== */
+.ant-btn:not(.ant-btn-link):not(.ant-btn-text):not(.ant-btn-circle):not(.ant-modal-close):not(.settings-copy-trigger):not(.usage-expand-toggle),
+.ant-modal-footer .ant-btn:not(.ant-modal-close) {
+  height: 32px !important;
+  min-height: 32px !important;
+  font-size: 13px !important;
+  line-height: 20px !important;
+}
+.ant-btn.ant-btn-sm:not(.ant-btn-icon-only):not(.ant-btn-link):not(.ant-btn-text) {
+  padding-inline: 12px !important;
+  border-radius: 10px !important;
+}
+.ant-btn-link,
+.ant-btn-text {
+  border-radius: 10px !important;
+}
+.ant-space .ant-btn-link:not(.ant-btn-icon-only):not(.settings-copy-trigger):not(.usage-expand-toggle):not(.toolkit-source-trigger),
+.ant-space .ant-btn-text:not(.ant-btn-icon-only):not(.settings-copy-trigger):not(.usage-expand-toggle),
+[class*='header-actions'] .ant-btn-link:not(.ant-btn-icon-only),
+[class*='headerActions'] .ant-btn-link:not(.ant-btn-icon-only),
+.ant-table-cell .ant-btn-link:not(.ant-btn-icon-only):not(.settings-copy-trigger):not(.usage-expand-toggle):not(.toolkit-source-trigger),
+.ant-table-cell .ant-btn-text:not(.ant-btn-icon-only):not(.settings-copy-trigger):not(.usage-expand-toggle) {
+  height: 32px !important;
+  min-height: 32px !important;
+  font-size: 13px !important;
+  line-height: 20px !important;
+}
+.ant-btn.ant-btn-icon-only:not(.ant-modal-close):not(.hos-secret-icon) {
+  width: 32px !important;
+  min-width: 32px !important;
+  height: 32px !important;
+  min-height: 32px !important;
+  padding: 0 !important;
+  font-size: 14px !important;
+  border-radius: 10px !important;
+}
+/* 内嵌在输入框/日期框/弹窗关闭/分页等宿主内部的图标钮保持内嵌尺寸 */
+.ant-input-suffix .ant-btn,
+.ant-input-prefix .ant-btn,
+.ant-picker .ant-btn,
+.ant-picker-clear,
+.ant-input-clear-icon {
+  height: auto !important;
+  min-height: 0 !important;
+}
+.hos-secret-actions .ant-btn,
+.ant-input-suffix .ant-btn.ant-btn-icon-only,
+.ant-input-prefix .ant-btn.ant-btn-icon-only {
+  width: 22px !important;
+  min-width: 22px !important;
+  height: 22px !important;
+  min-height: 22px !important;
+  padding: 0 !important;
+}
+.ant-btn.settings-copy-trigger,
+.ant-btn.usage-expand-toggle,
+.ant-btn.toolkit-source-trigger {
+  height: 22px !important;
+  min-height: 22px !important;
+  line-height: 20px !important;
+}
+.ant-btn.settings-copy-trigger { font-size: 10px !important; padding: 0 4px !important; }
+.ant-btn.usage-expand-toggle, .ant-btn.toolkit-source-trigger { font-size: 12px !important; }
+/* 恢复 :active 图标按钮微触感的安全位移（只改 transform 不影响布局尺寸） */
+
+/* 文本输入框 / 后缀输入框 */
+input.ant-input:not(textarea) {
+  height: 32px !important;
+  font-size: 13px !important;
+}
+.ant-input-affix-wrapper,
+.ant-input-affix-wrapper.ant-input-affix-wrapper-sm,
+.ant-input-affix-wrapper.ant-input-affix-wrapper-lg,
+.ant-input-password {
+  height: 32px !important;
+  min-height: 32px !important;
+  max-height: 32px !important;
+  padding: 0 11px !important;
+  font-size: 13px !important;
+  line-height: 20px !important;
+  border-radius: 10px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+}
+.ant-input-affix-wrapper > input.ant-input {
+  height: auto !important;
+  line-height: 20px !important;
+  font-size: 13px !important;
+}
+textarea.ant-input {
+  font-size: 13px !important;
+  border-radius: 10px !important;
+}
+
+/* 下拉选择框（单选固定 32px，多选最小 32px 允许按选中项自然长高） */
+.ant-select.ant-select-single,
+.ant-select.ant-select-single.ant-select-sm {
+  height: 32px !important;
+  min-height: 32px !important;
+  font-size: 13px !important;
+}
+.ant-select-single .ant-select-selector,
+.ant-select-sm.ant-select-single .ant-select-selector {
+  height: 32px !important;
+  min-height: 32px !important;
+  max-height: 32px !important;
+  padding: 0 11px !important;
+  border-radius: 10px !important;
+}
+.ant-select-single .ant-select-selection-wrap,
+.ant-select-single .ant-select-selection-item,
+.ant-select-single .ant-select-selection-placeholder {
+  height: 30px !important;
+  line-height: 30px !important;
+  font-size: 13px !important;
+}
+.ant-select-single .ant-select-selection-search-input {
+  height: 28px !important;
+  font-size: 13px !important;
+}
+.ant-select-multiple .ant-select-selector {
+  min-height: 32px !important;
+  border-radius: 10px !important;
+}
+.ant-select-dropdown .ant-select-item-option {
+  min-height: 32px !important;
+  font-size: 13px !important;
+  border-radius: 8px !important;
+}
+
+/* 数字输入框 */
+.ant-input-number,
+.ant-input-number.ant-input-number-sm {
+  height: 32px !important;
+  min-height: 32px !important;
+  border-radius: 10px !important;
+}
+.ant-input-number .ant-input-number-input {
+  height: 30px !important;
+  line-height: 30px !important;
+  font-size: 13px !important;
+  padding: 0 11px !important;
+}
+
+/* 日期 / 时间选择器 */
+.ant-picker,
+.ant-picker.ant-picker-small {
+  height: 32px !important;
+  min-height: 32px !important;
+  padding: 0 11px !important;
+  border-radius: 10px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+}
+.ant-picker-input > input {
+  height: auto !important;
+  line-height: 28px !important;
+  font-size: 13px !important;
+}
+
+/* 分段选择器 Segmented：外轨 32px / 10px 圆角，内项 28px / 8px 圆角 */
+.ant-segmented,
+.ant-segmented.ant-segmented-sm {
+  height: 32px !important;
+  min-height: 32px !important;
+  padding: 2px !important;
+  box-sizing: border-box !important;
+  border-radius: 10px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+}
+.ant-segmented .ant-segmented-item {
+  min-height: 28px !important;
+  border-radius: 8px !important;
+}
+.ant-segmented .ant-segmented-item-label {
+  min-height: 28px !important;
+  height: 28px !important;
+  line-height: 26px !important;
+  font-size: 13px !important;
+}
+
+/* 按钮式单选组：行高/高度对齐 32px，字号 13px */
+.ant-radio-button-wrapper,
+.ant-radio-button-wrapper.ant-radio-button-wrapper-sm {
+  height: 32px !important;
+  font-size: 13px !important;
+}

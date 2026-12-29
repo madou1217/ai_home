@@ -654,7 +654,7 @@
 
 .searchInput :global(.ant-input-affix-wrapper),
 .searchInput {
-  border-radius: var(--hos-radius-xs) !important;
+  border-radius: var(--radius-control, 10px) !important;
 }
 
 .filterRow {

@@ -165,7 +165,7 @@ samp {
 .ant-input-affix-wrapper,
 .ant-input-number,
 .ant-picker {
-  border-radius: var(--hos-radius-xs);
+  border-radius: var(--radius-control, 10px);
   transition: border-color var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) var(--ease-standard);
 }
 

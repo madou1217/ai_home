@@ -197,6 +197,8 @@ func runClaudeOAuthLogin(
 	resultCh := make(chan directLoginResult, 1)
 	capture := oauthloopback.New().Attach(ctx, accountauth.LoopbackCaptureRequest{
 		JobID:       "cli-claude-login",
+		ProviderID:  "claude",
+		Purpose:     accountauth.LoopbackPurposeCLI,
 		RedirectURI: redirectURI,
 		ExpiresAt:   time.Now().Add(directLoginFlowTTL),
 		IsActive:    func(context.Context) bool { return active.Load() },

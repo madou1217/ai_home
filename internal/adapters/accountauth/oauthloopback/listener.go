@@ -9,7 +9,6 @@ package oauthloopback
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -52,10 +51,13 @@ func (manager *Manager) Attach(ctx context.Context, request accountauth.Loopback
 	}
 
 	handler := &callbackHandler{
-		target:   target,
-		jobID:    request.JobID,
-		complete: request.Complete,
-		finished: make(chan struct{}),
+		target:     target,
+		jobID:      request.JobID,
+		complete:   request.Complete,
+		providerID: request.ProviderID,
+		purpose:    request.Purpose,
+		returnURL:  request.ReturnURL,
+		finished:   make(chan struct{}),
 	}
 	server := &http.Server{
 		Handler:           handler,
@@ -112,17 +114,25 @@ func (target callbackTarget) String() string {
 
 // callbackHandler 只接受与 redirect_uri 完全一致的 GET 回调。
 type callbackHandler struct {
-	target   callbackTarget
-	jobID    string
-	complete func(context.Context, string) error
-	once     *sync.Once
-	stop     func(graceful bool)
-	finished chan struct{}
+	target     callbackTarget
+	jobID      string
+	complete   func(context.Context, string) error
+	providerID string
+	purpose    string
+	returnURL  string
+	once       *sync.Once
+	stop       func(graceful bool)
+	finished   chan struct{}
 }
 
 func (handler *callbackHandler) ServeHTTP(response http.ResponseWriter, request *http.Request) {
+	if request.URL.Path == "/favicon.ico" && handler.target.path != "/favicon.ico" {
+		response.Header().Set("Cache-Control", "no-store")
+		response.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if request.Method != http.MethodGet || request.URL.Path != handler.target.path {
-		writePage(response, http.StatusNotFound, "页面不存在", "这个本地地址只用于接收当前 OAuth 授权回调。")
+		writePageHTML(response, http.StatusNotFound, handler.basePageInput(pageNotFound))
 		return
 	}
 	query := request.URL.Query()
@@ -130,7 +140,7 @@ func (handler *callbackHandler) ServeHTTP(response http.ResponseWriter, request 
 	errorCode := strings.TrimSpace(query.Get("error"))
 	errorDescription := strings.TrimSpace(query.Get("error_description"))
 	if code == "" && errorCode == "" && errorDescription == "" {
-		writePage(response, http.StatusBadRequest, "缺少授权参数", "没有收到 code 或 error，请回到 AI Home 重新发起授权。")
+		writePageHTML(response, http.StatusBadRequest, handler.basePageInput(pageMissing))
 		return
 	}
 	callbackURL := buildCallbackURL(request, handler.target)
@@ -139,11 +149,26 @@ func (handler *callbackHandler) ServeHTTP(response http.ResponseWriter, request 
 	defer cancel()
 	completeErr := handler.complete(ctx, callbackURL)
 	if completeErr != nil {
-		writePage(response, http.StatusBadGateway, "授权回调处理失败", "请回到 AI Home 查看作业详情，或重新发起授权。")
+		input := handler.basePageInput(pageFailed)
+		input.ErrorCode = errorCode
+		input.ErrorDesc = errorDescription
+		input.Err = completeErr
+		writePageHTML(response, http.StatusBadGateway, input)
 	} else {
-		writePage(response, http.StatusOK, "授权完成", "可以关闭此页面并回到 AI Home。")
+		writePageHTML(response, http.StatusOK, handler.basePageInput(pageSuccess))
 	}
 	handler.stop(true)
+}
+
+func (handler *callbackHandler) basePageInput(kind pageKind) pageInput {
+	return pageInput{
+		Kind:         kind,
+		ProviderID:   handler.providerID,
+		Purpose:      handler.purpose,
+		ReturnURL:    handler.returnURL,
+		CallbackPath: handler.target.path,
+		CallbackPort: handler.target.port,
+	}
 }
 
 // watch 在作业过期或不再等待用户授权时释放端口，避免下一次授权端口被残留占用。
@@ -269,11 +294,4 @@ func compactError(err error) string {
 		return "callback_capture_unavailable"
 	}
 	return message
-}
-
-func writePage(response http.ResponseWriter, status int, title string, message string) {
-	response.Header().Set("Content-Type", "text/html; charset=utf-8")
-	response.Header().Set("Cache-Control", "no-store")
-	response.WriteHeader(status)
-	_, _ = fmt.Fprintf(response, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title><style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;background:#f6f7f9;color:#111827}main{max-width:520px;padding:28px;background:#fff;border:1px solid #e5e7eb;border-radius:8px}h1{font-size:20px;margin:0 0 10px}p{font-size:14px;line-height:1.7;margin:0;color:#4b5563}</style></head><body><main><h1>%s</h1><p>%s</p></main></body></html>`, title, title, message)
 }

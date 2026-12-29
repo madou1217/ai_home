@@ -360,7 +360,12 @@ func (handler *Handler) handleStart(response http.ResponseWriter, request *http.
 	if started.Job.ExpiresAt > 0 {
 		expiresAt = time.UnixMilli(started.Job.ExpiresAt)
 	}
-	capture := handler.attachLoopbackCapture(request.Context(), job, expiresAt)
+	capture := handler.attachLoopbackCapture(
+		request.Context(),
+		job,
+		expiresAt,
+		accountauth.WebUIAccountsReturnURL(request.Header.Get("Origin"), request.Header.Get("Referer")),
+	)
 	writeJSON(response, http.StatusOK, pendingResponse{
 		OK:                true,
 		Provider:          job.Provider,
@@ -393,6 +398,7 @@ func (handler *Handler) attachLoopbackCapture(
 	ctx context.Context,
 	job JobSnapshot,
 	expiresAt time.Time,
+	returnURL string,
 ) LoopbackCaptureResult {
 	if handler.loopbackCapture == nil || strings.TrimSpace(job.RedirectURI) == "" {
 		return LoopbackCaptureResult{}
@@ -402,6 +408,9 @@ func (handler *Handler) attachLoopbackCapture(
 		JobID:       jobID,
 		RedirectURI: job.RedirectURI,
 		ExpiresAt:   expiresAt,
+		ProviderID:  job.Provider,
+		Purpose:     job.Purpose,
+		ReturnURL:   returnURL,
 		IsActive: func(ctx context.Context) bool {
 			snapshot, err := handler.jobs.GetJob(ctx, jobID)
 			return err == nil && snapshot.Status == "running"

@@ -352,7 +352,13 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		writeJSON(response, http.StatusOK, result)
 		return
 	}
-	result, startFailure := handler.startReauth(request.Context(), provider, overview, options)
+	result, startFailure := handler.startReauth(
+		request.Context(),
+		provider,
+		overview,
+		options,
+		accountauth.WebUIAccountsReturnURL(request.Header.Get("Origin"), request.Header.Get("Referer")),
+	)
 	if startFailure != nil {
 		writeFailure(response, *startFailure)
 		return
@@ -443,12 +449,13 @@ func (handler *Handler) startReauth(
 	provider string,
 	overview accountapp.AccountOverview,
 	startReq Request,
+	returnURL string,
 ) (successResponse, *failure) {
 	accountRef := overview.Account().Ref()
 	result, err := handler.jobs.Start(ctx, startReq)
 	if err == nil {
 		response := newSuccessResponse(provider, overview, startReq, result)
-		capture := handler.attachLoopbackCapture(ctx, result)
+		capture := handler.attachLoopbackCapture(ctx, result, returnURL)
 		response.CallbackCaptureStatus = capture.Status
 		response.CallbackListeningURL = capture.ListeningURL
 		response.CallbackCaptureError = capture.Error
@@ -482,6 +489,7 @@ func (handler *Handler) startReauth(
 func (handler *Handler) attachLoopbackCapture(
 	ctx context.Context,
 	job Job,
+	returnURL string,
 ) accountauth.LoopbackCaptureResult {
 	if handler.loopbackCapture == nil || strings.TrimSpace(job.RedirectURI) == "" {
 		return accountauth.LoopbackCaptureResult{}
@@ -494,6 +502,10 @@ func (handler *Handler) attachLoopbackCapture(
 		}
 	}
 	jobID := job.ID
+	purpose := job.Purpose
+	if strings.TrimSpace(purpose) == "" {
+		purpose = string(accountauth.PurposeReauth)
+	}
 	var isActive func(context.Context) bool
 	if reader, ok := handler.jobs.(JobReader); ok {
 		isActive = func(context.Context) bool {
@@ -505,6 +517,9 @@ func (handler *Handler) attachLoopbackCapture(
 		JobID:       jobID,
 		RedirectURI: job.RedirectURI,
 		ExpiresAt:   job.ExpiresAt,
+		ProviderID:  job.ProviderID,
+		Purpose:     purpose,
+		ReturnURL:   returnURL,
 		IsActive:    isActive,
 		Complete: func(ctx context.Context, callbackURL string) error {
 			_, err := completer.Complete(ctx, jobID, callbackURL)

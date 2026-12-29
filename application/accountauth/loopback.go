@@ -17,6 +17,9 @@ const (
 	LoopbackStatusUnavailable = "unavailable"
 )
 
+// LoopbackPurposeCLI 标记来自命令行直连登录的回调捕获。
+const LoopbackPurposeCLI = "cli"
+
 // LoopbackCaptureRequest 是一次 OAuth 作业的本机回调监听参数。
 type LoopbackCaptureRequest struct {
 	// JobID 是作业标识。
@@ -29,6 +32,12 @@ type LoopbackCaptureRequest struct {
 	IsActive func(context.Context) bool
 	// Complete 在收到回调 URL 后执行换码与账号写入。
 	Complete func(ctx context.Context, callbackURL string) error
+	// ProviderID 可选：发起授权的 Provider，用于回调结果页展示平台名称与图标。
+	ProviderID string
+	// Purpose 可选：授权用途（register / reauth / cli 等），用于回调结果页场景说明。
+	Purpose string
+	// ReturnURL 可选：完成授权后「返回 AI Home」的跳转地址，只接受 http/https。
+	ReturnURL string
 }
 
 // LoopbackCaptureResult 是监听启动结果。
@@ -62,4 +71,43 @@ func RedirectURIFromAuthorizationURL(raw string) string {
 		}
 	}
 	return ""
+}
+
+// WebUIAccountsReturnURL 从 WebUI 请求的 Origin / Referer 推导账号页回跳地址。
+//
+// 只保留经过校验的 http(s) scheme 与 Host，路径固定为 WebUI 账号页（base /ui + /accounts），
+// 不信任请求传入的任意路径，也不回传 Origin: null 或非 http(s) 来源。
+func WebUIAccountsReturnURL(origin, referer string) string {
+	if base := httpOrigin(origin); base != "" {
+		return base + "/ui/accounts"
+	}
+	if parsed, ok := httpURL(referer); ok {
+		return parsed.Scheme + "://" + parsed.Host + "/ui/accounts"
+	}
+	return ""
+}
+
+func httpOrigin(raw string) string {
+	parsed, ok := httpURL(strings.TrimSpace(raw))
+	if !ok {
+		return ""
+	}
+	return parsed.Scheme + "://" + parsed.Host
+}
+
+func httpURL(raw string) (*url.URL, bool) {
+	if raw == "" || raw == "null" {
+		return nil, false
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed == nil {
+		return nil, false
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return nil, false
+	}
+	if parsed.Host == "" || parsed.User != nil {
+		return nil, false
+	}
+	return parsed, true
 }

@@ -153,6 +153,23 @@ func LoadAll(aiHomeDir string) map[string]map[string]string {
 
 // LoadAllContext stops discovery if the encompassing scan expires.
 func LoadAllContext(ctx context.Context, aiHomeDir string) map[string]map[string]string {
+	records := LoadAllRecordsContext(ctx, aiHomeDir)
+	if len(records) == 0 {
+		return nil
+	}
+	out := make(map[string]map[string]string, len(records))
+	for prov, bySession := range records {
+		out[prov] = make(map[string]string, len(bySession))
+		for session, record := range bySession {
+			out[prov][session] = record.AccountRef
+		}
+	}
+	return out
+}
+
+// LoadAllRecordsContext returns all non-gateway ownership records keyed by
+// provider and session id, keeping the newer UpdatedAt if duplicate files exist.
+func LoadAllRecordsContext(ctx context.Context, aiHomeDir string) map[string]map[string]Record {
 	home := strings.TrimSpace(aiHomeDir)
 	if home == "" {
 		return nil
@@ -161,7 +178,7 @@ func LoadAllContext(ctx context.Context, aiHomeDir string) map[string]map[string
 	if err != nil {
 		return nil
 	}
-	out := make(map[string]map[string]string)
+	out := make(map[string]map[string]Record)
 	for _, entry := range entries {
 		if ctx.Err() != nil {
 			return nil
@@ -183,10 +200,15 @@ func LoadAllContext(ctx context.Context, aiHomeDir string) map[string]map[string
 		if prov == "" || record.Gateway || !sessionIDPattern.MatchString(session) || !accountRefPattern.MatchString(ref) {
 			continue
 		}
+		record.Provider = prov
+		record.SessionID = session
+		record.AccountRef = ref
 		if out[prov] == nil {
-			out[prov] = make(map[string]string)
+			out[prov] = make(map[string]Record)
 		}
-		out[prov][session] = ref
+		if prev, exists := out[prov][session]; !exists || record.UpdatedAt >= prev.UpdatedAt {
+			out[prov][session] = record
+		}
 	}
 	return out
 }

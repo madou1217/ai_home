@@ -23,12 +23,13 @@ import (
 // One inventory per list or picker refresh. No process, account or thread
 // metadata survives into a subsequent read or a session takeover decision.
 type nativeInventory struct {
-	home       string
-	hostHome   string
-	states     []nativeStateSession
-	cache      []persistent.SessionCacheEntry
-	owners     map[string]map[string]string
-	codex      []sessionread.CodexStateSession
+	home         string
+	hostHome     string
+	states       []nativeStateSession
+	cache        []persistent.SessionCacheEntry
+	ownerRecords map[string]map[string]sessionownership.Record
+	owners       map[string]map[string]string
+	codex        []sessionread.CodexStateSession
 	unassigned map[string]bool // open Codex threads without a unique terminal
 	candidates map[string]map[string][]resolvedCandidate
 }
@@ -161,7 +162,21 @@ func (r *Reader) readRows(ctx context.Context, q Query) ([]persistent.SessionRow
 			paneLocks = codexPaneLocks(ctx, home, panes, processes.chatBackends)
 		}
 	})
-	reads.goProbe(func() { inv.owners = sessionownership.LoadAllContext(ctx, home) })
+	reads.goProbe(func() {
+		records := sessionownership.LoadAllRecordsContext(ctx, home)
+		inv.ownerRecords = records
+		if len(records) == 0 {
+			return
+		}
+		owners := make(map[string]map[string]string, len(records))
+		for prov, bySession := range records {
+			owners[prov] = make(map[string]string, len(bySession))
+			for id, rec := range bySession {
+				owners[prov][id] = rec.AccountRef
+			}
+		}
+		inv.owners = owners
+	})
 	reads.goProbe(func() { inv.states = readNativeStateSessions(ctx, home) })
 	if q.liveWindows == nil {
 		reads.goProbe(func() { inv.cache = persistent.ReadSessionCache(home, time.Now()) })

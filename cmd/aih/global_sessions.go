@@ -141,6 +141,7 @@ func cachedGlobalRows(aiHomeDir string) []persistent.SessionRow {
 			Socket:           strings.TrimSpace(entry.Socket),
 			NativeOnly:       entry.NativeOnly || (entry.Socket == "" && strings.TrimSpace(entry.AgentSessionID) != ""),
 			AccountRef:       strings.TrimSpace(entry.AccountRef),
+			AccountProvider:  strings.TrimSpace(entry.AccountProvider),
 			AccountID:        strings.TrimSpace(entry.AccountID),
 			Model:            strings.TrimSpace(entry.Model),
 			Effort:           strings.TrimSpace(entry.Effort),
@@ -298,19 +299,29 @@ func globalSessionStatus(row persistent.SessionRow) string {
 }
 
 func globalSessionAccount(row persistent.SessionRow, labels map[string]string) string {
-	if label := strings.TrimSpace(labels[row.AccountRef]); label != "" {
-		return label
-	}
-	if id := strings.TrimSpace(row.AccountID); id != "" {
-		return "#" + id
-	}
 	if row.Gateway {
+		if label := strings.TrimSpace(labels[row.AccountRef]); label != "" {
+			return label
+		}
+		if id := strings.TrimSpace(row.AccountID); id != "" {
+			return "#" + id
+		}
 		return "gateway"
 	}
-	if strings.TrimSpace(row.AccountRef) == "" {
+	label := ""
+	if l := strings.TrimSpace(labels[row.AccountRef]); l != "" {
+		label = l
+	} else if id := strings.TrimSpace(row.AccountID); id != "" {
+		label = "#" + id
+	} else if strings.TrimSpace(row.AccountRef) == "" {
 		return "-"
+	} else {
+		label = shortAccountRef(row.AccountRef)
 	}
-	return shortAccountRef(row.AccountRef)
+	if ap := strings.TrimSpace(row.AccountProvider); ap != "" && !strings.EqualFold(ap, strings.TrimSpace(row.Provider)) {
+		return ap + " " + label
+	}
+	return label
 }
 
 func globalSessionTitle(row persistent.SessionRow) string {

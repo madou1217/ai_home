@@ -335,19 +335,63 @@ func codeBuddyFamilyPriority(providerID string) int {
 	}
 }
 
+func betterCodeBuddyOwner(candidateProv string, candidate sessionownership.Record, bestProv string, best sessionownership.Record) bool {
+	if best.AccountRef == "" {
+		return candidate.AccountRef != ""
+	}
+	candPrio := codeBuddyFamilyPriority(candidateProv)
+	bestPrio := codeBuddyFamilyPriority(bestProv)
+	if candidate.AccountRef == best.AccountRef {
+		if candPrio != bestPrio {
+			return candPrio < bestPrio
+		}
+		return candidate.UpdatedAt > best.UpdatedAt
+	}
+	if candidate.UpdatedAt != best.UpdatedAt {
+		return candidate.UpdatedAt > best.UpdatedAt
+	}
+	return candPrio < bestPrio
+}
+
+func (inv *nativeInventory) bestCodeBuddyOwner(sessionID string) (string, string, bool) {
+	id := strings.TrimSpace(sessionID)
+	if id == "" {
+		return "", "", false
+	}
+	family := []string{"codebuddycn", "workbuddycn", "workbuddy", "codebuddy"}
+	if len(inv.ownerRecords) > 0 {
+		var bestProv string
+		var best sessionownership.Record
+		for _, candidateProv := range family {
+			record, ok := inv.ownerRecords[candidateProv][id]
+			if !ok || record.AccountRef == "" {
+				continue
+			}
+			if betterCodeBuddyOwner(candidateProv, record, bestProv, best) {
+				bestProv, best = candidateProv, record
+			}
+		}
+		if best.AccountRef != "" {
+			return bestProv, best.AccountRef, true
+		}
+		return "", "", false
+	}
+	for _, candidateProv := range family {
+		if ref := inv.owners[candidateProv][id]; ref != "" {
+			return candidateProv, ref, true
+		}
+	}
+	return "", "", false
+}
+
 func (inv *nativeInventory) resolveRecentProvider(providerID, sessionID string) string {
 	provider := strings.ToLower(strings.TrimSpace(providerID))
 	id := strings.TrimSpace(sessionID)
 	if id == "" || !codebuddyfamilystorage.IsFamilyProvider(provider) {
 		return provider
 	}
-	for _, candidate := range []string{"codebuddycn", "workbuddycn", "workbuddy"} {
-		if inv.owners[candidate][id] != "" {
-			return candidate
-		}
-	}
-	if inv.owners["codebuddy"][id] != "" {
-		return "codebuddy"
+	if ownerProv, _, ok := inv.bestCodeBuddyOwner(id); ok {
+		return ownerProv
 	}
 	for _, entry := range inv.cache {
 		if entry.Origin == "" || strings.EqualFold(entry.Origin, persistent.SessionOriginExternalCodex) {
@@ -370,16 +414,11 @@ func (inv *nativeInventory) ownerForRow(providerID, sessionID string) string {
 	if id == "" {
 		return ""
 	}
-	if ref := inv.owners[provider][id]; ref != "" {
-		return ref
-	}
 	if !codebuddyfamilystorage.IsFamilyProvider(provider) {
-		return ""
+		return inv.owners[provider][id]
 	}
-	for _, candidate := range []string{"codebuddycn", "workbuddycn", "workbuddy", "codebuddy"} {
-		if ref := inv.owners[candidate][id]; ref != "" {
-			return ref
-		}
+	if _, ref, ok := inv.bestCodeBuddyOwner(id); ok {
+		return ref
 	}
 	return ""
 }

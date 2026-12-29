@@ -204,9 +204,11 @@ func (inv *nativeInventory) harnessRecordDirs(rows []persistent.SessionRow) []ha
 		if inv.hostHome != "" {
 			add(provider, inv.hostHome)
 		}
-		if ref := strings.TrimSpace(row.AccountRef); ref != "" {
-			if root := sessionread.ResolveAccountRuntimeDir(inv.home, provider, ref); root != "" {
-				add(provider, root)
+		for _, ref := range []string{row.LaunchAccountRef, row.AccountRef} {
+			if trimmed := strings.TrimSpace(ref); trimmed != "" {
+				if root := sessionread.ResolveAccountRuntimeDir(inv.home, provider, trimmed); root != "" {
+					add(provider, root)
+				}
 			}
 		}
 	}

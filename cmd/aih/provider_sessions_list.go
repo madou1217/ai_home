@@ -78,6 +78,17 @@ func runProviderSessionsList(
 		return err
 	}
 	labels := sessionAccountLabels(ctx, providerID, runtime)
+	seenProviders := map[string]bool{strings.ToLower(strings.TrimSpace(providerID)): true}
+	for _, row := range rows {
+		ap := strings.ToLower(strings.TrimSpace(row.AccountProvider))
+		if ap == "" || seenProviders[ap] {
+			continue
+		}
+		seenProviders[ap] = true
+		for ref, label := range sessionAccountLabels(ctx, ap, runtime) {
+			labels[ref] = label
+		}
+	}
 	if !terminalWriterIsTTY(runtime.stdin) || !terminalWriterIsTTY(runtime.stdout) {
 		writeSessionRows(runtime.stdout, providerID, rows, labels)
 		return nil
@@ -208,13 +219,7 @@ func writeSessionRows(
 	_, _ = fmt.Fprintln(writer, "状态\t来源\t账号\t会话名称\t最新消息\t会话ID\t项目\t最近活动")
 	for _, row := range rows {
 		status := globalSessionStatus(row)
-		account := strings.TrimSpace(labels[row.AccountRef])
-		if account == "" && strings.TrimSpace(row.AccountID) != "" {
-			account = "#" + strings.TrimSpace(row.AccountID)
-		}
-		if account == "" {
-			account = shortAccountRef(row.AccountRef)
-		}
+		account := globalSessionAccount(row, labels)
 		title := foldedSessionTitle(originalRows, row)
 		project := sessionProjectPath(row)
 		sessionID := strings.TrimSpace(row.Name)

@@ -240,6 +240,9 @@ func readLiveMetadata(home string, row *SessionRow) {
 		Gateway                                   bool
 		Scope                                     string     `json:"runtime_scope"`
 		Account                                   string     `json:"account_ref"`
+		CurrentAccountRef                         string     `json:"current_account_ref"`
+		CurrentAccountID                          string     `json:"current_account_id"`
+		CurrentAccountProvider                    string     `json:"current_account_provider"`
 		ID                                        string     `json:"native_id"`
 		SessionID                                 string     `json:"native_session_id"`
 		IDSource                                  string     `json:"native_id_source"`
@@ -283,7 +286,16 @@ func readLiveMetadata(home string, row *SessionRow) {
 	if row.AccountRef != "" && row.AccountRef != account {
 		return
 	}
-	row.RuntimeScope, row.AccountRef, row.Gateway = scope, account, meta.Gateway
+	row.RuntimeScope, row.AccountRef, row.LaunchAccountRef, row.Gateway = scope, account, account, meta.Gateway
+	if currentRef := strings.TrimSpace(meta.CurrentAccountRef); accountRefPattern.MatchString(currentRef) {
+		row.AccountRef = currentRef
+		if currentID := strings.TrimSpace(meta.CurrentAccountID); currentID != "" {
+			row.AccountID = currentID
+		}
+		if currentProvider := strings.ToLower(strings.TrimSpace(meta.CurrentAccountProvider)); currentProvider != "" && safePart.MatchString(currentProvider) {
+			row.AccountProvider = currentProvider
+		}
+	}
 	row.Label, row.NativeID = meta.Label, firstNonEmptyStr(meta.ID, meta.NativeSessionID, meta.SessionID)
 	row.NativeIDHook = strings.EqualFold(strings.TrimSpace(meta.IDSource), NativeIDSourceHook)
 }

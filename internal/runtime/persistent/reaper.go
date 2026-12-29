@@ -48,9 +48,11 @@ type SessionRow struct {
 	Provider string
 	// Origin 见 SessionOrigin*；空值兼容旧缓存，按 managed 处理。
 	Origin       string
-	RuntimeScope string
-	AccountRef   string
-	Gateway      bool
+	RuntimeScope     string
+	AccountRef       string
+	LaunchAccountRef string `json:"-"`
+	AccountProvider  string `json:",omitempty"`
+	Gateway          bool
 	Socket       string
 	Name         string
 	Label        string

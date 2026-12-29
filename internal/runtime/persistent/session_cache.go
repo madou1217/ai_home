@@ -32,6 +32,7 @@ type SessionCacheEntry struct {
 	Socket          string `json:"socket,omitempty"`
 	NativeOnly      bool   `json:"nativeOnly,omitempty"`
 	AccountRef      string `json:"accountRef,omitempty"`
+	AccountProvider string `json:"accountProvider,omitempty"`
 	AccountID       string `json:"accountId,omitempty"`
 	Model           string `json:"model,omitempty"`
 	Effort          string `json:"effort,omitempty"`
@@ -107,6 +108,7 @@ func WriteSessionCache(aiHomeDir string, rows []SessionRow, now time.Time) error
 			Socket:          strings.TrimSpace(row.Socket),
 			NativeOnly:      row.NativeOnly,
 			AccountRef:      strings.TrimSpace(row.AccountRef),
+			AccountProvider: strings.TrimSpace(row.AccountProvider),
 			AccountID:       strings.TrimSpace(row.AccountID),
 			Model:           strings.TrimSpace(row.Model),
 			Effort:          strings.TrimSpace(row.Effort),

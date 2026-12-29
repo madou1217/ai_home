@@ -209,6 +209,7 @@ func (store *TmuxSessionStore) CollectSessions(ctx context.Context) ([]SessionRo
 	}
 
 	entries := store.readFlexibleRegistryEntries(ctx)
+	currentByKey := store.readCurrentAccountsByKey(ctx)
 	entryByKey := make(map[string]Entry, len(entries))
 	for _, entry := range entries {
 		entryByKey[entry.Socket+"\x00"+entry.Session] = entry
@@ -259,6 +260,16 @@ func (store *TmuxSessionStore) CollectSessions(ctx context.Context) ([]SessionRo
 				row.NativeID = meta.NativeID
 				row.NativeIDHook = strings.EqualFold(strings.TrimSpace(meta.NativeIDSource), NativeIDSourceHook)
 				row.ForwardArgs = append([]string(nil), meta.ForwardArgs...)
+			}
+			row.LaunchAccountRef = strings.TrimSpace(row.AccountRef)
+			if cur, ok := currentByKey[target.socket+"\x00"+row.Name]; ok {
+				row.AccountRef = cur.AccountRef
+				if cur.AccountID != "" {
+					row.AccountID = cur.AccountID
+				}
+				if cur.AccountProvider != "" {
+					row.AccountProvider = cur.AccountProvider
+				}
 			}
 			rows = append(rows, row)
 		}
@@ -445,6 +456,65 @@ func (store *TmuxSessionStore) discoverTargets(ctx context.Context, entries []En
 	}
 
 	return targets
+}
+
+type currentAccountMeta struct {
+	AccountRef      string
+	AccountID       string
+	AccountProvider string
+}
+
+// readCurrentAccountsByKey reads current_account_* directly from registry JSON
+// files so it works independently of Entry struct evolution in parallel edits.
+func (store *TmuxSessionStore) readCurrentAccountsByKey(ctx context.Context) map[string]currentAccountMeta {
+	aiHomeDir := strings.TrimSpace(store.AIHomeDir)
+	if aiHomeDir == "" {
+		return nil
+	}
+	regDir := filepath.Join(filepath.Clean(aiHomeDir), "run", "persistent-sessions")
+	files, err := os.ReadDir(regDir)
+	if err != nil {
+		return nil
+	}
+	out := make(map[string]currentAccountMeta)
+	for _, file := range files {
+		if ctx.Err() != nil {
+			return out
+		}
+		if !file.Type().IsRegular() || !strings.HasSuffix(file.Name(), ".json") {
+			continue
+		}
+		payload, readErr := regularnativefile.ReadLimited(filepath.Join(regDir, file.Name()), maxRegistryEntryBytes)
+		if readErr != nil {
+			continue
+		}
+		var doc struct {
+			Socket                 string `json:"socket"`
+			Session                string `json:"session"`
+			CurrentAccountRef      string `json:"current_account_ref"`
+			CurrentAccountID       string `json:"current_account_id"`
+			CurrentAccountProvider string `json:"current_account_provider"`
+		}
+		if json.Unmarshal(payload, &doc) != nil {
+			continue
+		}
+		socket := strings.TrimSpace(doc.Socket)
+		session := strings.TrimSpace(doc.Session)
+		ref := strings.TrimSpace(doc.CurrentAccountRef)
+		if !safePart.MatchString(socket) || !safePart.MatchString(session) || !accountRefPattern.MatchString(ref) {
+			continue
+		}
+		provider := strings.ToLower(strings.TrimSpace(doc.CurrentAccountProvider))
+		if provider != "" && !safePart.MatchString(provider) {
+			provider = ""
+		}
+		out[socket+"\x00"+session] = currentAccountMeta{
+			AccountRef:      ref,
+			AccountID:       strings.TrimSpace(doc.CurrentAccountID),
+			AccountProvider: provider,
+		}
+	}
+	return out
 }
 
 // readFlexibleRegistryEntries 同时兼容 Go snake_case 与 Node camelCase 持久化注册表 JSON。

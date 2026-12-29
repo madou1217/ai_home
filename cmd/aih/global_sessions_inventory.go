@@ -23,7 +23,13 @@ func persistSessionBinding(store *persistent.TmuxSessionStore) func(persistent.S
 		if err := store.Registry.BindNativeID(context.Background(), row.Socket, row.Name, row.NativeID); err == nil {
 			return
 		}
-		accountRef := strings.TrimSpace(row.AccountRef)
+		if _, exists, err := store.Registry.Get(context.Background(), row.Socket, row.Name); err == nil && exists {
+			return
+		}
+		accountRef := strings.TrimSpace(row.LaunchAccountRef)
+		if accountRef == "" {
+			accountRef = strings.TrimSpace(row.AccountRef)
+		}
 		runtimeScope := accountRef
 		gateway := row.Gateway || accountRef == ""
 		if gateway {
@@ -37,7 +43,7 @@ func persistSessionBinding(store *persistent.TmuxSessionStore) func(persistent.S
 			Provider:     row.Provider,
 			RuntimeScope: runtimeScope,
 			Gateway:      gateway,
-			AccountRef:   row.AccountRef,
+			AccountRef:   accountRef,
 			Socket:       row.Socket,
 			Session:      row.Name,
 			CWD:          row.Path,

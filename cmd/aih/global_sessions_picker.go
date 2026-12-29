@@ -31,12 +31,14 @@ func collectGlobalLabels(
 	labels := make(map[string]string)
 	seen := make(map[string]bool)
 	for _, row := range rows {
-		if seen[row.Provider] {
-			continue
-		}
-		seen[row.Provider] = true
-		for ref, label := range sessionAccountLabels(ctx, row.Provider, runtime) {
-			labels[ref] = label
+		for _, provider := range []string{row.Provider, row.AccountProvider} {
+			if provider == "" || seen[provider] {
+				continue
+			}
+			seen[provider] = true
+			for ref, label := range sessionAccountLabels(ctx, provider, runtime) {
+				labels[ref] = label
+			}
 		}
 	}
 	return labels

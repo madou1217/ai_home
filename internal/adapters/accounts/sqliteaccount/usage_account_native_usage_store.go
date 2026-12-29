@@ -14,8 +14,8 @@ import (
 
 // readScannedAccountUsageRecords 读取「按账号归属」的本地会话扫描用量。
 //
-// 为什么账号卡片还要多读一份：Native Direct 会话（aih claude <账号>）不经过网关，
-// usage_ledger 没有它的行，只有 model_usage_records 的 session_jsonl 行；扫描器用
+// 为什么账号卡片还要多读一份：Native Direct 会话（aih agy / codebuddy / opencode 等）不经过网关，
+// usage_ledger 没有它的行，只有 model_usage_records 的本地会话扫描行；扫描器用
 // provider hook 记录的会话→账号归属把这些行补上 account_ref 后，账号卡片才能看到
 // 真实用量。网关会话的扫描行没有归属（账本已记账），不会重复计入。
 func (store *Store) readScannedAccountUsageRecords(
@@ -37,9 +37,11 @@ func (store *Store) readScannedAccountUsageRecords(
 		}
 		return nil, fmt.Errorf("检查本地扫描用量表失败: %w", err)
 	}
-	// 与 idx_model_usage_native_account_time 的部分索引谓词一致；空归属不能计入账号。
+	// 覆盖所有非网关本地会话扫描来源（含 session_db / session_messages_json / 估算来源）；
+	// 网关来源（server_*）与生命周期标记（native_session_done）由账本记账，不能在这里重复计入。
+	// 按 account_ref + timestamp_ms 走 idx_model_usage_account_time 索引，空归属不能计入账号。
 	where := `account_ref = ? AND account_ref <> ''
-		AND source_kind IN ('session_jsonl', 'session_json')
+		AND source_kind IN ('session_jsonl', 'session_json', 'session_db', 'session_messages_json', 'session_jsonl_estimated', 'native_kiro_session_estimated')
 		AND timestamp_ms >= ? AND timestamp_ms <= ?`
 	args := []any{query.AccountRef.String(), query.From.UnixMilli(), query.To.UnixMilli()}
 	if provider := normalizeUsageFilter(query.Provider); provider != "" {
@@ -74,11 +76,12 @@ func (store *Store) readScannedAccountUsageRecords(
 		if provider == "" || model == "" || timestampMS <= 0 {
 			continue
 		}
-		// model_usage_records.input_tokens 是非缓存输入；账本的 input_tokens 是整段
-		// 输入（含缓存读写，见 usage_ledger 的 CHECK total = input + output）。
+		// model_usage_records.input_tokens 是非缓存输入、output_tokens 是非推理输出；
+		// 账本的 input_tokens 含缓存读写、output_tokens 含推理输出（满足 reasoning <= output 不变量，
+		// 否则思考 token 多于正文时 NewUsage 报错会把整行丢掉）。
 		usage, err := inference.NewUsage(inference.UsageInput{
 			InputTokens:           input + cached + cacheWrite,
-			OutputTokens:          output,
+			OutputTokens:          output + reasoning,
 			CachedInputTokens:     cached,
 			CacheWriteInputTokens: cacheWrite,
 			ReasoningTokens:       reasoning,

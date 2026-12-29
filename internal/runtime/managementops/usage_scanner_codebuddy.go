@@ -22,7 +22,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/platform"
 )
 
-const codebuddyProjectionVersion = 2
+const codebuddyProjectionVersion = 3
 
 var (
 	codebuddySessionIDRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
@@ -631,7 +631,14 @@ func absInt64(v int64) int64 {
 }
 
 func readCodebuddyEntryUsage(entry map[string]any) (in, out, cacheRead, cacheCreation, reasoning, total int64, ok bool) {
-	if strVal(entry, "type") != "message" || strVal(entry, "role") != "assistant" {
+	// CodeBuddy 在工具/PTC/Code 模式下，每次模型 API 调用的 rawUsage 记在 function_call 条目上
+	//（全库实测 function_call 占 96% 的用量行，message/assistant 只是少数回合的最终文本），
+	// 另有部分历史/路径写成 model-usage 或 function_call_result。只认 message+assistant 会漏掉约 99% 请求。
+	entryType := strVal(entry, "type")
+	role := strVal(entry, "role")
+	isUsageCarrier := (entryType == "message" && role == "assistant") ||
+		entryType == "function_call" || entryType == "model-usage" || entryType == "function_call_result"
+	if !isUsageCarrier {
 		return
 	}
 	data := mapVal(entry, "providerData")
@@ -659,7 +666,7 @@ func readCodebuddyEntryUsage(entry map[string]any) (in, out, cacheRead, cacheCre
 	}
 
 	if rawUsage != nil {
-		cacheRead = minInt64Val(rawIn, int64FromMap(rawUsage, "prompt_cache_hit_tokens", "cache_read_input_tokens"))
+		cacheRead = minInt64Val(rawIn, int64FromMap(rawUsage, "prompt_cache_hit_tokens", "cache_read_input_tokens", "cached_tokens"))
 		if cacheRead == 0 {
 			if ptd := mapVal(rawUsage, "prompt_tokens_details"); ptd != nil {
 				cacheRead = minInt64Val(rawIn, int64FromMap(ptd, "cached_tokens"))
@@ -796,6 +803,7 @@ func scanCodebuddyUsageFile(
 	}
 	prefix := "codebuddy:message:" + StableHash(region+":"+file.SessionID) + ":"
 	prevOwners, _ := store.ReadUsageOwnersByEventGlob(ctx, prefix+"*:usage")
+	seenUsageKeys := make(map[string]struct{})
 
 	cwd := contextString(curCtx, "cwd")
 	startedAtMS := contextInt64(curCtx, "startedAtMs")
@@ -826,12 +834,19 @@ func scanCodebuddyUsageFile(
 			updatedAtMS = at
 		}
 
-		evKeyUsage := prefix + StableHash(id) + ":usage"
+		pdataEarly := mapVal(entry, "providerData")
+		// 同一 messageId 可能被写成 function_call 与 model-usage 两行；统一用 messageId 生成稳定
+		// event_key 并在本批次内去重，跨批次由 upsert(event_key) 兜底，绝不重复入账。
+		msgDedupID := strVal(pdataEarly, "messageId")
+		if msgDedupID == "" {
+			msgDedupID = id
+		}
+		evKeyUsage := prefix + StableHash(msgDedupID) + ":usage"
 		var prevRec *UsageOwnerRecord
 		if p, ok := prevOwners[evKeyUsage]; ok {
 			prevRec = &p
 		}
-		ownerProv, ownerRef := ownership.resolveMessageOwner(file, at, scopeRef, prevRec, id)
+		ownerProv, ownerRef := ownership.resolveMessageOwner(file, at, scopeRef, prevRec, msgDedupID)
 
 		entryType := strVal(entry, "type")
 		role := strVal(entry, "role")
@@ -855,6 +870,10 @@ func scanCodebuddyUsageFile(
 		if !hasUsage || model == "" {
 			return
 		}
+		if _, dup := seenUsageKeys[msgDedupID]; dup {
+			return
+		}
+		seenUsageKeys[msgDedupID] = struct{}{}
 		records = append(records, UsageRecordInput{
 			EventKey:                 evKeyUsage,
 			Provider:                 ownerProv,
@@ -878,7 +897,12 @@ func scanCodebuddyUsageFile(
 		return fileScanOutcome{}, err
 	}
 
-	changed, err := store.ReconcileCodebuddyUsageBatch(ctx, records)
+	var changed int
+	if rebuild {
+		changed, err = store.replaceCodebuddySessionUsage(ctx, file.SessionID, records)
+	} else {
+		changed, err = store.ReconcileCodebuddyUsageBatch(ctx, records)
+	}
 	if err != nil {
 		return fileScanOutcome{}, err
 	}

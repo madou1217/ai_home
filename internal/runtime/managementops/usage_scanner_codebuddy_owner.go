@@ -269,3 +269,54 @@ func reconcileCodebuddySessionOwners(
 	}
 	return out
 }
+
+// replaceCodebuddySessionUsage 在投影版本升级/文件重建时，对单会话的旧版 session_jsonl 行做干净替换，
+// 避免新旧 event_key（按 entry.id vs 按 messageId 哈希）并存导致同一次调用双份行。
+func (s *UsageStore) replaceCodebuddySessionUsage(ctx context.Context, sessionID string, records []UsageRecordInput) (int, error) {
+	if s == nil || s.db == nil || strings.TrimSpace(sessionID) == "" {
+		return 0, nil
+	}
+	normalized, err := s.normalizeUsageRecordBatch(ctx, records)
+	if err != nil {
+		return 0, err
+	}
+	var written int
+	err = s.runImmediateTx(ctx, func(tx *sql.Tx) error {
+		if _, dErr := tx.ExecContext(ctx, `
+			DELETE FROM model_usage_records
+			WHERE session_id = ? AND source_kind = 'session_jsonl'
+				AND provider IN ('codebuddy', 'codebuddycn', 'workbuddy', 'workbuddycn')`, sessionID); dErr != nil {
+			return dErr
+		}
+		if len(normalized) == 0 {
+			return nil
+		}
+		stmt, pErr := tx.PrepareContext(ctx, `
+			INSERT INTO model_usage_records (
+				event_key, provider, account_ref, session_id, request_id, source_kind, model,
+				input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens,
+				reasoning_output_tokens, total_tokens, cost_usd, timestamp_ms,
+				project, cwd, git_branch, created_at_ms
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		if pErr != nil {
+			return pErr
+		}
+		defer func() { _ = stmt.Close() }()
+		createdAtMS := s.now().UnixMilli()
+		for _, r := range normalized {
+			if _, exErr := stmt.ExecContext(ctx,
+				r.EventKey, r.Provider, r.AccountRef, r.SessionID, r.RequestID, r.SourceKind, r.Model,
+				r.InputTokens, r.OutputTokens, r.CacheReadInputTokens, r.CacheCreationInputTokens,
+				r.ReasoningOutputTokens, r.TotalTokens, r.CostUSD, r.TimestampMS, r.Project, r.CWD, r.GitBranch, createdAtMS,
+			); exErr != nil {
+				return exErr
+			}
+			written++
+		}
+		return nil
+	})
+	if err == nil {
+		s.InvalidateStatsCache()
+	}
+	return written, err
+}

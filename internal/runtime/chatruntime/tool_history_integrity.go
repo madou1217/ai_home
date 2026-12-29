@@ -88,30 +88,27 @@ func (g *ToolHistoryIntegrityGuard) loadPersistedOwners(ctx context.Context, tx 
 	g.callIDsByItem = make(map[string]string)
 	g.legacyUnpairedItems = make(map[string]struct{})
 
-	rows, err := tx.QueryContext(ctx, `
-		SELECT item_id, payload_json FROM chat_runtime_events
-		WHERE session_id = ? AND type IN ('timeline.item.started', 'timeline.item.updated', 'timeline.item.completed')
-		ORDER BY seq
-	`, g.sessionID)
+	events, err := g.db.eventLog.readSession(g.sessionID, true)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var rowItemID sql.NullString
-		var data []byte
-		if err := rows.Scan(&rowItemID, &data); err != nil {
-			return err
+	for _, ev := range events {
+		if ev.Type != "timeline.item.started" && ev.Type != "timeline.item.updated" && ev.Type != "timeline.item.completed" {
+			continue
 		}
-		kind, innerID, rawCallID := decodeToolOwner(data)
+		rawItem, _ := ev.Payload["item"].(map[string]any)
+		if rawItem == nil {
+			continue
+		}
+		kind := asString(rawItem["kind"])
 		if _, isTool := toolIntegrityKinds[kind]; !isTool {
 			continue
 		}
-		callID := strings.TrimSpace(rawCallID)
-		itemID := strings.TrimSpace(rowItemID.String)
+		detail, _ := rawItem["detail"].(map[string]any)
+		callID := strings.TrimSpace(asString(detail["callId"]))
+		itemID := strings.TrimSpace(ev.ItemID)
 		if itemID == "" {
-			itemID = strings.TrimSpace(innerID)
+			itemID = strings.TrimSpace(asString(rawItem["id"]))
 		}
 		if callID == "" {
 			if _, paired := g.callIDsByItem[itemID]; !paired {
@@ -123,9 +120,6 @@ func (g *ToolHistoryIntegrityGuard) loadPersistedOwners(ctx context.Context, tx 
 			return err
 		}
 		delete(g.legacyUnpairedItems, itemID)
-	}
-	if err := rows.Err(); err != nil {
-		return err
 	}
 	g.loaded = true
 	return nil

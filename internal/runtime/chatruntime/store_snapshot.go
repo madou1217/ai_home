@@ -30,7 +30,7 @@ func (s *Store) ReadTimeline(ctx context.Context, sessionID, before string, limi
 	err := s.readSessionView(ctx, sessionID, func(tx *sql.Tx, current *Session) error {
 		session = current
 		var err error
-		events, hasMore, err = readTimelinePageTx(ctx, tx, session.SessionID, before, limit, projectionMode(session))
+		events, hasMore, err = readTimelinePageFromLog(s.db.eventLog, session.SessionID, before, limit, projectionMode(session))
 		return err
 	})
 	if err != nil {
@@ -57,7 +57,7 @@ func (s *Store) ReadInitialTimeline(ctx context.Context, sessionID string) ([]Ti
 	var more bool
 	err := s.readSessionView(ctx, sessionID, func(tx *sql.Tx, session *Session) error {
 		var err error
-		items, more, err = readInitialTimelineTx(ctx, tx, session)
+		items, more, err = readInitialTimelineFromLog(s.db.eventLog, session)
 		return err
 	})
 	if err != nil {
@@ -66,11 +66,11 @@ func (s *Store) ReadInitialTimeline(ctx context.Context, sessionID string) ([]Ti
 	return items, more, nil
 }
 
-func readInitialTimelineTx(ctx context.Context, tx *sql.Tx, session *Session) ([]TimelineItem, bool, error) {
+func readInitialTimelineFromLog(el *EventLog, session *Session) ([]TimelineItem, bool, error) {
 	const pages = (InitialTimelineItemCeiling + InitialTimelineItemLimit - 1) / InitialTimelineItemLimit
 	timeline := []TimelineItem{}
 	messages := 0
-	hasMore, err := scanTimelinePagesTx(ctx, tx, session.SessionID, "", InitialTimelineItemLimit, pages, projectionMode(session), func(events []EventEnvelope) bool {
+	hasMore, err := scanTimelinePagesFromLog(el, session.SessionID, "", InitialTimelineItemLimit, pages, projectionMode(session), func(events []EventEnvelope) bool {
 		// All items include late updates, even those after the page cursor.
 		items := projectSessionTimeline(session, events)
 		for _, item := range items {
@@ -103,7 +103,7 @@ func (s *Store) GetSnapshot(ctx context.Context, sessionID string) (*Snapshot, e
 
 func (s *Store) snapshotTx(ctx context.Context, tx *sql.Tx, session *Session) (*Snapshot, error) {
 	sessionID := session.SessionID
-	timeline, hasMore, err := readInitialTimelineTx(ctx, tx, session)
+	timeline, hasMore, err := readInitialTimelineFromLog(s.db.eventLog, session)
 	if err != nil {
 		return nil, err
 	}

@@ -208,32 +208,23 @@ func (r *FailedTurnRepository) Read(ctx context.Context, sessionID string) (*Fai
 }
 
 func (r *FailedTurnRepository) readWithQuerier(ctx context.Context, q rowQuerier, sessionID string) (*FailedTurnLookup, error) {
-	var (
-		evType        string
-		turnID, runID sql.NullString
-		at            int64
-		payloadJSON   string
-	)
-	err := q.QueryRowContext(ctx, `
-		SELECT type, turn_id, run_id, at, payload_json FROM chat_runtime_events
-		WHERE session_id = ? AND type IN `+turnBoundaryTypesSQL+` ORDER BY seq DESC LIMIT 1
-	`, sessionID).Scan(&evType, &turnID, &runID, &at, &payloadJSON)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
+	ev, err := r.db.eventLog.lastTurnBoundary(sessionID, true)
 	if err != nil {
 		return nil, err
 	}
-	if (evType != "turn.failed" && evType != "run.lost") || strings.TrimSpace(turnID.String) == "" {
+	if ev == nil || (ev.Type != "turn.failed" && ev.Type != "run.lost") || strings.TrimSpace(ev.TurnID) == "" {
 		return nil, nil
 	}
-	cmd, err := r.findSubmissionWithQuerier(ctx, q, sessionID, turnID.String)
+	cmd, err := r.findSubmissionWithQuerier(ctx, q, sessionID, ev.TurnID)
 	if err != nil {
 		return nil, err
 	}
-	payload := parseJSONObject(payloadJSON)
+	payload := ev.Payload
+	if payload == nil {
+		payload = map[string]any{}
+	}
 	retryable := cmd != nil
-	outcomeUnknown := terminalOutcomeUnknown(evType, payload, false)
+	outcomeUnknown := terminalOutcomeUnknown(ev.Type, payload, false)
 	if !outcomeUnknown {
 		// Older stage failures did not carry the durable hold flag. Use the
 		// same projection for retry admission and the snapshot shown to users.
@@ -242,10 +233,10 @@ func (r *FailedTurnRepository) readWithQuerier(ctx context.Context, q rowQuerier
 			return nil, err
 		}
 		if s != nil && stageOwnedSession(s) {
-			receipt := StageReceipt{EventEnvelope: EventEnvelope{Type: evType, TurnID: turnID.String, RunID: runID.String, Payload: payload}}
+			receipt := StageReceipt{EventEnvelope: EventEnvelope{Type: ev.Type, TurnID: ev.TurnID, RunID: ev.RunID, Payload: payload}}
 			outcomeUnknown = receipt.StageOutcomeUnknown(s)
 			retryable = retryable && payload["retryable"] != false && cmd.Status == "completed" &&
-				cmd.Result["turnId"] == turnID.String && runID.String != "" && cmd.Result["runId"] == runID.String
+				cmd.Result["turnId"] == ev.TurnID && ev.RunID != "" && cmd.Result["runId"] == ev.RunID
 		}
 	}
 	errObj, _ := payload["error"].(map[string]any)
@@ -254,8 +245,8 @@ func (r *FailedTurnRepository) readWithQuerier(ctx context.Context, q rowQuerier
 	}
 	return &FailedTurnLookup{
 		Failure: &FailedTurn{
-			TurnID:         turnID.String,
-			FailedAt:       at,
+			TurnID:         ev.TurnID,
+			FailedAt:       ev.At,
 			Error:          errObj,
 			Retryable:      retryable && !outcomeUnknown,
 			OutcomeUnknown: outcomeUnknown,
@@ -303,18 +294,13 @@ func (r *FailedTurnRepository) FindSubmission(ctx context.Context, sessionID, tu
 }
 
 func (r *FailedTurnRepository) findSubmissionWithQuerier(ctx context.Context, q rowQuerier, sessionID, turnID string) (*Command, error) {
-	var queuedJSON sql.NullString
-	err := q.QueryRowContext(ctx, `
-		SELECT payload_json FROM chat_runtime_events
-		WHERE session_id = ? AND turn_id = ? AND type = 'turn.queued'
-		ORDER BY seq LIMIT 1
-	`, sessionID, turnID).Scan(&queuedJSON)
-	if err != nil && err != sql.ErrNoRows {
+	queued, err := r.db.eventLog.firstTurnQueued(sessionID, turnID, true)
+	if err != nil {
 		return nil, err
 	}
 	sourceID := ""
-	if queuedJSON.Valid {
-		sourceID = strings.TrimSpace(asString(parseJSONObject(queuedJSON.String)["submissionCommandId"]))
+	if queued != nil {
+		sourceID = strings.TrimSpace(asString(queued.Payload["submissionCommandId"]))
 	}
 	if sourceID != "" {
 		return scanCommandRow(q.QueryRowContext(ctx, `

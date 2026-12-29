@@ -105,20 +105,7 @@ func (r *TurnMetricsRepository) observeInTx(ctx context.Context, tx *sql.Tx, eve
 }
 
 func (r *TurnMetricsRepository) previousUsageTotalsTx(ctx context.Context, tx *sql.Tx, event EventEnvelope) (map[string]any, error) {
-	var payloadJSON string
-	err := tx.QueryRowContext(ctx, `
-		SELECT payload_json FROM chat_runtime_events
-		WHERE session_id = ? AND type = 'turn.metrics.updated' AND turn_id != ?
-		ORDER BY seq DESC LIMIT 1
-	`, event.SessionID, event.TurnID).Scan(&payloadJSON)
-	if err == sql.ErrNoRows {
-		return map[string]any{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	payload := parseJSONObject(payloadJSON)
-	return CloneMap(mapOrNil(payload["totals"])), nil
+	return r.db.eventLog.previousUsageTotals(event.SessionID, event.TurnID, true)
 }
 
 func (r *TurnMetricsRepository) hasVisibleOutputTx(ctx context.Context, tx *sql.Tx, event EventEnvelope) bool {
@@ -128,17 +115,11 @@ func (r *TurnMetricsRepository) hasVisibleOutputTx(ctx context.Context, tx *sql.
 	if event.Type != "timeline.item.delta" || strings.TrimSpace(asString(event.Payload["chunk"])) == "" {
 		return false
 	}
-	var payloadJSON string
-	err := tx.QueryRowContext(ctx, `
-		SELECT payload_json FROM chat_runtime_events
-		WHERE session_id = ? AND item_id = ? AND type IN ('timeline.item.started', 'timeline.item.updated', 'timeline.item.completed')
-		ORDER BY seq DESC LIMIT 1
-	`, event.SessionID, event.ItemID).Scan(&payloadJSON)
-	if err != nil {
+	prev, err := r.db.eventLog.latestFullTimelineEventForItem(event.SessionID, event.ItemID, true)
+	if err != nil || prev == nil {
 		return false
 	}
-	payload := parseJSONObject(payloadJSON)
-	item, _ := payload["item"].(map[string]any)
+	item, _ := prev.Payload["item"].(map[string]any)
 	return isOutputTimelineMap(item)
 }
 

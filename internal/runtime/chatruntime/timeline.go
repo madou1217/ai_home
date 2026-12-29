@@ -3,7 +3,6 @@ package chatruntime
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"net/http"
 	"strings"
 )
@@ -77,46 +76,39 @@ func settledPayload(session *Session, item TimelineItem) map[string]any {
 
 // Limit stage settlement and metrics to the same run. Ordinary Chat keeps
 // its existing session/turn projection.
-func readRunTimelineTx(ctx context.Context, tx *sql.Tx, sessionID, turnID, runID, provider string) ([]TimelineItem, bool, error) {
-	query := `SELECT type, item_id, payload_json FROM chat_runtime_events
-		WHERE session_id = ? AND turn_id = ? AND type LIKE 'timeline.item.%'`
-	args := []any{sessionID, turnID}
-	if runID != "" {
-		query += ` AND run_id = ? AND json_extract(source_json, '$.provider') = ?`
-		args = append(args, runID, provider)
-	}
-	rows, err := tx.QueryContext(ctx, query+" ORDER BY seq", args...)
+func readRunTimelineTx(el *EventLog, sessionID, turnID, runID, provider string) ([]TimelineItem, bool, error) {
+	all, err := el.readSession(sessionID, true)
 	if err != nil {
 		return nil, false, err
 	}
-	defer rows.Close()
 	var events []EventEnvelope
 	unknown := false
-	for rows.Next() {
-		var evType, payloadJSON string
-		var id sql.NullString
-		if err := rows.Scan(&evType, &id, &payloadJSON); err != nil {
-			return nil, false, err
+	for _, ev := range all {
+		if ev.TurnID != turnID || !strings.HasPrefix(ev.Type, "timeline.item.") {
+			continue
 		}
-		payload := parseJSONObject(payloadJSON)
-		if runID != "" && evType == "timeline.item.delta" && (id.String == "" || payload["itemId"] != id.String) {
+		if runID != "" && (ev.RunID != runID || ev.Source.Provider != provider) {
+			continue
+		}
+		payload := ev.Payload
+		if payload == nil {
+			payload = map[string]any{}
+		}
+		if runID != "" && ev.Type == "timeline.item.delta" && (ev.ItemID == "" || payload["itemId"] != ev.ItemID) {
 			unknown = true
 			continue
 		}
-		if runID != "" && evType != "timeline.item.delta" {
+		if runID != "" && ev.Type != "timeline.item.delta" {
 			item, _ := payload["item"].(map[string]any)
-			if id.String == "" || item["id"] != id.String || item["turnId"] != turnID {
+			if ev.ItemID == "" || item["id"] != ev.ItemID || item["turnId"] != turnID {
 				unknown = true
 				continue
 			}
-			if _, exec := timelineExecutionKinds[asString(item["kind"])]; exec && evType == "timeline.item.completed" && !knownToolStatus(asString(item["status"])) {
+			if _, exec := timelineExecutionKinds[asString(item["kind"])]; exec && ev.Type == "timeline.item.completed" && !knownToolStatus(asString(item["status"])) {
 				unknown = true
 			}
 		}
-		events = append(events, EventEnvelope{Type: evType, Payload: payload})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, false, err
+		events = append(events, EventEnvelope{Type: ev.Type, Payload: payload})
 	}
 	return ProjectTimeline(events), unknown, nil
 }
@@ -132,7 +124,7 @@ func settleTurnTimelineTx(ctx context.Context, tx *sql.Tx, events *EventReposito
 		}
 		runID = terminal.RunID
 	}
-	items, outcomeUnknown, err := readRunTimelineTx(ctx, tx, sessionID, terminal.TurnID, runID, session.Provider)
+	items, outcomeUnknown, err := readRunTimelineTx(db.eventLog, sessionID, terminal.TurnID, runID, session.Provider)
 	if err != nil {
 		return false, err
 	}
@@ -291,7 +283,7 @@ func (r *TimelineImportRepository) importInTx(ctx context.Context, tx *sql.Tx, s
 		return nil, err
 	}
 
-	protected, err := stageImportConflicts(ctx, tx, session, drafts)
+	protected, err := stageImportConflicts(ctx, r.db.eventLog, session, drafts)
 	if err != nil {
 		return nil, err
 	}
@@ -302,9 +294,8 @@ func (r *TimelineImportRepository) importInTx(ctx context.Context, tx *sql.Tx, s
 		if evID == "" {
 			return nil, NewError("chat_history_event_id_required", http.StatusUnprocessableEntity, nil)
 		}
-		var owner string
-		err := tx.QueryRowContext(ctx, `SELECT session_id FROM chat_runtime_events WHERE event_id = ?`, evID).Scan(&owner)
-		if err != nil && err != sql.ErrNoRows {
+		owner, err := r.db.eventLog.findEventOwner(id, evID, true)
+		if err != nil {
 			return nil, err
 		}
 		if owner != "" {
@@ -347,17 +338,11 @@ func (r *TimelineImportRepository) isStaleRepeatTx(ctx context.Context, tx *sql.
 	if itemID == "" {
 		return false
 	}
-	var latestEvID, latestType, latestPayloadJSON string
-	err := tx.QueryRowContext(ctx, `
-		SELECT event_id, type, payload_json FROM chat_runtime_events
-		WHERE session_id = ? AND item_id = ? AND type LIKE 'timeline.item.%'
-		ORDER BY seq DESC LIMIT 1
-	`, sessionID, itemID).Scan(&latestEvID, &latestType, &latestPayloadJSON)
-	if err != nil || !strings.HasPrefix(latestEvID, "history-") || latestType != draft.Type {
+	latest, err := r.db.eventLog.latestTimelineEventForItem(sessionID, itemID, true)
+	if err != nil || latest == nil || !strings.HasPrefix(latest.EventID, "history-") || latest.Type != draft.Type {
 		return false
 	}
-	stored := parseJSONObject(latestPayloadJSON)
-	return sameIgnoringUpdatedAt(stored, draft.Payload)
+	return sameIgnoringUpdatedAt(latest.Payload, draft.Payload)
 }
 
 func sameIgnoringUpdatedAt(a, b map[string]any) bool {
@@ -380,23 +365,14 @@ func (r *TimelineImportRepository) preserveMeasuredMetadataTx(ctx context.Contex
 		return draft, nil
 	}
 	itemID := asString(item["id"])
-	var prevJSON string
-	err := tx.QueryRowContext(ctx, `
-		SELECT payload_json FROM chat_runtime_events
-		WHERE session_id = ? AND item_id = ? AND type IN ('timeline.item.started', 'timeline.item.updated', 'timeline.item.completed')
-		ORDER BY seq DESC LIMIT 1
-	`, sessionID, itemID).Scan(&prevJSON)
-	if err == sql.ErrNoRows {
-		return draft, nil
-	}
+	prev, err := r.db.eventLog.latestFullTimelineEventForItem(sessionID, itemID, true)
 	if err != nil {
 		return draft, err
 	}
-	var prevPayload map[string]any
-	if err := json.Unmarshal([]byte(prevJSON), &prevPayload); err != nil {
+	if prev == nil {
 		return draft, nil
 	}
-	measured, _ := prevPayload["item"].(map[string]any)
+	measured, _ := prev.Payload["item"].(map[string]any)
 	if measured == nil {
 		return draft, nil
 	}

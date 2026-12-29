@@ -3,7 +3,6 @@ package chatruntime
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"strings"
 )
 
@@ -61,40 +60,36 @@ func projectSessionTimeline(s *Session, events []EventEnvelope) []TimelineItem {
 }
 
 // Import and incremental replay may start after the original completion.
-// Look up metadata for the batch once, without loading tool output into Go.
-func readUncertainStageItems(ctx context.Context, db queryRunner, s *Session, ids []string) (uncertainStageItems, error) {
+// Look up metadata for the batch once from the session EventLog.
+func readUncertainStageItems(el *EventLog, s *Session, ids []string, includeTx bool) (uncertainStageItems, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	keys, err := json.Marshal(ids)
+	wanted := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		wanted[id] = struct{}{}
+	}
+	events, err := el.readSession(s.SessionID, includeTx)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.QueryContext(ctx, `SELECT seq, item_id, coalesce(json_extract(payload_json,'$.item.kind'),'')
-		FROM chat_runtime_events WHERE session_id=? AND type='timeline.item.completed'
-		AND run_id IS NOT NULL AND run_id!='' AND turn_id!=''
-		AND item_id IN (SELECT value FROM json_each(?))
-		AND json_extract(source_json,'$.provider')=?
-		AND json_extract(payload_json,'$.item.status')='unknown'
-		AND json_extract(payload_json,'$.item.id')=item_id
-		AND json_extract(payload_json,'$.item.turnId')=turn_id ORDER BY seq`, s.SessionID, string(keys), s.Provider)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	unknown := uncertainStageItems{}
-	for rows.Next() {
-		var seq int64
-		var id, kind string
-		if err := rows.Scan(&seq, &id, &kind); err != nil {
-			return nil, err
+	for _, ev := range events {
+		if ev.Type != "timeline.item.completed" || ev.RunID == "" || ev.TurnID == "" || ev.Source.Provider != s.Provider {
+			continue
 		}
-		unknown.record(seq, id, kind)
+		if _, ok := wanted[ev.ItemID]; !ok {
+			continue
+		}
+		item, _ := ev.Payload["item"].(map[string]any)
+		if item["status"] == "unknown" && item["id"] == ev.ItemID && item["turnId"] == ev.TurnID {
+			unknown.record(ev.Seq, ev.ItemID, asString(item["kind"]))
+		}
 	}
-	return unknown, rows.Err()
+	return unknown, nil
 }
 
-func stageImportConflicts(ctx context.Context, tx *sql.Tx, s *Session, drafts []EventDraft) (uncertainStageItems, error) {
+func stageImportConflicts(ctx context.Context, el *EventLog, s *Session, drafts []EventDraft) (uncertainStageItems, error) {
 	if s.Provider != "codex" || !stageOwnedSession(s) {
 		return nil, nil
 	}
@@ -104,7 +99,7 @@ func stageImportConflicts(ctx context.Context, tx *sql.Tx, s *Session, drafts []
 			ids = append(ids, id)
 		}
 	}
-	return readUncertainStageItems(ctx, tx, s, ids)
+	return readUncertainStageItems(el, s, ids, true)
 }
 
 // A legacy import can still be inside the SSE retention window. Return an
@@ -123,9 +118,9 @@ func (r *EventRepository) stageReplayConflict(ctx context.Context, s *Session, e
 		return false, nil
 	}
 	var unknown uncertainStageItems
-	err := r.db.withRead(ctx, func(db *sql.DB) error {
+	err := r.db.withRead(ctx, func(_ *sql.DB) error {
 		var err error
-		unknown, err = readUncertainStageItems(ctx, db, s, ids)
+		unknown, err = readUncertainStageItems(r.db.eventLog, s, ids, false)
 		return err
 	})
 	if err != nil || len(unknown) == 0 {

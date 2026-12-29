@@ -3,7 +3,6 @@ package chatruntime
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -537,14 +536,20 @@ func TestStoreBranchesAndHistoryCompaction(t *testing.T) {
 	if err != nil || !stats2.Skipped {
 		t.Fatalf("expected second compaction skipped, got %+v, err=%v", stats2, err)
 	}
-	var shellPayloadRaw string
-	if err := store.Database().withRead(ctx, func(db *sql.DB) error {
-		return db.QueryRowContext(ctx, `SELECT payload_json FROM chat_runtime_events WHERE event_id = 'history-shell-1'`).Scan(&shellPayloadRaw)
-	}); err != nil {
-		t.Fatalf("read compacted shell row: %v", err)
+	allEvents, err := store.Events.ListAll(ctx, sess.SessionID)
+	if err != nil {
+		t.Fatalf("read compacted events: %v", err)
 	}
 	var shellPayload map[string]any
-	_ = json.Unmarshal([]byte(shellPayloadRaw), &shellPayload)
+	for _, ev := range allEvents {
+		if ev.EventID == "history-shell-1" {
+			shellPayload = ev.Payload
+			break
+		}
+	}
+	if shellPayload == nil {
+		t.Fatalf("missing history-shell-1 after compaction")
+	}
 	itemMap, _ := shellPayload["item"].(map[string]any)
 	detailMap, _ := itemMap["detail"].(map[string]any)
 	if _, hasDupOut := detailMap["output"]; hasDupOut {

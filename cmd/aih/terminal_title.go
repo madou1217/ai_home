@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
+	"github.com/madou1217/ai_home/internal/runtime/providersessionhook"
 	"github.com/madou1217/ai_home/internal/runtime/regularnativefile"
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
 	"github.com/madou1217/ai_home/internal/runtime/terminaltitle"
@@ -47,6 +49,7 @@ type providerTitleOptions struct {
 	BaseURL       string
 	ManagementKey string
 	LaunchToken   string
+	CorrelationID string
 	SwitchEvents  <-chan sessionevents.AccountSwitch
 }
 
@@ -97,16 +100,26 @@ func startProviderTerminalTitle(ctx context.Context, opts providerTitleOptions) 
 		ticker := time.NewTicker(rotator.Interval())
 		defer ticker.Stop()
 		lastWritten := ""
-		render := func(event *providerTitleEvent, forceWrite bool) {
+		render := func(event *providerTitleEvent, tick bool) {
 			if event != nil && event.AccountSwitch != nil {
 				facts.accountSwitched(*event.AccountSwitch)
 			}
 			titleContext := facts.context(runCtx, event != nil)
-			applyTitleEventNotice(rotator, event, titleContext)
-			title := rotator.Next(terminaltitle.Build(titleContext), time.Now())
-			// Ticker renders re-assert the title even when unchanged so an outer
-			// title overwritten by the provider or a profile switch is repaired.
-			if title == "" || (!forceWrite && title == lastWritten) {
+			if facts.shouldApplyNotice(event, time.Now()) {
+				applyTitleEventNotice(rotator, event, titleContext)
+			}
+			frames := terminaltitle.Build(titleContext)
+			title := ""
+			if tick {
+				// Only the rotation tick advances to the next slot, and re-asserts
+				// the title even when unchanged so external overwrites are repaired.
+				title = rotator.Next(frames, time.Now())
+			} else {
+				// Hook/route events refresh the current frame or active notice in
+				// place; they never advance the carousel index.
+				title = rotator.Peek(frames, time.Now())
+			}
+			if title == "" || (!tick && title == lastWritten) {
 				return
 			}
 			if terminaltitle.Write(opts.Stdout, title) {
@@ -195,18 +208,19 @@ type providerTitleFacts struct {
 	opts     providerTitleOptions
 	hostname string
 
-	nativeID       string
-	nativeIDAt     time.Time
-	paneTitle      string
-	paneTitleAt    time.Time
-	state          sessionevents.SessionState
-	stateAt        time.Time
-	usage          terminaltitle.UsageSnapshot
-	usageAt        time.Time
-	nativeTitle    string
-	nativeTitleAt  time.Time
-	nativeTitleID  string
-	currentAccount sessionevents.AccountIdentity
+	nativeID         string
+	nativeIDAt       time.Time
+	paneTitle        string
+	paneTitleAt      time.Time
+	state            sessionevents.SessionState
+	stateAt          time.Time
+	usage            terminaltitle.UsageSnapshot
+	usageAt          time.Time
+	nativeTitle      string
+	nativeTitleAt    time.Time
+	nativeTitleID    string
+	currentAccount   sessionevents.AccountIdentity
+	seenNoticeEvents map[string]time.Time
 }
 
 const (
@@ -225,6 +239,10 @@ type providerTitleEvent struct {
 	EventType     string                       `json:"eventType"`
 	EventName     string                       `json:"eventName"`
 	Reason        string                       `json:"reason"`
+	Source        string                       `json:"source"`
+	Phase         string                       `json:"phase"`
+	RunID         string                       `json:"runId"`
+	PromptID      string                       `json:"promptId"`
 	AccountSwitch *sessionevents.AccountSwitch `json:"accountSwitch,omitempty"`
 }
 
@@ -383,6 +401,49 @@ func sleepContext(ctx context.Context, delay time.Duration) bool {
 	}
 }
 
+const noticeEventDedupeWindow = 3 * time.Second
+
+// shouldApplyNotice deduplicates notice-changing hook events delivered on both
+// the launch-scoped SSE stream and the native-session SSE stream. Pure re-render
+// invalidations (turn-updated, file-changed, statusline-updated) are unaffected.
+// Only called from the render goroutine.
+func (facts *providerTitleFacts) shouldApplyNotice(event *providerTitleEvent, now time.Time) bool {
+	if event == nil || event.AccountSwitch != nil {
+		return true
+	}
+	kind := titleEventKind(event)
+	switch {
+	case kind == "connected", kind == "statusline-updated", kind == "route-updated",
+		kind == "session-updated", kind == "session-update", kind == "file-changed",
+		kind == "turn-updated", kind == "notification":
+		return true
+	}
+	sig := kind + "|" + strings.ToLower(strings.TrimSpace(event.Source)) + "|" + strings.TrimSpace(event.RunID) + "|" + strings.TrimSpace(event.PromptID)
+	if facts.seenNoticeEvents == nil {
+		facts.seenNoticeEvents = make(map[string]time.Time, 16)
+	}
+	if last, ok := facts.seenNoticeEvents[sig]; ok && now.Sub(last) < noticeEventDedupeWindow {
+		return false
+	}
+	facts.seenNoticeEvents[sig] = now
+	if len(facts.seenNoticeEvents) > 64 {
+		for k, at := range facts.seenNoticeEvents {
+			if now.Sub(at) > 30*time.Second {
+				delete(facts.seenNoticeEvents, k)
+			}
+		}
+	}
+	return true
+}
+
+func titleEventKind(event *providerTitleEvent) string {
+	if event == nil {
+		return ""
+	}
+	kind := strings.ToLower(strings.TrimSpace(firstNonEmptyValue(event.EventType, event.EventName, event.Reason)))
+	return strings.TrimPrefix(kind, "session:")
+}
+
 // applyTitleEventNotice turns one hook event into an immediate title signal.
 // State frames (question / interrupted / failed) already pin the title; the
 // notices exist so the state is visible even before the state file is re-read.
@@ -394,8 +455,7 @@ func applyTitleEventNotice(rotator *terminaltitle.Rotator, event *providerTitleE
 		rotator.AnnounceAccountSwitch(*event.AccountSwitch, time.Now())
 		return
 	}
-	kind := strings.ToLower(strings.TrimSpace(firstNonEmptyValue(event.EventType, event.EventName, event.Reason)))
-	kind = strings.TrimPrefix(kind, "session:")
+	kind := titleEventKind(event)
 	now := time.Now()
 	switch {
 	case kind == "connected", kind == "statusline-updated", kind == "route-updated",
@@ -493,8 +553,12 @@ func (facts *providerTitleFacts) context(ctx context.Context, forceState bool) t
 	if facts.currentAccount.AccountID != "" {
 		result.AccountID = facts.currentAccount.AccountID
 	}
-	if facts.opts.Gateway && nativeID != "" {
-		if route := facts.readRoute(ctx, nativeID); route != nil {
+	if facts.opts.Gateway {
+		route := facts.readRoute(ctx, nativeID)
+		if route == nil && strings.TrimSpace(facts.opts.CorrelationID) != "" {
+			route = facts.readRoute(ctx, facts.opts.CorrelationID)
+		}
+		if route != nil {
 			result.RouteAccountID = route.displayAccount()
 			result.RouteModel = route.Model
 		}
@@ -547,12 +611,113 @@ func (facts *providerTitleFacts) lookupNativeID(ctx context.Context) string {
 			}
 		}
 	}
+	// Exact hook-correlation binding written by the server for this launch's
+	// correlation ID. Follows /clear and /resume inside a non-tmux process and
+	// never infers identity from project directory or recency.
+	if correlationID := strings.TrimSpace(facts.opts.CorrelationID); correlationID != "" {
+		if id := readCorrelationNativeID(facts.opts.Home, correlationID, facts.opts.Provider); id != "" {
+			return id
+		}
+	}
 	// Non-tmux runs and launch-arg resumes know their native session identity
 	// explicitly; never infer one by project directory or recency.
 	if id := strings.TrimSpace(facts.opts.NativeID); validExplicitNativeID(id) {
 		return id
 	}
 	return resumeSessionIDFromArgs(facts.opts.Provider, facts.opts.Arguments)
+}
+
+func readCorrelationNativeID(home, correlationID, provider string) string {
+	home = strings.TrimSpace(home)
+	correlationID = strings.TrimSpace(correlationID)
+	if home == "" || correlationID == "" {
+		return ""
+	}
+	path := filepath.Join(home, "run", "provider-session-correlations", fmt.Sprintf("%x", sha256.Sum256([]byte(correlationID)))+".json")
+	raw, err := regularnativefile.ReadLimited(path, 64<<10)
+	if err != nil {
+		return ""
+	}
+	var doc struct {
+		Key string `json:"key"`
+	}
+	if json.Unmarshal(raw, &doc) != nil || doc.Key == "" {
+		return ""
+	}
+	var session struct {
+		Provider  string `json:"provider"`
+		SessionID string `json:"sessionId"`
+	}
+	if json.Unmarshal([]byte(doc.Key), &session) != nil {
+		return ""
+	}
+	if session.Provider != "" && provider != "" && !strings.EqualFold(strings.TrimSpace(session.Provider), strings.TrimSpace(provider)) {
+		return ""
+	}
+	id := strings.TrimSpace(session.SessionID)
+	if !validExplicitNativeID(id) {
+		return ""
+	}
+	return id
+}
+
+// prepareNonTmuxTitleCorrelation injects a correlation field into the existing
+// AIH_SESSION_INTENT variable so provider hooks echo it to the server. The server
+// then persists correlationId -> session identity, giving non-tmux title loops an
+// exact nativeID binding without new environment variable names. Process-local:
+// restored when the launch exits.
+func prepareNonTmuxTitleCorrelation() (string, func()) {
+	prev, hadPrev := os.LookupEnv(providersessionhook.SessionIntentEnv)
+	correlationID := strings.TrimSpace(sessionIntentQueryField(prev, "correlation"))
+	created := false
+	if correlationID == "" {
+		correlationID = newLaunchToken()
+		created = correlationID != ""
+	}
+	if correlationID == "" {
+		return "", func() {}
+	}
+	if created {
+		updated := setSessionIntentQueryField(prev, "correlation", correlationID)
+		_ = os.Setenv(providersessionhook.SessionIntentEnv, updated)
+	}
+	return correlationID, func() {
+		if created {
+			if hadPrev {
+				_ = os.Setenv(providersessionhook.SessionIntentEnv, prev)
+			} else {
+				_ = os.Unsetenv(providersessionhook.SessionIntentEnv)
+			}
+		}
+	}
+}
+
+func sessionIntentQueryField(raw, key string) string {
+	for _, part := range strings.Split(raw, ",") {
+		name, value, ok := strings.Cut(part, "=")
+		if !ok || strings.TrimSpace(name) != key {
+			continue
+		}
+		if decoded, err := url.QueryUnescape(value); err == nil {
+			return decoded
+		}
+		return value
+	}
+	return ""
+}
+
+func setSessionIntentQueryField(raw, key, value string) string {
+	parts := make([]string, 0, 8)
+	for _, part := range strings.Split(raw, ",") {
+		name, _, _ := strings.Cut(part, "=")
+		if part != "" && strings.TrimSpace(name) != key {
+			parts = append(parts, part)
+		}
+	}
+	if value != "" {
+		parts = append(parts, key+"="+url.QueryEscape(value))
+	}
+	return strings.Join(parts, ",")
 }
 
 func validExplicitNativeID(value string) bool {

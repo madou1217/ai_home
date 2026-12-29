@@ -56,6 +56,11 @@ func (r *Rotator) Notify(text string, ttl time.Duration, now time.Time) {
 	if ttl <= 0 {
 		ttl = NoticeTTL
 	}
+	// Re-delivering the same active notice (e.g. via two SSE streams) must not
+	// extend its lifetime or re-arm it after expiry.
+	if r.notice == cleaned && now.Before(r.noticeUntil) {
+		return
+	}
 	r.notice = cleaned
 	r.noticeUntil = now.Add(ttl)
 	r.noticeAttention = false
@@ -81,8 +86,20 @@ func (r *Rotator) ClearNotice() {
 	r.noticeAttention = false
 }
 
-// Next returns the next title text, or "" when there is nothing to show.
+// Next advances to the next rotation slot and returns its title text (or "").
+// Callers should call Next on the rotation tick, not on every hook event.
 func (r *Rotator) Next(frames []Frame, now time.Time) string {
+	return r.step(frames, now, true)
+}
+
+// Peek renders the current slot (or an active notice/announcement) without
+// advancing the rotation index. Event-driven refreshes use Peek so a burst of
+// hook events cannot skip frames or flash multiple frames within milliseconds.
+func (r *Rotator) Peek(frames []Frame, now time.Time) string {
+	return r.step(frames, now, false)
+}
+
+func (r *Rotator) step(frames []Frame, now time.Time, advance bool) string {
 	if r == nil {
 		return ""
 	}
@@ -93,12 +110,32 @@ func (r *Rotator) Next(frames []Frame, now time.Time) string {
 	}
 	if attention {
 		eligible := Select(frames)
+		if len(eligible) == 0 {
+			return ""
+		}
 		index := r.index % len(eligible)
-		r.index++
+		if advance {
+			r.index++
+		}
 		return eligible[index]
 	}
 	if r.noticeAttention && r.notice != "" && now.Before(r.noticeUntil) {
 		return r.notice
+	}
+	if !advance {
+		// Pure view for event refreshes: never advance announcement counters,
+		// never clear expired notices in place, never touch the carousel index.
+		if title := r.announcementPeek(now); title != "" {
+			return title
+		}
+		if strings.TrimSpace(r.notice) != "" && now.Before(r.noticeUntil) {
+			return r.notice
+		}
+		eligiblePure := Select(frames)
+		if len(eligiblePure) == 0 {
+			return ""
+		}
+		return eligiblePure[r.index%len(eligiblePure)]
 	}
 	if title := r.announcementFrame(now); title != "" {
 		return title
@@ -114,6 +151,8 @@ func (r *Rotator) Next(frames []Frame, now time.Time) string {
 		return ""
 	}
 	index := r.index % len(eligible)
-	r.index++
+	if advance {
+		r.index++
+	}
 	return eligible[index]
 }

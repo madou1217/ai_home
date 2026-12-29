@@ -38,7 +38,13 @@ func runTitles(ctx context.Context, home string, entry Entry, output io.Writer, 
 			titleContext.ProviderLabel = terminaltitle.ProviderLabel(currentAccount.Provider)
 			titleContext.AccountID = currentAccount.AccountID
 		}
-		title := rotator.Next(terminaltitle.Build(titleContext), time.Now())
+		frames := terminaltitle.Build(titleContext)
+		title := ""
+		if forceWrite {
+			title = rotator.Next(frames, time.Now())
+		} else {
+			title = rotator.Peek(frames, time.Now())
+		}
 		// Ticker renders re-assert the pane/terminal title even when unchanged so a
 		// provider-written OSC title never permanently hides the carousel.
 		if title != "" && (forceWrite || title != lastWritten) {

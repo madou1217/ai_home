@@ -634,6 +634,8 @@ func runProviderLaunch(ctx context.Context, providerID string, arguments []strin
 				gatewayMode = intent.Mode() == providerlaunch.LaunchModeGatewayRelay
 			}
 		}
+		correlationID, restoreTitleEnv := prepareNonTmuxTitleCorrelation()
+		defer restoreTitleEnv()
 		stopTitle = startProviderTerminalTitle(ctx, providerTitleOptions{
 			SwitchEvents:  switchEvents,
 			Home:          aiHomeDir,
@@ -642,6 +644,7 @@ func runProviderLaunch(ctx context.Context, providerID string, arguments []strin
 			ProjectPath:   projectPath,
 			AccountRef:    accountRef,
 			AccountID:     accountIDText,
+			CorrelationID: correlationID,
 			Gateway:       gatewayMode,
 			Arguments:     arguments,
 			Stdout:        runtime.stdout,

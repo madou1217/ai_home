@@ -32,7 +32,17 @@ func (r *Rotator) Announce(key, text string, repeats int, now time.Time) {
 }
 
 func (r *Rotator) announcementFrame(now time.Time) string {
-	a := &r.announcement
+	return stepAnnouncement(&r.announcement, r.Interval(), now)
+}
+
+// announcementPeek computes the announcement slot on a local copy so event-driven
+// refreshes never advance announcement timing or repetition counters.
+func (r *Rotator) announcementPeek(now time.Time) string {
+	tmp := r.announcement
+	return stepAnnouncement(&tmp, r.Interval(), now)
+}
+
+func stepAnnouncement(a *announcement, interval time.Duration, now time.Time) string {
 	if a.text == "" || !now.Before(a.expiresAt) {
 		return ""
 	}
@@ -47,8 +57,8 @@ func (r *Rotator) announcementFrame(now time.Time) string {
 	}
 	// Stay anchored to the event's cadence. A ticker a few milliseconds early
 	// must not extend every alternating slot by another full interval.
-	steps := now.Sub(a.nextAt)/r.Interval() + 1
-	a.nextAt = a.nextAt.Add(steps * r.Interval())
+	steps := now.Sub(a.nextAt)/interval + 1
+	a.nextAt = a.nextAt.Add(steps * interval)
 	a.showing = a.showNext
 	a.showNext = !a.showNext
 	if a.showing {

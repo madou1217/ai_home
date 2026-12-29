@@ -29,6 +29,7 @@ interface Props {
   onOpen: (key: string) => void;
   onFilterProvider: (provider: string) => void;
   providerFiltered: boolean;
+  attentionRank?: number;
 }
 
 function prefersReducedMotion(): boolean {
@@ -49,6 +50,7 @@ const SessionWindowCard = memo(function SessionWindowCard({
   onOpen,
   onFilterProvider,
   providerFiltered,
+  attentionRank,
 }: Props) {
   const [copiedKey, setCopiedKey] = useState('');
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -276,7 +278,17 @@ const SessionWindowCard = memo(function SessionWindowCard({
           </button>
         </div>
         <span ref={statusRef} className={`session-card-status session-card-status--${item.state}`}>
-          <i className={`status-dot status-dot--${item.state}`} aria-hidden="true" />
+          {item.state === 'waiting' && attentionRank ? (
+            <b
+              className="session-card-status-num"
+              title={`待你处理队列第 ${attentionRank} 位`}
+              aria-label={`待你处理队列第 ${attentionRank} 位`}
+            >
+              {attentionRank}
+            </b>
+          ) : (
+            <i className={`status-dot status-dot--${item.state}`} aria-hidden="true" />
+          )}
           {item.stateLabel}
         </span>
       </header>

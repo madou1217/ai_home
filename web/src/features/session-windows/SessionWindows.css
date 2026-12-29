@@ -426,8 +426,44 @@
 
 .session-card[data-state='waiting'] {
   --session-telemetry: var(--color-warning);
-  --session-line-flash: color-mix(in srgb, var(--color-warning) 18%, transparent);
-  border-color: color-mix(in srgb, var(--color-warning) 44%, var(--color-border)) !important;
+  --session-line-flash: color-mix(in srgb, var(--color-warning) 22%, transparent);
+  border-color: color-mix(in srgb, var(--color-warning) 60%, var(--color-border)) !important;
+  background:
+    radial-gradient(
+      85% 52% at 100% 0%,
+      color-mix(in srgb, var(--color-warning) 15%, transparent),
+      transparent 72%
+    ),
+    var(--hud-glass-gradient),
+    var(--hud-panel-bg);
+}
+
+.session-card-status--waiting {
+  border-color: color-mix(in srgb, var(--color-warning) 52%, transparent);
+  background: color-mix(in srgb, var(--color-warning) 16%, transparent);
+  font-weight: 600;
+}
+
+/* 待处理队列顺位数字角标：琥珀实底圆角方块 + 深色高对比字（全边框，无左竖条） */
+.session-card-status-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: var(--color-warning);
+  color: #1a1405;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-card-provider-led--waiting {
+  box-shadow: 0 0 8px color-mix(in srgb, var(--color-warning) 65%, transparent);
 }
 
 .session-card[data-state='failed'] {

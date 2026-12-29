@@ -116,11 +116,13 @@ export function entryRoleClass(entry: GlobalSessionPreviewEntry): string {
   return 'is-assistant';
 }
 
+// 注意力优先级（参考 OpenBot Needs you / OpenFactory 顺序）：异常与中断仍置顶，
+// 其次「等待你处理」高于普通运行中会话，让用户打开默认首屏先看到需要自己拍板的窗口。
 export const SESSION_STATE_RANK: Record<SessionState, number> = {
   failed: 0,
   interrupted: 1,
-  working: 2,
-  waiting: 3,
+  waiting: 2,
+  working: 3,
   online: 4,
   idle: 5,
 };

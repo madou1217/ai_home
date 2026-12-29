@@ -306,6 +306,15 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
       .sort((a, b) => compareSessionItems(a, b, focusSessionKey));
   }, [items, provider, query, stateFilter, focusSessionKey]);
 
+  // 「待你处理」队列真实顺位角标（1..N，来自当前排序结果，不虚构未读数）
+  const waitingRankMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of filtered) {
+      if (item.state === 'waiting') map.set(item.key, map.size + 1);
+    }
+    return map;
+  }, [filtered]);
+
   const flipSignature = filtered.map((item) => item.key).join('\n');
   const gridRef = useFlipReorder<HTMLElement>(flipSignature);
 
@@ -488,6 +497,7 @@ export default function SessionWindows({ focusSessionKey = '' }: { focusSessionK
             onDiscuss={setDiscussion}
             onFilterProvider={handleFilterProvider}
             providerFiltered={Boolean(provider) && provider === item.Provider}
+            attentionRank={item.state === 'waiting' ? waitingRankMap.get(item.key) : undefined}
           />
         ))}
       </section>

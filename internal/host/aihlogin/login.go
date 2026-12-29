@@ -1,8 +1,10 @@
 // Package aihlogin 执行 CodeBuddy / WorkBuddy 家族的原生 CLI 登录。
 //
 // 流程：临时 fake-home 投影 → PTY 运行官方 codebuddy → 读取共享 .info →
-// nativeaccount 解码 → 注册账号 → 清理临时投影。浏览器授权一完成就导入，
-// 不要求用户先退出交互式 CLI。它不经过 Node 登录 Job，也不修改宿主真实登录态。
+// nativeaccount 解码 → 注册账号 → 结束一次性登录会话 → 清理临时投影。
+// 浏览器授权一完成就导入并退出登录用的 CLI，让启动方回到原工作目录继续，
+// 不会把用户留在临时的 login-workspace-* 会话里。它不经过 Node 登录 Job，
+// 也不修改宿主真实登录态。
 package aihlogin
 
 import (
@@ -15,6 +17,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 
 	appprojection "github.com/madou1217/ai_home/application/accountprojection"
 	accountapp "github.com/madou1217/ai_home/application/accounts"
@@ -54,8 +57,8 @@ type Options struct {
 	// OnRegistered 在凭据可用时立即回调；CLI 还停留在交互会话也能让调用方
 	// 清除 auth_invalid、广播账号快照。最终退出后仍会再注册一次取最新 token。
 	OnRegistered func(accountcore.Account)
-	// TargetAccountRef 非空表示已有账号的原地重新认证目标；由登录作业的
-	// 通用 CLI 登录分支（clilogin）消费，家族登录当前不承诺原地替换。
+	// TargetAccountRef 非空表示已有账号的原地重新认证目标：凭据与公开资料
+	// 必须派生到同一账号身份，原子替换目标账号而不是注册新账号。
 	TargetAccountRef accountcore.AccountRef
 }
 
@@ -146,8 +149,47 @@ func Run(ctx context.Context, options Options) (accountcore.Account, error) {
 	if err != nil {
 		return accountcore.Account{}, fmt.Errorf("CodeBuddy 官方 CLI 不存在: %w", err)
 	}
+	runCtx, stopLoginCLI := context.WithCancel(ctx)
+	defer stopLoginCLI()
+	// persist 是唯一的落库入口：原地重登（TargetAccountRef）与注册共用同一份
+	// 凭据解析产物；重登由 credentialregister.Reauthenticate 校验同身份后替换。
+	persist := func(persistCtx context.Context, credential accountapp.Credential, profile accountapp.PublicProfile, notice io.Writer) (accountcore.Account, error) {
+		if options.TargetAccountRef.IsValid() {
+			return credentialregister.Reauthenticate(persistCtx, store, catalog, options.TargetAccountRef, credential, profile, notice)
+		}
+		return credentialregister.Register(persistCtx, store, catalog, credential, profile, notice)
+	}
+	var lastRegisteredMu sync.Mutex
+	var lastRegistered accountcore.Account
+	var fatalErrMu sync.Mutex
+	var fatalErr error
 	register := func(registerCtx context.Context, credential accountapp.Credential, profile accountapp.PublicProfile) (accountcore.Account, error) {
-		return credentialregister.Register(registerCtx, store, catalog, credential, profile, nil)
+		account, registerErr := persist(registerCtx, credential, profile, nil)
+		if registerErr == nil && account.Ref().IsValid() {
+			lastRegisteredMu.Lock()
+			lastRegistered = account
+			lastRegisteredMu.Unlock()
+		} else if registerErr != nil && options.TargetAccountRef.IsValid() &&
+			(errors.Is(registerErr, accountapp.ErrReauthenticationIdentityMismatch) ||
+				errors.Is(registerErr, accountapp.ErrReauthenticationConflict)) {
+			// 登录成了另一个账号：立即结束临时登录进程并记住失败原因，绝不写入目标账号，
+			// 也不让 watcher 空转到 TTL 超时。记下的 fatalErr 在 Run 返回前优先上抛。
+			fatalErrMu.Lock()
+			if fatalErr == nil {
+				fatalErr = registerErr
+			}
+			fatalErrMu.Unlock()
+			stopLoginCLI()
+		}
+		return account, registerErr
+	}
+	// 登录本身已经成功：结束这个一次性会话，让启动方接着在原工作目录拉起
+	// 正式 CLI，而不是把用户留在 login-workspace-* 里导致 /resume 看不到原会话。
+	onRegistered := func(account accountcore.Account) {
+		stopLoginCLI()
+		if options.OnRegistered != nil {
+			options.OnRegistered(account)
+		}
 	}
 	stopWatcher := startCredentialWatcher(
 		ctx,
@@ -155,9 +197,9 @@ func Run(ctx context.Context, options Options) (accountcore.Account, error) {
 		result.Root,
 		snapshotCredentialArtifacts(result.Root),
 		register,
-		options.OnRegistered,
+		onRegistered,
 	)
-	code, runErr := ptyhost.Run(ctx, ptyhost.Config{
+	code, runErr := ptyhost.Run(runCtx, ptyhost.Config{
 		Path:    binaryPath,
 		Env:     env,
 		Dir:     workspaceDir,
@@ -166,6 +208,12 @@ func Run(ctx context.Context, options Options) (accountcore.Account, error) {
 		Starter: pty.NewStarter(),
 	})
 	stopWatcher()
+	fatalErrMu.Lock()
+	recordedFatal := fatalErr
+	fatalErrMu.Unlock()
+	if recordedFatal != nil {
+		return accountcore.Account{}, recordedFatal
+	}
 	if runErr != nil {
 		var exitErr *ptyhost.ExitError
 		if !errors.As(runErr, &exitErr) {
@@ -176,9 +224,17 @@ func Run(ctx context.Context, options Options) (accountcore.Account, error) {
 	// （用户 Ctrl+C、TUI 收尾异常），Node 的登录作业同样只看凭据产物。
 	credential, profile, credentialErr := readCredential(providerID, result.Root)
 	if credentialErr != nil {
+		// 登录会话已因注册成功被主动结束；即使 CLI 退出时清掉了临时凭据，
+		// 仍返回刚注册好的账号，不能让已完成的登录变成失败。
+		lastRegisteredMu.Lock()
+		registered := lastRegistered
+		lastRegisteredMu.Unlock()
+		if registered.ProviderID() != "" {
+			return registered, nil
+		}
 		return accountcore.Account{}, credentialFailure(code, credentialErr)
 	}
-	return credentialregister.Register(ctx, store, catalog, credential, profile, options.Stderr)
+	return persist(ctx, credential, profile, options.Stderr)
 }
 
 // withoutEnvironmentKeys 删除宿主上的家族账号/站点变量：登录进程必须从干净环境

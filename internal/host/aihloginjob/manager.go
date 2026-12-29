@@ -206,14 +206,11 @@ func (manager *Manager) Supports(providerID string) bool {
 
 // SupportsReauth 报告登录作业引擎能否原地替换已有账号凭据。
 //
-// 通用 CLI 登录（clilogin）支持 TargetAccountRef；CodeBuddy 家族登录暂时仍按
-// 身份注册路径处理，不在这里承诺原地重新认证。
+// 通用 CLI 登录（clilogin）与 CodeBuddy 家族登录（aihlogin.Run）都消费
+// TargetAccountRef，统一经 credentialregister.Reauthenticate 做同身份原地替换；
+// 因此原地重登支持面与 Supports 同源，不再单独维护一份排除名单。
 func (manager *Manager) SupportsReauth(providerID string) bool {
-	provider := strings.ToLower(strings.TrimSpace(providerID))
-	if provider == "" || codebuddyfamilystorage.IsFamilyProvider(provider) {
-		return false
-	}
-	return clilogin.Supported(provider)
+	return manager.Supports(providerID)
 }
 
 // Start 启动一次注册型登录作业并立即返回快照。
